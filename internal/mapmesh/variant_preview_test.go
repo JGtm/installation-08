@@ -146,3 +146,24 @@ func TestPreviewExtras(t *testing.T) {
 		t.Error("the full file's extras were marked as a preview")
 	}
 }
+
+// TestWriteLayerGLBPreviewWithDepot: with a texture depot (the layers share their images), the
+// preview still has no image and no reference, and the full file names its image by its depot
+// name, the image being held once by the depot.
+func TestWriteLayerGLBPreviewWithDepot(t *testing.T) {
+	dir := t.TempDir()
+	path, preview := filepath.Join(dir, "variant.glb"), filepath.Join(dir, "variant.preview.glb")
+	depot := texcompress.DirDepot{Dir: filepath.Join(dir, "depot")}
+	writePreview := func(w io.Writer) error { _, err := w.Write(bareGLB(t)); return err }
+	write := func(w io.Writer) error { _, err := w.Write(oneImageGLB(t)); return err }
+	if _, err := writeLayerGLB(context.Background(), path, preview, "k", texcompress.FormatKTX2, depot, progress{ktx2: true}, writePreview, write); err != nil {
+		t.Fatal(err)
+	}
+	if refs, err := texcompress.ExternalImages(preview); err != nil || len(refs) != 0 {
+		t.Errorf("the preview references images %v (%v), want none", refs, err)
+	}
+	refs, err := texcompress.ExternalImages(path)
+	if err != nil || len(refs) != 1 || !depot.Has(refs[0]) {
+		t.Fatalf("the full file references %v (%v), want one image held by the depot", refs, err)
+	}
+}
