@@ -51,6 +51,14 @@ func IdentityOfFilmDir(in Input) (Chunk0Identity, error) {
 	if err != nil {
 		return Chunk0Identity{}, fmt.Errorf("chunk_00 unreadable: %w", err)
 	}
+	return IdentityOfChunk0(in, chunk0)
+}
+
+// IdentityOfChunk0 is IdentityOfFilmDir for a caller that already holds chunk_00's bytes (the
+// decompressed first chunk of the film), for example from an archive that stores its chunks
+// compressed. in.ChunkDir is not read. The result and the refusals are those of the folder
+// reader for the same bytes.
+func IdentityOfChunk0(in Input, chunk0 []byte) (Chunk0Identity, error) {
 	entry, err := resolveMapEntryFrom(in, func() ([]byte, error) { return chunk0, nil })
 	if err != nil {
 		return Chunk0Identity{}, err
