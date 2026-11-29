@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * mountScene.tsx — THE 3D SCENE AS A COMPONENT FOR A HOST PAGE.
+ *
+ * A host page (another app, built with its own React) calls `mountScene(el, host)`: the scene
+ * creates its own React root inside `el`, composes the view (`Replay3DView`) with what the
+ * standalone app keeps in `screens/` around it (the map build gate, the variant layer) and
+ * follows the size of `el`. No component crosses the boundary, so host and scene need not share
+ * a React version. The playback bar, the timeline and the player cards stay the host's.
+ *
+ * ONE SCENE PER PAGE. The view registers itself in page-wide stores (the export source, the
+ * camera-script host, the mesh batcher, the loaded-scene signal on the document element) and
+ * the server base is one setting of the page: a second `mountScene` while a scene is mounted
+ * throws.
+ *
+ * It mounts neither `App` nor the hooks that read `location.hash` (`useDefaultViewpoint`,
+ * `useAutoExport`): the page's address is the host's.
+ */
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+
+import { replay3DExportEntry, type Replay3DExportSource } from '@/features/match-replay/export/replay3dExportStore'
+import type { LoadState } from '@/features/match-replay/model/loading3d_logic'
+import type { ReplayWindowBounds } from '@/features/match-replay/model/replayWindow'
+import type { PageAction3dInputs } from '@/features/match-replay/scene3d/action3dInputs'
+import type { CameraMode3d } from '@/features/match-replay/scene3d/replayScene3d'
+import type { SceneView3d } from '@/features/match-replay/scene3d/topDownLogic'
+import { Replay3DView } from '@/features/match-replay/ui/Replay3DView'
+import { setServerBase, serverUrl } from '@/lib/api/client'
+import { meshUrl, type MeshQuality } from '@/lib/api/standalone'
+import { normalizeLocale } from '@/lib/i18n/locale'
+import type { ReplayDocumentReady } from '@/lib/replay/replayReadyTypes'
+import { replaySpartanPiecesPath, type ReplayArmorSource } from '@/lib/replay/spartanArmor'
+import { MESH_BUILD_POLL_MS, useMeshBuild, type MeshBuildPhase } from '@/screens/useMeshBuild'
+import { useVariantSource } from '@/screens/useVariantLayer'
+
+/** What the host page gives the scene. Every field but the callbacks and the optional ones is read at each `update`. */
+export interface SceneHost {
+  /**
+   * Where the server serves the scene's data (e.g. `/api/v1/scene3d`); empty for the same origin
+   * at the root. Read at `mountScene` only: the base is one setting of the page.
+   */
+  serverBase: string
+  matchId: string
+  /** The replay document, made by the host. */
+  doc: ReplayDocumentReady
+  /** The host's clock: the frame to draw, read at every drawn image. */
+  frameRef: { current: number }
+  /** The player followed (first and third person, the free camera's start); null for none. */
+  followedXuid: string | null
+  cameraMode: CameraMode3d
+  view: SceneView3d
+  /** The texture quality of the map and the variant layer the server serves. */
+  quality: MeshQuality
+  /** A locale code of the host; one the scene does not ship falls back to its default. */
+  locale: string
+  /** What the host has computed to draw the action: colors, shown layers, kills, names (`colorOfXuid` colors the players). */
+  action: PageAction3dInputs
+  /** The gameplay window that realigns the HUD clock with the match; null (default) for the whole film. */
+  playWindow?: ReplayWindowBounds | null
+  /** The match's time limit in ms: the HUD clock counts down from it; null (default) counts up. */
+  timeLimitMs?: number | null
+  /**
+   * Start the build of the map at once when the server says it is absent (or outdated). False by
+   * default: the scene only asks, and reports the state through `onBuildState`; building costs the
+   * server time and disk, so it is the host's call. Read when a (match, quality) check answers.
+   */
+  autoBuild?: boolean
+  /** Each load state of the view (download, decoding, assets, warm-up, ready, error). */
+  onLoadState?: (state: LoadState) => void
+  /**
+   * The map build gate: `phase` is the server's state (`checking`, `absent`, `queued`, `building`,
+   * `ready`, `failed`, `cancelled`, `outdated`). The scene draws nothing until the map is ready.
+   */
+  onBuildState?: (state: { phase: string; progress?: number; error?: string }) => void
+}
+
+/** What `mountScene` gives back. */
+export interface SceneHandle {
+  /** Applies a change of the host; the fields not given keep their value (`serverBase` is not re-read). */
+  update(next: Partial<SceneHost>): void
+  /** The loaded scene, for rendering it frame by frame (`beginExport`, `exportFrame`, `endExport`); null until the view has loaded its map. */
+  exportSource(): Replay3DExportSource | null
+  /** Removes the scene from the page and frees its page-wide registrations; a scene can then be mounted again. */
+  unmount(): void
+}
+
+let mounted = false
+
+/** buildStateOf: the gate's phase as the host reads it. */
+function buildStateOf(phase: MeshBuildPhase): { phase: string; progress?: number; error?: string } {
+  if (phase.phase === 'building') return { phase: 'building', ...(phase.progress !== undefined ? { progress: phase.progress } : {}) }
+  if (phase.phase === 'failed') return { phase: 'failed', error: phase.error }
+  return { phase: phase.phase }
+}
+
+/** The size of `el`, followed with a ResizeObserver (zero until measured). */
+function useElementSize(el: HTMLElement): { width: number; height: number } {
+  const [size, setSize] = useState(() => ({ width: el.clientWidth, height: el.clientHeight }))
+  useEffect(() => {
+    const read = () => setSize((prev) => (prev.width === el.clientWidth && prev.height === el.clientHeight ? prev : { width: el.clientWidth, height: el.clientHeight }))
+    read()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(read)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [el])
+  return size
+}
+
+function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
+  const size = useElementSize(el)
+  const gate = useMeshBuild(host.matchId, MESH_BUILD_POLL_MS, host.quality, host.autoBuild ?? false)
+  // As in the standalone page: the view mounts while the first check is still running, and a
+  // quality switched to a not-yet-built file waits for its own build.
+  const qualityAtMount = useRef(host.quality)
+  const meshReady = gate.phase.phase === 'ready' || (qualityAtMount.current === host.quality && gate.phase.phase === 'checking')
+  const variant = useVariantSource(host.matchId, host.quality)
+  const armor = useMemo<ReplayArmorSource>(() => ({ matchId: host.matchId, piecesPath: replaySpartanPiecesPath() }), [host.matchId])
+
+  const onBuildStateRef = useRef(host.onBuildState)
+  onBuildStateRef.current = host.onBuildState
+  const buildKey = JSON.stringify(buildStateOf(gate.phase))
+  useEffect(() => {
+    onBuildStateRef.current?.(JSON.parse(buildKey) as ReturnType<typeof buildStateOf>)
+  }, [buildKey])
+
+  if (!meshReady) return null
+  return (
+    <Replay3DView
+      meshPath={meshUrl(host.matchId, host.quality)}
+      variantPath={variant.path}
+      variantPending={variant.pending}
+      variantBuilding={variant.building}
+      variantPreviewPath={variant.preview}
+      variantProgress={variant.progress}
+      variantModes={variant.modes}
+      weaponsPath={serverUrl('/api/weapons')}
+      armor={armor}
+      doc={host.doc}
+      frameRef={host.frameRef as RefObject<number>}
+      viewpoint={host.followedXuid}
+      colorOfXuid={host.action.colorOfXuid}
+      locale={normalizeLocale(host.locale)}
+      width={size.width}
+      height={size.height}
+      action={host.action}
+      playWindow={host.playWindow ?? null}
+      timeLimitMs={host.timeLimitMs ?? null}
+      view={host.view}
+      cameraMode={host.cameraMode}
+      onLoadState={host.onLoadState}
+    />
+  )
+}
+
+/**
+ * mountScene mounts the 3D scene of `host` in `el` (an element with a size: the scene fills it)
+ * and returns its handle. Throws if a scene is already mounted: one scene per page.
+ */
+export function mountScene(el: HTMLElement, host: SceneHost): SceneHandle {
+  if (mounted) throw new Error('mountScene: one scene per page; unmount the mounted scene first')
+  mounted = true
+  setServerBase(host.serverBase)
+  let current = host
+  let root: Root | null = createRoot(el)
+  const render = () => root?.render(<Scene el={el} host={current} />)
+  render()
+  return {
+    update(next) {
+      if (!root) return
+      current = { ...current, ...next, serverBase: current.serverBase }
+      render()
+    },
+    exportSource() {
+      return root ? (replay3DExportEntry()?.source ?? null) : null
+    },
+    unmount() {
+      if (!root) return
+      root.unmount()
+      root = null
+      mounted = false
+    },
+  }
+}

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * embed — THE ENTRY POINT OF THE 3D SCENE FOR A HOST PAGE (the library build, `npm run build:embed`).
+ *
+ * `mountScene(el, host)` draws the replay scene of a match in `el`; the host keeps the clock, the
+ * playback bar and everything around the view. See `mountScene.tsx` for the contract.
+ */
+export { mountScene } from './mountScene'
+export type { SceneHandle, SceneHost } from './mountScene'
+export type { Replay3DExportSource, Export3dSetup, ExportSubframe3d, ExportTag3d } from '@/features/match-replay/export/replay3dExportStore'
+export type { LoadState } from '@/features/match-replay/model/loading3d_logic'
+export type { PageAction3dInputs } from '@/features/match-replay/scene3d/action3dInputs'
+export type { CameraMode3d } from '@/features/match-replay/scene3d/replayScene3d'
+export type { SceneView3d } from '@/features/match-replay/scene3d/topDownLogic'
+export type { MeshQuality } from '@/lib/api/standalone'
+export type { ReplayDocumentReady } from '@/lib/replay/replayReadyTypes'
