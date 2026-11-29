@@ -34,9 +34,8 @@ const (
 	modeOffSections      = 192
 	modeOffBoundingBoxes = 232
 
-	sectionStride      = 60   // one mesh of the Sections block
-	vertexDescStride   = 80   // one vertex buffer descriptor
-	lodOffVertexBuffer = 0x64 // the vertex buffer slots of a LOD render data record
+	sectionStride    = 60 // one mesh of the Sections block
+	vertexDescStride = 80 // one vertex buffer descriptor
 
 	// vertexUsagePosition and vertexStridePosition identify the buffer of the POSITIONS: its
 	// usage and its stride of 8 bytes (four u16, the fourth null).
