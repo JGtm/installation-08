@@ -113,6 +113,14 @@ last bit), about 60% of the size of a format-2 map.
 A format-2 GLB differs only by that encoding, so it is upgraded in place in seconds, without
 reading the game.
 
+A match's Forge variant layer (`variant.glb`) keeps only its geometry, materials and one reference per
+image: the KTX2 images live in `<data>/variant-textures/`, one file per image named by the digest of
+its source image, its class and the encoder settings (`texcompress.TextureName`), shared by every
+layer. An image already there is not encoded or written again, so a second Forge map that reuses
+textures builds faster and takes less disk. The depot is never purged: a layer whose images are
+missing from it counts as outdated and is rebuilt. A layer's own revision (`asset.extras.variantRevision`)
+is what makes the layers built before the depot rebuild once.
+
 The viewer's top bar shows a **Set up coatings** button only if the automatic step failed
 (until it succeeds, coated materials render in a neutral color and the bar shows "Coatings
 off"). With an export that is missing some materials, the bar shows "Coatings incomplete: N
@@ -196,6 +204,8 @@ Routes (all under `/api` unless noted; state-changing routes accept loopback ori
   these ids (`docs/design/camera-scripts.md`).
 - `GET /api/matches/{id}/mesh.glb` / `mesh/state`; `POST .../mesh/build`; `POST .../mesh/cancel`.
 - `GET /api/matches/{id}/variant.glb` / `variant/state`; `POST .../variant/build`.
+  `GET /api/variant-textures/{file}`: one KTX2 image of the shared texture depot the variant layers
+  name their images by (immutable, cacheable for good; any other name is a JSON `404`).
 - `GET /api/matches/{id}/spartans` (per-player armor manifests, including the equipped weapon
   coatings).
 - Auth: `POST /api/auth/login`, `GET /api/auth/state`, `POST /api/auth/logout`,
