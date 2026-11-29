@@ -158,7 +158,7 @@ func TestFetchMatchDataFailureDoesNotStopTheFilm(t *testing.T) {
 }
 
 // earlyBuildFixture is a store holding a match whose map variant and first `chunks` chunks are
-// stored and whose decode has not run: no match.json. The chunks are the repository's minifilm.
+// stored and whose decode has not run: no match.json. The chunks are the published decoder's minifilm.
 func earlyBuildFixture(t *testing.T, id string, chunks int) *store.Root {
 	t.Helper()
 	root, err := store.New(t.TempDir())
@@ -168,7 +168,7 @@ func earlyBuildFixture(t *testing.T, id string, chunks int) *store.Root {
 	chunkDir, _ := root.MatchChunksDir(id)
 	for i := 0; i < chunks; i++ {
 		name := fmt.Sprintf("chunk_%02d.bin", i)
-		raw, err := os.ReadFile(filepath.Join("..", "..", "third_party", "film-decoder", "replay", "testdata", "minifilm_fb1a1a72", name))
+		raw, err := os.ReadFile(filepath.Join(decoderMinifilm(t), name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -336,7 +336,7 @@ func TestMatchMetaForBuildPrefersTheStoredSummary(t *testing.T) {
 // map key and game build, so both compute the same variant cache key, and a layer cached under that
 // key is found by a build of either (the build has no game to read, so a cache miss would fail it).
 //
-// The repository's minifilm is cut short: its decode refuses it after reading the identity, and
+// The decoder's minifilm is cut short: its decode refuses it after reading the identity, and
 // the report it returns carries the identity read to that point.
 func TestEarlyAndOpenBuildsShareMapAndKey(t *testing.T) {
 	const id = "fb1a1a72-0000-0000-0000-000000000000"

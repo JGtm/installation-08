@@ -5,13 +5,26 @@ package build
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// miniFilmDir is the repository's minifilm: three real chunks of one film.
-var miniFilmDir = filepath.Join("..", "..", "third_party", "film-decoder", "replay", "testdata", "minifilm_fb1a1a72")
+// miniFilmDir is the published decoder's minifilm (three real chunks of one film), read from the
+// module the build already fetched: the application keeps no copy of the decoder's test data.
+func miniFilmDir(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/JGtm/halo-infinite-film-decoder").Output()
+	if err != nil {
+		t.Fatalf("locate the film decoder module: %v", err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		t.Fatal("the film decoder module has no directory")
+	}
+	return filepath.Join(dir, "replay", "testdata", "minifilm_fb1a1a72")
+}
 
 // TestIdentityOfFilmDirMatchesTheDecodeReport: for one film, the identity read from chunk_00 alone
 // is the identity the full decode reports (map name, asset id, module, game build), and a folder
@@ -19,7 +32,7 @@ var miniFilmDir = filepath.Join("..", "..", "third_party", "film-decoder", "repl
 func TestIdentityOfFilmDirMatchesTheDecodeReport(t *testing.T) {
 	// The minifilm is cut short: the decode refuses it once the identity is read, and the report it
 	// returns with that refusal carries the identity.
-	_, report, err := Build(context.Background(), Input{ChunkDir: miniFilmDir})
+	_, report, err := Build(context.Background(), Input{ChunkDir: miniFilmDir(t)})
 	if err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Fatalf("the cut-short minifilm should be refused by the decode, got %v", err)
 	}
@@ -29,7 +42,7 @@ func TestIdentityOfFilmDirMatchesTheDecodeReport(t *testing.T) {
 	}
 
 	only := t.TempDir()
-	raw, err := os.ReadFile(filepath.Join(miniFilmDir, "chunk_00.bin"))
+	raw, err := os.ReadFile(filepath.Join(miniFilmDir(t), "chunk_00.bin"))
 	if err != nil {
 		t.Fatal(err)
 	}
