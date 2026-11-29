@@ -7,6 +7,7 @@
  * decompressed transparently by the browser's `fetch`), and that match's map mesh (a GLB,
  * range-capable, or a typed 404 when it has not been built).
  */
+import { serverUrl } from './client'
 import type { ReplayDocument } from './types'
 
 /** One row of `GET /api/matches` (see `internal/store/match.go`). The new match-select
@@ -120,7 +121,7 @@ async function readErrorBody(res: Response): Promise<unknown> {
 
 /** `GET /api/matches` — the match list, newest first (server-sorted). */
 export async function fetchMatches(signal?: AbortSignal): Promise<MatchSummary[]> {
-  const res = await fetch('/api/matches', { signal })
+  const res = await fetch(serverUrl('/api/matches'), { signal })
   if (!res.ok) {
     const body = await readErrorBody(res)
     throw new ApiError(`GET /api/matches: HTTP ${res.status}`, res.status, body)
@@ -137,7 +138,7 @@ export async function fetchReplayDocument(
   matchId: string,
   signal?: AbortSignal,
 ): Promise<ReplayDocument> {
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/replay`, { signal })
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/replay`), { signal })
   if (!res.ok) {
     const body = await readErrorBody(res)
     if (res.status === 404) throw new MatchNotFoundError(matchId)
@@ -160,23 +161,23 @@ export function qualityQuery(quality?: MeshQuality): string {
 
 /** The URL of a match's map mesh GLB — relative, so it goes through the same proxy/origin. */
 export function meshUrl(matchId: string, quality?: MeshQuality): string {
-  return `/api/matches/${encodeURIComponent(matchId)}/mesh.glb${qualityQuery(quality)}`
+  return serverUrl(`/api/matches/${encodeURIComponent(matchId)}/mesh.glb${qualityQuery(quality)}`)
 }
 
 /** ambienceLayoutUrl is the match's map ambient beds layout (zones and their loops); a JSON 404
  * when the map has none yet. */
 export function ambienceLayoutUrl(matchId: string): string {
-  return `/api/matches/${encodeURIComponent(matchId)}/ambience.json`
+  return serverUrl(`/api/matches/${encodeURIComponent(matchId)}/ambience.json`)
 }
 
 /** ambienceFileUrl is one of the match's ambient loop files (a looping Ogg), listed by the layout. */
 export function ambienceFileUrl(matchId: string, file: string): string {
-  return `/api/matches/${encodeURIComponent(matchId)}/ambience/${encodeURIComponent(file)}`
+  return serverUrl(`/api/matches/${encodeURIComponent(matchId)}/ambience/${encodeURIComponent(file)}`)
 }
 
 /** calloutsUrl is the match's map named areas (`MapCallouts`); a JSON 404 when they cannot be read. */
 export function calloutsUrl(matchId: string): string {
-  return `/api/matches/${encodeURIComponent(matchId)}/callouts`
+  return serverUrl(`/api/matches/${encodeURIComponent(matchId)}/callouts`)
 }
 
 /**
@@ -214,7 +215,7 @@ function throwMeshError(res: Response, body: unknown, matchId: string, label: st
 /** `GET /api/matches/{id}/mesh/state` — the module's current build state, polled by the build
  *  panel while a build is queued or running. */
 export async function fetchMeshState(matchId: string, signal?: AbortSignal, quality?: MeshQuality): Promise<MeshStateBody> {
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/mesh/state${qualityQuery(quality)}`, { signal })
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/mesh/state${qualityQuery(quality)}`), { signal })
   const body = await readErrorBody(res)
   if (!res.ok) throwMeshError(res, body, matchId, 'GET .../mesh/state')
   return body as MeshStateBody
@@ -223,7 +224,7 @@ export async function fetchMeshState(matchId: string, signal?: AbortSignal, qual
 /** `POST /api/matches/{id}/mesh/build` — starts or joins the module's build; answers 202 with
  *  the queued/building state, or 200 with the ready state when the mesh already exists. */
 export async function requestMeshBuild(matchId: string, signal?: AbortSignal, quality?: MeshQuality): Promise<MeshStateBody> {
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/mesh/build${qualityQuery(quality)}`, {
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/mesh/build${qualityQuery(quality)}`), {
     method: 'POST',
     signal,
   })
@@ -233,7 +234,7 @@ export async function requestMeshBuild(matchId: string, signal?: AbortSignal, qu
 }
 
 export async function cancelMeshBuild(matchId: string, signal?: AbortSignal, quality?: MeshQuality): Promise<MeshStateBody> {
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/mesh/cancel${qualityQuery(quality)}`, { method: 'POST', signal })
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/mesh/cancel${qualityQuery(quality)}`), { method: 'POST', signal })
   const body = await readErrorBody(res)
   if (!res.ok) throwMeshError(res, body, matchId, 'POST .../mesh/cancel')
   return body as MeshStateBody
@@ -257,7 +258,7 @@ export function bvhUrlOf(glbUrl: string): string {
  */
 export async function fetchBVHCache(glbUrl: string, signal?: AbortSignal): Promise<ArrayBuffer | null> {
   try {
-    const res = await fetch(bvhUrlOf(glbUrl), { signal })
+    const res = await fetch(serverUrl(bvhUrlOf(glbUrl)), { signal })
     if (!res.ok) return null
     return await res.arrayBuffer()
   } catch {
@@ -272,7 +273,7 @@ export async function fetchBVHCache(glbUrl: string, signal?: AbortSignal): Promi
  */
 export async function uploadBVHCache(glbUrl: string, data: ArrayBuffer, signal?: AbortSignal): Promise<void> {
   try {
-    await fetch(bvhUrlOf(glbUrl), { method: 'PUT', body: data, signal })
+    await fetch(serverUrl(bvhUrlOf(glbUrl)), { method: 'PUT', body: data, signal })
   } catch {
     // Best-effort upload: see the doc comment above.
   }
@@ -326,7 +327,7 @@ export function normalizeAuthState(raw: unknown): AuthStateBody {
 
 /** `GET /api/auth/state` — the current sign-in state. */
 export async function fetchAuthState(signal?: AbortSignal): Promise<AuthStateBody> {
-  const res = await fetch('/api/auth/state', { signal })
+  const res = await fetch(serverUrl('/api/auth/state'), { signal })
   const body = await readErrorBody(res)
   if (!res.ok) throw new ApiError(`GET /api/auth/state: HTTP ${res.status}`, res.status, body)
   return normalizeAuthState(body)
@@ -335,7 +336,7 @@ export async function fetchAuthState(signal?: AbortSignal): Promise<AuthStateBod
 /** `POST /api/auth/login` — starts the Microsoft device-code sign-in (202 with the pending
  *  state) or reports an already-signed-in account (200, `signed_in`). */
 export async function startLogin(signal?: AbortSignal): Promise<AuthStateBody> {
-  const res = await fetch('/api/auth/login', { method: 'POST', signal })
+  const res = await fetch(serverUrl('/api/auth/login'), { method: 'POST', signal })
   const body = await readErrorBody(res)
   if (!res.ok) throw new ApiError(`POST /api/auth/login: HTTP ${res.status}`, res.status, body)
   return normalizeAuthState(body)
@@ -343,7 +344,7 @@ export async function startLogin(signal?: AbortSignal): Promise<AuthStateBody> {
 
 /** `POST /api/auth/logout` — signs out and returns the signed-out state. */
 export async function requestLogout(signal?: AbortSignal): Promise<AuthStateBody> {
-  const res = await fetch('/api/auth/logout', { method: 'POST', signal })
+  const res = await fetch(serverUrl('/api/auth/logout'), { method: 'POST', signal })
   const body = await readErrorBody(res)
   if (!res.ok) throw new ApiError(`POST /api/auth/logout: HTTP ${res.status}`, res.status, body)
   return normalizeAuthState(body)
@@ -366,7 +367,7 @@ export interface RemoteMatch {
 /** The URL of `GET /api/remote/matches`: the signed-in player's own history, or with a
  *  `gamertag` any player's (`?gamertag=`, URL-encoded). */
 export function remoteMatchesUrl(gamertag?: string | null): string {
-  return gamertag ? `/api/remote/matches?gamertag=${encodeURIComponent(gamertag)}` : '/api/remote/matches'
+  return gamertag ? serverUrl(`/api/remote/matches?gamertag=${encodeURIComponent(gamertag)}`) : serverUrl('/api/remote/matches')
 }
 
 /** `GET /api/remote/matches` — recent matches from the Halo service: the signed-in player's,
@@ -414,7 +415,7 @@ export class FetchConflictError extends ApiError {
 /** `GET /api/matches/{id}/fetch/state` — the match's current fetch/build job state, polled
  *  while a job for it is queued, downloading or building. */
 export async function fetchFetchState(matchId: string, signal?: AbortSignal): Promise<FetchStateBody> {
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/fetch/state`, { signal })
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/fetch/state`), { signal })
   const body = await readErrorBody(res)
   if (!res.ok) throw new ApiError(`GET .../fetch/state: HTTP ${res.status}`, res.status, body)
   return body as FetchStateBody
@@ -424,7 +425,7 @@ export async function fetchFetchState(matchId: string, signal?: AbortSignal): Pr
  *  server runs fetches one at a time, in FIFO order, and answers 202 with the match's
  *  snapshot (queued and its position, or its current state when already queued/in flight). */
 export async function startMatchFetch(matchId: string, signal?: AbortSignal): Promise<FetchStateBody> {
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/fetch`, {
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/fetch`), {
     method: 'POST',
     signal,
   })
@@ -474,7 +475,7 @@ export interface CoatingsStatusBody {
  *  to decide whether to show its top-bar notice. The response never carries a path or an
  *  environment value. */
 export async function fetchCoatingsStatus(signal?: AbortSignal): Promise<CoatingsStatusBody> {
-  const res = await fetch('/api/coatings/status', { signal })
+  const res = await fetch(serverUrl('/api/coatings/status'), { signal })
   const body = await readErrorBody(res)
   if (!res.ok) throw new ApiError(`GET /api/coatings/status: HTTP ${res.status}`, res.status, body)
   const raw = body as {
@@ -526,7 +527,7 @@ export class CoatingsSetupConflictError extends ApiError {
 
 /** `GET /api/coatings/setup/state` — the setup job's current stage, polled while it runs. */
 export async function fetchCoatingsSetupState(signal?: AbortSignal): Promise<CoatingsSetupStateBody> {
-  const res = await fetch('/api/coatings/setup/state', { signal })
+  const res = await fetch(serverUrl('/api/coatings/setup/state'), { signal })
   const body = await readErrorBody(res)
   if (!res.ok) throw new ApiError(`GET /api/coatings/setup/state: HTTP ${res.status}`, res.status, body)
   return body as CoatingsSetupStateBody
@@ -536,7 +537,7 @@ export async function fetchCoatingsSetupState(signal?: AbortSignal): Promise<Coa
  *  the installed game, validate it, queue the coating library rebuilds). 409 is
  *  `CoatingsSetupConflictError`. */
 export async function startCoatingsSetup(signal?: AbortSignal): Promise<CoatingsSetupStateBody> {
-  const res = await fetch('/api/coatings/setup', { method: 'POST', signal })
+  const res = await fetch(serverUrl('/api/coatings/setup'), { method: 'POST', signal })
   const body = await readErrorBody(res)
   if (res.status === 409) throw new CoatingsSetupConflictError(body)
   if (!res.ok) throw new ApiError(`POST /api/coatings/setup: HTTP ${res.status}`, res.status, body)

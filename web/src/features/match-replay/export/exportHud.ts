@@ -4,7 +4,7 @@ import { formatClock, frameToMs } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { ReplayLocale } from '../i18n/i18n'
 import { hudClock, readHud, readKillFeed, readScoreHud, prepareHud, HUD_CORNER, HUD_RULE_ALPHA, KILL_FEED_TOP_SHARE, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y } from '../model/hud3d_logic'
-import { SHIELD_CHASE_INK, SHIELD_CHASE_URL, SHIELD_QUAD_URL, shieldFlash } from '../model/shieldHud'
+import { SHIELD_CHASE_INK, shieldChaseUrl, shieldQuadUrl, shieldFlash } from '../model/shieldHud'
 import { hexRgb, shieldFloodAt, shieldFloodTint } from '../model/shieldFlood'
 import { SHIELD_BLOOM_BLUR, SHIELD_BLOOM_LAYERS, shieldBloomIntensity, shieldBloomSource } from '../model/shieldBloom'
 import { SCORE_BAR_BAND_BOTTOM, SCORE_BAR_BAND_SHARE, SCORE_BAR_BAND_TOP, SCORE_BAR_BODY_SHARE } from '../model/scoreBarBand'
@@ -22,10 +22,10 @@ import { aimHudAt, heldModelKey, RETICLE_DOT_R, RETICLE_HALO_OPACITY, RETICLE_HA
 import { buildLivesByXuid } from '../model/livesPosition'
 import { CALLOUT_LABEL, calloutName, calloutOfLivesAt, type PreparedCallouts } from '../model/mapCallouts'
 import type { HeldWeapon } from '../scene3d/redReticle3d'
-import { DAMAGE_ARC_URL, paintDamageArcs } from '../ui/damageArcPaint'
-import { paintScoreMeter, readScoreMeterMask, SCORE_METER_URL, type ScoreMeterMask } from '../ui/scoreMeter'
+import { damageArcUrl, paintDamageArcs } from '../ui/damageArcPaint'
+import { paintScoreMeter, readScoreMeterMask, scoreMeterUrl, type ScoreMeterMask } from '../ui/scoreMeter'
 import { tintedChase } from '../ui/shieldChaseArt'
-import { HEALTH_BAR_URL, SHIELD_ALERT_RGB, SHIELD_BURST_URL, SHIELD_GLOW_URL, shieldFrameFlash } from '../model/shieldAlert'
+import { healthBarUrl, SHIELD_ALERT_RGB, shieldBurstUrl, shieldGlowUrl, shieldFrameFlash } from '../model/shieldAlert'
 import { alertArtOf, paintShieldGlow, paintShieldOver, recolor, type ShieldAlertArt } from '../ui/shieldAlertPaint'
 import { ensureHudFonts, HUD_FONT_FAMILY, HUD_SCORE_FONT_FAMILY } from '../ui/hudFonts'
 import { drawRecorder, killIdsOf, ledgerId } from '../scene3d/drawRecorder3d'
@@ -78,16 +78,16 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   // The game's shield bar quad, awaited with the icons so the first exported frame has it: the
   // bar masks to the quad's alpha whenever the player's life carries shield samples (damage
   // events are not involved, so this is not gated on them, as the chase bitmap below is).
-  urls.add(SHIELD_QUAD_URL)
+  urls.add(shieldQuadUrl())
   // The game's score meter bitmap, awaited with the icons so the first exported frame fills the
   // score bars with it: the bars show whenever the document has a score timeline, damage events
   // or not, so it preloads with every build (as the quad does).
-  urls.add(SCORE_METER_URL)
+  urls.add(scoreMeterUrl())
   // The game's empty-shield glow, break burst and health strip (`model/shieldAlert`): shown with
   // the bar whenever the shield empties or drops, so they preload with every build (as the quad does).
-  urls.add(SHIELD_GLOW_URL)
-  urls.add(SHIELD_BURST_URL)
-  urls.add(HEALTH_BAR_URL)
+  urls.add(shieldGlowUrl())
+  urls.add(shieldBurstUrl())
+  urls.add(healthBarUrl())
   // The game's team emblems (the score bars' outer ends): one per camp the document's score
   // timeline names, so a document without a score layer preloads none.
   for (const team of doc.scoreTimeline?.teams ?? []) {
@@ -97,9 +97,9 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   // The game's damage-arc bitmap, awaited with the icons so the first exported frame has it
   // (only when the match has damage events: without them no arc is ever drawn).
   if (doc.damages?.length) {
-    urls.add(DAMAGE_ARC_URL)
+    urls.add(damageArcUrl())
     // The game's chase-band bitmap too: the band only ever shows right after a hit.
-    urls.add(SHIELD_CHASE_URL)
+    urls.add(shieldChaseUrl())
   }
   const images = new Map<string, HTMLImageElement>()
   // The game's HUD faces, loaded before the first frame (a canvas draws with whatever face is
@@ -138,13 +138,13 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   }
   // The alert's bitmaps recolored once, and the quad's outline in the alert red (the frame flash).
   let alertArt: ShieldAlertArt | null = null
-  const alertArtNow = () => (alertArt ??= alertArtOf(images.get(SHIELD_GLOW_URL), images.get(SHIELD_BURST_URL), images.get(HEALTH_BAR_URL)))
+  const alertArtNow = () => (alertArt ??= alertArtOf(images.get(shieldGlowUrl()), images.get(shieldBurstUrl()), images.get(healthBarUrl())))
   let redHex: CanvasImageSource | null = null
   const redHexOf = (img: HTMLImageElement) => (redHex ??= recolor(img, SHIELD_ALERT_RGB, 'solid'))
   const painted = new Map<string, HTMLCanvasElement>()
   // The score meter's mask, read once from the preloaded bitmap: the bars fill with it whenever
   // it is loaded, and fall back to the flat fill when it is not.
-  const meterImage = images.get(SCORE_METER_URL)
+  const meterImage = images.get(scoreMeterUrl())
   const meterMask: ScoreMeterMask | null = meterImage ? readScoreMeterMask(meterImage) : null
   function icon(ctx: CanvasRenderingContext2D, url: string | undefined, color: string, tinted: boolean, mirror: boolean, x: number, y: number, w: number, h: number): boolean {
     const img = url ? images.get(url) : undefined
@@ -255,7 +255,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         const deepInk = low ? mixSrgb(alertInk, 0.65) : resolveToken('replay-hud-shield-deep')
         const trackInk = resolveToken('replay-hud-shield-track')
         const rimInk = resolveToken('replay-hud-shield-rim')
-        const quadBitmap = images.get(SHIELD_QUAD_URL)
+        const quadBitmap = images.get(shieldQuadUrl())
         if (quadBitmap) {
           // QUAD MODE: the game's own 940x80 bitmap, the same layers as `ShieldBar3d`'s quad
           // mode, composed on an offscreen canvas at the bar's pixel size and masked to the
@@ -312,7 +312,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
               octx.rect((SHIELD_QUAD_CENTER - chaseHalf) * u, 0, (chaseHalf - half) * u, pixelH)
               octx.rect((SHIELD_QUAD_CENTER + half) * u, 0, (chaseHalf - half) * u, pixelH)
               octx.clip()
-              const chaseBitmap = images.get(SHIELD_CHASE_URL)
+              const chaseBitmap = images.get(shieldChaseUrl())
               if (chaseBitmap) {
                 octx.drawImage(tintedChase(chaseBitmap), 0, SHIELD_QUAD_CHASE_Y * u, pixelW, SHIELD_QUAD_CHASE_H * u)
               } else {
@@ -392,7 +392,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
             barPath()
             ctx.clip()
             ctx.globalCompositeOperation = 'lighter'
-            const chaseBitmap = images.get(SHIELD_CHASE_URL)
+            const chaseBitmap = images.get(shieldChaseUrl())
             if (chaseBitmap) {
               // The game's bitmap stretched to the bar's box, revealed by clipping to the band's
               // two x ranges: INFERRED the clip equals the game's B-threshold reveal (the ramp is
@@ -422,7 +422,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       }
       // The directional damage ring (`damageArcs`): the game's DamageArc bitmap, the same
       // layer as the live HUD (under the reticle, over the rest of the HUD).
-      if (ath.shieldState) paintDamageArcs(ctx, ath.damageArcs ?? [], { x: w / 2, y: h / 2 }, h, images.get(DAMAGE_ARC_URL))
+      if (ath.shieldState) paintDamageArcs(ctx, ath.damageArcs ?? [], { x: w / 2, y: h / 2 }, h, images.get(damageArcUrl()))
     }
     paintFeed()
     // THE STACKING OF THE LIVE HUD (`ReplayHud3d`): the kill feed, the score and the shield sit

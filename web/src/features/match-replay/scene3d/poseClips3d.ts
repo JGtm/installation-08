@@ -12,6 +12,7 @@
  * A clip loads on its first request. An id that fails is logged once and retried no sooner than
  * `RETRY_MS` later.
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 
@@ -32,7 +33,7 @@ export class PoseClips {
   /** Called after a clip finishes loading (the scene uses it to redraw). */
   onLoad?: () => void
 
-  constructor(fetchUrl: PoseFetchUrl = (id) => '/api/spartan/poses/' + encodeURIComponent(id)) {
+  constructor(fetchUrl: PoseFetchUrl = (id) => serverUrl(`/api/spartan/poses/${encodeURIComponent(id)}`)) {
     this.fetchUrl = fetchUrl
   }
 

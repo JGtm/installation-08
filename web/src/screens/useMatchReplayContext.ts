@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useMemo, useState } from 'react'
 import type { MatchHighlightEvent, MatchScoreboardRow, MatchViewHeader } from '../lib/api/types'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
@@ -31,7 +32,7 @@ export function useMatchReplayContext(matchId: string, doc: ReplayDocumentReady)
     const load = async () => {
       try {
         const query = xuid ? `?xuid=${encodeURIComponent(xuid)}` : ''
-        const response = await fetch(`/api/matches/${encodeURIComponent(matchId)}/context${query}`, { signal: controller.signal })
+        const response = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/context${query}`), { signal: controller.signal })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const data = await response.json() as ReplayContext
         if (controller.signal.aborted) return

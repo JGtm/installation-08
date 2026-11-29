@@ -12,10 +12,10 @@ import type { KillEvent } from '../../match-view/_momentum'
 import { toReplayKills } from '../model/killFeedLogic'
 import { prepareCallouts } from '../model/mapCallouts'
 import { testReplayDoc } from '../test/testDoc'
-import { SHIELD_CHASE_INK, SHIELD_QUAD_URL } from '../model/shieldHud'
+import { SHIELD_CHASE_INK, shieldQuadUrl } from '../model/shieldHud'
 import { SHIELD_BLOOM_BLUR } from '../model/shieldBloom'
 import { teamEmblemUrl } from '../model/teamEmblem'
-import { SCORE_METER_URL } from '../ui/scoreMeter'
+import { scoreMeterUrl } from '../ui/scoreMeter'
 import { createExportHud } from './exportHud'
 
 it('draws the requested player HUD without inventing an unknown player state', async () => {
@@ -89,7 +89,7 @@ const VIEW = { width: 1280, height: 720 }
 class FakeQuadFailingImage {
   onload: (() => void) | null = null
   onerror: (() => void) | null = null
-  set src(url: string) { queueMicrotask(() => (url === SHIELD_QUAD_URL ? this.onerror?.() : this.onload?.())) }
+  set src(url: string) { queueMicrotask(() => (url === shieldQuadUrl() ? this.onerror?.() : this.onload?.())) }
 }
 
 beforeEach(() => {
@@ -400,7 +400,7 @@ describe('createExportHud', () => {
       class FakeImage {
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
-        set src(url: string) { queueMicrotask(() => (url === SHIELD_QUAD_URL ? this.onerror?.() : this.onload?.())) }
+        set src(url: string) { queueMicrotask(() => (url === shieldQuadUrl() ? this.onerror?.() : this.onload?.())) }
       }
       vi.stubGlobal('Image', FakeImage)
       // The bitmap read by `tintedChase`: a canvas stub over a buffer of the bitmap's own size.
@@ -474,7 +474,7 @@ describe('createExportHud', () => {
       // On the offscreen canvas: the chase band is additive, and the quad's alpha is applied
       // as a mask with `destination-in`: the quad image is read into the boosted-alpha mask
       // canvas, and that mask is drawn over the whole box right after the mask is set.
-      const quad = made.find((img) => img.src === SHIELD_QUAD_URL)
+      const quad = made.find((img) => img.src === shieldQuadUrl())
       expect(quad).toBeDefined()
       expect(events.some((e) => e.kind === 'op' && e.name === 'drawImage' && e.args?.[0] === quad)).toBe(true)
       const maskSet = events.findIndex((e) => e.kind === 'set' && e.name === 'globalCompositeOperation' && e.value === 'destination-in')
@@ -704,7 +704,7 @@ describe('createExportHud', () => {
       class FakeImage {
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
-        set src(url: string) { queueMicrotask(() => (url === SCORE_METER_URL ? this.onerror?.() : this.onload?.())) }
+        set src(url: string) { queueMicrotask(() => (url === scoreMeterUrl() ? this.onerror?.() : this.onload?.())) }
       }
       vi.stubGlobal('Image', FakeImage)
       const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en')

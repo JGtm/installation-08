@@ -33,6 +33,7 @@
  * 2026-11-22). Equipment and power-up pads keep the item's icon. Racks and loose weapons get no
  * navpoint at all: only power weapons, which spawn on pads, carry one (Jordan, 2026-11-22).
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
@@ -118,7 +119,8 @@ export function navpointDistanceText(units: number): string {
   return `${(units * METERS_PER_UNIT).toFixed(1)}m`
 }
 
-const HUD_SET = '/static/weapons-assets/halo_infinite/hud/'
+/** The served folder of the HUD set (sprites, the presentation file), under the server base. */
+const hudSet = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/')
 
 /** The map spawner kinds whose navpoint shows the item's own icon (the "power" state). */
 const ICON_SLOTS = new Set(['power', 'powerup', 'equipment'])
@@ -137,7 +139,7 @@ function badgeOf(v: unknown): NavpointBadge | undefined {
 /** A layer of the marker drawn from one served sprite, centred on the marker. */
 function spriteEl(s: BadgeSprite): HTMLDivElement {
   const el = document.createElement('div')
-  el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(s.width)};height:${cq(s.height)};background:url("${HUD_SET}${s.file}") center / contain no-repeat;pointer-events:none;`
+  el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(s.width)};height:${cq(s.height)};background:url("${hudSet()}${s.file}") center / contain no-repeat;pointer-events:none;`
   return el
 }
 
@@ -228,7 +230,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   private async loadStyle(): Promise<void> {
     let style: NavpointStyle | null = null
     try {
-      const res = await fetch('/static/weapons-assets/halo_infinite/hud/pad-navpoint.json')
+      const res = await fetch(`${hudSet()}pad-navpoint.json`)
       if (res.ok) {
         const data = (await res.json()) as NavpointStyle | null
         if (data && data.iconWidth > 0 && data.iconHeight > 0) style = { ...data, badge: badgeOf(data.badge) }
