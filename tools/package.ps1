@@ -21,6 +21,9 @@
             docs\CHANGELOG.md
             <third-party license texts from third_party\>
             third_party\film-decoder\LICENSE, NOTICE.md   (from the published module)
+            third_party\map-images\LICENSE, NOTICE.md     (from the published module)
+            third_party\files-reader\LICENSE, NOTICE.md, ooz\NOTICE.md   (from the published module)
+            third_party\bcn\LICENSE                       (from the published module)
         dist\installation-08-<version>-windows-amd64.zip
         dist\SHA256SUMS.txt          (one SHA-256 per release file; also lists the installer with -Installer)
 
@@ -161,20 +164,42 @@ Get-ChildItem -LiteralPath $tp -Recurse -File |
         New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
         Copy-Item -LiteralPath $_.FullName -Destination $dest
     }
-# The film decoder is no longer vendored under third_party\, but the binary still embeds it
-# (AGPL-3.0): its license and notice come from the published module the build linked, and land
-# where the vendored copy's did.
-$decoderDir = (& go list -m -f '{{.Dir}}' github.com/JGtm/halo-infinite-film-decoder | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $decoderDir -or -not (Test-Path -LiteralPath $decoderDir)) {
-    throw "cannot locate the film decoder module (go list -m); its license cannot be packaged"
+# The film decoder, the map-images and files-reader modules and bcn are not vendored under
+# third_party\, but the binary still embeds them: the license and notice of each come from the
+# published module the build linked, and land where a vendored copy's would.
+function Copy-ModuleNotices {
+    param(
+        [Parameter(Mandatory = $true)][string]$ModulePath,
+        [Parameter(Mandatory = $true)][string]$Name,
+        # Also the license and notice files in the module's subfolders (files-reader: ooz\NOTICE.md).
+        [switch]$Nested
+    )
+    $dir = (& go list -m -f '{{.Dir}}' $ModulePath | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $dir -or -not (Test-Path -LiteralPath $dir)) {
+        throw "cannot locate the $Name module (go list -m $ModulePath); its license cannot be packaged"
+    }
+    $dest = Join-Path (Join-Path $pkgDir 'third_party') $Name
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    $license = Join-Path $dir 'LICENSE'
+    if (-not (Test-Path -LiteralPath $license)) { throw "the $Name module carries no LICENSE ($dir)" }
+    Copy-Item -LiteralPath $license -Destination $dest
+    $notice = Join-Path $dir 'NOTICE.md'
+    if (Test-Path -LiteralPath $notice) { Copy-Item -LiteralPath $notice -Destination $dest }
+    if ($Nested) {
+        Get-ChildItem -LiteralPath $dir -Recurse -File |
+            Where-Object { $_.Name -match '^(LICENSE|COPYING|NOTICE)' -and $_.DirectoryName.TrimEnd('\') -ne $dir.TrimEnd('\') } |
+            ForEach-Object {
+                $rel = $_.FullName.Substring($dir.Length).TrimStart('\')
+                $target = Join-Path $dest $rel
+                New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+                Copy-Item -LiteralPath $_.FullName -Destination $target
+            }
+    }
 }
-$decoderDest = Join-Path (Join-Path $pkgDir 'third_party') 'film-decoder'
-New-Item -ItemType Directory -Force -Path $decoderDest | Out-Null
-$decoderLicense = Join-Path $decoderDir 'LICENSE'
-if (-not (Test-Path -LiteralPath $decoderLicense)) { throw "the film decoder module carries no LICENSE ($decoderDir)" }
-Copy-Item -LiteralPath $decoderLicense -Destination $decoderDest
-$decoderNotice = Join-Path $decoderDir 'NOTICE.md'
-if (Test-Path -LiteralPath $decoderNotice) { Copy-Item -LiteralPath $decoderNotice -Destination $decoderDest }
+Copy-ModuleNotices -ModulePath 'github.com/JGtm/halo-infinite-film-decoder' -Name 'film-decoder'
+Copy-ModuleNotices -ModulePath 'github.com/JGtm/halo-infinite-map-images' -Name 'map-images'
+Copy-ModuleNotices -ModulePath 'github.com/JGtm/halo-infinite-files-reader' -Name 'files-reader' -Nested
+Copy-ModuleNotices -ModulePath 'github.com/woozymasta/bcn' -Name 'bcn'
 $zip = Join-Path $outDir "$name.zip"
 if (Test-Path $zip) { Remove-Item -LiteralPath $zip }
 Compress-Archive -Path $pkgDir -DestinationPath $zip

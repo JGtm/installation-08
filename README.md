@@ -138,14 +138,14 @@ release, because the version name is baked in.
 ## Credits
 
 - **[JGtm](https://github.com/JGtm)**: [LevelUp](https://github.com/JGtm/LevelUp) and its
-  published modules this project vendors and builds on:
+  published modules this project builds on:
   [halo-infinite-map-images](https://github.com/JGtm/halo-infinite-map-images) and
   [halo-infinite-files-reader](https://github.com/JGtm/halo-infinite-files-reader)
-  (GPL-3.0-only as a whole, with its vendored `ooz` decompressor; the other is AGPL-3.0), plus
+  (GPL-3.0-only as a whole, with its `ooz` decompressor; the other is AGPL-3.0), plus
   [halo-infinite-film-decoder](https://github.com/JGtm/halo-infinite-film-decoder) (AGPL-3.0) and
-  [halo-api](https://github.com/JGtm/halo-api) (used directly as Go modules, not vendored).
+  [halo-api](https://github.com/JGtm/halo-api) (all four used directly as Go modules, none vendored).
   The replay sound set was hand-produced by LevelUp. See
-  [third_party/README.md](third_party/README.md) for versions and the changes made here.
+  [third_party/README.md](third_party/README.md) for what is still vendored and where the rest went.
 - **[TheHaloArchive](https://github.com/TheHaloArchive)**: [ekur](https://github.com/TheHaloArchive/ekur)
   (Copyright (c) 2026 The Halo Archive, GPL-3.0-or-later), the coating reference for armor,
   weapon and first-person coatings: `internal/ekurport` translates parts of Ekur 1.3.1 to
@@ -157,10 +157,10 @@ release, because the version name is baked in.
   `film-decoder` maps to (its `GLOSSARY.md`, in the module). No libfilmshell code is
   included.
 - **[Gravemind2401](https://github.com/Gravemind2401)**: [Reclaimer](https://github.com/Gravemind2401/Reclaimer)
-  (GPL-3.0): several tag layouts and rules in the vendored `map-images` module were first
+  (GPL-3.0): several tag layouts and rules in the `map-images` module were first
   read from Reclaimer's sources, then independently re-measured on game files and
   reimplemented in Go. No Reclaimer code is included; see
-  `third_party/map-images/NOTICE.md`.
+  `third_party/map-images/NOTICE.md` in the release folder.
 - **[Andy Curtis](https://github.com/acurtis166)**: [SPNKr](https://github.com/acurtis166/SPNKr),
   the Python SDK for the Halo Infinite web API, whose reading of the match highlight and medal
   events the film decoder builds on. No SPNKr code is included.
