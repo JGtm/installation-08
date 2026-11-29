@@ -359,3 +359,47 @@ func TestPreemptedBuildThatIgnoresItsContextCompletes(t *testing.T) {
 		t.Fatalf("lib ran %d times, want 1 (it finished, nothing to resume)", n)
 	}
 }
+
+// TestPreemptSpeculativeBuild: a speculative build (EnqueueSpeculative) is a background build
+// like any other for the preemption: an awaited build stops it when the server declared it
+// interruptible, it goes back to the head of the background builds and stays speculative (its
+// failure is still not recorded). A request that joins it first makes it awaited: it is then
+// never stopped.
+func TestPreemptSpeculativeBuild(t *testing.T) {
+	g := newGatedBuilds()
+	r := gatedRunner(t, g, "lib", "lib2")
+
+	r.EnqueueSpeculative("lib")
+	g.recv(t, "lib")
+	r.EnqueueFirst("map")
+	g.recv(t, "map")
+	r.mu.Lock()
+	stillSpeculative := r.speculative["lib"]
+	r.mu.Unlock()
+	if !stillSpeculative {
+		t.Fatalf("the stopped speculative build lost its mark: its failure would be recorded")
+	}
+	g.release("map")
+	g.recv(t, "lib")
+	g.release("lib")
+	waitState(t, r, "lib", StateReady)
+	if n := g.runCount("lib"); n != 2 {
+		t.Fatalf("lib ran %d times, want 2 (stopped once, resumed once)", n)
+	}
+
+	// Joined by the opening: awaited, so not stopped by a later awaited build.
+	r.EnqueueSpeculative("lib2")
+	g.recv(t, "lib2")
+	r.EnqueueFirst("lib2")
+	r.EnqueueFirst("map2")
+	if s := r.Snapshot("map2"); s.State != StateQueued {
+		t.Fatalf("map2 = %s, want queued behind the awaited build", s.State)
+	}
+	g.release("lib2")
+	g.recv(t, "map2")
+	g.release("map2")
+	waitState(t, r, "map2", StateReady)
+	if n := g.runCount("lib2"); n != 1 {
+		t.Fatalf("lib2 ran %d times, want 1 (joined by the opening, never stopped)", n)
+	}
+}
