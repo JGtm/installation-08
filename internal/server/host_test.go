@@ -154,3 +154,53 @@ func TestHostRegisterWritesTheSummary(t *testing.T) {
 		t.Fatalf("a registered match without a runner or a build: %+v, want unavailable", st)
 	}
 }
+
+// blockedRunner is a runner whose builds wait until release is closed, so queued builds stay
+// queued and their order can be read.
+func blockedRunner(t *testing.T, release chan struct{}) *meshjobs.Runner {
+	t.Helper()
+	build := func(ctx context.Context, module, game, out string) (meshjobs.BuildResult, error) {
+		select {
+		case <-ctx.Done():
+			return meshjobs.BuildResult{}, ctx.Err()
+		case <-release:
+		}
+		return meshjobs.BuildResult{}, errors.New("not built in this test")
+	}
+	r, err := meshjobs.New(build, "", func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Start()
+	t.Cleanup(func() {
+		close(release)
+		r.Stop(2 * time.Second)
+	})
+	return r
+}
+
+// TestHostPrepareHighGoesAheadOfTheQueue: a High request is a player waiting, so it goes ahead of
+// the builds already queued; a Standard request is the synchronisation's and queues behind them.
+func TestHostPrepareHighGoesAheadOfTheQueue(t *testing.T) {
+	root := meshTestStore(t) // "abc" -> moda, "def" -> modb
+	jobs := blockedRunner(t, make(chan struct{}))
+	x := &Host{h: newTestHandlers(root, jobs), jobs: jobs}
+
+	jobs.Enqueue("running") // takes the runner
+	for jobs.Snapshot("running").State != meshjobs.StateBuilding {
+		time.Sleep(time.Millisecond)
+	}
+	jobs.Enqueue("first-in-line")
+	jobs.Enqueue("second-in-line")
+
+	// Standard: behind the two queued builds.
+	x.Prepare("abc", meshjobs.QualityStandard)
+	if pos := jobs.Snapshot("moda").QueuePosition; pos != 3 {
+		t.Fatalf("standard queue position = %d, want 3 (behind the queued builds)", pos)
+	}
+	// High: ahead of them.
+	x.Prepare("def", meshjobs.QualityHigh)
+	if pos := jobs.Snapshot(meshjobs.JobKey("modb", meshjobs.QualityHigh)).QueuePosition; pos != 1 {
+		t.Fatalf("high queue position = %d, want 1 (ahead of the queued builds)", pos)
+	}
+}

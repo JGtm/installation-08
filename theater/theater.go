@@ -152,8 +152,10 @@ func (h *Host) Register(ctx context.Context, m Match) error {
 	return h.s.Register(ctx, server.HostMatch{ID: m.ID, MapName: m.MapName, ModeName: m.ModeName, Chunk0: m.Chunk0})
 }
 
-// Prepare queues the match's builds at quality q behind those already queued, and returns the
-// state at once. Builds run one at a time. An unknown quality is StateFailed.
+// Prepare queues the match's builds at quality q and returns the state at once. QualityStandard
+// is the host's synchronisation and queues behind the builds already queued; QualityHigh is a
+// player waiting and goes ahead of them. Builds run one at a time. An unknown quality is
+// StateFailed.
 func (h *Host) Prepare(matchID string, q Quality) Status {
 	quality, ok := parseQuality(q)
 	if !ok {

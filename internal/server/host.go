@@ -268,12 +268,19 @@ func (x *Host) builds(id string, q meshjobs.Quality) (keys []string, ok bool) {
 	return keys, true
 }
 
-// Prepare queues the match's builds at quality q behind the builds already queued and answers
-// the state at once. It queues nothing for a match not registered or without a game.
+// Prepare queues the match's builds at quality q and answers the state at once. A Standard
+// request is the host's synchronisation: it queues behind the builds already queued. A High
+// request is a player waiting: it goes ahead of them (the map, then its variant layer), and a
+// running background build it joins becomes one someone waits on. It queues nothing for a match
+// not registered or without a game.
 func (x *Host) Prepare(id string, q meshjobs.Quality) HostStatus {
 	if keys, ok := x.builds(id, q); ok && x.jobs != nil {
 		for _, key := range keys {
-			x.jobs.Enqueue(key)
+			if q == meshjobs.QualityHigh {
+				x.jobs.EnqueueFirst(key)
+			} else {
+				x.jobs.Enqueue(key)
+			}
 		}
 	}
 	return x.Status(id, q)
