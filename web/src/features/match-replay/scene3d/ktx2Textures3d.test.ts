@@ -13,7 +13,7 @@ import { BASIS_TRANSCODER_FILES, BASIS_TRANSCODER_PATH, completeMips, createKtx2
 import { IMAGE_LIBEREE, isMergedMaterial, LayeredAtlas } from './layeredArrays3d'
 import { layeredComposition, layeredMaterial, type LayeredInfo } from './layeredMaterial'
 import { textureFacts } from './layeredMerge3d'
-import { loadLayerModel, loadMapModel } from './mapModel'
+import { loadLayerModel, loadMapModel, VARIANT_TEXTURES_BASE } from './mapModel'
 
 /** The web/ folder (this file is web/src/features/match-replay/scene3d/). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..')
@@ -52,9 +52,10 @@ function fakeKtx2(levels = 3) {
 /**
  * ktx2Glb: one square under `structure` whose layered material reads texture 0, a KTX2 image
  * (`KHR_texture_basisu`, required), and one cutout square under `decor` whose base color is the
- * same texture.
+ * same texture. With `imageUri` the image is kept outside the GLB under that name, as a variant
+ * layer built with the server's texture depot names it (no buffer view reads it).
  */
-function ktx2Glb(): ArrayBuffer {
+function ktx2Glb(imageUri?: string): ArrayBuffer {
   const bin = new ArrayBuffer(48 + 32 + 12 + 4)
   new Float32Array(bin, 0, 12).set([-1, 1, -1, 1, 1, -1, 1, 1, 1, -1, 1, 1])
   new Float32Array(bin, 48, 8).set([0, 0, 1, 0, 1, 1, 0, 1])
@@ -74,7 +75,7 @@ function ktx2Glb(): ArrayBuffer {
       { name: 'decoupe', alphaMode: 'MASK', pbrMetallicRoughness: { baseColorTexture: { index: 0 } } },
     ],
     textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }],
-    images: [{ bufferView: 3, mimeType: 'image/ktx2' }],
+    images: [imageUri === undefined ? { bufferView: 3, mimeType: 'image/ktx2' } : { uri: imageUri, mimeType: 'image/ktx2' }],
     accessors: [
       { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [-1, 1, -1], max: [1, 1, 1] },
       { bufferView: 1, componentType: 5126, count: 4, type: 'VEC2' },
@@ -207,6 +208,19 @@ describe('withKtx2', () => {
     expect(arrays[0].colorSpace).toBe(THREE.SRGBColorSpace)
     expect(arrays[0].flipY).toBe(false)
     expect(arrays[0].mipmaps?.map((l) => l.width)).toEqual([4, 2, 1])
+    layer.dispose()
+  })
+
+  it('resolves the depot images of a variant layer against the shared texture route of the server', async () => {
+    const name = `texture-${'0123456789abcdef'.repeat(2)}.ktx2`
+    const { urls, loader } = fakeKtx2()
+    const layer = await loadLayerModel(ktx2Glb(name), null, undefined, loader)
+    expect(VARIANT_TEXTURES_BASE.endsWith('/api/variant-textures/')).toBe(true)
+    // One request for the one image, at the depot route (shared by every layer), not beside the layer.
+    expect(urls).toEqual([`${VARIANT_TEXTURES_BASE}${name}`])
+    const m = meshUnder(layer.root, 'structure').material as THREE.MeshStandardMaterial
+    expect(isMergedMaterial(m)).toBe(true)
+    expect((m.userData.textures as THREE.Texture[]).some((t) => t instanceof THREE.CompressedArrayTexture)).toBe(true)
     layer.dispose()
   })
 
