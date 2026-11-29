@@ -148,7 +148,7 @@ func (h serverHandlers) handleCameraScriptGet(w http.ResponseWriter, r *http.Req
 // most 512 entries. It sets the document's name to the route's name, then writes it
 // atomically (WriteFile). A foreign Origin is a 403; a body over the cap is 413.
 func (h serverHandlers) handleCameraScriptPut(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}
@@ -218,7 +218,7 @@ func (h serverHandlers) handleCameraScriptPut(w http.ResponseWriter, r *http.Req
 // removes the one file matches\<id>\camera-scripts\<name>.json and answers 204; a script
 // that is absent is a 404 script_not_found. A foreign Origin is a 403.
 func (h serverHandlers) handleCameraScriptDelete(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

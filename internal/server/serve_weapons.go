@@ -138,7 +138,7 @@ func (h serverHandlers) serveWeaponFile(w http.ResponseWriter, r *http.Request, 
 // build and answers 202 with the state JSON. A non-loopback Origin is refused with 403. A build
 // is refused when the catalog has no map key (no map in the store and no --map flag).
 func (h serverHandlers) handleWeaponBuild(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

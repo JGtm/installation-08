@@ -33,17 +33,20 @@ import (
 // model catalog and the weapon label tables. It implements http.Handler: ServeHTTP serves
 // the static files for non-API paths and the mux for the API routes.
 type serverHandlers struct {
-	root      *store.Root
-	web       string // the --web directory, when given
-	webFS     fs.FS  // the embedded viewer, nil when the build has none
-	readOnly  bool   // when true, the server refuses every state-changing request
-	jobs      *meshjobs.Runner
-	weapKeys  weapons.Catalog
-	labelCat  weapons.LabelCatalog
-	mux       *http.ServeMux
-	remote    *remoteJobs
-	auth      *authSession
-	listCache *matchlistCache
+	root     *store.Root
+	web      string // the --web directory, when given
+	webFS    fs.FS  // the embedded viewer, nil when the build has none
+	readOnly bool   // when true, the server refuses every state-changing request
+	// allowOrigin, when set, replaces originAllowed as the rule every state-changing route asks
+	// (Options.AllowOrigin); nil keeps the loopback-only rule.
+	allowOrigin func(*http.Request) bool
+	jobs        *meshjobs.Runner
+	weapKeys    weapons.Catalog
+	labelCat    weapons.LabelCatalog
+	mux         *http.ServeMux
+	remote      *remoteJobs
+	auth        *authSession
+	listCache   *matchlistCache
 	// coatingsSetup is the in-app coatings setup job (serve_coatings_setup.go).
 	coatingsSetup *coatingsSetupJob
 	// callouts reads and caches the maps' named areas (serve_callouts.go).
@@ -305,6 +308,15 @@ func (h serverHandlers) waitForRecode(ctx context.Context, id string) {
 	}
 }
 
+// originOK says whether a state-changing request may proceed: the host's rule when it gave one,
+// originAllowed otherwise. Every state-changing route goes through this one method.
+func (h serverHandlers) originOK(r *http.Request) bool {
+	if h.allowOrigin != nil {
+		return h.allowOrigin(r)
+	}
+	return originAllowed(r)
+}
+
 // originAllowed says whether a state-changing request may come from r's Origin. A request
 // with no Origin header (a same-origin or non-browser client) is allowed; a request whose
 // Origin names a loopback host (localhost, 127.0.0.1, [::1], any port) is allowed. Any
@@ -327,7 +339,7 @@ func originAllowed(r *http.Request) bool {
 // for the match's world mesh (meshKeyOf) and answers 202 with the state JSON. A match whose
 // mesh is already on disk answers 200 ready. A non-loopback Origin is refused with 403.
 func (h serverHandlers) handleMeshBuild(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}
@@ -369,7 +381,7 @@ func (h serverHandlers) handleMeshBuild(w http.ResponseWriter, r *http.Request) 
 
 // handleMeshCancel cancels the running build of the match's world mesh (meshKeyOf).
 func (h serverHandlers) handleMeshCancel(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

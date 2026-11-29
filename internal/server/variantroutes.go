@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshbuild"
@@ -57,7 +58,27 @@ func variantPath(root *store.Root, id, name string) string {
 	return filepath.Join(filepath.Dir(meta), name)
 }
 
-var variantBuildRevision = sync.OnceValue(func() string {
+// revisionOverride is the build revision a host gave (setBuildRevision); empty when the
+// executable's own fingerprint is the revision, which is the standalone app's case.
+var revisionOverride atomic.Pointer[string]
+
+// setBuildRevision replaces the executable fingerprint in the variant cache key by the host's own
+// revision, so a host that rebuilds its executable without changing the layers' inputs keeps its
+// cache. Empty restores the fingerprint.
+func setBuildRevision(revision string) { revisionOverride.Store(&revision) }
+
+// variantBuildRevision is the build revision that enters the variant cache key: the host's when
+// it gave one, the fingerprint of the running executable otherwise.
+func variantBuildRevision() string {
+	if r := revisionOverride.Load(); r != nil && *r != "" {
+		return *r
+	}
+	return executableFingerprint()
+}
+
+// executableFingerprint is the SHA-256 of the running executable ("" when it cannot be read),
+// read once.
+var executableFingerprint = sync.OnceValue(func() string {
 	path, err := os.Executable()
 	if err != nil {
 		return ""
@@ -278,7 +299,7 @@ func (h serverHandlers) variantStateJSON(id string, snap meshjobs.Snapshot) map[
 }
 
 func (h serverHandlers) handleVariantBuild(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

@@ -125,7 +125,7 @@ func (h serverHandlers) handleMeshBVH(w http.ResponseWriter, r *http.Request) {
 // handleMeshBVHPut answers PUT /api/matches/{id}/mesh/bvh: stores the map mesh's ray-index
 // sidecar, built and serialized by the client.
 func (h serverHandlers) handleMeshBVHPut(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}
@@ -187,7 +187,7 @@ func (h serverHandlers) handleVariantBVH(w http.ResponseWriter, r *http.Request)
 // handleVariantBVHPut answers PUT /api/matches/{id}/variant/bvh: stores the variant layer's
 // ray-index sidecar.
 func (h serverHandlers) handleVariantBVHPut(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

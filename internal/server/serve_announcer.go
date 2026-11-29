@@ -98,7 +98,7 @@ func (h serverHandlers) handleAnnouncerState(w http.ResponseWriter, r *http.Requ
 // library build and answers 202 with the state JSON (200 when it is already ready). A
 // non-loopback Origin is refused with 403; the read-only mode refuses the POST before it gets here.
 func (h serverHandlers) handleAnnouncerBuild(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

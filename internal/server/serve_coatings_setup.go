@@ -60,7 +60,7 @@ type coatingsSetupJob struct {
 // 202 with its first state, or 409 while a run is in progress. A non-loopback Origin is
 // refused with 403; a server without a build queue answers 503 (the rebuilds need it).
 func (h serverHandlers) handleCoatingsSetup(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

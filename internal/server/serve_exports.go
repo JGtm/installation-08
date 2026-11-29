@@ -66,7 +66,7 @@ func (h serverHandlers) handleExportCameraPut(w http.ResponseWriter, r *http.Req
 }
 
 func (h serverHandlers) putExport(w http.ResponseWriter, r *http.Request, kind exportKind) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

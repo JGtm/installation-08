@@ -176,7 +176,7 @@ func storeMapImageURL(root *store.Root, assetID string) string {
 	return ""
 }
 func (h serverHandlers) startFetch(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, 403, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

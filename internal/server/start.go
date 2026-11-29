@@ -34,6 +34,12 @@ type Options struct {
 	MapKey string
 	// ReadOnly refuses every state-changing request.
 	ReadOnly bool
+	// AllowOrigin decides whether a state-changing request may come from the Origin it
+	// carries. Nil keeps the standalone rule: no Origin, or a loopback one.
+	AllowOrigin func(*http.Request) bool
+	// BuildRevision enters the cache key of the map variant layers in place of the running
+	// executable's fingerprint. Empty keeps the fingerprint.
+	BuildRevision string
 }
 
 // App is a started server: the handler to serve and the background work to stop.
@@ -45,6 +51,7 @@ type App struct {
 // Start builds the server over the data folder and starts its background work: the mesh
 // build queue, the startup builds and the one update check. Close stops them.
 func Start(o Options) (*App, error) {
+	setBuildRevision(o.BuildRevision)
 	root, err := store.New(o.DataDir)
 	if err != nil {
 		return nil, err
@@ -62,6 +69,11 @@ func Start(o Options) (*App, error) {
 	}
 	h := newServerHandlers(root, o.Web, jobs, weaponKeys, labelCat)
 	h.readOnly = o.ReadOnly
+	if o.AllowOrigin != nil {
+		// The routes of the mux are bound to the handler as it was when the mux was built.
+		h.allowOrigin = o.AllowOrigin
+		h.mux = h.buildMux()
+	}
 	// The job is shared by pointer, so the routes the mux already bound see the game root.
 	h.coatingsSetup.game = o.Game
 	h.callouts.game = o.Game

@@ -86,7 +86,7 @@ func (s *authSession) stateLocked() map[string]any {
 // code); otherwise the flow starts in the background and the answer is 202 as soon as the
 // address and code are known. A failed state is cleared so a new POST starts a fresh flow.
 func (h serverHandlers) runLoginRoute(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}
@@ -249,7 +249,7 @@ func storedAuthState(dir string) map[string]any {
 // authLogoutRoute cancels a pending login and removes the stored tokens, then answers the
 // signed-out state.
 func (h serverHandlers) authLogoutRoute(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

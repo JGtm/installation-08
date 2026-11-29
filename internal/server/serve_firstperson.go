@@ -105,7 +105,7 @@ func (h serverHandlers) handleFirstPersonFile(w http.ResponseWriter, r *http.Req
 // first-person library build and answers 202 with the state JSON. A non-loopback Origin is
 // refused with 403. With no match in the store the build opens the first installed map.
 func (h serverHandlers) handleFirstPersonBuild(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}

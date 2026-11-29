@@ -72,7 +72,7 @@ func (h serverHandlers) handleSpartanPiecesFile(w http.ResponseWriter, r *http.R
 // JSON. A non-loopback Origin is refused with 403. With no match in the store
 // the build opens the first installed map.
 func (h serverHandlers) handleSpartanPiecesBuild(w http.ResponseWriter, r *http.Request) {
-	if !originAllowed(r) {
+	if !h.originOK(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}
