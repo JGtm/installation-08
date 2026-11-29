@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — styles_forge.go (LOCAL-CHANGE (infinite-theater-3d)): an object's own Forge
+// Package mapexport — styles_forge.go: an object's own Forge
 // material style.
 //
 // A Forge map gives most of its objects a material of their own (`.mvar` root field 8; Fortress:
@@ -13,8 +13,6 @@
 // object's layered materials (ZonesStyle.couches); a zone it does not name keeps the material's
 // own swatch, and its grime replaces the material's style grime.
 package mapexport
-
-// LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
 	"encoding/json"
@@ -107,9 +105,9 @@ func echantillonsPaletteJeu(styles LecteurStyles) echantillonForge {
 	entrees := make(map[int32]entree, nP)
 	for i := 0; i < nP; i++ {
 		pe := po + i*mwplTailleSwatch
-		nom := int32(u32(pal.tag, pe))
+		nom := int32(u32(pal.Octets(), pe))
 		if _, deja := entrees[nom]; !deja {
-			entrees[nom] = entree{uint32(u32(pal.tag, pe+mwplOffSwatch)), uint32(u32(pal.tag, pe+mwplOffCouleur))}
+			entrees[nom] = entree{uint32(u32(pal.Octets(), pe+mwplOffSwatch)), uint32(u32(pal.Octets(), pe+mwplOffCouleur))}
 		}
 	}
 	return func(nom int32) (*Couche, bool) {

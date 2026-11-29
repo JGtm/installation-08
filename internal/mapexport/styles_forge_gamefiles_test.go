@@ -4,19 +4,22 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the game's Forge palette resolves the swatches the
+// the game's Forge palette resolves the swatches the
 // reference catalog lost (styles_forge.go).
 
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestPaletteForgeJeu : the Forge palette (mwpl 0x4FD73754) names Fortress's sandstone swatch
 // (-1773215225) and moss swatch (-422696516), which the catalog export dropped, and resolves the
 // catalog's own Mud swatch to the catalog's colors.
 func TestPaletteForgeJeu(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -25,7 +28,7 @@ func TestPaletteForgeJeu(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idx, err := NewModuleIndex(mats...)
+	idx, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Skip(err)
 	}

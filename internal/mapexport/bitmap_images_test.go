@@ -2,7 +2,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): a light whose image an object input picks (an ammo counter's
+// a light whose image an object input picks (an ammo counter's
 // digit, emissif_fonctions.go ImagesEmissives), and the strip the GLB writes for it.
 
 import (
@@ -11,6 +11,8 @@ import (
 	"image"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // The BR75's counter digit as the tag holds it: the identity function, output 0..10 (bytes read off
@@ -41,7 +43,7 @@ func TestGLBImagesEmissives(t *testing.T) {
 	const bitmap = 0x7c35f8df
 	mat := Materiau{ID: 0x678fd324, Shader: shaderIllum, Melange: MelangeAdditif,
 		Emissif: &Emissif{Couleur: [3]float32{0, 0.18, 1}, Force: 5, Bitmap: bitmap, Images: &ImagesEmissives{Entree: 0x96e4a1a4, Max: 10}}}
-	m := &MaillageMonde{Materiaux: map[uint32]Materiau{mat.ID: mat}, TexturesCouches: map[uint32]Texture{bitmap: {Image: image.NewNRGBA(image.Rect(0, 0, 40, 4))}},
+	m := &MaillageMonde{Materiaux: map[uint32]Materiau{mat.ID: mat}, TexturesCouches: map[uint32]himap.Texture{bitmap: {Image: image.NewNRGBA(image.Rect(0, 0, 40, 4))}},
 		ImagesEmissives: map[uint32]int{bitmap: 10}}
 	doc := &gltfDoc{}
 	e := ecrivainMateriaux{doc: doc, bin: &tamponGLB{}, m: m, rangs: map[uint32]int{}}

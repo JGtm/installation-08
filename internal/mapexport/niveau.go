@@ -19,8 +19,6 @@
 // 0xFFFFFFFF.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"os"
@@ -28,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 const (
@@ -74,39 +73,39 @@ func LitNiveau(cheminModuleCarte string) (Niveau, error) {
 	return litNiveau(ti)
 }
 
-func litNiveau(ti tagInfo) (Niveau, error) {
-	racine, err := ti.rootBlockIndex()
+func litNiveau(ti himap.TagInfo) (Niveau, error) {
+	racine, err := ti.RootBlockIndex()
 	if err != nil {
 		return Niveau{}, err
 	}
-	rabs, rtaille := ti.blockAbs(racine)
+	rabs, rtaille := ti.BlockAbs(racine)
 	if levlOffEtatDuMonde+refOffGlobalID+4 > rtaille {
 		return Niveau{}, fmt.Errorf("himap: %s: root block of %#x bytes", groupeScenario, rtaille)
 	}
-	out := Niveau{EtatDuMonde: idReference(ti.tag, rabs+levlOffEtatDuMonde)}
-	n := u32(ti.tag, rabs+levlChampStructures+compteTagBlock)
-	cible := ti.subBlockTarget(racine, levlChampStructures)
+	out := Niveau{EtatDuMonde: idReference(ti.Octets(), rabs+levlOffEtatDuMonde)}
+	n := u32(ti.Octets(), rabs+levlChampStructures+compteTagBlock)
+	cible := ti.SubBlockTarget(racine, levlChampStructures)
 	if n == 0 || cible < 0 {
 		return out, nil
 	}
-	abs, taille := ti.blockAbs(cible)
-	if taille != n*levlStrideStructure || abs+taille > len(ti.tag) {
+	abs, taille := ti.BlockAbs(cible)
+	if taille != n*levlStrideStructure || abs+taille > len(ti.Octets()) {
 		return Niveau{}, fmt.Errorf("himap: %s: %d structures over %#x bytes, %#x bytes expected each",
 			groupeScenario, n, taille, levlStrideStructure)
 	}
 	for k := 0; k < n; k++ {
 		o := abs + k*levlStrideStructure
-		s := StructureNiveau{BSP: idReference(ti.tag, o+levlStructureOffBSP)}
-		if u32(ti.tag, o+levlStructureChampLum+compteTagBlock) > 0 {
-			l := ti.subBlockTarget(cible, k*levlStrideStructure+levlStructureChampLum)
+		s := StructureNiveau{BSP: idReference(ti.Octets(), o+levlStructureOffBSP)}
+		if u32(ti.Octets(), o+levlStructureChampLum+compteTagBlock) > 0 {
+			l := ti.SubBlockTarget(cible, k*levlStrideStructure+levlStructureChampLum)
 			if l < 0 {
 				return Niveau{}, fmt.Errorf("himap: %s: structure %d without a light block", groupeScenario, k)
 			}
-			labs, ltaille := ti.blockAbs(l)
-			if ltaille < levlStrideLumiere || labs+ltaille > len(ti.tag) {
+			labs, ltaille := ti.BlockAbs(l)
+			if ltaille < levlStrideLumiere || labs+ltaille > len(ti.Octets()) {
 				return Niveau{}, fmt.Errorf("himap: %s: light of structure %d over %#x bytes", groupeScenario, k, ltaille)
 			}
-			s.LumiereStatique = idReference(ti.tag, labs+levlLumiereOffSTLM)
+			s.LumiereStatique = idReference(ti.Octets(), labs+levlLumiereOffSTLM)
 		}
 		out.Structures = append(out.Structures, s)
 	}

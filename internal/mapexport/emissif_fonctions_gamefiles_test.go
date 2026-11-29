@@ -4,7 +4,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the animated parameters of real Streets lights
+// the animated parameters of real Streets lights
 // (emissif_fonctions.go), as the build writes them. Expected values were read off the tags'
 // function blocks (TestSondeBlocsMateriau in sonde_emissifs_carte_research_test.go).
 
@@ -13,10 +13,13 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestAnimationsEmissivesStreets(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -25,7 +28,7 @@ func TestAnimationsEmissivesStreets(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxMat, err := NewModuleIndex(mats...)
+	idxMat, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -34,7 +37,7 @@ func TestAnimationsEmissivesStreets(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxGeo, err := NewModuleIndex(geo...)
+	idxGeo, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Skip(err)
 	}

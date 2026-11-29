@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestRepresentationsFoodGamefiles(t *testing.T) {
-	deploy, err := DeployRoot()
+	deploy, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -41,11 +43,11 @@ func TestRepresentationsFoodGamefiles(t *testing.T) {
 	t.Fatal("food absent")
 }
 
-// TestPalettesRepresentationsGamefiles (LOCAL-CHANGE (infinite-theater-3d)): Eroded Terrain E
+// TestPalettesRepresentationsGamefiles: Eroded Terrain E
 // (food -329379567) names a palette per representation on one shared rtgo; Fortress's choice
 // (-437051236) draws palette b80dd738, whose empty first slot keeps the default palette's.
 func TestPalettesRepresentationsGamefiles(t *testing.T) {
-	deploy, err := DeployRoot()
+	deploy, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -53,12 +55,12 @@ func TestPalettesRepresentationsGamefiles(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idx, err := NewModuleIndex(chemins...)
+	idx, err := himap.NewModuleIndex(chemins...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer idx.Close()
-	m, err := himodule.Open(cheminDefinitionsForge(deploy))
+	m, err := himodule.Open(himap.CheminDefinitionsForge(deploy))
 	if err != nil {
 		t.Skip(err)
 	}
@@ -86,7 +88,7 @@ func TestPalettesRepresentationsGamefiles(t *testing.T) {
 }
 
 func TestRepresentationModeGamefiles(t *testing.T) {
-	deploy, err := DeployRoot()
+	deploy, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -94,24 +96,24 @@ func TestRepresentationModeGamefiles(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idx, err := NewModuleIndex(chemins...)
+	idx, err := himap.NewModuleIndex(chemins...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer idx.Close()
 	groupe, _, ok := idx.Lookup(1235970979)
-	if !ok || groupe != GroupeBloc {
+	if !ok || groupe != himap.GroupeBloc {
 		t.Fatalf("référence bloc: %s %v", groupe, ok)
 	}
 	tag, err := idx.Extract(1235970979)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, ok := modeleDuHlmt(context.Background(), idx, tag)
-	if !ok || ref.groupe != GroupeMode {
+	ref, ok := himap.ModeleDuHlmt(context.Background(), idx, tag)
+	if !ok || ref.Groupe != himap.GroupeMode {
 		t.Fatalf("modèle: %+v %v", ref, ok)
 	}
-	if ouvreAsset(context.Background(), idx, ref.id, ref.groupe) == nil {
+	if himap.OuvreAsset(context.Background(), idx, ref.ID, ref.Groupe) == nil {
 		t.Fatal("modèle illisible")
 	}
 }

@@ -13,20 +13,23 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestSondeUV(t *testing.T) {
-	root, err := DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("installation absente : %v", err)
 	}
 	mod := filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module")
-	var b BilanCuisson
-	idx, bsp, err := ouvreBSPRetenu(&b, OptionsCuisson{RacineDeploy: root, CheminModule: mod})
+	var b himap.BilanCuisson
+	idx, bsp, err := ouvreBSPRetenu(&b, himap.OptionsCuisson{RacineDeploy: root, CheminModule: mod})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func(i *ModuleIndex) { _ = i.Close() }(idx)
+	defer func(i *himap.ModuleIndex) { _ = i.Close() }(idx)
 	f32 := func(b []byte, o int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(b[o:])) }
 	vus := map[uint32]bool{}
 	formats := map[string]int{}
@@ -41,42 +44,37 @@ func TestSondeUV(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		a, err := NewRuntimeGeoAsset(tag, blob)
+		a, err := himap.NewRuntimeGeoAsset(tag, blob)
 		if err != nil {
 			continue
 		}
 		bb := ""
-		if c := a.geo.BoundingBoxesTarget; c >= 0 {
-			abs, size := a.info.blockAbs(c)
+		if c := a.Geo().BoundingBoxesTarget; c >= 0 {
+			abs, size := a.Tag().BlockAbs(c)
 			if abs >= 0 && size >= bboxStride {
 				bb = fmt.Sprintf("bbox u[%.3f %.3f] v[%.3f %.3f]", f32(tag, abs+28), f32(tag, abs+32), f32(tag, abs+36), f32(tag, abs+40))
 			}
 		}
 		for mi := 0; mi < a.MeshCount(); mi++ {
-			l, ok := a.chooseLOD(mi)
+			l, ok := a.ChooseLOD(mi)
 			if !ok {
 				continue
 			}
 			slots := ""
 			for s := 0; s < 19; s++ {
-				v := int(int16(binary.LittleEndian.Uint16(tag[l.abs+lodOffVertexBuffer+2*s:])))
-				if v < 0 || v >= len(a.vertexDescs) {
+				d, ok := a.DescripteurTampon(l, s)
+				if !ok {
 					continue
 				}
-				abs := a.info.tag // descripteur brut : usage a +0 (Reclaimer), format a +4
-				_ = abs
-				d := a.vertexDescs[v]
 				slots += fmt.Sprintf(" [%d:fmt%d s%d n%d]", s, d.Usage, d.Stride, d.Count)
 				if s == 1 {
 					formats[fmt.Sprintf("fmt%d s%d", d.Usage, d.Stride)]++
 				}
 			}
 			if n < 12 {
-				pm := a.geo.PerMeshAbs + mi*perMeshStride
+				pm := a.Geo().PerMeshAbs + mi*perMeshStride
 				lo, hi := [2]float64{1e9, 1e9}, [2]float64{-1e9, -1e9}
-				v1 := int(int16(binary.LittleEndian.Uint16(tag[l.abs+lodOffVertexBuffer+2:])))
-				if v1 >= 0 && v1 < len(a.vertexDescs) {
-					d := a.vertexDescs[v1]
+				if d, ok := a.DescripteurTampon(l, 1); ok {
 					for k := 0; k < d.Count && d.Offset+k*d.Stride+4 <= len(blob); k++ {
 						for c := 0; c < 2; c++ {
 							q := float64(binary.LittleEndian.Uint16(blob[d.Offset+k*d.Stride+2*c:])) / quantMax

@@ -10,6 +10,7 @@ import (
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // forgeWeapon reads a typed weap reference from a Forge object definition.
@@ -29,7 +30,7 @@ func forgeWeapon(tag []byte) uint32 {
 }
 
 func openForgeWeapons() (*himap.ModuleIndex, error) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		return nil, err
 	}

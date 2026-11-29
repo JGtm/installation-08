@@ -4,8 +4,9 @@ package mapexport
 
 import (
 	"encoding/binary"
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 )
 
 func TestSelectionRepresentation(t *testing.T) {
@@ -32,7 +33,7 @@ func TestSelectionRepresentation(t *testing.T) {
 	}
 }
 
-// TestCombleTrous (LOCAL-CHANGE (infinite-theater-3d)): a representation palette's empty slot
+// TestCombleTrous: a representation palette's empty slot
 // keeps the type's default material at that rank.
 func TestCombleTrous(t *testing.T) {
 	got := combleTrous([]uint32{0xffffffff, 0x20, 0x30, 0xffffffff}, []uint32{0x1, 0x2, 0x3})

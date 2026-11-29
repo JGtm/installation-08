@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 func TestVehicleSeatAnimationsGameFiles(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -20,12 +22,12 @@ func TestVehicleSeatAnimationsGameFiles(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	a, err := himap.OuvreArsenal(root, filepath.Join(levels, "ctf_breaker", "ctf_breaker-rtx-new.module"))
+	a, err := mapexport.OuvreArsenal(root, filepath.Join(levels, "ctf_breaker", "ctf_breaker-rtx-new.module"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	m, err := a.ModeleAPeau(context.Background(), himap.ModeSpartan)
+	m, err := a.ModeleAPeau(context.Background(), mapexport.ModeSpartan)
 	if err != nil {
 		t.Fatal(err)
 	}

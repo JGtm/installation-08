@@ -13,16 +13,19 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestArsenalBR75 : le BR75 du film (weap 0x2B1824D5) sort de l'arsenal de Recharge avec ses
 // materiaux de surface dure peints, et un tag qui n'est pas une arme est refuse.
 func TestArsenalBR75(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
-	levels, err := LevelsDir("pc")
+	levels, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}

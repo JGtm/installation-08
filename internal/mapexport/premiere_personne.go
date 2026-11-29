@@ -17,13 +17,13 @@
 // quelques os d'appoint, et les animations des deux.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeGlobalesJoueur : le groupe des globales joueur, qui portent le modele des bras.
@@ -66,7 +66,7 @@ func (a *Arsenal) SourcesBras() (SourcesBras, error) {
 		if err != nil {
 			return SourcesBras{}, fmt.Errorf("%w: %s %08x: %w", ErrSansPremierePersonne, GroupeGlobalesJoueur, g, err)
 		}
-		for _, h := range dependancesDuGroupe(raw, GroupeHlmt) {
+		for _, h := range himap.DependancesDuGroupe(raw, himap.GroupeHlmt) {
 			if out.Modele != 0 && out.Modele != h {
 				return SourcesBras{}, fmt.Errorf("%w: two arm models, hlmt %08x (%s %08x) and %08x (%s %08x)",
 					ErrSansPremierePersonne, out.Modele, GroupeGlobalesJoueur, out.Globales, h, GroupeGlobalesJoueur, g)
@@ -81,7 +81,7 @@ func (a *Arsenal) SourcesBras() (SourcesBras, error) {
 	if err != nil {
 		return SourcesBras{}, fmt.Errorf("%w: hlmt %08x: %w", ErrSansPremierePersonne, out.Modele, err)
 	}
-	if out.Mode, err = dependanceUnique(raw, GroupeMode); err != nil {
+	if out.Mode, err = dependanceUnique(raw, himap.GroupeMode); err != nil {
 		return SourcesBras{}, fmt.Errorf("%w: hlmt %08x: %w", ErrSansPremierePersonne, out.Modele, err)
 	}
 	if out.Graphe, err = dependanceUnique(raw, GroupeGrapheAnimation); err != nil {
@@ -92,7 +92,7 @@ func (a *Arsenal) SourcesBras() (SourcesBras, error) {
 
 // dependanceUnique rend la seule dependance du groupe `grp` d'un tag.
 func dependanceUnique(raw []byte, grp string) (uint32, error) {
-	ds := dependancesDuGroupe(raw, grp)
+	ds := himap.DependancesDuGroupe(raw, grp)
 	if len(ds) != 1 {
 		return 0, fmt.Errorf("%d %q dependencies (exactly one expected)", len(ds), grp)
 	}
@@ -110,16 +110,16 @@ func (a *Arsenal) SourcesArme(weap uint32) (SourcesArme, error) {
 	if err != nil {
 		return SourcesArme{}, fmt.Errorf("%w: %08x: %w", ErrSansPremierePersonne, weap, err)
 	}
-	modes := dependancesDuGroupe(raw, GroupeMode)
-	graphes := dependancesDuGroupe(raw, GroupeGrapheAnimation)
+	modes := himap.DependancesDuGroupe(raw, himap.GroupeMode)
+	graphes := himap.DependancesDuGroupe(raw, GroupeGrapheAnimation)
 	var trouves []SourcesArme
-	fMode, fGraphe := fourcc(GroupeMode), fourcc(GroupeGrapheAnimation)
+	fMode, fGraphe := fourcc(himap.GroupeMode), fourcc(GroupeGrapheAnimation)
 	for o := 0; o+refTagPas+refTagOffID+4 <= len(raw); o += 4 {
 		if uint32(u32(raw, o)) != fMode || uint32(u32(raw, o+refTagPas)) != fGraphe {
 			continue
 		}
 		s := SourcesArme{Arme: weap, Mode: uint32(u32(raw, o+refTagOffID)), Graphe: uint32(u32(raw, o+refTagPas+refTagOffID)), Offset: o}
-		if slices.Contains(modes, s.Mode) && slices.Contains(graphes, s.Graphe) && a.estDuGroupe(s.Mode, GroupeMode) &&
+		if slices.Contains(modes, s.Mode) && slices.Contains(graphes, s.Graphe) && a.estDuGroupe(s.Mode, himap.GroupeMode) &&
 			a.estDuGroupe(s.Graphe, GroupeGrapheAnimation) {
 			trouves = append(trouves, s)
 		}
@@ -133,7 +133,7 @@ func (a *Arsenal) SourcesArme(weap uint32) (SourcesArme, error) {
 	return trouves[0], nil
 }
 
-// couplesAuGrapheDesDependances [LOCAL-CHANGE (infinite-theater-3d)]: the first-person block of a
+// couplesAuGrapheDesDependances: the first-person block of a
 // weapon whose inline `jmad` reference names a GlobalID no installed module indexes (the Vestige
 // Carbine, weap 3e070217: inline 78912884, absent from every map's index) while its dependency
 // table lists exactly one indexed `jmad` (d7292132: the arm bones and the weapon root under
@@ -150,13 +150,13 @@ func couplesAuGrapheDesDependances(a *Arsenal, weap uint32, raw []byte, modes, g
 		return nil
 	}
 	var out []SourcesArme
-	fMode, fGraphe := fourcc(GroupeMode), fourcc(GroupeGrapheAnimation)
+	fMode, fGraphe := fourcc(himap.GroupeMode), fourcc(GroupeGrapheAnimation)
 	for o := 0; o+refTagPas+refTagOffID+4 <= len(raw); o += 4 {
 		if uint32(u32(raw, o)) != fMode || uint32(u32(raw, o+refTagPas)) != fGraphe {
 			continue
 		}
 		mode, inline := uint32(u32(raw, o+refTagOffID)), uint32(u32(raw, o+refTagPas+refTagOffID))
-		if _, _, ok := a.geo.Lookup(inline); ok || !slices.Contains(modes, mode) || !a.estDuGroupe(mode, GroupeMode) {
+		if _, _, ok := a.geo.Lookup(inline); ok || !slices.Contains(modes, mode) || !a.estDuGroupe(mode, himap.GroupeMode) {
 			continue
 		}
 		out = append(out, SourcesArme{Arme: weap, Mode: mode, Graphe: indexes[0], Offset: o})

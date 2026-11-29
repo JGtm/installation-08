@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 const (
@@ -33,27 +35,27 @@ const (
 )
 
 func TestSondeTextures(t *testing.T) {
-	root, err := DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("installation absente : %v", err)
 	}
 	mod := filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module")
-	var b BilanCuisson
-	idx, bsp, err := ouvreBSPRetenu(&b, OptionsCuisson{RacineDeploy: root, CheminModule: mod})
+	var b himap.BilanCuisson
+	idx, bsp, err := ouvreBSPRetenu(&b, himap.OptionsCuisson{RacineDeploy: root, CheminModule: mod})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func(i *ModuleIndex) { _ = i.Close() }(idx)
+	defer func(i *himap.ModuleIndex) { _ = i.Close() }(idx)
 	chemins, _ := CheminsMateriaux(root, mod)
-	mats, err := NewModuleIndex(chemins...)
+	mats, err := himap.NewModuleIndex(chemins...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func(i *ModuleIndex) { _ = i.Close() }(mats)
+	defer func(i *himap.ModuleIndex) { _ = i.Close() }(mats)
 
 	refs := map[uint32]int{}
-	for _, in := range bsp.Instances {
-		for _, id := range in.Materiaux {
+	for _, mats := range bsp.Materiaux {
+		for _, id := range mats {
 			refs[id]++
 		}
 	}
@@ -126,18 +128,18 @@ func TestSondeTextures(t *testing.T) {
 			formats["illisible "+g]++
 			continue
 		}
-		for _, ti := range tagCandidates(tag) {
-			rb, err := ti.rootBlockIndex()
+		for _, ti := range himap.TagCandidates(tag) {
+			rb, err := ti.RootBlockIndex()
 			if err != nil {
 				continue
 			}
 			_ = rb
-			cible := ti.subBlockTarget(rb, sondeBitmapsOff)
-			if cible < 0 || cible >= ti.dataBlocks {
+			cible := ti.SubBlockTarget(rb, sondeBitmapsOff)
+			if cible < 0 || cible >= ti.NbBlocs() {
 				formats["sans bloc bitmaps"]++
 				break
 			}
-			abs, size := ti.blockAbs(cible)
+			abs, size := ti.BlockAbs(cible)
 			if abs < 0 || abs+size > len(tag) || size < sondeBitmapStride {
 				formats["bloc bitmaps hors borne"]++
 				break
@@ -168,16 +170,16 @@ func TestSondeTextures(t *testing.T) {
 				continue
 			}
 			vusTex[tx.bitmap] = true
-			tex, err := LitBitmap(idx, tx.bitmap, 512)
+			tex, err := himap.LitBitmap(idx, tx.bitmap, 512)
 			if err != nil && strings.Contains(err.Error(), "unreadable") && erreurs["detail"] < 2 {
 				erreurs["detail"]++
 				brut, _ := idx.Extract(tx.bitmap)
-				_, fe, _ := idx.entree(tx.bitmap)
-				t.Logf("bitmap %08x : %d octets, %d candidats, entree %+v, debut %s", tx.bitmap, len(brut), len(tagCandidates(brut)), fe, hexa(brut[:min(64, len(brut))]))
-				for _, ti := range tagCandidates(brut) {
-					offs, targets, e1 := ti.rootBlockRefs()
-					rb, e2 := ti.rootBlockIndex()
-					t.Logf("bitmap %08x : %d octets, root %d (%v), blocs racine %v -> %v (%v), dataBlocks %d", tx.bitmap, len(brut), rb, e2, offs, targets, e1, ti.dataBlocks)
+				_, fe, _ := idx.Entree(tx.bitmap)
+				t.Logf("bitmap %08x : %d octets, %d candidats, entree %+v, debut %s", tx.bitmap, len(brut), len(himap.TagCandidates(brut)), fe, hexa(brut[:min(64, len(brut))]))
+				for _, ti := range himap.TagCandidates(brut) {
+					offs, targets, e1 := ti.RootBlockRefs()
+					rb, e2 := ti.RootBlockIndex()
+					t.Logf("bitmap %08x : %d octets, root %d (%v), blocs racine %v -> %v (%v), dataBlocks %d", tx.bitmap, len(brut), rb, e2, offs, targets, e1, ti.NbBlocs())
 				}
 			}
 			if err != nil {
@@ -209,11 +211,11 @@ func TestSondeTextures(t *testing.T) {
 		}
 		return nil
 	})
-	large, err := NewModuleIndex(tous...)
+	large, err := himap.NewModuleIndex(tous...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func(i *ModuleIndex) { _ = i.Close() }(large)
+	defer func(i *himap.ModuleIndex) { _ = i.Close() }(large)
 	ou := map[string]int{}
 	for id := range vusTex {
 		if _, _, ok := idx.Lookup(id); ok {
@@ -238,7 +240,7 @@ func TestSondeTextures(t *testing.T) {
 	for id, m := range table {
 		if m.Decoupe != nil {
 			tag, _ := mats.Extract(id)
-			mm, fe, _ := mats.entree(id)
+			mm, fe, _ := mats.Entree(id)
 			res, _ := mm.Ressources(fe)
 			t.Logf("entree mat %08x : %+v, %d ressources", id, fe, len(res))
 			for _, r := range res {
@@ -249,25 +251,25 @@ func TestSondeTextures(t *testing.T) {
 				}
 				t.Logf("   ressource %+v err %v :%s", r, err, sb.String())
 			}
-			for _, ti := range tagCandidates(tag) {
-				offs, targets, err := ti.rootBlockRefs()
+			for _, ti := range himap.TagCandidates(tag) {
+				offs, targets, err := ti.RootBlockRefs()
 				if err != nil {
 					continue
 				}
 				for i, o := range offs {
 					if o == matOffPostprocess {
-						for champ, cible := range ti.sousBlocsParOffset(targets[i]) {
-							if cible < 0 || cible >= ti.dataBlocks {
+						for champ, cible := range ti.SousBlocsParOffset(targets[i]) {
+							if cible < 0 || cible >= ti.NbBlocs() {
 								continue
 							}
-							a, s := ti.blockAbs(cible)
+							a, s := ti.BlockAbs(cible)
 							var sb strings.Builder
 							for k := 0; k+4 <= min(s, 96); k += 4 {
 								fmt.Fprintf(&sb, " %.4g", math.Float32frombits(binary.LittleEndian.Uint32(tag[a+k:])))
 							}
 							t.Logf("  sous-bloc champ %#x : %d o :%s", champ, s, sb.String())
 						}
-						pp := ti.postprocess(targets[i])
+						pp := postprocess(ti, targets[i])
 						tx, c := pp.textures, pp.constantes
 						var sb strings.Builder
 						for k := 0; k+4 <= len(c); k += 4 {
@@ -308,22 +310,22 @@ type sondeMat struct {
 }
 
 func sondeLitMateriau(tag []byte) (sondeMat, bool) {
-	for _, ti := range tagCandidates(tag) {
-		offs, targets, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		offs, targets, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
-		rb, err := ti.rootBlockIndex()
+		rb, err := ti.RootBlockIndex()
 		if err != nil {
 			continue
 		}
-		rAbs, _ := ti.blockAbs(rb)
+		rAbs, _ := ti.BlockAbs(rb)
 		out := sondeMat{shader: uint32(u32(tag, rAbs+matOffShader+refOffGlobalID))}
 		for i, o := range offs {
 			if targets[i] < 0 {
 				continue
 			}
-			abs, size := ti.blockAbs(targets[i])
+			abs, size := ti.BlockAbs(targets[i])
 			if abs < 0 || abs+size > len(tag) {
 				continue
 			}
@@ -334,9 +336,9 @@ func sondeLitMateriau(tag []byte) (sondeMat, bool) {
 					out.params = append(out.params, sondeParam{nom: uint32(u32(tag, r)), typ: uint32(u32(tag, r+4)), bitmap: uint32(u32(tag, r+8+refOffGlobalID))})
 				}
 			case matOffPostprocess:
-				sous := ti.sousBlocsParOffset(targets[i])
-				if c, ok := sous[0]; ok && c >= 0 && c < ti.dataBlocks {
-					ta, ts := ti.blockAbs(c)
+				sous := ti.SousBlocsParOffset(targets[i])
+				if c, ok := sous[0]; ok && c >= 0 && c < ti.NbBlocs() {
+					ta, ts := ti.BlockAbs(c)
 					if ta < 0 || ta+ts > len(tag) {
 						continue
 					}

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // The piece 4a export tests compare every value Ekur writes for globals.json,
@@ -27,7 +27,7 @@ func openExportTestFixture(t *testing.T) (*TagIndex, string) {
 	if oracle == "" {
 		t.Skip("IT3D_EKUR_ORACLE not set; no Ekur oracle to compare against")
 	}
-	deploy, err := himap.DeployRoot()
+	deploy, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("no installed game to index: %v", err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 	"github.com/llampwall/infinite-theater-3d/internal/wwvorbis"
@@ -94,7 +95,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
 		return nil, err
 	}
-	paths, err := himap.GeometrySearchPathMonde(opts.GameRoot, opts.Module)
+	paths, err := mapexport.GeometrySearchPathMonde(opts.GameRoot, opts.Module)
 	if err != nil {
 		return nil, fmt.Errorf("footstepsounds: %w", err)
 	}

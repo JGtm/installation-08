@@ -22,7 +22,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // CoatingWork is one build's coating distillation: the Ekur reference read,
@@ -60,8 +60,8 @@ func OpenCoatingWork(folder string) (*CoatingWork, error) {
 // Annotate puts extras.style on a painted material (himap.AnnotateMateriauxGLB).
 func (a *CoatingWork) Annotate(ctx context.Context) func(extras map[string]any) bool {
 	return func(extras map[string]any) bool {
-		id, ok := himap.NombreJSON(extras["id"])
-		raw, painted := extras[himap.CleSurfaceBrute].(map[string]any)
+		id, ok := mapexport.NombreJSON(extras["id"])
+		raw, painted := extras[mapexport.CleSurfaceBrute].(map[string]any)
 		if !ok || !painted {
 			return false
 		}
@@ -84,7 +84,7 @@ func (a *CoatingWork) Annotate(ctx context.Context) func(extras map[string]any) 
 // mark, when not nil, is called on every raw styled material's extras that is
 // not one of those kept materials (a rig marks its weapon). A nil work writes
 // m with only the kept materials raw.
-func (a *CoatingWork) PaintableGLB(ctx context.Context, m *himap.MaillageMonde, write func() ([]byte, error),
+func (a *CoatingWork) PaintableGLB(ctx context.Context, m *mapexport.MaillageMonde, write func() ([]byte, error),
 	mark func(extras map[string]any)) ([]byte, error) {
 	keep := map[uint32]bool{}
 	for id, raw := range m.SurfacesBrutesDe {
@@ -115,8 +115,8 @@ func (a *CoatingWork) PaintableGLB(ctx context.Context, m *himap.MaillageMonde, 
 	annotate := a.Annotate(ctx)
 	styled, unstyled := map[uint32]bool{}, map[uint32]bool{}
 	note := func(extras map[string]any) bool {
-		_, raw := extras[himap.CleSurfaceBrute].(map[string]any)
-		id, ok := himap.NombreJSON(extras["id"])
+		_, raw := extras[mapexport.CleSurfaceBrute].(map[string]any)
+		id, ok := mapexport.NombreJSON(extras["id"])
 		if !ok || keep[id] {
 			return false
 		}
@@ -133,7 +133,7 @@ func (a *CoatingWork) PaintableGLB(ctx context.Context, m *himap.MaillageMonde, 
 		}
 		return changed
 	}
-	if glb, err = himap.AnnoteMateriauxGLB(glb, note); err != nil {
+	if glb, err = mapexport.AnnoteMateriauxGLB(glb, note); err != nil {
 		return nil, err
 	}
 	if len(unstyled) == 0 {
@@ -146,8 +146,8 @@ func (a *CoatingWork) PaintableGLB(ctx context.Context, m *himap.MaillageMonde, 
 	if glb, err = write(); err != nil {
 		return nil, err
 	}
-	return himap.AnnoteMateriauxGLB(glb, func(extras map[string]any) bool {
-		if id, ok := himap.NombreJSON(extras["id"]); !ok || keep[id] {
+	return mapexport.AnnoteMateriauxGLB(glb, func(extras map[string]any) bool {
+		if id, ok := mapexport.NombreJSON(extras["id"]); !ok || keep[id] {
 			return false
 		}
 		changed := annotate(extras)
@@ -201,12 +201,12 @@ func sameMasks(raw map[string]any, textures map[string]int32) bool {
 	// Mask1. The keys must match what the reader actually writes.
 	bitmaps, _ := raw["bitmaps"].(map[string]any)
 	for key, name := range map[string]string{"asg": "Asg", "masque0": "Mask0", "masque1": "Mask1"} {
-		read, _ := himap.NombreJSON(bitmaps[key])
+		read, _ := mapexport.NombreJSON(bitmaps[key])
 		ref, named := textures[name]
 		if named && read == uint32(ref) {
 			continue
 		}
-		_, published := himap.NombreJSON(raw[key])
+		_, published := mapexport.NombreJSON(raw[key])
 		if published || (named && ref != 0 && ref != -1) {
 			return false
 		}
@@ -216,7 +216,7 @@ func sameMasks(raw map[string]any, textures map[string]int32) bool {
 
 // Finish writes the common table, one file per coating and the gradient
 // images in folder; it returns the index section.
-func (a *CoatingWork) Finish(ctx context.Context, arsenal *himap.Arsenal, folder string) (*CoatingsIndex, error) {
+func (a *CoatingWork) Finish(ctx context.Context, arsenal *mapexport.Arsenal, folder string) (*CoatingsIndex, error) {
 	d := distill{ref: a.ref, styles: map[string]CoatingStyle{}, gradients: a.gradients}
 	table, perStyle, err := d.table(ctx, a.lists)
 	if err != nil {
@@ -251,7 +251,7 @@ func (a *CoatingWork) Finish(ctx context.Context, arsenal *himap.Arsenal, folder
 
 // writeSwatches writes, read from the game, the image of each gradient named
 // by the kept styles.
-func (a *CoatingWork) writeSwatches(ctx context.Context, arsenal *himap.Arsenal, folder string) error {
+func (a *CoatingWork) writeSwatches(ctx context.Context, arsenal *mapexport.Arsenal, folder string) error {
 	ids := make([]uint32, 0, len(a.gradients))
 	for id := range a.gradients {
 		ids = append(ids, id)

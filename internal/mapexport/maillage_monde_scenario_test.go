@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 func TestStructuresNommeesModuleScenario(t *testing.T) {
@@ -14,11 +16,11 @@ func TestStructuresNommeesModuleScenario(t *testing.T) {
 	geo := filepath.Join(dir, "geometrie.module")
 	carte := filepath.Join(dir, "carte.module")
 	for _, tc := range []struct {
-		opts    OptionsCuisson
+		opts    OptionsMonde
 		attendu string
 	}{
-		{OptionsCuisson{CheminModule: geo, CheminModuleCarte: carte}, carte},
-		{OptionsCuisson{CheminModule: geo}, geo},
+		{OptionsMonde{OptionsCuisson: himap.OptionsCuisson{CheminModule: geo}, CheminModuleCarte: carte}, carte},
+		{OptionsMonde{OptionsCuisson: himap.OptionsCuisson{CheminModule: geo}}, geo},
 	} {
 		_, err := structuresNommees(context.Background(), tc.opts)
 		if err == nil || !strings.Contains(err.Error(), tc.attendu) {

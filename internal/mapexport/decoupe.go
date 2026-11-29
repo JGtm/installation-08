@@ -13,6 +13,8 @@ package mapexport
 import (
 	"encoding/binary"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Disposition du postprocess (premier enregistrement) : le bloc des textures a +0 (56 o :
@@ -50,24 +52,24 @@ var rolesDecoupe = map[uint32]roleDecoupe{
 	0x14499d29: {196, -1},
 	0x5a4ba711: {196, -1},
 	0x9337a7cc: {196, -1},
-	// LOCAL-CHANGE (infinite-theater-3d): terrain decorators (grass clumps, couches_noms.go):
+	// terrain decorators (grass clumps, couches_noms.go):
 	// the cutout is the alpha of the map at slot 76 (`surface_normal_map`).
 	0xbd7bb1c4: {76, -1},
 	0xd313108e: {76, -1},
 }
 
-// nomAtlasFeuillage (LOCAL-CHANGE (infinite-theater-3d)) : the name of a foliage shader's leaf
+// nomAtlasFeuillage : the name of a foliage shader's leaf
 // atlas color map (couches_noms.go, "Atlas de feuillage"). Its alpha is the leaves' coverage
 // (measured on Fortress's bush, pine and branch atlases), so a shader that binds it is cut by
 // that alpha.
 const nomAtlasFeuillage = 0xca775400
 
-// atlasFeuillageParShader (LOCAL-CHANGE (infinite-theater-3d)) : foliage shaders that bind their
+// atlasFeuillageParShader : foliage shaders that bind their
 // leaf atlas under another name, by slot. 669c3e5e binds the bush atlas under the panel atlas's
 // name (`0xdaef076c`, slot 4): Fortress's Snow Covered Pine Bush Cluster A MP.
 var atlasFeuillageParShader = map[uint32]int{0x669c3e5e: 4}
 
-// decoupeAtlasFeuillage (LOCAL-CHANGE (infinite-theater-3d)) : the cut by the alpha of the leaf
+// decoupeAtlasFeuillage : the cut by the alpha of the leaf
 // atlas the shader binds (nomAtlasFeuillage, atlasFeuillageParShader); nil when it binds none.
 // An alpha-only cut: an atlas without transparency stays opaque (glb.go).
 func decoupeAtlasFeuillage(shader uint32, params ParametresShader, textures map[int]uint32) *Decoupe {
@@ -91,38 +93,38 @@ type postprocessLu struct {
 	textures   map[int]uint32
 	transfos   map[int]int
 	constantes []byte
-	// animes (LOCAL-CHANGE (infinite-theater-3d)): the animated parameters (emissif_fonctions.go).
+	// animes: the animated parameters (emissif_fonctions.go).
 	animes []ParametreAnime
 }
 
-func (ti tagInfo) postprocess(bloc int) postprocessLu {
-	sous := ti.sousBlocsParOffset(bloc)
+func postprocess(ti himap.TagInfo, bloc int) postprocessLu {
+	sous := ti.SousBlocsParOffset(bloc)
 	pp := postprocessLu{textures: map[int]uint32{}, transfos: map[int]int{}}
-	if abs, size, ok := ti.blocValide(sous, postOffTextures); ok {
+	if abs, size, ok := blocValide(ti, sous, postOffTextures); ok {
 		for k := 0; k+textureStride <= size; k += textureStride {
-			id := uint32(u32(ti.tag, abs+k+refOffGlobalID))
+			id := uint32(u32(ti.Octets(), abs+k+refOffGlobalID))
 			if id != 0 && id != math.MaxUint32 {
-				o := int(u16(ti.tag, abs+k+textureOffEmplace))
+				o := int(u16(ti.Octets(), abs+k+textureOffEmplace))
 				pp.textures[o] = id
-				pp.transfos[o] = int(int16(u16(ti.tag, abs+k+textureOffTransfo)))
+				pp.transfos[o] = int(int16(u16(ti.Octets(), abs+k+textureOffTransfo)))
 			}
 		}
 	}
-	if abs, size, ok := ti.blocValide(sous, postOffConstantes); ok {
-		pp.constantes = ti.tag[abs : abs+size-size%constanteStride]
+	if abs, size, ok := blocValide(ti, sous, postOffConstantes); ok {
+		pp.constantes = ti.Octets()[abs : abs+size-size%constanteStride]
 	}
-	pp.animes = ti.parametresAnimes(bloc) // LOCAL-CHANGE (infinite-theater-3d)
+	pp.animes = parametresAnimes(ti, bloc)
 	return pp
 }
 
 // blocValide resout un sous-bloc par son offset de champ et verifie qu'il tient dans le tag.
-func (ti tagInfo) blocValide(sous map[int]int, champ int) (abs, size int, ok bool) {
+func blocValide(ti himap.TagInfo, sous map[int]int, champ int) (abs, size int, ok bool) {
 	c, ok := sous[champ]
-	if !ok || c < 0 || c >= ti.dataBlocks {
+	if !ok || c < 0 || c >= ti.NbBlocs() {
 		return 0, 0, false
 	}
-	abs, size = ti.blockAbsSection(c)
-	return abs, size, abs >= 0 && size > 0 && abs+size <= len(ti.tag)
+	abs, size = ti.BlockAbsSection(c)
+	return abs, size, abs >= 0 && size > 0 && abs+size <= len(ti.Octets())
 }
 
 // decoupeDuShader applique la table : nil si le shader n'a pas de masque connu ou si le

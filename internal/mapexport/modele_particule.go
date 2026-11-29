@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — modele_particule.go (LOCAL-CHANGE (infinite-theater-3d)): the geometry of a
+// Package mapexport — modele_particule.go: the geometry of a
 // particle model (`pmdf`), the mesh a model particle draws (the Shock Rifle's electric shell).
 //
 // A `pmdf` root carries the same render geometry struct as a `mode` (Sections of 60 o, their
@@ -11,12 +11,12 @@
 // the resource section.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"encoding/binary"
 	"fmt"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeModeleParticule: the particle model tag group.
@@ -30,10 +30,10 @@ const (
 )
 
 // pmdfGeoFromTagInfo decodes a `pmdf` root the way modeGeoFromTagInfo decodes a `mode` one.
-func pmdfGeoFromTagInfo(ti tagInfo) (RuntimeGeo, error) {
-	offs, targets, err := ti.rootBlockRefs()
+func pmdfGeoFromTagInfo(ti himap.TagInfo) (himap.RuntimeGeo, error) {
+	offs, targets, err := ti.RootBlockRefs()
 	if err != nil {
-		return RuntimeGeo{}, err
+		return himap.RuntimeGeo{}, err
 	}
 	parOffset := map[int]int{}
 	for i, o := range offs {
@@ -41,17 +41,17 @@ func pmdfGeoFromTagInfo(ti tagInfo) (RuntimeGeo, error) {
 	}
 	sections, ok := parOffset[pmdfOffSections]
 	if !ok {
-		return RuntimeGeo{}, fmt.Errorf("himap: pmdf without Sections at offset %d (offsets seen: %v)", pmdfOffSections, offs)
+		return himap.RuntimeGeo{}, fmt.Errorf("himap: pmdf without Sections at offset %d (offsets seen: %v)", pmdfOffSections, offs)
 	}
-	absS, sizeS := ti.blockAbs(sections)
-	if absS < 0 || sizeS <= 0 || sizeS%sectionStride != 0 || absS+sizeS > len(ti.tag) {
-		return RuntimeGeo{}, fmt.Errorf("himap: pmdf, Sections block of size %d not a multiple of %d", sizeS, sectionStride)
+	absS, sizeS := ti.BlockAbs(sections)
+	if absS < 0 || sizeS <= 0 || sizeS%sectionStride != 0 || absS+sizeS > len(ti.Octets()) {
+		return himap.RuntimeGeo{}, fmt.Errorf("himap: pmdf, Sections block of size %d not a multiple of %d", sizeS, sectionStride)
 	}
-	absB, err := premiereBoite(ti, parOffset, pmdfOffBoundingBoxes)
+	absB, err := himap.PremiereBoite(ti, parOffset, pmdfOffBoundingBoxes)
 	if err != nil {
-		return RuntimeGeo{}, err
+		return himap.RuntimeGeo{}, err
 	}
-	return RuntimeGeo{
+	return himap.RuntimeGeo{
 		MeshCount:            sizeS / sectionStride,
 		PerMeshAbs:           -1,
 		BoundsAbs:            absB,
@@ -70,19 +70,19 @@ const vertexDescOffDonnees = 36
 // NewParticleModelAsset assembles the meshes of a `pmdf` tag. Without an external resource blob,
 // the vertex buffers the descriptor table references inside the tag are laid end to end into
 // one, and the descriptors are pointed at it.
-func NewParticleModelAsset(tag, resourceBlob []byte) (*RuntimeGeoAsset, error) {
-	a, err := nouvelAsset(tag, resourceBlob, pmdfGeoFromTagInfo, GroupeModeleParticule)
-	if err != nil || len(resourceBlob) > 0 || len(a.vertexDescs) == 0 {
+func NewParticleModelAsset(tag, resourceBlob []byte) (*himap.RuntimeGeoAsset, error) {
+	a, err := himap.NouvelAsset(tag, resourceBlob, pmdfGeoFromTagInfo, GroupeModeleParticule)
+	if err != nil || len(resourceBlob) > 0 || len(a.VertexDescs()) == 0 {
 		return a, err
 	}
-	for bi := 0; bi < a.info.dataBlocks; bi++ {
-		_, size := a.info.blockAbs(bi)
-		if size != len(a.vertexDescs)*vertexDescStride {
+	for bi := 0; bi < a.Tag().NbBlocs(); bi++ {
+		_, size := a.Tag().BlockAbs(bi)
+		if size != len(a.VertexDescs())*vertexDescStride {
 			continue
 		}
-		donnees := a.info.donneesDuChamp(bi)
+		donnees := donneesDuChamp(a.Tag(), bi)
 		var blob []byte
-		descs := append([]bufferDesc(nil), a.vertexDescs...)
+		descs := append([]himap.BufferDesc(nil), a.VertexDescs()...)
 		ok := true
 		for k := range descs {
 			b, lu := donnees[k*vertexDescStride+vertexDescOffDonnees]
@@ -94,7 +94,7 @@ func NewParticleModelAsset(tag, resourceBlob []byte) (*RuntimeGeoAsset, error) {
 			blob = append(blob, b...)
 		}
 		if ok {
-			a.blob, a.vertexDescs = blob, descs
+			a.Remplace(blob, descs)
 			return a, nil
 		}
 	}
@@ -123,29 +123,29 @@ func (a *Arsenal) ModeleDeParticule(ctx context.Context, id uint32) (*ModelePart
 	}
 	out := &ModeleParticule{}
 	for k := 0; k < asset.MeshCount(); k++ {
-		lods := asset.lods(k)
+		lods := asset.Lods(k)
 		if len(lods) == 0 {
 			continue
 		}
 		l := lods[0]
-		if l.vertexBuf < 0 || l.vertexBuf >= len(asset.vertexDescs) {
+		if l.VertexBuf < 0 || l.VertexBuf >= len(asset.VertexDescs()) {
 			continue
 		}
-		vd := asset.vertexDescs[l.vertexBuf]
-		mn, mx, okB := asset.bounds(k)
-		if vd.Usage != vertexUsagePosition || vd.Stride != vertexStridePosition || !okB || vd.Offset+vd.Size > len(asset.blob) {
+		vd := asset.VertexDescs()[l.VertexBuf]
+		mn, mx, okB := asset.Bounds(k)
+		if vd.Usage != vertexUsagePosition || vd.Stride != vertexStridePosition || !okB || vd.Offset+vd.Size > len(asset.Blob()) {
 			continue
 		}
 		base := len(out.Sommets)
 		for i := 0; i < vd.Count; i++ {
-			r := asset.blob[vd.Offset+i*vertexStridePosition:]
+			r := asset.Blob()[vd.Offset+i*vertexStridePosition:]
 			var p [3]float64
 			for ax := 0; ax < 3; ax++ {
-				p[ax] = DequantBrut(binary.LittleEndian.Uint16(r[ax*2:]), mn[ax], mx[ax])
+				p[ax] = himap.DequantBrut(binary.LittleEndian.Uint16(r[ax*2:]), mn[ax], mx[ax])
 			}
 			out.Sommets = append(out.Sommets, p)
 		}
-		uv := asset.uv(l, 0, vd.Count)
+		uv := asset.LitUV(l, 0, vd.Count)
 		for i := 0; i < vd.Count; i++ {
 			if i < len(uv) {
 				out.UV = append(out.UV, uv[i])

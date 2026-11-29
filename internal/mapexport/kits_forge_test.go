@@ -2,41 +2,16 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): tests of refs_typees.go and kits_forge.go, without game
-// files (kits_forge_gamefiles_test.go reads the installed kits).
+// Tests of kits_forge.go, without game files (kits_forge_gamefiles_test.go reads the installed
+// kits).
 
 import (
 	"encoding/binary"
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
-
-// indexFactice rend un index qui resout chaque GlobalID donne vers son groupe.
-func indexFactice(groupes map[uint32]string) *ModuleIndex {
-	idx := &ModuleIndex{chemins: []string{"factice"}, parID: map[uint32]refEntree{}}
-	for id, g := range groupes {
-		idx.parID[id] = refEntree{fichier: himodule.File{Group: g}}
-	}
-	return idx
-}
-
-// TestRefsTypees : seule une valeur suivie du fourCC de son groupe est une reference ; l'entier
-// qui tombe sur un GlobalID connu, sans fourCC, n'en est pas une.
-func TestRefsTypees(t *testing.T) {
-	idx := indexFactice(map[uint32]string{0x79: "scen", 0xfca8a400: "mach"})
-	tag := make([]byte, 0x40)
-	binary.LittleEndian.PutUint32(tag[0x04:], 0x79) // un entier de propriete
-	binary.LittleEndian.PutUint32(tag[0x10:], 0xfca8a400)
-	copy(tag[0x10+refOffGroupe:], "hcam") // fourCC ecrit a l'envers
-	if got := refsTypeesDuGroupe(tag, idx, "scen"); len(got) != 0 {
-		t.Errorf("entier pris pour une reference : %x", got)
-	}
-	if got := refsTypeesDuGroupe(tag, idx, "mach"); len(got) != 1 || got[0] != 0xfca8a400 {
-		t.Errorf("reference typee manquee : %x", got)
-	}
-}
 
 // TestPoseObjetKit : position, lacet et echelle par axe d'un record d'objet de kit.
 func TestPoseObjetKit(t *testing.T) {
@@ -60,9 +35,9 @@ func TestPoseObjetKit(t *testing.T) {
 
 // TestComposeInstance : un point du repere d'un objet de kit va a parent(local(v)).
 func TestComposeInstance(t *testing.T) {
-	parent := Instance{Scale: [3]float64{2, 2, 2}, Position: [3]float64{10, 0, 0},
+	parent := himap.Instance{Scale: [3]float64{2, 2, 2}, Position: [3]float64{10, 0, 0},
 		Forward: [3]float64{0, 1, 0}, Left: [3]float64{-1, 0, 0}, Up: [3]float64{0, 0, 1}}
-	local := Instance{Scale: [3]float64{1, 1, 3}, Position: [3]float64{1, 0, 0},
+	local := himap.Instance{Scale: [3]float64{1, 1, 3}, Position: [3]float64{1, 0, 0},
 		Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1}}
 	for _, v := range [][3]float64{{0, 0, 0}, {1, 2, 3}, {-0.5, 0.25, 1}} {
 		veut := parent.LocalToWorld(local.LocalToWorld(v))
@@ -77,7 +52,7 @@ func TestComposeInstance(t *testing.T) {
 
 // TestKitAvecMachine : un kit ne se pose que s'il compte une machine.
 func TestKitAvecMachine(t *testing.T) {
-	if kitAvecMachine([]objetKit{{groupe: "scen"}, {groupe: GroupeBloc}}) {
+	if kitAvecMachine([]objetKit{{groupe: "scen"}, {groupe: himap.GroupeBloc}}) {
 		t.Error("kit de decors pris pour un dispositif")
 	}
 	if !kitAvecMachine([]objetKit{{groupe: "scen"}, {groupe: GroupeMachine}}) {

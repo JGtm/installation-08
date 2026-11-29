@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // TestLibraryFileWhitelist — the route's whitelist admits only the library's
@@ -433,7 +433,7 @@ func TestCoatingWorkFinishPerStyle(t *testing.T) {
 	}
 	ctx := context.Background()
 	// Material 123 names style list 456 (the fixture's).
-	if !w.Annotate(ctx)(map[string]any{"id": json.Number("123"), himap.CleSurfaceBrute: map[string]any{}}) {
+	if !w.Annotate(ctx)(map[string]any{"id": json.Number("123"), mapexport.CleSurfaceBrute: map[string]any{}}) {
 		t.Fatal("material 123 not annotated with a style")
 	}
 	out := t.TempDir()
@@ -488,7 +488,7 @@ func TestCoatingWorkFinishPerStyle(t *testing.T) {
 
 // TestIndexShape — the index marshals with the field names the viewer reads.
 func TestIndexShape(t *testing.T) {
-	idx := Index{Schema: SchemaPieces, Mode: Identifier(himap.ModeSpartan), Generator: "test",
+	idx := Index{Schema: SchemaPieces, Mode: Identifier(mapexport.ModeSpartan), Generator: "test",
 		Pieces:      []PieceIndex{},
 		Attachments: []AttachmentIndex{},
 		Markers:     []MarkerIndex{},

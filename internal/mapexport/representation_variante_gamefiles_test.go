@@ -4,7 +4,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the model variant a Forge object's dynamic representation
+// the model variant a Forge object's dynamic representation
 // names (variantesRepresentations), measured on the AIMBOTZ V2 floor rectangle.
 
 import (
@@ -12,10 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestVarianteRepresentationDynamique(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -26,7 +29,7 @@ func TestVarianteRepresentationDynamique(t *testing.T) {
 		}
 		return nil
 	})
-	idx, err := NewModuleIndex(mods...)
+	idx, err := himap.NewModuleIndex(mods...)
 	if err != nil {
 		t.Skip(err)
 	}

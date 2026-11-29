@@ -46,6 +46,7 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/ekurport"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
@@ -307,8 +308,8 @@ type shotReader struct {
 // readShotEffects reads the shot effects of the weapons of keys whose barrel fires one of
 // `shotProjectiles`, and writes their files into dir. Never nil; a weapon whose shot cannot be read
 // is left out (logged).
-func readShotEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, keys []string) (*ShotTable, error) {
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+func readShotEffects(ctx context.Context, a *mapexport.Arsenal, gameRoot, module, dir string, keys []string) (*ShotTable, error) {
+	paths, err := mapexport.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
 		return nil, err
 	}
@@ -450,7 +451,7 @@ func (r shotReader) grenades(ctx context.Context, out *ShotTable) error {
 
 // effect reads the effect `id` into `effects` once (its files written), and returns its particle
 // systems as read; nil (logged) for an effect without a readable system.
-func (r shotReader) effect(ctx context.Context, id uint32, effects map[string]ShotEffect) (*himap.EffetParticules, error) {
+func (r shotReader) effect(ctx context.Context, id uint32, effects map[string]ShotEffect) (*mapexport.EffetParticules, error) {
 	fx, err := r.w.a.EffetDeParticules(id)
 	if err != nil {
 		slog.WarnContext(ctx, "shot effect without a readable system", "effect", fmt.Sprintf("%08x", id), "err", err)

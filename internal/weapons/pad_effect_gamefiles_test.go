@@ -10,16 +10,18 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // TestPadEffectFromGame pins the references in the installed tags independently of renderer support.
 func TestPadEffectFromGame(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
 	module := filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module")
-	paths, err := himap.GeometrySearchPathMonde(root, module)
+	paths, err := mapexport.GeometrySearchPathMonde(root, module)
 	if err != nil {
 		t.Fatal(err)
 	}

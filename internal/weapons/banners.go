@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -57,8 +58,8 @@ func BannerFile(name string) bool { return bannerFilePattern.MatchString(name) }
 
 // readBanners reads the banner of every weapon key and writes its images into dir. The map is
 // never nil; a weapon without a banner is left out.
-func readBanners(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, keys []string) (map[string]Banner, error) {
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+func readBanners(ctx context.Context, a *mapexport.Arsenal, gameRoot, module, dir string, keys []string) (map[string]Banner, error) {
+	paths, err := mapexport.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +87,7 @@ func readBanners(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir st
 }
 
 // bannerOfKey reads one weapon's banner and writes its images; false when it has none.
-func bannerOfKey(a *himap.Arsenal, ix *himap.ModuleIndex, key, dir string) (Banner, bool, error) {
+func bannerOfKey(a *mapexport.Arsenal, ix *himap.ModuleIndex, key, dir string) (Banner, bool, error) {
 	id, err := parseKey(key)
 	if err != nil {
 		return Banner{}, false, err
@@ -103,13 +104,13 @@ func bannerOfKey(a *himap.Arsenal, ix *himap.ModuleIndex, key, dir string) (Bann
 	if len(atts) == 0 {
 		return Banner{}, false, nil
 	}
-	attaches := make([]himap.AttacheEffet, 0, len(atts))
+	attaches := make([]mapexport.AttacheEffet, 0, len(atts))
 	for _, at := range atts {
-		attaches = append(attaches, himap.AttacheEffet{Effet: at.Effect, Marqueur: at.Marker})
+		attaches = append(attaches, mapexport.AttacheEffet{Effet: at.Effect, Marqueur: at.Marker})
 	}
 	hb, err := a.BanniereEquipe(id, attaches)
 	if err != nil {
-		if !errors.Is(err, himap.ErrSansBanniere) {
+		if !errors.Is(err, mapexport.ErrSansBanniere) {
 			slog.Warn("weapon banner unreadable", "weapon", key, "err", err)
 		}
 		return Banner{}, false, nil
@@ -138,7 +139,7 @@ func bannerOfKey(a *himap.Arsenal, ix *himap.ModuleIndex, key, dir string) (Bann
 // haloAcross is the marker's +Y, the direction a banner quad's width runs along (Halo axes).
 var haloAcross = [3]float64{0, 1, 0}
 
-func layerOf(c himap.CoucheBanniere, files []string) BannerLayer {
+func layerOf(c mapexport.CoucheBanniere, files []string) BannerLayer {
 	return BannerLayer{
 		Files: files, Width: roundRange(c.Largeur), Height: roundRange(c.Hauteur),
 		Pivot:  [2]float64{roundRange(c.Pivot[0]), roundRange(c.Pivot[1])},

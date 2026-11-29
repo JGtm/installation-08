@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestRechargeFromTheInstalledGame reads Recharge's (sgh_blueprint) named areas: 24 named
 // locations in its level tag, all shaped and named (measured 2026-11-15), Overhang among them.
 func TestRechargeFromTheInstalledGame(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("no installed game: %v", err)
 	}

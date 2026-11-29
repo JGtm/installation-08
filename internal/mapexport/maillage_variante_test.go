@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestEcartDeVariante : un volume de mort et un objet a forme sont des volumes de jeu ; un objet
@@ -14,7 +15,7 @@ import (
 // `infection_exclude` compris.
 func TestEcartDeVariante(t *testing.T) {
 	var mort int32
-	for ty := range TypesVolumesDeMort {
+	for ty := range himap.TypesVolumesDeMort {
 		mort = ty
 		break
 	}
@@ -45,8 +46,8 @@ func TestEcartDeVariante(t *testing.T) {
 // d'un autre rtgo du meme food.
 func TestPaletteApres(t *testing.T) {
 	groupes := map[uint32]string{
-		1: "food", 2: GroupeRtgo, 3: "scgt", 4: GroupePalette, 5: GroupePalette,
-		6: GroupeRtgo, 7: "scgt", 8: GroupePalette, 9: "bloc",
+		1: "food", 2: himap.GroupeRtgo, 3: "scgt", 4: GroupePalette, 5: GroupePalette,
+		6: himap.GroupeRtgo, 7: "scgt", 8: GroupePalette, 9: "bloc",
 	}
 	groupe := func(h uint32) string { return groupes[h] }
 	refs := []uint32{1, 9, 2, 3, 4, 5, 6, 7, 8}
@@ -70,38 +71,35 @@ func TestPaletteApres(t *testing.T) {
 	}
 }
 
-// TestInstanceVariante : la pose garde la position et la base de l'objet, porte la liste de
-// materiaux, et sa boite illimitee ne fait ecarter aucun triangle.
+// TestInstanceVariante : la pose garde la position et la base de l'objet,
+// et sa boite illimitee ne fait ecarter aucun triangle.
 func TestInstanceVariante(t *testing.T) {
 	o := mapvar.Object{
 		Pos:     mapvar.Vec3{X: 27.7, Y: -3.6, Z: 2.2},
 		Up:      mapvar.Vec3{Z: 1},
 		Forward: mapvar.Vec3{Y: 2},
 	}
-	in := instanceVariante(o, []uint32{0xA, 0xB}, [3]float64{})
+	in := instanceVariante(o, [3]float64{})
 	if in.Position != [3]float64{27.7, -3.6, 2.2} {
 		t.Errorf("position %v", in.Position)
 	}
 	o.Scale = &mapvar.Vec3{X: 1, Y: 1, Z: 2}
-	if p := instanceVariante(o, nil, [3]float64{0, 0, 0.4}).Position; math.Abs(p[2]-3.0) > 1e-9 {
+	if p := instanceVariante(o, [3]float64{0, 0, 0.4}).Position; math.Abs(p[2]-3.0) > 1e-9 {
 		t.Errorf("origine decalee a l'echelle : z %v, attendu 3,0", p[2])
 	}
 	if in.Forward != [3]float64{0, 1, 0} || in.Left != [3]float64{-1, 0, 0} {
 		t.Errorf("base avant %v gauche %v", in.Forward, in.Left)
 	}
-	if len(in.Materiaux) != 2 || in.Materiaux[1] != 0xB {
-		t.Errorf("materiaux %v", in.Materiaux)
-	}
 	if !math.IsInf(in.AABBMax[0], 1) || !math.IsInf(in.AABBMin[2], -1) {
 		t.Errorf("boite %v %v", in.AABBMin, in.AABBMax)
 	}
-	m := &Mesh{
+	m := &himap.Mesh{
 		Vertices:  [][3]float64{{0, 0, 0}, {100, 0, 0}, {0, 100, 0}},
 		Triangles: [][3]int{{0, 1, 2}},
-		Parts:     []PartMaillage{{Materiau: 1, Debut: 0, Compte: 1}},
+		Parts:     []himap.PartMaillage{{Materiau: 1, Debut: 0, Compte: 1}},
 	}
 	var g GroupeMaillage
-	if ecartes := g.ajoute(m, in, 0); ecartes != 0 {
+	if ecartes := g.ajoute(m, in, []uint32{0xA, 0xB}, 0); ecartes != 0 {
 		t.Fatalf("%d triangle(s) ecarte(s) par la boite", ecartes)
 	}
 	if len(g.Indices[0xB]) != 3 {

@@ -16,9 +16,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
-
-	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // BuildPieceOptions names an armor piece build's inputs.
@@ -35,7 +34,7 @@ type BuildPieceOptions struct {
 func BuildPiece(ctx context.Context, opts BuildPieceOptions, out string, announce func(mapmesh.Step)) (mapmesh.Summary, error) {
 	gameRoot := opts.GameRoot
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return mapmesh.Summary{}, fmt.Errorf("game install: %w", err)
 		}

@@ -8,7 +8,7 @@ package weapons
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 func TestBannerFile(t *testing.T) {
@@ -31,7 +31,7 @@ func TestBannerFile(t *testing.T) {
 // TestBannerLayerAxes — a layer read in Halo axes (x forward, y left, z up) lands in the GLB's
 // axes (x, z, -y): the emblem moved 0.175 along the marker's +Y runs along -Z, as does Across.
 func TestBannerLayerAxes(t *testing.T) {
-	l := layerOf(himap.CoucheBanniere{
+	l := layerOf(mapexport.CoucheBanniere{
 		Largeur: 0.2, Hauteur: 0.2, Decalage: [3]float64{0, 0.175, -0.01}, Alpha: 0.5, Additif: true,
 	}, []string{"banner-2a392328-emblem0.png"})
 	if l.Offset != [3]float64{0, -0.01, -0.175} {

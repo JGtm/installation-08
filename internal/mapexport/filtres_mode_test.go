@@ -2,13 +2,14 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): tests of filtres_mode.go, without game files.
+// tests of filtres_mode.go, without game files.
 
 import (
 	"reflect"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // exclusionsDeTest : les labels d'exclusion que les filtres de ces tests peuvent porter.
@@ -121,7 +122,7 @@ func TestMarquesDesPoses(t *testing.T) {
 func TestObjetsDeTousLesModesSontPosesEtMarques(t *testing.T) {
 	h := mapvar.LabelHash
 	const typ = 4242
-	asset := &RuntimeGeoAsset{}
+	asset := &himap.RuntimeGeoAsset{}
 	pv := &PosesVariante{
 		Geometries: []GeometrieVariante{{Maillage: GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0},

@@ -15,8 +15,6 @@
 // meme action (`moving` -> `moving:var1` -> `moving:var2`) ; l'action designe la premiere.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"strconv"
@@ -91,7 +89,7 @@ func (gs *GraphesAnimation) ClipsDeLActionDuJeu(jeu, action string) ([]ClipActio
 	return chaineDeVariantes(nom, SourceArbre, g, rang), nil
 }
 
-// EtiquetteCherchee (LOCAL-CHANGE) returns the `#<StringID>` form Cherche matches for a mode-tree
+// EtiquetteCherchee returns the `#<StringID>` form Cherche matches for a mode-tree
 // label: `nom` itself when it already is that form (a label whose text no dictionary has found),
 // the StringID of its text otherwise.
 func EtiquetteCherchee(nom string) string {

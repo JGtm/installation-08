@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-
-// Package mapexport — glb_apercu.go (LOCAL-CHANGE (infinite-theater-3d)): the preview GLB of a mesh,
+// Package mapexport — glb_apercu.go: the preview GLB of a mesh,
 // its geometry and one flat colour per material, with no image.
 //
 // A layered material draws a mix of pictures, but its first layer already says what the surface
@@ -17,6 +15,8 @@ package mapexport
 import (
 	"image"
 	"io"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // EcritGLBApercu writes the preview of `m`: EcritGLB's geometry and materials without any image.
@@ -35,7 +35,7 @@ func EcritGLBApercu(w io.Writer, m *MaillageMonde, generateur string, extras map
 // neutral colour. Only the layers the full writer would write are looked at (an opaque material,
 // a layer whose bitmap was read), so the preview paints a material exactly when the full file
 // gives it layers.
-func appliqueTeinteApercu(g *gltfMaterial, mat Materiau, textures map[uint32]Texture) {
+func appliqueTeinteApercu(g *gltfMaterial, mat Materiau, textures map[uint32]himap.Texture) {
 	if mat.Couches == nil || !mat.Opaque() {
 		return
 	}

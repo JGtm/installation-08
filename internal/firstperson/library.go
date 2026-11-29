@@ -23,7 +23,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
@@ -69,7 +70,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 		return Result{}, fmt.Errorf("first-person directory: %w", err)
 	}
 
-	a, err := himap.OuvreArsenal(gameRoot, module)
+	a, err := mapexport.OuvreArsenal(gameRoot, module)
 	if err != nil {
 		return Result{}, err
 	}
@@ -137,7 +138,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 		file, rig, err := buildRig(ctx, a, s, key, dir, dep, coats)
 		if err != nil {
 			reason := "error"
-			if errors.Is(err, himap.ErrSansPremierePersonne) {
+			if errors.Is(err, mapexport.ErrSansPremierePersonne) {
 				reason = "no_first_person"
 			}
 			slog.WarnContext(ctx, "first-person rig not written", "weapon", key, "reason", reason, "err", err)
@@ -198,7 +199,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 func ResolveModule(ctx context.Context, opts Options) (string, string, error) {
 	gameRoot := opts.GameRoot
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return "", "", fmt.Errorf("game install: %w", err)
 		}
@@ -235,7 +236,7 @@ type rigOutcome struct {
 
 // magazineSize reads the rounds the weapon's first magazine holds loaded; 0 without a magazine or
 // when its tag is unreadable.
-func magazineSize(a *himap.Arsenal, s himap.SourcesArme) int {
+func magazineSize(a *mapexport.Arsenal, s mapexport.SourcesArme) int {
 	raw, err := a.TagArme(s.Arme)
 	if err != nil {
 		return 0
@@ -251,7 +252,7 @@ func magazineSize(a *himap.Arsenal, s himap.SourcesArme) int {
 // in this run, or already on disk from a previous run) and returns its file name and index
 // entry. The file name is the content digest of the written rig, so the same index is
 // rebuilt over the same files on a resume.
-func buildRig(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme, key, dir string, dep *depot,
+func buildRig(ctx context.Context, a *mapexport.Arsenal, s mapexport.SourcesArme, key, dir string, dep *depot,
 	coats *spartanpieces.CoatingWork) (string, Rig, error) {
 	r, err := a.RigPremierePersonne(ctx, s.Arme, nil)
 	if err != nil {
@@ -264,7 +265,7 @@ func buildRig(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme, key, d
 	// third-person model.
 	painted, err := coats.PaintableGLB(ctx, r.Modele.Maillage, func() ([]byte, error) {
 		var buf bytes.Buffer
-		err := himap.EcritGLBPeauAnime(&buf, r.Modele, r.Clips, generatorLibrary, extras)
+		err := mapexport.EcritGLBPeauAnime(&buf, r.Modele, r.Clips, generatorLibrary, extras)
 		return buf.Bytes(), err
 	}, func(extras map[string]any) { extras[RigWeaponKey] = true })
 	if err != nil {
@@ -278,7 +279,7 @@ func buildRig(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme, key, d
 	if err != nil {
 		return "", Rig{}, fmt.Errorf("ktx2: %w", err)
 	}
-	glb, _, err := himap.ExterniseImagesGLB(painted, dep.store)
+	glb, _, err := mapexport.ExterniseImagesGLB(painted, dep.store)
 	if err != nil {
 		return "", Rig{}, err
 	}
@@ -293,7 +294,7 @@ func buildRig(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme, key, d
 
 // rigIndex returns a rig's index entry: the skeleton and triangle digest, the rest pose
 // (when the graph carries an idle clip), and one clip per distinct animation.
-func rigIndex(r *himap.RigPremierePersonne, file string) Rig {
+func rigIndex(r *mapexport.RigPremierePersonne, file string) Rig {
 	out := Rig{
 		File:        file,
 		Bones:       len(r.Modele.Noeuds),
@@ -308,7 +309,7 @@ func rigIndex(r *himap.RigPremierePersonne, file string) Rig {
 	if pos, forward, ok := r.ArmeEnAttente(); ok {
 		out.IdleWeapon = &Pose{Position: axesGLTFFirstPerson(pos), Forward: axesGLTFFirstPerson(forward)}
 	}
-	firstByClip := map[string]himap.ActionRig{}
+	firstByClip := map[string]mapexport.ActionRig{}
 	for _, ac := range r.Actions {
 		if _, seen := firstByClip[ac.Clip]; !seen {
 			firstByClip[ac.Clip] = ac
@@ -316,13 +317,13 @@ func rigIndex(r *himap.RigPremierePersonne, file string) Rig {
 	}
 	for _, c := range r.Clips {
 		an, ac := c.Clip.Animation, firstByClip[c.Nom]
-		frameRate := himap.CadenceAnimation(an)
+		frameRate := mapexport.CadenceAnimation(an)
 		out.Clips = append(out.Clips, Clip{
 			Name:            c.Nom,
 			Action:          ac.Action,
 			Variant:         ac.Variante,
-			Type:            himap.NomTypeAnimation(an.Type),
-			Overlay:         an.Type == himap.AnimationSurcouche,
+			Type:            mapexport.NomTypeAnimation(an.Type),
+			Overlay:         an.Type == mapexport.AnimationSurcouche,
 			FrameCount:      c.Clip.Images,
 			FrameRate:       frameRate,
 			DurationSeconds: float64(c.Clip.Images) / float64(frameRate),
@@ -339,7 +340,7 @@ func rigIndex(r *himap.RigPremierePersonne, file string) Rig {
 // effect emits at (the library's shot_effects) on its first-person model:
 // the rig carries that model's nodes as bones of the same name, and a bone's local frame is its
 // node's in GLB axes (the rig conjugates every node pose by the axis change). Never nil.
-func effectMarkers(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme) []EffectMarker {
+func effectMarkers(ctx context.Context, a *mapexport.Arsenal, s mapexport.SourcesArme) []EffectMarker {
 	out := []EffectMarker{}
 	raw, err := a.TagArme(s.Arme)
 	if err != nil {

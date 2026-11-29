@@ -6,8 +6,9 @@ come from the game's own tags or shader bytecode, never tuned by eye.
 
 ## Tools
 
-- Tag readers: `third_party/map-images/himap` (`meilleurTagInfo`, `rootBlockIndex`,
-  `subBlockTarget(block, recordIndex*stride + fieldOffset)`, `blockAbs`, `donneesDuChamp`) and
+- Tag readers: the `himap` package of the published map-images module (`MeilleurTagInfo`,
+  `RootBlockIndex`, `SubBlockTarget(block, recordIndex*stride + fieldOffset)`, `BlockAbs`) and
+  `donneesDuChamp` of `internal/mapexport`, and
   `internal/ekurport` (`ParseTag`, `Root`, `Block`, `U8`, `Bytes`, `TagRef`).
 - Community tag layouts (field names and order): Z-15 Halo-Infinite-Tag-Editor,
   `gh api repos/Z-15/Halo-Infinite-Tag-Editor/contents/Halo-Infinite-Tag-Editor/Tag_Structures/<group>.xml -H "Accept: application/vnd.github.raw"`.
@@ -50,7 +51,7 @@ A generator's float4 property descriptor in the material constants
 
 ## Effects (`effe`)
 
-`third_party/map-images/himap/lens_flare.go` `EffectEventsOf`:
+`internal/mapexport/lens_flare.go` `EffectEventsOf`:
 - root +0x24 flags (bit 6 force looping); levels of detail at +0x5c (140 bytes each, camera range
   at +36, flags at +74: bit 0 non-rendering, bit 1 events in parallel);
 - events at level +0x64 (0x5c bytes: delay bounds +0x0c, duration bounds +0x14, parts +0x20);

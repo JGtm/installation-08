@@ -17,7 +17,7 @@ import (
 	"strings"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 var modeNameWords = regexp.MustCompile(`[^a-z0-9]+`)
@@ -48,9 +48,9 @@ var modeLabelStems = []struct {
 // ModeFilters returns the mode labels the game variant `mode` activates. A mode without
 // objective objects (Slayer) or an unknown one activates none: the viewer then hides every
 // object that only exists in some mode.
-func ModeFilters(mode string) himap.FiltresMode {
+func ModeFilters(mode string) mapexport.FiltresMode {
 	name := " " + modeNameWords.ReplaceAllString(strings.ToLower(mode), " ") + " "
-	f := himap.FiltresMode{Inclus: map[int32]bool{}, Exclus: map[int32]bool{}}
+	f := mapexport.FiltresMode{Inclus: map[int32]bool{}, Exclus: map[int32]bool{}}
 	for _, m := range modeLabelStems {
 		if !hasAnyWord(name, m.words) {
 			continue

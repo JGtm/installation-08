@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
 // Package mapexport — glb_decorateurs.go : scattered decorators as GPU instances
-// (LOCAL-CHANGE (infinite-theater-3d), see decorateurs_pose.go).
+// (see decorateurs_pose.go).
 //
 // Each carpet is one mesh and one node carrying EXT_mesh_gpu_instancing: per clump a
 // TRANSLATION, a ROTATION (quaternion about the up axis) and a uniform SCALE, in glTF axes.

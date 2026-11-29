@@ -17,7 +17,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // GameRootFound says whether a game install is resolvable for gameRoot (an explicit path
@@ -30,7 +30,7 @@ func GameRootFound(gameRoot string) bool {
 		}
 		return false
 	}
-	_, err := himap.DeployRoot()
+	_, err := gameroot.DeployRoot()
 	return err == nil
 }
 
@@ -41,7 +41,7 @@ func moduleRoot(gameRoot string) string {
 	if gameRoot != "" {
 		return gameRoot
 	}
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		return ""
 	}

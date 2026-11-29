@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — glb_poses.go (LOCAL-CHANGE (infinite-theater-3d)): a variant layer's
+// Package mapexport — glb_poses.go: a variant layer's
 // placements in the GLB (maillage_variante_poses.go).
 //
 // Each geometry's vertices and indices are written once. A glTF mesh is one geometry under one
@@ -15,6 +15,8 @@ package mapexport
 import (
 	"fmt"
 	"strings"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // geometrieGLB is a geometry's accessors once written: its vertex attributes, and its index
@@ -42,7 +44,7 @@ func ajoutePosesVariante(doc *gltfDoc, bin *tamponGLB, pv *PosesVariante, rangMa
 		}
 		mesh := meshDePose(doc, pv, p, ecrites[p.Geometrie], rangMateriau, meshes)
 		noeud := gltfNode{Name: nomGroupePose(g.Ombre), Mesh: &mesh}
-		// LOCAL-CHANGE: optional Forge object identity for diagnostic builds.
+		// Optional Forge object identity for diagnostic builds.
 		if p.Objet >= 0 && p.Objet < len(pv.DebugObjects) {
 			o := pv.DebugObjects[p.Objet]
 			noeud.Name = fmt.Sprintf("%s mvar=%d type=%d", noeud.Name, o.Index, o.TypeID)
@@ -109,7 +111,7 @@ func meshDePose(doc *gltfDoc, pv *PosesVariante, p PoseVariante, g *geometrieGLB
 // matriceGLTF returns the pose `in` (Instance.LocalToWorld, Halo axes) as a column-major glTF
 // matrix in glTF axes. With C(x, y, z) = (x, z, -y), the glTF matrix is C·M·C⁻¹: its columns are
 // C of the forward column, C of the up column, minus C of the left column, and C of the position.
-func matriceGLTF(in Instance) *[16]float32 {
+func matriceGLTF(in himap.Instance) *[16]float32 {
 	c := func(v [3]float64, s float64) [3]float32 {
 		return [3]float32{float32(v[0] * s), float32(v[2] * s), float32(-v[1] * s)}
 	}

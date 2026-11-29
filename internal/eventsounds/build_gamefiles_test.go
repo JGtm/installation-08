@@ -11,14 +11,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestBuildFromTheInstalledGame extracts every event sound of the installed game: nothing is
 // missing, every take is a real Ogg file, and each has the measured duration this package's
 // table was confirmed against (within the repack's own rounding).
 func TestBuildFromTheInstalledGame(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("no installed game: %v", err)
 	}

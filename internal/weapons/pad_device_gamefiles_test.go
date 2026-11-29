@@ -15,17 +15,19 @@ import (
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/ekurport"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
 func padIndexes(t *testing.T) (*himap.ModuleIndex, *himap.ModuleIndex) {
 	t.Helper()
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
 	mod := filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module")
-	paths, err := himap.GeometrySearchPathMonde(root, mod)
+	paths, err := mapexport.GeometrySearchPathMonde(root, mod)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +36,7 @@ func padIndexes(t *testing.T) (*himap.ModuleIndex, *himap.ModuleIndex) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = geo.Close() })
-	paths, err = himap.CheminsMateriaux(root, mod)
+	paths, err = mapexport.CheminsMateriaux(root, mod)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,11 +64,11 @@ func TestPadDeviceMaterialsFromGame(t *testing.T) {
 	if !ok || group != "mode" || id != 0xec6cf1a4 {
 		t.Fatalf("device model %s %08x %v", group, id, ok)
 	}
-	gameRoot, err := himap.DeployRoot()
+	gameRoot, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := himap.OuvreArsenal(gameRoot, filepath.Join(gameRoot, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
+	a, err := mapexport.OuvreArsenal(gameRoot, filepath.Join(gameRoot, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +101,7 @@ func TestPadDeviceMaterialsFromGame(t *testing.T) {
 			t.Errorf("model material %d = %08x", i, got)
 		}
 	}
-	table, missing := himap.LitMateriaux(mats, geo, ids)
+	table, missing := mapexport.LitMateriaux(mats, geo, ids)
 	if missing != 0 {
 		t.Fatalf("%d materials unreadable", missing)
 	}
@@ -186,14 +188,14 @@ func TestPadCheapLightsFromGame(t *testing.T) {
 			t.Errorf("light %08x color changed", id)
 		}
 	}
-	f, err := himap.DecodeMappingFunction(intensity)
+	f, err := mapexport.DecodeMappingFunction(intensity)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f.Type != 3 || len(f.Periodic) != 1 || f.Min != 0.4 || f.Max != 0.5 || f.Periodic[0].Onde != 9 || f.Periodic[0].Frequence != 2 {
 		t.Errorf("intensity %+v", f)
 	}
-	f, err = himap.DecodeMappingFunction(radius)
+	f, err = mapexport.DecodeMappingFunction(radius)
 	if err != nil || f.Min != 1 || f.Max != 1 {
 		t.Errorf("attenuation %+v %v", f, err)
 	}

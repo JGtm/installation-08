@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestFrameOf: the frame follows the background's convention (origin at the top-left corner, Y
@@ -47,19 +47,19 @@ func TestFrameOf(t *testing.T) {
 func TestBuildFormatWritten(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "m.glb")
-	m := &himap.MaillageMonde{
-		Structure: himap.GroupeMaillage{
+	m := &mapexport.MaillageMonde{
+		Structure: mapexport.GroupeMaillage{
 			Sommets: []float32{1, 2, 3, 4, 5, 6, 7, 8, 9, 7, 8, 9},
 			Indices: map[uint32][]uint32{0xA: {0, 1, 2}, 0xB: {1, 2, 3}},
 		},
-		Materiaux: map[uint32]himap.Materiau{0xA: {ID: 0xA}, 0xB: {ID: 0xB, Melange: himap.MelangeAlpha}},
+		Materiaux: map[uint32]mapexport.Materiau{0xA: {ID: 0xA}, 0xB: {ID: 0xB, Melange: mapexport.MelangeAlpha}},
 	}
 	extras := map[string]any{"module": "m"}
 	for k, v := range commonExtras() {
 		extras[k] = v
 	}
 	if _, err := writeGLB(context.Background(), path, "m", texcompress.FormatPNG, nil, progress{}, func(w io.Writer) error {
-		return himap.EcritGLB(w, m, "test", extras)
+		return mapexport.EcritGLB(w, m, "test", extras)
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -27,8 +27,6 @@
 // ni l'etendue de la saison ne sont confirmes au-dela de 0.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"encoding/binary"
 	"errors"
@@ -36,6 +34,7 @@ import (
 	"math"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeEtatDuMonde : le groupe de tag des « dynamic world state globals ».
@@ -192,23 +191,23 @@ func LitParametresSoleil(cheminModuleAny string, id uint32) (ParametresSoleil, e
 
 // litSoleilDwsg navigue du bloc racine d'un tag `dwsg` a son premier soleil dynamique.
 func litSoleilDwsg(raw []byte) (ParametresSoleil, error) {
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return ParametresSoleil{}, fmt.Errorf("himap: %s: %w", GroupeEtatDuMonde, err)
 	}
-	racine, err := ti.rootBlockIndex()
+	racine, err := ti.RootBlockIndex()
 	if err != nil {
 		return ParametresSoleil{}, err
 	}
-	rabs, rtaille := ti.blockAbs(racine)
+	rabs, rtaille := ti.BlockAbs(racine)
 	if dwsgOffSoleils+compteTagBlock+4 > rtaille {
 		return ParametresSoleil{}, fmt.Errorf("himap: %s: root block of %#x bytes", GroupeEtatDuMonde, rtaille)
 	}
-	cible := ti.subBlockTarget(racine, dwsgOffSoleils)
+	cible := ti.SubBlockTarget(racine, dwsgOffSoleils)
 	if cible < 0 || u32(raw, rabs+dwsgOffSoleils+compteTagBlock) == 0 {
 		return ParametresSoleil{}, ErrSansSoleil
 	}
-	abs, taille := ti.blockAbs(cible)
+	abs, taille := ti.BlockAbs(cible)
 	n := u32(raw, rabs+dwsgOffSoleils+compteTagBlock)
 	if taille != n*soleilTaille || abs+taille > len(raw) {
 		return ParametresSoleil{}, fmt.Errorf("himap: %s: %d suns over %#x bytes, %#x bytes expected each",

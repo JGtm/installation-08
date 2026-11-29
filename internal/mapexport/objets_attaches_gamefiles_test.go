@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-
 //go:build gamefiles
 
-// LOCAL-CHANGE (infinite-theater-3d): ported from The Library with objets_attaches.go.
+// ported from The Library with objets_attaches.go.
 
 package mapexport
 
 import (
 	"context"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestMachineSansSectionsPoseSesAttaches: the BTB weapon pod mover (machine b5683e48 of kit
@@ -18,7 +19,7 @@ import (
 // model variant attaches (42207405 and 9938e34e), each with meshes. Read-only on the default and
 // Forge modules.
 func TestMachineSansSectionsPoseSesAttaches(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -26,16 +27,16 @@ func TestMachineSansSectionsPoseSesAttaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx, err := NewModuleIndex(chemins[1:]...)
+	idx, err := himap.NewModuleIndex(chemins[1:]...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = idx.Close() }()
 	ctx := context.Background()
 	const machine = 0xb5683e48
-	o := objetKit{ref: machine, groupe: GroupeMachine, pose: Instance{Scale: [3]float64{1, 1, 1},
+	o := objetKit{ref: machine, groupe: GroupeMachine, pose: himap.Instance{Scale: [3]float64{1, 1, 1},
 		Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1}}}
-	assets := map[uint32]*RuntimeGeoAsset{}
+	assets := map[uint32]*himap.RuntimeGeoAsset{}
 	if modeleObjetKit(ctx, idx, o, assets) != nil {
 		t.Fatal("the machine's own model opened: its mode was expected to have no section")
 	}

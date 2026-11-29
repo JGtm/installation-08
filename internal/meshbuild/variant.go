@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/mapref"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
@@ -55,7 +56,7 @@ type BuildVariantOptions struct {
 	// caller downloads it).
 	Mvar string
 	// GameRoot is the game's deploy root; empty resolves it the way build-mesh does
-	// (himap.DeployRoot: LEVELUP_HALO_DEPLOY, else auto-detected Steam or Xbox).
+	// (gameroot.DeployRoot: LEVELUP_HALO_DEPLOY, else auto-detected Steam or Xbox).
 	GameRoot string
 	// ForgeMaterials and ForgeObjects are optional reference catalog file paths (see
 	// mapmesh.VariantTarget); empty uses the catalogs embedded in this binary (mapref).
@@ -77,7 +78,7 @@ type BuildVariantOptions struct {
 func BuildVariant(ctx context.Context, opts BuildVariantOptions, out string, announce func(mapmesh.Step)) (mapmesh.Summary, error) {
 	gameRoot := opts.GameRoot
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return mapmesh.Summary{}, fmt.Errorf("game install: %w", err)
 		}

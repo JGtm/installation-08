@@ -9,7 +9,7 @@
 //
 //   - `rohm` : une carte de couleur multipliee par une teinte ;
 //   - `rohg` : pas de couleur ; l'alpha de la carte de controle choisit dans un degrade a trois
-//     teintes (0 : bas, 0,5 : milieu, 1 : haut ; LOCAL-CHANGE (infinite-theater-3d): corrected to
+//     teintes (0 : bas, 0,5 : milieu, 1 : haut ; corrected to
 //     Ekur's ColorMixer, the text said 0 : haut) ;
 //   - `nnhg` : comme `rohg`, l'alpha de sa carte « packee » portant le degrade.
 //
@@ -73,15 +73,15 @@ type Couche struct {
 	// Controle : carte dont le vert porte l'occlusion (0 : aucune, occlusion 1).
 	Controle        uint32
 	TransfoControle Transfo
-	// Rang (LOCAL-CHANGE (infinite-theater-3d)): the layer's number in the level template, minus
+	// Rang: the layer's number in the level template, minus
 	// one (0..3). A shader may skip a template layer (Live Fire's boulders declare layers 1, 2
 	// and 4); the macro mask channel and the height blend index follow the template number, not
 	// the position in Couches. 0 for forms outside the template.
 	Rang int
-	// ControleASG (LOCAL-CHANGE (infinite-theater-3d)): `Controle` is a Forge material's ASG
+	// ControleASG: `Controle` is a Forge material's ASG
 	// texture (ambient occlusion in red), not a level control map (couches_style.go).
 	ControleASG bool
-	// NormaleObjet (LOCAL-CHANGE (infinite-theater-3d)): `Normale` is a Forge material's own
+	// NormaleObjet: `Normale` is a Forge material's own
 	// normal map, unwrapped once over the object on UV1 like its masks, not a repeated detail map.
 	NormaleObjet bool
 }
@@ -93,7 +93,7 @@ type Couches struct {
 	Couches []Couche
 	// JeuUV : le jeu de coordonnees des couches (2 pour un shader de niveau, 0 pour un diffus).
 	JeuUV int
-	// Style (LOCAL-CHANGE (infinite-theater-3d)): a Forge style material's mask, composed from
+	// Style: a Forge style material's mask, composed from
 	// its own textures on the layers' coordinates (couches_style.go); `Masque` is then unused.
 	Style *MasqueStyle
 }

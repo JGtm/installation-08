@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — animation_functions.go (LOCAL-CHANGE (infinite-theater-3d)): the functions an
+// Package mapexport — animation_functions.go: the functions an
 // animation sets (`animation_event_function_*`, the weapon functions' imports of that name), and the
 // ones a weapon's own graph sets through its reloads.
 //
@@ -27,6 +27,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Grammar of the function list and its curves.
@@ -152,7 +154,7 @@ func (a *Arsenal) ReloadFunctions(ctx context.Context, weap uint32) ([]Animation
 	if err != nil {
 		return nil, err
 	}
-	hlmts := refsInlineDuGroupe(raw, a.geo, "hlmt")
+	hlmts := himap.RefsInlineDuGroupe(raw, a.geo, "hlmt")
 	if len(hlmts) == 0 {
 		return nil, nil
 	}
@@ -160,7 +162,7 @@ func (a *Arsenal) ReloadFunctions(ctx context.Context, weap uint32) ([]Animation
 	if err != nil {
 		return nil, err
 	}
-	if len(refsInlineDuGroupe(model, a.geo, GroupeGrapheAnimation)) == 0 {
+	if len(himap.RefsInlineDuGroupe(model, a.geo, GroupeGrapheAnimation)) == 0 {
 		return nil, nil // a model without a graph (a weapon that does not animate) sets none
 	}
 	gs, err := a.GraphesDuModele(ctx, hlmts[0])

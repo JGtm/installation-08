@@ -4,7 +4,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE: which first-person equipment set each ability of the multiplayer palette plays.
+// Which first-person equipment set each ability of the multiplayer palette plays.
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // Where an item `eqip` names its first-person equipment set: the block of the root's field 0x904,
@@ -37,7 +38,7 @@ var jeuxAttendusParRang = map[int]string{
 // set field names the set the web plays for that family (equipmentUse3d_logic.ts FP_USE_ACTION),
 // and every arena weapon's FP graph carries `equipment_activate` under each of the five sets.
 func TestJeuxPremierePersonneDesEquipements(t *testing.T) {
-	root, err := DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}

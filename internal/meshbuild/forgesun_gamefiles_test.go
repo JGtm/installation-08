@@ -12,6 +12,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // TestForgeSunStored reads the Sun settings of three stored Forge maps (IT3D_DATA_DIR's
@@ -48,15 +49,15 @@ func TestForgeSunStored(t *testing.T) {
 		if module == "" {
 			t.Skipf("%s: canvas not installed", c.name)
 		}
-		n, err := himap.LitNiveau(module)
+		n, err := mapexport.LitNiveau(module)
 		if err != nil || len(n.Structures) == 0 {
 			t.Fatalf("%s: scenario %v", c.name, err)
 		}
-		src, err := himap.SourcesLumiereDe(module, module, n.Structures[0].BSP)
+		src, err := mapexport.SourcesLumiereDe(module, module, n.Structures[0].BSP)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		p, err := himap.LitParametresSoleil(src.ModuleEtat, src.EtatDuMonde)
+		p, err := mapexport.LitParametresSoleil(src.ModuleEtat, src.EtatDuMonde)
 		if err != nil {
 			t.Fatalf("%s: canvas sun: %v", c.name, err)
 		}

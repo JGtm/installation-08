@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // BodyAnimations are the Spartan's posture/class animations that do not depend on the weapon
@@ -81,7 +82,7 @@ func BuildSpartan(ctx context.Context, gameRoot string, t SpartanTarget, path, g
 		announce = func(Step) {}
 	}
 	announce(StepGeometry)
-	a, err := himap.OuvreArsenal(gameRoot, t.Module)
+	a, err := mapexport.OuvreArsenal(gameRoot, t.Module)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -90,14 +91,14 @@ func BuildSpartan(ctx context.Context, gameRoot string, t SpartanTarget, path, g
 			slog.WarnContext(ctx, "closing arsenal", "err", cerr)
 		}
 	}()
-	m, err := a.ModeleAPeau(ctx, himap.ModeSpartan)
+	m, err := a.ModeleAPeau(ctx, mapexport.ModeSpartan)
 	if err != nil {
 		return Summary{}, err
 	}
 	clips := bodyAnimationClips(ctx, a, m.Noeuds)
 	announce(StepWriting)
 	extras := map[string]any{"model": "spartan-body", axesGLBKey: axesGLB}
-	n, err := writeFile(path, func(w io.Writer) error { return himap.EcritGLBPeauAnime(w, m, clips, generator, extras) })
+	n, err := writeFile(path, func(w io.Writer) error { return mapexport.EcritGLBPeauAnime(w, m, clips, generator, extras) })
 	if err != nil {
 		return Summary{}, err
 	}
@@ -109,7 +110,7 @@ func BuildSpartan(ctx context.Context, gameRoot string, t SpartanTarget, path, g
 // bodyAnimationClips decodes BodyAnimations from the Spartan's animation graph chain, on its
 // model's skeleton (nodes). A missing animation, or one from a graph whose skeleton does not
 // match (himap.GrapheAnimation.MemeSquelette), is logged and dropped; the model is still written.
-func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noeud) []himap.ClipGLB {
+func bodyAnimationClips(ctx context.Context, a *mapexport.Arsenal, nodes []himap.Noeud) []mapexport.ClipGLB {
 	gs, err := a.GraphesDuSpartan(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "spartan animation graphs unreadable: body written without animation", "err", err)
@@ -119,7 +120,7 @@ func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noe
 	for _, g := range gs.Tous() {
 		skeletonMatch[g.ID] = g.MemeSquelette(nodes)
 	}
-	var out []himap.ClipGLB
+	var out []mapexport.ClipGLB
 	missing := 0
 	for _, name := range BodyAnimations {
 		c, err := gs.ClipNomme(name)
@@ -147,7 +148,7 @@ func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noe
 			missing++
 			continue
 		}
-		out = append(out, himap.ClipGLB{Nom: name, Clip: c, Chemin: name, Cadence: himap.CadenceAnimation(c.Animation)})
+		out = append(out, mapexport.ClipGLB{Nom: name, Clip: c, Chemin: name, Cadence: mapexport.CadenceAnimation(c.Animation)})
 	}
 	slog.InfoContext(ctx, "spartan body animations", "baked", len(out), "missing", missing)
 	return out

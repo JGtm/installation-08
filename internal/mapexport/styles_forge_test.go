@@ -2,7 +2,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): Forge style materials: the zones an object's own style
+// Forge style materials: the zones an object's own style
 // repaints, the composed mask, and the maps laid on UV1 (couches_style.go, styles_forge.go).
 
 import (
@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 func procheRGB(got, want [3]float32) bool {
@@ -319,12 +320,12 @@ func TestDecoupeMasqueStyle(t *testing.T) {
 		copy(m.Pix, []uint8{px[0], px[1], px[2], px[3], px[0], px[1], px[2], 255 - px[3]})
 		return m
 	}
-	tex := map[uint32]Texture{}
+	tex := map[uint32]himap.Texture{}
 	for _, id := range []uint32{0x10, 0x20, 0x30, 0x40, 0xA0} {
-		tex[id] = Texture{Image: img([4]uint8{128, 128, 128, 255})}
+		tex[id] = himap.Texture{Image: img([4]uint8{128, 128, 128, 255})}
 	}
-	tex[0xA1] = Texture{Image: img([4]uint8{200, 100, 0, 255})}
-	tex[0xA2] = Texture{Image: img([4]uint8{255, 0, 255, 64})}
+	tex[0xA1] = himap.Texture{Image: img([4]uint8{200, 100, 0, 255})}
+	tex[0xA2] = himap.Texture{Image: img([4]uint8{255, 0, 255, 64})}
 	if got := composeMasqueStyle(MasqueStyle{Masque0: 0xA1, ASG: 0xA2, Canaux: c.Style.Canaux, Salete: 1, Decoupe: true}, tex); got.Pix[3] != 64 || got.Pix[7] != 191 || got.Pix[0] != 200 || got.Pix[1] != 100 || got.Pix[2] != 255 {
 		t.Fatalf("mask pixels %v", got.Pix)
 	}

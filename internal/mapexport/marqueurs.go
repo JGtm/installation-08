@@ -17,11 +17,11 @@
 // l'epaule choisie la met). Un noeud hors du squelette (255) est une instance sans noeud.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"errors"
 	"fmt"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Grammaire des marqueurs d'un `mode`.
@@ -62,11 +62,11 @@ type GroupeMarqueurs struct {
 // instance est garde (vide). ErrMarqueursIllisibles quand le bloc manque ou qu'un bloc d'instances
 // n'a pas le pas attendu.
 func MarqueursDuMode(tag []byte) ([]GroupeMarqueurs, error) {
-	ti, err := meilleurTagInfo(tag)
+	ti, err := himap.MeilleurTagInfo(tag)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMarqueursIllisibles, err)
 	}
-	offs, cibles, err := ti.rootBlockRefs()
+	offs, cibles, err := ti.RootBlockRefs()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMarqueursIllisibles, err)
 	}
@@ -74,25 +74,25 @@ func MarqueursDuMode(tag []byte) ([]GroupeMarqueurs, error) {
 		if o != modeOffMarqueurs {
 			continue
 		}
-		abs, taille := ti.blockAbs(cibles[i])
-		if abs < 0 || taille%groupeMarqueursStride != 0 || abs+taille > len(ti.tag) {
+		abs, taille := ti.BlockAbs(cibles[i])
+		if abs < 0 || taille%groupeMarqueursStride != 0 || abs+taille > len(ti.Octets()) {
 			return nil, fmt.Errorf("%w: block of %d bytes", ErrMarqueursIllisibles, taille)
 		}
-		sous := ti.sousBlocsParOffset(cibles[i])
+		sous := ti.SousBlocsParOffset(cibles[i])
 		out := make([]GroupeMarqueurs, 0, taille/groupeMarqueursStride)
 		for g := 0; g < taille/groupeMarqueursStride; g++ {
 			rec := abs + g*groupeMarqueursStride
-			grp := GroupeMarqueurs{Nom: uint32(u32(ti.tag, rec))}
-			n := u32(ti.tag, rec+groupeMarqueursOffInst+tagBlockCountOffset)
+			grp := GroupeMarqueurs{Nom: uint32(u32(ti.Octets(), rec))}
+			n := u32(ti.Octets(), rec+groupeMarqueursOffInst+tagBlockCountOffset)
 			bloc, ok := sous[g*groupeMarqueursStride+groupeMarqueursOffInst]
 			if n > 0 && ok {
-				iAbs, iTaille := ti.blockAbs(bloc)
-				if iAbs < 0 || iTaille != n*instanceMarqueurStride || iAbs+iTaille > len(ti.tag) {
+				iAbs, iTaille := ti.BlockAbs(bloc)
+				if iAbs < 0 || iTaille != n*instanceMarqueurStride || iAbs+iTaille > len(ti.Octets()) {
 					return nil, fmt.Errorf("%w: group %08x, %d instances over %d bytes", ErrMarqueursIllisibles, grp.Nom, n, iTaille)
 				}
 				for k := 0; k < n; k++ {
 					o := iAbs + k*instanceMarqueurStride
-					grp.Instances = append(grp.Instances, lisInstanceMarqueur(ti.tag[o:o+instanceMarqueurStride]))
+					grp.Instances = append(grp.Instances, lisInstanceMarqueur(ti.Octets()[o:o+instanceMarqueurStride]))
 				}
 			}
 			out = append(out, grp)
@@ -105,7 +105,7 @@ func MarqueursDuMode(tag []byte) ([]GroupeMarqueurs, error) {
 // ChoisitInstance rend l'instance du groupe que porte la selection `sel` (region -> permutation,
 // StringID) : la premiere liee a une piece selectionnee, sinon la premiere liee a aucune region ;
 // faux quand aucune ne convient.
-func ChoisitInstance(g GroupeMarqueurs, regions []Region, sel map[uint32]uint32) (InstanceMarqueur, bool) {
+func ChoisitInstance(g GroupeMarqueurs, regions []himap.Region, sel map[uint32]uint32) (InstanceMarqueur, bool) {
 	for _, in := range g.Instances {
 		if in.Region < 0 || in.Region >= len(regions) {
 			continue
@@ -126,18 +126,18 @@ func ChoisitInstance(g GroupeMarqueurs, regions []Region, sel map[uint32]uint32)
 
 // DansLeModele rend la pose de l'instance dans le repere du modele en pose de repos : noeud x
 // T(translation) x R(rotation).
-func (in InstanceMarqueur) DansLeModele(noeuds []Noeud) Transforme {
-	local := Transforme{Scale: 1, Rot: quatVersRot(in.Rotation), Trans: in.Translation}
+func (in InstanceMarqueur) DansLeModele(noeuds []himap.Noeud) himap.Transforme {
+	local := himap.Transforme{Scale: 1, Rot: himap.QuatVersRot(in.Rotation), Trans: in.Translation}
 	if in.Noeud == SansNoeud || in.Noeud >= len(noeuds) {
 		return local
 	}
-	return Compose(NodeModelTransform(noeuds, in.Noeud), local)
+	return himap.Compose(himap.NodeModelTransform(noeuds, in.Noeud), local)
 }
 
 // PoseGLTF rend une translation et une rotation du repere Halo en axes glTF (glb_peau.go : la
 // translation devient (x, z, -y), le quaternion (x, z, -y, w), normalise).
 func PoseGLTF(translation [3]float64, rotation [4]float64) ([3]float32, [4]float32) {
-	t, q, _ := trsGLTF(Noeud{Pos: translation, Quat: rotation, Scale: 1})
+	t, q, _ := trsGLTF(himap.Noeud{Pos: translation, Quat: rotation, Scale: 1})
 	return t, q
 }
 

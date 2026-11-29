@@ -9,12 +9,12 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // writeAttachments writes each `ocad` entry that poses on one of the
 // Spartan's markers.
-func (b *library) writeAttachments(a *himap.Arsenal, r *himap.Armurerie) {
+func (b *library) writeAttachments(a *mapexport.Arsenal, r *mapexport.Armurerie) {
 	names := map[uint32]bool{}
 	for _, g := range r.Marqueurs {
 		names[g.Nom] = true
@@ -43,14 +43,14 @@ func (b *library) writeAttachments(a *himap.Arsenal, r *himap.Armurerie) {
 // writeAttachment writes the entry k of the accessory id and returns its index
 // entry. An entry with several markers (none measured) is posed on the first
 // one.
-func (b *library) writeAttachment(a *himap.Arsenal, id uint32, k int, e himap.EntreeAccessoire, key string) (AttachmentIndex, error) {
+func (b *library) writeAttachment(a *mapexport.Arsenal, id uint32, k int, e mapexport.EntreeAccessoire, key string) (AttachmentIndex, error) {
 	m, err := a.ModeleAccessoire(b.ctx, e)
 	if err != nil {
 		return AttachmentIndex{}, err
 	}
 	extras := map[string]any{"model": "spartan-attachment", "tag": Identifier(id), "entry": k, "axes": axesGLB}
 	var buf bytes.Buffer
-	if err := himap.EcritGLB(&buf, m, b.generator, extras); err != nil {
+	if err := mapexport.EcritGLB(&buf, m, b.generator, extras); err != nil {
 		return AttachmentIndex{}, err
 	}
 	file := FileAttachment(key)
@@ -59,14 +59,14 @@ func (b *library) writeAttachment(a *himap.Arsenal, id uint32, k int, e himap.En
 		return AttachmentIndex{}, err
 	}
 	mq := e.Marqueurs[0]
-	t, q := himap.PoseGLTF(mq.Translation, mq.Rotation)
+	t, q := mapexport.PoseGLTF(mq.Translation, mq.Rotation)
 	return AttachmentIndex{Key: key, Tag: Identifier(id), Entry: k, Model: Identifier(e.Modele),
 		File: file, Triangles: m.Structure.Triangles(), Box: gltfBox(&m.Structure), Bytes: n,
 		Marker: Identifier(mq.Nom), Offset: Pose{Translation: t, Rotation: q}}, nil
 }
 
 // skeletonOf is the bones of the skin of every piece, in the `mode`'s order.
-func skeletonOf(r *himap.Armurerie) SkeletonIndex {
+func skeletonOf(r *mapexport.Armurerie) SkeletonIndex {
 	s := SkeletonIndex{Bones: r.Noms, Root: -1}
 	for i, n := range r.Noeuds {
 		if n.Parent < 0 || n.Parent >= len(r.Noeuds) {
@@ -79,7 +79,7 @@ func skeletonOf(r *himap.Armurerie) SkeletonIndex {
 
 // markersOf is the Spartan's markers, region and permutation ranks translated
 // into names.
-func markersOf(r *himap.Armurerie) []MarkerIndex {
+func markersOf(r *mapexport.Armurerie) []MarkerIndex {
 	out := make([]MarkerIndex, 0, len(r.Marqueurs))
 	for _, g := range r.Marqueurs {
 		mi := MarkerIndex{Name: Identifier(g.Nom), Instances: []InstanceIndex{}}
@@ -92,10 +92,10 @@ func markersOf(r *himap.Armurerie) []MarkerIndex {
 					ii.Permutation = Identifier(reg.Permutations[in.Permutation].Name)
 				}
 			}
-			if in.Noeud != himap.SansNoeud && in.Noeud < len(r.Noms) {
+			if in.Noeud != mapexport.SansNoeud && in.Noeud < len(r.Noms) {
 				ii.Bone, ii.Node = r.Noms[in.Noeud], in.Noeud
 			}
-			ii.Translation, ii.Rotation = himap.PoseGLTF(in.Translation, in.Rotation)
+			ii.Translation, ii.Rotation = mapexport.PoseGLTF(in.Translation, in.Rotation)
 			mi.Instances = append(mi.Instances, ii)
 		}
 		out = append(out, mi)
@@ -105,9 +105,9 @@ func markersOf(r *himap.Armurerie) []MarkerIndex {
 
 // themesOf is the Spartan's themes, one per `ocur` (two themes of one ocgd
 // share theirs); unreadable, they are logged and the index carries none.
-func themesOf(ctx context.Context, a *himap.Arsenal) []ThemeIndex {
+func themesOf(ctx context.Context, a *mapexport.Arsenal) []ThemeIndex {
 	out := []ThemeIndex{}
-	themes, err := a.ThemesDuModele(ctx, himap.ModeSpartan)
+	themes, err := a.ThemesDuModele(ctx, mapexport.ModeSpartan)
 	if err != nil {
 		slog.WarnContext(ctx, "spartan themes unreadable: index without themes", "err", err)
 		return out

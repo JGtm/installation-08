@@ -11,8 +11,6 @@
 // ceux de sa classe.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 )

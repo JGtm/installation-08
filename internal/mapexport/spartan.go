@@ -15,12 +15,12 @@
 // que le jeu ne dessine pas a l'ecran (horsPasseVisible : ombre, ou hors du LOD 0) ne sont pas gardees.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // ModeSpartan : le GlobalID du render_model du Spartan.
@@ -40,7 +40,7 @@ type ModeleAPeau struct {
 	Maillage *MaillageMonde
 	// Noeuds et Noms : le squelette, dans l'ordre du tag (les rangs des Influences), et le nom en
 	// clair de chaque noeud (NomDuNoeud).
-	Noeuds []Noeud
+	Noeuds []himap.Noeud
 	Noms   []string
 	// Influences : une par sommet de Maillage.Structure, dans le meme ordre.
 	Influences []Influences
@@ -72,27 +72,27 @@ func LitComptesMode(tag []byte) (ComptesMode, error) {
 }
 
 // comptesEtRegions lit les comptes des blocs du `mode` et ses regions.
-func comptesEtRegions(tag []byte) (ComptesMode, []Region, error) {
-	ti, err := meilleurTagInfo(tag)
+func comptesEtRegions(tag []byte) (ComptesMode, []himap.Region, error) {
+	ti, err := himap.MeilleurTagInfo(tag)
 	if err != nil {
 		return ComptesMode{}, nil, err
 	}
-	rb, err := ti.rootBlockIndex()
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return ComptesMode{}, nil, err
 	}
-	rAbs, rSize := ti.blockAbs(rb)
+	rAbs, rSize := ti.BlockAbs(rb)
 	compte := func(off int) int {
 		if rAbs < 0 || off+tagBlockCountOffset+4 > rSize {
 			return 0
 		}
-		return u32(ti.tag, rAbs+off+tagBlockCountOffset)
+		return u32(ti.Octets(), rAbs+off+tagBlockCountOffset)
 	}
 	c := ComptesMode{
 		Regions: compte(modeOffRegions), Noeuds: compte(modeOffNodes), Marqueurs: compte(modeOffMarqueurs),
 		Materiaux: compte(modeOffMateriaux), Sections: compte(modeOffSections), Boites: compte(modeOffBoundingBoxes),
 	}
-	regions, err := ModeRegions(tag)
+	regions, err := himap.ModeRegions(tag)
 	if err != nil {
 		return c, nil, err
 	}
@@ -105,23 +105,23 @@ func comptesEtRegions(tag []byte) (ComptesMode, []Region, error) {
 // ModeleAPeau lit le render_model `mode` dans son armure par defaut, avec son squelette et les
 // influences de chaque sommet ; ErrSansModele quand le tag manque ou ne se decode pas.
 func (a *Arsenal) ModeleAPeau(ctx context.Context, mode uint32) (*ModeleAPeau, error) {
-	if g, _, ok := a.geo.Lookup(mode); !ok || g != GroupeMode {
-		return nil, fmt.Errorf("%w: %08x is not a %q tag of the modules", ErrSansModele, mode, GroupeMode)
+	if g, _, ok := a.geo.Lookup(mode); !ok || g != himap.GroupeMode {
+		return nil, fmt.Errorf("%w: %08x is not a %q tag of the modules", ErrSansModele, mode, himap.GroupeMode)
 	}
 	tag, blob, err := a.geo.ExtractWithResources(mode)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %08x: %w", ErrSansModele, mode, err)
 	}
-	asset, err := NewRenderModelAsset(tag, blob)
+	asset, err := himap.NewRenderModelAsset(tag, blob)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %08x: %w", ErrSansModele, mode, err)
 	}
 	out := &ModeleAPeau{Maillage: &MaillageMonde{}}
-	var regions []Region
+	var regions []himap.Region
 	if out.Comptes, regions, err = comptesEtRegions(tag); err != nil {
 		return nil, fmt.Errorf("%w: counts of %08x: %w", ErrSansModele, mode, err)
 	}
-	if out.Noeuds, err = ModeNodes(tag); err != nil {
+	if out.Noeuds, err = himap.ModeNodes(tag); err != nil {
 		return nil, fmt.Errorf("%w: skeleton of %08x: %w", ErrSansModele, mode, err)
 	}
 	for _, n := range out.Noeuds {
@@ -135,7 +135,7 @@ func (a *Arsenal) ModeleAPeau(ctx context.Context, mode uint32) (*ModeleAPeau, e
 			out.PermutationsRetenues++
 		}
 	}
-	sel := lisModelePose(asset, GroupeMode, out.Armure.Variante)
+	sel := lisModelePose(asset, himap.GroupeMode, out.Armure.Variante)
 	out.collecte(ctx, asset, &sel)
 	if out.Maillage.Structure.Triangles() == 0 {
 		return nil, fmt.Errorf("%w: %08x without a visible triangle", ErrSansModele, mode)
@@ -155,16 +155,15 @@ func (a *Arsenal) ModeleAPeau(ctx context.Context, mode uint32) (*ModeleAPeau, e
 
 // collecte ajoute a la structure les sections retenues et leurs influences ; une section illisible
 // est journalisee, comptee et sautee.
-func (m *ModeleAPeau) collecte(ctx context.Context, asset *RuntimeGeoAsset, sel *modelePose) {
+func (m *ModeleAPeau) collecte(ctx context.Context, asset *himap.RuntimeGeoAsset, sel *modelePose) {
 	in := PlacementScenario{Echelle: 1}.Instance()
-	in.Materiaux = sel.materiaux
 	for _, k := range sel.maillages {
-		if horsPasseVisible(asset, k) {
+		if asset.HorsPasseVisible(k) {
 			m.SectionsOmbre++
 			continue
 		}
-		mesh := asset.MeshAvecNormales(k) // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
-		inf, err := asset.PeauDeSection(k, len(m.Noeuds))
+		mesh := asset.MeshAvecNormales(k)
+		inf, err := PeauDeSection(asset, k, len(m.Noeuds))
 		if err == nil && (mesh == nil || len(inf) != len(mesh.Vertices)) {
 			err = fmt.Errorf("%w: section %d, unreadable mesh or different size", ErrPeauIllisible, k)
 		}
@@ -174,7 +173,7 @@ func (m *ModeleAPeau) collecte(ctx context.Context, asset *RuntimeGeoAsset, sel 
 			continue
 		}
 		debut := len(m.Maillage.Structure.Sommets) / 3
-		m.Maillage.Structure.ajoute(mesh, in, 0)
+		m.Maillage.Structure.ajoute(mesh, in, sel.materiaux, 0)
 		m.Plages = append(m.Plages, PlageSection{Section: k, Debut: debut, Fin: len(m.Maillage.Structure.Sommets) / 3})
 		m.Influences = append(m.Influences, inf...)
 		m.SectionsDessinees++

@@ -2,23 +2,23 @@
 
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
-// LOCAL-CHANGE (infinite-theater-3d): also returns the synthetic textures of the baked palette
+// also returns the synthetic textures of the baked palette
 // blend (terrain_melange_bake.go), and the decorators it scatters (decorateurs_pose.go).
-func collecteTerrains(idx *ModuleIndex, opts OptionsCuisson) (GroupeMaillage, map[uint32]Materiau, map[uint32]Texture, []TapisDecorateur, error) {
+func collecteTerrains(idx *himap.ModuleIndex, opts OptionsMonde) (GroupeMaillage, map[uint32]Materiau, map[uint32]himap.Texture, []TapisDecorateur, error) {
 	var out GroupeMaillage
 	matieres := map[uint32]Materiau{}
-	synthetiques := map[uint32]Texture{}
+	synthetiques := map[uint32]himap.Texture{}
 	var decorateurs []TapisDecorateur
-	// LOCAL-CHANGE (infinite-theater-3d): the build's texture caps, shared with the bake.
+	// the build's texture caps, shared with the bake.
 	caps := textureCapsOf(opts.TextureCaps)
 	refs, err := terrainsDuScenario(opts.moduleScenario())
 	if err != nil {
@@ -90,7 +90,7 @@ func ajouteGroupeTerrain(dst *GroupeMaillage, src GroupeMaillage) {
 }
 
 // litTerrainAdapte descend de niveau si une tuile du niveau choisi est absente.
-func litTerrainAdapte(idx *ModuleIndex, s sourceTerrain, cadre [4]float64) (plageTerrain, []tuileTerrain, []int, error) {
+func litTerrainAdapte(idx *himap.ModuleIndex, s sourceTerrain, cadre [4]float64) (plageTerrain, []tuileTerrain, []int, error) {
 	for s.niveaux > 0 {
 		p, err := choisitPlageTerrain(s, cadre)
 		if err != nil {
@@ -108,9 +108,9 @@ func litTerrainAdapte(idx *ModuleIndex, s sourceTerrain, cadre [4]float64) (plag
 	return plageTerrain{}, nil, nil, errTerrainNoeudAbsent
 }
 
-// LOCAL-CHANGE (infinite-theater-3d): the terrain materials join after the other textures are
+// the terrain materials join after the other textures are
 // read, so their synthetic textures (baked mask, white) are not looked up in the modules.
-func (m *MaillageMonde) resoutTexturesTerrain(ctx context.Context, idx *ModuleIndex, matieres map[uint32]Materiau, synthetiques map[uint32]Texture) error {
+func (m *MaillageMonde) resoutTexturesTerrain(ctx context.Context, idx *himap.ModuleIndex, matieres map[uint32]Materiau, synthetiques map[uint32]himap.Texture) error {
 	m.resoutTextures(ctx, idx)
 	for id, t := range synthetiques {
 		m.TexturesCouches[id] = t
@@ -122,7 +122,7 @@ func (m *MaillageMonde) resoutTexturesTerrain(ctx context.Context, idx *ModuleIn
 				if _, ok := m.TexturesCouches[b]; ok || b == 0 {
 					continue
 				}
-				t, err := LitBitmap(idx, b, m.capsFor().Couche) // LOCAL-CHANGE (infinite-theater-3d)
+				t, err := himap.LitBitmap(idx, b, m.capsFor().Couche)
 				if err != nil {
 					slog.WarnContext(ctx, "unreadable terrain texture", "bitmap", fmt.Sprintf("%08x", b), "err", err)
 					m.TexturesCouchesIllisibles++

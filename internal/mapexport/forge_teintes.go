@@ -2,8 +2,6 @@
 
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -20,12 +18,12 @@ type TeinteForge struct {
 type materiauTeinte struct {
 	source uint32
 	teinte TeinteForge
-	// couches (LOCAL-CHANGE (infinite-theater-3d)): the source's layers repainted by an object's
+	// couches: the source's layers repainted by an object's
 	// Forge style (styles_forge.go), drawn instead of the flat tint; nil for a tint.
 	couches *Couches
 }
 
-// completeTeintesForge (LOCAL-CHANGE (infinite-theater-3d)) adds to `teintes` the flat tint of
+// completeTeintesForge adds to `teintes` the flat tint of
 // each style the catalog left out but whose first swatch `ech` resolves (the game's Forge
 // palette, echantillonsPaletteJeu), by LitMateriauxForge's rule: the swatch's middle color times
 // the layer's tint. nil `ech` returns `teintes` unchanged.

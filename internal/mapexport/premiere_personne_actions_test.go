@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestEtiquetteCherchee (LOCAL-CHANGE): a label text is searched by its StringID; a label given in
+// TestEtiquetteCherchee: a label text is searched by its StringID; a label given in
 // its StringID form is searched as is, whatever the case of its digits; a text that only looks
 // like that form is hashed.
 func TestEtiquetteCherchee(t *testing.T) {

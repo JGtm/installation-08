@@ -11,8 +11,6 @@
 // k), animation i16.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"sort"

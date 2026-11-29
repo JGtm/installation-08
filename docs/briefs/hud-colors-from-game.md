@@ -30,7 +30,8 @@ source (tag id, offset) in a comment or test.
 - Community tag layouts: `gh api repos/Z-15/Halo-Infinite-Tag-Editor/contents/Halo-Infinite-Tag-Editor/Tag_Structures/<group>.xml -H "Accept: application/vnd.github.raw"`
   (try `uihg.xml`, `hsgd.xml`, `cuis.xml`, `cusc.xml`, `ccsd.xml` and any color-table group).
 - Tag readers to reuse: `internal/weaponicons` (`buildIndex`, `ix.extract`, `parseTagHeader`) and
-  `third_party/map-images/himap` (`meilleurTagInfo`, `rootBlockIndex`, `subBlockTarget`, `blockAbs`).
+  the `himap` package of the published map-images module (`MeilleurTagInfo`, `RootBlockIndex`,
+  `SubBlockTarget`, `BlockAbs`).
 - A way to find who references a tag across every module: `TestZZRefsProbe` style needle search
   (`himodule.Module.Files("")` lists every file in a module, then scan for the 4 GlobalID bytes).
 

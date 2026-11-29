@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-
-// Package mapexport — objets_attaches.go (LOCAL-CHANGE (infinite-theater-3d), ported from The Library's
-// 2026-11-21 fix): the objects a model variant attaches, for a kit object whose render model has no
-// section of its own.
+// Package mapexport — objets_attaches.go: the objects a model variant attaches, for a kit object whose render model
+// has no section of its own (ported from The Library's 2026-11-21 fix).
 //
 // A `hlmt` variant's `objects` block names, per record, an object tag the game creates with the
 // model and poses at one of the render model's markers. A `mode` with no section (ErrSansSections)
@@ -31,6 +28,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Layout of a variant's objects block (see the header).
@@ -60,11 +59,11 @@ type objetAttache struct {
 // for a hlmt without variants or a first variant without objects; an error for a header that does
 // not validate or a block that is not a whole number of records.
 func lisObjetsAttaches(hlmt []byte) ([]objetAttache, error) {
-	ti, err := meilleurTagInfo(hlmt)
+	ti, err := himap.MeilleurTagInfo(hlmt)
 	if err != nil {
 		return nil, fmt.Errorf("himap: hlmt header: %w", err)
 	}
-	root, err := ti.rootBlockIndex()
+	root, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, err
 	}
@@ -72,12 +71,12 @@ func lisObjetsAttaches(hlmt []byte) ([]objetAttache, error) {
 	if !ok {
 		return nil, nil
 	}
-	l, ok := lienDuChamp(ti, vars.target, varianteOffObjets)
+	l, ok := lienDuChamp(ti, vars.Target, varianteOffObjets)
 	if !ok {
 		return nil, nil
 	}
-	n := compteChamp(ti, l)
-	abs, taille := ti.blockAbs(l.target)
+	n := himap.CompteChamp(ti, l)
+	abs, taille := ti.BlockAbs(l.Target)
 	if n <= 0 || taille != n*objetAttacheStride || abs < 0 || abs+taille > len(hlmt) {
 		return nil, fmt.Errorf("himap: %d attached objects in %d bytes", n, taille)
 	}
@@ -101,8 +100,8 @@ func lisObjetsAttaches(hlmt []byte) ([]objetAttache, error) {
 
 // modeSansSections reports whether a decompressed `mode` has no section (ErrSansSections).
 func modeSansSections(mode []byte) bool {
-	for _, ti := range tagCandidates(mode) {
-		if _, err := modeGeoFromTagInfo(ti); errors.Is(err, ErrSansSections) {
+	for _, ti := range himap.TagCandidates(mode) {
+		if _, err := himap.ModeGeoFromTagInfo(ti); errors.Is(err, himap.ErrSansSections) {
 			return true
 		}
 	}
@@ -112,24 +111,24 @@ func modeSansSections(mode []byte) bool {
 // poseAttache returns the pose, in the parent model's frame, of the first instance of marker
 // `parent` that applies to every region (the kit draws the default permutations); false when the
 // model carries no such marker instance.
-func poseAttache(parent uint32, groupes []GroupeMarqueurs, noeuds []Noeud) (Instance, bool) {
+func poseAttache(parent uint32, groupes []GroupeMarqueurs, noeuds []himap.Noeud) (himap.Instance, bool) {
 	for _, g := range groupes {
 		if g.Nom != parent {
 			continue
 		}
 		in, ok := ChoisitInstance(g, nil, nil)
 		if !ok {
-			return Instance{}, false
+			return himap.Instance{}, false
 		}
 		return instanceDeTransforme(in.DansLeModele(noeuds)), true
 	}
-	return Instance{}, false
+	return himap.Instance{}, false
 }
 
 // instanceDeTransforme turns a model-space transform into an Instance pose: the columns of its
 // rotation are the axes, its uniform scale the scale of each axis.
-func instanceDeTransforme(t Transforme) Instance {
-	return Instance{
+func instanceDeTransforme(t himap.Transforme) himap.Instance {
+	return himap.Instance{
 		Scale:    [3]float64{t.Scale, t.Scale, t.Scale},
 		Position: t.Trans,
 		Forward:  [3]float64{t.Rot[0], t.Rot[3], t.Rot[6]},
@@ -141,12 +140,12 @@ func instanceDeTransforme(t Transforme) Instance {
 // modelesObjetKit returns the pieces a kit object draws: its own model, posed at the object's
 // pose, or, when its render model has no section, the objects its model variant attaches, each at
 // its marker composed with that pose. Empty when neither yields a model.
-func modelesObjetKit(ctx context.Context, idx *ModuleIndex, o objetKit, assets map[uint32]*RuntimeGeoAsset) []pieceKit {
+func modelesObjetKit(ctx context.Context, idx *himap.ModuleIndex, o objetKit, assets map[uint32]*himap.RuntimeGeoAsset) []pieceKit {
 	return piecesObjet(ctx, idx, o, assets, 0)
 }
 
 // piecesObjet is modelesObjetKit for an object attached `profondeur` levels down.
-func piecesObjet(ctx context.Context, idx *ModuleIndex, o objetKit, assets map[uint32]*RuntimeGeoAsset, profondeur int) []pieceKit {
+func piecesObjet(ctx context.Context, idx *himap.ModuleIndex, o objetKit, assets map[uint32]*himap.RuntimeGeoAsset, profondeur int) []pieceKit {
 	if mv := modeleObjetKit(ctx, idx, o, assets); mv != nil {
 		return []pieceKit{{mv: mv, pose: o.pose}}
 	}
@@ -162,7 +161,7 @@ func piecesObjet(ctx context.Context, idx *ModuleIndex, o objetKit, assets map[u
 		slog.DebugContext(ctx, "attached objects unreadable", "object", fmt.Sprintf("%08x", o.ref), "err", err)
 		return nil
 	}
-	noeuds, _ := ModeNodes(mode)        // no node: the markers pose in the model frame
+	noeuds, _ := himap.ModeNodes(mode)  // no node: the markers pose in the model frame
 	groupes, _ := MarqueursDuMode(mode) // no marker block: no attachment poses, logged below
 	var out []pieceKit
 	for _, a := range attaches {
@@ -181,7 +180,7 @@ func piecesObjet(ctx context.Context, idx *ModuleIndex, o objetKit, assets map[u
 // modeleSansSections returns the `hlmt` of a kit object and its `mode`, when that `mode` has no
 // section; false otherwise (the object's model is drawn, or missing, the usual way). The model is
 // the one modeleDuHlmt picks: the first hlmt that names a geometry, its `rtgo` before its `mode`.
-func modeleSansSections(ctx context.Context, idx *ModuleIndex, o objetKit) (hlmt, mode []byte, ok bool) {
+func modeleSansSections(ctx context.Context, idx *himap.ModuleIndex, o objetKit) (hlmt, mode []byte, ok bool) {
 	if g, _, trouve := idx.Lookup(o.ref); !trouve || g != o.groupe {
 		return nil, nil, false
 	}
@@ -189,15 +188,15 @@ func modeleSansSections(ctx context.Context, idx *ModuleIndex, o objetKit) (hlmt
 	if err != nil {
 		return nil, nil, false
 	}
-	for _, h := range refsInlineDuGroupe(objet, idx, GroupeHlmt) {
+	for _, h := range himap.RefsInlineDuGroupe(objet, idx, himap.GroupeHlmt) {
 		tagH, err := idx.Extract(h)
 		if err != nil {
 			continue
 		}
-		if len(refsInlineDuGroupe(tagH, idx, GroupeRtgo)) > 0 {
+		if len(himap.RefsInlineDuGroupe(tagH, idx, himap.GroupeRtgo)) > 0 {
 			return nil, nil, false
 		}
-		modes := refsInlineDuGroupe(tagH, idx, GroupeMode)
+		modes := himap.RefsInlineDuGroupe(tagH, idx, himap.GroupeMode)
 		if len(modes) == 0 {
 			continue
 		}

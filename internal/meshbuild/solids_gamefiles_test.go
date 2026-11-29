@@ -16,11 +16,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/mapref"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // solidsBaseline is, per stored match (id prefix), the player positions found inside the placed
@@ -56,7 +57,7 @@ func TestVariantSolidsHoldNoPlayers(t *testing.T) {
 	if data == "" {
 		t.Skip("IT3D_DATA_DIR unset")
 	}
-	gameRoot, err := himap.DeployRoot()
+	gameRoot, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -89,7 +90,7 @@ func TestVariantSolidsHoldNoPlayers(t *testing.T) {
 			t.Logf("%s: %v", d.Name(), err)
 			continue
 		}
-		layer, _, err := himap.CollecteSolidesVariante(context.Background(), himap.OptionsVariante{
+		layer, _, err := mapexport.CollecteSolidesVariante(context.Background(), mapexport.OptionsVariante{
 			RacineDeploy: gameRoot, CheminModule: module, Objets: m.variant.Objects,
 			Invisibles: invisible, ExclusionsMode: mapmesh.ModeExclusions(),
 		})
@@ -219,7 +220,7 @@ func worstObjects(by map[int]int, objects []mapvar.Object) string {
 
 // solidIndex finds the placed solids (visible geometries) around a world point.
 type solidIndex struct {
-	poses  *himap.PosesVariante
+	poses  *mapexport.PosesVariante
 	placed []placedSolid
 	cells  map[[2]int][]int
 	geos   map[int]*localSolid
@@ -237,7 +238,7 @@ const solidCell = 2.0
 
 // dropHiddenPoses removes the placements the match's mode does not create: the layer holds the
 // objects of every mode, and the viewer hides these ones (it neither draws nor collides with them).
-func dropHiddenPoses(pv *himap.PosesVariante, f himap.FiltresMode) {
+func dropHiddenPoses(pv *mapexport.PosesVariante, f mapexport.FiltresMode) {
 	kept := pv.Poses[:0]
 	for _, p := range pv.Poses {
 		if !f.Ecarte(p.Modes) {
@@ -247,7 +248,7 @@ func dropHiddenPoses(pv *himap.PosesVariante, f himap.FiltresMode) {
 	pv.Poses = kept
 }
 
-func newSolidIndex(pv *himap.PosesVariante) *solidIndex {
+func newSolidIndex(pv *mapexport.PosesVariante) *solidIndex {
 	s := &solidIndex{poses: pv, cells: map[[2]int][]int{}, geos: map[int]*localSolid{}}
 	for _, p := range pv.Poses {
 		g := &pv.Geometries[p.Geometrie]
@@ -359,7 +360,7 @@ type localSolid struct {
 
 const solidBins = 48
 
-func newLocalSolid(g *himap.GroupeMaillage) *localSolid {
+func newLocalSolid(g *mapexport.GroupeMaillage) *localSolid {
 	l := &localSolid{n: solidBins, rayJitterX: 1.234567e-5, rayJitterY: 7.654321e-6}
 	lo, hi, _ := g.Borne()
 	for a := range 3 {

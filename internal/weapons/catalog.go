@@ -18,7 +18,8 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // Catalog is the set of model keys the library holds: every weapon the installed game names,
@@ -37,7 +38,7 @@ type Catalog struct {
 // auto-detects it the way the build chain always does).
 func Discover(ctx context.Context, mapKey, gameRoot string) (Catalog, error) {
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return Catalog{}, fmt.Errorf("game install: %w", err)
 		}
@@ -57,7 +58,7 @@ func Discover(ctx context.Context, mapKey, gameRoot string) (Catalog, error) {
 	if !ok {
 		return Catalog{}, fmt.Errorf("map %q is not installed", mapKey)
 	}
-	a, err := himap.OuvreArsenal(gameRoot, module)
+	a, err := mapexport.OuvreArsenal(gameRoot, module)
 	if err != nil {
 		return Catalog{}, err
 	}

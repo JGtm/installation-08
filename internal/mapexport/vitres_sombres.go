@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — vitres_sombres.go (LOCAL-CHANGE (infinite-theater-3d)): glass panes the game
+// Package mapexport — vitres_sombres.go: glass panes the game
 // shows dark, drawn as a dark opaque surface.
 //
 // A glass material reads as glass where it faces bright surroundings and as a dark ceiling
@@ -13,7 +13,11 @@
 // Each entry is an in-game observation, like vitresConstatees, never a deduction.
 package mapexport
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+)
 
 // vitresSombresConstatees: rtgo GlobalID -> the linear color the pane is drawn with.
 //
@@ -28,23 +32,22 @@ type surfaceSombre struct {
 	Couleur [3]float32
 }
 
-// assombrit returns the instance with its materials replaced by dark opaque stand-ins when its
-// geometry is a dark pane (vitresSombresConstatees), unchanged otherwise. A stand-in GlobalID is
+// assombrit returns the materials of the instance `in` (`materiaux`) replaced by dark opaque stand-ins
+// when its geometry is a dark pane (vitresSombresConstatees), unchanged otherwise. A stand-in GlobalID is
 // allocated downward from 0xFFFFFFFE, one per (source material, color).
-func (m *MaillageMonde) assombrit(in Instance) Instance {
+func (m *MaillageMonde) assombrit(in himap.Instance, materiaux []uint32) []uint32 {
 	couleur, ok := vitresSombresConstatees[in.RuntimeGeoID()]
 	if !ok {
-		return in
+		return materiaux
 	}
 	if m.surfacesSombres == nil {
 		m.surfacesSombres = map[uint32]surfaceSombre{}
 	}
-	mats := make([]uint32, len(in.Materiaux))
-	for k, source := range in.Materiaux {
+	mats := make([]uint32, len(materiaux))
+	for k, source := range materiaux {
 		mats[k] = m.idSombre(surfaceSombre{Source: source, Couleur: couleur})
 	}
-	in.Materiaux = mats
-	return in
+	return mats
 }
 
 func (m *MaillageMonde) idSombre(s surfaceSombre) uint32 {

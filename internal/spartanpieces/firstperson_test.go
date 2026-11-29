@@ -7,10 +7,11 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 func TestFirstPersonArmIndex(t *testing.T) {
-	r := &himap.Armurerie{Noms: []string{"arm"}, Regions: []himap.Region{{Name: 0x62059329}}}
+	r := &mapexport.Armurerie{Noms: []string{"arm"}, Regions: []himap.Region{{Name: 0x62059329}}}
 	pieces := []PieceIndex{{Key: "62059329-16a12dd4", Region: "62059329", Permutation: "16a12dd4", File: "piece-62059329-16a12dd4.glb", Triangles: 3}}
 	raw, err := json.Marshal(firstPersonArmIndex(r, pieces, []FailureIndex{}))
 	if err != nil {
@@ -20,7 +21,7 @@ func TestFirstPersonArmIndex(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Schema != SchemaPieces ||got.Skeleton.Bones[0] != "arm" || len(got.Pieces) != 1 || got.Pieces[0] != pieces[0] || got.Default["62059329"] != "13d24f1f" || got.Failures == nil {
+	if got.Schema != SchemaPieces || got.Skeleton.Bones[0] != "arm" || len(got.Pieces) != 1 || got.Pieces[0] != pieces[0] || got.Default["62059329"] != "13d24f1f" || got.Failures == nil {
 		t.Fatalf("arm catalog: %s", raw)
 	}
 }

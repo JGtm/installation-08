@@ -10,8 +10,6 @@
 // (glTF attend Y vers le haut de l'image, le jeu l'ecrit vers le bas). Toutes sur `TEXCOORD_0`.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"bytes"
 	"fmt"
@@ -19,6 +17,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // grisZones : le gris neutre de chaque zone de revetement (octet sRGB / 255) : zone de base, puis
@@ -51,7 +51,7 @@ type surfacesGLB struct {
 
 // applique peint g de la surface s, textures lues dans `textures` (absente = zone de base, sans
 // usure).
-func (sg *surfacesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s *SurfaceDure, textures map[uint32]Texture) error {
+func (sg *surfacesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s *SurfaceDure, textures map[uint32]himap.Texture) error {
 	if sg.cuites == nil {
 		sg.cuites, sg.normales = map[[3]uint32][2]int{}, map[uint32]int{}
 	}
@@ -92,7 +92,7 @@ func (sg *surfacesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s
 }
 
 // lue rend la texture `id` de la table, nil quand elle n'y est pas.
-func lue(textures map[uint32]Texture, id uint32) *Texture {
+func lue(textures map[uint32]himap.Texture, id uint32) *himap.Texture {
 	if t, ok := textures[id]; ok && id != 0 {
 		return &t
 	}
@@ -102,9 +102,9 @@ func lue(textures map[uint32]Texture, id uint32) *Texture {
 // cuitSurface rend la couleur de base et la matiere (V = rugosite, B = metal) d'une surface dure, a
 // la taille de la plus grande image source. Une image absente (nil) vaut : masque vide, ASG sans
 // occlusion ni usure ni salissure.
-func cuitSurface(masqueA, masqueB, asg *Texture) (base, matiere *image.NRGBA) {
+func cuitSurface(masqueA, masqueB, asg *himap.Texture) (base, matiere *image.NRGBA) {
 	l, h := coteSurfaceVide, coteSurfaceVide
-	for _, t := range []*Texture{masqueA, masqueB, asg} {
+	for _, t := range []*himap.Texture{masqueA, masqueB, asg} {
 		if t != nil {
 			l, h = max(l, t.Image.Rect.Dx()), max(h, t.Image.Rect.Dy())
 		}
@@ -149,7 +149,7 @@ func pixelSurface(a, b, asg [3]float64) (c, rugosite, metal float64) {
 
 // canaux lit R, V, B (0..1) de t au plus proche de (u, v) ; `defaut` pour une image absente. Une
 // image a un canal porte sa valeur en R, les deux autres canaux valent 0.
-func canaux(t *Texture, u, v, defaut float64) [3]float64 {
+func canaux(t *himap.Texture, u, v, defaut float64) [3]float64 {
 	if t == nil {
 		return [3]float64{defaut, defaut, defaut}
 	}

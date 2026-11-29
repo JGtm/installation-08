@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// LOCAL-CHANGE (infinite-theater-3d): pins the Forge `rtgo` pivot rule (origine_forge.go).
+// pins the Forge `rtgo` pivot rule (origine_forge.go).
 package mapexport
 
 import (
@@ -8,6 +8,8 @@ import (
 	"iter"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestOrigineRtgo: a re-centred `rtgo` takes its own `mode`'s pivot (box corner or centre); a
@@ -107,12 +109,12 @@ func TestUnMode(t *testing.T) {
 // (the caller keeps the default permutations).
 func TestSectionsDeLaRepresentation(t *testing.T) {
 	const defaut, forge, autre = 1120495519, 528041935, 77
-	regions := []Region{
-		{Name: defaut, Permutations: []Permutation{
+	regions := []himap.Region{
+		{Name: defaut, Permutations: []himap.Permutation{
 			{Name: defaut, SectionIndex: 0, SectionCount: 2},
 			{Name: forge, SectionIndex: 2, SectionCount: 2},
 		}},
-		{Name: autre, Permutations: []Permutation{{Name: defaut, SectionIndex: 4, SectionCount: 1}, {Name: 9, SectionIndex: -1}}},
+		{Name: autre, Permutations: []himap.Permutation{{Name: defaut, SectionIndex: 4, SectionCount: 1}, {Name: 9, SectionIndex: -1}}},
 	}
 	cas := []struct {
 		nom  uint32
@@ -132,14 +134,14 @@ func TestSectionsDeLaRepresentation(t *testing.T) {
 
 // TestDecale: the offset is scaled per local axis and follows the pose's basis.
 func TestDecale(t *testing.T) {
-	in := Instance{
+	in := himap.Instance{
 		Position: [3]float64{10, 20, 30},
 		Scale:    [3]float64{2, 3, 4},
 		Forward:  [3]float64{0, 1, 0},
 		Left:     [3]float64{-1, 0, 0},
 		Up:       [3]float64{0, 0, 1},
 	}
-	if p := in.decale([3]float64{1, 1, 0.5}).Position; p != [3]float64{7, 22, 32} {
+	if p := instanceDecalee(in, [3]float64{1, 1, 0.5}).Position; p != [3]float64{7, 22, 32} {
 		t.Errorf("position %v, want [7 22 32]", p)
 	}
 }

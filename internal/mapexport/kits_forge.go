@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — kits_forge.go (LOCAL-CHANGE (infinite-theater-3d)) : les objets qu'un KIT
+// Package mapexport — kits_forge.go : les objets qu'un KIT
 // Forge (`foki`) pose a la place d'un objet de variante.
 //
 // Un generateur d'objets (socle d'arme de pouvoir, ratelier d'arme, socle de bonus, de grenade,
@@ -27,14 +27,13 @@
 // Le jeu ne les montre pas en partie ; un kit sans machine ne pose donc rien.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"log/slog"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeKit : le groupe d'un kit d'objets Forge.
@@ -58,23 +57,23 @@ const (
 type objetKit struct {
 	ref    uint32
 	groupe string
-	pose   Instance
+	pose   himap.Instance
 }
 
 // pieceKit est un objet de kit resolu : son modele et sa pose locale.
 type pieceKit struct {
 	mv   *modeleVariante
-	pose Instance
+	pose himap.Instance
 }
 
 // lisObjetsKit rend les objets d'un tag `foki` dont le groupe est un groupe d'objet pose
 // (groupesPlaces), dans l'ordre du kit ; nil quand la grammaire ne s'y lit pas.
 func lisObjetsKit(tag []byte) []objetKit {
-	ti, err := meilleurTagInfo(tag)
+	ti, err := himap.MeilleurTagInfo(tag)
 	if err != nil {
 		return nil
 	}
-	root, err := ti.rootBlockIndex()
+	root, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil
 	}
@@ -86,8 +85,8 @@ func lisObjetsKit(tag []byte) []objetKit {
 	if !ok {
 		return nil
 	}
-	n := compteChamp(ti, l)
-	abs, taille := ti.blockAbs(l.target)
+	n := himap.CompteChamp(ti, l)
+	abs, taille := ti.BlockAbs(l.Target)
 	if n <= 0 || taille%n != 0 || taille/n < kitObjTailleMin || abs < 0 || abs+taille > len(tag) {
 		return nil
 	}
@@ -105,7 +104,7 @@ func lisObjetsKit(tag []byte) []objetKit {
 }
 
 // poseObjetKit lit la pose locale d'un record d'objet de kit.
-func poseObjetKit(r []byte) Instance {
+func poseObjetKit(r []byte) himap.Instance {
 	p := PlacementScenario{
 		Position: [3]float64{f32(r, kitObjOffPosition), f32(r, kitObjOffPosition+4), f32(r, kitObjOffPosition+8)},
 		Lacet:    f32(r, kitObjOffRotation),
@@ -119,22 +118,22 @@ func poseObjetKit(r []byte) Instance {
 }
 
 // lienDuChamp rend le lien TagBlock que le bloc `owner` porte a `off`, s'il pointe un bloc.
-func lienDuChamp(ti tagInfo, owner, off int) (lienBloc, bool) {
-	for _, l := range liensBlocs(ti) {
-		if l.owner == owner && l.fieldOff == off && l.target >= 0 {
+func lienDuChamp(ti himap.TagInfo, owner, off int) (himap.LienBloc, bool) {
+	for _, l := range himap.LiensBlocs(ti) {
+		if l.Owner == owner && l.FieldOff == off && l.Target >= 0 {
 			return l, true
 		}
 	}
-	return lienBloc{}, false
+	return himap.LienBloc{}, false
 }
 
 // blocDuChamp rend le bloc d'un record unique que le bloc `owner` porte a `off`.
-func blocDuChamp(ti tagInfo, owner, off int) (int, bool) {
+func blocDuChamp(ti himap.TagInfo, owner, off int) (int, bool) {
 	l, ok := lienDuChamp(ti, owner, off)
-	if !ok || compteChamp(ti, l) != 1 {
+	if !ok || himap.CompteChamp(ti, l) != 1 {
 		return 0, false
 	}
-	return l.target, true
+	return l.Target, true
 }
 
 // kitAvecMachine dit si le kit compte une machine parmi ses objets (voir l'en-tete).
@@ -149,8 +148,8 @@ func kitAvecMachine(objets []objetKit) bool {
 
 // kitsDesTypes rend, pour chaque type d'objet dont la definition reference un kit pose, le
 // modele que forment les objets du kit. `assets` met les modeles ouverts en commun.
-func kitsDesTypes(ctx context.Context, objets []mapvar.Object, idx *ModuleIndex,
-	forge *himodule.Module, assets map[uint32]*RuntimeGeoAsset) map[int32]*modeleVariante {
+func kitsDesTypes(ctx context.Context, objets []mapvar.Object, idx *himap.ModuleIndex,
+	forge *himodule.Module, assets map[uint32]*himap.RuntimeGeoAsset) map[int32]*modeleVariante {
 	foods := map[uint32]himodule.File{}
 	for _, f := range forge.Files("food") {
 		foods[f.GlobalID] = f
@@ -179,8 +178,8 @@ func kitsDesTypes(ctx context.Context, objets []mapvar.Object, idx *ModuleIndex,
 }
 
 // piecesDuFood rend les objets resolus du premier kit que reference une definition `food`.
-func piecesDuFood(ctx context.Context, idx *ModuleIndex, food []byte, assets map[uint32]*RuntimeGeoAsset) []pieceKit {
-	kits := refsTypeesDuGroupe(food, idx, GroupeKit)
+func piecesDuFood(ctx context.Context, idx *himap.ModuleIndex, food []byte, assets map[uint32]*himap.RuntimeGeoAsset) []pieceKit {
+	kits := himap.RefsTypeesDuGroupe(food, idx, GroupeKit)
 	if len(kits) == 0 {
 		return nil
 	}
@@ -195,7 +194,7 @@ func piecesDuFood(ctx context.Context, idx *ModuleIndex, food []byte, assets map
 	}
 	var out []pieceKit
 	for _, o := range objets {
-		// LOCAL-CHANGE (infinite-theater-3d, from The Library): an object whose model has no section
+		// An object whose model has no section
 		// poses the objects its model variant attaches (objets_attaches.go).
 		out = append(out, modelesObjetKit(ctx, idx, o, assets)...)
 	}
@@ -203,7 +202,7 @@ func piecesDuFood(ctx context.Context, idx *ModuleIndex, food []byte, assets map
 }
 
 // modeleObjetKit ouvre le modele d'un objet de kit (`hlmt` -> `rtgo`/`mode`) ; nil s'il manque.
-func modeleObjetKit(ctx context.Context, idx *ModuleIndex, o objetKit, assets map[uint32]*RuntimeGeoAsset) *modeleVariante {
+func modeleObjetKit(ctx context.Context, idx *himap.ModuleIndex, o objetKit, assets map[uint32]*himap.RuntimeGeoAsset) *modeleVariante {
 	if g, _, ok := idx.Lookup(o.ref); !ok || g != o.groupe {
 		return nil
 	}
@@ -211,23 +210,23 @@ func modeleObjetKit(ctx context.Context, idx *ModuleIndex, o objetKit, assets ma
 	if err != nil {
 		return nil
 	}
-	ref, ok := modeleDuHlmt(ctx, idx, objet)
+	ref, ok := himap.ModeleDuHlmt(ctx, idx, objet)
 	if !ok {
 		return nil
 	}
-	a, deja := assets[ref.id]
+	a, deja := assets[ref.ID]
 	if !deja {
-		a = ouvreAsset(ctx, idx, ref.id, ref.groupe)
-		assets[ref.id] = a
+		a = himap.OuvreAsset(ctx, idx, ref.ID, ref.Groupe)
+		assets[ref.ID] = a
 	}
 	if a == nil {
 		return nil
 	}
-	mv := &modeleVariante{modelePose: lisModelePose(a, ref.groupe, nil), ombre: map[int]bool{}}
+	mv := &modeleVariante{modelePose: lisModelePose(a, ref.Groupe, nil), ombre: map[int]bool{}}
 	for _, k := range mv.maillages {
-		mv.ombre[k] = horsPasseVisible(a, k)
+		mv.ombre[k] = a.HorsPasseVisible(k)
 	}
-	if ref.groupe == GroupeRtgo {
+	if ref.Groupe == himap.GroupeRtgo {
 		mv.sansPalette = true
 		mv.origine = origineDuRtgo(a, mv.maillages, unMode(modeDuObjet(ctx, idx, objet, assets, 0)))
 	}
@@ -236,7 +235,7 @@ func modeleObjetKit(ctx context.Context, idx *ModuleIndex, o objetKit, assets ma
 
 // composeInstance rend la pose monde d'un objet pose a `local` dans le repere de `parent` : le
 // point local v va a parent(local(v)). L'echelle des deux poses passe dans la base rendue.
-func composeInstance(parent, local Instance) Instance {
+func composeInstance(parent, local himap.Instance) himap.Instance {
 	lineaire := func(d [3]float64, s float64) [3]float64 {
 		var w [3]float64
 		for a := range 3 {
@@ -244,7 +243,7 @@ func composeInstance(parent, local Instance) Instance {
 		}
 		return w
 	}
-	return Instance{
+	return himap.Instance{
 		Scale:    [3]float64{1, 1, 1},
 		Position: parent.LocalToWorld(local.Position),
 		Forward:  lineaire(local.Forward, local.Scale[0]),

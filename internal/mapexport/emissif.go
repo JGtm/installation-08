@@ -7,9 +7,9 @@
 //
 //	illum_full       couleur (3 f32) a +0, intensite a +12
 //	diffuse_emissive teinte d'auto-illumination (3 f32) a +224, quantite a +236, intensite a +240
-//	illum            (LOCAL-CHANGE (infinite-theater-3d)) couleur (3 f32) a +32, intensite a +44,
+//	illum            couleur (3 f32) a +32, intensite a +44,
 //	                 masquee par sa carte de couleur (emplacement 0)
-//	energie          (LOCAL-CHANGE (infinite-theater-3d)) intensity at +92 (the declared
+//	energie          intensity at +92 (the declared
 //	                 `emissive_intensity` parameter), the color in its one-pixel tint map
 //	                 (slot 68); the Sentinel Beam's energy parts
 //
@@ -18,7 +18,7 @@
 // d'auto-illumination de diffuse_emissive (emplacement 244) n'est pas lue : sur Recharge elle
 // designe le plus souvent une texture par defaut du moteur, absente des modules de la carte.
 //
-// LOCAL-CHANGE (infinite-theater-3d): the other shaders that emit are read by the names of their
+// the other shaders that emit are read by the names of their
 // declared parameters (formesEmissives): neon and light strips, screens, holographic signs and
 // hologram projectors.
 package mapexport
@@ -32,37 +32,37 @@ import (
 type Emissif struct {
 	Couleur [3]float32
 	Force   float32
-	// Bitmap (LOCAL-CHANGE (infinite-theater-3d)): the self-illumination texture that masks the
+	// Bitmap: the self-illumination texture that masks the
 	// light (diffuse_emissive slot 244, on the color map's coordinates); 0 when none. When the
 	// modules do not hold it (an engine default), the light stays uniform.
 	Bitmap uint32
-	// Transfo (LOCAL-CHANGE (infinite-theater-3d)): the texture's coordinate transform (scale,
+	// Transfo: the texture's coordinate transform (scale,
 	// offset) from its register; nil for the shaders read at fixed offsets (no transform read).
 	Transfo *Transfo
-	// Image (LOCAL-CHANGE (infinite-theater-3d)): the texture is a picture (a sign, a screen, a
+	// Image: the texture is a picture (a sign, a screen, a
 	// hologram's emblem) rather than a light mask: a viewer keeps its brightness readable instead of
 	// letting it bloom (formesEmissives).
 	Image bool
-	// Animations (LOCAL-CHANGE (infinite-theater-3d)): how the game moves this light over time
+	// Animations: how the game moves this light over time
 	// (emissif_fonctions.go); nil when it is still.
 	Animations []AnimationEmissive
-	// Objets (LOCAL-CHANGE (infinite-theater-3d)): object-driven color mappings.
+	// Objets: object-driven color mappings.
 	Objets []ObjetEmissif
-	// Images (LOCAL-CHANGE (infinite-theater-3d)): the light's picture is one image of its
+	// Images: the light's picture is one image of its
 	// multi-image bitmap, picked by an object input (a weapon's ammo counter digits,
 	// emissif_fonctions.go); nil otherwise.
 	Images *ImagesEmissives
-	// octets (LOCAL-CHANGE (infinite-theater-3d)): the constants the light was read from, for its
+	// octets: the constants the light was read from, for its
 	// animated parameters.
 	octets cibleEmissive
 }
 
-// emplacementEmissif (LOCAL-CHANGE (infinite-theater-3d)): the self-illumination texture slot of
+// emplacementEmissif: the self-illumination texture slot of
 // a shader, from Ekur's handlers: diffuse_emissive's emissive map (slot 244), illum's color map
 // (slot 0, `handle_illum` in ekur_materials basic/self_illum.rs).
 var emplacementEmissif = map[uint32]int{0x3c7906af: 244, shaderIllum: 0, shaderEnergie: 68}
 
-// shaderIllum (LOCAL-CHANGE (infinite-theater-3d)): the `illum` shader (GlobalID -79437929),
+// shaderIllum: the `illum` shader (GlobalID -79437929),
 // Ekur's `handle_illum` (ekur_materials basic/self_illum.rs; process.rs maps -79437929 to it): a
 // color map at texture slot 0, its light color at constant +32 (3 f32) and intensity at +44. The
 // shader's declared parameters name those two bytes `si_color` (0x687e0d19) and `si_intensity`
@@ -70,7 +70,7 @@ var emplacementEmissif = map[uint32]int{0x3c7906af: 244, shaderIllum: 0, shaderE
 // weapon library, 303 of the first-person rigs), additive save for 7 opaque ones.
 const shaderIllum = 0xfb43df97
 
-// shaderEnergie (LOCAL-CHANGE (infinite-theater-3d)): the energy shader of the Sentinel Beam's
+// shaderEnergie: the energy shader of the Sentinel Beam's
 // energy parts (a0955e9e, fifth-person and first-person alike): it declares `emissive_intensity`
 // (nomEmissiveIntensity) at +92 and no color constant of its own; its light color is the one-pixel
 // tint map bound at texture slot 68 (measured: 0x00002756, pixel (128,128,0) sRGB = the green the
@@ -86,7 +86,7 @@ func bitmapEmissif(shader uint32, textures map[int]uint32) uint32 {
 }
 
 // specEmissif : octets des constantes ; quantite < 0 = pas de quantite (force = intensite).
-// couleurCarte (LOCAL-CHANGE (infinite-theater-3d)) : la couleur n'est pas dans les constantes,
+// couleurCarte : la couleur n'est pas dans les constantes,
 // elle est dans la carte de teinte liee du shader (couleur blanche, force seule fait la lumiere).
 type specEmissif struct {
 	couleur, intensite, quantite int
@@ -98,9 +98,9 @@ var shadersEmissifs = map[uint32]specEmissif{
 	0x779fc911: {couleur: 0, intensite: 12, quantite: -1},
 	// diffuse_emissive
 	0x3c7906af: {couleur: 224, intensite: 240, quantite: 236},
-	// illum (LOCAL-CHANGE (infinite-theater-3d), see shaderIllum)
+	// illum (see shaderIllum)
 	shaderIllum: {couleur: 32, intensite: 44, quantite: -1},
-	// energie (LOCAL-CHANGE (infinite-theater-3d), see shaderEnergie)
+	// energie (see shaderEnergie)
 	shaderEnergie: {couleur: -1, intensite: 92, quantite: -1, couleurCarte: true},
 }
 
@@ -120,7 +120,7 @@ func emissifDuShader(shader uint32, constantes []byte) *Emissif {
 	}
 	var e Emissif
 	var allume bool
-	if s.couleurCarte { // LOCAL-CHANGE (infinite-theater-3d) : couleur dans la carte de teinte
+	if s.couleurCarte {
 		e.Couleur = [3]float32{1, 1, 1}
 		allume = true
 	} else {
@@ -155,7 +155,7 @@ func emissifDuShader(shader uint32, constantes []byte) *Emissif {
 	return &e
 }
 
-// formeEmissive (LOCAL-CHANGE (infinite-theater-3d)): a family of shaders whose light is read by
+// formeEmissive: a family of shaders whose light is read by
 // the NAMES of their declared parameters (couches_noms.go explains names and bytes), for shaders
 // outside `shadersEmissifs`. `exige`: names the shader must declare for the form to apply (they
 // tell the family apart from shaders that share generic names such as `intensity`). The force is
@@ -198,7 +198,7 @@ const (
 	nomDiffuseMap                = 0xa0a664ea // diffuse_map_texture's sampler entry, unresolved
 )
 
-// formesEmissives (LOCAL-CHANGE (infinite-theater-3d)): measured on Streets (sgh_streets), a night
+// formesEmissives: measured on Streets (sgh_streets), a night
 // map whose signs, screens, neon and hologram were drawn unlit or as glass.
 var formesEmissives = []formeEmissive{
 	// Screens and lit panels (170fd0e8): a picture lit by base_emissive_color_tint.
@@ -224,7 +224,7 @@ var formesEmissives = []formeEmissive{
 		quantite: nomEmissiveAmount, carte: nomEmissiveMap},
 }
 
-// emissifParNoms (LOCAL-CHANGE (infinite-theater-3d)): the light of a shader outside
+// emissifParNoms: the light of a shader outside
 // `shadersEmissifs`, by the first form of formesEmissives its declared parameters match; nil when
 // none matches, when its constants are too short, or when it is dark.
 func emissifParNoms(params ParametresShader, pp postprocessLu) *Emissif {

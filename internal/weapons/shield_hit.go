@@ -42,6 +42,7 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/ekurport"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // shieldHitGenerator is the Spartan shield's third-person impact generator (`efge`), named by the
@@ -406,8 +407,8 @@ func decodeGeneratorConstants(c, props []byte) (ShieldGenerator, error) {
 
 // readShieldHit reads the Spartan's shield impact generator and writes its textures into dir. It
 // answers nil (logged) when the game holds no readable generator: the view then draws no hit.
-func readShieldHit(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string) (*ShieldGenerator, error) {
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+func readShieldHit(ctx context.Context, a *mapexport.Arsenal, gameRoot, module, dir string) (*ShieldGenerator, error) {
+	paths, err := mapexport.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
 		return nil, err
 	}

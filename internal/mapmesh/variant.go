@@ -17,10 +17,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // VariantTarget is a map variant's object layer to build.
@@ -50,7 +50,7 @@ type VariantTarget struct {
 	ForgeObjects []byte
 	// TextureCaps is the build's texture read sizes (himap.TextureCaps); zero is the standard
 	// caps (himap.CapsStandard), today's output.
-	TextureCaps himap.TextureCaps
+	TextureCaps mapexport.TextureCaps
 	// Textures is the image format of the written GLB (see Target.Textures).
 	Textures texcompress.Format
 	// TextureDepot, when set (KTX2 only), holds the layer's KTX2 images outside its GLB, shared by
@@ -94,7 +94,7 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 	if prog.rep != nil {
 		prog.rep.Report(0.05, string(StepGeometry))
 	}
-	opts := himap.OptionsVariante{
+	opts := mapexport.OptionsVariante{
 		RacineDeploy: gameRoot, CheminModule: t.Module, Objets: t.Objects, Teintes: tints, Invisibles: invisible,
 		StylesForge: styles, ExclusionsMode: ModeExclusions(), TextureCaps: t.TextureCaps,
 	}
@@ -103,7 +103,7 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 		// swatches it does not name (it is a lossy export of that palette).
 		opts.StylesMvar, opts.SaletesMvar, opts.CatalogueForge = t.Styles, t.StyleGrimes, t.ForgeMaterials
 	}
-	m, bilan, err := himap.CollecteMaillageVariante(ctx, opts)
+	m, bilan, err := mapexport.CollecteMaillageVariante(ctx, opts)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -120,8 +120,8 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 	placed, unique := m.Poses.Triangles()
 	models := len(m.Poses.Geometries)
 	n, err := writeLayerGLB(ctx, path, t.Preview, t.Key, t.Textures, t.TextureDepot, prog,
-		func(w io.Writer) error { return himap.EcritGLBApercu(w, m, generator, previewExtras(extras)) },
-		func(w io.Writer) error { return himap.EcritGLB(w, m, generator, extras) })
+		func(w io.Writer) error { return mapexport.EcritGLBApercu(w, m, generator, previewExtras(extras)) },
+		func(w io.Writer) error { return mapexport.EcritGLB(w, m, generator, extras) })
 	if err != nil {
 		return Summary{}, err
 	}
@@ -134,25 +134,25 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 
 // forgeTints resolves the Forge material tints catalog (see VariantTarget.ForgeMaterials); nil
 // data skips tinting (nil, nil).
-func forgeTints(data []byte, styles map[int32][]mapvar.StyleLayer) (map[int32]himap.TeinteForge, error) {
+func forgeTints(data []byte, styles map[int32][]mapvar.StyleLayer) (map[int32]mapexport.TeinteForge, error) {
 	if data == nil {
 		return nil, nil
 	}
-	return himap.LitMateriauxForge(data, styles)
+	return mapexport.LitMateriauxForge(data, styles)
 }
 
 // forgeStyles resolves the variant's Forge styles (layers and grime) in the Forge material
 // catalog, for its objects' layered materials; nil data skips them (nil, nil).
-func forgeStyles(data []byte, styles map[int32][]mapvar.StyleLayer, grimes map[int32]mapvar.StyleGrime) (map[int32]*himap.StyleForge, error) {
+func forgeStyles(data []byte, styles map[int32][]mapvar.StyleLayer, grimes map[int32]mapvar.StyleGrime) (map[int32]*mapexport.StyleForge, error) {
 	if data == nil {
 		return nil, nil
 	}
-	return himap.LitStylesForge(data, styles, grimes)
+	return mapexport.LitStylesForge(data, styles, grimes)
 }
 
 // forgeInvisible resolves the Forge object visibility catalog (see VariantTarget.ForgeObjects);
 // nil data keeps every object visible (nil, nil).
-func forgeInvisible(data []byte) (map[himap.CleObjetVariante]bool, error) {
+func forgeInvisible(data []byte) (map[mapexport.CleObjetVariante]bool, error) {
 	if data == nil {
 		return nil, nil
 	}

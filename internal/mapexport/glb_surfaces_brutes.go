@@ -19,13 +19,13 @@
 // textures (rang glTF, -1 : absente) et leurs bitmaps du jeu.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"bytes"
 	"fmt"
 	"image"
 	"image/png"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // CleSurfaceBrute : la cle des extras d'un materiau peint par le lecteur.
@@ -38,7 +38,7 @@ type surfacesBrutesGLB struct {
 }
 
 // applique publie dans g les images brutes de la surface s, lues dans `textures` (absente : -1).
-func (sb *surfacesBrutesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s *SurfaceDure, textures map[uint32]Texture) error {
+func (sb *surfacesBrutesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s *SurfaceDure, textures map[uint32]himap.Texture) error {
 	if sb.images == nil {
 		sb.images, sb.normales = map[uint32]int{}, map[uint32]int{}
 	}
@@ -77,7 +77,7 @@ func (sb *surfacesBrutesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMater
 }
 
 // image rend le rang glTF de la texture brute du bitmap `id` (-1 : absent ou non lu).
-func (sb *surfacesBrutesGLB) image(doc *gltfDoc, bin *tamponGLB, id uint32, textures map[uint32]Texture) (int, error) {
+func (sb *surfacesBrutesGLB) image(doc *gltfDoc, bin *tamponGLB, id uint32, textures map[uint32]himap.Texture) (int, error) {
 	t, ok := textures[id]
 	if !ok || id == 0 || imageVide(t) {
 		return -1, nil
@@ -95,10 +95,10 @@ func (sb *surfacesBrutesGLB) image(doc *gltfDoc, bin *tamponGLB, id uint32, text
 }
 
 // imageVide dit si t est l'image vide du jeu (un seul pixel).
-func imageVide(t Texture) bool { return t.Image.Rect.Dx() <= 1 && t.Image.Rect.Dy() <= 1 }
+func imageVide(t himap.Texture) bool { return t.Image.Rect.Dx() <= 1 && t.Image.Rect.Dy() <= 1 }
 
 // PNGBrut encode les canaux R, V, B de t en PNG opaque (V et B a 0 pour une image a un canal).
-func PNGBrut(t Texture) ([]byte, error) {
+func PNGBrut(t himap.Texture) ([]byte, error) {
 	src := t.Image
 	dst := image.NewNRGBA(src.Rect)
 	for i := 0; i+3 < len(src.Pix); i += 4 {
@@ -121,7 +121,7 @@ const coteNuancier = 256
 // Nuancier rend en PNG brut (PNGBrut) l'image `id` d'un nuancier de revetement, au plus `coteNuancier`
 // de cote ; une erreur quand les modules ne la portent pas ou qu'elle ne se decode pas.
 func (a *Arsenal) Nuancier(id uint32) ([]byte, error) {
-	t, err := LitBitmap(a.geo, id, coteNuancier)
+	t, err := himap.LitBitmap(a.geo, id, coteNuancier)
 	if err != nil {
 		return nil, fmt.Errorf("color chart %08x: %w", id, err)
 	}

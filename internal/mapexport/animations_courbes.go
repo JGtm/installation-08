@@ -27,8 +27,6 @@
 // mesuree sur les graphes du Spartan ; aucun code repris.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"errors"
 	"fmt"

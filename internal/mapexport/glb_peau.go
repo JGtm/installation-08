@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // typeVec4 : le type d'accesseur des influences (quatre os, quatre poids).
@@ -137,7 +139,7 @@ func ajouteOs(doc *gltfDoc, m *ModeleAPeau) (int, error) {
 }
 
 // ajouteMatricesInverses verse la matrice inverse de liaison de chaque os (colonnes, axes glTF).
-func ajouteMatricesInverses(doc *gltfDoc, bin *tamponGLB, noeuds []Noeud) int {
+func ajouteMatricesInverses(doc *gltfDoc, bin *tamponGLB, noeuds []himap.Noeud) int {
 	off := bin.Len()
 	for _, n := range noeuds {
 		_ = binary.Write(bin, binary.LittleEndian, matriceInverseGLTF(n))
@@ -155,7 +157,7 @@ func versGLTF(v [3]float64) [3]float32 {
 
 // trsGLTF rend la pose locale d'un noeud en axes glTF ; le quaternion est normalise (un quaternion
 // nul vaut l'identite, comme dans quatVersRot).
-func trsGLTF(n Noeud) (t [3]float32, q [4]float32, s [3]float32) {
+func trsGLTF(n himap.Noeud) (t [3]float32, q [4]float32, s [3]float32) {
 	t = versGLTF(n.Pos)
 	x, y, z, w := n.Quat[0], n.Quat[1], n.Quat[2], n.Quat[3]
 	if l := math.Sqrt(x*x + y*y + z*z + w*w); l > 1e-9 {
@@ -169,7 +171,7 @@ func trsGLTF(n Noeud) (t [3]float32, q [4]float32, s [3]float32) {
 
 // matriceInverseGLTF rend C.M.C^T en colonnes : les colonnes Halo (avant, gauche, haut) deviennent
 // (C.avant, C.haut, -C.gauche), la translation C.position.
-func matriceInverseGLTF(n Noeud) [16]float32 {
+func matriceInverseGLTF(n himap.Noeud) [16]float32 {
 	c0, c1, g := versGLTF(n.InvAxes[0]), versGLTF(n.InvAxes[2]), versGLTF(n.InvAxes[1])
 	c2 := [3]float32{-g[0], -g[1], -g[2]}
 	t := versGLTF(n.InvPos)

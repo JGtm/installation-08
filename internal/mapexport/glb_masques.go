@@ -13,6 +13,8 @@ import (
 	"image"
 	"image/png"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 const (
@@ -59,7 +61,7 @@ type masquesGLB struct {
 }
 
 // applique fait de g un materiau `MASK` lisant le masque t avec le reglage de d.
-func (mg *masquesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, d *Decoupe, t Texture) error {
+func (mg *masquesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, d *Decoupe, t himap.Texture) error {
 	if mg.images == nil {
 		mg.images = map[cleMasque]int{}
 	}
@@ -85,7 +87,7 @@ func (mg *masquesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, d 
 
 // encodeMasque ecrit le masque en PNG : gris uniforme, alpha = valeur reglee du masque. La
 // valeur est R pour un format a un canal ou une texture sans alpha, A sinon.
-func encodeMasque(w *bytes.Buffer, t Texture, d *Decoupe) error {
+func encodeMasque(w *bytes.Buffer, t himap.Texture, d *Decoupe) error {
 	src := t.Image
 	canal := 3
 	if t.Monocanal || alphaPlein(src) {
@@ -101,7 +103,7 @@ func encodeMasque(w *bytes.Buffer, t Texture, d *Decoupe) error {
 	return png.Encode(w, dst)
 }
 
-// alphaTranche (LOCAL-CHANGE (infinite-theater-3d)) : img's alpha crosses the cut threshold
+// alphaTranche : img's alpha crosses the cut threshold
 // `seuil` (0..1): some pixels are thrown away and some kept. An alpha entirely on one side cuts
 // nothing, or the whole surface (an unused channel: Fortress's Forge walls carry an ASG alpha of
 // 0 to 4 out of 255).

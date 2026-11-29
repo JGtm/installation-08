@@ -6,7 +6,7 @@
 // [x, y, z], "max": [x, y, z]}`. `index` est le rang de l'objet dans le `.mvar`, `type` son
 // type_id, `min`/`max` la boite monde de ses sommets poses, en AXES HALO. La couche est fondue par
 // materiau : cette table est le seul moyen de designer un objet dans la vue (inspecteur de
-// surfaces). LOCAL-CHANGE (infinite-theater-3d) : un objet dont la presence depend du mode porte en
+// surfaces). un objet dont la presence depend du mode porte en
 // plus `"modes": {"include": [...], "exclude": [...]}` (filtres_mode.go), que la vue lit avec le
 // noeud.
 package mapexport
@@ -14,7 +14,7 @@ package mapexport
 // CleObjetsGLB : la cle de `scenes[0].extras` qui porte les objets poses.
 const CleObjetsGLB = "levelupObjects"
 
-// CleModesGLB (LOCAL-CHANGE (infinite-theater-3d)) : la cle des extras d'un noeud de placement qui
+// CleModesGLB : la cle des extras d'un noeud de placement qui
 // porte les marques de mode de son objet (filtres_mode.go).
 const CleModesGLB = "levelupModes"
 
@@ -23,7 +23,7 @@ type ObjetPose struct {
 	Index    int
 	Type     int32
 	Min, Max [3]float64
-	// Modes (LOCAL-CHANGE (infinite-theater-3d)) : les marques de mode de l'objet, nil s'il existe
+	// Modes : les marques de mode de l'objet, nil s'il existe
 	// dans tous les modes (filtres_mode.go).
 	Modes *MarquesMode
 }

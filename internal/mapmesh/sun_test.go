@@ -6,12 +6,12 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // wetlandSun is fo08_wetland's stored dynamic sun (TestSoleilCartes, gamefiles): hour angle 0,
 // latitude 71.6, azimuth 231.8, season 0, intensity 2, every flag set.
-var wetlandSun = himap.ParametresSoleil{
+var wetlandSun = mapexport.ParametresSoleil{
 	Drapeaux:  0x3ff,
 	Couleur:   [3]float64{1, 1, 1},
 	Intensite: 2,

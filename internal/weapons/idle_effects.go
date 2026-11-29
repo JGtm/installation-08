@@ -26,6 +26,7 @@ import (
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
@@ -66,7 +67,7 @@ type IdleFunction struct {
 	// Mapping: the function's mapping of its import (its `default function`, decoded as a particle
 	// property: Min + (Max - Min) x the curve at the import's value); absent for the identity 0..1
 	// and for a mapping of a kind not decoded (logged), which the view reads as the identity.
-	Mapping *himap.FonctionParticule `json:"mapping,omitempty"`
+	Mapping *mapexport.FonctionParticule `json:"mapping,omitempty"`
 }
 
 // mappingIdentity is the identity function type (the engine's mapping type 0).
@@ -74,11 +75,11 @@ const mappingIdentity = 0
 
 // mappingOf decodes an object function's mapping; nil for the identity 0..1 (or no mapping), and
 // for a kind not decoded (ok false).
-func mappingOf(b []byte) (m *himap.FonctionParticule, ok bool) {
+func mappingOf(b []byte) (m *mapexport.FonctionParticule, ok bool) {
 	if len(b) == 0 {
 		return nil, true
 	}
-	f, err := himap.DecodeMappingFunction(b)
+	f, err := mapexport.DecodeMappingFunction(b)
 	if err != nil {
 		return nil, false
 	}
@@ -106,15 +107,15 @@ type IdleSystem struct {
 // IdleEmitter is himap.EmetteurParticules with its vectors in GLB axes (axisScale swizzled, the
 // directions turned).
 type IdleEmitter struct {
-	Flags               int                                `json:"flags"`
-	Appearance          uint32                             `json:"appearance"`
-	ParticleFlags       uint32                             `json:"particleFlags"`
-	Shape               int                                `json:"shape"`
-	AxisScale           [3]float32                         `json:"axisScale"`
-	Direction           [3]float32                         `json:"direction"`
-	StartingInterpolant [3]float32                         `json:"startingInterpolant"`
-	Billboard           int                                `json:"billboard"`
-	Properties          map[string]himap.FonctionParticule `json:"properties"`
+	Flags               int                                    `json:"flags"`
+	Appearance          uint32                                 `json:"appearance"`
+	ParticleFlags       uint32                                 `json:"particleFlags"`
+	Shape               int                                    `json:"shape"`
+	AxisScale           [3]float32                             `json:"axisScale"`
+	Direction           [3]float32                             `json:"direction"`
+	StartingInterpolant [3]float32                             `json:"startingInterpolant"`
+	Billboard           int                                    `json:"billboard"`
+	Properties          map[string]mapexport.FonctionParticule `json:"properties"`
 }
 
 // IdleRender is how a particle draws: its textures (library files), shader constants, blend mode
@@ -175,8 +176,8 @@ func functionName(v uint32) string {
 
 // readIdleEffects reads the idle effects of every weapon key and writes their files into dir. The
 // map is never nil; a weapon without one is left out.
-func readIdleEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, keys []string) (map[string][]IdleEffect, error) {
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+func readIdleEffects(ctx context.Context, a *mapexport.Arsenal, gameRoot, module, dir string, keys []string) (map[string][]IdleEffect, error) {
+	paths, err := mapexport.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +215,7 @@ func readIdleEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 
 // effectWriter writes the effect files of one build (each file once).
 type effectWriter struct {
-	a       *himap.Arsenal
+	a       *mapexport.Arsenal
 	dir     string
 	written map[string]bool
 }
@@ -266,7 +267,7 @@ func (w effectWriter) effectsOf(ctx context.Context, weap uint32, raw []byte) ([
 }
 
 // effect builds one IdleEffect and writes its files.
-func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.ObjectFunction, mode uint32, fx *himap.EffetParticules) (IdleEffect, error) {
+func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.ObjectFunction, mode uint32, fx *mapexport.EffetParticules) (IdleEffect, error) {
 	e := IdleEffect{Effect: fmt.Sprintf("%08x", at.Effect), ScaleA: functionName(at.PrimaryScale),
 		ScaleB: functionName(at.SecondaryScale)}
 	for _, f := range fns {
@@ -296,7 +297,7 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 
 // modelMarkers reads, on the render model `mode`, every instance of the markers the systems of `fx`
 // emit at: per location, model space at the rest pose (GLB axes), and their rotations.
-func (w effectWriter) modelMarkers(mode uint32, fx *himap.EffetParticules) (map[string][][3]float64, map[string][][4]float64, error) {
+func (w effectWriter) modelMarkers(mode uint32, fx *mapexport.EffetParticules) (map[string][][3]float64, map[string][][4]float64, error) {
 	names := map[uint32]bool{}
 	for _, s := range fx.Systems {
 		names[s.Location] = true
@@ -316,7 +317,7 @@ func (w effectWriter) modelMarkers(mode uint32, fx *himap.EffetParticules) (map[
 }
 
 // system builds one system's entry, its vectors in GLB axes, and writes its particle's files.
-func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
+func (w effectWriter) system(s mapexport.SystemeParticules) (IdleSystem, error) {
 	r, err := w.render(s.Render)
 	if err != nil {
 		return IdleSystem{}, err
@@ -338,7 +339,7 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 }
 
 // render writes a particle's textures and mesh and returns its entry.
-func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
+func (w effectWriter) render(r mapexport.RenduParticule) (IdleRender, error) {
 	out := IdleRender{Appearance: r.Appearance, BlendMode: r.BlendMode, Shader: fmt.Sprintf("%08x", r.Shader), Constants: r.Constants}
 	for _, t := range r.Textures {
 		file, layers, err := w.texture(t.Bitmap)

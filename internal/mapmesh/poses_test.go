@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
-func pathWords5(words ...string) [himap.NiveauxModes]string {
-	var p [himap.NiveauxModes]string
+func pathWords5(words ...string) [mapexport.NiveauxModes]string {
+	var p [mapexport.NiveauxModes]string
 	for i, w := range words {
-		if i < himap.NiveauxModes {
+		if i < mapexport.NiveauxModes {
 			p[i] = w
 		}
 	}
@@ -21,7 +21,7 @@ func pathWords5(words ...string) [himap.NiveauxModes]string {
 
 func TestClassifyPosePath(t *testing.T) {
 	cases := []struct {
-		path [himap.NiveauxModes]string
+		path [mapexport.NiveauxModes]string
 		want poseClass
 	}{
 		{pathWords5("menu", "stance", "set_a", "rare", "stand"), poseStance},
@@ -47,7 +47,7 @@ func TestClassifyPosePath(t *testing.T) {
 func TestPoseName(t *testing.T) {
 	cases := []struct {
 		cls  poseClass
-		path [himap.NiveauxModes]string
+		path [mapexport.NiveauxModes]string
 		want string
 	}{
 		{poseEmote, pathWords5("mp", "intro_emote", "any", "any", "i_see_you"), "i see you"},
@@ -65,17 +65,17 @@ func TestPoseName(t *testing.T) {
 
 func TestPoseWord(t *testing.T) {
 	// A hash level that is in poseWords resolves to its word.
-	id := himap.NomAnimation("i_see_you_idle")
+	id := mapexport.NomAnimation("i_see_you_idle")
 	if got := poseWord(id); got != "i_see_you_idle" {
 		t.Errorf("poseWord(%08x) = %q, want %q", id, got, "i_see_you_idle")
 	}
 	// A hash level outside the vocabulary keeps the #hash form.
-	unknown := himap.NomAnimation("zz_no_such_level_word")
+	unknown := mapexport.NomAnimation("zz_no_such_level_word")
 	if got := poseWord(unknown); got != fmt.Sprintf("#%08x", unknown) {
 		t.Errorf("poseWord(%08x) = %q, want the #hash form", unknown, got)
 	}
 	// A word from himap's own vocabulary passes through.
-	if got := poseWord(himap.NomAnimation("idle")); got != "idle" {
+	if got := poseWord(mapexport.NomAnimation("idle")); got != "idle" {
 		t.Errorf("poseWord(idle) = %q, want %q", got, "idle")
 	}
 }

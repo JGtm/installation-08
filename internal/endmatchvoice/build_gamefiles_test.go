@@ -11,13 +11,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestBuildFromTheInstalledGame extracts end_defeat_voice_en_01 from the installed game: it is
 // found, is a real Ogg file, and lands within the candidate's tolerance of its target duration.
 func TestBuildFromTheInstalledGame(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("no installed game: %v", err)
 	}

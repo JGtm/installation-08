@@ -10,6 +10,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestCadencePremierePersonne : une animation qui porte le drapeau « creee a 60 Hz » stocke 60
@@ -112,13 +114,13 @@ func dureesCles(t *testing.T, gs *GraphesAnimation) string {
 
 // groupesDependances compte les dependances d'un tag par groupe.
 func groupesDependances(raw []byte) map[string]int {
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return nil
 	}
 	out := map[string]int{}
-	tab := ti.blockTab - ti.deps*depEntrySize
-	for i := 0; i < ti.deps; i++ {
+	tab := ti.PosTableBlocs() - ti.NbDeps()*depEntrySize
+	for i := 0; i < ti.NbDeps(); i++ {
 		v := uint32(u32(raw, tab+i*depEntrySize))
 		out[string([]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})]++
 	}

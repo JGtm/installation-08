@@ -4,8 +4,6 @@
 // selon la representation que son placement choisit parmi celles de son type.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // cleRepresentation identifie la representation d'un type Forge.
@@ -21,8 +20,8 @@ type cleRepresentation struct{ typeID, nom int32 }
 // refsRepresentations lit les blocs de representations du tag food.
 func refsRepresentations(tag []byte) map[int32]uint32 {
 	out := map[int32]uint32{}
-	for _, ti := range tagCandidates(tag) {
-		offs, blocks, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		offs, blocks, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
@@ -30,7 +29,7 @@ func refsRepresentations(tag []byte) map[int32]uint32 {
 			if off != 0x34 && off != 0x48 {
 				continue
 			}
-			start, size := ti.blockAbs(blocks[i])
+			start, size := ti.BlockAbs(blocks[i])
 			if start < 0 || size < 0 || start+size > len(tag) || size%0x5c != 0 {
 				continue
 			}
@@ -47,7 +46,7 @@ func refsRepresentations(tag []byte) map[int32]uint32 {
 	return out
 }
 
-// variantesRepresentations (LOCAL-CHANGE (infinite-theater-3d)) reads, for each object
+// variantesRepresentations reads, for each object
 // representation of a food (its +0x34 block: a `bloc`, `scen` or `mach` the object spawns as
 // when placed dynamic), the model variant it draws (StringID at record +0x04). Measured on the
 // floor rectangle (2f7d8192): its dynamic representation 0bf1df9c names variant 1f7947cf, which
@@ -56,8 +55,8 @@ func refsRepresentations(tag []byte) map[int32]uint32 {
 // (c32c7958) and screens (d568d27a) name the same variant.
 func variantesRepresentations(tag []byte) map[int32]uint32 {
 	out := map[int32]uint32{}
-	for _, ti := range tagCandidates(tag) {
-		offs, blocks, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		offs, blocks, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
@@ -65,7 +64,7 @@ func variantesRepresentations(tag []byte) map[int32]uint32 {
 			if off != 0x34 {
 				continue
 			}
-			start, size := ti.blockAbs(blocks[i])
+			start, size := ti.BlockAbs(blocks[i])
 			if start < 0 || size < 0 || start+size > len(tag) || size%0x5c != 0 {
 				continue
 			}
@@ -80,15 +79,15 @@ func variantesRepresentations(tag []byte) map[int32]uint32 {
 	return out
 }
 
-// palettesRepresentations (LOCAL-CHANGE (infinite-theater-3d)) reads, for each `rtgo`
+// palettesRepresentations reads, for each `rtgo`
 // representation of a food, the palette (`rtmp`) its record names (FieldReference at +0x44,
 // GlobalID there, group tag at +0x50). One `rtgo` serves several representations that differ
 // only by palette: Eroded Terrain E's (-329379567) ten representations share rtgo 98c04a0d and
 // name eight palettes; the first palette after the `rtgo` is only the "Default" one's.
 func palettesRepresentations(tag []byte) map[int32]uint32 {
 	out := map[int32]uint32{}
-	for _, ti := range tagCandidates(tag) {
-		offs, blocks, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		offs, blocks, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
@@ -96,7 +95,7 @@ func palettesRepresentations(tag []byte) map[int32]uint32 {
 			if off != 0x34 && off != 0x48 {
 				continue
 			}
-			start, size := ti.blockAbs(blocks[i])
+			start, size := ti.BlockAbs(blocks[i])
 			if start < 0 || size < 0 || start+size > len(tag) || size%0x5c != 0 {
 				continue
 			}
@@ -114,10 +113,10 @@ func palettesRepresentations(tag []byte) map[int32]uint32 {
 	return out
 }
 
-// paletteDeRepresentation (LOCAL-CHANGE (infinite-theater-3d)) reads the material list of the
+// paletteDeRepresentation reads the material list of the
 // palette a representation names; an empty slot (0xffffffff) keeps the material of `defaut` (the
 // type's first palette) at that rank. nil when the palette has no readable list.
-func paletteDeRepresentation(ctx context.Context, idx *ModuleIndex, id uint32, defaut []uint32) []uint32 {
+func paletteDeRepresentation(ctx context.Context, idx *himap.ModuleIndex, id uint32, defaut []uint32) []uint32 {
 	tag, err := idx.Extract(id)
 	if err != nil {
 		slog.WarnContext(ctx, "unreadable representation palette", "rtmp", fmt.Sprintf("%08x", id), "err", err)
@@ -143,7 +142,7 @@ func combleTrous(mats, defaut []uint32) []uint32 {
 
 // modelesDesRepresentations ouvre le modele de chaque representation demandee ; `assets` met les
 // modeles ouverts en commun avec modelesDesTypes.
-func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx *ModuleIndex, forge *himodule.Module, assets map[uint32]*RuntimeGeoAsset) map[cleRepresentation]*modeleVariante {
+func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx *himap.ModuleIndex, forge *himodule.Module, assets map[uint32]*himap.RuntimeGeoAsset) map[cleRepresentation]*modeleVariante {
 	foods := map[uint32]himodule.File{}
 	for _, f := range forge.Files("food") {
 		foods[f.GlobalID] = f
@@ -167,8 +166,8 @@ func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx 
 		if err != nil {
 			continue
 		}
-		palettes := palettesRepresentations(tag)  // LOCAL-CHANGE (infinite-theater-3d)
-		variantes := variantesRepresentations(tag) // LOCAL-CHANGE (infinite-theater-3d)
+		palettes := palettesRepresentations(tag)
+		variantes := variantesRepresentations(tag)
 		for nom, id := range refsRepresentations(tag) {
 			if !noms[nom] {
 				continue
@@ -177,41 +176,41 @@ func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx 
 			if !ok {
 				continue
 			}
-			ref := refModele{id: id, groupe: groupe}
-			var variante VarianteModele // LOCAL-CHANGE (infinite-theater-3d)
-			if groupe != GroupeRtgo && groupe != GroupeMode {
+			ref := himap.RefModele{ID: id, Groupe: groupe}
+			var variante VarianteModele
+			if groupe != himap.GroupeRtgo && groupe != himap.GroupeMode {
 				objet, err := idx.Extract(id)
 				if err != nil {
 					continue
 				}
-				ref, ok = modeleDuHlmt(ctx, idx, objet)
+				ref, ok = himap.ModeleDuHlmt(ctx, idx, objet)
 				if !ok {
 					continue
 				}
-				// LOCAL-CHANGE (infinite-theater-3d): the model variant the representation names.
+				// the model variant the representation names.
 				variante = varianteDuPlacement(ctx, idx, objet, variantes[nom])
 			}
-			a, deja := assets[ref.id]
+			a, deja := assets[ref.ID]
 			if !deja {
-				a = ouvreAsset(ctx, idx, ref.id, ref.groupe)
-				assets[ref.id] = a
+				a = himap.OuvreAsset(ctx, idx, ref.ID, ref.Groupe)
+				assets[ref.ID] = a
 			}
 			if a == nil {
 				continue
 			}
-			mv := &modeleVariante{modelePose: lisModelePose(a, ref.groupe, variante), ombre: map[int]bool{}}
+			mv := &modeleVariante{modelePose: lisModelePose(a, ref.Groupe, variante), ombre: map[int]bool{}}
 			for _, k := range mv.maillages {
-				mv.ombre[k] = horsPasseVisible(a, k)
+				mv.ombre[k] = a.HorsPasseVisible(k)
 			}
-			if ref.groupe == GroupeRtgo {
-				mv.materiaux, mv.sansPalette = paletteDuType(ctx, idx, forge, food, ref.id)
-				// LOCAL-CHANGE (infinite-theater-3d): the representation's own palette.
-				if pal, ok := palettes[nom]; ok && ref.id == id {
+			if ref.Groupe == himap.GroupeRtgo {
+				mv.materiaux, mv.sansPalette = paletteDuType(ctx, idx, forge, food, ref.ID)
+				// the representation's own palette.
+				if pal, ok := palettes[nom]; ok && ref.ID == id {
 					if mats := paletteDeRepresentation(ctx, idx, pal, mv.materiaux); mats != nil {
 						mv.materiaux, mv.sansPalette = mats, false
 					}
 				}
-				// LOCAL-CHANGE (infinite-theater-3d): placed by the type's own pivot, the `mode`
+				// placed by the type's own pivot, the `mode`
 				// permutation of the same representation, of the `rtgo`'s size (origine_forge.go).
 				mv.origine = origineDuRtgo(a, mv.maillages, modesDuFood(ctx, idx, tag, assets, uint32(nom)))
 			}

@@ -19,12 +19,12 @@
 // y portent celle du Mark VII.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Grammaire des themes.
@@ -75,11 +75,11 @@ func (a *Arsenal) ThemesDuModele(ctx context.Context, mode uint32) ([]ThemeArmur
 
 // themesDeLOcgd rend les themes de l'enregistrement du `mode` de l'ocgd ; faux quand il ne le porte pas.
 func themesDeLOcgd(ocgd []byte, mode uint32) ([]ThemeArmure, bool) {
-	ti, err := meilleurTagInfo(ocgd)
+	ti, err := himap.MeilleurTagInfo(ocgd)
 	if err != nil {
 		return nil, false
 	}
-	offs, cibles, err := ti.rootBlockRefs()
+	offs, cibles, err := ti.RootBlockRefs()
 	if err != nil {
 		return nil, false
 	}
@@ -87,17 +87,17 @@ func themesDeLOcgd(ocgd []byte, mode uint32) ([]ThemeArmure, bool) {
 		if o != ocgdOffModeles {
 			continue
 		}
-		abs, taille := ti.blockAbs(cibles[i])
+		abs, taille := ti.BlockAbs(cibles[i])
 		for k := 0; abs >= 0 && (k+1)*ocgdModeleStride <= taille; k++ {
-			if uint32(u32(ti.tag, abs+k*ocgdModeleStride+ocgdModeleOffMode)) != mode {
+			if uint32(u32(ti.Octets(), abs+k*ocgdModeleStride+ocgdModeleOffMode)) != mode {
 				continue
 			}
-			tAbs, tTaille := ti.blockAbs(ti.subBlockTarget(cibles[i], k*ocgdModeleStride+ocgdModeleOffThemes))
+			tAbs, tTaille := ti.BlockAbs(ti.SubBlockTarget(cibles[i], k*ocgdModeleStride+ocgdModeleOffThemes))
 			var out []ThemeArmure
 			for j := 0; tAbs >= 0 && (j+1)*ocgdThemeStride <= tTaille; j++ {
 				rec := tAbs + j*ocgdThemeStride
-				out = append(out, ThemeArmure{Nom: uint32(u32(ti.tag, rec)),
-					Variante: uint32(u32(ti.tag, rec+ocgdThemeOffVariante)), Ocur: uint32(u32(ti.tag, rec+ocgdThemeOffOcur))})
+				out = append(out, ThemeArmure{Nom: uint32(u32(ti.Octets(), rec)),
+					Variante: uint32(u32(ti.Octets(), rec+ocgdThemeOffVariante)), Ocur: uint32(u32(ti.Octets(), rec+ocgdThemeOffOcur))})
 			}
 			return out, true
 		}
@@ -125,11 +125,11 @@ func (a *Arsenal) baseDuTheme(ctx context.Context, th *ThemeArmure) {
 // baseDeLOcur rend la base d'un ocur (region du `mode` -> premiere permutation) et la permutation
 // propre du noyau.
 func baseDeLOcur(ocur []byte) ([]CleArmure, uint32, error) {
-	ti, err := meilleurTagInfo(ocur)
+	ti, err := himap.MeilleurTagInfo(ocur)
 	if err != nil {
 		return nil, 0, err
 	}
-	offs, cibles, err := ti.rootBlockRefs()
+	offs, cibles, err := ti.RootBlockRefs()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -137,11 +137,11 @@ func baseDeLOcur(ocur []byte) ([]CleArmure, uint32, error) {
 		if o != ocurOffRegions {
 			continue
 		}
-		abs, taille := ti.blockAbs(cibles[i])
+		abs, taille := ti.BlockAbs(cibles[i])
 		if abs < 0 || taille%ocurRegionStride != 0 {
 			return nil, 0, fmt.Errorf("customization regions over %d bytes", taille)
 		}
-		sous := ti.sousBlocsParOffset(cibles[i])
+		sous := ti.SousBlocsParOffset(cibles[i])
 		var base []CleArmure
 		freq := map[uint32]int{}
 		for r := 0; r < taille/ocurRegionStride; r++ {
@@ -149,11 +149,11 @@ func baseDeLOcur(ocur []byte) ([]CleArmure, uint32, error) {
 			if pTaille < ocurPermutationStride {
 				continue
 			}
-			perm := uint32(u32(ti.tag, pAbs))
+			perm := uint32(u32(ti.Octets(), pAbs))
 			freq[perm]++
 			mAbs, mTaille := blocDe(ti, sous, r*ocurRegionStride+ocurRegionOffModes)
 			for m := 0; mAbs >= 0 && (m+1)*ocurRegionModeStride <= mTaille; m++ {
-				base = append(base, CleArmure{Region: uint32(u32(ti.tag, mAbs+m*ocurRegionModeStride)), Permutation: perm})
+				base = append(base, CleArmure{Region: uint32(u32(ti.Octets(), mAbs+m*ocurRegionModeStride)), Permutation: perm})
 			}
 		}
 		propre, n := uint32(0), 0
@@ -168,13 +168,13 @@ func baseDeLOcur(ocur []byte) ([]CleArmure, uint32, error) {
 }
 
 // blocDe rend l'adresse et la taille du sous-bloc du champ `off` ; (-1, 0) sans sous-bloc.
-func blocDe(ti tagInfo, sous map[int]int, off int) (int, int) {
+func blocDe(ti himap.TagInfo, sous map[int]int, off int) (int, int) {
 	b, ok := sous[off]
 	if !ok {
 		return -1, 0
 	}
-	abs, taille := ti.blockAbs(b)
-	if abs < 0 || abs+taille > len(ti.tag) {
+	abs, taille := ti.BlockAbs(b)
+	if abs < 0 || abs+taille > len(ti.Octets()) {
 		return -1, 0
 	}
 	return abs, taille

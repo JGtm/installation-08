@@ -13,8 +13,6 @@
 // l'ecrivain, et tout champ qu'elle ne connait pas passe tel quel.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"bytes"
 	"encoding/binary"

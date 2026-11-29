@@ -10,6 +10,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestRigPremierePersonneBR75 : le rig du BR75 porte le squelette du graphe FP (91 os, 3 sans pose),
@@ -155,7 +157,7 @@ func verifieOsDeVisee(t *testing.T, r *RigPremierePersonne) {
 }
 
 // sommetPose rend le sommet v de la peau posee : somme ponderee de pose(os) . liaison(os) . v.
-func sommetPose(m *ModeleAPeau, pose []Transforme, v int) [3]float64 {
+func sommetPose(m *ModeleAPeau, pose []himap.Transforme, v int) [3]float64 {
 	s := m.Maillage.Structure.Sommets
 	p := [3]float64{float64(s[3*v]), float64(s[3*v+1]), float64(s[3*v+2])}
 	var out [3]float64
@@ -179,7 +181,7 @@ func sommetPose(m *ModeleAPeau, pose []Transforme, v int) [3]float64 {
 }
 
 // boiteDes rend la boite des sommets [debut, fin) de la peau posee.
-func boiteDes(m *ModeleAPeau, pose []Transforme, debut, fin int) (lo, hi [3]float64) {
+func boiteDes(m *ModeleAPeau, pose []himap.Transforme, debut, fin int) (lo, hi [3]float64) {
 	lo = [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}
 	hi = [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
 	for v := debut; v < fin; v++ {
@@ -208,7 +210,7 @@ func verifieTenueEnAttente(t *testing.T, r *RigPremierePersonne, idle *ClipAnima
 		t.Errorf("arme posee hors de la tenue attendue : %v %v", lo, hi)
 	}
 	for _, main := range []string{"b_r_hand", "b_l_hand"} {
-		p := pose[NoeudParNom(m.Noeuds, NomAnimation(main))].Trans
+		p := pose[himap.NoeudParNom(m.Noeuds, NomAnimation(main))].Trans
 		dedans := true
 		for k := 0; k < 3; k++ {
 			dedans = dedans && p[k] > lo[k]-0.08 && p[k] < hi[k]+0.08
@@ -222,14 +224,14 @@ func verifieTenueEnAttente(t *testing.T, r *RigPremierePersonne, idle *ClipAnima
 
 // verifieChargeur : pendant le rechargement a vide, un noeud de l'arme s'ecarte de plus de 0,1 u de
 // la racine de l'arme (dans son repere) puis revient a moins de 0,01 u.
-func verifieChargeur(t *testing.T, r *RigPremierePersonne, osArme []Noeud, c *ClipAnimation) {
+func verifieChargeur(t *testing.T, r *RigPremierePersonne, osArme []himap.Noeud, c *ClipAnimation) {
 	t.Helper()
 	if c == nil {
 		return
 	}
 	m := r.Modele
 	racine := r.RacineArme
-	dans := func(pose []Transforme, i int) [3]float64 {
+	dans := func(pose []himap.Transforme, i int) [3]float64 {
 		ra, p := pose[racine], pose[i].Trans
 		d := [3]float64{p[0] - ra.Trans[0], p[1] - ra.Trans[1], p[2] - ra.Trans[2]}
 		return [3]float64{ra.Rot[0]*d[0] + ra.Rot[3]*d[1] + ra.Rot[6]*d[2], ra.Rot[1]*d[0] + ra.Rot[4]*d[1] + ra.Rot[7]*d[2],
@@ -238,7 +240,7 @@ func verifieChargeur(t *testing.T, r *RigPremierePersonne, osArme []Noeud, c *Cl
 	p0, pN := m.PoseRig(c, 0), m.PoseRig(c, c.Images-1)
 	meilleur, ecart := -1, 0.0
 	for i := range m.Noeuds {
-		if i == racine || NoeudParNom(osArme, m.Noeuds[i].Name) < 0 {
+		if i == racine || himap.NoeudParNom(osArme, m.Noeuds[i].Name) < 0 {
 			continue
 		}
 		for k := 0; k < c.Images; k++ {

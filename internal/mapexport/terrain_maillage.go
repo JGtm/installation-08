@@ -2,8 +2,6 @@
 
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"math"
@@ -19,7 +17,7 @@ type parametresTerrain struct {
 	Origine    [3]float64
 	Amplitude  float64
 	Materiau   uint32
-	// Atlas (LOCAL-CHANGE (infinite-theater-3d)): the baked blend mask's frame in world units
+	// Atlas: the baked blend mask's frame in world units
 	// (x0, top y, width, height); when set, UV set 1 addresses it, row 0 at the top.
 	Atlas [4]float64
 }

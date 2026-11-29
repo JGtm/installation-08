@@ -21,7 +21,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
@@ -82,8 +83,8 @@ func (s *gamePoseSource) GLB(ctx context.Context, id string) ([]byte, error) {
 // openSpartanForPoses opens the game (the auto-detected deploy root, the first installed map's
 // module: the Spartan's graphs live in pc/globals, covered by every installed module) and
 // builds the Spartan skin. Every failure to reach the game is errGameUnavailable.
-func openSpartanForPoses(ctx context.Context) (*himap.Arsenal, *himap.ModeleAPeau, error) {
-	gameRoot, err := himap.DeployRoot()
+func openSpartanForPoses(ctx context.Context) (*mapexport.Arsenal, *mapexport.ModeleAPeau, error) {
+	gameRoot, err := gameroot.DeployRoot()
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", errGameUnavailable, err)
 	}
@@ -91,11 +92,11 @@ func openSpartanForPoses(ctx context.Context) (*himap.Arsenal, *himap.ModeleAPea
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: no installed map", errGameUnavailable)
 	}
-	a, err := himap.OuvreArsenal(gameRoot, module)
+	a, err := mapexport.OuvreArsenal(gameRoot, module)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", errGameUnavailable, err)
 	}
-	m, err := a.ModeleAPeau(ctx, himap.ModeSpartan)
+	m, err := a.ModeleAPeau(ctx, mapexport.ModeSpartan)
 	if err != nil {
 		_ = a.Close()
 		return nil, nil, fmt.Errorf("%w: %v", errGameUnavailable, err)
@@ -104,7 +105,7 @@ func openSpartanForPoses(ctx context.Context) (*himap.Arsenal, *himap.ModeleAPea
 }
 
 // closeSpartanArsenal closes a (ctx, a) opened by openSpartanForPoses.
-func closeSpartanArsenal(ctx context.Context, a *himap.Arsenal) {
+func closeSpartanArsenal(ctx context.Context, a *mapexport.Arsenal) {
 	if err := a.Close(); err != nil {
 		slog.WarnContext(ctx, "closing arsenal", "err", err)
 	}

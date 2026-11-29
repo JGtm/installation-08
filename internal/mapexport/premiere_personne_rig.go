@@ -15,12 +15,12 @@
 // pointee vers +X en attente.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // ActionPremierePersonne : une action dont le rig cuit les animations.
@@ -56,7 +56,7 @@ func NomActionDuJeu(jeu, action string) string {
 	return jeu + ":" + action
 }
 
-// JeuMurDeploye (LOCAL-CHANGE) is the FP tree's fifth equipment set, whose text no dictionary has
+// JeuMurDeploye is the FP tree's fifth equipment set, whose text no dictionary has
 // found (1.9 million two-word candidates tried), so it is named by its StringID form. The game picks
 // an equipment's set from the item `eqip` its ability (`sofa`) references: field root +0x904, word
 // +0x338 of that block. Read on the family A palette (sofd d91958af), that word is this set for the
@@ -176,11 +176,11 @@ func (r *RigPremierePersonne) assemble(ctx context.Context, a *Arsenal, g *Graph
 	if err != nil {
 		return fmt.Errorf("arms %08x: %w", r.Bras.Mode, err)
 	}
-	brasAsset, err := NewRenderModelAsset(brasTag, brasBlob)
+	brasAsset, err := himap.NewRenderModelAsset(brasTag, brasBlob)
 	if err != nil {
 		return fmt.Errorf("arms %08x: %w", r.Bras.Mode, err)
 	}
-	osBras, err := ModeNodes(brasTag)
+	osBras, err := himap.ModeNodes(brasTag)
 	if err != nil {
 		return fmt.Errorf("arms skeleton: %w", err)
 	}
@@ -188,15 +188,15 @@ func (r *RigPremierePersonne) assemble(ctx context.Context, a *Arsenal, g *Graph
 	if err != nil {
 		return err
 	}
-	osArme, err := ModeNodes(arme.asset.info.tag)
+	osArme, err := himap.ModeNodes(arme.asset.Tag().Octets())
 	if err != nil || len(osArme) == 0 {
 		return fmt.Errorf("weapon skeleton (%d nodes): %w", len(osArme), err)
 	}
 	m := &ModeleAPeau{Maillage: &MaillageMonde{SurfacesBrutesDe: map[uint32]bool{}}}
 	m.Noeuds, m.Noms, r.OsSansPose = squeletteDuGraphe(g, osBras, osArme)
-	r.Modele, r.RacineArme = m, NoeudParNom(m.Noeuds, osArme[0].Name)
+	r.Modele, r.RacineArme = m, himap.NoeudParNom(m.Noeuds, osArme[0].Name)
 	if !sansBras {
-		selBras := lisModelePose(brasAsset, GroupeMode, armure)
+		selBras := lisModelePose(brasAsset, himap.GroupeMode, armure)
 		if err := m.versePieces(ctx, brasAsset, &selBras, osBras); err != nil {
 			return fmt.Errorf("arms: %w", err)
 		}
@@ -211,7 +211,7 @@ func (r *RigPremierePersonne) assemble(ctx context.Context, a *Arsenal, g *Graph
 	if m.Maillage.Structure.Triangles() == 0 {
 		return fmt.Errorf("no visible triangle")
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): the arsenal's surface cap for hard-surface textures.
+	// the arsenal's surface cap for hard-surface textures.
 	m.Maillage.surfaceCote = a.surfaceCote
 	m.Maillage.lisMateriaux(a.mats, a.geo)
 	m.Maillage.resoutTextures(ctx, a.geo)
@@ -226,32 +226,32 @@ func modeleDeLArme(ctx context.Context, a *Arsenal, src SourcesArme) (*modelePos
 	if err != nil {
 		return nil, fmt.Errorf("weapon: %w", err)
 	}
-	if id, _, ok := RefModeleVehicule(ctx, a.geo, raw); ok && id == src.Mode {
+	if id, _, ok := himap.RefModeleVehicule(ctx, a.geo, raw); ok && id == src.Mode {
 		if mp := modeleDuPlacement(ctx, a.geo, src.Arme, varianteDefaut); mp != nil {
 			return mp, nil
 		}
 	}
-	asset := ouvreAsset(ctx, a.geo, src.Mode, GroupeMode)
+	asset := himap.OuvreAsset(ctx, a.geo, src.Mode, himap.GroupeMode)
 	if asset == nil {
 		return nil, fmt.Errorf("unreadable weapon model %08x", src.Mode)
 	}
 	slog.InfoContext(ctx, "first-person rig: FP model distinct from 3P model", "weapon", fmt.Sprintf("%08x", src.Arme),
 		"mode", fmt.Sprintf("%08x", src.Mode))
-	mp := lisModelePose(asset, GroupeMode, nil)
+	mp := lisModelePose(asset, himap.GroupeMode, nil)
 	return &mp, nil
 }
 
 // squeletteDuGraphe rend les os du graphe en noeuds (pose de repos et liaison des bras, puis de
 // l'arme, par nom ; parent du graphe), leurs noms et les noms des os qu'aucun `mode` ne porte.
-func squeletteDuGraphe(g *GrapheAnimation, bras, arme []Noeud) ([]Noeud, []string, []string) {
-	noeuds := make([]Noeud, len(g.Os))
+func squeletteDuGraphe(g *GrapheAnimation, bras, arme []himap.Noeud) ([]himap.Noeud, []string, []string) {
+	noeuds := make([]himap.Noeud, len(g.Os))
 	noms := make([]string, len(g.Os))
 	var sansPose []string
 	for i, o := range g.Os {
-		n := Noeud{Name: o.Nom, Quat: [4]float64{0, 0, 0, 1}, Scale: 1, InvAxes: [3][3]float64{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
-		if j := NoeudParNom(bras, o.Nom); j >= 0 {
+		n := himap.Noeud{Name: o.Nom, Quat: [4]float64{0, 0, 0, 1}, Scale: 1, InvAxes: [3][3]float64{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
+		if j := himap.NoeudParNom(bras, o.Nom); j >= 0 {
 			n = bras[j]
-		} else if j := NoeudParNom(arme, o.Nom); j >= 0 {
+		} else if j := himap.NoeudParNom(arme, o.Nom); j >= 0 {
 			n = arme[j]
 		} else {
 			sansPose = append(sansPose, NomDuNoeud(o.Nom))
@@ -265,24 +265,23 @@ func squeletteDuGraphe(g *GrapheAnimation, bras, arme []Noeud) ([]Noeud, []strin
 // versePieces ajoute les sections de `sel` que le jeu dessine a l'ecran, leurs influences
 // renumerotees des noeuds `source` de leur `mode` vers les os du squelette (par nom). Un noeud
 // source absent du squelette, ou une section illisible, est une erreur : le rig serait faux.
-func (m *ModeleAPeau) versePieces(ctx context.Context, asset *RuntimeGeoAsset, sel *modelePose, source []Noeud) error {
+func (m *ModeleAPeau) versePieces(ctx context.Context, asset *himap.RuntimeGeoAsset, sel *modelePose, source []himap.Noeud) error {
 	vers := make([]uint16, len(source))
 	for i, n := range source {
-		j := NoeudParNom(m.Noeuds, n.Name)
+		j := himap.NoeudParNom(m.Noeuds, n.Name)
 		if j < 0 {
 			return fmt.Errorf("node %s absent from the graph", NomDuNoeud(n.Name))
 		}
 		vers[i] = uint16(j)
 	}
 	in := PlacementScenario{Echelle: 1}.Instance()
-	in.Materiaux = sel.materiaux
 	for _, k := range sel.maillages {
-		if horsPasseVisible(asset, k) {
+		if asset.HorsPasseVisible(k) {
 			m.SectionsOmbre++
 			continue
 		}
-		mesh := asset.MeshAvecNormales(k) // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
-		inf, err := asset.PeauDeSection(k, len(source))
+		mesh := asset.MeshAvecNormales(k)
+		inf, err := PeauDeSection(asset, k, len(source))
 		if err == nil && (mesh == nil || len(inf) != len(mesh.Vertices)) {
 			err = fmt.Errorf("%w: section %d, unreadable mesh or different size", ErrPeauIllisible, k)
 		}
@@ -298,7 +297,7 @@ func (m *ModeleAPeau) versePieces(ctx context.Context, asset *RuntimeGeoAsset, s
 			}
 		}
 		debut := len(m.Maillage.Structure.Sommets) / 3
-		m.Maillage.Structure.ajoute(mesh, in, 0)
+		m.Maillage.Structure.ajoute(mesh, in, sel.materiaux, 0)
 		m.Plages = append(m.Plages, PlageSection{Section: k, Debut: debut, Fin: len(m.Maillage.Structure.Sommets) / 3})
 		m.Influences = append(m.Influences, inf...)
 		m.SectionsDessinees++
@@ -376,8 +375,8 @@ func pistesSurSquelette(c *ClipAnimation, de, vers []OsGraphe) *ClipAnimation {
 
 // PoseRig rend la transformee modele de chaque os a l'image `k` du clip `c` (une piste statique vaut
 // pour toutes les images ; un os sans piste garde sa pose de repos).
-func (m *ModeleAPeau) PoseRig(c *ClipAnimation, k int) []Transforme {
-	loc := make([]Noeud, len(m.Noeuds))
+func (m *ModeleAPeau) PoseRig(c *ClipAnimation, k int) []himap.Transforme {
+	loc := make([]himap.Noeud, len(m.Noeuds))
 	for i, n := range m.Noeuds {
 		if i < len(c.Os) {
 			p := c.Os[i]
@@ -393,9 +392,9 @@ func (m *ModeleAPeau) PoseRig(c *ClipAnimation, k int) []Transforme {
 		}
 		loc[i] = n
 	}
-	out := make([]Transforme, len(loc))
+	out := make([]himap.Transforme, len(loc))
 	for i := range loc {
-		out[i] = NodeModelTransform(loc, i)
+		out[i] = himap.NodeModelTransform(loc, i)
 	}
 	return out
 }

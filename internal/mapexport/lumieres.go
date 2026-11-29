@@ -24,13 +24,12 @@
 // L'unite de l'energie n'est pas connue : elle se regle contre des captures du jeu.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"math"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 const (
@@ -97,22 +96,22 @@ func LitLumieres(s SourcesLumiere) ([]Lumiere, error) {
 	return litBlocLumieres(ti)
 }
 
-func litBlocLumieres(ti tagInfo) ([]Lumiere, error) {
-	tag := ti.tag
-	racine, err := ti.rootBlockIndex()
+func litBlocLumieres(ti himap.TagInfo) ([]Lumiere, error) {
+	tag := ti.Octets()
+	racine, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, err
 	}
-	rabs, rtaille := ti.blockAbs(racine)
+	rabs, rtaille := ti.BlockAbs(racine)
 	if stlmOffLumieres+compteTagBlock+4 > rtaille {
 		return nil, fmt.Errorf("himap: %s: root block of %#x bytes", GroupeLumiereStatique, rtaille)
 	}
 	n := u32(tag, rabs+stlmOffLumieres+compteTagBlock)
-	cible := ti.subBlockTarget(racine, stlmOffLumieres)
+	cible := ti.SubBlockTarget(racine, stlmOffLumieres)
 	if n == 0 || cible < 0 {
 		return nil, nil
 	}
-	abs, taille := ti.blockAbs(cible)
+	abs, taille := ti.BlockAbs(cible)
 	if taille != n*lumiereTaille || abs+taille > len(tag) {
 		return nil, fmt.Errorf("himap: %s: %d lights over %#x bytes, %#x bytes expected each",
 			GroupeLumiereStatique, n, taille, lumiereTaille)

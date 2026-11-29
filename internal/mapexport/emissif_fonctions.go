@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — emissif_fonctions.go (LOCAL-CHANGE (infinite-theater-3d)): the animated
+// Package mapexport — emissif_fonctions.go: the animated
 // parameters of a material, how the game moves its light over time.
 //
 // A material's postprocess record carries two blocks besides its textures and constants:
@@ -28,6 +28,8 @@ package mapexport
 import (
 	"encoding/binary"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Offsets of the postprocess record's animation blocks.
@@ -86,18 +88,18 @@ type ParametreAnime struct {
 	Plage    uint32
 	Periode  float32
 	Fonction FonctionJeu
-	// LOCAL-CHANGE (infinite-theater-3d): preserve the mapping for object-driven lights.
+	// preserve the mapping for object-driven lights.
 	Donnees []byte
 }
 
 // ObjetEmissif retains an object input and its original color mapping for the viewer.
-// LOCAL-CHANGE (infinite-theater-3d): object inputs are not time animations.
+// object inputs are not time animations.
 type ObjetEmissif struct {
 	Entree  uint32 `json:"entree"`
 	Donnees []byte `json:"donnees"`
 }
 
-// LOCAL-CHANGE (infinite-theater-3d): retain only mappings routed to the light's color.
+// retain only mappings routed to the light's color.
 func objetsEmissifs(e *Emissif, pp postprocessLu) []ObjetEmissif {
 	var out []ObjetEmissif
 	for _, p := range pp.animes {
@@ -294,23 +296,23 @@ func litFonctionJeu(b []byte) (FonctionJeu, bool) {
 
 // donneesDuChamp rend, for the block `bloc`, its data references: field offset (from the block's
 // start, record included) -> the bytes they point to.
-func (ti tagInfo) donneesDuChamp(bloc int) map[int][]byte {
+func donneesDuChamp(ti himap.TagInfo, bloc int) map[int][]byte {
 	out := map[int][]byte{}
-	tab := ti.structTab + ti.structs*structEntrySize
-	for i := 0; i < ti.dataRefs && tab+(i+1)*0x14 <= len(ti.tag); i++ {
+	tab := ti.PosTableStructs() + ti.NbStructs()*structEntrySize
+	for i := 0; i < ti.NbRefsDonnees() && tab+(i+1)*0x14 <= len(ti.Octets()); i++ {
 		e := tab + i*0x14
-		if i32(ti.tag, e+12) != bloc {
+		if i32(ti.Octets(), e+12) != bloc {
 			continue
 		}
-		c := i32(ti.tag, e+8)
-		if c < 0 || c >= ti.dataBlocks {
+		c := i32(ti.Octets(), e+8)
+		if c < 0 || c >= ti.NbBlocs() {
 			continue
 		}
-		abs, size := ti.blockAbsSection(c)
-		if abs < 0 || abs+size > len(ti.tag) {
+		abs, size := ti.BlockAbsSection(c)
+		if abs < 0 || abs+size > len(ti.Octets()) {
 			continue
 		}
-		out[u32(ti.tag, e+16)] = ti.tag[abs : abs+size]
+		out[u32(ti.Octets(), e+16)] = ti.Octets()[abs : abs+size]
 	}
 	return out
 }
@@ -318,21 +320,21 @@ func (ti tagInfo) donneesDuChamp(bloc int) map[int][]byte {
 // parametresAnimes reads the animated parameters of the postprocess block `bloc`, in routing
 // order; nil without them. A parameter whose function is unreadable or whose routing names no
 // function is left out.
-func (ti tagInfo) parametresAnimes(bloc int) []ParametreAnime {
-	sous := ti.sousBlocsParOffset(bloc)
-	fAbs, fSize, ok := ti.blocValide(sous, postOffFonctions)
+func parametresAnimes(ti himap.TagInfo, bloc int) []ParametreAnime {
+	sous := ti.SousBlocsParOffset(bloc)
+	fAbs, fSize, ok := blocValide(ti, sous, postOffFonctions)
 	if !ok || fSize < fonctionStride || fSize%fonctionStride != 0 {
 		return nil
 	}
-	rAbs, rSize, ok := ti.blocValide(sous, postOffRoutage)
+	rAbs, rSize, ok := blocValide(ti, sous, postOffRoutage)
 	if !ok || rSize%routageStride != 0 {
 		return nil
 	}
-	donnees := ti.donneesDuChamp(sous[postOffFonctions])
+	donnees := donneesDuChamp(ti, sous[postOffFonctions])
 	n := fSize / fonctionStride
 	var out []ParametreAnime
 	for r := 0; r+routageStride <= rSize; r += routageStride {
-		k := int(ti.tag[rAbs+r])
+		k := int(ti.Octets()[rAbs+r])
 		if k >= n {
 			continue
 		}
@@ -342,13 +344,13 @@ func (ti tagInfo) parametresAnimes(bloc int) []ParametreAnime {
 			continue
 		}
 		out = append(out, ParametreAnime{
-			Sorte:    u32(ti.tag, rec),
-			Octet:    4 * int(ti.tag[rAbs+r+1]),
-			Entree:   uint32(u32(ti.tag, rec+4)),
-			Plage:    uint32(u32(ti.tag, rec+8)),
-			Periode:  fini(math.Float32frombits(uint32(u32(ti.tag, rec+20)))),
+			Sorte:    u32(ti.Octets(), rec),
+			Octet:    4 * int(ti.Octets()[rAbs+r+1]),
+			Entree:   uint32(u32(ti.Octets(), rec+4)),
+			Plage:    uint32(u32(ti.Octets(), rec+8)),
+			Periode:  fini(math.Float32frombits(uint32(u32(ti.Octets(), rec+20)))),
 			Fonction: f,
-			Donnees:  append([]byte(nil), donnees[k*fonctionStride+fonctionOffDonnees]...), // LOCAL-CHANGE (infinite-theater-3d)
+			Donnees:  append([]byte(nil), donnees[k*fonctionStride+fonctionOffDonnees]...),
 		})
 	}
 	return out

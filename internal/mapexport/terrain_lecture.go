@@ -2,13 +2,12 @@
 
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"math"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Schema : https://github.com/Z-15/Halo-Infinite-Tag-Editor/blob/master/Halo-Infinite-Tag-Editor/Tag_Structures/rtrn.xml
@@ -26,7 +25,7 @@ type referenceTerrain struct {
 	Cadre [4]float64
 }
 type sourceTerrain struct {
-	info                tagInfo
+	info                himap.TagInfo
 	blocNoeuds          int
 	resolution, niveaux int
 	position, taille    [3]float64
@@ -50,15 +49,15 @@ func terrainsDuScenario(chemin string) ([]referenceTerrain, error) {
 	if err != nil {
 		return nil, err
 	}
-	ti, err := meilleurTagInfo(tag)
+	ti, err := himap.MeilleurTagInfo(tag)
 	if err != nil {
 		return nil, err
 	}
-	root, err := ti.rootBlockIndex()
+	root, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, err
 	}
-	a, n := ti.blockAbs(root)
+	a, n := ti.BlockAbs(root)
 	if n < terrainChampScenario+20 {
 		return nil, nil
 	}
@@ -66,11 +65,11 @@ func terrainsDuScenario(chemin string) ([]referenceTerrain, error) {
 	if count == 0 {
 		return nil, nil
 	}
-	target := ti.subBlockTarget(root, terrainChampScenario)
+	target := ti.SubBlockTarget(root, terrainChampScenario)
 	if target < 0 {
 		return nil, fmt.Errorf("terrain: scenario block absent")
 	}
-	b, size := ti.blockAbs(target)
+	b, size := ti.BlockAbs(target)
 	if b < 0 || count > size/terrainPasScenario || b+size > len(tag) {
 		return nil, fmt.Errorf("terrain: invalid scenario block")
 	}
@@ -88,7 +87,7 @@ func terrainsDuScenario(chemin string) ([]referenceTerrain, error) {
 	return out, nil
 }
 
-func ouvreTerrain(idx *ModuleIndex, id uint32) (sourceTerrain, error) {
+func ouvreTerrain(idx *himap.ModuleIndex, id uint32) (sourceTerrain, error) {
 	var s sourceTerrain
 	group, _, ok := idx.Lookup(id)
 	if !ok || group != "rtrn" {
@@ -98,20 +97,20 @@ func ouvreTerrain(idx *ModuleIndex, id uint32) (sourceTerrain, error) {
 	if err != nil {
 		return s, err
 	}
-	ti, err := meilleurTagInfo(tag)
+	ti, err := himap.MeilleurTagInfo(tag)
 	if err != nil {
 		return s, err
 	}
-	root, err := ti.rootBlockIndex()
+	root, err := ti.RootBlockIndex()
 	if err != nil {
 		return s, err
 	}
-	a, n := ti.blockAbs(root)
+	a, n := ti.BlockAbs(root)
 	if n < 0xac {
 		return s, fmt.Errorf("terrain %08x short root", id)
 	}
 	s.info = ti
-	s.blocNoeuds = ti.subBlockTarget(root, terrainChampNoeuds)
+	s.blocNoeuds = ti.SubBlockTarget(root, terrainChampNoeuds)
 	s.bitmap = idReference(tag, a+0x10)
 	s.resolution = u32(tag, a+0x78)
 	s.niveaux = int(u16(tag, a+0x7c))

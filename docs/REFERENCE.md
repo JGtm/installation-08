@@ -11,9 +11,9 @@ of the checkout the program runs from (gitignored; worktrees share the main chec
 `%LOCALAPPDATA%\infinite-theater-3d\data` outside any checkout (the downloaded release).
 
 `--game` is the game's `deploy` root. When omitted it is auto-detected: `LEVELUP_HALO_DEPLOY`
-first, then the default Steam install, any Steam library `libraryfolders.vdf` declares, and an
-Xbox app install (`<drive>:\XboxGames\Halo Infinite\Content\deploy`) on any drive letter. The
-exact search order is in `third_party/map-images/himap/deploy_root.go`. Without a detected
+first, then the Steam install and every Steam library `libraryfolders.vdf` declares, and the Xbox
+app install (`<drive>:\XboxGames\Halo Infinite\Content\deploy`) on each fixed drive. The exact
+search order is in `internal/gameroot/gameroot.go`. Without a detected
 install, map, weapon, icon and sound builds cannot run, but sign-in and fetching still work.
 
 ## Sign-in

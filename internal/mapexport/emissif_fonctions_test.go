@@ -2,7 +2,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the animated parameters of a light (emissif_fonctions.go).
+// the animated parameters of a light (emissif_fonctions.go).
 
 import (
 	"encoding/binary"
@@ -87,7 +87,7 @@ func TestAnimationsEmissives(t *testing.T) {
 	}
 }
 
-// LOCAL-CHANGE (infinite-theater-3d): object-driven color mappings survive material export.
+// object-driven color mappings survive material export.
 func TestObjetEmissif(t *testing.T) {
 	e := &Emissif{octets: cibleEmissive{couleur: 224}}
 	pp := postprocessLu{animes: []ParametreAnime{

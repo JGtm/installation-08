@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-
-// LOCAL-CHANGE (infinite-theater-3d): ported from The Library with objets_attaches.go.
+// ported from The Library with objets_attaches.go.
 
 package mapexport
 
@@ -11,6 +9,8 @@ import (
 	"errors"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // synthLien is one struct table entry of a made-up tag: a TagBlock field at offset `champ` of
@@ -67,14 +67,14 @@ func TestModeSansSections(t *testing.T) {
 	if !modeSansSections(vide) {
 		t.Error("a mode whose Sections field has no block reads as having sections")
 	}
-	if _, err := NewRenderModelAsset(vide, nil); !errors.Is(err, ErrSansSections) {
+	if _, err := himap.NewRenderModelAsset(vide, nil); !errors.Is(err, himap.ErrSansSections) {
 		t.Errorf("NewRenderModelAsset of an empty mode: %v, want ErrSansSections", err)
 	}
 	plein := synthMode(true)
 	if modeSansSections(plein) {
 		t.Error("a mode with one section reads as empty")
 	}
-	if _, err := NewRenderModelAsset(plein, nil); err != nil {
+	if _, err := himap.NewRenderModelAsset(plein, nil); err != nil {
 		t.Errorf("NewRenderModelAsset with one section: %v", err)
 	}
 }
@@ -121,7 +121,7 @@ func TestLisObjetsAttaches(t *testing.T) {
 // R), as an Instance whose axes are the rotation's columns; composed with the kit object's pose it
 // lands where the two transforms put it. A marker the model does not carry poses nothing.
 func TestPoseAttache(t *testing.T) {
-	noeuds := []Noeud{{Parent: -1, Quat: [4]float64{0, 0, 0, 1}, Scale: 1}, {Parent: 0, Pos: [3]float64{0, 0, 2}, Quat: [4]float64{0, 0, 0, 1}, Scale: 1}}
+	noeuds := []himap.Noeud{{Parent: -1, Quat: [4]float64{0, 0, 0, 1}, Scale: 1}, {Parent: 0, Pos: [3]float64{0, 0, 2}, Quat: [4]float64{0, 0, 0, 1}, Scale: 1}}
 	quart := [4]float64{0, 0, math.Sqrt2 / 2, math.Sqrt2 / 2} // 90 degrees about Z
 	groupes := []GroupeMarqueurs{{Nom: 0x51, Instances: []InstanceMarqueur{{Region: -1, Permutation: -1, Noeud: 1, Translation: [3]float64{1, 0, 0}, Rotation: quart}}}}
 	local, ok := poseAttache(0x51, groupes, noeuds)
@@ -131,7 +131,7 @@ func TestPoseAttache(t *testing.T) {
 	if p := local.LocalToWorld([3]float64{1, 0, 0}); !procheAttache(p, [3]float64{1, 1, 2}) {
 		t.Errorf("+X of the attachment at %v in the model, want (1, 1, 2)", p)
 	}
-	kit := Instance{Scale: [3]float64{1, 1, 1}, Position: [3]float64{10, 0, 0}, Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1}}
+	kit := himap.Instance{Scale: [3]float64{1, 1, 1}, Position: [3]float64{10, 0, 0}, Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1}}
 	if p := composeInstance(kit, local).LocalToWorld([3]float64{1, 0, 0}); !procheAttache(p, [3]float64{11, 1, 2}) {
 		t.Errorf("+X of the attachment at %v in the kit's frame, want (11, 1, 2)", p)
 	}

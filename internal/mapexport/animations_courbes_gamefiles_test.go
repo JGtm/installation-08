@@ -8,6 +8,8 @@ import (
 	"math"
 	"sort"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Seuils du temoin du codec 10 (mesures 2026-11-09 dans le journal).
@@ -77,7 +79,7 @@ func TestAnimationsCourbes(t *testing.T) {
 // verifieAppuisCourbes : sur les animations de base de codec 10 a deplacement dx dy que l'arbre
 // designe, le pied d'appui recule du deplacement a glissementPiedMax pres sur au moins
 // appuisCourbesPlancher d'entre elles, et glisse moins qu'avec les memes cles interpolees en ligne.
-func verifieAppuisCourbes(t *testing.T, gs *GraphesAnimation, noeuds []Noeud) {
+func verifieAppuisCourbes(t *testing.T, gs *GraphesAnimation, noeuds []himap.Noeud) {
 	t.Helper()
 	tenues, clips := 0, 0
 	var avec, sans glissement

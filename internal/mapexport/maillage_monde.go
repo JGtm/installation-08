@@ -12,12 +12,12 @@
 // carte entiere.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // MaillageMonde est la geometrie d'une carte en repere monde, en deux groupes : la STRUCTURE
@@ -38,43 +38,43 @@ type MaillageMonde struct {
 	// HorsCadre compte les instances ecartees par `OptionsCuisson.CadreMaillage`.
 	HorsCadre int
 	// SansStructure : collected with OptionsCuisson.AccepteSansStructure; the GLB writer then writes
-	// a scene with no node instead of failing (LOCAL-CHANGE infinite-theater-3d).
+	// a scene with no node instead of failing.
 	SansStructure bool
 	// Materiaux : les materiaux lus, par GlobalID. Un ID de `GroupeMaillage.Indices` absent de
 	// la table (illisible, ou 0 = rang hors liste) se dessine comme opaque.
-	Materiaux    map[uint32]Materiau
-	// textureCaps (LOCAL-CHANGE (infinite-theater-3d)): les cotes de lecture du build, posees par
+	Materiaux map[uint32]Materiau
+	// textureCaps: les cotes de lecture du build, posees par
 	// la collecte (CollecteMaillageMonde/Variante). Zero = le build n'en donne aucune (armes et
 	// autres collectes non monde) : la lecture se fait aux cotes standard, comme avant.
 	textureCaps TextureCaps
-	// surfaceCote (LOCAL-CHANGE (infinite-theater-3d)): la cote de lecture des surfaces dures
+	// surfaceCote: la cote de lecture des surfaces dures
 	// (armes, rig). Zero = coteSurface (256, comme avant). Pose par Arsenal.SurfaceCote avant
 	// la collecte de l'arme ou du rig.
 	surfaceCote int
-	// avecNormales (LOCAL-CHANGE (infinite-theater-3d)): the models placed by poseModele carry the
+	// avecNormales: the models placed by poseModele carry the
 	// game's vertex normals (geometry_normales.go). Set for an object or attachment model, never
 	// for a map, whose geometry is written as before.
 	avecNormales bool
 	teintesForge map[uint32]materiauTeinte
-	// stylesForge (LOCAL-CHANGE (infinite-theater-3d)): the variant's Forge styles by style id.
+	// stylesForge: the variant's Forge styles by style id.
 	stylesForge map[int32]*StyleForge
-	// surfacesSombres (LOCAL-CHANGE (infinite-theater-3d)): the stand-in materials of the glass
+	// surfacesSombres: the stand-in materials of the glass
 	// panes the game shows dark (vitres_sombres.go), by their allocated GlobalID.
 	surfacesSombres map[uint32]surfaceSombre
 	// MateriauxIllisibles compte les GlobalID references que les modules ne resolvent pas.
 	MateriauxIllisibles int
 	// Masques : les textures des decoupes des materiaux, par GlobalID de bitmap. Un materiau
 	// dont le masque est absent d'ici se dessine plein.
-	Masques map[uint32]Texture
+	Masques map[uint32]himap.Texture
 	// MasquesIllisibles compte les masques references que la lecture n'a pas rendus.
 	MasquesIllisibles int
 	// TexturesCouches : les textures des couches et masques macro (couches.go) et celles des
 	// surfaces dures (surface_dure.go), par GlobalID de bitmap. Une couche dont la texture est
 	// absente d'ici n'est pas dessinee.
-	TexturesCouches map[uint32]Texture
+	TexturesCouches map[uint32]himap.Texture
 	// TexturesCouchesIllisibles compte les textures de couche que la lecture n'a pas rendues.
 	TexturesCouchesIllisibles int
-	// ImagesEmissives (LOCAL-CHANGE (infinite-theater-3d)): the light bitmaps of TexturesCouches
+	// ImagesEmissives: the light bitmaps of TexturesCouches
 	// read as a strip of all their images (LitBitmapImages, for an Emissif.Images), by GlobalID: their
 	// image count.
 	ImagesEmissives map[uint32]int
@@ -95,10 +95,10 @@ type MaillageMonde struct {
 	// Objets : les objets poses d'une couche de variante (CollecteMaillageVariante), vide pour une
 	// carte. Le GLB les publie (glb_objets.go).
 	Objets []ObjetPose
-	// Poses (LOCAL-CHANGE (infinite-theater-3d)): a variant layer's objects as shared models
+	// Poses: a variant layer's objects as shared models
 	// placed by transform (maillage_variante_poses.go), nil for a map.
 	Poses *PosesVariante
-	// Decorateurs (LOCAL-CHANGE (infinite-theater-3d)): the grass clumps a terrain scatters,
+	// Decorateurs: the grass clumps a terrain scatters,
 	// one carpet per decorator mesh, published as GPU instances (decorateurs_pose.go).
 	Decorateurs []TapisDecorateur
 }
@@ -110,7 +110,7 @@ type GroupeMaillage struct {
 	Sommets []float32
 	// Normales : normales des sommets quand elles sont connues, sinon vide.
 	Normales  []float32
-	UV        [NJeuxUV][]float32
+	UV        [himap.NJeuxUV][]float32
 	Indices   map[uint32][]uint32
 	Instances int
 }
@@ -150,24 +150,24 @@ func (m *MaillageMonde) capsFor() TextureCaps {
 
 // CollecteMaillageMonde lit la geometrie d'une carte NATIVE (meme module, meme bsp que
 // `CuitCarteNative` avec les memes options) et la rend en repere monde.
-func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageMonde, BilanCuisson, error) {
-	b := BilanCuisson{Ancres: len(opts.Ancres)}
+func CollecteMaillageMonde(ctx context.Context, opts OptionsMonde) (*MaillageMonde, himap.BilanCuisson, error) {
+	b := himap.BilanCuisson{Ancres: len(opts.Ancres)}
 	if len(opts.Ancres) == 0 {
-		return nil, b, ErrSansAncre
+		return nil, b, himap.ErrSansAncre
 	}
 	chemins, err := GeometrySearchPathMonde(opts.RacineDeploy, opts.CheminModule)
 	if err != nil {
 		return nil, b, fmt.Errorf("geometry paths: %w", err)
 	}
 	chemins = append(chemins, opts.modulesCarteDeportee()...)
-	idx, bsp, bsps, err := ouvreBSPMonde(&b, opts, chemins)
+	idx, bsp, bsps, err := himap.OuvreBSP(&b, opts.OptionsCuisson, chemins)
 	if err != nil {
 		return nil, b, err
 	}
 	defer func() { _ = idx.Close() }()
-	out := &MaillageMonde{BSP: bsp.GlobalID, textureCaps: textureCapsOf(opts.TextureCaps), SansStructure: opts.AccepteSansStructure} // LOCAL-CHANGE (infinite-theater-3d): SansStructure
-	bsp, out.HorsCadre = bsp.dansCadre(opts.CadreMaillage)
-	ajoute := func(m *Mesh, in Instance, estDecor, horsPasse bool) {
+	out := &MaillageMonde{BSP: bsp.GlobalID, textureCaps: textureCapsOf(opts.TextureCaps), SansStructure: opts.AccepteSansStructure}
+	bsp, out.HorsCadre = dansCadre(bsp, opts.CadreMaillage)
+	ajoute := func(m *himap.Mesh, in himap.Instance, materiaux []uint32, estDecor, horsPasse bool) {
 		g := &out.Structure
 		if horsPasse {
 			g = &out.Ombre
@@ -178,12 +178,12 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 			b.Dessinees++
 		}
 		if !horsPasse {
-			in = out.assombrit(in) // LOCAL-CHANGE (infinite-theater-3d)
+			materiaux = out.assombrit(in, materiaux)
 		}
 		g.Instances++
-		out.HorsBoite += g.ajoute(m, in, MargeBornageInstance)
+		out.HorsBoite += g.ajoute(m, in, materiaux, himap.MargeBornageInstance)
 	}
-	ParcourtInstances(ctx, idx, bsp, ajoute)
+	himap.ParcourtInstances(ctx, idx, bsp, ajoute)
 	// Collecter les autres structures nommees par le scenario.
 	nommes, err := structuresNommees(ctx, opts)
 	if err != nil {
@@ -197,8 +197,8 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 		if !estNomme(autre.GlobalID, nommes) {
 			continue
 		}
-		autre, _ = autre.dansCadre(opts.CadreMaillage)
-		ParcourtInstances(ctx, idx, autre, ajoute)
+		autre, _ = dansCadre(autre, opts.CadreMaillage)
+		himap.ParcourtInstances(ctx, idx, autre, ajoute)
 	}
 	out.posePlacements(ctx, idx, opts)
 	terrain, matieresTerrain, texturesTerrain, decorateurs, err := collecteTerrains(idx, opts)
@@ -207,7 +207,7 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 	}
 	out.Terrain = terrain
 	out.Decorateurs = decorateurs
-	if out.Structure.Triangles()+out.Terrain.Triangles() == 0 && !opts.AccepteSansStructure { // LOCAL-CHANGE (infinite-theater-3d): AccepteSansStructure
+	if out.Structure.Triangles()+out.Terrain.Triangles() == 0 && !opts.AccepteSansStructure {
 		return nil, b, fmt.Errorf("no structure triangle out of %d instances of the %d structures", len(bsp.Instances), len(bsps))
 	}
 	if err := out.resoutMateriaux(opts, idx); err != nil {
@@ -226,7 +226,7 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 
 // structuresNommees lit le scenario (levl) de la carte et rend l'ensemble des GlobalID des
 // structures qu'il nomme. Nil quand le scenario est illisible ou ne nomme aucune structure.
-func structuresNommees(ctx context.Context, opts OptionsCuisson) (map[uint32]bool, error) {
+func structuresNommees(ctx context.Context, opts OptionsMonde) (map[uint32]bool, error) {
 	// Le scenario vit dans le module de la carte, qui n'est pas celui de la geometrie quand
 	// celle-ci est deportee dans un module commun.
 	chemin := opts.CheminModuleCarte
@@ -261,12 +261,12 @@ func estNomme(id uint32, nommes map[uint32]bool) bool {
 
 // resoutMateriaux lit les tags `mat ` de tous les materiaux references par les groupes ; leurs
 // shaders se lisent dans l'index de geometrie `idxGeo`.
-func (m *MaillageMonde) resoutMateriaux(opts OptionsCuisson, idxGeo *ModuleIndex) error {
+func (m *MaillageMonde) resoutMateriaux(opts OptionsMonde, idxGeo *himap.ModuleIndex) error {
 	chemins, err := CheminsMateriaux(opts.RacineDeploy, opts.CheminModule)
 	if err != nil {
 		return err
 	}
-	idx, err := NewModuleIndex(append(chemins, opts.modulesCarteDeportee()...)...)
+	idx, err := himap.NewModuleIndex(append(chemins, opts.modulesCarteDeportee()...)...)
 	if err != nil {
 		return fmt.Errorf("material module index: %w", err)
 	}
@@ -276,7 +276,7 @@ func (m *MaillageMonde) resoutMateriaux(opts OptionsCuisson, idxGeo *ModuleIndex
 }
 
 // lisMateriaux lit dans `idxMat` les materiaux references par les groupes, leurs shaders dans `idxGeo`.
-func (m *MaillageMonde) lisMateriaux(idxMat, idxGeo *ModuleIndex) {
+func (m *MaillageMonde) lisMateriaux(idxMat, idxGeo *himap.ModuleIndex) {
 	vus := map[uint32]bool{}
 	var ids []uint32
 	groupes := []*GroupeMaillage{&m.Structure, &m.Decor, &m.Ombre}
@@ -285,7 +285,7 @@ func (m *MaillageMonde) lisMateriaux(idxMat, idxGeo *ModuleIndex) {
 	}
 	for _, g := range groupes {
 		for id := range g.Indices {
-			_, sombre := m.surfacesSombres[id] // LOCAL-CHANGE (infinite-theater-3d): no `mat ` tag
+			_, sombre := m.surfacesSombres[id]
 			if id != 0 && !vus[id] && !sombre {
 				vus[id] = true
 				ids = append(ids, id)
@@ -301,7 +301,7 @@ func (m *MaillageMonde) lisMateriaux(idxMat, idxGeo *ModuleIndex) {
 // Garde PAR TRIANGLE ENTIER, pas par pixel comme le rendu vu du dessus : quelques instances des
 // modules globaux debordent de leur boite d'un facteur ~40 (cf. `AddMeshBorne`) ; en 3D, un
 // triangle a moitie dehors est un triangle aberrant.
-func (g *GroupeMaillage) ajoute(m *Mesh, in Instance, marge float64) int {
+func (g *GroupeMaillage) ajoute(m *himap.Mesh, in himap.Instance, materiaux []uint32, marge float64) int {
 	lo := [3]float64{in.AABBMin[0] - marge, in.AABBMin[1] - marge, in.AABBMin[2] - marge}
 	hi := [3]float64{in.AABBMax[0] + marge, in.AABBMax[1] + marge, in.AABBMax[2] + marge}
 	base := uint32(len(g.Sommets) / 3)
@@ -318,15 +318,15 @@ func (g *GroupeMaillage) ajoute(m *Mesh, in Instance, marge float64) int {
 			}
 		}
 	}
-	g.ajouteNormales(m, in, int(base)) // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+	g.ajouteNormales(m, in, int(base))
 	if g.Indices == nil {
 		g.Indices = map[uint32][]uint32{}
 	}
-	mats := materiauxDesTriangles(m, in)
+	mats := materiauxDesTriangles(m, materiaux)
 	// Une pose miroir (determinant negatif) retourne les faces : l'ordre des sommets est inverse
 	// pour qu'une face vue de face le reste dans le maillage monde.
 	b, c := 1, 2
-	if in.miroir() {
+	if instanceMiroir(in) {
 		b, c = 2, 1
 	}
 	ecartes := 0
@@ -341,7 +341,7 @@ func (g *GroupeMaillage) ajoute(m *Mesh, in Instance, marge float64) int {
 }
 
 // miroir dit si la pose retourne l'espace : determinant de (avant.sx, gauche.sy, haut.sz) negatif.
-func (in Instance) miroir() bool {
+func instanceMiroir(in himap.Instance) bool {
 	f, l, u := in.Forward, in.Left, in.Up
 	det := f[0]*(l[1]*u[2]-l[2]*u[1]) - f[1]*(l[0]*u[2]-l[2]*u[0]) + f[2]*(l[0]*u[1]-l[1]*u[0])
 	return det*in.Scale[0]*in.Scale[1]*in.Scale[2] < 0
@@ -349,13 +349,13 @@ func (in Instance) miroir() bool {
 
 // materiauxDesTriangles rend le GlobalID de materiau de chaque triangle : celui de sa part, 0
 // hors de toute part ou pour un rang hors de la liste de l'instance.
-func materiauxDesTriangles(m *Mesh, in Instance) []uint32 {
+func materiauxDesTriangles(m *himap.Mesh, materiaux []uint32) []uint32 {
 	out := make([]uint32, len(m.Triangles))
 	for _, p := range m.Parts {
-		if p.Materiau < 0 || p.Materiau >= len(in.Materiaux) {
+		if p.Materiau < 0 || p.Materiau >= len(materiaux) {
 			continue
 		}
-		id := in.Materiaux[p.Materiau]
+		id := materiaux[p.Materiau]
 		for k := p.Debut; k < p.Debut+p.Compte && k < len(out); k++ {
 			out[k] = id
 		}
@@ -365,19 +365,29 @@ func materiauxDesTriangles(m *Mesh, in Instance) []uint32 {
 
 // dansCadre rend le bsp reduit aux instances dont la boite monde touche le rectangle `cadre`
 // (minX, minY, maxX, maxY), et le nombre d'instances ecartees. Un cadre vide (zero, ou max <= min)
-// rend le bsp entier.
-func (b BSPInstances) dansCadre(cadre [4]float64) (BSPInstances, int) {
+// rend le bsp entier. Les materiaux de chaque instance (`Materiaux`, indexes comme `Instances`) suivent
+// les instances gardees.
+func dansCadre(b himap.BSPInstances, cadre [4]float64) (himap.BSPInstances, int) {
 	if cadre[2] <= cadre[0] || cadre[3] <= cadre[1] {
 		return b, 0
 	}
-	gardees := make([]Instance, 0, len(b.Instances))
-	for _, in := range b.Instances {
+	gardees := make([]himap.Instance, 0, len(b.Instances))
+	var materiaux [][]uint32
+	for i, in := range b.Instances {
 		if in.AABBMax[0] >= cadre[0] && in.AABBMin[0] <= cadre[2] && in.AABBMax[1] >= cadre[1] && in.AABBMin[1] <= cadre[3] {
 			gardees = append(gardees, in)
+			if b.Materiaux != nil {
+				var mats []uint32
+				if i < len(b.Materiaux) {
+					mats = b.Materiaux[i]
+				}
+				materiaux = append(materiaux, mats)
+			}
 		}
 	}
 	ecartees := len(b.Instances) - len(gardees)
 	b.Instances = gardees
+	b.Materiaux = materiaux
 	return b, ecartees
 }
 

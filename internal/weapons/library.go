@@ -21,14 +21,14 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
-
-	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Options names a library build's inputs.
@@ -89,7 +89,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if err != nil {
 		slog.WarnContext(ctx, "ekur stamp could not be read", "err", err)
 	}
-	a, err := himap.OuvreArsenal(gameRoot, module)
+	a, err := mapexport.OuvreArsenal(gameRoot, module)
 	if err != nil {
 		return Result{}, err
 	}
@@ -213,12 +213,12 @@ var vehicleSeatNames = map[string]map[string]string{
 	"5b80c406": {"ghost_d": "0"},
 }
 
-func vehicleSeats(ctx context.Context, a *himap.Arsenal, key string, id uint32) map[string][3]float64 {
+func vehicleSeats(ctx context.Context, a *mapexport.Arsenal, key string, id uint32) map[string][3]float64 {
 	names := vehicleSeatNames[key]
 	wanted := map[uint32]bool{}
 	seats := map[uint32]string{}
 	for name, seat := range names {
-		hash := himap.NomAnimation(name)
+		hash := mapexport.NomAnimation(name)
 		wanted[hash] = true
 		seats[hash] = seat
 	}
@@ -237,14 +237,14 @@ func vehicleSeats(ctx context.Context, a *himap.Arsenal, key string, id uint32) 
 	return out
 }
 
-func buildVehicleModels(ctx context.Context, a *himap.Arsenal, dir string, res *Result) error {
+func buildVehicleModels(ctx context.Context, a *mapexport.Arsenal, dir string, res *Result) error {
 	for _, key := range vehicleModelKeys {
 		id, err := parseKey(key)
 		if err != nil {
 			return err
 		}
 		model, err := a.Vehicule(ctx, id)
-		if errors.Is(err, himap.ErrSansModele) {
+		if errors.Is(err, mapexport.ErrSansModele) {
 			if err := writeMarker(dir, key); err != nil {
 				return err
 			}
@@ -269,7 +269,7 @@ type tagSource struct{ gameRoot, module, dir string }
 
 // readTagFields fills the index fields read from the weapons' tags: the red-reticle ranges and
 // the team banners (whose images land in src.dir).
-func readTagFields(ctx context.Context, a *himap.Arsenal, src tagSource, idx *Index, announce func(string)) error {
+func readTagFields(ctx context.Context, a *mapexport.Arsenal, src tagSource, idx *Index, announce func(string)) error {
 	var err error
 	announce("reading red reticle ranges")
 	if idx.ReticleRanges, err = readReticleRanges(ctx, src.gameRoot, src.module, idx.WeapKeys); err != nil {
@@ -309,7 +309,7 @@ func readTagFields(ctx context.Context, a *himap.Arsenal, src tagSource, idx *In
 // modelWriter names where a build reads its models (the arsenal) and how it writes their GLBs
 // (the library folder, the coating work, nil accepted).
 type modelWriter struct {
-	a     *himap.Arsenal
+	a     *mapexport.Arsenal
 	dir   string
 	coats *spartanpieces.CoatingWork
 }
@@ -342,7 +342,7 @@ func buildWeapons(ctx context.Context, w modelWriter, keys []string, res *Result
 		key := keys[i]
 		announce("building weapon " + key)
 		n, err := buildWeaponModel(ctx, w.a, key, w.dir, w.coats)
-		if errors.Is(err, himap.ErrSansModele) {
+		if errors.Is(err, mapexport.ErrSansModele) {
 			if merr := writeMarker(w.dir, key); merr != nil {
 				return fmt.Errorf("marker for %s: %w", key, merr)
 			}
@@ -372,7 +372,7 @@ func buildWeapons(ctx context.Context, w modelWriter, keys []string, res *Result
 // buildWeaponModel writes one weapon's painted GLB (its styled hard surfaces as
 // raw images, extras.surfaceBrute and extras.style; the others baked) and
 // returns its byte size.
-func buildWeaponModel(ctx context.Context, a *himap.Arsenal, key, dir string, coats *spartanpieces.CoatingWork) (int64, error) {
+func buildWeaponModel(ctx context.Context, a *mapexport.Arsenal, key, dir string, coats *spartanpieces.CoatingWork) (int64, error) {
 	id, err := parseKey(key)
 	if err != nil {
 		return 0, err
@@ -386,11 +386,11 @@ func buildWeaponModel(ctx context.Context, a *himap.Arsenal, key, dir string, co
 
 // buildGrenades writes every grenade projectile's GLB, counting them into res (a projectile
 // without a model is skipped, not an error).
-func buildGrenades(ctx context.Context, a *himap.Arsenal, dir string, res *Result) error {
+func buildGrenades(ctx context.Context, a *mapexport.Arsenal, dir string, res *Result) error {
 	for _, rank := range grenadeRanks(ctx, a) {
 		n, err := buildGrenadeModel(ctx, a, rank, dir)
 		if err != nil {
-			if errors.Is(err, himap.ErrSansModele) {
+			if errors.Is(err, mapexport.ErrSansModele) {
 				res.Skipped++
 				continue
 			}
@@ -403,7 +403,7 @@ func buildGrenades(ctx context.Context, a *himap.Arsenal, dir string, res *Resul
 }
 
 // buildGrenadeModel writes one grenade projectile's GLB and returns its byte size.
-func buildGrenadeModel(ctx context.Context, a *himap.Arsenal, rank int, dir string) (int64, error) {
+func buildGrenadeModel(ctx context.Context, a *mapexport.Arsenal, rank int, dir string) (int64, error) {
 	m, err := a.Grenade(ctx, rank)
 	if err != nil {
 		return 0, err
@@ -424,7 +424,7 @@ func buildSpartanModel(ctx context.Context, gameRoot, module, dir string) (int64
 }
 
 // grenadeRanks returns the ranks of the installed game's grenade projectiles (0..n-1).
-func grenadeRanks(ctx context.Context, a *himap.Arsenal) []int {
+func grenadeRanks(ctx context.Context, a *mapexport.Arsenal) []int {
 	var ranks []int
 	for r := 0; ; r++ {
 		if _, err := a.Grenade(ctx, r); err != nil {
@@ -448,7 +448,7 @@ func parseKey(key string) (uint32, error) {
 // size. coats (nil accepted) puts the coating style on the painted materials before the write.
 // LOCAL-CHANGE (infinite-theater-3d): the GLB's PNG/JPEG textures are compressed to KTX2
 // (Basis UASTC) before the write, the same pass the map build uses.
-func writeModelGLB(ctx context.Context, dir, key string, m *himap.MaillageMonde, coats *spartanpieces.CoatingWork,
+func writeModelGLB(ctx context.Context, dir, key string, m *mapexport.MaillageMonde, coats *spartanpieces.CoatingWork,
 	generator string, extras map[string]any) (int64, error) {
 	glb, err := paintModelGLB(ctx, m, coats, generator, extras)
 	if err != nil {
@@ -466,11 +466,11 @@ func writeModelGLB(ctx context.Context, dir, key string, m *himap.MaillageMonde,
 
 // paintModelGLB encodes the model's GLB with the axes extras; coats (nil accepted) puts the
 // coating style on the painted materials.
-func paintModelGLB(ctx context.Context, m *himap.MaillageMonde, coats *spartanpieces.CoatingWork,
+func paintModelGLB(ctx context.Context, m *mapexport.MaillageMonde, coats *spartanpieces.CoatingWork,
 	generator string, extras map[string]any) ([]byte, error) {
 	return coats.PaintableGLB(ctx, m, func() ([]byte, error) {
 		var buf bytes.Buffer
-		err := himap.EcritGLB(&buf, m, generator, withAxes(extras))
+		err := mapexport.EcritGLB(&buf, m, generator, withAxes(extras))
 		return buf.Bytes(), err
 	}, nil)
 }
@@ -506,7 +506,7 @@ func resolveGameRoot(gameRoot string) (string, error) {
 	if gameRoot != "" {
 		return gameRoot, nil
 	}
-	return himap.DeployRoot()
+	return gameroot.DeployRoot()
 }
 
 // generator tags name the chain that produced each GLB, in its extras.

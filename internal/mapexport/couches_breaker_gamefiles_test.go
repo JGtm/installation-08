@@ -7,15 +7,18 @@ package mapexport
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
-// LOCAL-CHANGE (infinite-theater-3d): Breaker's pale frigate surfaces use this shader.
+// Breaker's pale frigate surfaces use this shader.
 func TestBreakerFrigateMaterialGameFiles(t *testing.T) {
-	root, err := DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
-	levels, err := LevelsDir("pc")
+	levels, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}

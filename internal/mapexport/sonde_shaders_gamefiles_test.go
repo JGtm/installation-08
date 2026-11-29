@@ -13,10 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestSondeShaders(t *testing.T) {
-	root, err := DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("installation absente : %v", err)
 	}
@@ -31,7 +34,7 @@ func TestSondeShaders(t *testing.T) {
 		}
 		return nil
 	})
-	idx, err := NewModuleIndex(tous...)
+	idx, err := himap.NewModuleIndex(tous...)
 	if err != nil {
 		t.Fatal(err)
 	}

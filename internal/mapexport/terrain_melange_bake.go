@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
 // Package mapexport — terrain_melange_bake.go : bakes a terrain's palette blend into the layered
-// material the viewer draws (LOCAL-CHANGE (infinite-theater-3d), see terrain_melange.go).
+// material the viewer draws (see terrain_melange.go).
 package mapexport
-
-// LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
 	"fmt"
@@ -13,6 +11,7 @@ import (
 	"math"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // coteCouleurPalette : the size a palette color map is read at to measure its average color;
@@ -29,7 +28,7 @@ const (
 // (mask atlas, white), and the atlas frame in world units (x0, top y, width, height).
 type melangeCuit struct {
 	materiau Materiau
-	textures map[uint32]Texture
+	textures map[uint32]himap.Texture
 	atlas    [4]float64
 	aires    []float64
 }
@@ -42,13 +41,13 @@ func idsSynthetiques(terrain uint32) (masque, blanc uint32) {
 // cuitMelangeTerrain evaluates every node's weight programs over the tiles read, groups the
 // palette into at most four looks and bakes the sequential mask. ok=false when the terrain has
 // no readable blend (the caller then keeps the single palette color).
-func cuitMelangeTerrain(idx *ModuleIndex, s sourceTerrain, p plageTerrain, tuiles []tuileTerrain, noeuds []int, id uint32, caps TextureCaps) (melangeCuit, bool) {
+func cuitMelangeTerrain(idx *himap.ModuleIndex, s sourceTerrain, p plageTerrain, tuiles []tuileTerrain, noeuds []int, id uint32, caps TextureCaps) (melangeCuit, bool) {
 	var out melangeCuit
 	mel, ok := litMelangeTerrain(s)
 	if !ok || len(tuiles) == 0 {
 		return out, false
 	}
-	mod, file, ok := idx.entree(s.bitmap)
+	mod, file, ok := idx.Entree(s.bitmap)
 	if !ok {
 		return out, false
 	}
@@ -117,7 +116,7 @@ func cuitMelangeTerrain(idx *ModuleIndex, s sourceTerrain, p plageTerrain, tuile
 			}
 			continue
 		}
-		if t, err := LitBitmap(idx, e.couleur, coteCouleurPalette); err == nil {
+		if t, err := himap.LitBitmap(idx, e.couleur, coteCouleurPalette); err == nil {
 			m := couleurMoyenneLineaire(t.Image)
 			for c := range couleurs[k] {
 				couleurs[k][c] *= m[c]
@@ -164,7 +163,7 @@ func cuitMelangeTerrain(idx *ModuleIndex, s sourceTerrain, p plageTerrain, tuile
 		couches = append(couches, k)
 	}
 	out.materiau = Materiau{ID: id, Couches: &Couches{Masque: idMasque, JeuUV: jeuUVNiveau, Couches: couches}}
-	out.textures = map[uint32]Texture{idMasque: {Image: masque}, idBlanc: {Image: blanc}}
+	out.textures = map[uint32]himap.Texture{idMasque: {Image: masque}, idBlanc: {Image: blanc}}
 	haut := p.origine[1] + float64((p.y1+1)*terrainCellules)*p.pas[1]
 	out.atlas = [4]float64{p.origine[0] + float64(p.x0*terrainCellules)*p.pas[0], haut, float64(W) * p.pas[0], float64(H) * p.pas[1]}
 	out.aires = aires
@@ -230,9 +229,8 @@ func (c *cacheEntrees) lit(r, canaux int) *image.NRGBA {
 }
 
 // echantillonneurGPU samples a channel of a shared interpreter bitmap at a world position,
-// tiled by its UV scale. The bitmap is read at the build's layer side (LOCAL-CHANGE
-// (infinite-theater-3d)).
-func echantillonneurGPU(idx *ModuleIndex, mel melangeTerrain, caps TextureCaps) func(i, canal int, wx, wy float64) float32 {
+// tiled by its UV scale. The bitmap is read at the build's layer side.
+func echantillonneurGPU(idx *himap.ModuleIndex, mel melangeTerrain, caps TextureCaps) func(i, canal int, wx, wy float64) float32 {
 	gpu := map[int]*image.NRGBA{}
 	return func(i, canal int, wx, wy float64) float32 {
 		if i < 0 || i >= len(mel.partagesGPU) {
@@ -240,7 +238,7 @@ func echantillonneurGPU(idx *ModuleIndex, mel melangeTerrain, caps TextureCaps) 
 		}
 		img, ok := gpu[i]
 		if !ok {
-			if t, err := LitBitmap(idx, mel.partagesGPU[i].id, caps.Couche); err == nil { // LOCAL-CHANGE (infinite-theater-3d)
+			if t, err := himap.LitBitmap(idx, mel.partagesGPU[i].id, caps.Couche); err == nil {
 				img = t.Image
 			}
 			gpu[i] = img

@@ -7,20 +7,20 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
-
-	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // capsOfQuality is a build's texture read sizes for its quality: high doubles the standard
 // sides (himap.CapsHigh); everything else is standard (himap.CapsStandard, today's output).
-func capsOfQuality(q meshjobs.Quality) himap.TextureCaps {
+func capsOfQuality(q meshjobs.Quality) mapexport.TextureCaps {
 	if q == meshjobs.QualityHigh {
-		return himap.CapsHigh
+		return mapexport.CapsHigh
 	}
-	return himap.CapsStandard
+	return mapexport.CapsStandard
 }
 
 // texturesOf is a build's image format: `f`, or texcompress.DefaultFormat when empty.
@@ -33,12 +33,12 @@ func texturesOf(f texcompress.Format) texcompress.Format {
 
 // BuildMap builds the native map `module`'s world mesh of texture quality `quality` and writes
 // it to `out`, its images in `textures` (empty: texcompress.DefaultFormat). `gameRoot` is the game's deploy root; empty resolves it the way the game-file
-// reading chain always does (himap.DeployRoot: the LEVELUP_HALO_DEPLOY environment variable,
+// reading chain always does (gameroot.DeployRoot: the LEVELUP_HALO_DEPLOY environment variable,
 // else auto-detected Steam or Xbox installs). `announce` (nil accepted) receives each build
 // step at its start.
 func BuildMap(ctx context.Context, module string, quality meshjobs.Quality, textures texcompress.Format, gameRoot, out string, announce func(mapmesh.Step)) (mapmesh.Summary, error) {
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return mapmesh.Summary{}, fmt.Errorf("game install: %w", err)
 		}

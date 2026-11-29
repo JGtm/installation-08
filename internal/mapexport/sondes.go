@@ -34,12 +34,11 @@
 // min + (i + 0,5) (max - min) / n. Mesure : TestSondesEspacement.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeLumiereStatique : le groupe de tag de la lumiere cuite d'une structure.
@@ -108,48 +107,48 @@ func LitSondes(s SourcesLumiere) (SondesLumiere, bool, error) {
 }
 
 // tagLumiereStatique rend le `stlm` `id` du module.
-func tagLumiereStatique(m *himodule.Module, id uint32) (tagInfo, error) {
+func tagLumiereStatique(m *himodule.Module, id uint32) (himap.TagInfo, error) {
 	f, ok := entreeParID(m, GroupeLumiereStatique, id)
 	if !ok {
-		return tagInfo{}, fmt.Errorf("himap: %s %#x absent from the module", GroupeLumiereStatique, id)
+		return himap.TagInfo{}, fmt.Errorf("himap: %s %#x absent from the module", GroupeLumiereStatique, id)
 	}
 	ti, err := tagDeEntree(m, f)
 	if err != nil {
-		return tagInfo{}, fmt.Errorf("himap: %s %#x: %w", GroupeLumiereStatique, id, err)
+		return himap.TagInfo{}, fmt.Errorf("himap: %s %#x: %w", GroupeLumiereStatique, id, err)
 	}
 	return ti, nil
 }
 
 // tagDeEntree extrait une entree et rend son tag, sans les donnees en ligne qui le suivent.
-func tagDeEntree(m *himodule.Module, f himodule.File) (tagInfo, error) {
+func tagDeEntree(m *himodule.Module, f himodule.File) (himap.TagInfo, error) {
 	brut, err := m.Extract(f)
 	if err != nil {
-		return tagInfo{}, err
+		return himap.TagInfo{}, err
 	}
 	if n := f.HeaderSize + f.TagDataSize; n > 0 && n <= len(brut) {
 		brut = brut[:n]
 	}
-	return meilleurTagInfo(brut)
+	return himap.MeilleurTagInfo(brut)
 }
 
 // litRegionsSondes decode le bloc des regions ; rend aussi, par region, le rang de sa premiere
 // texture, et le GlobalID du `bitm` des sondes.
-func litRegionsSondes(ti tagInfo) ([]RegionSondes, []int, uint32, error) {
-	tag := ti.tag
-	racine, err := ti.rootBlockIndex()
+func litRegionsSondes(ti himap.TagInfo) ([]RegionSondes, []int, uint32, error) {
+	tag := ti.Octets()
+	racine, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	rabs, rtaille := ti.blockAbs(racine)
+	rabs, rtaille := ti.BlockAbs(racine)
 	if stlmOffBitmaps+refOffGlobalID+4 > rtaille {
 		return nil, nil, 0, fmt.Errorf("himap: %s: root block of %#x bytes", GroupeLumiereStatique, rtaille)
 	}
 	n := u32(tag, rabs+stlmOffRegions+compteTagBlock)
-	cible := ti.subBlockTarget(racine, stlmOffRegions)
+	cible := ti.SubBlockTarget(racine, stlmOffRegions)
 	if n == 0 || cible < 0 {
 		return nil, nil, 0, nil
 	}
-	abs, taille := ti.blockAbs(cible)
+	abs, taille := ti.BlockAbs(cible)
 	if taille != n*regionTaille || abs+taille > len(tag) {
 		return nil, nil, 0, fmt.Errorf("himap: %s: %d regions over %#x bytes, %#x bytes expected each",
 			GroupeLumiereStatique, n, taille, regionTaille)
@@ -178,7 +177,7 @@ func litRegionsSondes(ti tagInfo) ([]RegionSondes, []int, uint32, error) {
 // litIrradiances lit, pour chaque region, sa premiere texture dans le `bitm` des sondes (rang
 // `debuts[i]`) et verifie ses dimensions contre la grille.
 func litIrradiances(m *himodule.Module, id uint32, regions []RegionSondes, debuts []int) error {
-	f, ok := entreeParID(m, GroupeBitmap, id)
+	f, ok := entreeParID(m, himap.GroupeBitmap, id)
 	if !ok {
 		return fmt.Errorf("himap: probe bitmap %#x absent from the module", id)
 	}
@@ -186,15 +185,15 @@ func litIrradiances(m *himodule.Module, id uint32, regions []RegionSondes, debut
 	if err != nil {
 		return fmt.Errorf("himap: probe bitmap: %w", err)
 	}
-	racine, err := ti.rootBlockIndex()
+	racine, err := ti.RootBlockIndex()
 	if err != nil {
 		return err
 	}
-	c := ti.subBlockTarget(racine, bitmOffBitmaps)
+	c := ti.SubBlockTarget(racine, bitmOffBitmaps)
 	if c < 0 {
 		return fmt.Errorf("himap: probe bitmap without a textures block")
 	}
-	babs, btaille := ti.blockAbs(c)
+	babs, btaille := ti.BlockAbs(c)
 	res, err := m.Ressources(f)
 	if err != nil {
 		return err
@@ -209,7 +208,7 @@ func litIrradiances(m *himodule.Module, id uint32, regions []RegionSondes, debut
 			return fmt.Errorf("himap: region %d: texture %d outside the %d of the bitmap", i, k, len(res))
 		}
 		o := babs + k*bitmapStride
-		l, h, p := int(u16(ti.tag, o+bitmapOffLarg)), int(u16(ti.tag, o+bitmapOffHaut)), int(u16(ti.tag, o+bitmapOffProf))
+		l, h, p := int(u16(ti.Octets(), o+bitmapOffLarg)), int(u16(ti.Octets(), o+bitmapOffHaut)), int(u16(ti.Octets(), o+bitmapOffProf))
 		if l != r.Nombre[0]*TuileSonde || h != r.Nombre[1]*TuileSonde || p != r.Nombre[2] {
 			return fmt.Errorf("himap: region %d: texture %dx%dx%d for %v probes", i, l, h, p, r.Nombre)
 		}

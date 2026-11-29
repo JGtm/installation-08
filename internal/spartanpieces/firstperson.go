@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // BuildFirstPersonArms writes LevelUp's first-person arm catalog and skinned pieces.
-func BuildFirstPersonArms(ctx context.Context, arsenal *himap.Arsenal, dataDir, folder string, announce func(string)) (int64, error) {
+func BuildFirstPersonArms(ctx context.Context, arsenal *mapexport.Arsenal, dataDir, folder string, announce func(string)) (int64, error) {
 	r, err := arsenal.OuvreBrasPremierePersonne()
 	if err != nil {
 		return 0, err
@@ -33,7 +33,7 @@ func BuildFirstPersonArms(ctx context.Context, arsenal *himap.Arsenal, dataDir, 
 	return b.bytes + b.depot.bytes + n, nil
 }
 
-func firstPersonArmIndex(r *himap.Armurerie, pieces []PieceIndex, failures []FailureIndex) armIndex {
+func firstPersonArmIndex(r *mapexport.Armurerie, pieces []PieceIndex, failures []FailureIndex) armIndex {
 	defaults := make(map[string]string, len(r.Regions))
 	for _, region := range r.Regions {
 		defaults[Identifier(region.Name)] = "13d24f1f"

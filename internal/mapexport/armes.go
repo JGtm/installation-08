@@ -14,13 +14,13 @@
 // origine a la poignee ; l'echelle est celle du monde (une unite ~ 3 m).
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeArme : le groupe des tags d'arme.
@@ -34,14 +34,14 @@ var ErrSansModele = errors.New("himap: weapon without a readable model")
 
 // Arsenal : les index ouverts sur une carte installee, d'ou se lisent les modeles d'arme.
 type Arsenal struct {
-	geo  *ModuleIndex
-	mats *ModuleIndex
-	// surfaceCote (LOCAL-CHANGE (infinite-theater-3d)): la cote de lecture des surfaces dures
+	geo  *himap.ModuleIndex
+	mats *himap.ModuleIndex
+	// surfaceCote: la cote de lecture des surfaces dures
 	// des armes et des rigs, posee par SurfaceCote. Zero = coteSurface (256).
 	surfaceCote int
 }
 
-// SurfaceCote (LOCAL-CHANGE (infinite-theater-3d)) : la cote de lecture des surfaces dures
+// SurfaceCote : la cote de lecture des surfaces dures
 // des armes et des rigs. Zero ou absent = coteSurface (256, comme avant).
 func (a *Arsenal) SurfaceCote(cote int) { a.surfaceCote = cote }
 
@@ -51,14 +51,14 @@ func OuvreArsenal(racineDeploy, cheminModule string) (*Arsenal, error) {
 	if err != nil {
 		return nil, err
 	}
-	geo, err := NewModuleIndex(chemins...)
+	geo, err := himap.NewModuleIndex(chemins...)
 	if err != nil {
 		return nil, fmt.Errorf("geometry index: %w", err)
 	}
 	cheminsMat, err := CheminsMateriaux(racineDeploy, cheminModule)
 	if err == nil {
-		var mats *ModuleIndex
-		if mats, err = NewModuleIndex(cheminsMat...); err == nil {
+		var mats *himap.ModuleIndex
+		if mats, err = himap.NewModuleIndex(cheminsMat...); err == nil {
 			return &Arsenal{geo: geo, mats: mats}, nil
 		}
 	}
@@ -77,23 +77,23 @@ func (a *Arsenal) Arme(ctx context.Context, weap uint32) (*MaillageMonde, error)
 }
 
 // Vehicule returns the vehicle's default model in its local frame.
-// LOCAL-CHANGE (infinite-theater-3d): expose vehicle geometry to the replay library.
+// expose vehicle geometry to the replay library.
 func (a *Arsenal) Vehicule(ctx context.Context, vehi uint32) (*MaillageMonde, error) {
-	return a.objet(ctx, vehi, GroupeVehi)
+	return a.objet(ctx, vehi, himap.GroupeVehi)
 }
 
 // MarqueursVehicule returns named markers in the vehicle model's frame.
-// LOCAL-CHANGE (infinite-theater-3d): place replay occupants on the game's seat markers.
+// place replay occupants on the game's seat markers.
 func (a *Arsenal) MarqueursVehicule(ctx context.Context, vehi uint32, noms map[uint32]bool) ([]MarqueurArme, error) {
-	if g, _, ok := a.geo.Lookup(vehi); !ok || g != GroupeVehi {
+	if g, _, ok := a.geo.Lookup(vehi); !ok || g != himap.GroupeVehi {
 		return nil, fmt.Errorf("%w: %08x is not a vehicle", ErrSansModele, vehi)
 	}
 	raw, err := a.geo.Extract(vehi)
 	if err != nil {
 		return nil, err
 	}
-	mode, group, ok := RefModeleVehicule(ctx, a.geo, raw)
-	if !ok || group != GroupeMode {
+	mode, group, ok := himap.RefModeleVehicule(ctx, a.geo, raw)
+	if !ok || group != himap.GroupeMode {
 		return nil, ErrSansModele
 	}
 	return a.MarqueursDuModele(mode, noms)
@@ -108,14 +108,14 @@ func (a *Arsenal) objet(ctx context.Context, id uint32, groupe string) (*Maillag
 	if mp == nil {
 		return nil, fmt.Errorf("%w : %08x", ErrSansModele, id)
 	}
-	m := &MaillageMonde{avecNormales: true} // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+	m := &MaillageMonde{avecNormales: true}
 	m.poseModele(mp, PlacementScenario{Echelle: 1}.Instance())
 	// Les projecteurs d'ombre d'une arme ne servent a aucune vue : la vue projette l'ombre du modele.
 	m.Ombre = GroupeMaillage{}
 	if m.Structure.Triangles() == 0 {
 		return nil, fmt.Errorf("%w: %08x without a visible triangle", ErrSansModele, id)
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): the arsenal's surface cap for hard-surface textures.
+	// the arsenal's surface cap for hard-surface textures.
 	m.surfaceCote = a.surfaceCote
 	m.lisMateriaux(a.mats, a.geo)
 	m.resoutTextures(ctx, a.geo)

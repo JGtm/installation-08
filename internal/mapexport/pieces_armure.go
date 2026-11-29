@@ -14,12 +14,12 @@
 // c'est le temoin de l'assemblage des pieces.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // CleArmure : une piece, par les StringID de sa region et de sa permutation.
@@ -37,11 +37,11 @@ var ErrPieceSansGeometrie = errors.New("himap: armor piece without geometry")
 // permutations), d'ou se lisent les pieces.
 type Armurerie struct {
 	arsenal *Arsenal
-	asset   *RuntimeGeoAsset
+	asset   *himap.RuntimeGeoAsset
 	// Mode : le GlobalID du `mode`.
 	Mode    uint32
-	Regions []Region
-	Noeuds  []Noeud
+	Regions []himap.Region
+	Noeuds  []himap.Noeud
 	Noms    []string
 	// Marqueurs : les groupes de marqueurs du `mode` (marqueurs.go).
 	Marqueurs []GroupeMarqueurs
@@ -51,14 +51,14 @@ type Armurerie struct {
 
 // OuvreArmurerie ouvre le `mode` d'un modele a peau ; ErrSansModele quand il manque ou ne se lit pas.
 func (a *Arsenal) OuvreArmurerie(mode uint32) (*Armurerie, error) {
-	if g, _, ok := a.geo.Lookup(mode); !ok || g != GroupeMode {
-		return nil, fmt.Errorf("%w: %08x is not a %q tag of the modules", ErrSansModele, mode, GroupeMode)
+	if g, _, ok := a.geo.Lookup(mode); !ok || g != himap.GroupeMode {
+		return nil, fmt.Errorf("%w: %08x is not a %q tag of the modules", ErrSansModele, mode, himap.GroupeMode)
 	}
 	tag, blob, err := a.geo.ExtractWithResources(mode)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %08x: %w", ErrSansModele, mode, err)
 	}
-	asset, err := NewRenderModelAsset(tag, blob)
+	asset, err := himap.NewRenderModelAsset(tag, blob)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %08x: %w", ErrSansModele, mode, err)
 	}
@@ -66,7 +66,7 @@ func (a *Arsenal) OuvreArmurerie(mode uint32) (*Armurerie, error) {
 	if r.Comptes, r.Regions, err = comptesEtRegions(tag); err != nil {
 		return nil, fmt.Errorf("%w: regions of %08x: %w", ErrSansModele, mode, err)
 	}
-	if r.Noeuds, err = ModeNodes(tag); err != nil {
+	if r.Noeuds, err = himap.ModeNodes(tag); err != nil {
 		return nil, fmt.Errorf("%w: skeleton of %08x: %w", ErrSansModele, mode, err)
 	}
 	for _, n := range r.Noeuds {
@@ -75,7 +75,7 @@ func (a *Arsenal) OuvreArmurerie(mode uint32) (*Armurerie, error) {
 	if r.Marqueurs, err = MarqueursDuMode(tag); err != nil {
 		return nil, fmt.Errorf("%w: %08x: %w", ErrSansModele, mode, err)
 	}
-	r.materiaux = lisModelePose(asset, GroupeMode, nil).materiaux
+	r.materiaux = lisModelePose(asset, himap.GroupeMode, nil).materiaux
 	return r, nil
 }
 
@@ -93,10 +93,10 @@ func (r *Armurerie) Pieces() []CleArmure {
 }
 
 // sectionsVisibles rend les sections de la permutation que le jeu dessine a l'ecran.
-func (r *Armurerie) sectionsVisibles(p Permutation) []int {
+func (r *Armurerie) sectionsVisibles(p himap.Permutation) []int {
 	var out []int
 	for k := p.SectionIndex; p.SectionIndex >= 0 && k < p.SectionIndex+p.SectionCount; k++ {
-		if r.asset.Mesh(k) != nil && !horsPasseVisible(r.asset, k) {
+		if r.asset.Mesh(k) != nil && !r.asset.HorsPasseVisible(k) {
 			out = append(out, k)
 		}
 	}
@@ -104,7 +104,7 @@ func (r *Armurerie) sectionsVisibles(p Permutation) []int {
 }
 
 // permutation rend la permutation de la cle ; faux quand le `mode` ne la porte pas.
-func (r *Armurerie) permutation(c CleArmure) (Permutation, bool) {
+func (r *Armurerie) permutation(c CleArmure) (himap.Permutation, bool) {
 	for _, reg := range r.Regions {
 		if reg.Name != c.Region {
 			continue
@@ -115,7 +115,7 @@ func (r *Armurerie) permutation(c CleArmure) (Permutation, bool) {
 			}
 		}
 	}
-	return Permutation{}, false
+	return himap.Permutation{}, false
 }
 
 // Piece rend le modele a peau de la piece `c` (squelette entier, materiaux et textures resolus) ;
@@ -146,7 +146,7 @@ func (r *Armurerie) Selection(ctx context.Context, sel []CleArmure) (m *ModeleAP
 			manquantes = append(manquantes, c)
 		}
 	}
-	m, err = r.modele(ctx, lisModelePose(r.asset, GroupeMode, v), len(sel)-len(manquantes))
+	m, err = r.modele(ctx, lisModelePose(r.asset, himap.GroupeMode, v), len(sel)-len(manquantes))
 	return m, manquantes, err
 }
 

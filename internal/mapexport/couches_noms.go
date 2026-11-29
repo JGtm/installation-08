@@ -14,9 +14,11 @@
 // texture dans le postprocess nomme son registre (16 o : echelle x, y, decalage x, y).
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
+import (
+	"fmt"
 
-import "fmt"
+	"github.com/JGtm/halo-infinite-map-images/himap"
+)
 
 // GroupeShader : le groupe de tag des shaders de materiau.
 const GroupeShader = "shdv"
@@ -45,7 +47,7 @@ type nomsCouche struct {
 	// indiceRouge : pour une couche degrade, l'indice est le rouge de la carte de controle, pas
 	// son alpha (shaders de vegetation : alpha constant, degrade porte en rouge).
 	indiceRouge bool
-	// exigeCouleurs (LOCAL-CHANGE (infinite-theater-3d)) : the form applies only when the shader
+	// exigeCouleurs : the form applies only when the shader
 	// declares its top color. Its control slot is shared with the `surface_*` family, whose
 	// shaders without a color map would otherwise read as a black gradient.
 	exigeCouleurs bool
@@ -92,7 +94,7 @@ var nomsSurfaces = []nomsCouche{
 	{controle: 0x33056de0, normale: 0x0d66c9ce, // -, surface_normal_map
 		haut: 0x2427bd73, milieu: 0x4dd1036e, bas: 0x36d57828, // top_color, mid_color, bottom_color
 		intensiteNormale: 0x09dad903, indiceRouge: true}, // surface_normal_intensity
-	// LOCAL-CHANGE (infinite-theater-3d): terrain decorators (grass clumps, shaders bd7bb1c4 and
+	// terrain decorators (grass clumps, shaders bd7bb1c4 and
 	// d313108e). No color map: a gradient (three colors at constant bytes 32, 48, 64) indexed by
 	// the red of the control map at `surface_*`'s control slot; the cutout is the alpha of
 	// `surface_normal_map` (decoupe.go). Names not resolved, recognized on Live Fire's clumps.
@@ -113,17 +115,17 @@ func surfaceParNoms(params ParametresShader, pp postprocessLu) *Couches {
 
 // LitParametresShader lit les parametres declares d'un tag `shdv` deja decompresse.
 func LitParametresShader(tag []byte) (ParametresShader, error) {
-	for _, ti := range tagCandidates(tag) {
-		offs, targets, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		offs, targets, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
 		out := ParametresShader{}
 		for i, o := range offs {
-			if o != shdvChampParametres || targets[i] < 0 || targets[i] >= ti.dataBlocks {
+			if o != shdvChampParametres || targets[i] < 0 || targets[i] >= ti.NbBlocs() {
 				continue
 			}
-			abs, size := ti.blockAbs(targets[i])
+			abs, size := ti.BlockAbs(targets[i])
 			if abs < 0 || abs+size > len(tag) || size%shdvStrideParametre != 0 {
 				return nil, fmt.Errorf("himap: %s: parameter block of %#x bytes", GroupeShader, size)
 			}
@@ -155,7 +157,7 @@ func couchesDeNiveau(params ParametresShader, pp postprocessLu) *Couches {
 	}
 	for i, n := range nomsCouches {
 		if k, ok := n.lit(params, pp, c, i == 0, false); ok {
-			k.Rang = i // LOCAL-CHANGE (infinite-theater-3d): see Couche.Rang
+			k.Rang = i
 			k.Hauteur = litHauteur(nomsHauteur[i], params, c, i == 0)
 			if k.Sorte == CoucheDegrade {
 				k.Matiere = litMatiere(nomsMatiere[i], params, c)
@@ -172,7 +174,7 @@ func couchesDeNiveau(params ParametresShader, pp postprocessLu) *Couches {
 	if len(out.Couches) == 0 {
 		return nil
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): a Forerunner level shader names its base outside the
+	// a Forerunner level shader names its base outside the
 	// template (couches_forerunner.go); without it the next layer would cover the whole surface.
 	if out.Couches[0].Rang > 0 {
 		if k, ok := baseForerunner(params, pp, c); ok {
@@ -212,7 +214,7 @@ func (n nomsCouche) lit(params ParametresShader, pp postprocessLu, c lecteurCons
 		k.Sorte = CoucheDegrade
 		k.Bitmap, k.Transfo, _ = texture(n.paquet)
 		k.Normale, k.TransfoNormale = k.Bitmap, k.Transfo
-	// LOCAL-CHANGE (infinite-theater-3d): `exigeCouleurs` forms need their gradient declared.
+	// `exigeCouleurs` forms need their gradient declared.
 	case n.aTexture(texture, n.controle) && (!surface || (n.couleur == 0 && n.paquet == 0 && (!n.exigeCouleurs || declare(params, n.haut)))):
 		k.Sorte = CoucheDegrade
 		k.Bitmap, k.Transfo, _ = texture(n.controle)

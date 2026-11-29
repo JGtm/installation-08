@@ -4,7 +4,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the energy shader's light on the Sentinel Beam's real
+// the energy shader's light on the Sentinel Beam's real
 // energy materials (third and first person alike): intensity read at its declared
 // `emissive_intensity` (+92), color in its one-pixel tint map (slot 68).
 
@@ -12,10 +12,13 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestEmissifEnergieSentinelle(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -24,7 +27,7 @@ func TestEmissifEnergieSentinelle(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxMat, err := NewModuleIndex(mats...)
+	idxMat, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -33,7 +36,7 @@ func TestEmissifEnergieSentinelle(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxGeo, err := NewModuleIndex(geo...)
+	idxGeo, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -59,7 +62,7 @@ func TestEmissifEnergieSentinelle(t *testing.T) {
 		}
 	}
 	// The tint map is the color the game shows: a one-pixel olive texture.
-	tex, err := LitBitmap(idxGeo, teinte, 256)
+	tex, err := himap.LitBitmap(idxGeo, teinte, 256)
 	if err != nil {
 		t.Skipf("texture %08x : %v", teinte, err)
 	}

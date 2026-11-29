@@ -12,6 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestSpartanAPeau : le Spartan sort de l'arsenal de Recharge dans son armure par defaut, avec un
@@ -22,11 +25,11 @@ import (
 // permutations, sections et materiaux croissent avec les mises a jour du jeu (nouvelles pieces
 // d'armure), le temoin n'en tient qu'un plancher, celui de la reference.
 func TestSpartanAPeau(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
-	levels, err := LevelsDir("pc")
+	levels, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}
@@ -193,7 +196,7 @@ func verifieSquelette(t *testing.T, m *ModeleAPeau) {
 	}
 	ecart := 0.0
 	for k, n := range m.Noeuds {
-		mt := NodeModelTransform(m.Noeuds, k)
+		mt := himap.NodeModelTransform(m.Noeuds, k)
 		for _, p := range [][3]float64{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}} {
 			q := mt.Applique(p)
 			for r := 0; r < 3; r++ {

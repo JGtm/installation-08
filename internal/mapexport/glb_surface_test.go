@@ -5,14 +5,16 @@ package mapexport
 import (
 	"image"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
-func uni(l, h int, r, g, b uint8) *Texture {
+func uni(l, h int, r, g, b uint8) *himap.Texture {
 	img := image.NewNRGBA(image.Rect(0, 0, l, h))
 	for i := 0; i < len(img.Pix); i += 4 {
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = r, g, b, 255
 	}
-	return &Texture{Image: img}
+	return &himap.Texture{Image: img}
 }
 
 func TestSurfaceDureDuShader(t *testing.T) {

@@ -26,7 +26,7 @@ import (
 	"log/slog"
 	"sort"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 )
 
@@ -62,7 +62,7 @@ func buildEquipment(ctx context.Context, w modelWriter, plan equipmentPlan, res 
 	prints := map[string][sha256.Size]byte{}
 	for _, key := range plan.Keys {
 		glb, err := equipmentGLB(ctx, w.a, key, w.coats)
-		if errors.Is(err, himap.ErrSansModele) {
+		if errors.Is(err, mapexport.ErrSansModele) {
 			if merr := writeMarker(w.dir, key); merr != nil {
 				return nil, fmt.Errorf("marker for %s: %w", key, merr)
 			}
@@ -122,7 +122,7 @@ func equipmentPrint(key string, glb []byte) [sha256.Size]byte {
 }
 
 // equipmentGLB encodes one equipment object's painted GLB.
-func equipmentGLB(ctx context.Context, a *himap.Arsenal, key string, coats *spartanpieces.CoatingWork) ([]byte, error) {
+func equipmentGLB(ctx context.Context, a *mapexport.Arsenal, key string, coats *spartanpieces.CoatingWork) ([]byte, error) {
 	id, err := parseKey(key)
 	if err != nil {
 		return nil, err

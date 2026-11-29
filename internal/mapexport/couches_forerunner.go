@@ -2,7 +2,7 @@
 
 package mapexport
 
-// couches_forerunner.go (LOCAL-CHANGE (infinite-theater-3d)): the base layer of the Forerunner
+// couches_forerunner.go: the base layer of the Forerunner
 // level shaders, which name it outside the level template (nomsCouches).
 //
 // MEASURED on Origin (fo08_wetland's Forge pieces, 2026-11-15): the shaders 9e8651c8, 55e97350,

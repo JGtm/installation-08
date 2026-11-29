@@ -17,22 +17,23 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // surfaceModel is a minimal model with one hard-surface material and three source textures,
 // enough to make paintModelGLB emit embedded PNG/JPEG images for the KTX2 pass to compress.
-func surfaceModel() *himap.MaillageMonde {
+func surfaceModel() *mapexport.MaillageMonde {
 	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
 	for i := 0; i < len(img.Pix); i += 4 {
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 200, 120, 40, 255
 	}
-	return &himap.MaillageMonde{
-		Structure: himap.GroupeMaillage{
+	return &mapexport.MaillageMonde{
+		Structure: mapexport.GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 0, 1},
 			UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}},
 			Indices: map[uint32][]uint32{0xA: {0, 1, 2}},
 		},
-		Materiaux:       map[uint32]himap.Materiau{0xA: {ID: 0xA, Surface: &himap.SurfaceDure{MasqueA: 1, ASG: 2, Normale: 3}}},
+		Materiaux:       map[uint32]mapexport.Materiau{0xA: {ID: 0xA, Surface: &mapexport.SurfaceDure{MasqueA: 1, ASG: 2, Normale: 3}}},
 		TexturesCouches: map[uint32]himap.Texture{1: {Image: img}, 2: {Image: img}, 3: {Image: img}},
 	}
 }

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-
 package mapexport
 
 import (
@@ -10,6 +8,8 @@ import (
 	"math"
 	"reflect"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // apercuMaillage builds a mesh whose four materials cover the preview's colour rules: a colour
@@ -22,7 +22,7 @@ func apercuMaillage() *MaillageMonde {
 	return &MaillageMonde{
 		Structure: GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0},
-			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1, 1, 1}, {}, {0, 0, 1, 0, 0, 1, 1, 1}},
+			UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1, 1, 1}, {}, {0, 0, 1, 0, 0, 1, 1, 1}},
 			Indices: map[uint32][]uint32{0xA: {0, 1, 2}, 0xB: {1, 2, 3}, 0xC: {0, 1, 3}, 0xD: {0, 2, 3}},
 		},
 		Materiaux: map[uint32]Materiau{
@@ -35,7 +35,7 @@ func apercuMaillage() *MaillageMonde {
 			0xC: {ID: 0xC, Surface: &SurfaceDure{MasqueA: 0xC1}},
 			0xD: {ID: 0xD, Melange: MelangeAlpha},
 		},
-		TexturesCouches: map[uint32]Texture{
+		TexturesCouches: map[uint32]himap.Texture{
 			0xA1: {Image: couleur},
 			0xB1: {Image: couleur},
 			0xC1: {Image: couleur},

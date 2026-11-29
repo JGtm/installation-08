@@ -13,11 +13,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 func TestShieldHitFromGame(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -25,7 +26,7 @@ func TestShieldHitFromGame(t *testing.T) {
 	if _, err := os.Stat(module); err != nil {
 		t.Skip(err)
 	}
-	a, err := himap.OuvreArsenal(root, module)
+	a, err := mapexport.OuvreArsenal(root, module)
 	if err != nil {
 		t.Fatal(err)
 	}

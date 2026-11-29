@@ -4,8 +4,6 @@
 // et de son deplacement de racine ; la grammaire est en tete d'animations_codec.go.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import "fmt"
 
 // poseStatique lit la pose statique (codec 1 a l'emplacement 0, ou codec 11 a l'emplacement 17).

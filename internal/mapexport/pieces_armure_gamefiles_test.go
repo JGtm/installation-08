@@ -12,16 +12,19 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // ouvreArmurerieRecharge ouvre l'arsenal de Recharge et l'armurerie du Spartan.
 func ouvreArmurerieRecharge(t *testing.T) (*Arsenal, *Armurerie) {
 	t.Helper()
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
-	levels, err := LevelsDir("pc")
+	levels, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}
@@ -288,7 +291,7 @@ func ecartAuCorps(t *testing.T, r *Armurerie, m *MaillageMonde, mq MarqueurAcces
 	if !ok {
 		t.Fatalf("marqueur %08x sans instance pour la selection", mq.Nom)
 	}
-	pose := Compose(in.DansLeModele(r.Noeuds), Transforme{Scale: 1, Rot: quatVersRot(mq.Rotation), Trans: mq.Translation})
+	pose := himap.Compose(in.DansLeModele(r.Noeuds), himap.Transforme{Scale: 1, Rot: himap.QuatVersRot(mq.Rotation), Trans: mq.Translation})
 	s, c := m.Structure.Sommets, corps.Maillage.Structure.Sommets
 	meilleur := math.Inf(1)
 	for i := 0; i+2 < len(s); i += 3 {

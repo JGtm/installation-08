@@ -17,8 +17,6 @@
 // Les sections que le jeu ne dessine pas a l'ecran (projection d'ombre) vont a la famille ombre.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
@@ -26,6 +24,7 @@ import (
 	"math"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeNiveau : le groupe du tag de scenario d'une carte (`levl`).
@@ -46,7 +45,7 @@ const (
 )
 
 // groupesPlaces : les groupes d'objet dont le scenario pose la geometrie visible.
-var groupesPlaces = map[string]bool{"scen": true, "mach": true, GroupeBloc: true}
+var groupesPlaces = map[string]bool{"scen": true, "mach": true, himap.GroupeBloc: true}
 
 // PlacementScenario : un objet pose par le scenario.
 type PlacementScenario struct {
@@ -75,25 +74,25 @@ func LitPlacementsScenario(m *himodule.Module) ([]PlacementScenario, error) {
 	if err != nil {
 		return nil, fmt.Errorf("himap: extract the %s: %w", GroupeNiveau, err)
 	}
-	ti, err := meilleurTagInfo(tag)
+	ti, err := himap.MeilleurTagInfo(tag)
 	if err != nil {
 		return nil, fmt.Errorf("himap: %s header: %w", GroupeNiveau, err)
 	}
-	root, err := ti.rootBlockIndex()
+	root, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, err
 	}
 	var out []PlacementScenario
-	for _, l := range liensBlocs(ti) {
-		if l.owner != root {
+	for _, l := range himap.LiensBlocs(ti) {
+		if l.Owner != root {
 			continue
 		}
-		n := compteChamp(ti, l)
-		abs, taille := ti.blockAbs(l.target)
-		if n <= 0 || abs < 0 || taille%n != 0 || abs+taille > len(ti.tag) || taille/n < placTailleMin {
+		n := himap.CompteChamp(ti, l)
+		abs, taille := ti.BlockAbs(l.Target)
+		if n <= 0 || abs < 0 || taille%n != 0 || abs+taille > len(ti.Octets()) || taille/n < placTailleMin {
 			continue
 		}
-		out = append(out, lisBlocPlacements(ti.tag[abs:abs+taille], taille/n)...)
+		out = append(out, lisBlocPlacements(ti.Octets()[abs:abs+taille], taille/n)...)
 	}
 	return out, nil
 }
@@ -139,12 +138,12 @@ func groupeInverse(b []byte) string { return string([]byte{b[3], b[2], b[1], b[0
 // Instance rend la transformation de pose : base Rz(lacet) . Ry(-tangage) . Rx(roulis), echelle
 // uniforme, boite monde illimitee (le maillage d'un objet pose n'a pas de boite declaree a
 // laquelle le confronter).
-func (p PlacementScenario) Instance() Instance {
+func (p PlacementScenario) Instance() himap.Instance {
 	sy, cy := math.Sincos(p.Lacet)
 	sp, cp := math.Sincos(p.Tangage)
 	sr, cr := math.Sincos(p.Roulis)
 	inf := math.Inf(1)
-	return Instance{
+	return himap.Instance{
 		Scale:    [3]float64{p.Echelle, p.Echelle, p.Echelle},
 		Position: p.Position,
 		Forward:  [3]float64{cy * cp, sy * cp, sp},
@@ -161,7 +160,7 @@ const modeOffMateriaux = 0x7c
 
 // modelePose : ce qu'un objet pose dessine de son render_model.
 type modelePose struct {
-	asset     *RuntimeGeoAsset
+	asset     *himap.RuntimeGeoAsset
 	maillages []int
 	materiaux []uint32
 }
@@ -169,17 +168,17 @@ type modelePose struct {
 // lisModelePose rend les maillages que la variante `v` dessine (nil : la premiere permutation de
 // chaque region, le modele par defaut) et la liste des materiaux du modele, que les parts de ses
 // maillages indexent. Un `rtgo`, ou un `mode` sans region lisible : tous les maillages.
-func lisModelePose(a *RuntimeGeoAsset, groupe string, v VarianteModele) modelePose {
+func lisModelePose(a *himap.RuntimeGeoAsset, groupe string, v VarianteModele) modelePose {
 	mp := modelePose{asset: a}
-	if groupe == GroupeMode {
-		if offs, cibles, err := a.info.rootBlockRefs(); err == nil {
+	if groupe == himap.GroupeMode {
+		if offs, cibles, err := a.Tag().RootBlockRefs(); err == nil {
 			for i, o := range offs {
 				if o == modeOffMateriaux {
-					mp.materiaux = a.info.materiauxInstance(cibles[i])
+					mp.materiaux = a.Tag().MateriauxInstance(cibles[i])
 				}
 			}
 		}
-		mp.maillages = maillagesDuMode(a.info.tag, v)
+		mp.maillages = maillagesDuMode(a.Tag().Octets(), v)
 	}
 	if mp.maillages == nil {
 		for k := 0; k < a.MeshCount(); k++ {
@@ -193,7 +192,7 @@ func lisModelePose(a *RuntimeGeoAsset, groupe string, v VarianteModele) modelePo
 // qu'elle nomme (aucune quand le `mode` ne la porte pas), la premiere pour une region qu'elle ne
 // nomme pas. Une permutation a SectionIndex negatif n'en dessine aucune. nil sans region lisible.
 func maillagesDuMode(tag []byte, v VarianteModele) []int {
-	regions, err := ModeRegions(tag)
+	regions, err := himap.ModeRegions(tag)
 	if err != nil {
 		return nil
 	}
@@ -208,11 +207,11 @@ func maillagesDuMode(tag []byte, v VarianteModele) []int {
 }
 
 // permutationDeLaRegion choisit la permutation que la variante dessine dans la region r.
-func permutationDeLaRegion(r Region, v VarianteModele) (Permutation, bool) {
+func permutationDeLaRegion(r himap.Region, v VarianteModele) (himap.Permutation, bool) {
 	nom, nommee := v[r.Name]
 	if !nommee {
 		if len(r.Permutations) == 0 {
-			return Permutation{}, false
+			return himap.Permutation{}, false
 		}
 		return r.Permutations[0], true
 	}
@@ -221,12 +220,12 @@ func permutationDeLaRegion(r Region, v VarianteModele) (Permutation, bool) {
 			return p, true
 		}
 	}
-	return Permutation{}, false
+	return himap.Permutation{}, false
 }
 
 // posePlacements ajoute a la structure les objets poses par le scenario du module de carte.
 // `idx` resout les tags d'objet (modules `any`) et leurs render_models (modules `pc`).
-func (m *MaillageMonde) posePlacements(ctx context.Context, idx *ModuleIndex, opts OptionsCuisson) {
+func (m *MaillageMonde) posePlacements(ctx context.Context, idx *himap.ModuleIndex, opts OptionsMonde) {
 	mod, err := himodule.Open(opts.moduleScenario())
 	if err != nil {
 		slog.WarnContext(ctx, "unreadable map module: scenario objects not placed", "err", err)
@@ -270,11 +269,10 @@ func (m *MaillageMonde) posePlacements(ctx context.Context, idx *ModuleIndex, op
 
 // poseModele ajoute les maillages du modele a l'instance `in` : a la structure, ou aux ombres pour
 // une section que le jeu ne dessine pas a l'ecran.
-func (m *MaillageMonde) poseModele(mp *modelePose, in Instance) {
-	in.Materiaux = mp.materiaux
+func (m *MaillageMonde) poseModele(mp *modelePose, in himap.Instance) {
 	for _, k := range mp.maillages {
 		lis := mp.asset.Mesh
-		if m.avecNormales { // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+		if m.avecNormales {
 			lis = mp.asset.MeshAvecNormales
 		}
 		mesh := lis(k)
@@ -282,27 +280,27 @@ func (m *MaillageMonde) poseModele(mp *modelePose, in Instance) {
 			continue
 		}
 		g := &m.Structure
-		if horsPasseVisible(mp.asset, k) {
+		if mp.asset.HorsPasseVisible(k) {
 			g = &m.Ombre
 		}
-		g.ajoute(mesh, in, 0)
+		g.ajoute(mesh, in, mp.materiaux, 0)
 	}
 }
 
 // modeleDuPlacement resout et ouvre le render_model d'un tag d'objet, dans sa variante `variante`
 // (0 : modele par defaut) ; nil (logge) s'il manque.
-func modeleDuPlacement(ctx context.Context, idx *ModuleIndex, tag, variante uint32) *modelePose {
+func modeleDuPlacement(ctx context.Context, idx *himap.ModuleIndex, tag, variante uint32) *modelePose {
 	octets, err := idx.Extract(tag)
 	if err != nil {
 		slog.DebugContext(ctx, "unreadable scenario object tag", "id", fmt.Sprintf("%08x", tag), "err", err)
 		return nil
 	}
-	id, groupe, ok := RefModeleVehicule(ctx, idx, octets)
+	id, groupe, ok := himap.RefModeleVehicule(ctx, idx, octets)
 	if !ok {
 		slog.DebugContext(ctx, "scenario object without model", "id", fmt.Sprintf("%08x", tag))
 		return nil
 	}
-	a := ouvreAsset(ctx, idx, id, groupe)
+	a := himap.OuvreAsset(ctx, idx, id, groupe)
 	if a == nil {
 		return nil
 	}

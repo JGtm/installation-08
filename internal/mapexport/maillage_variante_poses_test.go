@@ -2,7 +2,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): tests of maillage_variante_poses.go and glb_poses.go,
+// tests of maillage_variante_poses.go and glb_poses.go,
 // without game files.
 
 import (
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // gltfDe : un point Halo en axes glTF (x, z, -y).
@@ -28,7 +29,7 @@ func appliqueMatrice(m *[16]float32, p [3]float64) [3]float64 {
 // TestMatriceGLTF : la matrice d'une pose porte un point local la ou LocalToWorld le porte, en axes
 // glTF, echelle non uniforme et pose miroir comprises.
 func TestMatriceGLTF(t *testing.T) {
-	poses := []Instance{
+	poses := []himap.Instance{
 		{Scale: [3]float64{1, 1, 1}, Position: [3]float64{3, -4, 5}, Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1}},
 		{Scale: [3]float64{2, 0.5, 3}, Position: [3]float64{-7, 2, 1}, Forward: [3]float64{0, 1, 0}, Left: [3]float64{-1, 0, 0}, Up: [3]float64{0, 0, 1}},
 		{Scale: [3]float64{-1, 1, 1}, Position: [3]float64{0, 0, 9}, Forward: [3]float64{0, 0, 1}, Left: [3]float64{0, 1, 0}, Up: [3]float64{-1, 0, 0}},
@@ -57,7 +58,7 @@ func posesDeTest() *PosesVariante {
 	for j := range geo.UV {
 		geo.UV[j] = make([]float32, 6)
 	}
-	id := Instance{Scale: [3]float64{1, 1, 1}, Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1}}
+	id := himap.Instance{Scale: [3]float64{1, 1, 1}, Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1}}
 	loin := id
 	loin.Position = [3]float64{10, 0, 0}
 	locale := id

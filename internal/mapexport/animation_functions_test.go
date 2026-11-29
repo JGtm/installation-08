@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// LOCAL-CHANGE (infinite-theater-3d): the animation function curves (animation_functions.go).
+// the animation function curves (animation_functions.go).
 package mapexport
 
 import (

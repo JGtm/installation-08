@@ -2,7 +2,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): blend-mode classification after reading the real
+// blend-mode classification after reading the real
 // `alpha blend mode` byte.
 
 import "testing"

@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestSoleilRecharge lit le `dwsg` de Recharge (sgh_blueprint) dans l'installation : c'est
@@ -30,7 +32,7 @@ func TestSoleilRecharge(t *testing.T) {
 // TestSoleilCartes publie le soleil de chaque carte installee (azimut et elevation au sens de
 // la visionneuse : atan2(y, x) et asin(z) en axes Halo) et exige une lecture sans erreur.
 func TestSoleilCartes(t *testing.T) {
-	dir, err := LevelsDir("pc")
+	dir, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}

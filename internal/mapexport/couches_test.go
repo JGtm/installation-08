@@ -10,6 +10,8 @@ import (
 	"image/png"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 func TestBreakerShaderNeedsItsBaseTexture(t *testing.T) {
@@ -286,7 +288,7 @@ func TestEcritGLBCouches(t *testing.T) {
 	m := &MaillageMonde{
 		Structure: GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0},
-			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}, {0, 0, 1, 0, 0, 1}, {0, 0, 4, 0, 0, 4}},
+			UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}, {0, 0, 1, 0, 0, 1}, {0, 0, 4, 0, 0, 4}},
 			Indices: map[uint32][]uint32{0xA: {0, 1, 2}},
 		},
 		Materiaux: map[uint32]Materiau{0xA: {ID: 0xA, Couches: &Couches{Masque: 0xF, JeuUV: jeuUVNiveau, Couches: []Couche{
@@ -295,7 +297,7 @@ func TestEcritGLBCouches(t *testing.T) {
 			{Sorte: CoucheDegrade, Bitmap: 0xC2, Transfo: transfoNeutre, Milieu: [3]float32{0.2, 0.2, 0.2}, Opacite: 0.5, Controle: 0xC2},
 			{Sorte: CoucheDegrade, Bitmap: 0xAB5E, Transfo: transfoNeutre, Opacite: 1},
 		}}}},
-		TexturesCouches: map[uint32]Texture{0xC1: {Image: couleur}, 0xC2: {Image: couleur}, 0xF: {Image: macro},
+		TexturesCouches: map[uint32]himap.Texture{0xC1: {Image: couleur}, 0xC2: {Image: couleur}, 0xF: {Image: macro},
 			0xD1: {Image: normale}, 0xE1: {Image: controle}},
 	}
 	var buf bytes.Buffer
@@ -369,14 +371,14 @@ func TestEcritGLBDegradeRouge(t *testing.T) {
 	m := &MaillageMonde{
 		Structure: GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0},
-			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}},
+			UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}},
 			Indices: map[uint32][]uint32{0xA: {0, 1, 2}},
 		},
 		Materiaux: map[uint32]Materiau{0xA: {ID: 0xA, Couches: &Couches{JeuUV: jeuUVDiffus, Couches: []Couche{
 			{Sorte: CoucheDegrade, Bitmap: 0xC1, Controle: 0xC1, IndiceRouge: true,
 				Haut: [3]float32{1, 0, 0}, Milieu: [3]float32{0, 1, 0}, Bas: [3]float32{0, 0, 1}, Opacite: 1},
 		}}}},
-		TexturesCouches: map[uint32]Texture{0xC1: {Image: controle}},
+		TexturesCouches: map[uint32]himap.Texture{0xC1: {Image: controle}},
 	}
 	var buf bytes.Buffer
 	if err := EcritGLB(&buf, m, "test", nil); err != nil {

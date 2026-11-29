@@ -3,8 +3,10 @@
 package mapexport
 
 import (
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 func TestTeintesForge(t *testing.T) {
@@ -20,7 +22,7 @@ func TestTeintesForge(t *testing.T) {
 	}
 }
 
-// TestTeintesForgeScindeMateriaux (LOCAL-CHANGE (infinite-theater-3d): placements): two tints of
+// TestTeintesForgeScindeMateriaux (placements): two tints of
 // a flat material give two materials of their own; a material whose layers carry a read texture
 // keeps its layers; an untinted placement and an `ombre` geometry keep their source material.
 func TestTeintesForgeScindeMateriaux(t *testing.T) {
@@ -35,7 +37,7 @@ func TestTeintesForgeScindeMateriaux(t *testing.T) {
 		{Geometrie: 0, Materiaux: mats},
 		{Geometrie: 1, Materiaux: mats, Teinte: &a},
 	}
-	m := MaillageMonde{Poses: pv, Materiaux: map[uint32]Materiau{4: {Shader: 17}, 5: {Couches: &Couches{Couches: []Couche{{Bitmap: 12}}}}}, TexturesCouches: map[uint32]Texture{12: {}}}
+	m := MaillageMonde{Poses: pv, Materiaux: map[uint32]Materiau{4: {Shader: 17}, 5: {Couches: &Couches{Couches: []Couche{{Bitmap: 12}}}}}, TexturesCouches: map[uint32]himap.Texture{12: {}}}
 	m.appliqueTeintes()
 	if len(m.teintesForge) != 2 {
 		t.Fatalf("materiaux teintes : %+v", m.teintesForge)

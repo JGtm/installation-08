@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — effet_arme.go (LOCAL-CHANGE (infinite-theater-3d)): the particle effect a weapon
+// Package mapexport — effet_arme.go: the particle effect a weapon
 // attaches to its model (the Shock Rifle's electricity around its barrel housing), read from the
 // tags down to the numbers a viewer simulates.
 //
@@ -27,14 +27,14 @@
 // StringID of the lowercased name, at the same byte offset), see dispositionsParticules.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // ErrSansEffet: the effect has no readable particle system.
@@ -156,7 +156,7 @@ var dispositionsParticules = map[uint32]dispositionShader{
 			{"DepthFadeRange", 192, constFlottant}, {"DepthFadeInvert", 196, constEntier}, {"DepthFadeExponent", 200, constFlottant},
 		},
 	},
-	// LOCAL-CHANGE: the flow-mapped billboard shader (the plasma grenade's flight effect 5740a83d,
+	// The flow-mapped billboard shader (the plasma grenade's flight effect 5740a83d,
 	// particle 1fefd7e3). Offsets from the DXIL reflection of its pixel bytecode (shbc 1f861081 and
 	// its five sibling permutations, one $Globals of 204 o): no alpha map, a palette, and an
 	// optical-flow map (`oflowmap`) the view does not read.
@@ -309,37 +309,37 @@ func (a *Arsenal) EffetDeParticules(id uint32) (*EffetParticules, error) {
 	if err != nil {
 		return nil, err
 	}
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return nil, err
 	}
-	rb, err := ti.rootBlockIndex()
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, err
 	}
-	niveaux := ti.subBlockTarget(rb, effeOffNiveaux)
-	nAbs, nTaille := ti.blockAbs(niveaux)
-	if niveaux < 0 || nTaille < effeTailleNiveau || nAbs+effeTailleNiveau > len(ti.tag) {
+	niveaux := ti.SubBlockTarget(rb, effeOffNiveaux)
+	nAbs, nTaille := ti.BlockAbs(niveaux)
+	if niveaux < 0 || nTaille < effeTailleNiveau || nAbs+effeTailleNiveau > len(ti.Octets()) {
 		return nil, fmt.Errorf("%w: %08x without a level of detail", ErrSansEffet, id)
 	}
 	out := &EffetParticules{Effect: id,
-		CameraRange: [2]float32{f32Brut(ti.tag, nAbs+effeOffNiveauPortee), f32Brut(ti.tag, nAbs+effeOffNiveauPortee+4)}}
+		CameraRange: [2]float32{f32Brut(ti.Octets(), nAbs+effeOffNiveauPortee), f32Brut(ti.Octets(), nAbs+effeOffNiveauPortee+4)}}
 	var lieux []uint32
-	if b := ti.subBlockTarget(niveaux, effeOffEmplacements); b >= 0 {
-		abs, taille := ti.blockAbs(b)
-		for k := 0; k+effeTailleEmplacement <= taille && abs+k+4 <= len(ti.tag); k += effeTailleEmplacement {
-			lieux = append(lieux, uint32(u32(ti.tag, abs+k)))
+	if b := ti.SubBlockTarget(niveaux, effeOffEmplacements); b >= 0 {
+		abs, taille := ti.BlockAbs(b)
+		for k := 0; k+effeTailleEmplacement <= taille && abs+k+4 <= len(ti.Octets()); k += effeTailleEmplacement {
+			lieux = append(lieux, uint32(u32(ti.Octets(), abs+k)))
 		}
 	}
-	evts := ti.subBlockTarget(niveaux, effeOffEvenements)
-	_, eTaille := ti.blockAbs(evts)
+	evts := ti.SubBlockTarget(niveaux, effeOffEvenements)
+	_, eTaille := ti.BlockAbs(evts)
 	for e := 0; evts >= 0 && e < eTaille/effeTailleEvenement && e < effeEvenementsMaxi; e++ {
-		sys := ti.subBlockTarget(evts, e*effeTailleEvenement+effeOffSystemes)
+		sys := ti.SubBlockTarget(evts, e*effeTailleEvenement+effeOffSystemes)
 		if sys < 0 {
 			continue
 		}
-		sAbs, sTaille := ti.blockAbs(sys)
-		eAbs, _ := ti.blockAbs(evts)
+		sAbs, sTaille := ti.BlockAbs(sys)
+		eAbs, _ := ti.BlockAbs(evts)
 		ev := eAbs + e*effeTailleEvenement
 		for s := 0; s < sTaille/effeTailleSysteme && s < effeSystemesMaxi; s++ {
 			r := sAbs + s*effeTailleSysteme
@@ -349,8 +349,8 @@ func (a *Arsenal) EffetDeParticules(id uint32) (*EffetParticules, error) {
 				continue
 			}
 			sp.Event = e
-			sp.EventFlags = int(u16(ti.tag, ev+evtOffDrapeaux))
-			sp.EventDuration = [2]float32{f32Brut(ti.tag, ev+evtOffDuree), f32Brut(ti.tag, ev+evtOffDuree+4)}
+			sp.EventFlags = int(u16(ti.Octets(), ev+evtOffDrapeaux))
+			sp.EventDuration = [2]float32{f32Brut(ti.Octets(), ev+evtOffDuree), f32Brut(ti.Octets(), ev+evtOffDuree+4)}
 			out.Systems = append(out.Systems, sp)
 		}
 	}
@@ -361,21 +361,21 @@ func (a *Arsenal) EffetDeParticules(id uint32) (*EffetParticules, error) {
 }
 
 // litSysteme reads system `s` (record at r) of the systems block `sys`.
-func (a *Arsenal) litSysteme(ti tagInfo, sys, s, r int, lieux []uint32) (SystemeParticules, error) {
-	lieu := int(u32(ti.tag, r+sysOffEmplacement))
+func (a *Arsenal) litSysteme(ti himap.TagInfo, sys, s, r int, lieux []uint32) (SystemeParticules, error) {
+	lieu := int(u32(ti.Octets(), r+sysOffEmplacement))
 	if lieu < 0 || lieu >= len(lieux) {
 		return SystemeParticules{}, fmt.Errorf("location %d outside the %d locations", lieu, len(lieux))
 	}
 	sp := SystemeParticules{
 		Location:   lieux[lieu],
-		Coordinate: int(ti.tag[r+sysOffRepere]),
-		CameraMode: int(ti.tag[r+sysOffCamera]),
-		Flags:      uint32(u32(ti.tag, r+sysOffDrapeaux)),
-		SizeScale:  f32Brut(ti.tag, r+sysOffEchelleTaille),
+		Coordinate: int(ti.Octets()[r+sysOffRepere]),
+		CameraMode: int(ti.Octets()[r+sysOffCamera]),
+		Flags:      uint32(u32(ti.Octets(), r+sysOffDrapeaux)),
+		SizeScale:  f32Brut(ti.Octets(), r+sysOffEchelleTaille),
 	}
-	em := ti.subBlockTarget(sys, s*effeTailleSysteme+effeOffEmetteurs)
-	eAbs, eTaille := ti.blockAbs(em)
-	if em < 0 || eTaille < effeTailleEmetteur || eAbs+effeTailleEmetteur > len(ti.tag) {
+	em := ti.SubBlockTarget(sys, s*effeTailleSysteme+effeOffEmetteurs)
+	eAbs, eTaille := ti.BlockAbs(em)
+	if em < 0 || eTaille < effeTailleEmetteur || eAbs+effeTailleEmetteur > len(ti.Octets()) {
 		return SystemeParticules{}, fmt.Errorf("unreadable emitter (%d bytes)", eTaille)
 	}
 	if eTaille != effeTailleEmetteur {
@@ -385,32 +385,32 @@ func (a *Arsenal) litSysteme(ti tagInfo, sys, s, r int, lieux []uint32) (Systeme
 	if sp.Emitter, err = litEmetteur(ti, em, eAbs); err != nil {
 		return SystemeParticules{}, err
 	}
-	if sp.Render, err = a.litRendu(uint32(u32(ti.tag, r+effeOffParticule))); err != nil {
+	if sp.Render, err = a.litRendu(uint32(u32(ti.Octets(), r+effeOffParticule))); err != nil {
 		return SystemeParticules{}, err
 	}
 	return sp, nil
 }
 
 // litEmetteur reads the emitter record of block em (at abs).
-func litEmetteur(ti tagInfo, em, abs int) (EmetteurParticules, error) {
+func litEmetteur(ti himap.TagInfo, em, abs int) (EmetteurParticules, error) {
 	vec := func(o int) [3]float32 {
-		return [3]float32{f32Brut(ti.tag, abs+o), f32Brut(ti.tag, abs+o+4), f32Brut(ti.tag, abs+o+8)}
+		return [3]float32{f32Brut(ti.Octets(), abs+o), f32Brut(ti.Octets(), abs+o+4), f32Brut(ti.Octets(), abs+o+8)}
 	}
 	e := EmetteurParticules{
-		Flags:          int(ti.tag[abs+emetOffDrapeaux]),
-		Appearance:     uint32(u32(ti.tag, abs+emetOffApparence)),
-		ParticleFlags:  uint32(u32(ti.tag, abs+emetOffDrapeauxPart)),
-		Shape:          int(ti.tag[abs+emetOffForme]),
+		Flags:          int(ti.Octets()[abs+emetOffDrapeaux]),
+		Appearance:     uint32(u32(ti.Octets(), abs+emetOffApparence)),
+		ParticleFlags:  uint32(u32(ti.Octets(), abs+emetOffDrapeauxPart)),
+		Shape:          int(ti.Octets()[abs+emetOffForme]),
 		AxisScale:      vec(emetOffEchelleAxes),
 		Direction:      vec(emetOffDirection),
 		StartingOffset: vec(emetOffInterpolant),
-		Billboard:      int(u16(ti.tag, abs+emetOffBillboard)),
-		Movement:       uint32(u32(ti.tag, abs+emetOffGabarit)),
+		Billboard:      int(u16(ti.Octets(), abs+emetOffBillboard)),
+		Movement:       uint32(u32(ti.Octets(), abs+emetOffGabarit)),
 		Properties:     map[string]FonctionParticule{},
 	}
-	donnees := ti.donneesDuChamp(em)
+	donnees := donneesDuChamp(ti, em)
 	for _, p := range proprietesEmetteur {
-		f, err := litProprieteParticule(ti.tag[abs+p.off:abs+p.off+4], donnees[p.off+proprieteOffDonnees])
+		f, err := litProprieteParticule(ti.Octets()[abs+p.off:abs+p.off+4], donnees[p.off+proprieteOffDonnees])
 		if err != nil {
 			return EmetteurParticules{}, fmt.Errorf("%s: %w", p.nom, err)
 		}
@@ -419,7 +419,7 @@ func litEmetteur(ti tagInfo, em, abs int) (EmetteurParticules, error) {
 	return e, nil
 }
 
-// DecodeMappingFunction (LOCAL-CHANGE (infinite-theater-3d)) decodes a bare mapping function's bytes
+// DecodeMappingFunction decodes a bare mapping function's bytes
 // (an object function's `default function`, the same codec as a particle property's) into a
 // FonctionParticule without inputs: identity, constant or multi-spline, else an error.
 func DecodeMappingFunction(b []byte) (FonctionParticule, error) {
@@ -449,7 +449,7 @@ func litProprieteParticule(entrees, b []byte) (FonctionParticule, error) {
 		}
 		f.Curves = courbes
 	case fonctionPeriodique:
-		// LOCAL-CHANGE (infinite-theater-3d): periodic particle properties. The sub-functions are the material functions' periodic records (litFonctionJeu: 20 bytes
+		// periodic particle properties. The sub-functions are the material functions' periodic records (litFonctionJeu: 20 bytes
 		// each, wave u8, frequency, phase, min, max); a ranged function carries two.
 		n := 1
 		if fj.Plage {
@@ -529,23 +529,23 @@ func (a *Arsenal) litRendu(id uint32) (RenduParticule, error) {
 	if err != nil {
 		return RenduParticule{}, fmt.Errorf("particle %08x: %w", id, err)
 	}
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return RenduParticule{}, fmt.Errorf("particle %08x: %w", id, err)
 	}
-	rb, err := ti.rootBlockIndex()
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return RenduParticule{}, err
 	}
-	abs, taille := ti.blockAbs(rb)
+	abs, taille := ti.BlockAbs(rb)
 	if taille < prt3OffModele+4 {
 		return RenduParticule{}, fmt.Errorf("particle %08x: root of %d bytes", id, taille)
 	}
 	r := RenduParticule{
 		Particle:   id,
-		Shader:     uint32(u32(ti.tag, abs+prt3OffShader)),
-		Appearance: uint32(u32(ti.tag, abs+prt3OffApparence)),
-		Model:      uint32(u32(ti.tag, abs+prt3OffModele)),
+		Shader:     uint32(u32(ti.Octets(), abs+prt3OffShader)),
+		Appearance: uint32(u32(ti.Octets(), abs+prt3OffApparence)),
+		Model:      uint32(u32(ti.Octets(), abs+prt3OffModele)),
 		Constants:  map[string][]float64{},
 	}
 	if r.Model == math.MaxUint32 {
@@ -555,14 +555,14 @@ func (a *Arsenal) litRendu(id uint32) (RenduParticule, error) {
 	if !ok {
 		return RenduParticule{}, fmt.Errorf("particle %08x: shader %08x without a read layout", id, r.Shader)
 	}
-	post := ti.subBlockTarget(rb, prt3OffPostprocess)
-	pAbs, pTaille := ti.blockAbs(post)
-	if post < 0 || pTaille != postTaille || pAbs+postTaille > len(ti.tag) {
+	post := ti.SubBlockTarget(rb, prt3OffPostprocess)
+	pAbs, pTaille := ti.BlockAbs(post)
+	if post < 0 || pTaille != postTaille || pAbs+postTaille > len(ti.Octets()) {
 		return RenduParticule{}, fmt.Errorf("particle %08x: postprocess of %d bytes", id, pTaille)
 	}
-	r.BlendMode = int(ti.tag[pAbs+postOffMelange])
-	sous := ti.sousBlocsParOffset(post)
-	tAbs, tTaille, ok := ti.blocValide(sous, postOffTextures)
+	r.BlendMode = int(ti.Octets()[pAbs+postOffMelange])
+	sous := ti.SousBlocsParOffset(post)
+	tAbs, tTaille, ok := blocValide(ti, sous, postOffTextures)
 	if !ok || tTaille != len(disp.textures)*postTailleTexture {
 		return RenduParticule{}, fmt.Errorf("particle %08x: %d bytes of textures for %d expected", id, tTaille, len(disp.textures))
 	}
@@ -570,12 +570,12 @@ func (a *Arsenal) litRendu(id uint32) (RenduParticule, error) {
 	// (decoupe.go textureOffEmplace): the slot is checked against the shader's layout.
 	for k, nom := range disp.textures {
 		o := tAbs + k*postTailleTexture
-		if slot := int(u16(ti.tag, o+textureOffEmplace)); slot != disp.octetDe(nom+"_texture_textureIndex") {
+		if slot := int(u16(ti.Octets(), o+textureOffEmplace)); slot != disp.octetDe(nom+"_texture_textureIndex") {
 			return RenduParticule{}, fmt.Errorf("particle %08x: texture %d at slot %d, %s expected", id, k, slot, nom)
 		}
-		r.Textures = append(r.Textures, TextureParticule{Name: nom, Bitmap: uint32(u32(ti.tag, o+tagrefOffID))})
+		r.Textures = append(r.Textures, TextureParticule{Name: nom, Bitmap: uint32(u32(ti.Octets(), o+tagrefOffID))})
 	}
-	cAbs, cTaille, ok := ti.blocValide(sous, postOffConstantes)
+	cAbs, cTaille, ok := blocValide(ti, sous, postOffConstantes)
 	if !ok {
 		return RenduParticule{}, fmt.Errorf("particle %08x: without constants", id)
 	}
@@ -591,9 +591,9 @@ func (a *Arsenal) litRendu(id uint32) (RenduParticule, error) {
 		for i := range vals {
 			o := cAbs + c.octet + 4*i
 			if c.sorte == constEntier {
-				vals[i] = float64(i32(ti.tag, o))
+				vals[i] = float64(i32(ti.Octets(), o))
 			} else {
-				vals[i] = float64(fini(f32Brut(ti.tag, o)))
+				vals[i] = float64(fini(f32Brut(ti.Octets(), o)))
 			}
 		}
 		r.Constants[c.nom] = vals
@@ -611,7 +611,7 @@ type MarqueurArme struct {
 	NomNoeud    string
 	Translation [3]float64
 	Rotation    [4]float64
-	Model       Transforme
+	Model       himap.Transforme
 }
 
 // MarqueursDuModele reads the markers `noms` of the render model `mode`, every instance.
@@ -624,7 +624,7 @@ func (a *Arsenal) MarqueursDuModele(mode uint32, noms map[uint32]bool) ([]Marque
 	if err != nil {
 		return nil, err
 	}
-	noeuds, _ := ModeNodes(raw)
+	noeuds, _ := himap.ModeNodes(raw)
 	var out []MarqueurArme
 	for _, g := range groupes {
 		if !noms[g.Nom] {
@@ -632,7 +632,7 @@ func (a *Arsenal) MarqueursDuModele(mode uint32, noms map[uint32]bool) ([]Marque
 		}
 		for _, in := range g.Instances {
 			m := MarqueurArme{Nom: g.Nom, Noeud: in.Noeud, Translation: in.Translation, Rotation: in.Rotation,
-				Model: Compose(NodeModelTransform(noeuds, in.Noeud), Transforme{Scale: 1, Rot: quatVersRot(in.Rotation), Trans: in.Translation})}
+				Model: himap.Compose(himap.NodeModelTransform(noeuds, in.Noeud), himap.Transforme{Scale: 1, Rot: himap.QuatVersRot(in.Rotation), Trans: in.Translation})}
 			if in.Noeud >= 0 && in.Noeud < len(noeuds) {
 				m.NomNoeud = NomDuNoeud(noeuds[in.Noeud].Name)
 			}
@@ -672,22 +672,22 @@ func (a *Arsenal) ModeleDeLArme(weap uint32) (uint32, bool) {
 	if err != nil {
 		return 0, false
 	}
-	id, groupe, ok := RefModeleVehicule(context.Background(), a.geo, raw)
-	return id, ok && groupe == GroupeMode
+	id, groupe, ok := himap.RefModeleVehicule(context.Background(), a.geo, raw)
+	return id, ok && groupe == himap.GroupeMode
 }
 
 // BitmapParticule reads layer `couche` of the bitmap `id` at most `cote` texels on a side, and its
 // layer count.
-func (a *Arsenal) BitmapParticule(id uint32, couche, cote int) (Texture, int, error) {
-	prof, _, ok := a.profondeurBitmap(id)
+func (a *Arsenal) BitmapParticule(id uint32, couche, cote int) (himap.Texture, int, error) {
+	prof, _, ok := himap.ProfondeurBitmap(a.geo, id)
 	if !ok {
-		return Texture{}, 0, fmt.Errorf("himap: unreadable bitmap %08x", id)
+		return himap.Texture{}, 0, fmt.Errorf("himap: unreadable bitmap %08x", id)
 	}
 	if prof <= 1 {
-		t, err := LitBitmap(a.geo, id, cote)
+		t, err := himap.LitBitmap(a.geo, id, cote)
 		return t, 1, err
 	}
-	t, err := LitCoucheBitmap(a.geo, id, couche, cote)
+	t, err := himap.LitCoucheBitmap(a.geo, id, couche, cote)
 	return t, prof, err
 }
 
@@ -706,8 +706,8 @@ var formatsSignes = map[int]bool{22: true, 37: true, 39: true, 46: true, 48: tru
 // EspaceBitmap says how the shader reads the bitmap `id`: through an sRGB view (its curve), and as
 // signed values (its format).
 func (a *Arsenal) EspaceBitmap(id uint32) (srgb, signe bool, err error) {
-	m, f, ok := a.geo.entree(id)
-	if !ok || f.Group != GroupeBitmap {
+	m, f, ok := a.geo.Entree(id)
+	if !ok || f.Group != himap.GroupeBitmap {
 		return false, false, fmt.Errorf("himap: bitmap %#x absent from the indexed modules", id)
 	}
 	tag, err := m.Extract(f)
@@ -717,20 +717,20 @@ func (a *Arsenal) EspaceBitmap(id uint32) (srgb, signe bool, err error) {
 	if n := f.HeaderSize + f.TagDataSize; n > 0 && n <= len(tag) {
 		tag = tag[:n]
 	}
-	for _, ti := range tagCandidates(tag) {
-		rb, err := ti.rootBlockIndex()
+	for _, ti := range himap.TagCandidates(tag) {
+		rb, err := ti.RootBlockIndex()
 		if err != nil {
 			continue
 		}
-		c := ti.subBlockTarget(rb, bitmOffBitmaps)
-		if c < 0 || c >= ti.dataBlocks {
+		c := ti.SubBlockTarget(rb, bitmOffBitmaps)
+		if c < 0 || c >= ti.NbBlocs() {
 			continue
 		}
-		abs, size := ti.blockAbs(c)
+		abs, size := ti.BlockAbs(c)
 		if abs < 0 || size < bitmapStride || abs+size > len(tag) {
 			continue
 		}
 		return tag[abs+bitmapOffCourbe] == courbeSRGB, formatsSignes[int(u16(tag, abs+bitmapOffFormat))], nil
 	}
-	return false, false, fmt.Errorf("himap: unreadable tag %s", GroupeBitmap)
+	return false, false, fmt.Errorf("himap: unreadable tag %s", himap.GroupeBitmap)
 }

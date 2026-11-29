@@ -13,6 +13,8 @@ import (
 	"image/png"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestEcritGLB verifie le conteneur (en-tete, blocs alignes, longueurs), la conversion
@@ -81,11 +83,11 @@ func TestEcritGLBDecoupe(t *testing.T) {
 	m := &MaillageMonde{
 		Structure: GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0},
-			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}},
+			UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}},
 			Indices: map[uint32][]uint32{0xA: {0, 1, 2}},
 		},
 		Materiaux: map[uint32]Materiau{0xA: {ID: 0xA, Decoupe: d}},
-		Masques:   map[uint32]Texture{0xB17: {Image: img, Monocanal: true}},
+		Masques:   map[uint32]himap.Texture{0xB17: {Image: img, Monocanal: true}},
 	}
 	var buf bytes.Buffer
 	if err := EcritGLB(&buf, m, "test", nil); err != nil {
@@ -143,14 +145,14 @@ func TestEcritGLBCouchesDecoupe(t *testing.T) {
 	m := &MaillageMonde{
 		Structure: GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0},
-			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}, {}, {0, 0, 1, 0, 0, 1}},
+			UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}, {}, {0, 0, 1, 0, 0, 1}},
 			Indices: map[uint32][]uint32{0xA: {0, 1, 2}},
 		},
 		Materiaux: map[uint32]Materiau{
 			0xA: {ID: 0xA, Couches: c, Decoupe: d},
 		},
-		Masques:         map[uint32]Texture{0xB17: {Image: masque, Monocanal: false}},
-		TexturesCouches: map[uint32]Texture{0xA1: {Image: couleur, Monocanal: false}},
+		Masques:         map[uint32]himap.Texture{0xB17: {Image: masque, Monocanal: false}},
+		TexturesCouches: map[uint32]himap.Texture{0xA1: {Image: couleur, Monocanal: false}},
 	}
 	var buf bytes.Buffer
 	if err := EcritGLB(&buf, m, "test", nil); err != nil {
@@ -274,7 +276,7 @@ func TestEcritGLBCouchesDecoupeImagesVerifiees(t *testing.T) {
 	m := &MaillageMonde{
 		Structure: GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 3, 0, 0, 4, 0, 0, 5, 0, 0, 6, 0, 0},
-			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, {}, {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}},
+			UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, {}, {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}},
 			Indices: map[uint32][]uint32{
 				0xA: {0, 1, 2},
 				0xB: {1, 2, 3},
@@ -286,8 +288,8 @@ func TestEcritGLBCouchesDecoupeImagesVerifiees(t *testing.T) {
 			0xB: {ID: 0xB, Couches: matDecoupe2, Decoupe: decoupe},
 			0xC: {ID: 0xC, Couches: matOrdinaire},
 		},
-		Masques: map[uint32]Texture{0xB17: {Image: masqueImg(), Monocanal: false}},
-		TexturesCouches: map[uint32]Texture{
+		Masques: map[uint32]himap.Texture{0xB17: {Image: masqueImg(), Monocanal: false}},
+		TexturesCouches: map[uint32]himap.Texture{
 			0xA1: {Image: img32(100), Monocanal: false},
 			0xA2: {Image: img32(150), Monocanal: false},
 			0xB1: {Image: img32(50), Monocanal: false},

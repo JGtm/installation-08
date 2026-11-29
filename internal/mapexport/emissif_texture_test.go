@@ -2,13 +2,15 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the self-illumination texture of diffuse_emissive.
+// the self-illumination texture of diffuse_emissive.
 
 import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 func TestBitmapEmissif(t *testing.T) {
@@ -30,7 +32,7 @@ func TestEcritGLBTextureEmissive(t *testing.T) {
 			1: {ID: 1, Emissif: &Emissif{Couleur: [3]float32{1, 0, 0}, Force: 100, Bitmap: 7}},
 			2: {ID: 2, Emissif: &Emissif{Couleur: [3]float32{1, 0, 0}, Force: 100, Bitmap: 8}},
 		},
-		TexturesCouches: map[uint32]Texture{7: *uni(1, 1, 255, 0, 0)},
+		TexturesCouches: map[uint32]himap.Texture{7: *uni(1, 1, 255, 0, 0)},
 	}
 	var buf bytes.Buffer
 	if err := EcritGLB(&buf, m, "test", nil); err != nil {

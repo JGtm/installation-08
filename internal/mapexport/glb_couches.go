@@ -8,10 +8,10 @@
 //
 //	couleur = couche 1 ; puis, pour k = 2..4 : couleur = melange(couleur, couche k, poids k)
 //	poids 2, 3, 4 = R, V, B de l'image du masque macro (ses canaux V, B, A d'origine) x opacite
-//	(LOCAL-CHANGE (infinite-theater-3d): a layer with `rang` r takes the weight of template
+//	(a layer with `rang` r takes the weight of template
 //	layer r + 1 and its height blend index, whatever its position in `couches`)
 //	couche couleur = carte (sRGB) x teinte ; couche degrade = haut / milieu / bas selon le
-//	rouge de son image (0 : bas, 0,5 : milieu, 1 : haut ; LOCAL-CHANGE (infinite-theater-3d):
+//	rouge de son image (0 : bas, 0,5 : milieu, 1 : haut ;
 //	corrected to Ekur's ColorMixer, the text said 0 : haut)
 //	relief : `normale` (image tangente, X, Y, Z en R, V, B, convention DirectX : V vers le bas
 //	de l'image), melangee de couche en couche avec les memes poids ; occlusion = vert de
@@ -25,15 +25,13 @@
 // hauteur est dans l'alpha quand les parametres de hauteur sont declares. Une couche `rohg` pointe la meme image en `texture` et en `controle`.
 //
 // Masque macro sur `TEXCOORD_1`, couches sur le jeu `jeuCouches` (`TEXCOORD_2` pour un shader de
-// niveau, `TEXCOORD_0` pour un diffus). LOCAL-CHANGE (infinite-theater-3d): a layer's
+// niveau, `TEXCOORD_0` pour un diffus). a layer's
 // `normaleMacro` / `controleMacro` lays its normal / control map on the mask's set, and
 // `decoupeMasque` takes the cutout's alpha from the mask's alpha (Forge style materials,
 // couches_style.go). Pour un lecteur generique, la
 // couleur de base est la premiere couche seule : sa carte et sa teinte, ou le milieu de son
 // degrade.
 package mapexport
-
-// LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
 	"bytes"
@@ -42,6 +40,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 const (
@@ -64,10 +64,10 @@ const (
 	imageMacro                          // canaux V, B, A ranges en R, V, B
 	imageControleHauteur
 	imageMacroHauteur
-	// imageASG (LOCAL-CHANGE (infinite-theater-3d)): a Forge ASG texture read as a control map:
+	// imageASG: a Forge ASG texture read as a control map:
 	// its red (ambient occlusion) in green, a middle roughness in blue, no metal.
 	imageASG
-	// imageEmissionAlpha (LOCAL-CHANGE (infinite-theater-3d)): a see-through emitter's picture,
+	// imageEmissionAlpha: a see-through emitter's picture,
 	// its RGB times its alpha (what an additive blend adds), sRGB.
 	imageEmissionAlpha
 )
@@ -91,15 +91,15 @@ type descImage struct {
 // couchesGLB accumule les images de couche d'un export.
 type couchesGLB struct {
 	images map[cleImage]int
-	// styles (LOCAL-CHANGE (infinite-theater-3d)): the composed masks of Forge style materials.
+	// styles: the composed masks of Forge style materials.
 	styles map[MasqueStyle]int
-	// decoupees (LOCAL-CHANGE (infinite-theater-3d)): the color images with a cut's alpha
+	// decoupees: the color images with a cut's alpha
 	// (couleurMasque), written once per (layer bitmap, cut): the materials a Forge style repaints
 	// share them.
 	decoupees map[cleDecoupee]int
 }
 
-// cleDecoupee (LOCAL-CHANGE (infinite-theater-3d)): a layer's color bitmap and the cut laid on it.
+// cleDecoupee: a layer's color bitmap and the cut laid on it.
 type cleDecoupee struct {
 	couleur uint32
 	decoupe Decoupe
@@ -109,7 +109,7 @@ type cleDecoupee struct {
 // sans aucune couche lisible, g reste inchange. Quand le materiau porte une decoupe, l'alpha de
 // son masque est ecrit dans l'image de couleur de base : le lecteur applique un alpha test sur
 // cette image au lieu de changer de materiau MASK.
-func (cg *couchesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, c *Couches, textures map[uint32]Texture, d decoupeCouches) error {
+func (cg *couchesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, c *Couches, textures map[uint32]himap.Texture, d decoupeCouches) error {
 	if cg.images == nil {
 		cg.images = map[cleImage]int{}
 	}
@@ -117,7 +117,7 @@ func (cg *couchesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, c 
 	if len(c.Couches) == 0 {
 		return nil
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): a Forge style material's cut (the ASG alpha) lives on
+	// a Forge style material's cut (the ASG alpha) lives on
 	// UV1 with its masks: it goes in the composed mask's alpha (`decoupeMasque`), not in a copy
 	// of the first layer's color, which repeats on the layers' coordinates.
 	decoupeMasque := false
@@ -135,7 +135,7 @@ func (cg *couchesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, c 
 		if len(descs) == 0 {
 			baseGenerique(g, k, desc.tex, c.JeuUV)
 		}
-		// LOCAL-CHANGE (infinite-theater-3d): a layer after a skipped one keeps its template rank
+		// a layer after a skipped one keeps its template rank
 		// (mask channel and height blend index), written only when it differs from its position.
 		if k.Rang > len(descs) {
 			desc.couche["rang"] = k.Rang
@@ -153,7 +153,7 @@ func (cg *couchesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, c 
 	if err != nil {
 		return err
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): a Forge style material's mask is composed from its own
+	// a Forge style material's mask is composed from its own
 	// textures, on the layers' coordinates (couches_style.go).
 	if c.Style != nil {
 		ms := *c.Style
@@ -188,7 +188,7 @@ func (cg *couchesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, c 
 // elle ecrit aussi la copie de son image de couleur avec l'alpha du masque (un canal du masque,
 // ecrit une fois) dans `masqueTex` ; l'index de texture de la couleur reste celui de l'image
 // d'origine, que le lecteur remplacera quand la decoupe est posee.
-func (cg *couchesGLB) couche(doc *gltfDoc, bin *tamponGLB, k Couche, textures map[uint32]Texture, d decoupeCouches, premier bool) (descImage, error) {
+func (cg *couchesGLB) couche(doc *gltfDoc, bin *tamponGLB, k Couche, textures map[uint32]himap.Texture, d decoupeCouches, premier bool) (descImage, error) {
 	role, sorte, roleControle := imageCouleur, sorteCouleurG, imageControle
 	if k.Sorte == CoucheDegrade {
 		sorte = sorteDegradeG
@@ -203,7 +203,7 @@ func (cg *couchesGLB) couche(doc *gltfDoc, bin *tamponGLB, k Couche, textures ma
 			role = imageControleHauteur
 		}
 	}
-	if k.ControleASG { // LOCAL-CHANGE (infinite-theater-3d)
+	if k.ControleASG {
 		roleControle = imageASG
 	}
 	tex, err := cg.texture(doc, bin, cleImage{k.Bitmap, role}, textures)
@@ -229,7 +229,7 @@ func (cg *couchesGLB) couche(doc *gltfDoc, bin *tamponGLB, k Couche, textures ma
 	if k.Hauteur != nil {
 		out["hauteur"] = []float32{k.Hauteur.Echelle, k.Hauteur.Plage, k.Hauteur.Accumulation}
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): a Forge material's own normal and ASG are read on the
+	// a Forge material's own normal and ASG are read on the
 	// mask's coordinates (UV1), not the layer's.
 	if k.NormaleObjet && normale != pasDeTexture {
 		out["normaleMacro"] = true
@@ -272,8 +272,8 @@ func baseGenerique(g *gltfMaterial, k Couche, tex, jeu int) {
 
 // texture rend l'index de texture glTF de (bitmap, role), en ecrivant l'image la premiere fois ;
 // pasDeTexture pour un bitmap absent ou non lu.
-func (cg *couchesGLB) texture(doc *gltfDoc, bin *tamponGLB, cle cleImage, textures map[uint32]Texture) (int, error) {
-	if cg.images == nil { // LOCAL-CHANGE (infinite-theater-3d): also called for a light's mask, before any layer
+func (cg *couchesGLB) texture(doc *gltfDoc, bin *tamponGLB, cle cleImage, textures map[uint32]himap.Texture) (int, error) {
+	if cg.images == nil {
 		cg.images = map[cleImage]int{}
 	}
 	if tex, ok := cg.images[cle]; ok {
@@ -312,7 +312,7 @@ func (cg *couchesGLB) texture(doc *gltfDoc, bin *tamponGLB, cle cleImage, textur
 		err = png.Encode(&buf, canauxMacro(t.Image))
 	case imageASG:
 		err = png.Encode(&buf, canauxASG(t))
-	case imageEmissionAlpha: // LOCAL-CHANGE (infinite-theater-3d)
+	case imageEmissionAlpha:
 		mime = mimeJPEG
 		err = jpeg.Encode(&buf, couleurFoisAlpha(t), &jpeg.Options{Quality: qualiteJPEG})
 	}
@@ -324,9 +324,9 @@ func (cg *couchesGLB) texture(doc *gltfDoc, bin *tamponGLB, cle cleImage, textur
 	return tex, nil
 }
 
-// couleurFoisAlpha (LOCAL-CHANGE (infinite-theater-3d)): the RGB of a picture times its alpha, opaque;
+// couleurFoisAlpha: the RGB of a picture times its alpha, opaque;
 // a one-channel format (no alpha of its own) is kept as it is.
-func couleurFoisAlpha(t Texture) *image.NRGBA {
+func couleurFoisAlpha(t himap.Texture) *image.NRGBA {
 	src := t.Image
 	dst := image.NewNRGBA(src.Rect)
 	for i := 0; i+3 < len(src.Pix); i += 4 {
@@ -348,7 +348,7 @@ const rugositeMonocanal = 153
 // canauxControle : l'alpha (degrade ou metal), l'occlusion (V) et la rugosite (R) d'une carte
 // de controle dans une image opaque ; un format a un canal donne son canal, occlusion 1 et une
 // rugosite moyenne.
-func canauxControle(t Texture) *image.NRGBA {
+func canauxControle(t himap.Texture) *image.NRGBA {
 	src := t.Image
 	dst := image.NewNRGBA(src.Rect)
 	for i := 0; i+3 < len(src.Pix); i += 4 {
@@ -365,7 +365,7 @@ func canauxControle(t Texture) *image.NRGBA {
 // canauxControleRouge : comme canauxControle, mais le ROUGE porte l'indice du degrade (le rouge
 // de la carte), pas son alpha : les shaders de vegetation ont un alpha constant et portent le
 // degrade en rouge. V reste l'occlusion, B la rugosite.
-func canauxControleRouge(t Texture) *image.NRGBA {
+func canauxControleRouge(t himap.Texture) *image.NRGBA {
 	src := t.Image
 	dst := image.NewNRGBA(src.Rect)
 	for i := 0; i+3 < len(src.Pix); i += 4 {
@@ -410,13 +410,13 @@ type sansDecoupe struct{}
 func (sansDecoupe) decoupeCouches() {}
 
 type decoupePose struct {
-	masque  Texture
+	masque  himap.Texture
 	decoupe *Decoupe
 }
 
 func (decoupePose) decoupeCouches() {}
 
-func nouveauDecoupe(masque *Texture, decoupe *Decoupe) decoupeCouches {
+func nouveauDecoupe(masque *himap.Texture, decoupe *Decoupe) decoupeCouches {
 	if masque == nil || decoupe == nil {
 		return sansDecoupe{}
 	}
@@ -427,7 +427,7 @@ func nouveauDecoupe(masque *Texture, decoupe *Decoupe) decoupeCouches {
 // du masque de decoupe et rend l'index de texture qui la lit. Les images du tampon ne sont jamais
 // reecrites sur place (un reecrit ferait defiler les vues qui suivent) : la copie est ajoutee a la
 // suite, et seules les vues qui lisaient l'image d'origine sont remplacees par le lecteur.
-func couleurMasque(doc *gltfDoc, bin *tamponGLB, textures map[uint32]Texture, k Couche, d decoupePose) int {
+func couleurMasque(doc *gltfDoc, bin *tamponGLB, textures map[uint32]himap.Texture, k Couche, d decoupePose) int {
 	can := 3
 	if d.masque.Monocanal || alphaPlein(d.masque.Image) {
 		can = 0
@@ -441,7 +441,7 @@ func couleurMasque(doc *gltfDoc, bin *tamponGLB, textures map[uint32]Texture, k 
 		return pasDeTexture
 	}
 	// Copie des canaux couleur : l'alpha est remplace par le masque, sans toucher l'image d'origine.
-	// LOCAL-CHANGE (infinite-theater-3d): a mask of another size is read at the same place.
+	// a mask of another size is read at the same place.
 	nrgba := image.NewNRGBA(t.Image.Rect)
 	copy(nrgba.Pix, t.Image.Pix)
 	w, h := t.Image.Rect.Dx(), t.Image.Rect.Dy()
@@ -474,7 +474,7 @@ func ajouteImage(doc *gltfDoc, bin *tamponGLB, data []byte, mime string) int {
 	return len(doc.Textures) - 1
 }
 
-// pixelA (LOCAL-CHANGE (infinite-theater-3d)) : the pixel of img at the place of pixel (x, y) of
+// pixelA : the pixel of img at the place of pixel (x, y) of
 // a w x h image (nearest), as R, G, B, A.
 func pixelA(img *image.NRGBA, x, y, w, h int) [4]uint8 {
 	iw, ih := img.Rect.Dx(), img.Rect.Dy()
@@ -486,10 +486,10 @@ func pixelA(img *image.NRGBA, x, y, w, h int) [4]uint8 {
 	return [4]uint8{img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3]}
 }
 
-// canauxASG (LOCAL-CHANGE (infinite-theater-3d)) : a Forge ASG texture as a control map: the
+// canauxASG : a Forge ASG texture as a control map: the
 // ambient occlusion (its red) in green, a middle roughness in blue; a one-channel format gives
 // its channel as the occlusion.
-func canauxASG(t Texture) *image.NRGBA {
+func canauxASG(t himap.Texture) *image.NRGBA {
 	src := t.Image
 	dst := image.NewNRGBA(src.Rect)
 	for i := 0; i+3 < len(src.Pix); i += 4 {
@@ -498,10 +498,10 @@ func canauxASG(t Texture) *image.NRGBA {
 	return dst
 }
 
-// masqueStyle (LOCAL-CHANGE (infinite-theater-3d)) rend l'index de texture du masque compose
+// masqueStyle rend l'index de texture du masque compose
 // d'un materiau de style Forge (MasqueStyle), ecrit une fois par composition : R, V, B = poids
 // des couches 2, 3, 4. pasDeTexture quand aucune de ses textures n'est lue.
-func (cg *couchesGLB) masqueStyle(doc *gltfDoc, bin *tamponGLB, ms MasqueStyle, textures map[uint32]Texture) (int, error) {
+func (cg *couchesGLB) masqueStyle(doc *gltfDoc, bin *tamponGLB, ms MasqueStyle, textures map[uint32]himap.Texture) (int, error) {
 	if cg.styles == nil {
 		cg.styles = map[MasqueStyle]int{}
 	}
@@ -525,7 +525,7 @@ func (cg *couchesGLB) masqueStyle(doc *gltfDoc, bin *tamponGLB, ms MasqueStyle, 
 // composeMasqueStyle : the weights of ms's channels at the size of its largest texture, and in
 // alpha the opacity of a cut, the ASG's alpha (opaque otherwise); nil when none of its textures
 // is read. A missing texture weighs 0.
-func composeMasqueStyle(ms MasqueStyle, textures map[uint32]Texture) *image.NRGBA {
+func composeMasqueStyle(ms MasqueStyle, textures map[uint32]himap.Texture) *image.NRGBA {
 	var srcs [3]*image.NRGBA
 	w, h := 0, 0
 	for i, id := range []uint32{ms.Masque0, ms.Masque1, ms.ASG} {
@@ -552,7 +552,7 @@ func composeMasqueStyle(ms MasqueStyle, textures map[uint32]Texture) *image.NRGB
 			}
 			dst.Pix[o+3] = 255
 			if ms.Decoupe && srcs[2] != nil {
-				// LOCAL-CHANGE (infinite-theater-3d): the ASG alpha is the coverage (high on an
+				// the ASG alpha is the coverage (high on an
 				// ivy leaf, low between leaves), so it is the opacity as is, not inverted.
 				dst.Pix[o+3] = px[2][3]
 			}

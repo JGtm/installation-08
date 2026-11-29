@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/mapref"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
@@ -66,7 +67,7 @@ type ForgeMapOptions struct {
 func BuildForgeMap(ctx context.Context, opts ForgeMapOptions, out string, announce func(mapmesh.Step)) (mapmesh.Summary, error) {
 	gameRoot := opts.GameRoot
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return mapmesh.Summary{}, fmt.Errorf("game install: %w", err)
 		}

@@ -17,6 +17,7 @@ import (
 	"log/slog"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
@@ -25,7 +26,7 @@ import (
 // in the world or floats on a pad. A key whose tag does not read is left out (the view draws it at
 // its model's own size).
 func readGroundScales(ctx context.Context, gameRoot, module string, keys []string) (map[string]float64, error) {
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+	paths, err := mapexport.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +73,7 @@ type PadOffset struct {
 // readPadOffsets reads the pad marker of each model key's object (a weapon or an equipment pickup
 // object): its render model's first `weapon_pad_offset` instance. A key whose model or marker cannot
 // be read is left out (the view keeps its own pose for it).
-func readPadOffsets(ctx context.Context, a *himap.Arsenal, keys []string) map[string]PadOffset {
+func readPadOffsets(ctx context.Context, a *mapexport.Arsenal, keys []string) map[string]PadOffset {
 	out := map[string]PadOffset{}
 	for _, key := range keys {
 		id, err := parseKey(key)

@@ -19,7 +19,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 var updateModeCases = flag.Bool("update-mode-cases", false, "rewrite testdata/mode_marks_cases.json")
@@ -29,7 +29,7 @@ const modeCasesFile = "testdata/mode_marks_cases.json"
 // leftOutByTheOldWriter is the rule the variant writer applied before the layer held every mode
 // (himap.FiltresMode.ecarte, copied as it was): an object is left out when one of its labels is
 // an exclusion label of the mode, or when it carries inclusion filters and none is the mode's.
-func leftOutByTheOldWriter(f himap.FiltresMode, o mapvar.Object, isInclude func(int32) bool) bool {
+func leftOutByTheOldWriter(f mapexport.FiltresMode, o mapvar.Object, isInclude func(int32) bool) bool {
 	inclus, actif := false, false
 	for _, h := range o.Labels {
 		if f.Exclus[h] {
@@ -97,7 +97,7 @@ func TestModeMarksMatchTheOldWriter(t *testing.T) {
 		for _, set := range sets {
 			o := mapvar.Object{Labels: set}
 			want := leftOutByTheOldWriter(f, o, isIncludeLabel)
-			got := f.Ecarte(himap.MarquesDeObjet(o, exclusions))
+			got := f.Ecarte(mapexport.MarquesDeObjet(o, exclusions))
 			cases++
 			if want {
 				hidden++
@@ -202,7 +202,7 @@ func buildModeCases() []modeCase {
 			for _, n := range c.labels {
 				o.Labels = append(o.Labels, labelOfName(n))
 			}
-			marks := himap.MarquesDeObjet(o, ModeExclusions())
+			marks := mapexport.MarquesDeObjet(o, ModeExclusions())
 			set := ModeLabelSet{Include: []int32{}, Exclude: []int32{}}
 			if marks != nil {
 				set = ModeLabelSet{Include: nonNil(marks.Inclus), Exclude: nonNil(marks.Exclus)}

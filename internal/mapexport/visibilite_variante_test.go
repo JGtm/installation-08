@@ -3,8 +3,9 @@
 package mapexport
 
 import (
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 )
 
 func TestObjetsVisibles(t *testing.T) {

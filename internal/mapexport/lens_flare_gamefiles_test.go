@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-
 //go:build gamefiles
 
-// LOCAL-CHANGE (infinite-theater-3d): the equipment pad's lens flares and cheap lights.
+// the equipment pad's lens flares and cheap lights.
 
 package mapexport
 
@@ -13,11 +11,13 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func padArsenal(t *testing.T) *Arsenal {
 	t.Helper()
-	root, err := DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}

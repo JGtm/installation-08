@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // TestBanditModelVariantsFromGame pins the measured tag data, without assuming what a
@@ -48,7 +49,7 @@ func TestBanditModelVariantsFromGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, ok, err := himap.LitVarianteModele(hlmt, 0x42c9679f)
+	v, ok, err := mapexport.LitVarianteModele(hlmt, 0x42c9679f)
 	if err != nil || !ok {
 		t.Fatalf("default variant: found %v, error %v", ok, err)
 	}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — filtres_mode.go (LOCAL-CHANGE (infinite-theater-3d)) : les objets d'une
+// Package mapexport — filtres_mode.go : les objets d'une
 // variante dont la presence depend du mode de jeu de la partie.
 //
 // Un objet du `.mvar` porte des labels de mode : `<mode>_include` (il n'existe que dans ce mode)

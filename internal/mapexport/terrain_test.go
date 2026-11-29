@@ -7,6 +7,8 @@ import (
 	"image"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 func TestTerrainJointLesTuilesEtDecodeLesHauteurs(t *testing.T) {
@@ -73,9 +75,9 @@ func TestTerrainGLBPublieLesNormales(t *testing.T) {
 func TestTerrainGLBPublieLaTexture(t *testing.T) {
 	tex := image.NewNRGBA(image.Rect(0, 0, 1, 1))
 	tex.Pix = []byte{100, 80, 40, 255}
-	g := GroupeMaillage{Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0}, Normales: []float32{0, 0, 1, 0, 0, 1, 0, 0, 1}, UV: [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}}, Indices: map[uint32][]uint32{12: {0, 1, 2}}}
+	g := GroupeMaillage{Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0}, Normales: []float32{0, 0, 1, 0, 0, 1, 0, 0, 1}, UV: [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}}, Indices: map[uint32][]uint32{12: {0, 1, 2}}}
 	mat := Materiau{ID: 12, Couches: &Couches{Couches: []Couche{{Bitmap: 12, Transfo: transfoNeutre, Teinte: [3]float32{1, 1, 1}, Opacite: 1}}}}
-	m := &MaillageMonde{Terrain: g, Materiaux: map[uint32]Materiau{12: mat}, TexturesCouches: map[uint32]Texture{12: {Image: tex}}}
+	m := &MaillageMonde{Terrain: g, Materiaux: map[uint32]Materiau{12: mat}, TexturesCouches: map[uint32]himap.Texture{12: {Image: tex}}}
 	doc, _, err := documentGLB(m, "test", nil)
 	if err != nil {
 		t.Fatal(err)

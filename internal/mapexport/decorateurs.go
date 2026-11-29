@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
 // Package mapexport — decorateurs.go : the meshes of a `dcrt` (decorator runtime) tag, the grass
-// clumps and small plants a terrain scatters (LOCAL-CHANGE (infinite-theater-3d)).
+// clumps and small plants a terrain scatters.
 //
 // A `dcrt` carries a render geometry like a `mode` (sections @0x130, bounding boxes @0x158,
 // mesh resource groups @0x1B4) and its material list @0x100 (28-byte tag references). It has no
@@ -11,11 +11,11 @@
 // Texture coordinates are the usual format 9 (two u16 between the box's UV bounds).
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"encoding/binary"
 	"fmt"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 const (
@@ -31,14 +31,14 @@ const (
 // MaillageDecorateur is one decorator mesh at its finest level of detail, in its local frame
 // (Halo units, z up), with the GlobalIDs of the materials its parts name.
 type MaillageDecorateur struct {
-	Maillage  *Mesh
+	Maillage  *himap.Mesh
 	Materiaux []uint32
 }
 
-func dcrtGeoFromTagInfo(ti tagInfo) (RuntimeGeo, error) {
-	offs, targets, err := ti.rootBlockRefs()
+func dcrtGeoFromTagInfo(ti himap.TagInfo) (himap.RuntimeGeo, error) {
+	offs, targets, err := ti.RootBlockRefs()
 	if err != nil {
-		return RuntimeGeo{}, err
+		return himap.RuntimeGeo{}, err
 	}
 	par := map[int]int{}
 	for i, o := range offs {
@@ -46,23 +46,23 @@ func dcrtGeoFromTagInfo(ti tagInfo) (RuntimeGeo, error) {
 	}
 	sections, ok := par[dcrtOffSections]
 	if !ok {
-		return RuntimeGeo{}, fmt.Errorf("himap: dcrt without sections")
+		return himap.RuntimeGeo{}, fmt.Errorf("himap: dcrt without sections")
 	}
-	absS, sizeS := ti.blockAbs(sections)
-	if absS < 0 || sizeS <= 0 || sizeS%sectionStride != 0 || absS+sizeS > len(ti.tag) {
-		return RuntimeGeo{}, fmt.Errorf("himap: dcrt sections of size %d", sizeS)
+	absS, sizeS := ti.BlockAbs(sections)
+	if absS < 0 || sizeS <= 0 || sizeS%sectionStride != 0 || absS+sizeS > len(ti.Octets()) {
+		return himap.RuntimeGeo{}, fmt.Errorf("himap: dcrt sections of size %d", sizeS)
 	}
-	absB, err := premiereBoite(ti, par, dcrtOffBoundingBoxes)
+	absB, err := himap.PremiereBoite(ti, par, dcrtOffBoundingBoxes)
 	if err != nil {
-		return RuntimeGeo{}, err
+		return himap.RuntimeGeo{}, err
 	}
-	return RuntimeGeo{MeshCount: sizeS / sectionStride, PerMeshAbs: -1, BoundsAbs: absB, SectionsTarget: sections,
+	return himap.RuntimeGeo{MeshCount: sizeS / sectionStride, PerMeshAbs: -1, BoundsAbs: absB, SectionsTarget: sections,
 		BoundingBoxesTarget: par[dcrtOffBoundingBoxes], ResourceGroupsTarget: par[dcrtOffMeshResourceGroups]}, nil
 }
 
 // LitDecorateur decodes the meshes of a `dcrt` tag.
-func LitDecorateur(idx *ModuleIndex, id uint32) ([]MaillageDecorateur, error) {
-	mod, file, ok := idx.entree(id)
+func LitDecorateur(idx *himap.ModuleIndex, id uint32) ([]MaillageDecorateur, error) {
+	mod, file, ok := idx.Entree(id)
 	if !ok || file.Group != GroupeDecorateur {
 		return nil, fmt.Errorf("himap: decorator %08x absent", id)
 	}
@@ -74,28 +74,28 @@ func LitDecorateur(idx *ModuleIndex, id uint32) ([]MaillageDecorateur, error) {
 }
 
 func decodeDecorateur(tag []byte) ([]MaillageDecorateur, error) {
-	a, err := nouvelAsset(tag, nil, dcrtGeoFromTagInfo, GroupeDecorateur)
+	a, err := himap.NouvelAsset(tag, nil, dcrtGeoFromTagInfo, GroupeDecorateur)
 	if err != nil {
 		return nil, err
 	}
 	// The buffers are the third section's blocks in descriptor order: rebuild the blob and the
 	// descriptors' offsets from them.
 	var blocs [][]byte
-	for b := 0; b < a.info.dataBlocks; b++ {
-		if u16(tag, a.info.blockTab+b*blockEntrySize+6) != sectionRessource {
+	for b := 0; b < a.Tag().NbBlocs(); b++ {
+		if u16(tag, a.Tag().PosTableBlocs()+b*blockEntrySize+6) != sectionRessource {
 			continue
 		}
-		abs, size := a.info.blockAbsSection(b)
+		abs, size := a.Tag().BlockAbsSection(b)
 		if abs < 0 || abs+size > len(tag) {
 			return nil, fmt.Errorf("himap: dcrt buffer outside the tag")
 		}
 		blocs = append(blocs, tag[abs:abs+size])
 	}
-	if len(blocs) < len(a.vertexDescs)+len(a.indexDescs) {
-		return nil, fmt.Errorf("himap: dcrt %d buffers for %d descriptors", len(blocs), len(a.vertexDescs)+len(a.indexDescs))
+	if len(blocs) < len(a.VertexDescs())+len(a.IndexDescs()) {
+		return nil, fmt.Errorf("himap: dcrt %d buffers for %d descriptors", len(blocs), len(a.VertexDescs())+len(a.IndexDescs()))
 	}
 	var blob []byte
-	place := func(d *bufferDesc, bloc []byte) error {
+	place := func(d *himap.BufferDesc, bloc []byte) error {
 		if len(bloc) != d.Size {
 			return fmt.Errorf("himap: dcrt buffer of %d bytes for %d", len(bloc), d.Size)
 		}
@@ -103,21 +103,21 @@ func decodeDecorateur(tag []byte) ([]MaillageDecorateur, error) {
 		blob = append(blob, bloc...)
 		return nil
 	}
-	for i := range a.vertexDescs {
-		if err := place(&a.vertexDescs[i], blocs[i]); err != nil {
+	for i := range a.VertexDescs() {
+		if err := place(&a.VertexDescs()[i], blocs[i]); err != nil {
 			return nil, err
 		}
 	}
-	for j := range a.indexDescs {
-		if err := place(&a.indexDescs[j], blocs[len(a.vertexDescs)+j]); err != nil {
+	for j := range a.IndexDescs() {
+		if err := place(&a.IndexDescs()[j], blocs[len(a.VertexDescs())+j]); err != nil {
 			return nil, err
 		}
 	}
-	a.blob = blob
-	materiaux := a.info.materiauxDecorateur()
+	a.Remplace(blob, a.VertexDescs())
+	materiaux := materiauxDecorateur(a.Tag())
 	var out []MaillageDecorateur
-	for k := 0; k < a.geo.MeshCount; k++ {
-		if m := a.maillageDecorateur(k, trianglesMaxDecorateur); m != nil {
+	for k := 0; k < a.Geo().MeshCount; k++ {
+		if m := maillageDecorateur(a, k, trianglesMaxDecorateur); m != nil {
 			out = append(out, MaillageDecorateur{Maillage: m, Materiaux: materiaux})
 		}
 	}
@@ -133,58 +133,58 @@ const trianglesMaxDecorateur = 48
 
 // maillageDecorateur decodes a mesh with 10-bit positions at the finest level of detail with at
 // most maxTris triangles.
-func (a *RuntimeGeoAsset) maillageDecorateur(k, maxTris int) *Mesh {
-	lods := a.lods(k)
+func maillageDecorateur(a *himap.RuntimeGeoAsset, k, maxTris int) *himap.Mesh {
+	lods := a.Lods(k)
 	if len(lods) == 0 {
 		return nil
 	}
 	l := lods[len(lods)-1]
 	for _, c := range lods {
-		if c.indexBuf >= 0 && c.indexBuf < len(a.indexDescs) && a.indexDescs[c.indexBuf].Count/3 <= maxTris {
+		if c.IndexBuf >= 0 && c.IndexBuf < len(a.IndexDescs()) && a.IndexDescs()[c.IndexBuf].Count/3 <= maxTris {
 			l = c
 			break
 		}
 	}
-	if l.vertexBuf < 0 || l.vertexBuf >= len(a.vertexDescs) || l.indexBuf < 0 || l.indexBuf >= len(a.indexDescs) {
+	if l.VertexBuf < 0 || l.VertexBuf >= len(a.VertexDescs()) || l.IndexBuf < 0 || l.IndexBuf >= len(a.IndexDescs()) {
 		return nil
 	}
-	vd, id := a.vertexDescs[l.vertexBuf], a.indexDescs[l.indexBuf]
-	if vd.Usage != vertexFormatPosition10 || vd.Stride != 4 || vd.Offset+vd.Size > len(a.blob) || id.Offset+id.Size > len(a.blob) {
+	vd, id := a.VertexDescs()[l.VertexBuf], a.IndexDescs()[l.IndexBuf]
+	if vd.Usage != vertexFormatPosition10 || vd.Stride != 4 || vd.Offset+vd.Size > len(a.Blob()) || id.Offset+id.Size > len(a.Blob()) {
 		return nil
 	}
-	mn, mx, ok := a.bounds(k)
+	mn, mx, ok := a.Bounds(k)
 	if !ok {
 		return nil
 	}
 	verts := make([][3]float64, vd.Count)
 	for i := range verts {
-		v := binary.LittleEndian.Uint32(a.blob[vd.Offset+4*i:])
+		v := binary.LittleEndian.Uint32(a.Blob()[vd.Offset+4*i:])
 		for ax := 0; ax < 3; ax++ {
 			q := float64((v >> (10 * ax)) & dcrtMax10Bits)
 			verts[i][ax] = mn[ax] + q/dcrtMax10Bits*(mx[ax]-mn[ax])
 		}
 	}
-	tris, gardes := a.triangles(id, len(verts))
-	return &Mesh{Vertices: verts, Triangles: tris, Parts: a.parts(l, gardes, len(tris)), UV: a.uvs(l, len(verts))}
+	tris, gardes := a.LitTriangles(id, len(verts))
+	return &himap.Mesh{Vertices: verts, Triangles: tris, Parts: a.LitParts(l, gardes, len(tris)), UV: a.LitUVs(l, len(verts))}
 }
 
 // materiauxDecorateur reads the material list (28-byte tag references).
-func (ti tagInfo) materiauxDecorateur() []uint32 {
-	rb, err := ti.rootBlockIndex()
+func materiauxDecorateur(ti himap.TagInfo) []uint32 {
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil
 	}
-	b := ti.subBlockTarget(rb, dcrtOffMateriaux)
+	b := ti.SubBlockTarget(rb, dcrtOffMateriaux)
 	if b < 0 {
 		return nil
 	}
-	a, n := ti.blockAbs(b)
-	if a < 0 || a+n > len(ti.tag) {
+	a, n := ti.BlockAbs(b)
+	if a < 0 || a+n > len(ti.Octets()) {
 		return nil
 	}
 	var out []uint32
 	for o := 0; o+28 <= n; o += 28 {
-		out = append(out, idReference(ti.tag, a+o))
+		out = append(out, idReference(ti.Octets(), a+o))
 	}
 	return out
 }

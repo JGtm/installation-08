@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // RingTag is the bitm tag of the home screen's ring backdrop in the install.
@@ -85,7 +86,7 @@ func resolveRoot(gameRoot string) (string, error) {
 	if gameRoot != "" {
 		return gameRoot, nil
 	}
-	return himap.DeployRoot()
+	return gameroot.DeployRoot()
 }
 
 // writeJPEGAtomic encodes img as a quality-90 JPEG to a temp file in the same folder as

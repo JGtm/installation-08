@@ -4,13 +4,16 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go, on the installed game.
+// geometry_normales.go, on the installed game.
 
 import (
 	"context"
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // accordNormales compares a group's normals with the area-weighted normal of the triangles each
@@ -51,11 +54,11 @@ func accordNormales(g *GroupeMaillage) (moyenne, proches float64, n int) {
 // normals on every vertex, and they agree with the surfaces (measured 2026-11-19 on the Spartan's
 // whole `mode`: mean dot 0.86, 73% within 30 degrees; the rest are authored bends).
 func TestNormalesDuJeu(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
-	levels, err := LevelsDir("pc")
+	levels, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}

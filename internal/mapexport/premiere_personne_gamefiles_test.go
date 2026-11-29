@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // armeFP : une arme du bac a sable arene, son `weap`, son graphe a la premiere personne et son
@@ -40,11 +43,11 @@ const noeudRacineArme uint32 = 0x1a2b72c5
 // ouvreArsenalRecharge ouvre l'arsenal de la carte Recharge, saute le test sans jeu installe.
 func ouvreArsenalRecharge(t *testing.T) *Arsenal {
 	t.Helper()
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
-	levels, err := LevelsDir("pc")
+	levels, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}
@@ -80,11 +83,11 @@ func TestSourcesBrasPremierePersonne(t *testing.T) {
 		t.Errorf("mode des bras %+v : attendu 80 noeuds, 14 regions", c)
 	}
 	// Les regions des bras sont des regions du Spartan a la troisieme personne (memes StringID).
-	regsFP, _ := ModeRegions(raw)
+	regsFP, _ := himap.ModeRegions(raw)
 	tp, _ := a.geo.Extract(ModeSpartan)
-	regs3P, _ := ModeRegions(tp)
+	regs3P, _ := himap.ModeRegions(tp)
 	for _, r := range regsFP {
-		if !slices.ContainsFunc(regs3P, func(x Region) bool { return x.Name == r.Name }) {
+		if !slices.ContainsFunc(regs3P, func(x himap.Region) bool { return x.Name == r.Name }) {
 			t.Errorf("region des bras %08x absente du Spartan", r.Name)
 		}
 	}
@@ -101,7 +104,7 @@ func TestArmesPremierePersonne(t *testing.T) {
 		t.Fatal(err)
 	}
 	brasRaw, _ := a.geo.Extract(bras.Mode)
-	osBras, _ := ModeNodes(brasRaw)
+	osBras, _ := himap.ModeNodes(brasRaw)
 	total, decodees := 0, 0
 	for _, w := range armesFPArene {
 		s, err := a.SourcesArme(w.weap)
@@ -112,7 +115,7 @@ func TestArmesPremierePersonne(t *testing.T) {
 		if s.Graphe != w.graphe || s.Mode != w.modele {
 			t.Errorf("%s : mode %08x graphe %08x, attendu %08x %08x", w.nom, s.Mode, s.Graphe, w.modele, w.graphe)
 		}
-		if id, _, ok := RefModeleVehicule(ctx, a.geo, mustExtract(t, a, w.weap)); !ok || id != s.Mode {
+		if id, _, ok := himap.RefModeleVehicule(ctx, a.geo, mustExtract(t, a, w.weap)); !ok || id != s.Mode {
 			t.Errorf("%s : modele 3P %08x (%v) different du modele FP %08x", w.nom, id, ok, s.Mode)
 		}
 		gs, err := a.GraphesDepuis(ctx, s.Graphe)
@@ -143,14 +146,14 @@ func TestArmesPremierePersonne(t *testing.T) {
 
 // verifieOsDuGraphe : les os des bras et les noeuds de l'arme sont tous dans le graphe, la racine de
 // l'arme sous `b_r_hand`.
-func verifieOsDuGraphe(t *testing.T, nom string, g *GrapheAnimation, bras, arme []Noeud) {
+func verifieOsDuGraphe(t *testing.T, nom string, g *GrapheAnimation, bras, arme []himap.Noeud) {
 	t.Helper()
 	parNom := map[uint32]int{}
 	for i, o := range g.Os {
 		parNom[o.Nom] = i
 	}
 	manquants := 0
-	for _, n := range append(append([]Noeud{}, bras...), arme...) {
+	for _, n := range append(append([]himap.Noeud{}, bras...), arme...) {
 		if _, ok := parNom[n.Name]; !ok {
 			manquants++
 		}
@@ -177,9 +180,9 @@ func mustExtract(t *testing.T, a *Arsenal, id uint32) []byte {
 	return raw
 }
 
-func modeNoeuds(t *testing.T, a *Arsenal, mode uint32) []Noeud {
+func modeNoeuds(t *testing.T, a *Arsenal, mode uint32) []himap.Noeud {
 	t.Helper()
-	n, err := ModeNodes(mustExtract(t, a, mode))
+	n, err := himap.ModeNodes(mustExtract(t, a, mode))
 	if err != nil {
 		t.Fatal(err)
 	}

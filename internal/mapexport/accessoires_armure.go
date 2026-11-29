@@ -18,14 +18,14 @@
 // Spartan qui porte son nom (identite sur les tags mesures).
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeAccessoire : le groupe des accessoires de personnalisation.
@@ -71,11 +71,11 @@ type Accessoire struct {
 
 // LitAccessoire lit un tag `ocad` deja decompresse.
 func LitAccessoire(id uint32, tag []byte) (Accessoire, error) {
-	ti, err := meilleurTagInfo(tag)
+	ti, err := himap.MeilleurTagInfo(tag)
 	if err != nil {
 		return Accessoire{}, fmt.Errorf("%w : %08x : %w", ErrAccessoireIllisible, id, err)
 	}
-	offs, cibles, err := ti.rootBlockRefs()
+	offs, cibles, err := ti.RootBlockRefs()
 	if err != nil {
 		return Accessoire{}, fmt.Errorf("%w : %08x : %w", ErrAccessoireIllisible, id, err)
 	}
@@ -84,26 +84,26 @@ func LitAccessoire(id uint32, tag []byte) (Accessoire, error) {
 		if o != ocadOffEntrees {
 			continue
 		}
-		abs, taille := ti.blockAbs(cibles[i])
-		if abs < 0 || taille%ocadEntreeStride != 0 || abs+taille > len(ti.tag) {
+		abs, taille := ti.BlockAbs(cibles[i])
+		if abs < 0 || taille%ocadEntreeStride != 0 || abs+taille > len(ti.Octets()) {
 			return out, fmt.Errorf("%w: %08x: entries over %d bytes", ErrAccessoireIllisible, id, taille)
 		}
-		sous := ti.sousBlocsParOffset(cibles[i])
+		sous := ti.SousBlocsParOffset(cibles[i])
 		for k := 0; k < taille/ocadEntreeStride; k++ {
 			rec := abs + k*ocadEntreeStride
 			e := EntreeAccessoire{
-				Modele:   uint32(u32(ti.tag, rec+8)),
-				Variante: uint32(u32(ti.tag, rec+ocadEntreeOffVariante)),
-				octets:   ti.tag[rec : rec+ocadEntreeStride],
+				Modele:   uint32(u32(ti.Octets(), rec+8)),
+				Variante: uint32(u32(ti.Octets(), rec+ocadEntreeOffVariante)),
+				octets:   ti.Octets()[rec : rec+ocadEntreeStride],
 			}
-			n := u32(ti.tag, rec+ocadEntreeOffMarq+tagBlockCountOffset)
+			n := u32(ti.Octets(), rec+ocadEntreeOffMarq+tagBlockCountOffset)
 			if bloc, ok := sous[k*ocadEntreeStride+ocadEntreeOffMarq]; ok && n > 0 {
-				mAbs, mTaille := ti.blockAbs(bloc)
-				if mAbs < 0 || mTaille != n*ocadMarqueurStride || mAbs+mTaille > len(ti.tag) {
+				mAbs, mTaille := ti.BlockAbs(bloc)
+				if mAbs < 0 || mTaille != n*ocadMarqueurStride || mAbs+mTaille > len(ti.Octets()) {
 					return out, fmt.Errorf("%w: %08x: %d markers over %d bytes", ErrAccessoireIllisible, id, n, mTaille)
 				}
 				for j := 0; j < n; j++ {
-					e.Marqueurs = append(e.Marqueurs, lisMarqueurAccessoire(ti.tag[mAbs+j*ocadMarqueurStride:]))
+					e.Marqueurs = append(e.Marqueurs, lisMarqueurAccessoire(ti.Octets()[mAbs+j*ocadMarqueurStride:]))
 				}
 			}
 			out.Entrees = append(out.Entrees, e)
@@ -172,16 +172,16 @@ func portePar(acc Accessoire, noms map[uint32]bool) bool {
 // ModeleAccessoire rend le maillage rigide d'une entree d'accessoire, dans le repere de son modele,
 // materiaux et textures resolus ; ErrSansModele quand le `hlmt` ne mene a aucun modele lisible.
 func (a *Arsenal) ModeleAccessoire(ctx context.Context, e EntreeAccessoire) (*MaillageMonde, error) {
-	id, groupe, ok := modeleParHlmtRecursif(ctx, a.geo, e.octets, map[uint32]bool{}, 0)
+	id, groupe, ok := himap.ModeleParHlmtRecursif(ctx, a.geo, e.octets, map[uint32]bool{}, 0)
 	if !ok {
 		return nil, fmt.Errorf("%w: hlmt %08x without a model", ErrSansModele, e.Modele)
 	}
-	asset := ouvreAsset(ctx, a.geo, id, groupe)
+	asset := himap.OuvreAsset(ctx, a.geo, id, groupe)
 	if asset == nil {
 		return nil, fmt.Errorf("%w: model %08x of hlmt %08x unreadable", ErrSansModele, id, e.Modele)
 	}
 	mp := lisModelePose(asset, groupe, varianteDuPlacement(ctx, a.geo, e.octets, e.Variante))
-	m := &MaillageMonde{SurfacesBrutes: true, avecNormales: true} // LOCAL-CHANGE (infinite-theater-3d): avecNormales
+	m := &MaillageMonde{SurfacesBrutes: true, avecNormales: true}
 	m.poseModele(&mp, PlacementScenario{Echelle: 1}.Instance())
 	m.Ombre = GroupeMaillage{}
 	if m.Structure.Triangles() == 0 {

@@ -17,13 +17,13 @@
 //	             film et n'a besoin du deplacement que pour accorder la cadence a la vitesse
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // CleAnimationGLB : la cle des extras d'une animation glTF qui decrit son animation du jeu (graphe,
@@ -264,7 +264,7 @@ func (e *ecrivainAnimation) ecritCourtsNormalises(v []float32, typ string, n int
 
 // quatGLTF : un quaternion (x, y, z, w) Halo en axes glTF, normalise (nul -> identite).
 func quatGLTF(q [4]float64) [4]float32 {
-	_, g, _ := trsGLTF(Noeud{Quat: q, Scale: 1})
+	_, g, _ := trsGLTF(himap.Noeud{Quat: q, Scale: 1})
 	return g
 }
 

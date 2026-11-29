@@ -4,7 +4,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): research probe for a map's self-lit materials. For every
+// research probe for a map's self-lit materials. For every
 // material a built GLB names (IT3D_SONDE_GLB), it dumps the shader, blend mode, bound textures by
 // slot and the shader's declared parameters (name hash, resolved text when the dictionary below
 // hashes to it, record type, byte) with the material's value at that byte. Output goes to
@@ -25,6 +25,8 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // sondeDicoShader: candidate texts for shader parameter names.
@@ -98,17 +100,17 @@ func sondeLitGLB(t *testing.T, p string) []sondeGLBMat {
 
 // sondeParamsBruts: the shader's declared parameter records, raw.
 func sondeParamsBruts(tag []byte) [][]byte {
-	for _, ti := range tagCandidates(tag) {
-		offs, targets, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		offs, targets, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
 		var out [][]byte
 		for i, o := range offs {
-			if o != shdvChampParametres || targets[i] < 0 || targets[i] >= ti.dataBlocks {
+			if o != shdvChampParametres || targets[i] < 0 || targets[i] >= ti.NbBlocs() {
 				continue
 			}
-			abs, size := ti.blockAbs(targets[i])
+			abs, size := ti.BlockAbs(targets[i])
 			if abs < 0 || abs+size > len(tag) || size%shdvStrideParametre != 0 {
 				return nil
 			}
@@ -122,7 +124,7 @@ func sondeParamsBruts(tag []byte) [][]byte {
 }
 
 func TestSondeEmissifsCarte(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -145,7 +147,7 @@ func TestSondeEmissifsCarte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idxMat, err := NewModuleIndex(mats...)
+	idxMat, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +156,7 @@ func TestSondeEmissifsCarte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idxGeo, err := NewModuleIndex(geo...)
+	idxGeo, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +226,7 @@ func TestSondeEmissifsCarte(t *testing.T) {
 // TestSondeBitmapsPNG writes the bitmaps IT3D_SONDE_BITMAPS (hex ids) as 256 px PNGs into the
 // folder IT3D_SONDE_PNG, to look at what a material binds.
 func TestSondeBitmapsPNG(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -239,7 +241,7 @@ func TestSondeBitmapsPNG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx, err := NewModuleIndex(geo...)
+	idx, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +265,7 @@ func TestSondeBitmapsPNG(t *testing.T) {
 		if _, err := fmt.Sscanf(strings.TrimSpace(h), "%x", &v); err != nil {
 			continue
 		}
-		tex, err := LitBitmap(idx, v, 256)
+		tex, err := himap.LitBitmap(idx, v, 256)
 		if err != nil {
 			t.Logf("%d %08x: %v", n, v, err)
 			continue
@@ -405,7 +407,7 @@ func TestSondePlacesGLB(t *testing.T) {
 // materials that emit, per shader: those of the fixed table and those read by names, see-through
 // or opaque, picture or mask.
 func TestSondeBilanEmissifs(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -420,7 +422,7 @@ func TestSondeBilanEmissifs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		idxMat, err := NewModuleIndex(mats...)
+		idxMat, err := himap.NewModuleIndex(mats...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -428,7 +430,7 @@ func TestSondeBilanEmissifs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		idxGeo, err := NewModuleIndex(geo...)
+		idxGeo, err := himap.NewModuleIndex(geo...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -524,7 +526,7 @@ func TestSondeBilanEmissifs(t *testing.T) {
 // the postprocess record and every block nested under it (field offset, size, section, bytes),
 // recursively, into IT3D_SONDE_OUT.
 func TestSondeBlocsMateriau(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -539,47 +541,46 @@ func TestSondeBlocsMateriau(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx, err := NewModuleIndex(mats...)
+	idx, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer idx.Close()
 	var b strings.Builder
-	var dump func(ti tagInfo, bloc, prof int)
-	dump = func(ti tagInfo, bloc, prof int) {
+	var dump func(ti himap.TagInfo, bloc, prof int)
+	dump = func(ti himap.TagInfo, bloc, prof int) {
 		// Struct-table entries of another kind under this block (data references...).
-		for i := 0; i < ti.structs; i++ {
-			e := ti.structTab + i*structEntrySize
-			if sorte := u16(ti.tag, e+0x10); sorte != 1 && i32(ti.tag, e+0x18) == bloc {
-				c := i32(ti.tag, e+0x14)
-				fmt.Fprintf(&b, "%s[entree sorte %d, champ +%d, cible %d]", strings.Repeat("  ", prof), sorte, u32(ti.tag, e+0x1C), c)
-				if c >= 0 && c < ti.dataBlocks {
-					abs, size := ti.blockAbsSection(c)
-					fmt.Fprintf(&b, " %d o : %x", size, ti.tag[abs:min(abs+size, len(ti.tag), abs+512)])
+		for i := 0; i < ti.NbStructs(); i++ {
+			e := ti.PosTableStructs() + i*structEntrySize
+			if sorte := u16(ti.Octets(), e+0x10); sorte != 1 && i32(ti.Octets(), e+0x18) == bloc {
+				c := i32(ti.Octets(), e+0x14)
+				fmt.Fprintf(&b, "%s[entree sorte %d, champ +%d, cible %d]", strings.Repeat("  ", prof), sorte, u32(ti.Octets(), e+0x1C), c)
+				if c >= 0 && c < ti.NbBlocs() {
+					abs, size := ti.BlockAbsSection(c)
+					fmt.Fprintf(&b, " %d o : %x", size, ti.Octets()[abs:min(abs+size, len(ti.Octets()), abs+512)])
 				}
 				b.WriteString("\n")
 			}
 		}
 		// Data references (0x14 o after the struct table: parent struct, ?, target block, field
 		// block, field offset) whose field lives in this block.
-		if h := sondeEnteteH(ti); h > 0 {
-			nRef := u32(ti.tag, h-0x14)
-			tab := ti.structTab + ti.structs*structEntrySize
-			for i := 0; i < nRef && tab+(i+1)*0x14 <= len(ti.tag); i++ {
+		if nRef := ti.NbRefsDonnees(); nRef > 0 {
+			tab := ti.PosTableStructs() + ti.NbStructs()*structEntrySize
+			for i := 0; i < nRef && tab+(i+1)*0x14 <= len(ti.Octets()); i++ {
 				e := tab + i*0x14
-				if i32(ti.tag, e+12) != bloc {
+				if i32(ti.Octets(), e+12) != bloc {
 					continue
 				}
-				c := i32(ti.tag, e+8)
-				fmt.Fprintf(&b, "%s[donnees champ +%d, cible %d]", strings.Repeat("  ", prof), u32(ti.tag, e+16), c)
-				if c >= 0 && c < ti.dataBlocks {
-					abs, size := ti.blockAbsSection(c)
-					fmt.Fprintf(&b, " %d o : %x", size, ti.tag[abs:min(abs+size, len(ti.tag), abs+512)])
+				c := i32(ti.Octets(), e+8)
+				fmt.Fprintf(&b, "%s[donnees champ +%d, cible %d]", strings.Repeat("  ", prof), u32(ti.Octets(), e+16), c)
+				if c >= 0 && c < ti.NbBlocs() {
+					abs, size := ti.BlockAbsSection(c)
+					fmt.Fprintf(&b, " %d o : %x", size, ti.Octets()[abs:min(abs+size, len(ti.Octets()), abs+512)])
 				}
 				b.WriteString("\n")
 			}
 		}
-		sous := ti.sousBlocsParOffset(bloc)
+		sous := ti.SousBlocsParOffset(bloc)
 		offs := make([]int, 0, len(sous))
 		for o := range sous {
 			offs = append(offs, o)
@@ -587,14 +588,14 @@ func TestSondeBlocsMateriau(t *testing.T) {
 		sort.Ints(offs)
 		for _, o := range offs {
 			c := sous[o]
-			if c < 0 || c >= ti.dataBlocks {
+			if c < 0 || c >= ti.NbBlocs() {
 				fmt.Fprintf(&b, "%s+%d -> (vide)\n", strings.Repeat("  ", prof), o)
 				continue
 			}
-			abs, size := ti.blockAbsSection(c)
-			sec := u16(ti.tag, ti.blockTab+c*blockEntrySize+6)
-			fin := min(abs+size, len(ti.tag), abs+1024)
-			fmt.Fprintf(&b, "%s+%d -> bloc %d, %d o, section %d : %x\n", strings.Repeat("  ", prof), o, c, size, sec, ti.tag[abs:fin])
+			abs, size := ti.BlockAbsSection(c)
+			sec := u16(ti.Octets(), ti.PosTableBlocs()+c*blockEntrySize+6)
+			fin := min(abs+size, len(ti.Octets()), abs+1024)
+			fmt.Fprintf(&b, "%s+%d -> bloc %d, %d o, section %d : %x\n", strings.Repeat("  ", prof), o, c, size, sec, ti.Octets()[abs:fin])
 			dump(ti, c, prof+1)
 		}
 	}
@@ -608,8 +609,8 @@ func TestSondeBlocsMateriau(t *testing.T) {
 			fmt.Fprintf(&b, "== %08x : %v\n", id, err)
 			continue
 		}
-		for _, ti := range tagCandidates(tag) {
-			offs, targets, err := ti.rootBlockRefs()
+		for _, ti := range himap.TagCandidates(tag) {
+			offs, targets, err := ti.RootBlockRefs()
 			if err != nil {
 				continue
 			}
@@ -618,8 +619,8 @@ func TestSondeBlocsMateriau(t *testing.T) {
 				if o != matOffPostprocess || targets[i] < 0 {
 					continue
 				}
-				abs, size := ti.blockAbs(targets[i])
-				fmt.Fprintf(&b, "postprocess %d o : %x\n", size, ti.tag[abs:abs+min(size, postprocessStride)])
+				abs, size := ti.BlockAbs(targets[i])
+				fmt.Fprintf(&b, "postprocess %d o : %x\n", size, ti.Octets()[abs:abs+min(size, postprocessStride)])
 				dump(ti, targets[i], 1)
 			}
 			break
@@ -630,21 +631,11 @@ func TestSondeBlocsMateriau(t *testing.T) {
 	}
 }
 
-// sondeEnteteH: the header byte H where tagCandidates found (headerSize, dataSize); 0 if none.
-func sondeEnteteH(ti tagInfo) int {
-	for h := tagHeaderScanFrom; h <= tagHeaderScanTo && h+8 <= len(ti.tag); h += 4 {
-		if u32(ti.tag, h) == ti.headerSize && u32(ti.tag, h+4) == ti.dataSize && u32(ti.tag, h-0x18) == ti.structs {
-			return h
-		}
-	}
-	return 0
-}
-
 // TestSondeAnimesDossier surveys the emitters of every GLB in the folder IT3D_SONDE_DOSSIER (the
 // weapon library, the first-person pieces), read through Recharge's module and the globals: how
 // many carry animated parameters, by shader and role.
 func TestSondeAnimesDossier(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -665,13 +656,13 @@ func TestSondeAnimesDossier(t *testing.T) {
 	}
 	mod := filepath.Join(racine, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module")
 	mats, _ := CheminsMateriaux(racine, mod)
-	idxMat, err := NewModuleIndex(mats...)
+	idxMat, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer idxMat.Close()
 	geo, _ := GeometrySearchPathMonde(racine, mod)
-	idxGeo, err := NewModuleIndex(geo...)
+	idxGeo, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -771,19 +762,19 @@ func TestSondeNomsShader(t *testing.T) {
 
 // sondePostprocess: the first postprocess of a mat tag and its function-parameter count (+60).
 func sondePostprocess(tag []byte) (postprocessLu, int) {
-	for _, ti := range tagCandidates(tag) {
-		offs, targets, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		offs, targets, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
 		for i, o := range offs {
 			if o == matOffPostprocess && targets[i] >= 0 {
-				abs, _ := ti.blockAbs(targets[i])
+				abs, _ := ti.BlockAbs(targets[i])
 				n := 0
 				if abs >= 0 && abs+64 <= len(tag) {
 					n = int(u32(tag, abs+60))
 				}
-				return ti.postprocess(targets[i]), n
+				return postprocess(ti, targets[i]), n
 			}
 		}
 	}

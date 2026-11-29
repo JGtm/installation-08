@@ -4,17 +4,20 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the `illum` shader's light on real weapon materials, against
+// the `illum` shader's light on real weapon materials, against
 // the values Ekur's `handle_illum` exports for them (materials/<id>.json `illum_info`, `textures`).
 
 import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestEmissifIllumArmes(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -23,7 +26,7 @@ func TestEmissifIllumArmes(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxMat, err := NewModuleIndex(mats...)
+	idxMat, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -32,7 +35,7 @@ func TestEmissifIllumArmes(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxGeo, err := NewModuleIndex(geo...)
+	idxGeo, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Skip(err)
 	}

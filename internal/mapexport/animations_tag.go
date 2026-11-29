@@ -17,9 +17,11 @@
 // (headerSize, dataSize) de l'en-tete, comme les comptes de dependances, blocs et structs.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
+import (
+	"fmt"
 
-import "fmt"
+	"github.com/JGtm/halo-infinite-map-images/himap"
+)
 
 // Liens de la struct-table.
 const (
@@ -41,7 +43,7 @@ type lienTag struct {
 
 // navigateurTag : les liens d'un tag rangés par bloc proprietaire et par sorte.
 type navigateurTag struct {
-	ti         tagInfo
+	ti         himap.TagInfo
 	blocs      map[int][]lienTag // TagBlock (type 1)
 	ressources map[int][]lienTag // ressources eclatees (type 3)
 	donnees    map[int][]lienTag // references de donnees
@@ -49,13 +51,13 @@ type navigateurTag struct {
 
 // nouveauNavigateur lit en une passe la struct-table et la table des references de donnees.
 func nouveauNavigateur(tag []byte) (*navigateurTag, error) {
-	ti, err := meilleurTagInfo(tag)
+	ti, err := himap.MeilleurTagInfo(tag)
 	if err != nil {
 		return nil, err
 	}
 	n := &navigateurTag{ti: ti, blocs: map[int][]lienTag{}, ressources: map[int][]lienTag{}, donnees: map[int][]lienTag{}}
-	for i := 0; i < ti.structs; i++ {
-		b := ti.structTab + i*structEntrySize
+	for i := 0; i < ti.NbStructs(); i++ {
+		b := ti.PosTableStructs() + i*structEntrySize
 		l := lienTag{champ: u32(tag, b+0x1C), cible: i32(tag, b+0x14)}
 		proprio := i32(tag, b+0x18)
 		switch u16(tag, b+0x10) {
@@ -65,13 +67,13 @@ func nouveauNavigateur(tag []byte) (*navigateurTag, error) {
 			n.ressources[proprio] = append(n.ressources[proprio], l)
 		}
 	}
-	h := ti.blockTab - enteteOffBlocsDepuisH - ti.deps*depEntrySize
+	h := ti.PosTableBlocs() - enteteOffBlocsDepuisH - ti.NbDeps()*depEntrySize
 	if h < enteteOffCompteRefs {
-		return nil, fmt.Errorf("tag header: block table at %#x, before the size pair", ti.blockTab)
+		return nil, fmt.Errorf("tag header: block table at %#x, before the size pair", ti.PosTableBlocs())
 	}
 	refs := u32(tag, h-enteteOffCompteRefs)
-	debut := ti.structTab + ti.structs*structEntrySize
-	if refs < 0 || debut+refs*refDonneesStride > ti.headerSize {
+	debut := ti.PosTableStructs() + ti.NbStructs()*structEntrySize
+	if refs < 0 || debut+refs*refDonneesStride > ti.TailleEntete() {
 		return nil, fmt.Errorf("data reference table (%d) outside the header", refs)
 	}
 	for i := 0; i < refs; i++ {
@@ -83,18 +85,18 @@ func nouveauNavigateur(tag []byte) (*navigateurTag, error) {
 }
 
 // racine rend le bloc de l'enregistrement racine du tag.
-func (n *navigateurTag) racine() (int, error) { return n.ti.rootBlockIndex() }
+func (n *navigateurTag) racine() (int, error) { return n.ti.RootBlockIndex() }
 
 // octets rend le contenu d'un data-block, ou nil hors bornes.
 func (n *navigateurTag) octets(bloc int) []byte {
-	if bloc < 0 || bloc >= n.ti.dataBlocks {
+	if bloc < 0 || bloc >= n.ti.NbBlocs() {
 		return nil
 	}
-	abs, taille := n.ti.blockAbsSection(bloc)
-	if abs < 0 || taille < 0 || abs+taille > len(n.ti.tag) {
+	abs, taille := n.ti.BlockAbsSection(bloc)
+	if abs < 0 || taille < 0 || abs+taille > len(n.ti.Octets()) {
 		return nil
 	}
-	return n.ti.tag[abs : abs+taille]
+	return n.ti.Octets()[abs : abs+taille]
 }
 
 // tagBlock rend le bloc du TagBlock que `proprio` porte au champ `champ`, -1 quand il est vide.

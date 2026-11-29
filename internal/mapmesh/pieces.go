@@ -23,7 +23,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // PieceTarget is one Spartan armor piece to build.
@@ -43,7 +43,7 @@ func BuildPiece(ctx context.Context, gameRoot string, t PieceTarget, path, gener
 		announce = func(Step) {}
 	}
 	announce(StepGeometry)
-	a, err := himap.OuvreArsenal(gameRoot, t.Module)
+	a, err := mapexport.OuvreArsenal(gameRoot, t.Module)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -52,18 +52,18 @@ func BuildPiece(ctx context.Context, gameRoot string, t PieceTarget, path, gener
 			slog.WarnContext(ctx, "closing arsenal", "err", cerr)
 		}
 	}()
-	r, err := a.OuvreArmurerie(himap.ModeSpartan)
+	r, err := a.OuvreArmurerie(mapexport.ModeSpartan)
 	if err != nil {
 		return Summary{}, err
 	}
-	key := himap.CleArmure{Region: t.Region, Permutation: t.Permutation}
+	key := mapexport.CleArmure{Region: t.Region, Permutation: t.Permutation}
 	m, err := r.Piece(ctx, key)
 	if err != nil {
 		return Summary{}, err
 	}
 	announce(StepWriting)
 	extras := map[string]any{"model": "spartan-piece", "region": fmt.Sprintf("%08x", t.Region), "permutation": fmt.Sprintf("%08x", t.Permutation), axesGLBKey: axesGLB}
-	n, err := writeFile(path, func(w io.Writer) error { return himap.EcritGLBPeau(w, m, generator, extras) })
+	n, err := writeFile(path, func(w io.Writer) error { return mapexport.EcritGLBPeau(w, m, generator, extras) })
 	if err != nil {
 		return Summary{}, err
 	}

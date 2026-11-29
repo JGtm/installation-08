@@ -11,14 +11,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestBuildFromTheInstalledGame extracts the beds of a Forge map and two native maps of the
 // installed game: each fallback is one quad Ogg loop of tens of seconds, the one of the zone
 // with the largest volume. The native map also carries its other loops and zone shapes.
 func TestBuildFromTheInstalledGame(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("no installed game: %v", err)
 	}

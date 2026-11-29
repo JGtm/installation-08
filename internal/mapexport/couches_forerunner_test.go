@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestBaseForerunner (LOCAL-CHANGE (infinite-theater-3d)): a level shader that declares the
+// TestBaseForerunner: a level shader that declares the
 // template's layer 2 but not its layer 1, and the Forerunner base names, gets that base under its
 // layer 2. The values are Origin's Forerunner Support C material (3481445988, shader 71c12c90).
 func TestBaseForerunner(t *testing.T) {

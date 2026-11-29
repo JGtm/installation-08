@@ -14,9 +14,8 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
-
-	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // BuildFirstPersonOptions names a first-person rig build's inputs.
@@ -35,7 +34,7 @@ type BuildFirstPersonOptions struct {
 func BuildFirstPerson(ctx context.Context, opts BuildFirstPersonOptions, out string, announce func(mapmesh.Step)) (mapmesh.Summary, error) {
 	gameRoot := opts.GameRoot
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return mapmesh.Summary{}, fmt.Errorf("game install: %w", err)
 		}

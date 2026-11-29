@@ -2,40 +2,40 @@
 
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // couleurTerrain choisit la couche avec texture couleur presente dans le plus de noeuds retenus.
-func couleurTerrain(idx *ModuleIndex, s sourceTerrain, noeuds []int) (Materiau, error) {
+func couleurTerrain(idx *himap.ModuleIndex, s sourceTerrain, noeuds []int) (Materiau, error) {
 	var vide Materiau
-	root, err := s.info.rootBlockIndex()
+	root, err := s.info.RootBlockIndex()
 	if err != nil {
 		return vide, err
 	}
-	palette := s.info.subBlockTarget(root, 0xac)
-	images := s.info.subBlockTarget(root, 0xc8)
-	partages := s.info.subBlockTarget(root, 0x104)
+	palette := s.info.SubBlockTarget(root, 0xac)
+	images := s.info.SubBlockTarget(root, 0xc8)
+	partages := s.info.SubBlockTarget(root, 0x104)
 	if palette < 0 || images < 0 || partages < 0 {
 		return vide, fmt.Errorf("terrain: palette absent")
 	}
-	pa, pn := s.info.blockAbs(palette)
-	ia, in := s.info.blockAbs(images)
-	sa, sn := s.info.blockAbs(partages)
-	tag := s.info.tag
+	pa, pn := s.info.BlockAbs(palette)
+	ia, in := s.info.BlockAbs(images)
+	sa, sn := s.info.BlockAbs(partages)
+	tag := s.info.Octets()
 	if pa < 0 || ia < 0 || sa < 0 || pa+pn > len(tag) || ia+in > len(tag) || sa+sn > len(tag) || pn%40 != 0 || in%32 != 0 || sn%44 != 0 {
 		return vide, fmt.Errorf("terrain: invalid palette")
 	}
 	comptes := make([]int, pn/40)
 	for _, node := range noeuds {
-		b := s.info.subBlockTarget(s.blocNoeuds, node*terrainPasNoeud)
+		b := s.info.SubBlockTarget(s.blocNoeuds, node*terrainPasNoeud)
 		if b < 0 {
 			continue
 		}
-		a, n := s.info.blockAbs(b)
+		a, n := s.info.BlockAbs(b)
 		if a < 0 || a+n > len(tag) {
 			continue
 		}
@@ -61,7 +61,7 @@ func couleurTerrain(idx *ModuleIndex, s sourceTerrain, noeuds []int) (Materiau, 
 		}
 		id := idReference(tag, ia+ref*32+4)
 		g, _, ok := idx.Lookup(id)
-		if !ok || g != GroupeBitmap {
+		if !ok || g != himap.GroupeBitmap {
 			continue
 		}
 		if meilleur < 0 || comptes[i] > comptes[meilleur] {

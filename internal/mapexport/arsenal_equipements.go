@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — arsenal_equipements.go [LOCAL-CHANGE (infinite-theater-3d)]: the model of an
+// Package mapexport — arsenal_equipements.go: the model of an
 // equipment object (`eqip`), for the 3D viewer's model library.
 //
 // The pickup object of an equipment (the one the film creates on the ground or on a power-up pad,

@@ -4,7 +4,7 @@
 
 package mapexport
 
-// effet_arme_gamefiles_test.go (LOCAL-CHANGE (infinite-theater-3d)) — the Shock Rifle's idle
+// effet_arme_gamefiles_test.go — the Shock Rifle's idle
 // electricity, read from the installed game: effect 1e471031, its six particles, their shaders
 // and meshes.
 
@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 
 func ouvreArsenalChoc(t *testing.T) *Arsenal {
 	t.Helper()
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}

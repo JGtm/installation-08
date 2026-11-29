@@ -2,13 +2,15 @@
 
 //go:build gamefiles
 
-// LOCAL-CHANGE (infinite-theater-3d): covers couplesAuGrapheDesDependances.
+// covers couplesAuGrapheDesDependances.
 
 package mapexport
 
 import (
 	"context"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestVestigePremierePersonne: the Vestige Carbine's inline FP graph reference (78912884) is
@@ -28,7 +30,7 @@ func TestVestigePremierePersonne(t *testing.T) {
 		t.Fatal(err)
 	}
 	brasRaw, _ := a.geo.Extract(bras.Mode)
-	osBras, _ := ModeNodes(brasRaw)
+	osBras, _ := himap.ModeNodes(brasRaw)
 	gs, err := a.GraphesDepuis(context.Background(), s.Graphe)
 	if err != nil {
 		t.Fatal(err)

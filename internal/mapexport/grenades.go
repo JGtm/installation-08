@@ -10,11 +10,11 @@
 // reference `proj` de son element.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeReglagesGrenades : le groupe du tag des reglages des grenades.
@@ -37,7 +37,7 @@ func (a *Arsenal) Grenade(ctx context.Context, rang int) (*MaillageMonde, error)
 }
 
 // ProjectilesDeGrenade rend le projectile de chaque type de grenade, par rang.
-// LOCAL-CHANGE: exported for the effects the projectile carries (infinite-theater-3d, weapons library).
+// Exported for the effects the projectile carries (the weapons library).
 func (a *Arsenal) ProjectilesDeGrenade() ([]uint32, error) { return a.projectilesDeGrenade() }
 
 // projectilesDeGrenade rend le projectile de chaque type de grenade, par rang.
@@ -51,11 +51,11 @@ func (a *Arsenal) projectilesDeGrenade() ([]uint32, error) {
 		return nil, fmt.Errorf("grenade settings: %w", err)
 	}
 	projs := map[uint32]bool{}
-	for _, d := range dependancesDuGroupe(raw, GroupeProjectile) {
+	for _, d := range himap.DependancesDuGroupe(raw, GroupeProjectile) {
 		projs[d] = true
 	}
-	for _, ti := range tagCandidates(raw) {
-		if out := ti.projectilesParElement(projs); len(out) > 0 {
+	for _, ti := range himap.TagCandidates(raw) {
+		if out := projectilesParElement(ti, projs); len(out) > 0 {
 			return out, nil
 		}
 	}
@@ -64,23 +64,23 @@ func (a *Arsenal) projectilesDeGrenade() ([]uint32, error) {
 
 // projectilesParElement cherche, parmi les blocs du bloc racine, le premier dont chaque element
 // reference un projectile de `projs`, et rend la premiere reference de chaque element.
-func (ti tagInfo) projectilesParElement(projs map[uint32]bool) []uint32 {
-	ri, err := ti.rootBlockIndex()
+func projectilesParElement(ti himap.TagInfo, projs map[uint32]bool) []uint32 {
+	ri, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil
 	}
-	rAbs, _ := ti.blockAbs(ri)
-	offs, targets, err := ti.rootBlockRefs()
+	rAbs, _ := ti.BlockAbs(ri)
+	offs, targets, err := ti.RootBlockRefs()
 	if err != nil {
 		return nil
 	}
 	for i, off := range offs {
-		n := u32(ti.tag, rAbs+off+tagBlockCountOffset)
-		abs, size := ti.blockAbs(targets[i])
-		if n <= 0 || size <= 0 || size%n != 0 || abs+size > len(ti.tag) {
+		n := u32(ti.Octets(), rAbs+off+tagBlockCountOffset)
+		abs, size := ti.BlockAbs(targets[i])
+		if n <= 0 || size <= 0 || size%n != 0 || abs+size > len(ti.Octets()) {
 			continue
 		}
-		if out := premiersProjectiles(ti.tag[abs:abs+size], n, projs); out != nil {
+		if out := premiersProjectiles(ti.Octets()[abs:abs+size], n, projs); out != nil {
 			return out
 		}
 	}

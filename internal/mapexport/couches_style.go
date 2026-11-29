@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — couches_style.go : LOCAL-CHANGE (infinite-theater-3d).
+// Package mapexport — couches_style.go :.
 //
 // Copyright (c) 2026 The Halo Archive (ekur, GPL-3.0-or-later), ported to AGPL-3.0.
 //
@@ -34,28 +34,30 @@ package mapexport
 import (
 	"encoding/binary"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // LecteurStyles rend le tag de style (mwsy, mwpl ou mwsw) d'un GlobalID, false quand l'id est
 // absent des modules.
-type LecteurStyles func(id uint32) (tagInfo, bool)
+type LecteurStyles func(id uint32) (himap.TagInfo, bool)
 
 // lecteurStyles lit chaque tag de style une fois dans les modules de materiaux.
-func lecteurStyles(idx *ModuleIndex) LecteurStyles {
+func lecteurStyles(idx *himap.ModuleIndex) LecteurStyles {
 	type cache struct {
-		ti tagInfo
+		ti himap.TagInfo
 		ok bool
 	}
 	lus := map[uint32]cache{}
-	return func(id uint32) (tagInfo, bool) {
+	return func(id uint32) (himap.TagInfo, bool) {
 		if c, deja := lus[id]; deja {
 			return c.ti, c.ok
 		}
 		var c cache
 		if g, _, ok := idx.Lookup(id); ok && (g == "mwsy" || g == "mwpl" || g == "mwsw") {
 			if tag, err := idx.Extract(id); err == nil {
-				for _, ti := range tagCandidates(tag) {
-					if _, _, err := ti.rootBlockRefs(); err == nil {
+				for _, ti := range himap.TagCandidates(tag) {
+					if _, _, err := ti.RootBlockRefs(); err == nil {
 						c = cache{ti: ti, ok: true}
 						break
 					}
@@ -218,16 +220,16 @@ var sourceZone = [zonesMax]SourcePoids{poidsAucun, poidsMasque0R, poidsMasque0V,
 
 // blocRacine rend les entrees d'un FieldBlock declare a off de la racine de ti ; le count vit
 // a +16 de la reference (tagBlockCountOffset).
-func blocRacine(ti tagInfo, off, stride int) (abs, n, cible int, ok bool) {
-	rb, err := ti.rootBlockIndex()
+func blocRacine(ti himap.TagInfo, off, stride int) (abs, n, cible int, ok bool) {
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return 0, 0, 0, false
 	}
-	rAbs, rSize := ti.blockAbs(rb)
+	rAbs, rSize := ti.BlockAbs(rb)
 	if rAbs < 0 || off+tagBlockCountOffset+4 > rSize {
 		return 0, 0, 0, false
 	}
-	offs, targets, err := ti.rootBlockRefs()
+	offs, targets, err := ti.RootBlockRefs()
 	if err != nil {
 		return 0, 0, 0, false
 	}
@@ -235,9 +237,9 @@ func blocRacine(ti tagInfo, off, stride int) (abs, n, cible int, ok bool) {
 		if o != off {
 			continue
 		}
-		n = u32(ti.tag, rAbs+off+tagBlockCountOffset)
-		a, s := ti.blockAbs(targets[i])
-		if a < 0 || n == 0 || s != n*stride || a+s > len(ti.tag) {
+		n = u32(ti.Octets(), rAbs+off+tagBlockCountOffset)
+		a, s := ti.BlockAbs(targets[i])
+		if a < 0 || n == 0 || s != n*stride || a+s > len(ti.Octets()) {
 			return 0, 0, 0, false
 		}
 		return a, n, targets[i], true
@@ -248,20 +250,20 @@ func blocRacine(ti tagInfo, off, stride int) (abs, n, cible int, ok bool) {
 // blocEmboite rend les entrees d'un FieldBlock a champ dans l'entree de parent (bloc dont le
 // debut est parentAbs) ; son index de bloc vient de la table des structures (sousBlocsParOffset,
 // cles relatives au debut du bloc parent).
-func blocEmboite(ti tagInfo, parent, parentAbs, rec, champ, stride int) (abs, n, cible int, ok bool) {
-	if rec+champ+tagBlockCountOffset+4 > len(ti.tag) {
+func blocEmboite(ti himap.TagInfo, parent, parentAbs, rec, champ, stride int) (abs, n, cible int, ok bool) {
+	if rec+champ+tagBlockCountOffset+4 > len(ti.Octets()) {
 		return 0, 0, 0, false
 	}
-	nCount := u32(ti.tag, rec+champ+tagBlockCountOffset)
+	nCount := u32(ti.Octets(), rec+champ+tagBlockCountOffset)
 	if nCount == 0 {
 		return 0, 0, 0, false
 	}
-	bloc, ok := ti.sousBlocsParOffset(parent)[rec-parentAbs+champ]
+	bloc, ok := ti.SousBlocsParOffset(parent)[rec-parentAbs+champ]
 	if !ok {
 		return 0, 0, 0, false
 	}
-	a, s := ti.blockAbs(bloc)
-	if a < 0 || s != nCount*stride || a+s > len(ti.tag) {
+	a, s := ti.BlockAbs(bloc)
+	if a < 0 || s != nCount*stride || a+s > len(ti.Octets()) {
 		return 0, 0, 0, false
 	}
 	return a, nCount, bloc, true
@@ -282,7 +284,7 @@ type regionStyle struct {
 
 // styleResolu : the style a material draws: its palette, regions and grime.
 type styleResolu struct {
-	palette        tagInfo
+	palette        himap.TagInfo
 	regions        map[uint32]regionStyle
 	salete         uint32
 	quantiteSalete float32
@@ -302,24 +304,24 @@ func resoutStyle(sid uint32, styles LecteurStyles) (styleResolu, bool) {
 	}
 	i0 := 0
 	for i := 0; i < nS; i++ {
-		if uint32(u32(mt.tag, so+i*mwsyTailleStyle)) == styleDefaut {
+		if uint32(u32(mt.Octets(), so+i*mwsyTailleStyle)) == styleDefaut {
 			i0 = i
 			break
 		}
 	}
 	st := so + i0*mwsyTailleStyle
-	if r.palette, ok = styles(uint32(u32(mt.tag, st+mwsyOffPalette))); !ok {
+	if r.palette, ok = styles(uint32(u32(mt.Octets(), st+mwsyOffPalette))); !ok {
 		return r, false
 	}
-	r.salete = uint32(u32(mt.tag, st+mwsyOffSalete))
-	r.quantiteSalete = f32limite(mt.tag, st+mwsyOffQuantite)
+	r.salete = uint32(u32(mt.Octets(), st+mwsyOffSalete))
+	r.quantiteSalete = f32limite(mt.Octets(), st+mwsyOffQuantite)
 	conversions := map[uint32][]uint32{}
 	if qo, nQ, cibleQ, ok := blocRacine(mt, mwsyOffRegions, mwsyTailleRegion); ok {
 		for i := 0; i < nQ; i++ {
 			qe := qo + i*mwsyTailleRegion
 			io, ni, _, _ := blocEmboite(mt, cibleQ, qo, qe, mwsyOffIntentions, 4)
 			for k := 0; k < ni; k++ {
-				conversions[uint32(u32(mt.tag, qe))] = append(conversions[uint32(u32(mt.tag, qe))], uint32(u32(mt.tag, io+k*4)))
+				conversions[uint32(u32(mt.Octets(), qe))] = append(conversions[uint32(u32(mt.Octets(), qe))], uint32(u32(mt.Octets(), io+k*4)))
 			}
 		}
 	}
@@ -330,13 +332,13 @@ func resoutStyle(sid uint32, styles LecteurStyles) (styleResolu, bool) {
 	}
 	for i := 0; i < nR; i++ {
 		re := ro + i*mwsyTailleStyleR
-		nom := uint32(u32(mt.tag, re))
+		nom := uint32(u32(mt.Octets(), re))
 		reg := regionStyle{parIntention: map[uint32]coucheRegion{}}
 		if lo, nL, _, ok := blocEmboite(mt, cibleR, ro, re, mwsyOffCouches, mwsyTailleCouche); ok {
 			reg.n = nL
 			conv := conversions[nom]
 			for l := 0; l < nL; l++ {
-				c := coucheRegion{nom: uint32(u32(mt.tag, lo+l*mwsyTailleCouche+mwsyOffNomCouche)), rang: l}
+				c := coucheRegion{nom: uint32(u32(mt.Octets(), lo+l*mwsyTailleCouche+mwsyOffNomCouche)), rang: l}
 				cle := c.nom
 				if l < len(conv) {
 					cle = conv[l]
@@ -381,8 +383,8 @@ func (r styleResolu) echantillon(nom uint32) (ech, couleur uint32, ok bool) {
 	}
 	for i := 0; i < nP; i++ {
 		pe := po + i*mwplTailleSwatch
-		if uint32(u32(r.palette.tag, pe)) == nom {
-			return uint32(u32(r.palette.tag, pe+mwplOffSwatch)), uint32(u32(r.palette.tag, pe+mwplOffCouleur)), true
+		if uint32(u32(r.palette.Octets(), pe)) == nom {
+			return uint32(u32(r.palette.Octets(), pe+mwplOffSwatch)), uint32(u32(r.palette.Octets(), pe+mwplOffCouleur)), true
 		}
 	}
 	return 0, 0, false
@@ -392,18 +394,18 @@ func (r styleResolu) echantillon(nom uint32) (ech, couleur uint32, ok bool) {
 // couches (nil quand le materiau ne porte pas de style lisible ou aucune zone allumee), pour
 // une base transparente sur un ASG sa decoupe, et ses zones (nil sans style lisible). rAbs est le debut du bloc racine du materiau
 // (le count du style_info y est, a styleOffRef+16).
-func couchesStyle(ti tagInfo, rAbs, abs, size int, styles LecteurStyles, p parametresStyle) (*Couches, *Decoupe, *ZonesStyle) {
-	n := u32(ti.tag, rAbs+styleOffRef+tagBlockCountOffset)
-	if n == 0 || size != n*styleTaille || abs+size > len(ti.tag) {
+func couchesStyle(ti himap.TagInfo, rAbs, abs, size int, styles LecteurStyles, p parametresStyle) (*Couches, *Decoupe, *ZonesStyle) {
+	n := u32(ti.Octets(), rAbs+styleOffRef+tagBlockCountOffset)
+	if n == 0 || size != n*styleTaille || abs+size > len(ti.Octets()) {
 		return nil, nil, nil
 	}
 	e := abs
-	sid := uint32(u32(ti.tag, e+styleOffStyle))
-	region := uint32(u32(ti.tag, e+styleOffRegion))
+	sid := uint32(u32(ti.Octets(), e+styleOffStyle))
+	region := uint32(u32(ti.Octets(), e+styleOffRegion))
 	if sid == 0 {
 		return nil, nil, nil
 	}
-	nZones := map[byte]int{0: 1, 1: 4, 2: 7}[ti.tag[e+styleOffSupportees]]
+	nZones := map[byte]int{0: 1, 1: 4, 2: 7}[ti.Octets()[e+styleOffSupportees]]
 	if nZones == 0 {
 		return nil, nil, nil
 	}
@@ -422,7 +424,7 @@ func couchesStyle(ti tagInfo, rAbs, abs, size int, styles LecteurStyles, p param
 			continue // no mask texture: the zone's weight is 0, whatever paints it
 		}
 		zn := zoneStyle{numero: z, source: src}
-		if c, ok := st.zone(region, uint32(u32(ti.tag, e+styleOffIntention+4*z)), z); ok {
+		if c, ok := st.zone(region, uint32(u32(ti.Octets(), e+styleOffIntention+4*z)), z); ok {
 			if ech, couleur, ok := st.echantillon(c.nom); ok {
 				if k, ok := echantillonBrut(styles, ech, couleur); ok {
 					zn.k = &k
@@ -439,7 +441,7 @@ func couchesStyle(ti tagInfo, rAbs, abs, size int, styles LecteurStyles, p param
 		}
 	}
 	var d *Decoupe
-	if intentionsTransparentes[int32(u32(ti.tag, e+styleOffIntention))] && p.asg != 0 {
+	if intentionsTransparentes[int32(u32(ti.Octets(), e+styleOffIntention))] && p.asg != 0 {
 		zs.decoupe = true
 	}
 	c := zs.couches(nil)
@@ -583,16 +585,16 @@ func echantillonBrut(styles LecteurStyles, ech, couleur uint32) (Couche, bool) {
 	if !ok {
 		return Couche{}, false
 	}
-	rb, err := wt.rootBlockIndex()
+	rb, err := wt.RootBlockIndex()
 	if err != nil {
 		return Couche{}, false
 	}
-	ra, rs := wt.blockAbs(rb)
-	if ra < 0 || rs < 0xA8 || ra+rs > len(wt.tag) {
+	ra, rs := wt.BlockAbs(rb)
+	if ra < 0 || rs < 0xA8 || ra+rs > len(wt.Octets()) {
 		return Couche{}, false
 	}
-	degrade := uint32(u32(wt.tag, ra+mwswOffDegrade))
-	normale := uint32(u32(wt.tag, ra+mwswOffNormale))
+	degrade := uint32(u32(wt.Octets(), ra+mwswOffDegrade))
+	normale := uint32(u32(wt.Octets(), ra+mwswOffNormale))
 	if degrade == 0 || (degrade == degradeVide && normale == normaleVide) {
 		return Couche{}, false
 	}
@@ -602,7 +604,7 @@ func echantillonBrut(styles LecteurStyles, ech, couleur uint32) (Couche, bool) {
 	}
 	ve := -1
 	for k := 0; k < nV; k++ {
-		if uint32(u32(wt.tag, vo+k*mwswTailleVar)) == couleur {
+		if uint32(u32(wt.Octets(), vo+k*mwswTailleVar)) == couleur {
 			ve = vo + k*mwswTailleVar
 			break
 		}
@@ -618,19 +620,19 @@ func echantillonBrut(styles LecteurStyles, ech, couleur uint32) (Couche, bool) {
 		Sorte:       CoucheDegrade,
 		IndiceRouge: true,
 		Bitmap:      degrade,
-		Transfo:     transfoEchantillon(wt.tag, ra+mwswOffTransfo),
+		Transfo:     transfoEchantillon(wt.Octets(), ra+mwswOffTransfo),
 		Opacite:     1,
-		Haut:        rgb32(wt.tag, ve+mwswOffHaut),
-		Milieu:      rgb32(wt.tag, ve+mwswOffMilieu),
-		Bas:         rgb32(wt.tag, ve+mwswOffBas),
+		Haut:        rgb32(wt.Octets(), ve+mwswOffHaut),
+		Milieu:      rgb32(wt.Octets(), ve+mwswOffMilieu),
+		Bas:         rgb32(wt.Octets(), ve+mwswOffBas),
 	}
 	if normale != 0 && normale != normaleVide {
-		k.Normale, k.TransfoNormale = normale, transfoEchantillon(wt.tag, ra+mwswOffTransfoN)
+		k.Normale, k.TransfoNormale = normale, transfoEchantillon(wt.Octets(), ra+mwswOffTransfoN)
 	}
 	k.Matiere = &MatiereCouche{
-		Blanc: f32limite(wt.tag, ra+mwswOffRugW),
-		Noir:  f32limite(wt.tag, ra+mwswOffRugN),
-		Metal: f32limite(wt.tag, ra+mwswOffMetal),
+		Blanc: f32limite(wt.Octets(), ra+mwswOffRugW),
+		Noir:  f32limite(wt.Octets(), ra+mwswOffRugN),
+		Metal: f32limite(wt.Octets(), ra+mwswOffMetal),
 	}
 	return k, true
 }

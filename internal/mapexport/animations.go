@@ -25,8 +25,6 @@
 // emplacements (animations_codec.go).
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"errors"
 	"fmt"
@@ -137,8 +135,7 @@ type membreRessource struct {
 	images, noeuds int
 	tailles        [sectionsParMembre]int
 	blob           []byte
-	// functions: the member's animation function list (LOCAL-CHANGE (infinite-theater-3d),
-	// animation_functions.go), nil without one.
+	// functions: the member's animation function list (animation_functions.go), nil without one.
 	functions []byte
 }
 

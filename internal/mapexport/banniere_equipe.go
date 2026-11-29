@@ -22,13 +22,13 @@
 // bloc et refuse plutot que de deviner.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // ErrSansBanniere : l'arme n'attache aucun effet de banniere lisible.
@@ -65,11 +65,11 @@ type BanniereEquipe struct {
 	// Marqueur : la position du marqueur des effets, repere du modele, axes Halo.
 	Marqueur   [3]float64
 	Tissu      CoucheBanniere
-	ImageTissu Texture
+	ImageTissu himap.Texture
 	Embleme    CoucheBanniere
 	// Emblemes : l'image de l'embleme de chaque equipe, rang = couche du tableau choisie par le
 	// selecteur de son effet ; vide quand aucun effet ne porte d'embleme.
-	Emblemes []Texture
+	Emblemes []himap.Texture
 }
 
 // Disposition de l'effet (lue, cf. en-tete).
@@ -109,7 +109,7 @@ type emetteur struct {
 // l'embleme de chaque equipe. ErrSansBanniere quand aucun effet n'en porte.
 func (a *Arsenal) BanniereEquipe(weap uint32, attaches []AttacheEffet) (*BanniereEquipe, error) {
 	b := &BanniereEquipe{}
-	parCouche := map[int]Texture{}
+	parCouche := map[int]himap.Texture{}
 	tissuLu := false
 	for _, at := range attaches {
 		ems, err := a.emetteursProches(at.Effet)
@@ -146,23 +146,23 @@ func (a *Arsenal) emetteursProches(id uint32) ([]emetteur, error) {
 	if err != nil {
 		return nil, err
 	}
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return nil, err
 	}
-	rb, err := ti.rootBlockIndex()
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, err
 	}
-	niveaux := ti.subBlockTarget(rb, effeOffNiveaux)
-	evts := ti.subBlockTarget(niveaux, effeOffEvenements)
+	niveaux := ti.SubBlockTarget(rb, effeOffNiveaux)
+	evts := ti.SubBlockTarget(niveaux, effeOffEvenements)
 	if niveaux < 0 || evts < 0 {
 		return nil, fmt.Errorf("himap: effect %08x without an event", id)
 	}
-	_, taille := ti.blockAbs(evts)
+	_, taille := ti.BlockAbs(evts)
 	var out []emetteur
 	for e := 0; e < taille/effeTailleEvenement; e++ {
-		sys := ti.subBlockTarget(evts, e*effeTailleEvenement+effeOffSystemes)
+		sys := ti.SubBlockTarget(evts, e*effeTailleEvenement+effeOffSystemes)
 		if sys < 0 {
 			continue
 		}
@@ -172,16 +172,16 @@ func (a *Arsenal) emetteursProches(id uint32) ([]emetteur, error) {
 }
 
 // emetteursDuBloc lit le premier emetteur de chaque systeme du bloc `sys`.
-func (a *Arsenal) emetteursDuBloc(ti tagInfo, sys int) []emetteur {
-	abs, taille := ti.blockAbs(sys)
+func (a *Arsenal) emetteursDuBloc(ti himap.TagInfo, sys int) []emetteur {
+	abs, taille := ti.BlockAbs(sys)
 	var out []emetteur
 	for s := 0; s < taille/effeTailleSysteme && s < niveauxEmetteurMaxi; s++ {
-		em := ti.subBlockTarget(sys, s*effeTailleSysteme+effeOffEmetteurs)
-		eabs, etaille := ti.blockAbs(em)
-		if em < 0 || etaille < effeTailleEmetteur || eabs+effeTailleEmetteur > len(ti.tag) {
+		em := ti.SubBlockTarget(sys, s*effeTailleSysteme+effeOffEmetteurs)
+		eabs, etaille := ti.BlockAbs(em)
+		if em < 0 || etaille < effeTailleEmetteur || eabs+effeTailleEmetteur > len(ti.Octets()) {
 			continue
 		}
-		f := func(o int) float64 { return float64(f32Brut(ti.tag, eabs+o)) }
+		f := func(o int) float64 { return float64(f32Brut(ti.Octets(), eabs+o)) }
 		e := emetteur{
 			couche: CoucheBanniere{
 				Largeur:  2 * f(emetOffTaille) * f(emetOffEchelleX),
@@ -192,10 +192,10 @@ func (a *Arsenal) emetteursDuBloc(ti tagInfo, sys int) []emetteur {
 			},
 			selecteur: f(emetOffSelecteur),
 		}
-		prt := uint32(u32(ti.tag, abs+s*effeTailleSysteme+effeOffParticule))
+		prt := uint32(u32(ti.Octets(), abs+s*effeTailleSysteme+effeOffParticule))
 		if raw, err := a.geo.Extract(prt); err == nil {
 			e.couche.Additif = melangeDeParticule(raw) == melangeAdditifAlpha
-			e.images = dependancesDuGroupe(raw, GroupeBitmap)
+			e.images = himap.DependancesDuGroupe(raw, himap.GroupeBitmap)
 			if melangeDeParticule(raw) != melangeAlpha && !e.couche.Additif {
 				continue
 			}
@@ -207,63 +207,63 @@ func (a *Arsenal) emetteursDuBloc(ti tagInfo, sys int) []emetteur {
 
 // melangeDeParticule : le mode de melange de la particule `prt3` (octet bas du champ), -1 illisible.
 func melangeDeParticule(raw []byte) int {
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return -1
 	}
-	rb, err := ti.rootBlockIndex()
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return -1
 	}
-	abs, taille := ti.blockAbs(rb)
+	abs, taille := ti.BlockAbs(rb)
 	if taille < prt3OffMelange+4 {
 		return -1
 	}
-	return int(ti.tag[abs+prt3OffMelange])
+	return int(ti.Octets()[abs+prt3OffMelange])
 }
 
 // tissuDe : la couche du tissu (melange alpha, ancree par son bord) et la premiere image de son
 // tableau couleur.
-func (a *Arsenal) tissuDe(ems []emetteur) (CoucheBanniere, Texture, bool) {
+func (a *Arsenal) tissuDe(ems []emetteur) (CoucheBanniere, himap.Texture, bool) {
 	for _, e := range ems {
 		if e.couche.Additif || math.Abs(e.couche.Pivot[0]) < selecteurMinimal || e.selecteur > selecteurMinimal {
 			continue
 		}
 		for _, id := range e.images {
-			if p, format, ok := a.profondeurBitmap(id); ok && p > 1 && !estNormale(format) {
-				img, err := LitBitmap(a.geo, id, tailleImageBanniere)
+			if p, format, ok := himap.ProfondeurBitmap(a.geo, id); ok && p > 1 && !estNormale(format) {
+				img, err := himap.LitBitmap(a.geo, id, tailleImageBanniere)
 				if err == nil {
 					return e.couche, img, true
 				}
 			}
 		}
 	}
-	return CoucheBanniere{}, Texture{}, false
+	return CoucheBanniere{}, himap.Texture{}, false
 }
 
 // emblemeDe : la couche de l'embleme (emetteur a selecteur) et l'image de la couche choisie.
-func (a *Arsenal) emblemeDe(ems []emetteur) (CoucheBanniere, int, Texture, bool) {
+func (a *Arsenal) emblemeDe(ems []emetteur) (CoucheBanniere, int, himap.Texture, bool) {
 	for _, e := range ems {
 		if e.selecteur <= selecteurMinimal {
 			continue
 		}
 		for _, id := range e.images {
-			p, _, ok := a.profondeurBitmap(id)
+			p, _, ok := himap.ProfondeurBitmap(a.geo, id)
 			if !ok || p < profondeurEmblemeMin {
 				continue
 			}
 			couche := int(math.Floor(e.selecteur * float64(p)))
-			img, err := LitCoucheBitmap(a.geo, id, couche, tailleImageBanniere)
+			img, err := himap.LitCoucheBitmap(a.geo, id, couche, tailleImageBanniere)
 			if err == nil {
 				return e.couche, couche, img, true
 			}
 		}
 	}
-	return CoucheBanniere{}, 0, Texture{}, false
+	return CoucheBanniere{}, 0, himap.Texture{}, false
 }
 
 // estNormale : un format a deux canaux (RG8, RG8S, BC5, BC5S), celui des cartes de normales.
-// LOCAL-CHANGE (infinite-theater-3d): the engine format values (bitm.xml names in
+// the engine format values (bitm.xml names in
 // ../bitmapdecode) of the four formats the removed bcn table mapped to them.
 func estNormale(format int) bool {
 	switch format {
@@ -279,8 +279,8 @@ func (a *Arsenal) marqueurDeLArme(weap, nom uint32) ([3]float64, bool) {
 	if err != nil {
 		return [3]float64{}, false
 	}
-	id, groupe, ok := RefModeleVehicule(context.Background(), a.geo, raw)
-	if !ok || groupe != GroupeMode {
+	id, groupe, ok := himap.RefModeleVehicule(context.Background(), a.geo, raw)
+	if !ok || groupe != himap.GroupeMode {
 		return [3]float64{}, false
 	}
 	mode, err := a.geo.Extract(id)

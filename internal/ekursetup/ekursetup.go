@@ -25,6 +25,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/ekurport"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 	"github.com/llampwall/infinite-theater-3d/internal/safefs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 )
@@ -82,13 +83,13 @@ const LogName = "setup.log"
 
 // ResolveGameRoot is the game deploy folder the port reads: the explicit folder when one
 // is given (it must exist), else the install the rest of the program auto-detects
-// (himap.DeployRoot: LEVELUP_HALO_DEPLOY, then the Steam libraries, then the Xbox app
+// (gameroot.DeployRoot: LEVELUP_HALO_DEPLOY, then the Steam libraries, then the Xbox app
 // folders). It is the same root every one-time build opens its modules under
 // (<deploy>/pc/..., <deploy>/any/...).
 func ResolveGameRoot(explicit string) (string, error) {
 	root := explicit
 	if root == "" {
-		found, err := himap.DeployRoot()
+		found, err := gameroot.DeployRoot()
 		if err != nil {
 			return "", ErrNoGame
 		}

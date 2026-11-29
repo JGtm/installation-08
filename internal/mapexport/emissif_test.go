@@ -9,6 +9,8 @@ import (
 	"image"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 func constantesAvec(taille int, valeurs map[int]float32) []byte {
@@ -40,7 +42,7 @@ func TestEmissifDuShader(t *testing.T) {
 	if e := emissifDuShader(0x12345678, illum); e != nil {
 		t.Fatalf("shader inconnu : %+v", e)
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): illum, the BR75's light strip (Ekur's export).
+	// illum, the BR75's light strip (Ekur's export).
 	bande := constantesAvec(112, map[int]float32{0: 9, 12: 9, 32: 0, 36: 0.178, 40: 1, 44: 5})
 	if e := emissifDuShader(shaderIllum, bande); e == nil || e.Couleur != [3]float32{0, 0.178, 1} || e.Force != 5 {
 		t.Fatalf("illum : %+v", e)
@@ -48,7 +50,7 @@ func TestEmissifDuShader(t *testing.T) {
 	if e := emissifDuShader(shaderIllum, constantesAvec(112, map[int]float32{32: 1, 36: 1, 40: 1})); e != nil {
 		t.Fatalf("illum eteint : %+v", e)
 	}
-	// energie (LOCAL-CHANGE (infinite-theater-3d)): force seule, couleur dans la carte de teinte.
+	// energie: force seule, couleur dans la carte de teinte.
 	energie := constantesAvec(96, map[int]float32{92: 20})
 	if e := emissifDuShader(shaderEnergie, energie); e == nil || e.Couleur != [3]float32{1, 1, 1} || e.Force != 20 {
 		t.Fatalf("energie : %+v", e)
@@ -61,14 +63,14 @@ func TestEmissifDuShader(t *testing.T) {
 	}
 }
 
-// TestBitmapEmissifIllum (LOCAL-CHANGE (infinite-theater-3d)): illum's light is its color map.
+// TestBitmapEmissifIllum: illum's light is its color map.
 func TestBitmapEmissifIllum(t *testing.T) {
 	if got := bitmapEmissif(shaderIllum, map[int]uint32{0: 0xC, 48: 10098}); got != 0xC {
 		t.Fatalf("illum : %#x", got)
 	}
 }
 
-// TestBitmapEmissifEnergie (LOCAL-CHANGE (infinite-theater-3d)): the energy shader's tint map
+// TestBitmapEmissifEnergie: the energy shader's tint map
 // sits at its slot 68.
 func TestBitmapEmissifEnergie(t *testing.T) {
 	if got := bitmapEmissif(shaderEnergie, map[int]uint32{68: 0x2756, 32: 0x2772}); got != 0x2756 {
@@ -76,7 +78,7 @@ func TestBitmapEmissifEnergie(t *testing.T) {
 	}
 }
 
-// TestEmissifParNoms (LOCAL-CHANGE (infinite-theater-3d)): the forms read by parameter names,
+// TestEmissifParNoms: the forms read by parameter names,
 // with the layouts of Streets' holographic sign shader (6eb5a1b6) and neon shader (14f680a0).
 func TestEmissifParNoms(t *testing.T) {
 	enseigne := ParametresShader{nomScanlineMapTexture: 1, nomParallaxDepth: 52, nomEmissiveMapTexture: 0,
@@ -116,20 +118,20 @@ func TestEmissifParNoms(t *testing.T) {
 	}
 }
 
-// TestCouleurFoisAlpha (LOCAL-CHANGE (infinite-theater-3d)): a see-through emitter's picture.
+// TestCouleurFoisAlpha: a see-through emitter's picture.
 func TestCouleurFoisAlpha(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 2, 1))
 	copy(img.Pix, []uint8{200, 100, 50, 255, 200, 100, 50, 0})
-	got := couleurFoisAlpha(Texture{Image: img})
+	got := couleurFoisAlpha(himap.Texture{Image: img})
 	if !bytes.Equal(got.Pix, []uint8{200, 100, 50, 255, 0, 0, 0, 255}) {
 		t.Fatalf("pixels : %v", got.Pix)
 	}
-	if got := couleurFoisAlpha(Texture{Image: img, Monocanal: true}); !bytes.Equal(got.Pix, []uint8{200, 100, 50, 255, 200, 100, 50, 255}) {
+	if got := couleurFoisAlpha(himap.Texture{Image: img, Monocanal: true}); !bytes.Equal(got.Pix, []uint8{200, 100, 50, 255, 200, 100, 50, 255}) {
 		t.Fatalf("monocanal : %v", got.Pix)
 	}
 }
 
-// TestEcritGLBEmissifImage (LOCAL-CHANGE (infinite-theater-3d)): a picture emitter is flagged in
+// TestEcritGLBEmissifImage: a picture emitter is flagged in
 // its extras.
 func TestEcritGLBEmissifImage(t *testing.T) {
 	g := gltfMaterial{Extras: map[string]any{}}

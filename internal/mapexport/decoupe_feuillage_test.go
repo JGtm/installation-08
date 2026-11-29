@@ -2,7 +2,7 @@
 
 package mapexport
 
-// decoupe_feuillage_test.go — LOCAL-CHANGE (infinite-theater-3d): foliage cuts (leaf atlas alpha,
+// decoupe_feuillage_test.go — foliage cuts (leaf atlas alpha,
 // alpha-only cuts that never cross the threshold, foliage cards without UV1).
 
 import (
@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"image"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestDecoupeAtlasFeuillage : a shader that binds the leaf atlas (by name, or by its own slot) is
@@ -77,15 +79,15 @@ func TestEcritGLBDecoupeAtlas(t *testing.T) {
 	m := &MaillageMonde{
 		Structure: GroupeMaillage{
 			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1},
-			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}},
+			UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}},
 			Indices: map[uint32][]uint32{0xA: {0, 1, 2}, 0xB: {3, 4, 5}},
 		},
 		Materiaux: map[uint32]Materiau{
 			0xA: {ID: 0xA, Couches: couches(0xA1), Decoupe: decoupe(0xA1)},
 			0xB: {ID: 0xB, Couches: couches(0xB1), Decoupe: decoupe(0xB1)},
 		},
-		Masques:         map[uint32]Texture{0xA1: {Image: atlas}, 0xB1: {Image: inutilise}},
-		TexturesCouches: map[uint32]Texture{0xA1: {Image: atlas}, 0xB1: {Image: inutilise}},
+		Masques:         map[uint32]himap.Texture{0xA1: {Image: atlas}, 0xB1: {Image: inutilise}},
+		TexturesCouches: map[uint32]himap.Texture{0xA1: {Image: atlas}, 0xB1: {Image: inutilise}},
 	}
 	var buf bytes.Buffer
 	if err := EcritGLB(&buf, m, "test", nil); err != nil {
@@ -113,7 +115,7 @@ func TestEcritGLBDecoupeAtlas(t *testing.T) {
 // the source mesh is not changed.
 func TestAvecJeuMacro(t *testing.T) {
 	uv0 := [][2]float32{{0.1, 0.2}, {0.3, 0.4}}
-	m := &Mesh{UV: [NJeuxUV][][2]float32{uv0, nil, nil}}
+	m := &himap.Mesh{UV: [himap.NJeuxUV][][2]float32{uv0, nil, nil}}
 	c := avecJeuMacro(m)
 	if len(c.UV[jeuUVMacro]) != 2 || c.UV[jeuUVMacro][1] != uv0[1] {
 		t.Fatalf("UV1 %v, want UV0", c.UV[jeuUVMacro])
@@ -121,7 +123,7 @@ func TestAvecJeuMacro(t *testing.T) {
 	if m.UV[jeuUVMacro] != nil {
 		t.Fatal("the source mesh was changed")
 	}
-	propre := &Mesh{UV: [NJeuxUV][][2]float32{uv0, {{0.9, 0.9}, {0.8, 0.8}}, nil}}
+	propre := &himap.Mesh{UV: [himap.NJeuxUV][][2]float32{uv0, {{0.9, 0.9}, {0.8, 0.8}}, nil}}
 	if avecJeuMacro(propre) != propre {
 		t.Fatal("a mesh with its own UV1 keeps it")
 	}

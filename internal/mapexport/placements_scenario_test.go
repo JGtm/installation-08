@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // recordPlacement fabrique un record de placement de `stride` octets.
@@ -78,7 +80,7 @@ func TestDonneesMultiJoueur(t *testing.T) {
 // TestPermutationDeLaRegion : la variante choisit la permutation qu'elle nomme ; une region
 // qu'elle ne nomme pas garde la premiere ; un nom que la region ne porte pas ne dessine rien.
 func TestPermutationDeLaRegion(t *testing.T) {
-	r := Region{Name: 0xA, Permutations: []Permutation{{Name: 0x1, SectionIndex: 0}, {Name: 0x2, SectionIndex: 30}}}
+	r := himap.Region{Name: 0xA, Permutations: []himap.Permutation{{Name: 0x1, SectionIndex: 0}, {Name: 0x2, SectionIndex: 30}}}
 	if p, ok := permutationDeLaRegion(r, nil); !ok || p.SectionIndex != 0 {
 		t.Fatalf("defaut : %+v %v", p, ok)
 	}

@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 func TestVehicleModelsGameFiles(t *testing.T) {
@@ -23,7 +23,7 @@ func TestVehicleModelsGameFiles(t *testing.T) {
 	if !ok {
 		t.Skip("Breaker is not installed")
 	}
-	a, err := himap.OuvreArsenal(root, module)
+	a, err := mapexport.OuvreArsenal(root, module)
 	if err != nil {
 		t.Fatal(err)
 	}

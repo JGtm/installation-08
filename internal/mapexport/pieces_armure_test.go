@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestLisInstanceMarqueur : un enregistrement d'instance du Spartan (groupe 664a74e8, instance 0),
@@ -52,11 +54,11 @@ func modeleTexture() *ModeleAPeau {
 		Maillage: &MaillageMonde{
 			Structure: GroupeMaillage{
 				Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 0, 1},
-				UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}},
+				UV:      [himap.NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}},
 				Indices: map[uint32][]uint32{0xA: {0, 1, 2}},
 			},
 			Materiaux:       map[uint32]Materiau{0xA: {ID: 0xA, Surface: &SurfaceDure{MasqueA: 1, ASG: 2, Normale: 3}}},
-			TexturesCouches: map[uint32]Texture{1: *uni(4, 4, 255, 0, 0), 2: *uni(4, 4, 255, 0, 0), 3: *uni(4, 4, 128, 128, 0)},
+			TexturesCouches: map[uint32]himap.Texture{1: *uni(4, 4, 255, 0, 0), 2: *uni(4, 4, 255, 0, 0), 3: *uni(4, 4, 128, 128, 0)},
 		},
 		Noeuds: squeletteDeDeux(),
 		Noms:   []string{"b_pedestal", "b_pelvis"},

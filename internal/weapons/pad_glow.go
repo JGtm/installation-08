@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // equipmentPadEffect is the equipment pad's glow effect. The pad's Forge kit (`foki e444bcc9`,
@@ -33,10 +33,10 @@ type PadGlow struct {
 
 // PadEvent is one event of the pad effect: its delay and duration bounds (seconds) and its parts.
 type PadEvent struct {
-	Delay    [2]float32         `json:"delay"`
-	Duration [2]float32         `json:"duration"`
-	Lights   []himap.CheapLight `json:"lights"`
-	Flares   []PadFlare         `json:"flares"`
+	Delay    [2]float32             `json:"delay"`
+	Duration [2]float32             `json:"duration"`
+	Lights   []mapexport.CheapLight `json:"lights"`
+	Flares   []PadFlare             `json:"flares"`
 	// Volumes: the light volumes the event's generators draw (light_volume.go: the upward cone).
 	Volumes []LightVolume `json:"volumes"`
 }
@@ -56,14 +56,14 @@ type PadFlare struct {
 // PadReflection is one drawn reflection, its texture, and whether the texture is sampled
 // through an sRGB view (its bitmap's color space).
 type PadReflection struct {
-	himap.LensReflection
+	mapexport.LensReflection
 	Texture string `json:"texture"`
 	SRGB    bool   `json:"srgb"`
 }
 
 // readPadGlow reads the equipment pad's glow and writes its textures into dir; nil when the game
 // holds no readable one (the view draws none).
-func readPadGlow(ctx context.Context, a *himap.Arsenal, dir string) *PadGlow {
+func readPadGlow(ctx context.Context, a *mapexport.Arsenal, dir string) *PadGlow {
 	events, looping, parallel, err := a.EffectEventsOf(equipmentPadEffect)
 	if err != nil {
 		slog.WarnContext(ctx, "pad glow effect unreadable", "effe", fmt.Sprintf("%08x", equipmentPadEffect), "err", err)
@@ -105,7 +105,7 @@ func readPadGlow(ctx context.Context, a *himap.Arsenal, dir string) *PadGlow {
 }
 
 // padFlare reads one lens part and writes its reflections' textures; false when unreadable.
-func padFlare(ctx context.Context, a *himap.Arsenal, w effectWriter, part himap.EffectPart) (PadFlare, bool) {
+func padFlare(ctx context.Context, a *mapexport.Arsenal, w effectWriter, part mapexport.EffectPart) (PadFlare, bool) {
 	l, err := a.LensFlareTag(part.Type)
 	if err != nil {
 		slog.WarnContext(ctx, "pad lens flare unreadable", "lens", fmt.Sprintf("%08x", part.Type), "err", err)
@@ -114,7 +114,7 @@ func padFlare(ctx context.Context, a *himap.Arsenal, w effectWriter, part himap.
 	f := PadFlare{Lens: fmt.Sprintf("%08x", part.Type), RadiusModifier: part.Radius, Flags: l.Flags,
 		Falloff: [2]float32{l.FalloffAngle, l.CutoffAngle}, FarFade: l.FarFade, NearFade: l.NearFade}
 	for _, r := range l.Reflections {
-		if r.Flags&himap.LensReflectionNoRender != 0 {
+		if r.Flags&mapexport.LensReflectionNoRender != 0 {
 			continue
 		}
 		file, _, err := w.texture(r.Bitmap)

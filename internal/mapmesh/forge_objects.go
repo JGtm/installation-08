@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 type representationCatalog struct {
@@ -61,7 +61,7 @@ func categoryHidden(path string) bool {
 
 // ForgeHiddenObjects resolves the Forge object catalog `data` (JSON) into the placement keys a
 // variant's object layer should not render.
-func ForgeHiddenObjects(data []byte) (map[himap.CleObjetVariante]bool, error) {
+func ForgeHiddenObjects(data []byte) (map[mapexport.CleObjetVariante]bool, error) {
 	var c forgeObjectCatalog
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("forge object catalog: %w", err)
@@ -70,17 +70,17 @@ func ForgeHiddenObjects(data []byte) (map[himap.CleObjetVariante]bool, error) {
 		return nil, fmt.Errorf("forge object catalog: missing categories or objects")
 	}
 	reps, types := visibilityTables(c.RootCategories)
-	out := map[himap.CleObjetVariante]bool{}
+	out := map[mapexport.CleObjetVariante]bool{}
 	for _, o := range c.Objects {
 		t := types[o.ID]
 		for _, r := range o.Representations {
 			v := reps[catalogKey{r.Name, r.Model}]
 			if (t.Hidden || v.Hidden) && !t.Visible && !v.Visible {
-				out[himap.CleObjetVariante{TypeID: o.ID, RepresentationID: r.Name}] = true
+				out[mapexport.CleObjetVariante{TypeID: o.ID, RepresentationID: r.Name}] = true
 			}
 		}
 		if t.Hidden && !t.Visible {
-			out[himap.CleObjetVariante{TypeID: o.ID, SansRepresentation: true}] = true
+			out[mapexport.CleObjetVariante{TypeID: o.ID, SansRepresentation: true}] = true
 		}
 	}
 	return out, nil

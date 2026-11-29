@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — maillage_variante_poses.go (LOCAL-CHANGE (infinite-theater-3d)): a variant
+// Package mapexport — maillage_variante_poses.go: a variant
 // layer's objects as SHARED MODELS PLACED BY TRANSFORM.
 //
 // A Forge map's layer counts thousands of objects that reuse a few hundred models (Fortress:
@@ -12,8 +12,6 @@
 // material per triangle, same tint rule.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"cmp"
 	"fmt"
@@ -21,6 +19,7 @@ import (
 	"slices"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // PosesVariante holds a variant layer's shared geometries and their placements.
@@ -50,36 +49,36 @@ type PoseVariante struct {
 	Objet     int
 	Geometrie int
 	// Parent is the object's pose (lifted from its base for the object's own model).
-	Parent Instance
+	Parent himap.Instance
 	// Locale is a kit piece's pose in the object's frame (lifted from its own base), nil for the
 	// object's own model: the piece's world pose is Parent(Locale(v)) (composeInstance).
-	Locale *Instance
+	Locale *himap.Instance
 	// Materiaux is the material list the model's parts index by rank.
 	Materiaux []uint32
 	// Teinte is the object's style tint, nil without a style or a resolved tint.
 	Teinte *TeinteForge
-	// Style (LOCAL-CHANGE (infinite-theater-3d)) is the object's Forge style id, when the variant
+	// Style is the object's Forge style id, when the variant
 	// resolved it (OptionsVariante.StylesForge): it repaints the placement's layered materials.
 	Style *int32
-	// Modes (LOCAL-CHANGE (infinite-theater-3d)) is the mode labels the object's presence depends
+	// Modes is the mode labels the object's presence depends
 	// on (filtres_mode.go), nil for an object that exists in every mode.
 	Modes *MarquesMode
 }
 
 type cleGeometrie struct {
-	asset     *RuntimeGeoAsset
+	asset     *himap.RuntimeGeoAsset
 	maillages string
 }
 
 type cleTeinte struct {
 	source uint32
 	teinte TeinteForge
-	// style, aStyle (LOCAL-CHANGE (infinite-theater-3d)): a source repainted by a Forge style.
+	// style, aStyle: a source repainted by a Forge style.
 	style  int32
 	aStyle bool
 }
 
-// cleDe (LOCAL-CHANGE (infinite-theater-3d)) returns the key of what placement p draws for source
+// cleDe returns the key of what placement p draws for source
 // material `source`: repainted by its Forge style when the source has style zones, else tinted;
 // false when the source is drawn as it is.
 func (m *MaillageMonde) cleDe(p PoseVariante, source uint32) (cleTeinte, bool) {
@@ -93,7 +92,7 @@ func (m *MaillageMonde) cleDe(p PoseVariante, source uint32) (cleTeinte, bool) {
 }
 
 // Monde returns the placement's world pose.
-func (p PoseVariante) Monde() Instance {
+func (p PoseVariante) Monde() himap.Instance {
 	if p.Locale == nil {
 		return p.Parent
 	}
@@ -102,7 +101,7 @@ func (p PoseVariante) Monde() Instance {
 
 // pose places model `mv` for object `objet`: one placement per non-empty group of its meshes
 // (drawn, then `ombre`), each geometry read once per model.
-func (pv *PosesVariante) pose(objet int, mv *modeleVariante, parent Instance, locale *Instance, materiaux []uint32, teinte *TeinteForge) {
+func (pv *PosesVariante) pose(objet int, mv *modeleVariante, parent himap.Instance, locale *himap.Instance, materiaux []uint32, teinte *TeinteForge) {
 	var dessines, ombres []int
 	for _, k := range mv.maillages {
 		if mv.ombre[k] {
@@ -127,7 +126,7 @@ func (pv *PosesVariante) pose(objet int, mv *modeleVariante, parent Instance, lo
 
 // geometrie returns the index of the geometry of `maillages` of `a`, reading it the first time;
 // false when the meshes carry no triangle.
-func (pv *PosesVariante) geometrie(a *RuntimeGeoAsset, maillages []int, ombre bool) (int, bool) {
+func (pv *PosesVariante) geometrie(a *himap.RuntimeGeoAsset, maillages []int, ombre bool) (int, bool) {
 	if a == nil || len(maillages) == 0 {
 		return 0, false
 	}
@@ -148,11 +147,11 @@ func (pv *PosesVariante) geometrie(a *RuntimeGeoAsset, maillages []int, ombre bo
 	return len(pv.Geometries) - 1, true
 }
 
-// avecJeuMacro (LOCAL-CHANGE (infinite-theater-3d)) returns m, or a copy of it whose missing UV1 is its UV0. A Forge material reads
+// avecJeuMacro returns m, or a copy of it whose missing UV1 is its UV0. A Forge material reads
 // its style mask, ASG and normal on UV1 (glb_couches.go), but Ekur keeps the active map when a
 // mesh has no UV1; foliage cards (Fortress's ivy, plants and shrubs) have none, and a zero-filled
 // UV1 read their cut and maps at one texel.
-func avecJeuMacro(m *Mesh) *Mesh {
+func avecJeuMacro(m *himap.Mesh) *himap.Mesh {
 	if m.UV[jeuUVMacro] != nil || m.UV[0] == nil {
 		return m
 	}
@@ -163,8 +162,8 @@ func avecJeuMacro(m *Mesh) *Mesh {
 
 // geometrieLocale reads meshes `maillages` of `a` in the model's own frame, each triangle filed
 // under its part's material rank + 1 (see GeometrieVariante).
-func geometrieLocale(a *RuntimeGeoAsset, maillages []int) GroupeMaillage {
-	meshes := make([]*Mesh, 0, len(maillages))
+func geometrieLocale(a *himap.RuntimeGeoAsset, maillages []int) GroupeMaillage {
+	meshes := make([]*himap.Mesh, 0, len(maillages))
 	rangs := 0
 	for _, k := range maillages {
 		mesh := a.Mesh(k)
@@ -177,17 +176,17 @@ func geometrieLocale(a *RuntimeGeoAsset, maillages []int) GroupeMaillage {
 		}
 	}
 	inf := math.Inf(1)
-	identite := Instance{
+	identite := himap.Instance{
 		Scale: [3]float64{1, 1, 1}, Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1},
 		AABBMin: [3]float64{-inf, -inf, -inf}, AABBMax: [3]float64{inf, inf, inf},
-		Materiaux: make([]uint32, rangs),
 	}
-	for r := range identite.Materiaux {
-		identite.Materiaux[r] = uint32(r + 1)
+	materiaux := make([]uint32, rangs)
+	for r := range materiaux {
+		materiaux[r] = uint32(r + 1)
 	}
 	var g GroupeMaillage
 	for _, mesh := range meshes {
-		g.ajoute(mesh, identite, 0)
+		g.ajoute(mesh, identite, materiaux, 0)
 	}
 	return g
 }
@@ -245,7 +244,7 @@ func (pv *PosesVariante) materiauDe(p PoseVariante, cle uint32) uint32 {
 	if pv.Geometries[p.Geometrie].Ombre {
 		return id
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): a style-repainted source first, then a tinted one.
+	// a style-repainted source first, then a tinted one.
 	if p.Style != nil {
 		if t, ok := pv.teintes[cleTeinte{source: id, style: *p.Style, aStyle: true}]; ok {
 			return t
@@ -279,12 +278,12 @@ func (pv *PosesVariante) idsSources() []uint32 {
 
 // resoutMateriauxPoses reads the `mat ` tags of the materials the placements draw, as
 // resoutMateriaux does for a map's groups.
-func (m *MaillageMonde) resoutMateriauxPoses(opts OptionsCuisson, idxGeo *ModuleIndex) error {
+func (m *MaillageMonde) resoutMateriauxPoses(opts OptionsMonde, idxGeo *himap.ModuleIndex) error {
 	chemins, err := CheminsMateriaux(opts.RacineDeploy, opts.CheminModule)
 	if err != nil {
 		return err
 	}
-	idx, err := NewModuleIndex(append(chemins, opts.modulesCarteDeportee()...)...)
+	idx, err := himap.NewModuleIndex(append(chemins, opts.modulesCarteDeportee()...)...)
 	if err != nil {
 		return fmt.Errorf("material module index: %w", err)
 	}
@@ -296,7 +295,7 @@ func (m *MaillageMonde) resoutMateriauxPoses(opts OptionsCuisson, idxGeo *Module
 // appliqueTeintes gives each tinted placement's drawn triangles a material of their own per
 // (source material, tint): the tint is the material's flat color, written by the GLB's material
 // writer (teintesForge). A source material whose layers carry a published texture keeps its
-// layers and takes no tint. LOCAL-CHANGE (infinite-theater-3d): a source with Forge style zones
+// layers and takes no tint. a source with Forge style zones
 // drawn by a placement with a Forge style gets a material per (source, style) instead: its
 // layers repainted by the style (ZonesStyle.couches). Needs the materials and their textures
 // resolved.

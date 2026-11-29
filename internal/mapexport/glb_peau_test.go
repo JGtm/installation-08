@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // squeletteDeDeux : une racine a l'origine et un enfant a 1 u au-dessus (Z Halo), sans rotation.
-func squeletteDeDeux() []Noeud {
+func squeletteDeDeux() []himap.Noeud {
 	id := [3][3]float64{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
-	return []Noeud{
+	return []himap.Noeud{
 		{Name: 1, Parent: -1, Quat: [4]float64{0, 0, 0, 1}, Scale: 1, InvAxes: id},
 		{Name: 2, Parent: 0, Pos: [3]float64{0, 0, 1}, Quat: [4]float64{0, 0, 0, 1}, Scale: 1, InvAxes: id,
 			InvPos: [3]float64{0, 0, -1}},
@@ -100,7 +101,7 @@ func TestEcritGLBPeau(t *testing.T) {
 // TestMatriceInverseGLTF : une rotation de 90 degres autour de Z Halo devient une rotation autour
 // de Y glTF, conjuguee par le changement d'axes.
 func TestMatriceInverseGLTF(t *testing.T) {
-	n := Noeud{InvAxes: [3][3]float64{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}, InvPos: [3]float64{1, 2, 3}}
+	n := himap.Noeud{InvAxes: [3][3]float64{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}, InvPos: [3]float64{1, 2, 3}}
 	got := matriceInverseGLTF(n)
 	// Halo : x -> y, y -> -x. glTF (x, z, -y) : x -> -z, z -> x.
 	want := [16]float32{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 3, -2, 1}

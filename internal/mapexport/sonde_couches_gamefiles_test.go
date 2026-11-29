@@ -15,10 +15,13 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestSondeCouches(t *testing.T) {
-	root, err := DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skipf("installation absente : %v", err)
 	}
@@ -26,21 +29,21 @@ func TestSondeCouches(t *testing.T) {
 	if mod == "" {
 		mod = filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module")
 	}
-	var b BilanCuisson
-	idx, bsp, err := ouvreBSPRetenu(&b, OptionsCuisson{RacineDeploy: root, CheminModule: mod})
+	var b himap.BilanCuisson
+	idx, bsp, err := ouvreBSPRetenu(&b, himap.OptionsCuisson{RacineDeploy: root, CheminModule: mod})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func(i *ModuleIndex) { _ = i.Close() }(idx)
+	defer func(i *himap.ModuleIndex) { _ = i.Close() }(idx)
 
 	parMat := map[uint32]int{}
-	var avecUV [NJeuxUV]int
+	var avecUV [himap.NJeuxUV]int
 	tris := 0
-	ParcourtInstances(context.Background(), idx, bsp, func(m *Mesh, in Instance, decor, horsPasse bool) {
+	himap.ParcourtInstances(context.Background(), idx, bsp, func(m *himap.Mesh, _ himap.Instance, materiaux []uint32, decor, horsPasse bool) {
 		if decor || horsPasse {
 			return
 		}
-		mats := materiauxDesTriangles(m, in)
+		mats := materiauxDesTriangles(m, materiaux)
 		for _, id := range mats {
 			parMat[id]++
 		}
@@ -54,11 +57,11 @@ func TestSondeCouches(t *testing.T) {
 	t.Logf("triangles de structure %d ; avec jeu UV 0/1/2 : %v", tris, avecUV)
 
 	chemins, _ := CheminsMateriaux(root, mod)
-	mi, err := NewModuleIndex(chemins...)
+	mi, err := himap.NewModuleIndex(chemins...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func(i *ModuleIndex) { _ = i.Close() }(mi)
+	defer func(i *himap.ModuleIndex) { _ = i.Close() }(mi)
 	ids := make([]uint32, 0, len(parMat))
 	for id := range parMat {
 		ids = append(ids, id)
@@ -131,7 +134,7 @@ func TestSondeCouches(t *testing.T) {
 				continue
 			}
 			ecrit := func(nom string, bmp uint32, cote int) {
-				tx, err := LitBitmap(idx, bmp, cote)
+				tx, err := himap.LitBitmap(idx, bmp, cote)
 				if err != nil {
 					t.Logf("%s %08x : %v", nom, bmp, err)
 					return

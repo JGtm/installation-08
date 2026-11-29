@@ -29,8 +29,6 @@
 // si son bit statique l'est, sinon la pose de repos du modele (PisteOs vide).
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"errors"
 	"fmt"

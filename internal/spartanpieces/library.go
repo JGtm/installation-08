@@ -28,7 +28,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
@@ -109,7 +110,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("spartan-pieces directory: %w", err)
 	}
-	a, err := himap.OuvreArsenal(gameRoot, module)
+	a, err := mapexport.OuvreArsenal(gameRoot, module)
 	if err != nil {
 		return Result{}, err
 	}
@@ -118,13 +119,13 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 			slog.WarnContext(ctx, "closing arsenal", "err", cerr)
 		}
 	}()
-	r, err := a.OuvreArmurerie(himap.ModeSpartan)
+	r, err := a.OuvreArmurerie(mapexport.ModeSpartan)
 	if err != nil {
 		return Result{}, err
 	}
 	b := &library{ctx: ctx, folder: dir, generator: generatorLibrary, coatings: coatings,
 		depot: &textureDepot{dir: dir, seen: map[string]bool{}},
-		index: Index{Schema: SchemaPieces, Mode: Identifier(himap.ModeSpartan), Generator: generatorLibrary,
+		index: Index{Schema: SchemaPieces, Mode: Identifier(mapexport.ModeSpartan), Generator: generatorLibrary,
 			Pieces: []PieceIndex{}, Attachments: []AttachmentIndex{}, Markers: []MarkerIndex{},
 			Themes: []ThemeIndex{}, Failures: []FailureIndex{}}}
 	b.index.Skeleton = skeletonOf(r)
@@ -181,7 +182,7 @@ type pieceOutcome struct {
 // writePieces writes every piece of the armory on a bounded worker pool (internal/parallel): a
 // piece that cannot be written is recorded in index.Failures (not a pool-level error) and the
 // build continues, as it did sequentially.
-func (b *library) writePieces(r *himap.Armurerie, announce func(string)) {
+func (b *library) writePieces(r *mapexport.Armurerie, announce func(string)) {
 	pieces := r.Pieces()
 	total := len(pieces)
 	outcomes := make([]pieceOutcome, total)
@@ -213,7 +214,7 @@ func (b *library) writePieces(r *himap.Armurerie, announce func(string)) {
 }
 
 // writePiece writes the piece c and returns its index entry.
-func (b *library) writePiece(r *himap.Armurerie, c himap.CleArmure, key string) (PieceIndex, error) {
+func (b *library) writePiece(r *mapexport.Armurerie, c mapexport.CleArmure, key string) (PieceIndex, error) {
 	m, err := r.Piece(b.ctx, c)
 	if err != nil {
 		return PieceIndex{}, err
@@ -221,7 +222,7 @@ func (b *library) writePiece(r *himap.Armurerie, c himap.CleArmure, key string) 
 	extras := map[string]any{"model": "spartan-piece", "region": Identifier(c.Region),
 		"permutation": Identifier(c.Permutation), "axes": axesGLB}
 	var buf bytes.Buffer
-	if err := himap.EcritGLBPeau(&buf, m, b.generator, extras); err != nil {
+	if err := mapexport.EcritGLBPeau(&buf, m, b.generator, extras); err != nil {
 		return PieceIndex{}, err
 	}
 	n, err := b.writeGLB(FilePiece(key), buf.Bytes())
@@ -238,7 +239,7 @@ func (b *library) writePiece(r *himap.Armurerie, c himap.CleArmure, key string) 
 func (b *library) writeGLB(file string, glb []byte) (int64, error) {
 	if b.coatings != nil {
 		var err error
-		if glb, err = himap.AnnoteMateriauxGLB(glb, b.coatings.Annotate(b.ctx)); err != nil {
+		if glb, err = mapexport.AnnoteMateriauxGLB(glb, b.coatings.Annotate(b.ctx)); err != nil {
 			return 0, err
 		}
 	}
@@ -250,7 +251,7 @@ func (b *library) writeGLB(file string, glb []byte) (int64, error) {
 			return 0, fmt.Errorf("ktx2: %w", err)
 		}
 	}
-	stripped, _, err := himap.ExterniseImagesGLB(glb, b.depot.store)
+	stripped, _, err := mapexport.ExterniseImagesGLB(glb, b.depot.store)
 	if err != nil {
 		return 0, err
 	}
@@ -271,9 +272,9 @@ func (b *library) writeGLB(file string, glb []byte) (int64, error) {
 func (b *library) failure(key string, err error) {
 	reason := "error"
 	switch {
-	case errors.Is(err, himap.ErrPieceSansGeometrie):
+	case errors.Is(err, mapexport.ErrPieceSansGeometrie):
 		reason = "no_geometry"
-	case errors.Is(err, himap.ErrSansModele):
+	case errors.Is(err, mapexport.ErrSansModele):
 		reason = "no_model"
 	}
 	slog.WarnContext(b.ctx, "library entry not written", "key", key, "reason", reason, "err", err)
@@ -296,7 +297,7 @@ func (b *library) writeIndex() error {
 
 // gltfBox is the bounding box of a group in glTF axes: (x, z, -y) of the Halo
 // frame.
-func gltfBox(g *himap.GroupeMaillage) BBox {
+func gltfBox(g *mapexport.GroupeMaillage) BBox {
 	lo, hi, _ := g.Borne()
 	return BBox{Min: [3]float32{lo[0], lo[2], -hi[1]}, Max: [3]float32{hi[0], hi[2], -lo[1]}}
 }
@@ -308,7 +309,7 @@ func gltfBox(g *himap.GroupeMaillage) BBox {
 func resolveModule(ctx context.Context, opts Options) (string, string, error) {
 	gameRoot := opts.GameRoot
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return "", "", fmt.Errorf("game install: %w", err)
 		}

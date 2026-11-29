@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
 // Package mapexport — decorateurs_pose.go : scatters a terrain's decorators (grass clumps) where its
-// placement layers put them (LOCAL-CHANGE (infinite-theater-3d)).
+// placement layers put them.
 //
 // What the tag says (Live Fire, rtrn 42df53c4):
 //
@@ -19,12 +19,12 @@
 // so the clumps are thinned uniformly to a budget.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"log/slog"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 const (
@@ -56,27 +56,27 @@ type descriptionPose struct {
 
 // litPoses reads the shared placement layers: their descriptions, by layer.
 func litPoses(s sourceTerrain) [][]descriptionPose {
-	ti, tag := s.info, s.info.tag
-	root, err := ti.rootBlockIndex()
+	ti, tag := s.info, s.info.Octets()
+	root, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil
 	}
-	b := ti.subBlockTarget(root, terrainChampPoses)
+	b := ti.SubBlockTarget(root, terrainChampPoses)
 	if b < 0 {
 		return nil
 	}
-	a, n := ti.blockAbs(b)
+	a, n := ti.BlockAbs(b)
 	if a < 0 || a+n > len(tag) || n%terrainPasPose != 0 {
 		return nil
 	}
 	out := make([][]descriptionPose, n/terrainPasPose)
 	for i := range out {
 		empreinte := float32(f32(tag, a+i*terrainPasPose+20))
-		d := ti.subBlockTarget(b, i*terrainPasPose)
+		d := ti.SubBlockTarget(b, i*terrainPasPose)
 		if d < 0 {
 			continue
 		}
-		da, dn := ti.blockAbs(d)
+		da, dn := ti.BlockAbs(d)
 		if da < 0 || da+dn > len(tag) || dn%terrainPasDescription != 0 {
 			continue
 		}
@@ -122,7 +122,7 @@ type noeudPose struct {
 // tiles' range. Live Fire hangs its card clumps on the tiles' level and its blade clumps one
 // level finer.
 func noeudsSousPlage(s sourceTerrain, p plageTerrain) []noeudPose {
-	_, taille := s.info.blockAbs(s.blocNoeuds)
+	_, taille := s.info.BlockAbs(s.blocNoeuds)
 	count := taille / terrainPasNoeud
 	var out []noeudPose
 	for lv := p.niveau; lv < s.niveaux; lv++ {
@@ -158,13 +158,13 @@ func hauteurMonde(tuiles map[[2]int]tuileTerrain, p plageTerrain, params paramet
 
 // poseDecorateurs scatters the terrain's decorators over the tiles read. Returns one carpet per
 // decorator mesh; none when the terrain declares no placement or no decorator decodes.
-func poseDecorateurs(idx *ModuleIndex, s sourceTerrain, p plageTerrain, tuiles []tuileTerrain, params parametresTerrain, id uint32, caps TextureCaps) []TapisDecorateur {
+func poseDecorateurs(idx *himap.ModuleIndex, s sourceTerrain, p plageTerrain, tuiles []tuileTerrain, params parametresTerrain, id uint32, caps TextureCaps) []TapisDecorateur {
 	mel, ok := litMelangeTerrain(s)
 	poses := litPoses(s)
 	if !ok || len(poses) == 0 {
 		return nil
 	}
-	mod, file, ok := idx.entree(s.bitmap)
+	mod, file, ok := idx.Entree(s.bitmap)
 	if !ok {
 		return nil
 	}
@@ -187,18 +187,18 @@ func poseDecorateurs(idx *ModuleIndex, s sourceTerrain, p plageTerrain, tuiles [
 	var attentes []attente
 	totalParDecorateur := map[uint32]float64{}
 	for _, np := range noeudsSousPlage(s, p) {
-		b := s.info.subBlockTarget(s.blocNoeuds, np.noeud*terrainPasNoeud+noeudChampPoses)
+		b := s.info.SubBlockTarget(s.blocNoeuds, np.noeud*terrainPasNoeud+noeudChampPoses)
 		if b < 0 {
 			continue
 		}
-		a, n := s.info.blockAbs(b)
-		if a < 0 || a+n > len(s.info.tag) {
+		a, n := s.info.BlockAbs(b)
+		if a < 0 || a+n > len(s.info.Octets()) {
 			continue
 		}
 		entrees := entreesNoeud(s, np.noeud, cache.lit, gpu)
 		aireCellule := np.pas[0] * np.pas[1]
 		for k := 0; k+4 <= n; k += 4 {
-			couche := u32(s.info.tag, a+k)
+			couche := u32(s.info.Octets(), a+k)
 			if couche < 0 || couche >= len(poses) {
 				continue
 			}

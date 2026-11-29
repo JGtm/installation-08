@@ -15,6 +15,7 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 	"github.com/llampwall/infinite-theater-3d/internal/wwvorbis"
@@ -69,7 +70,7 @@ type Result struct {
 
 // builder holds what one build reads: the Spartan's graphs, the tag index and the media.
 type builder struct {
-	graphs  *himap.GraphesAnimation
+	graphs  *mapexport.GraphesAnimation
 	tags    soundtags.TagSource
 	media   *soundtags.Media
 	out     string
@@ -79,7 +80,7 @@ type builder struct {
 	res     *Result
 	// arsenal and ctx read the weapons' first-person graphs (staged); fpTakes caches the takes of
 	// a sound tag's first-person event, as takes does its third-person one.
-	arsenal *himap.Arsenal
+	arsenal *mapexport.Arsenal
 	ctx     context.Context
 	fpTakes map[uint32][]Take
 }
@@ -90,12 +91,12 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
 		return nil, err
 	}
-	a, err := himap.OuvreArsenal(opts.GameRoot, opts.Module)
+	a, err := mapexport.OuvreArsenal(opts.GameRoot, opts.Module)
 	if err != nil {
 		return nil, fmt.Errorf("reloadsounds: %w", err)
 	}
 	defer closeLogged(ctx, "arsenal", a.Close)
-	paths, err := himap.GeometrySearchPathMonde(opts.GameRoot, opts.Module)
+	paths, err := mapexport.GeometrySearchPathMonde(opts.GameRoot, opts.Module)
 	if err != nil {
 		return nil, fmt.Errorf("reloadsounds: %w", err)
 	}
@@ -137,9 +138,9 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 }
 
 // weapon reads one weapon tag's reload in every stance and records it, or the reason it has none.
-func (b *builder) weapon(id uint32, labels himap.EtiquettesArme) error {
+func (b *builder) weapon(id uint32, labels mapexport.EtiquettesArme) error {
 	key := fmt.Sprintf("%08x", id)
-	class, typ := himap.NomEtiquette(labels.Classe), himap.NomEtiquette(labels.Type)
+	class, typ := mapexport.NomEtiquette(labels.Classe), mapexport.NomEtiquette(labels.Type)
 	switch {
 	case labels.Type == 0:
 		return b.silent(SilentNoType, key)
@@ -232,18 +233,18 @@ func (b *builder) silent(reason, key string) error {
 }
 
 // reload reads one reload animation: its length and each sound it posts, with the takes.
-func (b *builder) reload(g *himap.GrapheAnimation, rang int, name string) (Reload, error) {
+func (b *builder) reload(g *mapexport.GrapheAnimation, rang int, name string) (Reload, error) {
 	return b.reloadOf(g, rang, name, nil, false)
 }
 
 // reloadOf is reload keeping only the sound tags `keep` accepts (nil: all), their takes from the
 // first-person event when `firstPerson`.
-func (b *builder) reloadOf(g *himap.GrapheAnimation, rang int, name string, keep func(uint32) bool, firstPerson bool) (Reload, error) {
+func (b *builder) reloadOf(g *mapexport.GrapheAnimation, rang int, name string, keep func(uint32) bool, firstPerson bool) (Reload, error) {
 	if rang < 0 || rang >= len(g.Animations) || g.Animations[rang].Rang != rang {
 		return Reload{}, fmt.Errorf("animation %d not at its rank in graph %08x", rang, g.ID)
 	}
 	an := g.Animations[rang]
-	fps := himap.CadenceAnimation(an)
+	fps := mapexport.CadenceAnimation(an)
 	if fps <= 0 {
 		return Reload{}, fmt.Errorf("animation rate %d", fps)
 	}
@@ -404,13 +405,13 @@ func (b *builder) staged(id uint32, key string) error {
 	g := gs.Propre
 	actions := map[uint32]string{}
 	for _, a := range []string{stagedEnter, stagedRound, stagedRoundEmpty, stagedClosing} {
-		actions[himap.NomAnimation(a)] = a
+		actions[mapexport.NomAnimation(a)] = a
 	}
-	anyMode := himap.NomAnimation(modeAny)
+	anyMode := mapexport.NomAnimation(modeAny)
 	ranks := map[string]int{}
 	reloadRanks := map[int]bool{}
 	for _, e := range g.Entrees {
-		a, ok := actions[e.Etiquettes[himap.NiveauxModes-1]]
+		a, ok := actions[e.Etiquettes[mapexport.NiveauxModes-1]]
 		if !ok || e.Graphe != -1 {
 			continue
 		}

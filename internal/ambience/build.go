@@ -15,6 +15,7 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 	"github.com/llampwall/infinite-theater-3d/internal/wwvorbis"
 )
@@ -133,7 +134,7 @@ func (b *builder) mapBed(key string) (Bed, string, error) {
 	if _, err := os.Stat(mod); err != nil {
 		return Bed{}, SkippedNoModule, nil
 	}
-	paths, err := himap.GeometrySearchPathMonde(b.root, mod)
+	paths, err := mapexport.GeometrySearchPathMonde(b.root, mod)
 	if err != nil {
 		return Bed{}, "", err
 	}

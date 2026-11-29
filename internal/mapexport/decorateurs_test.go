@@ -2,7 +2,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): tests of the terrain decorators (decorateurs*.go,
+// tests of the terrain decorators (decorateurs*.go,
 // glb_decorateurs.go) and their foliage material.
 
 import (

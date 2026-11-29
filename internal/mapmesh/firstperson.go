@@ -20,7 +20,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // FirstPersonTarget is one weapon's first-person rig to build.
@@ -43,7 +43,7 @@ func BuildFirstPerson(ctx context.Context, gameRoot string, t FirstPersonTarget,
 		announce = func(Step) {}
 	}
 	announce(StepGeometry)
-	a, err := himap.OuvreArsenal(gameRoot, t.Module)
+	a, err := mapexport.OuvreArsenal(gameRoot, t.Module)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -58,7 +58,7 @@ func BuildFirstPerson(ctx context.Context, gameRoot string, t FirstPersonTarget,
 	}
 	announce(StepWriting)
 	extras := firstPersonExtras(t, r)
-	n, err := writeFile(path, func(w io.Writer) error { return himap.EcritGLBPeauAnime(w, r.Modele, r.Clips, generator, extras) })
+	n, err := writeFile(path, func(w io.Writer) error { return mapexport.EcritGLBPeauAnime(w, r.Modele, r.Clips, generator, extras) })
 	if err != nil {
 		return Summary{}, err
 	}
@@ -70,7 +70,7 @@ func BuildFirstPerson(ctx context.Context, gameRoot string, t FirstPersonTarget,
 
 // firstPersonRig reads the weapon's first-person rig, with or without arm geometry per
 // t.NoArms.
-func firstPersonRig(ctx context.Context, a *himap.Arsenal, t FirstPersonTarget) (*himap.RigPremierePersonne, error) {
+func firstPersonRig(ctx context.Context, a *mapexport.Arsenal, t FirstPersonTarget) (*mapexport.RigPremierePersonne, error) {
 	if t.NoArms {
 		return a.RigPremierePersonneSansBras(ctx, t.WeaponID)
 	}
@@ -79,7 +79,7 @@ func firstPersonRig(ctx context.Context, a *himap.Arsenal, t FirstPersonTarget) 
 
 // firstPersonExtras builds the GLB extras: the weapon key, whether arms are included, each
 // baked action's clip (ActionRig) and, when the rig reports one, the weapon's at-rest pose.
-func firstPersonExtras(t FirstPersonTarget, r *himap.RigPremierePersonne) map[string]any {
+func firstPersonExtras(t FirstPersonTarget, r *mapexport.RigPremierePersonne) map[string]any {
 	extras := map[string]any{"model": "first-person-rig", "weapon": t.Key, "arms": !t.NoArms, axesGLBKey: axesGLB}
 	actions := make([]map[string]any, 0, len(r.Actions))
 	for _, ac := range r.Actions {

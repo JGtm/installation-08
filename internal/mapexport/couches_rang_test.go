@@ -2,13 +2,15 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): a level shader that skips a template layer keeps each
+// a level shader that skips a template layer keeps each
 // layer's template rank (Couche.Rang) through to the GLB.
 
 import (
 	"encoding/json"
 	"image"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // TestRangCoucheSautee : layers 1, 2 and 4 declared (Live Fire's boulder shader 804d3276); the
@@ -27,7 +29,7 @@ func TestRangCoucheSautee(t *testing.T) {
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, 1, 1))
 	g := &gltfMaterial{Extras: map[string]any{}}
-	err := (&couchesGLB{}).applique(&gltfDoc{}, &tamponGLB{}, g, got, map[uint32]Texture{1: {Image: img}, 2: {Image: img}, 3: {Image: img}}, nil)
+	err := (&couchesGLB{}).applique(&gltfDoc{}, &tamponGLB{}, g, got, map[uint32]himap.Texture{1: {Image: img}, 2: {Image: img}, 3: {Image: img}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

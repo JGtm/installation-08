@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // flagKey is the CTF flag's `weap` family.
@@ -23,7 +25,7 @@ const flagKey = "2a392328"
 // moved 0.175 across to the cloth's middle, at the team marker near the top of the pole; an
 // ordinary weapon has none.
 func TestFlagBannerFromGame(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -31,12 +33,12 @@ func TestFlagBannerFromGame(t *testing.T) {
 	if _, err := os.Stat(module); err != nil {
 		t.Skip(err)
 	}
-	a, err := himap.OuvreArsenal(root, module)
+	a, err := mapexport.OuvreArsenal(root, module)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = a.Close() }()
-	paths, err := himap.GeometrySearchPathMonde(root, module)
+	paths, err := mapexport.GeometrySearchPathMonde(root, module)
 	if err != nil {
 		t.Fatal(err)
 	}

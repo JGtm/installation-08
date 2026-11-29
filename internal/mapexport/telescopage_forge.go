@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — telescopage_forge.go (LOCAL-CHANGE (infinite-theater-3d)): the scale of a
+// Package mapexport — telescopage_forge.go: the scale of a
 // TELESCOPING Forge object.
 //
 // A `.mvar` object names its Forge mode at `#8/24[0]/0` (mapvar.Object.ModeForge; 3 is
@@ -30,9 +30,10 @@ import (
 	"math"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
-// telescopage (LOCAL-CHANGE (infinite-theater-3d)): how a telescoping type turns an object's
+// telescopage: how a telescoping type turns an object's
 // stored scale into the size of the model the layer draws.
 //
 // SIZE. The `.mvar` scale multiplies the type's REFERENCE dimensions, the three floats at
@@ -106,12 +107,12 @@ const (
 // dimensionsReference returns the reference dimensions of the Forge definition `food`; false
 // when its root does not carry a unit default scale followed by positive dimensions.
 func dimensionsReference(food []byte) ([3]float64, bool) {
-	for _, ti := range tagCandidates(food) {
-		rb, err := ti.rootBlockIndex()
+	for _, ti := range himap.TagCandidates(food) {
+		rb, err := ti.RootBlockIndex()
 		if err != nil {
 			continue
 		}
-		start, size := ti.blockAbs(rb)
+		start, size := ti.BlockAbs(rb)
 		if start < 0 || size < foodRacineTailleMini || start+foodRacineTailleMini > len(food) {
 			continue
 		}
@@ -149,7 +150,7 @@ func rapportsReference(ref [3]float64, lu bool, mn, mx [3]float64) [3]float64 {
 
 // telescopageDuFood reads how the type of Forge definition `food` telescopes, its default model
 // drawing meshes `maillages` of `a`.
-func telescopageDuFood(ctx context.Context, idx *ModuleIndex, food []byte, assets map[uint32]*RuntimeGeoAsset, a *RuntimeGeoAsset, maillages []int) telescopage {
+func telescopageDuFood(ctx context.Context, idx *himap.ModuleIndex, food []byte, assets map[uint32]*himap.RuntimeGeoAsset, a *himap.RuntimeGeoAsset, maillages []int) telescopage {
 	fixes, tailles := axesFixesDuFood(ctx, idx, food, assets)
 	t := telescopage{fixes: fixes, libre: estLibre(fixes, tailles), rapport: [3]float64{1, 1, 1}}
 	mn, mx, ok := boiteDesMaillages(a, maillages)
@@ -184,7 +185,7 @@ func typesTelescopiques(objets []mapvar.Object) map[int32]bool {
 // axesFixesDuFood returns, per model axis, whether the sizes of the Forge definition `food`
 // (the models of its representations) all have the same extent there (axesFixes), and how many
 // sizes it read.
-func axesFixesDuFood(ctx context.Context, idx *ModuleIndex, food []byte, assets map[uint32]*RuntimeGeoAsset) ([3]bool, int) {
+func axesFixesDuFood(ctx context.Context, idx *himap.ModuleIndex, food []byte, assets map[uint32]*himap.RuntimeGeoAsset) ([3]bool, int) {
 	var boites [][2][3]float64
 	vus := map[uint32]bool{}
 	for _, id := range refsRepresentations(food) {
@@ -192,29 +193,29 @@ func axesFixesDuFood(ctx context.Context, idx *ModuleIndex, food []byte, assets 
 		if !ok {
 			continue
 		}
-		ref := refModele{id: id, groupe: groupe}
-		if groupe != GroupeRtgo && groupe != GroupeMode {
+		ref := himap.RefModele{ID: id, Groupe: groupe}
+		if groupe != himap.GroupeRtgo && groupe != himap.GroupeMode {
 			objet, err := idx.Extract(id)
 			if err != nil {
 				continue
 			}
-			if ref, ok = modeleDuHlmt(ctx, idx, objet); !ok {
+			if ref, ok = himap.ModeleDuHlmt(ctx, idx, objet); !ok {
 				continue
 			}
 		}
-		if vus[ref.id] {
+		if vus[ref.ID] {
 			continue
 		}
-		vus[ref.id] = true
-		a, deja := assets[ref.id]
+		vus[ref.ID] = true
+		a, deja := assets[ref.ID]
 		if !deja {
-			a = ouvreAsset(ctx, idx, ref.id, ref.groupe)
-			assets[ref.id] = a
+			a = himap.OuvreAsset(ctx, idx, ref.ID, ref.Groupe)
+			assets[ref.ID] = a
 		}
 		if a == nil {
 			continue
 		}
-		mn, mx, ok := boiteDesMaillages(a, lisModelePose(a, ref.groupe, nil).maillages)
+		mn, mx, ok := boiteDesMaillages(a, lisModelePose(a, ref.Groupe, nil).maillages)
 		if ok {
 			boites = append(boites, [2][3]float64{mn, mx})
 		}

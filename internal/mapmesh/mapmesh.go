@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/geocompress"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
@@ -62,7 +63,7 @@ type Target struct {
 	SunLatitude *float64
 	// TextureCaps is the build's texture read sizes (himap.TextureCaps); zero is the standard
 	// caps (himap.CapsStandard), today's output.
-	TextureCaps himap.TextureCaps
+	TextureCaps mapexport.TextureCaps
 	// Textures is the image format of the written GLB (texcompress.Format); empty keeps the
 	// writer's PNG and JPEG images.
 	Textures texcompress.Format
@@ -171,11 +172,13 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 		prog.stage(s)
 	}
 	note(StepGeometry)
-	m, _, err := himap.CollecteMaillageMonde(ctx, himap.OptionsCuisson{
-		RacineDeploy:         gameRoot,
-		CheminModule:         t.Module,
+	m, _, err := mapexport.CollecteMaillageMonde(ctx, mapexport.OptionsMonde{
+		OptionsCuisson: himap.OptionsCuisson{
+			RacineDeploy: gameRoot,
+			CheminModule: t.Module,
+			Ancres:       t.Anchors,
+		},
 		CheminModuleCarte:    t.MapModule,
-		Ancres:               t.Anchors,
 		CadreMaillage:        t.Frame,
 		TextureCaps:          t.TextureCaps,
 		AccepteSansStructure: t.MayBeEmpty,
@@ -208,7 +211,7 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 	}
 	outOfBox, outOfFrame := m.HorsBoite, m.HorsCadre
 	n, err := writeGLB(ctx, path, t.Key, t.Textures, nil, prog, func(w io.Writer) error {
-		if err := himap.EcritGLBCiel(w, m, generator, extras, sky); err != nil {
+		if err := mapexport.EcritGLBCiel(w, m, generator, extras, sky); err != nil {
 			return err
 		}
 		return ctx.Err()
@@ -377,15 +380,15 @@ func writeFile(path string, write func(io.Writer) error) (int64, error) {
 // readLighting sets the sun, probes and placed lights of the collected structure (`m.BSP`) on
 // the mesh, as named by the map's scenario. An unreadable scenario leaves the mesh without the
 // game's own lighting; each unreadable part is logged and dropped on its own.
-func readLighting(ctx context.Context, t Target, m *himap.MaillageMonde) {
-	src, err := himap.SourcesLumiereDe(t.MapModule, t.Module, m.BSP)
+func readLighting(ctx context.Context, t Target, m *mapexport.MaillageMonde) {
+	src, err := mapexport.SourcesLumiereDe(t.MapModule, t.Module, m.BSP)
 	if err != nil {
 		slog.ErrorContext(ctx, "scenario unreadable, mesh written without the game's lighting", "map", t.Key, "err", err)
 		return
 	}
 	m.Soleil = sunOf(ctx, t, src)
 	m.Sondes = probesOf(ctx, t.Key, src)
-	if m.Lumieres, err = himap.LitLumieres(src); err != nil {
+	if m.Lumieres, err = mapexport.LitLumieres(src); err != nil {
 		slog.ErrorContext(ctx, "placed lights unreadable, mesh written without them", "map", t.Key, "err", err)
 		m.Lumieres = nil
 	}
@@ -393,7 +396,7 @@ func readLighting(ctx context.Context, t Target, m *himap.MaillageMonde) {
 
 // overrideSun applies the target's own sun intensity and color (Target.SunIntensity, SunColor)
 // to the scenario's sun `s` (nil: nothing to override, the direction is the scenario's).
-func overrideSun(s *himap.Soleil, t Target) {
+func overrideSun(s *mapexport.Soleil, t Target) {
 	if s == nil {
 		return
 	}
@@ -407,8 +410,8 @@ func overrideSun(s *himap.Soleil, t Target) {
 
 // probesOf reads the map's baked lighting. A map with no probes, or unreadable ones, comes out
 // without them (the viewer keeps its fallback lighting).
-func probesOf(ctx context.Context, key string, src himap.SourcesLumiere) *himap.SondesLumiere {
-	s, ok, err := himap.LitSondes(src)
+func probesOf(ctx context.Context, key string, src mapexport.SourcesLumiere) *mapexport.SondesLumiere {
+	s, ok, err := mapexport.LitSondes(src)
 	if err != nil {
 		slog.ErrorContext(ctx, "light probes unreadable, mesh written without them", "map", key, "err", err)
 		return nil
@@ -422,14 +425,14 @@ func probesOf(ctx context.Context, key string, src himap.SourcesLumiere) *himap.
 
 // sunOf reads the map's sun, with the target's own settings over the scenario's (targetSun). A
 // map with no sun, or an unreadable one, comes out without it (the viewer keeps its own setting).
-func sunOf(ctx context.Context, t Target, src himap.SourcesLumiere) *himap.Soleil {
+func sunOf(ctx context.Context, t Target, src mapexport.SourcesLumiere) *mapexport.Soleil {
 	p, ok, err := sunParams(src)
 	if err != nil {
 		slog.ErrorContext(ctx, "sun unreadable, mesh written without a sun", "map", t.Key, "err", err)
 		return nil
 	}
 	if ok {
-		var s himap.Soleil
+		var s mapexport.Soleil
 		if s, ok = targetSun(p, t); ok {
 			return &s
 		}
@@ -440,16 +443,16 @@ func sunOf(ctx context.Context, t Target, src himap.SourcesLumiere) *himap.Solei
 
 // sunParams reads the scenario's first dynamic sun as stored, like himap.LitSoleil: ok=false when
 // the scenario names no `dwsg` or the `dwsg` has no sun.
-func sunParams(src himap.SourcesLumiere) (himap.ParametresSoleil, bool, error) {
+func sunParams(src mapexport.SourcesLumiere) (mapexport.ParametresSoleil, bool, error) {
 	if src.EtatDuMonde == 0 {
-		return himap.ParametresSoleil{}, false, nil
+		return mapexport.ParametresSoleil{}, false, nil
 	}
 	if src.ModuleEtat == "" {
-		return himap.ParametresSoleil{}, false, fmt.Errorf("%s %#x not found", himap.GroupeEtatDuMonde, src.EtatDuMonde)
+		return mapexport.ParametresSoleil{}, false, fmt.Errorf("%s %#x not found", mapexport.GroupeEtatDuMonde, src.EtatDuMonde)
 	}
-	p, err := himap.LitParametresSoleil(src.ModuleEtat, src.EtatDuMonde)
-	if errors.Is(err, himap.ErrSansSoleil) {
-		return himap.ParametresSoleil{}, false, nil
+	p, err := mapexport.LitParametresSoleil(src.ModuleEtat, src.EtatDuMonde)
+	if errors.Is(err, mapexport.ErrSansSoleil) {
+		return mapexport.ParametresSoleil{}, false, nil
 	}
 	return p, err == nil, err
 }
@@ -457,7 +460,7 @@ func sunParams(src himap.SourcesLumiere) (himap.ParametresSoleil, bool, error) {
 // targetSun resolves the scenario sun `p` with the target's own azimuth and latitude (the hour
 // angle and season stay the scenario's), then its own intensity and color (overrideSun). ok=false
 // as himap.ParametresSoleil.Soleil: no described position, a sun switched off, or below the horizon.
-func targetSun(p himap.ParametresSoleil, t Target) (himap.Soleil, bool) {
+func targetSun(p mapexport.ParametresSoleil, t Target) (mapexport.Soleil, bool) {
 	if t.SunAzimuth != nil {
 		p.Azimut = *t.SunAzimuth
 	}
@@ -466,7 +469,7 @@ func targetSun(p himap.ParametresSoleil, t Target) (himap.Soleil, bool) {
 	}
 	s, ok := p.Soleil()
 	if !ok {
-		return himap.Soleil{}, false
+		return mapexport.Soleil{}, false
 	}
 	overrideSun(&s, t)
 	return s, true

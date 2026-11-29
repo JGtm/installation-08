@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — arsenal_roster.go [LOCAL-CHANGE]: le roster d'armes des modules installes,
+// Package mapexport — arsenal_roster.go : le roster d'armes des modules installes,
 // pour la bibliotheque de modeles d'armes de la vision 3D.
 //
-// CHANGEMENT LOCAL (non amonte) : la bibliotheque d'armes de `infinite-theater-3d` a besoin du
-// jeu complet des armes d'une installation, pas d'une seule arme nommee. Le jeu ne publie pas
+// La bibliotheque d'armes de l'application a besoin du jeu complet des armes d'une installation, pas d'une seule arme nommee. Le jeu ne publie pas
 // de liste d'armes : chaque arme est un tag du groupe `weap`, present dans les modules
 // `globals` et `common` que l'index d'une carte installee couvre (`GeometrySearchPathMonde`).
 // L'identifiant d'arme du film EST le GlobalID du tag `weap`. La methode ci-dessous rend
-// l'ensemble de ces GlobalID, dedoublonnes et tries. Elle est marquee LOCAL-CHANGE car elle
-// n'existe pas dans l'amonte `halo-infinite-map-images` v1.0.1.
+// l'ensemble de ces GlobalID, dedoublonnes et tries.
 //
 // Le chemin `a.geo` (index de geometrie) est non exporte ; seules les methodes d'`Arsenal`
-// peuvent le consulter, d'ou ce petit fichier ajoute au module plutot qu'un lecteur dans un
-// paquet externe.
+// peuvent le consulter, d'ou ce petit fichier dans ce paquet.
 package mapexport
-
-// LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
 	"context"

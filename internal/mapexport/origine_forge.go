@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Package mapexport — origine_forge.go (LOCAL-CHANGE (infinite-theater-3d)): where a Forge object's
+// Package mapexport — origine_forge.go: where a Forge object's
 // `rtgo` model sits relative to the object's position.
 //
 // A `.mvar` object's position is the ORIGIN of the object's own render model: the `mode` that
@@ -25,6 +25,7 @@ import (
 	"math"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // toleranceBoite: two boxes describe the same geometry when every side agrees within this
@@ -35,7 +36,7 @@ const (
 )
 
 // boiteDesMaillages returns the box of meshes `maillages` of `a`, in the model's frame.
-func boiteDesMaillages(a *RuntimeGeoAsset, maillages []int) (mn, mx [3]float64, ok bool) {
+func boiteDesMaillages(a *himap.RuntimeGeoAsset, maillages []int) (mn, mx [3]float64, ok bool) {
 	for k := range 3 {
 		mn[k], mx[k] = math.Inf(1), math.Inf(-1)
 	}
@@ -94,7 +95,7 @@ func origineParmi(rtgoMin, rtgoMax [3]float64, modes iter.Seq2[[3]float64, [3]fl
 
 // origineDuRtgo returns the offset of `rtgo` meshes `maillages` (origineParmi) against the
 // candidate `mode`s, read only until one matches.
-func origineDuRtgo(rtgo *RuntimeGeoAsset, maillages []int, modes iter.Seq[*modelePose]) [3]float64 {
+func origineDuRtgo(rtgo *himap.RuntimeGeoAsset, maillages []int, modes iter.Seq[*modelePose]) [3]float64 {
 	rmn, rmx, ok := boiteDesMaillages(rtgo, maillages)
 	if !ok {
 		return [3]float64{}
@@ -119,7 +120,7 @@ func unMode(mode *modelePose) iter.Seq[*modelePose] {
 
 // modesDuType returns the render models of the Forge definition `food` (modesDuFood); none when
 // the definition is unreadable.
-func modesDuType(ctx context.Context, idx *ModuleIndex, forge *himodule.Module, food himodule.File, assets map[uint32]*RuntimeGeoAsset) iter.Seq[*modelePose] {
+func modesDuType(ctx context.Context, idx *himap.ModuleIndex, forge *himodule.Module, food himodule.File, assets map[uint32]*himap.RuntimeGeoAsset) iter.Seq[*modelePose] {
 	tag, err := forge.Extract(food)
 	if err != nil {
 		return unMode(nil)
@@ -131,10 +132,10 @@ func modesDuType(ctx context.Context, idx *ModuleIndex, forge *himodule.Module, 
 // its `bloc`/`scen`/`mach` objects reaches through its `hlmt`, drawn as representation `nom`
 // (maillagesDeLaRepresentation; 0: the model's default). Each is opened when the consumer asks
 // for it.
-func modesDuFood(ctx context.Context, idx *ModuleIndex, food []byte, assets map[uint32]*RuntimeGeoAsset, nom uint32) iter.Seq[*modelePose] {
+func modesDuFood(ctx context.Context, idx *himap.ModuleIndex, food []byte, assets map[uint32]*himap.RuntimeGeoAsset, nom uint32) iter.Seq[*modelePose] {
 	return func(yield func(*modelePose) bool) {
 		for _, groupe := range groupesSautForge {
-			for _, h := range refsTypeesDuGroupe(food, idx, groupe) {
+			for _, h := range himap.RefsTypeesDuGroupe(food, idx, groupe) {
 				objet, err := idx.Extract(h)
 				if err != nil {
 					continue
@@ -162,7 +163,7 @@ func maillagesDeLaRepresentation(tag []byte, nom uint32) []int {
 	if nom == 0 {
 		return nil
 	}
-	regions, err := ModeRegions(tag)
+	regions, err := himap.ModeRegions(tag)
 	if err != nil {
 		return nil
 	}
@@ -170,7 +171,7 @@ func maillagesDeLaRepresentation(tag []byte, nom uint32) []int {
 }
 
 // sectionsDeLaRepresentation is maillagesDeLaRepresentation on a `mode`'s regions.
-func sectionsDeLaRepresentation(regions []Region, nom uint32) []int {
+func sectionsDeLaRepresentation(regions []himap.Region, nom uint32) []int {
 	var parPermutation, parRegion []int
 	for _, r := range regions {
 		for _, p := range r.Permutations {
@@ -195,21 +196,21 @@ func sectionsDeLaRepresentation(regions []Region, nom uint32) []int {
 
 // modeDuObjet returns the first `mode` the `hlmt` models of an object tag reference, drawn as
 // representation `nom` (maillagesDeLaRepresentation); nil without.
-func modeDuObjet(ctx context.Context, idx *ModuleIndex, objet []byte, assets map[uint32]*RuntimeGeoAsset, nom uint32) *modelePose {
-	for _, hModele := range refsInlineDuGroupe(objet, idx, GroupeHlmt) {
+func modeDuObjet(ctx context.Context, idx *himap.ModuleIndex, objet []byte, assets map[uint32]*himap.RuntimeGeoAsset, nom uint32) *modelePose {
+	for _, hModele := range himap.RefsInlineDuGroupe(objet, idx, himap.GroupeHlmt) {
 		hlmt, err := idx.Extract(hModele)
 		if err != nil {
 			continue
 		}
-		for _, id := range refsInlineDuGroupe(hlmt, idx, GroupeMode) {
+		for _, id := range himap.RefsInlineDuGroupe(hlmt, idx, himap.GroupeMode) {
 			a, deja := assets[id]
 			if !deja {
-				a = ouvreAsset(ctx, idx, id, GroupeMode)
+				a = himap.OuvreAsset(ctx, idx, id, himap.GroupeMode)
 				assets[id] = a
 			}
 			if a != nil {
-				mp := lisModelePose(a, GroupeMode, nil)
-				if s := maillagesDeLaRepresentation(a.info.tag, nom); s != nil {
+				mp := lisModelePose(a, himap.GroupeMode, nil)
+				if s := maillagesDeLaRepresentation(a.Tag().Octets(), nom); s != nil {
 					mp.maillages = s
 				}
 				return &mp
@@ -221,7 +222,7 @@ func modeDuObjet(ctx context.Context, idx *ModuleIndex, objet []byte, assets map
 
 // decale returns the pose `in` moved so that model-frame point `o` (scaled by the pose) is
 // added to every vertex: position + o·scale along forward, left and up.
-func (in Instance) decale(o [3]float64) Instance {
+func instanceDecalee(in himap.Instance, o [3]float64) himap.Instance {
 	for a := range in.Position {
 		in.Position[a] += o[0]*in.Scale[0]*in.Forward[a] + o[1]*in.Scale[1]*in.Left[a] + o[2]*in.Scale[2]*in.Up[a]
 	}

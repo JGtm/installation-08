@@ -25,12 +25,12 @@
 // (pose de repos), comme celles d'une section a peau.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Grammaire de la peau d'une section.
@@ -70,18 +70,18 @@ var ErrPeauIllisible = errors.New("himap: unreadable section skin")
 
 // PeauDeSection rend les influences de chaque sommet du maillage `k` (memes sommets que
 // `Mesh(k)`, dans le meme ordre), pour un squelette de `nNoeuds` noeuds.
-func (a *RuntimeGeoAsset) PeauDeSection(k, nNoeuds int) ([]Influences, error) {
-	if k < 0 || k >= a.geo.MeshCount {
-		return nil, fmt.Errorf("%w: section %d outside the %d", ErrPeauIllisible, k, a.geo.MeshCount)
+func PeauDeSection(a *himap.RuntimeGeoAsset, k, nNoeuds int) ([]Influences, error) {
+	if k < 0 || k >= a.Geo().MeshCount {
+		return nil, fmt.Errorf("%w: section %d outside the %d", ErrPeauIllisible, k, a.Geo().MeshCount)
 	}
-	sAbs, _ := a.info.blockAbs(a.geo.SectionsTarget)
-	rec := a.info.tag[sAbs+k*sectionStride:]
+	sAbs, _ := a.Tag().BlockAbs(a.Geo().SectionsTarget)
+	rec := a.Tag().Octets()[sAbs+k*sectionStride:]
 	rigide, typ := int(rec[sectionOffNoeudRigide]), int(rec[sectionOffTypeSommet])
-	l, ok := a.chooseLOD(k)
+	l, ok := a.ChooseLOD(k)
 	if !ok {
 		return nil, fmt.Errorf("%w: section %d without LOD", ErrPeauIllisible, k)
 	}
-	n := a.vertexDescs[l.vertexBuf].Count
+	n := a.VertexDescs()[l.VertexBuf].Count
 	if rigide != noeudRigideAucun || typ == TypeSommetRigide {
 		if rigide >= nNoeuds {
 			return nil, fmt.Errorf("%w: section %d rigid at node %d of %d", ErrPeauIllisible, k, rigide, nNoeuds)
@@ -95,13 +95,13 @@ func (a *RuntimeGeoAsset) PeauDeSection(k, nNoeuds int) ([]Influences, error) {
 	if typ != TypeSommetAPeau && typ != TypeSommetAPeauDQ && typ != TypeSommetRigideOsse {
 		return nil, fmt.Errorf("%w: section %d of vertex type %d", ErrPeauIllisible, k, typ)
 	}
-	indices, err := a.tamponFusion(l, emplacementIndicesFusion, formatIndicesOctets, n)
+	indices, err := tamponFusion(a, l, emplacementIndicesFusion, formatIndicesOctets, n)
 	if err != nil {
 		return nil, fmt.Errorf("section %d, indices: %w", k, err)
 	}
 	var poids []byte
 	if typ != TypeSommetRigideOsse {
-		if poids, err = a.tamponFusion(l, emplacementPoidsFusion, formatPoids101010, n); err != nil {
+		if poids, err = tamponFusion(a, l, emplacementPoidsFusion, formatPoids101010, n); err != nil {
 			return nil, fmt.Errorf("section %d, weights: %w", k, err)
 		}
 	}
@@ -110,17 +110,16 @@ func (a *RuntimeGeoAsset) PeauDeSection(k, nNoeuds int) ([]Influences, error) {
 
 // tamponFusion rend les octets du tampon de l'emplacement `emplacement` du LOD, verifie au format,
 // au pas de 4 et au nombre de sommets.
-func (a *RuntimeGeoAsset) tamponFusion(l lodEntry, emplacement int, format uint32, n int) ([]byte, error) {
-	v := int(int16(binary.LittleEndian.Uint16(a.info.tag[l.abs+lodOffVertexBuffer+2*emplacement:])))
-	if v < 0 || v >= len(a.vertexDescs) {
+func tamponFusion(a *himap.RuntimeGeoAsset, l himap.LodEntry, emplacement int, format uint32, n int) ([]byte, error) {
+	d, ok := a.DescripteurTampon(l, emplacement)
+	if !ok {
 		return nil, fmt.Errorf("%w: slot %d empty", ErrPeauIllisible, emplacement)
 	}
-	d := a.vertexDescs[v]
-	if d.Usage != format || d.Stride != pasTamponFusion || d.Count != n || d.Offset < 0 || d.Offset+d.Size > len(a.blob) {
+	if d.Usage != format || d.Stride != pasTamponFusion || d.Count != n || d.Offset < 0 || d.Offset+d.Size > len(a.Blob()) {
 		return nil, fmt.Errorf("%w: slot %d at format %d, stride %d, %d vertices (expected %d, %d, %d)",
 			ErrPeauIllisible, emplacement, d.Usage, d.Stride, d.Count, format, pasTamponFusion, n)
 	}
-	return a.blob[d.Offset : d.Offset+d.Size], nil
+	return a.Blob()[d.Offset : d.Offset+d.Size], nil
 }
 
 // influencesDesTampons decode `n` sommets ; `poids` nil : poids egaux (rigide a os).

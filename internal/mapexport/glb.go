@@ -22,8 +22,6 @@
 // variante : `scenes[0].extras.levelupObjects` (glb_objets.go).
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"bytes"
 	"encoding/binary"
@@ -32,6 +30,8 @@ import (
 	"io"
 	"math"
 	"slices"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 const (
@@ -105,13 +105,13 @@ type gltfNode struct {
 	Translation *[3]float32 `json:"translation,omitempty"`
 	Rotation    *[4]float32 `json:"rotation,omitempty"`
 	Scale       *[3]float32 `json:"scale,omitempty"`
-	// Matrix (LOCAL-CHANGE (infinite-theater-3d)): the placement of a variant object's shared
+	// Matrix: the placement of a variant object's shared
 	// model, column-major, in glTF axes (glb_poses.go).
 	Matrix *[16]float32 `json:"matrix,omitempty"`
-	// Extras (LOCAL-CHANGE (infinite-theater-3d)): the mode marks of a variant object's root node
+	// Extras: the mode marks of a variant object's root node
 	// (glb_poses.go).
 	Extras map[string]any `json:"extras,omitempty"`
-	// Extensions (LOCAL-CHANGE (infinite-theater-3d)): EXT_mesh_gpu_instancing for scattered
+	// Extensions: EXT_mesh_gpu_instancing for scattered
 	// decorators (glb_decorateurs.go).
 	Extensions map[string]any `json:"extensions,omitempty"`
 }
@@ -136,7 +136,7 @@ type gltfMaterial struct {
 	PBR         gltfPBR  `json:"pbrMetallicRoughness"`
 	// Emission : cf. glb_emissif.go.
 	EmissiveFactor *[3]float32 `json:"emissiveFactor,omitempty"`
-	// EmissiveTexture (LOCAL-CHANGE (infinite-theater-3d)): the mask of the light, cf. glb_emissif.go.
+	// EmissiveTexture: the mask of the light, cf. glb_emissif.go.
 	EmissiveTexture *gltfTextureInfo `json:"emissiveTexture,omitempty"`
 	// NormalTexture : cf. glb_surface.go.
 	NormalTexture *gltfTextureInfo `json:"normalTexture,omitempty"`
@@ -211,7 +211,7 @@ func documentGLB(m *MaillageMonde, generateur string, extras map[string]any) (*g
 	return documentGLBAvec(m, generateur, extras, false)
 }
 
-// documentGLBAvec (LOCAL-CHANGE (infinite-theater-3d)): documentGLB, `apercu` writing no image
+// documentGLBAvec: documentGLB, `apercu` writing no image
 // (glb_apercu.go): each material then carries one flat colour in place of its pictures.
 func documentGLBAvec(m *MaillageMonde, generateur string, extras map[string]any, apercu bool) (*gltfDoc, *tamponGLB, error) {
 	doc := &gltfDoc{
@@ -234,7 +234,7 @@ func documentGLBAvec(m *MaillageMonde, generateur string, extras map[string]any,
 	if mats.err != nil {
 		return nil, nil, fmt.Errorf("material textures: %w", mats.err)
 	}
-	if len(doc.Nodes) == 0 && !m.SansStructure { // LOCAL-CHANGE (infinite-theater-3d): SansStructure
+	if len(doc.Nodes) == 0 && !m.SansStructure {
 		return nil, nil, fmt.Errorf("empty mesh")
 	}
 	scene := extrasSoleil(m.Soleil)
@@ -279,7 +279,7 @@ type ecrivainMateriaux struct {
 	couches  couchesGLB
 	surfaces surfacesGLB
 	brutes   surfacesBrutesGLB
-	// apercu (LOCAL-CHANGE (infinite-theater-3d)): write no image; see appliqueTeinteApercu.
+	// apercu: write no image; see appliqueTeinteApercu.
 	apercu bool
 	err    error
 }
@@ -289,7 +289,7 @@ func (e *ecrivainMateriaux) rang(id uint32) int {
 	if r, ok := e.rangs[id]; ok {
 		return r
 	}
-	if s, ok := e.m.surfacesSombres[id]; ok { // LOCAL-CHANGE (infinite-theater-3d)
+	if s, ok := e.m.surfacesSombres[id]; ok {
 		e.rangs[id] = len(e.doc.Materials)
 		e.doc.Materials = append(e.doc.Materials, surfaceSombreGLTF(id, s))
 		return e.rangs[id]
@@ -302,7 +302,7 @@ func (e *ecrivainMateriaux) rang(id uint32) int {
 	t, teinte := e.m.teintesForge[id]
 	if mat, connu := e.m.Materiaux[source]; connu {
 		if teinte && t.couches != nil {
-			// LOCAL-CHANGE (infinite-theater-3d): the source's layers repainted by a Forge style.
+			// the source's layers repainted by a Forge style.
 			mat.Couches = t.couches
 		}
 		if e.apercu {
@@ -329,7 +329,7 @@ func (e *ecrivainMateriaux) appliqueImages(g *gltfMaterial, mat Materiau, brute 
 	}
 	if mat.Emissif != nil {
 		appliqueEmissif(e.doc, g, *mat.Emissif)
-		// LOCAL-CHANGE (infinite-theater-3d): the light's mask, on the color map's coordinates.
+		// the light's mask, on the color map's coordinates.
 		jeu := jeuUVDiffus
 		if mat.Couches != nil {
 			jeu = mat.Couches.JeuUV
@@ -349,7 +349,7 @@ func (e *ecrivainMateriaux) appliqueImages(g *gltfMaterial, mat Materiau, brute 
 					extTextureTransform: map[string]any{"offset": t.Decalage, "scale": t.Echelle},
 				}
 			}
-			// LOCAL-CHANGE (infinite-theater-3d): a strip of n images (ImagesEmissives) shows its first
+			// a strip of n images (ImagesEmissives) shows its first
 			// one; `emissionImages` says which input picks the image, for a viewer that moves the
 			// offset by k/n to image k.
 			if n := e.m.ImagesEmissives[mat.Emissif.Bitmap]; n > 1 {
@@ -373,15 +373,15 @@ func (e *ecrivainMateriaux) appliqueImages(g *gltfMaterial, mat Materiau, brute 
 		if len(mat.Emissif.Animations) > 0 && g.EmissiveFactor != nil {
 			g.Extras["emissionAnim"] = mat.Emissif.Animations
 		}
-		// LOCAL-CHANGE (infinite-theater-3d): preserve object-input mappings separately from time animations.
+		// preserve object-input mappings separately from time animations.
 		if len(mat.Emissif.Objets) > 0 && g.EmissiveFactor != nil {
 			g.Extras["emissionObject"] = mat.Emissif.Objets
 		}
 	}
 	aDecoupe := mat.Decoupe != nil
-	var masque *Texture
+	var masque *himap.Texture
 	if aDecoupe {
-		// LOCAL-CHANGE (infinite-theater-3d): an alpha-only cut (a Forge ASG, a foliage atlas) on
+		// an alpha-only cut (a Forge ASG, a foliage atlas) on
 		// a texture without transparency cuts nothing; the material stays opaque. A format without
 		// alpha reads a full alpha (Ekur exports it without "_t" and its use_alpha is off); an
 		// alpha that never crosses the threshold (an unused channel, near zero) would cut nothing
@@ -424,7 +424,7 @@ func materiauGLTF(id uint32, table map[uint32]Materiau) gltfMaterial {
 	if !connu {
 		return g
 	}
-	g.Extras["shader"], g.Extras["melange"] = mat.Shader, mat.melangeEcrit() // LOCAL-CHANGE (infinite-theater-3d)
+	g.Extras["shader"], g.Extras["melange"] = mat.Shader, mat.melangeEcrit()
 	if mat.Pochoir != nil {
 		g.Extras["pochoir"] = mat.Pochoir
 	}

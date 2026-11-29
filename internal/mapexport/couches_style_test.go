@@ -8,6 +8,9 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestCouchesStyle : un materiau du shader « Layered » (0xdb8cbebb), sans aucune couche declaree
@@ -15,7 +18,7 @@ import (
 // degrade et les couleurs du variant. Les valeurs attendues sont celles du tag `mat `
 // 0x405bf642 de fo09_academy.
 func TestCouchesStyle(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -24,7 +27,7 @@ func TestCouchesStyle(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxMat, err := NewModuleIndex(mats...)
+	idxMat, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -33,7 +36,7 @@ func TestCouchesStyle(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxGeo, err := NewModuleIndex(geo...)
+	idxGeo, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -46,7 +49,7 @@ func TestCouchesStyle(t *testing.T) {
 	if m.Shader != 0xdb8cbebb {
 		t.Fatalf("shader = %#x, attendu 0xdb8cbebb", m.Shader)
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): the base zone first, then the zones and grime its style
+	// the base zone first, then the zones and grime its style
 	// lays with the composed mask.
 	if m.Couches == nil || len(m.Couches.Couches) == 0 {
 		t.Fatalf("couches = %v, attendu une couche de base", m.Couches)

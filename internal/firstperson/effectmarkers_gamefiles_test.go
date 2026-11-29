@@ -11,18 +11,19 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // TestShockEffectMarkersFromGame — the three locations its idle effect emits at (the arcs' and
 // shell's, the bolts', the muzzle's), each on the weapon's root bone, in GLB axes (the rig's bone
 // frames are the nodes' turned by the axis change).
 func TestShockEffectMarkersFromGame(t *testing.T) {
-	root, err := himap.DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
-	a, err := himap.OuvreArsenal(root, filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
+	a, err := mapexport.OuvreArsenal(root, filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
 	if err != nil {
 		t.Skip(err)
 	}

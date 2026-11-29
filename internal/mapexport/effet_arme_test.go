@@ -2,7 +2,7 @@
 
 package mapexport
 
-// effet_arme_test.go (LOCAL-CHANGE (infinite-theater-3d)) — the multi-spline decode.
+// effet_arme_test.go — the multi-spline decode.
 
 import (
 	"encoding/binary"

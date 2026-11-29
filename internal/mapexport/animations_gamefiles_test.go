@@ -14,6 +14,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // Planchers des comptes de decodage (mesures 2026-11-09) : le jeu peut ajouter des animations, le
@@ -43,13 +46,13 @@ const (
 )
 
 // ouvreGraphesSpartan ouvre l'arsenal de Recharge, les graphes du Spartan et les noeuds de son mode.
-func ouvreGraphesSpartan(t *testing.T) (*GraphesAnimation, []Noeud) {
+func ouvreGraphesSpartan(t *testing.T) (*GraphesAnimation, []himap.Noeud) {
 	t.Helper()
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
-	levels, err := LevelsDir("pc")
+	levels, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}
@@ -66,7 +69,7 @@ func ouvreGraphesSpartan(t *testing.T) (*GraphesAnimation, []Noeud) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	noeuds, err := ModeNodes(tag)
+	noeuds, err := himap.ModeNodes(tag)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +129,7 @@ func TestAnimationsSpartan(t *testing.T) {
 // verifieChemins : le cycle de marche avant se retrouve par son chemin de l'arbre des modes (en
 // clair et sous ses StringID), et la marche accroupie au fusil, designee par le sien, est un cycle
 // de locomotion.
-func verifieChemins(t *testing.T, gs *GraphesAnimation, noeuds []Noeud) {
+func verifieChemins(t *testing.T, gs *GraphesAnimation, noeuds []himap.Noeud) {
 	t.Helper()
 	c, _, err := gs.Clip([NiveauxModes]string{"combat", "neutral", "any", "any", "locomote_walk_front"})
 	if err != nil || c.Graphe != grapheRacineSpartan || c.Animation.Rang != cycleAvantRacine {
@@ -162,7 +165,7 @@ const imagesParClipLongueurs = 6
 // designe par une action de locomotion (`adr`, locomotions) : hors locomotion, des animations etirent
 // les bras a dessein (la sortie de vehicule 2120 du graphe racine et les morts sous un vehicule 63 et
 // 72 allongent les mains de 27 %).
-func verifieClipsDecodes(t *testing.T, g *GrapheAnimation, noeuds []Noeud, adr map[int]bool) (float64, int) {
+func verifieClipsDecodes(t *testing.T, g *GrapheAnimation, noeuds []himap.Noeud, adr map[int]bool) (float64, int) {
 	t.Helper()
 	normeMax, pires, mesures := 0.0, map[string]ecartOs{}, 0
 	for i := range g.Animations {
@@ -193,7 +196,7 @@ func verifieClipsDecodes(t *testing.T, g *GrapheAnimation, noeuds []Noeud, adr m
 
 // mesureLongueurs compose la pose de quelques images de l'animation et garde, par os anatomique, le
 // pire ecart relatif de sa distance au parent contre celle du repos ; rend le nombre de mesures.
-func mesureLongueurs(t *testing.T, c *ClipAnimation, noeuds []Noeud, pires map[string]ecartOs) int {
+func mesureLongueurs(t *testing.T, c *ClipAnimation, noeuds []himap.Noeud, pires map[string]ecartOs) int {
 	t.Helper()
 	n := 0
 	pas := max(1, c.Images/imagesParClipLongueurs)
@@ -207,11 +210,11 @@ func mesureLongueurs(t *testing.T, c *ClipAnimation, noeuds []Noeud, pires map[s
 			if nd.Parent < 0 || !osAnatomique.MatchString(nom) {
 				continue
 			}
-			repos := distance3(NodeModelTransform(noeuds, o).Trans, NodeModelTransform(noeuds, nd.Parent).Trans)
+			repos := distance3(himap.NodeModelTransform(noeuds, o).Trans, himap.NodeModelTransform(noeuds, nd.Parent).Trans)
 			if repos < longueurOsMin {
 				continue
 			}
-			d := distance3(NodeModelTransform(pose, o).Trans, NodeModelTransform(pose, nd.Parent).Trans)
+			d := distance3(himap.NodeModelTransform(pose, o).Trans, himap.NodeModelTransform(pose, nd.Parent).Trans)
 			n++
 			if e := math.Abs(d-repos) / repos; e > pires[nom].ecart {
 				pires[nom] = ecartOs{ecart: e, animation: c.Animation.Rang}
@@ -298,7 +301,7 @@ func verifieComptesDrapeaux(t *testing.T, g *GrapheAnimation, i int) {
 }
 
 // positionsModele rend, par image, la position dans le repere du modele des noeuds demandes.
-func positionsModele(t *testing.T, c *ClipAnimation, noeuds []Noeud, rangs ...int) [][][3]float64 {
+func positionsModele(t *testing.T, c *ClipAnimation, noeuds []himap.Noeud, rangs ...int) [][][3]float64 {
 	t.Helper()
 	out := make([][][3]float64, c.Images)
 	for f := 0; f < c.Images; f++ {
@@ -307,14 +310,14 @@ func positionsModele(t *testing.T, c *ClipAnimation, noeuds []Noeud, rangs ...in
 			t.Fatal(err)
 		}
 		for _, r := range rangs {
-			out[f] = append(out[f], NodeModelTransform(pose, r).Trans)
+			out[f] = append(out[f], himap.NodeModelTransform(pose, r).Trans)
 		}
 	}
 	return out
 }
 
 // piedsDuModele rend les rangs des chevilles gauche et droite.
-func piedsDuModele(t *testing.T, noeuds []Noeud) (int, int) {
+func piedsDuModele(t *testing.T, noeuds []himap.Noeud) (int, int) {
 	t.Helper()
 	g, d := -1, -1
 	for i, n := range noeuds {
@@ -332,7 +335,7 @@ func piedsDuModele(t *testing.T, noeuds []Noeud) (int, int) {
 }
 
 // verifiePhasePieds : sur le cycle `rang`, l'avance des deux pieds est anticorrelee.
-func verifiePhasePieds(t *testing.T, g *GrapheAnimation, noeuds []Noeud, rang int) {
+func verifiePhasePieds(t *testing.T, g *GrapheAnimation, noeuds []himap.Noeud, rang int) {
 	t.Helper()
 	c, err := g.Decode(rang)
 	if err != nil {
@@ -354,7 +357,7 @@ func verifiePhasePieds(t *testing.T, g *GrapheAnimation, noeuds []Noeud, rang in
 // verifiePiedPose : d'une image a la suivante, un pied d'appui (cheville a sa hauteur de repos au
 // sol, a moins de `margeAppui` de son minimum sur l'animation, aux deux images) recule du
 // deplacement de racine de l'image ; le deroule du talon a l'envol et a la pose n'est pas un appui.
-func verifiePiedPose(t *testing.T, g *GrapheAnimation, noeuds []Noeud, rang int) {
+func verifiePiedPose(t *testing.T, g *GrapheAnimation, noeuds []himap.Noeud, rang int) {
 	t.Helper()
 	c, err := g.Decode(rang)
 	if err != nil {
@@ -382,7 +385,7 @@ func (g glissement) moyen() float64 { return g.somme / float64(max(1, g.appuis))
 // glissementPied mesure, d'une image a la suivante, l'ecart entre le recul d'un pied d'appui (cheville
 // a sa hauteur de repos au sol, a moins de `margeAppui` de son minimum, aux deux images) et le
 // deplacement de racine de l'image.
-func glissementPied(t *testing.T, c *ClipAnimation, noeuds []Noeud) glissement {
+func glissementPied(t *testing.T, c *ClipAnimation, noeuds []himap.Noeud) glissement {
 	t.Helper()
 	if len(c.Deplacement) != c.Images {
 		t.Fatalf("animation %d : %d deplacements pour %d images", c.Animation.Rang, len(c.Deplacement), c.Images)

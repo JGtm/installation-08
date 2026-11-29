@@ -14,9 +14,8 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
-
-	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // BuildWeaponOptions names a weapon model build's inputs.
@@ -27,7 +26,7 @@ type BuildWeaponOptions struct {
 	Weapon string
 	// Map is any installed map's module key; its index covers the game's weapons.
 	Map string
-	// GameRoot is the game's deploy root; empty resolves it (himap.DeployRoot).
+	// GameRoot is the game's deploy root; empty resolves it (gameroot.DeployRoot).
 	GameRoot string
 }
 
@@ -35,7 +34,7 @@ type BuildWeaponOptions struct {
 func BuildWeapon(ctx context.Context, opts BuildWeaponOptions, out string, announce func(mapmesh.Step)) (mapmesh.Summary, error) {
 	gameRoot := opts.GameRoot
 	if gameRoot == "" {
-		root, err := himap.DeployRoot()
+		root, err := gameroot.DeployRoot()
 		if err != nil {
 			return mapmesh.Summary{}, fmt.Errorf("game install: %w", err)
 		}

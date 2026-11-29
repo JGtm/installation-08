@@ -14,13 +14,13 @@
 // 1 215 materiaux de Recharge, +60 porte un entier de l'enum et +56/+64 le remplissage 0xBC.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"path/filepath"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupeMateriau : le groupe de tag des materiaux.
@@ -31,7 +31,7 @@ const (
 	matOffShader      = 16  // reference de tag du shader de materiau (GlobalID a +8)
 	matOffPostprocess = 64  // tag-block `postprocess definitions`
 	postprocessStride = 160 // un enregistrement de ce bloc
-	// postOffMelange (LOCAL-CHANGE (infinite-theater-3d)): `alpha blend mode` is the byte at +84 of
+	// postOffMelange: `alpha blend mode` is the byte at +84 of
 	// the postprocess record (also at +0x68 of the root). +60, read before, is the element count
 	// of the `function parameters` block: materials with an animated parameter (the weapon pads'
 	// glow) read as additive. The byte at +84 matches Ekur's alpha_blend_mode on all 47,832
@@ -64,7 +64,7 @@ const (
 	MelangeMaximum
 )
 
-// Decal ranks of the enum (LOCAL-CHANGE (infinite-theater-3d), names from Ekur's export). Their
+// Decal ranks of the enum (names from Ekur's export). Their
 // blending is not read: they keep the opaque drawing they had while the blend mode was misread
 // as zero.
 const (
@@ -99,7 +99,7 @@ type Materiau struct {
 	Pochoir *Pochoir
 	// Surface : les images d'un materiau de surface dure (surface_dure.go). nil pour un autre shader.
 	Surface *SurfaceDure
-	// Zones (LOCAL-CHANGE (infinite-theater-3d)): a Forge style material's zones, which an
+	// Zones: a Forge style material's zones, which an
 	// object's own Forge style repaints (couches_style.go, styles_forge.go); nil otherwise.
 	Zones *ZonesStyle
 }
@@ -114,7 +114,7 @@ type Decoupe struct {
 	Puissance float32
 	Ajout     float32
 	Seuil     float32
-	// AlphaSeul (LOCAL-CHANGE (infinite-theater-3d)): a cut by the texture's alpha alone (a Forge
+	// AlphaSeul: a cut by the texture's alpha alone (a Forge
 	// ASG, a foliage atlas), the alpha being the opacity (high on a leaf: measured on Fortress's
 	// ivy, plants and decals), applied only when the texture has an alpha (Ekur's use_alpha: a
 	// format without one reads a full alpha here) that crosses the threshold; otherwise the
@@ -125,7 +125,7 @@ type Decoupe struct {
 
 // Opaque dit si le materiau masque ce qui est derriere lui. Un materiau illisible compte
 // comme opaque : c'est l'hypothese qui ne fait pas disparaitre de mur.
-// LOCAL-CHANGE (infinite-theater-3d): decals draw with their layers like an opaque material, and
+// decals draw with their layers like an opaque material, and
 // so do alpha-blended materials that carry layers (wet asphalt, grime, stains) unless they are
 // glass (`Vitre`): the viewer reads no alpha for them, and its see-through drawing is a glass
 // placeholder. Drawing every such material see-through (2026-11-18) whitened Streets' wet roads
@@ -141,7 +141,7 @@ func (m Materiau) Opaque() bool {
 	return false
 }
 
-// melangeEcrit (LOCAL-CHANGE (infinite-theater-3d)): the blend mode the GLB carries, where a
+// melangeEcrit: the blend mode the GLB carries, where a
 // viewer draws any non-zero mode as see-through; a material drawn opaque writes 0, as when the
 // mode was misread.
 func (m Materiau) melangeEcrit() int {
@@ -167,19 +167,19 @@ func (m Materiau) Vitre() bool {
 type LecteurShaders func(shader uint32) ParametresShader
 
 // LitMateriau decode un tag `mat ` deja decompresse.
-// LOCAL-CHANGE (infinite-theater-3d): `styles` resout les tables de style (mwsy, mwpl, mwsw)
+// `styles` resout les tables de style (mwsy, mwpl, mwsw)
 // pour les materiaux sans couche declaree ; nil saute ce cheminement.
 func LitMateriau(id uint32, tag []byte, shaders LecteurShaders, styles LecteurStyles) (Materiau, error) {
-	for _, ti := range tagCandidates(tag) {
-		offs, targets, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		offs, targets, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
-		rb, err := ti.rootBlockIndex()
+		rb, err := ti.RootBlockIndex()
 		if err != nil {
 			continue
 		}
-		rAbs, rSize := ti.blockAbs(rb)
+		rAbs, rSize := ti.BlockAbs(rb)
 		if rAbs < 0 || matOffShader+refOffGlobalID+4 > rSize || rAbs+rSize > len(tag) {
 			continue
 		}
@@ -194,19 +194,19 @@ func LitMateriau(id uint32, tag []byte, shaders LecteurShaders, styles LecteurSt
 			switch o {
 			case matOffPostprocess:
 				litPostprocess(&m, ti, tag, targets[i], shaders)
-			case styleOffRef: // LOCAL-CHANGE (infinite-theater-3d) : bloc style_info (FieldBlock)
-				if a, s := ti.blockAbs(targets[i]); a >= 0 && s >= 4 && a+s <= len(tag) {
+			case styleOffRef:
+				if a, s := ti.BlockAbs(targets[i]); a >= 0 && s >= 4 && a+s <= len(tag) {
 					styleAbs, styleSize = a, s
 				}
-			case matOffParametres: // LOCAL-CHANGE (infinite-theater-3d)
+			case matOffParametres:
 				if targets[i] >= 0 {
-					if a, s := ti.blockAbs(targets[i]); a >= 0 && a+s <= len(tag) {
+					if a, s := ti.BlockAbs(targets[i]); a >= 0 && a+s <= len(tag) {
 						params = litParametresStyle(tag, a, s)
 					}
 				}
 			}
 		}
-		// LOCAL-CHANGE (infinite-theater-3d) : un materiau sans aucune surface liee (ni couche
+		// un materiau sans aucune surface liee (ni couche
 		// du shader, ni surface dure) lit ses couches dans ses styles (couches_style.go).
 		if m.Couches == nil && m.Surface == nil && m.Opaque() && styleAbs >= 0 && styles != nil {
 			var decoupe *Decoupe
@@ -222,31 +222,31 @@ func LitMateriau(id uint32, tag []byte, shaders LecteurShaders, styles LecteurSt
 
 // litPostprocess verse dans m le bloc postprocess `cible` du tag (melange, decoupe, couches,
 // emission, surface dure) ; un bloc hors bornes ou de taille incoherente est ignore.
-func litPostprocess(m *Materiau, ti tagInfo, tag []byte, cible int, shaders LecteurShaders) {
-	if cible < 0 || cible >= ti.dataBlocks {
+func litPostprocess(m *Materiau, ti himap.TagInfo, tag []byte, cible int, shaders LecteurShaders) {
+	if cible < 0 || cible >= ti.NbBlocs() {
 		return
 	}
-	abs, size := ti.blockAbs(cible)
+	abs, size := ti.BlockAbs(cible)
 	if abs < 0 || size < postprocessStride || size%postprocessStride != 0 || abs+size > len(tag) {
 		return
 	}
-	m.Melange = ModeMelange(tag[abs+postOffMelange]) // LOCAL-CHANGE (infinite-theater-3d): one byte
-	pp := ti.postprocess(cible)
+	m.Melange = ModeMelange(tag[abs+postOffMelange])
+	pp := postprocess(ti, cible)
 	m.Decoupe = decoupeDuShader(m.Shader, pp.textures, pp.constantes)
-	if m.Decoupe == nil { // LOCAL-CHANGE (infinite-theater-3d)
+	if m.Decoupe == nil {
 		m.Decoupe = decoupeAtlasFeuillage(m.Shader, shaders(m.Shader), pp.textures)
 	}
 	m.Couches = couchesDuMateriau(m.Shader, shaders, pp)
 	m.Emissif = emissifDuShader(m.Shader, pp.constantes)
 	if m.Emissif != nil {
-		m.Emissif.Bitmap = bitmapEmissif(m.Shader, pp.textures) // LOCAL-CHANGE (infinite-theater-3d)
+		m.Emissif.Bitmap = bitmapEmissif(m.Shader, pp.textures)
 	} else if _, fixe := shadersEmissifs[m.Shader]; !fixe {
-		m.Emissif = emissifParNoms(shaders(m.Shader), pp) // LOCAL-CHANGE (infinite-theater-3d)
+		m.Emissif = emissifParNoms(shaders(m.Shader), pp)
 	}
 	if m.Emissif != nil {
-		m.Emissif.Animations = animationsEmissives(m.Emissif, pp) // LOCAL-CHANGE (infinite-theater-3d)
-		m.Emissif.Objets = objetsEmissifs(m.Emissif, pp)          // LOCAL-CHANGE (infinite-theater-3d)
-		m.Emissif.Images = imagesEmissives(pp)                    // LOCAL-CHANGE (infinite-theater-3d)
+		m.Emissif.Animations = animationsEmissives(m.Emissif, pp)
+		m.Emissif.Objets = objetsEmissifs(m.Emissif, pp)
+		m.Emissif.Images = imagesEmissives(pp)
 	}
 	m.Pochoir = pochoirDuShader(m.Shader, shaders(m.Shader), pp.constantes)
 	m.Surface = surfaceDureDuShader(m.Shader, pp.textures)
@@ -257,7 +257,7 @@ func litPostprocess(m *Materiau, ti tagInfo, tag []byte, cible int, shaders Lect
 // dans le module jumeau de la carte et dans `any/globals` (sous-dossiers compris).
 func CheminsMateriaux(deployRoot, moduleCarte string) ([]string, error) {
 	var out []string
-	if jumeau, ok := jumeauAny(deployRoot, moduleCarte); ok {
+	if jumeau, ok := himap.JumeauAny(deployRoot, moduleCarte); ok {
 		out = append(out, jumeau)
 	}
 	err := filepath.WalkDir(filepath.Join(deployRoot, "any", "globals"), func(p string, d fs.DirEntry, err error) error {
@@ -278,10 +278,10 @@ func CheminsMateriaux(deployRoot, moduleCarte string) ([]string, error) {
 // LitMateriaux resout une liste de GlobalID `mat ` dans `idx`, leurs shaders dans `idxShaders`
 // (les `shdv` vivent sous `pc/globals`). Un ID absent des modules ou illisible est compte dans
 // `illisibles` et laisse hors de la table (l'appelant le traite comme opaque).
-func LitMateriaux(idx, idxShaders *ModuleIndex, ids []uint32) (table map[uint32]Materiau, illisibles int) {
+func LitMateriaux(idx, idxShaders *himap.ModuleIndex, ids []uint32) (table map[uint32]Materiau, illisibles int) {
 	table = make(map[uint32]Materiau, len(ids))
 	shaders := lecteurShaders(idxShaders)
-	styles := lecteurStyles(idx) // LOCAL-CHANGE (infinite-theater-3d)
+	styles := lecteurStyles(idx)
 	for _, id := range ids {
 		if g, _, ok := idx.Lookup(id); !ok || g != GroupeMateriau {
 			illisibles++
@@ -303,7 +303,7 @@ func LitMateriaux(idx, idxShaders *ModuleIndex, ids []uint32) (table map[uint32]
 }
 
 // lecteurShaders lit chaque shader une fois.
-func lecteurShaders(idx *ModuleIndex) LecteurShaders {
+func lecteurShaders(idx *himap.ModuleIndex) LecteurShaders {
 	lus := map[uint32]ParametresShader{}
 	return func(id uint32) ParametresShader {
 		if p, deja := lus[id]; deja {

@@ -4,7 +4,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the Ravager's and the Disruptor's materials are NOT
+// the Ravager's and the Disruptor's materials are NOT
 // self-lit. Read on the game's own parameters: all twelve weapon materials (plus the six shared
 // arm materials of the first-person rigs) are opaque layered hard-surface materials whose shaders
 // (4dac018a, a12c98fe) declare no emissive parameter, whose postprocess constants carry no
@@ -18,10 +18,13 @@ package mapexport
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestEmissifRavagerDisruptor(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -30,7 +33,7 @@ func TestEmissifRavagerDisruptor(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxMat, err := NewModuleIndex(mats...)
+	idxMat, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -39,7 +42,7 @@ func TestEmissifRavagerDisruptor(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxGeo, err := NewModuleIndex(geo...)
+	idxGeo, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Skip(err)
 	}

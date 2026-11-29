@@ -9,12 +9,12 @@
 // `pc/globals`, que l'index d'une carte installee couvre.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // profondeurMaxHeritage : au-dela, une chaine d'heritage est tenue pour une boucle.
@@ -77,7 +77,7 @@ func (a *Arsenal) GraphesDuModele(ctx context.Context, hlmt uint32) (*GraphesAni
 	if err != nil {
 		return nil, fmt.Errorf("%w: hlmt %08x: %w", ErrGrapheIllisible, hlmt, err)
 	}
-	refs := refsInlineDuGroupe(tag, a.geo, GroupeGrapheAnimation)
+	refs := himap.RefsInlineDuGroupe(tag, a.geo, GroupeGrapheAnimation)
 	if len(refs) != 1 {
 		return nil, fmt.Errorf("%w: hlmt %08x references %d graphs (%08x): exactly one expected", ErrGrapheIllisible, hlmt, len(refs), refs)
 	}

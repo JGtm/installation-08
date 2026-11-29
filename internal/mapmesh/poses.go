@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // The Pose.Kind values.
@@ -71,8 +72,8 @@ const (
 // set, action), in readable words: `menu/stance/...` is a stance, `mp/intro_emote/...` an
 // emote, and the three idles are `menu/customization/any/any/idle`, `lobby/.../idle` and
 // `any/any/any/any/idle`. Everything else is not a pose.
-func classifyPosePath(p [himap.NiveauxModes]string) poseClass {
-	action := p[himap.NiveauxModes-1]
+func classifyPosePath(p [mapexport.NiveauxModes]string) poseClass {
+	action := p[mapexport.NiveauxModes-1]
 	switch {
 	case p[0] == wordMenu && p[1] == wordStance:
 		return poseStance
@@ -93,8 +94,8 @@ func classifyPosePath(p [himap.NiveauxModes]string) poseClass {
 // poseName is the pose's display name: emotes, the action word with underscores as spaces;
 // stances, `<set> <rarity> <action>` likewise; idles, the non-`any` words joined by spaces,
 // the action word last.
-func poseName(cls poseClass, p [himap.NiveauxModes]string) string {
-	action := poseSpaceWord(p[himap.NiveauxModes-1])
+func poseName(cls poseClass, p [mapexport.NiveauxModes]string) string {
+	action := poseSpaceWord(p[mapexport.NiveauxModes-1])
 	switch cls {
 	case poseEmote:
 		return action
@@ -102,7 +103,7 @@ func poseName(cls poseClass, p [himap.NiveauxModes]string) string {
 		return strings.Join([]string{poseSpaceWord(p[2]), poseSpaceWord(p[3]), action}, " ")
 	}
 	var words []string
-	for _, w := range p[:himap.NiveauxModes-1] {
+	for _, w := range p[:mapexport.NiveauxModes-1] {
 		if w != wordAny {
 			words = append(words, w)
 		}
@@ -167,24 +168,24 @@ var (
 // it comes out as a "#<StringID>" hash, a poseWords word whose hash is the id; the hash form
 // is kept only when no word names the level.
 func poseWord(id uint32) string {
-	if w := himap.NomEtiquette(id); !strings.HasPrefix(w, "#") {
+	if w := mapexport.NomEtiquette(id); !strings.HasPrefix(w, "#") {
 		return w
 	}
 	poseWordsOnce.Do(func() {
 		poseWordsByID = make(map[uint32]string, len(poseWords))
 		for _, w := range poseWords {
-			poseWordsByID[himap.NomAnimation(w)] = w
+			poseWordsByID[mapexport.NomAnimation(w)] = w
 		}
 	})
 	if w, ok := poseWordsByID[id]; ok {
 		return w
 	}
-	return himap.NomEtiquette(id)
+	return mapexport.NomEtiquette(id)
 }
 
 // entryPathWords is a mode-tree entry's path words, one per level, each through poseWord.
-func entryPathWords(e himap.EntreeMode) [himap.NiveauxModes]string {
-	var p [himap.NiveauxModes]string
+func entryPathWords(e mapexport.EntreeMode) [mapexport.NiveauxModes]string {
+	var p [mapexport.NiveauxModes]string
 	for i, id := range e.Etiquettes {
 		p[i] = poseWord(id)
 	}
@@ -194,7 +195,7 @@ func entryPathWords(e himap.EntreeMode) [himap.NiveauxModes]string {
 // poseIDFromPath is the Pose.ID of a Chemin() path: the words joined by ":", each lowercased
 // with every character outside [a-z0-9_:-] dropped (a hash word "#ABCD1234" keeps its digits).
 func poseIDFromPath(path string) string {
-	ids := make([]string, himap.NiveauxModes)
+	ids := make([]string, mapexport.NiveauxModes)
 	for i, word := range pathWords(path) {
 		var b strings.Builder
 		for _, r := range strings.ToLower(word) {
@@ -209,10 +210,10 @@ func poseIDFromPath(path string) string {
 }
 
 // pathWords splits a Chemin() path into its five level words.
-func pathWords(path string) [himap.NiveauxModes]string {
-	var p [himap.NiveauxModes]string
+func pathWords(path string) [mapexport.NiveauxModes]string {
+	var p [mapexport.NiveauxModes]string
 	for i, w := range strings.Split(path, " / ") {
-		if i < himap.NiveauxModes {
+		if i < mapexport.NiveauxModes {
 			p[i] = w
 		}
 	}
@@ -223,7 +224,7 @@ func pathWords(path string) [himap.NiveauxModes]string {
 // that clip (source graph ID + rank) and the animation's header (frames, cadence).
 type poseCandidate struct {
 	key    string
-	path   [himap.NiveauxModes]string
+	path   [mapexport.NiveauxModes]string
 	frames int
 	fps    int
 }
@@ -338,13 +339,13 @@ func kindOf(cls poseClass) string {
 // rank), from a source graph whose skeleton matches the body (nodes; a mismatch is logged
 // once per graph). Frames and FPS come from the animation's header, without decoding the
 // clip. The order is collectPoses'.
-func ListSpartanPoses(ctx context.Context, a *himap.Arsenal, nodes []himap.Noeud) ([]Pose, error) {
+func ListSpartanPoses(ctx context.Context, a *mapexport.Arsenal, nodes []himap.Noeud) ([]Pose, error) {
 	gs, err := a.GraphesDuSpartan(ctx)
 	if err != nil {
 		return nil, err
 	}
 	announced := map[uint32]bool{}
-	skeletonOK := func(g *himap.GrapheAnimation) bool {
+	skeletonOK := func(g *mapexport.GrapheAnimation) bool {
 		if g.MemeSquelette(nodes) == nil {
 			return true
 		}
@@ -374,7 +375,7 @@ func ListSpartanPoses(ctx context.Context, a *himap.Arsenal, nodes []himap.Noeud
 				key:    fmt.Sprintf("%08x:%d", source.ID, rank),
 				path:   words,
 				frames: anim.Images,
-				fps:    himap.CadenceAnimation(anim),
+				fps:    mapexport.CadenceAnimation(anim),
 			})
 		}
 	}
@@ -389,12 +390,12 @@ const generatorPose = "cmd/infinite-theater-3d spartan poses (halo-infinite-map-
 // model's mesh emptied (a shallow copy of m with an empty Maillage, so the file carries only
 // the skeleton, skin and animation); when the writer refuses the empty mesh it falls back to
 // the full model, and logs which form it wrote.
-func WritePoseGLB(ctx context.Context, a *himap.Arsenal, m *himap.ModeleAPeau, pose Pose, w io.Writer) error {
+func WritePoseGLB(ctx context.Context, a *mapexport.Arsenal, m *mapexport.ModeleAPeau, pose Pose, w io.Writer) error {
 	gs, err := a.GraphesDuSpartan(ctx)
 	if err != nil {
 		return err
 	}
-	var clip *himap.ClipAnimation
+	var clip *mapexport.ClipAnimation
 	for _, g := range gs.Tous() {
 		for _, entry := range g.Entrees {
 			if entryPathWords(entry) != pathWords(pose.Path) {
@@ -417,16 +418,16 @@ func WritePoseGLB(ctx context.Context, a *himap.Arsenal, m *himap.ModeleAPeau, p
 	if clip == nil {
 		return fmt.Errorf("pose %s: path %s not in the Spartan's mode trees", pose.ID, pose.Path)
 	}
-	clips := []himap.ClipGLB{{Nom: pose.ID, Clip: clip, Chemin: pose.Path, Cadence: himap.CadenceAnimation(clip.Animation)}}
+	clips := []mapexport.ClipGLB{{Nom: pose.ID, Clip: clip, Chemin: pose.Path, Cadence: mapexport.CadenceAnimation(clip.Animation)}}
 	extras := map[string]any{"model": "spartan-pose", "pose": pose.ID, axesGLBKey: axesGLB}
 	var buf bytes.Buffer
 	bare := *m
-	bare.Maillage = &himap.MaillageMonde{}
+	bare.Maillage = &mapexport.MaillageMonde{}
 	form := "skeleton-only"
-	if err := himap.EcritGLBPeauAnime(&buf, &bare, clips, generatorPose, extras); err != nil || buf.Len() == 0 {
+	if err := mapexport.EcritGLBPeauAnime(&buf, &bare, clips, generatorPose, extras); err != nil || buf.Len() == 0 {
 		form = "full mesh"
 		buf.Reset()
-		if err := himap.EcritGLBPeauAnime(&buf, m, clips, generatorPose, extras); err != nil {
+		if err := mapexport.EcritGLBPeauAnime(&buf, m, clips, generatorPose, extras); err != nil {
 			return err
 		}
 	}

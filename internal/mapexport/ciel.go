@@ -3,8 +3,6 @@
 // Package mapexport : masque de nuages declare par l'etat du monde.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"bytes"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"math"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // Ciel porte le masque monocanal des nuages, s'il existe.
@@ -46,22 +45,22 @@ func LitCiel(src SourcesLumiere, racine, module string) (*Ciel, error) {
 		return nil, err
 	}
 	ciel := &Ciel{}
-	if soleil, err := litSoleilDwsg(ti.tag); err == nil && soleil.Drapeaux&(SoleilRemplacePrincipal|SoleilIntensite) == SoleilRemplacePrincipal|SoleilIntensite && !math.IsNaN(soleil.Intensite) && !math.IsInf(soleil.Intensite, 0) && soleil.Intensite >= 0 {
+	if soleil, err := litSoleilDwsg(ti.Octets()); err == nil && soleil.Drapeaux&(SoleilRemplacePrincipal|SoleilIntensite) == SoleilRemplacePrincipal|SoleilIntensite && !math.IsNaN(soleil.Intensite) && !math.IsInf(soleil.Intensite, 0) && soleil.Intensite >= 0 {
 		ciel.IntensiteSoleil = &soleil.Intensite
 	}
 	if id == 0 {
 		return ciel, nil
 	}
-	chemins, err := GeometrySearchPath(racine, module)
+	chemins, err := himap.GeometrySearchPath(racine, module)
 	if err != nil {
 		return ciel, err
 	}
-	idx, err := NewModuleIndex(chemins...)
+	idx, err := himap.NewModuleIndex(chemins...)
 	if err != nil {
 		return ciel, err
 	}
 	defer idx.Close()
-	tex, err := LitBitmap(idx, id, 512)
+	tex, err := himap.LitBitmap(idx, id, 512)
 	if err != nil {
 		return ciel, err
 	}
@@ -76,30 +75,30 @@ func LitCiel(src SourcesLumiere, racine, module string) (*Ciel, error) {
 }
 
 // masqueCiel lit la premiere texture du bloc de nuages panoramiques.
-func masqueCiel(ti tagInfo) (uint32, error) {
+func masqueCiel(ti himap.TagInfo) (uint32, error) {
 	const champ = 0x177c
 	const taille = 0x40
-	root, err := ti.rootBlockIndex()
+	root, err := ti.RootBlockIndex()
 	if err != nil {
 		return 0, err
 	}
-	abs, n := ti.blockAbs(root)
-	if champ+compteTagBlock+4 > n || abs+n > len(ti.tag) {
+	abs, n := ti.BlockAbs(root)
+	if champ+compteTagBlock+4 > n || abs+n > len(ti.Octets()) {
 		return 0, fmt.Errorf("dwsg root truncated")
 	}
-	count := u32(ti.tag, abs+champ+compteTagBlock)
+	count := u32(ti.Octets(), abs+champ+compteTagBlock)
 	if count == 0 {
 		return 0, nil
 	}
-	b := ti.subBlockTarget(root, champ)
+	b := ti.SubBlockTarget(root, champ)
 	if b < 0 {
 		return 0, fmt.Errorf("clouds block missing")
 	}
-	off, size := ti.blockAbs(b)
-	if size != count*taille || off < 0 || off+size > len(ti.tag) {
+	off, size := ti.BlockAbs(b)
+	if size != count*taille || off < 0 || off+size > len(ti.Octets()) {
 		return 0, fmt.Errorf("clouds block truncated")
 	}
-	return idReference(ti.tag, off+0x24), nil
+	return idReference(ti.Octets(), off+0x24), nil
 }
 
 // EcritGLBCiel ajoute le ciel aux extras de scene sans dupliquer le soleil.

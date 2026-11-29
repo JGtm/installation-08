@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-
-// LOCAL-CHANGE (infinite-theater-3d): lens_flare.go reads an effect's lens flares (`lens`) and
+// lens_flare.go reads an effect's lens flares (`lens`) and
 // cheap lights (`gldf`), the parts of the equipment pad's effect (`effe cf098056`) that make its
 // blue glow. Offsets follow the community tag layouts (Z-15 Halo-Infinite-Tag-Editor
 // `lens.xml`, `gldf.xml`), checked against the pad's tags: both lens flares carry falloff 65 /
@@ -14,6 +12,8 @@ package mapexport
 import (
 	"fmt"
 	"sort"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 const (
@@ -92,53 +92,53 @@ func (a *Arsenal) LensFlareTag(id uint32) (*LensFlare, error) {
 	if err != nil {
 		return nil, err
 	}
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return nil, err
 	}
-	rb, err := ti.rootBlockIndex()
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, err
 	}
-	r, rTaille := ti.blockAbs(rb)
-	if r < 0 || rTaille < lensOffReflets+20 || r+rTaille > len(ti.tag) {
+	r, rTaille := ti.BlockAbs(rb)
+	if r < 0 || rTaille < lensOffReflets+20 || r+rTaille > len(ti.Octets()) {
 		return nil, fmt.Errorf("lens %08x: root of %d bytes", id, rTaille)
 	}
-	paire := func(o int) [2]float32 { return [2]float32{f32Brut(ti.tag, o), f32Brut(ti.tag, o+4)} }
+	paire := func(o int) [2]float32 { return [2]float32{f32Brut(ti.Octets(), o), f32Brut(ti.Octets(), o+4)} }
 	out := &LensFlare{
 		ID:                 id,
-		Flags:              u16(ti.tag, r+lensOffDrapeaux),
-		FalloffAngle:       f32Brut(ti.tag, r+lensOffAngles),
-		CutoffAngle:        f32Brut(ti.tag, r+lensOffAngles+4),
+		Flags:              u16(ti.Octets(), r+lensOffDrapeaux),
+		FalloffAngle:       f32Brut(ti.Octets(), r+lensOffAngles),
+		CutoffAngle:        f32Brut(ti.Octets(), r+lensOffAngles+4),
 		NearFade:           paire(r + lensOffFondus),
 		FarFade:            paire(r + lensOffFondus + 8),
-		Bitmap:             uint32(u32(ti.tag, r+lensOffBitmap+8)),
-		Exposure:           f32Brut(ti.tag, r+lensOffExposure),
-		OcclusionOffset:    f32Brut(ti.tag, r+lensOffOcclusion),
-		OcclusionDirection: u16(ti.tag, r+lensOffOcclusion+4),
+		Bitmap:             uint32(u32(ti.Octets(), r+lensOffBitmap+8)),
+		Exposure:           f32Brut(ti.Octets(), r+lensOffExposure),
+		OcclusionOffset:    f32Brut(ti.Octets(), r+lensOffOcclusion),
+		OcclusionDirection: u16(ti.Octets(), r+lensOffOcclusion+4),
 	}
-	blk := ti.subBlockTarget(rb, lensOffReflets)
-	bAbs, bTaille := ti.blockAbs(blk)
+	blk := ti.SubBlockTarget(rb, lensOffReflets)
+	bAbs, bTaille := ti.BlockAbs(blk)
 	if blk < 0 || bTaille%lensTailleReflet != 0 {
 		return nil, fmt.Errorf("lens %08x: reflections of %d bytes", id, bTaille)
 	}
-	donnees := ti.donneesDuChamp(blk)
+	donnees := donneesDuChamp(ti, blk)
 	for k := 0; k < bTaille/lensTailleReflet; k++ {
 		e := bAbs + k*lensTailleReflet
 		courbe := func(off int) (FonctionParticule, error) {
-			return litProprieteParticule(ti.tag[e+off:e+off+4], donnees[k*lensTailleReflet+off+4])
+			return litProprieteParticule(ti.Octets()[e+off:e+off+4], donnees[k*lensTailleReflet+off+4])
 		}
 		rf := LensReflection{
-			Flags:          uint32(u32(ti.tag, e+refletOffDrapeaux)),
-			Bitmap:         uint32(u32(ti.tag, e+refletOffBitmap+8)),
-			FalloffAngle:   f32Brut(ti.tag, e+refletOffAngles),
-			CutoffAngle:    f32Brut(ti.tag, e+refletOffAngles+4),
+			Flags:          uint32(u32(ti.Octets(), e+refletOffDrapeaux)),
+			Bitmap:         uint32(u32(ti.Octets(), e+refletOffBitmap+8)),
+			FalloffAngle:   f32Brut(ti.Octets(), e+refletOffAngles),
+			CutoffAngle:    f32Brut(ti.Octets(), e+refletOffAngles+4),
 			NearFade:       paire(e + refletOffFondus),
 			FarFade:        paire(e + refletOffFondus + 8),
-			RotationOffset: f32Brut(ti.tag, e+refletOffRotation),
-			AxisOffset:     f32Brut(ti.tag, e+refletOffAxe),
-			Modulation:     f32Brut(ti.tag, e+refletOffModul),
-			TintPower:      f32Brut(ti.tag, e+refletOffTeinte),
+			RotationOffset: f32Brut(ti.Octets(), e+refletOffRotation),
+			AxisOffset:     f32Brut(ti.Octets(), e+refletOffAxe),
+			Modulation:     f32Brut(ti.Octets(), e+refletOffModul),
+			TintPower:      f32Brut(ti.Octets(), e+refletOffTeinte),
 		}
 		for _, c := range []struct {
 			off int
@@ -211,24 +211,24 @@ func (a *Arsenal) EffectEventsOf(id uint32) (events []EffectEvent, looping, para
 	if err != nil {
 		return nil, false, false, err
 	}
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return nil, false, false, err
 	}
-	rb, err := ti.rootBlockIndex()
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, false, false, err
 	}
-	r, _ := ti.blockAbs(rb)
-	looping = u32(ti.tag, r+effeOffDrapeauxRac)&effeDrapeauBoucle != 0
-	lv := ti.subBlockTarget(rb, effeOffNiveaux)
-	lAbs, lTaille := ti.blockAbs(lv)
+	r, _ := ti.BlockAbs(rb)
+	looping = u32(ti.Octets(), r+effeOffDrapeauxRac)&effeDrapeauBoucle != 0
+	lv := ti.SubBlockTarget(rb, effeOffNiveaux)
+	lAbs, lTaille := ti.BlockAbs(lv)
 	if lv < 0 || lTaille < effeTailleNiveau {
 		return nil, false, false, fmt.Errorf("effe %08x: no level", id)
 	}
 	niveau := -1
 	for k := 0; k < lTaille/effeTailleNiveau; k++ {
-		if u16(ti.tag, lAbs+k*effeTailleNiveau+effeOffNiveauDrapeaux)&1 == 0 { // bit 0: non-rendering
+		if u16(ti.Octets(), lAbs+k*effeTailleNiveau+effeOffNiveauDrapeaux)&1 == 0 { // bit 0: non-rendering
 			niveau = k
 			break
 		}
@@ -236,22 +236,22 @@ func (a *Arsenal) EffectEventsOf(id uint32) (events []EffectEvent, looping, para
 	if niveau < 0 {
 		return nil, false, false, fmt.Errorf("effe %08x: no rendering level", id)
 	}
-	parallel = u16(ti.tag, lAbs+niveau*effeTailleNiveau+effeOffNiveauDrapeaux)&2 != 0
-	eb := ti.subBlockTarget(lv, niveau*effeTailleNiveau+effeOffEvenements)
-	eAbs, eTaille := ti.blockAbs(eb)
+	parallel = u16(ti.Octets(), lAbs+niveau*effeTailleNiveau+effeOffNiveauDrapeaux)&2 != 0
+	eb := ti.SubBlockTarget(lv, niveau*effeTailleNiveau+effeOffEvenements)
+	eAbs, eTaille := ti.BlockAbs(eb)
 	if eb < 0 {
 		return nil, looping, parallel, nil
 	}
-	paire := func(o int) [2]float32 { return [2]float32{f32Brut(ti.tag, o), f32Brut(ti.tag, o+4)} }
+	paire := func(o int) [2]float32 { return [2]float32{f32Brut(ti.Octets(), o), f32Brut(ti.Octets(), o+4)} }
 	for j := 0; j < eTaille/effeTailleEvenement; j++ {
 		e := eAbs + j*effeTailleEvenement
 		ev := EffectEvent{Delay: paire(e + evtOffDelai), Duration: paire(e + evtOffDuree)}
-		pb := ti.subBlockTarget(eb, j*effeTailleEvenement+evtOffParties)
-		pAbs, pTaille := ti.blockAbs(pb)
+		pb := ti.SubBlockTarget(eb, j*effeTailleEvenement+evtOffParties)
+		pAbs, pTaille := ti.BlockAbs(pb)
 		for p := 0; pb >= 0 && p < pTaille/partieTaille; p++ {
 			o := pAbs + p*partieTaille
-			part := EffectPart{Type: uint32(u32(ti.tag, o+partieOffType)), Radius: paire(o + partieOffRayon)}
-			switch u32(ti.tag, o+partieOffGroupe) {
+			part := EffectPart{Type: uint32(u32(ti.Octets(), o+partieOffType)), Radius: paire(o + partieOffRayon)}
+			switch u32(ti.Octets(), o+partieOffGroupe) {
 			case groupeLens:
 				ev.Lenses = append(ev.Lenses, part)
 			case groupeGldf:
@@ -293,20 +293,20 @@ func (a *Arsenal) CheapLightTag(id uint32) (*CheapLight, error) {
 	if err != nil {
 		return nil, err
 	}
-	ti, err := meilleurTagInfo(raw)
+	ti, err := himap.MeilleurTagInfo(raw)
 	if err != nil {
 		return nil, err
 	}
-	rb, err := ti.rootBlockIndex()
+	rb, err := ti.RootBlockIndex()
 	if err != nil {
 		return nil, err
 	}
-	r, rTaille := ti.blockAbs(rb)
-	if r < 0 || rTaille < gldfOffScalaire+44 || r+rTaille > len(ti.tag) {
+	r, rTaille := ti.BlockAbs(rb)
+	if r < 0 || rTaille < gldfOffScalaire+44 || r+rTaille > len(ti.Octets()) {
 		return nil, fmt.Errorf("gldf %08x: root of %d bytes", id, rTaille)
 	}
 	// The three functions' data, in field order (their offsets inside the root).
-	donnees := ti.donneesDuChamp(rb)
+	donnees := donneesDuChamp(ti, rb)
 	offs := make([]int, 0, len(donnees))
 	for o := range donnees {
 		offs = append(offs, o)
@@ -316,7 +316,7 @@ func (a *Arsenal) CheapLightTag(id uint32) (*CheapLight, error) {
 		return nil, fmt.Errorf("gldf %08x: %d functions", id, len(offs))
 	}
 	lit := func(entree, k int) (FonctionParticule, error) {
-		return litProprieteParticule(ti.tag[r+entree:r+entree+4], donnees[offs[k]])
+		return litProprieteParticule(ti.Octets()[r+entree:r+entree+4], donnees[offs[k]])
 	}
 	out := &CheapLight{ID: id}
 	for k, c := range []struct {
@@ -330,11 +330,11 @@ func (a *Arsenal) CheapLightTag(id uint32) (*CheapLight, error) {
 		*c.dst = f
 	}
 	s := r + gldfOffScalaire
-	out.FalloffBegin = f32Brut(ti.tag, s)
-	out.NearFade = f32Brut(ti.tag, s+4)
-	out.CameraFade = [2]float32{f32Brut(ti.tag, s+8), f32Brut(ti.tag, s+12)}
-	out.Diffuse = f32Brut(ti.tag, s+16)
-	out.Specular = f32Brut(ti.tag, s+20)
-	out.IntensityBalance = f32Brut(ti.tag, s+36)
+	out.FalloffBegin = f32Brut(ti.Octets(), s)
+	out.NearFade = f32Brut(ti.Octets(), s+4)
+	out.CameraFade = [2]float32{f32Brut(ti.Octets(), s+8), f32Brut(ti.Octets(), s+12)}
+	out.Diffuse = f32Brut(ti.Octets(), s+16)
+	out.Specular = f32Brut(ti.Octets(), s+20)
+	out.IntensityBalance = f32Brut(ti.Octets(), s+36)
 	return out, nil
 }

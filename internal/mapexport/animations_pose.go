@@ -3,21 +3,23 @@
 // Package mapexport — animations_pose.go : la pose d'un squelette a une image d'une animation decodee.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
+import (
+	"fmt"
 
-import "fmt"
+	"github.com/JGtm/halo-infinite-map-images/himap"
+)
 
 // PoseLocale rend le squelette `repos` (le `mode`, meme rang d'os que le graphe) pose a l'image
 // `image` : rotation, translation et echelle de chaque os prises dans sa piste (animee, ou
 // statique), la pose de repos sinon. Le resultat se compose par NodeModelTransform.
-func (c *ClipAnimation) PoseLocale(repos []Noeud, image int) ([]Noeud, error) {
+func (c *ClipAnimation) PoseLocale(repos []himap.Noeud, image int) ([]himap.Noeud, error) {
 	if len(repos) != len(c.Os) {
 		return nil, fmt.Errorf("skeleton of %d nodes for %d tracks", len(repos), len(c.Os))
 	}
 	if image < 0 || image >= c.Images {
 		return nil, fmt.Errorf("frame %d outside the %d of the animation", image, c.Images)
 	}
-	out := make([]Noeud, len(repos))
+	out := make([]himap.Noeud, len(repos))
 	copy(out, repos)
 	for i, p := range c.Os {
 		if r := p.Rotations; len(r) > 0 {
@@ -35,7 +37,7 @@ func (c *ClipAnimation) PoseLocale(repos []Noeud, image int) ([]Noeud, error) {
 
 // MemeSquelette verifie que les os du graphe sont les noeuds du `mode`, rang par rang (meme nom,
 // meme parent) : les pistes s'appliquent alors sans reciblage.
-func (g *GrapheAnimation) MemeSquelette(noeuds []Noeud) error {
+func (g *GrapheAnimation) MemeSquelette(noeuds []himap.Noeud) error {
 	if len(g.Os) != len(noeuds) {
 		return fmt.Errorf("graph %08x: %d bones for %d model nodes", g.ID, len(g.Os), len(noeuds))
 	}

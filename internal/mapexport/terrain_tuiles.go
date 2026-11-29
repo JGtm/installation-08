@@ -2,12 +2,12 @@
 
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 var errTerrainNoeudAbsent = errors.New("terrain: node without image")
@@ -41,29 +41,29 @@ func choisitPlageTerrain(s sourceTerrain, cadre [4]float64) (plageTerrain, error
 	return p, fmt.Errorf("terrain: triangle budget exceeded")
 }
 
-func litTuilesTerrain(idx *ModuleIndex, s sourceTerrain, p plageTerrain) ([]tuileTerrain, []int, error) {
-	mod, file, ok := idx.entree(s.bitmap)
-	if !ok || file.Group != GroupeBitmap {
+func litTuilesTerrain(idx *himap.ModuleIndex, s sourceTerrain, p plageTerrain) ([]tuileTerrain, []int, error) {
+	mod, file, ok := idx.Entree(s.bitmap)
+	if !ok || file.Group != himap.GroupeBitmap {
 		return nil, nil, fmt.Errorf("terrain: bitmap %08x absent", s.bitmap)
 	}
 	tag, err := mod.Extract(file)
 	if err != nil {
 		return nil, nil, err
 	}
-	ent, err := litEnteteBitmap(tag)
+	ent, err := himap.LitEnteteBitmap(tag)
 	if err != nil {
 		return nil, nil, err
 	}
-	if ent.format != 32 || ent.larg != s.resolution+1 || ent.haut != s.resolution+1 {
-		return nil, nil, fmt.Errorf("terrain: bitmap %08x format=%d size=%dx%d", s.bitmap, ent.format, ent.larg, ent.haut)
+	if ent.Format != 32 || ent.Larg != s.resolution+1 || ent.Haut != s.resolution+1 {
+		return nil, nil, fmt.Errorf("terrain: bitmap %08x format=%d size=%dx%d", s.bitmap, ent.Format, ent.Larg, ent.Haut)
 	}
 	resources, err := mod.Ressources(file)
 	if err != nil {
 		return nil, nil, err
 	}
-	a, size := s.info.blockAbs(s.blocNoeuds)
+	a, size := s.info.BlockAbs(s.blocNoeuds)
 	count := size / terrainPasNoeud
-	if a < 0 || a+size > len(s.info.tag) {
+	if a < 0 || a+size > len(s.info.Octets()) {
 		return nil, nil, fmt.Errorf("terrain: invalid nodes")
 	}
 	cote := 1 << uint(p.niveau)
@@ -76,15 +76,15 @@ func litTuilesTerrain(idx *ModuleIndex, s sourceTerrain, p plageTerrain) ([]tuil
 			if node >= count {
 				return nil, nil, fmt.Errorf("terrain: node %d absent", node)
 			}
-			b := s.info.subBlockTarget(s.blocNoeuds, node*terrainPasNoeud+terrainChampImages)
+			b := s.info.SubBlockTarget(s.blocNoeuds, node*terrainPasNoeud+terrainChampImages)
 			if b < 0 {
 				return nil, nil, fmt.Errorf("%w: %d", errTerrainNoeudAbsent, node)
 			}
-			pos, n := s.info.blockAbs(b)
-			if pos < 0 || n < 4 || pos+n > len(s.info.tag) {
+			pos, n := s.info.BlockAbs(b)
+			if pos < 0 || n < 4 || pos+n > len(s.info.Octets()) {
 				return nil, nil, fmt.Errorf("terrain: node %d images invalid", node)
 			}
-			k := u32(s.info.tag, pos)
+			k := u32(s.info.Octets(), pos)
 			if k >= len(resources) {
 				return nil, nil, fmt.Errorf("terrain: image %d absent", k)
 			}

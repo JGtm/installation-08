@@ -2,7 +2,7 @@
 
 // Package mapexport — terrain_melange.go : which palette material shows where on an `rtrn` terrain.
 //
-// LOCAL-CHANGE (infinite-theater-3d): the upstream reader published one palette color for the
+// the upstream reader published one palette color for the
 // whole terrain. This file reads the blend the game computes and maps it onto the layered
 // material the viewer already draws (couches.go, glb_couches.go).
 //
@@ -34,6 +34,7 @@ import (
 	"image"
 	"math"
 
+	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/woozymasta/bcn"
 )
 
@@ -92,17 +93,17 @@ type bitmapGPU struct {
 // litMelangeTerrain reads the palette, shared layers, programs and shared bitmaps of a terrain.
 func litMelangeTerrain(s sourceTerrain) (melangeTerrain, bool) {
 	var m melangeTerrain
-	ti, tag := s.info, s.info.tag
-	root, err := ti.rootBlockIndex()
+	ti, tag := s.info, s.info.Octets()
+	root, err := ti.RootBlockIndex()
 	if err != nil {
 		return m, false
 	}
 	bloc := func(champ, pas int) (int, int, bool) {
-		b := ti.subBlockTarget(root, champ)
+		b := ti.SubBlockTarget(root, champ)
 		if b < 0 {
 			return 0, 0, false
 		}
-		a, n := ti.blockAbs(b)
+		a, n := ti.BlockAbs(b)
 		if a < 0 || a+n > len(tag) || n%pas != 0 {
 			return 0, 0, false
 		}
@@ -120,7 +121,7 @@ func litMelangeTerrain(s sourceTerrain) (melangeTerrain, bool) {
 		}
 		return idReference(tag, ia+i*terrainPasBitmap+4)
 	}
-	teintes := ti.donneesCouches(root, np)
+	teintes := donneesCouches(ti, root, np)
 	for i := 0; i < np; i++ {
 		o := pa + i*terrainPasPalette
 		p := paletteTerrain{
@@ -148,12 +149,12 @@ func litMelangeTerrain(s sourceTerrain) (melangeTerrain, bool) {
 		o := sa + i*terrainPasPartage
 		m.partages = append(m.partages, partageTerrain{palette: u32(tag, o+4), programme: u32(tag, o+8)})
 	}
-	if b := ti.subBlockTarget(root, terrainChampProgrammes); b >= 0 {
-		xa, xn := ti.blockAbs(b)
+	if b := ti.SubBlockTarget(root, terrainChampProgrammes); b >= 0 {
+		xa, xn := ti.BlockAbs(b)
 		for i := 0; (i+1)*terrainPasProgramme <= xn; i++ {
 			var prog []uint32
-			if c := ti.subBlockTarget(b, i*terrainPasProgramme+8); c >= 0 {
-				a, n := ti.blockAbs(c)
+			if c := ti.SubBlockTarget(b, i*terrainPasProgramme+8); c >= 0 {
+				a, n := ti.BlockAbs(c)
 				if a >= 0 && a+n <= len(tag) && n >= 4 {
 					cnt := u32(tag, a)
 					for k := 4; k+4 <= n && len(prog) < cnt; k += 4 {
@@ -176,20 +177,20 @@ func litMelangeTerrain(s sourceTerrain) (melangeTerrain, bool) {
 
 // donneesCouches reads the three colors of each palette entry from the Material Layer Data
 // reference; nil when the data reference is absent or too short.
-func (ti tagInfo) donneesCouches(root, n int) [][3][3]float32 {
-	b := ti.cibleDonnees(root, terrainChampDonnees)
+func donneesCouches(ti himap.TagInfo, root, n int) [][3][3]float32 {
+	b := cibleDonnees(ti, root, terrainChampDonnees)
 	if b < 0 {
 		return nil
 	}
-	a, size := ti.blockAbs(b)
-	if a < 0 || a+size > len(ti.tag) || size < n*terrainPasDonneesCouche {
+	a, size := ti.BlockAbs(b)
+	if a < 0 || a+size > len(ti.Octets()) || size < n*terrainPasDonneesCouche {
 		return nil
 	}
 	out := make([][3][3]float32, n)
 	for i := range out {
 		for k, off := range terrainOffCouleursCouche {
 			for c := 0; c < 3; c++ {
-				v := float32(f32(ti.tag, a+i*terrainPasDonneesCouche+off+4*c))
+				v := float32(f32(ti.Octets(), a+i*terrainPasDonneesCouche+off+4*c))
 				if math.IsNaN(float64(v)) {
 					v = 0
 				}
@@ -203,20 +204,20 @@ func (ti tagInfo) donneesCouches(root, n int) [][3][3]float32 {
 // cibleDonnees resolves a data reference field to its data block: the header's data reference
 // table follows the struct table, 20 bytes per entry (parent struct, unknown, target block,
 // field block, field offset), its count at H-0x14 next to the block and struct counts.
-func (ti tagInfo) cibleDonnees(bloc, champ int) int {
-	h := ti.blockTab - 0x18 - ti.deps*depEntrySize
+func cibleDonnees(ti himap.TagInfo, bloc, champ int) int {
+	h := ti.PosTableBlocs() - 0x18 - ti.NbDeps()*depEntrySize
 	if h < 0x14 {
 		return -1
 	}
-	n := u32(ti.tag, h-0x14)
-	t0 := ti.structTab + ti.structs*structEntrySize
-	if n < 0 || t0+n*0x14 > len(ti.tag) {
+	n := u32(ti.Octets(), h-0x14)
+	t0 := ti.PosTableStructs() + ti.NbStructs()*structEntrySize
+	if n < 0 || t0+n*0x14 > len(ti.Octets()) {
 		return -1
 	}
 	for i := 0; i < n; i++ {
 		o := t0 + i*0x14
-		if i32(ti.tag, o+12) == bloc && u32(ti.tag, o+16) == champ {
-			if c := i32(ti.tag, o+8); c >= 0 && c < ti.dataBlocks {
+		if i32(ti.Octets(), o+12) == bloc && u32(ti.Octets(), o+16) == champ {
+			if c := i32(ti.Octets(), o+8); c >= 0 && c < ti.NbBlocs() {
 				return c
 			}
 		}
@@ -346,15 +347,15 @@ type entreeNoeud func(x, y int, wx, wy float64) float32
 // texture by output id, then, past the node's inputs, the shared interpreter bitmaps sampled in
 // world space. lit decodes a bitmap resource of the heightmap's pool; a slot nothing feeds reads 0.
 func entreesNoeud(s sourceTerrain, node int, lit func(ressource int, canaux int) *image.NRGBA, gpu func(i, canal int, wx, wy float64) float32) []entreeNoeud {
-	ti, tag := s.info, s.info.tag
+	ti, tag := s.info, s.info.Octets()
 	out := make([]entreeNoeud, terrainTexturesMax*4)
 	zero := func(_, _ int, _, _ float64) float32 { return 0 }
 	for i := range out {
 		out[i] = zero
 	}
 	ne := 0
-	if b := ti.subBlockTarget(s.blocNoeuds, node*terrainPasNoeud+noeudChampEntrees); b >= 0 {
-		ea, n := ti.blockAbs(b)
+	if b := ti.SubBlockTarget(s.blocNoeuds, node*terrainPasNoeud+noeudChampEntrees); b >= 0 {
+		ea, n := ti.BlockAbs(b)
 		if ea >= 0 && ea+n <= len(tag) {
 			ne = n / noeudPasEntree
 			for k := 0; k < ne; k++ {
@@ -417,12 +418,12 @@ func decodeEntree(d []byte, canaux int) *image.NRGBA {
 // (row 0 at the node's top, its largest y). origine is the world position of the node's corner
 // at its smallest x and y, pas the world size of a cell. Nil when the node has no material layer.
 func (m melangeTerrain) poidsNoeud(s sourceTerrain, node int, entrees []entreeNoeud, origine [2]float64, pas [2]float64) [][]float32 {
-	ti, tag := s.info, s.info.tag
-	b := ti.subBlockTarget(s.blocNoeuds, node*terrainPasNoeud)
+	ti, tag := s.info, s.info.Octets()
+	b := ti.SubBlockTarget(s.blocNoeuds, node*terrainPasNoeud)
 	if b < 0 {
 		return nil
 	}
-	a, n := ti.blockAbs(b)
+	a, n := ti.BlockAbs(b)
 	if a < 0 || a+n > len(tag) || n < 4 {
 		return nil
 	}

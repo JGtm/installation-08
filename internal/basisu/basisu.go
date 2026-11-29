@@ -6,7 +6,7 @@
 //
 // The encoder is Binomial's C++ library (third_party/basisu, Apache-2.0, unmodified), compiled
 // by cgo from the u_*.cpp files of this package, one per upstream translation unit. It needs
-// CGO_ENABLED=1 and a C++ toolchain (mingw-w64 g++), like third_party/files-reader/ooz. The
+// CGO_ENABLED=1 and a C++ toolchain (mingw-w64 g++), like the ooz decompressor of the files-reader module. The
 // first build of this package compiles about 10 MB of C++ and takes about a minute; Go caches
 // it. The encoder's threads come from mingw's winpthread, linked statically so a test binary does
 // not pick up another program's libwinpthread-1.dll from PATH (the release exe links everything

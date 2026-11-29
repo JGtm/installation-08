@@ -4,7 +4,7 @@
 
 package mapexport
 
-// LOCAL-CHANGE (infinite-theater-3d): the lights read by parameter names (formesEmissives) on real
+// the lights read by parameter names (formesEmissives) on real
 // Streets materials. Expected values are the constants at the bytes the shaders declare for those
 // names, dumped by sonde_emissifs_carte_research_test.go (TestSondeEmissifsCarte).
 
@@ -12,10 +12,13 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 func TestEmissifParNomsStreets(t *testing.T) {
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -24,7 +27,7 @@ func TestEmissifParNomsStreets(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxMat, err := NewModuleIndex(mats...)
+	idxMat, err := himap.NewModuleIndex(mats...)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -33,7 +36,7 @@ func TestEmissifParNomsStreets(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	idxGeo, err := NewModuleIndex(geo...)
+	idxGeo, err := himap.NewModuleIndex(geo...)
 	if err != nil {
 		t.Skip(err)
 	}

@@ -5,17 +5,18 @@ package mapexport
 import (
 	"encoding/binary"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
-// instanceDe: an instance of geometry `rtgo` carrying `mats`.
-func instanceDe(rtgo uint32, mats ...uint32) Instance {
-	var in Instance
+// instanceDe: an instance of geometry `rtgo`.
+func instanceDe(rtgo uint32) himap.Instance {
+	var in himap.Instance
 	binary.LittleEndian.PutUint32(in.MeshRef[refOffGlobalID:], rtgo)
-	in.Materiaux = mats
 	return in
 }
 
-// TestVitreSombreRecharge (LOCAL-CHANGE (infinite-theater-3d)): Recharge's roof pane (rtgo
+// TestVitreSombreRecharge: Recharge's roof pane (rtgo
 // 1a27c1cf) and its long hall windows (rtgo 43ec8b62) share the glass 0x4faa9c4f. The pane is
 // written as a dark opaque material, the windows stay glass. The pane is no longer listed
 // (2026-11-18), so the test lists it for its own run.
@@ -27,17 +28,17 @@ func TestVitreSombreRecharge(t *testing.T) {
 	vitresSombresConstatees[toit] = [3]float32{0.05, 0.05, 0.05}
 	defer delete(vitresSombresConstatees, toit)
 	m := &MaillageMonde{Materiaux: map[uint32]Materiau{verre: {ID: verre, Shader: 0x71ea41c5, Melange: MelangeAlpha}}}
-	pane := m.assombrit(instanceDe(toit, verre))
-	window := m.assombrit(instanceDe(fenetres, verre))
-	if window.Materiaux[0] != verre {
-		t.Fatalf("windows: material %08x, want the glass", window.Materiaux[0])
+	pane := m.assombrit(instanceDe(toit), []uint32{verre})
+	window := m.assombrit(instanceDe(fenetres), []uint32{verre})
+	if window[0] != verre {
+		t.Fatalf("windows: material %08x, want the glass", window[0])
 	}
-	sombre := pane.Materiaux[0]
+	sombre := pane[0]
 	if sombre == verre || m.surfacesSombres[sombre].Source != verre {
 		t.Fatalf("pane: material %08x, stand-ins %v", sombre, m.surfacesSombres)
 	}
-	if again := m.assombrit(instanceDe(toit, verre)); again.Materiaux[0] != sombre || len(m.surfacesSombres) != 1 {
-		t.Fatalf("a second pane instance gets %08x, %d stand-ins", again.Materiaux[0], len(m.surfacesSombres))
+	if again := m.assombrit(instanceDe(toit), []uint32{verre}); again[0] != sombre || len(m.surfacesSombres) != 1 {
+		t.Fatalf("a second pane instance gets %08x, %d stand-ins", again[0], len(m.surfacesSombres))
 	}
 
 	tri := []float32{0, 0, 0, 1, 0, 0, 0, 1, 0}

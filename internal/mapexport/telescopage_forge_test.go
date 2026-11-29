@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// LOCAL-CHANGE (infinite-theater-3d): pins the telescoping scale rule (telescopage_forge.go).
+// pins the telescoping scale rule (telescopage_forge.go).
 package mapexport
 
 import (

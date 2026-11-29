@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math"
 
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -72,7 +73,7 @@ func roundRange(v float64) float64 { return math.Round(v*rangeSteps) / rangeStep
 // map module's search path covers (the same modules the weapon models come from). The map is
 // never nil. A weapon without a range is logged once and left out.
 func readReticleRanges(ctx context.Context, gameRoot, module string, keys []string) (map[string]ReticleRange, error) {
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+	paths, err := mapexport.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
 		return nil, err
 	}

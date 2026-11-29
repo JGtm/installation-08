@@ -8,12 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // sourcesRecharge resout la lumiere de l'unique structure de Recharge (sgh_blueprint).
 func sourcesRecharge(t *testing.T) SourcesLumiere {
 	t.Helper()
-	dir, err := LevelsDir("pc")
+	dir, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}
@@ -21,7 +24,7 @@ func sourcesRecharge(t *testing.T) SourcesLumiere {
 	if _, err := os.Stat(chemin); err != nil {
 		t.Skipf("module absent (%s)", chemin)
 	}
-	bsps, err := ReadModuleInstances(chemin)
+	bsps, err := himap.ReadModuleInstances(chemin)
 	if err != nil || len(bsps) != 1 {
 		t.Fatalf("sbsp de Recharge : %d, err=%v", len(bsps), err)
 	}
@@ -36,10 +39,10 @@ func sourcesRecharge(t *testing.T) SourcesLumiere {
 // rangent la leur dans le module commun (cf. `moduleGeometrie` des reglages des fonds).
 func moduleGeometrieTest(t *testing.T, chemin string) string {
 	t.Helper()
-	if bsps, err := ReadModuleInstances(chemin); err == nil && len(bsps) > 0 {
+	if bsps, err := himap.ReadModuleInstances(chemin); err == nil && len(bsps) > 0 {
 		return chemin
 	}
-	racine, err := DeployRoot()
+	racine, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -57,7 +60,7 @@ var horsRejeu = map[string]string{
 // erreur : sondes, lumieres posees, soleil. Les autres structures (decor lointain) sont
 // seulement journalisees : celle d'Aquarius porte une region sans texture (rang -1).
 func TestSourcesLumiereCartes(t *testing.T) {
-	dir, err := LevelsDir("pc")
+	dir, err := himap.LevelsDir("pc")
 	if err != nil {
 		t.Skip(err)
 	}
@@ -76,7 +79,7 @@ func TestSourcesLumiereCartes(t *testing.T) {
 			continue
 		}
 		geometrie := moduleGeometrieTest(t, chemin)
-		bsps, err := ReadModuleInstances(geometrie)
+		bsps, err := himap.ReadModuleInstances(geometrie)
 		if err != nil {
 			t.Errorf("%s : %v", e.Name(), err)
 			continue

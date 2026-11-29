@@ -4,7 +4,7 @@ package mapexport
 
 import "testing"
 
-// TestTextureCapsSelection (LOCAL-CHANGE (infinite-theater-3d)) : un build sans choix de cotes
+// TestTextureCapsSelection : un build sans choix de cotes
 // lit les cotes standard (la sortie d'avant), et un choix explicite est respecte tel quel.
 func TestTextureCapsSelection(t *testing.T) {
 	if got := textureCapsOf(TextureCaps{}); got != CapsStandard {
@@ -29,7 +29,7 @@ func TestTextureCapsSelection(t *testing.T) {
 	}
 }
 
-// TestCoteSurfaceDure (LOCAL-CHANGE (infinite-theater-3d)) : a model built without an arsenal
+// TestCoteSurfaceDure : a model built without an arsenal
 // cap reads its hard surfaces at coteSurface (the pre-change output); an arsenal cap is used
 // as set, the weapon library's 512 and the first-person library's 1024.
 func TestCoteSurfaceDure(t *testing.T) {

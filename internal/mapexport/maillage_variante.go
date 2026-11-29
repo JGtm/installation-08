@@ -6,7 +6,7 @@
 // accessoires, que ni son sbsp ni son scenario ne posent. Une carte Forge n'a qu'elle, sur son
 // canevas. La couche se collecte a part du maillage de la carte, parce que deux variantes d'une
 // meme carte different : meme `MaillageMonde`, meme GLB (`EcritGLB`), sans soleil ni lumiere (ce
-// sont ceux de la carte). LOCAL-CHANGE (infinite-theater-3d): its objects are not baked into
+// sont ceux de la carte). its objects are not baked into
 // world-space groups but kept as shared models placed by transform (`MaillageMonde.Poses`,
 // maillage_variante_poses.go).
 //
@@ -17,11 +17,11 @@
 //     `food` reference, a la suite de chaque `rtgo`, ses PALETTES (`rtmp`), chacune une liste de
 //     references `mat ` que les parts du maillage indexent par rang, comme la liste d'une
 //     instance de sbsp. La premiere palette est retenue : le style que l'objet choisit n'est pas
-//     lu, l'objet sort dans le style par defaut de son type. LOCAL-CHANGE (infinite-theater-3d):
+//     lu, l'objet sort dans le style par defaut de son type.
 //     an object's representation draws the palette its food record names
 //     (palettesRepresentations), and its Forge material comes from the game's Forge palette
 //     (StylesForgeJeu).
-//   - l'ORIGINE (LOCAL-CHANGE (infinite-theater-3d): origine_forge.go) : le `.mvar` donne la
+//   - l'ORIGINE (origine_forge.go) : le `.mvar` donne la
 //     position de l'origine du `mode` propre de l'objet ; un `rtgo` est recentre sur la sienne, il
 //     se decale donc du coin de la boite du `mode` moins le sien.
 //   - les maillages que le jeu ne dessine pas a l'ecran (horsPasseVisible) vont au groupe Ombre,
@@ -31,12 +31,10 @@
 // (zones d'objectif, declencheurs, limites : des volumes de jeu, pas de la matiere). Un volume
 // au modele vide (render_model sans boite) n'est pas lisible et compte « sans modele ». Les
 // reperes de reapparition (drapeauRepere) ne sont pas poses non plus, ni les objets que le mode
-// de la partie ne cree pas (LOCAL-CHANGE (infinite-theater-3d): filtres_mode.go). Les
+// de la partie ne cree pas (filtres_mode.go). Les
 // leviers du fond vu du dessus (tranche, plafond de pose, minceur, types et drapeaux exclus par
 // carte) ne s'appliquent pas : ils reglent une image vue du dessus, pas ce que le jeu dessine.
 package mapexport
-
-// LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
 	"context"
@@ -48,6 +46,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // GroupePalette : le groupe d'une palette de materiaux d'un objet Forge.
@@ -71,23 +70,23 @@ type OptionsVariante struct {
 	Objets     []mapvar.Object
 	Teintes    map[int32]TeinteForge
 	Invisibles map[CleObjetVariante]bool
-	// ExclusionsMode (LOCAL-CHANGE (infinite-theater-3d)): every label a game mode removes an
+	// ExclusionsMode: every label a game mode removes an
 	// object by (`<mode>_exclude`). The layer holds the objects of every mode: an object whose
 	// presence depends on the mode is posed like any other and carries its marks (MarquesDeObjet),
 	// the viewer hides it in the modes that do not create it (filtres_mode.go). Nil marks the
 	// inclusion filters only.
 	ExclusionsMode map[int32]bool
-	// StylesForge (LOCAL-CHANGE (infinite-theater-3d)): the objects' Forge styles by style id
+	// StylesForge: the objects' Forge styles by style id
 	// (LitStylesForge), which repaint their layered materials; nil draws the materials' own.
 	StylesForge map[int32]*StyleForge
-	// StylesMvar and SaletesMvar (LOCAL-CHANGE (infinite-theater-3d)): the variant's raw styles
+	// StylesMvar and SaletesMvar: the variant's raw styles
 	// (mapvar.Variant.Styles, StyleGrimes). When set, the styles are resolved from the game's own
 	// Forge palette (StylesForgeJeu), CatalogueForge filling only the swatches the game does not
 	// name, and they replace StylesForge; the flat Teintes gain the styles the game resolves.
 	StylesMvar     map[int32][]mapvar.StyleLayer
 	SaletesMvar    map[int32]mapvar.StyleGrime
 	CatalogueForge []byte
-	// TextureCaps (LOCAL-CHANGE (infinite-theater-3d)): les cotes de lecture du build (TextureCaps),
+	// TextureCaps: les cotes de lecture du build (TextureCaps),
 	// comme OptionsCuisson.TextureCaps ; zero = les cotes standard (la sortie d'avant).
 	TextureCaps TextureCaps
 }
@@ -123,13 +122,13 @@ type modeleVariante struct {
 	modelePose
 	ombre       map[int]bool
 	sansPalette bool
-	// origine (LOCAL-CHANGE (infinite-theater-3d)): the model-frame offset that puts the
+	// origine: the model-frame offset that puts the
 	// object's pivot on its position (origine_forge.go); zero for a `mode`.
 	origine [3]float64
-	// pieces (LOCAL-CHANGE (infinite-theater-3d)): the objects of the type's Forge kit, posed
+	// pieces: the objects of the type's Forge kit, posed
 	// in the object's frame (kits_forge.go); empty for a type that has its own model.
 	pieces []pieceKit
-	// telescopage (LOCAL-CHANGE (infinite-theater-3d)): how a telescoping object of the type
+	// telescopage: how a telescoping object of the type
 	// sizes its model (telescopage_forge.go).
 	telescopage telescopage
 }
@@ -151,7 +150,7 @@ const drapeauRepere = 0x2
 // ecartDeVariante rend la raison qui ecarte l'objet de toute partie, `posable` sinon. Le mode de la
 // partie n'en est pas une : la couche tient les objets de tous les modes (filtres_mode.go).
 func ecartDeVariante(o mapvar.Object) ecartVariante {
-	if _, mort := TypesVolumesDeMort[o.TypeID]; mort {
+	if _, mort := himap.TypesVolumesDeMort[o.TypeID]; mort {
 		return ecartVolumeDeMort
 	}
 	if o.ShapeRaw != nil {
@@ -188,23 +187,23 @@ func objetsVisibles(objets []mapvar.Object, invisibles map[CleObjetVariante]bool
 func CollecteMaillageVariante(ctx context.Context, opts OptionsVariante) (*MaillageMonde, BilanVariante, error) {
 	b := BilanVariante{Objets: len(opts.Objets)}
 	if len(opts.Objets) == 0 {
-		return nil, b, ErrSansObjetForge
+		return nil, b, himap.ErrSansObjetForge
 	}
 	chemins, err := GeometrySearchPathMonde(opts.RacineDeploy, opts.CheminModule)
 	if err != nil {
 		return nil, b, fmt.Errorf("geometry paths: %w", err)
 	}
-	idx, err := NewModuleIndex(chemins...)
+	idx, err := himap.NewModuleIndex(chemins...)
 	if err != nil {
 		return nil, b, fmt.Errorf("module index: %w", err)
 	}
 	defer func() { _ = idx.Close() }()
-	forge, err := himodule.Open(cheminDefinitionsForge(opts.RacineDeploy))
+	forge, err := himodule.Open(himap.CheminDefinitionsForge(opts.RacineDeploy))
 	if err != nil {
 		return nil, b, fmt.Errorf("Forge objects module: %w", err)
 	}
 	defer func() { _ = forge.Close() }()
-	// LOCAL-CHANGE (infinite-theater-3d): the objects' Forge styles from the game's own palette.
+	// the objects' Forge styles from the game's own palette.
 	if opts.StylesMvar != nil {
 		styles := lecteurStyles(idx)
 		jeu, err := StylesForgeJeu(styles, opts.CatalogueForge, opts.StylesMvar, opts.SaletesMvar)
@@ -221,10 +220,10 @@ func CollecteMaillageVariante(ctx context.Context, opts OptionsVariante) (*Maill
 	if trianglesPoses == 0 {
 		return nil, b, fmt.Errorf("no triangle placed out of %d variant objects", len(opts.Objets))
 	}
-	if err := out.resoutMateriauxPoses(OptionsCuisson{RacineDeploy: opts.RacineDeploy, CheminModule: opts.CheminModule}, idx); err != nil {
+	if err := out.resoutMateriauxPoses(OptionsMonde{OptionsCuisson: himap.OptionsCuisson{RacineDeploy: opts.RacineDeploy, CheminModule: opts.CheminModule}}, idx); err != nil {
 		return nil, b, err
 	}
-	out.stylesForge = opts.StylesForge // LOCAL-CHANGE (infinite-theater-3d)
+	out.stylesForge = opts.StylesForge
 	out.resoutTextures(ctx, idx)
 	out.appliqueTeintes()
 	slog.InfoContext(ctx, "variant objects placed", "objects", b.Objets, "placed", b.Poses,
@@ -239,12 +238,12 @@ func CollecteMaillageVariante(ctx context.Context, opts OptionsVariante) (*Maill
 	return out, b, nil
 }
 
-// poseGeometrieVariante (LOCAL-CHANGE (infinite-theater-3d)) places the visible objects of the
+// poseGeometrieVariante places the visible objects of the
 // variant, materials and textures unresolved: the part of CollecteMaillageVariante that
 // CollecteSolidesVariante shares.
-func poseGeometrieVariante(ctx context.Context, opts OptionsVariante, idx *ModuleIndex, forge *himodule.Module, b *BilanVariante) (*MaillageMonde, map[int32]*typePose) {
+func poseGeometrieVariante(ctx context.Context, opts OptionsVariante, idx *himap.ModuleIndex, forge *himodule.Module, b *BilanVariante) (*MaillageMonde, map[int32]*typePose) {
 	objets := objetsVisibles(opts.Objets, opts.Invisibles, b)
-	assets := map[uint32]*RuntimeGeoAsset{}
+	assets := map[uint32]*himap.RuntimeGeoAsset{}
 	modeles := modelesDesTypes(ctx, objets, idx, forge, assets)
 	representations := modelesDesRepresentations(ctx, objets, idx, forge, assets)
 	b.Types = len(modeles)
@@ -252,25 +251,25 @@ func poseGeometrieVariante(ctx context.Context, opts OptionsVariante, idx *Modul
 	return out, out.poseVarianteTeinte(opts, modeles, representations, b)
 }
 
-// CollecteSolidesVariante (LOCAL-CHANGE (infinite-theater-3d)) places the variant's objects the
+// CollecteSolidesVariante places the variant's objects the
 // way CollecteMaillageVariante does, without resolving their materials or textures: the placed
 // geometry alone (MaillageMonde.Poses), to measure it against player positions. Styles are not
 // read; they change no geometry.
 func CollecteSolidesVariante(ctx context.Context, opts OptionsVariante) (*MaillageMonde, BilanVariante, error) {
 	b := BilanVariante{Objets: len(opts.Objets)}
 	if len(opts.Objets) == 0 {
-		return nil, b, ErrSansObjetForge
+		return nil, b, himap.ErrSansObjetForge
 	}
 	chemins, err := GeometrySearchPathMonde(opts.RacineDeploy, opts.CheminModule)
 	if err != nil {
 		return nil, b, fmt.Errorf("geometry paths: %w", err)
 	}
-	idx, err := NewModuleIndex(chemins...)
+	idx, err := himap.NewModuleIndex(chemins...)
 	if err != nil {
 		return nil, b, fmt.Errorf("module index: %w", err)
 	}
 	defer func() { _ = idx.Close() }()
-	forge, err := himodule.Open(cheminDefinitionsForge(opts.RacineDeploy))
+	forge, err := himodule.Open(himap.CheminDefinitionsForge(opts.RacineDeploy))
 	if err != nil {
 		return nil, b, fmt.Errorf("Forge objects module: %w", err)
 	}
@@ -283,31 +282,31 @@ func CollecteSolidesVariante(ctx context.Context, opts OptionsVariante) (*Mailla
 // sans modele lisible est absent de la table. `assets` met les modeles ouverts en commun (avec
 // les representations : un modele partage n'a qu'une geometrie, PosesVariante).
 func modelesDesTypes(ctx context.Context, objets []mapvar.Object,
-	idx *ModuleIndex, forge *himodule.Module, assets map[uint32]*RuntimeGeoAsset) map[int32]*modeleVariante {
+	idx *himap.ModuleIndex, forge *himodule.Module, assets map[uint32]*himap.RuntimeGeoAsset) map[int32]*modeleVariante {
 	foodParID := map[uint32]himodule.File{}
 	for _, f := range forge.Files("food") {
 		foodParID[f.GlobalID] = f
 	}
 	out := map[int32]*modeleVariante{}
 	telescopiques := typesTelescopiques(objets)
-	for ty, ref := range modeleParType(ctx, objets, idx, forge) {
-		a, deja := assets[ref.id]
+	for ty, ref := range himap.ModeleParType(ctx, objets, idx, forge) {
+		a, deja := assets[ref.ID]
 		if !deja {
-			a = ouvreAsset(ctx, idx, ref.id, ref.groupe)
-			assets[ref.id] = a
+			a = himap.OuvreAsset(ctx, idx, ref.ID, ref.Groupe)
+			assets[ref.ID] = a
 		}
 		if a == nil {
 			continue
 		}
-		mv := &modeleVariante{modelePose: lisModelePose(a, ref.groupe, nil), ombre: map[int]bool{}}
+		mv := &modeleVariante{modelePose: lisModelePose(a, ref.Groupe, nil), ombre: map[int]bool{}}
 		for _, k := range mv.maillages {
-			mv.ombre[k] = horsPasseVisible(a, k)
+			mv.ombre[k] = a.HorsPasseVisible(k)
 		}
-		if ref.groupe == GroupeRtgo {
-			mv.materiaux, mv.sansPalette = paletteDuType(ctx, idx, forge, foodParID[uint32(ty)], ref.id)
+		if ref.Groupe == himap.GroupeRtgo {
+			mv.materiaux, mv.sansPalette = paletteDuType(ctx, idx, forge, foodParID[uint32(ty)], ref.ID)
 			mv.origine = origineDuRtgo(a, mv.maillages, modesDuType(ctx, idx, forge, foodParID[uint32(ty)], assets))
 		}
-		// LOCAL-CHANGE (infinite-theater-3d): how a telescoping type sizes its model.
+		// how a telescoping type sizes its model.
 		mv.telescopage.rapport = [3]float64{1, 1, 1}
 		if telescopiques[ty] {
 			if tag, err := forge.Extract(foodParID[uint32(ty)]); err == nil {
@@ -319,7 +318,7 @@ func modelesDesTypes(ctx context.Context, objets []mapvar.Object,
 		}
 		out[ty] = mv
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): a type without a model of its own poses its kit.
+	// a type without a model of its own poses its kit.
 	for ty, mv := range kitsDesTypes(ctx, objets, idx, forge, assets) {
 		if out[ty] == nil {
 			out[ty] = mv
@@ -346,12 +345,12 @@ func (m *MaillageMonde) poseVarianteTeinte(opts OptionsVariante, modeles map[int
 		if !compteEcart(ecartDeVariante(o), b) {
 			continue
 		}
-		// LOCAL-CHANGE (infinite-theater-3d): an object that depends on the mode is posed, marked.
+		// an object that depends on the mode is posed, marked.
 		marques := MarquesDeObjet(o, opts.ExclusionsMode)
 		if marques != nil {
 			b.SelonMode++
 		}
-		// LOCAL-CHANGE (infinite-theater-3d): a telescoping object's model is sized from its
+		// a telescoping object's model is sized from its
 		// type's reference dimensions, about the model's box centre on the axes the reference
 		// resizes (telescopage_forge.go).
 		// A representation's own model keeps only the fixed axes.
@@ -382,7 +381,7 @@ func (m *MaillageMonde) poseVarianteTeinte(opts OptionsVariante, modeles map[int
 		debut := len(m.Poses.Poses)
 		triangles := m.poseObjet(i, o, mv, teinte, decalage)
 		m.marqueObjet(i, debut, marques)
-		// LOCAL-CHANGE (infinite-theater-3d): the object's Forge style, for its layered materials.
+		// the object's Forge style, for its layered materials.
 		if o.StyleID != nil && opts.StylesForge[*o.StyleID] != nil {
 			for p := debut; p < len(m.Poses.Poses); p++ {
 				m.Poses.Poses[p].Style = o.StyleID
@@ -400,7 +399,7 @@ func (m *MaillageMonde) poseVarianteTeinte(opts OptionsVariante, modeles map[int
 	return poses
 }
 
-// marqueObjet (LOCAL-CHANGE (infinite-theater-3d)) writes `marques` on the placements the object of
+// marqueObjet writes `marques` on the placements the object of
 // rank i just posed (the poses from `debut`) and on its entry of the object table.
 func (m *MaillageMonde) marqueObjet(i, debut int, marques *MarquesMode) {
 	if marques == nil {
@@ -412,7 +411,7 @@ func (m *MaillageMonde) marqueObjet(i, debut int, marques *MarquesMode) {
 	}
 }
 
-// marquePoses (LOCAL-CHANGE (infinite-theater-3d)) gives each placement the marks of its object.
+// marquePoses gives each placement the marks of its object.
 func marquePoses(poses []PoseVariante, marques *MarquesMode) {
 	if marques == nil {
 		return
@@ -437,9 +436,9 @@ func compteEcart(e ecartVariante, b *BilanVariante) bool {
 	return false
 }
 
-// poseObjet place les modeles de l'objet de rang i (LOCAL-CHANGE (infinite-theater-3d): en
+// poseObjet place les modeles de l'objet de rang i (en
 // placements de geometries partagees, PosesVariante), range sa boite monde dans `Objets` et rend
-// les triangles dessines qu'il pose. LOCAL-CHANGE (infinite-theater-3d): `decalage` is added to
+// les triangles dessines qu'il pose. `decalage` is added to
 // the model's origin (a telescoping object's centre offset, echelleTelescopique).
 func (m *MaillageMonde) poseObjet(i int, o mapvar.Object, mv *modeleVariante, teinte *TeinteForge, decalage [3]float64) int {
 	if m.Poses == nil {
@@ -447,11 +446,11 @@ func (m *MaillageMonde) poseObjet(i int, o mapvar.Object, mv *modeleVariante, te
 	}
 	debut := len(m.Poses.Poses)
 	origine := [3]float64{mv.origine[0] + decalage[0], mv.origine[1] + decalage[1], mv.origine[2] + decalage[2]}
-	m.Poses.pose(i, mv, instanceVariante(o, mv.materiaux, origine), nil, mv.materiaux, teinte)
-	// LOCAL-CHANGE (infinite-theater-3d): the kit's objects, each placed by its own pivot.
+	m.Poses.pose(i, mv, instanceVariante(o, origine), nil, mv.materiaux, teinte)
+	// the kit's objects, each placed by its own pivot.
 	for _, p := range mv.pieces {
-		local := p.pose.decale(p.mv.origine)
-		m.Poses.pose(i, p.mv, instanceVariante(o, nil, [3]float64{}), &local, p.mv.materiaux, teinte)
+		local := instanceDecalee(p.pose, p.mv.origine)
+		m.Poses.pose(i, p.mv, instanceVariante(o, [3]float64{}), &local, p.mv.materiaux, teinte)
 	}
 	poses := m.Poses.Poses[debut:]
 	triangles := 0
@@ -467,15 +466,14 @@ func (m *MaillageMonde) poseObjet(i int, o mapvar.Object, mv *modeleVariante, te
 }
 
 // instanceVariante rend la pose d'un objet de variante (InstanceForge) decalee de l'origine de son
-// modele (LOCAL-CHANGE (infinite-theater-3d): origine_forge.go), sa liste de materiaux et une
+// modele (origine_forge.go), sa liste de materiaux et une
 // boite monde illimitee : le maillage d'un objet pose n'a pas de boite declaree a laquelle le
 // confronter (meme regle que PlacementScenario.Instance).
-func instanceVariante(o mapvar.Object, materiaux []uint32, origine [3]float64) Instance {
-	in := InstanceForge(o).decale(origine)
+func instanceVariante(o mapvar.Object, origine [3]float64) himap.Instance {
+	in := instanceDecalee(InstanceForge(o), origine)
 	inf := math.Inf(1)
 	in.AABBMin = [3]float64{-inf, -inf, -inf}
 	in.AABBMax = [3]float64{inf, inf, inf}
-	in.Materiaux = materiaux
 	return in
 }
 

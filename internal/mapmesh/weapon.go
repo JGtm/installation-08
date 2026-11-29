@@ -14,7 +14,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/mapexport"
 )
 
 // WeaponTarget is a weapon (or grenade projectile) model to build.
@@ -34,7 +34,7 @@ func BuildWeapon(ctx context.Context, gameRoot string, t WeaponTarget, path, gen
 		announce = func(Step) {}
 	}
 	announce(StepGeometry)
-	a, err := himap.OuvreArsenal(gameRoot, t.Module)
+	a, err := mapexport.OuvreArsenal(gameRoot, t.Module)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -49,7 +49,7 @@ func BuildWeapon(ctx context.Context, gameRoot string, t WeaponTarget, path, gen
 	}
 	announce(StepWriting)
 	extras := map[string]any{"weapon": t.Key, axesGLBKey: axesGLB}
-	n, err := writeFile(path, func(w io.Writer) error { return himap.EcritGLB(w, m, generator, extras) })
+	n, err := writeFile(path, func(w io.Writer) error { return mapexport.EcritGLB(w, m, generator, extras) })
 	if err != nil {
 		return Summary{}, err
 	}

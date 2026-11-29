@@ -12,6 +12,9 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/gameroot"
 )
 
 // TestQuantificationDansLaBoite : sur Recharge, le sol du fond de l'hydro (instance 2900,
@@ -19,7 +22,7 @@ import (
 // les joueurs du film marchent (z 0,07) ; dequantifie dans ses bornes de rendu, il sortait a
 // 0,48. Et chaque instance visible doit tenir dans la boite monde que le sbsp lui declare.
 func TestQuantificationDansLaBoite(t *testing.T) {
-	root, err := DeployRoot()
+	root, err := gameroot.DeployRoot()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -28,15 +31,15 @@ func TestQuantificationDansLaBoite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var b BilanCuisson
-	idx, bsp, err := ouvreBSPDans(&b, OptionsCuisson{RacineDeploy: root, CheminModule: mod}, chemins)
+	var b himap.BilanCuisson
+	idx, bsp, err := ouvreBSPDans(&b, himap.OptionsCuisson{RacineDeploy: root, CheminModule: mod}, chemins)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = idx.Close() }()
 	sol := map[int]float64{}
 	debordantes := 0
-	ParcourtInstances(context.Background(), idx, bsp, func(m *Mesh, in Instance, decor, _ bool) {
+	himap.ParcourtInstances(context.Background(), idx, bsp, func(m *himap.Mesh, in himap.Instance, _ []uint32, decor, _ bool) {
 		if in.Index == 2900 {
 			if z := verticaleZ(m, in, [2]float64{15.2, 13.3}); len(z) > 0 {
 				sol[in.Index] = z[0]
@@ -56,7 +59,7 @@ func TestQuantificationDansLaBoite(t *testing.T) {
 
 // debordeDeSaBoite dit si un sommet du maillage pose sort de la boite monde declaree de
 // l'instance de plus de `marge`.
-func debordeDeSaBoite(m *Mesh, in Instance, marge float64) bool {
+func debordeDeSaBoite(m *himap.Mesh, in himap.Instance, marge float64) bool {
 	for _, v := range m.Vertices {
 		w := in.LocalToWorld(v)
 		for a := 0; a < 3; a++ {
@@ -69,7 +72,7 @@ func debordeDeSaBoite(m *Mesh, in Instance, marge float64) bool {
 }
 
 // verticaleZ rend les hauteurs ou la verticale de p traverse les triangles du maillage pose.
-func verticaleZ(m *Mesh, in Instance, p [2]float64) []float64 {
+func verticaleZ(m *himap.Mesh, in himap.Instance, p [2]float64) []float64 {
 	w := make([][3]float64, len(m.Vertices))
 	for i, v := range m.Vertices {
 		w[i] = in.LocalToWorld(v)

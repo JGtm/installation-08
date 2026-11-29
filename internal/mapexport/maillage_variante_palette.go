@@ -4,18 +4,18 @@
 // d'objet de variante applique a son modele.
 package mapexport
 
-// LOCAL-CHANGE: user-visible strings translated to English.
-
 import (
 	"context"
 	"fmt"
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
 	"log/slog"
+
+	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // paletteDuType rend la liste des materiaux de la premiere palette que le `food` d'un type
 // associe a son `rtgo`. sansPalette = vrai (journalise) quand il n'y en a pas de lisible.
-func paletteDuType(ctx context.Context, idx *ModuleIndex, forge *himodule.Module,
+func paletteDuType(ctx context.Context, idx *himap.ModuleIndex, forge *himodule.Module,
 	food himodule.File, rtgo uint32) (mats []uint32, sansPalette bool) {
 	tag, err := forge.Extract(food)
 	if err != nil {
@@ -27,7 +27,7 @@ func paletteDuType(ctx context.Context, idx *ModuleIndex, forge *himodule.Module
 		return g
 	}
 	connu := func(h uint32) bool { return groupe(h) != "" }
-	id, ok := paletteApres(RefsInline(tag, connu), groupe, rtgo)
+	id, ok := paletteApres(himap.RefsInline(tag, connu), groupe, rtgo)
 	if !ok {
 		slog.WarnContext(ctx, "rtgo without palette in its food", "food", fmt.Sprintf("%08x", food.GlobalID), "rtgo", fmt.Sprintf("%08x", rtgo))
 		return nil, true
@@ -52,7 +52,7 @@ func paletteApres(refs []uint32, groupe func(uint32) string, rtgo uint32) (uint3
 	apres := false
 	for _, h := range refs {
 		switch groupe(h) {
-		case GroupeRtgo:
+		case himap.GroupeRtgo:
 			apres = h == rtgo
 		case GroupePalette:
 			if apres {
@@ -66,13 +66,13 @@ func paletteApres(refs []uint32, groupe func(uint32) string, rtgo uint32) (uint3
 // listeMateriauxPalette rend la liste des references `mat ` d'un tag `rtmp` : le bloc du root
 // dont chaque enregistrement (refMateriauStride) designe un materiau. nil sans un tel bloc.
 func listeMateriauxPalette(tag []byte, estMateriau func(uint32) bool) []uint32 {
-	for _, ti := range tagCandidates(tag) {
-		_, cibles, err := ti.rootBlockRefs()
+	for _, ti := range himap.TagCandidates(tag) {
+		_, cibles, err := ti.RootBlockRefs()
 		if err != nil {
 			continue
 		}
 		for _, c := range cibles {
-			if l := ti.materiauxInstance(c); len(l) > 0 && tousMateriaux(l, estMateriau) {
+			if l := ti.MateriauxInstance(c); len(l) > 0 && tousMateriaux(l, estMateriau) {
 				return l
 			}
 		}
@@ -80,7 +80,7 @@ func listeMateriauxPalette(tag []byte, estMateriau func(uint32) bool) []uint32 {
 	return nil
 }
 
-// listeMateriauxPaletteTrous (LOCAL-CHANGE (infinite-theater-3d)) is listeMateriauxPalette where
+// listeMateriauxPaletteTrous is listeMateriauxPalette where
 // a slot may be empty (0xffffffff, kept as is): a representation's palette leaves the slots it
 // does not change empty (Eroded Terrain E's b80dd738: [empty, 58c9bf17, 5c4e80ac]). nil without
 // a list naming at least one material.

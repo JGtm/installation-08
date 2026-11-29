@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 func sondesRecharge(t *testing.T) SondesLumiere {
@@ -83,7 +84,7 @@ func TestSondesOrientation(t *testing.T) {
 // de l'espacement vertical : celui des cellules (etendue / n), pas celui d'une grille bord a bord
 // (etendue / (n - 1)). Mesure sur la region la plus grande, la plus fournie en paires.
 func TestSondesEspacement(t *testing.T) {
-	dir, _ := LevelsDir("pc")
+	dir, _ := himap.LevelsDir("pc")
 	m, err := himodule.Open(filepath.Join(dir, "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
 	if err != nil {
 		t.Skip(err)
@@ -97,7 +98,7 @@ func TestSondesEspacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := entreeParID(m, GroupeBitmap, id)
+	f, _ := entreeParID(m, himap.GroupeBitmap, id)
 	res, _ := m.Ressources(f)
 	const tuile = 16
 	for i, r := range regions {
@@ -168,7 +169,7 @@ func demiFlottant(h uint16) float64 {
 // cielMoyen : la direction moyenne, dans le repere du decodage, des texels de la deuxieme
 // texture de chaque region (8 bits, clairs ou la sonde voit le ciel).
 func cielMoyen(t *testing.T) [3]float64 {
-	dir, _ := LevelsDir("pc")
+	dir, _ := himap.LevelsDir("pc")
 	m, err := himodule.Open(filepath.Join(dir, "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +183,7 @@ func cielMoyen(t *testing.T) [3]float64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := entreeParID(m, GroupeBitmap, id)
+	f, _ := entreeParID(m, himap.GroupeBitmap, id)
 	res, _ := m.Ressources(f)
 	var s [3]float64
 	var poids float64
