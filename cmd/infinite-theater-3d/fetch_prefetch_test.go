@@ -389,3 +389,25 @@ func TestEarlyAndOpenBuildsShareMapAndKey(t *testing.T) {
 		}
 	}
 }
+
+// TestForgeMeshMatchFindsAMatchBeingFetched: the world mesh of a Forge map is built from a match on
+// it that has its map variant; a match whose decode has not saved match.json yet counts, through its
+// early summary.
+func TestForgeMeshMatchFindsAMatchBeingFetched(t *testing.T) {
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const asset = "a54808fb-9bf5-432a-a3c3-f76cbea944c1"
+	earlyMatches.put(root, store.Match{MatchID: "bbbb", MapName: "Fortress - Ranked", MapAssetID: asset, MapModule: "fo09_academy"})
+	defer earlyMatches.forget(root, "bbbb")
+	if _, ok := forgeMeshMatch(root, asset); ok {
+		t.Fatal("a match without its map variant chosen")
+	}
+	if err = root.WriteFile(variantPath(root, "bbbb", "map.mvar"), []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := forgeMeshMatch(root, asset); !ok || m.MatchID != "bbbb" {
+		t.Fatalf("forge match %+v %v", m, ok)
+	}
+}
