@@ -271,6 +271,9 @@ type Runner struct {
 	preemptions map[string]int
 	active      string // the module being built, or ""
 	failed      map[string]string
+	// speculative (LOCAL-CHANGE (infinite-theater-3d)) holds the queued or running modules that
+	// EnqueueSpeculative added and no request has joined: their failure is not recorded.
+	speculative map[string]bool
 	cancelled   map[string]bool
 	cancelling  bool
 	started     map[string]time.Time
@@ -306,6 +309,7 @@ func New(build Builder, gameRoot string, ready func(string) bool) (*Runner, erro
 		gameRoot:    gameRoot,
 		ready:       ready,
 		failed:      make(map[string]string),
+		speculative: make(map[string]bool),
 		cancelled:   make(map[string]bool),
 		started:     make(map[string]time.Time),
 		result:      make(map[string]BuildResult),
@@ -367,22 +371,43 @@ func (r *Runner) Start() {
 func (r *Runner) Enqueue(module string) Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ready(module) {
-		return r.snapshotLocked(module)
+	delete(r.speculative, module) // someone asks for it: a failure is recorded
+	r.enqueueLocked(module)
+	return r.snapshotLocked(module)
+}
+
+// EnqueueSpeculative (LOCAL-CHANGE (infinite-theater-3d)) is Enqueue for a build started before
+// anyone asks for the module (the match being fetched, while its film downloads). It queues
+// among the background builds and joins a running or queued build exactly as Enqueue does. The
+// difference is the failure: the runner still logs it, but does not record it, so the module
+// reads absent afterwards, as if never tried, and the request that comes later builds it (a
+// recorded failure would make the viewer offer a retry instead). A later Enqueue or
+// EnqueueFirst of the module is that request: the build then records its failure like any other.
+func (r *Runner) EnqueueSpeculative(module string) Snapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.enqueueLocked(module) {
+		r.speculative[module] = true
 	}
-	if r.active == module {
-		return r.snapshotLocked(module) // join the running build
+	return r.snapshotLocked(module)
+}
+
+// enqueueLocked appends module to the background queue unless it is ready, running or already
+// queued, and reports whether it did. The caller holds the lock.
+func (r *Runner) enqueueLocked(module string) bool {
+	if r.ready(module) || r.active == module {
+		return false // ready, or join the running build
 	}
 	for _, m := range r.queue {
 		if m == module {
-			return r.snapshotLocked(module) // join the queued build
+			return false // join the queued build
 		}
 	}
 	r.queue = append(r.queue, module)
 	r.enqueuedTotal++
 	delete(r.cancelled, module)
 	r.kickPumpLocked()
-	return r.snapshotLocked(module)
+	return true
 }
 
 // EnqueueFirst (LOCAL-CHANGE (infinite-theater-3d)) is Enqueue for a build someone is waiting
@@ -400,6 +425,7 @@ func (r *Runner) Enqueue(module string) Snapshot {
 func (r *Runner) EnqueueFirst(module string) Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	delete(r.speculative, module) // someone asks for it: a failure is recorded
 	if r.ready(module) {
 		return r.snapshotLocked(module)
 	}
@@ -589,9 +615,10 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 		r.result[module] = res
 		// Progress reaches 1 only now: the file is written and the build succeeded.
 		r.progress[module] = progressInfo{frac: 1}
-	} else {
+	} else if !r.speculative[module] {
 		r.failed[module] = err.Error()
 	}
+	delete(r.speculative, module)
 	r.active = ""
 	r.cancel = nil
 	r.activeAwaited = false
