@@ -154,3 +154,40 @@ func TestCouleurMoyenneLineaire(t *testing.T) {
 		t.Fatalf("%d samples on a 4096 x 4096 picture, want at most %d", n, 64*64)
 	}
 }
+
+// TestEcritGLBApercuPorteLesMarquesDeMode: the preview comes from the same document as the full
+// file, so the placements' mode marks (levelupModes on a node, `modes` in the levelupObjects
+// table) are written in it as well: the viewer hides the other modes' objects from the preview as
+// from the full layer.
+func TestEcritGLBApercuPorteLesMarquesDeMode(t *testing.T) {
+	m := apercuMaillage()
+	m.Poses = posesDeTest()
+	m.Poses.Poses[1].Modes = &MarquesMode{Inclus: []int32{11}, Exclus: []int32{13}}
+	m.Objets = []ObjetPose{{Index: 1, Type: 5}, {Index: 2, Type: 6, Modes: &MarquesMode{Exclus: []int32{9}}}}
+
+	var apercu, complet bytes.Buffer
+	if err := EcritGLBApercu(&apercu, m, "test", nil); err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if err := EcritGLB(&complet, m, "test", nil); err != nil {
+		t.Fatalf("full file: %v", err)
+	}
+	pd, _ := litGLB(t, apercu.Bytes())
+	fd, _ := litGLB(t, complet.Bytes())
+	marques := 0
+	for i, n := range pd.Nodes {
+		if _, ok := n.Extras[CleModesGLB]; ok {
+			marques++
+		}
+		if !reflect.DeepEqual(n.Extras, fd.Nodes[i].Extras) {
+			t.Errorf("node %d extras: preview %v, full file %v", i, n.Extras, fd.Nodes[i].Extras)
+		}
+	}
+	if marques != 1 {
+		t.Errorf("%d nodes carry mode marks in the preview, want 1", marques)
+	}
+	objets, _ := pd.Scenes[0].Extras[CleObjetsGLB].([]any)
+	if len(objets) != 2 || objets[1].(map[string]any)["modes"] == nil || objets[0].(map[string]any)["modes"] != nil {
+		t.Errorf("object table of the preview: %v", objets)
+	}
+}

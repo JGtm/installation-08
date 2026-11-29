@@ -179,3 +179,9 @@ it('keeps the Standard fallback and no preview while High builds behind it', asy
   await waitFor(() => expect(result.current.path).toBe('/api/matches/abc/variant.glb'))
   expect(result.current.preview).toBeNull()
 })
+
+it('carries the match mode labels with the preview of a layer being built, so the preview hides the other modes too', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ state: 'building', preview: true, modeLabels: { include: [7], exclude: [8] } }) }))
+  const { result } = renderHook(() => useVariantSource('abc'))
+  await waitFor(() => expect(result.current).toMatchObject({ building: true, preview: '/api/matches/abc/variant.glb?preview=1', modes: { include: [7], exclude: [8] } }))
+})

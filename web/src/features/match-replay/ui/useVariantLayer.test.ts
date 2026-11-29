@@ -158,6 +158,15 @@ describe('useVariantLayer with a preview of the layer', () => {
     expect(cachedLayerModel(PREVIEW)).toBeUndefined()
   })
 
+  it('hands the preview the labels of the match mode, so it hides the objects of the other modes like the full layer', async () => {
+    const scene = sceneOf()
+    const progress = new LoadProgress3d()
+    const modes = { include: [7], exclude: [8] }
+    renderHook(() => useVariantLayer(scene as unknown as ReplayScene3d, null, true, progress, true, PREVIEW, modes))
+    await waitFor(() => expect(scene.attachLayer).toHaveBeenCalledTimes(1))
+    expect((loadLayerModel.mock.calls[0] as unknown[])[5]).toBe(modes)
+  })
+
   it('does not pose a preview that arrives after the full layer', async () => {
     const scene = sceneOf()
     const progress = new LoadProgress3d()
