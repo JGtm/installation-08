@@ -41,11 +41,11 @@ type poseSource interface {
 
 // gamePoseSource is the poseSource on the installed game. The arsenal and the Spartan skin are
 // opened per call and closed after; the GLB route caches the bytes, so the open happens once
-// per pose.
-type gamePoseSource struct{}
+// per pose. game is the game's deploy root; empty detects the installed game.
+type gamePoseSource struct{ game string }
 
 func (s *gamePoseSource) List(ctx context.Context) ([]mapmesh.Pose, error) {
-	a, m, err := openSpartanForPoses(ctx)
+	a, m, err := openSpartanForPoses(ctx, s.game)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (s *gamePoseSource) List(ctx context.Context) ([]mapmesh.Pose, error) {
 }
 
 func (s *gamePoseSource) GLB(ctx context.Context, id string) ([]byte, error) {
-	a, m, err := openSpartanForPoses(ctx)
+	a, m, err := openSpartanForPoses(ctx, s.game)
 	if err != nil {
 		return nil, err
 	}
@@ -80,13 +80,16 @@ func (s *gamePoseSource) GLB(ctx context.Context, id string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// openSpartanForPoses opens the game (the auto-detected deploy root, the first installed map's
+// openSpartanForPoses opens the game (the given deploy root, else the auto-detected one, the first installed map's
 // module: the Spartan's graphs live in pc/globals, covered by every installed module) and
 // builds the Spartan skin. Every failure to reach the game is errGameUnavailable.
-func openSpartanForPoses(ctx context.Context) (*mapexport.Arsenal, *mapexport.ModeleAPeau, error) {
-	gameRoot, err := gameroot.DeployRoot()
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", errGameUnavailable, err)
+func openSpartanForPoses(ctx context.Context, game string) (*mapexport.Arsenal, *mapexport.ModeleAPeau, error) {
+	gameRoot := game
+	if gameRoot == "" {
+		var err error
+		if gameRoot, err = gameroot.DeployRoot(); err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", errGameUnavailable, err)
+		}
 	}
 	module, ok := weapons.FirstInstalledModule(gameRoot)
 	if !ok {
