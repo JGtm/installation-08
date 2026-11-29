@@ -9,13 +9,14 @@ package main
 // of a key it already holds).
 //
 // This is not the build-everything-at-startup step serve_startup.go retired: it concerns the one
-// match being fetched, at Standard only, through the runner's single queue (Enqueue, behind the
-// builds already queued), and runs only from a fetch the user started in the app.
+// match being fetched, at Standard only, through the runner's single queue (EnqueueSpeculative: an
+// Enqueue behind the builds already queued), and runs only from a fetch the user started in the
+// app.
 //
 // The builds read the match's summary (match.json), which the decode writes after them. Until it
 // exists they read the summary built from chunk_00 here (earlyMatches); this file never writes
-// match.json. A build that fails is logged by its runner, and the open builds the layer as it
-// does without this step.
+// match.json. A build that fails is logged by its runner and left unrecorded (EnqueueSpeculative),
+// so the open builds the layer as it does without this step.
 
 import (
 	"context"
@@ -122,10 +123,10 @@ func (h serverHandlers) prefetchBuilds(ctx context.Context, id string) {
 	meta := matchOfIdentity(id, ident)
 	earlyMatches.put(h.root, meta)
 	mapKey := meshjobs.JobKey(meshKeyOf(meta), meshjobs.QualityStandard)
-	mapState := h.jobs.Enqueue(mapKey).State
+	mapState := h.jobs.EnqueueSpeculative(mapKey).State
 	variantState := meshjobs.State("")
 	if hasMatchMvar(h.root, id) {
-		variantState = h.jobs.Enqueue(variantJobKey(id, meshjobs.QualityStandard)).State
+		variantState = h.jobs.EnqueueSpeculative(variantJobKey(id, meshjobs.QualityStandard)).State
 	}
 	slog.InfoContext(ctx, "build prefetched", "match_id", id, "map_module", meta.MapModule, "map_job", mapKey,
 		"map_state", mapState, "variant_state", variantState, "quality", meshjobs.QualityStandard)
