@@ -24,6 +24,7 @@
  * menu row goes to the match list (`#/matches`), where the account panel and the stored
  * list live.
  */
+import { serverUrl } from '@/lib/api/client'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { fetchMatches, type MatchSummary } from '../lib/api/standalone'
@@ -72,7 +73,7 @@ function useUpdateNotice(): { latest: string; url: string } | null {
     const controller = new AbortController()
     const ask = async () => {
       try {
-        const res = await fetch('/api/update', { signal: controller.signal })
+        const res = await fetch(serverUrl('/api/update'), { signal: controller.signal })
         if (!res.ok) return
         const body = (await res.json()) as { newer?: boolean; latest?: string; url?: string }
         if (body.newer && body.latest && body.url) setUpdate({ latest: body.latest, url: body.url })

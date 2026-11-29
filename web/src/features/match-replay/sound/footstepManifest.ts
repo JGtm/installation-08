@@ -13,6 +13,7 @@
  * "jumpup") are a flat map alongside. Each entry is a set of takes, one of which the viewer draws.
  */
 
+import { serverUrl } from '@/lib/api/client'
 import type { SoundFalloff } from './soundSpatial'
 
 /** The surfaces the extraction knows. */
@@ -104,7 +105,7 @@ export function falloffOf(manifest: FootstepManifest, take: FootstepTake): Sound
 }
 
 /** Where the sound route serves the manifest. */
-export const FOOTSTEP_MANIFEST_URL = '/static/sounds/halo_infinite/footsteps.json'
+export const footstepManifestUrl = (): string => serverUrl('/static/sounds/halo_infinite/footsteps.json')
 
 /** The oldest manifest version this viewer reads. */
 const FOOTSTEP_MANIFEST_VERSION = 1
@@ -132,7 +133,7 @@ export function parseFootstepManifest(raw: unknown): FootstepManifest | null {
 export async function loadFootstepManifest(fetchFn: typeof fetch | undefined = globalThis.fetch): Promise<FootstepManifest | null> {
   if (typeof fetchFn !== 'function') return null
   try {
-    const res = await fetchFn(FOOTSTEP_MANIFEST_URL)
+    const res = await fetchFn(footstepManifestUrl())
     if (!res.ok) return null
     return parseFootstepManifest(await res.json())
   } catch {

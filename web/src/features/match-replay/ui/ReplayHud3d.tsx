@@ -16,7 +16,8 @@ import { ReplayHudFeed3d } from './ReplayHudFeed3d'
 import { ReplayHudScope3d } from './ReplayHudScope3d'
 import { ReplayKillPopup3d } from './ReplayKillPopup3d'
 import { ShieldBar3d } from './ShieldBar3d'
-import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
+import { damageArcUrl, paintDamageArcs } from './damageArcPaint'
+import { lazyImage } from './lazyImage'
 import { getScoreMeterMask, paintScoreMeter, type ScoreMeterMask } from './scoreMeter'
 import { hexRgb, shieldFloodAt, shieldFloodTint } from '../model/shieldFlood'
 import { SCORE_BAR_BAND_BOTTOM, SCORE_BAR_BAND_SHARE, SCORE_BAR_BAND_TOP, SCORE_BAR_BODY_SHARE } from '../model/scoreBarBand'
@@ -59,8 +60,7 @@ const NAME_STYLE = { fontSize: `${HUD_CORNER.countEm}em`, fontWeight: 700 } as c
 const em = ([w, h]: readonly [number, number]) => ({ width: `${w}em`, height: `${h}em` })
 
 /** The game's damage-arc bitmap, loaded once; the canvas layer below paints with it when it is ready. */
-const damageArcImage = new Image()
-damageArcImage.src = DAMAGE_ARC_URL
+const damageArcImage = lazyImage(damageArcUrl)
 
 /**
  * ScoreBanner — the match score and clock, bottom center: drawn at every HUD level (`hudLevel`),
@@ -79,12 +79,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The damage-arc canvas: a full-size layer under the reticle, repainted each frame.
   const damageArcCanvasRef = useRef<HTMLCanvasElement | null>(null)
   // Repaint once the bitmap has loaded (a paused frame would otherwise stay without its arcs).
-  const [damageArcReady, setDamageArcReady] = useState(() => damageArcImage.complete && damageArcImage.naturalWidth > 0)
+  const [damageArcReady, setDamageArcReady] = useState(() => damageArcImage().complete && damageArcImage().naturalWidth > 0)
   useEffect(() => {
     if (damageArcReady) return
     const onLoad = () => setDamageArcReady(true)
-    damageArcImage.addEventListener('load', onLoad)
-    return () => damageArcImage.removeEventListener('load', onLoad)
+    damageArcImage().addEventListener('load', onLoad)
+    return () => damageArcImage().removeEventListener('load', onLoad)
   }, [damageArcReady])
   // The game's score meter bitmap, loaded once; the score bars paint with its mask when it is
   // ready, and keep the flat fill until then (a HUD set built before it, or a failed load).
@@ -153,7 +153,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
-    paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage : null)
+    paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage() : null)
   }, [frame, damageArcs, damageArcReady])
   const icon = ath?.label?.img ? weaponFullIcon(ath.label.img) : null
   // The away weapon (small, dimmed, left of the upper row) and the selected grenade's label.

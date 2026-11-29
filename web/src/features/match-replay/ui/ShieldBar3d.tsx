@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { useEffect, useId, useState } from 'react'
 import { tokenCssVar } from '@/lib/accessibility/semantic-tokens'
-import { SHIELD_CHASE_INK, SHIELD_CHASE_URL, SHIELD_QUAD_URL, type ShieldHudState } from '../model/shieldHud'
+import { SHIELD_CHASE_INK, shieldChaseUrl, shieldQuadUrl, type ShieldHudState } from '../model/shieldHud'
 import { shieldBarPath, shieldGlossPath, shieldStreakPaths, SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER, SHIELD_QUAD_H, SHIELD_QUAD_W, SHIELD_QUAD_CENTER, SHIELD_QUAD_HALF, SHIELD_QUAD_CHASE_H, SHIELD_QUAD_CHASE_Y, SHIELD_QUAD_SHAPE_GAIN as QUAD_SHAPE_GAIN, SHIELD_QUAD_HEX_OPACITY as QUAD_HEX_OPACITY, SHIELD_QUAD_FILL_OPACITY } from './shieldBarGeometry'
 import { tintedChaseUrl } from './shieldChaseArt'
+import { lazyImage } from './lazyImage'
 import { SHIELD_BLOOM_BLUR, SHIELD_BLOOM_LAYERS, SHIELD_BLOOM_TABLE, shieldBloomIntensity } from '../model/shieldBloom'
-import { HEALTH_BAR_RGB, HEALTH_BAR_URL, healthStripBox, healthStripHalf, healthStripShown, SHIELD_ALERT_RGB, SHIELD_BURST_URL, SHIELD_GLOW_BOTTOM_BELOW_CENTER, SHIELD_GLOW_GAIN, SHIELD_GLOW_H, SHIELD_GLOW_SEAM_TRIM, SHIELD_GLOW_URL, SHIELD_GLOW_W, shieldBurstAt, shieldBurstBox, shieldFrameFlash, shieldGlowShown } from '../model/shieldAlert'
+import { HEALTH_BAR_RGB, healthBarUrl, healthStripBox, healthStripHalf, healthStripShown, SHIELD_ALERT_RGB, shieldBurstUrl, SHIELD_GLOW_BOTTOM_BELOW_CENTER, SHIELD_GLOW_GAIN, SHIELD_GLOW_H, SHIELD_GLOW_SEAM_TRIM, shieldGlowUrl, SHIELD_GLOW_W, shieldBurstAt, shieldBurstBox, shieldFrameFlash, shieldGlowShown } from '../model/shieldAlert'
 
 /** An feColorMatrix that paints every pixel `rgb` (0..255) at its alpha times `gain`. */
 const solidMatrix = ([r, g, b]: readonly number[], gain = 1) => `0 0 0 0 ${r / 255} 0 0 0 0 ${g / 255} 0 0 0 0 ${b / 255} 0 0 0 ${gain} 0`
@@ -18,18 +19,16 @@ const solidMatrix = ([r, g, b]: readonly number[], gain = 1) => `0 0 0 0 ${r / 2
 const lumaMatrix = ([r, g, b]: readonly number[]) => `0 0 0 0 ${r / 255} 0 0 0 0 ${g / 255} 0 0 0 0 ${b / 255} 1 0 0 0 0`
 
 /** The game's chase-band bitmap, loaded once; the bar draws it tinted when it is ready. */
-const chaseImage = new Image()
-chaseImage.src = SHIELD_CHASE_URL
+const chaseImage = lazyImage(shieldChaseUrl)
 
 /** The game's shield bar quad, loaded once; the bar masks to its alpha (the bar's shape) when it is ready. */
-const quadImage = new Image()
-quadImage.src = SHIELD_QUAD_URL
+const quadImage = lazyImage(shieldQuadUrl)
 
 // The bar's shape in the game's own units: the quad bitmap's size (`SHIELD_QUAD_*`). When it is
 // loaded the bar masks to the quad's alpha and the chase band sits at its game size inside the
 // 80-tall quad.
 /**
- * ShieldBar3d — the first-person shield bar. When the game's own quad (`SHIELD_QUAD_URL`, a
+ * ShieldBar3d — the first-person shield bar. When the game's own quad (`shieldQuadUrl()`, a
  * 940x80 bitmap whose alpha is the bar's shape) is loaded, the bar masks to that shape in the
  * game's 940x80 units and the chase band sits at its own 940x64 size inside it. Until then (a HUD
  * set built before the quad) it draws a hand-made bar in a 1000 x SHIELD_BAR_H box. In both the
@@ -47,19 +46,19 @@ quadImage.src = SHIELD_QUAD_URL
 export function ShieldBar3d({ fraction, state, flash, chase, label, health = null, stateAgeMs = 0 }: { fraction: number; state: ShieldHudState; flash: number; chase: number; label: string; health?: number | null; stateAgeMs?: number }) {
   const id = `shield${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   // Repaint once the bitmaps have loaded (a paused frame would otherwise stay on the flat band).
-  const [chaseReady, setChaseReady] = useState(() => chaseImage.complete && chaseImage.naturalWidth > 0)
+  const [chaseReady, setChaseReady] = useState(() => chaseImage().complete && chaseImage().naturalWidth > 0)
   useEffect(() => {
     if (chaseReady) return
     const onLoad = () => setChaseReady(true)
-    chaseImage.addEventListener('load', onLoad)
-    return () => chaseImage.removeEventListener('load', onLoad)
+    chaseImage().addEventListener('load', onLoad)
+    return () => chaseImage().removeEventListener('load', onLoad)
   }, [chaseReady])
-  const [quadReady, setQuadReady] = useState(() => quadImage.complete && quadImage.naturalWidth > 0)
+  const [quadReady, setQuadReady] = useState(() => quadImage().complete && quadImage().naturalWidth > 0)
   useEffect(() => {
     if (quadReady) return
     const onLoad = () => setQuadReady(true)
-    quadImage.addEventListener('load', onLoad)
-    return () => quadImage.removeEventListener('load', onLoad)
+    quadImage().addEventListener('load', onLoad)
+    return () => quadImage().removeEventListener('load', onLoad)
   }, [quadReady])
   // The game's own quad when it is loaded, the hand-made bar before that.
   const isQuad = quadReady
@@ -95,7 +94,7 @@ export function ShieldBar3d({ fraction, state, flash, chase, label, health = nul
   const bloom = shieldBloomIntensity(state, stateAgeMs)
   const bloomPad = SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1] * (isQuad ? 1 : SHIELD_BAR_W / SHIELD_QUAD_W)
   const chaseBand = chaseHalf > half && (chaseReady ? <g style={{ mixBlendMode: 'plus-lighter' }} clipPath={`url(#${id}-chase)`}>
-    <image href={tintedChaseUrl(chaseImage)} x={0} y={isQuad ? SHIELD_QUAD_CHASE_Y : 0} width={W} height={isQuad ? SHIELD_QUAD_CHASE_H : H} preserveAspectRatio="none" />
+    <image href={tintedChaseUrl(chaseImage())} x={0} y={isQuad ? SHIELD_QUAD_CHASE_Y : 0} width={W} height={isQuad ? SHIELD_QUAD_CHASE_H : H} preserveAspectRatio="none" />
   </g> : <g style={{ mixBlendMode: 'plus-lighter', fill: SHIELD_CHASE_INK }}>
     <rect x={cx - chaseHalf} y={0} width={chaseHalf - half} height={H} />
     <rect x={cx + half} y={0} width={chaseHalf - half} height={H} />
@@ -111,11 +110,11 @@ export function ShieldBar3d({ fraction, state, flash, chase, label, health = nul
             <feComponentTransfer><feFuncA type="linear" slope={QUAD_SHAPE_GAIN} /></feComponentTransfer>
           </filter>
           <mask id={`${id}-bar`} style={{ maskType: 'alpha' }} maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}>
-            <image href={SHIELD_QUAD_URL} width={W} height={H} filter={`url(#${id}-solid)`} />
+            <image href={shieldQuadUrl()} width={W} height={H} filter={`url(#${id}-solid)`} />
           </mask>
           {/* The raw alpha again, for the hex pattern drawn lightly over the fill. */}
           <mask id={`${id}-hex`} style={{ maskType: 'alpha' }} maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}>
-            <image href={SHIELD_QUAD_URL} width={W} height={H} />
+            <image href={shieldQuadUrl()} width={W} height={H} />
           </mask>
         </>
         : <clipPath id={`${id}-bar`}><path d={shieldBarPath()} /></clipPath>}
@@ -154,10 +153,10 @@ export function ShieldBar3d({ fraction, state, flash, chase, label, health = nul
     {/* The empty-shield glow: two quads meeting at the bar's center, the right one mirrored. */}
     {glowOn && <g filter={`url(#${id}-glowink)`}>
       <g clipPath={`url(#${id}-glowleft)`}>
-        <image href={SHIELD_GLOW_URL} x={cx + SHIELD_GLOW_SEAM_TRIM - SHIELD_GLOW_W} y={glowY} width={SHIELD_GLOW_W} height={SHIELD_GLOW_H} preserveAspectRatio="none" />
+        <image href={shieldGlowUrl()} x={cx + SHIELD_GLOW_SEAM_TRIM - SHIELD_GLOW_W} y={glowY} width={SHIELD_GLOW_W} height={SHIELD_GLOW_H} preserveAspectRatio="none" />
       </g>
       <g clipPath={`url(#${id}-glowright)`}>
-        <image href={SHIELD_GLOW_URL} x={-cx + SHIELD_GLOW_SEAM_TRIM - SHIELD_GLOW_W} y={glowY} width={SHIELD_GLOW_W} height={SHIELD_GLOW_H} preserveAspectRatio="none" transform="scale(-1 1)" />
+        <image href={shieldGlowUrl()} x={-cx + SHIELD_GLOW_SEAM_TRIM - SHIELD_GLOW_W} y={glowY} width={SHIELD_GLOW_W} height={SHIELD_GLOW_H} preserveAspectRatio="none" transform="scale(-1 1)" />
       </g>
     </g>}
     <g filter={`url(#${id}-bloom)`}>
@@ -184,11 +183,11 @@ export function ShieldBar3d({ fraction, state, flash, chase, label, health = nul
     </g>
     {/* The health strip: the game's bitmap in the measured color, lit from the center out to the health. */}
     {showHealth && healthHalf > 0 && <g clipPath={`url(#${id}-health)`} filter={`url(#${id}-healthink)`}>
-      <image href={HEALTH_BAR_URL} x={healthBox.x} y={healthBox.y} width={healthBox.w} height={healthBox.h} preserveAspectRatio="none" />
+      <image href={healthBarUrl()} x={healthBox.x} y={healthBox.y} width={healthBox.w} height={healthBox.h} preserveAspectRatio="none" />
     </g>}
     {/* The break burst: the bitmap flipped in y, red, added over everything. */}
     {burst && burstBox && <g style={{ mixBlendMode: 'plus-lighter' }} opacity={burst.opacity} filter={`url(#${id}-burstink)`}>
-      <image href={SHIELD_BURST_URL} x={burstBox.x} y={-(burstBox.y + burstBox.h)} width={burstBox.w} height={burstBox.h} preserveAspectRatio="none" transform="scale(1 -1)" />
+      <image href={shieldBurstUrl()} x={burstBox.x} y={-(burstBox.y + burstBox.h)} width={burstBox.w} height={burstBox.h} preserveAspectRatio="none" transform="scale(1 -1)" />
     </g>}
     {!isQuad && <path d={shieldBarPath()} fill="none" style={{ stroke: alert ? alertInk : tokenCssVar('replay-hud-shield-rim') }} strokeWidth={1.25} vectorEffect="non-scaling-stroke" opacity={alert ? pulse : 0.9} strokeLinejoin="round" />}
   </svg>

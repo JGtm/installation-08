@@ -14,6 +14,7 @@
  * Carbine, Ravager) vent instead — their vent clips are in the `vents` map since version 2,
  * keyed the same way (tag, then stance).
  */
+import { serverUrl } from '@/lib/api/client'
 import { reloadGainDb, type TakeLevel } from './reloadLoudness'
 
 /** The stances the game has a reload animation for. */
@@ -88,7 +89,7 @@ export interface VentClip {
 export type VentLibrary = ReadonlyMap<string, Readonly<Partial<Record<ReloadStance, VentClip>>>>
 
 /** Where the sound route serves the manifest. */
-export const RELOAD_MANIFEST_URL = '/static/sounds/halo_infinite/reloads.json'
+export const reloadManifestUrl = (): string => serverUrl('/static/sounds/halo_infinite/reloads.json')
 
 /** The oldest manifest version this viewer reads (v2 carries the vents). */
 const RELOAD_MANIFEST_VERSION = 2
@@ -167,7 +168,7 @@ export function parseReloadManifest(raw: unknown): ReloadManifest | null {
 export async function loadReloadManifest(fetchFn: typeof fetch | undefined = globalThis.fetch): Promise<ReloadManifest | null> {
   if (typeof fetchFn !== 'function') return null
   try {
-    const res = await fetchFn(RELOAD_MANIFEST_URL)
+    const res = await fetchFn(reloadManifestUrl())
     if (!res.ok) return null
     return parseReloadManifest(await res.json())
   } catch {

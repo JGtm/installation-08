@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
-import { api, API_BASE_URL } from '@/lib/api/client'
+import { api, serverUrl } from '@/lib/api/client'
 import { darkMetalFallback } from './fallbackMetal3d'
 import { fetchMesh } from './meshFetch'
 import { rawMaps } from './armorLibrary3d'
@@ -170,7 +170,7 @@ export class ArmPieces3d {
   private async load(file: string): Promise<THREE.Object3D | null> {
     try {
       const buffer = await fetchMesh(`${this.folder}/${encodeURIComponent(file)}`, () => {}, this.signal)
-      const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${API_BASE_URL}${this.folder}/`)
+      const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${serverUrl(this.folder)}/`)
       if (this.signal.aborted) { this.release(gltf.scene); return null }
       gltf.scene.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return

@@ -13,9 +13,9 @@ import { BASIS_TRANSCODER_FILES, BASIS_TRANSCODER_PATH, completeMips, createKtx2
 import { IMAGE_LIBEREE, isMergedMaterial, LayeredAtlas } from './layeredArrays3d'
 import { layeredComposition, layeredMaterial, type LayeredInfo } from './layeredMaterial'
 import { textureFacts } from './layeredMerge3d'
-import { loadLayerModel, loadMapModel, VARIANT_TEXTURES_BASE } from './mapModel'
+import { loadLayerModel, loadMapModel } from './mapModel'
 import { resetMeshBatcher, setMeshBatcher } from './meshFetch'
-import { createMeshBatcher } from './meshFetchBatcher'
+import { createMeshBatcher, variantTexturesPrefix } from './meshFetchBatcher'
 
 /** The web/ folder (this file is web/src/features/match-replay/scene3d/). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..')
@@ -245,7 +245,7 @@ describe('withKtx2', () => {
       },
     }))
     const layer = await loadLayerModel(ktx2Glb(names), null, undefined, loader)
-    expect(VARIANT_TEXTURES_BASE.endsWith('/api/variant-textures/')).toBe(true)
+    expect(variantTexturesPrefix().endsWith('/api/variant-textures/')).toBe(true)
     // One bundle request names the three images (the library prefix, not the GET route) ...
     expect(bodies).toEqual(names.map((n) => `variant-textures/${n}`))
     // ... and the KTX2 loader got their bytes, never a URL to fetch one by one.

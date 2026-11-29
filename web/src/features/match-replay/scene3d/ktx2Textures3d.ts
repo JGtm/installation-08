@@ -17,10 +17,9 @@ import * as THREE from 'three'
 import type { GLTFLoader, GLTFLoaderPlugin, GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
-import { API_BASE_URL } from '@/lib/api/client'
 
 import { fetchMesh } from './meshFetch'
-import { VARIANT_TEXTURES_PREFIX } from './meshFetchBatcher'
+import { variantTexturesPrefix } from './meshFetchBatcher'
 import { withMeshopt } from './meshoptGeometry3d'
 import { measureSince, now } from './perf3d'
 
@@ -97,10 +96,9 @@ interface ImageLoader extends Pick<KTX2Loader, 'load'> {
   parseBytes(bytes: ArrayBuffer): Promise<THREE.CompressedTexture>
 }
 
-/** depotPathOf is the API path of a variant depot image behind `url`, null for any other URL. */
+/** depotPathOf is the address of a variant depot image behind `url` (under the server base), null for any other URL. */
 function depotPathOf(url: string): string | null {
-  const path = API_BASE_URL !== '' && url.startsWith(API_BASE_URL) ? url.slice(API_BASE_URL.length) : url
-  return path.startsWith(VARIANT_TEXTURES_PREFIX) ? path : null
+  return url.startsWith(variantTexturesPrefix()) ? url : null
 }
 
 /**
