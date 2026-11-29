@@ -86,3 +86,70 @@ func TestDocumentMarshalsFlat(t *testing.T) {
 		t.Fatalf("read back: %+v", back)
 	}
 }
+
+// TestKillCausesOfDocumentMatchesTheBuild — the causes resolved through the published document
+// (roster names and tracks) are the causes the build resolves through the film's death feed:
+// the same values, in the same order, with the same JSON.
+func TestKillCausesOfDocumentMatchesTheBuild(t *testing.T) {
+	res := &decfilm.Result{BijectionDetermined: true, Kills: []decfilm.Kill{
+		causeKill(30000, "Alpha", "Bravo", decfilm.CategoryHeadshot),
+		causeKill(31000, "Alpha", "", decfilm.CategoryNone),
+		causeKill(32000, "Ghost", "Bravo", decfilm.CategoryNone),        // killer not named by the film
+		causeKill(33000, "Bravo", "Alpha", decfilm.CategorySilentMelee), // killer has no published track
+		causeKill(34000, "Twin", "Alpha", decfilm.CategoryNone),         // a name two xuids share: unresolved
+	}}
+	deaths := []types.Death{
+		{XUID: 1, Gamertag: "Alpha"}, {XUID: 2, Gamertag: "Bravo"},
+		{XUID: 3, Gamertag: "Twin"}, {XUID: 4, Gamertag: "Twin"},
+	}
+	tracks := []replay.Track{{Slot: 600, XUID: "1"}, {Slot: 601}, {Slot: 602, XUID: "3"}}
+	doc := replay.ReplayDocument{
+		Tracks: tracks,
+		Roster: []replay.RosterEntry{
+			{XUID: "1", Name: "Alpha"}, {XUID: "2", Name: "Bravo"},
+			{XUID: "3", Name: "Twin"}, {XUID: "4", Name: "Twin"},
+			{Name: "Alpha [bot]", Bot: true}, // a bot has no xuid and never enters the index
+		},
+	}
+	want := killCausesOf(res, deaths, tracks)
+	got := KillCausesOfDocument(res, doc)
+	if len(want) == 0 {
+		t.Fatal("the reference resolved no cause: the fixture proves nothing")
+	}
+	wantJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("causes from the document = %s, from the build = %s", gotJSON, wantJSON)
+	}
+	// The key joins the document flat, as Document marshals it.
+	full, err := json.Marshal(Document{ReplayDocument: doc, KillCauses: got})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(full, &keys); err != nil {
+		t.Fatal(err)
+	}
+	if string(keys["killCauses"]) != string(wantJSON) {
+		t.Fatalf("killCauses key = %s, want %s", keys["killCauses"], wantJSON)
+	}
+}
+
+// TestKillCausesOfDocumentWithoutPublishableDecode — no killsource decode, or the gate closed:
+// the key stays absent, as in the build.
+func TestKillCausesOfDocumentWithoutPublishableDecode(t *testing.T) {
+	doc := replay.ReplayDocument{Tracks: []replay.Track{{XUID: "1"}}, Roster: []replay.RosterEntry{{XUID: "1", Name: "Alpha"}}}
+	if got := KillCausesOfDocument(nil, doc); got != nil {
+		t.Fatalf("nil pass: %+v", got)
+	}
+	res := &decfilm.Result{Kills: []decfilm.Kill{causeKill(1, "Alpha", "", decfilm.CategoryNone)}}
+	if got := KillCausesOfDocument(res, doc); got != nil {
+		t.Fatalf("gate closed: %+v", got)
+	}
+}
