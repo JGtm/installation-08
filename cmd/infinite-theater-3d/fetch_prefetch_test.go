@@ -372,8 +372,8 @@ func TestEarlyAndOpenBuildsShareMapAndKey(t *testing.T) {
 		t.Fatalf("map mesh keys differ: %q and %q", meshKeyOf(early), meshKeyOf(stored))
 	}
 
-	storedKey := matchVariantCacheKey(openRoot, id, stored, "Capture the Flag", meshjobs.QualityStandard)
-	earlyKey := matchVariantCacheKey(earlyRoot, id, early, "Capture the Flag", meshjobs.QualityStandard)
+	storedKey := matchVariantCacheKey(openRoot, id, stored, meshjobs.QualityStandard)
+	earlyKey := matchVariantCacheKey(earlyRoot, id, early, meshjobs.QualityStandard)
 	if storedKey == "" || storedKey != earlyKey {
 		t.Fatalf("variant cache keys differ: stored %q, early %q", storedKey, earlyKey)
 	}

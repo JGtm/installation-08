@@ -126,7 +126,7 @@ func TestVariantCacheNeedsItsTextures(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	key := variantCacheKey("asset", "version", "map", "build", "Slayer", meshjobs.QualityStandard, []byte("variant"))
+	key := variantCacheKey("asset", "version", "map", "build", meshjobs.QualityStandard, []byte("variant"))
 	cache := filepath.Join(root.Dir(), "variant-cache", key+".glb")
 	gone := texcompress.TextureName([]byte("absent"), texcompress.ClassColor, texcompress.Preset(texcompress.ClassColor))
 	if err := root.WriteFile(cache, depotLayerGLB(t, gone)); err != nil {

@@ -381,6 +381,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                 variantBuilding={variant.building}
                 variantPreviewPath={variant.preview}
                 variantProgress={variant.progress}
+                variantModes={variant.modes}
                 weaponsPath="/api/weapons"
                 armor={armor}
                 doc={doc}

@@ -74,30 +74,35 @@ var variantBuildRevision = sync.OnceValue(func() string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 })
 
-func variantCacheKey(asset, version, module, build, mode string, quality meshjobs.Quality, mvar []byte) string {
+// variantCacheKey names a built layer in the shared cache. There is one layer per map: the
+// layer holds the objects of every game mode, and the viewer hides the ones the match's mode does
+// not create, so the key has no mode. The variant file is the map's own (fetched by asset and
+// version, fetchArtifacts), the same for every mode it is played in.
+func variantCacheKey(asset, version, module, build string, quality meshjobs.Quality, mvar []byte) string {
 	revision := variantBuildRevision()
 	if asset == "" || version == "" || module == "" || build == "" || revision == "" || len(mvar) == 0 {
 		return ""
 	}
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%q:%q:%q:%q:%q:%q:%q:%d:", asset, version, module, build, mode, quality, revision, mapmesh.BuildFormat)
+	_, _ = fmt.Fprintf(h, "%q:%q:%q:%q:%q:%q:%d:", asset, version, module, build, quality, revision, mapmesh.BuildFormat)
 	_, _ = h.Write(mvar)
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 // matchVariantCacheKey is the content key of a match's variant layer: its map asset and
-// version (stats-full.json), the map module and game build of its summary, its mode, the quality
-// and its variant file. "" when an input is missing (the layer is then built and not cached).
+// version (stats-full.json), the map module and game build of its summary, the quality and its
+// variant file (no mode: one layer per map). "" when an input is missing (the layer is then built
+// and not cached).
 // A stored match and the early build of a fetch (earlyMatches) reach it with the same summary
 // fields, so both look up and fill the same cache entry.
-func matchVariantCacheKey(root *store.Root, id string, meta store.Match, mode string, quality meshjobs.Quality) string {
+func matchVariantCacheKey(root *store.Root, id string, meta store.Match, quality meshjobs.Quality) string {
 	var payload matchPayload
 	stats, statsErr := os.ReadFile(variantPath(root, id, "stats-full.json"))
 	mvar, mvarErr := os.ReadFile(variantPath(root, id, "map.mvar"))
 	if statsErr != nil || mvarErr != nil || json.Unmarshal(stats, &payload) != nil {
 		return ""
 	}
-	return variantCacheKey(payload.Info.Map.ID, payload.Info.Map.Version, meta.MapModule, meta.Build, mode, quality, mvar)
+	return variantCacheKey(payload.Info.Map.ID, payload.Info.Map.Version, meta.MapModule, meta.Build, quality, mvar)
 }
 
 // buildMatchVariant builds a match's variant layer into `out`. While the full layer is built, its
@@ -115,12 +120,8 @@ func buildMatchVariant(ctx context.Context, root *store.Root, id, game, out stri
 	if meta.MapModule == "" {
 		return meshjobs.BuildResult{}, fmt.Errorf("no map module for match %s", id)
 	}
-	mode, _, err := matchGameVariantName(root, id)
-	if err != nil {
-		return meshjobs.BuildResult{}, err
-	}
 	cache := ""
-	if key := matchVariantCacheKey(root, id, meta, mode, quality); key != "" {
+	if key := matchVariantCacheKey(root, id, meta, quality); key != "" {
 		cache = filepath.Join(root.Dir(), "variant-cache", key+".glb")
 		if glbVariantCurrent(cache) && variantTexturesPresent(root, cache) {
 			if err := root.WriteCopy(out, cache); err == nil {
@@ -132,7 +133,7 @@ func buildMatchVariant(ctx context.Context, root *store.Root, id, game, out stri
 		}
 	}
 	opts := meshbuild.BuildVariantOptions{
-		Map: meta.MapModule, Mvar: variantPath(root, id, "map.mvar"), GameRoot: game, Mode: mode, Quality: quality,
+		Map: meta.MapModule, Mvar: variantPath(root, id, "map.mvar"), GameRoot: game, Quality: quality,
 		TextureDepot: variantTextureDepot(root), Preview: preview,
 	}
 	summary, err := meshbuild.BuildVariant(ctx, opts, out, nil)
@@ -156,7 +157,8 @@ func removePreview(path string) {
 }
 
 // matchGameVariantName reads a stored match's game variant name (its mode) from stats.json; a
-// missing file reports ok false, never an error.
+// missing file reports ok false, never an error. It names the labels the viewer hides the layer's
+// mode-dependent objects by (variantStateJSON); the layer itself holds every mode's objects.
 func matchGameVariantName(root *store.Root, id string) (string, bool, error) {
 	stats, err := os.ReadFile(variantPath(root, id, "stats.json"))
 	if os.IsNotExist(err) {
@@ -253,12 +255,26 @@ func (h serverHandlers) handleVariantState(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	snap := h.jobs.Snapshot(variantJobKey(id, quality))
-	state := meshStateJSON(snap)
+	state := h.variantStateJSON(id, snap)
 	// A layer being built may already have its preview: the viewer shows it until the full layer is ready.
 	if (snap.State == meshjobs.StateQueued || snap.State == meshjobs.StateBuilding) && glbVariantCurrent(variantPath(h.root, id, variantPreviewName(quality))) {
 		state["preview"] = true
 	}
 	writeJSON(w, http.StatusOK, state)
+}
+
+// variantStateJSON is the variant's state JSON (meshStateJSON) with the labels its match's game
+// mode activates (`modeLabels`, mapmesh.ModeLabels): the layer holds the objects of every mode,
+// and the viewer hides the ones those labels do not keep. A match with no stored game variant
+// name gets no labels, as a match of unknown mode did when the layer was built for one mode.
+func (h serverHandlers) variantStateJSON(id string, snap meshjobs.Snapshot) map[string]any {
+	out := meshStateJSON(snap)
+	mode, _, err := matchGameVariantName(h.root, id)
+	if err != nil {
+		slog.Warn("variant mode labels: game variant name unreadable", "id", id, "err", err)
+	}
+	out["modeLabels"] = mapmesh.ModeLabels(mode)
+	return out
 }
 
 func (h serverHandlers) handleVariantBuild(w http.ResponseWriter, r *http.Request) {
@@ -287,5 +303,5 @@ func (h serverHandlers) handleVariantBuild(w http.ResponseWriter, r *http.Reques
 	if snap.Ready() {
 		status = http.StatusOK
 	}
-	writeJSON(w, status, meshStateJSON(snap))
+	writeJSON(w, status, h.variantStateJSON(id, snap))
 }

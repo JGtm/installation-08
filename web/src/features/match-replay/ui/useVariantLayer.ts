@@ -34,6 +34,7 @@ import type { LoadProgress3d } from '../model/loading3d_logic'
 import { noteStall } from '../model/playbackStall'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import { loadLayerModel, type SurfaceModel } from '../scene3d/mapModel'
+import type { ModeLabels } from '../scene3d/modeMarks'
 import { mark, runWhenIdle, timedSync } from '../scene3d/perf3d'
 import { cachedLayerModel, layerModelKey, sessionAssetCache, storeLayerModel } from '../scene3d/sessionAssetCache3d'
 import { fetchVariantBuffer } from '../scene3d/variantLayer'
@@ -51,7 +52,10 @@ type Prefetch = {
  * `variantPath`: the layer's URL once the server has it; `pending`: true while the server still
  * resolves or builds it (the load waits, unless `building`: the server is building it and the load
  * goes on without it); `previewPath`: the layer's preview while it is being built (see above).
- * Returns true once the layer no longer holds the load for `progress`: settled, or deferred.
+ * `modes`: the labels the match's game mode activates; the layer (and its preview) holds the
+ * objects of every mode and the ones the mode does not create are removed when it is prepared
+ * (`loadLayerModel`). Returns true once the layer no longer holds the load for `progress`: settled,
+ * or deferred.
  */
 export function useVariantLayer(
   scene: ReplayScene3d | null,
@@ -60,6 +64,7 @@ export function useVariantLayer(
   progress: LoadProgress3d,
   building = false,
   previewPath: string | null = null,
+  modes: ModeLabels | null = null,
 ): boolean {
   const [settledFor, setSettledFor] = useState<LoadProgress3d | null>(null)
   // Deferred for the life of the progress, like `deferLayer`: the layer's own states after that do not hold the load again.
@@ -70,6 +75,10 @@ export function useVariantLayer(
   latest.current = { scene, variantPath }
   // The posed preview's model: not session-cached, so its owner disposes it once it is replaced or removed.
   const preview = useRef<SurfaceModel | null>(null)
+  // Read when the layer is prepared, not a reason to prepare it again: the labels are the match's,
+  // the same for every layer file of it.
+  const modesRef = useRef(modes)
+  modesRef.current = modes
 
   // The download, before the map is posed. Skipped when the layer is already session-cached: a
   // reopened match on the same variant has nothing to prefetch.
@@ -110,7 +119,7 @@ export function useVariantLayer(
     let alive = true
     const key = layerModelKey(layerPath)
     if (isPreview) {
-      void posePreview(scene, layerPath, abort.signal, () => alive, preview, () => progress.previewPosed())
+      void posePreview(scene, layerPath, abort.signal, () => alive, preview, modesRef, () => progress.previewPosed())
       return () => {
         alive = false
         abort.abort()
@@ -147,7 +156,7 @@ export function useVariantLayer(
           if (!buffer) progress.variantNone()
           else {
             layer = await loadLayerModel(buffer, scene.mapLight, (step, done = 0, total = 0) =>
-              progress.step(step === 'materials' ? 'variant-decode' : 'variant-index', done, total), scene.textureLoader, bvhCache)
+              progress.step(step === 'materials' ? 'variant-decode' : 'variant-index', done, total), scene.textureLoader, bvhCache, modesRef.current)
             storeLayerModel(layerPath, layer)
             packBvhUpload = layer.bvhUpload
           }
@@ -217,12 +226,13 @@ async function posePreview(
   signal: AbortSignal,
   alive: () => boolean,
   held: { current: SurfaceModel | null },
+  modes: { current: ModeLabels | null },
   posed: () => void,
 ): Promise<void> {
   try {
     const buffer = await fetchVariantBuffer(path, signal)
     if (!buffer || !alive()) return
-    const layer = await loadLayerModel(buffer, scene.mapLight, undefined, scene.textureLoader, null)
+    const layer = await loadLayerModel(buffer, scene.mapLight, undefined, scene.textureLoader, null, modes.current)
     if (!alive() || !scene.attachLayer(layer)) {
       layer.dispose()
       return
