@@ -505,7 +505,7 @@ visual change in the viewer before reporting it done.
 1. **Format and evaluator** (pure, no scene): `scene3d/cameraScript3d.ts` with the types,
    `parseCameraScript` (validation, as above), and `evaluateCameraScript`; plus
    `cameraScript3d.test.ts`. Reading set: `tracks3d.ts` (lines 1 to 115), `fovLogic.ts`, `body3d.ts`.
-2. **Server storage**: `cmd/infinite-theater-3d/serve_camera_scripts.go` with routes
+2. **Server storage**: `internal/server/serve_camera_scripts.go` with routes
    registered in `remote_routes.go`, the origin check as in `serve_bvh.go` (`originAllowed`),
    the match id checked with `store.MatchIDValid`, the name validated, the body checked for
    shape and size (256 KB cap), written atomically under the match's data directory; plus Go

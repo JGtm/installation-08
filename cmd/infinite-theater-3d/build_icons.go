@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 
+	"github.com/llampwall/infinite-theater-3d/internal/server"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
@@ -40,7 +41,7 @@ func runBuildIcons(args []string) error {
 	if err != nil {
 		return err
 	}
-	dataDir, err := dataDirFor(f.dataDir)
+	dataDir, err := server.DataDirFor(f.dataDir)
 	if err != nil {
 		return err
 	}

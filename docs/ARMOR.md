@@ -14,7 +14,7 @@ LevelUp registers the routes in `apps/go-api/internal/api/handlers/replay.go` an
 
 `web/src/lib/replay/spartanArmor.ts` requests the manifest and names the piece-library base URL. `Replay3DView` passes manifests to `scene3d/armory3d.ts`, which uses `armorLibrary3d.ts` to load the index, GLBs, textures and coatings, and `spartanArmor3d.ts` to dress the animated body. These components already exist in the standalone, but `MatchViewScreen.tsx` passes `armor={null}` and the existing hook still uses LevelUp player-scoped URLs.
 
-The standalone runner is `internal/meshjobs` wired by `cmd/infinite-theater-3d/serve_jobs.go`. `serve_startup.go` queues shared libraries and match builds; fetched customization is persisted by `fetch.go`. `dataDirFor` chooses the data root. All generated game assets belong there, outside Git.
+The standalone runner is `internal/meshjobs` wired by `internal/server/serve_jobs.go`. `serve_startup.go` queues shared libraries and match builds; fetched customization is persisted by `fetch.go`. `dataDirFor` chooses the data root. All generated game assets belong there, outside Git.
 
 ## First-person arms
 

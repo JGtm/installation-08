@@ -8,7 +8,7 @@ package mapmesh
 // depends on (himap.MarquesMode); the viewer hides the ones the match's mode does not create
 // (himap.FiltresMode.Ecarte, modeMarks.ts). The mode is read from the match's game variant name
 // ("Ranked:Slayer", "Ranked:CTF 5 Captures", ...) by the words the server's objective catalog
-// uses (cmd/infinite-theater-3d/serve_objectives.go), and its labels go to the viewer in the
+// uses (internal/server/serve_objectives.go), and its labels go to the viewer in the
 // variant's state.
 
 import (

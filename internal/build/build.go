@@ -149,7 +149,7 @@ var MemoryLimitBytes = memguard.HardLimitFor(memguard.DefaultLimitGiB)
 // out-of-memory decode stops with its reason instead of taking the machine hostage.
 //
 // THE GUARD MEASURES AND STOPS THE WHOLE PROCESS (os.Exit), so a long-lived process must not
-// call Build itself: the app runs it in a child process (cmd/infinite-theater-3d/decodechild.go).
+// call Build itself: the app runs it in a child process (internal/server/decodechild.go).
 func Build(ctx context.Context, in Input) (Document, Report, error) {
 	entry, err := resolveMapEntry(in)
 	if err != nil {
