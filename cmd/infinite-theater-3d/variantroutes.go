@@ -108,7 +108,7 @@ func buildMatchVariant(ctx context.Context, root *store.Root, id, game, out stri
 	cache := ""
 	if key := matchVariantCacheKey(root, id, meta, mode, quality); key != "" {
 		cache = filepath.Join(root.Dir(), "variant-cache", key+".glb")
-		if glbVariantCurrent(cache) {
+		if glbVariantCurrent(cache) && variantTexturesPresent(root, cache) {
 			if err := root.WriteCopy(out, cache); err == nil {
 				info, err := os.Stat(out)
 				if err == nil {
@@ -117,7 +117,7 @@ func buildMatchVariant(ctx context.Context, root *store.Root, id, game, out stri
 			}
 		}
 	}
-	opts := meshbuild.BuildVariantOptions{Map: meta.MapModule, Mvar: variantPath(root, id, "map.mvar"), GameRoot: game, Mode: mode, Quality: quality}
+	opts := meshbuild.BuildVariantOptions{Map: meta.MapModule, Mvar: variantPath(root, id, "map.mvar"), GameRoot: game, Mode: mode, Quality: quality, TextureDepot: variantTextureDepot(root)}
 	summary, err := meshbuild.BuildVariant(ctx, opts, out, nil)
 	if err != nil {
 		return meshjobs.BuildResult{}, err
