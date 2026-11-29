@@ -9,7 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BASIS_TRANSCODER_FILES, BASIS_TRANSCODER_PATH, completeMips, createKtx2Loader, ktx2WorkerCount, releaseTexels, withKtx2 } from './ktx2Textures3d'
+import { BASIS_TRANSCODER_FILES, BASIS_TRANSCODER_PATH, completeMips, createKtx2Loader, ktx2WorkerCount, releaseTexels, setBasisTranscoderPath, withKtx2 } from './ktx2Textures3d'
 import { IMAGE_LIBEREE, isMergedMaterial, LayeredAtlas } from './layeredArrays3d'
 import { layeredComposition, layeredMaterial, type LayeredInfo } from './layeredMaterial'
 import { textureFacts } from './layeredMerge3d'
@@ -159,6 +159,18 @@ describe('createKtx2Loader', () => {
     loader.dispose()
   })
 
+  it("takes the transcoder folder a host page sets, and goes back to the app's own on an empty one", () => {
+    const renderer = { extensions: { has: () => false } } as unknown as THREE.WebGLRenderer
+    setBasisTranscoderPath('https://cdn.host.example/scene/assets/')
+    const hosted = createKtx2Loader(renderer)
+    expect(hosted.transcoderPath).toBe('https://cdn.host.example/scene/assets/')
+    hosted.dispose()
+    setBasisTranscoderPath('')
+    const own = createKtx2Loader(renderer)
+    expect(own.transcoderPath).toBe(BASIS_TRANSCODER_PATH)
+    own.dispose()
+  })
+
   it('sizes the decode workers to the machine, two under the core count, clamped to [2, 8]', () => {
     const cores = vi.spyOn(navigator, 'hardwareConcurrency', 'get')
     const expectCount = (logicalCores: number, workers: number) => {
@@ -192,9 +204,13 @@ describe('createKtx2Loader', () => {
   it('names the files three ships, which the Vite build copies into assets/', () => {
     const basis = path.join(WEB_DIR, 'node_modules/three/examples/jsm/libs/basis')
     for (const f of BASIS_TRANSCODER_FILES) expect(fs.existsSync(path.join(basis, f)), f).toBe(true)
-    const config = fs.readFileSync(path.join(WEB_DIR, 'vite.config.ts'), 'utf8')
-    for (const f of BASIS_TRANSCODER_FILES) expect(config).toContain(`'${f}'`)
-    expect(config).toContain('fileName: `assets/${f}`')
+    const plugin = fs.readFileSync(path.join(WEB_DIR, 'vite.basis.ts'), 'utf8')
+    for (const f of BASIS_TRANSCODER_FILES) expect(plugin).toContain(`'${f}'`)
+    expect(plugin).toContain('fileName: `assets/${f}`')
+    // The app build and the library build both carry the plugin.
+    for (const config of ['vite.config.ts', 'vite.embed.config.ts']) {
+      expect(fs.readFileSync(path.join(WEB_DIR, config), 'utf8'), config).toContain('basisTranscoder()')
+    }
   })
 })
 
