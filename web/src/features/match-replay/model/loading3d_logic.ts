@@ -72,9 +72,11 @@ export function sceneLoadSignal(state: LoadState): string {
 /**
  * What a deferred variant layer is doing while the scene is already open: built by the server
  * (`fraction` is the server's own), downloaded, or prepared for posing. Null when it is not
- * deferred or has settled (posed, absent or failed).
+ * deferred or has settled (posed, absent or failed). `preview`: the layer's flat-color preview is
+ * already posed (`previewPosed`), so what these states wait for is its textures; the full layer is
+ * still on its way, which is why the state stays set (the video export waits on it).
  */
-export type LayerState = { kind: 'building' | 'downloading' | 'preparing'; fraction: number }
+export type LayerState = { kind: 'building' | 'downloading' | 'preparing'; fraction: number; preview?: true }
 
 /** Estimated costs, in seconds (per MB of GLB for the GLB phases). Calibrate from the
  *  `report()` timings the view logs at the end of each load. */
@@ -110,6 +112,7 @@ export class LoadProgress3d {
   private variant: Count & { complete: boolean; status: VariantStatus } = { done: 0, total: 0, complete: false, status: 'unknown' }
   private variantBuildProgress = 0
   private layerDeferred = false
+  private layerPreview = false
   private counts: Record<CountedStep3d, Count> = {
     decode: { done: 0, total: 0 },
     index: { done: 0, total: 0 },
@@ -172,6 +175,17 @@ export class LoadProgress3d {
   deferLayer(): void {
     if (this.layerDeferred || this.variant.status === 'present' || this.variant.complete) return
     this.layerDeferred = true
+    this.changed()
+  }
+
+  /**
+   * previewPosed: the deferred layer's preview (its geometry in flat colors, built before its
+   * textures) is on the scene. Only a deferred layer has one to show; the layer stays pending
+   * (`layerState` keeps answering) until the full layer settles.
+   */
+  previewPosed(): void {
+    if (!this.layerDeferred || this.layerPreview) return
+    this.layerPreview = true
     this.changed()
   }
 
@@ -274,11 +288,12 @@ export class LoadProgress3d {
   /** The deferred layer's own progress, null when it is not deferred or has settled. */
   layerState(): LayerState | null {
     if (!this.layerDeferred || this.variant.complete) return null
-    if (this.variant.status !== 'present') return { kind: 'building', fraction: this.variantBuildProgress }
+    const preview = this.layerPreview ? { preview: true as const } : {}
+    if (this.variant.status !== 'present') return { kind: 'building', fraction: this.variantBuildProgress, ...preview }
     if (!(this.variant.total > 0 && this.variant.done >= this.variant.total)) {
-      return { kind: 'downloading', fraction: this.variant.total > 0 ? ratio(this.variant) : 0 }
+      return { kind: 'downloading', fraction: this.variant.total > 0 ? ratio(this.variant) : 0, ...preview }
     }
-    return { kind: 'preparing', fraction: this.variantPrepareRatio() }
+    return { kind: 'preparing', fraction: this.variantPrepareRatio(), ...preview }
   }
 
   /** The measured timings: when each phase completed, in ms since the load started, and the sizes. */

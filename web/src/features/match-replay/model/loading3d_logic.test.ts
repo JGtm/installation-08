@@ -366,6 +366,43 @@ describe('LoadProgress3d layerState', () => {
     expect(progress.layerState()).toBeNull()
   })
 
+  it('says the preview is posed, through every state, until the layer settles', () => {
+    const progress = new LoadProgress3d(() => 0)
+    progress.variantBuilding(0.3)
+    progress.deferLayer()
+    progress.previewPosed()
+    expect(progress.layerState()).toEqual({ kind: 'building', fraction: 0.3, preview: true })
+    progress.variantBytes(25 * MB, 100 * MB)
+    expect(progress.layerState()).toEqual({ kind: 'downloading', fraction: 0.25, preview: true })
+    progress.variantBytes(100 * MB, 100 * MB)
+    progress.step('variant-decode', 10, 10)
+    progress.step('variant-index', 0, 30)
+    expect(progress.layerState()).toEqual({ kind: 'preparing', fraction: 0.6, preview: true })
+    progress.variantSettled()
+    expect(progress.layerState()).toBeNull()
+  })
+
+  it('does not take a posed preview for the layer: the export keeps waiting for the full one', () => {
+    // The view reads `layerState() !== null` as `layerPending` (it holds the video export): a
+    // preview posed must leave it set until the full layer settles.
+    const progress = new LoadProgress3d(() => 0)
+    progress.variantBuilding(0.9)
+    progress.deferLayer()
+    progress.previewPosed()
+    expect(progress.layerState()).not.toBeNull()
+    progress.variantBytes(100 * MB, 100 * MB)
+    expect(progress.layerState()).not.toBeNull()
+  })
+
+  it('ignores a preview when the layer is not deferred (nothing is waiting for it)', () => {
+    const progress = new LoadProgress3d(() => 0)
+    progress.variantBuilding(0.4)
+    progress.previewPosed()
+    expect(progress.layerState()).toBeNull()
+    progress.deferLayer()
+    expect(progress.layerState()).toEqual({ kind: 'building', fraction: 0.4 })
+  })
+
   it('notifies its listeners when the deferral changes the state', () => {
     const progress = new LoadProgress3d(() => 0)
     let calls = 0

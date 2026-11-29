@@ -24,6 +24,16 @@ describe('ReplayLayerPending3d', () => {
     expect(screen.getByText(t.layerPreparing)).toBeTruthy()
   })
 
+  it('says the objects are shown in flat colors while their textures are on the way', () => {
+    const { rerender } = render(<ReplayLayerPending3d layer={{ kind: 'building', fraction: 0.4, preview: true }} t={t} compact={false} />)
+    expect(screen.getByText(t.layerPreviewBuilding)).toBeTruthy()
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40')
+    rerender(<ReplayLayerPending3d layer={{ kind: 'downloading', fraction: 0.5, preview: true }} t={t} compact={false} />)
+    expect(screen.getByText(t.layerPreviewDownloading)).toBeTruthy()
+    rerender(<ReplayLayerPending3d layer={{ kind: 'preparing', fraction: 0.9, preview: true }} t={t} compact={false} />)
+    expect(screen.getByText(t.layerPreviewPreparing)).toBeTruthy()
+  })
+
   it('draws nothing without a layer to wait for', () => {
     const { container } = render(<ReplayLayerPending3d layer={null} t={t} compact={false} />)
     expect(container.firstChild).toBeNull()
