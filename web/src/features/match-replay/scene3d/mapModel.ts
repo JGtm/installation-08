@@ -31,6 +31,7 @@ import { layeredMaterial, prepareLayerUVs, type LayeredInfo } from './layeredMat
 import { convertLayered, MERGE_LAYERED, type LayeredMerge } from './layeredMerge3d'
 import { BATCHED_LIMITS, WEBGL2_LIMITS, type ArrayLimits } from './layeredPlan3d'
 import { withKtx2 } from './ktx2Textures3d'
+import { VARIANT_TEXTURES_PREFIX } from './meshFetchBatcher'
 import { measureDuration, measureSince, now, timed, timedSync } from './perf3d'
 import { BAKED_INTENSITY, glowLevel, guardMaterial, imageGlowLevel } from './lighting'
 import { dropMarkerObjects } from './markerObjects3d'
@@ -323,10 +324,11 @@ export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, kt
 
 /**
  * VARIANT_TEXTURES_BASE: where the images of a variant layer's GLB resolve. The server keeps the KTX2
- * images of every layer in one shared depot, named by content (`GET /api/variant-textures/{file}`),
- * and the layer's GLB names each by that file name, as the armor pieces' GLBs name theirs.
+ * images of every layer in one shared depot, named by content, and the layer's GLB names each by that
+ * file name, as the armor pieces' GLBs name theirs. The KTX2 loader's wrapper (`countedBy`) reads
+ * them through the library batcher, a bundle at a time, not from this URL one by one.
  */
-export const VARIANT_TEXTURES_BASE = `${API_BASE_URL}/api/variant-textures/`
+export const VARIANT_TEXTURES_BASE = `${API_BASE_URL}${VARIANT_TEXTURES_PREFIX}`
 
 /**
  * loadLayerModel decodes a layer placed over the map (the match variant's objects), prepared the

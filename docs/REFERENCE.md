@@ -205,7 +205,9 @@ Routes (all under `/api` unless noted; state-changing routes accept loopback ori
 - `GET /api/matches/{id}/mesh.glb` / `mesh/state`; `POST .../mesh/build`; `POST .../mesh/cancel`.
 - `GET /api/matches/{id}/variant.glb` / `variant/state`; `POST .../variant/build`.
   `GET /api/variant-textures/{file}`: one KTX2 image of the shared texture depot the variant layers
-  name their images by (immutable, cacheable for good; any other name is a JSON `404`).
+  name their images by (immutable, cacheable for good; any other name is a JSON `404`). The viewer
+  reads these images through `POST /api/bundle` (entries `variant-textures/<name>`), a bundle of up
+  to 64 at a time, like the library GLBs.
 - `GET /api/matches/{id}/spartans` (per-player armor manifests, including the equipped weapon
   coatings).
 - Auth: `POST /api/auth/login`, `GET /api/auth/state`, `POST /api/auth/logout`,

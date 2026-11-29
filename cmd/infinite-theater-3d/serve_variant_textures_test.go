@@ -149,3 +149,39 @@ func TestVariantCacheNeedsItsTextures(t *testing.T) {
 		t.Error("the cached layer was not copied once its images were back")
 	}
 }
+
+// TestBundleServesVariantTextures: the depot is a bundle library: its images stream in one
+// request under the `variant-textures/` prefix, resolved by the same name rule as the GET route,
+// and a name the depot cannot hold, a missing image and a path escape are 404 entries.
+func TestBundleServesVariantTextures(t *testing.T) {
+	root := meshTestStore(t)
+	h := newTestHandlers(root, nil)
+	a := putDepotTexture(t, root, "a", []byte("image-a"))
+	b := putDepotTexture(t, root, "b", []byte("image-b"))
+	missing := texcompress.TextureName([]byte("never put"), texcompress.ClassData, texcompress.Preset(texcompress.ClassData))
+	want := []struct {
+		entry  string
+		status int
+		data   string
+	}{
+		{"variant-textures/" + a, 200, "image-a"},
+		{"variant-textures/" + b, 200, "image-b"},
+		{"variant-textures/" + missing, 404, ""},
+		{"variant-textures/index.json", 404, ""},
+		{"variant-textures/../" + a, 404, ""},
+	}
+	var files []string
+	for _, w := range want {
+		files = append(files, w.entry)
+	}
+	rec := postBundle(t, h, files)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	for _, w := range want {
+		f, s, d := readBundleEntry(t, rec.Body)
+		if f != w.entry || s != w.status || string(d) != w.data {
+			t.Errorf("entry %s: got %s %d %q, want %d %q", w.entry, f, s, d, w.status, w.data)
+		}
+	}
+}
