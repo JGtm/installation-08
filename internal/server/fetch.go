@@ -304,7 +304,34 @@ func fetchChunks(ctx context.Context, root *store.Root, api *haloapi.Client, id 
 	}
 	return len(m.Custom.Chunks), nil
 }
-func fetchArtifacts(ctx context.Context, root *store.Root, api *haloapi.Client, id string) error {
+
+// ArtifactSource is what storing a match's data files reads from the Halo API: the match stats,
+// a map variant file, a player's customization and one GameCMS file. The app's own Halo client
+// satisfies it; a host that does the reads itself passes its own.
+type ArtifactSource interface {
+	// Stats returns the match's full stats document.
+	Stats(ctx context.Context, id string) ([]byte, error)
+	// Mvar returns the map variant file of the map asset id and version id.
+	Mvar(ctx context.Context, id, version string) ([]byte, error)
+	// Customization returns the player's customization document.
+	Customization(ctx context.Context, xuid string) ([]byte, error)
+	// ProgressionFile returns one GameCMS file by its inventory path.
+	ProgressionFile(ctx context.Context, inventoryPath string) ([]byte, error)
+}
+
+// artifactNamer is an ArtifactSource that can also name a match's mode and map from its stats
+// (the app's own client does, through the discovery service). A source without it stores the
+// stats as they are: the mode name the stats carry, no map name.
+type artifactNamer interface {
+	ModeName(ctx context.Context, stats []byte) string
+	MapName(ctx context.Context, stats []byte) string
+}
+
+// fetchArtifacts stores the match's data files from api: the stats, the map variant and each
+// player's customization with the definitions it reads. When api also names modes and maps
+// (artifactNamer) the names are recorded, and when it also reads the context metadata
+// (contextSource) that metadata is stored; a source that does neither gets neither.
+func fetchArtifacts(ctx context.Context, root *store.Root, api ArtifactSource, id string) error {
 	raw, err := api.Stats(ctx, id)
 	if err != nil {
 		return err
@@ -313,13 +340,14 @@ func fetchArtifacts(ctx context.Context, root *store.Root, api *haloapi.Client, 
 	if err != nil {
 		return errors.New("invalid match stats")
 	}
-	if facts.GameVariantName == "" {
-		facts.GameVariantName = api.ModeName(ctx, raw)
+	namer, _ := api.(artifactNamer)
+	if facts.GameVariantName == "" && namer != nil {
+		facts.GameVariantName = namer.ModeName(ctx, raw)
 	}
 	// A map the identity table does not hold (a community Forge map) is named by the discovery
 	// service, for the decode's Forge fallback (build.Input.ForgeMap).
-	if _, err := refdata.LookupMapIdentity(mapID); err != nil && mapID != "" {
-		facts.MapName = api.MapName(ctx, raw)
+	if _, err := refdata.LookupMapIdentity(mapID); err != nil && mapID != "" && namer != nil {
+		facts.MapName = namer.MapName(ctx, raw)
 	}
 	stats, _ := json.Marshal(facts)
 	statsPath, _ := root.MatchStatsPath(id)
@@ -329,8 +357,10 @@ func fetchArtifacts(ctx context.Context, root *store.Root, api *haloapi.Client, 
 	if err = root.WriteFile(statsPath, stats); err != nil {
 		return err
 	}
-	if err = fetchContextArtifacts(ctx, root, api, id, raw); err != nil {
-		slog.Warn("context metadata fetch failed", "id", id, "err", err)
+	if contextAPI, ok := api.(contextSource); ok {
+		if err = fetchContextArtifacts(ctx, root, contextAPI, id, raw); err != nil {
+			slog.Warn("context metadata fetch failed", "id", id, "err", err)
+		}
 	}
 	if mapID != "" {
 		mvar, e := api.Mvar(ctx, mapID, mapVersion)
@@ -371,7 +401,7 @@ func gamecmsPath(root *store.Root, inventoryPath string) string {
 // ones already saved. A definition that cannot be read is logged, not fatal:
 // the manifest route lists an unread item as unresolved rather than failing
 // the match.
-func fetchArmorDefinitions(ctx context.Context, root *store.Root, api *haloapi.Client, customization []byte) {
+func fetchArmorDefinitions(ctx context.Context, root *store.Root, api ArtifactSource, customization []byte) {
 	c, err := haloapi.DecodeArmorCustomization(customization)
 	if err != nil {
 		return
@@ -384,7 +414,7 @@ func fetchArmorDefinitions(ctx context.Context, root *store.Root, api *haloapi.C
 // fetchWeaponDefinitions saves each definition the player's equipped weapon
 // themes read (the theme file and the coating file) once into the shared
 // cache, skipping the ones already saved.
-func fetchWeaponDefinitions(ctx context.Context, root *store.Root, api *haloapi.Client, customization []byte) {
+func fetchWeaponDefinitions(ctx context.Context, root *store.Root, api ArtifactSource, customization []byte) {
 	cores, err := haloapi.DecodeWeaponCores(customization)
 	if err != nil {
 		return
@@ -400,7 +430,7 @@ func fetchWeaponDefinitions(ctx context.Context, root *store.Root, api *haloapi.
 // skipping a file already saved. A definition that cannot be read is logged,
 // not fatal: the manifest route lists an unread item as unresolved rather
 // than failing the match.
-func cacheDefinition(ctx context.Context, root *store.Root, api *haloapi.Client, kind, inventoryPath string) {
+func cacheDefinition(ctx context.Context, root *store.Root, api ArtifactSource, kind, inventoryPath string) {
 	if inventoryPath == "" {
 		return
 	}

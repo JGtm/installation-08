@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
@@ -27,7 +26,18 @@ type contextCatalog struct {
 	} `json:"Medals"`
 }
 
-func fetchContextArtifacts(ctx context.Context, root *store.Root, api *haloapi.Client, id string, raw []byte) error {
+// contextSource is what the match's context metadata is read from: the skill, playlist and
+// map-mode documents, the map image and the medal catalog. The app's own Halo client satisfies it.
+type contextSource interface {
+	Skill(ctx context.Context, id string, xuids []string) ([]byte, error)
+	Playlist(ctx context.Context, id, version string) ([]byte, error)
+	MapModePair(ctx context.Context, id, version string) ([]byte, error)
+	MapImage(ctx context.Context, id, version string) ([]byte, error)
+	MedalCatalog(ctx context.Context) ([]byte, error)
+	MedalSheet(ctx context.Context) ([]byte, error)
+}
+
+func fetchContextArtifacts(ctx context.Context, root *store.Root, api contextSource, id string, raw []byte) error {
 	var p struct {
 		Info struct {
 			Playlist struct {
@@ -129,7 +139,7 @@ func mapImageExt(raw []byte) string {
 // and replaced; the replaced file is removed only after the new one is written. A download that
 // fails or yields nothing keeps the existing file, and an asset whose image comes back small is
 // kept but not retried again in the same process run.
-func fetchMapImage(ctx context.Context, root *store.Root, api *haloapi.Client, assetID, version string) {
+func fetchMapImage(ctx context.Context, root *store.Root, api contextSource, assetID, version string) {
 	dir := filepath.Join(root.Dir(), "static", "maps", "halo_infinite")
 	var existing []byte
 	var existingPath string
@@ -179,7 +189,7 @@ func fetchMapImage(ctx context.Context, root *store.Root, api *haloapi.Client, a
 		mapImageMu.Unlock()
 	}
 }
-func fetchMedalAssets(ctx context.Context, root *store.Root, api *haloapi.Client) error {
+func fetchMedalAssets(ctx context.Context, root *store.Root, api contextSource) error {
 	catalogPath := filepath.Join(root.Dir(), "medals", "metadata.json")
 	raw, err := os.ReadFile(catalogPath)
 	if os.IsNotExist(err) {
