@@ -129,3 +129,32 @@ it('does not flag the layer while the Standard fallback shows during a High buil
   await waitFor(() => expect(result.current.path).toBe('/api/matches/abc/variant.glb'))
   expect(result.current).toMatchObject({ pending: false, building: false })
 })
+
+it('offers the preview of a layer being built, when no fallback shows', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ state: 'building', progress: 0.3, preview: true }) }))
+  const { result } = renderHook(() => useVariantSource('abc'))
+  await waitFor(() => expect(result.current).toMatchObject({ pending: true, building: true, preview: '/api/matches/abc/variant.glb?preview=1' }))
+})
+
+it('asks for the High preview on the High quality URL', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes('quality=high') ? { state: 'building', preview: true } : { state: 'absent' } })))
+  const { result } = renderHook(() => useVariantSource('abc', 'high'))
+  await waitFor(() => expect(result.current.preview).toBe('/api/matches/abc/variant.glb?quality=high&preview=1'))
+})
+
+it('offers no preview before the build has one, nor once the layer is ready', async () => {
+  let checks = 0
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ state: ++checks === 1 ? 'building' : 'ready' }) })))
+  const { result } = renderHook(() => useVariantSource('abc'))
+  await waitFor(() => expect(result.current.building).toBe(true))
+  expect(result.current.preview).toBeNull()
+  await waitFor(() => expect(result.current.path).toBe('/api/matches/abc/variant.glb'), { timeout: 4000 })
+  expect(result.current.preview).toBeFalsy()
+})
+
+it('keeps the Standard fallback and no preview while High builds behind it', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes('quality=high') ? { state: 'building', preview: true } : { state: 'ready' } })))
+  const { result } = renderHook(() => useVariantSource('abc', 'high'))
+  await waitFor(() => expect(result.current.path).toBe('/api/matches/abc/variant.glb'))
+  expect(result.current.preview).toBeNull()
+})

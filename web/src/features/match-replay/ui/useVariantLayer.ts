@@ -16,6 +16,15 @@
  * never attached. The layer itself is session-cached by its served path (`sessionAssetCache3d`): a
  * reopened match with the same variant finds it already decoded, and nothing here disposes it
  * directly — the cache does, only when evicted.
+ *
+ * While that build runs the server may have written its PREVIEW (`previewPath`): the same geometry
+ * in flat colors, no textures, ready long before the full layer. It is loaded and posed like the
+ * layer, on its own: it reports no byte or step into `progress` (those are the full layer's), is
+ * neither session-cached nor given a ray-index sidecar (the sidecar belongs to the full file), and
+ * only tells `progress.previewPosed`. When the full layer is ready, `attachLayer` replaces the
+ * preview on the scene without the map going bare in between (the preview's effect is not undone
+ * when the path arrives), and the preview's model is disposed once replaced. Its geometry is the
+ * full layer's, so the collision and the floor under the players do not move at the replacement.
  */
 import { useEffect, useRef, useState } from 'react'
 
@@ -24,7 +33,7 @@ import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
 import type { LoadProgress3d } from '../model/loading3d_logic'
 import { noteStall } from '../model/playbackStall'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
-import { loadLayerModel } from '../scene3d/mapModel'
+import { loadLayerModel, type SurfaceModel } from '../scene3d/mapModel'
 import { mark, runWhenIdle, timedSync } from '../scene3d/perf3d'
 import { cachedLayerModel, layerModelKey, sessionAssetCache, storeLayerModel } from '../scene3d/sessionAssetCache3d'
 import { fetchVariantBuffer } from '../scene3d/variantLayer'
@@ -41,8 +50,8 @@ type Prefetch = {
 /**
  * `variantPath`: the layer's URL once the server has it; `pending`: true while the server still
  * resolves or builds it (the load waits, unless `building`: the server is building it and the load
- * goes on without it). Returns true once the layer no longer holds the load for `progress`: settled,
- * or deferred.
+ * goes on without it); `previewPath`: the layer's preview while it is being built (see above).
+ * Returns true once the layer no longer holds the load for `progress`: settled, or deferred.
  */
 export function useVariantLayer(
   scene: ReplayScene3d | null,
@@ -50,11 +59,17 @@ export function useVariantLayer(
   pending: boolean,
   progress: LoadProgress3d,
   building = false,
+  previewPath: string | null = null,
 ): boolean {
   const [settledFor, setSettledFor] = useState<LoadProgress3d | null>(null)
   // Deferred for the life of the progress, like `deferLayer`: the layer's own states after that do not hold the load again.
   const [deferredFor, setDeferredFor] = useState<LoadProgress3d | null>(null)
   const prefetch = useRef<Prefetch | null>(null)
+  // What the effect's cleanup reads about the NEXT run (it runs after the render that changes them).
+  const latest = useRef({ scene, variantPath })
+  latest.current = { scene, variantPath }
+  // The posed preview's model: not session-cached, so its owner disposes it once it is replaced or removed.
+  const preview = useRef<SurfaceModel | null>(null)
 
   // The download, before the map is posed. Skipped when the layer is already session-cached: a
   // reopened match on the same variant has nothing to prefetch.
@@ -72,7 +87,7 @@ export function useVariantLayer(
     }
   }, [variantPath, progress])
 
-  // The preparation and the pose, once the map is posed.
+  // The preparation and the pose, once the map is posed: the preview while the layer builds, the layer itself once it is ready.
   useEffect(() => {
     if (!variantPath) {
       if (pending) {
@@ -85,15 +100,32 @@ export function useVariantLayer(
         progress.variantNone()
         setSettledFor(progress)
       }
-      return
+      if (!pending || !previewPath) return
     }
     if (!scene) return
+    const isPreview = !variantPath
+    const layerPath = variantPath ?? previewPath
+    if (!layerPath) return
     const abort = new AbortController()
     let alive = true
-    const key = layerModelKey(variantPath)
+    const key = layerModelKey(layerPath)
+    if (isPreview) {
+      void posePreview(scene, layerPath, abort.signal, () => alive, preview, () => progress.previewPosed())
+      return () => {
+        alive = false
+        abort.abort()
+        // The full layer's path arrived: it replaces the preview on the scene when it is posed, so
+        // the preview stays until then. Anything else (the scene or the quality changed, the match is
+        // left, the build failed) takes it off.
+        const next = latest.current
+        if (next.scene === scene && next.variantPath !== null) return
+        scene.detachLayer()
+        disposeHeld(preview)
+      }
+    }
     void (async () => {
       try {
-        let layer = cachedLayerModel(variantPath)
+        let layer = cachedLayerModel(layerPath)
         // Packs the freshly built ray index to store server-side, once the layer is posed; stays
         // null on a cache hit and when a used sidecar already matched (see the map's own `attach` effect).
         let packBvhUpload: (() => ArrayBuffer) | null = null
@@ -105,9 +137,9 @@ export function useVariantLayer(
           progress.step('variant-index', 1, 1)
         } else {
           const entry = prefetch.current
-          const samePrefetch = entry && entry.path === variantPath && entry.progress === progress
-          const pre = samePrefetch ? entry.buffer : fetchVariantBuffer(variantPath, abort.signal, (loaded, total) => progress.variantBytes(loaded, total))
-          const bvhPre = samePrefetch ? entry.bvhCache : fetchBVHCache(variantPath, abort.signal)
+          const samePrefetch = entry && entry.path === layerPath && entry.progress === progress
+          const pre = samePrefetch ? entry.buffer : fetchVariantBuffer(layerPath, abort.signal, (loaded, total) => progress.variantBytes(loaded, total))
+          const bvhPre = samePrefetch ? entry.bvhCache : fetchBVHCache(layerPath, abort.signal)
           const [buffer, bvhCache] = await Promise.all([pre, bvhPre])
           // The buffer is read once: the layer holds what it needs, the 100+ MB file is released.
           if (prefetch.current?.buffer === pre) prefetch.current = null
@@ -116,7 +148,7 @@ export function useVariantLayer(
           else {
             layer = await loadLayerModel(buffer, scene.mapLight, (step, done = 0, total = 0) =>
               progress.step(step === 'materials' ? 'variant-decode' : 'variant-index', done, total), scene.textureLoader, bvhCache)
-            storeLayerModel(variantPath, layer)
+            storeLayerModel(layerPath, layer)
             packBvhUpload = layer.bvhUpload
           }
         }
@@ -131,6 +163,8 @@ export function useVariantLayer(
           if (!posed) {
             // no-op
           } else {
+            // Replaced on the scene by `attachLayer`: the preview's model has no more use.
+            disposeHeld(preview)
             sessionAssetCache.acquire(key)
             // Off the critical path, after an idle moment, same as the map's own upload: the pack
             // (`serializeBVHCache`) and the upload both run after the layer is posed, never
@@ -139,14 +173,14 @@ export function useVariantLayer(
               const pack = packBvhUpload
               runWhenIdle(() => {
                 if (abort.signal.aborted) return
-                void uploadBVHCache(variantPath, pack(), abort.signal)
+                void uploadBVHCache(layerPath, pack(), abort.signal)
               })
             }
           }
         }
       } catch (err) {
         if (!alive) return
-        console.warn('3D replay: variant object layer not loaded, map stays alone', variantPath, err)
+        console.warn('3D replay: variant object layer not loaded, map stays alone', layerPath, err)
       }
       if (!alive) return
       progress.variantSettled()
@@ -156,9 +190,47 @@ export function useVariantLayer(
       alive = false
       abort.abort()
       scene.detachLayer()
+      disposeHeld(preview)
       sessionAssetCache.release(key)
     }
-  }, [scene, variantPath, pending, progress, building])
+  }, [scene, variantPath, pending, progress, building, previewPath])
 
   return settledFor === progress || deferredFor === progress
+}
+
+/** disposeHeld disposes the model held in `held` and empties it. */
+function disposeHeld(held: { current: SurfaceModel | null }): void {
+  const model = held.current
+  held.current = null
+  model?.dispose()
+}
+
+/**
+ * posePreview loads the layer's preview and poses it on `scene`, unless the effect that asked for it
+ * is over (`alive`) by the time it is ready. Best effort: the full layer is what the match waits
+ * for, so a preview that cannot be loaded is only logged. The posed model goes to `held`; one that
+ * is not posed is disposed here.
+ */
+async function posePreview(
+  scene: ReplayScene3d,
+  path: string,
+  signal: AbortSignal,
+  alive: () => boolean,
+  held: { current: SurfaceModel | null },
+  posed: () => void,
+): Promise<void> {
+  try {
+    const buffer = await fetchVariantBuffer(path, signal)
+    if (!buffer || !alive()) return
+    const layer = await loadLayerModel(buffer, scene.mapLight, undefined, scene.textureLoader, null)
+    if (!alive() || !scene.attachLayer(layer)) {
+      layer.dispose()
+      return
+    }
+    disposeHeld(held)
+    held.current = layer
+    posed()
+  } catch (err) {
+    if (alive()) console.warn('3D replay: variant layer preview not loaded', path, err)
+  }
 }

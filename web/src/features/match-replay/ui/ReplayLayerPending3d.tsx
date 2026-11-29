@@ -4,9 +4,9 @@ import type { LayerState } from '../model/loading3d_logic'
 
 function layerMessage(layer: LayerState, t: Scene3dText): string {
   switch (layer.kind) {
-    case 'building': return t.layerBuilding
-    case 'downloading': return t.layerDownloading
-    case 'preparing': return t.layerPreparing
+    case 'building': return layer.preview ? t.layerPreviewBuilding : t.layerBuilding
+    case 'downloading': return layer.preview ? t.layerPreviewDownloading : t.layerDownloading
+    case 'preparing': return layer.preview ? t.layerPreviewPreparing : t.layerPreparing
   }
 }
 

@@ -208,7 +208,7 @@ Routes (all under `/api` unless noted; state-changing routes accept loopback ori
   sit at `event_time_ms + t0_ms - originMs`; a medal names the kill it attaches to (500 ms). The export's render coverage joins its draw records to
   these ids (`docs/design/camera-scripts.md`).
 - `GET /api/matches/{id}/mesh.glb` / `mesh/state`; `POST .../mesh/build`; `POST .../mesh/cancel`.
-- `GET /api/matches/{id}/variant.glb` / `variant/state`; `POST .../variant/build`.
+- `GET /api/matches/{id}/variant.glb` / `variant/state`; `POST .../variant/build`. While the layer builds, the state carries `"preview": true` once its image-less preview is written, and `variant.glb?preview=1` serves it (`variant.preview.glb`, deleted when the build ends).
   `GET /api/variant-textures/{file}`: one KTX2 image of the shared texture depot the variant layers
   name their images by (immutable, cacheable for good; any other name is a JSON `404`). The viewer
   reads these images through `POST /api/bundle` (entries `variant-textures/<name>`), a bundle of up

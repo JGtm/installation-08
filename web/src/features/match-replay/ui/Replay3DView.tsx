@@ -101,6 +101,8 @@ export interface Replay3DViewProps {
   variantPending?: boolean
   /** True while the server has the layer queued or building: the match opens without it, and the layer is posed when it is built. */
   variantBuilding?: boolean
+  /** The layer's preview (flat colors, no textures) while the server builds the layer: posed meanwhile, replaced by the layer. */
+  variantPreviewPath?: string | null
   variantProgress?: number
   /** The served folder of weapon models (`weaponModels3d`), loaded on demand; null with no models. */
   weaponsPath: string | null
@@ -141,7 +143,7 @@ export interface Replay3DViewProps {
 }
 
 export function Replay3DView({
-  meshPath, variantPath, variantPending = false, variantBuilding = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode,
+  meshPath, variantPath, variantPending = false, variantBuilding = false, variantPreviewPath = null, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -316,7 +318,7 @@ export function Replay3DView({
       sessionAssetCache.release(mapKey)
     }
   }, [meshPath, doc, progress])
-  const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress, variantBuilding)
+  const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress, variantBuilding, variantPreviewPath)
   const spartansQuery = useReplaySpartans(armor)
   const spartans = spartansQuery.data
   const piecesPath = armor?.piecesPath ?? null
