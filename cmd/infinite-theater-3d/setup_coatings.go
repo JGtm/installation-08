@@ -15,18 +15,19 @@ import (
 	"os"
 
 	"github.com/llampwall/infinite-theater-3d/internal/ekursetup"
+	"github.com/llampwall/infinite-theater-3d/internal/server"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 )
 
 // runSetupCoatings runs the coatings setup once, printing each stage and the dumper's output.
 func runSetupCoatings(args []string) error {
 	fs := flag.NewFlagSet("setup-coatings", flag.ContinueOnError)
-	dataFlag := fs.String("data", "", dataDirHelp)
+	dataFlag := fs.String("data", "", server.DataDirHelp)
 	gameFlag := fs.String("game", "", "game deploy root; empty auto-detects it (LEVELUP_HALO_DEPLOY, Steam, Xbox)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	dataDir, err := dataDirFor(*dataFlag)
+	dataDir, err := server.DataDirFor(*dataFlag)
 	if err != nil {
 		return err
 	}

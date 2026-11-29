@@ -11,6 +11,8 @@ package build
 // written next to the decoder's document.
 
 import (
+	"strconv"
+
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/JGtm/halo-infinite-film-decoder/types"
@@ -55,12 +57,60 @@ func killCausesOf(res *decfilm.Result, deaths []types.Death, tracks []replay.Tra
 		return nil
 	}
 	byGamertag, _ := gamertagXUIDIndex(deaths)
+	return killCausesFrom(res, byGamertag, publishedXUIDs(tracks))
+}
+
+// KillCausesOfDocument is killCausesOf for a caller that holds the killsource decode and the
+// published replay document but not the film's death feed: the gamertag of a kill line resolves
+// to an xuid through the document's roster (the name the film writes beside each human's xuid),
+// and the published tracks are the document's. A name two xuids share enters no index, as in the
+// death feed, and a bot (no xuid) never does. The result is the key the build writes, so a host
+// can add it to its own copy of the document without decoding the film a second time.
+func KillCausesOfDocument(res *decfilm.Result, doc replay.ReplayDocument) []KillCause {
+	if res == nil || !res.LineByLinePublishable() {
+		return nil
+	}
+	return killCausesFrom(res, rosterXUIDIndex(doc.Roster), publishedXUIDs(doc.Tracks))
+}
+
+// publishedXUIDs is the set of xuids that have a published track.
+func publishedXUIDs(tracks []replay.Track) map[string]bool {
 	published := make(map[string]bool, len(tracks))
 	for _, t := range tracks {
 		if t.XUID != "" {
 			published[t.XUID] = true
 		}
 	}
+	return published
+}
+
+// rosterXUIDIndex builds the gamertag -> xuid table from the document's roster, with
+// gamertagXUIDIndex's rules: a name seen under two xuids enters no table, and an entry without a
+// name or an xuid (a bot) is skipped.
+func rosterXUIDIndex(roster []replay.RosterEntry) map[string]uint64 {
+	out := make(map[string]uint64, len(roster))
+	ambiguous := map[string]bool{}
+	for _, e := range roster {
+		if e.Name == "" || e.XUID == "" || ambiguous[e.Name] {
+			continue
+		}
+		xuid, err := strconv.ParseUint(e.XUID, 10, 64)
+		if err != nil {
+			continue
+		}
+		if first, seen := out[e.Name]; seen && first != xuid {
+			ambiguous[e.Name] = true
+			delete(out, e.Name)
+			continue
+		}
+		out[e.Name] = xuid
+	}
+	return out
+}
+
+// killCausesFrom is the resolution both entry points share: one cause per kill whose killer is
+// named by byGamertag and has a published track.
+func killCausesFrom(res *decfilm.Result, byGamertag map[string]uint64, published map[string]bool) []KillCause {
 	var out []KillCause
 	for _, k := range res.Kills {
 		killer, ok := byGamertag[k.Feed.Killer]

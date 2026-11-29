@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/llampwall/infinite-theater-3d/internal/server"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
@@ -18,12 +19,12 @@ import (
 func runBuildWeapons(args []string) error {
 	fs := flag.NewFlagSet("build-weapons", flag.ContinueOnError)
 	gameRoot := fs.String("game", "", "game deploy root; empty auto-detects it (Steam, Xbox)")
-	dataDir := fs.String("data", "", dataDirHelp)
+	dataDir := fs.String("data", "", server.DataDirHelp)
 	mapKey := fs.String("map", "", "any installed map's module key; its index covers the game's weapons")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	dir, err := dataDirFor(*dataDir)
+	dir, err := server.DataDirFor(*dataDir)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+
+	"github.com/llampwall/infinite-theater-3d/internal/server"
 )
 
 const usage = `usage: installation-08 <command> [flags]
@@ -40,30 +42,30 @@ const usage = `usage: installation-08 <command> [flags]
 // commands maps each subcommand to its entry point; every entry takes the arguments that
 // follow the subcommand name.
 var commands = map[string]func([]string) error{
-	"login":                     runLogin,
-	"logout":                    runLogout,
-	"matches":                   runMatches,
-	"fetch":                     runFetch,
+	"login":                     server.RunLogin,
+	"logout":                    server.RunLogout,
+	"matches":                   server.RunMatches,
+	"fetch":                     server.RunFetch,
 	"decode-info":               runDecodeInfo,
 	"decode":                    runDecode,
-	"import":                    runImport,
-	"import-sounds":             runImportSounds,
-	"rebuild":                   runRebuild,
-	"recode-all":                runRecodeAll,
+	"import":                    server.RunImport,
+	"import-sounds":             server.RunImportSounds,
+	"rebuild":                   server.RunRebuild,
+	"recode-all":                server.RunRecodeAll,
 	"serve":                     runServe,
 	"build-mesh":                runBuildMesh,
 	"build-variant":             runBuildVariant,
 	"build-weapon":              runBuildWeapon,
 	"build-weapons":             runBuildWeapons,
-	"build-sounds":              runBuildSounds,
+	"build-sounds":              server.RunBuildSounds,
 	"build-spartan":             runBuildSpartan,
 	"build-piece":               runBuildPiece,
 	"build-firstperson":         runBuildFirstPerson,
 	"build-firstperson-library": runBuildFirstPersonLibrary,
 	"build-icons":               runBuildIcons,
 	"setup-coatings":            runSetupCoatings,
-	"window":                    runWindow,      // hidden developer command: the app window on a URL, no server
-	"build-replay":              runBuildReplay, // hidden: the decode child a fetch starts (decodechild.go)
+	"window":                    runWindow,             // hidden developer command: the app window on a URL, no server
+	"build-replay":              server.RunBuildReplay, // hidden: the decode child a fetch starts (internal/server/decodechild.go)
 }
 
 func run(args []string) error {
@@ -89,13 +91,13 @@ func main() {
 	// over, and on a double-click (no parent console) the output goes to the server log
 	// file beside the data instead.
 	//
-	// A decode child (decodechild.go) does neither: its streams are its parent's pipes, which
+	// A decode child (internal/server/decodechild.go) does neither: its streams are its parent's pipes, which
 	// read its output and its exit. Its log lines keep the server log's format.
 	hasConsole := false
-	if os.Getenv(decodeChildEnv) != "" {
+	if os.Getenv(server.DecodeChildEnv) != "" {
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	} else if hasConsole = attachConsole(); !hasConsole {
-		if dataDir, err := dataDirFor(""); err == nil {
+		if dataDir, err := server.DataDirFor(""); err == nil {
 			if f, logErr := openServerLog(dataDir); logErr == nil {
 				os.Stdout = f
 				os.Stderr = f

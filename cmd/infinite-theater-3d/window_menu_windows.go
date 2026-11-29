@@ -17,6 +17,8 @@ import (
 
 	webview "github.com/webview/webview_go"
 	"golang.org/x/sys/windows"
+
+	"github.com/llampwall/infinite-theater-3d/internal/server"
 )
 
 // Menu command IDs, the LOWORD of WM_COMMAND for a menu selection.
@@ -166,7 +168,7 @@ func appWindowDataDirNow() (string, error) {
 	if appWindowDataDir != "" {
 		return appWindowDataDir, nil
 	}
-	return dataDirFor("")
+	return server.DataDirFor("")
 }
 
 // monitorInfo is user32's MONITORINFO.

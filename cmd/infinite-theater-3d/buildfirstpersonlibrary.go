@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
+	"github.com/llampwall/infinite-theater-3d/internal/server"
 )
 
 // runBuildFirstPersonLibrary builds the whole first-person library (every weapon the game
@@ -18,12 +19,12 @@ import (
 func runBuildFirstPersonLibrary(args []string) error {
 	fs := flag.NewFlagSet("build-firstperson-library", flag.ContinueOnError)
 	gameRoot := fs.String("game", "", "game deploy root; empty auto-detects it (Steam, Xbox)")
-	dataDir := fs.String("data", "", dataDirHelp)
+	dataDir := fs.String("data", "", server.DataDirHelp)
 	mapKey := fs.String("map", "", "any installed map's module key; its index covers the game's weapons and globals")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	dir, err := dataDirFor(*dataDir)
+	dir, err := server.DataDirFor(*dataDir)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 )
 
 // miniFilmDir is the published decoder's minifilm (three real chunks of one film), read from the
@@ -70,5 +72,42 @@ func TestIdentityOfFilmDirRefusesLikeTheDecode(t *testing.T) {
 	}
 	if _, err := IdentityOfFilmDir(Input{ChunkDir: dir}); err == nil || !strings.Contains(err.Error(), "pass --map") {
 		t.Fatalf("unreadable chunk_00: %v", err)
+	}
+}
+
+// TestIdentityOfChunk0: the identity read from chunk_00's bytes is the one read from the same
+// bytes in a folder, and a chunk_00 that names no map is refused with the folder reader's advice.
+func TestIdentityOfChunk0(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(miniFilmDir(t), "chunk_00.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := t.TempDir()
+	if err = os.WriteFile(filepath.Join(only, "chunk_00.bin"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := IdentityOfFilmDir(Input{ChunkDir: only})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk0, err := decfilm.ReadFilmChunk(only, 0) // the decompressed bytes, as a caller's archive hands them
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := IdentityOfChunk0(Input{}, chunk0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("identity from bytes = %+v, from the folder = %+v", got, want)
+	}
+	if got.MapModule == "" || got.Build == "" || got.MapAssetID == "" || got.MapName == "" {
+		t.Fatalf("identity incomplete: %+v", got)
+	}
+	if _, err := IdentityOfChunk0(Input{}, []byte("not a film")); err == nil || !strings.Contains(err.Error(), "pass --map") {
+		t.Fatalf("unreadable chunk_00: %v", err)
+	}
+	if _, err := IdentityOfChunk0(Input{}, nil); err == nil {
+		t.Fatal("no bytes: want an error")
 	}
 }

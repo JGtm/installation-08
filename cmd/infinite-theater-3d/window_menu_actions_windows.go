@@ -18,6 +18,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/llampwall/infinite-theater-3d/internal/server"
 )
 
 // messageBoxText shows text in an OK dialog titled appDisplayName. The mbYesNo and
@@ -42,7 +44,7 @@ func showCheckUpdates() {
 		messageBoxText("This is a development build; updates are not checked.")
 		return
 	}
-	info := checkForUpdate(context.Background(), http.DefaultClient, releasesAPI, Version)
+	info := server.CheckForUpdate(context.Background(), http.DefaultClient, server.ReleasesAPI, Version)
 	switch {
 	case info.Err != "":
 		messageBoxText("Could not check for updates: " + info.Err)

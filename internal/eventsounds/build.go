@@ -7,7 +7,7 @@
 // matching files of internal/sounds/files/halo_infinite (hand-produced, embedded in the binary)
 // the same way internal/uisounds replaces the interface sounds: the viewer keeps requesting the
 // same stems, served from the data directory's sound folder when built and from the embedded set
-// otherwise (cmd/infinite-theater-3d/serve_sounds.go).
+// otherwise (internal/server/serve_sounds.go).
 //
 // EACH SOUND IS REACHED ONE OF TWO WAYS, both ending at a Wwise `sbnk` bank parsed by
 // internal/wwise:

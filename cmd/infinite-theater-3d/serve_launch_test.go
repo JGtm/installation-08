@@ -47,7 +47,7 @@ func TestClaimDataDir(t *testing.T) {
 
 func TestDataDirBusyOpensHolder(t *testing.T) {
 	holder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "version": "test", "viewer": "true"})
+		writeTestJSON(w, `{"ok":"true","version":"test","viewer":"true"}`)
 	}))
 	t.Cleanup(holder.Close)
 	dir := t.TempDir()
