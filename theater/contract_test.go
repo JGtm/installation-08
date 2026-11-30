@@ -213,10 +213,11 @@ func TestContractOneHostPerProcess(t *testing.T) {
 // frozenSurface is the exported symbols the package promises. A symbol may be added; one in this
 // list must stay.
 var frozenSurface = []string{
-	"Config", "ErrAlreadyOpen", "Host", "Host.Close", "Host.Handler", "Host.Prepare",
-	"Host.PrepareLibraries", "Host.Register", "Host.Status", "KillCause", "KillCauses", "Match",
+	"Config", "ErrAlreadyOpen", "ErrBuilding", "Host", "Host.Cancel", "Host.Close", "Host.Handler",
+	"Host.LibrariesStatus", "Host.Prepare", "Host.PrepareLibraries", "Host.Register", "Host.RemoveMap",
+	"Host.RemoveMatch", "Host.Status", "Host.Usage", "KillCause", "KillCauses", "MapUsage", "Match",
 	"Open", "Quality", "QualityHigh", "QualityStandard", "Source", "StateAbsent", "StateBuilding",
-	"StateFailed", "StateOutdated", "StateQueued", "StateReady", "StateUnavailable", "Status",
+	"StateFailed", "StateOutdated", "StateQueued", "StateReady", "StateUnavailable", "Status", "Usage",
 }
 
 // exportedSurface lists the exported symbols of the package's non-test files, methods as
