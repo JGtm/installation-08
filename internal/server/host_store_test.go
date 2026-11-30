@@ -327,7 +327,7 @@ func TestRemoveMatchRefusedWhileBuilding(t *testing.T) {
 	f.seedMatch("aa01", "moda", texName(1))
 	f.seedMatch("bb01", "modb", texName(2))
 
-	for _, busy := range []string{variantJobKey("aa01", meshjobs.QualityStandard), "moda", meshjobs.JobKey("moda", meshjobs.QualityHigh)} {
+	for _, busy := range []string{variantJobKey("aa01", meshjobs.QualityStandard), "moda", meshjobs.JobKey("moda", meshjobs.QualityHigh), recodeJobKey("aa01")} {
 		release := f.withRunner()
 		f.forceBuild(busy)
 		f.x.jobs.Enqueue(busy)

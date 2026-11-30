@@ -10,6 +10,7 @@ package server
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/ekursetup"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
+	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 )
 
 // fakeGate is a meshjobs.Gate that records every key it was asked for, waiting or not, and holds
@@ -126,12 +128,13 @@ func TestRemovalRefusedWhileAnotherProcessBuilds(t *testing.T) {
 		hold   string
 		remove func(*Host) (int64, error)
 	}{
-		"match, its own layer":      {"variant:aa01", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
-		"match, its high layer":     {"variant:aa01.high", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
-		"match, its map":            {"moda", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
-		"match, its map in high":    {"moda.high", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
-		"map":                       {"moda", func(x *Host) (int64, error) { return x.RemoveMap("moda") }},
-		"map, a layer of its match": {"variant:aa02", func(x *Host) (int64, error) { return x.RemoveMap("moda") }},
+		"match, its own layer":        {"variant:aa01", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
+		"match, its high layer":       {"variant:aa01.high", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
+		"match, its map":              {"moda", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
+		"match, its map in high":      {"moda.high", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
+		"match, its replay re-decode": {"recode:aa01", func(x *Host) (int64, error) { return x.RemoveMatch("aa01") }},
+		"map":                         {"moda", func(x *Host) (int64, error) { return x.RemoveMap("moda") }},
+		"map, a layer of its match":   {"variant:aa02", func(x *Host) (int64, error) { return x.RemoveMap("moda") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, g := removalFixture(t)
@@ -352,5 +355,73 @@ func TestCoatingsSetupGateError(t *testing.T) {
 	}, func(ekursetup.Stage) {})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancellation", err)
+	}
+}
+
+// TestRealignLibraryRunsUnderItsKey: the realignment of a library takes the library's key, waits
+// for it when another process holds it, and gives it back. With the key held elsewhere, a pass
+// the other process finished meanwhile (its marker is there) is not made again.
+func TestRealignLibraryRunsUnderItsKey(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, coatingLibraryDirs[meshjobs.JobFirstPerson])
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, texcompress.RealignedMarker)
+
+	g := newFakeGate()
+	realignLibrary(context.Background(), data, meshjobs.JobFirstPerson, g)
+	if !contains(g.waited, meshjobs.JobFirstPerson) || g.isHeld(meshjobs.JobFirstPerson) {
+		t.Fatalf("key taken %v, held after the pass %v, want taken and given back", g.waited, g.isHeld(meshjobs.JobFirstPerson))
+	}
+	if !exists(marker) {
+		t.Fatal("a pass with the key free did not mark the folder")
+	}
+
+	// Another process holds the key and finishes the pass while this one waits.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	g2 := newFakeGate()
+	release, _ := g2.TryAcquire(meshjobs.JobFirstPerson)
+	g2.onWait = func() {
+		if err := os.WriteFile(marker, []byte("written by the other process"), 0o644); err != nil {
+			t.Error(err)
+		}
+		release()
+	}
+	realignLibrary(context.Background(), data, meshjobs.JobFirstPerson, g2)
+	if got, _ := os.ReadFile(marker); string(got) != "written by the other process" {
+		t.Fatalf("the pass was made again after another process had done it: marker %q", got)
+	}
+	if g2.isHeld(meshjobs.JobFirstPerson) {
+		t.Fatal("the key is still held")
+	}
+
+	// No gate: as before.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	realignLibrary(context.Background(), data, meshjobs.JobFirstPerson, nil)
+	if !exists(marker) {
+		t.Fatal("a pass without a gate did not mark the folder")
+	}
+}
+
+// TestRealignLibraryGateError: when the key cannot be had the pass is not made.
+func TestRealignLibraryGateError(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, coatingLibraryDirs[meshjobs.JobWeapons])
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := newFakeGate()
+	release, _ := g.TryAcquire(meshjobs.JobWeapons)
+	defer release()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	realignLibrary(ctx, data, meshjobs.JobWeapons, g)
+	if exists(filepath.Join(dir, texcompress.RealignedMarker)) {
+		t.Fatal("the folder was realigned without the key")
 	}
 }

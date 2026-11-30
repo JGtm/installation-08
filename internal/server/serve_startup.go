@@ -131,7 +131,7 @@ func runServeStartup(jobs interface {
 	}
 	renameStaleCoatingLibraries(root.Dir(), gate)
 	if !skipCoatingLibs {
-		realignLibraries(root.Dir(), ready)
+		realignLibraries(root.Dir(), ready, gate)
 	}
 	enqueueStartupBuilds(jobs, ready, skipCoatingLibs)
 }
@@ -159,27 +159,47 @@ var coatingLibraryDirs = map[string]string{
 // first-person library built on 2026-11-17 held a 256x126 map and 1x1 placeholders, which
 // Direct3D 11 refuses to upload) and leaves a marker so later startups skip the folder. A stale
 // library is moved aside and rebuilt by today's encoder, aligned already.
-func realignLibraries(dataDir string, ready func(string) bool) {
-	var dirs []string
+func realignLibraries(dataDir string, ready func(string) bool, gate meshjobs.Gate) {
+	var modules []string
 	for _, module := range coatingLibraryModules {
 		if ready(module) {
-			dirs = append(dirs, filepath.Join(dataDir, coatingLibraryDirs[module]))
+			modules = append(modules, module)
 		}
 	}
-	if len(dirs) == 0 {
+	if len(modules) == 0 {
 		return
 	}
 	inBackground(func() {
-		for _, dir := range dirs {
-			t0 := time.Now()
-			n, err := texcompress.RealignDir(context.Background(), dir, texcompress.Options{Workers: 1})
-			if err != nil {
-				slog.Warn("library textures realign", "dir", dir, "rewritten", n, "err", err)
-			} else if n > 0 {
-				slog.Info("library textures realigned", "dir", dir, "rewritten", n, "took", time.Since(t0).Round(time.Millisecond).String())
-			}
+		for _, module := range modules {
+			realignLibrary(context.Background(), dataDir, module, gate)
 		}
 	})
+}
+
+// realignLibrary realigns one coating library under its build gate key (the library's own, the one
+// its build and its setting aside take): the pass rewrites files in place, so two processes never
+// run it together. It waits for the key, since it runs in the background; texcompress.RealignDir
+// then reads the folder's marker once the key is held, so a library another process realigned (or
+// rebuilt) while this one waited is skipped.
+func realignLibrary(ctx context.Context, dataDir, module string, gate meshjobs.Gate) {
+	dir := filepath.Join(dataDir, coatingLibraryDirs[module])
+	if gate != nil {
+		release, err := gate.Acquire(ctx, module)
+		if err != nil {
+			slog.Warn("library textures realign skipped: build gate not acquired", "dir", dir, "err", err)
+			return
+		}
+		if release != nil {
+			defer release()
+		}
+	}
+	t0 := time.Now()
+	n, err := texcompress.RealignDir(ctx, dir, texcompress.Options{Workers: 1})
+	if err != nil {
+		slog.Warn("library textures realign", "dir", dir, "rewritten", n, "err", err)
+	} else if n > 0 {
+		slog.Info("library textures realigned", "dir", dir, "rewritten", n, "took", time.Since(t0).Round(time.Millisecond).String())
+	}
 }
 
 // inBackground runs f on its own goroutine (the package's tests run it in the caller).

@@ -117,8 +117,8 @@ func keySet(lists ...[]string) map[string]bool {
 // RemoveMatch removes a match: its folder (the registered data and the layers built from it),
 // the shared cache copies of its layers that no other match of the map has, and the textures no
 // layer names any more. The map stays. A match that is not there frees 0 and is no error.
-// ErrBuilding when a build of the match's layer or of its map is running (the map build of a
-// Forge map reads the registered data of one of its matches).
+// ErrBuilding when a build of the match's layer or of its map, or the re-decode of its replay, is
+// running (the map build of a Forge map reads the registered data of one of its matches).
 func (x *Host) RemoveMatch(id string) (int64, error) {
 	if !store.MatchIDValid(id) {
 		return 0, fmt.Errorf("remove match: invalid match id %q", id)
@@ -138,14 +138,16 @@ func (x *Host) RemoveMatch(id string) (int64, error) {
 		return 0, err
 	}
 	layers, maps := variantJobKeys(id), mapJobKeys(mapKey)
-	drop := keySet(layers)
+	// The re-decode of the match's replay writes into the match folder this removal deletes.
+	recode := []string{recodeJobKey(id)}
+	drop := keySet(layers, recode)
 	if len(siblings) == 0 {
 		// Nothing else of this map is registered: no one wants its queued build.
-		drop = keySet(layers, maps)
+		drop = keySet(layers, maps, recode)
 	}
 	var freed int64
 	var removeErr error
-	if err := x.exclusive(drop, keySet(layers, maps), func(layerBuilding bool) {
+	if err := x.exclusive(drop, keySet(layers, maps, recode), func(layerBuilding bool) {
 		freed, removeErr = x.removeMatchFiles(id, meta, siblings, layerBuilding)
 	}); err != nil {
 		return 0, err

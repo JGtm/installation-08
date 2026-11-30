@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/llampwall/infinite-theater-3d/internal/basisu"
@@ -251,5 +252,61 @@ func TestRealignDir(t *testing.T) {
 	}
 	if n, err := RealignDir(context.Background(), filepath.Join(dir, "absent"), Options{}); err != nil || n != 0 {
 		t.Errorf("absent folder: %d, %v", n, err)
+	}
+}
+
+// TestRealignTempNameIsNotShared — a realignment never writes a fixed temporary name: two
+// processes realigning one library folder would write the same file. A file sitting at the old
+// fixed name <file>.realign.tmp (another process mid-write) is left as it is, for a standalone
+// KTX2 and for a GLB, and no temporary file is left behind.
+func TestRealignTempNameIsNotShared(t *testing.T) {
+	dir := t.TempDir()
+	odd, err := basisu.Encode(fill(6, 10, func(x, y int) color.NRGBA { return color.NRGBA{uint8(x * 30), uint8(y * 20), 99, 255} }), Preset(ClassColor))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := odd
+	for len(bin)%4 != 0 {
+		bin = append(bin, 0)
+	}
+	doc := map[string]any{
+		"asset":       map[string]any{"version": "2.0"},
+		"buffers":     []any{map[string]any{"byteLength": len(bin)}},
+		"bufferViews": []any{map[string]any{"buffer": 0, "byteOffset": 0, "byteLength": len(odd)}},
+		"images":      []any{map[string]any{"bufferView": 0, "mimeType": MimeKTX2}},
+		"textures":    []any{map[string]any{"extensions": map[string]any{extBasisu: map[string]any{"source": 0}}}},
+		"materials":   []any{map[string]any{"pbrMetallicRoughness": map[string]any{"baseColorTexture": map[string]any{"index": 0}}}},
+	}
+	files := map[string][]byte{"a.ktx2": odd, "b.glb": glbOf(t, doc, bin)}
+	const sentinel = "another process is writing here"
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fixed := path + ".realign.tmp"
+		if err := os.WriteFile(fixed, []byte(sentinel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var did bool
+		if name == "a.ktx2" {
+			did, err = RealignKTX2File(path, Options{Workers: 1})
+		} else {
+			var st Stats
+			st, err = RealignFile(context.Background(), path, nil, Options{Workers: 1})
+			did = st.Aligned > 0
+		}
+		if err != nil || !did {
+			t.Fatalf("%s: realigned %v (%v), want a rewrite", name, did, err)
+		}
+		if got, _ := os.ReadFile(fixed); string(got) != sentinel {
+			t.Errorf("%s: the fixed temporary name %s.realign.tmp was written", name, name)
+		}
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "realign-") {
+			t.Errorf("temporary file %s left behind", e.Name())
+		}
 	}
 }

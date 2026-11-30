@@ -132,8 +132,8 @@ func RealignKTX2File(path string, o Options) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("texcompress: %s: %w", path, err)
 	}
-	tmp := path + ".realign.tmp"
-	if err := os.WriteFile(tmp, out, 0o644); err != nil { //nolint:gosec // library file
+	tmp, err := writeTemp(path, out)
+	if err != nil {
 		return false, err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -141,6 +141,29 @@ func RealignKTX2File(path string, o Options) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// realignTempPattern is the os.CreateTemp pattern of the temporary file a realignment of path
+// writes next to it. The name is unique per call, so two processes realigning one folder never
+// write the same temporary file; it ends in ".tmp", which the data folder's temp sweep removes.
+func realignTempPattern(path string) string { return filepath.Base(path) + ".realign-*.tmp" }
+
+// writeTemp writes data to a new temporary file next to path and returns its name.
+func writeTemp(path string, data []byte) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), realignTempPattern(path))
+	if err != nil {
+		return "", err
+	}
+	_ = f.Chmod(0o644) // CreateTemp makes it 0600; the library files are 0644
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // RealignedMarker is the file RealignDir leaves in a folder it has fully checked: a later call
@@ -315,11 +338,12 @@ func RealignFile(ctx context.Context, path string, extras map[string]any, o Opti
 		return Stats{}, fmt.Errorf("texcompress: output GLB of %d bytes exceeds 4 GiB", total)
 	}
 
-	tmp := path + ".realign.tmp"
-	out, err := os.Create(tmp) //nolint:gosec // build output path, set by the caller
+	out, err := os.CreateTemp(filepath.Dir(path), realignTempPattern(path))
 	if err != nil {
 		return Stats{}, err
 	}
+	tmp := out.Name()
+	_ = out.Chmod(0o644)
 	werr := func() error {
 		w := bufio.NewWriterSize(out, 1<<20)
 		var hdr [20]byte

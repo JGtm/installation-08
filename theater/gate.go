@@ -22,6 +22,8 @@ import (
 //   - "variant:" and a match id (also with ".high") for the match's map object layer. A layer
 //     build holds "variant-textures" as well, the depot of images the layers share, which a
 //     removal also tries before it deletes images;
+//   - "recode:" and a match id for the re-decode of the match's replay into its folder, which a
+//     removal of the match also tries;
 //   - "weapons", "first-person" and "spartan-pieces" for the three libraries (also the unit a
 //     stale library's setting aside takes), and "weapon-icons", "hud-icons", "ranks",
 //     "backdrop" and "announcer" for the others;
