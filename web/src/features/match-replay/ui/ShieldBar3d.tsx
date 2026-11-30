@@ -2,7 +2,7 @@
 import { useEffect, useId, useState } from 'react'
 import { tokenCssVar } from '@/lib/accessibility/semantic-tokens'
 import { SHIELD_CHASE_INK, SHIELD_CHASE_URL, SHIELD_QUAD_URL, type ShieldHudState } from '../model/shieldHud'
-import { shieldBarPath, shieldGlossPath, shieldStreakPaths, SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER, SHIELD_QUAD_H, SHIELD_QUAD_W, SHIELD_QUAD_CENTER, SHIELD_QUAD_HALF, SHIELD_QUAD_CHASE_H, SHIELD_QUAD_CHASE_Y, SHIELD_QUAD_SHAPE_GAIN as QUAD_SHAPE_GAIN, SHIELD_QUAD_HEX_OPACITY as QUAD_HEX_OPACITY, SHIELD_QUAD_FILL_OPACITY } from './shieldBarGeometry'
+import { shieldBarPath, shieldGlossPath, shieldStreakPaths, SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER, SHIELD_QUAD_H, SHIELD_QUAD_W, SHIELD_QUAD_CENTER, SHIELD_QUAD_HALF, SHIELD_QUAD_CHASE_H, SHIELD_QUAD_CHASE_Y, SHIELD_QUAD_SHAPE_GAIN as QUAD_SHAPE_GAIN, SHIELD_QUAD_HEX_OPACITY as QUAD_HEX_OPACITY, SHIELD_QUAD_FILL_OPACITY, SHIELD_QUAD_BEND, SHIELD_QUAD_SATURATION, shieldBendMapUrl, shieldQuadInnerPath } from './shieldBarGeometry'
 import { tintedChaseUrl } from './shieldChaseArt'
 import { SHIELD_BLOOM_BLUR, SHIELD_BLOOM_LAYERS, SHIELD_BLOOM_TABLE, shieldBloomIntensity } from '../model/shieldBloom'
 import { HEALTH_BAR_RGB, HEALTH_BAR_URL, healthStripBox, healthStripHalf, healthStripShown, SHIELD_ALERT_RGB, SHIELD_BURST_URL, SHIELD_GLOW_BOTTOM_BELOW_CENTER, SHIELD_GLOW_GAIN, SHIELD_GLOW_H, SHIELD_GLOW_SEAM_TRIM, SHIELD_GLOW_URL, SHIELD_GLOW_W, shieldBurstAt, shieldBurstBox, shieldFrameFlash, shieldGlowShown } from '../model/shieldAlert'
@@ -16,6 +16,15 @@ const solidMatrix = ([r, g, b]: readonly number[], gain = 1) => `0 0 0 0 ${r / 2
  * (the SVG's drop-shadow filter isolates it from the scene).
  */
 const lumaMatrix = ([r, g, b]: readonly number[]) => `0 0 0 0 ${r / 255} 0 0 0 0 ${g / 255} 0 0 0 0 ${b / 255} 1 0 0 0 0`
+
+/**
+ * The bend filter's region in quad units (the bar, its bloom's margin, and the lift above it) and
+ * its displacement map, built once. The scale leaves the map's green in 0.5..0.75.
+ */
+const BEND_SCALE = 4 * SHIELD_QUAD_BEND
+const BEND_PAD = 3 * SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1]
+const bendBox = { x: -BEND_PAD, y: -BEND_PAD - SHIELD_QUAD_BEND, w: SHIELD_QUAD_W + 2 * BEND_PAD, h: SHIELD_QUAD_H + 2 * BEND_PAD + SHIELD_QUAD_BEND }
+const bendMap = shieldBendMapUrl(bendBox.x, bendBox.w, BEND_SCALE)
 
 /** The game's chase-band bitmap, loaded once; the bar draws it tinted when it is ready. */
 const chaseImage = new Image()
@@ -110,9 +119,16 @@ export function ShieldBar3d({ fraction, state, flash, chase, label, health = nul
           <filter id={`${id}-solid`} x={0} y={0} width={W} height={H} filterUnits="userSpaceOnUse">
             <feComponentTransfer><feFuncA type="linear" slope={QUAD_SHAPE_GAIN} /></feComponentTransfer>
           </filter>
+          {/* ... stopped at the inner bar's outline (`shieldQuadInnerPath`): the quad's outer rim is not the bar. */}
+          <clipPath id={`${id}-inner`}><path d={shieldQuadInnerPath()} /></clipPath>
           <mask id={`${id}-bar`} style={{ maskType: 'alpha' }} maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}>
-            <image href={SHIELD_QUAD_URL} width={W} height={H} filter={`url(#${id}-solid)`} />
+            <g clipPath={`url(#${id}-inner)`}><image href={SHIELD_QUAD_URL} width={W} height={H} filter={`url(#${id}-solid)`} /></g>
           </mask>
+          {/* The bar's bend (`shieldBendAt`): every pixel lifted by the bend at its x. */}
+          <filter id={`${id}-bend`} filterUnits="userSpaceOnUse" x={bendBox.x} y={bendBox.y} width={bendBox.w} height={bendBox.h} colorInterpolationFilters="sRGB">
+            <feImage href={bendMap} x={bendBox.x} y={bendBox.y} width={bendBox.w} height={bendBox.h} preserveAspectRatio="none" result="map" />
+            <feDisplacementMap in="SourceGraphic" in2="map" scale={BEND_SCALE} xChannelSelector="R" yChannelSelector="G" />
+          </filter>
           {/* The raw alpha again, for the hex pattern drawn lightly over the fill. */}
           <mask id={`${id}-hex`} style={{ maskType: 'alpha' }} maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}>
             <image href={SHIELD_QUAD_URL} width={W} height={H} />
@@ -148,9 +164,13 @@ export function ShieldBar3d({ fraction, state, flash, chase, label, health = nul
         {SHIELD_BLOOM_BLUR.map((sd, i) => <feGaussianBlur key={sd} in="hi" stdDeviation={sd} result={`b${i}`} />)}
         <feComposite in="b0" in2="b1" operator="arithmetic" k2={bloom * SHIELD_BLOOM_LAYERS[0]} k3={bloom * SHIELD_BLOOM_LAYERS[1]} result="b01" />
         <feComposite in="b01" in2="b2" operator="arithmetic" k2={1} k3={bloom * SHIELD_BLOOM_LAYERS[2]} result="glow" />
-        <feComposite in="SourceGraphic" in2="glow" operator="arithmetic" k2={1} k3={1} />
+        <feComposite in="SourceGraphic" in2="glow" operator="arithmetic" k2={1} k3={1} result="lit" />
+        {/* Quad mode: the bar's saturation after the bloom (SHIELD_QUAD_SATURATION, in sRGB as the export's canvas filter). */}
+        {isQuad && <feColorMatrix in="lit" type="saturate" values={String(SHIELD_QUAD_SATURATION)} colorInterpolationFilters="sRGB" />}
       </filter>
     </defs>
+    {/* Everything bends with the bar in quad mode (the hand-made bar carries its own curve). */}
+    <g filter={isQuad ? `url(#${id}-bend)` : undefined}>
     {/* The empty-shield glow: two quads meeting at the bar's center, the right one mirrored. */}
     {glowOn && <g filter={`url(#${id}-glowink)`}>
       <g clipPath={`url(#${id}-glowleft)`}>
@@ -190,6 +210,7 @@ export function ShieldBar3d({ fraction, state, flash, chase, label, health = nul
     {burst && burstBox && <g style={{ mixBlendMode: 'plus-lighter' }} opacity={burst.opacity} filter={`url(#${id}-burstink)`}>
       <image href={SHIELD_BURST_URL} x={burstBox.x} y={-(burstBox.y + burstBox.h)} width={burstBox.w} height={burstBox.h} preserveAspectRatio="none" transform="scale(1 -1)" />
     </g>}
+    </g>
     {!isQuad && <path d={shieldBarPath()} fill="none" style={{ stroke: alert ? alertInk : tokenCssVar('replay-hud-shield-rim') }} strokeWidth={1.25} vectorEffect="non-scaling-stroke" opacity={alert ? pulse : 0.9} strokeLinejoin="round" />}
   </svg>
 }

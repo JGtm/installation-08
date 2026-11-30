@@ -43,10 +43,14 @@
   /* First-person shield bar (ui/ShieldBar3d.tsx): brighter at the center, deeper at the ends, a
      pale rim. First read off in-game captures as a light steel blue (#c2e3f8 / #86a7c4); on the
      game's own bar shape that read white, and Jordan judged it "not blue enough and not bright
-     enough" (2026-11-19), so the two stops are a more saturated blue (set by eye). The alert red
-     and the empty track are design choices: the captures show only a full bar. */
-  --replay-hud-shield: #7cc8ff;
-  --replay-hud-shield-deep: #3d8fe0;
+     enough" (2026-11-19), so the two stops became a saturated blue (#7cc8ff / #3d8fe0). Next to
+     an in-game capture that read "a little too saturated" (2026-11-29: the game's bar is about
+     (160, 191, 225) at the center, (141, 156, 182) toward the ends, over a gray wall), so the stops
+     are a steel blue, desaturated again after the bloom (SHIELD_QUAD_SATURATION in
+     ui/shieldBarGeometry.ts), both set by eye against that capture. The alert red and the empty
+     track are design choices: the captures show only a full bar. */
+  --replay-hud-shield: #94b6dc;
+  --replay-hud-shield-deep: #6c8cac;
   --replay-hud-shield-rim: #dcefff;
   --replay-hud-shield-track: rgba(8, 16, 26, 0.35);
   --replay-hud-shield-alert: #ff4b3e;

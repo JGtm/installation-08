@@ -9,7 +9,7 @@ import { hexRgb, shieldFloodAt, shieldFloodTint } from '../model/shieldFlood'
 import { SHIELD_BLOOM_BLUR, SHIELD_BLOOM_LAYERS, shieldBloomIntensity, shieldBloomSource } from '../model/shieldBloom'
 import { SCORE_BAR_BAND_BOTTOM, SCORE_BAR_BAND_SHARE, SCORE_BAR_BAND_TOP, SCORE_BAR_BODY_SHARE } from '../model/scoreBarBand'
 import { TEAM_EMBLEM_GAP_SHARE, TEAM_EMBLEM_HEIGHT_SHARE, teamEmblemUrl } from '../model/teamEmblem'
-import { SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER, SHIELD_QUAD_H, SHIELD_QUAD_W, SHIELD_QUAD_CENTER, SHIELD_QUAD_HALF, SHIELD_QUAD_CHASE_H, SHIELD_QUAD_CHASE_Y, SHIELD_QUAD_SHAPE_GAIN, SHIELD_QUAD_HEX_OPACITY, SHIELD_QUAD_FILL_OPACITY } from '../ui/shieldBarGeometry'
+import { SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER, SHIELD_QUAD_H, SHIELD_QUAD_W, SHIELD_QUAD_CENTER, SHIELD_QUAD_HALF, SHIELD_QUAD_CHASE_H, SHIELD_QUAD_CHASE_Y, SHIELD_QUAD_SHAPE_GAIN, SHIELD_QUAD_HEX_OPACITY, SHIELD_QUAD_FILL_OPACITY, SHIELD_QUAD_BEND, SHIELD_QUAD_SATURATION, shieldBendAt, shieldQuadInnerPoints } from '../ui/shieldBarGeometry'
 import type { ReplayKill } from '../model/killFeedLogic'
 import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { weaponFullIcon } from '../model/weaponFullIcon'
@@ -132,6 +132,16 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         return c
       }
       const solid = make(SHIELD_QUAD_SHAPE_GAIN), hex = make(1)
+      // The shape stops at the inner bar's outline (`shieldQuadInnerPoints`): the quad's outer
+      // rim and the glow before it are not part of the bar.
+      const sctx = solid?.getContext('2d')
+      if (sctx) {
+        sctx.globalCompositeOperation = 'destination-in'
+        sctx.beginPath()
+        shieldQuadInnerPoints().forEach(([x, y], i) => (i === 0 ? sctx.moveTo(x, y) : sctx.lineTo(x, y)))
+        sctx.closePath(); sctx.fillStyle = '#fff'; sctx.fill()
+        sctx.globalCompositeOperation = 'source-over'
+      }
       if (solid && hex) quadMaskCache = { solid, hex }
     } catch { /* keep the bitmap fallback */ }
     return quadMaskCache
@@ -327,9 +337,26 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
             octx.globalCompositeOperation = 'destination-in'
             octx.drawImage(quadMasks(quadBitmap).solid, 0, 0, pixelW, pixelH)
             octx.globalCompositeOperation = 'source-over'
-            ctx.drawImage(off, ox, oy, bw, bh)
+            // The bar's bend (`shieldBendAt`), as ShieldBar3d's displacement filter: copied in
+            // 2-pixel columns, each lifted by the bend at its center, into a box `lift` taller.
+            const lift = Math.ceil(SHIELD_QUAD_BEND * u)
+            const bent = document.createElement('canvas')
+            bent.width = pixelW; bent.height = pixelH + lift
+            const bctx = bent.getContext('2d')
+            const bar = bctx ? bent : off
+            if (bctx) {
+              for (let sx = 0; sx < pixelW; sx += 2) {
+                const sw = Math.min(2, pixelW - sx)
+                bctx.drawImage(off, sx, 0, sw, pixelH, sx, lift - shieldBendAt((sx + sw / 2) / u) * u, sw, pixelH)
+              }
+            }
+            const k = bw / pixelW, top = bctx ? oy - lift * k : oy
+            // The bar and its bloom, desaturated as ShieldBar3d's filter (SHIELD_QUAD_SATURATION).
+            ctx.save(); ctx.filter = `saturate(${SHIELD_QUAD_SATURATION})`
+            ctx.drawImage(bar, ox, top, bw, bar.height * k)
+            ctx.restore()
             // The screen's bloom over the bar, as ShieldBar3d's filter (`model/shieldBloom`).
-            paintShieldBloom(ctx, off, ox, oy, bw / pixelW, u, shieldBloomIntensity(state, stateAgeMs))
+            paintShieldBloom(ctx, bar, ox, top, k, u, shieldBloomIntensity(state, stateAgeMs), SHIELD_QUAD_SATURATION)
           }
           // The health strip and the break burst, over the bar.
           paintShieldOver(ctx, alertArtNow(), placement, state, stateAgeMs, ath.health)
@@ -622,10 +649,11 @@ const BLOOM_LUT = Uint8ClampedArray.from({ length: 256 }, (_, v) => Math.round(2
 /**
  * paintShieldBloom adds the shield screen's bloom over the bar just painted from `bar` at
  * (`x`, `y`), scaled by `scale`: the bright part of each channel (`BLOOM_LUT`), blurred at the three
- * layer sizes (`unitPx` pixels per quad unit), added with the layer weights times `intensity`.
+ * layer sizes (`unitPx` pixels per quad unit), added with the layer weights times `intensity`, each
+ * layer desaturated to `saturation` (a linear map, so the sum is desaturated as the live filter's).
  * Skipped where the canvas cannot read pixels back.
  */
-function paintShieldBloom(ctx: CanvasRenderingContext2D, bar: HTMLCanvasElement, x: number, y: number, scale: number, unitPx: number, intensity: number): void {
+function paintShieldBloom(ctx: CanvasRenderingContext2D, bar: HTMLCanvasElement, x: number, y: number, scale: number, unitPx: number, intensity: number, saturation = 1): void {
   const pad = Math.ceil(3 * SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1] * unitPx)
   const hi = document.createElement('canvas')
   hi.width = bar.width + 2 * pad; hi.height = bar.height + 2 * pad
@@ -639,7 +667,7 @@ function paintShieldBloom(ctx: CanvasRenderingContext2D, bar: HTMLCanvasElement,
   ctx.save()
   ctx.globalCompositeOperation = 'lighter'
   SHIELD_BLOOM_BLUR.forEach((sd, i) => {
-    ctx.filter = `blur(${sd * unitPx}px)`
+    ctx.filter = saturation === 1 ? `blur(${sd * unitPx}px)` : `blur(${sd * unitPx}px) saturate(${saturation})`
     ctx.globalAlpha = Math.min(1, intensity * SHIELD_BLOOM_LAYERS[i])
     ctx.drawImage(hi, x - pad * scale, y - pad * scale, hi.width * scale, hi.height * scale)
   })

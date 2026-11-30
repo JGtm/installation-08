@@ -463,14 +463,17 @@ describe('createExportHud', () => {
       const dropped = callRecorder()
       hud(dropped.ctx, VIEW, 100)
       // The frame receives the offscreen canvas, at the bar's position and width with the quad's
-      // aspect (80/940), not the legacy 74/1000; then the bloom's three blurred layers over it.
+      // aspect (80/940), not the legacy 74/1000, made `lift` pixels taller and raised by as much
+      // for the bend (SHIELD_QUAD_BEND quad units, rounded up); then the bloom's three blurred
+      // layers over it.
       const draws = dropped.named('drawImage')
       expect(draws).toHaveLength(1 + SHIELD_BLOOM_BLUR.length)
       const [, dx, dy, dw, dh] = draws[0].args as [unknown, number, number, number, number]
+      const lift = Math.ceil(10 * 360 / 940)
       expect(dx).toBe(460)
-      expect(dy).toBe(720 * 0.08)
+      expect(dy).toBeCloseTo(720 * 0.08 - lift, 12)
       expect(dw).toBe(360)
-      expect(dh).toBeCloseTo(360 * 80 / 940, 12)
+      expect(dh).toBe(Math.round(360 * 80 / 940) + lift)
       // On the offscreen canvas: the chase band is additive, and the quad's alpha is applied
       // as a mask with `destination-in`: the quad image is read into the boosted-alpha mask
       // canvas, and that mask is drawn over the whole box right after the mask is set.

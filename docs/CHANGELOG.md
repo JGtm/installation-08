@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The first-person shield bar looks more like the game's: thinner (it stops at the bar's own outline instead of the faint rim around it), bowed down toward the middle as in the game, and a paler steel blue instead of a bright cyan. Video exports draw it the same way.
+
 - The weapon in hand is drawn at the game's size in the bottom-right corner. Stockier weapons, such as the Shock Rifle, were shrunk to fit a box that was too short, and looked compressed.
 
 - The Shock Rifle fires with the game's own shot instead of the old single file. Other players' shots play its near, mid and far layers, each fading with distance. Your own shots play the version the shooter hears. The first start after updating extracts the sounds once more.

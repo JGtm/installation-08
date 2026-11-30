@@ -39,9 +39,84 @@ export const SHIELD_QUAD_CHASE_Y = (SHIELD_QUAD_H - SHIELD_QUAD_CHASE_H) / 2
 // SHIELD_QUAD_HEX_OPACITY over the fill, for the hex pattern and the outline.
 export const SHIELD_QUAD_SHAPE_GAIN = 4
 export const SHIELD_QUAD_HEX_OPACITY = 0.18
-// The fill's opacity in quad mode (the legacy bar's 0.82 let the dark track through; on the
-// quad's solid shape that read gray-white). Set by eye.
-export const SHIELD_QUAD_FILL_OPACITY = 1
+// The fill's opacity in quad mode. Set by eye: 1 read as a flat sticker on Jordan's 2026-11-29
+// comparison; the game's bar lets the scene show through it.
+export const SHIELD_QUAD_FILL_OPACITY = 0.9
+// The bar's saturation after its bloom (a CSS `saturate()`, in sRGB). NOT IN THE GAME'S DATA: the
+// bloom's curve (`model/shieldBloom`) lifts the fill's green and blue toward full, so any blue
+// fill came out cyan and far more saturated than the game's steel blue (Jordan, 2026-11-29: "a
+// little too saturated"). The bloom's tint (`hud_wires`) is not decoded; this stands in for it.
+// Set by eye against Jordan's capture, with the shield stops in index.css.
+export const SHIELD_QUAD_SATURATION = 0.55
+
+/**
+ * The bar's own shape inside the quad: the inner bar, inside the quad's bright outline. The quad
+ * also carries a faint outer rim (alpha about 0.37) about 9 units outside it, with a weaker glow in
+ * between; at SHIELD_QUAD_SHAPE_GAIN all of that turned solid and the bar read about 60 units tall
+ * where the game's reads about 50 (Jordan's 2026-11-29 capture: 15 px tall on a 280 px wide bar).
+ * Traced off the bitmap (`ShieldQuad.png`, game bitmap 1a9b2c75): per column, the first and last
+ * row whose alpha is 200 or more, widened by one unit for the outline's soft edge. The left half,
+ * top edge left to right then bottom edge right to left; the right half is its mirror about x 470.
+ * The quad's own edges already sag 5 units toward the center (top 18 at the ends, 23 at x 470).
+ */
+const SHIELD_QUAD_INNER_TOP: readonly (readonly [number, number])[] = [
+  [13, 45], [18, 39], [23, 35], [29, 29], [35, 23], [40, 18], [43, 17], [51, 17], [57, 18],
+  [100, 19], [200, 20], [300, 21], [400, 22], [470, 22],
+]
+const SHIELD_QUAD_INNER_BOTTOM: readonly (readonly [number, number])[] = [
+  [470, 63], [400, 63], [300, 62], [200, 61], [100, 59], [60, 58], [24, 58], [19, 57], [17, 56],
+  [15, 51],
+]
+
+/** The inner bar's outline as polygon points in quad units, clockwise from the left tip. */
+export function shieldQuadInnerPoints(): [number, number][] {
+  const mirror = (pts: readonly (readonly [number, number])[]) => [...pts].reverse().map(([x, y]) => [SHIELD_QUAD_W - x, y] as [number, number])
+  const top = SHIELD_QUAD_INNER_TOP.map(([x, y]) => [x, y] as [number, number])
+  const bottomLeft = SHIELD_QUAD_INNER_BOTTOM.map(([x, y]) => [x, y] as [number, number])
+  // Top: left half, then its mirror (skipping the shared center point); bottom: the right half
+  // (the mirror of the left half's bottom), then the left half's bottom.
+  return [...top, ...mirror(SHIELD_QUAD_INNER_TOP).slice(1), ...mirror(SHIELD_QUAD_INNER_BOTTOM).slice(0, -1), ...bottomLeft]
+}
+
+/** The inner bar's outline as an SVG path string. */
+export function shieldQuadInnerPath(): string {
+  return shieldQuadInnerPoints().map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' ') + ' Z'
+}
+
+/**
+ * THE BAR'S BEND. The game's bar bows more than its quad: on Jordan's 2026-11-29 capture its edges
+ * sag about 15 quad units from the ends to the center over the bar's 912-unit length, where the
+ * quad's own edges sag 5. The HUD draws it bent the rest: the ends lifted SHIELD_QUAD_BEND units,
+ * as a parabola, the center left in place (so the health strip and the break burst, placed at the
+ * center, stay where they were). INFERRED: the shape of the bend (a parabola) and its amount are
+ * read off that one capture, not from the HUD's tags.
+ */
+export const SHIELD_QUAD_BEND = 10
+/** The bar's visible half-length in quad units (its tips at x 13 and 927). */
+export const SHIELD_QUAD_BEND_HALF = 457
+
+/** How far the bar is lifted at quad x, in quad units (0 at the center, SHIELD_QUAD_BEND at the tips and beyond). */
+export function shieldBendAt(x: number): number {
+  const u = (x - SHIELD_QUAD_CENTER) / SHIELD_QUAD_BEND_HALF
+  return SHIELD_QUAD_BEND * Math.min(1, u * u)
+}
+
+/**
+ * The displacement map for the live bar's SVG bend (`feDisplacementMap`, green channel, scale
+ * `scale`), as an SVG data URL covering the filter region `x0`..`x0 + w` (any height): the green at
+ * x is 0.5 + shieldBendAt(x) / scale, so a pixel drawn at y shows what was at y + lift.
+ */
+export function shieldBendMapUrl(x0: number, w: number, scale: number): string {
+  const stops: string[] = []
+  const n = 48
+  for (let i = 0; i <= n; i++) {
+    const x = x0 + (w * i) / n
+    const g = Math.round(255 * Math.max(0, Math.min(1, 0.5 + shieldBendAt(x) / scale)))
+    stops.push(`<stop offset='${(i / n).toFixed(4)}' stop-color='rgb(128,${g},128)'/>`)
+  }
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='256' height='4' viewBox='0 0 256 4' preserveAspectRatio='none'><linearGradient id='g' x1='0' x2='1' y1='0' y2='0'>${stops.join('')}</linearGradient><rect width='256' height='4' fill='url(%23g)'/></svg>`
+  return `data:image/svg+xml,${svg.replace(/</g, '%3C').replace(/>/g, '%3E')}`
+}
 
 /** The minimal path interface the bar's tracers need (satisfied by `CanvasRenderingContext2D`). */
 export interface ShieldBarPath {

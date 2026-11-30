@@ -5,7 +5,13 @@ import {
   SHIELD_BAR_H,
   SHIELD_BAR_W,
   SHIELD_CENTER,
+  SHIELD_QUAD_BEND,
+  SHIELD_QUAD_W,
   shieldBarPath,
+  shieldBendAt,
+  shieldBendMapUrl,
+  shieldQuadInnerPath,
+  shieldQuadInnerPoints,
   shieldGlossPath,
   shieldStreakPaths,
   traceShieldBar,
@@ -72,6 +78,34 @@ describe('shieldBarGeometry', () => {
       ['moveTo', 0, 44],
       ['quadraticCurveTo', 500, 72, 1000, 44],
     ])
+  })
+
+  it('outlines the quad inner bar symmetric about x 470, tip to tip, inside the 940x80 quad', () => {
+    const pts = shieldQuadInnerPoints()
+    expect(pts[0]).toEqual([13, 45])
+    expect(pts).toContainEqual([927, 45])
+    for (const [x, y] of pts) {
+      expect(pts).toContainEqual([SHIELD_QUAD_W - x, y])
+      expect(y).toBeGreaterThan(10)
+      expect(y).toBeLessThan(70)
+    }
+    // No duplicated center points: the top and bottom each pass x 470 once.
+    expect(pts.filter(([x]) => x === 470)).toEqual([[470, 22], [470, 63]])
+    expect(shieldQuadInnerPath()).toMatch(/^M13 45 L.* Z$/)
+  })
+
+  it('bends the bar: the center in place, the tips lifted SHIELD_QUAD_BEND, flat beyond them', () => {
+    expect(shieldBendAt(470)).toBe(0)
+    expect(shieldBendAt(13)).toBe(SHIELD_QUAD_BEND)
+    expect(shieldBendAt(927)).toBe(SHIELD_QUAD_BEND)
+    expect(shieldBendAt(-50)).toBe(SHIELD_QUAD_BEND)
+    expect(shieldBendAt(470 + 457 / 2)).toBeCloseTo(SHIELD_QUAD_BEND / 4)
+    const url = shieldBendMapUrl(-96, 1132, 4 * SHIELD_QUAD_BEND)
+    expect(url.startsWith('data:image/svg+xml,')).toBe(true)
+    // The green runs 0.5 (no lift) at the center to 0.75 (the full lift) at the tips.
+    const greens = [...decodeURIComponent(url).matchAll(/rgb\(128,(\d+),128\)/g)].map((m) => +m[1])
+    expect(Math.min(...greens)).toBeGreaterThanOrEqual(127)
+    expect(Math.max(...greens)).toBe(191)
   })
 
   it('emits the SVG path strings the live bar uses', () => {
