@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { registerReplay3DExport, type Replay3DExportSource } from '@/features/match-replay/export/replay3dExportStore'
 import type { Replay3DViewProps } from '@/features/match-replay/ui/Replay3DView'
+import { NO_PLAYER_FILTER, xuidHighlighted, xuidShown } from '@/features/match-replay/scene3d/playerVisibility3d'
 import { getServerBase, serverUrl, setServerBase } from '@/lib/api/client'
 
 import { mountScene, type SceneHandle, type SceneHost } from './index'
@@ -150,6 +151,42 @@ describe('mountScene', () => {
     await act(async () => { handle = mountScene(el, host({ autoBuild: true })) })
     await settle()
     expect(calls.some((c) => c.url === '/s/api/matches/m1/mesh/build' && c.method === 'POST')).toBe(true)
+  })
+
+  it('gives the standalone defaults when the host sets no list, no minimap choice and no carriers', async () => {
+    serve('ready')
+    await act(async () => { handle = mountScene(el, host()) })
+    await settle()
+    expect(lastProps().players).toBe(NO_PLAYER_FILTER)
+    expect(lastProps().minimap).toBe(true)
+    expect(lastProps().carriers).toBe(false)
+  })
+
+  it('passes the solo, hide and highlight lists, the minimap and the carriers, and applies a later change', async () => {
+    serve('ready')
+    await act(async () => {
+      handle = mountScene(el, host({ solo: ['x1', 'x2'], hidden: ['x2'], highlighted: ['x1'], minimap: false, carriers: true }))
+    })
+    await settle()
+    let p = lastProps()
+    expect(xuidShown(p.players, 'x1')).toBe(true)
+    expect(xuidShown(p.players, 'x2')).toBe(false) // in both lists: hidden
+    expect(xuidShown(p.players, 'x3')).toBe(false) // outside the solo
+    expect(xuidHighlighted(p.players, 'x1')).toBe(true)
+    expect(xuidHighlighted(p.players, 'x2')).toBe(false)
+    expect(p.minimap).toBe(false)
+    expect(p.carriers).toBe(true)
+    const before = p.players
+    // The same lists in new arrays keep the same filter: no needless rebuild of what depends on it.
+    await act(async () => handle!.update({ solo: ['x1', 'x2'], hidden: ['x2'], highlighted: ['x1'] }))
+    expect(lastProps().players).toBe(before)
+    await act(async () => handle!.update({ solo: [], hidden: ['x1'], minimap: true, carriers: false }))
+    p = lastProps()
+    expect(xuidShown(p.players, 'x1')).toBe(false)
+    expect(xuidShown(p.players, 'x3')).toBe(true)
+    expect(xuidHighlighted(p.players, 'x1')).toBe(true)
+    expect(p.minimap).toBe(true)
+    expect(p.carriers).toBe(false)
   })
 
   it('passes the load state of the view to the host', async () => {

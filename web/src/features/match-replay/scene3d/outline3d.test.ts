@@ -9,7 +9,7 @@ import type { ActionContext } from './actionScene3d'
 import { scriptOutlines, type CameraScript } from './cameraScript3d'
 import { BodyFx3d } from './bodyFx3d'
 import type { BodyFxState } from './bodyShell3d'
-import { FLARE_PX, maskDrawOf, Outline3d, OUTLINE_PX, projectedHeightPx, STAND_BELOW_PX } from './outline3d'
+import { FLARE_PX, HIGHLIGHT_FLARE, maskDrawOf, Outline3d, OUTLINE_PX, projectedHeightPx, STAND_BELOW_PX } from './outline3d'
 import { LINE_FRAGMENT, SUBJECT_FRAGMENT } from './outlineShaders3d'
 import { skeletonOf, STAND_LIMBS, StandFigure } from './outlineStand3d'
 import { NO_SHIELD_FX } from './shields3d'
@@ -238,4 +238,45 @@ it("setDrawn takes both passes out and puts them back; a script's outlines:false
   apply(false, null)
   expect(o.drawn).toBe(false)
   o.dispose()
+})
+
+describe("Outline3d — a highlighted player (the host's list)", () => {
+  it('draws a stronger line than the same player not highlighted, shield at rest', () => {
+    const o = new Outline3d(new THREE.PerspectiveCamera())
+    const plain = new THREE.Group()
+    const marked = new THREE.Group()
+    o.begin()
+    o.add(plain, fx(false))
+    o.add(marked, fx(false), true)
+    const [a, b] = o.subjectsOf()
+    expect(a).toMatchObject({ root: plain, flare: 0 })
+    expect(b).toMatchObject({ root: marked, flare: HIGHLIGHT_FLARE })
+    expect(HIGHLIGHT_FLARE).toBeGreaterThan(0)
+    // The same unit as a hit shield's flare: the line's thickness grows by up to FLARE_PX.
+    expect(OUTLINE_PX + FLARE_PX * HIGHLIGHT_FLARE).toBeGreaterThan(OUTLINE_PX)
+  })
+
+  it('keeps the team of the player and the larger of its own flare and the highlight', () => {
+    const o = new Outline3d(new THREE.PerspectiveCamera())
+    o.begin()
+    o.add(new THREE.Group(), fx(true, { shield: { ...NO_SHIELD_FX, hit: 0.4 } }), true)
+    expect(o.subjectsOf()[0]).toMatchObject({ ally: true, flare: HIGHLIGHT_FLARE })
+  })
+
+  it('is drawn under camouflage, which hides a player the host did not highlight', () => {
+    const o = new Outline3d(new THREE.PerspectiveCamera())
+    const camo = fx(false, { equip: { camo: 1, overshield: 0 } })
+    o.begin()
+    o.add(new THREE.Group(), camo)
+    expect(o.subjectsOf()).toHaveLength(0)
+    o.add(new THREE.Group(), camo, true)
+    expect(o.subjectsOf()).toHaveLength(1)
+  })
+
+  it('still draws nothing for a player with no team', () => {
+    const o = new Outline3d(new THREE.PerspectiveCamera())
+    o.begin()
+    o.add(new THREE.Group(), fx(null), true)
+    expect(o.subjectsOf()).toHaveLength(0)
+  })
 })

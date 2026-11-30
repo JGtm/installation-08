@@ -57,6 +57,7 @@ import { Grapple3d } from './grapple3d'
 import { grapplePhaseAt } from './grapple3d_logic'
 import { Shroud3d, type ShroudColors } from './shroud3d'
 import { shroudBubbleAt } from './shroud3d_logic'
+import { slotShown } from './playerVisibility3d'
 import { Thruster3d } from './thruster3d'
 import { thrusterBursts, thrusterJetAt, type ThrusterBurst } from './thruster3d_logic'
 import { toThree } from './tracks3d'
@@ -298,6 +299,7 @@ export class Equipment3dLayer implements ActionLayer3d {
     const shroud: ShroudColors = { body: ink.of(s.core), rim: ink.of(s.glow), cell: ink.of(s.cell) }
     for (const it of this.placements) {
       if (!it.at || !placementDrawn(it.kind, inputs.aids.placementShapes)) continue
+      if (!slotShown(this.ctx, it.p.owner, it.p.t0)) continue
       if (it.kind === 'wall') {
         this.paintWall(it, it.at, frame, ink.of(inputs.inks.wall))
         continue
@@ -370,7 +372,7 @@ export class Equipment3dLayer implements ActionLayer3d {
     const viewer = this.ctx.firstPersonSlot(frame)
     for (const b of this.bursts) {
       if (b.t > frame) break
-      if (b.slot === viewer) continue
+      if (b.slot === viewer || !slotShown(this.ctx, b.slot, b.t)) continue
       const jet = thrusterJetAt(b, frame, this.time.frameMs)
       const body = jet ? this.feetAt(b.slot, frame, BODY_ABOVE_FEET_U, this.scratch.b) : null
       if (!jet || !body) continue
@@ -383,7 +385,7 @@ export class Equipment3dLayer implements ActionLayer3d {
   private paintRifts(frame: number, inputs: Action3dInputs): void {
     const ink = { a: this.ctx.ink.of(inputs.inks.rift.rim), b: this.ctx.ink.of(inputs.inks.rift.core) }
     for (const r of this.rifts) {
-      if (r.at && covers(r.s, frame)) this.shapes.rift(r.at, r.heading, ink)
+      if (r.at && covers(r.s, frame) && slotShown(this.ctx, r.s.slot, r.s.t0)) this.shapes.rift(r.at, r.heading, ink)
     }
   }
 
@@ -391,7 +393,7 @@ export class Equipment3dLayer implements ActionLayer3d {
     const color = this.ctx.ink.of(inputs.inks.grapple)
     for (const g of this.grapples) {
       const phase = g.anchor ? grapplePhaseAt(g.l, frame, this.time.frameMs) : null
-      if (!g.anchor || !phase) continue
+      if (!g.anchor || !phase || !slotShown(this.ctx, g.l.slot, g.l.t0)) continue
       const hand = this.cableStart(g.l.slot, frame)
       if (hand) this.grapple.pull(hand, g.anchor, phase, color, inputs.aids.grappleLines)
     }
@@ -412,6 +414,8 @@ export class Equipment3dLayer implements ActionLayer3d {
   private paintKnockbacks(frame: number, inputs: Action3dInputs): void {
     for (const k of this.knockbacks) {
       if (!knockbackShownAt(k, frame, this.time)) continue
+      // The arrow joins the pushed player and its author: both must be shown.
+      if (!slotShown(this.ctx, k.slot, k.t) || !slotShown(this.ctx, k.by, k.t)) continue
       const arrow = knockbackArrow(k)
       const from = this.feetAt(k.slot, frame, BODY_ABOVE_FEET_U, this.scratch.b)
       if (!arrow || !from) continue

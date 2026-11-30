@@ -78,6 +78,7 @@ import {
   widenedMaterial,
   type ArcStroke,
 } from './shockArcShot3d'
+import { slotShown } from './playerVisibility3d'
 import { ShooterRecoil } from './recoilShots3d'
 import { aimDirThree, toThree } from './tracks3d'
 import { viewGripOf } from './viewGrip3d'
@@ -312,6 +313,7 @@ export class Shots3dLayer implements ActionLayer3d {
       for (let i = firstFrom(this.sorted, (e) => e.time, frame - window); i < this.sorted.length; i++) {
         const e = this.sorted[i]
         if (e.time > frame) break
+        if (!slotShown(this.ctx, e.slot, e.frame)) continue
         const fp = e.slot === firstPerson
         const path = this.pathOf(e, fp)
         const mix = e.tint === 'kinetic' || !fx.tint[e.tint] ? CORE_MIX : ENERGY_CORE_MIX

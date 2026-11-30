@@ -71,7 +71,12 @@ function ScoreBanner({ locale, frame, doc, playWindow, timeLimitMs, meterMask, l
   return <div role="group" data-map-inset="bottom" aria-label={REPLAY_TEXT[locale].scoreBannerLabel} style={{ position: 'absolute', bottom: '6%', left: '50%', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: '0.6em', fontSize: '0.65em', fontFamily: HUD_SCORE_FONT_FAMILY, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{leftSide && <ScoreBar team={leftSide.team} score={leftSide.score} part={leftSide.part} towardCenter teamId={leftSide.teamId} meterMask={meterMask} />}<span aria-label={REPLAY_TEXT[locale].scoreBannerClock}>{formatClock(hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow)))}</span>{rightSide && <ScoreBar team={rightSide.team} score={rightSide.score} part={rightSide.part} teamId={rightSide.teamId} meterMask={meterMask} />}</div>
 }
 
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null }) {
+/**
+ * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to his
+ * life (shield, damage arcs, reticle, weapon corner, kill popups, place name) is not drawn; the score, the clock
+ * and the kill feed are.
+ */
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean }) {
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
   // The held weapon and its zoom level, read by the frame loop below (its range decides the red reticle).
@@ -107,9 +112,9 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
   }, [frameRef, sceneRef, source, hud])
-  const ath = readHud(source, frame, locale)
+  const ath = followedShown ? readHud(source, frame, locale) : null
   const fil = readKillFeed(source, frame)
-  const popups = readKillPopups(source, frame)
+  const popups = followedShown ? readKillPopups(source, frame) : []
   const score = readScoreHud(source, frame)
   // Dead or not yet spawned (`ath` null), the player keeps the score, clock and feed: only
   // the shield, reticle and weapon corner belong to a life.
@@ -168,7 +173,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><ReplayHudFeed3d fil={fil} locale={locale} nameOfXuid={nameOfXuid} />{banner}</div>
   const aim = hud === 'full'
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
-  const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)
+  const place = followedShown ? calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale) : null
   // The game's shield-break flood (`shieldFlood`): first person only, in the followed player's
   // team color, brightening and tinting the scene behind the HUD for half a second.
   const flood = aim && ath?.shieldState?.state === 'broken'

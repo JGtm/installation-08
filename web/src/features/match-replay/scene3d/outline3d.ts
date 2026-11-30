@@ -37,6 +37,8 @@ import { skeletonOf, StandFigure } from './outlineStand3d'
 export const OUTLINE_PX = 1
 /** What the shield's flare adds to it at most (CSS px). */
 export const FLARE_PX = 2.5
+/** The flare a highlighted player's line always carries (0 to 1): the strongest, thickest and brightest. */
+export const HIGHLIGHT_FLARE = 1
 /** The width of the line's edge fade (CSS px): the anti-aliasing. */
 const SOFT_PX = 1
 /** The mask is rendered at 1 / MASK_SCALE of the screen's resolution, on each side. */
@@ -169,17 +171,18 @@ export class Outline3d {
   /**
    * add draws the player with root `root` at state `fx`; with no team or under camo, nothing
    * (the game doesn't draw an invisible player). The player must be visible: a hidden group
-   * draws nothing.
+   * draws nothing. `highlighted` (the host's list): the line at the strength of a hit shield's
+   * flare, whatever the shield does, and drawn under camo too: the host asked to see them.
    */
-  add(root: THREE.Object3D, fx: BodyFxState): void {
-    if (fx.ally === null || fx.equip.camo > 0) return
+  add(root: THREE.Object3D, fx: BodyFxState, highlighted = false): void {
+    if (fx.ally === null || (fx.equip.camo > 0 && !highlighted)) return
     // The team's screen color: the settings' own, as the label shows it.
     ;(fx.ally ? this.ally : this.enemy).copy(fx.teamColor).convertLinearToSRGB()
     const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false, flare: 0 })
     s.root = root
     s.skeleton = null
     s.ally = fx.ally
-    s.flare = Math.min(1, Math.max(fx.shield.hit, fx.shield.broke))
+    s.flare = Math.min(1, Math.max(fx.shield.hit, fx.shield.broke, highlighted ? HIGHLIGHT_FLARE : 0))
     this.count++
   }
 

@@ -61,6 +61,7 @@ import { grenadeLookOf, plasmaPulse, PLASMA_CORE_MIX, PLASMA_CORE_RADIUS, PLASMA
 import { drawRecorder, ledgerId } from './drawRecorder3d'
 import { blastLight, blastStyleOf } from './explosionFx3d'
 import { BLAST_LIFT, blastLiftOver, Explosions3d } from './explosions3d'
+import { slotShown } from './playerVisibility3d'
 import { stuckGrenadesOf, stuckPointAt, type StuckGrenade } from './stuckGrenades3d'
 import { GameShotEffects } from './gameShotEffects3d'
 import { WeaponModelPool } from './weaponModels3d'
@@ -95,6 +96,8 @@ interface Flight {
   index: number
   /** The throw's index in `doc.grenades` when the flight is a grenade's (`grenade/<i>`). */
   grenadeIndex: number | null
+  /** The biped slot that fired or threw it, null when the film names none (`playerVisibility3d`). */
+  owner: number | null
   t0: number
   /** Absolute frame of each point. */
   at: number[]
@@ -121,6 +124,8 @@ interface Flight {
 
 interface Blast {
   rest: GrenadeRestFx
+  /** The biped slot whose shot or throw this ends, null when the film names none. */
+  owner: number | null
   at: THREE.Vector3
   hold: number
   kind: 'explosion' | 'nappe' | 'halo'
@@ -207,6 +212,7 @@ export class Flights3dLayer implements ActionLayer3d {
       const f = this.flights[i]
       if (f.t0 > frame) break
       if (frame > lastFrame(f)) continue
+      if (!slotShown(this.ctx, f.owner, f.t0)) continue
       const before = drawRecorder.adds
       this.drawFlight(f, frame, f.grenade !== null ? grenadeInk : ink(f.tint), { fps, paths: inputs.aids.projectilePaths })
       if (drawRecorder.on && drawRecorder.adds > before) {
@@ -217,6 +223,7 @@ export class Flights3dLayer implements ActionLayer3d {
     }
     for (const s of this.sticks) {
       if (frame < s.from || frame >= s.detoT) continue
+      if (!slotShown(this.ctx, this.ctx.doc.grenades[s.grenade]?.slot, s.from)) continue
       const before = drawRecorder.adds
       this.drawStuck(s, frame, fps)
       if (drawRecorder.on && drawRecorder.adds > before) drawRecorder.mark(ledgerId.grenade(s.grenade), 'flights3d/stuck')
@@ -225,6 +232,7 @@ export class Flights3dLayer implements ActionLayer3d {
     for (let i = firstFrom(this.blastList, (b) => b.rest.frame, frame - this.maxHold); i < this.blastList.length; i++) {
       const b = this.blastList[i]
       if (b.rest.frame > frame) break
+      if (!slotShown(this.ctx, b.owner, b.rest.frame)) continue
       const age = (frame - b.rest.frame) / fps
       const before = drawRecorder.adds
       if (b.kind === 'explosion') {
@@ -434,6 +442,7 @@ function buildFlights(ctx: ActionContext): Flight[] {
     out.push({
       index: i,
       grenadeIndex: owner?.grenadeIndex ?? null,
+      owner: owner?.slot ?? null,
       t0: pr.t0,
       at,
       pts,
@@ -533,6 +542,17 @@ export function heightsAlong(steps: readonly (readonly number[])[], start: numbe
   })
 }
 
+/**
+ * restOwnerOf: the biped slot behind a detonation's ledger id (`detonation/projectile/<i>`: the
+ * flight's owner; `detonation/grenade/<i>`: the throw's), null when the id names no one.
+ */
+function restOwnerOf(doc: ActionContext['doc'], owners: ReadonlyMap<number, FlightOwner>, id: string | undefined): number | null {
+  const m = /^detonation\/(projectile|grenade)\/(\d+)$/.exec(id ?? '')
+  if (!m) return null
+  const i = Number(m[2])
+  return m[1] === 'projectile' ? (owners.get(i)?.slot ?? null) : (doc.grenades[i]?.slot ?? null)
+}
+
 function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
   const doc = ctx.doc
   const holdBlast = Math.max(1, msToFrames(GRENADE_REST_HOLD_MS, doc))
@@ -540,6 +560,7 @@ function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
   // The end of each flight, by explosion frame: the explosion is placed at the height the flight ends.
   const endsByFrame = new Map<number, THREE.Vector3[]>()
   for (const f of flights) endsByFrame.set(f.detoT, [...(endsByFrame.get(f.detoT) ?? []), f.pts[f.pts.length - 1]])
+  const owners = ownersOf(ctx)
   return buildRestFx(doc).map((rest) => {
     const kind = rest.tint ? 'explosion' : restKindOf(rest.rank)
     const [x, publishedY, z] = toThree(rest.x, rest.y, rest.z ?? 0)
@@ -550,6 +571,7 @@ function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
     const lift = rest.z !== undefined ? blastLiftOver(y, ctx.ground.floorY(rest.x, rest.y, y)) : BLAST_LIFT
     return {
       rest,
+      owner: restOwnerOf(doc, owners, rest.id),
       lift,
       at: new THREE.Vector3(x, y, z),
       hold: kind === 'nappe' ? holdNappe : holdBlast,

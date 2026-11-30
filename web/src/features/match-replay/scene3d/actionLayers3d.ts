@@ -6,6 +6,7 @@
  * (deaths, held objects) read back in the same frame.
  */
 import { ActionScene3d, type ActionContext } from './actionScene3d'
+import { Carriers3dLayer } from './carriers3d'
 import { Deaths3dLayer } from './deaths3d'
 import { Equipment3dLayer } from './equipment3d'
 import { Flights3dLayer } from './flights3d'
@@ -42,6 +43,8 @@ export function buildActionScene(ctx: ActionContext): ActionScene3d {
     new WeaponIdleEffects3dLayer(ctx),
     new Flights3dLayer(ctx),
     new Deaths3dLayer(ctx),
+    // The host's marker over those who carry a power weapon or a power-up (off unless it asks).
+    new Carriers3dLayer(ctx),
   ]
   return new ActionScene3d(ctx, layers, new HeldWeapons3d(ctx.doc, () => ctx.inputs().locale))
 }

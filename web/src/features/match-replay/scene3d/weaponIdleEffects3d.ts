@@ -44,6 +44,7 @@ import {
   type MagazineEvent,
   type ReloadSpan,
 } from './weaponIdleEffects3dModel'
+import { xuidShownIn } from './playerVisibility3d'
 import { weaponModelKey } from './weaponModels3d'
 
 export { particleMesh, smoothNormals } from './particleDraw3d'
@@ -162,7 +163,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     this.ctx.root.updateWorldMatrix(true, false)
     ROOT_INV.copy(this.ctx.root.matrixWorld).invert()
     for (const track of tracks) {
-      if (!track.xuid) continue
+      if (!track.xuid || !xuidShownIn(this.ctx, track.xuid)) continue
       const held = heldWeaponAt(this.ctx.doc, track.slot, f, locale)
       const key = held ? weaponModelKey(held.id) : null
       const effects = key ? this.assets.effects(key) : null
