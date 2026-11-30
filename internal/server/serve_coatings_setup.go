@@ -16,6 +16,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -125,7 +126,7 @@ func (h serverHandlers) runCoatingsSetup() {
 	if run == nil {
 		run = h.defaultCoatingsSetup
 	}
-	err := run(context.Background(), progress)
+	err := h.runGated(context.Background(), run, progress)
 	if err == nil {
 		progress(ekursetup.StageQueuing)
 	}
@@ -143,6 +144,33 @@ func (h serverHandlers) runCoatingsSetup() {
 		j.state = coatingsSetupState{State: setupReady}
 	}
 	j.active = false
+}
+
+// runGated runs the setup under the host's build gate (key gateKeyEkur): the setup is the one writer of
+// <data>/ekur and swaps it with fixed names, so two processes never run it together. When the gate
+// is held the run waits for it, then checks the export again: a valid one means the other process
+// just made it, and this run is over without extracting again.
+func (h serverHandlers) runGated(ctx context.Context, run func(context.Context, func(ekursetup.Stage)) error, progress func(ekursetup.Stage)) error {
+	g := h.gate
+	if g == nil {
+		return run(ctx, progress)
+	}
+	release, ok := g.TryAcquire(gateKeyEkur)
+	if ok {
+		defer release()
+		return run(ctx, progress)
+	}
+	slog.Info("coatings setup: another process holds the build gate, waiting")
+	release, err := g.Acquire(ctx, gateKeyEkur)
+	if err != nil {
+		return fmt.Errorf("build gate: %w", err)
+	}
+	defer release()
+	if spartanpieces.EkurValid(spartanpieces.DataEkurDir(h.root.Dir())) {
+		slog.Info("coatings setup skipped: the Ekur export was made by another process")
+		return nil
+	}
+	return run(ctx, progress)
 }
 
 // defaultCoatingsSetup runs the real setup: the override check first (the variable wins
@@ -174,7 +202,7 @@ func (h serverHandlers) queueCoatingRebuilds() {
 			go h.requeueAfterBuild(module)
 			continue
 		}
-		moveCoatingLibraryAsideIfStale(dataDir, module)
+		moveCoatingLibraryAsideIfStale(dataDir, module, h.gate)
 		h.jobs.Enqueue(module)
 	}
 }
@@ -194,7 +222,7 @@ func (h serverHandlers) requeueAfterBuild(module string) {
 		}
 		time.Sleep(poll)
 	}
-	moveCoatingLibraryAsideIfStale(h.root.Dir(), module)
+	moveCoatingLibraryAsideIfStale(h.root.Dir(), module, h.gate)
 	h.jobs.Enqueue(module)
 	slog.Info("coatings setup: library rebuild queued after its running build", "library", module)
 }

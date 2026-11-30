@@ -53,6 +53,8 @@ type serverHandlers struct {
 	callouts *calloutsSource
 	// poses serves the Spartan pose catalog (serve_poses.go).
 	poses *poseStore
+	// gate is the host's build gate (HostOptions.Gate); nil when the process owns the folder alone.
+	gate meshjobs.Gate
 }
 
 // readOnlyHandler is the one middleware the read-only mode wraps the top-level handler in:

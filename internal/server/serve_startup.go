@@ -100,7 +100,7 @@ func enqueueStartupBuilds(jobs interface {
 // going to the listen.
 func runServeStartup(jobs interface {
 	Enqueue(string) meshjobs.Snapshot
-}, ready func(string) bool, root *store.Root, gameRoot string, startCoatingsSetup func()) {
+}, ready func(string) bool, root *store.Root, gameRoot string, gate meshjobs.Gate, startCoatingsSetup func()) {
 	if jobs == nil || ready == nil {
 		return
 	}
@@ -129,7 +129,7 @@ func runServeStartup(jobs interface {
 			skipCoatingLibs = true
 		}
 	}
-	renameStaleCoatingLibraries(root.Dir())
+	renameStaleCoatingLibraries(root.Dir(), gate)
 	if !skipCoatingLibs {
 		realignLibraries(root.Dir(), ready)
 	}
@@ -140,9 +140,9 @@ func runServeStartup(jobs interface {
 // naming the library and the stamps that differ) before the one-time builds are enqueued,
 // so the normal build job rebuilds each one before the routes serve it. Never a downgrade:
 // with no valid export, existing libraries are left in place.
-func renameStaleCoatingLibraries(dataDir string) {
+func renameStaleCoatingLibraries(dataDir string, gate meshjobs.Gate) {
 	for _, module := range coatingLibraryModules {
-		moveCoatingLibraryAsideIfStale(dataDir, module)
+		moveCoatingLibraryAsideIfStale(dataDir, module, gate)
 	}
 }
 
@@ -191,16 +191,23 @@ var coatingLibraryModules = []string{meshjobs.JobWeapons, meshjobs.JobFirstPerso
 
 // moveCoatingLibraryAsideIfStale moves one coating library aside when its recorded stamp
 // differs from the current export's (one log line naming both stamps). Never a downgrade:
-// with no valid export, the library is left in place.
-func moveCoatingLibraryAsideIfStale(dataDir, module string) {
+// with no valid export, the library is left in place. The library is moved under the host's
+// build gate and only when the gate is free: a held gate means another process is building the
+// library (and has set the old one aside already), so nothing is moved. Staleness is read once
+// the gate is held, since another process may have rebuilt the library meanwhile.
+func moveCoatingLibraryAsideIfStale(dataDir, module string, gate meshjobs.Gate) {
 	cur, ok := currentEkurStamp(dataDir)
 	if !ok || cur == "" {
 		return
 	}
-	stamp, ok := recordedEkurStamp(dataDir, module)
-	if !ok || stamp == cur {
-		return
+	if !tryGated(gate, []string{module}, func() {
+		stamp, ok := recordedEkurStamp(dataDir, module)
+		if !ok || stamp == cur {
+			return
+		}
+		slog.Info("coating library stale", "library", module, "old_stamp", stamp, "new_stamp", cur)
+		moveStaleCoatingLibrary(dataDir, module)
+	}) {
+		logGateBusy("move stale library", module)
 	}
-	slog.Info("coating library stale", "library", module, "old_stamp", stamp, "new_stamp", cur)
-	moveStaleCoatingLibrary(dataDir, module)
 }

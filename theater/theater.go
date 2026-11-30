@@ -45,6 +45,10 @@ type Config struct {
 	// BuildRevision enters the cache key of the map object layers. Empty uses the fingerprint
 	// of the running executable, which changes with every build of the host.
 	BuildRevision string
+	// BuildGate, when set, is held around every build that writes into DataDir and tried before
+	// every removal, so that several processes can share the folder; see BuildGate. Nil: the
+	// process owns the folder alone.
+	BuildGate BuildGate
 }
 
 // Source is the host's reads of the Halo API.
@@ -135,6 +139,7 @@ func Open(cfg Config) (*Host, error) {
 		Game:          cfg.GameRoot,
 		AllowOrigin:   cfg.AllowOrigin,
 		BuildRevision: cfg.BuildRevision,
+		Gate:          cfg.BuildGate,
 	}
 	if cfg.Source != nil {
 		opts.Source = sourceAdapter{cfg.Source}

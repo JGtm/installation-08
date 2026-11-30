@@ -31,7 +31,9 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 )
 
-// ErrBuilding is a removal's refusal: the build that is running reads the files to remove.
+// ErrBuilding is a removal's refusal: the build that is running reads the files to remove. The build may
+// run in another process: with a build gate (HostOptions.Gate) a removal refuses as soon as the gate
+// holds one of the keys it needs, and never waits.
 var ErrBuilding = errors.New("theater: a build that reads these files is running")
 
 // qualities are the two texture qualities a build can be asked in.
@@ -62,7 +64,27 @@ func mapJobKeys(key string) []string {
 // of the queue; it returns ErrBuilding without doing anything when the running build is one busy
 // selects. Without a runner there is nothing to wait for. fn learns whether a variant layer is
 // being built.
+//
+// With a build gate (HostOptions.Gate) every key busy selects is first tried, never waited for: one
+// held by any process (this one included) is a build that reads the files to remove, so the answer is
+// ErrBuilding and nothing is done. The keys are held until fn returns, so no process starts one of
+// those builds meanwhile. The depot of shared textures is tried too: when it is held (a layer is
+// being built, in this process or another) fn learns that a layer is being built, so no image is
+// deleted.
 func (x *Host) exclusive(drop, busy map[string]bool, fn func(layerBuilding bool)) error {
+	if g := x.h.gate; g != nil {
+		release, ok := meshjobs.TryAcquireAll(g, sortedKeys(busy))
+		if !ok {
+			return ErrBuilding
+		}
+		defer release()
+		releaseDepot, free := g.TryAcquire(gateKeyTextures)
+		if free && releaseDepot != nil {
+			defer releaseDepot()
+		}
+		inner := fn
+		fn = func(layerBuilding bool) { inner(layerBuilding || !free) }
+	}
 	if x.jobs == nil {
 		fn(false)
 		return nil

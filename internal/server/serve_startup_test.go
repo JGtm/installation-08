@@ -130,7 +130,7 @@ func TestStartupBuildsNoInstall(t *testing.T) {
 	root := startupTestStore(t)
 	rr := newRecordingRunner(t, func(string) bool { return false })
 	t.Setenv("LEVELUP_HALO_DEPLOY", filepath.Join(t.TempDir(), "absent"))
-	runServeStartup(rr, rr.ready, root, "", nil)
+	runServeStartup(rr, rr.ready, root, "", nil, nil)
 	if got := rr.modules(); len(got) != 0 {
 		t.Fatalf("queued = %v, want nothing (no install)", got)
 	}
@@ -143,7 +143,7 @@ func TestStartupBuildsFoundInstall(t *testing.T) {
 	root := startupTestStore(t)
 	rr := newRecordingRunner(t, func(string) bool { return false })
 	t.Setenv("LEVELUP_HALO_DEPLOY", t.TempDir())
-	runServeStartup(rr, rr.ready, root, "", nil)
+	runServeStartup(rr, rr.ready, root, "", nil, nil)
 	want := []string{
 		meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer,
 		meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces,
@@ -161,7 +161,7 @@ func TestStartupStartsCoatingsSetup(t *testing.T) {
 	rr := newRecordingRunner(t, func(string) bool { return false })
 	deploy := t.TempDir()
 	started := false
-	runServeStartup(rr, rr.ready, root, deploy, func() { started = true })
+	runServeStartup(rr, rr.ready, root, deploy, nil, func() { started = true })
 	if !started {
 		t.Fatal("the coatings setup was not started (no valid export, no override, install found)")
 	}
@@ -186,7 +186,7 @@ func TestStartupValidExportSkipsSetup(t *testing.T) {
 	rr := newRecordingRunner(t, func(string) bool { return false })
 	deploy := t.TempDir()
 	started := false
-	runServeStartup(rr, rr.ready, root, deploy, func() { started = true })
+	runServeStartup(rr, rr.ready, root, deploy, nil, func() { started = true })
 	if started {
 		t.Fatal("the setup ran with a valid export in place")
 	}
@@ -205,7 +205,7 @@ func TestStartupOverrideSkipsSetup(t *testing.T) {
 	deploy := t.TempDir()
 	t.Setenv(spartanpieces.EkurEnv, t.TempDir())
 	started := false
-	runServeStartup(rr, rr.ready, root, deploy, func() { started = true })
+	runServeStartup(rr, rr.ready, root, deploy, nil, func() { started = true })
 	if started {
 		t.Fatal("the setup ran under the override")
 	}

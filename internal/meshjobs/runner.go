@@ -253,6 +253,9 @@ type Runner struct {
 	// build (SetInterruptible). Nil: no build is ever interrupted.
 	interruptible func(module string) bool
 	gameRoot      string
+	// gate, when set, is held around every build (SetGate); gateKeys names the keys a job holds.
+	gate     Gate
+	gateKeys func(job string) []string
 
 	mu    sync.Mutex
 	queue []string // modules waiting to build, in arrival order
@@ -583,7 +586,7 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 	}
 	r.mu.Unlock()
 	t0 := time.Now()
-	res, err := r.build(ctx, module, r.gameRoot, out)
+	res, err := r.buildGated(ctx, module, out)
 	took := time.Since(t0).Round(100 * time.Millisecond).String()
 	r.mu.Lock()
 	if r.preempting && err != nil && !r.cancelling && !r.stopping() {

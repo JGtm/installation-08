@@ -348,7 +348,8 @@ func glbModule(key string) bool {
 // destination maps a module to its output file, and the builder runs the real map build for a
 // map module and the real weapon-library build for the weapons job. The weapons job shares the
 // runner's queue with the map builds, so it never runs beside one.
-func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) (*meshjobs.Runner, error) {
+// A non-nil gate is held around every build the runner runs (meshjobs.Runner.SetGate).
+func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog, gate meshjobs.Gate) (*meshjobs.Runner, error) {
 	ready := func(module string) bool { return jobModuleReady(root, module) }
 	dest := func(module string) string {
 		module, quality := meshjobs.SplitQuality(module)
@@ -441,6 +442,9 @@ func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) 
 	r.SetDest(dest)
 	r.SetOutdated(func(module string) bool { return jobModuleOutdated(root, module) })
 	r.SetInterruptible(interruptibleJob)
+	if gate != nil {
+		r.SetGate(gate, gateKeysOf)
+	}
 	return r, nil
 }
 

@@ -276,7 +276,7 @@ func TestContractOneHostPerProcess(t *testing.T) {
 // frozenSurface is the exported symbols the package promises. A symbol may be added; one in this
 // list must stay.
 var frozenSurface = []string{
-	"Config", "ErrAlreadyOpen", "ErrBuilding", "ErrMapUnknown", "Host", "Host.Cancel", "Host.Close", "Host.Handler",
+	"BuildFormat", "BuildGate", "VariantRevision", "Config", "ErrAlreadyOpen", "ErrBuilding", "ErrMapUnknown", "Host", "Host.Cancel", "Host.Close", "Host.Handler",
 	"Host.LibrariesStatus", "Host.Prepare", "Host.PrepareLibraries", "Host.Register", "Host.RemoveMap",
 	"Host.RemoveMatch", "Host.Status", "Host.Usage", "KillCause", "KillCauses", "MapUsage", "Match",
 	"Open", "Quality", "QualityHigh", "QualityStandard", "Source", "StateAbsent", "StateBuilding",
@@ -369,5 +369,54 @@ func TestContractDependencies(t *testing.T) {
 		if bytes.Contains(src, []byte("build.Build(")) {
 			t.Errorf("%s calls build.Build", file)
 		}
+	}
+}
+
+// holdingGate is a BuildGate that holds the keys it was told to and records what was tried.
+type holdingGate struct {
+	held  map[string]bool
+	tried []string
+}
+
+func (g *holdingGate) Acquire(context.Context, string) (func(), error) {
+	return nil, errors.New("holdingGate: Acquire is not expected in this test")
+}
+
+func (g *holdingGate) TryAcquire(key string) (func(), bool) {
+	g.tried = append(g.tried, key)
+	if g.held[key] {
+		return nil, false
+	}
+	return func() {}, true
+}
+
+// TestContractBuildGateRefusesRemovals: a host opened with a BuildGate asks it before removing; a
+// key held (a build in another process) is ErrBuilding with nothing removed, and a free gate
+// lets the removal through. BuildFormat and VariantRevision are the numbers the files carry.
+func TestContractBuildGateRefusesRemovals(t *testing.T) {
+	gate := &holdingGate{held: map[string]bool{"variant:" + contractMatchID: true}}
+	h, err := theater.Open(theater.Config{DataDir: t.TempDir(), Source: &fakeSource{}, BuildRevision: "contract-test", BuildGate: gate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close(time.Second) })
+	if err := h.Register(context.Background(), theater.Match{ID: contractMatchID, MapName: "Aquarius", Chunk0: miniChunk0(t)}); err != nil {
+		t.Fatal(err)
+	}
+	if freed, err := h.RemoveMatch(contractMatchID); !errors.Is(err, theater.ErrBuilding) || freed != 0 {
+		t.Fatalf("RemoveMatch with the layer's key held = %d, %v, want ErrBuilding", freed, err)
+	}
+	if st := h.Status(contractMatchID, theater.QualityStandard); st.State == theater.StateAbsent {
+		t.Fatalf("a refused removal unregistered the match: %+v", st)
+	}
+	gate.held = nil
+	if _, err := h.RemoveMatch(contractMatchID); err != nil {
+		t.Fatalf("RemoveMatch with the gate free: %v", err)
+	}
+	if st := h.Status(contractMatchID, theater.QualityStandard); st.State != theater.StateAbsent {
+		t.Fatalf("Status after the removal = %+v, want absent", st)
+	}
+	if theater.BuildFormat < 1 || theater.VariantRevision < 1 {
+		t.Fatalf("BuildFormat %d, VariantRevision %d: the exported numbers must be the files' own", theater.BuildFormat, theater.VariantRevision)
 	}
 }

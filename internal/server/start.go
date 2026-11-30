@@ -57,7 +57,7 @@ func Start(o Options) (*App, error) {
 		return nil, err
 	}
 	weaponKeys := weaponCatalogFor(root, o.MapKey)
-	jobs, err := meshJobsFor(root, o.Game, weaponKeys)
+	jobs, err := meshJobsFor(root, o.Game, weaponKeys, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func Start(o Options) (*App, error) {
 	h.callouts.cache.Persist = !o.ReadOnly
 	// The startup starts the coatings setup through the same job the POST route uses, so a
 	// run is single-flight whichever way it is started.
-	runServeStartup(h.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, o.Game, func() { h.startCoatingsSetup() })
+	runServeStartup(h.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, o.Game, nil, func() { h.startCoatingsSetup() })
 	// The startup update check runs once in the background (15 s after startup); a
 	// -dev build skips it inside.
 	startUpdateCheck()

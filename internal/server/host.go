@@ -63,6 +63,9 @@ type HostOptions struct {
 	// AllowOrigin and BuildRevision are Options' fields of the same names.
 	AllowOrigin   func(*http.Request) bool
 	BuildRevision string
+	// Gate, when set, is held around every build that writes into DataDir and tried (never
+	// waited for) by every removal; see meshjobs.Gate. Nil: builds and removals run unguarded.
+	Gate meshjobs.Gate
 }
 
 // HostMatch is a match to register.
@@ -135,7 +138,7 @@ func openHost(o HostOptions) (*Host, error) {
 	weaponKeys := weaponCatalogFor(root, "")
 	var jobs *meshjobs.Runner
 	if o.Game != "" {
-		if jobs, err = meshJobsFor(root, o.Game, weaponKeys); err != nil {
+		if jobs, err = meshJobsFor(root, o.Game, weaponKeys, o.Gate); err != nil {
 			return nil, err
 		}
 		jobs.Start()
@@ -143,6 +146,7 @@ func openHost(o HostOptions) (*Host, error) {
 	h := serverHandlers{
 		root: root, jobs: jobs, weapKeys: weaponKeys, labelCat: labelCat,
 		coatingsSetup: &coatingsSetupJob{game: o.Game}, allowOrigin: o.AllowOrigin,
+		gate:  o.Gate,
 		poses: newPoseStore(root, hostPoseSource(o.Game)),
 	}
 	if o.Game != "" {
@@ -383,7 +387,7 @@ func (x *Host) PrepareLibraries() {
 		return
 	}
 	root := x.h.root
-	runServeStartup(x.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, x.game, func() { x.h.startCoatingsSetup() })
+	runServeStartup(x.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, x.game, x.h.gate, func() { x.h.startCoatingsSetup() })
 }
 
 // Close stops the build queue, giving a running build grace to stop, and lets another Host be
