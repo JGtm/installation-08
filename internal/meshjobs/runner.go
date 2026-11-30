@@ -649,6 +649,64 @@ func (r *Runner) Cancel(module string) bool {
 	return true
 }
 
+// Withdraw (LOCAL-CHANGE (infinite-theater-3d)) takes module out of the queue, or, when it is
+// the running build, cancels it (as Cancel does). It reports whether it did either. A module
+// taken out of the queue reads absent afterwards and is no longer counted among the jobs the
+// runner accepted (Progress); the awaited builds ahead of the background ones keep their place.
+func (r *Runner) Withdraw(module string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.dropQueuedLocked(module) {
+		return true
+	}
+	if r.active != module || r.cancel == nil || r.cancelling {
+		return false
+	}
+	r.cancelling = true
+	r.cancel()
+	return true
+}
+
+// dropQueuedLocked removes module from the queue and reports whether it was there. The lock
+// must be held.
+func (r *Runner) dropQueuedLocked(module string) bool {
+	for i, m := range r.queue {
+		if m != module {
+			continue
+		}
+		r.queue = append(r.queue[:i], r.queue[i+1:]...)
+		if i < r.urgent {
+			r.urgent--
+		}
+		r.enqueuedTotal--
+		delete(r.speculative, module)
+		return true
+	}
+	return false
+}
+
+// Exclusive (LOCAL-CHANGE (infinite-theater-3d)) runs fn with the runner's lock held, so that no
+// build can start while it runs: the host uses it to delete files a build might read. fn is
+// given the module being built ("" when none). When busy says the running build conflicts, nothing
+// is done and false is returned; otherwise the queued modules drop selects are taken out of the
+// queue, fn runs and true is returned. busy, drop and fn must not call the runner.
+func (r *Runner) Exclusive(drop func(queued string) bool, busy func(active string) bool, fn func(active string)) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active != "" && busy(r.active) {
+		return false
+	}
+	for i := 0; i < len(r.queue); {
+		if drop(r.queue[i]) {
+			r.dropQueuedLocked(r.queue[i])
+			continue
+		}
+		i++
+	}
+	fn(r.active)
+	return true
+}
+
 // outFor is the destination file for module's mesh.
 func (r *Runner) outFor(module string) string {
 	r.mu.Lock()
