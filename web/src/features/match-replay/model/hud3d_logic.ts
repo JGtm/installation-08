@@ -275,8 +275,18 @@ export const HUD_CORNER = {
   /** The away weapon: 2.2 by 0.47 slot heights, its right end 0.63 slot heights before the grenade slot. */
   awayIcon: [2.4, 0.55],
   awayGap: 0.65,
-  /** The in-hand weapon: 3.4 by 0.86 slot heights, 0.58 slot heights right of the reserve. */
-  weaponIcon: [3.6, 0.95],
+  /**
+   * The in-hand weapon, 0.58 slot heights right of the reserve. The game fits it to a fixed WIDTH,
+   * 3.4 slot heights, whatever its height: a thin rifle stood 0.86 slot heights tall (2026-11-20
+   * capture), a stockier weapon 1.08 (Jordan's 2026-11-29 capture, 3.33 wide). So the box is
+   * tall enough that the width always binds; with the old 0.95 em height a stocky weapon was
+   * fitted by its height and drawn about 18% shorter than the game's. The extra height overhangs
+   * the row (`weaponIconOverhang`, negative margins) so the rules above and below do not move.
+   * The icon now fills the box's width, so the live HUD leaves the whole `weaponGap` before it,
+   * as the export does (it took 0.3 em off for the slack of a height-fitted icon).
+   */
+  weaponIcon: [3.6, 1.45],
+  weaponIconOverhang: 0.25,
   weaponGap: 0.6,
 } as const
 

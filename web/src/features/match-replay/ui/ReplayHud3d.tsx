@@ -230,7 +230,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
           {ath.ammo?.mag != null && <span aria-hidden="true" style={{ alignSelf: 'stretch', width: 0, margin: '0.15em 0', borderLeft: RULE }} />}
           <span style={{ fontSize: `${HUD_CORNER.reserveEm}em`, fontVariantNumeric: 'tabular-nums' }}>{ath.ammo.res}</span>
         </>}
-        {icon && <WeaponIcon imageUrl={icon.url} tinted={ath.label?.tinted} label={catalogText(ath.label, locale) ?? ''} {...em(HUD_CORNER.weaponIcon)} style={{ ...(icon.mirrored ? {} : MIRROR_STYLE), marginLeft: `${HUD_CORNER.weaponGap - 0.3}em` }} />}
+        {icon && <WeaponIcon imageUrl={icon.url} tinted={ath.label?.tinted} label={catalogText(ath.label, locale) ?? ''} {...em(HUD_CORNER.weaponIcon)} style={{ ...(icon.mirrored ? {} : MIRROR_STYLE), marginLeft: `${HUD_CORNER.weaponGap}em`, marginTop: `${-HUD_CORNER.weaponIconOverhang}em`, marginBottom: `${-HUD_CORNER.weaponIconOverhang}em` }} />}
       </div>
       {ath.nameTag && <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: '0.35em', fontSize: `${NAME_TAG_EM}em`, fontWeight: 600, letterSpacing: '0.08em', lineHeight: 1, padding: `${NAME_TAG_PAD_Y}em ${NAME_TAG_PAD_X}em`, background: 'rgba(0, 0, 0, 0.55)', color: '#fff', opacity: ath.nameTag.opacity }}>{ath.nameTag.text}</div>}
     </div>}
