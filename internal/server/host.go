@@ -16,12 +16,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
@@ -37,6 +39,10 @@ const (
 	StateFailed      = string(meshjobs.StateFailed)
 	StateUnavailable = "unavailable"
 )
+
+// ErrMapUnknown is Register's refusal of a match whose map no table or catalog recognises; it also
+// stands in HostStatus.Err of such a match, which has no summary to build from.
+var ErrMapUnknown = refdata.ErrMapUnknown
 
 // ErrHostOpen is OpenHost's refusal while another Host of this process is open.
 var ErrHostOpen = errors.New("a host is already open in this process")
@@ -82,6 +88,9 @@ type HostStatus struct {
 	Progress float64
 	// Error is the failed build's error, or why the state is absent for a match not registered.
 	Error string
+	// Err is the typed cause of Error when there is one: ErrMapUnknown for a match whose last
+	// Register was refused because its map is not recognised. Nil otherwise.
+	Err error
 }
 
 // Host is the server mounted by a host process.
@@ -91,6 +100,10 @@ type Host struct {
 	source ArtifactSource
 	game   string
 	closed atomic.Bool
+	// refused holds, by match id, the map-unknown refusal of the match's last Register, until the
+	// match is registered again or removed: a refused match has no summary, and without this its
+	// status would read like a match nobody registered.
+	refused sync.Map
 }
 
 // OpenHost builds the host's server over its data folder and starts its build queue.
@@ -238,17 +251,30 @@ func (x *Host) Register(ctx context.Context, m HostMatch) error {
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("register %s: map identity: %w", m.ID, err)
+		err = fmt.Errorf("register %s: map identity: %w", m.ID, err)
+		x.noteRefusal(m.ID, err)
+		return err
 	}
 	if ident.MapModule == "" {
-		return fmt.Errorf("register %s: the film names no map module", m.ID)
+		err = fmt.Errorf("register %s: the film names no map module: %w", m.ID, ErrMapUnknown)
+		x.noteRefusal(m.ID, err)
+		return err
 	}
 	meta := matchOfIdentity(m.ID, ident)
 	meta.ImportedAt = time.Now().UTC().Format(time.RFC3339)
 	if err := root.SaveMatchMeta(m.ID, meta); err != nil {
 		return fmt.Errorf("register %s: summary: %w", m.ID, err)
 	}
+	x.refused.Delete(m.ID)
 	return nil
+}
+
+// noteRefusal remembers a map-unknown refusal of match id (any other failure is not remembered: it
+// says nothing of the match, and the host may simply ask again).
+func (x *Host) noteRefusal(id string, err error) {
+	if errors.Is(err, ErrMapUnknown) {
+		x.refused.Store(id, err)
+	}
 }
 
 // builds are the runner keys a match's status reads at quality q: the map's mesh and, for a
@@ -290,6 +316,9 @@ func (x *Host) Prepare(id string, q meshjobs.Quality) HostStatus {
 func (x *Host) Status(id string, q meshjobs.Quality) HostStatus {
 	keys, ok := x.builds(id, q)
 	if !ok {
+		if err, refused := x.refused.Load(id); refused {
+			return HostStatus{State: StateFailed, Error: err.(error).Error(), Err: ErrMapUnknown}
+		}
 		return HostStatus{State: StateAbsent, Error: "match not registered"}
 	}
 	var snaps []meshjobs.Snapshot

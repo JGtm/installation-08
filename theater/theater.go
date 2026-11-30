@@ -107,7 +107,17 @@ type Status struct {
 	Progress float64
 	// Error is why a build failed, or why the match reads absent although it was asked for.
 	Error string
+	// Err is the typed cause of Error when there is one, so a host need not read the text: it is
+	// ErrMapUnknown (State StateFailed) for a match whose last Register was refused because its map
+	// is not recognised, until the match is registered again or removed. Nil otherwise.
+	Err error
 }
+
+// ErrMapUnknown is Register's error, matched with errors.Is, when the map of the match is not
+// recognised: the film's map is in no table the scene holds and the host's Match.MapName names none
+// that is, or the film names no map. Nothing of the match is stored. The match's Status then reads
+// StateFailed with Status.Err set to it.
+var ErrMapUnknown = server.ErrMapUnknown
 
 // ErrAlreadyOpen is Open's error while another Host of this process is open.
 var ErrAlreadyOpen = errors.New("theater: a host is already open in this process")
@@ -197,7 +207,7 @@ func unknownQuality(q Quality) Status {
 }
 
 func status(s server.HostStatus) Status {
-	return Status{State: s.State, Progress: s.Progress, Error: s.Error}
+	return Status{State: s.State, Progress: s.Progress, Error: s.Error, Err: s.Err}
 }
 
 // sourceAdapter gives the host's Source the names the server's artifact reads use.

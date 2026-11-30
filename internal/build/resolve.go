@@ -59,7 +59,7 @@ func resolveMapEntryFrom(in Input, chunk0 func() ([]byte, error)) (decfilm.MapQu
 		if entry, ok := forgeCanvasEntry(catalog, in.ForgeMap); ok {
 			return entry, nil
 		}
-		return decfilm.MapQuantEntry{}, fmt.Errorf("map %q: %w", name, err)
+		return decfilm.MapQuantEntry{}, refdata.MarkMapUnknown(fmt.Errorf("map %q: %w", name, err))
 	}
 	return entry, nil
 }
@@ -95,7 +95,7 @@ func mapNameFromFilm(in Input, readChunk func() ([]byte, error)) (string, error)
 		return "", fmt.Errorf("cannot resolve the map from the film (pass --map with the display name): %w", err)
 	}
 	if info.CarteAssetID == nil {
-		return "", fmt.Errorf("the film carries no map asset id: pass --map with the display name of the map")
+		return "", refdata.MarkMapUnknown(fmt.Errorf("the film carries no map asset id: pass --map with the display name of the map"))
 	}
 	name, err := mapNameOfAsset(guidString(*info.CarteAssetID), in.MatchMap)
 	if err != nil {

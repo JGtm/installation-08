@@ -101,6 +101,7 @@ func (x *Host) RemoveMatch(id string) (int64, error) {
 	if !store.MatchIDValid(id) {
 		return 0, fmt.Errorf("remove match: invalid match id %q", id)
 	}
+	x.refused.Delete(id)
 	root := x.h.root
 	meta, err := root.MatchMeta(id)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
