@@ -71,7 +71,9 @@ export interface SceneHost {
    * Solo: when it names anyone, the scene shows only these players (xuids) and what belongs to no
    * player. Everything that belongs to a player follows: body, name tag, outline, shots, projectiles,
    * grenades, trails, equipment, kill markers and bodies, carried objects, and the followed player's own HUD.
-   * A kill is shown when both its killer and its victim are. Empty or absent: no solo. Read at each `update`.
+   * An element that names several players (a kill, a knockback, a vehicle and its occupants, a feed line) is
+   * shown as soon as one of them is; one whose players cannot be read stays shown. Only a player's own body
+   * follows that player alone. Empty or absent: no solo. Read at each `update`.
    */
   solo?: string[]
   /** Hide: the scene shows none of these players (xuids), in the same way as a solo hides the others; a player in both lists is hidden. Read at each `update`. */

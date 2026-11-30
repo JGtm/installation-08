@@ -28,7 +28,7 @@ import { FlashLights } from './flash3d'
 import { Flights3dLayer } from './flights3d'
 import { Objectives3dLayer } from './objectives3d'
 import { Shots3dLayer } from './shots3d'
-import { NO_PLAYER_FILTER, playerFilterOf, slotOwnerAt, slotShown, xuidHighlighted, xuidShown, type PlayerFilter3d } from './playerVisibility3d'
+import { NO_PLAYER_FILTER, playerFilterOf, slotOwnerAt, slotShown, slotsShown, xuidHighlighted, xuidShown, xuidsShown, type PlayerFilter3d } from './playerVisibility3d'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -104,6 +104,31 @@ describe('the predicate', () => {
     const solo = ctx(playerFilterOf({ solo: ['A'] }))
     for (const slot of [99, -1, null, undefined]) expect(slotShown(solo, slot, 10)).toBe(true)
   })
+
+  it('an element that names several players shows as soon as one of them is shown', () => {
+    const lists = [{ hidden: ['A'] }, { hidden: ['B'] }, { solo: ['A'] }, { solo: ['B'] }, { solo: ['C'] }, { hidden: ['A', 'B'] }]
+    const expected = [true, true, true, true, false, false] // A and B named: shown unless both are out
+    const bySlot = [true, true, true, false, false, true] // A and a bot: a hide list cannot name the bot, a solo of others hides it
+    lists.forEach((l, i) => {
+      expect(xuidsShown(playerFilterOf(l), ['A', 'B']), JSON.stringify(l)).toBe(expected[i])
+      // The same by slot: slot 3 is A at frame 10, slot 7 is a bot (a solo hides it, a hide list cannot name it).
+      expect(slotsShown(ctx(playerFilterOf(l)), [3, 7], 10), JSON.stringify(l)).toBe(bySlot[i])
+    })
+  })
+
+  it('an element whose players cannot be read stays shown, and a named one is not guessed from it', () => {
+    const solo = playerFilterOf({ solo: ['A'] })
+    expect(xuidsShown(solo, [])).toBe(true)
+    expect(xuidsShown(solo, ['', null, undefined])).toBe(true)
+    expect(xuidsShown(solo, ['', 'B'])).toBe(false) // the named one is read, and is out
+    expect(xuidsShown(solo, ['', 'A'])).toBe(true)
+    const c = ctx(solo)
+    expect(slotsShown(c, [], 10)).toBe(true)
+    expect(slotsShown(c, [99, -1, null, undefined], 10)).toBe(true)
+    expect(slotsShown(c, [99, 3], 10)).toBe(true) // slot 3 is A
+    expect(slotsShown(c, [99, 7], 10)).toBe(false) // slot 7 is a bot, out of a solo
+    expect(xuidsShown(undefined, ['B'])).toBe(true)
+  })
 })
 
 /**
@@ -112,7 +137,7 @@ describe('the predicate', () => {
  * (the bodies, name tags, outline, first-person arms, top-down markers, HUD) is covered below.
  */
 const LAYERS: Record<string, { file: string; draws: 'player' | 'none'; why?: string; proof?: string }> = {
-  Vehicles3dLayer: { file: 'vehicles3d.ts', draws: 'none', why: 'the vehicle belongs to no player; its riders are posed by the scene, which asks the predicate' },
+  Vehicles3dLayer: { file: 'vehicles3d.ts', draws: 'player', proof: 'vehicles3d.test.ts' },
   Pickups3dLayer: { file: 'pickups3d.ts', draws: 'none', why: 'pads and ground weapons belong to no player' },
   PadNavpoints3dLayer: { file: 'padNavpointMarkers3d.ts', draws: 'none', why: 'markers over pads belong to no player' },
   Equipment3dLayer: { file: 'equipment3d.ts', draws: 'player' },
@@ -156,6 +181,7 @@ describe('the layers of the action scene', () => {
     expect(deaths).toContain('d.body.start <= frame && victimShown') // the victim's body is the victim's
     const view = fs.readFileSync(path.join(here, '..', 'ui', 'Replay3DView.tsx'), 'utf8')
     expect(view).toContain('followedShown={xuidShown(players, pov)}')
+    expect(view).toContain('xuidsShown(players, [k.xuid, k.victimXuid])') // a feed line names two players
   })
 })
 
@@ -257,6 +283,34 @@ describe('Equipment3dLayer: the thruster exhaust and the grapple of each player'
       }
     })
   }
+})
+
+describe('Equipment3dLayer: a knockback arrow names the pushed player and its author', () => {
+  const doc = testReplayDoc({
+    ...FILM,
+    knockbacks: [
+      { t: 100, slot: 3, by: 4, vx: 1, vy: 0, vz: 0 },
+      { t: 100, slot: 3, vx: 0, vy: 1, vz: 0 },
+    ],
+  })
+
+  function arrows(lists: Parameters<typeof playerFilterOf>[0]): number {
+    const root = new THREE.Group()
+    const inputs = { show: { placements: true }, aids: { ...AIDS3D_DEFAULT, knockbackArrows: true }, inks: INKS, colorOfSlot: () => 'team', players: playerFilterOf(lists) }
+    const layer = new Equipment3dLayer(baseCtx(doc, root, inputs))
+    layer.update(101)
+    const n = instances(root)
+    layer.dispose()
+    return n
+  }
+
+  it('shows the arrow while either player is shown, and an arrow with no author by its pushed player', () => {
+    const both = arrows({})
+    expect(both).toBeGreaterThan(0)
+    const per = both / 2
+    // Arrow 1 (A pushed by B) shows unless both are out; arrow 2 (A alone) follows A.
+    for (const c of CASES) expect(arrows(c.lists), c.name).toBe(per * ((c.shows.A || c.shows.B ? 1 : 0) + (c.shows.A ? 1 : 0)))
+  })
 })
 
 describe('Flights3dLayer: the grenades and projectiles, their trails and their blasts', () => {
@@ -422,15 +476,14 @@ describe('Deaths3dLayer: the kill markers and the bodies', () => {
     return n
   }
 
-  it('shows a kill marker when both its killer and its victim are shown', () => {
+  it('shows a kill marker as soon as its killer or its victim is shown (the six combinations)', () => {
     const kills = [kill('A', 'B', 10000)]
     const drawn = markers({}, kills)
     expect(drawn).toBeGreaterThan(0)
-    expect(markers({ hidden: ['A'] }, kills)).toBe(0)
-    expect(markers({ hidden: ['B'] }, kills)).toBe(0)
-    expect(markers({ solo: ['A'] }, kills)).toBe(0)
-    expect(markers({ solo: ['A', 'B'] }, kills)).toBe(drawn)
+    for (const c of CASES) expect(markers(c.lists, kills), c.name).toBe(c.shows.A || c.shows.B ? drawn : 0)
     expect(markers({ hidden: ['C'] }, kills)).toBe(drawn)
+    // Both players readable and neither shown: hidden (a third player's solo shows neither).
+    expect(markers({ solo: ['C'] }, kills)).toBe(0)
   })
 
   it('a death with no killer (a fall) belongs to its victim alone', () => {

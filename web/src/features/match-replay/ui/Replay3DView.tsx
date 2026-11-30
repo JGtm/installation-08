@@ -49,7 +49,7 @@ import {
   weaponCoatLibraryKey, weaponModelsKey,
 } from '../scene3d/sessionAssetCache3d'
 import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
-import { filterHides, xuidShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
+import { filterHides, xuidShown, xuidsShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
 import { ReplayScene3d, type CameraMode3d, type PovStatus } from '../scene3d/replayScene3d'
 import type { SceneView3d } from '../scene3d/topDownLogic'
 import { buildTracks3d } from '../scene3d/tracks3d'
@@ -237,9 +237,9 @@ export function Replay3DView({
   // rebuilding the scene. Analysis aids are specific to 3D: the view adds them in here.
   const { aids } = useReplay3dAids()
   const inputs = useMemo<Action3dInputs>(() => ({ ...action, aids, players, carriers }), [action, aids, players, carriers])
-  // The kill feed and the popups name no player the host hides (a line between a shown and a hidden one would give him away).
+  // The feed line of a kill names two players: it stays while either is shown (`xuidsShown`).
   const hudKills = useMemo(
-    () => (filterHides(players) ? action.kills.filter((k) => xuidShown(players, k.xuid) && xuidShown(players, k.victimXuid)) : action.kills),
+    () => (filterHides(players) ? action.kills.filter((k) => xuidsShown(players, [k.xuid, k.victimXuid])) : action.kills),
     [action.kills, players],
   )
   const actionRef = useRef(inputs)

@@ -5,9 +5,10 @@
  * The host (`SceneHost.solo`, `hidden`) names players by xuid. Every layer that draws content
  * which belongs to a player asks this module, and nothing else, whether to draw it:
  *
- *  - `xuidShown(filter, xuid)` for content named by xuid (a body, a name tag, a kill's victim);
- *  - `slotShown(ctx, slot, frame)` for content named by biped slot (a shot, a grenade, a grapple,
- *    a held weapon's effects): the slot is resolved to its player at that frame.
+ *  - `xuidShown(filter, xuid)` for content of ONE player named by xuid (a body, a name tag);
+ *  - `slotShown(ctx, slot, frame)` for content of ONE player named by biped slot (a shot, a
+ *    grenade, a grapple, a held weapon's effects): the slot is resolved to its player at that frame;
+ *  - `xuidsShown` and `slotsShown` for an element that NAMES SEVERAL players (below).
  *
  * The rules:
  *  - `hidden` hides its players; `solo`, when it names anyone, hides every other player. A player
@@ -15,9 +16,12 @@
  *  - What belongs to no player (a pad, a ground weapon, an objective on the floor, a vehicle
  *    nobody drives, an event with no author) is always shown. A bot belongs to a player that has
  *    no xuid: a solo hides it, a hide list cannot name it.
- *  - Content that names several players (a kill: killer and victim) is shown when every one of
- *    them is shown: a line drawn between a shown and a hidden player would give the hidden one
- *    away.
+ *  - THE CONTRACT FOR AN ELEMENT THAT NAMES SEVERAL PLAYERS (a kill: killer and victim; a
+ *    knockback: pushed and author; a vehicle: its occupants; a kill-feed line): it is drawn as
+ *    soon as ONE of its players is shown, not only when all are. An element whose players cannot
+ *    be read (no killer, no occupant, an unknown slot) stays shown: nothing is guessed. Only the
+ *    body of a player (its model, tag, outline, weapon, corpse) follows that player alone. This is
+ *    the rule of the host's 2D replay, kept identical here.
  *  - The module knows nothing of presence: a player who has not left is shown, frozen or not, as
  *    far as the lists go. Whether a frozen player is still on the roster is the host's rule.
  *
@@ -109,20 +113,60 @@ export function slotOwnerAt(doc: Pick<ReplayDocumentReady, 'tracks'>, slot: numb
   return best.xuid
 }
 
+/**
+ * xuidsShown: is an element that names these players drawn? Yes when one of them is shown; yes
+ * when it names none that can be read (an empty or absent xuid is skipped).
+ */
+export function xuidsShown(filter: PlayerFilter3d | undefined, xuids: readonly (string | null | undefined)[]): boolean {
+  if (!filterHides(filter)) return true
+  let read = false
+  for (const x of xuids) {
+    if (!x) continue
+    read = true
+    if (xuidShown(filter, x)) return true
+  }
+  return !read
+}
+
 /** What `slotShown` reads of a layer's context. */
 export interface VisibilityContext {
   readonly doc: Pick<ReplayDocumentReady, 'tracks'>
   inputs(): { readonly players?: PlayerFilter3d }
 }
 
+/** slotParty: is the player of `slot` at `frame` shown? `undefined` when the slot names no player that can be read. */
+function slotParty(ctx: VisibilityContext, filter: PlayerFilter3d, slot: number | null | undefined, frame: number): boolean | undefined {
+  if (slot === null || slot === undefined || slot < 0) return undefined
+  const owner = slotOwnerAt(ctx.doc, slot, frame)
+  if (owner === undefined) return undefined
+  return owner === null ? filter.solo === null : xuidShown(filter, owner)
+}
+
 /** slotShown: is the player of biped `slot` at `frame` drawn? An unknown slot (or -1) names no player: shown. */
 export function slotShown(ctx: VisibilityContext, slot: number | null | undefined, frame: number): boolean {
+  return slotsShown(ctx, [slot], frame)
+}
+
+/**
+ * slotsShown: is an element that names these biped slots drawn at `frame`? Yes when one of its
+ * players is shown, or when none of the slots names a player that can be read.
+ */
+export function slotsShown(ctx: VisibilityContext, slots: readonly (number | null | undefined)[], frame: number): boolean {
   const filter = ctx.inputs().players
-  if (!filterHides(filter) || slot === null || slot === undefined || slot < 0) return true
-  const owner = slotOwnerAt(ctx.doc, slot, frame)
-  if (owner === undefined) return true
-  if (owner === null) return filter.solo === null
-  return xuidShown(filter, owner)
+  if (!filterHides(filter)) return true
+  let read = false
+  for (const slot of slots) {
+    const shown = slotParty(ctx, filter, slot, frame)
+    if (shown === undefined) continue
+    read = true
+    if (shown) return true
+  }
+  return !read
+}
+
+/** xuidsShownIn: `xuidsShown` for a layer's context. */
+export function xuidsShownIn(ctx: Pick<VisibilityContext, 'inputs'>, xuids: readonly (string | null | undefined)[]): boolean {
+  return xuidsShown(ctx.inputs().players, xuids)
 }
 
 /** xuidShownIn: `xuidShown` for a layer's context. */

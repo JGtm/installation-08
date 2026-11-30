@@ -57,7 +57,7 @@ import { Grapple3d } from './grapple3d'
 import { grapplePhaseAt } from './grapple3d_logic'
 import { Shroud3d, type ShroudColors } from './shroud3d'
 import { shroudBubbleAt } from './shroud3d_logic'
-import { slotShown } from './playerVisibility3d'
+import { slotShown, slotsShown } from './playerVisibility3d'
 import { Thruster3d } from './thruster3d'
 import { thrusterBursts, thrusterJetAt, type ThrusterBurst } from './thruster3d_logic'
 import { toThree } from './tracks3d'
@@ -414,8 +414,8 @@ export class Equipment3dLayer implements ActionLayer3d {
   private paintKnockbacks(frame: number, inputs: Action3dInputs): void {
     for (const k of this.knockbacks) {
       if (!knockbackShownAt(k, frame, this.time)) continue
-      // The arrow joins the pushed player and its author: both must be shown.
-      if (!slotShown(this.ctx, k.slot, k.t) || !slotShown(this.ctx, k.by, k.t)) continue
+      // The arrow names the pushed player and its author: it shows when either is shown.
+      if (!slotsShown(this.ctx, [k.slot, k.by], k.t)) continue
       const arrow = knockbackArrow(k)
       const from = this.feetAt(k.slot, frame, BODY_ABOVE_FEET_U, this.scratch.b)
       if (!arrow || !from) continue
