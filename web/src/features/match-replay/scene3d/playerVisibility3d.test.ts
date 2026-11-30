@@ -28,6 +28,7 @@ import { FlashLights } from './flash3d'
 import { Flights3dLayer } from './flights3d'
 import { Objectives3dLayer } from './objectives3d'
 import { Shots3dLayer } from './shots3d'
+import { botKey } from '@/lib/replay/rosterLogic'
 import { NO_PLAYER_FILTER, playerFilterOf, slotOwnerAt, slotShown, slotsShown, xuidHighlighted, xuidShown, xuidsShown, type PlayerFilter3d } from './playerVisibility3d'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -78,6 +79,8 @@ describe('the predicate', () => {
       { slot: 3, xuid: 'A', team: 0, startFrame: 0, endFrame: 99, points: [{ t: 0, x: 0, y: 0 }, { t: 99, x: 0, y: 0 }] },
       { slot: 3, xuid: 'B', team: 1, startFrame: 100, endFrame: 199, points: [{ t: 100, x: 0, y: 0 }, { t: 199, x: 0, y: 0 }] },
       { slot: 7, team: 1, startFrame: 0, endFrame: 199, points: [{ t: 0, x: 0, y: 0 }, { t: 199, x: 0, y: 0 }] },
+      { slot: 8, bot: 'Rex', team: 1, startFrame: 0, endFrame: 199, points: [{ t: 0, x: 0, y: 0 }, { t: 199, x: 0, y: 0 }] },
+      { slot: 9, bot: 'Ada', team: 1, startFrame: 0, endFrame: 199, points: [{ t: 0, x: 0, y: 0 }, { t: 199, x: 0, y: 0 }] },
     ],
   })
   const ctx = (f: PlayerFilter3d) => ({ doc, inputs: () => ({ players: f }) })
@@ -85,7 +88,8 @@ describe('the predicate', () => {
   it('resolves a slot to its player at the frame, a bot to no xuid, an unknown slot to no player', () => {
     expect(slotOwnerAt(doc, 3, 10)).toBe('A')
     expect(slotOwnerAt(doc, 3, 150)).toBe('B')
-    expect(slotOwnerAt(doc, 7, 10)).toBeNull()
+    expect(slotOwnerAt(doc, 7, 10)).toBeNull() // a life with neither xuid nor bot name: nobody to name
+    expect(slotOwnerAt(doc, 8, 10)).toBe('bot:Rex') // a bot: its key, `botKey(name)`
     expect(slotOwnerAt(doc, 99, 10)).toBeUndefined()
   })
 
@@ -95,9 +99,39 @@ describe('the predicate', () => {
     expect(slotShown(hideA, 3, 150)).toBe(true)
   })
 
-  it('a bot is a player with no xuid: a solo hides it, a hide list cannot name it', () => {
+  it('an anonymous life (no xuid, no bot name) cannot be named: a solo hides it, a hide list cannot reach it', () => {
     expect(slotShown(ctx(playerFilterOf({ solo: ['A'] })), 7, 10)).toBe(false)
     expect(slotShown(ctx(playerFilterOf({ hidden: ['A'] })), 7, 10)).toBe(true)
+  })
+
+  it('a bot is named by its bot:<name> key: hide it, solo it', () => {
+    expect(botKey('Rex')).toBe('bot:Rex')
+    // Hide a bot: it goes, the other bot and the players stay.
+    const hide = ctx(playerFilterOf({ hidden: ['bot:Rex'] }))
+    expect(slotShown(hide, 8, 10)).toBe(false)
+    expect(slotShown(hide, 9, 10)).toBe(true)
+    expect(slotShown(hide, 3, 10)).toBe(true)
+    expect(xuidShown(hide.inputs().players, 'bot:Rex')).toBe(false)
+    // Solo a bot: the other bots and the players are out, the bot stays.
+    const solo = ctx(playerFilterOf({ solo: ['bot:Rex'] }))
+    expect(slotShown(solo, 8, 10)).toBe(true)
+    expect(slotShown(solo, 9, 10)).toBe(false)
+    expect(slotShown(solo, 3, 10)).toBe(false)
+    // In both lists: hidden. A solo of a player hides every bot it does not name.
+    expect(slotShown(ctx(playerFilterOf({ solo: ['bot:Rex'], hidden: ['bot:Rex'] })), 8, 10)).toBe(false)
+    expect(slotShown(ctx(playerFilterOf({ solo: ['A'] })), 8, 10)).toBe(false)
+  })
+
+  it('an element between a hidden bot and a shown player is still drawn (any party), and out only when both are', () => {
+    const hideBot = playerFilterOf({ hidden: ['bot:Rex'] })
+    expect(xuidsShown(hideBot, ['bot:Rex', 'A'])).toBe(true)
+    expect(slotsShown(ctx(hideBot), [8, 3], 10)).toBe(true)
+    expect(slotsShown(ctx(hideBot), [8, 8], 10)).toBe(false)
+    expect(slotsShown(ctx(playerFilterOf({ hidden: ['bot:Rex', 'A'] })), [8, 3], 10)).toBe(false)
+    // A solo of the bot shows what it is a party of, and hides the rest.
+    const soloBot = ctx(playerFilterOf({ solo: ['bot:Rex'] }))
+    expect(slotsShown(soloBot, [8, 3], 10)).toBe(true)
+    expect(slotsShown(soloBot, [9, 3], 10)).toBe(false)
   })
 
   it('an unknown or absent slot names no player: shown even under a solo', () => {
@@ -484,6 +518,17 @@ describe('Deaths3dLayer: the kill markers and the bodies', () => {
     expect(markers({ hidden: ['C'] }, kills)).toBe(drawn)
     // Both players readable and neither shown: hidden (a third player's solo shows neither).
     expect(markers({ solo: ['C'] }, kills)).toBe(0)
+  })
+
+  it('a kill between a hidden bot and a shown player is still drawn; between two hidden ones it is not', () => {
+    const kills = [kill('bot:Rex', 'B', 10000)]
+    const drawn = markers({}, kills)
+    expect(drawn).toBeGreaterThan(0)
+    expect(markers({ hidden: ['bot:Rex'] }, kills)).toBe(drawn)
+    expect(markers({ hidden: ['B'] }, kills)).toBe(drawn)
+    expect(markers({ hidden: ['bot:Rex', 'B'] }, kills)).toBe(0)
+    expect(markers({ solo: ['bot:Rex'] }, kills)).toBe(drawn)
+    expect(markers({ solo: ['bot:Ada'] }, kills)).toBe(0)
   })
 
   it('a death with no killer (a fall) belongs to its victim alone', () => {

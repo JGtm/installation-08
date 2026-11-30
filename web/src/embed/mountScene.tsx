@@ -68,7 +68,12 @@ export interface SceneHost {
    */
   autoBuild?: boolean
   /**
-   * Solo: when it names anyone, the scene shows only these players (xuids) and what belongs to no
+   * PLAYER KEYS (`solo`, `hidden`, `highlighted`). A player is named by its xuid. A BOT has no xuid: it is named
+   * by the string `bot:<name>`, where `<name>` is the roster entry's `name`, byte for byte (an entry with `bot: true`;
+   * the film's tracks carry the same string in `bot`). A host reads it from the replay document it already holds:
+   * `xuid || (bot ? 'bot:' + name : '')`. Two bots of the same name share one key.
+   *
+   * Solo: when it names anyone, the scene shows only these players (xuids or bot keys) and what belongs to no
    * player. Everything that belongs to a player follows: body, name tag, outline, shots, projectiles,
    * grenades, trails, equipment, kill markers and bodies, carried objects, and the followed player's own HUD.
    * An element that names several players (a kill, a knockback, a vehicle and its occupants, a feed line) is
@@ -76,9 +81,9 @@ export interface SceneHost {
    * follows that player alone. Empty or absent: no solo. Read at each `update`.
    */
   solo?: string[]
-  /** Hide: the scene shows none of these players (xuids), in the same way as a solo hides the others; a player in both lists is hidden. Read at each `update`. */
+  /** Hide: the scene shows none of these players (xuids or bot keys), in the same way as a solo hides the others; a player in both lists is hidden. Read at each `update`. */
   hidden?: string[]
-  /** The players (xuids) drawn with a stronger outline: thicker and brighter, under camouflage too. Read at each `update`. */
+  /** The players (xuids or bot keys) drawn with a stronger outline: thicker and brighter, under camouflage too. Read at each `update`. */
   highlighted?: string[]
   /** False hides the scene's own corner minimap, for a host that draws its own 2D view. True by default. */
   minimap?: boolean

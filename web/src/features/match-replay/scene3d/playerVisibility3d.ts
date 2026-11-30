@@ -2,7 +2,9 @@
 /**
  * playerVisibility3d.ts — WHO THE SCENE SHOWS: the host's "solo" and "hide" lists, in ONE place.
  *
- * The host (`SceneHost.solo`, `hidden`) names players by xuid. Every layer that draws content
+ * The host (`SceneHost.solo`, `hidden`) names players by KEY: the xuid, or `bot:<name>` for a bot,
+ * which has no xuid (`botKey`, the key the film's roster and tracks already share: see
+ * `rosterEntryKey`). Every layer that draws content
  * which belongs to a player asks this module, and nothing else, whether to draw it:
  *
  *  - `xuidShown(filter, xuid)` for content of ONE player named by xuid (a body, a name tag);
@@ -14,8 +16,10 @@
  *  - `hidden` hides its players; `solo`, when it names anyone, hides every other player. A player
  *    in both is hidden. An empty `solo` is no solo.
  *  - What belongs to no player (a pad, a ground weapon, an objective on the floor, a vehicle
- *    nobody drives, an event with no author) is always shown. A bot belongs to a player that has
- *    no xuid: a solo hides it, a hide list cannot name it.
+ *    nobody drives, an event with no author) is always shown. A bot is a player like the others,
+ *    named by its `bot:<name>` key: a hide list hides it, a solo hides every bot it does not name.
+ *    A life with neither xuid nor bot name (anonymous) cannot be named: a solo hides it, a hide
+ *    list cannot reach it.
  *  - THE CONTRACT FOR AN ELEMENT THAT NAMES SEVERAL PLAYERS (a kill: killer and victim; a
  *    knockback: pushed and author; a vehicle: its occupants; a kill-feed line): it is drawn as
  *    soon as ONE of its players is shown, not only when all are. An element whose players cannot
@@ -27,6 +31,7 @@
  *
  * Pure: no three.js, no DOM.
  */
+import { botKey } from '@/lib/replay/rosterLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
 /** The host's lists, as sets (built once per change by `playerFilterOf`). */
@@ -69,7 +74,7 @@ export function xuidHighlighted(filter: PlayerFilter3d | undefined, xuid: string
   return !!filter && !!xuid && filter.highlighted.has(xuid)
 }
 
-/** Every life published for a slot: who lived it (null: a bot) and when. */
+/** Every life published for a slot: who lived it (its key; null: nobody that can be named) and when. */
 interface SlotLife {
   xuid: string | null
   start: number
@@ -86,7 +91,7 @@ function livesBySlot(doc: Pick<ReplayDocumentReady, 'tracks'>): Map<number, Slot
     const first = tr.points[0]?.t ?? 0
     const last = tr.points[tr.points.length - 1]?.t ?? first
     const list = by.get(tr.slot) ?? []
-    list.push({ xuid: tr.xuid || null, start: tr.startFrame ?? first, end: tr.endFrame ?? last })
+    list.push({ xuid: tr.xuid || (tr.bot ? botKey(tr.bot) : null), start: tr.startFrame ?? first, end: tr.endFrame ?? last })
     by.set(tr.slot, list)
   }
   LIVES.set(doc.tracks, by)
@@ -95,7 +100,7 @@ function livesBySlot(doc: Pick<ReplayDocumentReady, 'tracks'>): Map<number, Slot
 
 /**
  * slotOwnerAt: the player of biped `slot` at `frame`. `undefined`: no such slot in the film (no
- * player). `null`: a bot. A slot serves one life at a time, so the life covering the frame
+ * player). The key is the xuid, or `bot:<name>` for a bot; `null`: an anonymous life. A slot serves one life at a time, so the life covering the frame
  * answers; between two lives, the nearest one.
  */
 export function slotOwnerAt(doc: Pick<ReplayDocumentReady, 'tracks'>, slot: number, frame: number): string | null | undefined {

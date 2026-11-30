@@ -189,6 +189,22 @@ describe('mountScene', () => {
     expect(p.carriers).toBe(false)
   })
 
+  it('names a bot by its bot:<name> key in the solo, hide and highlight lists', async () => {
+    serve('ready')
+    await act(async () => { handle = mountScene(el, host({ hidden: ['bot:Rex'], highlighted: ['bot:Ada'] })) })
+    await settle()
+    let p = lastProps()
+    expect(xuidShown(p.players, 'bot:Rex')).toBe(false)
+    expect(xuidShown(p.players, 'bot:Ada')).toBe(true)
+    expect(xuidShown(p.players, 'x1')).toBe(true)
+    expect(xuidHighlighted(p.players, 'bot:Ada')).toBe(true)
+    await act(async () => handle!.update({ hidden: [], solo: ['bot:Rex'] }))
+    p = lastProps()
+    expect(xuidShown(p.players, 'bot:Rex')).toBe(true)
+    expect(xuidShown(p.players, 'bot:Ada')).toBe(false) // another bot: out of the solo
+    expect(xuidShown(p.players, 'x1')).toBe(false)
+  })
+
   it('passes the load state of the view to the host', async () => {
     serve('ready')
     const onLoadState = vi.fn()
