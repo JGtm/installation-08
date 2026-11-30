@@ -72,6 +72,18 @@ type MaillageMonde struct {
 	// surfaces dures (surface_dure.go), par GlobalID de bitmap. Une couche dont la texture est
 	// absente d'ici n'est pas dessinee.
 	TexturesCouches map[uint32]himap.Texture
+	// texturesAlaDemande : les textures de couche lues a la collecte puis lachees
+	// (OptionsMonde.TexturesALaDemande), par GlobalID de bitmap : leur cote de lecture. Le
+	// parcours les relit dans idxTextures (textures_table.go).
+	texturesAlaDemande map[uint32]int
+	idxTextures        *himap.ModuleIndex
+	ctxTextures        context.Context
+	// idxOuvert : l'index du jeu que la collecte laisse ouvert pour les textures a la demande ;
+	// Ferme le ferme.
+	idxOuvert *himap.ModuleIndex
+	// RepertoireTampon : le dossier du fichier temporaire par lequel passe le bloc binaire du GLB
+	// (tamponGLB.versDisque) ; vide = le bloc binaire reste en memoire.
+	RepertoireTampon string
 	// TexturesCouchesIllisibles compte les textures de couche que la lecture n'a pas rendues.
 	TexturesCouchesIllisibles int
 	// ImagesEmissives: the light bitmaps of TexturesCouches
@@ -164,8 +176,17 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsMonde) (*MaillageMon
 	if err != nil {
 		return nil, b, err
 	}
-	defer func() { _ = idx.Close() }()
+	garde := false // idx reste ouvert pour les textures a la demande : Ferme le ferme
+	defer func() {
+		if !garde {
+			_ = idx.Close()
+		}
+	}()
 	out := &MaillageMonde{BSP: bsp.GlobalID, textureCaps: textureCapsOf(opts.TextureCaps), SansStructure: opts.AccepteSansStructure}
+	if opts.TexturesALaDemande {
+		out.texturesAlaDemande = map[uint32]int{}
+		out.ctxTextures = ctx
+	}
 	bsp, out.HorsCadre = dansCadre(bsp, opts.CadreMaillage)
 	ajoute := func(m *himap.Mesh, in himap.Instance, materiaux []uint32, estDecor, horsPasse bool) {
 		g := &out.Structure
@@ -220,7 +241,10 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsMonde) (*MaillageMon
 		"triangles", out.Structure.Triangles(), "trianglesTerrain", out.Terrain.Triangles(), "tuilesTerrain", out.Terrain.Instances, "trianglesDecor", out.Decor.Triangles(), "trianglesOmbre", out.Ombre.Triangles(),
 		"horsBoite", out.HorsBoite, "instancesHorsCadre", out.HorsCadre, "materiaux", len(out.Materiaux), "materiauxIllisibles", out.MateriauxIllisibles,
 		"masques", len(out.Masques), "masquesIllisibles", out.MasquesIllisibles,
-		"texturesCouches", len(out.TexturesCouches), "texturesCouchesIllisibles", out.TexturesCouchesIllisibles)
+		"texturesCouches", out.nbTextures(), "texturesCouchesIllisibles", out.TexturesCouchesIllisibles)
+	if out.idxTextures != nil {
+		out.idxOuvert, garde = idx, true
+	}
 	return out, b, nil
 }
 

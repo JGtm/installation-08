@@ -51,7 +51,7 @@ type surfacesGLB struct {
 
 // applique peint g de la surface s, textures lues dans `textures` (absente = zone de base, sans
 // usure).
-func (sg *surfacesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s *SurfaceDure, textures map[uint32]himap.Texture) error {
+func (sg *surfacesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s *SurfaceDure, textures *tableTextures) error {
 	if sg.cuites == nil {
 		sg.cuites, sg.normales = map[[3]uint32][2]int{}, map[uint32]int{}
 	}
@@ -74,7 +74,7 @@ func (sg *surfacesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s
 	g.PBR.BaseColorTexture = &gltfTextureInfo{Index: tex[0]}
 	g.PBR.MetallicRoughnessTexture = &gltfTextureInfo{Index: tex[1]}
 	g.Extras["surfaceDure"] = true
-	t, ok := textures[s.Normale]
+	t, ok := textures.Get(s.Normale)
 	if !ok || s.Normale == 0 {
 		return nil
 	}
@@ -92,8 +92,8 @@ func (sg *surfacesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, s
 }
 
 // lue rend la texture `id` de la table, nil quand elle n'y est pas.
-func lue(textures map[uint32]himap.Texture, id uint32) *himap.Texture {
-	if t, ok := textures[id]; ok && id != 0 {
+func lue(textures *tableTextures, id uint32) *himap.Texture {
+	if t, ok := textures.Get(id); ok && id != 0 {
 		return &t
 	}
 	return nil

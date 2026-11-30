@@ -27,6 +27,11 @@ type OptionsMonde struct {
 	// TextureCaps are the read sizes of the textures of the build (textures_monde.go). Zero = the
 	// standard sizes.
 	TextureCaps TextureCaps
+	// TexturesALaDemande makes the collection read each layer texture once to check it, then drop
+	// its pixels: the writer decodes it again when its image is written, so a build holds a few
+	// decoded textures instead of all of them. The game index then stays open until the mesh's
+	// Ferme: the caller closes it once the GLB is written. False keeps every texture decoded.
+	TexturesALaDemande bool
 }
 
 // moduleScenario returns the module whose `levl` places the objects of the scenario: the map's.

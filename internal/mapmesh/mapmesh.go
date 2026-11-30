@@ -182,10 +182,15 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 		CadreMaillage:        t.Frame,
 		TextureCaps:          t.TextureCaps,
 		AccepteSansStructure: t.MayBeEmpty,
+		TexturesALaDemande:   true,
 	})
 	if err != nil {
 		return Summary{}, err
 	}
+	// The game index stays open for the textures the writer decodes as it goes: the writer's
+	// closure closes it as soon as the GLB is written, and this covers the early returns.
+	defer func() { _ = m.Ferme() }()
+	m.RepertoireTampon = filepath.Dir(path)
 	if err := ctx.Err(); err != nil {
 		return Summary{}, err
 	}
@@ -211,7 +216,11 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 	}
 	outOfBox, outOfFrame := m.HorsBoite, m.HorsCadre
 	n, err := writeGLB(ctx, path, t.Key, t.Textures, nil, prog, func(w io.Writer) error {
-		if err := mapexport.EcritGLBCiel(w, m, generator, extras, sky); err != nil {
+		err := mapexport.EcritGLBCiel(w, m, generator, extras, sky)
+		if cerr := m.Ferme(); cerr != nil {
+			slog.WarnContext(ctx, "game index close failed", "map", t.Key, "err", cerr)
+		}
+		if err != nil {
 			return err
 		}
 		return ctx.Err()
