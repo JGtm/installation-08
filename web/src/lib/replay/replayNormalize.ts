@@ -217,8 +217,9 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     ammoReads: raw.ammoReads ?? [],
     // `deto` (schema 129): the explosion of a throw without a published flight, kept only whole.
     grenades: (raw.grenades ?? []).map((g) => {
-      const deto = grenadeDetonationOf((g as { deto?: unknown }).deto)
-      return deto ? { ...g, deto } : g
+      const { deto: rawDeto, ...rest } = g as typeof g & { deto?: unknown }
+      const deto = grenadeDetonationOf(rawDeto)
+      return deto ? { ...rest, deto } : rest
     }),
     // THE IDENTITY REGISTRY (schema 50): its three lists are filled in, the OBJECT keeps the
     // right to be absent. An artifact predating schema 50 carries none, and an empty object
@@ -269,14 +270,16 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
       const p = (pr.p ?? []) as ReplayStep[]
       // `fullRate` (schema 127) is the flight at the film's rate, differential integer columns:
       // re-read it here, once, the way `tracks[].fullRate` is. Absent on artifacts before 127.
-      const rawFullRate = (pr as { fullRate?: ReplayFullRateFlightRaw }).fullRate
+      // The raw columns never cross: without `frameIntervalMs` (an artifact older than the schema) the
+      // flight is dropped, never kept as differential columns that would read as absolute ones.
+      const { fullRate: rawFullRate, attach: rawAttach, ...rest } = pr as typeof pr & { fullRate?: ReplayFullRateFlightRaw | null; attach?: unknown }
       return {
-        ...pr,
+        ...rest,
         p,
         z: pr.z && pr.z.length === p.length ? pr.z : undefined,
         ...(rawFullRate && raw.frameIntervalMs ? { fullRate: decodeFullRateFlight(rawFullRate, raw.frameIntervalMs) } : {}),
         // `attach`: kept only whole, its pose dequantized.
-        attach: attachOf((pr as { attach?: unknown }).attach),
+        attach: attachOf(rawAttach),
       }
     }),
     // EACH OCCUPANT'S PRESENCE (schema 69): the intervals during which they HOLD their
