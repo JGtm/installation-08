@@ -20,7 +20,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { DECLARATION_FILE, checkDeclaration, exportedNames } from '../vite.dts.ts'
@@ -147,7 +147,8 @@ function main() {
     mkdirSync(args.out, { recursive: true })
     const archive = join(args.out, `infinite-theater-3d-scene-${manifest.version}.tgz`)
     rmSync(archive, { force: true })
-    const tar = spawnSync('tar', ['-czf', archive, '-C', stage, 'package'], { encoding: 'utf8' })
+    // The archive is named relative to its folder: a GNU tar reads `C:\...` as `host:file`.
+    const tar = spawnSync('tar', ['-czf', basename(archive), '-C', stage, 'package'], { cwd: args.out, encoding: 'utf8' })
     if (tar.status !== 0) throw new Error(`tar failed: ${tar.stderr.trim()}`)
 
     const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
