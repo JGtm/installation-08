@@ -171,7 +171,7 @@ func (h serverHandlers) handleHealth(w http.ResponseWriter, r *http.Request) {
 // context data. A match whose context data is missing keeps its stored fields and omits the
 // new ones; the list never fails over a single match.
 func (h serverHandlers) handleMatches(w http.ResponseWriter, r *http.Request) {
-	ms, err := h.root.ListMatches()
+	ms, err := listSummaries(h.root)
 	if err != nil {
 		slog.Error("list matches", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})

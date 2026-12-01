@@ -264,7 +264,7 @@ func (x *Host) Register(ctx context.Context, m HostMatch) error {
 		x.noteRefusal(m.ID, err)
 		return err
 	}
-	meta := matchOfIdentity(m.ID, ident)
+	meta := completeSummary(root, matchOfIdentity(m.ID, ident))
 	meta.ImportedAt = time.Now().UTC().Format(time.RFC3339)
 	if err := root.SaveMatchMeta(m.ID, meta); err != nil {
 		return fmt.Errorf("register %s: summary: %w", m.ID, err)

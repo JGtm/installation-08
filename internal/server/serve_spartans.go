@@ -31,7 +31,7 @@ func (h serverHandlers) handleMatchSpartans(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid match id"})
 		return
 	}
-	meta, err := h.root.MatchMeta(id)
+	meta, err := matchSummary(h.root, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "match_not_found", "id": id})

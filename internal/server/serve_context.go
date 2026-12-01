@@ -52,7 +52,7 @@ func (h serverHandlers) handleContext(w http.ResponseWriter, r *http.Request) {
 }
 
 func buildContext(root *store.Root, id, xuid string) (contextJSON, error) {
-	meta, err := root.MatchMeta(id)
+	meta, err := matchSummary(root, id)
 	if err != nil {
 		return nil, err
 	}
