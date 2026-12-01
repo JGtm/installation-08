@@ -316,7 +316,8 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       return el
     }
     const name = textLine(`600 1em Industry, ${HUD_FONT_FAMILY}`, nameEm, cq(style.timerOffsetY), focus)
-    name.textContent = padNameFor(spot.pad.weapon, this.ctx.doc.weaponLabels, REPLAY_TEXT.en, 'en').split(/\s*\/\s*/)[0]
+    const locale = this.ctx.inputs().locale
+    name.textContent = padNameFor(spot.pad.weapon, this.ctx.doc.weaponLabels, REPLAY_TEXT[locale], locale).split(/\s*\/\s*/)[0]
     const distance = textLine(`italic 700 1em 'Normative Pro', ${HUD_FONT_FAMILY}`, distanceEm, cq(style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm), focus)
     distance.style.textTransform = 'none'
     // The countdown: its capitals' top `numericTimerOffsetY` under the box's bottom edge (its
