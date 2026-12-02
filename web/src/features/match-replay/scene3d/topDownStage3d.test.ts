@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { markDrawnBy, tagSurface } from './surfaceProbe3d'
 import { FLAT_CUTOUT_SHARE, flatShare, hiddenFromTop, walkedSpan } from './topDownLogic'
 import { TOP_SHADE_UNIFORMS } from './topDownShade3d'
-import { TopDownStage } from './topDownStage3d'
+import { TopDownStage, worldTriangles } from './topDownStage3d'
 
 describe('hiddenFromTop — what the top-down views leave out', () => {
   const surface = (family: string | null, instanced = false, transparent = false) => ({ family, instanced, transparent, cutout: false, objectLayer: false, flat: 1 })
@@ -153,5 +153,62 @@ describe('TopDownStage — the map staged for a top-down render', () => {
       return v
     }
     expect(snap()).toEqual(snap())
+  })
+})
+
+describe('worldTriangles — a cutout in world space, read from its array', () => {
+  /** Deterministic coordinates in [-50, 50). */
+  function coordinates(count: number): Float32Array {
+    const out = new Float32Array(count)
+    let s = 5
+    for (let i = 0; i < count; i++) {
+      s = (s * 1103515245 + 12345) % 2147483648
+      out[i] = (s / 2147483648) * 100 - 50
+    }
+    return out
+  }
+  /** A surface over part of a shared buffer, under a rotated, scaled and offset parent. */
+  function placed(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, indexed: boolean): THREE.Mesh {
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', position)
+    if (indexed) g.setIndex(Array.from({ length: 90 }, (_, i) => (i * 7) % 200))
+    const parent = new THREE.Group()
+    parent.position.set(3.25, -17.5, 120.125)
+    parent.rotation.set(0.4, -1.1, 0.27)
+    parent.scale.set(1.5, 0.75, 2)
+    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial())
+    mesh.position.set(-0.3, 2, 0.7)
+    mesh.rotation.set(-0.2, 0.9, 0)
+    parent.add(mesh)
+    return mesh
+  }
+  const xyz = coordinates(600)
+  // The accessor path: the same numbers in a float64 array, which the direct read refuses.
+  const reference = (indexed: boolean) => worldTriangles(placed(new THREE.BufferAttribute(new Float64Array(xyz), 3), indexed))[0]
+
+  it('gives what three\'s accessors and applyMatrix4 give, to the bit, without calling them', () => {
+    const interleavedData = new Float32Array(200 * 5)
+    for (let i = 0; i < 200; i++) interleavedData.set(xyz.subarray(i * 3, i * 3 + 3), i * 5 + 2)
+    const interleaved = new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(interleavedData, 5), 3, 2)
+    for (const indexed of [true, false]) {
+      const want = reference(indexed)
+      const getX = vi.spyOn(THREE.BufferAttribute.prototype, 'getX')
+      const getInterleavedX = vi.spyOn(THREE.InterleavedBufferAttribute.prototype, 'getX')
+      const apply = vi.spyOn(THREE.Vector3.prototype, 'applyMatrix4')
+      try {
+        const plain = worldTriangles(placed(new THREE.BufferAttribute(xyz, 3), indexed))[0]
+        const inter = worldTriangles(placed(interleaved, indexed))[0]
+        expect(getX).not.toHaveBeenCalled()
+        expect(getInterleavedX).not.toHaveBeenCalled()
+        expect(apply).not.toHaveBeenCalled()
+        expect(plain.length).toBe(indexed ? 270 : 600)
+        expect(Array.from(plain)).toEqual(Array.from(want))
+        expect(Array.from(inter)).toEqual(Array.from(want))
+      } finally {
+        getX.mockRestore()
+        getInterleavedX.mockRestore()
+        apply.mockRestore()
+      }
+    }
   })
 })

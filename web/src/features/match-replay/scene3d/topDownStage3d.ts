@@ -24,6 +24,7 @@ import { cssColor } from './cssColor'
 import { drawersOf, inObjectLayer, surfaceFamily } from './surfaceProbe3d'
 import { flatShare, hiddenFromTop, type HeightSpan } from './topDownLogic'
 import { flatTopLight } from './topDownShade3d'
+import { float32Positions, plainIndex, type Float32Positions } from './vertexRead3d'
 
 /** The lift of a top-down camera above its cut, keeps the near plane positive (u). */
 export const TOP_LIFT = 2
@@ -172,9 +173,11 @@ export class TopDownStage {
 
 /**
  * worldTriangles — a mesh's triangles in world space as a flat X, Y, Z soup (`flatShare`'s input):
- * only the vertices its index references, since the map's surfaces share one vertex buffer.
+ * only the vertices its index references, since the map's surfaces share one vertex buffer. A
+ * float32 attribute is read from its array (`vertexRead3d`) and transformed with the arithmetic of
+ * `Vector3.applyMatrix4`: the same numbers as the accessors, without a method call per coordinate.
  */
-function worldTriangles(mesh: THREE.Mesh): [Float32Array, null] {
+export function worldTriangles(mesh: THREE.Mesh): [Float32Array, null] {
   const g = mesh.geometry
   const position = g.getAttribute('position')
   if (!position) return [new Float32Array(0), null]
@@ -182,6 +185,12 @@ function worldTriangles(mesh: THREE.Mesh): [Float32Array, null] {
   const index = g.index
   const count = index ? index.count : position.count
   const out = new Float32Array(count * 3)
+  const fast = float32Positions(position)
+  const ids = index ? plainIndex(index) : null
+  if (fast && (!index || ids)) {
+    worldFloat32(fast, ids, count, mesh.matrixWorld.elements, out)
+    return [out, null]
+  }
   const v = new THREE.Vector3()
   for (let i = 0; i < count; i++) {
     v.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld)
@@ -190,4 +199,21 @@ function worldTriangles(mesh: THREE.Mesh): [Float32Array, null] {
     out[3 * i + 2] = v.z
   }
   return [out, null]
+}
+
+/**
+ * worldFloat32: `worldTriangles` on a float32 attribute read from its array, vertex `ids[i]` (or `i`
+ * without an index) into `out`, with `Vector3.applyMatrix4`'s operations in its order.
+ */
+function worldFloat32({ array, stride, offset }: Float32Positions, ids: ArrayLike<number> | null, count: number, e: number[], out: Float32Array): void {
+  for (let i = 0; i < count; i++) {
+    const o = (ids ? ids[i] : i) * stride + offset
+    const x = array[o]
+    const y = array[o + 1]
+    const z = array[o + 2]
+    const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15])
+    out[3 * i] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w
+    out[3 * i + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w
+    out[3 * i + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w
+  }
 }
