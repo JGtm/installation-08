@@ -40,6 +40,7 @@ import { readPlacedLights } from './placedLights'
 import { sunAngles } from './probes3d'
 import { buildShadowProxies } from './shadowProxy3d'
 import { tagSurface } from './surfaceProbe3d'
+import { float32Positions, plainIndex, type Float32Positions } from './vertexRead3d'
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree
 THREE.Mesh.prototype.raycast = acceleratedRaycast
@@ -656,17 +657,62 @@ export function tightenBounds(geometry: THREE.BufferGeometry): void {
   const position = geometry.getAttribute('position')
   if (!index || !position || index.count === 0) return
   const box = new THREE.Box3()
-  const v = new THREE.Vector3()
-  for (let i = 0; i < index.count; i++) box.expandByPoint(v.fromBufferAttribute(position, index.getX(i)))
   const sphere = new THREE.Sphere()
-  box.getCenter(sphere.center)
-  let farthest = 0
-  for (let i = 0; i < index.count; i++) {
-    farthest = Math.max(farthest, sphere.center.distanceToSquared(v.fromBufferAttribute(position, index.getX(i))))
+  const positions = float32Positions(position)
+  const ids = plainIndex(index)
+  if (positions && ids) {
+    tightenFloat32(positions, ids, index.count, box, sphere)
+  } else {
+    const v = new THREE.Vector3()
+    for (let i = 0; i < index.count; i++) box.expandByPoint(v.fromBufferAttribute(position, index.getX(i)))
+    box.getCenter(sphere.center)
+    let farthest = 0
+    for (let i = 0; i < index.count; i++) {
+      farthest = Math.max(farthest, sphere.center.distanceToSquared(v.fromBufferAttribute(position, index.getX(i))))
+    }
+    sphere.radius = Math.sqrt(farthest)
   }
-  sphere.radius = Math.sqrt(farthest)
   geometry.boundingBox = box
   geometry.boundingSphere = sphere
+}
+
+/**
+ * tightenFloat32: `tightenBounds` on a float32 attribute read from its array (`float32Positions`),
+ * with the same operations as `Box3.expandByPoint` and `Vector3.distanceToSquared`, so the same
+ * box and sphere to the bit.
+ */
+function tightenFloat32({ array, stride, offset }: Float32Positions, ids: ArrayLike<number>, count: number, box: THREE.Box3, sphere: THREE.Sphere): void {
+  let minX = Infinity
+  let minY = Infinity
+  let minZ = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let maxZ = -Infinity
+  for (let i = 0; i < count; i++) {
+    const o = ids[i] * stride + offset
+    const x = array[o]
+    const y = array[o + 1]
+    const z = array[o + 2]
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    minZ = Math.min(minZ, z)
+    maxX = Math.max(maxX, x)
+    maxY = Math.max(maxY, y)
+    maxZ = Math.max(maxZ, z)
+  }
+  box.min.set(minX, minY, minZ)
+  box.max.set(maxX, maxY, maxZ)
+  box.getCenter(sphere.center)
+  const { x: cx, y: cy, z: cz } = sphere.center
+  let farthest = 0
+  for (let i = 0; i < count; i++) {
+    const o = ids[i] * stride + offset
+    const dx = cx - array[o]
+    const dy = cy - array[o + 1]
+    const dz = cz - array[o + 2]
+    farthest = Math.max(farthest, dx * dx + dy * dy + dz * dz)
+  }
+  sphere.radius = Math.sqrt(farthest)
 }
 
 /**

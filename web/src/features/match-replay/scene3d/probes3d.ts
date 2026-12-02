@@ -13,6 +13,8 @@
  */
 import * as THREE from 'three'
 
+import { float32Positions } from './vertexRead3d'
+
 /** A surface's share drawn with one probe's material (`Lighting.assignProbes`). */
 export interface ProbePart {
   material: THREE.MeshStandardMaterial
@@ -43,15 +45,24 @@ export function splitByProbe(mesh: THREE.Mesh, probes: readonly THREE.Vector3[])
   const triangles = Math.floor(ids.length / 3)
   const owner = new Uint8Array(triangles)
   const counts = new Array<number>(probes.length).fill(0)
+  // A float32 attribute is read from its array: the same numbers as its accessors (`vertexRead3d`).
+  const fast = float32Positions(position)
   for (let t = 0; t < triangles; t++) {
     let x = 0
     let y = 0
     let z = 0
     for (let v = 0; v < 3; v++) {
       const i = ids[t * 3 + v]
-      x += position.getX(i)
-      y += position.getY(i)
-      z += position.getZ(i)
+      if (fast) {
+        const o = i * fast.stride + fast.offset
+        x += fast.array[o]
+        y += fast.array[o + 1]
+        z += fast.array[o + 2]
+      } else {
+        x += position.getX(i)
+        y += position.getY(i)
+        z += position.getZ(i)
+      }
     }
     x /= 3
     y /= 3
