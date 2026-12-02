@@ -31,6 +31,10 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     renderer = new THREE.WebGLRenderer({ antialias: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.info.autoReset = false
+    // The shader error check reads each program's link and compile logs at its first use
+    // (`getProgramInfoLog`), a synchronous wait on the driver. Dev builds keep it to report a
+    // broken shader; a production build skips the read.
+    renderer.debug.checkShaderErrors = import.meta.env.DEV
   }
   return renderer
 }
