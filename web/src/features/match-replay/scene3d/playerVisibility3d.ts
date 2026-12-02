@@ -133,6 +133,14 @@ export function xuidsShown(filter: PlayerFilter3d | undefined, xuids: readonly (
   return !read
 }
 
+/**
+ * killsShown: the kills whose feed line is drawn. A line names two players (killer and victim) and stays
+ * while either is shown (`xuidsShown`); without a hiding list the array is returned as it is.
+ */
+export function killsShown<K extends { xuid?: string | null; victimXuid?: string | null }>(kills: readonly K[], filter: PlayerFilter3d | undefined): readonly K[] {
+  return filterHides(filter) ? kills.filter((k) => xuidsShown(filter, [k.xuid, k.victimXuid])) : kills
+}
+
 /** What `slotShown` reads of a layer's context. */
 export interface VisibilityContext {
   readonly doc: Pick<ReplayDocumentReady, 'tracks'>

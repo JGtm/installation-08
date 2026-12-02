@@ -25,7 +25,7 @@ import { framesPerSecond } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { useReplaySpartans, type ReplayArmorSource } from '@/lib/replay/spartanArmor'
 
-import { registerReplay3DExport } from '../export/replay3dExportStore'
+import { registerReplay3DExport, type ExportHudView } from '../export/replay3dExportStore'
 import { registerCameraScriptHost } from '../scene3d/cameraScriptStore'
 import { newPlaybackMeter, recordFrame, recordScript } from '../model/playbackMeter_logic'
 import { LOAD_STALL_MS, LoadProgress3d, sceneLoadSignal, type LayerState, type LoadState } from '../model/loading3d_logic'
@@ -49,7 +49,7 @@ import {
   weaponCoatLibraryKey, weaponModelsKey,
 } from '../scene3d/sessionAssetCache3d'
 import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
-import { filterHides, xuidShown, xuidsShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
+import { killsShown, xuidShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
 import { ReplayScene3d, type CameraMode3d, type PovStatus } from '../scene3d/replayScene3d'
 import type { SceneView3d } from '../scene3d/topDownLogic'
 import { buildTracks3d } from '../scene3d/tracks3d'
@@ -239,15 +239,14 @@ export function Replay3DView({
   // rebuilding the scene. Analysis aids are specific to 3D: the view adds them in here.
   const { aids } = useReplay3dAids()
   const inputs = useMemo<Action3dInputs>(() => ({ ...action, aids, players, carriers }), [action, aids, players, carriers])
-  // The feed line of a kill names two players: it stays while either is shown (`xuidsShown`).
-  const hudKills = useMemo(
-    () => (filterHides(players) ? action.kills.filter((k) => xuidsShown(players, [k.xuid, k.victimXuid])) : action.kills),
-    [action.kills, players],
-  )
+  // The feed line of a kill names two players: it stays while either is shown (`killsShown`).
+  const hudKills = useMemo(() => killsShown(action.kills, players), [action.kills, players])
   const actionRef = useRef(inputs)
   useEffect(() => {
     actionRef.current = inputs
   }, [inputs])
+  // What the scene needs of the view to paint the HUD into an exported frame (`Export3dOverlays.hud`), read at `beginExport`.
+  const hudViewRef = useRef<ExportHudView>({ locale, playWindow, timeLimitMs, callouts: null, killFeed })
 
   // THE SCENE, one per mesh and per document: download, decode, then attach.
   useEffect(() => {
@@ -303,6 +302,7 @@ export function Replay3DView({
         const tracks = buildTracks3d(doc)
         timedSync('map:attach', () => scene.attach(posedModel, tracks, (xuid) => cssColor(colorRef.current(xuid), NEUTRAL)))
         scene.enableAction(doc, () => actionRef.current)
+        scene.setHudView(() => hudViewRef.current)
         sceneRef.current = scene
         setMapScene(scene)
         setFallbackPov(tracks.players[0]?.xuid ?? null)
@@ -572,6 +572,9 @@ export function Replay3DView({
   }, [ready, width, height])
   // The map's named areas: the HUD's place label, and the export HUD's (lent with the scene).
   const callouts = useMapCallouts(doc.matchId)
+  useEffect(() => {
+    hudViewRef.current = { locale, playWindow, timeLimitMs, callouts, killFeed }
+  }, [locale, playWindow, timeLimitMs, callouts, killFeed])
   // The loaded scene can be used for video export; screen state serves as its dialog's default.
   // `layerPending` keeps a clip from being rendered while the variant layer is still on its way:
   // it would leave the layer's objects out. The scene itself is registered from the start.

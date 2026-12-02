@@ -133,6 +133,14 @@ export class TopDownView3d {
     this.minimap.draw(d, this.viewport(), this.readInsets())
   }
 
+  /**
+   * Draw the corner minimap over an exported frame: forced on, and placed without the page's chrome (an
+   * exported file has no transport bar or top strip), at the size and corner the screen gives it.
+   */
+  drawExportMinimap(d: MinimapDraw): void {
+    this.minimap.draw(d, this.viewport(), NO_INSETS, true)
+  }
+
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
   minimapHit(x: number, y: number): boolean {
     return this.minimap.hit(x, y)

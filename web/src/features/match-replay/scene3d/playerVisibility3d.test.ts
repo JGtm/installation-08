@@ -29,7 +29,7 @@ import { Flights3dLayer } from './flights3d'
 import { Objectives3dLayer } from './objectives3d'
 import { Shots3dLayer } from './shots3d'
 import { botKey } from '@/lib/replay/rosterLogic'
-import { NO_PLAYER_FILTER, playerFilterOf, slotOwnerAt, slotShown, slotsShown, xuidHighlighted, xuidShown, xuidsShown, type PlayerFilter3d } from './playerVisibility3d'
+import { NO_PLAYER_FILTER, playerFilterOf, slotOwnerAt, slotShown, slotsShown, killsShown, xuidHighlighted, xuidShown, xuidsShown, type PlayerFilter3d } from './playerVisibility3d'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -139,6 +139,14 @@ describe('the predicate', () => {
     for (const slot of [99, -1, null, undefined]) expect(slotShown(solo, slot, 10)).toBe(true)
   })
 
+  it('keeps the feed lines whose killer or victim is shown, and the whole list without a hiding filter', () => {
+    const kills = [{ xuid: 'A', victimXuid: 'B' }, { xuid: 'B', victimXuid: 'C' }, { xuid: 'C', victimXuid: 'C' }]
+    expect(killsShown(kills, playerFilterOf({ solo: ['A'] }))).toEqual([kills[0]])
+    expect(killsShown(kills, playerFilterOf({ hidden: ['C'] }))).toEqual([kills[0], kills[1]])
+    expect(killsShown(kills, playerFilterOf({ highlighted: ['A'] }))).toBe(kills)
+    expect(killsShown(kills, undefined)).toBe(kills)
+  })
+
   it('an element that names several players shows as soon as one of them is shown', () => {
     const lists = [{ hidden: ['A'] }, { hidden: ['B'] }, { solo: ['A'] }, { solo: ['B'] }, { solo: ['C'] }, { hidden: ['A', 'B'] }]
     const expected = [true, true, true, true, false, false] // A and B named: shown unless both are out
@@ -215,7 +223,11 @@ describe('the layers of the action scene', () => {
     expect(deaths).toContain('d.body.start <= frame && victimShown') // the victim's body is the victim's
     const view = fs.readFileSync(path.join(here, '..', 'ui', 'Replay3DView.tsx'), 'utf8')
     expect(view).toContain('followedShown={xuidShown(players, pov)}')
-    expect(view).toContain('xuidsShown(players, [k.xuid, k.victimXuid])') // a feed line names two players
+    expect(view).toContain('killsShown(action.kills, players)') // a feed line names two players
+    // The HUD painted into an exported frame follows the same lists (`Export3dOverlays.hud`).
+    const exported = fs.readFileSync(path.join(here, 'replayExportScene3d.ts'), 'utf8')
+    expect(exported).toContain('killsShown(over?.kills ?? scene.kills, scene.players)')
+    expect(exported).toContain('xuidShown(scene.players, pov)')
   })
 })
 

@@ -77,11 +77,16 @@ describe('the declaration of the library entry', () => {
     const names = exportedNames(fs.readFileSync(entry, 'utf8'))
     expect(checkDeclaration(bundled, names)).toEqual([])
     // The contract's own types, and the ones a host once had to describe by hand.
-    for (const name of ['SceneHost', 'SceneHandle', 'PageAction3dInputs', 'Action3dShow', 'ReplayInks', 'CameraMode3d', 'SceneView3d', 'Replay3DExportSource', 'ServedReplayDocument']) {
+    for (const name of ['SceneHost', 'SceneHandle', 'PageAction3dInputs', 'Action3dShow', 'ReplayInks', 'CameraMode3d', 'SceneView3d', 'Replay3DExportSource', 'Export3dSetup', 'Export3dOverlays', 'Export3dHudInputs', 'ServedReplayDocument']) {
       expect(names, name).toContain(name)
     }
     // The inks carry the field the scene reads on its first image.
     expect(bundled).toMatch(/body:\s*\{\s*overshield:\s*string/)
+    // The export's overlays: the scene composes its own radar and HUD into an exported frame, each off unless asked.
+    expect(bundled).toMatch(/overlays\?:\s*Export3dOverlays/)
+    expect(bundled).toMatch(/minimap\?:\s*boolean/)
+    expect(bundled).toMatch(/hud\?:\s*boolean\s*\|\s*Export3dHudInputs/)
+    expect(bundled).toMatch(/interface Export3dHudInputs\s*\{[^}]*locale\?:\s*string/)
     expect(bundled).not.toMatch(/@\//)
   })
 })

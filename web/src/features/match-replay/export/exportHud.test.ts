@@ -301,6 +301,22 @@ describe('the first-person aim and the place label', () => {
     outside(none.ctx, VIEW_FILE, 50)
     expect(none.named('fillText').some((c) => c.args[0] === 'OVERHANG')).toBe(false)
   })
+
+  it('own: false drops what belongs to the followed player: the place label and the weapon corner', async () => {
+    const callouts = prepareCallouts({ version: 1, source: 'level', zones: [{ en: 'Overhang', polygon: [[-1, -1], [1, -1], [1, 1], [-1, 1]], zBottom: -1, zTop: 2 }] })
+    const texts = async (own: boolean) => {
+      const hud = await createExportHud(aimDoc(0), 'A', [], null, null, 'en', { callouts, own })
+      const rec = callRecorder()
+      hud(rec.ctx, VIEW_FILE, 50)
+      return rec.named('fillText').map((c) => c.args[0])
+    }
+    const full = await texts(true)
+    expect(full).toContain('OVERHANG')
+    expect(full).toContain('4') // the magazine
+    const bare = await texts(false)
+    expect(bare).not.toContain('OVERHANG')
+    expect(bare).not.toContain('4')
+  })
 })
 
 describe('createExportHud', () => {
@@ -320,6 +336,20 @@ describe('createExportHud', () => {
     hud(second.ctx, VIEW, 100)
     expect(second.fills).toContain('#8b5cf6')
     expect(second.fills).not.toContain('#ef4444')
+  })
+
+  it('killFeed: false leaves the feed lines out and nothing else', async () => {
+    const kills = toReplayKills([enemyKill()], 0)
+    const drawn = async (killFeed: boolean) => {
+      const hud = await createExportHud(doc(), 'A', kills, null, null, 'en', { killFeed })
+      const rec = callRecorder()
+      hud(rec.ctx, VIEW, 100)
+      return rec.named('fillText').map((c) => c.args[0])
+    }
+    expect(await drawn(true)).toEqual(expect.arrayContaining(['Charlie', 'Bravo']))
+    const without = await drawn(false)
+    expect(without).not.toContain('Charlie')
+    expect(without).not.toContain('Bravo')
   })
 
   describe('shield bar', () => {
@@ -559,6 +589,13 @@ describe('createExportHud', () => {
       vi.stubGlobal('Image', FakeImage)
       return { made, requested }
     }
+
+    it('own: false still draws the score of both camps', async () => {
+      const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en', { own: false })
+      const rec = callRecorder()
+      hud(rec.ctx, VIEW, 100)
+      expect(rec.named('fillText').map((c) => c.args[0])).toEqual(expect.arrayContaining(['10', '5']))
+    })
 
     it('draws each side emblem at the bar outer end, at 0.7, in its team color, when its image loaded', async () => {
       const { made } = fakeImages(() => false)

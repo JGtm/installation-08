@@ -123,9 +123,12 @@ export class TopDownMinimap {
     this.image = null
   }
 
-  /** Draw the minimap in its corner of the screen, over the frame already there. */
-  draw(d: MinimapDraw, view: Viewport, insets: Insets): void {
-    const pose = this.enabled ? this.poseOf(d) : null
+  /**
+   * Draw the minimap in its corner of the screen, over the frame already there. `force` draws it though the
+   * viewer switched it off: an exported frame asks for it by its own setting.
+   */
+  draw(d: MinimapDraw, view: Viewport, insets: Insets, force = false): void {
+    const pose = this.enabled || force ? this.poseOf(d) : null
     if (!pose || !d.followed) {
       this.rect = null
       return

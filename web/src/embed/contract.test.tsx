@@ -17,7 +17,7 @@ import type { Replay3DViewProps } from '@/features/match-replay/ui/Replay3DView'
 import { NO_PLAYER_FILTER, xuidHighlighted, xuidShown } from '@/features/match-replay/scene3d/playerVisibility3d'
 import { getServerBase, serverUrl, setServerBase } from '@/lib/api/client'
 
-import { mountScene, type PageAction3dInputs, type SceneHandle, type SceneHost, type ServedReplayDocument } from './index'
+import { mountScene, type Export3dSetup, type PageAction3dInputs, type SceneHandle, type SceneHost, type ServedReplayDocument } from './index'
 
 const view = vi.hoisted(() => ({ props: [] as unknown[] }))
 vi.mock('@/features/match-replay/ui/Replay3DView', () => ({
@@ -323,6 +323,22 @@ describe('mountScene', () => {
     expect(handle!.exportSource()).toBe(source)
     act(() => unregister())
     expect(handle!.exportSource()).toBeNull()
+  })
+
+  it('hands the host a source whose export takes the radar and the HUD as typed options, off by default', async () => {
+    serve('ready')
+    await act(async () => { handle = mountScene(el, host()) })
+    await settle()
+    const beginExport = vi.fn()
+    let unregister = () => {}
+    act(() => { unregister = registerReplay3DExport({ source: { beginExport } as unknown as Replay3DExportSource, live: true, camera: 'fp', pov: null }) })
+    const plain: Export3dSetup = { width: 1920, height: 1080, camera: 'fp', pov: 'x1', frame: 0, frameMs: 100 }
+    const composed: Export3dSetup = { ...plain, overlays: { minimap: true, hud: { locale: 'fr', timeLimitMs: 600_000, playWindow: null } } }
+    handle!.exportSource()!.beginExport(plain)
+    handle!.exportSource()!.beginExport(composed)
+    expect(beginExport.mock.calls[0][0]).not.toHaveProperty('overlays')
+    expect(beginExport.mock.calls[1][0].overlays).toEqual({ minimap: true, hud: { locale: 'fr', timeLimitMs: 600_000, playWindow: null } })
+    act(() => unregister())
   })
 
   it('removes its view on unmount and lets a scene be mounted again', async () => {

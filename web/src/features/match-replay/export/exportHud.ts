@@ -55,6 +55,14 @@ export interface ExportHudOptions {
   frameSize?: { width: number; height: number }
   /** Loads a rasterized ADS overlay (tests inject one). */
   loadSvg?: SvgImageLoader
+  /**
+   * False draws only the clock, the score and the kill feed: nothing that belongs to the followed player's
+   * own life (shield, damage arcs, aim, weapon corner, place label), as the screen does for a free camera or
+   * a hidden player. True by default.
+   */
+  own?: boolean
+  /** False leaves the kill feed out (the host draws its own). True by default. */
+  killFeed?: boolean
 }
 
 export async function createExportHud(doc: ReplayDocumentReady, xuid: string, kills: readonly ReplayKill[], playWindow: ReplayWindowBounds | null, timeLimitMs: number | null, locale: ReplayLocale, options: ExportHudOptions = {}) {
@@ -67,6 +75,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   const weaponInk = resolveToken('replay-hud-weapon')
   const magInk = resolveToken('replay-hud-weapon-mag')
   const aimOn = options.aim === true
+  const ownOn = options.own !== false
+  const feedOn = options.killFeed !== false
   const atlas = aimOn
     ? await createAdsOverlayAtlas(adsOverlaysOfDoc(doc), options.frameSize ?? { width: 1920, height: 1080 }, { hostile: !!options.redReticle, load: options.loadSvg })
     : null
@@ -164,7 +174,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     const enemy = resolveToken('team-enemy')
     const { width: w, height: h } = view
     const size = Math.max(19, Math.min(39, 7.7 + h * 0.0287))
-    const ath = readHud(source, frame, locale)
+    const ath = ownOn ? readHud(source, frame, locale) : null
     const score = readScoreHud(source, frame)
     // The game's shield-break flood (`shieldFlood`), first person only, on the scene already in the
     // canvas, before any HUD element: brightened, then multiplied by the team-color tint.
@@ -424,7 +434,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       // layer as the live HUD (under the reticle, over the rest of the HUD).
       if (ath.shieldState) paintDamageArcs(ctx, ath.damageArcs ?? [], { x: w / 2, y: h / 2 }, h, images.get(damageArcUrl()))
     }
-    paintFeed()
+    if (feedOn) paintFeed()
     // THE STACKING OF THE LIVE HUD (`ReplayHud3d`): the kill feed, the score and the shield sit
     // under the ADS overlay (a scope's shade darkens them); the reticle, the place label and the
     // weapon corner sit over it.
@@ -447,7 +457,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       }
     }
     // The place name under the game's motion tracker (`mapCallouts`), bottom left.
-    const place = calloutName(calloutOfLivesAt(options.callouts ?? null, lives.get(xuid), frame), locale)
+    const place = ownOn ? calloutName(calloutOfLivesAt(options.callouts ?? null, lives.get(xuid), frame), locale) : null
     if (place) {
       const fontPx = size * CALLOUT_LABEL.em
       ctx.save()
