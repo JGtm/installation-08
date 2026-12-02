@@ -56,6 +56,7 @@ import { BACK_FACE_NAME } from './backFaces3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
+import { freezeStatic } from './staticMatrices3d'
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timedSync } from './perf3d'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
@@ -227,7 +228,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     host.appendChild(this.labels.domElement)
     this.scene.background = new THREE.Color(SKY_TINT)
     this.scene.fog = new THREE.Fog(SKY_TINT, FOG_NEAR, FOG_FAR)
-    // The scene never moves: without its own update each frame, `freezeStatic` roots are skipped by the matrix walk.
+    // The scene never moves: without its own update each frame, nothing marks the `freezeStatic` roots dirty.
     this.scene.matrixAutoUpdate = false
     this.lighting = new Lighting(this.renderer, this.scene)
     this.camera = new THREE.PerspectiveCamera(verticalFovOf(GAME_FOV_DEFAULT), 1, 0.02, 700)
@@ -1414,15 +1415,6 @@ function layerObjects(root: THREE.Object3D): unknown {
     if (found === null && Array.isArray(o.userData?.levelupObjects)) found = o.userData.levelupObjects
   })
   return found
-}
-
-/**
- * freezeStatic: a root that never moves (the map, a variant layer) gets its world matrices once, and
- * three's per-render matrix walk skips it (Fortress's layer: about ten thousand objects per frame).
- */
-function freezeStatic(root: THREE.Object3D): void {
-  root.updateMatrixWorld(true)
-  root.matrixWorldAutoUpdate = false
 }
 
 /** feetOf: a player's feet in three axes, `drop` below his published origin. */
