@@ -74,9 +74,9 @@ function ScoreBanner({ locale, frame, doc, playWindow, timeLimitMs, meterMask, l
 /**
  * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to his
  * life (shield, damage arcs, reticle, weapon corner, kill popups, place name) is not drawn; the score, the clock
- * and the kill feed are.
+ * and the kill feed are. `killFeed` false (the host draws its own feed) drops the feed and nothing else.
  */
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean }) {
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean }) {
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
   // The held weapon and its zoom level, read by the frame loop below (its range decides the red reticle).
@@ -167,10 +167,11 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const grenadeLabel = ath ? doc.grenadeLabels?.[ath.grenade.rank] : undefined
   const reticleColor = ath?.weaponId && onEnemy ? tokenCssVar('reticle-hostile') : undefined
   const banner = (score && leftSide && rightSide) || !source.score ? <ScoreBanner locale={locale} frame={frame} doc={doc} playWindow={playWindow} timeLimitMs={timeLimitMs} meterMask={meterMask} leftSide={leftSide} rightSide={rightSide} /> : null
+  const feed = killFeed ? <ReplayHudFeed3d fil={fil} locale={locale} nameOfXuid={nameOfXuid} /> : null
   // The levels (`hudLevel`): 2D keeps the score strip, free view adds the kill feed, third person
   // is the full HUD without the aim (reticle, scope masks, Bandit frame), first person is all of it.
   if (hud === 'score') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}>{banner}</div>
-  if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><ReplayHudFeed3d fil={fil} locale={locale} nameOfXuid={nameOfXuid} />{banner}</div>
+  if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}>{feed}{banner}</div>
   const aim = hud === 'full'
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
   const place = followedShown ? calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale) : null
@@ -185,7 +186,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, backdropFilter: `brightness(${flood.exposure})`, WebkitBackdropFilter: `brightness(${flood.exposure})` }} />
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, background: `rgb(${floodTint.join(',')})`, mixBlendMode: 'multiply' }} />
     </>}
-    <ReplayHudFeed3d fil={fil} locale={locale} nameOfXuid={nameOfXuid} />
+    {feed}
     {banner}
     {/* The shield never sits under the player's top strip (its safe inset, `usePlayerChromeInsets`). */}
     {ath?.shieldState && <div style={{ position: 'absolute', top: 'max(8%, calc(var(--bc-chrome-top, 0px) + 6px))', left: '50%', width: 'min(39cqh, 90%)', minWidth: 160, transform: 'translateX(-50%)' }}>

@@ -240,13 +240,25 @@ describe('mountScene', () => {
     expect(calls.some((c) => c.url === '/s/api/matches/m1/mesh/build' && c.method === 'POST')).toBe(true)
   })
 
-  it('gives the standalone defaults when the host sets no list, no minimap choice and no carriers', async () => {
+  it('gives the standalone defaults when the host sets no list, no minimap choice, no kill feed choice and no carriers', async () => {
     serve('ready')
     await act(async () => { handle = mountScene(el, host()) })
     await settle()
     expect(lastProps().players).toBe(NO_PLAYER_FILTER)
     expect(lastProps().minimap).toBe(true)
+    expect(lastProps().killFeed).toBe(true)
     expect(lastProps().carriers).toBe(false)
+  })
+
+  it('hides the scene kill feed when the host draws its own, and applies a later change', async () => {
+    serve('ready')
+    await act(async () => { handle = mountScene(el, host({ killFeed: false })) })
+    await settle()
+    expect(lastProps().killFeed).toBe(false)
+    await act(async () => handle!.update({ killFeed: true }))
+    expect(lastProps().killFeed).toBe(true)
+    await act(async () => handle!.update({ killFeed: false }))
+    expect(lastProps().killFeed).toBe(false)
   })
 
   it('passes the solo, hide and highlight lists, the minimap and the carriers, and applies a later change', async () => {

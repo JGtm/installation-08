@@ -92,6 +92,8 @@ export interface SceneHost {
   highlighted?: string[]
   /** False hides the scene's own corner minimap, for a host that draws its own 2D view. True by default. */
   minimap?: boolean
+  /** False hides the scene's own kill feed, for a host that draws its own. True by default. Read at each `update`. */
+  killFeed?: boolean
   /**
    * True marks, with a diamond over the name tag, each player who carries a power weapon or has a power-up
    * (camouflage, overshield) running. False by default.
@@ -192,6 +194,7 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
       onLoadState={host.onLoadState}
       players={players}
       minimap={host.minimap ?? true}
+      killFeed={host.killFeed ?? true}
       carriers={host.carriers ?? false}
     />
   )
