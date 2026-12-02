@@ -148,6 +148,50 @@ describe('layerBatch3d', () => {
     }
   })
 
+  it('gives a batch the bounds three would measure, without three reading a vertex at the first draw', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      // Scattered coordinates, so that the boxes and spheres are not round numbers.
+      const xyz = new Float32Array(300)
+      let s = 11
+      for (let i = 0; i < xyz.length; i++) {
+        s = (s * 1103515245 + 12345) % 2147483648
+        xyz[i] = (s / 2147483648) * 80 - 40
+      }
+      const position = new THREE.BufferAttribute(xyz, 3)
+      const uv = buffers().uv
+      const a = sharedGeometry(position, uv, 3, 5)
+      const b = sharedGeometry(position, uv, 40, 7)
+      const plain = new THREE.MeshStandardMaterial()
+      const root = new THREE.Group()
+      place(root, a, plain, 0)
+      place(root, b, plain, 10)
+      place(root, a, plain, 20)
+      const batch = batchLayer(root).meshes[0] as THREE.BatchedMesh
+
+      // The reference: three's own lazy measure, on a batch of the same compacted surfaces.
+      const names = Object.keys(batch.geometry.attributes)
+      const compact = [a, b].map((g) => compactGeometry(g, names))
+      const sum = (f: (g: THREE.BufferGeometry) => number) => compact.reduce((n, g) => n + f(g), 0)
+      const reference = new THREE.BatchedMesh(3, sum((g) => g.getAttribute('position').count), sum((g) => g.index!.count), plain)
+      for (const g of compact) reference.addGeometry(g)
+
+      const getX = vi.spyOn(THREE.BufferAttribute.prototype, 'getX')
+      const boxes = [0, 1].map((id) => batch.getBoundingBoxAt(id, new THREE.Box3())!)
+      const spheres = [0, 1].map((id) => batch.getBoundingSphereAt(id, new THREE.Sphere())!)
+      expect(getX).not.toHaveBeenCalled()
+      getX.mockRestore()
+      ;[0, 1].forEach((id) => {
+        const box = reference.getBoundingBoxAt(id, new THREE.Box3())!
+        const sphere = reference.getBoundingSphereAt(id, new THREE.Sphere())!
+        expect([boxes[id].min.toArray(), boxes[id].max.toArray()]).toEqual([box.min.toArray(), box.max.toArray()])
+        expect([spheres[id].center.toArray(), spheres[id].radius]).toEqual([sphere.center.toArray(), sphere.radius])
+      })
+    } finally {
+      info.mockRestore()
+    }
+  })
+
   it('puts the fog cull where the haze leaves under half a color level, and nowhere without fog', () => {
     const d = fogCullDistance(new THREE.FogExp2(0x000000, 0.02))!
     expect(1 - Math.exp(-((0.02 * d) ** 2))).toBeGreaterThan(1 - 1 / 512)

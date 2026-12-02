@@ -34,6 +34,7 @@ import * as THREE from 'three'
 
 import { BACK_FACE_NAME } from './backFaces3d'
 import { isMergedMaterial } from './layeredArrays3d'
+import { tightenBounds } from './mapModel'
 import { clearDrawnBy, drawnBy, markDrawnBy, surfaceFamily } from './surfaceProbe3d'
 
 /** The attributes a merged layered material reads (`layeredArrays3d`). */
@@ -169,6 +170,19 @@ export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[
   return compact
 }
 
+/**
+ * boundedCompact: `compactGeometry` with its bounding box and sphere measured. A batch copies them
+ * (`addGeometry`); without them, three measures each surface at the batch's first draw through its
+ * accessors (`getX`, `fromBufferAttribute`, `expandByPoint`), one call per coordinate. Every vertex
+ * of a compacted surface is one its index reads, and the batch draws it from an exact copy, so
+ * `tightenBounds` gives the box and sphere three would have measured, to the bit.
+ */
+function boundedCompact(g: THREE.BufferGeometry, names: readonly string[]): THREE.BufferGeometry {
+  const compact = compactGeometry(g, names)
+  tightenBounds(compact)
+  return compact
+}
+
 interface Member {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>
   names: string[]
@@ -212,7 +226,7 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
       for (const { mesh, names } of members) {
         if (geometries.has(mesh.geometry)) continue
         const key = `${mesh.geometry.uuid}|${names.join(',')}`
-        const c = compacted.get(key) ?? compacted.set(key, compactGeometry(mesh.geometry, names)).get(key)!
+        const c = compacted.get(key) ?? compacted.set(key, boundedCompact(mesh.geometry, names)).get(key)!
         geometries.set(mesh.geometry, c)
       }
       let vertices = 0
