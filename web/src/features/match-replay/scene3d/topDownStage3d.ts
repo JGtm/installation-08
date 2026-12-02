@@ -38,6 +38,8 @@ const HIDDEN_NAMES = new Set([BACK_FACE_NAME])
 export interface StageRun {
   mapOnly: boolean
   clear?: boolean
+  /** The heights the shading reads for this render; absent, the stage's own (the match's walked heights). */
+  span?: HeightSpan | null
 }
 
 interface Saved {
@@ -103,7 +105,7 @@ export class TopDownStage {
     const states = hidden.map((h) => ({ obj: h.obj, visible: h.obj.visible }))
     for (const h of hidden) h.obj.visible = false
     const restoreLight = this.sunOut()
-    const restoreFlat = flatTopLight(this.span)
+    const restoreFlat = flatTopLight(how.span === undefined ? this.span : how.span)
     try {
       draw()
     } finally {

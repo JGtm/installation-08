@@ -76,6 +76,7 @@ import { ReplayExportScene3d } from './replayExportScene3d'
 import { measureOriginAboveFloor, ReplayCamera3d } from './replayCamera3d'
 import { MapCut3d } from './mapCut3d'
 import type { SceneView3d } from './topDownLogic'
+import type { TopDownImageRequest } from './topDownFrameLogic'
 import { TopDownView3d } from './topDownView3d'
 import type { DeadPose, MarkerPose } from './playerMarkers3d'
 import { clesRigsRejeu } from './riggedWeapons3d'
@@ -720,6 +721,15 @@ export class ReplayScene3d implements Replay3DExportSource {
   setMinimap(on: boolean): void { this.top?.setMinimap(on) }
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
   minimapHit(x: number, y: number): boolean { return this.top?.minimapHit(x, y) ?? false }
+  /**
+   * renderTopDownImage — the map alone from above, in the world rectangle and the pixel size the host asks for
+   * (its own 2D map's calibration), as a PNG or WebP file (`topDownImageExport3d`). Rejects before the match's
+   * map is loaded and for a match that walked nowhere (no top-down view).
+   */
+  renderTopDownImage(req: TopDownImageRequest): Promise<Blob> {
+    if (!this.top) return Promise.reject(new Error('renderTopDownImage: the scene has no top-down view (map not loaded, or no walked point)'))
+    return this.top.renderImage(req)
+  }
   /** The canvas the renderer draws to; the page lays its chrome over it. */
   get canvas(): HTMLCanvasElement { return this.renderer.domElement }
 

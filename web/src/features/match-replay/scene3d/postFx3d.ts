@@ -125,7 +125,7 @@ export interface PassCost { calls: number; triangles: number }
 export const GRADE_GAIN = [0.93, 1.02, 1.07]
 
 /** Grade pass: multiplies the screen color by `GRADE_GAIN`. */
-const shaderGrade = {
+export const shaderGrade = {
   name: 'Grade',
   uniforms: {
     tDiffuse: { value: null },
