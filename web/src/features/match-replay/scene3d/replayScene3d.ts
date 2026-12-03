@@ -20,7 +20,7 @@
  */
 import * as THREE from 'three'
 import { markStep, newProfile } from './renderProfile3d'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
@@ -41,6 +41,7 @@ import { viewGripOf } from './viewGrip3d'
 import { BODY_CENTER, EYE_HEIGHT } from './body3d'
 import { placeTag } from './nameTags3d'
 import { FreeFly } from './freeFly3d'
+import { SceneOrbitControls } from './orbitControls3d'
 import { attachRenderer, detachRenderer, getSessionKtx2Loader } from './sessionRenderer3d'
 import { farthestCorner, Lighting } from './lighting'
 import { PadGlow3d } from './padGlow3d'
@@ -232,7 +233,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.scene.matrixAutoUpdate = false
     this.lighting = new Lighting(this.renderer, this.scene)
     this.camera = new THREE.PerspectiveCamera(verticalFovOf(GAME_FOV_DEFAULT), 1, 0.02, 700)
-    this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
+    this.orbit = new SceneOrbitControls(this.camera, this.renderer.domElement)
     this.orbit.enabled = false
     this.post = buildPostFx(this.renderer, this.scene, this.camera)
     this.gpu = new GpuTimer(this.renderer)
@@ -524,6 +525,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.remeasureFloorDrop()
     this.top?.sync(this.ciel, this.mapRoots())
     this.lighting.releaseLayer(layer.surfaces)
+    // The layer stays in the session cache: the glow entries of this scene's probe copies leave it.
+    layer.glowAnimation.resetCopies()
     this.padGlow?.setObjects(null)
   }
 
@@ -1146,8 +1149,15 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (this.ciel) { this.scene.remove(this.ciel); this.ciel.geometry.dispose(); this.ciel.material.dispose(); this.ciel = null }
     // The map itself is session-cached by its served path (`sessionAssetCache3d`): only removed from
     // this scene, not disposed — the caller (`Replay3DView`) releases its hold, which disposes it
-    // only when evicted.
-    if (this.model) this.scene.remove(this.model.root)
+    // only when evicted. What this scene put on it goes with the scene: the batch, the probe parts
+    // and copies, the glow entries of those copies; the map waiting in the cache keeps nothing of
+    // this match.
+    if (this.model) {
+      this.model.unbatchDraws()
+      this.lighting.releaseLayer(this.model.surfaces)
+      this.model.glowAnimation.resetCopies()
+      this.scene.remove(this.model.root)
+    }
     this.model = null // no map: a layer arriving after release is refused (`attachLayer`)
     this.top = null
     this.doc = null

@@ -160,6 +160,12 @@ export interface MapModel extends SurfaceModel {
    * surface split between probes is drawn one mesh per part, merge or not.
    */
   batchDraws(): void
+  /**
+   * unbatchDraws releases the batch `batchDraws` made (its meshes and their own index copies), the
+   * surfaces drawing themselves again: a scene that lets go of a session-cached map calls it, so the
+   * map waiting in the cache keeps neither that scene's batch nor its probe materials.
+   */
+  unbatchDraws(): void
 }
 
 type Step = 'materials' | 'index'
@@ -314,8 +320,13 @@ export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, kt
       unbatch?.()
       unbatch = batchLayered(merge, model.surfaces, tightenBounds)
     },
+    unbatchDraws() {
+      unbatch?.()
+      unbatch = null
+    },
     dispose() {
       unbatch?.()
+      unbatch = null
       baked?.dispose()
       ciel?.texture?.dispose()
       model.dispose()
