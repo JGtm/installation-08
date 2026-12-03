@@ -14,6 +14,7 @@
  * Not drawn: the outline's distance fade and its inline.
  */
 import * as THREE from 'three'
+import { sharedResource } from './sharedResources3d'
 
 /** The outline's color (`ostd` 229d13f3 root +0x24, display RGB). */
 export const PICKUP_OUTLINE_COLOR: readonly [number, number, number] = [0.575, 0.761, 0.848]
@@ -78,11 +79,11 @@ function pushOf(object: THREE.Object3D): number {
   return 0
 }
 
-let material: THREE.ShaderMaterial | null = null
-
-/** outlineMaterial: the one hull material every outlined item shares (its push set per draw). */
-function outlineMaterial(): THREE.ShaderMaterial {
-  if (material) return material
+/**
+ * outlineMaterial: the one hull material every outlined item shares (its push set per draw), made on
+ * first use and released with the session (`sharedResources3d`).
+ */
+const outlineMaterial = sharedResource(() => {
   const m = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms, side: THREE.BackSide, toneMapped: false })
   m.onBeforeRender = (renderer, _scene, _camera, _geometry, object) => {
     renderer.getDrawingBufferSize(size)
@@ -90,9 +91,8 @@ function outlineMaterial(): THREE.ShaderMaterial {
     uniforms.uPush.value = pushOf(object)
     m.uniformsNeedUpdate = true
   }
-  material = m
   return m
-}
+})
 
 /** addPickupOutline gives every mesh of `model` its outline hull (once; a second call is a no-op). */
 export function addPickupOutline(model: THREE.Object3D): void {

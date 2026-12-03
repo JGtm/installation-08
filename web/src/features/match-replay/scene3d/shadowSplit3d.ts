@@ -15,7 +15,9 @@
  * It replaces `renderer.shadowMap.render` on the renderer (the stock pass still runs inside it):
  * the work stays inside `renderer.render`, where three's render state, matrices and skeletons are
  * ready. Any other call (another scene, other shadow lights, nothing static yet, `split` off) goes
- * to the stock pass unchanged.
+ * to the stock pass unchanged. `dispose` puts the stock pass back: the renderer is the session's,
+ * shared by every scene, and a replacement left on it kept this split, and through it the whole
+ * scene it drew, for as long as the renderer lived (each new scene then wrapping the last one's).
  */
 import * as THREE from 'three'
 
@@ -40,6 +42,8 @@ export class ShadowSplit {
   private readonly scene: THREE.Scene
   private readonly sun: THREE.DirectionalLight
   private readonly stock: ShadowRender
+  /** The shadow map's own pass, as found, and the one this split put in its place; null without a shadow pass. */
+  private readonly swap: { stock: ShadowRender; installed: ShadowRender } | null
   private statics: THREE.Object3D[] = []
   private readonly staticSet = new Set<THREE.Object3D>()
   private kept: THREE.WebGLRenderTarget | null = null
@@ -59,7 +63,13 @@ export class ShadowSplit {
     const stock = shadowMap.render
     // A stand-in renderer (tests) without a shadow pass: nothing to split.
     this.stock = typeof stock === 'function' ? stock.bind(shadowMap) : () => {}
-    if (typeof stock === 'function') shadowMap.render = (lights, s, camera) => this.render(lights, s, camera)
+    if (typeof stock === 'function') {
+      const installed: ShadowRender = (lights, s, camera) => this.render(lights, s, camera)
+      shadowMap.render = installed
+      this.swap = { stock, installed }
+    } else {
+      this.swap = null
+    }
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3))
     const material = new THREE.ShaderMaterial({
@@ -91,6 +101,8 @@ export class ShadowSplit {
   }
 
   dispose(): void {
+    const shadowMap = this.renderer.shadowMap as THREE.WebGLShadowMap & { render?: ShadowRender }
+    if (this.swap && shadowMap.render === this.swap.installed) shadowMap.render = this.swap.stock
     this.kept?.dispose()
     this.kept = null
     this.quad.geometry.dispose()
