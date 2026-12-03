@@ -30,6 +30,7 @@ import { ARMOR_INDEX_SCHEMAS, type ArmorIndex } from './armorPlan3d'
 import { fetchMesh } from './meshFetch'
 import { withMeshopt } from './meshoptGeometry3d'
 import { surfaceModelBytes } from './sessionResourceBytes3d'
+import { releaseTexture } from './textureRelease3d'
 import { prepareModel } from './weaponModels3d'
 
 /** Simultaneous GLB downloads, at most. */
@@ -227,7 +228,7 @@ function disposeScene(root: THREE.Object3D): void {
       mat.dispose()
     }
   })
-  for (const t of textures) t.dispose()
+  for (const t of textures) releaseTexture(t)
 }
 
 /**

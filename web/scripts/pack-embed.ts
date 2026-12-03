@@ -86,6 +86,8 @@ time from \`assets/\` beside the module; the host must serve them from the same 
 
 Use: \`import('${PACKAGE_NAME}')\` then \`mountScene(el, host)\`. \`host.document\` is the replay
 document exactly as the server serves it (\`ServedReplayDocument\`): the scene prepares it itself.
+\`releaseSceneSession()\` frees what the scene keeps between two openings (cache, renderer, WebGL
+context, decoding workers), for a host page that leaves the scene for good.
 `
 }
 

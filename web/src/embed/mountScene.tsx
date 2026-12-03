@@ -30,6 +30,7 @@ import type { SceneView3d } from '@/features/match-replay/scene3d/topDownLogic'
 import { playerFilterOf } from '@/features/match-replay/scene3d/playerVisibility3d'
 import { sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
+import { disposeSessionRenderer } from '@/features/match-replay/scene3d/sessionRenderer3d'
 import { Replay3DView } from '@/features/match-replay/ui/Replay3DView'
 import { setServerBase, serverUrl } from '@/lib/api/client'
 import { meshUrl, type MeshQuality } from '@/lib/api/standalone'
@@ -243,8 +244,36 @@ export function mountScene(el: HTMLElement, host: SceneHost): SceneHandle {
       root = null
       mounted = false
       drainStaleUpdates()
+      if (releaseOnUnmount) releaseSession()
     },
   }
+}
+
+/** A release asked while a scene was mounted: done when that scene unmounts (`releaseSceneSession`). */
+let releaseOnUnmount = false
+
+/**
+ * releaseSceneSession frees everything the scene keeps from one opening to the next: the session
+ * cache (maps, variant layers, model libraries; their geometries and textures disposed, their
+ * decoded pictures closed), the shared renderer and its WebGL context, and the KTX2 decoding
+ * workers. A host calls it when the page leaves the scene for good (not on a switch between its 2D
+ * and 3D views). The next `mountScene` works as the first did and loads everything again.
+ *
+ * Called while a scene is mounted (a host page's own cleanup may run before the cleanup that
+ * unmounts the scene), the release waits for that scene's `unmount`.
+ */
+export function releaseSceneSession(): void {
+  if (mounted) {
+    releaseOnUnmount = true
+    return
+  }
+  releaseSession()
+}
+
+function releaseSession(): void {
+  releaseOnUnmount = false
+  sessionAssetCache.clear()
+  disposeSessionRenderer()
 }
 
 /**

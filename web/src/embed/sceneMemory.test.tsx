@@ -24,17 +24,18 @@ import { replay3DExportEntry } from '@/features/match-replay/export/replay3dExpo
 import { GlowAnimator } from '@/features/match-replay/scene3d/glowAnimation3d'
 import type { MapModel } from '@/features/match-replay/scene3d/mapModel'
 import { cachedWeaponModels, sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
+import { getSessionKtx2Loader, getSessionRenderer } from '@/features/match-replay/scene3d/sessionRenderer3d'
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { serverUrl } from '@/lib/api/client'
 import { installFakeWebgl } from '@/test/fakeWebgl'
 
-import { mountScene, type PageAction3dInputs, type ServedReplayDocument } from './index'
+import { mountScene, releaseSceneSession, type PageAction3dInputs, type ServedReplayDocument } from './index'
 
 v8.setFlagsFromString('--expose_gc')
 const gc = vm.runInNewContext('gc') as () => void
 
 /** The maps the mocked loader made, each with what the tests read of it. */
-const maps = vi.hoisted(() => ({ made: [] as { unbatched: number; glow: { size: number } }[] }))
+const maps = vi.hoisted(() => ({ made: [] as { unbatched: number; disposed: number; glow: { size: number } }[] }))
 
 /** A small map: four boxes, a glow animator with no entry of its own (its baseline is empty). */
 function smallMap(): MapModel {
@@ -48,14 +49,14 @@ function smallMap(): MapModel {
   }
   const glowAnimation = new GlowAnimator()
   glowAnimation.markBaseline()
-  const record = { unbatched: 0, glow: glowAnimation }
+  const record = { unbatched: 0, disposed: 0, glow: glowAnimation }
   maps.made.push(record)
   return {
     root, pickables: surfaces, seeThrough: [], surfaces, glowAnimation, bvhUpload: null,
     ciel: null, sunStrength: 1, sunColor: null, sun: null, baked: null,
     batchDraws: () => {},
     unbatchDraws: () => { record.unbatched++ },
-    dispose: () => {},
+    dispose: () => { record.disposed++ },
   }
 }
 
@@ -288,5 +289,64 @@ describe('a closed scene in a host page', () => {
   it('caps the session cache at the host page cap', async () => {
     await openAndClose(servedDocument())
     expect(sessionAssetCache.cap).toBe(HOST_PAGE_CACHE_CAP_BYTES)
+  }, 30_000)
+})
+
+describe('releaseSceneSession', () => {
+  /** Fake decoding workers put in the session KTX2 loader's pool (jsdom starts none). */
+  function fakeWorkers(count: number): { terminate: ReturnType<typeof vi.fn> }[] {
+    const pool = (getSessionKtx2Loader() as unknown as { workerPool: { workers: unknown[] } }).workerPool
+    const workers = Array.from({ length: count }, () => ({ terminate: vi.fn(), postMessage: vi.fn(), addEventListener: vi.fn() }))
+    pool.workers.push(...workers)
+    return workers
+  }
+
+  it('frees the cache, the renderer and its context, and the decoding workers', async () => {
+    await openAndClose(servedDocument())
+    const weapons = cachedWeaponModels(serverUrl('/s/api/weapons'))!
+    const weaponsDispose = vi.spyOn(weapons, 'dispose')
+    const renderer = getSessionRenderer()
+    const rendererDispose = vi.spyOn(renderer, 'dispose')
+    const contextLoss = vi.spyOn(renderer, 'forceContextLoss')
+    const workers = fakeWorkers(3)
+    expect(sessionAssetCache.size).toBeGreaterThan(0)
+    releaseSceneSession()
+    expect(sessionAssetCache.size).toBe(0)
+    expect(sessionAssetCache.totalBytes).toBe(0)
+    expect(maps.made[0].disposed).toBe(1)
+    expect(weaponsDispose).toHaveBeenCalledTimes(1)
+    expect(rendererDispose).toHaveBeenCalledTimes(1)
+    expect(contextLoss).toHaveBeenCalledTimes(1)
+    for (const worker of workers) expect(worker.terminate).toHaveBeenCalledTimes(1)
+    expect(renderer.domElement.isConnected).toBe(false)
+  }, 30_000)
+
+  it('lets the next opening work, loading everything again on a new renderer', async () => {
+    await openAndClose(servedDocument())
+    const before = getSessionRenderer()
+    releaseSceneSession()
+    const again = await openAndClose(servedDocument())
+    expect(again.load).toBe('ready')
+    expect(maps.made).toHaveLength(2)
+    expect(getSessionRenderer()).not.toBe(before)
+    expect(await collected(again.scene!)).toBe(true)
+  }, 30_000)
+
+  it('waits for the mounted scene to unmount (a host page cleans up before its scene does)', async () => {
+    const handle = mountScene(el, {
+      serverBase: '/s', matchId: 'm1', document: servedDocument(), frameRef: { current: 3 }, followedXuid: 'xuid-1',
+      cameraMode: 'fp', view: '3d', quality: 'standard', locale: 'en', action: ACTION,
+    })
+    expect(await untilReady()).toBe('ready')
+    const renderer = getSessionRenderer()
+    const rendererDispose = vi.spyOn(renderer, 'dispose')
+    releaseSceneSession()
+    // Still mounted: nothing is pulled from under the live scene.
+    expect(rendererDispose).not.toHaveBeenCalled()
+    expect(maps.made[0].disposed).toBe(0)
+    act(() => handle.unmount())
+    expect(rendererDispose).toHaveBeenCalledTimes(1)
+    expect(maps.made[0].disposed).toBe(1)
+    expect(sessionAssetCache.size).toBe(0)
   }, 30_000)
 })

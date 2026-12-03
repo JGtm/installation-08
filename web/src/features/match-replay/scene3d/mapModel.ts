@@ -40,6 +40,7 @@ import { readPlacedLights } from './placedLights'
 import { sunAngles } from './probes3d'
 import { buildShadowProxies } from './shadowProxy3d'
 import { tagSurface } from './surfaceProbe3d'
+import { releaseTexture } from './textureRelease3d'
 import { float32Positions, plainIndex, type Float32Positions } from './vertexRead3d'
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree
@@ -328,7 +329,7 @@ export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, kt
       unbatch?.()
       unbatch = null
       baked?.dispose()
-      ciel?.texture?.dispose()
+      if (ciel?.texture) releaseTexture(ciel.texture)
       model.dispose()
     },
   }
@@ -813,7 +814,7 @@ async function indexSurfaces({ scene, groups, owned, glowAnimation }: Prepared, 
       }
       for (const m of owned) {
         const layerTextures = (m.userData.textures ?? []) as THREE.Texture[]
-        for (const v of [...Object.values(m), ...layerTextures]) if (v instanceof THREE.Texture) v.dispose()
+        for (const v of [...Object.values(m), ...layerTextures]) if (v instanceof THREE.Texture) releaseTexture(v)
         m.dispose()
       }
     },
