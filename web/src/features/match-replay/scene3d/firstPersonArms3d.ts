@@ -27,6 +27,7 @@ import { recoilPivot, applyRigRecoil } from './firstPersonRecoil3d'
 import { fpCableStart } from './grapple3d_logic'
 import { CamouflageRig3d } from './camouflageRig3d'
 import { withKtx2 } from './ktx2Textures3d'
+import { releaseTexture } from './textureRelease3d'
 
 // The barrel's muzzle: in the holder's frame (`muzzle`, `axis`, for `muzzleView`) and, to follow the
 // animated rig, in the LOCAL frame of the object carrying it (`localHolder` / `point` / `localAxis`).
@@ -485,7 +486,7 @@ export class FirstPersonArms3d {
       if (!(object instanceof THREE.Mesh)) return
       object.geometry.dispose()
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
-        for (const value of [...Object.values(material), ...Object.values(material.userData.armorMaps ?? {})]) if (value instanceof THREE.Texture) value.dispose()
+        for (const value of [...Object.values(material), ...Object.values(material.userData.armorMaps ?? {})]) if (value instanceof THREE.Texture) releaseTexture(value)
         material.dispose()
       }
     })

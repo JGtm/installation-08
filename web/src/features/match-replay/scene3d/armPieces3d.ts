@@ -23,6 +23,7 @@ import { rawMaps } from './armorLibrary3d'
 import { isArmMaterial, paintArmMaterial } from './firstPersonArms3d'
 import { ARMURE_NEUTRE, RUGOSITE_ARMURE_NEUTRE } from './armorMaterial3d'
 import { withKtx2 } from './ktx2Textures3d'
+import { releaseTexture } from './textureRelease3d'
 
 /** The arm bone skeleton (80 names) shared by pieces and rigs. */
 export interface ArmSkeleton {
@@ -203,7 +204,7 @@ export class ArmPieces3d {
       object.geometry.dispose()
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         for (const value of [...Object.values(material), ...Object.values(material.userData.armorMaps ?? {})]) {
-          if (value instanceof THREE.Texture) value.dispose()
+          if (value instanceof THREE.Texture) releaseTexture(value)
         }
         material.dispose()
       }
