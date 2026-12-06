@@ -112,7 +112,24 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-home { position: relative; display: grid; grid-template-columns: minmax(320px, 26vw) 1fr; gap: 4vw; align-items: center; }
 .bc-home .bc-row { padding: 16px 26px 16px 30px; }
 /* The app's wordmark above the main menu, like a game's title screen. */
-.bc-home-logo { display: block; width: 100%; height: auto; margin: 0 0 4vh -2%; filter: drop-shadow(0 6px 18px rgb(0 0 0 / 0.55)); user-select: none; pointer-events: none; }
+.bc-home-logo { display: block; width: 100%; margin: 0 0 4vh -2%; filter: drop-shadow(0 6px 18px rgb(0 0 0 / 0.55)); user-select: none; pointer-events: none; }
+/* The placeholder wordmark (HindsightWordmark): the ring-and-spire top of the 2172 x 724 image,
+ * cropped by the box's aspect ratio, then the name and tagline as text. Text sizes are in
+ * container units so they scale with the mark exactly as the image did and never overflow. */
+.bc-wordmark {
+  /* The kept image height in source pixels (of 724): the ring and spire end at y 463 and the
+     lettering starts at y 482. Adjust this one value to move the crop. */
+  --bc-wordmark-ring-height: 468;
+  container-type: inline-size; text-align: center; }
+.bc-wordmark-ring { width: 100%; aspect-ratio: 2172 / var(--bc-wordmark-ring-height); overflow: hidden; }
+.bc-wordmark-ring img { display: block; width: 100%; height: auto; }
+.bc-wordmark-name { margin-top: 1.6cqi; padding-left: 0.42em; font-family: var(--display); font-weight: 600; font-size: 11cqi;
+  line-height: 1; letter-spacing: 0.42em; text-transform: uppercase; white-space: nowrap; color: var(--ink); }
+.bc-wordmark-rule { width: 72%; height: 1px; margin: 2.2cqi auto 0;
+  background: linear-gradient(90deg, transparent, var(--air-hot) 30%, var(--air-hot) 70%, transparent); }
+.bc-wordmark-tagline { margin-top: 2cqi; padding-left: 0.32em; font-family: var(--display); font-size: clamp(8px, 2.9cqi, 40px);
+  letter-spacing: 0.32em; text-transform: uppercase; white-space: nowrap; color: var(--ink-dim); }
+.bc-wordmark-dot { color: var(--air-hot); }
 .bc-home .bc-row .bc-name { font-size: 26px; }
 .bc-home .bc-row .bc-sub { font-size: 13px; }
 .bc-home .bc-feature { display: flex; flex-direction: column; align-items: flex-start; justify-self: end; width: min(100%, 118vh); }

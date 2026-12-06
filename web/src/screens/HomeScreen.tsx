@@ -32,6 +32,7 @@ import { FirstRunPanel } from './FirstRunPanel'
 import { HomeCredits } from './HomeCredits'
 import { useFirstRunProgress } from './useFirstRunProgress'
 import { FocusList } from '../ui/FocusList'
+import { HindsightWordmark } from '../ui/HindsightWordmark'
 import { Plate } from '../ui/Plate'
 import { RingBackdrop } from '../ui/RingBackdrop'
 import { Screen } from '../ui/Screen'
@@ -176,7 +177,7 @@ export function HomeScreen() {
         {mode === 'desk' && (
           <>
             <div>
-              <img className="bc-home-logo" src="/installation-08-wordmark.png" alt="Installation 08" />
+              <HindsightWordmark className="bc-home-logo" />
               <div className="bc-eyebrow">Main menu</div>
               <div className="bc-menu">
                 <FocusList
