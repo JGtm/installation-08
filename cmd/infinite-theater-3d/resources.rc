@@ -19,10 +19,10 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "Installation 08"
+            VALUE "FileDescription", "Hindsight"
             VALUE "FileVersion", "0.1.0-dev"
             VALUE "LegalCopyright", "Licensed under AGPL-3.0; see NOTICE.md."
-            VALUE "ProductName", "Installation 08"
+            VALUE "ProductName", "Hindsight"
             VALUE "ProductVersion", "0.1.0-dev"
         END
     END

@@ -20,7 +20,7 @@
  * Browser: Playwright's own Chromium (headless) on ONE persistent profile under %TEMP%, never a
  * fresh profile per run (see the global rule on launching Chrome from scripts).
  *
- *   node scripts/release-check.mjs --exe <installation-08.exe> [--data <dir>] [--match <id>]
+ *   node scripts/release-check.mjs --exe <hindsight.exe> [--data <dir>] [--match <id>]
  *     [--timeout-s 240]
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -45,7 +45,7 @@ function parseArgs(argv) {
     else if (k === '--timeout-s') { out.timeoutS = Number(v); i++ }
     else throw new Error(`unknown argument ${k}`)
   }
-  if (!out.exe) throw new Error('--exe <installation-08.exe> is required')
+  if (!out.exe) throw new Error('--exe <hindsight.exe> is required')
   out.data ??= join(process.env.LOCALAPPDATA ?? '', 'infinite-theater-3d', 'data')
   return out
 }

@@ -11,7 +11,7 @@ import (
 	"runtime/debug"
 )
 
-const usage = `usage: installation-08 <command> [flags]
+const usage = `usage: hindsight <command> [flags]
 
   login [--client-id <id>] [--data <dir>]
   logout [--data <dir>]

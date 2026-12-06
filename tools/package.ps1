@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 <#
 .SYNOPSIS
-    Builds the packaged Installation 08: one self-contained Windows exe with the
+    Builds the packaged Hindsight: one self-contained Windows exe with the
     web viewer embedded, plus a release zip.
 
 .DESCRIPTION
@@ -12,15 +12,15 @@
     static MinGW link (no libwinpthread-1.dll on the user's machine), and writes under
     dist\:
 
-        dist\installation-08-<version>-windows-amd64\
-            installation-08.exe
+        dist\hindsight-<version>-windows-amd64\
+            hindsight.exe
             LICENSE
             NOTICE.md
             README.md
             docs\KNOWN-ISSUES.md
             docs\CHANGELOG.md
             <third-party license texts from third_party\>
-        dist\installation-08-<version>-windows-amd64.zip
+        dist\hindsight-<version>-windows-amd64.zip
         dist\SHA256SUMS.txt          (one SHA-256 per release file; also lists the installer with -Installer)
 
     Before the zip, the load check (web\scripts\release-check.mjs) runs the new exe on this
@@ -94,9 +94,9 @@ if (Test-Path $srcAssets) {
 # --- 4. The packaged binary: embed tag, version, no debug info, static MinGW link.
 $outDir = if ($OutDir) { $OutDir } else { Join-Path $repo 'dist' }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-# The exe takes the app's name; the Go package folder (cmd\infinite-theater-3d), the module
+# The exe takes the app's name (installation-08.exe before the Hindsight rename); the Go package folder (cmd\infinite-theater-3d), the module
 # path and the data folder (%LOCALAPPDATA%\infinite-theater-3d) keep the old one.
-$exeName = 'installation-08.exe'
+$exeName = 'hindsight.exe'
 $exe = Join-Path $outDir $exeName
 Push-Location $repo
 try {
@@ -137,7 +137,7 @@ if (-not $SkipLoadCheck) {
 }
 
 # --- 5. The release folder and the zip.
-$name = "installation-08-$Version-windows-amd64"
+$name = "hindsight-$Version-windows-amd64"
 $pkgDir = Join-Path $outDir $name
 New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
 Get-ChildItem -LiteralPath $pkgDir -File | Remove-Item
@@ -167,7 +167,7 @@ Compress-Archive -Path $pkgDir -DestinationPath $zip
 # --- 6. The installer (only with -Installer): compile tools\installer.iss with Inno
 # Setup 6 (ISCC.exe), found on PATH first, then the usual per-user and system install
 # locations. The script takes the version and the release folder as /D defines; the
-# output lands in the output folder (/O, dist\ by default) as installation-08-<version>-setup.exe.
+# output lands in the output folder (/O, dist\ by default) as hindsight-<version>-setup.exe.
 if ($Installer) {
     $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
     if (-not $iscc) {
@@ -185,7 +185,7 @@ if ($Installer) {
     Write-Host "Compiling installer with $iscc ..."
     & $iscc "/DVersion=$Version" "/DPackageDir=$pkgDir" "/O$outDir" (Join-Path $scriptDir 'installer.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
-    $setup = Join-Path $outDir "installation-08-$Version-setup.exe"
+    $setup = Join-Path $outDir "hindsight-$Version-setup.exe"
     if (-not (Test-Path $setup)) { throw "installer was not produced: $setup" }
 }
 

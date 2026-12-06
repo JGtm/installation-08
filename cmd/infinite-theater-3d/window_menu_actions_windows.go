@@ -47,7 +47,7 @@ func showCheckUpdates() {
 	case info.Err != "":
 		messageBoxText("Could not check for updates: " + info.Err)
 	case info.Newer:
-		if yesNoBox("Installation 08 " + info.Latest + " is available. You have " + info.Current + ".\n\nOpen the download page?") {
+		if yesNoBox(appDisplayName + " " + info.Latest + " is available. You have " + info.Current + ".\n\nOpen the download page?") {
 			if err := openBrowser(info.URL); err != nil {
 				messageBoxText(err.Error())
 			}

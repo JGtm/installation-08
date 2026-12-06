@@ -46,7 +46,7 @@ func checkForUpdate(ctx context.Context, client *http.Client, api, current strin
 		return info
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Installation08/"+current)
+	req.Header.Set("User-Agent", "Hindsight/"+current)
 	resp, err := client.Do(req)
 	if err != nil {
 		info.Err = err.Error()

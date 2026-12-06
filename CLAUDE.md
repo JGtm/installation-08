@@ -9,7 +9,7 @@ Before searching for files with Glob/Grep, check docs/sys/lookup.json — a conc
 
 ## Test builds
 
-Jordan's test build is `dist\installation-08.exe` (gitignored), built from `main` and replaced in place by each build. If the app is running, move the old file aside to `installation-08.exe~` first. No zips, no per-version folders, no `.old` copies, and never `P:\documents\levelup-3d`.
+Jordan's test build is `dist\hindsight.exe` (gitignored), built from `main` and replaced in place by each build. If the app is running, move the old file aside to `hindsight.exe~` first. Builds from before the Hindsight rename (2026-12-05) are `installation-08.exe`. No zips, no per-version folders, no `.old` copies, and never `P:\documents\levelup-3d`.
 
 ## Testing: targeted only, never full
 
