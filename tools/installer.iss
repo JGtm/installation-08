@@ -14,7 +14,7 @@
 
 #define MyAppName "Hindsight"
 #define MyAppPublisher "llampwall"
-#define MyAppURL "https://github.com/llampwall/installation-08"
+#define MyAppURL "https://github.com/llampwall/hindsight"
 #define MyAppExeName "hindsight.exe"
 ; Fixed for all versions of this installer: updates are detected by this id, not by the
 ; folder name.
