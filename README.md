@@ -1,10 +1,14 @@
-<h1 align="center">
-  <img src="assets/icon/installation-08-wordmark.png" alt="Installation 08" width="640">
-</h1>
+<p align="center">
+  <img src="assets/icon/hindsight-mark-placeholder.png" alt="Hindsight mark" width="640">
+</p>
+<h1 align="center">Hindsight</h1>
+<p align="center">Replay · Analysis · Simulation</p>
+
+Formerly Installation 08.
 
 Rewatch your Halo Infinite matches in full 3D, on your own PC.
 
-Pick a recent match, and Installation 08 rebuilds it: the real map from your installed game,
+Pick a recent match, and Hindsight rebuilds it: the real map from your installed game,
 every Spartan in their own armor and coatings, their weapons, grenades and equipment, the kill
 feed, the HUD, and the match's sounds. Then you can watch it from anyone's eyes, over their
 shoulder, or from a free camera anywhere on the map, and export the moment to a video.
@@ -42,7 +46,7 @@ anywhere.
 
 ### Run it
 
-1. Download the release zip, unzip it anywhere, and double-click `installation-08.exe`.
+1. Download the release zip, unzip it anywhere, and double-click `hindsight.exe`.
    It starts a small local server and opens the viewer in its own window.
 
    The app is not code-signed, so the first time Windows shows **"Windows protected your PC"**.
@@ -76,7 +80,7 @@ Each release comes with a `SHA256SUMS` file. To confirm your zip is the one that
 hash it and compare the result with its line in that file:
 
 ```powershell
-Get-FileHash .\installation-08-<version>-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\hindsight-<version>-windows-amd64.zip -Algorithm SHA256
 ```
 
 ## Watching a replay
@@ -123,7 +127,7 @@ cd ..
 tools\package.ps1 -Version my-build
 ```
 
-The result is in `dist\`: the same single `installation-08.exe` the release ships (with the
+The result is in `dist\`: the same single `hindsight.exe` the release ships (with the
 viewer built in), its folder and a zip. Run it exactly like the downloaded release. The first
 compile takes a few minutes. Your build won't be byte-for-byte identical to the published
 release, because the version name is baked in.
