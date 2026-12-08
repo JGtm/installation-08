@@ -126,6 +126,12 @@ function newWeaponCoatLibrary(base: string): ArmorLibrary {
 
 export interface Replay3DViewProps {
   meshPath: string
+  /**
+   * What identifies the map in the session cache, apart from where it is loaded from: the served path is per
+   * match, so a host that knows the map (and its quality) gives a key shared by every match on it. Absent, the
+   * cache keeps the map under `meshPath`, one entry per match as before. The download always uses `meshPath`.
+   */
+  mapCacheKey?: string
   /** The variant's object layer, placed on the map once loaded; null with no layer. */
   variantPath: string | null
   /** True while the server still checks or builds the variant layer: the load waits for it, unless `variantBuilding`. */
@@ -184,7 +190,7 @@ export interface Replay3DViewProps {
 }
 
 export function Replay3DView({
-  meshPath, variantPath, variantPending = false, variantBuilding = false, variantPreviewPath = null, variantProgress, variantModes, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
+  meshPath, mapCacheKey, variantPath, variantPending = false, variantBuilding = false, variantPreviewPath = null, variantProgress, variantModes, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -195,6 +201,7 @@ export function Replay3DView({
   // The scene whose map is placed: what the variant layer waits for before loading.
   const [mapScene, setMapScene] = useState<ReplayScene3d | null>(null)
   // One progress per map and document: the loaders report into it, the view shows its snapshot.
+  const mapIdentity = mapCacheKey ?? meshPath
   const progress = useMemo(() => new LoadProgress3d(), [meshPath, doc])
   useEffect(() => { if (variantPending) progress.variantBuilding(variantProgress) }, [progress, variantPending, variantProgress])
   const [load, setLoad] = useState<LoadState>(() => progress.snapshot())
@@ -297,10 +304,10 @@ export function Replay3DView({
     const onStep = (step: 'materials' | 'index', done = 0, total = 0) => {
       if (alive) progress.step(step === 'materials' ? 'decode' : 'index', done, total)
     }
-    const mapKey = mapModelKey(meshPath)
+    const mapKey = mapModelKey(mapIdentity)
     void (async () => {
       try {
-        let model = cachedMapModel(meshPath)
+        let model = cachedMapModel(mapIdentity)
         // Packs the freshly built ray index to store server-side, once the map is shown; stays
         // null on a cache hit (the cached model's own index was already good) and when a used
         // sidecar matched (`loadMapModel`'s `bvhUpload` is then null too).
@@ -328,7 +335,7 @@ export function Replay3DView({
           }
           progress.finish('decode')
           progress.finish('index')
-          storeMapModel(meshPath, model)
+          storeMapModel(mapIdentity, model)
           packBvhUpload = model.bvhUpload
         }
         sessionAssetCache.acquire(mapKey)
@@ -368,7 +375,7 @@ export function Replay3DView({
       scene.dispose()
       sessionAssetCache.release(mapKey)
     }
-  }, [meshPath, doc, progress])
+  }, [meshPath, mapIdentity, doc, progress])
   const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress, variantBuilding, variantPreviewPath, variantModes)
   const spartansQuery = useReplaySpartans(armor)
   const spartans = spartansQuery.data

@@ -27,7 +27,7 @@ import { serverUrl } from '@/lib/api/client'
 import { installFakeWebgl } from '@/test/fakeWebgl'
 import { collected, hostOf, serve, servedDocument, untilReady } from '@/test/sceneHarness'
 
-import { mountScene, releaseSceneSession, type ServedReplayDocument } from './index'
+import { mountScene, releaseSceneSession, type SceneHost, type ServedReplayDocument } from './index'
 
 /** The maps the mocked loader made, each with what the tests read of it. */
 const maps = vi.hoisted(() => ({ made: [] as { unbatched: number; disposed: number; glow: { size: number } }[] }))
@@ -118,8 +118,8 @@ let el: HTMLElement
  * openAndClose mounts the scene on `served`, waits for it to load, and unmounts it. Its own
  * function, so that nothing of the scene stays on the test's stack: only the weak reference leaves.
  */
-async function openAndClose(served: ServedReplayDocument): Promise<{ load: string | undefined; scene: WeakRef<object> | null; graph: WeakRef<object> | null; control: WeakRef<object> }> {
-  const handle = mountScene(el, hostOf(served))
+async function openAndClose(served: ServedReplayDocument, host: Partial<SceneHost> = {}): Promise<{ load: string | undefined; scene: WeakRef<object> | null; graph: WeakRef<object> | null; control: WeakRef<object> }> {
+  const handle = mountScene(el, { ...hostOf(served), ...host })
   const load = await untilReady()
   const source = replay3DExportEntry()?.source
   const scene = source ? new WeakRef<object>(source) : null
@@ -182,6 +182,29 @@ describe('a closed scene in a host page', () => {
     // Each closing let go of that scene's batch and of the glow entries of its probe copies.
     expect(maps.made[0].unbatched).toBe(2)
     expect(maps.made[0].glow.size).toBe(0)
+  }, 30_000)
+
+  it('reuses the map for a second match on the same map and quality when the host names the map', async () => {
+    await openAndClose(servedDocument(), { matchId: 'm1', mapKey: 'map-a' })
+    await openAndClose(servedDocument(), { matchId: 'm2', mapKey: 'map-a' })
+    expect(maps.made).toHaveLength(1)
+    const mapEntries = sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:'))
+    expect(mapEntries).toEqual([{ key: 'map:id:map-a|standard', bytes: expect.any(Number), refCount: 0 }])
+  }, 30_000)
+
+  it('does not reuse the map for another quality or another map', async () => {
+    await openAndClose(servedDocument(), { matchId: 'm1', mapKey: 'map-a', quality: 'standard' })
+    await openAndClose(servedDocument(), { matchId: 'm2', mapKey: 'map-a', quality: 'high' })
+    await openAndClose(servedDocument(), { matchId: 'm3', mapKey: 'map-b', quality: 'standard' })
+    expect(maps.made).toHaveLength(3)
+    const keys = sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:')).map((e) => e.key).sort()
+    expect(keys).toEqual(['map:id:map-a|high', 'map:id:map-a|standard', 'map:id:map-b|standard'])
+  }, 30_000)
+
+  it('keeps one map per match when the host names no map', async () => {
+    await openAndClose(servedDocument(), { matchId: 'm1' })
+    await openAndClose(servedDocument(), { matchId: 'm2' })
+    expect(maps.made).toHaveLength(2)
   }, 30_000)
 
   it('stops its frame loop and takes its page-wide listeners and load signal with it', async () => {

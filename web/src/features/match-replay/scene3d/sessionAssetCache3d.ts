@@ -3,7 +3,8 @@
  * sessionAssetCache3d.ts — the ONE session cache (`sessionCache3d`) that the 3D view's load path
  * reads and fills for the resources that cost the most to rebuild: the parsed map, a variant layer,
  * and the armor and weapon model libraries. Entries are keyed by the identity the server uses for
- * that build (the served path), so the second match on the same map, or reopening it, finds its map
+ * that build (the served path, or the map identity a host gives: `mapIdentityOf`), so the second match
+ * on the same map, or reopening it, finds its map
  * and libraries already decoded and uploaded — only the match-specific state (players, action
  * layers, dress-up) is rebuilt.
  *
@@ -20,7 +21,13 @@ import { surfaceModelBytes, textureBytes } from './sessionResourceBytes3d'
 /** The one process-wide cache; a test that needs a clean slate calls `sessionAssetCache.clear()`. */
 export const sessionAssetCache = new SessionCache3d(DEFAULT_CACHE_CAP_BYTES, 'it3d:session-cache')
 
-export const mapModelKey = (meshPath: string): string => `map:${meshPath}`
+export const mapModelKey = (identity: string): string => `map:${identity}`
+
+/**
+ * mapIdentityOf: the cache identity of a map a host names: the map and the texture quality, nothing of the
+ * match (the served path carries the match id, so two matches on one map would each keep their own copy).
+ */
+export const mapIdentityOf = (mapKey: string, quality: string): string => `id:${mapKey}|${quality}`
 export const layerModelKey = (variantPath: string): string => `layer:${variantPath}`
 export const armorLibraryKey = (base: string): string => `armor-lib:${base}`
 export const weaponModelsKey = (base: string): string => `weapon-lib:${base}`
@@ -29,14 +36,14 @@ export const weaponModelsKey = (base: string): string => `weapon-lib:${base}`
  *  (the held/world weapon MODELS, `WeaponModels`) even though both read the same served folder. */
 export const weaponCoatLibraryKey = (base: string): string => `weapon-coat-lib:${base}`
 
-/** cachedMapModel: the cached map for `meshPath`, undefined on a miss (the caller must load and `set` it). */
-export function cachedMapModel(meshPath: string): MapModel | undefined {
-  return sessionAssetCache.get<MapModel>(mapModelKey(meshPath))
+/** cachedMapModel: the cached map for `identity` (a served path or a `mapIdentityOf`), undefined on a miss (the caller must load and `set` it). */
+export function cachedMapModel(identity: string): MapModel | undefined {
+  return sessionAssetCache.get<MapModel>(mapModelKey(identity))
 }
 
-/** storeMapModel: caches a freshly loaded map model under `meshPath`, sized by `mapModelBytes`. */
-export function storeMapModel(meshPath: string, model: MapModel): void {
-  sessionAssetCache.set(mapModelKey(meshPath), {
+/** storeMapModel: caches a freshly loaded map model under `identity`, sized by `mapModelBytes`. */
+export function storeMapModel(identity: string, model: MapModel): void {
+  sessionAssetCache.set(mapModelKey(identity), {
     value: model,
     bytes: mapModelBytes(model),
     dispose: (m) => m.dispose(),

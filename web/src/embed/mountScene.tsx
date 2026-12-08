@@ -28,7 +28,7 @@ import type { CameraMode3d } from '@/features/match-replay/scene3d/replayScene3d
 import type { TopDownImageRequest } from '@/features/match-replay/scene3d/topDownFrameLogic'
 import type { SceneView3d } from '@/features/match-replay/scene3d/topDownLogic'
 import { playerFilterOf } from '@/features/match-replay/scene3d/playerVisibility3d'
-import { sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
+import { mapIdentityOf, sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { disposeSessionRenderer } from '@/features/match-replay/scene3d/sessionRenderer3d'
 import { releaseSharedResources } from '@/features/match-replay/scene3d/sharedResources3d'
@@ -64,6 +64,13 @@ export interface SceneHost {
   view: SceneView3d
   /** The texture quality of the map and the variant layer the server serves. */
   quality: MeshQuality
+  /**
+   * What names the map the match is played on (any string the host holds for it; the same map must give the
+   * same string in every match). The session cache keeps the loaded map under this key and `quality`, so
+   * the next match on that map finds it already decoded instead of downloading it again. Absent: the cache
+   * keeps one map per match, as the served path carries the match id. Read at each `update`.
+   */
+  mapKey?: string
   /** A locale code of the host; one the scene does not ship falls back to its default. */
   locale: string
   /** What the host has computed to draw the action: colors, shown layers, kills, names (`colorOfXuid` colors the players). */
@@ -183,6 +190,7 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
   return (
     <Replay3DView
       meshPath={meshUrl(host.matchId, host.quality)}
+      mapCacheKey={host.mapKey ? mapIdentityOf(host.mapKey, host.quality) : undefined}
       variantPath={variant.path}
       variantPending={variant.pending}
       variantBuilding={variant.building}
