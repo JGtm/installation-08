@@ -1060,6 +1060,36 @@ switch (cmd) {
       for (const l of v.out) console.log(`  ${l.slice(0, 200)}`)
       done()
     }
+    if (rest[0] === 'textures') {
+      // Every live texture's CPU level bytes (mipmaps' and image data), totaled by kind and by whether
+      // it carries a GLB byte range (`texelRelease3d` TEXEL_SOURCE): which textures hold the CPU copies.
+      await send('HeapProfiler.enable')
+      await send('HeapProfiler.collectGarbage', {}, 120000)
+      const id = (await send('Runtime.evaluate', { expression: 'Object.prototype', objectGroup: 'it3d-heap' })).result?.result?.objectId
+      const q = await send('Runtime.queryObjects', { prototypeObjectId: id, objectGroup: 'it3d-heap' }, 300000)
+      const arr = q.result?.objects?.objectId
+      if (!arr) fail(3, `queryObjects: ${q.error?.message ?? 'timeout'}`)
+      const r = await send('Runtime.callFunctionOn', { objectId: arr, returnByValue: true, functionDeclaration: `function () {
+        const by = {}; const seen = new Set()
+        for (const x of this) {
+          let isTex = false; try { isTex = x && x.isTexture === true } catch {} if (!isTex) continue
+          let b = 0, shared = 0
+          try {
+            for (const m of (x.mipmaps || [])) { const d = m && m.data; if (d && d.byteLength) { if (seen.has(d)) shared += d.byteLength; else { seen.add(d); b += d.byteLength } } }
+            const d = x.image && x.image.data; if (d && d.byteLength) { if (seen.has(d)) shared += d.byteLength; else { seen.add(d); b += d.byteLength } }
+          } catch {}
+          const kind = (x.isCompressedArrayTexture ? 'CompressedArray' : x.isDataArrayTexture ? 'DataArray' : x.isCompressedTexture ? 'Compressed' : x.isDataTexture ? 'Data' : x.isCubeTexture ? 'Cube' : 'Texture') + (x.userData && x.userData.it3dTexelSource ? ' +src' : '')
+          const e = by[kind] || (by[kind] = { n: 0, mb: 0, sharedMb: 0 }); e.n++; e.mb += b / 1048576; e.sharedMb += shared / 1048576
+        }
+        return by
+      }` }, 300000)
+      await send('Runtime.releaseObjectGroup', { objectGroup: 'it3d-heap' })
+      await send('HeapProfiler.disable')
+      const v = r.result?.result?.value
+      if (!v) fail(3, `callFunctionOn: ${r.error?.message ?? JSON.stringify(r.result?.exceptionDetails ?? 'timeout')}`)
+      for (const [k, e] of Object.entries(v).sort((a, b) => b[1].mb - a[1].mb)) console.log(`  ${String(e.n).padStart(6)}  ${e.mb.toFixed(0).padStart(6)} MB own  ${e.sharedMb.toFixed(0).padStart(6)} MB shared  ${k}`)
+      done()
+    }
     if (rest[0] === 'live') {
       // What is alive after a forced GC (read-only): the heap's size, every ArrayBuffer's bytes, and
       // every three.js object (EventDispatcher and up: Object3D by type, geometries with their
