@@ -682,10 +682,9 @@ export class ForgeProps3d {
         clone.userData.source = model
       }
       // The pickup outline, blue, on every grenade type: the Frag (eqip 0000ae3e), Plasma (0000d5ff),
-      // Spike (0f5716ff) and Dynamo (a875923f) carry the same pickup entry (Tracking Info, flags 0x7:
-      // trackable, enabled by default, outline) with no outline override, so the standard ostd
-      // 229d13f3 (libtool tag, 2026-12-03). Seen against Jordan's Recharge tour frame at 8.5 s (the
-      // plasma pad by Elevator): the same thin pale-blue rim. On the copy only: a thrown or held
+      // Spike (0f5716ff) and Dynamo (a875923f) carry the same pickup entry (Tracking Info [1], ping type 1,
+      // flags 0xf: trackable, enabled by default, outline, immediate response) with no outline override, so the passive ping's
+      // ostd 35126fa3 (`itemOutline3d`, libtool, 2026-12-09). On the copy only: a thrown or held
       // grenade draws no outline. Made here, before the load's warm-up (`fillGrenades`).
       addPickupOutline(clone, 'standard')
       clone.position.fromArray(s.translation)
