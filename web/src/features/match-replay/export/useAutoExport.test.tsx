@@ -158,7 +158,7 @@ describe('useAutoExport — the run', () => {
 
     const blob = new Blob(['mp4'])
     act(() => {
-      fake.set({ phase: 'done', done: 481, total: 481, pct: 100, filename: 'clip.mp4', save: { blob, save: vi.fn(), release: vi.fn() } })
+      fake.set({ phase: 'done', done: 481, total: 481, pct: 100, filename: 'clip.mp4', save: { blob, save: vi.fn(), saveAs: vi.fn(), release: vi.fn() } })
     })
     rerender(inputs('m-1', fake.export, SCENE))
 
@@ -204,7 +204,7 @@ describe('useAutoExport — the run', () => {
 
     const blob = new Blob(['mp4'])
     act(() => {
-      fake.set({ phase: 'done', done: 10, total: 10, pct: 100, save: { blob, save: vi.fn(), release: vi.fn() } })
+      fake.set({ phase: 'done', done: 10, total: 10, pct: 100, save: { blob, save: vi.fn(), saveAs: vi.fn(), release: vi.fn() } })
     })
     rerender(inputs('m-1', fake.export, SCENE))
 

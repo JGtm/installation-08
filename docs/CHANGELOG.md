@@ -4,6 +4,10 @@
 
 - Shooting a grenade on its pad in a matchmaking film now draws its blast and plays its sound.
   Stored matches re-decode once when you next open them.
+- Rendered videos match the viewer's contrast. They are now standard limited-range video, which
+  every player reads right; before, most players crushed their shadows and highlights.
+- Render video ends with Save as: pick the folder and the name instead of a file dropped in
+  Downloads.
 
 ## 0.2.6
 

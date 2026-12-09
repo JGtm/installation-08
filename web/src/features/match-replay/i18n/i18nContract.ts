@@ -984,13 +984,17 @@ export interface ReplayText {
   exportEtaFmt: (clock: string) => string
   /** "File ready: replay-....mp4" — the end is stated, with the filename, before it downloads. */
   exportDoneFmt: (filename: string) => string
-  /** The button that delivers the clip: it starts from a click, not from code. */
+  /** The button that delivers the clip ("Save as…"): it opens the save dialog from a click, not from code. */
   exportSaveVideo: string
   /**
-   * "Saved to Downloads: replay-....mp4" — said once "Save video" is clicked: the clip is a
-   * download, so it lands in the downloads folder, and nothing else says where.
+   * "Saved to Downloads: replay-....mp4" — said after saving when the browser has no save
+   * dialog: the clip was a download, so it landed in the downloads folder.
    */
   exportSavedFmt: (filename: string) => string
+  /** "Saved: my clip.mp4" — said after the user picked the file in the save dialog. */
+  exportSavedAsFmt: (filename: string) => string
+  /** The picked file could not be written; the button stays to try again. */
+  exportSaveFailed: string
   /** Sound was requested, the browser refused it: the clip is silent, and we SAY SO. */
   exportMutedFallback: string
   /** A 3D clip meant for 60 fps that the browser could only encode at `fps`: said, never silent. */

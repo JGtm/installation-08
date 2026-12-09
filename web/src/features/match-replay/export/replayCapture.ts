@@ -117,6 +117,14 @@ export interface PendingDownload {
   readonly blob: Blob
   /** Triggers the download. Call from a user's click, as often as needed. */
   save: () => void
+  /**
+   * Asks where to save (the system's Save As dialog, the name prefilled) and writes the clip
+   * there. Call from a user's click. Without a save dialog (a browser with no File System
+   * Access) it falls back to `save`. Resolves `null` when the user cancels; rejects when the
+   * chosen file cannot be written.
+   */
+  saveAs: () => Promise<SaveOutcome>
+
   /** Revokes the object URL and returns the blob to the collector. Call once, when closing without saving. */
   release: () => void
 }
@@ -133,8 +141,33 @@ export interface PendingDownload {
 export function holdDownload(blob: Blob, filename: string): PendingDownload {
   const url = URL.createObjectURL(blob)
   let released = false
-  return {
+  const pending: PendingDownload = {
     blob,
+    async saveAs() {
+      const picker = (globalThis as { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker
+      if (typeof picker !== 'function') {
+        pending.save()
+        return { where: 'downloads', name: filename }
+      }
+      let handle: SaveFileHandle
+      try {
+        handle = await picker({ suggestedName: filename, types: saveTypesFor(filename) })
+      } catch (err) {
+        if ((err as { name?: string } | null)?.name === 'AbortError') return null
+        // The dialog itself refused (a policy, a sandbox): the plain download still delivers.
+        pending.save()
+        return { where: 'downloads', name: filename }
+      }
+      const out = await handle.createWritable()
+      try {
+        await out.write(blob)
+        await out.close()
+      } catch (err) {
+        await out.abort?.().catch(() => undefined)
+        throw err
+      }
+      return { where: 'picked', name: handle.name }
+    },
     save() {
       const a = document.createElement('a')
       a.href = url
@@ -157,6 +190,29 @@ export function holdDownload(blob: Blob, filename: string): PendingDownload {
       URL.revokeObjectURL(url)
     },
   }
+  return pending
+}
+
+/** Where `saveAs` put the clip: a file the user picked, or the downloads folder (no save dialog). `null` = cancelled. */
+export type SaveOutcome = { where: 'picked' | 'downloads'; name: string } | null
+
+/** The File System Access save dialog, typed to the part `saveAs` uses. */
+type SaveFilePicker = (options: {
+  suggestedName?: string
+  types?: { description: string; accept: Record<string, string[]> }[]
+}) => Promise<SaveFileHandle>
+
+interface SaveFileHandle {
+  readonly name: string
+  createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void>; abort?: () => Promise<void> }>
+}
+
+/** The save dialog's file type filter, from the clip's extension. */
+function saveTypesFor(filename: string): { description: string; accept: Record<string, string[]> }[] | undefined {
+  const ext = filename.slice(filename.lastIndexOf('.') + 1).toLowerCase()
+  if (ext === 'mp4') return [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }]
+  if (ext === 'webm') return [{ description: 'WebM video', accept: { 'video/webm': ['.webm'] } }]
+  return undefined
 }
 
 /**

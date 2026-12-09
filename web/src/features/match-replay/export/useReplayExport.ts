@@ -84,7 +84,7 @@ import type { RenderHooks } from '../sound/mixRender'
 import { listenerAtOfTrack } from '../sound/soundListenerOf'
 import type { SoundListener } from '../sound/soundSpatial'
 import { formatClock, frameToMs, msToFrames } from '../../../lib/replay/replayLogic'
-import { buildCaptureFilename, holdDownload, type PendingDownload } from './replayCapture'
+import { buildCaptureFilename, holdDownload, type PendingDownload, type SaveOutcome } from './replayCapture'
 import { tintedIconCanvas } from '../layers/replayDraw'
 import {
   END_HOLD_MS,
@@ -363,12 +363,12 @@ export interface ReplayExport {
   defaultBounds: () => ExportBounds
   run: (bounds: ExportBounds, options?: ExportRunOptions) => Promise<void>
   /**
-   * Drops the `done` phase's clip into the downloads folder. The CALLER must invoke it from a
-   * click: a click on an anchor dropped by code, minutes after the user's last gesture, no
-   * longer has a gesture behind it, and Chrome blocks a site's second unrequested file.
-   * `no-op` outside `done` (nothing to save, nothing to revoke).
+   * Saves the `done` phase's clip where the user picks (Save As, the name prefilled), or into
+   * the downloads folder when the browser has no save dialog. The CALLER must invoke it from a
+   * click: both the dialog and a download need the user's gesture. Resolves `null` when the
+   * user cancels, or outside `done` (nothing to save).
    */
-  saveDone: () => void
+  saveDone: () => Promise<SaveOutcome>
   /**
    * Releases the clip without dropping it: revokes the object URL and returns to the idle
    * state. Called when the user closes the dialog without saving — a blob nobody can save
@@ -737,8 +737,9 @@ export function useReplayExport(o: ReplayExportOptions): ReplayExport {
     setState(IDLE)
   }, [])
 
-  const saveDone = useCallback(() => {
-    pendingRef.current?.save()
+  const saveDone = useCallback(async (): Promise<SaveOutcome> => {
+    const pending = pendingRef.current
+    return pending ? pending.saveAs() : null
   }, [])
 
   const discardDone = useCallback(() => {

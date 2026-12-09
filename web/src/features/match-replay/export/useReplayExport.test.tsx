@@ -71,6 +71,7 @@ vi.mock('./replayCapture', async (orig) => {
     triggerDownload,
     holdDownload: vi.fn((blob: Blob, filename: string) => ({
       save: () => triggerDownload(blob, filename),
+    saveAs: async () => { triggerDownload(blob, filename); return { where: 'downloads' as const, name: filename } },
       release: () => { releases.push({ blob, filename }) },
     })),
   }
@@ -496,8 +497,8 @@ describe('useReplayExport', () => {
     const { hook } = setup()
     await act(() => hook.result.current.run({ startFrame: 0, endFrame: 10 }))
     expect(hook.result.current.state.phase).toBe('done')
-    await act(() => {
-      hook.result.current.saveDone()
+    await act(async () => {
+      await hook.result.current.saveDone()
     })
     // The click on "Save" starts the download: the file comes down, named on its bounds.
     expect(triggerDownload).toHaveBeenCalledWith(expect.any(Blob), 'replay-m-0m00s-0m00s.mp4')

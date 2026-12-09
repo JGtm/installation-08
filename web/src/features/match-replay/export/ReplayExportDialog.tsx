@@ -72,6 +72,7 @@ import type { ReplayText } from '../i18n/i18nContract'
 import { DEFAULT_EXPORT_FRAMING, EXPORT_FORMATS, type ExportFormatId, type ExportFraming } from './exportFormats'
 import { clampExportBounds, clipAroundBounds, etaLabel, scriptShotBounds, type ExportBounds } from './replayExportPlan'
 import type { ReplayExport, ReplayExportState } from './useReplayExport'
+import type { SaveOutcome } from './replayCapture'
 import { scriptClockOf, type CameraScript } from '../scene3d/cameraScript3d'
 import { SCENE3D_TEXT } from '../i18n/scene3dText'
 import { formatClock } from '../../../lib/replay/replayLogic'
@@ -514,14 +515,21 @@ function ExportProgress({ exporter, locale }: { exporter: ReplayExport; locale: 
  * does not close: the user can still re-read the name, or ask for another one.
  */
 function ExportDone({ exporter, t, onClose }: { exporter: ReplayExport; t: ReplayText; onClose: () => void }) {
-  // Once saved, the dialog says where: the clip is a download, so it lands in the downloads
-  // folder (the app has no route to reveal a file, so the text is all there is).
-  const [saved, setSaved] = useState(false)
+  // Once saved, the dialog says where: the file the user picked in Save As, or the downloads
+  // folder when the browser has no save dialog. A write that fails says so, and the button
+  // stays to try again.
+  const [saved, setSaved] = useState<SaveOutcome>(null)
+  const [saveFailed, setSaveFailed] = useState(false)
   return (
     <div className="mt-3">
       {saved && (
         <p role="status" className="mb-2 break-all text-[12.5px] text-foreground">
-          {t.exportSavedFmt(exporter.state.filename ?? '')}
+          {saved.where === 'picked' ? t.exportSavedAsFmt(saved.name) : t.exportSavedFmt(saved.name)}
+        </p>
+      )}
+      {saveFailed && (
+        <p role="alert" className="mb-2 text-[12.5px] text-destructive">
+          {t.exportSaveFailed}
         </p>
       )}
       <div className="flex items-center justify-end gap-2">
@@ -538,8 +546,16 @@ function ExportDone({ exporter, t, onClose }: { exporter: ReplayExport; t: Repla
         <button
           type="button"
           onClick={() => {
-            exporter.saveDone()
-            setSaved(true)
+            setSaveFailed(false)
+            exporter.saveDone().then(
+              (outcome) => {
+                if (outcome) setSaved(outcome)
+              },
+              (err: unknown) => {
+                console.warn('[replay-export] save failed', err)
+                setSaveFailed(true)
+              },
+            )
           }}
           className="h-8 cursor-pointer rounded-full bg-primary px-4 text-[12.5px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
         >
