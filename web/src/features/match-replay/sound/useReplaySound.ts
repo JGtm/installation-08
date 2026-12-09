@@ -213,6 +213,18 @@ export interface ReplaySound {
   exportTrack: () => ReplayExportTrack
 }
 
+/**
+ * The layer files of the stems a match plays (`stems`: the keys of `soundURLsFor`), never the whole
+ * layers manifest: a layered stem is only ever looked up by a stem the timeline fires
+ * (`layersRef.current.get(stem)` at playback). Preloading every layer of the install decoded about
+ * 3,700 s of PCM (1.08 GB of AudioBuffers) for one Live Fire match (rc.4 census, 2026-12-08).
+ */
+export function layerURLsFor(layers: ReadonlyMap<string, readonly SoundLayer[]>, stems: Iterable<string>): string[] {
+  const out: string[] = []
+  for (const stem of stems) for (const l of layers.get(stem) ?? []) out.push(...l.urls)
+  return out
+}
+
 /** The URLs of the sounds EFFECTIVELY present in a track: we never preload the full
  * pack (58 files) for a match that only plays five of them. `extra` carries the stems that
  * have no moment on the clock — the end-of-match takes, whose drawing will
@@ -387,10 +399,10 @@ export function useReplaySound(
     void loadSoundLayersOnce().then((m) => {
       if (!live) return
       layersRef.current = m
-      // Already-opened player: preload every layer's file now, so the first occurrence of a
-      // layered gesture does not miss its layers while they decode (`ReplayAudioPlayer.preload`,
-      // itself idempotent per URL).
-      if (playerRef.current) playerRef.current.preload([...m.values()].flatMap((ls) => ls.flatMap((l) => l.urls)))
+      // Already-opened player: preload the layer files of the stems this match plays now, so the
+      // first occurrence of a layered gesture does not miss its layers while they decode
+      // (`ReplayAudioPlayer.preload`, itself idempotent per URL).
+      if (playerRef.current) playerRef.current.preload(layerURLsFor(m, urlsRef.current.keys()))
     })
     return () => {
       live = false
@@ -460,7 +472,10 @@ export function useReplaySound(
     resyncRef.current = true
     // A match that changes while the sound is running: the new sounds load, the
     // old ones stay in cache (same player, same URLs where applicable).
-    if (onRef.current) playerRef.current?.preload(urls.values())
+    if (onRef.current) {
+      playerRef.current?.preload(urls.values())
+      playerRef.current?.preload(layerURLsFor(layersRef.current, urls.keys()))
+    }
   }, [timeline, urls])
 
   // The player dies WITH the component: an AudioContext left open survives the page.
@@ -492,7 +507,7 @@ export function useReplaySound(
     player.setVolume(level)
     applyGameAudio()
     player.preload(urlsRef.current.values())
-    player.preload([...layersRef.current.values()].flatMap((ls) => ls.flatMap((l) => l.urls)))
+    player.preload(layerURLsFor(layersRef.current, urlsRef.current.keys()))
     loadMix()
     resyncRef.current = true
   }, [tuning, engine.attach, ambience.attach, shields.attach, applyGameAudio, loadMix])
