@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { fireEvent, render, screen } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { dispositionEntry, observerTeamEntry } from '../features/match-replay/settings/dispositionPalette'
+import { observerPair } from '../features/match-replay/settings/observerColors'
+import { teamColorsByTeam } from '../features/match-replay/settings/teamColorRule'
 import { testReplayDoc } from '../features/match-replay/test/testDoc'
+import { buildDocumentTeamIdentity } from '../lib/replay/teamIdentityFromDocument'
 import { PlayerTransport } from './PlayerTransport'
 import { createFrameStore } from './playbackFrameStore'
 import { frameAt } from './scrubMath'
@@ -51,6 +55,49 @@ function renderTransport(overrides: Record<string, unknown> = {}) {
   const props = { ...baseProps(), ...overrides }
   return { doc: props.doc as ReturnType<typeof testReplayDoc>, utils: render(<PlayerTransport {...(props as any)} />) }
 }
+
+describe('fixed team colors on the plate and the picker (teamColorRule)', () => {
+  // Alpha on Eagle (film team 0), Bravo on Cobra (film team 1).
+  const teamDoc = () => testReplayDoc({
+    roster: [
+      { filmIndex: 0, xuid: 'a', name: 'Alpha', team: 0 },
+      { filmIndex: 1, xuid: 'b', name: 'Bravo', team: 1 },
+    ],
+  })
+  const FRIENDLY = dispositionEntry('friendly', 'light_blue')
+  const ENEMY = dispositionEntry('enemy', 'light_red')
+  const OBSERVER = [observerTeamEntry('purple')!, observerTeamEntry('yellow')!] as const
+
+  /** The chain the match screen runs: the rule, the observer pair, then the document identity. */
+  function teamColorOfXuidFor(doc: ReturnType<typeof testReplayDoc>, viewpoint: string, ownTeam: number | null) {
+    const allyTeam = buildDocumentTeamIdentity(doc, viewpoint, () => '', '#888').allegiance.allyTeam
+    const byTeam = teamColorsByTeam({ camps: [0, 1], ownTeam, freeCamera: false, friendly: FRIENDLY, enemy: ENEMY, observer: OBSERVER })
+    const pair = observerPair(FRIENDLY, ENEMY, { byTeam, allyTeam })
+    return buildDocumentTeamIdentity(doc, viewpoint, (ally) => (ally ? pair.ally : pair.enemy).killFeed, '#888').colorOfXuid
+  }
+
+  /** The plate's color (the followed player's team) and the picker's team headers, Eagle first. */
+  function plateColors(viewpoint: string, ownTeam: number | null) {
+    const doc = teamDoc()
+    const { utils } = renderTransport({ doc, viewpoint, teamColorOfXuid: teamColorOfXuidFor(doc, viewpoint, ownTeam) })
+    const tl = utils.container.querySelector('.bc-tl') as HTMLElement
+    fireEvent.click(screen.getByRole('button', { name: /^Followed player/ }))
+    const headers = [...utils.container.querySelectorAll('.bc-pov-team')].map((el) => (el as HTMLElement).style.getPropertyValue('--bc-team'))
+    const out = { plate: tl.style.getPropertyValue('--bc-team'), headers }
+    utils.unmount()
+    return out
+  }
+
+  it('in his own match (Cobra), his team is friendly and the other enemy, whoever is followed', () => {
+    expect(plateColors('b', 1)).toEqual({ plate: FRIENDLY.killFeed, headers: [ENEMY.killFeed, FRIENDLY.killFeed] })
+    expect(plateColors('a', 1)).toEqual({ plate: ENEMY.killFeed, headers: [ENEMY.killFeed, FRIENDLY.killFeed] })
+  })
+
+  it('in a match he is not in, Eagle takes Observer Team 1 and Cobra Team 2, whoever is followed', () => {
+    expect(plateColors('a', null)).toEqual({ plate: OBSERVER[0].killFeed, headers: [OBSERVER[0].killFeed, OBSERVER[1].killFeed] })
+    expect(plateColors('b', null)).toEqual({ plate: OBSERVER[1].killFeed, headers: [OBSERVER[0].killFeed, OBSERVER[1].killFeed] })
+  })
+})
 
 it('renders the scrub bar as a slider with the match time', () => {
   renderTransport()
