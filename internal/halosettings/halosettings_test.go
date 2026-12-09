@@ -24,6 +24,8 @@ func TestReadReturnsOnlyMappedKeys(t *testing.T) {
 		"hud_opacity": {"version": 0, "value": 100},
 		"enemy_ui_color": {"version": 0, "value": 0},
 		"friendly_ui_color": {"version": 0, "value": 3},
+		"observer_team_1_color": {"version": 0, "value": 7},
+		"observer_team_2_color": {"version": 0, "value": 15},
 		"spec_control_voice_input_device_id_hash": {"version": 0, "value": 123456789},
 		"spec_control_basic": {"version": 0, "value": "Low"}
 	}`)
@@ -39,6 +41,8 @@ func TestReadReturnsOnlyMappedKeys(t *testing.T) {
 		"hud_opacity":                   100,
 		"enemy_ui_color":                0,
 		"friendly_ui_color":             3,
+		"observer_team_1_color":         7,
+		"observer_team_2_color":         15,
 		"event_feed_background_mode":    1,
 		"event_feed_background_opacity": 50,
 		"navpoint_opacity":              70,
