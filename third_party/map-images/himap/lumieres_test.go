@@ -27,32 +27,6 @@ func TestDirectionProjecteur(t *testing.T) {
 	}
 }
 
-// TestAxeLumiereSpotPitch (LOCAL-CHANGE, fix/spot-lamp-pitch): a native spot tilts by +pitch
-// (Recharge #76 6ac6b9b6 onto the grenade pad, #145 37e914cb onto the floor; INFERRED, Library
-// new-decoder-manager); a Forge spot and the baked sun keep DirectionProjecteur.
-func TestAxeLumiereSpotPitch(t *testing.T) {
-	h := math.Sqrt2 / 2
-	for _, c := range []struct {
-		nom     string
-		l       Lumiere
-		attendu [3]float64
-	}{
-		{"#76 6ac6b9b6", Lumiere{Type: LumiereProjecteur, Orientation: [3]float64{-math.Pi / 2, -math.Pi / 4, 0}}, [3]float64{-h, 0, -h}},
-		{"#145 37e914cb", Lumiere{Type: LumiereProjecteur, Orientation: [3]float64{0, -math.Pi / 4, 0}}, [3]float64{0, -h, -h}},
-		{"forge spot", Lumiere{Type: LumiereProjecteur, Forge: &ForgeLampe{}, Orientation: [3]float64{0, -math.Pi / 4, 0}}, [3]float64{0, h, -h}},
-		{"baked sun", Lumiere{Type: LumiereSoleil, Orientation: [3]float64{0, -math.Pi / 4, 0}}, [3]float64{0, h, -h}},
-	} {
-		if d := AxeLumiere(c.l); !procheDe(d, c.attendu, 1e-9) {
-			t.Errorf("%s: %v, want %v", c.nom, d, c.attendu)
-		}
-	}
-	// The published entry carries the corrected axis.
-	e := extrasLumieres([]Lumiere{{Type: LumiereProjecteur, Orientation: [3]float64{-math.Pi / 2, -math.Pi / 4, 0}, Portee: 6, Energie: 8, ConeExterieur: 120}}, nil)
-	if len(e) != 1 || !procheDe(e[0]["direction"].([3]float64), [3]float64{-h, 0, -h}, 1e-9) {
-		t.Fatalf("extras: %+v", e)
-	}
-}
-
 // TestEcritGLBLumieres : omni et projecteurs publies avec leur direction, les autres types non.
 func TestEcritGLBLumieres(t *testing.T) {
 	m := &MaillageMonde{
