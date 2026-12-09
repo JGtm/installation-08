@@ -68,7 +68,8 @@ function store(v: Stored): void {
 }
 
 export interface TimelineMarks {
-  /** The ledger's kinds in menu order, with their types and counts; empty until the ledger arrives. */
+  /** The ledger's kinds in menu order, with their types and counts; empty until the ledger arrives.
+   *  With a player selected, counted over his events and the match's own (`ofPlayer`), as drawn. */
   groups: FinderGroup[]
   /** The match's whole ledger: for tools, and for looking up a player event's place (`matchPos`). */
   ledger: LedgerEvent[]
@@ -133,7 +134,11 @@ export function useTimelineMarks(p: {
     return () => { clearTimeout(timer); abort.abort() }
   }, [matchId, endMs])
 
-  const groups = useMemo(() => finderGroups(ledger), [ledger])
+  // What a checked kind draws: with a player selected, his events and the match's own (no player in
+  // them); with nobody selected, everyone's (`ofPlayer`). The menu's kinds and counts come from the
+  // same events, so a count matches the marks the bar draws.
+  const shown = useMemo(() => (player ? ledger.filter((e) => ofPlayer(e, player)) : ledger), [ledger, player])
+  const groups = useMemo(() => finderGroups(shown), [shown])
   const togglePlayer = useCallback((which: PlayerMarkKind) => {
     setStored((prev) => {
       const on = prev.player.includes(which)
@@ -191,17 +196,14 @@ export function useTimelineMarks(p: {
     const own = player
       ? playerEvents(player, kills, medals, nameOf).filter((e) => stored.player.includes(e.kind as PlayerMarkKind))
       : []
-    // A checked kind draws the selected player's events only (and the match's own, no player in
-    // them); with nobody selected, everyone's (`ofPlayer`).
-    const mine = player ? ledger.filter((e) => ofPlayer(e, player)) : ledger
     const match: PlayerEvent[] = []
     for (const g of groups) {
       const entry = stored.ledger[g.kind]
       if (!entry) continue
-      match.push(...finderEvents(mine, { key: g.kind, kind: g.kind, label: g.label, count: g.choices[0].count, ...(entry.type ? { type: entry.type } : {}) }, nameOf))
+      match.push(...finderEvents(shown, { key: g.kind, kind: g.kind, label: g.label, count: g.choices[0].count, ...(entry.type ? { type: entry.type } : {}) }, nameOf))
     }
     return [...own, ...match].sort((a, b) => a.ms - b.ms)
-  }, [searchActive, searchMatches, player, kills, medals, nameOf, stored, groups, ledger])
+  }, [searchActive, searchMatches, player, kills, medals, nameOf, stored, groups, shown])
 
   const playerOn: Record<PlayerMarkKind, boolean> = {
     kill: stored.player.includes('kill'),

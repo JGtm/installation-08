@@ -97,6 +97,20 @@ describe('useTimelineMarks', () => {
     expect(all.result.current.events.map((e) => e.ms)).toEqual([11000, 12000, 13000])
   })
 
+  it('counts each menu kind the way the bar draws it: the player\'s events plus the match\'s own', async () => {
+    const count = (h: ReturnType<typeof hook>, kind: string) => h.result.current.groups.find((g) => g.kind === kind)?.choices[0].count
+    const one = hook('a')
+    await act(async () => {})
+    expect(count(one, 'ballPickup')).toBe(1)
+    expect(count(one, 'detonation')).toBe(1)
+    expect(count(one, 'score')).toBe(1)
+    const all = hook(null)
+    await act(async () => {})
+    expect(count(all, 'ballPickup')).toBe(3)
+    expect(count(all, 'detonation')).toBe(2)
+    expect(count(all, 'score')).toBe(1)
+  })
+
   it('keeps the match\'s own events (no player in them) and counts a pushed player, not a kill\'s victim', async () => {
     window.localStorage.setItem('it3d.timelineMarks', JSON.stringify({ player: [], ledger: { score: { type: '' }, knockback: { type: '' }, kill: { type: '' } } }))
     const asA = hook('a')
