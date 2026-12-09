@@ -797,6 +797,13 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-main { display: grid; min-height: 0; }
 /* A page laid over another one (the pre-game screen over the loading viewer). */
 .bc-over { position: fixed; inset: 0; z-index: 50; isolation: isolate; background: var(--studio-950); }
+/* Over the loading viewer, the page is drawn just short of opaque, so the viewer under it rasters
+ * while it loads. Fully opaque, it hid the HUD and the pad markers from the compositor (a layer
+ * under an opaque one is culled, never rastered), and their first raster came when this page went
+ * away: the GPU process built its page-drawing pipelines then (Skia Graphite, 0.8 to 2.4 s, the
+ * first frames of every first play, 2026-12-09). At 0.998 the viewer shows through by under half a
+ * level of 255. */
+.bc-over.bc-over-viewer { opacity: 0.998; }
 /* The home ticker's update line: a link to the newer release's download page. */
 .bc-update-link { color: var(--win); text-decoration: none; }
 .bc-update-link:hover, .bc-update-link:focus-visible { text-decoration: underline; }

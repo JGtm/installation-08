@@ -398,7 +398,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
   return (
     <>
     {viewer}
-    <div className="bc-over">
+    <div className={viewer ? 'bc-over bc-over-viewer' : 'bc-over'}>
     <div className="bc-pregame-id"><MatchId matchId={matchId} /></div>
     <LoadingCredit />
     <Screen
