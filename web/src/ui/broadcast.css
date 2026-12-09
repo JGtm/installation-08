@@ -134,7 +134,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * logo keeps the height the earlier ring-and-name mark took (21.5cqi ring, 1.6cqi gap,
  * 10.7cqi name), so the menu below does not move; its width follows its own aspect ratio. */
 .bc-wordmark { container-type: inline-size; text-align: center; }
-.bc-wordmark-logo { display: block; height: 33.8cqi; width: auto; margin: 0 auto; }
+.bc-wordmark-logo { display: block; height: 52cqi; width: auto; margin: 0 auto; }
 /* The rule and the tagline dots take the menu's gold (--air: "Main menu"). */
 .bc-wordmark-rule { width: 72%; height: 1px; margin: 2.2cqi auto 0;
   background: linear-gradient(90deg, transparent, var(--air) 30%, var(--air) 70%, transparent); }
