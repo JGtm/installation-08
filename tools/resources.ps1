@@ -57,7 +57,7 @@ $rc = @"
 // tools\embed-manifest.ps1 replaces the default with app.manifest after the build.
 
 // App icon: resource ID 1, so Explorer and the taskbar use it as the exe's own icon.
-1 ICON "../../assets/icon/installation-08.ico"
+1 ICON "../../assets/icon/hindsight.ico"
 
 1 VERSIONINFO
 FILEVERSION $fileVersion
