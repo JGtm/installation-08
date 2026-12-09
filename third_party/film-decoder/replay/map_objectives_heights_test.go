@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // TestBuildMapObjectives_ZoneHeights: a served zone carries its shape's UpZ and DownZ (the hill

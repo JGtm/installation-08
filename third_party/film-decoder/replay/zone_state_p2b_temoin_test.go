@@ -33,7 +33,7 @@ import (
 	"github.com/JGtm/halo-infinite-film-decoder/internal/grammar"
 	"github.com/JGtm/halo-infinite-film-decoder/internal/profile"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // p2bRoles nomme les roles du catalogue employes, dans l'ordre — la meme chaine que

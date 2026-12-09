@@ -26,7 +26,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/objectives"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // p2aRamp est une montee monotone du tag 3 sur un slot. Definition reprise de la phase 1.

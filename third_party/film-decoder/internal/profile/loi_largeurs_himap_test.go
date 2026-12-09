@@ -19,7 +19,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/profile"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestLoiHimapEtLoiDuProfilSAccordent — LE GARDE-RAIL DES DEUX COPIES.

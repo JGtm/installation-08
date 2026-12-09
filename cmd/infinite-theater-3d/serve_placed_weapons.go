@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // forgeWeapon reads a typed weap reference from a Forge object definition.

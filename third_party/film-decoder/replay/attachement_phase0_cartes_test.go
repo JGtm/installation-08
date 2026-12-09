@@ -20,7 +20,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/profile"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // attRefEnv permet de désigner le répertoire des données de référence du titre. Sans elle, il

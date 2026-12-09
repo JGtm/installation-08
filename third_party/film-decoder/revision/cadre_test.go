@@ -27,7 +27,7 @@ func sourceImportant(prefixe string) string {
 	return "package g\n\nimport (\n" +
 		"\t_ \"" + prefixe + "/internal/grammar\"\n" +
 		"\tsrc \"" + prefixe + "/internal/source\"\n" +
-		"\t_ \"github.com/JGtm/halo-infinite-files-reader/mapvar\"\n" +
+		"\t_ \"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar\"\n" +
 		")\n\nconst Racine = `" + prefixe + "`\n\nvar _ = src.S\n"
 }
 
@@ -62,7 +62,7 @@ func casSourceDeDemain(t *testing.T) {
 // frontiere d un chemin, change de prefixe.
 func casLitteralHorsDeLaBrique(t *testing.T) {
 	for _, lit := range []string{
-		`"github.com/JGtm/halo-infinite-files-reader/mapvar"`,
+		`"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"`,
 		`"github.com/JGtm/halo-infinite-film-decoderx"`,
 		`"github.com/JGtm/halo-infinite-film-decoder_ancien/x"`,
 		`"levelup/go-api/internal/domain/highlightevent"`,

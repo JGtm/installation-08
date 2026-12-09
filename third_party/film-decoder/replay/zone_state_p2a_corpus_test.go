@@ -38,7 +38,7 @@ import (
 	"github.com/JGtm/halo-infinite-film-decoder/internal/source"
 	"github.com/JGtm/halo-infinite-film-decoder/types"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // p2aPlayer est la ligne de match d'un joueur, telle que l'export TSV la donne.
