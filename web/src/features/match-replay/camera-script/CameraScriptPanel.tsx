@@ -220,6 +220,16 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
         </div>
       </section>
 
+      <button
+        type="button"
+        className={BTN}
+        disabled={!editor.canShotFromEvent}
+        title="The kill or medal nearest the playhead, as a ready 6 s shot around the player"
+        onClick={() => void editor.shotFromEvent()}
+      >
+        Shot from event
+      </button>
+
       <section className="space-y-1.5">
         <h3 className="text-xs font-medium text-muted-foreground">Transport</h3>
         <div className="flex items-center gap-1.5">

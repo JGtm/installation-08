@@ -57,7 +57,16 @@ import type { Hold } from '../scene3d/hold3d'
 import type { CameraMode3d } from '../scene3d/replayScene3d'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { formatClock, frameToMs } from '../../../lib/replay/replayLogic'
-import { applyEventShot } from './eventShot'
+import {
+  applyEventShot,
+  clipNameOf,
+  clipObjectOf,
+  EVENT_CLIP_LEAD_MS,
+  EVENT_CLIP_SEARCH_MS,
+  EVENT_CLIP_TAIL_MS,
+  nearestClipEvent,
+} from './eventShot'
+import { fetchLedger, type LedgerEvent } from '../export/renderCoverage'
 
 const NAME_RE = /^[a-z0-9_-]{1,64}$/
 
@@ -121,6 +130,11 @@ export interface CameraScriptEditor {
   addKey: () => void
   /** Writes a sweep around the framed event into the script (`eventShot`): three keys, a cut first. */
   addEventShot: () => void
+  /** One click to a short shot: the kill or medal nearest the playhead, swept in three keys over
+   * 6 s on the free camera, its own script when nothing unsaved is open, then played. */
+  shotFromEvent: () => Promise<void>
+  /** A 3D host that can frame an event is registered (Shot from event can run). */
+  canShotFromEvent: boolean
   goToKey: (i: number) => void
   setKeyFromCamera: (i: number) => void
   updateKey: (i: number, patch: Partial<Pick<CameraKey, 'ease' | 'fov' | 'roll' | 't'>>) => void
@@ -369,6 +383,73 @@ export function useCameraScriptEditor({
     setError(null)
     setNotice(`Event shot: 3 keys around ${formatClock(shot.eventMs)}${shot.object ? ', riding ' + objectName(shot.object, (x) => x) : ''}`)
   }, [script, host, stop])
+
+  /**
+   * shotFromEvent: the one-click short shot. The kill or medal nearest the playhead (within
+   * EVENT_CLIP_SEARCH_MS, from the match ledger) is framed by the orbit camera (`frameEvent`, the
+   * event finder's own framing) and its sweep (`eventShot`) written as three keys from
+   * EVENT_CLIP_LEAD_MS before the event to EVENT_CLIP_TAIL_MS after it, riding the player. With no
+   * script, or an empty one, or a saved one, the shot gets a new script of its own named after the
+   * event; an open script with unsaved keys takes it as its own shot (a cut first). Then it plays.
+   */
+  const shotFromEvent = useCallback(async (): Promise<void> => {
+    if (host === null || host.frameEvent === undefined || host.eventShot === undefined) {
+      setError('The 3D view is not ready for an event shot')
+      return
+    }
+    const nowMs = frameToMs(frameRef.current, doc)
+    let event: LedgerEvent | null = null
+    try {
+      const ledger = await fetchLedger(matchId, Math.max(0, nowMs - EVENT_CLIP_SEARCH_MS), nowMs + EVENT_CLIP_SEARCH_MS)
+      event = nearestClipEvent(ledger.events, nowMs)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      return
+    }
+    if (event === null || event.pos === undefined) {
+      setError('No kill or medal within 15 s of the playhead: move the playhead near one')
+      return
+    }
+    if (scriptPlayback() !== null) stop()
+    host.frameEvent(event.pos.x, event.pos.y, event.pos.z, { ms: event.ms, object: clipObjectOf(event) })
+    const shot = host.eventShot()
+    if (shot === null) {
+      setError('The camera could not frame that event')
+      return
+    }
+    const ownScript = script === null || script.keys.length === 0 || !dirty
+    let base: CameraScript
+    if (ownScript) {
+      const taken = scripts.map((s) => s.name)
+      const stem = clipNameOf(event.kind, event.ms)
+      let name = stem
+      for (let n = 2; taken.includes(name); n++) name = `${stem}-${n}`
+      base = script !== null && script.keys.length === 0 ? { ...script } : newCameraScript(matchId, name)
+    } else {
+      base = script
+    }
+    const res = applyEventShot(base, shot, { leadMs: EVENT_CLIP_LEAD_MS, tailMs: EVENT_CLIP_TAIL_MS })
+    if (!res.ok) {
+      setError(res.error)
+      return
+    }
+    if (ownScript && base !== script) {
+      setSavedCopy(null)
+      setConfirmingDelete(false)
+    }
+    setScript(res.script)
+    setError(null)
+    const who = event.kind === 'kill' ? event.target?.gamertag : event.actor?.gamertag
+    setNotice(`Shot from the ${event.kind === 'kill' ? 'kill' : (event.type ?? 'medal')} at ${formatClock(event.ms)}${who ? ', on ' + who : ''}`)
+    // Play it from its first key, on the free camera.
+    if (cameraMode !== 'free') setCameraMode('free')
+    const from = Math.max(0, shot.eventMs - EVENT_CLIP_LEAD_MS) // the shot's first key
+    setCursorMs(from)
+    startScript(res.script, from)
+    const pb = scriptPlayback()
+    if (pb !== null) showFrame(scriptDocFrame(pb, doc))
+    setPlaying(true)
+  }, [host, frameRef, doc, matchId, script, dirty, scripts, stop, cameraMode, setCameraMode, showFrame, setPlaying])
 
   /** Applies a script edit (keys, holds, clock) through the model; an error goes to `error`,
    * and an edit made while a script is set on the camera is re-started on it at the same
@@ -656,6 +737,8 @@ export function useCameraScriptEditor({
     stop,
     addKey,
     addEventShot,
+    shotFromEvent,
+    canShotFromEvent: host !== null && host.frameEvent !== undefined && host.eventShot !== undefined,
     goToKey,
     setKeyFromCamera,
     updateKey: updateKeyAction,

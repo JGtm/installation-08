@@ -13,7 +13,7 @@
  *
  * Pure: no React, no three.js.
  */
-import type { CameraKey, CameraScript, ScriptVec3 } from '../scene3d/cameraScript3d'
+import type { CameraKey, CameraScript, SceneObject, ScriptVec3 } from '../scene3d/cameraScript3d'
 import type { EventShot } from '../scene3d/cameraScriptStore'
 import { insertKey, type KeyOpResult } from './cameraScriptModel'
 
@@ -21,9 +21,59 @@ import { insertKey, type KeyOpResult } from './cameraScriptModel'
 export const EVENT_SHOT_LEAD_MS = 1500
 export const EVENT_SHOT_TAIL_MS = 1500
 
+/**
+ * "Shot from event" (the panel's one-click short shot) gives the sweep more room: it starts this
+ * long before the event and ends this long after it, a 6 s clip.
+ */
+export const EVENT_CLIP_LEAD_MS = 3000
+export const EVENT_CLIP_TAIL_MS = 3000
+/** "Shot from event" looks this far either side of the playhead for a kill or a medal (document ms). */
+export const EVENT_CLIP_SEARCH_MS = 15000
+/** The ledger kinds "Shot from event" turns into a shot. */
+export const EVENT_CLIP_KINDS: ReadonlySet<string> = new Set(['kill', 'medal'])
+
+/** The lead and tail of a sweep (document ms). */
+export interface SweepTiming {
+  leadMs: number
+  tailMs: number
+}
+
+/**
+ * nearestClipEvent: the kill or medal nearest to the playhead `ms` that has a place on the map
+ * (`pos`); on a tie the earlier one. Null when none is in the list.
+ */
+export function nearestClipEvent<E extends { kind: string; ms: number; pos?: unknown }>(events: readonly E[], ms: number): E | null {
+  let best: E | null = null
+  for (const e of events) {
+    if (!EVENT_CLIP_KINDS.has(e.kind) || e.pos === undefined || e.pos === null) continue
+    if (best === null || Math.abs(e.ms - ms) < Math.abs(best.ms - ms)) best = e
+  }
+  return best
+}
+
+/**
+ * clipObjectOf: the player a kill or medal shot rides, as the event finder frames it
+ * (`eventFinder.objectOf`): a kill's victim, a medal's earner. Undefined with no player.
+ */
+export function clipObjectOf(e: { kind: string; actor?: { xuid?: string }; target?: { xuid?: string } }): SceneObject | undefined {
+  const p = e.kind === 'kill' ? e.target : e.actor
+  return p?.xuid ? { kind: 'player', xuid: p.xuid } : undefined
+}
+
+/** A name for an event's shot: "kill-1m41", "medal-1m41". */
+export function clipNameOf(kind: string, ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const s = total % 60
+  return `${kind}-${Math.floor(total / 60)}m${s < 10 ? '0' : ''}${s}`
+}
+
 /** eventShotKeys: the shot's three keys, in time order. */
-export function eventShotKeys(shot: EventShot, script: CameraScript): CameraKey[] {
-  const times = [shot.eventMs - EVENT_SHOT_LEAD_MS, shot.eventMs, shot.eventMs + EVENT_SHOT_TAIL_MS]
+export function eventShotKeys(
+  shot: EventShot,
+  script: CameraScript,
+  timing: SweepTiming = { leadMs: EVENT_SHOT_LEAD_MS, tailMs: EVENT_SHOT_TAIL_MS },
+): CameraKey[] {
+  const times = [Math.max(0, shot.eventMs - timing.leadMs), shot.eventMs, shot.eventMs + timing.tailMs]
   const cut = script.keys.some((k) => k.t < times[0])
   return shot.positions.map((p, i): CameraKey => {
     const o = shot.object
@@ -48,10 +98,10 @@ function offsetFrom(p: ScriptVec3, center: ScriptVec3, lift: number): ScriptVec3
 }
 
 /** applyEventShot inserts the shot's keys into the script; the first refusal is returned and the script left as it was. */
-export function applyEventShot(script: CameraScript, shot: EventShot): KeyOpResult {
+export function applyEventShot(script: CameraScript, shot: EventShot, timing?: SweepTiming): KeyOpResult {
   if (script.clock) return { ok: false, error: 'An event shot needs a script without a clock (its keys are on the film time)' }
   let out = script
-  for (const key of eventShotKeys(shot, script)) {
+  for (const key of eventShotKeys(shot, script, timing)) {
     const res = insertKey(out, key)
     if (!res.ok) return res
     out = res.script

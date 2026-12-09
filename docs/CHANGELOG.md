@@ -27,6 +27,9 @@
 - New scripts move the camera at an even pace along the whole path, easing in and out only at
   its ends, so keys spaced unevenly in time no longer make the camera surge between them; the
   panel's Pace choice switches a script back to timing by its keys.
+- "Shot from event" in the camera panel turns the kill or medal nearest the playhead into a ready
+  6 s shot: a sweep around the player from 3 s before to 3 s after, kept in front of walls, in
+  its own script named after the event, and plays it.
 
 ## 0.2.1
 
