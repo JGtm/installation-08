@@ -55,6 +55,11 @@ export interface SourcePaint {
    * material takes this state, never the cloaked one it was cloned in.
    */
   ownState?: (m: THREE.Material) => Readonly<{ transparent: boolean; depthWrite: boolean; opacity: number }> | undefined
+  /**
+   * A rig's paint (or its baked-only copies) is on: arm pieces waiting hidden for it
+   * (`AWAITING_PAINT`) may show (`RigDressing3d.reveal`). Also called when there is nothing to put on.
+   */
+  landed?(root: THREE.Object3D): void
 }
 
 /**
@@ -299,6 +304,7 @@ export class RigPaint3d {
   /** bakeOnly gives every part of a rig with no paint its baked copy (`apply` with an empty coat); nothing without baked light. */
   private bakeOnly(rig: { root: THREE.Object3D; copies: Map<THREE.Material, THREE.Material>; applying?: object | null }): void {
     if (this.source.baked) this.apply(rig, NO_COAT)
+    else this.source.landed?.(rig.root)
   }
 
   /**
@@ -403,6 +409,8 @@ export class RigPaint3d {
         if (!inUse) { this.copies.delete(old); rig.copies.delete(old); old.dispose() }
       }
       this.disposeRetired()
+      // Pieces placed hidden for this paint show now, with it on (`AWAITING_PAINT`).
+      this.source.landed?.(rig.root)
     }
     // The painted materials are linked off the main thread (the warm-up ran before the paint)
     // BEFORE they go on: the rig keeps the materials it shows until then. Put on at once, the
@@ -455,6 +463,12 @@ export class RigPaint3d {
 const NO_COAT: Coat = new Map()
 
 /**
+ * `userData` flag of an arm piece placed hidden (`RigDressing3d`) until the rig's paint covering it
+ * has landed: painted though not visible, so it never shows in its raw material.
+ */
+export const AWAITING_PAINT = 'it3dAwaitingPaint'
+
+/**
  * needsBakedCopy: a rig material the paint does not cover that still needs the map's baked light:
  * a lit standard material (MeshStandardMaterial or MeshPhysicalMaterial) without a baked graft of
  * its own. Left alone: energy fields (self-lit additive glow, `energyField3d`), anything already
@@ -484,7 +498,7 @@ export function bakedRigCopy(original: THREE.MeshStandardMaterial, baked: BakedL
 function paintableMaterials(root: THREE.Object3D, source: (m: THREE.Material) => THREE.Material = (m) => m): THREE.Material[] {
   const result: THREE.Material[] = []
   root.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || !object.visible) return
+    if (!(object instanceof THREE.Mesh) || !(object.visible || object.userData[AWAITING_PAINT] === true)) return
     for (const m of Array.isArray(object.material) ? object.material : [object.material]) {
       const original = source(m)
       if (isPaintedMaterial(original) && original.userData.style && !result.includes(original)) result.push(original)

@@ -86,6 +86,11 @@ describe('rigDressing3d', () => {
     await tick()
     expect(loader.piece).toHaveBeenCalledWith('piece-3f91af6a-16a12dd4.glb')
     expect(piecesOf(root)).toHaveLength(8)
+    // Placed hidden until the paint covering them lands; the default arm shows meanwhile.
+    expect(piecesOf(root).every((p) => !p.visible)).toBe(true)
+    expect(builtin.visible).toBe(true)
+    dressing.reveal(root)
+    expect(piecesOf(root).every((p) => p.visible)).toBe(true)
     expect(builtin.visible).toBe(false)
     dressing.changePlayer()
   })
@@ -121,8 +126,15 @@ describe('rigDressing3d', () => {
     await tick()
     expect(dressing.busy()).toBe(false)
     expect(piecesOf(root)).toHaveLength(1)
-    expect(builtin.visible).toBe(false)
+    expect(piecesOf(root)[0].visible).toBe(false)
+    expect(builtin.visible).toBe(true)
     expect(invalidate).toHaveBeenCalledTimes(1)
+    // The paint landed: the piece and the default arm swap in one call.
+    dressing.reveal(root)
+    expect(piecesOf(root)[0].visible).toBe(true)
+    expect(builtin.visible).toBe(false)
+    dressing.reveal(root) // twice is harmless
+    expect(piecesOf(root)[0].visible).toBe(true)
   })
 
   it('re-places nothing while the key (rig, player, manifest) stays the same', async () => {

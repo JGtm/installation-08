@@ -13,6 +13,7 @@ import type { LoadGate } from './loadGate3d'
 
 import { ArmPieces3d, attachPiece, armPlan, type ArmIndex } from './armPieces3d'
 import { isArmMaterial } from './firstPersonArms3d'
+import { AWAITING_PAINT } from './rigPaint3d'
 import type { SpartanArmory } from './armory3d'
 
 /** What the dressing reads from `FirstPersonArms3d`. */
@@ -38,7 +39,7 @@ export interface SourceDressing {
  * default arms.
  */
 export class RigDressing3d {
-  private readonly rigs = new Map<string, { key: string; loading: boolean; loaded: THREE.SkinnedMesh[]; hidden: THREE.Object3D[] }>()
+  private readonly rigs = new Map<string, { key: string; loading: boolean; loaded: THREE.SkinnedMesh[]; hidden: THREE.Object3D[]; root?: THREE.Object3D; awaiting?: boolean }>()
   private generation = 0
   private readonly source: SourceDressing
 
@@ -68,7 +69,7 @@ export class RigDressing3d {
     const previous = this.rigs.get(file)
     if (key === previous?.key) return
     if (previous) this.remove(previous)
-    const rig = { key, loading: true, loaded: [] as THREE.SkinnedMesh[], hidden: [] as THREE.Object3D[] }
+    const rig: { key: string; loading: boolean; loaded: THREE.SkinnedMesh[]; hidden: THREE.Object3D[]; root?: THREE.Object3D; awaiting?: boolean } = { key, loading: true, loaded: [], hidden: [] }
     this.rigs.set(file, rig)
     const generation = this.generation
     const loading = this.source.pieceIndex.then(async (index) => {
@@ -78,10 +79,17 @@ export class RigDressing3d {
       const meshes: THREE.SkinnedMesh[] = []
       for (const scene of scenes) if (scene) meshes.push(...attachPiece(scene, root))
       if (!meshes.length) return
-      // The default arms hide BEFORE placement: the pieces carry the same materials.
-      this.hideBuiltInArms(root, rig.hidden)
-      for (const mesh of meshes) root.add(mesh)
+      // Placed HIDDEN, flagged for the paint (`AWAITING_PAINT`): shown in their raw materials, they
+      // linked inside a draw while the paint computed. The rig's baked arms stay on until the
+      // paint covering the pieces lands (`reveal`), then the two swap in one frame.
+      for (const mesh of meshes) {
+        mesh.visible = false
+        mesh.userData[AWAITING_PAINT] = true
+        root.add(mesh)
+      }
       rig.loaded = meshes
+      rig.root = root
+      rig.awaiting = true
       // The pieces add materials the paint must cover.
       this.source.invalidatePaint(file)
     }).catch((error: unknown) => console.warn('3D replay: arm pieces unavailable', error))
@@ -92,6 +100,22 @@ export class RigDressing3d {
         }
       })
     void (this.source.gate?.track(loading) ?? loading)
+  }
+
+  /**
+   * reveal: the rig `root`'s paint is on (`RigPaint3d` `landed`): its pieces waiting hidden show
+   * and its default arms hide, in the same frame.
+   */
+  reveal(root: THREE.Object3D): void {
+    for (const rig of this.rigs.values()) {
+      if (rig.root !== root || !rig.awaiting) continue
+      rig.awaiting = false
+      this.hideBuiltInArms(root, rig.hidden)
+      for (const mesh of rig.loaded) {
+        delete mesh.userData[AWAITING_PAINT]
+        mesh.visible = true
+      }
+    }
   }
 
   /** remove removes the placed pieces (their skeletons are released) and restores their default arms. */

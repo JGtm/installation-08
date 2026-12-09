@@ -322,6 +322,8 @@ export class FirstPersonArms3d {
       baked: this.baked ?? null,
       cloakable: () => this.camoInMatch?.() ?? false,
       ownState: (m) => this.camouflage.ownState(m),
+      // The paint is on: the arm pieces placed hidden for it show (never in their raw materials).
+      landed: (root) => this.dressing.reveal(root),
     })
     this.dressing = new RigDressing3d({
       pieceIndex: this.pieceIndex,

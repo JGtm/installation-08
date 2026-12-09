@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import type { Dress, SpartanArmory } from './armory3d'
 import type { Coat } from './armorCoat3d'
 import type { RigPreparation3d } from './rigPreparation3d'
-import { bakedRigCopy, needsBakedCopy, RigPaint3d } from './rigPaint3d'
+import { AWAITING_PAINT, bakedRigCopy, needsBakedCopy, RigPaint3d } from './rigPaint3d'
 import { packAtlas } from './bakedLight'
 import { BakedLight, bakedLightOf, CVW_FIRST_PERSON, cvwFlagsOf } from './bakedLightShader'
 import { CamouflageRig3d } from './camouflageRig3d'
@@ -227,6 +227,21 @@ describe('RigPaint3d', () => {
     expect(disposeB).not.toHaveBeenCalled()
     paint.refresh('b', b.root)
     expect(disposeB).toHaveBeenCalledOnce()
+  })
+
+  it('paints a piece waiting hidden for it, then says the paint landed', () => {
+    const arm = armRig(), piece = armRig()
+    const pieceMesh = piece.root.children[0] as THREE.Mesh
+    pieceMesh.visible = false
+    pieceMesh.userData[AWAITING_PAINT] = true
+    arm.root.add(pieceMesh)
+    const armory = armoryFor({} as Dress)
+    const landed = vi.fn()
+    const paint = new RigPaint3d({ armory: () => armory.armory, xuid: () => 'x1', weaponKeyFor: () => null, preparation: { coat: () => new Map([...coatFor(arm.material), ...coatFor(piece.material)]) } as unknown as RigPreparation3d, landed })
+    paint.refresh('rig', arm.root)
+    expect(pieceMesh.material).not.toBe(piece.material)
+    expect(paint.sourceMaterial(pieceMesh.material as THREE.Material)).toBe(piece.material)
+    expect(landed).toHaveBeenCalledWith(arm.root)
   })
 
   it('a player change shows the baked-only copies linked at load, never the raw materials', () => {
