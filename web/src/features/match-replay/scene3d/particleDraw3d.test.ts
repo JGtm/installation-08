@@ -173,6 +173,19 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(faded?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 9), 0, 1, 1])
     expect(faded?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
   })
+
+  it('fades the flame flipbook c8fefad4 color by its DepthFadeRange (Oddball flames 029c944c)', () => {
+    const flame = system('c8fefad4', 'sprite', 9)
+    flame.render.textures = [tex('baseTexture', 16), tex('alphaMap', 16), tex('paletteTexture')]
+    flame.render.constants = { DepthFadeRange: [1], DepthFadeExponent: [1] }
+    const m = materialOf(flame, files, 'facing')
+    expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
+    expect(m?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([1, 0, 1, 1])
+    expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    flame.render.constants = {}
+    expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+  })
 })
 
 describe('materialOf: Recharge skylight rain 41fb083d (fades, mid point, lit scroll)', () => {

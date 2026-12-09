@@ -416,8 +416,14 @@ uniform float uPlasmaNoiseBFrames;
 // DepthFadeExponent, w plasmaValueMultiplier. The scene depth is the snapshot water3d takes after the
 // opaque pass (uWaterDepth, uWaterSnap, uWaterCam: near, far, ortho); without one this render, fade
 // is 1 (no surface known behind: the crackle as drawn away from geometry).
+#endif
+// COLOR_DEPTH_FADE (c8fefad4, the flame flipbook: 98683624 pixel L459-L512): the color is multiplied
+// by the same fade (%171 into %477-%483, with ecInscatterScale 0, INFERRED for a game view); the
+// Oddball's first-person flames 029c944c fade over 1.0 wu, the third-person b6946b1f over 0.125.
+#if defined(PLASMA_SHADER) || defined(COLOR_DEPTH_FADE)
 uniform vec4 uPlasmaFade;
-#ifdef PLASMA_DEPTH_FADE
+#endif
+#if defined(PLASMA_DEPTH_FADE) || defined(COLOR_DEPTH_FADE)
 uniform sampler2D uWaterDepth;
 uniform float uWaterSnap;
 uniform vec3 uWaterCam;
@@ -432,7 +438,6 @@ float plasmaDepthFade() {
   if (uPlasmaFade.y > 0.5) t = 1.0 - t;
   return pow(clamp(t, 0.0, 1.0), max(uPlasmaFade.z, 1e-4));
 }
-#endif
 #endif
 // SELFPALETTE_SHADER (eba5df59): alpha is the base's clamped red times vertex alpha, and the palette
 // is read at that value on both axes through its own transform (listing f2b501c9 840, 846-859, 864;
@@ -716,6 +721,9 @@ void main() {
   }
 #if defined(HEAT_SHADER) && !defined(LIT_SHADER)
   color += heatColor * uHeatParams.y;
+#endif
+#ifdef COLOR_DEPTH_FADE
+  color *= plasmaDepthFade();
 #endif
   float o = alpha * vColor.a;
   bool bwDone = false;
@@ -1210,6 +1218,14 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uTintMax = { value: new THREE.Vector4(num(c, 'tint_max', 0), num(c, 'tint_max', 1), num(c, 'tint_max', 2), 1) }
     uniforms.uTintMult = { value: new THREE.Vector4(num(c, 'tint_mult_min'), num(c, 'tint_mult_max'), num(c, 'randomMult'), num(c, 'randomColor')) }
   }
+  const colorFade = !plasmaNoiseB && colorDepthFades(r.shader, c)
+  if (colorFade) {
+    uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), 1) }
+    const snap = sharedWaterSnapshot().uniforms
+    uniforms.uWaterDepth = snap.uWaterDepth
+    uniforms.uWaterSnap = snap.uWaterSnap
+    uniforms.uWaterCam = snap.uWaterCam
+  }
   if (plasmaNoiseB) {
     uniforms.uPlasmaNoiseB = { value: files.texture(plasmaNoiseB.file, plasmaNoiseB.srgb) }
     uniforms.uPlasmaNoiseBLayers = { value: Math.max(1, plasmaNoiseB.layers) }
@@ -1286,6 +1302,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   if (radial) defines.RADIAL_SHADER = ''
   if (plasmaNoiseB) defines.PLASMA_SHADER = ''
   if (plasmaNoiseB && plasmaDepthFades(c)) defines.PLASMA_DEPTH_FADE = ''
+  if (colorFade) defines.COLOR_DEPTH_FADE = ''
   const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -1321,6 +1338,19 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
  */
 export function plasmaDepthFades(c: Record<string, number[]>): boolean {
   return num(c, 'DepthFadeRange') > 0
+}
+
+/** The flame flipbook shader (flipbook read through a 2D palette, flow map). */
+export const FLAME_SHADER = 'c8fefad4'
+
+/**
+ * colorDepthFades: a flame flipbook material (c8fefad4) multiplies its color by the scene-depth fade
+ * (COLOR_DEPTH_FADE; pixel 98683624 L459-L512, the fade %171 lerped in by 1 - ecInscatterScale, 0 in
+ * a game view, INFERRED) when its DepthFadeRange is above 0: the Oddball's flames 029c944c (1.0 wu)
+ * and b6946b1f (0.125 wu).
+ */
+export function colorDepthFades(shader: string | undefined, c: Record<string, number[]>): boolean {
+  return shader === FLAME_SHADER && num(c, 'DepthFadeRange') > 0
 }
 
 /**
@@ -1580,7 +1610,7 @@ export class ParticlePools {
     warmDrawn.add(pool.mesh)
     // A plasma pool that fades against the scene depth reads the shared scene snapshot; its probe
     // (one per pools root) takes it after the opaque pass of every render (water3d).
-    if (material.defines.PLASMA_DEPTH_FADE === '' && !this.snapshotProbe) {
+    if ((material.defines.PLASMA_DEPTH_FADE === '' || material.defines.COLOR_DEPTH_FADE === '') && !this.snapshotProbe) {
       this.snapshotProbe = makeWaterProbe()
       this.snapshotProbe.name = `${this.prefix}:depth-snapshot-probe`
       this.root.add(this.snapshotProbe)
