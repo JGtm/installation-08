@@ -2,8 +2,14 @@
 
 ## 0.2.3
 
-- Updates install from inside the app: the update line opens a window with what's new and an
-  Update now button; the match library checks for updates too.
+- Updates install from inside the app: the "Update available" line opens a window with what's
+  new and an Update now button, which downloads the new version, checks it, swaps it in and
+  restarts (the previous version stays beside it as `hindsight.exe~`). 0.2.2 and earlier could
+  only open the download page, so this one version is downloaded by hand; every later one
+  installs from the app.
+- The update line shows in the match library as well as on the home screen, and the match
+  library checks for a new version each time you open it. The line no longer misses an update
+  when GitHub answers slowly at start.
 
 ## 0.2.2
 
