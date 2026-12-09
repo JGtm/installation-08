@@ -3,8 +3,20 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MatchSelectScreen } from './MatchSelectScreen'
 
-const mocked = vi.hoisted(() => ({ state: 'missing-or-stale' as string, wantScores: (() => {}) as (ids: string[]) => void }))
-vi.mock('./useAuthState', () => ({ useAuthState: () => ({ phase: { phase: 'loading' }, login: vi.fn(), logout: vi.fn() }) }))
+const mocked = vi.hoisted(() => ({
+  state: 'missing-or-stale' as string,
+  wantScores: (() => {}) as (ids: string[]) => void,
+  signedIn: false,
+  exhausted: false,
+  more: (() => Promise.resolve()) as () => Promise<void>,
+}))
+vi.mock('./useAuthState', () => ({
+  useAuthState: () => ({
+    phase: mocked.signedIn ? { phase: 'signed_in', gamertag: 'Me' } : { phase: 'loading' },
+    login: vi.fn(),
+    logout: vi.fn(),
+  }),
+}))
 vi.mock('./useRemoteMatches', () => ({
   useRemoteMatches: () => ({
     state: {
@@ -18,9 +30,9 @@ vi.mock('./useRemoteMatches', () => ({
     loadedFor: null,
     scores: {},
     wantScores: mocked.wantScores,
-    more: vi.fn(),
+    more: mocked.more,
     loadingMore: false,
-    exhausted: false,
+    exhausted: mocked.exhausted,
     refresh: vi.fn(),
   }),
 }))
@@ -43,7 +55,7 @@ function stubFetch(calls: string[], body: (url: string) => unknown = (url) => (u
   }))
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.location.hash = ''; mocked.state = 'missing-or-stale'; mocked.wantScores = () => {} })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.location.hash = ''; mocked.state = 'missing-or-stale'; mocked.wantScores = () => {}; mocked.signedIn = false; mocked.exhausted = false; mocked.more = () => Promise.resolve() })
 
 describe('match library', () => {
   it('selects on click, opens on double-click by fetching and building at the chosen quality', async () => {
@@ -96,6 +108,46 @@ describe('match library', () => {
     render(<MatchSelectScreen />)
     await listRow(/Remote/i)
     expect(asked[0]).toEqual(['remote', 'other'])
+  })
+
+  it('ends the unfiltered list with Load older matches, reached by arrows and Enter or a click', async () => {
+    mocked.signedIn = true
+    const more = vi.fn(() => Promise.resolve())
+    mocked.more = more
+    stubFetch([])
+    render(<MatchSelectScreen />)
+    const older = await listRow(/Load older matches/i)
+    fireEvent.click(within(older).getByText('Load older matches'))
+    expect(more).toHaveBeenCalledTimes(1)
+    // From the first row, Down twice lands on it and Enter loads the next page.
+    fireEvent.click(await listRow(/Remote/i))
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    expect(older).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(more).toHaveBeenCalledTimes(2)
+    expect(window.location.hash).toBe('')
+  })
+
+  it('ends an exhausted list with a quiet line and no load control', async () => {
+    mocked.signedIn = true
+    mocked.exhausted = true
+    const more = vi.fn(() => Promise.resolve())
+    mocked.more = more
+    stubFetch([])
+    render(<MatchSelectScreen />)
+    const end = await listRow(/No older matches/i)
+    expect(screen.queryByText('Load older matches')).toBeNull()
+    fireEvent.click(end)
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(more).not.toHaveBeenCalled()
+  })
+
+  it('has no older-matches row when signed out', async () => {
+    stubFetch([])
+    render(<MatchSelectScreen />)
+    await listRow(/Remote/i)
+    expect(screen.queryByText(/older matches/i)).toBeNull()
   })
 
   it('puts Import film in the bottom bar and no Sign out in the list column', async () => {

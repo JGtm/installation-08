@@ -64,6 +64,9 @@ type MatchesState =
 const FILTER_WANT = 10
 const FILTER_SCAN = 100
 
+/** The focus id of the unfiltered list's last row, "Load older matches" (no match id can be it). */
+const OLDER_ROW = '\u0000older'
+
 function navigate(path: string): void {
   window.location.hash = path
 }
@@ -314,8 +317,18 @@ export function MatchSelectScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteIdsKey, remote.wantScores])
   const tabs = visibleTabs()
-  const focusIndex = indexOfRow(filtered, focusId)
-  const focused = filtered[focusIndex]
+  // Without a filter, the list's last row reads the next page of older matches (the filter
+  // has its own "Search further back"). It is a list row so Up/Down and Enter reach it.
+  const olderRow: 'more' | 'loading' | 'end' | null =
+    signedIn && !filterKey && tab === 'All' && remoteState.phase === 'ready' && remoteCount > 0
+      ? remote.exhausted ? 'end' : remote.loadingMore ? 'loading' : 'more'
+      : null
+  const loadOlder = () => {
+    if (!remote.loadingMore && !remote.exhausted) void remote.more()
+  }
+  const focusIndex = olderRow && focusId === OLDER_ROW ? filtered.length : indexOfRow(filtered, focusId)
+  // On the older-matches row the preview keeps the last match.
+  const focused = filtered[Math.min(focusIndex, filtered.length - 1)]
 
   const refreshRows = useCallback(async () => {
     if (signedIn) { await remote.refresh(); return }
@@ -414,12 +427,17 @@ export function MatchSelectScreen() {
     (i: number) => {
       const row = filtered[i]
       if (row) setFocusId(row.id)
+      else if (i === filtered.length) setFocusId(OLDER_ROW)
     },
     [filtered],
   )
   const backdropUrl = focused ? previewOf(focused, gamertag).imageUrl : null
 
   const onMenuSelect = (index: number) => {
+    if (olderRow && index === filtered.length) {
+      loadOlder()
+      return
+    }
     const row = filtered[index]
     if (row) openRow(row)
   }
@@ -671,23 +689,43 @@ export function MatchSelectScreen() {
               <FocusList
                 className="bc-select-list"
                 clickFocuses
-                items={filtered.map((r) => {
-                  const { name, sub } = rowText(r)
-                  const aside = asideOf(r, remote.scores[r.id])
-                  const progress = busyOf(r)
-                  return {
-                    id: r.id,
-                    name,
-                    sub,
-                    marks: isReady(r) ? <span className="bc-ready-badge">Ready</span> : undefined,
-                    aside: (
-                      <div className="bc-row-aside">
-                        {progress ? <span className="bc-fetch-state">{progress}</span> : null}
-                        {aside ? <ResultAside {...aside} /> : null}
-                      </div>
-                    ),
-                  }
-                })}
+                items={[
+                  ...filtered.map((r) => {
+                    const { name, sub } = rowText(r)
+                    const aside = asideOf(r, remote.scores[r.id])
+                    const progress = busyOf(r)
+                    return {
+                      id: r.id,
+                      name,
+                      sub,
+                      marks: isReady(r) ? <span className="bc-ready-badge">Ready</span> : undefined,
+                      aside: (
+                        <div className="bc-row-aside">
+                          {progress ? <span className="bc-fetch-state">{progress}</span> : null}
+                          {aside ? <ResultAside {...aside} /> : null}
+                        </div>
+                      ),
+                    }
+                  }),
+                  // The older-matches row: a single click loads (a match row needs a double-click).
+                  ...(olderRow
+                    ? [
+                        {
+                          id: OLDER_ROW,
+                          name: '',
+                          unavailable: olderRow !== 'more' || undefined,
+                          marks:
+                            olderRow === 'more' ? (
+                              <span className="bc-filter-more" onClick={loadOlder}>
+                                Load older matches
+                              </span>
+                            ) : (
+                              <span className="bc-filter-more">{olderRow === 'loading' ? 'Loading older matches…' : 'No older matches'}</span>
+                            ),
+                        },
+                      ]
+                    : []),
+                ]}
                 onSelect={onMenuSelect}
                 onBack={onBack}
                 index={focusIndex}

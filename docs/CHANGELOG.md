@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- The match list ends with "Load older matches" (Up/Down and Enter or a click), for your own
+  matches and a searched gamertag's, so older matches load without a map or mode filter.
+
 ## 0.2.1
 
 ### Look

@@ -268,6 +268,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-filter-more:hover, .bc-filter-more:focus-visible { color: var(--ink); text-decoration: underline; outline: none; }
 .bc-select-list { min-height: 0; align-content: start; }
 .bc-select-list .bc-row { grid-template-columns: 1fr auto; column-gap: 16px; }
+.bc-row.bc-focus .bc-filter-more { color: var(--air-ink); }
 .bc-empty { color: var(--ink-dim); padding: 30px 0; font-size: 14px; }
 .bc-empty-bad { color: var(--loss); }
 .bc-result { font-family: var(--display); font-stretch: 75%; font-weight: 700; font-size: 20px; letter-spacing: 0.06em;
