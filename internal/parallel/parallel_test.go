@@ -103,6 +103,39 @@ func TestRun_ProgressCountsEveryItem(t *testing.T) {
 	}
 }
 
+func TestWorkersFor(t *testing.T) {
+	if got := WorkersFor(context.Background()); got != Workers() {
+		t.Fatalf("WorkersFor without a cap = %d, want %d (Workers())", got, Workers())
+	}
+	for _, tc := range []struct {
+		name string
+		cap  int
+		want int
+	}{
+		{"cap of one", 1, 1},
+		{"cap of two", 2, 2},
+		{"cap above the cores keeps the cores", Workers() + 10, Workers()},
+		{"zero cap is no cap", 0, Workers()},
+		{"negative cap is no cap", -3, Workers()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := WithWorkerCap(context.Background(), tc.cap)
+			if got := WorkersFor(ctx); got != tc.want {
+				t.Fatalf("WorkersFor with a cap of %d = %d, want %d", tc.cap, got, tc.want)
+			}
+		})
+	}
+	// The cap is a context value: it does not reach back into the context it was added to.
+	plain := context.Background()
+	capped := WithWorkerCap(plain, 1)
+	if WorkersFor(plain) != Workers() {
+		t.Fatal("capping a derived context changed the parent")
+	}
+	if WorkersFor(capped) != 1 {
+		t.Fatal("cap not seen on the derived context")
+	}
+}
+
 func TestPriorityOrder(t *testing.T) {
 	keys := []string{"a", "b", "c", "d", "e"}
 	keyOf := func(i int) string { return keys[i] }

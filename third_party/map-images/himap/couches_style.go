@@ -9,6 +9,11 @@
 //	style_info.material_style (mwsy) -> style par defaut (« default ») -> palette (mwpl)
 //	region du materiau -> couche de chaque intention -> echantillon (mwsw)
 //
+// LOCAL-CHANGE (infinite-theater-3d): a Forge object's material draws the style its `rtmp`
+// palette names (styleDePalette, zonesNommees) when its stylelist carries it, before
+// « default »: most Forge object stylelists have no « default », and their first style is an
+// orange swatch the game does not show (Solitude, docs/SOLVED.md "Forge style colors").
+//
 // Ekur's HIMS shader (addon/src/nodes/hims.py, infinite_masking_sorter.py, infinite_color.py)
 // then draws the material from up to seven ZONES and its own textures:
 //
@@ -32,6 +37,8 @@ package himap
 import (
 	"encoding/binary"
 	"math"
+
+	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 )
 
 // LecteurStyles rend le tag de style (mwsy, mwpl ou mwsw) d'un GlobalID, false quand l'id est
@@ -144,6 +151,7 @@ const (
 	mwsyOffStyles     = 0x50 // FieldBlock MaterialStyle (0x5C)
 	mwsyTailleStyle   = 0x5C
 	mwsyOffPalette    = 0x0C // FieldReference a +0x04, GlobalID a +8
+	mwsyOffRayure     = 0x30 // scratch_amount (f32)
 	mwsyOffSalete     = 0x34 // grime_type (string id), grime_amount a +0x38
 	mwsyOffQuantite   = 0x38
 	mwsyOffRegionsS   = 0x3C // FieldBlock MaterialStyleRegion (0x28)
@@ -157,10 +165,12 @@ const (
 
 // mwpl (ekur MaterialPaletteTag, root 0x28).
 const (
-	mwplOffSwatches  = 0x10 // FieldBlock MaterialSwatchEntry (0x38)
-	mwplTailleSwatch = 0x38
-	mwplOffSwatch    = 0x0C // FieldReference a +0x04, GlobalID a +8
-	mwplOffCouleur   = 0x20
+	mwplOffSwatches         = 0x10 // FieldBlock MaterialSwatchEntry (0x38)
+	mwplTailleSwatch        = 0x38
+	mwplOffSwatch           = 0x0C // FieldReference a +0x04, GlobalID a +8
+	mwplOffCouleur          = 0x20
+	mwplOffEmissifIntensite = 0x28 // emissive_intensity (f32)
+	mwplOffEmissifQuantite  = 0x2C // emissive_amount (f32)
 )
 
 // mwsw (ekur MaterialSwatchTag, root 0xA8).
@@ -171,8 +181,11 @@ const (
 	mwswOffNormale  = 0x4C // FieldReference a +0x44, GlobalID a +8 (0 : aucune)
 	mwswOffRugW     = 0x3C
 	mwswOffRugN     = 0x40
-	mwswOffMetal    = 0x60
-	mwswOffVariants = 0x94 // FieldBlock MaterialColorVariant (0x30)
+	mwswOffMetal         = 0x60
+	mwswOffRayureCouleur = 0x70 // scratch_color (3 f32, linear RGB)
+	mwswOffRayureRug     = 0x80 // scratch_roughness (f32)
+	mwswOffRayureMetal   = 0x84 // scratch_metallic (f32)
+	mwswOffVariants      = 0x94 // FieldBlock MaterialColorVariant (0x30)
 	mwswTailleVar   = 0x30
 	mwswOffHaut     = 0x04
 	mwswOffMilieu   = 0x10
@@ -278,17 +291,37 @@ type regionStyle struct {
 	n            int
 }
 
-// styleResolu : the style a material draws: its palette, regions and grime.
+// styleResolu : the style a material draws: its palette, regions, scratch and grime; nomme when
+// it is the style asked by name (resoutStyle's `nom`).
 type styleResolu struct {
 	palette        tagInfo
 	regions        map[uint32]regionStyle
+	quantiteRayure float32
 	salete         uint32
 	quantiteSalete float32
+	nomme          bool
 }
 
-// resoutStyle lit le style par defaut du stylelist sid (« default » par le nom, sinon le
-// premier, comme ekur).
-func resoutStyle(sid uint32, styles LecteurStyles) (styleResolu, bool) {
+// rangStyle : the rank, in a stylelist's `nS` styles at `so`, of the style a material draws: the
+// one named `nom` (0: none asked), else the one named « default », else the first (Ekur); nomme
+// when it is the one named `nom`.
+func rangStyle(tag []byte, so, nS int, nom uint32) (rang int, nomme bool) {
+	defaut := -1
+	for i := 0; i < nS; i++ {
+		switch n := uint32(u32(tag, so+i*mwsyTailleStyle)); {
+		case nom != 0 && n == nom:
+			return i, true
+		case n == styleDefaut && defaut < 0:
+			defaut = i
+		}
+	}
+	return max(defaut, 0), false
+}
+
+// resoutStyle lit le style du stylelist sid que dessine un materiau (rangStyle) : celui nomme
+// `nom`, le style que la palette `rtmp` de l'objet donne a ses materiaux (styleDePalette ; 0 :
+// aucun), sinon « default », sinon le premier.
+func resoutStyle(sid, nom uint32, styles LecteurStyles) (styleResolu, bool) {
 	var r styleResolu
 	mt, ok := styles(sid)
 	if !ok {
@@ -298,17 +331,13 @@ func resoutStyle(sid uint32, styles LecteurStyles) (styleResolu, bool) {
 	if !ok {
 		return r, false
 	}
-	i0 := 0
-	for i := 0; i < nS; i++ {
-		if uint32(u32(mt.tag, so+i*mwsyTailleStyle)) == styleDefaut {
-			i0 = i
-			break
-		}
-	}
+	i0, nomme := rangStyle(mt.tag, so, nS, nom)
+	r.nomme = nomme
 	st := so + i0*mwsyTailleStyle
 	if r.palette, ok = styles(uint32(u32(mt.tag, st+mwsyOffPalette))); !ok {
 		return r, false
 	}
+	r.quantiteRayure = f32limite(mt.tag, st+mwsyOffRayure)
 	r.salete = uint32(u32(mt.tag, st+mwsyOffSalete))
 	r.quantiteSalete = f32limite(mt.tag, st+mwsyOffQuantite)
 	conversions := map[uint32][]uint32{}
@@ -371,19 +400,315 @@ func (r styleResolu) zone(region uint32, intention uint32, z int) (coucheRegion,
 	return coucheRegion{}, false
 }
 
-// echantillon rend l'entree de palette nommee nom : son echantillon et sa couleur.
-func (r styleResolu) echantillon(nom uint32) (ech, couleur uint32, ok bool) {
+// entreePalette rend l'entree de palette nommee nom : son echantillon, sa couleur et ses
+// parametres d'emission (emissive_intensity a +0x28, emissive_amount a +0x2C).
+func (r styleResolu) entreePalette(nom uint32) (ech, couleur uint32, emIntensite, emQuantite float32, ok bool) {
 	po, nP, _, ok := blocRacine(r.palette, mwplOffSwatches, mwplTailleSwatch)
 	if !ok {
-		return 0, 0, false
+		return 0, 0, 0, 0, false
 	}
 	for i := 0; i < nP; i++ {
 		pe := po + i*mwplTailleSwatch
 		if uint32(u32(r.palette.tag, pe)) == nom {
-			return uint32(u32(r.palette.tag, pe+mwplOffSwatch)), uint32(u32(r.palette.tag, pe+mwplOffCouleur)), true
+			return uint32(u32(r.palette.tag, pe+mwplOffSwatch)),
+				uint32(u32(r.palette.tag, pe+mwplOffCouleur)),
+				f32limite(r.palette.tag, pe+mwplOffEmissifIntensite),
+				f32limite(r.palette.tag, pe+mwplOffEmissifQuantite),
+				true
 		}
 	}
-	return 0, 0, false
+	return 0, 0, 0, 0, false
+}
+
+// echantillon rend l'entree de palette nommee nom : son echantillon et sa couleur.
+func (r styleResolu) echantillon(nom uint32) (ech, couleur uint32, ok bool) {
+	ech, couleur, _, _, ok = r.entreePalette(nom)
+	return ech, couleur, ok
+}
+
+// nomsEmissifSlot (LOCAL-CHANGE (infinite-theater-3d)): murmur3 hashes (mapvar.LabelHash) of
+// `slot_0_emissive_intensity` .. `slot_6_emissive_intensity`, the per-zone emission parameters
+// declared by emissive coated shaders (e.g. shdv 0x078dc2bf, 0xa19abdad; 25 shdv install-wide).
+var nomsEmissifSlot = [zonesMax]uint32{
+	0x09bf31ea, // slot_0_emissive_intensity
+	0x5796e3d4, // slot_1_emissive_intensity
+	0x87464d97, // slot_2_emissive_intensity
+	0x70cd42f7, // slot_3_emissive_intensity
+	0xb09e5996, // slot_4_emissive_intensity
+	0xad5df23d, // slot_5_emissive_intensity
+	0x547c561a, // slot_6_emissive_intensity
+}
+
+// shaderDeclareEmissifSlot reports whether shaderParams declares at least one
+// `slot_k_emissive_intensity` parameter.
+func shaderDeclareEmissifSlot(shaderParams ParametresShader) bool {
+	for _, h := range nomsEmissifSlot {
+		if _, ok := shaderParams[h]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// emissifStyle (LOCAL-CHANGE (infinite-theater-3d)): resolves self-illumination carried by a
+// coated material's style_info (mwsy -> mwpl -> mwsw) ONLY when the material's referenced shader
+// declares `slot_k_emissive_intensity` for the emitting zone (DXIL shbc 20a7e4f9 of shdv
+// 0x078dc2bf). Non-emissive coated shaders such as 0x4dac018a / 0xa12c98fe declare none of these
+// parameters and write zero emission; no tag data links them to an emissive shader permutation.
+func emissifStyle(ti tagInfo, rAbs, abs, size int, styles LecteurStyles, p parametresStyle, shaderParams ParametresShader) *Emissif {
+	if !shaderDeclareEmissifSlot(shaderParams) {
+		return nil
+	}
+	n := u32(ti.tag, rAbs+styleOffRef+tagBlockCountOffset)
+	if n == 0 || size != n*styleTaille || abs+size > len(ti.tag) {
+		return nil
+	}
+	e := abs
+	sid := uint32(u32(ti.tag, e+styleOffStyle))
+	region := uint32(u32(ti.tag, e+styleOffRegion))
+	if sid == 0 {
+		return nil
+	}
+	nZones := map[byte]int{0: 1, 1: 4, 2: 7}[ti.tag[e+styleOffSupportees]]
+	if nZones == 0 {
+		return nil
+	}
+	st, ok := resoutStyle(sid, 0, styles)
+	if !ok {
+		return nil
+	}
+	if reg, ok := st.regions[region]; ok && reg.n > nZones {
+		nZones = min(reg.n, zonesMax)
+	}
+	type zoneEmissive struct {
+		couleur [3]float32
+		force   float32
+		bitmap  uint32
+		canal   uint8
+	}
+	var cands []zoneEmissive
+	for z := 0; z < nZones; z++ {
+		if _, ok := shaderParams[nomsEmissifSlot[z]]; !ok {
+			continue
+		}
+		var bmp uint32
+		var canal uint8
+		switch {
+		case z >= 1 && z <= 3:
+			if p.masque0 == 0 {
+				continue
+			}
+			bmp, canal = p.masque0, MasqueCanalR<<(z-1)
+		case z >= 4 && z <= 6:
+			if p.masque1 == 0 {
+				continue
+			}
+			bmp, canal = p.masque1, MasqueCanalR<<(z-4)
+		}
+		c, ok := st.zone(region, uint32(u32(ti.tag, e+styleOffIntention+4*z)), z)
+		if !ok {
+			continue
+		}
+		ech, couleur, emInt, emAmt, ok := st.entreePalette(c.nom)
+		if !ok {
+			continue
+		}
+		force := emInt * emAmt
+		if !(force > 0) || math.IsInf(float64(force), 0) {
+			continue
+		}
+		k, ok := echantillonBrut(styles, ech, couleur)
+		if !ok {
+			continue
+		}
+		col := k.Haut
+		if max(col[0], col[1], col[2]) <= 0 {
+			col = k.Milieu
+		}
+		if max(col[0], col[1], col[2]) <= 0 {
+			col = k.Bas
+		}
+		if max(col[0], col[1], col[2]) <= 0 {
+			continue
+		}
+		cands = append(cands, zoneEmissive{couleur: col, force: force, bitmap: bmp, canal: canal})
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	best := cands[0]
+	bestScore := best.force * max(best.couleur[0], best.couleur[1], best.couleur[2])
+	for _, cand := range cands[1:] {
+		if score := cand.force * max(cand.couleur[0], cand.couleur[1], cand.couleur[2]); score > bestScore {
+			best, bestScore = cand, score
+		}
+	}
+	// When multiple zones on the same mask texture share the same color and force (e.g. zones 5
+	// and 6 on Mask1 G|B), combine their channel bits into one greyscale mask.
+	canal := best.canal
+	if best.bitmap != 0 {
+		for _, cand := range cands {
+			if cand.bitmap == best.bitmap && cand.couleur == best.couleur && cand.force == best.force {
+				canal |= cand.canal
+			}
+		}
+	}
+	return &Emissif{
+		Couleur:     best.couleur,
+		Force:       best.force,
+		Bitmap:      best.bitmap,
+		CanalMasque: canal,
+	}
+}
+
+// nomsMelangeCouleurSlot (LOCAL-CHANGE (infinite-theater-3d)): murmur3 hashes of
+// `slot_0_color_blend` .. `slot_6_color_blend` (shbc dc0f2c8a L1184, L1296, ...).
+var nomsMelangeCouleurSlot = [zonesMax]uint32{
+	uint32(mapvar.LabelHash("slot_0_color_blend")),
+	uint32(mapvar.LabelHash("slot_1_color_blend")),
+	uint32(mapvar.LabelHash("slot_2_color_blend")),
+	uint32(mapvar.LabelHash("slot_3_color_blend")),
+	uint32(mapvar.LabelHash("slot_4_color_blend")),
+	uint32(mapvar.LabelHash("slot_5_color_blend")),
+	uint32(mapvar.LabelHash("slot_6_color_blend")),
+}
+
+const (
+	nomScratchClip = 0x6287d340 // scratch_clip (shbc dc0f2c8a L1104)
+	nomGrungeClip  = 0xcb00c93f // grunge_clip  (shbc dc0f2c8a L2170)
+)
+
+// echantillonSurface (LOCAL-CHANGE (infinite-theater-3d)): reads a `mwsw` swatch + color variant
+// into a ZoneSurface (top/mid/bottom linear RGB, gradient bitmap & UV scale, roughness white/black,
+// metallic, scratch color/roughness/metallic). Returns false when disabled or unreadable.
+func echantillonSurface(styles LecteurStyles, ech, couleur uint32) (ZoneSurface, bool) {
+	wt, ok := styles(ech)
+	if !ok {
+		return ZoneSurface{}, false
+	}
+	rb, err := wt.rootBlockIndex()
+	if err != nil {
+		return ZoneSurface{}, false
+	}
+	ra, rs := wt.blockAbs(rb)
+	if ra < 0 || rs < 0xA8 || ra+rs > len(wt.tag) {
+		return ZoneSurface{}, false
+	}
+	degrade := uint32(u32(wt.tag, ra+mwswOffDegrade))
+	normale := uint32(u32(wt.tag, ra+mwswOffNormale))
+	if degrade == 0 || (degrade == degradeVide && normale == normaleVide) {
+		return ZoneSurface{}, false
+	}
+	vo, nV, _, ok := blocRacine(wt, mwswOffVariants, mwswTailleVar)
+	if !ok {
+		return ZoneSurface{}, false
+	}
+	ve := -1
+	for k := 0; k < nV; k++ {
+		if uint32(u32(wt.tag, vo+k*mwswTailleVar)) == couleur {
+			ve = vo + k*mwswTailleVar
+			break
+		}
+	}
+	if ve < 0 {
+		return ZoneSurface{}, false
+	}
+	tr := transfoEchantillon(wt.tag, ra+mwswOffTransfo)
+	return ZoneSurface{
+		Actif:          true,
+		MelangeCouleur: true,
+		Degrade:        degrade,
+		Echelle:        tr.Echelle,
+		Haut:           rgb32(wt.tag, ve+mwswOffHaut),
+		Milieu:         rgb32(wt.tag, ve+mwswOffMilieu),
+		Bas:            rgb32(wt.tag, ve+mwswOffBas),
+		RugBlanc:       f32limite(wt.tag, ra+mwswOffRugW),
+		RugNoir:        f32limite(wt.tag, ra+mwswOffRugN),
+		Metal:          f32limite(wt.tag, ra+mwswOffMetal),
+		RayureCouleur:  rgb32(wt.tag, ra+mwswOffRayureCouleur),
+		RayureRug:      f32limite(wt.tag, ra+mwswOffRayureRug),
+		RayureMetal:    f32limite(wt.tag, ra+mwswOffRayureMetal),
+	}, true
+}
+
+// revetementStyle (LOCAL-CHANGE (infinite-theater-3d)): resolves a hard-surface material's
+// `style_info` (`mwsy -> mwpl -> mwsw`) into a RevetementSurface for `glb_surface.go`. Returns nil
+// when the style is unreadable or activates no coating zone.
+func revetementStyle(ti tagInfo, rAbs, abs, size int, styles LecteurStyles, p parametresStyle, shaderParams ParametresShader, pp postprocessLu) *RevetementSurface {
+	n := u32(ti.tag, rAbs+styleOffRef+tagBlockCountOffset)
+	if n == 0 || size != n*styleTaille || abs+size > len(ti.tag) {
+		return nil
+	}
+	e := abs
+	sid := uint32(u32(ti.tag, e+styleOffStyle))
+	region := uint32(u32(ti.tag, e+styleOffRegion))
+	if sid == 0 {
+		return nil
+	}
+	nZones := map[byte]int{0: 1, 1: 4, 2: 7}[ti.tag[e+styleOffSupportees]]
+	if nZones == 0 {
+		return nil
+	}
+	st, ok := resoutStyle(sid, 0, styles)
+	if !ok {
+		return nil
+	}
+	if reg, ok := st.regions[region]; ok && reg.n > nZones {
+		nZones = min(reg.n, zonesMax)
+	}
+	dens := p.densite
+	if dens[0] <= 0 || dens[1] <= 0 {
+		dens = [2]float32{1, 1}
+	}
+	rev := &RevetementSurface{
+		Densite:    dens,
+		RayureAmt:  st.quantiteRayure,
+		RayureClip: 255,
+		SaleteAmt:  st.quantiteSalete,
+		SaleteClip: 255,
+	}
+	c := lecteurConstantes(pp.constantes)
+	if o, ok := octetParam(shaderParams, nomScratchClip); ok && o+4 <= len(pp.constantes) {
+		if v := c.f(o); v > 0 {
+			rev.RayureClip = v
+		}
+	}
+	if o, ok := octetParam(shaderParams, nomGrungeClip); ok && o+4 <= len(pp.constantes) {
+		if v := c.f(o); v > 0 {
+			rev.SaleteClip = v
+		}
+	}
+	actif := false
+	for z := 0; z < nZones; z++ {
+		cr, ok := st.zone(region, uint32(u32(ti.tag, e+styleOffIntention+4*z)), z)
+		if !ok {
+			continue
+		}
+		ech, col, ok := st.echantillon(cr.nom)
+		if !ok {
+			continue
+		}
+		zs, ok := echantillonSurface(styles, ech, col)
+		if !ok {
+			continue
+		}
+		if o, ok := octetParam(shaderParams, nomsMelangeCouleurSlot[z]); ok && o+4 <= len(pp.constantes) {
+			zs.MelangeCouleur = u32(pp.constantes, o) != 0
+		}
+		rev.Zones[z] = zs
+		actif = true
+	}
+	if !actif {
+		return nil
+	}
+	if st.quantiteSalete > 0 {
+		if ech, col, ok := st.echantillon(st.salete); ok {
+			if zs, ok := echantillonSurface(styles, ech, col); ok {
+				rev.Salete = zs
+			}
+		}
+	}
+	return rev
 }
 
 // couchesStyle lit l'entree style_info du bloc (abs, size) du tag de materiau et rend ses
@@ -391,23 +716,39 @@ func (r styleResolu) echantillon(nom uint32) (ech, couleur uint32, ok bool) {
 // une base transparente sur un ASG sa decoupe, et ses zones (nil sans style lisible). rAbs est le debut du bloc racine du materiau
 // (le count du style_info y est, a styleOffRef+16).
 func couchesStyle(ti tagInfo, rAbs, abs, size int, styles LecteurStyles, p parametresStyle) (*Couches, *Decoupe, *ZonesStyle) {
+	zs, _ := zonesStyleInfo(ti, rAbs, abs, size, styles, p, 0)
+	if zs == nil {
+		return nil, nil, nil
+	}
+	var d *Decoupe
+	c := zs.couches(nil)
+	if zs.decoupe && c != nil { // the cut is drawn by the layers' composed mask only
+		d = &Decoupe{Bitmap: p.asg, Echelle: [2]float32{1, 1}, Puissance: 1, Seuil: 0.5, AlphaSeul: true}
+	}
+	return c, d, zs
+}
+
+// zonesStyleInfo lit les zones de l'entree style_info (abs, size) du materiau dans le style de son
+// stylelist que designe `nom` (resoutStyle) ; nil sans style lisible ; nomme quand le stylelist
+// porte le style `nom`.
+func zonesStyleInfo(ti tagInfo, rAbs, abs, size int, styles LecteurStyles, p parametresStyle, nom uint32) (*ZonesStyle, bool) {
 	n := u32(ti.tag, rAbs+styleOffRef+tagBlockCountOffset)
 	if n == 0 || size != n*styleTaille || abs+size > len(ti.tag) {
-		return nil, nil, nil
+		return nil, false
 	}
 	e := abs
 	sid := uint32(u32(ti.tag, e+styleOffStyle))
 	region := uint32(u32(ti.tag, e+styleOffRegion))
 	if sid == 0 {
-		return nil, nil, nil
+		return nil, false
 	}
 	nZones := map[byte]int{0: 1, 1: 4, 2: 7}[ti.tag[e+styleOffSupportees]]
 	if nZones == 0 {
-		return nil, nil, nil
+		return nil, false
 	}
-	st, ok := resoutStyle(sid, styles)
+	st, ok := resoutStyle(sid, nom, styles)
 	if !ok {
-		return nil, nil, nil
+		return nil, false
 	}
 	// Ekur: a region with more layers than the shader supports draws as many zones as it has.
 	if reg, ok := st.regions[region]; ok && reg.n > nZones {
@@ -436,15 +777,10 @@ func couchesStyle(ti tagInfo, rAbs, abs, size int, styles LecteurStyles, p param
 			}
 		}
 	}
-	var d *Decoupe
 	if intentionsTransparentes[int32(u32(ti.tag, e+styleOffIntention))] && p.asg != 0 {
 		zs.decoupe = true
 	}
-	c := zs.couches(nil)
-	if zs.decoupe && c != nil { // the cut is drawn by the layers' composed mask only
-		d = &Decoupe{Bitmap: p.asg, Echelle: [2]float32{1, 1}, Puissance: 1, Seuil: 0.5, AlphaSeul: true}
-	}
-	return c, d, zs
+	return zs, st.nomme
 }
 
 // ZonesStyle : a Forge style material's zones as its style paints them (zoneStyle), its grime,
@@ -530,12 +866,20 @@ func (zs *ZonesStyle) couches(s *StyleForge) *Couches {
 		salete, quantite = s.Salete, s.QuantiteSalete
 	}
 	if salete != nil && quantite > 0 && zs.params.asg != 0 {
-		lues = append(lues, allumee{zs.params.adapte(*salete), poidsSalete})
+		// The grime's relief is not a swatch normal: the game lerps the chain toward the ASG's
+		// own gradient by the grime weight (6020912e L2441-2444, the gradient not drawn), so the
+		// grime layer lerps toward flat.
+		g := zs.params.adapte(*salete)
+		g.Normale, g.MelangeNormale, g.IntensiteNormale = 0, 0, 0
+		lues = append(lues, allumee{g, poidsSalete})
 	}
 	if len(lues) == 0 {
 		return nil
 	}
-	c := &Couches{JeuUV: jeuUVDiffus}
+	// The swatches' UV0 follows the object's stretch (Couches.EtirementObjet): both traced Forge
+	// style materials (99b22c67 on 7705398e, c4c0d124 on db8cbebb) carry uvScaleOption0 0 and
+	// slot_k_forge_uv_mod_method 0 in their constants, the scaled mode.
+	c := &Couches{JeuUV: jeuUVDiffus, EtirementObjet: true, NormaleBase: zs.params.normale}
 	ms := MasqueStyle{Masque0: zs.params.masque0, Masque1: zs.params.masque1, ASG: zs.params.asg, Salete: quantite}
 	for i, z := range lues[:min(len(lues), 4)] {
 		k := z.k
@@ -551,18 +895,20 @@ func (zs *ZonesStyle) couches(s *StyleForge) *Couches {
 	return c
 }
 
-// adapte lays a swatch's layer on the material: its maps scaled by the texel density, the
-// material's own normal map (on UV1, unscaled) in place of the swatch's detail normal (it carries
-// the object's shape, the courses of a brick wall), and the ASG's ambient occlusion (hims.py
-// multiplies the color by its red).
+// adapte lays a swatch's layer on the material: its maps scaled by the texel density, its own
+// detail normal kept on the layers' coordinates (the game's slot_k_normal_map, read raw at the
+// slot's UV times slot_k_normal_map_texture_transform: db8cbebb pixel program 6020912e L1343,
+// L1657) and stacked additively over the layers below (slot_k_normal_blend, 1 on slots 1 to 3 of
+// both traced templates, L1699-1708; the base layer starts the chain), and the ASG's ambient
+// occlusion (hims.py multiplies the color by its red). The material's own normal map is not a
+// layer's: it is added once over the chain (Couches.NormaleBase).
 func (p parametresStyle) adapte(k Couche) Couche {
 	for i := range 2 {
 		k.Transfo.Echelle[i] *= p.densite[i]
 		k.TransfoNormale.Echelle[i] *= p.densite[i]
 	}
-	if p.normale != 0 {
-		k.Normale, k.TransfoNormale, k.NormaleObjet = p.normale, transfoNeutre, true
-	}
+	k.NormaleObjet = false
+	k.MelangeNormale = 1
 	if k.Normale != 0 {
 		k.IntensiteNormale = 1
 	}

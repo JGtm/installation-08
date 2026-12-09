@@ -27,30 +27,57 @@ export function preGameStepOfDocument(step: 'document' | 'mesh'): string {
   return step === 'document' ? 'Loading the replay' : 'Checking the map'
 }
 
+/** `splitRosters`' result for a team match: the two sides against each other. */
+export interface TeamRosterSplit {
+  freeForAll: false
+  own: string
+  other: string
+  ally: string[]
+  enemy: string[]
+}
+
+/** `splitRosters`' result for a free-for-all match: one roster, no sides. */
+export interface FfaRosterSplit {
+  freeForAll: true
+  players: string[]
+}
+
+export type RosterSplit = TeamRosterSplit | FfaRosterSplit
+
 /**
- * The two rosters against each other. Teams are grouped in ascending `teamId` order (the
- * mockup's `teams`). When `gamertag` signs for one of the teams, that team goes first and
- * the sides read "Your team" / "Opponents"; otherwise "Team 1" / "Team 2". A match with no
- * players has no versus block at all (the screen leaves it out).
+ * The two rosters against each other, or one free-for-all roster. Teams are grouped in
+ * ascending `teamId` order (the mockup's `teams`). When `gamertag` signs for one of the
+ * teams, that team goes first and the sides read "Your team" / "Opponents"; otherwise
+ * "Team 1" / "Team 2". A match with no players has no versus block at all (the screen
+ * leaves it out).
+ *
+ * Free-for-all is decided from what the replay document's own team structure declares, never
+ * from names or player count: either every player shares the film's "no team" sentinel
+ * (`teamId === -1`, the same value `matchSelectModel.rostersOf` calls "campless"), or the
+ * match has more than two teams and every one of them holds exactly one player (an FFA
+ * slotted as one-player "teams"). A real one-team film (a team match with no opponents on
+ * record) has a single team whose id is not the no-team sentinel, so it still reads "Your
+ * team" / "Team 1", not "Players".
  */
-export function splitRosters(
-  players: PreGamePlayer[] | null,
-  gamertag: string | null,
-): { own: string; other: string; ally: string[]; enemy: string[] } | null {
+export function splitRosters(players: PreGamePlayer[] | null, gamertag: string | null): RosterSplit | null {
   if (!players || players.length === 0) return null
   const teamIds = [...new Set(players.map((p) => p.teamId))].sort((a, b) => a - b)
-  const sides = teamIds.map((id) =>
-    players.filter((p) => p.teamId === id).map((p) => displayPlayerName(p.name, p.xuid)),
-  )
+  const sides = teamIds.map((id) => players.filter((p) => p.teamId === id))
+  const allNoTeam = teamIds.length === 1 && teamIds[0] === -1
+  const allSingles = teamIds.length > 2 && sides.every((side) => side.length === 1)
+  if (allNoTeam || allSingles) {
+    return { freeForAll: true, players: players.map((p) => displayPlayerName(p.name, p.xuid)) }
+  }
+  const named = sides.map((side) => side.map((p) => displayPlayerName(p.name, p.xuid)))
   const me = (gamertag ?? '').replace(/\s+/g, '').toLowerCase()
   const ownIndex = me
-    ? sides.findIndex((side) => side.some((n) => n.replace(/\s+/g, '').toLowerCase() === me))
+    ? named.findIndex((side) => side.some((n) => n.replace(/\s+/g, '').toLowerCase() === me))
     : -1
   const own = ownIndex >= 0 ? 'Your team' : 'Team 1'
   const other = ownIndex >= 0 ? 'Opponents' : 'Team 2'
-  const ally = ownIndex >= 0 ? sides[ownIndex] : (sides[0] ?? [])
-  const enemy = (ownIndex >= 0 ? sides.filter((_, i) => i !== ownIndex) : sides.slice(1)).flat()
-  return { own, other, ally, enemy }
+  const ally = ownIndex >= 0 ? named[ownIndex] : (named[0] ?? [])
+  const enemy = (ownIndex >= 0 ? named.filter((_, i) => i !== ownIndex) : named.slice(1)).flat()
+  return { freeForAll: false, own, other, ally, enemy }
 }
 
 /** The one build line: the status text (the hook's own words, restyled), the real fraction
@@ -113,51 +140,9 @@ function buildLineBuilding(
   let text = t.buildProgressFmt(stage, Math.round(fraction * 100))
   if (fraction > 0.05 && typeof phase.elapsedMs === 'number') {
     const remainingMs = (phase.elapsedMs * (1 - fraction)) / fraction
-    text += ` — ${t.buildEtaFmt(formatClock(remainingMs))}`
+    text += ` · ${t.buildEtaFmt(formatClock(remainingMs))}`
   }
   return { text, action: 'cancel', actionLabel: cancelling ? 'Cancelling…' : 'Cancel', fraction }
-}
-
-/** The plain words the build's detail line uses for each stage the server reports: the
- *  mesh build's steps (mapmesh's geometry, lighting, writing, textures and compress, the
- *  variant layer's styles) and the library builds' weapons and rigs. A stage outside the
- *  table shows as-is, first letter capitalized (the library builds' "done/total" counts
- *  start with a digit, so they show unchanged). */
-const BUILD_STAGE_DETAIL: Record<string, string> = {
-  styles: 'Preparing styles',
-  geometry: 'Building geometry',
-  lighting: 'Baking lighting',
-  writing: 'Writing the map file',
-  textures: 'Compressing textures',
-  compress: 'Compressing geometry',
-  weapons: 'Building the weapon library',
-  rigs: 'Building the first-person rigs',
-}
-
-/** The time a build has spent so far, as m:ss ("4:12"); the fraction of a second floors. */
-function buildElapsedClock(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
-  return `${minutes}:${String(totalSeconds % 60).padStart(2, '0')}`
-}
-
-/**
- * The small detail line under the pre-game's build bar: the current step in plain words and
- * the time spent in the build so far, a middle dot with spaces between them
- * ("Compressing textures  ·  4:12"). A stage outside the table shows as-is, first letter
- * capitalized; with no stage the line is the elapsed time alone. Null outside a running
- * build, and while the build has reported neither a stage nor a time (nothing to show).
- */
-export function buildDetailOf(
-  phase: { phase: string; elapsedMs?: number; stage?: string } | null,
-): string | null {
-  if (!phase || phase.phase !== 'building') return null
-  const parts: string[] = []
-  if (phase.stage) {
-    parts.push(BUILD_STAGE_DETAIL[phase.stage] ?? phase.stage.charAt(0).toUpperCase() + phase.stage.slice(1))
-  }
-  if (typeof phase.elapsedMs === 'number') parts.push(buildElapsedClock(phase.elapsedMs))
-  return parts.length > 0 ? parts.join('  ·  ') : null
 }
 
 /**
@@ -208,6 +193,37 @@ function counted(label: string, done: number, total: number): string {
   return total > 0 ? `${label} ${Math.min(done, total)} / ${total}` : label
 }
 
+/**
+ * The share of the pre-game's one bar that the map build takes when the open has to build the
+ * map first. ESTIMATE from the first Streets open of 2026-11-29: about 160 s of server build
+ * (map and match objects) against about 100 s of scene load.
+ */
+export const BUILD_SHARE = 0.6
+
+/**
+ * overallLoad: the pre-game's one bar over the whole open. Without a map build it is the scene
+ * load's own fraction; with one, the build fills the first `BUILD_SHARE` of the bar and the scene
+ * load the rest, so the bar never starts over, and the label says up front that there are two
+ * steps. `part` is where the open is: building the map, or loading the scene (`between`: the build
+ * is done and the scene has not reported yet). A null fraction (an indeterminate step) stays null.
+ */
+export function overallLoad(
+  hadBuild: boolean,
+  part: 'build' | 'between' | 'scene',
+  fraction: number | null,
+  label: string,
+): { fraction: number | null; label: string } {
+  if (!hadBuild) return { fraction, label }
+  if (part === 'build') {
+    return { fraction: fraction === null ? null : BUILD_SHARE * fraction, label: `Step 1 of 2 · ${label}` }
+  }
+  const f = part === 'between' ? 0 : fraction
+  return {
+    fraction: f === null ? null : BUILD_SHARE + (1 - BUILD_SHARE) * f,
+    label: `Step 2 of 2 · ${label}`,
+  }
+}
+
 /** The step a stalled load sat in, in the words its progress line used. */
 const STALLED_STEP: Record<LoadPhase3d, string> = {
   download: 'downloading the map',
@@ -244,9 +260,13 @@ export function sceneStepOf(load: LoadState): { label: string; fraction: number 
     case 'decode': return { label: counted('Decoding textures', done, total), fraction }
     case 'index': return { label: counted('Preparing geometry', done, total), fraction }
     case 'variant-build': return { label: 'Building the map objects', fraction }
-    case 'variant-prepare': return { label: counted('Preparing the map objects', done, total), fraction }
+    case 'variant-prepare':
+      return { label: load.compiling ? 'Compiling the map objects’ shaders' : counted('Preparing the map objects', done, total), fraction }
     case 'assets': return { label: counted('Loading players and weapons', done, total), fraction }
-    case 'warmup': return { label: 'Compiling shaders', fraction }
+    // The warm-up counts materials whose shader is ready (compileReady3d: pending materials plus
+    // a few extra programs), not shaders: thousands of materials share a few hundred programs.
+    case 'warmup':
+      return { label: total > 0 ? `Compiling shaders · ${done} / ${total} materials ready` : 'Compiling shaders', fraction }
     case 'first-frame': return { label: 'Drawing the first frame', fraction }
   }
 }

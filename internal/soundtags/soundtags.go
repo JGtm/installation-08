@@ -37,10 +37,20 @@ const (
 	// its first-person play event and bank (the stop at +0x1c). Measured on the Shock Rifle's
 	// fire loop (7da2a96a, 2026-11-20): +0x10 plays its two near/mid/far shot layers, +0x14 stops
 	// them, +0x18 plays the shooter's layers, +0x1c stops those and plays the tail.
-	LoopEventOff            = 0x10
-	LoopBankOff             = 0x28
+	LoopEventOff = 0x10
+	LoopBankOff  = 0x28
+	// LoopStopEventOff is a looping sound tag's third-person STOP event (same tag, same bank as
+	// LoopEventOff/LoopBankOff): the Stop action it posts ends the Start event's held containers
+	// and, on weapons shaped like a held beam (CONFIRMED on the Sentinel Beam's fire lsnd,
+	// `3c7399ee`, 2026-12-07: Start event `182599fc` at +0x10, Stop event `cc3f1af2` at +0x14),
+	// also plays a one-shot tail of its own.
+	LoopStopEventOff        = 0x14
 	LoopFirstPersonEventOff = 0x18
 	LoopFirstPersonBankOff  = 0x44
+	// MaxRadiusOff is the offset, in a one-shot sound tag's (`snd!`) data, of its maximum radius:
+	// the farthest a listener can be from the emitter and still hear it, in world units (0 = no
+	// cap). Do NOT read it on a looping sound tag (`lsnd`), which is laid out differently.
+	MaxRadiusOff = 0x1c
 )
 
 // TagSource is the module index the build reads tags from (himap.ModuleIndex).
@@ -79,6 +89,12 @@ func LoopFirstPersonEvent(t *announcer.Tag) (event, bank uint32, ok bool) {
 	return eventAt(t, LoopFirstPersonEventOff, LoopFirstPersonBankOff)
 }
 
+// LoopStopEvent returns the third-person STOP event of a looping sound tag (`lsnd`) and the tag
+// of its bank (the same bank as LoopEvent); false when it has none.
+func LoopStopEvent(t *announcer.Tag) (event, bank uint32, ok bool) {
+	return eventAt(t, LoopStopEventOff, LoopBankOff)
+}
+
 // eventAt reads the event at evOff of the tag data and its bank tag at bankOff, the bank one of
 // the tag's dependencies.
 func eventAt(t *announcer.Tag, evOff, bankOff int) (event, bank uint32, ok bool) {
@@ -96,13 +112,31 @@ func eventAt(t *announcer.Tag, evOff, bankOff int) (event, bank uint32, ok bool)
 	return 0, 0, false
 }
 
+// MaxRadius returns a one-shot sound tag's (`snd!`) maximum radius (+0x1c): the farthest a
+// listener can be from the emitter and still hear it, in world units. False when the field is
+// absent (the tag data is too short), not finite, or negative; 0 reads as true and means "no
+// cap" in the game data. Do NOT call this on a looping sound tag (`lsnd`); check b.loops first.
+func MaxRadius(t *announcer.Tag) (float32, bool) {
+	data := t.TagData()
+	if len(data) < MaxRadiusOff+4 {
+		return 0, false
+	}
+	v := math.Float32frombits(binary.LittleEndian.Uint32(data[MaxRadiusOff:]))
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
 // Media reads banks from the tags on demand and the streamed media from the game's SFX file
 // packages, opened the first time a media is not embedded in its bank.
 type Media struct {
-	tags     TagSource
-	lister   BankLister
-	sfxDir   string
-	banks    map[uint32]*wwise.Bank
+	tags   TagSource
+	lister BankLister
+	sfxDir string
+	banks  map[uint32]*wwise.Bank
+	// akd holds the `akd ` gains of every media Bytes returned (NormalizeDB).
+	akd      wwise.AKDs
 	streamed map[uint64]streamRef
 	pool     map[uint32]uint32 // media id -> the tag of the bank that embeds it
 	objPool  map[uint32]uint32 // HIRC object id -> the tag of the bank that has it
@@ -141,8 +175,28 @@ func (m *Media) Bank(tag uint32) (*wwise.Bank, error) {
 	if err != nil {
 		return nil, fmt.Errorf("soundtags: bank %08x: %w", tag, err)
 	}
+	b.SetBusLookup(m.BusObject)
 	m.banks[tag] = b
 	return b, nil
+}
+
+// BusObject finds a bus in the bank of the game that holds it (the buses live in the init bank,
+// not in the banks of the sounds routed through them); a wwise.BusLookup.
+func (m *Media) BusObject(id uint32) (wwise.HircObject, bool) {
+	if m.lister == nil {
+		return wwise.HircObject{}, false
+	}
+	m.ensurePools()
+	owner, ok := m.objPool[id]
+	if !ok {
+		return wwise.HircObject{}, false
+	}
+	owned, err := m.Bank(owner)
+	if err != nil {
+		return wwise.HircObject{}, false
+	}
+	o, ok := owned.Objects[id]
+	return o, ok
 }
 
 // Bytes returns a media's bytes: embedded in its bank, else streamed from an SFX package, else
@@ -151,8 +205,25 @@ func (m *Media) Bank(tag uint32) (*wwise.Bank, error) {
 // the foot step sounds, one shared bank per character). The Wwise runtime resolves media ids
 // against the pool of every loaded bank, and so does the pool: on a first miss, the media id of
 // every bank tag of the game is indexed, and the owning bank is read on demand (cached in
-// m.banks).
+// m.banks). The media's `akd ` gains are noted for NormalizeDB.
 func (m *Media) Bytes(b *wwise.Bank, id uint32) ([]byte, error) {
+	raw, err := m.bytes(b, id)
+	if err == nil {
+		m.akd.Note(id, raw)
+	}
+	return raw, err
+}
+
+// NormalizeDB is the dB the game's loudness normalization gives a media played through mix's
+// node chain (wwise.AKDs.NormalizeDB over the media's `akd ` chunk); 0 when the media has no
+// chunk or Bytes never returned it. Every family that extracts through Bytes folds it into its
+// take's gainDb (wwise.MediaMix.LevelDB).
+func (m *Media) NormalizeDB(mix wwise.MediaMix, id uint32) float64 {
+	return m.akd.NormalizeDB(mix, id)
+}
+
+// bytes is Bytes without the akd note.
+func (m *Media) bytes(b *wwise.Bank, id uint32) ([]byte, error) {
 	raw, embedded := b.Embedded[id]
 	// A bank can embed only the start of a streamed media (Wwise prefetch): its RIFF header
 	// announces more bytes than the bank holds, and the whole media is in a package (measured on
@@ -249,19 +320,74 @@ func (m *Media) EventTargetTypes(b *wwise.Bank, event uint32) []byte {
 // interpolation Wwise's curve shape (wwise.CurvePoint).
 type Falloff struct {
 	Volume [][3]float64 `json:"volume"`
+	// HighPass and LowPass are the attenuation's high-pass and low-pass curves by distance, in the
+	// same point form, the value Wwise's filter amount (0 none to 100); absent when the attenuation
+	// has none. Only FalloffWithFiltersOf fills them (the event sounds' layers, eventsounds
+	// version 23): the foot step and shot manifests keep their volume-only falloffs.
+	HighPass [][3]float64 `json:"highPass,omitempty"`
+	LowPass  [][3]float64 `json:"lowPass,omitempty"`
+	// VolumeScaling is the dry curve's scaling when it is not wwise.ScalingDB: 0 stores dB,
+	// interpolated in dB, then 10^(y/20) (Library wwise-runtime-math.md section 6, exe loader
+	// 0x1419e3618). Absent for scaling 2 (linear gain minus one).
+	VolumeScaling *int `json:"volumeScaling,omitempty"`
+	// GameAux is the attenuation's game-defined aux send curve (the zone reverb send by distance,
+	// same point form, evaluated like the dry curve), and GameAuxScaling its scaling when not 2.
+	// Absent when the attenuation drives no game aux curve: the send is then not attenuated (1.0).
+	GameAux        [][3]float64 `json:"gameAux,omitempty"`
+	GameAuxScaling *int         `json:"gameAuxScaling,omitempty"`
 }
 
-// FalloffOf returns the falloff of an attenuation; false when it has no dry volume curve.
+// volumeCurve reads one of an attenuation's volume-type curves (dry, game aux): its points and its
+// scaling when not 2. Only scalings 0 and 2 are volume laws the exe's loader converts.
+func volumeCurve(a wwise.Attenuation, p int) ([][3]float64, *int, bool) {
+	c, ok := a.Curve(p)
+	if !ok || len(c.Points) == 0 || (c.Scaling != wwise.ScalingDB && c.Scaling != wwise.ScalingNone) {
+		return nil, nil, false
+	}
+	var sc *int
+	if c.Scaling != wwise.ScalingDB {
+		v := int(c.Scaling)
+		sc = &v
+	}
+	return pointsOf(c), sc, true
+}
+
+// FalloffOf returns the falloff of an attenuation, its game aux send curve included; false when it
+// has no dry volume curve.
 func FalloffOf(a wwise.Attenuation) (Falloff, bool) {
-	c, ok := a.Curve(wwise.AttenVolumeDry)
-	if !ok || c.Scaling != wwise.ScalingDB || len(c.Points) == 0 {
+	vol, sc, ok := volumeCurve(a, wwise.AttenVolumeDry)
+	if !ok {
 		return Falloff{}, false
 	}
-	f := Falloff{Volume: make([][3]float64, len(c.Points))}
-	for i, p := range c.Points {
-		f.Volume[i] = [3]float64{round6(float64(p.Distance)), round6(float64(p.Value)), float64(p.Interp)}
+	f := Falloff{Volume: vol, VolumeScaling: sc}
+	if aux, asc, ok := volumeCurve(a, wwise.AttenAuxGame); ok {
+		f.GameAux, f.GameAuxScaling = aux, asc
 	}
 	return f, true
+}
+
+// FalloffWithFiltersOf is FalloffOf plus the attenuation's high-pass and low-pass curves.
+func FalloffWithFiltersOf(a wwise.Attenuation) (Falloff, bool) {
+	f, ok := FalloffOf(a)
+	if !ok {
+		return f, false
+	}
+	if c, ok := a.Curve(wwise.AttenHighPass); ok && len(c.Points) > 0 {
+		f.HighPass = pointsOf(c)
+	}
+	if c, ok := a.Curve(wwise.AttenLowPass); ok && len(c.Points) > 0 {
+		f.LowPass = pointsOf(c)
+	}
+	return f, true
+}
+
+// pointsOf writes a curve's points as (distance, value, interpolation) triples.
+func pointsOf(c wwise.Curve) [][3]float64 {
+	out := make([][3]float64, len(c.Points))
+	for i, p := range c.Points {
+		out[i] = [3]float64{round6(float64(p.Distance)), round6(float64(p.Value)), float64(p.Interp)}
+	}
+	return out
 }
 
 // round6 keeps six decimals, so a float32 read back as float64 writes short JSON.
@@ -271,6 +397,24 @@ func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 func (m *Media) EventLayers(b *wwise.Bank, event uint32) [][]uint32 {
 	m.resolveEvent(b, event)
 	return b.EventLayers(event)
+}
+
+// EventLayersTimed is EventLayersTimed of the event's bank, with the same cross-bank link.
+func (m *Media) EventLayersTimed(b *wwise.Bank, event uint32) ([][]uint32, []int) {
+	m.resolveEvent(b, event)
+	return b.EventLayersTimed(event)
+}
+
+// EventLayersSpaced is EventLayersSpaced of the event's bank, with the same cross-bank link.
+func (m *Media) EventLayersSpaced(b *wwise.Bank, event uint32) ([][]uint32, []int, []*wwise.SpaceSwitch) {
+	m.resolveEvent(b, event)
+	return b.EventLayersSpaced(event)
+}
+
+// EventLayerNodes is EventLayerNodes of the event's bank, with the same cross-bank link.
+func (m *Media) EventLayerNodes(b *wwise.Bank, event uint32) ([][]uint32, []int, []*wwise.SpaceSwitch, []uint32) {
+	m.resolveEvent(b, event)
+	return b.EventLayerNodes(event)
 }
 
 // EventMediaMix is EventMediaMix of the event's bank, with the same cross-bank link.

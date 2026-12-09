@@ -197,6 +197,12 @@ type Coverage struct {
 	// messages lus, paires, 104 non appariés, publiées, écartées. Publiée même quand aucune ne l'est,
 	// pour la même raison que `translocations`.
 	Knockbacks *KnockbackCoverage `json:"knockbacks,omitempty"`
+	// Pings est la couverture des PINGS (`PlayerCalloutRequest`, genre 120 de la vue A, LOCAL-CHANGE
+	// infinite-theater-3d, cf. document_pings.go) : messages lus, publies, ecartes avant l'origine,
+	// et combien portent chaque champ optionnel. Publiee meme quand aucun ping ne l'est, pour la
+	// meme raison que `knockbacks` : un film sans ping et un film qu'on n'a pas su balayer rendent
+	// tous deux zero ping — seuls ces compteurs les distinguent.
+	Pings *PingCoverage `json:"pings,omitempty"`
 	// PlayerActions est la couverture des ACTIONS DU JOUEUR (schema 107, cf. document_actions_joueur.go) :
 	// arme desiree, degats, causes de kill — lus, publies, ecartes. Publiee des que la piste existe.
 	PlayerActions *PlayerActionsCoverage `json:"playerActions,omitempty"`
@@ -206,6 +212,9 @@ type Coverage struct {
 	// CarriedEquipment est la couverture de l'ÉQUIPEMENT PORTÉ et des poses de faille (schéma 95, cf.
 	// document_equipement_porte.go). Publiée même quand rien ne l'est.
 	CarriedEquipment *CarriedEquipmentCoverage `json:"carriedEquipment,omitempty"`
+	// LOCAL-CHANGE (infinite-theater-3d): GrenadeItems is the coverage of the dispensers' grenades and
+	// their detonations (schema 136, grenade_items.go).
+	GrenadeItems *GrenadeItemCoverage `json:"grenadeItems,omitempty"`
 	// AbilityImpulses est la couverture des IMPULSIONS DE CAPACITÉ (schéma 38, cf.
 	// document_ability_impulses.go) : lectures `tag == 1`, gestes après repliement, publiées,
 	// et les CINQ façons d'être écartée — avant l'origine, sans piste, SANS IDENTITÉ (aucun

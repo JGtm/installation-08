@@ -63,43 +63,47 @@ type vehicleShotRide struct {
 
 // attachVehicleShots publie, dans `doc.Shots`, les tirs des joueurs embarqués et met la
 // couverture à jour. Rien à faire sans épisode ni orphelin — le document sort inchangé.
+//
+// LOCAL-CHANGE (infinite-theater-3d, nit-shots): it returns the orphans it did NOT place (no ride,
+// two vehicles, no vehicle position), which the fill ([remplirLesTirs]) places: they were dropped.
+// A placed shot whose occupant has no published track is published too (it was moved to
+// `unpublished` and dropped).
 func attachVehicleShots(ctx context.Context,
 	doc *ReplayDocument, orphans orphelinsDesTirs, reg IdentityRegistry, clock replayClock,
-) {
+) []orphanShot {
 	cov := doc.Coverage
 	if len(orphans.tirs) == 0 || len(doc.Vehicles) == 0 || cov == nil {
-		return
+		return orphans.tirs
 	}
 	rides := vehicleRidesByOccupant(doc.Vehicles)
 	if len(rides) == 0 {
-		return
+		return orphans.tirs
 	}
 	occ := reg.Occupants()
-	published := publishedSlots(doc.Tracks)
 	board := vehicleShotBoard{
 		rides: rides, tracks: doc.Vehicles, lives: vehicleLifeIndex(doc.Vehicles), clock: clock,
 		parSlot: vehicleLivesBySlot(doc.Vehicles),
 		viseur:  orphans.viseur,
 	}
 	var added []Shot
+	var restants []orphanShot
 	for _, o := range orphans.tirs {
 		s, verdict, onCarrier, parUnite := board.shotOf(o, occ.slotsDe(o.ev.FilmIndex, int64(o.ev.TimestampUS)))
 		vehicleShotTally(doc.Coverage.Vehicles, verdict)
 		if verdict != vehicleShotPlaced {
+			restants = append(restants, o) // LOCAL-CHANGE (infinite-theater-3d): to the fill
 			continue
 		}
 		parUnite.tally(cov.Vehicles)
 		if onCarrier && cov.Vehicles != nil {
 			cov.Vehicles.ShotsOnCarrier++
 		}
-		// MÊME PORTE QUE LES TIRS À PIED : un tir dont le tireur n'a aucune trajectoire publiée
-		// ne rencontrerait jamais de piste à décorer côté client (règle de
-		// `keepShotsOfPublishedTracks`). Il change alors de compteur, il ne disparaît pas.
-		if !published[s.Slot] {
-			vehicleShotMove(&cov.Shots, o.reason, false)
-			continue
-		}
+		// LOCAL-CHANGE (infinite-theater-3d, nit-shots): a shot whose occupant has no published
+		// track is published all the same (the fill counts it under `position.noTrack`).
 		vehicleShotMove(&cov.Shots, o.reason, true)
+		if cov.Shots.Position != nil {
+			cov.Shots.Position.Vehicle++
+		}
 		if cov.Vehicles != nil && o.ev.WeaponID != 0 &&
 			uint32(o.ev.WeaponID) != vehicleWeaponLowHalf {
 			cov.Vehicles.ShotsVehicleWeapon++
@@ -107,7 +111,7 @@ func attachVehicleShots(ctx context.Context,
 		added = append(added, s)
 	}
 	if len(added) == 0 {
-		return
+		return restants
 	}
 	doc.Shots = append(doc.Shots, added...)
 	slices.SortStableFunc(doc.Shots, func(a, b Shot) int {
@@ -116,6 +120,7 @@ func attachVehicleShots(ctx context.Context,
 	cov.Verdict["shots"] = verdictOf(cov.Shots)
 	nameVariantsByWeapon(doc.Vehicles, added, cov.Vehicles)
 	logVehicleShots(ctx, doc.Coverage.Vehicles, len(added))
+	return restants
 }
 
 // Verdicts d'un orphelin passé devant la porte du véhicule.

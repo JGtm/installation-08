@@ -39,6 +39,22 @@ describe('lightSelfLit', () => {
     expect(m.transparent).toBe(false)
   })
 
+  it('keeps an alpha-blended unlit holo overlay on NormalBlending with its coverage map and opacity', () => {
+    const mask = new THREE.Texture()
+    const m = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0, 0, 0), map: mask, transparent: true, opacity: 0.75,
+      emissive: new THREE.Color(0.1, 0.5, 1), emissiveIntensity: 2.4, emissiveMap: mask,
+    })
+    m.userData = { melange: 3, unlit: true }
+    expect(lightSelfLit(m)).toBe(true)
+    expect(m.color.getHex()).toBe(0)
+    expect(m.blending).toBe(THREE.NormalBlending)
+    expect(m.transparent).toBe(true)
+    expect(m.opacity).toBeCloseTo(0.75)
+    expect(m.depthWrite).toBe(false)
+    expect(m.map).toBe(mask)
+  })
+
   it('leaves a lit surface with a color map, glass, a painted surface and a dark material', () => {
     const textured = new THREE.MeshStandardMaterial({ map: new THREE.Texture(), emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 1 })
     const glass = strip()

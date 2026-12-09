@@ -168,6 +168,36 @@ func (a *Arsenal) rigPremierePersonne(ctx context.Context, weap uint32, armure V
 	return r, nil
 }
 
+// PreparerExport (LOCAL-CHANGE, infinite-theater-3d): run the one-time mesh preparation the
+// GLB writer applies to a model (retireSansDessin) on the rig's model, so a rig read once
+// and shared between goroutines can be encoded in parallel: after it, every encode pass
+// (EcritGLBPeauAnime, through documentGLB's own retireSansDessin) is a pure read of the
+// shared mesh.
+func (r *RigPremierePersonne) PreparerExport() {
+	r.Modele.Maillage.retireSansDessin()
+}
+
+// ClonePourExport (LOCAL-CHANGE, infinite-theater-3d): a copy of a skinned model that shares
+// its read-only content (vertices, influences, skeleton, materials, textures) but owns the
+// export state the writers mutate (the surface flags), so each goroutine encodes its own
+// copy. Call PreparerExport on the original first, so the shared group indices are never
+// written during an encode.
+func (m *ModeleAPeau) ClonePourExport() *ModeleAPeau {
+	c := *m
+	mm := *m.Maillage
+	if src := m.Maillage.SurfacesBrutesDe; src != nil {
+		// Copied from the original's map: ranging over the new (empty) one dropped the arms'
+		// raw materials, so PaintableGLB marked them rigWeapon and the viewer never hid the
+		// built-in arms under the player's arm pieces (prosthetics, 2026-12-03).
+		mm.SurfacesBrutesDe = make(map[uint32]bool, len(src))
+		for id, raw := range src {
+			mm.SurfacesBrutesDe[id] = raw
+		}
+	}
+	c.Maillage = &mm
+	return &c
+}
+
 // assemble pose le squelette du graphe, verse les bras puis l'arme, et lit leurs materiaux.
 func (r *RigPremierePersonne) assemble(ctx context.Context, a *Arsenal, g *GrapheAnimation, armure VarianteModele, sansBras bool) error {
 	brasTag, brasBlob, err := a.geo.ExtractWithResources(r.Bras.Mode)
@@ -216,6 +246,73 @@ func (r *RigPremierePersonne) assemble(ctx context.Context, a *Arsenal, g *Graph
 	return nil
 }
 
+// IdentiteModele (LOCAL-CHANGE, infinite-theater-3d) : l'identite du modele qu'une arme dessine
+// a la premiere personne, comme ModeleArmePremierePersonne le resout (la meme resolution que
+// modeleDeLArme). L'id du modele dessine (l'id de sa reference dans les index, resolu comme le
+// lit le rig) et les permutations de regions que la variante « default » de l'arme dessine dans
+// ce modele (les autres entrées sont 0 ; aucune quand le tag ne porte pas cette variante). Le
+// `mode` n'en fait pas partie : le memo le porte deja (rigKey, internal/firstperson).
+type IdentiteModele struct {
+	id           uint32
+	permutations [32]uint32
+	// forcees (LOCAL-CHANGE (onyx), sight_regions.go): the regions the weapon's sight forces, folded
+	// in, so two weapons of one model whose sights draw differently (the Bandit Evo and the M392)
+	// never share a rig.
+	forcees uint64
+}
+
+// ID rend l'id du modele dessine (sa reference dans les index, resolu par ModeleArmePremierePersonne).
+func (m IdentiteModele) ID() uint32 { return m.id }
+
+// Permutations rend les permutations de regions que la variante « default » de l'arme dessine
+// dans ce modele (les autres entrées sont 0).
+func (m IdentiteModele) Permutations() [32]uint32 { return m.permutations }
+
+// Forcees (LOCAL-CHANGE (onyx), sight_regions.go) returns the fingerprint of the regions the
+// weapon's sight forces, for the rig memo's comparable key (internal/firstperson rig_memo.go).
+func (m IdentiteModele) Forcees() uint64 { return m.forcees }
+
+// ModeleArmePremierePersonne (LOCAL-CHANGE, infinite-theater-3d) rend l'identite du modele que
+// l'arme dessine a la premiere personne, exactement comme modeleDeLArme le resout : quand la
+// reference du tag de l'arme pointe sur son `mode`, le modele du placement de l'arme elle-meme
+// (son `hlmt`) dans sa variante « default » ; sinon le `mode` lui-meme dans sa premiere permutation.
+// Deux armes ne partagent le meme rig dessine que si elles partagent `Mode`, `Graphe` et cette
+// identite : le memo de la construction des rigs porte donc le triple (internal/firstperson).
+func (a *Arsenal) ModeleArmePremierePersonne(ctx context.Context, src SourcesArme) (IdentiteModele, error) {
+	raw, err := a.geo.Extract(src.Arme)
+	if err != nil {
+		return IdentiteModele{}, fmt.Errorf("weapon: %w", err)
+	}
+	ref, groupe, ok := RefModeleVehicule(ctx, a.geo, raw)
+	if !ok || groupe != GroupeMode {
+		return IdentiteModele{}, fmt.Errorf("weapon %08x: unreadable model reference", src.Arme)
+	}
+	id := ref
+	if ref == src.Mode {
+		// Le rig dessine le modele du placement de l'arme (son `hlmt`), dans sa variante « default ».
+		id = src.Mode
+	}
+	tag, err := a.geo.Extract(id)
+	if err != nil {
+		return IdentiteModele{}, fmt.Errorf("weapon %08x: unreadable model %08x", src.Arme, id)
+	}
+	v, ok, err := LitVarianteModele(tag, varianteDefaut)
+	if err != nil {
+		slog.DebugContext(ctx, "unreadable model variants", "id", fmt.Sprintf("%08x", id), "err", err)
+	}
+	identite := IdentiteModele{id: id, forcees: empreinteForcees(a.regionsForcees[src.Arme])}
+	if ok {
+		if regions, err := ModeRegions(tag); err == nil {
+			for _, r := range regions {
+				if nom, nommee := v[r.Name]; nommee {
+					identite.permutations[nom] = 1
+				}
+			}
+		}
+	}
+	return identite, nil
+}
+
 // modeleDeLArme rend le modele que l'arme dessine : celui de sa vue a la troisieme personne dans sa
 // variante « default » quand c'est le `mode` du bloc « first person », ce `mode` dans son modele par
 // defaut sinon.
@@ -225,7 +322,7 @@ func modeleDeLArme(ctx context.Context, a *Arsenal, src SourcesArme) (*modelePos
 		return nil, fmt.Errorf("weapon: %w", err)
 	}
 	if id, _, ok := RefModeleVehicule(ctx, a.geo, raw); ok && id == src.Mode {
-		if mp := modeleDuPlacement(ctx, a.geo, src.Arme, varianteDefaut); mp != nil {
+		if mp := modeleDuPlacementForce(ctx, a.geo, src.Arme, varianteDefaut, a.regionsForcees[src.Arme]); mp != nil { // LOCAL-CHANGE (onyx): sight_regions.go
 			return mp, nil
 		}
 	}

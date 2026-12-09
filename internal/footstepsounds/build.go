@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -132,7 +133,13 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		}
 		res.Manifest.Movement[action] = f
 	}
+	if err := b.firstPersonMovement(); err != nil {
+		return nil, err
+	}
 	if err := b.shots(); err != nil {
+		return nil, err
+	}
+	if err := b.flybys(); err != nil {
 		return nil, err
 	}
 	if err := b.intro(); err != nil {
@@ -146,6 +153,59 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	}
 	slog.InfoContext(ctx, "foot step sounds extracted", "surfaces", len(res.Manifest.Feet), "movement", len(res.Manifest.Movement), "files", res.Files, "removed", res.Removed)
 	return res, nil
+}
+
+// firstPersonActions are the foot and movement actions whose first-person event is extracted for
+// the followed player: the slide's scrape (each surface's slide tag, event "SFX Player Event Name",
+// 1cbdecf2 on the default surface), its slide_into (e4d8c41c), and the grenade throw's four armor
+// foley sounds (version 21: each tag's "SFX Player Event Name" is authored 8 to 24 dB under its
+// world event, `libtool sound 272a6f97`: f0b +16 dB at the node against -8 dB). Others keep their
+// third-person takes for now; adding an action here is all a later one needs.
+var firstPersonActions = map[string]bool{slide: true, slideInto: true,
+	throwFoley0A: true, throwFoley0B: true, throwFoley3: true, throwFoley18: true}
+
+// firstPersonMovement reads the first-person events of firstPersonActions into
+// Manifest.FeetFirstPerson and MovementFirstPerson; a tag without one is left out.
+func (b *builder) firstPersonMovement() error {
+	m := b.res.Manifest
+	for surface, actions := range feetIDs {
+		for action, id := range actions {
+			if !firstPersonActions[action] {
+				continue
+			}
+			f, err := b.firstPersonTakes(tagID(id))
+			if err != nil {
+				return err
+			}
+			if len(f.Takes) == 0 {
+				continue
+			}
+			if m.FeetFirstPerson == nil {
+				m.FeetFirstPerson = map[string]map[string]Footstep{}
+			}
+			if m.FeetFirstPerson[surface] == nil {
+				m.FeetFirstPerson[surface] = map[string]Footstep{}
+			}
+			m.FeetFirstPerson[surface][action] = f
+		}
+	}
+	for action, id := range movementIDs {
+		if !firstPersonActions[action] {
+			continue
+		}
+		f, err := b.firstPersonTakes(tagID(id))
+		if err != nil {
+			return err
+		}
+		if len(f.Takes) == 0 {
+			continue
+		}
+		if m.MovementFirstPerson == nil {
+			m.MovementFirstPerson = map[string]Footstep{}
+		}
+		m.MovementFirstPerson[action] = f
+	}
+	return nil
 }
 
 // sortedActions lists a surface's actions in order.
@@ -233,7 +293,12 @@ func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
 			f.Takes = append(f.Takes, b.mixed(bk, t, mix[media]))
 		}
 	}
-	for _, group := range b.media.EventLayers(bk, event) {
+	groups, delays, switches, roots := b.media.EventLayerNodes(bk, event)
+	var layerDelays []int
+	var layerSpaces []*SpaceLayer
+	var layerRTPCs [][]wwise.CurveRTPC
+	delayed, spaced, curved := false, false, false
+	for g, group := range groups {
 		var layer []int
 		for _, media := range group {
 			if i, ok := at[media]; ok {
@@ -242,17 +307,94 @@ func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
 		}
 		if len(layer) > 0 {
 			f.Layers = append(f.Layers, layer)
+			layerDelays = append(layerDelays, delays[g])
+			delayed = delayed || delays[g] != 0
+			sp := spaceLayer(switches[g], at)
+			layerSpaces = append(layerSpaces, sp)
+			spaced = spaced || sp != nil
+			// The first-person event's layer RTPCs (version 18): the Bandit's click layer
+			// 10e48503 follows weapon_clipcount. The third-person events and the foley are not
+			// read: nothing in the viewer evaluates them.
+			var rs []wwise.CurveRTPC
+			if firstPerson && roots[g] != 0 {
+				if rs, err = bk.RTPCChain(roots[g], rtpcNames); err != nil {
+					return Footstep{}, err
+				}
+			}
+			layerRTPCs = append(layerRTPCs, rs)
+			curved = curved || len(rs) > 0
+		}
+	}
+	if delayed {
+		f.Delays = layerDelays
+	}
+	if spaced {
+		f.Spaces = layerSpaces
+	}
+	if curved {
+		f.RTPCs = layerRTPCs
+	}
+	// The game's own maximum hearing radius: only readable on a one-shot sound tag (`snd!`), not
+	// on a looping one (`lsnd`, laid out differently, flagged in b.loops).
+	if !b.loops[id] {
+		if mr, ok := soundtags.MaxRadius(tag); ok && mr > 0 {
+			f.MaxRadius = mr
 		}
 	}
 	cache[id] = f
 	return f, nil
 }
 
+// spaceLayer is an acoustic space switch's branches as take indexes (at: media -> index into
+// Takes); nil without a switch or when no branch has an extracted take.
+func spaceLayer(sw *wwise.SpaceSwitch, at map[uint32]int) *SpaceLayer {
+	if sw == nil {
+		return nil
+	}
+	out := &SpaceLayer{Default: fmt.Sprintf("%08x", sw.Default)}
+	for _, br := range sw.Branches {
+		var takes []int
+		for _, media := range br.Media {
+			if i, ok := at[media]; ok {
+				takes = append(takes, i)
+			}
+		}
+		if len(takes) == 0 {
+			continue
+		}
+		values := make([]string, len(br.Values))
+		for i, v := range br.Values {
+			values[i] = fmt.Sprintf("%08x", v)
+		}
+		out.Branches = append(out.Branches, SpaceBranch{Values: values, Takes: takes})
+	}
+	if len(out.Branches) == 0 {
+		return nil
+	}
+	return out
+}
+
 // mixed sets a take's authored volume and falloff from its node chain's mix, recording the
 // falloff in the manifest once.
 func (b *builder) mixed(bk *wwise.Bank, t Take, m wwise.MediaMix) Take {
-	t.GainDB = m.GainDB
-	t.ReverbDB = m.GameAuxSendDB
+	t.NormalizeDB = b.media.NormalizeDB(m, t.Media)
+	t.GainDB = m.LevelDB(t.NormalizeDB)
+	t.ReverbDB = m.ReverbDB()
+	t.DelayMs = int(math.Round(m.InitialDelaySec * 1000))
+	if m.Path.Reached() {
+		bus := math.Round((m.Path.TotalDB()-m.GainDB)*1e4) / 1e4
+		t.BusDB = &bus
+	}
+	if m.Path.Bus != 0 {
+		t.Bus = fmt.Sprintf("%08x", m.Path.Bus)
+	}
+	if p, ok := bk.PositioningOf(m.SoundNode); ok {
+		t.Pos = fmt.Sprintf("%08x", p.Decider)
+		if b.res.Manifest.Positionings == nil {
+			b.res.Manifest.Positionings = map[string]Positioning{}
+		}
+		b.res.Manifest.Positionings[t.Pos] = positioningOf(p)
+	}
 	if m.Attenuation == 0 {
 		return t
 	}
@@ -325,4 +467,11 @@ func closeLogged(ctx context.Context, what string, closeFn func() error) {
 	if err := closeFn(); err != nil {
 		slog.WarnContext(ctx, "footstepsounds: closing "+what, "err", err)
 	}
+}
+
+// positioningOf writes a chain's positioning for the manifest.
+func positioningOf(p wwise.Positioning) Positioning {
+	spatial := [...]string{"none", "position", "position_orientation", "mode_3"}[p.Spatial&3]
+	panner := [...]string{"direct", "balance_fade", "steering", "panner_3"}[p.Panner&3]
+	return Positioning{Spatial: spatial, Panner: panner, PanLR: p.PanLR, PanFR: p.PanFR, Blend: p.Blend}
 }

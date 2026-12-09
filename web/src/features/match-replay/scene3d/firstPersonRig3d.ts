@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import * as THREE from 'three'
+import type { WeaponHeatRules } from './weaponHeat3d'
 
 export interface FirstPersonClip {
   name: string
@@ -37,7 +38,7 @@ export interface RigEffectMarker {
 export interface FirstPersonIndex {
   schema: number
   /** `magazine`: the rounds the weapon's magazine holds loaded (schema 7; absent without one or in an older library). */
-  weapons: { weapon: string; file: string; effectMarkers?: RigEffectMarker[]; magazine?: number }[]
+  weapons: { weapon: string; file: string; effectMarkers?: RigEffectMarker[]; magazine?: number; heat?: WeaponHeatRules }[]
   rigs: FirstPersonRig[]
   failures: unknown[]
   textures: unknown

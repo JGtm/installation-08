@@ -85,7 +85,8 @@ func encodePositionSection(w *gwriter, pos []grammar.BipedPosition) {
 			w.u(uint64(p.YawRaw))
 			w.u(uint64(p.PitchRaw))
 		}
-		encodeDirectionsDePosition(w, p)
+		encodeDirectionsDePosition(w, p.Dirs())
+		encodeDirsCompletes(w, p.Dirs()) // LOCAL-CHANGE (infinite-theater-3d), facts schema 29
 		if p.HasBody {
 			w.f32(p.Body.Health)
 		}
@@ -93,6 +94,7 @@ func encodePositionSection(w *gwriter, pos []grammar.BipedPosition) {
 			w.f32(p.Shield.Shield)
 			w.byte8(p.Shield.Q) // le QUANTUM : la regle du surbouclier (q > 64) le lit, pas la valeur clampee
 		}
+		encodeVitalitesCompletes(w, p.Vitals()) // LOCAL-CHANGE (infinite-theater-3d), facts schema 29
 	}
 }
 
@@ -135,7 +137,8 @@ func decodePositionSection(r *greader, lay profile.I0Layout, world profile.Vec3R
 			p.YawRaw = uint32(r.u())
 			p.PitchRaw = uint32(r.u())
 		}
-		decodeDirectionsDePosition(r, &p)
+		decodeDirectionsDePosition(r, p.Dirs())
+		decodeDirsCompletes(r, p.Dirs()) // LOCAL-CHANGE (infinite-theater-3d), facts schema 29
 		if fl&gpHasBody != 0 {
 			p.HasBody = true
 			p.Body.Health = r.f32()
@@ -145,6 +148,7 @@ func decodePositionSection(r *greader, lay profile.I0Layout, world profile.Vec3R
 			p.Shield.Shield = r.f32()
 			p.Shield.Q = r.byte8()
 		}
+		decodeVitalitesCompletes(r, p.Vitals()) // LOCAL-CHANGE (infinite-theater-3d), facts schema 29
 		out = append(out, p)
 	}
 	return out

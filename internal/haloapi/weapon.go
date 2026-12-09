@@ -18,15 +18,18 @@ type WeaponThemeDTO struct {
 	CoreType    string // the weapon kind (WeaponBR, WeaponAR, WeaponSidekick, ...)
 	ThemePath   string
 	CoatingPath string
+	// CharmPath is the equipped charm's file (Inventory/Weapon/Charms/<id>.json,
+	// the theme's WeaponCharmPath); "" when the weapon carries no charm.
+	CharmPath string
 }
 
-// WeaponItemPaths are the inventory paths a weapon's coating reads from its
-// equipped theme: the coating and the theme. A path shared by two slots is
-// listed once.
+// WeaponItemPaths are the inventory paths a weapon's look reads from its
+// equipped theme: the coating, the theme and the charm. A path shared by two
+// slots is listed once.
 func WeaponItemPaths(c *WeaponThemeDTO) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, p := range []string{c.CoatingPath, c.ThemePath} {
+	for _, p := range []string{c.CoatingPath, c.ThemePath, c.CharmPath} {
 		if p != "" && !seen[p] {
 			seen[p] = true
 			out = append(out, p)
@@ -47,6 +50,7 @@ type weaponThemeJSON struct {
 	IsEquipped  bool   `json:"IsEquipped"`
 	ThemePath   string `json:"ThemePath"`
 	CoatingPath string `json:"CoatingPath"`
+	CharmPath   string `json:"WeaponCharmPath"`
 }
 
 type weaponCoreJSON struct {
@@ -78,7 +82,7 @@ func DecodeWeaponCores(body []byte) ([]WeaponThemeDTO, error) {
 			}
 			out = append(out, WeaponThemeDTO{
 				CoreID: core.CoreID, CorePath: core.CorePath, CoreType: core.CoreType,
-				ThemePath: th.ThemePath, CoatingPath: th.CoatingPath,
+				ThemePath: th.ThemePath, CoatingPath: th.CoatingPath, CharmPath: th.CharmPath,
 			})
 			break
 		}
@@ -98,6 +102,29 @@ func DecodeWeaponCoating(body []byte) (*WeaponCoatingDTO, error) {
 		return nil, err
 	}
 	return &WeaponCoatingDTO{ID: f.CommonData.ID, Type: f.CommonData.Type, StyleID: f.StyleID}, nil
+}
+
+// ErrNoCharmTag: the file is not a weapon charm (no TagId).
+var ErrNoCharmTag = errors.New("haloapi: not a weapon charm (no TagId)")
+
+type weaponCharmFile struct {
+	TagID *int64 `json:"TagId"`
+}
+
+// DecodeWeaponCharm reads a weapon charm file's TagId: the GlobalID of the
+// charm's `ocad` attachment, one of the shared charm list (ocgd root +0x9c),
+// whose entry poses a `bloc` at the weapon's "charm" marker. The join is the
+// Library's (infinite-library items_source.go tagKey, the WeaponCharm items);
+// e.g. 201-201-382c5bbe "War Hero" carries TagId 1120775360 = 42cdacc0.
+func DecodeWeaponCharm(body []byte) (uint32, error) {
+	var f weaponCharmFile
+	if err := json.Unmarshal(body, &f); err != nil {
+		return 0, err
+	}
+	if f.TagID == nil || *f.TagID == 0 || *f.TagID == -1 {
+		return 0, ErrNoCharmTag
+	}
+	return uint32(*f.TagID), nil
 }
 
 // WeaponThemeDef is the part of a weapon theme file that names its weapon: the

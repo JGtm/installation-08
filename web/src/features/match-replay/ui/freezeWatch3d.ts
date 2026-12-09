@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * freezeWatch3d.ts — WITH DIAGNOSTICS ON, EVERY FREEZE IN A FILM IS RECORDED, with nobody watching.
+ *
+ * The frame loop hands each frame's time to `frame`. A gap of `FREEZE_MS` or more between two
+ * frames is a freeze; long frames closer than `MERGE_MS` are one freeze. Once a freeze has been
+ * over for `MERGE_MS`, what happened in it is gathered: the film time, the programs linked inside
+ * draws (`lateLinks3d`) and the objects made late, the new programs in the renderer, the long
+ * animation frames over it with their scripts (or the long tasks), the page elements added (HUD
+ * paint), the `it3d:` steps measured. Each becomes a few short causes, and `FLUSH_MS` later the
+ * batch goes to the server (`POST /api/freezes`), which adds the app's CPU, disk and GPU around it
+ * and writes it under <data>/logs/freezes. The watch also holds the server's sampler while the film
+ * is shown (`POST /api/freezes/watch`, renewed). `theater.mjs freezes` lists them.
+ *
+ * A hidden page is not a freeze. Recording never throws and never changes the film.
+ */
+import type * as THREE from 'three'
+
+import { resolve } from '@/lib/api/client'
+import type { FirstDrawLog } from '../scene3d/firstDraws3d'
+import type { LateLinkLog } from '../scene3d/lateLinks3d'
+import { stepsSince } from './loadProfile3d'
+import { gpuNameOf, pageSystem } from './systemStamp3d'
+
+/** A frame this long or longer is a freeze. */
+export const FREEZE_MS = 250
+/** Long frames this close together are one freeze. */
+export const MERGE_MS = 1000
+/** How long after a freeze it is posted, so the server's samples cover it. */
+export const FLUSH_MS = 3000
+const RENEW_MS = 30_000
+const MAX_PER_WATCH = 300
+const LOAF_KEPT = 60
+const DOM_KEPT = 400
+/** First draws at least this slow go into a freeze's record. */
+const FIRST_DRAW_KEPT_MS = 20
+
+type Post = (path: string, body: unknown, keepalive: boolean) => void
+
+function postJson(path: string, body: unknown, keepalive: boolean): void {
+  try {
+    void fetch(resolve(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }).catch(() => {})
+  } catch {
+    // A record is a diagnostic: the film goes on without it.
+  }
+}
+
+const round = (ms: number) => Math.round(ms * 10) / 10
+const fileOf = (url: string) => url.split('?')[0].split('/').pop() ?? url
+
+interface Episode {
+  start: number
+  end: number
+  frames: number
+  worstMs: number
+  filmBefore: number
+  filmAfter: number
+  frameMs: number
+  programsBefore: number
+  programsAfter: number
+}
+
+interface LoafScript { invoker?: string; invokerType?: string; sourceURL?: string; sourceFunctionName?: string; duration: number; forcedStyleAndLayoutDuration?: number }
+interface Loaf extends PerformanceEntry { blockingDuration?: number; renderStart?: number; styleAndLayoutStart?: number; scripts?: readonly LoafScript[] }
+
+export interface FreezeWatchOptions {
+  post?: Post
+  renderer?: () => THREE.WebGLRenderer | null
+  /** performance.timeOrigin: page times to wall-clock milliseconds. */
+  origin?: number
+  observe?: boolean
+}
+
+export class FreezeWatch3d {
+  readonly id: string
+  private readonly post: Post
+  private readonly renderer: () => THREE.WebGLRenderer | null
+  private readonly origin: number
+  private last: number | null = null
+  private lastFilm = 0
+  private lastPrograms = 0
+  private hidden = false
+  private open: Episode | null = null
+  private queue: unknown[] = []
+  private sent = 0
+  private flushTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly renew: ReturnType<typeof setInterval> | null
+  private readonly loafs: Loaf[] = []
+  private readonly tasks: PerformanceEntry[] = []
+  private readonly added: { at: number; kind: string }[] = []
+  private loafObserver: PerformanceObserver | null = null
+  private taskObserver: PerformanceObserver | null = null
+  private dom: MutationObserver | null = null
+  private readonly onVisibility = () => { if (document.visibilityState === 'hidden') this.hidden = true }
+  private disposed = false
+
+  constructor(opts: FreezeWatchOptions = {}) {
+    this.post = opts.post ?? postJson
+    this.renderer = opts.renderer ?? (() => null)
+    this.origin = opts.origin ?? performance.timeOrigin
+    this.id = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    if (opts.observe !== false) this.observeAll()
+    this.post('/api/freezes/watch', { id: this.id }, false)
+    this.renew = setInterval(() => this.post('/api/freezes/watch', { id: this.id }, false), RENEW_MS)
+  }
+
+  private observeAll(): void {
+    try {
+      this.loafObserver = new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) { this.loafs.push(e as Loaf); if (this.loafs.length > LOAF_KEPT) this.loafs.shift() }
+      })
+      this.loafObserver.observe({ type: 'long-animation-frame', buffered: false })
+    } catch {
+      this.loafObserver = null
+      try {
+        this.taskObserver = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) { this.tasks.push(e); if (this.tasks.length > LOAF_KEPT) this.tasks.shift() }
+        })
+        this.taskObserver.observe({ type: 'longtask', buffered: false })
+      } catch { this.taskObserver = null }
+    }
+    try {
+      this.dom = new MutationObserver((records) => {
+        const at = performance.now()
+        for (const r of records) {
+          for (const n of r.addedNodes) {
+            if (!(n instanceof Element)) continue
+            const cls = typeof n.className === 'string' ? n.className.split(' ')[0] : ''
+            this.added.push({ at, kind: cls ? `${n.tagName.toLowerCase()}.${cls}` : n.tagName.toLowerCase() })
+          }
+        }
+        if (this.added.length > DOM_KEPT) this.added.splice(0, this.added.length - DOM_KEPT)
+      })
+      this.dom.observe(document.body, { childList: true, subtree: true })
+    } catch { this.dom = null }
+    try { document.addEventListener('visibilitychange', this.onVisibility) } catch { /* no document */ }
+  }
+
+  private programs(): number {
+    try {
+      return (this.renderer()?.info as { programs?: unknown[] | null } | undefined)?.programs?.length ?? 0
+    } catch { return 0 }
+  }
+
+  /**
+   * system: the post's stamp (WebView2 runtime, renderer string). The renderer string is the one
+   * read at the load's start (kept per context), so a post asks the GPU process nothing.
+   */
+  private system(): { webview2: string; renderer: string } {
+    try {
+      const r = this.renderer()
+      return pageSystem(r ? gpuNameOf(r.getContext()) : '')
+    } catch { return pageSystem() }
+  }
+
+  /** frame: a frame began at `now` (rAF time) showing film frame `filmFrame` (`frameMs` each). */
+  frame(now: number, filmFrame: number, frameMs: number): void {
+    if (this.disposed) return
+    try {
+      // The first-draw timer (firstDraws3d) runs while a freeze watch does; the session renderer
+      // that carries it can be made after the watch, so it is switched on here.
+      const firstDraws = typeof window !== 'undefined' ? window.__it3dFirstDraws : undefined
+      if (firstDraws && !firstDraws.on) firstDraws.setOn(true)
+      const programs = this.programs()
+      if (this.last !== null && !this.hidden) {
+        const gap = now - this.last
+        if (gap >= FREEZE_MS) {
+          if (this.open && this.last - this.open.end <= MERGE_MS) {
+            this.open.end = now
+            this.open.frames++
+            this.open.worstMs = Math.max(this.open.worstMs, gap)
+          } else {
+            this.close()
+            this.open = { start: this.last, end: now, frames: 1, worstMs: gap, filmBefore: this.lastFilm, filmAfter: filmFrame, frameMs, programsBefore: this.lastPrograms, programsAfter: programs }
+          }
+        }
+      }
+      if (this.open) {
+        if (now - this.open.end > MERGE_MS) this.close()
+        else if (now === this.open.end) { this.open.filmAfter = filmFrame; this.open.programsAfter = programs }
+      }
+      this.hidden = false
+      this.last = now
+      this.lastFilm = filmFrame
+      this.lastPrograms = programs
+    } catch {
+      // A record is a diagnostic.
+    }
+  }
+
+  /** close gathers the open freeze and queues it. */
+  private close(): void {
+    const e = this.open
+    this.open = null
+    if (!e || this.sent + this.queue.length >= MAX_PER_WATCH) return
+    this.queue.push(this.gather(e))
+    if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flush(false), FLUSH_MS)
+  }
+
+  private flush(keepalive: boolean): void {
+    if (this.flushTimer) clearTimeout(this.flushTimer)
+    this.flushTimer = null
+    if (!this.queue.length) return
+    const freezes = this.queue.splice(0, 50)
+    this.sent += freezes.length
+    this.post('/api/freezes', { watch: this.id, freezes, system: this.system() }, keepalive)
+    if (this.queue.length) this.flushTimer = setTimeout(() => this.flush(false), FLUSH_MS)
+  }
+
+  private gather(e: Episode): Record<string, unknown> {
+    const w = (typeof window !== 'undefined' ? window : {}) as { __it3dLateLinks?: LateLinkLog; __it3dFirstDraws?: FirstDrawLog; __it3dState?: { matchId?: string | null; stage?: string | null } }
+    const from = e.start - 50
+    const to = e.end + 50
+    const ms = e.end - e.start
+    const links = (w.__it3dLateLinks?.list ?? []).filter((l) => l.at >= from && l.at <= to)
+    // First draws in a new state inside the freeze, slowest first (the D3D executables ANGLE built).
+    const firstDraws = (w.__it3dFirstDraws?.list ?? []).filter((d) => d.at >= from && d.at <= to && d.ms >= FIRST_DRAW_KEPT_MS).sort((a, b) => b.ms - a.ms)
+    const objects = (w.__it3dLateLinks?.objects ?? []).filter((o) => o.at >= from && o.at <= to)
+    const loafs = this.loafs.filter((l) => l.startTime < e.end && l.startTime + l.duration > e.start)
+    const tasks = this.tasks.filter((t) => t.startTime < e.end && t.startTime + t.duration > e.start)
+    const added = this.added.filter((a) => a.at >= e.start - 200 && a.at <= e.end)
+    const kinds = new Map<string, number>()
+    for (const a of added) kinds.set(a.kind, (kinds.get(a.kind) ?? 0) + 1)
+    const measures = typeof performance.getEntriesByType === 'function' ? performance.getEntriesByType('measure').filter((m) => m.startTime <= e.end) : []
+    const steps = stepsSince(measures, e.start - 50, 10)
+    const scripts = loafs.flatMap((l) => l.scripts ?? []).sort((a, b) => b.duration - a.duration).slice(0, 8)
+    const filmMs = e.frameMs > 0 ? e.filmBefore * e.frameMs : null
+    const jump = e.filmAfter - e.filmBefore
+    // A film that jumped back, or further than 8x playback over the freeze, was sought.
+    const seek = e.frameMs > 0 && (jump < 0 || jump * e.frameMs > ms * 8 + 1000)
+    const newPrograms = Math.max(0, e.programsAfter - e.programsBefore)
+
+    const causes: string[] = []
+    if (seek) causes.push('seek')
+    if (links.length) causes.push(`${links.length} late link${links.length > 1 ? 's' : ''} ${Math.round(links.reduce((a, l) => a + l.ms, 0))} ms`)
+    if (firstDraws.length) causes.push(`${firstDraws.length} first draw${firstDraws.length > 1 ? 's' : ''} ${Math.round(firstDraws.reduce((a, d) => a + d.ms, 0))} ms (${firstDraws[0].material})`)
+    const pools = objects.filter((o) => o.pool)
+    if (pools.length) causes.push(`late pool ${pools[0].path}`)
+    else if (objects.length) causes.push(`${objects.length} object${objects.length > 1 ? 's' : ''} made late`)
+    if (newPrograms) causes.push(`${newPrograms} new program${newPrograms > 1 ? 's' : ''}`)
+    if (added.length) causes.push(`page paint: ${added.length} new element${added.length > 1 ? 's' : ''} (${[...kinds].sort((a, b) => b[1] - a[1])[0][0]})`)
+    const top = scripts[0]
+    if (top && top.duration >= 100) causes.push(`script ${top.sourceFunctionName || top.invoker || '?'} (${fileOf(top.sourceURL ?? '')}) ${Math.round(top.duration)} ms`)
+    const step = Object.entries(steps)[0]
+    if (step && step[1].totalMs >= 100) causes.push(`step ${step[0]} ${Math.round(step[1].totalMs)} ms`)
+    const blocked = loafs.reduce((a, l) => a + l.duration, 0) + tasks.reduce((a, t) => a + t.duration, 0)
+    if ((this.loafObserver || this.taskObserver) && blocked < ms * 0.3) causes.push('main thread free (GPU or compositor)')
+
+    return {
+      id: `${this.id}-${this.sent + this.queue.length + 1}`,
+      epochMs: Math.round(this.origin + e.start),
+      ms: round(ms),
+      frames: e.frames,
+      worstFrameMs: round(e.worstMs),
+      matchId: w.__it3dState?.matchId ?? null,
+      stage: w.__it3dState?.stage ?? null,
+      filmMs: filmMs === null ? null : Math.round(filmMs),
+      filmFrames: [e.filmBefore, e.filmAfter],
+      seek,
+      programs: [e.programsBefore, e.programsAfter],
+      causes,
+      lateLinks: links.slice(0, 12).map((l) => ({ at: round(l.at - e.start), ms: round(l.ms), material: l.material, path: l.path, target: l.target })),
+      firstDraws: firstDraws.slice(0, 12).map((d) => ({ at: round(d.at - e.start), ms: d.ms, filmS: d.filmS, material: d.material, path: d.path, target: d.target, layout: d.layout, mode: d.mode, newIn: d.newIn })),
+      lateObjects: objects.slice(0, 12).map((o) => ({ at: round(o.at - e.start), path: o.path, pool: o.pool })),
+      longFrames: loafs.slice(0, 8).map((l) => ({
+        at: round(l.startTime - e.start), ms: round(l.duration), blockingMs: round(l.blockingDuration ?? 0),
+        renderAt: l.renderStart ? round(l.renderStart - l.startTime) : null,
+        layoutAt: l.styleAndLayoutStart ? round(l.styleAndLayoutStart - l.startTime) : null,
+      })),
+      scripts: scripts.map((s) => ({ ms: round(s.duration), fn: s.sourceFunctionName ?? '', file: fileOf(s.sourceURL ?? ''), invoker: s.invoker ?? '', type: s.invokerType ?? '', layoutMs: round(s.forcedStyleAndLayoutDuration ?? 0) })),
+      longTasks: tasks.slice(0, 8).map((t) => ({ at: round(t.startTime - e.start), ms: round(t.duration) })),
+      added: { count: added.length, kinds: Object.fromEntries([...kinds].sort((a, b) => b[1] - a[1]).slice(0, 12)) },
+      steps,
+      jsHeapMB: (() => { const m = (performance as { memory?: { usedJSHeapSize: number } }).memory; return m ? Math.round(m.usedJSHeapSize / (1 << 20)) : null })(),
+    }
+  }
+
+  /** dispose sends what is pending (keepalive) and ends the watch. */
+  dispose(): void {
+    if (this.disposed) return
+    try {
+      this.close()
+      this.flush(true)
+      this.disposed = true
+      if (this.renew) clearInterval(this.renew)
+      this.loafObserver?.disconnect()
+      this.taskObserver?.disconnect()
+      this.dom?.disconnect()
+      if (typeof window !== 'undefined') window.__it3dFirstDraws?.setOn(false)
+      document.removeEventListener('visibilitychange', this.onVisibility)
+    } catch { /* already gone */ }
+    this.disposed = true
+    this.post('/api/freezes/watch', { id: this.id, end: true }, true)
+  }
+}

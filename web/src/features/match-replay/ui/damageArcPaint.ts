@@ -50,20 +50,42 @@ export function revealedArc(img: HTMLImageElement | ImageBitmap, meter: number):
   return canvas
 }
 
+/**
+ * The bitmap's own pixels, read back ONCE per image: a readback (`getImageData`) of a canvas the
+ * image was drawn into waits on the GPU, 8.6 ms on average and up to 24 ms in a frame (2026-11-28
+ * profile, 9 of the 155 slowest frames). Every quantized step is then built from this copy.
+ */
+const sourceCache = new Map<object, Uint8ClampedArray>()
+
+function sourcePixels(img: HTMLImageElement | ImageBitmap): Uint8ClampedArray | null {
+  const known = sourceCache.get(img)
+  if (known) return known
+  const canvas = document.createElement('canvas')
+  canvas.width = ARC_W
+  canvas.height = ARC_H
+  const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | null
+  if (!ctx) return null
+  ctx.drawImage(img, 0, 0, ARC_W, ARC_H)
+  const px = new Uint8ClampedArray(ctx.getImageData(0, 0, ARC_W, ARC_H).data)
+  sourceCache.set(img, px)
+  return px
+}
+
 function buildRevealed(img: HTMLImageElement | ImageBitmap, meter: number): HTMLCanvasElement {
+  const src = sourcePixels(img)
   const canvas = document.createElement('canvas')
   canvas.width = ARC_W
   canvas.height = ARC_H
   const ctx = canvas.getContext('2d')
-  if (!ctx) return canvas
-  ctx.drawImage(img, 0, 0, ARC_W, ARC_H)
-  const data = ctx.getImageData(0, 0, ARC_W, ARC_H)
-  const px = data.data
+  if (!ctx || !src) return canvas
+  const px = new Uint8ClampedArray(src)
   for (let i = 0; i < px.length; i += 4) {
     if (px[i + 3] === 0) continue // nothing drawn here
     if (px[i + 2] / 255 > meter) px[i + 3] = 0 // beyond the reveal: fully transparent
     else { px[i] = 255; px[i + 1] = 0; px[i + 2] = 0 } // red, keeping the pixel's own alpha
   }
+  // A new ImageData over the built pixels: no readback of the new canvas.
+  const data = typeof ImageData === 'function' ? new ImageData(px, ARC_W, ARC_H) : ({ data: px, width: ARC_W, height: ARC_H } as unknown as ImageData)
   ctx.putImageData(data, 0, 0)
   return canvas
 }

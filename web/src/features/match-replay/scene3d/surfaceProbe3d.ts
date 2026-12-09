@@ -55,6 +55,30 @@ export function surfaceFamily(mesh: THREE.Object3D): string | null {
   return (mesh.userData[KEY] as SurfaceTag | undefined)?.family ?? null
 }
 
+/** surfaceMaterialId: the game material id (8 lowercase hex digits) deposited on the mesh, null if none. */
+export function surfaceMaterialId(mesh: THREE.Object3D): string | null {
+  const name = (mesh.userData[KEY] as SurfaceTag | undefined)?.material
+  const m = typeof name === 'string' ? /^mat_([0-9a-fA-F]{8})$/.exec(name) : null
+  return m ? m[1].toLowerCase() : null
+}
+
+/**
+ * The surface each instance of a batch draws (`tagInstances`): a batch joins many nodes and
+ * materials (`plantBatch3d`), so its own tag (its first part's) names none of the others.
+ */
+const instanceSources = new WeakMap<THREE.Object3D, readonly THREE.Object3D[]>()
+
+/** tagInstances: instance `i` of `batch` draws the surface tagged on `sources[i]` (`tagSurface`). */
+export function tagInstances(batch: THREE.Object3D, sources: readonly THREE.Object3D[]): void {
+  instanceSources.set(batch, sources)
+}
+
+/** The tag a ray hit names: the hit instance's own surface on a batch, else the object's. */
+function tagOfHit(hit: THREE.Intersection): SurfaceTag | undefined {
+  const source = hit.batchId === undefined ? undefined : instanceSources.get(hit.object)?.[hit.batchId]
+  return (source?.userData[KEY] ?? hit.object.userData[KEY]) as SurfaceTag | undefined
+}
+
 const drawers = new WeakMap<THREE.Object3D, THREE.Object3D[]>()
 
 /**
@@ -132,7 +156,7 @@ export function probeSurface(roots: readonly THREE.Object3D[], camera: THREE.Cam
   const ray = new THREE.Raycaster()
   ray.setFromCamera(ndc, camera)
   for (const hit of ray.intersectObjects([...roots], true)) {
-    const tag = hit.object.userData[KEY] as SurfaceTag | undefined
+    const tag = tagOfHit(hit)
     if (!tag || !visible(hit.object)) continue
     // three.js has the Y axis up: the game is (x, -z, y).
     const halo: [number, number, number] = [hit.point.x, -hit.point.z, hit.point.y]

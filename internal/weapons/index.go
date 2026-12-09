@@ -10,6 +10,7 @@ package weapons
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -42,6 +43,26 @@ func WeaponKey(id string) (string, bool) {
 	return strings.ToLower(hex[:8]), true
 }
 
+// KeyPrefixProjectile prefixes a weapon's barrel projectile's model key with its `proj` tag id.
+const KeyPrefixProjectile = "proj"
+
+// ProjectileKey is a barrel projectile's model key (`buildProjectiles`): "proj" and its 8 hex digits.
+func ProjectileKey(id uint32) string { return fmt.Sprintf("%s%08x", KeyPrefixProjectile, id) }
+
+// projectileKeyValid says whether key is a well-formed `ProjectileKey`.
+func projectileKeyValid(key string) bool {
+	hex, ok := strings.CutPrefix(key, KeyPrefixProjectile)
+	if !ok || len(hex) != 8 {
+		return false
+	}
+	for i := 0; i < len(hex); i++ {
+		if c := hex[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // GrenadeKey is a grenade projectile's model key, for its rank.
 func GrenadeKey(rank int) string { return KeyPrefixGrenade + strconv.Itoa(rank) }
 
@@ -58,9 +79,9 @@ func RankOfGrenade(key string) (int, bool) {
 }
 
 // ModelKeyValid says whether key is a well-formed library model key: a weapon family, a grenade
-// rank, or the Spartan.
+// rank, a sight attachment object, or the Spartan.
 func ModelKeyValid(key string) bool {
-	if key == KeySpartan {
+	if key == KeySpartan || attachmentKeyValid(key) || projectileKeyValid(key) {
 		return true
 	}
 	if _, ok := RankOfGrenade(key); ok {
@@ -105,9 +126,35 @@ type Index struct {
 	// ShieldHit: the Spartan shield's impact generator (shield_hit.go), its parameters and the
 	// fx-* textures it samples; null when the game holds no readable one (the view draws no hit).
 	ShieldHit *ShieldGenerator `json:"shield_hit"`
-	// PadGlow: the equipment pad's glow (pad_glow.go): its cheap lights and lens flares, with the
-	// fx-* textures; null when the game holds no readable one.
-	PadGlow *PadGlow `json:"pad_glow"`
+	// ScopeLens: the S7 Sniper's hip scope lens bitmaps (scope_lens.go); null when not readable.
+	ScopeLens *ScopeLens `json:"scope_lens"`
+	// ShieldEvents: the shield's looks past the hit on their game triggers (shield_events.go: break,
+	// recharge, depleted, despawn, overshield), with the shield section's stun and recharge times;
+	// null when the Library's readers cannot read them (the view then draws the hit alone).
+	ShieldEvents *ShieldEvents `json:"shield_events"`
+	// PadGlows: the pads' glows (pad_glow.go), one per pad kind by Forge object type: its cheap
+	// lights, lens flares and light volumes, with the fx-* textures. A kind whose effect the game
+	// does not hold readable is absent. Always written, empty included.
+	// Shroud: the Shroud Screen's deployed bubble material (shroud.go: mat c3214bb8, shdv
+	// 5137930f), its 9 sampled bitmaps, their UV transforms, its $Globals constants and its 12
+	// animated function parameters; nil when the game holds no readable one (the view draws no
+	// shader port for the bubble).
+	Shroud *ShroudMaterial `json:"shroud"`
+	// DropWall: the deployed Drop Wall (dropwall.go: bloc 91625e05's model as attach-91625e05.glb,
+	// its shield material mat 7f25ce10 on shdv ba125350); nil when the game holds no readable one
+	// (the view then draws no wall).
+	DropWall *DropWall `json:"drop_wall"`
+	// Charms: the charms the stored matches' players equip (charms.go: each charm's object GLB,
+	// attach-<bloc>) and each weapon's "charm" marker frame; nil only in an index built before 83.
+	Charms *CharmIndex `json:"charms,omitempty"`
+	// DeployedModels: per placement family (`sensor`, `threat_seeker`), the model key of the device
+	// the player throws and leaves standing (deployed_models.go: proj 149cabec, proj 452c58b1, each
+	// as proj<id>.glb); a family whose model does not read is absent. Always written, empty included.
+	DeployedModels map[string]string `json:"deployed_models"`
+	PadGlows       []PadGlow         `json:"pad_glows"`
+	// ActiveCamo: the camo level's distortion texture (active_camo.go, glgo 003ef767 level 2, bitm
+	// 2178e580); nil when unreadable (the view draws the camo undistorted).
+	ActiveCamo *ActiveCamo `json:"active_camo"`
 	// Equipment: per equipment family of the title's manifest whose pad items share one model, the
 	// model key of that model (equipment.go), for the items a power-up or equipment pad publishes
 	// by family. Always written, empty included: an index without the field predates it and is
@@ -124,6 +171,60 @@ type Index struct {
 	// draws it at while it lies in the world or floats on a pad, `weaponicons.ReadGroundScale`); a
 	// key whose tag does not read is absent. Always written, empty included.
 	GroundScales map[string]float64 `json:"ground_scales"`
+	// Partial: true when the build wrote weapon models for a subset of the catalog (Options.Only
+	// set: the ranked set, built by the first load) — the rest of the catalog's models are due
+	// from the full build (the server's JobWeaponsFull). The key list (WeapKeys) is always the
+	// full catalog. An index without the field (every library built before the flag existed)
+	// is complete.
+	Partial bool `json:"partial,omitempty"`
+	// BodyMarkers: per Spartan body marker name, the frames the game hangs held equipment on
+	// (held_equipment.go): each instance's position and rotation in its bone's local frame (GLB
+	// axes), with the region and permutation the instance is bound to ("" when bound to none).
+	// Always written, empty included: an index without the field predates it and is stale.
+	BodyMarkers map[string][]BodyMarker `json:"body_markers"`
+	// NavpointMarkers: per objective object's model key (the CTF flag, the Oddball), every instance
+	// of its render model's `chud_nav_point` marker in model space (GLB axes), in the tag's order: the
+	// engine anchors a navpoint parented to the object at the first (navpoint_markers.go). Always
+	// written, empty included.
+	NavpointMarkers map[string][][3]float64 `json:"navpoint_markers"`
+	// HeldEquipment: per equipment family, where its held gadget sits on the player (the family's
+	// model key, the body marker it hangs on while carried, and the marker it sits at during use).
+	// A family with no readable pair is absent. Always written, empty included.
+	HeldEquipment map[string]HeldEquipment `json:"held_equipment"`
+	// HeldAttach: per equipment model key, the gadget's own attach marker (StringID 14ac4d3b, on
+	// every gadget model) in model space (GLB axes), the point and turn the game lines up with the
+	// body marker it hangs on (held_equipment.go). A key without the marker is absent. Always
+	// written, empty included.
+	HeldAttach map[string]PadOffset `json:"held_attach"`
+	// GadgetEffects: per equipment model key, the particle effects the equipment's in-hand gadget
+	// object attaches at its model's markers (gadget_effects.go: the Active Camo's blue glow), drawn
+	// while the gadget is held. A key whose gadget reads no effect is absent. Always written, empty
+	// included: an index without the field predates it and is stale.
+	GadgetEffects map[string][]IdleEffect `json:"gadget_effects"`
+}
+
+// BodyMarker is one instance of a Spartan body marker, in its bone's local frame (GLB axes): its
+// position and rotation, with the region and permutation the instance is bound to (StringID, 8
+// lowercase hex digits; "" when the instance is bound to no region or permutation, rank -1 = all).
+type BodyMarker struct {
+	Bone        string     `json:"bone"`
+	Position    [3]float32 `json:"position"`
+	Rotation    [4]float32 `json:"rotation"`
+	Region      string     `json:"region,omitempty"`
+	Permutation string     `json:"permutation,omitempty"`
+}
+
+// HeldEquipment is where a family's held gadget sits on the player: the family's model key (the
+// pickup's own model), the body marker it hangs on while carried, and the marker it sits at during
+// use (either empty when the game's tag does not name one).
+type HeldEquipment struct {
+	Model   string `json:"model"`
+	Carried string `json:"carried,omitempty"`
+	Use     string `json:"use,omitempty"`
+	// Variant: the variant the family's `sofa` draws its gadget in (attached object +0x8c, 8 hex
+	// digits): the gadget's own effects are those of this variant (camo 734ac9f4, over_charge
+	// 8f36d97b on the shared bloc d2939254). Empty when the sofa names none.
+	Variant string `json:"variant,omitempty"`
 }
 
 // EquipmentRuleCurrent is the current Equipment rule: 2 maps a family named by several pickup
@@ -151,15 +252,283 @@ const EquipmentRuleCurrent = 2
 // weapon and equipment models' pad markers and ground scales (pad_offsets, ground_scales: how a pad holds its item, and at what size).
 // 14: weapon models use the weapon tag's default model variant. 15: the equipment pad's glow
 // (pad_glow: its cheap lights and lens flares). 16: the pad glow's light volumes (its upward
-// cone), and textures read through the shared bitmap decoder (_hd1 mips, BC6H, row pitch).
-const SchemaCurrent = 16
+// cone), and textures read through the shared bitmap decoder (_hd1 mips, BC6H, row pitch). 17: the
+// vehicle models' weapon markers (vehicleMuzzles: primary_trigger, secondary_trigger, turret), and
+// the Falcon, Shade, auto turret and fixed turret models. 18 (onyx): the macro-layered object
+// shaders read their layer-1 color map by texture rank, and Forge structure shaders their real
+// base color (ported from infinite-library 33bd403, 23488a2). 19 (onyx): the shader's detail
+// block (extras.couches.detail, infinite-library ef1eda7). 20 (onyx): every weapon's projectile
+// shot effects and their roles (infinite-library fd5b865). 21 (onyx): vehicles and grenades read
+// through the Library's model chain (infinite-library 85a64c2), each Warthog variant with the turret it
+// mounts. 22 (onyx): the grenades' detonations read through the Library's particle readers (the
+// Frag's 5251a763), their systems naming their program family. 23 (onyx): effect textures say
+// whether their format has one channel (IdleTexture.Mono, infinite-library 3efb386). 24 (onyx):
+// the Library's particle_look.go re-ported at 7e5acef (heat maps' own frame count, traced cores).
+// 25 (onyx): particle_look.go at 0facd51 (the traced recipes' constants, the self-palette program,
+// reflection dropped from four shaders). 26 (onyx): the shield's recharge generator (shield_recharge,
+// efge 673edb15) and every shield generator's colors and color table. 27 (onyx): particle_look.go at
+// 984a617 (the lit, tint, radial and procedural particle programs). 28 (onyx): particle_look.go and
+// effect_functions.go at 795d7b6 (procedural and two radial shaders left out, curve type 2 and the
+// 20-byte multi-spline tails read: more systems drawn). 29 (onyx): the shot effects' GPU particle
+// generators (lib_generators.go, infinite-library 795d7b6). 30 (onyx): particle_effects.go and
+// particle_look.go at 250aee0 (the emitters' movement template as a tag reference, 455c929b's
+// recipe constants). 31 (onyx): idle effects himap reads none of through the Library's readers
+// (the Energy Sword's plasma), and the age, turned_on, stowed and alive imports named. 32 (onyx):
+// the sword's plasma held back again (libIdleEffects). 33 (onyx): on again, with the Library's fix.
+// 34 (onyx): the shield's events (shield_events, infinite-library c8fdc47) in place of
+// shield_recharge, whose generator is the despawn event's.
+// 35 (onyx): the shot effects' cheap lights (ShotEffect.lights, infinite-library 2cb0850).
+// 36 (onyx): idle effects carry their attachment's variants and the weapon model's drawn variant
+// (infinite-library 6eba6a2).
+// 37 (onyx): idle effects carry their particle and trail generators.
+// 38 (onyx): weapon decals draw with their coverage, not as grey slabs (the Library's 806f8cf
+// ported into himap: the decal-sheet family bakes to BLEND, the relief-only and unmapped
+// decal-rank materials are left out of the GLB).
+// 39 (onyx): pad_glows replaces pad_glow: each pad kind's own glow effect by Forge type (the
+// grenade dispenser's 1c491e84 beside the equipment pad's cf098056), and a light volume whose
+// color is one constant register is read (the pad cone's outer glow, efge 507d2751).
+// 40 (onyx): a light volume carries its manual exposure (manualExposure, exposureAmount) and
+// depthFadeInvert, read from the pixel stage's $Globals.
+// 41 (onyx): shot_effects.grenades carry their equipment's resting effects (idle: the plasma's
+// eqip caaadcb0 attachment effe e633fce7), drawn on the grenades lying on dispensers.
+// 42 (onyx): coated hard-surface zones bake the swatch colors, roughness and metalness decoded
+// from shbc dc0f2c8a (Library 3d4b2dd) instead of fixed grays; palette emissive only where the
+// material's shader declares slot_k_emissive_intensity.
+// 43 (onyx): shield_events carry each event's particle generators (the break's team-colored
+// sparks, efge 309c8665), and a generator's noiseFieldSeed reads as an int.
+// 44 (onyx): particle generators carry the rest of the collision response (killInstanceWhenStopped,
+// collisionTimeDelay, collisionRadius, collisionOffset, collisionBounceForward), so the grenade
+// sparks collide.
+// 45 (onyx): particle meshes (fx-<id>.bin) are read as their Section's index buffer type says, a
+// strip where it is 5 or 0 (the Frag's flash sphere had drawn every other face, read as a list).
+// 46 (onyx): the same in the Library's reader (library.ParticleMesh), which the grenade and
+// vehicle effects' meshes go through.
+// 47 (onyx): a system read through the Library writes one entry per emitter (libSystems), where it
+// had kept the first emitter only.
+// 48 (onyx): the Shroud Screen's deployed bubble material (shroud.go: mat c3214bb8's 9 sampled
+// bitmaps, $Globals constants and 12 animated function parameters, read generically through
+// himap.LitMateriauBrut), for its own shader port (shroud3d.ts) in place of the hand-built sphere.
+// Extended (onyx, same schema): the deploy burst's big hex-panel shell and its bubble-sized
+// companion mesh (shroud.go ShroudMaterial.ShellEffect, effe 6e724bd2, particle_look.go layouts
+// 84b96a4d/83b64e1a ported from infinite-library 76b778d), read through the Library's effect
+// reader (lib_effects.go libEffect) in the same ShotEffect/IdleSystem shape a weapon's shot and
+// idle effects already carry.
+// 49 (onyx): the same shell, bumped on its own so libraries already built at 48 (before the shell
+// landed) rebuild with it.
+// 50 (onyx): the Energy Sword blade (and any other Hologram-shader material) carries its real
+// Hologram textures and values in extras.hologram (himap/hologram.go), ported from
+// infinite-library e3eca56d; a library built at 49 drew it with the untextured tinted-glass
+// fallback.
+// 51: the Spartan's equipment markers and the held equipment table (body_markers, held_equipment).
+// 52: the gadgets' attach marker (held_attach).
+// 53: the effects each equipment gadget object attaches (gadget_effects).
+// 54 (onyx): trail generators on the five unlit trail shaders (3f3024a7, f021d4cb, b206f44e,
+// 138a1402, a95885de) and their paletteMap (library generator_trail.go at infinite-library
+// 559c201d): the Dynamo's and Spike's flight trails.
+// 55 (onyx): the zoom comes from the weapon's sight (`west`, weaponicons/sight.go): the reticle
+// table's magnifications and zoomed ranges are the sight's, and each entry carries its `sight`
+// (ADS in/out, per-level transition, fov scale, scope screen).
+// 56 (onyx): shot effects carry their camera distance curve (`cameraCurve`) and a system's own
+// camera range (infinite-library camera-distance-curve.md).
+// 57 (onyx): a model mesh with no LOD under 40,000 triangles keeps its finest LOD, not the last
+// list entry (map-images/library geometry.go pickLOD; the vehicles and grenades read through it).
+// 58 (onyx): shot_effects.translocator, the Quantum Translocator's anchor and teleport effects
+// (translocator_effects.go).
+// 59 (onyx): the translocator's tether beam generators (generator_beam.go, the reads in
+// translocator_effects.go) and each translocator marker's rotation, read by the viewer to play
+// the effects in their markers' frames. The installed 58 predates both.
+// 60 (onyx): the translocator's carrier shell (activeShell) and beacon-out screen effect
+// (activeScreen, translocator_screen.go). Both landed after the 59 libraries were built: a 59
+// library without them is current by every other check and would never draw them.
+// 61 (onyx): the Spartan's fx_root and fx_leg body markers and the translocator's activeLocations
+// (the active effect's systems on the owner's animated pelvis and legs). A 60 library lacks both.
+// 62 (onyx, nit-shock): the idle effects' cheap lights (IdleEffect.Lights: the Shock Rifle's blue
+// housing glow) and the emitter flags of the systems himap reads (from the Library's reader), and
+// the weapon shot effects' beam generators (the Shock Rifle's firing beam, db4e7b09). A 61 library
+// lacks all three.
+// 63 (onyx, nit-grapplearm): the Spartan's l_lower_arm body markers and the held placement of the families the
+// energy catalog does not pair, read from their pickup's sofa (held_equipment.go readSofaHeld):
+// the Grappleshot on l_lower_arm, the Thruster on equipment. A 62 library (installed) has neither,
+// and the viewer no longer infers the grapple's placement.
+// 64 (onyx, nit-grenades): the contrail generators (shader c521017d, GeneratorEntry.Contrail):
+// the Frag and Plasma grenades' flight trails. A 63 library drops them.
+// 65 (onyx, nit-shields): the broken shield's depleted loop (shot_effects.shieldDepleted, effe
+// 5f5e948b, shield_depleted.go) and its five unnamed Spartan body markers in body_markers. A 64
+// library has neither, so the arcs would never draw.
+// 66 (onyx, nit-grenades2): every particle system's near and far fades from the himap reader too
+// (IdleSystem.NearFade/FarFade); a 65 library has them only on effects the Library reader read.
+// 67 (onyx, nit-shields): particle emitters carry their tint override modes (tintOverrideMode,
+// tint2OverrideMode, idle_effects.go): the shield depleted loop's Team Color. A 66 library draws
+// the arcs white.
+// 68 (onyx, nit-shields): the shield break's particle systems (shot_effects.shieldBreak, effe
+// 85659616, shield_depleted.go); a 67 library has no break burst.
+// 69 (onyx, nit-grenades2): the grenades' surface detonations (shot_effects.grenades[].surface,
+// the Frag's 62830502 and 61b3e97b) and their decal systems (ShotEffect.Decals, the scorch decs
+// 49b21946 and its albedo fx-d0f6b117.png); a 68 library plays the airborne blast on the ground
+// and stamps nothing.
+// 70 (onyx, nit-shields): a multi-spline piece of kind 10 carries its start, width and exponent
+// (both readers, `curveAt`); a 69 library holds those pieces as two-coefficient lines (the shield
+// break pop's intensity negative over its life) or, through himap, lacks their emitters.
+// 71 (onyx, nit-grenades2; 70 is nit-shields' kind-10 pieces): a weapon whose material effects name
+// different default-material effects in different slots takes slot 15's, the impact (the Vestige
+// Carbine 3e070217, 000026b6, 000041b7); a 70 library leaves them out of shot_effects.weapons and
+// the view draws their shots with the stand-in muzzle light.
+// 72 (onyx, nit-grenades2): uncompressed texture arrays are read (himap LitCoucheBitmap): the
+// firing sprites 112e6ca9 bring the Skewer, the Mangler, the Auto Turret, the Spiker and four
+// unnamed weapons into shot_effects.weapons; a 71 library leaves them out.
+// 73 (onyx, nit-hud; 72 is nit-grenades2's arrays): the objective navpoints' anchors:
+// navpoint_markers (the flag's and the ball's chud_nav_point, model space) and the Spartan's
+// chud_nav_point and head in body_markers; a 72 library has neither and the waypoints stand at the
+// objects' centers.
+// 74 (onyx, nit-grenades2): the lit particle generators (GeneratorEntry.Lit, shader f45bd0ca: the
+// Dynamo's blast chunks, efge dd02e9b2) with their material and base, alpha and normal maps; a 73
+// library leaves them out and the Dynamo's blast has no chunks.
+// 75 (onyx, nit-grenades2): the Spike's lit trail (544876ba, efge aaf4de3c generator 1) exported as a
+// trail with TrailMaterial.Lit; a 74 library leaves it out.
+// 76 (onyx, nit-grenades2): a decal's material tint (DecalEntry.Tint, AlphaMultiplier: decal shader
+// 9986ae8d, the Plasma's ground decals); a 75 library draws them as their picture's own color.
+// 77 (onyx, nit-shields): shield_events.health, the biped's health pass (effe e38f201a, efge
+// 89f05d91), and generator properties combined with a second input keep their curve (combine,
+// combineInput); a 76 library has no health pass and the armor never shows the damaged shield's
+// hex net.
+// 78 (onyx, nit-reticles): each sight's `hide weapon in ADS` flag (SightTiming.HideWeapon, west
+// root 0x128 bit 3); a 77 library has none and no first-person weapon leaves the screen in ADS.
+// Also the sights' attachment objects (SightTiming.Attachments, attach-<object>.glb: the Bandit
+// Evo's Holopoint, the BR75's scope); a 77 library draws neither.
+// 78 (onyx, nit-weaponfx): every weapon's projectile carries its detonation roles read through The
+// Library (as a grenade's) and its surface detonation (WeaponShot.Surface: the M41 SPNKr's blast
+// 61b3e97b beside the debris 62830502); a 77 library has neither and a shot projectile's blast is
+// the flights layer's staging.
+// 79 (onyx, nit-weaponfx): every weapon's barrel projectile's render model (proj<id>.glb,
+// ProjectileKey) and WeaponShot.Model naming it; a 78 library has none and a shot projectile flies as
+// its effects only.
+// 80 (onyx, nit-equip): the active camo's distortion texture (Index.ActiveCamo, fx-2178e580.png);
+// a 79 library has none and the camo draws undistorted.
+// 80 (onyx, nit-s7lens): scope_lens, the S7 Sniper's hip scope lens bitmaps (scan 24d2babb, hz bar
+// 0698352e, UI 079a52da, scope_lens.go); a 79 library has none and the lens draws without them.
+// 81 (onyx, nit-s7lens): scope_lens's scan and UI slots swapped to the material's bindings (scan
+// 079a52da, UI 24d2babb, `libtool material d070ed05`); an 80 library draws the scan mask as the UI
+// and the lens shows a cyan block instead of its reticle.
+// 81 (onyx, nit-vehshots, same build): the vehicle weapons' shots in shot_effects
+// (vehicleWeaponKeys: the Scorpion, Wraith, Banshee bomb, Wasp missiles, Warthog rocket turret,
+// Falcon grenade turret), their firing effects without weapon markers; an 80 library has none and a
+// vehicle shot flies as a dot.
+// 81 (onyx, nit-dropwall, same build): drop_wall, the deployed Drop Wall's model (attach-91625e05.glb, bloc
+// 91625e05 / mode e9126718) and its shield material (mat 7f25ce10, shdv ba125350: textures,
+// $Globals, UV scrolls), ported from infinite-library 84c351c0; an 80 library has none and the
+// wall draws nothing.
+// 82 (onyx, 2026-12-02): a weapon whose sight carries an attachment object draws its model's
+// `scope` region in its `scope` permutation (weaponicons/sight_regions.go: the Bandit Evo's coated
+// Holopoint), and the sights' attachment objects (attach-0000c1f5, attach-0000b240) are no longer
+// built or posed; an 81 library draws the Evo with a grey round hood on top.
+// 83 (onyx, fix/pad-navpoint): pad_glows gains the weapon pad's glows, "power" fd507a55 and
+// "other" b24d2ea2 (foki 08bdb1d1, pad_glow.go); an 82 library has none and weapon pads draw no glow.
+// 84 (onyx, fix/equip-line): shot_effects.padItems, the effects each equipment pickup object
+// attaches while it sits on its pad (pad_items.go: effe 7e955dc0 at fx_root, its vertical line prt3
+// dd5be119 and floating icon), with each effect's scale A override (ground_pickup); an 83 library
+// has none and equipment pads draw no line.
+// 85 (onyx, fix/equip-icon): every library-read particle render carries its sprite quad rect
+// (IdleRender.spriteRect, the prt3's runtime gpu_sprite_array) when it is not the square
+// (-1, -1, 2, 2); an 84 library has none and the pad line dd5be119 draws 8x too wide.
+// 86 (onyx, fix/firing-flash): a firing effect none of whose systems himap reads takes the
+// Library's readers' systems (shot_effects.go libFiring), as a detonation does: the BR family's
+// 54e44bf4 gains its first-person muzzle flash (event 0, camera 1, at ee18be86 and 4372ce4c); an
+// 85 library exports its lights alone and a kinetic weapon fires with no flash in first person.
+// 87 (onyx, fix/firing-flash): a Library read that fails (a bitmap the writer cannot convert,
+// format 2: e3990ba9, 00426056) leaves its systems out instead of the weapon; the 86 library lost
+// the whole shot of 16 weapons (96 shots against 80), the S7 00008594 among them.
+// 88 (onyx, fix/s7-trac): a shot effect's tracer parts (`trac`, shot_tracers.go): the S7's
+// projectile attachment 5c5324ed (trac 5bd7f9a7, its smoke trail) is exported; an 87 library
+// leaves the S7's flight empty.
+// 89 (onyx, fix/lens-occlusion): each pad flare carries its lens tag's occlusion box
+// (`occlusion`: reflection index, inner radius scale, min/max pixels, offset and direction), which
+// the viewer's pixel-count occlusion test reads; an 88 library has none and a flare falls back to a
+// one-ray test.
+// 90 (onyx, fix/shield-arcs): the sprite, flow and mesh particle layouts (9b1c511e, 0461c4a7,
+// 96db07b6, and every shader derived from them, e2ec040c among them) export useExposureOverride
+// and exposureAmount, which the particle pools apply (`particleExposureShare`); an 89 library has
+// none and the broken shield's crackles (b7ebbb87, amount 0) draw exposed by the scene.
+// 91 (onyx, feat/equipment-use-effects): shot_effects.equipmentActivate (each equipment's carried
+// eqip activate effect, played on the holder at each use, equipment_activate.go) and its unnamed body
+// markers (837cc441, the left hand) in body_markers; gadget_effects carry their attachments'
+// variant names and held_equipment each family's sofa variant, so the camo and overshield gadgets
+// (shared bloc d2939254) each draw only their own glow. A 90 library has none of the three.
+// 92 (onyx, feat/equipment-use-effects): an activate effect's locations on the equipment's gadget
+// model (gadgetMarkers: the repulsor's d50de22b, 01f64024), body markers the Spartan lacks read from
+// the first-person arms (4223c819), and shot_effects.knockbackBiped (3c38cb9c, a pushed player's).
+// 93 (onyx, feat/equipment-use-effects): shot_effects.thrusterEvade, the Thruster's push effect
+// (244caacd, its contrail efge 9841a91c), which replaces the view's estimated exhaust cone.
+// 94 (onyx, feat/equipment-use-effects): gadget_effects carry their lens flare parts (flares: the
+// translocator 75c1dbbf's five, the repulsor 7dddc2bb's, the thruster 857c9529's, the shroud
+// e401f773's), drawn following the gadget's marker; a 93 library has none.
+// 95 (onyx, feat/equipment-use-effects): shot_effects.equipmentActivate entries carry their ability's
+// duration and secondary flag 26 (abilitySeconds, livesAfterDeactivation: the Repulsor's 0.2 s cut)
+// and map their lights' own locations (the camo hand light d9bec0d8 at 837cc441).
+// 96 (onyx, feat/equipment-use-effects): shot_effects.equipmentActivate entries carry their markers
+// on the first-person arms' model (armsMarkers: 837cc441 on b_l_hand, fx_root on b_pedestal), which
+// the view tries first in first person, as the exe's first-person marker search (0x1407f3870).
+// 97 (onyx, feat/equipment-use-effects): shot_effects.equipmentClipEffects, the effects an
+// equipment device's activation clips fire (the translocator's fbe195c5 and 22e2ca4b, on device
+// model 7a8925a1's markers), per clip weapon class.
+// 98 (onyx, fix/repulsor-arm): a held family whose sofa parents its gadget on the use marker with
+// no secondary parent marker is carried there too (the Repulsor on knockback_attach, the left
+// forearm, not the belt `equipment`).
+// 99 (onyx, fix/sensor-models): deployed_models, the Threat Sensor's and Threat Seeker's thrown
+// devices (proj149cabec.glb, mode f01a41d3; proj452c58b1.glb, mode ec4d0507, deployed_models.go),
+// which the view draws at their placements; a 98 library has none and the view draws no device.
+// 100 (onyx, feat/weapon-charms): charms, the stored matches' equipped weapon charms (charms.go:
+// each charm ocad's bloc as attach-<bloc>.glb) and each weapon's "charm" marker frame (c64d3300);
+// a 99 library has none and no weapon hangs a charm.
+// 101 (onyx, feat/weapon-charms): a charm whose render model is skinned (the War Hero's 1d08c5bb:
+// root, link, charm nodes) is written skinned with its bones (charms.go charmSkin), so the view turns
+// its link and charm about their own pivots; a 100 library's charms are one rigid node.
+// 102 (onyx, fix/equip-activate): each shot effect system's eventStart, its event's start (the delay
+// its cheap lights already took, eventStarts), so the camo's first-person hand sprite plays 0.4 s in
+// and the Overshield's chest burst 1.4 s in; a 101 library starts every system with its effect.
+// 104 (onyx, fix/pp-charge; 103 is fix/equip-pad's): each weapon's trigger charging effects
+// (Plasma Pistol 3515e05a, Ravager f2f07715) among its idle effects, marked `charge`, with their
+// lights and eventStarts (idle_effects.go chargingEffects); a 102 or 103 library has none and no
+// held charge glows.
+// 105 (onyx, feat/weapon-charms): charms.collision, each charm phmo's gun proxy hull and charm sphere
+// (charm_collision.go), so the swing rests the charm on the gun; a 104 library's charms collide with nothing.
+// 106 (onyx, fix/shot-leftout): every shot, impact and detonation effect system himap leaves out is
+// added from the Library's read (shot_effects.go, leftOutSystems); a 105 library's partly read shot
+// effects lack them.
+// 107 (onyx, fix/equip-pad; written as 103 on its branch): pad_glows gains the power-up pad's glow, weaponPad "powerup": kit
+// foki c0729672 (mach 418ec009)'s spawnedParticleFX 59cedc82 (pad_glow.go); a 106 library has none
+// and power-up pads draw no glow.
+// 108 (onyx, fix/pp-shot): a particle on shader c7e13323 (the Plasma Pistol's charged shot cone,
+// prt3 9aa55d51) carries its fresnel constants (third_party particle_look.go fresnelCores); a 107
+// library's cone draws without its fresnel opacity, a dark octagon over the shot's core.
+// 109 and 110 (onyx, fix/gadget-face): gadget ability variant regions, reverted (the held camo device lost
+// its body); 111 rebuilds a 109 or 110 library without them.
+// 112 (onyx, fix/charged-shot; written as 111 on its branch): WeaponShot now carries Barrels (every barrel
+// past barrel 0: its projectile, flight and chargedVisual) and ChargedBarrel (the barrel index a charged
+// shot draws); a 111 library has no Barrels field, so the view's charged bolt core draws nothing.
+// 113 (fix/air-crouch): the Spartan body's BodyAnimations gains crouch:rifle:airborne_arc (the
+// crouch mode's own airborne pose, legs tucked); a 112 library's body has no clip under that
+// name, so an airborne crouched Spartan keeps playing the extended-legs combat airborne pose.
+// 113 (onyx, fix/charm-light): the diffusGenerique materials (shader 41bbd6ad and siblings, e.g.
+// the weapon charm mat_8c679ca6) now bake their own control_map_texture into the layer's Couche
+// (himap couches.go), textured roughness and metal instead of the flat matte default; a 112
+// library's charm has no Controle/Matiere on that layer and draws flat.
+// 114 (fix/vehicle-seats): the Warthog GLBs' vehicleSeats gain seat "2", the gunner, read from the
+// mounted turret's own `warthog_g` marker in the chassis frame (library.go mountedSeats); a 113
+// library has no gunner seat, so the gunner stands at a generic box offset behind the cab.
+// 115 (fix/turret-seats): the Shade (000df0c4, `shade_d`) and fixed turret (3a8060e2 Scrap Cannon,
+// b857fb95, `turret_g`) GLBs gain vehicleSeats "0", and the Spartan body's BodyAnimations gains
+// their seat clips shade_d:idle and turret_g:idle; a 114 library's gunner stands at a generic
+// offset holding his own weapon.
+const SchemaCurrent = 115
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
 func NewIndex(weaponKeys []string, generator string) Index {
 	return Index{Schema: SchemaCurrent, Generator: generator, WeapKeys: weaponKeys, SpartanKey: KeySpartan,
 		ReticleRanges: map[string]ReticleRange{}, Banners: map[string]Banner{}, Equipment: map[string]string{},
-		IdleEffects: map[string][]IdleEffect{}, EquipmentRule: EquipmentRuleCurrent, PadOffsets: map[string]PadOffset{}, GroundScales: map[string]float64{}}
+		IdleEffects: map[string][]IdleEffect{}, EquipmentRule: EquipmentRuleCurrent, PadOffsets: map[string]PadOffset{},
+		GroundScales: map[string]float64{}, BodyMarkers: map[string][]BodyMarker{}, HeldEquipment: map[string]HeldEquipment{}, HeldAttach: map[string]PadOffset{},
+		GadgetEffects: map[string][]IdleEffect{}, DeployedModels: map[string]string{}}
 }
 
 // IndexCurrent says whether a library index.json carries every field the view reads from it: the

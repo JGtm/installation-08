@@ -36,7 +36,7 @@ func makeLanguageFolder(t *testing.T, names []string, withAnnouncer map[string]b
 // languages reads English, even when another sorts first.
 func TestDiscoverLanguagePrefersEnglish(t *testing.T) {
 	root := makeLanguageFolder(t, []string{"English(US)", "French(France)"}, map[string]bool{"English(US)": true, "French(France)": true})
-	name, dir, err := DiscoverLanguage(context.Background(), root)
+	name, dir, err := DiscoverLanguage(context.Background(), root, "")
 	if err != nil || name != "English(US)" || filepath.Base(dir) != "English(US)" {
 		t.Fatalf("name %q dir %q err %v", name, dir, err)
 	}
@@ -46,7 +46,7 @@ func TestDiscoverLanguagePrefersEnglish(t *testing.T) {
 // report this was built for) reads French instead of failing.
 func TestDiscoverLanguageOnlyFrench(t *testing.T) {
 	root := makeLanguageFolder(t, []string{"French(France)"}, map[string]bool{"French(France)": true})
-	name, dir, err := DiscoverLanguage(context.Background(), root)
+	name, dir, err := DiscoverLanguage(context.Background(), root, "")
 	if err != nil || name != "French(France)" || filepath.Base(dir) != "French(France)" {
 		t.Fatalf("name %q dir %q err %v", name, dir, err)
 	}
@@ -57,7 +57,7 @@ func TestDiscoverLanguageOnlyFrench(t *testing.T) {
 func TestDiscoverLanguageDeterministicAmongNonEnglish(t *testing.T) {
 	root := makeLanguageFolder(t, []string{"German(Germany)", "French(France)"}, map[string]bool{"German(Germany)": true, "French(France)": true})
 	for i := 0; i < 3; i++ {
-		name, dir, err := DiscoverLanguage(context.Background(), root)
+		name, dir, err := DiscoverLanguage(context.Background(), root, "")
 		if err != nil || name != "French(France)" || filepath.Base(dir) != "French(France)" {
 			t.Fatalf("run %d: name %q dir %q err %v", i, name, dir, err)
 		}
@@ -68,7 +68,7 @@ func TestDiscoverLanguageDeterministicAmongNonEnglish(t *testing.T) {
 // package anywhere is a clear error naming every folder searched, not a panic or a silent guess.
 func TestDiscoverLanguageNoneInstalled(t *testing.T) {
 	root := makeLanguageFolder(t, []string{"English(US)", "French(France)"}, map[string]bool{})
-	_, _, err := DiscoverLanguage(context.Background(), root)
+	_, _, err := DiscoverLanguage(context.Background(), root, "")
 	if err == nil {
 		t.Fatal("an install with no announcer package anywhere was accepted")
 	}
@@ -82,7 +82,7 @@ func TestDiscoverLanguageNoneInstalled(t *testing.T) {
 // TestDiscoverLanguageMissingSoundRoot — a sound root that does not exist (no game install) is
 // an error, not a panic.
 func TestDiscoverLanguageMissingSoundRoot(t *testing.T) {
-	if _, _, err := DiscoverLanguage(context.Background(), filepath.Join(t.TempDir(), "missing")); err == nil {
+	if _, _, err := DiscoverLanguage(context.Background(), filepath.Join(t.TempDir(), "missing"), ""); err == nil {
 		t.Fatal("a missing sound root was accepted")
 	}
 }

@@ -138,6 +138,7 @@ interface ClassClips {
   crouchWalk: DirSet
   slide: SpartanClip | null
   airborne: SpartanClip | null
+  crouchAirborne: SpartanClip | null
   land: SpartanClip | null
   clamberEnter: SpartanClip | null
   clamberExit: SpartanClip | null
@@ -178,6 +179,7 @@ function resolveClass(cat: ClipCatalog, cls: WeaponClass): ClassClips {
     crouchWalk: dirSet(cat, cls, (k, d) => `crouch:${k}:locomote_walk_${d}`),
     slide: one('crouch', 'slide'),
     airborne: one('combat', 'airborne_arc'),
+    crouchAirborne: one('crouch', 'airborne_arc'),
     land: one('combat', 'land_hard'),
     clamberEnter: one('combat', 'clamber_enter'),
     clamberExit: one('combat', 'clamber_exit'),
@@ -306,6 +308,27 @@ export function spanWeight(spans: readonly Span[], f: number, fps: number, fadeI
   return i > 0 ? Math.max(w, fadeOf(spans[i - 1], f, fps, fadeIn, fadeOut)) : w
 }
 
+/**
+ * stanceWindow: the weight of a stance that blends INTO and OUT OF locomotion (sprint, slide) at
+ * frame `f`: fades in over `fade` (s) from `t0`, fades out over `fade` starting at the span's end
+ * `t1` (the stance-exit blend). An interval shorter than the fade is scaled to peak at full
+ * weight, so a short sprint shows. The stronger of the two most recently started intervals.
+ */
+export function stanceWindow(spans: readonly Span[], f: number, fps: number, fade: number): number {
+  const i = lastStarted(spans, f)
+  if (i < 0) return 0
+  const w = windowOf(spans[i], f, fps, fade)
+  return i > 0 ? Math.max(w, windowOf(spans[i - 1], f, fps, fade)) : w
+}
+
+/** windowOf: one interval's sprint/slide weight (see `stanceWindow`). */
+function windowOf(s: Span, f: number, fps: number, fade: number): number {
+  const span = fade * fps
+  const w = Math.min(clamp01((f - s.t0) / span), clamp01(1 - (f - s.t1) / span))
+  const dur = (s.t1 - s.t0) / fps
+  return dur >= fade ? w : (2 * fade * w) / (dur + fade)
+}
+
 function push(list: ClipLayer[], count: number, clip: SpartanClip | null, time: number, weight: number, loop: boolean): number {
   if (!clip || weight <= 0 || count >= list.length) return count
   const l = list[count]
@@ -349,20 +372,39 @@ export function selectClips(q: MotionInput, cat: ClipCatalog, out: ClipMix): Cli
   return out
 }
 
-/** specialStates places clamber, slide, jump and land by priority; returns the remaining weight. */
+/**
+ * specialStates places clamber, slide, jump and land by priority; returns the remaining weight.
+ * Slide is ground-only (`airborne`, from the film's own jump span, derived from vertical speed):
+ * a slide stance that is still read while the player is in the air (a crouch jump, a slide
+ * carried a frame into a jump) never plays the slide pose there, so an airborne crouch always
+ * shows the jump/airborne clip, never a midair slide.
+ */
 function specialStates(q: MotionInput, c: ClassClips, out: ClipMix): number {
   const { frame: f, fps, stances } = q
   let rest = 1
   rest = clamber(q, c, rest, out)
-  const slide = spanWeight(stances.slide, f, fps, MOVE_FADE, MOVE_FADE) * rest
-  const s = stances.slide[lastStarted(stances.slide, f)]
-  if (s) pushBase(out, c.slide, (f - s.t0) / fps, slide, false)
-  rest -= slide
   const jumpI = lastStarted(stances.jump, f)
+  const airborne = jumpI >= 0 && f <= stances.jump[jumpI].t1
+  const slide = airborne ? 0 : stanceWindow(stances.slide, f, fps, MOVE_FADE) * rest
+  if (slide > 0) {
+    const s = stances.slide[lastStarted(stances.slide, f)]
+    if (s) pushBase(out, c.slide, (f - s.t0) / fps, slide, false)
+  }
+  rest -= slide
   if (jumpI < 0) return rest
   const j = stances.jump[jumpI]
   const air = spanWeight(stances.jump, f, fps, JUMP_FADE_IN, JUMP_FADE_OUT) * rest
-  pushBase(out, c.airborne, (f - j.t0) / fps, air, false)
+  const airTime = (f - j.t0) / fps
+  // A crouch jump tucks the legs (the crouch mode's own airborne_arc); blended by the same
+  // crouch-stance weight `locomotion` reads for the crouched pose, so the legs tuck and extend on
+  // the crouch stance's own fade while the overall airborne weight keeps the jump's own fade-in/out.
+  const crouched = c.crouchAirborne ? spanWeight(stances.crouch, f, fps, STANCE_FADE, STANCE_FADE) : 0
+  if (crouched > 0) {
+    pushBase(out, c.crouchAirborne, airTime, air * crouched, false)
+    if (crouched < 1) pushBase(out, c.airborne, airTime, air * (1 - crouched), false)
+  } else {
+    pushBase(out, c.airborne, airTime, air, false)
+  }
   rest -= air
   const since = (f - (j.t1 + 1)) / fps
   if (since < 0 || since > LAND_SECONDS) return rest
@@ -390,7 +432,7 @@ function clamber(q: MotionInput, c: ClassClips, rest: number, out: ClipMix): num
 function locomotion(q: MotionInput, g: MotionGait, c: ClassClips, weight: number, out: ClipMix): void {
   const { frame: f, fps, stances } = q
   const crouch = spanWeight(stances.crouch, f, fps, STANCE_FADE, STANCE_FADE)
-  const sprint = spanWeight(stances.sprint, f, fps, STANCE_FADE, STANCE_FADE)
+  const sprint = stanceWindow(stances.sprint, f, fps, STANCE_FADE)
   const move = smoothstep(g.speed, IDLE_BELOW, MOVE_FULL)
   const idleTime = f / fps
   const stand = weight * (1 - crouch)

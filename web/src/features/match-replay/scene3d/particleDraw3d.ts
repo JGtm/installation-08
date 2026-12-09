@@ -16,21 +16,53 @@
  * face the view; perpendicular to direction (3) lies across the particle's direction; parallel to
  * direction (2) keeps its up (the texture's top) along the direction and turns about it to face the
  * camera (the Shock Rifle projectile's electric sprite, whose texture is a plume rising from a bright
- * base: its rotation of half a turn trails the plume behind the projectile). A mesh particle draws its
- * mesh. INFERRED, not read: which of the quad's axes "parallel" aligns (the plume's trailing under
+ * base: its rotation of half a turn trails the plume behind the projectile); vertical (4) stands up
+ * along world up and turns about it to face the camera (the equipment pad item's line, prt3
+ * dd5be119; `verticalQuadHalf`). A mesh particle draws its mesh. INFERRED, not read: which of the quad's axes "parallel" aligns (the plume's trailing under
  * the tag's half-turn rotation is the evidence).
  *
  * INFERRED, not read: a mesh's normals (smooth, by position: the exported meshes carry none).
+ *
+ * PROGRAMS (onyx): a system draws by its shader's program family (`programOf`): the Library's, for
+ * an effect read through its readers (the grenades' detonations, `lib_effects.go`), else the
+ * family of the himap shader it names. Sprite, flow, mesh and heat draw, as the Library's object
+ * view does (its effects.js, whose sprite fallbacks and heat program are ported here); distortion
+ * and reflect do not (they need a scene color copy and an environment map).
  */
+import { drawOnce } from './singlePass3d'
 import * as THREE from 'three'
 
 import { api } from '@/lib/api/client'
 
+import { linkThenShow, warmDrawn } from './compileReady3d'
 import { indexReads, libraryTexture } from './indexField3d'
-import type { IdleSystem, LiveParticle } from './weaponIdleEffects3dModel'
+import { markLive } from './liveUpload3d'
+import { shieldExposure } from './shieldGenerator3d'
+import {
+  APPEARANCE_DOUBLE_SIDED,
+  APPEARANCE_EDGE_FADE,
+  RENDER_APPEARANCE_DOUBLE_SIDED,
+  type IdleSystem,
+  type LiveParticle,
+} from './weaponIdleEffects3dModel'
 
 /** Blend mode 9 of a particle (`himap` melangeAddSrcAlpha): dst + src x src alpha. */
 export const BLEND_ADD_SRC_ALPHA = 9
+/**
+ * Blend mode 1 of a particle, `additive` (CONFIRMED name: the postprocess blend byte is an
+ * `efgeAlphaBlendModes` rank, opaque(0) additive(1) multiply(2) alpha_blend(3); infinite-library
+ * sweep-blend.md, coverage-prt3.md `postprocess.blend`). Live Fire's Grad Board (effe 45fbed43)
+ * draws its two rings (prt3 bf83469f, f1797844: white rings on opaque black BC1, alpha 1) this way;
+ * alpha-blended, their black squares covered the helmet and the header. Drawn as dst + src x src
+ * alpha like mode 9 (INFERRED: the source factor; the Library viewer's generator pools do the same
+ * for 1, effects.js `additive`); at alpha 1 it is the plain dst + src.
+ */
+export const BLEND_ADDITIVE = 1
+
+/** blendIsAdditive: whether a particle's blend mode adds to what is behind it (modes 1 and 9). */
+export function blendIsAdditive(blendMode: number): boolean {
+  return blendMode === BLEND_ADD_SRC_ALPHA || blendMode === BLEND_ADDITIVE
+}
 /** The two particle shaders the view draws. */
 export const SHADER_SPRITE = '9b1c511e'
 export const SHADER_MODEL = '96db07b6'
@@ -47,25 +79,38 @@ const BILLBOARD_SCREEN = 0
 const BILLBOARD_CAMERA = 1
 const BILLBOARD_PARALLEL = 2
 const BILLBOARD_PERPENDICULAR = 3
+/**
+ * Style 4 "vertical" (CONFIRMED, infinite-library equipment-pad-line.md Round 3, particle vertex
+ * program 8b9fc04d of shdv e478aa64; effects-gaps.md, 4391da18 vertex d676fcc8): the quad's up is
+ * world up (Halo (0, 0, 1), +Y here), its side horizontal and turned to the camera, centered on the
+ * particle; the emitter's direction plays no part. Its size: `verticalQuadHalf`.
+ */
+const BILLBOARD_VERTICAL = 4
+// Styles 6 "local vertical" and 10 "local" (effe.xml enum names; inferred, see the vertex shader).
+const BILLBOARD_LOCAL_VERTICAL = 6
+const BILLBOARD_LOCAL = 10
 /** Instances per drawn system (every holder's particles of it). */
 export const POOL_CAPACITY = 512
 
 /** The weapon library's effect files (fx-*.png textures, fx-*.bin particle meshes), read on first use. */
 export class EffectFiles {
   private readonly base: string
+  private readonly query: string
   private readonly textures = new Map<string, THREE.Texture>()
   private readonly meshes = new Map<string, THREE.BufferGeometry | null>()
+  private readonly meshReads = new Map<string, Promise<void>>()
   private readonly abort = new AbortController()
 
-  constructor(base: string) {
+  constructor(base: string, query = '') {
     this.base = base
+    this.query = query
   }
 
   /** texture is the library file `file`, its texels read as the shader reads them (sRGB or not). */
   texture(file: string, srgb: boolean): THREE.Texture {
     let t = this.textures.get(file)
     if (!t) {
-      t = libraryTexture(`${this.base}/${file}`, (err) => {
+      t = libraryTexture(`${this.base}/${file}${this.query}`, (err) => {
         console.warn('replay 3D: weapon effect texture unavailable', file, err)
       })
       // D3D's convention: v = 0 is the image's first row (the layers of an array stack downward).
@@ -84,13 +129,22 @@ export class EffectFiles {
     if (!this.meshes.has(file)) {
       this.meshes.set(file, null)
       // Counted with the index reads: an export frame waits for the mesh (`indexReads`).
-      indexReads.track(api.getResponse(`${this.base}/${file}`, { signal: this.abort.signal })
+      const read = api.getResponse(`${this.base}/${file}${this.query}`, { signal: this.abort.signal })
         .then((r) => r.arrayBuffer())
-        .then((b) => this.meshes.set(file, particleMesh(new Float32Array(b))))
+        .then((b) => { this.meshes.set(file, particleMesh(new Float32Array(b))) })
         .catch((err: unknown) => {
           if (!this.abort.signal.aborted) console.warn('replay 3D: weapon effect mesh unavailable', file, err)
-        }))
+        })
+      this.meshReads.set(file, read)
+      indexReads.track(read)
     }
+    return this.meshes.get(file) ?? null
+  }
+
+  /** meshRead is the particle mesh `file` once its read settles (starts it); null when unreadable. */
+  async meshRead(file: string): Promise<THREE.BufferGeometry | null> {
+    this.mesh(file)
+    await this.meshReads.get(file)
     return this.meshes.get(file) ?? null
   }
 
@@ -122,26 +176,38 @@ export function particleMesh(rec: Float32Array): THREE.BufferGeometry {
   return g
 }
 
-/** smoothNormals: per vertex, the area-weighted normal of the faces sharing its position. */
+/**
+ * smoothNormals: per vertex, the area-weighted normal of the faces sharing its position, each face
+ * turned to agree with the sum so far (infinite-library ede2f16). A double-sided particle mesh
+ * stores every face twice, wound both ways (1d72ba6e, the Energy Sword's plasma ribbon: 404 of its
+ * 816 triangles have a reversed twin), and summed as wound its faces cancel to a zero normal. The
+ * sign does not matter to the one reader, the fresnel term's |N.V|. A vertex whose faces still
+ * cancel takes its own face's normal.
+ */
 export function smoothNormals(pos: Float32Array): Float32Array {
   const key = (i: number) => `${Math.round(pos[3 * i] * 1e5)},${Math.round(pos[3 * i + 1] * 1e5)},${Math.round(pos[3 * i + 2] * 1e5)}`
   const sum = new Map<string, [number, number, number]>()
   const n = pos.length / 3
+  const faces = new Float32Array(pos.length)
   for (let t = 0; t + 2 < n; t += 3) {
     const [ax, ay, az] = [pos[3 * t], pos[3 * t + 1], pos[3 * t + 2]]
     const [ux, uy, uz] = [pos[3 * t + 3] - ax, pos[3 * t + 4] - ay, pos[3 * t + 5] - az]
     const [vx, vy, vz] = [pos[3 * t + 6] - ax, pos[3 * t + 7] - ay, pos[3 * t + 8] - az]
     const f: [number, number, number] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
     for (let k = 0; k < 3; k++) {
+      faces.set(f, 3 * (t + k))
       const s = sum.get(key(t + k)) ?? [0, 0, 0]
-      s[0] += f[0]; s[1] += f[1]; s[2] += f[2]
+      const sign = s[0] * f[0] + s[1] * f[1] + s[2] * f[2] < 0 ? -1 : 1
+      s[0] += sign * f[0]; s[1] += sign * f[1]; s[2] += sign * f[2]
       sum.set(key(t + k), s)
     }
   }
   const out = new Float32Array(pos.length)
   for (let i = 0; i < n; i++) {
-    const s = sum.get(key(i)) ?? [0, 0, 1]
-    const l = Math.hypot(s[0], s[1], s[2]) || 1
+    let s: ArrayLike<number> = sum.get(key(i)) ?? [0, 0, 0]
+    if (!Math.hypot(s[0], s[1], s[2])) s = faces.subarray(3 * i, 3 * i + 3)
+    const l = Math.hypot(s[0], s[1], s[2])
+    if (!l) { out[3 * i + 2] = 1; continue }
     out[3 * i] = s[0] / l; out[3 * i + 1] = s[1] / l; out[3 * i + 2] = s[2] / l
   }
   return out
@@ -166,25 +232,92 @@ attribute vec4 aColor;
 attribute vec4 aParams;
 attribute vec4 aBill;
 attribute vec4 aRand;
+// aAlphaBW (infinite-library 4bddb93): x the particle's raw alpha (before weaponIdleEffects3dModel's
+// own black/white-point remap), y/z its alphaBlackPoint/alphaWhitePoint at this age — the 84b96a4d
+// shader's own post-Tex_Alpha remap (RADIAL_SHADER below) runs on these, not on vColor.a.
+attribute vec4 aAlphaBW;
 uniform float uFacing;
+uniform vec2 uSpriteShift;
+// uNearFar: the system's near fade (x cutoff, y range) and far fade (z cutoff, w range), world
+// units; a range of 0 leaves that fade off (nearFadeOf). The particle vertex programs fade each
+// vertex by its view depth d (e49f1516 vertex 422b6e85 lines 1435-1458, cbParticleCachedConstants
+// nearFadeCutoff +36, nearFadeRange +32, farFadeCutoff +28, farFadeRange +24):
+// near = sat((d - cutoff) / range), skipped when cbParticleRenderConstants.disableNearFade is set;
+// far = sat((cutoff - d) / range). The listing scales d by fadeDepthMultiplier,
+// effectSizeScaleInverse and pvFovScale (near) or lodScale (far), engine values the tags do not
+// carry; they are taken as 1 here (INFERRED).
+uniform vec4 uNearFar;
+// uCameraOffset: the system's camera offset times its size scale (cameraOffsetOf). The particle vertex
+// programs move each particle's world center P to P - normalize(cameraPos - P) * cameraOffset *
+// sizeScale before the billboard or mesh is built around it (cbParticleCachedConstants.cameraOffset
+// +20, cbParticleRenderConstants.sizeScale +104; sprite e49f1516/9b1c511e vertex 8b9fc04d lines
+// 875-899, mesh 96db07b6 vertex 8807794a lines 971-996): a negative offset moves it toward the camera.
+uniform float uCameraOffset;
+varying float vNearFar;
 varying vec2 vUv;
 varying vec4 vColor;
 varying vec4 vParams;
 varying vec4 vRand;
+varying vec4 vAlphaBW;
 varying vec3 vNormalW;
 varying vec3 vViewW;
+varying vec4 vClipPos;
 void main() {
   vUv = uv;
+  // randomMirrorU/V (emitter.appearance bits 0/1, weaponIdleEffects3dModel.particleAt): aBill.w
+  // carries the particle's own fixed mirror code (0-3, bit 0 U, bit 1 V); flipping the per-vertex
+  // UV before interpolation mirrors the whole quad consistently (infinite-library effects.js VERTEX).
+  if (mod(aBill.w, 2.0) > 0.5) vUv.x = 1.0 - vUv.x;
+  if (mod(floor(aBill.w / 2.0), 2.0) > 0.5) vUv.y = 1.0 - vUv.y;
   vColor = aColor;
   vParams = aParams;
   vRand = aRand;
+  vAlphaBW = aAlphaBW;
   mat4 m = modelMatrix * instanceMatrix;
+  // The camera offset's shift of the particle's center (uCameraOffset), added to every vertex.
+  vec3 center = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  vec3 toCamera = cameraPosition - center;
+  vec3 camShift = uCameraOffset != 0.0 && dot(toCamera, toCamera) > 1e-12 ? -normalize(toCamera) * uCameraOffset : vec3(0.0);
   float s = sin(aBill.z);
   float c = cos(aBill.z);
-  vec2 p = vec2(position.x * aBill.x, position.y * aBill.y);
+  // uSpriteShift: the sprite rect's center in units of its half extent (spriteRectOf); (0, 0) for
+  // the square quad and for every mesh pool, so a mesh vertex is left as it is.
+  vec2 q = position.xy + uSpriteShift;
+  vec2 p = vec2(q.x * aBill.x, q.y * aBill.y);
   vec2 r = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
-  if (uFacing > 1.5) {
-    vec3 at = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  if (uFacing > 5.5) {
+    // Billboard style 4 "vertical" (uFacing 6, BILLBOARD_VERTICAL): up is world up, the side
+    // horizontal and facing the camera (Halo A = normalize(cross((0, 0, 1), cam - at)), B = (0, 0, 1);
+    // the axis change to three's is a rotation, so the cross product keeps its form).
+    vec3 at = center + camShift;
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    vec3 side = cross(up, cameraPosition - at);
+    float l = length(side);
+    side = l > 1e-6 ? side / l : vec3(1.0, 0.0, 0.0);
+    vec3 w = at + side * r.x + up * r.y;
+    vNormalW = normalize(cross(side, up));
+    vViewW = cameraPosition - w;
+    gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+  } else if (uFacing > 2.5) {
+    // Billboard styles 6 "local vertical" (uFacing 4) and 10 "local" (uFacing 3), infinite-library
+    // c9b241d: INFERRED from the Z-15 effe.xml enum names (lines 615, 619), not traced from a vertex
+    // program. The quad is fixed in the marker's frame, side along its local X, up along its local
+    // Y (style 6) or Z (style 10); it does not face the camera.
+    // uFacing 5: style 10 on the emitter's Y and Z (Halo axes; GLB -z and y), the reading of
+    // emitterToWorldMatrix registers 1 and 2 as its column_major columns (STYLE_TEN_YZ, below).
+    // uFacing 3 (the weapon and shot pools' style 10): side on the marker's Z, up on its X, so the
+    // particle's baked quarter turn puts its wide scale across the Energy Sword's prong gap and the
+    // narrow one along the blade (infinite-library edb769d, style10-basis-reconcile.md section 8;
+    // checked there against Jordan's in-game stills). The quad's plane and normal are unchanged.
+    vec3 at = center + camShift;
+    vec3 side = normalize(mat3(m) * (uFacing > 4.5 ? vec3(0.0, 0.0, -1.0) : uFacing > 3.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
+    vec3 up = normalize(mat3(m) * (uFacing > 3.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 w = at + side * r.x + up * r.y;
+    vNormalW = normalize(uFacing > 3.5 ? cross(up, side) : cross(side, up));
+    vViewW = cameraPosition - w;
+    gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+  } else if (uFacing > 1.5) {
+    vec3 at = center + camShift;
     vec3 d = normalize(mat3(m) * vec3(0.0, 0.0, 1.0));
     vec3 side = cross(d, cameraPosition - at);
     float l = length(side);
@@ -194,17 +327,33 @@ void main() {
     vViewW = cameraPosition - w;
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
   } else if (uFacing > 0.5) {
-    vec4 mv = viewMatrix * (m * vec4(0.0, 0.0, 0.0, 1.0));
+    vec3 at = center + camShift;
+    vec4 mv = viewMatrix * vec4(at, 1.0);
     mv.xy += r;
-    vNormalW = vec3(0.0, 0.0, 1.0);
-    vViewW = vec3(0.0, 0.0, 1.0);
+    // A facing sprite faces the camera: its normal and view direction are the world direction to
+    // the camera (the Library's view writes a constant (0, 0, 1) here, which only its lit program
+    // reads, as a world direction; LIT_SHADER needs the real one).
+    vViewW = cameraPosition - at;
+    vNormalW = normalize(vViewW);
     gl_Position = projectionMatrix * mv;
   } else {
-    vec4 w = m * vec4(position, 1.0);
+    vec4 w = m * vec4(q, position.z, 1.0);
+    w.xyz += camShift;
     vNormalW = normalize(mat3(m) * normal);
     vViewW = cameraPosition - w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
   }
+  // vClipPos: this vertex's own clip-space position, perspective-interpolated by the rasterizer
+  // like any other varying — vClipPos.xy / vClipPos.w in the fragment shader is exactly the true
+  // per-fragment NDC (RADIAL_SHADER's screen-space Texture_02 term, 84b96a4d), with no separate
+  // viewport-size uniform needed (the Library's effects.js reads gl_FragCoord.xy / the drawing
+  // buffer size instead; both compute the same normalized screen position).
+  vClipPos = gl_Position;
+  // gl_Position.w is the vertex's view depth under the perspective camera (uNearFar).
+  float depth = gl_Position.w;
+  vNearFar = 1.0;
+  if (uNearFar.y > 0.0) vNearFar *= clamp((depth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
+  if (uNearFar.w > 0.0) vNearFar *= clamp((uNearFar.z - depth) / uNearFar.w, 0.0, 1.0);
 }`
 
 const FRAGMENT = /* glsl */ `
@@ -219,6 +368,160 @@ uniform vec4 uFlags;
 uniform vec4 uAlphaAnim;
 uniform vec4 uBaseBW;
 uniform vec4 uAlphaBW;
+// uHasTex: x has an alpha map, y has a palette (a sprite shader the Library lays out from a subset of
+// the sprite program's textures, particle_look.go derivedLayout). Missing: alpha falls back to the
+// base texture's own alpha channel, color to the base texture's own RGB instead of indexing a palette
+// through it (the Library's named approximations, effects.js; no DXIL read to confirm them).
+uniform vec2 uHasTex;
+// uBaseMono: the base texture holds one channel (the game's r8_unorm_rrrr), which the game replicates
+// into R, G, B and A. With no alpha map the sprite program's alpha is the base sample's own A
+// (4391da18 pixel bytecode 41a9bb4d, line 902; the Library's effects.js, 3efb386), so a one-channel
+// base's alpha is its channel. The library writes mono formats as R=G=B=value, A=255, so the value
+// is read from base4.r here; a base with a real alpha channel keeps base4.a.
+uniform float uBaseMono;
+// uEdgeFade: emitter.appearance bit 5, "fade when viewed edge-on" (set per pool, not per particle,
+// from EmitterInfo.FadeEdgeOn / APPEARANCE_EDGE_FADE): fades the billboard's alpha toward 0 as the
+// view angle approaches edge-on, the same vNormalW/vViewW dot product MESH_FRESNEL already reads
+// for a mesh's own fresnel, but unconditional (every program draws a billboard, not just mesh).
+uniform float uEdgeFade;
+// RECIPES traced by the Library's pixel program tracer (docs/SOLVED.md "Pixel program tracer";
+// effects.js at infinite-library 0facd51), all refuting what this shader drew before:
+// - the palette index is the base's red, inverted only (listing d1b154e1 line 818); the black and
+//   white points remap the PALETTE SAMPLE's luminance instead (923-928), its RGB scaled by the
+//   remapped/raw ratio; then uDesaturation (baseTextureDesaturation) lerps it to that luma (989);
+// - the palette is read on its own flipbook layer, floor(fract(frame) * uPaletteFrames), from its own
+//   array depth uPaletteDepth (818);
+// - the alpha map's black and white points run BEFORE its invert (992);
+// - uSingleChannel (singleChannelColor, e478aa64's core; listing 7887e9ff 766-768): color is the
+//   base's (R, R, R), and with no alpha map alpha is the base's G.
+uniform float uDesaturation;
+uniform float uPaletteFrames;
+uniform float uPaletteDepth;
+uniform float uSingleChannel;
+// The exposure override's factor on the final color (particleExposureShare, set per draw by the
+// material's onBeforeRender): 1 for a particle the scene exposes as every other light.
+uniform float uExposure;
+// PLASMA_SHADER (7094f70e, told apart by its plasmaNoiseTextureB): the palette index is
+// |noiseA.r - noiseB.r| (listing 84848ca3 lines 862, 879); noise B reuses noise A's transform.
+#ifdef PLASMA_SHADER
+uniform sampler2D uPlasmaNoiseB;
+uniform float uPlasmaNoiseBLayers;
+uniform float uPlasmaNoiseBFrames;
+#endif
+// SELFPALETTE_SHADER (eba5df59): alpha is the base's clamped red times vertex alpha, and the palette
+// is read at that value on both axes through its own transform (listing f2b501c9 840, 846-859, 864;
+// its distortion is not drawn, as no flow warp is).
+#ifdef SELFPALETTE_SHADER
+uniform vec4 uSelfPaletteXf;
+#endif
+// TINT_SHADER (2aed88e9, the Library's ProgramTint, effects.js at infinite-library 7882650; docs/
+// SOLVED.md "Pixel program tracer"): one texture Tex_01, bound as the base, sampled at a per-particle
+// random UV offset (tex01_randomizeUVs times the particle's random, vRand.y) through no transform
+// (the shader declares none: an identity transform, the Library's named approximation); its red
+// raised to Tex_01_Pow, scaled by Tex_01_Mult, faded per frame; a per-particle random tint
+// strength (tint_mult_min/max, randomMult) and color (tint_min/max, randomColor):
+// color = (t2 * (t3 * tintC - 1) + 1) * vertex color, alpha the vertex alpha.
+// uTintTex: x Mult, y Pow, z randomizeUVs. uTintMult: x tint_mult_min, y tint_mult_max, z randomMult,
+// w randomColor.
+// LIT_SHADER (cd761c37, 3bdf674a and five more; the Library's ProgramLit, effects.js at
+// infinite-library e77fd42/492f7b0; docs/SOLVED.md "Pixel program tracer"): the sprite program's own
+// albedo (the shared chain above) lit by this view's inputs in place of the engine's, as the Library
+// substitutes them: the sun is the scene's sun light (uSunDir, from the surface to the light; uSun,
+// its color times intensity, for the listing's pvSunIntensity); the ambient is the reflection probe
+// nearest the effect (uEnv, a PMREM; lighting.probeAt) where the listings read their air probes, sky
+// tint and reflection_map tint. Engine inputs with no equivalent, neutral as in the Library: the
+// light-cluster sums (0), the gobo and cloud-shadow multiplies (1), the inscatter, pvExposure and the
+// premultiplied-alpha tail (not applied). With reflections off there is no probe: LIT_NO_ENV, no
+// ambient (a gap of this view, stated). uLitMat: x overrideMetallic, y overrideRoughness, z
+// nonMetalIor. uLitFlags: x a normal map (3bdf674a), y flipNormalMapY, z the sun's F x D specular and
+// the probe's specular side, w the ambient scaled by (1 - F) (3bdf674a; cd761c37's adds unscaled).
+#ifdef LIT_SHADER
+uniform vec3 uSunDir;
+uniform vec3 uSun;
+uniform vec4 uLitMat;
+uniform vec4 uLitFlags;
+uniform sampler2D uNormal;
+uniform vec4 uNormalXf;
+uniform float uNormalLayers;
+uniform float uNormalFrames;
+uniform float uNormalStrength;
+uniform vec2 uNormalScroll;
+#ifndef LIT_NO_ENV
+uniform sampler2D uEnv;
+#include <cube_uv_reflection_fragment>
+#endif
+#endif
+// RADIAL_SHADER (0a653423, db8d2e4f, 40ec913b, f2937612, 5c9dee59, 8a02d824, 95297e5c, 455c929b,
+// 75d9ae29; the Library's radial program, effects.js at infinite-library 250aee0): no lighting.
+// The base (tex01 / Tex_01) read at the base UV through its transform; the ripple noise's red
+// multiplies the alpha; the masks (mask_tex, mask2_tex), each on its own layer count, multiply it
+// too. 75d9ae29 has no base, its ripple noise is the whole color. The other shaders' tex02 is
+// bound, not sampled (their recipe reads a second UV set the view does not carry).
+// 455c929b (uRadialTex2Flags.y, its Tex_Palette present) follows its traced recipe: the intensity
+// t17 = sat(Tex_Alpha_Mult pow(alpha.r, Tex_Alpha_Pow)) x sat(sat(Tex_02_Mult pow(tex02.r,
+// Tex_02_Pow)) + sat(Tex_01_Mult pow(base.r, Tex_01_Pow))); the palette at t18 =
+// sat(Palette_Offset_Mult pow(t17, Palette_Offset_Pow)) through its transform; color mix(1,
+// palette, Use_Palette) x the particle's; alpha t17 x the particle's. NOT APPLIED there: the
+// recipe's per-texture UV distortion, polar UVs and random frame offsets (each read at the base UV).
+// The palette is read on its own layer count (the Library reads it on its frame count).
+#ifdef RADIAL_SHADER
+uniform sampler2D uRadialTex1;
+uniform sampler2D uRadialTex2;
+uniform sampler2D uRadialRipple;
+uniform sampler2D uRadialMask;
+uniform sampler2D uRadialMask2;
+uniform vec4 uRadialTex1Xf;
+uniform vec4 uRadialTex2Xf;
+uniform vec4 uRadialRippleXf;
+uniform vec4 uRadialMaskXf;
+uniform vec4 uRadialMask2Xf;
+uniform float uRadialTex1Layers;
+uniform float uRadialTex1Frames;
+uniform float uRadialTex2Layers;
+uniform float uRadialTex2Frames;
+uniform float uRadialRippleLayers;
+uniform float uRadialRippleFrames;
+uniform float uRadialMaskLayers;
+uniform float uRadialMask2Layers;
+uniform vec2 uRadialMasks;
+uniform vec2 uRadialTex2Flags;
+uniform float uRadialHasTex1;
+uniform float uRadialHasRipple;
+uniform sampler2D uRadialAlpha;
+uniform sampler2D uRadialPalette;
+uniform vec4 uRadialAlphaXf;
+uniform vec4 uRadialPaletteXf;
+uniform float uRadialAlphaLayers;
+uniform float uRadialAlphaFrames;
+uniform float uRadialPaletteLayers;
+// x Tex_Alpha_Mult, y Tex_Alpha_Pow, z Tex_02_Mult, w Tex_02_Pow; then x Tex_01_Mult, y Tex_01_Pow,
+// z Palette_Offset_Mult, w Palette_Offset_Pow; Use_Palette.
+uniform vec4 uRadialTexFactors;
+uniform vec4 uRadialTexFactors2;
+uniform float uRadialUsePalette;
+// 84b96a4d (Shroud Screen deploy/despawn hex-panel dome shell, forward PS a8afaf4e; ported from
+// infinite-library effects.js, commit a0770c5): three additive red-channel texture layers — Tex_01
+// on UV0 (uRadialTex1 above), Texture_02 on a screen-space UV whose V is scaled by a camera-distance
+// lerp between V_mult_01 and V_mult_02 over [CamDist_Min, CamDist_Max], and Tex_03 on UV0 through
+// its own transform — tinted by the vertex color, with alpha from Tex_Alpha.a (uRadialAlpha above)
+// times Tex_Alpha_Mult/Pow (uRadialTexFactors.xy), then the post-Tex_Alpha per-particle black/
+// white-point remap (infinite-library 4bddb93, forward PS a8afaf4e lines 934-962; vAlphaBW above,
+// weaponIdleEffects3dModel's own alphaBlackPoint/alphaWhitePoint properties) so each hex panel of
+// bitm 86d90332.a pops in staggered as the black/white points sweep across [0, 1] over the
+// particle's life (exact identity when black = 0, white = 1).
+uniform sampler2D uRadialTex3;
+uniform vec4 uRadialTex3Xf;
+uniform float uRadialTex3Layers;
+uniform float uRadialHasTex3;
+uniform vec4 uRadialTex3Factors; // x Tex_03_Mult, y Tex_03_Pow
+uniform vec4 uRadialCamDist;     // x CamDist_Min, y CamDist_Max, z V_mult_01, w V_mult_02
+#endif
+#ifdef TINT_SHADER
+uniform vec4 uTintTex;
+uniform vec4 uTintMin;
+uniform vec4 uTintMax;
+uniform vec4 uTintMult;
+#endif
 #ifdef MODEL_SHADER
 uniform sampler2D uDist;
 uniform vec4 uDistXf;
@@ -229,20 +532,74 @@ uniform vec4 uDistort;
 uniform vec4 uFresnel;
 uniform float uDistSigned;
 #endif
+// A sprite-core shader with the mesh program's fresnel opacity (c7e13323, particle_look.go fresnelCores).
+#if defined(MESH_FRESNEL) && !defined(MODEL_SHADER)
+uniform vec4 uFresnel;
+#endif
+// HEAT_SHADER (881b405d, d6b89d52, 16d89a79; the Library's effects.js, traced there from the
+// shaders' DXIL): a heat map raised to heatFalloff indexes heatPaletteTexture at (heatPow, the
+// palette row), scaled by heatPow, added to the color times heatIntensity; heatAffectsAlpha adds
+// heatIntensity times the heat color's luminance to alpha. uHeatParams: x falloff, y intensity, z
+// affectsAlpha.
+#ifdef HEAT_SHADER
+uniform sampler2D uHeat;
+uniform sampler2D uHeatPalette;
+uniform vec4 uHeatXf;
+uniform vec4 uHeatParams;
+uniform float uHeatLayers;
+uniform float uHeatFrames;
+#endif
 varying vec2 vUv;
 varying vec4 vColor;
 varying vec4 vParams;
 varying vec4 vRand;
+varying vec4 vAlphaBW;
 varying vec3 vNormalW;
 varying vec3 vViewW;
+varying vec4 vClipPos;
+varying float vNearFar;
 
 vec4 layerAt(sampler2D t, float layers, vec2 uv, float layer) {
   vec2 f = fract(uv);
   return texture2D(t, vec2(f.x, (clamp(layer, 0.0, layers - 1.0) + f.y) / layers));
 }
 
+// paletteAt reads a palette (index, row) on one layer of its sheet, clamped rather than wrapped: an
+// index of exactly 1 is the palette's last texel, not its first.
+vec4 paletteAt(sampler2D t, float layers, vec2 uv, float layer) {
+  vec2 c = clamp(uv, 0.0, 1.0);
+  return texture2D(t, vec2(c.x, (clamp(layer, 0.0, layers - 1.0) + clamp(c.y, 0.001, 0.999)) / layers));
+}
+
+// particleBlackWhite: the particle's own alpha black/white points (alphaBlackPoint/alphaWhitePoint,
+// vAlphaBW.yz) on the program's FINAL alpha, after the texture alpha, the particle's alpha and its
+// fades. Every particle pixel program reads the pair from the particle buffer at +112 and runs this
+// when cbParticleCachedConstants.blackOrWhitePointEnabled is set: heat d6b89d52 pixel 0d906c56 lines
+// 1312-1340, sprite 4391da18 pixel 41a9bb4d 943-960, lit ece67da0 pixel 4a37d315 1252-1270, sprite
+// e49f1516 pixel ee2cf8b4 1014-1035 (the same load and compare in every forward permutation of the
+// other drawn shaders). mid = (black + white) / 2; above it 1 - sat(white - o), else
+// sat((o - black) / (mid - black)) x (1 - white + mid). The identity when black 0, white 1 (up to
+// clamping o to 1). INFERRED: the enable bit is set for a system whose points are not 0 and 1 (the
+// CPU fill of cbParticleCachedConstants is not traced), so it runs here only for such a particle.
+float particleBlackWhite(float o, float black, float white) {
+  float mid = 0.5 * (black + white);
+  if (o > mid) return 1.0 - clamp(white - o, 0.0, 1.0);
+  float span = mid - black;
+  return abs(span) > 1e-5 ? clamp((o - black) / span, 0.0, 1.0) * (1.0 - white + mid) : 0.0;
+}
+
+// blackWhite: the black/white/mid point remap (bw: x on, y black, z white, w mid), two linear
+// segments, [black, mid] to [0, 0.5] and [mid, white] to [0.5, 1], the mid clamped into
+// [black, max(black, white)] (e49f1516 pixel ee2cf8b4 lines 924-957 for the alpha map, 853-888 for
+// the albedo's luminance). A mid halfway between black and white is the plain linear remap.
 float blackWhite(float v, vec4 bw) {
-  return bw.x > 0.5 ? clamp((v - bw.y) / max(1e-5, bw.z - bw.y), 0.0, 1.0) : v;
+  if (bw.x < 0.5) return v;
+  float hi = max(bw.y, bw.z);
+  float mid = min(max(bw.w, bw.y), hi);
+  float above = v > mid ? 1.0 : 0.0;
+  float lo = mix(bw.y, mid, above);
+  float span = max(mix(mid, hi, above) - lo, 1e-4);
+  return 0.5 / span * min(max(v - lo, 0.0), span) + 0.5 * above;
 }
 
 #ifdef MODEL_SHADER
@@ -262,6 +619,7 @@ void main() {
   float frame = vParams.y;
   vec2 baseUV = vUv;
   vec2 alphaUV = vUv;
+  vec2 normalUV = vUv;
 #ifdef MODEL_SHADER
   float t = vParams.z;
   vec2 s = scrolled(vUv, t);
@@ -273,80 +631,557 @@ void main() {
   if (uScroll.w < 0.5) d -= 0.5;
   baseUV += d * uDistort.x;
   alphaUV += d * uDistort.y;
+#ifdef LIT_SHADER
+  if (uNormalScroll.x > 0.5) normalUV = s;
+  normalUV += d * uNormalScroll.y;
 #endif
-  float base = layerAt(uBase, uLayers.x, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uFrames.x)).r;
-  if (uFlags.x > 0.5) base = 1.0 - base;
-  base = blackWhite(base, uBaseBW);
-  float alphaFrame = uFlags.w > 0.5 ? frame : uAlphaAnim.x + uAlphaAnim.y * vParams.z;
-  vec4 a4 = layerAt(uAlpha, uLayers.y, alphaUV * uAlphaXf.xy + uAlphaXf.zw, floor(fract(alphaFrame) * uFrames.y));
-  float alpha = uFlags.y > 0.5 ? a4.r : a4.a;
-  if (uFlags.z > 0.5) alpha = 1.0 - alpha;
-  alpha = blackWhite(alpha, uAlphaBW);
-  vec3 color = texture2D(uPalette, vec2(base, vParams.x)).rgb * vColor.rgb;
+#endif
+  vec4 base4 = layerAt(uBase, uLayers.x, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uFrames.x));
+  // The palette index: the base's red, inverted only (RECIPES).
+  float paletteIndex = uFlags.x > 0.5 ? 1.0 - base4.r : base4.r;
+#ifdef PLASMA_SHADER
+  vec4 noiseB4 = layerAt(uPlasmaNoiseB, uPlasmaNoiseBLayers, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uPlasmaNoiseBFrames));
+  paletteIndex = abs(base4.r - noiseB4.r);
+#endif
+  float alpha;
+  if (uHasTex.x > 0.5) {
+    float alphaFrame = uFlags.w > 0.5 ? frame : uAlphaAnim.x + uAlphaAnim.y * vParams.z;
+    vec4 a4 = layerAt(uAlpha, uLayers.y, alphaUV * uAlphaXf.xy + uAlphaXf.zw, floor(fract(alphaFrame) * uFrames.y));
+    alpha = uFlags.y > 0.5 ? a4.r : a4.a;
+    // Black and white points before the invert (RECIPES).
+    alpha = blackWhite(alpha, uAlphaBW);
+    if (uFlags.z > 0.5) alpha = 1.0 - alpha;
+  } else if (uSingleChannel > 0.5) {
+    alpha = base4.g;
+  } else if (uBaseMono > 0.5) {
+    // One-channel base: the game's A is the channel itself (uBaseMono).
+    alpha = base4.r;
+  } else {
+    alpha = base4.a;
+  }
+#ifdef HEAT_SHADER
+  // The heat map is read on ONE layer of its sheet, floor(fract(frame) * heatMap_texture_frameCount),
+  // its own frame count (the Library's pixel program tracer, bf4bc711 line 1041, 7e5acef). Sampling
+  // the whole sheet drew the Frag's 15-layer ce428a50 squashed into each quad, the rotated quads
+  // crossing their stripes into the detonation's diamond lattice.
+  float heatRaw = layerAt(uHeat, uHeatLayers, fract(baseUV) * uHeatXf.xy + uHeatXf.zw, floor(fract(frame) * uHeatFrames)).r;
+  float heatPow = pow(max(heatRaw, 0.0), max(uHeatParams.x, 1e-4));
+  vec3 heatColor = texture2D(uHeatPalette, vec2(heatPow, vParams.x)).rgb * heatPow;
+  if (uHeatParams.z > 0.5) alpha += uHeatParams.y * dot(heatColor, vec3(0.2126, 0.7152, 0.0722));
+#endif
+  vec3 color;
+  if (uHasTex.y > 0.5) {
+    // The palette on its own layer, its luminance remapped by the black and white points, then
+    // desaturated, all before the vertex color (RECIPES).
+    vec3 pal = paletteAt(uPalette, max(1.0, uPaletteDepth), vec2(paletteIndex, vParams.x), floor(fract(frame) * uPaletteFrames)).rgb;
+    float palLuma = dot(pal, vec3(0.2126, 0.7152, 0.0722));
+    vec3 bwp = pal * (palLuma > 0.0 ? blackWhite(palLuma, uBaseBW) / palLuma : 1.0);
+    color = mix(bwp, vec3(dot(bwp, vec3(0.2126, 0.7152, 0.0722))), clamp(uDesaturation, 0.0, 1.0)) * vColor.rgb;
+  } else {
+    color = (uSingleChannel > 0.5 ? vec3(base4.r) : base4.rgb) * vColor.rgb;
+  }
+#if defined(HEAT_SHADER) && !defined(LIT_SHADER)
+  color += heatColor * uHeatParams.y;
+#endif
   float o = alpha * vColor.a;
-#ifdef MODEL_SHADER
-  float f = clamp(abs(dot(normalize(vViewW), normalize(vNormalW))), 0.0, 1.0);
+  bool bwDone = false;
+  if (uEdgeFade > 0.5) {
+    o *= clamp(abs(dot(normalize(vViewW), normalize(vNormalW))), 0.0, 1.0);
+  }
+#ifdef LIT_SHADER
+  vec3 N = normalize(vNormalW);
+  vec3 V = normalize(vViewW);
+  if (uLitFlags.x > 0.5) {
+    // 3bdf674a's normal map through the surface's TBN; the engine's per-vertex tangent streams have
+    // no equivalent here, so a basis perpendicular to N stands in (the Library's approximation).
+    vec4 nm = layerAt(uNormal, uNormalLayers, normalUV * uNormalXf.xy + uNormalXf.zw, floor(fract(frame) * uNormalFrames));
+    vec2 o2 = nm.xy * uNormalStrength;
+    float cz = sqrt(clamp(1.0 - dot(o2, o2), 0.0, 1.0));
+    vec3 up = abs(N.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(up, N));
+    vec3 B = cross(N, T);
+    N = normalize(N * cz + T * o2.x + B * (uLitFlags.y > 0.5 ? -o2.y : o2.y));
+  }
+  vec3 L = normalize(uSunDir);
+  float nl = clamp(dot(N, L), 0.0, 1.0);
+  vec3 H = normalize(L + V);
+  float nh = clamp(dot(N, H), 0.0, 1.0);
+  float nv = clamp(dot(N, V), 0.0, 1.0);
+  float nv5 = pow(1.0 - nv, 5.0);
+  // Fresnel0 from the albedo's luma and nonMetalIor/overrideMetallic (cd761c37 t58-t62).
+  float f0 = (dot(color, vec3(0.3086, 0.6094, 0.082)) - uLitMat.z) * uLitMat.x + uLitMat.z;
+  float f0r = min(f0, 1.0 - uLitMat.y);
+  float f0m = (f0 - f0r) * (1.0 - uLitMat.y) + f0r;
+  float f0b = (f0 - f0m) * uLitMat.x + f0m;
+  float f1 = max(1.0 - uLitMat.y, f0b) - f0b;
+  float fres = f0 + f1 * pow(1.0 - nh, 5.0);
+  // The N.L kernel both listings share (cd761c37 t604/t611, 3bdf674a t620/t664).
+  float kk = (nh * nh * 2.0 + 0.5) * uLitMat.y - 1.0;
+  float kernel = nl * (1.0 - uLitMat.y * 0.33333) * (pow(1.0 - nl, 5.0) * kk + 1.0) * (nv5 * kk + 1.0);
+#ifdef LIT_NO_ENV
+  vec3 amb = vec3(0.0);
+#else
+  vec3 amb = textureCubeUV(uEnv, V, clamp(uLitMat.y, 0.0, 1.0)).rgb;
+#endif
+  float ambF = uLitFlags.w > 0.5 ? (1.0 - f0b - f1 * nv5) : 1.0;
+  float ambS = uLitFlags.w > 0.5 ? clamp(pow(nv + 1.0, exp2(-1.0 - uLitMat.y * 16.0)), 0.0, 1.0) : 0.0;
+  float aTerm = uLitMat.y * (uLitMat.y * 0.25 + 0.5) + 0.25;
+  float dTerm = ((nh * nh) * (uLitMat.y - 1.0)) + 1.0;
+  float spec = (uLitMat.y * nl) / (dTerm * dTerm * (nl * (1.0 - aTerm) + aTerm) * (nv * (1.0 - aTerm) + aTerm));
+  vec3 sunSpec = uLitFlags.z > 0.5 ? amb * ambS + (f0 + f1 * pow(1.0 - nh, 5.0)) * spec * uSun : vec3(0.0);
+  color = sunSpec + ((amb * ambF + uSun * kernel * (1.0 - fres)) * (color - uLitMat.x * color));
+#ifdef HEAT_SHADER
+  color += heatColor * uHeatParams.y; // cd761c37 t626: the heat term after the lighting
+#endif
+#endif
+#ifdef SELFPALETTE_SHADER
+  float selfIndex = clamp(base4.r, 0.0, 1.0);
+  color = selfIndex * vColor.rgb * texture2D(uPalette, fract(selfIndex * uSelfPaletteXf.xy + uSelfPaletteXf.zw)).rgb;
+  o = selfIndex * vColor.a;
+#endif
+#ifdef TINT_SHADER
+  float tOff = uTintTex.z > 0.5 ? vRand.y : 0.0;
+  vec4 s1 = layerAt(uBase, uLayers.x, vUv + tOff, 0.0);
+  float t2 = clamp(uTintTex.x * pow(max(s1.r, 0.0), uTintTex.y), 0.0, 1.0) * fract(frame);
+  float t3 = (uTintMult.y - uTintMult.x) * vRand.x * uTintMult.z + uTintMult.x;
+  vec3 tintC = (uTintMax.rgb - uTintMin.rgb) * vRand.y * uTintMult.w + uTintMin.rgb;
+  color = (t2 * (t3 * tintC - 1.0) + 1.0) * vColor.rgb;
+  o = vColor.a;
+#endif
+#ifdef RADIAL_SHADER
+  if (uRadialHasTex1 < 0.5) {
+    float rOnly = layerAt(uRadialRipple, uRadialRippleLayers, vUv * uRadialRippleXf.xy + uRadialRippleXf.zw, floor(fract(frame) * uRadialRippleFrames)).r;
+    color = vec3(rOnly) * vColor.rgb;
+    o = rOnly * vColor.a;
+  } else {
+    vec4 rt1 = layerAt(uRadialTex1, uRadialTex1Layers, vUv * uRadialTex1Xf.xy + uRadialTex1Xf.zw, floor(fract(frame) * uRadialTex1Frames));
+    if (uRadialTex2Flags.y > 0.5) {
+      float sA = layerAt(uRadialAlpha, uRadialAlphaLayers, vUv * uRadialAlphaXf.xy + uRadialAlphaXf.zw, floor(fract(frame) * uRadialAlphaFrames)).r;
+      float s2 = layerAt(uRadialTex2, uRadialTex2Layers, vUv * uRadialTex2Xf.xy + uRadialTex2Xf.zw, floor(fract(frame) * uRadialTex2Frames)).r;
+      float t17 = clamp(uRadialTexFactors.x * pow(sA, uRadialTexFactors.y), 0.0, 1.0)
+        * clamp(clamp(uRadialTexFactors.z * pow(s2, uRadialTexFactors.w), 0.0, 1.0) + clamp(uRadialTexFactors2.x * pow(rt1.r, uRadialTexFactors2.y), 0.0, 1.0), 0.0, 1.0);
+      float t18 = clamp(uRadialTexFactors2.z * pow(t17, uRadialTexFactors2.w), 0.0, 1.0);
+      vec4 pal = layerAt(uRadialPalette, uRadialPaletteLayers, vec2(t18 * uRadialPaletteXf.x + uRadialPaletteXf.z, t18 * uRadialPaletteXf.y + uRadialPaletteXf.w), 0.0);
+      color = (1.0 + (pal.rgb - 1.0) * uRadialUsePalette) * vColor.rgb;
+      o = t17 * vColor.a;
+    } else if (uRadialHasTex3 > 0.5) {
+      // 84b96a4d (forward PS a8afaf4e, lines 777-903; ported from infinite-library effects.js,
+      // commit a0770c5): three additive red-channel texture layers (Tex_01 on UV0 = rt1, Texture_02
+      // on screen-space UV with a camera-distance V scale, Tex_03 on UV0) tinted by the vertex
+      // color, alpha from Tex_Alpha.a times the particle's raw alpha, then the post-Tex_Alpha
+      // black/white-point remap (4bddb93, forward PS a8afaf4e lines 934-962) below.
+      float s1 = clamp(uRadialTexFactors2.x * pow(max(rt1.r, 0.0), uRadialTexFactors2.y), 0.0, 1.0);
+      vec2 scrUv = vClipPos.xy / vClipPos.w * 0.5 + 0.5;
+      scrUv.y = 1.0 - scrUv.y;
+      float camDistU = length(vViewW) / 3.048;
+      float distT = uRadialCamDist.y > uRadialCamDist.x
+        ? clamp((camDistU - uRadialCamDist.x) / (uRadialCamDist.y - uRadialCamDist.x), 0.0, 1.0)
+        : 0.0;
+      float vMult = mix(uRadialCamDist.z, uRadialCamDist.w, distT);
+      vec2 uv2 = vec2(scrUv.x * uRadialTex2Xf.x + uRadialTex2Xf.z, scrUv.y * uRadialTex2Xf.y * vMult + uRadialTex2Xf.w);
+      float s2Raw = layerAt(uRadialTex2, uRadialTex2Layers, uv2, 0.0).r;
+      float s2 = clamp(uRadialTexFactors.z * pow(max(s2Raw, 0.0), uRadialTexFactors.w), 0.0, 1.0);
+      float s3Raw = layerAt(uRadialTex3, uRadialTex3Layers, vUv * uRadialTex3Xf.xy + uRadialTex3Xf.zw, 0.0).r;
+      float s3 = clamp(uRadialTex3Factors.x * pow(max(s3Raw, 0.0), uRadialTex3Factors.y), 0.0, 1.0);
+      color = vec3(clamp(s1 + s2 + s3, 0.0, 1.0)) * vColor.rgb;
+      float sARaw = layerAt(uRadialAlpha, uRadialAlphaLayers, vUv * uRadialAlphaXf.xy + uRadialAlphaXf.zw, 0.0).a;
+      o = clamp(uRadialTexFactors.x * pow(max(sARaw, 0.0), uRadialTexFactors.y), 0.0, 1.0) * vAlphaBW.x;
+      // Per-particle alphaBlackPoint/alphaWhitePoint remap, after the Tex_Alpha multiply, so each
+      // hex panel of bitm 86d90332.a pops in staggered as the black/white sweep crosses it (exact
+      // identity when vAlphaBW.y = 0 and vAlphaBW.z = 1).
+      // Its own remap stands in for particleBlackWhite (seen on the Shroud; it returns 0 where
+      // white < black, which the game's division does not).
+      bwDone = true;
+      float ab = vAlphaBW.y;
+      float aw = vAlphaBW.z;
+      float amid = 0.5 * (aw + ab);
+      if (o > amid) {
+        o = 1.0 - clamp(aw - o, 0.0, 1.0);
+      } else {
+        float span = amid - ab;
+        o = span > 1e-5 ? clamp((o - ab) / span, 0.0, 1.0) * (1.0 - aw + amid) : 0.0;
+      }
+    } else {
+      color = rt1.rgb * vColor.rgb;
+      o = rt1.a * vColor.a;
+    }
+    if (uRadialHasRipple > 0.5) {
+      o *= layerAt(uRadialRipple, uRadialRippleLayers, vUv * uRadialRippleXf.xy + uRadialRippleXf.zw, floor(fract(frame) * uRadialRippleFrames)).r;
+    }
+    if (uRadialMasks.x > 0.5) o *= layerAt(uRadialMask, uRadialMaskLayers, vUv * uRadialMaskXf.xy + uRadialMaskXf.zw, 0.0).r;
+    if (uRadialMasks.y > 0.5) o *= layerAt(uRadialMask2, uRadialMask2Layers, vUv * uRadialMask2Xf.xy + uRadialMask2Xf.zw, 0.0).r;
+  }
+#endif
+#ifdef MESH_FRESNEL
+  // Only a shader that declares fresnelIntensity has the term (96db07b6); 1b9b5020's pixel
+  // program (the Energy Sword's plasma) has none (infinite-library ede2f16).
+  float f =clamp(abs(dot(normalize(vViewW), normalize(vNormalW))), 0.0, 1.0);
   if (uFresnel.w > 0.5) f = 1.0 - f;
   o *= uFresnel.z + (1.0 - uFresnel.z) * uFresnel.x * pow(f, uFresnel.y);
 #endif
+  o *= vNearFar;
+  if (!bwDone && (vAlphaBW.y != 0.0 || vAlphaBW.z != 1.0)) o = particleBlackWhite(o, vAlphaBW.y, vAlphaBW.z);
   if (o <= 0.0) discard;
-  gl_FragColor = vec4(color, o);
+  gl_FragColor = vec4(color * uExposure, o);
 }`
+
+/** The particle vertex program (prt3GpuPool3d builds its GPU twin from it). */
+export const PARTICLE_VERTEX = VERTEX
 
 /** One drawn system: its instanced mesh and per-instance attributes. */
 export interface Pool {
   mesh: THREE.InstancedMesh
+  /**
+   * The program is linked (`linkThenShow`): until then the pool is written but not shown, so an
+   * effect's first play waits a few frames instead of freezing one while its program links.
+   */
+  ready: boolean
   color: THREE.InstancedBufferAttribute
   params: THREE.InstancedBufferAttribute
   bill: THREE.InstancedBufferAttribute
   rand: THREE.InstancedBufferAttribute
-  mode: 'perpendicular' | 'facing' | 'parallel' | 'mesh'
+  /** x the particle's raw (pre-remap) alpha, y/z its alphaBlackPoint/alphaWhitePoint (4bddb93). */
+  alphaBW: THREE.InstancedBufferAttribute
+  mode: 'perpendicular' | 'facing' | 'parallel' | 'mesh' | 'meshLocal' | 'local' | 'localVertical' | 'vertical'
   n: number
+  /** A lit pool's first particle this frame, world space (its probe's point); null otherwise. */
+  at: THREE.Vector3 | null
+  /**
+   * Port list item 10 (`IdleRender.centerOffset`): the drawn quad/mesh's own center, offset (x, y)
+   * from the particle's position along its own unit billboard basis (`write` below); null for a
+   * system without one (the 86.8% majority).
+   */
+  centerOffset: [number, number] | null
+  /** The sprite rect's half width and height (`spriteRectOf`), [1, 1] for the square quad. */
+  rectHalf: [number, number]
 }
 
 const num = (c: Record<string, number[]>, name: string, i = 0, d = 0) => c[name]?.[i] ?? d
 const vec4Of = (c: Record<string, number[]>, name: string) => new THREE.Vector4(num(c, name, 0, 1), num(c, name, 1, 1), num(c, name, 2, 0), num(c, name, 3, 0))
 
-/** The pool's mode for system `s`, null when the view does not draw it (a shader or billboard it lacks). */
+/** The program families the view draws (the Library's `ParticleProgram`, `particle_look.go`). */
+export type ParticleProgram = 'sprite' | 'flow' | 'mesh' | 'heat' | 'selfpalette' | 'tint' | 'lit' | 'radial'
+const DRAWN_PROGRAMS: ReadonlySet<string> = new Set(['sprite', 'flow', 'mesh', 'heat', 'selfpalette', 'tint', 'lit', 'radial'])
+/** The program of the three shaders himap lays out, for its entries (which name none). */
+const PROGRAM_OF_SHADER: Readonly<Record<string, ParticleProgram>> = {
+  [SHADER_SPRITE]: 'sprite',
+  [SHADER_MODEL]: 'mesh',
+  [SHADER_FLOW]: 'flow',
+}
+
+/**
+ * programOf is the program system `s` draws with: the Library's family it names, else the one of
+ * the himap shader it names; null for a program the view does not draw (distortion, reflect: they
+ * need a copy of the scene color and an environment map this view does not keep).
+ */
+export function programOf(s: IdleSystem): ParticleProgram | null {
+  const p = s.render.program ?? PROGRAM_OF_SHADER[s.render.shader]
+  return p && DRAWN_PROGRAMS.has(p) ? (p as ParticleProgram) : null
+}
+
+/** The pool's mode for system `s`, null when the view does not draw it (a program or billboard it lacks). */
 export function modeOf(s: IdleSystem): Pool['mode'] | null {
-  if (s.render.shader !== SHADER_SPRITE && s.render.shader !== SHADER_MODEL && s.render.shader !== SHADER_FLOW) return null
-  if (s.render.model) return 'mesh'
+  if (!programOf(s)) return null
+  // A mesh of billboard style 10 lies on the style-10 quad's basis (Pools.write 'meshLocal').
+  if (s.render.model) return s.emitter.billboard === BILLBOARD_LOCAL ? 'meshLocal' : 'mesh'
+  // A mesh-program sprite (no mesh, billboard style 6 or 10) lies on the style-10 quad's basis, the
+  // marker's XZ plane: the mesh program's vertex (4391da18/422b6e85) places a particle on the basis its
+  // style picks for a quad corner, so the Energy Sword's idle plasma 85a397f3 spans the gap between the
+  // blades instead of running along them (infinite-library 1190a1a, SOLVED "Held props' effects"; 12
+  // idle systems on 6 weapons). INFERRED there: every no-mesh billboard on the mesh program does.
+  if (programOf(s) === 'mesh' && (s.emitter.billboard === BILLBOARD_LOCAL_VERTICAL || s.emitter.billboard === BILLBOARD_LOCAL)) return 'local'
   if (s.emitter.billboard === BILLBOARD_PERPENDICULAR) return 'perpendicular'
   if (s.emitter.billboard === BILLBOARD_PARALLEL) return 'parallel'
   if (s.emitter.billboard === BILLBOARD_SCREEN || s.emitter.billboard === BILLBOARD_CAMERA) return 'facing'
+  if (s.emitter.billboard === BILLBOARD_LOCAL_VERTICAL) return 'localVertical'
+  if (s.emitter.billboard === BILLBOARD_LOCAL) return 'local'
+  if (s.emitter.billboard === BILLBOARD_VERTICAL) return 'vertical'
   return null
 }
 
+/**
+ * SPRITE_QUAD_HALF_EXTENT (c): the engine's sprite quad's half extent, in units of the particle's
+ * size. CONFIRMED 1 for a square sprite: the quad-only particle vertex program (shdv e478aa64,
+ * program 271e9916, no cbPerMeshConstants) places a corner at
+ * `cbParticleCachedConstants.spriteOffsetAndScale.xy + .zw * bit` (byte 64, the two vertex-id bits)
+ * times the record's size, and that float4 is the prt3's own `runtime m_gpu_data/m_sprite/
+ * gpu_sprite_array` (Z-15 prt3.xml): (-1, -1, 2, 2) on the equipment icon 47051084 and the brackets
+ * 862eb21c (`libtool tag 47051084 -grep gpu_real`). The quad is world-sized, not screen-sized: the
+ * icon's `ConstantScreenSize` constant is 0. Not square: the pad line dd5be119 carries
+ * (-0.125, -1, 0.25, 2), its 32x256 strip's aspect, so its quad is 1/8 as wide: each pool takes
+ * its system's exported rect (`IdleRender.spriteRect`, `spriteRectOf` below).
+ */
+export const SPRITE_QUAD_HALF_EXTENT = 1
+
+/** SPRITE_RECT_SQUARE: the square sprite rect (offset xy, scale zw), the default of `IdleRender.spriteRect`. */
+export const SPRITE_RECT_SQUARE: readonly [number, number, number, number] = [-1, -1, 2, 2]
+
+/**
+ * spriteRectOf is system `s`'s sprite rect (`IdleRender.spriteRect`: corners at xy + zw * (0 or 1),
+ * the vertex program's spriteOffsetAndScale) as the unit quad (-1..1, `spriteQuad`) takes it:
+ * [half width, half height, center x / half width, center y / half height]. The halves scale a
+ * particle's drawn sides (`write`), the shift moves the quad's corners in its own plane before the
+ * roll (`uSpriteShift`). [1, 1, 0, 0] for the square default and for a mesh, which has no sprite quad.
+ * The pad line dd5be119's (-0.125, -1, 0.25, 2) gives [0.125, 1, 0, 0]: 1/8 as wide.
+ */
+export function spriteRectOf(s: IdleSystem, mode: Pool['mode']): [number, number, number, number] {
+  const r = s.render.spriteRect
+  if (!r || mode === 'mesh' || mode === 'meshLocal' || !(r[2] > 0) || !(r[3] > 0)) return [1, 1, 0, 0]
+  const hx = r[2] / 2
+  const hy = r[3] / 2
+  return [hx, hy, (r[0] + hx) / hx, (r[1] + hy) / hy]
+}
+
+/**
+ * verticalQuadHalf: a billboard style 4 quad's half width and half height (world units, before the
+ * anchor's scale), written in `out` (infinite-library equipment-pad-line.md Round 3, particle vertex
+ * program 8b9fc04d, CONFIRMED form): height = 2c x size x scale x scaleY, width = 2c x size x scale x
+ * scaleX x aspectRatio. `p.size` is already size x scale (`particleAt`), and `p.scaleY` carries the
+ * aspect ratio (a sprite's convention there), so it is taken back out. The texture's own aspect
+ * (dd5be119's 32x256 strip) plays no part: it stretches over the quad.
+ */
+export function verticalQuadHalf(p: Pick<LiveParticle, 'size' | 'scaleX' | 'scaleY' | 'aspect'>, out: [number, number]): [number, number] {
+  const a = p.aspect && p.aspect > 0 ? p.aspect : 1
+  out[0] = SPRITE_QUAD_HALF_EXTENT * p.size * p.scaleX * a
+  out[1] = SPRITE_QUAD_HALF_EXTENT * p.size * (p.scaleY / a)
+  return out
+}
+
+const VERTICAL_HALF: [number, number] = [0, 0]
+
+/**
+ * blackWhiteOf is a black/white point remap's uniform (FRAGMENT blackWhite): x the switch, y black,
+ * z white, w the mid point (`<prefix>MidPoint`); a shader that declares no mid point gets the one
+ * halfway between black and white, the plain linear remap.
+ */
+export function blackWhiteOf(c: Record<string, number[]>, enable: string, prefix: string): THREE.Vector4 {
+  const black = num(c, `${prefix}BlackPoint`)
+  const white = num(c, `${prefix}WhitePoint`, 0, 1)
+  return new THREE.Vector4(num(c, enable), black, white, c[`${prefix}MidPoint`]?.[0] ?? (black + white) / 2)
+}
+
+/** System flags bit 21, "disable near fade" (Z-15 effe.xml "particle systems" flags). */
+export const SYSTEM_DISABLE_NEAR_FADE = 1 << 21
+
+/**
+ * nearFarOf is system `s`'s uNearFar (VERTEX): near cutoff and range, far cutoff and range. A fade
+ * the system does not carry, or a near fade its flags disable, has range 0 (off). 41fb083d's static
+ * droplet sheets carry near fades of 0.2 + 1 (67b260b5) and 0.25 + 1 (88583dfe), so a camera inside
+ * the column sees them fade out instead of filling the view.
+ */
+export function nearFarOf(s: IdleSystem): THREE.Vector4 {
+  const near = s.nearFade && !(s.flags & SYSTEM_DISABLE_NEAR_FADE) ? s.nearFade : [0, 0]
+  const far = s.farFade ?? [0, 0]
+  return new THREE.Vector4(near[0], near[1], far[0], far[1])
+}
+
+/**
+ * cameraOffsetOf is system `s`'s uCameraOffset (VERTEX): its camera offset (the system record's +0x40,
+ * cbParticleCachedConstants +20) times its size scale (cbParticleRenderConstants +104), the product
+ * both particle vertex programs scale the shift by. 0 without one. The camo's first-person hand sprite
+ * carries -0.1: drawn 0.1 units nearer the camera than its marker, clear of the closed hand.
+ * INFERRED: the engine fills cbParticleRenderConstants.sizeScale from the system's size scale (the
+ * factor the view already multiplies particle sizes by); its binder is not traced. CONFIRMED in both
+ * listings (8b9fc04d line 892, 8807794a line 988): +104 is loaded once and read only by this shift,
+ * beside effectSizeScaleInverse (+100), which scales only the near-fade depth (8b9fc04d line 1433);
+ * the shifted center feeds the quad basis, the corners and the near-fade depth directly, with no
+ * clamp against the camera or the near plane, so an offset longer than the distance to the camera
+ * moves the particle behind it in the game too.
+ */
+export function cameraOffsetOf(s: IdleSystem): number {
+  const o = s.cameraOffset
+  return typeof o === 'number' && Number.isFinite(o) ? o * (s.sizeScale || 1) : 0
+}
+
+/** particleSwitch: a live A/B switch on window (`window.<name> = false` turns it off); on by default. */
+function particleSwitch(name: '__it3dParticleCameraOffset' | '__it3dParticleNearFade'): boolean {
+  return (globalThis as Record<string, unknown>)[name] !== false
+}
+
+/**
+ * cameraOffsetUniform is system `s`'s uCameraOffset uniform: cameraOffsetOf, read on every draw
+ * through the live switch `window.__it3dParticleCameraOffset` (false: 0, no shift). Only the
+ * uniform's value changes, so turning it off or on recompiles nothing and adds no program variant.
+ */
+export function cameraOffsetUniform(s: IdleSystem): THREE.IUniform<number> {
+  let base = cameraOffsetOf(s)
+  return {
+    get value() {
+      return base !== 0 && particleSwitch('__it3dParticleCameraOffset') ? base : 0
+    },
+    set value(v: number) {
+      base = v
+    },
+  }
+}
+
+/**
+ * nearFarUniform is system `s`'s uNearFar uniform: nearFarOf, with its near fade dropped while the
+ * live switch `window.__it3dParticleNearFade` is false (the lead's A/B on the near fade, which hides
+ * the Frag's fireball systems 3 and 4 of 5251a763 from a camera 1 to 2 u away). Uniform only, as
+ * cameraOffsetUniform.
+ */
+export function nearFarUniform(s: IdleSystem): THREE.IUniform<THREE.Vector4> {
+  const on = nearFarOf(s)
+  const off = new THREE.Vector4(0, 0, on.z, on.w)
+  return {
+    get value() {
+      return particleSwitch('__it3dParticleNearFade') ? on : off
+    },
+    set value(v: THREE.Vector4) {
+      on.copy(v)
+      off.set(0, 0, v.z, v.w)
+    },
+  }
+}
+
+/** cameraOffsetShift: the world shift VERTEX gives a particle centered at `center` for uCameraOffset `offset` (its math, for tests). */
+export function cameraOffsetShift(center: THREE.Vector3, camera: THREE.Vector3, offset: number, out = new THREE.Vector3()): THREE.Vector3 {
+  out.subVectors(camera, center)
+  if (offset === 0 || out.lengthSq() <= 1e-12) return out.set(0, 0, 0)
+  return out.normalize().multiplyScalar(-offset)
+}
+
 /** materialOf builds the shader material of system `s` (null while a texture is missing from it). */
-function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']): THREE.ShaderMaterial | null {
+export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']): THREE.ShaderMaterial | null {
   const r = s.render
+  const program = programOf(s)
   const tex = (name: string) => r.textures.find((t) => t.name === name)
-  const base = tex('baseTexture')
-  const flow = r.shader === SHADER_FLOW
+  const tint = program === 'tint'
+  // The tint program's one texture is Tex_01, read at the base's slot (TINT_SHADER).
+  const radial = program === 'radial'
+  // Radial: its base is tex01 or Tex_01; 75d9ae29 has none, and its ripple noise stands in at the
+  // base's slot (unread there: RADIAL_SHADER reads the ripple alone).
+  const radialBase = radial ? (tex('tex01') ?? tex('Tex_01')) : undefined
+  const base = tex('baseTexture') ?? (tint ? tex('Tex_01') : undefined) ?? (radial ? (radialBase ?? tex('ripplenoise')) : undefined)
+  const flow = program === 'flow'
+  const model = program === 'mesh'
+  const heat = program === 'heat'
+  // Lit (cd761c37, 3bdf674a, ...) is laid out as a sprite family: its base required, its alpha map,
+  // normal map and heat textures optional (a normal map marks 3bdf674a's listing).
+  const lit = program === 'lit'
+  const selfPalette = program === 'selfpalette'
+  // Plasma (7094f70e) is a sprite told apart only by its second noise (PLASMA_SHADER).
+  const plasmaNoiseB = tex('plasmaNoiseTextureB')
   // The flow shader has no alpha map: its opacity is the base's alpha, on the base's frame.
   const alpha = flow ? base : tex('alphaMap')
   const palette = tex('paletteTexture')
-  if (!base || !alpha || !palette) return null
+  // The mesh-shaped lit shaders (3b1b7faf, 1d7dea76, 9d637765, 473c296e, 2e926792) carry the mesh
+  // program's slide/scale/rotation preamble and its distortion map: their pixel program picks the
+  // scrolled or plain UV per texture (baseMapUseScrollingUV, alphaMapUseScrollingUV,
+  // normalMapUseScrollingUV) and adds the distortion sample times each texture's own strength, as
+  // the mesh program does (9d637765 pixel 5cf40d1e lines 938-1000). They take MODEL_SHADER's UV
+  // block too (litScroll).
+  const litScroll = lit && tex('uvDistortionMap') !== undefined
+  const dist = model || litScroll ? tex('uvDistortionMap') : undefined
+  const heatMap = heat || lit ? tex('heatMap') : undefined
+  const heatPalette = heat || lit ? tex('heatPaletteTexture') : undefined
+  // The flow program is only laid out with its full texture set; the mesh program needs its
+  // distortion map, its alpha map and palette being optional: its meshConstants have no palette or
+  // tint field, color comes from the vertex color stream, and the fragment falls back on a missing
+  // slot through uHasTex (infinite-library 5c7e1ae, which un-dropped Recharge's Dam pool systems on
+  // a884766b and e2ec040c). A sprite-family shader the Library lays out from a subset of
+  // baseTexture/alphaMap/paletteTexture (particle_look.go derivedLayout, the Frag's 4391da18) draws
+  // without the missing ones too; heat adds heatMap and heatPaletteTexture.
+  if (!base || (flow && !alpha) || (model && !dist) || (heat && (!heatMap || !heatPalette))) return null
+  const alphaTex = alpha ?? base
+  const paletteTex = palette ?? base
   const alphaName = flow ? 'baseTexture' : 'alphaMap'
-  const model = r.shader === SHADER_MODEL
-  const dist = model ? tex('uvDistortionMap') : undefined
-  if (model && !dist) return null
   const c = r.constants
   const uniforms: Record<string, THREE.IUniform> = {
-    uFacing: { value: mode === 'facing' ? 1 : mode === 'parallel' ? 2 : 0 },
+    uFacing: { value: mode === 'facing' ? 1 : mode === 'parallel' ? 2 : mode === 'local' ? 3 : mode === 'localVertical' ? 4 : mode === 'vertical' ? 6 : 0 },
+    uSpriteShift: { value: new THREE.Vector2(...spriteRectOf(s, mode).slice(2, 4)) },
     uBase: { value: files.texture(base.file, base.srgb) },
-    uAlpha: { value: files.texture(alpha.file, alpha.srgb) },
-    uPalette: { value: files.texture(palette.file, palette.srgb) },
-    uLayers: { value: new THREE.Vector2(Math.max(1, base.layers), Math.max(1, alpha.layers)) },
+    uAlpha: { value: files.texture(alphaTex.file, alphaTex.srgb) },
+    uPalette: { value: files.texture(paletteTex.file, paletteTex.srgb) },
+    uHasTex: { value: new THREE.Vector2(alpha ? 1 : 0, palette ? 1 : 0) },
+    uBaseMono: { value: base.mono ? 1 : 0 },
+    uEdgeFade: { value: s.emitter.appearance & APPEARANCE_EDGE_FADE ? 1 : 0 },
+    uLayers: { value: new THREE.Vector2(Math.max(1, base.layers), Math.max(1, alphaTex.layers)) },
     uFrames: { value: new THREE.Vector2(Math.max(1, num(c, 'baseTexture_texture_frameCount', 0, 1)), Math.max(1, num(c, `${alphaName}_texture_frameCount`, 0, 1))) },
     uBaseXf: { value: vec4Of(c, 'baseTexture_texture_transform') },
     uAlphaXf: { value: vec4Of(c, `${alphaName}_texture_transform`) },
     uFlags: { value: new THREE.Vector4(num(c, 'baseTextureInvert'), num(c, 'useAlphaMapRed'), num(c, 'alphaTextureInvert'), flow ? 1 : num(c, 'SYNC_TEXTURE_ANIM')) },
     uAlphaAnim: { value: new THREE.Vector4(num(c, 'alphaMapFrameIndex'), num(c, 'alphaMapAnimationRate'), 0, 0) },
-    uBaseBW: { value: new THREE.Vector4(num(c, 'ALBEDO_BLACK_WHITE_POINT'), num(c, 'baseTextureBlackPoint'), num(c, 'baseTextureWhitePoint', 0, 1), 0) },
-    uAlphaBW: { value: new THREE.Vector4(num(c, 'ALPHA_BLACK_WHITE_POINT'), num(c, 'alphaTextureBlackPoint'), num(c, 'alphaTextureWhitePoint', 0, 1), 0) },
+    uBaseBW: { value: blackWhiteOf(c, 'ALBEDO_BLACK_WHITE_POINT', 'baseTexture') },
+    uAlphaBW: { value: blackWhiteOf(c, 'ALPHA_BLACK_WHITE_POINT', 'alphaTexture') },
+    uDesaturation: { value: num(c, 'baseTextureDesaturation') },
+    uPaletteFrames: { value: Math.max(1, num(c, 'paletteTexture_texture_frameCount', 0, 1)) },
+    uPaletteDepth: { value: Math.max(1, paletteTex.layers) },
+    uSingleChannel: { value: num(c, 'singleChannelColor') },
+    uNearFar: nearFarUniform(s),
+    uCameraOffset: cameraOffsetUniform(s),
+    uExposure: { value: 1 },
   }
-  if (model && dist) {
+  if (selfPalette) uniforms.uSelfPaletteXf = { value: vec4Of(c, 'paletteTexture_texture_transform') }
+  if (radial && base) {
+    // The second texture tex02 / Texture_02 (455c929b reads it; the others bind it unread), and
+    // 455c929b's alpha map and palette on samplers of their own (infinite-library 250aee0).
+    const t2 = tex('tex02') ?? tex('Texture_02')
+    const alpha = tex('Tex_Alpha')
+    const palette = tex('Tex_Palette')
+    const ripple = tex('ripplenoise')
+    const mask = tex('mask_tex')
+    const mask2 = tex('mask2_tex')
+    const bind = (t: typeof base | undefined) => files.texture((t ?? base).file, (t ?? base).srgb)
+    const layers = (t: typeof base | undefined) => Math.max(1, (t ?? base).layers)
+    const frames = (t: typeof base | undefined, name: string) => (t ? Math.max(1, num(c, `${name}_texture_frameCount`, 0, 1)) : 1)
+    const xf = (t: typeof base | undefined, name: string) => (t ? vec4Of(c, `${name}_texture_transform`) : new THREE.Vector4(1, 1, 0, 0))
+    uniforms.uRadialTex1 = { value: bind(radialBase) }
+    uniforms.uRadialTex2 = { value: bind(t2) }
+    uniforms.uRadialRipple = { value: bind(ripple) }
+    uniforms.uRadialMask = { value: bind(mask) }
+    uniforms.uRadialMask2 = { value: bind(mask2) }
+    uniforms.uRadialTex1Xf = { value: xf(radialBase, radialBase?.name ?? '') }
+    uniforms.uRadialTex2Xf = { value: xf(t2, t2?.name ?? '') }
+    uniforms.uRadialRippleXf = { value: xf(ripple, 'ripplenoise') }
+    uniforms.uRadialMaskXf = { value: xf(mask, 'mask_tex') }
+    uniforms.uRadialMask2Xf = { value: xf(mask2, 'mask2_tex') }
+    uniforms.uRadialTex1Layers = { value: layers(radialBase) }
+    uniforms.uRadialTex1Frames = { value: frames(radialBase, radialBase?.name ?? '') }
+    uniforms.uRadialTex2Layers = { value: layers(t2) }
+    uniforms.uRadialTex2Frames = { value: frames(t2, t2?.name ?? '') }
+    uniforms.uRadialRippleLayers = { value: layers(ripple) }
+    uniforms.uRadialRippleFrames = { value: frames(ripple, 'ripplenoise') }
+    uniforms.uRadialMaskLayers = { value: layers(mask) }
+    uniforms.uRadialMask2Layers = { value: layers(mask2) }
+    uniforms.uRadialMasks = { value: new THREE.Vector2(mask ? 1 : 0, mask2 ? 1 : 0) }
+    uniforms.uRadialTex2Flags = { value: new THREE.Vector2(alpha ? 1 : 0, palette ? 1 : 0) }
+    uniforms.uRadialAlpha = { value: bind(alpha) }
+    uniforms.uRadialPalette = { value: bind(palette) }
+    uniforms.uRadialAlphaXf = { value: xf(alpha, 'Tex_Alpha') }
+    uniforms.uRadialPaletteXf = { value: xf(palette, 'Tex_Palette') }
+    uniforms.uRadialAlphaLayers = { value: layers(alpha) }
+    uniforms.uRadialAlphaFrames = { value: frames(alpha, 'Tex_Alpha') }
+    uniforms.uRadialPaletteLayers = { value: layers(palette) }
+    uniforms.uRadialTexFactors = { value: new THREE.Vector4(num(c, 'Tex_Alpha_Mult', 0, 1), num(c, 'Tex_Alpha_Pow', 0, 1), num(c, 'Tex_02_Mult', 0, 1), num(c, 'Tex_02_Pow', 0, 1)) }
+    uniforms.uRadialTexFactors2 = { value: new THREE.Vector4(num(c, 'Tex_01_Mult', 0, 1), num(c, 'Tex_01_Pow', 0, 1), num(c, 'Palette_Offset_Mult', 0, 1), num(c, 'Palette_Offset_Pow', 0, 1)) }
+    uniforms.uRadialUsePalette = { value: num(c, 'Use_Palette', 0, 1) }
+    uniforms.uRadialHasTex1 = { value: radialBase ? 1 : 0 }
+    uniforms.uRadialHasRipple = { value: ripple ? 1 : 0 }
+    // 84b96a4d: Tex_03 + its screen-space Texture_02 camera-distance V multiplier (above).
+    const tex3 = tex('Tex_03')
+    uniforms.uRadialTex3 = { value: bind(tex3) }
+    uniforms.uRadialTex3Xf = { value: xf(tex3, 'Tex_03') }
+    uniforms.uRadialTex3Layers = { value: layers(tex3) }
+    uniforms.uRadialHasTex3 = { value: tex3 ? 1 : 0 }
+    uniforms.uRadialTex3Factors = { value: new THREE.Vector4(num(c, 'Tex_03_Mult', 0, 1), num(c, 'Tex_03_Pow', 0, 1), 0, 0) }
+    uniforms.uRadialCamDist = {
+      value: new THREE.Vector4(num(c, 'CamDist_Min'), num(c, 'CamDist_Max'), num(c, 'V_mult_01', 0, 1), num(c, 'V_mult_02', 0, 1)),
+    }
+  }
+  if (tint) {
+    uniforms.uTintTex = { value: new THREE.Vector4(num(c, 'Tex_01_Mult'), num(c, 'Tex_01_Pow', 0, 1), num(c, 'tex01_randomizeUVs'), 0) }
+    uniforms.uTintMin = { value: new THREE.Vector4(num(c, 'tint_min', 0), num(c, 'tint_min', 1), num(c, 'tint_min', 2), 1) }
+    uniforms.uTintMax = { value: new THREE.Vector4(num(c, 'tint_max', 0), num(c, 'tint_max', 1), num(c, 'tint_max', 2), 1) }
+    uniforms.uTintMult = { value: new THREE.Vector4(num(c, 'tint_mult_min'), num(c, 'tint_mult_max'), num(c, 'randomMult'), num(c, 'randomColor')) }
+  }
+  if (plasmaNoiseB) {
+    uniforms.uPlasmaNoiseB = { value: files.texture(plasmaNoiseB.file, plasmaNoiseB.srgb) }
+    uniforms.uPlasmaNoiseBLayers = { value: Math.max(1, plasmaNoiseB.layers) }
+    uniforms.uPlasmaNoiseBFrames = { value: Math.max(1, num(c, 'plasmaNoiseTextureB_texture_frameCount', 0, 1)) }
+  }
+  if (dist) {
     uniforms.uDist = { value: files.texture(dist.file, dist.srgb) }
     uniforms.uDistXf = { value: vec4Of(c, 'uvDistortionMap_texture_transform') }
     uniforms.uSlide = { value: new THREE.Vector4(num(c, 'basemapSlideU'), num(c, 'basemapSlideV'), num(c, 'uvDistortionMapSlideU'), num(c, 'uvDistortionMapSlideV')) }
@@ -356,26 +1191,183 @@ function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']): THRE
     uniforms.uFresnel = { value: new THREE.Vector4(num(c, 'fresnelIntensity', 0, 1), num(c, 'fresnelPower', 0, 1), num(c, 'opacityMin'), num(c, 'fresnelInvert')) }
     uniforms.uDistSigned = { value: dist.signed ? 1 : 0 }
   }
-  const additive = r.blendMode === BLEND_ADD_SRC_ALPHA
-  return new THREE.ShaderMaterial({
+  if (lit) {
+    const normalMap = tex('normalMap')
+    const n = normalMap ?? base
+    uniforms.uLitMat = { value: new THREE.Vector4(num(c, 'overrideMetallic'), num(c, 'overrideRoughness', 0, 1), num(c, 'nonMetalIor', 0, 1.45), 0) }
+    // z and w on with a normal map: 3bdf674a's listing (the sun's specular, the (1 - F) ambient).
+    uniforms.uLitFlags = { value: new THREE.Vector4(normalMap ? 1 : 0, num(c, 'flipNormalMapY'), normalMap ? 1 : 0, normalMap ? 1 : 0) }
+    // Kept current by ParticlePools.end from the scene's sun and the effect's nearest probe.
+    uniforms.uSunDir = { value: new THREE.Vector3(0, 1, 0) }
+    uniforms.uSun = { value: new THREE.Vector3(1, 1, 1) }
+    uniforms.uEnv = { value: null }
+    uniforms.uNormal = { value: files.texture(n.file, n.srgb) }
+    uniforms.uNormalLayers = { value: Math.max(1, n.layers) }
+    uniforms.uNormalXf = { value: vec4Of(c, 'normalMap_texture_transform') }
+    uniforms.uNormalFrames = { value: Math.max(1, num(c, 'normalMap_texture_frameCount', 0, 1)) }
+    uniforms.uNormalStrength = { value: num(c, 'normalMapStrength', 0, 1) }
+    // x normalMapUseScrollingUV, y normalMapUVDistortionStrength (litScroll; 9d637765, 2e926792).
+    uniforms.uNormalScroll = { value: new THREE.Vector2(num(c, 'normalMapUseScrollingUV'), num(c, 'normalMapUVDistortionStrength')) }
+  }
+  if (heatMap && heatPalette) {
+    uniforms.uHeat = { value: files.texture(heatMap.file, heatMap.srgb) }
+    uniforms.uHeatPalette = { value: files.texture(heatPalette.file, heatPalette.srgb) }
+    uniforms.uHeatXf = { value: vec4Of(c, 'heatMap_texture_transform') }
+    uniforms.uHeatLayers = { value: Math.max(1, heatMap.layers) }
+    uniforms.uHeatFrames = { value: Math.max(1, num(c, 'heatMap_texture_frameCount', 0, 1)) }
+    uniforms.uHeatParams = { value: new THREE.Vector4(num(c, 'heatFalloff', 0, 1) || 1, num(c, 'heatIntensity'), num(c, 'heatAffectsAlpha'), 0) }
+  }
+  const additive = blendIsAdditive(r.blendMode)
+  // doubleSided: either the emitter's own appearance bit 6, or the particle look's (prt3,
+  // render.appearance) OWN bit 0 of its OWN bitfield, OR'd together (infinite-library effects.js
+  // materialOf: many single-walled mesh domes and sprite emitters set double-sided on the prt3
+  // asset rather than on the effe emitter; checking the emitter alone backface-culled them).
+  const doubleSided = (s.emitter.appearance & APPEARANCE_DOUBLE_SIDED) !== 0 || (r.appearance & RENDER_APPEARANCE_DOUBLE_SIDED) !== 0
+  const defines: Record<string, string> = {}
+  if (model || litScroll) defines.MODEL_SHADER = ''
+  // The fresnel opacity is the mesh program's (96db07b6, fresnelIntensity/Power, opacityMin,
+  // fresnelInvert); a mesh shader without fresnelIntensity (1b9b5020) has none.
+  // A sprite-core shader with the same term draws it on its mesh too (c7e13323, the Plasma Pistol's
+  // charged shot cone: pixel shbc 8df1ab91 lines 1002-1020; particle_look.go fresnelCores).
+  const meshFresnel = (model || !!r.model) && c.fresnelIntensity !== undefined && num(c, 'fresnelIntensity') !== 0
+  if (meshFresnel) defines.MESH_FRESNEL = ''
+  if (meshFresnel && !dist) {
+    uniforms.uFresnel = { value: new THREE.Vector4(num(c, 'fresnelIntensity', 0, 1), num(c, 'fresnelPower', 0, 1), num(c, 'opacityMin'), num(c, 'fresnelInvert')) }
+  }
+  if (heatMap && heatPalette) defines.HEAT_SHADER = ''
+  if (lit) {
+    defines.LIT_SHADER = ''
+    defines.LIT_NO_ENV = '' // until ParticlePools.end binds a probe (litEnv)
+  }
+  if (selfPalette) defines.SELFPALETTE_SHADER = ''
+  if (tint) defines.TINT_SHADER = ''
+  if (radial) defines.RADIAL_SHADER = ''
+  if (plasmaNoiseB) defines.PLASMA_SHADER = ''
+  const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
-    defines: model ? { MODEL_SHADER: '' } : {},
+    defines,
     uniforms,
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
     blending: THREE.CustomBlending,
     blendEquation: THREE.AddEquation,
     blendSrc: THREE.SrcAlphaFactor,
     blendDst: additive ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha: THREE.ZeroFactor,
     blendDstAlpha: THREE.OneFactor,
-  })
+  }))
+  // The material's exposure override: a uniform of the one program, its value from the view's
+  // exposure at each draw (no new program per effect).
+  const share = particleExposureShare(c)
+  if (share !== 1) {
+    material.onBeforeRender = (renderer) => {
+      material.uniforms.uExposure.value = shieldExposure(share, renderer.toneMappingExposure)
+    }
+  }
+  return material
+}
+
+/**
+ * particleExposureShare: how much of the view's exposure a particle material takes. Its pixel
+ * program ends with m = color x pvExposure and, when the material sets useExposureOverride,
+ * out = color + exposureAmount x (m - color) (e2ec040c shbc f3b6d27e, %439-%468; the same tail in
+ * 9b1c511e, 0461c4a7 and 96db07b6, infinite-library shader-input-ledger.md §7): the share is
+ * exposureAmount with the override, 1 without it. The output pass exposes every material after
+ * the draw, so the pool multiplies by `shieldExposure(share, view)` (1 at share 1; 1 / view at 0,
+ * the raw color). The broken shield's crackles (prt3 b7ebbb87) set the override with amount 0.
+ */
+export function particleExposureShare(c: Record<string, number[]>): number {
+  return num(c, 'useExposureOverride') !== 0 ? num(c, 'exposureAmount') : 1
+}
+
+/** The scene's light a lit particle program reads (LIT_SHADER): its sun and its probe at a point. */
+export interface ParticleLight {
+  sun: () => THREE.DirectionalLight | null
+  envAt: (position: THREE.Vector3) => THREE.Texture | null
+}
+
+/**
+ * litEnv binds `env` (a PMREM, null for none) to a lit material: its cube-UV defines from the
+ * texture's height (three's own generateCubeUVSize), LIT_NO_ENV without one; the program is
+ * recompiled only when that changes.
+ */
+export function litEnv(m: THREE.ShaderMaterial, env: THREE.Texture | null): void {
+  if (m.uniforms.uEnv.value === env) return
+  m.uniforms.uEnv.value = env
+  const h = (env?.image as { height?: number } | undefined)?.height ?? 0
+  const d = m.defines as Record<string, string | number>
+  const before = `${d.LIT_NO_ENV}|${d.CUBEUV_MAX_MIP}`
+  if (env && h > 0) {
+    const maxMip = Math.log2(h) - 2
+    delete d.LIT_NO_ENV
+    d.ENVMAP_TYPE_CUBE_UV = ''
+    d.CUBEUV_MAX_MIP = `${maxMip.toFixed(1)}`
+    d.CUBEUV_TEXEL_HEIGHT = `${(1 / h).toPrecision(9)}`
+    d.CUBEUV_TEXEL_WIDTH = `${(1 / (3 * Math.max(2 ** maxMip, 7 * 16))).toPrecision(9)}`
+  } else {
+    d.LIT_NO_ENV = ''
+    delete d.ENVMAP_TYPE_CUBE_UV
+    delete d.CUBEUV_MAX_MIP
+    delete d.CUBEUV_TEXEL_HEIGHT
+    delete d.CUBEUV_TEXEL_WIDTH
+  }
+  if (`${d.LIT_NO_ENV}|${d.CUBEUV_MAX_MIP}` !== before) m.needsUpdate = true
+}
+
+const SUN_AT = new THREE.Vector3()
+const SUN_TO = new THREE.Vector3()
+
+/** litSun sets a lit material's sun from `sun` (none: no sun). */
+export function litSun(m: THREE.ShaderMaterial, sun: THREE.DirectionalLight | null): void {
+  const dir = m.uniforms.uSunDir.value as THREE.Vector3
+  const col = m.uniforms.uSun.value as THREE.Vector3
+  if (!sun) {
+    col.set(0, 0, 0)
+    return
+  }
+  sun.getWorldPosition(SUN_AT)
+  sun.target.getWorldPosition(SUN_TO)
+  dir.subVectors(SUN_AT, SUN_TO).normalize()
+  col.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(sun.intensity)
 }
 
 const LOCAL = new THREE.Matrix4()
 const WORLD = new THREE.Matrix4()
+/** A style-10 mesh's axes in the marker's frame (Pools.write 'meshLocal'): its x on X, its y on Z, its z on -Y. */
+const MESH_LOCAL = new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0))
+/**
+ * STYLE_TEN_YZ: a style-10 mesh on the basis the particle-model vertex program builds from
+ * emitterToWorldMatrix registers 1 and 2 (4391da18 vertex 422b6e85 lines 1141-1176: world = A hx +
+ * B hy + (A x B) hz), read as that matrix's columns: HLSL packs a column_major float3x4 one column
+ * per register, and the program uses its sibling emitterRenderMatrix that way (registers 11 to 14,
+ * columns 0, 1, 2 and the translation; infinite-library dam-pool-mesh-particles.md). So A is the
+ * emitter's Y and B its Z, A x B its X, in Halo axes; the mesh file is in GLB axes (gx, gy, gz) =
+ * (hx, hz, -hy) (internal/weapons idle_effects.go), so gx goes on Y (GLB -z), gy on X, gz on -Z
+ * (GLB -y). A flat mesh's normal (Halo z) lies on the emitter's X, the axis the particle's spin
+ * turns about (Pools.write). CONFIRMED the packing and the program's sum; INFERRED that the
+ * registers hold the emitter's own frame (the matrix is filled on the CPU). Used by the map-placed
+ * effects (Recharge's Dam pool 52dcca45, seen against Jordan's footage); the weapons keep
+ * MESH_LOCAL, fitted to the Energy Sword in infinite-library ede2f16, until the two are reconciled.
+ *
+ * The particle's rotation turns the mesh about the emitter's X (EMITTER_X, the flat mesh's normal
+ * on this basis), not about the particle's direction: the two differ only when the direction is not
+ * the emitter's X. Recharge's rain (effects 968b70d0 and 47bd9701, prt3 1dfd4f5c and 1b6fb6b7) is
+ * the case that tells them apart: each particle is a raindrop mesh, a long streak rising from a
+ * small splash disc (3709ba25: streak along mesh x, 1.22 long; d97b87bb: streak along mesh y, 2.26
+ * long), placed on a flat spawn sheet (968b70d0 unrotated on the pit floor, 47bd9701 pitched up by
+ * pi/2 at z 6.68), direction (0.707, 0, -0.707) and a constant rotation of a quarter turn on both.
+ * Turned about the emitter's X, both drops stand upright with the disc flat on the sheet (one rule
+ * for two meshes authored on different axes, under two different frames); turned about the
+ * direction, both lean 60 degrees and show their discs face-on, the soft round blobs of Jordan's
+ * bridge side-by-side (2026-12-01). INFERRED: the vertex program's spin axis (Rodrigues axis
+ * buf[+128], infinite-library dam-pool-mesh-particles.md) comes from the GPU particle update, which
+ * is not traced; the Dam pool's style-10 meshes (direction (1, 0, 0), the emitter's X) are unchanged.
+ */
+const STYLE_TEN_YZ = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0))
+/** The emitter's X (Halo forward) in the GLB axes the pools write in: a style-10 level mesh's spin axis (STYLE_TEN_YZ). */
+const EMITTER_X = new THREE.Vector3(1, 0, 0)
 const X = new THREE.Vector3()
 const Y = new THREE.Vector3()
 const Z = new THREE.Vector3()
@@ -392,15 +1384,52 @@ function perpendicularTo(z: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
  * named `<prefix>:<particle>`. A frame opens with `begin`, writes particles (`write`), and closes with
  * `end`, which shows the pools written to and hides the others.
  */
+/** How a mesh particle's axes are scaled (ParticlePools.meshScale): its aspect ratio on Y and Z, or on X. */
+export type MeshAxisRule = false | 'yz' | 'x'
+
+/**
+ * MESH_ASPECT: THE switch for mesh particle axes, set once the GPU property order of the particle
+ * update (87d4e118: rec[+12] = p2 * k * p6 * p8, rec[+28] = p7 / p8 * p13) is decoded.
+ * - 'pending' (today): level effects keep 047bdfb3's reading ('yz'), and so do the shot pools
+ *   (shots, grenades, the translocator), whose mesh particles all have aspectRatio 1, so the two
+ *   readings agree there: the translocator anchor's disk 5b759074 is mesh 63ea5fd0 at X 0.0063, Y and
+ *   Z 0.105, a disk of radius 0.069 u 0.019 u thick (infinite-library particle-record-layout.md
+ *   rounds 5-6; at its size alone it was a 0.315 u tube, a hard rectangle side on). The weapon idle
+ *   pools keep a mesh at its size alone (their 17c8a1d4 has aspectRatio 2).
+ * - 'yz': p8 is scaleY x aspectRatio (a sprite's convention): X size * scaleX, Y and Z size *
+ *   scaleY * aspect. Every pool.
+ * - 'x': p8 is scaleY and p13 aspectRatio: X size * scaleX * aspect, Y and Z size * scaleY. Every pool.
+ * The two differ only for an emitter with aspectRatio != 1 (the Shock Rifle's arc tube 17c8a1d4: 2).
+ */
+export const MESH_ASPECT = 'pending' as 'pending' | 'yz' | 'x'
+
+/** meshAxisRule: the axis rule for the pools of `kind` (MESH_ASPECT). */
+export function meshAxisRule(kind: 'level' | 'shot' | 'idle', aspect: 'pending' | 'yz' | 'x' = MESH_ASPECT): MeshAxisRule {
+  if (aspect === 'pending') return kind === 'idle' ? false : 'yz'
+  return aspect
+}
+
 export class ParticlePools {
   private readonly pools = new Map<string, Pool | null>()
   private readonly quad = spriteQuad()
   private readonly root: THREE.Object3D
   private readonly prefix: string
+  private readonly light: ParticleLight | null
+  private readonly styleTenYZ: boolean
+  private readonly meshAxisScale: MeshAxisRule
 
-  constructor(root: THREE.Object3D, prefix: string) {
+  /**
+   * `light`: the scene's sun and probes, for the lit program (without it, lit pools draw unlit by the
+   * sun). `styleTenYZ`: billboard style 10 (quads and meshes) on the emitter's Y and Z (STYLE_TEN_YZ).
+   * `meshAxisScale`: a mesh particle's per-axis scale (MESH_AXIS_SCALE), by rule `'yz'` or `'x'`
+   * (true is `'yz'`); false: a mesh takes its size alone. Callers take it from `meshAxisRule`.
+   */
+  constructor(root: THREE.Object3D, prefix: string, light: ParticleLight | null = null, styleTenYZ = false, meshAxisScale: boolean | MeshAxisRule = false) {
     this.root = root
     this.prefix = prefix
+    this.light = light
+    this.styleTenYZ = styleTenYZ
+    this.meshAxisScale = meshAxisScale === true ? 'yz' : meshAxisScale
   }
 
   begin(): void {
@@ -411,11 +1440,44 @@ export class ParticlePools {
     for (const p of this.pools.values()) {
       if (!p) continue
       p.mesh.count = p.n
-      p.mesh.visible = p.n > 0
+      p.mesh.visible = p.n > 0 && p.ready
       if (p.n === 0) continue
-      p.mesh.instanceMatrix.needsUpdate = true
-      p.color.needsUpdate = p.params.needsUpdate = p.bill.needsUpdate = p.rand.needsUpdate = true
+      // Only the live front, and only what changed since the last upload (markLive).
+      for (const a of [p.mesh.instanceMatrix, p.color, p.params, p.bill, p.rand, p.alphaBW]) markLive(a, p.n)
+      if (p.at) {
+        const m = p.mesh.material as THREE.ShaderMaterial
+        litSun(m, this.light?.sun() ?? null)
+        litEnv(m, this.light?.envAt(p.at) ?? null)
+      }
     }
+  }
+
+  /**
+   * has: a pool was made under `id` and draws (false for one never asked for, still loading its
+   * mesh, or permanently refused for an unsupported shader/billboard or a missing texture — see
+   * `poolOf`'s warnings). Read-only: never creates a pool (`window.__it3dShotFlightDebug`).
+   */
+  has(id: string): boolean {
+    return !!this.pools.get(id)
+  }
+
+  /**
+   * poolAt: the pool made under `id`, null without one (never asked for, still loading its mesh, or
+   * permanently refused — see `has`). Read-only, like `has`: never creates a pool. For a debug
+   * reader that needs the pool's own state (its mode, mesh, and per-instance attribute buffers),
+   * not just whether it is present (`window.__it3dShotFlightDebug`'s per-system facts).
+   */
+  poolAt(id: string): Pool | null {
+    return this.pools.get(id) ?? null
+  }
+
+  /**
+   * liveCount: pool `id`'s instance count written so far this frame (0 without a pool). Read mid-
+   * frame (between `begin` and `end`, as a draw call's own debug row reads it): `end` has not yet
+   * copied `n` to the mesh's `count`/`visible`, so this reads the accumulator directly.
+   */
+  liveCount(id: string): number {
+    return this.pools.get(id)?.n ?? 0
   }
 
   /** poolOf is the pool of system `s` under `id` (made on first use), null when the view does not draw it. */
@@ -431,6 +1493,8 @@ export class ParticlePools {
     if (!geometry) return null // the mesh is loading: asked again next frame
     const material = materialOf(s, files, mode)
     if (!material) {
+      // Logged: a system dropped here (a program without its full texture set) is otherwise silent.
+      console.warn('replay 3D: effect system not drawn (textures its program needs are missing)', s.particle, s.render.shader, s.render.program, s.render.textures.map((t) => t.name).join(','))
       this.pools.set(id, null)
       return null
     }
@@ -438,11 +1502,17 @@ export class ParticlePools {
     for (const name of ['position', 'uv', 'normal']) g.setAttribute(name, geometry.getAttribute(name))
     if (geometry.index) g.setIndex(geometry.index)
     const attr = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(POOL_CAPACITY * n), n).setUsage(THREE.DynamicDrawUsage)
-    const pool: Pool = { mesh: new THREE.InstancedMesh(g, material, POOL_CAPACITY), color: attr(4), params: attr(4), bill: attr(4), rand: attr(4), mode, n: 0 }
+    if (this.styleTenYZ && mode === 'local') material.uniforms.uFacing.value = 5
+    const at = material.defines.LIT_SHADER === '' ? new THREE.Vector3() : null
+    const co = s.render.centerOffset
+    const centerOffset: [number, number] | null = co && (co[0] || co[1]) ? [co[0], co[1]] : null
+    const rect = spriteRectOf(s, mode)
+    const pool: Pool = { mesh: new THREE.InstancedMesh(g, material, POOL_CAPACITY), color: attr(4), params: attr(4), bill: attr(4), rand: attr(4), alphaBW: attr(4), mode, n: 0, at, centerOffset, rectHalf: [rect[0], rect[1]], ready: true }
     g.setAttribute('aColor', pool.color)
     g.setAttribute('aParams', pool.params)
     g.setAttribute('aBill', pool.bill)
     g.setAttribute('aRand', pool.rand)
+    g.setAttribute('aAlphaBW', pool.alphaBW)
     pool.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     pool.mesh.frustumCulled = false
     pool.mesh.castShadow = pool.mesh.receiveShadow = false
@@ -451,6 +1521,14 @@ export class ParticlePools {
     pool.mesh.name = `${this.prefix}:${s.particle}`
     this.root.add(pool.mesh)
     this.pools.set(id, pool)
+    warmDrawn.add(pool.mesh)
+    // A lit pool draws with the probe `end` binds (`litEnv`, its cube-UV defines from the probe's
+    // size): bind one now, so the compile below builds that program and not the probe-less one (a
+    // grenade's lit pool linked its probe program inside a draw for 2 s after ready, Empyrean
+    // 2026-11-30). A probe of another size at the draw still relinks once.
+    if (at && this.light) litEnv(material, this.light.envAt(at))
+    // Link off the main thread before the first draw (the warm-up never saw this pool).
+    pool.ready = linkThenShow(pool.mesh, () => { pool.ready = true }, false, 'particles')
     return pool
   }
 
@@ -468,28 +1546,83 @@ export class ParticlePools {
     const sn = Math.sin(p.angle)
     X.copy(U).multiplyScalar(c).addScaledVector(W, sn)
     Y.copy(W).multiplyScalar(c).addScaledVector(U, -sn)
+    // centerOffset (port list item 10): X/Y are still the particle's own unit billboard-plane basis
+    // here, before the per-mode scaling below mutates them in place, exactly the frame
+    // IdleRender.centerOffset is declared in (the Library's effects.js Pools.write, same block,
+    // cited on Pool.centerOffset above). Translate the particle's own position by that offset,
+    // scaled by its drawn size, before the per-mode basis decides how the quad/mesh is drawn around
+    // the (now offset) center. Left as p.x/y/z verbatim when the pool has no offset.
+    let cox = p.x
+    let coy = p.y
+    let coz = p.z
+    if (pool.centerOffset) {
+      const [cx, cy] = pool.centerOffset
+      cox += (X.x * cx + Y.x * cy) * p.size
+      coy += (X.y * cx + Y.y * cy) * p.size
+      coz += (X.z * cx + Y.z * cy) * p.size
+    }
+    const [rhx, rhy] = pool.rectHalf
     if (pool.mode === 'perpendicular') {
-      X.multiplyScalar(p.size * p.scaleX)
-      Y.multiplyScalar(p.size * p.scaleY)
+      X.multiplyScalar(p.size * p.scaleX * rhx)
+      Y.multiplyScalar(p.size * p.scaleY * rhy)
       LOCAL.makeBasis(X, Y, Z.multiplyScalar(p.size))
     } else if (pool.mode === 'mesh') {
       // The mesh in the marker's frame, rolled about the direction by its rotation, scaled by its size.
-      LOCAL.makeRotationAxis(Z, p.angle).scale(X.setScalar(p.size))
+      LOCAL.makeRotationAxis(Z, p.angle).scale(this.meshScale(p))
+    } else if (pool.mode === 'meshLocal') {
+      // The particle-model vertex program places a mesh vertex on the basis a sprite's quad corner
+      // takes for the system's billboard style (4391da18 vertex 422b6e85 lines 1138-1158 and
+      // 1340-1354 against d676fcc8 lines 1066-1086): style 10's is the marker's X and Z, the mesh's
+      // z on X x Z = -Y. The roll about the direction comes first, as for 'mesh' (inferred), as in
+      // infinite-library ede2f16. On the level effects' basis the roll is about the emitter's X
+      // instead (STYLE_TEN_YZ, EMITTER_X: Recharge's rain).
+      if (this.styleTenYZ) LOCAL.makeRotationAxis(EMITTER_X, p.angle).multiply(STYLE_TEN_YZ).scale(this.meshScale(p))
+      else LOCAL.makeRotationAxis(Z, p.angle).multiply(MESH_LOCAL).scale(this.meshScale(p))
     } else if (pool.mode === 'parallel') {
       // The direction is the frame's Z; the shader turns the quad about it and rolls it by the angle.
       LOCAL.makeBasis(U, W, Z)
     } else {
       LOCAL.identity()
     }
-    LOCAL.setPosition(p.x, p.y, p.z)
+    LOCAL.setPosition(cox, coy, coz)
+    if (i === 0 && pool.at) pool.at.set(cox, coy, coz).applyMatrix4(anchor)
     WORLD.copy(rootInv).multiply(anchor).multiply(LOCAL)
     pool.mesh.setMatrixAt(i, WORLD)
     pool.color.setXYZW(i, p.r, p.g, p.b, p.alpha)
     pool.params.setXYZW(i, p.palette, p.frame, p.age, 0)
     // A facing or parallel sprite's half sides, the anchor's scale applied (the rig's).
     const k = anchor.getMaxScaleOnAxis()
-    pool.bill.setXYZW(i, p.size * p.scaleX * k, p.size * p.scaleY * k, p.angle, 0)
+    if (pool.mode === 'vertical') {
+      const [hw, hh] = verticalQuadHalf(p, VERTICAL_HALF)
+      pool.bill.setXYZW(i, hw * k * rhx, hh * k * rhy, p.angle, p.mirror || 0)
+    } else {
+      pool.bill.setXYZW(i, p.size * p.scaleX * k * rhx, p.size * p.scaleY * k * rhy, p.angle, p.mirror || 0)
+    }
     pool.rand.setXYZW(i, p.rand0, p.rand1, p.rand1, p.rand0)
+    pool.alphaBW.setXYZW(i, p.alphaRaw, p.alphaBlack, p.alphaWhite, 0)
+  }
+
+  /**
+   * MESH_AXIS_SCALE: a mesh particle's per-axis scale, in the mesh file's axes (GLB: x is Halo's x).
+   * The particle-model vertex program (e2ec040c_71bb3008 lines 999 and 1430-1441, the same in
+   * 4391da18/9b1c511e's 8b9fc04d at 909 and 1349) places a mesh vertex at
+   * (basisX * x * rec[+28] + basisY * y + basisZ * z) * rec[+12]: only the mesh's X takes +28. The
+   * particle update (87d4e118 lines 3750-3755, 2641-2650) writes rec[+12] = p2 * k * p6 * p8 and
+   * rec[+28] = p7 / p8 * p13 from its 20 GPU properties. INFERRED: p2 size, p6 scale, p7 scaleX, p8
+   * scaleY (the GPU property order is not decoded), so X is size * scaleX and Y and Z size *
+   * scaleY; p13 is not placed (the particle's scaleY carries the aspect ratio, as a sprite's
+   * does; both rain systems have aspect ratio 1). Two cases read right on it: Recharge's rain 968b70d0, whose
+   * streak lies on mesh X with scaleX 0.4 to 4, and the translocator anchor loop's 5b759074
+   * (scaleX 0.06, a thin disk in the game).
+   */
+  private meshScale(p: LiveParticle): THREE.Vector3 {
+    if (!this.meshAxisScale) return X.setScalar(p.size)
+    if (this.meshAxisScale === 'x') {
+      // p13 = aspectRatio: rec[+28] = scaleX / scaleY * aspect on mesh X, rec[+12] = size * scaleY.
+      const a = p.aspect && p.aspect > 0 ? p.aspect : 1
+      return X.set(p.size * p.scaleX * a, p.size * p.scaleY / a, p.size * p.scaleY / a)
+    }
+    return X.set(p.size * p.scaleX, p.size * p.scaleY, p.size * p.scaleY)
   }
 
   dispose(): void {

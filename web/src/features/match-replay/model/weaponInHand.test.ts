@@ -10,7 +10,7 @@ import type { ReplayDocument } from '@/lib/api/types'
 import { heldWeaponAt } from '../scene3d/heldWeapon3d'
 import { CARRIED_OBJECT_CLASS } from '../scene3d/weaponClass3d'
 import { testReplayDoc } from '../test/testDoc'
-import { weaponInHand, carriedObjectAt, flagObjectIdOf, flagTeamInHand, handObject, settledDrawnWeapons, CANCELLED_SWAP_MAX_FRAMES } from './weaponInHand'
+import { weaponInHand, carriedObjectAt, flagObjectIdOf, flagTeamInHand, handObject, settledDrawnWeapons, skullObjectIdOf, CANCELLED_SWAP_MAX_FRAMES } from './weaponInHand'
 
 const FLAG = '2a392328'
 
@@ -120,6 +120,37 @@ describe('the spawn hand', () => {
   it('keeps the old rule for a keyframe row: two weapons and no read leave the hand empty', () => {
     const doc = spawnDoc({ loadouts: [{ t: 0, slot: 512, w: ['0xAAAA', '0xBBBB'] }] })
     expect(weaponInHand(doc, 512, 20)).toBeNull()
+  })
+})
+
+describe('the spawn hand dated one frame before the life', () => {
+  /**
+   * A life over frames 401-700 read from a keyframe row; the spawn draw lands at `drawnT` before
+   * the first flip (frame 613), and a keyframe inventory of emplacement 0 lands at frame 525.
+   * The frame duration is the document's own (33 ms per frame).
+   */
+  function earlyDrawDoc(drawnT: number, over: Partial<ReplayDocument> = {}) {
+    return testReplayDoc({
+      frameIntervalMs: 33,
+      tracks: [track(512, 'A', 401, 700)],
+      loadouts: [{ t: 525, slot: 512, w: ['0xAAAA', '0xBBBB'] }],
+      inventory: [{ t: 525, slot: 512, d: 0 }],
+      drawnWeapons: [{ t: drawnT, slot: 512, d: 0 }, { t: 613, slot: 512, d: 1 }],
+      ...over,
+    })
+  }
+
+  it('holds the spawn weapon from birth when its draw is one frame before the life', () => {
+    const doc = earlyDrawDoc(400)
+    for (let f = 401; f < 613; f++) expect(weaponInHand(doc, 512, f)).toEqual({ id: '0xAAAA', weaponSlot: 0 })
+    expect(weaponInHand(doc, 512, 613)).toEqual({ id: '0xBBBB', weaponSlot: 1 })
+  })
+
+  it('ignores a draw two or more frames before the life', () => {
+    const doc = earlyDrawDoc(398)
+    // The early draw is not the life's initial state: at the life's first frame the hand borrows
+    // the future flip (the Sidekick), it does not hold the drawn MA40.
+    expect(weaponInHand(doc, 512, 401)).toEqual({ id: '0xBBBB', weaponSlot: 1 })
   })
 })
 
@@ -332,5 +363,24 @@ describe('flagObjectIdOf', () => {
   it('is null without a carry or without an object pickup', () => {
     expect(flagObjectIdOf(ctfDoc({ flagCarries: [] }))).toBeNull()
     expect(flagObjectIdOf(ctfDoc({ weaponChanges: [] }))).toBeNull()
+  })
+})
+
+describe('skullObjectIdOf', () => {
+  /** B carries the ball over frames 5-9, picking up the Oddball weap 0017592c at frame 5. */
+  const oddballDoc = (over: Partial<ReplayDocument> = {}) => ctfDoc({
+    flagCarries: [],
+    skullCarries: [{ xuid: 'B', t0: 5, t1: 9, closed: true }],
+    weaponChanges: [{ t: 5, slot: 513, kind: 'taken', w: '0017592c', k: 2 }],
+    ...over,
+  })
+
+  it('is the object the first located carrier holds', () => {
+    expect(skullObjectIdOf(oddballDoc())).toBe('0x0017592C')
+  })
+
+  it('is null without a carry or without an object pickup', () => {
+    expect(skullObjectIdOf(oddballDoc({ skullCarries: [] }))).toBeNull()
+    expect(skullObjectIdOf(oddballDoc({ weaponChanges: [] }))).toBeNull()
   })
 })

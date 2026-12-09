@@ -398,3 +398,10 @@ func codeDuSlot(langues []int, slot int) (string, bool) {
 	code, ok := codesLangues[langues[slot]]
 	return code, ok
 }
+
+// StringListTexts decodes one `uslg` tag of an open module: its texts by string id, then by
+// language code (CodeLangueEN, CodeLangueFR).
+// LOCAL-CHANGE: exported for infinite-theater-3d's reticle screens (their text widgets' labels).
+func StringListTexts(m *himodule.Module, f himodule.File) (map[uint32]map[string]string, error) {
+	return lexiqueDUnTag(m, f)
+}

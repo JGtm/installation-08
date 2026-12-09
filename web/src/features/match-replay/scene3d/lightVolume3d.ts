@@ -8,18 +8,22 @@
  *   profile i = origin + axis * (profileOffset + i / profileDensity), t = i / (count - 1) (0 for one)
  *   quad      = facing the camera; width thickness(t) across the axis; length lerp(thickness,
  *               profileLength, sin(view ray to axis)) along the axis's screen direction
- *   light     = color * glowLevel(intensity(t) * alpha * brightnessRatio), added to the frame (the
- *               view's compression of game light strengths, `lighting.glowLevel`)
+ *   light     = color * intensity(t) * alpha * brightnessRatio, added to the frame
  *   pixel     = light * saturate(centerOffset * (1 - r^2)) ^ volumeFalloff (r: 0 center, 1 edge)
+ *   exposure  = the view's exposure, as a material takes it; with `manualExposure`, only the share
+ *               `exposureAmount` of it: lerp(c, c * exposure, exposureAmount) (the pixel shader
+ *               `shbc` 2f12843a; `shieldExposure` divides out the exposure the output pass applies)
  *   far fade  = from farFade[0] to farFade[1] (camera to origin)
  *
- * Not drawn: the soft fade against the scene depth (`depthFadeRange`) and the material's manual
- * exposure; a property whose curve was not read counts as 0 (nothing drawn for it).
+ * Not drawn: the soft fade against the scene depth (`depthFadeRange`): the game splits it between
+ * color and alpha by a runtime engine value (ecInscatterScale) that is not in the tags. Drawn as
+ * plain addition, where the tag says add_src_times_dstalpha: what the game's frame holds in alpha
+ * there is not decoded. A property whose curve was not read counts as 0 (nothing drawn for it).
  */
+import { drawOnce } from './singlePass3d'
 import * as THREE from 'three'
 
-import { glowLevel } from './lighting'
-import { evalCurve, type GeneratorCurve, type GeneratorProperty, propertyAt } from './shieldGenerator3d'
+import { evalCurve, type GeneratorCurve, type GeneratorProperty, propertyAt, shieldExposure } from './shieldGenerator3d'
 
 export interface GeneratorColor extends GeneratorProperty {
   from: [number, number, number]
@@ -41,6 +45,36 @@ export interface LightVolume {
   brightnessRatio: number
   farFade: [number, number]
   additive: boolean
+  /** True: the volume takes only `exposureAmount` of the view's exposure. Absent: all of it. */
+  manualExposure?: boolean
+  exposureAmount?: number
+  /**
+   * The color override slot that replaces the profile color (multiplies it with
+   * `tintInsteadOfReplace`): 1 and 2 the placed object's Color Override 1 and 2 (`withColorOverride`),
+   * 3 Team Color ($Globals +84 and +80, shader e11fafc2). Absent: 0, the authored color.
+   */
+  colorOverrideMode?: number
+  tintInsteadOfReplace?: boolean
+}
+
+/**
+ * withColorOverride: volume `v` with its profile color under the placed object's color overrides
+ * `overrides` (index 0 Color Override 1, 1 Color Override 2; linear RGB, null unset): the slot its
+ * `colorOverrideMode` names replaces both profile colors, or multiplies them with
+ * `tintInsteadOfReplace`. `v` itself when its mode names no slot given. Made once, at load.
+ */
+export function withColorOverride(v: LightVolume, overrides: readonly (readonly [number, number, number] | null)[] | undefined): LightVolume {
+  const mode = v.colorOverrideMode ?? 0
+  const slot = mode === 1 || mode === 2 ? overrides?.[mode - 1] : undefined
+  if (!slot) return v
+  const apply = (c: readonly number[]): [number, number, number] =>
+    v.tintInsteadOfReplace ? [c[0] * slot[0], c[1] * slot[1], c[2] * slot[2]] : [slot[0], slot[1], slot[2]]
+  return { ...v, profileColor: { ...v.profileColor, from: apply(v.profileColor.from), to: apply(v.profileColor.to) } }
+}
+
+/** exposureShare: the share of the view's exposure the volume takes (1 without manual exposure). */
+export function exposureShare(v: LightVolume): number {
+  return v.manualExposure && typeof v.exposureAmount === 'number' && Number.isFinite(v.exposureAmount) ? v.exposureAmount : 1
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -107,12 +141,13 @@ void main() {
 const FRAGMENT = /* glsl */ `
 uniform float centerOffset;
 uniform float volumeFalloff;
+uniform float uExposure;
 varying vec2 vUv;
 varying vec3 vLight;
 void main() {
   vec2 d = vUv * 2.0 - 1.0;
   float k = pow(clamp(centerOffset * (1.0 - dot(d, d)), 0.0, 1.0), volumeFalloff);
-  gl_FragColor = vec4(vLight * k, 1.0);
+  gl_FragColor = vec4(vLight * k * uExposure, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`
@@ -153,20 +188,33 @@ export class LightVolumeMesh {
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { centerOffset: { value: volume.centerOffset }, volumeFalloff: { value: volume.volumeFalloff } },
+      uniforms: {
+        centerOffset: { value: volume.centerOffset },
+        volumeFalloff: { value: volume.volumeFalloff },
+        uExposure: { value: 1 },
+        uExposureShare: { value: exposureShare(volume) },
+      },
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       transparent: true,
       side: THREE.DoubleSide,
     })
-    this.mesh = new THREE.Mesh(this.geometry, material)
+    // The share of the view's exposure, against the exposure the output pass applies to everything.
+    material.onBeforeRender = (renderer) => {
+      material.uniforms.uExposure.value = shieldExposure(material.uniforms.uExposureShare.value, renderer.toneMappingExposure)
+    }
+    this.mesh = new THREE.Mesh(this.geometry, drawOnce(material))
     this.mesh.frustumCulled = false
   }
 
   /** update rebuilds the profiles for `camera` with the engine inputs `inputs`; hidden when nothing shows. */
   update(camera: THREE.Camera, inputs: VolumeInputs): void {
+    this.updateAt(camera.position, inputs)
+  }
+
+  /** updateAt is `update` for an eye at world position `cam` (the profiles face it). */
+  updateAt(cam: THREE.Vector3, inputs: VolumeInputs): void {
     const vol = this.volume
-    const cam = camera.position
     const fade = fadeBetween(cam.distanceTo(this.origin), vol.farFade[0], vol.farFade[1])
     const count = fade > 0 ? profileCount(vol, inputs) : 0
     const density = valueAt(vol.profileDensity, 0, inputs)
@@ -178,7 +226,7 @@ export class LightVolumeMesh {
       // The shader's 0 / 0 for a single profile saturates to 0.
       const t = count > 1 ? i / (count - 1) : 0
       const thickness = valueAt(vol.profileThickness, t, inputs)
-      const k = glowLevel(valueAt(vol.profileIntensity, t, inputs) * alpha * vol.brightnessRatio) * fade
+      const k = valueAt(vol.profileIntensity, t, inputs) * alpha * vol.brightnessRatio * fade
       if (thickness <= 0 || k <= 0) continue
       colorAt(vol, t, inputs, this.color).multiplyScalar(k)
       this.p.copy(this.origin).addScaledVector(this.axis, offset + i / density)

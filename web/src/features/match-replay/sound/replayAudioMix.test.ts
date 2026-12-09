@@ -23,7 +23,8 @@ import {
   type MixedSound,
 } from './replayAudioMix'
 import { soundPlacements } from './mixRender'
-import { ReplayAudioPlayer, SOUND_MAX_VOICES } from './replayAudio'
+import { foldRoute, voiceMatrix } from './panLaw'
+import { ReplayAudioPlayer, SOUND_MAX_VOICES, voiceSendOf } from './replayAudio'
 import { FakeContext, flushAudio, installFakeAudio } from '../test/fakeAudio'
 import type { ReplaySoundEvent } from './replaySoundVariants'
 
@@ -166,30 +167,66 @@ describe('soundPlacements — the placement, same wiring as the player', () => {
     ]
     for (const p of soundPlacements(ctx as unknown as BaseAudioContext, {} as AudioNode, sons, BUFFERS)) p.place()
     expect(ctx.gains[0].gain.value).toBe(0.25)
-    expect(ctx.panners).toHaveLength(0)
+    // A mono take placed dead ahead: the game's 3D pan law, 0.7071 per side (`panLaw.ts`).
+    expect(ctx.panners).toHaveLength(1)
+    expect(ctx.panners[0].pan.value).toBeCloseTo(0, 9)
     expect(ctx.gains[0].connections).toHaveLength(1)
   })
 
-  it('places a panner only when the pan is at a side', () => {
+  it('pans a placed mono take to its side by the game\'s pan law', () => {
     const ctx = new FakeContext()
     const sons: MixedSound[] = [
       { atMs: 0, stem: 's', draw: { gainDb: 0, playbackRate: 1 }, family: 'sfx', place: { gain: 0.5, pan: 0.4 } },
     ]
     for (const p of soundPlacements(ctx as unknown as BaseAudioContext, ctx.destination as AudioNode, sons, BUFFERS)) p.place()
     expect(ctx.panners).toHaveLength(1)
-    expect(ctx.panners[0].pan.value).toBe(0.4)
+    expect(ctx.panners[0].pan.value).toBeCloseTo((foldRoute(voiceMatrix(1, { gain: 0.5, pan: 0.4 })) as { pan: number }).pan, 9)
+    expect(ctx.panners[0].pan.value).toBeGreaterThan(0.4)
     expect(ctx.gains[0].connections).toEqual([ctx.panners[0]])
     expect(ctx.panners[0].connections).toEqual([ctx.destination])
   })
 
-  it('without place: gain wired directly, no panner', () => {
+  it('without place: a mono take is 2D, one panner at center (0.7071 per side)', () => {
     const ctx = new FakeContext()
     const sons: MixedSound[] = [
       { atMs: 0, stem: 's', draw: { gainDb: 0, playbackRate: 1 }, family: 'sfx' },
     ]
     for (const p of soundPlacements(ctx as unknown as BaseAudioContext, ctx.destination as AudioNode, sons, BUFFERS)) p.place()
-    expect(ctx.panners).toHaveLength(0)
-    expect(ctx.gains[0].connections).toEqual([ctx.destination])
+    expect(ctx.panners).toHaveLength(1)
+    expect(ctx.panners[0].pan.value).toBe(0)
+    expect(ctx.panners[0].connections).toEqual([ctx.destination])
+  })
+
+  it('the zone reverb send: the live player\'s numbers (`voiceSendOf`), the bus chain after the tap', () => {
+    // The same far frag tail as the live test (replayAudio.test.ts "the reverb send of a sound"):
+    // dry 0.1121, game aux 0.308, +15 dB of 0x17: the send is 10^(15/20) x 0.308 whatever the dry.
+    const ctx = new FakeContext()
+    const send = { connections: [] } as unknown as AudioNode
+    const place = { gain: 0.1121, pan: 0, aux: 0.308 }
+    const sons: MixedSound[] = [{ atMs: 0, stem: 's', draw: { gainDb: 0, playbackRate: 1 }, family: 'sfx', place, reverbDb: 15, chainGain: 0.5 }]
+    for (const p of soundPlacements(ctx as unknown as BaseAudioContext, ctx.destination as AudioNode, sons, BUFFERS, { send, dry: true })) p.place()
+    const live = voiceSendOf({ gainDb: 0 }, place, 15, true)
+    const [voice, chain, sendGain] = ctx.gains
+    expect(voice.gain.value).toBe(live.gainLevel)
+    expect(sendGain.gain.value).toBe(live.sendLevel)
+    expect(voice.gain.value * sendGain.gain.value).toBeCloseTo(10 ** (15 / 20) * 0.308, 3)
+    expect(chain.gain.value).toBe(0.5)
+    expect(chain.connections).toEqual([ctx.destination])
+    expect(sendGain.connections).toEqual([send])
+  })
+
+  it('a dry-silent voice whose send is alive: no dry, the send at its own level, kept by the voice cap', () => {
+    const ctx = new FakeContext()
+    const send = { connections: [] } as unknown as AudioNode
+    const place = { gain: 0, pan: 0, aux: 0.2 }
+    const sons: MixedSound[] = [{ atMs: 0, stem: 's', draw: { gainDb: 0, playbackRate: 1 }, family: 'sfx', place, reverbDb: 15 }]
+    expect(applyVoiceCap(sons, () => 1)).toHaveLength(1)
+    expect(applyVoiceCap([{ ...sons[0], place: { gain: 0, pan: 0, aux: 0 } }], () => 1)).toHaveLength(0)
+    for (const p of soundPlacements(ctx as unknown as BaseAudioContext, ctx.destination as AudioNode, sons, BUFFERS, { send, dry: true })) p.place()
+    const [, sendGain] = ctx.gains
+    expect(sendGain.gain.value).toBe(voiceSendOf({ gainDb: 0 }, place, 15, true).sendLevel)
+    expect(sendGain.gain.value).toBeCloseTo(10 ** (15 / 20) * 0.2, 3)
+    expect(ctx.panners[0].connections).toEqual([sendGain])
   })
 })
 
@@ -217,11 +254,24 @@ describe('applyVoiceCap — the same accounting as the real-time player', () => 
     expect(kept.some((s) => s.place?.gain === 0)).toBe(false)
   })
 
-  it('refuses beyond the ceiling', () => {
+  it('refuses a quieter placed sound beyond the ceiling', () => {
     // Without that the export would sound louder and more confused than the page.
-    expect(applyVoiceCap(simultanes(SOUND_MAX_VOICES + 5), UNE_SECONDE)).toHaveLength(
+    const quieter = simultanes(5).map((s) => ({ ...s, stem: `q${s.stem}`, place: { gain: 0.5, pan: 0 } }))
+    expect(applyVoiceCap([...simultanes(SOUND_MAX_VOICES), ...quieter], UNE_SECONDE)).toHaveLength(
       SOUND_MAX_VOICES,
     )
+  })
+
+  it('the followed player\'s own sound is never refused, and a tie goes to the newer', () => {
+    const loud = simultanes(SOUND_MAX_VOICES).map((s) => ({ ...s, draw: { gainDb: 6, playbackRate: 1 } }))
+    const own: MixedSound = { atMs: 100, stem: 'own', draw: { gainDb: 0, playbackRate: 1 }, family: 'sfx', own: true }
+    const out = applyVoiceCap([...loud, own], UNE_SECONDE)
+    expect(out.map((s) => s.stem)).toEqual([...loud.map((s) => s.stem), 'own'])
+    expect(out[0].shape?.stealS).toBeCloseTo(0.1, 9) // level 2 gave its slot to level 1
+    const tie: MixedSound = { ...loud[0], atMs: 200, stem: 'tie' }
+    const out2 = applyVoiceCap([...loud, tie], UNE_SECONDE)
+    expect(out2.map((s) => s.stem)).toContain('tie')
+    expect(out2[0].shape?.stealS).toBeCloseTo(0.2, 9)
   })
 
   it('releases the voices when the sounds have stopped', () => {
@@ -260,7 +310,9 @@ describe('the conclusion — same rule at the page and at the export', () => {
     const conclusion = (stem: string): MixedSound => ({
       atMs: 0, stem, draw: { gainDb: 0, playbackRate: 1 }, family: 'music', conclusion: true,
     })
-    const sons = [...simultanes(SOUND_MAX_VOICES + 1), conclusion('voix'), conclusion('fanfare')]
+    // The extra ordinary sound is quieter than every voice in flight, so both paths refuse it.
+    const extra: MixedSound = { ...simultanes(1)[0], stem: 'extra', place: { gain: 0.5, pan: 0 } }
+    const sons = [...simultanes(SOUND_MAX_VOICES), extra, conclusion('voix'), conclusion('fanfare')]
     const exportes = applyVoiceCap(sons, () => 1).map((s) => s.stem)
 
     const { ctx } = installFakeAudio(1)
@@ -271,7 +323,7 @@ describe('the conclusion — same rule at the page and at the export', () => {
     for (const s of sons) {
       const avant = ctx.sources.length
       if (s.conclusion) p.playConclusion(`/${s.stem}.ogg`)
-      else p.play(`/${s.stem}.ogg`)
+      else p.play(`/${s.stem}.ogg`, undefined, undefined, s.place)
       if (ctx.sources.length > avant) joues.push(s.stem)
     }
 
@@ -292,10 +344,14 @@ describe('the loudest keep their slot — same rule at the page and at the expor
     const levels = [0.2, 0.05, 0.6, 0.3, 0.1, 0.4, 0.25, 0.15, 1, 0.08, 0.5, 0.7, 0.9]
     // Footsteps among them: they take only footsteps' slots, on both sides.
     const steps = new Set([1, 4, 11, 12])
-    const sons: MixedSound[] = levels.map((g, i) => ({
-      atMs: i * 10, stem: `s${i}`, draw: { gainDb: 0, playbackRate: 1 }, family: 'sfx', place: { gain: g, pan: 0 },
-      ...(steps.has(i) ? { footstep: true } : {}),
+    // Louder fillers bring the ceiling to eight slots short, so the stretch saturates it.
+    const fillers: MixedSound[] = Array.from({ length: SOUND_MAX_VOICES - 8 }, (_, i) => ({
+      atMs: 0, stem: `f${i}`, draw: { gainDb: 0, playbackRate: 1 }, family: 'sfx', place: { gain: 0.95, pan: 0 },
     }))
+    const sons: MixedSound[] = [...fillers, ...levels.map((g, i) => ({
+      atMs: i * 10, stem: `s${i}`, draw: { gainDb: 0, playbackRate: 1 }, family: 'sfx' as const, place: { gain: g, pan: 0 },
+      ...(steps.has(i) ? { footstep: true } : {}),
+    }))]
     const exportes = applyVoiceCap(sons, () => 1)
 
     const { ctx } = installFakeAudio(1)

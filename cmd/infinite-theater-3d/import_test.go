@@ -109,7 +109,8 @@ func TestDataDirFor(t *testing.T) {
 	repo := t.TempDir()
 	mod := []byte("module " + modulePath + "\n\ngo 1.26\n")
 	worktree := filepath.Join(repo, ".worktrees", "w")
-	for _, dir := range []string{repo, worktree} {
+	nested := filepath.Join(worktree, ".worktrees", "n") // a worktree made from inside a worktree
+	for _, dir := range []string{repo, worktree, nested} {
 		if err := os.MkdirAll(filepath.Join(dir, "cmd", "x"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +118,7 @@ func TestDataDirFor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, start := range []string{filepath.Join(repo, "cmd", "x"), filepath.Join(worktree, "cmd", "x")} {
+	for _, start := range []string{filepath.Join(repo, "cmd", "x"), filepath.Join(worktree, "cmd", "x"), filepath.Join(nested, "cmd", "x")} {
 		if got, err := dataDirFrom("", []string{start}); err != nil || got != filepath.Join(repo, "data") {
 			t.Fatalf("checkout from %s: %q, %v", start, got, err)
 		}

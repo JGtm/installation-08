@@ -11,7 +11,9 @@
  * the point: the position holds, it is not interpolated across.
  */
 import { framesPerSecond } from '@/lib/replay/replayLogic'
+import { vitalsOfLife } from '@/lib/replay/replayFullRate'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
+import { botKey, rosterEntryKey } from '@/lib/replay/rosterLogic'
 
 import { covers } from '../model/replaySpans'
 import { fineLifePoints } from './fineTracks3d'
@@ -112,54 +114,85 @@ export interface Tracks3d {
   allPoints(xuid: string): LifePoint[]
 }
 
+type Posture = ReturnType<typeof filmPosture>
+
+/** trackKey: a track's player key as everywhere else (`rosterLogic`): the xuid, or `bot:<name>`; '' for neither. */
+function trackKey(tr: ReplayDocumentReady['tracks'][number]): string {
+  return tr.xuid || (tr.bot ? botKey(tr.bot) : '')
+}
+
 export function buildTracks3d(doc: ReplayDocumentReady): Tracks3d {
-  const roster = new Map(doc.roster.map((r) => [r.xuid, r]))
+  // A player is keyed as everywhere else (`rosterLogic`): the xuid, or `bot:<name>` for a bot,
+  // which has none. Keyed by xuid alone, a bot had no player here and was never drawn (a film
+  // without match stats: 8 of its 10 players).
   const fps = framesPerSecond(doc)
   const lives = new Map<string, Life[]>()
   // Per slot, every published life, bots included (they have no xuid but they shoot).
   const bySlot = new Map<number, Life[]>()
-  for (const tr of doc.tracks) {
-    if (tr.points.length === 0) continue
+  const byT0 = (a: Life, b: Life) => a.t0 - b.t0
+  const addTrack = (tr: ReplayDocumentReady['tracks'][number]): Life | null => {
+    if (tr.points.length === 0) return null
     const life = prepareLife(tr)
-    bySlot.set(tr.slot, [...(bySlot.get(tr.slot) ?? []), life])
-    if (!tr.xuid) continue
-    const list = lives.get(tr.xuid) ?? []
+    let slotList = bySlot.get(tr.slot)
+    if (!slotList) bySlot.set(tr.slot, (slotList = []))
+    slotList.push(life)
+    const key = trackKey(tr)
+    if (!key) return life
+    let list = lives.get(key)
+    if (!list) lives.set(key, (list = []))
     list.push(life)
-    lives.set(tr.xuid, list)
+    return life
   }
-  for (const ls of lives.values()) ls.sort((a, b) => a.t0 - b.t0)
+  const indexTracks = (d: ReplayDocumentReady) => {
+    lives.clear()
+    bySlot.clear()
+    for (const tr of d.tracks) addTrack(tr)
+    for (const ls of lives.values()) ls.sort(byT0)
+  }
+  indexTracks(doc)
 
-  const crouchBySlot = new Map<number, ReturnType<typeof filmPosture>[]>()
-  for (const s of doc.stances) {
-    if (s.kind !== 'crouch') continue
-    const list = crouchBySlot.get(s.slot) ?? []
-    list.push(filmPosture(s, doc))
-    crouchBySlot.set(s.slot, list)
-  }
-  const crouching = (life: Life, f: number) =>
-    (crouchBySlot.get(life.slot) ?? []).some((s) => covers(s.interval, f) && f !== s.end)
+  const crouchBySlot = new Map<number, Posture[]>()
   // The eye drops crouched as in a slide: the union of the slot's two postures, merged once per
   // document, then read by binary search (`eye3d`).
   const eyeBySlot = new Map<number, EyeInterval[]>()
-  for (const s of doc.stances) {
-    if (s.kind !== 'crouch' && s.kind !== 'slide') continue
-    const film = filmPosture(s, doc)
-    const list = eyeBySlot.get(s.slot) ?? []
-    // The millisecond end is exclusive; without milliseconds, the end frame is inclusive.
-    list.push({ t0: film.t0, end: film.end ?? film.t1 + 1 })
-    eyeBySlot.set(s.slot, list)
+  /** indexStances builds the crouch and eye lists from `d.stances`. */
+  const indexStances = (d: ReplayDocumentReady) => {
+    crouchBySlot.clear()
+    eyeBySlot.clear()
+    for (const s of d.stances) {
+      if (s.kind !== 'crouch' && s.kind !== 'slide') continue
+      const film = filmPosture(s, d)
+      if (s.kind === 'crouch') {
+        const list = crouchBySlot.get(s.slot) ?? []
+        list.push(film)
+        crouchBySlot.set(s.slot, list)
+      }
+      const list = eyeBySlot.get(s.slot) ?? []
+      // The millisecond end is exclusive; without milliseconds, the end frame is inclusive.
+      list.push({ t0: film.t0, end: film.end ?? film.t1 + 1 })
+      eyeBySlot.set(s.slot, list)
+    }
+    for (const [slot, list] of eyeBySlot) eyeBySlot.set(slot, mergeIntervals(list))
   }
-  for (const [slot, list] of eyeBySlot) eyeBySlot.set(slot, mergeIntervals(list))
+  indexStances(doc)
+  const crouching = (life: Life, f: number) =>
+    (crouchBySlot.get(life.slot) ?? []).some((s) => covers(s.interval, f) && f !== s.end)
   const eyeEntry = EYE_IN_DURATION * fps
   const eyeExit = EYE_OUT_DURATION * fps
   const eyeDropFor = (slot: number, f: number) =>
     eyeDrop(eyeBySlot.get(slot) ?? NO_INTERVALS, f, eyeEntry, eyeExit)
 
-  const players = [...lives.keys()].map((xuid) => {
-    const r = roster.get(xuid)
-    return { xuid, name: r?.name || xuid, team: r?.team ?? -1 }
-  })
-  players.sort((a, b) => a.team - b.team || a.name.localeCompare(b.name))
+  const players: Player3d[] = []
+  const listPlayers = (d: ReplayDocumentReady) => {
+    const roster = new Map(d.roster.map((r) => [rosterEntryKey(r), r]))
+    players.length = 0
+    for (const xuid of lives.keys()) {
+      const r = roster.get(xuid)
+      players.push({ xuid, name: r?.name || xuid, team: r?.team ?? -1 })
+    }
+    players.sort((a, b) => a.team - b.team || a.name.localeCompare(b.name))
+  }
+  listPlayers(doc)
 
   return {
     players,
@@ -229,7 +262,7 @@ function prepareLife(tr: ReplayDocumentReady['tracks'][number]): Life {
   if (tr.fullRate) pts = fineLifePoints(tr.fullRate)
   const t0 = tr.startFrame ?? pts[0].t
   const t1 = tr.endFrame ?? pts[pts.length - 1].t
-  return { slot: tr.slot, t0, t1, pts, dist: lifeDistances(pts), shield: shieldSamplesOf(tr.points) }
+  return { slot: tr.slot, t0, t1, pts, dist: lifeDistances(pts), shield: shieldSamplesOf(vitalsOfLife(tr), tr.points) }
 }
 
 // The bracket `sampleLife` reads, rewritten on every call.

@@ -6,9 +6,12 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 )
 
-// TestModeFilters: each ranked mode activates its own labels; Slayer and an unknown name none.
+// TestModeFilters: each declared mode activates its own labels; Slayer and an undeclared mode
+// none. The neutral flag stand (ctf_neutral) is never activated: nothing declared tells One Flag
+// from CTF.
 func TestModeFilters(t *testing.T) {
 	h := mapvar.LabelHash
 	cases := []struct {
@@ -16,13 +19,14 @@ func TestModeFilters(t *testing.T) {
 		includes []int32
 		excludes []int32
 	}{
-		{"Ranked:Slayer", nil, nil},
+		{decfilm.ModeSlayer, nil, nil},
 		{"", nil, nil},
-		{"Ranked:CTF 5 Captures", []int32{h("ctf_include")}, []int32{h("ctf_exclude")}},
-		{"Quick Play:Neutral Flag", []int32{h("ctf_include"), h("ctf_neutral_include")}, []int32{h("ctf_exclude"), h("ctf_neutral_exclude")}},
-		{"Ranked:Strongholds", []int32{h("strongholds_include")}, []int32{h("strongholds_exclude")}},
-		{"Ranked:Oddball", []int32{h("oddball_include")}, []int32{h("oddball_exclude")}},
-		{"Ranked:King of the Hill", []int32{mapvar.LabelHashHillInclude}, nil},
+		{"Ranked:CTF 5 Captures", nil, nil}, // a display name decides nothing
+		{decfilm.ModeCTF, []int32{h("ctf_include")}, []int32{h("ctf_exclude")}},
+		{decfilm.ModeStrongholds, []int32{h("strongholds_include")}, []int32{h("strongholds_exclude")}},
+		{decfilm.ModeOddball, []int32{h("oddball_include")}, []int32{h("oddball_exclude")}},
+		{decfilm.ModeKOTH, []int32{mapvar.LabelHashHillInclude}, nil},
+		{decfilm.ModeTotalControl, []int32{h("totalcontrol_include")}, []int32{h("totalcontrol_exclude")}},
 	}
 	for _, c := range cases {
 		f := ModeFilters(c.mode)
@@ -40,5 +44,27 @@ func TestModeFilters(t *testing.T) {
 				t.Errorf("%q: exclude %d missing", c.mode, l)
 			}
 		}
+	}
+}
+
+// TestModesWithout: Solitude's Flag Delivery Plates (#2528, #2525) carry ctf_include and
+// flag_delivery: every mode but CTF lacks them, Slayer ("") among them; an unlabeled object is
+// created in every mode.
+func TestModesWithout(t *testing.T) {
+	plate := mapvar.Object{Labels: []int32{mapvar.LabelHash("ctf_include"), mapvar.LabelHash("flag_delivery")}}
+	got := ModesWithout(plate)
+	if len(got) != len(modeLabelStems) || got[0] != "" {
+		t.Fatalf("plate absent in %v", got)
+	}
+	for _, m := range got {
+		if m == decfilm.ModeCTF {
+			t.Fatalf("plate absent in CTF: %v", got)
+		}
+	}
+	if got := ModesWithout(mapvar.Object{}); got != nil {
+		t.Fatalf("unlabeled object absent in %v", got)
+	}
+	if ModeKey(decfilm.ModeSlayer) != "" || ModeKey(decfilm.ModeCTF) != decfilm.ModeCTF {
+		t.Fatalf("mode keys: %q %q", ModeKey(decfilm.ModeSlayer), ModeKey(decfilm.ModeCTF))
 	}
 }

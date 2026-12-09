@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * glowAnimation3d.ts — THE MOVING LIGHT of the map's self-lit surfaces: a holographic sign's
- * scrolling picture and flicker, a neon's pulse, a screen's scroll.
+ * scrolling picture and flicker, a neon's pulse, a screen's scroll. Weapon models and first-person
+ * rigs carry the same extras and are driven the same way (`driveModelGlow`).
  *
  * WHAT IS THE GAME'S. Only what a material's own animated parameters declare, at their rates and
  * amounts: the build reads them (himap `emissif_fonctions.go`) into the GLB's material extras
@@ -20,8 +21,10 @@
  */
 import * as THREE from 'three'
 
-import { glowLevel, imageGlowLevel } from './lighting'
+import { setMeterGlow } from './emitterMeter3d'
+import { emissionLevel } from './lighting'
 import { probeParts } from './probes3d'
+import { screenClock } from './screenFamily3d'
 
 /** A periodic sub-function: wave(frequence x input + phase), brought into [min, max]. */
 export interface GamePeriodic { onde: number; frequence: number; phase: number; min: number; max: number }
@@ -156,19 +159,10 @@ interface Entry {
   uv: [number, number, number, number]
 }
 
-/** The light a game color and force draw at in the view: what `glowOf` (mapModel) gives a still one. */
-function viewLight(color: THREE.Color, force: number, image: boolean, out: THREE.Color): number {
-  out.copy(color)
-  if (!image) return glowLevel(force)
-  const brightest = Math.max(out.r, out.g, out.b)
-  if (!(brightest > 0)) return 0
-  out.multiplyScalar(1 / brightest)
-  return imageGlowLevel(brightest * force)
-}
-
 /**
  * GlowAnimator: the animated self-lit materials of a model. `update(seconds)` writes each one's
- * state at that match time; `setEnabled(false)` restores the still light once.
+ * state at that match time, at the game's color x force (`emissionLevel`, what `glowOf` gives a
+ * still one); `setEnabled(false)` restores the still light once.
  */
 export class GlowAnimator {
   private readonly entries: Entry[] = []
@@ -185,14 +179,15 @@ export class GlowAnimator {
   /**
    * add registers a view material drawing the light of `source` (the GLB's material) with the
    * game's animated parameters `specs`. A texture whose uv moves gets its own copy (the GLB's may
-   * be shared), sharing the image.
+   * be shared), sharing the image. A light without a uv function leaves its texture's transform
+   * alone: a weapon's ammo counter (`ammoCounter3d`) moves that one itself.
    */
   add(material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, source: THREE.MeshStandardMaterial, specs: GlowAnimSpec[], image: boolean, seed: number): void {
     if (this.entries.some((e) => e.material === material)) return
     // The light's picture: an additive material's map, a lit one's emissive map.
     const basic = material instanceof THREE.MeshBasicMaterial
-    let texture = basic ? material.map : (material as THREE.MeshStandardMaterial).emissiveMap
-    if (texture && specs.some((s) => s.cible === 'uv')) {
+    let texture = specs.some((s) => s.cible === 'uv') ? (basic ? material.map : (material as THREE.MeshStandardMaterial).emissiveMap) : null
+    if (texture) {
       texture = texture.clone()
       if (basic) material.map = texture
       else (material as THREE.MeshStandardMaterial).emissiveMap = texture
@@ -250,6 +245,8 @@ export class GlowAnimator {
   /** update writes every material's state at match `seconds`; nothing while disabled. */
   update(seconds: number): void {
     if (!this.enabled) return
+    // The screens' scanline panning reads match time off this shared uniform (screenFamily3d).
+    screenClock.value = seconds
     for (const e of this.entries) this.write(e, glowStateAt(e.specs, e.uv, seconds, e.seed))
   }
 
@@ -266,7 +263,10 @@ export class GlowAnimator {
 
   private write(e: Entry, s: GlowState): void {
     const color = s.color ? this.tint.setRGB(s.color[0], s.color[1], s.color[2]) : e.color
-    const level = viewLight(color, e.force * s.force, e.image, this.scratch)
+    this.scratch.copy(color)
+    const level = emissionLevel(e.force * s.force)
+    // The drawn light is the game's radiance, so the exposure meter reads it as it is (emitterMeter3d).
+    setMeterGlow(e.material, 1)
     if (e.material instanceof THREE.MeshBasicMaterial) e.material.color.copy(this.scratch).multiplyScalar(level)
     else {
       e.material.emissive.copy(this.scratch)
@@ -277,4 +277,32 @@ export class GlowAnimator {
       e.texture.offset.set(s.uv[2], s.uv[3])
     }
   }
+}
+
+/** emitsLight: a glTF material that carries its own light (an emissive color at a positive strength, `mapModel.emits`). */
+function emitsLight(m: THREE.MeshStandardMaterial): boolean {
+  return m.emissive.getHex() !== 0 && m.emissiveIntensity > 0
+}
+
+/**
+ * driveModelGlow gives the self-lit materials of a weapon model or a first-person rig (`root`, as
+ * GLTFLoader parsed it) the light a map surface gets: the still light is the game's color x force
+ * (`emissionLevel`, the rule `mapModel.glowOf` applies), and a light the game animates
+ * (`extras.emissionAnim`) is registered on `animator`, which the model's owner ticks on match time
+ * (`ReplayScene3d.animateGlow`). The view draws the GLB's own material, so each material is its
+ * own source. Returns how many materials it registered.
+ */
+export function driveModelGlow(root: THREE.Object3D, animator: GlowAnimator): number {
+  const before = animator.size
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!(m instanceof THREE.MeshStandardMaterial) || !emitsLight(m)) continue
+      m.emissiveIntensity = emissionLevel(m.emissiveIntensity)
+      const extras = m.userData as { emissionAnim?: unknown; emissionImage?: boolean; id?: number }
+      const specs = readGlowAnim(extras)
+      if (specs) animator.add(m, m, specs, extras.emissionImage === true, extras.id ?? 0)
+    }
+  })
+  return animator.size - before
 }

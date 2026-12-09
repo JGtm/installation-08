@@ -1,0 +1,508 @@
+{
+  "$comment": "Reference index for `node tools/theater.mjs compare <key>`. Each key maps to a list of references: a real-game video frame or image, each with an optional `ours` block naming the matching moment in our own viewer. See CLAUDE.md 'Visual changes' and the theater skill. Never invent a timestamp; an entry whose `ours` moment is a guess carries `unsure: true`.",
+  "shock-rifle.idle-arcs": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\shock-rifle\\01-idle-arcs-game-left-ours-right.png",
+      "crop": [
+        0,
+        0,
+        628,
+        462
+      ],
+      "note": "LEFT half of this image is Halo Infinite in-game theater: large bright blue arcs over the coil housing plus a blue glow across the housing (the image's RIGHT half, our own old render, is cropped out here since this key's own `ours` block supplies our current frame).",
+      "ours": {
+        "match": "2b58d3c0-795e-4f5f-be90-f2c4e8164637",
+        "t": 52.76,
+        "follow": "TasteThePainbow",
+        "view": "1st"
+      }
+    }
+  ],
+  "shock-rifle.shape-port-before-after": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\shock-rifle\\02-ours-before-after-shape-port.jpg",
+      "note": "Our own before/after the emission-shape port (d1657570), not real-game footage: I08 onyx/pkg before (old shape model) and after, Recharge match 2b58d3c0 at approximately 51.7 s and 52.8 s respectively. Kept for history; use shock-rifle.idle-arcs for the real-game comparison.",
+      "unsure": true
+    }
+  ],
+  "recharge.rain-bridge": [
+    {
+      "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\tours\\recharge_tour.mp4",
+      "t": 116,
+      "note": "Rain from the broken skylight seen from the bridge: thin, long, near-vertical, see-through streaks, falling (Jordan: only visible here, too small elsewhere). Jordan's own side-by-side: P:\\software\\infinite-library\\references\\jordan\\recharge-rain\\02-bridge-game-left-ours-right.png.",
+      "ours": {
+        "match": "2b58d3c0-795e-4f5f-be90-f2c4e8164637",
+        "t": 124,
+        "follow": "TasteThePainbow",
+        "view": "1st",
+        "unsure": true
+      }
+    }
+  ],
+  "recharge.battery-screen": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\recharge-screens\\02-battery-screen-game-left-ours-right.png",
+      "crop": [
+        0,
+        0,
+        440,
+        685
+      ],
+      "note": "Battery rack screen: red MAINTENANCE REQUIRED / RESTARTING SYSTEM (level effect 0x1eb92673 sprites over the 170fd0e8 plate). Left half of Jordan's side-by-side.",
+      "ours": {
+        "match": "2b58d3c0-795e-4f5f-be90-f2c4e8164637",
+        "t": 48,
+        "follow": "TasteThePainbow",
+        "view": "1st",
+        "unsure": true
+      }
+    }
+  ],
+  "recharge.workbench-screens": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\recharge-screens\\01-workbench-screens-game-left-ours-right.png",
+      "crop": [
+        0,
+        0,
+        445,
+        501
+      ],
+      "note": "Two wall screens, SYSTEM BOOTING / UNSC WORKBENCH v10.2, glowing blue-white. Left half of Jordan's side-by-side; ours moment not located yet.",
+      "unsure": true
+    }
+  ],
+  "grapple.weapon-pad": [
+    {
+      "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\tours\\recharge_tour.mp4",
+      "t": 41.7,
+      "note": "Recharge tour footage of the grapple weapon pad.",
+      "ours": {
+        "match": "2b58d3c0-795e-4f5f-be90-f2c4e8164637",
+        "t": 50,
+        "follow": "TasteThePainbow",
+        "view": "1st"
+      }
+    }
+  ],
+  "translocator.arrival": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\translocator\\translocator_film_example.mp4",
+      "t": 70,
+      "note": "Translocator arrival, Live Fire custom game in-game theater; this film also shows a grenade on a grenade pad being shot and blowing up.",
+      "ours": {
+        "match": "41be1009-fbb3-4fa8-8244-accb27531ca1",
+        "t": 52.9,
+        "follow": "TasteThePainbow",
+        "view": "3rd"
+      }
+    }
+  ],
+  "translocator.beam-equipment-arm": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\translocator\\01-beam-equipment-effect-on-arm.png",
+      "note": "Beam equipment effect on the arm (first person, at deploy)."
+    }
+  ],
+  "translocator.beacon": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\translocator\\02-beacon.png",
+      "note": "The beacon (deploy orb: orange ring, blue core)."
+    }
+  ],
+  "translocator.beacon-out-screen": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\translocator\\03-first-person-hud-while-beacon-out.png",
+      "note": "First-person HUD effects while the beacon is out (orange streaks, purple dot grids at the screen edges).",
+      "ours": {
+        "match": "41be1009-fbb3-4fa8-8244-accb27531ca1",
+        "t": 49.85,
+        "follow": "TasteThePainbow",
+        "view": "1st"
+      }
+    }
+  ],
+  "translocator.translocating-away": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\translocator\\04-translocating-away-immediate.png",
+      "note": "Immediate effect when translocating away (first person)."
+    }
+  ],
+  "translocator.arriving-next-frame": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\translocator\\05-arriving-next-frame.png",
+      "note": "The next frame, arriving at the destination."
+    }
+  ],
+  "translocator.beam-from-arrival": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\translocator\\06-beam-from-arrival.png",
+      "note": "The beam viewed from the arrival, facing where you came from."
+    }
+  ],
+  "translocator.beam-free-cam": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\translocator\\07-beam-free-cam.png",
+      "note": "Another beam view (free camera)."
+    }
+  ],
+  "translocator.beaming-away-free-cam": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\translocator\\08-beaming-away-free-cam.png",
+      "note": "Beaming away (free camera)."
+    }
+  ],
+  "grenade.frag-throw": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\equipment\\frag-grenade\\frag-grenade-spartan-throwing.png",
+      "note": "M9 frag grenade throw pose (Halopedia HINF_Frag_Toss.png). No in-game Infinite detonation or trail reference exists yet anywhere checked (see references/web/grenades/README.md) - frag matters most of the four types, so this is the track's top capture request for Jordan's inbox.",
+      "unsure": true
+    }
+  ],
+  "grenade.plasma-throw": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\equipment\\plasma-grenade\\plasma-grenade-sangheili-throwing.png",
+      "note": "Plasma grenade throw pose. No stick or detonation reference found (see references/web/grenades/README.md).",
+      "unsure": true
+    }
+  ],
+  "grenade.spike-trail": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\equipment\\spike-grenade\\spike-grenade-midair.png",
+      "note": "Spike grenade mid-flight (Halopedia HINF_SpikeGrenade_1.png)."
+    }
+  ],
+  "grenade.spike-stick": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\equipment\\spike-grenade\\spike-grenade-stuck-surface.png",
+      "note": "Spike grenade stuck to a surface (Halopedia HINF_SpikeGrenade_2.png)."
+    }
+  ],
+  "grenade.spike-detonation": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\equipment\\spike-grenade\\spike-grenade-exploding-2.png",
+      "note": "Spike grenade detonation (Halopedia HINF_SpikeGrenade_4.png); -exploding-1.png (HINF_SpikeGrenade_3.png) is an earlier frame of the same blast."
+    }
+  ],
+  "grenade.dynamo-effect": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\equipment\\dynamo-grenade\\dynamo-grenade-effect-multiple-targets.png",
+      "note": "Dynamo grenade's active disabling effect reaching several targets. A clean isolated 'arming' frame (placed, not yet pulsing) was not found; see references/web/grenades/README.md.",
+      "unsure": true
+    }
+  ],
+  "reticle.hip-baseline": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\hit-markers-reticle\\reticle-clean-baseline.png",
+      "note": "Default hip reticle, no target in range."
+    }
+  ],
+  "reticle.smartlink-scope": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\hit-markers-reticle\\smartlink-scope.png",
+      "note": "Smart-Link (zoom) scope view; generic/unlabeled weapon, best available ADS reference until a per-weapon one is captured."
+    }
+  ],
+  "reticle.br75-hip": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\weapons\\br75-battle-rifle\\br75-hud-firstperson.png",
+      "note": "BR75 Battle Rifle first-person HUD (hip)."
+    }
+  ],
+  "reticle.commando-hip": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\weapon-grenade-hud\\vk78-first-person.png",
+      "note": "VK78 Commando first-person view."
+    }
+  ],
+  "reticle.m41-hip": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\weapon-grenade-hud\\mk-vi-hud.png",
+      "note": "M41 SPNKr hip reticle: ring with gaps, side ticks, 40/RL labels, five bars spaced a x 0.09 (a cone of about 212 units). Side by side with ours: P:\\software\\infinite-library\\references\\jordan\\reticles\\15-m41-hip-game-left-ours-right.png."
+    }
+  ],
+  "reticle.hit-tick": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\2_medium_distance_kills.mp4",
+      "t": 1.1,
+      "note": "MA40 hit tick on target, frames 33-34 (1.100-1.133 s): four single tapered lines on the diagonals from the cone's circle (about 35 units) to about 63-70, gone by frame 35. Frames: P:\\software\\infinite-library\\references\\jordan\\reticles\\01-ma40-hit-ticks-f33-35-f47-49-grid10px.png, 02 (strip), 03 (ours)."
+    },
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\2_medium_distance_kills.mp4",
+      "t": 1.567,
+      "note": "MA40 hit tick while the reticle is white (frames 47-48): the white other-hit tint."
+    }
+  ],
+  "reticle.kill-marker": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\2_medium_distance_kills.mp4",
+      "t": 2.967,
+      "note": "MA40 kill, frames 89-100: four thin red additive lines from about 130 units closing on the reticle in about 200 ms, the X-shaped red burst (bitm eb1ce02e) fading by about 330-400 ms, the killing shot's white hit tick on frame 89. Frames: P:\\software\\infinite-library\\references\\jordan\\reticles\\04-ma40-kill-marker-f89-100.png, 05 (grid), 06 (ours)."
+    },
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\2_medium_distance_kills.mp4",
+      "t": 5.867,
+      "note": "MA40 kill 2, frames 176-190 (to the clip's end)."
+    }
+  ],
+  "reticle.scoped-kill": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\scoped_shield_break_kill.mp4",
+      "t": 0.6,
+      "note": "S7 scoped kill, frame 18: a small hit tick around the scope reticle; the death effect whitens the screen, no kill marker visible (undetermined). Frames: P:\\software\\infinite-library\\references\\jordan\\reticles\\12-s7-scoped-kill-f16-23.png."
+    }
+  ],
+  "reticle.sidekick-hip": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\weapon-grenade-hud\\mk-vi-hud.png",
+      "note": "Not the Sidekick: this is the M41 SPNKr hip reticle (\"40\" and \"RL\" labels, five center bars). Kept under this key for history; use reticle.m41-hip."
+    }
+  ],
+  "shield.broken-arcs-closeup": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\shield-break-effect\\shield-break-arcs-closeup.png",
+      "note": "Depleted shield, magenta electric arcs crackling across the armor plates, close up. Best reference for this item."
+    }
+  ],
+  "shield.broken-arcs-wide": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\shield-break-effect\\shield-break-arcs-wide.png",
+      "note": "Same break as shield.broken-arcs-closeup, wider shot for scale/falloff."
+    }
+  ],
+  "shield.break-burst": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\shield-break-effect\\shield-break-burst.png",
+      "note": "The magenta particle burst at the moment the shield fails (the 'hit flare' equivalent)."
+    }
+  ],
+  "shield.overshield-reference": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\shield-health-bar\\overshield-hud.png",
+      "note": "Overshield, not the base personal shield - kept for context only, do not treat as the baseline hex pattern. No intact-shield hex-pattern reference was found; see references/web/players/README.md.",
+      "unsure": true
+    }
+  ],
+  "hud.flag-lit": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\hud\\01-game-flag-in-play-lit-pink.png",
+      "note": "CTF flag carried/in-play, lit pink. Jordan's own capture."
+    }
+  ],
+  "hud.koth-zone-wall": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\hud\\02-game-hill-zone-walls-green.png",
+      "note": "King of the Hill zone wall, green (owned by your team). Jordan's own capture."
+    }
+  ],
+  "hud.strongholds-zone": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\scoreboard-objective-markers\\strongholds-zone-markers-abc.png",
+      "note": "Strongholds zone mid-capture (red 'CAPTURE' state, A/B/C diamond markers, hex-pattern zone floor); also shows a reticle on a dying enemy with shield-break arcs in the same frame."
+    }
+  ],
+  "hud.ctf-marker": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\scoreboard-objective-markers\\ctf-flag-marker-and-waypoint.png",
+      "note": "CTF flag marker and waypoint."
+    }
+  ],
+  "hud.scoreboard-full": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\scoreboard-objective-markers\\full-scoreboard-ctf-intermission.png",
+      "note": "Full post-match scoreboard, both teams, all 8 players."
+    }
+  ],
+  "hud.killfeed": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\hud\\kill-feed\\kill-feed-ping-and-kill-entries.png",
+      "note": "Kill feed stack: ping-callout lines and a real kill line sharing one feed/style."
+    }
+  ],
+  "hud.death-cam": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\hud\\03-death-cam\\f-013.jpg",
+      "note": "Halo Infinite, Jordan's capture death_cam_quick.mp4 (High settings, Live Fire, TasteThePainbow killed by 343 Cliffton), 1.2 s: the camera has left the head and trails the victim's own ragdoll (blue outline, bottom right) as it is thrown; frames at 10 fps in 03-death-cam\\ (README there).",
+      "ours": {
+        "match": "d2d08aa2-6c94-4693-95c3-429b94feeff0",
+        "t": 63.2,
+        "follow": "Trippy",
+        "view": "1st"
+      },
+      "unsure": true
+    },
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\hud\\03-death-cam\\f-030.jpg",
+      "note": "Same capture, 2.9 s: the settled death camera, low behind the body lying at bottom center, looking slightly down at it, the room and the killer beyond.",
+      "ours": {
+        "match": "d2d08aa2-6c94-4693-95c3-429b94feeff0",
+        "t": 64.8,
+        "follow": "Trippy",
+        "view": "1st"
+      },
+      "unsure": true
+    }
+  ],
+  "frag.first-person-far": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\simple_frag.mp4",
+      "t": 6.9,
+      "note": "Frag blast several units away in first person (detonation at about 6.6 s): orange fireball with white spark streaks and dark smoke at its side. Smoke still shows at 7.7 s (+1.1 s) as the view turns. Forge grid room, not a film we hold.",
+      "ours": {
+        "match": "d2d08aa2-6c94-4693-95c3-429b94feeff0",
+        "t": 61.8,
+        "follow": "Pznguin",
+        "view": "1st",
+        "unsure": true
+      }
+    },
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\simple_frag.mp4",
+      "t": 7.3,
+      "note": "The same far blast at +0.7 s: the fireball gone, a dark grey cloud rising. Ours: Pznguin's view of detonation/projectile/17 (61.51 s); his distance to it is not measured.",
+      "ours": {
+        "match": "d2d08aa2-6c94-4693-95c3-429b94feeff0",
+        "t": 62.2,
+        "follow": "Pznguin",
+        "view": "1st",
+        "unsure": true
+      }
+    }
+  ],
+  "frag.first-person-close": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\simple_frag.mp4",
+      "t": 2.33,
+      "note": "Frag blast close in first person (detonation at about 2.0 s): fireball and dark smoke, the scorch already under it. No matching moment in our films located yet.",
+      "unsure": true
+    }
+  ],
+  "frag.scorch": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\simple_frag.mp4",
+      "t": 4,
+      "note": "The Frag's scorch (decal system 49b21946, albedo d0f6b117) on the floor about 2 s after the close blast: a dark starburst, still there at 5.7 s. No matching moment in our films located yet; on our side it is any ground Frag blast seconds later.",
+      "unsure": true
+    }
+  ],
+  "frag.third-person": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\frag_grenade_second_angle.mp4",
+      "t": 8.3,
+      "note": "Theater, third person beside a wall: the blast plays from 8.1 s (before it, the film is paused on the detonation's first frame: the huge pink distortion sphere and the flash). Fireball with sparks and dark smoke. Our framing is the event finder's clip of a Frag detonation, which the compare schema cannot name.",
+      "unsure": true
+    },
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\frag_grenade_second_angle.mp4",
+      "t": 9.4,
+      "note": "The same blast at +1.3 s: a large grey cloud still hanging (the lit smoke's data lifespan is 1.5 s).",
+      "unsure": true
+    }
+  ],
+  "frag.fireball-frozen": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\close_up_frag_with_shield_damage_time_freeze.mp4",
+      "t": 3,
+      "note": "Theater paused mid-blast, the camera moving around it: the fireball's size and shape against a Spartan (from about 4.5 s a Spartan stands beside it), sparks, and smoke at its base.",
+      "unsure": true
+    }
+  ],
+  "shield.hit-held-close": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\players\\01-hit-held-close-hex.png",
+      "note": "A hit held on a close enemy (theater paused): the hex net over the whole body, thin saturated magenta lines and darker coarse cells, armor reading through, crisp thin rim, no bloom halo; no pixel near white over the chest. No matched moment of ours yet (a close third-person hit on an enemy with shields above zero). (Cut from P:\\software\\infinite-library\\references\\jordan\\inbox\\damaged_shield_close.mp4 at 3.5 s.)"
+    }
+  ],
+  "shield.break-sequence": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\players\\02-break-sequence-11.5-11.8s.png",
+      "note": "The break at medium range, 2 x 2 at 11.5, 11.6, 11.7, 11.8 s: a soft pink sphere, hex-lattice fragments thrown out with a white-pink silhouette, the silhouette glow, then the armor's own colors with drifting motes. Ours: the ledger's shieldBreak/7 on d2d08aa2 (Lqgend breaks at 42.37 s), a different player, distance and team color. (Cut from P:\\software\\infinite-library\\references\\jordan\\inbox\\damaged_shield_close.mp4 at 11.5 s.)",
+      "ours": {
+        "match": "d2d08aa2-6c94-4693-95c3-429b94feeff0",
+        "t": 42.37,
+        "follow": "Kuhlect",
+        "view": "3rd"
+      },
+      "unsure": true
+    }
+  ],
+  "shield.depleted-arcs-close": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\players\\03-depleted-arcs-close.png",
+      "note": "The depleted state close up: dozens of bright saturated magenta arcs lying on the armor surfaces at once. (Cut from P:\\software\\infinite-library\\references\\jordan\\inbox\\grapple_harpoon_and_close_shield_break.mp4 at 5.6 s.)"
+    }
+  ],
+  "shield.recharge-close": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\players\\04-recharge-hex-close.png",
+      "note": "The recharge about 0.4 s in: the whole body saturated magenta, hex net clearly visible, armor faint, no white; it fades evenly over about 1.5 s (players\\06-arcs-to-recharge-10fps-sheet.jpg). (Cut from P:\\software\\infinite-library\\references\\jordan\\inbox\\grapple_harpoon_and_close_shield_break.mp4 at 8 s.)"
+    }
+  ],
+  "outline.enemy-rest": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\jordan\\players\\05-enemy-outline-rest.png",
+      "note": "An enemy at rest, close: almost no outer outline, at most a faint 1 to 2 px soft edge. The armor's magenta is the enemy armor color. (Cut from P:\\software\\infinite-library\\references\\jordan\\inbox\\enemy_outline_no_damage.mp4 at 0.5 s.)"
+    }
+  ],
+  "outline.enemy-distance": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\red_.9_outline_distant_to_close.mp4",
+      "t": 27,
+      "note": "First-person play view (1920x1080, 59 fps), Enemy UI Color Vermilion (red), Outline Thickness 0.9, enemies walking from far to close (the whole clip, 0 to 38 s). At 27 s the right enemy is about 110 px tall (about 7.8 u at 78 degrees horizontal FOV, INFERRED): its outline is one pixel, pinkish over the gray wall (186, 107, 115 on 128, 130, 130); at 33 s, about 1 u, still one pale pink pixel along the helmet. The video's 4:2:0 chroma spreads a 1 px colored line over 2 px: read widths from luma. The game's enemy style (ostd d9b0ab9a) predicts one pixel at every distance at 1080 lines.",
+      "ours": { "match": "d2d08aa2-6c94-4693-95c3-429b94feeff0", "t": 31.1, "follow": "Taulek", "view": "1st", "unsure": true }
+    }
+  ],
+  "plasma.stuck-glow": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\sticky_stuck.mp4",
+      "t": 1.2,
+      "note": "Plasma grenade stuck (it sticks at about 0.67 s): a blue-white point with a purple halo pulsing until about 1.83 s. Ours: the detonation-started effect 20842fec from the stick (drawGrenadeStarted). No matching moment in our films located yet.",
+      "unsure": true
+    }
+  ],
+  "plasma.detonation": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\sticky_stuck.mp4",
+      "t": 2,
+      "note": "Plasma detonation (about 1.85 s): a white-blue flash filling the view, then blue plasma wisps, gone by about 2.5 s. Ours: airborne 2ed0110d, on the ground the surface effect 77aca3ab.",
+      "unsure": true
+    }
+  ],
+  "spike.detonation-far": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\distant_spike_stick.mp4",
+      "t": 2.8,
+      "note": "Spike thrown with a red-pink trail, stuck with a red glow, detonating at about 2.67 s: a pink-white flash with red-white streaks, a peach cloud, then grey smoke lingering over 1 s. Ours: the surface effects 62830502 and ab351e9c, scorch 49b21946.",
+      "unsure": true
+    }
+  ],
+  "spike.wall-and-floor": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\wall_and_floor_spikes.mp4",
+      "t": 1.9,
+      "note": "Spike on a wall detonating at about 1.75 s, its scorch on the wall; a second Spike stuck on the floor at about 3.5 s detonates at about 4.75 s with a floor scorch. Ours stamps scorches only on a surface below the blast (decals cast downward), so the wall scorch is missing.",
+      "unsure": true
+    }
+  ],
+  "dynamo.armed-field": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\dynamos.mp4",
+      "t": 7,
+      "note": "Dynamo lying on the floor by the green pad, 6.0-8.0 s: lightning arcs about 1-2 m around a bright blue core, then the blast at about 8.0 s. Ours: the flight effect c2a02d49 (events 2 and 4 from 0.65 s after the throw) until the film's detonation, about 3.07 s after the throw. Match moment: ec3a25f8 projectile/7 (throw 44.22 s, blast 47.29 s).",
+      "unsure": true
+    },
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\dynamos.mp4",
+      "t": 12.5,
+      "note": "A closer Dynamo, 11.8-13.2 s: several long branching bolts at once, some reaching meters from the core, then the blast at about 13.2 s.",
+      "unsure": true
+    }
+  ],
+  "dynamo.detonation": [
+    {
+      "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\dynamos.mp4",
+      "t": 13.4,
+      "note": "Dynamo blast: a brief orange-white flash, then a grey puff with dark chunks, gone by about 13.9 s (and 8.0-8.6 s for the far one). Ours: e44e60c3 (flash 3b034390, puff 31ad75ac, chunks 323ad2b0); its generator dd02e9b2 (shader f45bd0ca) is not exported. Match moment: ec3a25f8 detonation/projectile/7 at 47.29 s.",
+      "unsure": true
+    }
+  ]
+}

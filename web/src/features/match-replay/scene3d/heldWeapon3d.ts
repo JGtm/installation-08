@@ -27,12 +27,19 @@ export interface HeldWeapon3d {
 export class HeldWeapons3d {
   private frame = Number.NaN
   private readonly cache = new Map<number, HeldWeapon3d | null>()
-  private readonly doc: ReplayDocumentReady
+  private doc: ReplayDocumentReady
   private readonly locale: () => ReplayLocale
 
   constructor(doc: ReplayDocumentReady, locale: () => ReplayLocale) {
     this.doc = doc
     this.locale = locale
+  }
+
+  /** setDocument: a later document of the match (the live path): read from it, the frame's cache dropped. */
+  setDocument(doc: ReplayDocumentReady): void {
+    this.doc = doc
+    this.cache.clear()
+    this.frame = Number.NaN
   }
 
   at(slot: number, frame: number): HeldWeapon3d | null {

@@ -208,3 +208,57 @@ func TestIndexWithoutShieldHitIsStale(t *testing.T) {
 		t.Error("an index of the previous schema reads as current")
 	}
 }
+
+func TestGeneratorColors(t *testing.T) {
+	reg := func(v ...float32) []byte {
+		b := make([]byte, postConstantStride)
+		for k, x := range v {
+			binary.LittleEndian.PutUint32(b[4*k:], math.Float32bits(x))
+		}
+		return b
+	}
+	// Register 0's x holds the table offset as uint bits (4: one function record, registers 1-4).
+	props := make([]byte, postConstantStride)
+	binary.LittleEndian.PutUint32(props, 4)
+	for r := 1; r <= 4; r++ {
+		props = append(props, reg()...)
+	}
+	props = append(append(props, reg(0.9, 0.8, 0.1)...), reg(0.2, 0.3, 0.4)...)
+	got, err := generatorColors(props)
+	if err != nil || len(got) != 2 || got[0] != [3]float32{0.9, 0.8, 0.1} || got[1] != [3]float32{0.2, 0.3, 0.4} {
+		t.Fatalf("table %v, %v", got, err)
+	}
+	binary.LittleEndian.PutUint32(props, 40)
+	if _, err := generatorColors(props); err == nil {
+		t.Error("an offset past the registers reads")
+	}
+	if got, err := generatorColors(nil); err != nil || len(got) != 0 {
+		t.Errorf("empty buffer: %v, %v", got, err)
+	}
+	// A constant color: y with bit 21 set, w's low bits the table entry (From 1, To 2).
+	c := make([]byte, generatorConstantsSize)
+	copy(c[32:], reg(0, float32(1<<21), 0, float32(1|2<<3)))
+	col := generatorColor(c, 32, nil)
+	if col.Constant == nil || col.From != 1 || col.To != 2 {
+		t.Errorf("color %+v", col)
+	}
+}
+
+// TestGeneratorPropertyCombine: a function property whose z & 3 multiplies its curve by a second
+// input (the health pass's intensities, efge 89f05d91: curve of effectScaleA times effectScaleA)
+// keeps its curve and names the operation and the input; an unknown operation is not read.
+func TestGeneratorPropertyCombine(t *testing.T) {
+	c := make([]byte, 16)
+	put := func(off int, v float32) { binary.LittleEndian.PutUint32(c[off:], math.Float32bits(v)) }
+	// Function 0, input 7 (effectScaleA), multiplied (2) by input 7.
+	put(8, float32(uint32(0<<17|7<<2|2)))
+	put(12, float32(uint32(7<<17)))
+	p := generatorProperty(c, 0, hitProperties(), generatorInputs[:])
+	if p.Input != "effectScaleA" || p.Curve == nil || p.Combine != 2 || p.CombineInput != "effectScaleA" {
+		t.Fatalf("combined property %+v", p)
+	}
+	put(8, float32(uint32(0<<17|7<<2|3)))
+	if p := generatorProperty(c, 0, hitProperties(), generatorInputs[:]); p.Curve != nil || p.Combine != 0 {
+		t.Fatalf("operation 3 read: %+v", p)
+	}
+}

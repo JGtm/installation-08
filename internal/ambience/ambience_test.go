@@ -133,7 +133,7 @@ func TestZoneLoopsReadsThePalette(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []zoneLoop{{Zone: 0, Loop: 0xA}, {Zone: 1, Loop: 0xB}, {Zone: 3, Loop: 0xB}}
+	want := []zoneLoop{{Zone: 0, Loop: 0xA, HasRank: true}, {Zone: 1, Loop: 0xB, HasRank: true}, {Zone: 3, Loop: 0xB, HasRank: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("zones %+v, want %+v", got, want)
 	}

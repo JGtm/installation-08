@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 )
 
 // GroupeArme : le groupe des tags d'arme.
@@ -37,6 +38,18 @@ type Arsenal struct {
 	// surfaceCote (LOCAL-CHANGE (infinite-theater-3d)): la cote de lecture des surfaces dures
 	// des armes et des rigs, posee par SurfaceCote. Zero = coteSurface (256).
 	surfaceCote int
+	// assetCache (LOCAL-CHANGE (infinite-theater-3d, onyx)): les assets de geometrie decodes,
+	// memoises par id de modele rendu pour le chemin des vehicules (poseModeleMonte). Un build qui
+	// pose le meme modele plusieurs fois (un chassis et ses variantes, un chassis et le tourneau
+	// qu'il porte) ne le decode qu'une fois : chaque id porte un assetEntry dont un sync.Once fait
+	// le decode, et assetMu ne protege que le tableau (la recherche et l'insertion), pas le decode.
+	// ResetAssetCache vide le tableau quand le pas des vehicules s'acheve.
+	assetMu    sync.Mutex
+	assetCache map[uint32]*assetEntry
+	// regionsForcees (LOCAL-CHANGE (infinite-theater-3d, onyx), sight_regions.go): per weapon, the
+	// region permutations its sight draws on its model over its variant's, set by ForceRegions
+	// before the build and read only afterwards.
+	regionsForcees map[uint32]VarianteModele
 }
 
 // SurfaceCote (LOCAL-CHANGE (infinite-theater-3d)) : la cote de lecture des surfaces dures
@@ -45,10 +58,18 @@ func (a *Arsenal) SurfaceCote(cote int) { a.surfaceCote = cote }
 
 // OuvreArsenal ouvre les index de geometrie et de materiaux du module de carte `cheminModule`.
 func OuvreArsenal(racineDeploy, cheminModule string) (*Arsenal, error) {
+	return OuvreArsenalAvec(racineDeploy, cheminModule)
+}
+
+// OuvreArsenalAvec (LOCAL-CHANGE (infinite-theater-3d)) is OuvreArsenal with `extra` modules put
+// first on the geometry index: the Forge definitions module (`any\globals\forge`), whose object
+// tags (`bloc`) the Forge object effects resolve to their render model and markers.
+func OuvreArsenalAvec(racineDeploy, cheminModule string, extra ...string) (*Arsenal, error) {
 	chemins, err := GeometrySearchPathMonde(racineDeploy, cheminModule)
 	if err != nil {
 		return nil, err
 	}
+	chemins = append(append([]string{}, extra...), chemins...)
 	geo, err := NewModuleIndex(chemins...)
 	if err != nil {
 		return nil, fmt.Errorf("geometry index: %w", err)
@@ -80,29 +101,18 @@ func (a *Arsenal) Vehicule(ctx context.Context, vehi uint32) (*MaillageMonde, er
 	return a.objet(ctx, vehi, GroupeVehi)
 }
 
-// MarqueursVehicule returns named markers in the vehicle model's frame.
-// LOCAL-CHANGE (infinite-theater-3d): place replay occupants on the game's seat markers.
-func (a *Arsenal) MarqueursVehicule(ctx context.Context, vehi uint32, noms map[uint32]bool) ([]MarqueurArme, error) {
-	if g, _, ok := a.geo.Lookup(vehi); !ok || g != GroupeVehi {
-		return nil, fmt.Errorf("%w: %08x is not a vehicle", ErrSansModele, vehi)
-	}
-	raw, err := a.geo.Extract(vehi)
-	if err != nil {
-		return nil, err
-	}
-	mode, group, ok := RefModeleVehicule(ctx, a.geo, raw)
-	if !ok || group != GroupeMode {
-		return nil, ErrSansModele
-	}
-	return a.MarqueursDuModele(mode, noms)
-}
-
 // objet rend le maillage du modele de l'objet `id`, un tag du groupe `groupe` (arme, projectile).
 func (a *Arsenal) objet(ctx context.Context, id uint32, groupe string) (*MaillageMonde, error) {
+	return a.objetVariante(ctx, id, groupe, varianteDefaut)
+}
+
+// objetVariante is objet in the model variant `variante`.
+// LOCAL-CHANGE (infinite-theater-3d): split from objet for VehiculeVariante.
+func (a *Arsenal) objetVariante(ctx context.Context, id uint32, groupe string, variante uint32) (*MaillageMonde, error) {
 	if g, _, ok := a.geo.Lookup(id); !ok || g != groupe {
 		return nil, fmt.Errorf("%w: %08x is not a %q tag", ErrSansModele, id, groupe)
 	}
-	mp := modeleDuPlacement(ctx, a.geo, id, varianteDefaut)
+	mp := modeleDuPlacementForce(ctx, a.geo, id, variante, a.regionsForcees[id]) // LOCAL-CHANGE (onyx): sight_regions.go
 	if mp == nil {
 		return nil, fmt.Errorf("%w : %08x", ErrSansModele, id)
 	}

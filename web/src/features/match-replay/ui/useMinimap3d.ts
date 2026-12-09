@@ -17,8 +17,13 @@ export const MINIMAP_KEY = 'replay-3d-minimap'
 /** The keys that show or hide it, Caps Lock included. */
 const MINIMAP_KEYS = new Set(['n', 'N'])
 
-export function useMinimap3d(sceneRef: RefObject<ReplayScene3d | null>, ready: boolean): void {
-  const [on, toggle] = usePersistedFlag(MINIMAP_KEY, true)
+/**
+ * `suppressed`: hidden whatever the preference, which stays as it was (the broadcast control
+ * window's overview is on screen: the corner one would repeat it in the output picture).
+ */
+export function useMinimap3d(sceneRef: RefObject<ReplayScene3d | null>, ready: boolean, suppressed = false): void {
+  const [pref, toggle] = usePersistedFlag(MINIMAP_KEY, true)
+  const on = pref && !suppressed
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!MINIMAP_KEYS.has(e.key) || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return
@@ -29,6 +34,10 @@ export function useMinimap3d(sceneRef: RefObject<ReplayScene3d | null>, ready: b
     return () => window.removeEventListener('keydown', onKey)
   }, [toggle])
   useEffect(() => {
-    if (ready) sceneRef.current?.setMinimap(on)
+    if (!ready) return
+    sceneRef.current?.setMinimap(on)
+    // A paused, settled picture is not redrawn (`IdleDraw`): wake it, so the switch shows at once
+    // whatever flipped it (the drawer, the N key, a tool).
+    window.__it3dWake?.()
   }, [ready, on, sceneRef])
 }

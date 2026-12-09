@@ -30,7 +30,7 @@ import { bombCarrierActiveAt, bombGroundAt } from '../layers/bombCarrierLayer'
 import { flagPlaceAt, flagSpanAt } from '../layers/flagCarriesLayer'
 import type { ObjectiveElementReady } from '../layers/objectivesLayer'
 import { skullCarrierActiveAt } from '../layers/skullCarrierLayer'
-import { zoneCatalogMatches, zoneElementsOf, zoneLetterOf } from '../layers/zoneStatesLayer'
+import { gaugeRampAt, zoneCatalogMatches, zoneElementsOf, zoneLetterOf } from '../layers/zoneStatesLayer'
 
 import { carriedGlyphPlaceAt, type CarrierPosAt } from '../model/carriedGlyphPlace'
 import { covers } from '../model/replaySpans'
@@ -122,12 +122,16 @@ export function prepareObjectives(
 /** The marker roles of a CTF base: in game the base is its stand (a map-variant object) and the flag on it. */
 const FLAG_BASE_ROLES: ReadonlySet<string> = new Set(['flag_spawn', 'flag_delivery'])
 
+/** The skull's spawn: the game has nothing there but the skull, which the 3D draws where it rests (`skullPlaceAt`). */
+const SKULL_SPAWN_ROLE = 'oddball_spawn'
+
 /**
  * markersToDraw: the mode markers the 3D draws as poles. Once the game's flag model is drawn, the
- * flag bases give way to it: their pole stood where the flag stands and hid it.
+ * flag bases give way to it: their pole stood where the flag stands and hid it. The skull's spawn
+ * never draws one: on Recharge it stood between the batteries like a flag pole (Jordan, 2026-11-26).
  */
 export function markersToDraw(markers: readonly ObjectiveElementReady[], flagDrawn: boolean): readonly ObjectiveElementReady[] {
-  return flagDrawn ? markers.filter((e) => !FLAG_BASE_ROLES.has(e.role)) : markers
+  return markers.filter((e) => e.role !== SKULL_SPAWN_ROLE && !(flagDrawn && FLAG_BASE_ROLES.has(e.role)))
 }
 
 /** The owner ink and the neutral zone ink. */
@@ -142,6 +146,95 @@ export function zoneDisplayInkAt(z: PreparedZone, frame: number, k: ZoneInks): s
   const now = z.state?.spans.find((span) => covers(span, frame))
   if (!now || (z.e.role === 'hill' && !now.active)) return null
   return (now.owner != null ? k.inkOf(now.owner) : null) ?? k.neutral
+}
+
+/**
+ * zoneOwnedAt: the zone shows its owner's ink at `frame` (`zoneDisplayInkAt` gives a side's ink,
+ * not the neutral one). The hill wall reads it as capturing_cap 1 (`zoneWall3d`).
+ */
+export function zoneOwnedAt(z: PreparedZone, frame: number, k: ZoneInks): boolean {
+  const now = z.state?.spans.find((span) => covers(span, frame))
+  if (!now || (z.e.role === 'hill' && !now.active) || now.owner == null) return false
+  return k.inkOf(now.owner) !== null
+}
+
+/** zoneSpanAt: the zone's state span at `frame` when the zone is shown then (a hill only while active), else null. */
+export function zoneSpanAt(z: PreparedZone, frame: number): ReplayZoneStateReady['spans'][number] | null {
+  const now = z.state?.spans.find((span) => covers(span, frame))
+  if (!now || (z.e.role === 'hill' && !now.active)) return null
+  return now
+}
+
+/**
+ * zoneGlyphOf: the zone waypoint's `control_point` state (`mp_control_area`): "koth" for a hill,
+ * the zone's letter ("a".."f") for a lettered zone, null otherwise (no waypoint).
+ */
+export function zoneGlyphOf(z: Pick<PreparedZone, 'e' | 'letter'>): string | null {
+  if (z.e.role === 'hill') return 'koth'
+  const l = z.letter?.toLowerCase() ?? null
+  return l !== null && /^[a-f]$/.test(l) ? l : null
+}
+
+/** The mvar type of the KOTH Capture Zone (bloc 01a46de6): its boundary is the hill wall (`zoneWall3d`). */
+export const KOTH_ZONE_TYPE = -1476457415
+/** The mvar type of the Stronghold Capture Zone (bloc f95a2c76): its boundary is `strongholdWall3d`. */
+export const STRONGHOLD_ZONE_TYPE = 1818458590
+
+/**
+ * zoneWallKind: which wall the zone's OBJECT draws (the game draws its object's boundary shader,
+ * not its role's: 46 hills are Stronghold Capture Zones and 6 strongholds zones KOTH Capture Zones
+ * in map_objectives.json). Any other type (Total Control Zone 850884602, landgrab, extraction, an
+ * older server's 0) keeps the low flat wall.
+ */
+export function zoneWallKind(e: Pick<ObjectiveElementReady, 'typeId'>): 'hill' | 'stronghold' | 'flat' {
+  if (e.typeId === KOTH_ZONE_TYPE) return 'hill'
+  if (e.typeId === STRONGHOLD_ZONE_TYPE) return 'stronghold'
+  return 'flat'
+}
+
+/**
+ * The Strongholds wall's state inputs at a frame (mat 40970501's functions, identity curves 0..1:
+ * neutral_capturing, capturing_captured, captured_contested; zone-walls-and-objectives.md) and its
+ * two team colors: `team` is the object's (pvTeamColors[pmTeamIndex]), `opposing` the opposing
+ * team's (pvTeamColors[oppteamcolor], from `opposing_team`); null where the state does not read it.
+ */
+export interface StrongholdWallState {
+  team: string | null
+  opposing: string | null
+  neutralCapturing: number
+  capturingCaptured: number
+  capturedContested: number
+}
+
+/**
+ * strongholdWallStateAt: what the zone's state model says, as the wall's inputs. The game feeds
+ * these from runtime functions the decode does not trace, so the mapping is INFERRED from their
+ * names, as states that blend one into the next (neutral -> capturing -> captured -> contested):
+ *  - no owner, no measured pusher: neutral (all 0, the grey neutralteam x B);
+ *  - no owner, a ramp pushed by a side (`gaugeRamps[].capturingTeam`): capturing, neutral_capturing
+ *    1 with the pusher as the object's team;
+ *  - an owner: captured, capturing_captured 1 with the owner's team, whatever ramp covers the
+ *    frame. The game's contested (both sides inside, a frozen gauge) is not measured, and a ramp
+ *    pushed by another side on a held zone is NOT it: on Live Fire Strongholds 19628ee2 zone B
+ *    carries one while the other team takes it (frames 5536-5836, owner 1, capturingTeam 0) and
+ *    another over its whole next ownership (5839-6719, owner 0, capturingTeam 1). Reading those as
+ *    contested drew the wall in the non-owner's color, the inverse of the waypoint (Jordan,
+ *    2026-12-06). captured_contested therefore stays 0 and the wall shows the owner, as the
+ *    waypoint does (`zoneOwnershipOf`).
+ * A pusher the film does not name is never inferred (the 2D's rule). Shown when
+ * `zoneDisplayInkAt` shows the zone (null otherwise). `holdFrames` reads the ramps as the 2D's
+ * staircase does (`gaugeRampAt`).
+ */
+export function strongholdWallStateAt(z: PreparedZone, frame: number, k: ZoneInks, holdFrames: number): StrongholdWallState | null {
+  const now = z.state?.spans.find((span) => covers(span, frame))
+  if (!now || (z.e.role === 'hill' && !now.active)) return null
+  const ownerInk = now.owner != null ? k.inkOf(now.owner) : null
+  if (ownerInk !== null) return { team: ownerInk, opposing: null, neutralCapturing: 1, capturingCaptured: 1, capturedContested: 0 }
+  const ramp = z.state ? gaugeRampAt(z.state.gaugeRamps, frame, holdFrames) : null
+  const pusher = ramp?.capturingTeam ?? null
+  const pusherInk = pusher !== null ? k.inkOf(pusher) : null
+  if (pusherInk !== null) return { team: pusherInk, opposing: null, neutralCapturing: 1, capturingCaptured: 0, capturedContested: 0 }
+  return { team: null, opposing: null, neutralCapturing: 0, capturingCaptured: 0, capturedContested: 0 }
 }
 
 // ---------------------------------------------------------------------------------------------

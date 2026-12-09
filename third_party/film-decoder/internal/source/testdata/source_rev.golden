@@ -110,5 +110,17 @@
 #               jetons, gagne deux champs sur la lecture de l equipement porte (`HasGlobalID`, `GlobalID` : le
 #               GlobalID du tag `eqip` de l objet, ecrit dans son record de creation). Aucune lecture d octets
 #               ne change.
+#
+#   2026-12-01  REVISION INCHANGEE, EMPREINTE SEULE RECOPIEE (LOCAL-CHANGE infinite-theater-3d).
+#               AUCUNE SOURCE DE LA COUCHE NE CHANGE : `film/types`, que la fermeture rencontre par ses
+#               jetons, gagne le type `PlayerCallout` et `CalloutRef` / `PlayerCalloutStats` (les pings,
+#               `60f38a4d`, `3d5c21b5`) et trois champs de `GrappleRead` (`HasTarget`, `TargetSlot`,
+#               `TargetGen` : le grappin vise un objet, `afcb512e`). Aucun fichier de `source` ne nomme
+#               l un d eux : aucune lecture d octets ne change.
+#
+#   2026-12-01  REVISION INCHANGEE, EMPREINTE SEULE RECOPIEE (LOCAL-CHANGE infinite-theater-3d, bis).
+#               AUCUNE SOURCE DE LA COUCHE NE CHANGE : `film/types` gagne deux champs de `FilmActionMessage`
+#               (`Modifier`, `HasModifier` : le modificateur de rapport de chaque degat). Aucun fichier de
+#               `source` ne nomme l un d eux : aucune lecture d octets ne change.
 source-2026-09-16	4d8427e406555c7cca2bbe0e94c3658a639cb394c4be305a08d7e413ab998913
-source-2026-09-16.2	3b949584b9e1d36e2a86839c8189c4c547e33e2515e2e4ee357e4f8f41c70470
+source-2026-09-16.2	194a76a2601d2e3411b6b3492a4b4ec3aa11f50c4586f64b8ca7104d61ace1ee

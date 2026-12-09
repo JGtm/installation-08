@@ -65,4 +65,9 @@ type FilmActionMessage struct {
 	// HasSource.
 	Source    uint32
 	HasSource bool
+	// Modifier : le modificateur de rapport de degat du genre 0, l enum du dead-state (0 None,
+	// 1 Headshot, 2 HeadshotMultiplier, 3 SilentMelee, ... 9 VehicleTransferDamage) ; valide seulement si
+	// HasModifier. LOCAL-CHANGE (infinite-theater-3d, 2026-12-01).
+	Modifier    uint8
+	HasModifier bool
 }

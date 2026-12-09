@@ -80,33 +80,63 @@ func (idx *ModuleIndex) Close() error {
 	return premiere
 }
 
-// GeometrySearchPath rend l'ordre de recherche d'une carte : son module d'abord, puis les
-// modules globaux. C'est cet ordre qui donne la priorite au contenu de la carte.
-func GeometrySearchPath(deployRoot, moduleCarte string) ([]string, error) {
-	chemins := []string{moduleCarte}
+// cheminsGeometrie rend, separees, les deux moities de l'ordre de recherche d'une carte : le
+// module de la carte et les modules globaux `pc` (la priorite), puis les jumeaux `ds` des
+// modules ci-dessus.
+//
+// LOCAL-CHANGE (infinite-theater-3d, onyx): the `ds` siblings are returned on their own because
+// they must come LAST in every search path. Where a GlobalID exists in both a `pc` module and
+// its `ds` sibling, the `ds` copy is a stub (a 660-byte bitm, a 364-byte sbnk), never the real
+// data (decoder measurement, 2026-11-29: 49,487 shared ids over 10 pc/ds pairs, none equal). A
+// `ds` module must never win over any other module in a first-wins index, so it is appended
+// after every other entry, including the Forge geometry and the `any` modules that
+// GeometrySearchPathMonde adds.
+func cheminsGeometrie(deployRoot, moduleCarte string) (pc, ds []string, err error) {
+	pc = []string{moduleCarte}
 	globs, err := filepath.Glob(filepath.Join(deployRoot, "pc", "globals", "*.module"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, g := range globs {
 		if _, err := os.Stat(g); err == nil {
-			chemins = append(chemins, g)
+			pc = append(pc, g)
 		}
 	}
-	return chemins, nil
+	if jumeau, ok := jumeauDs(deployRoot, moduleCarte); ok {
+		ds = append(ds, jumeau)
+	}
+	for _, g := range globs {
+		if jumeau, ok := jumeauDs(deployRoot, g); ok {
+			ds = append(ds, jumeau)
+		}
+	}
+	return pc, ds, nil
 }
 
-// GeometrySearchPathMonde ajoute a GeometrySearchPath le module de geometrie des objets Forge
-// (la structure de certaines cartes natives pose des objets du catalogue Forge comme instances de
-// son sbsp, et leurs `rtgo` ne vivent que la), puis les modules `any` de CheminsMateriaux, ou
-// vivent les tags des objets que pose le scenario (`scen`, `mach`, `bloc`, `hlmt`). Places en
-// dernier, ils ne priment sur aucune geometrie `pc`. Le rendu vu du dessus garde
-// GeometrySearchPath.
-func GeometrySearchPathMonde(deployRoot, moduleCarte string) ([]string, error) {
-	chemins, err := GeometrySearchPath(deployRoot, moduleCarte)
+// GeometrySearchPath rend l'ordre de recherche d'une carte : son module d'abord, puis les
+// modules globaux, puis les jumeaux `ds` en dernier. C'est cet ordre qui donne la priorite au
+// contenu de la carte ; les jumeaux `ds` ne priment sur aucun module, leurs copies des ids
+// partages etant des stubs.
+func GeometrySearchPath(deployRoot, moduleCarte string) ([]string, error) {
+	pc, ds, err := cheminsGeometrie(deployRoot, moduleCarte)
 	if err != nil {
 		return nil, err
 	}
+	return append(pc, ds...), nil
+}
+
+// GeometrySearchPathMonde ajoute a l'ordre de la carte le module de geometrie des objets Forge
+// (la structure de certaines cartes natives pose des objets du catalogue Forge comme instances de
+// son sbsp, et leurs `rtgo` ne vivent que la), puis les modules `any` de CheminsMateriaux, ou
+// vivent les tags des objets que pose le scenario (`scen`, `mach`, `bloc`, `hlmt`), puis les
+// jumeaux `ds` en tout dernier : leurs copies des ids partages sont des stubs, ils ne priment
+// sur aucune geometrie `pc`, Forge ou `any`. Le rendu vu du dessus garde GeometrySearchPath.
+func GeometrySearchPathMonde(deployRoot, moduleCarte string) ([]string, error) {
+	pc, ds, err := cheminsGeometrie(deployRoot, moduleCarte)
+	if err != nil {
+		return nil, err
+	}
+	chemins := pc
 	if p := cheminGeometrieForge(deployRoot); existeFichier(p) {
 		chemins = append(chemins, p)
 	}
@@ -114,7 +144,8 @@ func GeometrySearchPathMonde(deployRoot, moduleCarte string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(chemins, objets...), nil
+	chemins = append(chemins, objets...)
+	return append(chemins, ds...), nil
 }
 
 // moduleScenario rend le module dont le `levl` pose les objets du scenario : celui de la carte.
@@ -150,6 +181,40 @@ func jumeauAny(deployRoot, modulePC string) (string, bool) {
 	return jumeau, existeFichier(jumeau)
 }
 
+// jumeauDs rend le module `ds` jumeau d'un module `pc`, s'il existe.
+//
+// LOCAL-CHANGE (infinite-theater-3d, onyx): certain bitmaps live only in the `ds` sibling of a
+// `pc` module, not in the `pc` module itself (decoder sweep, 2026-11-29): the dwsg sky cubemap
+// (Streets 0xcd20a3d8, Recharge 0x791e27b2; Live Fire's slot is empty) and poster bitmaps.
+func jumeauDs(deployRoot, modulePC string) (string, bool) {
+	rel, err := filepath.Rel(filepath.Join(deployRoot, "pc"), modulePC)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", false
+	}
+	jumeau := filepath.Join(deployRoot, "ds", rel)
+	return jumeau, existeFichier(jumeau)
+}
+
+// dsEnDernier moves every path under the deploy's `ds` tree to the end of a search path, keeping
+// the order within each half.
+//
+// LOCAL-CHANGE (infinite-theater-3d, onyx): for a caller that appends modules to a search path
+// that already ends with its `ds` siblings (CollecteMaillageMonde's deported map modules): the
+// `ds` copies of shared ids are stubs, so nothing may come after them in a first-wins index.
+func dsEnDernier(deployRoot string, chemins []string) []string {
+	racineDs := filepath.Join(deployRoot, "ds") + string(filepath.Separator)
+	avant := make([]string, 0, len(chemins))
+	var ds []string
+	for _, p := range chemins {
+		if strings.HasPrefix(filepath.Clean(p), racineDs) {
+			ds = append(ds, p)
+		} else {
+			avant = append(avant, p)
+		}
+	}
+	return append(avant, ds...)
+}
+
 // cheminGeometrieForge rend le module `pc` des objets Forge : leurs `rtgo` et leurs bitmaps.
 func cheminGeometrieForge(deployRoot string) string {
 	return filepath.Join(deployRoot, "pc", "globals", "forge", "forge_objects-rtx-new.module")
@@ -177,6 +242,21 @@ func (idx *ModuleIndex) Extract(id uint32) ([]byte, error) {
 		return nil, fmt.Errorf("himap: GlobalID %#x absent from the %d indexed modules", id, len(idx.modules))
 	}
 	return idx.modules[e.module].Extract(e.fichier)
+}
+
+// ExtractEntree rend les octets bruts ET le descripteur himodule.File du GlobalID id, en exigeant
+// qu'il porte le groupe `groupe`.
+// LOCAL-CHANGE (infinite-theater-3d, onyx): ported from The Library (85a64c2) for cube_faces.go.
+func (idx *ModuleIndex) ExtractEntree(groupe string, id uint32) ([]byte, himodule.File, error) {
+	e, ok := idx.parID[id]
+	if !ok || e.fichier.Group != groupe {
+		return nil, himodule.File{}, fmt.Errorf("himap: %s %#x absent from the %d indexed modules", groupe, id, len(idx.modules))
+	}
+	brut, err := idx.modules[e.module].Extract(e.fichier)
+	if err != nil {
+		return nil, himodule.File{}, err
+	}
+	return brut, e.fichier, nil
 }
 
 // ExtractWithResources rend les octets du tag ET son blob de ressources.

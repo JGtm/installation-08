@@ -73,8 +73,8 @@ func TestPalettesRepresentationsGamefiles(t *testing.T) {
 		if pals[1120495519] != 0xe08b9f42 || pals[-437051236] != 0xb80dd738 || pals[528041935] != 0x826876d9 {
 			t.Fatalf("palettes %x", pals)
 		}
-		defaut, _ := paletteDuType(context.Background(), idx, m, f, 0x98c04a0d)
-		got := paletteDeRepresentation(context.Background(), idx, 0xb80dd738, defaut)
+		defaut, _, _ := paletteDuType(context.Background(), idx, m, f, 0x98c04a0d)
+		got, _ := paletteDeRepresentation(context.Background(), idx, 0xb80dd738, defaut)
 		if len(defaut) != 3 || len(got) != 3 || got[0] != defaut[0] || got[1] != 0x58c9bf17 || got[2] != 0x5c4e80ac {
 			t.Fatalf("palette b80dd738 = %x (default %x)", got, defaut)
 		}

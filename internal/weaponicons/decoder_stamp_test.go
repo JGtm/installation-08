@@ -31,8 +31,18 @@ func TestDecoderStamp(t *testing.T) {
 	if err := WriteDecoderStamp(dir); err != nil {
 		t.Fatal(err)
 	}
-	if !DecoderStampCurrent(dir) || !SetReady(dataDir) {
-		t.Fatal("a freshly stamped set is not current")
+	if !DecoderStampCurrent(dir) || SetReady(dataDir) {
+		t.Fatal("a stamped set without the HUD icon pairs reads ready")
+	}
+	if err := os.WriteFile(filepath.Join(dir, hudFillStyle+"-00.png"), []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The pickup prompt's damage-type glyphs are part of a ready set too (since ea3bf4fc).
+	if err := os.WriteFile(filepath.Join(dir, damageGlyphStyle+"-00.png"), []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !SetReady(dataDir) {
+		t.Fatal("a freshly stamped set with its HUD icon pairs is not ready")
 	}
 	if HudSetReady(dataDir) {
 		t.Fatal("HudSetReady with no HUD set = true")

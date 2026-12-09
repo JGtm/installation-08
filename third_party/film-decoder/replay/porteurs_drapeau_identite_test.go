@@ -83,7 +83,7 @@ func monoRoundCTFFixture() ([]types.StatRecord, []types.DeathInstant,
 // appel laisse le slot 12 sans nom — c'est bien la completion qui le nomme, pas autre chose.
 func TestWithFlagIdentityPoseLePontCompleteSurUnFilmCTF(t *testing.T) {
 	recs, deaths, lines, bursts := monoRoundCTFFixture()
-	in := FlagInput{Scanned: true, Records: recs, Bursts: bursts}
+	in := FlagInput{Scanned: true, ModeDeclared: true, Records: recs, Bursts: bursts}
 
 	got := withFlagIdentity(in, NouveauPontParManche(recs, deaths, lines, nil))
 	if !got.Identity.Resolved() {
@@ -114,13 +114,15 @@ func TestWithFlagIdentityPoseLePontCompleteSurUnFilmCTF(t *testing.T) {
 // TestWithFlagIdentityNeResoutRienHorsCTF — LA GARDE DE COUT, ET ELLE N'EST PAS COSMETIQUE.
 //
 // Le deroulage du compteur de morts sur un film dont la grammaire n'est PAS celle du CTF montait
-// a 19-22 Go avant la garde du 2026-08-18. Le pont ne doit donc etre resolu que sur un film que
-// les TROIS SIGNAUX DU FILM reconnaissent — jamais sur la foi d'un nom de variante.
+// a 19-22 Go avant la garde du 2026-08-18. Le pont ne doit donc etre resolu que sur un match qui
+// se DECLARE CTF (LOCAL-CHANGE nit-hud : c'etaient les trois signaux du film).
 func TestWithFlagIdentityNeResoutRienHorsCTF(t *testing.T) {
 	recs, deaths, lines, bursts := monoRoundCTFFixture()
 	for nom, in := range map[string]FlagInput{
-		"aucun burst de capture": {Scanned: true, Records: recs},
-		"aucun evenement nomme":  {Scanned: true, Bursts: bursts},
+		// LOCAL-CHANGE (nit-hud): the gate is the declared mode. A match that does not declare CTF
+		// gets no bridge, even with every flag signal of a CTF film.
+		"mode non declare CTF, signaux CTF": {Scanned: true, Records: recs, Bursts: bursts},
+		"mode non declare CTF, sans burst":  {Scanned: true, Records: recs},
 	} {
 		t.Run(nom, func(t *testing.T) {
 			got := withFlagIdentity(in, NouveauPontParManche(recs, deaths, lines, nil))

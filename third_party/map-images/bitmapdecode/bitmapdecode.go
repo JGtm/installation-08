@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
 // LOCAL-CHANGE (infinite-theater-3d): new package, ported from The Library's
-// mapextractor/bitmapdecode (2026-11-21) without changes to its code.
+// mapextractor/bitmapdecode (2026-11-21, re-synced 2026-11-22 at 85a64c2) without changes to its code.
 
 // Package bitmapdecode decodes one mip level of a Halo Infinite bitmap (`bitm`) into an 8-bit
-// image. It is the one decode path of himap's bitmap readers (litBitmap and the readers built on its
-// levels), and it holds the engine's format table once. It depends only on bcn and the standard
-// library.
+// image. It is the one decode path of the Library's two bitmap readers, himap's litBitmap (the map
+// stage) and textures' readBitmap (the object viewer), and it holds the engine's format table once.
+// It depends on nothing of the Library, so Installation 08's himap copy can carry it as is.
 //
 // FORMATS. The engine's format enum (Ekur `BitmapFormat`; the names are those of
 // Z-15/Halo-Infinite-Tag-Editor `Tag_Structures/bitm.xml`) maps to a decoder: the BCn block formats
@@ -95,6 +95,11 @@ type Format struct {
 
 // Mono says whether the format holds one channel, copied into R, G and B on decode.
 func (f Format) Mono() bool { return f.mono }
+
+// BC6H reports whether f is a BC6H format and, when ok, whether it is the signed variant — for a
+// caller that wants DecodeLinearBC6H/ToneMapShared's shared-white-point path instead of Decode's
+// own per-image one (himap's six cube-map faces; see the package header's HDR note).
+func (f Format) BC6H() (signed, ok bool) { return f.signed, f.k == viaBC6H }
 
 // Compressed says whether the format is stored in 4x4 blocks.
 func (f Format) Compressed() bool { return f.compressed }
@@ -224,6 +229,13 @@ func (f Format) Decode(data []byte, w, h int, l Layout) (*image.NRGBA, error) {
 	return img, nil
 }
 
+// TightLevel (LOCAL-CHANGE (infinite-theater-3d, onyx)) returns the w x h level's bytes with its
+// rows packed, undecoded (a block-compressed level passed through as it is), or ErrShortData. The
+// result may share `data`'s memory.
+func (f Format) TightLevel(data []byte, w, h int, l Layout) ([]byte, error) {
+	return f.tight(data, w, h, l)
+}
+
 // tight returns the level's bytes with its rows packed, or ErrShortData.
 func (f Format) tight(data []byte, w, h int, l Layout) ([]byte, error) {
 	size := f.LevelSize(w, h)
@@ -259,8 +271,18 @@ func decodeBCn(px []byte, w, h int, f bcn.Format) (*image.NRGBA, error) {
 }
 
 // decodeBC6H decodes BC6H through bcn's half-float API (a port of bcdec's bcdec_bc6h_half, whose
-// two dispatch paths both return their errors) and tone maps the result.
+// two dispatch paths both return their errors) and tone maps the result on its own white point.
 func decodeBC6H(px []byte, w, h int, signed bool) (*image.NRGBA, error) {
+	hdr, err := linearBC6H(px, w, h, signed)
+	if err != nil {
+		return nil, err
+	}
+	return toneMap(hdr, w, h), nil
+}
+
+// linearBC6H decodes one BC6H level to its linear RGBA values (w*h*4 float32, alpha always 1), no
+// tone mapping.
+func linearBC6H(px []byte, w, h int, signed bool) ([]float32, error) {
 	rgb, err := bcn.DecodeBC6HFloat32(px, w, h, signed)
 	if err != nil {
 		return nil, err
@@ -269,5 +291,29 @@ func decodeBC6H(px []byte, w, h int, signed bool) (*image.NRGBA, error) {
 	for i := range w * h {
 		hdr[i*4], hdr[i*4+1], hdr[i*4+2], hdr[i*4+3] = rgb[i*3], rgb[i*3+1], rgb[i*3+2], 1
 	}
-	return toneMap(hdr, w, h), nil
+	return hdr, nil
+}
+
+// DecodeLinearBC6H decodes one BC6H level (format 47 unsigned, format 48 signed) to its linear
+// RGBA values (w*h*4 float32, alpha always 1), skipping the tone map Decode applies, so a caller
+// that must combine several levels under one shared white point (ToneMapShared) can do so instead
+// of each being tone mapped independently (himap's six cube-map faces; package header's HDR note).
+func DecodeLinearBC6H(data []byte, w, h int, signed bool, l Layout) ([]float32, error) {
+	if w <= 0 || h <= 0 {
+		return nil, fmt.Errorf("%w: %dx%d", ErrDimensions, w, h)
+	}
+	v := 47
+	if signed {
+		v = 48
+	}
+	f := formats[v]
+	px, err := f.tight(data, w, h, l)
+	if err != nil {
+		return nil, err
+	}
+	hdr, err := linearBC6H(px, w, h, signed)
+	if err != nil {
+		return nil, fmt.Errorf("bitmapdecode: %s %dx%d: %w", f.Name, w, h, err)
+	}
+	return hdr, nil
 }

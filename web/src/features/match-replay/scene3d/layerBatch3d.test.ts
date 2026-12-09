@@ -44,6 +44,52 @@ describe('layerBatch3d', () => {
     expect(c.getAttribute('normal')).toBeUndefined()
   })
 
+  it('keeps the vertex normals of a smooth merged layered surface in its batch, and leaves them out of a faceted one', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const normal = new THREE.BufferAttribute(new Float32Array(300).fill(1), 3)
+      const merged = (flat: boolean) => {
+        const m = new THREE.MeshStandardMaterial({ flatShading: flat })
+        m.userData.layersMerged = true // layeredArrays3d MERGED_KEY: what isMergedMaterial reads
+        return m
+      }
+      const withMergedAttributes = (g: THREE.BufferGeometry) => {
+        for (const name of ['cMacro', 'cUv']) g.setAttribute(name, uv)
+        for (const name of ['cRow', 'cCoh']) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(100), 1))
+        return g
+      }
+      const smoothGeometry = withMergedAttributes(sharedGeometry(position, uv, 0, 2))
+      smoothGeometry.setAttribute('normal', normal)
+      const facetedGeometry = withMergedAttributes(sharedGeometry(position, uv, 6, 2))
+      const smooth = merged(false)
+      const faceted = merged(true)
+      place(root, smoothGeometry, smooth, 0)
+      place(root, facetedGeometry, faceted, 10)
+      const result = batchLayer(root)
+      const batches = result.meshes.filter((m) => (m as THREE.BatchedMesh).isBatchedMesh)
+      expect(batches.find((b) => b.material === smooth)?.geometry.getAttribute('normal')).toBeDefined()
+      expect(batches.find((b) => b.material === faceted)?.geometry.getAttribute('normal')).toBeUndefined()
+      result.dispose()
+    } finally {
+      info.mockRestore()
+    }
+  })
+
+  it('compacts a normalized 8-bit attribute without truncating it', () => {
+    const { position, uv } = buffers()
+    const g = sharedGeometry(position, uv, 30, 2)
+    const bytes = new Int8Array(300)
+    for (let v = 0; v < 100; v++) bytes.set([0, 64, -127], v * 3)
+    g.setAttribute('normal', new THREE.BufferAttribute(bytes, 3, true))
+    const c = compactGeometry(g, ['position', 'normal'])
+    const n = c.getAttribute('normal') as THREE.BufferAttribute
+    expect(n.array).toBeInstanceOf(Int8Array)
+    expect(n.normalized).toBe(true)
+    expect(Array.from(n.array.slice(0, 3))).toEqual([0, 64, -127])
+  })
+
   it('tells batches from instanced meshes by the material', () => {
     expect(kindOf(new THREE.MeshStandardMaterial(), false)).toBe('batch')
     const classic = new THREE.MeshStandardMaterial()
@@ -183,6 +229,39 @@ describe('layerBatch3d', () => {
       expect(seen[2]).toBe(700)
     } finally {
       batchCulling.fog = false
+      spy.mockRestore()
+      info.mockRestore()
+    }
+  })
+
+  it('a small opaque batch without the fog cull keeps one full draw list for every camera', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const calls: { culled: boolean; sorted: boolean; rebuild: boolean }[] = []
+    const spy = vi.spyOn(THREE.BatchedMesh.prototype, 'onBeforeRender').mockImplementation(function (this: THREE.BatchedMesh) {
+      const self = this as unknown as { _visibilityChanged: boolean }
+      calls.push({ culled: this.perObjectFrustumCulled, sorted: this.sortObjects, rebuild: self._visibilityChanged })
+      self._visibilityChanged = false
+    })
+    try {
+      const { position, uv } = buffers()
+      const root = new THREE.Group()
+      place(root, sharedGeometry(position, uv, 0, 2), new THREE.MeshStandardMaterial(), 0)
+      const b = batchLayer(root).meshes[0] as THREE.BatchedMesh
+      const a = new THREE.PerspectiveCamera(60, 1, 0.1, 700)
+      const away = new THREE.PerspectiveCamera(60, 1, 0.1, 700)
+      away.lookAt(0, 0, 100)
+      away.updateMatrixWorld()
+      const draw = (c: THREE.Camera) => b.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), c, b.geometry, b.material as THREE.Material, null as unknown as THREE.Group)
+      draw(a)
+      draw(away)
+      draw(a)
+      // Every render runs three's method with the per-item cull and the sort off; only the first
+      // asks for a rebuild (the full list), the later ones keep it (three returns early).
+      expect(calls.every((k) => !k.culled && !k.sorted)).toBe(true)
+      expect(calls.map((k) => k.rebuild)).toEqual([true, false, false])
+      // The batch's own flags are left as they were.
+      expect(b.perObjectFrustumCulled).toBe(true)
+    } finally {
       spy.mockRestore()
       info.mockRestore()
     }

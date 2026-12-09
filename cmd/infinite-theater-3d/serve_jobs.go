@@ -14,12 +14,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 
 	"github.com/llampwall/infinite-theater-3d/internal/backdrop"
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/rankicons"
 	"github.com/llampwall/infinite-theater-3d/internal/safefs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
@@ -42,13 +44,25 @@ func jobModuleReady(root *store.Root, module string) bool {
 		return recodeReady(root, id)
 	}
 	if id, ok := variantJobID(module); ok {
-		p := variantPath(root, id, variantGLBName(quality))
+		p, _ := variantLayerFiles(root, id, quality)
 		if _, err := os.Stat(p); err != nil {
 			return false
 		}
 		return glbVariantCurrent(p)
 	}
 	switch module {
+	case meshjobs.JobVehicles:
+		return weapons.VehiclesReady(root.Dir())
+	case meshjobs.JobWeaponsFull:
+		// The full library is due while the weapons index is not complete (the ranked-only
+		// setup build left it partial); a complete index (no "partial" field, as every
+		// pre-change library has) is ready.
+		return coatingLibraryReady(root.Dir(), meshjobs.JobWeapons) && !weapons.WeaponsLibraryPartial(root.Dir())
+	case meshjobs.JobFirstPersonFull:
+		// The full library is due while the first-person index is not complete (the
+		// ranked-only setup build left it partial); a complete index (no "partial" field,
+		// as every pre-change library has) is ready.
+		return coatingLibraryReady(root.Dir(), meshjobs.JobFirstPerson) && !firstperson.FirstPersonLibraryPartial(root.Dir())
 	case meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces:
 		return coatingLibraryReady(root.Dir(), module)
 	case meshjobs.JobWeaponIcons:
@@ -69,7 +83,7 @@ func jobModuleReady(root *store.Root, module string) bool {
 	if _, err := os.Stat(p); err != nil {
 		return false
 	}
-	return glbMapCurrent(p, module)
+	return glbMapCurrent(p, module) && !forgeProbesPending(root, module, p)
 }
 
 // jobModuleOutdated reports whether a module's output is on disk in an older build
@@ -94,7 +108,7 @@ func jobModuleOutdated(root *store.Root, module string) bool {
 		return !recodeReady(root, id)
 	}
 	if id, ok := variantJobID(module); ok {
-		p := variantPath(root, id, variantGLBName(quality))
+		p, _ := variantLayerFiles(root, id, quality)
 		if _, err := os.Stat(p); err != nil {
 			return false
 		}
@@ -111,7 +125,7 @@ func jobModuleOutdated(root *store.Root, module string) bool {
 	if _, err := os.Stat(p); err != nil {
 		return false
 	}
-	return !glbMapCurrent(p, module)
+	return !glbMapCurrent(p, module) || forgeProbesPending(root, module, p)
 }
 
 func mapMaterialCurrent(module string, extras map[string]any) bool {
@@ -336,8 +350,8 @@ func glbModule(key string) bool {
 		return true
 	}
 	switch module {
-	case meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces, meshjobs.JobWeaponIcons,
-		meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer:
+	case meshjobs.JobVehicles, meshjobs.JobWeapons, meshjobs.JobWeaponsFull, meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull, meshjobs.JobSpartanPieces,
+		meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer:
 		return false
 	}
 	return true
@@ -350,19 +364,41 @@ func glbModule(key string) bool {
 // runner's queue with the map builds, so it never runs beside one.
 func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) (*meshjobs.Runner, error) {
 	ready := func(module string) bool { return jobModuleReady(root, module) }
-	dest := func(module string) string {
+	dest := meshJobDest(root)
+	r, err := meshjobs.New(meshJobBuild(root, weaponKeys, dest), gameRoot, ready)
+	if err != nil {
+		return nil, err
+	}
+	r.SetDest(dest)
+	r.SetOutdated(func(module string) bool { return jobModuleOutdated(root, module) })
+	r.SetOnQueue(noteQueuedBuild(root))
+	return r, nil
+}
+
+// mapMeshBuild and variantBuild are the map and match-variant builders a job reaches with its
+// module and quality (variables so a test can see what a job key reaches them with).
+var (
+	mapMeshBuild = buildMapMesh
+	variantBuild = buildMatchVariant
+)
+
+// meshJobDest maps a job key (quality suffix included) to its output file or folder.
+func meshJobDest(root *store.Root) func(string) string {
+	return func(module string) string {
 		module, quality := meshjobs.SplitQuality(module)
 		if id, ok := recodeJobID(module); ok {
 			p, _ := root.MatchReplayPath(id)
 			return p
 		}
 		if id, ok := variantJobID(module); ok {
-			return variantPath(root, id, variantGLBName(quality))
+			return variantBuildDest(root, id, quality)
 		}
 		switch module {
-		case meshjobs.JobWeapons:
+		case meshjobs.JobVehicles:
+			return filepath.Join(root.Dir(), "vehicles")
+		case meshjobs.JobWeapons, meshjobs.JobWeaponsFull:
 			return filepath.Join(root.Dir(), "weapons")
-		case meshjobs.JobFirstPerson:
+		case meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull:
 			return filepath.Join(root.Dir(), "first-person")
 		case meshjobs.JobSpartanPieces:
 			return filepath.Join(root.Dir(), "spartan-pieces")
@@ -383,8 +419,15 @@ func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) 
 		}
 		return p
 	}
-	build := func(ctx context.Context, module, game, out string) (meshjobs.BuildResult, error) {
-		module, _ = meshjobs.SplitQuality(module)
+}
+
+// meshJobBuild is the runner's builder: a job key (`<module>` or `<module>.high`) is split into
+// its module and texture quality once, here. From a9612b0a (2026-11-21) to 2026-11-30 the key
+// was stripped before the quality was read, so every High map and variant was built at the
+// standard texture sizes into its .high file (Live Fire's High file: no image over 512).
+func meshJobBuild(root *store.Root, weaponKeys weapons.Catalog, dest func(string) string) meshjobs.Builder {
+	return func(ctx context.Context, key, game, out string) (meshjobs.BuildResult, error) {
+		module, quality := meshjobs.SplitQuality(key)
 		if id, ok := recodeJobID(module); ok {
 			// A match's document re-decode: the stored film is decoded again by the current
 			// decoder, in a child process (recodeInProcess -> recodeInChild), so the decoder's
@@ -393,32 +436,45 @@ func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) 
 			result, err := recodeInProcess(ctx, root, id)
 			if err != nil {
 				noteRecodeFailed(id, err)
+				noteRedone("match document re-decode failed", module, err.Error())
 				slog.Warn("match re-code failed, serving the stored document", "id", id, "err", err)
 			}
 			return result, err
 		}
-		baseModule, _ := meshjobs.SplitQuality(module)
-		if glbModule(module) && baseModule != "ctf_breaker" {
+		if glbModule(key) && module != "ctf_breaker" {
 			// A map or variant GLB of format 2 or 3 is upgraded in place (images realigned,
 			// format 2's geometry encoded). Breaker is left to the full build: its material
 			// revision comes from reading the game.
-			if s, ok, err := mapmesh.UpgradeFile(ctx, dest(module)); ok {
+			if s, ok, err := mapmesh.UpgradeFile(ctx, dest(key)); ok {
 				return meshjobs.BuildResult{Bytes: s.Bytes, Triangles: s.Triangles}, err
 			}
 		}
-		module, quality := meshjobs.SplitQuality(module)
+		// Every build shares the KTX2 encode cache under the store: the library jobs share image
+		// content across models (the first-person rigs' arm textures, the weapons in both weapon
+		// libraries), and a map or variant rebuild (a BuildFormat bump, a changed export) gets its
+		// unchanged images back instead of encoding all of them again. Maps were kept off it until
+		// 2026-11-29 to save disk (about the size of their textures once more); Streets' rebuild
+		// then spent 91 s re-encoding 1,839 images when 66 materials had changed.
+		ctx = texcompress.WithEncodeCache(ctx, filepath.Join(root.Dir(), "cache", "ktx2"))
 		if id, ok := variantJobID(module); ok {
-			result, err := buildMatchVariant(ctx, root, id, game, out, quality)
+			result, err := variantBuild(ctx, root, id, game, out, quality)
 			if err != nil {
 				slog.Warn("variant build failed", "id", id, "err", err)
 			}
 			return result, err
 		}
 		switch module {
+		case meshjobs.JobVehicles:
+			result, err := weapons.BuildVehicles(backgroundWorkersCtx(ctx), game, root.Dir(), weaponKeys.Map)
+			return meshjobs.BuildResult{Bytes: result.Bytes}, err
 		case meshjobs.JobWeapons:
 			return buildWeaponLibrary(ctx, root, game, weaponKeys)
+		case meshjobs.JobWeaponsFull:
+			return buildWeaponLibraryFull(backgroundWorkersCtx(ctx), root, game, weaponKeys)
 		case meshjobs.JobFirstPerson:
 			return buildFirstPersonLibrary(ctx, root, game)
+		case meshjobs.JobFirstPersonFull:
+			return buildFirstPersonLibraryFull(backgroundWorkersCtx(ctx), root, game)
 		case meshjobs.JobSpartanPieces:
 			return buildSpartanPieceLibrary(ctx, root, game)
 		case meshjobs.JobWeaponIcons:
@@ -432,20 +488,41 @@ func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) 
 		case meshjobs.JobAnnouncer:
 			return buildAnnouncer(ctx, root, game)
 		}
-		return buildMapMesh(ctx, root, module, game, out, quality)
+		return mapMeshBuild(ctx, root, module, game, out, quality)
 	}
-	r, err := meshjobs.New(build, gameRoot, ready)
-	if err != nil {
-		return nil, err
-	}
-	r.SetDest(dest)
-	r.SetOutdated(func(module string) bool { return jobModuleOutdated(root, module) })
-	return r, nil
 }
 
-// buildWeaponLibrary runs the weapon library build into the store's weapons folder. It is the
-// weapons job's body in the mesh build runner.
+// backgroundWorkersCtx caps a background job's pools at half the cores: weapons-full,
+// first-person-full and the vehicles run after setup, while the viewer may be watching a
+// film, so smooth playback outranks finishing them fast (parallel.WorkersFor reads the cap).
+// The setup jobs keep every core.
+func backgroundWorkersCtx(ctx context.Context) context.Context {
+	n := runtime.NumCPU() / 2
+	if n < 1 {
+		n = 1
+	}
+	return parallel.WithWorkerCap(ctx, n)
+}
+
+// buildWeaponLibrary runs the setup weapons build into the store's weapons folder: it writes
+// only the ranked weapons' models (the setup screen waits for this job), leaving the rest of
+// the catalog to JobWeaponsFull. It is the weapons job's body in the mesh build runner.
 func buildWeaponLibrary(ctx context.Context, root *store.Root, gameRoot string, keys weapons.Catalog) (meshjobs.BuildResult, error) {
+	return buildWeaponLibraryWith(ctx, root, gameRoot, keys, true)
+}
+
+// buildWeaponLibraryFull runs the complete weapon library build (JobWeaponsFull, queued after
+// setup) into the same weapons folder: no Only, so it rewrites the ranked models and adds the
+// rest of the catalog, and recomputes the coatings table over every model. That is why it is a
+// full build, not a build of the missing keys only. It first caches the charm files stored
+// matches name but never fetched (backfillCharms), so its charm scan builds them; it runs in
+// the background after setup, so that network wait holds no match open.
+func buildWeaponLibraryFull(ctx context.Context, root *store.Root, gameRoot string, keys weapons.Catalog) (meshjobs.BuildResult, error) {
+	backfillCharms(ctx, root)
+	return buildWeaponLibraryWith(ctx, root, gameRoot, keys, false)
+}
+
+func buildWeaponLibraryWith(ctx context.Context, root *store.Root, gameRoot string, keys weapons.Catalog, rankedOnly bool) (meshjobs.BuildResult, error) {
 	// The startup catalog names only the map: discover the game's weapon roster from it, as
 	// build-weapons does. Without this the build wrote only the extras (body, grenades).
 	if len(keys.Keys) == 0 {
@@ -456,11 +533,21 @@ func buildWeaponLibrary(ctx context.Context, root *store.Root, gameRoot string, 
 		}
 		keys = cat
 	}
-	result, err := weapons.Build(ctx, weapons.Options{Catalog: keys, GameRoot: gameRoot, DataDir: root.Dir()}, nil)
+	// The setup build writes only the ranked weapons' models (a ranked key the catalog does
+	// not carry is logged and not built); the full build writes the whole catalog.
+	var only []string
+	if rankedOnly {
+		only = weapons.RankedForCatalog(ctx, keys.Keys)
+	}
+	result, err := weapons.Build(ctx, weapons.Options{Catalog: keys, GameRoot: gameRoot, DataDir: root.Dir(), Only: only}, nil)
 	if err == nil && result.Built == 0 {
 		err = errors.New("weapon library build wrote no weapon model")
 	}
 	if err != nil {
+		// Shared with the setup build on purpose: by the time the full build runs the
+		// .stale folder is gone (the setup build removed or restored it), so these are no-ops
+		// today, but they keep the failure trade-off (a stale library still renders; a
+		// missing one renders nothing) if the queue order ever changes.
 		restoreStaleCoatingLibrary(root.Dir(), meshjobs.JobWeapons)
 		return meshjobs.BuildResult{}, err
 	}
@@ -468,12 +555,24 @@ func buildWeaponLibrary(ctx context.Context, root *store.Root, gameRoot string, 
 	return meshjobs.BuildResult{Bytes: result.Bytes, Triangles: 0}, nil
 }
 
-// buildFirstPersonLibrary runs the first-person library build into the store's first-person
-// folder, opening the module index of the first map in the store (any installed map's index
-// covers the game's weapons and globals). It is the first-person job's body in the mesh
-// build runner.
+// buildFirstPersonLibrary runs the setup first-person build into the store's first-person
+// folder: it writes only the ranked weapons' rigs (the setup screen waits for this job),
+// leaving the rest of the game's roster to JobFirstPersonFull. It is the first-person
+// job's body in the mesh build runner.
 func buildFirstPersonLibrary(ctx context.Context, root *store.Root, gameRoot string) (meshjobs.BuildResult, error) {
-	result, err := firstperson.Build(ctx, firstperson.Options{Map: firstMapModule(root), GameRoot: gameRoot, DataDir: root.Dir()}, nil)
+	return buildFirstPersonLibraryWith(ctx, root, gameRoot, weapons.RankedKeys)
+}
+
+// buildFirstPersonLibraryFull runs the complete first-person library build
+// (JobFirstPersonFull, queued after setup) into the same first-person folder: no Only, so
+// it rewrites the ranked rigs and adds the rest of the roster, and leaves the index
+// complete.
+func buildFirstPersonLibraryFull(ctx context.Context, root *store.Root, gameRoot string) (meshjobs.BuildResult, error) {
+	return buildFirstPersonLibraryWith(ctx, root, gameRoot, nil)
+}
+
+func buildFirstPersonLibraryWith(ctx context.Context, root *store.Root, gameRoot string, only []string) (meshjobs.BuildResult, error) {
+	result, err := firstperson.Build(ctx, firstperson.Options{Map: firstMapModule(root), GameRoot: gameRoot, DataDir: root.Dir(), Only: only}, nil)
 	if err != nil {
 		restoreStaleCoatingLibrary(root.Dir(), meshjobs.JobFirstPerson)
 		return meshjobs.BuildResult{}, err

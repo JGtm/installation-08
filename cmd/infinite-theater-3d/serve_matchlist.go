@@ -9,6 +9,7 @@ package main
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,8 +40,74 @@ type listSummary struct {
 	// variant layer are on disk in the current build format at that quality, so opening it at
 	// that quality loads without a build. Maps build only when a match is opened, so the list
 	// marks which ones are ready, per quality (each quality is its own build).
-	ReadyStandard bool `json:"readyStandard"`
-	ReadyHigh     bool `json:"readyHigh"`
+	ReadyStandard bool                     `json:"readyStandard"`
+	ReadyHigh     bool                     `json:"readyHigh"`
+	MapBuild      map[string]mapBuildState `json:"mapBuild"`
+}
+
+type mapBuildState struct {
+	State    string  `json:"state"`
+	Position int     `json:"position,omitempty"`
+	Progress float64 `json:"progress,omitempty"`
+	Stage    string  `json:"stage,omitempty"`
+	Error    string  `json:"error,omitempty"`
+}
+
+// mapBuildStates caches each job snapshot for this list request, including shared meshes.
+func (h serverHandlers) mapBuildStates(rows []listSummary) {
+	cache := map[string]meshjobs.Snapshot{}
+	snapshot := func(key string) meshjobs.Snapshot {
+		if s, ok := cache[key]; ok {
+			return s
+		}
+		s := meshjobs.Snapshot{State: meshjobs.StateAbsent}
+		if h.jobs != nil {
+			s = h.jobs.Snapshot(key)
+		} else if jobModuleReady(h.root, key) {
+			s.State = meshjobs.StateReady
+		}
+		cache[key] = s
+		return s
+	}
+	for i := range rows {
+		row := &rows[i]
+		row.MapBuild = make(map[string]mapBuildState, 2)
+		for _, q := range []meshjobs.Quality{meshjobs.QualityStandard, meshjobs.QualityHigh} {
+			state := mapBuildState{State: "missing-or-stale"}
+			if key := meshKeyOf(row.Match); key != "" {
+				parts := []meshjobs.Snapshot{snapshot(meshjobs.JobKey(key, q))}
+				if hasMatchMvar(h.root, row.MatchID) {
+					parts = append(parts, snapshot(variantJobKey(row.MatchID, q)))
+				}
+				state.State = "ready"
+				// The match's own variant layer counts only while it is queued, building or failed:
+				// not built yet, it does not hold the row back, since opening the match builds it
+				// first (seconds) and the shared map is what takes the time.
+				for i, part := range parts {
+					switch part.State {
+					case meshjobs.StateBuilding:
+						state = mapBuildState{State: "building", Progress: part.Progress, Stage: part.Stage}
+					case meshjobs.StateQueued:
+						if state.State != "building" && (state.State != "queued" || part.QueuePosition < state.Position) {
+							state = mapBuildState{State: "queued", Position: part.QueuePosition}
+						}
+					case meshjobs.StateFailed:
+						if state.State != "building" && state.State != "queued" {
+							state = mapBuildState{State: "failed", Error: part.Error}
+						}
+					case meshjobs.StateReady:
+					default:
+						if i == 0 && state.State == "ready" {
+							state.State = "missing-or-stale"
+						}
+					}
+				}
+			}
+			row.MapBuild[string(q)] = state
+		}
+		row.ReadyStandard = row.MapBuild["standard"].State == "ready"
+		row.ReadyHigh = row.MapBuild["high"].State == "ready"
+	}
 }
 
 // markMapsReady sets ReadyStandard and ReadyHigh on each row through ready (the build runner's
@@ -86,6 +153,7 @@ type matchlistEntry struct {
 	accountName     string
 	payload         map[string]any // the raw API payload, kept for per-account re-runs
 	accountXUID     string         // the xuid the name resolved to in this match
+	declaredMode    string         // the declared mode (build.StoredDeclaration): the rounds rule
 	AccountRow      contextJSON    // the score and outcome row for that xuid
 }
 
@@ -93,14 +161,93 @@ type matchlistEntry struct {
 // when the newest modtime of the match's stored context files changed. One entry per match
 // (not per match x account) keeps the map bounded: the per-player values are re-applied
 // in place when the signed-in account changes.
+//
+// With a path (newMatchlistCacheAt) the entries are also kept on disk in the data directory,
+// so the first list after a start reads one file instead of every match's stored context (on a
+// hard drive with thousands of matches, minutes of seeking). The key is then the match folder's
+// time from the match index's listing, which changes whenever a file is written into the folder
+// (every store write is a temp file renamed into it), so no folder is listed per request.
 type matchlistCache struct {
 	mu    sync.Mutex
-	files map[string]int64 // newest modtime of the files the entry reads
+	files map[string]int64 // the invalidation key the entry was made at
 	data  map[string]matchlistEntry
+	path  string // the on-disk copy ("" keeps the cache in memory only)
+	read  bool   // the on-disk copy was read
+	dirty bool   // an entry changed since the on-disk copy was written
 }
 
 func newMatchlistCache() *matchlistCache {
 	return &matchlistCache{files: map[string]int64{}, data: map[string]matchlistEntry{}}
+}
+
+// newMatchlistCacheAt is a cache kept on disk at path as well.
+func newMatchlistCacheAt(path string) *matchlistCache {
+	c := newMatchlistCache()
+	c.path = path
+	return c
+}
+
+// matchlistDisk is one entry on disk: the derived fields for the account they were made for,
+// at the key they were made at. The raw payload is not kept: an entry read back is re-derived
+// when the signed-in account changes.
+type matchlistDisk struct {
+	Key          int64          `json:"key"`
+	Account      string         `json:"account"`
+	AccountXUID  string         `json:"accountXuid,omitempty"`
+	DeclaredMode string         `json:"declaredMode,omitempty"`
+	Entry        matchlistEntry `json:"entry"`
+}
+
+// matchlistCacheVersion is the on-disk format; another version is ignored (re-derived).
+const matchlistCacheVersion = 1
+
+// load reads the on-disk copy once. Caller holds c.mu.
+func (c *matchlistCache) load() {
+	if c.read || c.path == "" {
+		return
+	}
+	c.read = true
+	raw, err := os.ReadFile(c.path)
+	if err != nil {
+		return
+	}
+	var doc struct {
+		Version int                      `json:"version"`
+		Entries map[string]matchlistDisk `json:"entries"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Version != matchlistCacheVersion {
+		return // unreadable or another format: every entry is derived again
+	}
+	for id, d := range doc.Entries {
+		e := d.Entry
+		e.accountName, e.accountXUID, e.declaredMode = d.Account, d.AccountXUID, d.DeclaredMode
+		c.data[id], c.files[id] = e, d.Key
+	}
+}
+
+// save writes the entries of the listed matches to disk when one changed (atomically; a failure
+// only costs re-deriving at the next start).
+func (c *matchlistCache) save(ms []store.Match) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.path == "" || !c.dirty {
+		return
+	}
+	entries := make(map[string]matchlistDisk, len(ms))
+	for _, m := range ms {
+		if e, ok := c.data[m.MatchID]; ok {
+			entries[m.MatchID] = matchlistDisk{Key: c.files[m.MatchID], Account: e.accountName, AccountXUID: e.accountXUID, DeclaredMode: e.declaredMode, Entry: e}
+		}
+	}
+	raw, err := json.Marshal(map[string]any{"version": matchlistCacheVersion, "entries": entries})
+	if err != nil {
+		return
+	}
+	if err := store.WriteFileAtomic(c.path, raw); err != nil {
+		slog.Warn("match list cache not written", "err", err)
+		return
+	}
+	c.dirty = false
 }
 
 // matchlistEnriched answers the match list with the stored summaries plus the list fields.
@@ -110,10 +257,12 @@ func newMatchlistCache() *matchlistCache {
 // score.
 func matchlistEnriched(root *store.Root, ms []store.Match, accountName string, cache *matchlistCache) []listSummary {
 	out := make([]listSummary, 0, len(ms))
+	mods := root.IndexMods()
+	defer cache.save(ms)
 	for _, m := range ms {
 		s := listSummary{Match: m}
 		if m.MatchID != "" {
-			if e := cache.entry(root, m.MatchID, accountName); e != nil {
+			if e := cache.entry(root, m.MatchID, accountName, mods[m.MatchID]); e != nil {
 				s.ModeName, s.ModeCategory = e.ModeName, e.ModeCategory
 				s.PlaylistName, s.IsRanked = e.PlaylistName, e.IsRanked
 				s.StartTime, s.MapImageUrl = e.StartTime, e.MapImageUrl
@@ -140,19 +289,28 @@ func matchlistEnriched(root *store.Root, ms []store.Match, accountName string, c
 // entry returns the derived fields for id (nil when the match has no context data),
 // re-deriving the entry when the stored files changed and re-applying the per-player
 // values when the signed-in account changed.
-func (c *matchlistCache) entry(root *store.Root, id, accountName string) *matchlistEntry {
-	// Newest modtime is the invalidation key: a re-import that rewrites the files in
-	// place is picked up on the next call (Windows timestamps are second-resolution, and
-	// the cache re-derives on any change, so a stale second is a re-derivation, never a
-	// wrong answer).
+func (c *matchlistCache) entry(root *store.Root, id, accountName string, folderMod int64) *matchlistEntry {
+	// The invalidation key is the match folder's time from the match index's listing
+	// (folderMod), which changes with every file written into the folder; without one (0) it
+	// is the newest modtime of the folder's files, read here. A key that moves re-derives the
+	// entry: a stale key is a re-derivation, never a wrong answer.
 	dir := matchlistDir(root, id)
-	newest := matchlistNewestModtime(dir)
+	newest := folderMod
+	if newest == 0 {
+		newest = matchlistNewestModtime(dir)
+	}
 	c.mu.Lock()
+	c.load()
 	e, ok := c.data[id]
 	stale := !ok || newest == 0 || newest != c.files[id]
 	if !stale && e.accountName != accountName {
-		matchlistAccountOutcomes(&e, accountName)
-		c.data[id] = e
+		if e.payload == nil {
+			stale = true // read back from disk without its payload: derive it again
+		} else {
+			matchlistAccountOutcomes(&e, accountName)
+			c.data[id] = e
+			c.dirty = true
+		}
 	}
 	c.mu.Unlock()
 	if stale {
@@ -160,9 +318,13 @@ func (c *matchlistCache) entry(root *store.Root, id, accountName string) *matchl
 		if d == nil {
 			return nil // no context data: the row keeps only its stored fields
 		}
+		// The raw payload is not kept: for thousands of matches it is hundreds of megabytes.
+		// An account change re-derives instead (the payload is read again then).
+		d.payload = nil
 		c.mu.Lock()
 		c.files[id] = newest
 		c.data[id] = *d
+		c.dirty = true
 		c.mu.Unlock()
 		e = *d
 	}
@@ -239,11 +401,13 @@ func matchlistDerive(root *store.Root, id, dir, accountName string) *matchlistEn
 			facts.TeamScores = stats.TeamScores
 		}
 	}
+	facts.DeclaredMode = build.StoredDeclaration(filepath.Join(dir, "stats.json"), filepath.Join(dir, "chunks")).Mode.Mode
 	var e matchlistEntry
 	e.Players = facts.Players
 	e.GameVariant = facts.GameVariantName
+	e.declaredMode = facts.DeclaredMode
 	e.TeamScores, e.RoundsAvailable = matchlistReading(
-		facts.GameVariantName, facts.TeamScores, facts.TeamRoundsWon)
+		facts.DeclaredMode, facts.TeamScores, facts.TeamRoundsWon)
 	header := contextHeader(meta, facts, payload, "")
 	e.ModeName, e.ModeCategory = textValue(header["mode_ui"]), textValue(header["mode_category"])
 	if name := textValue(object(object(payload["MatchInfo"])["Playlist"])["PublicName"]); name != "" {
@@ -267,8 +431,8 @@ func matchlistDerive(root *store.Root, id, dir, accountName string) *matchlistEn
 // matchlistReading is the per-team reading of the header's score source: the fresh rounds
 // for a rounds-deciding variant (both teams read), else the final team score. ok is false
 // when neither reading is available (the score is then not claimed at all).
-func matchlistReading(variant string, teamScores *[2]int, roundsWon *[2][3]int) ([2]int, bool) {
-	if contextRoundsDecide(variant) && roundsWon != nil {
+func matchlistReading(mode string, teamScores *[2]int, roundsWon *[2][3]int) ([2]int, bool) {
+	if contextRoundsDecide(mode) && roundsWon != nil {
 		r := *roundsWon
 		if r[0] != [3]int{} && r[1] != [3]int{} {
 			return [2]int{r[0][0], r[1][0]}, true
@@ -310,6 +474,7 @@ func matchlistAccountOutcomes(e *matchlistEntry, accountName string) {
 		rounds := [2][3]int{{e.TeamScores[0], 0, 0}, {e.TeamScores[1], 0, 0}}
 		stats.TeamRoundsWon = &rounds
 		stats.GameVariantName = e.GameVariant
+		stats.DeclaredMode = e.declaredMode
 	}
 	row := contextJSON{}
 	contextScore(row, stats, e.payload, xuid)

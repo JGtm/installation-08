@@ -5,6 +5,7 @@ package weaponicons
 import (
 	"encoding/binary"
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -36,7 +37,8 @@ func (f shotFixture) build(t *testing.T) []byte {
 	le := binary.LittleEndian
 	blocks := weapRootBlockFields
 	// The root's block fields, the barrel's firing effects, and its two distribution offset blocks.
-	structs := 1 + len(blocks) + 3
+	// Plus the barrel's two accuracy penalty blocks (firing, firing crouched), empty.
+	structs := 1 + len(blocks) + 5
 	nBlocks := 3
 	header := 0x50 + nBlocks*0x10 + structs*0x20
 	rootLen := 0x1200 + f.shift
@@ -82,6 +84,13 @@ func (f shotFixture) build(t *testing.T) []byte {
 			le.PutUint32(b[e+0x1C:], uint32(off))
 		}
 	}
+	for i, off := range []int{barrelOffFiringPenalty, barrelOffCrouchedPenalty} {
+		e := st + (len(blocks)+4+i)*0x20
+		le.PutUint16(b[e+0x10:], 1)
+		le.PutUint32(b[e+0x14:], math.MaxUint32)
+		le.PutUint32(b[e+0x18:], 1)
+		le.PutUint32(b[e+0x1C:], uint32(off))
+	}
 	barrel := header + rootLen
 	le.PutUint32(b[barrel+barrelOffRoundsPerSecond:], math.Float32bits(60))
 	le.PutUint32(b[barrel+barrelOffRoundsPerSecond+4:], math.Float32bits(60))
@@ -106,6 +115,26 @@ func TestReadBarrelShot(t *testing.T) {
 			s.RoundsPerSecond != [2]float32{60, 60} || s.FireRecovery != 1 || s.ProjectilesPerShot != 1 || s.ErrorAngle != [2]float32{} {
 			t.Fatalf("shift %d: %+v", shift, s)
 		}
+	}
+}
+
+// TestReadBarrels — on a weap tag with one barrel (every synthetic fixture this file builds),
+// ReadBarrels answers exactly that one barrel, equal to ReadBarrelShot's own read: the refactor
+// that factored ReadBarrelShot through ReadBarrels (LOCAL-CHANGE, fix/charged-shot) changes no
+// existing consumer's barrel 0. A real multi-barrel fixture (the Plasma Pistol's two) is not built
+// here: this synthetic tag builder lays out one barrel element only.
+func TestReadBarrels(t *testing.T) {
+	tag := shotFixture{projectile: 0x96555d72, projGroup: "proj", firing: 0x136580d8}.build(t)
+	one, err := ReadBarrelShot(tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := ReadBarrels(tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || !reflect.DeepEqual(all[0], one) {
+		t.Fatalf("ReadBarrels = %+v, want [%+v]", all, one)
 	}
 }
 

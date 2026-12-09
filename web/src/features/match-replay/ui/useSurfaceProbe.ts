@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * useSurfaceProbe — the 3D view's surface inspector, on the dev machine only: Alt+click on the
+ * useSurfaceProbe — the 3D view's surface inspector (in every onyx build, packaged included): Alt+click on the
  * map names the game material under the pointer (and the variant object carrying it), copies
  * the line (`formatProbe`) to the clipboard (useCopyToClipboard) and logs it.
  */
@@ -21,7 +21,7 @@ export function useSurfaceProbe(sceneRef: RefObject<ReplayScene3d | null>) {
   const { copy, copied } = useCopyToClipboard()
   const onClick = useCallback(
     (e: MouseEvent) => {
-      if (!import.meta.env.DEV || !e.altKey) return
+      if (!e.altKey) return
       const hit = sceneRef.current?.probe(e.clientX, e.clientY)
       if (!hit) {
         setLine(null)

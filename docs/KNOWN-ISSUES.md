@@ -17,11 +17,11 @@ engineering backlog; this page keeps only the user-visible parts of it.
   MB) are ever visible to a player; they have not yet been removed or thinned.
 - Terrain material blending, its hole mask, and the Aquarius table's side color still don't
   match the game exactly.
-- Map files are large: up to about 850 MB per map at Standard and 1.4 GB at High (Streets),
+- Map files are large: up to about 850 MB per map at Standard and 1.6 GB at High (Streets),
   mostly texture data. The first build of a large map takes minutes (Streets: about 2 minutes
   Standard, 8 minutes High), and the first start after an update rebuilds the weapon,
   first-person and Spartan-piece libraries in the background, now on all of the machine's
-  cores at once (see docs/CHANGELOG.md "Unreleased" for the measurement) instead of one weapon
+  cores at once (see docs/CHANGELOG.md "0.2.0" for the measurement) instead of one weapon
   or rig at a time. A thin bar at the top of every page shows the overall progress and the
   current step while this runs; a match opened mid-build plays right away, its own weapons
   built first, with any weapon not yet ready shown as a plain placeholder until its file
@@ -63,12 +63,57 @@ engineering backlog; this page keeps only the user-visible parts of it.
   ready glow would be a 26 cm streak along the barrel; read across it, as the flat effects use
   them, an 11.5 cm wide disc. Until this is known, the part of the ready glow seen in first person
   is not drawn (drawn at its size alone, it showed as a round disc beside the gun).
-- Vehicle engine and destruction sounds are not yet placed in the world (they play at the
-  same level everywhere), and other players' shield alarms are not played.
-- How much quieter other players' guns are than your own (4 dB, plus distance) is an
-  estimate, not yet matched by ear to the game.
+- Vehicle engine and destruction sounds have not been checked against the game yet, and
+  other players' shield alarms are not played.
 - The announcer's objective calls (flag, bomb, hill) have not yet been checked in an actual
   match recording.
+- Your own weapon's shots play a few dB louder than in the game.
+- The game's mode mix (arena or Big Team) is not applied yet, and neither is its ducking:
+  in the game your own fire and nearby explosions briefly lower the ambience.
+- Weapons that fire in a loop have no shot tail.
+- The ambience can come out several dB louder or quieter from one playback of the same
+  moment to the next, most noticeably in quiet stretches.
+- Setting **Sound effects** to 0 also silences the ambience.
+
+## Weapons
+
+- Reticle bloom follows shots and crouching. Reload and weapon-switch penalties are not
+  applied yet, and the reticles that use the game's spread value (BR75, MA40 Assault Rifle,
+  M41 SPNKr and a few others) do not draw that part.
+- Reticle outlines are a thin hard line where the game draws a soft dark outline.
+- Reticles are now drawn from the game's own screen data, but not every one has been checked
+  against a real capture yet.
+- The Plasma Pistol's charged bolt does not draw its glowing core, and its charge-up and
+  charge-hold sounds are missing.
+- Active Camo is missing the lit device face on the player, and the cloak's strength can vary
+  within a single activation.
+- The Zone Capture Plate can draw several stacked copies of itself, one per game mode the match
+  uses.
+- Weapon pads, racks and vehicles are still placed by their own older rules, not yet the single
+  data-driven rule equipment pads use.
+
+## Vehicles
+
+- Riders on the Banshee, Mongoose, Chopper, Wasp, Scorpion and Wraith are not seated yet: they
+  stand on or in the vehicle, some with their own weapon out. The Warthog, Ghost, Shade Turret
+  and the fixed turrets (such as the Scrap Cannon) seat their riders from the game's own seats.
+- Mounted guns (Warthog turrets, the Shade, fixed turrets) do not turn to follow their gunner's
+  aim.
+- The Shade Turret's base does not draw its blue energy column.
+- In a rendered video, vehicle engines play at full level wherever they are, instead of fading
+  with distance as they do in the viewer.
+
+## First person
+
+- There is no dedicated sway for a backward strafe. Some movement overlays (a fall, a grapple
+  deploy) are not played yet.
+
+## Film files
+
+- Importing a folder of raw film chunks from the UI is not built; `.film` import and export are.
+- Armor is not carried inside an exported `.film` file.
+- Camera scripts (the camera script panel in the match view) are experimental and untested in
+  this release.
 
 ## Equipment and animations
 
@@ -85,7 +130,7 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - Dragging the window to another monitor while a match is open hung the whole PC once. That
   PC was already heavily loaded, and the move (to a monitor with a different display scale)
   was the last straw. The view now does less work during such a move (see docs/CHANGELOG.md
-  "Unreleased"), but this is not yet confirmed to prevent it. If your machine is busy, open
+  "0.2.0"), but this is not yet confirmed to prevent it. If your machine is busy, open
   the app on the monitor you want to use instead.
 - The 2D map view is one fixed picture of the whole map, cut over its highest walked floor:
   interiors under a walked roof are hidden (players there show as markers over the roof).
@@ -103,6 +148,8 @@ engineering backlog; this page keeps only the user-visible parts of it.
   is showing; only the shield indicator currently avoids this.
 - The home screen does not yet have Settings or Quit rows, gamepad input, or live 3D
   backdrops.
+- In the match library, free-for-all matches and local films (imported or recorded without a
+  game mode) show no score or result.
 - Fullscreen could not be checked by automated browser testing (the browser refused the
   synthetic click); it is covered only by unit tests and code review, not by seeing it run.
 
@@ -110,12 +157,20 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 - After a successful setup the coating libraries rebuild in the background; the open match
   keeps its neutral paint until it is reopened once they finish.
+- Weapon and armor coatings do not yet draw the per-swatch detail normals, so fine wear and
+  grain reads softer than in the game.
 
 ## Export
 
 - A 3D export renders every frame in full, so a long match at 1080p 60 fps can take somewhat
   longer than the match itself.
 - Cancel during "Preparing" takes effect once the sound mix finishes rather than immediately.
+- HUD Opacity below 100 is not applied to rendered videos.
+- In a rendered video, marker fades and the minimap's floor dimming run on the clock of the
+  render rather than the film's, so they can finish early or late.
+- The weapon panel's two divider lines draw heavier in a rendered video than in the viewer.
+- Vehicle engines send no reverb in a rendered video.
+
 ## Packaging
 
 - The packaged installer (`tools\package.ps1 -Installer`) builds, but the installed-app path

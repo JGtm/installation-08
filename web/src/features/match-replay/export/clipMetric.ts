@@ -5,10 +5,11 @@
  * on a sampled grid, and summed up for the clip's camera track (`<name>.camera.json`).
  *
  * A pixel counts as clipped when ALL THREE channels are at or above `CLIP_LEVEL` (220 of 255).
- * Not 250: the view's grade multiplies red by 0.93 (`postFx3d.GRADE_GAIN`), so the default view's
- * pure white is (237, 255, 255) and a test at 250 never fires. 220 is where the default view meets
+ * Chosen as 220 while the view still multiplied red by 0.93 (a per-channel gain with no data source,
+ * deleted 2026-12-02); without it the default view's pure white is (255, 255, 255) again. 220 is
+ * kept unchanged (not re-derived since): it was where the default view met
  * its detail floor (`highlightCeiling3d.DETAIL_FLOOR_LUMINANCE`, a white surface under the full
- * sun, about 15 screen code values per stop left): it draws that grey at (220, 241, 253). A pixel
+ * sun, about 15 screen code values per stop left): it drew that grey at (220, 241, 253). A pixel
  * past it on every channel is white with little or no shading left in it.
  *
  * `CLIP_WARN_PCT` (2 % of the frame, about a 200 x 200 block at 1080p, a Spartan's torso in a medium

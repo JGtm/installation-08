@@ -9,14 +9,19 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"strings"
+
+	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
 )
 
 const usage = `usage: hindsight <command> [flags]
+       hindsight [--match <id>] [serve flags]   (the app, opened on a stored match)
 
   login [--client-id <id>] [--data <dir>]
   logout [--data <dir>]
   matches [--count N] [--data <dir>]
   fetch --match <id> [--data <dir>]
+  fetch-game-variant --match <id> [--list] [--data <dir>] [--matches <dir>]
   version
   decode-info <chunk-dir>
   decode --chunks <dir> --map <name> --out <doc.json> [--manifest <file>] [--stats <file>] [--catalog <file>]
@@ -35,7 +40,8 @@ const usage = `usage: hindsight <command> [flags]
   build-firstperson --weapon <hex-id> --map <key> [--game <root>] [--no-arms] [--ekur <dir>] --out <file.glb>
   build-firstperson-library [--game <root>] [--data <dir>] [--map <key>]
   build-icons [--data <dir>] [--game <root>]
-  setup-coatings [--data <dir>] [--game <root>]`
+  setup-coatings [--data <dir>] [--game <root>]
+  update-manifest --exe <file.exe> --url <https url> --out <manifest.json> [--notes <text>] [--version <v>] [--commit <sha>] [--key <file>]`
 
 // commands maps each subcommand to its entry point; every entry takes the arguments that
 // follow the subcommand name.
@@ -44,6 +50,7 @@ var commands = map[string]func([]string) error{
 	"logout":                    runLogout,
 	"matches":                   runMatches,
 	"fetch":                     runFetch,
+	"fetch-game-variant":        runFetchGameVariant,
 	"decode-info":               runDecodeInfo,
 	"decode":                    runDecode,
 	"import":                    runImport,
@@ -62,6 +69,8 @@ var commands = map[string]func([]string) error{
 	"build-firstperson-library": runBuildFirstPersonLibrary,
 	"build-icons":               runBuildIcons,
 	"setup-coatings":            runSetupCoatings,
+	"update-manifest":           runUpdateManifest,
+	"build-id":                  runBuildID,     // hidden: writes version and commit for update-manifest
 	"window":                    runWindow,      // hidden developer command: the app window on a URL, no server
 	"build-replay":              runBuildReplay, // hidden: the decode child a fetch starts (decodechild.go)
 }
@@ -72,6 +81,11 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return runServe([]string{"--open"})
 	}
+	// Flags with no command are the same launch with serve's flags: `hindsight --match <id>`
+	// opens the app straight on that stored match.
+	if strings.HasPrefix(args[0], "-") {
+		return runServe(append([]string{"--open"}, args...))
+	}
 	if len(args) == 1 && args[0] == "version" {
 		fmt.Println(Version)
 		return nil
@@ -79,6 +93,9 @@ func run(args []string) error {
 	command, ok := commands[args[0]]
 	if !ok {
 		return errors.New(usage)
+	}
+	if strings.HasPrefix(args[0], "build-") {
+		defer jobpriority.Begin()()
 	}
 	return command(args[1:])
 }
@@ -95,7 +112,9 @@ func main() {
 	if os.Getenv(decodeChildEnv) != "" {
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	} else if hasConsole = attachConsole(); !hasConsole {
-		if dataDir, err := dataDirFor(""); err == nil {
+		// The log goes under the data root the command line names (`--data`), so a run on a
+		// scratch root never rotates the default root's server.log.
+		if dataDir, err := dataDirFor(dataFlagFromArgs(os.Args[1:])); err == nil {
 			if f, logErr := openServerLog(dataDir); logErr == nil {
 				os.Stdout = f
 				os.Stderr = f

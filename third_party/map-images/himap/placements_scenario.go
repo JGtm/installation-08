@@ -162,6 +162,9 @@ type modelePose struct {
 	asset     *RuntimeGeoAsset
 	maillages []int
 	materiaux []uint32
+	// tournant (LOCAL-CHANGE (onyx), tournants.go): the parts the machine's own clip turns, nil
+	// for a machine posed whole.
+	tournant *modeleTournant
 }
 
 // lisModelePose rend les maillages que la variante `v` dessine (nil : la premiere permutation de
@@ -257,7 +260,13 @@ func (m *MaillageMonde) posePlacements(ctx context.Context, idx *ModuleIndex, op
 			sansModele++
 			continue
 		}
-		m.poseModele(mp, p.Instance())
+		if mv, ok := mobileDe(p.Tag, p.Position); ok { // LOCAL-CHANGE (infinite-theater-3d): infinite-library 48a4c9b
+			m.poseMobile(mp, p, mv)
+		} else if mp.tournant != nil { // LOCAL-CHANGE (onyx): tournants.go
+			m.poseTournant(mp, p)
+		} else {
+			m.poseModele(mp, p.Instance())
+		}
 		m.Structure.Instances++
 		poses++
 	}
@@ -289,7 +298,31 @@ func (m *MaillageMonde) poseModele(mp *modelePose, in Instance) {
 
 // modeleDuPlacement resout et ouvre le render_model d'un tag d'objet, dans sa variante `variante`
 // (0 : modele par defaut) ; nil (logge) s'il manque.
+// LOCAL-CHANGE (onyx, fix/default-variant): a scenario placement resolves its variant by the
+// game's three steps (variantes_modele.go variantePosee).
 func modeleDuPlacement(ctx context.Context, idx *ModuleIndex, tag, variante uint32) *modelePose {
+	return modeleDuPlacementResolu(ctx, idx, tag, variante, nil, variantePosee)
+}
+
+// modeleDuPlacementForce is modeleDuPlacement with the region permutations `force` drawn over the
+// variant's, each only where the model's region has that permutation (sight_regions.go).
+// LOCAL-CHANGE (infinite-theater-3d, onyx): split for Arsenal.ForceRegions.
+func modeleDuPlacementForce(ctx context.Context, idx *ModuleIndex, tag, variante uint32, force VarianteModele) *modelePose {
+	return modeleDuPlacementResolu(ctx, idx, tag, variante, force, varianteNommee)
+}
+
+// varianteNommee is varianteDuPlacement as a resolver: the named variant only (step 1).
+func varianteNommee(ctx context.Context, idx *ModuleIndex, objet []byte, nom uint32) (VarianteModele, bool) {
+	return varianteDuPlacement(ctx, idx, objet, nom), false
+}
+
+// modeleDuPlacementResolu is modeleDuPlacementForce with the variant resolver `resout` (repli:
+// the variant came from the game's step 2 or 3, varianteDuMode).
+// LOCAL-CHANGE (onyx, fix/default-variant): the Arsenal (weapons, vehicles, first-person rig) keeps
+// varianteDuPlacement (a 0 name draws the first permutations); scenario placements take
+// variantePosee.
+func modeleDuPlacementResolu(ctx context.Context, idx *ModuleIndex, tag, variante uint32, force VarianteModele,
+	resout func(context.Context, *ModuleIndex, []byte, uint32) (VarianteModele, bool)) *modelePose {
 	octets, err := idx.Extract(tag)
 	if err != nil {
 		slog.DebugContext(ctx, "unreadable scenario object tag", "id", fmt.Sprintf("%08x", tag), "err", err)
@@ -304,7 +337,13 @@ func modeleDuPlacement(ctx context.Context, idx *ModuleIndex, tag, variante uint
 	if a == nil {
 		return nil
 	}
-	mp := lisModelePose(a, groupe, varianteDuPlacement(ctx, idx, octets, variante))
+	v, repli := resout(ctx, idx, octets, variante)
+	v = varianteDuMode(a, groupe, v, repli)
+	if len(force) > 0 && groupe == GroupeMode {
+		v = avecRegionsForcees(a.info.tag, v, force)
+	}
+	mp := lisModelePose(a, groupe, v)
+	mp.tournant = tournantDe(ctx, idx, tag, octets, a, mp.maillages) // LOCAL-CHANGE (onyx): tournants.go
 	return &mp
 }
 

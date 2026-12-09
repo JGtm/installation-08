@@ -71,6 +71,10 @@ type viseeLue struct {
 	bit int
 	// gen : la generation du handle, pour une visee que la marche a lue.
 	gen uint8
+	// vit, dirs: what the bit scan read in the record besides the bare aim: i4/i5, and i1/i2/i3 with
+	// i21's tail (LOCAL-CHANGE infinite-theater-3d).
+	vit  componentVitals
+	dirs componentDirs
 }
 
 // indexDeLaVisee est l index du composant de visee (`unit-desired-aiming-vector`) dans l archetype
@@ -126,8 +130,25 @@ func ScanBipedAimOnly(fc *FilmContext) ([]BipedAim, error) {
 		out, trames, fin = slices.Clone(lu.visees), lu.trames, finSelonLesTrames(lu.trames)
 	}
 	marche := len(out)
+	out, read := viseesDerriereLaMarche(fc, trames, fin, out)
+	if read == 0 {
+		return nil, ErrNoReadableFilmChunk
+	}
+	if marche > 0 && marche < len(out) {
+		rangerLesViseesDansLeFlux(out, nums)
+	}
+	return sansLeurBit(out), nil
+}
+
+// viseesDerriereLaMarche appends to `out` the aims the bit scan finds behind the walk (`trames`, `fin`;
+// nil and [payloadEntier] without a walk), with the i4/i5 each record carries before its i21, and
+// returns how many chunks it read. LOCAL-CHANGE (infinite-theater-3d): the loop of [ScanBipedAimOnly],
+// shared with [ScanBipedVitalsOnly].
+func viseesDerriereLaMarche(fc *FilmContext, trames map[paquetDuFlux]trameDuCanal,
+	fin func(chunk, index, total int) int, out []viseeLue) ([]viseeLue, int) {
+	band := fc.BipedSlots()
 	read := 0
-	for _, c := range nums {
+	for _, c := range fc.ChunkNumbers() {
 		data, pks, ok := fc.ChunkAt(c)
 		if !ok {
 			continue
@@ -150,13 +171,7 @@ func ScanBipedAimOnly(fc *FilmContext) ([]BipedAim, error) {
 			}
 		}
 	}
-	if read == 0 {
-		return nil, ErrNoReadableFilmChunk
-	}
-	if marche > 0 && marche < len(out) {
-		rangerLesViseesDansLeFlux(out, nums)
-	}
-	return sansLeurBit(out), nil
+	return out, read
 }
 
 // sansLeurBit rend les visees de `v`, dans leur ordre.
@@ -203,18 +218,20 @@ func scanBipedAimRecordsJusqua(payload []byte, slots SlotBand, gens *Generations
 	br := LecteurSur(payload)
 	br.PoserContexte(ctx)
 	for p := 0; p+bipedHeaderBits <= total && p < fin; {
-		at, slot, ok := matchAimOnlyRecord(br, payload, p, slots, gens)
+		var v componentVitals
+		var d componentDirs
+		at, slot, ok := matchAimOnlyRecordVit(br, payload, p, slots, gens, &v, &d)
 		if !ok {
 			p++
 			continue
 		}
-		var d componentDirs
 		readAimingVectorComponent(payload, at, total, &d)
 		if !d.HasYaw {
 			p++
 			continue
 		}
-		out = append(out, viseeLue{BipedAim: BipedAim{Slot: slot, YawRaw: d.YawRaw, PitchRaw: d.PitchRaw}, bit: p})
+		out = append(out, viseeLue{BipedAim: BipedAim{Slot: slot, YawRaw: d.YawRaw, PitchRaw: d.PitchRaw}, bit: p,
+			vit: v, dirs: d, gen: uint8(LireHandleDelta(payload, p).Gen)}) //nolint:gosec // generation sur 2 bits
 		p = at + 1 + aimYawBits + aimPitchBits // pas de re-scan chevauchant
 	}
 	return out
@@ -227,6 +244,15 @@ func scanBipedAimRecordsJusqua(payload []byte, slots SlotBand, gens *Generations
 // du masque = 0 » ; tout le reste (prefixe, slot, generation vivante, couple de zeros, compteur) est
 // identique, et c'est ce qui rend le plancher de faux positifs mesurable par une bande fantome.
 func matchAimOnlyRecord(br *Lecteur, pay []byte, p int, slots SlotBand, gens *GenerationsVivantes) (int, uint32, bool) {
+	var v componentVitals
+	var d componentDirs
+	return matchAimOnlyRecordVit(br, pay, p, slots, gens, &v, &d)
+}
+
+// matchAimOnlyRecordVit is [matchAimOnlyRecord] that also keeps what it crosses on the way to i21: the
+// i4/i5 in `v`, the i1/i2/i3 in `d`. LOCAL-CHANGE (infinite-theater-3d, grammar-2026-12-05.4).
+func matchAimOnlyRecordVit(br *Lecteur, pay []byte, p int, slots SlotBand, gens *GenerationsVivantes,
+	v *componentVitals, d *componentDirs) (int, uint32, bool) {
 	total := len(pay) * 8
 	if uint32(source.BitsStricts(pay, p, 1)) != 1 {
 		return 0, 0, false
@@ -253,10 +279,11 @@ func matchAimOnlyRecord(br *Lecteur, pay []byte, p int, slots SlotBand, gens *Ge
 	if !ok || idx[0] == 0 {
 		return 0, 0, false // un masque qui declare i0 releve de ScanBipedRecords
 	}
-	at, ok := aimOnlyCursorToI21(br, pay, p+bipedHeaderBits+bipedIndexBits*mc, total, idx)
+	at, ok := aimOnlyCursorToI21(br, pay, p+bipedHeaderBits+bipedIndexBits*mc, total, idx, v, d)
 	if !ok {
 		return 0, 0, false
 	}
+	d.MaskBits, d.MaskOver = maskBitsOf(idx)
 	return at, slot, true
 }
 
@@ -280,9 +307,13 @@ func ascendingMask(pay []byte, at, count int) ([]int, bool) {
 // ou `i21` commence. Chaque composant est consomme par SON detenteur existant : aucune largeur
 // n'est reecrite ici. Un index non modelise avant `i21` arrete la lecture (le curseur ne serait
 // plus fiable) — c'est la meme regle que `scanRecordDirs`.
-func aimOnlyCursorToI21(br *Lecteur, pay []byte, at, total int, idx []int) (int, bool) {
-	var d componentDirs
-	var v componentVitals
+//
+// LOCAL-CHANGE (infinite-theater-3d, grammar-2026-12-05.4): what it crosses lands in `v` (i4/i5) and
+// `d` (i1/i2/i3); they were decoded and dropped. The bit scan behind the walk keeps them for a record
+// that passes the aim check ([ScanBipedVitalsOnly]).
+func aimOnlyCursorToI21(br *Lecteur, pay []byte, at, total int, idx []int, v *componentVitals,
+	d *componentDirs) (int, bool) {
+	*v, *d = componentVitals{}, componentDirs{}
 	for _, id := range idx {
 		if id == indexDeLaVisee {
 			return at, true
@@ -290,15 +321,15 @@ func aimOnlyCursorToI21(br *Lecteur, pay []byte, at, total int, idx []int) (int,
 		var ok bool
 		switch id {
 		case 1:
-			at, ok = readVelocityComponent(pay, at, total, &d)
+			at, ok = readVelocityComponent(pay, at, total, d)
 		case 2:
-			at, ok = readForwardComponent(pay, at, total, &d)
+			at, ok = readForwardComponent(pay, at, total, d)
 		case 3:
-			at, ok = readAngularVelocityComponent(pay, at, total)
+			at, ok = readAngularVelocityComponent(pay, at, total, d)
 		case 4:
-			at, ok = readBodyVitalityComponent(br, at, total, &v)
+			at, ok = readBodyVitalityComponent(br, at, total, v)
 		case 5:
-			at, ok = readShieldVitalityComponent(br, at, total, &v)
+			at, ok = readShieldVitalityComponent(br, at, total, v)
 		default:
 			return at, false
 		}

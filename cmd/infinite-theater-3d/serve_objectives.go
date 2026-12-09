@@ -19,49 +19,44 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"regexp"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
+	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
-var modeWords = regexp.MustCompile(`[^a-z0-9]+`)
-
+// objectiveSpecs are the map roles the DECLARED mode (decfilm.DeclaredMode.Mode, read by
+// build.StoredDeclaration) serves; never a keyword of the variant's display name ("Husky Raid"
+// is CTF: category Fiesta, and its film variant says so). The neutral flag variant cannot be
+// told from CTF by anything the match declares; it serves the CTF roles.
 func objectiveSpecs(mode string) []replay.ObjectiveRoleSpec {
-	mode = " " + modeWords.ReplaceAllString(strings.ToLower(mode), " ") + " "
-	has := func(s string) bool { return strings.Contains(mode, " "+s+" ") }
 	var out []replay.ObjectiveRoleSpec
 	add := func(neutral, points bool, roles ...mapvar.Role) {
 		for _, role := range roles {
 			out = append(out, replay.ObjectiveRoleSpec{Role: role, Neutral: neutral, PointsOnly: points})
 		}
 	}
-	if has("ctf") || has("neutral flag") {
+	switch mode {
+	case decfilm.ModeCTF:
 		add(false, true, mapvar.RoleFlagSpawn, mapvar.RoleFlagDelivery)
-	}
-	if has("strongholds") {
+	case decfilm.ModeStrongholds:
 		add(true, false, mapvar.RoleStrongholdZone)
-	}
-	if has("oddball") {
+	case decfilm.ModeOddball:
 		add(false, true, mapvar.RoleOddballSpawn)
-	}
-	if has("stockpile") {
+	case decfilm.ModeStockpile:
 		add(false, true, mapvar.RoleStockpileSocket, mapvar.RoleStockpileNavpoint)
-	}
-	if has("extraction") {
+	case decfilm.ModeExtraction:
 		add(true, false, mapvar.RoleExtractionZone)
-	}
-	if has("assault") || has("neutral bomb") || has("one bomb") {
+	case decfilm.ModeAssault:
 		add(false, true, mapvar.RoleAssaultBomb)
-	}
-	if has("king of the hill") || has("koth") {
+	case decfilm.ModeKOTH:
 		add(true, false, mapvar.RoleHill)
-	}
-	if has("land grab") {
+	case decfilm.ModeLandGrab:
 		add(true, false, mapvar.RoleLandGrabZone)
 	}
 	return out
@@ -97,16 +92,24 @@ func objectiveCatalogFromVariant(variant *mapvar.Variant, mode string, specs []r
 		}
 		zone.Roles += string(spec.Role)
 	}
-	zone.Hill = decfilm.ObjectiveTypeOf(mode) == decfilm.ObjectiveTypeHill
+	zone.Hill = mode == decfilm.ModeKOTH
 	return objectives, zone, nil
 }
 
-// matchObjectiveCatalog is objectiveCatalog over a stored match's map.mvar and stats.json
-// mode; a missing file yields no catalog, never an error.
+// matchDeclaration reads what a stored match declares (build.StoredDeclaration): its mode and
+// its film variant's rules.
+func matchDeclaration(root *store.Root, id string) build.Declaration {
+	statsPath, _ := root.MatchStatsPath(id)
+	chunkDir, _ := root.MatchChunksDir(id)
+	return build.StoredDeclaration(statsPath, chunkDir)
+}
+
+// matchObjectiveCatalog is objectiveCatalog over a stored match's map.mvar and its declared
+// mode; a missing file or an undeclared mode yields no catalog, never an error.
 func matchObjectiveCatalog(root *store.Root, id string) (*replay.MapObjectives, replay.ZoneInput, error) {
-	mode, ok, err := matchGameVariantName(root, id)
-	if !ok || err != nil {
-		return nil, replay.ZoneInput{}, err
+	mode := matchDeclaration(root, id).Mode.Mode
+	if len(objectiveSpecs(mode)) == 0 {
+		return nil, replay.ZoneInput{}, nil
 	}
 	raw, err := os.ReadFile(variantPath(root, id, "map.mvar"))
 	if os.IsNotExist(err) {
@@ -138,6 +141,8 @@ var servedReplays = struct {
 // decode it is logged and serves the stored document raw unchanged.
 func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) []byte {
 	key := variantPath(root, id, "replay.json.gz")
+	// A match stored before game variants were fetched gets its own now (warning on failure).
+	backfillGameVariant(ctx, root, id)
 	stamp := servedDocInputsStamp(root, id)
 	servedReplays.Lock()
 	cached, ok := servedReplays.byPath[key]
@@ -160,7 +165,7 @@ func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat
 // document is made from; any change to one of them changes the stamp.
 func servedDocInputsStamp(root *store.Root, id string) string {
 	var b strings.Builder
-	for _, name := range []string{"replay.json.gz", "map.mvar", "stats.json", "match.json"} {
+	for _, name := range []string{"replay.json.gz", "map.mvar", "stats.json", "match.json", filepath.Join("gamevariant", "manifest.json")} {
 		if info, err := os.Stat(variantPath(root, id, name)); err == nil {
 			fmt.Fprintf(&b, "%s:%d:%d;", name, info.Size(), info.ModTime().UnixNano())
 		}
@@ -194,16 +199,23 @@ func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat 
 	}
 
 	// LevelUp's GetReplay order: objectives, then the weapon steps.
-	objectives, err := deriveObjectivesFromVariant(variant, keys.pairName)
+	// What the match DECLARES decides the mode's roles and the random starts, never its name.
+	declared := matchDeclaration(root, id)
+	objectives, err := deriveObjectivesFromVariant(variant, declared.Mode.Mode)
 	if err != nil {
 		slog.WarnContext(ctx, "derive map objectives", "id", id, "err", err)
 	} else if objectives != nil {
 		doc.MapObjectives = objectives
 	}
-	// The film's pad candidates the map confirms become pads; the rest are not served.
-	doc.WeaponPads = promotePadCandidates(variant, doc.WeaponPads, doc.PadCandidates)
-	doc.MapWeaponPads = mapWeaponPadsFor(ctx, id, keys, variant, doc.WeaponPads)
+	// The film's pad candidates the map confirms become pads; the rest are not served. A
+	// promoted candidate carries its completed occupations with it, dated by the decoder:
+	// without that row the web kept its taken weapon drawn on the pad.
+	var promoted []replay.PadPickup
+	doc.WeaponPads, promoted = promotePadCandidates(variant, doc.WeaponPads, doc.PadCandidates, doc.PadCandidatePicks)
+	doc.PadPickups = append(doc.PadPickups, promoted...)
+	doc.MapWeaponPads = mapWeaponPadsFor(ctx, id, keys, variant, doc.WeaponPads, padPickers(doc.WeaponPads, doc.PadPickups, doc.Tracks))
 	var placed []replay.MapWeaponPadDTO
+	var placedPicks []replay.PadPickup
 	if variant != nil && len(doc.PadCandidates) > 0 {
 		idx, err := openForgeWeapons()
 		if err != nil {
@@ -223,20 +235,27 @@ func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat 
 				}
 				return resolved[id]
 			}
-			doc.WeaponPads, placed = placedWeaponCandidates(variant, doc.WeaponPads, doc.PadCandidates, resolve)
+			doc.WeaponPads, placed, placedPicks = placedWeaponCandidates(variant, doc.WeaponPads, doc.PadCandidates, doc.PadCandidatePicks, resolve)
 			if err := idx.Close(); err != nil {
 				slog.WarnContext(ctx, "close Forge weapon definitions", "err", err)
 			}
 		}
 	}
+	doc.PadPickups = append(doc.PadPickups, placedPicks...)
 	doc.PadCandidates = nil
+	doc.PadCandidatePicks = nil
 	if len(placed) > 0 {
 		if doc.MapWeaponPads == nil {
 			doc.MapWeaponPads = &replay.MapWeaponPads{}
 		}
 		doc.MapWeaponPads.Pads = append(doc.MapWeaponPads.Pads, placed...)
 	}
-	doc.WeaponTiers = weaponTiersFor(keys.pairName)
+	// Every equipment pad of the map, resolved from map.mvar and the game variant (serve_placed.go).
+	// Every pickup spawn point of the variant (grenade dispensers included) also confirms a row's
+	// InFilm: buildMapWeaponPads keeps grenade spawn points out of `doc.MapWeaponPads.Pads` (the
+	// weapon-pad family list), so that list alone never confirms a Grenade-class row.
+	doc.MapWeaponPads = attachEquipmentPads(doc.MapWeaponPads, equipmentPadsFor(ctx, root, id), spawnPositionsOf(variant))
+	doc.WeaponTiers = weaponTiersFor(declared)
 	enrichWeaponLabels(ctx, cat, doc)
 	checkWeaponTierJoin(ctx, id, cat, doc)
 

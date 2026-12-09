@@ -1,46 +1,99 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * outline3d.ts — THE TEAM OUTLINE: a solid line, in the team's color (ally or enemy as seen
+ * outline3d.ts — THE TEAM OUTLINE: a thin line, in the team's color (ally or enemy as seen
  * from the page's player), around each living player's whole silhouette, weapon in hand
- * included, of constant on-screen thickness, drawn through the map, in X-ray, as in the
- * game's theater.
+ * included, drawn through the map, as the game draws a player "when viewed by spectators":
+ * `glpa 003c79d2` player representation [2] names the outline style `ostd 32f668d4`
+ * (SPECTATOR_OUTLINE), which the game's outline resolve (`shbc b928f0b9`) draws one pixel wide
+ * at 1080 lines, thinning to a quarter by 15 u away (infinite-library SOLVED.md "The
+ * outline/highlight engine subsystem", "Player outlines").
  *
  * Two compositor passes:
- *  1. THE MASK, right after the scene renders: its own target, at half resolution, where each
- *     covered texel carries (ally, enemy, flare, player depth). Players are rendered into it
+ *  1. THE MASK, right after the scene renders: its own target at the screen's resolution, one
+ *     sample a pixel, as the game's outline stencil is: a covered pixel carries (ally, enemy, 0,
+ *     player depth), an empty one zeros. Players are rendered into it
  *     with a mask material (bones and poses those of the frame), map or not: a player hidden
  *     by a wall still enters it. A player out of view does not enter it; a distant player
  *     enters it through its stick-figure silhouette placed on its bones (`outlineStand3d`, one
  *     draw call instead of its armor and weapon pieces), its silhouette only making a few
  *     texels (`maskDrawOf`).
  *  2. THE LINE, last (after the pass to screen colors, so the team color comes out as the
- *     settings give it), at full resolution, from the mask's smoothed edge
- *     (`outlineShaders3d`): a pixel outside the silhouette takes the color of the nearest
- *     player within the line's radius, a wall in front included.
+ *     settings give it), at full resolution, the resolve's seed rule (`outlineShaders3d`): a
+ *     pixel outside the silhouette takes the nearest covered pixel within the line's reach, at
+ *     whole-pixel offsets, its distance less one the kernel's s; so a weight-1 line is the one
+ *     ring of pixels touching the silhouette. A wall in front does not stop it.
  *
- * The hit shield's flare (`BodyFxState.shield`) thickens and brightens the player's line; the
- * energy shell (`bodyShell3d`) floods its body with the same color. Nothing is kept from one
- * frame to the next: the scene re-adds the players every frame (`begin`, `add`).
+ * NOT drawn as the game does (stated, not guessed):
+ *  - the occlusion fade: the style's occlusion mode 1 draws where the player is seen and fades
+ *    the line out over 7 u (from 0.15 u) behind whatever is in front of it; here a hidden
+ *    player's line is drawn whole;
+ *  - the composite: the game adds the line in its HDR target before the post pass, its color the
+ *    team color x the style's intensity 2; here it is added over the image already in screen
+ *    colors, at the team color itself (x 2 would clip there);
+ *  - "Scale Outline Distance With Zoom" (the style's flag 1): the thinning reads the player's
+ *    depth without the zoom.
+ * Nothing is kept from one frame to the next: the scene re-adds the players every frame (`begin`,
+ * `add`).
  */
 import * as THREE from 'three'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
 
+import { AFTER_AO_LAYER } from './afterAoLayer3d'
 import { BODY_CENTER } from './body3d'
+import { maskMergeOf, type MaskMerge } from './bodyShadow3d'
+import { disposeVariants, kindVariant } from './kindVariant3d'
+import { drawStamp } from './matrixWalk3d'
 import type { BodyFxState } from './bodyShell3d'
 import { LINE_FRAGMENT, QUAD_VERTEX, SUBJECT_FRAGMENT, SUBJECT_VERTEX } from './outlineShaders3d'
 import { skeletonOf, StandFigure } from './outlineStand3d'
+import { seeOccluded } from './playerHide3d'
 
 /**
- * The line's thickness (CSS px), out from the silhouette's edge: crisp at a glance at game
- * distances. The edge fade (`SOFT_PX`) adds half its width outside and its whole width inside.
+ * The game's outline style for a player seen by a spectator, `ostd 32f668d4` (Z-15 `ostd.xml`
+ * fields, offsets CONFIRMED against the exe's reads at 0x1404a4380 and 0x140559ee8; the values read
+ * with `libtool tag 32f668d4`). Its color (1, 0, 1) is the engine's placeholder: the caller's
+ * request replaces it (0x1404a48c8), here the team color. Distances are world units of the player's
+ * depth; weights are pixels at 1080 lines (`ocWeightResolutionScale = height / 1080`, 0x14055a002).
  */
-export const OUTLINE_PX = 1
-/** What the shield's flare adds to it at most (CSS px). */
-export const FLARE_PX = 2.5
-/** The width of the line's edge fade (CSS px): the anti-aliasing. */
-const SOFT_PX = 1
-/** The mask is rendered at 1 / MASK_SCALE of the screen's resolution, on each side. */
-const MASK_SCALE = 2
+export const SPECTATOR_OUTLINE = {
+  opacity: 1,
+  additiveness: 0.5,
+  intensity: 2,
+  outlineWeight: 1,
+  inlineWeight: 0.1,
+  distanceFadeStart: 0,
+  distanceFadeEnd: 15,
+  distanceFadeEndValue: 2,
+  distanceThinStart: 0,
+  distanceThinEnd: 15,
+  distanceThinEndValue: 0.25,
+} as const
+/** The kernel's cap on a weight in pixels (`min(weight x scale, 6)`, b928f0b9). */
+export const MAX_WEIGHT_PX = 6
+
+/** weightPx: a style weight `weight` in pixels on a target `heightPx` tall (the kernel's scale and cap). */
+export function weightPx(weight: number, heightPx: number): number {
+  return Math.min(weight * (heightPx / 1080), MAX_WEIGHT_PX)
+}
+
+/** distanceRamp: the kernel's ramp at `depth`: 1 up to `start`, `endValue` from `end` on, linear between. */
+export function distanceRamp(depth: number, start: number, end: number, endValue: number): number {
+  const k = end > start ? Math.min(1, Math.max(0, (end - depth) / (end - start))) : 1
+  return endValue + (1 - endValue) * k
+}
+
+/**
+ * lineAlpha: the kernel's alpha (`b928f0b9`) for a pixel `s` px past the seed pixels (outside: the
+ * distance to the nearest seed - 1) of a player at `depth`, on a target `heightPx` tall; `inside`
+ * reads the inline weight. 0 past the thinned weight. The TS mirror of LINE_FRAGMENT's `lineAlpha`.
+ */
+export function lineAlpha(s: number, depth: number, heightPx: number, inside = false): number {
+  const o = SPECTATOR_OUTLINE
+  const w = weightPx(inside ? o.inlineWeight : o.outlineWeight, heightPx) * distanceRamp(depth, o.distanceThinStart, o.distanceThinEnd, o.distanceThinEndValue)
+  if (w <= 1e-6 || s > w) return 0
+  const a = o.opacity * (1 - Math.max(s, 0) / w) * (w < 1 ? w : 1)
+  return a * distanceRamp(depth, o.distanceFadeStart, o.distanceFadeEnd, o.distanceFadeEndValue)
+}
 /**
  * The radius of the sphere that contains a standing player (u), centered on its group (the
  * body's center): feet and head at `BODY_CENTER`, weapon extended, arms of a clip.
@@ -79,13 +132,12 @@ export function projectedHeightPx(viewDepth: number, fovDeg: number, viewHeightP
 
 /**
  * A player to draw this frame: its root (body and weapon), its skeleton (null without a
- * Spartan, surveyed by `plan`), its team, its shield's flare.
+ * Spartan, surveyed by `plan`), its team.
  */
 interface Subject {
   root: THREE.Object3D
   skeleton: THREE.Skeleton | null
   ally: boolean
-  flare: number
 }
 
 export class Outline3d {
@@ -94,10 +146,16 @@ export class Outline3d {
   /** The line pass, to place last. */
   readonly linePass: Pass
   private readonly camera: THREE.PerspectiveCamera
+  /**
+   * The mask, at the screen's resolution with one sample a pixel and read texel by texel: the
+   * game's outline stencil is per pixel (the resolve, `b928f0b9`, reads its own coordinate and the
+   * seed's, never between texels). The half-resolution multisampled mask it replaces drew a soft
+   * edge about two pixels wide where the game draws one (outline.enemy-distance, 2026-12-01).
+   */
   private readonly mask = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType,
-    minFilter: THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
     depthBuffer: true,
   })
   private readonly lineQuad: FullScreenQuad
@@ -108,9 +166,16 @@ export class Outline3d {
   private readonly materials: THREE.ShaderMaterial[] = []
   private readonly swapped: { mesh: THREE.Mesh; material: THREE.Mesh['material'] }[] = []
   private readonly hidden: THREE.Object3D[] = []
+  /** The pieces a merged mesh draws in the mask, off every layer for its render, and their layers. */
+  private readonly muted: THREE.Object3D[] = []
+  private readonly mutedLayers: number[] = []
+  /** The merged shadow meshes drawing in the mask (`wear`), ended by `undress`. */
+  private readonly merges: MaskMerge[] = []
   /** The distant players' stick-figure silhouettes, rendered together. */
   private readonly stands = new THREE.Group()
   private readonly figures: StandFigure[] = []
+  /** The frame's whole players' roots, listed (not adopted) for their one mask render (`drawMask`). */
+  private readonly wholes = new THREE.Object3D()
   private readonly clear = new THREE.Color()
   /** The team colors, in screen colors (the compositor has already converted them). */
   private readonly ally = new THREE.Color()
@@ -123,6 +188,7 @@ export class Outline3d {
   constructor(camera: THREE.PerspectiveCamera) {
     this.camera = camera
     this.stands.matrixWorldAutoUpdate = false
+    this.wholes.matrixWorldAutoUpdate = false
     this.lineQuad = new FullScreenQuad(
       new THREE.ShaderMaterial({
         vertexShader: QUAD_VERTEX,
@@ -130,11 +196,10 @@ export class Outline3d {
         uniforms: {
           tDiffuse: { value: null },
           tMask: { value: this.mask.texture },
-          uTexel: { value: new THREE.Vector2() },
-          uBase: { value: 1 },
-          uFlare: { value: 1 },
-          uSoft: { value: 1 },
-          uMaskPx: { value: MASK_SCALE },
+          uWeight: { value: new THREE.Vector2(1, 0.1) },
+          uThin: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceThinStart, SPECTATOR_OUTLINE.distanceThinEnd, SPECTATOR_OUTLINE.distanceThinEndValue) },
+          uFade: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceFadeStart, SPECTATOR_OUTLINE.distanceFadeEnd, SPECTATOR_OUTLINE.distanceFadeEndValue) },
+          uBlend: { value: new THREE.Vector2(SPECTATOR_OUTLINE.opacity, SPECTATOR_OUTLINE.additiveness) },
           uAlly: { value: this.ally },
           uEnemy: { value: this.enemy },
         },
@@ -144,7 +209,7 @@ export class Outline3d {
       }),
     )
     this.maskPass = new OutlinePass((renderer, read) => this.drawMask(renderer, read), false)
-    this.linePass = new OutlinePass((renderer, read, write, screen) => this.drawLine(renderer, read, write, screen), true)
+    this.linePass = new OutlinePass((renderer, read, write, screen) => this.drawLine(renderer, read, write, screen), true, this.lineQuad.material as THREE.ShaderMaterial)
   }
 
   /** drawn: both passes are in the frame. */
@@ -173,19 +238,18 @@ export class Outline3d {
    */
   add(root: THREE.Object3D, fx: BodyFxState): void {
     if (fx.ally === null || fx.equip.camo > 0) return
-    // The team's screen color: the settings' own, as the label shows it.
-    ;(fx.ally ? this.ally : this.enemy).copy(fx.teamColor).convertLinearToSRGB()
-    const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false, flare: 0 })
+    // The team's screen color: the chosen disposition entry's outline color (linear, to sRGB).
+    ;(fx.ally ? this.ally : this.enemy).copy(fx.outlineColor).convertLinearToSRGB()
+    const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false })
     s.root = root
     s.skeleton = null
     s.ally = fx.ally
-    s.flare = Math.min(1, Math.max(fx.shield.hit, fx.shield.broke))
     this.count++
   }
 
   /** subjectsOf: the frame's placed players (tests). */
-  subjectsOf(): readonly { root: THREE.Object3D; ally: boolean; flare: number }[] {
-    return this.subjects.slice(0, this.count).map((s) => ({ root: s.root, ally: s.ally, flare: s.flare }))
+  subjectsOf(): readonly { root: THREE.Object3D; ally: boolean }[] {
+    return this.subjects.slice(0, this.count).map((s) => ({ root: s.root, ally: s.ally }))
   }
 
   /** Draws the mask's two shapes for the prepared roots, then renders the frame's subjects. */
@@ -194,7 +258,7 @@ export class Outline3d {
     const count = this.count
     const enabled = this.maskPass.enabled
     const visibilities = this.stands.children.map((o) => o.visible)
-    this.subjects.push(...roots.map((root) => ({ root, skeleton: null, ally: true, flare: 0 })))
+    this.subjects.push(...roots.map((root) => ({ root, skeleton: null, ally: true })))
     this.count = roots.length
     this.maskPass.enabled = true
     try { render((mode) => { this.preparedPlan = mode }) } finally {
@@ -204,6 +268,39 @@ export class Outline3d {
       this.preparedPlan = null
       this.stands.children.forEach((o, i) => { o.visible = visibilities[i] ?? false })
     }
+  }
+
+  /**
+   * compileMasks compiles, through `compile` (a parallel compile the caller awaits), the programs
+   * the mask draws: `roots` dressed in a mask material as a whole player is (its pieces, the merged
+   * shadow mesh: skinned), and the distant players' stick figure (instanced). The mask's draws in
+   * the warm-up linked them on the main thread, one of them behind the GPU's whole compile queue
+   * (Recharge, 2026-12-02: the stick figure's instanced program, 10.9 s). The roots must be visible.
+   */
+  compileMasks(roots: readonly THREE.Object3D[], compile: (root: THREE.Object3D) => Promise<unknown>): Promise<unknown> {
+    const m = this.materials[0] ?? (this.materials[0] = subjectMaterial())
+    const all: Promise<unknown>[] = []
+    try {
+      for (const root of roots) this.wear(root, m)
+      for (const root of roots) all.push(compile(root))
+    } finally {
+      this.undress()
+    }
+    let figure = this.figures[0]
+    if (!figure) {
+      figure = this.figures[0] = new StandFigure()
+      figure.mesh.visible = false
+      this.stands.add(figure.mesh)
+    }
+    const { visible } = figure.mesh
+    const material = figure.mesh.material
+    figure.mesh.visible = true
+    figure.mesh.material = kindVariant(m, figure.mesh)
+    try { all.push(compile(this.stands)) } finally {
+      figure.mesh.visible = visible
+      figure.mesh.material = material
+    }
+    return Promise.all(all)
   }
 
   /**
@@ -235,14 +332,15 @@ export class Outline3d {
   dispose(): void {
     this.mask.dispose()
     this.lineQuad.dispose()
-    for (const m of this.materials) m.dispose()
+    for (const m of this.materials) {
+      disposeVariants(m)
+      m.dispose()
+    }
     for (const f of this.figures) f.mesh.dispose()
   }
 
   private drawMask(renderer: THREE.WebGLRenderer, read: THREE.WebGLRenderTarget): void {
-    const w = Math.max(1, Math.ceil(read.width / MASK_SCALE))
-    const h = Math.max(1, Math.ceil(read.height / MASK_SCALE))
-    if (this.mask.width !== w || this.mask.height !== h) this.mask.setSize(w, h)
+    if (this.mask.width !== read.width || this.mask.height !== read.height) this.mask.setSize(read.width, read.height)
     const before = renderer.getRenderTarget()
     const autoClear = renderer.autoClear
     renderer.getClearColor(this.clear)
@@ -251,23 +349,51 @@ export class Outline3d {
     renderer.setClearColor(0x000000, 0)
     renderer.clear(true, true, false)
     renderer.autoClear = false
+    // A player's see-through pieces and the distant players' stick figures can sit on the
+    // after-occlusion layer (`afterAoLayer3d`, which moves transparent no-depth-write objects):
+    // the mask must see them all, so the camera sees that layer too while it draws.
+    const layers = this.camera.layers.mask
+    this.camera.layers.enable(AFTER_AO_LAYER)
+    // A player hidden from the main view (`playerHide3d`) keeps its outline, through walls: the
+    // mask sees its pieces on their occluded layers too.
+    seeOccluded(this.camera.layers)
     try {
       const plan = this.plan(read.height)
       let stands = 0
-      for (let i = 0; i < this.count; i++) {
-        if (plan[i] === 'skip') continue
-        const s = this.subjects[i]
-        const m = this.materialOf(i)
-        if (plan[i] === 'stand') {
-          this.placeStand(stands++, s.skeleton as THREE.Skeleton, m)
-          continue
+      // The whole players are dressed in their mask materials and drawn together, in one render of a
+      // holder that lists their roots as its children (`wholes`: it does not adopt them, their
+      // parents stay theirs). Each has its own material and the mask writes depth, so the nearer
+      // player wins where two overlap, in any order: as one render per player did.
+      const wholes = this.wholes.children
+      wholes.length = 0
+      // Inside a drawn frame (`drawStamp`) the world matrices are current; outside one (the video
+      // export, a warmup) each root's subtree is walked as three's render of that root did.
+      const current = drawStamp() !== 0
+      try {
+        for (let i = 0; i < this.count; i++) {
+          if (plan[i] === 'skip') continue
+          const s = this.subjects[i]
+          const m = this.materialOf(i)
+          if (plan[i] === 'stand') {
+            this.placeStand(stands++, s.skeleton as THREE.Skeleton, m)
+            continue
+          }
+          if (!current && s.root.matrixWorldAutoUpdate) s.root.updateMatrixWorld()
+          this.wear(s.root, m)
+          wholes.push(s.root)
         }
-        this.wear(s.root, m)
-        try { renderer.render(s.root, this.camera) } finally { this.undress() }
+        if (wholes.length > 0) renderer.render(this.wholes, this.camera)
+      } finally {
+        this.undress()
+        wholes.length = 0
       }
       for (let i = 0; i < this.stands.children.length; i++) this.stands.children[i].visible = i < stands
-      if (stands > 0) renderer.render(this.stands, this.camera)
+      // Always, even with no stick figure (kept from the multisampled mask, where three copied the
+      // samples into the texture only at the end of a render(), never on a bare clear(): Vacancy
+      // 0:58, 2026-11-25; one draw of an empty group costs nothing).
+      renderer.render(this.stands, this.camera)
     } finally {
+      this.camera.layers.mask = layers
       renderer.autoClear = autoClear
       renderer.setClearColor(this.clear, clearAlpha)
       renderer.setRenderTarget(before)
@@ -276,21 +402,18 @@ export class Outline3d {
 
   private drawLine(renderer: THREE.WebGLRenderer, read: THREE.WebGLRenderTarget, write: THREE.WebGLRenderTarget, screen: boolean): void {
     const u = (this.lineQuad.material as THREE.ShaderMaterial).uniforms
-    const ratio = renderer.getPixelRatio()
     u.tDiffuse.value = read.texture
-    ;(u.uTexel.value as THREE.Vector2).set(1 / read.width, 1 / read.height)
-    u.uBase.value = OUTLINE_PX * ratio
-    u.uFlare.value = FLARE_PX * ratio
-    u.uSoft.value = SOFT_PX * ratio
+    // The style's weights in pixels of this target (device pixels: its height / 1080, as the game).
+    ;(u.uWeight.value as THREE.Vector2).set(weightPx(SPECTATOR_OUTLINE.outlineWeight, read.height), weightPx(SPECTATOR_OUTLINE.inlineWeight, read.height))
     renderer.setRenderTarget(screen ? null : write)
     this.lineQuad.render(renderer)
   }
 
-  /** materialOf: the frame's player `i`'s mask material, at its team and its flare. */
+  /** materialOf: the frame's player `i`'s mask material, at its team. */
   private materialOf(i: number): THREE.ShaderMaterial {
     const m = this.materials[i] ?? (this.materials[i] = subjectMaterial())
     const s = this.subjects[i]
-    m.uniforms.uSide.value.set(s.ally ? 1 : 0, s.ally ? 0 : 1, s.flare)
+    m.uniforms.uSide.value.set(s.ally ? 1 : 0, s.ally ? 0 : 1, 0)
     return m
   }
 
@@ -302,17 +425,39 @@ export class Outline3d {
       this.stands.add(figure.mesh)
     }
     figure.pose(skeleton)
-    figure.mesh.material = m
+    figure.mesh.material = kindVariant(m, figure.mesh)
   }
 
   /**
    * wear dresses `root`'s visible meshes with the mask material; the energy shell
    * (`noOutline`) is hidden for the mask's duration, where its own shader would write its
    * color.
+   *
+   * A merged shadow mesh (`bodyShadow3d`: a Spartan's pieces, a held weapon's parts) draws the
+   * pieces it holds in one call (`beginMask`), in the mask material: those pieces are taken off
+   * the camera's layers for the mask's duration (`muted`: three still draws their children), the
+   * others keep their own draw. The traversal meets the pieces before their merged mesh (the
+   * merge is the root's last child): the first of either begins the merged mesh's mask draw.
+   *
+   * Each mesh wears the mask material's instance for its kind (`kindVariant`: skinned pieces and
+   * body merge, plain pieces and weapon merge, the instanced stick figure), sharing its uniforms:
+   * one instance drawn on both kinds re-ran three's program choice at every switch.
    */
   private wear(root: THREE.Object3D, m: THREE.Material): void {
     root.traverseVisible((o) => {
       if (!(o instanceof THREE.Mesh)) return
+      const merge = maskMergeOf(o)
+      if (merge) {
+        if (merge.beginMask(kindVariant(m, merge.mesh), this.camera)) this.merges.push(merge)
+        if (o === merge.mesh) {
+          if (merge.maskPieces > 0) return
+        } else if (merge.drawsPiece(o)) {
+          this.muted.push(o)
+          this.mutedLayers.push(o.layers.mask)
+          o.layers.mask = 0
+          return
+        }
+      }
       if (o.userData.noOutline) {
         o.visible = false
         this.hidden.push(o)
@@ -321,15 +466,20 @@ export class Outline3d {
       const mats = Array.isArray(o.material) ? o.material : [o.material]
       if (!mats.some((x: THREE.Material) => x.visible)) return
       this.swapped.push({ mesh: o, material: o.material })
-      o.material = m
+      o.material = kindVariant(m, o)
     })
   }
 
   private undress(): void {
     for (const s of this.swapped) s.mesh.material = s.material
     for (const o of this.hidden) o.visible = true
+    for (let i = 0; i < this.muted.length; i++) this.muted[i].layers.mask = this.mutedLayers[i]
+    for (const merge of this.merges) merge.endMask()
     this.swapped.length = 0
     this.hidden.length = 0
+    this.muted.length = 0
+    this.mutedLayers.length = 0
+    this.merges.length = 0
   }
 }
 
@@ -351,10 +501,17 @@ type PassBody = (renderer: THREE.WebGLRenderer, read: THREE.WebGLRenderTarget, w
 /** OutlinePass: a compositor pass that delegates to the outline. */
 class OutlinePass extends Pass {
   private readonly body: PassBody
+  /**
+   * The full-screen program this pass draws, where the warm-up's pass compile finds it
+   * (passMaterials): kept only in the outline's own quad, the line linked inside the load's
+   * render (Recharge, nit53 2026-12-02: 5.3 s), and its screen variant when it drew last.
+   */
+  readonly material: THREE.Material | null
 
-  constructor(body: PassBody, swap: boolean) {
+  constructor(body: PassBody, swap: boolean, material: THREE.Material | null = null) {
     super()
     this.body = body
+    this.material = material
     this.needsSwap = swap
   }
 

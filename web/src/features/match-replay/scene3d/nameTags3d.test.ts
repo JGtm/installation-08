@@ -4,7 +4,22 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { describe, expect, it } from 'vitest'
 
 import { TAG_HEIGHT } from './body3d'
-import { NAME_TAG_FULL_U, NAME_TAG_RANGE_U, nameTagOpacity, placeTag } from './nameTags3d'
+import { NAME_TAG_FULL_U, NAME_TAG_RANGE_U, nameTagOpacity, ownTagHidden, placeTag } from './nameTags3d'
+
+describe('ownTagHidden — the followed player has no own tag in first or third person', () => {
+  it('hidden in 3D first person and third person, kept in free and top view', () => {
+    expect(ownTagHidden('a', 'a', 'fp', '3d')).toBe(true)
+    expect(ownTagHidden('a', 'a', 'tp', '3d')).toBe(true)
+    expect(ownTagHidden('a', 'a', 'free', '3d')).toBe(false)
+    expect(ownTagHidden('a', 'a', 'fp', 'top')).toBe(false)
+    expect(ownTagHidden('a', 'a', 'tp', 'top')).toBe(false)
+  })
+
+  it('only the followed player is hidden, never another', () => {
+    expect(ownTagHidden('b', 'a', 'fp', '3d')).toBe(false)
+    expect(ownTagHidden('b', 'a', 'tp', '3d')).toBe(false)
+  })
+})
 
 describe('nameTagOpacity — player tags by distance', () => {
   it('full within range, zero beyond the limit', () => {

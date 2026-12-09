@@ -4,7 +4,7 @@
  * hidden while idle, the label and queue count while a build runs, the tooltip listing the
  * queue, and the polling back to hidden when the build ends. `fetch` is mocked.
  */
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { BuildActivity } from './BuildActivity'
@@ -41,12 +41,26 @@ describe('buildActivityView', () => {
       label: 'Vacancy Forge layer',
       queued: 2,
       title: 'Building: Vacancy Forge layer\nQueued:\n1. Weapons\n2. Armor',
+      jobs: [BUSY.active, ...BUSY.queued],
     })
-    expect(buildActivityView({ ...BUSY, queued: [] })).toEqual({ label: 'Vacancy Forge layer', queued: 0, title: 'Building: Vacancy Forge layer' })
+    expect(buildActivityView({ ...BUSY, queued: [] })).toEqual({ label: 'Vacancy Forge layer', queued: 0, title: 'Building: Vacancy Forge layer', jobs: [BUSY.active] })
   })
 })
 
 describe('BuildActivity', () => {
+  it('resolves a mesh key and cancels the active map through its match', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method || 'GET'} ${url}`)
+      const body = url === '/api/builds' ? { active: { key: 'forge_hash.high', label: 'Forge' }, queued: [] } : url === '/api/matches' ? [{ matchId: 'abc' }] : url.includes('/mesh/state?quality=high') ? { moduleKey: 'forge_hash.high' } : { moduleKey: 'forge_hash' }
+      return { ok: true, status: 200, json: async () => body }
+    }))
+    render(<BuildActivity pollMs={{ active: 1000, idle: 1000 }} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Building: Forge/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(calls).toContain('POST /api/matches/abc/mesh/cancel?quality=high'))
+    expect(calls).toContain('POST /api/matches/abc/variant/cancel?quality=high')
+  })
   it('shows the build with its queue, then hides when the server is idle again', async () => {
     const mock = sequence([BUSY, IDLE])
     vi.stubGlobal('fetch', mock)

@@ -8,23 +8,52 @@ import (
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 )
 
-// TestForgeSun: the variant's Sunlight intensity always, its color override only when switched
-// on, resolved in the Forge color list and scaled to a peak of 1.
+func TestForgeSkyPalette(t *testing.T) {
+	catalog := []byte(`{"colors":[[0.2,0.3,0.4]]}`)
+	palette := [][3]float64{{0.5, 0.90625, 1}}
+	for _, tc := range []struct {
+		selector, index int
+		want            *[3]float64
+	}{
+		{1, 0, &[3]float64{0.2, 0.3, 0.4}}, {2, 0, &palette[0]}, {0, 0, nil}, {2, 2, nil},
+	} {
+		got, err := forgePaletteColor(tc.index, tc.selector, catalog, palette)
+		if err != nil || (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Fatalf("selector %d index %d: %v, %v", tc.selector, tc.index, got, err)
+		}
+	}
+}
+
 func TestForgeSun(t *testing.T) {
 	catalog := []byte(`{"colors":[[1,1,1],[0.5,0.25,0.125]]}`)
-	i := 25.0
-	got, color, err := forgeSun(&mapvar.Lighting{SunIntensity: &i, SunColorIndex: 1, SunColorSwitch: mapvar.SunColorOverrideOn}, catalog)
-	if err != nil || got == nil || *got != 25 || color == nil || *color != [3]float64{1, 0.5, 0.25} {
-		t.Fatalf("sun %v %v %v", got, color, err)
+	palette := [][3]float64{{1, 1, 1}, {0.125, 0.25, 0.5}}
+	intensity := 25.0
+	for _, tc := range []struct {
+		name            string
+		selector, index int
+		palette         [][3]float64
+		want            *[3]float64
+	}{
+		// The palette color as stored, never rescaled to a peak of 1 (Origin's object color 104 is
+		// (0.652, 0.465, 0.267), not (1, 0.712, 0.41)).
+		{"object", 1, 1, palette, &[3]float64{0.5, 0.25, 0.125}},
+		{"lighting", 2, 1, palette, &[3]float64{0.125, 0.25, 0.5}},
+		{"off", 0, 1, palette, nil},
+		{"out of range", 2, 9, palette, nil},
+		{"nil palette", 2, 1, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, color, err := forgeSun(&mapvar.Lighting{SunIntensity: &intensity, SunColorIndex: tc.index, SunColorSwitch: tc.selector}, catalog, tc.palette)
+			if err != nil || got == nil || *got != intensity {
+				t.Fatalf("intensity %v err %v", got, err)
+			}
+			if (color == nil) != (tc.want == nil) || color != nil && *color != *tc.want {
+				t.Fatalf("color %v want %v", color, tc.want)
+			}
+		})
 	}
-	if _, color, _ := forgeSun(&mapvar.Lighting{SunColorIndex: 1, SunColorSwitch: 2}, catalog); color != nil {
-		t.Fatalf("switched-off override applied: %v", color)
-	}
-	if _, color, _ := forgeSun(&mapvar.Lighting{SunColorIndex: 9, SunColorSwitch: mapvar.SunColorOverrideOn}, catalog); color != nil {
-		t.Fatalf("out-of-range color applied: %v", color)
-	}
-	if i, c, err := forgeSun(nil, catalog); i != nil || c != nil || err != nil {
-		t.Fatal("nil lighting overrode the sun")
+	if i, c, err := forgeSun(nil, catalog, palette); i != nil || c != nil || err != nil {
+		t.Fatal("nil lighting overrode sun")
 	}
 }
 
@@ -40,5 +69,31 @@ func TestForgeSunDirection(t *testing.T) {
 	}
 	if az, lat := forgeSunDirection(nil); az != nil || lat != nil {
 		t.Fatal("nil lighting overrode the canvas's direction")
+	}
+}
+
+// TestForgeFXColors: an FX object's overrides resolve in the palette each one's type names, whatever
+// its override count (Solitude's lift column: object palette 55 and 85).
+func TestForgeFXColors(t *testing.T) {
+	catalog := []byte(`{"colors":[[1,1,1],[0.5,0.25,0.125],[0.1,0.2,0.3]]}`)
+	palette := [][3]float64{{0.125, 0.25, 0.5}, {0.9, 0.8, 0.7}}
+	fx := &mapvar.FXProperties{NumColorOverrides: 2, ColorOverrides: [2]mapvar.FXColorOverride{
+		{PaletteType: 1, Index: 1, Set: true}, {PaletteType: 2, Index: 0, Set: true}}}
+	got, err := forgeFXColors(fx, catalog, palette)
+	if err != nil || len(got) != 2 || got[0] == nil || *got[0] != [3]float64{0.5, 0.25, 0.125} || got[1] == nil || *got[1] != palette[0] {
+		t.Fatalf("two overrides: %v, %v", got, err)
+	}
+	// .0 is the panel's count, not a gate (Library N-forgefx): an override with an index applies.
+	fx.NumColorOverrides = 0
+	fx.ColorOverrides[1].Set = false
+	if got, _ = forgeFXColors(fx, catalog, palette); len(got) != 2 || got[0] == nil || got[1] != nil {
+		t.Fatalf("count 0, first set: %v", got)
+	}
+	fx.ColorOverrides[0].Set = false
+	if got, _ = forgeFXColors(fx, catalog, palette); got != nil {
+		t.Fatalf("none set: %v", got)
+	}
+	if got, _ = forgeFXColors(nil, catalog, palette); got != nil {
+		t.Fatalf("no FX: %v", got)
 	}
 }

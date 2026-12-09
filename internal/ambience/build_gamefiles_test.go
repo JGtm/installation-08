@@ -52,3 +52,50 @@ func TestBuildFromTheInstalledGame(t *testing.T) {
 		}
 	}
 }
+
+// TestRechargeZoneRanks reads Recharge's (sgh_blueprint) acoustic zones: record 0 is the catch-all
+// (priority -300, sound environment 71d2752f) and record 2 a room (priority 120, 0f717847), as the
+// Library's reader gives them (2026-12-07).
+func TestRechargeZoneRanks(t *testing.T) {
+	root, err := himap.DeployRoot()
+	if err != nil {
+		t.Skipf("no installed game: %v", err)
+	}
+	key := "sgh_blueprint"
+	mod := filepath.Join(root, "pc", "levels", "multi", key, key+"-rtx-new.module")
+	paths, err := himap.GeometrySearchPathMonde(root, mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anyMod := filepath.Join(root, "any", "levels", "multi", key, key+"-rtx-new.module")
+	if _, err := os.Stat(anyMod); err == nil {
+		paths = append(paths, anyMod)
+	}
+	ix, err := himap.NewModuleIndex(paths...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ix.Close()
+	level, ok, err := levelTag(ix, mod, anyMod)
+	if err != nil || !ok {
+		t.Fatalf("level: %v %v", ok, err)
+	}
+	want := map[int]struct {
+		prio int
+		env  uint32
+	}{0: {-300, 0x71d2752f}, 2: {120, 0x0f717847}}
+	seen := 0
+	for _, z := range zoneEnvs(level) {
+		w, ok := want[z.Zone]
+		if !ok {
+			continue
+		}
+		seen++
+		if !z.HasRank || z.Priority != w.prio || z.Env != w.env {
+			t.Errorf("record %d: priority %d env %08x (rank read %v), want %d %08x", z.Zone, z.Priority, z.Env, z.HasRank, w.prio, w.env)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("%d of records 0 and 2 name a sound environment", seen)
+	}
+}

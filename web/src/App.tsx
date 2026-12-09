@@ -11,6 +11,8 @@ import { HomeScreen } from './screens/HomeScreen'
 import { MatchSelectScreen } from './screens/MatchSelectScreen'
 import { MatchViewScreen } from './screens/MatchViewScreen'
 import { OptimizeBanner } from './ui/OptimizeBanner'
+import { SetupGate } from './screens/SetupGate'
+import { publishAppState } from './lib/appState'
 
 export type Route = { name: 'home' } | { name: 'list' } | { name: 'match'; matchId: string }
 
@@ -40,9 +42,16 @@ function navigate(path: string): void {
 
 export function App() {
   const route = useHashRoute()
+  // The route for tools (`window.__it3dState`); a match route's stages come from PreGameScreen.
+  const routeKey = route.name === 'match' ? `match:${route.matchId}` : route.name
+  useEffect(() => {
+    if (route.name === 'match') publishAppState({ route: 'match', matchId: route.matchId })
+    else publishAppState({ route: route.name })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeKey])
 
   return (
-    <>
+    <SetupGate>
       <OptimizeBanner />
       {route.name === 'match' ? (
         <MatchViewScreen matchId={route.matchId} onBack={() => navigate('/matches')} />
@@ -51,6 +60,6 @@ export function App() {
       ) : (
         <HomeScreen />
       )}
-    </>
+    </SetupGate>
   )
 }

@@ -5,13 +5,16 @@ import { describe, expect, it } from 'vitest'
 import { buildFilmAllegiance } from '@/lib/replay/filmAllegiance'
 import type { ReplayPlayer } from '@/lib/replay/rosterLogic'
 
+import { dispositionEntry } from '../settings/dispositionPalette'
 import type { ActionContext } from './actionScene3d'
 import { scriptOutlines, type CameraScript } from './cameraScript3d'
 import { BodyFx3d } from './bodyFx3d'
+import { buildBodyShadow, maskMergeOf } from './bodyShadow3d'
 import type { BodyFxState } from './bodyShell3d'
-import { FLARE_PX, maskDrawOf, Outline3d, OUTLINE_PX, projectedHeightPx, STAND_BELOW_PX } from './outline3d'
+import { distanceRamp, lineAlpha, maskDrawOf, MAX_WEIGHT_PX, Outline3d, projectedHeightPx, SPECTATOR_OUTLINE, STAND_BELOW_PX, weightPx } from './outline3d'
 import { LINE_FRAGMENT, SUBJECT_FRAGMENT } from './outlineShaders3d'
 import { skeletonOf, STAND_LIMBS, StandFigure } from './outlineStand3d'
+import { PlayerHide } from './playerHide3d'
 import { NO_SHIELD_FX } from './shields3d'
 
 const ALLY = new THREE.Color(0.1, 0.8, 0.2)
@@ -20,14 +23,16 @@ const ENEMY = new THREE.Color(0.9, 0.1, 0.1)
 function fx(ally: boolean | null, over: Partial<BodyFxState> = {}): BodyFxState {
   return {
     shield: { ...NO_SHIELD_FX },
-    equip: { camo: 0, overshield: 0 },
+    equip: { camo: 0, overshield: 0, overshieldAge: -1 },
     phase: 0,
     ally,
     teamColor: (ally ? ALLY : ENEMY).clone(),
+    outlineColor: (ally ? ALLY : ENEMY).clone(),
     overshieldColor: new THREE.Color(),
     camoColor: new THREE.Color(),
     shieldHit: null,
     impacts: [],
+    shieldEvent: null,
     ...over,
   }
 }
@@ -40,28 +45,54 @@ describe('Outline3d — the players drawn in one frame', () => {
     o.add(a, fx(true))
     o.add(b, fx(false))
     o.add(c, fx(null))
-    o.add(d, fx(false, { equip: { camo: 0.4, overshield: 0 } }))
+    o.add(d, fx(false, { equip: { camo: 0.4, overshield: 0, overshieldAge: -1 } }))
     expect(o.subjectsOf()).toEqual([
-      { root: a, ally: true, flare: 0 },
-      { root: b, ally: false, flare: 0 },
+      { root: a, ally: true },
+      { root: b, ally: false },
     ])
     o.begin()
     expect(o.subjectsOf()).toEqual([])
     o.dispose()
   })
+})
 
-  it("the shield's flare thickens the line: the stronger of the hit and the break, capped at 1", () => {
-    const o = new Outline3d(new THREE.PerspectiveCamera())
-    const g = new THREE.Group()
-    o.begin()
-    o.add(g, fx(false, { shield: { ...NO_SHIELD_FX, hit: 0.3, broke: 0.8, breakAge: 0.05 } }))
-    expect(o.subjectsOf()[0].flare).toBeCloseTo(0.8)
-    o.begin()
-    o.add(g, fx(false, { shield: { ...NO_SHIELD_FX, hit: 1.4 } }))
-    expect(o.subjectsOf()[0].flare).toBe(1)
-    expect(OUTLINE_PX).toBeGreaterThanOrEqual(1)
-    expect(FLARE_PX).toBeGreaterThan(0)
-    o.dispose()
+describe("the spectator outline style (ostd 32f668d4) through the game's resolve (b928f0b9)", () => {
+  it('carries the tag values', () => {
+    expect(SPECTATOR_OUTLINE).toMatchObject({ outlineWeight: 1, inlineWeight: 0.1, distanceThinEnd: 15, distanceThinEndValue: 0.25, distanceFadeEndValue: 2, additiveness: 0.5 })
+  })
+
+  it('weighs one pixel at 1080 lines, two at 2160, never past 6', () => {
+    expect(weightPx(1, 1080)).toBe(1)
+    expect(weightPx(1, 2160)).toBe(2)
+    expect(weightPx(1, 1440)).toBeCloseTo(1.333, 3)
+    expect(weightPx(10, 2160)).toBe(MAX_WEIGHT_PX)
+  })
+
+  it('a near player: the first ring past the seeds full, falling to nothing over the weight', () => {
+    expect(lineAlpha(0, 0, 1080)).toBe(1)
+    expect(lineAlpha(0.5, 0, 1080)).toBeCloseTo(0.5)
+    expect(lineAlpha(1.01, 0, 1080)).toBe(0)
+    expect(lineAlpha(1, 0, 2160)).toBeCloseTo(0.5)
+  })
+
+  it('thins with depth to a quarter by 15 u, the fade doubling there, so a far line is a faint half', () => {
+    expect(distanceRamp(0, 0, 15, 0.25)).toBe(1)
+    expect(distanceRamp(7.5, 0, 15, 0.25)).toBeCloseTo(0.625)
+    expect(distanceRamp(40, 0, 15, 0.25)).toBe(0.25)
+    // 1080 lines, 15 u: w = 0.25 (alpha x w under a pixel), fade 2.
+    expect(lineAlpha(0, 15, 1080)).toBeCloseTo(0.5)
+    expect(lineAlpha(0.3, 15, 1080)).toBe(0)
+  })
+
+  it('inside, only the seed pixels take the inline weight', () => {
+    expect(lineAlpha(0, 0, 1080, true)).toBeCloseTo(0.1)
+    expect(lineAlpha(0.2, 0, 1080, true)).toBe(0)
+  })
+
+  it('the shader carries the same ramps, alpha and composite', () => {
+    expect(LINE_FRAGMENT).toContain('uBlend.x * (1.0 - max(s, 0.0) / w)')
+    expect(LINE_FRAGMENT).toContain('1.0 - a * (1.0 - uBlend.y)')
+    expect(LINE_FRAGMENT).not.toContain('uFlare')
   })
 })
 
@@ -157,6 +188,33 @@ describe('StandFigure — the stick-figure silhouette follows the bones', () => 
     figure.mesh.dispose()
   })
 
+  it("a hidden weapon part's stale world matrix does not stretch the barrel (14 to 20 m lines on Breaker, 2026-11-30)", () => {
+    const root = new THREE.Group()
+    const grip = new THREE.Bone()
+    grip.name = 'b_r_grip'
+    grip.position.set(5, 1, 0)
+    root.add(grip)
+    const weapon = new THREE.Group()
+    grip.add(weapon)
+    weapon.add(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.1, 0.1)))
+    const scope = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1))
+    scope.position.set(0.1, 0.1, 0)
+    weapon.add(scope)
+    root.updateMatrixWorld(true)
+    // The frame's walk skips hidden parts: this one's world matrix is left where it last showed.
+    scope.visible = false
+    scope.matrixWorld.makeTranslation(30, 1, 0)
+    const figure = new StandFigure()
+    figure.pose(new THREE.Skeleton([grip]))
+    expect(figure.mesh.count).toBe(1)
+    const m = new THREE.Matrix4()
+    figure.mesh.getMatrixAt(0, m)
+    const scale = new THREE.Vector3()
+    m.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale)
+    expect(2 * scale.y).toBeLessThan(1)
+    figure.mesh.dispose()
+  })
+
   it('with no skinned mesh, no skeleton', () => {
     expect(skeletonOf(new THREE.Group())).toBeNull()
   })
@@ -170,12 +228,14 @@ describe("BodyFx3d — the outline's team is the page's, not the tracked player'
   ] as unknown as ReplayPlayer[]
 
   function bodyFxOf(colors: { ally: string; enemy: string }) {
+    const ally = dispositionEntry('friendly', colors.ally)
+    const enemy = dispositionEntry('enemy', colors.enemy)
     const inputs = {
       framesPerSecond: 10,
       // The tracked viewpoint is the rival: its allegiance would flip the teams.
       allegiance: buildFilmAllegiance(players, 'rival'),
       pageAllegiance: buildFilmAllegiance(players, 'moi'),
-      inks: { teamColorOf: (ally: boolean) => (ally ? colors.ally : colors.enemy), fx: { core: 'white' }, body: { overshield: 'lime' } },
+      inks: { teamOf: (isAlly: boolean) => (isAlly ? ally : enemy), fx: { core: 'white' }, body: { overshield: 'lime' } },
     }
     const ctx = {
       inputs: () => inputs,
@@ -187,14 +247,222 @@ describe("BodyFx3d — the outline's team is the page's, not the tracked player'
   }
 
   it('tracking an opponent does not flip the colors; changing the settings color follows it', () => {
-    const body = bodyFxOf({ ally: 'lime', enemy: 'red' })
+    const body = bodyFxOf({ ally: 'green', enemy: 'light_red' })
     expect(body.at('ami', 5).ally).toBe(true)
     const rival = body.at('rival', 5)
     expect(rival.ally).toBe(false)
-    expect(rival.teamColor.toArray()).toEqual([1, 0, 0])
-    const recolored = bodyFxOf({ ally: 'lime', enemy: 'blue' })
-    expect(recolored.at('rival', 5).teamColor.toArray()).toEqual([0, 0, 1])
+    // The shell takes the entry's fx color, the outline its outline color (dcgd light_red differ).
+    const lightRed = dispositionEntry('enemy', 'light_red')
+    expect(rival.teamColor.toArray()).toEqual(lightRed.fx.map((v) => expect.closeTo(v, 6)))
+    expect(rival.outlineColor.toArray()).toEqual(lightRed.outline.map((v) => expect.closeTo(v, 6)))
+    const recolored = bodyFxOf({ ally: 'green', enemy: 'blue' })
+    expect(recolored.at('rival', 5).teamColor.toArray()).toEqual(dispositionEntry('enemy', 'blue').fx.map((v) => expect.closeTo(v, 6)))
   })
+})
+
+it('a frame with no player still ends the mask with a render, so the cleared mask is resolved', () => {
+  // The mask is multisampled: only render() copies its samples into the texture the line reads.
+  const o = new Outline3d(new THREE.PerspectiveCamera())
+  const calls: string[] = []
+  const renderer = {
+    getRenderTarget: () => null,
+    getClearColor: (c: THREE.Color) => c,
+    getClearAlpha: () => 0,
+    setRenderTarget: () => calls.push('target'),
+    setClearColor: () => {},
+    clear: () => calls.push('clear'),
+    render: () => calls.push('render'),
+    autoClear: true,
+  } as unknown as THREE.WebGLRenderer
+  const read = new THREE.WebGLRenderTarget(8, 8)
+  o.begin()
+  o.maskPass.render(renderer, read, read, 0, false)
+  expect(calls.slice(calls.indexOf('clear'))).toContain('render')
+  read.dispose()
+  o.dispose()
+})
+
+it('draws every whole player in one mask render, dressed during it, restored and not adopted after', () => {
+  const camera = new THREE.PerspectiveCamera()
+  camera.updateMatrixWorld()
+  const o = new Outline3d(camera)
+  const scene = new THREE.Scene()
+  const players = [-1, 1].map((x) => {
+    const root = new THREE.Group()
+    root.position.set(x, 0, -4)
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+    root.add(mesh)
+    scene.add(root)
+    return { root, mesh, material: mesh.material }
+  })
+  scene.updateMatrixWorld()
+  const renders: { roots: THREE.Object3D[]; dressed: boolean }[] = []
+  const renderer = {
+    getRenderTarget: () => null,
+    getClearColor: (c: THREE.Color) => c,
+    getClearAlpha: () => 0,
+    setRenderTarget: () => {},
+    setClearColor: () => {},
+    clear: () => {},
+    render: (root: THREE.Object3D) => renders.push({ roots: [...root.children], dressed: players.every((p) => p.mesh.material !== p.material) }),
+    autoClear: true,
+  } as unknown as THREE.WebGLRenderer
+  const read = new THREE.WebGLRenderTarget(8, 8)
+  o.begin()
+  o.add(players[0].root, fx(true))
+  o.add(players[1].root, fx(false))
+  o.maskPass.render(renderer, read, read, 0, false)
+  // One render for both players, then the stick figures' own.
+  expect(renders.length).toBe(2)
+  expect(renders[0]).toEqual({ roots: [players[0].root, players[1].root], dressed: true })
+  for (const p of players) {
+    expect(p.mesh.material).toBe(p.material)
+    expect(p.root.parent).toBe(scene)
+  }
+  read.dispose()
+  o.dispose()
+})
+
+/** A skinned box on bone 0 of `skeleton`, casting a shadow (mergeable unless its material is a cutout). */
+function skinnedBox(skeleton: THREE.Skeleton, material: THREE.Material): THREE.SkinnedMesh {
+  const geometry = new THREE.BoxGeometry(0.2, 0.4, 0.2)
+  const n = geometry.getAttribute('position').count
+  const weight = new Float32Array(n * 4)
+  for (let i = 0; i < n; i++) weight[i * 4] = 1
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(n * 4), 4))
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weight, 4))
+  const mesh = new THREE.SkinnedMesh(geometry, material)
+  mesh.castShadow = true
+  mesh.bind(skeleton, new THREE.Matrix4())
+  return mesh
+}
+
+/** A player whose Spartan copy has a merged shadow: two merged pieces, a cutout left out, an energy shell. */
+function mergedPlayer() {
+  const player = new THREE.Group()
+  player.position.set(0, 0, -2)
+  const copy = new THREE.Group()
+  player.add(copy)
+  const bone = new THREE.Bone()
+  copy.add(bone)
+  player.updateMatrixWorld(true)
+  const skeleton = new THREE.Skeleton([bone])
+  const pieces = [skinnedBox(skeleton, new THREE.MeshStandardMaterial()), skinnedBox(skeleton, new THREE.MeshStandardMaterial())]
+  const cutout = skinnedBox(skeleton, new THREE.MeshStandardMaterial({ alphaTest: 0.5, map: new THREE.Texture() }))
+  // The cutout first: the traversal meets pieces before and after it, all before the merged mesh.
+  copy.add(pieces[0], cutout, pieces[1])
+  const shell = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+  shell.userData.noOutline = true
+  copy.add(shell)
+  const shadow = buildBodyShadow(copy)
+  const proxy = shadow.meshes[0]
+  player.updateMatrixWorld(true)
+  return { player, pieces, cutout, shell, shadow, proxy, materials: { pieces: pieces.map((p) => p.material), cutout: cutout.material, proxy: proxy.material } }
+}
+
+it('draws a merged body in the mask through its merged mesh, its pieces left out, a cutout on its own, restored after', () => {
+  const camera = new THREE.PerspectiveCamera()
+  camera.updateMatrixWorld()
+  const o = new Outline3d(camera)
+  const p = mergedPlayer()
+  expect(p.shadow.merged).toBe(2)
+  const layers = { proxy: p.proxy.layers.mask, pieces: p.pieces.map((m) => m.layers.mask) }
+  let seen: Record<string, unknown> | null = null
+  const renderer = {
+    getRenderTarget: () => null,
+    getClearColor: (c: THREE.Color) => c,
+    getClearAlpha: () => 0,
+    setRenderTarget: () => {},
+    setClearColor: () => {},
+    clear: () => {},
+    render: (root: THREE.Object3D) => {
+      if (seen || !root.children.includes(p.player)) return
+      seen = {
+        proxyDressed: p.proxy.material instanceof THREE.ShaderMaterial,
+        proxySeen: p.proxy.layers.test(camera.layers),
+        sameMask: p.proxy.material === p.cutout.material,
+        piecesSeen: p.pieces.map((m) => m.layers.test(camera.layers)),
+        piecesMaterial: p.pieces.map((m, i) => m.material === p.materials.pieces[i]),
+        cutoutSwapped: p.cutout.material !== p.materials.cutout,
+        shellVisible: p.shell.visible,
+      }
+    },
+    autoClear: true,
+  } as unknown as THREE.WebGLRenderer
+  const read = new THREE.WebGLRenderTarget(8, 2000)
+  o.begin()
+  o.add(p.player, fx(true))
+  o.maskPass.render(renderer, read, read, 0, false)
+  expect(seen).toEqual({
+    proxyDressed: true,
+    proxySeen: true,
+    sameMask: true,
+    piecesSeen: [false, false],
+    piecesMaterial: [true, true],
+    cutoutSwapped: true,
+    shellVisible: false,
+  })
+  const restored = () => {
+    expect(p.proxy.material).toBe(p.materials.proxy)
+    expect(p.proxy.layers.mask).toBe(layers.proxy)
+    expect(p.pieces.map((m) => m.layers.mask)).toEqual(layers.pieces)
+    expect(p.cutout.material).toBe(p.materials.cutout)
+    expect(p.shell.visible).toBe(true)
+    expect(maskMergeOf(p.proxy)?.maskPieces).toBe(0)
+  }
+  restored()
+  // The render throws: everything is given back all the same.
+  const failing = { ...renderer, render: () => { throw new Error('render') } } as unknown as THREE.WebGLRenderer
+  o.begin()
+  o.add(p.player, fx(false))
+  expect(() => o.maskPass.render(failing, read, read, 0, false)).toThrow('render')
+  restored()
+  p.shadow.dispose()
+  read.dispose()
+  o.dispose()
+})
+
+it('draws a player hidden from the main view (playerHide3d) in the mask as if it were not hidden', () => {
+  const camera = new THREE.PerspectiveCamera()
+  camera.updateMatrixWorld()
+  const o = new Outline3d(camera)
+  const p = mergedPlayer()
+  const hide = new PlayerHide()
+  hide.hide([p.player])
+  const hiddenMasks = [...p.pieces, p.cutout].map((m) => m.layers.mask)
+  let seen: Record<string, unknown> | null = null
+  const renderer = {
+    getRenderTarget: () => null,
+    getClearColor: (c: THREE.Color) => c,
+    getClearAlpha: () => 0,
+    setRenderTarget: () => {},
+    setClearColor: () => {},
+    clear: () => {},
+    render: (root: THREE.Object3D) => {
+      if (seen || !root.children.includes(p.player)) return
+      seen = {
+        mainCameraSeesNothing: !p.cutout.layers.test(new THREE.PerspectiveCamera().layers),
+        mergedPieces: maskMergeOf(p.proxy)?.maskPieces,
+        proxySeen: p.proxy.layers.test(camera.layers),
+        cutoutSeen: p.cutout.layers.test(camera.layers),
+        cutoutSwapped: p.cutout.material !== p.materials.cutout,
+      }
+    },
+    autoClear: true,
+  } as unknown as THREE.WebGLRenderer
+  const read = new THREE.WebGLRenderTarget(8, 2000)
+  o.begin()
+  o.add(p.player, fx(true))
+  o.maskPass.render(renderer, read, read, 0, false)
+  expect(seen).toEqual({ mainCameraSeesNothing: true, mergedPieces: 2, proxySeen: true, cutoutSeen: true, cutoutSwapped: true })
+  // The camera and the hidden pieces' layers are as they were before the mask.
+  expect(camera.layers.mask).toBe(1)
+  expect([...p.pieces, p.cutout].map((m) => m.layers.mask)).toEqual(hiddenMasks)
+  hide.restore()
+  expect([...p.pieces, p.cutout].map((m) => m.layers.mask)).toEqual([1, 1, 1])
+  p.shadow.dispose()
+  read.dispose()
+  o.dispose()
 })
 
 it('prepares both mask paths and restores the subjects even if the render fails', () => {
@@ -211,7 +479,7 @@ it('prepares both mask paths and restores the subjects even if the render fails'
     expect(o.plan(1)).toEqual(['stand'])
     throw new Error('render')
   })).toThrow('render')
-  expect(o.subjectsOf()).toEqual([{ root: previous, ally: false, flare: 0 }])
+  expect(o.subjectsOf()).toEqual([{ root: previous, ally: false }])
   expect(o.maskPass.enabled).toBe(false)
   o.dispose()
 })

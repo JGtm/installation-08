@@ -87,6 +87,18 @@ export interface ObjectiveElementReady {
   radius: number
   /** Axis of the box, unit 2D (the degenerate frames are refused on the server side). */
   fwd: XY
+  /**
+   * Zone: the shape's vertical extent above and below its center (world units, the map file's
+   * UpZ/DownZ); 0 for a marker. The hill wall spans them (`zoneWall3d`).
+   */
+  upZ: number
+  downZ: number
+  /**
+   * Zone: the zone object's mvar type id (the game draws its object's boundary shader: the KOTH
+   * Capture Zone's or the Stronghold Capture Zone's wall, `objectives3d`); 0 for a marker or an
+   * older server.
+   */
+  typeId: number
 }
 
 /**
@@ -111,6 +123,9 @@ export function normalizeMapObjectives(
       halfY: z.halfY ?? 0,
       radius: z.radius ?? 0,
       fwd: unit2D(z.fwdX, z.fwdY),
+      upZ: finiteOr0(z.upZ),
+      downZ: finiteOr0(z.downZ),
+      typeId: Number.isInteger(z.typeId) ? z.typeId : 0,
     })
   }
   for (const m of mo.markers ?? []) {
@@ -125,9 +140,17 @@ export function normalizeMapObjectives(
       halfY: 0,
       radius: 0,
       fwd: { x: 1, y: 0 },
+      upZ: 0,
+      downZ: 0,
+      typeId: 0,
     })
   }
   return out
+}
+
+/** A served height, 0 when the transport carries none (a document served before the field). */
+function finiteOr0(v: number | null | undefined): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
 }
 
 /**

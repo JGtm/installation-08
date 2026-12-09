@@ -17,7 +17,7 @@
  * THE STATE comes from a transition list built once per life, so the bar and anything hooked to the
  * transitions (the shield sounds) always agree.
  */
-import { shieldSamplesOf, type ShieldSamples } from '../scene3d/shields3d'
+import { shieldSamplesOf, riseAcrossFilmGap, type ShieldSamples } from '../scene3d/shields3d'
 
 export type ShieldHudState = 'full' | 'damaged' | 'low' | 'broken' | 'recharging'
 
@@ -75,11 +75,17 @@ const rises = (v: readonly number[], i: number) => i + 1 < v.length && v[i + 1] 
  * film's frame interval and the life's first frame. Before the first sample the bar is full (a
  * Spartan spawns full and the film replicates only changes, cf. `playerStateAt`).
  */
-export function shieldHudTrackOf(points: readonly { t: number; sh?: number }[], frameIntervalMs: number, startFrame = points[0]?.t ?? 0): ShieldHudTrack {
-  const samples = shieldSamplesOf(points)
+export function shieldHudTrackOf(
+  points: readonly { t: number; sh?: number }[],
+  frameIntervalMs: number,
+  startFrame = points[0]?.t ?? 0,
+  records?: readonly { t: number }[],
+): ShieldHudTrack {
+  const samples = withRisesAcrossFilmGaps(shieldSamplesOf(points, records))
   const { t, v } = samples
   const fullFrames = SHIELD_RECHARGE_FULL_MS / Math.max(1, frameIntervalMs)
-  const rampStart = t.map((ti, i) => (rises(v, i) ? Math.max(ti, t[i + 1] - (v[i + 1] - v[i]) * fullFrames) : ti))
+  // A recharge finished across a film gap ramps from its last step at its own rate, as the body reads it.
+  const rampStart = t.map((ti, i) => (samples.carried[i] ? ti : rises(v, i) ? Math.max(ti, t[i + 1] - (v[i + 1] - v[i]) * fullFrames) : ti))
   // The pieces: before the first sample (full), then per sample a hold at its value until the ramp
   // starts, then the ramp (recharging) until the next sample.
   let runs: ShieldTransition[] = [{ frame: Math.min(startFrame, t[0] ?? startFrame), state: 'full' }]
@@ -94,6 +100,31 @@ export function shieldHudTrackOf(points: readonly { t: number; sh?: number }[], 
   runs = mergeShort(runs, (s) => s !== 'recharging')
   runs = mergeShort(runs, (s) => s === 'recharging')
   return { samples, frameIntervalMs: Math.max(1, frameIntervalMs), rampStart, transitions: runs }
+}
+
+/**
+ * withRisesAcrossFilmGaps: the samples with, after each recharge still climbing when the film stops
+ * recording the player (`riseAcrossFilmGap`, the body's rule), a sample where that recharge reaches
+ * its cap: the bar and the body then agree frame for frame. `carried[i]` marks the last step that the
+ * added sample finishes.
+ */
+function withRisesAcrossFilmGaps(s: ShieldSamples): ShieldSamples & { carried: boolean[] } {
+  const out = { t: [] as number[], v: [] as number[], after: [] as number[], carried: [] as boolean[] }
+  for (let k = 0; k < s.t.length; k++) {
+    const stop = riseAcrossFilmGap(s, k)
+    const end = stop ? s.t[k] + (stop.cap - s.v[k]) / stop.rate : Infinity
+    const carried = stop !== null && (k + 1 >= s.t.length || end < s.t[k + 1])
+    out.t.push(s.t[k])
+    out.v.push(s.v[k])
+    out.after.push(carried ? end : s.after[k])
+    out.carried.push(carried)
+    if (!carried || !stop) continue
+    out.t.push(end)
+    out.v.push(stop.cap)
+    out.after.push(s.after[k])
+    out.carried.push(false)
+  }
+  return out
 }
 
 function collapse(runs: ShieldTransition[]): ShieldTransition[] {
@@ -154,9 +185,10 @@ export const SHIELD_CHASE_HOLD_MS = 200
 export const SHIELD_CHASE_MS = 1000
 /**
  * SHIELD_CHASE_INK — the band's tint: the screen tag draws `shield_chase` ADDITIVELY with tint
- * ARGB (1, 1, 0.506, 0.506) = rgb(255, 129, 129), opacity 1.
+ * ARGB (1, 1, 0.506, 0.506), opacity 1: linear floats, sRGB-encoded for the screen to
+ * rgb(255, 189, 189) (`hudColors.cuiInk` has the composite's evidence).
  */
-export const SHIELD_CHASE_INK = 'rgb(255, 129, 129)'
+export const SHIELD_CHASE_INK = 'rgb(255, 189, 189)'
 /** The game's chase-band bitmap, served by the app (game bitmap 1a61d06e). */
 export const SHIELD_CHASE_URL = '/static/weapons-assets/halo_infinite/hud/ShieldChase.png'
 /** The game's shield bar quad, served by the app (game bitmap 1a9b2c75); only its alpha is the bar's shape. */
@@ -196,8 +228,13 @@ export function shieldChaseAt(track: ShieldHudTrack, f: number): number {
  * shieldTransitionsOf: the frames where a life's shield goes low, breaks, starts recharging,
  * becomes damaged or full again (the hook for shield sounds), first entry at the life's start.
  */
-export function shieldTransitionsOf(points: readonly { t: number; sh?: number }[], frameIntervalMs: number, startFrame?: number): ShieldTransition[] {
-  return shieldHudTrackOf(points, frameIntervalMs, startFrame).transitions
+export function shieldTransitionsOf(
+  points: readonly { t: number; sh?: number }[],
+  frameIntervalMs: number,
+  startFrame?: number,
+  records?: readonly { t: number }[],
+): ShieldTransition[] {
+  return shieldHudTrackOf(points, frameIntervalMs, startFrame, records).transitions
 }
 
 /** The low and broken bar's flash period (a design choice; the captures show no low shield). */

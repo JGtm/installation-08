@@ -29,17 +29,21 @@ func nearSun(a, b [3]float64) bool {
 }
 
 // TestTargetSun: without the target's own settings the sun is the scenario's; Origin's Sun
-// Direction (yaw 0, pitch 330) moves it with the canvas's hour angle and season; its intensity
-// and color still override.
+// Direction (yaw 0, pitch 330) REPLACES the canvas's yaw and pitch (the hour angle and season, 0
+// here, stay the canvas's); its intensity and color still override. The values follow the
+// convention of himap.DirectionSoleil since 2026-11-25 (de2c64b0): world yaw = yaw + 90,
+// elevation = 90 - pitch. Wetland (71.6, 231.8): yaw 321.8, elevation 18.4. Origin (330, 0): yaw
+// 90, elevation -240, i.e. (0, -0.5, 0.866). The test kept the solar-geometry values from before
+// that change and failed from then until 2026-12-04.
 func TestTargetSun(t *testing.T) {
 	s, ok := targetSun(wetlandSun, Target{})
-	if !ok || !nearSun(s.Direction, [3]float64{-0.586, 0.461, 0.667}) || s.Intensite != 2 {
+	if !ok || !nearSun(s.Direction, [3]float64{0.746, -0.587, 0.316}) || s.Intensite != 2 {
 		t.Fatalf("canvas sun: %+v %v", s, ok)
 	}
 	az, lat, i := 0.0, 330.0, 2.0
 	color := [3]float64{1, 0.712, 0.410}
 	s, ok = targetSun(wetlandSun, Target{SunAzimuth: &az, SunLatitude: &lat, SunIntensity: &i, SunColor: &color})
-	if !ok || !nearSun(s.Direction, [3]float64{0, 0.803, 0.596}) || s.Intensite != 2 || s.Couleur != color {
+	if !ok || !nearSun(s.Direction, [3]float64{0, -0.5, 0.866}) || s.Intensite != 2 || s.Couleur != color {
 		t.Fatalf("Origin's sun: %+v %v", s, ok)
 	}
 	below := 180.0

@@ -47,7 +47,8 @@ func contexteDeTest(es []pointDeVie) *posturesDeControle {
 	horloge := replayClock{origin: 0, step: 100_000, frames: 100}
 	places := lirePlacesDeControle([]grammar.FireEvent{tirDePlace(2, 7, 10)}, occ, horloge,
 		map[int][2]int{3: {0, 60}}, true)
-	return &posturesDeControle{places: places, occ: occ, horloge: horloge, tracks: []Track{tr},
+	return &posturesDeControle{places: places, sieges: tireursParPlace{}, occ: occ, horloge: horloge,
+		tracks:      []Track{tr},
 		viesParSlot: map[uint32][]int{7: {0}}, lues: map[int]bool{},
 		sprints: map[uint32][][2]uint64{7: {{0, 1_000_000}}}, montees: map[uint32][][2]int{},
 		cin: map[int]cinematique{}, cov: &ControlStanceCoverage{Read: true}}
@@ -137,6 +138,46 @@ func TestPostureGlissadeALAtterrissage(t *testing.T) {
 	}
 	if p.cov.SlidesAfterFall != 1 {
 		t.Fatalf("couverture = %+v", *p.cov)
+	}
+}
+
+// TestCommandeSansTirsReplieeParLeSiege : un film sans tir ne lit aucune place de controle ; la
+// commande se rattache alors au siege du roster (le repli tireur par le siege), et la glissade de
+// la chute se trouve quand meme : sprint fini 1,3 s avant, pression en l air, glissade au contact.
+func TestCommandeSansTirsReplieeParLeSiege(t *testing.T) {
+	es := course(5000, func(ms int64) (float64, float64) {
+		if ms >= 2200 && ms < 2500 {
+			return 3.5, -1.5
+		}
+		return 3.5, 0
+	})
+	p := contexteDeTest(es)
+	p.places = placesDeControle{parPlace: map[int][]tenueDePlace{}} // film sans tir : aucune place lue
+	p.sieges = tireursParPlace{2: {{index: 3, presence: []PresenceInterval{{From: 0, To: 60}}}}}
+	if ti, ok := p.resoudre(2, 2_300_000); !ok || ti != 0 {
+		t.Fatalf("resoudre par le siege = %d, %v", ti, ok)
+	}
+	if p.cov.CommandsBySeat != 1 {
+		t.Fatalf("couverture = %+v", *p.cov)
+	}
+	out := p.poser(pressionLue{de: 2_300_000, a: 2_350_000}, &commandesDUnePlace{}, 0)
+	if len(out) != 1 || out[0].Kind != types.MovementSlide {
+		t.Fatalf("postures = %+v", out)
+	}
+	if debut := *out[0].Ms0; debut < 2400 || debut > 2550 {
+		t.Fatalf("la glissade doit commencer au contact au sol : %d", debut)
+	}
+	if p.cov.Slides != 1 || p.cov.SlidesAfterFall != 1 {
+		t.Fatalf("couverture = %+v", *p.cov)
+	}
+	// A seat nobody holds at the press is still dropped, counted NoPlayer.
+	if _, ok := p.resoudre(9, 2_300_000); ok || p.cov.NoPlayer != 1 {
+		t.Fatalf("une place sans siege doit etre ecartee : %+v", *p.cov)
+	}
+	// The reverse lookup (derived jumps) finds the command on the seat too.
+	place, ok := p.sieges.placeDe(3, 23)
+	if !ok || place != 2 {
+		t.Fatalf("placeDe(siege) = %d, %v", place, ok)
 	}
 }
 

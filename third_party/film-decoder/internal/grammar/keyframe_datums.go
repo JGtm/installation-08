@@ -260,8 +260,29 @@ func (c *FilmContext) tableDeDatumsDe(pay []byte) (map[uint32]EnteteDeTable, int
 	if c.recup.tables == nil {
 		c.recup.tables = map[*byte]tableDeDatumsMemo{}
 	}
-	table, ambigus := TableDeDatums(pay)
+	table, ambigus := tableDeDatumsEntreDecodages(pay)
 	c.recup.tables[&pay[0]] = tableDeDatumsMemo{table: table, ambigus: ambigus, bits: len(pay)}
+	return table, ambigus
+}
+
+// LOCAL-CHANGE (infinite-theater-3d): [TableDeDatums] is a pure function of the keyframe payload,
+// so its result is also kept across decodes, keyed by the payload's content (source.ChunkKey of
+// the payload bytes): the live follower's rebuilds of a growing film read each keyframe once. The
+// table is read-only, as tableDeDatumsDe already requires.
+type tableDeDatumsPartagee struct {
+	table   map[uint32]EnteteDeTable
+	ambigus int
+}
+
+var tablesDeDatumsEntreDecodages = source.NewChunkCache[source.ChunkKey, tableDeDatumsPartagee](16384)
+
+func tableDeDatumsEntreDecodages(pay []byte) (map[uint32]EnteteDeTable, int) {
+	key := source.KeyOfBytes(pay)
+	if t, ok := tablesDeDatumsEntreDecodages.Get(key); ok {
+		return t.table, t.ambigus
+	}
+	table, ambigus := TableDeDatums(pay)
+	tablesDeDatumsEntreDecodages.Put(key, tableDeDatumsPartagee{table: table, ambigus: ambigus})
 	return table, ambigus
 }
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
@@ -113,16 +114,17 @@ func palettesRepresentations(tag []byte) map[int32]uint32 {
 }
 
 // paletteDeRepresentation (LOCAL-CHANGE (infinite-theater-3d)) reads the material list of the
-// palette a representation names; an empty slot (0xffffffff) keeps the material of `defaut` (the
-// type's first palette) at that rank. nil when the palette has no readable list.
-func paletteDeRepresentation(ctx context.Context, idx *ModuleIndex, id uint32, defaut []uint32) []uint32 {
+// palette a representation names, and the style it gives its materials (styleDePalette); an empty
+// slot (0xffffffff) keeps the material of `defaut` (the type's first palette) at that rank. nil
+// when the palette has no readable list.
+func paletteDeRepresentation(ctx context.Context, idx *ModuleIndex, id uint32, defaut []uint32) ([]uint32, uint32) {
 	tag, err := idx.Extract(id)
 	if err != nil {
 		slog.WarnContext(ctx, "unreadable representation palette", "rtmp", fmt.Sprintf("%08x", id), "err", err)
-		return nil
+		return nil, 0
 	}
 	estMateriau := func(h uint32) bool { g, _, _ := idx.Lookup(h); return g == GroupeMateriau }
-	return combleTrous(listeMateriauxPaletteTrous(tag, estMateriau), defaut)
+	return combleTrous(listeMateriauxPaletteTrous(tag, estMateriau), defaut), styleDePalette(tag)
 }
 
 // combleTrous fills each empty slot (0xffffffff) of `mats` in place with `defaut`'s material of
@@ -141,31 +143,46 @@ func combleTrous(mats, defaut []uint32) []uint32 {
 
 // modelesDesRepresentations ouvre le modele de chaque representation demandee ; `assets` met les
 // modeles ouverts en commun avec modelesDesTypes.
-func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx *ModuleIndex, forge *himodule.Module, assets map[uint32]*RuntimeGeoAsset) map[cleRepresentation]*modeleVariante {
+func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx *ModuleIndex, forge *himodule.Module, assets map[uint32]*RuntimeGeoAsset) *representationsVariante {
 	foods := map[uint32]himodule.File{}
 	for _, f := range forge.Files("food") {
 		foods[f.GlobalID] = f
 	}
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): each object's representation resolves by the
+	// game's rule (RepresentationRetenue: its own record, else the Default Representation, else
+	// record 0), so an object whose id matches no record gets the record the game takes.
+	tags := map[int32][]byte{}
+	retenues := map[cleObjetRepresentation]int32{}
 	demandes := map[int32]map[int32]bool{}
 	for _, o := range objets {
-		if o.RepresentationID != nil {
-			if demandes[o.TypeID] == nil {
-				demandes[o.TypeID] = map[int32]bool{}
+		cle := cleObjet(o)
+		if _, vu := retenues[cle]; vu {
+			continue
+		}
+		tag, vu := tags[o.TypeID]
+		if !vu {
+			if food, ok := foods[uint32(o.TypeID)]; ok {
+				tag, _ = forge.Extract(food)
 			}
+			tags[o.TypeID] = tag
+		}
+		nom, ok := RepresentationRetenue(tag, o.RepresentationID)
+		if tag == nil || !ok {
+			continue
+		}
+		retenues[cle] = int32(nom)
+		if demandes[o.TypeID] == nil {
+			demandes[o.TypeID] = map[int32]bool{}
+		}
+		demandes[o.TypeID][int32(nom)] = true
+		if o.RepresentationID != nil {
 			demandes[o.TypeID][*o.RepresentationID] = true
 		}
 	}
-	out := map[cleRepresentation]*modeleVariante{}
+	out := &representationsVariante{modeles: map[cleRepresentation]*modeleVariante{}, retenues: retenues}
 	for ty, noms := range demandes {
-		food, ok := foods[uint32(ty)]
-		if !ok {
-			continue
-		}
-		tag, err := forge.Extract(food)
-		if err != nil {
-			continue
-		}
-		palettes := palettesRepresentations(tag)  // LOCAL-CHANGE (infinite-theater-3d)
+		tag, food := tags[ty], foods[uint32(ty)]
+		palettes := palettesRepresentations(tag)   // LOCAL-CHANGE (infinite-theater-3d)
 		variantes := variantesRepresentations(tag) // LOCAL-CHANGE (infinite-theater-3d)
 		for nom, id := range refsRepresentations(tag) {
 			if !noms[nom] {
@@ -177,6 +194,7 @@ func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx 
 			}
 			ref := refModele{id: id, groupe: groupe}
 			var variante VarianteModele // LOCAL-CHANGE (infinite-theater-3d)
+			repli := false              // LOCAL-CHANGE (onyx, fix/default-variant)
 			if groupe != GroupeRtgo && groupe != GroupeMode {
 				objet, err := idx.Extract(id)
 				if err != nil {
@@ -186,8 +204,11 @@ func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx 
 				if !ok {
 					continue
 				}
-				// LOCAL-CHANGE (infinite-theater-3d): the model variant the representation names.
-				variante = varianteDuPlacement(ctx, idx, objet, variantes[nom])
+				// LOCAL-CHANGE (infinite-theater-3d): the model variant the representation names
+				// (Crate Variant +0x04), else the object's default model variant (root +0x70).
+				// LOCAL-CHANGE (onyx, fix/default-variant): with neither, the hlmt's variants[0]
+				// (variantes_modele.go variantePosee, the game's three steps).
+				variante, repli = variantePosee(ctx, idx, objet, variantes[nom])
 			}
 			a, deja := assets[ref.id]
 			if !deja {
@@ -197,33 +218,81 @@ func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx 
 			if a == nil {
 				continue
 			}
+			variante = varianteDuMode(a, ref.groupe, variante, repli) // LOCAL-CHANGE (onyx, fix/default-variant)
 			mv := &modeleVariante{modelePose: lisModelePose(a, ref.groupe, variante), ombre: map[int]bool{}}
 			for _, k := range mv.maillages {
 				mv.ombre[k] = horsPasseVisible(a, k)
 			}
 			if ref.groupe == GroupeRtgo {
-				mv.materiaux, mv.sansPalette = paletteDuType(ctx, idx, forge, food, ref.id)
-				// LOCAL-CHANGE (infinite-theater-3d): the representation's own palette.
+				mv.materiaux, mv.stylePalette, mv.sansPalette = paletteDuType(ctx, idx, forge, food, ref.id)
+				// LOCAL-CHANGE (infinite-theater-3d): the representation's own palette, and the
+				// style it gives its materials (the slots it leaves to the type's palette too).
 				if pal, ok := palettes[nom]; ok && ref.id == id {
-					if mats := paletteDeRepresentation(ctx, idx, pal, mv.materiaux); mats != nil {
-						mv.materiaux, mv.sansPalette = mats, false
+					if mats, style := paletteDeRepresentation(ctx, idx, pal, mv.materiaux); mats != nil {
+						mv.materiaux, mv.stylePalette, mv.sansPalette = mats, style, false
 					}
 				}
 				// LOCAL-CHANGE (infinite-theater-3d): placed by the type's own pivot, the `mode`
 				// permutation of the same representation, of the `rtgo`'s size (origine_forge.go).
 				mv.origine = origineDuRtgo(a, mv.maillages, modesDuFood(ctx, idx, tag, assets, uint32(nom)))
 			}
-			out[cleRepresentation{ty, nom}] = mv
+			out.modeles[cleRepresentation{ty, nom}] = mv
 		}
 	}
 	return out
 }
 
-func selectionRepresentation(o mapvar.Object, defaut *modeleVariante, representations map[cleRepresentation]*modeleVariante) (*modeleVariante, bool) {
+// cleObjetRepresentation (LOCAL-CHANGE (infinite-theater-3d, onyx)) identifies a placed object's
+// type and RepresentationID (sansID when it carries none).
+type cleObjetRepresentation struct {
+	typeID int32
+	rep    int64
+}
+
+const sansID = int64(-1) << 40
+
+func cleObjet(o mapvar.Object) cleObjetRepresentation {
+	c := cleObjetRepresentation{typeID: o.TypeID, rep: sansID}
 	if o.RepresentationID != nil {
-		if mv := representations[cleRepresentation{o.TypeID, *o.RepresentationID}]; mv != nil {
+		c.rep = int64(*o.RepresentationID)
+	}
+	return c
+}
+
+// representationsVariante (LOCAL-CHANGE (infinite-theater-3d, onyx)): the model of each
+// representation record read, and the record name each placed (type, RepresentationID) resolves to
+// by the game's rule.
+type representationsVariante struct {
+	modeles  map[cleRepresentation]*modeleVariante
+	retenues map[cleObjetRepresentation]int32
+}
+
+// selectionRepresentation gives a placed object its representation's model. An object whose
+// RepresentationID names no record (or that carries none) takes the record the game takes
+// (RepresentationRetenue); the type's model `defaut` stays when that record draws the same
+// geometry (it carries the type's telescoping), or when the type has no readable record. repli
+// is true for every object whose own id named no record.
+func selectionRepresentation(o mapvar.Object, defaut *modeleVariante, reps *representationsVariante) (*modeleVariante, bool) {
+	if reps == nil {
+		return defaut, true
+	}
+	if o.RepresentationID != nil {
+		if mv := reps.modeles[cleRepresentation{o.TypeID, *o.RepresentationID}]; mv != nil {
 			return mv, false
 		}
 	}
-	return defaut, true
+	nom, ok := reps.retenues[cleObjet(o)]
+	if !ok {
+		return defaut, true
+	}
+	mv := reps.modeles[cleRepresentation{o.TypeID, nom}]
+	if mv == nil || memeDessin(mv, defaut) {
+		return defaut, true
+	}
+	return mv, true
+}
+
+// memeDessin reports whether two models draw the same meshes of the same geometry.
+func memeDessin(a, b *modeleVariante) bool {
+	return a != nil && b != nil && a.asset == b.asset && slices.Equal(a.maillages, b.maillages)
 }

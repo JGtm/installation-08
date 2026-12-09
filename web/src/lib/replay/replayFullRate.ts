@@ -107,3 +107,72 @@ export function decodeFullRateFlight(raw: ReplayFullRateFlightRaw, frameInterval
     z: cumulate(raw.z, 100),
   }
 }
+
+/** Shield quantum of a full shield (i5: 1.000 at q = 64; above it, overshield). */
+export const SHIELD_FULL_QUANTUM = 64
+
+/**
+ * One vitality reading of a life, on the frame axis of `points[].t` (`vitalsOf`). `sh` and `hp` are
+ * fractions in [0, 1] (`sh` capped at 1, as `points[].sh`); `rc` the shield's +0x66 recharging flag;
+ * `dl` its +0x64 recharge-delay countdown in 60 Hz ticks; `sq` the raw shield quantum (> 64:
+ * overshield). Undefined: the reading's record did not carry the component.
+ */
+export interface ReplayVitalPoint {
+  t: number
+  sh?: number
+  hp?: number
+  rc?: boolean
+  dl?: number
+  sq?: number
+}
+
+/**
+ * vitalsOf: every vitality reading of a life by frame, the frame's LAST record winning per component
+ * (the decoder's rule for `points[].sh`/`hp`). From the full-rate vitality columns when the track has
+ * them (schema 148: every i4/i5 record of the life, those of a seated player, who sends no position,
+ * included; `tracks_vitales_seules.go`), else from the points that carry `sh` or `hp`.
+ */
+export function vitalsOf(
+  raw: ReplayFullRateTrack | null | undefined,
+  frameIntervalMs: number | undefined,
+  points: readonly { t: number; sh?: number; hp?: number }[],
+): ReplayVitalPoint[] {
+  const vitT = raw?.vitT ?? []
+  if (vitT.length === 0 || !frameIntervalMs) {
+    const out: ReplayVitalPoint[] = []
+    for (const p of points) {
+      if (p.sh === undefined && p.hp === undefined) continue
+      out.push({ t: p.t, ...(p.sh !== undefined ? { sh: p.sh } : {}), ...(p.hp !== undefined ? { hp: p.hp } : {}) })
+    }
+    return out
+  }
+  const sq = raw?.sq ?? []
+  const rc = raw?.rc ?? []
+  const dl = raw?.dl ?? []
+  const hp = raw?.hp ?? []
+  const out: ReplayVitalPoint[] = []
+  let ms = 0
+  for (let i = 0; i < vitT.length; i++) {
+    ms += vitT[i]
+    const t = Math.floor(ms / frameIntervalMs)
+    let r = out[out.length - 1]
+    if (!r || r.t !== t) out.push((r = { t }))
+    const q = sq[i] ?? -1
+    if (q >= 0) {
+      r.sq = q
+      r.sh = Math.round((Math.min(q, SHIELD_FULL_QUANTUM) / SHIELD_FULL_QUANTUM) * 1000) / 1000
+      if ((rc[i] ?? -1) >= 0) r.rc = rc[i] === 1
+      if ((dl[i] ?? -1) >= 0) r.dl = dl[i]
+    }
+    if ((hp[i] ?? -1) >= 0) r.hp = hp[i] / 1000
+  }
+  return out
+}
+
+/** vitalsOfLife: a life's vitality readings (`ReplayTrackReady.vitals`), or its points for a track built without them. */
+export function vitalsOfLife(life: {
+  points: readonly { t: number; sh?: number; hp?: number }[]
+  vitals?: readonly ReplayVitalPoint[]
+}): readonly ReplayVitalPoint[] {
+  return life.vitals ?? life.points
+}

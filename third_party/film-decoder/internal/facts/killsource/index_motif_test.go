@@ -80,15 +80,35 @@ func TestLeMotifNeCorrigeJamaisLaTable(t *testing.T) {
 	}
 }
 
-// TestLeMotifRefuseUnNomDejaEpingle — un meme nom ne peut porter deux indices, exactement comme
-// pour les sieges de la table.
-func TestLeMotifRefuseUnNomDejaEpingle(t *testing.T) {
+// TestLeMotifDonneUnSecondIndiceAuSiegeDeLaTable — LOCAL-CHANGE (nit-reticles, 2026-12-01,
+// roster_second_indice.go). It replaces « un meme nom ne peut porter deux indices » : on `27de812c`
+// the table seats `Mikeyy AB` at 2, the replication writes him at 8, and refusing the motif reading
+// left his 16 kill-feed lines unpublished. The table seat is kept, the second index is added.
+// Mutation that must turn it red: return false at the top of [roster.epinglerUnSecondIndice].
+func TestLeMotifDonneUnSecondIndiceAuSiegeDeLaTable(t *testing.T) {
 	kf := &killFeed{names: []string{"A"}}
 	table := FilmTable{Build: "b", Seats: map[int]string{0: "A"}}
 	motif := indexParMotif{nomParIndex: map[int]string{4: "A"}, lectures: 3}
 	r := buildRoster(kf, botMeta{}, true, table, motif)
-	if r.table.MotifDuplicate != 1 || r.table.MotifPinned != 0 {
-		t.Fatalf("provenance = %+v, attendu 1 doublon refuse", r.table)
+	if r.table.MotifSecondIndex != 1 || r.table.MotifDuplicate != 0 || r.table.MotifPinned != 0 {
+		t.Fatalf("provenance = %+v, want 1 second index, 0 duplicate, 0 pin", r.table)
+	}
+	for _, idx := range []int{0, 4} {
+		if nom, ok := r.nomEpingle(idx); !ok || nom != "A" {
+			t.Errorf("index %d pinned = %q (%v), want \"A\"", idx, nom, ok)
+		}
+	}
+	if r.nPlay != 5 {
+		t.Errorf("index bound = %d, want 5 (the second index enters the roster)", r.nPlay)
+	}
+	if r.isBotIndex(4) {
+		t.Error("the second index is taken for a bot")
+	}
+	_, libres := r.freeSlots()
+	for _, p := range libres {
+		if !estNomDeRemplissage(r.names[p]) {
+			t.Errorf("free name %q: the player holds both indices, only filler names stay free", r.names[p])
+		}
 	}
 }
 

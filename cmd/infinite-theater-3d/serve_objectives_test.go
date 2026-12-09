@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/binary"
 	"encoding/json"
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 	"os"
 	"reflect"
 	"testing"
@@ -18,7 +19,7 @@ func TestObjectiveModesAndOrdering(t *testing.T) {
 		{Pos: mapvar.Vec3{X: 5}, Up: mapvar.Vec3{Z: 1}, Forward: mapvar.Vec3{X: 1}, Labels: []int32{mapvar.LabelHashHillRole}, ShapeRaw: &mapvar.ShapeRaw{Family: 2, S5: 393216, S7: 65536, S8: 65536}},
 		{Pos: mapvar.Vec3{X: 1}, Up: mapvar.Vec3{Z: 1}, Forward: mapvar.Vec3{X: 1}, Labels: []int32{mapvar.LabelHashHillRole}, ShapeRaw: &mapvar.ShapeRaw{Family: 2, S5: 393216, S7: 65536, S8: 65536}},
 	}}
-	objectives, zone, err := objectiveCatalogFromVariant(v, "Ranked:King of the Hill", objectiveSpecs("Ranked:King of the Hill"))
+	objectives, zone, err := objectiveCatalogFromVariant(v, decfilm.ModeKOTH, objectiveSpecs(decfilm.ModeKOTH))
 	if err != nil || !zone.Hill || len(zone.Zones) != len(objectives.Zones) {
 		t.Fatalf("zone catalog: %+v %v", zone, err)
 	}
@@ -27,7 +28,7 @@ func TestObjectiveModesAndOrdering(t *testing.T) {
 			t.Fatalf("catalog order differs at %d", i)
 		}
 	}
-	_, empty, err := objectiveCatalogFromVariant(v, "Slayer", objectiveSpecs("Slayer"))
+	_, empty, err := objectiveCatalogFromVariant(v, decfilm.ModeSlayer, objectiveSpecs(decfilm.ModeSlayer))
 	if err != nil || !reflect.DeepEqual(empty.Zones, []replay.Zone(nil)) {
 		t.Fatalf("slayer zones: %+v %v", empty, err)
 	}
@@ -35,20 +36,20 @@ func TestObjectiveModesAndOrdering(t *testing.T) {
 	if got == nil || len(got.Zones) != 2 || got.Zones[0].X != 1 || got.Zones[0].Team != -1 {
 		t.Fatalf("zones: %+v", got)
 	}
-	if got, _, _ := objectiveCatalogFromVariant(v, "Slayer", objectiveSpecs("Slayer")); got != nil {
+	if got, _, _ := objectiveCatalogFromVariant(v, decfilm.ModeSlayer, objectiveSpecs(decfilm.ModeSlayer)); got != nil {
 		t.Fatalf("slayer: %+v", got)
 	}
-	if got, err := deriveObjectivesFromVariant(nil, "KOTH"); err != nil || got != nil {
+	if got, err := deriveObjectivesFromVariant(nil, decfilm.ModeKOTH); err != nil || got != nil {
 		t.Fatalf("objectives without a variant: %+v, %v", got, err)
 	}
-	if _, _, err := objectiveCatalog([]byte("invalid"), "KOTH"); err == nil {
+	if _, _, err := objectiveCatalog([]byte("invalid"), decfilm.ModeKOTH); err == nil {
 		t.Fatal("invalid variant accepted")
 	}
 }
 
 func TestServeMapObjectives(t *testing.T) {
 	root := newFakeStore(t)
-	if err := root.WriteFile(variantPath(root, "abc", "stats.json"), []byte(`{"gameVariantName":"Ranked:King of the Hill"}`)); err != nil {
+	if err := root.WriteFile(variantPath(root, "abc", "stats.json"), []byte(`{"gameVariantName":"Ranked:King of the Hill","gameVariantCategory":12}`)); err != nil {
 		t.Fatal(err)
 	}
 	h := newTestHandlers(root, nil)
@@ -100,7 +101,7 @@ func BenchmarkDeriveObjectives(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, _, err := objectiveCatalog(raw, "KOTH"); err != nil {
+		if _, _, err := objectiveCatalog(raw, decfilm.ModeKOTH); err != nil {
 			b.Fatal(err)
 		}
 	}

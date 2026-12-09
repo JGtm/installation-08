@@ -41,14 +41,19 @@ func openForgeWeapons() (*himap.ModuleIndex, error) {
 	return himap.NewModuleIndex(paths...)
 }
 
-// placedWeaponCandidates joins film objects to their actual Forge weapon definitions.
-func placedWeaponCandidates(variant *mapvar.Variant, pads, candidates []replay.WeaponPad, resolve func(uint32) uint32) ([]replay.WeaponPad, []replay.MapWeaponPadDTO) {
+// placedWeaponCandidates joins film objects to their actual Forge weapon definitions. It also
+// returns the placed candidates' completed occupations (dated by the decoder) re-indexed to the
+// new pads, for the caller to append to `padPickups`, as promotePadCandidates does.
+func placedWeaponCandidates(variant *mapvar.Variant, pads, candidates []replay.WeaponPad,
+	candPicks []replay.PadPickup, resolve func(uint32) uint32,
+) ([]replay.WeaponPad, []replay.MapWeaponPadDTO, []replay.PadPickup) {
+	var placedPicks []replay.PadPickup
 	if variant == nil {
-		return pads, nil
+		return pads, nil, nil
 	}
 	var spots []replay.MapWeaponPadDTO
 	used := make(map[int]bool)
-	for _, c := range candidates {
+	for ci, c := range candidates {
 		if _, ok := replay.PadWeaponFamilyKey(c.Weapon); !ok {
 			continue
 		}
@@ -85,7 +90,8 @@ func placedWeaponCandidates(variant *mapvar.Variant, pads, candidates []replay.W
 			spot.Scale = []float32{float32(o.Scale.X), float32(o.Scale.Y), float32(o.Scale.Z)}
 		}
 		pads = append(pads, c)
+		placedPicks = appendPicked(placedPicks, candPicks, ci, len(pads)-1)
 		spots = append(spots, spot)
 	}
-	return pads, spots
+	return pads, spots, placedPicks
 }

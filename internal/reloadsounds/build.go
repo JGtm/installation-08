@@ -108,7 +108,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reloadsounds: %w", err)
 	}
-	res := &Result{Manifest: &Manifest{Version: ManifestVersion, Weapons: map[string]map[string]Reload{}, Vents: map[string]map[string]Vent{}}, Silent: map[string][]string{}}
+	res := &Result{Manifest: &Manifest{Version: ManifestVersion, Weapons: map[string]map[string]Reload{}, Vents: map[string]map[string]Vent{}, Hits: map[string]Hits{}}, Silent: map[string][]string{}}
 	b := &builder{graphs: gs, tags: ix, media: soundtags.NewMedia(ix, opts.GameRoot), out: opts.OutDir,
 		parsed: map[uint32]*announcer.Tag{}, takes: map[uint32][]Take{}, written: map[uint32]Take{}, res: res,
 		arsenal: a, ctx: ctx, fpTakes: map[uint32][]Take{}}
@@ -126,6 +126,19 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 			return nil, err
 		}
 	}
+	for weap, jmad := range meleeWeapons {
+		key := fmt.Sprintf("%08x", weap)
+		strikes, err := b.melee(key, jmad)
+		if err != nil {
+			return nil, err
+		}
+		if len(strikes) > 0 {
+			if res.Manifest.Melee == nil {
+				res.Manifest.Melee = map[string]map[string]Reload{}
+			}
+			res.Manifest.Melee[key] = strikes
+		}
+	}
 	if err := writeManifest(opts.OutDir, res.Manifest); err != nil {
 		return nil, err
 	}
@@ -139,6 +152,19 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 // weapon reads one weapon tag's reload in every stance and records it, or the reason it has none.
 func (b *builder) weapon(id uint32, labels himap.EtiquettesArme) error {
 	key := fmt.Sprintf("%08x", id)
+	if h, ok, err := b.hits(id); err != nil {
+		return fmt.Errorf("reloadsounds: hits: %w", err)
+	} else if ok {
+		b.res.Manifest.Hits[key] = h
+	}
+	if z, ok, err := b.zoom(id); err != nil {
+		return fmt.Errorf("reloadsounds: zoom: %w", err)
+	} else if ok {
+		if b.res.Manifest.Zoom == nil {
+			b.res.Manifest.Zoom = map[string]Zoom{}
+		}
+		b.res.Manifest.Zoom[key] = z
+	}
 	class, typ := himap.NomEtiquette(labels.Classe), himap.NomEtiquette(labels.Type)
 	switch {
 	case labels.Type == 0:
@@ -308,6 +334,7 @@ func (b *builder) takesOf(snd uint32, firstPerson bool) ([]Take, error) {
 			return nil, nil
 		}
 	}
+	mix := bk.EventMediaMix(event)
 	var takes []Take
 	for _, id := range bk.EventMedia(event) {
 		t, ok, err := b.extract(bk, id)
@@ -315,7 +342,7 @@ func (b *builder) takesOf(snd uint32, firstPerson bool) ([]Take, error) {
 			return nil, err
 		}
 		if ok {
-			takes = append(takes, t)
+			takes = append(takes, t.withMix(mix[id], b.media.NormalizeDB(mix[id], id)))
 		}
 	}
 	cache[snd] = takes

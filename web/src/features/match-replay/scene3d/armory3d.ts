@@ -62,6 +62,8 @@ export class SpartanArmory {
   private readonly manifests = new Map<string, SpartanArmorManifest>()
   private readonly outfits = new Map<string, Promise<Outfit | null>>()
   private readonly dresses = new Map<string, Dress | null | typeof PENDING>()
+  /** Each pending dress's load (`dressed`), dropped once it settles. */
+  private readonly dressing = new Map<string, Promise<void>>()
   private readonly library: ArmorLibrary
   private readonly gate?: LoadGate
   private readonly weaponsPath: string | null
@@ -121,6 +123,18 @@ export class SpartanArmory {
     return m.regions.map((r) => ({ region_key: r.region_key, permutation_key: r.permutation_key, source: r.source }))
   }
 
+  /** charmKey: the charm (`ocad`) player `xuid` hangs on weapon model `modelKey`, null without one (`weaponCharm3d`). */
+  charmKey(xuid: string, modelKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.charm_key || null
+  }
+
+  /** charmKeys: every charm (`ocad`) the match's players hang on a weapon, each once. */
+  charmKeys(): string[] {
+    const out = new Set<string>()
+    for (const list of this.weaponCoatings.values()) for (const e of list) if (e.charm_key) out.add(e.charm_key)
+    return [...out]
+  }
+
   /** dress returns player `xuid`'s dress once it's ready; null otherwise (default armor). */
   dress(xuid: string): Dress | null {
     const m = this.manifests.get(xuid)
@@ -131,7 +145,8 @@ export class SpartanArmory {
       const loading = this.dressUp(xuid, m).catch((error: unknown) => {
         this.dresses.set(xuid, null)
         console.warn('3D replay: armor unavailable', error)
-      })
+      }).finally(() => { this.dressing.delete(xuid) })
+      this.dressing.set(xuid, loading)
       void (this.gate?.track(loading) ?? loading)
       return null
     }
@@ -139,6 +154,9 @@ export class SpartanArmory {
   }
 
   pending(xuid: string): boolean { return this.dresses.get(xuid) === PENDING }
+
+  /** dressed: settles when player `xuid`'s pending dress has (null when none is pending). */
+  dressed(xuid: string): Promise<void> | null { return this.pending(xuid) ? this.dressing.get(xuid) ?? null : null }
 
   /**
    * paintArms paints the player's arm materials from their armor coating, as his
@@ -212,6 +230,9 @@ export class SpartanArmory {
         return null
       })
       this.weaponsPending.set(key, p)
+      // Held by the load: a coat asked for by the load's first frame lands before the warm-up,
+      // whose restaged avatars (`ReplayScene3d.restageAvatars`) put it and its merge on in time.
+      void (this.gate?.track(p) ?? p)
     }
     return p
   }
@@ -252,14 +273,21 @@ export class SpartanArmory {
     return this.weaponLibrary
   }
 
-  /** splitWeaponMaterials separates armor materials (listed in the armor table) from weapon materials. */
+  /**
+   * splitWeaponMaterials separates the rig's weapon materials from its arm materials: a style list
+   * the weapon table names is a weapon list, and so is one the armor table does not name. The two
+   * tables share a list: the MA40's `3876da1d` (all 13 of its materials) is in both, and read by
+   * the armor table alone the rifle wore the armor coating (Recharge, 2026-11-24). No arm piece in
+   * that match carries it (INFERRED for the other pieces: not checked across the armor library).
+   */
   private async splitWeaponMaterials(toPaint: THREE.Material[], weaponKey: string | null): Promise<{ armor: THREE.Material[]; weapon: THREE.Material[] }> {
     if (!weaponKey || !this.weaponsPath) return { armor: toPaint, weapon: [] }
     const table = await this.library.coatings()
+    const weaponTable = await (this.weaponLibrary ?? this.ownWeaponLibrary())?.coatings()
     const weapon: THREE.Material[] = []
     if (table) for (const m of toPaint) {
       const style = m.userData.style as MaterialStyle | undefined
-      if (style && table.default_styles[style.stylelist] === undefined) weapon.push(m)
+      if (style && (weaponTable?.default_styles[style.stylelist] !== undefined || table.default_styles[style.stylelist] === undefined)) weapon.push(m)
     }
     return { armor: toPaint.filter((m) => !weapon.includes(m)), weapon }
   }

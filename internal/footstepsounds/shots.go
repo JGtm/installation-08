@@ -80,13 +80,19 @@ func (b *builder) shots() error {
 				snd = s
 			}
 		default:
-			snd = b.primaryShot(ids, found)
+			snd = b.modeShot(ids, found, 0)
 			if snd == 0 {
 				b.res.Silent[ShotAmbiguous] = append(b.res.Silent[ShotAmbiguous], key)
 				continue
 			}
 		}
-		f, err := b.soundTakes(snd)
+		var f, loopTail Footstep
+		var err error
+		if b.loops[snd] {
+			f, loopTail, err = b.loopFireTakes(snd)
+		} else {
+			f, err = b.soundTakes(snd)
+		}
 		if err != nil && b.loops[snd] {
 			b.res.Silent[ShotLoopUnreadable] = append(b.res.Silent[ShotLoopUnreadable], fmt.Sprintf("%s:%v", key, err))
 			continue
@@ -115,6 +121,58 @@ func (b *builder) shots() error {
 			}
 			b.res.Manifest.ShotsFirstPerson[key] = fp
 		}
+		if len(loopTail.Takes) > 0 {
+			if b.res.Manifest.ShotsTail == nil {
+				b.res.Manifest.ShotsTail = map[string]Footstep{}
+			}
+			b.res.Manifest.ShotsTail[key] = loopTail
+		}
+		// The fire sound's own Sound Tails (shots_stai.go): every weapon whose fire tag names a
+		// stai of one-shot tails, by the tag alone.
+		if stai, err := b.shotStai(snd); err != nil {
+			return err
+		} else if stai != nil {
+			if b.res.Manifest.ShotsStai == nil {
+				b.res.Manifest.ShotsStai = map[string]map[string]string{}
+			}
+			b.res.Manifest.ShotsStai[key] = stai
+		}
+
+		// Charged or alternate fire (fire mode 1 of the same table), general by the table: a
+		// weapon whose second mode names one of the found candidates gets it exported the same
+		// way, under ShotsCharged. Found is the union across ids so a candidate the mode-0 pass
+		// used can never also be mode 1's (they are different table slots).
+		if charged := b.modeShot(ids, found, 1); charged != 0 {
+			cf, err := b.soundTakes(charged)
+			if err != nil && b.loops[charged] {
+				b.res.Silent[ShotLoopUnreadable] = append(b.res.Silent[ShotLoopUnreadable], fmt.Sprintf("%s:charged:%v", key, err))
+			} else if err != nil {
+				return err
+			} else if len(cf.Takes) > 0 {
+				if b.res.Manifest.ShotsCharged == nil {
+					b.res.Manifest.ShotsCharged = map[string]Footstep{}
+				}
+				b.res.Manifest.ShotsCharged[key] = cf
+				if stai, err := b.shotStai(charged); err != nil {
+					return err
+				} else if stai != nil {
+					if b.res.Manifest.ShotsChargedStai == nil {
+						b.res.Manifest.ShotsChargedStai = map[string]map[string]string{}
+					}
+					b.res.Manifest.ShotsChargedStai[key] = stai
+				}
+				cfp, err := b.firstPersonTakes(charged)
+				if err != nil && !b.loops[charged] {
+					return err
+				}
+				if err == nil && len(cfp.Takes) > 0 {
+					if b.res.Manifest.ShotsChargedFirstPerson == nil {
+						b.res.Manifest.ShotsChargedFirstPerson = map[string]Footstep{}
+					}
+					b.res.Manifest.ShotsChargedFirstPerson[key] = cfp
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -122,15 +180,23 @@ func (b *builder) shots() error {
 // loopShots are the weapon keys whose shot may be a looping sound (`lsnd`). The Shock Rifle fires
 // through one (7da2a96a, measured 2026-11-20): its play event starts two near/mid/far layers of
 // three 0.5 to 0.7 s takes each, its first-person play event the shooter's takes, and no sound
-// tag of the weapon holds a shot. The Needler's and the Sentinel Beam's loops pass the same layer
-// test but start held sounds (83 ms grains, 3 s beam loops) that would be wrong played once a
-// shot, and the game's loop flag is not decoded to tell them apart, so they are not listed.
+// tag of the weapon holds a shot.
 //
-// The automatic rifles (MA40, MA5K, Commando) fire through looping sounds too, but their loops
-// switch between first-round, sustained and tail containers on game states not decoded here (the
-// MA40's shooter pool mixes 83 ms grains with 3 s tails, the Commando's two layer sets share
-// takes), so they are not listed either.
-var loopShots = map[string]bool{"hinf_shock_rifle": true}
+// The automatic rifles (MA40, MA5K Avenger, VK78 Commando) and the Needler fire through a
+// looping sound too, read by shots_loop.go's loopFireTakes: its Start event's own node tree (not
+// its flattened media) splits into a per-shot "grain" layer and a once-per-burst "tail" layer on
+// the weapons listed here. The Sentinel Beam's loop passes the same layer test but starts a held
+// beam (3 s loops) rather than per-shot grains; loopFireTakes now tells the two shapes apart by
+// the Wwise Loop Count of each branch (shots_loop.go's splitHeldLoop, wwise.Bank.LoopCount:
+// infinite for the beam, 1 for the rifles' grains), so it is listed here too (version 16).
+var loopShots = map[string]bool{
+	"hinf_shock_rifle":   true,
+	"hinf_ma40_ar":       true,
+	"hinf_ma5k_avenger":  true,
+	"hinf_needler":       true,
+	"hinf_vk78_commando": true,
+	"hinf_sentinel_beam": true,
+}
 
 // shotCandidates lists the sound tags a weapon tag depends on whose event reads as a shot. A
 // weapon of loopShots none of whose sound tags does is read through its looping sounds the same
@@ -171,26 +237,28 @@ func (b *builder) shotCandidates(weapon uint32, key string) ([]uint32, error) {
 }
 
 // The weapon tag's fire sounds table, measured on the Sidekick, Plasma Pistol, Ravager, Mutilator
-// and Bandit (2026-11-20): a block at root +0x1100 of one 96-B element per fire mode, the first
-// the weapon's normal fire (the Plasma Pistol's, Ravager's and Mutilator's second is the charged
-// or alternate shot). An element's +0xc is a block of 28-B entries, each a shot sound reference at
-// +0; the Sidekick's and the Plasma Pistol's first mode list three, the Bandit's one.
+// and Bandit (2026-11-20): a block at root +0x1100 of one 96-B element per fire mode, mode 0 the
+// weapon's normal fire (the Plasma Pistol's, Ravager's and Mutilator's mode 1 is the charged or
+// alternate shot). An element's +0xc is a block of 28-B entries, each a shot sound reference at
+// +0; the Sidekick's and the Plasma Pistol's mode 0 lists three, the Bandit's one, the Plasma
+// Pistol's mode 1 (charged fire, `ce53ef52`) one.
 const (
 	fireTableOff  = 0x1100
+	fireModeSize  = 0x60 // one 96-byte element per fire mode
 	fireModeShots = 0xc
 )
 
-// primaryShot resolves a weapon key with several shot candidates to the first shot its tags'
-// first fire mode lists, among the candidates; 0 when none does. INFERRED: the game draws among a
-// mode's listed shots (the entries carry no weight or condition); one of them plays here, at its
-// exact layer levels, rather than a mix of the three.
-func (b *builder) primaryShot(ids []uint32, found map[uint32]bool) uint32 {
+// modeShot resolves a weapon key with several shot candidates to the shot a given fire mode's
+// table element lists, among the candidates; 0 when none does. INFERRED: when a mode lists more
+// than one shot the game draws among them (the entries carry no weight or condition); one of them
+// plays here, at its exact layer levels, rather than a mix.
+func (b *builder) modeShot(ids []uint32, found map[uint32]bool, mode int) uint32 {
 	for _, id := range ids {
 		tag, err := b.tag(id)
 		if err != nil {
 			continue
 		}
-		for _, snd := range firstModeShots(tag) {
+		for _, snd := range modeShots(tag, mode) {
 			if found[snd] {
 				return snd
 			}
@@ -199,9 +267,9 @@ func (b *builder) primaryShot(ids []uint32, found map[uint32]bool) uint32 {
 	return 0
 }
 
-// firstModeShots lists, in order, the shot sounds of the first element of a weapon tag's fire
-// sounds table.
-func firstModeShots(t *announcer.Tag) []uint32 {
+// modeShots lists, in order, the shot sounds of a weapon tag's fire sounds table at the given
+// fire mode (0 = normal fire, 1 = charged/alternate fire, and so on).
+func modeShots(t *announcer.Tag, mode int) []uint32 {
 	root := -1
 	for _, s := range t.Structs {
 		if s.FieldBlock == -1 && s.Target >= 0 {
@@ -210,7 +278,7 @@ func firstModeShots(t *announcer.Tag) []uint32 {
 		}
 	}
 	table := childBlock(t, root, fireTableOff)
-	list := childBlock(t, table, fireModeShots)
+	list := childBlock(t, table, mode*fireModeSize+fireModeShots)
 	if list < 0 {
 		return nil
 	}

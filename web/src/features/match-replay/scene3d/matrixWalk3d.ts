@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * matrixWalk3d.ts — THE SCENE'S WORLD MATRICES, brought up to date once per drawn frame.
+ *
+ * three's `updateMatrixWorld` descends into every child: `matrixWorldAutoUpdate = false` only stops
+ * that object's own world matrix (three r16x), not its subtree's, so a frozen root (`freezeStatic`:
+ * the map, a variant layer) was walked anyway, and so were hidden ones. The walk here skips both.
+ */
+import * as THREE from 'three'
+
+/**
+ * withMatricesOnce runs `draw` (the composer's passes: the scene, the outline mask, the occlusion
+ * normals, each a `renderer.render` of the same scene at the same instant) with the scene's world
+ * matrices brought up to date once, not once per pass: each render otherwise walks every moving
+ * object again (players and their bones, props, effects; about 5.6 ms a frame on Empyrean).
+ * Nothing in those passes moves an object (the outline stands keep their own frozen matrices).
+ * The walk skips hidden and frozen subtrees (`updateVisibleMatrices`).
+ */
+export function withMatricesOnce(scene: THREE.Scene, draw: () => void, fast = true): void {
+  const auto = scene.matrixWorldAutoUpdate
+  if (auto) {
+    if (fast) updateVisibleMatrices(scene, false)
+    else scene.updateMatrixWorld()
+  }
+  scene.matrixWorldAutoUpdate = false
+  // The draw's stamp: set only when the walk ran, so every matrix is current for the whole draw.
+  const outer = stamp
+  if (auto) stamp = ++stamps
+  const updates = skinning.updates
+  const skipped = skinning.skipped
+  try {
+    draw()
+  } finally {
+    scene.matrixWorldAutoUpdate = auto
+    stamp = outer
+    if (auto) {
+      skinning.frames++
+      skinning.lastUpdates = skinning.updates - updates
+      skinning.lastSkipped = skinning.skipped - skipped
+    }
+  }
+}
+
+/** The stamps handed out so far. */
+let stamps = 0
+/** The current draw's stamp (`withMatricesOnce`), 0 outside one. */
+let stamp = 0
+
+/**
+ * drawStamp: the stamp of the drawn frame in progress, 0 outside one (tests, the video export, a
+ * probe, a warmup). Inside it the world matrices are current and nothing moves until it ends, so
+ * work that depends only on them (a skeleton's bone matrices, the body spheres) is done once per
+ * stamp, not once per `renderer.render`.
+ */
+export function drawStamp(): number {
+  return stamp
+}
+
+/**
+ * The skeleton updates (`Skeleton.update`): all of them, those the stamp spared, and the last drawn
+ * frame's. Published on `window.__it3dSkinning` (read it live: `lastUpdates` per frame).
+ */
+export const skinning = { updates: 0, skipped: 0, frames: 0, lastUpdates: 0, lastSkipped: 0, rigBones: 0 }
+
+/**
+ * THE SKELETONS, UPDATED ONCE PER DRAWN FRAME. three r170 recomputes a skeleton's bone matrices and
+ * re-uploads its bone texture once per `renderer.info.render.frame` (`WebGLObjects.update`), and
+ * that counter goes up at every `renderer.render`: the shadow merge's nested render, the scene pass,
+ * the outline mask, the auto exposure meter. Nothing moves between them, so inside a stamp a
+ * skeleton already updated at that stamp is not updated again (its matrices and texture are those
+ * of the same matrices). Outside a stamp, three's own behavior is untouched. A skeleton first met in
+ * a later pass (culled from the earlier ones) is updated there, from the walk's current matrices.
+ */
+const UPDATED = Symbol('it3dSkeletonStamp')
+/** three's own `Skeleton.update`, kept on the prototype so a reloaded module (dev) wraps it, not a wrapper. */
+const ORIGINAL = Symbol.for('it3dSkeletonUpdate')
+type Stamped = THREE.Skeleton & { [UPDATED]?: number }
+const proto = THREE.Skeleton.prototype as THREE.Skeleton & { [ORIGINAL]?: () => void }
+const threeUpdate = (proto[ORIGINAL] ??= proto.update)
+proto.update = function (this: Stamped) {
+  if (stamp !== 0) {
+    if (this[UPDATED] === stamp) {
+      skinning.skipped++
+      return
+    }
+    this[UPDATED] = stamp
+  }
+  skinning.updates++
+  threeUpdate.call(this)
+}
+if (typeof window !== 'undefined') (window as unknown as { __it3dSkinning?: typeof skinning }).__it3dSkinning = skinning
+
+/**
+ * updateVisibleMatrices is three's `updateMatrixWorld` that does not descend into a hidden object,
+ * nor into a frozen one (`matrixWorldAutoUpdate` false) unless its parent moved (`force`): on
+ * Empyrean 3540 of the 5929 objects three's walk visits are hidden (pools of Spartan copies and
+ * their bones, cached weapon models). A hidden object's world matrix is only read once it shows,
+ * and the walk of that frame brings it up to date first: its parent, auto updated, forces it.
+ *
+ * One exception: a visible skinned mesh may be skinned by bones the walk did not reach (a bone
+ * under a hidden node: the first-person rig's armor pieces come and go). Those bones, and the
+ * chain of parents above each up to the walk, are brought up to date after it (`reachBones`).
+ */
+export function updateVisibleMatrices(root: THREE.Object3D, force: boolean): void {
+  walk++
+  skeletons.clear()
+  visit(root, force)
+  for (const s of skeletons) reachBones(s)
+}
+
+/** The walk's number: an object visited by walk n carries it (`reached`). */
+let walk = 0
+const reached = new WeakMap<THREE.Object3D, number>()
+/** The skeletons of the visible skinned meshes the walk met. */
+const skeletons = new Set<THREE.Skeleton>()
+
+/**
+ * THE RIGS ALREADY BROUGHT UP TO DATE THIS FRAME. `placeAvatars` refreshes each Spartan's rig
+ * (`refreshSpartanMatrices`: `updateMatrixWorld(true)` on its root) before the draw, and the walk
+ * then recomputed the same bones, its group having been updated (which forces every child). A rig
+ * refreshed since the last walk (`markRefreshed`), whose root has the same local pose and the same
+ * parent world matrix as at the refresh, keeps its bones' world matrices: the walk passes through
+ * them without recomputing. Anything else under the rig (a weapon on the grip, a skinned mesh, a
+ * carried item, whose local place is set after the refresh) is visited as before, forced, so it is
+ * recomputed from its bone's current matrix. A bone whose local pose changes after the refresh must
+ * bring its own subtree up to date (`recoilArms` does: `bone.updateMatrixWorld(true)`).
+ */
+const RIG = Symbol('it3dRigRefreshed')
+interface RigMark {
+  walk: number
+  position: THREE.Vector3
+  quaternion: THREE.Quaternion
+  scale: THREE.Vector3
+  parentWorld: THREE.Matrix4
+}
+type Marked = THREE.Object3D & { [RIG]?: RigMark }
+
+/** markRefreshed: `root`'s subtree world matrices were just brought up to date in full (`refreshSpartanMatrices`). */
+export function markRefreshed(root: THREE.Object3D): void {
+  const o = root as Marked
+  const m = (o[RIG] ??= { walk: -1, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(), parentWorld: new THREE.Matrix4() })
+  m.walk = walk
+  m.position.copy(o.position)
+  m.quaternion.copy(o.quaternion)
+  m.scale.copy(o.scale)
+  if (o.parent) m.parentWorld.copy(o.parent.matrixWorld)
+}
+
+/** refreshedNow: `o` is a rig root refreshed since the previous walk, nothing on its root or above it changed since. */
+function refreshedNow(o: THREE.Object3D): boolean {
+  const m = (o as Marked)[RIG]
+  return m !== undefined && m.walk === walk - 1 && o.parent !== null && o.matrixWorldAutoUpdate
+    && m.position.equals(o.position) && m.quaternion.equals(o.quaternion) && m.scale.equals(o.scale)
+    && m.parentWorld.equals(o.parent.matrixWorld)
+}
+
+/** passRig: `o` (a refreshed rig's root or one of its bones) keeps its world matrix; its bones likewise, the rest is visited forced. */
+function passRig(o: THREE.Object3D): void {
+  reached.set(o, walk)
+  o.matrixWorldNeedsUpdate = false
+  const children = o.children
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i]
+    if (!c.visible) continue
+    if ((c as THREE.Bone).isBone) {
+      skinning.rigBones++
+      passRig(c)
+    } else visit(c, true)
+  }
+}
+
+function visit(o: THREE.Object3D, force: boolean): void {
+  if (force && refreshedNow(o)) {
+    passRig(o)
+    return
+  }
+  reached.set(o, walk)
+  if (o.matrixAutoUpdate) o.updateMatrix()
+  if (o.matrixWorldNeedsUpdate || force) {
+    if (o.matrixWorldAutoUpdate) {
+      if (o.parent === null) o.matrixWorld.copy(o.matrix)
+      else o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix)
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) bindInverse(o as THREE.SkinnedMesh)
+    }
+    o.matrixWorldNeedsUpdate = false
+    force = true
+  }
+  if ((o as THREE.SkinnedMesh).isSkinnedMesh) skeletons.add((o as THREE.SkinnedMesh).skeleton)
+  const children = o.children
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i]
+    if (c.visible && (c.matrixWorldAutoUpdate || force)) visit(c, force)
+  }
+}
+
+/**
+ * bindInverse is the rest of three's `SkinnedMesh.updateMatrixWorld` (r170): an attached skinned
+ * mesh's bind inverse follows its world matrix. Without it the shader skins with the inverse of the
+ * world matrix the mesh had at its last full walk, so the mesh is drawn moved by however far it has
+ * moved since: the first-person rig, which follows the camera, left the view (2026-11-23).
+ */
+function bindInverse(m: THREE.SkinnedMesh): void {
+  if (m.bindMode === THREE.AttachedBindMode) m.bindMatrixInverse.copy(m.matrixWorld).invert()
+  else m.bindMatrixInverse.copy(m.bindMatrix).invert()
+}
+
+const chain: THREE.Object3D[] = []
+
+/** reachBones brings up to date the skeleton's bones the walk did not reach, with their parents. */
+function reachBones(s: THREE.Skeleton): void {
+  for (const bone of s.bones) {
+    if (!bone || reached.get(bone) === walk) continue
+    chain.length = 0
+    for (let o: THREE.Object3D | null = bone; o && reached.get(o) !== walk; o = o.parent) chain.push(o)
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const o = chain[i]
+      if (o.matrixAutoUpdate) o.updateMatrix()
+      if (o.parent === null) o.matrixWorld.copy(o.matrix)
+      else o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix)
+      o.matrixWorldNeedsUpdate = false
+      reached.set(o, walk)
+    }
+  }
+}

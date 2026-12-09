@@ -41,7 +41,17 @@ func rangerLaVueA(p *lecture.Paquet, a *FluxVueA) {
 	p.VueA.Poussees = append(p.VueA.Poussees[:0], a.Poussees...)
 	p.VueA.Detonations = append(p.VueA.Detonations[:0], a.Detonations...)
 	p.VueA.Actions = append(p.VueA.Actions[:0], a.Actions...)
-	p.VueA.PremierPresume = uint16(a.PremierPresume) //nolint:gosec // rang dans la vue A d un payload
+	p.VueA.Pings = append(p.VueA.Pings[:0], a.Pings...)                // LOCAL-CHANGE (infinite-theater-3d)
+	p.VueA.Evenements = append(p.VueA.Evenements[:0], a.Evenements...) // LOCAL-CHANGE (infinite-theater-3d)
+	p.VueA.PremierPresume = uint16(a.PremierPresume)                   //nolint:gosec // rang dans la vue A d un payload
+	// LOCAL-CHANGE (infinite-theater-3d): the fire messages after the head, whose genre numbering is
+	// read and not presumed (a presumed rank could name another genre 36).
+	p.VueA.Tirs = p.VueA.Tirs[:0]
+	for _, t := range a.Tirs {
+		if t.rang < a.PremierPresume {
+			p.VueA.Tirs = append(p.VueA.Tirs, uint32(t.debut)) //nolint:gosec // position dans un payload
+		}
+	}
 }
 
 // listeAnnoncee dit que la continuation de la vue A annonce une liste de messages — un paquet a

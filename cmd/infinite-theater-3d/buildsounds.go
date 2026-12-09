@@ -15,6 +15,7 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/ambience"
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
+	"github.com/llampwall/infinite-theater-3d/internal/audiomix"
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/endmatchvoice"
 	"github.com/llampwall/infinite-theater-3d/internal/eventsounds"
@@ -22,6 +23,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/footstepsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/reloadsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/uisounds"
+	"github.com/llampwall/infinite-theater-3d/internal/vehiclesounds"
 )
 
 // announcerLanguages maps the viewer's language codes to the game's sound language folders.
@@ -51,8 +53,8 @@ func runBuildSounds(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("announcer (%s) built into %s: %d lines, %d files, %d bytes; %d names not in the game; %d old take files removed\n",
-		filepath.Base(folder), soundsDir(dir), len(res.Manifest.Lines), res.Files, res.Bytes, len(res.Missing), res.Removed)
+	fmt.Printf("announcer (%s) built into %s: %d lines, %d files, %d bytes; %d names not in the game; %d lines skipped (media not installed) %v; %d old take files removed\n",
+		filepath.Base(folder), soundsDir(dir), len(res.Manifest.Lines), res.Files, res.Bytes, len(res.Missing), len(res.Skipped), res.Skipped, res.Removed)
 	reloads, err := buildReloadSounds(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
@@ -86,7 +88,48 @@ func runBuildSounds(args []string) error {
 		return err
 	}
 	fmt.Printf("end-of-match voice built into %s: %d files, %d bytes; missing %v\n", soundsDir(dir), voice.Files, voice.Bytes, voice.Missing)
+	vehicles, err := buildVehicleSounds(context.Background(), *gameRoot, dir)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("vehicle gun shots built into %s: %d guns, %d files, %d bytes; silent %v\n",
+		soundsDir(dir), len(vehicles.Manifest.Shots), vehicles.Files, vehicles.Bytes, vehicles.Silent)
+	mix, err := buildAudioMix(context.Background(), *gameRoot, dir)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("audio mix built into %s: %d buses\n", soundsDir(dir), len(mix.Manifest.Buses))
 	return nil
+}
+
+// buildAudioMix is the bus graph and Audio settings export both build-sounds and the server's
+// sound job run (internal/audiomix): the init bank's buses and their bindings to the settings'
+// game parameters, into the data directory's sound folder.
+func buildAudioMix(ctx context.Context, gameRoot, dataDir string) (*audiomix.Result, error) {
+	root, module, err := firstperson.ResolveModule(ctx, firstperson.Options{GameRoot: gameRoot})
+	if err != nil {
+		return nil, fmt.Errorf("build-sounds: %w", err)
+	}
+	res, err := audiomix.Build(ctx, audiomix.Options{GameRoot: root, Module: module, OutDir: soundsDir(dataDir)})
+	if err != nil {
+		return nil, fmt.Errorf("build-sounds: %w", err)
+	}
+	return res, nil
+}
+
+// buildVehicleSounds is the vehicle gun shot extraction both build-sounds and the server's sound
+// job run: the hardcoded, individually-confirmed set of vehicle gun fire sounds
+// (internal/vehiclesounds), into the data directory's sound folder.
+func buildVehicleSounds(ctx context.Context, gameRoot, dataDir string) (*vehiclesounds.Result, error) {
+	root, module, err := firstperson.ResolveModule(ctx, firstperson.Options{GameRoot: gameRoot})
+	if err != nil {
+		return nil, fmt.Errorf("build-sounds: %w", err)
+	}
+	res, err := vehiclesounds.Build(ctx, vehiclesounds.Options{GameRoot: root, Module: module, OutDir: soundsDir(dataDir)})
+	if err != nil {
+		return nil, fmt.Errorf("build-sounds: %w", err)
+	}
+	return res, nil
 }
 
 // buildEndMatchVoice is the end-of-match voice extraction both build-sounds and the server's
@@ -227,11 +270,18 @@ func announcerFolder(ctx context.Context, deployRoot, lang string) (string, stri
 		return "", "", fmt.Errorf("build-sounds: --lang %q: want en or fr", lang)
 	}
 	soundRoot := announcer.SoundRoot(deployRoot)
-	folder := filepath.Join(soundRoot, name)
-	if announcer.HasPackages(folder) {
-		return lang, folder, nil
+	// The game's own language setting wins when the install says it (Steam's app manifest);
+	// otherwise the requested language. Either is read only when its folder holds the base
+	// announcer package: a folder with only some sibling packages cannot voice most lines.
+	preferred := announcer.SteamLanguageFolder(deployRoot)
+	if preferred == "" {
+		preferred = name
 	}
-	found, dir, err := announcer.DiscoverLanguage(ctx, soundRoot)
+	folder := filepath.Join(soundRoot, preferred)
+	if announcer.HasMainPackage(folder) {
+		return languageCode(preferred), folder, nil
+	}
+	found, dir, err := announcer.DiscoverLanguage(ctx, soundRoot, preferred)
 	if err != nil {
 		return "", "", fmt.Errorf("build-sounds: %w", err)
 	}

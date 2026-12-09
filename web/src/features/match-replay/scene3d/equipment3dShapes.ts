@@ -21,6 +21,7 @@
  * Received positions are in three axes, on the ground (except the sensor: its published
  * position, it sticks to walls); headings in Halo degrees (0 = +X, 90 = +Y).
  */
+import { drawOnce } from './singlePass3d'
 import * as THREE from 'three'
 
 import { REPAIR_FIELD_RADIUS_M, seekerImpulse } from '../layers/placementShapes'
@@ -103,7 +104,7 @@ function solid(): THREE.Material {
 }
 
 function volume(opacity: number, side: THREE.Side = THREE.FrontSide): THREE.Material {
-  return new THREE.MeshBasicMaterial({ transparent: true, opacity, depthWrite: false, side })
+  return drawOnce(new THREE.MeshBasicMaterial({ transparent: true, opacity, depthWrite: false, side }))
 }
 
 /**
@@ -121,7 +122,7 @@ export class FadingPool {
     this.capacity = capacity
     this.alpha = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1)
     geometry.setAttribute('instanceAlpha', this.alpha)
-    const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
+    const material = drawOnce(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }))
     material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float instanceAlpha;\nvarying float vInstanceAlpha;')
@@ -226,22 +227,19 @@ export class EquipmentShapes3d {
   }
 
   /**
-   * sensor — the device at `center` (its published position: it sticks where it lands), the full
-   * sphere of its official range very lightly tinted in `color`, and the shell of the ping in
-   * progress opening out to the radius while it fades (`sensorPing`, every 1.8 s).
+   * sensor — around `center` (its published position: it sticks where it lands), the full sphere
+   * of its official range very lightly tinted in `color`, and the shell of the ping in progress
+   * opening out to the radius while it fades (`sensorPing`, every 1.8 s). The device itself is the
+   * game's model (`deployedDevices3d`), never a puck.
    */
   sensor(center: THREE.Vector3, ageMs: number, color: THREE.Color): void {
-    const c = scratch.p.copy(center)
-    c.y -= DEVICE_HEIGHT_U / 2
-    this.device(c, color)
     this.spheres.add(center, SENSOR_SPHERE_RADIUS_U, color, SENSOR_FIELD_OPACITY)
     const wave = sensorPing(ageMs, false)
     if (wave && wave.reach > 0) this.spheres.add(center, SENSOR_SPHERE_RADIUS_U * wave.reach, color, SENSOR_PING_OPACITY * wave.alpha)
   }
 
-  /** seeker — the device and the ring of its single impulse (the layer only calls this during it). */
+  /** seeker — the ring of its single impulse (the layer only calls this during it); the device is the game's model (`deployedDevices3d`). */
   seeker(at: THREE.Vector3, ageMs: number, color: THREE.Color): void {
-    this.device(at, color)
     const wave = seekerImpulse(ageMs, false)
     if (wave && wave.reach > 0) this.ring(at, SEEKER_RING_U * wave.reach, color)
   }

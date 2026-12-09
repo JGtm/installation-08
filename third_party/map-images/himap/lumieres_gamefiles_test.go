@@ -18,7 +18,9 @@ func TestLumieresRecharge(t *testing.T) {
 			t.Errorf("lumiere sans portee ou sans couleur : %+v", l)
 		}
 	}
-	if len(ls) != 112 || par[LumiereOmni] != 17 || par[LumiereProjecteur] != 95 {
-		t.Fatalf("%d lumieres, par type %v ; attendu 112 (17 omni, 95 projecteurs)", len(ls), par)
+	// LOCAL-CHANGE (infinite-theater-3d): the static type-4 suns now ride along for export
+	// (lumieres.go), 2 on Recharge (2026-12-03); only the local lights are counted here.
+	if len(ls)-par[LumiereSoleil] != 112 || par[LumiereOmni] != 17 || par[LumiereProjecteur] != 95 {
+		t.Fatalf("%d lumieres, par type %v ; attendu 112 locales (17 omni, 95 projecteurs)", len(ls), par)
 	}
 }

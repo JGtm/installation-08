@@ -43,8 +43,11 @@ export const SHIELD_GLOW_URL = '/static/weapons-assets/halo_infinite/hud/ShieldG
 export const SHIELD_BURST_URL = '/static/weapons-assets/halo_infinite/hud/ShieldBurst.png'
 export const HEALTH_BAR_URL = '/static/weapons-assets/halo_infinite/hud/HealthBar.png'
 
-/** The red of the alert's container tint, ARGB (1, 1, 0.224, 0.224). */
-export const SHIELD_ALERT_RGB: readonly [number, number, number] = [255, 57, 57]
+/**
+ * The red of the alert's container tint, ARGB (1, 1, 0.224, 0.224): linear floats, sRGB-encoded
+ * for the screen (rgb 255, 130, 130; `hudColors.cuiInk` has the composite's evidence).
+ */
+export const SHIELD_ALERT_RGB: readonly [number, number, number] = [255, 130, 130]
 /** The glow quads' opacity (2: the bitmap's alpha doubled, clamped). */
 export const SHIELD_GLOW_GAIN = 2
 
@@ -75,14 +78,29 @@ const BURST_DROP = 555
 /** The burst container's top above the bar's center, in game units (inferred, see the header). */
 export const SHIELD_BURST_TOP_ABOVE_CENTER = 20
 
-/** The health strip: drawn 800 game units wide (the 606-wide bitmap stretched), its color measured. */
-export const HEALTH_BAR_W = 800
+/** The health strip's color (measured; the fill's tint animation #91607cab is not drawn yet). */
 export const HEALTH_BAR_RGB: readonly [number, number, number] = [240, 173, 66]
-/** The health bitmap's native size; the strip is drawn keeping its aspect. */
+/**
+ * The health bitmap (30099cc7) at its own size: its quads (#28cfebae, #9b72b82f, #99f777cc) set
+ * width 800 but scale_to_bounds 0, which draws a bitmap at its own size (was stretched to 800, wider
+ * than the frame's inner opening).
+ */
 export const HEALTH_BITMAP_W = 606
 export const HEALTH_BITMAP_H = 64
-/** Where the strip's middle row sits, as a share of the bar's height from its top (measured). */
-export const HEALTH_BAR_CENTER_SHARE = 0.78
+export const HEALTH_BAR_W = HEALTH_BITMAP_W
+/**
+ * The strip's center below the bar's center, in units. INFERRED from the earlier layout reading of
+ * the health row #7d136844 (TODO item 18), which agreed with the video; was 78% down the bar (22).
+ */
+export const HEALTH_BELOW_BAR_CENTER = 14
+/**
+ * The lit part's end for a health value, in the bitmap's units from its left: the fill #99f777cc
+ * is a two-tone quad with Cur = health, and the bitmap's blue ramps left to right (x 40: 8/255,
+ * 100: 35, 235: 97, 470: 203, read off the decoded bitmap: (x - 21) / 569), so it fills from the left.
+ */
+export function healthFillEdge(health: number): number {
+  return 21 + 569 * Math.max(0, Math.min(1, health))
+}
 
 /** shieldGlowShown: whether the empty-shield glow and frame flash are on. */
 export function shieldGlowShown(state: string): boolean {
@@ -129,13 +147,7 @@ export function healthStripShown(state: string, health: number | null): health i
   return health != null && state !== 'full'
 }
 
-/** The health strip's box in the bar's units for a bar `barH` tall centered at x `cx`. */
+/** The health strip's box in the bar's units for a bar `barH` tall centered at x `cx`: the bitmap at its own size. */
 export function healthStripBox(cx: number, barH: number): { x: number; y: number; w: number; h: number } {
-  const h = HEALTH_BAR_W * HEALTH_BITMAP_H / HEALTH_BITMAP_W
-  return { x: cx - HEALTH_BAR_W / 2, y: barH * HEALTH_BAR_CENTER_SHARE - h / 2, w: HEALTH_BAR_W, h }
-}
-
-/** healthStripHalf: the lit half-width of the strip (game units) at a health fraction, draining toward the center. */
-export function healthStripHalf(health: number): number {
-  return (HEALTH_BAR_W / 2) * Math.max(0, Math.min(1, health))
+  return { x: cx - HEALTH_BITMAP_W / 2, y: barH / 2 + HEALTH_BELOW_BAR_CENTER - HEALTH_BITMAP_H / 2, w: HEALTH_BITMAP_W, h: HEALTH_BITMAP_H }
 }

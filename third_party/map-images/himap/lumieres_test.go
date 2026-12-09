@@ -65,3 +65,82 @@ func TestEcritGLBLumieres(t *testing.T) {
 		t.Fatalf("levelupLights : %+v", ls)
 	}
 }
+
+// LOCAL-CHANGE: Recharge's synthetic type-4 record uses the spotlight direction convention.
+func TestBakedSunDirection(t *testing.T) {
+	tag := make([]byte, lumiereTaille)
+	tag[lumOffActive] = 1
+	binary.LittleEndian.PutUint32(tag[lumOffType:], 4)
+	for i, v := range []float32{2.576045, -0.470880, 0.192449} {
+		binary.LittleEndian.PutUint32(tag[lumOffOrient+4*i:], math.Float32bits(v))
+	}
+	l, ok := lumiereDe(tag, 0)
+	if !ok || l.Type != LumiereSoleil {
+		t.Fatalf("sun: %+v, active %v", l, ok)
+	}
+	if d := DirectionProjecteur(l.Orientation); !procheDe(d, [3]float64{-0.243112268, -0.383032009, -0.891169403}, 1e-6) {
+		t.Fatalf("direction: %v", d)
+	}
+}
+
+// TestLumiereOmbres (LOCAL-CHANGE, onyx fix/native-lamp-shadows): bytes +0x158 / +0x159 == 1 are
+// the static and dynamic shadow switches (Streets #152 1/0, #153 0/1); +0x164 alone is not one;
+// a native spot publishes both as `staticShadows` / `dynamicShadows`.
+func TestLumiereOmbres(t *testing.T) {
+	rec := func(b158, b159, b164 byte) Lumiere {
+		tag := make([]byte, lumiereTaille)
+		tag[lumOffActive] = 1
+		binary.LittleEndian.PutUint32(tag[lumOffType:], uint32(LumiereProjecteur))
+		tag[0x158], tag[0x159], tag[0x164] = b158, b159, b164
+		l, ok := lumiereDe(tag, 0)
+		if !ok {
+			t.Fatal("record not active")
+		}
+		return l
+	}
+	for _, c := range []struct {
+		b158, b159, b164 byte
+		st, dyn          bool
+	}{{1, 0, 1, true, false}, {0, 1, 1, false, true}, {0, 0, 1, false, false}, {2, 2, 0, false, false}} {
+		if l := rec(c.b158, c.b159, c.b164); l.OmbreStatique != c.st || l.OmbreDynamique != c.dyn {
+			t.Errorf("bytes %d/%d/%d: static %v dynamic %v", c.b158, c.b159, c.b164, l.OmbreStatique, l.OmbreDynamique)
+		}
+	}
+	l := rec(1, 0, 0)
+	l.Portee, l.Energie, l.ConeExterieur = 5, 1, 60
+	e := extrasLumieres([]Lumiere{l}, nil)
+	if len(e) != 1 || e[0]["staticShadows"] != true || e[0]["dynamicShadows"] != false {
+		t.Fatalf("extras: %+v", e)
+	}
+	if _, ok := extrasLumieres([]Lumiere{{Type: LumiereProjecteur, Forge: &ForgeLampe{StaticShadows: true}}}, nil)[0]["staticShadows"]; ok {
+		t.Fatal("a Forge light carries its shadow flags only in `forge`")
+	}
+}
+
+func TestBakedSunGLB(t *testing.T) {
+	m := &MaillageMonde{Structure: GroupeMaillage{Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0}, Indices: map[uint32][]uint32{0: {0, 1, 2}}}, Lumieres: []Lumiere{{Type: LumiereSoleil, Orientation: [3]float64{2.576045, -0.470880, 0.192449}, Couleur: [3]float64{1, 0.787753, 0.547712}, Energie: 8}}}
+	var buf bytes.Buffer
+	if err := EcritGLB(&buf, m, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	b := buf.Bytes()
+	n := int(binary.LittleEndian.Uint32(b[12:]))
+	var doc struct {
+		Scenes []struct {
+			Extras struct {
+				Sun struct {
+					Direction [3]float64 `json:"direction"`
+					Color     [3]float64 `json:"color"`
+					Energy    float64    `json:"energy"`
+				} `json:"levelupBakedSun"`
+			} `json:"extras"`
+		} `json:"scenes"`
+	}
+	if err := json.Unmarshal(bytes.TrimRight(b[20:20+n], " "), &doc); err != nil {
+		t.Fatal(err)
+	}
+	sun := doc.Scenes[0].Extras.Sun
+	if !procheDe(sun.Direction, [3]float64{-0.243112268, -0.383032009, -0.891169403}, 1e-6) || sun.Color != [3]float64{1, 0.787753, 0.547712} || sun.Energy != 8 {
+		t.Fatalf("sun: %+v", sun)
+	}
+}

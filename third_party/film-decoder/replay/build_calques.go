@@ -11,7 +11,9 @@ package replay
 // Voir `build.go` pour l ordre des passes et ce qu il protege.
 
 import (
+	"cmp"
 	"log/slog"
+	"slices"
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/fallback"
 )
@@ -53,6 +55,27 @@ func (a *assemblage) poserGrappinEtPoses() {
 		replayClock{origin: a.origin, step: a.step, frames: a.doc.FrameCount, fb: a.opt.Fallbacks,
 			families: a.opt.Labels.EquipmentFamilies})
 	logPlacementCoverage(a.ctx, a.doc.Coverage.Placements)
+}
+
+// poserGrappinsSurObjet (LOCAL-CHANGE, infinite-theater-3d, nit-grapple) adds the grapple pulls of
+// an OBJECT to `grappleLines` (grapple_items.go). After the pickups and the pads: a pull ends at
+// the carrier's pickup, and its object is one of the film's weapon objects.
+func (a *assemblage) poserGrappinsSurObjet() {
+	cov := a.doc.Coverage.Grapple
+	if a.opt.MapQuant == nil || cov == nil {
+		return // same gate as the pulls toward a point (poserGrappinEtPoses)
+	}
+	items := buildItemGrappleLines(a.opt.GrappleReads, a.gwObjs, a.doc.Pickups, a.origin, a.step, a.doc.Tracks, cov)
+	if len(items) == 0 {
+		return
+	}
+	a.doc.GrappleLines = append(a.doc.GrappleLines, items...)
+	slices.SortStableFunc(a.doc.GrappleLines, func(x, y GrappleLine) int {
+		return cmp.Or(cmp.Compare(x.T0, y.T0), cmp.Compare(x.Slot, y.Slot))
+	})
+	slog.InfoContext(a.ctx, "replay: grapple item pulls",
+		"fires", cov.ItemFires, "attaches", cov.ItemAttaches, "pulls", cov.ItemPulls,
+		"unresolved", cov.ItemUnresolved, "noPickup", cov.ItemNoPickup)
 }
 
 // poserPrisesEtSocles publie les prises et lachers d arme, les ramassages natifs, les socles,
@@ -100,13 +123,22 @@ func (a *assemblage) poserPrisesEtSocles() {
 	// intact (pad_pickup_dating.go).
 	datation := lireLesOccupations(a.doc.WeaponPads, a.doc.PadPickups, a.doc.Pickups)
 	a.releverLesSocles(judge)
-	padDating := datation.trancherParLeCycle(localiserParLeCanalNatif(judge.positionDe))
+	localiser := localiserParLeCanalNatif(judge.positionDe)
+	padDating := datation.trancherParLeCycle(localiser)
 	a.opt.Fallbacks.DeclencheN(fallback.NomPriseDeSoclePremiereDuCycle, padDating.FirstOfCycle)
 	a.doc.Coverage.PadDating = &padDating
 	slog.InfoContext(a.ctx, "replay: dating of pad occupations",
 		"occupations", padDating.Occupations, "dated", padDating.Dated, "named", padDating.Named,
 		"firstOfCycle", padDating.FirstOfCycle,
 		"ambiguous", padDating.Ambiguous, "uncovered", padDating.Uncovered)
+	// LOCAL-CHANGE (infinite-theater-3d): the pad candidates' occupations, dated after the pads on
+	// the pickups the pads left free (pad_pickup_dating.go, daterLesCandidats).
+	candDating := datation.daterLesCandidats(a.doc.PadCandidates, a.doc.PadCandidatePicks, localiser)
+	a.opt.Fallbacks.DeclencheN(fallback.NomPriseDeSoclePremiereDuCycle, candDating.FirstOfCycle)
+	slog.InfoContext(a.ctx, "replay: dating of pad candidate occupations",
+		"occupations", candDating.Occupations, "dated", candDating.Dated, "named", candDating.Named,
+		"firstOfCycle", candDating.FirstOfCycle,
+		"ambiguous", candDating.Ambiguous, "uncovered", candDating.Uncovered)
 }
 
 // releverLesSocles releve les socles d arme hors de l emprise jouee au lieu ou leurs armes sont prises
@@ -157,8 +189,15 @@ func (a *assemblage) poserArmesAuSolEtVehicules() {
 	// `slotFor` n'a rien a poser sur la carte). Elle exige les episodes d'occupation ET les
 	// trajectoires de vehicule : elle vient donc APRES `attachVehicles`, et elle met a jour la
 	// couverture des tirs deja publiee — cf. vehicle_shots.go.
-	attachVehicleShots(a.ctx, &a.doc, a.shotOrphans, a.reg,
+	restants := attachVehicleShots(a.ctx, &a.doc, a.shotOrphans, a.reg,
 		replayClock{origin: a.origin, step: a.step, frames: a.doc.FrameCount, fb: a.opt.Fallbacks})
+	// LOCAL-CHANGE (infinite-theater-3d, nit-shots): EVERY FIRE RECORD IS A SHOT. What neither gate
+	// placed is placed here from the best source left (shots_remplissage.go), before the projectile
+	// link reads the indexes of `doc.Shots`.
+	remplirLesTirs(a.ctx, &a.doc, restants, remplissage{
+		tracks: indexBySlot(a.sorted), occ: a.reg.Occupants(), vies: a.reg.Vies(),
+		pose: poseurDeTirs{origin: a.origin, step: a.step, frames: a.doc.FrameCount, viseur: a.shotOrphans.viseur},
+	})
 	// LE LIEN TIR -> PROJECTILE : APRÈS la seconde porte, qui insère des tirs et retrie `doc.Shots`
 	// (un index posé avant pointerait un autre tir) — cf. projectiles_tirs.go.
 	a.lierLesProjectilesAuxTirs()

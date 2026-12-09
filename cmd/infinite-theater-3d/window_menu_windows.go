@@ -24,6 +24,7 @@ const (
 	menuOpenDataFolder = 1
 	menuOpenLog        = 2
 	menuExit           = 3
+	menuMatchStorage   = 4
 	menuFullScreen     = 100
 	menuReload         = 101
 	menuGitHub         = 200
@@ -105,13 +106,18 @@ func menuCommand(accelerator string) uintptr {
 type menuActions struct {
 	openDataFolder func() error
 	openLog        func() error
-	exit           func()
-	fullScreen     func()
-	reload         func()
-	github         func() error
-	checkUpdates   func()
-	reportIssue    func() error
-	about          func()
+	// matchStorage opens the Match storage panel in the page.
+	matchStorage func()
+	exit         func()
+	fullScreen   func()
+	reload       func()
+	github       func() error
+	checkUpdates func()
+	reportIssue  func() error
+	about        func()
+	// closing runs when the window is about to close (after the export guard let it): any other
+	// window this build keeps open closes first. May be nil.
+	closing func()
 }
 
 // runMenuCommand runs the action a menu command ID names. An ID that names no action is
@@ -124,6 +130,10 @@ func (a menuActions) runMenuCommand(id uintptr) {
 		err = a.openDataFolder()
 	case menuOpenLog:
 		err = a.openLog()
+	case menuMatchStorage:
+		if a.matchStorage != nil {
+			a.matchStorage()
+		}
 	case menuExit:
 		a.exit()
 	case menuFullScreen:
@@ -220,6 +230,7 @@ func createAppMenu() windows.Handle {
 	file, _, _ := procCreatePopupMenu.Call()
 	appendMenuItem(file, menuOpenDataFolder, "Open data folder")
 	appendMenuItem(file, menuOpenLog, "Open log")
+	appendMenuItem(file, menuMatchStorage, "Match storage…")
 	appendMenuSeparator(file)
 	appendMenuItem(file, menuExit, "Exit")
 	appendSubmenu(bar, file, "File")
@@ -296,6 +307,9 @@ func installAppWindowMenu(w webview.WebView, a menuActions, guard *closeGuard) {
 			}
 			// Remember the placement before the original procedure destroys the window.
 			saveWindowPlacement(captureWindowPlacement(hwnd))
+			if a.closing != nil {
+				a.closing()
+			}
 		}
 		r, _, _ := procCallWindowProcW.Call(orig, uintptr(hwnd), uintptr(msg), wParam, lParam)
 		if msg == wmGetMinMaxInfo {

@@ -3,7 +3,10 @@
 package mapmesh
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -72,5 +75,78 @@ func TestBuildFormatWritten(t *testing.T) {
 	}
 	if got[axesGLBKey] != axesGLB {
 		t.Errorf("written axes = %v, want %q", got[axesGLBKey], axesGLB)
+	}
+}
+
+// TestFogWritten — the level's fog goes out in scenes[0].extras.levelupFog as stored when read;
+// a mesh without it publishes no such key.
+func TestFogWritten(t *testing.T) {
+	structure := himap.GroupeMaillage{Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0}, Indices: map[uint32][]uint32{0: {0, 1, 2}}}
+	sceneExtras := func(m *himap.MaillageMonde) map[string]json.RawMessage {
+		var buf bytes.Buffer
+		if err := himap.EcritGLB(&buf, m, "test", nil); err != nil {
+			t.Fatal(err)
+		}
+		b := buf.Bytes()
+		n := int(binary.LittleEndian.Uint32(b[12:]))
+		var doc struct {
+			Scenes []struct {
+				Extras map[string]json.RawMessage `json:"extras"`
+			} `json:"scenes"`
+		}
+		if err := json.Unmarshal(bytes.TrimRight(b[20:20+n], " "), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Scenes[0].Extras
+	}
+	raw, ok := sceneExtras(&himap.MaillageMonde{
+		Structure: structure,
+		Brouillard: &himap.Brouillard{
+			Actif: true, Couleur1: [3]float64{0.84, 0.85, 0.86}, Couleur2: [3]float64{0.1, 0.2, 0.3},
+			Densite: 0.02, Proche: 0.5, Lointain: 20, Fogg: 0x89a2d9ac, Dwsg: 0xff89ad0c, Remplace: true,
+		},
+	})[himap.CleBrouillardGLB]
+	if !ok {
+		t.Fatal("the fog key is not in the scene extras")
+	}
+	var f struct {
+		Enabled  bool
+		Color1   [3]float64
+		Density  float64
+		Near     float64 `json:"nearRange"`
+		Far      float64 `json:"farRange"`
+		Fogg     uint32
+		Dwsg     uint32
+		Override bool `json:"dwsgOverride"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	if !f.Enabled || f.Density != 0.02 || f.Near != 0.5 || f.Far != 20 || f.Fogg != 0x89a2d9ac ||
+		f.Dwsg != 0xff89ad0c || !f.Override || f.Color1[0] != 0.84 {
+		t.Errorf("fog %+v", f)
+	}
+	if _, ok := sceneExtras(&himap.MaillageMonde{Structure: structure})[himap.CleBrouillardGLB]; ok {
+		t.Error("a mesh without fog publishes the fog key")
+	}
+	density := 0.0
+	off := false
+	atmosphere := &himap.AtmosphereForge{VolumetricEnabled: &off, VolumetricDensity: &density, VolumetricNear: &density}
+	fog := &himap.Brouillard{Actif: true, Densite: 0.02, Proche: 1, Lointain: 40}
+	fog.AppliqueForge(atmosphere)
+	extras := sceneExtras(&himap.MaillageMonde{Structure: structure, Brouillard: fog, AtmosphereForge: atmosphere})
+	var exported map[string]any
+	if err := json.Unmarshal(extras[himap.CleBrouillardGLB], &exported); err != nil {
+		t.Fatal(err)
+	}
+	if exported["enabled"] != false || exported["density"] != float64(0) || exported["nearRange"] != float64(0) || exported["forgeOverride"] != true {
+		t.Fatalf("Forge fog: %v", exported)
+	}
+	if err := json.Unmarshal(extras[himap.CleAtmosphereForgeGLB], &exported); err != nil {
+		t.Fatal(err)
+	}
+	vol, ok := exported["volumetric"].(map[string]any)
+	if !ok || vol["enabled"] != false || vol["density"] != float64(0) {
+		t.Fatalf("Forge lighting: %v", exported)
 	}
 }

@@ -14,18 +14,21 @@ import (
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/ambience"
+	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
+	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
 // ambienceLayout answers GET /api/matches/{id}/ambience.json with the match's map layout:
-// {"fallback", "files", "gains", "zones", "reverbs", "fallbackReverb"}. A match whose map has no extracted bed (library not built yet,
+// {"fallback", "files", "gains", "zones", "reverbs", "fallbackReverb", "sweetener", "mixState", "emitters", "falloffs"},
+// with the match's Forge map variant's Ambient Sound override applied (ambience.VariantLayout). A match whose map has no extracted bed (library not built yet,
 // or a map the game gives none) is a JSON 404 naming the module; nothing is enqueued.
 func (h serverHandlers) ambienceLayout(w http.ResponseWriter, r *http.Request) {
 	m, module, ok := h.ambienceLookup(w, r)
 	if !ok {
 		return
 	}
-	lay, ok := m.Layout(module)
+	lay, ok := h.matchAmbienceLayout(m, module, r.PathValue("id"))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ambience_not_built", "moduleKey": module})
 		return
@@ -34,9 +37,16 @@ func (h serverHandlers) ambienceLayout(w http.ResponseWriter, r *http.Request) {
 	if reverbs == nil {
 		reverbs = map[string]ambience.Reverb{}
 	}
+	// Placed looping-sound objects, only those the match's declared mode creates (forge_fx.go).
+	emitters := ambience.EmittersForMode(lay.Emitters, mapmesh.ModeKey(matchDeclaration(h.root, r.PathValue("id")).Mode.Mode))
+	falloffs := lay.Falloffs
+	if falloffs == nil {
+		falloffs = map[string]soundtags.Falloff{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"fallback": lay.Fallback, "files": lay.Files, "gains": lay.Gains, "zones": lay.Zones,
-		"reverbs": reverbs, "fallbackReverb": lay.FallbackReverb,
+		"fallback": lay.Fallback, "files": lay.Files, "gains": lay.Gains, "buses": lay.Buses, "busIds": lay.BusIDs, "sends": lay.Sends, "zones": lay.Zones,
+		"reverbs": reverbs, "fallbackReverb": lay.FallbackReverb, "sweetener": lay.Sweetener, "mixState": lay.MixState,
+		"emitters": emitters, "falloffs": falloffs,
 	})
 }
 
@@ -48,7 +58,7 @@ func (h serverHandlers) ambienceTake(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lay, ok := m.Layout(module)
+	lay, ok := h.matchAmbienceLayout(m, module, r.PathValue("id"))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ambience_not_built", "moduleKey": module})
 		return
@@ -150,4 +160,19 @@ func (h serverHandlers) ambienceLookup(w http.ResponseWriter, r *http.Request) (
 		return nil, "", false
 	}
 	return m, meta.MapModule, true
+}
+
+// matchAmbienceLayout is the map's ambience layout with the match's stored map variant applied
+// (ambience.VariantLayout): a Forge variant that overrides its ambient sound plays its own picks.
+// A match without a stored variant, or whose variant does not decode (logged), gets the map's.
+func (h serverHandlers) matchAmbienceLayout(m *ambience.Manifest, module, id string) (ambience.Layout, bool) {
+	mv, err := os.ReadFile(variantPath(h.root, id, "map.mvar"))
+	if err != nil {
+		mv = nil
+	}
+	lay, ok, err := m.VariantLayout(module, mv)
+	if err != nil {
+		slog.Warn("ambience: map variant unreadable, canvas bed", "id", id, "err", err)
+	}
+	return lay, ok
 }

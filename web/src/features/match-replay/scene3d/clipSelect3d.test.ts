@@ -150,10 +150,20 @@ describe('selectClips : postures', () => {
     expect(w(100)).toBe(0)
     expect(w(100 + (STANCE_FADE * FPS) / 2)).toBeCloseTo(0.5)
     expect(w(110)).toBeCloseTo(1)
-    expect(w(121 + (STANCE_FADE * FPS) / 2)).toBeCloseTo(0.5)
+    // The fade-out starts at the span's end (the sprint-exit blend).
+    expect(w(120 + (STANCE_FADE * FPS) / 2)).toBeCloseTo(0.5)
+    expect(w(120 + STANCE_FADE * FPS)).toBe(0)
     expect(w(125)).toBe(0)
     // Pure: the same frame, whatever the call order.
     expect(w(101)).toBe(w(101))
+  })
+
+  it('sprint: a 0.05 s sprint reaches full weight and is gone at t1 + fade', () => {
+    const w = (frame: number) => base(select(input({ frame, gait: moving, stances: { ...NONE, sprint: span(100, 100.5) } }))).get('sprint:rifle:locomote')?.weight ?? 0
+    expect(w(99)).toBe(0)
+    expect(w(100)).toBe(0)
+    expect(w(101)).toBeCloseTo(1)
+    expect(w(100.5 + STANCE_FADE * FPS)).toBe(0)
   })
 
   it('crouched: idle and walk crouched, the rest standing during the fade', () => {

@@ -70,9 +70,10 @@ import (
 // -906033151 (05dfe4e9) held 1 858 samples, 0 centred: block 1634 then ends at 98.40, level
 // with the top of cylinder 1669 at its centre, where 2 232 feet samples stand (from the foot it
 // ended at 98.58). Origin's blocks (106177700) 2, 0 centred; Solitude's 59 cylinders 18, 11
-// centred. A type with a fixed axis keeps the rule above: centring the door frames on every
-// axis is the 0 -> 6 above (5 in this test), and the one other such type that moved, Origin's
-// slabs (-1170643676, fixed thickness), went from 4 samples to 0, too few to decide.
+// centred. A type with a fixed axis keeps the rule above only when its scale limit type is World
+// Size (tailleMonde, the door frames: centring them is the 0 -> 6 above, 5 in this test); every
+// other type is centred on every stretched axis (echelleTelescopique: Origin's slabs,
+// -1170643676, settled by player feet on its ramps).
 type telescopage struct {
 	// fixes: the model axes the type does not stretch (axesFixes).
 	fixes [3]bool
@@ -83,6 +84,10 @@ type telescopage struct {
 	rapport [3]float64
 	// centre: the centre of the model's box, in the frame the layer scales (model + origine).
 	centre [3]float64
+	// tailleMonde: the type's scale limit type (food root +0xB0) is 2, "World Size"
+	// (limiteTailleMonde); its stretch keeps the model's origin on the axes the reference does
+	// not resize. Every other type is stretched about its box centre on every stretched axis.
+	tailleMonde bool
 }
 
 // toleranceRapport: a reference within this fraction of the model's extent does not resize it.
@@ -99,7 +104,33 @@ const (
 	foodRacineEchelle    = 0xC0
 	foodRacineReference  = 0xE4
 	foodRacineTailleMini = 0xF0
+	// foodRacineLimite: the scale limit type (Z-15 food.xml "Scale Limit Type": 0 Unset, 1 Scale
+	// Multiplier, 2 World Size), a 16-bit enum. The offset is INFERRED from the layout's order (the
+	// last field before Starting Scale at +0xC0); its values are CONFIRMED by libtool `tag`: 2 on
+	// the door frames (29250b7f), 0 on the slabs (ba396524), I-beams (9951e78d), trims
+	// (a1045d87), ring plates (f6d3a128), cylinders (668840d3), floor blocks (c9ff0801) and
+	// Origin's blocks (065424a4).
+	foodRacineLimite = 0xB0
+	// limiteTailleMonde: the "World Size" scale limit type.
+	limiteTailleMonde = 2
 )
+
+// limiteEchelle returns the scale limit type of the Forge definition `food` (foodRacineLimite);
+// false when its root is unreadable.
+func limiteEchelle(food []byte) (int, bool) {
+	for _, ti := range tagCandidates(food) {
+		rb, err := ti.rootBlockIndex()
+		if err != nil {
+			continue
+		}
+		start, size := ti.blockAbs(rb)
+		if start < 0 || size < foodRacineTailleMini || start+foodRacineTailleMini > len(food) {
+			continue
+		}
+		return int(food[start+foodRacineLimite]) | int(food[start+foodRacineLimite+1])<<8, true
+	}
+	return 0, false
+}
 
 // dimensionsReference returns the reference dimensions of the Forge definition `food`; false
 // when its root does not carry a unit default scale followed by positive dimensions.
@@ -150,6 +181,9 @@ func rapportsReference(ref [3]float64, lu bool, mn, mx [3]float64) [3]float64 {
 func telescopageDuFood(ctx context.Context, idx *ModuleIndex, food []byte, assets map[uint32]*RuntimeGeoAsset, a *RuntimeGeoAsset, maillages []int) telescopage {
 	fixes, tailles := axesFixesDuFood(ctx, idx, food, assets)
 	t := telescopage{fixes: fixes, libre: estLibre(fixes, tailles), rapport: [3]float64{1, 1, 1}}
+	if l, lu := limiteEchelle(food); lu {
+		t.tailleMonde = l == limiteTailleMonde
+	}
 	mn, mx, ok := boiteDesMaillages(a, maillages)
 	if !ok {
 		return t
@@ -242,9 +276,19 @@ func axesFixes(boites [][2][3]float64) [3]bool {
 // echelleTelescopique returns a telescoping object `o` with the scale its model is drawn at: 1 on
 // the axes `t.fixes`, stored x `t.rapport` on the others; and the model-frame offset (to add to
 // the model's origin, Instance.decale) that keeps the model's box centre where it is at scale 1
-// on the axes the reference resizes (rapportDifferent), or on every stretched axis of a type that
-// telescopes on all of them (libre), none on the others. Any other object is returned unchanged,
-// with no offset.
+// on every stretched axis, except for a "World Size" type (tailleMonde), which is centred only on
+// the axes the reference resizes (rapportDifferent) or when it telescopes on all of them (libre).
+// Any other object is returned unchanged, with no offset.
+//
+// MEASURED (Origin, slab type -1170643676, reference = model, x fixed, z 0..1.50 from the origin;
+// player feet from six stored Origin matches): ramp #2564 (scale 2.398 on z) drawn from its
+// origin rose to 62.81 at x 10.1, where 1 100+ feet samples per 0.25 m stand flat at 62.33;
+// about the box centre its top corner lands at (11.03, 62.327), where the feet go from flat to
+// slope. The type's telescoping asset (ftat 2c9641ea) agrees: its corners move from z 0.341 /
+// 1.129 at scale 1 to -0.400 / 1.889 at scale 2, about z 0.74. Outlook's door frames
+// (690293631, World Size) keep their origin: their floor is 0.48 m above it, and centred their
+// lintel underside (model 1.19) would stand 1.09 m above that floor, where 121 feet samples of
+// match 05dfe4e9 walk through; from the origin it stands at 1.86 m.
 func echelleTelescopique(o mapvar.Object, t telescopage) (mapvar.Object, [3]float64) {
 	var decalage [3]float64
 	if o.ModeForge != mapvar.ModeForgeTelescopique || o.Scale == nil {
@@ -262,7 +306,7 @@ func echelleTelescopique(o mapvar.Object, t telescopage) (mapvar.Object, [3]floa
 			e[a] = stockee[a] * r
 		}
 		// v' = c + e(v - c) = e(v + c(1-e)/e): the offset is applied before the scale.
-		if e[a] != 0 && !t.fixes[a] && (t.libre || rapportDifferent(t.rapport[a])) {
+		if e[a] != 0 && !t.fixes[a] && (t.libre || !t.tailleMonde || rapportDifferent(t.rapport[a])) {
 			decalage[a] = t.centre[a] * (1 - e[a]) / e[a]
 		}
 	}

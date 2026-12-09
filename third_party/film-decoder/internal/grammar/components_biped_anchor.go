@@ -69,7 +69,14 @@ const (
 const (
 	anchorInnerLight = 1
 	anchorInnerHeavy = 2
+	// anchorInnerObjectAttach (LOCAL-CHANGE, infinite-theater-3d, nit-grapple): label 6, the
+	// attach when the hook holds an OBJECT (its prefix names the object, not a point).
+	anchorInnerObjectAttach = 5
 )
+
+// anchorRefBase (LOCAL-CHANGE, infinite-theater-3d, nit-grapple) is the base `FUN_140d10bb0` gives
+// categories 0 and 1 of `FUN_1406d3140`: an anchor reference names object slot base + value.
+const anchorRefBase = 0x200
 
 // Les étiquettes rangées par `FUN_142f21c0c` (brut + 1), dans l'ordre du `switch` du jeu.
 const (
@@ -122,6 +129,28 @@ type AbilityNonPredictedState struct {
 	Vec [3]AbilityAnchorVec
 	// Packed24 : le R(24) de `FUN_14076dc04`. Tail9 : le R(9) final (étiquettes 3 à 5).
 	Packed24, Tail9 uint32
+	// LOCAL-CHANGE (infinite-theater-3d, nit-grapple): the three object references of the body,
+	// published instead of thrown away (same bits read). Each is the raw `FUN_1406d3140` value
+	// (base not added) and its 2-bit generation tail.
+	//  - Ref: the prefix reference (category 1), present when Reference.
+	//  - Source: the category-5 reference (labels 2, 4, 5, and 6 when its gate is closed).
+	//  - Target: the category-0 reference (labels 3 and 6): the object the hook holds.
+	Ref, Source, Target AbilityAnchorRef
+}
+
+// AbilityAnchorRef is one `FUN_1408f0ac4` read of the anchor body: its gate, the raw value of
+// `FUN_1406d3140` (category base not added) and the generation tail. LOCAL-CHANGE
+// (infinite-theater-3d, nit-grapple).
+type AbilityAnchorRef struct {
+	Present   bool
+	Val, Tail uint32
+}
+
+// readAnchorRef reads one `FUN_1408f0ac4` of category `cat`, same bits as consume1408f0ac4.
+// LOCAL-CHANGE (infinite-theater-3d, nit-grapple).
+func readAnchorRef(br *Lecteur, cat int) AbilityAnchorRef {
+	val, tail, present := consume1408f0ac4Probe(br, cat)
+	return AbilityAnchorRef{Present: present, Val: uint32(val), Tail: uint32(tail)} //nolint:gosec // 13 bits and 2 bits
 }
 
 // consumeAbilityAnchorBody porte `FUN_142f25e90`. Aucune étiquette n échoue : le jeu n en a pas
@@ -134,11 +163,11 @@ func consumeAbilityAnchorBody(br *Lecteur, st *AbilityNonPredictedState) {
 	case anchorEtiquettePorte:
 		consumeAbilityAnchorGate8(br, st)
 	case anchorEtiquetteTir:
-		consume1408f0ac4(br, categorieAncreSource)
+		st.Source = readAnchorRef(br, categorieAncreSource)
 		consumeAbilityAnchorGate8(br, st)
 	case anchorEtiquetteAccroche:
-		consume1408f0ac4(br, categorieAncreCible)
-		consume1408f0ac4(br, categorieAncreSource)
+		st.Target = readAnchorRef(br, categorieAncreCible)
+		st.Source = readAnchorRef(br, categorieAncreSource)
 		for i := range st.Vec {
 			st.Vec[i] = consumeAbilityAnchorVec(br) // FUN_142f26e9c x3
 		}
@@ -158,7 +187,8 @@ func consumeAbilityAnchorBody(br *Lecteur, st *AbilityNonPredictedState) {
 // `FUN_1408f0ac4` pose à -1 quand sa porte est fermée et à `(queue << 30) | (base + valeur)`
 // sinon — une base de catégorie (0x200 à 0x400) plus treize bits au plus, jamais -1.
 func consumeAbilityAnchorPrefix(br *Lecteur, st *AbilityNonPredictedState) {
-	st.Reference, _ = consume1408f0ac4(br, categorieAncreReference)
+	st.Ref = readAnchorRef(br, categorieAncreReference)
+	st.Reference = st.Ref.Present
 	pos, lue := consume142f04664(br, st.Reference)
 	if !lue || pos.brute || pos.precHaut || pos.idx < 0 {
 		return
@@ -173,7 +203,7 @@ func consumeAbilityAnchorPrefix(br *Lecteur, st *AbilityNonPredictedState) {
 // de catégorie 5, un vecteur, la position de `FUN_14076e494` au niveau 0x10 (CALL 142f2605d,
 // `LEA R8D, [RBP+0x11]` avec RBP = -1), R(24), R(9).
 func consumeAbilityAnchorDeplacement(br *Lecteur, st *AbilityNonPredictedState) {
-	consume1408f0ac4(br, categorieAncreSource)
+	st.Source = readAnchorRef(br, categorieAncreSource)
 	st.Vec[0] = consumeAbilityAnchorVec(br)
 	lireE494(br, niveauPosition)
 	st.Packed24 = uint32(br.ReadBits(anchorPackedBits)) // FUN_14076dc04 (`LEA R9D, [RBP+0x19]`)
@@ -185,9 +215,9 @@ func consumeAbilityAnchorDeplacement(br *Lecteur, st *AbilityNonPredictedState) 
 // puis la référence de catégorie 0, deux vecteurs, R(1), R(24) — sans R(9).
 func consumeAbilityAnchorEtiquette6(br *Lecteur, st *AbilityNonPredictedState) {
 	if !consumeAbilityAnchorGate8(br, st) {
-		consume1408f0ac4(br, categorieAncreSource)
+		st.Source = readAnchorRef(br, categorieAncreSource)
 	}
-	consume1408f0ac4(br, categorieAncreCible)
+	st.Target = readAnchorRef(br, categorieAncreCible)
 	st.Vec[0] = consumeAbilityAnchorVec(br)
 	st.Vec[1] = consumeAbilityAnchorVec(br)
 	br.ReadBit()                                        // FUN_1406cf008 -> +0x4f

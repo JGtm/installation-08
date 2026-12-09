@@ -43,7 +43,7 @@ package killsource
 // est reprise sans renumerotation (V15 (16)).
 
 // Rev est la revision de la sortie killsource.
-const Rev = "killsource-2026-11-10"
+const Rev = "killsource-2026-12-05.2" // LOCAL-CHANGE (equipment-use-effects): see rev_chronique.go
 
 // L EMPREINTE DE LA COUCHE VIT DANS UN GOLDEN, A COTE DE CETTE REVISION :
 // `testdata/killsource_rev.golden` porte le couple (revision, empreinte) avec son historique — c est

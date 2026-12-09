@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
-	"time"
 )
 
 // Player is one player of the match summary, from the document's roster (the film's own
@@ -24,17 +22,18 @@ type Player struct {
 // Match is the small match.json summary the store lists: enough for a viewer to pick a
 // match (id, map, build, duration, roster, import time) without reading the document.
 type Match struct {
-	MatchID    string   `json:"matchId"`
-	MapName    string   `json:"mapName"`
-	MapAssetID string   `json:"mapAssetId,omitempty"`
-	MapModule  string   `json:"mapModule"`
-	Build      string   `json:"build"`
-	DurationMS int      `json:"durationMs"`
-	Players    []Player `json:"players"`
-	ImportedAt string   `json:"importedAt"`
+	MatchID         string   `json:"matchId"`
+	MapName         string   `json:"mapName"`
+	MapAssetID      string   `json:"mapAssetId,omitempty"`
+	MapAssetVersion string   `json:"-"`
+	MapModule       string   `json:"mapModule"`
+	Build           string   `json:"build"`
+	DurationMS      int      `json:"durationMs"`
+	Players         []Player `json:"players"`
+	ImportedAt      string   `json:"importedAt"`
 }
 
-// SaveMatchMeta writes match.json for id (atomically).
+// SaveMatchMeta writes match.json for id (atomically) and refreshes its row in the match index.
 func (r *Root) SaveMatchMeta(id string, m Match) error {
 	path, err := r.MatchMetaPath(id)
 	if err != nil {
@@ -44,47 +43,11 @@ func (r *Root) SaveMatchMeta(id string, m Match) error {
 	if err != nil {
 		return err
 	}
-	return r.WriteFile(path, append(raw, '\n'))
-}
-
-// ListMatches reads every match.json under matches/ and returns them, newest import first.
-// A folder without a readable match.json is skipped (a match is only listed once its
-// summary is written, which is the last thing an import does).
-func (r *Root) ListMatches() ([]Match, error) {
-	entries, err := os.ReadDir(r.MatchesDir())
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("list matches: %w", err)
+	if err := r.WriteFile(path, append(raw, '\n')); err != nil {
+		return err
 	}
-	out := make([]Match, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(r.MatchesDir(), e.Name(), "match.json"))
-		if err != nil {
-			continue // no summary yet: not a listed match
-		}
-		var m Match
-		if err := json.Unmarshal(raw, &m); err != nil {
-			continue // unreadable summary: skip, do not fail the listing
-		}
-		out = append(out, m)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		ti, e1 := time.Parse(time.RFC3339, out[i].ImportedAt)
-		tj, e2 := time.Parse(time.RFC3339, out[j].ImportedAt)
-		if e1 != nil || e2 != nil {
-			return out[i].ImportedAt > out[j].ImportedAt // unparseable: string order
-		}
-		if !ti.Equal(tj) {
-			return ti.After(tj)
-		}
-		return out[i].MatchID > out[j].MatchID // stable tie-break
-	})
-	return out, nil
+	r.indexPut(id)
+	return nil
 }
 
 // LoadReplay reads the match's built document bytes (replay.json.gz).
@@ -120,5 +83,25 @@ func (r *Root) MatchMeta(id string) (Match, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return m, fmt.Errorf("match %s: unreadable summary: %w", id, err)
 	}
+	m.MapAssetVersion = matchMapVersion(filepath.Dir(path), m.MapAssetID)
 	return m, nil
+}
+
+func matchMapVersion(dir, asset string) string {
+	raw, err := os.ReadFile(filepath.Join(dir, "stats-full.json"))
+	if err != nil || asset == "" {
+		return ""
+	}
+	var stats struct {
+		Info struct {
+			Map struct {
+				ID      string `json:"AssetId"`
+				Version string `json:"VersionId"`
+			} `json:"MapVariant"`
+		} `json:"MatchInfo"`
+	}
+	if json.Unmarshal(raw, &stats) != nil || stats.Info.Map.ID != asset {
+		return ""
+	}
+	return stats.Info.Map.Version
 }

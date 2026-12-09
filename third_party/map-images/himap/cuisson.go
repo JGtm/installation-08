@@ -186,6 +186,16 @@ type OptionsCuisson struct {
 	// TextureCaps (LOCAL-CHANGE (infinite-theater-3d)) : les cotes de lecture des textures du
 	// build (textures_monde.go). Zero = les cotes standard (la sortie d'avant).
 	TextureCaps TextureCaps
+	// PasseBC (LOCAL-CHANGE (infinite-theater-3d, onyx)): the GLB's images become KTX2 (the build's
+	// texture pass): the layer color maps stored as BC7 and the layer normal maps stored as signed
+	// BC5 keep the game's own blocks (blocs_bc.go) instead of a decode and an encode.
+	PasseBC bool
+	// Progres (LOCAL-CHANGE (infinite-theater-3d, onyx)): called with the running item count of
+	// the dominant loops as CollecteMaillageMonde works (per instance for the structure and
+	// terrain passes, per material and per texture for the resolution passes), so a build can
+	// report sub-progress inside its geometry step. Throttled inside (at most every ~1% or
+	// 200 ms). Nil = no calls (the common path is unchanged).
+	Progres func(fait, total int)
 }
 
 // BilanCuisson chiffre ce que la cuisson a fait. Il est publie avec l'asset : un fond de carte
@@ -428,7 +438,7 @@ func ouvreBSPMonde(b *BilanCuisson, opts OptionsCuisson, chemins []string) (*Mod
 // Rend le nombre d'instances dessinees et le nombre ecartees comme decor.
 func PeupleRendu(ctx context.Context, r *Rendu, idx *ModuleIndex, bsp BSPInstances) (int, int) {
 	dessinees, decor := 0, 0
-	ParcourtInstances(ctx, idx, bsp, func(m *Mesh, in Instance, estDecor, _ bool) {
+	ParcourtInstances(ctx, idx, bsp, false, func(m *Mesh, in Instance, estDecor, _ bool) { // LOCAL-CHANGE (infinite-theater-3d): no normals
 		if estDecor {
 			decor++
 			return
@@ -443,7 +453,10 @@ func PeupleRendu(ctx context.Context, r *Rendu, idx *ModuleIndex, bsp BSPInstanc
 // local). Sont sautes : les instances supprimees en edition, les projecteurs d'ombre, celles
 // dont le tag n'est pas un `rtgo` lisible. `estDecor` signale le decor grossier
 // (`EstDecorGrossier`) : le rendu vu du dessus l'ecarte, un consommateur 3D peut le garder.
+// LOCAL-CHANGE (infinite-theater-3d): avecNormales lit les normales du jeu de chaque maillage
+// (MeshAvecNormales, geometry_normales.go) ; le rendu vu du dessus n'en a pas besoin.
 func ParcourtInstances(ctx context.Context, idx *ModuleIndex, bsp BSPInstances,
+	avecNormales bool,
 	visite func(m *Mesh, in Instance, estDecor, horsPasseVisible bool)) {
 	assets := map[uint32]*RuntimeGeoAsset{}
 	for _, in := range bsp.Instances {
@@ -464,7 +477,12 @@ func ParcourtInstances(ctx context.Context, idx *ModuleIndex, bsp BSPInstances,
 		if a == nil {
 			continue
 		}
-		m := a.Mesh(in.MeshIndex)
+		var m *Mesh
+		if avecNormales { // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+			m = a.MeshAvecNormales(in.MeshIndex)
+		} else {
+			m = a.Mesh(in.MeshIndex)
+		}
 		if m == nil {
 			continue
 		}

@@ -18,19 +18,33 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 import type { CoatPaint } from './armorCoat3d'
 import { ARMURE_NEUTRE, RUGOSITE_ARMURE_NEUTRE, armorMaterial } from './armorMaterial3d'
 import type { Dress } from './armory3d'
-import type { BakedLight } from './bakedLightShader'
+import { playerCvwFlags, setCvwFlags, type BakedLight } from './bakedLightShader'
+import { cullBody, refreshBody, releaseBody } from './bodyCull3d'
+import { buildBodyShadow, releaseMergedShadow } from './bodyShadow3d'
 import { spartanClipsOf } from './clips3d'
 import { graftHeroLights } from './heroLightShader3d'
 import { ClipRig } from './clipSample3d'
 import { rigSpartan, type SpartanRig } from './pose3d'
 import { dressSpartan } from './spartanArmor3d'
+import { SpartanMerge, spartanMergeOn } from './spartanMerge3d'
 import { cloneMaterial } from './cloneMaterial3d'
+import { guardLevelFog } from './lighting'
 
 export interface SpartanCopy {
   source: THREE.Object3D
   rig: SpartanRig
   materials: THREE.Material[]
   skeletons: THREE.Skeleton[]
+  /**
+   * Its painted armor drawn merged (`spartanMerge3d`), built only while `window.__it3dSpartanMerge`
+   * is on (undefined: not built yet; `syncSpartanMerge` builds it on the copy's next frame with the
+   * switch on); released with the copy.
+   */
+  merge?: SpartanMerge
+  /** The level's CVW team override (`BakedLight.cvwTeamOverride`), 0 without baked light. */
+  cvwMode: number
+  /** The CVW bits its materials carry now (`playerCvwFlags`). */
+  cvwFlags: number
 }
 
 /**
@@ -44,22 +58,86 @@ export function copySpartan(source: THREE.Object3D, tint: THREE.Color, dress: Dr
   const skeletons = shareSkeletons(root)
   const dressed = dress !== null && skeletons.length === 1 && dressSpartan(root, skeletons[0], dress.outfit)
   if (dress && skeletons.length !== 1) console.warn('3D replay: the Spartan copy carries several skeletons, default armor')
-  // A skinned mesh's bounding sphere dates from its rest pose: a body that falls or stretches
-  // out grows past it, and would be culled out of view while still in it. Copies are always drawn.
-  root.traverse((o) => {
-    if (o instanceof THREE.SkinnedMesh) o.frustumCulled = false
-  })
+  // A skinned mesh's bounding sphere dates from its rest pose: a body that falls or stretches out
+  // grows past it. Its meshes are culled against a sphere around its pelvis instead, fitted every
+  // render (`bodyCull3d`).
+  cullBody(root)
   const rig = rigOf(root, source)
   if (!rig) {
     for (const s of skeletons) s.dispose()
     return null
   }
   const materials = dressed ? copyMaterials(root, (m) => paintMaterial(m, dress.coat.get(m))) : copyMaterials(root, (m) => tinted(m, tint))
+  for (const m of materials) guardLevelFog(m)
   if (baked) for (const m of materials) baked.apply(m)
+  // A third-person player takes the level's CVW character light (bit 0, `playerCvwFlags`); under a
+  // team override its team is not known yet (`syncSpartanCvw` sets it on its first frame).
+  const cvwMode = baked?.cvwTeamOverride ?? 0
+  const cvwFlags = baked ? playerCvwFlags(cvwMode, null) : 0
+  for (const m of materials) setCvwFlags(m, cvwFlags)
   // A camera script's hero lights light Spartans only (`heroLightShader3d`); off, nothing changes.
   for (const m of materials) graftHeroLights(m)
-  return { source, rig, materials, skeletons }
+  // The shadow pass draws the body in one skinned mesh instead of one per piece (`bodyShadow3d`),
+  // built on the final materials (a cutout piece keeps its own shadow) and culled like the pieces.
+  buildBodyShadow(root)
+  // The main view draws the painted armor in a few merged skinned meshes (`spartanMerge3d`), built
+  // on the final materials, culled like the pieces (`refreshBody` registers them). Switch off: nothing.
+  const merge = spartanMergeOn() && skeletons.length === 1 ? SpartanMerge.build(root, skeletons[0], materials) : undefined
+  refreshBody(root)
+  return { source, rig, materials, skeletons, merge, cvwMode, cvwFlags }
 }
+
+/**
+ * syncSpartanCvw: under the level's CVW team override, `copy`'s CVW bits for its team `ally` as the
+ * page sees it (`playerCvwFlags`). A change drops the merged draw, built on the old bits
+ * (`materialGrafts3d.graftValues`), for `syncSpartanMerge` to rebuild. No override: nothing changes.
+ */
+export function syncSpartanCvw(copy: SpartanCopy, ally: boolean | null): void {
+  if (copy.cvwMode === 0) return
+  const flags = playerCvwFlags(copy.cvwMode, ally)
+  if (flags === copy.cvwFlags) return
+  copy.cvwFlags = flags
+  for (const m of copy.materials) setCvwFlags(m, flags)
+  if (copy.merge) {
+    copy.merge.release()
+    copy.merge = undefined
+  }
+}
+
+/**
+ * syncSpartanMerge: copy `copy`'s merged draw for this frame (`spartanMerge3d`), once its probe,
+ * camo and visibility are set. Built on the first frame the switch is on if the copy was made with
+ * it off (on a frame its armor is not under camo: the survey leaves see-through pieces out), then
+ * asked each frame whether it can draw (it falls back to the pieces otherwise). Switch off and
+ * nothing built: nothing happens.
+ */
+export function syncSpartanMerge(copy: SpartanCopy): void {
+  const materials = copy.materials
+  let cloaked = false
+  for (let i = 0; i < materials.length; i++) if (cloakedBy.get(materials[i]) === true) { cloaked = true; break }
+  if (!copy.merge) {
+    if (!spartanMergeOn() || copy.skeletons.length !== 1 || cloaked) return
+    copy.merge = SpartanMerge.build(copy.rig.root, copy.skeletons[0], materials)
+    refreshBody(copy.rig.root)
+  }
+  // Under camo the pieces draw (`activeCamo3d`: after the scene copy, in their own order).
+  copy.merge.update(spartanMergeOn() && !cloaked)
+}
+
+/**
+ * A copy material's own blend state, read the first time it is asked (`ownBlendOf`, before any
+ * cloak): an armor decal is a blended piece (glTF alphaMode BLEND with extras.decal, `mat_ab771bde`
+ * on Streets d2d08aa2), transparent without depth writes, and stays so out of camo
+ * (`avatar3d.cloak`).
+ */
+const ownBlend = new WeakMap<THREE.Material, { transparent: boolean; depthWrite: boolean; opacity: number }>()
+export function ownBlendOf(m: THREE.Material): { transparent: boolean; depthWrite: boolean; opacity: number } {
+  let own = ownBlend.get(m)
+  if (!own) ownBlend.set(m, (own = { transparent: m.transparent, depthWrite: m.depthWrite, opacity: m.opacity }))
+  return own
+}
+/** Whether `avatar3d.cloak` last left a material under camo (absent: never cloaked). */
+export const cloakedBy = new WeakMap<THREE.Material, boolean>()
 
 /** rigOf: `root`'s (a copy of `source`) driven bones, bound to the source's clips if it has any. */
 export function rigOf(root: THREE.Object3D, source: THREE.Object3D): SpartanRig | null {
@@ -67,8 +145,11 @@ export function rigOf(root: THREE.Object3D, source: THREE.Object3D): SpartanRig 
   return rigSpartan(root, clips ? new ClipRig(root, clips) : null)
 }
 
-/** releaseSpartan removes the copy from the scene and releases its materials and skeletons. */
+/** releaseSpartan removes the copy from the scene and releases its materials, skeletons, merged draw and merged shadow. */
 export function releaseSpartan(copy: SpartanCopy): void {
+  copy.merge?.release()
+  releaseMergedShadow(copy.rig.root)
+  releaseBody(copy.rig.root)
   copy.rig.root.removeFromParent()
   for (const m of copy.materials) m.dispose()
   for (const s of copy.skeletons) s.dispose()

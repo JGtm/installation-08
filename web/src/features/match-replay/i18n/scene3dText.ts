@@ -7,6 +7,7 @@
  * as a group.
  */
 import type { Aids3d } from '../scene3d/aids3d'
+import type { PerfDrawerKnob } from '../scene3d/perfToggles3d'
 import type { ReplayLocale } from './i18n'
 
 /**
@@ -29,12 +30,17 @@ export interface Scene3dText {
   cameraFirst: string
   cameraThird: string
   cameraFree: string
-  /** The three camera names, short, as the player's control bar shows them (the full names are their tooltips). */
+  /** The orbit camera: it turns around a point (an event's place), kept clear of walls. */
+  cameraOrbit: string
+  /** The four camera names, short, as the player's control bar shows them (the full names are their tooltips). */
   cameraFirstShort: string
   cameraThirdShort: string
   cameraFreeShort: string
+  cameraOrbitShort: string
   /** Free-view controls, under the cameras (keys match the layout: QWERTY / AZERTY). */
   cameraFreeHint: string
+  /** Orbit-view controls. */
+  cameraOrbitHint: string
   /** "3D map: 42% of 224 MB" — the mesh download. */
   loadingFmt: (percent: number, megabytes: number) => string
   /** Steps after the download. */
@@ -80,6 +86,39 @@ export interface Scene3dText {
   /** The game's field-of-view setting (horizontal degrees at 16:9), a slider rather than a toggle. */
   lookFov: string
   lookFovHint: string
+  /** The game's Sharpening setting (0 to 100), a slider: the sharpening after the TAA. */
+  lookSharpening: string
+  lookSharpeningHint: string
+  /** The game's HUD Opacity setting (0 to 200, default 100), a slider: the HUD's opacity. */
+  lookHudOpacity: string
+  lookHudOpacityHint: string
+  lookFeedBackground: string
+  lookFeedBackgroundHint: string
+  lookFeedBackgroundModes: Record<'none' | 'yours' | 'all', string>
+  lookFeedBackgroundOpacity: string
+  lookFeedBackgroundOpacityHint: string
+  lookUiBloom: string
+  lookUiBloomHint: string
+  lookFromHalo: string
+  lookFromHaloHint: string
+  /** The game's Reticle Outline Thickness (0 to 200, default 100) and Opacity (0 to 100, default 60), sliders. */
+  lookReticleOutlineThickness: string
+  lookReticleOutlineThicknessHint: string
+  lookReticleOutlineOpacity: string
+  lookReticleOutlineOpacityHint: string
+  lookScreenEffects: string
+  lookScreenEffectsHint: string
+  lookScreenEffectsExposure: string
+  lookScreenEffectsExposureHint: string
+  /** The 16:9 lock: the canvas is letterboxed or pillarboxed to exactly 16:9 inside its container. */
+  lookAspect169: string
+  lookAspect169Hint: string
+  /** The Resolution cap: Native (default), 1440p or 1080p, capping the drawing buffer's height. */
+  lookResolution: string
+  lookResolutionHint: string
+  lookResolutionNative: string
+  lookResolution1440p: string
+  lookResolution1080p: string
   lookShadows: string
   lookShadowsHint: string
   lookReflections: string
@@ -88,6 +127,20 @@ export interface Scene3dText {
   lookOcclusionHint: string
   lookGameLight: string
   lookGameLightHint: string
+  lookLevelExposure: string
+  lookLevelExposureHint: string
+  lookLevelGrade: string
+  lookLevelGradeHint: string
+  lookLevelBloom: string
+  lookLevelBloomHint: string
+  lookVolumetricLight: string
+  lookVolumetricLightHint: string
+  lookLevelEffects: string
+  lookLevelEffectsHint: string
+  lookLevelHaze: string
+  lookLevelHazeHint: string
+  lookLevelSkyLight: string
+  lookLevelSkyLightHint: string
   lookBloom: string
   lookBloomHint: string
   lookGlowAnimation: string
@@ -95,6 +148,13 @@ export interface Scene3dText {
   /** The playback meter's toggle (also the ` key). */
   lookPlaybackFps: string
   lookPlaybackFpsHint: string
+  lookDiagnostics: string
+  lookDiagnosticsHint: string
+  lookDiagnosticsFromEnv: string
+  /** Settings drawer: the 3D view's Performance switches (`perfToggles3d` PERF_DRAWER_ORDER), on by default. */
+  perfTitle: string
+  perfTitleHint: string
+  perf: Record<PerfDrawerKnob, { label: string; hint: string }>
   /** Settings drawer: the 3D view's analysis aids (`aids3d`), off by default. */
   aidsTitle: string
   aidsTitleHint: string
@@ -133,10 +193,13 @@ export const SCENE3D_TEXT: Record<ReplayLocale, Scene3dText> = {
     cameraFirst: '1st person',
     cameraThird: '3rd person',
     cameraFree: 'Free view',
+    cameraOrbit: 'Orbit view',
   cameraFirstShort: '1st',
   cameraThirdShort: '3rd',
   cameraFreeShort: 'Free',
+  cameraOrbitShort: 'Orbit',
     cameraFreeHint: 'WASD: fly · E / Q: up, down · Shift: faster · mouse: turn, right-drag: slide, wheel: zoom',
+    cameraOrbitHint: 'Turns around the event or the point in view, kept in front of walls · drag: turn, wheel: closer or farther',
     loadingFmt: (percent, megabytes) => `3D map: ${percent}% of ${megabytes} MB`,
     loadingMaterials: 'Decoding materials…',
     loadingIndex: 'Preparing the map…',
@@ -165,6 +228,34 @@ export const SCENE3D_TEXT: Record<ReplayLocale, Scene3dText> = {
     lookTitle: '3D view',
     lookFov: 'Field of view',
     lookFovHint: 'The game’s field-of-view setting, in degrees. The first-person weapon keeps its tuned size.',
+    lookSharpening: 'Sharpening',
+    lookSharpeningHint: 'The game’s Sharpening setting (0 to 100, the game’s default 60): the sharpening drawn after the temporal anti-aliasing.',
+    lookHudOpacity: 'HUD opacity',
+    lookHudOpacityHint: 'The game’s HUD Opacity setting (0 to 200, the game’s default 100): the opacity of the first-person HUD, kill feed and score. Scope overlays keep theirs, as in the game. Above 100 multiplies each HUD element, held at opaque (200, the menu’s 1, makes the shield bar opaque).',
+    lookFeedBackground: 'Feed background',
+    lookFeedBackgroundHint: 'The game’s Event Feed Background Mode: which kill feed lines get a plate. Yours (the game’s default): the followed player’s own lines. All: every line. None: no plate.',
+    lookFeedBackgroundModes: { none: 'None', yours: 'Yours', all: 'All' },
+    lookFeedBackgroundOpacity: 'Feed background opacity',
+    lookFeedBackgroundOpacityHint: 'The game’s Event Feed Background Opacity (0 to 100, the game’s default 50): the opacity of the plate behind a kill feed line.',
+    lookUiBloom: 'UI bloom',
+    lookUiBloomHint: 'The game’s UI Bloom setting (Gameplay > UI Visual Effects, on by default): the glow the shield bar’s bloom widget draws.',
+    lookFromHalo: 'Halo',
+    lookFromHaloHint: 'From your Halo Infinite settings on this PC. Change it here to override.',
+    lookReticleOutlineThickness: 'Reticle outline',
+    lookReticleOutlineThicknessHint: 'The game’s Reticle Outline Thickness setting (0 to 200, the game’s default 100): the width of the dark outline under the game reticle and its hit marks.',
+    lookReticleOutlineOpacity: 'Reticle outline opacity',
+    lookReticleOutlineOpacityHint: 'The game’s Reticle Outline Opacity setting (0 to 100, the game’s default 60): the opacity of the dark outline under the game reticle.',
+  lookScreenEffects: 'Full screen effects',
+  lookScreenEffectsHint: 'The game’s Full Screen Effects setting (0 to 100, default 100): the strength of a screen effect’s own shader layer, such as the Quantum Translocator’s screen. The shield break’s color flood is not affected.',
+  lookScreenEffectsExposure: 'Screen effects exposure',
+  lookScreenEffectsExposureHint: 'The game’s Exposure setting for screen effects (0 to 100, default 100): how much a screen effect may brighten the view, such as the flash when your own shield breaks.',
+    lookAspect169: '16:9 lock',
+    lookAspect169Hint: 'Letterboxes or pillarboxes the view to exactly 16:9, black bars outside. Off, the view fills its container.',
+    lookResolution: 'Resolution',
+    lookResolutionHint: 'Renders the view at no more than 1440 (1440p) or 1080 (1080p) pixels tall, scaled to fill the window, for a higher frame rate on large screens; Native renders at the screen\'s own density. The view follows the window either way.',
+    lookResolutionNative: 'Native',
+    lookResolution1440p: '1440p',
+    lookResolution1080p: '1080p',
     lookShadows: 'Cast shadows',
     lookShadowsHint: 'Sun shadows cast by the map, players and vehicles.',
     lookReflections: 'Reflections',
@@ -173,12 +264,40 @@ export const SCENE3D_TEXT: Record<ReplayLocale, Scene3dText> = {
     lookOcclusionHint: 'Darkens corners and crevices. The costliest setting.',
     lookGameLight: 'Game lighting',
     lookGameLightHint: "The map's baked light and lamps, as the game places them.",
+  lookLevelExposure: 'Level exposure',
+  lookLevelExposureHint: "The map's own camera exposure on top of the view's (Streets brighter, Ridgeline's second area darker).",
+  lookLevelGrade: 'Level color grade',
+  lookLevelGradeHint: "The game's tone chain with the map's own color grade (its sky settings), in place of the view's tone curve.",
+  lookLevelBloom: 'Level bloom',
+  lookLevelBloomHint: "The map's own bloom settings in place of the view's tuned glow (with Bloom on). On by default; maps without their own bloom keep the view's glow.",
+  lookVolumetricLight: 'Volumetric light',
+  lookVolumetricLightHint: 'Sun shafts and placed lights in level haze. Requires Level haze.',
+  lookLevelEffects: 'Map effects',
+  lookLevelEffectsHint: "The map's placed effects (bubbles, fans, smoke, steam) and their lens flares. Off by default for frame rate. Turning it on applies the next time a match opens; turning it off hides them at once.",
+  lookLevelHaze: 'Level haze',
+  lookLevelHazeHint: "The map's own distance fog (its fog settings, tint and density) in place of the view's constant haze. Maps without their own fog keep the constant haze.",
+  lookLevelSkyLight: 'Forge sky color',
+  lookLevelSkyLightHint: "Forge maps only: the variant's own sky color. Off by default.",
     lookBloom: 'Bloom',
     lookBloomHint: 'Glowing surfaces (lamps, light strips, energy blades) shine past their edges.',
     lookGlowAnimation: 'Animated lights',
     lookGlowAnimationHint: "The map's signs, screens and neon scroll and flicker as in the game.",
     lookPlaybackFps: 'Show playback FPS',
     lookPlaybackFpsHint: "Film frames shown per second against the film's native rate, the real-time ratio, then frame time and render cost. Key `.",
+    lookDiagnostics: 'Record diagnostics',
+    lookDiagnosticsHint: 'Writes a report of every 3D load and of every freeze during a film (the app\'s CPU, disk and GPU each second while one is recorded), under logs in the data folder. For troubleshooting; uses a little CPU while on.',
+    lookDiagnosticsFromEnv: 'On by default on this PC ({env}).',
+    perfTitle: 'Performance',
+    perfTitleHint: 'Frame-rate switches, costliest first. All on is the full look; turning one off saves its cost on a modest machine. Costs are GPU time per frame measured on Aquarius.',
+    perf: {
+      backFaces: { label: 'Dark back faces', hint: "The dark back sides of the map's structure, seen through gaps and from outside. About 2 ms a frame." },
+      shadows: { label: 'Moving shadows', hint: 'The shadows follow the film. Off, they stay as they last were. About 0.7 ms a frame.' },
+      lightCones: { label: 'Light cones', hint: "The visible beams of the map's lights. About 0.5 ms a frame." },
+      outline: { label: 'Team outline', hint: 'The team-colored outline around players. About 0.1 ms a frame.' },
+      smaa: { label: 'Antialiasing', hint: 'Smooths jagged edges (SMAA). About 0.1 ms a frame.' },
+      probeVolumes: { label: 'Detailed reflections', hint: "The level's reflection volumes blended per pixel, with the game's Fresnel. Off, each surface uses its one reflection. Cost not measured yet." },
+      labels: { label: 'Name tags', hint: 'The name tags over players. Off hides every tag, including Labels for all players. Cost not measured yet.' },
+    },
     aidsTitle: 'Analysis aids',
     aidsTitleHint: 'Lines and marks the game does not show, to read a play. Off, the view looks like the game.',
     aids: {

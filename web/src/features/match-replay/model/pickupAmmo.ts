@@ -105,11 +105,26 @@ function positionAt(life: ReplayTrackReady, t: number): { x: number; y: number }
   return best
 }
 
+const NONE: never[] = []
+
+/** bySlot: the rows of `rows` per slot, each list in document order. */
+function bySlot<T extends { slot: number }>(rows: readonly T[]): Map<number, T[]> {
+  const out = new Map<number, T[]>()
+  for (const r of rows) {
+    const list = out.get(r.slot)
+    if (list) list.push(r)
+    else out.set(r.slot, [r])
+  }
+  return out
+}
+
 /** pickupAmmoIndex: every pickup of a new weapon of the film, with the ammo the film gives it. */
 export function pickupAmmoIndex(doc: ReplayDocumentReady, spawn: SpawnAmmoIndex): PickupAmmoIndex {
   const placed = withPlacedPickups(doc)
   const changes = placed.weaponChanges
-  const lifeOf = (slot: number, t: number) => doc.tracks.find((tr) => tr.slot === slot && t >= trackWindow(tr).start && t <= trackWindow(tr).end)
+  // Each array bucketed by slot once, in document order (every read below is of one slot's rows).
+  const tracksBy = bySlot(doc.tracks), changesBy = bySlot(changes), shotsBy = bySlot(doc.shots), readsBy = bySlot(doc.ammoReads)
+  const lifeOf = (slot: number, t: number) => (tracksBy.get(slot) ?? NONE).find((tr) => tr.slot === slot && t >= trackWindow(tr).start && t <= trackWindow(tr).end)
   const arrivalsIn = changes.filter((c) => c.kind !== 'dropped' && c.w && (c.k === 0 || c.k === 1)).sort((a, b) => a.t - b.t)
   const padWeapon = doc.weaponPads.map((p) => weaponKey(p.weapon))
   const linkCache = new Map<WeaponChange, Link>()
@@ -150,12 +165,12 @@ export function pickupAmmoIndex(doc: ReplayDocumentReady, spawn: SpawnAmmoIndex)
     const { end } = trackWindow(life)
     const w = weaponKey(c.w!)
     let next = end + 1
-    for (const x of changes) if (x.slot === c.slot && x.t > c.t && x.t <= end && (x.k === c.k || x.k == null) && x.t < next) next = x.t
+    for (const x of changesBy.get(c.slot) ?? NONE) if (x.slot === c.slot && x.t > c.t && x.t <= end && (x.k === c.k || x.k == null) && x.t < next) next = x.t
     let mag = next, res = next
-    for (const s of doc.shots) {
+    for (const s of shotsBy.get(c.slot) ?? NONE) {
       if (s.slot === c.slot && s.t >= c.t && s.t < mag && s.w && s.v == null && familyOf(s.w) === w) { mag = Math.min(mag, s.t); res = Math.min(res, s.t) }
     }
-    for (const r of doc.ammoReads) {
+    for (const r of readsBy.get(c.slot) ?? NONE) {
       if (r.slot !== c.slot || r.w !== c.k || r.src === 'kf' || r.t <= c.t || r.t >= next) continue
       if (r.mag != null) mag = Math.min(mag, r.t)
       if (r.res != null) res = Math.min(res, r.t)
@@ -174,9 +189,9 @@ export function pickupAmmoIndex(doc: ReplayDocumentReady, spawn: SpawnAmmoIndex)
     if (!life || !fromPad(c, life)) continue
     const { end } = trackWindow(life)
     let next = end + 1
-    for (const x of changes) if (x.slot === c.slot && x.t > c.t && x.t <= end && (x.k === c.k || x.k == null) && x.t < next) next = x.t
-    const firstShot = Math.min(...doc.shots.filter((s) => s.slot === c.slot && s.t >= c.t && s.w && s.v == null && familyOf(s.w) === weaponKey(c.w!)).map((s) => s.t), Infinity)
-    const first = doc.ammoReads.find((r) => r.slot === c.slot && r.w === c.k && r.t >= c.t && r.t < next && r.t < firstShot)
+    for (const x of changesBy.get(c.slot) ?? NONE) if (x.slot === c.slot && x.t > c.t && x.t <= end && (x.k === c.k || x.k == null) && x.t < next) next = x.t
+    const firstShot = Math.min(...(shotsBy.get(c.slot) ?? NONE).filter((s) => s.slot === c.slot && s.t >= c.t && s.w && s.v == null && familyOf(s.w) === weaponKey(c.w!)).map((s) => s.t), Infinity)
+    const first = (readsBy.get(c.slot) ?? NONE).find((r) => r.slot === c.slot && r.w === c.k && r.t >= c.t && r.t < next && r.t < firstShot)
     if (!first || first.mag == null || first.res == null) continue
     const w = weaponKey(c.w!)
     const s = padSamples.get(w) ?? { mag: [], res: [] }
@@ -199,7 +214,7 @@ export function pickupAmmoIndex(doc: ReplayDocumentReady, spawn: SpawnAmmoIndex)
     // Follow what each emplacement holds from the birth through the changes, up to `frame`.
     const carried = new Map<number, { w: string; since: number }>()
     for (const [e, id] of birth) if (e === 0 || e === 1) carried.set(e, { w: id, since: -Infinity })
-    for (const x of changes) {
+    for (const x of changesBy.get(life.slot) ?? NONE) {
       if (x.slot !== life.slot || x.t < start || x.t > frame) continue
       if (x.k == null) return null
       if (x.k !== 0 && x.k !== 1) continue
@@ -209,11 +224,11 @@ export function pickupAmmoIndex(doc: ReplayDocumentReady, spawn: SpawnAmmoIndex)
     const at = [...carried].filter(([, v]) => v.w === w)
     if (at.length !== 1) return null
     const [e, { since }] = at[0]
-    const moved = (t: number) => doc.shots.some((s) => s.slot === life.slot && s.t > t && s.t <= frame && s.w && s.v == null && familyOf(s.w) === w)
+    const moved = (t: number) => (shotsBy.get(life.slot) ?? NONE).some((s) => s.slot === life.slot && s.t > t && s.t <= frame && s.w && s.v == null && familyOf(s.w) === w)
     const refilled = (t: number) => (pickupPlacements(doc).get(life) ?? []).some((fx) => fx.effect === 'refill' && fx.emplacement === e && fx.t > t && fx.t <= frame)
     const out: SpawnAmmo = {}
     let magRead: number | undefined, resRead: number | undefined
-    for (const r of doc.ammoReads) {
+    for (const r of readsBy.get(life.slot) ?? NONE) {
       if (r.slot !== life.slot || r.w !== e || r.t < Math.max(since, start) || r.t > frame) continue
       if (r.mag != null) { out.mag = r.mag; magRead = r.t }
       if (r.res != null) { out.res = r.res; resRead = r.t }
@@ -244,7 +259,7 @@ export function pickupAmmoIndex(doc: ReplayDocumentReady, spawn: SpawnAmmoIndex)
       // An object read empty in both fields is an energy weapon's (its charge is not a magazine).
       if (g.ammo && (g.ammo.mag !== 0 || g.ammo.res !== 0)) { ammo = { mag: g.ammo.mag, res: g.ammo.res }; source = 'ground' }
       else if (g.dropper >= 0) {
-        const dropper = doc.tracks.find((tr) => tr.slot === g.dropper && g.t0 >= trackWindow(tr).start && g.t0 <= trackWindow(tr).end + 30)
+        const dropper = (tracksBy.get(g.dropper) ?? NONE).find((tr) => tr.slot === g.dropper && g.t0 >= trackWindow(tr).start && g.t0 <= trackWindow(tr).end + 30)
         const last = dropper ? heldAmmo(dropper, w, Math.min(g.t0, trackWindow(dropper).end)) : null
         if (last) { ammo = last; source = 'dropper' }
       }

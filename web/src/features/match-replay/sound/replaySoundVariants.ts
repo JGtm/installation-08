@@ -19,8 +19,8 @@
  * variant is meant to avoid.
  */
 
+import type { ChainPositioning } from './panLaw'
 import type { SoundFalloff } from './soundSpatial'
-import { VEHICLE_BOOM_SOUND_VARIANTS } from './vehicleDestructionSound'
 import { VEHICLE_SHOT_SOUND_VARIANTS } from './vehicleShotSound'
 
 /** A sound event placed on the replay clock. */
@@ -45,13 +45,19 @@ export interface ReplaySoundEvent {
    */
   cutMs?: number
   /**
+   * The fade of a cut sound, in ms, ending at `cutMs`. Absent = the ordinary fade (`SOUND_FADE_S`,
+   * bounded to half the sound). A sound the game stops at an instant (the Plasma's fuse whine at its
+   * detonation) fades over a few ms only.
+   */
+  cutFadeMs?: number
+  /**
    * AN ANNOUNCER VOICE ("round ended"): it escapes the voice ceiling, at the page as at the
    * export (`soundOccupiesVoice`). Absent = a sound effect, subject to the ceiling.
    */
   announcer?: true
   /**
    * A LEVEL GAIN of this event, in dB, added to the playback's draw at the page as at the export
-   * (`withEventGain`). Absent = the file's level. The reloads carry one (`reloadLoudness.ts`),
+   * (`withEventGain`). Absent = the file's level. The reloads carry the game's (`reloadManifest.clipOf`),
    * and a shot or a burst of a shooter who is not the followed player carries
    * `OTHER_SHOOTER_GAIN_DB` (`fireBurstSound.ts`) — the bus gap between "my gun" and "theirs"
    * that distance alone does not make.
@@ -64,16 +70,49 @@ export interface ReplaySoundEvent {
    */
   at?: { x: number; y: number; z?: number }
   /**
+   * Where a sound WITHOUT a place (the followed player's own shot) is made, for its acoustic
+   * space only (`acousticSpace.ts`): never spatialized. INFERRED: the game sets the first-person
+   * shot's space from the shooter's (the listener's) position.
+   */
+  spaceAt?: { x: number; y: number; z?: number }
+  /**
+   * A shot's Sound Tails take (`gameShotSound.ts`, footsteps.json 22): the `stai` entry indexes
+   * that name it. It plays only when the LISTENER's acoustic space at its start picks one of them
+   * (`layeredSound.ts`'s `staiTailPlaysFor`). Absent: not a tail, always plays.
+   */
+  stai?: number[]
+  /**
+   * The followed player's own shot: the rounds left in the weapon's magazine AFTER this shot
+   * (`magazineAtReload` at the shot's time), the value its first-person layers' `weapon_clipcount`
+   * curves are read at (`gameShotSound.ts`). Absent when the film does not say. INFERRED: rounds
+   * left after the shot; the data does not settle before or after.
+   */
+  mag?: number
+  /**
    * THE GAME'S DISTANCE FALLOFF of this sound (`SoundFalloff`, read from the Wwise attenuation
    * its node chain names): when present, the level by distance follows it, cut at its end,
    * instead of the generic 1/d (`spatialOf`).
    */
   falloff?: SoundFalloff
   /**
+   * THE GAME'S PER-SOUND CUT (`FootstepManifest.maxRadius`, the sound tag's `snd!` +0x1c): beyond
+   * it the sound is not heard at all, whatever `falloff` says (`spatialOf`/`placeOf`, applied the
+   * same way at the page and in the film export's offline mix). Absent = no cap of its own, the
+   * falloff decides alone.
+   */
+  maxRadius?: number
+  /**
    * The game's own reverb send of the sound, in dB against its level (`zoneReverb.reverbSendOf`):
    * absent, it feeds the zone reverb at the common level.
    */
   reverbDb?: number
+  /**
+   * The sound's output bus id (8 hex digits, the take's `bus` in its manifest): where the game's
+   * Audio settings walk its bus chain (`gameAudioSettings.ts`). Absent: the sfx chain (INFERRED).
+   */
+  bus?: string
+  /** The take's chain positioning (`panLaw.ChainPositioning`, footstep manifest 25); absent: decided by whether it has a place. */
+  pos?: ChainPositioning
   /**
    * The weapon key whose RANGED variation this event draws (`WEAPON_SOUND_VARIATIONS`), when its
    * stem is not that key: a layer take of the game's own shot (`gameShotSound.ts`). Absent = the
@@ -81,10 +120,35 @@ export interface ReplaySoundEvent {
    */
   weapon?: string
   /**
+   * A CHARGED SHOT of a weapon that declares one (the Plasma Pistol's overcharge, fire mode 1 of
+   * its tag's fire sounds table, version 14 of `footsteps.json`): it plays the weapon's charged
+   * shot sound (`shotsCharged`/`shotsChargedFirstPerson`), falling back to the normal shot sound
+   * when the weapon has no charged entry (`gameShotSound.ts`). Absent = the normal shot sound.
+   */
+  charged?: true
+  /**
    * A FOOT OR MOVEMENT SOUND (`footstepSound.ts`): at a full voice ceiling it may take only another
    * such sound's slot (`admitVoice`), never a shot's. Absent = any other sound.
    */
   footstep?: true
+  /**
+   * THE TAIL OF AN AUTOMATIC WEAPON'S FIRE BURST (`fireBurstSound.ts`, `gameShotSound.ts`'s
+   * `withGameShotTails`): the game's looping fire sound plays a long "last round" take once the
+   * trigger releases, read apart from its per-shot grain takes (`FootstepManifest.shotsTail`,
+   * `internal/footstepsounds/shots.go`'s `loopFireSplit`). Absent = a per-shot grain sound (or any
+   * other event). A tail marker for a weapon the manifest has no tail for plays nothing: there is
+   * no shipped file to fall back to for it.
+   */
+  tail?: true
+  /**
+   * A VEHICLE DESTRUCTION MARKER (`vehicleDestructionSound.ts`, `replaySound.ts`): `stem` carries
+   * the vehicle's family, not a playable file. `withGameVehicleDestruction`
+   * (`useSoundTimeline.ts`, once the extracted vehicle manifest is loaded) replaces it with the
+   * game's own layered explosion, or drops it to silence when the install has none. A marker
+   * event reaching the page unexpanded (the manifest failed to load) must never play `stem` as a
+   * literal file.
+   */
+  vehicleDestroyed?: true
 }
 
 /**
@@ -134,10 +198,10 @@ export const SOUND_VARIANTS: Readonly<Record<string, readonly string[]>> = {
   // delivery rule of the vehicles lot; the guardrail recognizes them by their prefix to apply
   // to them the duration rule of WEAPONS (1.2 s), not of equipment.
   ...VEHICLE_SHOT_SOUND_VARIANTS,
-  // THE DESTRUCTIONS OF VEHICLES (lot of 2026-09-05): three takes per sound set, drawn at
-  // each destruction. The table and its doctrine (family -> set join, banks deduplicated
-  // by md5 measurement) live in `vehicleDestructionSound.ts` — same mechanics as the shots.
-  ...VEHICLE_BOOM_SOUND_VARIANTS,
+  // THE DESTRUCTIONS OF VEHICLES (2026-12-07): no longer a static table here. The game's own
+  // layered explosion is read at runtime from the install's extraction
+  // (`vehicleDestructionSound.ts`'s `withGameVehicleDestruction`, `useSoundTimeline.ts`), since
+  // its stems are discovered per-install, not known at build time like the pack files were.
 }
 
 /**

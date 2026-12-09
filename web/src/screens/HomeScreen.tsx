@@ -12,6 +12,11 @@
  *
  * The credits corner (`HomeCredits`) sits at the desk's bottom left in every mode.
  *
+ * The Match storage panel (`MatchStorageDialog`) opens over the page on `#/?storage=1` (the menu's
+ * Match storage row, the app window's File, Match storage). When the saved match folder is not
+ * there (a drive not connected), the page says so in place of the featured game, naming the
+ * folder, with Retry and Choose another folder.
+ *
  * The page's backdrop is the ring-world art (RingBackdrop), not the featured map, which
  * stays in the featured card.
  *
@@ -26,11 +31,13 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { fetchMatches, type MatchSummary } from '../lib/api/standalone'
+import { fetchMatchStore, retryMatchStore, type MatchStoreState } from '../lib/api/matchStore'
+import { fetchMatches, type IndexingProgress, type MatchSummary } from '../lib/api/standalone'
+import { MatchStorageDialog } from './MatchStoragePanel'
+import { indexingFraction, indexingLabel } from './matchIndexModel'
+import { ProgressLine } from './ProgressLine'
 import { CoatingsSetupControl } from './CoatingsSetupControl'
-import { FirstRunPanel } from './FirstRunPanel'
 import { HomeCredits } from './HomeCredits'
-import { useFirstRunProgress } from './useFirstRunProgress'
 import { FocusList } from '../ui/FocusList'
 import { HindsightWordmark } from '../ui/HindsightWordmark'
 import { Plate } from '../ui/Plate'
@@ -39,18 +46,22 @@ import { Screen } from '../ui/Screen'
 import { TickerDot } from '../ui/Ticker'
 import { useAuthState } from './useAuthState'
 import { useCoatingsNotice } from './useCoatingsNotice'
+import { UpdateNotice } from './UpdateNotice'
+import { useSelfUpdate } from './useSelfUpdate'
 import {
   featuredFacts,
+  featuredImageUrl,
   featuredMatch,
   homeMenu,
   homeMode,
   SIGN_IN_ROUTE,
+  wantsMatchStorage,
   tickerItems,
   type FeaturedFacts,
 } from './homeScreenModel'
 
 type MatchesState =
-  | { phase: 'loading' }
+  | { phase: 'loading'; indexing?: IndexingProgress }
   | { phase: 'unreachable' }
   | { phase: 'ready'; matches: MatchSummary[] }
 
@@ -91,15 +102,62 @@ function useUpdateNotice(): { latest: string; url: string } | null {
   return update
 }
 
+/** The match store's state for the home page: whether its folder is there. Null until known or
+ *  when the server has no such route. */
+function useMatchStoreState(reloadKey: number): MatchStoreState | null {
+  const [store, setStore] = useState<MatchStoreState | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchMatchStore(controller.signal)
+      .then((s) => setStore(s))
+      .catch(() => {
+        /* An old server or no server: the page shows what fetchMatches finds. */
+      })
+    return () => controller.abort()
+  }, [reloadKey])
+  return store
+}
+
 export function HomeScreen() {
   const [state, setState] = useState<MatchesState>({ phase: 'loading' })
   const update = useUpdateNotice()
+  // The private update channel, when this build has one: it takes the public notice's place.
+  const selfUpdate = useSelfUpdate()
+  // Bumped when the match store comes back (Retry): the matches and the store state are read again.
+  const [reloadKey, setReloadKey] = useState(0)
+  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
+  const matchStore = useMatchStoreState(reloadKey)
+  const storeMissing = matchStore !== null && !matchStore.available
+
+  const [storageOpen, setStorageOpen] = useState(() => wantsMatchStorage(window.location.hash))
+  const [storagePick, setStoragePick] = useState(false)
+  useEffect(() => {
+    const onHash = () => setStorageOpen(wantsMatchStorage(window.location.hash))
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  const closeStorage = useCallback(() => {
+    setStorageOpen(false)
+    setStoragePick(false)
+    if (wantsMatchStorage(window.location.hash)) navigate('/')
+  }, [])
+  const chooseAnotherFolder = useCallback(() => {
+    setStoragePick(true)
+    setStorageOpen(true)
+  }, [])
+  const [retryNote, setRetryNote] = useState<string | null>(null)
+  const retryStore = useCallback(() => {
+    setRetryNote(null)
+    retryMatchStore()
+      .then((r) => (r.available ? reload() : setRetryNote('The folder is still not there.')))
+      .catch((e: unknown) => setRetryNote(e instanceof Error ? e.message : String(e)))
+  }, [reload])
 
   useEffect(() => {
     const controller = new AbortController()
     void (async () => {
       try {
-        const matches = await fetchMatches(controller.signal)
+        const matches = await fetchMatches(controller.signal, (indexing) => setState({ phase: 'loading', indexing }))
         if (controller.signal.aborted) return
         setState({ phase: 'ready', matches })
       } catch {
@@ -108,11 +166,10 @@ export function HomeScreen() {
       }
     })()
     return () => controller.abort()
-  }, [])
+  }, [reloadKey])
 
   const auth = useAuthState()
   const coatings = useCoatingsNotice()
-  const firstRun = useFirstRunProgress()
   const signedIn = auth.phase.phase === 'signed_in'
   const gamertag = auth.phase.phase === 'signed_in' ? auth.phase.gamertag : null
 
@@ -120,8 +177,31 @@ export function HomeScreen() {
   const menu = useMemo(() => homeMenu(signedIn, auth.readOnly), [signedIn, auth.readOnly])
   const onMenuSelect = useCallback((index: number) => {
     const item = menu[index]
-    if (item) navigate(item.route)
+    if (!item) return
+    // The panel opens on the same page: a hash already asking for it would not change.
+    if (wantsMatchStorage('#' + item.route)) setStorageOpen(true)
+    navigate(item.route)
   }, [menu])
+
+  const storeMissingPlate = storeMissing && matchStore ? (
+    <Plate eyebrow="Match store" title="Match folder not found">
+      <p className="bc-home-signin-text">
+        Your matches are kept in <span className="bc-storage-inline-path">{matchStore.dir}</span>, and that folder is
+        not there now. Connect its drive and choose Retry, or choose another folder.
+      </p>
+      {retryNote && <p className="bc-storage-warn">{retryNote}</p>}
+      <div className="bc-storage-actions">
+        <button type="button" className="bc-cta" onClick={retryStore}>
+          Retry
+        </button>
+        {!matchStore.fixed && matchStore.pickerAvailable && (
+          <button type="button" className="bc-signin-btn" onClick={chooseAnotherFolder}>
+            Choose another folder
+          </button>
+        )}
+      </div>
+    </Plate>
+  ) : null
 
   const onSignIn = useCallback(() => navigate(SIGN_IN_ROUTE), [])
 
@@ -132,7 +212,8 @@ export function HomeScreen() {
     if (featuredId) navigate(`/matches/${encodeURIComponent(featuredId)}`)
   }, [featuredId])
   const facts: FeaturedFacts | null = featured ? featuredFacts(featured) : null
-  const backdropUrl = featured?.mapImageUrl ?? null
+  // An imported film has no map picture of its own: it borrows a same-named map's from the list.
+  const backdropUrl = featured ? featuredImageUrl(featured, matches) : null
 
   // With the "Set up coatings" control showing, the ticker drops its copy of the notice
   // (the control carries the same text next to its button).
@@ -147,17 +228,11 @@ export function HomeScreen() {
       items={[
         <span key="server">
           <TickerDot bad={state.phase !== 'ready'} />
-          {SERVER_LABEL[state.phase]}
+          {state.phase === 'loading' && state.indexing ? indexingLabel(state.indexing) : SERVER_LABEL[state.phase]}
         </span>,
         ...tickerText.map((text) => <span key={text}>{text}</span>),
-        ...(update
-          ? [
-              <a key="update" className="bc-update-link" href={update.url} target="_blank" rel="noopener noreferrer">
-                Update available: {update.latest}
-              </a>,
-            ]
-          : []),
       ]}
+      topBarControl={<UpdateNotice self={selfUpdate.state} apply={selfUpdate.apply} release={update} />}
       keys={[['Up/Down', 'Move'], ['Enter', 'Select']]}
     >
       <RingBackdrop />
@@ -172,6 +247,7 @@ export function HomeScreen() {
                 Sign in with Xbox
               </button>
             </Plate>
+            {storeMissingPlate}
           </div>
         )}
         {mode === 'desk' && (
@@ -187,12 +263,20 @@ export function HomeScreen() {
               </div>
             </div>
             <div className="bc-feature">
-              {featured ? (
+              {storeMissingPlate ? (
+                storeMissingPlate
+              ) : state.phase === 'loading' && state.indexing ? (
+                <Plate eyebrow="Match store" title="Reading your matches">
+                  <ProgressLine label={indexingLabel(state.indexing)} fraction={indexingFraction(state.indexing)} />
+                </Plate>
+              ) : featured ? (
                 <>
                   <div
                     className="bc-shot"
                     style={backdropUrl ? { backgroundImage: `url("${backdropUrl}")` } : undefined}
-                  />
+                  >
+                    {backdropUrl ? null : <div className="bc-shot-fallback">{facts?.mapName}</div>}
+                  </div>
                   <Plate eyebrow="Featured game" title={facts?.mapName ?? ''}>
                     <div className="bc-facts">
                       {facts?.facts.map((f) => (
@@ -226,14 +310,16 @@ export function HomeScreen() {
             </div>
           </>
         )}
-        <FirstRunPanel view={firstRun.view} />
         {coatings.notice && coatings.canSetUp && (
           <div className="bc-coatings">
-            <CoatingsSetupControl notice={coatings.notice} showProgress={false} onStarted={firstRun.refresh} />
+            <CoatingsSetupControl notice={coatings.notice} showProgress={false} />
           </div>
         )}
         <HomeCredits />
       </div>
+      {storageOpen && (
+        <MatchStorageDialog onClose={closeStorage} openPicker={storagePick} onAvailable={() => { closeStorage(); reload() }} />
+      )}
     </Screen>
   )
 }

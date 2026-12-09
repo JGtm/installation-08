@@ -17,15 +17,19 @@ import (
 func TestBuildLabels(t *testing.T) {
 	l := &buildLabeler{root: newFakeStore(t)}
 	for key, want := range map[string]string{
-		"weapons":        "Weapons",
-		"spartan-pieces": "Armor",
-		"first-person":   "First-person arms",
-		"announcer":      "Announcer sounds",
-		"variant:abc":    "Test Map Forge layer",
-		"variant:zzz":    "Forge layer",
-		"moda":           "Test Map map",
-		"modz":           "modz",
-		"abc":            "Test Map map",
+		"weapons":           "Weapons",
+		"weapons-full":      "Weapons (all)",
+		"spartan-pieces":    "Armor",
+		"first-person":      "First-person arms",
+		"first-person-full": "First-person arms (all)",
+		"announcer":         "Announcer sounds",
+		"variant:abc":       "Test Map Forge layer",
+		"variant:zzz":       "Forge layer",
+		"moda":              "Test Map map",
+		"modz":              "modz",
+		"recode:abc":        "Test Map match update",
+		"recode:zzz":        "Match update",
+		"abc":               "abc", // no build is keyed by a bare match ID since 919c7729
 		meshjobs.JobKey("moda", meshjobs.QualityHigh):        "Test Map map (HQ)",
 		meshjobs.JobKey("variant:abc", meshjobs.QualityHigh): "Test Map Forge layer (HQ)",
 		meshjobs.JobKey("weapons", meshjobs.QualityHigh):     "Weapons (HQ)",

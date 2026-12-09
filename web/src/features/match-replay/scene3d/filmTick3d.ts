@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * filmTick3d.ts — the film-rate tick decision of the screen's `render` (the two-rate frame,
+ * phase 1: `replayScene3d`'s film-side work behind a tick of at most 60 a second).
+ *
+ * Every displayed frame redoes all the film-side work (the dynamic shadow pass, bone poses,
+ * map motion) at display rate: on a 120-180 Hz screen that is 120-180 times a
+ * second of work whose input changed at the film's ~30 fps. The tick is the frame on which that
+ * work runs. It runs when the film frame has moved since the last tick and the wall clock has
+ * had a 60 Hz budget since it (the 1 ms slack in `FILM_TICK_MS` keeps a true 60 Hz display
+ * ticking every frame: a 60 Hz frame arrives after about 16.6 ms, already past 16.6 - 1), and
+ * it runs at once whenever `forceFilmTick` was asked: new film content must show (a seek, a
+ * jump of more than two frames, a POV or camera mode or view change, a match or scene (re)load,
+ * the first frame after attach or prime). While the film frame does not move (paused) it never
+ * runs. Effects (`action.update`) and the exposure meter are not behind it: effects read the camera,
+ * and the meter keeps its own wall-clock interval.
+ *
+ * The state is a plain value so the decision stays testable without WebGL: `filmTickState`
+ * makes one, `filmTickForce` asks for a tick, `filmTickDue` takes the state, the frame and the
+ * wall clock and says whether this frame is a tick. `window.__it3dFilmTick === false` makes
+ * every frame a tick (the pre-tick behavior); `window.__it3dFilmTicks` counts them in place.
+ */
+
+/** Wall budget between ticks (ms): a 60 Hz period minus 1 ms of slack. */
+export const FILM_TICK_MS = 1000 / 60 - 1
+
+/** The tick's state between frames, carried by the scene. */
+export interface FilmTickState {
+  /** The film frame (fractional) the last tick posed; null before the first tick. */
+  lastFrame: number | null
+  /** The wall time (ms) of the last tick; null before the first tick. */
+  lastMs: number | null
+  /** A tick was asked (`filmTickForce`); it runs at once and clears it. */
+  forced: boolean
+}
+
+/** The first frame's state: the film has not been posed for this scene yet. */
+export const filmTickState = (): FilmTickState => ({ lastFrame: null, lastMs: null, forced: true })
+
+/** A film-frame jump longer than this (in frames, either direction, fractional) is a seek. */
+export const FILM_TICK_JUMP = 2
+
+/**
+ * filmTickForce asks the next frame to be a tick: the film content must show at once. Called by
+ * the scene when a seek, a jump (detected in `render`: the frame moved more than `FILM_TICK_JUMP`
+ * from the last ticked frame), a POV or camera mode or view change, a match or scene (re)load,
+ * or the first frame after attach or prime makes the next drawn frame carry new film content.
+ */
+export function filmTickForce(state: FilmTickState): void {
+  state.forced = true
+}
+
+/**
+ * filmTickDue decides this frame: `state` (the last frame's), `frame` (the film frame,
+ * fractional, what the frame is being posed at) and `now` (wall ms, `performance.now()`).
+ * `off` (the switch, `window.__it3dFilmTick === false`) makes every frame a tick. Returns
+ * whether this frame is a tick; the state is updated in place (a tick records the frame and
+ * time and clears the force; a non-tick leaves it untouched).
+ */
+export function filmTickDue(state: FilmTickState, frame: number, now: number, off = false): boolean {
+  const tick = off || state.forced
+    || (frame !== state.lastFrame && (state.lastMs === null || now - state.lastMs >= FILM_TICK_MS))
+  if (tick) {
+    state.lastFrame = frame
+    state.lastMs = now
+    state.forced = false
+  }
+  return tick
+}

@@ -29,24 +29,20 @@ import (
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
+	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
-// randomStartModeTokens is the title's rule for which modes draw starting equipment at
-// random, ported from LevelUp's config/titles/halo_infinite/mappings/regulation.toml
-// ([weapon_tiers], schema 8). The token is searched as a whole word in the mode name.
-var randomStartModeTokens = []string{"Castle Wars", "Fiesta", "Husky Raid"}
-
-// matchMapKeys is the map and mode the weapon steps resolve against, read from the match's
-// own files (the document names neither).
+// matchMapKeys is the map the weapon steps resolve against, read from the match's own files
+// (the document does not name it). The mode is not read here: what the match declares
+// (matchDeclaration) decides the weapon tiers.
 type matchMapKeys struct {
-	mapID    string // match.json mapAssetId
-	pairName string // stats.json gameVariantName (the raw mode name)
+	mapID string // match.json mapAssetId
 }
 
-// matchKeysFor reads the map id (match.json) and the mode (stats.json) of a match. An
-// absent file leaves the corresponding key empty and the step it feeds degrades to an
-// absent field, as in LevelUp; a file that exists but does not parse is an error.
+// matchKeysFor reads the map id (match.json) of a match. An absent file leaves the key empty
+// and the step it feeds degrades to an absent field, as in LevelUp; a file that exists but does
+// not parse is an error.
 func matchKeysFor(root *store.Root, id string) (matchMapKeys, error) {
 	var keys matchMapKeys
 	meta, err := os.ReadFile(variantPath(root, id, "match.json"))
@@ -64,29 +60,15 @@ func matchKeysFor(root *store.Root, id string) (matchMapKeys, error) {
 		}
 		keys.mapID = m.MapAssetID
 	}
-	stats, err := os.ReadFile(variantPath(root, id, "stats.json"))
-	switch {
-	case os.IsNotExist(err):
-		// no stats: no mode name, the tiers stay absent.
-	case err != nil:
-		return keys, err
-	default:
-		var s struct {
-			GameVariantName string `json:"gameVariantName"`
-		}
-		if err = json.Unmarshal(stats, &s); err != nil {
-			return keys, err
-		}
-		keys.pairName = s.GameVariantName
-	}
 	return keys, nil
 }
 
 // mapWeaponPadsFor derives the lit pad layer for a match: the map's pad locations
-// (its map.mvar) crossed with the match's pads, LevelUp's BuildMapWeaponPads rule.
-// A missing or empty input returns nil (the field stays absent).
+// (its map.mvar) crossed with the match's pads, LevelUp's BuildMapWeaponPads rule, and with
+// where each pad's pickers stood (`padPickers`). A missing or empty input returns nil (the
+// field stays absent).
 func mapWeaponPadsFor(ctx context.Context, id string, keys matchMapKeys, variant *mapvar.Variant,
-	pads []replay.WeaponPad,
+	pads []replay.WeaponPad, pickers [][]mapvar.Vec3,
 ) *replay.MapWeaponPads {
 	if keys.mapID == "" || variant == nil || len(pads) == 0 {
 		return nil
@@ -96,7 +78,7 @@ func mapWeaponPadsFor(ctx context.Context, id string, keys matchMapKeys, variant
 	if len(spots) == 0 && len(points) == 0 {
 		return nil
 	}
-	out := buildMapWeaponPads(spots, points, pads)
+	out := buildMapWeaponPads(spots, points, pads, pickers)
 	if out == nil {
 		slog.WarnContext(ctx, "map weapon pads: none confirmed although the match has pads",
 			"id", id, "map_id", keys.mapID, "map_pads", len(spots), "match_pads", len(pads))
@@ -117,9 +99,18 @@ const weaponSpawnType = 0x5f3fa667
 // for equipment or weapons, a matching spawn point. A site an existing pad already stands on
 // confirms no candidate, and each site confirms at most one. Appended after the existing pads,
 // so `padPickups[].pad` keeps its meaning. Without a map variant, the pads unchanged.
-func promotePadCandidates(variant *mapvar.Variant, pads, candidates []replay.WeaponPad) []replay.WeaponPad {
+//
+// It also returns the promoted pads' completed occupations (`candPicks`, `Pad` an index into
+// `candidates`, already dated by the decoder) re-indexed to the new pads, for the caller to
+// append to `padPickups`. Without them a promoted pad whose item was taken once and did not
+// respawn before the end kept the taken weapon drawn on it (2026-12-01, deb8c6b1's S7 Sniper
+// and Repulsor pads).
+func promotePadCandidates(variant *mapvar.Variant, pads, candidates []replay.WeaponPad,
+	candPicks []replay.PadPickup,
+) ([]replay.WeaponPad, []replay.PadPickup) {
+	var picked []replay.PadPickup
 	if variant == nil || len(candidates) == 0 {
-		return pads
+		return pads, picked
 	}
 	type site struct {
 		pos        mapvar.Vec3
@@ -150,7 +141,7 @@ func promotePadCandidates(variant *mapvar.Variant, pads, candidates []replay.Wea
 		}
 	}
 	out := pads
-	for _, c := range candidates {
+	for ci, c := range candidates {
 		for i, s := range sites {
 			_, weapon := replay.PadWeaponFamilyKey(c.Weapon)
 			if claimed[i] || (s.equipOnly && !isEquipmentPadItem(c.Weapon)) || (s.weaponOnly && !weapon) || !near(s.pos, c) {
@@ -158,8 +149,22 @@ func promotePadCandidates(variant *mapvar.Variant, pads, candidates []replay.Wea
 			}
 			claimed[i] = true
 			out = append(out, c)
+			picked = appendPicked(picked, candPicks, ci, len(out)-1)
 			break
 		}
+	}
+	return out, picked
+}
+
+// appendPicked copies the candidate `ci`'s completed occupations, re-indexed to the pad `pad`.
+func appendPicked(out, candPicks []replay.PadPickup, ci, pad int) []replay.PadPickup {
+	for _, p := range candPicks {
+		if p.Pad != ci {
+			continue
+		}
+		q := p
+		q.Pad = pad
+		out = append(out, q)
 	}
 	return out
 }
@@ -180,14 +185,17 @@ const padFamilyEquipment = "equipment"
 // an equipment family is published as `equipment` whatever pad type confirmed it, and the
 // map's pickup spawn points (`SpawnPoints`, grenade points excepted) confirm the equipment pads
 // no pad location claimed. CatalogN still counts the pad locations only.
-func buildMapWeaponPads(spots []mapvar.PadSpot, points []mapvar.SpawnPoint, pads []replay.WeaponPad) *replay.MapWeaponPads {
+//
+// CONFIRMED BY ITS PICKUPS. A location no pad stands at may still be confirmed by a pad whose
+// every dated pickup (`pickers`, where each picker stood) is within the same metre of it: the
+// film misplaces some pads' weapons. Streets' second-floor subway rack (map object 147 at
+// -1.05, -9, 2.52) has its BR75 created at -9.92, -18.35, -34.20 in all four Streets films in the
+// library (2026-11-27; why is not decoded), while its eleven dated pickups put the picker 0.57 to
+// 0.81 m from the rack, as the 71 pickups of the racks confirmed by position do (0.51 to 0.86 m).
+func buildMapWeaponPads(spots []mapvar.PadSpot, points []mapvar.SpawnPoint, pads []replay.WeaponPad, pickers [][]mapvar.Vec3) *replay.MapWeaponPads {
 	out := &replay.MapWeaponPads{CatalogN: len(spots)}
 	taken := make([]bool, len(pads))
-	for _, s := range spots {
-		i := confirmBy(s.Pos, pads, taken)
-		if i < 0 {
-			continue // off: the film never saw it, it does not leave.
-		}
+	spotPad := func(s mapvar.PadSpot, i int) {
 		taken[i] = true
 		family := string(s.Family)
 		if isEquipmentPadItem(pads[i].Weapon) {
@@ -198,6 +206,21 @@ func buildMapWeaponPads(spots []mapvar.PadSpot, points []mapvar.SpawnPoint, pads
 			Pad: i, Family: family,
 			Forward: axisOf(s.Forward), Up: axisOf(s.Up),
 		})
+	}
+	open := make([]mapvar.PadSpot, 0, len(spots))
+	for _, s := range spots {
+		i := confirmBy(s.Pos, pads, taken)
+		if i < 0 {
+			open = append(open, s)
+			continue
+		}
+		spotPad(s, i)
+	}
+	for _, s := range open {
+		if i := confirmByPickers(s.Pos, pickers, taken); i >= 0 {
+			spotPad(s, i)
+		}
+		// Otherwise off: the film never saw it, it does not leave.
 	}
 	// Only equipment pads may be confirmed by a spawn point: a weapon or power-up pad the pad
 	// locations did not confirm keeps its film position, as before.
@@ -261,29 +284,66 @@ func confirmBy(pos mapvar.Vec3, pads []replay.WeaponPad, taken []bool) int {
 	return best
 }
 
+// confirmByPickers returns the unclaimed match pad whose dated pickups all stood within
+// mapWeaponPadMatchM of pos (the one whose farthest picker is nearest), or -1. A pad without a
+// dated pickup confirms nothing.
+func confirmByPickers(pos mapvar.Vec3, pickers [][]mapvar.Vec3, taken []bool) int {
+	best, bestD := -1, mapWeaponPadMatchM
+	for i, at := range pickers {
+		if i >= len(taken) || taken[i] || len(at) == 0 {
+			continue
+		}
+		far := 0.0
+		for _, p := range at {
+			far = max(far, mapvar.Dist3(pos, p))
+		}
+		if far < bestD {
+			best, bestD = i, far
+		}
+	}
+	return best
+}
+
+// padPickers is, for each match pad, where the picker of each dated pickup stood: their track
+// at the pickup's frame (`padPickups` with a picker; `trackPoint`). A pickup whose picker has no
+// track reaching that frame is left out.
+func padPickers(pads []replay.WeaponPad, picks []replay.PadPickup, tracks []replay.Track) [][]mapvar.Vec3 {
+	if len(picks) == 0 {
+		return nil
+	}
+	byXUID := map[string][]*replay.Track{}
+	for i := range tracks {
+		if t := &tracks[i]; t.XUID != "" && len(t.Points) > 0 {
+			byXUID[t.XUID] = append(byXUID[t.XUID], t)
+		}
+	}
+	out := make([][]mapvar.Vec3, len(pads))
+	for _, p := range picks {
+		if p.Pad < 0 || p.Pad >= len(pads) || p.XUID == nil || *p.XUID == "" || p.T == nil {
+			continue
+		}
+		pt, ok := trackPoint(byXUID[*p.XUID], *p.T)
+		if !ok {
+			continue
+		}
+		out[p.Pad] = append(out[p.Pad], mapvar.Vec3{X: float64(pt.X), Y: float64(pt.Y), Z: float64(pt.Z)})
+	}
+	return out
+}
+
 // mapWeaponPadMatchM is the confirmation radius in metres: the same threshold as LevelUp's
 // measured plan (32 oracle positions on three maps, median 0.01 m).
 const mapWeaponPadMatchM = 1.0
 
-// weaponTiersFor resolves the match's weapon tier settings: a single fact, whether the mode
-// draws starting equipment at random. Ported from LevelUp's weaponTiersForKeys: nil when the
-// match has no known mode (serving randomStarts:false on an unknown mode would assert what
-// is actually unknown).
-func weaponTiersFor(pairName string) *replay.WeaponTiersInfo {
-	if pairName == "" {
+// weaponTiersFor resolves the match's weapon tier settings: a single fact, whether the variant
+// draws its starting loadout at random, as its film's own game variant declares it
+// (`Dotation.Aleatoire`: the Husky Raid films' variant sets it). nil when the film declares no
+// loadout (serving randomStarts:false would assert what is unknown). It was a keyword of the
+// mode name ("Castle Wars", "Fiesta", "Husky Raid"), LevelUp's regulation.toml rule.
+func weaponTiersFor(d build.Declaration) *replay.WeaponTiersInfo {
+	random, ok := d.RandomStarts()
+	if !ok {
 		return nil
 	}
-	return &replay.WeaponTiersInfo{RandomStarts: hasRandomStarts(pairName)}
-}
-
-// hasRandomStarts says whether the mode name carries one of the random-start tokens,
-// searched as a whole word, case-insensitive — LevelUp's HasRandomStarts rule.
-func hasRandomStarts(pairName string) bool {
-	name := " " + modeWords.ReplaceAllString(strings.ToLower(strings.TrimSpace(pairName)), " ") + " "
-	for _, t := range randomStartModeTokens {
-		if strings.Contains(name, " "+strings.ToLower(t)+" ") {
-			return true
-		}
-	}
-	return false
+	return &replay.WeaponTiersInfo{RandomStarts: random}
 }

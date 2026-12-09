@@ -6,25 +6,84 @@ package main
 // build) writes its output to, beside the data it serves.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
-// serverLogName is the log file a console-less launch writes; the previous run's file is
-// kept beside it as server.log.1.
+// serverLogName is the log file a console-less launch writes; earlier runs' files are kept
+// beside it as server.log.1 (the run before) to server.log.<serverLogKeep> (the oldest).
 const serverLogName = "server.log"
 
-// openServerLog opens <data dir>\logs\server.log for append, rotating the previous run's
-// file to server.log.1.
+// serverLogKeep is how many earlier runs' logs are kept. One was not enough: a relaunch
+// rewrote the evidence of the run before, so a warning every session logged (the re-code on
+// every first open, 2026-11-21 to 2026-12-04) never stayed on disk long enough to be read.
+const serverLogKeep = 10
+
+// serverLogKeepBytes caps the kept logs' total size: the oldest are dropped first, so a run
+// that logged heavily cannot fill the disk with copies of itself.
+const serverLogKeepBytes = 64 << 20
+
+// openServerLog opens <data dir>\logs\server.log for append, after shifting the earlier
+// runs' files one place older (server.log to server.log.1, .1 to .2, ...) and dropping what
+// falls past serverLogKeep runs or serverLogKeepBytes in all.
 func openServerLog(dataDir string) (*os.File, error) {
 	dir := filepath.Join(dataDir, "logs")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	cur := filepath.Join(dir, serverLogName)
-	_ = os.Remove(cur + ".1")
-	if err := os.Rename(cur, cur+".1"); err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
+	rotateServerLogs(cur, serverLogKeep, serverLogKeepBytes)
 	return os.OpenFile(cur, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+}
+
+// dataFlagFromArgs returns the value of the command line's `--data` (or `-data`) flag, in
+// either `--data X` or `--data=X` form, or "" when it has none. main opens the server log
+// before any command parses its flags, so it reads the one flag it needs itself: otherwise
+// a run with `--data <scratch>` would rotate the default data root's log.
+func dataFlagFromArgs(args []string) string {
+	for i, a := range args {
+		if a == "--" {
+			return ""
+		}
+		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !strings.HasPrefix(a, "-") || name != "data" {
+			continue
+		}
+		if hasVal {
+			return val
+		}
+		if i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// rotateServerLogs shifts cur's earlier copies one place older and cur to cur.1, keeping at
+// most keep copies and at most maxBytes in all (the newest copies are kept first). Errors
+// are ignored: a log that cannot be rotated is appended to instead.
+func rotateServerLogs(cur string, keep int, maxBytes int64) {
+	name := func(i int) string {
+		if i == 0 {
+			return cur
+		}
+		return fmt.Sprintf("%s.%d", cur, i)
+	}
+	_ = os.Remove(name(keep))
+	for i := keep - 1; i >= 0; i-- {
+		_ = os.Rename(name(i), name(i+1))
+	}
+	var total int64
+	for i := 1; i <= keep; i++ {
+		st, err := os.Stat(name(i))
+		if err != nil {
+			continue
+		}
+		total += st.Size()
+		if total > maxBytes && i > 1 {
+			_ = os.Remove(name(i))
+		}
+	}
 }

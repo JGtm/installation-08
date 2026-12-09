@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * levelBatch3d.ts — THE DISTANCE PICK FOR INSTANCED MAP MESHES (docs/PERFORMANCE.md 7.2, the instanced route).
+ *
+ * Repeated map meshes (the plants first) are drawn as instances of one `THREE.BatchedMesh`, with every
+ * LOD level of every mesh added as a geometry. Which level an instance draws follows the game's rule:
+ * the instance's `lod Overrides` O[k] (scale already in, O[0] = 0) say level k draws for
+ * O[k] <= d < O[k+1], the last level to infinity (Library docs/research/lod-distances.md, M = 1).
+ *
+ * No per-frame walk over instances: instances are grouped in cells, each cell measures the camera's
+ * distance to its box (the nearest point, so a cell never draws an instance coarser than the game would
+ * at that instance), and only when that distance crosses one of the cell's band edges (the union of its
+ * instances' O[k]) are its instances re-picked. A still camera does nothing.
+ *
+ * three r170's `BatchedMesh.setGeometryIdAt` does not raise `_visibilityChanged`, and with per-object
+ * culling and sorting off `onBeforeRender` returns early on a clear flag, so a level swap would never
+ * reach the multi-draw list. `LevelBatch` raises it.
+ *
+ * The export writes every repeated mesh as an instanced `plante*` / `decorPlante*` node with its
+ * coarser levels (himap glb_plantes.go, `extras.levelupPlant`); `plantBatch3d` batches them and wires
+ * this pick.
+ */
+import * as THREE from 'three'
+
+/** A map node the export wrote as instanced plants (himap glb_plantes.go NoeudPlante*Prefixe). */
+export function isPlantNode(name: string): boolean {
+  return name.startsWith('plante') || name.startsWith('decorPlante')
+}
+
+/** The level an instance draws at distance `d`: the last k with starts[k] * multiplier <= d. */
+export function levelAt(d: number, starts: readonly number[], multiplier = 1): number {
+  let level = 0
+  for (let k = 1; k < starts.length; k++) {
+    if (starts[k] * multiplier <= d) level = k
+    else break
+  }
+  return level
+}
+
+/**
+ * The batch geometry a level draws: `levelGeometry[k]` for the level, the last entry past the end
+ * (a mesh whose records stop serving keeps its coarsest), -1 when the level draws nothing.
+ */
+export function geometryForLevel(level: number, levelGeometry: readonly number[]): number {
+  if (levelGeometry.length === 0) return -1
+  return levelGeometry[Math.min(level, levelGeometry.length - 1)]
+}
+
+/** A BatchedMesh whose geometry swaps reach the draw list (three r170 gap, see the file head). */
+export class LevelBatch extends THREE.BatchedMesh {
+  override setGeometryIdAt(instanceId: number, geometryId: number): this {
+    const done = super.setGeometryIdAt(instanceId, geometryId)
+    if (done) (this as unknown as { _visibilityChanged: boolean })._visibilityChanged = true
+    return done as this
+  }
+}
+
+/** One instance in a cell: its batch instance id, its level starts, and its mesh's level geometries. */
+export interface LevelInstance {
+  instanceId: number
+  starts: readonly number[]
+  levelGeometry: readonly number[]
+}
+
+/** The part of a BatchedMesh the pick drives (LevelBatch in the app, a stub in tests). */
+export interface LevelTarget {
+  setGeometryIdAt(instanceId: number, geometryId: number): unknown
+  setVisibleAt(instanceId: number, visible: boolean): unknown
+}
+
+interface Cell {
+  box: THREE.Box3
+  edges: number[] // sorted band edges (every start > 0 of its instances, times the multiplier)
+  band: number // the band drawn now, -1 before the first update
+  instances: LevelInstance[]
+}
+
+/** The band of distance `d` among sorted edges: how many edges are <= d. */
+export function bandOf(d: number, edges: readonly number[]): number {
+  let lo = 0
+  let hi = edges.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (edges[mid] <= d) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/** Instances grouped by cell; `update` re-picks only the cells whose band changed. */
+export class LevelCells {
+  private readonly cells: Cell[] = []
+  private readonly multiplier: number
+
+  constructor(multiplier = 1) {
+    this.multiplier = multiplier
+  }
+
+  /** Adds a cell (its world box and its instances). */
+  addCell(box: THREE.Box3, instances: LevelInstance[]): void {
+    const set = new Set<number>()
+    for (const inst of instances) for (let k = 1; k < inst.starts.length; k++) set.add(inst.starts[k] * this.multiplier)
+    const edges = [...set].filter((e) => e > 0).sort((a, b) => a - b)
+    this.cells.push({ box: box.clone(), edges, band: -1, instances })
+  }
+
+  /** Re-picks the cells whose distance band changed; returns the number of instances walked. */
+  update(camera: THREE.Vector3, target: LevelTarget): number {
+    let walked = 0
+    for (const cell of this.cells) {
+      const d = cell.box.distanceToPoint(camera)
+      const band = bandOf(d, cell.edges)
+      if (band === cell.band) continue
+      cell.band = band
+      for (const inst of cell.instances) {
+        const g = geometryForLevel(levelAt(d, inst.starts, this.multiplier), inst.levelGeometry)
+        if (g < 0) target.setVisibleAt(inst.instanceId, false)
+        else {
+          target.setGeometryIdAt(inst.instanceId, g)
+          target.setVisibleAt(inst.instanceId, true)
+        }
+        walked++
+      }
+    }
+    return walked
+  }
+
+  /** Pins every instance to its finest level (the gate: the instanced path alone changes nothing). */
+  pinFinest(target: LevelTarget): void {
+    for (const cell of this.cells) {
+      cell.band = -1
+      for (const inst of cell.instances) {
+        const g = geometryForLevel(0, inst.levelGeometry)
+        if (g < 0) continue
+        target.setGeometryIdAt(inst.instanceId, g)
+        target.setVisibleAt(inst.instanceId, true)
+      }
+    }
+  }
+}

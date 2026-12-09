@@ -29,6 +29,7 @@
 import * as THREE from 'three'
 
 import { heldReading } from '@/lib/replay/replayLogic'
+import { vitalsOfLife, type ReplayVitalPoint } from '@/lib/replay/replayFullRate'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
 import type { ShotFxEntry } from '../model/shotFx'
@@ -148,7 +149,7 @@ export class ShieldImpacts {
   private readonly damages = new Map<number, DamageEntry[]>()
   /** Each damage's index in `doc.damages` (the ledger's `damage/<i>`). */
   private readonly damageIndex = new Map<DamageEntry, number>()
-  private readonly points = new Map<number, ReplayDocumentReady['tracks'][number]['points']>()
+  private readonly points = new Map<number, readonly ReplayVitalPoint[]>()
   private shotSource: readonly ShotFxEntry[] | null = null
   private shots = new Map<number, ShotFxEntry[]>()
   private readonly pool: ShieldImpact[] = []
@@ -166,7 +167,7 @@ export class ShieldImpacts {
       this.damages.set(d.slot, list)
     }
     for (const list of this.damages.values()) list.sort((p, q) => p.t - q.t)
-    for (const t of src.doc.tracks) this.points.set(t.slot, t.points)
+    for (const t of src.doc.tracks) this.points.set(t.slot, vitalsOfLife(t))
   }
 
   /**

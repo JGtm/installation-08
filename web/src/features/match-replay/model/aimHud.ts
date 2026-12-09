@@ -1,71 +1,168 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * aimHud.ts — THE FIRST-PERSON AIM of the HUD as data: the hip reticle's geometry and, at a frame,
- * which ADS overlay is drawn and whether the hip reticle stays. One source for the live HUD
- * (`ui/ReplayHud3d`, SVG) and the video export (`export/exportHud`, canvas 2D), so the file shows
- * the aim the screen shows.
- *
- * THE RETICLE BOX is 100 units square, centered on the screen, `max(50px, 10 % of the height)`.
+ * aimHud.ts — THE FIRST-PERSON AIM of the HUD as data: the weapon's hip reticle screen and, at a
+ * frame, which ADS overlay is drawn and whether the hip reticle stays. One source for the live HUD
+ * (`ui/ReplayHud3d`) and the video export (`export/exportHud`, canvas 2D), so the file shows the aim
+ * the screen shows. Every reticle comes from the game's own screens (`reticleScreens`); there is no
+ * drawn stand-in and no weapon list.
  */
+import { frameToMs, isAliveAt } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
-import { adsLevelIndex, adsOverlayFor, type AdsOverlaySpec } from './adsOverlay'
-import type { reticleShape } from './hud3d_logic'
-import { scopeOf, zoomAt, type ScopeSpec, type Zoom3d } from './scopeLogic'
+import { zoomAt, type ScopeTiming, type Zoom3d } from './scopeLogic'
+import { hexRgb } from './shieldFlood'
+import { bloomFractionAt } from './reticleBloom'
+import { CANVAS_H, DEFAULT_VFOV_RAD, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type SprintMoment } from './reticleScreens'
 
-/** The hip reticle family of a weapon (`reticleShape`). */
-export type ReticleForm = ReturnType<typeof reticleShape>
+/** Weapon families already reported without a sight screen (`gameScopeDrawn`), so each logs once. */
+const reportedNoScreen = new Set<string>()
 
-/** The reticle box: at least this many CSS pixels... */
-export const RETICLE_MIN_PX = 50
-/** ...and this share of the view height. */
-export const RETICLE_HEIGHT_SHARE = 0.1
-/** The reticle's line width, in box units; a kill mark is heavier. */
-export const RETICLE_STROKE = 1.5
-export const RETICLE_KILL_STROKE = 2.5
-/** The center dot radius, in box units. */
-export const RETICLE_DOT_R = 1.7
 /**
- * The dark halo under the reticle's lines (wider by this many box units, at this opacity, in the
- * `--replay-ads-ink` dark), so the white reads over a bright wall as the game's dark-edged reticle
- * does on the owner's Bandit capture (2026-11-19). The ADS reticles draw the same halo.
+ * gameScopeDrawn: weapon family `key` draws the game's own sight screen when zoomed. It is the only
+ * ADS overlay there is: a weapon whose screen is not in the HUD set (the build did not extract the
+ * set, or the weapon's sight names no screen, as the Energy Sword's) draws none, and says why once.
  */
-export const RETICLE_HALO_STROKE = 1.2
-export const RETICLE_HALO_OPACITY = 0.55
-
-/** A line segment in box units: x1, y1, x2, y2. */
-export type Segment = readonly [number, number, number, number]
-
-/** The four ticks of the 'circle' and 'pistol' reticles. */
-const TICKS: readonly Segment[] = [[50, 18, 50, 23], [50, 77, 50, 82], [18, 50, 23, 50], [77, 50, 82, 50]]
-/** The hit marker: four short diagonals at the box corners, pointing in. */
-const HIT_MARKS: readonly Segment[] = [[20, 20, 27, 27], [80, 20, 73, 27], [20, 80, 27, 73], [80, 80, 73, 73]]
-
-export interface ReticleGeometry {
-  /** The ring's radius (box units), null without a ring. */
-  ring: number | null
-  dot: boolean
-  ticks: readonly Segment[]
-  /** The hit marker: a kill (enemy color, heavier line) or a hit (reticle color), at `opacity`. */
-  hit: { segments: readonly Segment[]; kill: boolean; opacity: number } | null
+export function gameScopeDrawn(key: string | null | undefined): boolean {
+  if (!key) return false
+  if (scopeScreenOf(key)) return true
+  if (!reportedNoScreen.has(key)) {
+    reportedNoScreen.add(key)
+    console.info(`[it3d] ${key}: no ADS overlay, its sight screen is not in the HUD set (no set extracted, or the weapon's sight names none)`)
+  }
+  return false
+}
+/**
+ * gameScopeAt: the game's scope screen of weapon family `key` at the zoom (`sight`: the transition,
+ * the level shown and the magnification) with the magazine in hand (`hudweapon`'s fill, over the
+ * weapon's magazine size), as primitives in Res4k canvas units around the screen center; null when it
+ * is not drawn (`gameScopeDrawn`) or nothing is zoomed.
+ */
+export function gameScopeAt(key: string | null | undefined, zoom: Zoom3d, mag: number | null | undefined): ReticlePrim[] | null {
+  if (!key || !gameScopeDrawn(key) || zoom.shownLevel <= 0 || zoom.amount <= 0) return null
+  const screen = scopeScreenOf(key)
+  if (!screen) return null
+  const size = screen.weapon.magazine ?? 0
+  const ammo = size > 0 && mag != null ? { mag, size } : undefined
+  return reticlePrims(screen, { aimCone: 0, bloomCone: 0, sight: { amount: zoom.amount, level: zoom.shownLevel, mag: zoom.levelMag ?? zoom.mag }, ammo })
 }
 
-/** reticleGeometry: what the hip reticle of `form` draws, with the hit marker of the moment. */
-export function reticleGeometry(form: ReticleForm, elimination: number, touche: number): ReticleGeometry {
-  const ring = ['circle', 'precision', 'large', 'default'].includes(form) ? (form === 'large' ? 32 : form === 'precision' ? 15 : 25) : null
-  const dot = ['precision', 'pistol', 'dot', 'default'].includes(form)
-  const ticks = ['circle', 'pistol'].includes(form) ? TICKS : []
-  const hit = elimination > 0 || touche > 0 ? { segments: HIT_MARKS, kill: elimination > 0, opacity: elimination || touche } : null
-  return { ring, dot, ticks, hit }
+/**
+ * memoGameScope: `gameScopeAt` that hands back the same primitives (the same array) while what they are
+ * read from is the same: the weapon family, its sight screen (a new one when the HUD set's file is
+ * replaced), the zoom's shown level, transition and magnification, and the magazine. The live HUD
+ * repaints its scope canvas when that array changes, so a steady zoom is painted once, not at every
+ * render; the zoom-in transition and an ammo change still repaint on every change.
+ */
+export function memoGameScope(): typeof gameScopeAt {
+  let last: { sig: string; screen: unknown; value: ReticlePrim[] | null } | null = null
+  return (key, zoom, mag) => {
+    const screen = key ? scopeScreenOf(key) : null
+    const sig = JSON.stringify([key ?? null, zoom.shownLevel, zoom.amount, zoom.levelMag ?? zoom.mag, mag ?? null])
+    if (last && last.sig === sig && last.screen === screen) return last.value
+    const value = gameScopeAt(key, zoom, mag)
+    last = { sig, screen, value }
+    return value
+  }
 }
 
-/** segmentsPath: the SVG path of segments. */
-export function segmentsPath(segments: readonly Segment[]): string {
-  return segments.map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join(' ')
+/**
+ * memoGameReticle: `gameReticleAt` that hands back the same result while its inputs are the same: the
+ * weapon family, its screen (a new one when the HUD set's file is replaced), the hit tick and kill
+ * marker as they play (their ages, so both animate at every frame they live), the on-target tint and
+ * the outline. Its primitives are a function of those alone (`reticlePrims` reads the screen and the
+ * moment), so the live HUD repaints its reticle canvas only when one of them changes.
+ */
+export function memoGameReticle(): typeof gameReticleAt {
+  let last: { sig: string; screen: unknown; value: ReturnType<typeof gameReticleAt> } | null = null
+  return (key, hit, kill, tint, outline, sprint, error = 0, vfovRad = DEFAULT_VFOV_RAD) => {
+    const screen = reticleScreenOf(key)
+    // The sprint state's ages held at its longest transition: past it nothing moves, so a steady
+    // sprint (or a long time since one) is painted once.
+    const settle = screen ? sprintSettleMs(screen) : 0
+    const steady = sprint && { on: sprint.on, ageMs: Math.min(sprint.ageMs, settle), priorMs: sprint.priorMs === undefined ? null : Math.min(sprint.priorMs, settle) }
+    const sig = JSON.stringify([key ?? null, hit ?? null, kill ?? null, tint ?? null, outline ?? null, steady ?? null, error, vfovRad])
+    if (last && last.sig === sig && last.screen === screen) return last.value
+    const value = gameReticleAt(key, hit, kill, tint, outline, steady ? { on: steady.on, ageMs: steady.ageMs, priorMs: steady.priorMs ?? undefined } : undefined, error, vfovRad)
+    last = { sig, screen, value }
+    return value
+  }
 }
 
-/** reticleBoxPx: the side of the reticle box for a view `height` pixels tall. */
-export function reticleBoxPx(height: number): number {
-  return Math.max(RETICLE_MIN_PX, height * RETICLE_HEIGHT_SHARE)
+/** Weapon families already reported without a hip reticle screen (`gameReticleAt`), so each logs once. */
+const reportedNoReticle = new Set<string>()
+
+/**
+ * gameReticleAt: the game's hip reticle of weapon family `key` (`reticleScreens`: its CUI screen
+ * over the shared template) with the hit tick and kill marker of the moment, as primitives in Res4k
+ * canvas units around the screen center. It is the only hip reticle there is: every weapon draws its
+ * own screen whole. A weapon whose data names no hip screen draws no reticle, only the template's
+ * hit tick and kill marker (`markerScreen`), and says so once; null before the HUD set's screens are
+ * served. `tint` is the body's ink (`reticletintcolor`): white at rest, the player's enemy color on an
+ * enemy (the game's ReticleTintColor is the aimed target's disposition color from the player's color
+ * settings, infinite-library docs/research/hud-reticle.md). `outline` is the viewer's Reticle Outline
+ * settings (`reticleOutlineValues`). `sprint` is the film's sprint state (`sprintAt`): the template's
+ * sprint states show the center dot and fade the body out. `error` is the weapon's barrel error
+ * fraction (`AimHud.bloom`, `reticleBloom.ts`): the bloom cone and `normalizedbloom` follow it. A
+ * weapon whose error angle is [0, 0] (the Bandit Evo) keeps a bloom cone of 0 at every moment, the
+ * game's own value (0x1406152a4), so its inner circle stays at the screen's constant C.
+ */
+export function gameReticleAt(key: string | undefined, hit: ReticleMoment['hit'], kill: ReticleMoment['kill'], tint: Argb | undefined, outline?: ReticleMoment['outline'], sprint?: SprintMoment, error = 0, vfovRad = DEFAULT_VFOV_RAD): { prims: ReticlePrim[] } | null {
+  const screen = reticleScreenOf(key)
+  if (screen) {
+    const cones = reticleCones(screen.weapon, vfovRad, error)
+    return { prims: reticlePrims(screen, { aimCone: cones.aim, bloomCone: cones.bloom, bloom: normalizedBloom(screen.weapon, error), tint, hit, kill, outline, sprint }) }
+  }
+  const markers = markerScreen()
+  if (!markers) return null
+  if (key && !reportedNoReticle.has(key)) {
+    reportedNoReticle.add(key)
+    console.info(`[it3d] ${key}: no hip reticle screen in the game data`)
+  }
+  return { prims: reticlePrims(markers, { aimCone: 0, bloomCone: 0, hit, kill, markersOnly: true }) }
+}
+/**
+ * sprintAt: the film's sprint state for the player `xuid` at `frame` (`ReticleMoment.sprint`): the
+ * sprint stances of the LIFE `frame` falls in (`doc.stances` kind `sprint`, the active-ability flag
+ * of `i57` the film records, schema 66), the last one begun by `frame`. Inside it: on, aged from
+ * its start; after it: off, aged from its end, the sprint's length as `priorMs`. Undefined before
+ * the player's first sprint of this life.
+ *
+ * A TRACK'S `slot` IS A BIPED, NOT A PLAYER: the engine reassigns it on every respawn, and a stale
+ * slot a player once had (an earlier life) can be reused by ANOTHER life, of this player or a
+ * different one, whose own stances then have nothing to do with the frame being asked about
+ * (CONFIRMED, `third_party/film-decoder/replay/document_tracks.go` on `Track.Slot`: "un slot est
+ * réattribué aux respawns — une Track = UNE VIE, pas un joueur"; `document_stances.go` on
+ * `Stance.Slot`, same rule). So the only stances that can answer "is xuid sprinting at frame" are
+ * the ones recorded under the slot of the ONE life of `xuid` whose own window covers `frame`
+ * (`doc.tracks`, `isAliveAt`) — never every slot the xuid's tracks have ever used over the match.
+ */
+export function sprintAt(doc: ReplayDocumentReady, xuid: string, frame: number): SprintMoment | undefined {
+  const slot = doc.tracks.find((t) => t.xuid === xuid && isAliveAt(t, frame))?.slot
+  if (slot === undefined) return undefined
+  // A stance's t1 is its last frame: it ends at the next one.
+  const begun = (doc.stances ?? [])
+    .filter((s) => s.kind === 'sprint' && s.slot === slot && s.t0 <= frame)
+    .map((s) => ({ t0: s.t0, end: s.t1 + 1 }))
+    .sort((a, b) => a.t0 - b.t0)
+  const last = begun.at(-1), prev = begun.at(-2)
+  if (!last) return undefined
+  const ms = (a: number, b: number) => Math.max(0, frameToMs(a, doc) - frameToMs(b, doc))
+  if (frame < last.end) return { on: true, ageMs: ms(frame, last.t0), priorMs: prev ? ms(last.t0, prev.end) : undefined }
+  return { on: false, ageMs: ms(frame, last.end), priorMs: ms(last.end, last.t0) }
+}
+
+/**
+ * inkArgb: a CSS (sRGB) hex ink as the reticle's ARGB tint (the on-target ink, the viewer's enemy
+ * color `team-enemy`). Its 8-bit values as they are: a CUI color is packed to 8 bits and sRGB-decoded
+ * by the vertex program, which the canvas encodes back, so the screen shows the CSS ink itself.
+ */
+export function inkArgb(hex: string): Argb {
+  const [r, g, b] = hexRgb(hex)
+  return [1, r / 255, g / 255, b / 255]
+}
+
+/** gameReticleScale: screen pixels per Res4k canvas unit for a view `height` pixels tall. */
+export function gameReticleScale(height: number): number {
+  return height / CANVAS_H
 }
 
 /** heldModelKey: the model key (first eight hex digits, lowercase) of a held weapon id. */
@@ -74,35 +171,32 @@ export function heldModelKey(weaponId: string | null | undefined): string | unde
 }
 
 export interface AimHud {
-  spec: ScopeSpec
   zoom: Zoom3d
-  /** The ADS overlay drawn at this frame (faded by `zoom.amount`), null when none. */
-  ads: AdsOverlaySpec | null
-  /** The overlay level drawn (`adsLevelIndex`). */
-  adsLevel: number
-  /** The hip reticle is drawn: hidden once an overlay with its own reticle is past half its fade. */
+  /**
+   * The weapon's own sight screen is drawn when zoomed (`gameScopeAt`), the only ADS overlay; the hip
+   * reticle stays under it, as the S7 capture shows its center reticle through the scope.
+   */
+  gameScope: boolean
+  /** The hip reticle is drawn. */
   reticleShown: boolean
-  /** The hip reticle's scale: a smart link shrinks it by 30 % with the zoom. */
-  reticleScale: number
+  /** The film's sprint state (`sprintAt`), which the hip reticle's screen plays. */
+  sprint?: SprintMoment
+  /** The held weapon's barrel error fraction, 0..1 (`reticleBloom.bloomFractionAt`): the live bloom. */
+  bloom: number
 }
 
 /**
- * aimHudAt: the aim at `frame` for the weapon of model key `modelKey` and label key `labelKey`.
+ * aimHudAt: the aim at `frame` for the weapon of label key `labelKey` (its sight screen) with the zoom of `mags` and `timing`.
  * `mags` only changes `zoom.mag` (the camera's field): the overlay and the reticle read the
- * level and the fade, which do not depend on it.
+ * level and the fade, which do not depend on it. `weaponId` is the held weapon (its shots feed the bloom).
  */
-export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, modelKey: string | undefined, labelKey: string | null | undefined, mags: number[] | null): AimHud {
-  const spec = scopeOf(modelKey, labelKey)
-  const zoom = zoomAt(doc, xuid, frame, spec, mags)
-  const overlay = adsOverlayFor(modelKey, labelKey, spec)
-  const visible = overlay !== null && zoom.shownLevel > 0 && zoom.amount > 0
-  const mounted = visible && overlay.ownReticle && zoom.amount > 0.5
-  return {
-    spec,
-    zoom,
-    ads: visible ? overlay : null,
-    adsLevel: overlay ? adsLevelIndex(overlay, zoom.shownLevel) : 0,
-    reticleShown: !mounted,
-    reticleScale: spec.kind === 'smartLink' ? 1 - 0.3 * zoom.amount : 1,
-  }
+export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, labelKey: string | null | undefined, mags: number[] | null, timing?: ScopeTiming | null, weaponId?: string | null): AimHud {
+  const zoom = zoomAt(doc, xuid, frame, mags, timing)
+  const gameScope = zoom.shownLevel > 0 && zoom.amount > 0 && gameScopeDrawn(labelKey)
+  // The hip reticle keeps its size while zoomed: its CUI screen sizes it from the fov-adjusted aim and
+  // bloom cones (`fovadjustedaimassist_` / `fovadjustedbloom_adjustedconeincanvasunits`), and how the
+  // exe adjusts them for the zoomed field is not decoded (`reticleCones`). BLOCKED on that decode; the
+  // hand 30 % shrink of the smart links it replaced was not game data.
+  const bloom = bloomFractionAt(doc, xuid, frame, weaponId, reticleScreenOf(labelKey ?? undefined)?.weapon)
+  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), bloom }
 }

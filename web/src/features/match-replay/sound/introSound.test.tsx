@@ -3,9 +3,12 @@
  * introSound.test.tsx — THE INTRO MUSIC (item 7 of the backlog, decision D-8), sound side.
  *
  * The TRIGGER (when playback leaves the preamble) is tested on the playback side
- * (`hooks/useReplayPlayback.intro.test.tsx`). Here, what the sound does with it: the excerpt goes through
- * the ordinary path of the player, so through its silences — sound off, speed beyond
- * SOUND_MAX_SPEED — and it is pre-loaded with the track, without ever entering the export.
+ * (`hooks/useReplayPlayback.intro.test.tsx`). Here, what the sound does with it: this suite's
+ * install (`testReplayDoc`, no `useFootstepTrack` mock) carries no `FootstepManifest.intro`
+ * theme, so the intro plays nothing — the shipped three-second excerpt it used to fall back to
+ * was removed (2026-12-07); an install without the theme is silent, same as sound off. The theme
+ * path itself (requesting it, entering it at R - 1 s, the late-decode alignment) is exercised by
+ * `introAlign.test.ts` and the alignment hook test, not here.
  */
 import { act, renderHook } from '@testing-library/react'
 
@@ -74,18 +77,18 @@ describe('useReplaySound — the intro music', () => {
     expect(view.result.current.tick).toBe(tick)
   })
 
-  it('sound on, at 1x: the excerpt is pre-loaded with the track and goes out once', async () => {
+  it('sound on, at 1x: no theme in this install, so no intro request and no sound', async () => {
     const { result } = mount()
     act(() => result.current.toggle())
     await act(async () => { await flushAudio() })
-    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain(INTRO_URL)
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).not.toContain(INTRO_URL)
     act(() => result.current.intro())
-    expect(introSources()).toHaveLength(1)
+    expect(introSources()).toHaveLength(0)
   })
 
   // DA-9 / A4.9: first "Play" after a reload. The player is born IN that gesture
-  // (`wake`), the excerpt is not yet decoded when `intro` is called just after.
-  it('first "Play" after a reload: the excerpt goes out all the same, once decoded', async () => {
+  // (`wake`), same silence as any other render since this install's manifest has no theme.
+  it('first "Play" after a reload: still silent, no theme to align', async () => {
     localStorage.setItem('replay-sound-on', 'true')
     const { result } = mount()
     act(() => {
@@ -94,16 +97,16 @@ describe('useReplaySound — the intro music', () => {
     })
     expect(introSources()).toHaveLength(0)
     await act(async () => { await flushAudio() })
-    expect(introSources()).toHaveLength(1)
+    expect(introSources()).toHaveLength(0)
     localStorage.clear()
   })
 
-  it('at SOUND_MAX_SPEED exactly, it still goes out', async () => {
+  it('at SOUND_MAX_SPEED exactly: still silent, no theme in this install', async () => {
     const { result } = mount(SOUND_MAX_SPEED)
     act(() => result.current.toggle())
     await act(async () => { await flushAudio() })
     act(() => result.current.intro())
-    expect(introSources()).toHaveLength(1)
+    expect(introSources()).toHaveLength(0)
   })
 
   it('sound off: silence, and no context nor download in the passing', () => {

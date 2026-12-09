@@ -6,7 +6,8 @@
  * weapon's nature are those of the 2D view, called as they are.
  *  - The pad itself (floor pad, wall rack) is the game's own model, drawn by the variant object
  *    layer (`variantLayer.ts`); this layer draws only the weapon it holds. Full, a weapon box in its
- *    family ink (`padFamilyOf`) floats above the pad and turns slowly; uncertain, the box is a ghost;
+ *    family ink (`padFamilyOf`) floats above the pad and turns slowly; uncertain (taken at an instant the film does not date), the same game model
+ *    stays, as a ground weapon's does, and a ghost box stands in only without a model;
  *    empty, nothing is drawn (`padStateAt`). A WEAPON RACK (the map spawner the server crossed the
  *    pad with is a `rack`, `rackMountsOf`) holds its weapon still, inside the rack at the rack
  *    model's own mount marker (`rackWeaponOffset`, `rackWeaponRotation`), outlined like a pickup:
@@ -17,6 +18,10 @@
  *    drawn at all. Pads are prepared as in 2D: crossed with the map's slots, dated by native
  *    pickups, then their uncertainty brought back to what a player could have done
  *    (`useReplayWeaponPads`).
+ *  - A GRAPPLE that takes a floating pad's object (`grappleLines[].item`, schema 136): the pad is
+ *    empty from the hook's attach (`padGrappleTake`), and its item flies from the pad to the
+ *    carrier's hand at a constant pace until the pickup (`grapple3d_logic.grappleCarryAt`); the
+ *    cable ends where the item is drawn (`grappleItemAt`, read by `equipment3d`).
  *  - The weapon's GAME MODEL (`weaponModels3d`) replaces the solid box as soon as it is loaded.
  *    A power-up pad names its item by equipment family (`powerup_camo`); the library resolves the
  *    family to the pickup object's own model (`equipmentKeys3d`), drawn the same way. An
@@ -35,7 +40,7 @@
 import * as THREE from 'three'
 
 import type { ReplayBounds, ReplayGroundWeapon } from '@/lib/api/types'
-import type { ReplayDocumentReady, ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
+import type { ReplayDocumentReady, ReplayGroundWeaponReady, ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
 
 import {
   crossedWeaponPads,
@@ -43,19 +48,24 @@ import {
   weaponLabelKeyOf,
   weaponRoleOf,
 } from '../layers/useReplayWeaponPads'
+import { groundWeaponPlaceAt, type GroundWeaponPlace } from '../model/groundWeaponPlace'
 import { groundWeaponPresenceAt } from '../model/groundWeaponTime'
+import { applyGrapplePadTakes, sameWeapon } from '../model/padGrappleTake'
 import { applyPadPickupDating } from '../model/padPickupDating'
 import { refinePadPresence } from '../model/padPresenceRefine'
 import { visibleGroundWeapons } from '../model/startingWeaponsOnGround'
-import { padFamilyOf, type PadFamily } from '../model/weaponPadFamilies'
+import { padEquipmentFamilyOf, padFamilyOf, padScaleOf, type PadFamily } from '../model/weaponPadFamilies'
 import { padStateAt, type PadState } from '../model/weaponPadTime'
 import { InstancePool, type Ground } from './actionKit'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
-import { addPickupOutline } from './itemOutline3d'
+import { grappleCarryAt, grappleHandAt, itemPadOf } from './grapple3d_logic'
+import { addPickupOutline, type PickupOutlineTier } from './itemOutline3d'
+import { linkThenShow } from './compileReady3d'
 import { toThree } from './tracks3d'
 import { WeaponModelPool, weaponModelKey } from './weaponModels3d'
 import { centerOffset, groundWeaponPose, standingItemCorrection } from './groundWeaponPose3d'
 import { applyWeaponCoating } from './avatar3d'
+import { CopyMerges } from './weaponMerge3d'
 import { padItemRotation, type PadOffset } from './padOffsets3d'
 import { frameToMs } from '@/lib/replay/replayLogic'
 
@@ -119,11 +129,15 @@ export const GLOW_EMISSIVE = 0.1
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0)
 
-/** The document fields pad preparation needs. */
-export type PadSources = Pick<ReplayDocumentReady, 'weaponPads' | 'mapWeaponPads' | 'padPickups' | 'tracks'>
+/** The document fields pad preparation needs. `grappleLines` is optional: a fixture without it takes no pad by grapple. */
+export type PadSources = Pick<ReplayDocumentReady, 'weaponPads' | 'mapWeaponPads' | 'padPickups' | 'tracks'> &
+  Partial<Pick<ReplayDocumentReady, 'grappleLines'>>
 
 /** The document's weapon catalog, as it arrives. */
 type Labels = ReplayDocumentReady['weaponLabels']
+
+/** A grapple pull as the document publishes it. */
+type GrappleLine = ReplayDocumentReady['grappleLines'][number]
 
 /** The document fields the ground weapon filter needs. */
 export interface GroundSources {
@@ -134,12 +148,12 @@ export interface GroundSources {
 
 /**
  * prepareWeaponPads — pads the way 2D draws them: position crossed with the map, then dated by
- * native pickup, then uncertainty refined. The order is `useReplayWeaponPads`'s own. One pass per
- * document.
+ * native pickup, then emptied at a grapple's attach (`padGrappleTake`), then uncertainty refined.
+ * The order is `useReplayWeaponPads`'s own. One pass per document.
  */
 export function prepareWeaponPads(doc: PadSources): readonly ReplayWeaponPadReady[] {
   return refinePadPresence(
-    applyPadPickupDating(crossedWeaponPads(doc.weaponPads, doc.mapWeaponPads), doc.padPickups),
+    applyGrapplePadTakes(applyPadPickupDating(crossedWeaponPads(doc.weaponPads, doc.mapWeaponPads), doc.padPickups), doc.grappleLines),
     doc.tracks,
   )
 }
@@ -150,6 +164,16 @@ export function prepareWeaponPads(doc: PadSources): readonly ReplayWeaponPadRead
  */
 export function pickupFamilyOf(weapon: string, labels: Labels): PadFamily {
   return padFamilyOf(weapon, labels?.[weaponLabelKeyOf(weapon)]?.key)
+}
+
+/**
+ * pickupOutlineTierOf — the outline look of a pad item: gold (`power`) for the items whose
+ * pickup tracking entry names `ostd` c778df48, which are exactly the power pad keys (the seven
+ * power weapons, the Overshield and Active Camo; `itemOutline3d`), blue for every other.
+ */
+export function pickupOutlineTierOf(weapon: string, labels: Labels): PickupOutlineTier {
+  const key = padEquipmentFamilyOf(weapon) ?? labels?.[weaponLabelKeyOf(weapon)]?.key
+  return padScaleOf(key) === 'power' ? 'power' : 'standard'
 }
 
 /**
@@ -239,6 +263,12 @@ export interface RackMount {
 export interface CrossedSlot extends RackMount {
   family: string
   scale?: readonly number[] | null
+  /**
+   * The resolved class of the equipment pad standing at this spawner (`mapWeaponPads.pads[].equipClass`,
+   * Go `internal/placed`): 'PowerUp', 'Equipment', 'Grenade', or '' for none; undefined when no
+   * equipment pad stands here.
+   */
+  equipClass?: string
 }
 
 /**
@@ -249,7 +279,7 @@ export interface CrossedSlot extends RackMount {
 export function crossedSlotsOf(cross: ReplayDocumentReady['mapWeaponPads']): Map<number, CrossedSlot> {
   const out = new Map<number, CrossedSlot>()
   for (const spot of cross?.pads ?? []) {
-    if (!out.has(spot.pad)) out.set(spot.pad, { family: spot.family, forward: spot.forward, up: spot.up, scale: spot.scale })
+    if (!out.has(spot.pad)) out.set(spot.pad, { family: spot.family, forward: spot.forward, up: spot.up, scale: spot.scale, equipClass: spot.equipGlow ? (spot.equipClass ?? '') : undefined })
   }
   return out
 }
@@ -309,6 +339,23 @@ export function rackWeaponRotation(mount: RackMount): THREE.Quaternion {
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(up, left, forward.clone().negate()))
 }
 
+/**
+ * rackHold — how a rack holds its weapon: by the weapon's own `weapon_pad_offset` marker (at the
+ * weapon's middle, `padOffsets3d`), not its origin (at the grip). The marker's frame is put on the
+ * rack's mount marker (`rack.rotation`), so the weapon's middle sits on the rack's middle: the rack
+ * marker `630cde8c` lies on the rack's own center line, and hung by its origin the weapon sat
+ * 4.9 cm to the side and 6 cm toward its muzzle (VK78 on Recharge, measured live 2026-11-25).
+ * INFERRED: the game's attach code is not read; the two markers' placement is the evidence.
+ * `at` holds the mount point and is moved to the weapon's origin; the rotation is written to `out`.
+ * Without a marker the weapon hangs by its origin, as before.
+ */
+export function rackHold(rack: RackPose, offset: PadOffset | null, scale: number, at: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
+  if (!offset) return out.copy(rack.rotation)
+  padItemRotation(offset, rack.rotation, out)
+  at.sub(new THREE.Vector3().copy(offset.p).multiplyScalar(scale).applyQuaternion(out))
+  return out
+}
+
 /** rackWeaponOffset — the weapon's origin from the rack's spawner, three axes (`RACK_WEAPON_MOUNT`). */
 export function rackWeaponOffset(mount: RackMount): THREE.Vector3 {
   return rackAxes(mount).forward.multiplyScalar(RACK_WEAPON_MOUNT)
@@ -356,6 +403,17 @@ interface PadDrawn {
   pos: THREE.Vector3 | null
   /** The world height (three y) of the top of the floating item's model, when one was drawn. */
   top?: number | null
+  /**
+   * An equipment pad's item model sitting on its pad (not pulled off it by a grapple): its library
+   * model key and the pose its pad effects play from (`Equipment3dLayer`, `GameShotEffects.drawPadItem`;
+   * the action root's space: origin, turn, scale). The origin is the game's hold
+   * (`padItemHeldOrigin`), not the drawn model's: the model turns about its middle, the effects
+   * stay on the pad's spin axis. `model` is the drawn copy's own origin (same turn and scale): the
+   * item's lens flares and cheap lights hang on markers of the model itself, so they are placed
+   * from the copy that is drawn, or they land beside it wherever the pad hold and the bounds center
+   * differ (the Translocator's 54b69db6 sat a hand's width off its face, test.26).
+   */
+  item?: { key: string; p: THREE.Vector3; q: THREE.Quaternion; scale: number; model: THREE.Vector3 }
 }
 
 /** Per source model: its bounds in its own frame (before its own position, turn and scale). */
@@ -387,8 +445,12 @@ export interface PadSpot {
   index: number
   pad: ReplayWeaponPadReady
   family: PadFamily
+  /** The floating item's outline look (`pickupOutlineTierOf`); absent is the blue one. */
+  outline?: PickupOutlineTier
   /** The kind of the map spawner the pad was crossed with; null for a film-only pad. */
   slot: string | null
+  /** The resolved class of the equipment pad at this spawner (`CrossedSlot.equipClass`). */
+  equipClass?: string
   feet: THREE.Vector3
   /** Fallback wall rack (no crossing): only the weapon model is posed, at its height. */
   mounted: boolean
@@ -429,7 +491,8 @@ export function padItemCenter(
     return base
   }
   if (spot.rack) {
-    // A rack holds its weapon still at its mount marker, inside the open rack.
+    // A rack holds its weapon still at its mount marker, inside the open rack, by the weapon's own
+    // pad marker (`rackHold`): the weapon's middle is the mount point itself.
     return base.add(spot.rack.offset)
   }
   if (spot.mounted) {
@@ -437,13 +500,13 @@ export function padItemCenter(
     return base
   }
   base.setY(spot.feet.y + PAD_BOX_LIFT + BOX_HEIGHT / 2)
-  if (look === 'solid' && model && offset) {
+  if (look && model && offset) {
     const scale = groundScale ?? 1
     q.copy(padItemRotation(offset, q, new THREE.Quaternion()))
     base.add(new THREE.Vector3().copy(spot.item?.offset ?? centerOffset(model)).multiplyScalar(scale).applyQuaternion(q))
     return base
   }
-  if (look === 'solid' && model) {
+  if (look && model) {
     if (spot.slot === 'equipment' && standing) {
       q.multiply(standing.rotation)
       base.add(new THREE.Vector3().copy(standing.center).applyQuaternion(q).negate())
@@ -454,6 +517,27 @@ export function padItemCenter(
   }
   // Box (ghost or solid-without-model): centered on the float height.
   return base
+}
+
+/**
+ * padItemHeldOrigin — where the game holds a pad item's origin: the item hangs by its
+ * `weapon_pad_offset` marker (`offset`) on the pad's turning mount (`hold`, the point the pad's
+ * clip turns about), so its origin is `hold` minus that marker's place turned by `rotation` and
+ * scaled by `scale`. The item's attachments play from this origin: every equipment's `fx_root`
+ * (c510bc96, where effe 7e955dc0's line and icon play) lies within 2 cm (model space) of its
+ * `weapon_pad_offset` (c20be2c5), so in the game the line and icon stay on the spin axis over the
+ * pad's center while the item turns. The drawn model turns about its bounds center instead
+ * (`padItemCenter`), whose origin circles the axis; playing the effects from that origin made them
+ * orbit the pad. `out` is written and returned.
+ */
+export function padItemHeldOrigin(
+  hold: THREE.Vector3,
+  offset: PadOffset,
+  rotation: THREE.Quaternion,
+  scale: number,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  return out.copy(offset.p).multiplyScalar(scale).applyQuaternion(rotation).negate().add(hold)
 }
 
 /** One row of `window.__it3dPickups`: what a pad holds and what the view drew for it. */
@@ -470,10 +554,19 @@ export interface PickupDebugRow {
   worldPos: [number, number, number]
 }
 
+/** A ground weapon's recorded motion, baked: its frames, the feet before it starts, and the shift onto the rest (`groundMotionOf`). */
+export interface GroundMotion {
+  from: number
+  to: number
+  start: THREE.Vector3
+  dy: number
+}
+
 /** A baked ground weapon: its data, its nature, its ground foot, its fixed heading. */
 interface GroundSpot {
-  item: ReplayGroundWeapon
+  item: ReplayGroundWeaponReady
   family: PadFamily
+  motion?: GroundMotion
   feet: THREE.Vector3
   rot: THREE.Quaternion
   yaw: number
@@ -493,6 +586,7 @@ function padSpotsOf(ctx: ActionContext, pads: readonly ReplayWeaponPadReady[]): 
   pads.forEach((pad, i) => {
     if (padOutOfBounds(ctx.doc.bounds, pad.x, pad.y)) return
     const family = pickupFamilyOf(pad.weapon, ctx.doc.weaponLabels)
+    const outline = pickupOutlineTierOf(pad.weapon, ctx.doc.weaponLabels)
     const phase = i * PAD_SPIN_PHASE
     const slot = slots.get(i)
     if (slot?.family === 'placed') {
@@ -511,29 +605,51 @@ function padSpotsOf(ctx: ActionContext, pads: readonly ReplayWeaponPadReady[]): 
         ? { rotation: placedWeaponRotation(slot), scale: slot.scale?.length === 3
           ? new THREE.Vector3(slot.scale[0], slot.scale[2], slot.scale[1]) : new THREE.Vector3(1, 1, 1) }
         : undefined
-      out.push({ index: i, pad, family, slot: slot.family, feet, mounted: rack !== undefined, rack, placed, phase, spin })
+      out.push({ index: i, pad, family, outline, slot: slot.family, equipClass: slot.equipClass, feet, mounted: rack !== undefined, rack, placed, phase, spin })
       return
     }
     const floor = ctx.ground.floorY(pad.x, pad.y, pad.z ?? null)
     const mounted = padMountOf(pad.z, floor) === 'mounted'
     // A rack holds at the published z (the pad's box is absent); a floor pad settles onto the floor.
     const feet = mounted ? new THREE.Vector3(...toThree(pad.x, pad.y, pad.z!)) : feetOf(ctx.ground, pad.x, pad.y, pad.z)
-    if (feet) out.push({ index: i, pad, family, slot: slot?.family ?? null, feet, mounted, phase, spin })
+    if (feet) out.push({ index: i, pad, family, outline, slot: slot?.family ?? null, equipClass: slot?.equipClass, feet, mounted, phase, spin })
   })
   return out
 }
 
-function groundSpotsOf(ctx: ActionContext, items: readonly ReplayGroundWeapon[]): Map<ReplayGroundWeapon, GroundSpot> {
+/** groundSpotsOf bakes each ground weapon's spot. */
+function groundSpotsOf(ctx: ActionContext, items: readonly ReplayGroundWeaponReady[]): Map<ReplayGroundWeapon, GroundSpot> {
   const out = new Map<ReplayGroundWeapon, GroundSpot>()
   items.forEach((item, i) => {
+    const yaw = i * GROUND_YAW_STEP
     const feet = feetOf(ctx.ground, item.x, item.y, item.z)
     if (!feet) return
-    const yaw = i * GROUND_YAW_STEP
     const rot = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, yaw)
-    out.set(item, { item, family: pickupFamilyOf(item.w, ctx.doc.weaponLabels), feet, rot, yaw })
+    out.set(item, { item, family: pickupFamilyOf(item.w, ctx.doc.weaponLabels), feet, rot, yaw, motion: groundMotionOf(item, feet) })
   })
   return out
 }
+
+/**
+ * groundMotionOf: a ground weapon's recorded motion (schema 145) baked once, or undefined. `dy` is
+ * the one vertical shift that lands the motion's last sample on the resting feet (the floor snap
+ * `feetOf` applies to the rest), applied to the whole motion so it does not jump at its end.
+ */
+export function groundMotionOf(item: ReplayGroundWeaponReady, feet: THREE.Vector3): GroundMotion | undefined {
+  const path = item.path
+  if (!path || path.t.length < 2) return undefined
+  const last = path.t.length - 1
+  const dy = feet.y - (item.z ?? path.z[last])
+  return {
+    from: path.t[0],
+    to: path.t[last],
+    start: new THREE.Vector3(...toThree(path.x[0], path.y[0], path.z[0] + dy)),
+    dy,
+  }
+}
+
+/** The longest the load waits for a pad or ground item's model and paint (prepareModels), under the scene's own 20 s bound. */
+const PREPARE_WAIT_MS = 15_000
 
 function capacity(n: number): number {
   return Math.max(1, Math.min(POOL_CAP, n))
@@ -542,13 +658,26 @@ function capacity(n: number): number {
 /** The layer of pads and ground weapons. */
 export class Pickups3dLayer implements ActionLayer3d {
   private readonly ctx: ActionContext
-  private readonly pads: PadSpot[]
-  private readonly groundSpots: Map<ReplayGroundWeapon, GroundSpot>
-  private readonly solidBoxes: InstancePool
-  private readonly ghostBoxes: InstancePool
-  /** The game's models, full only: uncertain stays a ghost box. */
+  /** The pad and ground spots: re-read from a later document on the live path (`extend`). */
+  private pads: PadSpot[]
+  private groundSpots: Map<ReplayGroundWeapon, GroundSpot>
+  private solidBoxes: InstancePool
+  private ghostBoxes: InstancePool
+  /** The box pools' capacity (grown only on the live path, `extend`). */
+  private boxCapacity: number
+  /** The game's models, full and uncertain alike (a ghost box only stands in for an absent model). */
   private readonly models: WeaponModelPool
-  private readonly scratch = { p: new THREE.Vector3(), q: new THREE.Quaternion(), o: new THREE.Vector3(), c: new THREE.Vector3() }
+  private readonly scratch = {
+    p: new THREE.Vector3(),
+    q: new THREE.Quaternion(),
+    o: new THREE.Vector3(),
+    c: new THREE.Vector3(),
+    hold: new THREE.Vector3(),
+    held: new THREE.Vector3(),
+  }
+  /** A moving ground weapon's feet this frame, and its game-axis place (`groundFeetAt`). */
+  private readonly groundAt = new THREE.Vector3()
+  private readonly placeScratch: GroundWeaponPlace = { x: 0, y: 0, z: undefined }
   /** Per source model: the standing correction of an equipment item (its thinnest axis horizontal). */
   private readonly standings = new Map<THREE.Object3D, { rotation: THREE.Quaternion; center: THREE.Vector3 }>()
   /** Per source model: the glow copy (its materials cloned and emissive); drawn for floating pad items. */
@@ -563,6 +692,21 @@ export class Pickups3dLayer implements ActionLayer3d {
   private readonly paintRequested = new Set<string>()
   /** The painted map-item model per source model (its default-style coat, `armory.objectCoat`); null while the coat is pending. */
   private readonly painted = new Map<THREE.Object3D, THREE.Object3D | null>()
+  /**
+   * The painted, glow and outlined copies whose programs are linked (`linkThenShow`). They are made
+   * after the load's warm-up (the paint arrives later, a glow at the item's first draw), and until
+   * linked the item draws in its previous form; drawn at once, each linked inside the draw (pad and
+   * ground weapons, 0.7 to 5.8 s each after ready on Breaker, 2026-11-30).
+   */
+  private readonly linkedCopies = new WeakSet<THREE.Object3D>()
+
+  private whenLinked(copy: THREE.Object3D): void {
+    if (linkThenShow(copy, () => this.linkedCopies.add(copy), false, 'pickup-copy')) this.linkedCopies.add(copy)
+  }
+
+  private linkedOr(copy: THREE.Object3D, previous: THREE.Object3D): THREE.Object3D {
+    return this.linkedCopies.has(copy) ? copy : previous
+  }
   /** The painted copies (owned by this layer, with their painted materials). */
   private readonly paintedModels: THREE.Object3D[] = []
   /** The painted materials, disposed with the layer (a painted model's and its glow copy's clones share them). */
@@ -571,19 +715,35 @@ export class Pickups3dLayer implements ActionLayer3d {
   /** The baked pads (their data, feet, kind) the layer draws; `spot.last` holds what the last `update` drew. */
   get spots(): readonly PadSpot[] { return this.pads }
 
+  /** The grapple pulls of an object that comes off one of the pads (`itemPadOf`): the pad index, per pull. */
+  private readonly itemPulls: { line: GrappleLine; pad: number }[] = []
+  /** Where each such pull's object was drawn this frame, from the fire to the hand (`grappleItemAt`). */
+  private readonly itemDrawn = new Map<GrappleLine, THREE.Vector3>()
+
+  /**
+   * grappleItemAt — where the object of item pull `line` was drawn this frame (three axes): on its pad
+   * while the hook flies, then on its way to the hand; null when this layer drew it nowhere (pads
+   * hidden, no pad of that weapon, outside the pull). The cable ends there (`equipment3d`).
+   */
+  grappleItemAt(line: GrappleLine): THREE.Vector3 | null {
+    return this.itemDrawn.get(line) ?? null
+  }
+
   constructor(ctx: ActionContext) {
     this.ctx = ctx
-    this.pads = padSpotsOf(ctx, prepareWeaponPads(ctx.doc))
+    const prepared = prepareWeaponPads(ctx.doc)
+    this.pads = padSpotsOf(ctx, prepared)
+    for (const line of ctx.doc.grappleLines ?? []) {
+      const pad = itemPadOf(line, prepared, sameWeapon)
+      if (pad >= 0) this.itemPulls.push({ line, pad })
+    }
     this.groundSpots = groundSpotsOf(ctx, ctx.doc.groundWeapons)
-    const boxes = capacity(this.pads.length + this.groundSpots.size)
-    this.solidBoxes = new InstancePool(ctx.root, boxGeometry(), new THREE.MeshLambertMaterial(), boxes)
-    this.ghostBoxes = new InstancePool(
-      ctx.root,
-      boxGeometry(),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: GHOST_OPACITY, depthWrite: false }),
-      boxes,
-    )
-    this.models = new WeaponModelPool(ctx.root)
+    this.boxCapacity = capacity(this.pads.length + this.groundSpots.size)
+    this.solidBoxes = solidBoxPool(ctx.root, this.boxCapacity)
+    this.ghostBoxes = ghostBoxPool(ctx.root, this.boxCapacity)
+    // A painted copy's merged draw (`weaponMerge3d`, behind `window.__it3dWeaponMerge`), its
+    // grafts read from its parts' materials.
+    this.models = new WeaponModelPool(ctx.root, new CopyMerges())
     installDebugHook(this)
   }
 
@@ -600,12 +760,18 @@ export class Pickups3dLayer implements ActionLayer3d {
     const coat = armory && key ? armory.objectCoat(key, model) : null
     if (!coat) return model
     const cache = this.painted.get(model)
-    if (cache) return cache
+    if (cache) return this.linkedOr(cache, model)
     const copy = model.clone()
-    for (const m of applyWeaponCoating(copy, coat).values()) this.paintedMaterials.push(m)
+    for (const m of applyWeaponCoating(copy, coat).values()) {
+      // The map's baked light (its irradiance probes and lamps), as on the Spartans: without it a
+      // rack or ground weapon indoors had only the sky's hemisphere and stood near black.
+      this.ctx.baked?.apply(m)
+      this.paintedMaterials.push(m)
+    }
     this.paintedModels.push(copy)
     this.painted.set(model, copy)
-    return copy
+    this.whenLinked(copy)
+    return this.linkedOr(copy, model)
   }
 
   /**
@@ -643,6 +809,84 @@ export class Pickups3dLayer implements ActionLayer3d {
   }
 
   /**
+   * prepareModels: at load, the painted copy of every pad and ground item the match shows, under a
+   * hidden holder in the layer's root, for the warm-up to compile and draw (plain, under the level
+   * probe and under the probe atlas, as `ReplayScene3d.warmUp` does its lit models). Made at the
+   * first frame instead, when the paint arrived, their new programs loaded through the countdown
+   * and into play (Vacancy, nit53 2026-12-02: three coated pad weapons, ANGLE's D3D load of one
+   * 11.6 s, the countdown frozen 9.1 s and a 5.2 s freeze after ready). Bounded at PREPARE_WAIT_MS:
+   * an item whose model or paint is later is left to its first draw (hidden until linked).
+   */
+  async prepareModels(): Promise<THREE.Object3D[]> {
+    const loaded = this.ctx.weaponModelLoaded
+    const armory = this.ctx.armory?.()
+    if (!loaded || !armory) return []
+    const ids = new Set<string>()
+    for (const spot of this.pads) ids.add(spot.pad.weapon)
+    for (const spot of this.groundSpots.values()) ids.add(spot.item.w)
+    const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), PREPARE_WAIT_MS))
+    const copies = await Promise.all([...ids].map(async (id) => {
+      const key = this.modelKeyOf(id)
+      if (!key) return null
+      const model = await Promise.race([loaded.call(this.ctx, id), deadline])
+      if (!model) return null
+      this.paintRequested.add(key)
+      await Promise.race([armory.paintObject(key, model), deadline])
+      // The painted copy itself (the draw takes it once linked; `paintedObject` returns the bare model until then).
+      this.paintedObject(id, model)
+      return this.painted.get(model) ?? null
+    }))
+    const holder = new THREE.Group()
+    holder.name = 'pickups-warm'
+    holder.visible = false
+    for (const copy of new Set(copies)) if (copy) holder.add(copy)
+    if (holder.children.length === 0) return []
+    this.ctx.root.add(holder)
+    // One pool copy of each placed now, so its merged draw (`CopyMerges`, built at an instance's
+    // first placement) exists for the warm-up too, and is returned with the holder: the warm-up
+    // compiles the merged material under the probe atlas it draws with (Solitude, nit56 2026-12-02:
+    // the merged coat's atlas program, armure-revetement-fusion, linked at the countdown, 6.7 s).
+    // The first frame's `begin` hides them.
+    // Each spot's own form, one pool copy per spot: a floating pad item draws its glow copy, a rack
+    // its outlined copy, a placed or ground item the painted one, and every copy of the pool has its
+    // own merge (`CopyMerges`). One copy per painted model left the glow and outlined forms, and a
+    // model's second spot, to build theirs at the countdown (`[merge:weapon-merged]
+    // Group < Group < Scene`, 5 to 6 per open, Live Fire and Solitude, 2026-12-02).
+    this.models.begin()
+    const origin = new THREE.Vector3()
+    const still = new THREE.Quaternion()
+    const placed = this.loadForms().map((form) => this.models.add(form, origin, still))
+    return [holder, ...placed]
+  }
+
+  /**
+   * loadForms: what each pad and ground spot draws once its paint is on (see `paintPads`,
+   * `paintRack`, `paintGround`), one entry per spot; spots whose model or paint did not arrive in the
+   * load are left out (their first draw makes them, hidden until linked).
+   */
+  private loadForms(): THREE.Object3D[] {
+    const inks = this.ctx.inputs().inks.pad
+    const paintedOf = (id: string): THREE.Object3D | null => {
+      const source = this.ctx.weaponModel(id)
+      return source ? this.painted.get(source) ?? null : null
+    }
+    const forms: THREE.Object3D[] = []
+    for (const spot of this.pads) {
+      const painted = paintedOf(spot.pad.weapon)
+      if (!painted) continue
+      const model = this.noShadow(painted)
+      if (spot.placed) forms.push(model)
+      else if (spot.rack) { this.outlinedOf(model); forms.push(this.outlined.get(model)!) }
+      else { this.glowOf(model, this.ctx.ink.of(inks[spot.family]), spot.outline); forms.push(this.glows.get(model)!) }
+    }
+    for (const spot of this.groundSpots.values()) {
+      const painted = paintedOf(spot.item.w)
+      if (painted) forms.push(painted)
+    }
+    return forms
+  }
+
+  /**
    * prepareObject requests the default-style paint of object `id` in the background once its
    * model is loaded: the armory caches the paint by model key (ten pads of the same weapon paint
    * once). An object with no model key (yet) or a scene with no weapon library: nothing.
@@ -658,14 +902,23 @@ export class Pickups3dLayer implements ActionLayer3d {
     void armory.paintObject(key, model)
   }
 
+  /** pullOf — the item pull taking the object of pad `index` at `frame` (from the fire to the pickup, excluded). */
+  private pullOf(index: number, frame: number): { line: GrappleLine; pad: number } | null {
+    for (const pull of this.itemPulls) {
+      if (pull.pad === index && frame >= pull.line.t0 && frame < pull.line.t1) return pull
+    }
+    return null
+  }
+
   private paintPads(frame: number, ink: Readonly<Record<PadFamily, string>>): void {
     const { p, q } = this.scratch
+    this.itemDrawn.clear()
     for (const spot of this.pads) {
       const state = padStateAt(spot.pad, frame)
       const last: PadDrawn = { state, drawn: null, pos: null }
       spot.last = last
       if (spot.placed) {
-        if (padBoxLook(state) !== 'solid') continue
+        if (!padBoxLook(state)) continue
         const source = this.ctx.weaponModel(spot.pad.weapon)
         if (!source) continue
         const groundScale = this.ctx.weaponGroundScale?.(spot.pad.weapon)
@@ -687,22 +940,42 @@ export class Pickups3dLayer implements ActionLayer3d {
         if (!source) continue
         const model = this.noShadow(this.paintedObject(spot.pad.weapon, source))
         q.setFromAxisAngle(Y_AXIS, frame * spot.spin + spot.phase)
-        this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family])), p.copy(spot.feet), q)
+        this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline), p.copy(spot.feet), q)
         Object.assign(last, { drawn: 'model', pos: p.clone() })
         continue
       }
-      const look = padBoxLook(state)
+      // A GRAPPLE TAKING THIS PAD'S OBJECT: the pad is empty from the attach (`padGrappleTake`), and
+      // the object flies from its place to the carrier's hand until the pickup (`grappleCarryAt`).
+      const pull = this.pullOf(spot.index, frame)
+      const carry = pull ? grappleCarryAt(pull.line, frame) : null
+      const look = carry !== null ? 'solid' : padBoxLook(state)
       if (!look) continue
       // The item's center is shared with the navpoint markers (`padItemCenter`): the same spin,
       // the same hold, the same ground scale, so the icon always sits where the item is drawn.
-      const source = look === 'solid' ? this.ctx.weaponModel(spot.pad.weapon) : null
+      // Uncertain (the film has not yet proved the weapon gone) draws the same game model as full:
+      // the pad's weapon is known, only the instant it was taken is not.
+      const source = this.ctx.weaponModel(spot.pad.weapon)
       let model: THREE.Object3D | null = null
       if (source) model = this.noShadow(this.paintedObject(spot.pad.weapon, source))
       const offset = model ? this.ctx.weaponPadOffset?.(spot.pad.weapon) ?? null : null
       const groundScale = this.ctx.weaponGroundScale?.(spot.pad.weapon) ?? null
-      const standing = look === 'solid' && model && spot.slot === 'equipment' ? this.standingOf(model) : null
+      const standing = model && spot.slot === 'equipment' ? this.standingOf(model) : null
       padItemCenter(spot, frame, look, model, offset, groundScale, standing, p)
+      if (pull) {
+        if (carry !== null) {
+          const hand = grappleHandAt(this.ctx, pull.line.slot, frame, toThree, this.scratch.c)
+          if (hand) p.lerp(hand, carry)
+        }
+        this.itemDrawn.set(pull.line, p.clone())
+      }
       let top: number | null = null
+      // An equipment or power-up item on its pad carries its pad effects there (`PadDrawn.item`; a
+      // power-up its own lens flare and light), from the game's hold (`held`, `padItemHeldOrigin`)
+      // when the item has its pad marker.
+      const onPad = (placed: THREE.Object3D, held?: THREE.Vector3) => {
+        const key = (spot.slot === 'equipment' || spot.family === 'powerup') && !pull ? this.modelKeyOf(spot.pad.weapon) : null
+        if (key) last.item = { key, p: (held ?? placed.position).clone(), q: placed.quaternion.clone(), scale: placed.scale.x, model: placed.position.clone() }
+      }
       if (model && offset) {
         // The game's own hold: the item turned so its `weapon_pad_offset` marker is upright on the
         // pad, weapons and equipment alike, and turning about up through the center of its
@@ -711,7 +984,10 @@ export class Pickups3dLayer implements ActionLayer3d {
         q.setFromAxisAngle(Y_AXIS, frame * spot.spin + spot.phase)
         q.copy(padItemRotation(offset, q, q))
         if (spot.item?.model !== model) spot.item = { model, offset: centerOffset(model) }
-        this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family])), p, q, groundScale ?? 1)
+        const placed = this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline), p, q, groundScale ?? 1)
+        // The pad's turning mount: the point `padItemCenter` turns the model about.
+        const hold = this.scratch.hold.set(spot.feet.x, spot.feet.y + PAD_BOX_LIFT + BOX_HEIGHT / 2, spot.feet.z)
+        onPad(placed, padItemHeldOrigin(hold, offset, q, placed.scale.x, this.scratch.held))
         top = itemTopY(model, p, q, groundScale ?? 1)
       } else if (model) {
         q.setFromAxisAngle(Y_AXIS, frame * spot.spin + spot.phase)
@@ -727,7 +1003,7 @@ export class Pickups3dLayer implements ActionLayer3d {
         if (spot.slot !== 'equipment') {
           if (spot.item?.model !== model) spot.item = { model, offset: centerOffset(model) }
         }
-        this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family])), p, q)
+        onPad(this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline), p, q))
         top = itemTopY(model, p, q, 1)
       } else {
         q.setFromAxisAngle(Y_AXIS, frame * spot.spin + spot.phase)
@@ -750,9 +1026,10 @@ export class Pickups3dLayer implements ActionLayer3d {
   /**
    * glowOf — the glow copy of `model`: its materials cloned and self-lit in the family ink, so a
    * floating pad item reads at a distance. The source model keeps its own materials: a power-up
-   * pad sharing the model (and a rack weapon) is drawn bare.
+   * pad sharing the model (and a rack weapon) is drawn bare. Its outline takes `outline`'s look,
+   * which follows the item (`pickupOutlineTierOf`), so one copy per model holds.
    */
-  private glowOf(model: THREE.Object3D, ink: THREE.Color): THREE.Object3D {
+  private glowOf(model: THREE.Object3D, ink: THREE.Color, outline: PickupOutlineTier = 'standard'): THREE.Object3D {
     let glow = this.glows.get(model)
     if (!glow) {
       glow = model.clone()
@@ -767,10 +1044,11 @@ export class Pickups3dLayer implements ActionLayer3d {
         o.material = Array.isArray(o.material) ? o.material.map(tint) : tint(o.material)
       })
       // The game's pickup outline around the floating item (`itemOutline3d`).
-      addPickupOutline(glow)
+      addPickupOutline(glow, outline)
       this.glows.set(model, glow)
+      this.whenLinked(glow)
     }
-    return glow
+    return this.linkedOr(glow, model)
   }
 
   /**
@@ -784,8 +1062,9 @@ export class Pickups3dLayer implements ActionLayer3d {
       copy = model.clone()
       addPickupOutline(copy)
       this.outlined.set(model, copy)
+      this.whenLinked(copy)
     }
-    return copy
+    return this.linkedOr(copy, model)
   }
 
   /**
@@ -806,11 +1085,12 @@ export class Pickups3dLayer implements ActionLayer3d {
     if (!look) return
     const { p } = this.scratch
     p.copy(spot.feet).add(rack.offset)
-    const source = look === 'solid' ? this.ctx.weaponModel(spot.pad.weapon) : null
+    const source = this.ctx.weaponModel(spot.pad.weapon)
     const model = source ? this.noShadow(this.paintedObject(spot.pad.weapon, source)) : null
     if (model) {
       const scale = this.ctx.weaponGroundScale?.(spot.pad.weapon) ?? 1
-      this.models.add(this.outlinedOf(model), p, rack.rotation, scale)
+      const hold = rackHold(rack, this.ctx.weaponPadOffset?.(spot.pad.weapon) ?? null, scale, p, this.scratch.q)
+      this.models.add(this.outlinedOf(model), p, hold, scale)
       Object.assign(last, { drawn: 'model', pos: p.clone() })
       return
     }
@@ -851,17 +1131,33 @@ export class Pickups3dLayer implements ActionLayer3d {
       // the fallback for an absent model.
       const source = this.ctx.weaponModel(spot.item.w)
       const model = source ? this.paintedObject(spot.item.w, source) : null
+      const feet = this.groundFeetAt(spot, frame)
       if (model) {
         if (spot.model !== model || !spot.pose) {
           spot.model = model
           spot.pose = groundWeaponPose(model, spot.yaw)
         }
-        this.models.add(model, p.copy(spot.feet).setY(spot.feet.y + spot.pose.lift), spot.pose.rotation)
+        // Positions only on the recorded motion: the resting orientation is kept while it travels.
+        this.models.add(model, p.copy(feet).setY(feet.y + spot.pose.lift), spot.pose.rotation)
         continue
       }
-      p.copy(spot.feet).setY(spot.feet.y + BOX_HEIGHT / 2)
+      p.copy(feet).setY(feet.y + BOX_HEIGHT / 2)
       this.poolOf(look).add(p, spot.rot, 1, this.ctx.ink.of(ink[spot.family]))
     }
+  }
+
+  /**
+   * groundFeetAt: where a ground weapon's feet are at `frame`. Without a recorded motion, or outside
+   * its frames, a baked vector (no math); inside, one search and one lerp (`groundWeaponPlaceAt`),
+   * shifted by the motion's `dy` so its last sample lands on the resting feet.
+   */
+  private groundFeetAt(spot: GroundSpot, frame: number): THREE.Vector3 {
+    const m = spot.motion
+    if (!m || frame >= m.to) return spot.feet
+    if (frame <= m.from) return m.start
+    const at = groundWeaponPlaceAt(spot.item, frame, this.placeScratch)
+    // toThree's axes: game (x, y, z) -> three (x, z, -y).
+    return this.groundAt.set(at.x, (at.z ?? 0) + m.dy, -at.y)
   }
 
   /** The ground weapons kept by the filters: recomputed only when a filter changes. */
@@ -920,6 +1216,16 @@ function removeDebugHook(layer: Pickups3dLayer): void {
   if (typeof window === 'undefined' || debugOwner !== layer) return
   debugOwner = null
   delete (window as unknown as Record<string, unknown>)[DEBUG_HOOK]
+}
+
+/** The solid weapon box pool (a weapon whose model is certain but not loaded). */
+function solidBoxPool(root: THREE.Object3D, n: number): InstancePool {
+  return new InstancePool(root, boxGeometry(), new THREE.MeshLambertMaterial(), n)
+}
+
+/** The ghost weapon box pool (uncertain, vanishing). */
+function ghostBoxPool(root: THREE.Object3D, n: number): InstancePool {
+  return new InstancePool(root, boxGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: GHOST_OPACITY, depthWrite: false }), n)
 }
 
 /** A fresh weapon box: each pool gets its own geometry. */

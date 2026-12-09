@@ -141,6 +141,28 @@ describe('the library-file batcher', () => {
     await expect(bye).rejects.toMatchObject({ name: 'AbortError' })
   })
 
+  it('takes its abort listener off a long-lived signal once the entry settles', async () => {
+    const { batcher, flushNow } = makeBatcher({
+      'weapons/a.glb': { status: 200, data: 'A' },
+      'weapons/missing.glb': { status: 404 },
+    })
+    const signal = new AbortController().signal
+    const added: unknown[] = []
+    const removed: unknown[] = []
+    const add = signal.addEventListener.bind(signal)
+    const remove = signal.removeEventListener.bind(signal)
+    signal.addEventListener = ((type: string, fn: EventListener, o?: AddEventListenerOptions) => { added.push(fn); add(type, fn, o) }) as typeof signal.addEventListener
+    signal.removeEventListener = ((type: string, fn: EventListener) => { removed.push(fn); remove(type, fn) }) as typeof signal.removeEventListener
+    const a = batcher.request('/api/weapons/a.glb', () => {}, signal)
+    const missing = batcher.request('/api/weapons/missing.glb', () => {}, signal)
+    flushNow()
+    await a
+    await expect(missing).rejects.toMatchObject({ status: 404 })
+    // One listener per entry, and each one removed when its entry settled (resolved or rejected).
+    expect(added).toHaveLength(2)
+    expect(removed).toEqual(added)
+  })
+
   it('leaves a non-library path on the plain single-request path', async () => {
     const fetchSpy = vi.fn(async (_url: string, _init: RequestInit) => fakeResponse(200, new TextEncoder().encode('mapbytes')) as unknown as Response)
     vi.stubGlobal('fetch', fetchSpy)

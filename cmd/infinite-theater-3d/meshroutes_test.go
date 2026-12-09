@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,50 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
+
+func TestMeshEffectRoute(t *testing.T) {
+	root := meshTestStore(t)
+	h := newTestHandlers(root, nil)
+	for _, quality := range []meshjobs.Quality{meshjobs.QualityStandard, meshjobs.QualityHigh} {
+		path, err := root.MeshPath("moda", quality)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.WriteFile(path, []byte("glTF")); err != nil {
+			t.Fatal(err)
+		}
+		dir := strings.TrimSuffix(path, filepath.Ext(path)) + ".fx"
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "level_effects.json"), []byte(quality), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "fx-1234abcd.png"), []byte("texture"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "forge_object_effects.json"), []byte("forge-"+string(quality)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		url    string
+		status int
+		body   string
+	}{
+		{"/api/matches/abc/mesh/fx/level_effects.json", 200, "standard"},
+		{"/api/matches/abc/mesh/fx/level_effects.json?quality=high", 200, "high"},
+		{"/api/matches/abc/mesh/fx/fx-1234abcd.png", 200, "texture"},
+		{"/api/matches/abc/mesh/fx/forge_object_effects.json", 200, "forge-standard"},
+		{"/api/matches/abc/mesh/fx/fx-00000000.png", 404, ""},
+		{"/api/matches/abc/mesh/fx/secret.json", 404, ""},
+	} {
+		rec := get(t, h, tc.url, nil)
+		if rec.Code != tc.status || (tc.body != "" && rec.Body.String() != tc.body) {
+			t.Errorf("%s: %d %s", tc.url, rec.Code, rec.Body.String())
+		}
+	}
+}
 
 // meshTestStore builds a temp store with two matches: "abc" (module "moda", no mesh file)
 // and "def" (module "modb", no mesh file). Both have no mesh on disk, so the build routes
@@ -147,6 +192,32 @@ func TestMeshBuildStartsAndJoins(t *testing.T) {
 	}
 	if !strings.Contains(rec2.Body.String(), `"ready"`) {
 		t.Fatalf("second build body = %s, want ready", rec2.Body.String())
+	}
+}
+
+func TestMeshBackgroundAndCancelQueued(t *testing.T) {
+	root := meshTestStore(t)
+	jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
+		return meshjobs.BuildResult{}, nil
+	}, "", func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandlers(root, jobs)
+	if r := postMesh(t, h, "/api/matches/abc/mesh/build?background=1", nil); r.Code != 202 {
+		t.Fatal(r.Body)
+	}
+	if r := postMesh(t, h, "/api/matches/def/mesh/build", nil); r.Code != 202 {
+		t.Fatal(r.Body)
+	}
+	if s := jobs.Snapshot("moda"); s.QueuePosition != 2 {
+		t.Fatal(s)
+	}
+	if r := postMesh(t, h, "/api/matches/abc/mesh/cancel", nil); r.Code != 200 || !strings.Contains(r.Body.String(), `"cancelled"`) {
+		t.Fatal(r.Code, r.Body)
+	}
+	if r := postMesh(t, h, "/api/matches/abc/mesh/cancel", nil); r.Code != 404 {
+		t.Fatal(r.Code, r.Body)
 	}
 }
 

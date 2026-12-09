@@ -13,7 +13,8 @@ import { normalizeMapObjectives } from '../features/match-replay/layers/objectiv
 import { buildShotFx } from '../features/match-replay/model/shotFx'
 import { atPlaybackStart, firstSpawnFrame } from '../features/match-replay/model/playbackStart'
 import { displayPlayerName } from '../lib/players/displayName'
-import { useMatchReplayContext } from './useMatchReplayContext'
+import { useMatchReplayContext, type ReplayContext } from './useMatchReplayContext'
+import type { MatchScoreboardRow } from '../lib/api/types'
 import { buildDocumentTeamIdentity } from '../lib/replay/teamIdentityFromDocument'
 import { framesPerSecond } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
@@ -23,18 +24,26 @@ import { useTextureQuality } from '../features/match-replay/settings/useTextureQ
 import { useReplayFullscreen } from '../features/match-replay/hooks/useReplayFullscreen'
 import { useReplayShortcuts } from '../features/match-replay/hooks/useReplayShortcuts'
 import type { SceneView3d } from '../features/match-replay/scene3d/topDownLogic'
+import type { CameraMode3d } from '../features/match-replay/scene3d/replayScene3d'
+import { hasGpuResume, setGpuResumeSource, takeGpuResume } from '../features/match-replay/scene3d/gpuRecovery3d'
 import { ReplaySettingsDrawer } from '../features/match-replay/settings/ReplaySettingsDrawer'
 import { useCameraScriptEditor } from '../features/match-replay/camera-script/useCameraScriptEditor'
 import { CameraScriptPanel } from '../features/match-replay/camera-script/CameraScriptPanel'
 import type { Action3dShow } from '../features/match-replay/scene3d/action3dInputs'
 import { usePlaybackLoop } from './usePlaybackLoop'
-import { scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
+import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
+import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
 import { useScoreboardHold } from './useScoreboardHold'
 import { readReplayScoreboard } from '../features/match-replay/model/replayScoreboardLogic'
 import { ReplayScoreboardOverlay } from '../features/match-replay/ui/ReplayScoreboardOverlay'
 import { useCameraChoice } from './useCameraChoice'
 import { usePlayerChromeInsets } from './usePlayerChromeInsets'
 import { usePlayerMarks } from './usePlayerMarks'
+import { useTimelineMarks } from './useTimelineMarks'
+import { frameEventSpec, useFinderMode } from './useFinderMode'
+import { labelOf, objectOf } from './eventFinder'
+import type { LedgerEvent } from '../features/match-replay/export/renderCoverage'
+import type { PlayerEvent } from './scrubMarks'
 import { useVariantSource } from './useVariantLayer'
 import { MatchId } from './MatchId'
 import { MESH_BUILD_POLL_MS, useMeshBuild } from './useMeshBuild'
@@ -53,6 +62,8 @@ import { isExportBusy, ReplayExportDialog } from '../features/match-replay/expor
 import { exportLayoutRequested, useExportLayout } from '../features/match-replay/export/exportLayoutStore'
 import { useReplay3DExport } from '../features/match-replay/export/replay3dExportStore'
 import { PlayerTransport } from './PlayerTransport'
+import { useFilmExport } from './useFilmFiles'
+import { createFrameStore, useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { usePlayerChromeVisibility } from './usePlayerChromeVisibility'
 import { cleanMapName, playerTopMeta } from './matchSelectModel'
 
@@ -112,8 +123,16 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // Playback begins at the first spawn, not at frame zero (`playbackStart.ts`): the film opens
   // before anyone is on the map. The timeline still reaches frame zero.
   const startFrame = useMemo(() => firstSpawnFrame(doc), [doc])
+  // The playback frame lives in an external store, not in this component's state: the 3D view
+  // reads it per frame without React (the scene gets a ref below), and only the small displays
+  // (the transport's clock and scrub position, the scoreboard) subscribe with `useFrame`.
+  // A `useState` here re-rendered this screen on every doc frame (~30 Hz, 2026-11-28 profile:
+  // ~1.7% of the main thread per render).
+  const frameStore = useMemo(() => createFrameStore(startFrame), [])
   const frameRef = useRef(startFrame)
-  const [frame, setFrame] = useState(startFrame)
+  // The displayed (rounded) frame. It never writes `frameRef`: every caller sets the ref's
+  // FRACTIONAL frame itself first, and the playback loop advances from that fraction.
+  const setFrame = frameStore.set
   const [playing, setPlaying] = useState(!held)
   const [speed, setSpeed] = useState(1)
   const camera = useCameraChoice(doc.roster)
@@ -121,6 +140,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const viewpoint = camera.player
   const [view, setView] = useState<SceneView3d>('3d')
   const toggleView = useCallback(() => setView((v) => (v === '3d' ? 'top' : '3d')), [])
+  const onMinimapClick = useCallback(() => setView('top'), [])
   const [size, setSize] = useState({ width: 960, height: 540 })
   const hostRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<HTMLDivElement>(null)
@@ -131,6 +151,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // One panel opens from the bar at a time, on the right inside the scene's box (in fullscreen,
   // between the strip and the bar laid over it).
   const [panel, setPanel] = useState<'settings' | 'export' | 'camera' | null>(null)
+  // The match's `.film` export (the same hook as the match library's "Export film").
+  const filmExport = useFilmExport()
   const togglePanel = useCallback((which: 'settings' | 'export' | 'camera') => setPanel((open) => (open === which ? null : which)), [])
   const closePanel = useCallback((which: 'settings' | 'export' | 'camera') => setPanel((open) => (open === which ? null : open)), [])
   const settingsOpen = panel === 'settings'
@@ -154,6 +176,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const meshReady =
     gate.phase.phase === 'ready' || (!qualitySwitched && gate.phase.phase === 'checking')
   const buildLine = buildLineOf(gate.phase, gate.cancelling, 'en')
+  const meshPath = useMemo(() => meshUrl(matchId, quality), [matchId, quality])
   const variant = useVariantSource(matchId, quality)
   const replayContext = useMatchReplayContext(matchId, doc)
   const inks = useReplayInks(0)
@@ -165,7 +188,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // Memoized on the match: the ambience seam compares its urls by reference, a fresh object per
   // render would dispose and rebuild the beds at every re-render of this screen.
   const ambience = useMemo(() => ({ layoutUrl: ambienceLayoutUrl(matchId), fileUrl: (file: string) => ambienceFileUrl(matchId, file) }), [matchId])
-  const sound = useReplaySound(doc, replayContext.kills, speed, { allegiance: identity.allegiance, endMatch, locale: 'en', followed: camera.followed, medals: replayContext.medals, match: replayContext.announcerMatch, ambience })
+  const sound = useReplaySound(doc, replayContext.kills, speed, { allegiance: identity.allegiance, endMatch, locale: 'en', followed: camera.followed, medals: replayContext.medals, match: replayContext.announcerMatch, ambience, modeCategory: replayContext.context?.header.mode_category ?? null })
   useEffect(() => sound.setTransportPlaying(playing), [playing, sound.setTransportPlaying])
   const exportCanvasRef = useRef<HTMLCanvasElement>(null)
   const exportLayout = useExportLayout()
@@ -227,9 +250,10 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   }, [countdownTickRef, sound.countdownTick])
   const wasHeld = useRef(held)
   useEffect(() => {
-    if (wasHeld.current && !held) { sound.wake(); if (atPlaybackStart(frameRef.current, startFrame)) sound.intro(); setPlaying(true) }
+    // A match reloaded after a lost WebGL context goes back to its place instead (the effect below).
+    if (wasHeld.current && !held && !hasGpuResume(matchId)) { sound.wake(); if (atPlaybackStart(frameRef.current, startFrame)) sound.intro(); setPlaying(true) }
     wasHeld.current = held
-  }, [held, startFrame, sound.wake, sound.intro])
+  }, [held, startFrame, sound.wake, sound.intro, matchId])
   // Restart returns to the start of playback (the first spawn); scrubbing still reaches frame zero.
   const restart = useCallback(() => { sound.wake(); stepFrames(startFrame - frameRef.current) }, [stepFrames, startFrame, sound.wake])
 
@@ -263,10 +287,6 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const kills = replayContext.kills
   const shotFx = useMemo(() => buildShotFx(doc, aimHoldFramesOf(doc)), [doc])
   const scoreboardSheet = replayContext.context?.scoreboard ?? []
-  const scoreboardReading = useMemo(
-    () => (replayContext.context ? readReplayScoreboard(doc, scoreboardSheet, frame) : null),
-    [doc, scoreboardSheet, frame, replayContext.context],
-  )
 
   const action = useMemo<PageAction3dInputs>(() => {
     const inputs: PageAction3dInputs = {
@@ -293,6 +313,17 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     return inputs
   }, [doc, shotFx, kills, mapObjectives, identity, inks, show])
 
+  // The marks filter: which kinds the timeline draws (the player's own, plus the match's ledger
+  // kinds), and Finder mode: while on, an event reached (a mark's click, `[` or `]`) is framed
+  // with the orbit camera riding its object (a grenade from the thrower's hand to the blast).
+  const timeline = useTimelineMarks({
+    matchId, doc, player: camera.player, kills, medals: replayContext.medals, nameOfXuid: action.nameOfXuid,
+  })
+  const finder = useFinderMode(camera)
+  // The camera choices made by the user: while Finder is on they win, and Finder turns off
+  // without restoring (its restore is only for its own off switch).
+  const userSetCameraMode = useCallback((mode: CameraMode3d) => finder.userSetMode(mode), [finder])
+  const userSetViewpoint = useCallback((xuid: string | null) => finder.userSetPov(xuid), [finder])
   // The camera-script editor lives in the page, not the panel, so closing the panel keeps the
   // edits. It is always mounted; the panel is a view over it (rendered only in the 3D view).
   const editor = useCameraScriptEditor({
@@ -302,9 +333,31 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     playing,
     setPlaying,
     cameraMode: camera.mode,
-    setCameraMode: camera.setMode,
+    setCameraMode: userSetCameraMode,
     showFrame,
   })
+  // A lost WebGL context reloads the page (`gpuRecovery3d`): the viewer says where it is, and
+  // after the reload, once the match is live, it goes back there (frame, play state, speed,
+  // viewpoint, camera, view).
+  useEffect(() => {
+    setGpuResumeSource(() => ({ matchId, frame: frameRef.current, playing, speed, viewpoint: camera.player, cameraMode: camera.mode, view, at: 0 }))
+    return () => setGpuResumeSource(null)
+  }, [matchId, playing, speed, camera.player, camera.mode, view])
+  const resumed = useRef(false)
+  useEffect(() => {
+    if (held || resumed.current) return
+    resumed.current = true
+    const place = takeGpuResume(matchId)
+    if (!place) return
+    stepFrames(place.frame - frameRef.current)
+    setSpeed(place.speed)
+    if (place.viewpoint !== camera.player) camera.setPov(place.viewpoint)
+    camera.setMode(place.cameraMode)
+    setView(place.view)
+    sound.wake()
+    setPlaying(place.playing)
+    console.info('it3d: back where the match was before the graphics process restarted', place)
+  }, [held, matchId, stepFrames, camera, sound.wake])
   // The camera panel names players; `action.nameOfXuid` can be null for an absent xuid, so fall
   // back to the xuid itself (a display name is always a string).
   const cameraNameOfXuid = (xuid: string): string => action.nameOfXuid(xuid) ?? xuid
@@ -319,8 +372,57 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     sound.seek(next * 1000 / fps)
     setFrame(next)
   }, [frameRef, sound.seek, fps])
-  // The scrub bar's marks: the reference player's kills, deaths and medals.
-  const marks = usePlayerMarks({ doc, player: camera.player, kills, medals: replayContext.medals, nameOfXuid: action.nameOfXuid, frameRef, onSeek: onScrub })
+  const frameReached = useCallback((event: PlayerEvent) => {
+    const spec = frameEventSpec({ on: finder.onRef.current, view, player: camera.player, ledger: timeline.ledger, fps }, event)
+    if (!spec) return
+    const host = cameraScriptHost()
+    if (!host?.frameEvent) return
+    host.frameEvent(spec.pos.x, spec.pos.y, spec.pos.z, { ms: event.ms, object: spec.object })
+    // Finder's own camera act: the raw setter (a user's choice would turn Finder off).
+    if (camera.mode !== 'orbit') camera.setMode('orbit')
+  }, [finder.onRef, view, camera, timeline.ledger, fps])
+  const marks = usePlayerMarks({
+    doc, events: timeline.events, frameRef, onSeek: onScrub, onReach: frameReached,
+  })
+  // The player for tools (tools/theater.mjs): an exact seek in doc seconds (the ledger's `ms` /
+  // 1000, the timeline's labels), play/pause and speed, and `frameLedgerEvent`: the step to one
+  // of the match's ledger events (its lead seek and, in the 3D view, the orbit camera on its
+  // object).
+  useEffect(() => {
+    window.__it3dPlayer = {
+      seek: (seconds: number) => stepFrames(Math.round(seconds * fps) - frameRef.current),
+      play: (on: boolean) => { if (on !== playing) togglePlay() },
+      speed: (x: number) => setSpeed(x),
+      now: () => ({ seconds: frameRef.current / fps, frame: frameRef.current, playing, speed }),
+      // The viewpoint, as a viewer's pick sets it, without the transport's menu.
+      follow: (xuid) => userSetViewpoint(xuid),
+      // The free camera's direct jump (`theater.mjs goto`), GAME coordinates (z up). With
+      // `opts.look`, `pos` IS the camera's place, looking at `opts.look`. Without it, `pos` is
+      // the TARGET to frame: `gotoFramePose` puts the camera `opts.dist` away (default
+      // GOTO_DEFAULT_DIST), on the side the free camera is already on so the jump does not flip.
+      goto: (pos, opts) => {
+        const host = cameraScriptHost()
+        if (!host?.setFreePose || !host.capture) return { error: 'this build cannot jump the free camera' }
+        if (opts?.look) { host.setFreePose(pos, opts.look); return { position: pos, target: opts.look } }
+        const { position: current } = host.capture()
+        const { position, target } = gotoFramePose(pos, current, opts?.dist ?? GOTO_DEFAULT_DIST)
+        host.setFreePose(position, target)
+        return { position, target }
+      },
+      frameLedgerEvent: (event) => {
+        if (view !== '3d') return 'the view is 2D'
+        // The tool sends the ledger's own JSON; the ref type is the page's minimal reading of it.
+        const e = event as unknown as LedgerEvent
+        const nameOf = (xuid: string, fallback?: string) => displayPlayerName((xuid ? action.nameOfXuid(xuid) : null) ?? fallback, xuid)
+        const object = objectOf(e)
+        const target: PlayerEvent = { kind: 'event', ledgerKind: e.kind, ms: e.ms, label: labelOf(e, nameOf), pos: e.pos, ...(object ? { object } : {}) }
+        finder.enable()
+        marks.reach(target)
+        return `reached ${target.label}${object ? ` (orbit on ${object.kind})` : ''}`
+      },
+    }
+    return () => { delete window.__it3dPlayer }
+  }, [stepFrames, togglePlay, playing, speed, fps, view, finder, marks, action, userSetViewpoint])
   useReplayShortcuts({
     togglePlay,
     seekBy,
@@ -329,7 +431,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     toggleSound: sound.toggle,
     toggleFullscreen: fullscreen.toggle,
     toggleView,
-    setCameraMode: view === '3d' ? camera.setMode : undefined,
+    setCameraMode: view === '3d' ? userSetCameraMode : undefined,
     stepEvent: marks.stepEvent,
     skipSeconds: SKIP_SECONDS,
     enabled: !held,
@@ -341,9 +443,10 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const chrome = usePlayerChromeVisibility({ overlay: fullscreen.active, menuOpen, scrubbing })
   const chromeClass = `bc-chrome ${chrome.visible ? '' : 'bc-hidden'}`
 
-  // The top strip content.
+  // The top strip content. `playerTopMeta` formats the match date with `toLocaleDateString`;
+  // memoize it on its inputs, not per render of this screen.
   const mapName = summary ? cleanMapName(summary.mapName || summary.mapModule || '') : remote?.map ? cleanMapName(remote.map) : null
-  const meta = playerTopMeta(summary, remote)
+  const meta = useMemo(() => playerTopMeta(summary, remote), [summary, remote])
 
   return (
     <div
@@ -361,6 +464,11 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         {mapName && <span className="bc-player-map">{mapName}</span>}
         {meta && <span className="bc-player-meta">{meta}</span>}
         <span className="bc-spacer" />
+        {filmExport.note && (
+          <span data-testid="film-export-note" title="Clear" className="bc-player-notice" onClick={filmExport.dismiss}>
+            {filmExport.note}
+          </span>
+        )}
         <MatchId matchId={matchId} />
         {coatings.notice && coatings.canSetUp && <CoatingsSetupControl notice={coatings.notice} />}
         {coatings.notice && !coatings.canSetUp && (
@@ -375,7 +483,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           <div ref={hostRef} data-testid="replay-view" className="absolute inset-0">
             {meshReady ? (
               <Replay3DView
-                meshPath={meshUrl(matchId, quality)}
+                meshPath={meshPath}
                 variantPath={variant.path}
                 variantPending={variant.pending}
                 variantProgress={variant.progress}
@@ -394,15 +502,17 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                 soundListenerRef={sound.listener}
                 onLoadState={onLoadState}
                 view={view}
-                onMinimapClick={() => setView('top')}
+                onMinimapClick={onMinimapClick}
                 cameraMode={camera.mode}
               />
             ) : (
               <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
             )}
             {scoreboardHeld && (
-              <ReplayScoreboardOverlay
-                reading={scoreboardReading}
+              <ScoreboardReading
+                store={frameStore}
+                context={replayContext.context}
+                doc={doc}
                 sheet={scoreboardSheet}
                 followedXuid={camera.followed}
                 teamColorOfXuid={identity.colorOfXuid}
@@ -429,10 +539,17 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                   players={doc.roster.map((r) => ({ xuid: r.xuid, name: cameraNameOfXuid(r.xuid) }))}
                   nameOfXuid={cameraNameOfXuid}
                   onClose={() => closePanel('camera')}
+                  followedXuid={camera.followed}
                 />
               )}
               {exportOpen && exportScene && capture.videoExport && (
-                <ReplayExportDialog exporter={capture.videoExport} locale="en" onClose={() => closePanel('export')} threeDOnly cameraScript={editor.script} />
+                <ReplayExportDialog
+                  exporter={capture.videoExport}
+                  locale="en"
+                  onClose={() => closePanel('export')}
+                  threeDOnly
+                  cameraScript={editor.script}
+                />
               )}
             </div>
           )}
@@ -446,19 +563,23 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
       >
         <PlayerTransport
           doc={doc}
-          frame={frame}
+          frameStore={frameStore}
           playing={playing}
           speed={speed}
           viewpoint={camera.followed}
           cameraMode={camera.mode}
-          onSetCameraMode={camera.setMode}
+          onSetCameraMode={userSetCameraMode}
           events={marks.events}
           onStepEvent={marks.stepEvent}
+          onPickEvent={marks.reach}
+          timeline={timeline}
+          finderOn={finder.on}
+          onToggleFinder={finder.toggle}
           sound={sound}
           onTogglePlay={togglePlay}
           onRestart={restart}
           onSetSpeed={setSpeed}
-          onSetViewpoint={camera.setPov}
+          onSetViewpoint={userSetViewpoint}
           view={view}
           onSetView={setView}
           onScrub={onScrub}
@@ -471,6 +592,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           onToggleExport={() => togglePanel('export')}
           exportDisabled={!exportScene || !capture.videoExport?.supported}
           exportProgress={capture.videoExport && isExportBusy(capture.videoExport.state) ? capture.videoExport.state.pct : null}
+          onExportFilm={() => filmExport.start(matchId)}
+          exportFilmBusy={filmExport.note === 'Exporting…'}
           onToggleFullscreen={fullscreen.toggle}
           fullscreenActive={fullscreen.active}
           onScrubbingChange={setScrubbing}
@@ -512,6 +635,39 @@ export function MeshBuildGate({
         </button>
       ) : null}
     </div>
+  )
+}
+
+/** The scoreboard, mounted only while it is held: it reads the film's counters at the current
+ *  frame through `useFrame`, so the frame subscription lives in this small component instead of
+ *  in `ReplayViewer` (which then does not re-render on every doc frame). */
+function ScoreboardReading({
+  store,
+  context,
+  doc,
+  sheet,
+  followedXuid,
+  teamColorOfXuid,
+}: {
+  store: PlaybackFrameStore
+  context: ReplayContext | null
+  doc: ReplayDocumentReady
+  sheet: ReadonlyArray<MatchScoreboardRow>
+  followedXuid: string | null
+  teamColorOfXuid: (xuid: string) => string | null
+}) {
+  const frame = useFrame(store)
+  const reading = useMemo(
+    () => (context ? readReplayScoreboard(doc, sheet, frame) : null),
+    [doc, sheet, frame, context],
+  )
+  return (
+    <ReplayScoreboardOverlay
+      reading={reading}
+      sheet={sheet}
+      followedXuid={followedXuid}
+      teamColorOfXuid={teamColorOfXuid}
+    />
   )
 }
 

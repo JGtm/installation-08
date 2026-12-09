@@ -20,8 +20,9 @@ export const MELANGE_ADDITIVE = 1
  * a painted (raw-masked) surface nor an energy field (`energyField3d`, which lights its own).
  */
 export function isSelfLit(m: THREE.Material): m is THREE.MeshStandardMaterial {
-  if (!(m instanceof THREE.MeshStandardMaterial) || m.map) return false
+  if (!(m instanceof THREE.MeshStandardMaterial)) return false
   if (m.userData.vitre || m.userData.surfaceBrute || m.userData.energy) return false
+  if (m.map && !m.userData.unlit && !m.userData.additive) return false
   return m.emissiveIntensity > 0 && (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0)
 }
 
@@ -32,10 +33,14 @@ export function lightSelfLit(m: THREE.Material): boolean {
   m.color.setRGB(0, 0, 0)
   m.metalness = 0
   m.roughness = 1
-  if (m.userData.melange === MELANGE_ADDITIVE) {
+  if (m.userData.additive === true || m.userData.melange === MELANGE_ADDITIVE) {
     m.transparent = true
     m.opacity = 1
     m.blending = THREE.AdditiveBlending
+    m.depthWrite = false
+  } else if (m.userData.unlit === true) {
+    m.transparent = true
+    m.blending = THREE.NormalBlending
     m.depthWrite = false
   }
   m.needsUpdate = true

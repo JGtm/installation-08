@@ -11,14 +11,44 @@ import (
 	"log/slog"
 )
 
+// rtmpOffStyle (LOCAL-CHANGE (infinite-theater-3d, onyx): infinite-library 21ec774) : dans la
+// racine d'un `rtmp` (0x30 o : en-tete, FieldBlock des materiaux a 0x10), le nom (string id) du
+// style que la palette donne a ses materiaux ; 0 : aucun. MEASURED (Solitude, 2026-11-22) : 0 sur
+// les palettes « default » des food ; les palettes de representation qui le portent nomment un
+// style du stylelist de leurs materiaux Forge (rtmp a4ae3e04 : 0x84980c94, rang 40 du mwsy
+// 160d1b09 de son materiau 46befc2a), et l'enregistrement de representation du food le repete a
+// +0x58.
+const rtmpOffStyle = 0x24
+
+// styleDePalette (LOCAL-CHANGE (infinite-theater-3d)) rend le style que le tag `rtmp` donne a ses
+// materiaux (rtmpOffStyle) ; 0 sans lui.
+func styleDePalette(tag []byte) uint32 {
+	for _, ti := range tagCandidates(tag) {
+		if _, _, err := ti.rootBlockRefs(); err != nil {
+			continue
+		}
+		rb, err := ti.rootBlockIndex()
+		if err != nil {
+			continue
+		}
+		a, s := ti.blockAbs(rb)
+		if a < 0 || s < rtmpOffStyle+4 || a+s > len(tag) {
+			continue
+		}
+		return uint32(u32(tag, a+rtmpOffStyle))
+	}
+	return 0
+}
+
 // paletteDuType rend la liste des materiaux de la premiere palette que le `food` d'un type
-// associe a son `rtgo`. sansPalette = vrai (journalise) quand il n'y en a pas de lisible.
+// associe a son `rtgo`, et le style qu'elle leur donne (styleDePalette). sansPalette = vrai
+// (journalise) quand il n'y en a pas de lisible.
 func paletteDuType(ctx context.Context, idx *ModuleIndex, forge *himodule.Module,
-	food himodule.File, rtgo uint32) (mats []uint32, sansPalette bool) {
+	food himodule.File, rtgo uint32) (mats []uint32, style uint32, sansPalette bool) {
 	tag, err := forge.Extract(food)
 	if err != nil {
 		slog.WarnContext(ctx, "unreadable food: object without palette", "food", fmt.Sprintf("%08x", food.GlobalID), "err", err)
-		return nil, true
+		return nil, 0, true
 	}
 	groupe := func(h uint32) string {
 		g, _, _ := idx.Lookup(h)
@@ -28,19 +58,19 @@ func paletteDuType(ctx context.Context, idx *ModuleIndex, forge *himodule.Module
 	id, ok := paletteApres(RefsInline(tag, connu), groupe, rtgo)
 	if !ok {
 		slog.WarnContext(ctx, "rtgo without palette in its food", "food", fmt.Sprintf("%08x", food.GlobalID), "rtgo", fmt.Sprintf("%08x", rtgo))
-		return nil, true
+		return nil, 0, true
 	}
 	tagPalette, err := idx.Extract(id)
 	if err != nil {
 		slog.WarnContext(ctx, "unreadable palette", "rtmp", fmt.Sprintf("%08x", id), "err", err)
-		return nil, true
+		return nil, 0, true
 	}
 	mats = listeMateriauxPalette(tagPalette, func(h uint32) bool { return groupe(h) == GroupeMateriau })
 	if mats == nil {
 		slog.WarnContext(ctx, "palette without material list", "rtmp", fmt.Sprintf("%08x", id))
-		return nil, true
+		return nil, 0, true
 	}
-	return mats, false
+	return mats, styleDePalette(tagPalette), false
 }
 
 // paletteApres rend la premiere palette referencee apres le `rtgo` donne dans la suite des

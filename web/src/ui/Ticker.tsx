@@ -12,11 +12,15 @@ export interface TickerProps {
   items?: ReactNode[]
   /** The key hints, right-aligned: [key, label] pairs. */
   keys?: [string, string][]
+  /** A page's own control in the left corner (the match library's Import film); with it, the
+   *  status items follow it from the left instead of the center. */
+  lead?: ReactNode
 }
 
-export function Ticker({ items, keys }: TickerProps) {
+export function Ticker({ items, keys, lead }: TickerProps) {
   return (
-    <div className="bc-ticker">
+    <div className={'bc-ticker' + (lead ? ' bc-ticker-lead' : '')}>
+      {lead ? <span className="bc-ticker-leadslot">{lead}</span> : null}
       <span className="bc-ticker-items">{items}</span>
       {keys && keys.length > 0 ? (
         <span className="bc-keys">

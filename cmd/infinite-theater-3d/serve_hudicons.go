@@ -24,7 +24,10 @@ import (
 // built glyphs, a file name the HUD document references. The build writes one file per
 // stem, the stem is the part before the .png.
 func hudIconFile(name string) bool {
-	if name == "index.json" || name == "pad-navpoint.json" || name == "hud-colors.json" {
+	if hudJSONFile(name) {
+		return true
+	}
+	if weaponicons.IsReticleBitmapFile(name) {
 		return true
 	}
 	for _, stem := range weaponicons.HudFileNames() {
@@ -36,6 +39,16 @@ func hudIconFile(name string) bool {
 		if name == font {
 			return true
 		}
+	}
+	return false
+}
+
+// hudJSONFile is a JSON file of the HUD set: its index, the navpoints (pad, ping, objective), the HUD colors and the
+// walls' indexes (zone-wall.json, stronghold-wall.json).
+func hudJSONFile(name string) bool {
+	switch name {
+	case "index.json", "pad-navpoint.json", "ping-navpoint.json", "objective-navpoint.json", "hud-colors.json", "zone-wall.json", "stronghold-wall.json", weaponicons.ReticleScreensName:
+		return true
 	}
 	return false
 }
@@ -67,7 +80,7 @@ func (h serverHandlers) handleHudIconFile(w http.ResponseWriter, r *http.Request
 	}
 	defer f.Close()
 	switch {
-	case name == "index.json" || name == "pad-navpoint.json" || name == "hud-colors.json":
+	case hudJSONFile(name):
 		w.Header().Set("Content-Type", "application/json")
 	case strings.HasSuffix(name, ".ttf"):
 		w.Header().Set("Content-Type", "font/ttf")

@@ -25,6 +25,7 @@ import type { Ground, InkCache } from './actionKit'
 import type { ActionContext } from './actionScene3d'
 import type { Coat } from './armorCoat3d'
 import { FlashLights } from './flash3d'
+import { padItemRotation } from './padOffsets3d'
 import {
   floorUnder,
   GLOW_EMISSIVE,
@@ -34,6 +35,7 @@ import {
   padMountOf,
   padOutOfBounds,
   pickupFamilyOf,
+  pickupOutlineTierOf,
   Pickups3dLayer,
   prepareWeaponPads,
   rackMountsOf,
@@ -41,6 +43,7 @@ import {
   rackWeaponOffset,
   rackWeaponRotation,
   placedWeaponRotation,
+  padItemHeldOrigin,
   padSpinPerFrame,
   PAD_SPIN_PERIOD_S,
   shownGroundWeapons,
@@ -118,6 +121,17 @@ describe('pickupFamilyOf', () => {
     expect(pickupFamilyOf(RIFLE, LABELS)).toBe('classic')
     expect(pickupFamilyOf('powerup_overshield', LABELS)).toBe('powerup')
     expect(pickupFamilyOf('0xDEADBEEF', undefined)).toBe('classic')
+  })
+})
+
+describe('pickupOutlineTierOf', () => {
+  it('gives the gold outline to power weapons and the two power-ups only', () => {
+    expect(pickupOutlineTierOf(SNIPER, LABELS)).toBe('power')
+    expect(pickupOutlineTierOf('powerup_overshield', LABELS)).toBe('power')
+    expect(pickupOutlineTierOf('powerup_camo', LABELS)).toBe('power')
+    expect(pickupOutlineTierOf(RIFLE, LABELS)).toBe('standard')
+    expect(pickupOutlineTierOf('grapple', LABELS)).toBe('standard')
+    expect(pickupOutlineTierOf('0xDEADBEEF', undefined)).toBe('standard')
   })
 })
 
@@ -357,7 +371,13 @@ describe('Pickups3dLayer', () => {
   }
 
   /** The default floor is flat; a test passes its own to place a wall rack. */
-  type DocOverrides = { weaponPads?: ReplayWeaponPadReady[]; mapWeaponPads?: ReplayDocumentReady['mapWeaponPads']; groundWeapons?: ReplayDocumentReady['groundWeapons'] }
+  type DocOverrides = {
+    weaponPads?: ReplayWeaponPadReady[]
+    mapWeaponPads?: ReplayDocumentReady['mapWeaponPads']
+    groundWeapons?: ReplayDocumentReady['groundWeapons']
+    grappleLines?: ReplayDocumentReady['grappleLines']
+    padPickups?: ReplayDocumentReady['padPickups']
+  }
   function buildLayer(
     shown: Action3dShow,
     weaponModel: ActionContext['weaponModel'] = () => null,
@@ -366,6 +386,7 @@ describe('Pickups3dLayer', () => {
     ink: THREE.Color = new THREE.Color(0xff8c1a),
     armory: ActionContext['armory'] = () => null,
     groundScale = 1,
+    ctxOverrides: Partial<ActionContext> = {},
   ): { layer: Pickups3dLayer; counts: () => number[]; root: THREE.Group } {
     const root = new THREE.Group()
     const doc = {
@@ -402,6 +423,7 @@ describe('Pickups3dLayer', () => {
       drawnWeapon: () => null,
       firstPersonSlot: () => null,
       flashes: new FlashLights(new THREE.Scene()),
+      ...ctxOverrides,
     }
     const layer = new Pickups3dLayer(ctx)
     // Pool order: solid boxes, ghost boxes (model copies come after).
@@ -420,6 +442,80 @@ describe('Pickups3dLayer', () => {
     expect(counts()).toEqual([0, 1])
     layer.update(60)
     expect(counts()).toEqual([0, 0])
+    layer.dispose()
+  })
+
+  // eb7f2f94 (Solitude): the Shock Rifle knocked off the Bottom Nest pad by a plasma grenade (blast
+  // frame 2282, first move 2283) travels to its corner rest along its recorded motion, keeping its
+  // resting orientation (the flight carries positions only). Frames here are scaled down.
+  it('poses a moved ground weapon along its recorded motion, at rest outside it', () => {
+    const model = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.1))
+    const moved = { ...groundWeapon({ x: 5, y: 5, z: 0 }), path: { t: [20, 30], x: [1, 5], y: [1, 5], z: [2, 0] } }
+    const { layer, root } = buildLayer(show, () => model, { weaponPads: [], groundWeapons: [moved] })
+    const at = (f: number) => {
+      layer.update(f)
+      const copy = root.children[2]
+      return { p: copy.position.clone(), q: copy.quaternion.clone() }
+    }
+    const rest = at(35)
+    const before = at(15)
+    // Before the motion: the first sample, at the same lift over it as at rest.
+    expect(before.p.x).toBeCloseTo(1)
+    expect(before.p.z).toBeCloseTo(-1)
+    expect(before.p.y - rest.p.y).toBeCloseTo(2)
+    // Halfway: halfway between the samples, same orientation as at rest.
+    const mid = at(25)
+    expect(mid.p.x).toBeCloseTo(3)
+    expect(mid.p.z).toBeCloseTo(-3)
+    expect(mid.p.y - rest.p.y).toBeCloseTo(1)
+    expect(mid.q.angleTo(rest.q)).toBeCloseTo(0)
+    // At and past the last sample: the resting feet.
+    expect(at(30).p.distanceTo(rest.p)).toBeCloseTo(0)
+    expect(rest.p.x).toBeCloseTo(5)
+    expect(rest.p.z).toBeCloseTo(-5)
+    layer.dispose()
+  })
+
+  it('keeps a ground weapon without a recorded motion at its resting place', () => {
+    const model = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.1))
+    const { layer, root } = buildLayer(show, () => model, { weaponPads: [] })
+    layer.update(15)
+    const first = root.children[2].position.clone()
+    layer.update(35)
+    expect(root.children[2].position.distanceTo(first)).toBeCloseTo(0)
+    expect(first.x).toBeCloseTo(5)
+    expect(first.z).toBeCloseTo(-5)
+    layer.dispose()
+  })
+
+  // 2b58d3c0 (Recharge): TasteThePainbow, standing at (10.55, -10.8, 3.5), grapples the Shock Rifle
+  // off its floor pad: the fire at frame 1511, the attach at 1515, the pickup at 1535.
+  it('flies a grappled pad item from its pad to the hand, and says where it drew it', () => {
+    const pad: ReplayWeaponPadReady = { weapon: '0x1A22FEE6', x: 16.129517, y: -13.704956, z: 4.4937134, spawns: [0], presence: [{ t0: 0, tLow: 1132, tHigh: 1738 }] }
+    const line = { slot: 512, t0: 1511, t1: 1535, ax: 16.13, ay: -13.7, az: 4.49, item: { obj: 1405, w: '1a22fee6', ta: 1515 } }
+    const body = { x: 10.55, y: -10.8, z: 3.5 } as unknown as ReturnType<ActionContext['slotState']>
+    const { layer, counts } = buildLayer(
+      show,
+      () => null,
+      { weaponPads: [pad], groundWeapons: [], grappleLines: [line], padPickups: [{ pad: 0, tLow: 1132, tHigh: 1738, t: 1535, xuid: null }] },
+      { floorY: () => 4.4937134 },
+      undefined,
+      undefined,
+      undefined,
+      { slotState: (slot: number) => (slot === 512 ? body : null) },
+    )
+    layer.update(1512)
+    expect(counts()).toEqual([1, 0])
+    const onPad = layer.grappleItemAt(line)!.clone()
+    const [hx, hy, hz] = toThree(10.55, -10.8, 3.5)
+    const hand = new THREE.Vector3(hx, hy + 0.45, hz)
+    layer.update(1525)
+    expect(counts()).toEqual([1, 0])
+    const mid = layer.grappleItemAt(line)!
+    expect(mid.distanceTo(onPad.clone().lerp(hand, 0.5))).toBeLessThan(1e-6)
+    layer.update(1535)
+    expect(counts()).toEqual([0, 0])
+    expect(layer.grappleItemAt(line)).toBeNull()
     layer.dispose()
   })
 
@@ -486,9 +582,11 @@ describe('Pickups3dLayer', () => {
     expect(copie.visible).toBe(true)
     expect(copie.position.equals(pose.p)).toBe(true)
     expect(copie.quaternion.angleTo(pose.q)).toBeCloseTo(0)
-    // Uncertain: a still ghost box at the spawner; empty: nothing.
+    // Uncertain: the same weapon stays in the rack, no ghost box; empty: nothing.
     layer.update(25)
-    expect(counts()).toEqual([0, 1])
+    expect(counts()).toEqual([0, 0])
+    expect(copie.visible).toBe(true)
+    expect(copie.position.equals(pose.p)).toBe(true)
     layer.update(60)
     expect(counts()).toEqual([0, 0])
     expect(copie.visible).toBe(false)
@@ -627,9 +725,11 @@ describe('Pickups3dLayer', () => {
     const q = copie.quaternion.clone()
     layer.update(19)
     expect(copie.quaternion.angleTo(q)).toBeGreaterThan(0.01)
-    // Uncertain: a ghost box; taken: nothing.
+    // Uncertain: the same item keeps floating, no ghost box; taken: nothing.
     layer.update(25)
-    expect(counts()).toEqual([0, 1])
+    expect(counts()).toEqual([0, 0])
+    expect(copie.visible).toBe(true)
+    expect((read() as unknown[])[0]).toEqual(expect.objectContaining({ state: 'uncertain', drawn: 'model' }))
     layer.update(60)
     expect(counts()).toEqual([0, 0])
     expect(copie.visible).toBe(false)
@@ -821,6 +921,35 @@ describe('Pickups3dLayer', () => {
     layer.dispose()
   })
 
+  it('prepareModels places, at load, one pool copy per spot in the form it draws (a pad its glow, the ground the painted one)', async () => {
+    const mat = new THREE.MeshStandardMaterial({ color: 0x6c6f76 })
+    mat.userData.armorMaps = { asg: null, mask0: null, mask1: null }
+    mat.userData.style = { stylelist: 'f00dface', region: '0b7e328b', intentions: ['229d91fa'], layers: 1, texel_density: [1, 1], offset: [0, 0] }
+    const model = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.02), mat)
+    const fake = fakeArmory(mat)
+    const { layer } = buildLayer(
+      show,
+      () => model,
+      { weaponPads: [padFixture({ weapon: '0x00000001' })], groundWeapons: [groundWeapon({ w: SNIPER })] },
+      undefined,
+      new THREE.Color(0xff8c1a),
+      () => fake as unknown as import('./armory3d').SpartanArmory,
+      1,
+      { weaponModelLoaded: async () => model },
+    )
+    const preparing = layer.prepareModels()
+    await new Promise((r) => setTimeout(r, 5))
+    fake.ready() // the coat lands inside the load
+    const prepared = await preparing
+    // The holder (the painted copy), then one placed pool copy per spot.
+    const placed = prepared.slice(1) as THREE.Mesh[]
+    expect(placed).toHaveLength(2)
+    const emissive = placed.map((c) => (c.material as THREE.MeshStandardMaterial).emissiveIntensity === GLOW_EMISSIVE)
+    expect(emissive.sort()).toEqual([false, true]) // the pad's glow form and the ground's painted form
+    for (const c of placed) expect(((c.material as THREE.Material).userData as { armorUniforms?: unknown }).armorUniforms).toBeDefined()
+    layer.dispose()
+  })
+
   it('a pad item and its glow cast no shadow, a rack weapon either (the camera light cast a dark copy on the floor behind them)', () => {
     const mat = new THREE.MeshStandardMaterial()
     const model = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.02), mat)
@@ -901,5 +1030,33 @@ describe('Pickups3dLayer', () => {
     layer.update(15)
     expect(counts()).toEqual([0, 0])
     layer.dispose()
+  })
+})
+
+describe('padItemHeldOrigin', () => {
+  // The Shroud Screen (eqip 4396db42) as the library reads it: weapon_pad_offset (c20be2c5) at
+  // (0.06, 0, 0) turned 90 degrees about z, fx_root (c510bc96) at (0.0529, 0, 0), ground scale 1.5.
+  const offset = { p: new THREE.Vector3(0.06, 0, 0), q: new THREE.Quaternion(0, 0, Math.SQRT1_2, Math.SQRT1_2) }
+  const fxRoot = new THREE.Vector3(0.0529, 0, 0)
+  const scale = 1.5
+  const hold = new THREE.Vector3(3, 1.2, -4)
+
+  it('keeps the item fx_root on the pad spin axis through a full turn', () => {
+    for (let k = 0; k < 12; k++) {
+      const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (k / 12) * 2 * Math.PI)
+      const q = padItemRotation(offset, spin, new THREE.Quaternion())
+      const origin = padItemHeldOrigin(hold, offset, q, scale, new THREE.Vector3())
+      // drawPadItem: the attachment plays at origin + marker * scale, turned with the item.
+      const at = fxRoot.clone().multiplyScalar(scale).applyQuaternion(q).add(origin)
+      expect(Math.hypot(at.x - hold.x, at.z - hold.z)).toBeLessThan(0.0072 * scale + 1e-6)
+      expect(Math.abs(at.y - hold.y)).toBeLessThan(0.0072 * scale + 1e-6)
+    }
+  })
+
+  it('puts the pad marker itself exactly on the hold', () => {
+    const q = padItemRotation(offset, new THREE.Quaternion(), new THREE.Quaternion())
+    const origin = padItemHeldOrigin(hold, offset, q, scale, new THREE.Vector3())
+    const marker = offset.p.clone().multiplyScalar(scale).applyQuaternion(q).add(origin)
+    expect(marker.distanceTo(hold)).toBeLessThan(1e-9)
   })
 })

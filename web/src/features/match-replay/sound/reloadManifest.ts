@@ -14,7 +14,7 @@
  * Carbine, Ravager) vent instead — their vent clips are in the `vents` map since version 2,
  * keyed the same way (tag, then stance).
  */
-import { reloadGainDb, type TakeLevel } from './reloadLoudness'
+import { busPathDb } from './masterBus'
 
 /** The stances the game has a reload animation for. */
 export type ReloadStance = 'combat' | 'crouch'
@@ -33,7 +33,67 @@ export interface ReloadManifest {
    * round (full, empty magazine) and closing clips post that no other clip of its graph posts.
    */
   staged?: Readonly<Record<string, StagedManifest>>
+  /**
+   * The shooter's hit and kill sounds (manifest v4), per weapon tag: the takes of the hit tick, the
+   * kill confirm and the headshot kill its damage names, since v5 the friendly hit and the shield
+   * break too (`internal/reloadsounds/hits.go`), each with
+   * its start delay. An empty case may be written `null` (a Go nil list).
+   */
+  hits?: Readonly<Record<string, HitsManifest>>
+  /**
+   * The Energy Sword's and the Gravity Hammer's swing (manifest v7), per weapon tag: the rig's
+   * two `melee_strike_1`/`melee_strike_2` takes, each with the sounds its own weapon-tagged
+   * events post (the generic hit and the shared armor foley are excluded at the extraction).
+   */
+  melee?: Readonly<Record<string, Readonly<Partial<Record<MeleeStrikeName, ReloadManifestClip>>>>>
 }
+
+/** The rig's two strike takes of a melee weapon's swing. */
+export type MeleeStrikeName = 'melee_strike_1' | 'melee_strike_2'
+
+/** One take of a hit or kill sound in the manifest, with its start delay after the hit. */
+export interface HitTakeManifest {
+  file: string
+  durationMs: number
+  delayMs: number
+  /** v8: its output bus id (the game's Hit detection slider walks its chain). */
+  bus?: string
+  /** v9: its zone reverb send, dB, present only when its chain uses the game-defined aux sends. */
+  reverbDb?: number
+}
+
+/** One weapon's shooter sounds in the manifest. */
+export interface HitsManifest {
+  hit: readonly HitTakeManifest[] | null
+  kill: readonly HitTakeManifest[] | null
+  headshotKill: readonly HitTakeManifest[] | null
+  /** v5: the shooter's hit on a teammate (desd "dealt friendly hit"); absent in an older manifest. */
+  friendlyHit?: readonly HitTakeManifest[] | null
+  /** v5: the shooter's hit that empties a shield (desd "dealt shield break"); absent in an older manifest. */
+  shieldBreak?: readonly HitTakeManifest[] | null
+}
+
+/** One hit or kill sound as the track plays it: its takes and how long after the hit it starts. */
+export interface HitSound {
+  delayMs: number
+  stems: readonly string[]
+  /** The first take's output bus id (reloads.json 8), for the game's Audio settings. */
+  bus?: string
+  /** The first take's zone reverb send, dB (reloads.json 9, `zoneReverb.reverbSendOf`); absent = dry. */
+  reverbDb?: number
+}
+
+/** One weapon's shooter sounds as the track plays them; a case the weapon has no sound for is absent. */
+export interface WeaponHitSounds {
+  hit?: HitSound
+  kill?: HitSound
+  headshotKill?: HitSound
+  friendlyHit?: HitSound
+  shieldBreak?: HitSound
+}
+
+/** The shooter sounds by weapon tag. */
+export type HitLibrary = ReadonlyMap<string, WeaponHitSounds>
 
 /** One staged reload's first-person clips in the manifest. */
 export interface StagedManifest {
@@ -57,7 +117,21 @@ export type StagedLibrary = ReadonlyMap<string, StagedClips>
 export interface ReloadManifestClip {
   animation: string
   durationMs: number
-  sounds: ReadonlyArray<{ atMs: number; takes: ReadonlyArray<{ file: string; durationMs: number }> }>
+  sounds: ReadonlyArray<{ atMs: number; takes: ReadonlyArray<ReloadTakeManifest> }>
+}
+
+/** One take of a reload, vent or staged sound in the manifest. */
+export interface ReloadTakeManifest {
+  file: string
+  durationMs: number
+  /** v6: the volume the game's mix hierarchy authors for it, in dB (its node chain's volumes). */
+  gainDb?: number
+  /** v6: what its path to the master bus adds to `gainDb`, in dB (`masterBus.busPathDb`). */
+  busDb?: number
+  /** v8: its output bus id (the game's Audio settings walk its chain). */
+  bus?: string
+  /** v9: its zone reverb send, dB, present only when its chain uses the game-defined aux sends; absent = dry. */
+  reverbDb?: number
 }
 
 /** One heat weapon's vent in the manifest: its three phase clips. */
@@ -67,11 +141,10 @@ export interface VentManifest {
   exit: ReloadManifestClip
 }
 
-/** One reload animation as the track plays it: its length, its gain, and each sound's moment and stems. */
+/** One reload animation as the track plays it: its length, and each sound's moment, stems and gain. */
 export interface ReloadClip {
   durationMs: number
-  gainDb: number
-  sounds: ReadonlyArray<{ atMs: number; stems: readonly string[] }>
+  sounds: ReadonlyArray<{ atMs: number; stems: readonly string[]; gainDb: number; bus?: string; reverbDb?: number }>
 }
 
 /** The reloads by weapon tag, then stance. */
@@ -86,6 +159,11 @@ export interface VentClip {
 
 /** The vents by weapon tag, then stance. */
 export type VentLibrary = ReadonlyMap<string, Readonly<Partial<Record<ReloadStance, VentClip>>>>
+
+/** reverbOf -- a take's zone reverb send as an optional field: only a number is kept (absent = dry). */
+function reverbOf(t: { reverbDb?: unknown } | undefined): { reverbDb?: number } {
+  return typeof t?.reverbDb === 'number' ? { reverbDb: t.reverbDb } : {}
+}
 
 /** Where the sound route serves the manifest. */
 export const RELOAD_MANIFEST_URL = '/static/sounds/halo_infinite/reloads.json'
@@ -160,7 +238,39 @@ export function parseReloadManifest(raw: unknown): ReloadManifest | null {
       staged[tag] = { enter: withSounds(s.enter), round: withSounds(s.round), roundEmpty: withSounds(s.roundEmpty), closing: withSounds(s.closing) }
     }
   }
-  return { ...(m as ReloadManifest), weapons, ...(vents ? { vents } : {}), ...(staged ? { staged } : {}) }
+  let hits: Record<string, HitsManifest> | undefined
+  if (m.hits) {
+    hits = {}
+    for (const [tag, h] of Object.entries(m.hits)) {
+      if (!h || typeof h !== 'object') return null
+      const takes = (list: unknown): HitTakeManifest[] | null => {
+        if (list === null || list === undefined) return []
+        if (!Array.isArray(list)) return null
+        const ok = list.every((t) => t && typeof t.file === 'string' && typeof t.delayMs === 'number')
+        return ok ? (list as HitTakeManifest[]) : null
+      }
+      const hit = takes(h.hit), kill = takes(h.kill), headshotKill = takes(h.headshotKill)
+      const friendlyHit = takes(h.friendlyHit), shieldBreak = takes(h.shieldBreak)
+      if (!hit || !kill || !headshotKill || !friendlyHit || !shieldBreak) return null
+      hits[tag] = { hit, kill, headshotKill, friendlyHit, shieldBreak }
+    }
+  }
+  let melee: Record<string, Partial<Record<MeleeStrikeName, ReloadManifestClip>>> | undefined
+  if (m.melee) {
+    melee = {}
+    for (const [tag, strikes] of Object.entries(m.melee)) {
+      const out: Partial<Record<MeleeStrikeName, ReloadManifestClip>> = {}
+      for (const [name, clip] of Object.entries(strikes ?? {})) {
+        if (!isClip(clip)) return null
+        out[name as MeleeStrikeName] = withSounds(clip)
+      }
+      melee[tag] = out
+    }
+  }
+  return {
+    ...(m as ReloadManifest), weapons,
+    ...(vents ? { vents } : {}), ...(staged ? { staged } : {}), ...(hits ? { hits } : {}), ...(melee ? { melee } : {}),
+  }
 }
 
 /** loadReloadManifest reads the manifest from the sound route; `null` when nothing was extracted. */
@@ -197,20 +307,20 @@ export function takeFilesOf(manifest: ReloadManifest, tags: Iterable<string>): s
         }
       }
     }
+    const swing = manifest.melee?.[tag]
+    if (swing) {
+      of(swing.melee_strike_1)
+      of(swing.melee_strike_2)
+    }
   }
   return [...files]
 }
 
 /**
- * reloadLibrary builds the track's reloads for the given weapon tags, each animation with its
- * gain (`reloadGainDb`) from the takes' measured levels. A take without a level counts for
- * nothing in the gain and still plays.
+ * reloadLibrary builds the track's reloads for the given weapon tags, each sound at the game's
+ * level (`clipOf`).
  */
-export function reloadLibrary(
-  manifest: ReloadManifest,
-  tags: Iterable<string>,
-  levelOf: (file: string) => TakeLevel | null | undefined,
-): ReloadLibrary {
+export function reloadLibrary(manifest: ReloadManifest, tags: Iterable<string>): ReloadLibrary {
   const out = new Map<string, Partial<Record<ReloadStance, ReloadClip>>>()
   for (const tag of tags) {
     const stances = manifest.weapons[tag]
@@ -219,22 +329,15 @@ export function reloadLibrary(
     for (const stance of STANCES) {
       const clip = stances[stance]
       if (!clip || clip.sounds.length === 0) continue
-      clips[stance] = clipOf(clip, levelOf)
+      clips[stance] = clipOf(clip)
     }
     if (clips.combat || clips.crouch) out.set(tag, clips)
   }
   return out
 }
 
-/**
- * ventLibrary builds the track's vents for the given heat weapon tags, each phase with its gain
- * (`reloadGainDb`) from the takes' measured levels, as the reloads get it.
- */
-export function ventLibrary(
-  manifest: ReloadManifest,
-  tags: Iterable<string>,
-  levelOf: (file: string) => TakeLevel | null | undefined,
-): VentLibrary {
+/** ventLibrary builds the track's vents for the given heat weapon tags, each sound at the game's level, as the reloads. */
+export function ventLibrary(manifest: ReloadManifest, tags: Iterable<string>): VentLibrary {
   const out = new Map<string, Partial<Record<ReloadStance, VentClip>>>()
   for (const tag of tags) {
     const stances = manifest.vents?.[tag]
@@ -243,7 +346,7 @@ export function ventLibrary(
     for (const stance of STANCES) {
       const vent = stances[stance]
       if (!vent) continue
-      clips[stance] = { enter: clipOf(vent.enter, levelOf), loop: clipOf(vent.loop, levelOf), exit: clipOf(vent.exit, levelOf) }
+      clips[stance] = { enter: clipOf(vent.enter), loop: clipOf(vent.loop), exit: clipOf(vent.exit) }
     }
     if (clips.combat || clips.crouch) out.set(tag, clips)
   }
@@ -251,26 +354,73 @@ export function ventLibrary(
 }
 
 /** stagedLibrary builds the track's staged first-person reload clips for the given weapon tags, each with its gain. */
-export function stagedLibrary(
-  manifest: ReloadManifest,
-  tags: Iterable<string>,
-  levelOf: (file: string) => TakeLevel | null | undefined,
-): StagedLibrary {
+export function stagedLibrary(manifest: ReloadManifest, tags: Iterable<string>): StagedLibrary {
   const out = new Map<string, StagedClips>()
   for (const tag of tags) {
     const s = manifest.staged?.[tag]
     if (!s) continue
-    out.set(tag, { enter: clipOf(s.enter, levelOf), round: clipOf(s.round, levelOf), roundEmpty: clipOf(s.roundEmpty, levelOf), closing: clipOf(s.closing, levelOf) })
+    out.set(tag, { enter: clipOf(s.enter), round: clipOf(s.round), roundEmpty: clipOf(s.roundEmpty), closing: clipOf(s.closing) })
   }
   return out
 }
 
-/** One manifest clip as the track plays it: its length, its gain, and each sound's stems. */
-function clipOf(clip: ReloadManifestClip, levelOf: (file: string) => TakeLevel | null | undefined): ReloadClip {
-  const levels = clip.sounds.map((s) => s.takes.map((t) => levelOf(t.file)).filter((l): l is TakeLevel => !!l))
+/**
+ * hitLibrary builds the track's shooter sounds for the given weapon tags. A case's start delay is its
+ * first take's: every take of one event carries the same one in the installed game (the delays are
+ * the event's node chain, which its takes share).
+ */
+export function hitLibrary(manifest: ReloadManifest, tags: Iterable<string>): HitLibrary {
+  const out = new Map<string, WeaponHitSounds>()
+  const soundOf = (takes: readonly HitTakeManifest[] | null): HitSound | undefined =>
+    takes && takes.length > 0 ? { delayMs: takes[0].delayMs, stems: takes.map((t) => takeStem(t.file)), ...(typeof takes[0].bus === 'string' ? { bus: takes[0].bus } : {}), ...reverbOf(takes[0]) } : undefined
+  for (const tag of tags) {
+    const h = manifest.hits?.[tag]
+    if (!h) continue
+    const w: WeaponHitSounds = {}
+    const hit = soundOf(h.hit), kill = soundOf(h.kill), headshotKill = soundOf(h.headshotKill)
+    const friendlyHit = soundOf(h.friendlyHit ?? null), shieldBreak = soundOf(h.shieldBreak ?? null)
+    if (hit) w.hit = hit
+    if (kill) w.kill = kill
+    if (headshotKill) w.headshotKill = headshotKill
+    if (friendlyHit) w.friendlyHit = friendlyHit
+    if (shieldBreak) w.shieldBreak = shieldBreak
+    if (hit || kill || headshotKill || friendlyHit || shieldBreak) out.set(tag, w)
+  }
+  return out
+}
+
+/** One weapon's two strike takes, as the track plays them: `strike2` is absent for a weapon whose rig has only one. */
+export interface MeleeSwing {
+  strike1: ReloadClip
+  strike2?: ReloadClip
+}
+
+/** The melee swings by weapon tag (`meleeSwingSound.ts`'s `MeleeLibrary`). */
+export type MeleeLibrary = ReadonlyMap<string, MeleeSwing>
+
+/** meleeLibrary builds the track's melee swings for the given weapon tags, each sound at the game's level. */
+export function meleeLibrary(manifest: ReloadManifest, tags: Iterable<string>): MeleeLibrary {
+  const out = new Map<string, MeleeSwing>()
+  for (const tag of tags) {
+    const strikes = manifest.melee?.[tag]
+    const strike1 = strikes?.melee_strike_1
+    if (!strike1 || strike1.sounds.length === 0) continue
+    const strike2 = strikes?.melee_strike_2
+    out.set(tag, { strike1: clipOf(strike1), ...(strike2 && strike2.sounds.length > 0 ? { strike2: clipOf(strike2) } : {}) })
+  }
+  return out
+}
+
+/**
+ * One manifest clip as the track plays it: its length, and each sound's stems at the game's level,
+ * its first take's authored volume plus its bus path (`busPathDb`). The takes of one sound share
+ * their containers' chain; INFERRED that they differ little at the leaf (the first take's own volume
+ * stands for the sound's, as the shot layers do). A take from a manifest before v6 carries no level
+ * and plays at the file's.
+ */
+function clipOf(clip: ReloadManifestClip): ReloadClip {
   return {
     durationMs: clip.durationMs,
-    gainDb: reloadGainDb(levels),
-    sounds: clip.sounds.map((s) => ({ atMs: s.atMs, stems: s.takes.map((t) => takeStem(t.file)) })),
+    sounds: clip.sounds.map((s) => ({ atMs: s.atMs, stems: s.takes.map((t) => takeStem(t.file)), gainDb: (s.takes[0]?.gainDb ?? 0) + busPathDb(s.takes[0]?.busDb), ...(typeof s.takes[0]?.bus === 'string' ? { bus: s.takes[0].bus } : {}), ...reverbOf(s.takes[0]) })),
   }
 }

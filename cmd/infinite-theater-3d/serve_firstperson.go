@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
@@ -98,7 +97,7 @@ func (h serverHandlers) handleFirstPersonFile(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer f.Close()
-	http.ServeContent(w, r, name, time.Time{}, f)
+	serveLibraryContent(w, r, name, info, f)
 }
 
 // handleFirstPersonBuild answers POST /api/first-person/build: it starts or joins the

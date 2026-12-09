@@ -12,16 +12,18 @@
  *    generator draws it (`shieldGenerator3d`: its parameters, curves and hex-grid noise read from
  *    the game at build time): around the impact point, a sphere of the decoded radius (0.1 u
  *    shrinking to 0.05 u) shows the hit color through the hex pattern, at the decoded strength (90
- *    at the impact, ~19 at 0.10 s, 0 at 1 s, through the view's `glowLevel`), pushed out along the
- *    normal by the generator's extrusion; overlapping hits add up. The hits and their rays come from
+ *    at the impact, ~19 at 0.10 s, 0 at 1 s), pushed out along the normal by the generator's
+ *    extrusion; overlapping hits add up. The color is composed with the raw HDR strengths, times
+ *    the shader's exposure term (`shieldExposure`); the view's exposure, bloom and tone map do the
+ *    rest (infinite-library 4a6d686). The hits and their rays come from
  *    the film (`shieldImpacts3d`); the point is where the ray meets the front of the POSED body (a
  *    fixed sample of the skinned vertices, skinned on the CPU at the drawn frame). The game measures
  *    the distance per vertex and interpolates it; the shell measures it per pixel (the same sphere,
  *    without the triangles' facets). A hit with no ray, or with the library's entry not read, is
  *    not drawn: over the whole shell its strength floods the body;
- *  - a recharge draws nothing: the game's recharge generator (`efge` 35694cf3, the effect `effe`
- *    a897ba6a) drives its colors and intensities by GPU functions this build does not read, and
- *    no effect is invented in its place (`ShieldFx.recharge` stays computed for when it is);
+ *  - no recharge look: what the Library first read as the recharge (bipd +0x1624, effe 12ee4054,
+ *    with its sweep efge 673edb15) is the biped's Rez Out effect, the body fading out
+ *    (infinite-library 4a6d686); the shield's own recharge, depleted and break looks are not read yet;
  *  - the overshield keeps its own shell (its ink, paled toward white) drawn over the top.
  *
  * All intensities come from `BodyFxState`, a function of the frame: the shell keeps no state of
@@ -33,9 +35,23 @@ import * as THREE from 'three'
 import type { Allegiance } from '@/lib/replay/filmAllegiance'
 
 import type { EquipFx } from './equip3d'
-import { glowLevel } from './lighting'
-import { constantOf, propertyAt, termColor, type ShieldGenerator, type ShieldHitLook } from './shieldGenerator3d'
+import {
+  colorAt,
+  constantOf,
+  propertyAt,
+  shieldExposure,
+  termColor,
+  type GeneratorColor,
+  type GeneratorProperty,
+  type ShieldGenerator,
+  type ShieldHitLook,
+} from './shieldGenerator3d'
+import { refreshBody } from './bodyCull3d'
+import { drawLate } from './compileReady3d'
+import { eventLive, makeEventShell, makeHealthShell, releaseEventShell, releaseHealthShell, showEventShell, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShell } from './shieldEventShell3d'
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
+import type { TranslocatorScreenPlay } from './translocatorScreen3d'
+import { makeTranslocatorShell, releaseTranslocatorShell, showTranslocatorShell, type TranslocatorShell, type TranslocatorShellPlay } from './translocatorShell3d'
 import type { ShieldFx } from './shields3d'
 
 /** What the shell shows at one frame. */
@@ -47,8 +63,13 @@ export interface BodyFxState {
   phase: number
   /** Ally or enemy as seen by the page's player (the outline and the shell take their color from it). */
   ally: Allegiance
-  /** The team's color (user settings), the neutral ink when there is no team. */
+  /**
+   * The team's effects color (linear): the chosen disposition entry's fx color (user settings), the
+   * neutral ink when there is no team. The shell, its hit, events and recharge take it.
+   */
   teamColor: THREE.Color
+  /** The team's outline color (linear): the entry's outline color, the neutral ink without a team. */
+  outlineColor: THREE.Color
   /** The overshield's ink (green paled toward white). */
   overshieldColor: THREE.Color
   /** The camo reflection's ink. */
@@ -57,7 +78,20 @@ export interface BodyFxState {
   shieldHit: ShieldHitLook | null
   /** The hits on the shield at this frame, the youngest first (`shieldImpacts3d`). */
   impacts: readonly ShieldImpact[]
+  /** The shield event playing at this frame (break, recharge, overshield, despawn), null for none. */
+  shieldEvent: ShieldEventPlay | null
+  /** The Quantum Translocator's carrier shell at this frame (`translocatorShell3d`), null or absent for none. */
+  transloc?: TranslocatorShellPlay | null
+  /** The translocator's screen effect over this player's own view (`translocatorScreen3d`), null or absent for none. */
+  translocScreen?: TranslocatorScreenPlay | null
+  /**
+   * The biped's health pass at this frame (`shieldEventShell3d`, `HealthPlay`): its effect scales
+   * from the shield; null or absent for none (no library entry, or a full or empty shield).
+   */
+  health?: HealthPlay | null
 }
+
+const WHITE_TEAM = new THREE.Color(1, 1, 1)
 
 /** No hit. */
 export const NO_IMPACTS: readonly ShieldImpact[] = []
@@ -67,6 +101,12 @@ export interface BodyShell {
   material: THREE.ShaderMaterial
   /** The body's sample points (built on the first hit). */
   samples: BodySamples | null
+  /** The shield events' pass (`shieldEventShell3d`). */
+  event: ShieldEventShell
+  /** The translocator's carrier shell pass (`translocatorShell3d`). */
+  transloc: TranslocatorShell
+  /** The biped's health pass (`showHealthShell`). */
+  health: HealthShell
 }
 
 /**
@@ -142,7 +182,9 @@ uniform vec3 uFlatCol;
 uniform vec3 uCenterCol;
 uniform vec3 uPlasmaEdgeCol;
 uniform vec3 uHitCol;
-// The hits: impact point (world) and radius, and strength (glowLevel of the hit intensity).
+// The generator's exposure term (shieldExposure).
+uniform float uExposure;
+// The hits: impact point (world) and radius, and strength (the hit intensity, raw).
 uniform vec4 uImpacts[${MAX_SHIELD_IMPACTS}];
 uniform float uImpactGlow[${MAX_SHIELD_IMPACTS}];
 uniform int uImpactCount;
@@ -162,18 +204,23 @@ float hexDist(vec2 p) {
 float band(float nv, vec4 b) {
   return clamp(min(b.z * (nv - b.x), b.w * (nv - b.y)), 0.0, 1.0);
 }
+float spow(float b, float e) {
+  return b <= 0.0 ? 0.0 : pow(b, e);
+}
+
 vec3 generator() {
   float nv = vFacing;
   float e = band(nv, uEdgeBand);
   float edge = e * e * e * e;
   float pmask = band(nv, uPlasmaBand);
   float s = uPhase * uPlasmaShape.y;
-  vec2 uv1 = vUv * uPlasmaShape.x * uNoiseScale.xy + s * vec2(1.0 / 24.0, 1.0 / 26.0);
-  vec2 uv2 = vUv * uPlasmaShape.x * uNoiseScale.zw + s * vec2(-1.0 / 22.0, 1.0 / 34.0);
-  float p1 = pow(max(texture2D(uNoise1, uv1).r, 1e-6), uPlasma.y) * uPlasma.x;
-  float p2 = pow(max(texture2D(uNoise2, uv2).r, 1e-6), uPlasma.w) * uPlasma.z;
+  vec2 uv1 = vUv * uPlasmaShape.x * uNoiseScale.xy + s * vec2(1.0 / 12.0, 1.0 / 13.0);
+  vec2 uv2 = vUv * uPlasmaShape.x * uNoiseScale.zw + s * vec2(-1.0 / 11.0, 1.0 / 17.0);
+  // The game's pow keeps a black base at exactly 0 (f863791a:606-608; shieldEventShell3d's spow).
+  float p1 = spow(texture2D(uNoise1, uv1).r, uPlasma.y) * uPlasma.x;
+  float p2 = spow(texture2D(uNoise2, uv2).r, uPlasma.w) * uPlasma.z;
   float plasma = 0.0;
-  if (uBlendMode == 0) plasma = pow(max(clamp(1.0 - abs(p1 - p2), 0.0, 1.0), 1e-6), mix(uPlasmaShape.z, uPlasmaShape.w, pmask));
+  if (uBlendMode == 0) plasma = spow(clamp(1.0 - abs(p1 - p2), 0.0, 1.0), mix(uPlasmaShape.z, uPlasmaShape.w, pmask));
   else if (uBlendMode == 1) plasma = clamp(p1 + p2, 0.0, 1.0);
   else if (uBlendMode == 2) plasma = clamp(p1 - p2, 0.0, 1.0);
   else if (uBlendMode == 3) plasma = clamp(p1 * p2, 0.0, 1.0);
@@ -198,7 +245,8 @@ void main() {
   vec2 gv = dot(a, a) < dot(b, b) ? a : b;
   float line = 1.0 - smoothstep(0.0, 0.07, 0.5 - hexDist(gv));
 
-  vec3 col = uGen > 0.5 ? generator() : vec3(0.0);
+  // The generator's HDR color times its exposure term; the output pass exposes and tone maps it.
+  vec3 col = uGen > 0.5 ? generator() * uExposure : vec3(0.0);
   // The overshield: a continuous shell, brighter at the edge, that the grid barely breathes through.
   float breathe = 0.85 + 0.15 * sin(uPhase * 3.0 + vRest.y * 20.0);
   col += uOvershieldColor * uOvershield * (0.14 + 0.55 * rim) * (0.7 + 0.3 * line) * breathe;
@@ -213,6 +261,12 @@ void main() {
  * The shell's meshes carry `userData.noOutline`: the team outline does not trace them.
  */
 export function makeShell(root: THREE.Object3D): BodyShell {
+  // The events' pass first: it doubles the body's own meshes, not this shell's.
+  const event = makeEventShell(root)
+  // The translocator's shell too (its doubles carry noOutline: the other passes skip them).
+  const transloc = makeTranslocatorShell(root)
+  // The biped's health pass: hidden, in the scene before the warm-up (one program with the events').
+  const health = makeHealthShell(root)
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -240,6 +294,7 @@ export function makeShell(root: THREE.Object3D): BodyShell {
       uImpacts: { value: Array.from({ length: MAX_SHIELD_IMPACTS }, () => new THREE.Vector4()) },
       uImpactGlow: { value: new Array<number>(MAX_SHIELD_IMPACTS).fill(0) },
       uImpactCount: { value: 0 },
+      uExposure: { value: 1 },
     },
     transparent: true,
     blending: THREE.AdditiveBlending,
@@ -250,9 +305,14 @@ export function makeShell(root: THREE.Object3D): BodyShell {
     polygonOffsetUnits: -2,
     toneMapped: false,
   })
+  // The exposure term reads the renderer's exposure, known only at draw time.
+  material.onBeforeRender = (renderer) => {
+    material.uniforms.uExposure.value = shieldExposure(material.userData.exposureAmount ?? 1, renderer.toneMappingExposure)
+  }
   const sources: THREE.SkinnedMesh[] = []
   root.traverse((o) => {
-    if (o instanceof THREE.SkinnedMesh) sources.push(o)
+    // The body's own meshes (the events' pass carries noOutline).
+    if (o instanceof THREE.SkinnedMesh && !o.userData.noOutline) sources.push(o)
   })
   const meshes = sources.map((src) => {
     const shell = new THREE.SkinnedMesh(src.geometry, material)
@@ -267,16 +327,77 @@ export function makeShell(root: THREE.Object3D): BodyShell {
     shell.bind(src.skeleton, src.bindMatrix)
     return shell
   })
-  return { meshes, material, samples: null }
+  // The shell's meshes follow the body's culling sphere (`bodyCull3d`).
+  refreshBody(root)
+  return { meshes, material, samples: null, event, transloc, health }
+}
+
+/** The impact's look the shells are drawn with at load (`setShellWarmLook`), null until known. */
+let warmLook: ShieldHitLook | null = null
+
+/** setShellWarmLook: the impact's look (its noise textures in) the warm-up and a remade shell's draw-once use. */
+export function setShellWarmLook(look: ShieldHitLook | null): void { warmLook = look }
+
+/**
+ * withShellsLit draws `render` with `shells` shown in the state a film's first lit frame draws
+ * them in: the impact generator on with its noise textures bound (one hit), the overshield and
+ * the camo on. Everything is back off after (the noise textures stay bound: `showShell` sets them
+ * again before any lit frame). The program is the same in every state; the draw state is what the
+ * first real draw would otherwise meet unwarmed (Aquarius 0:08, wmxaeg9fe45ks-3: 593 ms).
+ */
+export function withShellsLit(shells: readonly BodyShell[], render: () => void): void {
+  const look = warmLook
+  const visible = shells.map((s) => s.meshes.map((m) => m.visible))
+  try {
+    for (const s of shells) {
+      const u = s.material.uniforms
+      u.uOvershield.value = 1
+      u.uCamo.value = 1
+      if (look) {
+        setGenerator(s.material, look, WHITE_TEAM, null)
+        ;(u.uImpacts.value as THREE.Vector4[])[0].set(0, 0, 0, 0.1)
+        ;(u.uImpactGlow.value as number[])[0] = 1
+        u.uImpactCount.value = 1
+        u.uGen.value = 1
+      }
+      for (const m of s.meshes) m.visible = true
+    }
+    render()
+  } finally {
+    shells.forEach((s, i) => {
+      const u = s.material.uniforms
+      u.uOvershield.value = 0
+      u.uCamo.value = 0
+      u.uImpactCount.value = 0
+      u.uGen.value = 0
+      u.uExtrude.value = 0
+      s.meshes.forEach((m, k) => { m.visible = visible[i][k] })
+    })
+  }
+}
+
+/**
+ * drawShellOnce draws a shell made after the warm-up (an outfit landing late, `wearSpartan`) once,
+ * lit and hidden from view, through the scene's draw-once (`drawLate`), so its first lit frame
+ * meets a built draw state. Call once its programs are linked. False with no live scene.
+ */
+export function drawShellOnce(shell: BodyShell): boolean {
+  let drawn = false
+  withShellsLit([shell], () => { drawn = drawLate(shell.meshes) })
+  return drawn
 }
 
 /** releaseShell removes the shell and disposes its material (the geometry belongs to the source). */
 export function releaseShell(shell: BodyShell): void {
   for (const m of shell.meshes) m.removeFromParent()
   shell.material.dispose()
+  releaseEventShell(shell.event)
+  releaseTranslocatorShell(shell.transloc)
+  releaseHealthShell(shell.health)
+  refreshBody(shell.event.root)
 }
 
-// The lit hits of the frame (`litImpacts`): their strength (glowLevel) and radius, by index into `fx.impacts`.
+// The lit hits of the frame (`litImpacts`): their raw strength and radius, by index into `fx.impacts`.
 const HIT_GLOW = new Array<number>(MAX_SHIELD_IMPACTS).fill(0)
 const HIT_RADIUS = new Array<number>(MAX_SHIELD_IMPACTS).fill(0)
 const HIT_INDEX = new Array<number>(MAX_SHIELD_IMPACTS).fill(0)
@@ -297,7 +418,7 @@ export function litImpacts(g: ShieldGenerator, impacts: readonly ShieldImpact[])
     const intensity = propertyAt(g.hitIntensity, x)
     const radius = propertyAt(g.hitRadius, x)
     if (intensity === null || radius === null || !(intensity > 0) || !(radius > 0)) continue
-    HIT_GLOW[n] = glowLevel(intensity)
+    HIT_GLOW[n] = intensity
     HIT_RADIUS[n] = radius
     HIT_INDEX[n] = i
     n++
@@ -313,13 +434,20 @@ export function shellLit(fx: BodyFxState): boolean {
 
 /** showShell sets the frame's intensities `fx` on the shell, or turns it off (null, or nothing lit). */
 export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
+  showEventShell(shell.event, fx?.shieldEvent ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
+  showTranslocatorShell(shell.transloc, fx?.transloc ?? null)
+  showHealthShell(shell.health, fx?.health ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   const on = fx !== null && shellLit(fx)
   for (const m of shell.meshes) m.visible = on
   if (!on || !fx) return
   const u = shell.material.uniforms
   u.uPhase.value = fx.phase
+  // The pickup's own decoded look (shieldEventShell3d, the weapon library's `overshield` event) is
+  // the game's effect for this instant; this shell's own invented continuous shimmer (not read from
+  // game data) stands aside while it plays, rather than stacking an un-decoded guess on top of it.
+  const overshieldEventLive = fx.shieldEvent !== null && fx.shieldEvent.look.name === 'overshield' && eventLive(fx.shieldEvent)
   ;(u.uOvershieldColor.value as THREE.Color).copy(fx.overshieldColor)
-  u.uOvershield.value = fx.equip.overshield
+  u.uOvershield.value = overshieldEventLive ? 0 : fx.equip.overshield
   ;(u.uCamoColor.value as THREE.Color).copy(fx.camoColor)
   u.uCamo.value = fx.equip.camo
   showImpact(shell, fx)
@@ -403,7 +531,7 @@ export function frontPoint(world: Float32Array, count: number, o: THREE.Vector3,
 
 const POINT = new THREE.Vector3()
 
-/** showImpact sets the impact generator's uniforms: its hits, or off (no generator, no lit hit). */
+/** showImpact sets the generator's uniforms: the impact generator's hits, else off. */
 function showImpact(shell: BodyShell, fx: BodyFxState): void {
   const u = shell.material.uniforms
   const look = fx.shieldHit
@@ -427,8 +555,25 @@ function showImpact(shell: BodyShell, fx: BodyFxState): void {
   u.uGen.value = n > 0 ? 1 : 0
   u.uExtrude.value = 0
   if (!look || n === 0) return
+  setGenerator(shell.material, look, fx.teamColor, null)
+}
+
+const OWN = new THREE.Color()
+const FLAT = new THREE.Color()
+
+/**
+ * setGenerator: the generator's bands, noise, plasma, color terms and exposure. `input` is the
+ * system age its function properties read; null reads only constants, a function property drawing
+ * 0 (the impact: its only functions are the hit's intensity and radius, set per hit).
+ */
+function setGenerator(material: THREE.ShaderMaterial, look: ShieldHitLook, team: THREE.Color, input: number | null): void {
+  const u = material.uniforms
   const g = look.gen
-  u.uExtrude.value = constantOf(g.extrusionDistance, 0)
+  material.userData.exposureAmount = g.exposureAmount
+  const at = (p: GeneratorProperty) => (input === null ? constantOf(p, 0) : propertyAt(p, input) ?? 0)
+  const table = g.colors ?? []
+  const own = (c: GeneratorColor | undefined) => (c ? colorAt(c, table, input ?? 0, OWN) : null)
+  u.uExtrude.value = at(g.extrusionDistance)
   u.uNoise1.value = look.noise1
   u.uNoise2.value = look.noise2
   ;(u.uEdgeBand.value as THREE.Vector4).set(g.edgeOuterFadeRadius, g.edgeInnerFadeRadius, g.edgeScaleOuter, g.edgeScaleInner)
@@ -437,12 +582,11 @@ function showImpact(shell: BodyShell, fx: BodyFxState): void {
   ;(u.uPlasma.value as THREE.Vector4).set(g.plasma0Intensity, g.plasma0Sharpness, g.plasma1Intensity, g.plasma1Sharpness)
   ;(u.uPlasmaShape.value as THREE.Vector4).set(g.plasmaTileScale, g.plasmaScrollSpeed, g.plasmaCenterSharpness, g.plasmaEdgeSharpness)
   u.uBlendMode.value = g.noiseBlendMode
-  const team = fx.teamColor
-  // A function-driven intensity other than the hit's is not drawn (none is, on the shield impact:
-  // all are constants of 0). The hit's color is its slot's; its strength is per hit (uImpactGlow).
-  termColor(g, g.edgeColorMode, constantOf(g.edgeGlowIntensity, 0), team, u.uEdgeCol.value as THREE.Color)
-  termColor(g, g.plasmaCenterColorMode, constantOf(g.plasmaCenterIntensity, 0), team, u.uCenterCol.value as THREE.Color)
-  termColor(g, g.plasmaEdgeColorMode, constantOf(g.plasmaEdgeIntensity, 0), team, u.uPlasmaEdgeCol.value as THREE.Color)
-  termColor(g, g.hitColorMode, 1, team, u.uHitCol.value as THREE.Color)
-  termColor(g, g.flatColorMode, constantOf(g.flatColorIntensity, 0), team, u.uFlatCol.value as THREE.Color)
+  // The hit's color is its slot's (or its own, slot 0); its strength is per hit (uImpactGlow). The
+  // flat term's own color is the generator's flatColor.
+  termColor(g, g.edgeColorMode, at(g.edgeGlowIntensity), team, u.uEdgeCol.value as THREE.Color, own(g.edgeGlowColor))
+  termColor(g, g.plasmaCenterColorMode, at(g.plasmaCenterIntensity), team, u.uCenterCol.value as THREE.Color, own(g.plasmaColor))
+  termColor(g, g.plasmaEdgeColorMode, at(g.plasmaEdgeIntensity), team, u.uPlasmaEdgeCol.value as THREE.Color, own(g.plasmaEdgeColor))
+  termColor(g, g.hitColorMode, 1, team, u.uHitCol.value as THREE.Color, own(g.impactColor))
+  termColor(g, g.flatColorMode, at(g.flatColorIntensity), team, u.uFlatCol.value as THREE.Color, FLAT.fromArray(g.flatColor))
 }

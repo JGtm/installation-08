@@ -23,6 +23,14 @@ import (
 // est fait UNE fois par l'appelant et ses enregistrements servent aux trois calques qui en
 // dependent (score, identite des slots, actions d'objectif).
 type ScoreInput struct {
+	// NoTeams (LOCAL-CHANGE, infinite-theater-3d): the film declares no team (every team designator
+	// it writes is "no team", FFA). No team curve is published, and the low statborg slots that a
+	// team game gives its teams (6, 8) are read as the players they are.
+	NoTeams bool
+	// Slots (LOCAL-CHANGE, infinite-theater-3d): the statborg slot -> player (xuid or bid) map the
+	// caller already resolved (internal/build livekills.go: the hit on the life that ends at each
+	// deaths step). Set, it replaces the totals bridge for a single-round film.
+	Slots map[int]string
 	// Records sont les enregistrements d'entite du film (objectives.StatRecordsCtx).
 	Records []types.StatRecord
 	// Lines sont les lignes de match des joueurs (`match_participants`) : le triplet
@@ -188,21 +196,27 @@ func assembleScoreTimeline(in *ScoreInput, deaths []types.Death, c scoreClock,
 		return nil, nil, nil
 	}
 	recs := in.Records
-	teamScore := loadScoreSeries(recs, objectives.ModeScoreComponent(), true, c.cons)
-	teamFrags := loadScoreSeries(recs, objectives.KillsComponent(), true, c.cons)
+	var teamScore, teamFrags scoreSeriesSet
+	if !in.NoTeams {
+		teamScore = loadScoreSeries(recs, objectives.ModeScoreComponent(), true, c.cons)
+		teamFrags = loadScoreSeries(recs, objectives.KillsComponent(), true, c.cons)
+	}
 	playerFrags := loadScoreSeries(recs, objectives.KillsComponent(), false, c.cons)
 	// L'identite PLATE par TOTAUX reste la source de la preuve (b) d'identite des CAMPS
 	// (`resolveTeamIdentity`) : les courbes d'equipe ne bougent pas. En MONO-MANCHE elle nomme
 	// aussi les joueurs (le slot n'est pas reattribue) ; en MULTI-MANCHE, `buildPlayerScores`
 	// passe par l'identite PAR MANCHE (les instants de mort). Cf. buildPlayerScores.
 	identity := objectives.SlotIdentityFrom(recs, in.Lines, c.cons)
+	if len(in.Slots) > 0 {
+		identity = in.Slots
+	}
 
 	slots := teamSlotsOf(teamScore, teamFrags)
 	teamID, method := resolveTeamIdentity(in, slots, teamScore, teamFrags, playerFrags, identity)
 
 	tl := &ScoreTimeline{
 		Teams:   buildTeamScores(slots, teamScore, teamID, c),
-		Players: buildPlayerScores(recs, identity, in.Lines, deaths, c),
+		Players: buildPlayerScores(recs, identity, in.Lines, deaths, c, in.NoTeams),
 	}
 	tl.TargetScore = publishableTarget(in.TargetScore, slots, teamScore, len(tl.Teams))
 	var threshold *holdThresholdReading

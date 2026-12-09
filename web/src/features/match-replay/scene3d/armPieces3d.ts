@@ -20,6 +20,7 @@ import { api, API_BASE_URL } from '@/lib/api/client'
 import { darkMetalFallback } from './fallbackMetal3d'
 import { fetchMesh } from './meshFetch'
 import { rawMaps } from './armorLibrary3d'
+import { filterAnisotropically } from './specularAA3d'
 import { isArmMaterial, paintArmMaterial } from './firstPersonArms3d'
 import { ARMURE_NEUTRE, RUGOSITE_ARMURE_NEUTRE } from './armorMaterial3d'
 import { withKtx2 } from './ktx2Textures3d'
@@ -101,6 +102,8 @@ export function attachPiece(piece: THREE.Object3D, rigRoot: THREE.Object3D): THR
     const mesh = new THREE.SkinnedMesh(o.geometry, o.material)
     mesh.bind(skeleton, o.bindMatrix.clone())
     mesh.frustumCulled = false
+    // Takes the sun's shadow as the rig it rides on does (`firstPersonArms3d.loadRig`).
+    mesh.receiveShadow = true
     result.push(mesh)
   })
   if (missing.size) {
@@ -176,6 +179,8 @@ export class ArmPieces3d {
         if (!(object instanceof THREE.Mesh)) return
         if (object instanceof THREE.SkinnedMesh) object.frustumCulled = false
         for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+          // The map's sampler (MAP_ANISOTROPY), set before the first upload: three defaults to 1.
+          filterAnisotropically(material)
           if (!isArmMaterial(material)) { darkMetalFallback(material); continue }
           material.color.setRGB(ARMURE_NEUTRE, ARMURE_NEUTRE, ARMURE_NEUTRE)
           material.roughness = RUGOSITE_ARMURE_NEUTRE

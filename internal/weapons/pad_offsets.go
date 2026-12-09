@@ -73,6 +73,12 @@ type PadOffset struct {
 // object): its render model's first `weapon_pad_offset` instance. A key whose model or marker cannot
 // be read is left out (the view keeps its own pose for it).
 func readPadOffsets(ctx context.Context, a *himap.Arsenal, keys []string) map[string]PadOffset {
+	return readModelMarker(ctx, a, keys, markerWeaponPadOffset)
+}
+
+// readModelMarker reads marker `marker` of each model key's object: its render model's first
+// instance of it, in model space (GLB axes). A key whose model or marker cannot be read is left out.
+func readModelMarker(ctx context.Context, a *himap.Arsenal, keys []string, marker uint32) map[string]PadOffset {
 	out := map[string]PadOffset{}
 	for _, key := range keys {
 		id, err := parseKey(key)
@@ -83,10 +89,10 @@ func readPadOffsets(ctx context.Context, a *himap.Arsenal, keys []string) map[st
 		if !ok {
 			continue
 		}
-		ms, err := a.MarqueursDuModele(mode, map[uint32]bool{markerWeaponPadOffset: true})
+		ms, err := a.MarqueursDuModele(mode, map[uint32]bool{marker: true})
 		if err != nil || len(ms) == 0 {
 			if err != nil {
-				slog.DebugContext(ctx, "pad offset unreadable", "key", key, "err", err)
+				slog.DebugContext(ctx, "model marker unreadable", "key", key, "marker", fmt.Sprintf("%08x", marker), "err", err)
 			}
 			continue
 		}

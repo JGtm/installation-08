@@ -34,7 +34,7 @@ func TestSondeCouches(t *testing.T) {
 	parMat := map[uint32]int{}
 	var avecUV [NJeuxUV]int
 	tris := 0
-	ParcourtInstances(context.Background(), idx, bsp, func(m *Mesh, in Instance, decor, horsPasse bool) {
+	ParcourtInstances(context.Background(), idx, bsp, false, func(m *Mesh, in Instance, decor, horsPasse bool) {
 		if decor || horsPasse {
 			return
 		}

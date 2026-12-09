@@ -72,6 +72,34 @@ func (t tireursParPlace) tireur(place, fr int) (int, bool) {
 	return trouve, trouve != place
 }
 
+// LOCAL-CHANGE (infinite-theater-3d): occupantA returns the player index of the UNIQUE occupant of
+// the place at the frame, false when no single occupant covers it. Unlike [tireur] it does NOT fall
+// back to the place itself: a control command needs a real player, and the place is not one.
+func (t tireursParPlace) occupantA(place, fr int) (int, bool) {
+	trouve, n := 0, 0
+	for _, o := range t[place] {
+		if presenceCouvre(o.presence, fr) {
+			trouve = o.index
+			n++
+		}
+	}
+	return trouve, n == 1
+}
+
+// LOCAL-CHANGE (infinite-theater-3d): placeDe returns the place occupant `pi` holds at the frame,
+// the smallest one if it held two, so the answer does not depend on the map walk.
+func (t tireursParPlace) placeDe(pi, fr int) (int, bool) {
+	trouve, ok := 0, false
+	for place, os := range t {
+		for _, o := range os {
+			if o.index == pi && presenceCouvre(o.presence, fr) && (!ok || place < trouve) {
+				trouve, ok = place, true
+			}
+		}
+	}
+	return trouve, ok
+}
+
 // presenceCouvre dit si une presence couvre la frame, jusqu a sa borne d affichage.
 func presenceCouvre(ivs []PresenceInterval, fr int) bool {
 	for _, iv := range ivs {

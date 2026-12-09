@@ -34,6 +34,9 @@ type Take struct {
 	Bank     string
 	Event    uint32
 	MediaIDs []uint32
+	// Bus is the output bus of the event's first media (wwise.BusPath.Bus: the nearest
+	// OverrideBusId of its node chain), 0 when none names one.
+	Bus uint32
 }
 
 // Line is a vocalization of the announcer and its takes.
@@ -108,33 +111,55 @@ func HasPackages(dir string) bool {
 	return false
 }
 
-// EnglishFolderName is the game's language folder this build prefers whenever it holds an
-// announcer package.
+// EnglishFolderName is the game's language folder this build prefers, among folders equally
+// complete, when the caller names no other.
 const EnglishFolderName = "English(US)"
 
+// MainPackage is the announcer's base package, the one that holds most of its lines (39 MB of
+// the English install's 22 announcer packages; the others are per-mode and patch siblings). A
+// language folder holding it has the voice language installed; one holding only siblings does
+// not.
+const MainPackage = "sb_001_vo_ai_mp_announcer.pck"
+
+// HasMainPackage reports whether a language folder holds the announcer's base package.
+func HasMainPackage(dir string) bool {
+	st, err := os.Stat(filepath.Join(dir, MainPackage))
+	return err == nil && !st.IsDir()
+}
+
 // DiscoverLanguage picks the language folder under soundRoot (announcer.SoundRoot's result,
-// the game's Content\Sound\win) to read the announcer from. An install can hold voice packages
-// for any single language, not necessarily English — the install this was built against only
-// has English(US); a tester's report showed an install with only French(France), which failed
-// outright because the caller always asked for English(US) by name.
+// the game's Sound\win) to read the announcer from. Every install keeps a folder per language
+// with the 16 front-end voice packages (confirmed on an English install: each other language
+// folder holds exactly those 16), and only the installed voice language holds the announcer's
+// packages. A tester with a French install failed on the first line ("media ... is in no
+// package and no bank"): the folder read did not hold the base package.
 //
-// Choice order: EnglishFolderName when it holds an announcer package; otherwise every other
-// language folder under soundRoot that holds one, picked deterministically (sorted by folder
-// name, so the same install always picks the same language). An install with no announcer
-// package in any language folder is an error naming every folder searched.
-func DiscoverLanguage(ctx context.Context, soundRoot string) (name, dir string, err error) {
+// Choice order: preferred (the game's own language setting when the caller could read it, else
+// the language the caller asked for) when it holds MainPackage; otherwise any folder holding
+// MainPackage, English(US) first, then by name; otherwise (no folder holds the base package) the
+// folder with the most announcer package bytes, so whatever lines are there still build. An
+// install with no announcer package in any language folder is an error naming every folder
+// searched.
+func DiscoverLanguage(ctx context.Context, soundRoot, preferred string) (name, dir string, err error) {
 	entries, err := os.ReadDir(soundRoot)
 	if err != nil {
 		return "", "", fmt.Errorf("announcer: %w", err)
 	}
-	var all, withAnnouncer []string
+	var all, withAnnouncer, withMain []string
+	size := map[string]int64{}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		all = append(all, e.Name())
-		if HasPackages(filepath.Join(soundRoot, e.Name())) {
-			withAnnouncer = append(withAnnouncer, e.Name())
+		d := filepath.Join(soundRoot, e.Name())
+		if !HasPackages(d) {
+			continue
+		}
+		withAnnouncer = append(withAnnouncer, e.Name())
+		size[e.Name()] = announcerBytes(d)
+		if HasMainPackage(d) {
+			withMain = append(withMain, e.Name())
 		}
 	}
 	if len(withAnnouncer) == 0 {
@@ -142,15 +167,55 @@ func DiscoverLanguage(ctx context.Context, soundRoot string) (name, dir string, 
 		return "", "", fmt.Errorf("announcer: no announcer package in any language folder under %s (searched %s)", soundRoot, strings.Join(all, ", "))
 	}
 	sort.Strings(withAnnouncer)
-	picked := withAnnouncer[0]
-	for _, n := range withAnnouncer {
-		if n == EnglishFolderName {
+	sort.Strings(withMain)
+	picked := ""
+	switch {
+	case preferred != "" && contains(withMain, preferred):
+		picked = preferred
+	case len(withMain) > 0:
+		picked = withMain[0]
+		if contains(withMain, EnglishFolderName) {
 			picked = EnglishFolderName
-			break
+		}
+	default:
+		picked = withAnnouncer[0]
+		for _, n := range withAnnouncer {
+			if size[n] > size[picked] {
+				picked = n
+			}
+		}
+		slog.WarnContext(ctx, "no language folder holds the announcer's base package; reading the folder with the most announcer packages, lines it lacks are skipped",
+			"base", MainPackage, "language", picked, "installed", withAnnouncer)
+	}
+	slog.InfoContext(ctx, "announcer language chosen", "language", picked, "preferred", preferred, "withBasePackage", withMain, "withAnyAnnouncerPackage", withAnnouncer)
+	return picked, filepath.Join(soundRoot, picked), nil
+}
+
+// announcerBytes is the total size of a language folder's announcer packages.
+func announcerBytes(dir string) int64 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var n int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".pck") || !packIsAnnouncer(e.Name()) {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			n += info.Size()
 		}
 	}
-	slog.InfoContext(ctx, "announcer language chosen", "language", picked, "installed", withAnnouncer)
-	return picked, filepath.Join(soundRoot, picked), nil
+	return n
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // readPacks parses the announcer packages of a language folder and returns the bank ids their
@@ -303,7 +368,8 @@ func soundTake(data []byte, banks map[uint32]*namedBank) (Take, bool) {
 		for o := 0; o+4 <= len(body); o += 4 {
 			ev := binary.LittleEndian.Uint32(body[o:])
 			if media := nb.bank.EventMedia(ev); len(media) > 0 {
-				return Take{Bank: nb.name, Event: ev, MediaIDs: media}, true
+				bus := nb.bank.EventMediaMix(ev)[media[0]].Path.Bus
+				return Take{Bank: nb.name, Event: ev, MediaIDs: media, Bus: bus}, true
 			}
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -58,9 +59,21 @@ func urlForAddr(addr string) string {
 // else.
 func appWindowURL(base, version string) string {
 	if version == "" {
-		return base + "/"
+		return base + "/" + appStartRoute
 	}
-	return base + "/?v=" + url.QueryEscape(version)
+	return base + "/?v=" + url.QueryEscape(version) + appStartRoute
+}
+
+// appStartRoute is the hash route the opened UI starts on (`serve --match <id>`, or a plain
+// launch `hindsight --match <id>`): "#/matches/<id>", or "" for the home screen.
+var appStartRoute string
+
+// startRoute is the hash route of a launch's --match (already checked by parseServeFlags).
+func startRoute(match string) string {
+	if match == "" {
+		return ""
+	}
+	return "#/matches/" + match
 }
 
 // openOnListen opens the browser on the server's address once it starts listening. It
@@ -78,7 +91,7 @@ func openOnListen(ctx context.Context, addr string) {
 			return
 		default:
 		}
-		if err := openBrowser(url); err != nil {
+		if err := openBrowser(url + "/" + appStartRoute); err != nil {
 			slog.Warn("could not open the browser", "err", err)
 		}
 	}()
@@ -88,28 +101,31 @@ func openOnListen(ctx context.Context, addr string) {
 const existingCopyTimeout = 2 * time.Second
 
 // isRunningCopy reports whether the server answering on addr is this program (its
-// /api/health answers 200 with ok "true"; any other program holding the port fails it) and
-// whether that copy serves the viewer. A copy older than the "viewer" field counts as
-// serving it, as every packaged build does.
-func isRunningCopy(addr string) (running, viewer bool) {
+// /api/health answers 200 with ok "true"; any other program holding the port fails it),
+// whether that copy serves the viewer, and the version and commit it reports. A copy older
+// than the "viewer" field counts as serving it, as every packaged build does; one older than
+// the "commit" field reports none.
+func isRunningCopy(addr string) runningCopy {
 	base := urlForAddr(addr)
 	if base == "" {
-		return false, false
+		return runningCopy{}
 	}
 	client := http.Client{Timeout: existingCopyTimeout}
 	resp, err := client.Get(base + "/api/health")
 	if err != nil {
-		return false, false
+		return runningCopy{}
 	}
 	defer resp.Body.Close()
 	var health struct {
-		OK     string `json:"ok"`
-		Viewer string `json:"viewer"`
+		OK      string `json:"ok"`
+		Viewer  string `json:"viewer"`
+		Version string `json:"version"`
+		Commit  string `json:"commit"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&health) != nil {
-		return false, false
+		return runningCopy{}
 	}
-	return health.OK == "true", health.Viewer != "false"
+	return runningCopy{running: health.OK == "true", viewer: health.Viewer != "false", version: health.Version, commit: health.Commit}
 }
 
 // openWindowUI opens a launch's UI on the server's address: the app window in window
@@ -129,7 +145,7 @@ func openWindowUI(ui, addr string) bool {
 			return true
 		}
 	}
-	if err := openBrowser(url); err != nil {
+	if err := openBrowser(url + "/" + appStartRoute); err != nil {
 		slog.Warn("could not open the browser", "err", err)
 	}
 	return false
@@ -140,14 +156,20 @@ func openWindowUI(ui, addr string) bool {
 // launch's UI (the app window in window mode, the default browser in browser mode) on
 // that copy and reports no error, so a second double-click exits cleanly. A copy without
 // the viewer (a development server) or anything else holding the address returns an error
-// naming the way out, and no UI opens on a page that 404s.
+// naming the way out, and no UI opens on a page that 404s. A copy of a different build
+// (buildguard.go) gets no UI either: the launch says which build is running and exits.
 func openOnExisting(addr string, listenErr error, ui string) error {
-	running, viewer := isRunningCopy(addr)
-	if !running {
+	running := isRunningCopy(addr)
+	if !running.running {
 		return fmt.Errorf("listen %s: %w", addr, listenErr)
 	}
-	if !viewer {
+	if !running.viewer {
 		return fmt.Errorf("%s is held by another copy of this program that does not serve the viewer (a development server); stop it, or start this one with --addr 127.0.0.1:<another port>", addr)
+	}
+	if own := ownCommit(); differentBuild(running, own) {
+		text := buildMismatchText(running, Version, own)
+		showBuildMismatch(text)
+		return fmt.Errorf("another build is already running on %s: %s", addr, strings.ReplaceAll(text, "\n\n", " "))
 	}
 	slog.Info("already running, opening the UI on the existing server", "addr", addr)
 	openWindowUI(ui, addr)

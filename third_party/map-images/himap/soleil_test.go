@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// soleilRecharge : la direction attendue pour Recharge (angle horaire 0, latitude 28, azimut
-// 250, saison 0), l'ancre de la convention de DirectionSoleil.
-var soleilRecharge = [3]float64{-0.0753, 0.0274, 0.9968}
+// soleilRecharge: the expected direction for Recharge (latitude 28, azimut 250): yaw 340,
+// elevation 62, matched against the game's Control Room (LOCAL-CHANGE, onyx).
+var soleilRecharge = [3]float64{0.4412, -0.1606, 0.8829}
 
 func procheDe(a, b [3]float64, tol float64) bool {
 	for k := range a {
@@ -38,47 +38,37 @@ func enregistrementSoleil(drapeaux uint16, couleur [3]float32, intensite, heure,
 }
 
 func TestDirectionSoleilRecharge(t *testing.T) {
-	d := DirectionSoleil(0, 28, 250, 0)
-	if !procheDe(d, soleilRecharge, 0.01) {
-		t.Fatalf("Recharge : %v, attendu %v", d, soleilRecharge)
+	d := DirectionSoleil(28, 250)
+	if !procheDe(d, soleilRecharge, 0.001) {
+		t.Fatalf("Recharge: %v, want %v", d, soleilRecharge)
 	}
 	if n := math.Sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]); math.Abs(n-1) > 1e-9 {
-		t.Fatalf("norme %v", n)
+		t.Fatalf("norm %v", n)
 	}
 }
 
-// TestDirectionSoleilRechargeAngles : au sens de la visionneuse (atan2(y, x), asin(z)),
-// Recharge vaut azimut 160, elevation 85,44.
+// TestDirectionSoleilRechargeAngles: in the viewer's sense (atan2(y, x), asin(z)), Recharge is
+// yaw 340 (-20), elevation 62: Forge's yaw 250 + 90 and its pitch 28 counted from the zenith.
 func TestDirectionSoleilRechargeAngles(t *testing.T) {
-	d := DirectionSoleil(0, 28, 250, 0)
+	d := DirectionSoleil(28, 250)
 	az := math.Atan2(d[1], d[0]) * 180 / math.Pi
 	el := math.Asin(d[2]) * 180 / math.Pi
-	if math.Abs(az-160) > 0.01 || math.Abs(el-85.44) > 0.01 {
-		t.Fatalf("Recharge : azimut %v elevation %v, attendu 160 / 85,44", az, el)
+	if math.Abs(az-(-20)) > 0.01 || math.Abs(el-62) > 0.01 {
+		t.Fatalf("Recharge: yaw %v elevation %v, want -20 / 62", az, el)
 	}
 }
 
-// TestDirectionSoleilGeometrie : l'elevation de midi vaut 90 - |latitude - declinaison| ; la
-// saison 0 est le solstice de juin, 0,5 celui de decembre, 0,25 un equinoxe ; l'apres-midi part
-// vers l'ouest (lacet de l'Est + 180 a azimut nul : -X) ; l'equateur a l'equinoxe met le soleil
-// de midi au zenith.
-func TestDirectionSoleilGeometrie(t *testing.T) {
-	el := func(d [3]float64) float64 { return math.Asin(d[2]) * 180 / math.Pi }
-	for _, c := range []struct{ saison, attendu float64 }{
-		{0, 90 - (40 - InclinaisonAxe)},
-		{0.25, 50},
-		{0.5, 90 - (40 + InclinaisonAxe)},
-		{-0.5, 90 - (40 + InclinaisonAxe)},
-	} {
-		if e := el(DirectionSoleil(0, 40, 0, c.saison)); math.Abs(e-c.attendu) > 1e-9 {
-			t.Fatalf("midi a 40 deg, saison %v : elevation %v, attendu %v", c.saison, e, c.attendu)
-		}
+// TestDirectionSoleilDirect: pitch 0 is the zenith whatever the yaw, pitch 90 the horizon at
+// world yaw azimut + 90, and a pitch past 90 puts the sun below the horizon.
+func TestDirectionSoleilDirect(t *testing.T) {
+	if d := DirectionSoleil(0, 123); !procheDe(d, [3]float64{0, 0, 1}, 1e-9) {
+		t.Fatalf("pitch 0: %v, want the zenith", d)
 	}
-	if d := DirectionSoleil(0, 0, 123, 0.25); !procheDe(d, [3]float64{0, 0, 1}, 1e-9) {
-		t.Fatalf("equateur, equinoxe, midi : %v, attendu le zenith", d)
+	if d := DirectionSoleil(90, 0); !procheDe(d, [3]float64{0, 1, 0}, 1e-9) {
+		t.Fatalf("pitch 90, yaw 0: %v, want world +Y", d)
 	}
-	if d := DirectionSoleil(30, 0, 0, 0.25); d[0] >= 0 || math.Abs(d[1]) > 1e-9 {
-		t.Fatalf("apres-midi a azimut 0 : %v, attendu vers -X (ouest)", d)
+	if d := DirectionSoleil(120, 0); d[2] >= 0 {
+		t.Fatalf("pitch 120: %v, want below the horizon", d)
 	}
 }
 
@@ -102,7 +92,7 @@ func TestParametresSoleil(t *testing.T) {
 		{"sans remplacement du soleil principal", enregistrementSoleil(tout&^SoleilRemplacePrincipal, [3]float32{1, 1, 1}, 9, 0, 28, 250, 0)},
 		{"sans azimut", enregistrementSoleil(tout&^SoleilAzimut, [3]float32{1, 1, 1}, 9, 0, 28, 250, 0)},
 		{"eteint", enregistrementSoleil(tout, [3]float32{1, 1, 1}, 0, 0, 28, 250, 0)},
-		{"sous l'horizon", enregistrementSoleil(tout, [3]float32{1, 1, 1}, 9, 180, 28, 250, 0)},
+		{"sous l'horizon", enregistrementSoleil(tout, [3]float32{1, 1, 1}, 9, 0, 120, 250, 0)},
 	}
 	for _, c := range cas {
 		p, err := litParametresSoleil(c.b)
@@ -115,6 +105,56 @@ func TestParametresSoleil(t *testing.T) {
 	}
 	if _, err := litParametresSoleil(make([]byte, soleilTaille-1)); err == nil {
 		t.Fatal("enregistrement tronque accepte")
+	}
+}
+
+// TestDirectionSoleilJeuRechargeExacte: a zero hour angle and season (Recharge) give exactly
+// the old direction, through DirectionSoleilJeu and through ParametresSoleil.Soleil alike.
+func TestDirectionSoleilJeuRechargeExacte(t *testing.T) {
+	d, ok := DirectionSoleilJeu(0, 28, 250, 0)
+	if !ok || d != DirectionSoleil(28, 250) {
+		t.Fatalf("Recharge : %v ok=%v, attendu exactement %v", d, ok, DirectionSoleil(28, 250))
+	}
+	p, err := litParametresSoleil(enregistrementSoleil(0x3FF, [3]float32{1, 0.910, 0.804}, 9, 0, 28, 250, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := p.Soleil(); !ok || s.Direction != DirectionSoleil(28, 250) {
+		t.Fatalf("Recharge par Soleil() : %+v ok=%v", s, ok)
+	}
+}
+
+// TestDirectionSoleilJeuExecutable: the directions the game's own code returns (0x1405db374
+// then 0x140501c24, emulated 2026-11-27, infinite-library
+// docs/research/sun-intensity-fill.md section 6) for the eight census suns with a nonzero
+// hour angle or season, and three edge cases.
+func TestDirectionSoleilJeuExecutable(t *testing.T) {
+	cas := []struct {
+		nom                             string
+		heure, latitude, azimut, saison float64
+		jeu                             [3]float64
+	}{
+		{"Recharge", 0, 28, 250, 0, [3]float64{0.4411590, -0.1605687, 0.8829476}},
+		{"btb_highpower", 0, 35, 285, -0.5, [3]float64{0.8440595, 0.2261650, 0.4862233}},
+		{"catalyst", 22, 56, 0, 0, [3]float64{-0.3746067, 0.7686702, 0.5184746}},
+		{"ctf_bazaar", 346, 22, -8, 0, [3]float64{0.2901540, 0.3262729, 0.8996425}},
+		{"ctf_breaker", 30, 30, -8, 0, [3]float64{-0.4348704, 0.4983851, 0.7500000}},
+		{"fo03_space", 345, 35, 200, 0, [3]float64{-0.0537202, -0.6091415, 0.7912401}},
+		{"forest", 10.4, 16, 10.5, 0, [3]float64{-0.2269021, 0.2336722, 0.9454696}},
+		{"ridgeline", 51, 23.5, 81, 0, [3]float64{-0.3694239, -0.7283222, 0.5771245}},
+		{"sgh_streets", 320, 22, 220, 0, [3]float64{-0.3079462, -0.6330041, 0.7102641}},
+		{"sous l'horizon", 0, 120, 30, 0, [3]float64{-0.4330126, 0.7500001, -0.5}},
+		{"angle horaire 90", 90, 0, 0, 0, [3]float64{-1, 0, 0}},
+		{"saison seule", 0, 0, 0, 0.3, [3]float64{0, 0, 1}},
+	}
+	for _, c := range cas {
+		d, ok := DirectionSoleilJeu(c.heure, c.latitude, c.azimut, c.saison)
+		if !ok || !procheDe(d, c.jeu, 2e-6) {
+			t.Errorf("%s : %v ok=%v, le jeu rend %v", c.nom, d, ok, c.jeu)
+		}
+		if n := math.Sqrt(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]); math.Abs(n-1) > 1e-12 {
+			t.Errorf("%s : norme %v", c.nom, n)
+		}
 	}
 }
 

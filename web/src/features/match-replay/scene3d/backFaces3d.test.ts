@@ -142,3 +142,51 @@ describe('buildBackFaces', () => {
     expect(a.geometry.getAttribute('position')).toBe(position)
   })
 })
+
+describe('buildBackFaces, instanced map batches', () => {
+  function batchOf(material: THREE.Material): THREE.BatchedMesh {
+    const batch = new THREE.BatchedMesh(2, 4, 6, material)
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3))
+    g.setIndex([0, 3, 2, 0, 2, 1])
+    const id = batch.addGeometry(g)
+    batch.addInstance(id)
+    batch.addInstance(id)
+    return batch
+  }
+
+  it('gives a front-sided batch a back sibling drawing its instances, and gives it back its hook on dispose', () => {
+    const root = new THREE.Group()
+    const batch = batchOf(front())
+    root.add(batch)
+    const hook = batch.onBeforeRender
+    const backs = buildBackFaces(root, [], noTighten, [batch as unknown as THREE.Mesh])
+    expect(backs.covered).toBe(1)
+    expect(backs.meshes).toHaveLength(1)
+    const back = backs.meshes[0] as unknown as THREE.BatchedMesh
+    expect(back.isBatchedMesh).toBe(true)
+    expect(back.name).toBe(BACK_FACE_NAME)
+    expect(back.parent).toBe(root)
+    expect(back.geometry).toBe(batch.geometry)
+    expect((back.material as THREE.Material).side).toBe(THREE.BackSide)
+    expect(back.castShadow).toBe(false)
+    expect(back.userData.noOutline).toBe(true)
+    expect(batch.onBeforeRender).not.toBe(hook)
+    backs.dispose()
+    expect(back.parent).toBeNull()
+    expect(batch.onBeforeRender).toBe(hook)
+  })
+
+  it('leaves a cut, see-through or double-sided batch without a back', () => {
+    const root = new THREE.Group()
+    const batches = [
+      batchOf(new THREE.MeshStandardMaterial({ alphaTest: 0.5 })),
+      batchOf(new THREE.MeshStandardMaterial({ transparent: true })),
+      batchOf(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })),
+    ]
+    for (const b of batches) root.add(b)
+    const backs = buildBackFaces(root, [], noTighten, batches as unknown as THREE.Mesh[])
+    expect(backs.meshes).toHaveLength(0)
+    backs.dispose()
+  })
+})

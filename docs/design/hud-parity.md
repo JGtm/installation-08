@@ -134,6 +134,15 @@ Which face each HUD text uses, from the CUI screens (`prop_font_name`, `prop_tex
   face. The default is inferred to be Normative Pro (the `fntf` registry lists it first, and the
   photo mode screens name it explicitly); the registry's default field is not decoded.
 - Only 22 text properties in all 602 screens name a font at all; the rest use the default.
+- CORRECTED 2026-12-01: the "no font" screens name their face through a `typeface` string id
+  property, `<family>_<weight>` (murmur3: industry_demi f7e5726e, industry_medium 72e40d6d,
+  industry_book ae5b9d31, industry_bold 31a571dd, normative_pro_regular 50848cd6, and 11 more,
+  all resolved). The in-game texts are Industry, not Normative Pro: kill feed Industry Demi 36
+  (tracking 20, shadow 0,3); place name (b1c58b9e) Industry Demi 36, upper-cased, tracking 80;
+  medal feed rows (89e6074b) Industry Medium 36, tracking 50; the medal feed score (c3e4d873)
+  Industry Medium 64; team score (21a7dab4) Industry Bold 48, tracking 46; clock (fb8c6614)
+  Industry Book 48. The viewer draws them from `GAME_TEXT` (`ui/hudFonts.ts`), sized on the
+  2160-row canvas (a size 36 is 18 px at 1080p, the cap heights in Jordan's 1080p captures).
 
 ## What the replay document carries (checked 2026-11-18)
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { LOAD_STALL_MS, LoadProgress3d, sceneLoadSignal, type LoadState } from './loading3d_logic'
+import { LOAD_STALL_MS, LoadProgress3d, phaseSeconds, sceneLoadSignal, type LoadState } from './loading3d_logic'
 
 describe('sceneLoadSignal', () => {
   it('keeps the shape the release load check waits on', () => {
@@ -71,9 +71,10 @@ describe('LoadProgress3d', () => {
       progress.variantSettled()
       return fraction(progress.snapshot()) - before
     }
-    expect(share(130)).toBeGreaterThan(share(5) * 3)
-    // At the default costs, 130 MB of Forge objects is about a third of the bar.
-    expect(share(130)).toBeGreaterThan(0.3)
+    expect(share(130)).toBeGreaterThan(share(5))
+    // The layer's capture compile and attach (`variantCompile`) are most of its cost whatever its
+    // size (2026-11-29 measurements): even a small variant is a large part of the bar.
+    expect(share(5)).toBeGreaterThan(0.3)
   })
   it('names the first unfinished phase with its count', () => {
     const progress = new LoadProgress3d(() => 0)
@@ -186,6 +187,16 @@ describe('LoadProgress3d stall watchdog', () => {
     advance(1)
     expect(progress.checkStall()).toBe('decode')
     expect(progress.snapshot()).toEqual({ kind: 'error', stalled: 'decode' })
+    expect(progress.failure()).toBe(`no progress for ${Math.round(LOAD_STALL_MS / 1000)} s in decode`)
+  })
+
+  it('keeps the first failure text for the load report', () => {
+    const { progress } = clocked()
+    expect(progress.failure()).toBeNull()
+    progress.fail('map load: TypeError: boom')
+    progress.fail('later')
+    expect(progress.failure()).toBe('map load: TypeError: boom')
+    expect(progress.snapshot()).toEqual({ kind: 'error' })
   })
 
   it('a repeated identical report is not progress', () => {
@@ -226,6 +237,23 @@ describe('LoadProgress3d stall watchdog', () => {
     }
   })
 
+  it('does not count time the page was blocked as silence', () => {
+    const { progress, advance } = clocked()
+    progress.variantNone()
+    progress.mapBytes(10 * MB, 10 * MB)
+    progress.mapDownloaded()
+    progress.step('decode', 2, 40)
+    expect(progress.checkStall()).toBeNull()
+    // 240 s pass with the page blocked for 227 s of them (a synchronous compile wait): 13 s of silence.
+    advance(240_000)
+    expect(progress.checkStall(LOAD_STALL_MS, 227_000)).toBeNull()
+    // Real silence after it still fails, counted from the end of the block.
+    advance(LOAD_STALL_MS - 13_000 - 1)
+    expect(progress.checkStall()).toBeNull()
+    advance(1)
+    expect(progress.checkStall()).toBe('decode')
+  })
+
   it('does nothing once the load failed or finished', () => {
     const { progress, advance } = clocked()
     progress.fail()
@@ -240,4 +268,40 @@ it('moves the bar as the server build advances', () => {
   const before = progress.snapshot()
   progress.variantBuilding(0.7)
   expect(fraction(progress.snapshot())).toBeGreaterThan(fraction(before))
+})
+
+/** A load brought to its warm-up: everything before it done. */
+function toWarmup(progress: LoadProgress3d): void {
+  progress.variantNone()
+  progress.mapBytes(100 * MB, 100 * MB)
+  progress.mapDownloaded()
+  progress.finish('decode')
+  progress.finish('index')
+  progress.finish('assets')
+}
+
+it('counts the warm-up compile: the bar and the label move with the programs linked', () => {
+  const progress = new LoadProgress3d(() => 0)
+  toWarmup(progress)
+  progress.step('warmup', 0, 120)
+  const before = progress.snapshot()
+  progress.step('warmup', 60, 120)
+  const after = progress.snapshot()
+  expect(after).toMatchObject({ kind: 'loading', phase: 'warmup', done: 60, total: 120 })
+  expect(fraction(after)).toBeGreaterThan(fraction(before))
+})
+
+it('phaseSeconds: each phase its own duration, from the completion times', () => {
+  expect(phaseSeconds({ download: 2000, decode: 5000, index: 6000, assets: 9000, warmup: 69000, 'first-frame': 70000 }))
+    .toEqual({ download: 2, decode: 3, index: 1, assets: 3, warmup: 60, 'first-frame': 1 })
+})
+
+it('weighs a phase by what it took on the map\'s last load, where it knows it', () => {
+  // The estimate gives the warm-up 15 s of ~20: at its start the bar stands near a quarter.
+  const estimated = new LoadProgress3d(() => 0)
+  toWarmup(estimated)
+  // Learned: the warm-up took 90 s last time, so at its start the bar is far lower.
+  const learned = new LoadProgress3d(() => 0, { warmup: 90 })
+  toWarmup(learned)
+  expect(fraction(learned.snapshot())).toBeLessThan(fraction(estimated.snapshot()))
 })

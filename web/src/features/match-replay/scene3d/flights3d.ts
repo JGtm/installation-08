@@ -47,6 +47,7 @@
  * created, placed at its published position AND height (`GrenadeRestFx.z`). From the throw until
  * that explosion it rides the body it stuck to (`stuckGrenades3d`).
  */
+import { drawOnce } from './singlePass3d'
 import * as THREE from 'three'
 
 import { msToFrames } from '@/lib/replay/replayLogic'
@@ -55,6 +56,8 @@ import type { ReplayProjectileReady } from '@/lib/replay/replayReadyTypes'
 import { fxTintOf, type FxTint } from '../layers/fxInk'
 import { DYNAMO_REST_HOLD_MS, GRENADE_REST_HOLD_MS, restKindOf, type GrenadeRestFx } from '../model/grenadeFx'
 import { buildRestFx } from '../model/shotImpactFx'
+import { dispenserGrenadesOf } from '../model/dispenserGrenades'
+import { flightSegmentAt } from '../model/flightSegment'
 import { vehicleShotStyleOf } from '../model/vehicleWeaponRegistry'
 import { InstancePool, SegmentPool, firstFrom } from './actionKit'
 import { grenadeLookOf, plasmaPulse, PLASMA_CORE_MIX, PLASMA_CORE_RADIUS, PLASMA_HALO_DIM, PLASMA_HALO_MULT, PLASMA_PULSE_DEPTH, SHOT_ORB_RADIUS, type GrenadeFlightLook } from './grenadeLook3d'
@@ -63,8 +66,9 @@ import { blastLight, blastStyleOf } from './explosionFx3d'
 import { BLAST_LIFT, blastLiftOver, Explosions3d } from './explosions3d'
 import { stuckGrenadesOf, stuckPointAt, type StuckGrenade } from './stuckGrenades3d'
 import { GameShotEffects } from './gameShotEffects3d'
-import { WeaponModelPool } from './weaponModels3d'
+import { WeaponModelPool, weaponModelKey } from './weaponModels3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
+import type { SceneObject } from './cameraScript3d'
 import { MUZZLE_HEIGHT } from './body3d'
 import { toThree } from './tracks3d'
 
@@ -89,6 +93,8 @@ const DETONATION_CORE_MIX = 0.35
 // throw's ~12 u/s), around a tilted axis: it stops turning once it lies still.
 const GRENADE_SPIN_PER_UNIT = (4 * Math.PI) / 12
 const SPIN_AXIS = new THREE.Vector3(1, 0, 0.4).normalize()
+/** An object's forward (Halo +X, the same axis in the GLB's (x, z, -y)): a shot projectile's model faces its heading. */
+const FORWARD = new THREE.Vector3(1, 0, 0)
 
 interface Flight {
   /** The flight's index in `doc.projectiles` (the ledger's `projectile/<i>`). */
@@ -106,6 +112,10 @@ interface Flight {
   detoT: number
   /** The thrown grenade's rank, null for a shot projectile. */
   grenade: number | null
+  /** A shot projectile's weapon library key (`weaponModelKey` of its shot's `w`), null otherwise. */
+  weapon: string | null
+  /** The film marks this shot a held charge's release (`Shot.charged`); false for a grenade or a normal shot. */
+  charged: boolean
   /** The flight's shape (`grenadeLook3d`): the game model, or the plasma orb. */
   look: GrenadeFlightLook
   /** The orb's core radius (u), when the flight is one. */
@@ -127,6 +137,8 @@ interface Blast {
   tint: FxTint
   /** How far the explosion's center rises over `at` (`blastLiftOver`): none for a detonation already in the air. */
   lift: number
+  /** The grenade's heading at the end of its flight (`lastHeading`), null without one: where its scorch looks for the surface it stuck into. */
+  into: THREE.Vector3 | null
 }
 
 export class Flights3dLayer implements ActionLayer3d {
@@ -144,13 +156,19 @@ export class Flights3dLayer implements ActionLayer3d {
   private readonly pools: readonly { begin(): void; end(): void; dispose(): void }[]
   private readonly flashInk = new THREE.Color()
   private readonly models: WeaponModelPool
-  private readonly flights: Flight[]
+  private flights: Flight[] = []
   /** Grenades stuck point-blank, with no flight (`stuckGrenades3d`). */
-  private readonly sticks: StuckGrenade[]
-  private readonly blastList: Blast[]
-  private readonly maxHold: number
-  private readonly maxSpan: number
+  private sticks: StuckGrenade[] = []
+  /** The longest stick (frames), `update`'s window over the sticks. */
+  private maxStick = 0
+  private blastList: Blast[] = []
+  private maxHold = 0
+  private maxSpan = 0
   private readonly p = new THREE.Vector3()
+  /** A shot flight's heading (`headingAt`). */
+  private readonly dir = new THREE.Vector3()
+  /** The flights by projectile index (`objectAt`), made on first use. */
+  private flightByIndex: Map<number, Flight> | null = null
   private readonly q = new THREE.Quaternion()
   /** The world matrix of an attached projectile's bone, and its parts (`drawAttached`). */
   private readonly bone = new THREE.Matrix4()
@@ -164,6 +182,8 @@ export class Flights3dLayer implements ActionLayer3d {
   /** The game's effects a thrown grenade's projectile carries (`GameShotEffects.drawGrenade`). */
   private readonly game: GameShotEffects
   private readonly glowInk = new THREE.Color()
+  private readonly restAt = new THREE.Vector3()
+  private readonly warmAt = new THREE.Vector3()
 
   constructor(ctx: ActionContext) {
     this.ctx = ctx
@@ -171,13 +191,7 @@ export class Flights3dLayer implements ActionLayer3d {
     const glow = () => new THREE.MeshBasicMaterial({ toneMapped: false })
     const additive = () => new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
     const veil = () => new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, opacity: 0.4, depthWrite: false })
-    this.flights = buildFlights(ctx).sort((a, b) => a.t0 - b.t0)
-    this.sticks = ctx.doc.grenades.some((g) => g.deto && g.proj === undefined)
-      ? stuckGrenadesOf(ctx.doc.grenades, [...new Set(ctx.doc.tracks.map((t) => t.slot))], (slot, f) => ctx.slotState(slot, f))
-      : []
-    this.blastList = buildBlasts(ctx, this.flights).sort((a, b) => a.rest.frame - b.rest.frame)
-    this.maxHold = this.blastList.reduce((m, b) => Math.max(m, b.hold), 0)
-    this.maxSpan = this.flights.reduce((m, f) => Math.max(m, lastFrame(f) - f.t0), 0)
+    this.indexFlights()
     const longest = this.flights.reduce((m, f) => Math.max(m, f.pts.length), 0)
     this.trails = new SegmentPool(ctx.root, glow(), Math.max(64, Math.min(4096, longest * 24)))
     this.heads = new InstancePool(ctx.root, new THREE.SphereGeometry(1, 8, 6), glow(), 256)
@@ -185,9 +199,9 @@ export class Flights3dLayer implements ActionLayer3d {
     this.plasmaHalo = new InstancePool(ctx.root, new THREE.SphereGeometry(1, 16, 10), additive(), 256)
     this.blasts = new InstancePool(ctx.root, new THREE.SphereGeometry(1, 16, 12), veil(), 128)
     this.nappes = new InstancePool(ctx.root, new THREE.CylinderGeometry(1, 1, 0.04, 24), veil(), 64)
-    const shell = new THREE.MeshBasicMaterial({
+    const shell = drawOnce(new THREE.MeshBasicMaterial({
       toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-    })
+    }))
     this.radii = new InstancePool(ctx.root, new THREE.SphereGeometry(1, 24, 16), shell, 64)
     this.explosions = new Explosions3d(ctx.root)
     this.pools = [this.trails, this.heads, this.plasmaCore, this.plasmaHalo, this.blasts, this.nappes, this.radii, this.explosions]
@@ -202,8 +216,22 @@ export class Flights3dLayer implements ActionLayer3d {
     const fps = Math.max(1, inputs.framesPerSecond)
     const ink = (tint: FxTint) => this.ctx.ink.of(inputs.inks.fx.tint[tint] || inputs.inks.fx.core)
     const grenadeInk = this.ctx.ink.of(inputs.inks.grenade)
+    const warmUntil = performance.now() + WARM_MS
+    this.ctx.root.updateWorldMatrix(true, false)
+    const first = firstFrom(this.flights, (f) => f.t0, frame - this.maxSpan)
+    // A grenade about to detonate: its sparks' surfaces, around where the film says it ends up, from
+    // WARM_LEAD_S before the blast, the not yet thrown ones included (a fuse shorter than the lead).
+    if (this.ctx.warmCast) {
+      const lead = WARM_LEAD_S * fps
+      for (let i = first; i < this.flights.length; i++) {
+        const f = this.flights[i]
+        if (f.t0 > frame + lead) break
+        if (f.grenade === null || frame >= f.detoT || frame < f.detoT - lead || f.pts.length === 0) continue
+        this.ctx.warmCast(this.ctx.root.localToWorld(this.warmAt.copy(f.pts[f.pts.length - 1])), WARM_RADIUS, warmUntil)
+      }
+    }
     // Flights: those that started within the longest possible flight duration, sorted by start.
-    for (let i = firstFrom(this.flights, (f) => f.t0, frame - this.maxSpan); i < this.flights.length; i++) {
+    for (let i = first; i < this.flights.length; i++) {
       const f = this.flights[i]
       if (f.t0 > frame) break
       if (frame > lastFrame(f)) continue
@@ -215,18 +243,52 @@ export class Flights3dLayer implements ActionLayer3d {
         if (f.grenadeIndex !== null) drawRecorder.mark(ledgerId.grenade(f.grenadeIndex), what)
       }
     }
-    for (const s of this.sticks) {
-      if (frame < s.from || frame >= s.detoT) continue
+    // Sticks: only those that started within the longest stick, sorted by start (a binary search: seek-safe).
+    for (let i = firstFrom(this.sticks, (s) => s.from, frame - this.maxStick); i < this.sticks.length; i++) {
+      const s = this.sticks[i]
+      if (s.from > frame) break
+      if (frame >= s.detoT) continue
       const before = drawRecorder.adds
       this.drawStuck(s, frame, fps)
       if (drawRecorder.on && drawRecorder.adds > before) drawRecorder.mark(ledgerId.grenade(s.grenade), 'flights3d/stuck')
     }
+    // The grenades lying on full dispensers play their equipment's effects (`drawGrenadeIdle`).
+    const resting = this.ctx.restingGrenades?.()
+    if (resting?.length) {
+      this.ctx.root.updateWorldMatrix(true, false)
+      for (const g of resting) {
+        this.restAt.setFromMatrixPosition(g.node.matrixWorld)
+        this.ctx.root.worldToLocal(this.restAt)
+        this.game.drawGrenadeIdle(g.rank, this.restAt, frame / fps, g.seed)
+      }
+    }
     const core = this.ctx.ink.of(inputs.inks.fx.core)
-    for (let i = firstFrom(this.blastList, (b) => b.rest.frame, frame - this.maxHold); i < this.blastList.length; i++) {
+    // A grenade's detonation drawn with the game's own effect may outlive the staging's hold.
+    const hold = Math.max(this.maxHold, this.game.detonationSeconds() * fps)
+    for (let i = firstFrom(this.blastList, (b) => b.rest.frame, frame - hold); i < this.blastList.length; i++) {
       const b = this.blastList[i]
       if (b.rest.frame > frame) break
       const age = (frame - b.rest.frame) / fps
       const before = drawRecorder.adds
+      // A shot projectile whose weapon's library entry names its detonation (schema 78: the SPNKr's
+      // surface blast 61b3e97b, the Fuel Rod's ff3a099f, the Cindershot's 06a69000, the Hydra's
+      // 796fa99c): the game's effects at the film's detonation point, in place of this layer's
+      // staging. No stand-in light: a blast whose effects carry none lights nothing.
+      const shotKey = b.rest.tint && b.rest.weapon ? weaponModelKey(b.rest.weapon) : null
+      if (shotKey && this.game.drawWeaponDetonation(shotKey, b.at, b.lift === 0, age, b.rest.seed, b.into)) {
+        if (drawRecorder.on && b.rest.id && drawRecorder.adds > before) drawRecorder.mark(b.rest.id, 'flights3d/game-detonation')
+        continue
+      }
+      // A thrown grenade whose projectile names a detonation effect: the game's effect, in place of
+      // this layer's staging (its fallback light stays when the effect has no game light).
+      if (!b.rest.tint && b.rest.rank >= 0 && this.game.drawGrenadeDetonation(b.rest.rank, b.at, b.lift === 0, age, b.rest.seed, b.into)) {
+        if (b.kind === 'explosion' && !this.game.hasGrenadeDetonationLight(b.rest.rank, b.lift === 0)) {
+          const light = blastLight(blastStyleOf(b.tint), age)
+          if (light > 0) this.ctx.flashes.add(b.at, this.flashInk.copy(ink(b.tint)).lerp(core, DETONATION_CORE_MIX), light, DETONATION_LIGHT_RANGE)
+        }
+        if (drawRecorder.on && b.rest.id && drawRecorder.adds > before) drawRecorder.mark(b.rest.id, 'flights3d/game-detonation')
+        continue
+      }
       if (b.kind === 'explosion') {
         this.drawDetonation(b, age, ink(b.tint), core)
         if (drawRecorder.on && b.rest.id && drawRecorder.adds > before) drawRecorder.mark(b.rest.id, 'flights3d/explosion')
@@ -243,6 +305,59 @@ export class Flights3dLayer implements ActionLayer3d {
     this.game.end()
   }
 
+  /**
+   * prepareEffects makes, at load, the pools of the effects this match's thrown grenades play
+   * (their flight and detonation effects) and the grenades lying on dispensers play (their idle
+   * effects, from the first frame: the plasma's generator was made at the countdown on Vacancy,
+   * a87aa1a4), so the warm-up compiles and draws them. A detonation's pool made at its first play
+   * froze the view 6.4 s at +20 s on Vacancy (fe172d46, 2026-11-30). The resting set is empty
+   * before the props pose their grenades (it still was at the warm-up on d018223a), so every
+   * rank's idle effects are made (the plasma's is the only one; a map without dispensers pays its
+   * few programs at load).
+   */
+  prepareEffects(): Promise<void> {
+    // A dispenser's grenade that gunfire blows up plays its rank's detonation too (`grenadeItems[].deto`).
+    const shot = dispenserGrenadesOf(this.ctx.doc).filter((g) => g.deto && g.r >= 0).map((g) => g.r)
+    // The shot projectiles' detonations too (`drawWeaponDetonation`), for every weapon whose blast the film places.
+    const weapons = new Set(this.blastList.map((b) => (b.rest.tint && b.rest.weapon ? weaponModelKey(b.rest.weapon) : null)).filter((k): k is string => !!k))
+    const flown = new Set(this.flights.flatMap((f) => (f.weapon ? [f.weapon] : [])))
+    return Promise.all([
+      this.game.prepareGrenades(new Set([...this.ctx.doc.grenades.map((g) => g.rank), ...shot]), 'all'),
+      this.game.prepareWeaponDetonations(weapons),
+      // The shot projectiles' flight effects (`drawShotFlight`).
+      this.game.prepareShotFlights(flown),
+      // Their render models, loaded before the warm-up so it compiles them (schema 79).
+      this.game.shotModelKeys(flown)
+        .then((keys) => Promise.all(keys.map((k) => this.ctx.projectileModelLoaded?.(k) ?? null))),
+    ]).then(() => undefined)
+  }
+
+  /** movers: the projectile models placed this frame (the TAA's object velocity, `taaMovers3d`). */
+  movers(out: THREE.Object3D[]): void {
+    for (const copy of this.models.placed()) out.push(copy)
+  }
+
+  /** indexFlights: the flights, stuck grenades and blasts of `ctx.doc`, each by start, and their spans. */
+  private indexFlights(): void {
+    const ctx = this.ctx
+    this.flights = buildFlights(ctx).sort((a, b) => a.t0 - b.t0)
+    this.maxSpan = this.flights.reduce((m, f) => Math.max(m, lastFrame(f) - f.t0), 0)
+    this.indexRests()
+  }
+
+  /** indexRests: the stuck grenades and blasts of `ctx.doc` (whole passes), each by start, and their spans. */
+  private indexRests(): void {
+    const ctx = this.ctx
+    this.sticks = ctx.doc.grenades.some((g) => g.deto && g.proj === undefined)
+      ? stuckGrenadesOf(ctx.doc.grenades, [...new Set(ctx.doc.tracks.map((t) => t.slot))], (slot, f) => ctx.slotState(slot, f))
+      : []
+    // By start (a stable sort: film order kept among equal starts), for `update`'s window.
+    this.sticks.sort((a, b) => a.from - b.from)
+    this.maxStick = this.sticks.reduce((m, s) => Math.max(m, s.detoT - s.from), 0)
+    this.blastList = buildBlasts(ctx, this.flights).sort((a, b) => a.rest.frame - b.rest.frame)
+    this.maxHold = this.blastList.reduce((m, b) => Math.max(m, b.hold), 0)
+  }
+
   dispose(): void {
     for (const pool of this.pools) pool.dispose()
     this.models.dispose()
@@ -257,6 +372,35 @@ export class Flights3dLayer implements ActionLayer3d {
     if (light > 0) this.ctx.flashes.add(b.at, this.flashInk.copy(tint).lerp(core, DETONATION_CORE_MIX), light, DETONATION_LIGHT_RANGE)
   }
 
+  /**
+   * objectAt: where projectile `object.index` is drawn at the frame (three axes, a new vector): along
+   * its flight, on the bone it stuck to, then where its flight ended (held after the explosion: the
+   * place it blew up). Null before it is launched (the caller rides the thrower) and for other objects.
+   */
+  /**
+   * nearFadeReach: for a thrown grenade, how far a camera keeps from it to see its flight and
+   * detonation effects clear of their near fades (`GameShotEffects.grenadeNearFadeEnd`); 0 for
+   * anything else.
+   */
+  nearFadeReach(object: SceneObject): number {
+    if (object.kind !== 'projectile') return 0
+    if (!this.flightByIndex) this.flightByIndex = new Map(this.flights.map((f) => [f.index, f]))
+    const f = this.flightByIndex.get(object.index)
+    return f && f.grenade !== null ? this.game.grenadeNearFadeEnd(f.grenade) : 0
+  }
+
+  objectAt(object: SceneObject, frame: number): THREE.Vector3 | null {
+    if (object.kind !== 'projectile') return null
+    if (!this.flightByIndex) this.flightByIndex = new Map(this.flights.map((f) => [f.index, f]))
+    const f = this.flightByIndex.get(object.index)
+    if (!f || f.pts.length === 0 || frame < f.t0) return null
+    if (f.attach && frame >= f.attach.from) {
+      const where = this.ctx.attachBone?.(f.attach.slot, f.attach.node, this.bone) ?? 'none'
+      if (where !== 'none' && where !== 'hidden') return f.attach.pose.clone().applyMatrix4(this.bone)
+    }
+    return frame >= f.end ? f.pts[f.pts.length - 1].clone() : flightPointAt(f.at, f.pts, frame, new THREE.Vector3())
+  }
+
   /** drawFlight: the projectile in flight; its traveled path only if the drawer asks for it (`paths`). */
   private drawFlight(f: Flight, frame: number, color: THREE.Color, { fps, paths }: { fps: number; paths: boolean }): void {
     const model = f.look === 'model' && f.grenade !== null ? this.ctx.grenadeModel(f.grenade) : null
@@ -268,15 +412,47 @@ export class Flights3dLayer implements ActionLayer3d {
     if (frame > f.end) {
       // Placed before it detonates: the grenade waits for the explosion at the end of its flight.
       if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, f.pts[f.pts.length - 1], frame, fps, carriedOf(f, frame, fps))
-      else if (model && frame <= f.detoT) this.models.add(model, f.pts[f.pts.length - 1], this.spin(f.dist[f.dist.length - 1]))
+      else if (model && frame <= f.detoT) {
+        this.models.add(model, f.pts[f.pts.length - 1], this.spin(f.dist[f.dist.length - 1]), 1, f)
+        this.carryGameEffects(carriedOf(f, frame, fps), f.pts[f.pts.length - 1])
+      }
       return
     }
     // The head: interpolated between the last point passed and the next.
     const head = flightPointAt(f.at, f.pts, frame, this.p)
     if (paths) this.trails.add(f.pts[i - 1], head, TRAIL_RADIUS, color)
+    // A shot projectile whose weapon's library entry carries flight effects (its `proj` attachments:
+    // the Cindershot's 59b431bd, the Hydra's 138e7592, the Fuel Rod's cba1cbc5): those, on the film's
+    // flight, in place of this layer's orb or head.
+    // Its render model (schema 79, `WeaponShot.model`: the proj's own mesh, the Cindershot round, the
+    // rockets), its +X along the heading (the game's object forward, kept by the GLB's axes).
+    if (f.grenade === null && f.weapon) {
+      const heading = headingAt(f.at, f.pts, frame, this.dir)
+      const drew = this.game.drawShotFlight(f.weapon, head, heading, (frame - f.t0) / fps, f.index, f.charged, frame)
+      const mk = this.game.shotModelKey(f.weapon)
+      const shotModel = mk ? this.ctx.projectileModel?.(mk) ?? null : null
+      if (shotModel) {
+        const q = heading.lengthSq() > 1e-12 ? this.q.setFromUnitVectors(FORWARD, heading.normalize()) : this.q.identity()
+        this.models.add(shotModel, head, q, 1, f)
+      }
+      if (drew || shotModel) return
+    }
     if (f.look === 'orb') this.drawPlasmaOrb(f, head, frame, fps, carriedOf(f, frame, fps))
-    else if (model) this.models.add(model, head, this.spin(flightValueAt(f.at, f.dist, frame)))
+    else if (model) this.models.add(model, head, this.spin(flightValueAt(f.at, f.dist, frame)), 1, f)
     else this.heads.add(head, null, HEAD_RADIUS, color)
+    if (f.look !== 'orb') this.carryGameEffects(carriedOf(f, frame, fps), head)
+  }
+
+  /**
+   * carryGameEffects plays the effects a thrown grenade's projectile carries (`GameShotEffects.drawGrenade`,
+   * read from its `proj` tag: the Frag's light 588c298c, the Dynamo's c2a02d49, the Spike's 20aff386)
+   * on a grenade drawn as its model, in flight, stuck and at rest until it detonates, as the plasma
+   * orb already does (`drawPlasmaOrb`). Nothing for a shot projectile.
+   */
+  private carryGameEffects(carried: Carried | null, at: THREE.Vector3): void {
+    if (!carried) return
+    this.game.drawGrenade(carried.rank, at, carried.since, carried.seed)
+    if (carried.started !== null) this.game.drawGrenadeStarted(carried.rank, at, carried.started, carried.seed)
   }
 
   /**
@@ -293,8 +469,9 @@ export class Flights3dLayer implements ActionLayer3d {
     this.bone.decompose(this.boneAt, this.boneQ, this.boneScale)
     const at = this.p.copy(a.pose).applyMatrix4(this.bone)
     if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, at, frame, fps, carriedOf(f, frame, fps))
-    else if (model) this.models.add(model, at, this.boneQ.multiply(this.spin(f.dist[f.dist.length - 1])))
+    else if (model) this.models.add(model, at, this.boneQ.multiply(this.spin(f.dist[f.dist.length - 1])), 1, f)
     else this.heads.add(at, null, HEAD_RADIUS, color)
+    if (f.look !== 'orb') this.carryGameEffects(carriedOf(f, frame, fps), at)
     return true
   }
 
@@ -310,9 +487,10 @@ export class Flights3dLayer implements ActionLayer3d {
     this.orbCore.copy(this.orbTint).lerp(this.ctx.ink.of(fx.core), PLASMA_CORE_MIX)
     // A thrown grenade with the game's effects in the library: they play on it, the core glows past
     // the bloom threshold, and a light falls on what is around it (`PLASMA_GLOW_*`, header).
+    if (carried && carried.started !== null) this.game.drawGrenadeStarted(carried.rank, at, carried.started, carried.seed)
     if (carried && this.game.drawGrenade(carried.rank, at, carried.since, carried.seed)) {
       this.orbCore.multiplyScalar(PLASMA_CORE_HDR)
-      this.ctx.flashes.add(at, this.glowInk.copy(this.orbTint).lerp(this.ctx.ink.of(fx.core), PLASMA_CORE_MIX), PLASMA_GLOW_LIGHT * gain, PLASMA_GLOW_RANGE)
+      if (!this.game.hasGrenadeFlightLight(carried.rank)) this.ctx.flashes.add(at, this.glowInk.copy(this.orbTint).lerp(this.ctx.ink.of(fx.core), PLASMA_CORE_MIX), PLASMA_GLOW_LIGHT * gain, PLASMA_GLOW_RANGE)
     }
     this.orbHalo.copy(this.orbTint).multiplyScalar(PLASMA_HALO_DIM * gain)
     this.plasmaCore.add(at, null, f.orbRadius * gain, this.orbCore)
@@ -330,11 +508,12 @@ export class Flights3dLayer implements ActionLayer3d {
     const at = this.p.set(...toThree(w.x, w.y, w.z))
     const look = grenadeLookOf(s.rank)
     if (look.flight === 'orb') {
-      this.drawPlasmaOrb({ tint: look.tint, orbRadius: PLASMA_CORE_RADIUS }, at, frame, fps, { rank: s.rank, since: (frame - s.from) / fps, seed: s.grenade })
+      this.drawPlasmaOrb({ tint: look.tint, orbRadius: PLASMA_CORE_RADIUS }, at, frame, fps, { rank: s.rank, since: (frame - s.from) / fps, seed: s.grenade, started: (frame - s.from) / fps })
       return
     }
     const model = this.ctx.grenadeModel(s.rank)
-    if (model) this.models.add(model, at, this.q.identity())
+    if (model) this.models.add(model, at, this.q.identity(), 1, s)
+    this.carryGameEffects({ rank: s.rank, since: (frame - s.from) / fps, seed: s.grenade, started: (frame - s.from) / fps }, at)
   }
 
   /** spin : the grenade's orientation once it has travelled `dist` units. */
@@ -354,16 +533,26 @@ export class Flights3dLayer implements ActionLayer3d {
   }
 }
 
-/** A thrown grenade the game's effects ride: its rank, seconds since the throw, its seed. */
+/**
+ * A thrown grenade the game's effects ride: its rank, seconds since the throw, its seed, and
+ * seconds since its detonation timer started (null before: `GameShotEffects.drawGrenadeStarted`).
+ */
 interface Carried {
   rank: number
   since: number
   seed: number
+  started: number | null
 }
 
-/** carriedOf: flight `f`'s grenade as its game effects see it at `frame`, null for a shot projectile. */
-function carriedOf(f: Flight, frame: number, fps: number): Carried | null {
-  return f.grenade === null ? null : { rank: f.grenade, since: (frame - f.t0) / fps, seed: f.index }
+/**
+ * carriedOf: flight `f`'s grenade as its game effects see it at `frame`, null for a shot
+ * projectile. INFERRED: its detonation timer starts when it sticks to a player (`attach.from`) or
+ * comes to rest at its flight's end (`drawGrenadeStarted`).
+ */
+export function carriedOf(f: Pick<Flight, 'grenade' | 't0' | 'end' | 'attach' | 'index'>, frame: number, fps: number): Carried | null {
+  if (f.grenade === null) return null
+  const from = f.attach ? Math.min(f.attach.from, f.end) : f.end
+  return { rank: f.grenade, since: (frame - f.t0) / fps, seed: f.index, started: frame >= from ? (frame - from) / fps : null }
 }
 
 /**
@@ -373,6 +562,24 @@ function carriedOf(f: Flight, frame: number, fps: number): Carried | null {
  * and a light of this strength and reach (u) on the bodies and walls around it, pulsed with the orb.
  */
 const PLASMA_CORE_HDR = 4
+
+/**
+ * The surfaces a grenade's colliding sparks will need are prepared in the last WARM_LEAD_S seconds
+ * of match before it detonates, from before its throw when the fuse is shorter (SurfaceCaster.warm):
+ * up to WARM_MS a frame, and never past the
+ * caster's own per-frame budget (shared with the casts), within this radius (world units) of its
+ * landing spot. The radius covers the Frag sparks' measured spread on Recharge (bd9df979 0:28: 3.6
+ * below to 7.5 above the floor, about 5 across); a view budget, not game data. Warming changes only
+ * what is ready, never a cast's hit.
+ */
+const WARM_MS = 4
+/**
+ * 3 s (0.5 s before 2026-12-04): within the caster's 1.5 ms a frame, half a second of frames did not
+ * list a radius-6 range (up to 343 top cubes and their halves) before the blast, so the sparks listed
+ * and gathered the rest inside their frames (the profiled `shapecast` under `cube()`/`build()`).
+ */
+const WARM_LEAD_S = 3
+const WARM_RADIUS = 6
 const PLASMA_GLOW_LIGHT = 1.2
 const PLASMA_GLOW_RANGE = 2.5
 
@@ -384,8 +591,12 @@ interface FlightOwner {
   tint: FxTint
   /** The weapon key of the shot (`WeaponLabel.key`), undefined for a grenade. */
   key?: string
+  /** The shot's weapon library key (`weaponModelKey` of `Shot.w`), undefined for a grenade. */
+  weapon?: string
   /** The throw's index in `doc.grenades`, for a grenade. */
   grenadeIndex?: number
+  /** The film marks this shot a held charge's release (`Shot.charged`); false/undefined for a grenade or a normal shot. */
+  charged?: boolean
 }
 
 /** lastFrame: the last frame where a flight is drawn (its trail, or its grenade at rest). */
@@ -393,27 +604,35 @@ function lastFrame(f: Flight): number {
   return Math.max(f.end + TAIL_FRAMES, f.grenade !== null || f.attach ? f.detoT : 0)
 }
 
+/** ownersOf: each projectile's owner (its shot's shooter, or the grenade that names it, the last one winning). */
 function ownersOf(ctx: ActionContext): Map<number, FlightOwner> {
   const doc = ctx.doc
   const owners = new Map<number, FlightOwner>()
-  doc.projectiles.forEach((pr, i) => {
+  const shotOwner = (pr: ReplayProjectileReady, i: number) => {
     const shot = pr.shot !== undefined ? doc.shots[pr.shot] : undefined
     if (!shot) return
     const label = shot.w ? doc.weaponLabels?.[shot.w] : undefined
     const tint = fxTintOf(label?.tint ?? vehicleShotStyleOf(doc, shot.w)?.tint)
-    owners.set(i, { slot: shot.slot, grenade: null, tint, key: label?.key })
-  })
-  for (const [gi, g] of doc.grenades.entries()) {
+    owners.set(i, { slot: shot.slot, grenade: null, tint, key: label?.key, weapon: (shot.w ? weaponModelKey(shot.w) : null) ?? undefined, charged: shot.charged })
+  }
+  const grenadeOwner = (gi: number) => {
+    const g = doc.grenades[gi]
     if (g.proj !== undefined) owners.set(g.proj, { slot: g.slot, grenade: g.rank, tint: grenadeLookOf(g.rank).tint, grenadeIndex: gi })
   }
+  doc.projectiles.forEach(shotOwner)
+  doc.grenades.forEach((_, gi) => grenadeOwner(gi))
   return owners
 }
 
+/** buildFlights: the flights of `ctx.doc`'s projectiles, in projectile order. */
 function buildFlights(ctx: ActionContext): Flight[] {
   const owners = ownersOf(ctx)
   const out: Flight[] = []
-  ctx.doc.projectiles.forEach((pr, i) => {
-    if (pr.p.length < 2) return
+  const projectiles = ctx.doc.projectiles
+  const indexes = projectiles.map((_, i) => i)
+  for (const i of indexes) {
+    const pr = projectiles[i]
+    if (pr.p.length < 2) continue
     const owner = owners.get(i)
     const last = pr.p[pr.p.length - 1]
     const orbRadius = owner?.key !== undefined ? SHOT_ORB_RADIUS[owner.key] : undefined
@@ -441,12 +660,14 @@ function buildFlights(ctx: ActionContext): Flight[] {
       end: pr.t0 + last[0],
       detoT: pr.detoT,
       grenade: owner?.grenade ?? null,
+      weapon: owner?.grenade === null ? owner.weapon ?? null : null,
+      charged: owner?.grenade === null && !!owner.charged,
       look: owner && owner.grenade !== null ? grenadeLookOf(owner.grenade).flight : orbRadius !== undefined ? 'orb' : 'model',
       orbRadius: orbRadius ?? PLASMA_CORE_RADIUS,
       tint: owner?.tint ?? 'neutral',
       attach: attachOf(pr),
     })
-  })
+  }
   return out
 }
 
@@ -486,20 +707,8 @@ function distancesAlong(pts: readonly THREE.Vector3[]): number[] {
   return out
 }
 
-/** segmentAt : the index `i` of the point the flight left last at `frame` (`at[i] <= frame`), and the fraction toward `i + 1`. */
-function segmentAt(at: readonly number[], frame: number): { i: number; u: number } {
-  let lo = 0
-  let hi = at.length - 1
-  if (frame <= at[0]) return { i: 0, u: 0 }
-  if (frame >= at[hi]) return { i: hi, u: 0 }
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1
-    if (at[mid] <= frame) lo = mid
-    else hi = mid
-  }
-  const span = at[lo + 1] - at[lo]
-  return { i: lo, u: span > 0 ? (frame - at[lo]) / span : 0 }
-}
+/** segmentAt : the shared search (`model/flightSegment.ts`), also used by a moving ground weapon. */
+const segmentAt = flightSegmentAt
 
 /**
  * flightPointAt : where the flight is at `frame` (fractional frames allowed), written to `out`. A
@@ -511,6 +720,14 @@ export function flightPointAt(at: readonly number[], pts: readonly THREE.Vector3
   const { i, u } = segmentAt(at, frame)
   if (u === 0 || i + 1 >= pts.length) return out.copy(pts[i])
   return out.lerpVectors(pts[i], pts[i + 1], u)
+}
+
+/** headingAt : the flight's heading at `frame` (the segment it is on, the last one at its end), written to `out`; zero without one. */
+export function headingAt(at: readonly number[], pts: readonly THREE.Vector3[], frame: number, out: THREE.Vector3): THREE.Vector3 {
+  if (pts.length < 2) return out.set(0, 0, 0)
+  const { i } = segmentAt(at, frame)
+  const a = Math.min(i, pts.length - 2)
+  return out.subVectors(pts[a + 1], pts[a])
 }
 
 /** flightValueAt : a per-point value (the distance travelled) at `frame`, on the same segments as `flightPointAt`. */
@@ -533,17 +750,37 @@ export function heightsAlong(steps: readonly (readonly number[])[], start: numbe
   })
 }
 
+/**
+ * lastHeading: the unit direction of a flight's last move (its end point from the last point that
+ * differs from it by more than LAST_MOVE_MIN), null when it never moves: the way a grenade was going
+ * when it stuck or came to rest.
+ */
+export function lastHeading(pts: readonly THREE.Vector3[]): THREE.Vector3 | null {
+  const end = pts[pts.length - 1]
+  if (!end) return null
+  for (let i = pts.length - 2; i >= 0; i--) {
+    const d = end.clone().sub(pts[i])
+    const l = d.length()
+    if (l > LAST_MOVE_MIN) return d.divideScalar(l)
+  }
+  return null
+}
+/** The smallest move (u) `lastHeading` takes as a heading. */
+const LAST_MOVE_MIN = 1e-3
+
 function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
   const doc = ctx.doc
   const holdBlast = Math.max(1, msToFrames(GRENADE_REST_HOLD_MS, doc))
   const holdNappe = Math.max(1, msToFrames(DYNAMO_REST_HOLD_MS, doc))
-  // The end of each flight, by explosion frame: the explosion is placed at the height the flight ends.
-  const endsByFrame = new Map<number, THREE.Vector3[]>()
-  for (const f of flights) endsByFrame.set(f.detoT, [...(endsByFrame.get(f.detoT) ?? []), f.pts[f.pts.length - 1]])
+  // The end of each flight, by explosion frame: the explosion is placed at the height the flight
+  // ends, and its scorch looks along the flight's last heading.
+  const endsByFrame = new Map<number, { end: THREE.Vector3; into: THREE.Vector3 | null }[]>()
+  for (const f of flights) endsByFrame.set(f.detoT, [...(endsByFrame.get(f.detoT) ?? []), { end: f.pts[f.pts.length - 1], into: lastHeading(f.pts) }])
   return buildRestFx(doc).map((rest) => {
     const kind = rest.tint ? 'explosion' : restKindOf(rest.rank)
     const [x, publishedY, z] = toThree(rest.x, rest.y, rest.z ?? 0)
-    const near = (endsByFrame.get(rest.frame) ?? []).find((e) => Math.hypot(e.x - x, e.z - z) < 1.5)
+    const ended = (endsByFrame.get(rest.frame) ?? []).find((e) => Math.hypot(e.end.x - x, e.end.z - z) < 1.5)
+    const near = ended?.end
     // The published height first (a throw's own detonation, schema 129: on the body it stuck to).
     const y = rest.z !== undefined ? publishedY : near?.y ?? (ctx.ground.floorY(rest.x, rest.y, null) ?? 0) + REST_LIFT
     // A detonation published with its height (on the body it stuck to) is in the air: it keeps its point.
@@ -551,6 +788,7 @@ function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
     return {
       rest,
       lift,
+      into: ended?.into ?? null,
       at: new THREE.Vector3(x, y, z),
       hold: kind === 'nappe' ? holdNappe : holdBlast,
       kind,

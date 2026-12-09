@@ -9,8 +9,9 @@
  *
  * TWO TIME AXES, AND NEITHER IS FOLDED ONTO THE OTHER AT PLAYBACK TIME. Points follow the
  * POSITIONS' instants; each point's aim is read on the AIM axis, at the point's instant
- * (interpolated between the two aims bracketing it). Since every published aim comes from a
- * position record, every aim instant is also a point instant: the aim there is exact.
+ * (interpolated between the two aims bracketing it). A body that stands still and turns sends
+ * AIM-ONLY records: inside a position silence, every aim instant is a point too, at the held
+ * position (`fineLifePoints`).
  *
  * SILENCE IS NOT SLOW MOVEMENT. The film only replicates what changes: a motionless body stays
  * silent, then the first record after the silence describes the step of ONE tick. Interpolating
@@ -89,12 +90,36 @@ export function fineLifePoints(fr: ReplayFullRateReady): FineLifePoint[] {
     const a = aimAt(fr, t, tick)
     return { t, x: fr.x[i], y: fr.y[i], z: fr.z[i], g, h: a.h, p: a.p, aim: a.known }
   }
+  // AIM WITHOUT POSITION. A motionless body that turns sends aim-only records: on 2b58d3c0
+  // (Recharge) TasteThePainbow stands still from frame 1432.8 to 1572.3 while his aim turns from
+  // 9 to 332 degrees onto the Shock Rifle's pad (frames 1434 to 1456) and holds there. Points made
+  // only at the positions' instants carried none of it: the view kept its old heading until the
+  // body moved again, after the rifle was in hand. Inside a silence, each aim sample becomes a
+  // point at its own instant with the held position (`aimPointsBefore` walks the aim axis once),
+  // and an aim silence gets its holding point one tick before the aim that ends it, as positions do.
+  let j = 0
+  const aimPointsBefore = (until: number, i: number) => {
+    while (j < fr.aimT.length && fr.aimT[j] < until) {
+      const a = fr.aimT[j]
+      if (a > fr.t[i]) {
+        const hold = a - tick
+        if (j > 0 && a - fr.aimT[j - 1] > HOLD_AFTER_TICKS * tick && hold > out[out.length - 1].t) out.push(at(hold, i, 0))
+        out.push(at(a, i, 0))
+      }
+      j++
+    }
+  }
   for (let i = 0; i < fr.t.length; i++) {
     const gap = gaps.has(i)
     if (i > 0 && !gap && fr.t[i] - fr.t[i - 1] > HOLD_AFTER_TICKS * tick) {
+      aimPointsBefore(fr.t[i] - tick, i - 1)
       out.push(at(fr.t[i] - tick, i - 1, 0))
     }
+    // Aims of a short stretch (the position interpolates) or across a gap are not points.
+    while (j < fr.aimT.length && fr.aimT[j] <= fr.t[i]) j++
     out.push(at(fr.t[i], i, gap ? 1 : 0))
   }
+  // After the last position, the body holds it while the aim may still turn.
+  if (fr.t.length > 0) aimPointsBefore(Infinity, fr.t.length - 1)
   return out
 }

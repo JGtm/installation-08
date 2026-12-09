@@ -190,6 +190,10 @@ func TestRemoteMatchesByGamertag(t *testing.T) {
 	if r := get("/api/remote/matches"); r.Code != 200 || !strings.Contains(r.Body.String(), "mine") {
 		t.Fatal(r.Code, r.Body.String())
 	}
+	// Each row carries its mode split the way a stored match's is.
+	if r := get("/api/remote/matches?gamertag=Other%20Player"); !strings.Contains(r.Body.String(), `"modeName":"Slayer"`) || !strings.Contains(r.Body.String(), `"modeCategory":"Other"`) {
+		t.Fatal(r.Body.String())
+	}
 	if r := get("/api/remote/matches?gamertag=Nobody"); r.Code != 404 || !strings.Contains(r.Body.String(), "gamertag not found") {
 		t.Fatal(r.Code, r.Body.String())
 	}
@@ -204,6 +208,15 @@ func TestRemoteMatchesByGamertag(t *testing.T) {
 	}
 	if r := get("/api/remote/matches?gamertag=Other%20Player&count=0"); r.Code != 400 {
 		t.Fatal(r.Code)
+	}
+	// start pages back through the history; a negative or too deep one is refused.
+	if r := get("/api/remote/matches?gamertag=Other%20Player&start=25&count=25"); r.Code != 200 || !strings.Contains(r.Body.String(), "theirs") {
+		t.Fatal(r.Code, r.Body.String())
+	}
+	for _, bad := range []string{"-1", "x", "2001"} {
+		if r := get("/api/remote/matches?start=" + bad); r.Code != 400 {
+			t.Fatalf("start %q: %d", bad, r.Code)
+		}
 	}
 	h.readOnly = true
 	r := httptest.NewRecorder()

@@ -6,7 +6,7 @@ import { resolveFilmLook } from './filmLook3d'
 import { ceilingTable, type ToneChain } from './highlightCeiling3d'
 import { EMISSION_SHARE_MAX, HighlightMeter3d, makeMeterProbe, PROBE_RENDER_ORDER } from './highlightMeter3d'
 
-const BASE: ToneChain = { exposure: 1.15, grade: [0.93, 1.02, 1.07], film: null }
+const BASE: ToneChain = { exposure: 1.15, film: null }
 const DEMO3: ToneChain = { ...BASE, film: resolveFilmLook({ preset: 'film', exposure: 0.5 }) }
 
 /** A renderer double recording which target each draw went to and which state it read. */

@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
+//go:build gamefiles
+
+package weaponicons
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestReticleScreensFromGame builds reticle-screens.json from the install and checks it against
+// the infinite-library's read (`libtool cui 9bbb23ec -spec`, docs/research/hud-reticle.md): the
+// template's 38 elements with the hit tick list and the kill animation, the BR75's fields and its
+// 12 own elements, and every weapon family whose `weap` names a hip reticle screen. RETICLE_OUT
+// keeps the file.
+func TestReticleScreensFromGame(t *testing.T) {
+	out := os.Getenv("RETICLE_OUT")
+	if out == "" {
+		out = t.TempDir()
+	}
+	ix := buildIndex("")
+	n, _, err := buildReticleScreens(context.Background(), ix, out)
+	// 127 before the grenade slot screen; it adds dd5dbc0a, 09904c52, 3b705542, 839cb492, 69c64b2c and
+	// 0afb6816 with its six further frames (libtool bitmap: 7 records); db0acc6b was already written.
+	if err != nil || n != 139 {
+		t.Fatalf("build: %d files, %v", n, err)
+	}
+	blob, err := os.ReadFile(filepath.Join(out, ReticleScreensName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r ReticleScreens
+	if err := json.Unmarshal(blob, &r); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d bytes, %d weapons, template %d elements %d binds %d anims %d states", len(blob), len(r.Weapons), len(r.Template.Nodes), len(r.Template.Binds), len(r.Template.Anims), len(r.Template.States))
+	if len(r.Template.Nodes) != 38 {
+		t.Errorf("template elements %d, want 38", len(r.Template.Nodes))
+	}
+	hasList, hasKill := false, false
+	for _, n := range r.Template.Nodes {
+		hasList = hasList || n.Name == "hit_tick_list"
+	}
+	for _, a := range r.Template.Anims {
+		hasKill = hasKill || (a.Name == "#7735873d" && len(a.Tracks) == 21)
+	}
+	if !hasList || !hasKill {
+		t.Errorf("template: hit tick list %v, kill animation %v", hasList, hasKill)
+	}
+	br, ok := r.Weapons["hinf_br75"]
+	if !ok {
+		t.Fatal("no hinf_br75")
+	}
+	if br.Screen != "9bbb23ec" || br.AimAssistPixels != [2]float64{20, 70} || br.BloomPixels != [2]float64{20, 30} || br.UIFlags != 0x20 || br.AutoaimAngle != 0.038397245 {
+		t.Errorf("BR75 fields %+v", br)
+	}
+	if len(br.Spec.Nodes) != 12 {
+		t.Errorf("BR75 own elements %d, want 12", len(br.Spec.Nodes))
+	}
+	// The bitmaps the weapons' hip and scope screens and the shield screen draw (99 written, plus 27
+	// further frames of their sprite sets), and the template's kill burst.
+	if len(r.Bitmaps) != 139 || r.Bitmaps["707a0e95#3"] != "reticle-707a0e95-3.png" || r.Bitmaps["eb1ce02e"] != "ReticleKillBurst.png" || r.Bitmaps["ea77a829"] != "reticle-ea77a829.png" {
+		t.Errorf("bitmaps %v", r.Bitmaps)
+	}
+	// Every weap family of the registry but the unarmed one (the Fusion Coil included).
+	// The sights' screens (sight.go): nine, the small arms sharing 148ef8dc; the S7's 9ff17183 at 5x
+	// and 10x. The Fusion Coil's generic frame grants two sights and it gets none: it is carried and
+	// thrown, with no aim down sights in play, so those references are leftover data.
+	if s7 := r.Weapons["hinf_s7_sniper"]; s7.Scope != "9ff17183" || len(s7.Mags) != 2 || s7.Mags[0] != 5 || s7.Mags[1] != 10 {
+		t.Errorf("S7 scope %q %v", s7.Scope, s7.Mags)
+	}
+	if len(r.Scopes) != 9 || len(r.Scopes["9ff17183"].Nodes) != 45 || r.Weapons["hinf_ma40_ar"].Scope != "148ef8dc" {
+		t.Errorf("%d scopes, S7 %d elements, MA40 %q", len(r.Scopes), len(r.Scopes["9ff17183"].Nodes), r.Weapons["hinf_ma40_ar"].Scope)
+	}
+	// The magazines the screens' "hudweapon" fill is a fraction of (the S7's four-segment meter).
+	if m, s := r.Weapons["hinf_ma40_ar"].Magazine, r.Weapons["hinf_s7_sniper"].Magazine; m != 36 || s != 4 {
+		t.Errorf("magazines: MA40 %d, S7 %d", m, s)
+	}
+	// The scope screens' labels, from the string list they name (uslg f4ac6941): the Commando's and
+	// Bandit Evo's "Mag" and "Ammo", and the magnification: a token naming the screen's number
+	// formatter (#9552d18e), then "x".
+	if r.Strings["#6e748641"] != "Mag" || r.Strings["#8e7ba2d1"] != "Ammo" || !strings.HasPrefix(r.Strings["#4de2cf6d"], "\ue305") || !strings.HasSuffix(r.Strings["#4de2cf6d"], "x") {
+		t.Errorf("strings %q", r.Strings)
+	}
+	if len(r.Weapons) != 29 {
+		t.Errorf("%d weapons, want 29", len(r.Weapons))
+	}
+	// The shield bar screen, whole (`libtool cui 9299c419`: 57 elements with its template e84a6b22),
+	// and the bitmaps it draws: the fill shape 43cb4f34, the hex layer eecc434e and its second frame,
+	// the red rim 6a4c867b (resource-backed), the glow f47d743f.
+	shield, ok := r.Hud["9299c419"]
+	if !ok || len(shield.Nodes) != 57 {
+		t.Fatalf("shield screen: %v, %d elements", ok, len(shield.Nodes))
+	}
+	for _, k := range []string{"43cb4f34", "eecc434e", "eecc434e#1", "6a4c867b", "f47d743f", "56fd7021", "30099cc7"} {
+		if r.Bitmaps[k] == "" || r.BitmapSizes[k][0] == 0 {
+			t.Errorf("shield bitmap %s: %q %v", k, r.Bitmaps[k], r.BitmapSizes[k])
+		}
+	}
+	t.Logf("shield: %d binds %d anims %d states, %d bitmaps in all", len(shield.Binds), len(shield.Anims), len(shield.States), len(r.Bitmaps))
+	// The weapon corner's grenade slot (`libtool cui af8a25b4`, over the template bd9fbb75): the
+	// backdrop's three quads by name, and the bitmaps they draw.
+	slot, ok := r.Hud["af8a25b4"]
+	if !ok {
+		t.Fatal("grenade slot screen missing")
+	}
+	names := map[string]bool{}
+	for _, n := range slot.Nodes {
+		names[n.Name] = true
+	}
+	for _, k := range []string{"#a4c50876", "#ce885514", "#02fb24f6", "#f6def3be"} {
+		if !names[k] {
+			t.Errorf("grenade slot element %s missing", k)
+		}
+	}
+	for _, k := range []string{"dd5dbc0a", "09904c52", "3b705542"} {
+		if r.Bitmaps[k] == "" || r.BitmapSizes[k] != [2]int{160, 104} {
+			t.Errorf("slot bitmap %s: %q %v", k, r.Bitmaps[k], r.BitmapSizes[k])
+		}
+	}
+}

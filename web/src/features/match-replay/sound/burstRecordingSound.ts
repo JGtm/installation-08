@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * burstRecordingSound.ts — ONE TAKE PER TRIGGER PULL for the weapons whose fire recording is the
+ * whole burst.
+ *
+ * The game fires the BR75 and the Pulse Carbine with Firing Type 2 (burst), and every take of
+ * their fire sound is one COMPLETE burst: the BR75's `snd!:1c21348c` holds 3 hits about 100 ms
+ * apart in every take (third-person event `86f01b52`, 18 takes; first-person `9a9449c3`, 38 takes;
+ * I08's own `hinf_br75.ogg`), the Pulse Carbine's `snd!:9f811d17` holds 5 bolts per take (Library
+ * sound audit `docs/research/i08-sound-audit.md`, item 1, CONFIRMED).
+ *
+ * The film, though, carries ONE SHOT RECORD PER BULLET (BR: 3 records 2 frames apart per pull,
+ * 3,796 such groups across 48 cached films). Playing the take on every record started three whole
+ * bursts per pull (up to 9 hits heard, 9 voices against the 8-voice ceiling). So the timeline
+ * sounds only the FIRST record of each pull group and keeps the others silent.
+ *
+ * A pull group, read from the film alone: consecutive records of the SAME shooter (slot) with the
+ * SAME weapon, each within `BURST_RECORD_MAX_GAP_FRAMES` of the previous one, at most the weapon's
+ * rounds per burst. Another weapon from that shooter, a longer gap, or a full group starts a new
+ * pull. Other shooters never merge.
+ */
+
+/**
+ * Weapon key -> rounds per burst, for the weapons whose fire recording is the whole burst. Only
+ * the two the audit confirmed by their takes; a burst weapon whose recording is one round is
+ * absent and keeps one sound per record.
+ */
+export const WHOLE_BURST_RECORDINGS: Readonly<Record<string, number>> = {
+  hinf_br75: 3,
+  hinf_pulse_carbine: 5,
+}
+
+/**
+ * The widest gap, in film frames, between two records of one pull. The BR75's records are 2 frames
+ * apart (audit item 1, CONFIRMED); 4 frames leaves room for one dropped frame while staying under
+ * the BR's pull-to-pull period. The Pulse Carbine's record spacing was not measured (INFERRED to
+ * fit the same bound); the rounds cap ends a group either way.
+ */
+export const BURST_RECORD_MAX_GAP_FRAMES = 4
+
+interface ShotRecord {
+  readonly t: number
+  readonly slot: number
+  readonly w?: string
+}
+
+/**
+ * burstFollowerShots — the indexes (into `shots`) of the records that CONTINUE a pull already
+ * sounded by its first record. `keyOf` resolves a record's weapon id to its weapon key.
+ */
+export function burstFollowerShots(
+  shots: readonly ShotRecord[],
+  keyOf: (w: string | undefined) => string | undefined,
+): Set<number> {
+  const followers = new Set<number>()
+  scanBurstFollowers(shots, keyOf, shots.map((_, i) => i), new Map(), followers)
+  return followers
+}
+
+/** The open pull of each slot while `scanBurstFollowers` walks the records in time order. */
+export type BurstFollowerOpen = Map<number, { w: string | undefined; lastT: number; count: number; rounds: number }>
+
+/**
+ * scanBurstFollowers — `burstFollowerShots`' walk over the records `indexes` (sorted here by
+ * frame, then index), continuing from `open` and adding to `followers`. A live match resumes it on
+ * the appended records when none falls before the last frame already walked (`shotSoundEventsLive`).
+ */
+export function scanBurstFollowers(
+  shots: readonly ShotRecord[],
+  keyOf: (w: string | undefined) => string | undefined,
+  indexes: number[],
+  open: BurstFollowerOpen,
+  followers: Set<number>,
+): void {
+  const order = indexes.sort((a, b) => shots[a].t - shots[b].t || a - b)
+  for (const i of order) {
+    const s = shots[i]
+    const key = keyOf(s.w)
+    const rounds = key ? WHOLE_BURST_RECORDINGS[key] : undefined
+    if (rounds === undefined) {
+      open.delete(s.slot)
+      continue
+    }
+    const g = open.get(s.slot)
+    if (g && g.w === s.w && s.t - g.lastT <= BURST_RECORD_MAX_GAP_FRAMES && g.count < g.rounds) {
+      followers.add(i)
+      g.lastT = s.t
+      g.count++
+      continue
+    }
+    open.set(s.slot, { w: s.w, lastT: s.t, count: 1, rounds })
+  }
+}

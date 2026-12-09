@@ -16,6 +16,8 @@
  * (and for a weapon without a banner) the bare model is used. The copies share the model's
  * geometries and materials; the banner's own are released by `dispose`.
  */
+import { drawOnce } from './singlePass3d'
+import { linkThenShow } from './compileReady3d'
 import * as THREE from 'three'
 
 import {
@@ -45,14 +47,15 @@ export function flagBannerInk(
   team: number,
   ink: Pick<InkCache, 'of'>,
 ): THREE.Color | null {
-  const css = sideInkOf(inputs.allegiance, inputs.inks.teamColorOf)(team)
+  // A banner is in the world: the side's disposition in-world color.
+  const css = sideInkOf(inputs.allegiance, inputs.inks.teamWorldOf)(team)
   return css === null ? null : ink.of(css)
 }
 
 export class FlagBanners {
   private readonly table: IndexField<BannerTable>
   private readonly base: string
-  private readonly dressedByTeam = new Map<string, { model: THREE.Object3D; dressed: THREE.Object3D; cloth: THREE.MeshBasicMaterial }>()
+  private readonly dressedByTeam = new Map<string, { model: THREE.Object3D; dressed: THREE.Object3D; cloth: THREE.MeshBasicMaterial; shown: { value: boolean } }>()
   private readonly textures = new Map<string, THREE.Texture>()
   private readonly geometry = new THREE.PlaneGeometry(1, 1)
   private readonly materials: THREE.Material[] = []
@@ -66,7 +69,13 @@ export class FlagBanners {
   /**
    * dress — the flag model `model` (weapon key `key`) with the banner of team `team` (null: a flag
    * of no team), its cloth tinted `ink` (null: the effect's white); `model` itself while the index
-   * is not read or when the weapon has no banner. All copies of one team share the cloth's tint.
+   * is not read, when the weapon has no banner, or while the banner's programs are still linking
+   * (`linkThenShow`). All copies of one team share the cloth's tint.
+   *
+   * The dressed source is handed out only once its banner is shown: a caller's pool clones the
+   * source (`WeaponModelPool`), and a clone taken while the banner group was still hidden kept it
+   * hidden for good (the flag at home on its stand, cloned at its first draw, showed a bare pole
+   * while the carried copy, cloned later, had its cloth).
    */
   dress(model: THREE.Object3D, key: string, team: number | null, ink: THREE.Color | null): THREE.Object3D {
     const banner = this.table.get()?.[key]
@@ -75,13 +84,14 @@ export class FlagBanners {
     let entry = this.dressedByTeam.get(id)
     if (entry?.model !== model) {
       const dressed = model.clone()
-      const { group, cloth } = this.bannerOf(banner, team)
+      const shown = { value: false }
+      const { group, cloth } = this.bannerOf(banner, team, shown)
       dressed.add(group)
-      entry = { model, dressed, cloth }
+      entry = { model, dressed, cloth, shown }
       this.dressedByTeam.set(id, entry)
     }
     entry.cloth.color.copy(ink ?? EFFECT_WHITE)
-    return entry.dressed
+    return entry.shown.value ? entry.dressed : model
   }
 
   dispose(): void {
@@ -94,26 +104,30 @@ export class FlagBanners {
     this.dressedByTeam.clear()
   }
 
-  private bannerOf(banner: FlagBanner, team: number | null): { group: THREE.Group; cloth: THREE.MeshBasicMaterial } {
+  private bannerOf(banner: FlagBanner, team: number | null, shown: { value: boolean }): { group: THREE.Group; cloth: THREE.MeshBasicMaterial } {
     const group = new THREE.Group()
     group.name = 'team-banner'
     const cloth = this.quad(banner, banner.cloth, banner.cloth.files[0], 0)
     group.add(cloth)
     const emblem = emblemFileOf(banner.emblem, team)
     if (banner.emblem && emblem) group.add(this.quad(banner, banner.emblem, emblem, 1))
+    // Made at the flag's first dress, after the load's warm-up: shown once its programs are linked
+    // (`linkThenShow`), not linked inside its first draw (0.5 s after ready on Breaker, 2026-11-30).
+    group.visible = linkThenShow(group, () => { group.visible = true; shown.value = true }, false, 'flag-banner')
+    shown.value = group.visible
     return { group, cloth: cloth.material }
   }
 
   /** quad — one layer's quad: unit plane scaled to the layer, its +X along `across`, +Y up. */
   private quad(banner: FlagBanner, layer: BannerLayer, file: string, order: number): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> {
-    const material = new THREE.MeshBasicMaterial({
+    const material = drawOnce(new THREE.MeshBasicMaterial({
       map: this.texture(file),
       transparent: true,
       opacity: layer.alpha,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: layer.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    })
+    }))
     this.materials.push(material)
     const mesh = new THREE.Mesh(this.geometry, material)
     const across = new THREE.Vector3(...layer.across)
@@ -124,6 +138,9 @@ export class FlagBanners {
     mesh.renderOrder = order
     mesh.castShadow = false
     mesh.receiveShadow = false
+    // A see-through cloth: the team outline's mask would trace the whole quad as a rectangle
+    // around the banner (`outline3d` hides `noOutline` meshes from its mask, as it does the shells).
+    mesh.userData.noOutline = true
     return mesh
   }
 

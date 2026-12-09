@@ -58,6 +58,7 @@ function fakeExport() {
     discardDone,
     zoomLevel: 1,
     cancel: vi.fn(),
+    frameToMs: (frame) => frame,
     clockOf: () => '0m00s',
     lengthClock: () => '0m00s',
   }
@@ -110,6 +111,7 @@ describe('useAutoExport — the run', () => {
       script: SCRIPT,
       motionBlur: { subframes: 1, shutterDeg: 180 },
       supersample: 1,
+      stills: null,
     })
 
     // RERENDERING AGAIN CHANGES NOTHING: the run is a once-a-page-load thing.

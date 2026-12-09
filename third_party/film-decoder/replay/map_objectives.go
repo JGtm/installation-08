@@ -55,6 +55,15 @@ type ObjectiveZoneDTO struct {
 	// une valeur (boîte alignée sur un axe), pas une absence.
 	FwdX float32 `json:"fwdX"`
 	FwdY float32 `json:"fwdY"`
+	// UpZ/DownZ (LOCAL-CHANGE (infinite-theater-3d, onyx)): the shape's vertical extent above and
+	// below its center (mapvar.Shape.UpZ/DownZ, slots S7/S8 over 65536). The hill wall spans them
+	// (infinite-library zone-walls-and-objectives.md: koth_ph/koth_nh). No omitempty: 0 is a value.
+	UpZ   float32 `json:"upZ"`
+	DownZ float32 `json:"downZ"`
+	// TypeID (LOCAL-CHANGE (infinite-theater-3d, onyx)): the zone object's mvar type id
+	// (Zone.TypeID): -1476457415 KOTH Capture Zone, 1818458590 Stronghold Capture Zone, ... The
+	// viewer draws the wall of the zone's object by it (zone-walls-and-objectives.md).
+	TypeID int32 `json:"typeId"`
 }
 
 // ObjectiveMarkerDTO est un objectif ponctuel prêt à dessiner.
@@ -200,6 +209,11 @@ func poserLesZonesDuRole(out *MapObjectives, e MapObjectivesEntry, spec Objectiv
 		}
 		dto.FwdX = float32(z.Shape.Forward.X)
 		dto.FwdY = float32(z.Shape.Forward.Y)
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the shape's heights, for the hill wall.
+		dto.UpZ = float32(z.Shape.UpZ)
+		dto.DownZ = float32(z.Shape.DownZ)
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the zone object's type, for the wall's shader.
+		dto.TypeID = z.TypeID
 		out.Zones = append(out.Zones, dto)
 	}
 }

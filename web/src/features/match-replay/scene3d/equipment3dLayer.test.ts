@@ -13,10 +13,10 @@ import { testReplayDoc } from '../test/testDoc'
 import type { Action3dInputs } from './action3dInputs'
 import type { ActionContext } from './actionScene3d'
 import { AIDS3D_DEFAULT } from './aids3d'
-import { WALL_PANEL_COUNT } from './dropWall3d_logic'
+import type { DropWall3d } from './dropWall3d'
+import type { DropWallLook } from './dropWallMaterial3d'
 import { Equipment3dLayer } from './equipment3d'
 import { SENSOR_FIELD_OPACITY, SENSOR_PING_OPACITY, SENSOR_SPHERE_RADIUS_U } from './equipment3dShapes'
-import { SHROUD_BUBBLE_RADIUS_U, SHROUD_OUTER_OPACITY } from './shroud3d_logic'
 
 const doc = testReplayDoc({
   frameCount: 1000,
@@ -97,6 +97,26 @@ function instances(root: THREE.Group): number {
   return n + bubbles.size
 }
 
+/** A stand-in for the library's drop wall: one face with both UV sets, the shield's values at zero. */
+function fakeWallLook(): DropWallLook {
+  const g = new THREE.PlaneGeometry(1, 1)
+  g.setAttribute('uv1', g.attributes.uv.clone())
+  const mat = { bloc: '91625e05', model: 'attach-91625e05', material: '7f25ce10', shader: 'ba125350', additive: true, textures: {}, scalars: {}, colors: {}, anims: [] }
+  return { mat, geometries: [g], textures: {}, black: new THREE.Texture() }
+}
+
+/** prepareWall gives the layer's wall the stand-in look, as `prepareEffects` does with the library's. */
+function prepareWall(l: Equipment3dLayer): void {
+  ;(l as unknown as { wall: DropWall3d }).wall.prepare(fakeWallLook())
+}
+
+/** The positions of the shown drop walls (three axes). */
+function wallPositions(root: THREE.Group): THREE.Vector3[] {
+  const out: THREE.Vector3[] = []
+  for (const o of root.children) if (o instanceof THREE.Group && o.children.some((m) => m.visible)) out.push(o.position.clone())
+  return out
+}
+
 /** The positions of every posed instance (three axes). */
 function positions(root: THREE.Group): THREE.Vector3[] {
   const out: THREE.Vector3[] = []
@@ -123,39 +143,25 @@ describe('Equipment3dLayer — each effect at its dated frames', () => {
     expect(at(400)).toBe(0)
   })
 
-  it('the thruster exhaust: a flame and its core, during the dash only', () => {
-    expect(at(102)).toBe(2)
+  it('the thruster: no estimated exhaust; only the game\'s own push effect (thrusterEvade), absent without the weapon library', () => {
+    expect(at(102)).toBe(0)
     expect(at(106)).toBe(0)
   })
 
-  it('the drop wall: its panels and their top edges, standing then dissolving, then gone', () => {
-    expect(at(299)).toBe(0)
-    expect(at(320)).toBe(2 * WALL_PANEL_COUNT)
-    expect(at(341.5)).toBe(2 * WALL_PANEL_COUNT)
-    expect(at(344)).toBe(0)
+  it('the drop wall: nothing drawn without the weapon library\'s own model and shield (never a guessed look)', () => {
+    expect(at(320)).toBe(0)
   })
 
   it('the repulsor: nothing in the world at its activation', () => {
     expect(at(502)).toBe(0)
   })
 
-  it('the shroud screen: one bubble from its birth to its deletion, centered on it, its inner wall opaque', () => {
+  it('the shroud screen: nothing drawn without the weapon library\'s own material (never a guessed look)', () => {
+    // The ctx stub below carries no `weaponLibrary`, so the real game material never loads; the
+    // shader port (shroud3d.ts) draws nothing rather than falling back to an invented look. This
+    // is the same gate shieldGenerator3d's assets use (ShieldHitAssets) once the library is known.
     expect(at(805)).toBe(0)
-    expect(at(850)).toBe(1)
-    const faces: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[] = []
-    root.traverseVisible((o) => {
-      if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh)) faces.push(o as never)
-    })
-    expect(faces).toHaveLength(2)
-    const g = faces[0].parent as THREE.Object3D
-    expect(g.position.toArray()).toEqual([0, 0.5, -20])
-    expect(g.scale.x).toBeCloseTo(SHROUD_BUBBLE_RADIUS_U)
-    const inner = faces.find((f) => f.material.side === THREE.BackSide)
-    const outer = faces.find((f) => f.material.side === THREE.FrontSide)
-    expect(inner?.material.transparent).toBe(false)
-    expect(inner?.material.depthWrite).toBe(true)
-    expect(outer?.material.transparent).toBe(true)
-    expect(outer?.material.uniforms.uOpacity.value).toBe(SHROUD_OUTER_OPACITY)
+    expect(at(850)).toBe(0)
     expect(at(881)).toBe(0)
   })
 
@@ -169,6 +175,22 @@ describe('Equipment3dLayer — each effect at its dated frames', () => {
     const forward = at(320)
     at(710)
     expect(at(320)).toBe(forward)
+  })
+})
+
+describe('Equipment3dLayer — the drop wall drawn from the library\'s model', () => {
+  const { layer: l, root } = layer()
+  prepareWall(l)
+  const at = (frame: number) => {
+    l.update(frame)
+    return wallPositions(root).length
+  }
+
+  it('stands from its deployment, dissolves after its end, then is gone', () => {
+    expect(at(299)).toBe(0)
+    expect(at(320)).toBe(1)
+    expect(at(341.5)).toBe(1)
+    expect(at(344)).toBe(0)
   })
 })
 
@@ -210,13 +232,52 @@ describe('Equipment3dLayer — the floor read again once the map layer arrives',
   it('stands the drop wall on the floor under it, not on its published height, when the floor comes late', () => {
     const ground = lateGround(97.22)
     const { layer: l, root } = layer(false, wallDoc, ground)
+    prepareWall(l)
     l.update(30)
     // Before the layer: no floor anywhere, the wall stands where the film puts its object.
-    expect(Math.min(...positions(root).map((p) => p.y))).toBeCloseTo(97.79)
+    expect(wallPositions(root).map((p) => p.y)).toEqual([expect.closeTo(97.79)])
     ground.version = 1
     l.update(30)
-    const ys = positions(root).map((p) => p.y)
-    expect(Math.min(...ys)).toBeCloseTo(97.22)
+    expect(wallPositions(root).map((p) => p.y)).toEqual([expect.closeTo(97.22)])
+  })
+})
+
+describe('Equipment3dLayer — the translocator anchor stands on its carrier\'s feet', () => {
+  // An exchange at frame 10: the anchor moves to the departure point, whose published height (fz) is
+  // the player's origin, `originAboveFloor` (0.3 here) above his feet.
+  const jumpDoc = testReplayDoc({
+    frameCount: 100,
+    frameIntervalMs: 100,
+    tracks: [{ slot: 3, team: 0, startFrame: 0, endFrame: 99, points: [{ t: 0, x: 0, y: 0 }, { t: 99, x: 0, y: 0 }] }],
+    abilityLabels: { '9': { fr: 'Translocateur', en: 'Quantum Translocator', family: 'translocator' } },
+    translocations: [{ t: 10, slot: 3, fx: 4, fy: 5, fz: 2.3, tx: 0, ty: 0, tz: 1.3 }],
+  })
+
+  function riftYs(ground: unknown): number[] {
+    const root = new THREE.Group()
+    const color = new THREE.Color(1, 0, 0)
+    const inputs = { show: { placements: true }, aids: { ...AIDS3D_DEFAULT, placementShapes: true }, inks, colorOfSlot: () => 'ink-team' } as unknown as Action3dInputs
+    const ctx = {
+      doc: jumpDoc, root, originAboveFloor: 0.3, ground, ink: { of: () => color }, inputs: () => inputs,
+      slotState: () => null, firstPersonSlot: () => null, firstPersonLeftHand: (out: THREE.Vector3) => out,
+    } as unknown as ActionContext
+    const l = new Equipment3dLayer(ctx)
+    l.update(20)
+    return positions(root).map((p) => p.y)
+  }
+
+  // The rift shape's lowest instance stands a fixed lift over the station's point: measured on a
+  // known floor, then compared.
+  const onFloor = (floor: number) => Math.min(...riftYs({ version: 0, floorY: () => floor }))
+
+  it('without a floor under the departure point, on the published height lowered to the feet (not 0.3 u above them)', () => {
+    const ys = riftYs({ version: 0, floorY: () => null })
+    expect(ys.length).toBeGreaterThan(0)
+    expect(Math.min(...ys)).toBeCloseTo(onFloor(2.0))
+  })
+
+  it('with a floor under it, on that floor', () => {
+    expect(onFloor(1.9) - onFloor(2.0)).toBeCloseTo(-0.1)
   })
 })
 

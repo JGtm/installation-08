@@ -3,15 +3,37 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  BUILD_SHARE,
   COUNTDOWN_SKIP_GUARD_MS,
+  overallLoad,
   sceneStepOf,
-  buildDetailOf,
   buildLineOf,
   COUNTDOWN_STEPS,
   preGameStepOfDocument,
   splitRosters,
   usePreGameCountdown,
 } from './preGameModel'
+
+describe('overallLoad', () => {
+  it('is the scene load alone when the open built nothing', () => {
+    expect(overallLoad(false, 'scene', 0.5, 'Compiling shaders')).toEqual({ fraction: 0.5, label: 'Compiling shaders' })
+  })
+  it('spans build then scene on one bar that never starts over, naming both steps', () => {
+    const build = overallLoad(true, 'build', 1, 'Compressing textures 100%')
+    const between = overallLoad(true, 'between', null, 'Loading the map')
+    const scene0 = overallLoad(true, 'scene', 0, 'Downloading the map')
+    const scene1 = overallLoad(true, 'scene', 1, 'Ready')
+    expect(build.fraction).toBeCloseTo(BUILD_SHARE)
+    expect(between.fraction).toBeCloseTo(BUILD_SHARE)
+    expect(scene0.fraction).toBeCloseTo(BUILD_SHARE)
+    expect(scene1.fraction).toBeCloseTo(1)
+    expect(build.label).toMatch(/^Step 1 of 2/)
+    expect(scene0.label).toMatch(/^Step 2 of 2/)
+  })
+  it('keeps an indeterminate build step indeterminate', () => {
+    expect(overallLoad(true, 'build', null, 'Queued…').fraction).toBeNull()
+  })
+})
 
 afterEach(() => {
   vi.useRealTimers()
@@ -38,6 +60,7 @@ describe('splitRosters', () => {
   it('labels both teams by number when the player is not in the match', () => {
     const r = splitRosters(players, null)
     expect(r).toEqual({
+      freeForAll: false,
       own: 'Team 1',
       other: 'Team 2',
       ally: ['Jordan Plays', 'Athena'],
@@ -48,6 +71,7 @@ describe('splitRosters', () => {
   it('labels "Your team" and "Opponents" and moves the player side first', () => {
     const r = splitRosters(players, 'jordan  plays')
     expect(r).toEqual({
+      freeForAll: false,
       own: 'Your team',
       other: 'Opponents',
       ally: ['Jordan Plays', 'Athena'],
@@ -61,14 +85,40 @@ describe('splitRosters', () => {
       { name: 'Jordan Plays', teamId: 1 },
     ]
     const r = splitRosters(shuffled, 'jordanplays')
-    expect(r?.own).toBe('Your team')
-    expect(r?.ally).toEqual(['Jordan Plays'])
-    expect(r?.enemy).toEqual(['Rival One'])
+    expect(r?.freeForAll).toBe(false)
+    expect((r as { ally: string[] }).ally).toEqual(['Jordan Plays'])
+    expect((r as { enemy: string[] }).enemy).toEqual(['Rival One'])
   })
 
   it('returns null when the match carries no players', () => {
     expect(splitRosters(null, 'Jordan Plays')).toBeNull()
     expect(splitRosters([], 'Jordan Plays')).toBeNull()
+  })
+
+  it('reads free-for-all from the film\'s no-team sentinel (teamId -1), not a 4v4', () => {
+    const ffa = Array.from({ length: 10 }, (_, i) => ({ name: `P${i}`, teamId: -1 }))
+    const r = splitRosters(ffa, null)
+    expect(r?.freeForAll).toBe(true)
+    expect((r as { players: string[] }).players).toHaveLength(10)
+
+    const fourVFour = [
+      { name: 'A1', teamId: 0 },
+      { name: 'A2', teamId: 0 },
+      { name: 'A3', teamId: 0 },
+      { name: 'A4', teamId: 0 },
+      { name: 'B1', teamId: 1 },
+      { name: 'B2', teamId: 1 },
+      { name: 'B3', teamId: 1 },
+      { name: 'B4', teamId: 1 },
+    ]
+    expect(splitRosters(fourVFour, null)?.freeForAll).toBe(false)
+  })
+
+  it('reads free-for-all from more than two one-player "teams"', () => {
+    const ffaSlots = [0, 1, 2, 3, 4, 5].map((id) => ({ name: `P${id}`, teamId: id }))
+    const r = splitRosters(ffaSlots, null)
+    expect(r?.freeForAll).toBe(true)
+    expect((r as { players: string[] }).players).toHaveLength(6)
   })
 })
 
@@ -107,19 +157,19 @@ describe('buildLineOf', () => {
 
   it('names the stage with the percentage once the server reports a fraction', () => {
     const line = buildLineOf({ phase: 'building', elapsedMs: 60000, progress: 0.47, stage: 'textures' }, false)
-    expect(line.text).toBe('Compressing textures… 47 % — about 1:07 left')
+    expect(line.text).toBe('Compressing textures 47 % · 1:07')
     expect(line.fraction).toBeCloseTo(0.47)
   })
 
   it('adds an estimated time left from elapsed time over progress once past 5%', () => {
     // 60 s elapsed at 25%: ~180 s left, formatted m:ss.
     const line = buildLineOf({ phase: 'building', elapsedMs: 60000, progress: 0.25, stage: 'textures' }, false)
-    expect(line.text).toBe('Compressing textures… 25 % — about 3:00 left')
+    expect(line.text).toBe('Compressing textures 25 % · 3:00')
   })
 
   it('withholds the estimate below 5% (it would dance on the first reports)', () => {
     const line = buildLineOf({ phase: 'building', elapsedMs: 8000, progress: 0.04, stage: 'geometry' }, false)
-    expect(line.text).toBe('Reading the map geometry… 4 %')
+    expect(line.text).toBe('Reading the map geometry 4 %')
   })
 
   it('falls back to the elapsed count for a fraction of zero (an old server that sends the field)', () => {
@@ -130,7 +180,7 @@ describe('buildLineOf', () => {
 
   it('falls back to a plain building name for a stage the table does not know', () => {
     const line = buildLineOf({ phase: 'building', elapsedMs: 60000, progress: 0.5, stage: 'mystery' }, false)
-    expect(line.text).toBe('Building… 50 % — about 1:00 left')
+    expect(line.text).toBe('Building 50 % · 1:00')
   })
 
   it('shows the cancelling label while the cancel request is in flight', () => {
@@ -152,50 +202,6 @@ describe('buildLineOf', () => {
 
   it('reports the built map as loading', () => {
     expect(buildLineOf({ phase: 'ready' }, false).text).toBe('Map built, loading…')
-  })
-})
-
-describe('buildDetailOf', () => {
-  it('names the current step in plain words with the time spent so far', () => {
-    expect(buildDetailOf({ phase: 'building', stage: 'textures', elapsedMs: 252000 })).toBe('Compressing textures  ·  4:12')
-  })
-
-  it('maps every stage the server reports', () => {
-    const detail = (stage: string) => buildDetailOf({ phase: 'building', stage, elapsedMs: 0 })
-    expect(detail('styles')).toBe('Preparing styles  ·  0:00')
-    expect(detail('geometry')).toBe('Building geometry  ·  0:00')
-    expect(detail('lighting')).toBe('Baking lighting  ·  0:00')
-    expect(detail('writing')).toBe('Writing the map file  ·  0:00')
-    expect(detail('textures')).toBe('Compressing textures  ·  0:00')
-    expect(detail('compress')).toBe('Compressing geometry  ·  0:00')
-    expect(detail('weapons')).toBe('Building the weapon library  ·  0:00')
-    expect(detail('rigs')).toBe('Building the first-person rigs  ·  0:00')
-  })
-
-  it('shows an unknown stage as-is, first letter capitalized', () => {
-    expect(buildDetailOf({ phase: 'building', stage: 'mystery', elapsedMs: 0 })).toBe('Mystery  ·  0:00')
-    // The library builds report a "done/total" count: it starts with a digit, so it shows unchanged.
-    expect(buildDetailOf({ phase: 'building', stage: '3/10', elapsedMs: 0 })).toBe('3/10  ·  0:00')
-  })
-
-  it('shows only the elapsed time, as m:ss, when the server carries no stage', () => {
-    expect(buildDetailOf({ phase: 'building', elapsedMs: 95000 })).toBe('1:35')
-    expect(buildDetailOf({ phase: 'building', elapsedMs: 3725000 })).toBe('62:05')
-  })
-
-  it('floors the fraction of a second in the elapsed time', () => {
-    expect(buildDetailOf({ phase: 'building', elapsedMs: 252999 })).toBe('4:12')
-  })
-
-  it('shows only the step when the server carries no elapsed time', () => {
-    expect(buildDetailOf({ phase: 'building', stage: 'geometry' })).toBe('Building geometry')
-  })
-
-  it('renders nothing outside a running build, or while the build reports neither stage nor time', () => {
-    expect(buildDetailOf(null)).toBeNull()
-    expect(buildDetailOf({ phase: 'queued' })).toBeNull()
-    expect(buildDetailOf({ phase: 'ready' })).toBeNull()
-    expect(buildDetailOf({ phase: 'building' })).toBeNull()
   })
 })
 
@@ -323,6 +329,7 @@ describe('sceneStepOf', () => {
     expect(sceneStepOf({ kind: 'loading', phase: 'variant-build', fraction: 0.4, done: 0, total: 0 }).label).toBe('Building the map objects')
     expect(sceneStepOf({ kind: 'loading', phase: 'assets', fraction: 0.6, done: 5, total: 9 }).label).toBe('Loading players and weapons 5 / 9')
     expect(sceneStepOf({ kind: 'loading', phase: 'warmup', fraction: 0.9, done: 0, total: 0 }).label).toBe('Compiling shaders')
+    expect(sceneStepOf({ kind: 'loading', phase: 'warmup', fraction: 0.9, done: 37, total: 123 }).label).toBe('Compiling shaders · 37 / 123 materials ready')
     expect(sceneStepOf({ kind: 'ready' })).toEqual({ label: 'Ready', fraction: 1 })
   })
   it('claims no progress when the scene failed', () => {

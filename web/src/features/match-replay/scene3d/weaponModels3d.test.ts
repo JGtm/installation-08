@@ -7,7 +7,9 @@ import { LoadGate } from './loadGate3d'
 import { fetchMesh } from './meshFetch'
 import { armorMaterial } from './armorMaterial3d'
 import { FINITE_NORMAL, shadesFaceted } from './lighting'
-import { prepareModel, WeaponModels } from './weaponModels3d'
+import { applyDecalDraw, prepareModel, WeaponModelPool, WeaponModels } from './weaponModels3d'
+import { BakedLight, bakedLightOf } from './bakedLightShader'
+import { packAtlas } from './bakedLight'
 
 vi.mock('./meshFetch', () => ({ fetchMesh: vi.fn() }))
 
@@ -131,6 +133,19 @@ describe('prepareModel', () => {
     expect(painted.defaultAttributeValues?.normal).toEqual(FINITE_NORMAL)
   })
 
+  it('draws a colored sheet decal blended over the body: depth write off, pulled forward, no shadow', () => {
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0.6, 0, 0.8, 0, 0.6, 0.8], 3))
+    const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })
+    material.userData = { decal: true } // what GLTFLoader copies from the material's extras
+    const mesh = new THREE.Mesh(geometry, material)
+    prepareModel(new THREE.Group().add(mesh))
+    expect([material.transparent, material.depthWrite, material.polygonOffset]).toEqual([true, false, true])
+    expect([material.polygonOffsetFactor, material.polygonOffsetUnits]).toEqual([-1, -1])
+    expect([mesh.castShadow, mesh.receiveShadow]).toEqual([false, true])
+  })
+
   it('shades a model with the game\'s vertex normals smooth, its normals untouched', () => {
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
@@ -141,6 +156,33 @@ describe('prepareModel', () => {
     const m = mesh.material as THREE.MeshStandardMaterial
     expect(m.flatShading).toBe(false)
     expect(Array.from(geometry.getAttribute('normal').array)).toEqual(normals.map(Math.fround))
+  })
+})
+
+describe('applyDecalDraw', () => {
+  it('draws a first-person rig decal material blended over the body: depth write off, pulled forward, no shadow', () => {
+    // A rig GLB's colored sheet decal as GLTFLoader hands it: its baked print as map, extras.decal
+    // in userData, no surfaceBrute (firstPersonArms3d's unpainted branch).
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
+    const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })
+    material.userData = { decal: true }
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.castShadow = true
+    applyDecalDraw(mesh, material)
+    expect([material.transparent, material.depthWrite, material.polygonOffset]).toEqual([true, false, true])
+    expect([material.polygonOffsetFactor, material.polygonOffsetUnits]).toEqual([-1, -1])
+    expect(mesh.castShadow).toBe(false)
+  })
+
+  it('leaves a first-person rig material without a decal mark untouched', () => {
+    const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })
+    material.userData = { surfaceBrute: true } // a raw rig material the view paints
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material)
+    mesh.castShadow = true
+    applyDecalDraw(mesh, material)
+    expect([material.transparent, material.depthWrite, material.polygonOffset]).toEqual([false, true, false])
+    expect(mesh.castShadow).toBe(true)
   })
 })
 
@@ -192,6 +234,37 @@ describe('WeaponModels KTX2', () => {
   })
 })
 
+describe('WeaponModels.grenadeLoaded', () => {
+  it('requests the grenade model and resolves with it once loaded, past the load gate', async () => {
+    vi.mocked(fetchMesh).mockResolvedValueOnce(ktx2Glb())
+    const { loader } = fakeKtx2()
+    const models = new WeaponModels('/weapons', new LoadGate(), undefined, undefined, undefined, loader)
+    const model = await models.grenadeLoaded(1)
+    expect(model).not.toBeNull()
+    expect(model).toBe(models.grenade(1))
+    expect(vi.mocked(fetchMesh)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetchMesh).mock.calls[0][0]).toBe('/weapons/grenade1.glb')
+    models.dispose()
+  })
+
+  it('waits on a load already requested instead of starting another', async () => {
+    vi.mocked(fetchMesh).mockResolvedValueOnce(ktx2Glb())
+    const { loader } = fakeKtx2()
+    const models = new WeaponModels('/weapons', new LoadGate(), undefined, undefined, undefined, loader)
+    expect(models.grenade(0)).toBeNull() // the layer's request
+    expect(await models.grenadeLoaded(0)).not.toBeNull()
+    expect(vi.mocked(fetchMesh)).toHaveBeenCalledTimes(1)
+    models.dispose()
+  })
+
+  it('resolves null for a grenade model that fails to load', async () => {
+    vi.mocked(fetchMesh).mockRejectedValueOnce(new Error('404'))
+    const models = new WeaponModels('/weapons', new LoadGate())
+    expect(await models.grenadeLoaded(2)).toBeNull()
+    models.dispose()
+  })
+})
+
 describe('WeaponModels.loadedBytes / onGrowth', () => {
   it('is 0 before anything loads, grows once a weapon GLB loads, and calls onGrowth', async () => {
     vi.mocked(fetchMesh).mockResolvedValueOnce(ktx2Glb())
@@ -218,5 +291,80 @@ describe('WeaponModels.loadedBytes / onGrowth', () => {
     expect(models.model('2b1824d5')).toBeNull()
     expect(onGrowth).not.toHaveBeenCalled()
     models.dispose()
+  })
+})
+
+describe('WeaponModelPool lit copies', () => {
+  const source = (): { model: THREE.Group; material: THREE.MeshStandardMaterial } => {
+    const material = new THREE.MeshStandardMaterial({ emissive: 0x112233 })
+    const model = new THREE.Group()
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), material)
+    mesh.position.set(0, 1, 0)
+    model.add(mesh)
+    return { model, material }
+  }
+
+  it('gives each copy its own baked materials and the reflection at its center, the source untouched', () => {
+    const { model, material } = source()
+    const baked = new BakedLight([], packAtlas([]), 1)
+    const probe = new THREE.Texture()
+    const asked: THREE.Vector3[] = []
+    const pool = new WeaponModelPool(new THREE.Group(), null, { baked: () => baked, reflectionAt: (p) => { asked.push(p.clone()); return probe } })
+    pool.begin()
+    pool.add(model, new THREE.Vector3(10, 0, 0), new THREE.Quaternion())
+    const copy = (pool as unknown as { used: THREE.Object3D[] }).used[0]!
+    const lit = pool.litMaterials(copy)
+    expect(lit).toHaveLength(1)
+    expect(lit[0]).not.toBe(material)
+    expect(bakedLightOf(lit[0]!)).toBe(baked)
+    expect(bakedLightOf(material)).toBeNull()
+    expect(lit[0]!.envMap).toBe(probe)
+    expect(material.envMap).toBeNull()
+    expect(asked[0]!.toArray()).toEqual([10, 1, 0])
+    expect(copy.visible).toBe(true)
+  })
+
+  it('carries the source glow each frame and keeps a late copy hidden until linked', async () => {
+    const { model, material } = source()
+    const baked = new BakedLight([], packAtlas([]), 1)
+    let release = (): void => {}
+    const linked = new Promise<void>((resolve) => { release = resolve })
+    const pool = new WeaponModelPool(new THREE.Group(), null, { baked: () => baked, link: () => linked })
+    pool.begin()
+    pool.add(model, new THREE.Vector3(), new THREE.Quaternion())
+    const copy = (pool as unknown as { used: THREE.Object3D[] }).used[0]!
+    expect(copy.visible).toBe(false)
+    material.emissiveIntensity = 3
+    release()
+    await linked
+    pool.begin()
+    pool.add(model, new THREE.Vector3(), new THREE.Quaternion())
+    expect(copy.visible).toBe(true)
+    expect(pool.litMaterials(copy)[0]!.emissiveIntensity).toBe(3)
+  })
+
+  it('prepares one hidden copy at load, linked, which the first add takes', () => {
+    const { model } = source()
+    const baked = new BakedLight([], packAtlas([]), 1)
+    const link = vi.fn(() => new Promise<void>(() => {}))
+    const pool = new WeaponModelPool(new THREE.Group(), null, { baked: () => baked, link })
+    const prepared = pool.prepare(model)
+    expect(prepared?.visible).toBe(false)
+    expect(pool.prepare(model)).toBeNull()
+    pool.begin()
+    pool.add(model, new THREE.Vector3(), new THREE.Quaternion())
+    expect((pool as unknown as { used: THREE.Object3D[] }).used[0]).toBe(prepared)
+    expect(prepared?.visible).toBe(true)
+    expect(link).not.toHaveBeenCalled()
+  })
+
+  it('shares the source materials without a baked light', () => {
+    const { model, material } = source()
+    const pool = new WeaponModelPool(new THREE.Group(), null, { baked: () => null })
+    pool.begin()
+    pool.add(model, new THREE.Vector3(), new THREE.Quaternion())
+    const copy = (pool as unknown as { used: THREE.Object3D[] }).used[0]!
+    expect(pool.litMaterials(copy)).toEqual([])
+    expect((copy.children[0] as THREE.Mesh).material).toBe(material)
   })
 })

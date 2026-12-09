@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 
 import { BLAST_END_SECONDS, BLAST_FLASH_SECONDS, blastAt, blastLight, blastStyleOf, rand, type BlastSink, type BlastStyle } from './explosionFx3d'
 import { BLAST_RADIUS } from './flights3d'
-import { MUZZLE_LIGHT } from './shots3d'
 
 const INK = { core: { r: 1, g: 0.95, b: 0.85 }, tint: { r: 1, g: 0.45, b: 0.1 } }
 
@@ -83,8 +82,8 @@ describe('blastAt — an explosion as a pure function of its age', () => {
 })
 
 describe('blastLight and blastStyleOf', () => {
-  it("a detonation's light exceeds a shot's, then goes out in under half a second", () => {
-    expect(blastLight('fire', 0)).toBeGreaterThan(MUZZLE_LIGHT)
+  it("a detonation's light goes out in under half a second", () => {
+    expect(blastLight('fire', 0)).toBeGreaterThan(0)
     expect(blastLight('fire', 0.1)).toBeLessThan(blastLight('fire', 0))
     expect(blastLight('fire', 0.31)).toBe(0)
     expect(blastLight('fire', -0.01)).toBe(0)

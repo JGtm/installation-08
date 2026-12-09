@@ -2,45 +2,124 @@
 
 // Package store is the standalone's match storage: a plain folder on disk (no database, no
 // accounts). A match lives under matches\<id>\ (chunks, the optional manifest and stats,
-// the built replay document and a small match.json summary); a map's geometry lives under
-// maps\<moduleKey>.glb. Paths are validated so no match id can escape the data directory.
+// the built replay document and a small match.json summary; the matches folder can sit outside
+// the data directory, matchesdir.go); a map's geometry lives under maps\<moduleKey>.glb. Paths
+// are validated so no match id can escape the match store or the data directory.
 package store
 
 import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 )
 
 // Root is the data directory and the operations over it.
 type Root struct {
-	dir string
+	dir     string
+	matches string // the match store: <dir>\matches unless configured elsewhere (matchesdir.go)
+	idx     *matchIndex
+	// unavailable: opened by OpenUnavailable on a match store folder that was not there; cleared
+	// by Available once the folder is back. While set, no write goes into the store's path.
+	unavailable atomic.Bool
+	// lock is the match store's lock (storelock.go): held by this process, or by another
+	// install, in which case every write under the store is refused.
+	lock storeLockState
 }
 
-// New opens the data directory at dir, creating it (and the matches/ and maps/ subfolders)
-// if absent.
-func New(dir string) (*Root, error) {
-	if dir == "" {
-		return nil, fmt.Errorf("data directory is required")
+// OpenUnavailable opens the data directory at dir over a match store folder that is not there
+// now (a saved folder on a drive that is not connected): the data directory and maps/ are
+// created as usual, the match store never is. The store lists nothing and refuses every write
+// under it until Available finds the folder again.
+func OpenUnavailable(dir, matchesDir string) (*Root, error) {
+	if dir == "" || matchesDir == "" {
+		return nil, fmt.Errorf("data directory and match store are required")
 	}
-	for _, sub := range []string{dir, filepath.Join(dir, "matches"), filepath.Join(dir, "maps")} {
+	for _, sub := range []string{dir, filepath.Join(dir, "maps")} {
 		if err := os.MkdirAll(sub, 0o755); err != nil {
 			return nil, fmt.Errorf("create data directory %s: %w", sub, err)
 		}
 	}
-	return &Root{dir: dir}, nil
+	r := &Root{dir: dir, matches: matchesDir, idx: newMatchIndex()}
+	r.unavailable.Store(true)
+	return r, nil
+}
+
+// Available says whether the match store folder is there. A store opened unavailable checks
+// again on each call and stays available once the folder is back (Retry).
+func (r *Root) Available() bool {
+	if !r.unavailable.Load() {
+		return true
+	}
+	if info, err := os.Stat(r.matches); err == nil && info.IsDir() {
+		r.unavailable.Store(false)
+		// The folder is back: a server takes its store lock now (or learns another install holds it).
+		if r.lock.wanted.Load() {
+			if _, err := r.LockStore(0); err != nil {
+				slog.Warn("match store lock not taken", "matches", r.matches, "err", err)
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// guardWrite refuses a write under the match store while its folder is not available, so no
+// write recreates a store on a drive or path that is not the user's, and while another install
+// holds the store's lock (storelock.go).
+func (r *Root) guardWrite(path string) error {
+	if rel, err := filepath.Rel(r.matches, path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil // not under the match store
+	}
+	if r.unavailable.Load() && !r.Available() {
+		return fmt.Errorf("%w: %s", ErrStoreUnavailable, r.matches)
+	}
+	if by := r.LockedBy(); by != nil {
+		return &StoreLockedError{Holder: *by}
+	}
+	return nil
+}
+
+// GuardWrite is guardWrite for a caller that changes the store without Root's writers (a
+// removal): nil when path may be changed.
+func (r *Root) GuardWrite(path string) error { return r.guardWrite(path) }
+
+// New opens the data directory at dir with the match store in its default place,
+// <dir>\matches, creating dir (and the matches/ and maps/ subfolders) if absent.
+func New(dir string) (*Root, error) {
+	return Open(dir, DefaultMatchesDir(dir))
+}
+
+// Open opens the data directory at dir with the match store at matchesDir (resolved by
+// ResolveMatchesDir; "" is the default <dir>\matches), creating dir, the match store and the
+// maps/ subfolder if absent.
+func Open(dir, matchesDir string) (*Root, error) {
+	if dir == "" {
+		return nil, fmt.Errorf("data directory is required")
+	}
+	if matchesDir == "" {
+		matchesDir = DefaultMatchesDir(dir)
+	}
+	for _, sub := range []string{dir, matchesDir, filepath.Join(dir, "maps")} {
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			return nil, fmt.Errorf("create data directory %s: %w", sub, err)
+		}
+	}
+	return &Root{dir: dir, matches: matchesDir, idx: newMatchIndex()}, nil
 }
 
 // Dir returns the data directory.
 func (r *Root) Dir() string { return r.dir }
 
-// MatchesDir returns the matches/ folder.
-func (r *Root) MatchesDir() string { return filepath.Join(r.dir, "matches") }
+// MatchesDir returns the match store: <data>\matches, or the folder IT3D_MATCHES_DIR or
+// --matches named.
+func (r *Root) MatchesDir() string { return r.matches }
 
 // MapsDir returns the maps/ folder.
 func (r *Root) MapsDir() string { return filepath.Join(r.dir, "maps") }
@@ -174,6 +253,38 @@ func (r *Root) MatchCameraScriptPath(id, name string) (string, error) {
 	return filepath.Join(d, name+".json"), nil
 }
 
+// MapCamerasDir is the root's map-cameras/ folder (one file per map, created on first save).
+func (r *Root) MapCamerasDir() string {
+	return filepath.Join(r.dir, "map-cameras")
+}
+
+// MapCameraKeyValid says whether key is a legal map camera key: lowercase [a-z0-9-], 1 to 64
+// characters, the same pattern the web client validates against (mapCameras.ts' KEY_RE). It
+// is the guard that keeps a map key from reaching a file path.
+func MapCameraKeyValid(key string) bool {
+	if key == "" || len(key) > 64 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'z', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// MapCameraPath is the stored camera set for one map: map-cameras\<mapKey>.json. The key is
+// validated so it cannot escape the folder.
+func (r *Root) MapCameraPath(key string) (string, error) {
+	if !MapCameraKeyValid(key) {
+		return "", fmt.Errorf("invalid map camera key %q", key)
+	}
+	return filepath.Join(r.MapCamerasDir(), key+".json"), nil
+}
+
 // MatchExportsDir is the match's exports/ folder (one file per exported clip, created on
 // first save).
 func (r *Root) MatchExportsDir(id string) (string, error) {
@@ -239,6 +350,15 @@ func (r *Root) BVHPath(moduleKey string, q meshjobs.Quality) (string, error) {
 // WriteFile writes data to path atomically (a temp file in the same directory, then
 // rename), creating parent directories. A crash mid-write never leaves a torn file.
 func (r *Root) WriteFile(path string, data []byte) error {
+	if err := r.guardWrite(path); err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, data)
+}
+
+// WriteFileAtomic is Root.WriteFile for a caller that has no Root (and must not create the
+// store's folders just to write one file).
+func WriteFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -260,6 +380,14 @@ func (r *Root) WriteFile(path string, data []byte) error {
 
 // WriteCopy copies srcFile to dst atomically (a streamed temp file, then rename).
 func (r *Root) WriteCopy(dst, srcFile string) error {
+	if err := r.guardWrite(dst); err != nil {
+		return err
+	}
+	return WriteCopyAtomic(dst, srcFile)
+}
+
+// WriteCopyAtomic is Root.WriteCopy for a caller that has no Root at hand.
+func WriteCopyAtomic(dst, srcFile string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -289,6 +417,9 @@ func (r *Root) WriteCopy(dst, srcFile string) error {
 // megabytes is never held in memory. Any failure leaves no file behind: the temp is
 // removed and the destination is never touched. It returns the number of bytes written.
 func (r *Root) WriteStream(path string, src io.Reader) (int64, error) {
+	if err := r.guardWrite(path); err != nil {
+		return 0, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return 0, err
 	}

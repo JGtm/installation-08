@@ -32,7 +32,7 @@ func flagTestTrack(slot uint32, xuid string, from, to int, x, y float32) Track {
 // flagTestSignals rend des signaux qui tiennent la regle de mode (le verdict n'est pas le sujet
 // de ces tests-ci : il a les siens, dans `objectives/flagfilm_test.go`).
 func flagTestSignals() objectives.FlagFilmSignals {
-	return objectives.FlagFilmSignals{Bursts: 3, Captures: 3, Steals: 2, Grabs: 4}
+	return objectives.FlagFilmSignals{Bursts: 3, Captures: 3, Steals: 2, Grabs: 4, Declared: true} // LOCAL-CHANGE (nit-hud): a declared CTF match
 }
 
 // flagComptePar rend le nombre de portages dont le fermoir EN VIGUEUR est celui-ci. C'est la

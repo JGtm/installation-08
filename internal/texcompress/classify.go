@@ -118,6 +118,78 @@ func classify(doc map[string]any) []Class {
 		if ciel, _ := extras["ciel"].(map[string]any); ciel != nil {
 			mark(ciel["cloudTexture"], ClassColor)
 		}
+		// The sky dome's 8-bit textures (himap glb_ciel_objet.go: the cloud cards): color when the
+		// game's bitmap is sRGB, data otherwise. Its HDR textures are buffer views, not images.
+		if dome, _ := extras["levelupSkyDome"].(map[string]any); dome != nil {
+			textures, _ := dome["textures"].(map[string]any)
+			for _, tv := range textures {
+				t, _ := tv.(map[string]any)
+				if t == nil {
+					continue
+				}
+				if t["srgb"] == true {
+					mark(t["texture"], ClassColor)
+				} else {
+					mark(t["texture"], ClassData)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// keptImages returns the images that stay PNG: the level's reflection cube maps
+// (scenes[].extras.levelupReflections[].texture, himap glb_reflection.go), its color-grade LUT
+// (levelupGrade.lut1), its light-cone maps (levelupLightCones), and its spot light gobos
+// (levelupLights[].texture, himap gobo.go). The viewer reads their pixels on a canvas to slice
+// cube faces, build a 3D LUT, or pack gobos into the clustered light atlas, which a
+// GPU-compressed KTX2 image cannot supply.
+func keptImages(doc map[string]any) map[int]bool {
+	textures, _ := doc["textures"].([]any)
+	out := map[int]bool{}
+	scenes, _ := doc["scenes"].([]any)
+	for _, sv := range scenes {
+		s, _ := sv.(map[string]any)
+		extras, _ := s["extras"].(map[string]any)
+		list, _ := extras["levelupReflections"].([]any)
+		// The color-grade LUT (levelupGrade.lut1) is a data texture too: block compression would
+		// shift its cells.
+		if g, _ := extras["levelupGrade"].(map[string]any); g != nil {
+			if l, _ := g["lut1"].(map[string]any); l != nil {
+				list = append(list, l)
+			}
+		}
+		// Light cone base and detail textures (levelupLightCones) stay PNG: they are small smooth
+		// gradients where block compression causes banding in additive shafts.
+		if lc, _ := extras["levelupLightCones"].(map[string]any); lc != nil {
+			kinds, _ := lc["kinds"].([]any)
+			for _, kv := range kinds {
+				k, _ := kv.(map[string]any)
+				for _, field := range []string{"base", "detail"} {
+					t, ok := entier(k[field])
+					if !ok || t < 0 || t >= len(textures) {
+						continue
+					}
+					if src, ok := textureSource(textures[t]); ok {
+						out[src] = true
+					}
+				}
+			}
+		}
+		// Spot light gobos (levelupLights[].texture) are packed into the clustered light atlas.
+		if lights, _ := extras["levelupLights"].([]any); len(lights) > 0 {
+			list = append(list, lights...)
+		}
+		for _, rv := range list {
+			r, _ := rv.(map[string]any)
+			t, ok := entier(r["texture"])
+			if !ok || t < 0 || t >= len(textures) {
+				continue
+			}
+			if src, ok := textureSource(textures[t]); ok {
+				out[src] = true
+			}
+		}
 	}
 	return out
 }

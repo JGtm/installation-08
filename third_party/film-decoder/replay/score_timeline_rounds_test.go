@@ -143,7 +143,7 @@ func TestScoreTimelineReassignedContreEpreuve(t *testing.T) {
 		t.Fatalf("pont plat = %v, attendu vide (A et B a egalite sur les deux slots reattribues)", pont)
 	}
 	flatIdent := map[int]string{22: "1001", 20: "1002"}
-	flat := buildPlayerScoresFlat(recs, flatIdent, c)
+	flat := buildPlayerScoresFlat(recs, flatIdent, c, false)
 	fa := playerByXUID(flat, "1001")
 	fb := playerByXUID(flat, "1002")
 	if fa == nil || fb == nil {

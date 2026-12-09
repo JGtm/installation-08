@@ -60,8 +60,12 @@ type BuildVariantOptions struct {
 	// ForgeMaterials and ForgeObjects are optional reference catalog file paths (see
 	// mapmesh.VariantTarget); empty uses the catalogs embedded in this binary (mapref).
 	ForgeMaterials, ForgeObjects string
-	// Mode is the match's game variant name; the layer holds the objects that mode creates
-	// (mapmesh.ModeFilters). Empty builds it for a match without a known mode.
+	// ForgeCategories is the optional file path of the current build's Forge browser category
+	// table (see mapmesh.VariantTarget.ForgeCategories); empty uses the table embedded in this
+	// binary (mapref.DefaultForgeCategories).
+	ForgeCategories string
+	// Mode is the match's DECLARED mode (decfilm.DeclaredMode.Mode); the layer holds the objects
+	// that mode creates (mapmesh.ModeFilters). Empty builds it for a match without a declared mode.
 	Mode string
 	// Quality is the texture quality to read at (meshjobs.Quality); standard is the default
 	// (today's output).
@@ -101,10 +105,15 @@ func BuildVariant(ctx context.Context, opts BuildVariantOptions, out string, ann
 	if err != nil {
 		return mapmesh.Summary{}, err
 	}
+	categories, err := forgeCategoriesTable(opts.ForgeCategories)
+	if err != nil {
+		return mapmesh.Summary{}, err
+	}
 	target := mapmesh.VariantTarget{
 		Key: opts.Map, Module: module, Objects: v.Objects, Styles: v.Styles, StyleGrimes: v.StyleGrimes,
-		ForgeMaterials: materials, ForgeObjects: objects, Mode: opts.Mode, TextureCaps: capsOfQuality(opts.Quality),
-		Textures: texturesOf(opts.Textures), DebugObjects: opts.DebugObjects,
+		ForgeMaterials: materials, ForgeObjects: objects, ForgeCategories: categories,
+		Mode: opts.Mode, TextureCaps: capsOfQuality(opts.Quality),
+		Textures: texturesOf(opts.Textures), DebugObjects: opts.DebugObjects, GrenadeItems: v.GrenadeItems,
 	}
 	return mapmesh.BuildVariant(ctx, gameRoot, target, out, generatorTagVariant, announce)
 }
@@ -133,6 +142,19 @@ func forgeObjectsCatalog(path string) ([]byte, error) {
 		return data, nil
 	}
 	return mapref.DefaultForgeObjects()
+}
+
+// forgeCategoriesTable resolves the current build's Forge browser category table: `path` if
+// given, else the table embedded in this binary (mapref.DefaultForgeCategories).
+func forgeCategoriesTable(path string) ([]byte, error) {
+	if path != "" {
+		data, err := os.ReadFile(path) //nolint:gosec // reference table path, set by the caller
+		if err != nil {
+			return nil, fmt.Errorf("forge categories: %w", err)
+		}
+		return data, nil
+	}
+	return mapref.DefaultForgeCategories()
 }
 
 // resolveVariantModule resolves the installed `.module` that carries `mapKey`'s rendered

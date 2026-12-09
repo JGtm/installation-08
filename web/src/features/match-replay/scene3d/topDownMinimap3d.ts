@@ -14,11 +14,11 @@
  */
 import * as THREE from 'three'
 
+import { compileReady } from './compileReady3d'
 import { cssColor } from './cssColor'
 import { SCREEN_UP_HEADING_DEG, minimapAngle, minimapHit, minimapImageOf, minimapPoint, minimapRect, minimapUvRows, type MinimapBounds, type MinimapImage, type MinimapPose, type MinimapRect } from './minimapLogic'
 import type { MarkerPose } from './playerMarkers3d'
 import { DIMMED_MARKER_OPACITY, MARKER_RADIUS_PX, floorOf } from './playerMarkers3d_logic'
-import { GRADE_GAIN } from './postFx3d'
 import { renderTopImage, topTarget } from './topDownImage3d'
 import { CutFollower } from './topDownLogic'
 import type { Insets, Viewport } from './topDownNavLogic'
@@ -62,7 +62,7 @@ interface Dot {
 
 const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }'
 const FRAGMENT = `
-uniform sampler2D map; uniform vec3 rowU; uniform vec3 rowV; uniform vec3 studio; uniform vec3 frameColor; uniform vec3 gain; uniform float frame;
+uniform sampler2D map; uniform vec3 rowU; uniform vec3 rowV; uniform vec3 studio; uniform vec3 frameColor; uniform float frame;
 varying vec2 vUv;
 void main() {
   vec2 st = vec2(dot(rowU, vec3(vUv, 1.0)), dot(rowV, vec3(vUv, 1.0)));
@@ -70,9 +70,55 @@ void main() {
   gl_FragColor = inside ? vec4(texture2D(map, st).rgb, 1.0) : vec4(studio, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
-  gl_FragColor.rgb *= gain;
   if (min(min(vUv.x, vUv.y), min(1.0 - vUv.x, 1.0 - vUv.y)) < frame) gl_FragColor = vec4(frameColor, 1.0);
 }`
+
+/** The map image for the broadcast control window's overview (`overviewImage`). */
+export interface OverviewImage {
+  /** px * px RGBA, 8-bit sRGB, top row at scene -Z. */
+  pixels: Uint8ClampedArray<ArrayBuffer>
+  px: number
+  /** The square it covers: center (scene X/Z) and side (u). */
+  center: [number, number]
+  side: number
+  version: number
+}
+
+/** The three tone mapping function the renderer's setting names (none: no curve). */
+const TONE_FUNCTION: Partial<Record<THREE.ToneMapping, string>> = {
+  [THREE.LinearToneMapping]: 'LinearToneMapping',
+  [THREE.ReinhardToneMapping]: 'ReinhardToneMapping',
+  [THREE.CineonToneMapping]: 'CineonToneMapping',
+  [THREE.ACESFilmicToneMapping]: 'ACESFilmicToneMapping',
+  [THREE.AgXToneMapping]: 'AgXToneMapping',
+  [THREE.NeutralToneMapping]: 'NeutralToneMapping',
+  [THREE.CustomToneMapping]: 'CustomToneMapping',
+}
+
+/**
+ * overviewMaterial — the whole cached image through the minimap's color treatment. Three applies
+ * no tone mapping into a render target, so the curve is called here by name (its chunk included
+ * by hand, `toneMapped` off so the program is the same wherever it is compiled).
+ */
+function overviewMaterial(map: THREE.Texture | null, tone: THREE.ToneMapping): THREE.ShaderMaterial {
+  const fn = TONE_FUNCTION[tone]
+  return new THREE.ShaderMaterial({
+    uniforms: { map: { value: map } },
+    vertexShader: VERTEX,
+    fragmentShader: `
+#include <tonemapping_pars_fragment>
+uniform sampler2D map;
+varying vec2 vUv;
+void main() {
+  gl_FragColor = vec4(texture2D(map, vUv).rgb, 1.0);
+  ${fn ? `gl_FragColor.rgb = ${fn}(gl_FragColor.rgb);` : ''}
+  #include <colorspace_fragment>
+}`,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  })
+}
 
 export class TopDownMinimap {
   /** Shown over the 3D view (the viewer's setting). */
@@ -95,6 +141,14 @@ export class TopDownMinimap {
   private readonly haloMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false })
   /** The frame color, the page's `--air` token, set once. */
   private frameRead = false
+  /** Bumped by `invalidate`: the overview's image is stale when it differs. */
+  private version = 0
+  /**
+   * The broadcast overview's draw (`overviewImage`), kept and compiled in `prepare`: made and
+   * disposed per read, its program linked inside the read's draw at ready (Live Fire deb8c6b1,
+   * 2026-12-02: `(map,gain)` into rt 1260x1260, 1.1 s).
+   */
+  private overview: { scene: THREE.Scene; material: THREE.ShaderMaterial; tone: THREE.ToneMapping } | null = null
 
   constructor(s: MinimapSetup) {
     this.s = s
@@ -106,7 +160,6 @@ export class TopDownMinimap {
         rowV: { value: new THREE.Vector3() },
         studio: { value: new THREE.Color() },
         frameColor: { value: new THREE.Color() },
-        gain: { value: new THREE.Vector3(...GRADE_GAIN) },
         frame: { value: 0 },
       },
       vertexShader: VERTEX,
@@ -116,11 +169,55 @@ export class TopDownMinimap {
     })
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material)
     this.overlay.add(this.quad)
+    // A dot's material has the halo's program (its color is a uniform): a hidden halo lets
+    // `prepare` compile it before any dot exists (a compile walks hidden objects too).
+    const template = new THREE.Mesh(this.geo.disc, this.haloMaterial)
+    template.visible = false
+    this.overlay.add(template)
+  }
+
+  /**
+   * prepare renders the cached image and compiles the overlay's programs off the main thread, for
+   * the screen they are drawn to, so the first minimap frame links nothing (Empyrean, 2026-11-30:
+   * the square and the dots linked 3.3 s inside the countdown's frames). Nothing while it is off.
+   */
+  prepare(): Promise<void> {
+    // The programs whether or not it is on now: it is switched on at the countdown (its square and
+    // first dot linked 5 s and 3.3 s inside the countdown's frames, Breaker 2026-11-30). The image
+    // only when it is on.
+    if (this.enabled && !this.image) this.renderImage()
+    const r = this.s.renderer
+    const saved = r.getRenderTarget()
+    const probe = new THREE.WebGLRenderTarget(1, 1, { type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace })
+    // `compileReady` compiles synchronously before it returns its wait: each target is set for it.
+    try {
+      r.setRenderTarget(null)
+      const overlay = compileReady(r, this.overlay, this.camera)
+      // The overview's program, for a render target as `overviewImage` draws it.
+      r.setRenderTarget(probe)
+      const overview = compileReady(r, this.overviewFor(r.toneMapping).scene, this.camera)
+      return Promise.all([overlay, overview]).then(() => undefined)
+    } finally {
+      r.setRenderTarget(saved)
+      probe.dispose()
+    }
+  }
+
+  /** overviewFor: the overview's scene and material for the renderer's tone mapping `tone`, made once per tone. */
+  private overviewFor(tone: THREE.ToneMapping): { scene: THREE.Scene; material: THREE.ShaderMaterial } {
+    if (this.overview?.tone === tone) return this.overview
+    this.overview?.material.dispose()
+    const material = overviewMaterial(this.target?.texture ?? null, tone)
+    const scene = new THREE.Scene()
+    scene.add(new THREE.Mesh(this.quad.geometry, material))
+    this.overview = { scene, material, tone }
+    return this.overview
   }
 
   /** The scene graph changed: the cached image is redone at the next draw. */
   invalidate(): void {
     this.image = null
+    this.version++
   }
 
   /** Draw the minimap in its corner of the screen, over the frame already there. */
@@ -142,6 +239,42 @@ export class TopDownMinimap {
     this.renderOverlay(view, rect)
   }
 
+  /**
+   * overviewImage — the whole cached map image as display pixels (8-bit sRGB RGBA, top row at
+   * scene -Z: north up as the minimap), for the broadcast control window's overview. Drawn with
+   * the minimap's own color treatment (the renderer's tone mapping and exposure, the output color
+   * space) into an 8-bit target and read back once; the caller keeps it until the
+   * image changes (`imageVersion`).
+   */
+  overviewImage(): OverviewImage {
+    const image = this.image ?? this.renderImage()
+    const r = this.s.renderer
+    const px = image.px
+    const out = new THREE.WebGLRenderTarget(px, px, { type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace })
+    const { scene, material } = this.overviewFor(r.toneMapping)
+    material.uniforms.map.value = this.target!.texture
+    const saved = r.getRenderTarget()
+    const raw = new Uint8Array(px * px * 4)
+    try {
+      r.setRenderTarget(out)
+      r.render(scene, this.camera)
+      r.readRenderTargetPixels(out, 0, 0, px, px, raw)
+    } finally {
+      r.setRenderTarget(saved)
+      out.dispose()
+    }
+    // GL rows run bottom up (row 0 at the image's v = 0, its +Z edge): flip to north up.
+    const pixels = new Uint8ClampedArray(px * px * 4)
+    const row = px * 4
+    for (let y = 0; y < px; y++) pixels.set(raw.subarray((px - 1 - y) * row, (px - y) * row), y * row)
+    return { pixels, px, center: image.center, side: image.side, version: this.version }
+  }
+
+  /** imageVersion — changes whenever the cached image is redone (the scene graph changed). */
+  get imageVersion(): number {
+    return this.version
+  }
+
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the drawn minimap. */
   hit(x: number, y: number): boolean {
     return this.rect !== null && minimapHit(this.rect, x, y)
@@ -152,6 +285,8 @@ export class TopDownMinimap {
     this.target?.dispose()
     this.quad.geometry.dispose()
     this.quad.material.dispose()
+    this.overview?.material.dispose()
+    this.overview = null
     for (const dot of this.dots.values()) dot.material.dispose()
     this.haloMaterial.dispose()
     this.geo.disc.dispose()

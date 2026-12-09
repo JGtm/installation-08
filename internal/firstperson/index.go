@@ -15,6 +15,9 @@ package firstperson
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
 )
 
@@ -32,7 +35,25 @@ import (
 // 9: the effect markers include those of the barrel's firing effect (the Shock Rifle's
 // primary_trigger), where the shot's game effect plays in first person.
 // 10: weapon rigs use the weapon tag's default model variant.
-const SchemaFirstPerson = 10
+// 11 (onyx): the macro-layered object shaders read their layer-1 color map by texture rank
+// (ported from infinite-library 33bd403). 12 (onyx): the shader's detail block
+// (extras.couches.detail, infinite-library ef1eda7).
+// 13 (onyx): index all rig markers for idle generator locations and attachment fallbacks.
+// 14 (onyx): weapon heat rules for the first-person heat gauge.
+// 15 (onyx): the rig GLBs drop the relief-only and colorless decals and bake the colored
+// sheet decals with their coverage (the weapons library's decal rules, 70e69d2b).
+// 16 (onyx): the Energy Sword blade (and any Hologram-shader material) carries extras.hologram,
+// as the weapons library does at its schema 50.
+// 17 (onyx, 2026-12-02): a weapon whose sight carries an attachment object draws its model's
+// `scope` region in its `scope` permutation (weaponicons/sight_regions.go: the Bandit Evo's coated
+// Holopoint), in its own rig (the M392 shares the model but not the rig).
+// 18 (onyx, 2026-12-03): the rig's arm materials are no longer marked rigWeapon (ClonePourExport
+// copied its keep list from the empty new map since the rig memo, 93237555), so the viewer hides
+// the built-in arms under the player's arm pieces again.
+// 19 (onyx, 2026-12-03): the rig memo keys on the sight's forced regions too (rig_memo.go), so
+// the Bandit Evo gets its own rig with the Holopoint; an 18 library may hold the M392's rig for
+// the Evo, depending on which the build reached first.
+const SchemaFirstPerson = 19
 
 // EffectMarker is a marker an idle effect emits at, on the rig: its name (StringID, hex), the bone
 // that carries it (its glTF node name), and its position and rotation (quaternion x, y, z, w) in the
@@ -93,6 +114,27 @@ type Index struct {
 	Rigs      []Rig         `json:"rigs"`
 	Failures  []Failure     `json:"failures"`
 	Textures  Textures      `json:"textures"`
+	// Partial: true when the build wrote rigs for a subset of the game's roster (Options.Only,
+	// the ranked-only setup build): the rest of the roster's rigs are still due from the full
+	// build (the server's JobFirstPersonFull). A library that predates the flag (no field)
+	// is not partial.
+	Partial bool `json:"partial,omitempty"`
+}
+
+// FirstPersonLibraryPartial reports whether the first-person library's index.json is a
+// partial build (the "partial" flag the ranked-only setup build sets): the rest of the
+// roster's rigs are still due from the full build (the server's JobFirstPersonFull). A
+// library whose index is absent or unreadable, or that predates the flag (no field), is
+// not partial.
+func FirstPersonLibraryPartial(dataDir string) bool {
+	raw, err := os.ReadFile(filepath.Join(dataDir, "first-person", "index.json"))
+	if err != nil {
+		return false
+	}
+	var idx struct {
+		Partial bool `json:"partial"`
+	}
+	return json.Unmarshal(raw, &idx) == nil && idx.Partial
 }
 
 // WeaponEntry is one weapon and the file of its rig.
@@ -106,7 +148,8 @@ type WeaponEntry struct {
 	// Magazine: the rounds the weapon's first magazine holds loaded (weaponicons.ReadMagazineSize,
 	// the engine's primary_ammunition denominator); the viewer reads its ammo gauges (the Shock
 	// Rifle's diamonds, the Commando's bar) as the rounds over it. Left out without a magazine.
-	Magazine int `json:"magazine,omitempty"`
+	Magazine int        `json:"magazine,omitempty"`
+	Heat     *HeatRules `json:"heat,omitempty"`
 }
 
 // Rig is one rig file.

@@ -100,6 +100,11 @@ type GeneratorProperty struct {
 	Constant *float32        `json:"constant,omitempty"`
 	Input    string          `json:"input,omitempty"`
 	Curve    *GeneratorCurve `json:"curve,omitempty"`
+	// Combine: the curve's value is then added to (1) or multiplied by (2) the input CombineInput
+	// (z & 3 and (z >> 2) & 31 of the descriptor; the Library's ShieldProperty). The health pass's
+	// intensities are their curve of effectScaleA times effectScaleA again (efge 89f05d91).
+	Combine      int    `json:"combine,omitempty"`
+	CombineInput string `json:"combineInput,omitempty"`
 }
 
 // GeneratorCurve is a function property's curve, evaluated as the compute shader does: x is the
@@ -236,9 +241,20 @@ type ShieldGenerator struct {
 	PlasmaInnerFadeRadius float32 `json:"plasmaInnerFadeRadius"`
 	PlasmaEdgeScaleInner  float32 `json:"plasmaEdgeScaleInner"`
 	PlasmaEdgeScaleOuter  float32 `json:"plasmaEdgeScaleOuter"`
+	// The oscillation's noise scale and scroll ( 424 and 428, the vertex program's
+	// oscillation reads; infinite-library shieldOffOscTexScale, shieldOffOscScroll).
+	OscillationTextureScale float32 `json:"oscillationTextureScale"`
+	OscillationScrollSpeed  float32 `json:"oscillationScrollSpeed"`
 
 	UseHitBlob     bool    `json:"useHitBlob"`
 	ExposureAmount float32 `json:"exposureAmount"`
+
+	// The four color properties (shown when their slot's mode is 0) and the color table they index.
+	EdgeGlowColor   ShieldColor  `json:"edgeGlowColor"`
+	PlasmaColor     ShieldColor  `json:"plasmaColor"`
+	PlasmaEdgeColor ShieldColor  `json:"plasmaEdgeColor"`
+	ImpactColor     ShieldColor  `json:"impactColor"`
+	Colors          [][3]float32 `json:"colors"`
 
 	Noise1  GeneratorTexture `json:"noise1"`
 	Noise2  GeneratorTexture `json:"noise2"`
@@ -341,12 +357,58 @@ func generatorProperty(c []byte, off int, props []byte, inputs []string) Generat
 		p.Input = inputs[in]
 	}
 	y, z := uint32(f(off+4)), uint32(f(off+8))
-	// y&31 names a second curve blended in by a second input, z&3 an add or a multiply by another
-	// input: neither is a single curve of the one input. Otherwise the curve is function z>>17.
-	if y&31 == 0 && z&3 == 0 && in < len(inputs) {
+	// y&31 names a second curve blended in by a second input: not a single curve, not read. z&3 adds
+	// (1) or multiplies (2) the curve by another input, named in Combine and CombineInput. The curve
+	// is function z>>17.
+	if y&31 == 0 && in < len(inputs) {
 		p.Curve = readCurve(props, int(z>>17)&31)
+		if c := int(z & 3); c != 0 && p.Curve != nil {
+			ci := int(z>>2) & 31
+			if c > 2 || ci >= len(inputs) {
+				p.Curve = nil // an operation or an input the view does not know: not read
+			} else {
+				p.Combine, p.CombineInput = c, inputs[ci]
+			}
+		}
 	}
 	return p
+}
+
+// ShieldColor is a color GPU property: a property as GeneratorProperty decodes it, plus the
+// range of the color table it reads (the uint of its w: From = w & 7, To = (w >> 3) & 7). A constant
+// color is table entry From; a function color maps its value onto the table from From to To (the
+// compute program `shbc 2ed1d211`; the Library's shield_overlay.go, infinite-library 0facd51).
+type ShieldColor struct {
+	GeneratorProperty
+	From int `json:"from"`
+	To   int `json:"to"`
+}
+
+func generatorColor(c []byte, off int, props []byte) ShieldColor {
+	w := uint32(math.Float32frombits(binary.LittleEndian.Uint32(c[off+12:])))
+	return ShieldColor{GeneratorProperty: generatorProperty(c, off, props, generatorInputs[:]), From: int(w & 7), To: int(w >> 3 & 7)}
+}
+
+// generatorColors reads the color table of the property buffer `props`: register 0's x, as its
+// uint bits, is the table's register offset C (a multiple of a function record's four registers);
+// the colors are registers C+1 onward, rgb each. An empty buffer has no table.
+func generatorColors(props []byte) ([][3]float32, error) {
+	out := [][3]float32{}
+	n := len(props) / postConstantStride
+	if n == 0 {
+		return out, nil
+	}
+	off := int(binary.LittleEndian.Uint32(props))
+	if off < 0 || off+1 > n || off%curveRecordRegs != 0 {
+		return nil, fmt.Errorf("generator color table at register %d of %d", off+1, n)
+	}
+	for r := off + 1; r < n; r++ {
+		f := func(k int) float32 {
+			return math.Float32frombits(binary.LittleEndian.Uint32(props[r*postConstantStride+4*k:]))
+		}
+		out = append(out, [3]float32{f(0), f(1), f(2)})
+	}
+	return out, nil
 }
 
 // decodeGeneratorConstants reads the generator shader's $Globals `c` by the shader's layout, and
@@ -360,7 +422,16 @@ func decodeGeneratorConstants(c, props []byte) (ShieldGenerator, error) {
 	f := func(off int) float32 { return math.Float32frombits(u(off)) }
 	i := func(off int) int { return int(int32(u(off))) }
 	prop := func(off int) GeneratorProperty { return generatorProperty(c, off, props, generatorInputs[:]) }
+	colors, err := generatorColors(props)
+	if err != nil {
+		return ShieldGenerator{}, err
+	}
 	return ShieldGenerator{
+		EdgeGlowColor:             generatorColor(c, 32, props),
+		PlasmaColor:               generatorColor(c, 64, props),
+		PlasmaEdgeColor:           generatorColor(c, 96, props),
+		ImpactColor:               generatorColor(c, 128, props),
+		Colors:                    colors,
 		TintInsteadOfReplace:      u(12) != 0,
 		EdgeColorMode:             i(16),
 		PlasmaCenterColorMode:     i(48),
@@ -399,6 +470,8 @@ func decodeGeneratorConstants(c, props []byte) (ShieldGenerator, error) {
 		PlasmaInnerFadeRadius:     f(412),
 		PlasmaEdgeScaleInner:      f(416),
 		PlasmaEdgeScaleOuter:      f(420),
+		OscillationTextureScale:   f(424),
+		OscillationScrollSpeed:    f(428),
 		UseHitBlob:                u(432) != 0,
 		ExposureAmount:            f(444),
 	}, nil
@@ -407,6 +480,12 @@ func decodeGeneratorConstants(c, props []byte) (ShieldGenerator, error) {
 // readShieldHit reads the Spartan's shield impact generator and writes its textures into dir. It
 // answers nil (logged) when the game holds no readable generator: the view then draws no hit.
 func readShieldHit(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string) (*ShieldGenerator, error) {
+	return readShieldGenerator(ctx, a, gameRoot, module, dir, shieldHitGenerator)
+}
+
+// readShieldGenerator reads the shield generator `id` (`efge`) and writes its textures into dir, nil
+// (logged) when the game holds no readable one.
+func readShieldGenerator(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, id uint32) (*ShieldGenerator, error) {
 	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
 		return nil, err
@@ -420,35 +499,35 @@ func readShieldHit(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir 
 			slog.WarnContext(ctx, "closing shield tag index", "err", err)
 		}
 	}()
-	raw, err := ix.Extract(shieldHitGenerator)
+	raw, err := ix.Extract(id)
 	if err != nil {
-		slog.WarnContext(ctx, "shield impact generator absent", "efge", fmt.Sprintf("%08x", shieldHitGenerator), "err", err)
+		slog.WarnContext(ctx, "shield generator absent", "efge", fmt.Sprintf("%08x", id), "err", err)
 		return nil, nil
 	}
 	gt, err := readGeneratorTag(raw, generatorConstantsSize)
 	if err != nil {
-		slog.WarnContext(ctx, "shield impact generator unreadable", "err", err)
+		slog.WarnContext(ctx, "shield generator unreadable", "efge", fmt.Sprintf("%08x", id), "err", err)
 		return nil, nil
 	}
 	g, err := decodeGeneratorConstants(gt.constants, gt.properties)
 	if err != nil {
 		return nil, err
 	}
-	g.Generator = fmt.Sprintf("%08x", shieldHitGenerator)
+	g.Generator = fmt.Sprintf("%08x", id)
 	g.Additive = gt.additive
 	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
 	for reg, slot := range map[int]*GeneratorTexture{regNoise1: &g.Noise1, regNoise2: &g.Noise2, regHitBlob: &g.HitBlob} {
-		id, ok := gt.textures[reg]
+		tid, ok := gt.textures[reg]
 		if !ok {
-			slog.WarnContext(ctx, "shield impact generator texture missing", "register", reg)
+			slog.WarnContext(ctx, "shield generator texture missing", "efge", fmt.Sprintf("%08x", id), "register", reg)
 			return nil, nil
 		}
-		file, _, err := w.texture(id)
+		file, _, _, err := w.texture(tid)
 		if err != nil {
-			slog.WarnContext(ctx, "shield impact texture unreadable", "bitm", fmt.Sprintf("%08x", id), "err", err)
+			slog.WarnContext(ctx, "shield generator texture unreadable", "bitm", fmt.Sprintf("%08x", tid), "err", err)
 			return nil, nil
 		}
-		srgb, _, err := a.EspaceBitmap(id)
+		srgb, _, err := a.EspaceBitmap(tid)
 		if err != nil {
 			return nil, err
 		}

@@ -29,7 +29,7 @@ func iconFile(name string) (style string, ok bool) {
 	if name == "index.json" {
 		return "json", true
 	}
-	for _, st := range []string{"contour", "silhouette", "killfeed"} {
+	for _, st := range []string{"contour", "silhouette", "killfeed", "hudline", "hudbody", "hudfill", "dmgglyph", "dmgtile"} {
 		if !strings.HasPrefix(name, st+"-") {
 			continue
 		}

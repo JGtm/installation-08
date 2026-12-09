@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { screenPixelRatio, SettledResize, type ResizeTimers } from './settledResize3d'
+import { resolutionPixelRatio, screenPixelRatio, SettledResize, type ResizeTimers } from './settledResize3d'
 
 function fakeTimers() {
   let next = 1
@@ -61,5 +61,24 @@ describe('screenPixelRatio', () => {
     expect(screenPixelRatio(null, 3)).toBe(2)
     expect(screenPixelRatio(null, 0)).toBe(1)
     expect(screenPixelRatio(0.5, 1.5)).toBe(0.5)
+  })
+})
+
+describe('resolutionPixelRatio', () => {
+  it('leaves the ratio as is when native (no cap) or the CSS size is not known yet', () => {
+    expect(resolutionPixelRatio(1200, 1, null)).toBe(1)
+    expect(resolutionPixelRatio(0, 1, 1080)).toBe(1)
+  })
+
+  it('caps the buffer height to exactly 1920x1080 at the 16:9 lock, window large enough', () => {
+    const cssHeight = 1200 // the 16:9 box at this window: cssWidth = 1200 * 16/9 = 2133.33
+    const ratio = resolutionPixelRatio(cssHeight, screenPixelRatio(null, 1), 1080)
+    expect(ratio).toBeCloseTo(0.9)
+    expect(cssHeight * ratio).toBeCloseTo(1080)
+    expect((cssHeight * (16 / 9)) * ratio).toBeCloseTo(1920)
+  })
+
+  it('never raises the ratio: a CSS box already smaller than the cap is left alone', () => {
+    expect(resolutionPixelRatio(600, 1, 1080)).toBe(1)
   })
 })

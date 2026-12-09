@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { GAME_FOV_DEFAULT, GAME_FOV_MAX, GAME_FOV_MIN } from '../model/fovLogic'
 import { persistPreference, readStoredNumber, subscribePreference } from './replayPreferences'
 
-const FOV_KEY = 'replay-3d-fov'
+export const FOV_KEY = 'replay-3d-fov'
 
 /** The setting's bounds, inclusive: an integer between them is a valid game field of view. */
 function isGameFov(value: number): boolean {

@@ -15,12 +15,17 @@ import type { MapModel, SurfaceModel } from './mapModel'
 import type { ArmorLibrary } from './armorLibrary3d'
 import type { WeaponModels } from './weaponModels3d'
 import { DEFAULT_CACHE_CAP_BYTES, SessionCache3d } from './sessionCache3d'
+import { levelTrialSignature } from './levelOverrides3d'
 import { surfaceModelBytes } from './sessionResourceBytes3d'
 
 /** The one process-wide cache; a test that needs a clean slate calls `sessionAssetCache.clear()`. */
 export const sessionAssetCache = new SessionCache3d(DEFAULT_CACHE_CAP_BYTES, 'it3d:session-cache')
 
-export const mapModelKey = (meshPath: string): string => `map:${meshPath}`
+/** The map's key; with level trial rows set (`levelOverrides3d`), tagged by them, so a changed trial rebuilds the map. */
+export const mapModelKey = (meshPath: string): string => {
+  const trial = levelTrialSignature()
+  return trial ? `map:${meshPath}#trial-${trial}` : `map:${meshPath}`
+}
 export const layerModelKey = (variantPath: string): string => `layer:${variantPath}`
 export const armorLibraryKey = (base: string): string => `armor-lib:${base}`
 export const weaponModelsKey = (base: string): string => `weapon-lib:${base}`
@@ -28,6 +33,23 @@ export const weaponModelsKey = (base: string): string => `weapon-lib:${base}`
  *  `libraryArme`): swatches, coating tables and weapon-piece GLBs, kept separate from `weapon-lib`
  *  (the held/world weapon MODELS, `WeaponModels`) even though both read the same served folder. */
 export const weaponCoatLibraryKey = (base: string): string => `weapon-coat-lib:${base}`
+
+/**
+ * evictOtherMaps: at a match open, disposes every released map except the one this match uses
+ * (`meshPath`); the libraries stay. A kept map is cheap to reopen
+ * only in download and decode: the measured reopens (load reports, 2026-12-02: Live Fire "map in the
+ * session's cache" 60-81 s against 65-84 s cold) pay their time in program compiles, while each kept
+ * map held 1-2 GB of heap and GPU memory that its byte estimate does not count (BVH, the copies
+ * attach makes) and four opens lost the WebGL context.
+ */
+export function evictOtherMaps(meshPath: string): string[] {
+  return sessionAssetCache.evictUnpinned(['map:'], new Set([mapModelKey(meshPath)]))
+}
+
+/** evictOtherLayers: the same for the variant layers, at a layer's load (`useVariantLayer`). */
+export function evictOtherLayers(variantPath: string): string[] {
+  return sessionAssetCache.evictUnpinned(['layer:'], new Set([layerModelKey(variantPath)]))
+}
 
 /** cachedMapModel: the cached map for `meshPath`, undefined on a miss (the caller must load and `set` it). */
 export function cachedMapModel(meshPath: string): MapModel | undefined {

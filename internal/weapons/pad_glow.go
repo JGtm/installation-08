@@ -20,10 +20,66 @@ import (
 // flare, a distortion particle and a sound.
 const equipmentPadEffect = 0xcf098056
 
-// PadGlow is the equipment pad's glow, as the view draws it: the effect's events in play order,
-// each with its cheap lights and lens flares (each reflection with its fx-<bitmap>.png texture).
+// padKind is one pad kind whose kit plays a glow: the Forge object type a map places, the kit
+// that type names, and the kit's glow effect. Each kit holds exactly one effect (the Library's
+// effect-owner census, infinite-library docs/SOLVED.md "Effect owners" and its light volume
+// list; pinned by pad_device_gamefiles_test.go). The grenade dispenser's effect 1c491e84 plays
+// the same lens flares, cheap lights and light volumes as the equipment pad's, its first event
+// without the 0.5 s delay. The weapon and power-up pads' kits own several effects each (the
+// weapon pad 08bdb1d1: b24d2ea2 and fd507a55 among five); which of them is the idle glow is not
+// read yet, so they draw none.
+//
+// The weapon pad (`mach fca8a400`, kit `foki 08bdb1d1`) is not a Forge-typed object the view
+// finds in the layer's table: it is keyed by weaponPad instead ("power" or "other"), and the
+// view draws it on the match's weapon pads. Its kit carries five effect properties, each value
+// 0x108 bytes after its name (the equipment kit e444bcc9 checks the rule: spawnedParticleFX at
+// 0x1bd8, effe cf098056 at 0x1ce0): restrictedParticleFX f213b505, incomingParticleFX a20750b2,
+// spawnedParticleFX fd507a55, altIncomingParticleFX c22ccf69, altSpawnedParticleFX b24d2ea2.
+// The pad script (`hsc*` 0b172b6a MPWeaponPlacement, function 0xb334) plays spawnedParticleFX
+// when the weapon's tier is MP_WEAPON_TIER.Power, else altSpawnedParticleFX; its hologram color
+// is Gold or Blue by the same test (0xb434). spawnedParticleFX is "the effect system to appear
+// when spawner is active" (the kit script's own description), so it plays while the weapon is up.
+//
+// The power-up pad (`mach 418ec009` "Power Equipment Pad", kit `foki c0729672`) carries the same
+// five properties, each value 0x108 after its name: restrictedParticleFX f8033098,
+// incomingParticleFX 74c2fcb9, spawnedParticleFX 59cedc82, altIncomingParticleFX a82439eb,
+// altSpawnedParticleFX 1c491e84 (the grenade dispenser's blue glow). 59cedc82 holds the gold weapon
+// pad glow's parts (libtool tree: efge 2082950b and c8f7b43c, gldf e14fc6a1 and 3852f539, lens
+// 53eb86ab and 07d3889e, efge f290685e, prt3 cfecb502; camera range 1 to 30 against fd507a55's 40).
+// It is keyed weaponPad "powerup" and drawn on every power-up pad: every power-up a pad carries
+// (Overshield, Active Camo) names the gold outline c778df48, and Jordan's real-game captures show
+// power-up pads gold. INFERRED: the power-up placement script plays spawnedParticleFX for them (its
+// tier test is not disassembled).
+type padKind struct {
+	forgeType, kit, effect uint32
+	weaponPad              string
+}
+
+// Weapon pad glow keys (PadGlow.WeaponPad).
+const (
+	weaponPadPower = "power"
+	weaponPadOther = "other"
+	// weaponPadPowerup: the power-up pad's glow (kit c0729672).
+	weaponPadPowerup = "powerup"
+)
+
+var padKinds = []padKind{
+	{forgeType: 0xe42158df, kit: 0xe444bcc9, effect: equipmentPadEffect}, // equipment pad
+	{forgeType: 0xadeee6d8, kit: 0xd90a5d06, effect: 0x1c491e84},         // grenade dispenser
+	{kit: 0x08bdb1d1, effect: 0xfd507a55, weaponPad: weaponPadPower},     // weapon pad, Power tier
+	{kit: 0x08bdb1d1, effect: 0xb24d2ea2, weaponPad: weaponPadOther},     // weapon pad, other tiers
+	{kit: 0xc0729672, effect: 0x59cedc82, weaponPad: weaponPadPowerup},   // power-up pad (mach 418ec009)
+}
+
+// PadGlow is one pad kind's glow, as the view draws it: the Forge object type that places the
+// pad, the effect's events in play order, each with its cheap lights, lens flares (each
+// reflection with its fx-<bitmap>.png texture) and light volumes.
 type PadGlow struct {
-	Effect string `json:"effect"`
+	// ForgeType: the Forge object type that places the pad; empty for the weapon pad, which
+	// WeaponPad keys instead ("power": a Power-tier weapon's glow, "other": every other tier's).
+	ForgeType string `json:"forgeType,omitempty"`
+	WeaponPad string `json:"weaponPad,omitempty"`
+	Effect    string `json:"effect"`
 	// Looping: the effect restarts after its last event; Parallel: its events play together
 	// instead of one after the other.
 	Looping  bool       `json:"looping"`
@@ -50,7 +106,34 @@ type PadFlare struct {
 	Falloff        [2]float32      `json:"falloff"` // falloff, cutoff angles (radians)
 	FarFade        [2]float32      `json:"farFade"`
 	NearFade       [2]float32      `json:"nearFade"`
+	Occlusion      FlareOcclusion  `json:"occlusion"`
 	Reflections    []PadReflection `json:"reflections"`
+}
+
+// FlareOcclusion is a lens flare's occlusion test box (the lens tag's OCCLUSION block, Z-15
+// lens.xml): the exe (0x14048c56c, 0x14048cc7b-0x14048cca7 and 0x14048da6e) sizes it as the
+// reflection Reflection's radius times InnerRadius, then scales it so its on-screen size stays
+// within Pixels (min, max); Offset moves it along Direction (0 toward the viewer, 1 the marker's
+// forward, 2 none: 0x14048ccc4-0x14048cd67).
+type FlareOcclusion struct {
+	Reflection uint8 `json:"reflection"`
+	// ReflectionRadius: that reflection's radius (its curve's max), indexed in the tag's own
+	// reflection list (a "do not render" reflection counts); 0 when the index is out of range.
+	ReflectionRadius float32    `json:"reflectionRadius"`
+	InnerRadius      float32    `json:"innerRadius"`
+	Pixels           [2]float32 `json:"pixels"`
+	Offset           float32    `json:"offset"`
+	Direction        uint16     `json:"direction"`
+}
+
+// flareOcclusionOf is `l`'s occlusion box as served.
+func flareOcclusionOf(l *himap.LensFlare) FlareOcclusion {
+	o := FlareOcclusion{Reflection: l.OcclusionReflection, InnerRadius: l.OcclusionInnerRadius, Pixels: l.OcclusionPixels,
+		Offset: l.OcclusionOffset, Direction: l.OcclusionDirection}
+	if i := int(l.OcclusionReflection); i < len(l.Reflections) {
+		o.ReflectionRadius = l.Reflections[i].Radius.Max
+	}
+	return o
 }
 
 // PadReflection is one drawn reflection, its texture, and whether the texture is sampled
@@ -61,15 +144,29 @@ type PadReflection struct {
 	SRGB    bool   `json:"srgb"`
 }
 
-// readPadGlow reads the equipment pad's glow and writes its textures into dir; nil when the game
-// holds no readable one (the view draws none).
-func readPadGlow(ctx context.Context, a *himap.Arsenal, dir string) *PadGlow {
-	events, looping, parallel, err := a.EffectEventsOf(equipmentPadEffect)
+// readPadGlows reads every pad kind's glow and writes their textures into dir; a kind whose effect
+// the game holds no readable one of is left out (the view draws none for it).
+func readPadGlows(ctx context.Context, a *himap.Arsenal, dir string) []PadGlow {
+	out := []PadGlow{}
+	for _, k := range padKinds {
+		if g := readPadGlow(ctx, a, dir, k); g != nil {
+			out = append(out, *g)
+		}
+	}
+	return out
+}
+
+// readPadGlow reads one pad kind's glow; nil when its effect is unreadable.
+func readPadGlow(ctx context.Context, a *himap.Arsenal, dir string, k padKind) *PadGlow {
+	events, looping, parallel, err := a.EffectEventsOf(k.effect)
 	if err != nil {
-		slog.WarnContext(ctx, "pad glow effect unreadable", "effe", fmt.Sprintf("%08x", equipmentPadEffect), "err", err)
+		slog.WarnContext(ctx, "pad glow effect unreadable", "effe", fmt.Sprintf("%08x", k.effect), "err", err)
 		return nil
 	}
-	out := &PadGlow{Effect: fmt.Sprintf("%08x", equipmentPadEffect), Looping: looping, Parallel: parallel}
+	out := &PadGlow{WeaponPad: k.weaponPad, Effect: fmt.Sprintf("%08x", k.effect), Looping: looping, Parallel: parallel}
+	if k.forgeType != 0 {
+		out.ForgeType = fmt.Sprintf("%08x", k.forgeType)
+	}
 	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
 	for _, ev := range events {
 		pe := PadEvent{Delay: ev.Delay, Duration: ev.Duration}
@@ -112,12 +209,12 @@ func padFlare(ctx context.Context, a *himap.Arsenal, w effectWriter, part himap.
 		return PadFlare{}, false
 	}
 	f := PadFlare{Lens: fmt.Sprintf("%08x", part.Type), RadiusModifier: part.Radius, Flags: l.Flags,
-		Falloff: [2]float32{l.FalloffAngle, l.CutoffAngle}, FarFade: l.FarFade, NearFade: l.NearFade}
+		Falloff: [2]float32{l.FalloffAngle, l.CutoffAngle}, FarFade: l.FarFade, NearFade: l.NearFade, Occlusion: flareOcclusionOf(l)}
 	for _, r := range l.Reflections {
 		if r.Flags&himap.LensReflectionNoRender != 0 {
 			continue
 		}
-		file, _, err := w.texture(r.Bitmap)
+		file, _, _, err := w.texture(r.Bitmap)
 		if err != nil {
 			slog.WarnContext(ctx, "pad flare texture unreadable", "bitm", fmt.Sprintf("%08x", r.Bitmap), "err", err)
 			continue

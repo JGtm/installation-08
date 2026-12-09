@@ -332,7 +332,6 @@ export class MeshTriangleSource implements TriangleSource {
   private readonly meshes: THREE.Mesh[]
   private readonly local = new THREE.Box3()
   private readonly inv = new THREE.Matrix4()
-  private readonly v = new THREE.Vector3()
 
   /** `surfaces`: the meshes that stop a body (`bodySurfaces`); ones with no index get one. */
   constructor(surfaces: readonly THREE.Mesh[]) {
@@ -370,11 +369,21 @@ export class MeshTriangleSource implements TriangleSource {
   private out = new Float32Array(9 * 4096)
   private n = 0
 
-  /** keep stores triangle (a, b, c) of `pos` if it touches `lb` (bounding boxes), in world space. */
+  /**
+   * keep stores triangle (a, b, c) of `pos` if it touches `lb` (bounding boxes), in world space.
+   * Allocation-free: the position array is read at its own offsets (no per-triangle array) and a
+   * non-identity world matrix is applied inline, reproducing `Vector3.applyMatrix4` to the bit
+   * (the w-division included) so the bakes it feeds stay bit-identical to the version that went
+   * through the Vector3.
+   */
   private keep(pos: THREE.BufferAttribute, a: number, b: number, c: number, lb: THREE.Box3, world: THREE.Matrix4 | null): void {
-    const ax = pos.getX(a), ay = pos.getY(a), az = pos.getZ(a)
-    const bx = pos.getX(b), by = pos.getY(b), bz = pos.getZ(b)
-    const cx = pos.getX(c), cy = pos.getY(c), cz = pos.getZ(c)
+    const interleaved = pos instanceof THREE.InterleavedBufferAttribute ? pos : null
+    const arr = (interleaved ? interleaved.data.array : pos.array) as Float32Array
+    const stride = interleaved ? interleaved.data.stride * 3 : 3
+    const off = interleaved ? interleaved.offset * 3 : 0
+    const ax = arr[off + a * stride], ay = arr[off + a * stride + 1], az = arr[off + a * stride + 2]
+    const bx = arr[off + b * stride], by = arr[off + b * stride + 1], bz = arr[off + b * stride + 2]
+    const cx = arr[off + c * stride], cy = arr[off + c * stride + 1], cz = arr[off + c * stride + 2]
     if (Math.max(ax, bx, cx) < lb.min.x || Math.min(ax, bx, cx) > lb.max.x) return
     if (Math.max(ay, by, cy) < lb.min.y || Math.min(ay, by, cy) > lb.max.y) return
     if (Math.max(az, bz, cz) < lb.min.z || Math.min(az, bz, cz) > lb.max.z) return
@@ -383,20 +392,38 @@ export class MeshTriangleSource implements TriangleSource {
       grown.set(this.out)
       this.out = grown
     }
-    const o = this.out
-    const coords = [ax, ay, az, bx, by, bz, cx, cy, cz]
-    for (let k = 0; k < 9; k += 3) {
-      if (world) {
-        this.v.set(coords[k], coords[k + 1], coords[k + 2]).applyMatrix4(world)
-        o[this.n++] = this.v.x
-        o[this.n++] = this.v.y
-        o[this.n++] = this.v.z
-      } else {
-        o[this.n++] = coords[k]
-        o[this.n++] = coords[k + 1]
-        o[this.n++] = coords[k + 2]
-      }
+    const out = this.out
+    if (!world) {
+      out[this.n++] = ax
+      out[this.n++] = ay
+      out[this.n++] = az
+      out[this.n++] = bx
+      out[this.n++] = by
+      out[this.n++] = bz
+      out[this.n++] = cx
+      out[this.n++] = cy
+      out[this.n++] = cz
+      return
     }
+    // `Vector3.applyMatrix4` on (x, y, z), component by component: it computes `w = 1 / (…)`,
+    // then MULTIPLIES each component by `w` (never divides by the raw denominator): the same
+    // order of operations, to the bit.
+    const e = world.elements
+    let x = ax, y = ay, z = az
+    const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15])
+    out[this.n++] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w
+    out[this.n++] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w
+    out[this.n++] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w
+    x = bx; y = by; z = bz
+    const w1 = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15])
+    out[this.n++] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w1
+    out[this.n++] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w1
+    out[this.n++] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w1
+    x = cx; y = cy; z = cz
+    const w2 = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15])
+    out[this.n++] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w2
+    out[this.n++] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w2
+    out[this.n++] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w2
   }
 }
 
@@ -407,7 +434,10 @@ const BODY_FAMILIES: ReadonlySet<string> = new Set(['structure', 'decor', 'seeTh
  * bodySurfaces: the meshes that stop a ragdoll: the floor's own (`ground`, the map's structure and
  * the placed layer), plus decor and see-through glass of the same models (some areas' floor is
  * decor, which the layers' floor does not read). Hidden nodes (`ombre*`) carry no family label and
- * stay out.
+ * stay out. An instanced or batched mesh stays out too: its geometry is one copy in its own frame
+ * (all of a batch's levels, stacked), not the world's triangles; the map's instanced meshes stop a
+ * body through their hidden per-placement ray meshes (`instancedRays3d`), and the terrain's grass
+ * clumps never did in the merged map.
  */
 export function bodySurfaces(ground: readonly THREE.Object3D[]): THREE.Mesh[] {
   const roots = new Set<THREE.Object3D>()
@@ -416,11 +446,12 @@ export function bodySurfaces(ground: readonly THREE.Object3D[]): THREE.Mesh[] {
     while (r.parent && !(r.parent instanceof THREE.Scene)) r = r.parent
     roots.add(r)
   }
-  const out = new Set<THREE.Mesh>(ground.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh))
+  const copies = (o: THREE.Object3D) => (o as THREE.InstancedMesh).isInstancedMesh === true || (o as unknown as THREE.BatchedMesh).isBatchedMesh === true
+  const out = new Set<THREE.Mesh>(ground.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && !copies(o)))
   for (const root of roots) {
     root.traverse((o) => {
       const family = surfaceFamily(o)
-      if (o instanceof THREE.Mesh && family !== null && BODY_FAMILIES.has(family)) out.add(o)
+      if (o instanceof THREE.Mesh && !copies(o) && family !== null && BODY_FAMILIES.has(family)) out.add(o)
     })
   }
   return [...out]

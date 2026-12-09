@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { hexRgb, SHIELD_FLOOD_MS, shieldFloodAt, shieldFloodTint } from './shieldFlood'
+import { hexRgb, SHIELD_FLOOD_MS, shieldFloodAt, shieldFloodFilter } from './shieldFlood'
 
 describe('shieldFlood', () => {
   it('starts at full strength and is over after the grid layer (0.5 s)', () => {
     const start = shieldFloodAt(0)!
     expect(start.flash).toBeCloseTo(1, 6)
     expect(start.grid).toBeCloseTo(1, 6)
-    expect(start.exposure).toBeCloseTo(4, 6)
+    expect(start.stops).toBeCloseTo(2, 6)
     expect(shieldFloodAt(SHIELD_FLOOD_MS)).toBeNull()
     expect(shieldFloodAt(-1)).toBeNull()
   })
@@ -15,7 +15,7 @@ describe('shieldFlood', () => {
   it('follows the tag cubics: the flash is gone at 0.35 s, the grid still fading', () => {
     const at = shieldFloodAt(350)!
     expect(at.flash).toBe(0)
-    expect(at.exposure).toBe(1)
+    expect(at.stops).toBe(0)
     // grid at x = 0.7: -0.5217 * 0.343 + 2.0435 * 0.49 - 2.5217 * 0.7 + 1
     expect(at.grid).toBeCloseTo(-0.5217388 * 0.343 + 2.043478 * 0.49 - 2.521739 * 0.7 + 1, 4)
     // halfway through the flash (x = 0.5): -0.04 + 0.41 - 1.16 + 1 = 0.21
@@ -23,9 +23,13 @@ describe('shieldFlood', () => {
   })
 
   it('tints toward the team color, the two layers multiplying', () => {
-    expect(shieldFloodTint({ flash: 1, grid: 0, exposure: 4 }, [34, 197, 94])).toEqual([34, 197, 94])
-    expect(shieldFloodTint({ flash: 0, grid: 0, exposure: 1 }, [34, 197, 94])).toEqual([255, 255, 255])
-    expect(shieldFloodTint({ flash: 1, grid: 1, exposure: 4 }, [0, 255, 128])).toEqual([0, 255, 64])
+    shieldFloodFilter({ flash: 1, grid: 0, stops: 2 }, [0.1, 0.5, 0.9]).forEach((c, i) => expect(c).toBeCloseTo([0.1, 0.5, 0.9][i], 9))
+    expect(shieldFloodFilter({ flash: 0, grid: 0, stops: 0 }, [0.1, 0.5, 0.9])).toEqual([1, 1, 1])
+    const f = shieldFloodFilter({ flash: 1, grid: 1, stops: 2 }, [0, 1, 0.5])
+    expect(f[0]).toBe(0)
+    expect(f[1]).toBe(1)
+    expect(f[2]).toBeCloseTo(0.25, 6)
+    expect(shieldFloodFilter({ flash: 0.5, grid: 0, stops: 1 }, [0, 1, 1])[0]).toBeCloseTo(0.5, 6)
   })
 
   it('parses hex colors', () => {

@@ -189,6 +189,33 @@ func TestZoneEnvsReadsReverbOnlyZones(t *testing.T) {
 	}
 }
 
+// TestZoneRankReadsPriorityAndType: the local priority is a signed int16 at +0xf8 of the zone's
+// entry and the type flags a byte at +0x0a (Library, 2026-12-07); both reach zoneLoops and zoneEnvs.
+func TestZoneRankReadsPriorityAndType(t *testing.T) {
+	tt := testLevel(t)
+	pal := tt.blocks[tt.palette][1]
+	le := binary.LittleEndian
+	le.PutUint16(tt.data[pal+0*paletteStride+0xf8:], uint16(0xfed4)) // -300
+	tt.data[pal+0*paletteStride+0x0a] = 0
+	le.PutUint16(tt.data[pal+2*paletteStride+0xf8:], 120)
+	tt.data[pal+2*paletteStride+0x0a] = 4
+	tag := tt.parse(t)
+	loops, err := zoneLoops(tag)
+	if err != nil || len(loops) == 0 || loops[0].Zone != 0 || loops[0].Priority != -300 || loops[0].Type != 0 || !loops[0].HasRank {
+		t.Fatalf("zone 0 %+v %v, want priority -300 type 0", loops, err)
+	}
+	envs := zoneEnvs(tag)
+	if len(envs) != 1 || envs[0].Zone != 2 || envs[0].Priority != 120 || envs[0].Type != 4 || !envs[0].HasRank {
+		t.Fatalf("zone 2 %+v, want priority 120 type 4", envs)
+	}
+	if p, ty := rankFields(120, 4, true); p == nil || *p != 120 || ty == nil || *ty != 4 {
+		t.Fatal("rankFields dropped a read rank")
+	}
+	if p, ty := rankFields(0, 0, false); p != nil || ty != nil {
+		t.Fatal("rankFields published an unread rank")
+	}
+}
+
 func TestLayoutAndStaleRemovalKeepTheReverbs(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manifest{Version: ManifestVersion, Maps: map[string]Bed{"m": {

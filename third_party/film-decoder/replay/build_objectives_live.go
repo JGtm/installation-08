@@ -57,6 +57,12 @@ type FlagInput struct {
 	// Scanned dit que l'appelant a bien ouvert le film. Faux : ni calque ni couverture — le
 	// document ne dit alors rien du drapeau, ce qui n'est pas « il n'y en avait pas ».
 	Scanned bool
+	// ModeDeclared — LOCAL-CHANGE (infinite-theater-3d, nit-hud) : le match se DECLARE CTF
+	// ([objectives.DeclareMode], pose par [EntreeDuDrapeau]). C'est LE verdict de mode du calque :
+	// les trois signaux du film ([objectives.FlagFilmSignals]) restent publies a la couverture,
+	// mais ne decident plus rien. Ils ecartaient tout CTF sans capture burst (`f4a81842`, Oasis
+	// CTF:BTB, 1 capture et 3 vols, aucun burst : zero portage publie).
+	ModeDeclared bool
 	// Records sont les enregistrements d'entite du film (`objectives.StatRecordsCtx`), le
 	// MEME balayage que celui de la courbe de score : ils portent les evenements nommes du
 	// drapeau et les progressions du compteur de morts qui identifient les slots.
@@ -136,8 +142,10 @@ func decodeFilmCarrierMarks(ctx context.Context, marks grammar.CarrierMarkScan, 
 
 // flagFilmSignalsOf rend le verdict de mode a partir des SEULES lectures deja faites. Pur.
 func flagFilmSignalsOf(in FlagInput, cons *objectives.ReplisALaConsultation) objectives.FlagFilmSignals {
-	return objectives.FlagFilmSignalsFrom(in.Bursts,
+	s := objectives.FlagFilmSignalsFrom(in.Bursts,
 		objectives.NamedEventsFrom(in.Records, objectives.ObjectiveTypeFlag, cons))
+	s.Declared = in.ModeDeclared // LOCAL-CHANGE (nit-hud): the verdict is the declared mode
+	return s
 }
 
 // attachFlagCarries pose la vie des drapeaux sur le document, avec sa couverture et son journal.
@@ -174,7 +182,7 @@ func attachFlagCarries(ctx context.Context, doc *ReplayDocument, opt Options, re
 	// compris sur un film de CTF. Cette garde-ci est la seconde
 	// moitie, et elle vaut par elle-meme : sur les neuf dixiemes des matchs — tout ce qui n'est
 	// pas du CTF — ce pont ne sert a RIEN, puisque le calque ne publie rien. On ne le paye plus.
-	if !in.Scanned || !signals.IsFlagFilm() {
+	if !in.Scanned || !in.ModeDeclared { // LOCAL-CHANGE (nit-hud): the declared mode, not the signals
 		vide, cov := buildFlagCarries(scan, flagCarryCtx{fb: clock.fb, journal: ctx})
 		attachFlagLayer(ctx, doc, vide, cov)
 		return

@@ -2,9 +2,9 @@
 /** replayExportScene3d.ts — holds and restores the view during video rendering. */
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
+import type { LabelRenderer } from './labelRenderer3d'
 import { clippedPct, clippedSplit, type ClipCells } from '../export/clipMetric'
-import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportSubframe3d, ExportTag3d } from '../export/replay3dExportStore'
+import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d } from '../export/replay3dExportStore'
 import type { CameraMode3d } from './replayScene3d'
 import type { SceneView3d } from './topDownLogic'
 import type { Avatar } from './avatar3d'
@@ -13,13 +13,15 @@ import type { PostFx3d } from './postFx3d'
 import type { Lighting } from './lighting'
 import { ExportReadback3d } from './exportReadback3d'
 import { ExportAccumulator3d, type ExportAccumulator } from './exportAccumulator3d'
+import { listenerOfCamera } from './soundListener3d'
+import type { SoundListener } from '../sound/soundSpatial'
 
 /** The scene elements used by the export and the operations that hold its state. */
 interface ExportScene {
   renderer: THREE.WebGLRenderer
   camera: THREE.PerspectiveCamera
   orbit: OrbitControls
-  labels: CSS2DRenderer
+  labels: LabelRenderer
   post: PostFx3d
   lighting: Lighting
   avatars: Map<string, Avatar>
@@ -41,12 +43,21 @@ interface ExportScene {
   setSkyClock?(seconds: number | null): void
   /** Poses the animated self-lit surfaces at match time (seconds), as the screen does (`glowAnimation3d`). */
   setGlowClock?(seconds: number): void
+  /** Moves the map's moving nodes to match time (seconds), as the screen does (`mapMotion3d`). */
+  setMotionClock?(seconds: number): void
   /** Takes the top-down view's markers out of the scene (what the screen does when the 3D view draws). */
   hideTopDown?(): void
+  /**
+   * Draws the 3D view's corner minimap over the frame just drawn, into the default framebuffer, at
+   * the renderer's size (the file's), whatever the screen's own minimap preference (`topDownMinimap3d`).
+   */
+  drawMinimap?(): void
   /** Sets the compositor's look for the frame about to be drawn: a playing script's film look, else the default (`PostFx3d.setFilmLook`). */
   applyFilmLook?(): void
   /** The camera as posed now, in world coordinates (the export's camera track). */
   readCamera?(): ExportCamera3d
+  /** Saves what a camera placement carries into the next (`ReplayCamera3d.saveMotion`); returns its restore. */
+  saveCameraMotion?(): () => void
   /** Runs the composer's render with the map cut at the playing script's `near` (`mapCut3d`), as the screen does. */
   cutMap?(draw: () => void): void
   /**
@@ -60,12 +71,26 @@ interface ExportScene {
   readCeilingStops?(): number | null
   /** The last drawn frame's meter cells for the clip split, null while the ceiling is off (`PostFx3d.readClipCells`). */
   readClipCells?(): ClipCells | null
+  /**
+   * THE GAME'S AUTO EXPOSURE (`autoExposure3d`), the screen's own meter. The screen meters on
+   * the wall clock; the export's frames run on MATCH time, so these meter and step it per FILE
+   * frame. Every one is a no-op while the view's auto exposure is off.
+   */
+  /** The first file frame takes its own metered target at once (the law's snap; `resetExposure`'s counterpart for the ceiling). */
+  autoExposureReset?(): void
+  /** Meters the lighting-only image of the frame as posed now (a small render of its own, as the screen's meter draws). */
+  autoExposureMeter?(): void
+  /** Lands the in-flight meter read: every file frame steps toward its own metered target. */
+  autoExposureLand?(): void
+  /** Steps the exposure by `dtFrames` of match time (60 Hz frames) and gives the renderer its multiplier for the frame about to be drawn. */
+  autoExposureStep?(frame: number, dtFrames: number): void
 }
 
 /** What the center subframe of a blurred frame saw from: the file frame's tags and camera. */
 interface CenterPose {
   frame: number
   tags: ExportTag3d[]
+  marks: ExportNavMark3d[]
   camera: ExportCamera3d | null
   position: THREE.Vector3
   quaternion: THREE.Quaternion
@@ -142,6 +167,10 @@ export class ReplayExportScene3d {
   private readonly scene: ExportScene
   /** The previous exported pose's frame, and the match duration of a document frame (ms). */
   private clock = { previous: 0, frameMs: 0 }
+  /** The previous FILE frame the auto exposure stepped from (its dt, in match time). */
+  private autoPreviousFrame = 0
+  /** The file frame's auto exposure was metered and stepped (once per file frame, `autoExposure`). */
+  private autoStepDone = false
   /** Copies each rendered frame out of WebGL (`exportFrame`). */
   private readonly readback = new ExportReadback3d()
   /** The render's size over the file's, on each side (`Export3dSetup.supersample`). */
@@ -153,6 +182,8 @@ export class ReplayExportScene3d {
   private center: CenterPose | null = null
   /** The last exported frame's exposure record (clipping check, highlight ceiling). */
   private exposure: ExportExposure3d | null = null
+  /** The dialog's minimap switch (`ExportPicture3d.minimap`, set by `exportPicture`). */
+  private minimap = false
 
   constructor(scene: ExportScene, makeAccumulator?: (renderer: THREE.WebGLRenderer) => ExportAccumulator) {
     this.scene = scene
@@ -176,10 +207,15 @@ export class ReplayExportScene3d {
       target: this.scene.orbit.target.clone(),
     }
     this.clock = { previous: setup.frame, frameMs: setup.frameMs }
+    this.autoPreviousFrame = setup.frame
     this.center = null
     this.exposure = null
-    // The clip's first frame takes its own highlight ceiling: nothing eases in from the screen.
+    // The picture's options are the picture path's (`exportPicture`), none until it sets them.
+    this.minimap = false
+    // The clip's first frame takes its own highlight ceiling and its own metered exposure:
+    // nothing eases in from the screen.
     this.scene.resetExposure?.()
+    this.scene.autoExposureReset?.()
     // The file has its own size: the screen's pixel density does not enter the render. A
     // supersampled export renders at `scale` x the file's size through the pixel ratio.
     this.scale = setup.supersample === 2 ? 2 : 1
@@ -199,6 +235,11 @@ export class ReplayExportScene3d {
     this.scene.orbit.enabled = false
   }
 
+  /** exportPicture sets the picture's options for the frames that follow (`ExportPicture3d`). */
+  exportPicture(picture: ExportPicture3d): void {
+    this.minimap = picture.minimap
+  }
+
   /**
    * Draws a video frame without rendering the HTML labels. Everything posed here is a function
    * of `frame` and of MATCH time: the export renders far slower or faster than real time, so a
@@ -206,6 +247,7 @@ export class ReplayExportScene3d {
    */
   exportFrame(frame: number, subframes?: readonly ExportSubframe3d[]): HTMLCanvasElement {
     this.center = null
+    this.autoStepDone = false
     // One clock time per FILE frame, taken before any subframe moves the script's time: the
     // subframes, and a frame drawn again after a load wait, redo the same easing step
     // (`highlightCeiling3d.MeterClock`) instead of stepping it once per draw.
@@ -213,13 +255,34 @@ export class ReplayExportScene3d {
     let image: HTMLCanvasElement
     if (!subframes && this.scale === 1) {
       this.pose(frame)
+      this.autoExposure(frame)
       this.draw(frame)
       image = this.readback.read(this.scene.renderer.getContext())
     } else {
-      image = this.accumulate(subframes ?? [{ frame, render: true, center: true }])
+      image = this.accumulate(frame, subframes ?? [{ frame, render: true, center: true }])
     }
     this.measure()
     return image
+  }
+
+  /**
+   * autoExposure meters the game's auto exposure at the file frame's posed subframe and steps it
+   * by the frame's MATCH duration, once per file frame: the render subframes of a blurred frame
+   * all draw with it, and a frame drawn again after a load wait steps by zero (the same exposure)
+   * and meters the scene as it is now. The first file frame lands its own read, so it snaps to
+   * its own metered target; every later frame eases on the law, on match time, never the wall
+   * clock. The screen's own meter instance and law (`autoExposure3d`), as the ceiling is the
+   * screen's own ceiling.
+   */
+  private autoExposure(fileFrame: number): void {
+    if (this.autoStepDone) return
+    this.autoStepDone = true
+    // Every file frame lands its own meter before it steps: a blocking read of a 192x108 image,
+    // so the frame's target never depends on whether the GPU had finished (deterministic files).
+    this.scene.autoExposureMeter?.()
+    this.scene.autoExposureLand?.()
+    this.scene.autoExposureStep?.(fileFrame, exportStepSeconds(this.autoPreviousFrame, fileFrame, this.clock.frameMs) * 60)
+    this.autoPreviousFrame = fileFrame
   }
 
   /** measure records the frame just read back: its clipped share and the highlight ceiling it was drawn with. */
@@ -245,7 +308,7 @@ export class ReplayExportScene3d {
    * header), the center subframe's tags and camera kept as the frame's, then reads the average
    * back at the file's size.
    */
-  private accumulate(subframes: readonly ExportSubframe3d[]): HTMLCanvasElement {
+  private accumulate(fileFrame: number, subframes: readonly ExportSubframe3d[]): HTMLCanvasElement {
     const renderer = this.scene.renderer
     const size = renderer.getSize(new THREE.Vector2())
     const acc = (this.accumulator ??= this.makeAccumulator(renderer))
@@ -255,6 +318,7 @@ export class ReplayExportScene3d {
       this.pose(sub.frame)
       if (sub.center) this.center = this.capture(sub.frame)
       if (!sub.render) continue
+      this.autoExposure(fileFrame) // the file frame's meter and step, before its first render subframe draws
       this.draw(sub.frame)
       acc.add()
     }
@@ -279,6 +343,7 @@ export class ReplayExportScene3d {
     return {
       frame,
       tags: this.projectTags(),
+      marks: this.projectMarks(),
       camera: this.scene.readCamera?.() ?? null,
       position: this.scene.camera.position.clone(),
       quaternion: this.scene.camera.quaternion.clone(),
@@ -293,12 +358,51 @@ export class ReplayExportScene3d {
     this.scene.lighting.updateShadows(frame)
     // After the camera: the script time this frame is drawn at seeds the film look's grain.
     this.scene.applyFilmLook?.()
-    const render = () => this.scene.post.composer.render()
+    // Without the viewer's HUD light: the export paints its own HUD, light included (`exportHud`).
+    const render = () => this.scene.post.hudLight.without(() => this.scene.post.composer.render())
     if (this.scene.cutMap) this.scene.cutMap(render)
     else render()
+    // The corner minimap over the frame, as the screen draws it after the composer (`replayScene3d`
+    // render): in the default framebuffer, so the readback and the blur's accumulator take it.
+    if (this.minimap) this.scene.drawMinimap?.()
     // The frame is read out of the drawing buffer, never through the WebGL canvas: a hidden tab
     // serves the canvas's last composited image (cf. `exportReadback3d`).
     this.scene.renderer.setRenderTarget(null)
+  }
+
+  /**
+   * listenerTrack — THE SOUND LISTENER OF EACH EXPORTED FRAME: the scene posed at each step by the
+   * very `pose` the frames are drawn with (first person, third person with its spring arm, a free or
+   * scripted camera, a vehicle, the death camera), without drawing, and the camera read through
+   * `listenerOfCamera`, the live player's listener. The page's listener is its camera, so the
+   * export's must be the camera its picture uses. Called after `beginExport` and before the first
+   * frame: the clock and the camera's carried motion are put back afterwards, so the first drawn
+   * frame starts exactly where it would have. `before` runs first at each step (a script's time).
+   */
+  listenerTrack(steps: readonly { frame: number; before?: () => void }[]): SoundListener[] {
+    const clock = { ...this.clock }
+    const lastFrame = this.scene.lastFrame
+    const restore = this.scene.saveCameraMotion?.()
+    const out: SoundListener[] = []
+    for (const s of steps) {
+      s.before?.()
+      // `pose`'s camera half: the clock's step (the spring arm's ease), the bodies the death camera
+      // reads, the camera. Not the arms, the charms' swing or the effects: they never move the
+      // camera, and the charms carry a swing the drawn frames must start from their own.
+      const dt = exportStepSeconds(this.clock.previous, s.frame, this.clock.frameMs)
+      this.clock.previous = s.frame
+      this.scene.lastFrame = s.frame
+      if (this.scene.hasTracks) {
+        this.scene.action?.settle(s.frame)
+        this.scene.placeAvatars(s.frame)
+        this.scene.placeCamera(s.frame, dt)
+      }
+      out.push(listenerOfCamera(this.scene.camera))
+    }
+    restore?.()
+    this.clock = clock
+    this.scene.lastFrame = lastFrame
+    return out
   }
 
   /** pose poses the scene at `frame` and steps the match clock to it (see the class header). */
@@ -308,6 +412,7 @@ export class ReplayExportScene3d {
     this.scene.lastFrame = frame
     this.scene.setSkyClock?.((frame * this.clock.frameMs) / 1000)
     this.scene.setGlowClock?.((frame * this.clock.frameMs) / 1000)
+    this.scene.setMotionClock?.((frame * this.clock.frameMs) / 1000)
     if (this.scene.hasTracks) {
       // Bodies visible at this frame are baked to completion FIRST (the death camera reads them
       // too): on screen a body falls by the game's clips until its bake is ready; a video frame
@@ -328,6 +433,36 @@ export class ReplayExportScene3d {
     return this.center ? this.center.tags : this.projectTags()
   }
 
+  /** Projects the navpoint markers into the video format (a blurred frame's: its center's). */
+  exportNavMarks(): readonly ExportNavMark3d[] {
+    return this.center ? this.center.marks : this.projectMarks()
+  }
+
+  /**
+   * projectMarks: each navpoint marker the layers show (`ActionScene3d.navMarks`) at its label's
+   * point, projected with the frame's camera. Hidden as the label renderer hides it: under a hidden
+   * ancestor, behind the camera or past the far plane (`labelRenderer3d`); a point off the frame
+   * is kept (a docked marker's parts reach back in).
+   */
+  private projectMarks(): ExportNavMark3d[] {
+    const marks = this.scene.action?.navMarks?.() ?? []
+    if (marks.length === 0) return []
+    const size = this.scene.renderer.getSize(new THREE.Vector2())
+    this.scene.camera.updateMatrixWorld()
+    const out: ExportNavMark3d[] = []
+    const p = new THREE.Vector3()
+    for (const m of marks) {
+      let shown = m.obj.visible
+      for (let o = m.obj.parent; o && shown; o = o.parent) shown = o.visible
+      if (!shown) continue
+      m.obj.updateWorldMatrix(true, false)
+      p.setFromMatrixPosition(m.obj.matrixWorld).project(this.scene.camera)
+      if (!(p.z >= -1 && p.z <= 1)) continue
+      out.push({ x: ((p.x + 1) / 2) * size.x, y: ((1 - p.y) / 2) * size.y, scale: m.scale, opacity: m.opacity, parts: m.parts })
+    }
+    return out
+  }
+
   /** The camera the last frame was taken from (a blurred frame's: its center's), null without a reader. */
   exportCamera(): ExportCamera3d | null {
     return this.center ? this.center.camera : this.scene.readCamera?.() ?? null
@@ -344,7 +479,9 @@ export class ReplayExportScene3d {
       tags.push({ x: ((p.x + 1) / 2) * size.x, y: ((1 - p.y) / 2) * size.y, ...tag })
     }
     for (const a of this.scene.avatars.values()) {
-      if (a.tag.visible) push(a.tag.position, { name: a.name, color: a.color, opacity: a.tagOpacity })
+      const mark = a.mark.obj.visible && a.mark.kind !== 'none' ? a.mark.kind : undefined
+      const game = a.tag.element.dataset.look === 'game'
+      if (a.tag.visible || mark) push(a.tag.position, { name: a.name, color: (game && a.tag.element.dataset.ink) || a.color, opacity: a.tag.visible ? a.tagOpacity : 0, game, mark })
     }
     for (const pool of this.scene.action?.labelPools() ?? []) {
       // Event labels have no distance fade: full opacity.
@@ -380,7 +517,7 @@ export class ReplayExportScene3d {
       this.scene.applyMode(held.mode)
     } else {
       this.scene.mode = held.mode
-      this.scene.orbit.enabled = held.mode === 'free'
+      this.scene.orbit.enabled = held.mode === 'free' || held.mode === 'orbit'
     }
   }
 

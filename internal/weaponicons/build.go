@@ -43,11 +43,14 @@ func OutDir(dataDir string) string {
 	return filepath.Join(dataDir, "assets", "weapons-icons", "halo_infinite", "jeu")
 }
 
-// SetReady says whether the icon set is built: index.json is present in the output folder
-// and the set was decoded by the current decoder (DecoderStampCurrent).
+// SetReady says whether the icon set is built: index.json is present in the output folder,
+// the set was decoded by the current decoder (DecoderStampCurrent), and it holds the HUD
+// icon pairs and the pickup prompt's damage-type glyphs (hudicon.go). A set built before
+// the glyphs existed is rebuilt once.
 func SetReady(dataDir string) bool {
 	_, err := os.Stat(filepath.Join(OutDir(dataDir), "index.json"))
-	return err == nil && DecoderStampCurrent(OutDir(dataDir))
+	return err == nil && DecoderStampCurrent(OutDir(dataDir)) && hudPairReady(OutDir(dataDir)) &&
+		damageGlyphsReady(OutDir(dataDir))
 }
 
 // iconEntry describes one extracted icon, as written in index.json.
@@ -59,6 +62,10 @@ type iconEntry struct {
 	NameUnverified bool     `json:"nom_a_verifier,omitempty"`
 	WeaponKey      string   `json:"arme,omitempty"`      // the registry weapon key; the field is named `arme` because a scanner reads `key` + an entropic string as a secret
 	WeapTags       []string `json:"tags_weap,omitempty"` // the tags that claim this index (the high 32 bits of a filmshell weapon id)
+	// DamageType: 0-6 (damagetype.go), the pickup prompt's glyph frame for this weapon;
+	// nil when the weapon's own tag could not be read for it (contour/silhouette entries
+	// only — the sandbox/killfeed atlas has no per-weapon damage type).
+	DamageType *int `json:"damage_type,omitempty"`
 	SourceTag      string   `json:"source_tag"`
 	SourceW        int      `json:"source_w"`
 	SourceH        int      `json:"source_h"`
@@ -91,8 +98,12 @@ func Build(ctx context.Context, gameRoot, dataDir string) (entries, bytes int, e
 		return 0, 0, fmt.Errorf("resolve weapon to icon: %w", err)
 	}
 	keyByIndex := make(map[int]string, len(icons))
+	dmgByIndex := make(map[int]*int, len(icons))
 	for _, w := range icons {
 		keyByIndex[w.Index] = w.Key
+		if w.DamageType != nil {
+			dmgByIndex[w.Index] = w.DamageType
+		}
 	}
 	// The families without an icon are the grenades: they are not `weap` tags (they live
 	// in `eqip` + `proj`, declared by the globals tag) and have no `UI display info`
@@ -114,15 +125,25 @@ func Build(ctx context.Context, gameRoot, dataDir string) (entries, bytes int, e
 	slog.InfoContext(ctx, "names cracked", "weapon atlas", len(names))
 	kfNames := resolveKillfeedNames(ix)
 	slog.InfoContext(ctx, "kill feed names", "named", len(kfNames))
-	tagsByIndex, err := weapTagsByIndex(ix)
+	tagsByIndex, kfTagsByIndex, err := weapTagsByIndex(ix, kfNames)
 	if err != nil {
 		return 0, 0, fmt.Errorf("tags by index: %w", err)
 	}
 
-	all, total, err := writeAtlas(ctx, ix, out, keyByIndex, names, kfNames, tagsByIndex)
+	all, total, err := writeAtlas(ctx, ix, out, keyByIndex, dmgByIndex, names, kfNames, tagsByIndex, kfTagsByIndex)
 	if err != nil {
 		return 0, 0, err
 	}
+	pairBytes, err := writeHUDPairs(ctx, ix, out)
+	if err != nil {
+		return 0, 0, err
+	}
+	total += pairBytes
+	glyphBytes, err := writeDamageGlyphs(ctx, ix, out)
+	if err != nil {
+		return 0, 0, err
+	}
+	total += glyphBytes
 	if err := writeIndex(out, all); err != nil {
 		return 0, 0, err
 	}
@@ -138,8 +159,8 @@ func Build(ctx context.Context, gameRoot, dataDir string) (entries, bytes int, e
 
 // writeAtlas decodes and writes one icon file per image for every atlas. It returns the
 // entry list and the byte count of the PNG files written.
-func writeAtlas(ctx context.Context, ix *tagIndex, out string, keyByIndex map[int]string,
-	names map[int][]string, kfNames map[int]string, tagsByIndex map[int][]string,
+func writeAtlas(ctx context.Context, ix *tagIndex, out string, keyByIndex map[int]string, dmgByIndex map[int]*int,
+	names map[int][]string, kfNames map[int]string, tagsByIndex, kfTagsByIndex map[int][]string,
 ) ([]iconEntry, int, error) {
 	var all []iconEntry
 	total := 0
@@ -163,7 +184,7 @@ func writeAtlas(ctx context.Context, ix *tagIndex, out string, keyByIndex map[in
 				return nil, 0, err
 			}
 			total += int(fi.Size())
-			all = append(all, entryFor(at, name, keyByIndex, names, kfNames, tagsByIndex, img, im, idx))
+			all = append(all, entryFor(at, name, keyByIndex, dmgByIndex, names, kfNames, tagsByIndex, kfTagsByIndex, img, im, idx))
 			n++
 		}
 		slog.InfoContext(ctx, "atlas written", "style", at.Style, "icons", n)
@@ -172,17 +193,20 @@ func writeAtlas(ctx context.Context, ix *tagIndex, out string, keyByIndex map[in
 }
 
 // entryFor fills the index.json entry of one icon.
-func entryFor(at atlasTag, name string, keyByIndex map[int]string,
-	names map[int][]string, kfNames map[int]string, tagsByIndex map[int][]string,
+func entryFor(at atlasTag, name string, keyByIndex map[int]string, dmgByIndex map[int]*int,
+	names map[int][]string, kfNames map[int]string, tagsByIndex, kfTagsByIndex map[int][]string,
 	img *image.NRGBA, im bitmImg, idx int,
 ) iconEntry {
 	// The weapon key only applies to the two weapon atlases: the sandbox atlas has its
 	// own numbering, unrelated to `sprite index`.
 	key, gameName := "", ""
+	tags := tagsByIndex[idx]
+	var dmg *int
 	unverified := false
 	switch at.ID {
 	case 0xbc17adf1, 0xe39747c8:
 		key = keyByIndex[idx]
+		dmg = dmgByIndex[idx]
 		// Several names = several `weap` claim the index (campaign variants with stale
 		// indices). All are published: arbitrating would give a false label with the look
 		// of a certainty. The `?` marker sorts into its own field so the value stays clean
@@ -198,10 +222,13 @@ func entryFor(at atlasTag, name string, keyByIndex map[int]string,
 		gameName = strings.Join(parts, " | ")
 	case sandboxAtlasTag:
 		gameName = kfNames[idx]
+		// The kill feed atlas has its own numbering: its tags come by name (weaptags.go).
+		tags = kfTagsByIndex[idx]
 	}
 	return iconEntry{
 		Index: idx, Style: at.Style, File: name, WeaponKey: key,
-		WeapTags: tagsByIndex[idx],
+		DamageType: dmg,
+		WeapTags:   tags,
 		GameName: gameName, NameUnverified: unverified,
 		SourceTag: fmt.Sprintf("%08x", at.ID),
 		SourceW:   im.W, SourceH: im.H,

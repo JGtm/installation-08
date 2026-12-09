@@ -16,3 +16,6 @@ docs/sys/lookup.json
 /dist/
 /internal/webdist/files/*
 !/internal/webdist/files/placeholder
+
+# Agent tooling stays local
+.claude/

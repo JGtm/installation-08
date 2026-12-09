@@ -66,8 +66,9 @@ func TestEchelleTelescopiqueLibre(t *testing.T) {
 			t.Errorf("axis %d: centre moved to %.5f", a, c)
 		}
 	}
-	// Not free (a fixed axis), the same reference = model keeps the origin: the old top, 62.80.
-	cylindre.libre = false
+	// Not free (a fixed axis) and World Size, the same reference = model keeps the origin: the old
+	// top, 62.80.
+	cylindre.libre, cylindre.tailleMonde = false, true
 	if _, d := echelleTelescopique(o, cylindre); d != [3]float64{} {
 		t.Errorf("not free: offset %v, want none", d)
 	}
@@ -116,19 +117,53 @@ func TestEchelleTelescopiqueReference(t *testing.T) {
 	}
 }
 
-// TestEchelleTelescopiqueOrigine: where the reference is the model (Outlook's door frames,
-// 690293631, 0.406 x 1.005 x 1.605 against 0.41 x 1.00 x 1.60), the scale applies about the
-// model's origin, the frame's foot: no offset, the frame stands where it is placed.
+// TestEchelleTelescopiqueOrigine: where the reference is the model and the type's scale limit is
+// World Size (Outlook's door frames, 690293631, 0.406 x 1.005 x 1.605 against 0.41 x 1.00 x
+// 1.60), the scale applies about the model's origin, the frame's foot: no offset, the frame stands
+// where it is placed.
 func TestEchelleTelescopiqueOrigine(t *testing.T) {
 	s := mapvar.Vec3{X: 1, Y: 3.328, Z: 1.966}
 	o := mapvar.Object{ModeForge: mapvar.ModeForgeTelescopique, Scale: &s}
-	porte := telescopage{fixes: [3]bool{true, false, false}, rapport: [3]float64{0.99, 1.005, 1.003}, centre: [3]float64{0, 0, 0.8}}
+	porte := telescopage{fixes: [3]bool{true, false, false}, rapport: [3]float64{0.99, 1.005, 1.003}, centre: [3]float64{0, 0, 0.8}, tailleMonde: true}
 	got, d := echelleTelescopique(o, porte)
 	if d != [3]float64{} {
 		t.Errorf("offset %v, want none", d)
 	}
 	if math.Abs(got.Scale.Z-1.966*1.003) > 1e-9 || got.Scale.X != 1 {
 		t.Errorf("scale %v, want X 1 and Z stored x ratio", *got.Scale)
+	}
+}
+
+// TestEchelleTelescopiqueRampeOrigin: Origin's ramp #2564 (slab type -1170643676, scale limit
+// Unset, x fixed, reference = its 0.2 x 1.4 x 1.5 model, z 0..1.50 from the origin) stores
+// (1.576, 1.576, 2.398), placed at (13.235, 0, 61.041) with up (-0.883, 0, 0.469) and forward
+// (0.469, 0, 0.883). Stretched about its box centre, its top corner (z end, top face x 0.1027)
+// lands at (11.03, 62.33), where player feet go from the flat 62.33 platform onto the slope; from
+// its origin it ran on to (10.10, 62.82). The same model as a World Size type keeps its origin.
+func TestEchelleTelescopiqueRampeOrigin(t *testing.T) {
+	s := mapvar.Vec3{X: 1.576, Y: 1.576, Z: 2.398}
+	o := mapvar.Object{ModeForge: mapvar.ModeForgeTelescopique, Scale: &s}
+	dalle := telescopage{fixes: [3]bool{true, false, false}, rapport: [3]float64{1, 1, 1},
+		centre: [3]float64{0.00074, 0.00023, 0.74995}}
+	coin := func(tl telescopage) (float64, float64) {
+		got, d := echelleTelescopique(o, tl)
+		local := [3]float64{(0.1027 + d[0]) * got.Scale.X, 0, (1.5007 + d[2]) * got.Scale.Z}
+		// world = pos + x*forward + z*up (y is 0 on the ramp's centre line)
+		return 13.235 + 0.469*local[0] - 0.883*local[2], 61.041 + 0.883*local[0] + 0.469*local[2]
+	}
+	if x, z := coin(dalle); math.Abs(x-11.03) > 0.02 || math.Abs(z-62.33) > 0.02 {
+		t.Errorf("centred: top corner (%.3f, %.3f), want (11.03, 62.33)", x, z)
+	}
+	dalle.tailleMonde = true
+	if x, z := coin(dalle); math.Abs(x-10.10) > 0.02 || math.Abs(z-62.82) > 0.02 {
+		t.Errorf("World Size: top corner (%.3f, %.3f), want the origin rule's (10.10, 62.82)", x, z)
+	}
+}
+
+// TestLimiteEchelle: the scale limit type is the 16-bit value at food root +0xB0.
+func TestLimiteEchelle(t *testing.T) {
+	if _, ok := limiteEchelle(nil); ok {
+		t.Error("an empty tag read a scale limit")
 	}
 }
 

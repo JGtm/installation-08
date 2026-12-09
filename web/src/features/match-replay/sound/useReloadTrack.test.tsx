@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * useReloadTrack.test.tsx — nothing is read before the sound is on; once on, the match's
- * weapons get their reloads with a measured gain; nothing extracted leaves them silent.
+ * weapons get their reloads; nothing extracted leaves them silent.
  */
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -31,7 +31,7 @@ const DOC = testReplayDoc({ weaponLabels: { '0x2B1824D542C9679F': { en: 'BR75', 
 const STALKER_DOC = testReplayDoc({ weaponLabels: { '0xDAF193C742C9679F': { en: 'Stalker', fr: 'Stalker', tint: 'plasma', key: 'hinf_stalker' } } })
 
 function sources(manifest: ReloadManifest | null): ReloadSources {
-  return { load: vi.fn(async () => manifest), measure: vi.fn(async () => ({ rmsDb: -20, peakDb: -3 })) }
+  return { load: vi.fn(async () => manifest) }
 }
 
 describe('useReloadTrack', () => {
@@ -42,25 +42,20 @@ describe('useReloadTrack', () => {
     expect(result.current).toBeUndefined()
   })
 
-  it('sound on: the match weapons only, their takes measured', async () => {
+  it('sound on: the match weapons only', async () => {
     const src = sources(MANIFEST)
     const { result } = renderHook(() => useReloadTrack(DOC, true, src))
     await act(async () => {})
     expect([...(result.current?.reloads.keys() ?? [])]).toEqual(['2b1824d5'])
     expect(result.current?.vents.size).toBe(0)
-    expect(src.measure).toHaveBeenCalledTimes(1)
-    expect(src.measure).toHaveBeenCalledWith('reload_00000001.ogg')
   })
 
-  it('a match with a heat weapon reads its vent takes', async () => {
+  it('a match with a heat weapon gets its vent', async () => {
     const src = sources(MANIFEST)
     const { result } = renderHook(() => useReloadTrack(STALKER_DOC, true, src))
     await act(async () => {})
     expect([...(result.current?.vents.keys() ?? [])]).toEqual(['daf193c7'])
     expect(result.current?.reloads.size).toBe(0)
-    expect(src.measure).toHaveBeenCalledTimes(2)
-    expect(src.measure).toHaveBeenCalledWith('reload_00000010.ogg')
-    expect(src.measure).toHaveBeenCalledWith('reload_00000011.ogg')
   })
 
   it('a match that names no weapon reads nothing', async () => {
@@ -75,6 +70,5 @@ describe('useReloadTrack', () => {
     const { result } = renderHook(() => useReloadTrack(DOC, true, src))
     await act(async () => {})
     expect(result.current).toBeUndefined()
-    expect(src.measure).not.toHaveBeenCalled()
   })
 })

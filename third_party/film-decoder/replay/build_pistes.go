@@ -62,7 +62,7 @@ func (a *assemblage) poserLesPistes() {
 	// découpe vient des VIES du registre, et ce fichier-ci est déjà au-delà du seuil de 500 L.
 	a.trackCov = poserLesTraces(a.ctx, &a.doc, a.sorted, decoupeDesTraces{
 		origin: a.origin, step: a.step, minPoints: a.opt.minPoints(), scoped: a.opt.Scoped,
-		vies: a.reg.Vies(), fb: a.opt.Fallbacks, visees: a.opt.Vehicles.Aims,
+		vies: a.reg.Vies(), fb: a.opt.Fallbacks, visees: a.opt.Vehicles.Aims, vitales: a.opt.BipedVitals,
 		fin: nouvelleClotureParMort(a.opt.Deaths, a.reg.CalageSiConnu(), a.reg.Vies(), a.opt.Participants, a.horloge()),
 	})
 	// CE QUE LA PORTE DES POSITIONS A ECARTE se publie avec la couverture des traces : un point
@@ -192,10 +192,12 @@ func (a *assemblage) poserTirsProjectilesEtGrenades() {
 	var orphelins []orphanShot
 	shots, orphelins, a.shotCov = buildShots(a.sorted, fire, a.horloge(), a.reg.Occupants(), viseur)
 	a.shotOrphans = orphelinsDesTirs{tirs: orphelins, viseur: viseur}
-	a.doc.Shots = keepShotsOfPublishedTracks(shots, a.doc.Tracks)
-	a.shotCov.Unpublished = countUnpublished(len(shots), len(a.doc.Shots))
+	// LOCAL-CHANGE (infinite-theater-3d, nit-shots): a shot whose slot has no published track is
+	// KEPT (it was dropped as `unpublished`); the fill counts it under `position.noTrack`. No
+	// rejection warning here: `noSlot` and `outOfWindow` are orphans the vehicle gate and the fill
+	// still place (build_calques.go), never losses.
+	a.doc.Shots = shots
 	a.shotCov.Attached = len(a.doc.Shots)
-	a.shotCov.warnIfLossy(a.ctx, "tirs")
 
 	// LES DOTATIONS DE NAISSANCE (schéma 69, lot M3.2) rejoignent les relevés d'image-clé : elles
 	// sont le premier relevé PASSÉ de chaque vie, posées sur la vie que leur création ouvre.

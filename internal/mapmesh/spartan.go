@@ -18,6 +18,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
 )
@@ -29,6 +30,9 @@ import (
 // body-only prefix of its AnimationsSpartan list.
 var BodyAnimations = []string{
 	"ghost_d:idle", "warthog_d:idle", "warthog_p:rifle:idle", "warthog_g:idle",
+	// emplacement gunner seats: the Shade (`shade_d`) and the fixed turrets (`turret_g`), the
+	// seat block labels of vehi 000df0c4, 3a8060e2 and b857fb95
+	"shade_d:idle", "turret_g:idle",
 	// rifle: idle, walk and run in eight directions, turns, sprint
 	"combat:rifle:idle",
 	"combat:rifle:locomote_walk_front", "combat:rifle:locomote_walk_back", "combat:rifle:locomote_walk_left",
@@ -41,6 +45,7 @@ var BodyAnimations = []string{
 	// rifle crouched, slide
 	"crouch:rifle:idle", "crouch:rifle:locomote_walk_front", "crouch:rifle:locomote_walk_back",
 	"crouch:rifle:locomote_walk_left", "crouch:rifle:locomote_walk_right", "crouch:rifle:slide",
+	"crouch:rifle:airborne_arc",
 	// rifle: airborne, hard landing, clamber, thruster dodge
 	"combat:rifle:airborne_arc", "combat:rifle:land_hard", "combat:rifle:clamber_enter", "combat:rifle:clamber_exit",
 	"combat:rifle:dodge_front", "combat:rifle:dodge_back", "combat:rifle:dodge_left", "combat:rifle:dodge_right",
@@ -123,11 +128,16 @@ func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noe
 	missing := 0
 	for _, name := range BodyAnimations {
 		c, err := gs.ClipNomme(name)
-		if err != nil && name == "warthog_d:idle" {
-			// The driver's animation is named differently from its mode-tree entry.
+		if mode, action, ok := strings.Cut(name, ":"); err != nil && ok && !strings.Contains(action, ":") {
+			// A seat's idle may carry no game name of its own, only its mode-tree entry: the
+			// Warthog driver's (`warthog_d / any / any / any / idle`) and the fixed turret
+			// gunner's (`turret_g / any / any / any / idle`, graph 000033ce, `libtool clips`).
+			// Matched by StringID: Chemin() prints a hash for a label it has no name for (turret_g).
+			anyID := himap.NomAnimation("any")
+			path := [himap.NiveauxModes]uint32{himap.NomAnimation(mode), anyID, anyID, anyID, himap.NomAnimation(action)}
 			for _, graph := range gs.Tous() {
 				for _, entry := range graph.Entrees {
-					if entry.Chemin() == "warthog_d / any / any / any / idle" {
+					if entry.Etiquettes == path {
 						if source, rank, e := gs.Resout(graph, entry); e == nil {
 							c, err = source.Decode(rank)
 						}

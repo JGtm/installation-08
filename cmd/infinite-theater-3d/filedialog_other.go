@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
+//go:build !windows
+
+package main
+
+import "errors"
+
+// pickFilmFileNative has no native file dialog off Windows (the route takes a path instead).
+func pickFilmFileNative(save bool, title, name string) (string, bool, error) {
+	return "", false, errors.New("the file dialog is only available on Windows; pass a path")
+}

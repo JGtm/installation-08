@@ -4,6 +4,7 @@ import { tokenCssVar } from '@/lib/accessibility/semantic-tokens'
 
 import { readPlayback, type PlaybackMeter, type PlaybackReading } from '../model/playbackMeter_logic'
 import { PROFILE_STEPS, PASS_COST_NAMES, type PassCostName, type RenderProfile } from '../scene3d/renderProfile3d'
+import { setPerfMeterShown } from '../scene3d/perfMeasure3d'
 import type { ReplayLocale } from '../i18n/i18n'
 import { SCENE3D_TEXT } from '../i18n/scene3dText'
 import { useReplay3dMeter } from '../settings/useReplay3dMeter'
@@ -26,7 +27,19 @@ export interface PerfSnapshot {
   realtime: number
   frameMsAvg: number
   frameMsWorst: number
+  /** The 95th and 99th percentile frame time of the last second (ms): the slow frames the average hides. */
+  frameMsP95: number
+  frameMsP99: number
+  /** Frames over the 16.7 ms (60 fps) budget in the last second, as a count and a fraction of it. */
+  slowFrames: number
+  slowShare: number
+  /** Whether the window's average frame time runs past script time (GPU bound) or tracks it (CPU bound). */
+  bound: 'gpu' | 'cpu'
   scriptMs: number
+  /** Average frame time of frames the auto exposure meter also drew during; null without any in the window. */
+  meterFrameMs: number | null
+  /** Average frame time of the other frames; null without any in the window. */
+  otherFrameMs: number | null
   stagesMs: Record<(typeof PROFILE_STEPS)[number], number>
   calls: number
   triangles: number
@@ -39,8 +52,11 @@ export interface PerfSnapshot {
   gpuMs: number | null
   /** The GPU time of the bloom pass alone (ms, smoothed); null with bloom off or without the timer extension. */
   bloomGpuMs: number | null
-  /** What each pass drew at the last frame (the scene pass without the shadow updates). */
-  passes: Record<PassCostName, { calls: number; triangles: number }>
+  /**
+   * What each pass drew at the last frame (the scene pass without the shadow updates), and its own
+   * GPU time (`gpuMs`, ms to 0.01, smoothed, nested passes excluded), absent without the timer extension.
+   */
+  passes: Record<PassCostName, { calls: number; triangles: number; gpuMs?: number; cpuMs?: number }>
 }
 
 declare global {
@@ -59,7 +75,14 @@ export function snapshotOf(r: PlaybackReading, filmFps: number, p: RenderProfile
     realtime: Math.round(r.realtime * 100) / 100,
     frameMsAvg: round1(r.frameMsAvg),
     frameMsWorst: round1(r.frameMsWorst),
+    frameMsP95: round1(r.frameMsP95),
+    frameMsP99: round1(r.frameMsP99),
+    slowFrames: r.slowFrames,
+    slowShare: Math.round(r.slowShare * 1000) / 1000,
+    bound: r.bound,
     scriptMs: round1(r.scriptMs),
+    meterFrameMs: r.meterFrameMs === null ? null : round1(r.meterFrameMs),
+    otherFrameMs: r.otherFrameMs === null ? null : round1(r.otherFrameMs),
     stagesMs,
     calls: p?.calls ?? 0,
     triangles: p?.triangles ?? 0,
@@ -70,8 +93,15 @@ export function snapshotOf(r: PlaybackReading, filmFps: number, p: RenderProfile
     height: p?.height ?? 0,
     gpuMs: p?.gpuMs == null ? null : round1(p.gpuMs),
     bloomGpuMs: p?.bloomGpuMs == null ? null : round1(p.bloomGpuMs),
-    passes: Object.fromEntries(PASS_COST_NAMES.map((n) => [n, { calls: p?.passes[n].calls ?? 0, triangles: p?.passes[n].triangles ?? 0 }])) as PerfSnapshot['passes'],
+    passes: Object.fromEntries(PASS_COST_NAMES.map((n) => [n, passOf(p?.passes[n])])) as PerfSnapshot['passes'],
   }
+}
+
+function passOf(pass: RenderProfile['passes'][PassCostName] | undefined): PerfSnapshot['passes'][PassCostName] {
+  const out: PerfSnapshot['passes'][PassCostName] = { calls: pass?.calls ?? 0, triangles: pass?.triangles ?? 0 }
+  if (pass?.gpuMs !== undefined) out.gpuMs = Math.round(pass.gpuMs * 100) / 100
+  if (pass?.cpuMs !== undefined) out.cpuMs = Math.round(pass.cpuMs * 100) / 100
+  return out
 }
 
 function round1(v: number): number {
@@ -84,9 +114,15 @@ function round1(v: number): number {
 export function meterLines(s: PerfSnapshot, t: (typeof SCENE3D_TEXT)[ReplayLocale]): [string, string, string, string] {
   const ratio = s.realtime > 0 ? `${s.realtime.toFixed(2)}x` : t.cadencePaused
   const head = `${Math.round(s.playbackFps)} ${t.cadenceIps} · ${ratio}`
-  const cost = `${s.frameMsAvg.toFixed(1)} ms · ${t.cadencePire} ${s.frameMsWorst.toFixed(1)} ms · js ${s.scriptMs.toFixed(1)} ms${s.gpuMs === null ? '' : ` · gpu ${s.gpuMs.toFixed(1)} ms`}${s.bloomGpuMs === null ? '' : ` (bloom ${s.bloomGpuMs.toFixed(1)} ms)`} · ${s.calls} calls · ${(s.triangles / 1e6).toFixed(2)}M tri · ${s.geometries} geo · ${s.textures} tex`
-  const stages = `${PROFILE_STEPS.map((name) => `${name} ${s.stagesMs[name].toFixed(1)}`).join(' · ')} · x${s.pixelRatio} ${s.width}x${s.height}`
-  const passes = PASS_COST_NAMES.filter((n) => s.passes[n].calls > 0).map((n) => `${n} ${(s.passes[n].triangles / 1e6).toFixed(2)}M/${s.passes[n].calls}`).join(' · ')
+  const slowPct = Math.round(s.slowShare * 100)
+  const cost = `${s.frameMsAvg.toFixed(1)} ms · ${t.cadencePire} ${s.frameMsWorst.toFixed(1)} ms · p95 ${s.frameMsP95.toFixed(1)} ms · p99 ${s.frameMsP99.toFixed(1)} ms · slow ${s.slowFrames} (${slowPct}%) · ${s.bound} · js ${s.scriptMs.toFixed(1)} ms${s.gpuMs === null ? '' : ` · gpu ${s.gpuMs.toFixed(1)} ms`}${s.bloomGpuMs === null ? '' : ` (bloom ${s.bloomGpuMs.toFixed(1)} ms)`} · ${s.calls} calls · ${(s.triangles / 1e6).toFixed(2)}M tri · ${s.geometries} geo · ${s.textures} tex`
+  const meterSplit = `${s.meterFrameMs === null ? '' : ` · mtr ${s.meterFrameMs.toFixed(1)}`}${s.otherFrameMs === null ? '' : ` · oth ${s.otherFrameMs.toFixed(1)}`}`
+  const stages = `${PROFILE_STEPS.map((name) => `${name} ${s.stagesMs[name].toFixed(1)}`).join(' · ')}${meterSplit} · x${s.pixelRatio} ${s.width}x${s.height}`
+  const passes = PASS_COST_NAMES.filter((n) => s.passes[n].calls > 0 || (s.passes[n].gpuMs ?? 0) >= 0.05).map((n) => {
+    const { calls, triangles, gpuMs } = s.passes[n]
+    const draws = calls > 0 ? ` ${(triangles / 1e6).toFixed(2)}M/${calls}` : ''
+    return `${n}${draws}${gpuMs === undefined ? '' : ` ${gpuMs.toFixed(1)}ms`}`
+  }).join(' · ')
   return [head, cost, stages, passes]
 }
 
@@ -105,6 +141,13 @@ export function ReplayCadence3d({ meterRef, profile, filmFps, locale }: { meterR
   const [shown, toggle] = useReplay3dMeter()
   const toggleRef = useRef(toggle)
   toggleRef.current = toggle
+  // The render loop's GPU timers (gpuTimer3d, passGpuTimer3d) only run while they are read: shown
+  // here, or the lead's console tools forcing `window.__it3dPerfOn` (`perfMeasure3d`). A module
+  // flag, not React state: the scene reads it per frame without a re-render.
+  useEffect(() => {
+    setPerfMeterShown(shown)
+    return () => setPerfMeterShown(false)
+  }, [shown])
   const boxRef = useRef<HTMLDivElement>(null)
   const headRef = useRef<HTMLDivElement>(null)
   const costRef = useRef<HTMLDivElement>(null)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
+import { NO_SHIELD_FX, shieldFxAt, shieldSamplesOf } from '../scene3d/shields3d'
 import { SHIELD_FLASH_PERIOD_MS, SHIELD_RECHARGE_FULL_MS, shieldChaseAt, shieldFlash, shieldFractionAt, shieldHudAt, shieldHudTrackOf, shieldTransitionsOf } from './shieldHud'
 
 const MS = 33
@@ -101,6 +102,33 @@ describe('shieldHudAt states and transitions', () => {
     expect(shieldHudAt(track, 9.5).state).toBe('recharging')
     expect(shieldHudAt(track, 11)).toMatchObject({ state: 'damaged', fraction: 0.3 })
     expect(track.transitions.map((x) => x.state)).toEqual(['damaged', 'recharging', 'damaged'])
+  })
+
+  it('a recharge still climbing when the film stops recording the player finishes across the gap, as the body does', () => {
+    // eb7f2f94, slot 512 (decoder CONFIRMED): 1/64 a frame to q 57 (0.8898) at 740, no record of
+    // the player from 741 to 887, then records without i5 from 888.
+    const pts: { t: number; sh?: number }[] = [{ t: 700 }, { t: 735, sh: 0.8125 }]
+    for (let q = 53; q <= 57; q++) pts.push({ t: 736 + q - 53, sh: q / 64 })
+    pts.push({ t: 888 }, { t: 900 })
+    const track = shieldHudTrackOf(pts, MS, 700)
+    const body = shieldSamplesOf(pts)
+    for (const f of [740, 741, 742.5, 745, 747, 760, 888, 900]) {
+      expect(shieldFractionAt(track, f)).toBeCloseTo(shieldFxAt(body, f, 30, { ...NO_SHIELD_FX }).value, 6)
+    }
+    expect(shieldFractionAt(track, 742)).toBeCloseTo(59 / 64, 6)
+    expect(shieldHudAt(track, 742).state).toBe('recharging')
+    expect(shieldHudAt(track, 888)).toMatchObject({ state: 'full', fraction: 1 })
+  })
+
+  it('a recharge that stops while the film keeps recording the player holds (no carry-on)', () => {
+    // Since schema 147 a finished recharge ends on its own q 64 sample; records without i5 right
+    // after a lower step say the shield held there (an interrupted climb).
+    const pts: { t: number; sh?: number }[] = [{ t: 3270, sh: 0.75 }, { t: 3271, sh: 0.765625 }, { t: 3272, sh: 0.78125 }]
+    for (let t = 3273; t < 3400; t++) pts.push({ t })
+    const track = shieldHudTrackOf(pts, MS, 3270)
+    expect(shieldFractionAt(track, 3399)).toBeCloseTo(0.78125, 6)
+    expect(shieldHudAt(track, 3399).state).toBe('damaged')
+    expect(shieldFxAt(shieldSamplesOf(pts), 3399, 30, { ...NO_SHIELD_FX }).value).toBeCloseTo(0.78125, 6)
   })
 
   it('a life without shield samples stays full', () => {

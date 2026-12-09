@@ -15,24 +15,49 @@ const SKY_EXPOSURE = '0.3'
 const CLOUD_GLOW = '0.95'
 // The sky's tint with no direct light (night blue, not a UI color), lighter toward the horizon.
 const NIGHT_SKY = 'vec3(0.006, 0.009, 0.02)'
-// The weakest sun intensity a full-daylight map declares: from this value up, the view's sun keeps
-// its full strength (tuned on Recharge, 9) and the sky stays day; below it both fade toward night.
-// The game exposes each map for its own light, so a declared intensity is not a brightness: Origin
-// (Forge, fo08_wetland, 2) is bright and sunlit in game, and Fortress at its canvas's 5 drew too
-// dark under the former reference of 8. Streets (0.05) stays a night.
-const SUN_REFERENCE = 2
-
-/** Direct-light factor: the game's intensity brought back to that of a full-daylight map. */
-export function intensiteSoleil(extras: unknown): number {
+/**
+ * sunIntensityOf: the map's declared game sun intensity (`levelupSun.intensity`, or the old
+ * `ciel.sunIntensity`), in the game's own units: the value the sun's DirectionalLight takes (x pi)
+ * and the sky's daylight factor fades from. Null when the mesh publishes none (or an unreadable
+ * value). The daylight normalization the view used to apply (bringing every sun back to a full-
+ * daylight reference, `bakedLightScale` dimming the baked light to keep the pair in Recharge's
+ * proportion) has no role in game units: each map's sun is its own declared intensity, and the
+ * baked bounce is probe x 1 (Library docs/research/forward-sun-probe.md a3d6f95,
+ * sun-intensity-fill.md 94179ba: pvSunIntensity added 1:1 with the probe term, no pi).
+ */
+export function sunIntensityOf(extras: unknown): number | null {
   const data = extras as { levelupSun?: { intensity?: unknown }; ciel?: { sunIntensity?: unknown } } | null
   const value = data?.levelupSun?.intensity ?? data?.ciel?.sunIntensity
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(value / SUN_REFERENCE, 1) : 1
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+/**
+ * levelExposureStops: the level's camera exposure the mesh publishes (`levelupExposure`, himap
+ * exposition.go: the `cfxs` exposure plus its offset, in stops), null when absent or unreadable.
+ * The game's auto exposure (target brightness, min and max) is not read: this is its stored value.
+ */
+export function levelExposureStops(extras: unknown): number | null {
+  const e = (extras as { levelupExposure?: { exposure?: unknown; offset?: unknown } } | null)?.levelupExposure
+  if (!e || typeof e.exposure !== 'number' || !Number.isFinite(e.exposure)) return null
+  const offset = typeof e.offset === 'number' && Number.isFinite(e.offset) ? e.offset : 0
+  return e.exposure + offset
 }
 
 /** sunColorOf: the game's sun color published with the mesh (linear RGB), null when absent or unreadable. */
 export function sunColorOf(extras: unknown): [number, number, number] | null {
   const color = (extras as { levelupSun?: { color?: unknown } } | null)?.levelupSun?.color
   return Array.isArray(color) && color.length === 3 && color.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0) ? color as [number, number, number] : null
+}
+
+/** The variant's resolved sky color, in linear RGB. */
+export function forgeSkyColorOf(extras: unknown): [number, number, number] | null {
+  const color = (extras as { ciel?: { forge?: { color?: unknown } } } | null)?.ciel?.forge?.color
+  return Array.isArray(color) && color.length === 3 && color.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0) ? color as [number, number, number] : null
+}
+
+/** Select the variant light only when the setting is enabled. */
+export function levelSkyLight(on: boolean, color: [number, number, number] | null): [number, number, number] | null {
+  return on ? color : null
 }
 
 /** Reads the sky's presence and the optional glTF cloud texture. */
@@ -42,6 +67,56 @@ export function lireCiel(extras: unknown): { texture: number | null; color: [num
   if (!sky || typeof sky !== 'object' || Array.isArray(sky)) return null
   const texture = (sky as { cloudTexture?: unknown }).cloudTexture
   return { texture: typeof texture === 'number' && Number.isSafeInteger(texture) && texture >= 0 ? texture : null, color: sunColorOf(extras) }
+}
+
+/**
+ * Whether the page reads the level's sky cube (`ciel.cubemap`) at all. OFF since 2026-11-29: seen
+ * live on Streets, the cube's 128 px faces drew a blocky skyline towering over the street. It is
+ * the level's low-resolution environment cube, not the sky the game shows (that sky is far
+ * geometry, which the build leaves out on purpose). With it off the view keeps the sky dome and
+ * tint, and the captured probes see what they saw before the cube. The build still writes the
+ * cube: turn this on only once the game's own use of it is known. `setSkyCubeDrawn` is for tests.
+ */
+let SKY_CUBE_DRAWN = false
+export function setSkyCubeDrawn(on: boolean): void {
+  SKY_CUBE_DRAWN = on
+}
+
+/**
+ * skyCubeOf: the level's painted sky cube (`ciel.cubemap`, build format 60): six square RGBA
+ * half-float faces in three.js cube face order, linear light in the game's units, the probe
+ * strips' layout. The entry only when it is readable, else null.
+ */
+export function skyCubeOf(extras: unknown): { bufferView: number; size: number } | null {
+  if (!SKY_CUBE_DRAWN) return null
+  return globalCubeOf(extras)
+}
+
+/**
+ * globalCubeOf: the level's global cube (`ciel.cubemap`: the dwsg root's Global Cubemap reference,
+ * GlobalID at root +0x179c, himap ciel.go refCielRacine; Library forge-reflections.md item 2, the
+ * cube the game's deferred reflection pass fills W < 1 with), whatever `SKY_CUBE_DRAWN` says: the
+ * reflection reads it even where the sky does not draw it. The entry only when readable, else null.
+ */
+export function globalCubeOf(extras: unknown): { bufferView: number; size: number } | null {
+  const cube = (extras as { ciel?: { cubemap?: unknown } } | null)?.ciel?.cubemap
+  if (!cube || typeof cube !== 'object' || Array.isArray(cube)) return null
+  const bufferView = (cube as { bufferView?: unknown }).bufferView
+  const size = (cube as { size?: unknown }).size
+  if (typeof bufferView !== 'number' || !Number.isSafeInteger(bufferView) || bufferView < 0) return null
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0) return null
+  return (cube as { format?: unknown }).format === 'rgba16f' ? { bufferView, size } : null
+}
+
+/**
+ * skyBackgroundOf: which background the scene takes: the Forge sky color when that look is on
+ * (a non-null color means it is), else the level's painted sky cube when the model carries one,
+ * else the neutral tint.
+ */
+export function skyBackgroundOf(forgeColor: [number, number, number] | null, cube: THREE.CubeTexture | null): 'forge' | 'cube' | 'fallback' {
+  if (forgeColor) return 'forge'
+  if (cube) return 'cube'
+  return 'fallback'
 }
 
 /**

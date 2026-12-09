@@ -97,6 +97,7 @@ func assemblerLeDocument(ctx context.Context, matchID, titleSlug string, pos []g
 	a.composerLaCouverture()
 	a.poserGrappinEtPoses()
 	a.poserPrisesEtSocles()
+	a.poserGrappinsSurObjet() // LOCAL-CHANGE (infinite-theater-3d, nit-grapple): needs the pickups and the weapon objects
 	a.poserArmesAuSolEtVehicules()
 	a.poserObjectifsVivants()
 	a.poserLibellesEtInventaire()
@@ -240,12 +241,9 @@ func fireRefs(fire []grammar.FireEvent) []FireEventRef {
 	return out
 }
 
-// keepShotsOfPublishedTracks écarte les tirs dont le slot n'a pas de trajectoire publiée
-// (track trop courte) : le client n'aurait rien à quoi les rattacher.
-func keepShotsOfPublishedTracks(shots []Shot, tracks []Track) []Shot {
-	return keepOfPublishedTracks(shots, tracks,
-		func(s Shot, published map[uint32]bool) bool { return published[s.Slot] })
-}
+// LOCAL-CHANGE (infinite-theater-3d, nit-shots): keepShotsOfPublishedTracks, which dropped the
+// shots of a slot without a published track, is removed: every fire record is a shot, and such a
+// shot is counted under `coverage.shots.position.noTrack` (shots_remplissage.go).
 
 // frameSpan renvoie le nombre de frames couvrant tout le film (dernier index + 1).
 func frameSpan(sorted []grammar.BipedPosition, origin, step uint64) int {

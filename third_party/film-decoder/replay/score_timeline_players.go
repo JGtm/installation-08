@@ -46,26 +46,51 @@ import (
 // deux lecteurs du meme pont doivent dire la meme chose du meme match. `lines` vide rend
 // l'identite inchangee.
 func buildPlayerScores(recs []types.StatRecord, flat map[int]string,
-	lines []types.PlayerLine, deaths []types.Death, c scoreClock) []PlayerScore {
+	lines []types.PlayerLine, deaths []types.Death, c scoreClock, allSlots bool) []PlayerScore {
 	if len(objectives.RealRounds(recs)) > 1 {
 		round := objectives.ResolveRoundIdentity(recs, deathInstantsOf(deaths), c.cons).
 			CompletedByElimination(recs, lines).
 			CompletedByRoundResidue(recs, lines)
 		return buildPlayerScoresByRound(recs, round, c)
 	}
-	return buildPlayerScoresFlat(recs, flat, c)
+	return buildPlayerScoresFlat(recs, flat, c, allSlots)
+}
+
+// loadPlayerSeries is loadScoreSeries over the player slots, and also over the team slots when
+// the film declares no team (allSlots, LOCAL-CHANGE infinite-theater-3d: an FFA film's slots 6 and
+// 8 are players).
+func loadPlayerSeries(recs []types.StatRecord, comp objectives.StatComponent, allSlots bool,
+	cons *objectives.ReplisALaConsultation) scoreSeriesSet {
+	s := loadScoreSeries(recs, comp, false, cons)
+	if !allSlots {
+		return s
+	}
+	t := loadScoreSeries(recs, comp, true, cons)
+	if s.byRound == nil {
+		s.byRound = map[int]map[int][]types.ScorePoint{}
+	}
+	if s.total == nil {
+		s.total = map[int][]types.ScorePoint{}
+	}
+	for slot, v := range t.byRound {
+		s.byRound[slot] = v
+	}
+	for slot, v := range t.total {
+		s.total[slot] = v
+	}
+	return s
 }
 
 // buildPlayerScoresFlat est le chemin MONO-MANCHE : un PlayerScore par slot apparie par le pont
 // des totaux, total lu tel quel dans `SeriesTotal`. Comportement d'avant la migration, inchange.
-func buildPlayerScoresFlat(recs []types.StatRecord, identity map[int]string, c scoreClock) []PlayerScore {
+func buildPlayerScoresFlat(recs []types.StatRecord, identity map[int]string, c scoreClock, allSlots bool) []PlayerScore {
 	if len(identity) == 0 {
 		return nil
 	}
-	personal := loadScoreSeries(recs, objectives.PersonalScoreComponent(), false, c.cons)
-	kills := loadScoreSeries(recs, objectives.KillsComponent(), false, c.cons)
-	deaths := loadScoreSeries(recs, objectives.DeathsComponent(), false, c.cons)
-	assists := loadScoreSeries(recs, objectives.AssistsComponent(), false, c.cons)
+	personal := loadPlayerSeries(recs, objectives.PersonalScoreComponent(), allSlots, c.cons)
+	kills := loadPlayerSeries(recs, objectives.KillsComponent(), allSlots, c.cons)
+	deaths := loadPlayerSeries(recs, objectives.DeathsComponent(), allSlots, c.cons)
+	assists := loadPlayerSeries(recs, objectives.AssistsComponent(), allSlots, c.cons)
 
 	slots := make([]int, 0, len(identity))
 	for slot := range identity {

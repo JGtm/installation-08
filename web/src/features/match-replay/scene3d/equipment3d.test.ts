@@ -3,12 +3,14 @@
  * 3D EQUIPMENT SHOWS WHAT 2D SHOWS, ON THE SAME FRAMES: placements (wall, sensor, dropped
  * objects, seeker), rifts, grapple cables and knockbacks, on a hand-built document.
  */
+import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { riftStations, riftStationsAt } from '../model/riftStations'
 import { testReplayDoc } from '../test/testDoc'
 import {
   equipmentTime3d,
+  headingOffset,
   knockbackArrow,
   knockbackShownAt,
   placementDrawn,
@@ -128,5 +130,15 @@ describe('equipment3d — rifts, cables and knockbacks', () => {
       expect(placementDrawn(kind, false)).toBe(false)
       expect(placementDrawn(kind, true)).toBe(true)
     }
+  })
+})
+
+describe('headingOffset', () => {
+  it('turns a GLB marker offset with the Halo heading, as markerTurn turns its frame', () => {
+    const v = headingOffset([1, 0.5, 0], 90, new THREE.Vector3())
+    expect(v.x).toBeCloseTo(0)
+    expect(v.y).toBeCloseTo(0.5)
+    expect(v.z).toBeCloseTo(-1)
+    expect(headingOffset([0.0135, 0.4946, 0], 0, new THREE.Vector3()).toArray()).toEqual([0.0135, 0.4946, 0])
   })
 })

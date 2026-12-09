@@ -32,6 +32,16 @@ export function nameTagOpacity(distance: number, always: boolean): number {
 }
 
 /**
+ * ownTagHidden — whether the followed player's OWN name tag is not drawn: in 3D view it is never
+ * shown for yourself in first person (the tag would sit at the frame's center) or in third person
+ * (the same, the body centered behind the camera). `view` is the scene's view ('3d' | 'top'), and
+ * `mode` the camera mode ('fp' | 'tp' | 'free'). The top view and the free camera keep their tags.
+ */
+export function ownTagHidden(xuid: string, povXuid: string | null, mode: string, view: string): boolean {
+  return view === '3d' && povXuid !== null && xuid === povXuid && (mode === 'fp' || mode === 'tp')
+}
+
+/**
  * placeTag — places the tag above feet position `feet` and sets its visibility; returns the
  * applied opacity (the export paints it, the screen carries it in the style). `eye`: the
  * camera's position, null when the tag doesn't show (yourself in first person).

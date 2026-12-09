@@ -38,11 +38,20 @@
  * **+1.000** exactly, where two unrelated sounds of the same family correlate at +0.66 / +0.69.
  *
  * It is THE SAME SOUND, declared once per game mode — exactly what the RE had already noted for
- * zone capture ("the same sound declared once per mode"). So NO additional file is delivered:
- * these two gestures point to the existing stems. And the treatment of these files fits right
- * here without changing anything — they are truncated at 1.2 s with a fade and attenuated to
- * -12 dBTP because the Bastion tick sounds ONCE PER SECOND. In Oddball we score 1 point per
- * second of carry: same rate, same need.
+ * zone capture ("the same sound declared once per mode"). So no additional file was delivered
+ * while both gestures were still shipped stand-ins: `scoringTeam`/`scoringEnemy` pointed at the
+ * `objective_zone_tick_*` stems because that is where the matching audio happened to live first.
+ *
+ * UPDATE 2026-12-07 (zone bank build-out, `internal/eventsounds/build.go` ManifestVersion 13):
+ * the zone modes bank (`1c609526`) turned out to carry its OWN, separate scoring-tick events
+ * (`1badec8a`/`af31554f`, 5 media each) for Strongholds/KOTH — a different Wwise event than
+ * Oddball's `scoring_team`/`scoring_enemy` (`60468d1a`/`b72c33bf`, this file's header), even
+ * though their rendered audio used to read as the same file. `objective_zone_tick_team`/`_enemy`
+ * now point to the zone bank's own events; Oddball's scoring ticks keep their own events under
+ * their own stem, `objective_oddball_tick_team`/`_enemy`, so the two modes never again share a
+ * stem that secretly means two different game events. The treatment (truncated at 1.2 s with a
+ * fade, attenuated to -12 dBTP because the Bastion/Oddball tick sounds ONCE PER SECOND) is
+ * unchanged; In Oddball we score 1 point per second of carry: same rate, same need.
  *
  * ## APPEARANCE AND DISAPPEARANCE: an ASSUMED approximation, and bounded by construction
  *
@@ -90,10 +99,10 @@ import { scoreTimelineOf } from '@/lib/replay/scoreTimeline'
  * MANIFEST just like the tables of `replaySound.ts` — the guardrail
  * `replaySoundAssets.guard.test.ts` replays it against the assets folder, in BOTH directions.
  *
- * `scoringTeam` / `scoringEnemy` POINT TO THE ZONE STEMS, and that is not a fallback: the
- * measurement above establishes that it is the same file (correlation +1.000). The name carries
- * "zone" because that is where the sound was identified first; it actually designates the
- * SCORE TICK, that Bastion and Oddball each declare on their own side.
+ * `scoringTeam` / `scoringEnemy` point to Oddball's OWN stems (`objective_oddball_tick_*`)
+ * since the zone build-out of 2026-12-07 gave Strongholds/KOTH their own, separate scoring-tick
+ * events (see the header's "UPDATE" note) — the two modes no longer share one stem for two
+ * different game events, even though they used to render the same audio.
  */
 export const SKULL_SOUND_STEMS = {
   /** Skull REAPPEARING on its pedestal. Render of event `f1dbd79a`, a single file. */
@@ -106,10 +115,10 @@ export const SKULL_SOUND_STEMS = {
   pickup: 'objective_skull_pickup',
   /** Skull DROPPED: the carrier dies or sets it down, and the skull rolls on the ground. Event `4a27941d`. */
   dropped: 'objective_skull_dropped',
-  /** Score ticket, my team. SAME FILE as the Bastion tick (cf. the header). */
-  scoringTeam: 'objective_zone_tick_team',
-  /** Score ticket, the opponent. SAME FILE as the Bastion tick. */
-  scoringEnemy: 'objective_zone_tick_enemy',
+  /** Score ticket, my team. Event `60468d1a`, Oddball's own stem (cf. the header). */
+  scoringTeam: 'objective_oddball_tick_team',
+  /** Score ticket, the opponent. Event `b72c33bf`, Oddball's own stem. */
+  scoringEnemy: 'objective_oddball_tick_enemy',
 } as const
 
 /**

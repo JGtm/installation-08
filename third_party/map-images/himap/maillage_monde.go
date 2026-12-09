@@ -15,6 +15,7 @@ package himap
 import (
 	"context"
 	"fmt"
+	"image"
 	"log/slog"
 )
 
@@ -40,18 +41,20 @@ type MaillageMonde struct {
 	SansStructure bool
 	// Materiaux : les materiaux lus, par GlobalID. Un ID de `GroupeMaillage.Indices` absent de
 	// la table (illisible, ou 0 = rang hors liste) se dessine comme opaque.
-	Materiaux    map[uint32]Materiau
+	Materiaux map[uint32]Materiau
 	// textureCaps (LOCAL-CHANGE (infinite-theater-3d)): les cotes de lecture du build, posees par
 	// la collecte (CollecteMaillageMonde/Variante). Zero = le build n'en donne aucune (armes et
 	// autres collectes non monde) : la lecture se fait aux cotes standard, comme avant.
 	textureCaps TextureCaps
+	// passeBC (LOCAL-CHANGE (infinite-theater-3d, onyx)): OptionsCuisson.PasseBC.
+	passeBC bool
 	// surfaceCote (LOCAL-CHANGE (infinite-theater-3d)): la cote de lecture des surfaces dures
 	// (armes, rig). Zero = coteSurface (256, comme avant). Pose par Arsenal.SurfaceCote avant
 	// la collecte de l'arme ou du rig.
 	surfaceCote int
-	// avecNormales (LOCAL-CHANGE (infinite-theater-3d)): the models placed by poseModele carry the
-	// game's vertex normals (geometry_normales.go). Set for an object or attachment model, never
-	// for a map, whose geometry is written as before.
+	// avecNormales (LOCAL-CHANGE (infinite-theater-3d)): the meshes placed carry the game's vertex
+	// normals (geometry_normales.go). Set for a map (CollecteMaillageMonde) and for an object or
+	// attachment model; the structure, scenario placements and their mobiles then all read theirs.
 	avecNormales bool
 	teintesForge map[uint32]materiauTeinte
 	// stylesForge (LOCAL-CHANGE (infinite-theater-3d)): the variant's Forge styles by style id.
@@ -85,11 +88,56 @@ type MaillageMonde struct {
 	// Soleil : le soleil de la carte (LitSoleil), pose par l'appelant ; la collecte ne le lit
 	// pas. Nil = carte sans soleil connu, et le GLB n'en publie aucun.
 	Soleil *Soleil
+	// Exposition : l'exposition de la camera de la carte (LitExposition), posee par l'appelant ;
+	// nil = aucune connue, et le GLB n'en publie aucune.
+	Exposition *ReglagesExposition
 	// Sondes : la lumiere cuite de la carte (LitSondes), posee par l'appelant comme le soleil.
 	// Nil = le GLB n'en publie aucune.
 	Sondes *SondesLumiere
+	// Reflexions : toutes les sondes de reflexion decodables de la carte (ReflectionProbesOf),
+	// posees par l'appelant. Vide = le GLB n'en publie aucune (glb_reflection.go). Chaque groupe de
+	// materiau choisit la sienne (probe_assign.go, UsableReflectionProbes pour l'ordre publie).
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): ported from The Library (85a64c2).
+	Reflexions []ProbeReflexion
+	// Grade : les LUT de gradation de couleurs de la carte (LitGrade), posees par l'appelant ; nil =
+	// aucune connue, et le GLB n'en publie aucune (lut.go). LOCAL-CHANGE (onyx): from
+	// infinite-library 25e63ba.
+	Grade *Grade
+	// CameraFX : les reglages de camera de la carte au-dela du bloc d'exposition (LitCameraFX),
+	// poses par l'appelant ; nil = aucun connu. LOCAL-CHANGE (onyx): infinite-library 0ba73ed.
+	CameraFX *ReglagesCameraFX
+	// Brouillard : le brouillard volumetrique de la carte (LitBrouillard), pose par l'appelant ;
+	// nil = aucun connu, et le GLB n'en publie aucun. LOCAL-CHANGE (onyx): brouillard.go.
+	Brouillard *Brouillard
+	// CielDwsg : la lumiere du ciel de la carte (LitCielDwsg, ciel_dwsg.go), posee par l'appelant
+	// comme le brouillard ; nil = aucun connu, et le GLB n'en publie aucun. LOCAL-CHANGE (onyx).
+	CielDwsg *CielDwsg
+	// CielObjet (LOCAL-CHANGE (infinite-theater-3d, onyx)): the scenario's sky object, the painted
+	// dome (ciel_objet.go), read by the collection; nil = none named or readable, and the GLB
+	// publishes none (glb_ciel_objet.go).
+	CielObjet *CielObjet
+	// HauteursTerrain (LOCAL-CHANGE (infinite-theater-3d, onyx)): the scenario's first terrain's
+	// height grid, which the volumetric fog measures height from (terrain_hauteurs.go); nil = no
+	// terrain read. Published under the fog's terrainFog when its terrain gate is on.
+	HauteursTerrain *HauteursTerrain
+	AtmosphereForge *AtmosphereForge // LOCAL-CHANGE: Forge lighting scene extras.
+	// ReflexionsForge (LOCAL-CHANGE (infinite-theater-3d, onyx)): the variant's Reflection Volumes
+	// (forge_reflections.go), published as `levelupForgeReflections`; nil on a native map.
+	ReflexionsForge []ReflectionVolume
 	// Lumieres : les lumieres posees de la carte (LitLumieres), posees par l'appelant.
 	Lumieres []Lumiere
+	// Gobos (LOCAL-CHANGE, onyx, infinite-library 76c8ae9): decoded gobo image per `GobS` for spot
+	// lights in Lumieres (LitGobos); a spot whose gobo is absent keeps a plain beam (glb_lumieres.go).
+	Gobos map[uint32]*image.NRGBA
+	// Cones and ConesDecodes (LOCAL-CHANGE (infinite-theater-3d, onyx)): placed light cones
+	// (scenario or Forge light objects) and their decoded `licn` definitions/bitmaps (cones.go).
+	Cones        []ConeLumiere
+	ConesDecodes ConesDecodes
+	// LensFlares and Flocks (LOCAL-CHANGE (infinite-theater-3d, onyx)): the scenario's placed lens
+	// flares and creature flocks (lens_scenario.go, flocks_scenario.go), ported from
+	// infinite-library. Nil = none placed, or the scenario is unreadable.
+	LensFlares []LensFlareScenario
+	Flocks     []FlockScenario
 	// Objets : les objets poses d'une couche de variante (CollecteMaillageVariante), vide pour une
 	// carte. Le GLB les publie (glb_objets.go).
 	Objets []ObjetPose
@@ -99,6 +147,17 @@ type MaillageMonde struct {
 	// Decorateurs (LOCAL-CHANGE (infinite-theater-3d)): the grass clumps a terrain scatters,
 	// one carpet per decorator mesh, published as GPU instances (decorateurs_pose.go).
 	Decorateurs []TapisDecorateur
+	// Mobiles (LOCAL-CHANGE (infinite-theater-3d): infinite-library 48a4c9b): the scenario
+	// placements that move on a measured loop (mobiles.go), each posed in its own group instead
+	// of the structure.
+	Mobiles []Mobile
+	// Plantes (LOCAL-CHANGE (infinite-theater-3d, onyx)): the plant placements drawn as instances
+	// instead of baked into Structure/Decor (plantes_instanciees.go, glb_plantes.go).
+	Plantes      []GroupePlante
+	indexPlantes map[string]int
+	// niveauxPlante gives a plant mesh's level geometries (RuntimeGeoAsset.NiveauxPlante); nil
+	// leaves the plants at their finest level.
+	niveauxPlante func(ClePlante) (geo []int, niveaux [][]*Mesh, ok bool)
 }
 
 // GroupeMaillage est une soupe indexee : `Sommets` porte x,y,z a la suite, `UV[j]` u,v du jeu
@@ -107,10 +166,17 @@ type MaillageMonde struct {
 type GroupeMaillage struct {
 	Sommets []float32
 	// Normales : normales des sommets quand elles sont connues, sinon vide.
-	Normales  []float32
-	UV        [NJeuxUV][]float32
-	Indices   map[uint32][]uint32
-	Instances int
+	Normales []float32
+	// Tangentes (LOCAL-CHANGE, infinite-library 276b8a40) : x, y, z, w (signe de la bitangente,
+	// B = w x cross(N, T)) par sommet quand elles sont connues (les touffes de decorateurs,
+	// decorateurs.go), sinon vide.
+	Tangentes []float32
+	// PoidsFeuillage (LOCAL-CHANGE (infinite-theater-3d, onyx)): the Forge foliage weight per
+	// vertex (poids_feuillage.go), written as `_POIDS`; nil when no mesh carries one.
+	PoidsFeuillage []float32
+	UV             [NJeuxUV][]float32
+	Indices        map[uint32][]uint32
+	Instances      int
 }
 
 // Triangles rend le nombre de triangles du groupe.
@@ -157,15 +223,72 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 	if err != nil {
 		return nil, b, fmt.Errorf("geometry paths: %w", err)
 	}
-	chemins = append(chemins, opts.modulesCarteDeportee()...)
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): the deported map's own modules go in before the
+	// `ds` siblings, whose copies of shared ids are stubs and must never win (dsEnDernier).
+	chemins = dsEnDernier(opts.RacineDeploy, append(chemins, opts.modulesCarteDeportee()...))
 	idx, bsp, bsps, err := ouvreBSPMonde(&b, opts, chemins)
 	if err != nil {
 		return nil, b, err
 	}
 	defer func() { _ = idx.Close() }()
-	out := &MaillageMonde{BSP: bsp.GlobalID, textureCaps: textureCapsOf(opts.TextureCaps), SansStructure: opts.AccepteSansStructure} // LOCAL-CHANGE (infinite-theater-3d): SansStructure
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): the dominant loops of the collection are the
+	// per-instance structure pass and the per-tile terrain pass; the material and texture
+	// resolutions follow. Each gets a share of one whole (one item each, so the count is known
+	// up front without a second scan of the game) and the running count only moves forward;
+	// the callback is throttled inside (at most every ~1% or 200 ms).
+	totalProgres := 1 + len(bsp.Instances) + 1
+	for _, autre := range bsps {
+		if autre.GlobalID != bsp.GlobalID {
+			totalProgres += 1 + len(autre.Instances)
+		}
+	}
+	totalProgres += 1 + collecteTerrainsTuiles(idx, opts)
+	totalProgres += 1 // the material resolution
+	totalProgres += 1 // the terrain texture resolution
+	progres := nouveauProgresCuisson(opts.Progres, totalProgres, nil)
+	progresTick := func() { progres.avance() } // LOCAL-CHANGE (infinite-theater-3d, onyx): nil-safe
+	// LOCAL-CHANGE (infinite-theater-3d): a map's geometry carries the game's vertex normals
+	// (geometry_normales.go) so the view shades it smoothly, not per face.
+	out := &MaillageMonde{BSP: bsp.GlobalID, textureCaps: textureCapsOf(opts.TextureCaps), passeBC: opts.PasseBC, SansStructure: opts.AccepteSansStructure, avecNormales: true}
 	bsp, out.HorsCadre = bsp.dansCadre(opts.CadreMaillage)
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): every mesh placed 16+ times (plantes_instanciees.go)
+	// leaves the merge and goes instanced. The category (plants or not) reads each rtgo once.
+	categories := map[uint32]uint32{}
+	categorie := func(id uint32) uint32 {
+		if c, ok := categories[id]; ok {
+			return c
+		}
+		var c uint32
+		if g, _, ok := idx.Lookup(id); ok && g == GroupeRtgo {
+			if a := ouvreAsset(ctx, idx, id, GroupeRtgo); a != nil {
+				c = a.CategorieAsset()
+			}
+		}
+		categories[id] = c
+		return c
+	}
+	out.niveauxPlante = func(c ClePlante) ([]int, [][]*Mesh, bool) {
+		if g, _, ok := idx.Lookup(c.RTGO); !ok || g != GroupeRtgo {
+			return nil, nil, false
+		}
+		a := ouvreAsset(ctx, idx, c.RTGO, GroupeRtgo)
+		if a == nil {
+			return nil, nil, false
+		}
+		return a.NiveauxPlante(c.Mesh)
+	}
+	var plantes TablePlantes
+	var sbspCourant uint32
 	ajoute := func(m *Mesh, in Instance, estDecor, horsPasse bool) {
+		if out.routePlante(plantes, m, in, estDecor, horsPasse, sbspCourant) {
+			if estDecor {
+				b.EcarteesDecor++
+			} else {
+				b.Dessinees++
+			}
+			progresTick()
+			return
+		}
 		g := &out.Structure
 		if horsPasse {
 			g = &out.Ombre
@@ -180,8 +303,10 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 		}
 		g.Instances++
 		out.HorsBoite += g.ajoute(m, in, MargeBornageInstance)
+		progresTick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
 	}
-	ParcourtInstances(ctx, idx, bsp, ajoute)
+	plantes, sbspCourant = ChoisitPlantes(bsp, categorie), bsp.GlobalID // LOCAL-CHANGE (onyx)
+	ParcourtInstances(ctx, idx, bsp, out.avecNormales, ajoute) // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
 	// Collecter les autres structures nommees par le scenario.
 	nommes, err := structuresNommees(ctx, opts)
 	if err != nil {
@@ -196,10 +321,14 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 			continue
 		}
 		autre, _ = autre.dansCadre(opts.CadreMaillage)
-		ParcourtInstances(ctx, idx, autre, ajoute)
+		plantes, sbspCourant = ChoisitPlantes(autre, categorie), autre.GlobalID // LOCAL-CHANGE (onyx)
+		ParcourtInstances(ctx, idx, autre, out.avecNormales, ajoute) // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+		progresTick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
 	}
 	out.posePlacements(ctx, idx, opts)
-	terrain, matieresTerrain, texturesTerrain, decorateurs, err := collecteTerrains(idx, opts)
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): the scenario's sky dome, ciel_objet.go.
+	out.CielObjet = collecteCielObjet(ctx, idx, opts, out.capsFor())
+	terrain, matieresTerrain, texturesTerrain, decorateurs, err := collecteTerrains(idx, opts, progresTick, &out.HauteursTerrain) // LOCAL-CHANGE (infinite-theater-3d, onyx)
 	if err != nil {
 		return nil, b, fmt.Errorf("terrain: %w", err)
 	}
@@ -211,9 +340,17 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 	if err := out.resoutMateriaux(opts, idx); err != nil {
 		return nil, b, err
 	}
+	progresTick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): infinite-library a664f8e0 (proxy_atlas.go); the
+	// log message is English as in this fork.
+	if n := out.retireProxysAtlas(); n > 0 {
+		slog.InfoContext(ctx, "baked distance-proxy shells removed (proxy_atlas.go)", "triangles", n)
+	}
+	out.filtreReperesDecorateurs() // LOCAL-CHANGE (infinite-library 276b8a40): clump vertex frames
 	if err := out.resoutTexturesTerrain(ctx, idx, matieresTerrain, texturesTerrain); err != nil {
 		return nil, b, err
 	}
+	progresTick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
 	slog.InfoContext(ctx, "world mesh collected", "instances", b.Dessinees, "scenery", b.EcarteesDecor,
 		"triangles", out.Structure.Triangles(), "trianglesTerrain", out.Terrain.Triangles(), "tuilesTerrain", out.Terrain.Instances, "trianglesDecor", out.Decor.Triangles(), "trianglesOmbre", out.Ombre.Triangles(),
 		"horsBoite", out.HorsBoite, "instancesHorsCadre", out.HorsCadre, "materiaux", len(out.Materiaux), "materiauxIllisibles", out.MateriauxIllisibles,
@@ -281,6 +418,12 @@ func (m *MaillageMonde) lisMateriaux(idxMat, idxGeo *ModuleIndex) {
 	for i := range m.Decorateurs {
 		groupes = append(groupes, &m.Decorateurs[i].Maillage)
 	}
+	for i := range m.Mobiles { // LOCAL-CHANGE (infinite-theater-3d): infinite-library 48a4c9b
+		groupes = append(groupes, &m.Mobiles[i].Groupe)
+	}
+	for i := range m.Plantes { // LOCAL-CHANGE (infinite-theater-3d, onyx): plantes_instanciees.go
+		groupes = append(groupes, &m.Plantes[i].Maillage)
+	}
 	for _, g := range groupes {
 		for id := range g.Indices {
 			_, sombre := m.surfacesSombres[id] // LOCAL-CHANGE (infinite-theater-3d): no `mat ` tag
@@ -308,6 +451,8 @@ func (g *GroupeMaillage) ajoute(m *Mesh, in Instance, marge float64) int {
 		w := in.LocalToWorld(s)
 		dedans[i] = dansBoite(w, lo, hi)
 		g.Sommets = append(g.Sommets, float32(w[0]), float32(w[1]), float32(w[2]))
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): an empty UV slot already carries the stream the
+		// game binds in its place (geometry_uv.go uvs); zeros remain only where no stream is readable.
 		for j, jeu := range m.UV {
 			if jeu != nil {
 				g.UV[j] = append(g.UV[j], jeu[i][0], jeu[i][1])
@@ -317,6 +462,7 @@ func (g *GroupeMaillage) ajoute(m *Mesh, in Instance, marge float64) int {
 		}
 	}
 	g.ajouteNormales(m, in, int(base)) // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+	g.ajoutePoids(m, int(base))        // LOCAL-CHANGE (infinite-theater-3d, onyx): poids_feuillage.go
 	if g.Indices == nil {
 		g.Indices = map[uint32][]uint32{}
 	}

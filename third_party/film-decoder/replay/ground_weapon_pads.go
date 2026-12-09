@@ -178,8 +178,10 @@ type padChainCounts struct {
 	dropped, spawned, atRest             int
 	clusters, pads                       int
 	// candidates (LOCAL-CHANGE (infinite-theater-3d)): the voie's single-apparition clusters
-	// (`gwPadCandidates`), carried out beside the counts.
-	candidates []WeaponPad
+	// (`gwPadCandidates`), carried out beside the counts; candidatePicks their completed
+	// occupations, `Pad` an index into candidates.
+	candidates     []WeaponPad
+	candidatePicks []PadPickup
 }
 
 // buildWeaponPads assemble les socles du match — LES DEUX NATURES — et les occupations achevées.
@@ -198,22 +200,23 @@ type padChainCounts struct {
 func buildWeaponPads(
 	scans PadScans, positions []grammar.BipedPosition, clock replayClock, cat padCatalogs,
 ) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject) {
-	pads, picks, cov, objs, _ := buildWeaponPadsAndCandidates(scans, positions, clock, cat)
+	pads, picks, cov, objs, _, _ := buildWeaponPadsAndCandidates(scans, positions, clock, cat)
 	return pads, picks, cov, objs
 }
 
 // buildWeaponPadsAndCandidates (LOCAL-CHANGE (infinite-theater-3d)) is buildWeaponPads that also
-// returns the two voies' pad candidates (`gwPadCandidates`), weapons first.
+// returns the two voies' pad candidates (`gwPadCandidates`) and their completed occupations,
+// weapons first.
 func buildWeaponPadsAndCandidates(
 	scans PadScans, positions []grammar.BipedPosition, clock replayClock, cat padCatalogs,
-) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject, []WeaponPad) {
+) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject, []WeaponPad, []PadPickup) {
 	cov := &GroundWeaponCoverage{
 		Scanned: scans.Weapons.Scanned, Slots: scans.Weapons.Stats.Slots,
 		Anchors: scans.Weapons.Stats.Anchors, Accepted: scans.Weapons.Stats.Accepted,
 		PowerupScanned: scans.Powerups.Scanned, PowerupAccepted: scans.Powerups.Stats.Accepted,
 	}
 	if clock.step == 0 {
-		return nil, nil, cov, nil, nil
+		return nil, nil, cov, nil, nil, nil
 	}
 	in := padChainInputs{lives: equipmentLives(positions), positions: positions, clock: clock}
 	pads, picks, wc, wObjs := buildPadChain(scans.Weapons, weaponPadRule(cat.ObjectiveObjects), in, cov)
@@ -230,11 +233,17 @@ func buildWeaponPadsAndCandidates(
 		puPicks[i].Pad += len(pads)
 	}
 	cands := append(wc.candidates, pc.candidates...) // LOCAL-CHANGE (infinite-theater-3d)
+	// The candidates' occupations are offset the same way: power-ups come after weapons in both
+	// lists, so their `Pad` moves by the number of weapon candidates.
+	candPicks := append(wc.candidatePicks, pc.candidatePicks...) // LOCAL-CHANGE (infinite-theater-3d)
+	for i := range pc.candidatePicks {
+		candPicks[len(wc.candidatePicks)+i].Pad += len(wc.candidates)
+	}
 	out := append(pads, pu...)
 	if len(out) == 0 {
-		return nil, nil, cov, wObjs, cands
+		return nil, nil, cov, wObjs, cands, candPicks
 	}
-	return out, append(picks, puPicks...), cov, wObjs, cands
+	return out, append(picks, puPicks...), cov, wObjs, cands, candPicks
 }
 
 // buildPadChain déroule UNE voie : identité, classement, grappes, socles, occupations.
@@ -274,7 +283,7 @@ func buildPadChain(
 		out, picks = append(out, pad), append(picks, padPicks...)
 	}
 	n.pads = len(out)
-	n.candidates = gwPadCandidates(pads, objs, members, in.clock)
+	n.candidates, n.candidatePicks = gwPadCandidates(pads, objs, members, in.clock)
 	return out, picks, n, objs
 }
 
@@ -282,18 +291,26 @@ func buildPadChain(
 // repos, que `gwPadsKeep` ecarte : un socle dont l objet n a jamais ete pris (il ne reapparait donc
 // jamais) n en a qu une. Elles ne sont PAS des socles : seul le croisement avec la carte (un socle
 // ou un point d apparition de la variante a moins d un metre, cote serveur) les promeut. Leur
-// couverture est jetee (les compteurs restent ceux des socles publies) et leurs occupations ne
-// sont pas publiees : la presence bornee suffit a l etat du socle.
-func gwPadCandidates(clusters []gwPadCluster, objs []gwPickupObject, members map[int][]int, clock replayClock) []WeaponPad {
+// couverture est jetee (les compteurs restent ceux des socles publies). Leurs occupations
+// achevees sont portees cote a cote (`Pad`, index dans la liste des candidats), datees a la cuisson
+// apres celles des socles (`daterLesCandidats`), et le serveur les rattache au candidat qu il
+// promeut. Sans elles, un candidat
+// promu perdait sa prise et son arme restait dessinee sur son socle (constat du 2026-12-01,
+// socles 6 et 9 de deb8c6b1).
+func gwPadCandidates(clusters []gwPadCluster, objs []gwPickupObject, members map[int][]int, clock replayClock) ([]WeaponPad, []PadPickup) {
 	var out []WeaponPad
+	var picks []PadPickup
 	for i, c := range clusters {
 		if len(c.TS) >= gwPadMinHits {
 			continue
 		}
-		pad, _ := gwBuildPad(c, objs, members[i], clock, &GroundWeaponCoverage{})
-		out = append(out, pad)
+		pad, padPicks := gwBuildPad(c, objs, members[i], clock, &GroundWeaponCoverage{})
+		for j := range padPicks {
+			padPicks[j].Pad = len(out)
+		}
+		out, picks = append(out, pad), append(picks, padPicks...)
 	}
-	return out
+	return out, picks
 }
 
 // gwAtRestOf sélectionne les apparitions « apparues au repos » — `spawned` SANS vie delta — et
@@ -316,7 +333,9 @@ func gwAtRestOf(objs []gwPickupObject, n *padChainCounts) ([]gwPadApparition, []
 			continue
 		}
 		n.spawned++
-		if o.Appar.HasDelta {
+		// LOCAL-CHANGE (infinite-theater-3d): an object that rested at its creation position
+		// before it first moved (gwRestUntil) was on its pad for that time, so it is at rest here.
+		if o.Appar.HasDelta && o.RestUntilUS == 0 {
 			continue
 		}
 		n.atRest++
@@ -340,13 +359,23 @@ func gwBuildPad(
 	cov.Occupancies += len(ms)
 	for _, i := range ms {
 		o := objs[i]
-		low, high := gwFrameOf(o.Bounds.LowUS, clock), gwFrameOf(o.Bounds.HighUS, clock)
+		lowUS, highUS, status := o.Bounds.LowUS, o.Bounds.HighUS, o.Status
+		if o.RestUntilUS > 0 {
+			// LOCAL-CHANGE (infinite-theater-3d): the object left the pad when it first moved
+			// (gwRestUntil); the rest of its life is the ground weapon layer's. The window is the
+			// frame before that first sample (last proven on the pad) to the sample itself (first
+			// proven off it). It must stay open: `tHigh <= tLow` is the readers' "never emptied"
+			// sentinel (weaponPadTime.ts padStateAt), and a collapsed window drew the pad stocked
+			// for the rest of the film (eb7f2f94, the Shock Rifle pad after the 75.3 s blast).
+			lowUS, highUS, status = gwRestLastOnPad(o.Appar.TUS, o.RestUntilUS, clock.step), o.RestUntilUS, gwPickupStatusDated
+		}
+		low, high := gwFrameOf(lowUS, clock), gwFrameOf(highUS, clock)
 		out.Spawns = append(out.Spawns, gwFrameOf(o.Appar.TUS, clock))
 		out.Presence = append(out.Presence, PadPresence{
 			T0: gwFrameOf(o.Appar.TUS, clock), TLow: low, THigh: high,
-			tUS: o.Appar.TUS, tLowUS: o.Bounds.LowUS, tHighUS: o.Bounds.HighUS,
+			tUS: o.Appar.TUS, tLowUS: lowUS, tHighUS: highUS,
 		})
-		switch o.Status {
+		switch status {
 		case gwPickupStatusNever:
 			cov.Never++
 			continue // le socle ne s'est jamais vidé : aucune occupation achevée
@@ -355,7 +384,7 @@ func gwBuildPad(
 		case gwPickupStatusUnknown:
 			cov.Unknown++
 		}
-		picks = append(picks, PadPickup{TLow: low, THigh: high, tLowUS: o.Bounds.LowUS, tHighUS: o.Bounds.HighUS})
+		picks = append(picks, PadPickup{TLow: low, THigh: high, tLowUS: lowUS, tHighUS: highUS})
 	}
 	// `manques` VOYAGE AVEC LES ÉCARTS : ce sont les réapparitions dont la disparition
 	// précédente n'est pas datée, c'est-à-dire les écarts que ce socle offrait et que la mesure

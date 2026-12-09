@@ -19,6 +19,9 @@ type weaponIcon struct {
 	Index    int    `json:"sprite_index"`
 	NameSID  string `json:"name_string_id"`
 	AltIndex int    `json:"alt_sprite_index"`
+	// DamageType: 0-6 (damagetype.go's ReadDamageType), nil when it could not be read for
+	// this weapon's tag — absent from index.json rather than published as a false 0.
+	DamageType *int `json:"-"`
 }
 
 // resolveWeaponIcons reads, for each weapon family, the `UI display info` block of its
@@ -59,6 +62,9 @@ func resolveWeaponIcons(ix *tagIndex) ([]weaponIcon, error) {
 		}
 		if offName >= 0 && abs+offName+4 <= len(data) {
 			w.NameSID = fmt.Sprintf("%08x", binary.LittleEndian.Uint32(data[abs+offName:]))
+		}
+		if dt, err := ReadDamageType(data); err == nil {
+			w.DamageType = &dt
 		}
 		out = append(out, w)
 	}

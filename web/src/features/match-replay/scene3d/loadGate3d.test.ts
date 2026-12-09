@@ -37,4 +37,25 @@ describe('LoadGate', () => {
     expect(snapshots).toEqual([[1, 0, 1], [1, 1, 0], [2, 1, 1], [2, 2, 0]])
     expect([gate.started, gate.finished, gate.pending]).toEqual([3, 3, 0])
   })
+  it('idleWhileProgress waits past the stall window while loads keep finishing, and stops on a stall', async () => {
+    const gate = new LoadGate()
+    // Three loads finishing 15 ms apart, then one that never does: a 25 ms stall window outlasts
+    // each gap, so the wait follows them all, then stops one window after the last.
+    const finishers: (() => void)[] = []
+    for (let i = 0; i < 3; i++) gate.track(new Promise<void>((resolve) => finishers.push(resolve)))
+    gate.track(new Promise(() => {}))
+    finishers.forEach((f, i) => setTimeout(f, 15 * (i + 1)))
+    const start = performance.now()
+    expect(await gate.idleWhileProgress(25, 5000)).toEqual({ timedOut: true })
+    expect(gate.finished).toBe(3)
+    expect(performance.now() - start).toBeGreaterThanOrEqual(45)
+    // The cap holds even while loads keep finishing.
+    const capped = new LoadGate()
+    capped.track(new Promise(() => {}))
+    const ticker = setInterval(() => capped.track(Promise.resolve()), 5)
+    const t0 = performance.now()
+    expect(await capped.idleWhileProgress(20, 60)).toEqual({ timedOut: true })
+    clearInterval(ticker)
+    expect(performance.now() - t0).toBeLessThan(500)
+  })
 })

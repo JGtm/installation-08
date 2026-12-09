@@ -26,7 +26,7 @@ func TestBreakerFrigateMaterialGameFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := LitMateriau(0xa8463fea, tag, lecteurShaders(a.geo), lecteurStyles(a.mats))
+	m, err := LitMateriau(0xa8463fea, tag, lecteurShaders(a.geo), lecteurStyles(a.mats), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

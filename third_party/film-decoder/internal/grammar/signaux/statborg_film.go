@@ -50,23 +50,59 @@ func LireLeStatborg(film *source.Film) LectureDuStatborg {
 	l := LectureDuStatborg{ChunksDatables: len(chunks)}
 	var out []types.StatRecord
 	for _, c := range chunks {
+		// LOCAL-CHANGE (infinite-theater-3d): a chunk read before (same content, same start_ms) is
+		// taken from the cache whenever it cannot reach the cap, so the result is the same.
+		key := statborgKey{chunk: film.ChunkKey(c.pos), startMS: c.meta.StartMS}
+		cacheable := key.chunk != (source.ChunkKey{})
+		if cacheable {
+			if r, ok := statborgCache.Get(key); ok && len(out)+len(r.recs) < StatborgEnregistrementsMax {
+				out = append(out, r.recs...)
+				l.EnregistrementsAbandonnes += r.abandonnes
+				l.ComposantsArretes += r.arretes
+				continue
+			}
+		}
 		frames := framesOf(film, c.pos)
 		if len(frames) == 0 {
 			continue
 		}
 		base := frames[0].TS
+		from, chunkL := len(out), LectureDuStatborg{}
 		for _, f := range frames {
 			tMS := c.meta.StartMS + int((f.TS-base)/1000)
-			out = append(out, scanFrameAvecReplis(f.Payload, tMS, &l)...)
+			out = append(out, scanFrameAvecReplis(f.Payload, tMS, &chunkL)...)
 			if len(out) >= StatborgEnregistrementsMax {
+				l.EnregistrementsAbandonnes += chunkL.EnregistrementsAbandonnes
+				l.ComposantsArretes += chunkL.ComposantsArretes
 				l.Records, l.Tronque, l.ChunkTronque = sortRecords(out), true, c.meta.Index
 				return l
 			}
+		}
+		l.EnregistrementsAbandonnes += chunkL.EnregistrementsAbandonnes
+		l.ComposantsArretes += chunkL.ComposantsArretes
+		if cacheable {
+			statborgCache.Put(key, statborgRead{recs: slices.Clone(out[from:]),
+				abandonnes: chunkL.EnregistrementsAbandonnes, arretes: chunkL.ComposantsArretes})
 		}
 	}
 	l.Records = sortRecords(out)
 	return l
 }
+
+// LOCAL-CHANGE (infinite-theater-3d): one chunk's statborg read, kept per chunk content and
+// start_ms (source.ChunkCache). The records' Comps maps are shared with every later read: nothing
+// downstream writes them.
+type statborgKey struct {
+	chunk   source.ChunkKey
+	startMS int
+}
+
+type statborgRead struct {
+	recs                []types.StatRecord
+	abandonnes, arretes int
+}
+
+var statborgCache = source.NewChunkCache[statborgKey, statborgRead](1024)
 
 // sortRecords ordonne les enregistrements par temps puis par slot.
 func sortRecords(out []types.StatRecord) []types.StatRecord {

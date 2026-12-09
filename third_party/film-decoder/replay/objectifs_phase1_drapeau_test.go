@@ -189,7 +189,7 @@ func objDocumentDe(t *testing.T, root, id string, b objBridge, src *objDiskFilm)
 		Deaths: b.Deaths, PlayerIndices: table, MapQuant: quant,
 		Labels: goldenCatalog(t), Pads: PadScans{Weapons: gw},
 		Flag: FlagInput{
-			Scanned: true, Records: objectives.StatRecords(src),
+			Scanned: true, ModeDeclared: true, Records: objectives.StatRecords(src), // LOCAL-CHANGE (nit-hud)
 			Bursts: signaux.CaptureBurstTimes(src), Spawns: objFlagSpawns(t, id), Marks: marks,
 		},
 	})

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { HEALTH_BAR_W, healthStripBox, healthStripHalf, healthStripShown, SHIELD_BURST_H, SHIELD_BURST_MS, SHIELD_BURST_W, shieldBurstAt, shieldBurstBox, shieldFrameFlash, shieldGlowShown } from './shieldAlert'
+import { HEALTH_BAR_W, healthFillEdge, healthStripBox, healthStripShown, SHIELD_BURST_H, SHIELD_BURST_MS, SHIELD_BURST_W, shieldBurstAt, shieldBurstBox, shieldFrameFlash, shieldGlowShown } from './shieldAlert'
 
 describe('shieldAlert', () => {
   it('shows the glow only while the shield is broken', () => {
@@ -35,15 +35,17 @@ describe('shieldAlert', () => {
     expect(box.y + box.h / 2).toBe(40 - 20 + SHIELD_BURST_H / 2)
   })
 
-  it('shows the health strip while the shield is not full, draining toward the center', () => {
+  it('shows the health strip while the shield is not full, at its bitmap size, filling from the left', () => {
     expect(healthStripShown('full', 0.5)).toBe(false)
     expect(healthStripShown('broken', null)).toBe(false)
     expect(healthStripShown('damaged', 1)).toBe(true)
-    expect(healthStripHalf(1)).toBe(HEALTH_BAR_W / 2)
-    expect(healthStripHalf(0.5)).toBe(HEALTH_BAR_W / 4)
-    expect(healthStripHalf(-1)).toBe(0)
+    expect(healthFillEdge(0)).toBe(21)
+    expect(healthFillEdge(1)).toBe(590)
+    expect(healthFillEdge(-1)).toBe(21)
     const box = healthStripBox(470, 80)
+    expect(box.w).toBe(HEALTH_BAR_W)
+    expect(box.w).toBe(606)
     expect(box.x + box.w / 2).toBe(470)
-    expect(box.y + box.h / 2).toBeCloseTo(0.78 * 80, 6)
+    expect(box.y + box.h / 2).toBe(40 + 14)
   })
 })

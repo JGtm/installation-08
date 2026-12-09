@@ -85,7 +85,7 @@ describe('useReplaySound — the engines only follow the playback', () => {
     act(() => result.current.setTransportPlaying(true))
     engine.sync.mockClear()
     act(() => result.current.tick(1_900))
-    expect(engine.sync).toHaveBeenCalledWith(1_900)
+    expect(engine.sync.mock.calls.map((c) => c[0])).toContain(1_900)
   })
 
   it('AT THE STOP, a jump (seek) wakes NO engine', async () => {
@@ -111,7 +111,7 @@ describe('useReplaySound — the engines only follow the playback', () => {
     act(() => result.current.setTransportPlaying(true))
     engine.sync.mockClear()
     act(() => result.current.tick(5_100))
-    expect(engine.sync).toHaveBeenCalledWith(5_100)
+    expect(engine.sync.mock.calls.map((c) => c[0])).toContain(5_100)
   })
 })
 

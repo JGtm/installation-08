@@ -18,6 +18,8 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/JGtm/halo-infinite-map-images/himap"
+
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
 )
 
@@ -45,6 +47,36 @@ const (
 type postedSound struct {
 	Frame  int
 	Sounds []uint32
+}
+
+// ClipRank resolves an ACTION clip (e.g. "melee_strike_1") through the graph's own mode tree
+// (mode/class/type/game/action -> animation; `himap.GrapheAnimation.Entrees`, flattened by
+// `litModes` when the tag loads): never a stored StringID. The action's own id is computed from
+// its name (`himap.NomAnimation`, the game's own label hash) and matched against the tree's
+// action-level label — the same route the game uses to find a clip, with every other level left
+// a wildcard (the tree already carries "any" where the clip applies to every weapon class/type).
+//
+// `rang` is the animation's rank, ready for `g.Animations[rang]` (as `b.reloadOf` already takes
+// for a reload) — UNLESS the entry names an INHERITED graph (`Entree.Graphe`, an index into
+// `g.Parents`), in which case `parent` is that graph's id and `rang` is its rank THERE: the
+// caller loads it (the same inheritance `himap.GraphesAnimation` itself follows) and uses `rang`
+// against it instead, never the Library server at runtime. `parent == 0` means the clip is this
+// graph's own.
+func ClipRank(g *himap.GrapheAnimation, clipName string) (rang int, parent uint32, ok bool) {
+	id := himap.NomAnimation(clipName)
+	for _, e := range g.Entrees {
+		if e.Etiquettes[himap.NiveauxModes-1] != id {
+			continue
+		}
+		if e.Graphe == -1 {
+			return e.Animation, 0, true
+		}
+		if e.Graphe < 0 || e.Graphe >= len(g.Parents) {
+			return 0, 0, false
+		}
+		return e.Animation, g.Parents[e.Graphe], true
+	}
+	return 0, 0, false
 }
 
 // animationSounds returns the sound events of the animation stored as member `member` of

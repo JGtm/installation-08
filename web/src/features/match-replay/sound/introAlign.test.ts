@@ -4,11 +4,15 @@
  * (item 7, A4.9, DA-9 of the 2026-09-26 backlog plan).
  *
  * THE CASE THAT MATTERS: first "Play" after a reload. The audio player is born in that
- * click, the excerpt is not yet decoded. The ordinary path was skipping it. Now we wait for
- * the decoding, then the source goes out with an OFFSET equal to the time elapsed since the gesture: the
+ * click, the source (the whole multiplayer theme, when the install's manifest has it) is not
+ * yet decoded. The ordinary path was skipping it. Now we wait for the decoding, then the source
+ * goes out with an OFFSET equal to the time elapsed since the gesture: the
  * resolution of the rise stays on the kickoff. If the wait exceeds the preamble
  * at the current speed (1 s at 1x, 0.5 s at 2x), the kickoff is past: silence, never a
  * sound offset from its image.
+ *
+ * This is the low-level alignment mechanic (`playIntroAligned`/`playIntroFrom`), tested with a
+ * generic source URL: it does not depend on which stem the app happens to pass today.
  *
  * The decoding is ASYNCHRONOUS and manually driven (held `fetch` response), the wall clock is
  * injected: no real delay, no randomness.
@@ -19,7 +23,7 @@ import { type FakeContext, flushAudio, installFakeAudio, okAudioResponse } from 
 import { INTRO_THEME_START_S, introLateBoundS, playIntroAligned, playIntroFrom } from './introSound'
 import { ReplayAudioPlayer } from './replayAudio'
 
-const URL = '/static/sounds/halo_infinite/intro_music_01.ogg'
+const URL = '/static/sounds/halo_infinite/foot_17f8c16b.ogg'
 
 let ctx: FakeContext
 let fetchMock: ReturnType<typeof vi.fn>
@@ -94,7 +98,10 @@ describe('playIntroAligned — aligned start despite a late decoding', () => {
   })
 })
 
-describe('playIntroFrom — the whole theme first, the excerpt when it is missing', () => {
+// playIntroFrom itself stays a general fallback-over-several-sources helper (it costs nothing to
+// keep general, and nothing today collapses it to one source — the app's own call site passes
+// exactly one, the whole theme, with no second source any more: see introSound.ts's header).
+describe('playIntroFrom — enters the first source that decodes, in order', () => {
   /** A player whose loads all finish at once: `ok` lists the URLs that decode. */
   const stub = (ok: string[], loaded: string[] = []) => {
     const played: [string, number][] = []
@@ -107,7 +114,8 @@ describe('playIntroFrom — the whole theme first, the excerpt when it is missin
     }
   }
   const THEME = '/static/sounds/halo_infinite/foot_17f8c16b.ogg'
-  const sources = [{ url: THEME, startS: INTRO_THEME_START_S }, { url: URL, startS: 0 }]
+  const SECOND = '/static/sounds/halo_infinite/foot_deadbeef.ogg'
+  const sources = [{ url: THEME, startS: INTRO_THEME_START_S }, { url: SECOND, startS: 0 }]
 
   it('enters the decoded theme one second before its resolution', async () => {
     const p = stub([], [THEME])
@@ -116,9 +124,9 @@ describe('playIntroFrom — the whole theme first, the excerpt when it is missin
     expect(INTRO_THEME_START_S).toBeCloseTo(2.19, 9)
   })
 
-  it('falls back to the excerpt when the theme does not load', async () => {
-    const p = stub([URL])
+  it('hands over to the next source when the first does not load', async () => {
+    const p = stub([SECOND])
     await playIntroFrom(p, sources, 1, clock)
-    expect(p.played).toEqual([[URL, 0]])
+    expect(p.played).toEqual([[SECOND, 0]])
   })
 })

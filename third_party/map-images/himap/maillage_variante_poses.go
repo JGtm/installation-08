@@ -15,6 +15,7 @@ package himap
 import (
 	"cmp"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 
@@ -31,6 +32,27 @@ type PosesVariante struct {
 	// teintes: the material id a tinted placement draws instead of a source material
 	// (appliqueTeintes); absent, the source material is drawn as it is.
 	teintes map[cleTeinte]uint32
+	// zonesPalette (LOCAL-CHANGE (infinite-theater-3d)): the zones of a layered source material in
+	// the style a placement's palette names (resoutZonesPalettes), for the sources whose
+	// stylelist carries that style; the others draw their own Zones.
+	zonesPalette map[cleZonesPalette]*ZonesStyle
+	// Animes (LOCAL-CHANGE (infinite-library)): the animated devices the placements draw
+	// (props_animes.go), one per device model; PoseVariante.Anime is a rank + 1 in it.
+	Animes []*ModeleAnime
+	// GrenadeRanks (LOCAL-CHANGE (infinite-theater-3d, onyx)): the grenade type rank of each
+	// recharge pad, by object rank (OptionsVariante.GrenadeItems through RangGrenadeItem): the
+	// prop writer names it in the dispenser's extras. Absent for a pad whose item is unknown.
+	GrenadeRanks map[int]int
+}
+
+// grenadeRang (LOCAL-CHANGE (infinite-theater-3d, onyx)) returns the grenade type rank of
+// recharge pad `objet`; false when it carries no known item.
+func (pv *PosesVariante) grenadeRang(objet int) (int, bool) {
+	if pv == nil || pv.GrenadeRanks == nil {
+		return 0, false
+	}
+	r, ok := pv.GrenadeRanks[objet]
+	return r, ok
 }
 
 // GeometrieVariante is the meshes of one model in one group, in the model's own frame. The keys of
@@ -40,6 +62,9 @@ type GeometrieVariante struct {
 	Maillage GroupeMaillage
 	// Ombre: meshes the game does not draw on screen (horsPasseVisible), the `ombre` group.
 	Ombre bool
+	// Influences (LOCAL-CHANGE (infinite-library)): one per vertex of Maillage, set when an
+	// animated device's placement draws the geometry (its bones, peau.go); nil otherwise.
+	Influences []Influences
 }
 
 // PoseVariante is one placement of a geometry.
@@ -59,6 +84,19 @@ type PoseVariante struct {
 	// Style (LOCAL-CHANGE (infinite-theater-3d)) is the object's Forge style id, when the variant
 	// resolved it (OptionsVariante.StylesForge): it repaints the placement's layered materials.
 	Style *int32
+	// StylePalette (LOCAL-CHANGE (infinite-theater-3d)) is the style the model's palette gives its
+	// materials (modeleVariante.stylePalette), 0 for none: a layered material whose stylelist
+	// carries it draws it (PosesVariante.zonesPalette) under the object's Forge style.
+	StylePalette uint32
+	// Anime (LOCAL-CHANGE (infinite-library)) is the rank + 1 of the animated device the placement
+	// draws in PosesVariante.Animes, 0 for a static one. Its geometry then carries Influences.
+	Anime int
+}
+
+// cleZonesPalette (LOCAL-CHANGE (infinite-theater-3d)): a layered material in the style a palette
+// names.
+type cleZonesPalette struct {
+	source, style uint32
 }
 
 type cleGeometrie struct {
@@ -72,19 +110,46 @@ type cleTeinte struct {
 	// style, aStyle (LOCAL-CHANGE (infinite-theater-3d)): a source repainted by a Forge style.
 	style  int32
 	aStyle bool
+	// palette (LOCAL-CHANGE (infinite-theater-3d)): the style the placement's palette names, when
+	// the source draws it (zonesPalette), else 0.
+	palette uint32
+}
+
+// paletteDe (LOCAL-CHANGE (infinite-theater-3d)) returns the palette style placement p draws
+// source material `source` in: p.StylePalette when the source's stylelist carries it
+// (zonesPalette), else 0 (the source's own default style).
+func (pv *PosesVariante) paletteDe(p PoseVariante, source uint32) uint32 {
+	if p.StylePalette == 0 || pv.zonesPalette[cleZonesPalette{source, p.StylePalette}] == nil {
+		return 0
+	}
+	return p.StylePalette
 }
 
 // cleDe (LOCAL-CHANGE (infinite-theater-3d)) returns the key of what placement p draws for source
-// material `source`: repainted by its Forge style when the source has style zones, else tinted;
-// false when the source is drawn as it is.
+// material `source`: repainted by its Forge style when the source has style zones (in the style
+// its palette names, paletteDe), else in its palette's style, else tinted; false when the source
+// is drawn as it is.
 func (m *MaillageMonde) cleDe(p PoseVariante, source uint32) (cleTeinte, bool) {
+	palette := m.Poses.paletteDe(p, source)
 	if p.Style != nil && m.Materiaux[source].Zones != nil {
-		return cleTeinte{source: source, style: *p.Style, aStyle: true}, true
+		return cleTeinte{source: source, style: *p.Style, aStyle: true, palette: palette}, true
+	}
+	if palette != 0 {
+		return cleTeinte{source: source, palette: palette}, true
 	}
 	if p.Teinte != nil {
 		return cleTeinte{source: source, teinte: *p.Teinte}, true
 	}
 	return cleTeinte{}, false
+}
+
+// zonesDe (LOCAL-CHANGE (infinite-theater-3d)) returns the zones key k repaints: the source's in
+// its palette's style (k.palette), else its own.
+func (m *MaillageMonde) zonesDe(k cleTeinte) *ZonesStyle {
+	if k.palette != 0 {
+		return m.Poses.zonesPalette[cleZonesPalette{k.source, k.palette}]
+	}
+	return m.Materiaux[k.source].Zones
 }
 
 // Monde returns the placement's world pose.
@@ -116,8 +181,64 @@ func (pv *PosesVariante) pose(objet int, mv *modeleVariante, parent Instance, lo
 		}
 		pv.Poses = append(pv.Poses, PoseVariante{
 			Objet: objet, Geometrie: g, Parent: parent, Locale: locale, Materiaux: materiaux, Teinte: teinte,
+			StylePalette: mv.stylePalette, Anime: pv.rangAnime(mv, g, l.maillages, locale != nil),
 		})
 	}
+}
+
+// rangAnime (LOCAL-CHANGE (infinite-library)) returns the rank + 1 in Animes of the animated device
+// model `mv` draws, giving geometry g of its meshes `maillages` its influences; 0 for a static
+// model, for a placement that is not a kit piece (piece false), or when the influences do not
+// cover the geometry's vertices.
+func (pv *PosesVariante) rangAnime(mv *modeleVariante, g int, maillages []int, piece bool) int {
+	if mv.anime == nil || !piece {
+		return 0
+	}
+	geo := &pv.Geometries[g]
+	if geo.Influences == nil {
+		inf, ok := mv.anime.influencesDe(mv.asset, maillages)
+		if !ok || len(inf) != len(geo.Maillage.Sommets)/3 {
+			slog.Warn("dispositif Forge pose statique : influences incompletes", "sorte", mv.anime.Sorte,
+				"influences", len(inf), "sommets", len(geo.Maillage.Sommets)/3)
+			return 0
+		}
+		geo.Influences = inf
+	}
+	for i, ma := range pv.Animes {
+		if ma.memeModele(mv.anime) {
+			return i + 1
+		}
+	}
+	pv.Animes = append(pv.Animes, mv.anime)
+	return len(pv.Animes)
+}
+
+// cleProp (LOCAL-CHANGE (infinite-library)): one animated device of one object. A kit piece's
+// drawn and `ombre` placements share their Locale pose; two pieces of one kit each have theirs.
+type cleProp struct {
+	objet, anime int
+	locale       *Instance
+}
+
+func cleDeProp(p PoseVariante) cleProp { return cleProp{p.Objet, p.Anime, p.Locale} }
+
+// PropsAnimes (LOCAL-CHANGE (infinite-library)) counts the animated devices placed, by sort (one
+// per object and device, whatever its drawn and `ombre` placements).
+func (pv *PosesVariante) PropsAnimes() map[string]int {
+	out := map[string]int{}
+	if pv == nil {
+		return out
+	}
+	vus := map[cleProp]bool{}
+	for _, p := range pv.Poses {
+		k := cleDeProp(p)
+		if p.Anime == 0 || vus[k] {
+			continue
+		}
+		vus[k] = true
+		out[pv.Animes[p.Anime-1].Sorte]++
+	}
+	return out
 }
 
 // geometrie returns the index of the geometry of `maillages` of `a`, reading it the first time;
@@ -162,7 +283,7 @@ func geometrieLocale(a *RuntimeGeoAsset, maillages []int) GroupeMaillage {
 	meshes := make([]*Mesh, 0, len(maillages))
 	rangs := 0
 	for _, k := range maillages {
-		mesh := a.Mesh(k)
+		mesh := a.meshAvecPoids(k) // LOCAL-CHANGE (infinite-theater-3d): the game's vertex normals (geometry_normales.go) and foliage weights (poids_feuillage.go)
 		if mesh == nil {
 			continue
 		}
@@ -240,9 +361,16 @@ func (pv *PosesVariante) materiauDe(p PoseVariante, cle uint32) uint32 {
 	if pv.Geometries[p.Geometrie].Ombre {
 		return id
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): a style-repainted source first, then a tinted one.
+	// LOCAL-CHANGE (infinite-theater-3d): a style-repainted source first, then one in its
+	// palette's style, then a tinted one.
+	palette := pv.paletteDe(p, id)
 	if p.Style != nil {
-		if t, ok := pv.teintes[cleTeinte{source: id, style: *p.Style, aStyle: true}]; ok {
+		if t, ok := pv.teintes[cleTeinte{source: id, style: *p.Style, aStyle: true, palette: palette}]; ok {
+			return t
+		}
+	}
+	if palette != 0 {
+		if t, ok := pv.teintes[cleTeinte{source: id, palette: palette}]; ok {
 			return t
 		}
 	}
@@ -285,7 +413,36 @@ func (m *MaillageMonde) resoutMateriauxPoses(opts OptionsCuisson, idxGeo *Module
 	}
 	defer func() { _ = idx.Close() }()
 	m.Materiaux, m.MateriauxIllisibles = LitMateriaux(idx, idxGeo, m.Poses.idsSources())
+	m.Poses.resoutZonesPalettes(m.Materiaux, func(id uint32) ([]byte, error) { return idx.Extract(id) }, lecteurStyles(idx))
 	return nil
+}
+
+// resoutZonesPalettes (LOCAL-CHANGE (infinite-theater-3d)) reads, for each layered source material
+// a placement draws with a palette style (StylePalette), its zones in that style (zonesNommees),
+// kept when its stylelist carries the style. `extrait` returns a material's tag.
+func (pv *PosesVariante) resoutZonesPalettes(table map[uint32]Materiau, extrait func(uint32) ([]byte, error), styles LecteurStyles) {
+	pv.zonesPalette = map[cleZonesPalette]*ZonesStyle{}
+	vus := map[cleZonesPalette]bool{}
+	for _, p := range pv.Poses {
+		if p.StylePalette == 0 || pv.Geometries[p.Geometrie].Ombre {
+			continue
+		}
+		for cle := range pv.Geometries[p.Geometrie].Maillage.Indices {
+			k := cleZonesPalette{p.sourceDe(cle), p.StylePalette}
+			if vus[k] || table[k.source].Zones == nil {
+				continue
+			}
+			vus[k] = true
+			tag, err := extrait(k.source)
+			if err != nil {
+				slog.Warn("materiau illisible : il garde son propre style", "mat", fmt.Sprintf("%08x", k.source), "err", err)
+				continue
+			}
+			if zs := zonesNommees(tag, styles, k.style); zs != nil {
+				pv.zonesPalette[k] = zs
+			}
+		}
+	}
 }
 
 // appliqueTeintes gives each tinted placement's drawn triangles a material of their own per
@@ -293,8 +450,9 @@ func (m *MaillageMonde) resoutMateriauxPoses(opts OptionsCuisson, idxGeo *Module
 // writer (teintesForge). A source material whose layers carry a published texture keeps its
 // layers and takes no tint. LOCAL-CHANGE (infinite-theater-3d): a source with Forge style zones
 // drawn by a placement with a Forge style gets a material per (source, style) instead: its
-// layers repainted by the style (ZonesStyle.couches). Needs the materials and their textures
-// resolved.
+// layers repainted by the style (ZonesStyle.couches). A layered source drawn in its palette's style
+// (paletteDe) gets a material per (source, palette style) too, its zones those of that style.
+// Needs the materials and their textures resolved.
 func (m *MaillageMonde) appliqueTeintes() {
 	pv := m.Poses
 	var cles []cleTeinte
@@ -306,7 +464,7 @@ func (m *MaillageMonde) appliqueTeintes() {
 			source := p.sourceDe(cle)
 			reserves[source] = true
 			k, ok := m.cleDe(p, source)
-			if !ok || g.Ombre || vues[k] || (!k.aStyle && m.garderCouches(source)) {
+			if !ok || g.Ombre || vues[k] || (!k.aStyle && k.palette == 0 && m.garderCouches(source)) {
 				continue
 			}
 			vues[k] = true
@@ -317,6 +475,9 @@ func (m *MaillageMonde) appliqueTeintes() {
 		if c := cmp.Compare(a.source, b.source); c != 0 {
 			return c
 		}
+		if c := cmp.Compare(a.palette, b.palette); c != 0 {
+			return c
+		}
 		return cmp.Compare(a.style, b.style)
 	})
 	pv.teintes = map[cleTeinte]uint32{}
@@ -324,8 +485,12 @@ func (m *MaillageMonde) appliqueTeintes() {
 	prochain := ^uint32(0)
 	for _, k := range cles {
 		t := materiauTeinte{source: k.source, teinte: k.teinte}
-		if k.aStyle {
-			t.couches = m.Materiaux[k.source].Zones.couches(m.stylesForge[k.style])
+		if k.aStyle || k.palette != 0 {
+			var s *StyleForge
+			if k.aStyle {
+				s = m.stylesForge[k.style]
+			}
+			t.couches = m.zonesDe(k).couches(s)
 			if t.couches == nil {
 				continue // nothing lit: the source is drawn as it is
 			}

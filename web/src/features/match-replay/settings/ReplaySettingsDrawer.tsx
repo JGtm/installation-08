@@ -19,12 +19,15 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { LayersSection, type ReplayLayerControls } from './ReplaySettingsLayers'
 import { Aids3dSection } from './ReplaySettingsAids3d'
+import { GameAudioSection } from './ReplaySettingsGameAudio'
 import { Look3dSection } from './ReplaySettingsLook3d'
+import { Perf3dSection } from './ReplaySettingsPerf3d'
 import { TeamColorsSection } from './ReplaySettingsTeamColors'
 import { SettingsToggle } from './SettingsControls'
 import { SOUND_CATEGORIES } from '../sound/replaySound'
 import type { ReplaySound } from '../sound/useReplaySound'
 import { TEXTURE_QUALITIES, useTextureQuality } from './useTextureQuality'
+import { useReplayOverlays } from './useReplayOverlays'
 
 const PANEL_WIDTH = 360
 
@@ -35,6 +38,27 @@ interface ReplaySettingsDrawerProps extends ReplayLayerControls {
   /** The button that opened the panel: excluded from "click outside", and given focus back by
    *  the caller on close. */
   triggerRef?: RefObject<HTMLElement | null>
+  /** The full scoreboard over the picture, where the player has no other switch for it. */
+  scoreboard?: { on: boolean; toggle: () => void }
+  /** The panel's size where the host gives it a fixed slot (the broadcast operator's right column). */
+  width?: number
+  maxHeight?: number
+}
+
+/** What is drawn over the picture: minimap, the HUD's score bar and kill feed, the scoreboard. */
+function OverlaysSection({ scoreboard }: { scoreboard?: { on: boolean; toggle: () => void } }) {
+  const o = useReplayOverlays()
+  return (
+    <section className="space-y-1">
+      <h3 className="text-xs font-medium text-muted-foreground">Overlays</h3>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+        <SettingsToggle label="Minimap" pressed={o.minimap} onToggle={o.toggleMinimap} />
+        <SettingsToggle label="Score bar" pressed={o.scoreBar} onToggle={o.toggleScoreBar} />
+        <SettingsToggle label="Kill feed" pressed={o.killFeed} onToggle={o.toggleKillFeed} />
+        {scoreboard && <SettingsToggle label="Scoreboard" pressed={scoreboard.on} onToggle={scoreboard.toggle} />}
+      </div>
+    </section>
+  )
 }
 
 /** The three exits (Escape, click outside, close button) and the focus-on-open, same contract
@@ -99,7 +123,7 @@ function TextureQualitySection({ locale }: { locale: ReplayLocale }) {
   )
 }
 
-export function ReplaySettingsDrawer({ locale, onClose, show, toggle, triggerRef, sound }: ReplaySettingsDrawerProps) {
+export function ReplaySettingsDrawer({ locale, onClose, show, toggle, triggerRef, sound, scoreboard, width, maxHeight }: ReplaySettingsDrawerProps) {
   const t = REPLAY_TEXT[locale]
   const panelRef = useRef<HTMLDivElement>(null)
   useDrawerDismiss(panelRef, triggerRef, onClose)
@@ -111,7 +135,7 @@ export function ReplaySettingsDrawer({ locale, onClose, show, toggle, triggerRef
       role="region"
       data-replay-escape-layer=""
       aria-label={t.settingsButton}
-      style={{ width: PANEL_WIDTH }}
+      style={{ width: width ?? PANEL_WIDTH, maxHeight: maxHeight }}
       className="flex flex-col gap-3 overflow-y-auto rounded-lg border border-border bg-card px-3 py-3 text-sm text-foreground shadow-xl outline-none"
     >
       <div className="flex items-center justify-between">
@@ -125,9 +149,11 @@ export function ReplaySettingsDrawer({ locale, onClose, show, toggle, triggerRef
           ×
         </button>
       </div>
+      <OverlaysSection scoreboard={scoreboard} />
       <LayersSection locale={locale} show={show} toggle={toggle} />
       <TeamColorsSection />
       <Look3dSection locale={locale} />
+      <Perf3dSection locale={locale} />
       <Aids3dSection locale={locale} />
       <TextureQualitySection locale={locale} />
       <section className="space-y-1">
@@ -136,6 +162,7 @@ export function ReplaySettingsDrawer({ locale, onClose, show, toggle, triggerRef
           {SOUND_CATEGORIES.map((category) => <SettingsToggle key={category} label={t.soundCategory[category]} pressed={sound.categories[category]} onToggle={() => sound.toggleCategory(category)} />)}
         </div>
       </section>
+      {sound.gameAudio && <GameAudioSection settings={sound.gameAudio} onChange={sound.setGameAudio} />}
     </div>
   )
 }

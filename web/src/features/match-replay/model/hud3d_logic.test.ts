@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /** hud3d_logic.test.ts — HUD 3D: ammo, kill feed, score banner, and reticle logic. */
 import { describe, expect, it } from 'vitest'
-import { KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, reticleShape, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud } from './hud3d_logic'
+import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS } from './hud3d_logic'
 import { handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { testReplayDoc } from '../test/testDoc'
 import { buildExportPlan } from '../export/replayExportPlan'
 import { frameToMs } from '@/lib/replay/replayLogic'
 
-describe('HUD 3D display', () => {
-  it('chooses reticle shapes by weapon key and class', () => {
-    expect(reticleShape('hinf_ma40_ar')).toBe('circle')
-    expect(reticleShape('hinf_br75')).toBe('precision')
-    expect(reticleShape('hinf_sidekick')).toBe('pistol')
-    expect(reticleShape('hinf_s7_sniper')).toBe('dot')
-    expect(reticleShape('hinf_m41_spnkr')).toBe('large')
-    expect(reticleShape(undefined)).toBe('default')
+describe('HUD em (the live HUD font size, the export corner\'s unit)', () => {
+  it('keeps the live HUD\'s CSS rule unchanged', () => {
+    expect(HUD_EM_CSS).toBe('clamp(19px, calc(7.7px + 2.87cqh), 39px)')
   })
+  it('a 1080-row frame from a 1080 CSS px view has the live em; other heights keep its share', () => {
+    expect(exportHudEm(1080, 1080)).toBeCloseTo(hudEmPx(1080), 9)
+    expect(hudEmPx(1080)).toBeCloseTo(7.7 + 1080 * 0.0287, 9)
+    // A 2160-row frame from a 1080 view: twice the em (the frame's own clamp gave 39 px).
+    expect(exportHudEm(2160, 1080)).toBeCloseTo(2 * hudEmPx(1080), 9)
+    // Clamped live em at a tall view, at the same share of the frame.
+    expect(exportHudEm(1080, 1440) / 1080).toBeCloseTo(39 / 1440, 9)
+    // Small view: the 19 px floor.
+    expect(hudEmPx(300)).toBe(19)
+  })
+})
 
+describe('HUD 3D display', () => {
   it('computes impact flash from elapsed time, independent of playback direction', () => {
     expect(impactMark(-1, 150)).toBe(0)
     expect(impactMark(0, 150)).toBe(1)
@@ -670,5 +677,26 @@ describe('HUD 3D weapon corner: away weapon, one grenade box, name tag', () => {
     expect(nameTagOpacity(NAME_TAG_HOLD_MS)).toBe(1)
     expect(nameTagOpacity(1200)).toBeCloseTo(1 - 700 / 1500)
     expect(nameTagOpacity(NAME_TAG_TOTAL_MS)).toBeNull()
+  })
+})
+
+describe('comboScoreAt (the personal feed score)', () => {
+  // Frames are milliseconds here (msOf = identity): a kill (+100) at 1000, an assist (+50) at 2500,
+  // then a kill alone at 9000.
+  const pts = [{ t: 1000, v: 100 }, { t: 2500, v: 150 }, { t: 9000, v: 250 }]
+  const msOf = (f: number) => f
+  it('shows nothing before the first award', () => {
+    expect(comboScoreAt(pts, 999, msOf)).toBeNull()
+  })
+  it('sums the awards that follow each other within the window', () => {
+    expect(comboScoreAt(pts, 1000, msOf)?.total).toBe(100)
+    expect(comboScoreAt(pts, 2600, msOf)?.total).toBe(150)
+  })
+  it('goes COMBO_SCORE_MS after the last award, fading over its last second', () => {
+    expect(comboScoreAt(pts, 2500 + COMBO_SCORE_MS - 500, msOf)?.opacity).toBeCloseTo(0.5)
+    expect(comboScoreAt(pts, 2500 + COMBO_SCORE_MS, msOf)).toBeNull()
+  })
+  it('starts a new combo after a gap', () => {
+    expect(comboScoreAt(pts, 9100, msOf)).toEqual({ total: 100, opacity: 1 })
   })
 })

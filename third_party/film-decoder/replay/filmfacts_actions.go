@@ -4,6 +4,10 @@ package replay
 // lectures du jeu d armes desire (`i42`) avec leurs denominateurs, puis les messages d action de la
 // vue A, au complement de la section 1 ([encodeComplementDesEntrees]), avant le verdict du fil des
 // morts.
+//
+// SCHEMA 26 (LOCAL-CHANGE infinite-theater-3d, 2026-12-01) : un degat porte son modificateur de rapport
+// (`faHasModifier` puis un octet). Un fichier du schema 25 n en porte aucun : relu, chaque degat paraitrait
+// "None" ; il est refuse sur son en-tete et redecode.
 
 import "github.com/JGtm/halo-infinite-film-decoder/types"
 
@@ -12,6 +16,9 @@ const (
 	faHasActor byte = 1 << iota
 	faHasOther
 	faHasSource
+	// faHasModifier : le modificateur de rapport de degat suit la source (schema des faits 26,
+	// LOCAL-CHANGE infinite-theater-3d).
+	faHasModifier
 )
 
 // encodeActionsDuJoueur ecrit les lectures du jeu d armes (triees par instant, d ou le delta), leurs
@@ -46,12 +53,18 @@ func encodeActionsDuJoueur(w *gwriter, drawn []types.DrawnWeaponRead, st types.D
 		if a.HasSource {
 			fl |= faHasSource
 		}
+		if a.HasModifier {
+			fl |= faHasModifier
+		}
 		w.byte8(fl)
 		w.u(uint64(a.Actor.Slot))
 		w.u(uint64(a.Actor.Gen))
 		w.u(uint64(a.Other.Slot))
 		w.u(uint64(a.Other.Gen))
 		w.u(uint64(a.Source))
+		if a.HasModifier {
+			w.byte8(a.Modifier)
+		}
 	}
 }
 
@@ -81,6 +94,9 @@ func decodeActionsDuJoueur(r *greader) ([]types.DrawnWeaponRead, types.DrawnWeap
 		a.Actor = types.LifeKey{Slot: uint32(r.u()), Gen: uint32(r.u())}
 		a.Other = types.LifeKey{Slot: uint32(r.u()), Gen: uint32(r.u())}
 		a.Source = uint32(r.u())
+		if fl&faHasModifier != 0 {
+			a.Modifier, a.HasModifier = r.byte8(), true
+		}
 		actions = append(actions, a)
 	}
 	if len(drawn) == 0 {

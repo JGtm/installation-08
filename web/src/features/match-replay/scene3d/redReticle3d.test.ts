@@ -34,6 +34,9 @@ describe('red reticle', () => {
     const opts = { tracks, frame: 0, xuid: 'self', camera, drop: 0, allegiance: { ofXuid: () => false }, surfaces: [] as THREE.Mesh[], raycaster: new THREE.Raycaster(), riderAt: () => null, range: 10 as number | null }
     expect(readRedReticle(opts)).toBe(true)
     expect(readRedReticle({ ...opts, surfaces: [wall] })).toBe(false)
+    // Through the ground's occlusion test (`Ground.occluded`): the same answers.
+    expect(readRedReticle({ ...opts, surfaces: [wall], occluded: () => true })).toBe(false)
+    expect(readRedReticle({ ...opts, occluded: () => false })).toBe(true)
     const dead = { ...tracks, sample: (id: string) => id === 'self' ? state(0) : null }
     expect(readRedReticle({ ...opts, tracks: dead })).toBe(false)
     // Two weapons, same enemy 5 wu away: the shorter range stays white, the longer turns red.

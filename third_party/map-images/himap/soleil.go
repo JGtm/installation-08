@@ -13,16 +13,18 @@
 // Le bit « Override Primary Sun » remplace la lumiere « Sun » cuite dans le `stlm` : celle-ci
 // n'est pas le soleil vu en jeu, elle n'est pas lue ici.
 //
-// CONVENTION (voir DirectionSoleil). La direction suit la geometrie solaire usuelle dans un
-// repere local Est-Nord-Haut, tourne de l'azimut autour de Z. SEULE RECHARGE EST VERIFIEE
-// CONTRE UNE IMAGE DU JEU : angle horaire 0, latitude 28, azimut 250, saison 0 -> azimut 160,
-// elevation 85,44 (soleil presque au zenith, tache de la salle centrale d'une capture
-// officielle). Cette ancre fixe le sens de rotation de l'azimut, son origine, et la saison 0 =
-// solstice de juin (declinaison +23,44). Le reste est la geometrie solaire, pas une mesure :
-// angle horaire en degres, positif l'apres-midi (soleil vers l'ouest) ; saison = fraction
-// d'annee depuis le solstice de juin (declinaison 23,44 x cos(2 pi saison)). Les valeurs
-// rencontrees sont 0 partout sauf -0,5 (Highpower, alors solstice de decembre) : ni le sens
-// ni l'etendue de la saison ne sont confirmes au-dela de 0.
+// CONVENTION: see DirectionSoleil (LOCAL-CHANGE, onyx): yaw and pitch are read directly, as
+// the Forge panel shows them. Only Recharge is checked against the game.
+//
+// HOUR ANGLE AND SEASON (DirectionSoleilJeu, LOCAL-CHANGE, onyx): CONFIRMED in the executable
+// (infinite-library docs/research/sun-intensity-fill.md section 6, 2026-11-27,
+// 0x1405db374 then 0x140501c24, called by 0x1408e56c0 which fills pvSunDirection; the formula
+// was verified by emulating that code): the hour angle h rotates the sun, from
+// DirectionSoleil's direction D, toward the horizontal H = (-cos Yaw, -sin Yaw, 0),
+// perpendicular to D: cos h * D + sin h * H; the season s, dimensionless, is added to the
+// vertical component before normalizing. With h = s = 0 (Recharge) it is exactly
+// DirectionSoleil. No game capture has yet checked a map where h or s is nonzero
+// (infinite-library docs/research/sun-season-hour-census.md).
 package himap
 
 // LOCAL-CHANGE: user-visible strings translated to English.
@@ -51,9 +53,6 @@ const (
 	soleilOffSaison  = 0x2C
 	// compteTagBlock : le nombre d'elements d'un champ TagBlock vit a +0x10 du champ.
 	compteTagBlock = 0x10
-
-	// InclinaisonAxe : la declinaison solaire aux solstices, en degres.
-	InclinaisonAxe = 23.44
 )
 
 // Bits du champ de drapeaux d'un soleil dynamique.
@@ -109,44 +108,68 @@ func litParametresSoleil(b []byte) (ParametresSoleil, error) {
 	}, nil
 }
 
-// DirectionSoleil rend la direction unitaire VERS le soleil, en axes monde Halo.
+// DirectionSoleil returns the unit direction TOWARD the sun, in Halo world axes.
 //
-// Geometrie solaire dans le repere local (Est, Nord, Haut), angles en degres, H = angle
-// horaire (0 = midi solaire, positif l'apres-midi), phi = latitude, delta = Declinaison(saison) :
-//
-//	Est  = -cos(delta) sin(H)
-//	Nord =  cos(phi) sin(delta) - sin(phi) cos(delta) cos(H)
-//	Haut =  sin(phi) sin(delta) + cos(phi) cos(delta) cos(H)
-//
-// puis rotation de l'azimut A autour de Z : l'Est local a le lacet monde A (depuis +X vers +Y),
-// le Nord le lacet A + 90. Recharge (0, 28, 250, 0) donne (-0,0753, 0,0274, 0,9968).
-func DirectionSoleil(angleHoraire, latitude, azimut, saison float64) [3]float64 {
+// LOCAL-CHANGE (onyx, 2026-11-25): the stored fields are read directly, not through solar
+// geometry. The Forge Light & Atmosphere panel shows +0x28 as "Sun Yaw" (a compass bearing) and
+// +0x24 as "Sun Pitch" (Library docs/reference/forge-haze, Recharge: yaw 250, pitch 28). The yaw
+// counts from a zero 90 degrees before world +X: world yaw (from +X toward +Y) = azimut + 90. The
+// pitch counts from the zenith: elevation = 90 - latitude. Recharge (28, 250) gives yaw 340,
+// elevation 62, matched against Jordan's game frame of the Control Room (the floor's sun patch
+// under the skylight, 2026-11-25). The solar-geometry reading it replaces (yaw 160, elevation
+// 85.44, a sun almost at the zenith) cannot light the Control Room stairs the game lights.
+func DirectionSoleil(latitude, azimut float64) [3]float64 {
 	rad := math.Pi / 180
-	h, phi, delta, a := angleHoraire*rad, latitude*rad, Declinaison(saison)*rad, azimut*rad
-	est := -math.Cos(delta) * math.Sin(h)
-	nord := math.Cos(phi)*math.Sin(delta) - math.Sin(phi)*math.Cos(delta)*math.Cos(h)
-	haut := math.Sin(phi)*math.Sin(delta) + math.Cos(phi)*math.Cos(delta)*math.Cos(h)
-	return [3]float64{
-		est*math.Cos(a) - nord*math.Sin(a),
-		est*math.Sin(a) + nord*math.Cos(a),
-		haut,
-	}
+	yaw, el := (azimut+90)*rad, (90-latitude)*rad
+	return [3]float64{math.Cos(el) * math.Cos(yaw), math.Cos(el) * math.Sin(yaw), math.Sin(el)}
 }
 
-// Declinaison rend la declinaison solaire (degres) d'une saison : fraction d'annee depuis le
-// solstice de juin, 0 -> +InclinaisonAxe, +-0,5 -> -InclinaisonAxe (cf. l'en-tete du fichier).
-func Declinaison(saison float64) float64 {
-	return InclinaisonAxe * math.Cos(2*math.Pi*saison)
+// DirectionSoleilJeu returns the unit direction TOWARD the sun exactly as the game computes
+// it, from the hour angle (+0x20, degrees), the Pitch (+0x24), the Yaw (+0x28) and the season
+// (+0x2C, dimensionless): see the file header and infinite-library
+// docs/research/sun-intensity-fill.md section 6. With D = DirectionSoleil(Pitch, Yaw) and
+// H = (-cos Yaw, -sin Yaw, 0) (unit, perpendicular to D):
+//
+//	v = cos(h) * D + sin(h) * H ;  v.z += s ;  direction = v / |v|
+//
+// cos h * D + sin h * H is already unit: the normalization runs only when s != 0, so that
+// h = s = 0 gives exactly DirectionSoleil (Recharge). ok=false when v is null (the game
+// returns NaNs there).
+//
+// LOCAL-CHANGE, onyx: ported from infinite-library c7c009d, which traced the executable's own
+// computation; identical convention to the DirectionSoleil above.
+func DirectionSoleilJeu(heure, latitude, azimut, saison float64) ([3]float64, bool) {
+	d := DirectionSoleil(latitude, azimut)
+	if heure == 0 && saison == 0 {
+		return d, true
+	}
+	rad := math.Pi / 180
+	ch, sh := math.Cos(heure*rad), math.Sin(heure*rad)
+	cy, sy := math.Cos(azimut*rad), math.Sin(azimut*rad)
+	v := [3]float64{ch*d[0] - sh*cy, ch*d[1] - sh*sy, ch*d[2] + saison}
+	if saison != 0 {
+		n := math.Sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])
+		if n == 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+			return [3]float64{}, false
+		}
+		v = [3]float64{v[0] / n, v[1] / n, v[2] / n}
+	}
+	return v, true
 }
 
 // Soleil rend le soleil decrit par ces parametres. ok=false quand le `dwsg` ne decrit pas la
 // position du soleil (un bit de soleilPosition absent), quand le soleil est eteint (intensite
-// declaree nulle ou negative) ou sous l'horizon : jamais de valeur par defaut.
+// declaree nulle ou negative) ou sous l'horizon : jamais de valeur par defaut. La direction
+// applique l'angle horaire et la saison (DirectionSoleilJeu, LOCAL-CHANGE, onyx).
 func (p ParametresSoleil) Soleil() (Soleil, bool) {
 	if p.Drapeaux&soleilPosition != soleilPosition {
 		return Soleil{}, false
 	}
-	s := Soleil{Direction: DirectionSoleil(p.AngleHoraire, p.Latitude, p.Azimut, p.Saison)}
+	dir, ok := DirectionSoleilJeu(p.AngleHoraire, p.Latitude, p.Azimut, p.Saison)
+	if !ok {
+		return Soleil{}, false
+	}
+	s := Soleil{Direction: dir}
 	if s.Direction[2] <= 0 {
 		return Soleil{}, false
 	}

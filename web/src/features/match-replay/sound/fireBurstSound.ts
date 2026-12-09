@@ -25,9 +25,7 @@ import { frameToMs } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady, ReplayFireBurstReady } from '../../../lib/replay/replayNormalize'
 import { buildLivesBySlot, lifeOfSlotAt, soundPositionOfSlot } from '../model/livesPosition'
 import { burstShotFrames } from '../model/fireBursts'
-import { vehicleWeaponOf } from '../model/vehicleWeaponRegistry'
 import { soundEvent, type ReplaySoundEvent } from './replaySoundVariants'
-import { VEHICLE_SHOT_LOOPS } from './vehicleShotSound'
 
 /**
  * OTHER_SHOOTER_GAIN_DB — THE GAP BETWEEN "MY GUN" AND "THEIRS" THAT DISTANCE ALONE DOES NOT MAKE.
@@ -52,9 +50,6 @@ export const OTHER_SHOOTER_GAIN_DB = -4
  */
 export const CADENCE_FAISCEAU = 30
 
-/** The loops the client knows to hold (manifest `VEHICLE_SHOT_LOOPS`). */
-const BOUCLES_CONNUES = new Set(Object.values(VEHICLE_SHOT_LOOPS))
-
 /**
  * fireBurstSoundEvents — the sounds of the document's bursts. `stemOf` resolves the sound of a weapon
  * (`shotSoundStem` of the track: player weapons registry, then vehicle weapons).
@@ -76,18 +71,28 @@ export function fireBurstSoundEvents(
     if (!coup) continue
     const own = followed !== null && lifeOfSlotAt(vies, b.slot, b.t0)?.xuid === followed
     const at = soundPositionOfSlot(vies, b.slot, b.t0, followed)
+    // Another shooter with no life at the burst's start has no place: an event without one is
+    // the followed player's own to `withGameShots` (gameShotSound.ts, `own = !e.at`), which would
+    // play it as the first-person shot, full and centered. Nothing is invented: it stays silent.
+    if (!own && !at) continue
     const gainDb = own ? undefined : OTHER_SHOOTER_GAIN_DB
-    const boucle = boucleDe(doc, b, coup)
+    const boucle = boucleDe(b, coup)
     if (boucle) out.push(...sonsTenus(doc, b, boucle, boucle === coup ? undefined : coup, at, gainDb))
     else out.push(...coupsALaCadence(doc, b, coup, at, gainDb))
   }
   return out
 }
 
-/** boucleDe — the HELD sound of a burst: the weapon's delivered loop, or its shot if it is a beam. */
-function boucleDe(doc: ReplayDocumentReady, b: ReplayFireBurstReady, coup: string): string | undefined {
-  const livree = vehicleWeaponOf(doc, b.w)?.loop
-  if (livree && BOUCLES_CONNUES.has(livree)) return livree
+/**
+ * boucleDe — the HELD sound of a burst: its shot if it is a beam, else undefined (no shot replays
+ * at the rate instead, `coupsALaCadence`).
+ *
+ * REMOVED (2026-12-07): the "delivered loop" branch (`vehicleWeapons[w].loop`, `VEHICLE_SHOT_LOOPS`)
+ * was dead code -- `doc.vehicleWeapons` has no writer anywhere in this repo (grep: only the field
+ * declaration, `third_party/film-decoder/replay/document.go:276`), so `vehicleWeaponOf` always
+ * returned null and this branch could never fire for any real film.
+ */
+function boucleDe(b: ReplayFireBurstReady, coup: string): string | undefined {
   return b.rate >= CADENCE_FAISCEAU ? coup : undefined
 }
 
@@ -114,6 +119,13 @@ function sonsTenus(
     out.push(tenu(doc, boucle, debut, Math.max(b.t1, debut + 1), at, gainDb))
   }
   if (queue && b.b1 === 'released') out.push(withGain(soundEvent(frameToMs(b.t1, doc), queue, at), gainDb))
+  // A BEAM's own release (no separate queue: `boucle === coup`) gets a tail marker instead, the
+  // same mechanism the cut-to-rate weapons already use (`coupsALaCadence`, `tail: true`,
+  // `gameShotSound.ts`'s `withGameShotTails`, `FootstepManifest.shotsTail`): the Sentinel Beam's
+  // own Stop event cue (`shots_loop.go`'s `splitHeldLoop`). Absent manifest entry plays nothing.
+  else if (b.b1 === 'released') {
+    out.push(withGain({ ...soundEvent(frameToMs(b.t1, doc), boucle, at), tail: true }, gainDb))
+  }
   return out
 }
 
@@ -130,7 +142,17 @@ function tenu(
   return { ...withGain(soundEvent(ms, stem, at), gainDb), holdMs: frameToMs(a, doc) - ms }
 }
 
-/** coupsALaCadence — one shot per simulated shot, cut to the next; the last one sounds in full. */
+/**
+ * coupsALaCadence — one shot per simulated shot, cut to the next; the last one sounds in full.
+ *
+ * A burst the film marks released (`b.b1 === 'released'`) additionally gets ONE tail marker
+ * (`tail: true`) at the last shot's moment: an automatic weapon's looping fire sound plays a
+ * long "last round" take once the trigger lets go (`gameShotSound.ts`'s `withGameShotTails`,
+ * `FootstepManifest.shotsTail`, `internal/footstepsounds/shots.go`'s `loopFireSplit`). The
+ * marker is added for EVERY cut-to-rate weapon, not only the automatics this family resolved a
+ * tail for: a weapon the manifest has no `shotsTail` entry for drops the marker (silence),
+ * exactly like a shot stem the manifest has no game-sourced entry for.
+ */
 function coupsALaCadence(
   doc: ReplayDocumentReady,
   b: ReplayFireBurstReady,
@@ -139,11 +161,16 @@ function coupsALaCadence(
   gainDb: number | undefined,
 ): ReplaySoundEvent[] {
   const instants = burstShotFrames(b, frameToMs(1, doc)).map((t) => frameToMs(t, doc))
-  return instants.map((ms, i) => {
+  const out = instants.map((ms, i) => {
     const suivant = instants[i + 1]
     const e = withGain(soundEvent(ms, coup, at), gainDb)
     return suivant === undefined ? e : { ...e, cutMs: suivant - ms }
   })
+  if (b.b1 === 'released' && instants.length > 0) {
+    const last = instants[instants.length - 1]
+    out.push(withGain({ ...soundEvent(last, coup, at), tail: true }, gainDb))
+  }
+  return out
 }
 
 /** withGain — attaches the event's level gain (`ReplaySoundEvent.gainDb`), absent = the file's level. */

@@ -84,7 +84,12 @@ describe('useAudioUnlock — preference "enabled", no player (reload)', () => {
     fireEvent.click(document.body)
     await act(async () => { await flushAudio() })
     expect(ctx.resumed).toBe(1)
-    expect(fetchMock).toHaveBeenCalledTimes(4) // the kill + the intro excerpt (item 7) + the countdown tick + the footstep manifest
+    // the kill + the countdown tick + the footstep manifest (no intro theme in this install, so
+    // no intro request) + the event sounds manifest (throw grunts) + the vehicle gun manifest
+    // (`vehicleGunManifest.ts`) + the event sounds manifest again (`layeredSound.ts`'s own gated
+    // read of the same URL, kept separate from the grunts' own cache): all gated the same way,
+    // nothing before this click; + the audio mix manifest (gameAudioSettings.ts, in the click).
+    expect(fetchMock).toHaveBeenCalledTimes(7)
     playKill(result)
     expect(ctx.sources).toHaveLength(1)
     fireEvent.click(document.body)

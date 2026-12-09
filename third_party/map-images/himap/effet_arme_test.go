@@ -54,6 +54,17 @@ func TestCourbesMultiSpline(t *testing.T) {
 	if c, ok = courbesMultiSpline(b, 2); !ok || len(c) != 2 || len(c[1][0].Coefs) != 4 {
 		t.Fatalf("size = %+v %v", c, ok)
 	}
+	// The shield break pop's intensity (effe 85659616, prt3 a5580db0): one kind-10 piece of seven
+	// words, 2u^3 - 3u^2 + 1 in u = t^2.2272725 (the exe's evaluator 0x140474172).
+	b = octetsCourbe(1, 10, float64(math.MaxFloat32), 2.0, -3.0, 0.0, 1.0, 0.0, 1.0, 2.2272725)
+	if c, ok = courbesMultiSpline(b, 1); !ok || len(c[0]) != 1 || len(c[0][0].Coefs) != 4 || c[0][0].Width != 1 ||
+		c[0][0].Exponent != float32(2.2272725) {
+		t.Fatalf("pop = %+v %v", c, ok)
+	}
+	// A kind-10 piece of width 0 is refused, not divided by.
+	if _, ok = courbesMultiSpline(octetsCourbe(1, 10, float64(math.MaxFloat32), 2.0, -3.0, 0.0, 1.0, 0.0, 0.0, 1.0), 1); ok {
+		t.Error("kind-10 piece of width 0 accepted")
+	}
 	// Refused: bytes left over, a curve that does not end at the largest float, a truncated piece.
 	for name, bad := range map[string][]byte{
 		"trailing":  append(octetsCourbe(1, 4, float64(math.MaxFloat32), 1.0, 0.0), 0, 0, 0, 0),

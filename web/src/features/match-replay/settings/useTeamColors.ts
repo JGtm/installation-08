@@ -1,63 +1,106 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * useTeamColors — the persisted preference for the two team colors (friendly and enemy).
+ * useTeamColors — the persisted preference for the two team colors (friendly and enemy), picked
+ * from the game's own lists the way Halo's player settings pick them (`dispositionPalette.ts`:
+ * the Disposition Colors catalog, 16 named entries a list, index 0 the default). An entry carries
+ * one color per consumer; each consumer takes its own (`useReplayInks`: the HUD's, the effects'
+ * fx, the outline's, the in-world one).
  *
- * Same storage pattern as `useReplay3dFov`: one key per color, read under try, validated on the
- * way in (a stored value that is not a `#rrggbb` hex falls back to the default — `localStorage`
- * is open to anyone), and shared by key through the `abonnes` registry so the drawer's
- * pickers and every reader of the colors move together in the same tab (the browser `storage`
- * event never fires for the tab that writes).
+ * Same storage pattern as `useReplay3dFov`: one key per side holding the entry's name, read under
+ * try, validated on the way in (`localStorage` is open to anyone), and shared by key through the
+ * subscription registry so the drawer and every reader move together in the same tab (the browser
+ * `storage` event never fires for the tab that writes). A `#rrggbb` saved by the old free picker
+ * is read as the nearest entry (OKLab, on the entry's HUD color) and saved back as that name, so
+ * nobody's setting breaks.
  *
  * APPLYING THE PREFERENCE: the hook sets `--team-ally` / `--team-enemy` on
- * `document.documentElement`, so every CSS consumer (SVG HUD, Tailwind `tokenCssVar`, 3D scene
- * CSS) follows a change at once, without a reload. The memoized JS reader keys its memo on the
- * values returned here (`useReplayInks`); the paint-time readers (export HUD) resolve the live
- * CSS variable when they paint.
+ * `document.documentElement` to the entries' HUD color (kill feed, text, tracker and bitmap are
+ * the same color on every entry), so every CSS consumer (SVG HUD, Tailwind `tokenCssVar`, export)
+ * follows a change at once, without a reload.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { persistPreference, readStoredString, subscribePreference } from './replayPreferences'
+import {
+  DISPOSITION_DEFAULT,
+  dispositionEntry,
+  isDispositionName,
+  nearestDisposition,
+  type Disposition,
+  type DispositionEntry,
+} from './dispositionPalette'
+import { persistPreference, readStoredString, resetPreference, subscribePreference, subscribeReset } from './replayPreferences'
 
-/** The defaults are the palette `index.css` carries: green friendly, red enemy. */
-export const TEAM_ALLY_DEFAULT = '#22c55e'
-export const TEAM_ENEMY_DEFAULT = '#ef4444'
-
-const ALLEY_KEY = 'replay-team-color-ally'
-const ENEMY_KEY = 'replay-team-color-enemy'
-
-/** A team color is exactly what a native `<input type="color">` emits: a `#rrggbb` hex. */
-const HEX_COLOR = /^#[0-9a-f]{6}$/i
-
-export function isTeamColor(value: string): boolean {
-  return HEX_COLOR.test(value)
+export const TEAM_COLOR_KEYS: Readonly<Record<Disposition, string>> = {
+  friendly: 'replay-team-color-ally',
+  enemy: 'replay-team-color-enemy',
 }
 
-function applyTeamColors(ally: string, enemy: string): void {
+/** A color the old free picker saved: exactly what a native `<input type="color">` emits. */
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+/**
+ * teamChoiceOf: the entry name a stored value stands for in list `d`: the name itself, the
+ * nearest entry for an old `#rrggbb`, null for anything else.
+ */
+export function teamChoiceOf(d: Disposition, raw: string): string | null {
+  if (isDispositionName(raw)) return raw
+  if (HEX_COLOR.test(raw)) return nearestDisposition(d, raw).name
+  return null
+}
+
+function readChoice(d: Disposition): string {
+  const raw = readStoredString(TEAM_COLOR_KEYS[d], DISPOSITION_DEFAULT[d], (v) => teamChoiceOf(d, v) !== null)
+  return teamChoiceOf(d, raw) ?? DISPOSITION_DEFAULT[d]
+}
+
+function applyTeamColors(ally: DispositionEntry, enemy: DispositionEntry): void {
   const root = document.documentElement
-  root.style.setProperty('--team-ally', ally)
-  root.style.setProperty('--team-enemy', enemy)
+  root.style.setProperty('--team-ally', ally.killFeed)
+  root.style.setProperty('--team-enemy', enemy.killFeed)
 }
 
 export interface TeamColors {
-  ally: string
-  enemy: string
-  setAlly: (color: string) => void
-  setEnemy: (color: string) => void
+  /** The friendly entry (its colors, one per consumer). */
+  ally: DispositionEntry
+  /** The enemy entry. */
+  enemy: DispositionEntry
+  /**
+   * What the picture draws in each slot: the two entries above. The CSS variables follow this pair.
+   */
+  shown: { ally: DispositionEntry; enemy: DispositionEntry }
+  /** setAlly / setEnemy take an entry name of the lists; anything else is ignored. */
+  setAlly: (name: string) => void
+  setEnemy: (name: string) => void
+  /** reset: back to the player's Halo settings, else the game's defaults (index 0: light blue, light red). */
   reset: () => void
 }
 
 export function useTeamColors(): TeamColors {
-  const [ally, setAllyState] = useState(() => readStoredString(ALLEY_KEY, TEAM_ALLY_DEFAULT, isTeamColor))
-  const [enemy, setEnemyState] = useState(() => readStoredString(ENEMY_KEY, TEAM_ENEMY_DEFAULT, isTeamColor))
+  const [ally, setAllyState] = useState(() => readChoice('friendly'))
+  const [enemy, setEnemyState] = useState(() => readChoice('enemy'))
+
+  // An old picker's hex is saved back as its entry's name once, so it reads as a name from then on.
+  useEffect(() => {
+    for (const d of ['friendly', 'enemy'] as const) {
+      try {
+        const raw = localStorage.getItem(TEAM_COLOR_KEYS[d])
+        if (raw !== null && HEX_COLOR.test(raw)) persistPreference(TEAM_COLOR_KEYS[d], readChoice(d))
+      } catch {
+        // storage blocked: the mapped entry still serves this session
+      }
+    }
+  }, [])
 
   // The subscription makes the keys shareable: the drawer and every other reader of the colors
   // move together, in the same tab.
   useEffect(() => {
-    const offAlly = subscribePreference(ALLEY_KEY, (raw) => {
-      if (isTeamColor(raw)) setAllyState(raw)
+    const offAlly = subscribePreference(TEAM_COLOR_KEYS.friendly, (raw) => {
+      const name = teamChoiceOf('friendly', raw)
+      if (name) setAllyState(name)
     })
-    const offEnemy = subscribePreference(ENEMY_KEY, (raw) => {
-      if (isTeamColor(raw)) setEnemyState(raw)
+    const offEnemy = subscribePreference(TEAM_COLOR_KEYS.enemy, (raw) => {
+      const name = teamChoiceOf('enemy', raw)
+      if (name) setEnemyState(name)
     })
     return () => {
       offAlly()
@@ -65,30 +108,43 @@ export function useTeamColors(): TeamColors {
     }
   }, [])
 
-  // The CSS variables are the single source of truth for every CSS consumer; setting them on
-  // the root makes all of them follow, live.
-  useEffect(() => {
-    applyTeamColors(ally, enemy)
-  }, [ally, enemy])
+  const allyEntry = dispositionEntry('friendly', ally)
+  const enemyEntry = dispositionEntry('enemy', enemy)
+  const shown = useMemo(() => ({ ally: allyEntry, enemy: enemyEntry }), [allyEntry, enemyEntry])
 
-  const setAlly = useCallback((color: string) => {
-    if (!isTeamColor(color)) return
-    setAllyState(color)
-    persistPreference(ALLEY_KEY, color)
+  // The CSS variables are the single source of truth for every CSS consumer; setting them on
+  // the root makes all of them follow, live. Every instance applies the same shown pair.
+  useEffect(() => {
+    applyTeamColors(shown.ally, shown.enemy)
+  }, [shown])
+
+  const setAlly = useCallback((name: string) => {
+    if (!isDispositionName(name)) return
+    setAllyState(name)
+    persistPreference(TEAM_COLOR_KEYS.friendly, name)
   }, [])
 
-  const setEnemy = useCallback((color: string) => {
-    if (!isTeamColor(color)) return
-    setEnemyState(color)
-    persistPreference(ENEMY_KEY, color)
+  const setEnemy = useCallback((name: string) => {
+    if (!isDispositionName(name)) return
+    setEnemyState(name)
+    persistPreference(TEAM_COLOR_KEYS.enemy, name)
+  }, [])
+
+  // A reset forgets the user's choice: the player's Halo setting when there is one
+  // (`resetPreference` announces it after the reset), else the game's default.
+  useEffect(() => {
+    const offAlly = subscribeReset(TEAM_COLOR_KEYS.friendly, () => setAllyState(DISPOSITION_DEFAULT.friendly))
+    const offEnemy = subscribeReset(TEAM_COLOR_KEYS.enemy, () => setEnemyState(DISPOSITION_DEFAULT.enemy))
+    return () => {
+      offAlly()
+      offEnemy()
+    }
   }, [])
 
   const reset = useCallback(() => {
-    setAllyState(TEAM_ALLY_DEFAULT)
-    setEnemyState(TEAM_ENEMY_DEFAULT)
-    persistPreference(ALLEY_KEY, TEAM_ALLY_DEFAULT)
-    persistPreference(ENEMY_KEY, TEAM_ENEMY_DEFAULT)
+    resetPreference(TEAM_COLOR_KEYS.friendly)
+    resetPreference(TEAM_COLOR_KEYS.enemy)
   }, [])
 
-  return { ally, enemy, setAlly, setEnemy, reset }
+  return { ally: allyEntry, enemy: enemyEntry, shown, setAlly, setEnemy, reset }
 }

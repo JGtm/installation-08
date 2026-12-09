@@ -12,6 +12,7 @@ package himap
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -31,8 +32,30 @@ func ajoutePosesVariante(doc *gltfDoc, bin *tamponGLB, pv *PosesVariante, rangMa
 	ecrites := make([]*geometrieGLB, len(pv.Geometries))
 	meshes := map[string]int{}
 	parents := map[int]int{}
+	parentDe := func(p PoseVariante) int {
+		parent, ok := parents[p.Objet]
+		if !ok {
+			parent = len(doc.Nodes)
+			parents[p.Objet] = parent
+			doc.Nodes = append(doc.Nodes, gltfNode{Matrix: matriceGLTF(p.Parent)})
+		}
+		return parent
+	}
+	// LOCAL-CHANGE (onyx): animated devices, ported from infinite-library 069e0ad.
+	props := nouvelEcrivainProps(doc, bin, pv, rangMateriau)
 	for _, p := range pv.Poses {
 		g := &pv.Geometries[p.Geometrie]
+		if g.Maillage.Triangles() == 0 { // LOCAL-CHANGE (onyx): emptied by retireSansDessin, decal.go
+			continue
+		}
+		if p.Anime > 0 && p.Locale != nil && g.Influences != nil {
+			// An animated device (glb_props_animes.go); written static when its prop cannot be.
+			err := props.pose(p, parentDe)
+			if err == nil {
+				continue
+			}
+			slog.Warn("Forge device written static", "object", p.Objet, "err", err)
+		}
 		if ecrites[p.Geometrie] == nil {
 			attributs := ecritSommetsGroupe(doc, bin, &g.Maillage)
 			cles, indices := ecritIndicesGroupe(doc, bin, &g.Maillage)
@@ -50,12 +73,7 @@ func ajoutePosesVariante(doc *gltfDoc, bin *tamponGLB, pv *PosesVariante, rangMa
 			doc.Nodes = append(doc.Nodes, noeud)
 			continue
 		}
-		parent, ok := parents[p.Objet]
-		if !ok {
-			parent = len(doc.Nodes)
-			parents[p.Objet] = parent
-			doc.Nodes = append(doc.Nodes, gltfNode{Matrix: matriceGLTF(p.Parent)})
-		}
+		parent := parentDe(p)
 		noeud.Matrix = matriceGLTF(*p.Locale)
 		doc.Nodes = append(doc.Nodes, noeud)
 		doc.Nodes[parent].Children = append(doc.Nodes[parent].Children, len(doc.Nodes)-1)

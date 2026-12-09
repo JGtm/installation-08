@@ -8,6 +8,25 @@ function silence() {
 }
 
 describe('SessionCache3d', () => {
+  it('evictUnpinned disposes released entries of the given kinds under the cap, keeping pinned, kept and other kinds', () => {
+    silence()
+    const cache = new SessionCache3d(10_000)
+    const d = { a: vi.fn(), b: vi.fn(), c: vi.fn(), lib: vi.fn(), lay: vi.fn() }
+    cache.set('map:a', { value: 1, bytes: 100, dispose: d.a })
+    cache.set('map:b', { value: 2, bytes: 100, dispose: d.b })
+    cache.set('map:c', { value: 3, bytes: 100, dispose: d.c })
+    cache.set('armor-lib:x', { value: 4, bytes: 100, dispose: d.lib })
+    cache.set('layer:v', { value: 5, bytes: 100, dispose: d.lay })
+    cache.acquire('map:b')
+    expect(cache.evictUnpinned(['map:', 'layer:'], new Set(['map:c']))).toEqual(['map:a', 'layer:v'])
+    expect(d.a).toHaveBeenCalledOnce()
+    expect(d.lay).toHaveBeenCalledOnce()
+    expect(d.b).not.toHaveBeenCalled()
+    expect(d.c).not.toHaveBeenCalled()
+    expect(d.lib).not.toHaveBeenCalled()
+    expect(cache.totalBytes).toBe(300)
+  })
+
   it('misses on an empty key and hits the same value after set', () => {
     silence()
     const cache = new SessionCache3d(1000)

@@ -56,8 +56,9 @@ it('fetchCameraScript throws an ApiError carrying the 404 body', async () => {
 })
 
 it('fetchCameraScript throws an Error with the parser message on a bad body', async () => {
-  stub(200, { version: 2, matchId: 'm', name: 'x', keys: [] })
-  await expect(fetchCameraScript('m', 'x')).rejects.toThrow('version must be exactly 1')
+  // Versions 1 and 2 are valid since ed1378f6 (POV segments): 3 is the bad body.
+  stub(200, { version: 3, matchId: 'm', name: 'x', keys: [] })
+  await expect(fetchCameraScript('m', 'x')).rejects.toThrow('version must be 1 or 2')
 })
 
 it('saveCameraScript PUTs the script JSON to the encoded URL', async () => {

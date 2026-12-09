@@ -15,6 +15,7 @@
  * way, over or under his marker on screen (`declutterTags`), since the label renderer hides a tag
  * outside the camera's depth range.
  */
+import { drawOnce } from './singlePass3d'
 import * as THREE from 'three'
 import { DIMMED_MARKER_OPACITY, MARKER_RADIUS_PX, TAG_OFFSET_PX, declutterTags, floorOf, levelArrow, topDownMarkers, type MarkerGeometry, type TagPlace } from './playerMarkers3d_logic'
 import type { Avatar } from './avatar3d'
@@ -105,7 +106,7 @@ interface MarkerSet {
 
 /** A material drawn over the scene: no depth test or write, no fog, translucent when dimmed. */
 function overlayMaterial(color: THREE.Color): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide })
+  return drawOnce(new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide }))
 }
 
 /** The shared unit geometries (disc radius 1, flat on the floor, the wedge along +Z, the arrow along -Z: screen up). */
@@ -141,6 +142,17 @@ export class PlayerMarkers3d {
     this.root.add(this.ring)
     this.root.visible = false
     scene.add(this.root)
+  }
+
+  /**
+   * prepare mints every player's marker set at load (the root stays hidden) and returns the root,
+   * so the warm-up draws them once. Minted at the first top-down draw instead, the 8 sets were
+   * made inside one frame of the pre-game countdown (freeze wmx75ep2olmi0-1, 2.8 s in the
+   * frame's render phase, Origin 2026-12-02; `theater.mjs links` named 8 `Group < Group < Scene`).
+   */
+  prepare(players: Iterable<[string, Avatar]>): THREE.Object3D {
+    for (const [xuid, avatar] of players) this.setFor(xuid, avatar)
+    return this.root
   }
 
   /** Hide every marker, restoring the tag text a chevron overwrote. */

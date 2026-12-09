@@ -23,9 +23,13 @@ By Jordan Hewitt ([llampwall](https://github.com/llampwall)), built on JGtm's
 - **Jump to the action**: kills, deaths and medals are marked on the timeline, and you can
   step from one event to the next.
 - **See it the way it looked**: the game's own maps, lighting, armor, weapon coatings and
-  first-person arms, all read from your installed copy of Halo Infinite.
+  first-person arms, weapon charms included, all read from your installed copy of Halo Infinite.
+- **Follow objective modes**: flags, the Oddball, Strongholds zones and King of the Hill
+  hills show on the map and the HUD as they did in the match.
 - **Look up other players**: search any gamertag and fetch their recent matches.
-- **Export a clip** of any stretch of a match to a video file.
+- **Render video**: any stretch of a match to a video file.
+- **Export film**: save a stored match as one shareable `.film` file (the match library or
+  the match view).
 - **Switch to a 2D map view** to follow the whole match from above.
 
 Everything runs locally. The app reads only Halo's own data: your installed game files and

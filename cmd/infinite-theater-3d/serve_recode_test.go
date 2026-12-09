@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,6 +52,46 @@ func TestStoredReplaySchemaVersion(t *testing.T) {
 	writeReplayWithSchema(t, root, "abc", replay.SchemaVersion-1)
 	if sv, ok := storedReplaySchemaVersion(root, "abc"); !ok || sv != replay.SchemaVersion-1 {
 		t.Fatalf("old document: sv = %d ok = %v, want %d true", sv, ok, replay.SchemaVersion-1)
+	}
+}
+
+// TestStoredReplaySchemaVersionNestedStamp — a stored document as the decoder writes it:
+// schemaVersion first, and a nested "schemaVersion":"publication-<n>" stamp in its layer
+// revisions near the end. Only the top-level integer counts, wherever the fields sit (the
+// byte scan found the nested stamp, read no number, and judged every match behind until
+// 2026-12-04).
+func TestStoredReplaySchemaVersionNestedStamp(t *testing.T) {
+	sv := replay.SchemaVersion
+	stamp := fmt.Sprintf(`"layerRevisions":{"roster":"killsource-2026-12-01","schemaVersion":"publication-%d"}`, sv)
+	docs := map[string]string{
+		"decoder order":     fmt.Sprintf(`{"schemaVersion":%d,"matchId":"abc","tracks":[[1,2],[3]],%s}`, sv, stamp),
+		"stamp before it":   fmt.Sprintf(`{"matchId":"abc",%s,"schemaVersion":%d,"tracks":[]}`, stamp, sv),
+		"stamp in an array": fmt.Sprintf(`{"events":[{"schemaVersion":"x"},{"schemaVersion":1}],"schemaVersion":%d}`, sv),
+	}
+	for name, doc := range docs {
+		root := newFakeStore(t)
+		path, err := root.MatchReplayPath("abc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.WriteFile(path, gzipJSON(t, []byte(doc))); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := storedReplaySchemaVersion(root, "abc"); !ok || got != sv {
+			t.Fatalf("%s: sv = %d ok = %v, want %d true", name, got, ok, sv)
+		}
+		if !recodeReady(root, "abc") {
+			t.Fatalf("%s: a current document is ready", name)
+		}
+	}
+	// Only a nested key, no top-level one: nothing to compare.
+	root := newFakeStore(t)
+	path, _ := root.MatchReplayPath("abc")
+	if err := root.WriteFile(path, gzipJSON(t, []byte(`{"matchId":"abc",`+stamp+`}`))); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := storedReplaySchemaVersion(root, "abc"); ok {
+		t.Fatalf("nested key only: sv = %d ok = true, want ok false", got)
 	}
 }
 
@@ -220,8 +262,11 @@ func TestRecodeWaitServesStoredOnCancel(t *testing.T) {
 	// cancelled (the runner's Cancel), which ends it the way a real decode ends on a
 	// shutdown in flight.
 	started := make(chan struct{})
+	var builds atomic.Int32
 	blocking := func(ctx context.Context, module, game, out string) (meshjobs.BuildResult, error) {
-		close(started)
+		if builds.Add(1) == 1 {
+			close(started)
+		}
 		<-ctx.Done()
 		return meshjobs.BuildResult{}, ctx.Err()
 	}
@@ -238,11 +283,12 @@ func TestRecodeWaitServesStoredOnCancel(t *testing.T) {
 		t.Fatal("enqueued")
 	}
 	<-started
-	// Cancel the build (a shutdown in flight), then the open must not wait forever: it
-	// gets the stored document.
-	if !jobs.Cancel(recodeJobKey("abc")) {
-		t.Fatal("the build did not cancel")
-	}
+	// An open waiting on the build (it joins the running build, no second one), then the
+	// build is cancelled (a shutdown in flight): the open must not wait forever, it gets the
+	// stored document. The open must be waiting before the cancel: an open that starts after it
+	// is the "next opener", which re-queues the job by design (waitForRecode). Before
+	// 2026-12-05 the test opened after the cancel, so the re-queued build closed `started` a
+	// second time and the test panicked (failing since 1550763f).
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
@@ -250,10 +296,17 @@ func TestRecodeWaitServesStoredOnCancel(t *testing.T) {
 		h.waitForRecode(ctx, "abc")
 		close(done)
 	}()
+	time.Sleep(100 * time.Millisecond) // the open joins the running build
+	if !jobs.Cancel(recodeJobKey("abc")) {
+		t.Fatal("the build did not cancel")
+	}
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the open waited on a cancelled re-code")
+	}
+	if n := builds.Load(); n != 1 {
+		t.Fatalf("builds = %d, want 1 (the open joined the running build)", n)
 	}
 }
 

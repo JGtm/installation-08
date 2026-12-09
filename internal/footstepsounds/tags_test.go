@@ -34,8 +34,8 @@ func TestTheTableListsEverySpartanFootAndMovementSound(t *testing.T) {
 			}
 		}
 	}
-	// Five: only the plain slide tag is left out on purpose (tags.go says why).
-	if got := len(movementIDs); got != 5 {
+	// Nine: only the plain slide tag is left out on purpose (tags.go says why); four are the throw foley.
+	if got := len(movementIDs); got != 9 {
 		t.Errorf("movement sounds %d", got)
 	}
 }

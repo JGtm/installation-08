@@ -28,6 +28,7 @@ func chargeEvenementJoueurCourt(br *Lecteur) bool {
 		return false
 	}
 	masque := uint32(br.ReadBits(ParticipantsDuFil)) //nolint:gosec // R(32)
+	br.evenementLu = evenementCourt(e, masque, br.proprietesLues)
 	if tueur, victime, couple := coupleDuSacTexte(e.texte); couple {
 		br.filLu = lecture.EvenementDeFil{Type: e.typ, Destinataires: masque, Tueur: tueur, Victime: victime}
 		br.filACouple = true
@@ -71,15 +72,53 @@ func coupleDuSacTexte(sac sacTexte) (tueur, victime int8, ok bool) {
 
 // lireSacDeProprietes porte `FUN_14080b1b8` (compte sur `largeurCompte` = 3 bits) et `FUN_142efb634`
 // (4 bits, dont l element est `FUN_140f8d4d0` : le meme nom puis `FUN_14080ef08`).
+//
+// LOCAL-CHANGE (infinite-theater-3d): each property is kept on `br.proprietesLues` (its name, tag,
+// 32-bit value or dequantized position) instead of skipped; not one bit more or less is read.
 func lireSacDeProprietes(br *Lecteur, largeurCompte uint) bool {
 	n := br.ReadBits(largeurCompte)
+	br.proprietesLues = br.proprietesLues[:0]
 	for range n {
-		br.Skip(32) // FUN_14080dec4 « property-name »
-		if !lireValeurDePropriete(br, br.ReadBits(largeurEtiquetteDePropriete)) {
+		p := lecture.ProprieteDEvenement{Nom: uint32(br.ReadBits(32))} //nolint:gosec // FUN_14080dec4 « property-name »
+		etiquette := br.ReadBits(largeurEtiquetteDePropriete)
+		p.Tag = uint8(etiquette) //nolint:gosec // R(3)
+		if !lireValeurDeProprieteGardee(br, etiquette, &p) {
 			return false
 		}
+		br.proprietesLues = append(br.proprietesLues, p)
 	}
 	return true
+}
+
+// lireValeurDeProprieteGardee reads a property's value as [lireValeurDePropriete] does, keeping
+// the 32-bit value (tags 1, 2, 3, 6) and the dequantized position (the default tag) on `p`.
+// LOCAL-CHANGE (infinite-theater-3d).
+func lireValeurDeProprieteGardee(br *Lecteur, etiquette uint64, p *lecture.ProprieteDEvenement) bool {
+	switch etiquette {
+	case 1, 2, 3, 6:
+		p.Valeur = uint32(br.ReadBits(32)) //nolint:gosec // R(32)
+		return true
+	case 0, 4, 5:
+		return lireValeurDePropriete(br, etiquette)
+	}
+	// The played region's tables, as the detonations read theirs (vue_a_charges_armes.go): with the
+	// profile's, f5454b2a's pings landed 20 units above the floor (2026-11-27).
+	pos, _ := lireE494Sur(br, niveauPosition, br.vueA.positions)
+	p.X, p.Y, p.Z, p.Position = dequantPositionDeMessageSur(pos, br.vueA.positions)
+	return true
+}
+
+// evenementCourt is the read `PlayerGameEventSmall`: its header, text bag, properties and
+// recipients. LOCAL-CHANGE (infinite-theater-3d).
+func evenementCourt(e enTeteDEvenementDeJeu, masque uint32, props []lecture.ProprieteDEvenement) lecture.EvenementCourt {
+	out := lecture.EvenementCourt{
+		Type: e.typ, Texte: uint32(e.texte.Nom), TextePresent: e.texte.Present, Destinataires: masque, //nolint:gosec // R(32)
+		Proprietes: append([]lecture.ProprieteDEvenement(nil), props...),
+	}
+	for _, en := range e.texte.Entrees {
+		out.Entrees = append(out.Entrees, lecture.EntreeDEvenement{SousType: uint8(en.SousType), Valeur: en.Valeur, AValeur: en.AValeur}) //nolint:gosec // R(3)
+	}
+	return out
 }
 
 // lireValeurDePropriete porte `FUN_14080eff0` : la valeur d une propriete selon son etiquette.

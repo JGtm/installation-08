@@ -41,6 +41,7 @@ export function Export3dChoice({
     fp: t.cameraFirst,
     tp: t.cameraThird,
     free: t.exportCameraFreeFixed,
+    orbit: t.cameraOrbit,
   }
   return (
     <>
@@ -95,7 +96,9 @@ export function Export3dChoice({
               ))}
             </select>
           </label>
-          {!threeDOnly && <label className="mt-3 flex cursor-pointer items-center gap-2 text-[12.5px] text-foreground">
+          {/* The 3D view's own corner minimap (`topDownMinimap3d`), drawn by the scene into each frame:
+              offered on the 3D-only dialog too (it was hidden and forced off there, so no export had it). */}
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-[12.5px] text-foreground">
             <input
               type="checkbox"
               checked={choice.minimap}
@@ -103,7 +106,7 @@ export function Export3dChoice({
               className={RADIO}
             />
             {t.exportMinimap}
-          </label>}
+          </label>
           <label className="mt-3 flex cursor-pointer items-center gap-2 text-[12.5px] text-foreground">
             <input
               type="checkbox"

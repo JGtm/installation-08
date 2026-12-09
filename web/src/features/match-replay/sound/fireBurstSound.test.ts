@@ -49,4 +49,25 @@ describe('fireBurstSoundEvents', () => {
     for (const e of own) expect(e.gainDb).toBeUndefined()
     for (const e of other) expect(e.gainDb).toBe(OTHER_SHOOTER_GAIN_DB)
   })
+
+  it("another shooter's burst with no life at its start stays silent, never unplaced (the first-person path)", () => {
+    // B's life starts after the burst: no place for it. An unplaced event is the followed
+    // player's own to withGameShots (`own = !e.at`), so it must not be emitted.
+    const d = doc({
+      tracks: [
+        { slot: 1, team: 0, xuid: 'A', startFrame: 0, endFrame: 60, points: [{ t: 0, x: 0, y: 0, h: 0 }] },
+        { slot: 2, team: 1, xuid: 'B', startFrame: 30, endFrame: 60, points: [{ t: 30, x: 10, y: 0, h: 0 }] },
+      ],
+    })
+    for (const followed of ['A', null]) {
+      const events = fireBurstSoundEvents(d, stemOf, followed)
+      const unplaced = events.filter((e) => e.at === undefined)
+      expect(unplaced.every((e) => e.gainDb === undefined)).toBe(true)
+      expect(events.some((e) => e.at === undefined && e.gainDb === OTHER_SHOOTER_GAIN_DB)).toBe(false)
+    }
+    // Without a followed player nothing is "own": only A's placed burst sounds, B's lifeless one not.
+    const all = fireBurstSoundEvents(d, stemOf, null)
+    expect(all.length).toBeGreaterThan(0)
+    expect(all.every((e) => e.at !== undefined)).toBe(true)
+  })
 })

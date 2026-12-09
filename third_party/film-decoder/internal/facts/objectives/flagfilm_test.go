@@ -48,7 +48,7 @@ func TestFlagFilmVerdictSurCorpusMesure(t *testing.T) {
 	for _, c := range cas {
 		s := FlagFilmSignals{Bursts: c.bursts, Captures: c.captures, Steals: c.steals, Grabs: c.grabs}
 		want := c.mode == ObjectiveTypeFlag
-		if got := s.IsFlagFilm(); got != want {
+		if got := s.SignalsAgree(); got != want {
 			t.Errorf("%s (mode %q) : verdict %v, attendu %v — signaux %+v", c.film, c.mode, got, want, s)
 		}
 		if want {
@@ -76,7 +76,7 @@ func TestFlagFilmSignalsFromCompteCeQuIlDoit(t *testing.T) {
 	if got != want {
 		t.Errorf("signaux %+v, attendu %+v", got, want)
 	}
-	if !got.IsFlagFilm() {
+	if !got.SignalsAgree() {
 		t.Error("verdict negatif sur des signaux qui tiennent la regle")
 	}
 }
@@ -88,7 +88,7 @@ func TestFlagFilmSignalsFromCompteCeQuIlDoit(t *testing.T) {
 // dise, et le corpus gele ci-dessus continuerait de passer.
 func TestFlagFilmVerdictRefuseChaqueClause(t *testing.T) {
 	base := FlagFilmSignals{Bursts: 3, Captures: 3, Steals: 5, Grabs: 14}
-	if !base.IsFlagFilm() {
+	if !base.SignalsAgree() {
 		t.Fatalf("les signaux de reference %+v devraient tenir la regle", base)
 	}
 	for nom, s := range map[string]FlagFilmSignals{
@@ -97,7 +97,7 @@ func TestFlagFilmVerdictRefuseChaqueClause(t *testing.T) {
 		"plus de captures que de bursts": {Bursts: 2, Captures: 6, Steals: 5, Grabs: 14},
 		"aucun vol":                      {Bursts: 3, Captures: 3, Steals: 0, Grabs: 14},
 	} {
-		if s.IsFlagFilm() {
+		if s.SignalsAgree() {
 			t.Errorf("%s : verdict POSITIF sur %+v", nom, s)
 		}
 	}

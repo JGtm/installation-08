@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"time"
 
@@ -40,6 +41,10 @@ type Options struct {
 	GameRoot string
 	// DataDir is the data directory; the library lands in <DataDir>/first-person.
 	DataDir string
+	// Only: when non-empty, only the weapons whose key is in it get a rig (the ranked-only
+	// setup build); everything else in Build (arms, textures, index) runs as now, and the
+	// index is marked partial.
+	Only []string
 }
 
 // Result summarizes a library build.
@@ -108,6 +113,18 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 		slog.WarnContext(ctx, "ekur stamp could not be read", "err", err)
 	}
 	weapons, withoutFP := a.ArmesPremierePersonne()
+	if len(opts.Only) > 0 {
+		var partial bool
+		weapons, partial = filterRoster(weapons, opts.Only)
+		idx.Partial = partial
+	}
+	// The region each weapon's sight draws on its model (the Bandit Evo's Holopoint), before any rig
+	// is built; it is part of the rig's identity, so the Evo and the M392 get their own rigs.
+	ids := make([]uint32, 0, len(weapons))
+	for _, w := range weapons {
+		ids = append(ids, w.Arme)
+	}
+	weaponicons.ForceSightRegions(ctx, a, ids)
 	// The rigs are the bulk of the library build; report them per unit through the runner's
 	// reporter (nil out of band), leaving the tail (arms, index) to the runner's own 1 on success.
 	rep := meshjobs.ProgressFromContext(ctx)
@@ -123,10 +140,11 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	// priority order below: a weapon the viewer is waiting on (meshjobs.PriorityFromContext,
 	// set by Prioritize when a match's weapon or rig request 404s) is only reached sooner by a
 	// worker, never recorded differently.
+	memo := &rigMemo{entry: map[cleFull]*rigInFlight{}}
 	outcomes := make([]rigOutcome, total)
 	keyOf := func(i int) string { return fmt.Sprintf("%08x", weapons[i].Arme) }
 	order := parallel.PriorityOrder(total, keyOf, meshjobs.PriorityFromContext(ctx))
-	buildErr := parallel.Run(ctx, order, parallel.Workers(), func(done int) {
+	buildErr := parallel.Run(ctx, order, rigPoolSize(ctx), func(done int) {
 		if rep != nil {
 			rep.Report(0.85*float64(done)/float64(total), fmt.Sprintf("%d/%d", done, total))
 		}
@@ -134,7 +152,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 		s := weapons[i]
 		key := keyOf(i)
 		announce("building first-person rig " + key)
-		file, rig, err := buildRig(ctx, a, s, key, dir, dep, coats)
+		file, rig, err := buildRig(ctx, a, s, key, dir, dep, coats, memo)
 		if err != nil {
 			reason := "error"
 			if errors.Is(err, himap.ErrSansPremierePersonne) {
@@ -147,7 +165,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 			outcomes[i] = rigOutcome{key: key, failed: true, reason: reason}
 			return nil
 		}
-		outcomes[i] = rigOutcome{key: key, file: file, rig: rig, markers: effectMarkers(ctx, a, s), magazine: magazineSize(a, s)}
+		outcomes[i] = rigOutcome{key: key, file: file, rig: rig, markers: effectMarkers(ctx, a, s), magazine: magazineSize(a, s), heat: weaponHeat(a, s)}
 		return nil
 	})
 	if buildErr != nil {
@@ -159,7 +177,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 			res.Skipped++
 			continue
 		}
-		idx.Weapons = append(idx.Weapons, WeaponEntry{Weapon: o.key, File: o.file, EffectMarkers: o.markers, Magazine: o.magazine})
+		idx.Weapons = append(idx.Weapons, WeaponEntry{Weapon: o.key, File: o.file, EffectMarkers: o.markers, Magazine: o.magazine, Heat: o.heat})
 		if !seenFile[o.file] {
 			seenFile[o.file] = true
 			idx.Rigs = append(idx.Rigs, o.rig)
@@ -214,6 +232,24 @@ func ResolveModule(ctx context.Context, opts Options) (string, string, error) {
 	return gameRoot, module, nil
 }
 
+// filterRoster keeps the weapons of the game's roster whose key is in only (in roster
+// order); an only key with no roster weapon is ignored. partial is true when only filtered
+// the roster down (the build's index is then marked partial: the rest of the roster's rigs
+// are due from the full build).
+func filterRoster(roster []himap.SourcesArme, only []string) (kept []himap.SourcesArme, partial bool) {
+	set := make(map[string]bool, len(only))
+	for _, k := range only {
+		set[k] = true
+	}
+	kept = make([]himap.SourcesArme, 0, len(only))
+	for _, w := range roster {
+		if set[fmt.Sprintf("%08x", w.Arme)] {
+			kept = append(kept, w)
+		}
+	}
+	return kept, len(kept) < len(roster)
+}
+
 // rigOutcome is one weapon's result from the parallel build pool: either a written rig
 // (file, rig, markers) or a failure (reason), keyed by the weapon's key for the merge that
 // follows the pool.
@@ -223,8 +259,21 @@ type rigOutcome struct {
 	rig      Rig
 	markers  []EffectMarker
 	magazine int
+	heat     *HeatRules
 	failed   bool
 	reason   string
+}
+
+func weaponHeat(a *himap.Arsenal, s himap.SourcesArme) *HeatRules {
+	raw, err := a.TagArme(s.Arme)
+	if err != nil {
+		return nil
+	}
+	r, ok := ReadWeaponHeat(raw)
+	if !ok || (r.OverheatedThreshold == 0 && r.HeatPerShot == 0) {
+		return nil
+	}
+	return &r
 }
 
 // magazineSize reads the rounds the weapon's first magazine holds loaded; 0 without a magazine or
@@ -241,24 +290,50 @@ func magazineSize(a *himap.Arsenal, s himap.SourcesArme) int {
 	return n
 }
 
+// rigPoolSize bounds the rig pool to the cores the process may use: it starts from
+// parallel.WorkersFor(ctx) (every logical core, capped by any context worker cap the build
+// runs under) and lowers it to GOMAXPROCS when that is smaller, which oversubscribes a
+// process run on fewer cores (the app lowers GOMAXPROCS while the libraries build).
+func rigPoolSize(ctx context.Context) int {
+	n := parallel.WorkersFor(ctx)
+	if g := runtime.GOMAXPROCS(0); g > 0 && g < n {
+		n = g
+	}
+	return n
+}
+
 // buildRig writes one weapon's rig (sharing a file by content digest when already written
 // in this run, or already on disk from a previous run) and returns its file name and index
 // entry. The file name is the content digest of the written rig, so the same index is
-// rebuilt over the same files on a resume.
+// rebuilt over the same files on a resume. memo carries the rigs already read in this run:
+// a weapon on a rig another weapon read takes it from there.
 func buildRig(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme, key, dir string, dep *depot,
-	coats *spartanpieces.CoatingWork) (string, Rig, error) {
-	r, err := a.RigPremierePersonne(ctx, s.Arme, nil)
+	coats *spartanpieces.CoatingWork, memo *rigMemo) (string, Rig, error) {
+	// The rig key must name what the rig read actually draws: the weapon's resolved model,
+	// not just its mode (two weapons on the same mode and graph can carry different models).
+	modeleID, err := a.ModeleArmePremierePersonne(ctx, s)
 	if err != nil {
 		return "", Rig{}, err
 	}
+	r, err := memo.get(rigKey{mode: s.Mode, graphe: s.Graphe, modele: modeleID}, func() (*himap.RigPremierePersonne, error) {
+		return a.RigPremierePersonne(ctx, s.Arme, nil)
+	})
+	if err != nil {
+		return "", Rig{}, err
+	}
+	// The shared rig is read-only from here: the encode mutates the mesh's export state
+	// (the surface flags the coating work sets between its passes, the relief-only
+	// triangles the GLB writer retires) and embeds this weapon's own key in the GLB's
+	// extras, so the weapon encodes its own clone of the shared model.
+	modele := r.Modele.ClonePourExport()
 	extras := map[string]any{"model": "first-person-rig", "weapon": key, axesGLBKey: axesGLB}
 	// The vendored reader writes the arms raw and bakes the weapon; the weapon's styled
 	// hard surfaces are written raw and styled too (marked rigWeapon, so the viewer tells
 	// them from the arms), so the held gun takes its player's coating like the
 	// third-person model.
-	painted, err := coats.PaintableGLB(ctx, r.Modele.Maillage, func() ([]byte, error) {
+	painted, err := coats.PaintableGLB(ctx, modele.Maillage, func() ([]byte, error) {
 		var buf bytes.Buffer
-		err := himap.EcritGLBPeauAnime(&buf, r.Modele, r.Clips, generatorLibrary, extras)
+		err := himap.EcritGLBPeauAnime(&buf, modele, r.Clips, generatorLibrary, extras)
 		return buf.Bytes(), err
 	}, func(extras map[string]any) { extras[RigWeaponKey] = true })
 	if err != nil {
@@ -328,37 +403,14 @@ func rigIndex(r *himap.RigPremierePersonne, file string) Rig {
 	return out
 }
 
-// effectMarkers reads the markers the weapon's idle effects emit at (the effects its attachments
-// scale by a weapon function, like the weapons library's idle_effects) and its barrel's firing
-// effect emits at (the library's shot_effects) on its first-person model:
+// effectMarkers reads the markers of the first-person model for idle and firing effects:
 // the rig carries that model's nodes as bones of the same name, and a bone's local frame is its
 // node's in GLB axes (the rig conjugates every node pose by the axis change). Never nil.
 func effectMarkers(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme) []EffectMarker {
 	out := []EffectMarker{}
-	raw, err := a.TagArme(s.Arme)
-	if err != nil {
-		return out
-	}
-	atts, err := weaponicons.ReadEffectAttachments(raw)
-	if err != nil {
-		return out
-	}
-	var effects []uint32
-	for _, at := range atts {
-		if at.PrimaryScale != 0 {
-			effects = append(effects, at.Effect)
-		}
-	}
-	// The barrel's firing effect plays at the weapon's markers too (the weapons library's
-	// shot_effects: the Shock Rifle's muzzle electricity at primary_trigger).
-	if shot, err := weaponicons.ReadBarrelShot(raw); err == nil && shot.FiringEffect != 0 {
-		effects = append(effects, shot.FiringEffect)
-	}
-	names := a.EmplacementsDesEffets(effects)
-	if len(names) == 0 {
-		return out
-	}
-	ms, err := a.MarqueursDuModele(s.Mode, names)
+	// Generator parts can name their own markers or fall back to the attachment marker.
+	// Index all model markers so both remain available on the rig.
+	ms, err := a.MarqueursDuModele(s.Mode, nil)
 	if err != nil {
 		slog.WarnContext(ctx, "first-person effect markers unreadable", "weapon", fmt.Sprintf("%08x", s.Arme), "err", err)
 		return out

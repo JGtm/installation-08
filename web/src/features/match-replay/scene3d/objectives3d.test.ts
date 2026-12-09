@@ -21,6 +21,7 @@ import type {
 } from '@/lib/replay/replayNormalize'
 
 import type { ObjectiveElementReady } from '../layers/objectivesLayer'
+import { zoneOwnershipOf } from './objectiveNavpointModel3d'
 import {
   bombExplosionsOf,
   bombPlaceAt,
@@ -32,7 +33,13 @@ import {
   prepareObjectives,
   sideInkOf,
   skullPlaceAt,
+  KOTH_ZONE_TYPE,
+  STRONGHOLD_ZONE_TYPE,
+  strongholdWallStateAt,
   zoneDisplayInkAt,
+  zoneGlyphOf,
+  zoneSpanAt,
+  zoneWallKind,
   type ZoneInks,
 } from './objectives3dModel'
 
@@ -50,12 +57,12 @@ const inks: ZoneInks = {
 function zone(over: Partial<ObjectiveElementReady> = {}): ObjectiveElementReady {
   return {
     role: 'zone', team: -1, x: 0, y: 0, z: 0, kind: 'zone', family: 'cylinder',
-    halfX: 0, halfY: 0, radius: 2, fwd: { x: 1, y: 0 }, ...over,
+    halfX: 0, halfY: 0, radius: 2, fwd: { x: 1, y: 0 }, upZ: 0, downZ: 0, typeId: 0, ...over,
   }
 }
 
 const MARKER: ObjectiveElementReady = {
-  role: 'flag_spawn', team: 0, x: 3, y: 3, z: 0, kind: 'marker', halfX: 0, halfY: 0, radius: 0, fwd: { x: 1, y: 0 },
+  role: 'flag_spawn', team: 0, x: 3, y: 3, z: 0, kind: 'marker', halfX: 0, halfY: 0, radius: 0, fwd: { x: 1, y: 0 }, upZ: 0, downZ: 0, typeId: 0,
 }
 
 function state(over: Partial<ReplayZoneStateReady> = {}): ReplayZoneStateReady {
@@ -92,6 +99,13 @@ describe('prepareObjectives', () => {
     const markers = [MARKER, delivery, other]
     expect(markersToDraw(markers, true)).toEqual([other])
     expect(markersToDraw(markers, false)).toEqual(markers)
+  })
+
+  it('the skull spawn never draws a pole', () => {
+    const spawn = { ...MARKER, role: 'oddball_spawn' }
+    const other = { ...MARKER, role: 'bomb_spawn' }
+    expect(markersToDraw([spawn, other], false)).toEqual([other])
+    expect(markersToDraw([spawn, other], true)).toEqual([other])
   })
 
   it('an unjoinable catalog: no state', () => {
@@ -224,5 +238,114 @@ describe('visibility and color of 3D objectives', () => {
     expect(zoneDisplayInkAt(stronghold, 15, inks)).toBe(ENEMY)
     expect(zoneDisplayInkAt(stronghold, 25, inks)).toBeNull()
     expect(zoneDisplayInkAt(prep('zone', null), 5, inks)).toBeNull()
+  })
+})
+
+describe("the zone's game wall", () => {
+  it("is chosen by the zone object's type, not its role", () => {
+    expect(zoneWallKind(zone({ role: 'zone', typeId: KOTH_ZONE_TYPE }))).toBe('hill')
+    expect(zoneWallKind(zone({ role: 'hill', typeId: STRONGHOLD_ZONE_TYPE }))).toBe('stronghold')
+    expect(zoneWallKind(zone({ role: 'hill', typeId: 850884602 }))).toBe('flat') // Total Control Zone
+    expect(zoneWallKind(zone({ role: 'hill', typeId: 0 }))).toBe('flat') // an older server
+  })
+
+  it('maps the zone state to the Strongholds wall inputs (neutral, capturing, captured)', () => {
+    const st = state({
+      spans: [{ t0: 0, t1: 9, owner: null, active: false }, { t0: 10, t1: 29, owner: 0, active: false }],
+      gauge: [],
+      gaugeRamps: [{ t0: 4, t1: 9, capturingTeam: 0 }, { t0: 20, t1: 24, capturingTeam: 1 }],
+    })
+    const z = prepareObjectives([zone({ role: 'zone', typeId: STRONGHOLD_ZONE_TYPE })], zoneDoc([st], 1)).zones[0]
+    expect(strongholdWallStateAt(z, 2, inks, 0)).toEqual({ team: null, opposing: null, neutralCapturing: 0, capturingCaptured: 0, capturedContested: 0 })
+    // The ramp holds `holdFrames` past its end, as the 2D's staircase.
+    expect(strongholdWallStateAt(z, 6, inks, 0)).toEqual({ team: ALLY, opposing: null, neutralCapturing: 1, capturingCaptured: 0, capturedContested: 0 })
+    expect(strongholdWallStateAt(z, 15, inks, 0)).toEqual({ team: ALLY, opposing: null, neutralCapturing: 1, capturingCaptured: 1, capturedContested: 0 })
+    // A ramp by the other side on a held zone is not the game's contested: the owner still shows.
+    expect(strongholdWallStateAt(z, 22, inks, 0)).toEqual({ team: ALLY, opposing: null, neutralCapturing: 1, capturingCaptured: 1, capturedContested: 0 })
+    // No measured state: no wall.
+    expect(strongholdWallStateAt(z, 40, inks, 0)).toBeNull()
+  })
+
+  /**
+   * Live Fire Strongholds 19628ee2, zone B (its served zoneStates): Cobra (team 1) holds it while
+   * Eagle (team 0) captures it (ramp capturingTeam 0), then Eagle holds it under a ramp naming
+   * Cobra over its whole ownership. The wall's color must be the waypoint's owner color in both,
+   * with personal colors (ally/enemy relative to the followed player) and with broadcast's
+   * observer colors (each team keeps its plate color: the ally slot carries the followed team's).
+   */
+  describe('takes the waypoint owner color (19628ee2 zone B)', () => {
+    const st = state({
+      spans: [{ t0: 4741, t1: 5836, owner: 1, active: false }, { t0: 5837, t1: 6720, owner: 0, active: false }],
+      gauge: [],
+      gaugeRamps: [{ t0: 5536, t1: 5836, capturingTeam: 0 }, { t0: 5839, t1: 6719, capturingTeam: 1 }],
+    })
+    const z = prepareObjectives([zone({ role: 'strongholds_zone', typeId: STRONGHOLD_ZONE_TYPE })], zoneDoc([st], 1)).zones[0]
+    const EAGLE_PLATE = 'ink-magenta'
+    const COBRA_PLATE = 'ink-blue'
+    const side = (allyTeam: number) => (t: number | null | undefined) => (t == null || t < 0 ? null : t === allyTeam)
+    const modes: [string, (team: number | null | undefined) => boolean | null, (ally: boolean) => string][] = [
+      // Personal colors, following an Eagle player: Eagle is ally.
+      ['personal, following Eagle', side(0), (ally) => (ally ? ALLY : ENEMY)],
+      // Personal colors, following a Cobra player: Cobra is ally.
+      ['personal, following Cobra', side(1), (ally) => (ally ? ALLY : ENEMY)],
+      // Observer colors, following Eagle: the ally slot carries Eagle's plate.
+      ['observer, following Eagle', side(0), (ally) => (ally ? EAGLE_PLATE : COBRA_PLATE)],
+      // Observer colors, following Cobra: the ally slot carries Cobra's plate.
+      ['observer, following Cobra', side(1), (ally) => (ally ? COBRA_PLATE : EAGLE_PLATE)],
+    ]
+    for (const [name, ofTeam, teamWorldOf] of modes) {
+      it(name, () => {
+        const k: ZoneInks = { inkOf: sideInkOf({ ofTeam }, teamWorldOf), neutral: NEUTRAL }
+        // The waypoint's ink for the owner: its ownership's slot (`zoneOwnershipOf`, friendly or enemy).
+        const waypointInk = (owner: number) => teamWorldOf(zoneOwnershipOf(owner, ofTeam) === 'friendly')
+        // 3:08.6 (frame 5715): Cobra holds B, Eagle is capturing it.
+        expect(strongholdWallStateAt(z, 5715, k, 0)?.team).toBe(waypointInk(1))
+        expect(strongholdWallStateAt(z, 5715, k, 0)?.capturedContested).toBe(0)
+        // After Eagle's capture.
+        expect(strongholdWallStateAt(z, 6000, k, 0)?.team).toBe(waypointInk(0))
+        expect(strongholdWallStateAt(z, 6000, k, 0)?.capturedContested).toBe(0)
+        // The flat or hill wall's ink (`zoneDisplayInkAt`) is the same owner color.
+        expect(zoneDisplayInkAt(z, 5715, k)).toBe(waypointInk(1))
+        expect(zoneDisplayInkAt(z, 6000, k)).toBe(waypointInk(0))
+      })
+    }
+    it('the observer case reads as the plates: Cobra blue, then Eagle magenta', () => {
+      const k: ZoneInks = { inkOf: sideInkOf({ ofTeam: side(0) },(ally) => (ally ? EAGLE_PLATE : COBRA_PLATE)), neutral: NEUTRAL }
+      expect(strongholdWallStateAt(z, 5715, k, 0)).toEqual({ team: COBRA_PLATE, opposing: null, neutralCapturing: 1, capturingCaptured: 1, capturedContested: 0 })
+      expect(strongholdWallStateAt(z, 6000, k, 0)).toEqual({ team: EAGLE_PLATE, opposing: null, neutralCapturing: 1, capturingCaptured: 1, capturedContested: 0 })
+    })
+  })
+
+  it('never names a pusher the film does not: an unnamed ramp on a held zone stays captured', () => {
+    const st = state({ spans: [{ t0: 0, t1: 9, owner: 1, active: false }], gauge: [], gaugeRamps: [{ t0: 0, t1: 9 }] })
+    const z = prepareObjectives([zone({ typeId: STRONGHOLD_ZONE_TYPE })], zoneDoc([st], 1)).zones[0]
+    expect(strongholdWallStateAt(z, 5, inks, 0)).toEqual({ team: ENEMY, opposing: null, neutralCapturing: 1, capturingCaptured: 1, capturedContested: 0 })
+  })
+})
+
+describe('zone waypoints on a Strongholds film', () => {
+  // Live Fire Strongholds 19628ee2's served zones: three strongholds_zone, Stronghold Capture Zones.
+  const zones = [
+    zone({ role: 'strongholds_zone', typeId: STRONGHOLD_ZONE_TYPE, family: 'box', x: -2.4, y: 30.2 }),
+    zone({ role: 'strongholds_zone', typeId: STRONGHOLD_ZONE_TYPE, x: 13.2, y: 21.4 }),
+    zone({ role: 'strongholds_zone', typeId: STRONGHOLD_ZONE_TYPE, family: 'box', x: 22, y: 37.4 }),
+  ]
+
+  it('gives each lettered zone its control point and its owner from the zone state', () => {
+    const states = [0, 1, 2].map((ref) => state({ zoneRef: ref, letterRank: ref, spans: [{ t0: 0, t1: 99, owner: ref === 1 ? 0 : null, active: false }] }))
+    const p = prepareObjectives(zones, zoneDoc(states, 3))
+    expect(p.zones.map(zoneGlyphOf)).toEqual(['a', 'b', 'c'])
+    expect(p.zones.map((z) => zoneSpanAt(z, 50)?.owner ?? null)).toEqual([null, 0, null])
+  })
+
+  it('has no waypoint where the document publishes no zone state (19628ee2: catalog 3, no zoneStates)', () => {
+    const p = prepareObjectives(zones, zoneDoc([], 3))
+    expect(p.zones.map((z) => z.letter)).toEqual([null, null, null])
+    expect(p.zones.map(zoneGlyphOf)).toEqual([null, null, null])
+    expect(p.zones.map((z) => zoneSpanAt(z, 50))).toEqual([null, null, null])
+  })
+
+  it('a hill is the koth control point', () => {
+    expect(zoneGlyphOf({ e: zone({ role: 'hill', typeId: KOTH_ZONE_TYPE }), letter: null })).toBe('koth')
   })
 })

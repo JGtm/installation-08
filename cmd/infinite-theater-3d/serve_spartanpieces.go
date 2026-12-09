@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
@@ -64,7 +63,7 @@ func (h serverHandlers) handleSpartanPiecesFile(w http.ResponseWriter, r *http.R
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", spartanpieces.FileType(name))
-	http.ServeContent(w, r, name, time.Time{}, f)
+	serveLibraryContent(w, r, name, info, f)
 }
 
 // handleSpartanPiecesBuild answers POST /api/spartan-pieces/build: it starts

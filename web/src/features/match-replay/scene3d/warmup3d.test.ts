@@ -4,7 +4,36 @@ import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.
 import type { Avatar } from './avatar3d'
 import { Outline3d } from './outline3d'
 import * as THREE from 'three'
-import { withCamouflage, withVisibleObjects, warmUp3d, texturesOf } from './warmup3d'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { passMaterials, shadowProxies, shadowVariantCasters, shadowVariants, withCamouflage, withVisibleObjects, warmDrawnOf, warmUp3d, texturesOf } from './warmup3d'
+import { warmDrawn } from './compileReady3d'
+
+it('shadowVariantCasters picks one drawable caster per shadow depth program', () => {
+  const scene = new THREE.Scene()
+  const plane = new THREE.Plane()
+  const map = new THREE.Texture()
+  const caster = (m: THREE.Material) => { const o = new THREE.Mesh(new THREE.BufferGeometry(), m); o.castShadow = true; return o }
+  const plain = [caster(new THREE.MeshStandardMaterial()), caster(new THREE.MeshStandardMaterial())]
+  const mapped = caster(new THREE.MeshStandardMaterial({ map }))
+  const mappedCut = [caster(new THREE.MeshStandardMaterial({ map, clippingPlanes: [plane] })), caster(new THREE.MeshStandardMaterial({ map, clippingPlanes: [plane] }))]
+  const noCast = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ alphaTest: 0.5, map }))
+  const hidden = new THREE.Group()
+  hidden.visible = false
+  hidden.add(caster(new THREE.MeshStandardMaterial({ alphaMap: map, alphaTest: 0.5 })))
+  scene.add(...plain, mapped, ...mappedCut, noCast, hidden)
+  expect(shadowVariantCasters(scene)).toEqual([plain[0], mapped, mappedCut[0]])
+  // The hidden group's kind (alpha-tested on an alpha map) is drawn through a proxy, then taken out.
+  const { hidden: only } = shadowVariants(scene)
+  expect(only).toEqual([hidden.children[0]])
+  hidden.position.set(5, 0, 0)
+  const before = scene.children.length
+  const remove = shadowProxies(scene, only)
+  const proxy = scene.children.at(-1) as THREE.Mesh
+  expect([proxy.visible, proxy.castShadow, proxy.frustumCulled, proxy.material]).toEqual([true, true, false, (only[0] as THREE.Mesh).material])
+  expect(new THREE.Vector3().setFromMatrixPosition(proxy.matrix).x).toBe(5)
+  remove()
+  expect(scene.children.length).toBe(before)
+})
 
 it('restores visibility and culling even if the render fails', () => {
   const parent = new THREE.Group()
@@ -64,7 +93,8 @@ it('cloaks the real materials and restores their state even if the render fails'
   const b = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.3 })
   expect(() => withCamouflage([[a, b]], () => {
     expect(a.transparent && b.transparent).toBe(true)
-    expect(a.opacity).toBeCloseTo(0.54)
+    // Camo's opacity times the material's own (as the first-person rig's glass, camouflageRig3d).
+    expect(a.opacity).toBeCloseTo(0.7 * 0.54)
     throw new Error('render')
   })).toThrow('render')
   expect([a.transparent, a.opacity, a.depthWrite]).toEqual([false, 0.7, false])
@@ -82,7 +112,7 @@ it('restores the target and the shadows after a compositor failure', async () =>
   const renderer = {
     getRenderTarget: () => active,
     setRenderTarget: (v: THREE.WebGLRenderTarget | null) => { active = v },
-    compileAsync: async () => {}, initTexture: () => {}, shadowMap: { needsUpdate: false },
+    compile: () => new Set(), properties: { get: () => ({}) }, initTexture: () => {}, shadowMap: { needsUpdate: false },
   } as unknown as THREE.WebGLRenderer
   const outline = new Outline3d(new THREE.PerspectiveCamera())
   let calls = 0
@@ -105,4 +135,113 @@ it('restores the target and the shadows after a compositor failure', async () =>
     expect(material.transparent).toBe(false)
     expect(outline.subjectsOf()).toEqual([])
   } finally { warn.mockRestore(); outline.dispose(); target.dispose(); readBuffer.dispose() }
+})
+
+it('draws the warmup passes only once the parallel compiles are done', async () => {
+  const scene = new THREE.Scene()
+  const root = new THREE.Group()
+  scene.add(root)
+  const readBuffer = new THREE.WebGLRenderTarget()
+  let compiled = false
+  const finish = (): void => { compiled = true }
+  const order: string[] = []
+  const renderer = {
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    compile: () => new Set([new THREE.MeshBasicMaterial()]),
+    properties: { get: () => ({ currentProgram: { isReady: () => compiled } }) },
+    initTexture: () => {}, shadowMap: { needsUpdate: false },
+  } as unknown as THREE.WebGLRenderer
+  const outline = new Outline3d(new THREE.PerspectiveCamera())
+  const composer = { readBuffer, render: () => { order.push(compiled ? 'after' : 'before') } } as unknown as EffectComposer
+  try {
+    const warm = warmUp3d(renderer, scene, new THREE.PerspectiveCamera(), { roots: [root], detaches: [], composer, outline, avatars: [] })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(order).toEqual([])
+    finish()
+    await warm
+    expect(order).toEqual(['after', 'after'])
+  } finally { outline.dispose(); readBuffer.dispose() }
+})
+
+it("compiles the players' materials under the level probe too when its size differs, then gives each its own back", async () => {
+  const scene = new THREE.Scene()
+  const root = new THREE.Group()
+  const captured = new THREE.Texture()
+  const armor = new THREE.MeshStandardMaterial({ envMap: captured })
+  const bare = new THREE.MeshStandardMaterial()
+  root.add(new THREE.Mesh(new THREE.BufferGeometry(), armor), new THREE.Mesh(new THREE.BufferGeometry(), bare))
+  scene.add(root)
+  const level = new THREE.Texture()
+  const readBuffer = new THREE.WebGLRenderTarget()
+  const seen: (THREE.Texture | null)[][] = []
+  const renderer = {
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    compile: () => { seen.push([armor.envMap, bare.envMap]); return new Set([new THREE.MeshBasicMaterial()]) },
+    properties: { get: () => ({ currentProgram: { isReady: () => true } }) },
+    initTexture: () => {}, shadowMap: { needsUpdate: false },
+  } as unknown as THREE.WebGLRenderer
+  const outline = new Outline3d(new THREE.PerspectiveCamera())
+  const composer = { readBuffer, render: () => {} } as unknown as EffectComposer
+  try {
+    await warmUp3d(renderer, scene, new THREE.PerspectiveCamera(), { roots: [root], detaches: [], composer, outline, avatars: [], playerReflection: level })
+    expect(seen).toContainEqual([captured, null])
+    expect(seen).toContainEqual([level, level])
+    expect([armor.envMap, bare.envMap]).toEqual([captured, null])
+  } finally { outline.dispose(); readBuffer.dispose() }
+})
+
+it('draws the scene\'s empty effect pools once, at one degenerate instance, and puts them back', async () => {
+  const scene = new THREE.Scene()
+  const quad = new THREE.PlaneGeometry(1, 1)
+  const particles = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial(), 8)
+  particles.count = 0
+  particles.visible = false
+  const g = new THREE.InstancedBufferGeometry()
+  g.setAttribute('position', quad.getAttribute('position'))
+  g.instanceCount = 0
+  const generator = new THREE.Mesh(g, new THREE.MeshBasicMaterial())
+  generator.visible = false
+  const other = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial(), 4)
+  other.count = 0 // not a pool: left alone
+  const holder = new THREE.Group()
+  holder.add(particles, generator)
+  scene.add(holder, other)
+  warmDrawn.add(particles)
+  warmDrawn.add(generator)
+  const readBuffer = new THREE.WebGLRenderTarget()
+  const renderer = {
+    getRenderTarget: () => null, setRenderTarget: () => {},
+    compile: () => new Set(), properties: { get: () => ({}) }, initTexture: () => {}, shadowMap: { needsUpdate: false },
+  } as unknown as THREE.WebGLRenderer
+  const outline = new Outline3d(new THREE.PerspectiveCamera())
+  const seen: unknown[][] = []
+  const m = new THREE.Matrix4()
+  const composer = { readBuffer, render: () => {
+    particles.getMatrixAt(0, m)
+    seen.push([particles.visible, particles.count, m.determinant(), m.elements[0], generator.visible, g.instanceCount, other.count])
+  } } as unknown as EffectComposer
+  try {
+    await warmUp3d(renderer, scene, new THREE.PerspectiveCamera(), { roots: [], detaches: [], composer, outline, avatars: [] })
+    // The scene pass draws them; the camouflage pass after it does not need them again.
+    expect(seen[0]).toEqual([true, 1, 0, 0, true, 1, 0])
+    expect([particles.visible, particles.count, generator.visible, g.instanceCount]).toEqual([false, 0, false, 0])
+    expect(warmDrawnOf(scene)).toEqual([particles, generator])
+  } finally { outline.dispose(); readBuffer.dispose() }
+})
+
+describe('passMaterials', () => {
+  it("finds a pass's own materials, its quad's, and those in its arrays and plain objects, not the scene's", () => {
+    const own = new THREE.ShaderMaterial()
+    const quadMaterial = new THREE.ShaderMaterial()
+    const listed = new THREE.ShaderMaterial()
+    const nested = new THREE.ShaderMaterial()
+    const inScene = new THREE.MeshStandardMaterial()
+    const scene = new THREE.Scene()
+    scene.add(new THREE.Mesh(new THREE.BufferGeometry(), inScene))
+    const pass = { enabled: false, own, quad: new FullScreenQuad(quadMaterial), steps: [listed], parts: { blur: { nested } }, scene }
+    const found = passMaterials([pass])
+    expect(new Set(found)).toEqual(new Set([own, quadMaterial, listed, nested]))
+  })
 })

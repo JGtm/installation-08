@@ -200,6 +200,7 @@ var rolesByKey = map[string]string{
 	"hinf_frag_grenade":    "grenade",
 	"hinf_plasma_grenade":  "grenade",
 	"hinf_dynamo_grenade":  "grenade",
+	"hinf_spike_grenade":   "grenade",
 }
 
 // Labels returns the replay label catalog for Halo Infinite, built from the embedded

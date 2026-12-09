@@ -3,7 +3,9 @@
  * The 3D image is a 2D canvas the scene filled from its drawing buffer (`exportReadback3d`), valid until its next frame.
  * Both export formats use the same 960x540 logical layout at their respective pixel densities. */
 import type { CameraMode3d } from '../scene3d/replayScene3d'
+import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import type { ExportFormat } from './exportFormats'
+import type { NavMarkPainter } from './exportNavMarks'
 import type { ExportSubframe3d, ExportTag3d, Replay3DExportSource } from './replay3dExportStore'
 
 /** Options selected for a 3D export. */
@@ -65,6 +67,8 @@ export interface Paint3dDeps {
    * footage that gets graphics composited over it later.
    */
   clean?: boolean
+  /** The 3D view's navpoint markers (pads, objectives, pings; `exportNavMarks`), painted under the tags. Absent: none. */
+  navMarks?: NavMarkPainter | null
   /**
    * Motion blur: the subframes of file frame `index` (film frame `frame`), or null for a single
    * pose. Absent: every frame is a single pose. The tags, minimap and overlays are painted once
@@ -89,6 +93,7 @@ export function make3dPainter(d: Paint3dDeps): (frame: number, index?: number) =
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
     if (!d.clean) {
       ctx.setTransform(d.pixelRatio, 0, 0, d.pixelRatio, 0, 0)
+      d.navMarks?.paint(ctx, d.source.exportNavMarks?.() ?? [], d.pixelRatio, view.height)
       paintTags(ctx, d.source.exportTags(), d.pixelRatio, d)
       if (d.map2d) paintMinimap(ctx, d.map2d(frame), view, d.ink.background)
       d.overlay(ctx, view, frame)
@@ -141,6 +146,10 @@ export function paintTags(
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
   for (const tag of tags) {
+    if (tag.game) {
+      paintGameTag(ctx, tag, pixelRatio, s)
+      continue
+    }
     ctx.font = `${TAG_FONT_PX * s}px ${d.font}`
     const width = TAG_BORDER * s + 2 * TAG_PAD_X * s + ctx.measureText(tag.name).width
     const h = TAG_HEIGHT * s
@@ -158,4 +167,68 @@ export function paintTags(
     ctx.fillText(tag.name, x + TAG_BORDER * s + TAG_PAD_X * s, y + h / 2)
   }
   ctx.globalAlpha = 1
+}
+
+/** The game-look tag's text size and the marker under it, CSS px as on screen (`teamMarks3d`). */
+const GAME_TAG_FONT_PX = 13
+const GAME_MARK_TOP_PX = 11
+const GAME_MARK_PX = 13
+
+/**
+ * paintGameTag paints a player's tag as the 3D view draws it (`teamMarks3d`): the name in his team
+ * color with a thin dark outline, centered on the point, and the teammate marker (X, circled "!")
+ * under it.
+ */
+function paintGameTag(ctx: CanvasRenderingContext2D, tag: ExportTag3d, pixelRatio: number, s: number): void {
+  const x = tag.x / pixelRatio
+  const y = tag.y / pixelRatio
+  ctx.save()
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = 'rgba(0,0,0,0.85)'
+  if (tag.opacity > 0) {
+    ctx.globalAlpha = tag.opacity
+    ctx.font = `500 ${GAME_TAG_FONT_PX * s}px ${HUD_FONT_FAMILY}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineWidth = 2 * s
+    ctx.strokeText(tag.name, x, y)
+    ctx.fillStyle = tag.color
+    ctx.fillText(tag.name, x, y)
+  }
+  if (tag.mark) {
+    ctx.globalAlpha = 1
+    const u = (GAME_MARK_PX * s) / 16 // the marker's 16-unit viewBox
+    const cy = y + GAME_MARK_TOP_PX * s + 8 * u
+    if (tag.mark === 'dead') {
+      ctx.lineCap = 'square'
+      ctx.beginPath()
+      ctx.moveTo(x - 5 * u, cy - 5 * u), ctx.lineTo(x + 5 * u, cy + 5 * u)
+      ctx.moveTo(x + 5 * u, cy - 5 * u), ctx.lineTo(x - 5 * u, cy + 5 * u)
+      ctx.lineWidth = 4 * u
+      ctx.stroke()
+      ctx.strokeStyle = tag.color
+      ctx.lineWidth = 2.4 * u
+      ctx.stroke()
+    } else {
+      ctx.beginPath()
+      ctx.arc(x, cy, 7.4 * u, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(0,0,0,0.85)'
+      ctx.fill()
+      ctx.beginPath()
+      ctx.arc(x, cy, 6.6 * u, 0, Math.PI * 2)
+      ctx.fillStyle = tag.color
+      ctx.fill()
+      ctx.strokeStyle = '#fff'
+      ctx.lineCap = 'round'
+      ctx.lineWidth = 2 * u
+      ctx.beginPath()
+      ctx.moveTo(x, cy - 3.9 * u), ctx.lineTo(x, cy + 1.1 * u)
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(x, cy + 3.5 * u, 1.1 * u, 0, Math.PI * 2)
+      ctx.fillStyle = '#fff'
+      ctx.fill()
+    }
+  }
+  ctx.restore()
 }

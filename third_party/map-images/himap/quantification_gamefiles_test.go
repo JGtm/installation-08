@@ -34,7 +34,7 @@ func TestQuantificationDansLaBoite(t *testing.T) {
 	defer func() { _ = idx.Close() }()
 	sol := map[int]float64{}
 	debordantes := 0
-	ParcourtInstances(context.Background(), idx, bsp, func(m *Mesh, in Instance, decor, _ bool) {
+	ParcourtInstances(context.Background(), idx, bsp, false, func(m *Mesh, in Instance, decor, _ bool) {
 		if in.Index == 2900 {
 			if z := verticaleZ(m, in, [2]float64{15.2, 13.3}); len(z) > 0 {
 				sol[in.Index] = z[0]

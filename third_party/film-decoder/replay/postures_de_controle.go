@@ -12,7 +12,8 @@ package replay
 // # LA REGLE
 //
 // Une PRESSION du bouton d accroupi, posee sur la vie de son joueur a cet instant
-// (places_de_controle.go), est une GLISSADE si un sprint lu (`i57`) est actif, ou fini depuis au plus
+// (places_de_controle.go ; LOCAL-CHANGE: a defaut de place lue dans les tirs, le siege du roster),
+// est une GLISSADE si un sprint lu (`i57`) est actif, ou fini depuis au plus
 // [glissadeApresSprintMS] ; ou si la vie chute a la pression, a moins de [glissadeEnChuteApresSprintMS]
 // d un sprint, et touche le sol dans les [contactAuSolMaxMS] : la glissade commence alors au contact.
 // Sinon c est un ACCROUPI, de la pression au relachement.
@@ -93,10 +94,13 @@ type ControlStanceCoverage struct {
 	Jumps              int `json:"jumps"`
 	// SlideEnds compte les glissades par motif de fin : speed, jump, cap, lifeEnd.
 	SlideEnds map[string]int `json:"slideEnds,omitempty"`
+	// CommandsBySeat (LOCAL-CHANGE) : commandes rattachees au siege du roster faute de place lue
+	// dans les tirs (films sans tir), le repli tireur par le siege de la place.
+	CommandsBySeat int `json:"commandsBySeat"`
 	// Les pressions et impulsions ECARTEES, par raison : NoPlayer (l index n est tenu par aucun
-	// joueur lu a cet instant), NoLife (aucune vie publiee du joueur ne couvre l instant), InVehicle,
-	// NoPosition (aucune position du bipede a moins de 250 ms), ReadByComponent (la vie porte une
-	// posture lue ; pressions seulement).
+	// joueur lu NI par aucun siege du roster a cet instant), NoLife (aucune vie publiee du joueur
+	// ne couvre l instant), InVehicle, NoPosition (aucune position du bipede a moins de 250 ms),
+	// ReadByComponent (la vie porte une posture lue ; pressions seulement).
 	NoPlayer        int `json:"noPlayer"`
 	NoLife          int `json:"noLife"`
 	InVehicle       int `json:"inVehicle"`

@@ -113,3 +113,54 @@ func TestRemoveStaleTakesKeepsStagedTakes(t *testing.T) {
 		t.Errorf("the staged take was removed: %v", err)
 	}
 }
+
+// The hit and kill takes (hits.go) share the reload_ file names: a rebuild keeps them.
+func TestRemoveStaleTakesKeepsHitTakes(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg", "reload_00000003.ogg"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Manifest{Version: ManifestVersion, Hits: map[string]Hits{"2b1824d5": {
+		Hit:  []HitTake{{Take: Take{File: "reload_00000001.ogg"}}},
+		Kill: []HitTake{{Take: Take{File: "reload_00000002.ogg"}, DelayMs: 100}},
+	}}}
+	removed, err := removeStaleTakes(dir, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Errorf("removed %d takes, want 1", removed)
+	}
+	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("hit take %s was removed: %v", f, err)
+		}
+	}
+}
+
+func TestRemoveStaleTakesKeepsZoomTakes(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg", "reload_00000003.ogg", "reload_00000004.ogg"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Manifest{Version: ManifestVersion, Zoom: map[string]Zoom{"0a1992bc": {Levels: []ZoomLevel{
+		{In: []HitTake{{Take: Take{File: "reload_00000001.ogg"}}}, Out: []HitTake{{Take: Take{File: "reload_00000003.ogg"}}}},
+		{In: []HitTake{{Take: Take{File: "reload_00000002.ogg"}}}, Out: []HitTake{{Take: Take{File: "reload_00000003.ogg"}}}},
+	}}}}
+	removed, err := removeStaleTakes(dir, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Errorf("removed %d takes, want 1", removed)
+	}
+	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg", "reload_00000003.ogg"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("zoom take %s was removed: %v", f, err)
+		}
+	}
+}

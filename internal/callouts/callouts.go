@@ -30,7 +30,8 @@ import (
 )
 
 // Version is the cached set's shape version; a cached file of another version is rebuilt.
-const Version = 1
+// 2: each zone carries its location string id.
+const Version = 2
 
 // Sources of a set.
 const (
@@ -44,6 +45,8 @@ var ErrNoModule = errors.New("callouts: map module not installed")
 // Zone is one named area: its name and the prism it covers, in game world meters (the frame
 // of the replay tracks).
 type Zone struct {
+	// ID is the area's location string id: the id a ping's feed line names ("Enemy at <ID>").
+	ID uint32 `json:"id"`
 	EN string `json:"en"`
 	FR string `json:"fr,omitempty"`
 	// Polygon is the ground outline, [x, y] per vertex.
@@ -91,7 +94,7 @@ func zoneOf(id uint32, poly [][2]float64, bottom, top float64, lex Lexicon) (Zon
 	if en == "" || len(poly) < 3 || !(top > bottom) {
 		return Zone{}, false
 	}
-	z := Zone{EN: en, FR: names[himap.CodeLangueFR], ZBottom: cm(bottom), ZTop: cm(top), Polygon: make([][2]float64, len(poly))}
+	z := Zone{ID: id, EN: en, FR: names[himap.CodeLangueFR], ZBottom: cm(bottom), ZTop: cm(top), Polygon: make([][2]float64, len(poly))}
 	for i, p := range poly {
 		z.Polygon[i] = [2]float64{cm(p[0]), cm(p[1])}
 	}

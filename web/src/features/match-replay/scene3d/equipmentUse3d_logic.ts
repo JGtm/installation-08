@@ -55,6 +55,8 @@ export type EvadeDir = 'front' | 'back' | 'left' | 'right'
 export interface UseShot {
   frame: number
   action: string
+  /** The equipment family used (its gadget shows in hand during the clip, `heldEquipment3d`); absent for a thruster push. */
+  family?: string
 }
 
 /** One thruster push that plays a third-person dodge: its frame and its direction. */
@@ -110,10 +112,11 @@ export function firstPersonUses(
 ): Map<number, UseShot[]> {
   const out = new Map<number, UseShot[]>()
   for (const c of doc.carriedEquipment) {
-    const action = FP_USE_ACTION[doc.abilityLabels?.[String(c.r)]?.family ?? '']
-    if (action) for (const frame of c.uses) push(out, c.slot, { frame, action })
+    const family = doc.abilityLabels?.[String(c.r)]?.family ?? ''
+    const action = FP_USE_ACTION[family]
+    if (action) for (const frame of c.uses) push(out, c.slot, { frame, action, family })
   }
-  for (const g of doc.grappleLines) push(out, g.slot, { frame: g.t0, action: FP_GRAPPLE_FIRE_ACTION })
+  for (const g of doc.grappleLines) push(out, g.slot, { frame: g.t0, action: FP_GRAPPLE_FIRE_ACTION, family: 'grapple' })
   for (const [slot, list] of dodges) for (const d of list) push(out, slot, { frame: d.t, action: fpEvadeAction(d.dir) })
   for (const list of out.values()) list.sort((a, b) => a.frame - b.frame)
   return out

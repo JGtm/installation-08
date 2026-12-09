@@ -6,9 +6,11 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 
 import { LOOK3D_DEFAULT } from './look3d'
 import { buildPostFx } from './postFx3d'
+import { HudLightPass } from './hudLight3d'
 import { placeTag } from './nameTags3d'
 import { ReplayExportScene3d, exportStepSeconds } from './replayExportScene3d'
 import { ReplayScene3d } from './replayScene3d'
+import { listenerOfCamera } from './soundListener3d'
 
 /** A scene double that records the calls of an exported frame. */
 function sceneDouble() {
@@ -48,7 +50,7 @@ function sceneDouble() {
     setGlowClock: (s: number) => glow.push(s),
     action: { settle: () => calls.push('settle'), update: () => calls.push('effects') },
     lighting: { updateShadows: () => calls.push('shadows') },
-    post: { composer: { render: () => { drawn++; calls.push('render') }, setPixelRatio: () => {}, setSize: () => {} } },
+    post: { composer: { render: () => { drawn++; calls.push('render') }, setPixelRatio: () => {}, setSize: () => {} }, hudLight: { without: <T>(draw: () => T) => draw() } },
   }
   return { exported: new ReplayExportScene3d(scene as never), calls, steps, sky, glow, canvas, scene }
 }
@@ -129,6 +131,8 @@ describe('ReplayExportScene3d', () => {
       tagOpacity: 0,
       color: '#fff',
       feet: new THREE.Vector3(0, 0, z),
+      // A hidden marker (`makeMark`'s birth state): this test is about the name tags, not the marks.
+      mark: { obj: { visible: false }, kind: 'none' },
     })
     const players = [at('P8', '8', -8), at('P12', '12', -12), at('P15', '15', -15), at('PF', 'f', -15)]
     const avatars = new Map(players.map((p) => [p.xuid, p]))
@@ -200,6 +204,33 @@ describe('ReplayExportScene3d', () => {
     expect(sky[sky.length - 1]).toBeNull()
   })
 
+  it("draws the 3D view's own corner minimap into each frame exactly when the dialog asks for it", () => {
+    for (const minimap of [true, false, undefined]) {
+      const { exported, scene } = sceneDouble()
+      let drawn = 0
+      Object.assign(scene, { drawMinimap: () => drawn++ })
+      exported.beginExport({ width: 1920, height: 1080, camera: 'fp', pov: null, frame: 10, frameMs: 100 / 3 })
+      if (minimap !== undefined) exported.exportPicture({ minimap })
+      exported.exportFrame(10)
+      exported.exportFrame(11)
+      expect(drawn).toBe(minimap ? 2 : 0)
+      exported.endExport()
+    }
+  })
+
+  it('a second take of the scene (the sound listener track) cannot set or clear the picture options', () => {
+    const { exported, scene } = sceneDouble()
+    let drawn = 0
+    Object.assign(scene, { drawMinimap: () => drawn++ })
+    const setup = { width: 1920, height: 1080, camera: 'fp' as const, pov: null, frame: 10, frameMs: 100 / 3 }
+    exported.beginExport(setup)
+    exported.exportPicture({ minimap: true })
+    exported.beginExport(setup)
+    exported.exportFrame(10)
+    expect(drawn).toBe(1)
+    exported.endExport()
+  })
+
   it('exports the perspective view even from the top-down view, and gives the screen its view back', () => {
     const { exported, scene } = sceneDouble()
     scene.view = 'top'
@@ -216,6 +247,8 @@ describe('ReplayExportScene3d', () => {
     // The real compositor on a renderer double; every pass but the bloom is switched off so the
     // composer's own render loop runs without a GL context, and the bloom's draw is recorded.
     const drawnBloom = vi.spyOn(UnrealBloomPass.prototype, 'render').mockImplementation(() => {})
+    // The HUD light pass draws in the composer's first render (the warm-up links its program).
+    const drawnHudLight = vi.spyOn(HudLightPass.prototype, 'render').mockImplementation(() => {})
     const renderer = { getPixelRatio: () => 1, getRenderTarget: () => null, setRenderTarget: () => {}, info: { render: { calls: 0, triangles: 0 } } }
     const fx = buildPostFx(renderer as never, new THREE.Scene(), new THREE.PerspectiveCamera())
     try {
@@ -224,7 +257,7 @@ describe('ReplayExportScene3d', () => {
       const { exported, scene } = sceneDouble()
       Object.assign(scene, { post: fx })
       // The viewer's own `setLook` (ambient occlusion off: its pass needs a GL context).
-      const look = (bloom: boolean) => ReplayScene3d.prototype.setLook.call({ lighting: { setLook: () => {} }, post: fx } as never, { ...LOOK3D_DEFAULT, ambientOcclusion: false, bloom })
+      const look = (bloom: boolean) => ReplayScene3d.prototype.setLook.call({ lighting: { setLook: () => {}, setLevelHaze: () => {} }, post: fx, applyLevelGrade: () => fx.setLevelGrade(false), applyLevelSkyLight: () => {}, applyVolumetric: () => {}, applyLevelEffects: () => {} } as never, { ...LOOK3D_DEFAULT, ambientOcclusion: false, bloom })
       exported.exportFrame(10)
       expect(drawnBloom).toHaveBeenCalledTimes(1)
       look(false) // the drawer turns bloom off: the viewer's composer loses the pass, the file too
@@ -235,6 +268,7 @@ describe('ReplayExportScene3d', () => {
       exported.exportFrame(12)
       expect(drawnBloom).toHaveBeenCalledTimes(2)
     } finally {
+      drawnHudLight.mockRestore()
       fx.dispose()
     }
   })
@@ -356,8 +390,173 @@ describe('ReplayExportScene3d', () => {
     })
   })
 
+  describe('the game\'s auto exposure, metered per file frame on match time', () => {
+    /** The double with the auto hooks recording into the main call list too. */
+    function autoDouble() {
+      const d = sceneDouble()
+      const steps: [number, number][] = []
+      const record = (name: string) => () => d.calls.push(name)
+      Object.assign(d.scene, {
+        autoExposureReset: record('autoReset'),
+        autoExposureMeter: record('autoMeter'),
+        autoExposureLand: record('autoLand'),
+        autoExposureStep: (f: number, dt: number) => { d.calls.push('autoStep'); steps.push([f, dt]) },
+      })
+      return { ...d, steps }
+    }
+
+    it('beginExport resets it, so the first file frame takes its own metered target (no easing from the screen)', () => {
+      const { exported, calls } = autoDouble()
+      exported.beginExport({ width: 1920, height: 1080, camera: 'tp', pov: null, frame: 10, frameMs: 100 / 3 })
+      expect(calls).toEqual(['autoReset'])
+      exported.endExport()
+      expect(calls).toEqual(['autoReset']) // endExport leaves it to the screen's own meter
+    })
+
+    it('meters, lands, and steps each file frame after its pose, before its draw: dt is the frame\'s MATCH duration', () => {
+      const { exported, calls, steps } = autoDouble()
+      exported.beginExport({ width: 1920, height: 1080, camera: 'tp', pov: null, frame: 10, frameMs: 100 / 3 })
+      calls.length = 0
+      exported.exportFrame(10)
+      expect(calls).toEqual(['settle', 'avatars', 'camera', 'arms', 'retag', 'effects', 'autoMeter', 'autoLand', 'autoStep', 'shadows', 'render', 'screen', 'read'])
+      expect(steps).toEqual([[10, 0]]) // first frame: the snap, no easing
+      calls.length = 0
+      exported.exportFrame(11)
+      expect(calls).toEqual(['settle', 'avatars', 'camera', 'arms', 'retag', 'effects', 'autoMeter', 'autoLand', 'autoStep', 'shadows', 'render', 'screen', 'read']) // every file frame lands its own meter
+      expect(steps[1]).toEqual([11, 2]) // one file frame of 33.3 ms of match is two of the law's 60 Hz frames
+      exported.endExport()
+    })
+
+    it('a frame drawn again after a load wait re-meters at its pose and steps by zero (the same exposure)', () => {
+      const { exported, calls, steps } = autoDouble()
+      exported.beginExport({ width: 1920, height: 1080, camera: 'tp', pov: null, frame: 10, frameMs: 100 / 3 })
+      calls.length = 0
+      exported.exportFrame(10)
+      calls.length = 0
+      exported.exportFrame(10)
+      expect(calls[0]).not.toBe('autoLand')
+      expect(calls.filter((c) => c === 'autoMeter')).toHaveLength(1)
+      expect(steps[1]).toEqual([10, 0])
+      exported.endExport()
+    })
+
+    it('meters and steps a blurred file frame once, at the first render subframe\'s pose, before it draws', () => {
+      const d = sceneDouble()
+      const camera = new THREE.PerspectiveCamera()
+      const acc = {
+        begin: () => d.calls.push('begin'),
+        add: () => d.calls.push('add'),
+        resolve: () => { d.calls.push('resolve'); return { width: 100, height: 50 } },
+        dispose: () => {},
+      }
+      const steps: [number, number][] = []
+      Object.assign(d.scene, {
+        camera,
+        avatars: new Map(),
+        action: { settle: () => d.calls.push('settle'), update: () => d.calls.push('effects'), labelPools: () => [] },
+        placeCamera: (f: number, _dt: number) => { d.calls.push('camera'); camera.position.set(f, 0, 0) },
+        readCamera: () => ({ pos: [camera.position.x, 0, 0], dir: [1, 0, 0], fov: 50, target: null }),
+        autoExposureMeter: () => d.calls.push('autoMeter'),
+        autoExposureStep: (f: number, dt: number) => { d.calls.push('autoStep'); steps.push([f, dt]) },
+      })
+      const exported = new ReplayExportScene3d(d.scene as never, () => acc)
+      exported.beginExport({ width: 1920, height: 1080, camera: 'tp', pov: null, frame: 10, frameMs: 100 / 3 })
+      d.calls.length = 0
+      exported.exportFrame(10, [
+        { frame: 9.75, render: true, center: false },
+        { frame: 10, render: false, center: true },
+        { frame: 10.25, render: true, center: false },
+      ])
+      const pose = ['settle', 'avatars', 'camera', 'arms', 'retag', 'effects']
+      const drawn = ['shadows', 'render', 'screen', 'add']
+      expect(d.calls).toEqual(['begin', ...pose, 'autoMeter', 'autoStep', ...drawn, ...pose, ...pose, ...drawn, 'resolve', 'read', 'screen'])
+      expect(steps).toEqual([[10, 0]]) // one meter and step for the FILE frame, before its first render
+      exported.endExport()
+    })
+  })
+
   it('exportStepSeconds never runs backward', () => {
     expect(exportStepSeconds(10, 9, 33)).toBe(0)
     expect(exportStepSeconds(10, 11, 33)).toBeCloseTo(0.033, 9)
+  })
+})
+
+describe('ReplayExportScene3d.listenerTrack', () => {
+  // The drawn frames read back through the same jsdom doubles as above.
+  beforeEach(() => {
+    vi.stubGlobal('ImageData', FakeImageData)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+      return { canvas: this, putImageData: () => {} } as never
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  /**
+   * A double whose camera placement carries motion like the spring arm: third person eases its arm
+   * toward full length by `dt`; first person sits at the eye and turns with the frame.
+   */
+  function cameraDouble(mode: 'fp' | 'tp') {
+    const d = sceneDouble()
+    const camera = new THREE.PerspectiveCamera()
+    let arm = 0
+    Object.assign(d.scene, {
+      mode,
+      camera,
+      avatars: new Map(),
+      action: { settle: () => {}, update: () => {}, labelPools: () => [] },
+      placeCamera: (f: number, dt: number) => {
+        const eye = new THREE.Vector3(f, 0.62 + f / 100, -f / 2)
+        const dir = new THREE.Vector3(Math.cos(f / 10), 0, -Math.sin(f / 10))
+        if (mode === 'tp') {
+          arm += (2 - arm) * Math.min(1, dt * 5)
+          eye.addScaledVector(dir, -arm)
+        }
+        camera.position.copy(eye)
+        camera.lookAt(eye.clone().add(dir))
+        camera.updateMatrixWorld()
+      },
+      saveCameraMotion: () => {
+        const saved = { arm, position: camera.position.clone(), quaternion: camera.quaternion.clone() }
+        return () => {
+          arm = saved.arm
+          camera.position.copy(saved.position)
+          camera.quaternion.copy(saved.quaternion)
+          camera.updateMatrixWorld()
+        }
+      },
+    })
+    return { exported: new ReplayExportScene3d(d.scene as never), camera }
+  }
+
+  for (const mode of ['fp', 'tp'] as const) {
+    it(`gives the listener of the very camera each drawn frame uses (${mode})`, () => {
+      const { exported, camera } = cameraDouble(mode)
+      exported.beginExport({ width: 1920, height: 1080, camera: mode, pov: 'A', frame: 10, frameMs: 100 / 3 })
+      const frames = [10, 11, 12, 13.5, 15]
+      const track = exported.listenerTrack(frames.map((frame) => ({ frame })))
+      // Then the frames are drawn: each one's camera, read as the page reads its own.
+      const drawn = frames.map((f) => {
+        exported.exportFrame(f)
+        return listenerOfCamera(camera)
+      })
+      expect(track).toHaveLength(frames.length)
+      track.forEach((l, i) => {
+        expect(l.x).toBeCloseTo(drawn[i].x, 9)
+        expect(l.y).toBeCloseTo(drawn[i].y, 9)
+        expect(l.z).toBeCloseTo(drawn[i].z as number, 9)
+        expect(l.heading).toBeCloseTo(drawn[i].heading, 9)
+      })
+    })
+  }
+
+  it('runs each step\'s `before` first (a script\'s time)', () => {
+    const { exported } = cameraDouble('fp')
+    exported.beginExport({ width: 1920, height: 1080, camera: 'fp', pov: 'A', frame: 0, frameMs: 100 / 3 })
+    const seen: number[] = []
+    exported.listenerTrack([{ frame: 1, before: () => seen.push(1) }, { frame: 2, before: () => seen.push(2) }])
+    expect(seen).toEqual([1, 2])
   })
 })

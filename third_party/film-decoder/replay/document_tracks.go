@@ -94,6 +94,23 @@ type Shot struct {
 	// `omitempty` sur un entier effacerait ce zéro exactement comme une absence de véhicule.
 	// Nil = tir à pied, et c'est le cas nominal.
 	Vehicle *uint32 `json:"v,omitempty"`
+	// Pos (optional) says where X, Y come from when it is not a sample of the shooter within
+	// 120 ms of the shot (absent): `held` (the samples on either side are equal), `interp`
+	// (interpolated between the shooter's samples in the same life), `nearest` (the nearest sample
+	// of the same life), `last` (the shooter's last known position, another life), `none` (no
+	// position: X, Y are 0 and nothing may be drawn there). LOCAL-CHANGE (infinite-theater-3d,
+	// schema 138): every fire record is a shot, `coverage.shots.position` counts each source.
+	Pos string `json:"ps,omitempty"`
+
+	// Charged says the film's own battery gauge (AmmoRead.Gauge, batteryGauge.ts) shows this shot
+	// as the release of a held charge: a run of at least [minDrainSteps] one-quantum drain reads
+	// on the shooter's slot, ending with a jump of more than one quantum (the charged shot's
+	// cost) within [shotChargeToleranceMs] of this shot's instant (shot_charge.go). CONFIRMED on
+	// match 19628ee2, slot 603 (batteryGauge.ts's documented Plasma Pistol hold: drain
+	// 429618-441474 ms, release 441503 ms, the same frame as that film's shot). Absent for a
+	// weapon the film gives no gauge (no magazine-less battery weapon), or a shot that is not a
+	// release (a normal tap-fire shot, or the weapon's un-charged barrel).
+	Charged bool `json:"charged,omitempty"`
 
 	// tUS est l'instant EXACT du tir (microsecondes du film), dont T est la frame. Il ne se publie pas : le lien
 	// tir -> projectile compare deux instants a une duree, jamais deux frames.

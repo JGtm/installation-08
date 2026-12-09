@@ -13,13 +13,14 @@
  * The two are meant to be read together; the full doctrine is at the top of `replayNormalize.ts`.
  */
 import type { ReplayContractIssue } from '@/lib/replay/replayDocumentSchema'
-import type { ReplayFullRateFlightReady, ReplayFullRateReady } from '@/lib/replay/replayFullRate'
+import type { ReplayFullRateFlightReady, ReplayFullRateReady, ReplayVitalPoint } from '@/lib/replay/replayFullRate'
 import { type ReplayScoreTimelineReady } from '@/lib/replay/scoreTimeline'
 import type {
   ReplayDocument,
   ReplayFlagCarry,
   ReplayAmmoRead,
   ReplayGrenadeRead,
+  ReplayGroundWeapon,
   ReplayObjectiveObjectLife,
   ReplayInventory,
   ReplayLoadout,
@@ -66,6 +67,12 @@ export type ReplayTrackReady = Omit<Filled<ReplayTrack, 'points'>, 'points' | 'f
   points: ReplayCutPoint[]
   /** The life at the film's native rate, RE-READ (schema 109, `replayFullRate.ts`). Absent: older artifact. */
   fullRate?: ReplayFullRateReady
+  /**
+   * Every vitality reading of the life by frame (`vitalsOf`): from `fullRate`'s vitality columns
+   * (schema 148: every i4/i5 record, a seated player's included), else from the points' `sh`/`hp`.
+   * Shield and health readers read this through `vitalsOfLife` (a hand-built track without it reads its points).
+   */
+  vitals?: ReplayVitalPoint[]
 }
 /** The coverage whose list of triggered fallbacks (schema 58) is filled in. */
 export type ReplayCoverageReady = Filled<NonNullable<ReplayDocument['coverage']>, 'fallbacks'>
@@ -80,6 +87,14 @@ export type ReplayProjectileReady = Omit<ReplayProjectile, 'p'> & {
   /** Where the projectile sits once it sticks (schema 128, `ReplayProjectileAttach`). Absent: it does not stick, or an older artifact. */
   attach?: ReplayProjectileAttach
 }
+/**
+ * A ground weapon past the boundary: its published `flight` (schema 145, the projectile encoding)
+ * is decoded ONCE into `path`, the motion from its first move to its rest: `t` in ABSOLUTE
+ * fractional frames, `x`/`y`/`z` in world units (game axes). From `fullRate` when present (the
+ * projectiles' own `decodeFullRateFlight`), else from the grid points (`t0 + dt`, `p`, `z`).
+ * Absent: the weapon never moved, or an artifact before 145. `x`/`y`/`z` stay the resting place.
+ */
+export type ReplayGroundWeaponReady = Omit<ReplayGroundWeapon, 'flight'> & { path?: ReplayFullRateFlightReady }
 /**
  * ReplayProjectileAttach — a projectile stuck to something (schema 128): from `fromFrame` until the
  * projectile's `detoT`, it sits on node `node` of the object of slot `parentSlot` (a player's biped slot,
@@ -256,6 +271,7 @@ export type ReplayDocumentReady = Omit<
   | 'identity'
   | 'inventory'
   | 'knockbacks'
+  | 'objectKnockbacks'
   | 'drawnWeapons'
   | 'damages'
   | 'killCauses'
@@ -384,7 +400,7 @@ export type ReplayDocumentReady = Omit<
    * PAD weapons stay in the `weaponPads` layer: publishing them here too would create two
    * truths for the same object.
    */
-  groundWeapons: NonNullable<ReplayDocument['groundWeapons']>
+  groundWeapons: ReplayGroundWeaponReady[]
   /**
    * WEAPON PICKUPS AND DROPS (schema 25): who, when, which weapon. Dated to the
    * millisecond — this is the FINE-GRAINED source that refines `loadoutAt` between two keyframes.
@@ -469,6 +485,12 @@ export type ReplayDocumentReady = Omit<
    * `coverage.knockbacks` tells the two apart.
    */
   knockbacks: NonNullable<ReplayDocument['knockbacks']>
+  /**
+   * OBJECT KNOCKBACKS (schema 146): the pushes of objects that are not players (a vehicle, a grenade,
+   * a projectile), each with its frame `t`, the object handle (`object`, `gen`), the pusher `by` and the
+   * effect the game played on it (`effect`). Empty before 146 or when no object was pushed.
+   */
+  objectKnockbacks: NonNullable<ReplayDocument['objectKnockbacks']>
   /**
    * PLAYER ACTIONS (schema 107): the desired weapon slot on each change
    * (`drawnWeapons`), damage taken (`damages`) and each kill's cause (`killCauses`).

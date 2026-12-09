@@ -7,11 +7,11 @@
  * the hooks (`useAuthState`, `useRemoteMatches`, `useMatchFetchQueue`), whose data flow is
  * unchanged by the redesign.
  */
-import type { MatchSummary, RemoteMatch } from '../lib/api/standalone'
+import type { MatchSummary, RemoteMatch, RemoteScore } from '../lib/api/standalone'
 import type { FetchRowPhase } from './useMatchFetchQueue'
 
-/** The tabs above the list. "Recent" (the not-stored rows) is hidden when signed out. */
-export const MATCH_TABS = ['All', 'Stored', 'Ranked', 'Recent'] as const
+/** The tabs above the list: every row, or the stored matches only. */
+export const MATCH_TABS = ['All', 'Stored'] as const
 export type MatchTab = (typeof MATCH_TABS)[number]
 
 /** One row of the one list: a stored match, or a recent match not stored yet. */
@@ -48,24 +48,118 @@ export function mergeMatchRows(
   return rows.sort((a, b) => playTimeOf(b).localeCompare(playTimeOf(a)))
 }
 
-/** Which tabs the page shows: Recent is hidden when signed out. */
-export function visibleTabs(signedIn: boolean): MatchTab[] {
-  return signedIn ? [...MATCH_TABS] : MATCH_TABS.filter((t) => t !== 'Recent')
+/** The tabs the page shows (the same two signed in or out). */
+export function visibleTabs(): MatchTab[] {
+  return [...MATCH_TABS]
 }
 
-/** Filters the one list by a tab. Ranked is stored matches only (a remote row does not
- *  publish whether it was ranked). */
-export function filterByTab(rows: MatchRow[], tab: MatchTab, signedIn: boolean): MatchRow[] {
-  switch (tab) {
-    case 'All':
-      return rows
-    case 'Stored':
-      return rows.filter((r) => r.kind === 'stored')
-    case 'Ranked':
-      return rows.filter((r) => r.kind === 'stored' && r.match.isRanked === true)
-    case 'Recent':
-      return signedIn ? rows.filter((r) => r.kind === 'remote') : []
+/** Filters the one list by a tab. */
+export function filterByTab(rows: MatchRow[], tab: MatchTab): MatchRow[] {
+  return tab === 'Stored' ? rows.filter((r) => r.kind === 'stored') : rows
+}
+
+/** The tab Left/Right moves to from `tab` (clamped, no wrap). */
+export function tabAfterKey(tab: MatchTab, key: string): MatchTab | null {
+  const i = MATCH_TABS.indexOf(tab)
+  if (key === 'ArrowLeft' && i > 0) return MATCH_TABS[i - 1]
+  if (key === 'ArrowRight' && i < MATCH_TABS.length - 1) return MATCH_TABS[i + 1]
+  return null
+}
+
+/** The map and mode filter: a map name as `mapOf` gives it and a mode as `modeOf`'s `value`,
+ *  '' for any. */
+export interface MapModeFilter {
+  map: string
+  mode: string
+}
+
+const rankedMapSuffix = /\s*-\s*Ranked$/i
+
+/** A row's map as the filter lists it: the name without " - Ranked", so the ranked and casual
+ *  variants of a map are one choice. */
+export function mapOf(row: MatchRow): string {
+  const raw = row.kind === 'stored' ? row.match.mapName || row.match.mapModule : row.match.map
+  return cleanMapName(raw || '')
+}
+
+/** Whether the row was played on a map's ranked variant (Halo names it "<map> - Ranked"). */
+function rankedMap(row: MatchRow): boolean {
+  const raw = row.kind === 'stored' ? row.match.mapName : row.match.map
+  return rankedMapSuffix.test(raw || '')
+}
+
+/** A row's mode as the filter lists it: the mode and its category as the server splits the
+ *  game variant's name for stored and not-stored rows alike ("Ranked:CTF 3 Captures" is
+ *  "CTF 3 Captures" in "Ranked"); `value` joins them so Ranked Slayer and Arena Slayer are two
+ *  choices. `null` when the row names no mode. */
+export function modeOf(row: MatchRow): { name: string; category: string; value: string } | null {
+  const name = row.kind === 'stored' ? row.match.modeName : row.match.modeName || row.match.mode
+  if (!name) return null
+  const category = (row.kind === 'stored' ? row.match.modeCategory : row.match.modeCategory) || 'Other'
+  return { name, category, value: `${category}|${name}` }
+}
+
+/** One group of a filter dropdown: its title and its options (value and label). */
+export interface FilterGroup {
+  title: string
+  options: { value: string; label: string }[]
+}
+
+/** The choices of the two dropdowns, from the rows the list holds: the maps (those played
+ *  ranked first, then the others) and the modes by category (Ranked first, then the rest by
+ *  name). A selected choice no row holds any more is kept, so it never vanishes from under the
+ *  user while older pages load. */
+export function filterChoices(rows: MatchRow[], selected: MapModeFilter): { maps: FilterGroup[]; modes: FilterGroup[] } {
+  const ranked = new Set<string>()
+  const other = new Set<string>()
+  const modes = new Map<string, Map<string, string>>()
+  for (const row of rows) {
+    const map = mapOf(row)
+    if (map) (rankedMap(row) ? ranked : other).add(map)
+    const mode = modeOf(row)
+    if (mode) {
+      const group = modes.get(mode.category) ?? new Map<string, string>()
+      group.set(mode.value, mode.name)
+      modes.set(mode.category, group)
+    }
   }
+  for (const m of ranked) other.delete(m)
+  if (selected.map && !ranked.has(selected.map) && !other.has(selected.map)) other.add(selected.map)
+  if (selected.mode && ![...modes.values()].some((g) => g.has(selected.mode))) {
+    const [category, name] = selected.mode.split('|')
+    const group = modes.get(category) ?? new Map<string, string>()
+    group.set(selected.mode, name)
+    modes.set(category, group)
+  }
+  const sorted = (s: Iterable<string>) => [...s].sort((a, b) => a.localeCompare(b))
+  const mapGroups: FilterGroup[] = [
+    { title: 'Ranked', options: sorted(ranked).map((m) => ({ value: m, label: m })) },
+    { title: 'Other', options: sorted(other).map((m) => ({ value: m, label: m })) },
+  ].filter((g) => g.options.length > 0)
+  const categories = [...modes.keys()].sort((a, b) => (a === 'Ranked' ? -1 : b === 'Ranked' ? 1 : a.localeCompare(b)))
+  const modeGroups: FilterGroup[] = categories.map((c) => ({
+    title: c,
+    options: [...modes.get(c)!.entries()]
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+  }))
+  return { maps: mapGroups, modes: modeGroups }
+}
+
+/** Whether the filter picks anything. */
+export function filterActive(f: MapModeFilter): boolean {
+  return f.map !== '' || f.mode !== ''
+}
+
+/** The rows on the filter's map and in its mode ('' matches any). */
+export function filterByMapMode(rows: MatchRow[], f: MapModeFilter): MatchRow[] {
+  if (!filterActive(f)) return rows
+  return rows.filter((row) => (!f.map || mapOf(row) === f.map) && (!f.mode || modeOf(row)?.value === f.mode))
+}
+
+/** The filter in words, for the list's status lines ("Origin CTF 3 Captures"). */
+export function filterLabel(f: MapModeFilter): string {
+  return [f.map, f.mode ? f.mode.split('|')[1] : ''].filter(Boolean).join(' ')
 }
 
 /** Whether `row` is the one `focusId` names in this filtered list (`null` when absent). */
@@ -90,6 +184,21 @@ export function scoreLabel(match: MatchSummary): string | null {
   return null
 }
 
+/** A not-stored row's score and result mark, from its `GET /api/remote/scores` answer: from the
+ *  listed player's side ("mine - theirs" and Victory or Defeat) when they played on team 0 or 1,
+ *  else "team 1 - team 2" with no mark. */
+export function remoteAside(score: RemoteScore): { score: string; result: string; win: boolean } {
+  const [a, b] = score.teamScores
+  if (score.viewerTeam !== 0 && score.viewerTeam !== 1) return { score: `${a} - ${b}`, result: '', win: false }
+  const mine = score.viewerTeam
+  const outcome = score.outcomes[mine]
+  return {
+    score: `${score.teamScores[mine]} - ${score.teamScores[1 - mine]}`,
+    result: outcome === 'win' ? 'Victory' : outcome === 'loss' ? 'Defeat' : '',
+    win: outcome === 'win',
+  }
+}
+
 /** "Victory" or "Defeat", and only for a win or loss outcome. */
 export function resultLabel(match: MatchSummary): string {
   if (match.outcome === 'win') return 'Victory'
@@ -110,6 +219,15 @@ export function formatPlayedAt(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** Formats an ISO instant as a local date with the time of day ("Dec 8, 2026 · 9:42 PM"); the
+ *  raw string when it does not parse. */
+export function formatPlayedAtTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return `${formatPlayedAt(iso)} · ${time}`
 }
 
 /** The eyebrow of the preview plate: the playlist and the mode, joined by " / ". */
@@ -143,45 +261,58 @@ export interface SelectRosterTeam {
   names: string[]
 }
 
-/** The preview of a focused row. A remote row has no facts, rosters or score: the plate
- *  says the match is not fetched yet and what Enter does. */
+/** The preview of a focused row: the map, the mode and date kicker, the final score (a
+ *  not-stored row's once `remoteScore` has arrived) and the rosters of a stored match. */
 export interface SelectPreview {
   title: string
   eyebrow: string | null
   imageUrl: string | null
   facts: SelectFact[]
   rosters: SelectRosterTeam[]
-  note: string | null
 }
 
 /** The preview of one row. `gamertag` is the signed-in player's name; when they are in the
  *  match the teams are read from their side ("Your team" first), else "Team 1" and "Team 2". */
-export function previewOf(row: MatchRow, gamertag: string | null): SelectPreview {
+export function previewOf(row: MatchRow, gamertag: string | null, remoteScore?: RemoteScore): SelectPreview {
   if (row.kind === 'remote') {
     const m = row.match
+    const aside = remoteScore ? remoteAside(remoteScore) : null
     return {
       title: cleanMapName(m.map || 'Unknown map'),
-      eyebrow: m.mode || null,
+      eyebrow: [m.mode, m.time ? formatPlayedAt(m.time) : ''].filter(Boolean).join(' · ') || null,
       imageUrl: m.mapImageUrl ?? null,
-      facts: [],
+      facts: aside
+        ? [{ label: 'Final', value: aside.result ? `${aside.score} ${aside.result}` : aside.score }]
+        : [],
       rosters: [],
-      note: 'This match is not fetched yet. Press Enter to fetch it; it plays automatically once it is ready.',
     }
   }
   const m = row.match
   const facts: SelectFact[] = []
-  const score = scoreLabel(m)
-  if (score) facts.push({ label: 'Final', value: score })
-  facts.push({ label: 'Length', value: formatDuration(m.durationMs) })
-  facts.push({ label: 'Played', value: formatPlayedAt(m.startTime ?? m.importedAt) })
+  const aside = storedAside(m)
+  if (aside) facts.push({ label: 'Final', value: aside.result ? `${aside.score} ${aside.result}` : aside.score })
+  const when = m.startTime ?? m.importedAt
   return {
     title: cleanMapName(m.mapName || m.mapModule || 'Unknown map'),
-    eyebrow: eyebrowOf(m) || null,
+    eyebrow: [m.modeName, when ? formatPlayedAt(when) : ''].filter(Boolean).join(' · ') || null,
     imageUrl: m.mapImageUrl ?? null,
     facts,
     rosters: rostersOf(m, gamertag),
-    note: null,
   }
+}
+
+/** What OPEN does for a row, in words: at once when the film is stored and the map is built at
+ *  the chosen quality, else the steps it runs first and roughly how long they take (`buildTime`
+ *  is the chosen quality's first-build time). */
+export function openLine(
+  stored: boolean,
+  mapReady: boolean,
+  buildTime: string,
+): string {
+  if (stored && mapReady) return 'Opens at once.'
+  if (stored) return `Builds the map first (${buildTime} the first time), then opens.`
+  if (mapReady) return 'Downloads the film first (usually under a minute), then opens.'
+  return `Downloads the film and builds the map first (${buildTime}), then opens.`
 }
 
 /** The players' rosters by team, with the signed-in player's team first when they are in

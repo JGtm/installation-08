@@ -70,6 +70,17 @@ type FullRateTrack struct {
 	StickT []int64 `json:"stickT,omitempty"`
 	SX     []int32 `json:"sx,omitempty"`
 	SY     []int32 `json:"sy,omitempty"`
+	// LOCAL-CHANGE (infinite-theater-3d, schema 148): EVERY vitality record of the life, with or
+	// without a position (a seated biped sends none; tracks_vitales_seules.go), in stream order. vitT is
+	// differential like t; the others are ABSOLUTE, one per record, -1 where the record does not carry
+	// the component: sq the shield's raw i5 quantum (fraction = min(q, 64) / 64, q > 64 overshield),
+	// rc its +0x66 recharging flag (0/1), dl its +0x64 recharge-delay countdown (60 Hz ticks), hp the
+	// body's health fraction (i4) in thousandths.
+	VitT []int64 `json:"vitT,omitempty"`
+	SQ   []int32 `json:"sq,omitempty"`
+	RC   []int32 `json:"rc,omitempty"`
+	DL   []int32 `json:"dl,omitempty"`
+	HP   []int32 `json:"hp,omitempty"`
 }
 
 // pleinDebit accumule les echantillons d une vie et en tient les derniers absolus, pour ecrire
@@ -85,6 +96,8 @@ type pleinDebit struct {
 	vie int
 	// seules : les visees sans position que la vie recoit (tracks_visees_seules.go), fusionnees au rendu.
 	seules []grammar.BipedAim
+	// vitales: every vitality record of the life, with or without position (LOCAL-CHANGE).
+	vitales []grammar.BipedVital
 }
 
 // ajouter pose un record de position, et sa visee quand il la porte. `lacune` dit que le record
@@ -101,6 +114,11 @@ func (d *pleinDebit) ajouter(p grammar.BipedPosition, lacune bool) {
 	d.piste.Z = append(d.piste.Z, z-d.z)
 	d.t, d.x, d.y, d.z = t, x, y, z
 	d.n++
+	if p.HasBody || p.HasShield { // LOCAL-CHANGE (infinite-theater-3d)
+		v := grammar.BipedVital{Slot: p.Slot, TimestampUS: p.TimestampUS}
+		*v.Vitals() = *p.Vitals()
+		d.vitales = append(d.vitales, v)
+	}
 	if !p.HasYaw {
 		return
 	}
@@ -121,6 +139,7 @@ func (d *pleinDebit) rendre() *FullRateTrack {
 	if len(d.seules) > 0 {
 		out.AimT, out.H, out.P = fusionnerLesVisees(d.piste, d.seules, d.origineGrid)
 	}
+	ecrireLesVitalites(&out, d.vitales, d.origineGrid)
 	return &out
 }
 

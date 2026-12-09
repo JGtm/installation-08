@@ -49,6 +49,8 @@ describe('buildShadowProxies', () => {
     expect(proxy.geometry.drawRange.count).toBe(0)
     proxy.onAfterRender(...call)
     expect(proxy.geometry.drawRange.count).toBe(Infinity)
+    // Only a camera that enables the proxy layer (the sun's shadow camera) sees it.
+    expect(proxy.layers.test(new THREE.Camera().layers)).toBe(false)
     const hits: THREE.Intersection[] = []
     proxy.raycast(new THREE.Raycaster(new THREE.Vector3(0.2, 0.2, 1), new THREE.Vector3(0, 0, -1)), hits)
     expect(hits).toHaveLength(0)

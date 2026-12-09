@@ -1554,8 +1554,45 @@ func TestStructureIsOptionalInDocument(t *testing.T) {
 	// - 130 (2026-11-20, LOCAL-CHANGE) : `padCandidates`, the single-apparition clusters the recurrence rule
 	//   sets aside (an item the map placed and nobody took, so it never reappeared), for the server to promote
 	//   where the map confirms a pad : a v129 lacks them and reads « a republier ». Detail : chronique.
-	if SchemaVersion != 130 {
-		t.Fatalf("SchemaVersion = %d, attendu 130 : incrémenter exige une raison écrite ci-dessus "+
+	// - 131 (2026-11-24, LOCAL-CHANGE) : on fire-less films (no control place read from the shots) a control
+	//   command falls back to the roster seat of its index, so crouch/slide stances, drop slides included,
+	//   appear on those films : a v130 lacks them and reads « a republier ». The document's shape is unchanged.
+	//   Detail : chronique.
+	// - 132 (2026-11-27, LOCAL-CHANGE) : `pings[]`, the `PlayerCalloutRequest` (genre 120 of view A) messages,
+	//   published raw (frame, R(5), dequantified position, the three message references and the two counted
+	//   lists, none of them relabeled or resolved) — the decoder used to read genre 120 only to stay
+	//   bit-aligned, then discard it whole : a v131 reads « a republier » once redecoded. Detail : chronique.
+	// - 133 (2026-11-27, LOCAL-CHANGE) : `pings[]` read where the film writes them, as two game events
+	//   (genre 82: the feed line and the marker) — no stored film carries a genre-120 request — with the
+	//   pinger, the location string id, the enemy flag and the pinged spot : a v132 reads « a republier ».
+	//   Detail : chronique.
+	// - 134 (2026-11-27, LOCAL-CHANGE) : pings[].x/y/z read on the played region's position tables, as the
+	//   detonations are (on the profile's, a 133 artifact holds them 20 units too high) : a v133 reads
+	//   « a republier ». Detail : chronique.
+	// - 135 (2026-12-01, LOCAL-CHANGE) : `padCandidatePicks`, the pad candidates' completed occupations,
+	//   dated by the native pickups after the pads (the server serves those of the candidates it promotes
+	//   in `padPickups`) : a v134 lacks them, and a promoted pad taken once kept its weapon drawn, so it
+	//   reads « a republier ». Detail : chronique.
+	// - 136 (2026-12-01, LOCAL-CHANGE) : `grenadeItems`, the dispensers' grenades and the detonation of a shot
+	//   one; Live Fire decodes on its region tables; and `grappleLines[].item`, the grapple pulls of an object
+	//   (the hook takes a pad weapon to the hand) with their `coverage.grapple` counts : a v135 has none of
+	//   them, so it reads « a republier ». Detail : chronique.
+	// - 137 (2026-12-01, LOCAL-CHANGE) : the shots of a player standing still, placed on his held position
+	//   (2b58d3c0's Shock Rifle burst) : a v136 dropped them, so it reads « a republier ». Detail : chronique.
+	// - 138 (2026-12-01, LOCAL-CHANGE) : every fire record is a shot (the records after the list head, and a
+	//   fill for what both gates left, shots[].ps, coverage.shots.position) : a v137 dropped them, so it
+	//   reads « a republier ». Detail : chronique.
+	// - 139 (2026-12-01, LOCAL-CHANGE) : `entityDamages`, the damage on vehicles and objects, every kill cause, and the
+	//   grenade throws neither source placed (docs/EVENT-DROPS.md) : a v138 dropped them, so it reads « a republier ».
+	//   Detail : chronique.
+	// - 140 (2026-12-01, LOCAL-CHANGE) : the flag layer opens on the declared mode, not three film signals : a
+	//   v139 of a CTF film without capture bursts has no `flagCarries` (f4a81842, 70500b45, 96809be1), so it
+	//   reads « a republier ». Detail : chronique.
+	// - 141 (2026-12-01, LOCAL-CHANGE) : `scoreTimeline.targetScore` is the film variant's declared score to
+	//   win, not a name table : a v140 lacks it on seven cached matches and gives One Flag 3 for 1, so it reads
+	//   « a republier ». Detail : chronique.
+	if SchemaVersion != 141 {
+		t.Fatalf("SchemaVersion = %d, attendu 141 : incrémenter exige une raison écrite ci-dessus "+
 			"(un champ optionnel de plus n'en est pas une)", SchemaVersion)
 	}
 }

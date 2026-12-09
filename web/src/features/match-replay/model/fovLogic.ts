@@ -13,8 +13,11 @@
 export const GAME_FOV_MIN = 70
 /** The upper bound of the game field setting, in horizontal degrees at 16:9. */
 export const GAME_FOV_MAX = 120
-/** The default field setting, in horizontal degrees at 16:9. */
-export const GAME_FOV_DEFAULT = 100
+/**
+ * The default field setting, in horizontal degrees at 16:9: 108, Jordan's own game setting, the
+ * field every reference tour under map_reference was recorded at.
+ */
+export const GAME_FOV_DEFAULT = 108
 
 /**
  * verticalFovOf gives the VERTICAL angle in degrees of the horizontal field `gameFovDeg` at 16:9:

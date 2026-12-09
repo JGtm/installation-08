@@ -38,5 +38,6 @@ hinf_vestige_carbine = { en = "Vestige Carbine", fr = "Carabine Vestige" }
 hinf_frag_grenade = { en = "Frag Grenade", fr = "Grenade frag" }
 hinf_plasma_grenade = { en = "Plasma Grenade", fr = "Grenade plasma" }
 hinf_dynamo_grenade = { en = "Dynamo Grenade", fr = "Grenade dynamo" }
+hinf_spike_grenade = { en = "Spike Grenade", fr = "Grenade à pointes" }
 hinf_unarmed = { en = "Unarmed", fr = "Mains nues" }
 hinf_coil_kinetic = { en = "UNSC Fusion Coil", fr = "Bobine à fusion UNSC" }

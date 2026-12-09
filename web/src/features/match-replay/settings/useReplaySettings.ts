@@ -26,6 +26,7 @@ import {
   readStoredFlag,
   readStoredNumber,
   subscribePreference,
+  subscribeReset,
 } from './replayPreferences'
 
 const SHOW_AIM_KEY = 'replay-show-aim'
@@ -367,6 +368,7 @@ export function usePersistedFlag(key: string, fallback: boolean): [boolean, () =
   // together (cf. the note on `subscribePreference`). Without it, the drawer's switch would
   // only touch its own copy of the state.
   useEffect(() => subscribePreference(key, (raw) => setValue(raw === 'true')), [key])
+  useEffect(() => subscribeReset(key, () => setValue(fallback)), [key, fallback])
   const toggle = useCallback(() => {
     const next = !value
     setValue(next)

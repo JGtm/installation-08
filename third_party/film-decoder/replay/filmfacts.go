@@ -251,7 +251,12 @@ import (
 // faits perdrait l explosion lue et retomberait systematiquement sur le repli nomme
 // (`fallback.NomDetonationDernierePositionConnue`), la ou le decodage direct publierait la
 // detonation. Garde : [TestCodecCouvreFilmInputs].
-const filmFactsMagic = "REPLAYINPUTS30\n"
+//
+// v31 (LOCAL-CHANGE, infinite-theater-3d, 2026-12-01, nit-grapple): each grapple read carries the
+// OBJECT its hook aims at (`HasTarget`, `TargetSlot`, `TargetGen`) after its anchor quanta. The
+// host decodes from the film (internal/build), so no persisted blob of v30 exists outside the test
+// fixtures, which were already unreadable at v30.
+const filmFactsMagic = "REPLAYINPUTS31\n"
 
 // ---------------------------------------------------------------------------
 // LES CHAMPS SERIALISES, PAR TYPE — ce sont ceux que l assemblage consomme :
@@ -268,8 +273,8 @@ const filmFactsMagic = "REPLAYINPUTS30\n"
 //	                  l assemblage : il borne une lecture, il ne se publie pas)
 //	CamoRead          Slot · TimestampUS · Q (la voie queue[1] d i28 — l interrupteur)
 //	GrappleRead       Slot · TimestampUS · Heavy · PosQ (les quanta de l ancre, aux
-//	                  largeurs d axe de la carte)
-//	Death             XUID · Gamertag · TimeMS
+//	                  largeurs d axe de la carte) · HasTarget · TargetSlot · TargetGen (v31)
+//	Death            XUID · Gamertag · TimeMS
 //	PlayerIndexTable  entier
 //	ClockOriginUS     l horodatage du premier paquet du film (l origine publiee en depend)
 //

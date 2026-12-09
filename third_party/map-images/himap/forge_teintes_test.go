@@ -46,7 +46,7 @@ func TestTeintesForgeScindeMateriaux(t *testing.T) {
 		t.Error("couches, placement sans teinte ou ombre teintes")
 	}
 	doc := &gltfDoc{}
-	e := ecrivainMateriaux{doc: doc, m: &m, rangs: map[uint32]int{}}
+	e := ecrivainMateriaux{doc: doc, m: &m, rangs: map[matKey]int{}}
 	for id, mt := range m.teintesForge {
 		g := e.rang(id)
 		mat := doc.Materials[g]

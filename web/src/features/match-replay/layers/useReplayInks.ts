@@ -26,6 +26,7 @@ import type { SemanticToken } from '@/lib/accessibility/semantic-tokens'
 
 import { readInk } from './canvasInk'
 import { useExportActive } from '../export/exportLayoutStore'
+import { linearToSrgbHex, type DispositionEntry } from '../settings/dispositionPalette'
 import { useTeamColors } from '../settings/useTeamColors'
 import { readFxInk, type FxInk } from './fxInk'
 import type { RiftInk } from './placementRift'
@@ -158,8 +159,19 @@ export interface ReplayFloorInk {
 }
 
 export interface ReplayInks {
-  /** The TWO team colors as the user set them (decision D1). */
+  /**
+   * The TWO team colors as the user set them (decision D1), as the HUD draws them: the chosen
+   * disposition entry's HUD color (kill feed, text, tracker; `dispositionPalette.ts`). For the 2D
+   * views, the HUD and the marks.
+   */
   teamColorOf: (isAlly: boolean) => string
+  /**
+   * The chosen disposition entry of a side, every consumer's color: `fx` (linear) for the shield
+   * and other team-tinted effects, `outline` (linear) for the outline, `navpoint` for name tags.
+   */
+  teamOf: (isAlly: boolean) => DispositionEntry
+  /** A side's in-world color (flag banners, objective zones, crowns) as an sRGB `#rrggbb`. */
+  teamWorldOf: (isAlly: boolean) => string
   /** Props Forge of the map background, when no reconstructed floor is available. */
   geometry: string
   /** DEATH effects (the shot, for its part, takes its tint from the discharge: cf. `fx`). */
@@ -239,12 +251,15 @@ export function useReplayInks(paletteVersion: number): ReplayInks {
   // state, not a DOM read, because the effect that updates the CSS variables runs after this
   // render — resolving from the document here would serve the stale value. Keying on the
   // two values re-resolves the inks when the drawer changes them, no reload.
-  const { ally, enemy } = useTeamColors()
+  // `shown`: the team colors in force.
+  const { ally, enemy } = useTeamColors().shown
   return useMemo(() => {
     void paletteVersion
     void exporting
     return {
-      teamColorOf: (isAlly: boolean) => (isAlly ? ally : enemy),
+      teamColorOf: (isAlly: boolean) => (isAlly ? ally : enemy).killFeed,
+      teamOf: (isAlly: boolean) => (isAlly ? ally : enemy),
+      teamWorldOf: (isAlly: boolean) => linearToSrgbHex((isAlly ? ally : enemy).inWorld),
       geometry: resolveToken(GEOMETRY_TOKEN),
       shot: resolveToken(SHOT_TOKEN),
       grenade: resolveToken(GRENADE_TOKEN),

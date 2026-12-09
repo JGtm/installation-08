@@ -9,6 +9,8 @@ package grammar
 // manifeste ([ScanDeaths]).
 
 import (
+	"slices"
+
 	"github.com/JGtm/halo-infinite-film-decoder/highlightevent"
 	"github.com/JGtm/halo-infinite-film-decoder/internal/source"
 )
@@ -21,7 +23,7 @@ func FilDesKills(f *source.Film, version int) []highlightevent.HighlightEvent {
 	var meilleurs []highlightevent.HighlightEvent
 	plus := 0
 	for pos := range f.NumChunks() {
-		evs, err := ParseHighlightEvents(f.Chunk(pos), version)
+		evs, err := highlightsOfChunk(f, pos, version)
 		if err != nil {
 			continue
 		}
@@ -29,7 +31,34 @@ func FilDesKills(f *source.Film, version int) []highlightevent.HighlightEvent {
 			plus, meilleurs = n, evs
 		}
 	}
-	return meilleurs
+	return slices.Clone(meilleurs) // LOCAL-CHANGE (infinite-theater-3d): the cache keeps its own
+}
+
+// LOCAL-CHANGE (infinite-theater-3d): ParseHighlightEvents of one chunk, kept per chunk content
+// and version (source.ChunkCache): the live follower's rebuilds parse each closed chunk once.
+type highlightsKey struct {
+	chunk   source.ChunkKey
+	version int
+}
+
+type highlightsRead struct {
+	evs []highlightevent.HighlightEvent
+	err error
+}
+
+var highlightsCache = source.NewChunkCache[highlightsKey, highlightsRead](1024)
+
+func highlightsOfChunk(f *source.Film, pos, version int) ([]highlightevent.HighlightEvent, error) {
+	key := highlightsKey{chunk: f.ChunkKey(pos), version: version}
+	if key.chunk == (source.ChunkKey{}) {
+		return ParseHighlightEvents(f.Chunk(pos), version)
+	}
+	if r, ok := highlightsCache.Get(key); ok {
+		return r.evs, r.err
+	}
+	evs, err := ParseHighlightEvents(f.Chunk(pos), version)
+	highlightsCache.Put(key, highlightsRead{evs: evs, err: err})
+	return evs, err
 }
 
 // compterLesKills rend le nombre d evenements `kill` de `evs`.

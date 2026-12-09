@@ -132,6 +132,7 @@ export const replayDocumentSchema = z.strictObject({
   inventory: calque<Elem<'inventory'>>(),
   killEffects: z.record(z.string(), z.string()).optional(),
   knockbacks: calque<Elem<'knockbacks'>>(),
+  objectKnockbacks: calque<Elem<'objectKnockbacks'>>(),
   drawnWeapons: calque<Elem<'drawnWeapons'>>(),
   damages: calque<Elem<'damages'>>(),
   killCauses: calque<Elem<'killCauses'>>(),

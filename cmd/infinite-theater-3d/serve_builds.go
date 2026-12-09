@@ -16,14 +16,17 @@ import (
 
 // libraryLabels names the library jobs.
 var libraryLabels = map[string]string{
-	meshjobs.JobWeapons:       "Weapons",
-	meshjobs.JobSpartanPieces: "Armor",
-	meshjobs.JobFirstPerson:   "First-person arms",
-	meshjobs.JobAnnouncer:     "Announcer sounds",
-	meshjobs.JobWeaponIcons:   "Weapon icons",
-	meshjobs.JobHudIcons:      "HUD icons",
-	meshjobs.JobRanks:         "Rank badges",
-	meshjobs.JobBackdrop:      "Home backdrop",
+	meshjobs.JobWeapons:         "Weapons",
+	meshjobs.JobWeaponsFull:     "Weapons (all)",
+	meshjobs.JobVehicles:        "Vehicles",
+	meshjobs.JobSpartanPieces:   "Armor",
+	meshjobs.JobFirstPerson:     "First-person arms",
+	meshjobs.JobFirstPersonFull: "First-person arms (all)",
+	meshjobs.JobAnnouncer:       "Announcer sounds",
+	meshjobs.JobWeaponIcons:     "Weapon icons",
+	meshjobs.JobHudIcons:        "HUD icons",
+	meshjobs.JobRanks:           "Rank badges",
+	meshjobs.JobBackdrop:        "Home backdrop",
 }
 
 // buildLabeler names build keys, reading the stored matches at most once per request.
@@ -36,20 +39,22 @@ type buildLabeler struct {
 func (l *buildLabeler) stored() []store.Match {
 	if !l.read {
 		l.read = true
-		if ms, err := l.root.ListMatches(); err == nil {
+		// ListMatchesNow: during a match index rebuild the labels fall back to the raw keys.
+		if ms, _, err := l.root.ListMatchesNow(); err == nil {
 			l.matches = ms
 		}
 	}
 	return l.matches
 }
 
-// label names one build key: a library by name, "variant:<match>" as "<map> Forge layer", a
-// map module as "<map> map" (the name of any stored match on that module), anything else as
-// the key itself.
+// label names one build key: a library by name, "variant:<match>" as "<map> Forge layer",
+// "recode:<match>" (the stored document re-decoded) as "<map> match update", a map mesh key as
+// "<map> map" (the name of any stored match whose meshKeyOf it is, a match-keyed Forge world
+// "forge_<rev>_match_<id>" included), anything else as the key itself.
 //
 // A High build's key carries the quality suffix (meshjobs.JobKey); it is named like its
-// Standard key with " (HQ)" after it, never shown raw. A bare match ID (a build keyed by its
-// match) is named by that match's map.
+// Standard key with " (HQ)" after it, never shown raw. Bare match IDs are no build key since
+// 919c7729 (map builds key by meshKeyOf), so one is shown as itself.
 func (l *buildLabeler) label(key string) string {
 	base, q := meshjobs.SplitQuality(key)
 	name := l.baseLabel(base)
@@ -71,8 +76,16 @@ func (l *buildLabeler) baseLabel(key string) string {
 		}
 		return "Forge layer"
 	}
+	if id, ok := strings.CutPrefix(key, recodePrefix); ok {
+		for _, m := range l.stored() {
+			if m.MatchID == id && m.MapName != "" {
+				return m.MapName + " match update"
+			}
+		}
+		return "Match update"
+	}
 	for _, m := range l.stored() {
-		if (m.MapModule == key || m.MatchID == key) && m.MapName != "" {
+		if meshKeyOf(m) == key && m.MapName != "" {
 			return m.MapName + " map"
 		}
 	}

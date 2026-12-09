@@ -287,4 +287,29 @@ package objectives
 // Rev est la revision de la sortie des objectifs.//
 // A REVISION CONSTANTE (passes derriere la marche, 2026-11-13) : la VALEUR de `grammar.Rev` (`grammar-2026-11-13`) monte ; aucune
 // source de cette couche ne change. L empreinte du golden est recopiee au meme rang.
-const Rev = "objectives-2026-10-17"
+// COMPLEMENT DU 2026-12-01 (mode declare, REVISION CONSTANTE) : empreinte regeneree, revision inchangee.
+// `declared_mode.go` ajoute `DeclareMode` (le mode que le match declare, categorie et options du variant) et
+// `flagfilm.go` fait rendre a `IsFlagFilm` le seul mode declare (`FlagFilmSignals.Declared`). Aucune sortie de
+// cette couche ne lit l un ou l autre : leurs seuls appelants hors tests sont `replay/flag_carries.go` et
+// `decfilm/declared_mode.go`, dont le document cuit monte au schema 140 pour ce changement. L empreinte prend aussi
+// les lignes `types` des pings (`60f38a4d`, `3d5c21b5`) et du grappin (`afcb512e`) : des types et champs neufs
+// qu aucune lecture de cette couche n appelle.
+// A REVISION CONSTANTE (2026-12-01) : la VALEUR de `grammar.Rev` monte a `grammar-2026-12-01` (pings, grappin vers
+// un objet, records de tir apres la tete de la liste) ; aucune source de cette couche ne change et aucune de ses
+// lectures ne consomme les pings, le grappin ni les records de tir. L empreinte du golden est recopiee au meme rang.
+// A REVISION CONSTANTE (2026-12-01, bis) : la VALEUR de `grammar.Rev` monte a `grammar-2026-12-01.2` (le
+// modificateur de rapport de chaque degat, `types.FilmActionMessage.Modifier`) ; aucune source de cette couche ne
+// change et aucune de ses lectures ne consomme les messages d action. L empreinte du golden est recopiee au meme rang.
+// ENTREE `objectives-2026-12-05` (2026-12-05, LOCAL-CHANGE Installation 08, equipment-use-effects) : `grammar.Rev` monte a `grammar-2026-12-05`. Genre 30
+// (`biped_equipment_activation`) has its payload reader, so a tick's view-A list no longer stops at it: the
+// objective messages after it in that list are read now.
+// ENTREE `objectives-2026-12-05.2` (2026-12-05, LOCAL-CHANGE Installation 08, equipment-use-effects) : `grammar.Rev` monte a
+// `grammar-2026-12-05.2`. Genre 30 enum 3 with its target set no longer stops a tick's view-A list: the objective
+// messages after it are read now.
+// A REVISION CONSTANTE (2026-12-05, LOCAL-CHANGE Installation 08, shield-refill) : `grammar.Rev` monte a
+// `grammar-2026-12-05.3` (the i4/i5 of biped records without position) ; aucune source de cette couche ne change
+// et aucune de ses lectures ne consomme la vitalite. L empreinte du golden est recopiee au meme rang.
+// A REVISION CONSTANTE (2026-12-05, LOCAL-CHANGE Installation 08, shield-refill round 2) : `grammar.Rev` monte a
+// `grammar-2026-12-05.4` (aims and vitality of records without position) ; aucune source de cette couche ne
+// change et aucune de ses lectures ne les consomme. L empreinte du golden est recopiee au meme rang.
+const Rev = "objectives-2026-12-05.2"

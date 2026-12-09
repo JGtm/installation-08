@@ -10,6 +10,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
+	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
+	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
 // testWeaponDoc is a small synthetic document whose weapons the embedded tables name:
@@ -145,7 +148,7 @@ func TestMapWeaponPadsFor(t *testing.T) {
 	keys := matchMapKeys{mapID: "moda"}
 	pads := []replay.WeaponPad{{X: 1, Y: 2, Z: 3, Weapon: "0xf408190f", Spawns: []int{0}}}
 
-	out := mapWeaponPadsFor(context.Background(), "abc", keys, variant, pads)
+	out := mapWeaponPadsFor(context.Background(), "abc", keys, variant, pads, nil)
 	if out == nil {
 		t.Fatal("no pads confirmed")
 	}
@@ -162,11 +165,54 @@ func TestMapWeaponPadsFor(t *testing.T) {
 	if axisOf(mapvar.Vec3{}) != nil {
 		t.Fatal("a zero axis must stay absent")
 	}
-	if got := mapWeaponPadsFor(context.Background(), "abc", matchMapKeys{}, variant, pads); got != nil {
+	if got := mapWeaponPadsFor(context.Background(), "abc", matchMapKeys{}, variant, pads, nil); got != nil {
 		t.Fatal("pads without a map id")
 	}
-	if got := mapWeaponPadsFor(context.Background(), "abc", keys, nil, pads); got != nil {
+	if got := mapWeaponPadsFor(context.Background(), "abc", keys, nil, pads, nil); got != nil {
 		t.Fatal("pads without a variant")
+	}
+}
+
+// TestMapWeaponPadsByPickers — a pad the film misplaces (Streets' subway rack: its BR75 is
+// created 37 m below the floor) is crossed to the map location its every dated picker stood
+// within a metre of; a pad with one picker farther away, or no dated pickup, confirms nothing.
+func TestMapWeaponPadsByPickers(t *testing.T) {
+	variant := &mapvar.Variant{Objects: []mapvar.Object{
+		testPadObject(mapvar.Vec3{X: -1.05, Y: -9, Z: 2.52}, mapvar.PadFamilyRack),
+		testPadObject(mapvar.Vec3{X: 20, Y: 0, Z: 0}, mapvar.PadFamilyRack),
+		testPadObject(mapvar.Vec3{X: 40, Y: 0, Z: 0}, mapvar.PadFamilyRack),
+	}}
+	pads := []replay.WeaponPad{
+		{X: -9.92, Y: -18.35, Z: -34.2, Weapon: "0x2B1824D5"},
+		{X: 0, Y: 30, Z: 0, Weapon: "0x84BD29ED"},
+		{X: 0, Y: 60, Z: 0, Weapon: "0x84BD29ED"},
+	}
+	xuid := func(s string) *string { return &s }
+	frame := func(f int) *int { return &f }
+	picks := []replay.PadPickup{
+		{Pad: 0, XUID: xuid("a"), T: frame(100)},
+		{Pad: 0, XUID: xuid("b"), T: frame(200)},
+		{Pad: 1, XUID: xuid("a"), T: frame(300)}, // near the second rack
+		{Pad: 1, XUID: xuid("b"), T: frame(400)}, // 2 m from it
+		{Pad: 2, XUID: nil, T: frame(500)},
+	}
+	tracks := []replay.Track{
+		{XUID: "a", Points: []replay.Point{{T: 0, X: -1.27, Y: -9.4, Z: 2}, {T: 250, X: 20.5, Y: 0.3, Z: 0}}},
+		{XUID: "b", Points: []replay.Point{{T: 150, X: -0.96, Y: -9.25, Z: 2}, {T: 350, X: 22, Y: 0, Z: 0}}},
+	}
+	pickers := padPickers(pads, picks, tracks)
+	if len(pickers[0]) != 2 || len(pickers[1]) != 2 || len(pickers[2]) != 0 {
+		t.Fatalf("pickers: %v", pickers)
+	}
+	out := mapWeaponPadsFor(context.Background(), "abc", matchMapKeys{mapID: "streets"}, variant, pads, pickers)
+	if out == nil || len(out.Pads) != 1 {
+		t.Fatalf("cross: %+v", out)
+	}
+	if p := out.Pads[0]; p.Pad != 0 || p.Family != "rack" || p.X != -1.05 || p.Z != 2.52 {
+		t.Fatalf("subway rack: %+v", p)
+	}
+	if mapWeaponPadsFor(context.Background(), "abc", matchMapKeys{mapID: "streets"}, variant, pads, nil) != nil {
+		t.Fatal("without pickers, no pad stands at a location")
 	}
 }
 
@@ -197,7 +243,7 @@ func TestMapWeaponPadsForEquipment(t *testing.T) {
 		{X: 30.2, Y: 30, Z: 0, Weapon: "0xF408190F"}, // a weapon pad next to a spawn point
 		{X: 40.1, Y: 40, Z: 0, Weapon: "thruster"},   // an equipment pad on a grenade point
 	}
-	out := mapWeaponPadsFor(context.Background(), "abc", matchMapKeys{mapID: "livefire"}, variant, pads)
+	out := mapWeaponPadsFor(context.Background(), "abc", matchMapKeys{mapID: "livefire"}, variant, pads, nil)
 	if out == nil {
 		t.Fatal("no pads confirmed")
 	}
@@ -232,17 +278,24 @@ func TestMapWeaponPadsForEquipment(t *testing.T) {
 	}
 }
 
-// TestWeaponTiersFor — the tiers step: a random-start mode is named, a regular mode is not,
-// and an unknown mode asserts nothing (nil).
+// TestWeaponTiersFor — the tiers step reads the loadout the film's variant declares: random
+// (the Husky Raid films' variant), fixed (Slayer), and nothing when the film declares no
+// loadout (nil, never a guessed false). No mode name is read.
 func TestWeaponTiersFor(t *testing.T) {
-	if tiers := weaponTiersFor("Castle Wars: Ranked"); tiers == nil || !tiers.RandomStarts {
-		t.Fatalf("castle wars: %+v", tiers)
+	declared := func(random bool) build.Declaration {
+		return build.Declaration{InfoRead: true, Info: decfilm.InfosDeMatch{Dotation: &decfilm.DotationDeDepart{Aleatoire: random}}}
 	}
-	if tiers := weaponTiersFor("Ranked: Slayer"); tiers == nil || tiers.RandomStarts {
-		t.Fatalf("slayer: %+v", tiers)
+	if tiers := weaponTiersFor(declared(true)); tiers == nil || !tiers.RandomStarts {
+		t.Fatalf("random loadout: %+v", tiers)
 	}
-	if tiers := weaponTiersFor(""); tiers != nil {
-		t.Fatalf("empty mode: %+v", tiers)
+	if tiers := weaponTiersFor(declared(false)); tiers == nil || tiers.RandomStarts {
+		t.Fatalf("fixed loadout: %+v", tiers)
+	}
+	if tiers := weaponTiersFor(build.Declaration{InfoRead: true}); tiers != nil {
+		t.Fatalf("no declared loadout: %+v", tiers)
+	}
+	if tiers := weaponTiersFor(build.Declaration{}); tiers != nil {
+		t.Fatalf("no film: %+v", tiers)
 	}
 }
 
@@ -303,10 +356,14 @@ func TestServedDocKeepsStoredFieldsAndAddsNew(t *testing.T) {
 	if len(fields["mapWeaponPads"]) > 0 {
 		t.Fatalf("mapWeaponPads present without a variant: %s", fields["mapWeaponPads"])
 	}
-	for _, name := range []string{"weaponTiers", "weaponLabels"} {
+	for _, name := range []string{"weaponLabels"} {
 		if len(fields[name]) == 0 {
 			t.Fatalf("field %s absent", name)
 		}
+	}
+	// The weapon tiers come from the loadout the film declares; this fixture has no film.
+	if len(fields["weaponTiers"]) > 0 {
+		t.Fatalf("weaponTiers without a film: %s", fields["weaponTiers"])
 	}
 	if _, ok := fields["mapObjectives"]; ok {
 		t.Fatal("objectives present without a mode that asks for them")
@@ -318,9 +375,6 @@ func TestServedDocKeepsStoredFieldsAndAddsNew(t *testing.T) {
 	if got.MatchID != "abc" || got.FrameCount != 10 || len(got.Loadouts) != 1 || len(got.Shots) != 1 ||
 		len(got.WeaponPads) != 1 || got.Loadouts[0].W[0] != "0x2b1824d5" {
 		t.Fatalf("stored fields altered: %+v", got)
-	}
-	if got.WeaponTiers == nil || !got.WeaponTiers.RandomStarts {
-		t.Fatalf("tiers: %+v", got.WeaponTiers)
 	}
 	if lbl := got.WeaponLabels["0xd7915565"]; lbl.Key != "hinf_mutilator" {
 		t.Fatalf("served label not enriched: %+v", lbl)
@@ -429,12 +483,27 @@ func TestPromotePadCandidates(t *testing.T) {
 		{X: 30, Y: 0.1, Z: 0, Weapon: "0x2b1824d5", Spawns: []int{0}}, // a weapon on an equipment point
 		{X: 50, Y: 0, Z: 0, Weapon: "repulsor", Spawns: []int{0}},     // no site
 	}
-	out := promotePadCandidates(variant, pads, cands)
+	// The candidates' completed occupations, indexed into `cands`: a promoted candidate carries
+	// its picks, re-indexed to the new pad; an un-promoted one's stay out.
+	// The decoder dated them: the date and the picker travel unchanged.
+	at, who := 35, "picker"
+	candPicks := []replay.PadPickup{
+		{Pad: 0, TLow: 10, THigh: 20},
+		{Pad: 1, TLow: 30, THigh: 40, T: &at, XUID: &who},
+		{Pad: 2, TLow: 50, THigh: 60},
+	}
+	out, picked := promotePadCandidates(variant, pads, cands, candPicks)
 	if len(out) != 3 || out[0].Weapon != "0xf408190f" || out[1].X != 10.2 || out[2].Weapon != "thruster" {
 		t.Fatalf("promoted: %+v", out)
 	}
-	if got := promotePadCandidates(nil, pads, cands); len(got) != 1 {
-		t.Fatalf("without a variant: %+v", got)
+	if len(picked) != 2 || picked[0].Pad != 1 || picked[0].TLow != 30 || picked[0].THigh != 40 || picked[1].Pad != 2 || picked[1].TLow != 50 || picked[1].THigh != 60 {
+		t.Fatalf("promoted picks: %+v", picked)
+	}
+	if picked[0].T == nil || *picked[0].T != 35 || picked[0].XUID == nil || *picked[0].XUID != "picker" || picked[1].T != nil {
+		t.Fatalf("promoted picks lost their dating: %+v", picked)
+	}
+	if got, gotPicks := promotePadCandidates(nil, pads, cands, candPicks); len(got) != 1 || gotPicks != nil {
+		t.Fatalf("without a variant: pads=%+v picks=%+v", got, gotPicks)
 	}
 }
 
@@ -443,10 +512,10 @@ func TestPromoteWeaponSpawnCandidate(t *testing.T) {
 		{Pos: mapvar.Vec3{X: 4.9, Y: 7.9, Z: 59.1}, TypeID: 0x5f3fa667},
 	}}
 	candidates := []replay.WeaponPad{{X: 4.9, Y: 7.9, Z: 59.1, Weapon: "0x2AC9C2FF", Spawns: []int{0}}}
-	if got := promotePadCandidates(variant, nil, candidates); len(got) != 1 || got[0].Weapon != candidates[0].Weapon {
+	if got, _ := promotePadCandidates(variant, nil, candidates, nil); len(got) != 1 || got[0].Weapon != candidates[0].Weapon {
 		t.Fatalf("weapon spawn candidate: %+v", got)
 	}
-	if got := promotePadCandidates(variant, nil, []replay.WeaponPad{{X: 4.9, Y: 7.9, Z: 59.1, Weapon: "repulsor"}}); len(got) != 0 {
+	if got, _ := promotePadCandidates(variant, nil, []replay.WeaponPad{{X: 4.9, Y: 7.9, Z: 59.1, Weapon: "repulsor"}}, nil); len(got) != 0 {
 		t.Fatalf("equipment on weapon spawn: %+v", got)
 	}
 }
@@ -467,7 +536,12 @@ func TestPlacedWeaponCandidates(t *testing.T) {
 		}
 		return 0
 	}
-	pads, spots := placedWeaponCandidates(variant, nil, candidates, resolver)
+	at := 12
+	candPicks := []replay.PadPickup{{Pad: 0, TLow: 5, THigh: 20, T: &at}, {Pad: 1, TLow: 5, THigh: 20}}
+	pads, spots, picks := placedWeaponCandidates(variant, nil, candidates, candPicks, resolver)
+	if len(picks) != 1 || picks[0].Pad != 0 || picks[0].T == nil || *picks[0].T != 12 {
+		t.Fatalf("placed candidate picks: %+v", picks)
+	}
 	if len(pads) != 1 || len(spots) != 1 || spots[0].Family != "placed" || spots[0].Pad != 0 || len(spots[0].Scale) != 3 || spots[0].Scale[1] != 3 || spots[0].Forward[0] != 1 || spots[0].Up[2] != 1 {
 		t.Fatalf("placed candidates: pads=%+v spots=%+v", pads, spots)
 	}
@@ -477,6 +551,69 @@ func TestPlacedWeaponCandidates(t *testing.T) {
 	if pads[0].Weapon != "0x611BBAE4" {
 		t.Fatalf("Forge weapon model: %q", pads[0].Weapon)
 	}
+}
+
+// TestServedPromotedPadPickupsMatch reads a stored match (IT3D_PAD_DATING_DATA, a data folder
+// holding matches/<IT3D_PAD_DATING_MATCH>) through the served enrichment and checks that each
+// occupation the decoder dated on a pad candidate reaches `padPickups`, dated, on the pad the
+// candidate was promoted to. Logs every served row. Live Fire deb8c6b1: the S7 Sniper pad (6) at
+// 2449 and the Repulsor pad (9) at 3030.
+func TestServedPromotedPadPickupsMatch(t *testing.T) {
+	dir, id := os.Getenv("IT3D_PAD_DATING_DATA"), os.Getenv("IT3D_PAD_DATING_MATCH")
+	if dir == "" || id == "" {
+		t.Skip("IT3D_PAD_DATING_DATA / IT3D_PAD_DATING_MATCH not set")
+	}
+	root, err := store.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := root.MatchReplayPath(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path) //nolint:gosec // test input
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := decodeReplayDocument(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := enrichReplayDocument(context.Background(), root, id, weaponsCatalog{}, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served, err := decodeReplayDocument(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range served.PadPickups {
+		t.Logf("pad %d %s [%d, %d] t=%v", k.Pad, served.WeaponPads[k.Pad].Weapon, k.TLow, k.THigh, deref(k.T))
+	}
+	for _, c := range stored.PadCandidatePicks {
+		if c.T == nil {
+			continue
+		}
+		cand := stored.PadCandidates[c.Pad]
+		found := false
+		for _, k := range served.PadPickups {
+			p := served.WeaponPads[k.Pad]
+			if p.X == cand.X && p.Y == cand.Y && p.Z == cand.Z && k.TLow == c.TLow && k.THigh == c.THigh &&
+				k.T != nil && *k.T == *c.T {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("candidate %d (%s) dated at %d is not served dated", c.Pad, cand.Weapon, *c.T)
+		}
+	}
+}
+
+func deref(p *int) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func TestForgeWeapon(t *testing.T) {
@@ -519,8 +656,8 @@ func TestPlacedWeaponCandidatesMatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer idx.Close()
-	pads := promotePadCandidates(variant, doc.WeaponPads, doc.PadCandidates)
-	_, spots := placedWeaponCandidates(variant, pads, doc.PadCandidates, func(id uint32) uint32 {
+	pads, _ := promotePadCandidates(variant, doc.WeaponPads, doc.PadCandidates, doc.PadCandidatePicks)
+	_, spots, _ := placedWeaponCandidates(variant, pads, doc.PadCandidates, doc.PadCandidatePicks, func(id uint32) uint32 {
 		group, _, ok := idx.Lookup(id)
 		if !ok || group != "food" {
 			return 0

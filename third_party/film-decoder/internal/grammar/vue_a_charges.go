@@ -50,6 +50,8 @@ func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolin
 		return chargeZoom
 	case 22:
 		return chargeSortieDeVehicule
+	case 30: // LOCAL-CHANGE (infinite-theater-3d): biped_equipment_activation
+		return chargeActivationDEquipement
 	case TypeTirArme:
 		return chargeTirArme
 	case 38:
@@ -70,7 +72,7 @@ func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolin
 		return chargeJoueurTue
 	case 116:
 		return chargeEffetsDeTeleportation
-	case 120:
+	case GenreAppelDeJoueur:
 		return chargeAppelDeJoueur
 	}
 	if c := chargeMesuree(genre); c != nil && g.chargesMesurees {
@@ -95,8 +97,8 @@ const degatsF58AvecOctet = 1
 // D-LN-2 de `LOT_LN.md`), et les reunir changerait la sortie de `weapon_hits` et toucherait le
 // rattrapage des kills. Retrait : le lot dedie qui centralise `FUN_1407f15a4` et corrige D-LN-2.
 //
-// La source `R(32)` est GARDEE sur le lecteur (`br.actionLue`, [messageDAction]) ; aucun bit n est
-// lu autrement.
+// La source `R(32)` et le modificateur de rapport de degat sont GARDES sur le lecteur (`br.actionLue`,
+// [messageDAction]) ; aucun bit n est lu autrement.
 func chargeDegatsApres(br *Lecteur) bool {
 	br.actionLue = lecture.MessageDAction{}
 	if br.ReadBit() { // FUN_14080d69c : la source, R(32) sous sa porte
@@ -127,12 +129,22 @@ func chargeDegatsApres(br *Lecteur) bool {
 	if f58 == degatsF58AvecOctet {
 		br.Skip(8)
 	}
-	br.Skip(bitLen(10)) // FUN_1406d310c(10)
+	// FUN_1406d310c(10) : le modificateur de rapport de degat, l enum a dix valeurs du dead-state
+	// (`killsource.Category`). LOCAL-CHANGE (infinite-theater-3d, 2026-12-01) : garde au lieu d etre saute.
+	// Sur 20 films, le degat de meme source le plus proche de 449 dead-states porte la categorie du
+	// dead-state a 96 % (Headshot 73/77, HeadshotMultiplier 23/23, SilentMelee 24/24, ChainedProjectile 7/7).
+	// Une valeur hors de l enum (3 % des degats) n est pas gardee.
+	if v := br.ReadBits(uint(bitLen(modificateursDeDegats))); v < modificateursDeDegats {
+		br.actionLue.PoserModificateur(uint8(v)) //nolint:gosec // < 10
+	}
 	if br.ReadBit() {
 		readVarWidthInt(br, 0) // FUN_1406d3140(..., 0, ...)
 	}
 	return true
 }
+
+// modificateursDeDegats est le cardinal de l enum du modificateur de rapport de degat (`FUN_1406d310c(10)`).
+const modificateursDeDegats = 10
 
 // drapeauxDeDegats est le nombre de R(1) que `FUN_1407f15a4` range dans [+0x44] avant le R(32)
 // garde par le dernier (bits 1 a 6, 9, 7, 8, 11, 20, 21, 23, 30, 28).
@@ -257,15 +269,32 @@ func chargeCycleDeVieIA(br *Lecteur) bool {
 	return true
 }
 
+// GenreAppelDeJoueur est le genre `PlayerCalloutRequest` (numerotation de `FUN_140e453b4`).
+const GenreAppelDeJoueur = 120
+
 // chargeAppelDeJoueur porte `FUN_142f163e0` (`PlayerCalloutRequest`) : `FUN_1424e2f20` R(5), une
 // position de niveau 0x10, puis deux listes comptees par `FUN_1424e1d48` (R(4)) de references
 // `FUN_1406d3140` en categorie 1 (`MOV R8D,0x1` @142f16454) puis 0 (`XOR R8D,R8D` @142f1648a).
+//
+// LOCAL-CHANGE (infinite-theater-3d) : ce lecteur ne lisait que pour rester aligne (`br.Skip`,
+// valeurs jetees). Il range desormais chaque valeur sur `br.calloutLu`, SANS CONSOMMER UN BIT DE
+// PLUS NI DE MOINS — c'est l'inverse d'un oubli, comme `chargeDetonation`/`chargeImpact` avant lui
+// (vue_a_detonations.go). La lecture de la vue A recueille le message ([messageAppelDeJoueur]).
 func chargeAppelDeJoueur(br *Lecteur) bool {
-	br.Skip(5)
-	lireE494(br, niveauPosition) // FUN_14076e494(..., 0x10, 1, 1, 0)
-	for _, categorie := range [2]int{varWidthProbeCategory, 0} {
-		for range br.ReadBits(4) {
-			readVarWidthInt(br, categorie)
+	br.calloutLu = lecture.MessagePlayerCallout{}
+	br.calloutLu.R5 = uint8(br.ReadBits(5))                  //nolint:gosec // R(5), 0-31
+	dequantCalloutPosition(br, lireE494(br, niveauPosition)) // FUN_14076e494(..., 0x10, 1, 1, 0)
+	for listIdx, categorie := range [2]int{varWidthProbeCategory, 0} {
+		n := br.ReadBits(4)
+		var liste []lecture.CalloutRef
+		for range n {
+			v, tail := readVarWidthInt(br, categorie)
+			liste = append(liste, lecture.CalloutRef{Index: v, Gen: tail})
+		}
+		if listIdx == 0 {
+			br.calloutLu.List1 = liste
+		} else {
+			br.calloutLu.List2 = liste
 		}
 	}
 	return true

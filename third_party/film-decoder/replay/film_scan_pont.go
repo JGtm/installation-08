@@ -104,6 +104,12 @@ func (s *filmScan) balayerPont() {
 	// supplementaire — jamais d'erreur, juste moins de couverture sur un film qui ne les ecrit pas.
 	s.in.Detonations, _ = grammar.ScanProjectileDetonations(s.fc)
 	s.opt.observe(s.ctx, "detonations", s.in.Detonations)
+	// Pings (`PlayerCalloutRequest`, genre 120 de la vue A) : meme regime que les detonations —
+	// lecture seule, sans chunk supplementaire, jamais d'erreur. LOCAL-CHANGE (infinite-theater-3d):
+	// publie pour la premiere fois (docs/research/hud-pings-nameplates.md, Library e44ea03) ; le
+	// decodeur le lisait pour rester aligne, puis le jetait.
+	s.in.Pings, _ = grammar.ScanPlayerCallouts(s.fc)
+	s.opt.observe(s.ctx, "pings", s.in.Pings)
 	// LOCAL-CHANGE (infinite-theater-3d): the attach reads of the projectiles that stick, which the Log and error strings translated to English.
 	// frame walk already collected. Absence non fatale : the grenades keep their last position.
 	attaches, err := grammar.ScanProjectileAttaches(s.fc)
@@ -142,7 +148,9 @@ func (s *filmScan) balayerPont() {
 	// ou un lancer reste publie des que le registre d'identite nomme son slot par ses AUTRES
 	// lectures — la table des sieges du film (`FilmTable`) en tete (message corrige a la revue
 	// adverse M5, constat R3, 2026-09-24 : il disait « aucun tir ni lancer n'est publie »).
-	if len(deaths) > 0 {
+	// LOCAL-CHANGE (infinite-theater-3d): `IndexLu`, not `len(deaths) > 0`. A film still being written
+	// has no death feed yet; the stage then reads the index on the caller's roster (pont_identite.go).
+	if len(deaths) > 0 || s.pont.IndexLu {
 		// LUE PAR L ETAGE DU PONT sur le roster de cette cuisson (`rosterOf`) : un fil non vide
 		// l a toujours fait lire.
 		idx, err := s.pont.Index, s.pont.ErrIndex

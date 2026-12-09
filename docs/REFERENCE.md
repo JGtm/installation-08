@@ -10,6 +10,46 @@ Every command takes `--data <dir>`, or reads `IT3D_DATA_DIR`. The default is the
 of the checkout the program runs from (gitignored; worktrees share the main checkout's), else
 `%LOCALAPPDATA%\infinite-theater-3d\data` outside any checkout (the downloaded release).
 
+Fetched matches live in the match store, `<data>\matches` by default. It is chosen, in order, by
+`--matches <dir>` (on `serve`, `fetch`, `import`, `rebuild`, `recode-all`), the
+`IT3D_MATCHES_DIR` environment variable, the folder saved in the app's Match storage panel
+(`matchesDir` in `<data>\settings.json`), and the default; every other cache stays in the data
+directory. A folder from the flag or the variable that does not exist is created when its parent
+exists; when the parent or drive is missing the program stops with an error naming the path,
+rather than falling back to the default and splitting the store. A saved folder that is missing
+(a drive not connected) is never created: the app opens with no matches and the home screen names
+the folder with Retry and Choose another folder, and the command-line commands stop with an error
+naming it. The server logs the resolved folder at start (`matches=` on the
+`Installation 08 serving` line).
+
+File, Match storage (also a row on the home menu) shows the folder, its match count and size
+(from the match index), and the free space on its drive. Change opens the folder picker: an
+existing store is used as it is; for an empty folder the app offers to move the matches there or
+to start an empty store there and leave the old matches where they are. A move copies one match
+at a time into the new folder, checks the copy (the same files at the same sizes), renames it into
+place, and only then removes that match from the old folder; it shows matches and bytes done, can
+be cancelled between matches, and a stopped move leaves every match whole in one folder or the
+other (moving into the same folder again finishes it). Fetches are refused while a move runs.
+Nothing outside the two folders is touched, and the old folder itself, its index and any file that
+is not a match folder stay. A change takes effect by restarting: the app starts a new copy of
+itself (`--restart`, which waits for this copy to close) and closes. With `--matches` or
+`IT3D_MATCHES_DIR` set the panel shows the folder as fixed and Change is disabled.
+
+A match folder holds only what was fetched (film chunks, stats, customization, the map variant
+file). It also holds the match's game variant, the mode's settings file (which item each pad
+spawns), under `gamevariant\`: every file the discovery service lists for that `UgcGameVariant`
+asset, plus a `manifest.json` naming the asset id, version, blob prefix and each file's size. A
+match stored before this existed can get it added with `fetch-game-variant --match <match-id>`;
+a game variant fetch that fails during a normal `fetch` is logged and does not fail the match.
+The variant layer built from it (`variant[.high].glb` and its `.bvh` ray index) lives once
+per map variant in `<data>\variant-cache\shared`, keyed by the map variant's asset and version
+with the mode's object filters and the texture quality, or, for a match with no published version
+(an imported film), by the map, the mode, the quality and the map variant file's bytes. Every match on
+that map variant opens the same file. A match folder from before this change may still hold its
+own layer: while the cache has no current entry it is served as it is (no rebuild) and copied
+into the cache in the background, so after one open the match folder's copy is no longer read
+and can be deleted by hand. Nothing deletes it for you.
+
 `--game` is the game's `deploy` root. When omitted it is auto-detected: `LEVELUP_HALO_DEPLOY`
 first, then the default Steam install, any Steam library `libraryfolders.vdf` declares, and an
 Xbox app install (`<drive>:\XboxGames\Halo Infinite\Content\deploy`) on any drive letter. The
@@ -34,6 +74,7 @@ The same steps the viewer takes are available without it:
 .\installation-08.exe login
 .\installation-08.exe matches --count 10
 .\installation-08.exe fetch --match <match-id>
+.\installation-08.exe fetch-game-variant --match <match-id>
 ```
 
 - `serve`: the local server and viewer (see [serve](#serve)). Running the exe with no
@@ -44,11 +85,40 @@ The same steps the viewer takes are available without it:
 - `import --chunks <dir> --map <name> [--manifest <file>] [--stats <file>] [--mvar <file>]
   [--match <id>] [--catalog <file>] [--data <dir>]`: build and store a match from local files.
   `--mvar` and `--stats` add the map variant and the scoreboard rows.
+- `import --film <file.film> [--map <name>] [--match <id>] [--data <dir>]`: store and build a
+  match from a single-file film (see [Film files](#film-files)).
 - `rebuild <match-id> [--data <dir>]`: rebuild a stored match from its saved inputs, with no
   network request.
 - `import-sounds --from <sounds-dir> [--data <dir>]`: see [Replay sounds](#replay-sounds).
 
 Films expire on the service, and a film still being finalized must be tried again later.
+
+### Film files
+
+A `.film` is one file holding a whole theater film: the Header chunk, then every film chunk back
+to back, then an end marker. It is how a match is
+shared as a file.
+
+- **Import.** The match library's **Import film** button opens a file dialog; the film is copied
+  into the match store, its replay is built (a progress line shows copying, then the build), and
+  the list lands on the new match. From the command line: `import --film <file>`. The match id is
+  the one an exported film carries, else the GUID at the end of a server-named film
+  (`asq_<mode>_<map>_<build>_<guid>.film`), else one derived from the film's bytes (importing the
+  same film again replaces it). The map comes from the film's header (a matchmade film), from the
+  map variant an exported film carries (a Forge map), or from a server-named film's name; when none
+  names it, the import asks for it (`--map`, or a map list in the library). A plain film carries no
+  stats, so its game type and scoreboard stay empty.
+- **Export.** From the match library (with a stored match focused) or from the match view
+  itself, **Export film** opens a save dialog (the suggested name is map, mode and date). The
+  file is the plain layout followed by a trailer
+  after the end marker carrying the exact chunk list and the match's store files (manifest,
+  stats, map variant, map/mode pair, Forge light probes and cubemaps). A reader of the plain layout
+  stops at the end marker and ignores the trailer. Importing the file rebuilds the same match.
+- Routes: `POST /api/films/import` (`{"path", "map"}`; without a path the server opens the file
+  dialog; errors `not_a_film`, `unreadable`, `needs_map` with `maps`; the job's progress is the
+  fetch state, `GET /api/matches/{id}/fetch/state`) and `POST /api/matches/{id}/film/export`
+  (`{"path"}`; without one the save dialog). Player armor is not carried; it is fetched again
+  for a signed-in import from the command line.
 
 ## One-time builds
 
@@ -121,15 +191,14 @@ else about the export reaches the viewer (no path, no environment value).
 
 ## Replay sounds
 
-**Built-in set.** The rest of the match's sound set is built into the program: the viewer plays
-it from `/static/sounds/halo_infinite/` on a fresh install, no setup needed. The set (140 `.ogg`
-files, one per stem) was hand-produced for a replay player (decoded, assembled and picked by
-ear) by JGtm's [LevelUp](https://github.com/JGtm/LevelUp) and ships in `internal/sounds`,
-embedded in the binary (see [NOTICE.md](../NOTICE.md)). Most of these files (weapon shots,
-vehicles, grenades, explosions, music) mix several of the game's sound layers into one file per
-gesture, which the install builds below cannot reproduce: they repack one game media each,
-without decoding. Every stem a build below extracts from the install was removed from the set
-once its take was confirmed to be the shipped one (same media, length within a few ms).
+**No built-in set.** The program ships no sound files. Every sound the viewer plays is extracted
+from your own Halo Infinite installation by the builds below, into the data directory, and the
+viewer plays it from `/static/sounds/halo_infinite/`. A sound the install did not yield is
+silent. Up to 0.1.x the program embedded a set of `.ogg` files (hand-produced for a replay
+player by JGtm's [LevelUp](https://github.com/JGtm/LevelUp)); it was removed in 0.2.0 (see
+[NOTICE.md](../NOTICE.md)). A gesture the game builds from several sounds (a weapon shot, an
+explosion, a melee swing) is extracted layer by layer and the layers are played together, with
+the game's own alternative takes picked at random per play.
 
 To replace individual files with your own versions, `import-sounds --from <sounds-dir>` copies
 every `.ogg` file into the data directory (subfolders kept), skips files already present and
@@ -155,8 +224,9 @@ third-person Wwise event and writes every take as `reload_<media id>.ogg` (183 f
 `reload_1` animation (the battery weapons, which vent, and the melee weapons) gets no entry and
 its reloads stay silent. The viewer plays each sound at its frame after the film's reload
 action, cancels the rest of the reload at the player's death, weapon change, melee, throw, shot
-or next reload, and brings every reload's loudest sound to one level
-(`web/src/features/match-replay/sound/reloadLoudness.ts`).
+or next reload, and plays each sound at the level the game's Wwise hierarchy sets for it: its
+node chain's volume plus its path to the master bus (`gainDb`, `busDb`, manifest v6;
+`web/src/features/match-replay/sound/reloadManifest.ts`).
 
 **Map ambience.** A map's level tag (`levl`) holds a palette of background sounds, one per
 acoustic zone (1 or 2 on the Forge maps, 9 to 45 on the native ones); each names a looping
@@ -184,7 +254,7 @@ play.
 
 Routes (all under `/api` unless noted; state-changing routes accept loopback origins only):
 
-- `GET /api/health` and `GET /api/matches` (summaries, newest first).
+- `GET /api/health` (ok, version, commit, viewer; a second launch opens its UI on a running copy only when the commits match, else it names both builds and exits) and `GET /api/matches` (summaries, newest first).
 - `GET /api/matches/{id}/replay` (the built replay document, gzip as stored or decompressed)
   and `GET /api/matches/{id}/context` (header, scoreboard, regulation, kill and medal events,
   media; `?xuid=` for one player's perspective).
@@ -193,15 +263,36 @@ Routes (all under `/api` unless noted; state-changing routes accept loopback ori
   damage, melee, throwStart, grenade, projectile, detonation, weaponChange, pickup, score; each with an `id`,
   frame, doc ms, actor, target, weapon key and facts; the window is inclusive doc ms). Kills and medals
   sit at `event_time_ms + t0_ms - originMs`; a medal names the kill it attaches to (500 ms). The export's render coverage joins its draw records to
-  these ids (`docs/design/camera-scripts.md`).
+  these ids (`docs/design/camera-scripts.md`), for those kinds only. For lookups and camera setups it also
+  lists objective, ballPickup, ballDrop, translocation, vehicleSpawn, vehicleEnter, vehicleExit,
+  vehicleDestroyed (with who destroyed it), equipmentOn, equipmentOff, abilityUse (every thruster push
+  and every carried equipment activation, typed by family: translocator_beacon, powerup_camo, ...), grapple, knockback,
+  equipmentPlaced, itemDropped, flagTaken, flagDropped, flagHome, zoneActivated, zoneCaptured, zoneLost,
+  vipStart, vipEnd, bombPickup, bombDrop and bombPlant (`serve_ledger_places.go`, `serve_ledger_more.go`);
+  deaths and kills follow the game's feed credit (`deathCauses`): a death no one is credited with is a
+  suicide (`facts.suicide`) typed by its fatal source (`environment` for a fall or out of bounds,
+  `suicide` for their own weapon, `explosive`), and a credited kill whose fatal damage came from the
+  world is a knock-off, typed `environment` with its victim's death. The viewer's event finder (the
+  picker beside the speed buttons, `web/src/screens/eventFinder.ts`) marks a chosen kind or type on
+  the scrub bar, steps through it with `[` and `]`, and with Frame on puts the orbit camera (key 4)
+  on each event's `pos`: it turns around that point and stays in front of walls, decor and glass. And
+  every event carries a `type` (lowercase grenade type, pickup family, medal, objective stat, vehicle family)
+  and a `pos` (`x`, `y`, `z` in document units, Halo axes, z up; `from` is `event`, `event-xy` or `track`,
+  the subject's track point at `pos.frame`). Filters: `kind` and `type` (comma lists, a type also matches
+  the weapon key) and `player` (xuid or gamertag); `types` counts the window by kind/type before them.
+  Example: `?kind=detonation&type=plasma` (`cmd/infinite-theater-3d/serve_ledger_places.go`).
 - `GET /api/matches/{id}/mesh.glb` / `mesh/state`; `POST .../mesh/build`; `POST .../mesh/cancel`.
 - `GET /api/matches/{id}/variant.glb` / `variant/state`; `POST .../variant/build`.
 - `GET /api/matches/{id}/spartans` (per-player armor manifests, including the equipped weapon
   coatings).
 - Auth: `POST /api/auth/login`, `GET /api/auth/state`, `POST /api/auth/logout`,
-  `GET /api/remote/matches?count=N[&gamertag=GT]` (the signed-in account's history, or any
-  player's by gamertag; 404 `gamertag not found`), `POST /api/matches/{id}/fetch`,
-  `GET /api/matches/{id}/fetch/state`.
+  `GET /api/remote/matches?count=N[&start=S][&gamertag=GT]` (the signed-in account's history,
+  or any player's by gamertag; 404 `gamertag not found`; `start` skips the S newest, up to
+  2000, for the match list's map and mode filter reading further back),
+  `GET /api/remote/scores?ids=a,b,c[&gamertag=GT]` (up to 25 not-stored matches' final scores
+  by id, `{teamScores, outcomes, viewerTeam}`, rounds for an Oddball variant; one service stats
+  call per match, kept for the process; `cmd/infinite-theater-3d/remote_scores.go`),
+  `POST /api/matches/{id}/fetch`, `GET /api/matches/{id}/fetch/state`.
 - Weapon library: `GET /api/weapons` (index + coating files), `GET /api/weapons/{file}` (one
   model GLB, range-capable), `POST /api/weapons/build`, `GET /api/weapons/state`.
 - First-person library: `GET /api/first-person/index.json`, `bras.json`, `state`;
@@ -285,6 +376,42 @@ go build -o installation-08.exe ./cmd/infinite-theater-3d
 cgo is needed because the vendored files-reader includes the `ooz` decompressor, map textures
 are compressed with the Basis Universal encoder (`internal/basisu`; its first compile takes about
 a minute), and map geometry with meshoptimizer's codecs (`internal/meshopt`).
+
+### Private self-update channel
+
+A privately distributed build can update itself (`cmd/infinite-theater-3d/self_update.go`). The
+channel is baked in at package time from two environment variables, both or neither (never
+committed):
+
+- `IT3D_UPDATE_MANIFEST_URL`: the https URL of the manifest (`-X main.UpdateManifestURL`).
+- `IT3D_UPDATE_PUBLIC_KEY`: the base64 ed25519 public key that signs it (`-X main.UpdatePublicKey`).
+
+Without them, and on every `-dev` build, the feature is off and only the public release check runs.
+With them, the server fetches the manifest 20 s after start and every 4 hours (https only, 15 s
+timeout, 64 KiB cap). The manifest is JSON: `version`, `commit`, `url` (https download of the exe),
+`sha256` (of the exe), `notes`, and `sig`, the base64 ed25519 signature over
+`version + "\n" + commit + "\n" + sha256 + "\n" + url`. A bad signature, a non-https URL or a
+malformed file counts as no update (with a log line). An update is offered when the manifest's
+commit differs from the running build's commit (`main.Commit`).
+
+`GET /api/update/self` reports the state (available, version, notes, phase, bytes done/total,
+error, download link); `POST /api/update/self/apply`, sent only by the home screen's "Update now",
+downloads to `<exe>.new`, checks the SHA-256, renames the running exe to `<exe>~`, puts the new one
+in its place, starts it with `--restart` and closes this copy. Any failure undoes the renames and
+leaves this copy running; the home screen shows the error and the download link. A folder that
+cannot be written fails before the download.
+
+Publishing a build:
+
+```powershell
+hindsight.exe update-manifest --exe dist\hindsight.exe --url https://<host>/hindsight.exe --out manifest.json --notes "Short notes"
+```
+
+It reads the exe's version and commit (or takes `--version` and `--commit`), hashes and signs it,
+and writes the manifest. The signing key is made on first use at
+`%LOCALAPPDATA%\infinite-theater-3d\update-signing.key` (`--key` for another file) and never leaves
+that PC; the command prints only the public key, as `IT3D_UPDATE_PUBLIC_KEY=<base64>`. Upload the exe
+and the manifest to their URLs; the manifest URL must stay the one the build was packaged with.
 
 ## Web viewer development
 

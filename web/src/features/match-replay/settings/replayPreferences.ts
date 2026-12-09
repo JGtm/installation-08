@@ -13,14 +13,33 @@
  */
 import { DEFAULT_EXPORT_FORMAT_ID, EXPORT_FORMAT_IDS, type ExportFormatId } from '../export/exportFormats'
 
+/**
+ * THE PLAYER'S OWN HALO SETTINGS (2026-12-01): when the game's settings files are on this PC, the
+ * server serves the values the viewer maps (`haloSettings.ts`, GET /api/halo-settings) and they
+ * land here, by preference key, as that preference's DEFAULT: a value the user set in the drawer
+ * (a stored key) still wins, and a reset falls back to the Halo value before the app's own.
+ * Every reader below takes them through `rawPreference`, so no hook needs to know about them.
+ */
+const haloDefaults = new Map<string, string>()
+
+/** The value the user stored for `key`, null when none (or storage unavailable). */
+function storedPreference(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+/** The raw value a reader sees: the user's own, else the player's Halo setting, else null. */
+function rawPreference(key: string): string | null {
+  return storedPreference(key) ?? haloDefaults.get(key) ?? null
+}
+
 /** Reads a persisted boolean; absent or storage unavailable -> `fallback`. */
 export function readStoredFlag(key: string, fallback: boolean): boolean {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw === null ? fallback : raw === 'true'
-  } catch {
-    return fallback
-  }
+  const raw = rawPreference(key)
+  return raw === null ? fallback : raw === 'true'
 }
 
 /**
@@ -33,14 +52,10 @@ export function readStoredNumber(
   fallback: number,
   isValid: (value: number) => boolean,
 ): number {
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw === null) return fallback
-    const value = Number(raw)
-    return Number.isFinite(value) && isValid(value) ? value : fallback
-  } catch {
-    return fallback
-  }
+  const raw = rawPreference(key)
+  if (raw === null) return fallback
+  const value = Number(raw)
+  return Number.isFinite(value) && isValid(value) ? value : fallback
 }
 
 /**
@@ -56,12 +71,8 @@ export function readStoredChoice<T extends string>(
   fallback: T,
   allowed: readonly T[],
 ): T {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw !== null && (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback
-  } catch {
-    return fallback
-  }
+  const raw = rawPreference(key)
+  return raw !== null && (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback
 }
 
 /**
@@ -74,12 +85,8 @@ export function readStoredString(
   fallback: string,
   isValid: (value: string) => boolean,
 ): string {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw !== null && isValid(raw) ? raw : fallback
-  } catch {
-    return fallback
-  }
+  const raw = rawPreference(key)
+  return raw !== null && isValid(raw) ? raw : fallback
 }
 
 /**
@@ -128,6 +135,85 @@ export function persistPreference(key: string, value: string): void {
   // Subscribers are notified EVEN IF storage refused: the setting must work within the
   // session, it is its survival across reload that is lost, not its effect.
   for (const fn of subscribers.get(key) ?? []) fn(value)
+  notifySources()
+}
+
+/** The listeners of a key's reset (`resetPreference`): the flag hooks, back to their default. */
+const resetters = new Map<string, Set<() => void>>()
+
+/** subscribeReset — listens to a key's reset; returns the function that unsubscribes. */
+export function subscribeReset(key: string, fn: () => void): () => void {
+  const set = resetters.get(key) ?? new Set()
+  resetters.set(key, set)
+  set.add(fn)
+  return () => set.delete(fn)
+}
+
+/** resetPreference forgets a preference: the stored value goes, its readers take their default. */
+export function resetPreference(key: string): void {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    /* storage refused: the readers still take their default. */
+  }
+  for (const fn of resetters.get(key) ?? []) fn()
+  // The default a reset returns to is the player's Halo setting when there is one.
+  const halo = haloDefaults.get(key)
+  if (halo !== undefined) for (const fn of subscribers.get(key) ?? []) fn(halo)
+  notifySources()
+}
+
+/** The listeners of where values come from (`preferenceFromHalo`): the drawer's Halo marks. */
+const sourceListeners = new Set<() => void>()
+
+function notifySources(): void {
+  for (const fn of sourceListeners) fn()
+}
+
+/** subscribePreferenceSource — listens to any change of a value's source; returns the unsubscribe. */
+export function subscribePreferenceSource(fn: () => void): () => void {
+  sourceListeners.add(fn)
+  return () => sourceListeners.delete(fn)
+}
+
+/**
+ * applyHaloDefaults takes the player's Halo settings, by preference key. A key the user has not
+ * set is announced to its readers at once (they validate it as they would a stored value), without
+ * being stored: the user's own choice stays the only thing written.
+ */
+export function applyHaloDefaults(values: ReadonlyMap<string, string>): void {
+  for (const [key, value] of values) {
+    haloDefaults.set(key, value)
+    if (storedPreference(key) === null) for (const fn of subscribers.get(key) ?? []) fn(value)
+  }
+  notifySources()
+}
+
+/** preferenceFromHalo: whether `key`'s current value is the player's Halo setting (none stored). */
+export function preferenceFromHalo(key: string): boolean {
+  return storedPreference(key) === null && haloDefaults.has(key)
+}
+
+/** clearHaloDefaults: tests only, back to no Halo settings. */
+export function clearHaloDefaults(): void {
+  haloDefaults.clear()
+  notifySources()
+}
+
+declare global {
+  interface Window {
+    /** Live tooling (footage-compare, theater.mjs): a preference set or reset as the drawer does, no reload. */
+    __it3dPrefs?: { set: (key: string, value: string) => void; reset: (key: string) => void; get: (key: string) => string | null }
+  }
+}
+if (typeof window !== 'undefined') {
+  window.__it3dPrefs = {
+    set: persistPreference,
+    reset: resetPreference,
+    get: (key) => {
+      try { return localStorage.getItem(key) } catch { return null }
+    },
+  }
 }
 
 /**

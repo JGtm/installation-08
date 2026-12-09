@@ -21,7 +21,7 @@ describe('useVariantLayer', () => {
 
   it('hands the layer GLB to the scene\'s KTX2 loader', async () => {
     const textureLoader = { name: 'ktx2' }
-    const scene = { mapLight: null, textureLoader, attachLayer: vi.fn(() => true), detachLayer: vi.fn() } as unknown as ReplayScene3d
+    const scene = { mapLight: null, textureLoader, beginLayer: vi.fn(() => true), finishLayer: vi.fn(), compileForCapture: vi.fn(async () => undefined), detachLayer: vi.fn() } as unknown as ReplayScene3d
     const progress = new LoadProgress3d()
     const { result } = renderHook(() => useVariantLayer(scene, '/api/variant.glb', false, progress))
     await waitFor(() => expect(result.current).toBe(true))
@@ -31,7 +31,7 @@ describe('useVariantLayer', () => {
 
   it('reuses the session-cached layer on a second mount, without reloading its GLB', async () => {
     const textureLoader = { name: 'ktx2' }
-    const scene = { mapLight: null, textureLoader, attachLayer: vi.fn(() => true), detachLayer: vi.fn() } as unknown as ReplayScene3d
+    const scene = { mapLight: null, textureLoader, beginLayer: vi.fn(() => true), finishLayer: vi.fn(), compileForCapture: vi.fn(async () => undefined), detachLayer: vi.fn() } as unknown as ReplayScene3d
     const firstProgress = new LoadProgress3d()
     const first = renderHook(() => useVariantLayer(scene, '/api/variant.glb', false, firstProgress))
     await waitFor(() => expect(first.result.current).toBe(true))
@@ -42,6 +42,6 @@ describe('useVariantLayer', () => {
     const second = renderHook(() => useVariantLayer(scene, '/api/variant.glb', false, secondProgress))
     await waitFor(() => expect(second.result.current).toBe(true))
     expect(loadLayerModel).not.toHaveBeenCalled()
-    expect(scene.attachLayer).toHaveBeenCalledTimes(2)
+    expect(scene.finishLayer).toHaveBeenCalledTimes(2)
   })
 })

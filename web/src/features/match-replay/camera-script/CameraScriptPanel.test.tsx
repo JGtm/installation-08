@@ -53,6 +53,9 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     previewing: false,
     scriptPlaying: false,
     canCapture: false,
+    canEventShot: false,
+    hasHost: true,
+    scriptSaved: false,
     confirmingDelete: false,
     refresh: vi.fn(),
     open: vi.fn().mockResolvedValue(undefined),
@@ -63,6 +66,7 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     play: vi.fn(),
     stop: vi.fn(),
     addKey: vi.fn(),
+    addEventShot: vi.fn(),
     goToKey: vi.fn(),
     setKeyFromCamera: vi.fn(),
     updateKey: vi.fn(),
@@ -75,11 +79,25 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     faceCamera: vi.fn(),
     setFreeze: vi.fn(),
     frozen: vi.fn().mockReturnValue(false),
+    requestAddPov: vi.fn(),
+    pendingPov: null,
+    resolvePendingPov: vi.fn(),
+    retimePov: vi.fn(),
+    setPovMode: vi.fn(),
+    setPovPlayer: vi.fn(),
+    removePov: vi.fn(),
+    playheadMs: vi.fn().mockReturnValue(0),
     ...overrides,
   }
 }
 
 const PLAYERS = [{ xuid: 'A', name: 'Alpha' }, { xuid: 'B', name: 'Bravo' }]
+
+it('shows POV segments', () => {
+  const editor = makeEditor({ script: { ...SCRIPT, version: 2, povs: [{ from: 0, to: 1000, xuid: 'A', mode: 'fp' }] } })
+  renderPanel(editor)
+  expect(screen.getByRole('group', { name: 'Player segment 1' })).toBeInTheDocument()
+})
 const NAME_OF: Record<string, string> = { A: 'Alpha', B: 'Bravo' }
 const nameOfXuid = (xuid: string) => NAME_OF[xuid] ?? xuid
 
@@ -296,4 +314,9 @@ it('the freeze checkbox reflects frozen and calls setFreeze', () => {
   expect(freeze).toBeChecked()
   fireEvent.click(freeze)
   expect(editor.setFreeze).toHaveBeenCalledWith(0, false)
+})
+
+it('shows the unsaved directed script in the picker', () => {
+  renderPanel(makeEditor({ scripts: [summary('vis-check')], script: { ...SCRIPT, name: 'cinematic' } }))
+  expect(screen.getByRole('combobox', { name: 'Script' })).toHaveDisplayValue('cinematic (unsaved)')
 })

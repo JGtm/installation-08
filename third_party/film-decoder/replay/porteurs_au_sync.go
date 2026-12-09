@@ -202,7 +202,7 @@ func (e EntreePorteursAuSync) lireLesPorteurs(ctx context.Context, g GardesDesPo
 		opt.ReplisHorsBalayage.Objectifs = replisDuStatborg.Plus(pont.Identite().ComptesDesReplis())
 	}
 	if g.Drapeau {
-		opt.Flag = EntreeDuDrapeau(recs, bursts, pont)
+		opt.Flag = EntreeDuDrapeau(recs, bursts, pont, g.Drapeau) // LOCAL-CHANGE (nit-hud): the declared-mode gate
 		opt.Flag.Spawns = e.Socles
 		monde := e.Carte.Range()
 		_, poses := decodeFilmPlacements(ctx, e.Contexte, e.MatchID, &monde)

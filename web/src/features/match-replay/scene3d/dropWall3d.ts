@@ -1,77 +1,106 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * dropWall3d.ts — THE DROP WALL DRAWN: a translucent energy barrier standing on the 2D arc, its
- * flat panels rising from the ground at deployment and sinking away as it dissolves
- * (`dropWall3d_logic` gives the panels and the phase).
+ * dropWall3d.ts — THE DROP WALL DRAWN as the game draws it: the deployed object's own model
+ * (`bloc 91625e05`, mode e9126718) at the placement, turned to the wall's heading, every face
+ * drawn with the shield's own pixel program (`dropWallMaterial3d.ts`). Its transition phase
+ * (the bloc's object function 0x4926f1be in the game, 0 unformed, 1 formed) follows the film's
+ * deployment and removal (`dropWall3d_logic`'s phase).
  *
- * Additive and without depth writes: the barrier tints what is behind it and hides nothing, like
- * the game's shield. Its ink is the wall's fixed ink (`inks.wall`, the 2D rule: the wall says what
- * it is, not who placed it); the top edge of each panel carries it brighter.
+ * Nothing draws before the library's entry and model are read, never a guessed look.
  */
 import * as THREE from 'three'
 
-import { InstancePool, SegmentPool } from './actionKit'
-import type { WallPanel, WallPhase } from './dropWall3d_logic'
-import { headingQuat } from './equipment3dShapes'
-import { toThree } from './tracks3d'
+import { warmDrawn } from './compileReady3d'
+import { dropWallShader, updateDropWall, type DropWallLook } from './dropWallMaterial3d'
+import type { WallPhase } from './dropWall3d_logic'
 
-/** Height of the barrier (u): an on-screen choice, about a player's shoulder (~0.69 u). */
-const WALL_HEIGHT_U = 0.75
-const WALL_THICKNESS_U = 0.02
-/** How much of the wall ink the barrier face and its top edge add (additive light). */
-const BARRIER_GLOW = 0.3
-const EDGE_GLOW = 0.9
-const EDGE_RADIUS_U = 0.008
+const CAPACITY = 32
 
-const CAPACITY = 128
+type Wall = { group: THREE.Group; materials: THREE.ShaderMaterial[] }
+
+/** wallTransition — the shield's transition phase for the film's phase: formed as it rises, unformed as it dissolves. */
+export function wallTransition(phase: WallPhase): number {
+  return phase.rise * (1 - phase.dissolve)
+}
+
+/** showWall — the wall's faces shown or hidden; its group stays in the scene, as the warm-up finds a hidden face (`Shroud3d.prepare`). */
+function showWall(w: Wall, shown: boolean): void {
+  for (const mesh of w.group.children) mesh.visible = shown
+}
 
 export class DropWall3d {
-  private readonly faces: InstancePool
-  private readonly edges: SegmentPool
-  private readonly scratch = { p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), t: new THREE.Vector3(), s: new THREE.Vector3(), face: new THREE.Color(), edge: new THREE.Color() }
+  private readonly parent: THREE.Object3D
+  private readonly walls: Wall[] = []
+  private look: DropWallLook | null = null
+  private n = 0
 
   constructor(parent: THREE.Object3D) {
-    const glow = (side: THREE.Side) =>
-      new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side, toneMapped: false })
-    // A panel: a box whose foot is at the origin, width along local X, facing local +Z.
-    const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
-    this.faces = new InstancePool(parent, box, glow(THREE.DoubleSide), CAPACITY)
-    this.edges = new SegmentPool(parent, glow(THREE.FrontSide), CAPACITY)
+    this.parent = parent
   }
 
   begin(): void {
-    this.faces.begin()
-    this.edges.begin()
+    this.n = 0
   }
 
   end(): void {
-    this.faces.end()
-    this.edges.end()
+    for (let i = this.n; i < this.walls.length; i++) showWall(this.walls[i], false)
   }
 
   dispose(): void {
-    this.faces.dispose()
-    this.edges.dispose()
+    for (const w of this.walls) {
+      for (const m of w.materials) m.dispose()
+      this.parent.remove(w.group)
+    }
+    this.walls.length = 0
+    this.look = null
   }
 
-  /** wall — the barrier's panels on the ground at height `floorY` (three), at their phase. */
-  wall(floorY: number, panels: readonly WallPanel[], phase: WallPhase, color: THREE.Color): void {
-    const { p, a, b, t, s, face, edge } = this.scratch
-    const fade = 1 - phase.dissolve
-    const h = WALL_HEIGHT_U * phase.rise * fade
-    if (!(h > 1e-4)) return
-    face.copy(color).multiplyScalar(BARRIER_GLOW * fade)
-    edge.copy(color).multiplyScalar(EDGE_GLOW * fade)
-    for (const panel of panels) {
-      const [x, , z] = toThree(panel.x, panel.y, 0)
-      p.set(x, floorY, z)
-      this.faces.add(p, headingQuat(panel.headingDeg), s.set(panel.width, h, WALL_THICKNESS_U), face)
-      // The top edge, along the panel: the horizontal perpendicular of the direction it faces.
-      const rad = (panel.headingDeg * Math.PI) / 180
-      t.set(Math.sin(rad), 0, Math.cos(rad)).multiplyScalar(panel.width / 2)
-      a.copy(p).add(t).setY(floorY + h)
-      b.copy(p).sub(t).setY(floorY + h)
-      this.edges.add(a, b, EDGE_RADIUS_U, edge)
+  /** count — the walls drawn since `begin` (tests). */
+  get count(): number {
+    return this.n
+  }
+
+  /**
+   * prepare makes the first wall at load (CLAUDE.md, "Anything new that draws"): in the scene,
+   * hidden, its shield materials given the look's textures, drawn once by the warm-up.
+   */
+  prepare(look: DropWallLook | null): void {
+    if (!look || this.look) return
+    this.look = look
+    const w = this.add()
+    showWall(w, false)
+    for (const mesh of w.group.children) warmDrawn.add(mesh)
+  }
+
+  /**
+   * wall — one wall standing on `at` (three axes), turned to Halo heading `headingDeg` (the
+   * object's forward, its local +X), at the film's `phase`; `t` is the scene clock (s).
+   */
+  wall(at: THREE.Vector3, headingDeg: number, phase: WallPhase, t: number): void {
+    const look = this.look
+    if (!look || this.n >= CAPACITY) return
+    const w = this.walls[this.n] ?? this.add()
+    this.n++
+    showWall(w, true)
+    w.group.position.copy(at)
+    // toThree is (x, z, -y): a turn of h about three's up takes local +X to Halo heading h.
+    w.group.rotation.set(0, (headingDeg * Math.PI) / 180, 0)
+    const transition = wallTransition(phase)
+    for (const m of w.materials) updateDropWall(m, look, t, transition)
+  }
+
+  private add(): Wall {
+    const look = this.look as DropWallLook
+    const group = new THREE.Group()
+    const materials: THREE.ShaderMaterial[] = []
+    for (const g of look.geometries) {
+      const m = dropWallShader(look, Boolean(g.attributes.uv1))
+      materials.push(m)
+      group.add(new THREE.Mesh(g, m))
     }
+    const w = { group, materials }
+    this.walls.push(w)
+    this.parent.add(group)
+    return w
   }
 }

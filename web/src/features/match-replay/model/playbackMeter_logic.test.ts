@@ -75,4 +75,51 @@ describe('playbackMeter_logic', () => {
     recordScript(m, NaN)
     expect(m.scriptMs).toBeCloseTo(12, 3)
   })
+
+  it('reads the slow tail of the window apart from its average', () => {
+    const m = newPlaybackMeter()
+    let t = 0
+    // 27 frames at 10 ms, then 3 at 50 ms (over the 16.7 ms budget): 30 intervals, 3 slow.
+    for (let i = 0; i < 28; i++) recordFrame(m, (t += 10), i)
+    for (let i = 0; i < 3; i++) recordFrame(m, (t += 50), 28 + i)
+    const r = readPlayback(m, 30, t)!
+    expect(r.slowFrames).toBe(3)
+    expect(r.slowShare).toBeCloseTo(3 / 30, 3)
+    expect(r.frameMsP95).toBeCloseTo(50, 5)
+    expect(r.frameMsP99).toBeCloseTo(50, 5)
+    expect(r.frameMsWorst).toBeCloseTo(50, 5)
+  })
+
+  it('calls the window gpu bound when frame time runs past script time, cpu bound otherwise', () => {
+    const m = newPlaybackMeter()
+    for (let i = 0; i < 200; i++) recordScript(m, 10) // smoothed script time settles near 10 ms
+    let t = 0
+    for (let i = 0; i < 30; i++) recordFrame(m, (t += 20), i) // 20 ms frames, 10 ms past script: gpu bound
+    expect(readPlayback(m, 30, t)!.bound).toBe('gpu')
+    const cpu = newPlaybackMeter()
+    for (let i = 0; i < 200; i++) recordScript(cpu, 10)
+    let t2 = 0
+    for (let i = 0; i < 30; i++) recordFrame(cpu, (t2 += 10.5), i) // 10.5 ms frames, within the 2 ms margin: cpu bound
+    expect(readPlayback(cpu, 30, t2)!.bound).toBe('cpu')
+  })
+
+  it('splits average frame time between frames the auto exposure meter drew and the others', () => {
+    const m = newPlaybackMeter()
+    let t = 0
+    recordFrame(m, (t += 10), 0)
+    for (let i = 1; i < 30; i++) {
+      const metered = i % 2 === 0
+      recordFrame(m, (t += metered ? 30 : 10), i, metered)
+    }
+    const r = readPlayback(m, 30, t)!
+    expect(r.meterFrameMs).toBeCloseTo(30, 5)
+    expect(r.otherFrameMs).toBeCloseTo(10, 5)
+  })
+
+  it('reports no meter split without any metered frame in the window', () => {
+    const { m, last } = feed(30, 10, 0.5)
+    const r = readPlayback(m, 30, last)!
+    expect(r.meterFrameMs).toBeNull()
+    expect(r.otherFrameMs).toBeCloseTo(10, 5)
+  })
 })

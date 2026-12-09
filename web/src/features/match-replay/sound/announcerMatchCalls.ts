@@ -32,12 +32,22 @@ export const TIME_WARNINGS_S = [300, 120, 60, 30, 10] as const
 
 /** What the match context says of the match: its mode, its clock, whether it went to overtime. */
 export interface AnnouncerMatch {
-  /** The mode's display name ("Slayer", "King of the Hill"); `null` = unknown, no mode call. */
+  /** The mode's spoken name (`spokenModeName` of the declared mode); `null` = undeclared, no mode call. */
   mode: string | null
   timeLimitMs: number | null
   /** The gameplay window on the replay axis (`replayWindow`); `null` = not established. */
   playWindow: { startMs: number; endMs: number } | null
   overtime: boolean
+}
+
+/**
+ * spokenModeName — the name the announcer says for the mode the match DECLARES (the context's
+ * `declared_mode`, never its display label): the declared mode itself, except King of the Hill,
+ * declared "koth" and said by its full name (`kingofthehillintro`). `null` when undeclared.
+ */
+export function spokenModeName(declared: string | null | undefined): string | null {
+  if (!declared) return null
+  return declared === 'koth' ? 'king of the hill' : declared
 }
 
 /** The call key of a mode's name. */

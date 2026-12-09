@@ -76,6 +76,35 @@ func TestCameraScriptPutThenGet(t *testing.T) {
 	}
 }
 
+func TestCameraScriptVersion2RoundTrip(t *testing.T) {
+	root := newFakeStore(t)
+	h := newTestHandlers(root, nil)
+	path := "/api/matches/abc/camera-scripts/pov"
+	body := []byte(`{"version":2,"matchId":"abc","keys":[],"povs":[{"from":1000,"to":2000,"xuid":"player","mode":"fp"}]}`)
+	if rec := put(t, h, path, body); rec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	rec := get(t, h, path, nil)
+	var doc struct {
+		Version int `json:"version"`
+		Povs    []struct {
+			From int    `json:"from"`
+			To   int    `json:"to"`
+			Xuid string `json:"xuid"`
+			Mode string `json:"mode"`
+		} `json:"povs"`
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Version != 2 || len(doc.Povs) != 1 || doc.Povs[0].From != 1000 || doc.Povs[0].To != 2000 || doc.Povs[0].Xuid != "player" || doc.Povs[0].Mode != "fp" {
+		t.Fatalf("GET = %+v, want version 2 and the POV", doc)
+	}
+}
+
 // TestCameraScriptList — the list is [] before any PUT; two scripts show with their key
 // counts, sorted by name.
 func TestCameraScriptList(t *testing.T) {
@@ -165,7 +194,7 @@ func TestCameraScriptInvalidName(t *testing.T) {
 }
 
 // TestCameraScriptPutShape — the light shape check: the body must be a JSON object whose
-// matchId matches the route, version is 1, and keys is an array of at most 512 entries.
+// matchId matches the route, version is 1 or 2, and keys is an array of at most 512 entries.
 func TestCameraScriptPutShape(t *testing.T) {
 	root := newFakeStore(t)
 	h := newTestHandlers(root, nil)
@@ -175,7 +204,7 @@ func TestCameraScriptPutShape(t *testing.T) {
 		body []byte
 	}{
 		{"matchId from a different match", []byte(`{"version":1,"matchId":"def","keys":[]}`)},
-		{"version 2", []byte(`{"version":2,"matchId":"abc","keys":[]}`)},
+		{"version 3", []byte(`{"version":3,"matchId":"abc","keys":[]}`)},
 		{"keys not an array", []byte(`{"version":1,"matchId":"abc","keys":{}}`)},
 		{"keys null", []byte(`{"version":1,"matchId":"abc","keys":null}`)},
 		{"513 keys", keysArrayBody(513)},

@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -105,11 +106,19 @@ func weaponCoatingsOf(root *store.Root, body []byte, labelCat weapons.LabelCatal
 				}
 			}
 		}
+		charmKey := ""
+		if c.CharmPath != "" {
+			if raw, err := os.ReadFile(gamecmsPath(root, c.CharmPath)); err == nil {
+				if id, err := haloapi.DecodeWeaponCharm(raw); err == nil {
+					charmKey = fmt.Sprintf("%08x", id)
+				}
+			}
+		}
 		// One entry per model key of the weapon: a weapon with two models (the Bandit and
-		// the Bandit Evo, the two Shock Rifles) shares the core's coating, and the replay
-		// may hold either.
+		// the Bandit Evo, the two Shock Rifles) shares the core's coating and charm, and the
+		// replay may hold either.
 		for _, key := range weaponModelKeysOf(root, c, labelCat) {
-			out = append(out, armor.WeaponCoating{CoreID: c.CoreID, ModelKey: key, StyleKey: styleKey})
+			out = append(out, armor.WeaponCoating{CoreID: c.CoreID, ModelKey: key, StyleKey: styleKey, CharmKey: charmKey})
 		}
 	}
 	return out

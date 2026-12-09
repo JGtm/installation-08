@@ -46,7 +46,8 @@ func (a *assemblage) poserLesPosturesDeControle() {
 	slog.InfoContext(a.ctx, "replay: command postures",
 		"read", cov.Read, "presses", cov.Presses, "crouches", cov.Crouches, "slides", cov.Slides,
 		"slidesAfterFall", cov.SlidesAfterFall, "jumpPulses", cov.JumpPulses, "jumps", cov.Jumps,
-		"noPlayer", cov.NoPlayer, "noLife", cov.NoLife, "inVehicle", cov.InVehicle,
+		"noPlayer", cov.NoPlayer, "commandsBySeat", cov.CommandsBySeat, "noLife", cov.NoLife,
+		"inVehicle", cov.InVehicle,
 		"noPosition", cov.NoPosition, "readByComponent", cov.ReadByComponent,
 		"jumpsDerivedKept", cov.JumpsDerivedKept, "jumpsDerivedReplaced", cov.JumpsDerivedReplaced,
 		"jumpsDerivedContradicted", cov.JumpsDerivedContradicted, "silenceMs", cov.SilenceMS,
@@ -55,7 +56,9 @@ func (a *assemblage) poserLesPosturesDeControle() {
 
 // contexteDesPostures rassemble ce que la pose lit du document.
 func (a *assemblage) contexteDesPostures(cov *ControlStanceCoverage) *posturesDeControle {
-	p := &posturesDeControle{places: a.places, occ: a.reg.Occupants(), horloge: a.horloge(),
+	p := &posturesDeControle{places: a.places,
+		// LOCAL-CHANGE (infinite-theater-3d): the roster-seat fallback for fire-less films.
+		sieges: nouveauxTireursParPlace(a.doc.Roster), occ: a.reg.Occupants(), horloge: a.horloge(),
 		tracks: a.doc.Tracks, viesParSlot: map[uint32][]int{}, lues: map[int]bool{},
 		sprints: sprintsParSlot(a.opt.MovementStates), montees: map[uint32][][2]int{},
 		cin: map[int]cinematique{}, cov: cov}
@@ -152,7 +155,12 @@ func (p *posturesDeControle) commandeDe(slot uint32, fr int, ts uint64, cmds map
 	}
 	place, ok := p.places.placeDe(pi, fr)
 	if !ok {
-		return nil, false
+		// LOCAL-CHANGE (infinite-theater-3d): seat fallback, same as resoudre — a fire-less film
+		// reads no control places, so the command of the player is found on the roster seat.
+		place, ok = p.sieges.placeDe(pi, fr)
+		if !ok {
+			return nil, false
+		}
 	}
 	cmd, ok := cmds[place]
 	return cmd, ok

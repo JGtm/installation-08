@@ -72,6 +72,12 @@ describe('layersOf and falloffOf (version 3)', () => {
     expect(layers?.map((l) => l.map((t) => t.stem))).toEqual([['foot_00000001'], ['foot_00000002']])
   })
 
+  it('starts each take at its layer delay plus its own (version 13)', () => {
+    const layers = layersOf({ takes, layers: [[0], [1]], delays: [250, 0] })
+    expect(layers?.map((l) => l.map((t) => t.startMs))).toEqual([[250], [0]])
+    expect(layersOf({ takes: [{ ...takes[0], delayMs: 40 }] })?.[0][0].startMs).toBe(40)
+  })
+
   it('reads an entry without layers as one layer of every take, and an empty one as nothing', () => {
     expect(layersOf({ takes })?.map((l) => l.length)).toEqual([2])
     expect(layersOf({ takes: [] })).toBeNull()
@@ -82,6 +88,29 @@ describe('layersOf and falloffOf (version 3)', () => {
     const m = parseFootstepManifest({ ...GOOD, version: 3, falloffs: { aa: { volume: [[0, 0, 4], [5, -1, 4]] } } })!
     expect(falloffOf(m, takes[0])).toEqual([[0, 0, 4], [5, -1, 4]])
     expect(falloffOf(m, takes[1])).toBeUndefined()
+  })
+})
+
+describe('the charged shot fields (version 14)', () => {
+  const entry = { takes: [{ file: 'foot_0000000a.ogg', media: 10, durationMs: 1 }] }
+  it('reads a manifest with shotsCharged and shotsChargedFirstPerson', () => {
+    const m = parseFootstepManifest({
+      ...GOOD,
+      version: 14,
+      shots: { hinf_plasma_pistol: entry },
+      shotsCharged: { hinf_plasma_pistol: entry },
+      shotsChargedFirstPerson: { hinf_plasma_pistol: entry },
+    })
+    expect(m).not.toBeNull()
+    expect(Object.keys(m!.shotsCharged!)).toEqual(['hinf_plasma_pistol'])
+    expect(Object.keys(m!.shotsChargedFirstPerson!)).toEqual(['hinf_plasma_pistol'])
+  })
+
+  it('reads a manifest without the fields (an older version) as nothing absent', () => {
+    const m = parseFootstepManifest({ ...GOOD, version: 3, shots: { hinf_bandit: entry } })
+    expect(m).not.toBeNull()
+    expect(m!.shotsCharged).toBeUndefined()
+    expect(m!.shotsChargedFirstPerson).toBeUndefined()
   })
 })
 

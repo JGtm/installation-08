@@ -337,6 +337,12 @@ type Result struct {
 	Stats Stats
 	// Roster : les noms retenus, bots compris, et la bijection indice -> joueur.
 	Roster Roster
+	// FeedXUIDs : LOCAL-CHANGE (nit-reticles, 2026-12-01) — the XUID the kill feed carries for each
+	// gamertag it names, killers included. A player who kills without dying and is absent from the
+	// film's table (one who joined in progress) is named nowhere else: on `96809be1` the line
+	// `HWNKLR -> gtftbee` was published with no XUID for its killer, and a consumer joining kills
+	// by XUID lost it.
+	FeedXUIDs map[string]uint64
 	// Calibration : la calibration map-dependante retenue, sous forme lisible. Aucune valeur
 	// n est a fournir a la main : les quatre films de reference rendent quatre couples
 	// DISTINCTS (RE_LOG 7ter.40).
@@ -405,6 +411,9 @@ type Stats struct {
 	// feed, l un les explique par un tueur bot, l autre par la victime elle-meme. Un ecart
 	// entre la somme des deux `Published` et la population dit ce qui reste inexplique.
 	Unclaimed PathStats
+	// OtherSource : LOCAL-CHANGE (nit-reticles, 2026-12-01) — deaths whose dead-state names a THIRD
+	// player as the source while the feed credits another (hybrid_autre.go).
+	OtherSource PathStats
 	// Redundant : candidats du scan portant la MEME position qu un enregistrement de la marche.
 	// Ce sont les memes objets lus deux fois : 346 sur la serie de reference.
 	Redundant int

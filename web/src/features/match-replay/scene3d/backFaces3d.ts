@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three'
 
+import { batchedSibling } from './depthPrepass3d'
 import { concatIndices } from './layeredPlan3d'
 
 /** The back of a wall or slab, seen only where the map has a gap (linear RGB, not a UI color). */
@@ -44,10 +45,37 @@ export interface BackFaces {
  * sides has no back to plug.
  */
 function hasBack(mesh: THREE.Mesh): boolean {
-  if (!mesh.visible || mesh instanceof THREE.SkinnedMesh || mesh instanceof THREE.InstancedMesh) return false
+  if (!mesh.visible || mesh instanceof THREE.SkinnedMesh || mesh instanceof THREE.InstancedMesh || (mesh as unknown as THREE.BatchedMesh).isBatchedMesh) return false
+  return backMaterialOk(mesh)
+}
+
+/** The material and geometry test of `hasBack`, for a plain mesh or an instanced map batch alike. */
+function backMaterialOk(mesh: THREE.Mesh): boolean {
   const m = mesh.material
   if (Array.isArray(m) || m.side !== THREE.FrontSide || m.transparent || m.alphaTest > 0) return false
   return mesh.geometry.index !== null && mesh.geometry.getAttribute('position') !== undefined
+}
+
+/**
+ * batchBack: the back of an instanced map batch (a structure mesh placed 16+ times, `plantBatch3d`),
+ * drawn from the batch's own storage (`batchedSibling`: its geometry, instances, picked levels and
+ * draw list, nothing copied), with the back material, beside the batch.
+ */
+function batchBack(source: THREE.BatchedMesh, material: THREE.Material): THREE.BatchedMesh {
+  const mesh = batchedSibling(source, material)
+  mesh.name = BACK_FACE_NAME
+  mesh.position.copy(source.position)
+  mesh.quaternion.copy(source.quaternion)
+  mesh.scale.copy(source.scale)
+  mesh.matrixAutoUpdate = source.matrixAutoUpdate
+  mesh.matrix.copy(source.matrix)
+  mesh.frustumCulled = source.frustumCulled
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  mesh.raycast = () => {}
+  mesh.userData.noOutline = true
+  source.parent?.add(mesh)
+  return mesh
 }
 
 /** backFaceMaterial: the shared back-face material (unlit, back-facing, pushed back in depth). */
@@ -97,9 +125,10 @@ function backMesh(group: readonly THREE.Mesh[], geometry: THREE.BufferGeometry, 
 /**
  * buildBackFaces places under `root` the back of surfaces in `meshes` that have one (`hasBack`),
  * one mesh per vertex attribute and transform (relative to `root`, which it follows). `tighten`
- * bounds a mesh on the vertices its index reads.
+ * bounds a mesh on the vertices its index reads. `batches`: the structure's instanced map batches
+ * (`plantBatch3d`), each given its back as a sibling drawing its instances (same material test).
  */
-export function buildBackFaces(root: THREE.Object3D, meshes: readonly THREE.Mesh[], tighten: (g: THREE.BufferGeometry) => void): BackFaces {
+export function buildBackFaces(root: THREE.Object3D, meshes: readonly THREE.Mesh[], tighten: (g: THREE.BufferGeometry) => void, batches: readonly THREE.Mesh[] = []): BackFaces {
   root.updateMatrixWorld(true)
   const ids = new Map<object, number>()
   const idOf = (o: object) => ids.get(o) ?? (ids.set(o, ids.size), ids.size - 1)
@@ -116,13 +145,28 @@ export function buildBackFaces(root: THREE.Object3D, meshes: readonly THREE.Mesh
   const material = backFaceMaterial()
   const toRoot = root.matrixWorld.clone().invert()
   const shared = new Map<string, THREE.BufferGeometry>()
-  const backs = [...groups.values()].map((group) => backMesh(group, backGeometry(group, shared, idOf, tighten), material, toRoot))
+  const backs: THREE.Mesh[] = [...groups.values()].map((group) => backMesh(group, backGeometry(group, shared, idOf, tighten), material, toRoot))
   for (const mesh of backs) root.add(mesh)
+  // A batch draws with three's batching program: its own material object, so the plain backs keep one program.
+  let batchMaterial: THREE.MeshBasicMaterial | null = null
+  const batchBacks: THREE.Mesh[] = []
+  for (const batch of batches) {
+    if (!(batch as unknown as THREE.BatchedMesh).isBatchedMesh || !batch.visible || !batch.parent || !backMaterialOk(batch)) continue
+    batchMaterial ??= backFaceMaterial()
+    batchBacks.push(batchBack(batch as unknown as THREE.BatchedMesh, batchMaterial) as unknown as THREE.Mesh)
+    covered++
+  }
   return {
-    meshes: backs,
+    meshes: [...backs, ...batchBacks],
     covered,
     dispose() {
       for (const mesh of backs) mesh.removeFromParent()
+      // A sibling's storage is its batch's: removed only, never disposed; the batch's own hook comes back.
+      for (const mesh of batchBacks) {
+        ;(mesh.userData.restoreSource as (() => void) | undefined)?.()
+        mesh.removeFromParent()
+      }
+      batchMaterial?.dispose()
       for (const geometry of shared.values()) {
         // Only the index belongs to this mesh: disposing the whole geometry would free the shared vertices.
         geometry.deleteAttribute('position')

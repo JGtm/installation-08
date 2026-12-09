@@ -49,6 +49,13 @@ var movementIDs = map[string]uint32{
 	slideInto:  0xDE97BC60,
 	slideOutof: 0x2A52684E,
 	jumpUp:     0xE329C6F6,
+	// The grenade throw's armor foley, posted by the third-person `throw_grenade` animation (set
+	// 000033ce, frms 0000369b) at its frames 0 (two sounds), 3 and 18: Library sound audit
+	// (i08-sound-audit.md, movement wiring sheet), game tags 82b74e9c, 272a6f97, 7e6bcc03, 42c713a2.
+	throwFoley0A: 0x9C4EB782,
+	throwFoley0B: 0x976F2A27,
+	throwFoley3:  0x03CC6B7E,
+	throwFoley18: 0xA213C742,
 }
 
 const (
@@ -62,6 +69,11 @@ const (
 	slideInto  = "slide_into"
 	slideOutof = "slide_outof"
 	jumpUp     = "jumpup"
+
+	throwFoley0A = "throw_foley_f0a"
+	throwFoley0B = "throw_foley_f0b"
+	throwFoley3  = "throw_foley_f3"
+	throwFoley18 = "throw_foley_f18"
 )
 
 // tagID swaps a tagnames.txt id (big-endian) to the module index's address (byte-swapped).

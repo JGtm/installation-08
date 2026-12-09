@@ -20,12 +20,63 @@ const rig = rigWith('reload_full', 'reload_empty', 'reload_enter', 'melee_strike
 /** A one-message reload episode starting at frame `t`. */
 const ep = (t: number, empty: boolean | null = null): ReloadEpisode => ({ stages: [{ t, cut: false }], empty })
 function events(): FirstPersonFrameEvents {
-  return { reloads: [ep(10)], strikes: [], shots: [], grenades: [], weaponSwitches: [], sprints: [], slides: [], crouches: [], jumps: [], climbs: [], usages: [], frame: 12, fps: 10, reloadValid: () => true }
+  return { reloads: [ep(10)], strikes: [], shots: [], grenades: [], weaponSwitches: [], sprints: [], slides: [], crouches: [], jumps: [], falls: [], climbs: [], usages: [], gait: { weight: 0, phase: 0 }, frame: 12, fps: 10, reloadValid: () => true }
 }
 function change(frame: number, before: string | null = 'a', after: string | null = 'b'): WeaponSwitch {
   return { frame, before, after }
 }
 const read = (r: FirstPersonRig, e: FirstPersonFrameEvents) => firstPersonPose(r, e, newFirstPersonPose())
+
+describe('first-person walk/run sway', () => {
+  const walker = rigWith('moving', 'sprint_loop')
+  it('adds the moving overlay at the stride phase, scaled by how much the player moves', () => {
+    const e = { ...events(), reloads: [], gait: { weight: 0.5, phase: 2.25 } }
+    const p = read(walker, e)
+    expect(p.move?.action).toBe('moving')
+    expect(p.moveTime).toBeCloseTo(0.25)
+    expect(p.moveWeight).toBeCloseTo(0.5)
+  })
+  it('plays the variant the live switch names, variant 0 when the rig lacks it', () => {
+    const two: FirstPersonRig = { ...walker, clips: [...walker.clips, { ...walker.clips[0], name: 'moving:1', variant: 1 }],
+      actions: [...walker.actions, { action: 'moving', variant: 1, clip: 'moving:1' }] }
+    const w = window as { __it3dMoveVariant?: number }
+    try {
+      w.__it3dMoveVariant = 1
+      expect(read(two, { ...events(), reloads: [], gait: { weight: 1, phase: 0 } }).move?.name).toBe('moving:1')
+      w.__it3dMoveVariant = 2
+      expect(read(two, { ...events(), reloads: [], gait: { weight: 1, phase: 0 } }).move?.name).toBe('moving')
+    } finally {
+      delete w.__it3dMoveVariant
+    }
+  })
+  it('stands still, sprints or jumps without it', () => {
+    expect(read(walker, { ...events(), gait: { weight: 0, phase: 0 } }).move).toBeNull()
+    expect(read(walker, { ...events(), reloads: [], sprints: [{ t0: 0, t1: 30 }], gait: { weight: 1, phase: 0 } }).move).toBeNull()
+    expect(read(walker, { ...events(), jumps: [{ t0: 10, t1: 20 }], gait: { weight: 1, phase: 0 } }).move).toBeNull()
+  })
+})
+
+describe('first-person landing off a ledge', () => {
+  const lander = rigWith('jump', 'land_soft', 'land_hard', 'slide_loop', 'moving')
+  const at = (frame: number, more: Partial<FirstPersonFrameEvents> = {}) =>
+    read(lander, { ...events(), reloads: [], falls: [{ t0: 10, t1: 17 }], frame, ...more })
+  it('lands a fall with no jump, without a takeoff', () => {
+    expect(at(14).base).toBeNull()
+    expect(at(19).base?.action).toBe('land_soft')
+  })
+  it('lands a long fall hard', () => {
+    expect(at(25, { falls: [{ t0: 10, t1: 22 }] }).base?.action).toBe('land_hard')
+  })
+  it('keeps a drop slide: a slide started in the air takes no landing', () => {
+    const slides = [{ t0: 15, t1: 30 }]
+    expect(at(19, { slides }).base?.action).toBe('slide_loop')
+    // a jump's landing gives way to its slide too
+    expect(at(19, { falls: [], jumps: [{ t0: 10, t1: 17 }], slides }).base?.action).toBe('slide_loop')
+  })
+  it('drops the walk sway in the air', () => {
+    expect(at(14, { gait: { weight: 1, phase: 0 } }).move).toBeNull()
+  })
+})
 
 describe('first-person actions', () => {
   it('plays the reload then ends it', () => {
@@ -211,11 +262,20 @@ describe('first-person actions', () => {
     e.reloads = []; e.sprints = [{ t0: 10, t1: 40 }]; e.frame = 23
     const before = read(r, e)
     expect(before.base?.action).toBe('sprint_loop'); expect(before.baseTime).toBeCloseTo(0.3)
-    e.frame = 41; expect(read(r, e).base).toBeNull()
+    // The loop fades out over 0.15 s after the interval's end (the sprint-exit blend).
+    e.frame = 41; expect(read(r, e).base?.action).toBe('sprint_loop'); expect(read(r, e).baseWeight).toBeCloseTo(1 / 3)
+    e.frame = 42.5; expect(read(r, e).base).toBeNull()
     e.frame = 23; expect(read(r, e)).toEqual(before)
     e.shots = [21]; expect(read(r, e).base).toBeNull()
     e.shots = []; expect(read(rigWith(), e).base).toBeNull()
     e.frame = 9; expect(read(r, e).base).toBeNull()
+  })
+  it('a 0.05 s sprint reaches full weight and is gone at t1 + fade', () => {
+    const r = rigWith('sprint_loop'); const e = events()
+    e.reloads = []; e.sprints = [{ t0: 10, t1: 10.5 }]
+    e.frame = 10; expect(read(r, e).baseWeight).toBe(0)
+    e.frame = 11; expect(read(r, e).base?.action).toBe('sprint_loop'); expect(read(r, e).baseWeight).toBeCloseTo(1)
+    e.frame = 12; expect(read(r, e).baseWeight).toBe(0)
   })
   it('plays sprint transitions according to the frames, even when seeking backward', () => {
     const r = rigWith('sprint_enter', 'sprint_loop', 'sprint_exit'); const e = events()
@@ -259,16 +319,19 @@ describe('first-person actions', () => {
     e.frame = 49.99
     expect(read(r, e).baseWeight).toBeLessThan(0.1)
   })
-  it('fades the slide loop over 0.15 s with no entry or exit', () => {
+  it('fades the slide loop in over 0.15 s and out after the interval with no entry or exit', () => {
     const r = rigWith('slide_loop')
     const e = events(); e.reloads = []; e.slides = [{ t0: 10, t1: 40 }]
     e.frame = 11.5
     expect(read(r, e).baseWeight).toBeCloseTo(0.15 / 0.15)
     e.frame = 10.15
     expect(read(r, e).baseWeight).toBeCloseTo(0.015 / 0.15)
+    // The fade-out starts at the interval's end.
     e.frame = 39.85
-    expect(read(r, e).baseWeight).toBeCloseTo(0.015 / 0.15)
-    e.frame = 41
+    expect(read(r, e).baseWeight).toBeCloseTo(1)
+    e.frame = 40.75
+    expect(read(r, e).baseWeight).toBeCloseTo(0.5)
+    e.frame = 41.5
     expect(read(r, e).base).toBeNull()
   })
   it('the slide wins over the sprint and gets cut by a shot', () => {

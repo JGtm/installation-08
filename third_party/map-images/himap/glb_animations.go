@@ -136,7 +136,7 @@ func ajouteAnimations(doc *gltfDoc, bin *tamponGLB, base int, m *ModeleAPeau, cl
 	return nil
 }
 
-// ecrivainAnimation : les temps d'une animation, ecrits une fois, et ses canaux.
+// ecrivainAnimation : les temps d'une animation, ecrits une fois, et ses pistes.
 type ecrivainAnimation struct {
 	doc        *gltfDoc
 	bin        *tamponGLB
@@ -144,13 +144,57 @@ type ecrivainAnimation struct {
 	cadence    int
 	tempsAnime int
 	tempsFixe  int
-	a          gltfAnimation
+	d          donneesAnimationGLB
+}
+
+// pisteGLB : une piste ecrite, l'os (rang dans le squelette du clip), le chemin glTF et les
+// accesseurs de ses temps et de ses valeurs.
+type pisteGLB struct {
+	os             int
+	chemin         string
+	entree, sortie int
+}
+
+// donneesAnimationGLB : les accesseurs d'un clip, ecrits une fois, et les extras de son
+// animation. Plusieurs animations glTF les lisent (animation) : une par squelette qui le joue
+// (glb_props_animes.go : une par dispositif pose, toutes sur les memes accesseurs).
+type donneesAnimationGLB struct {
+	pistes []pisteGLB
+	extras map[string]any
+}
+
+// animation rend l'animation glTF `nom` des donnees, ses canaux visant les os base..base+n-1 ;
+// `extras` (nil accepte) s'ajoute a ses extras, sans remplacer CleAnimationGLB.
+func (d donneesAnimationGLB) animation(nom string, base int, extras map[string]any) gltfAnimation {
+	a := gltfAnimation{Name: nom, Extras: map[string]any{}}
+	for k, v := range extras {
+		a.Extras[k] = v
+	}
+	for k, v := range d.extras {
+		a.Extras[k] = v
+	}
+	for _, p := range d.pistes {
+		a.Samplers = append(a.Samplers, gltfEchantillonneur{Input: p.entree, Output: p.sortie, Interpolation: interpolationLin})
+		a.Channels = append(a.Channels, gltfCanal{Sampler: len(a.Samplers) - 1, Target: gltfCible{Node: base + p.os, Path: p.chemin}})
+	}
+	return a
 }
 
 // animationGLTF ecrit les canaux d'un clip et rend son animation glTF.
 func animationGLTF(doc *gltfDoc, bin *tamponGLB, base int, c ClipGLB) (gltfAnimation, error) {
+	d, err := ecritDonneesAnimation(doc, bin, c)
+	if err != nil {
+		return gltfAnimation{}, err
+	}
+	return d.animation(c.Nom, base, nil), nil
+}
+
+// ecritDonneesAnimation ecrit les temps et les valeurs des pistes d'un clip et rend ses donnees ;
+// une erreur quand une piste n'a ni une cle ni une cle par image, ou quand le clip n'a aucune
+// piste.
+func ecritDonneesAnimation(doc *gltfDoc, bin *tamponGLB, c ClipGLB) (donneesAnimationGLB, error) {
 	e := &ecrivainAnimation{doc: doc, bin: bin, images: c.Clip.Images, cadence: c.cadence(), tempsAnime: -1, tempsFixe: -1,
-		a: gltfAnimation{Name: c.Nom, Extras: map[string]any{CleAnimationGLB: extrasAnimation(c)}}}
+		d: donneesAnimationGLB{extras: map[string]any{CleAnimationGLB: extrasAnimation(c)}}}
 	for i, p := range c.Clip.Os {
 		if len(p.Rotations) > 0 {
 			sortie := make([]float32, 0, 4*len(p.Rotations))
@@ -164,8 +208,8 @@ func animationGLTF(doc *gltfDoc, bin *tamponGLB, base int, c ClipGLB) (gltfAnima
 				sortie = append(sortie, g[:]...)
 			}
 			acc := e.ecritCourtsNormalises(sortie, typeVec4, len(p.Rotations))
-			if err := e.canal(base+i, cheminRotation, len(p.Rotations), acc); err != nil {
-				return gltfAnimation{}, err
+			if err := e.canal(i, cheminRotation, len(p.Rotations), acc); err != nil {
+				return donneesAnimationGLB{}, err
 			}
 		}
 		if len(p.Translations) > 0 {
@@ -175,8 +219,8 @@ func animationGLTF(doc *gltfDoc, bin *tamponGLB, base int, c ClipGLB) (gltfAnima
 				sortie = append(sortie, g[:]...)
 			}
 			acc := e.ecritFlottants(sortie, typeVec3, len(p.Translations), nil, nil)
-			if err := e.canal(base+i, cheminTranslation, len(p.Translations), acc); err != nil {
-				return gltfAnimation{}, err
+			if err := e.canal(i, cheminTranslation, len(p.Translations), acc); err != nil {
+				return donneesAnimationGLB{}, err
 			}
 		}
 		if len(p.Echelles) > 0 {
@@ -185,20 +229,20 @@ func animationGLTF(doc *gltfDoc, bin *tamponGLB, base int, c ClipGLB) (gltfAnima
 				sortie = append(sortie, float32(s), float32(s), float32(s))
 			}
 			acc := e.ecritFlottants(sortie, typeVec3, len(p.Echelles), nil, nil)
-			if err := e.canal(base+i, cheminEchelle, len(p.Echelles), acc); err != nil {
-				return gltfAnimation{}, err
+			if err := e.canal(i, cheminEchelle, len(p.Echelles), acc); err != nil {
+				return donneesAnimationGLB{}, err
 			}
 		}
 	}
-	if len(e.a.Channels) == 0 {
-		return gltfAnimation{}, fmt.Errorf("no track")
+	if len(e.d.pistes) == 0 {
+		return donneesAnimationGLB{}, fmt.Errorf("no track")
 	}
-	return e.a, nil
+	return e.d, nil
 }
 
-// canal ajoute l'echantillonneur et le canal d'une piste de `cles` cles (une par image, ou une
-// seule pour une piste statique), dont les valeurs sont l'accesseur `sortieAcc`.
-func (e *ecrivainAnimation) canal(noeud int, chemin string, cles, sortieAcc int) error {
+// canal ajoute la piste de l'os `os` de `cles` cles (une par image, ou une seule pour une piste
+// statique), dont les valeurs sont l'accesseur `sortieAcc`.
+func (e *ecrivainAnimation) canal(os int, chemin string, cles, sortieAcc int) error {
 	var entree int
 	switch cles {
 	case 1:
@@ -212,10 +256,9 @@ func (e *ecrivainAnimation) canal(noeud int, chemin string, cles, sortieAcc int)
 		}
 		entree = e.tempsAnime
 	default:
-		return fmt.Errorf("track %s of node %d: %d keys for %d frames", chemin, noeud, cles, e.images)
+		return fmt.Errorf("track %s of bone %d: %d keys for %d frames", chemin, os, cles, e.images)
 	}
-	e.a.Samplers = append(e.a.Samplers, gltfEchantillonneur{Input: entree, Output: sortieAcc, Interpolation: interpolationLin})
-	e.a.Channels = append(e.a.Channels, gltfCanal{Sampler: len(e.a.Samplers) - 1, Target: gltfCible{Node: noeud, Path: chemin}})
+	e.d.pistes = append(e.d.pistes, pisteGLB{os: os, chemin: chemin, entree: entree, sortie: sortieAcc})
 	return nil
 }
 

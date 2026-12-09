@@ -28,11 +28,13 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 
+import { AFTER_AO_LAYER } from './afterAoLayer3d'
 import { cssColor } from './cssColor'
+import type { Avatar } from './avatar3d'
 import { PlayerMarkers3d, type DeadPose, type MarkerPose } from './playerMarkers3d'
 import { TopDownInput } from './topDownInput3d'
 import { CUT_HEADROOM, CutFollower, highestDrawn, lowestDrawn, walkedSpan } from './topDownLogic'
-import { TopDownMinimap, type MinimapDraw } from './topDownMinimap3d'
+import { TopDownMinimap, type MinimapDraw, type OverviewImage } from './topDownMinimap3d'
 import { NAV_HOME, NO_INSETS, followed, frameOf, highestBar, insetsFrom, panBy, screenAt, zoomAt, type Insets, type NavContext, type NavState, type Span, type TopDownBounds, type Viewport } from './topDownNavLogic'
 import { TOP_LIFT, TopDownStage } from './topDownStage3d'
 
@@ -128,14 +130,49 @@ export class TopDownView3d {
     this.minimap.enabled = on
   }
 
+  /** Render the minimap's image and compile its programs during the load (nothing when it is off). */
+  prepareMinimap(): Promise<void> {
+    return this.minimap.prepare()
+  }
+
+  /** Mint every player's marker at load (hidden) and return their root for the warm-up (`PlayerMarkers3d.prepare`). */
+  prepareMarkers(players: Iterable<[string, Avatar]>): THREE.Object3D {
+    return this.markers.prepare(players)
+  }
+
   /** Draw the corner minimap over the 3D frame just drawn (nothing when it is off or has no player). */
   drawMinimap(d: MinimapDraw): void {
     this.minimap.draw(d, this.viewport(), this.readInsets())
   }
 
+  /**
+   * drawMinimapExport: the same corner minimap for a video frame, shown whatever the screen's
+   * preference (the export dialog decides), with no page chrome over the frame (`NO_INSETS`: the
+   * file has no top strip). The screen's preference is given back.
+   */
+  drawMinimapExport(d: MinimapDraw): void {
+    const on = this.minimap.enabled
+    this.minimap.enabled = true
+    try {
+      this.minimap.draw(d, this.viewport(), NO_INSETS)
+    } finally {
+      this.minimap.enabled = on
+    }
+  }
+
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
   minimapHit(x: number, y: number): boolean {
     return this.minimap.hit(x, y)
+  }
+
+  /** The whole map image for the broadcast control window's overview (`TopDownMinimap.overviewImage`). */
+  overviewImage(): OverviewImage {
+    return this.minimap.overviewImage()
+  }
+
+  /** Changes whenever the overview's image must be read again. */
+  get overviewVersion(): number {
+    return this.minimap.imageVersion
   }
 
   /** Draw the whole map straight down, at its fixed cut, with the player markers. */
@@ -201,7 +238,11 @@ export class TopDownView3d {
 
   /**
    * Render the composer on the orthographic camera, skipping the perspective-bound passes.
-   * The render pass is re-pointed, and the disabled passes restored, around the draw.
+   * The render pass is re-pointed, and the disabled passes restored, around the draw. The
+   * particles live on the after-occlusion layer (`afterAoLayer3d`), which the after-occlusion
+   * pass alone draws and this view disables (it is not camera-agnostic): the orthographic
+   * camera enables the layer around the draw, so the scene pass draws the particles with the
+   * map (the occlusion itself is not drawn here, so nothing darkens them).
    */
   private renderComposer(composer: EffectComposer): void {
     const renderPass = composer.passes[0] as RenderPass
@@ -214,9 +255,12 @@ export class TopDownView3d {
       }
     }
     renderPass.camera = this.camera
+    const savedMask = this.camera.layers.mask
+    this.camera.layers.enable(AFTER_AO_LAYER)
     try {
       composer.render()
     } finally {
+      this.camera.layers.mask = savedMask
       renderPass.camera = savedCamera
       for (const p of disabled) p.pass.enabled = p.enabled
     }

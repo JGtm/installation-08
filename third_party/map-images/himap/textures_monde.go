@@ -7,10 +7,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 )
 
 // coteSurface : une arme du rejeu tient quelques dizaines de pixels a l'ecran, et une quinzaine
-// de materiaux par arme, dizaines d'armes par match, tiennent en memoire graphique a 256.
+// de materiaux par arme, dizaines d'armes par match, tiennent en memoire graphique a 256. C'est
+// la cote standard des surfaces dures ; le choix high en porte une double (TextureCaps.Surface).
 const coteSurface = 256
 
 // TextureCaps (LOCAL-CHANGE (infinite-theater-3d)) : les cotes de lecture des textures d'une
@@ -24,17 +26,24 @@ const coteSurface = 256
 // echantillons sont ceux qu'un style Forge dessine, plusieurs centaines par carte Forge,
 // repetes sur la surface : 256 tient l'export a moins de deux fois la carte.
 type TextureCaps struct {
-	Masque       int // masques de decoupe
-	Couche       int // textures de couche (couche, normale, controle, emission)
-	MasqueMacro  int // masques macro, masques de style, controles ASG
-	Echantillon  int // echantillons des styles Forge
+	Masque      int // masques de decoupe
+	Couche      int // textures de couche (couche, normale, controle, emission)
+	MasqueMacro int // masques macro, masques de style, controles ASG
+	Echantillon int // echantillons des styles Forge
+	// Surface (LOCAL-CHANGE (infinite-theater-3d)): the hard-surface side of the quality choice
+	// (0: the build reads coteSurface, the pre-change output).
+	Surface int
 }
 
 // CapsStandard (LOCAL-CHANGE (infinite-theater-3d)) : l'ancien jeu de cotes, non change.
-var CapsStandard = TextureCaps{Masque: 512, Couche: 512, MasqueMacro: 256, Echantillon: 256}
+var CapsStandard = TextureCaps{Masque: 512, Couche: 512, MasqueMacro: 256, Echantillon: 256, Surface: coteSurface}
 
-// CapsHigh (LOCAL-CHANGE (infinite-theater-3d)) : les memes textures a double cote.
-var CapsHigh = TextureCaps{Masque: 1024, Couche: 1024, MasqueMacro: 512, Echantillon: 512}
+// CapsHigh (LOCAL-CHANGE (infinite-theater-3d)) : les memes textures a double cote. The game's own
+// sizes were measured and ruled out (Jordan, 2026-11-25): on Recharge, 305 of 899 textures are
+// larger than these caps (2048 layer textures), and reading them all at their own size took the
+// map file from 456 MB to 1.38 GB and BC7 texture memory from about 0.52 GB to 2.2 GB; a Streets
+// build at the game's sizes passed 22 GB of RAM while writing.
+var CapsHigh = TextureCaps{Masque: 1024, Couche: 1024, MasqueMacro: 512, Echantillon: 512, Surface: 2 * coteSurface}
 
 // textureCapsOf rend les cotes d'un build : le choix des options, ou les cotes standard quand
 // les options n'en donnent aucune (le defaut garde la sortie d'avant).
@@ -46,11 +55,15 @@ func textureCapsOf(c TextureCaps) TextureCaps {
 }
 
 // coteSurfaceDure (LOCAL-CHANGE (infinite-theater-3d)) : la cote de lecture des surfaces dures
-// : la surfaceCote posee par l'arsenal (un build d'armes ou de rig), et coteSurface quand
-// elle est absente (un build de carte, la sortie d'avant).
+// : la surfaceCote posee par l'arsenal (un build d'armes ou de rig), sinon la cote Surface du
+// choix de qualite du build (256 standard, 512 high), et coteSurface quand le choix n'en porte
+// aucune (un build de carte sans options, la sortie d'avant).
 func (m *MaillageMonde) coteSurfaceDure() int {
 	if m.surfaceCote > 0 {
 		return m.surfaceCote
+	}
+	if c := m.capsFor().Surface; c > 0 {
+		return c
 	}
 	return coteSurface
 }
@@ -61,15 +74,60 @@ func (m *MaillageMonde) coteSurfaceDure() int {
 // Une texture illisible est comptee et journalisee : un masque absent laisse son materiau
 // plein (aucun mur ne disparait), une couche absente n'est pas dessinee.
 func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): a map build's (caps set) texture read time on its
+	// own log line, the part of the geometry stage a texture cache keyed by tag would save.
+	if m.textureCaps != (TextureCaps{}) {
+		debut := time.Now()
+		defer func() {
+			// The layer maps whose game blocks were kept (blocs_bc.go), those of them stored as BC1
+			// and their blocks re-encoded (bc1_bc7.go).
+			blocs, deBC1, reencodes := 0, 0, 0
+			for _, t := range m.TexturesCouches {
+				if t.Blocs != nil {
+					blocs++
+					if t.Blocs.DeBC1() {
+						deBC1++
+						reencodes += t.Blocs.Reencodes
+					}
+				}
+			}
+			slog.InfoContext(ctx, "textures read", "materials", len(m.Materiaux), "masks", len(m.Masques),
+				"layerTextures", len(m.TexturesCouches), "bcBlocks", blocs, "bcFromBC1", deBC1, "bc1BlocksReencoded", reencodes,
+				"ms", time.Since(debut).Milliseconds())
+		}()
+	}
 	caps := m.capsFor()
 	m.Masques = map[uint32]Texture{}
 	m.TexturesCouches = map[uint32]Texture{}
 	m.ImagesEmissives = map[uint32]int{} // LOCAL-CHANGE (infinite-theater-3d)
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): on a High build, the layer textures stretched thin
+	// over large surfaces are read at their native size (textures_natives.go).
+	var natives map[uint32]bool
+	if caps == CapsHigh {
+		var ajout int64
+		natives, ajout = m.texturesNatives(func(id uint32) (int, int, bool) { return tailleBitmap(idx, id) }, caps.Couche)
+		if len(natives) > 0 {
+			// The GPU estimate: one byte per texel (BC7/BC5 after transcoding), mips x 4/3.
+			slog.InfoContext(ctx, "layer textures kept at native size", "count", len(natives),
+				"texelsPerMeter", fmt.Sprintf("[%g, %g)", NatifTexelsMin, NatifTexelsMax),
+				"addedGPUMiB", fmt.Sprintf("%.1f", float64(ajout)*4/3/(1<<20)))
+		}
+	}
 	charge := func(table map[uint32]Texture, illisibles *int, id uint32, cote int, role string) {
 		if _, deja := table[id]; deja || id == 0 {
 			return
 		}
-		t, err := LitBitmap(idx, id, cote)
+		if natives[id] {
+			cote = coteNative
+		}
+		lit := LitBitmap
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): a KTX2 map build keeps the game's blocks of its
+		// layer color and normal maps (blocs_bc.go); the writer decides per use.
+		if m.passeBC && (role == "couche" || role == "normale" || role == "controle" || role == "controle uv2" || role == "detail" ||
+			role == "couche de palette" || role == "normale de palette") {
+			lit = LitBitmapBC
+		}
+		t, err := lit(idx, id, cote)
 		if err != nil {
 			slog.WarnContext(ctx, "unreadable texture", "role", role, "bitmap", fmt.Sprintf("%08x", id), "err", err)
 			*illisibles++
@@ -92,6 +150,31 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 			for _, id := range mat.Surface.bitmaps() {
 				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, m.coteSurfaceDure(), "surface dure")
 			}
+			if !m.SurfacesBrutes && !m.SurfacesBrutesDe[mat.ID] {
+				for _, id := range mat.Surface.bitmapsDegrades() {
+					charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, caps.Echantillon, "degrade surface dure")
+				}
+			}
+		}
+		if h := mat.Hologramme; h != nil {
+			// LOCAL-CHANGE (infinite-theater-3d, onyx), ported from infinite-library e3eca56d: the
+			// blade's own textures, at the layer size (the viewer samples them per pixel, like a
+			// layer's own maps).
+			for _, id := range h.bitmaps() {
+				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, caps.Couche, "hologram")
+			}
+		}
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the glass's control and streaks maps
+		// (verre_opacite.go VerreSurface), at the layer size.
+		for _, id := range mat.VerreOpacite.bitmaps() {
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, caps.Couche, "glass")
+		}
+		if w := mat.Eau; w != nil {
+			// LOCAL-CHANGE (infinite-theater-3d, onyx): a water material's own textures (eau.go), at the
+			// layer size.
+			for _, id := range w.bitmaps() {
+				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, caps.Couche, "water")
+			}
 		}
 		if mat.Emissif != nil && mat.Emissif.Images != nil && mat.Emissif.Bitmap != 0 && m.ImagesEmissives[mat.Emissif.Bitmap] == 0 {
 			// LOCAL-CHANGE (infinite-theater-3d): a light picking one image of its bitmap (an ammo
@@ -102,13 +185,40 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 			}
 		}
 		if mat.Emissif != nil {
-			// LOCAL-CHANGE (infinite-theater-3d): the texture that masks the material's light.
-			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, mat.Emissif.Bitmap, caps.Couche, "emission")
+			// LOCAL-CHANGE (infinite-theater-3d): the texture that masks the material's light, and
+			// (onyx) every other texture the light samples: a holographic sign's border mask, a
+			// screen's scanline and control map (Emissif.bitmaps). The export (glb.go) drops a
+			// texture this table lacks.
+			for _, id := range mat.Emissif.bitmaps() {
+				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, caps.Couche, "emission")
+			}
+		}
+		if a := mat.AlphaFilm; a != nil {
+			// LOCAL-CHANGE (infinite-theater-3d, onyx): a film's alpha map, for its coverage (film_alpha.go).
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, a.Carte, caps.Couche, "alpha map")
+		}
+		if a := mat.VerreCouches; a != nil {
+			// LOCAL-CHANGE (infinite-theater-3d, onyx): the layered glass's alpha map, for its coverage (verre_couches.go).
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, a.Carte, caps.Couche, "alpha map")
+		}
+		if mat.decalImprime() {
+			// LOCAL-CHANGE (infinite-theater-3d, onyx): the decal sheet and its normal map (decal.go).
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, mat.Decal.Feuille, caps.Couche, "decal sheet")
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, mat.Decal.Normale, caps.Couche, "decal normal")
+		}
+		if mat.decalCouches() && mat.MasqueDecal != 0 {
+			// LOCAL-CHANGE (infinite-theater-3d, onyx): a layered decal's coverage mask (decal.go).
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, mat.MasqueDecal, caps.Couche, "decal mask")
 		}
 		if mat.Couches == nil {
 			continue
 		}
 		charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, mat.Couches.Masque, caps.MasqueMacro, "masque macro")
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the base layer's coh height texture (the level
+		// shaders without a layer1_heightscale), read at the macro size like the macro mask.
+		if h := mat.Couches.HauteurNiveau; h != nil {
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, h.Texture, caps.MasqueMacro, "coh")
+		}
 		// LOCAL-CHANGE (infinite-theater-3d): a Forge style material's masks and ASG are one per
 		// object, spread without repeating, like macro masks; read before the layers that share
 		// the ASG as their control map, so both read it at the same size.
@@ -126,8 +236,60 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Bitmap, caps.Couche, "couche")
 			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Normale, caps.Couche, "normale")
 			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Controle, caps.Couche, "controle")
+			// LOCAL-CHANGE (infinite-theater-3d, onyx): the base layer's second control map
+			// (Couche.ControleUV2), a control map at the layer size.
+			if u := k.ControleUV2; u != nil {
+				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, u.Bitmap, caps.Couche, "controle uv2")
+			}
+		}
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): a Forge style material's own normal map, added
+		// once over the layers' normal chain (Couches.NormaleBase), at the layer size as before.
+		charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, mat.Couches.NormaleBase, caps.Couche, "normale")
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): a Forge foliage bush's world tint map (a small
+		// color map, at the macro mask size), couches_translucidite.go TeinteMonde.
+		if tr := mat.Couches.Translucidite; tr != nil && tr.Teinte != nil {
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, tr.Teinte.Carte, caps.MasqueMacro, "foliage tint map")
+		}
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the detail block's one packed map (ef1eda7).
+		if d := mat.Couches.Detail; d != nil {
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, d.Bitmap, caps.Couche, "detail")
+		}
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the wetness mask (a macro-like map, at its size)
+		// and the puddle ripple normal (repeated, at the layer size), couches_mouillure.go.
+		if w := mat.Couches.Mouillure; w != nil {
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, w.Masque, caps.MasqueMacro, "wetness mask")
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, w.Normale, caps.Couche, "puddle normal")
+			if w.EchelleHauteur != 0 {
+				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, w.Rohg, caps.Couche, "wetness height")
+			}
+		}
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the macro control map (couches_macrocontrole.go),
+		// a control map at the layer size.
+		if mc := mat.Couches.MacroControle; mc != nil {
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, mc.Bitmap, caps.Couche, "macro control")
 		}
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): the layered materials in their palette's style draw their
+	// zones as the material's own layers (PosesVariante.zonesPalette): their masks and swatches.
+	if m.Poses != nil {
+		for _, zs := range m.Poses.zonesPalette {
+			for _, id := range []uint32{zs.params.asg, zs.params.masque0, zs.params.masque1} {
+				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, caps.MasqueMacro, "masque de style")
+			}
+			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, zs.params.normale, caps.Couche, "normale")
+			ks := []*Couche{zs.salete}
+			for _, zn := range zs.zones {
+				ks = append(ks, zn.k)
+			}
+			for _, k := range ks {
+				if k != nil {
+					charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Bitmap, caps.Couche, "couche de palette")
+					charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Normale, caps.Couche, "normale de palette")
+				}
+			}
+		}
+	}
+	m.calculeCouverturesFilms() // LOCAL-CHANGE (infinite-theater-3d, onyx): film_alpha.go, every map
 	// LOCAL-CHANGE (infinite-theater-3d): the swatches only a Forge style draws (the material's
 	// other zones, the objects' own styles), after the layers above so a swatch those also draw
 	// keeps their size.

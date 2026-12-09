@@ -6,9 +6,11 @@ import {
   NEAR_COVER_COLS,
   NEAR_COVER_ROWS,
   nearCoverOf,
+  sightBlocked,
   sightBlockOf,
   type DepthCast,
   type SightCast,
+  type SightHit,
   type SightVec3,
 } from './cameraSight3d'
 
@@ -76,6 +78,86 @@ describe('sightBlockOf', () => {
   it('is null when the near plane clips the whole line, or the target is on the camera', () => {
     expect(sightBlockOf(CAM, [1, 0, 0], 2, FWD, walls([0.5]).cast)).toBeNull()
     expect(sightBlockOf(CAM, [LOS_TARGET_MARGIN / 2, 0, 0], 0.02, FWD, walls([0.01]).cast)).toBeNull()
+  })
+})
+
+describe('sightBlocked', () => {
+  /**
+   * One-faced walls across the x axis (each seen only by a ray crossing it in its `facing` sign of
+   * x), so some walls hit only the camera's cast and some only the target's: both of sightBlocked's
+   * casts are needed. The same walls answer a `SightCast` and a `SightHit`, each counting its calls.
+   */
+  function sided(list: readonly { x: number; facing: 1 | -1 }[]) {
+    const counts = { cast: 0, hit: 0 }
+    const first = (origin: SightVec3, dir: SightVec3, near: number, far: number): number | null => {
+      let best: number | null = null
+      for (const w of list) {
+        if (Math.abs(dir[0]) < 1e-12 || Math.sign(dir[0]) !== w.facing) continue
+        const d = (w.x - origin[0]) / dir[0]
+        if (d >= near && d <= far && (best === null || d < best)) best = d
+      }
+      return best
+    }
+    const cast: SightCast = (o, d, near, far) => { counts.cast++; return first(o, d, near, far) }
+    const hit: SightHit = (o, d, near, far) => { counts.hit++; return first(o, d, near, far) !== null }
+    return { cast, hit, counts }
+  }
+
+  it('answers exactly sightBlockOf(...) !== null on random scenes, with fewer casts', () => {
+    let seed = 0x51647
+    const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
+    let blocked = 0
+    let cast = 0
+    let hit = 0
+    const SCENES = 2000
+    for (let n = 0; n < SCENES; n++) {
+      const list = Array.from({ length: Math.floor(rand() * 4) }, () => ({ x: rand() * 30 - 5, facing: (rand() < 0.5 ? 1 : -1) as 1 | -1 }))
+      const scene = sided(list)
+      const cam: SightVec3 = [rand() * 4 - 2, rand() * 4 - 2, rand() * 4 - 2]
+      const target: SightVec3 = [cam[0] + rand() * 25, cam[1] + rand() * 6 - 3, cam[2] + rand() * 6 - 3]
+      const forward: SightVec3 = n % 3 === 0 ? FWD : [Math.cos(rand()), Math.sin(rand()) * 0.5, 0]
+      const near = rand() < 0.2 ? rand() * 4 : 0.02
+      const margin = n % 2 === 0 ? 1e-3 : LOS_TARGET_MARGIN
+      const want = sightBlockOf(cam, target, near, forward, scene.cast, margin) !== null
+      expect(sightBlocked(cam, target, near, forward, scene.hit, margin)).toBe(want)
+      if (want) blocked++
+      cast += scene.counts.cast
+      hit += scene.counts.hit
+    }
+    // Both kinds of scene occur, and every blocked-from-the-camera scene saves its second cast.
+    expect(blocked).toBeGreaterThan(SCENES / 5)
+    expect(blocked).toBeLessThan(SCENES - SCENES / 5)
+    expect(hit).toBeLessThan(cast)
+    // The counts this scene set gives (reported with the change): 2 casts a test before, fewer now.
+    expect({ blocked, cast, hit }).toEqual({ blocked: 839, cast: 3920, hit: 3422 })
+  })
+
+  it('twoFaced: one cast a test against two-faced walls, the same answer away from the segment ends', () => {
+    let seed = 0x2f1a3
+    const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
+    let differ = 0
+    let hits = 0
+    let tests = 0
+    const SCENES = 2000
+    for (let n = 0; n < SCENES; n++) {
+      // A two-faced wall is one wall of each facing at the same x (what a DoubleSide caster sees).
+      const xs = Array.from({ length: Math.floor(rand() * 4) }, () => rand() * 30 - 5)
+      const scene = sided(xs.flatMap((x) => [{ x, facing: 1 as const }, { x, facing: -1 as const }]))
+      const cam: SightVec3 = [rand() * 4 - 2, rand() * 4 - 2, rand() * 4 - 2]
+      const target: SightVec3 = [cam[0] + rand() * 25, cam[1] + rand() * 6 - 3, cam[2] + rand() * 6 - 3]
+      const forward: SightVec3 = n % 3 === 0 ? FWD : [Math.cos(rand()), Math.sin(rand()) * 0.5, 0]
+      const near = rand() < 0.2 ? rand() * 4 : 0.02
+      const want = sightBlocked(cam, target, near, forward, scene.hit, 1e-3)
+      const before = scene.counts.hit
+      const got = sightBlocked(cam, target, near, forward, scene.hit, 1e-3, true)
+      tests++
+      hits += scene.counts.hit - before
+      if (got !== want) differ++
+    }
+    // Random walls never sit within float rounding of a segment end, so every answer is the same.
+    expect(differ).toBe(0)
+    // At most one cast a test (none when the near cut swallows the segment).
+    expect(hits).toBeLessThanOrEqual(tests)
   })
 })
 

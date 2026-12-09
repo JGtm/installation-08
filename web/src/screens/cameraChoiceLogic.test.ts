@@ -15,6 +15,14 @@ describe('reduceCameraChoice', () => {
     expect(povPickerValue(fromSegment)).toBe('')
   })
 
+  it('the orbit view follows no one and keeps the last follow mode', () => {
+    const tp = reduceCameraChoice(start, { kind: 'mode', mode: 'tp' })
+    const orbit = reduceCameraChoice(tp, { kind: 'mode', mode: 'orbit' })
+    expect(orbit).toEqual({ mode: 'orbit', lastFollow: 'tp', player: 'A' })
+    expect(followedPlayer(orbit)).toBeNull()
+    expect(reduceCameraChoice(orbit, { kind: 'pov', xuid: 'B' })).toEqual({ mode: 'tp', lastFollow: 'tp', player: 'B' })
+  })
+
   it('keeps the last followed player as the reference in free view', () => {
     const free = reduceCameraChoice(start, { kind: 'pov', xuid: null })
     expect(free.player).toBe('A')

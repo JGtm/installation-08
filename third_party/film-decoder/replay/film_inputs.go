@@ -51,6 +51,12 @@ type FilmInputs struct {
 	// Knockbacks / KnockbackStats sont les POUSSEES d equipement de la vue A et leurs denominateurs.
 	Knockbacks     []types.Knockback
 	KnockbackStats types.KnockbackStats
+	// ObjectKnockbacks: the pushes of objects that are not players (every 105 without its 104).
+	// LOCAL-CHANGE (infinite-theater-3d, facts schema 27).
+	ObjectKnockbacks []grammar.ObjectKnockback
+	// BipedVitals: the i4/i5 of biped records without position (a player standing still).
+	// LOCAL-CHANGE (infinite-theater-3d, facts schema 28).
+	BipedVitals []grammar.BipedVital
 	// CarriedEquipment / CarriedEquipmentStats sont les lectures de l EQUIPEMENT PORTE (objets ti=37 crees
 	// attaches : energie, activations, signal, poignees) et leurs denominateurs.
 	CarriedEquipment      []types.CarriedEquipmentRead
@@ -163,6 +169,10 @@ type FilmInputs struct {
 	Projectiles []types.ProjectileTrack
 	// Detonations sont les messages de detonation/impact de projectile lus dans la vue A.
 	Detonations []types.ProjectileDetonation
+	// Pings sont les messages `PlayerCalloutRequest` (genre 120) lus dans la vue A (LOCAL-CHANGE
+	// infinite-theater-3d, grammar.ScanPlayerCallouts) : publies tels que lus, jamais relabelises
+	// "pinger"/"target" (voir types.PlayerCallout).
+	Pings []types.PlayerCallout
 	// ProjectileAttaches are the attach reads of the projectiles that stick (LOCAL-CHANGE
 	// infinite-theater-3d, grammar.ScanProjectileAttaches).
 	ProjectileAttaches []grammar.ProjectileAttach
@@ -228,6 +238,8 @@ func (in FilmInputs) applyTo(opt *Options) {
 	opt.FilmMajorVersion = in.FilmMajorVersion
 	opt.Translocations = in.Translocations
 	opt.Knockbacks, opt.KnockbackStats = in.Knockbacks, in.KnockbackStats
+	opt.ObjectKnockbacks = in.ObjectKnockbacks // LOCAL-CHANGE (infinite-theater-3d)
+	opt.BipedVitals = in.BipedVitals           // LOCAL-CHANGE (infinite-theater-3d)
 	opt.CarriedEquipment, opt.CarriedEquipmentStats = in.CarriedEquipment, in.CarriedEquipmentStats
 	opt.BipedCreations = in.BipedCreations
 	opt.Loadouts = in.Loadouts
@@ -262,6 +274,7 @@ func (in FilmInputs) applyTo(opt *Options) {
 	opt.Grenades = in.Grenades
 	opt.Projectiles = in.Projectiles
 	opt.Detonations = in.Detonations
+	opt.Pings = in.Pings
 	opt.ProjectileAttaches = in.ProjectileAttaches
 	opt.Actions = in.Actions
 	opt.Deaths = in.Deaths

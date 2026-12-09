@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { keySummary } from './cameraScriptModel'
 import type { CameraScriptEditor } from './useCameraScriptEditor'
-import { scriptClockOf, type Ease } from '../scene3d/cameraScript3d'
+import { scriptClockOf, type CameraPov, type Ease, type PovMode } from '../scene3d/cameraScript3d'
 import type { PoseSummary } from './cameraScriptApi'
 import { isEditableTarget } from '../../../lib/dom/editableTarget'
 
@@ -68,10 +68,13 @@ interface CameraScriptPanelProps {
   players: { xuid: string; name: string }[]
   nameOfXuid: (xuid: string) => string
   onClose: () => void
+  /** The player the operator follows right now: the default for "Add 1st/3rd person". */
+  followedXuid?: string | null
 }
 
-export function CameraScriptPanel({ editor, players, nameOfXuid, onClose }: CameraScriptPanelProps) {
+export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, followedXuid }: CameraScriptPanelProps) {
   const [newName, setNewName] = useState('')
+  const [povPlayer, setPovPlayer] = useState<string>(followedXuid ?? players[0]?.xuid ?? '')
   const panelRef = useRef<HTMLDivElement>(null)
 
   // The window listeners read the latest values through refs so they bind once, not per render.
@@ -131,7 +134,7 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose }: Came
   const holds = script?.holds ?? []
   const heldXuids = new Set(holds.map((h) => h.xuid))
   const addHeldPlayers = players.filter((p) => !heldXuids.has(p.xuid))
-  const canPlay = script !== null && script.keys.length > 0
+  const canPlay = script !== null && (script.keys.length > 0 || (script.povs?.length ?? 0) > 0)
   const canStop = editor.previewing || editor.scriptPlaying
   const canSave = script !== null && editor.dirty
   const status = editor.scriptPlaying
@@ -167,12 +170,13 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose }: Came
         <select
           className={SELECT}
           aria-label="Script"
-          value={script?.name ?? ''}
+          value={script ? (editor.scriptSaved ? script.name : '__unsaved__') : ''}
           onChange={(e) => void editor.open(e.target.value)}
         >
           <option value="" disabled>
             No script
           </option>
+          {script && !editor.scriptSaved && <option value="__unsaved__" disabled>{script.name} (unsaved)</option>}
           {editor.scripts.map((s) => (
             <option key={s.name} value={s.name}>
               {s.name}
@@ -287,10 +291,23 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose }: Came
           type="button"
           className={BTN}
           disabled={!editor.canCapture}
-          title={editor.canCapture ? undefined : script === null ? 'No script open' : 'The camera must be on Free'}
+          title={editor.canCapture ? undefined : script === null ? 'No script open' : 'The camera must be on Free or Orbit'}
           onClick={editor.addKey}
         >
           Add key (C)
+        </button>
+        <button
+          type="button"
+          className={BTN}
+          disabled={!editor.canEventShot}
+          title={
+            editor.canEventShot
+              ? 'Writes a sweep around the framed event: from 1.5 s before it to 1.5 s after, from this side and distance, as its own shot'
+              : script === null ? 'No script open' : 'Frame an event first (event finder, Frame on): the camera must be on Orbit'
+          }
+          onClick={editor.addEventShot}
+        >
+          Event shot
         </button>
       </section>
 
@@ -317,6 +334,76 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose }: Came
             ))
           : <p className="text-xs text-muted-foreground">No keys</p>}
       </section>
+
+      {script !== null && (
+        <section className="space-y-1.5">
+          <h3 className="text-xs font-medium text-muted-foreground">Player segments</h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              className={SELECT}
+              aria-label="Player segment player"
+              value={povPlayer}
+              onChange={(e) => setPovPlayer(e.target.value)}
+            >
+              {players.map((p) => (
+                <option key={p.xuid} value={p.xuid}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={BTN}
+              disabled={povPlayer === ''}
+              onClick={() => editor.requestAddPov(povPlayer, 'fp')}
+            >
+              Add 1st person
+            </button>
+            <button
+              type="button"
+              className={BTN}
+              disabled={povPlayer === ''}
+              onClick={() => editor.requestAddPov(povPlayer, 'tp')}
+            >
+              Add 3rd person
+            </button>
+          </div>
+          {editor.pendingPov !== null && (
+            <div className="space-y-1 rounded border border-border p-1.5">
+              <p className="text-xs text-foreground">
+                {editor.pendingPov.count} key{editor.pendingPov.count === 1 ? '' : 's'} inside: move them out or drop them?
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button type="button" className={BTN} onClick={() => editor.resolvePendingPov('move')}>
+                  Move them out
+                </button>
+                <button type="button" className={BTN} onClick={() => editor.resolvePendingPov('drop')}>
+                  Drop them
+                </button>
+                <button type="button" className={BTN} onClick={() => editor.resolvePendingPov('cancel')}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {script.povs !== undefined && script.povs.length > 0
+            ? script.povs.map((pov, i) => (
+                <PovRow
+                  key={i}
+                  index={i}
+                  pov={pov}
+                  players={players}
+                  nameOfXuid={nameOfXuid}
+                  onRetimeFrom={() => editor.retimePov(i, 'from', editor.playheadMs())}
+                  onRetimeTo={() => editor.retimePov(i, 'to', editor.playheadMs())}
+                  onMode={(mode) => editor.setPovMode(i, mode)}
+                  onPlayer={(xuid) => editor.setPovPlayer(i, xuid)}
+                  onDelete={() => editor.removePov(i)}
+                />
+              ))
+            : <p className="text-xs text-muted-foreground">No player segments</p>}
+        </section>
+      )}
 
       {script !== null && (
         <section className="space-y-1.5">
@@ -451,6 +538,67 @@ function KeyRow({ index, t, summary, ease, fov, roll, canCapture, onEase, onFov,
         </button>
         <button type="button" className={BTN} aria-label={`${label} delete`} onClick={onDelete}>
           Delete
+        </button>
+      </div>
+    </div>
+  )
+}
+
+interface PovRowProps {
+  index: number
+  pov: CameraPov
+  players: { xuid: string; name: string }[]
+  nameOfXuid: (xuid: string) => string
+  onRetimeFrom: () => void
+  onRetimeTo: () => void
+  onMode: (mode: PovMode) => void
+  onPlayer: (xuid: string) => void
+  onDelete: () => void
+}
+
+function PovRow({ index, pov, players, nameOfXuid, onRetimeFrom, onRetimeTo, onMode, onPlayer, onDelete }: PovRowProps) {
+  const label = `Player segment ${index + 1}`
+  return (
+    <div role="group" aria-label={label} className="space-y-1 rounded border border-border p-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-xs text-foreground">{nameOfXuid(pov.xuid)}</span>
+        <button type="button" className={BTN} aria-label={`${label} delete`} onClick={onDelete}>
+          Delete
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <select
+          className={SELECT}
+          aria-label={`${label} mode`}
+          value={pov.mode}
+          onChange={(e) => onMode(e.target.value as PovMode)}
+        >
+          <option value="fp">1st person</option>
+          <option value="tp">3rd person</option>
+        </select>
+        <select
+          className={SELECT}
+          aria-label={`${label} player`}
+          value={pov.xuid}
+          onChange={(e) => onPlayer(e.target.value)}
+        >
+          {players.map((p) => (
+            <option key={p.xuid} value={p.xuid}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">From {formatScriptMs(pov.from)}</span>
+        <button type="button" className={BTN} aria-label={`${label} set from to playhead`} onClick={onRetimeFrom}>
+          Set to playhead
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">To {formatScriptMs(pov.to)}</span>
+        <button type="button" className={BTN} aria-label={`${label} set to to playhead`} onClick={onRetimeTo}>
+          Set to playhead
         </button>
       </div>
     </div>

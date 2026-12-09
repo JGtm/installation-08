@@ -1,27 +1,25 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
 package himap
 
-import (
-	"encoding/binary"
-	"reflect"
-	"testing"
-)
+import "testing"
 
-// TestPremiersProjectiles : la premiere reference de projectile de chaque element, et rien quand un
-// element n'en porte pas.
-func TestPremiersProjectiles(t *testing.T) {
-	bloc := make([]byte, 3*16)
-	pose := func(o int, v uint32) { binary.LittleEndian.PutUint32(bloc[o:], v) }
-	pose(4, 0xaaaa)
-	pose(8, 0xbbbb)
-	pose(16+12, 0xcccc)
-	pose(32, 0xdddd)
-	pose(36, 0x1234)
-	projs := map[uint32]bool{0xaaaa: true, 0xbbbb: true, 0xcccc: true, 0xdddd: true}
-	if got, want := premiersProjectiles(bloc, 3, projs), []uint32{0xaaaa, 0xcccc, 0xdddd}; !reflect.DeepEqual(got, want) {
-		t.Errorf("projectiles = %x, attendu %x", got, want)
-	}
-	delete(projs, 0xcccc)
-	if got := premiersProjectiles(bloc, 3, projs); got != nil {
-		t.Errorf("element sans projectile : %x, attendu nil", got)
+// TestRangGrenadeItem: each recharge pad item the films confirm maps to its grenade type rank
+// (the film's order: 0 Frag, 1 Plasma, 2 Dynamo, 3 Spike); an unknown item has none.
+func TestRangGrenadeItem(t *testing.T) {
+	for _, c := range []struct {
+		id   uint32
+		rang int
+		ok   bool
+	}{
+		{0x1d97ff3e, 0, true}, // Frag (Recharge Sneaky, Whirlpool)
+		{0x02602f9d, 1, true}, // Plasma (Recharge Elevator, Hydro)
+		{0xa0c7f064, 3, true}, // Spike (Live Fire pad 178, Streets pad 152)
+		{0xdeadbeef, 0, false},
+	} {
+		r, ok := RangGrenadeItem(c.id)
+		if ok != c.ok || (ok && r != c.rang) {
+			t.Errorf("RangGrenadeItem(%08x) = %d, %v; want %d, %v", c.id, r, ok, c.rang, c.ok)
+		}
 	}
 }

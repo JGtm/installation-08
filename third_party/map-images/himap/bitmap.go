@@ -50,6 +50,12 @@ type Texture struct {
 	// Monocanal : le format ne porte qu'un canal, recopie dans R, V et B (alpha a 255). C'est
 	// alors R, et non A, qui porte un masque de decoupe.
 	Monocanal bool
+	// SRGB (LOCAL-CHANGE (infinite-theater-3d, onyx)): true when the bitmap curve is sRGB.
+	SRGB bool
+	// Blocs (LOCAL-CHANGE (infinite-theater-3d, onyx)): the game's own BC blocks of the level read
+	// and every level below it (blocs_bc.go), read for a map build that passes them through;
+	// nil otherwise.
+	Blocs *BlocsBC
 }
 
 // ErrFormatBitmap signale un format de pixels que le decodeur ne lit pas.
@@ -57,7 +63,7 @@ var ErrFormatBitmap = errors.New("himap: unsupported bitmap format")
 
 // enteteBitmap : le premier enregistrement du bloc `bitmaps` d'un tag. prof : le nombre de
 // couches d'un tableau de textures (1 pour une texture simple).
-type enteteBitmap struct{ larg, haut, prof, format, nombre int }
+type enteteBitmap struct{ larg, haut, prof, format, nombre, courbe int }
 
 func litEnteteBitmap(tag []byte) (enteteBitmap, error) {
 	for _, ti := range tagCandidates(tag) {
@@ -79,6 +85,7 @@ func litEnteteBitmap(tag []byte) (enteteBitmap, error) {
 			prof:   max(int(u16(tag, abs+bitmapOffProf)), 1),
 			format: int(u16(tag, abs+bitmapOffFormat)),
 			nombre: size / bitmapStride,
+			courbe: int(tag[abs+bitmapOffCourbe]),
 		}, nil
 	}
 	return enteteBitmap{}, fmt.Errorf("himap: unreadable tag %s", GroupeBitmap)
@@ -108,14 +115,19 @@ func LitBitmap(idx *ModuleIndex, id uint32, cote int) (Texture, error) {
 	if !ok {
 		return Texture{}, fmt.Errorf("%w : %d", ErrFormatBitmap, e.format)
 	}
+	var t Texture
 	if f.ActualResourceSize > 0 {
-		return decodeNiveau(f.Donnees(brut), e.larg, e.haut, fm, bitmapdecode.Tight, cote)
+		t, err = decodeNiveau(f.Donnees(brut), e.larg, e.haut, fm, bitmapdecode.Tight, cote)
+	} else {
+		var niveaux []himodule.File
+		niveaux, err = niveauxBitmap(m, f, e.nombre)
+		if err != nil {
+			return Texture{}, err
+		}
+		t, err = lisNiveaux(m, niveaux, e, fm, cote)
 	}
-	niveaux, err := niveauxBitmap(m, f, e.nombre)
-	if err != nil {
-		return Texture{}, err
-	}
-	return lisNiveaux(m, niveaux, e, fm, cote)
+	t.SRGB = courbeEnSRGB(e.courbe)
+	return t, err
 }
 
 // niveauxBitmap rend les entrees des niveaux de mip du premier bitmap d'un tag `bitm` de `nombre`

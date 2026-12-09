@@ -17,6 +17,9 @@ package mapmesh
 
 import (
 	"context"
+	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 )
@@ -43,11 +46,13 @@ const (
 	pngCompress  = 0.9
 )
 
-// progress is one build's progress reporting: the runner's reporter (nil reports nothing)
-// and whether the written GLB gets its KTX2 pass (which shapes the stage bounds).
+// progress is one build's progress reporting: the runner's reporter (nil reports nothing),
+// whether the written GLB gets its KTX2 pass (which shapes the stage bounds), and the clock
+// that logs each stage's duration (nil logs nothing).
 type progress struct {
-	rep  meshjobs.ProgressReporter
-	ktx2 bool
+	rep   meshjobs.ProgressReporter
+	ktx2  bool
+	clock *stageClock
 }
 
 // progressOf reads the runner's reporter of the build running under ctx.
@@ -55,8 +60,56 @@ func progressOf(ctx context.Context, ktx2 bool) progress {
 	return progress{rep: meshjobs.ProgressFromContext(ctx), ktx2: ktx2}
 }
 
+// timed returns p with a stage clock that logs the stages of the build of map `key`.
+func (p progress) timed(ctx context.Context, key string) progress {
+	p.clock = &stageClock{ctx: ctx, key: key, start: time.Now()}
+	return p
+}
+
+// stageClock logs one line per build stage with its duration ("build stage"), and one line
+// for the whole build ("build timed") naming every stage's share, so a slow build says where
+// its time went.
+type stageClock struct {
+	ctx   context.Context
+	key   string
+	start time.Time
+	cur   Step
+	since time.Time
+	done  []string
+}
+
+// enter ends the current stage (logging it) and starts `s`.
+func (c *stageClock) enter(s Step) {
+	if c == nil {
+		return
+	}
+	c.end()
+	c.cur, c.since = s, time.Now()
+}
+
+func (c *stageClock) end() {
+	if c.cur == "" {
+		return
+	}
+	d := time.Since(c.since).Round(time.Millisecond)
+	slog.InfoContext(c.ctx, "build stage", "map", c.key, "stage", string(c.cur), "duration", d)
+	c.done = append(c.done, string(c.cur)+"="+d.String())
+	c.cur = ""
+}
+
+// finish ends the last stage and logs the build's total.
+func (c *stageClock) finish() {
+	if c == nil {
+		return
+	}
+	c.end()
+	slog.InfoContext(c.ctx, "build timed", "map", c.key, "total", time.Since(c.start).Round(time.Millisecond),
+		"stages", strings.Join(c.done, " "))
+}
+
 // stage reports a step's start.
 func (p progress) stage(step Step) {
+	p.clock.enter(step)
 	if p.rep == nil {
 		return
 	}
@@ -95,4 +148,26 @@ func (p progress) texturesDone(done, total int) {
 	}
 	f := ktx2Textures + (ktx2TexturesEnd-ktx2Textures)*float64(done)/float64(total)
 	p.rep.Report(f, string(StepTextures))
+}
+
+// geometryDone reports the geometry step's sub-progress, done of total items collected
+// (the structure's instances, the terrain's tiles and the resolution passes, as counted by
+// himap's own progress callback). The geometry span runs from 0 to the lighting bound
+// (ktx2Lighting for a KTX2 build, pngLighting otherwise) and never reaches it: the last
+// item stops at 99% of the span, so the lighting step's own report is always forward.
+// The runner's reporter moves the fraction only forward, so a done/total that dips
+// (the callback is throttled) never moves the bar backwards.
+func (p progress) geometryDone(done, total int) {
+	if p.rep == nil || total <= 0 {
+		return
+	}
+	bound := pngLighting
+	if p.ktx2 {
+		bound = ktx2Lighting
+	}
+	f := bound * float64(done) / float64(total)
+	if f > 0.99*bound {
+		f = 0.99 * bound
+	}
+	p.rep.Report(f, string(StepGeometry))
 }

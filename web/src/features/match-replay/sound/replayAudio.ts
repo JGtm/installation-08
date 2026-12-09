@@ -33,9 +33,50 @@ import {
   type DistanceChain,
   type SoundDraw,
 } from './weaponSoundLogic'
-import { masterCompressor } from './masterBus'
-import { INAUDIBLE_LEVEL, type SoundPlacement } from './soundSpatial'
+import { masterCompressor, type MasterCompressor } from './masterBus'
+import { installSoundDebugHook } from './soundDebugHook'
+import { chainGainBelowMaster, compressorRuns, masterGain, OWN_MASTER, SFX_STAND_IN, WORLD_MASTER, type GameAudioSettings, type MixBus } from './gameAudioSettings'
+import { INAUDIBLE_LEVEL, type SoundListener, type SoundPlacement, type SoundSource } from './soundSpatial'
 import { reverbSendOf } from './zoneReverb'
+import { channelsOf, foldRoute, voiceMatrix, wireVoiceFold, type ChainPositioning } from './panLaw'
+import { listenerDistance, voiceCutoffsAt, type VoiceCutoffs, type VoiceFilterCurves } from './layerFilters'
+import { FILTER_RAMP_S, WEB_AUDIO_BUTTERWORTH_Q_DB } from './wwiseMath'
+
+/** A voice's own filters over distance (`layerFilters.ts`): its curves, its source, its first distance. */
+export interface VoiceFilters {
+  curves: VoiceFilterCurves
+  at: SoundSource
+  distance: number
+}
+
+/** A live voice's own biquads, retuned as the listener moves (`retuneFilters`). */
+interface FilteredVoice {
+  curves: VoiceFilterCurves
+  at: SoundSource
+  lp: BiquadFilterNode | null
+  hp: BiquadFilterNode | null
+}
+
+/** A low-pass's frequency for its cutoff: a bypassed one (null) sits at Nyquist, where the Web
+ * Audio low-pass is an exact pass-through (as a high-pass is at 0 Hz). */
+function lowpassHzOf(c: VoiceCutoffs, sampleRate: number): number {
+  return c.lowpassHz ?? sampleRate / 2
+}
+
+/**
+ * rampCutoff — moves a biquad's cutoff to `hz` over the game's ramp (`FILTER_RAMP_S`). The game
+ * ramps the filter VALUE linearly; above value 30 the cutoff is exponential in it, so an
+ * exponential ramp of the frequency is that ramp exactly there (and linear where an end is 0 Hz).
+ */
+function rampCutoff(f: BiquadFilterNode, hz: number, t0: number): void {
+  const p = f.frequency
+  const from = p.value
+  if (Math.abs(from - hz) < 1e-3) return
+  p.cancelScheduledValues(t0)
+  p.setValueAtTime(from, t0)
+  if (from > 0 && hz > 0) p.exponentialRampToValueAtTime(hz, t0 + FILTER_RAMP_S)
+  else p.linearRampToValueAtTime(hz, t0 + FILTER_RAMP_S)
+}
 
 /**
  * CEILING of played duration, in seconds — not the cut: the duration of a sound is that of its
@@ -85,8 +126,20 @@ export const SOUND_FADE_S = 0.25
  *
  * WHICH sounds it keeps once full is `admitVoice`'s rule (the louder takes the quietest's slot),
  * since the footsteps of every Spartan made them the bulk of the track.
+ *
+ * 8 -> 64 (2026-12-07). THE CEILING COUNTS LAYERS, NOT SOUNDS: one voice is one buffer source,
+ * which is what costs, and a layered stem (`layeredSound.ts`) plays each of its files as its own
+ * voice. Since a first-person shot became several layers of 1.3 to 5 s, the followed player's
+ * Bandit burst on dfc00732 (8 shots 396 ms apart) filled eight slots with its own tails and its
+ * 8th shot was silent. A burst like that holds about 13 shots' tails at once (5 s / 0.4 s), times
+ * the layers of a shot, before anyone else sounds: 64 covers that plus the world around it.
+ * Why 64 is cheap: a voice is a native AudioBufferSourceNode -> GainNode (-> StereoPannerNode,
+ * -> send gain) rendered on the audio thread with no script per render quantum, a few passes of
+ * 128 samples each per 2.67 ms quantum at 48 kHz; the expensive nodes of the graph (the zone
+ * reverb's convolver, the master compressors) sit on the buses and do not grow with the voices.
+ * Nothing here claims the game's own voice limit; the ceiling is a CPU guard, not a mix choice.
  */
-export const SOUND_MAX_VOICES = 8
+export const SOUND_MAX_VOICES = 64
 
 /**
  * soundOccupiesVoice — THE SINGLE RULE of the voice ceiling, shared by the page player
@@ -131,6 +184,60 @@ export interface VoiceSlot {
   level: number
   /** A foot or movement sound (`ReplaySoundEvent.footstep`). */
   footstep?: boolean
+  /** When it starts on the same clock (absent = treated as started long ago, its file's level unknown). */
+  startS?: number
+  /** Its file's peak per `LOUDNESS_WINDOW_S`, 1 at the loudest (`loudnessEnvelope`); absent = flat. */
+  loudness?: Float32Array
+  /** Playback rate, buffer offset and loop of the source, to read `loudness` at the right place. */
+  rate?: number
+  offsetS?: number
+  loop?: boolean
+}
+
+/** Window of a file's loudness envelope, in seconds. */
+export const LOUDNESS_WINDOW_S = 0.05
+
+/**
+ * loudnessEnvelope — a decoded file's peak per `LOUDNESS_WINDOW_S` over its channels, normalized to
+ * 1 at its loudest window, so `level x envelope` is the voice's level at that moment of the file: a
+ * shot's 4 s tail reads far below its onset. Absent when the buffer has no samples to read.
+ */
+export function loudnessEnvelope(buf: AudioBuffer): Float32Array | undefined {
+  if (typeof buf.getChannelData !== 'function' || !(buf.sampleRate > 0) || !(buf.length > 0)) return undefined
+  const win = Math.max(1, Math.round(buf.sampleRate * LOUDNESS_WINDOW_S))
+  const out = new Float32Array(Math.ceil(buf.length / win))
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c)
+    for (let i = 0; i < d.length; i++) {
+      const a = Math.abs(d[i])
+      const w = (i / win) | 0
+      if (a > out[w]) out[w] = a
+    }
+  }
+  let max = 0
+  for (const v of out) if (v > max) max = v
+  if (max <= 0) return undefined
+  for (let i = 0; i < out.length; i++) out[i] /= max
+  return out
+}
+
+/**
+ * voiceLevelAt — what a voice is heard at, at `atS`: its hold level, times its file's loudness at
+ * that point of the file, times its own fade ramp; 0 once ended. A voice scheduled but not started
+ * reads at its hold level.
+ */
+export function voiceLevelAt(v: VoiceSlot, atS: number): number {
+  if (atS >= v.endS) return 0
+  let g = v.level
+  if (atS > v.fadeStartS && v.endS > v.fadeStartS) g *= (v.endS - atS) / (v.endS - v.fadeStartS)
+  if (v.loudness && v.startS !== undefined && atS > v.startS) {
+    let pos = (atS - v.startS) * (v.rate ?? 1) + (v.offsetS ?? 0)
+    const fileS = v.loudness.length * LOUDNESS_WINDOW_S
+    if (v.loop && fileS > 0) pos %= fileS
+    const w = Math.floor(pos / LOUDNESS_WINDOW_S)
+    g *= w < v.loudness.length ? v.loudness[w] : 0
+  }
+  return g
 }
 
 /**
@@ -139,6 +246,45 @@ export interface VoiceSlot {
  */
 export function voiceLevelOf(draw?: { gainDb: number }, place?: { gain: number }): number {
   return (draw ? gainFromDb(draw.gainDb) : 1) * (place?.gain ?? 1)
+}
+
+/** What a voice plays on its dry path and on its zone reverb send (`voiceSendOf`). */
+export interface VoiceSend {
+  /** Its dry curve sounds at its distance (or it is not placed): the dry path is connected. */
+  dryAlive: boolean
+  /** It plays at all: dry alive, or its send alive. Silent on both, it is not played. */
+  audible: boolean
+  /** Its level for the voice ceiling (`admitVoice`). */
+  rank: number
+  /** The level its voice gain holds (the dry falloff when the dry plays, its own level when not). */
+  gainLevel: number
+  /** The send gain tapped after the voice gain (0: no send). */
+  sendLevel: number
+}
+
+/**
+ * voiceSendOf — THE REVERB SEND of one voice, the game's (Library wwise-engine-calls.md "Aux
+ * sends", CONFIRMED), for the page player (`ReplayAudioPlayer.start`) and the export
+ * (`applyVoiceCap`, `mixRender.placeMixSound`) alike: the chain's summed game aux send volume
+ * (`reverbSendOf`) times the game aux curve at the emitter's distance (`place.aux`, 1 without
+ * one), on top of the voice's own level (`voiceLevelOf(draw)`), separate from the dry falloff. A
+ * placed voice whose dry curve is silent still plays when its game aux curve is not (the far tail):
+ * dry off, the send alive. The send is tapped after the voice's gain: when the dry plays, that gain
+ * holds the dry falloff (`place.gain`), divided back out. `wet` false (the announcer, the
+ * conclusion, the intro) sends nothing.
+ */
+export function voiceSendOf(draw: { gainDb: number } | undefined, place: SoundPlacement | undefined, reverbDb: number | undefined, wet: boolean): VoiceSend {
+  const tenue = voiceLevelOf(draw, place)
+  const drawLevel = voiceLevelOf(draw)
+  const sendRel = wet ? reverbSendOf(reverbDb) * (place?.aux ?? 1) : 0
+  const dryAlive = !place || tenue >= INAUDIBLE_LEVEL
+  return {
+    dryAlive,
+    audible: dryAlive || drawLevel * sendRel >= INAUDIBLE_LEVEL,
+    rank: dryAlive ? tenue : drawLevel * sendRel,
+    gainLevel: dryAlive ? tenue : drawLevel,
+    sendLevel: dryAlive && place ? sendRel / place.gain : sendRel,
+  }
 }
 
 /**
@@ -164,25 +310,39 @@ export function voiceLevelOf(draw?: { gainDb: number }, place?: { gain: number }
  * at -4 dB: by level alone, a Spartan's step would cut the tail of a shot fired where he stands. So
  * a footstep competes with footsteps; a shot, a throw or an equipment takes any quieter slot.
  *
- * Only a voice still on its plateau (`fadeStartS` after the moment) can be taken: one already
- * fading frees its slot on its own, and cutting into a ramp would click.
+ * RANKED BY THE LEVEL NOW, AND A TIE GOES TO THE NEWER (2026-12-07, dfc00732: the followed
+ * player's 8th Bandit shot was silent). A voice is ranked by what it is heard at at `atS`
+ * (`voiceLevelAt`: its file's loudness there and its fade), never by the level it started at: a
+ * shot's 4 s tail is far quieter than the shot that just fired. The quietest voice now gives its
+ * slot to a newcomer at least as loud (on a tie, the older of the quietest goes), faded out over
+ * `SOUND_STEAL_FADE_S`. A voice already in its fade can be taken too; it simply ranks low.
+ *
+ * THE FOLLOWED PLAYER'S OWN SOUND (`own`) IS NEVER REFUSED: at a full ceiling it takes the
+ * quietest slot whatever its level. Only a placed sound strictly quieter than every voice in
+ * flight, or a footstep with no footstep slot to take, is refused.
  */
 export function admitVoice(
   slots: readonly VoiceSlot[],
   atS: number,
   level: number,
   footstep = false,
+  own = false,
 ): { admit: false } | { admit: true; steal?: VoiceSlot } {
   let busy = 0
   let victim: VoiceSlot | undefined
+  let victimLevel = Infinity
   for (const v of slots) {
     if (v.endS <= atS) continue
     busy++
-    if (footstep && !v.footstep) continue
-    if (v.fadeStartS > atS && (!victim || v.level < victim.level)) victim = v
+    if (footstep && !own && !v.footstep) continue
+    const now = voiceLevelAt(v, atS)
+    if (!victim || now < victimLevel || (now === victimLevel && (v.startS ?? -Infinity) < (victim.startS ?? -Infinity))) {
+      victim = v
+      victimLevel = now
+    }
   }
   if (busy < SOUND_MAX_VOICES) return { admit: true }
-  if (victim && victim.level < level) return { admit: true, steal: victim }
+  if (victim && (own || victimLevel <= level)) return { admit: true, steal: victim }
   return { admit: false }
 }
 
@@ -240,6 +400,8 @@ export function soundEnvelope(durationS: number): { fadeStartS: number; stopS: n
 export interface SoundShape {
   holdS?: number
   cutS?: number
+  /** The fade ending at `cutS`, in seconds. Absent = `SOUND_FADE_S`, bounded to half the sound. */
+  cutFadeS?: number
   /**
    * The moment its slot was TAKEN by a louder sound (`admitVoice`), in seconds from its start: the
    * sound fades out there over `SOUND_STEAL_FADE_S`. Set by the export's ceiling only; the page
@@ -279,15 +441,19 @@ function shapedEnvelope(durationS: number, shape?: SoundShape): { fadeStartS: nu
   }
   if (shape?.cutS !== undefined && shape.cutS > 0) {
     const stopS = Math.min(Math.max(durationS, 0), shape.cutS, SOUND_CUT_MAX_S)
-    return { fadeStartS: stopS - Math.min(SOUND_FADE_S, stopS / 2), stopS, loop: false }
+    // The file ends first: its own ordinary end. Cut before it: the event's own fade when it has one.
+    const fade = shape.cutFadeS !== undefined && stopS < durationS ? shape.cutFadeS : SOUND_FADE_S
+    return { fadeStartS: stopS - Math.min(fade, stopS / 2), stopS, loop: false }
   }
   return { ...soundEnvelope(durationS), loop: false }
 }
 
 /** soundShapeOf — the shape of an event of the track, in seconds. */
-export function soundShapeOf(e: { holdMs?: number; cutMs?: number }): SoundShape | undefined {
+export function soundShapeOf(e: { holdMs?: number; cutMs?: number; cutFadeMs?: number }): SoundShape | undefined {
   if (e.holdMs !== undefined) return { holdS: e.holdMs / 1000 }
-  if (e.cutMs !== undefined) return { cutS: e.cutMs / 1000 }
+  if (e.cutMs !== undefined) {
+    return e.cutFadeMs !== undefined ? { cutS: e.cutMs / 1000, cutFadeS: e.cutFadeMs / 1000 } : { cutS: e.cutMs / 1000 }
+  }
   return undefined
 }
 
@@ -295,6 +461,8 @@ export function soundShapeOf(e: { holdMs?: number; cutMs?: number }): SoundShape
 interface LiveVoice extends VoiceSlot {
   src: AudioBufferSourceNode
   gain: GainNode
+  /** The level the voice's gain node holds on its plateau (`level` is its rank for the ceiling). */
+  gainLevel: number
   startS: number
   survitALaPause: boolean
   voix: boolean
@@ -322,6 +490,8 @@ export class ReplayAudioPlayer {
    * which the jump cuts too.
    */
   private live = new Set<LiveVoice>()
+  /** The live voices with their own filters over distance (`VoiceFilters`), released with the voice. */
+  private filtered = new Set<FilteredVoice>()
   /** Distance chain (instance setting, admin page). Null = NO node added:
    *  the signal path stays the original one, source -> envelope -> master. */
   private distGain: GainNode | null = null
@@ -349,11 +519,30 @@ export class ReplayAudioPlayer {
    */
   private send: GainNode
   /**
-   * THE GAME'S MASTER BUS (`masterBus.ts`): every sound, bus and reverb return mixes here, into the
-   * game's master compressor, which feeds `master` (the volume). The compressor sits in front of
-   * the volume so the volume setting never changes how hard it works.
+   * THE GAME'S TWO MASTER BUSES (`masterBus.ts`), each into its own instance of the game's master
+   * compressor, both feeding `master` (the volume). The compressors sit in front of the volume so
+   * the volume setting never changes how hard they work. `mix` is the world's (`44148a3c`: the
+   * other players, the buses, the reverb return); `ownMix` the followed player's own
+   * (`624ab2d3`: first-person shot and foley), so the own shot no longer ducks the world nor the
+   * reverse. Which sound goes where: `play`'s `own` (INFERRED from the sound having no place).
    */
   private mix: AudioNode
+  private ownMix: AudioNode
+  /**
+   * THE GAME'S AUDIO SETTINGS (`gameAudioSettings.ts`, the mix manifest `mix.json`): one gain node
+   * per output bus a sound names (`chainNode`: the sliders and Dynamic Range trims of its bus chain
+   * below the master), each master bus's own fader after its compressor (`worldFader`, `ownFader`:
+   * the master slider; a bus volume is post-effect), the reverb return through the reverb group bus
+   * `14ba04a5` (`reverbReturn`: the sfx slider), and the compressors' bypass (Dynamic Mode). A
+   * settings change sets these gains: live, on what is already playing too.
+   */
+  private worldFader: GainNode
+  private ownFader: GainNode
+  private reverbReturn: GainNode
+  private compressors: MasterCompressor[]
+  private readonly uninstallDebugHook: () => void
+  private chains = new Map<string, { node: GainNode; bus: string | undefined }>()
+  private gameMix: { buses: Map<string, MixBus>; settings: GameAudioSettings } | null = null
 
   /** `volume` is set AT CONSTRUCTION: a default gain at 1 would pass the first
    *  sound at full before the user's preference is applied. */
@@ -361,9 +550,20 @@ export class ReplayAudioPlayer {
     this.ctx = new AudioContext()
     this.master = this.ctx.createGain()
     this.master.gain.value = Math.min(Math.max(volume, 0), 1)
-    const bus = masterCompressor(this.ctx)
-    bus.output.connect(this.master)
-    this.mix = bus.input
+    const world = masterCompressor(this.ctx)
+    this.worldFader = this.ctx.createGain()
+    world.output.connect(this.worldFader)
+    this.worldFader.connect(this.master)
+    this.mix = world.input
+    const own = masterCompressor(this.ctx)
+    this.ownFader = this.ctx.createGain()
+    own.output.connect(this.ownFader)
+    this.ownFader.connect(this.master)
+    this.ownMix = own.input
+    this.compressors = [world, own]
+    this.uninstallDebugHook = installSoundDebugHook(world, own, () => this.gameMix?.settings ?? null, () => this.recordingTrack())
+    this.reverbReturn = this.ctx.createGain()
+    this.reverbReturn.connect(this.mix)
     this.send = this.ctx.createGain()
     this.out = this.master
     this.connectOut(this.master)
@@ -371,7 +571,41 @@ export class ReplayAudioPlayer {
 
   /** reverbBus — the context, the send every world sound feeds, and the master to return into. */
   reverbBus(): { ctx: BaseAudioContext; send: AudioNode; out: AudioNode } {
-    return { ctx: this.ctx, send: this.send, out: this.mix }
+    return { ctx: this.ctx, send: this.send, out: this.reverbReturn }
+  }
+
+  /**
+   * setGameAudio applies the game's Audio settings over the mix manifest's bus graph: every chain
+   * node, both master faders, the reverb return and the compressors' bypass, at once. Before it is
+   * called (no manifest yet), every gain is 1 and both compressors run, as before the settings.
+   */
+  setGameAudio(buses: Map<string, MixBus>, settings: GameAudioSettings): void {
+    this.gameMix = { buses, settings }
+    this.worldFader.gain.value = masterGain(buses, WORLD_MASTER, settings)
+    this.ownFader.gain.value = masterGain(buses, OWN_MASTER, settings)
+    this.reverbReturn.gain.value = chainGainBelowMaster(buses, SFX_STAND_IN, settings)
+    const [world, own] = this.compressors
+    world.setBypass(!compressorRuns(buses.get(WORLD_MASTER), settings))
+    own.setBypass(!compressorRuns(buses.get(OWN_MASTER), settings))
+    for (const c of this.chains.values()) c.node.gain.value = chainGainBelowMaster(buses, c.bus, settings)
+  }
+
+  /**
+   * chainNode is the gain node of a sound's output bus (`bus`, 8 hex digits; none: the sfx chain,
+   * INFERRED, `gameAudioSettings.SFX_STAND_IN`) into the world or own master, made once per bus and
+   * master and kept.
+   */
+  private chainNode(bus: string | undefined, own: boolean): AudioNode {
+    const key = `${own ? 'own' : 'world'}:${bus ?? ''}`
+    let c = this.chains.get(key)
+    if (!c) {
+      const node = this.ctx.createGain()
+      node.gain.value = this.gameMix ? chainGainBelowMaster(this.gameMix.buses, bus, this.gameMix.settings) : 1
+      node.connect(own ? this.ownMix : this.mix)
+      c = { node, bus }
+      this.chains.set(key, c)
+    }
+    return c.node
   }
 
   /**
@@ -447,13 +681,35 @@ export class ReplayAudioPlayer {
    * to know their existence. The bus gain (0.85, user decision of 2026-09-04) is
    * set by the caller — this player knows no engine rule. `wet` also feeds the bus to the zone
    * reverb's send (world sounds: engines, shields; not the ambient beds, which are room tone).
+   * `own` wires the bus to the OWN master instead (`masterBus.playsOnOwnBus`): the first-person
+   * engine of the vehicle the followed player drives. `send` is the zone reverb's send at the
+   * bus's gain, for a caller that feeds it per source at the source's own game send (the
+   * engines' layers, `vehicleEnginePlayer.ts`) instead of the whole bus at the reference (`wet`).
    */
-  engineBus(gain: number, wet = false): { ctx: BaseAudioContext; out: AudioNode; bufferOf: (url: string) => AudioBuffer | null | undefined } {
+  engineBus(gain: number, wet = false, own = false): { ctx: BaseAudioContext; out: AudioNode; send: AudioNode; bufferOf: (url: string) => AudioBuffer | null | undefined; busOut: (bus: string | undefined) => AudioNode } {
+    const send = this.ctx.createGain()
+    send.gain.value = gain
+    send.connect(this.send)
     const bus = this.ctx.createGain()
     bus.gain.value = gain
-    bus.connect(this.mix)
+    bus.connect(this.chainNode(undefined, own))
     if (wet) bus.connect(this.send)
-    return { ctx: this.ctx, out: bus, bufferOf: (url) => this.buffers.get(url) }
+    // A source that names its own output bus (an ambience loop) plays through a twin of this bus
+    // into that bus's chain node instead (the game's Audio settings), made once per bus id.
+    const twins = new Map<string, GainNode>()
+    const busOut = (id: string | undefined): AudioNode => {
+      if (!id) return bus
+      let twin = twins.get(id)
+      if (!twin) {
+        twin = this.ctx.createGain()
+        twin.gain.value = gain
+        twin.connect(this.chainNode(id, own))
+        if (wet) twin.connect(this.send)
+        twins.set(id, twin)
+      }
+      return twin
+    }
+    return { ctx: this.ctx, out: bus, send, bufferOf: (url) => this.buffers.get(url), busOut }
   }
 
   /** resume restarts the context (to call in the activation gesture). */
@@ -461,9 +717,17 @@ export class ReplayAudioPlayer {
     void this.ctx.resume()
   }
 
-  /** dispose closes the context (unmount of the component). */
+  /**
+   * dispose releases the player for good (unmount of the component): the debug hook it published,
+   * the decoded buffers, the compressors' worklets (a running AudioWorkletNode outlives its closed
+   * context and held this whole player, every decoded sound with it, 0.6 to 0.75 GB per match,
+   * `masterBus` `dispose`), then, once they stopped, the context.
+   */
   dispose(): void {
-    void this.ctx.close()
+    this.uninstallDebugHook()
+    this.buffers.clear()
+    // The context closes only once the worklets stopped (a closed context never lets them).
+    void Promise.all(this.compressors.map((c) => c.dispose())).then(() => this.ctx.close())
   }
 
   /**
@@ -482,7 +746,10 @@ export class ReplayAudioPlayer {
       const res = await fetch(url)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const raw = await res.arrayBuffer()
-      this.buffers.set(url, await this.ctx.decodeAudioData(raw))
+      const buf = await this.ctx.decodeAudioData(raw)
+      this.buffers.set(url, buf)
+      this.loudnessOf(buf) // read once here, off the play path
+
     } catch (err) {
       // Clean silence AND said: a manifest asset missing at runtime is a
       // deployment anomaly, not a nominal case — a trace, not one per kill.
@@ -496,20 +763,45 @@ export class ReplayAudioPlayer {
   /**
    * play plays an already loaded URL: full hold then fade (soundEnvelope), at `slot.when` on the
    * audio clock (`timeAt`), or now when it is absent or already past; `slot.footstep` marks a foot
-   * sound for the ceiling (`admitVoice`). Not yet loaded (scrub
+   * sound for the ceiling (`admitVoice`); `slot.own` sends it to the own master bus instead of the
+   * world's (`masterBus.playsOnOwnBus`). Not yet loaded (scrub
    * before the end of the preload) or absent: silence, never a wait — a sound late on its image is
    * worse than a missed sound.
    */
-  play(url: string, draw?: SoundDraw, shape?: SoundShape, place?: SoundPlacement, slot: { when?: number; footstep?: boolean; reverbDb?: number } = {}): void {
-    this.start(url, soundKindOf({}), { draw, shape, place, when: slot.when, footstep: slot.footstep, wet: true, reverbDb: slot.reverbDb })
+  play(url: string, draw?: SoundDraw, shape?: SoundShape, place?: SoundPlacement, slot: { when?: number; footstep?: boolean; reverbDb?: number; own?: boolean; bus?: string; filters?: VoiceFilters; pos?: ChainPositioning } = {}): void {
+    this.start(url, soundKindOf({}), { draw, shape, place, when: slot.when, footstep: slot.footstep, wet: true, reverbDb: slot.reverbDb, own: slot.own, bus: slot.bus, filters: slot.filters, pos: slot.pos })
+  }
+
+  /**
+   * retuneFilters — every live voice with its own filters (`play`'s `filters`) re-read at the
+   * listener's distance now, each cutoff ramped over the game's 8 buffers (`FILTER_RAMP_S`).
+   * Cheap when nothing is filtered (an empty set); the page beat calls it.
+   */
+  retuneFilters(listener: SoundListener | null): void {
+    if (!listener || this.filtered.size === 0) return
+    const t0 = this.ctx.currentTime
+    for (const f of this.filtered) {
+      const c = voiceCutoffsAt(f.curves, listenerDistance(listener, f.at))
+      if (f.lp) rampCutoff(f.lp, lowpassHzOf(c, this.ctx.sampleRate), t0)
+      if (f.hp) rampCutoff(f.hp, c.highpassHz ?? 0, t0)
+    }
+  }
+
+  /** filterNode — a Butterworth biquad (the game's Q, `WEB_AUDIO_BUTTERWORTH_Q_DB`) at `hz`. */
+  private filterNode(type: 'lowpass' | 'highpass', hz: number): BiquadFilterNode {
+    const f = this.ctx.createBiquadFilter()
+    f.type = type
+    f.Q.value = WEB_AUDIO_BUTTERWORTH_Q_DB
+    f.frequency.value = hz
+    return f
   }
 
   /**
    * playConclusion plays an END OF MATCH sound (announcer's voice, fanfare): same envelope as
    * `play`, but OUTSIDE THE CEILING and without counting a voice — rule and reason: `soundOccupiesVoice`.
    */
-  playConclusion(url: string): void {
-    this.start(url, soundKindOf({ conclusion: true }))
+  playConclusion(url: string, bus?: string): void {
+    this.start(url, soundKindOf({ conclusion: true }), { bus })
   }
 
   /**
@@ -517,8 +809,8 @@ export class ReplayAudioPlayer {
    * `play`, OUTSIDE THE CEILING and without counting a voice — rule and reason: `soundOccupiesVoice`.
    * `when` as for `play`.
    */
-  playAnnouncer(url: string, when?: number): void {
-    this.start(url, soundKindOf({ announcer: true }), { when })
+  playAnnouncer(url: string, when?: number, bus?: string): void {
+    this.start(url, soundKindOf({ announcer: true }), { when, bus })
   }
 
   /**
@@ -548,15 +840,15 @@ export class ReplayAudioPlayer {
    * `offsetS`: a sound that went out late stays aligned on the moment it should have gone out (intro
    * music, A4.9). The rest of the envelope is offset by that much.
    */
-  playFrom(url: string, offsetS: number): void {
-    this.start(url, soundKindOf({}), { offsetS })
+  playFrom(url: string, offsetS: number, bus?: string): void {
+    this.start(url, soundKindOf({}), { offsetS, bus })
   }
 
   /** start places an enveloped source; `kind` says whether it submits to the ceiling (and holds it) and whether the pause cuts it. */
   private start(
     url: string,
     kind: SoundKind,
-    opts: { draw?: SoundDraw; shape?: SoundShape; offsetS?: number; place?: SoundPlacement; when?: number; footstep?: boolean; wet?: boolean; reverbDb?: number } = {},
+    opts: { draw?: SoundDraw; shape?: SoundShape; offsetS?: number; place?: SoundPlacement; when?: number; footstep?: boolean; wet?: boolean; reverbDb?: number; own?: boolean; bus?: string; filters?: VoiceFilters; pos?: ChainPositioning } = {},
   ): void {
     const footstep = opts.footstep === true
     const { draw, shape, place } = opts
@@ -575,37 +867,58 @@ export class ReplayAudioPlayer {
     // of start and a playback speed. Without a draw, the hold is at 1 — unchanged. The PLACE
     // (`place`) multiplies it: a spatialized sound is lower according to its distance, at the same
     // wiring as a non-spatialized sound when we do not ask for one. It is also the voice's rank.
-    const tenue = voiceLevelOf(draw, place)
-    // A placed sound out of earshot (past its falloff) is not played and spends no voice.
-    if (place && tenue < INAUDIBLE_LEVEL) return
+    // THE REVERB SEND and the dry, decided once for the page and the export (`voiceSendOf`).
+    // Silent on both, it is not played and spends no voice.
+    const { dryAlive, audible, rank, gainLevel, sendLevel } = voiceSendOf(draw, place, opts.reverbDb, opts.wet === true)
+    if (!audible) return
+    const rate = draw?.playbackRate ?? 1
+    const loudness = this.loudnessOf(buf)
     if (voix) {
-      const verdict = admitVoice(this.slotsAt(now), t0, tenue, footstep)
+      const verdict = admitVoice(this.slotsAt(now), t0, rank, footstep, opts.own === true)
       if (!verdict.admit) return
       if (verdict.steal) this.cut(verdict.steal as LiveVoice, t0, SOUND_STEAL_FADE_S)
     }
+    // The output bus's node first (made once per bus), then the voice's own nodes.
+    const dest = this.chainNode(opts.bus, opts.own === true)
     const gain = this.ctx.createGain()
-    gain.gain.setValueAtTime(tenue, t0)
-    gain.gain.setValueAtTime(tenue, t0 + fadeStartS)
+    gain.gain.setValueAtTime(gainLevel, t0)
+    gain.gain.setValueAtTime(gainLevel, t0 + fadeStartS)
     gain.gain.linearRampToValueAtTime(0, t0 + stopS)
     const src = this.ctx.createBufferSource()
     src.buffer = buf
     src.loop = loop
     if (draw && draw.playbackRate !== 1) src.playbackRate.value = draw.playbackRate
-    src.connect(gain)
-    // The PAN is born only if demanded and at a SIDE: without `place`, or `pan` at 0,
-    // the wiring stays exactly gain -> master, no node more.
-    let panner: StereoPannerNode | null = null
-    let out: AudioNode = gain
-    if (place && place.pan !== 0) {
-      panner = this.ctx.createStereoPanner()
-      panner.pan.value = place.pan
-      gain.connect(panner)
-      out = panner
+    // THE VOICE'S OWN FILTERS (`VoiceFilters`, an event sound layer's attenuation LPF/HPF curves):
+    // one Butterworth biquad per curve, made with the voice, source -> high-pass -> low-pass -> gain.
+    let filtered: FilteredVoice | null = null
+    if (opts.filters) {
+      const { curves, at, distance } = opts.filters
+      const c = voiceCutoffsAt(curves, distance)
+      const hp = curves.highPass?.length ? this.filterNode('highpass', c.highpassHz ?? 0) : null
+      const lp = curves.lowPass?.length ? this.filterNode('lowpass', lowpassHzOf(c, this.ctx.sampleRate)) : null
+      let tail: AudioNode = src
+      for (const f of [hp, lp]) {
+        if (!f) continue
+        tail.connect(f)
+        tail = f
+      }
+      tail.connect(gain)
+      if (hp || lp) {
+        filtered = { curves, at, lp, hp }
+        this.filtered.add(filtered)
+      }
+    } else {
+      src.connect(gain)
     }
-    out.connect(this.mix)
-    // THE REVERB SEND: at the common level, or at the sound's own game send against it
-    // (`reverbSendOf`): a node only when it differs, none at all when it is dry.
-    const sendLevel = opts.wet ? reverbSendOf(opts.reverbDb) : 0
+    // THE CHANNEL FOLD AND PAN LAW, the game's (`panLaw.ts`): a placed voice is 3D at its bearing,
+    // one whose chain is 3D without a place 3D dead ahead, a 2D balance-fade stereo take by
+    // its PAN_LR, any other 2D; either way it leaves its chain as exactly two channels.
+    const nCh = channelsOf(buf)
+    const fold = wireVoiceFold(this.ctx, gain, nCh, foldRoute(voiceMatrix(nCh, place, undefined, opts.pos)))
+    const out: AudioNode = fold.out
+    if (dryAlive) out.connect(dest)
+    // The send (`sendLevel`, above) is tapped after the voice's gain. A node only when it differs
+    // from 1, none when dry.
     let sendGain: GainNode | null = null
     if (sendLevel === 1) out.connect(this.send)
     else if (sendLevel > 0) {
@@ -618,7 +931,8 @@ export class ReplayAudioPlayer {
     // burst of ten seconds would keep firing on a stopped image.
     const voice: LiveVoice = {
       src, gain, survitALaPause, voix, loop,
-      startS: t0, fadeStartS: t0 + fadeStartS, endS: t0 + stopS, level: tenue, footstep,
+      startS: t0, fadeStartS: t0 + fadeStartS, endS: t0 + stopS, level: rank, gainLevel, footstep,
+      loudness, rate, offsetS,
     }
     this.live.add(voice)
     // `onended` only RELEASES THE NODES: the slot is already free on the audio clock (`endS`),
@@ -627,11 +941,28 @@ export class ReplayAudioPlayer {
       this.live.delete(voice)
       src.disconnect()
       gain.disconnect()
-      if (panner) panner.disconnect()
+      for (const n of fold.nodes) n.disconnect()
       if (sendGain) sendGain.disconnect()
+      if (filtered) {
+        this.filtered.delete(filtered)
+        filtered.hp?.disconnect()
+        filtered.lp?.disconnect()
+      }
     }
     src.start(t0, offsetS)
     src.stop(t0 + stopS)
+  }
+
+  /** Each decoded file's loudness envelope, read once (`loudnessEnvelope`). */
+  private loudness = new WeakMap<AudioBuffer, Float32Array | null>()
+
+  private loudnessOf(buf: AudioBuffer): Float32Array | undefined {
+    let env = this.loudness.get(buf)
+    if (env === undefined) {
+      env = loudnessEnvelope(buf) ?? null
+      this.loudness.set(buf, env)
+    }
+    return env ?? undefined
   }
 
   /** slotsAt — the voices that hold a slot of the ceiling and have not ended by `t` (audio clock). */
@@ -652,8 +983,10 @@ export class ReplayAudioPlayer {
       g.setValueAtTime(0, atS)
       v.src.stop(atS)
     } else {
-      // On its plateau (or already fading): hold the level it has at `atS`, then ramp down.
-      g.setValueAtTime(atS < v.fadeStartS ? v.level : g.value, atS)
+      // On its plateau (or already fading): hold the gain it has at `atS` on its own envelope
+      // (a slot may now be taken mid-fade, `admitVoice`), then ramp down.
+      const held = atS < v.fadeStartS || v.endS <= v.fadeStartS ? v.gainLevel : v.gainLevel * Math.max(0, (v.endS - atS) / (v.endS - v.fadeStartS))
+      g.setValueAtTime(held, atS)
       g.linearRampToValueAtTime(0, atS + fadeS)
       v.src.stop(atS + fadeS)
     }

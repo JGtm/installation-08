@@ -8,12 +8,14 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
-	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
@@ -26,11 +28,39 @@ import (
 // weapons). It is resolved once at startup, off the game disk.
 func weaponCatalogFor(root *store.Root, mapKey string) weapons.Catalog {
 	if mapKey == "" {
-		if ms, err := root.ListMatches(); err == nil && len(ms) > 0 && ms[0].MapModule != "" {
+		// ListMatchesNow: a match index that needs a large rebuild (thousands of folders on a
+		// hard drive) rebuilds in the background instead of holding the startup; any stored
+		// match's module serves meanwhile.
+		ms, _, err := root.ListMatchesNow()
+		if err == nil && ms == nil {
+			mapKey = anyStoredMapModule(root)
+		} else if err == nil && len(ms) > 0 && ms[0].MapModule != "" {
 			mapKey = ms[0].MapModule
 		}
 	}
 	return weapons.Catalog{Map: mapKey}
+}
+
+// anyStoredMapModule is the map module of the first stored match a few summary reads find, for
+// the startup while the match index rebuilds; "" when none of them names one.
+func anyStoredMapModule(root *store.Root) string {
+	entries, err := os.ReadDir(root.MatchesDir())
+	if err != nil {
+		return ""
+	}
+	tried := 0
+	for _, e := range entries {
+		if !e.IsDir() || !store.MatchIDValid(e.Name()) {
+			continue
+		}
+		if m, err := root.MatchMeta(e.Name()); err == nil && m.MapModule != "" {
+			return m.MapModule
+		}
+		if tried++; tried >= 20 {
+			break
+		}
+	}
+	return ""
 }
 
 // handleWeaponIndex answers GET /api/weapons with the weapon library's index.json. Before the
@@ -60,12 +90,35 @@ func (h serverHandlers) handleWeaponIndex(w http.ResponseWriter, r *http.Request
 // inside the weapons folder. The GET route and the bundle route both resolve a name through it.
 func resolveWeaponFile(root *store.Root, file string) (string, bool) {
 	dir := filepath.Join(root.Dir(), "weapons")
+	if weapons.EffectFile(file) {
+		// A vehicle model's shield textures (weapons/vehicle_shields.go) are written beside it in
+		// <data>\vehicles: served from there when the weapons folder holds no such file.
+		if full, ok := joinInside(dir, file); ok {
+			if info, err := os.Stat(full); err == nil && !info.IsDir() {
+				return full, true
+			}
+		}
+		if vehicle, ok := joinInside(filepath.Join(root.Dir(), "vehicles"), file); ok {
+			if info, err := os.Stat(vehicle); err == nil && !info.IsDir() {
+				return vehicle, true
+			}
+		}
+	}
 	if weapons.CoatingFile(file) || weapons.BannerFile(file) || weapons.EffectFile(file) {
 		return joinInside(dir, file)
 	}
 	key := strings.TrimSuffix(file, ".glb")
 	if !strings.HasSuffix(file, ".glb") || !weapons.ModelKeyValid(key) {
 		return "", false
+	}
+	// The vehicle library (<data>\vehicles, its own vehicleSchema) is the source of every vehicle
+	// model it holds. It wins over the weapons folder, which can still hold copies from before the
+	// split (2026-12-08: Nov 23 vehicle GLBs in data\weapons shadowed the rebuilt ones, and the
+	// bundle route, which never looked in vehicles, answered 404 for the Shade base c52938d3).
+	if vehicle, ok := joinInside(filepath.Join(root.Dir(), "vehicles"), weapons.FileOf(key)); ok {
+		if info, err := os.Stat(vehicle); err == nil && !info.IsDir() {
+			return vehicle, true
+		}
 	}
 	return joinInside(dir, weapons.FileOf(key))
 }
@@ -89,10 +142,13 @@ func (h serverHandlers) handleWeaponModel(w http.ResponseWriter, r *http.Request
 	// LOCAL-CHANGE (infinite-theater-3d): a model the viewer wants but the library has not
 	// built yet moves to the front of the weapons job's dispatch order (Runner.Prioritize),
 	// so the match the viewer actually opened gets its own weapons first. Harmless when the
-	// job is not running, not queued, or already past this key.
+	// job is not running, not queued, or already past this key. Both weapons jobs take the
+	// key (whichever is queued or running takes it): the setup build (JobWeapons) builds the
+	// ranked models, JobWeaponsFull the rest of the catalog.
 	if key, isModel := weaponModelKeyOf(file); isModel && h.jobs != nil {
 		if _, err := os.Stat(full); err != nil {
 			h.jobs.Prioritize(meshjobs.JobWeapons, key)
+			h.jobs.Prioritize(meshjobs.JobWeaponsFull, key)
 		}
 	}
 	h.serveWeaponFile(w, r, file, full, weaponNotFound(file))
@@ -131,7 +187,27 @@ func (h serverHandlers) serveWeaponFile(w http.ResponseWriter, r *http.Request, 
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", spartanpieces.FileType(file))
-	http.ServeContent(w, r, file, time.Time{}, f)
+	serveLibraryContent(w, r, file, info, f)
+}
+
+// contentAddressed: a library file named by the SHA-256 of its bytes (texture-<64 hex>.<ext>,
+// firstperson.textureFile), whose name changes whenever its bytes do.
+var contentAddressed = regexp.MustCompile(`^texture-[0-9a-f]{64}\.[a-z0-9]+$`)
+
+// serveLibraryContent answers a weapon, first-person or Spartan piece library file so the page's
+// HTTP cache can keep it: a content-addressed name is immutable; any other is revalidated on each
+// use (no-cache) against its ETag (size and write time) and Last-Modified, a 304 instead of the
+// file again. Without them every use downloaded the file in full: pkg95's repeat open of Solitude
+// fetched six weapon effect images and two first-person textures twice each (2026-12-04), one of
+// them 4.3 MB in 0.2 s, because two loaders asked for it.
+func serveLibraryContent(w http.ResponseWriter, r *http.Request, name string, info os.FileInfo, f io.ReadSeeker) {
+	if contentAddressed.MatchString(name) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, info.Size(), info.ModTime().UnixNano()))
+	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
 // handleWeaponBuild answers POST /api/weapons/build: it starts or joins the weapon library

@@ -220,6 +220,20 @@ type VueA struct {
 	Detonations []MessageDeDetonation
 	// Actions sont les messages d'action du joueur lus ([MessageDAction]), dans l'ordre.
 	Actions []MessageDAction
+	// Pings sont les messages `PlayerCalloutRequest` lus (genre 120, [MessagePlayerCallout]), dans
+	// l'ordre. LOCAL-CHANGE (infinite-theater-3d) : jusqu'ici lus pour rester alignes puis jetes
+	// (aucun champ n'existait) ; voir [MessagePlayerCallout] pour ce que la forme etablit et ce
+	// qu'elle n'etablit pas.
+	Pings []MessagePlayerCallout
+	// Evenements are the `PlayerGameEventSmall` messages read (genre 82, [EvenementCourt]), in
+	// order, whatever their participants. LOCAL-CHANGE (infinite-theater-3d): only the killer and
+	// victim pairs ([EvenementDeFil]) were kept before; a ping is a one-player event.
+	Evenements []EvenementCourt
+	// Tirs are the first bits (the continuation bit) of the `action_weapon_fire` messages (genre 36)
+	// read in full AFTER the head, below [VueA.PremierPresume], in order. LOCAL-CHANGE
+	// (infinite-theater-3d): the fire channel read only the head message, and a fire record anywhere
+	// else in the list was lost (1 729 of 5 511 on ec3a25f8, 178 of 2 455 on 0d4244de).
+	Tirs []uint32
 }
 
 // MessageDePoussee est un message de poussée d'équipement de la vue A, avec ses deux premières

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { describe, expect, it } from 'vitest'
+
+import { FILM_TICK_JUMP, FILM_TICK_MS, filmTickDue, filmTickForce, filmTickState } from './filmTick3d'
+
+describe('filmTickDue', () => {
+  it('ticks the first frame, then at most once per wall budget while the frame moves', () => {
+    const s = filmTickState()
+    expect(filmTickDue(s, 100, 0)).toBe(true) // forced by the first frame
+    // 120 Hz: every second frame is a tick, the in-between one is not (the frame moved, but the
+    // wall clock has not had a 60 Hz budget).
+    expect(filmTickDue(s, 100 + 1 / 60, 1000 / 120)).toBe(false)
+    expect(filmTickDue(s, 100 + 2 / 60, 2000 / 120)).toBe(true)
+    expect(filmTickDue(s, 100 + 3 / 60, 3000 / 120)).toBe(false)
+    expect(filmTickDue(s, 100 + 4 / 60, 4000 / 120)).toBe(true)
+    // A true 60 Hz display ticks every frame: the frames arrive after about 16.6 ms, already
+    // past the budget of 16.6 - 1 (the 1 ms slack).
+    for (let i = 0; i < 10; i++) expect(filmTickDue(s, 100 + (i + 5) / 60, 5000 / 60 + (i + 1) * 1000 / 60)).toBe(true)
+  })
+
+  it('ticks a moved frame once the wall budget is met, and not before', () => {
+    const s = filmTickState()
+    expect(filmTickDue(s, 1, 0)).toBe(true)
+    expect(filmTickDue(s, 1, 5)).toBe(false) // paused: the frame did not move
+    expect(filmTickDue(s, 2, 5)).toBe(false) // moved, but the wall clock has not had a budget
+    expect(filmTickDue(s, 2, FILM_TICK_MS + 0.001)).toBe(true) // budget met: the tick takes the moved frame
+    expect(filmTickDue(s, 2, FILM_TICK_MS + 10)).toBe(false) // same frame again: nothing to do
+  })
+
+  it('never ticks while the frame is unchanged (paused), no matter how long the wall clock runs', () => {
+    const s = filmTickState()
+    expect(filmTickDue(s, 10, 0)).toBe(true)
+    for (let i = 1; i <= 20; i++) expect(filmTickDue(s, 10, i * 100)).toBe(false)
+  })
+
+  it('ticks immediately on a forced jump, and the force clears with the tick', () => {
+    const s = filmTickState()
+    expect(filmTickDue(s, 100, 0)).toBe(true)
+    // A seek forward within the wall budget: the scene forces the tick, it runs at once, not at
+    // the next 60 Hz slot. (The scene detects the jump: the frame moved more than
+    // FILM_TICK_JUMP from the last ticked frame.)
+    filmTickForce(s)
+    expect(filmTickDue(s, 200, 1)).toBe(true)
+    // And back.
+    filmTickForce(s)
+    expect(filmTickDue(s, 101, 2)).toBe(true)
+    // The force is spent: the next unforced frame obeys the wall budget.
+    expect(filmTickDue(s, 101, 3)).toBe(false)
+  })
+
+  it('every frame is a tick with the switch off, even while paused (the old behavior)', () => {
+    const s = filmTickState()
+    for (let i = 0; i < 10; i++) expect(filmTickDue(s, 100, i * 8, true)).toBe(true)
+  })
+
+  it('a force on the same frame is a tick (a view change, a (re)load)', () => {
+    const s = filmTickState()
+    expect(filmTickDue(s, 100, 0)).toBe(true)
+    expect(filmTickDue(s, 100, 1)).toBe(false)
+    filmTickForce(s)
+    expect(filmTickDue(s, 100, 2)).toBe(true)
+  })
+
+  it('exposes the budget and the jump', () => {
+    expect(FILM_TICK_MS).toBeCloseTo(1000 / 60 - 1, 9)
+    expect(FILM_TICK_JUMP).toBe(2)
+  })
+})

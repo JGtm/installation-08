@@ -114,6 +114,16 @@ func (e etageDuPont) lire(fc *FilmContext, opt OptionsDuPont) LecturesDuPont {
 		var sautes int
 		l.Index, sautes, l.ErrIndex = scanPlayerIndices(film, opt.RosterDesMorts(l.Morts))
 		fc.NoterReplis(ComptesDesReplis{ChunksDeReplicationSautes: sautes})
+	} else if opt.RosterDesMorts != nil {
+		// LOCAL-CHANGE (infinite-theater-3d): a film still being written (a growing film) has no
+		// highlights chunk yet, so no death feed; the replication chunks already carry each xuid's
+		// player index. The index is read with the caller's own roster (no death), when it names one.
+		if roster := opt.RosterDesMorts(nil); len(roster) > 0 {
+			l.IndexLu = true
+			var sautes int
+			l.Index, sautes, l.ErrIndex = scanPlayerIndices(film, roster)
+			fc.NoterReplis(ComptesDesReplis{ChunksDeReplicationSautes: sautes})
+		}
 	}
 	l.OrigineUS, l.ErrOrigine = ScanClockOrigin(film)
 	return l

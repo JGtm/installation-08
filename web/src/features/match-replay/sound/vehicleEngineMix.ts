@@ -8,6 +8,11 @@
  * `useReplaySound.exportTrack`): the clip cannot invent an engine or miss one —
  * exactly the doctrine of `replayAudioMix.ts` for the event track.
  *
+ * The same sounds as the page: every loop layer at its level with its film-driven RTPC curves
+ * (stepped every `RTPC_STEP_S`), eng_start / eng_stop on the seat edges inside the clip. The one
+ * difference: the export plays every vehicle's third-person event (it has no followed driver's
+ * first-person switch; OPEN).
+ *
  * WHAT CHANGES WITH RESPECT TO REAL TIME, AND WHY:
  *  - everything is PRE-COMPUTED in PURE SEGMENTS (`planEngineSegments`, tested): offline, there
  *    is no cursor to follow — each source knows its moment, its loop and its
@@ -25,13 +30,18 @@ import {
   ENGINE_CROSSFADE_S,
   ENGINE_RESTART_FADE_S,
   ENGINE_STOP_FADE_S,
+  engineStemList,
   equalPowerCurves,
+  shotTakes,
   VEHICLE_ENGINE_BUS_GAIN,
-  VEHICLE_ENGINE_STEMS,
   type EngineEpisode,
+  type EngineLayerStem,
   type EnginePlan,
+  type EngineShot,
   type EngineSpan,
 } from './vehicleEngineSound'
+import { rtpcAt, type RtpcSeries } from './vehicleEngineGraph'
+import { layerModulation } from './vehicleEngineRtpc'
 import type { MixBus, MixSource, TimedPlacement } from './mixRender'
 import { shiftedTime } from './mixTime'
 
@@ -47,7 +57,18 @@ export interface EngineSegment {
   fadeInS?: number
   /** Output fade at constant power, ending at `stopS`. */
   fadeOutS?: number
+  /** Linear level (a one-shot take's authored `gainDb + busDb`); absent = 1. */
+  gain?: number
+  /**
+   * A loop LAYER of a vehicle's own engine: its authored level and RTPC curves, driven over the
+   * segment by the plan's film series exactly as the live player drives them (`applyRtpcs`).
+   * `originMs` is the doc moment of the clip's 0.
+   */
+  layer?: { level: number; rtpcs?: EngineLayerStem['rtpcs']; series?: RtpcSeries; originMs: number }
 }
+
+/** The step of the export's RTPC automation, seconds (the live player follows at each beat). */
+const RTPC_STEP_S = 0.05
 
 /** The RUNNING periods of an episode bounded to [a, b], in order (the stops removed). */
 function courseSpans(ep: EngineEpisode, a: number, b: number): EngineSpan[] {
@@ -75,67 +96,63 @@ export function planEngineSegments(
   bounds: { startMs: number; endMs: number },
   durOf: (stem: string) => number | null,
 ): EngineSegment[] {
-  const stems = VEHICLE_ENGINE_STEMS[plan.family]
-  if (!stems) return []
+  const stems = plan.stems
   const out: EngineSegment[] = []
   const rel = (ms: number) => (ms - bounds.startMs) / 1000
-  for (const ep of plan.episodes) {
+  for (let n = 0; n < plan.episodes.length; n++) {
+    const ep = plan.episodes[n]
     const a = Math.max(ep.t0Ms, bounds.startMs)
     const b = Math.min(ep.t1Ms, bounds.endMs)
     if (b <= a) continue
     const entered = ep.t0Ms >= bounds.startMs
-    const enterDur = entered ? durOf(stems.enter) : null
-    // The held voice starts at the junction of the enter when it plays, at the edge of the clip otherwise.
-    let heldStart = rel(a)
-    let heldFadeIn = 0
-    if (enterDur !== null && enterDur > 0) {
-      const fadeAt = rel(a) + Math.max(enterDur - ENGINE_CROSSFADE_S, 0)
-      out.push({
-        stem: stems.enter,
-        atS: rel(a),
-        loop: false,
-        stopS: fadeAt + ENGINE_CROSSFADE_S,
-        fadeOutS: ENGINE_CROSSFADE_S,
-      })
-      heldStart = fadeAt
-      heldFadeIn = ENGINE_CROSSFADE_S
-    }
+    // eng_start fires on the seat gate's rising edge, only when the edge is IN the clip (never for a
+    // ride the clip opens in the middle of, same rule as the seek); the loop starts with it.
+    if (entered) out.push(...shotSegments(stems.start, n, rel(ep.t0Ms), durOf))
     const exits = ep.t1Ms <= bounds.endMs
     const courses = durOf(stems.loop) === null ? [] : courseSpans(ep, a, b)
     for (let i = 0; i < courses.length; i++) {
       const c = courses[i]
-      // The course that opens the episode takes the junction of the enter (or the edge of the clip); the
+      // The course that opens the episode starts at once (the edge or the clip's start); the
       // following ones RESTART from a stop.
       const opens = c.t0Ms === a
-      const atS = opens ? heldStart : rel(c.t0Ms)
-      const fadeInS = opens ? heldFadeIn : ENGINE_RESTART_FADE_S
-      // The end of a course: toward `exit` (crossfade), toward a stop (fade-out),
-      // or cut off by the edge of the clip.
+      const atS = rel(c.t0Ms)
+      const fadeInS = opens ? 0 : ENGINE_RESTART_FADE_S
+      // The end of a course: the falling edge (150 ms fade while eng_stop fires), toward a stop
+      // (fade-out), or cut off by the edge of the clip.
       const closes = c.t1Ms === b
       const fadeOutS = closes ? ENGINE_CROSSFADE_S : ENGINE_STOP_FADE_S
-      out.push({
-        stem: stems.loop,
-        atS,
-        loop: true,
-        stopS: closes && !exits ? rel(b) : rel(c.t1Ms) + fadeOutS,
-        fadeInS,
-        fadeOutS,
-      })
+      const seg = { atS, loop: true, stopS: closes && !exits ? rel(b) : rel(c.t1Ms) + fadeOutS, fadeInS, fadeOutS }
+      // A vehicle's own engine: every layer loops together, each with its level and driven curves,
+      // as the live player plays it; a bare `loop` stem plays alone.
+      const layers = stems.layers?.filter((l) => durOf(l.stem) !== null) ?? []
+      if (layers.length === 0) out.push({ stem: stems.loop, ...seg })
+      for (const l of layers) {
+        out.push({ stem: l.stem, ...seg, layer: { level: l.gain, rtpcs: l.rtpcs, series: plan.rtpcs, originMs: bounds.startMs } })
+      }
     }
-    if (exits && durOf(stems.exit) !== null) {
-      out.push({ stem: stems.exit, atS: rel(ep.t1Ms), loop: false, fadeInS: ENGINE_CROSSFADE_S })
-    }
+    if (exits) out.push(...shotSegments(stems.stop, n, rel(ep.t1Ms), durOf))
   }
   return out
 }
 
+/** shotSegments -- an engine one-shot's takes (`shotTakes`) as whole-file segments at `atS`. */
+function shotSegments(
+  shot: EngineShot | undefined,
+  n: number,
+  atS: number,
+  durOf: (stem: string) => number | null,
+): EngineSegment[] {
+  return shotTakes(shot, n)
+    .filter((t) => durOf(t.stem) !== null)
+    .map((t) => ({ stem: t.stem, atS, loop: false, gain: t.gain }))
+}
+
 /** All the stems that the segments of a set of plans may need (decoding). */
-export function engineStemsOf(plans: readonly EnginePlan[]): string[] {
+export function engineStemsNeeded(plans: readonly EnginePlan[]): string[] {
   const out = new Set<string>()
   for (const p of plans) {
-    const stems = VEHICLE_ENGINE_STEMS[p.family]
-    if (!stems) continue
-    for (const s of [stems.enter, stems.loop, stems.exit]) out.add(s)
+    // Every layer and one-shot take of both events (the own one plays for the followed driver).
+    for (const s of engineStemList(p.stems)) out.add(s)
   }
   return [...out]
 }
@@ -224,7 +241,7 @@ function placeEngineSegment(
   const shift = (t: number) => shiftedTime(t, originS, ctx.sampleRate)
   const at = Math.max(s.atS, 0)
   const gain = ctx.createGain()
-  gain.gain.setValueAtTime(s.fadeInS ? 0 : 1, shift(at))
+  gain.gain.setValueAtTime(s.fadeInS ? 0 : (s.gain ?? 1), shift(at))
   if (s.fadeInS) gain.gain.setValueCurveAtTime(audio.curves.fadeIn, shift(at), s.fadeInS)
   if (s.stopS !== undefined && s.fadeOutS) {
     gain.gain.setValueCurveAtTime(audio.curves.fadeOut, shift(Math.max(s.stopS - s.fadeOutS, at)), s.fadeOutS)
@@ -232,7 +249,23 @@ function placeEngineSegment(
   const src = ctx.createBufferSource()
   src.buffer = audio.buf
   src.loop = s.loop
-  src.connect(gain)
+  if (s.layer) {
+    // The layer's own level node (the fades stay on `gain`), automated from its RTPC curves.
+    const level = ctx.createGain()
+    level.gain.setValueAtTime(s.layer.level, shift(at))
+    const { rtpcs, series, originMs } = s.layer
+    if (rtpcs && rtpcs.length > 0 && series && s.stopS !== undefined) {
+      for (let t = at; t < s.stopS; t += RTPC_STEP_S) {
+        const m = layerModulation(rtpcs, rtpcAt(series, originMs + t * 1000))
+        level.gain.setValueAtTime(s.layer.level * m.gain, shift(t))
+        src.playbackRate.setValueAtTime(m.rate, shift(t))
+      }
+    }
+    src.connect(level)
+    level.connect(gain)
+  } else {
+    src.connect(gain)
+  }
   gain.connect(bus)
   src.start(shift(at))
   if (s.stopS !== undefined) src.stop(shift(Math.max(s.stopS, at)))

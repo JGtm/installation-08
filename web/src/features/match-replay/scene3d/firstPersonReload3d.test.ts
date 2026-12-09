@@ -112,7 +112,7 @@ describe('staged first-person reloads', () => {
       clips: names.filter((n) => n !== 'reload_continue_empty').map((n) => clip(n, durations[n])),
       actions: names.map((n) => ({ action: n, variant: 0, clip: n === 'reload_continue_empty' ? 'reload_continue_full' : n })) }
     const e: FirstPersonFrameEvents = { reloads: reloadEpisodes(...Object.values(heatwaveReload(2)) as [number[], number[]], FPS),
-      strikes: [], shots: [], grenades: [], weaponSwitches: [], sprints: [], slides: [], crouches: [], jumps: [], climbs: [], usages: [],
+      strikes: [], shots: [], grenades: [], weaponSwitches: [], sprints: [], slides: [], crouches: [], jumps: [], falls: [], climbs: [], usages: [], gait: { weight: 0, phase: 0 },
       frame: f(1051), fps: FPS, reloadValid: () => true }
     let pose = firstPersonPose(rig, e, newFirstPersonPose())
     expect(pose.base?.name).toBe('reload_continue_full')

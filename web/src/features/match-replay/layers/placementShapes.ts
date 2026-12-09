@@ -31,7 +31,6 @@ import {
   REVEAL_WIDTH,
   revealAlpha,
   SENSOR_PING_ALPHA,
-  SENSOR_SWEEP_MS,
 } from '../model/threatSensor'
 import { projectTo, scaleOf } from '../model/replayView'
 
@@ -207,11 +206,12 @@ export function drawRevealMark(
 /**
  * Duration of the UNIQUE impulse of the seeker, in milliseconds.
  *
- * DERIVED FROM THE WAVE OF THE SENSOR, and that is deliberate: the two objects emit the same
- * kind of event — an impulse that must read as a blow. Writing a second constant would
- * leave two divergent rhythms for a single gesture (CLAUDE.md #6).
+ * NOT FROM THE GAME: it was the sensor's old 400 ms wave rhythm, kept as is when the sensor's ping
+ * took its game timing (`SENSOR_SWEEP_MS`, effe 7008e14c, 2026-12-06). The seeker is its own
+ * equipment (`eqip 2f3f467b`, `proj 452c58b1`, effects 9e95297b, bd165cd2, 4eaaf5e4, 2d1087c4), and
+ * which of those draws its pulse is not settled yet (docs/TODO.md).
  */
-export const SEEKER_IMPULSE_MS = SENSOR_SWEEP_MS
+export const SEEKER_IMPULSE_MS = 400
 
 /**
  * Radius reached by the impulse, in SCREEN pixels — NOT in meters, and that is the point.

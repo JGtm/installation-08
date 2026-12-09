@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { ambienceLoopAt, prepareAmbienceZones, prepareReverbZones, type AmbienceLayout } from './ambienceZones'
+import { ambienceLoopAt, prepareAmbienceZones, prepareReverbZones, prepareSpaceZones, type AmbienceLayout } from './ambienceZones'
 
 function layout(overrides: Partial<AmbienceLayout> = {}): AmbienceLayout {
   return {
@@ -54,6 +54,68 @@ describe('prepareReverbZones', () => {
     expect(ambienceLoopAt(prepared, { x: 3, y: 3, z: 1 })).toBe('big')
     expect(ambienceLoopAt(prepared, { x: 50, y: 50 })).toBe('outside')
     expect(ambienceLoopAt(prepareReverbZones({ ...l, fallbackReverb: undefined }), null)).toBe('')
+  })
+})
+
+describe('priority ranking of the sound environment (Recharge-like zones)', () => {
+  // The catch-all (priority -300, 71d2752f) covers the world; a priority 93 room (88f39f4a) and a
+  // priority 120 room (0f717847) overlap at (10, 10), the 93 one smaller; a priority 205 volume
+  // naming no environment covers (10, 10) too.
+  const ranked = layout({
+    fallbackReverb: 'other',
+    reverbs: {
+      '71d2752f': { file: 'a.wav', wetDb: 0 },
+      '88f39f4a': { file: 'b.wav', wetDb: 0 },
+      '0f717847': { file: 'c.wav', wetDb: 0 },
+    },
+    zones: [
+      { zone: 0, loop: '', reverb: '71d2752f', priority: -300, floor: -100, height: 1000, points: [[-100, -100], [100, -100], [100, 100], [-100, 100]] },
+      { zone: 1, loop: '', reverb: '88f39f4a', priority: 93, floor: 0, height: 2, points: [[8, 8], [12, 8], [12, 12], [8, 12]] },
+      { zone: 2, loop: '', reverb: '0f717847', priority: 120, floor: 0, height: 10, points: [[0, 0], [20, 0], [20, 20], [0, 20]] },
+      { zone: 17, loop: 'big', priority: 205, type: 4, floor: 0, height: 10, points: [[0, 0], [20, 0], [20, 20], [0, 20]] },
+    ],
+  })
+
+  it('picks the higher priority over the smaller zone', () => {
+    expect(ambienceLoopAt(prepareReverbZones(ranked), { x: 10, y: 10, z: 1 })).toBe('0f717847')
+    expect(ambienceLoopAt(prepareSpaceZones(ranked), { x: 10, y: 10, z: 1 })).toBe('0f717847')
+  })
+
+  it('picks the catch-all where only it contains the point, and outside every zone', () => {
+    const prepared = prepareReverbZones(ranked)
+    expect(ambienceLoopAt(prepared, { x: 50, y: 50, z: 1 })).toBe('71d2752f')
+    expect(ambienceLoopAt(prepared, { x: 500, y: 500, z: 1 })).toBe('71d2752f')
+    expect(ambienceLoopAt(prepared, null)).toBe('71d2752f')
+  })
+
+  it('skips a containing zone that names no environment', () => {
+    const prepared = prepareSpaceZones(ranked)
+    expect(prepared.zones.map((z) => z.loop)).not.toContain('big')
+    expect(ambienceLoopAt(prepared, { x: 3, y: 3, z: 1 })).toBe('0f717847')
+  })
+
+  it('breaks equal priorities by the smallest zone', () => {
+    const l = layout({
+      reverbs: { big: { file: 'big.wav', wetDb: 0 }, small: { file: 'small.wav', wetDb: 0 } },
+      zones: [
+        { zone: 1, loop: '', reverb: 'big', priority: 50, floor: 0, height: 10, points: [[0, 0], [20, 0], [20, 20], [0, 20]] },
+        { zone: 2, loop: '', reverb: 'small', priority: 50, floor: 0, height: 2, points: [[8, 8], [12, 8], [12, 12], [8, 12]] },
+      ],
+    })
+    expect(ambienceLoopAt(prepareReverbZones(l), { x: 10, y: 10, z: 1 })).toBe('small')
+  })
+
+  it('keeps the smallest-zone rule and fallbackReverb when the data has no priorities', () => {
+    const old = layout({ ...ranked, zones: ranked.zones.map(({ priority: _p, type: _t, ...z }) => z) })
+    const prepared = prepareReverbZones(old)
+    expect(prepared.ranked).toBe(false)
+    expect(ambienceLoopAt(prepared, { x: 10, y: 10, z: 1 })).toBe('88f39f4a')
+    expect(ambienceLoopAt(prepared, null)).toBe('other')
+  })
+
+  it('leaves the beds on the smallest-zone rule', () => {
+    const prepared = prepareAmbienceZones(ranked)
+    expect(prepared.ranked).toBe(false)
   })
 })
 

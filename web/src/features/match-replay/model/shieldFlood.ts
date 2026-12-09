@@ -16,13 +16,21 @@
  *   coefficients: flash and blur -0.32 x^3 + 1.64 x^2 - 2.32 x + 1, grid -0.5217 x^3 + 2.0435 x^2
  *   - 2.5217 x + 1 (both 1 at the start, 0 at the end).
  *
+ * CONFIRMED in the exe (infinite-library shield-break.md "The shield-break flood", "Screen effect
+ * settings"):
+ * - The exposure boost is in stops, added to the view's exposure before the tone curve, times the
+ *   Exposure setting (`ScreenEffectsExposureMultiplier`, setting / 100).
+ * - The color filter goes into the composite's hue/saturation matrix, which multiplies the
+ *   PQ-encoded color after the pre-grade knee and the LUT; no setting scales it.
+ * - Full Screen Effects scales only a layer's material: here the grid's `671782d8`, not drawn.
+ *
  * INFERRED (stated here, not in the data):
- * - The instant response is the shield's depletion, so the flash starts when our shield bar's
- *   `broken` state begins (the owner's frame of a break shows it).
- * - A layer at strength s multiplies the scene by lerp(white, team color, s); the two filtering
- *   layers multiply together.
- * - The exposure boost is in stops: the scene is brightened by 2^(2 s).
- * - The grid's shader and the radial blur are not drawn (the material is not decoded; the blur is
+ * - The instant response is the shield's depletion, so the flood starts at the break (the frame the
+ *   film's shield reaches 0, `shields3d` breakAge).
+ * - A layer at strength s filters by lerp(1, team color, s); the two filtering layers multiply.
+ * - The boost reaches the frame at once (whether it moves the adapted exposure or its target is not
+ *   traced).
+ * - The grid's material and the radial blur are not drawn (the material is not decoded; the blur is
  *   0.2 s long and small).
  */
 
@@ -47,12 +55,12 @@ function falloffAt(layer: Falloff, ageMs: number): number {
   return Math.max(0, Math.min(1, ((a * x + b) * x + c) * x + d))
 }
 
-/** The flood at one moment: the two team-color filter strengths and the exposure multiplier. */
+/** The flood at one moment: the two team-color filter strengths and the exposure boost. */
 export interface ShieldFloodFrame {
   flash: number
   grid: number
-  /** The brightness multiplier, 2^(boost x flash). */
-  exposure: number
+  /** The exposure boost in stops at the Exposure setting's default (100): boost x flash. */
+  stops: number
 }
 
 /** shieldFloodAt: the flood `ageMs` after the shield broke, or null when it is over. */
@@ -60,7 +68,7 @@ export function shieldFloodAt(ageMs: number): ShieldFloodFrame | null {
   const flash = falloffAt(FLASH, ageMs)
   const grid = falloffAt(GRID, ageMs)
   if (flash <= 0 && grid <= 0) return null
-  return { flash, grid, exposure: 2 ** (SHIELD_FLOOD_EXPOSURE_BOOST * flash) }
+  return { flash, grid, stops: SHIELD_FLOOD_EXPOSURE_BOOST * flash }
 }
 
 /** hexRgb: a #rgb or #rrggbb color to [r, g, b] (0..255); white when it does not parse. */
@@ -72,13 +80,11 @@ export function hexRgb(hex: string): [number, number, number] {
 }
 
 /**
- * shieldFloodTint: the color the scene is multiplied by, for a team color `rgb` (0..255): each
- * filtering layer is lerp(white, team, strength), and the layers multiply.
+ * shieldFloodFilter: the color filter the composite multiplies the PQ-encoded color by, for the
+ * team color `rgb` (linear, the tag's override): each filtering layer is lerp(1, team, strength),
+ * and the layers multiply.
  */
-export function shieldFloodTint(frame: ShieldFloodFrame, [r, g, b]: readonly [number, number, number]): [number, number, number] {
-  const ch = (c: number) => {
-    const t = c / 255
-    return Math.round(255 * (1 + (t - 1) * frame.flash) * (1 + (t - 1) * frame.grid))
-  }
+export function shieldFloodFilter(frame: ShieldFloodFrame, [r, g, b]: readonly [number, number, number]): [number, number, number] {
+  const ch = (t: number) => (1 + (t - 1) * frame.flash) * (1 + (t - 1) * frame.grid)
   return [ch(r), ch(g), ch(b)]
 }

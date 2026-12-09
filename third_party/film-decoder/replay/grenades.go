@@ -45,6 +45,12 @@ const (
 	GrenadeSrcProjectile = "projectile"
 	// GrenadeSrcBiped : position du biped du lanceur, quand aucun projectile n'apparie.
 	GrenadeSrcBiped = "biped"
+	// LOCAL-CHANGE (infinite-theater-3d): the fallbacks of a throw that neither source above places
+	// (locateThrow). GrenadeSrcBipedNearest: the thrower's replicated sample nearest the throw, past
+	// the tolerance. GrenadeSrcProjectileNearest: the birth nearest in time among several, without a
+	// thrower to choose.
+	GrenadeSrcBipedNearest      = "biped_nearest"
+	GrenadeSrcProjectileNearest = "projectile_nearest"
 )
 
 // Grenade est un lancer de grenade, situé dans le temps et l'espace.
@@ -179,10 +185,45 @@ func locateThrow(g grammar.GrenadeThrow, births []projectileBirth,
 		// cette source) ; le slot, lui, est publié dès que le pont le connaît.
 		return Grenade{Slot: slot, X: round2(b.s.X), Y: round2(b.s.Y), Src: GrenadeSrcProjectile}, b.raw, true
 	}
-	if author == nil {
-		return Grenade{}, -1, false
+	if author != nil {
+		return Grenade{Slot: slot, X: round2(author.X), Y: round2(author.Y), Src: GrenadeSrcBiped}, -1, true
 	}
-	return Grenade{Slot: slot, X: round2(author.X), Y: round2(author.Y), Src: GrenadeSrcBiped}, -1, true
+	// LOCAL-CHANGE (infinite-theater-3d): a throw the film records is never dropped for want of a
+	// position (docs/EVENT-DROPS.md, D3). The best source left fills it and Src says which: the
+	// thrower's nearest replicated sample when the bridge names him (GrenadeSrcBipedNearest), else the
+	// birth nearest in time when the window holds several and no thrower can choose
+	// (GrenadeSrcProjectileNearest). Only a throw with neither stays unplaced.
+	if slot != 0 {
+		if tr, ok := tracks[slot]; ok {
+			if p, _ := tr.at(g.TimestampUS); p.HasWorld {
+				return Grenade{Slot: slot, X: round2(p.X), Y: round2(p.Y), Src: GrenadeSrcBipedNearest}, -1, true
+			}
+		}
+	}
+	if b, ok := birthNearestInTime(births, g.TimestampUS); ok {
+		return Grenade{Slot: slot, X: round2(b.s.X), Y: round2(b.s.Y), Src: GrenadeSrcProjectileNearest}, b.raw, true
+	}
+	return Grenade{}, -1, false
+}
+
+// birthNearestInTime is the birth of the window nearest the throw in time (LOCAL-CHANGE
+// infinite-theater-3d), the fallback of a throw whose thrower the bridge cannot place.
+func birthNearestInTime(births []projectileBirth, at uint64) (projectileBirth, bool) {
+	cands := birthsInWindow(births, at)
+	if len(cands) == 0 {
+		return projectileBirth{}, false
+	}
+	best, gap := cands[0], uint64(math.MaxUint64)
+	for _, c := range cands {
+		d := c.s.TimestampUS - at
+		if at > c.s.TimestampUS {
+			d = at - c.s.TimestampUS
+		}
+		if d < gap {
+			best, gap = c, d
+		}
+	}
+	return best, true
 }
 
 // authorBiped rend le slot du lanceur et sa position répliquée, quand le pont et le film les
@@ -311,6 +352,7 @@ func projectileBirths(proj []types.ProjectileTrack) []projectileBirth {
 // parce qu'une donnée voisine manque.
 func keepGrenadesOfPublishedTracks(gren []Grenade, tracks []Track) []Grenade {
 	return keepOfPublishedTracks(gren, tracks, func(g Grenade, published map[uint32]bool) bool {
-		return g.Src == GrenadeSrcProjectile || published[g.Slot]
+		// LOCAL-CHANGE (infinite-theater-3d): the nearest-birth fallback is placed by its projectile too.
+		return g.Src == GrenadeSrcProjectile || g.Src == GrenadeSrcProjectileNearest || published[g.Slot]
 	})
 }

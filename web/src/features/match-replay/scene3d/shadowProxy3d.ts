@@ -8,11 +8,17 @@
  * `buildShadowProxies` builds these meshes, hands them the cast shadow and takes it away from
  * the original surfaces, which keep drawing and receiving shadow as before.
  *
- * A shadow mesh exists only for the shadow pass: when the scene draws (and any pass that goes
- * through `onBeforeRender`: ambient occlusion normals, probes), its draw range is empty. It
- * responds to no ray cast.
+ * A shadow mesh exists only for the shadow pass: it sits on its own layer (SHADOW_PROXY_LAYER),
+ * which only the sun's shadow camera sees, so the scene's passes (the view, ambient occlusion
+ * normals, the outline mask, probes) never reach it. An empty draw range was not enough: three
+ * still bound each proxy's program and material and issued an empty draw, 755 of them per pass on
+ * Empyrean. Its draw range still empties for any other camera that sees every layer. It responds
+ * to no ray cast.
  */
 import * as THREE from 'three'
+
+/** The layer of the shadow meshes; the sun's shadow camera enables it (`lighting`). */
+export const SHADOW_PROXY_LAYER = 1
 
 export interface ShadowProxies {
   /** The shadow meshes, already children of the given root. */
@@ -33,7 +39,7 @@ function mergeable(mesh: THREE.Mesh): mesh is THREE.Mesh<THREE.BufferGeometry, T
 }
 
 /** The face the shadow pass draws for a material (three.js's own rule with no `shadowSide`). */
-function shadowSideOf(material: THREE.Material): THREE.Side {
+export function shadowSideOf(material: THREE.Material): THREE.Side {
   if (material.shadowSide !== null) return material.shadowSide
   return material.side === THREE.FrontSide ? THREE.BackSide : material.side === THREE.BackSide ? THREE.FrontSide : THREE.DoubleSide
 }
@@ -81,6 +87,7 @@ export function buildShadowProxies(root: THREE.Object3D, meshes: readonly THREE.
     const proxy = new THREE.Mesh(geometry, material)
     proxy.name = 'map-shadow'
     proxy.castShadow = true
+    proxy.layers.set(SHADOW_PROXY_LAYER)
     proxy.frustumCulled = false
     proxy.matrixAutoUpdate = false
     proxy.matrix.multiplyMatrices(toRoot, group[0].matrixWorld)

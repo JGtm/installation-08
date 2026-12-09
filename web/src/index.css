@@ -22,20 +22,24 @@
   --destructive: #ef4444;
   --info: #38bdf8;
 
-  /* Team ink: a single accessible palette, not the game's official per-team_id colors. */
-  --team-ally: #22c55e;
-  --team-enemy: #ef4444;
+  /* Team ink: the game's default disposition colors (dcgd a8677112 index 0, the bitmap/kill feed
+     column: light_blue friendly, light_red enemy); useTeamColors sets the user's chosen entries over
+     these. They color team things only (names, kill feed names, score bars, the enemy reticle). The
+     HUD's own ink (frame, ammo, reticle at rest, meters) is the --replay-hud-* tokens below and
+     never follows the friendly pick. */
+  --team-ally: #49b8fe;
+  --team-enemy: #fe3939;
   --reticle-hostile: #ef4444;
 
   /* 3D HUD (Replay3DView / ReplayAth3d / ReplayCadence3d): readable over any map. */
   /* LevelUp's HUD values: the game's light-blue HUD ink. */
   --replay-hud-on-dark: #eaf2f5;
   --replay-hud-shadow: rgba(0, 0, 0, 0.8);
-  /* The weapon corner, measured on the owner's reference frame (2026-11-19, the brightest pixels
-     of each glyph over a dark floor): the magazine count near white, the reserve and the weapon
-     icon a pale cyan, both at full strength. */
+  /* The weapon corner: placeholders until `useReplay3dHudOpacity` sets the inks the game's chain
+     gives for the current HUD Opacity (`weaponCornerInk.ts`). */
   --replay-hud-weapon: #c7ebfa;
-  --replay-hud-weapon-mag: #e8f8ff;
+  --replay-hud-weapon-mag: #c7ebfa;
+  --replay-hud-weapon-reserve: #c7ebfa;
   --replay-export-backdrop: #000;
   /* Outline of the player names on the map and the dimmed player card (death, shroud screen):
      a dark that frames team-colored letters on any floor. LevelUp's value. */
@@ -55,21 +59,9 @@
   --replay-hud-shield-track: rgba(8, 16, 26, 0.35);
   --replay-hud-shield-alert: #ff4b3e;
 
-  /* Aim-down-sights overlays (ui/ReplayAthLunette3d.tsx): colors read off the in-game ADS
-     captures (1280x720). `shade` darkens outside a scope window; `ink` is the dark etched reticle. */
-  --replay-ads-shade: #000;
+  /* The drawn hip reticle's dark halo (ReplayHud3d, exportHud), for weapons whose CUI reticle is
+     not drawn whole yet. The ADS overlays are the weapons' own sight screens (reticleScreens). */
   --replay-ads-ink: #101214;
-  --replay-ads-white: #f4f8fa;
-  --replay-ads-smartlink: #d2f1ff;
-  --replay-ads-s7: #8fd3ff;
-  --replay-ads-s7-far: #8ff0d8;
-  --replay-ads-amber: #ffd34a;
-  --replay-ads-glass: #a9c3ff;
-  --replay-ads-orange: #ff9e5c;
-  --replay-ads-red: #ff4b3e;
-  --replay-ads-violet: #8a4dff;
-  --replay-ads-magenta: #ff52d9;
-  --replay-ads-green: #43d35e;
 
   /* Shot effect tints (fxInk.ts): one per discharge nature the server publishes in
      weaponLabels[].tint. Diegetic colors (what the game shows), saturated because effects draw
@@ -107,6 +99,12 @@
   --ink-faint: #5d6f82;
   --air: #6fd3ff;
   --air-deep: #1790d6;
+  /* The darks and the text-on-air ink broadcast.css mixes (with color-mix) instead of literals. */
+  --studio-abyss: #03060a;
+  --studio-glass: #0a1e2e;
+  --studio-glass-deep: #050e18;
+  --air-ink: #04121c;
+  --air-ink-soft: #0b2c40;
   --air-hot: #ffb347;
   --win: #5fe08a;
   --loss: #ff6b61;

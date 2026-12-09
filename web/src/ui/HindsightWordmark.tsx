@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * HindsightWordmark — the placeholder title mark until the new art lands: the ring-and-spire
- * top of the app's earlier wordmark image, cropped by CSS (no image edit), with the
+ * top of the old Installation 08 wordmark image, cropped by CSS (no image edit), with the
  * name and the tagline as real text under it. The image is decorative (`alt=""`); the name is
  * the text. Layout and the crop fraction live in `broadcast.css` (`.bc-wordmark`,
  * `--bc-wordmark-ring-height`).

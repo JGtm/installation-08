@@ -32,7 +32,9 @@ describe('specularAntialias — the map highlights widened where the shaded norm
     const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '', fragmentShader: ShaderLib.physical.fragmentShader }
     m.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
     expect(shader.fragmentShader).toContain('specularAAKernel')
-    expect(m.customProgramCacheKey()).toBe('couches-v6|guard-specaa1')
+    // guardMaterial also grafts the level haze (guardLevelFog, |level-fog4) and the specaa suffix is now v2
+    // (align level haze and volumetric light with Library, widen sparkling highlights; 2026-11-23/21).
+    expect(m.customProgramCacheKey()).toBe('couches-v6|level-fog4|guard-specaa2')
   })
 })
 

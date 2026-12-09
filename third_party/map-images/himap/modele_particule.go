@@ -99,6 +99,43 @@ func NewParticleModelAsset(tag, resourceBlob []byte) (*RuntimeGeoAsset, error) {
 	return a, nil
 }
 
+// sectionOffIndexType: in a Section record (sectionStride), the mesh's index buffer type byte,
+// after its flags (+0x14), rigid node (+0x16), vertex type (+0x17) and dual quaternion flag (+0x18).
+// A `pmdf` has no index buffer: its vertices are drawn in order, as this type says. Census of every
+// `pmdf` of the installation (486 meshes): 393 read 3 (a triangle list), 83 read 5 (a triangle
+// strip) and 10 read 0. Read as strips, the 5s and the 0s are closed or near-closed shells (the
+// Frag's flash sphere a16ed9b7: all 540 edges on exactly two faces, against 328 open edges read as
+// a list); the 3s are clean lists (as strips, their edges land on 3 to 10 faces).
+const sectionOffIndexType = 0x19
+
+// indexTypeList: Halo's index buffer type for a triangle list; every other value a `pmdf` carries
+// (5, and 0, the enum's default) is a strip.
+const indexTypeList = 3
+
+// trianglesSansIndices: the faces of `n` vertices drawn in order as index buffer type `typ`: three
+// per face in a list; in a strip, a face per vertex after the first two, every other one wound
+// back, its restarts (two vertices at one position, `same`) left out.
+func trianglesSansIndices(typ byte, n int, same func(i, j int) bool) [][3]int {
+	var out [][3]int
+	if typ == indexTypeList {
+		for i := 0; i+2 < n; i += 3 {
+			out = append(out, [3]int{i, i + 1, i + 2})
+		}
+		return out
+	}
+	for f := 0; f+2 < n; f++ {
+		t := [3]int{f, f + 1, f + 2}
+		if same(t[0], t[1]) || same(t[1], t[2]) || same(t[0], t[2]) {
+			continue
+		}
+		if f%2 == 1 {
+			t[1], t[2] = t[2], t[1]
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 // ModeleParticule is a particle model's mesh, in its own axes (Halo: X forward, Z up).
 type ModeleParticule struct {
 	Sommets   [][3]float64
@@ -151,10 +188,12 @@ func (a *Arsenal) ModeleDeParticule(ctx context.Context, id uint32) (*ModelePart
 				out.UV = append(out.UV, [2]float32{})
 			}
 		}
-		// No index buffer and an index buffer type of 3 (triangle list): the vertices in order,
-		// three per triangle.
-		for i := 0; i+2 < vd.Count; i += 3 {
-			out.Triangles = append(out.Triangles, [3]int{base + i, base + i + 1, base + i + 2})
+		// No index buffer: the vertices in order, as the Section's index buffer type says.
+		sAbs, _ := asset.info.blockAbs(asset.geo.SectionsTarget)
+		typ := asset.info.tag[sAbs+k*sectionStride+sectionOffIndexType]
+		p := out.Sommets[base:]
+		for _, t := range trianglesSansIndices(typ, vd.Count, func(i, j int) bool { return p[i] == p[j] }) {
+			out.Triangles = append(out.Triangles, [3]int{base + t[0], base + t[1], base + t[2]})
 		}
 	}
 	if len(out.Triangles) == 0 {

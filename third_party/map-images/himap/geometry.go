@@ -80,12 +80,17 @@ type Mesh struct {
 	// Parts decoupe Triangles par materiau. Un triangle hors de toute part n'a pas de
 	// materiau connu ; un maillage sans bloc `parts` en porte une seule, de rang 0.
 	Parts []PartMaillage
-	// UV : les trois jeux de coordonnees de texture par sommet ; un jeu vaut nil quand le LOD
-	// ne le porte pas lisible.
+	// UV : les trois jeux de coordonnees de texture par sommet, lies comme le jeu les lie (uvs :
+	// un jeu 1 ou 2 absent reprend le tampon du jeu precedent ; LOCAL-CHANGE (infinite-theater-3d,
+	// onyx), infinite-library decode/layer-uv-streams) ; un jeu vaut nil quand ni lui ni son repli
+	// ne sont lisibles.
 	UV [NJeuxUV][][2]float32
 	// Normales (LOCAL-CHANGE (infinite-theater-3d)): the game's unit vertex normals, in the local
 	// frame; nil unless read (MeshAvecNormales, geometry_normales.go).
 	Normales [][3]float32
+	// PoidsFeuillage (LOCAL-CHANGE (infinite-theater-3d, onyx)): the Forge foliage weight per vertex
+	// (LOD stream 4, poids_feuillage.go); nil unless read.
+	PoidsFeuillage []float32
 }
 
 // PartMaillage : les triangles [Debut, Debut+Compte) de Mesh.Triangles, dessines avec le
@@ -297,8 +302,11 @@ func bornesValides(mn, mx [3]float64) bool {
 	return true
 }
 
-// MaxTrianglesPerMesh : plafond de finesse. On prend le LOD le plus fin qui tient dessous,
-// sinon le plus grossier — un fond de carte n'a pas besoin du LOD 0 d'un rocher.
+// MaxTrianglesPerMesh : plafond de finesse. On prend le LOD le plus fin qui tient dessous.
+// LOCAL-CHANGE (infinite-theater-3d, onyx): when no LOD fits, the FINEST is kept (it was the last
+// in the list): Live Fire's main structure (rtgo 386fcb20 mesh 1) has six LODs from 64,643 to
+// 60,165 triangles, none under the cap, and its coarse LOD moved wall faces in front of the
+// Academy poster's decals (2026-12-01), for 7% fewer triangles.
 const MaxTrianglesPerMesh = 40000
 
 // MeshBuffers rend les descripteurs de tampons du LOD retenu pour un maillage.
@@ -314,7 +322,8 @@ func (a *RuntimeGeoAsset) MeshBuffers(meshIndex int) (vertex, index bufferDesc, 
 }
 
 // chooseLOD applique la regle de finesse : le LOD le plus fin sous le plafond de
-// triangles, sinon le plus grossier.
+// triangles, sinon le plus fin de tous (LOCAL-CHANGE (infinite-theater-3d, onyx), see
+// MaxTrianglesPerMesh), chacun mesure par son nombre de triangles, jamais par sa place dans la liste.
 func (a *RuntimeGeoAsset) chooseLOD(meshIndex int) (lodEntry, bool) {
 	lods := a.lods(meshIndex)
 	if len(lods) == 0 {
@@ -328,24 +337,38 @@ func (a *RuntimeGeoAsset) chooseLOD(meshIndex int) (lodEntry, bool) {
 	// les niveaux y soient ranges du plus fin au plus grossier, et prendre le premier donnait
 	// un maillage a grandes facettes la ou la carte validee est finement triangulee. Cela
 	// explique aussi pourquoi relever le plafond ne changeait rien : le premier passait deja.
-	choix, mieux := -1, -1
-	for k, l := range lods {
+	return choisitLOD(lods, func(l lodEntry) (int, bool) {
 		if l.indexBuf >= len(a.indexDescs) || l.vertexBuf >= len(a.vertexDescs) {
+			return 0, false
+		}
+		return a.indexDescs[l.indexBuf].Count / 3, true
+	}, plafond)
+}
+
+// choisitLOD (LOCAL-CHANGE (infinite-theater-3d, onyx)) : parmi les LOD lisibles (`triangles`
+// rend leur nombre de triangles), le plus fin sous `plafond`, sinon le plus fin de tous.
+func choisitLOD(lods []lodEntry, triangles func(lodEntry) (int, bool), plafond int) (lodEntry, bool) {
+	choix, mieux := -1, -1
+	fin, plus := -1, -1
+	for k, l := range lods {
+		n, ok := triangles(l)
+		if !ok {
 			continue
 		}
-		n := a.indexDescs[l.indexBuf].Count / 3
 		if n <= plafond && n > mieux {
 			mieux, choix = n, k
 		}
+		if n > plus {
+			plus, fin = n, k
+		}
 	}
 	if choix < 0 {
-		choix = len(lods) - 1
+		choix = fin
 	}
-	l := lods[choix]
-	if l.vertexBuf >= len(a.vertexDescs) || l.indexBuf >= len(a.indexDescs) {
-		return lodEntry{}, false
+	if choix < 0 {
+		return lodEntry{}, false // no readable LOD
 	}
-	return l, true
+	return lods[choix], true
 }
 
 // Blob rend le blob de ressources (lecture seule, pour les temoins).
@@ -377,6 +400,16 @@ func DequantSigne(q uint16, mn, mx float64) float64 {
 func (a *RuntimeGeoAsset) MeshDequant(meshIndex int, dq Dequant) *Mesh {
 	l, ok := a.chooseLOD(meshIndex)
 	if !ok {
+		return nil
+	}
+	return a.meshDuLOD(meshIndex, l, dq)
+}
+
+// meshDuLOD decodes one LOD record of a mesh (LOCAL-CHANGE (infinite-theater-3d, onyx): split
+// out of MeshDequant so the plants' coarser levels decode too, plantes_niveaux.go; from
+// perf/lod-export lod_niveaux.go).
+func (a *RuntimeGeoAsset) meshDuLOD(meshIndex int, l lodEntry, dq Dequant) *Mesh {
+	if l.vertexBuf >= len(a.vertexDescs) || l.indexBuf >= len(a.indexDescs) {
 		return nil
 	}
 	vd, id := a.vertexDescs[l.vertexBuf], a.indexDescs[l.indexBuf]

@@ -5,6 +5,7 @@ package announcer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -31,8 +32,9 @@ const ManifestName = "announcer.json"
 // caller no longer hard-codes English(US) as the language folder to read (DiscoverLanguage picks
 // whichever installed language actually has an announcer package), so a version 5 manifest from
 // before that change goes stale and is rebuilt under the new discovery, recording the language it
-// now reads from GameLanguage.
-const ManifestVersion = 6
+// now reads from GameLanguage. Version 7: each line's output bus id (ManifestLine.Bus), where the
+// viewer starts the Audio settings' bus walk (the Dialog slider, internal/audiomix).
+const ManifestVersion = 7
 
 // TakeExt is the file extension of an extracted take.
 const TakeExt = ".ogg"
@@ -54,8 +56,10 @@ type Manifest struct {
 
 // ManifestLine is one vocalization: the bank and event of its first take, and every take's file.
 type ManifestLine struct {
-	Bank  string         `json:"bank"`
-	Event string         `json:"event"`
+	Bank  string `json:"bank"`
+	Event string `json:"event"`
+	// Bus is the first take's output bus id (8 hex digits); absent when none names one (version 7).
+	Bus   string         `json:"bus,omitempty"`
 	Takes []ManifestTake `json:"takes"`
 }
 
@@ -78,8 +82,11 @@ type ExtractOptions struct {
 type ExtractResult struct {
 	Manifest *Manifest
 	Missing  []string
-	Files    int
-	Bytes    int64
+	// Skipped are the lines the catalog holds whose media no installed package or bank has (an
+	// install whose voice language lacks them): left out of the manifest, never an error.
+	Skipped []string
+	Files   int
+	Bytes   int64
 	// Removed is the number of take files of an earlier extraction the new manifest no longer
 	// lists, deleted from OutDir.
 	Removed int
@@ -128,6 +135,13 @@ func Extract(ctx context.Context, c *Catalog, opts ExtractOptions) (*ExtractResu
 		if err != nil {
 			return nil, fmt.Errorf("announcer: %s: %w", name, err)
 		}
+		if len(ml.Takes) == 0 {
+			// Every take's media is absent from the installed packages: the line is left out of
+			// the manifest (the viewer stays silent on it) and the rest still build.
+			res.Skipped = append(res.Skipped, name)
+			slog.WarnContext(ctx, "announcer line skipped: its media is not in the installed language packages", "line", name, "language", opts.GameLanguage)
+			continue
+		}
 		res.Manifest.Lines[name] = ml
 	}
 	raw, err := json.MarshalIndent(res.Manifest, "", "  ")
@@ -140,7 +154,7 @@ func Extract(ctx context.Context, c *Catalog, opts ExtractOptions) (*ExtractResu
 	if res.Removed, err = removeStaleTakes(opts.OutDir, res.Manifest); err != nil {
 		return nil, err
 	}
-	slog.InfoContext(ctx, "announcer extracted", "lines", len(res.Manifest.Lines), "files", res.Files, "missing", len(res.Missing), "removed", res.Removed)
+	slog.InfoContext(ctx, "announcer extracted", "lines", len(res.Manifest.Lines), "files", res.Files, "missing", len(res.Missing), "skipped", len(res.Skipped), "removed", res.Removed)
 	return res, nil
 }
 
@@ -148,6 +162,9 @@ func Extract(ctx context.Context, c *Catalog, opts ExtractOptions) (*ExtractResu
 // container): each media is one take.
 func extractLine(name string, line Line, src mediaSource, outDir string, res *ExtractResult) (ManifestLine, error) {
 	ml := ManifestLine{Bank: line.Takes[0].Bank, Event: fmt.Sprintf("%08x", line.Takes[0].Event)}
+	if b := line.Takes[0].Bus; b != 0 {
+		ml.Bus = fmt.Sprintf("%08x", b)
+	}
 	seen := map[uint32]bool{}
 	for _, take := range line.Takes {
 		for _, media := range take.MediaIDs {
@@ -157,6 +174,11 @@ func extractLine(name string, line Line, src mediaSource, outDir string, res *Ex
 			seen[media] = true
 			file := fmt.Sprintf("announcer_%s_%02d%s", name, len(ml.Takes)+1, TakeExt)
 			ms, size, err := repackMedia(src, media, filepath.Join(outDir, file))
+			if errors.Is(err, ErrMediaMissing) {
+				// One absent take never fails the line: the takes that are there still play.
+				slog.Warn("announcer take skipped", "line", name, "media", media)
+				continue
+			}
 			if err != nil {
 				return ManifestLine{}, err
 			}
@@ -233,9 +255,13 @@ func (c *Catalog) mediaSource() mediaSource {
 		if b, ok := c.embedded[id]; ok {
 			return b, nil
 		}
-		return nil, fmt.Errorf("media %d is in no package and no bank", id)
+		return nil, fmt.Errorf("media %d is in no package and no bank: %w", id, ErrMediaMissing)
 	}
 }
+
+// ErrMediaMissing is a media id no package of the language folder read and no announcer bank
+// holds.
+var ErrMediaMissing = errors.New("media not installed")
 
 // uniqueSorted returns the names once each, in order.
 func uniqueSorted(names []string) []string {

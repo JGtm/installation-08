@@ -94,12 +94,20 @@ export interface MedalEvent {
   label: string
   description: string
   imageUrl: string
+  /** The game catalog's type (spree, multikill, ...) and difficulty (Normal ... Mythic); absent
+   *  from a server older than these fields. */
+  type?: string
+  difficulty?: string
 }
 
+/** The name a medal the context could not name is shown under (docs/EVENT-DROPS.md, W1). */
+export const UNKNOWN_MEDAL_NAME = 'Unknown medal'
+
 /**
- * collectMedalEvents extracts the usable `medal` events: an actor, an instant, a
- * name. A medal event without a name (raw_json unreadable on the backend) is set aside — there is
- * nothing to show from it, not even text.
+ * collectMedalEvents extracts the `medal` events: an actor, an instant, a name. Every medal the
+ * film awarded is kept: one without a name (a film code the server's table lacks) is shown as
+ * UNKNOWN_MEDAL_NAME, one without an actor stands alone in the feed. Only an event with no instant
+ * cannot be placed.
  */
 export function collectMedalEvents(
   events: MatchHighlightEvent[] | null | undefined,
@@ -107,15 +115,17 @@ export function collectMedalEvents(
   const out: MedalEvent[] = []
   for (const e of events ?? []) {
     if ((e.event_type ?? '').toLowerCase() !== 'medal') continue
-    if (!e.actor_xuid || e.event_time_ms == null || !e.medal_name) continue
+    if (e.event_time_ms == null) continue
     out.push({
       tMs: e.event_time_ms,
-      xuid: e.actor_xuid,
+      xuid: e.actor_xuid ?? '',
       gamertag: e.actor_gamertag ?? '',
-      name: e.medal_name,
+      name: e.medal_name || UNKNOWN_MEDAL_NAME,
       label: e.medal_label ?? '',
       description: e.medal_description ?? '',
       imageUrl: e.medal_image_url ?? '',
+      ...(e.medal_type ? { type: e.medal_type } : {}),
+      ...(e.medal_difficulty ? { difficulty: e.medal_difficulty } : {}),
     })
   }
   return out

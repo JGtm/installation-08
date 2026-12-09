@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * filmLook3d.ts — THE FILM LOOK of a camera script (`look`, docs/design/camera-scripts.md): an
- * opt-in lens and film response for broadcast shots. It never adds light: it changes how the
+ * opt-in lens and film response for cinematic shots. It never adds light: it changes how the
  * light the view already renders is developed (exposure, bloom strength, grade, vignette, grain).
  * Without `look` the compositor draws the game-matched default, untouched.
  *

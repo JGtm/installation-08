@@ -167,8 +167,16 @@ ArmorZone armorPaint() {
   return s;
 }`
 
+/**
+ * The paint shader's sources, read by the merged form (`armorMerged3d`), which derives its own from
+ * them so both draw the same math. Unchanged here.
+ */
+export { UV_ATTRIBUTE as ARMOR_UV_ATTRIBUTE, VERTEX_HEAD as ARMOR_VERTEX_HEAD, FRAGMENT_HEAD as ARMOR_FRAGMENT_HEAD }
+
 /** The shared program: paint only changes uniforms. */
 const PROGRAM_KEY = 'armure-revetement-v1'
+/** The paint program's own key, before any graft (`weaponMerge3d` compares the grafts after it). */
+export const ARMOR_PROGRAM_KEY = PROGRAM_KEY
 
 /** What's needed to paint a material copy. */
 export interface ArmorPaintInput {

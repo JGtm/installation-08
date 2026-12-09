@@ -143,15 +143,31 @@ func (sc *grappleScanner) account(r *recordBipedeLu) {
 		sc.st.BodyBroken++
 		return
 	}
-	heavy := sc.last.Inner == anchorInnerHeavy
-	if !heavy && sc.last.Inner != anchorInnerLight {
-		return // valeur interne connue mais hors des deux corps de grappin : rien à publier
+	read := types.GrappleRead{Slot: slot, Chunk: chunk, PacketIndex: pk.Index, TimestampUS: pk.TimestampUS}
+	switch {
+	case sc.last.PosCarte:
+		// The anchor is a world point: the fire (label 2) and the attach (label 3).
+		read.Heavy = sc.last.Inner == anchorInnerHeavy
+		if !read.Heavy && sc.last.Inner != anchorInnerLight {
+			return // valeur interne connue mais hors des deux corps de grappin : rien à publier
+		}
+		read.PosQ = sc.last.PosQ
+	case sc.last.Reference:
+		// LOCAL-CHANGE (infinite-theater-3d, nit-grapple): the hook aimed at an OBJECT. The prefix
+		// carries the object's reference instead of a position, and the attach is label 6, not 3
+		// (2b58d3c0, Recharge: label 1 at 3073.004 s, the fire at 3073.104 s, label 6 at
+		// 3073.254 s and its repeat at 3073.271 s, all naming the Shock Rifle on its pad, object
+		// slot 1405 gen 1). This branch used to return on `!PosCarte`: no item grapple was ever
+		// published. Label 1 (the hook's lock, before the fire) is not published.
+		read.Heavy = sc.last.Inner == anchorInnerObjectAttach
+		if !read.Heavy && sc.last.Inner != anchorInnerLight {
+			return
+		}
+		read.HasTarget = true
+		read.TargetSlot = anchorRefBase + sc.last.Ref.Val
+		read.TargetGen = sc.last.Ref.Tail
+	default:
+		return // ni position aux largeurs de la carte ni référence : aucune ancre à publier
 	}
-	if !sc.last.PosCarte {
-		return // pas de position aux largeurs de la carte : aucun point d'ancre à publier
-	}
-	sc.out = append(sc.out, types.GrappleRead{
-		Slot: slot, Chunk: chunk, PacketIndex: pk.Index, TimestampUS: pk.TimestampUS,
-		Heavy: heavy, PosQ: sc.last.PosQ,
-	})
+	sc.out = append(sc.out, read)
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
@@ -49,6 +50,236 @@ func TestMatchFacts(t *testing.T) {
 	}
 	if f.TeamRoundsWon == nil || (*f.TeamRoundsWon)[0] != [3]int{2, 0, 0} || (*f.TeamRoundsWon)[1] != [3]int{1, 0, 0} {
 		t.Fatalf("rounds: %+v", f.TeamRoundsWon)
+	}
+}
+
+func TestGameVariantRef(t *testing.T) {
+	// NOTE: testdata/context/stats-full.json's UgcGameVariant carries only PublicName, no
+	// AssetId/VersionId, so this reads empty strings the same as {}.
+	raw, err := os.ReadFile(filepath.Join("testdata", "context", "stats-full.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, version := gameVariantRef(raw); id != "" || version != "" {
+		t.Fatalf("testdata stats-full.json: id=%q version=%q", id, version)
+	}
+	if id, version := gameVariantRef([]byte(`{}`)); id != "" || version != "" {
+		t.Fatalf("empty object: id=%q version=%q", id, version)
+	}
+	if id, version := gameVariantRef([]byte(`{"MatchInfo":{"UgcGameVariant":{"AssetId":"g1","VersionId":"v2"}}}`)); id != "g1" || version != "v2" {
+		t.Fatalf("populated ref: id=%q version=%q", id, version)
+	}
+}
+
+func TestStoreGameVariant(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ugcGameVariants/g1/versions/v1":
+			fmt.Fprintf(w, `{"AssetId":"g1","VersionId":"v1","Files":{"Prefix":%q,"FileRelativePaths":["settings.bin"]}}`, "http://"+r.Host+"/blob")
+		case "/blob/settings.bin":
+			fmt.Fprint(w, "settings")
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer s.Close()
+	api := haloapi.New(s.Client(), haloapi.Endpoints{Discovery: s.URL}, "fake", "fake")
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	matchDir := filepath.Join(root.MatchesDir(), "abc")
+	raw := []byte(`{"MatchInfo":{"UgcGameVariant":{"AssetId":"g1","VersionId":"v1"}}}`)
+	if err := storeGameVariant(context.Background(), root, api, matchDir, raw); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "settings.bin")); err != nil || string(b) != "settings" {
+		t.Fatalf("settings.bin: %s, %v", b, err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "manifest.json"))
+	if err != nil || !bytes.Contains(manifest, []byte(`"assetId":"g1"`)) || !bytes.Contains(manifest, []byte(`"name":"settings.bin"`)) {
+		t.Fatalf("manifest.json: %s, %v", manifest, err)
+	}
+	if doc, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "ugc-game-variant.json")); err != nil || !bytes.Contains(doc, []byte(`"AssetId":"g1"`)) {
+		t.Fatalf("ugc-game-variant.json: %s, %v", doc, err)
+	}
+}
+
+// TestStoreGameVariantEngineLink — a UGC game variant document that links to its engine game
+// variant (EngineGameVariantLink) leads to the engine game variant's own document and files
+// being stored too, under gamevariant\engine\.
+func TestStoreGameVariantEngineLink(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ugcGameVariants/g1/versions/v1":
+			fmt.Fprintf(w, `{"AssetId":"g1","VersionId":"v1","Files":{"Prefix":%q,"FileRelativePaths":["images/hero.png"]},"EngineGameVariantLink":{"AssetId":"e1","VersionId":"ev1"}}`, "http://"+r.Host+"/blob")
+		case "/engineGameVariants/e1/versions/ev1":
+			fmt.Fprintf(w, `{"AssetId":"e1","VersionId":"ev1","Files":{"Prefix":%q,"FileRelativePaths":["engine-settings.bin"]}}`, "http://"+r.Host+"/blob")
+		case "/blob/engine-settings.bin":
+			fmt.Fprint(w, "engine-settings")
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer s.Close()
+	api := haloapi.New(s.Client(), haloapi.Endpoints{Discovery: s.URL}, "fake", "fake")
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	matchDir := filepath.Join(root.MatchesDir(), "abc")
+	raw := []byte(`{"MatchInfo":{"UgcGameVariant":{"AssetId":"g1","VersionId":"v1"}}}`)
+	if err := storeGameVariant(context.Background(), root, api, matchDir, raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(matchDir, "gamevariant", "ugc-game-variant.json")); err != nil {
+		t.Fatalf("ugc-game-variant.json: %v", err)
+	}
+	if doc, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "engine-game-variant.json")); err != nil || !bytes.Contains(doc, []byte(`"AssetId":"e1"`)) {
+		t.Fatalf("engine-game-variant.json: %s, %v", doc, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "engine", "engine-settings.bin")); err != nil || string(b) != "engine-settings" {
+		t.Fatalf("engine settings file: %s, %v", b, err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "manifest.json"))
+	if err != nil || !bytes.Contains(manifest, []byte(`"engine":{`)) || !bytes.Contains(manifest, []byte(`"assetId":"e1"`)) {
+		t.Fatalf("manifest.json engine object: %s, %v", manifest, err)
+	}
+}
+
+// TestStoreGameVariantEngineLinkManyFiles — the real shape this was fixed for: an engine game
+// variant listing 38 files (Competitive.bin, 18 per-language localization files, a guid file,
+// 18 CustomGamesUIMarkup/*.bin files under a subfolder). Only the two root .bin/.txt files are
+// kept; the rest are skipped, so the 32-file limit (which applies to kept files only) is never
+// hit and nothing errors.
+func TestStoreGameVariantEngineLinkManyFiles(t *testing.T) {
+	langs := []string{"br", "chs", "cht", "de", "en", "es", "esmx", "fr", "it", "ja", "ko", "nl", "no", "pl", "ptbr", "ru", "sv", "tr"}
+	var enginePaths []string
+	enginePaths = append(enginePaths, "Competitive.bin", "Competitive_guid.txt")
+	for _, l := range langs {
+		enginePaths = append(enginePaths, "Competitive."+l)
+	}
+	for _, l := range langs {
+		enginePaths = append(enginePaths, "CustomGamesUIMarkup/Slayer_CustomGamesUIMarkup_"+l+".bin")
+	}
+	if len(enginePaths) != 38 {
+		t.Fatalf("fixture has %d paths, want 38", len(enginePaths))
+	}
+	enginePathsJSON, err := json.Marshal(enginePaths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ugcGameVariants/g1/versions/v1":
+			fmt.Fprintf(w, `{"AssetId":"g1","VersionId":"v1","Files":{"Prefix":%q,"FileRelativePaths":["images/hero.png"]},"EngineGameVariantLink":{"AssetId":"e1","VersionId":"ev1"}}`, "http://"+r.Host+"/blob")
+		case "/engineGameVariants/e1/versions/ev1":
+			fmt.Fprintf(w, `{"AssetId":"e1","VersionId":"ev1","Files":{"Prefix":%q,"FileRelativePaths":%s}}`, "http://"+r.Host+"/blob", enginePathsJSON)
+		case "/blob/Competitive.bin":
+			fmt.Fprint(w, "competitive-settings")
+		case "/blob/Competitive_guid.txt":
+			fmt.Fprint(w, "guid")
+		default:
+			t.Errorf("unexpected path %s (only the two root .bin/.txt files must be downloaded)", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer s.Close()
+	api := haloapi.New(s.Client(), haloapi.Endpoints{Discovery: s.URL}, "fake", "fake")
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	matchDir := filepath.Join(root.MatchesDir(), "abc")
+	raw := []byte(`{"MatchInfo":{"UgcGameVariant":{"AssetId":"g1","VersionId":"v1"}}}`)
+	if err := storeGameVariant(context.Background(), root, api, matchDir, raw); err != nil {
+		t.Fatal(err)
+	}
+	engineDir := filepath.Join(matchDir, "gamevariant", "engine")
+	if entries, err := os.ReadDir(engineDir); err != nil || len(entries) != 2 {
+		names := []string{}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("engine dir entries = %v, err %v, want exactly Competitive.bin and Competitive_guid.txt", names, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(engineDir, "Competitive.bin")); err != nil || string(b) != "competitive-settings" {
+		t.Fatalf("Competitive.bin: %s, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(engineDir, "Competitive_guid.txt")); err != nil || string(b) != "guid" {
+		t.Fatalf("Competitive_guid.txt: %s, %v", b, err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(manifest, []byte(`"error"`)) {
+		t.Fatalf("manifest.json unexpectedly reports an engine error: %s", manifest)
+	}
+	if !bytes.Contains(manifest, []byte(`"name":"Competitive.bin"`)) || !bytes.Contains(manifest, []byte(`"name":"Competitive_guid.txt"`)) {
+		t.Fatalf("manifest.json missing kept engine files: %s", manifest)
+	}
+	if !bytes.Contains(manifest, []byte(`"skipped":[`)) || !bytes.Contains(manifest, []byte(`Competitive.en`)) || !bytes.Contains(manifest, []byte(`CustomGamesUIMarkup/Slayer_CustomGamesUIMarkup_en.bin`)) {
+		t.Fatalf("manifest.json missing skipped engine files: %s", manifest)
+	}
+}
+
+// TestStoreGameVariantNoEngineLink — the real shape this was fixed for: a ranked UGC game
+// variant whose manifest lists only images (no settings file, no EngineGameVariantLink). Only
+// its discovery document is stored; there is nothing to download and no engine subfolder.
+func TestStoreGameVariantNoEngineLink(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ugcGameVariants/g2/versions/v1":
+			fmt.Fprintf(w, `{"AssetId":"g2","VersionId":"v1","Files":{"Prefix":%q,"FileRelativePaths":["images/hero.png","images/screenshot1.jpg"]}}`, "http://"+r.Host+"/blob")
+		default:
+			t.Errorf("unexpected path %s (an image must not be downloaded)", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer s.Close()
+	api := haloapi.New(s.Client(), haloapi.Endpoints{Discovery: s.URL}, "fake", "fake")
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	matchDir := filepath.Join(root.MatchesDir(), "abc")
+	raw := []byte(`{"MatchInfo":{"UgcGameVariant":{"AssetId":"g2","VersionId":"v1"}}}`)
+	if err := storeGameVariant(context.Background(), root, api, matchDir, raw); err != nil {
+		t.Fatal(err)
+	}
+	if doc, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "ugc-game-variant.json")); err != nil || !bytes.Contains(doc, []byte(`"AssetId":"g2"`)) {
+		t.Fatalf("ugc-game-variant.json: %s, %v", doc, err)
+	}
+	if _, err := os.Stat(filepath.Join(matchDir, "gamevariant", "engine-game-variant.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected no engine-game-variant.json, got err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(matchDir, "gamevariant", "engine")); !os.IsNotExist(err) {
+		t.Fatalf("expected no engine subfolder, got err=%v", err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(matchDir, "gamevariant", "manifest.json"))
+	if err != nil || bytes.Contains(manifest, []byte(`"engine"`)) || !bytes.Contains(manifest, []byte(`"skipped":["images/hero.png","images/screenshot1.jpg"]`)) {
+		t.Fatalf("manifest.json: %s, %v", manifest, err)
+	}
+}
+
+// TestGameVariantListLines — --list's output, built without a process: the UGC asset's paths
+// come first (prefixed "ugc:"), then the linked engine asset's (prefixed "engine:").
+func TestGameVariantListLines(t *testing.T) {
+	got := gameVariantListLines([]string{"a", "b"}, []string{"c"})
+	want := []string{"ugc:a", "ugc:b", "engine:c"}
+	if len(got) != len(want) {
+		t.Fatalf("lines = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("lines = %v, want %v", got, want)
+		}
+	}
+	if lines := gameVariantListLines(nil, nil); len(lines) != 0 {
+		t.Fatalf("expected no lines for two empty manifests: %v", lines)
 	}
 }
 

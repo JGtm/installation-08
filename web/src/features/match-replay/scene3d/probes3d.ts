@@ -152,3 +152,19 @@ export function sunAngles(extras: unknown): { azimuth: number; elevation: number
     elevation: THREE.MathUtils.radToDeg(Math.asin(v.y)),
   }
 }
+
+/** The baked sun travels along its direction; the light is placed toward its source. */
+export function bakedSunOf(extras: unknown): { angles: { azimuth: number; elevation: number }; color: [number, number, number] } | null {
+  const sun = (extras as { levelupBakedSun?: { direction?: unknown; color?: unknown } } | null)?.levelupBakedSun
+  const d = sun?.direction
+  const color = sun?.color
+  if (!Array.isArray(d) || d.length !== 3 || !d.every(v => typeof v === 'number' && Number.isFinite(v))) return null
+  if (!Array.isArray(color) || color.length !== 3 || !color.every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0)) return null
+  const angles = sunAngles({ levelupSun: { dir: d.map(v => -v) } })
+  return angles ? { angles, color: color as [number, number, number] } : null
+}
+
+/** Choose the baked sun when present, otherwise retain the dynamic sun and its color. */
+export function selectSun(baked: ReturnType<typeof bakedSunOf>, dynamic: { azimuth: number; elevation: number }, color: [number, number, number] | null) {
+  return { angles: baked?.angles ?? dynamic, color: baked?.color ?? color, baked: baked !== null }
+}

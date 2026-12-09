@@ -12,6 +12,7 @@ import {
   type CameraKey,
   type CameraScript,
   type ParseResult,
+  type SceneObject,
   type ScriptPoint,
 } from '../scene3d/cameraScript3d'
 import { frameToMs } from '../../../lib/replay/replayLogic'
@@ -270,9 +271,28 @@ export function keySummary(key: CameraKey, nameOfXuid: (xuid: string) => string)
   const pos =
     key.pos.at === 'world'
       ? 'World'
-      : `Follow ${nameOfXuid(key.pos.xuid)}${key.pos.relative === 'heading' ? ' (heading)' : ''}`
-  const look = key.look.at === 'world' ? 'orbit point' : `look at ${nameOfXuid(key.look.xuid)}`
+      : key.pos.at === 'object'
+        ? `Follow ${objectName(key.pos.object, nameOfXuid)}`
+        : `Follow ${nameOfXuid(key.pos.xuid)}${key.pos.relative === 'heading' ? ' (heading)' : ''}`
+  const look =
+    key.look.at === 'world'
+      ? 'orbit point'
+      : key.look.at === 'object'
+        ? `look at ${objectName(key.look.object, nameOfXuid)}`
+        : `look at ${nameOfXuid(key.look.xuid)}`
   return `${pos} → ${look}`
+}
+
+/** objectName: a scene object as a key summary names it ("grenade flight 12", "the Oddball"). */
+export function objectName(o: SceneObject, nameOfXuid: (xuid: string) => string): string {
+  switch (o.kind) {
+    case 'player': return nameOfXuid(o.xuid)
+    case 'projectile': return `flight ${o.index}`
+    case 'ball': return 'the Oddball'
+    case 'flag': return `team ${o.team}'s flag`
+    case 'bomb': return 'the bomb'
+    case 'vehicle': return `vehicle ${o.index}`
+  }
 }
 
 // ---- Holds (docs/design/hold.md): take a player out of the film to pose.

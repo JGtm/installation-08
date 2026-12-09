@@ -29,6 +29,7 @@ import (
 // importFlags is the parsed form of the `import` arguments.
 type importFlags struct {
 	chunks   string
+	film     string // --film: a single-file .film instead of a chunks folder (film_io.go)
 	manifest string
 	mvar     string
 	stats    string
@@ -36,6 +37,7 @@ type importFlags struct {
 	mapName  string
 	catalog  string
 	dataDir  string
+	matches  string // --matches: the match store folder ("" IT3D_MATCHES_DIR, else <data>\matches)
 	rebuild  bool
 }
 
@@ -44,7 +46,8 @@ type importFlags struct {
 func parseImportFlags(args []string) (importFlags, error) {
 	fs := flag.NewFlagSet("import", flag.ContinueOnError)
 	var f importFlags
-	fs.StringVar(&f.chunks, "chunks", "", "folder holding chunk_00.bin, chunk_01.bin, ... (required)")
+	fs.StringVar(&f.chunks, "chunks", "", "folder holding chunk_00.bin, chunk_01.bin, ... (this or --film)")
+	fs.StringVar(&f.film, "film", "", "a single-file .film (one exported by this app, or another .film); this or --chunks")
 	fs.StringVar(&f.manifest, "manifest", "", "film manifest; copied into the store (optional)")
 	fs.StringVar(&f.mvar, "mvar", "", "map variant; copied into the store (optional)")
 	fs.StringVar(&f.stats, "stats", "", "match stats JSON; copied into the store (optional)")
@@ -52,12 +55,13 @@ func parseImportFlags(args []string) (importFlags, error) {
 	fs.StringVar(&f.mapName, "map", "", "display name of the map (catalog key, e.g. \"Live Fire\"); absent, it is resolved from the film's map asset id (chunk_00) through the embedded identity table")
 	fs.StringVar(&f.catalog, "catalog", "", "map quantization catalog JSON; the embedded catalog is the default")
 	fs.StringVar(&f.dataDir, "data", "", dataDirHelp)
+	fs.StringVar(&f.matches, "matches", "", matchesDirHelp)
 	err := fs.Parse(args)
 	if err != nil {
 		return f, err
 	}
-	if f.chunks == "" {
-		return f, fmt.Errorf("--chunks is required")
+	if (f.chunks == "") == (f.film == "") {
+		return f, fmt.Errorf("one of --chunks or --film is required")
 	}
 	return f, nil
 }
@@ -74,9 +78,20 @@ func runImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := store.New(dataDir)
+	root, err := openStore(dataDir, f.matches)
 	if err != nil {
 		return err
+	}
+	if f.film != "" {
+		p, err := prepareFilmImport(f.film, f.match, f.mapName)
+		if err != nil {
+			return err
+		}
+		if err := storeFilmImport(root, p, nil); err != nil {
+			return err
+		}
+		f.mapName = p.mapName
+		return buildStored(root, p.id, f)
 	}
 	matchID := resolveImportMatchID(f)
 	if !store.MatchIDValid(matchID) {
@@ -89,6 +104,13 @@ func runImport(args []string) error {
 }
 
 func buildStored(root *store.Root, matchID string, f importFlags) error {
+	_, err := buildStoredJSON(root, matchID, f)
+	return err
+}
+
+// buildStoredJSON is buildStored that also returns the stored document's JSON (live builds diff
+// it against the previous build).
+func buildStoredJSON(root *store.Root, matchID string, f importFlags) ([]byte, error) {
 	chunkDir, _ := root.MatchChunksDir(matchID)
 	_, zone, err := matchObjectiveCatalog(root, matchID)
 	if err != nil {
@@ -106,33 +128,37 @@ func buildStored(root *store.Root, matchID string, f importFlags) error {
 		ForgeMap:     storedForgeMap(root, matchID),
 	})
 	if err != nil {
-		return fmt.Errorf("build %s: %w", matchID, err)
+		return nil, fmt.Errorf("build %s: %w", matchID, err)
 	}
-	gz, err := writeGzip(doc)
+	raw, err := json.Marshal(doc)
 	if err != nil {
-		return fmt.Errorf("gzip %s: %w", matchID, err)
+		return nil, fmt.Errorf("encode %s: %w", matchID, err)
+	}
+	gz, err := gzipBytesLevel(append(raw, '\n'), gzip.DefaultCompression)
+	if err != nil {
+		return nil, fmt.Errorf("gzip %s: %w", matchID, err)
 	}
 	replayPath, _ := root.MatchReplayPath(matchID)
 	if err := root.WriteFile(replayPath, gz); err != nil {
-		return fmt.Errorf("write replay %s: %w", matchID, err)
+		return nil, fmt.Errorf("write replay %s: %w", matchID, err)
 	}
 	details, err := json.Marshal(report.KillDetails)
 	if err != nil {
-		return fmt.Errorf("encode kill details %s: %w", matchID, err)
+		return nil, fmt.Errorf("encode kill details %s: %w", matchID, err)
 	}
 	if err := root.WriteFile(variantPath(root, matchID, "kill-details.json"), details); err != nil {
-		return fmt.Errorf("write kill details %s: %w", matchID, err)
+		return nil, fmt.Errorf("write kill details %s: %w", matchID, err)
 	}
 	events, err := json.Marshal(report.Events)
 	if err != nil {
-		return fmt.Errorf("encode events %s: %w", matchID, err)
+		return nil, fmt.Errorf("encode events %s: %w", matchID, err)
 	}
 	if err := root.WriteFile(variantPath(root, matchID, "events.json"), events); err != nil {
-		return fmt.Errorf("write events %s: %w", matchID, err)
+		return nil, fmt.Errorf("write events %s: %w", matchID, err)
 	}
 	if f.rebuild {
 		fmt.Printf("rebuilt %s\n", matchID)
-		return nil
+		return raw, nil
 	}
 	if err := root.SaveMatchMeta(matchID, store.Match{
 		MatchID:    matchID,
@@ -144,10 +170,10 @@ func buildStored(root *store.Root, matchID string, f importFlags) error {
 		Players:    rosterOf(doc, optionalPath(root.MatchStatsPath(matchID))),
 		ImportedAt: time.Now().UTC().Format(time.RFC3339),
 	}); err != nil {
-		return fmt.Errorf("write match summary %s: %w", matchID, err)
+		return nil, fmt.Errorf("write match summary %s: %w", matchID, err)
 	}
 	fmt.Printf("imported %s (map %s, build %s)\n", matchID, report.MapName, report.Build)
-	return nil
+	return raw, nil
 }
 
 // rosterOf projects the document's roster onto the match summary's players: the film's
@@ -318,6 +344,22 @@ func writeGzip(doc any) ([]byte, error) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	if _, err := gz.Write(append(raw, '\n')); err != nil {
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// gzipBytesLevel compresses raw into a gzip byte slice at the given level.
+func gzipBytesLevel(raw []byte, level int) ([]byte, error) {
+	var buf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&buf, level)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := gz.Write(raw); err != nil {
 		return nil, err
 	}
 	if err := gz.Close(); err != nil {

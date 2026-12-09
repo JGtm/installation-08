@@ -36,7 +36,9 @@
  */
 import { fxTintOf, type FxTint } from '../layers/fxInk'
 import { familyOf, type ShotFamily } from '../layers/shotEffects'
-import { frameToMs, heldReading } from '../../../lib/replay/replayLogic'
+import { frameToMs, heldReading, trackWindow } from '../../../lib/replay/replayLogic'
+import { changedIndexes, touchedCount } from '../../../lib/replay/docChange'
+import type { DocChange } from '../../../lib/replay/docChange'
 import type { ReplayDocumentReady, ReplayVehicleTrackReady } from '../../../lib/replay/replayNormalize'
 import { vehicleChassisHeadingAt, vehicleShooterAimAt } from './vehiclesAim'
 import { vehicleShotStyleOf, vehicleWeaponMountOf } from './vehicleWeaponRegistry'
@@ -72,8 +74,15 @@ export interface VehicleShotSource {
    * `weaponLabels` is a vehicle weapon.
    */
   weaponSource: 'vehicle' | 'player'
+  /**
+   * The vehicle weapon's id (`Shot.w`) when `weaponSource` is `vehicle`: the shot's effects are that
+   * weapon's (the library's shot table, schema 81), never the seated shooter's held foot weapon.
+   */
+  weapon?: string
   /** Family of the carrying vehicle (key of `sizeOf`/`spriteOf`, cf. `VehicleStyle`). */
   family: string | undefined
+  /** The carrying vehicle's slot (`Shot.v`, `VehicleTrack.slot`): the 3D view reads its chassis' markers. */
+  vehicle?: number
   /**
    * WORLD heading of the vehicle at the instant of the shot — the one to which the CHASSIS IS DRAWN
    * (`vehicleChassisHeadingAt`), degrees, convention `Point.h`. It is the same as the sprite, and it
@@ -117,6 +126,8 @@ export interface ShotFxEntry {
   vehicleShot: VehicleShotSource | null
   /** The shot's index in `doc.shots` (the ledger's `shot/<i>`); absent for a full-auto blow (`fireBursts`). */
   index?: number
+  /** The film marks this shot as a held charge's release (`ReplayShot.charged`); absent/false for a normal shot. */
+  charged?: boolean
 }
 
 /**
@@ -150,32 +161,191 @@ export function buildShotFx(
   for (let i = 0; i < tirs.length; i++) {
     const s = tirs[i]
     if (seatedAtSlot && !seatedAtSlot(s.slot, s.t, s.t)) continue
-    const label = s.w ? doc.weaponLabels?.[s.w] : undefined
-    // TWO JOINS, IN THIS ORDER — the SAME one as that of the sound (`shotSoundStem`): the registry
-    // of PLAYER weapons first, then the VEHICLE WEAPON REGISTRY of the document (schema 69,
-    // which replaces the client table of lot 5.8.2). Without the second, 68% of the vehicle shots of
-    // `4f77afc1` fell on the family `plain` and the tint `neutral` — a pale gray halo
-    // centered on a sprite, which is not read as a shot.
-    const style = label ? null : vehicleShotStyleOf(doc, s.w)
-    const fam = familyOf(label?.fx ?? style?.fx)
-    if (fam === 'melee') continue
-    const track = lifeOfSlotAt(bySlot, s.slot, s.t)
-    const read = track ? heldReading(track.points, s.t, (p) => p.h, aimHoldFrames) : null
-    out.push({
-      frame: s.t,
-      time: s.t + (s.o ?? 0) / frameToMs(1, doc),
-      slot: s.slot,
-      x: s.x,
-      y: s.y,
-      h: read ? read.value : null,
-      fam,
-      tint: fxTintOf(label?.tint ?? style?.tint),
-      seed: s.t + s.slot,
-      vehicleShot: vehicleShotSourceOf(doc, s, s.t),
-      ...(i < published ? { index: i } : {}),
-    })
+    const e = shotFxEntryOf(doc, bySlot, s, i < published ? i : undefined, aimHoldFrames)
+    if (e) out.push(e)
   }
   return out
+}
+
+type ShotLike = ReplayDocumentReady['shots'][number] | ReturnType<typeof fireBurstShots>[number]
+
+/** shotFxEntryOf — one shot's drawable entry, or null when it is not drawn (see `buildShotFx`). */
+function shotFxEntryOf(
+  doc: ReplayDocumentReady,
+  bySlot: ReturnType<typeof buildLivesBySlot>,
+  s: ShotLike,
+  index: number | undefined,
+  aimHoldFrames: number,
+): ShotFxEntry | null {
+  // A shot the decoder could not place (`ps: 'none'`, x and y are 0) stays in the counts and the
+  // ledger; drawing it would put a flash at the world origin.
+  if ('ps' in s && s.ps === 'none') return null
+  const label = s.w ? doc.weaponLabels?.[s.w] : undefined
+  // TWO JOINS, IN THIS ORDER — the SAME one as that of the sound (`shotSoundStem`): the registry
+  // of PLAYER weapons first, then the VEHICLE WEAPON REGISTRY of the document (schema 69,
+  // which replaces the client table of lot 5.8.2). Without the second, 68% of the vehicle shots of
+  // `4f77afc1` fell on the family `plain` and the tint `neutral` — a pale gray halo
+  // centered on a sprite, which is not read as a shot.
+  const style = label ? null : vehicleShotStyleOf(doc, s.w)
+  const fam = familyOf(label?.fx ?? style?.fx)
+  if (fam === 'melee') return null
+  const track = lifeOfSlotAt(bySlot, s.slot, s.t)
+  const read = track ? heldReading(track.points, s.t, (p) => p.h, aimHoldFrames) : null
+  return {
+    frame: s.t,
+    time: s.t + (s.o ?? 0) / frameToMs(1, doc),
+    slot: s.slot,
+    x: s.x,
+    y: s.y,
+    h: read ? read.value : null,
+    fam,
+    tint: fxTintOf(label?.tint ?? style?.tint),
+    seed: s.t + s.slot,
+    vehicleShot: vehicleShotSourceOf(doc, s, s.t),
+    ...(index !== undefined ? { index } : {}),
+    ...('charged' in s && s.charged ? { charged: true } : {}),
+  }
+}
+
+/** What `buildShotFxLive` keeps between two documents of one live match. */
+export interface ShotFxLiveState {
+  doc: ReplayDocumentReady
+  aimHoldFrames: number
+  /** One entry per published shot (`doc.shots[i]`), null when that shot is not drawn. */
+  perShot: (ShotFxEntry | null)[]
+  /** The full-auto blows' entries, in `fireBurstShots` order. */
+  bursts: ShotFxEntry[]
+  /** The answer: exactly `buildShotFx(doc, aimHoldFrames)`. */
+  entries: ShotFxEntry[]
+}
+
+/**
+ * buildShotFxLive — `buildShotFx` for a document that grows (a live match): from the previous
+ * state, only the shots a change can move are read again, and the answer equals the whole build
+ * (shotFx.test.ts checks it). A shot is read again when:
+ * - it is new or replaced in `doc.shots`;
+ * - its slot is a touched track's (replaced or appended, old or new version) and its frame falls in
+ *   that track's window (a shot's life is the first life of its slot alive at its frame, and its
+ *   gaze reads only that life's points);
+ * - it rides a vehicle (`v`) whose episode, or a gun carried by it, changed.
+ * WHOLE (the reason each time): no previous state, another document's state, another hold window
+ * or frame interval (every `time` and gaze moves), a changed weapon or vehicle weapon registry
+ * (every shot's family, tint and mount), a shrunk array (no index to patch). The full-auto blows
+ * (`fireBurstShots`, vehicle continuous fire only) are re-placed whole when bursts, tracks or
+ * vehicles changed and the match has any: their position reads the carrier index of the whole
+ * document (`buildCarrierPosAt`); a match without them costs nothing there.
+ */
+export function buildShotFxLive(
+  prev: ShotFxLiveState | null,
+  doc: ReplayDocumentReady,
+  aimHoldFrames: number,
+  change: DocChange | null,
+): ShotFxLiveState {
+  const whole = (): ShotFxLiveState => wholeShotFxState(doc, aimHoldFrames)
+  if (!prev || prev.doc === doc) return prev && prev.aimHoldFrames === aimHoldFrames ? prev : whole()
+  const p = prev.doc
+  if (
+    prev.aimHoldFrames !== aimHoldFrames ||
+    p.matchId !== doc.matchId ||
+    p.frameIntervalMs !== doc.frameIntervalMs ||
+    p.weaponLabels !== doc.weaponLabels ||
+    p.vehicleWeapons !== doc.vehicleWeapons
+  ) {
+    return whole()
+  }
+  const shots = changedIndexes(p.shots, doc.shots, change?.arrays.shots)
+  const tracks = changedIndexes(p.tracks, doc.tracks, change?.arrays.tracks)
+  const vehicles = changedIndexes(p.vehicles, doc.vehicles, change?.arrays.vehicles)
+  const burstsChanged = changedIndexes(p.bursts, doc.bursts, change?.arrays.bursts)
+  if (!shots || !tracks || !vehicles || !burstsChanged) return whole()
+
+  // The touched lives' windows, per slot (old and new version of each replaced track).
+  const windows = new Map<number, [number, number][]>()
+  const addWindow = (t: ReplayDocumentReady['tracks'][number] | undefined): void => {
+    if (!t) return
+    const w = trackWindow(t)
+    const list = windows.get(t.slot)
+    if (list) list.push([w.start, w.end])
+    else windows.set(t.slot, [[w.start, w.end]])
+  }
+  for (const i of tracks.replaced) {
+    addWindow(p.tracks[i])
+    addWindow(doc.tracks[i])
+  }
+  for (let i = tracks.appendedFrom; i < doc.tracks.length; i++) addWindow(doc.tracks[i])
+
+  // The vehicle keys whose shots read a changed episode: the episode's own slot and, for a gun,
+  // its carrier's (`aimOnMountedGun`).
+  const vehicleKeys = new Set<number>()
+  const addVehicle = (v: ReplayVehicleTrackReady | undefined): void => {
+    if (!v) return
+    vehicleKeys.add(v.slot)
+    if (v.carrier) vehicleKeys.add(v.carrier.slot)
+  }
+  for (const i of vehicles.replaced) {
+    addVehicle(p.vehicles[i])
+    addVehicle(doc.vehicles[i])
+  }
+  for (let i = vehicles.appendedFrom; i < doc.vehicles.length; i++) addVehicle(doc.vehicles[i])
+
+  const bySlot = buildLivesBySlotOf(doc)
+  const perShot = prev.perShot.slice()
+  const read = (i: number): void => {
+    perShot[i] = shotFxEntryOf(doc, bySlot(), doc.shots[i], i, aimHoldFrames)
+  }
+  for (const i of shots.replaced) read(i)
+  for (let i = shots.appendedFrom; i < doc.shots.length; i++) read(i)
+  if (windows.size > 0 || vehicleKeys.size > 0) {
+    const fresh = new Set(shots.replaced)
+    for (let i = 0; i < shots.appendedFrom; i++) {
+      if (fresh.has(i)) continue
+      const s = doc.shots[i]
+      const inWindow = windows.get(s.slot)?.some(([a, b]) => s.t >= a && s.t <= b) ?? false
+      if (inWindow || (s.v !== undefined && vehicleKeys.has(s.v))) read(i)
+    }
+  }
+  const burstsMoved =
+    doc.bursts.length > 0 &&
+    (touchedCount(burstsChanged, doc.bursts.length) > 0 || windows.size > 0 || vehicleKeys.size > 0)
+  const bursts = burstsMoved ? burstEntries(doc, bySlot(), aimHoldFrames) : doc.bursts.length > 0 ? prev.bursts : []
+  return { doc, aimHoldFrames, perShot, bursts, entries: joinEntries(perShot, bursts) }
+}
+
+/** The whole build, kept as a live state. */
+function wholeShotFxState(doc: ReplayDocumentReady, aimHoldFrames: number): ShotFxLiveState {
+  const bySlot = buildLivesBySlot(doc.tracks)
+  const perShot = doc.shots.map((s, i) => shotFxEntryOf(doc, bySlot, s, i, aimHoldFrames))
+  const bursts = doc.bursts.length > 0 ? burstEntries(doc, bySlot, aimHoldFrames) : []
+  return { doc, aimHoldFrames, perShot, bursts, entries: joinEntries(perShot, bursts) }
+}
+
+function burstEntries(
+  doc: ReplayDocumentReady,
+  bySlot: ReturnType<typeof buildLivesBySlot>,
+  aimHoldFrames: number,
+): ShotFxEntry[] {
+  const out: ShotFxEntry[] = []
+  for (const s of fireBurstShots(doc)) {
+    const e = shotFxEntryOf(doc, bySlot, s, undefined, aimHoldFrames)
+    if (e) out.push(e)
+  }
+  return out
+}
+
+function joinEntries(perShot: readonly (ShotFxEntry | null)[], bursts: readonly ShotFxEntry[]): ShotFxEntry[] {
+  const out: ShotFxEntry[] = []
+  for (const e of perShot) if (e) out.push(e)
+  for (const e of bursts) out.push(e)
+  return out
+}
+
+/**
+ * The lives by slot, built once and only when a shot is read again (an update that moved no shot
+ * builds none).
+ */
+function buildLivesBySlotOf(doc: ReplayDocumentReady): () => ReturnType<typeof buildLivesBySlot> {
+  let built: ReturnType<typeof buildLivesBySlot> | null = null
+  return () => (built ??= buildLivesBySlot(doc.tracks))
 }
 
 /**
@@ -241,8 +411,10 @@ function vehicleShotSourceOf(
   return {
     mount,
     weaponSource: vehicleWeapon ? 'vehicle' : 'player',
+    ...(vehicleWeapon && shot.w !== undefined ? { weapon: shot.w } : {}),
     // THE SPRITE DRAWN, variant included (schema 69): it is on ITS dimensions that the anchor is read.
     family: vehicleSpriteFamily(track),
+    vehicle: shot.v,
     headingDeg: vehicleChassisHeadingAt(track, t),
     shooterHeadingDeg: shooterAim,
   }

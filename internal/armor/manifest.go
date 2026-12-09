@@ -65,6 +65,10 @@ type WeaponCoating struct {
 	CoreID   string `json:"core_id,omitempty"`
 	ModelKey string `json:"model_key"`
 	StyleKey string `json:"style_key,omitempty"`
+	// CharmKey is the equipped charm's `ocad` GlobalID (8 lowercase hex digits), from the
+	// cached charm file's TagId (haloapi.DecodeWeaponCharm); "" when the core carries no charm
+	// or its file is not cached.
+	CharmKey string `json:"charm_key,omitempty"`
 }
 
 // Manifest is a set of armor pieces, to assemble on a skeleton.

@@ -5,7 +5,43 @@ package reloadsounds
 import (
 	"reflect"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
+
+func TestClipRankResolvesByActionThroughTheModeTree(t *testing.T) {
+	anyID := himap.NomAnimation("any")
+	g := &himap.GrapheAnimation{
+		Animations: []himap.AnimationGraphe{
+			{Rang: 0, Groupe: 0, Membre: 0},
+			{Rang: 1, Groupe: 2, Membre: 5},
+		},
+		Entrees: []himap.EntreeMode{
+			{Etiquettes: [himap.NiveauxModes]uint32{anyID, anyID, anyID, anyID, himap.NomAnimation("idle")}, Graphe: -1, Animation: 0},
+			{Etiquettes: [himap.NiveauxModes]uint32{anyID, anyID, anyID, anyID, himap.NomAnimation("melee_strike_1")}, Graphe: -1, Animation: 1},
+		},
+	}
+	if rang, parent, ok := ClipRank(g, "melee_strike_1"); !ok || parent != 0 || rang != 1 {
+		t.Fatalf("melee_strike_1: got (%d, parent %d, %v), want (1, 0, true)", rang, parent, ok)
+	}
+	if _, _, ok := ClipRank(g, "no_such_clip"); ok {
+		t.Fatal("a clip the graph's mode tree does not name resolved")
+	}
+}
+
+func TestClipRankFollowsAnInheritedGraph(t *testing.T) {
+	anyID := himap.NomAnimation("any")
+	g := &himap.GrapheAnimation{
+		Parents: []uint32{0xaabbccdd},
+		Entrees: []himap.EntreeMode{
+			{Etiquettes: [himap.NiveauxModes]uint32{anyID, anyID, anyID, anyID, himap.NomAnimation("melee_strike_1")}, Graphe: 0, Animation: 3},
+		},
+	}
+	rang, parent, ok := ClipRank(g, "melee_strike_1")
+	if !ok || parent != 0xaabbccdd || rang != 3 {
+		t.Fatalf("got (rang %d, parent %08x, %v), want (3, aabbccdd, true)", rang, parent, ok)
+	}
+}
 
 // testGraph builds a graph tag with two sound references (the first naming sound A1 and a bank,
 // which is not a sound, the second naming sound A2) and one resource group of two members:

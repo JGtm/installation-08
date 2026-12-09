@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
+package weapons
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/library"
+)
+
+// TestParticleFunctionsCarriesColors: particleFunctions copies a multi-color gradient's Colors
+// field through to himap.FonctionParticule field for field, alongside the single-color Color it
+// already carried (port list item 12, library effect_functions.go MappingFunction.Colors).
+func TestParticleFunctionsCarriesColors(t *testing.T) {
+	in := map[string]library.MappingFunction{
+		"tint": {Type: library.FunctionConstant, Colors: [][3]float32{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}},
+	}
+	out := particleFunctions(in)
+	g, ok := out["tint"]
+	if !ok {
+		t.Fatal("tint missing")
+	}
+	if len(g.Colors) != 3 || g.Colors[0] != [3]float32{1, 0, 0} || g.Colors[1] != [3]float32{0, 1, 0} || g.Colors[2] != [3]float32{0, 0, 1} {
+		t.Errorf("colors not carried through: %+v", g.Colors)
+	}
+	if g.Color != nil {
+		t.Errorf("single color set when the input carries none: %+v", g.Color)
+	}
+}
+
+// TestLibRenderCarriesCenterOffset: libRender copies a particle look's CenterOffset through to
+// IdleRender (port list item 10, library particle_look.go ParticleLook.CenterOffset).
+func TestLibRenderCarriesCenterOffset(t *testing.T) {
+	w := effectWriter{written: map[string]bool{}}
+	look := &library.ParticleLook{CenterOffset: [2]float32{-0.4, 0.25}}
+	r, err := w.libRender(nil, look)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.CenterOffset != [2]float32{-0.4, 0.25} {
+		t.Errorf("center offset not carried through: %+v", r.CenterOffset)
+	}
+}
+
+// TestLibRenderSpriteRect: libRender exports a particle's sprite rect when it is not the square
+// (-1, -1, 2, 2) (the pad line dd5be119's (-0.125, -1, 0.25, 2)) and leaves it out otherwise.
+func TestLibRenderSpriteRect(t *testing.T) {
+	w := effectWriter{written: map[string]bool{}}
+	line := [4]float32{-0.125, -1, 0.25, 2}
+	r, err := w.libRender(nil, &library.ParticleLook{SpriteRect: line})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.SpriteRect == nil || *r.SpriteRect != line {
+		t.Errorf("sprite rect: %v, want %v", r.SpriteRect, line)
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"spriteRect":[-0.125,-1,0.25,2]`) {
+		t.Errorf("sprite rect JSON: %s", b)
+	}
+	for _, rect := range [][4]float32{{}, {-1, -1, 2, 2}} {
+		r, err := w.libRender(nil, &library.ParticleLook{SpriteRect: rect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.SpriteRect != nil {
+			t.Errorf("rect %v exported as %v, want omitted", rect, *r.SpriteRect)
+		}
+	}
+}
+
+// TestRelativeAnglesEntry: an emitter's relative direction reaches its entry unswizzled (Euler
+// angles in Halo's convention, like a placement's orientation) and is left out when all six are 0
+// (the Dam pool 52dcca45), so the JSON of every other emitter keeps its shape.
+func TestRelativeAnglesEntry(t *testing.T) {
+	if relativeAnglesOf([2][3]float32{}) != nil {
+		t.Error("zero angles kept")
+	}
+	board := [2][3]float32{{0, 1.5707964, 0}, {}}
+	if got := relativeAnglesOf(board); got == nil || *got != board {
+		t.Errorf("Grad Board angles %v", got)
+	}
+	b, err := json.Marshal(IdleEmitter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "relativeAngles") {
+		t.Errorf("zero angles serialized: %s", b)
+	}
+	b, err = json.Marshal(IdleEmitter{RelativeAngles: relativeAnglesOf(board)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"relativeAngles":[[0,1.5707964,0],[0,0,0]]`) {
+		t.Errorf("angles JSON: %s", b)
+	}
+}
+
+// TestLibRenderCenterOffsetZeroOmitted: the zero offset (the 86.8% majority per
+// particle_look.go's header) round-trips as the zero value, so IdleRender's omitempty JSON tag
+// drops it as the Library's own server_effects.go does.
+func TestLibRenderCenterOffsetZeroOmitted(t *testing.T) {
+	w := effectWriter{written: map[string]bool{}}
+	r, err := w.libRender(nil, &library.ParticleLook{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.CenterOffset != ([2]float32{}) {
+		t.Errorf("center offset: %+v, want zero", r.CenterOffset)
+	}
+}
+
+// TestEmitterMotion: the Library emitter's motion fields reach the entry in GLB axes (Live Fire's
+// birds c370bea9: offset (0,10,0) to (0,-10,0), acceleration (1,-2,1.25) to (0,1,-0.5)), and an
+// emitter without motion writes no new field.
+func TestEmitterMotion(t *testing.T) {
+	var out IdleEmitter
+	emitterMotion(&out, library.ParticleEmitter{EmitterFlags: 0x08, Interpolant: [3]float32{0, 10, 0}, InterpolantEnd: [3]float32{0, -10, 0},
+		AccelerationStart: [3]float32{1, -2, 1.25}, AccelerationEnd: [3]float32{0, 1, -0.5}})
+	if out.EmitterFlags != 0x08 || out.EndingInterpolant == nil || *out.EndingInterpolant != [3]float32{0, 0, 10} {
+		t.Errorf("flags/offset end: %+v", out)
+	}
+	if out.AccelerationStart == nil || *out.AccelerationStart != [3]float32{1, 1.25, 2} || *out.AccelerationEnd != [3]float32{0, -0.5, -1} {
+		t.Errorf("acceleration: %v %v", out.AccelerationStart, out.AccelerationEnd)
+	}
+	var still IdleEmitter
+	emitterMotion(&still, library.ParticleEmitter{Interpolant: [3]float32{1, 2, 3}, InterpolantEnd: [3]float32{1, 2, 3}})
+	if still.EndingInterpolant != nil || still.AccelerationStart != nil || still.AccelerationEnd != nil {
+		t.Errorf("no motion wrote fields: %+v", still)
+	}
+}
+
+// TestEmitterMovement: a movement template's physics gravity and drag reach the entry (pmov
+// 7b6b8e9a: gravity 1, drag 2, infinite-library forge-objects.md "Solitude's spark streaks"); a
+// constant 0 and a template without physics write nothing.
+func TestEmitterMovement(t *testing.T) {
+	c := func(v float32) library.MappingFunction { return library.MappingFunction{Type: mappingConstant, Min: v, Max: v} }
+	var out IdleEmitter
+	emitterMovement(&out, &library.MovementTemplate{Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
+		{ID: library.PhysicsGravity, Function: c(1)}, {ID: library.PhysicsDrag, Function: c(2)}, {ID: 2, Function: c(0)}}}}})
+	if out.MovementGravity == nil || out.MovementGravity.Min != 1 || out.MovementDrag == nil || out.MovementDrag.Min != 2 {
+		t.Errorf("gravity/drag: %+v %+v", out.MovementGravity, out.MovementDrag)
+	}
+	var zero IdleEmitter
+	emitterMovement(&zero, &library.MovementTemplate{Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
+		{ID: library.PhysicsGravity, Function: c(0)}, {ID: library.PhysicsDrag, Function: c(0)}}}}})
+	emitterMovement(&zero, &library.MovementTemplate{Movements: []library.Movement{{Type: 4}}})
+	if zero.MovementGravity != nil || zero.MovementDrag != nil {
+		t.Errorf("zero wrote fields: %+v", zero)
+	}
+}

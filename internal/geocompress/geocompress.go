@@ -13,11 +13,15 @@
 //   - POSITION is lossless (vertex codec only). The game stacks decals a fraction of a millimeter
 //     in front of their walls: rounding positions to a 2^-10 unit grid (0.49 mm at most) made
 //     signs on Streets z-fight, and one exponent per value saved only 3 MB of its 88.
-//   - Other float vertex attributes (TEXCOORD_n, NORMAL, TANGENT, COLOR_n, WEIGHTS_n, custom
-//     ones) use the exponential filter with 24-bit mantissas: shared component exponents (fixed
-//     point at the resolution of the largest magnitude in the buffer) when that resolution is at
-//     most 2^-21 (values below 4: normals, lightmap UVs), else one exponent per value (within a
-//     unit in the last place of each float). The measured maxima are in Stats.
+//   - Other float vertex attributes (TEXCOORD_n, TANGENT, COLOR_n, WEIGHTS_n, custom ones) use
+//     the exponential filter with 24-bit mantissas: shared component exponents (fixed point at
+//     the resolution of the largest magnitude in the buffer) when that resolution is at most
+//     2^-21 (values below 4: normals, lightmap UVs), else one exponent per value (within a unit
+//     in the last place of each float).
+//   - NORMAL alone uses 12-bit mantissas, always in shared component mode: the game writes it at
+//     10 bits per component, so a 12-bit grid keeps each component within 2^-12 while 24 bits
+//     would store the rounding noise of a larger word; a buffer that round trips past 2^-11 is
+//     refused (its view kept raw). The measured maxima are in Stats.
 //   - Everything else is lossless: indices (index buffer codec for triangle lists, index sequence
 //     codec otherwise), integer attributes, instance transforms, animation keys, skins.
 //   - Images (KTX2 is already compressed), views read through the document's extras (the baked
@@ -826,7 +830,15 @@ func encodeFiltered(jb job, raw []byte) (result, error) {
 	if _, e := math.Frexp(top); math.Ldexp(1, e-23) > sharedResolution {
 		mode = meshopt.ExpSeparate
 	}
-	filtered, err := meshopt.EncodeFilterExp(src, jb.count, jb.stride, 24, mode)
+	bits := 24
+	if jb.semantic == "NORMAL" {
+		// The game stores normals at 10 bits per component: a 12-bit shared-component grid keeps
+		// each of them within 2^-12, while 24 bits would store the rounding noise of a larger
+		// word. The shared exponent is forced, as normals sit in [-1, 1] and a separate exponent
+		// per value would only spend bits on their magnitudes.
+		bits, mode = 12, meshopt.ExpSharedComponent
+	}
+	filtered, err := meshopt.EncodeFilterExp(src, jb.count, jb.stride, bits, mode)
 	if err != nil {
 		return result{}, err
 	}
@@ -850,6 +862,11 @@ func encodeFiltered(jb job, raw []byte) (result, error) {
 		if mode == meshopt.ExpSeparate && d > ulp(src[i]) {
 			return result{}, fmt.Errorf("separate exponents off by %g at %g", d, src[i])
 		}
+	}
+	// A NORMAL round trips within half a grid step of its 12-bit shared-component encoding
+	// (2^-12, at a magnitude of 1); past 2^-11 the buffer was not a normal set: keep the view raw.
+	if jb.semantic == "NORMAL" && worst > 1.0/float64(1<<11) {
+		return result{}, nil
 	}
 	return result{data: enc, filtered: true, maxErr: worst}, nil
 }

@@ -1894,6 +1894,10 @@ export interface MatchHighlightEvent {
   medal_label?: string | null
   medal_description?: string | null
   medal_image_url?: string | null
+  /** The game catalog's classification: type (spree, mode, multikill, proficiency, skill,
+   *  style) and difficulty (Normal, Heroic, Legendary, Mythic). */
+  medal_type?: string | null
+  medal_difficulty?: string | null
 }
 
 export type MatchTugOfWarBin = components['schemas']['MatchTugOfWarBin']
@@ -3286,6 +3290,13 @@ export interface ReplayGroundWeapon {
   // so the field is ABSENT or present — never `null`. The contract guard rail compares the
   // shape against the generated type, which says so too.
   ammo?: ReplayGroundWeaponAmmo
+  /**
+   * The recorded motion from the first move to rest (schema 145), shaped as a projectile's flight
+   * fields (`t0`, `p` [dt, x, y], `z`, and `fullRate` read through `decodeFullRateFlight`). Absent
+   * when the object never moved, and on artifacts before 145. Decoded once into `path` at the
+   * boundary (`replayNormalize.ts`, `ReplayGroundWeaponReady`); read through `groundWeaponPlaceAt`.
+   */
+  flight?: components['schemas']['GroundWeaponFlight']
 }
 
 /**

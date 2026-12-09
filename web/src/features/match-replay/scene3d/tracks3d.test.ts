@@ -103,6 +103,26 @@ describe('pointStateAt — the C1 curve through a life\'s points', () => {
   })
 })
 
+describe('Tracks3d players — bots included', () => {
+  // A bot has no xuid: its lives are keyed `bot:<name>`, as in rosterLogic. Keyed by xuid alone,
+  // the 8 bots of a film without match stats had no player and were never drawn.
+  const doc = testReplayDoc({
+    frameIntervalMs: 100,
+    roster: [{ filmIndex: 2, xuid: '', name: '343 Colson [bot]', bot: true, team: -1 }],
+    tracks: [
+      { slot: 3, team: -1, bot: '343 Colson [bot]', startFrame: 0, endFrame: 1, points: [{ t: 0, x: 1, y: 2, z: 0 }, { t: 1, x: 2, y: 2, z: 0 }] },
+      { slot: 4, team: -1, startFrame: 0, endFrame: 1, points: [{ t: 0, x: 0, y: 0, z: 0 }, { t: 1, x: 0, y: 0, z: 0 }] },
+    ],
+  })
+  const tracks = buildTracks3d(doc)
+
+  it('makes a player of a bot, and none of an anonymous life', () => {
+    expect(tracks.players.map((p) => p.xuid)).toEqual(['bot:343 Colson [bot]'])
+    expect(tracks.players[0]?.name).toBe('343 Colson [bot]')
+    expect(tracks.sample('bot:343 Colson [bot]', 0)?.x).toBe(1)
+  })
+})
+
 describe('Tracks3d.sample — on the C1 curve', () => {
   const doc = testReplayDoc({
     frameIntervalMs: 100,

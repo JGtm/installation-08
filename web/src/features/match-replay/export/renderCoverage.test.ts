@@ -20,6 +20,8 @@ const LEDGER: Ledger = {
     { id: 'score/0/50', kind: 'score', frame: 13222, ms: 436326, actor: { team: 0 } },
     { id: 'kill/K/B/2', kind: 'kill', frame: 13223, ms: 436356, actor: KAMUZ, target: BC0R },
     { id: 'medal/K/413752/Stick', kind: 'medal', frame: 13223, ms: 436357, actor: KAMUZ },
+    // A lookup kind the renderer keeps no draw records for: not covered.
+    { id: 'vehicle/0/ride/0/enter', kind: 'vehicleEnter', frame: 13224, ms: 436392, actor: BC0R, pos: { x: 1, y: 2, z: 3, from: 'track', frame: 13220 } },
     // Outside the window.
     { id: 'shot/9', kind: 'shot', frame: 13300, ms: 438900, actor: BC0R },
   ],

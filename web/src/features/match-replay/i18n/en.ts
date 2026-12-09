@@ -306,6 +306,7 @@ export const EN_TEXT = {
   markMe: 'Me',
   healthLabel: 'Health',
   shieldLabel: 'Shield',
+  pickupPromptVerb: 'Pick up',
   abilityLabel: 'Equipped armor ability',
   loadoutAge: 'Weapons read',
   loadoutBirth: 'Spawn loadout',
@@ -441,6 +442,6 @@ export const EN_TEXT = {
     weapons: 'Building the weapon library',
     rigs: 'Building the first-person rigs',
   },
-  buildProgressFmt: (stage, pct) => `${stage}… ${pct} %`,
-  buildEtaFmt: (clock) => `about ${clock} left`,
+  buildProgressFmt: (stage, pct) => `${stage} ${pct} %`,
+  buildEtaFmt: (clock) => clock,
 } satisfies ReplayText

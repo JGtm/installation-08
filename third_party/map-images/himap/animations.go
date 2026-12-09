@@ -138,6 +138,9 @@ type membreRessource struct {
 	// functions: the member's animation function list (LOCAL-CHANGE (infinite-theater-3d),
 	// animation_functions.go), nil without one.
 	functions []byte
+	// effects: the member's effect events (LOCAL-CHANGE (infinite-theater-3d),
+	// animation_effect_events.go), nil without any.
+	effects []memberEffectEvent
 }
 
 // GrapheAnimation : un graphe `jmad` lu.
@@ -155,6 +158,9 @@ type GrapheAnimation struct {
 	translationsPartagees [][3]float64
 	echellesPartagees     []float64
 	membres               map[[2]int]membreRessource
+	// effectRefs: the default effect of each effect reference (LOCAL-CHANGE (infinite-theater-3d),
+	// animation_effect_events.go).
+	effectRefs []uint32
 }
 
 // LitGrapheAnimation lit un tag `jmad` deja decompresse.
@@ -168,7 +174,7 @@ func LitGrapheAnimation(id uint32, tag []byte) (*GrapheAnimation, error) {
 		return nil, fmt.Errorf("%w : %08x : %w", ErrGrapheIllisible, id, err)
 	}
 	g := &GrapheAnimation{ID: id}
-	etapes := []func(*navigateurTag, int) error{g.litHeritage, g.litOs, g.litAnimations, g.litPartagees, g.litMembres, g.litModes}
+	etapes := []func(*navigateurTag, int) error{g.litHeritage, g.litOs, g.litAnimations, g.litPartagees, g.litMembres, g.litModes, g.litEffectRefs}
 	for _, f := range etapes {
 		if err := f(n, r); err != nil {
 			return nil, fmt.Errorf("%w : %08x : %w", ErrGrapheIllisible, id, err)
@@ -292,6 +298,7 @@ func (g *GrapheAnimation) litGroupe(n *navigateurTag, k, rac int) error {
 				mr.blob = n.octets(bloc)
 			}
 			mr.functions = memberFunctions(n, l.cible, o)
+			mr.effects = memberEffectEvents(n, l.cible, o)
 			if len(mr.blob) != somme {
 				return fmt.Errorf("member %d: blob of %d bytes for %d of sections", m, len(mr.blob), somme)
 			}

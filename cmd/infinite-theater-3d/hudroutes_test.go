@@ -223,6 +223,23 @@ func TestHudStartupSkipsReady(t *testing.T) {
 	}
 }
 
+// TestHudRouteServesZoneWallIndex — the walls' indexes (hill, Strongholds) are served as JSON.
+func TestHudRouteServesZoneWallIndex(t *testing.T) {
+	root := newFakeStore(t)
+	hudFixtureSet(t, root.Dir())
+	for _, name := range []string{"zone-wall.json", "stronghold-wall.json"} {
+		if err := os.WriteFile(filepath.Join(weaponicons.HudOutDir(root.Dir()), name), []byte(`{"textures":{}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h := newTestHandlers(root, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, hudRoute+name, nil))
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
+			t.Fatalf("%s: status %d, Content-Type %q", name, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+}
+
 func TestHudRouteServesPadNavpoint(t *testing.T) {
 	root := newFakeStore(t)
 	hudFixtureSet(t, root.Dir())

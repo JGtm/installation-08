@@ -287,6 +287,7 @@ func (r *roster) pinUnSiege(idx int, nom string, posDuNom map[string]int, prises
 func (r *roster) pinMotifSeats(m indexParMotif) {
 	r.table.MotifReadings, r.table.MotifDisagreements = m.lectures, m.desaccords
 	r.table.MotifAbsent, r.table.MotifTueursEcartes = m.absents, m.tueursEcartes
+	r.table.MotifMoved = m.deplaces // LOCAL-CHANGE (nit-reticles)
 	if len(m.nomParIndex) == 0 {
 		return
 	}
@@ -324,6 +325,9 @@ func (r *roster) pinUnMotif(idx int, nom string, posDuNom map[string]int, prises
 	}
 	pos, connu := posDuNom[nom]
 	if connu && prises[pos] {
+		if r.epinglerUnSecondIndice(idx, pos) { // LOCAL-CHANGE (nit-reticles): roster_second_indice.go
+			return
+		}
 		r.table.MotifDuplicate++
 		return
 	}

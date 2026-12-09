@@ -23,18 +23,32 @@
  * `replayReadyTypes.ts` since 2026-09-05: a MOVE, without a line changed, to get back
  * under the 500-line threshold. This file keeps THE FUNCTION, and re-exports them.
  */
-import { decodeFullRate, decodeFullRateFlight, type ReplayFullRateFlightRaw } from '@/lib/replay/replayFullRate'
-import { normalizeScoreTimeline } from '@/lib/replay/scoreTimeline'
 import { markTranslocationCuts } from '@/lib/replay/translocationCuts'
-import type { ReplayDocument } from '@/lib/api/types'
+import type { ReplayDocument, ReplayGroundWeapon } from '@/lib/api/types'
 
-import type { ReplayDocumentReady, ReplayGrenadeDetonation, ReplayProjectileAttach, ReplayStep, ReplayXY } from './replayReadyTypes'
-
-/**
- * The grid step of a document that does not publish `frameIntervalMs`: the producer's own
- * (`DefaultFrameIntervalMS`, `libs/film/replay/build.go`).
- */
-const DEFAULT_GRID_STEP_MS = 100
+import {
+  elementContextOf,
+  normalizeActionElement,
+  normalizeBurstElement,
+  normalizeCarriedEquipmentElement,
+  normalizeFlagCarryElement,
+  normalizeGrenadeElement,
+  normalizeGrenadeReadElement,
+  normalizeGroundWeaponElement,
+  normalizeInventoryElement,
+  normalizeLoadoutElement,
+  normalizeObjectiveObjectElement,
+  normalizeProjectileElement,
+  normalizeRosterElement,
+  normalizeShotElement,
+  normalizeStructureElement,
+  normalizeTopLevelValue,
+  normalizeTrackElement,
+  normalizeVehicleElement,
+  normalizeWeaponPadElement,
+  normalizeZoneStateElement,
+} from './replayNormalizeElements'
+import type { ReplayDocumentReady } from './replayReadyTypes'
 
 /**
  * THE `*Ready` TYPES ARE RE-EXPORTED HERE, and this is not a courtesy barrel: they live
@@ -49,6 +63,7 @@ export type {
   ReplayFireBurstReady,
   ReplayFlagCarryReady,
   ReplayGrenadeReadReady,
+  ReplayGroundWeaponReady,
   ReplayInventoryReady,
   ReplayObjectiveObjectReady,
   ReplayProjectileReady,
@@ -83,7 +98,9 @@ export type {
  * that decides, and `layerPresent` (features/match-replay/model) carries this reading in one place.
  */
 export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentReady {
-  const sceneryLives = new Set((raw.vehicleScenery?.hidden ?? []).map((h) => vehicleLifeKey(h.slot, h.gen)))
+  // Each array's ELEMENT goes through its own function (replayNormalizeElements.ts), the same one
+  // a live delta's elements go through (liveDelta.ts): the two paths cannot drift.
+  const ctx = elementContextOf(raw)
   return {
     ...raw,
     // The ABILITY reading layer (schema 6). It replaces `Inventory.a`, removed the
@@ -106,7 +123,7 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     bombEvents: raw.bombEvents ?? [],
     // THE FIVE ASSAULT STATISTICS (schema 39). The OBJECT keeps the right to be absent — an
     // empty block would read as "read, found nothing" —, but its array is filled in.
-    bombStats: raw.bombStats == null ? undefined : { ...raw.bombStats, players: raw.bombStats.players ?? [] },
+    bombStats: normalizeTopLevelValue('bombStats', raw.bombStats) as ReplayDocumentReady['bombStats'],
     // EQUIPMENT PICKUPS AND CONSUMPTIONS (schema 26): the FINE-GRAINED dating source
     // for what a player carries. `abilities` remains the READING (what they carry, sampled);
     // this is the EVENT (what happens to them, dated). Absent = artifact predating this, or
@@ -125,7 +142,9 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // OBSERVATION. Absent = artifact predating this, or film where no weapon falls —
     // `layers[groundWeapons]` / `coverage.groundWeaponItems` tell the two apart. No nested
     // array: the object is flat.
-    groundWeapons: raw.groundWeapons ?? [],
+    // `flight` (schema 145) is decoded here, once, into `path` (`groundWeaponPathOf`).
+    // The hand-written `ReplayGroundWeapon` side of the transport intersection (its `end` union).
+    groundWeapons: ((raw.groundWeapons ?? []) as ReplayGroundWeapon[]).map((g) => normalizeGroundWeaponElement(g, ctx)),
     // Equipment ACTIVE-STATE episodes (schema 7): camouflage and overshield,
     // dated per life — the only two families whose state is MEASURED. Absent = no
     // published life carries one: cards stay sober, never a guessed effect.
@@ -151,10 +170,7 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // THE NESTED ARRAY IS ALSO FILLED IN (`spans`), as for `weaponPads` and `tracks`: the
     // contract declares it nullable, and a flag arriving with `spans: null` would crash
     // the layer at runtime — not at compile time.
-    flagCarries: (raw.flagCarries ?? []).map((f) => ({
-      ...f,
-      spans: (f.spans ?? []).map((sp) => ({ ...sp, returnProgress: sp.returnProgress ?? [] })),
-    })),
+    flagCarries: (raw.flagCarries ?? []).map(normalizeFlagCarryElement),
     // VIP CROWN CARRY PERIODS (schema 22): a flat entry per period
     // (xuid, t0, t1, closed), no nested array. Absent = artifact predating this, or film
     // not recognized as VIP — `layers[vipCrown]` / `coverage.vipCrown` tell the two apart, and that is
@@ -172,6 +188,8 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // REPULSOR KNOCKBACKS (schema 94): absent = artifact predating this, or film without a push —
     // `layers[knockbacks]` / `coverage.knockbacks` tell the two apart.
     knockbacks: raw.knockbacks ?? [],
+    // OBJECT KNOCKBACKS (schema 146): absent before 146 or when no object was pushed.
+    objectKnockbacks: raw.objectKnockbacks ?? [],
     // PLAYER ACTIONS (schema 107): absent = artifact predating this, or nothing read —
     // `coverage.playerActions` tells them apart.
     drawnWeapons: raw.drawnWeapons ?? [],
@@ -181,16 +199,9 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // (the millisecond instant since the grid's origin) and the jump read from the command
     // (`jump`) joins them; an older artifact only has the frame, and `ms` there is the start of the
     // frame: frame precision, not a reading.
-    actions: (raw.actions ?? []).map((a) =>
-      a.ms === undefined ? { ...a, ms: a.t * (raw.frameIntervalMs ?? DEFAULT_GRID_STEP_MS) } : a,
-    ),
+    actions: (raw.actions ?? []).map((a) => normalizeActionElement(a, ctx)),
     // CARRIED EQUIPMENT (schema 95): its two nested arrays are also filled in.
-    carriedEquipment: (raw.carriedEquipment ?? []).map((c) => ({
-      ...c,
-      energy: c.energy ?? [],
-      uses: c.uses ?? [],
-      tracked: c.tracked ?? [],
-    })),
+    carriedEquipment: (raw.carriedEquipment ?? []).map(normalizeCarriedEquipmentElement),
     // RIFT POSES (schema 95): absent = artifact predating this, or film without a placed translocator.
     riftPoses: raw.riftPoses ?? [],
     // ABILITY IMPULSES (schema 38): a flat entry per gesture (t, slot, family),
@@ -208,7 +219,7 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // none — `layers[objectiveObjects]` / `coverage.objectiveObjects` tell the three apart, and that is
     // why they are published.
     // The NESTED array (`pts`) is also filled in, same reason as `spans` above.
-    objectiveObjects: (raw.objectiveObjects ?? []).map((o) => ({ ...o, pts: o.pts ?? [] })),
+    objectiveObjects: (raw.objectiveObjects ?? []).map(normalizeObjectiveObjectElement),
     geometry: raw.geometry ?? [],
     // Grapple PULLS (schema 8): a measured window [t0, t1] per life + anchor
     // point in world coordinates. Absent = no pull read on this film: nothing
@@ -217,13 +228,10 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     grenadeLabels: raw.grenadeLabels ?? [],
     // `g` is filled in as everywhere else: the contract declares it nullable, and a reading
     // arriving with `g: null` would crash the grenade box at runtime.
-    grenadeReads: (raw.grenadeReads ?? []).map((gr) => ({ ...gr, g: gr.g ?? [] })),
+    grenadeReads: (raw.grenadeReads ?? []).map(normalizeGrenadeReadElement),
     ammoReads: raw.ammoReads ?? [],
     // `deto` (schema 129): the explosion of a throw without a published flight, kept only whole.
-    grenades: (raw.grenades ?? []).map((g) => {
-      const deto = grenadeDetonationOf((g as { deto?: unknown }).deto)
-      return deto ? { ...g, deto } : g
-    }),
+    grenades: (raw.grenades ?? []).map(normalizeGrenadeElement),
     // THE IDENTITY REGISTRY (schema 50): its three lists are filled in, the OBJECT keeps the
     // right to be absent. An artifact predating schema 50 carries none, and an empty object
     // would read as "the registry was computed, it found nothing" — the opposite of "nobody
@@ -231,25 +239,18 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // THE document's FALLBACK SHARE (schema 58): `coverage.fallbacks` lists the decoder's
     // fallbacks that triggered during baking. Filled in like the other arrays;
     // the `coverage` OBJECT, though, keeps the right to be absent (same regime as `identity`).
-    coverage: raw.coverage ? { ...raw.coverage, fallbacks: raw.coverage.fallbacks ?? [] } : undefined,
-    identity: raw.identity
-      ? {
-          ...raw.identity,
-          players: raw.identity.players ?? [],
-          bipedSlots: raw.identity.bipedSlots ?? [],
-          statborgSlots: raw.identity.statborgSlots ?? [],
-        }
-      : undefined,
+    coverage: normalizeTopLevelValue('coverage', raw.coverage) as ReplayDocumentReady['coverage'],
+    identity: normalizeTopLevelValue('identity', raw.identity) as ReplayDocumentReady['identity'],
     // PER-LAYER REVISIONS (schema 62): `layers` carries, for each produced layer, the
     // revision of the stage that decoded it. SAME REGIME as `coverage` and `identity`: the OBJECT
     // keeps the right to be ABSENT (artifact predating schema 62), and it is NEVER filled in —
     // an empty object would read as "the table was computed, no layer produced", which is false.
     // An ABSENT entry in a present object is an answer: this layer was not produced.
     layers: raw.layers,
-    inventory: (raw.inventory ?? []).map((inv) => ({ ...inv, am: inv.am ?? [], g: inv.g ?? [] })),
+    inventory: (raw.inventory ?? []).map(normalizeInventoryElement),
     // `k` (schema 69): each weapon's slot for a spawn loadout. Filled in like
     // `w`; a keyframe reading carries none (`k` empty = reading NOT located, see loadoutAt).
-    loadouts: (raw.loadouts ?? []).map((lo) => ({ ...lo, w: lo.w ?? [], k: lo.k ?? [] })),
+    loadouts: (raw.loadouts ?? []).map(normalizeLoadoutElement),
     // The TYPE of unclaimed deaths (fall, out of bounds, own weapon):
     // the feed infers these lines from its tracks, this table only says WHAT the player
     // died of. Absent = none established, the feed keeps its neutral marker.
@@ -269,44 +270,31 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // which JSON Schema cannot express, is reasserted (see header).
     // `z` (schema 126) is the height of each point of `p`: kept only when it matches `p` point for
     // point. An older artifact has none, and the 3D viewer falls back to an interpolated height.
-    projectiles: (raw.projectiles ?? []).map((pr) => {
-      const p = (pr.p ?? []) as ReplayStep[]
-      // `fullRate` (schema 127) is the flight at the film's rate, differential integer columns:
-      // re-read it here, once, the way `tracks[].fullRate` is. Absent on artifacts before 127.
-      const rawFullRate = (pr as { fullRate?: ReplayFullRateFlightRaw }).fullRate
-      return {
-        ...pr,
-        p,
-        z: pr.z && pr.z.length === p.length ? pr.z : undefined,
-        ...(rawFullRate && raw.frameIntervalMs ? { fullRate: decodeFullRateFlight(rawFullRate, raw.frameIntervalMs) } : {}),
-        // `attach` (schema 128): kept only whole; an older artifact has none.
-        attach: attachOf((pr as { attach?: unknown }).attach),
-      }
-    }),
+    // `fullRate` (schema 127) is the flight at the film's rate, differential integer columns:
+    // re-read once, the way `tracks[].fullRate` is. Absent on artifacts before 127.
+    // `attach` (schema 128): kept only whole; an older artifact has none.
+    projectiles: (raw.projectiles ?? []).map((pr) => normalizeProjectileElement(pr, ctx)),
     // EACH OCCUPANT'S PRESENCE (schema 69): the intervals during which they HOLD their
     // seat. Filled in EMPTY when it is missing — an artifact predating schema 69 publishes
     // none, and `seatLogic.publishesPresences` reads that at the DOCUMENT level to fall back
     // to the lives' envelope (a dated fallback); never an invented interval here.
-    roster: (raw.roster ?? []).map((e) => ({ ...e, presence: e.presence ?? [] })),
+    roster: (raw.roster ?? []).map(normalizeRosterElement),
     // SCORE OVER TIME (schema 12): four tiers of nullable arrays filled in at
     // once (see normalizeScoreTimeline). The OBJECT, though, keeps the right to be absent.
-    scoreTimeline: normalizeScoreTimeline(raw.scoreTimeline),
+    scoreTimeline: normalizeTopLevelValue('scoreTimeline', raw.scoreTimeline) as ReplayDocumentReady['scoreTimeline'],
     // `o` (schema 116) is filled in to 0 as everywhere: absent from documents baked before
     // schema 116, and also from the JSON of a shot sitting right on its frame's boundary.
-    shots: (raw.shots ?? []).map((s) => ({ ...s, o: s.o ?? 0 })),
+    shots: (raw.shots ?? []).map(normalizeShotElement),
     // CONTINUOUS-FIRE BURSTS (schema 71): the array AND its silent passes filled in.
-    bursts: (raw.bursts ?? []).map((b) => ({ ...b, holes: b.holes ?? [] })),
-    structure: (raw.structure ?? []).map((s) => ({ ...s, poly: (s.poly ?? []) as ReplayXY[] })),
+    bursts: (raw.bursts ?? []).map(normalizeBurstElement),
+    structure: (raw.structure ?? []).map(normalizeStructureElement),
     // TRANSLOCATIONS CUT THE TRACK (aj14-b): the arrival sample carries `cut`, which
     // `positionAt` / `trailAt` read as a break — neither a pawn glide nor a trail line.
     // THE FULL RATE (schema 109) is re-read here, once: differential columns -> frames and degrees.
+    // The cut crosses `tracks` with `translocations`: it is the one part of a track that is not
+    // the element's own (a live delta re-marks the slots it touches, liveDelta.ts).
     tracks: markTranslocationCuts(
-      (raw.tracks ?? []).map(({ fullRate, ...t }) => ({
-        ...t,
-        points: t.points ?? [],
-        // A document carrying it also carries `frameIntervalMs` (both date from schema 109 or later).
-        ...(fullRate && raw.frameIntervalMs ? { fullRate: decodeFullRate(fullRate, raw.frameIntervalMs) } : {}),
-      })),
+      (raw.tracks ?? []).map((t) => normalizeTrackElement(t, ctx)),
       raw.translocations ?? [],
     ),
     // EACH VEHICLE'S LIFE (schema 29). Absent = artifact predating this, or film without a vehicle
@@ -316,19 +304,14 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // array and stays as-is (absent = creation record not read, never an invented object).
     // `vehicleCycles` (schema 63): a FLAT LIST of locations, no nested array.
     vehicleCycles: raw.vehicleCycles ?? [],
-    vehicles: (raw.vehicles ?? []).map((v) => ({
-      ...v,
-      // MAP SCENERY: the server names scenery lives (`vehicleScenery.hidden` — placed
-      // outside the playable zone, or held in the air with no occupant); the life carries it, so
-      // the layer only has one predicate to read (`vehicleIsScenery`). Absent = no scenery verdict.
-      ...(sceneryLives.has(vehicleLifeKey(v.slot, v.gen)) ? { scenery: true } : {}),
-      samples: v.samples ?? [],
-      // AN OCCUPANT'S AIM SERIES (schema 31) FILLS IN AT THE THIRD LEVEL: it is a
-      // nullable array inside a nested array, and the contract guard requires them all filled in
-      // or justified. Empty = artifact predating schema 31, or episode without a reading — the cone
-      // then falls back to the chassis heading (`vehiclesAim.vehicleOccupantAimAt`).
-      rides: (v.rides ?? []).map((r) => ({ ...r, aim: r.aim ?? [] })),
-    })),
+    // MAP SCENERY: the server names scenery lives (`vehicleScenery.hidden` — placed
+    // outside the playable zone, or held in the air with no occupant); the life carries it, so
+    // the layer only has one predicate to read (`vehicleIsScenery`). Absent = no scenery verdict.
+    // AN OCCUPANT'S AIM SERIES (schema 31) FILLS IN AT THE THIRD LEVEL (`rides[].aim`): it is a
+    // nullable array inside a nested array, and the contract guard requires them all filled in
+    // or justified. Empty = artifact predating schema 31, or episode without a reading — the cone
+    // then falls back to the chassis heading (`vehiclesAim.vehicleOccupantAimAt`).
+    vehicles: (raw.vehicles ?? []).map((v) => normalizeVehicleElement(v, ctx)),
     // The match's WEAPON PADS (schema 11). Absent = the film carries none: nothing is
     // drawn, never a guessed pad. MATCH data, not map data — the weapon that appears
     // on a pad changes from match to match, the position does not.
@@ -336,11 +319,7 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // BOTH NESTED ARRAYS ARE ALSO FILLED IN (`spawns`, `presence`), as for `tracks`
     // and `structure`: the contract declares them nullable, and a pad arriving with
     // `spawns: null` would crash the layer at runtime — not at compile time.
-    weaponPads: (raw.weaponPads ?? []).map((pad) => ({
-      ...pad,
-      spawns: pad.spawns ?? [],
-      presence: pad.presence ?? [],
-    })),
+    weaponPads: (raw.weaponPads ?? []).map(normalizeWeaponPadElement),
     // ZONE STATE (schema 16): one entry per matched zone, a sequence of ownership
     // intervals. Absent = the mode has no zone, or matching attached nothing —
     // `layers[zoneStates]` / `coverage.zones` tell the two apart, and that is why they are published.
@@ -348,31 +327,6 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // THE NESTED ARRAYS ARE ALSO FILLED IN (`spans`, and `gauge` — the schema-18 live
     // gauge), as for `flagCarries` and `weaponPads`. An absent gauge (schema <= 17, or
     // a zone without a ramp) becomes EMPTY: no arc, never the static apex in its place.
-    zoneStates: (raw.zoneStates ?? []).map((z) => ({
-      ...z,
-      spans: z.spans ?? [],
-      gauge: z.gauge ?? [],
-      gaugeRamps: z.gaugeRamps ?? [],
-    })),
+    zoneStates: (raw.zoneStates ?? []).map(normalizeZoneStateElement),
   }
-}
-
-/** A vehicle LIFE's key: `(slot, gen)`, a life's only key (see `VehicleTrack`). */
-function vehicleLifeKey(slot: number, gen: number): string {
-  return `${slot}/${gen}`
-}
-
-/** grenadeDetonationOf: a throw's published detonation (schema 129) when every field is there, undefined otherwise. */
-function grenadeDetonationOf(raw: unknown): ReplayGrenadeDetonation | undefined {
-  const d = raw as Partial<ReplayGrenadeDetonation> | undefined
-  if (!d || ![d.t, d.x, d.y, d.z].every(Number.isFinite)) return undefined
-  return { t: d.t as number, x: d.x as number, y: d.y as number, z: d.z as number }
-}
-
-/** attachOf: a projectile's published attach (schema 128) when every field is there, undefined otherwise. */
-function attachOf(raw: unknown): ReplayProjectileAttach | undefined {
-  const a = raw as Partial<ReplayProjectileAttach> | undefined
-  if (!a || !Number.isFinite(a.fromFrame) || !Number.isFinite(a.parentSlot) || !Number.isFinite(a.node)) return undefined
-  if (!Array.isArray(a.pose) || a.pose.length !== 3 || !a.pose.every(Number.isFinite)) return undefined
-  return { fromFrame: a.fromFrame as number, parentSlot: a.parentSlot as number, node: a.node as number, pose: [a.pose[0], a.pose[1], a.pose[2]] }
 }

@@ -266,3 +266,67 @@ type ProjectileDetonationStats struct {
 	// position, respectivement, ont ete lues.
 	WithProjectile, WithPosition int
 }
+
+// PlayerCallout est UN message `PlayerCalloutRequest` (genre 120) lu dans la vue A : le
+// ping-wheel callout request (grammar/vue_a_pings.go). LOCAL-CHANGE (infinite-theater-3d) : jusqu
+// ici lu pour rester aligne, puis jete en entier.
+//
+// CE QUE CE TYPE N ETABLIT PAS : lequel de Ref0/Ref1/Ref2 est le pingeur, lequel (s il y en a un)
+// est la cible marquee ; ce qu encode R5 ; ce que nomment List1/List2. Tout est publie TEL QUE LU,
+// jamais relabelise "pinger"/"target" — voir lecture.MessagePlayerCallout (le type qui le porte
+// dans la grammaire) pour la discussion complete.
+type PlayerCallout struct {
+	// TimestampUS : l horodatage du paquet porteur, MEME horloge que BipedPosition.TimestampUS.
+	TimestampUS uint64
+	// R5 est le champ R(5) brut lu en tete de charge, 0-31. Signification non etablie.
+	R5 uint8
+	// X, Y, Z : la position du ping dequantifiee, repere monde ; valides seulement si HasPosition.
+	X, Y, Z     float32
+	HasPosition bool
+	// Ref0, Ref1, Ref2 sont les trois references de message, DANS L ORDRE LU (domaines 8, 8, 7) ;
+	// HasRef0/1/2 dit laquelle la porte du message a ouverte. Rien ne les nomme "pingeur" ou
+	// "cible" : voir le commentaire du type.
+	Ref0, Ref1, Ref2          LifeKey
+	HasRef0, HasRef1, HasRef2 bool
+	// List1 est la premiere liste comptee (categorie var-width 1, sonde) ; List2 la seconde
+	// (categorie 0). Ce qu elles nomment n est pas etabli.
+	List1, List2 []CalloutRef
+
+	// LOCAL-CHANGE (infinite-theater-3d): a ping read from its game events (genre 82) rather than
+	// a genre-120 request: the feed line names the pinger and the location, and its marker event
+	// carries the pinged spot (X, Y, Z, HasPosition). See grammar/pings.go.
+	FromEvent bool
+	// Pinger is the pinger's participant index (the feed line's first text slot).
+	Pinger int
+	// Enemy says the feed line is the enemy one ("<pinger> Enemy at <location>").
+	Enemy bool
+	// Kind is the feed line's sub-type 4 slot, raw (present on enemy pings); HasKind says it was read.
+	Kind    uint64
+	HasKind bool
+	// Location is the feed line's location string id (a callout's name id); HasLocation says it was read.
+	Location    uint32
+	HasLocation bool
+	// Text is the feed line's text string id, raw.
+	Text uint32
+}
+
+// CalloutRef est une entree d une liste comptee d un [PlayerCallout] : l index var-width brut de
+// la reference et sa queue de generation (2 bits) — non dequantifies, sans base.
+type CalloutRef struct {
+	Index uint64
+	Gen   uint64
+}
+
+// PlayerCalloutStats sont les denominateurs de la lecture des pings.
+type PlayerCalloutStats struct {
+	// Read : messages de genre 120 lus dans les vues A du film.
+	Read int
+	// WithPosition : parmi eux, ceux dont la position a ete lue.
+	WithPosition int
+	// WithRef0, WithRef1, WithRef2 : parmi eux, ceux dont la reference de message correspondante
+	// a ete transmise.
+	WithRef0, WithRef1, WithRef2 int
+	// Events: pings read from their game events (genre 82, LOCAL-CHANGE infinite-theater-3d);
+	// WithPosition counts their markers too.
+	Events int
+}

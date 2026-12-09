@@ -4,10 +4,12 @@ package main
 
 import (
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"time"
 
 	webview "github.com/webview/webview_go"
 	"golang.org/x/sys/windows"
@@ -38,8 +40,21 @@ func webviewUserDataFolder() string {
 }
 
 // webviewAdditionalBrowserArguments keeps a render at full speed when the window is not
-// focused, so an export does not slow down while the user looks at another window.
-const webviewAdditionalBrowserArguments = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+// focused, so an export does not slow down while the user looks at another window, and
+// raises the GPU shader caches (webviewShaderCacheArguments).
+const webviewAdditionalBrowserArguments = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows " + webviewShaderCacheArguments
+
+// webviewShaderCacheArguments raises Chromium's GPU program caches from their 6 MB default
+// (gpu/config/gpu_preferences.h kDefaultMaxProgramCacheMemoryBytes, which also sizes the
+// on-disk GPUCache). One match links 270-350 programs (21-29 MB of GLSL); at 6 MB the
+// window's GPUCache sat full and evicted as each map compiled (2026-11-30: a first Empyrean
+// open spent 130 s compiling, and the cache shrank from 11.4 to 10.7 MB afterwards), so a
+// map opened again recompiled. --gpu-program-cache-size-kb is passed too; whether WebView2's
+// browser process forwards it to the GPU process is not confirmed (docs/TODO.md).
+// The disk cache is 1 GB: at 256 MB it sat full (261 MB, 4,442 entries, Batch D, 2026-12-05), and
+// the first return to Solitude after Aquarius's first open recompiled everything (135 s, nothing
+// else redone). The memory cache stays at 256 MB: it lives in the GPU process's RAM.
+const webviewShaderCacheArguments = "--gpu-disk-cache-size-kb=1048576 --gpu-program-cache-size-kb=262144"
 
 // devToolsPortEnv names the variable that opens the window's DevTools protocol port, for a
 // developer who drives or inspects the running app (a CDP connection to 127.0.0.1:<port>).
@@ -68,8 +83,13 @@ func applyWebViewEnvDefaults() {
 // test ever opens a real window.
 var openWindow = openWindowApp
 
+// appWindowTitle is the app window's title: the display name and the version, so the build in
+// use is always on screen (two builds can be installed side by side).
+func appWindowTitle() string {
+	return appDisplayName + " " + Version
+}
+
 const (
-	appWindowTitle  = appDisplayName
 	appWindowWidth  = 1920
 	appWindowHeight = 1080
 )
@@ -83,6 +103,32 @@ func openWindowApp(url string) error {
 	if !ok {
 		placement = defaultWindowPlacement()
 	}
+	address := appWindowURL(url, Version)
+	initJS := ""
+	// The watch over a shown match's heartbeat (window_gpu_heartbeat_windows.go).
+	startGpuHeartbeatWatch()
+	for {
+		relaunch, err := openWindowOnce(address, appOrigin, placement, initJS)
+
+		if err != nil || relaunch == nil {
+			return err
+		}
+		// The GPU process restarted (window_gpu_relaunch_windows.go): the same window again, in
+		// a new browser process, at the page's address and place.
+		gone := waitWebViewBrowserExit(relaunch.browsers, 20*time.Second)
+		log.Printf("app window: graphics process restarted; window recreated (old browser process %v exited: %v)", relaunch.browsers, gone)
+		address = relaunch.href
+		if relaunch.placement.Width > 0 && relaunch.placement.Height > 0 {
+			placement = relaunch.placement
+		}
+		initJS = gpuResumeInitJS(relaunch.resume, strconv.FormatInt(time.Now().UnixNano(), 36))
+	}
+}
+
+// openWindowOnce opens one app window at address and runs it until it closes (nil) or the page
+// asks for a new window after a GPU-process restart (the request, the window already destroyed).
+func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS string) (*gpuRelaunch, error) {
+
 	// webview_go has no window-options struct: the title and the placement (size and
 	// position, or maximized) are set right after creation instead of passed to it. The
 	// data path is not a parameter of this library either; it reads
@@ -90,9 +136,9 @@ func openWindowApp(url string) error {
 	// LOCAL-CHANGE in third_party/webview_go/libs/webview/include/webview.h.
 	w := webview.New(false)
 	if w == nil {
-		return errors.New("the WebView2 runtime could not create the app window")
+		return nil, errors.New("the WebView2 runtime could not create the app window")
 	}
-	w.SetTitle(appWindowTitle)
+	w.SetTitle(appWindowTitle())
 	hwnd := windows.Handle(w.Window())
 	// webview_go's window class loads the generic system icon (IDI_APPLICATION), not the
 	// exe's own; set the real one explicitly. See window_icon_windows.go.
@@ -103,7 +149,7 @@ func openWindowApp(url string) error {
 	bound := func(u string) error { return openExternalURL(u, appOrigin) }
 	if err := w.Bind("it3dOpenExternal", bound); err != nil {
 		w.Destroy()
-		return err
+		return nil, err
 	}
 	fullScreen := &fullScreenState{}
 	guard := &closeGuard{}
@@ -111,8 +157,18 @@ func openWindowApp(url string) error {
 	// WM_CLOSE while it runs then asks before closing.
 	if err := w.Bind("it3dExportBusy", guard.setBusy); err != nil {
 		w.Destroy()
-		return err
+		return nil, err
 	}
+	// The drawer's Resolution setting asks for the room its fixed-size view needs (device px).
+	grow := func(dw, dh int) { w.Dispatch(func() { growWindow(hwnd, int32(dw), int32(dh)) }) }
+	if err := w.Bind("it3dGrowWindow", grow); err != nil {
+		w.Destroy()
+		return nil, err
+	}
+	// The Match storage panel's restart closes the window the way its X does (serve_matchstore.go),
+	// and its folder picker is owned by it.
+	appWindowClose = func() { _, _, _ = procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0) }
+	appWindowHandle = uintptr(hwnd)
 	installAppWindowMenu(w, menuActions{
 		openDataFolder: func() error {
 			dir, err := appWindowDataDirNow()
@@ -138,6 +194,8 @@ func openWindowApp(url string) error {
 			// bar's X would take, so the server shuts down exactly as today.
 			_, _, _ = procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0)
 		},
+		// The page's home screen opens its Match storage panel on this route (HomeScreen).
+		matchStorage: func() { w.Eval("location.hash = '#/?storage=1'") },
 		fullScreen:   func() { fullScreen.toggle(hwnd) },
 		reload:       func() { w.Eval("location.reload()") },
 		github:       func() error { return openBrowser(githubURL) },
@@ -145,7 +203,45 @@ func openWindowApp(url string) error {
 		reportIssue:  func() error { return openReportIssue() },
 		about:        func() { showAboutBox() },
 	}, guard)
-	w.Navigate(appWindowURL(url, Version))
-	w.Run() // returns when the window closes
-	return nil
+	// After a GPU-process restart the page asks for a new window (window_gpu_relaunch_windows.go):
+	// at most once in gpuRelaunchEvery, else it answers false and the page reloads itself as before.
+	var relaunch *gpuRelaunch
+	restart := func(href, resume string) bool {
+		if !gpuRelaunchRequest(href, resume, appOrigin) || !appGpuRelaunchGuard.allow(time.Now()) {
+			return false
+		}
+		w.Dispatch(func() {
+			// No watch while the window is recreated; the reopened match arms it at ready.
+			appGpuHeartbeat.disarm()
+			relaunch = &gpuRelaunch{href: href, resume: resume, placement: captureWindowPlacement(hwnd)}
+			w.Terminate()
+		})
+		return true
+	}
+	if err := w.Bind("it3dGpuRestart", restart); err != nil {
+		w.Destroy()
+		return nil, err
+	}
+	// The page's heartbeat while a match shows (web gpuHeartbeat3d.ts).
+	heartbeat := func(armed bool, matchID string, readyAtMs float64) {
+		appGpuHeartbeat.beat(time.Now().Round(0), armed, matchID, readyAtMs)
+	}
+	if err := w.Bind("it3dGpuHeartbeat", heartbeat); err != nil {
+		w.Destroy()
+		return nil, err
+	}
+	if initJS != "" {
+		w.Init(initJS)
+	}
+	w.Navigate(address)
+	w.Run() // returns when the window closes, or at the relaunch's Terminate
+	if relaunch != nil {
+		// The browser processes serving this window, taken while it exists: the wait for them to
+		// exit must not start from a list taken before the first window had any (4067d153 did, so
+		// its new window joined the old browser, 2026-12-04 live test).
+		relaunch.browsers = webviewBrowserPIDs()
+		w.Destroy()
+		return relaunch, nil
+	}
+	return nil, nil
 }

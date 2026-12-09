@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import type { Dress } from './armory3d'
 import { verticalFovOf, viewmodelScale } from '../model/fovLogic'
-import { FirstPersonArms3d, isArmMaterial, isPaintedMaterial, samePaint, paintArmMaterial } from './firstPersonArms3d'
+import { FirstPersonArms3d, isArmMaterial, isPaintedMaterial, linkLateRig, samePaint, paintArmMaterial } from './firstPersonArms3d'
+import { clearLateCompiler, setLateCompiler } from './compileReady3d'
 import { LoadGate } from './loadGate3d'
 import type { FirstPersonFrameEvents } from './firstPersonActions3d'
 import type { FirstPersonRig } from './firstPersonRig3d'
@@ -11,6 +12,10 @@ import type { FirstPersonRig } from './firstPersonRig3d'
 // A rig download that never settles: a rig left mid-load stays in-flight, which the gate test needs.
 const { fetchMesh } = vi.hoisted(() => ({ fetchMesh: vi.fn(() => new Promise<void>(() => {})) }))
 vi.mock('./meshFetch', () => ({ fetchMesh }))
+
+// The index and the arm catalog come over the api client; the tests answer them by URL.
+const { getResponse } = vi.hoisted(() => ({ getResponse: vi.fn() }))
+vi.mock('@/lib/api/client', () => ({ api: { getResponse }, API_BASE_URL: '' }))
 
 describe('isArmMaterial', () => {
   it('recognizes the raw surface without picking up the weapon\'s materials', () => {
@@ -95,13 +100,49 @@ describe('loadedRoots', () => {
     arms.dispose()
     silence.mockRestore()
   })
+
+  it('prepares again, held by the gate, when a dress pending at preparation lands', async () => {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const gate = new LoadGate()
+    const arms = new FirstPersonArms3d(new THREE.Scene(), '/first-person', gate)
+    const internal = arms as unknown as {
+      entries: Map<string, { root: THREE.Object3D } | null>
+      dressing: { refresh: (f: string, r: THREE.Object3D) => void; busy: (f: string) => boolean }
+      paint: { refresh: (f: string, r: THREE.Object3D) => void }
+    }
+    const a = new THREE.Group()
+    internal.entries.set('a', { root: a })
+    vi.spyOn(internal.dressing, 'refresh').mockImplementation(() => {})
+    vi.spyOn(internal.dressing, 'busy').mockImplementation(() => false)
+    const paint = vi.spyOn(internal.paint, 'refresh').mockImplementation(() => {})
+    let land!: () => void
+    const landed = new Promise<void>((resolve) => { land = resolve })
+    let pending = true
+    const asked: string[] = []
+    const armory = { pending: () => pending, dressed: () => (pending ? landed : null), dress: (x: string) => { asked.push(x); return null } }
+    arms.preparePlayer('1', armory as never)
+    arms.prepareRig() // a second ask while it waits adds no second wait
+    expect(asked).toContain('1')
+    expect(paint).not.toHaveBeenCalled()
+    const base = gate.pending
+    pending = false
+    land()
+    await landed
+    await Promise.resolve()
+    expect(paint).toHaveBeenCalledOnce()
+    expect(paint).toHaveBeenCalledWith('a', a)
+    expect(gate.pending).toBeLessThanOrEqual(base)
+    internal.entries.clear()
+    arms.dispose()
+    silence.mockRestore()
+  })
 })
 
 describe("show: the rig shows exactly as it is, never falling back to the static model while painting is pending", () => {
   /** A null frame: `show` only reads the camera and the rig. */
   const events = {
     reloads: [], strikes: [], shots: [], grenades: [], weaponSwitches: [], sprints: [],
-    slides: [], crouches: [], jumps: [], climbs: [], usages: [], frame: 0, fps: 30,
+    slides: [], crouches: [], jumps: [], falls: [], climbs: [], usages: [], gait: { weight: 0, phase: 0 }, frame: 0, fps: 30,
     reloadValid: () => false,
   } as unknown as FirstPersonFrameEvents
 
@@ -126,7 +167,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
       xuid: string | null
       armory: { pending: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null
     }
-    internal.entries.set(file, { root, materials: [material], mixer: { update: () => {} }, rig, actions: new Map([[clip.name, idle]]), actionList: [idle], clip })
+    internal.entries.set(file, { root, materials: [material], mixer: { update: () => {} }, rig, actions: new Map([[clip.name, idle]]), actionList: [idle], clip, counters: [], parts: new Map() })
     internal.weapons.set('weapon', rig)
     internal.weaponFiles.set(file, 'weapon')
     return root
@@ -171,7 +212,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
 describe('gate: first-person rig loading', () => {
   const events = {
     reloads: [], strikes: [], shots: [], grenades: [], weaponSwitches: [], sprints: [],
-    slides: [], crouches: [], jumps: [], climbs: [], usages: [], frame: 0, fps: 30,
+    slides: [], crouches: [], jumps: [], falls: [], climbs: [], usages: [], gait: { weight: 0, phase: 0 }, frame: 0, fps: 30,
     reloadValid: () => false,
   } as unknown as FirstPersonFrameEvents
 
@@ -220,6 +261,59 @@ describe('gate: first-person rig loading', () => {
   })
 })
 
+describe('index re-read when the held weapon has no rig', () => {
+  const events = {
+    reloads: [], strikes: [], shots: [], grenades: [], weaponSwitches: [], sprints: [],
+    slides: [], crouches: [], jumps: [], falls: [], climbs: [], usages: [], gait: { weight: 0, phase: 0 }, frame: 0, fps: 30,
+    reloadValid: () => false,
+  } as unknown as FirstPersonFrameEvents
+
+  /** One index body: no rig for the weapon, or one rig it shares with the weapon `weapon`. */
+  function indexBody(weapon: string | null) {
+    return weapon
+      ? { schema: 14, rigs: [{ file: 'a.glb' }], weapons: [{ weapon, file: 'a.glb' }] }
+      : { schema: 14, rigs: [], weapons: [] }
+  }
+
+  it('re-reads the index at most once every 30 s, and picks up a rig added later', async () => {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers()
+    const t0 = Date.parse('2026-01-01T00:00:00Z')
+    vi.setSystemTime(t0)
+    try {
+      const indexUrl = '/first-person/index.json'
+      const indexCalls = () => getResponse.mock.calls.filter((c) => c[0] === indexUrl).length
+      getResponse.mockImplementation(async () => ({ json: async () => indexBody(null) }))
+      const arms = new FirstPersonArms3d(new THREE.Scene(), '/first-person')
+      await arms.load()
+      expect(indexCalls()).toBe(1)
+      const camera = new THREE.PerspectiveCamera(55, 16 / 9)
+      // The held weapon has no rig entry: the first re-read runs right away...
+      expect(arms.show(camera, '2b1824d5', events, null)).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(indexCalls()).toBe(2)
+      // ...and the next ones wait for the 30 s interval.
+      expect(arms.show(camera, '2b1824d5', events, null)).toBe(false)
+      expect(indexCalls()).toBe(2)
+      vi.setSystemTime(t0 + 29_000)
+      expect(arms.show(camera, '2b1824d5', events, null)).toBe(false)
+      expect(indexCalls()).toBe(2)
+      // At 30 s: re-read; the index now carries the rig, so the next show finds it.
+      getResponse.mockImplementation(async () => ({ json: async () => indexBody('2b1824d5') }))
+      vi.setSystemTime(t0 + 30_000)
+      expect(arms.show(camera, '2b1824d5', events, null)).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(indexCalls()).toBe(3)
+      expect(arms.rigLoaded('2b1824d5')).toBe(true)
+      arms.dispose()
+    } finally {
+      vi.useRealTimers()
+      silence.mockRestore()
+      getResponse.mockReset()
+    }
+  })
+})
+
 describe('arm painting', () => {
   it('keeps the fallback with no outfit, style, or masks, and excludes weapons', () => {
     const arm = new THREE.MeshStandardMaterial()
@@ -241,5 +335,183 @@ describe('arm painting', () => {
     expect(samePaint('a', 'b', outfit, outfit)).toBe(false)
     expect(samePaint('a', 'a', outfit, {} as Dress)).toBe(false)
     expect(samePaint('a', 'a', null, outfit)).toBe(false)
+  })
+})
+
+describe('showGadget: a gadget that stays on its use marker is worn while carried', () => {
+  const marker = { bone: 'b_l_forearm_fixup', p: new THREE.Vector3(), q: new THREE.Quaternion(), region: '', permutation: '' }
+
+  /** A rig with a left forearm bone and no clip for any use: only a carried gadget can show. */
+  function setup(stays: boolean): { arms: FirstPersonArms3d; bone: THREE.Object3D; show: (carried: string | null) => void } {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const arms = new FirstPersonArms3d(new THREE.Scene(), '/first-person')
+    const root = new THREE.Group()
+    const bone = new THREE.Object3D()
+    bone.name = 'b_l_forearm_fixup'
+    root.add(bone)
+    const model = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+    arms.useGadgets((family) => (family === 'grapple' ? { model, marker, stays } : null))
+    const rig = { file: 'a.glb', clips: [], actions: [] } as unknown as FirstPersonRig
+    const entry = { root, rig }
+    const internal = arms as unknown as { showGadget: (e: unknown, ev: FirstPersonFrameEvents, camo: number) => void }
+    const show = (carried: string | null) => {
+      const events = { usages: [], carried, frame: 10, fps: 30 } as unknown as FirstPersonFrameEvents
+      internal.showGadget(entry, events, 0)
+    }
+    silence.mockRestore()
+    return { arms, bone, show }
+  }
+
+  it('hangs the grapple on the forearm bone whenever the life carries it', () => {
+    const { arms, bone, show } = setup(true)
+    show('grapple')
+    expect(bone.children).toHaveLength(1)
+    show(null)
+    expect(bone.children).toHaveLength(0)
+    arms.dispose()
+  })
+
+  it('leaves a gadget that moves between carry and use to its use clip', () => {
+    const { arms, bone, show } = setup(false)
+    show('grapple')
+    expect(bone.children).toHaveLength(0)
+    arms.dispose()
+  })
+})
+
+describe('linkLateRig', () => {
+  // A rig loaded after the warm-up began (the deferred preload) was put in the scene hidden and
+  // never compiled: its first show linked its decal and dark-metal programs inside the draw
+  // (Live Fire 19628ee2, 2026-12-05: 659 ms into the meter's 192x108 target).
+  it('compiles a rig that lands after the warm-up began, and leaves earlier ones to the warm-up', async () => {
+    const compiled: THREE.Object3D[] = []
+    const compiler = (object: THREE.Object3D) => { compiled.push(object); return Promise.resolve() }
+    setLateCompiler(compiler)
+    try {
+      const early = new THREE.Group()
+      expect(linkLateRig(early, false)).toBeNull()
+      const late = new THREE.Group()
+      const linking = linkLateRig(late, true)
+      expect(linking).not.toBeNull()
+      await linking
+      expect(compiled).toEqual([late])
+    } finally { clearLateCompiler(compiler) }
+  })
+
+  it('draws at once with no live compiler (no scene)', () => {
+    expect(linkLateRig(new THREE.Group(), true)).toBeNull()
+  })
+})
+
+describe('first-person charms', () => {
+  // A loaded rig with one weapon whose "charm" marker sits on b_r_hand; the weapon id carries its model key.
+  const WEAPON = '0x1a2b3c4d5e6f7a8b'
+  function charmRig() {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const arms = new FirstPersonArms3d(new THREE.Scene(), '/first-person')
+    const internal = arms as unknown as {
+      entries: Map<string, { root: THREE.Object3D } | null>
+      weapons: Map<string, { file: string }>
+      effectMarkers: Map<string, { marker: string; bone: string; position: [number, number, number] }[]>
+      xuid: string | null
+      showCharm: (entry: { root: THREE.Object3D; rig: { file: string } }, weaponKey: string) => void
+    }
+    const root = new THREE.Group()
+    const bone = new THREE.Object3D()
+    bone.name = 'b_r_hand'
+    root.add(bone)
+    internal.entries.set('a.glb', { root, rig: { file: 'a.glb' }, parts: new Map() } as { root: THREE.Object3D })
+    internal.weapons.set(WEAPON, { file: 'a.glb' })
+    internal.effectMarkers.set(WEAPON, [{ marker: 'c64d3300', bone: 'b_r_hand', position: [0, 0.1, 0] }])
+    internal.xuid = 'x1'
+    const source = new THREE.Group()
+    source.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()))
+    return { arms, internal, root, bone, source, silence }
+  }
+  // What the warm-up's compile sees: three's `compile` walks every material under the roots, hidden ones included.
+  const compiledUnder = (roots: THREE.Object3D[]) => {
+    const out = new Set<THREE.Material>()
+    for (const r of roots) r.traverse((o) => { if (o instanceof THREE.Mesh) out.add(o.material as THREE.Material) })
+    return out
+  }
+
+  it('hangs each charm hidden on the loaded rigs before the warm-up, and shows that same compiled copy', () => {
+    const { arms, internal, root, bone, source, silence } = charmRig()
+    arms.prepareCharms([source])
+    const compiled = compiledUnder(arms.loadedRoots())
+    const prepared = bone.children[0]
+    expect(prepared).toBeDefined()
+    expect(prepared.visible).toBe(false)
+    arms.useCharms(() => ({ key: 'c1', model: source, frame: { p: [0, 0, 0], q: [0, 0, 0, 1] } }))
+    internal.showCharm({ root, rig: { file: 'a.glb' } }, WEAPON)
+    const shown = bone.children.filter((c) => c.visible)
+    expect(shown).toEqual([prepared])
+    // Its own materials (the rig's camo fades them), every one compiled with the rig at the load.
+    const mesh = prepared.children[0] as THREE.Mesh
+    expect(mesh.material).not.toBe((source.children[0] as THREE.Mesh).material)
+    expect(compiled.has(mesh.material as THREE.Material)).toBe(true)
+    // Taken off (no charm now): hidden and kept, its programs with it.
+    arms.useCharms(() => null)
+    internal.showCharm({ root, rig: { file: 'a.glb' } }, WEAPON)
+    expect(prepared.parent).toBe(bone)
+    expect(prepared.visible).toBe(false)
+    arms.dispose()
+    silence.mockRestore()
+  })
+
+  it('keeps a charm the load did not prepare hidden until its programs link', async () => {
+    const { arms, internal, root, bone, source, silence } = charmRig()
+    let finish: () => void = () => {}
+    const compiler = () => new Promise<void>((resolve) => { finish = resolve })
+    setLateCompiler(compiler)
+    try {
+      arms.useCharms(() => ({ key: 'c1', model: source, frame: { p: [0, 0, 0], q: [0, 0, 0, 1] } }))
+      internal.showCharm({ root, rig: { file: 'a.glb' } }, WEAPON)
+      const copy = bone.children[0]
+      expect(copy.visible).toBe(false)
+      finish()
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      expect(copy.visible).toBe(true)
+    } finally { clearLateCompiler(compiler) }
+    arms.dispose()
+    silence.mockRestore()
+  })
+
+  it('links every prepared charm copy under camo for the warm-up when the match has camo, nothing without', async () => {
+    const { arms, bone, source, silence } = charmRig()
+    arms.prepareCharms([source])
+    const prepared = bone.children[0]
+    const material = (prepared.children[0] as THREE.Mesh).material as THREE.Material
+    const seen: { object: THREE.Object3D; transparent: boolean }[] = []
+    const compiler = (object: THREE.Object3D) => {
+      object.traverse((o) => { if (o instanceof THREE.Mesh) seen.push({ object, transparent: (o.material as THREE.Material).transparent }) })
+      return Promise.resolve()
+    }
+    setLateCompiler(compiler)
+    try {
+      expect(arms.compileCharmStates()).toBeNull() // no camo in the match: no camo state to link
+      arms.useCamo(() => true)
+      const linking = arms.compileCharmStates()
+      expect(linking).not.toBeNull()
+      await linking
+      expect(arms.preparedCharmCopies()).toEqual([prepared])
+      expect(seen).toEqual([{ object: prepared, transparent: true }])
+      // Back in its own state after the compile.
+      expect(material.transparent).toBe(false)
+    } finally { clearLateCompiler(compiler) }
+    arms.dispose()
+    silence.mockRestore()
+  })
+
+  it('a rig released takes its charms off first, leaving the library model whole', () => {
+    const { arms, bone, source, silence } = charmRig()
+    arms.prepareCharms([source])
+    const geometry = (source.children[0] as THREE.Mesh).geometry
+    const disposed = vi.fn()
+    geometry.addEventListener('dispose', disposed)
+    arms.dispose()
+    expect(bone.children).toEqual([])
+    expect(disposed).not.toHaveBeenCalled()
+    silence.mockRestore()
   })
 })

@@ -15,9 +15,11 @@ export interface EquipFx {
   camo: number
   /** 0 off, 1 full overshield. */
   overshield: number
+  /** Time (s) since the overshield's episode began, -1 outside one: the game's overshield event plays on it. */
+  overshieldAge: number
 }
 
-export const NO_EQUIP_FX: Readonly<EquipFx> = Object.freeze({ camo: 0, overshield: 0 })
+export const NO_EQUIP_FX: Readonly<EquipFx> = Object.freeze({ camo: 0, overshield: 0, overshieldAge: -1 })
 
 const CAMO_FADE_SECONDS = 0.4
 const OVERSHIELD_FADE_SECONDS = 0.2
@@ -41,12 +43,16 @@ function ramp(e: Episode, f: number, rise: number, fall: number): number {
 export function equipFxAt(episodes: readonly Episode[], slot: number, f: number, fps: number, out: EquipFx): EquipFx {
   out.camo = 0
   out.overshield = 0
+  out.overshieldAge = -1
   const camoFade = CAMO_FADE_SECONDS * fps
   const overFade = OVERSHIELD_FADE_SECONDS * fps
   for (const e of episodes) {
     if (e.slot !== slot) continue
     if (e.fam === EQUIP_FAMILY_CAMO) out.camo = Math.max(out.camo, ramp(e, f, camoFade, camoFade))
-    else if (e.fam === EQUIP_FAMILY_OVERSHIELD) out.overshield = Math.max(out.overshield, ramp(e, f, overFade, 0))
+    else if (e.fam === EQUIP_FAMILY_OVERSHIELD) {
+      out.overshield = Math.max(out.overshield, ramp(e, f, overFade, 0))
+      if (f >= e.t0 && f <= e.t1) out.overshieldAge = (f - e.t0) / fps
+    }
   }
   return out
 }

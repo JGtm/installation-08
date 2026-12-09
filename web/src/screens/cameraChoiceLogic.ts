@@ -15,7 +15,12 @@
 import type { CameraMode3d } from '../features/match-replay/scene3d/replayScene3d'
 
 /** The two modes that follow a player. */
-export type FollowMode = Exclude<CameraMode3d, 'free'>
+export type FollowMode = Exclude<CameraMode3d, 'free' | 'orbit'>
+
+/** isFollowMode: the mode follows a player (1st or 3rd person); free and orbit views follow no one. */
+export function isFollowMode(mode: CameraMode3d): mode is FollowMode {
+  return mode === 'fp' || mode === 'tp'
+}
 
 export interface CameraChoice {
   mode: CameraMode3d
@@ -32,16 +37,16 @@ export type CameraAction =
 
 export function reduceCameraChoice(state: CameraChoice, action: CameraAction): CameraChoice {
   if (action.kind === 'mode') {
-    if (action.mode === 'free') return { ...state, mode: 'free' }
+    if (!isFollowMode(action.mode)) return { ...state, mode: action.mode }
     return { ...state, mode: action.mode, lastFollow: action.mode }
   }
   if (action.xuid === null) return { ...state, mode: 'free' }
-  return { ...state, player: action.xuid, mode: state.mode === 'free' ? state.lastFollow : state.mode }
+  return { ...state, player: action.xuid, mode: isFollowMode(state.mode) ? state.mode : state.lastFollow }
 }
 
 /** The player the camera follows: null in free view. */
 export function followedPlayer(state: CameraChoice): string | null {
-  return state.mode === 'free' ? null : state.player
+  return isFollowMode(state.mode) ? state.player : null
 }
 
 /** The POV picker's value: '' ("Free camera") in free view, the followed player otherwise. */

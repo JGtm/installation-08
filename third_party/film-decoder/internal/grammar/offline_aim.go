@@ -111,6 +111,12 @@ type componentDirs struct {
 	// Jamais vu sur les archétypes bipèdes (i0..i58) ; sans ce drapeau, un masque tronqué se
 	// lirait comme un masque complet.
 	MaskOver bool
+	// LOCAL-CHANGE (infinite-theater-3d, grammar-2026-12-05.4): what the readers below crossed and dropped:
+	// i1's raw R(96) path (outer gate 1, three 32-bit words in stream order); i3 (biped grammar), R(19)
+	// direction and R(8) magnitude when its gate is 0.
+	HasVelExact, HasAngVel bool
+	VelExact               [3]uint32
+	AngVelRaw, AngVelScale uint32
 }
 
 // maskBitsOf compacte la liste d'index de composants d'un record en un masque de 64 bits.
@@ -259,7 +265,7 @@ func scanRecordDirs(br *Lecteur, at, total int, idx []int, g dirsGrammar) (compo
 			if g.angVelDynPrec {
 				at, ok = readAngularVelocityComponentDynPrec(br, at, total)
 			} else {
-				at, ok = readAngularVelocityComponent(pay, at, total)
+				at, ok = readAngularVelocityComponent(pay, at, total, &out)
 			}
 		case 4:
 			at, ok = readBodyVitalityComponent(br, at, total, &vit)
@@ -281,8 +287,9 @@ func scanRecordDirs(br *Lecteur, at, total int, idx []int, g dirsGrammar) (compo
 // readAngularVelocityComponent consomme i3 (object-angular-velocity, FUN_140d70998 =
 // FUN_14076d528) : R(1) gate ; si gate == 0 -> R(19) direction + R(8) magnitude. Même
 // famille que la vélocité i1, largeurs figées par angularMagBits / angularScaleBits.
-// Aucune valeur capturée : ce composant n'est traversé que pour atteindre i4/i5.
-func readAngularVelocityComponent(pay []byte, at, total int) (int, bool) {
+// LOCAL-CHANGE (infinite-theater-3d, grammar-2026-12-05.4): the value is captured in `out` (it was
+// crossed and dropped).
+func readAngularVelocityComponent(pay []byte, at, total int, out *componentDirs) (int, bool) {
 	if at+1 > total {
 		return at, false
 	}
@@ -295,6 +302,9 @@ func readAngularVelocityComponent(pay []byte, at, total int) (int, bool) {
 	if at+n > total {
 		return at, false
 	}
+	out.HasAngVel = true
+	out.AngVelRaw = uint32(source.BitsStricts(pay, at, int(angularMagBits)))
+	out.AngVelScale = uint32(source.BitsStricts(pay, at+int(angularMagBits), int(angularScaleBits)))
 	return at + n, true
 }
 
@@ -347,6 +357,10 @@ func readVelocityComponent(pay []byte, at, total int, out *componentDirs) (int, 
 		if at+rawVec3Bits > total {
 			return at, false
 		}
+		out.HasVelExact = true // LOCAL-CHANGE (infinite-theater-3d): kept, no longer skipped
+		for k := range out.VelExact {
+			out.VelExact[k] = uint32(source.BitsStricts(pay, at+32*k, 32))
+		}
 		return at + rawVec3Bits, true
 	}
 	at++
@@ -385,6 +399,9 @@ func readForwardComponent(pay []byte, at, total int, out *componentDirs) (int, b
 	if at+8 > total {
 		return at, false
 	}
+	// LOCAL-CHANGE (infinite-theater-3d, grammar-2026-12-05.4): the unconditional R(8) is the roll
+	// of mode 0 (dir 19, roll 8; components_dynprec_orientation.go), kept instead of skipped.
+	out.HasRoll, out.RollRaw, out.FwdMode = true, uint32(source.BitsStricts(pay, at, 8)), 0
 	return at + 8, true
 }
 

@@ -85,6 +85,10 @@ type OptionsVariante struct {
 	// TextureCaps (LOCAL-CHANGE (infinite-theater-3d)): les cotes de lecture du build (TextureCaps),
 	// comme OptionsCuisson.TextureCaps ; zero = les cotes standard (la sortie d'avant).
 	TextureCaps TextureCaps
+	// GrenadeItems (LOCAL-CHANGE (infinite-theater-3d, onyx)): the recharge pads' grenade items,
+	// by object rank (mapvar.Variant.GrenadeItems, the per-placement field CONFIRMÉ 2026-11-24):
+	// each known item names the type rank its dispenser prop's extras carry (grenadeRank).
+	GrenadeItems map[int]uint32
 }
 
 // BilanVariante compte le sort des objets d'une variante.
@@ -117,6 +121,10 @@ type modeleVariante struct {
 	modelePose
 	ombre       map[int]bool
 	sansPalette bool
+	// stylePalette (LOCAL-CHANGE (infinite-theater-3d)): the style the type's palette gives its
+	// materials (styleDePalette), 0 when it names none: a layered material draws it instead of
+	// its stylelist's default (PosesVariante.zonesPalette).
+	stylePalette uint32
 	// origine (LOCAL-CHANGE (infinite-theater-3d)): the model-frame offset that puts the
 	// object's pivot on its position (origine_forge.go); zero for a `mode`.
 	origine [3]float64
@@ -126,6 +134,9 @@ type modeleVariante struct {
 	// telescopage (LOCAL-CHANGE (infinite-theater-3d)): how a telescoping object of the type
 	// sizes its model (telescopage_forge.go).
 	telescopage telescopage
+	// anime (LOCAL-CHANGE (infinite-library)): the skeleton and clips of an animated device's kit
+	// piece (props_animes.go), nil for a static model.
+	anime *ModeleAnime
 }
 
 // ecartVariante dit pourquoi un objet de variante n'est pas pose.
@@ -235,7 +246,7 @@ func CollecteMaillageVariante(ctx context.Context, opts OptionsVariante) (*Maill
 		"materiaux", len(out.Materiaux), "materiauxIllisibles", out.MateriauxIllisibles,
 		"masques", len(out.Masques), "masquesIllisibles", out.MasquesIllisibles,
 		"texturesCouches", len(out.TexturesCouches), "texturesCouchesIllisibles", out.TexturesCouchesIllisibles,
-		"typesPoses", resumeTypesPoses(poses))
+		"propsAnimes", out.Poses.PropsAnimes(), "lightCones", len(out.Cones), "typesPoses", resumeTypesPoses(poses))
 	return out, b, nil
 }
 
@@ -249,6 +260,16 @@ func poseGeometrieVariante(ctx context.Context, opts OptionsVariante, idx *Modul
 	representations := modelesDesRepresentations(ctx, objets, idx, forge, assets)
 	b.Types = len(modeles)
 	out := &MaillageMonde{Poses: &PosesVariante{}, textureCaps: textureCapsOf(opts.TextureCaps)}
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): each recharge pad's grenade type rank, from its
+	// per-placement item (RangGrenadeItem); a pad whose item is unknown carries no rank.
+	for objet, id := range opts.GrenadeItems {
+		if r, ok := RangGrenadeItem(id); ok {
+			if out.Poses.GrenadeRanks == nil {
+				out.Poses.GrenadeRanks = map[int]int{}
+			}
+			out.Poses.GrenadeRanks[objet] = r
+		}
+	}
 	return out, out.poseVarianteTeinte(opts, modeles, representations, b)
 }
 
@@ -304,7 +325,7 @@ func modelesDesTypes(ctx context.Context, objets []mapvar.Object,
 			mv.ombre[k] = horsPasseVisible(a, k)
 		}
 		if ref.groupe == GroupeRtgo {
-			mv.materiaux, mv.sansPalette = paletteDuType(ctx, idx, forge, foodParID[uint32(ty)], ref.id)
+			mv.materiaux, mv.stylePalette, mv.sansPalette = paletteDuType(ctx, idx, forge, foodParID[uint32(ty)], ref.id)
 			mv.origine = origineDuRtgo(a, mv.maillages, modesDuType(ctx, idx, forge, foodParID[uint32(ty)], assets))
 		}
 		// LOCAL-CHANGE (infinite-theater-3d): how a telescoping type sizes its model.
@@ -337,7 +358,7 @@ type typePose struct {
 
 // poseVarianteTeinte pose les objets de la variante que ni leur visibilite ni ecartDeVariante
 // n'ecartent, teintes par leur style, et rend, par type, ce qui a ete pose.
-func (m *MaillageMonde) poseVarianteTeinte(opts OptionsVariante, modeles map[int32]*modeleVariante, representations map[cleRepresentation]*modeleVariante, b *BilanVariante) map[int32]*typePose {
+func (m *MaillageMonde) poseVarianteTeinte(opts OptionsVariante, modeles map[int32]*modeleVariante, representations *representationsVariante, b *BilanVariante) map[int32]*typePose {
 	poses := map[int32]*typePose{}
 	for i, o := range opts.Objets {
 		if objetInvisible(o, opts.Invisibles) {

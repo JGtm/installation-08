@@ -24,6 +24,35 @@ func Workers() int {
 	return n
 }
 
+// workerCapKey is the context key a pool's worker cap travels under.
+type workerCapKey struct{}
+
+// WithWorkerCap returns ctx with a cap on the pool's worker count: WorkersFor, which a build
+// running under the returned context passes to Run, starts at most n workers (a cap, not a
+// request: a smaller pool from the item count still wins). A cap of 0 or below is treated as
+// not set. The background full builds (weapons-full, first-person-full) and the vehicles run
+// it with half the cores: they run after setup, while the viewer may be watching a replay,
+// and smooth playback outranks finishing them fast.
+func WithWorkerCap(ctx context.Context, n int) context.Context {
+	if n <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, workerCapKey{}, n)
+}
+
+// WorkersFor is the worker count for a pool running under ctx: Workers() capped by the
+// WithWorkerCap cap when one is set, at least 1.
+func WorkersFor(ctx context.Context) int {
+	n := Workers()
+	if c, ok := ctx.Value(workerCapKey{}).(int); ok && c > 0 && c < n {
+		n = c
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
 // Run runs fn(ctx, order[k]) for k in [0, len(order)) on up to workers goroutines (Workers()
 // when workers <= 0, len(order) when that is smaller). order is the dispatch sequence: items
 // earlier in it are started first, which is how a caller prioritizes a few items (the keys a

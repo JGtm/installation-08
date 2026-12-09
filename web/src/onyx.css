@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md. */
+/**
+ * onyx.css — the Onyx edition's colors: black and gold, from the game's Onyx rank badge (gold
+ * #c7c35d on violet #4a365c; the gold warmed to 47° so it reads as gold, not lime, on large
+ * surfaces). Imported after index.css and broadcast.css, it retargets only the app's chrome
+ * tokens; the HUD, the team ink and the scene keep the game's own look. Onyx branch only.
+ */
+:root {
+  --background: #0d0b11;
+  --foreground: #ece8e2;
+  --card: #17131d;
+  --border: #2f2836;
+  --muted: #1d1824;
+  --muted-foreground: #9a92a3;
+  --accent: #c9a951;
+  --accent-foreground: #140f08;
+  --primary: #c9a951;
+  --primary-foreground: #140f08;
+
+  /* The broadcast menus (broadcast.css). */
+  --studio-950: #0a080d;
+  --studio-900: #110d16;
+  --studio-800: #1a1521;
+  --studio-700: #2c2435;
+  --studio-abyss: #060509;
+  --studio-glass: #231a2c;
+  --studio-glass-deep: #110c16;
+  --ink: #f1ede4;
+  --ink-dim: #b0a89c;
+  --air: #d9b95c;
+  --air-deep: #a8853a;
+  --air-ink: #1a1306;
+  --air-ink-soft: #3d2e10;
+}

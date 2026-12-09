@@ -272,7 +272,7 @@ func TestLesAlternativesContradictoiresNObtiennentAucuneIcone(t *testing.T) {
 func TestUnEffetPartageParPlusieursChassisNObtientAucuneIcone(t *testing.T) {
 	partagees, uniques := 0, 0
 	for _, l := range damagetag.Labels() {
-		if l.Class != damagetag.ClassVehicule || !l.Publishable() {
+		if l.Class != damagetag.ClassVehicule || !l.Publishable() || tranchePar1Porteur(l.Detail) { // LOCAL-CHANGE (I08)
 			continue
 		}
 		racines := map[string]bool{}
@@ -340,8 +340,8 @@ func TestCouvertureParClasse(t *testing.T) {
 		// ARME 114->115 publiables, 105->106 avec icone (2026-08-25) : le repulseur
 		// (jpt! 07104b31, RE himap eqip 7ca85adc -> sofa 6845f2b3 -> eqip frere 1e79ebda)
 		// rejoint la table, cf. killicon/data/rules.tsv "NOM Repulsor".
-		damagetag.ClassArme:    {115, 106},
-		damagetag.ClassMelee:   {14, 14},
+		damagetag.ClassArme:    {117, 108}, // LOCAL-CHANGE (I08): killicon_porteur_test.go
+		damagetag.ClassMelee:   {16, 16}, // LOCAL-CHANGE (I08): killicon_porteur_test.go
 		damagetag.ClassGrenade: {15, 15},
 		// VEHICULE 46 -> 48 avec icone le 2026-09-10 (genre PORTEUR). Le +2 vient
 		// ENTIEREMENT du Gungoose (`00426796`, `00426797`) : ces deux tags ne citent aucune
@@ -367,7 +367,7 @@ func TestCouvertureParClasse(t *testing.T) {
 		// humaine sur le match `5faa6b74-0026-4e60-aaca-34522d75050c` (Fragmentation
 		// Heavies, 2026-01-28) : l utilisateur a regarde le film et confirme le Scorpion.
 		// C est cette derniere etape qui tranche — la correlation, seule, ne suffisait pas.
-		damagetag.ClassVehicule: {91, 50},
+		damagetag.ClassVehicule: {91, 53}, // LOCAL-CHANGE (I08): 50 -> 53, killicon_porteur_test.go
 		// OBJET_EXPLOSIF ENTRE DANS LA TABLE LE 2026-08-27, et c est une DECISION, pas une
 		// derive : les quatre bobines ont chacune leur vignette dans l atlas (42 Shock,
 		// 43 Blast, 44 UNSC fusion, 45 Plasma, passe humaine du 2026-08-09). Ce qui les

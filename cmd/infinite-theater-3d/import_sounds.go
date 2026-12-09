@@ -60,7 +60,9 @@ func runImportSounds(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := store.New(dataDir)
+	// The match store is not touched here; it is still resolved (IT3D_MATCHES_DIR) so opening
+	// the store does not create a stray matches folder in the data directory.
+	root, err := openStore(dataDir, "")
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { fixtureClips } from '../test/spartanClips'
 import { spartanSkeleton } from '../test/spartanSkeleton'
 import type { Dress } from './armory3d'
+import { packAtlas } from './bakedLight'
+import { BakedLight } from './bakedLightShader'
+import { BODY_CENTER } from './body3d'
+import { probeSlotOf } from './probeAtlas3d'
 import { registerSpartanClips } from './clips3d'
 import { Corpses3d, type Corpse } from './corpses3d'
 import { fallSeconds } from './fall3d'
@@ -58,6 +62,30 @@ describe('Corpses3d', () => {
     expect(Math.abs(flat.x - corpse.at.x)).toBeLessThan(0.1)
   })
 
+  it('reports the drawn body pelvis for its own fall only, kept once the body is not drawn, and hides its head on request', () => {
+    const parent = new THREE.Group()
+    const pool = new Corpses3d(parent)
+    const source = animatedSource()
+    pool.begin(source)
+    pool.add(corpse, fallSeconds('shot') + 1, RED, 'red', null, null, true)
+    pool.end()
+    const center = pool.centerOf('red', corpse, new THREE.Vector3())
+    expect(center).not.toBeNull()
+    expect(center!.distanceTo(corpse.at)).toBeLessThan(1.5)
+    expect(pool.centerOf('red', { ...corpse }, new THREE.Vector3())).toBeNull()
+    // A frame where no death draws the body: the center stays where it was last drawn.
+    pool.begin(source)
+    pool.end()
+    expect(pool.centerOf('red', corpse, new THREE.Vector3())?.toArray()).toEqual(center!.toArray())
+    let head: THREE.Object3D | undefined
+    parent.traverse((o) => { if (o.name === 'b_head') head = o })
+    if (head) expect(head.scale.x).toBeLessThan(0.01)
+    pool.begin(source)
+    pool.add(corpse, fallSeconds('shot') + 1, RED, 'red')
+    pool.end()
+    if (head) expect(head.scale.x).toBe(1)
+  })
+
   it('reuses its copies, hides the ones no death claims, releases everything with a new source', () => {
     const parent = new THREE.Group()
     const pool = new Corpses3d(parent)
@@ -78,6 +106,29 @@ describe('Corpses3d', () => {
     pool.add(corpse, 0.2, RED, 'red')
     expect(parent.children).toHaveLength(0)
     pool.dispose()
+  })
+
+  it('a body takes the reflection a living player takes, asked at its feet plus BODY_CENTER', () => {
+    const { source } = skinnedSource()
+    const light = new BakedLight([], packAtlas([]), 1)
+    const atlas = new THREE.DataTexture(new Uint8Array(4), 1, 1)
+    const level = new THREE.DataTexture(new Uint8Array(4), 1, 1)
+    const asked: THREE.Vector3[] = []
+    const parent = new THREE.Group()
+    const pool = new Corpses3d(parent, (p) => { asked.push(p.clone()); return { probe: level, intensity: 1, level: true, atlas: { texture: atlas, slot: 4 } } }, light)
+    pool.begin(source)
+    pool.add({ ...corpse, kind: 'shot' }, fallSeconds('shot') + 1, RED, 'red|v', null, idleBake())
+    pool.end()
+    expect(asked.at(-1)?.toArray()).toEqual([2, 1 + BODY_CENTER, 3])
+    const materials: THREE.MeshStandardMaterial[] = []
+    only(parent).traverse((o) => o instanceof THREE.SkinnedMesh && materials.push(o.material as THREE.MeshStandardMaterial))
+    expect(materials.length).toBeGreaterThan(0)
+    for (const m of materials) {
+      expect(m.envMap).toBe(atlas)
+      expect(probeSlotOf(m).value).toBe(4)
+    }
+    pool.dispose()
+    light.dispose()
   })
 
   describe('victim\'s outfit', () => {

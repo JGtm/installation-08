@@ -8,8 +8,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { MatchSummary, RemoteMatch } from '../lib/api/standalone'
 import {
+  matchIdIn,
   GAMERTAG_STORAGE_KEY,
   listCaption,
+  searchIntent,
   loadSavedGamertag,
   normalizeGamertag,
   saveGamertag,
@@ -66,7 +68,7 @@ describe('saved gamertag', () => {
 
 describe('listCaption', () => {
   it('names whose matches are shown', () => {
-    expect(listCaption(null)).toBe('My matches')
+    expect(listCaption(null)).toBe('')
     expect(listCaption('Other Player')).toBe("Other Player's matches")
   })
 })
@@ -92,5 +94,27 @@ describe('searchedRows', () => {
   it('falls back to a remote row when the stored summary is not loaded', () => {
     const rows = searchedRows([], remote, new Set(['a']))
     expect(rows.map((r) => r.kind)).toEqual(['remote', 'remote'])
+  })
+})
+
+describe('matchIdIn', () => {
+  it('finds a bare match ID, lowercased', () => {
+    expect(matchIdIn(' BD9DF979-7D5A-4A5C-B3C7-94C30B4369DD ')).toBe('bd9df979-7d5a-4a5c-b3c7-94c30b4369dd')
+  })
+  it('finds the ID inside a pasted link', () => {
+    expect(matchIdIn('https://www.halowaypoint.com/halo-infinite/players/x/matches/8d82db79-9ae7-4bae-9b51-21be307ab4a6'))
+      .toBe('8d82db79-9ae7-4bae-9b51-21be307ab4a6')
+  })
+  it('is null for a gamertag', () => {
+    expect(matchIdIn('TasteThePainbow')).toBeNull()
+  })
+})
+
+describe('searchIntent', () => {
+  it('opens a match ID, searches a gamertag, and refuses the rest', () => {
+    expect(searchIntent(' 0DD0A1B2-0000-4000-8000-00000000abcd ')).toEqual({ kind: 'match', id: '0dd0a1b2-0000-4000-8000-00000000abcd' })
+    expect(searchIntent('  Taste  The Pain ')).toEqual({ kind: 'gamertag', gamertag: 'Taste The Pain' })
+    expect(searchIntent('')).toEqual({ kind: 'invalid' })
+    expect(searchIntent('a gamertag far too long')).toEqual({ kind: 'invalid' })
   })
 })

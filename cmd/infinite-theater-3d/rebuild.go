@@ -16,6 +16,7 @@ func runRebuild(args []string) error {
 	id := args[0]
 	fs := flag.NewFlagSet("rebuild", flag.ContinueOnError)
 	data := fs.String("data", "", dataDirHelp)
+	matches := fs.String("matches", "", matchesDirHelp)
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -26,7 +27,7 @@ func runRebuild(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := store.New(dir)
+	root, err := openStore(dir, *matches)
 	if err != nil {
 		return err
 	}

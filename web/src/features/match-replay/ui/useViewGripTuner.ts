@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * useViewGripTuner — keyboard tuning of the first-person weapon grip (viewGrip3d), on the dev
- * machine only and in first person: each step moves the held model's grip on the followed
+ * useViewGripTuner — keyboard tuning of the first-person weapon grip (viewGrip3d), in every onyx
+ * build (packaged included) and in first person: each step moves the held model's grip on the followed
  * player, and renders the table line to copy back into the code, copied to the clipboard
  * (useCopyToClipboard) and logged. The animated rig (rig: true) has its own table
  * (`RIG_GRIPS`): the line then renders the block of ALL its already-tuned weapons, sorted by key.
@@ -23,7 +23,7 @@ export function useViewGripTuner(sceneRef: RefObject<ReplayScene3d | null>, enab
   const [line, setLine] = useState<string | null>(null)
   const { copy, copied } = useCopyToClipboard()
   useEffect(() => {
-    if (!import.meta.env.DEV || !enabled) return
+    if (!enabled) return
     const names = new Map<string, string>()
     function onKeyDown(e: KeyboardEvent) {
       if (!e.altKey || e.ctrlKey || e.metaKey || isTypingTarget(e.target)) return

@@ -18,7 +18,20 @@
 import * as THREE from 'three'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { installEmissionMarks } from './emissionMark3d'
+import { installFirstDrawWatch } from './firstDraws3d'
+import { installGpuHeartbeat } from './gpuHeartbeat3d'
+import { installGpuRecovery } from './gpuRecovery3d'
 import { createKtx2Loader } from './ktx2Textures3d'
+import { installLateLinkWatch } from './lateLinks3d'
+import { disposeSessionPmrem, prewarmSessionPrograms } from './sessionPmrem3d'
+import { installTextureUnitGuard } from './textureUnitGuard3d'
+
+declare global {
+  interface Window {
+    /** Live switch: three's per-program shader error check (`renderer.debug.checkShaderErrors`). */
+    __it3dShaderChecks?: boolean
+  }
+}
 
 let renderer: THREE.WebGLRenderer | null = null
 let ktx2: KTX2Loader | null = null
@@ -28,10 +41,44 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
   if (!renderer) {
     // Before any program is compiled: three caches built-in programs by parameters, not source.
     installEmissionMarks()
-    renderer = new THREE.WebGLRenderer({ antialias: true })
+    installTextureUnitGuard()
+    // A stencil, for the pickup outline drawn outside its item's pixels (`itemOutline3d`), when the
+    // scene draws straight to the screen.
+    renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    // A lost context (the GPU process reset, or memory ran out) leaves the canvas empty and the page
+    // behind it showed through as a white view (the "Origin whiteout", 2026-12-02). The canvas is
+    // black under its own pixels. three keeps the context restorable (its own listener calls
+    // preventDefault); `gpuRecovery3d` covers the page at the loss and reloads the match at the
+    // restore, back where it was, instead of three relinking every program inside frozen frames.
+    renderer.domElement.style.background = '#000'
+    installGpuRecovery(renderer)
+    installGpuHeartbeat()
     renderer.info.autoReset = false
+    // three's shader error check reads each new program's link status and info log on first use,
+    // a synchronous wait on the compile (3% of the main thread in the 2026-11-29 cold Streets
+    // profile). On in dev, or live while `window.__it3dShaderChecks === true` (read at each compile);
+    // a live check can still find failed programs by their LINK_STATUS without it.
+    Object.defineProperty(renderer.debug, 'checkShaderErrors', {
+      configurable: true,
+      get: () => import.meta.env.DEV || window.__it3dShaderChecks === true,
+      set: () => {},
+    })
+    // Every program a draw links instead of a compile, recorded as `window.__it3dLateLinks` (a stall
+    // the viewer sees once the match shows; `theater.mjs readycheck` fails on those).
+    installLateLinkWatch(renderer)
+    // With diagnostics on, every draw in a state not drawn before is timed once the match shows
+    // (`window.__it3dFirstDraws`: the D3D executables ANGLE builds at a first draw). Off until the
+    // freeze watch switches it on.
+    installFirstDrawWatch(renderer)
+    // The one-time programs of every map's probe capture start linking now, while the map downloads.
+    prewarmSessionPrograms(renderer)
   }
+  return renderer
+}
+
+/** peekSessionRenderer: the session's renderer if one was made, without making one (a report's reader). */
+export function peekSessionRenderer(): THREE.WebGLRenderer | null {
   return renderer
 }
 
@@ -62,6 +109,7 @@ export function detachRenderer(): void {
 export function disposeSessionRenderer(): void {
   ktx2?.dispose()
   ktx2 = null
+  if (renderer) disposeSessionPmrem(renderer)
   renderer?.dispose()
   renderer?.domElement.remove()
   renderer = null

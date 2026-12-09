@@ -119,10 +119,13 @@ func TestNaissanceTropLoinDeSonAuteurReplieSurLeBiped(t *testing.T) {
 	}
 }
 
+// LOCAL-CHANGE (infinite-theater-3d): the throw is published on the birth nearest in time and says
+// so (GrenadeSrcProjectileNearest); it used to be dropped (docs/EVENT-DROPS.md, D3).
 func TestSansAuteurDeuxCandidatesSAbstient(t *testing.T) {
 	// SANS le biped de l'auteur, rien ne departage deux naissances simultanees. Une seule
 	// candidate reste une lecture (cf. TestGrenadePlacedFromProjectileWithoutBridge) ;
-	// plusieurs sont un tirage au sort, et le lancer n'est pas publie.
+	// plusieurs ne tranchent rien : le lancer est publie sur la plus proche dans le temps, et
+	// sa source le dit.
 	throws := []grammar.GrenadeThrow{
 		{TimestampUS: 2_000_000, FilmIndex: 3, TypeID: grammar.GrenadeFragmentation},
 	}
@@ -131,10 +134,10 @@ func TestSansAuteurDeuxCandidatesSAbstient(t *testing.T) {
 		grenNaissance(12, 2_040_000, -19.7, 0.1),
 	}
 	gren, cov := buildGrenades(nil, throws, 1_000_000, 100_000, occupantsPlats(nil), proj, nil)
-	if len(gren) != 0 {
-		t.Fatalf("sans auteur et avec deux candidates, le lancer ne doit PAS etre publie : %+v", gren)
+	if len(gren) != 1 || gren[0].Src != GrenadeSrcProjectileNearest || gren[0].X != 40.4 {
+		t.Fatalf("the throw must be published on the nearest birth and flagged: %+v", gren)
 	}
-	if !cov.Balanced() || cov.NoSlot != 1 {
-		t.Errorf("le refus doit etre COMPTE (noSlot=1), obtenu %+v", cov)
+	if !cov.Balanced() || cov.NoSlot != 0 || cov.Attached != 1 {
+		t.Errorf("coverage = %+v", cov)
 	}
 }

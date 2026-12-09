@@ -53,6 +53,7 @@ func actionDuMessage(ts uint64, m lecture.MessageDAction) types.FilmActionMessag
 			out.Other, out.HasOther = vieDeReference(domaines[1], m.Ref[1], m.Gen[1]), true
 		}
 		out.Source, out.HasSource = m.Source, m.ADrapeau(lecture.ActionSourceLue)
+		out.Modifier, out.HasModifier = m.Modificateur() // LOCAL-CHANGE (infinite-theater-3d)
 	}
 	return out
 }

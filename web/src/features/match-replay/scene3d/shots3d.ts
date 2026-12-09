@@ -28,6 +28,9 @@
  * `shockLook: 'game'` with the game's own firing, flight and impact effects read from the weapon
  * library (`gameShotEffects3d`), in place of the spray, beams and spark (the flash light stays: the
  * firing effect's own light is not read); while the library has no shot for the weapon, the beams.
+ * The game look is also the default when the library draws the weapon's firing beam (the Shock
+ * Rifle's beam generator, db4e7b09: `GameShotEffects.drawsBeam`); without it, each round draws the
+ * arc look's bolt as a stand-in (`standInBeam`).
  * The game look draws a burst weapon's trigger pull as its tag's rounds (the Shock Rifle: three, 1/60 s
  * apart), each from its own fire instant, landing on the player its damage names (`shockBurst3d`,
  * `shockBurstTargets3d`), the film's records of the pull's later rounds giving their aim.
@@ -45,7 +48,9 @@
  * The entire shot line (from muzzle to wall, held for the 2D's persistence) is an analysis aid
  * (`aids3d.shotLines`), off by default: the game does not show it.
  */
+import { drawOnce } from './singlePass3d'
 import * as THREE from 'three'
+
 
 import type { ShotFamily } from '../layers/shotEffects'
 import type { ShotFxEntry } from '../model/shotFx'
@@ -57,11 +62,14 @@ import { newClipMix, type ClipMix } from './clipSample3d'
 import { petalGeometry } from './flash3d'
 import { heldWeaponAt } from './heldWeapon3d'
 import { Motion3d } from './motion3d'
+import { catchUpBounded } from './particleGenerators3d'
 import { MuzzleProbe, muzzleOfModel, viewMuzzle } from './muzzle3d'
-import { burstSpec, GameShotEffects } from './gameShotEffects3d'
+import { burstSpec, flightDrawn, GameShotEffects } from './gameShotEffects3d'
 import { aimAt } from './shockBurst3d'
 import { buildBursts, type BurstShots } from './shockBurstTargets3d'
-import { flashPetals, muzzleFlashSite, muzzleFlashStrength, rigFlashSite, type FlashPetal } from './muzzleFlash3d'
+import { flashPetals, mountFlashSite, muzzleFlashSite, muzzleFlashStrength, MUZZLE_FLASH_SECONDS, rigFlashSite, type FlashPetal } from './muzzleFlash3d'
+import { vehicleShotMount, type VehicleMuzzles } from './vehicleMuzzle3d'
+import { vehicleSize3d } from './vehicles3dModel'
 import { newRecoil, type Recoil } from './recoil3d'
 import { recoilPoint } from './recoilPose3d'
 import { boltEndAge, boltPath, boltTrail, spreadDirections, SPREAD_BOUNCE_RANGE, SPREAD_RANGE, SPREAD_SPEED, SPREAD_TRAIL, type BoltPath } from './spreadShots3d'
@@ -93,13 +101,11 @@ const TRACER_RANGE = 80
 const TRACER_RADIUS = 0.0004
 // The fallback muzzle sits a little in front of the body, at the end of the weapon.
 const MUZZLE_FORWARD = 0.3
-// The flash's spray: the weapon's tint mixed with white; and a brief light that lights the
-// shooter and nearby scenery.
+// The flash's spray: the weapon's tint mixed with white. A shot's light is only the game's own, its
+// firing effect's cheap lights (gldf, `shotLights3d`): a weapon whose data has none draws none.
 const PETAL_CORE_MIX = 0.3
 // The camera's weapon spray is drawn after the rest of the scene.
 const VIEW_FLASH_ORDER = 10
-export const MUZZLE_LIGHT = 2.5
-const MUZZLE_LIGHT_RANGE = 2.5
 export const IMPACT_SECONDS = 0.12
 const IMPACT_RADIUS = 0.012
 // The bullet's white, mixed into the weapon's tint: a hot streak, not a neon of the pure color.
@@ -108,10 +114,26 @@ const CORE_MIX = 0.5
 // saturated bolt, so only a touch of the white core goes in.
 const ENERGY_CORE_MIX = 0.1
 const CAPACITY = 512
+/** Wall ms a screen frame gives new shot paths after a seek (newest first, one at least). */
+const SHOT_PATH_MS = 3
 // The arc look's batches: a 30 u bolt is 128 pieces, its 32 forks 8 each, the impact 16 (~400
 // a shot): room for ten shots alive at once.
 const ARC_CAPACITY = 4096
 const WHITE = new THREE.Color(1, 1, 1)
+
+/**
+ * arcPools: the arc look's core and glow batches. Made at load whatever the current look, empty
+ * until the look draws: their pools are `warmDrawn` (`InstancePool`), so the warm-up links and
+ * draws them and switching to the arc look later links nothing (CLAUDE.md, "Variants count too").
+ */
+export function arcPools(parent: THREE.Object3D): { core: SegmentPool; glow: SegmentPool } {
+  const core = widenedMaterial(ARC_CORE_MIN_PX)
+  const glow = widenedMaterial(ARC_GLOW_MIN_PX)
+  const arcs = { core: new SegmentPool(parent, core.material, ARC_CAPACITY), glow: new SegmentPool(parent, glow.material, ARC_CAPACITY) }
+  core.attach(arcs.core.mesh)
+  glow.attach(arcs.glow.mesh)
+  return arcs
+}
 // 1st-person shot scratch buffers: the camera frame is rotated into the aim, no shot allocates.
 const VIEW_UP = new THREE.Vector3(0, 1, 0)
 const VIEW_Q = new THREE.Quaternion()
@@ -152,6 +174,8 @@ interface ShotPath {
   hit: boolean
   /** The flight's length, in units. */
   length: number
+  /** The flight leaves a vehicle's chassis marker (`vehicleMuzzle3d`): the muzzle flash draws there. */
+  mounted?: boolean
 }
 
 /**
@@ -212,6 +236,35 @@ export function scopedNoSpray(firstPerson: boolean, scopeMounted: boolean): bool
 }
 
 /**
+ * mergeShotsByTime: `sorted` (by time, a stable sort of the list it came from) with `added` (later
+ * in that list) merged in, as a stable sort of the whole grown list would order them: the added
+ * entries sorted among themselves, each placed after every old entry of the same time. `lives`
+ * (per sorted entry) follows its entries; the added ones' are NaN (not read yet).
+ */
+export function mergeShotsByTime<T extends { time: number }>(
+  sorted: readonly T[],
+  lives: ArrayLike<number>,
+  added: readonly T[],
+) {
+  const fresh = [...added].sort((p, q) => p.time - q.time)
+  const out: T[] = new Array(sorted.length + fresh.length)
+  const outLives = new Float64Array(out.length)
+  let i = 0
+  let j = 0
+  for (let k = 0; k < out.length; k++) {
+    if (j >= fresh.length || (i < sorted.length && sorted[i].time <= fresh[j].time)) {
+      out[k] = sorted[i]
+      outLives[k] = i < lives.length ? lives[i] : NaN
+      i++
+    } else {
+      out[k] = fresh[j++]
+      outLives[k] = NaN
+    }
+  }
+  return { sorted: out, lives: outLives }
+}
+
+/**
  * What a shot says of its drawing: the shot, its family, its line's persistence (s, negative:
  * off), and whether the camera is the shooter (1st person).
  */
@@ -223,6 +276,10 @@ interface ShotLook {
 }
 
 export class Shots3dLayer implements ActionLayer3d {
+  /** The vehicles layer's chassis markers (a vehicle shot's muzzle), null without one. */
+  private readonly vehicles: VehicleMuzzles | null
+  /** Vehicle shots' flights from their chassis markers, once the vehicle's model is loaded. */
+  private readonly mountPaths = new Map<ShotFxEntry, ShotPath | null>()
   private readonly tracers: SegmentPool
   private readonly lines: SegmentPool
   private readonly dots: InstancePool
@@ -230,8 +287,8 @@ export class Shots3dLayer implements ActionLayer3d {
   /** The camera's weapon spray: over the weapon, whose body hides the muzzle from the eye. */
   private readonly viewPetals: InstancePool
   private pools: readonly { begin(): void; end(): void; dispose(): void }[]
-  /** The arc look's core and glow batches (`arcPools`), null until a script asks for it. */
-  private arcs: { core: SegmentPool; glow: SegmentPool } | null = null
+  /** The arc look's core and glow batches, made at load whatever the look (`arcPools`). */
+  private readonly arcs: { core: SegmentPool; glow: SegmentPool }
   /** The game look's effects (`gameShotEffects3d`), made on its first use. */
   private game: GameShotEffects | null = null
   private readonly lineInk = new THREE.Color()
@@ -248,9 +305,9 @@ export class Shots3dLayer implements ActionLayer3d {
   /** Each shot's held weapon (id), read once. */
   private readonly held = new Map<ShotFxEntry, string | null>()
   private readonly probe = new MuzzleProbe()
-  private readonly recoil: ShooterRecoil
+  private recoil: ShooterRecoil
   private readonly kick = newRecoil()
-  private readonly motion: Motion3d
+  private motion: Motion3d
   private readonly mix = newClipMix()
   private slotXuid: Map<number, string | null> | null = null
   /** The game look's pulls by shot record (`burstOf`), built once per shot list. */
@@ -267,8 +324,9 @@ export class Shots3dLayer implements ActionLayer3d {
   private readonly burst: FlashPetal[] = []
   private readonly ctx: ActionContext
 
-  constructor(ctx: ActionContext) {
+  constructor(ctx: ActionContext, vehicles?: VehicleMuzzles) {
     this.ctx = ctx
+    this.vehicles = vehicles ?? null
     this.recoil = new ShooterRecoil(ctx.doc, () => ctx.inputs())
     this.motion = new Motion3d(ctx, (slot, frame) => heldWeaponAt(ctx.doc, slot, Math.floor(frame), ctx.inputs().locale))
     const glow = () => new THREE.MeshBasicMaterial({
@@ -284,6 +342,7 @@ export class Shots3dLayer implements ActionLayer3d {
     const petal = glow()
     petal.vertexColors = true
     petal.side = THREE.DoubleSide
+    drawOnce(petal)
     this.petals = new InstancePool(ctx.root, petalGeometry(), petal, CAPACITY)
     // In 1st person the barrel points straight ahead of the eye: the weapon's body hides its
     // muzzle. The spray draws in front (as the game draws the weapon and its effects apart);
@@ -292,7 +351,8 @@ export class Shots3dLayer implements ActionLayer3d {
     overWeapon.depthTest = false
     this.viewPetals = new InstancePool(ctx.root, petalGeometry(), overWeapon, CAPACITY)
     this.viewPetals.mesh.renderOrder = VIEW_FLASH_ORDER
-    this.pools = [this.tracers, this.lines, this.dots, this.petals, this.viewPetals]
+    this.arcs = arcPools(ctx.root)
+    this.pools = [this.tracers, this.lines, this.dots, this.petals, this.viewPetals, this.arcs.core, this.arcs.glow]
   }
 
   update(frame: number): void {
@@ -307,16 +367,35 @@ export class Shots3dLayer implements ActionLayer3d {
       const firstPerson = this.ctx.firstPersonSlot(frame)
       const hold = inputs.aids.shotLines ? inputs.shotHoldFrames / fps : -1
       // The game look's impact outlives the other shots' life (its surface event alone is 1.75 s).
-      const gameLife = this.ctx.scriptShockLook?.() === 'game' ? this.gameEffects().lifeSeconds() : 0
+      // So does a projectile's (its flight to range at its own velocity, then its impact).
+      const gameLife = this.gameEffects().lifeSeconds()
       const window = Math.max(LIFE_SECONDS, hold, gameLife) * fps
-      for (let i = firstFrom(this.sorted, (e) => e.time, frame - window); i < this.sorted.length; i++) {
+      // After a seek every shot of the new window needs its path at once (a ray through the map
+      // each, 130-230 ms on a Streets seek, 2026-11-29). On the screen, newest first, new paths are
+      // computed for at most SHOT_PATH_MS a frame (one at least); the others draw from the next
+      // frames on. The export and the first draw compute them all (`catchUpBounded`).
+      const until = catchUpBounded() ? performance.now() + SHOT_PATH_MS : Number.POSITIVE_INFINITY
+      let fresh = 0
+      const first = firstFrom(this.sorted, (e) => e.time, frame - window)
+      let last = first - 1
+      while (last + 1 < this.sorted.length && this.sorted[last + 1].time <= frame) last++
+      if (this.livesOf !== gameLife) {
+        this.lives.fill(NaN)
+        this.livesOf = gameLife
+      }
+      for (let i = last; i >= first; i--) {
         const e = this.sorted[i]
-        if (e.time > frame) break
+        // Past its own weapon's life (the window is the longest weapon's): nothing left to draw.
+        if (frame - e.time > Math.max(this.lifeOf(i, e), hold) * fps) continue
         const fp = e.slot === firstPerson
+        if (!this.hasPath(e, fp)) {
+          if (fresh > 0 && performance.now() >= until) continue
+          fresh++
+        }
         const path = this.pathOf(e, fp)
+        if (!path) continue
         const mix = e.tint === 'kinetic' || !fx.tint[e.tint] ? CORE_MIX : ENERGY_CORE_MIX
         const tint = this.c.copy(this.ctx.ink.of(fx.tint[e.tint] || fx.core)).lerp(core, mix)
-        if (!path) continue
         const before = drawRecorder.adds
         this.draw(path, (frame - e.time) / fps, tint, core, { e, fam: e.fam, hold, view: fp })
         if (drawRecorder.on && e.index !== undefined && drawRecorder.adds > before) drawRecorder.mark(ledgerId.shot(e.index), `shots3d/${flightForm(e.fam)}`)
@@ -327,6 +406,31 @@ export class Shots3dLayer implements ActionLayer3d {
 
   dispose(): void {
     for (const pool of this.pools) pool.dispose()
+  }
+
+  /** Per sorted shot, its life (`lifeOf`, seconds; NaN: not read yet), for the game table's life `livesOf`. */
+  private lives = new Float64Array(0)
+  private livesOf = -1
+
+  /**
+   * lifeOf: how long sorted shot `i` (`e`) can draw anything, the shot line's hold aside (seconds),
+   * read once per shot. A tracer or a bolt: its spray, its own flight to range and spark, and its
+   * weapon's game effects (`GameShotEffects.shotLife`: firing, flight, impact; its firing light).
+   * A beam or a spread shot keeps the layer's whole window (their looks' lives are not bounded here).
+   */
+  private lifeOf(i: number, e: ShotFxEntry): number {
+    let life = this.lives[i]
+    if (Number.isNaN(life)) {
+      const form = flightForm(e.fam)
+      if (form === 'beam' || form === 'spread') life = Number.POSITIVE_INFINITY
+      else {
+        const speed = BOLT_SPEED[e.fam] ?? TRACER_SPEED
+        const own = (TRACER_RANGE + TRACER_LENGTH) / speed + IMPACT_SECONDS
+        life = Math.max(MUZZLE_FLASH_SECONDS, own, this.gameEffects().shotLife(this.modelKeyOf(this.weaponOf(e))) ?? 0)
+      }
+      this.lives[i] = life
+    }
+    return life
   }
 
   /**
@@ -340,8 +444,21 @@ export class Shots3dLayer implements ActionLayer3d {
   }
 
   private reindex(shotFx: readonly ShotFxEntry[]): void {
+    const before = this.source
     this.source = shotFx
+    // The live path: a list that grew by appends (the old entries, the same objects, in the same
+    // places) has only its new entries sorted and merged in; every shot's path, weapon and life
+    // stay. Anything else (an earlier entry changed or gone) is a new list: sorted whole.
+    if (before && shotFx.length >= before.length && before.every((e, i) => shotFx[i] === e)) {
+      const merged = mergeShotsByTime(this.sorted, this.lives, shotFx.slice(before.length))
+      this.sorted = merged.sorted
+      this.lives = merged.lives
+      // A new round may join an earlier pull (`buildBursts` pairs a pull's rounds): read again on use.
+      this.bursts = null
+      return
+    }
     this.sorted = [...shotFx].sort((p, q) => p.time - q.time)
+    this.lives = new Float64Array(this.sorted.length).fill(NaN)
     this.paths.clear()
     this.fromMuzzle.clear()
     this.fromView.clear()
@@ -355,11 +472,24 @@ export class Shots3dLayer implements ActionLayer3d {
    * drawer asks for it (`hold` in seconds, negative: off).
    */
   private draw(path: ShotPath, age: number, tint: THREE.Color, core: THREE.Color, shot: ShotLook): void {
-    // The game look draws the shock shot's firing effect in place of the spray (the light stays).
-    const game = flightForm(shot.fam) === 'beam' && path.to !== null && this.gameShot(shot)
+    // The game look draws the shot's firing effect in place of the spray: a shock shot's (`gameShot`),
+    // and any shot whose weapon's firing effect draws a beam (`beamWeapon`: the Sentinel Beam, family
+    // `light`, whose 60/s burst shots flew as a 0.4 mm tracer).
+    const game = path.to !== null && (flightForm(shot.fam) === 'beam' ? this.gameShot(shot) : this.beamWeapon(shot))
+    // A bolt or a tracer whose projectile carries a flight effect the view draws flies as the game
+    // draws it (`drawProjectileGame`); the others keep this layer's own look.
+    const projectile = !game && path.to !== null && this.projectileGame(shot)
     const k = muzzleFlashStrength(age)
-    if (k > 0) this.flash(path, k, tint, core, shot, !game)
+    if (k > 0) this.flash(path, k, tint, core, shot, !game && !projectile)
+    // A shot this layer stages itself still takes its weapon's own firing light (gldf), when its data
+    // has one; the game look's shots draw theirs with their firing effect.
+    if (!game && !projectile) this.firingLight(path, age, shot)
     if (!path.to) return
+    if (projectile) {
+      if (shotLineShown(age, shot.hold)) this.lines.add(path.from, path.to, LINE_RADIUS, this.lineInk.copy(tint).multiplyScalar(LINE_DIM))
+      this.drawProjectileGame(path, path.to, age, shot)
+      return
+    }
     if (game) {
       if (shotLineShown(age, shot.hold)) this.lines.add(path.from, path.to, LINE_RADIUS, this.lineInk.copy(tint).multiplyScalar(LINE_DIM))
       const burst = this.burstOf(shot.e)
@@ -373,6 +503,9 @@ export class Shots3dLayer implements ActionLayer3d {
       return
     }
     if (shotLineShown(age, shot.hold)) this.lines.add(path.from, path.to, LINE_RADIUS, this.lineInk.copy(tint).multiplyScalar(LINE_DIM))
+    // A shot whose projectile flight the film publishes and whose proj carries flight effects flies
+    // as the game draws it on that flight (`Flights3dLayer`, `drawShotFlight`): no stand-in here.
+    if (this.flightPublished(shot)) return
     if (flightForm(shot.fam) === 'spread') {
       this.drawSpread(path, path.to, age, tint)
       return
@@ -463,7 +596,7 @@ export class Shots3dLayer implements ActionLayer3d {
    * and a dim glow in their own batches, which never thin below their minimum on-screen width.
    */
   private drawShockArc(path: ShotPath, to: THREE.Vector3, age: number, tint: THREE.Color, shot: ShotLook, seed = shot.e.seed): void {
-    const arcs = this.arcPools()
+    const arcs = this.arcs
     const fade = beamFade(age, SHOCK_BEAM_SECONDS)
     if (fade > 0) for (const s of shockArcStrokes(path.from, to, seed, shockJitterBucket(age))) this.arcStroke(arcs, s, fade, tint)
     if (path.hit && path.length > 1e-6) {
@@ -509,11 +642,92 @@ export class Shots3dLayer implements ActionLayer3d {
     }
   }
 
-  /** gameShot: the shock shot draws the game look (`shockLook: 'game'` and a library shot for its weapon). */
+  /**
+   * gameShot: the shock shot draws the game look: a library shot for its weapon, and `shockLook:
+   * 'game'`, or the default look when the library draws the weapon's beam (`drawsBeam`: the Shock
+   * Rifle's firing beam generator, db4e7b09), which this layer's own beam look stood in for. The
+   * arc look stays the arc look.
+   */
   private gameShot(shot: ShotLook): boolean {
-    if (this.ctx.scriptShockLook?.() !== 'game') return false
-    const held = this.heldOf(shot.e)
-    return this.gameEffects().has(held ? weaponModelKey(held) : null)
+    const look = this.ctx.scriptShockLook?.() ?? 'beam'
+    if (look === 'arc') return false
+    const held = this.weaponOf(shot.e)
+    const key = this.modelKeyOf(held)
+    const game = this.gameEffects()
+    return game.has(key) && (look === 'game' || game.drawsBeam(key))
+  }
+
+  /**
+   * beamWeapon: a shot of another family than `shock` draws the game look when its weapon's firing
+   * effect draws a beam (`GameShotEffects.drawsBeam`): the Sentinel Beam's 47e3fdc4 (b3afcad4,
+   * 5d7a9098), from the muzzle to where the shot ends.
+   */
+  private beamWeapon(shot: ShotLook): boolean {
+    const held = this.weaponOf(shot.e)
+    const key = this.modelKeyOf(held)
+    const game = this.gameEffects()
+    return game.has(key) && game.drawsBeam(key)
+  }
+
+  /**
+   * projectileGame: a bolt or tracer shot draws the game look: its weapon's projectile carries a
+   * flight effect the view draws (`GameShotEffects.drawsFlight`). The spread keeps its own look (its
+   * bolts are traced apart).
+   */
+  private projectileGame(shot: ShotLook): boolean {
+    const form = flightForm(shot.fam)
+    if (form !== 'bolt' && form !== 'tracer') return false
+    const held = this.weaponOf(shot.e)
+    return this.gameEffects().drawsFlight(this.modelKeyOf(held))
+  }
+
+  /**
+   * drawProjectileGame : a projectile shot as the game draws it (`gameShotEffects3d`): the barrel's
+   * firing effect, the projectile's flight effects at its initial velocity along the shot's aim, its
+   * impact where it hits the scenery.
+   */
+  private drawProjectileGame(path: ShotPath, to: THREE.Vector3, age: number, shot: ShotLook): void {
+    const held = this.weaponOf(shot.e)
+    const key = this.modelKeyOf(held)
+    if (!key || path.length <= 1e-6) return
+    const dir = this.b.subVectors(to, path.from).divideScalar(path.length)
+    const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
+    // A weapon whose projectile the film blows up (its label's `impact`: the Cindershot, the Hydra)
+    // has its blast played by the flights layer at the film's detonation point.
+    // A shot whose projectile flight the film publishes carries its flight effects on that flight
+    // (`Flights3dLayer`, `drawShotFlight`), not along the aim.
+    if (!this.published) this.published = new Set(this.ctx.doc.projectiles.flatMap((p) => (p.shot !== undefined && p.shot !== null ? [p.shot] : [])))
+    const flightElsewhere = shot.e.index !== undefined && this.published.has(shot.e.index)
+    // A vehicle weapon has no label: a published flight's blast is the flights layer's, at the
+    // film's detonation point (`drawWeaponDetonation`).
+    const vehicleWeapon = shot.e.vehicleShot?.weaponSource === 'vehicle'
+    const blastElsewhere = !!(held && this.ctx.doc.weaponLabels?.[held]?.impact) || (vehicleWeapon && flightElsewhere)
+    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age, blastElsewhere, flightElsewhere })
+  }
+
+  /** The shot indices whose projectile flight the film publishes (`doc.projectiles[].shot`), made on first use. */
+  private published: Set<number> | null = null
+
+  /** flightPublished: shot's projectile flight is in the film and its weapon's proj carries flight effects (`hasShotFlight`). */
+  private flightPublished(shot: ShotLook): boolean {
+    if (shot.e.index === undefined) return false
+    if (!this.published) this.published = new Set(this.ctx.doc.projectiles.flatMap((p) => (p.shot !== undefined && p.shot !== null ? [p.shot] : [])))
+    if (!this.published.has(shot.e.index)) return false
+    const held = this.weaponOf(shot.e)
+    const key = this.modelKeyOf(held)
+    const game = this.gameEffects()
+    // Or its proj's render model (schema 79), which the flights layer flies.
+    return game.hasShotFlight(key) || !!game.shotModelKey(key)
+  }
+
+  /** firingLight: the held weapon's firing effect lights alone (`GameShotEffects.firingLights`). */
+  private firingLight(path: ShotPath, age: number, shot: ShotLook): void {
+    const held = this.weaponOf(shot.e)
+    const key = this.modelKeyOf(held)
+    if (!key) return
+    const dir = path.to && path.length > 1e-6 ? this.b.subVectors(path.to, path.from).divideScalar(path.length) : this.b.set(0, 0, 0)
+    const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
+    this.gameEffects().firingLights({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age })
   }
 
   /**
@@ -521,12 +735,32 @@ export class Shots3dLayer implements ActionLayer3d {
    * effect, the projectile's flight effect along the shot's aim, the impact effect where it hits.
    */
   private drawShockGame(path: ShotPath, to: THREE.Vector3, age: number, shot: ShotLook): void {
-    const held = this.heldOf(shot.e)
-    const key = held ? weaponModelKey(held) : null
+    const held = this.weaponOf(shot.e)
+    const key = this.modelKeyOf(held)
     if (!key || path.length <= 1e-6) return
+    if (!this.gameEffects().drawsBeam(key)) this.standInBeam(path.from, to, age, shot.e.seed)
     const dir = this.b.subVectors(to, path.from).divideScalar(path.length)
     const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
     this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age })
+  }
+
+  /**
+   * standInBeam: STAND-IN for the part of the Shock Rifle's shot the game look cannot draw yet, its
+   * beam. Measured on the installed game (2026-11-21): the barrel's firing effect (effe 136580d8)
+   * holds a cheap light, the effect generator efge ee965fc9 (shader shdv db4e7b09, not the light
+   * volume shader this viewer reads) and a particle system whose shader (7e36462d) has no read
+   * layout; the flight effect's three systems draw, but at 5000 u/s they leave a dot at each end.
+   * Without the beam a round reads as a ball at the gun and one at the target, so each round draws
+   * the arc look's bolt from its own muzzle to where it lands, faded like the arc look; the game's
+   * impact effect stays the impact. WHITE, core and glow: the game's beam is a bright white bolt
+   * (Jordan, 2026-11-21, from the game), not the discharge's blue. Goes when the beam is decoded
+   * from the game's tags.
+   */
+  private standInBeam(from: THREE.Vector3, to: THREE.Vector3, age: number, seed: number): void {
+    const fade = beamFade(age, SHOCK_BEAM_SECONDS)
+    if (fade <= 0) return
+    const arcs = this.arcs
+    for (const s of shockArcStrokes(from, to, seed, shockJitterBucket(age))) this.arcStroke(arcs, s, fade, WHITE)
   }
 
   /**
@@ -539,8 +773,8 @@ export class Shots3dLayer implements ActionLayer3d {
       const game = this.gameEffects()
       if (!game.lifeSeconds()) return null
       this.bursts = buildBursts(this.ctx, this.sorted, (x) => {
-        const held = this.heldOf(x)
-        const w = game.shotOf(held ? weaponModelKey(held) : null)
+        const held = this.weaponOf(x)
+        const w = game.shotOf(this.modelKeyOf(held))
         return flightForm(x.fam) === 'beam' && w ? burstSpec(w) : null
       })
     }
@@ -555,8 +789,8 @@ export class Shots3dLayer implements ActionLayer3d {
    * muzzle along the aim between its neighbours (FILL, `shockBurst3d`).
    */
   private drawBurstGame(path: ShotPath, b: BurstShots, age: number, shot: ShotLook): void {
-    const held = this.heldOf(shot.e)
-    const key = held ? weaponModelKey(held) : null
+    const held = this.weaponOf(shot.e)
+    const key = this.modelKeyOf(held)
     if (!key || !path.to) return
     const game = this.gameEffects()
     const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
@@ -572,6 +806,9 @@ export class Shots3dLayer implements ActionLayer3d {
       if (!dir) continue
       const target = b.targets[r.k]
       if (target) dir.subVectors(target.point, from).normalize()
+      // The round's beam ends where it lands: on its victim, at its record's wall, else as far as the pull's first flight.
+      const end = target ? target.point : own?.to ?? this.roundTo.copy(from).addScaledVector(dir, path.length)
+      if (!game.drawsBeam(key)) this.standInBeam(from, end, roundAge, shot.e.seed + 101 * r.k)
       game.draw({ e: shot.e, key, xuid, firstPerson: shot.view, from, dir, age: roundAge, seed: shot.e.seed + 101 * r.k, target })
     }
   }
@@ -586,6 +823,34 @@ export class Shots3dLayer implements ActionLayer3d {
     })
     if (aim) return d.set(...aimDirThree(aim.h, aim.p))
     return lead.to ? d.subVectors(lead.to, from).normalize() : null
+  }
+
+  /**
+   * prepareEffects makes, at load, the game look's pools for every weapon whose shots this match
+   * draws with the game's effects (`gameShot`, `projectileGame`), so the warm-up compiles and draws
+   * them; made at the first shot instead, each froze the view at its first draw after ready.
+   */
+  async prepareEffects(): Promise<void> {
+    const beams = new Set<string>()
+    const projectiles = new Set<string>()
+    const look = this.ctx.scriptShockLook?.() ?? 'beam'
+    for (const e of this.ctx.inputs().shotFx) {
+      const form = flightForm(e.fam)
+      const into = form === 'beam' ? (look !== 'arc' ? beams : null) : form === 'bolt' || form === 'tracer' ? projectiles : null
+      if (!into) continue
+      const held = this.weaponOf(e)
+      const key = this.modelKeyOf(held)
+      if (key) into.add(key)
+    }
+    if (beams.size + projectiles.size === 0) return
+    const game = this.gameEffects()
+    const t = await game.readTable()
+    if (!t) return
+    // The beam-form weapons draw the game look under `shockLook: 'game'`, or by default when their
+    // firing effect draws the beam (`gameShot`).
+    const drawn = [...beams].filter((k) => t.weapons[k] && (look === 'game' || game.drawsBeam(k)))
+    for (const k of projectiles) if (t.weapons[k] && (flightDrawn(t, t.weapons[k]) || game.drawsBeam(k))) drawn.push(k)
+    await game.prepareShots(drawn)
   }
 
   /** gameEffects: the game look's effects, made on first use (the default look's scene has none). */
@@ -611,45 +876,28 @@ export class Shots3dLayer implements ActionLayer3d {
     }
   }
 
-  /** arcPools: the arc look's batches, made on its first use (the default look's scene has none). */
-  private arcPools(): { core: SegmentPool; glow: SegmentPool } {
-    if (!this.arcs) {
-      const core = widenedMaterial(ARC_CORE_MIN_PX)
-      const glow = widenedMaterial(ARC_GLOW_MIN_PX)
-      const arcs = { core: new SegmentPool(this.ctx.root, core.material, ARC_CAPACITY), glow: new SegmentPool(this.ctx.root, glow.material, ARC_CAPACITY) }
-      core.attach(arcs.core.mesh)
-      glow.attach(arcs.glow.mesh)
-      // Opened mid-frame: the pools of this frame were begun already.
-      arcs.core.begin()
-      arcs.glow.begin()
-      this.arcs = arcs
-      this.pools = [...this.pools, arcs.core, arcs.glow]
-    }
-    return this.arcs
-  }
-
   /**
-   * flash: the muzzle flash at strength `k` (`muzzleFlashStrength`): the spray at the end of
-   * the weapon the scene draws for the shooter, along its barrel, and the light. In 1st
-   * person the rig has no drawn weapon: the spray is placed at the LIVE rig's muzzle, read at
-   * the frame (`ctx.rigMuzzleWorld`), along its drawn barrel; with no rig, `rigFlashSite`
-   * places it at the flight's muzzle. With no drawn weapon, the light alone, at the flight's
-   * origin: no shape is placed outside a drawn barrel. `spray` false: the light alone (the game look
-   * draws the weapon's own firing effect).
+   * flash: the muzzle flash's spray at strength `k` (`muzzleFlashStrength`), at the end of the
+   * weapon the scene draws for the shooter, along its barrel. In 1st person the rig has no drawn
+   * weapon: the spray is placed at the LIVE rig's muzzle, read at the frame
+   * (`ctx.rigMuzzleWorld`), along its drawn barrel; with no rig, `rigFlashSite` places it at the
+   * flight's muzzle. With no drawn weapon, nothing: no shape is placed outside a drawn barrel.
+   * `spray` false: nothing (the game look draws the weapon's own firing effect and its lights).
    */
   private flash(path: ShotPath, k: number, tint: THREE.Color, core: THREE.Color, shot: ShotLook, spray = true): void {
+    if (!spray) return
     const e = shot.e
     const xuid = e.vehicleShot ? null : this.xuidOf(e.slot)
     const drawn = xuid ? this.ctx.drawnWeapon(xuid) : null
     const site =
+      mountFlashSite(path, this.muzzle, this.barrel) ||
       (shot.view && e.vehicleShot === null && this.rigLoaded(e) && this.ctx.rigMuzzleWorld?.(this.muzzle, this.barrel) === true) ||
       muzzleFlashSite(e.vehicleShot !== null, drawn, this.muzzle, this.barrel) ||
       rigFlashSite(shot.view && e.vehicleShot === null && this.rigLoaded(e), path, this.muzzle, this.barrel)
-    this.ctx.flashes.add(site ? this.muzzle : path.from, tint, MUZZLE_LIGHT * k, MUZZLE_LIGHT_RANGE)
     // Scope mounted: the arms are removed from the screen, the spray has no more drawn muzzle
-    // to be placed at (with no muzzle it would fly to the center of the screen); the light and
-    // the shot itself remain.
-    if (!spray || !site || scopedNoSpray(shot.view, this.ctx.scopeMounted?.() === true)) return
+    // to be placed at (with no muzzle it would fly to the center of the screen); the shot itself
+    // remains.
+    if (!site || scopedNoSpray(shot.view, this.ctx.scopeMounted?.() === true)) return
     const color = this.petalInk.copy(tint).lerp(core, PETAL_CORE_MIX).multiplyScalar(k)
     const pool = shot.view ? this.viewPetals : this.petals
     for (const p of flashPetals(this.barrel, k, e.seed, this.burst)) pool.add(this.muzzle, p.rotation, p.size, color)
@@ -667,6 +915,12 @@ export class Shots3dLayer implements ActionLayer3d {
    * `view`: the camera is the shooter), otherwise from the fallback origin. A flight from the
    * barrel is only kept once the models are loaded.
    */
+  /** hasPath: whether `pathOf(e, view)` is already settled (answers from a cache, no ray). */
+  private hasPath(e: ShotFxEntry, view: boolean): boolean {
+    // A fallback already made counts too (a muzzle path still waiting on its model costs no ray).
+    return !!(view ? this.fromView : this.fromMuzzle).get(e) || this.paths.has(e)
+  }
+
   private pathOf(e: ShotFxEntry, view: boolean): ShotPath | null {
     const cache = view ? this.fromView : this.fromMuzzle
     const known = cache.get(e)
@@ -681,11 +935,39 @@ export class Shots3dLayer implements ActionLayer3d {
       if (path !== undefined) cache.set(e, path)
       if (path) return path
     }
+    if (e.vehicleShot && this.vehicles) {
+      const known = this.mountPaths.get(e)
+      if (known !== undefined) return known
+      const path = mountPath(this.ctx, e, this.vehicles)
+      // undefined: the chassis' model is not loaded yet, asked again next frame.
+      if (path !== undefined) {
+        this.mountPaths.set(e, path)
+        if (path) return path
+      }
+    }
     const fallback = this.paths.get(e)
     if (fallback !== undefined) return fallback
     const path = shotPath(this.ctx, e)
     this.paths.set(e, path)
     return path
+  }
+
+  /**
+   * weaponOf: the weapon whose effects the shot plays: a vehicle weapon's shot is its own weapon's
+   * (`VehicleShotSource.weapon`, in the library's shot table since schema 81), never the seated
+   * shooter's held foot weapon; any other shot is the held weapon's (`heldOf`).
+   */
+  /** modelKeyOf: `weaponModelKey` of weapon id `held`, memoized (asked up to four times per shot per frame). */
+  private modelKeyOf(held: string | null): string | null {
+    if (!held) return null
+    let key = this.modelKeys.get(held)
+    if (key === undefined) this.modelKeys.set(held, (key = weaponModelKey(held)))
+    return key
+  }
+
+  private readonly modelKeys = new Map<string, string | null>()
+  private weaponOf(e: ShotFxEntry): string | null {
+    return e.vehicleShot?.weaponSource === 'vehicle' && e.vehicleShot.weapon ? e.vehicleShot.weapon : this.heldOf(e)
   }
 
   /** heldOf: the shooter's held weapon (id) at the shot's frame, read once per shot. */
@@ -723,6 +1005,27 @@ function shotPath(ctx: ActionContext, e: ShotFxEntry): ShotPath | null {
   if (heading === null) return { from, to: null, hit: false, length: 0 }
   const dir = new THREE.Vector3(...aimDirThree(heading, s?.p ?? 0))
   return flight(ctx, from.addScaledVector(dir, MUZZLE_FORWARD), dir)
+}
+
+/**
+ * mountPath: a vehicle shot's flight from its chassis' weapon marker (`vehicleMuzzle3d`): a fixed
+ * gun's muzzle along the chassis heading, a turret's pivot plus its barrel reach along its
+ * shooter's aim (no aim: the flash at the pivot, no flight). null: the shot is a player's weapon
+ * fired from a seat, or its vehicle's model carries no marker (the fallback flight then); undefined:
+ * the model is not loaded yet.
+ */
+function mountPath(ctx: ActionContext, e: ShotFxEntry, vehicles: VehicleMuzzles): ShotPath | null | undefined {
+  const v = e.vehicleShot
+  const mount = v ? vehicleShotMount(v) : null
+  if (!v || !mount || v.vehicle === undefined) return null
+  const from = new THREE.Vector3()
+  const placed = vehicles.muzzleAt(v.vehicle, e.frame, mount.markers, e.index ?? e.seed, from)
+  if (placed !== 'placed') return placed === 'loading' ? undefined : null
+  if (mount.headingDeg === null) return { from, to: null, hit: false, length: 0, mounted: true }
+  const s = ctx.slotState(e.slot, e.frame)
+  const dir = new THREE.Vector3(...aimDirThree(mount.headingDeg, s?.p ?? 0))
+  if (mount.reach > 0) from.addScaledVector(dir, mount.reach * vehicleSize3d(v.family).length)
+  return { ...flight(ctx, from, dir), mounted: true }
 }
 
 /**

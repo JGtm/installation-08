@@ -221,13 +221,24 @@ func modeleObjetKit(ctx context.Context, idx *ModuleIndex, o objetKit, assets ma
 	if a == nil {
 		return nil
 	}
-	mv := &modeleVariante{modelePose: lisModelePose(a, ref.groupe, nil), ombre: map[int]bool{}}
+	// LOCAL-CHANGE (onyx, fix/default-variant): the kit object resolves its model variant by the
+	// game's three steps with no placement name (INFERRED: the kit object record carries none that
+	// onyx reads), so the S7 pad mach fca8a400 draws hlmt 4dc28d8e variants[0] (permutation
+	// 8b341226, ring 811b3953) instead of its regions' first permutations (ring 876b85dc).
+	variante, repli := variantePosee(ctx, idx, objet, 0)
+	variante = varianteDuMode(a, ref.groupe, variante, repli)
+	mv := &modeleVariante{modelePose: lisModelePose(a, ref.groupe, variante), ombre: map[int]bool{}}
 	for _, k := range mv.maillages {
 		mv.ombre[k] = horsPasseVisible(a, k)
 	}
 	if ref.groupe == GroupeRtgo {
 		mv.sansPalette = true
 		mv.origine = origineDuRtgo(a, mv.maillages, unMode(modeDuObjet(ctx, idx, objet, assets, 0)))
+	}
+	// LOCAL-CHANGE (infinite-library): a weapon rack or pad also carries its skeleton and clips
+	// (props_animes.go).
+	if o.groupe == GroupeMachine && ref.groupe == GroupeMode {
+		mv.anime = modeleAnimeDe(ctx, idx, o.ref, objet, ref.id, a, mv.maillages)
 	}
 	return mv
 }

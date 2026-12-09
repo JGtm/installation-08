@@ -188,7 +188,7 @@ func TestSondeEmissifsCarte(t *testing.T) {
 				fmt.Fprintf(&b, " mat %08x: %v\n", gm.Extras.ID, err)
 				continue
 			}
-			m, _ := LitMateriau(gm.Extras.ID, tag, lecteurShaders(idxGeo), nil)
+			m, _ := LitMateriau(gm.Extras.ID, tag, lecteurShaders(idxGeo), nil, nil)
 			pp, nfonc := sondePostprocess(tag)
 			fmt.Fprintf(&b, " mat %08x melange=%d passeT=%v emissif=%+v fonctions=%d glbEmissive=%v\n",
 				gm.Extras.ID, m.Melange, m.PasseTransparente, m.Emissif, nfonc, gm.Emissive)

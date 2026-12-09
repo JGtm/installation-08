@@ -11,7 +11,11 @@
 //     Bitmap indices point into the bitmap block @0xC8 (32 bytes, tag reference at +4).
 //   - Material Layer Data, a data reference @0x12C: 208 bytes per palette entry; the linear tint
 //     at +160 multiplies the color map, and is the whole color of an entry without one (the
-//     grass of Live Fire).
+//     grass of Live Fire). The terrain composite program (shader 30b9beec, pixel program
+//     66a7b3c0) reads the record by layer index x 208: +32 the packed map's UV scale and offset,
+//     +144 the color and normal maps', +192 the texture bombing's amplitude, +196 its contrast,
+//     +204 its flags (bit 0 on, bit 1 height-aware) (BombeCouche), +12 the height scale and +72
+//     the width of the height blend between layers (HauteurTerrain).
 //   - Shared layers @0x104, 44 bytes: string id, palette index (+4), program index (+8).
 //   - Programs @0xF0, 32 bytes: a hash and a block of u32. The first word is the instruction
 //     count; each instruction is opcode (high byte) and operand (low 16 bits). A program is a
@@ -25,7 +29,9 @@
 //     UV scale) sampled in world space.
 //
 // The viewer draws at most four layers; the palette entries are grouped by color into four,
-// and the baked mask carries the sequential blend weights of groups 2 to 4.
+// drawn in their representatives' palette order (the game's: a node lists its layers in palette
+// order), and the baked mask carries each group's own mask (its entries' summed weights, clamped
+// to 1), which the viewer blends on height as the game does (HauteurTerrain).
 package himap
 
 import (
@@ -69,7 +75,21 @@ type paletteTerrain struct {
 	echelle                  [2]float32
 	teinte                   [3]float32
 	degrade                  [3][3]float32
+	// bombe: the entry's texture bombing (Material Layer Data +192..+204), nil when off.
+	bombe *BombeCouche
+	// hauteur: the entry's height blend settings (Material Layer Data +12, +72), nil without data.
+	hauteur *HauteurTerrain
 }
+
+// Texture bombing and height blend fields of a Material Layer Data record (BombeCouche,
+// HauteurTerrain).
+const (
+	terrainOffBombeAmplitude = 192
+	terrainOffBombeContraste = 196
+	terrainOffBombeDrapeaux  = 204
+	terrainOffHauteurEchelle = 12
+	terrainOffHauteurLargeur = 72
+)
 
 // partageTerrain is a shared node layer: its palette entry and its weight program.
 type partageTerrain struct{ palette, programme int }
@@ -119,6 +139,8 @@ func litMelangeTerrain(s sourceTerrain) (melangeTerrain, bool) {
 		return idReference(tag, ia+i*terrainPasBitmap+4)
 	}
 	teintes := ti.donneesCouches(root, np)
+	bombes := ti.bombesCouches(root, np)
+	hauteurs := ti.hauteursCouches(root, np)
 	for i := 0; i < np; i++ {
 		o := pa + i*terrainPasPalette
 		p := paletteTerrain{
@@ -139,6 +161,12 @@ func litMelangeTerrain(s sourceTerrain) (melangeTerrain, bool) {
 		if teintes != nil {
 			p.degrade = teintes[i]
 			p.teinte = teintes[i][2]
+		}
+		if bombes != nil {
+			p.bombe = bombes[i]
+		}
+		if hauteurs != nil {
+			p.hauteur = &hauteurs[i]
 		}
 		m.palette = append(m.palette, p)
 	}
@@ -196,6 +224,62 @@ func (ti tagInfo) donneesCouches(root, n int) [][3][3]float32 {
 		}
 	}
 	return out
+}
+
+// bombesCouches reads each palette entry's texture bombing from the Material Layer Data reference
+// (BombeCouche); nil when the reference is absent or too short, a nil entry where the flags' bit 0
+// is off or the amplitude is not positive.
+func (ti tagInfo) bombesCouches(root, n int) []*BombeCouche {
+	b := ti.cibleDonnees(root, terrainChampDonnees)
+	if b < 0 {
+		return nil
+	}
+	a, size := ti.blockAbs(b)
+	if a < 0 || a+size > len(ti.tag) || size < n*terrainPasDonneesCouche {
+		return nil
+	}
+	out := make([]*BombeCouche, n)
+	for i := range out {
+		o := a + i*terrainPasDonneesCouche
+		out[i] = bombeDeDonnees(uint32(u32(ti.tag, o+terrainOffBombeDrapeaux)), float32(f32(ti.tag, o+terrainOffBombeAmplitude)), float32(f32(ti.tag, o+terrainOffBombeContraste)))
+	}
+	return out
+}
+
+// hauteursCouches reads each palette entry's height blend settings from the Material Layer Data
+// reference (HauteurTerrain); nil when the reference is absent or too short. A non-finite or
+// negative value reads 0.
+func (ti tagInfo) hauteursCouches(root, n int) []HauteurTerrain {
+	b := ti.cibleDonnees(root, terrainChampDonnees)
+	if b < 0 {
+		return nil
+	}
+	a, size := ti.blockAbs(b)
+	if a < 0 || a+size > len(ti.tag) || size < n*terrainPasDonneesCouche {
+		return nil
+	}
+	fini := func(v float64) float32 {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return 0
+		}
+		return float32(v)
+	}
+	out := make([]HauteurTerrain, n)
+	for i := range out {
+		o := a + i*terrainPasDonneesCouche
+		out[i] = HauteurTerrain{Echelle: fini(f32(ti.tag, o+terrainOffHauteurEchelle)), Largeur: fini(f32(ti.tag, o+terrainOffHauteurLargeur))}
+	}
+	return out
+}
+
+// bombeDeDonnees is the bombing a record's flags, amplitude and contrast describe: nil unless bit 0
+// is set and both numbers are positive and finite.
+func bombeDeDonnees(drapeaux uint32, amplitude, contraste float32) *BombeCouche {
+	ok := func(v float32) bool { return v > 0 && !math.IsInf(float64(v), 0) && !math.IsNaN(float64(v)) }
+	if drapeaux&1 == 0 || !ok(amplitude) || !ok(contraste) {
+		return nil
+	}
+	return &BombeCouche{Amplitude: amplitude, Contraste: contraste, Hauteur: drapeaux&2 != 0}
 }
 
 // cibleDonnees resolves a data reference field to its data block: the header's data reference

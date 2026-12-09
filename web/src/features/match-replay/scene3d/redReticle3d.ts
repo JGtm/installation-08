@@ -42,8 +42,13 @@ export function readRedReticle(options: {
   tracks: Tracks3d | null; frame: number; xuid: string | null; camera: THREE.Camera; drop: number
   allegiance: Pick<FilmAllegiance, 'ofXuid'>; surfaces: THREE.Mesh[]; raycaster: THREE.Raycaster
   riderAt: (xuid: string, frame: number) => THREE.Vector3 | null; range: number | null
+  /**
+   * The wall test over `surfaces` (`Ground.occluded`: any hit, stopping at the first); absent, a
+   * raycast over every surface.
+   */
+  occluded?: (from: THREE.Vector3, dir: THREE.Vector3, far: number) => boolean
 }): boolean {
-  const { tracks, frame, xuid, camera, drop, allegiance, surfaces, raycaster, riderAt, range } = options
+  const { tracks, frame, xuid, camera, drop, allegiance, surfaces, raycaster, riderAt, range, occluded } = options
   if (range === null || !tracks || !xuid || !tracks.sample(xuid, frame)) return false
   const targets: ReticleTarget[] = []
   for (const player of tracks.players) {
@@ -57,6 +62,7 @@ export function readRedReticle(options: {
   const direction = camera.getWorldDirection(new THREE.Vector3())
   const distance = redReticleTarget(new THREE.Ray(camera.position, direction), targets, range)
   if (distance === null) return false
+  if (occluded) return !occluded(camera.position, direction, distance)
   raycaster.firstHitOnly = true
   raycaster.far = distance
   raycaster.set(camera.position, direction)

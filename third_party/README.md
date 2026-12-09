@@ -1,7 +1,118 @@
 # Upstream modules
 
+- `map-images/himap/lumieres.go` (`Lumiere.OmbreStatique`, `OmbreDynamique`, read in `lumiereDe`), `glb_lumieres.go`, `lumieres_test.go` (`TestLumiereOmbres`) (LOCAL-CHANGE, onyx fix/native-lamp-shadows): a native light record's shadow switches, byte +0x158 == 1 static and +0x159 == 1 dynamic (the light update `0x1404a9b48`, Library indirect-scale.md "Lamp specular and lamp shadows", dig Q-lampspec), published at a native lamp's top level as `staticShadows` / `dynamicShadows`. The light tag's quality-mask gate is not applied.
+
+- `map-images/bitmapdecode/float3d.go` (`DecodeLinear`), `float3d_test.go` (`TestDecodeLinearRGB10A2`) (LOCAL-CHANGE, onyx/fix/hdr-output-lut): r10g10b10a2_unorm (format 29, the rasterizer globals' display-output cubes such as the HDR Output LUT `ad580ea4`) is decoded as 10-bit channels over 1023 and 2-bit alpha over 3; it was read as b8g8r8a8. Mirrors infinite-library `mapextractor/bitmapdecode/float3d.go`.
+
+- `map-images/himap/camerafx_dwsg.go` (`champsCameraFxGrade`, read in `litCameraFxDwsg` as `grade`), `camerafx_dwsg_test.go` (`TestCameraFxDwsgReadsStreetsGrade`) (LOCAL-CHANGE, onyx/feat/color-grade): the dwsg Camera FX Color Grading fields as stored (+0x36C Weight .. +0x3AC Gain Luma; Library look-audit-exposure.md Q2/Q3, offsets CONFIRMED by `libtool look`), exported as `levelupSky.cameraFx.grade` for the game grade pass's DWS grade (`colorGrade3d.ts`).
+- `map-images/himap/camerafx_dwsg.go` (`litBloomDwsg`, read in `litCameraFxDwsg` as `bloom`), `camerafx_dwsg_test.go` (`TestCameraFxDwsgReadsLiveFireBloom`) (LOCAL-CHANGE, onyx/fix/dwsg-bloom): the dwsg Camera FX Bloom fields as stored (+0x298..+0x304, each block's flags and the Highlight Offset; Library livefire-look-audit.md "Sun glare and bloom"), exported as `levelupSky.cameraFx.bloom`, the bloom native maps draw (`gameBloom3d.ts` `dwsgBloomOf`).
+- `map-images/himap/lumieres.go` (`Lumiere.Intensite`, `PeriodeIntensite`, `GradateurDirect`, `FacteurEnergie`, `fonctionsLumiere`, called in `litLumieresScenario`), `glb_lumieres.go`, `glb_lumieres_test.go` (`TestExtrasLightIntensityFunction`) (LOCAL-CHANGE, onyx/nit-light): a scenario light's Intensity Function (record +0x60) and Dimmer function (+0xA4, with the words +0x94/+0x98) are read from the block's data, as the exe's per-frame light update uses them (`0x1404a933c`: color = Color x f x Energy x D; infinite-library SOLVED.md "The lamp's color"). `energy` carries the settled constant terms (a constant function with min = max, a Dimmer read as it is under 0.06 giving 0); a periodic Intensity Function is published as `intensityFunction` {fonction, period (+0x20C)}. Streets: 5 of its 465 drawn lights change (one constant 3, four periodic: one noise 0.7 to 1, three wander 2 to 1).
+- `map-images/himap/effet_arme.go` (`SegmentCourbe.Start`/`Width`/`Exponent`, `courbesMultiSpline`), `effet_arme_test.go` (`TestCourbesMultiSpline`), `map-images/library/effect_functions.go` (`CurvePiece.Start`/`Width`/`Exponent`, `fnPieceLocalCubic`, `multiSplineCurves`), `effect_functions_test.go` (`TestDecodeMultiSplineLocalCubic`) (LOCAL-CHANGE, onyx/nit-shields): read a multi-spline piece of kind 10 as its seven words (four coefficients, start, width, exponent; the cubic in u = sign(t) |t|^e of t = (x - start) / width, the exe's evaluator 0x140474172; infinite-library 92cdefd5). Both readers took it for a two-word line: himap refused the emitter, the Library copy kept the line and passed the other five words as its "20-byte tail" (the shield break pop's intensity, `effe 85659616`, came out as 5 (2x - 3), never positive).
+
+- `map-images/himap/ciel_dwsg.go` (`CielDwsg.Rampes`, `litRampesDwsg`, read in `litCielDwsg`, exported in `extrasCiel`), `ciel_dwsg_test.go` (`TestCielDwsgRampes`) (LOCAL-CHANGE, onyx/nit-light): the Dynamic Sky block's three camera-distance ramps the deferred pass applies to the indirect light (Sky Lighting Depth Scalar +0xC8, Probe Lighting Depth Scalar +0xD8, Indirect Lighting Master Scalar +0xEC; each near value, near distance, far value, far distance), published as `scenes[0].extras.levelupSky.depthRamps` {sky, probe, master} = [near, far, nearDistance, farDistance]. The CPU copies them into `cbDeferredIndirectIrradianceConstants` as they are (infinite-library probe-fill.md Round 5); Streets and Recharge carry master 1 at 50 u, 0 at 100 u.
+- `map-images/himap/cui_screen.go`, `cui_screen_read.go`, `cui_screen_tree.go`, `cui_graph.go`, `cui_names.go` (new; LOCAL-CHANGE, onyx/nit-reticles): the typed CUI screen reader (`ReadCuiScreen`, `ExpandCuiScreen`, `ReadCuiResources`, `CuiOverlayFor`, `CuiName`), ported unchanged from the infinite-library's fork of this package (`mapextractor/internal/himap`, same AGPL-3.0 owner) but for the `mapvar` import path. `internal/weaponicons/reticle_screens.go` reads the weapons' hip reticle screens with it into the HUD set's `reticle-screens.json`.
+- `map-images/himap/uslg.go` (`StringListTexts`, LOCAL-CHANGE, onyx/nit-reticles): exports the existing `lexiqueDUnTag` so the reticle screens can read the labels their text widgets name; no behavior change.
+- `map-images/himap/glb_lumieres.go`, `glb_lumieres_test.go`, `lumieres.go` (comments) (LOCAL-CHANGE, onyx/nit-light): each lamp publishes `near` as its near window's start and end (record +0x44, +0xE8) and `farStart` (+0xBC), the far window's start (`range`, +0x40, its end), as the exe fills the GPU light record (`0x1404b3134`, `0x1405b24a4`; infinite-library SOLVED.md "Near window"). `near` was (+0x44, +0xBC), read as start and width.
+- `map-images/himap/effet_arme.go` (`courbeEnSRGB`, `courbeSRGB1`), `bitmap.go`, `blocs_bc.go` (LOCAL-CHANGE, onyx/nit-light): a bitmap of curve 1 is marked sRGB like curve 5 (`Texture.SRGB`, `EspaceBitmap`, the KTX2 block path), from the exe's view choice (`0x1408270f0`: its three callers make curves 1 and 5 sRGB, 3 linear; infinite-library sweep-emissive.md follow-up). Curves 0, 2 and 4 stay linear (path-dependent in the exe). No BuildFormat change: none of the 23,921 indexed bitmaps carries curve 1 (infinite-library `libtool bitmap -census`).
+- `map-images/himap/camera_fx_reflections.go` (new), `camera_fx_reflections_test.go` (new, synthetic), `camera_fx.go` (`ReglagesCameraFX.Reflexions`, read in `litCameraFXCfxs`, resolved in `LitCameraFX`, published by `extrasCameraFX`), `camera_fx_test.go` (`TestLitCameraFXCfxs` leaves the block to its own test), `internal/mapmesh/mapmesh.go` (`BuildFormat` 105) (LOCAL-CHANGE, onyx): the `cfxs` root's "deferred_reflections_settings" block (+0x170: block flags, deferred flags, Intensity, Intensity First Person, Fade to Cubemap, Border Fade Size, Mip Blur Distance Scale, Depth thickness, SSR Near/Far Fade Distance, SSR Roughness Threshold, SSR Tonemap Strength/Clamp, SSR Enabled per quality), "use default" resolved against the globals' default `cfxs` like the bloom, published as `scenes[0].extras.levelupCameraFX.reflections`. The game's two reflection passes take their constants from this block field for field (HaloInfinite.exe 0x1404d1b84 and 0x140690a18; docs/research/ssr-and-deferred-reflections.md).
+- `map-images/himap/ciel_objet.go` (new), `glb_ciel_objet.go` (new), `ciel_objet_test.go` (new, synthetic), `ciel_objet_gamefiles_test.go` (new, gamefiles), `maillage_monde.go` (`MaillageMonde.CielObjet`, read in `CollecteMaillageMonde`), `glb.go` (`documentGLB`), `internal/mapmesh/mapmesh.go` (`BuildFormat` 88) (LOCAL-CHANGE, onyx): the scenario's sky object, the painted dome a map draws as its sky. The `levl` skies block (root +0x7F0, 0xA4-byte records: object reference +0, name +0x1C, sky name +0x20, flags +0x24) names it; it resolves through its `hlmt` to a `mode` (`modeDuObjet`), whose drawn meshes go out as one vertex soup split by material. Each part's material is read for its shader, blend byte, texture slots and constants; the two dome shaders whose $Globals were read from their DXIL (c0146c52 forward panorama and cloud cards, 35556bd9 opaque base) have their constants named at those byte offsets, any other shader goes out with geometry only. A texture whose term counts is read once: BC6H through `LitBitmapLineaire` (new, linear, no tone map) and packed as RGB9E5 with its own box-filtered mip chain, anything else as a PNG image. Published as `scenes[0].extras.levelupSkyDome` (format in `glb_ciel_objet.go`). Values and layout from infinite-library docs/research/sky-radiance.md (Live Fire: scen e64f24b8, materials 1ab64509 / 5e78b99a / 72db3b40, panorama bitm 31d02b31). Since BuildFormat 111 (onyx nit-sky) three more dome shaders are named, from the Forge canvas domes (sky-radiance.md section 6): 447c2d42 and f5009b1f (forward, with a uv offset map whose bitmap is read too) and 25774c59 (unlit, scroll rate and lightingIntensityMultiplier).
+- `map-images/himap/reflection_volumes.go` (new), `reflection_volumes_test.go` (new, synthetic), `reflection_probes.go` (`ReflectionProbe.Volume`, `readReflectionVolume` in `litReflectionProbes`, `ProbeReflexion.Volume` through `ReflectionProbesOf`), `glb_reflection.go` (`ProbeReflexion.Volume`, `volumeExtra`, the `volume` entry extra), `probe_assign.go` (comment), `internal/mapmesh/mapmesh.go` (`BuildFormat` 86) (LOCAL-CHANGE, onyx): each reflection probe's `Cubemap Volumes` record (`levl` +0x650, 0x120 bytes) is read as its game volume — box/sphere shape, center and extents from the outer points and Dumpling height, blend distance, orientation, capture offset, parallax, priority, active, intensity scale, tintable — with the game's per-pixel weight (`ReflectionVolume.Fade`, `BlendReflectionVolumes`, compute 28297e68) reproduced, and published on each `scenes[0].extras.levelupReflections` entry as `volume` (Halo axes and units, like `position`); ported from infinite-library c84944d5 (docs/research/reflection-probe-volumes.md). `probe_assign.go`'s per-material nearest probe is unchanged; a renderer that wants the game's result evaluates the fade per fragment from `volume`.
+- `map-images/himap/exposition_compensation.go` (new), `exposition_compensation_test.go` (new), `exposition.go` (`ReglagesExposition.Compensation`, `extrasExposition`'s `compensation` field, `LitExposition` through `cfxsOf`), `camera_fx.go` (`cfxsParDefaut` split, `cfxsParDefautBrut`) (LOCAL-CHANGE, onyx): the level's exposure compensation curve — the `cfxs` root's mapping function at +0x5C (multi-spline pieces: line, cubic, local cubic; "use default" resolved against the globals' default `cfxs`) — is read, evaluated as the exe does (first piece with end >= x, Min + (Max - Min) v, v clamped [0, 1] under function flags bit 2) and exported as `scenes[0].extras.levelupExposure.compensation` (source, cfxs, levelFlags, type, functionFlags, min, max, pieces, 33 samples in stops at x = k/32, formula); ported from infinite-library 85a64c2 (docs/research/exposure-compensation.md).
+- `map-images/himap/gobo.go` (new), `lumieres.go`, `maillage_monde.go`, `glb_lumieres.go`, `glb_lumieres_test.go`, `forge_lumieres_test.go`, `glb.go` (LOCAL-CHANGE, onyx): read spot light gobo references (`GobS` at light record +0x1E4, `bitm` at `GobS` record +0x0C) and embed each distinct gobo once as a PNG in `levelupLights[].texture`; ported from infinite-library 76c8ae9.
+- `map-images/himap/glb_couches.go` (`texture`, `ecritPNG`, `ajouteImageDifferee`, `ecritImagesDifferees`, `mimeDeRole`), `glb.go` (`gltfDoc.imagesDifferees`, `documentGLB`, `termineGLB`, `ecritConteneurGLB`), `glb_images_externes.go` (`ecritGLBGenerique`), `glb_images_differees_test.go` (new) (LOCAL-CHANGE, onyx): the map GLB writer encodes its layer images in parallel — `ajouteImageDifferee` posts a placeholder bufferView, image and texture plus a pending encode, `ecritImagesDifferees` runs all pending encodes on a GOMAXPROCS pool and appends the bytes in pending order, called once from `documentGLB` and again, before the JSON is serialized, in `termineGLB` (the safety net, so the written JSON carries each image's real offset and length); `ecritImagesDifferees` is a no-op for a nil document. Each image's encoded bytes are byte-identical to the serial writer's, only their place in the binary buffer may move.
+- `map-images/himap/cuisson.go` (`OptionsCuisson.Progres`, an optional `func(fait, total int)` called as the collection's items finish, nil = no calls), `progres_cuisson.go` (new, the throttler: at most every ~1% or 200 ms), `progres_cuisson_test.go` (new, synthetic), `maillage_monde.go` (CollecteMaillageMonde counts each structure's instances, each terrain's tiles and the two resolution passes as items, known up front from the BSP instance lists and a terrain pre-count), `terrain_collecte.go` (`collecteTerrainsTuiles`, the pre-count; `collecteTerrains` ticks per tile) (LOCAL-CHANGE, onyx): the world-mesh build's geometry step reports sub-progress through `Progres` so the job bar moves during the long `CollecteMaillageMonde` pass (previously "Geometry 0%" for minutes on a big map).
+- `map-images/himap/sondes.go`, `glb_sondes.go` (LOCAL-CHANGE, onyx): each `stlm` probe region's sky visibility is read from the probe `bitm`'s rank `debuts[i]+1` (an r8_unorm texel per texel, same dimensions and octahedral layout as the irradiance; the rank's declared size is checked against the probe grid and an absent or mismatched rank leaves the region's `SkyVis` nil without failing the map, so older or odd maps still load), and is published in `scenes[0].extras.levelupProbes.regions[].skyVis` as its own buffer view. `sondes_forge.go` (`visCielRangementStlm`, `decalageVisCielForge`, `TestLitSondesForgeVisCiel`) reads a Forge `lightprobes.blob`'s per-probe sky-view tile (the 1344-byte probe record's `+1280`, 8x8 unorm8, Library lightprobes-blob.md) through `tuilesRangementStlm` with the irradiance's per-tile row flip, so Forge regions publish `skyVis` in the same layout (until then they kept it nil and the sky ambient term was zero on every Forge map).
+- `map-images/himap/ciel_dwsg.go` (new), `ciel_dwsg_test.go` (new), `ciel_dwsg_gamefiles_test.go` (new, gamefiles), `maillage_monde.go` (`CielDwsg`), `exposition.go` (`extrasEclairage`), `internal/mapmesh/mapmesh.go` (`cielDwsgOf`, wired in `readLighting`) (LOCAL-CHANGE, onyx): the level's `dwsg` dynamic sky light — Static Tint/Intensity (+0x6C..+0x78), Sky Tint (+0x7C..+0x84), the five directional Sky Colors (+0x88..+0xC0, in the order +Z,+X,-X,+Y,-Y) and Sky Intensity (+0xC4), all in the 6280-byte root block that `brouillard.go` already locates — is read, refuses any NaN/Inf/negative value, and is published as `scenes[0].extras.levelupSky` (staticTint x staticIntensity multiplies the probe light, skyTint x skyIntensity multiplies the sky term, per Library `sky-consumer.md`). Pinned on the installed Recharge (SkyIntensity 2.20, SkyTint 0.217/0.338/0.357, StaticIntensity 1.00, every region's `SkyVis` non-nil at Irradiance/4) and Streets (SkyTint 0.738/0.784/0.991, SkyIntensity 0.10).
+- `map-images/himap/couches_hauteur.go`, `couches_hauteur_test.go`, `couches_noms.go`, `glb_couches.go`, `textures_monde.go`, `couches.go` (LOCAL-CHANGE, onyx): level shaders that blend their layers on a coh texture's height (167 materials on Recharge) are read: any shader declaring macro_height_scale takes the "macro" form, with or without a base layer1_heightscale, and a shader whose base layer carries no layer1_heightscale takes the "coh" form (DXC traces of programs f0399499 (7e1afa31), 72991dc4 (13dbef74) and 7ac74a0a (3ee58c8d), 2026-11-25): the reader exports the variant, the base layer's height scale and normal intensity, and the layers' height_offset, curvature/occlusion influence, invert, previous-height and occlude-macro settings, as material- and per-layer `hauteurNiveau` extras; the base texture is bound to the register of its parameter, whose name is the trace's texture-transform name minus `_transform` (check: detail_nnhg_map_texture_texture = 0xdb310134): `macro_coh_texture_texture` = 0xcdfccd37 (7e1afa31) and `layer1_coh_texture_texture` = 0x64876930 (3ee58c8d), both confirmed present in the shaders' declared parameter lists (probe, 2026-11-25).
+- `map-images/himap/couches_style.go`, `emissif.go`, `emissif_test.go`, `emissif_plasma_grenade_gamefiles_test.go` (new), `glb.go`, `glb_couches.go`, `glb_surface.go`, `glb_surface_test.go`, `materiaux.go`, `surface_dure.go`, `textures_monde.go` (LOCAL-CHANGE, onyx): the Library's hard-surface coating bake and palette emissive gate (infinite-library 9fd5948, 9af52ff, 3d4b2dd): a coated material's `style_info` (mwsy -> mwpl -> mwsw) resolves its seven swatch colors, gradients, roughness, metallic, scratch and grime, which `glb_surface.go` bakes into the GLB instead of neutral grays, and its palette emissive is read only where the material's shader declares `slot_k_emissive_intensity`. `map-images/go.mod` and `go.sum` (LOCAL-CHANGE, onyx): the module replaces files-reader with the local `../files-reader` copy, whose `mapvar` style readers (StyleLayer, StyleGrime) the bake uses and v1.0.1 lacks (the root module already replaces it).
+- `map-images/himap/materiaux.go`, `materiaux_melange_test.go` (LOCAL-CHANGE): an alpha-blended material counts opaque only when its layers carry a color layer; a film whose layers are a degrade alone (its control map) has no opaque content and is see-through like glass. Recharge's Whirlpool water films (shaders 1e9e7a91, 2abae03b: c780a68e, 1c0890f9, b24f0c0d, e2c2a563, 2504045d, 73646d1c) draw their water from undecoded gradient constants, so the floor's window panels read see-through with the same placeholder as the Pit's turbine window (669f626c); the layered grime and pane films that keep a color layer (Streets' wet asphalt 2bc7850d, the long hall films) are unchanged, measured map-wide on Recharge.
+- `map-images/himap/eau_degrade.go` (new), `eau_degrade_test.go` (new), `materiaux.go` (LOCAL-CHANGE, onyx): the Library's water stopgap (infinite-library ff8181bf, its `eau.go`, renamed because onyx's `eau.go` decodes the forward water shader 0278b76b): the tessellated water shader af9d815d (Live Fire's 5224ce89 and 89775ef0, plus 59f0e8b1 and acf9df3b) becomes one flat degrade layer at the midpoint of its own fog_color_top (0x1af33263) and fog_color_btm (0x206fb94a), with the ripple map 2dd8bc65 the generic reader took as color moved to the normal map at its transform. The real draw (refraction, depth fog, foam) is not decoded.
+- `map-images/himap/styles_forge.go` (`teinteTrio`, `hsvDe`, `rgbDeHsv`) and `files-reader/mapvar/mapvar.go` (`StyleLayer.Spread`, field 8): a tinted Forge style layer draws the game's HSV color trio (HaloInfinite.exe 0x141f204a0), not a lerp of the swatch toward the tint.
+- `map-images/himap/couches_hauteur.go` (`litMatiereCouleur`, `metalBlancNoir`), `couches_noms.go`, `couches_metal_paire_test.go` (LOCAL-CHANGE, onyx): a layer's metal pair layerN_metallic_white/_black (423f2050 program f4a173c7 L1132-L1143: metal = A x white + black); a color layer with white 0 exports its roughness pair and metallic_black.
+- `map-images/himap/couches_hauteur.go` (`nomsMetalRemap`, `paireMetal`, `litMatiereCouleur`, `MatiereCouche.MetalBrut`), `glb_couches.go` (`metalBrut`), `couches_metal_paire_test.go`, `couches_speculaire_test.go` (LOCAL-CHANGE, onyx): a color layer that declares layerN_roughness_white/black always exports its roughness remap (shader 3e65bef5, Live Fire's floor b8438144, declares layerN_metallic_remap_white/black instead and drew the raw red); the `_remap_` names count as the metal pair, and without a pair of white 0 the metal stays the raw control channel (`metalBrut`).
+- `map-images/himap/couches_hauteur.go` (`drapeau`), `couches_hauteur_test.go` (LOCAL-CHANGE, onyx): the height-blend flags layerN_invertHeightBlend, invert_current_height and occlude_macro are shader bools stored as the integer 1; they are read as 0 or 1, not as a float (which made them 1e-45, off).
+- `map-images/himap/styles_census_gamefiles_test.go` (new, gamefiles, env-gated): a variant's per-object Forge style census (StyleIDs, their resolution, layers, and the materials drawn near a point).
+- `map-images/himap/sun_geometry_gamefiles_test.go` (LOCAL-CHANGE): the baked-sun probe named the sun light type `typeLumiereSoleil`, a constant that was never defined, so the `gamefiles` build of the package failed to compile; it now names `LumiereSoleil` from `lumieres.go`.
+- Placed objects by one rule (LOCAL-CHANGE, onyx): `files-reader/mapvar/props.go` (new, `PropertyOverrides`: root[11] whole, every kit script property override per object) and `files-reader/mapvar/item_options.go` (new, `AllItemOverrideSets`: the engine game variant's item manager override sets for equipment, weapons and vehicles), both ported from infinite-library 15758dab; read by `internal/placed`.
+- Per-placement grenade type of the recharge pads (LOCAL-CHANGE, onyx): `files-reader/mapvar/pad_overrides.go` and `pad_overrides_test.go` (root[11][object]/2 key 0x78476209, a scalar uint32 = the item StringID, confirmed on Recharge 2026-11-24 against game footage), `files-reader/mapvar/mapvar.go` (`Variant.GrenadeItems`); `map-images/himap/grenades.go` (`RangGrenadeItem`: the two confirmed item StringIDs to their `gggl` type ranks, frag 0x1d97ff3e rank 0, plasma 0x02602f9d rank 1), `maillage_variante.go` (`OptionsVariante.GrenadeItems`, resolved into ranks per object), `maillage_variante_poses.go` (`PosesVariante.GrenadeRanks`, `grenadeRang`) and `glb_props_animes.go` (`extrasProp` writes the pad's rank as a `grenadeRank` extra on the dispenser prop, absent for an unknown item).
+- `map-images/himap/soleil.go` and `soleil_test.go` (LOCAL-CHANGE, onyx): the `dwsg` dynamic sun's +0x28 and +0x24 fields are read directly, as the Forge Light & Atmosphere panel shows them ("Sun Yaw", a compass bearing, and "Sun Pitch"; Library docs/reference/forge-haze): world yaw from +X toward +Y = azimut + 90, elevation = 90 - pitch. `DirectionSoleil` takes (latitude, azimut) and replaces the solar-geometry model (hour angle, latitude, declination), which put Recharge's sun near the zenith (160, 85.44) where the game's slants into the Control Room; Recharge is now (340, 62), matched against the game on 2026-11-25. The hour angle (+0x20) and season (+0x2C) then move the sun as the game's own code does (`DirectionSoleilJeu`, ported from infinite-library c7c009d, which traced the executable and emulated it; Recharge stores 0 for both and stays bit-identical, eight other maps move 10-51 degrees; the Library's `EchelleEV`/`IntensiteEffective` half of that commit is not ported: onyx does not read or export the EV exponent).
+- `map-images/himap/exposition.go` and `exposition_test.go` (LOCAL-CHANGE): export the decoded exposure flags and adaptation inputs alongside the existing exposure fields.
+- `map-images/himap/exposition.go` (`ReglagesExposition.Sensibilite`, `sensibiliteCfxs`, `resoutSensibilite`, `extrasExposition`'s `sensitivity`) and `exposition_test.go` (`TestSensibiliteCfxs`) (LOCAL-CHANGE, onyx fix/exp-meter): the `cfxs` auto exposure sensitivity (flags +0x38, value +0x3C; "use default" resolved against the globals' default `cfxs`), the meter's `brightnessSensitivity` (exe 0x14059702a..0x140597096 -> state+0x5b8 -> cbCalcExposureParameters +0x140 at 0x140595c54), exported as `scenes[0].extras.levelupExposure.sensitivity`.
+- `map-images/himap/brouillard_profondeur.go`, `brouillard_profondeur_test.go` (new), `brouillard.go` (`Brouillard.Profondeur`, read in `litBrouillardFogg` and `remplaceParDwsg`; the fog distance bias from dwsg +0x77C, `litBiaisDwsg`, ungated, fix/fog-bias), `exposition.go` (`extrasEclairage`) (LOCAL-CHANGE, onyx): the level's depth fog, the `fogg` root's sky (+0x14), ground (+0x4C) and ceiling (+0x84) layers (flags, base height, fog height, thickness, falloff end, color, color intensity) and distance bias (+0x10), the ground and sky replaced field by field by the `dwsg` "Dynamic Fog" (bits 3/4 at +0x778, u16 masks at +0x810/+0x84C, layers at +0x814/+0x850; infinite-library ground-fog.md), written as `scenes[0].extras.levelupDepthFog` with the `fogg`'s own layers alongside. Non-finite floats go out as 0. The shader reading is `docs/research/depth-fog.md`.
+- `map-images/himap/rayons_crepusculaires.go`, `rayons_crepusculaires_test.go` (new), `brouillard.go` (`Brouillard.Rayons`, read in `litBrouillardFogg`), `exposition.go` (`extrasEclairage`) (LOCAL-CHANGE, onyx, feat/god-rays): the `fogg` root's crepuscular rays block (+0x16C flags, +0x170 pitch, +0x174 yaw, +0x178 angular radius, +0x17C source position, +0x188 tint, +0x194 intensity, +0x198 saturation, +0x19C time variation, +0x1A0 decay, +0x1A4 maximum screen distance, +0x1A8 sample density, +0x1AC minimum caster distance; infinite-library ground-fog.md "Layout"), written as `scenes[0].extras.levelupLightShafts`. No dwsg override (the dwsg has no crepuscular field). Non-finite floats go out as 0.
+- `map-images/himap/atmosphere_dwsg.go`, `atmosphere_dwsg_test.go` (new), `ciel_dwsg.go` (`CielDwsg.Atmosphere`, read in `litCielDwsg`, exported in `extrasCiel`) (LOCAL-CHANGE, onyx): the level's Bruneton sky and haze inputs, the `dwsg` root's Dynamic Atmosphere (+0x150..+0x1E4) and Atmospheric Scattering Fog (+0x784..+0x7E8) blocks, exported under `levelupSky` as `atmosphere` and `scatteringFog` (infinite-library dwsg-sky-atmosphere.md; onyx docs/research/bruneton-atmosphere.md).
+- `map-images/himap/cvw_dwsg.go`, `cvw_dwsg_test.go` (new), `ciel_dwsg.go` (`CielDwsg.CVW`, read in `litCielDwsg`, exported in `extrasCiel`), `ciel_dwsg_gamefiles_test.go` (`TestCvwDwsgLiveFire`) (LOCAL-CHANGE, onyx): the `dwsg` root's CVW Light Controls (+0x17B4..+0x180A: enable words, direct light, sky and bounce scalars, indirect distance ramp and amounts, bounce shaping, team override), exported under `levelupSky` as `cvw`; the viewer multiplies a first-person part's probe bounce and sky term by them (infinite-library probe-fill.md Round 5 section 4, indirect-scale.md Round 3). Pinned on the installed Live Fire (enabled 1/1, sky and bounce 1.5, 5/30 u, 3/15, shaping 0.98).
+
+- `map-images/himap/cones.go`, `glb_cones.go`, `cones_test.go` (new), `bitmap.go`, `maillage_monde.go`, `glb.go`, `maillage_variante.go` (LOCAL-CHANGE, onyx): decode scenario (`levl` +0x1C8) placed light cones and `licn` definitions/bitmaps (with `Texture.SRGB`), and publish them as `scenes[0].extras.levelupLightCones`; ported from infinite-library `release/shafts`.
+- `map-images/himap/lens_scenario.go`, `lens_scenario_test.go` (new), `flocks_scenario.go`, `flocks_scenario_test.go` (new), `lens_flocks_recharge_gamefiles_test.go` (new), `glb_placements.go` (new), `maillage_monde.go`, `glb.go`, `internal/mapmesh/mapmesh.go` (LOCAL-CHANGE, onyx): decode the scenario's placed lens flares (`levl` +0x1B4, 0x88-byte records, `lens` reference at +0x58) and flocks (`levl` +0x538, 0x174-byte records, `flck` reference at +0x24, first point of the +0x74 sub-block at +0x08; the `flck` tag's own `crea`/`scen` references scanned across the deploy), and publish them as `scenes[0].extras.levelupLensFlares` / `levelupFlocks`; ported from infinite-library (`lens_scenario.go`, `flocks_scenario.go`, `glb_placements.go`). Light cones are left alone: onyx already decodes and draws them from the same levl block (commit 6a8bc579). Drawing the flares and flocks is a later step; the `lens` tag's own fields (fades, angles, occlusion offset, reflections) are not ported here (see `lens_flare.go`'s existing read of an effect's lens flare, a different source). Pinned on the installed Recharge (`TestLensFlaresFlocksRecharge`, gamefiles): 91 placed lens flares (matching infinite-library's pin), 0 flocks (Recharge is not in infinite-library's flock-bearing level list).
+- `map-images/himap/lumieres.go`, `glb_lumieres.go`, `glb.go` (LOCAL-CHANGE, onyx): export the baked type-4 sun direction, color and energy in scene extras.
+- `map-images/himap/forge_light_rays.go` (new, LOCAL-CHANGE, onyx): resolve a Forge light's god-ray cone (`Lumiere.Rays`, `onyx/forge-light-rays`) to its `licn` tag through `forg` tag 0x51's choice table, and build it a `ConeLumiere` the same renderer draws as the level's own placed cones; the Forge panel's default camera fades (150/350, 5/1), since the bag stores none of its own.
+- Forge Bounce Tint (LOCAL-CHANGE, onyx, 2026-12-02): `files-reader/mapvar/mapvar.go` reads root[1][39] field 4 (index) / 19 (palette) into `Lighting.BounceTint`; `lighting_atmosphere_test.go` checks it and logs the four store variants (`TestLightingStoreBounceTint`, `IT3D_MATCH_STORE`); `map-images/himap/forge_lighting.go` publishes it as `lightBounce.tint` / `tintRgb` (Library sun-intensity-fill.md round 8).
+- Forge cone camera fades (LOCAL-CHANGE, onyx, ported from the uncommitted cone decode 6a65c387 and re-measured over the stored match variants): `files-reader/mapvar/mapvar.go`, `light_rays_test.go` read bag `.25` / `.26` (Fade Start / End / 10, INFERRED) into `LightRays.FadeStart` / `FadeEnd` (display units, nil when left out); `map-images/himap/glb_lumieres.go`, `forge_lumieres.go`, `forge_lumieres_test.go` publish them on the light's `rays` as `fadeStart` / `fadeEnd` when stored; `forge_light_rays.go` comment only (the cone's `far` still takes the panel defaults). The WIP's `.21` parent-light toggle and `.33` / `.34` near fades are not read (the census does not pin them; see `LightRays`), and its second cone reader (`light_cone.go`, `cones_forge.go`) is not ported: `LightRays` and `forge_light_rays.go` already cover it.
+- Forge light bag by the game's own properties (LOCAL-CHANGE, onyx, 2026-12-04; the Forge light serializer 0x14330d058 and each property's registration): `files-reader/mapvar/mapvar.go` (the light bag constants with the game's names and registered defaults, `readLightRays` raw and defaulted: `.15` width, `.16` height, `.25`/`.26` fades, `.36`/`.37` near fades, no x10), `light.go` (`LightRange` `.20` raw default 10, `LightNearAttenuation` `.39`/`.19`, `LightFarAttenuationBegin` `.40`, `LightCone` `.17`/`.18`, `LightFogIntensity` `.41` (not `.7`, which is m_lightIntensityFunctionRate), `LightActive` `.27`, `LightShadows` `.21`/`.22`, `LightColorIndex` the raw `.1`/`.28` pick for censuses), `light_rays_test.go` (`TestLightBagGameDefaults` new); `map-images/himap/forge_lumieres.go` (`ForgeLampe`, the near and far windows, inner cone, fog, switch and shadow flags), `lumieres.go` (`Lumiere.Forge`), `glb_lumieres.go` (`forge` {active, staticShadows, dynamicShadows} on a Forge lamp, the cone's four fades always published), `forge_light_rays.go` (the cone's own fades replace the panel constants 150/350/5/1), `forge_lumieres_test.go`, `forge_light_rays_test.go`. An inactive light keeps its ray cone and the viewer draws no lamp for it.
+- Forge light box and shadow start (LOCAL-CHANGE, onyx, fix/forge-light-obb, 2026-12-04): `files-reader/mapvar/mapvar.go` (bag constants .30 m_obbCenterOffset, .31 m_obbSize, .32 m_obbScaleWithAttenuation, .33-.35 area light, .42 first-person contact shadows, .43 m_obbYawPitchRoll), `light.go` (`LightOBB`, `LightBox`, `LightShadowStart`, `bagVec3`), `light_rays_test.go` (`TestLightBoxAndShadowStart`, `TestLightGobo`). The box is the object's Forge box shape around position + .30 (`LightBox` returns world-axis corners); `LightGobo` reads .11. `map-images/himap/forge_lumieres.go` (`ForgeLampe.Box`, `BoxYawPitchRoll`, `Gobo`), `glb_lumieres.go` (`forge.box`, `forge.gobo`), `forge_light_rays.go` (`CatalogueGobosForge`, the shared `catalogueChoixForgeDeTag`), `forge_lumieres_test.go` (`TestLumieresForgeBox`, `TestGobosForge`); `forge_lumieres.go` `GobosForge` sets a switched-on Forge spot's `Lumiere.Gobos` from its gobo choice, so it takes the native gobo path.
+- Placed lights by the game's light record (LOCAL-CHANGE, onyx, fix/placed-lights, 2026-12-05; Library forge-light-bag.md "The light record, field by field"): `files-reader/mapvar/mapvar.go` (`lightBagType` .0, the .19 / .40 comments), `light.go` (`LightIsPoint`, `LightMinRoughness`; `LightNearAttenuation` / `LightFarAttenuationBegin` documented as N0 + F0 and N1). `map-images/himap/forge_lumieres.go` (the far window F0 = .19 to F1 = .20 and the begin window N0 = .39 to N1 = .40, swapped before; .0 = 0 Points and 360 degree spots as omnis; minRoughness .38, diffuse/specular on, `FonduCameraForge`), `lumieres.go` (`Lumiere.FonduCamera` from levl +0xF8/+0xFC, a native spot with a 360 degree outer cone as an omni), `glb_lumieres.go` (`minRoughness`, `diffuse`, `specular`, `cameraFade` on every light entry), `forge_lumieres_test.go`.
+- Forge light beam axis and own up (LOCAL-CHANGE, onyx, fix/forge-light-cones, 2026-12-05): `map-images/himap/forge_lumieres.go` (beam along the object's -Up via `orientationDeDirection`, `Lumiere.Haut` from its Forward; `unit`), `lumieres.go` (`Lumiere.Haut`), `glb_lumieres.go` (`up` on a light entry), `forge_lumieres_test.go` (`TestLumieresForgeBeamAxis`).
+- Forge Light & Atmosphere override bits (LOCAL-CHANGE, onyx, fix/forge-override-bits, 2026-12-04): `files-reader/mapvar/mapvar.go` reads root[1][39] fields 11 (`m_overrideFlags`, bit indices 0..31) and 12 (`m_overrideFlags2`, indices 0..10 = bits 32..42) through `OverrideBits`, and `readLighting` fills each field only when its bit is set (the override constants beside it; a clear bit is nil, an absent value with its bit set is 0); `SunDirection.CanvasYaw` / `CanvasPitch` mark an axis whose bit (2, or 40 / 41) is clear. `lighting_test.go` (`TestReadLightingOverrideBits` new, `withAllOverrides` on the old fixtures) and `lighting_atmosphere_test.go` (fixtures set every bit). `map-images/himap` is unchanged: `extrasAtmosphereForge` already omits nil.
+- Forge Sky Light tints and volumetric fog color (LOCAL-CHANGE, onyx, fix/look-audit, 2026-12-04): `files-reader/mapvar/mapvar.go` reads `m_skyTint` (fields 6/20, bit 6), `m_skyDirectionalTint` (fields 7/21, six picks, bit 7) and `m_volumetricFogColor` (fields 15/22, bit 22) into `Lighting.SkyLightTint`, `SkyDirectionalTint`, `VolumetricColor`; `sky_tints_test.go` new. `map-images/himap/forge_lighting.go` (`AtmosphereForge.SkyLightTint*`, `SkyDirectionalRgb`, `VolumetricColor*`; `skyLight.tint`, `tintRgb`, `directionalRgb`, `volumetric.color`, `colorRgb`), `brouillard.go` (`AppliqueForge` sets both volumetric colors from the pick), `atmosphere_forge_test.go`.
+- `map-images/himap/textures_monde.go` (modified, LOCAL-CHANGE): the hard-surface side joins the
+  per-build texture quality choice as `TextureCaps.Surface` (`CapsStandard` 256, `CapsHigh` 512,
+  doubling like the other sides; `CapsHigh` stays at the doubling: reading Recharge's textures at
+  the game's own sizes tripled the map file to 1.38 GB, and a Streets build at those sizes passed
+  22 GB of RAM, measured 2026-11-25). `coteSurfaceDure` reads the arsenal's `surfaceCote` first (weapon 512, first-person
+  1024), then the choice's `Surface`, then `coteSurface` (the pre-change output). Covered by
+  `himap/textures_monde_test.go` (`TestTextureCapsSelection`, `TestCoteSurfaceDure`).
+- `map-images/himap/couches_hauteur.go`, `couches_hauteur_test.go` (LOCAL-CHANGE): a degrade's roughness is the control's blue times roughness_white plus roughness_black (white a slope, can be negative), the metal layerN_metallic only when declared, and the base layer's constant roughness layer1_base_roughness (litMatiereBase) when it has no pair; ported from infinite-library 4aacabf.
+- `map-images/himap/couches.go`, `couches_noms.go`, `couches_speculaire.go`, `glb_couches.go`, `couches_speculaire_test.go` (LOCAL-CHANGE): port and test Library layer F0 reading and the layerN_enable_ior / _roughness / _metallic switches (sansRugosite / sansMetal, which keep the layer below) and their GLB extras from infinite-library 4aacabf and 43e6164.
+- `map-images/himap/couches_noms.go`, `couches_forerunner_test.go` (LOCAL-CHANGE, onyx): the Forerunner level shaders' base layer (couches_forerunner.go) reads its constant roughness and metal (layer1_base_roughness, layer1_metallic, litMatiereBase), so full-metal pieces such as Origin's door panel (mat b005f47a, shader 71c12c90) draw as metal.
+
+- `map-images/library/generator_trail.go` and `generator_trail_test.go` (new, LOCAL-CHANGE): port the trail material reader and synthetic tests from infinite-library deffff1; resynced to 559c201d (the five unlit trail shaders 3f3024a7, f021d4cb, b206f44e, 138a1402, a95885de and their paletteMap, with its test case).
+- `map-images/library/generator_particles.go` (LOCAL-CHANGE): port the shared generator field reader and trail shader detection from infinite-library deffff1, returning declared trail fields to the caller. `noiseFieldSeed` is read as an int (onyx; shdv 40495cc7 holds 16, which read as a float gave 2.2e-44; infinite-library shield-break.md). The collision response fields `collisionBehavior`, `collisionBounceLimit` and `collisionBounce` are read (onyx, infinite-library 3d93723), and `killInstanceWhenStopped`, `collisionTimeDelay`, `collisionRadius`, `collisionOffset` and `collisionBounceForward` (onyx, the d4423cf1 collision block).
+- `map-images/library/generator_contrail.go` and `generator_contrail_test.go` (new, LOCAL-CHANGE, onyx): port the contrail material reader (`GeneratorContrail`, `ReadContrailMaterial`, `Game.ContrailMaterialOf`: shader c521017d, the Frag and Plasma grenade flight trails; infinite-library docs/research/contrail-generator.md) and its synthetic test from infinite-library 97dfdc3f, unchanged. `generator_particles.go` (LOCAL-CHANGE): `ShaderGeneratorKind` answers the contrail kind, as infinite-library's does.
+- `map-images/library/tracer.go` (new, LOCAL-CHANGE, onyx fix/s7-trac): port of infinite-library's tracer reader (`ReadTracerSystem`, `Game.TracerSystem`, `GroupTracer`: the `trac` tag, its tracers' mapping functions and material bitmap) for the S7's smoke trail (projectile 0000a468, effe 5c5324ed, trac 5bd7f9a7).
+- `map-images/himap/effet_arme.go` (LOCAL-CHANGE): permit requesting all model markers for first-person generator placement.
+- `map-images/library/generator_beam.go` and `generator_beam_test.go` (new, LOCAL-CHANGE, onyx): port the beam material reader (`ReadBeamMaterial`, `Game.BeamMaterialOf`: the beam shaders' $Globals fields by name, their GPU and color properties, function records, color table and textures by role) and its synthetic test from infinite-library b222e6b4, unchanged. `map-images/library/particle_effects.go` and `particle_effects_test.go` (LOCAL-CHANGE, onyx): read an effect part's secondary location (+0x04, i16 index, -1 none; `EffectPart.SecondaryLocation`), as infinite-library's own `particle_effects.go` does. Used for the Quantum Translocator's tether beams (infinite-library docs/research/translocator.md).
+
+- `map-images/library/generator_shell_overlay.go` (new, LOCAL-CHANGE, onyx, not in infinite-library): read the body overlay generator of shader f8c345aa (`Game.ShellOverlayMaterialOf`: its $Globals fields by name, from the DXC reflection of pixel program a855ca20, through the shared `readGeneratorFields`; its three texture transforms added to `textureTransformAfter` in `init`). Used for the Quantum Translocator's carrier shell (efge e55a25f8, infinite-library docs/research/translocator.md).
+- `map-images/library/particle_effects.go` and `particle_effects_test.go` (LOCAL-CHANGE): read and test light part placement and scaling fields.
+- `map-images/library/particle_effects.go` and `particle_effects_test.go` (LOCAL-CHANGE, onyx): read an emitter's motion fields (`ParticleEmitter.EmitterFlags` +0x78, `InterpolantEnd` +0x188, `AccelerationStart` +0x394, `AccelerationEnd` +0x3a0), from infinite-library docs/research/particle-motion.md (46731893).
+- `map-images/library/particle_effects.go` (LOCAL-CHANGE, onyx): read an emitter's two tint override modes (`ParticleEmitter.TintOverrideMode` +0x454, `Tint2OverrideMode` +0x47c; 0 None, 1 and 2 Color Override 1 and 2, 3 Team Color, 4 DWS Sun Color), from infinite-library particle_effects.go `emitterOffTintOverride`: the shield depleted loop's team-colored crackle.
+- `map-images/library/particle_effects.go` (LOCAL-CHANGE, onyx): read the effect root flags (+0x24, `ParticleEffect.RootFlags`, `ForceLooping` bit 6) and the first level's loop start event (+0x4c, `LoopStartEvent`), from infinite-library a633ac63; `map-images/library/forge_mp_type.go` (new): an object definition's multiplayer object type (+0x2c0 block, first byte; 32 fx), `ReadMultiplayerObjectType`, from the same commit.
+- `map-images/library/cheap_light.go` and `cheap_light_test.go` (new, LOCAL-CHANGE): port the synthetic-tested cheap-light tag reader from infinite-library 2cb0850.
+- `map-images/himap/couches.go`, `couches_noms.go`, `couches_diffus_test.go` (LOCAL-CHANGE): port the Library's diffuse template layer 1 (control map, normal, tint on shaders 7a8173f8 and 3c7906af, infinite-library e85d30f) and its foliage normal fallback; maps and Arsenal objects share this reader.
+- `map-images/library/effect_functions.go`, `effect_functions_test.go` (LOCAL-CHANGE, onyx): port the Library's 2-to-4-color mapping function gradient decode (`MappingFunction.Colors`, infinite-library 6c721e1, landed after the 85a64c2 port this tree's copy started from): its stops are read in `cheap_light.go`'s measured `ColorSlots` (2 colors slots 0 and 3, 3 colors slots 0, 1 and 3, 4 all four; its census of every light tag), where upstream reads 3 colors contiguously from slot 0, which that census contradicts. `map-images/library/particle_look.go` (LOCAL-CHANGE, onyx): port the Library's prt3 `CenterOffset` decode (`+0x18`, two f32 x/y, infinite-library particle_look.go "CENTER OFFSET"/commit 1080d16). `map-images/himap/effet_arme.go` (LOCAL-CHANGE): add `FonctionParticule.Colors` for the above to carry through `internal/weapons/lib_effects.go` `particleFunctions`; the himap-only reader (`litProprieteParticule`) still reads only the single-color case into `Color`, so a himap-read multi-color property still carries just its first color.
+- `map-images/library/particle_effects.go` and `map-images/himap/effet_arme.go` (LOCAL-CHANGE, onyx): read an effect's camera distance curve (its first level's mapping function at +0x08, `ParticleEffect.CameraCurve` / `EffetParticules.CameraCurve`) and a particle system's own camera range (+0x54, when system flags bit 23 "override lod camera distance range" is set; `CameraRange`), from infinite-library docs/research/camera-distance-curve.md (7d47666f). The engine's camera distance input is that curve over the normalized range; most effects with an unset range carry a constant 1.
+- `map-images/library/particle_effects.go`, `particle_effects_test.go` and `map-images/himap/effet_arme.go` (LOCAL-CHANGE, onyx): read an emitter's relative direction Euler triples A (+0x11c) and B (+0x128) (`ParticleEmitter.RelativeAngles` / `EmetteurParticules.RelativeAngles`), which the engine blends by the relativeDirection property and turns the emitter's frame by (infinite-library docs/research/levl-effect-matrix.md, 1d9b88c2; Live Fire's Grad Board 45fbed43).
+- `map-images/himap/effet_arme.go` (LOCAL-CHANGE, onyx): read a particle system's near and far fades (near cutoff +0x44, near range +0x48, far range +0x4c, far cutoff +0x50; `SystemeParticules.NearFade` / `FarFade`, {cutoff, range}), the offsets the Library reader uses (`library/particle_effects.go` effeSystemOff*), so weapon, shot and grenade effects read by himap fade near and far as the game's vertex program fades them (propagation audit row 11).
+- `map-images/himap/effet_arme.go` (LOCAL-CHANGE, onyx fix/pp-charge): `SystemeParticules.Index`, a system's rank among its event's systems (the Library's `ParticleSystem.Index`), so `internal/weapons` can fill the systems himap left out (no himap layout for their shader) from the Library's read of the same effect.
+- `map-images/himap/lens_flare.go` (LOCAL-CHANGE, onyx): `EffectEventsOf` also collects an event's decal system parts (`decs`, `EffectEvent.Decals`), so the Frag's surface detonation 61b3e97b can stamp its scorch (decs 49b21946, event 2).
+- `map-images/library/particle_look.go` and `particle_effects_test.go` (LOCAL-CHANGE, onyx): port the Library's six Recharge lit layouts (`552a3653`, `32b3bcfd`, `1d7dea76`, `9d637765`, `473c296e`, `2e926792` on ProgramLit, their constant lists and comment, infinite-library particle_look.go:732-997 and :1247-1252) and `TestReadParticleLookRechargeLitFamily`, so Recharge's rain system 6a89ea98 (effect 41fb083d) and the other systems they name export instead of failing with ErrShaderNotLaidOut.
+- `map-images/library/particle_look.go` and `particle_effects_test.go` (LOCAL-CHANGE, onyx, fix/equip-icon): `ParticleLook.SpriteRect`, the first record of the root's "runtime m_sprite" block (+0xc0, 0x10 per record: the 4-real runtime gpu_sprite_array, the sprite quad's offset and scale), and `TestReadParticleLookSpriteRect`; the Library's own `particle_look.go` carries the same reader.
+- `map-images/library/particle_look.go` (LOCAL-CHANGE, onyx, fix/pp-shot): `fresnelCores` (c7e13323): a derived sprite-core shader whose pixel program (shbc 8df1ab91, lines 1002-1020) also applies the mesh program's fresnel opacity gets `fresnelIntensity`, `fresnelPower`, `opacityMin` and `fresnelInvert` from its declared bytes, so the Plasma Pistol's charged shot cone (prt3 9aa55d51) draws with it.
+- `map-images/library/particle_look.go` and `particle_effects_test.go` (LOCAL-CHANGE, onyx, fix/grad-board): `prt3TextureOffTransform` (+0x28 of a texture record, "transform register index"); `ReadParticleLook` reads a texture's `<name>_texture_transform` from that material constant register when the layout has none (a derived shader such as bf9d915f never declares it), 0 and 0xffff meaning none; `TestReadParticleLookTransformRegister`.
+- `map-images/library/particle_effects.go` (LOCAL-CHANGE, onyx): read a particle system's Priority (+0x00), game mode (+0x01), Accessibility Type (+0x25), max bounding radius (+0x38), camera offset (+0x40) and near/far fades (+0x44 near cutoff, +0x48 near range, +0x4c far range, +0x50 far cutoff) into `ParticleSystem`, at the offsets the Z-15 effe.xml "particle systems" field order gives between the three this reader already confirms (+0x04, +0x3c, +0x54); `SystemDisableNearFade` (flags bit 21). `effect_lods_gamefiles_test.go` (new): reads every level of detail of Recharge's skylight rain 41fb083d from the game.
+- `map-images/himap/effets_scenario.go` (LOCAL-CHANGE, onyx): read a scenario effect placement's flags (+0x28, u16, `EffetScenario.Drapeaux`; bit 0 "Don't create automatically", `EffetNePasCreer`) at the Z-15 levl.xml "effect placements" field order, anchored by the position, facing, scale and two references already read. `map-images/library/effect_root_flags_gamefiles_test.go` (new): Streets' and Recharge's placed effects with their placement and root flags.
+
+- `map-images/himap/emissif.go`, `materiaux.go`, `glb.go` (LOCAL-CHANGE, onyx): `Materiau.TeinteDecal`, a shader's `decal_tint_color` (0x1c9d6a2a), multiplied into a layered decal's base color (Library decal-alpha-dxil.md). `map-images/himap/probe_assign.go` (LOCAL-CHANGE, onyx): a material group facing one way takes the nearest reflection probe in front of it (INFERRED rule).
+
+- `map-images/himap/shroud_material.go` (new, LOCAL-CHANGE, onyx): `LitMateriauBrut`, a minimal exported door onto `materiaux.go`'s own private postprocess reader (`tagCandidates`, `(tagInfo).postprocess`) for a material whose shader this fork does not decode semantically: it returns the shader reference, the raw textures, $Globals constants and animated function parameters, with no attempt at a color-layer/emission/decal reading. Used by `internal/weapons/shroud.go` for the Shroud Screen's bubble material (`mat c3214bb8`, shader `shdv 5137930f`), decoded by hand in `P:\software\infinite-library\docs\research\shroud-screen.md`.
+
 - `film-decoder/replay/map_weapon_pads.go` (LOCAL-CHANGE): publish the local scale of a directly placed Forge weapon in the served map-pad overlay.
+- `film-decoder/replay/map_objectives.go` (LOCAL-CHANGE, onyx): `ObjectiveZoneDTO.UpZ`/`DownZ`, the zone shape's vertical extent above and below its center (`mapvar.Shape.UpZ`/`DownZ`), served for the hill wall (infinite-library zone-walls-and-objectives.md). `mapObjectives` is a request layer (`calquesALaRequete`): the shape golden is re-frozen with its baked fingerprint unchanged and `SchemaVersion` stays. `replay/map_objectives_heights_test.go` (new) covers it. `ObjectiveZoneDTO.TypeID` (with `replay/objectives_catalog.go` `Zone.TypeID`, copied from `mapvar.Objective.TypeID` in `ZonesOfRole`): the zone object's mvar type id, by which the viewer picks the wall the game draws (KOTH Capture Zone -1476457415, Stronghold Capture Zone 1818458590); same request layer, same re-freeze.
+- `film-decoder/replay/tracks_publication.go` (LOCAL-CHANGE, growing film): `publierLesVies` returns the tracks in the lives' time order (start frame, then slot) instead of slot by slot, so a live build of a growing film appends new lives instead of moving every later track when an entity slot is reused (docs/LIVE-STREAM.md). A slot's own lives keep their order; nothing in the document refers to a track by index.
+- `film-decoder/internal/source/chunk_cache.go` (new), `source/film.go` (`ChunkKey`, `KeyOfBytes`, keys computed in `Load`), `internal/grammar/fil_des_kills.go` (`highlightsOfChunk`), `internal/grammar/signaux/statborg_film.go` (`LireLeStatborg` per-chunk reads), `internal/grammar/keyframe_datums.go` (`tableDeDatumsEntreDecodages`), `decfilm/decfilm.go` (`SetChunkCaches`) (LOCAL-CHANGE, growing film): process-wide caches of per-chunk scan results keyed by the chunk's (or keyframe payload's) content hash, so a whole-film rebuild of a growing film scans a closed chunk once. Pure functions of their input only; the statborg read falls back to the uncached walk for a chunk that could reach its record cap.
 - `map-images/himap/bandit_strings_gamefiles_test.go` (LOCAL-CHANGE): checks the game's English and French Bandit names in the global localized strings.
+- `files-reader/mapvar/mapvar.go` (modified, LOCAL-CHANGE): read a light object's god-ray cone from its per-object bag (#8.18[0]) into `Object.LightRays` (intensity, length, width in display units, the cone `licn` choice), keeping the bag on the object (`lightBagValue`) for the light field readers; the cone choice (field 14) resolves a struct or a one-element list. `mapvar/light.go` and `mapvar/light_rays_test.go` (new, LOCAL-CHANGE): the light field readers (brightness, range, fog, outer cone, color) and their synthetic tests, pinned against Solitude object 1475. The color index (field 1) resolves in the palette field 28 names: 1 the object palette, 2 or absent the lighting palette (infinite-library vacancy-light-flags.md); `LightColor` and `LumieresForge` take both palettes. A light bag without field 1 is white (INFERRED, infinite-library vacancy-light-default-palette.md).
+- `map-images/himap/forge_lumieres.go` and `forge_lumieres_test.go` (new, LOCAL-CHANGE): convert a variant's light objects to placed lights (`LumieresForge`), each carrying its god-ray cone (`Lumiere.Rays`); `map-images/himap/lumieres.go` (modified) and `map-images/himap/glb_lumieres.go` (modified) publish the cone as a `rays` sub-object in a `levelupLights` entry.
+- `map-images/himap/tournants.go` and `tournants_gamefiles_test.go` (new, LOCAL-CHANGE, onyx), with hooks in `placements_scenario.go` (modelePose.tournant, posePlacements) and `mobiles.go` (Mobile.Tour, ecritMobiles): a scenario machine whose own `Rani` clip turns bones about a fixed axis is posed as rotating mobiles, one per turning bone, its triangles split by skin influence; the node's `levelupMotion` carries path "rotation", pivot, axis and the clip's unwrapped angles. Only Recharge's Whirlpool Dam turbine (mach 7784cd68, clip d54739a9; infinite-library recharge-turbine.md) is listed.
+- `map-images/himap/film_alpha.go` (LOCAL-CHANGE, onyx/pool-turbine) and `films_recharge_gamefiles_test.go` (new): the film's alpha map is looked up by slot, then by ordinal (both Whirlpool film shaders declare it as an ordinal register, 5 and 2), as the coh texture is.
+- `map-images/himap/verre_couches.go` and `verre_couches_test.go` (new, LOCAL-CHANGE, onyx/fix/floor-glass), with hooks in `materiaux.go` (Materiau.VerreCouches/CouvertureVerre, Opaque, CouchesExportees, Couverture, litPostprocess), `film_alpha.go` (lisAlphaFilm split out, calculeCouverturesFilms), `textures_monde.go` and `glb.go`: the layered transparent glass shader d6e5b80a (Aquarius's floor glass) is blended with its layers kept, its `couverture` the mean of saturate(alpha_Scale x linear(alpha map red) + alpha_Bias) (forward program 45759ee3, density-0 branch) and its scalars under `extras.verreCouches`.
+- `map-images/himap/verre_opacite.go` and `verre_opacite_test.go` (new, LOCAL-CHANGE, onyx/fix/aquarius-window-glass), with hooks in `materiaux.go` (Materiau.VerreOpacite, litPostprocess) and `glb.go` (materiauGLTF): the glass shader 71ea41c5's base_opacity, base_far_opacity, depth fade start/end, opacity exponent and base_color, read by name and written under `extras.verre` (alpha formula from forward program 49b7ba22 %217-%252); its surface (roughness/metal white and black, custom_FPower, base_streaks_opacity under `extras.verre.surface`) and control/streaks maps (`glb.go` verreCartes, `extras.verreCartes`, loaded by `textures_monde.go`), from Library level-glass.md.
+- `map-images/himap/effets_scenario.go` and `effets_scenario_gamefiles_test.go` (new, LOCAL-CHANGE, onyx): read the effects the scenario places (levl root +0x1f0, 0xe4-byte records: position +0x0c, orientation +0x18, effe references +0x38 and +0x54; infinite-library dam-pool-film.md), pinned on Recharge's Dam pool effect 52dcca45.
+
+- `map-images/himap/armes.go`, `vehicule_monte.go` (LOCAL-CHANGE): the arsenal memoizes each render model's decoded geometry asset (`assetForMode`, `a.assetCache`) so a build that poses the same `mode` more than once (a chassis and its variants, a chassis and the turret it mounts) decodes it once. Each slot is a `sync.Once` (`assetEntry`): the map lock (`a.assetMu`) guards only the lookup and insert, the decode runs inside the Once outside the lock, so different models decode in parallel and a model is still decoded exactly once even if two goroutines pose it at the same instant. `ResetAssetCache` drops the cache so a vehicle build frees its decoded assets when the step ends; the cache is per-arsenal, so the vehicle build (which shares one arsenal across its parallel pool) benefits without affecting any other caller.
+- `map-images/himap/emissif.go`, `emissif_test.go`, `glb.go`, `glb_couches.go`, `internal/mapmesh/mapmesh.go` (LOCAL-CHANGE, onyx): the tabletop/console holo overlay (shdv 8d92ecba, alpha blend; infinite-library 96c132f, DXIL shbc fa3ea30f) is read in its own emission form: coverage from the emissive map's green channel (`Emissif.MasqueVert`), opacity clamped to [0, 1] (`Emissif.Opacite`) and the `scanline_remap_white` / `scanline_remap_black` term (required by the form's `exige`, which the sign family does not declare, so it is tried before it); `glb.go` gives every see-through self-illuminated material (an additive glow, a holo sign, an alpha-blended overlay) a black base, roughness 1 / metallic 0 and its blend flag on top level (`extras.additive` or `extras.unlit`, the latter with the opacity in the base color's alpha and its emissive texture reused as base color texture), with the overlay's picture encoded through the new `imageEmissionMasqueVert` / `imageEmissionMasque` roles (`glb_couches.go` `masqueVertAlpha`: sRGB color, alpha = linear(G); `masqueEmissionAlpha`: the picture's own alpha when it has one, the green channel otherwise); `mapmesh.go` bumps `BuildFormat` to 81 so built maps rebuild.
+- `map-images/himap/emissif.go`, `emissif_test.go`, `glb.go`, `glb_couches.go` (LOCAL-CHANGE, onyx, fix/amber): diffuse_emissive (shdv 3c7906af) reads emissive_intensity at +236 and the clamped emissive_amount at +240 (the port had them swapped; DXIL shbc 71008707), and its emissive map is written as its red channel alone (`Emissif.CanalRouge`, the only channel the shader samples); `masqueCanalEmission` decodes a curve-5 (sRGB-view) bitmap's channel before writing it.
 
 The source files below are as of 2026-11-13, with the documented changes noted per module. Each retains its own `go.mod`, license and notices. The listed h1 values are the Go module zip hashes, before the documented omissions. To compare against a future tag, download its module zip with `go mod download`, extract it outside this repository, and compare its module directory with the matching directory here, accounting for these omissions.
 
@@ -38,6 +149,23 @@ instead, which declares PerMonitorV2 itself and handles `WM_DPICHANGED`/`WM_GETD
   memory on a large map, 2026-11-18), the window navigates to its address without the fragment,
   the app's match list, instead of staying blank and frozen until a restart. A plain `Reload`
   would reopen the route that crashed; an unresponsive renderer is left alone.
+- `libs/webview/include/webview.h` (LOCAL-CHANGE, broadcast): `webview2_com_handler` keeps its
+  `ICoreWebView2Environment` and handles `NewWindowRequested` (constexpr IIDs for the handler,
+  `...EventArgs2` and `WindowCloseRequested`, its `QueryInterface` case, `add_NewWindowRequested`,
+  namespace `it3d_output`). A `window.open(url, 'it3d-output', 'left=..,top=..')` opens in a plain
+  top-level window of class `it3d_output` (title bar, no address bar) hosting a webview made from
+  the same environment and handed to the request (`put_NewWindow`), so the opener link stays and
+  the page can move its live WebGL canvas into it (the broadcast output window). The host app
+  styles and places it by class name (`window_output_windows.go`). Any other `window.open` keeps
+  WebView2's default popup. `left`/`top` place the window's content there (its frame goes around
+  that point), since the popup's `window.screenX/Y` report the content's origin, which the page
+  saves as the place to reopen at.
+- `libs/webview/include/webview.h` (LOCAL-CHANGE): `~win32_edge_engine` calls the controller's
+  `Close()` and `webview2_com_handler::release_env()` (new, releases the environment kept for
+  `it3d_output`) before releasing, so the WebView2 browser process exits when the window is
+  destroyed. The app recreates its window after a GPU-process crash so that a new browser process
+  (with Chromium's GPU program cache in use again) serves the reopened match
+  (`cmd/infinite-theater-3d/window_gpu_relaunch_windows.go`).
 - `webview.cc` (LOCAL-CHANGE): a revision comment for `webview.h`. Go's build cache hashes only
   this package's own folder, so an edit to the header alone silently reuses the stale compiled
   object: bump the revision line with every local edit of `webview.h`.
@@ -76,7 +204,50 @@ and whose aoTuV packed codebook library it embeds unmodified. See
 
 ## Changes from upstream v1.3.6 (film-decoder)
 
+- `internal/facts/objectives/declared_mode.go`, `declared_mode_test.go`, `decfilm/declared_mode.go`
+  (new, LOCAL-CHANGE, nit-hud): the mode a match declares (`DeclareMode`, `decfilm.DeclaredModeOf`),
+  from its `GameVariantCategory` and the option set of its film's own game variant (chunk 0), the
+  category winning unless it is a container (Fiesta 9 hosts Husky Raid CTF, None 0 is a film
+  without stats). Covered by `TestDeclareModeFromRealFilms`, `TestVariantOptionSetsAreDisjoint`.
+  Later (nit-hud): the canonical modes Infection, Elimination and Firefight (categories 22, 8,
+  42), `ModeOfCategory`, and in `decfilm` the mode constants, `ModeOfCategory`,
+  `DeclaredMatchInfo` (the film variant's score to win, time limit, overtime, loadout) and the
+  `DotationDeDepart` alias, for Installation 08's map filters, context rules and weapon tiers.
+- Mode gates on the declared mode (LOCAL-CHANGE, nit-hud): `replay/porteurs_entrees.go`
+  (`GardesDuMode`; `EntreeDuDrapeau` takes the CTF gate, `withFlagIdentity` reads it),
+  `replay/build_objectives_live.go` (`FlagInput.ModeDeclared`, the layer gate, `flagFilmSignalsOf`
+  sets `FlagFilmSignals.Declared`), `replay/gardes_de_cuisson.go` (`drapeauBalayable`),
+  `internal/facts/objectives/flagfilm.go` (`IsFlagFilm` is the declared mode; the three-signal
+  rule stays as `SignalsAgree`, a published control), `replay/porteurs_au_sync.go` (passes its
+  gate). The three signals dropped every CTF film without a capture burst (f4a81842, Oasis
+  CTF:BTB). Tests: `flagfilm_test.go` (the old rule under `SignalsAgree`), `flag_carries_test.go`
+  (`flagTestSignals` declares CTF), `porteurs_drapeau_identite_test.go`, `flag_invariant_test.go`,
+  `objectifs_phase1_*_test.go`, `emprise_v0_porteurs_research_test.go`.
+- `replay/document_schema.go`, `replay/document_chronicle.go`, `replay/structure_test.go`
+  (LOCAL-CHANGE, nit-hud): `SchemaVersion` 139 -> 140 (the v140 chronicle entry), so CTF films
+  without capture bursts re-decode with their carries (f4a81842 0 -> 6, 70500b45 0 -> 11,
+  96809be1 0 -> 2). `replay/flag_declared_mode_test.go` (new): the gate and the carry from
+  f4a81842's facts. Then 140 -> 141 (the v141 chronicle entry): Installation 08 passes the score
+  to win the film's own variant declares instead of `replay.ScoreTarget`'s name table (seven
+  cached matches gain a target, One Flag a6f5464f goes 3 -> 1). The two size caps of
+  `internal/depottest/taille_test.go` rise to the chronicle's and `structure_test.go`'s sizes at
+  schema 141 (stale since schema 131). `internal/facts/objectives/testdata/objectives_rev.golden`
+  is regenerated at constant revision through its gate (`-update-objectives-rev`; the complement
+  of 2026-12-01 in `rev.go`): no output of that layer reads `DeclareMode` or `IsFlagFilm`.
 - `internal/grammar/score_keyframe_probe_test.go` (LOCAL-CHANGE): an opt-in probe of the score components in a local test film.
+- `replay/postures_de_controle_vies.go`, `replay/build_postures.go`, `replay/postures_de_controle.go`,
+  `replay/tirs_par_place.go` (LOCAL-CHANGE): a control command attaches to the roster seat of its
+  index when the film carries no control place read from its shots (a fire-less film, measured on
+  match 1ed01f55 where every command press was dropped as `noPlayer` and a real drop slide at
+  film 72.2 s was never published). The seat fallback reuses the shots' rule
+  (`nouveauxTireursParPlace`, the `repli_tireur_par_le_siege_de_la_place` fallback); it counts
+  `ControlStanceCoverage.CommandsBySeat` and applies to both directions (a place's command in
+  `resoudre`, a player's command in `commandeDe`). The slide rule itself is unchanged, sprint
+  requirement included. Covered by
+  `replay/postures_de_controle_test.go` (`TestCommandeSansTirsReplieeParLeSiege`).
+- `replay/document_schema.go`, `replay/document_chronicle.go` (LOCAL-CHANGE): the replay
+  `SchemaVersion` bump 130 -> 131 (the v131 chronicle entry) so stored matches on fire-less
+  films re-decode with the roster-seat command fallback above; the document's shape is unchanged.
 
 The film-decoder module carries the LevelUp `feat/replay-3d` port on upstream v1.3.6.
 Document schema 125, facts schema 23. Local steps 113–122 were renumbered 116–125
@@ -192,8 +363,282 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   (`promotePadCandidates`, `cmd/infinite-theater-3d/serve_weapons_doc.go`). `buildWeaponPads` is
   unchanged and wraps `buildWeaponPadsAndCandidates`; the layer entry in `replay/layers.go`, chronicle
   v130, `structure_test.go` reason, regenerated `document_shape.golden`, and the two size caps of
-  `internal/depottest/taille_test.go`; covered by `ground_weapon_pads_test.go`.
+  `internal/depottest/taille_test.go`; covered by `ground_weapon_pads_test.go`. Schema 135:
+  `ReplayDocument.PadCandidatePicks` (`padCandidatePicks`) carries the candidates' completed
+  occupations (`gwPadCandidates` kept `gwBuildPad`'s picks instead of discarding them; offset like
+  the candidates in `buildWeaponPadsAndCandidates`), dated in `replay/build_calques.go` by
+  `daterLesCandidats` (`replay/pad_pickup_dating.go`) after the pads, on the native pickups the pads'
+  dating left free, so `padPickups` and `coverage.padDating` do not move. The server carries the
+  promoted and placed candidates' rows into `padPickups` (deb8c6b1's S7 Sniper and Repulsor pads,
+  taken once, kept their weapon drawn without them). Chronicle v135, `structure_test.go` reason,
+  regenerated `document_shape.golden`; covered by `TestBuildWeaponPadsPorteLOccupationDuCandidat`
+  and `TestLesCandidatsSeDatentApresLesSocles`.
+- The dispensers' grenades and the detonation of a shot one (schema 136, onyx):
+  `replay/grenade_items.go` (new) publishes `ReplayDocument.GrenadeItems` (`grenadeItems[]`: `t0`,
+  `t1`, `x`/`y`/`z`, rank `r`, `family`, the dispenser's object `holder`, and `deto` when shot) and
+  `coverage.grenadeItems`, from what the scan already reads: the ti=37 grenade objects the
+  carried-equipment walk reads attached to a dispenser (identity and deletion), their creation
+  position (`Pads.Powerups`), and the view A `projectile_detonate` messages no throw or flight owns,
+  linked by place and life (measured on Live Fire films deb8c6b1 and 41be1009: deletion and
+  detonation in the same packet). Wired from `replay/build_inventaire.go`; `replay/document.go`
+  (one field, and the `PadCandidatePicks` comment folded to one line to keep the file at 500),
+  `replay/coverage.go`, `replay/layers.go` (`"grenadeItems": grammar.Rev`), `SchemaVersion`
+  135 -> 136 with its chronicle entry and `structure_test.go` reason, regenerated
+  `document_shape.golden`. Covered by
+  `replay/grenade_items_test.go` (new).
 - Log and error message text and slog attribute keys translated from French to English (files marked LOCAL-CHANGE); identifiers, comments and research/ unchanged. Second pass: remaining French slog attribute keys and values (coverage logging call sites the first pass missed), plus `diag.Signaler` diagnostic `Message`/`Attrs` text in `internal/grammar`, `internal/facts/fallback` and `internal/facts/objectives`. Left untranslated and documented in the pass's report: the `repli_*` fallback names (`internal/facts/fallback` registries) — they are published into `coverage.fallbacks[]`, referenced by golden test data and `FORMAT.md`, and renaming them is a wire-format change out of this pass's scope; and `Diagnostic.Code` constants (e.g. `grammar.grenade_couverture`) — structured codes compared in code, not prose. Third pass: the `repli_*` registry names still reached server.log as-is through `replay/fallbacks_publication.go`'s "fallback" attribute; `internal/facts/fallback/english_names.go` adds an English snake_case name per registry entry (checked exhaustively by `TestEveryRegistryEntryHasAnEnglishName`) and the log line, plus the "fallback triggered outside the registry" diagnostic, now use it, falling back to the raw name. `coverage.fallbacks[]` and the registry names themselves are unchanged.
+- Pings published raw (schema 132, LOCAL-CHANGE, onyx): the film's `PlayerCalloutRequest` message
+  (genre 120 of view A, native name recovered from the executable) was read only to stay
+  bit-aligned and then discarded whole — no field of it survived anywhere in the decoder. It now
+  publishes. `internal/grammar/lecture/paquet.go` (`MessagePlayerCallout`, `CalloutRef`, new):
+  the message's R(5), its position dequantized at the same level as a biped's, its three optional
+  message references (domains 8, 8, 7) and its two counted reference lists. `lecteur.go` (one
+  field, `calloutLu`), `vue_a_charges.go` (`chargeAppelDeJoueur` now stores what it reads instead
+  of only skipping bits; `GenreAppelDeJoueur` named), `vue_a_pings.go` (new: `messageAppelDeJoueur`,
+  `dequantCalloutPosition`), `vue_a_lecture.go` and `distribuer_tetes.go` (the new `Pings` field
+  collected and ranged like the other vue-A message lists). `pings.go` (new): `ScanPlayerCallouts`,
+  the per-film channel, same pattern as `ScanProjectileDetonations` (`detonations.go`).
+  `types/grammar_monde.go` (`PlayerCallout`, `PlayerCalloutStats`, `CalloutRef`, new). On the
+  `replay` side: `film_scan_pont.go`, `film_inputs.go`, `options.go` wire the scan through;
+  `replay/document_pings.go` (new) publishes `ReplayDocument.Pings` (`pings[]`: frame, `r5`,
+  dequantized `x`/`y`/`z`, up to three raw `ref0`/`ref1`/`ref2` and two raw `list1`/`list2`, all
+  `omitempty`) and `coverage.pings`, wired from `build_inventaire.go`; `replay/layers.go`
+  (`"pings": grammar.Rev`). **Which of the three references is the pinging player and which, if
+  any, is the marked target is NOT decided here** — all three, and both counted lists, are
+  published in message order, never relabeled; a later cross-check by per-tick player position
+  (the Library's decode, `docs/research/hud-pings-nameplates.md`) is meant to settle that.
+  `SchemaVersion` 131 -> 132 with its chronicle entry (`document_chronicle.go`), the
+  `structure_test.go` reason, and the regenerated `replay/testdata/document_shape.golden`. Covered
+  by `internal/grammar/vue_a_pings_test.go` (new: the bit-level read, and the channel's
+  publish-without-threshold rule) and `replay/document_pings_test.go` (new: the coverage identity
+  and the raw passthrough of refs/lists).
+- Event drops (LOCAL-CHANGE, infinite-theater-3d; docs/EVENT-DROPS.md): `film-decoder/replay/document_actions_joueur.go` (`EntityDamage`, `buildEntityDamages`: the `damage_aftermath` messages on an entity without a published life track, a vehicle or an object, published in `entityDamages` instead of dropped as `damagesNoTrack`, counted in `coverage.playerActions.damagesToEntities`; `keepKillCausesOfPublishedTracks` keeps every cause, since the served context reads kill victims from them), `document.go` (`ReplayDocument.EntityDamages`), `build_inventaire.go`, `layers.go` (`"entityDamages"`), `grenades.go` (`locateThrow` places a throw the two sources miss on the thrower's nearest sample, `biped_nearest`, or the birth nearest in time, `projectile_nearest`, instead of dropping it), with their tests in `document_actions_joueur_test.go` and `grenades_auteur_test.go`.
+- Hit damage reporting modifier (schema 142, facts schema 26, LOCAL-CHANGE, infinite-theater-3d,
+  2026-12-01): `damage_aftermath` reads the modifier (`FUN_1406d310c(10)`, the dead-state's ten-value
+  enum) that `chargeDegatsApres` skipped; it is kept, values 0 to 9 only. On 20 films the same-source
+  damage nearest each of 449 dead-states carries the dead-state's category 96 % of the time.
+  `internal/grammar/lecture/actions.go` (`ActionModificateurLu`, `Modificateur`, `PoserModificateur`:
+  the value in `Drapeaux`' high nibble, the size stays 16), `internal/grammar/vue_a_charges.go`
+  (`modificateursDeDegats`), `internal/grammar/actions_du_film.go`, `types/grammar_actions.go`
+  (`FilmActionMessage.Modifier`, `HasModifier`), `replay/filmfacts_actions.go` (`faHasModifier`),
+  `replay/filmfacts_fichier.go` (`SchemaDesFaits` 26), `replay/document_actions_joueur.go`
+  (`Damage.Category`, the engine name, absent for None), `replay/document_schema.go` (142),
+  `replay/document_chronicle.go` (v142), goldens `types/testdata/shapes.golden` and
+  `replay/testdata/document_shape.golden`; tests `internal/grammar/vue_a_modificateur_test.go` (new) and
+  `replay/document_actions_joueur_test.go`. `grammar.Rev` -> `grammar-2026-12-01.2` (its output gains the
+  value); source, killsource and objectives keep their revisions (none reads the action messages), their
+  goldens regenerated with notes; the chronicle's size cap rises to its schema-142 size.
+- A pad weapon rests on its pad until it first moves (LOCAL-CHANGE, onyx, 2026-12-05): a `spawned` world
+  object whose life track starts after its creation lay at its creation position until that track's first
+  sample (`gwRestUntil`, `ground_weapon_bounds.go`; field `gwPickupObject.RestUntilUS`). The pad chain counts
+  that rest as an occupancy ending there (`gwAtRestOf`, `gwBuildPad`, `gwPickupPadGaps`) and the ground weapon
+  layer starts the object at its first move (`buildGroundWeaponItems`). Before, the whole life was published
+  at the final resting place from creation and the pad drew empty. Test
+  `replay/ground_weapon_rest_until_test.go`. `replay/document_schema.go` 142 -> 143, `replay/document_chronicle.go`
+  (v143), `replay/testdata/document_shape.golden` restamped through its `-update` gate, the chronicle's size cap
+  raised to its schema-143 size (`internal/depottest/taille_test.go`). Schema 144 (pad-weapon-knock): that
+  occupancy's window stays open, tLow one frame before the first move (`gwRestLastOnPad`), tHigh at it; 143
+  collapsed it to tLow == tHigh, which `padStateAt` reads as "never emptied". Chronicle v144, shape golden
+  restamped, size cap 4521; test `TestGwBuildPadKnockedWeaponWindowStaysOpen`. Schema 145 (ground-weapon-track):
+  `GroundWeapon.Flight` (`GroundWeaponFlight`: t0, p, z, fullRate), the object's life track kept on
+  `gwPickupObject.Life` and published through the projectiles' `volPublie` (`gwFlightOf`); chronicle v145, shape
+  golden regenerated, size cap 4533; test `TestGroundWeaponItemsPublishTheFlight`.
+- Object pushes (schema 146, facts schema 27, LOCAL-CHANGE, onyx, equipment-use-effects): every
+  `EquipmentObjectKnockedBack` (105) with no `EquipmentKnockbackPlayer` (104) of the same reference 0 after it is
+  kept (`grammar.ScanAllKnockbacks`, `pousseeDObjet`; `ScanKnockbacks` wraps it; the event type
+  `grammar.ObjectKnockback` lives in `internal/grammar`, not `types`, whose bytes the source layer hashes) and published as
+  `objectKnockbacks` (t, object, gen, by, effect) with `coverage.knockbacks.objects` / `objectsBeforeOrigin`
+  (`replay/document_knockbacks.go`); the facts file carries them after the player pushes
+  (`filmfacts_poussees.go`). Chronicle v146, shape golden regenerated, size cap 4545; tests `TestPousseeDObjet`,
+  `TestObjectKnockbacksArePublished`, `TestObjectKnockbacksFactsRoundTrip`.
+- Vitality from the frame's last record (schema 147, LOCAL-CHANGE, onyx, shield-refill): `decimateTracks`
+  (`replay/tracks_publication.go`) still keeps a frame's first record for position, aim and scope, but every
+  later record of the same frame sets the point's `sh`/`hp` when it carries them (`vitaliteDuDernierRecord`):
+  a recharge's closing q 64 i5 record is often the frame's second, and was dropped (bar stuck at 0.984).
+  Chronicle v147, shape golden restamped, size cap 4558; test `TestVitaliteDuDernierRecordDeLaFrame`.
+  Same schema, grammar `grammar-2026-12-05.3`, facts schema 28: the walk keeps the i4/i5 of biped records
+  without position (`internal/grammar/vitales_sans_position.go`, `ScanBipedVitalsOnly`; a player standing
+  still sends no i0), carried by the facts file (`replay/filmfacts_vitales.go`) and merged into the points
+  (`replay/tracks_vitales_seules.go`: the frame's later record, or a held point at the life's last position
+  when the next position is unchanged). killsource and objectives keep their revisions (goldens regenerated);
+  killsource's chronicle rank `killsource-2026-09-27` rotated into its second archive (file at 500 lines).
+  Tests `TestVitalesSansPosition*`; chronicle cap 4562.
+  Schema 148, grammar `grammar-2026-12-05.4`, facts schema 29 (nothing a biped reader decodes is dropped):
+  `noterLaVisee` reads an aim through any walk-ported component before i21 (`visees_lues.go`); `noterLaVitalite`
+  keeps every non-position component of a record without i0 at its walk start bit (i1 incl. the raw R(96) path,
+  i2 with its R(8) roll, i3, i4, i5, i21's tail, the record mask); the aim bit scan behind the walk keeps what it
+  crosses (`offline_aim_only.go` `viseesDerriereLaMarche`, `matchAimOnlyRecordVit`); i1/i2/i3 readers capture
+  what they skipped (`offline_aim.go`); the walk counts every record's components (`composantsAvecI0/SansI0`).
+  The facts file carries every vitality field and the new direction fields for positions and position-less
+  records (`replay/filmfacts_complet.go`, `filmfacts_vitales.go`); `tracks[].fullRate` gains the vitality
+  columns `vitT, sq, rc, dl, hp` with every i4/i5 record of the life, seated ones included
+  (`replay/tracks_vitales_seules.go` `ecrireLesVitalites`). Shape golden regenerated; chronicle cap 4576;
+  killsource/objectives goldens restamped at constant revision. Test `TestRecordsSansPositionHorsDeLaMarche`
+  (000d5950 mini reel counts), `TestVitalesSansPositionFactsRoundTrip` extended.
+- Zone modes name their captures (schema 149, LOCAL-CHANGE, onyx, stronghold-states): `replay/document_schema.go`
+  148 -> 149 and its `replay/document_chronicle.go` entry, so stored Strongholds, Total Control and Land Grab
+  documents re-decode. The fix itself is first-party (`internal/build/options.go` `objectiveFamily` now names
+  the zone family from the declared mode; the carrier gates have no zone, so these films named no
+  zone_captures/zone_secures and published no `zoneStates`). Shape golden restamped (fingerprint unchanged);
+  chronicle cap 4589 (`internal/depottest/taille_test.go`). Test `internal/build` `TestObjectiveFamilyOfDeclaredMode`.
+- Charged shots are marked (schema 150, LOCAL-CHANGE, onyx, shot-charge): `replay/document_schema.go`
+  149 -> 150 and its `replay/document_chronicle.go` entry, so stored documents re-decode;
+  `replay/shot_charge.go` sets `shots[].charged` from the battery gauge's release jump after a held
+  drain run; shape golden re-frozen (also absorbs the equipment pad fields of the placed-objects change,
+  which had not re-frozen it); chronicle cap 4604 (`internal/depottest/taille_test.go`). Tests replay
+  `TestMarkChargedShots`.
+- Genre 30 payload (`biped_equipment_activation`, LOCAL-CHANGE, onyx, equipment-use-effects): ported from reader
+  0x142f16ad8 with the Library's widths (film-format research) in `internal/grammar/vue_a_charge_activation.go`; the
+  view-A list no longer stops at it (it still does on mode 3 with the +0x20 flag set, the cold path unread).
+  `grammar.Rev` -> `grammar-2026-12-05`, `killsource.Rev` -> `killsource-2026-12-05`, `objectives.Rev` ->
+  `objectives-2026-12-05`, their goldens regenerated; test `TestChargeActivationDEquipementLitSaLargeur`.
+  Enum 3 with +0x20 set reads its target (`lireCibleDActivation`: kind and handle as `consume140c9e990`, the +0x2C
+  vector as `consume140c9e738` with record state 1), so the list no longer stops there: `grammar-2026-12-05.2`,
+  `killsource-2026-12-05.2`, `objectives-2026-12-05.2`, goldens regenerated.
+- Pings read from their game events (schema 133, LOCAL-CHANGE, onyx): none of the stored films
+  carries a genre-120 request; a ping is two `PlayerGameEventSmall` (genre 82) of one packet, the
+  feed line (text 0xfa73402f, or 0x34078605 for "Enemy at"; pinger in text sub-type 1, location
+  string id in sub-type 3) and the marker (properties 0x436d4d78 and 0x907156d5, the pinged spot),
+  each sent to the pinger and to every teammate. `lecture/paquet.go` (`EvenementCourt`,
+  `EntreeDEvenement`, `ProprieteDEvenement`, `VueA.Evenements`, new), `lecteur.go` (two fields),
+  `vue_a_charges_sacs.go` (`lireSacDeProprietes` keeps each property's name, tag, 32-bit value or
+  dequantized position, reading the same bits; `evenementCourt`), `vue_a_lecture.go` and
+  `distribuer_tetes.go` (every genre-82 event collected, not only killer/victim pairs),
+  `vue_a_pings.go` (`dequantPositionDeMessage` extracted from `dequantCalloutPosition`), `pings.go`
+  (`pingsDesEvenements`: one ping per feed line sent to its own pinger, paired with that
+  recipient's marker). `types/grammar_monde.go` (`PlayerCallout.FromEvent`, `Pinger`, `Enemy`,
+  `Kind`, `Location`, `Text`; `PlayerCalloutStats.Events`), `replay/document_pings.go` (`event`,
+  `pinger`, `enemy`, `kind`, `location`, `text`; `coverage.pings.fromEvents`). `SchemaVersion`
+  132 -> 133 with its chronicle entry, the `structure_test.go` reason and the regenerated shape
+  golden. Covered by `internal/grammar/pings_evenements_test.go` (new) and
+  `replay/document_pings_test.go` (`TestBuildPingsFromEvents`). Schema 134: the marker's position
+  property is read and dequantized on the played region's tables (`vueA.positions`, as the
+  detonations), not the profile's (`vue_a_charges_sacs.go`; `dequantPositionDeMessageSur` in
+  `vue_a_pings.go`); on the profile's, f5454b2a's pings landed 20 units above the floor.
+- Grapple pulls of an object (schema 136, LOCAL-CHANGE, onyx, nit-grapple): when the hook aims
+  at an object, the i59 tag==3 body's prefix carries the object's reference instead of a position
+  and the attach is label 6, not 3. `grapple_state.go` returned on `!PosCarte` and on any label but
+  2 and 3, so no such grapple was ever read (2b58d3c0, Recharge: the Shock Rifle grappled off its
+  pad). `internal/grammar/components_biped_anchor.go` publishes the body's three references
+  (`AbilityNonPredictedState.Ref`, `Source`, `Target`, `AbilityAnchorRef`, `readAnchorRef`, same
+  bits) and names label 6 (`anchorInnerObjectAttach`) and the category base 0x200
+  (`anchorRefBase`); `grapple_state.go` publishes a fire or an object attach whose prefix names an
+  object (`types.GrappleRead.HasTarget`, `TargetSlot` = 0x200 + value, `TargetGen`).
+  `replay/grapple_items.go` (new) builds the pull: the fire (or attach) to the carrier's native
+  pickup of that object's family within 2.5 s of the attach, anchored on the object's creation
+  position, and publishes `GrappleLine.Item` (`obj`, `w`, `ta` the attach) beside the pulls toward
+  a point, counted in `coverage.grapple` (`itemFires`, `itemAttaches`, `itemPulls`,
+  `itemUnresolved`, `itemNoPickup`); `grapple_lines.go` leaves object reads out of the point pass.
+  The pass runs after the pickups and pads (`build.go`, `build_calques.go`
+  `poserGrappinsSurObjet`). The facts codec carries the three fields (`filmfacts_encode.go`,
+  `filmfacts_decode.go`, magic `REPLAYINPUTS31`, `golden_inputs_test.go`'s previous magic). Covered
+  by `internal/grammar/i59_objet_test.go` and `replay/grapple_items_test.go` (new, the film's own
+  values).
+- Shots of a player standing still (schema 137, LOCAL-CHANGE, onyx, nit-shock): a biped
+  replicates its position only when it changes, so a still shooter has no sample within
+  `shotPosToleranceUS` (120 ms) of his shot. 2b58d3c0 (Recharge) lost all three of its Shock Rifle
+  records that way (134, 150 and 133 ms from slot 512's nearest sample, `noSlot` 3, no shot in the
+  ledger), though the samples on either side carry the same quanta. `replay/shots.go`
+  (`slotTrack.posee`): past the tolerance, a shot takes the held position when the samples that
+  bracket it are equal; used by `tirParLUnite`, the slot path of `buildShots`, and `slotFor`
+  (`replay/coverage_decoder.go`). Covered by `replay/shots_tenue_test.go` (new).
+- Fire records after the head of the message list (LOCAL-CHANGE, onyx, nit-shots): the fire
+  channel read only the `action_weapon_fire` (genre 36) record at the HEAD of a delta packet's view
+  A; a fire record anywhere else in the list was never read, although the single read of view A
+  (`lireLaVueA`) crosses it in full. Measured with the decoder's own reading: 1 729 of 5 511 fire
+  records on ec3a25f8, 178 of 2 455 on 0d4244de (2 560 and 252 with the film's world widths); with
+  them, each shooter's consecutive fire numbers go from 2 231 to 4 488 pairs (ec3a25f8) and from
+  2 035 to 2 359 (0d4244de), so they are distinct shots, not repeats. `internal/grammar/vue_a_lecture.go`
+  records the first bit of each genre-36 message after the head (`FluxVueA.Tirs`),
+  `distribuer_tetes.go` (`rangerLaVueA`) publishes those below `PremierPresume` in
+  `lecture.VueA.Tirs` (`internal/grammar/lecture/paquet.go`), and `fire_events.go` reads each with
+  the head's grammar (`lireCorpsTir36`, split out of `lireEnteteTir36Sous`; `FireEvent.Rank`). A
+  head fire record whose header runs past the payload was dropped; it is kept with its instant
+  (`FireEvent.Truncated`, no shooter index, its unit when the reference fits). Covered by
+  `internal/grammar/fire_events_liste_test.go` (new, a real packet of 0d4244de).
+- Every fire record is a shot (schema 138, LOCAL-CHANGE, onyx, nit-shots): the shots layer dropped
+  a record without a shooter sample within 120 ms (`noSlot`, `outOfWindow`), with two candidate
+  slots (`ambiguous`), with no published track (`unpublished`, both gates), with no slot or bridge
+  at all (the early return of `buildShots`), and the vehicle gate's `noRide`, `ambiguous` and
+  `unplaced`. The 120 ms window and the gate order stay (a rider has no biped sample, so the vehicle
+  gate must see his shot first); what neither gate places is placed by `replay/shots_remplissage.go`
+  (new, `remplirLesTirs`, called after `attachVehicleShots` in `build_calques.go`): interpolated
+  between the shooter's samples of the same life, the nearest sample of the life the instant
+  extends, his last known position, or none (0, 0). Never across a death or a respawn. The source
+  is published per shot (`Shot.Pos`, `ps`) and counted in `coverage.shots.position`; an ambiguous
+  shot takes the slot nearest in time (`slotLePlusProche`, `replay/shots.go`) and is flagged; the
+  aim falls back to the slot's last known reading (`coverage.shots.aim.lastKnown`,
+  `replay/shots_visee.go`). `attachVehicleShots` returns what it did not place
+  (`replay/vehicle_shots.go`), `build_pistes.go` keeps the shots of unpublished tracks, and a shot
+  before the origin lands on frame 0 (`poseurDeTirs.instant`). Covered by
+  `replay/shots_remplissage_test.go` (new: still, slow, respawn, recycled slot, after the last
+  death, no sample, before the origin; available = published in each), and the changed
+  `TestBuildShots_RejectsAmbiguous` and `TestTirEnVehiculeSansTrajectoirePubliee`.
+- Kill weapons with no key (LOCAL-CHANGE, nit-reticles, 2026-12-01):
+  - `decfilm/film_table.go` (new; moved out of `decfilm/decfilm.go`, which sits at the 500-line
+    cap of `internal/depottest`) exposes the film's own player table (`FilmPlayerTable`,
+    `ScanFilmPlayerTable`, the internal `grammar.ScanFilmPlayerTable`). Installation 08 adds its
+    seats to the death feed when it maps a kill feed gamertag to a xuid, because a killer who
+    never died (a human against bots) had no xuid and every line credited to him was dropped.
+  - `killicon/data/rules.tsv` gives GGGL entry 3 (the spike grenade, sprite 49) the weapon key
+    `hinf_spike_grenade`. It adds the rule `PORTEUR 1a043c29` for the Falcon's grenade launcher
+    mount (sprite 87, `hinf_falcon_gl`). Its three tags (`246b03de`, `674a7d69`, `a859230a`) name
+    one carrier but two bank roots, so no BANQUE rule could reach them. The header now reads
+    `regles=58`.
+  - `killicon/killicon_test.go`: `TestUnEffetPartageParPlusieursChassisNObtientAucuneIcone`
+    exempts a line whose single declared carrier has a PORTEUR rule (`tranchePar1Porteur`, in
+    the new `killicon/killicon_porteur_test.go`, which also explains the counts; the file stays at
+    its frozen 610 lines). `TestCouvertureParClasse` now expects ARME {117, 108}, MELEE {16, 16}
+    and VEHICULE {91, 53}.
+  - `killicon/data/rules.tsv` adds `NOM Scrap Cannon` (sprite 14, no weapon key; `regles=59`): a
+    weapon's kill feed sprite is the `name` of its UI display info block (a StringID that the
+    atlas naming table `bitd 8646f61a` names), checked on the MA40 AR (`assault_rifle`, sprite 2),
+    and four of the six Scrap Cannon `weap` tags name `gatling_mortar`. The comment that listed
+    `tur_bt_gatlingmortar` as a naming conflict records the resolution.
+  - `damagetag/data/labels.tsv`: `4785ef5e` and `8cf1b446` (proj `107f91c3`, fired only by the
+    Scrap Cannon) become ARME "Scrap Cannon"; `00002805` and `00002b4f` (the Spartan's boarding and
+    eviction melee damage, bipd `058c3b04` +0x920 / +0x958, damage type name `melee`) become MELEE.
+- Kill-feed lines the kill decoder dropped (LOCAL-CHANGE, nit-reticles, 2026-12-01; `killsource.Rev`
+  `killsource-2026-11-10` -> `killsource-2026-12-01`, chronicle entry in
+  `internal/facts/killsource/rev_chronique.go`, golden regenerated through its gate):
+  - `internal/facts/killsource/roster_second_indice.go` (new), `roster.go`,
+    `roster_table_pinning.go` (`MotifSecondIndex`): a player the film's table seats at one index
+    and the replication writes at another gets the second index (27de812c, 16 lines).
+  - `internal/facts/killsource/index_motif_deplace.go` (new), `index_motif.go`, `roster.go`,
+    `roster_table_pinning.go` (`MotifMoved`): a xuid the replication moves from one index to
+    another (one contiguous run per index) keeps its final index instead of voiding every motif
+    reading of the film (ef9b4d99 becomes publishable line by line: 141 -> 183 lines).
+  - `internal/facts/killsource/hybrid_autre.go` (new), `hybrid.go`, `kill.go` (`Stats.OtherSource`):
+    time 3b publishes a death whose dead-state, at the feed line's own packet, names a third player
+    as the source (23 lines on 18 films; all 23 are the victim's teammates), with the feed's credit
+    and `Diverges`.
+  - `internal/facts/killsource/match_paquet.go` (new), `hybrid.go`: a self-sourced death at the feed
+    line's own packet passes with a catalogued tag under 0x10000 (2 lines).
+  - `internal/facts/killsource/kill.go`, `decode.go`: `Result.FeedXUIDs`, the kill feed's
+    gamertag -> xuid map (a killer who joined in progress and never died, 96809be1).
+  - Tests: `source_autre_test.go`, `index_motif_deplace_test.go` (new), `index_motif_test.go`
+    (`TestLeMotifDonneUnSecondIndiceAuSiegeDeLaTable` replaces the duplicate refusal).
+  - `types/testdata/shapes.golden` (revisions line; it was also behind on `grammar.Rev`) and
+    `replay/testdata/bots_*.json` (`killsourceRev` only): restamped to the new revision. The bots
+    files were not regenerated (the gate lives in LevelUp's `internal/replaybuild`); none of these
+    changes reads BOT_METADATA.
+- Layer revisions decided for the pings, grapple and fire-record changes (LOCAL-CHANGE, nit-grenades2,
+  2026-12-01), so `revision.TestChaqueRevisionEgaleSonGolden` holds:
+  - `grammar.Rev` `grammar-2026-11-13.2` -> `grammar-2026-12-01` (entry in
+    `internal/grammar/rev_chronique.go`): the pings (60f38a4d, 3d5c21b5), the grapple's object
+    target (afcb512e) and the fire records after the head (56a9ed73) change what the grammar reads;
+    the fingerprint had been re-pinned at the old revision. Golden regenerated through its gate.
+  - `source.Rev` kept: only `film/types`, which the layer hashes by its tokens, gained types and
+    fields no `source` file names (dated note in `internal/source/testdata/source_rev.golden`).
+  - `killsource.Rev` and `objectives.Rev` kept (they hash grammar's value; neither reads pings, the
+    grapple or fire records): notes in `internal/facts/killsource/rev_chronique.go` and
+    `internal/facts/objectives/rev.go`, goldens regenerated at constant revision;
+    `types/testdata/shapes.golden` revisions line restamped.
+  - Size caps (`internal/depottest`, 500 lines, not raised): `internal/grammar/lecture/paquet.go`
+    531 -> 435 by moving the pings and short-event types, unchanged, into
+    `internal/grammar/lecture/paquet_pings.go` (new); `replay/document.go` 503 -> 493 by replacing the
+    `Pings` field's long comment with a pointer to the same text at the head of
+    `replay/document_pings.go`.
 ## Omitted upstream files
 
 The upstream notices identify the following as game imagery or Forge assets. They are excluded under this project's no game-derived assets policy, regardless of corpus size:
@@ -211,7 +656,7 @@ All module testdata totals are below 50 MiB. The decoder includes pseudonymized 
 
 - `map-images/himap/grenades.go`: export the grenade projectiles by rank (`ProjectilesDeGrenade`) so the weapons library reads the effects a thrown grenade carries (LOCAL-CHANGE).
 - `map-images/himap/effet_arme.go`: add the flow-mapped billboard particle shader 0461c4a7 (the plasma grenade's flight effect) to the read layouts, from its DXIL reflection (LOCAL-CHANGE).
-- `map-images/himap/armes.go`: expose the existing object-model extraction for vehicle tags to the replay model library (LOCAL-CHANGE).
+- `map-images/himap/armes.go`: expose the existing object-model extraction for vehicle tags to the replay model library (LOCAL-CHANGE); `objetVariante` is split from `objet` (its `VehiculeVariante` caller was replaced by `vehicule_monte.go`, onyx).
 - `map-images/himap/couches.go`: read the inferred base gradient of Breaker's frigate shader; its additional atlas masks remain undecoded (LOCAL-CHANGE).
 - `map-images/himap/lens_flare.go` (new, with `lens_flare_gamefiles_test.go`): read an effect's lens flares (`lens`: root fades and angles, occlusion offset, reflections with their curves) and cheap lights (`gldf`), for the equipment pad's glow (LOCAL-CHANGE).
 - `files-reader/himodule/module.go`, `projection.go` (with `hd1_test.go`, new): read a `.module_hd1` companion's entries at `data_offset - hd1Delta` (header +0x38), refuse a companion any hd1 entry falls outside of, and read an entry's bytes with ReadAt instead of mapping the companion (up to 5.4 GB). The former calibration fit none of the 38 installed companions, so 6930 bitmaps drew at half size or less. Ported from The Library's 2026-11-21 fix; `himap/empreinte_himodule_gamefiles_test.go` takes its new fingerprints for the two modules whose hd1 entries now read (LOCAL-CHANGE).
@@ -235,6 +680,11 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
   `hinavmesh/conteneur_test.go` that matched on the old French substrings were updated to match
   the new English wording; sentinel errors compared with `errors.Is` needed no test changes.
 - `files-reader`: module reader additions needed by the world mesh build (10 files).
+- `files-reader/mapvar/pad_overrides.go`, `pad_overrides_test.go` (new) and `mapvar.go`
+  (modified, LOCAL-CHANGE, onyx): `Variant.SpawnTimeOverrides`, root[11]'s per-object Spawn
+  Time in seconds (key 0x6705C753), by object index. Ported from infinite-library 8c3831b; the
+  setting's value is also accepted as a bare float, the shape this decoder reads from a real
+  match's `map.mvar`.
 - `map-images`: world mesh collection and GLB export for the 3D viewer: structure, decor
   and placed objects, layered materials and height blend, cut-out materials, baked light
   probes and lamps, sun and sky, terrain heightfields, weapons, armor pieces (117 new files,
@@ -245,6 +695,213 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     color-map family whose color map is absent was misread as a zero-colored gradient layer
     (dark walls on Live Fire, materials of shaders `2aaf6012`/`25144b6b`). Covered by the
     synthetic test `himap/couches_noms_surface_test.go` (new).
+  - `himap/couches_noms.go` (LOCAL-CHANGE, onyx): shader family `20277774` reads its color
+    (`eadd04e2`) and normal (`87794a55`) maps; its materials had none (Deadlock: 48 materials).
+    Ported from infinite-library 5959515; covered by `TestSurfaceDeadlock20277774`.
+    Replaced (onyx, infinite-library breaker-frigate-shader.md): `eadd04e2` is an alias of the
+    macro mask, so the family now reads Breaker's frigate template base, a gradient on
+    `base_control_map` (`c077e7ba`) indexed by GREEN (`Couche.IndiceVert`, `nomsCouche.indiceVert`
+    in `couches.go`/`couches_noms.go`; `glb_couches.go` exports it as `imageControleVert`, R = green,
+    B = red roughness). The frigate shader `d2905ea3` (`couches.go`) takes the same green index.
+  - `himap/decal.go` (new, LOCAL-CHANGE, onyx), `materiaux.go`, `glb.go`, `glb_couches.go`,
+    `glb_poses.go`, `textures_monde.go` (modified): a decal of the decal-sheet shader family
+    (`Materiau.Decal`) bakes its sheet and three print colors into a base color with its coverage
+    in alpha, drawn blended (`extras.decal`); a relief-only sheet decal is left out of the export
+    (`retireSansDessin`). A decal of another family that carries a color of its own (layers, a
+    hard surface, an emission, a stencil color, a cut mask) keeps its drawing; one that carries
+    none (the ambient-occlusion decals, the grey slabs on the weapons) is left out too, per
+    infinite-library 806f8cf. Ported from infinite-library e8d3c15 without its fallback that
+    left every non-sheet decal out; covered by `himap/decal_test.go`.
+  - `himap/decal.go`, `materiaux.go`, `glb.go`, `glb_couches.go` (modified, onyx): a layered decal
+    of the alpha-blended decal rank whose first layer is a color map (graffiti, posters:
+    `decalCouches`) is drawn blended like a sheet print (`extras.decal`), its color map written as
+    PNG with its own alpha (`imageCouleurAlpha`) times the layer's tint, its normal map beside it.
+    It kept the opaque layered drawing before, from a JPEG color map that turned its clear texels
+    black. Covered by `TestDecalCouches`.
+  - `himap/glb_reflection_hdr.go` (new, LOCAL-CHANGE, onyx), `cube_faces.go`,
+    `reflection_probes.go`, `glb_reflection.go` (modified): each BC6H reflection probe's six faces
+    are also kept in linear light (`LitFacesCubeLineaire`, `ProbeReflexion.Lineaire`), bounded like
+    the strip, and published as `levelupReflections[i].hdr` (a buffer view of RGBA half floats in
+    three.js's cube order, with the cube's max). The tone-mapped PNG strip, whose white point is
+    not kept, is all the viewer had: lit as radiance beside the sun and baked light in the game's
+    units, the reflections came out near black. Covered by `glb_reflection_hdr_test.go`.
+  - `himap/ciel.go`, `himap/moduleindex.go` (modified), `himap/ciel_cube_test.go` (new,
+    LOCAL-CHANGE, onyx): the dwsg root's global-cubemap `bitm` reference (the u32 at
+    dwsgOffRefCiel+8, `refCielRacine`) is read and tried through the module index
+    (`LitFacesCubeLineaireIdx`, the cloud mask's own index); when it resolves, the six linear
+    faces go out in the scene extras as `ciel.cubemap` (RGBA half floats in three.js's cube
+    order, bounded to 512, with the cube's max). The cube lives in the map module's `ds`
+    sibling, which `GeometrySearchPath` now includes: `moduleindex.go` adds `jumeauDs`, and the
+    `ds` siblings of the map module and of each globals module are appended after every existing
+    entry, so the dwsg sky cubemap and poster bitmaps that live only in a `ds` sibling resolve,
+    without taking priority over anything found today. A failed lookup leaves the sky as it is
+    today. The `ds` siblings come last in both search paths (`GeometrySearchPath` and
+    `GeometrySearchPathMonde`) because the `ds` copies of shared ids are stubs. Covered by
+    `ciel_cube_test.go`.
+  - `himap/exposition.go` (new, LOCAL-CHANGE, onyx), `niveau.go`, `glb.go`, `maillage_monde.go`
+    (modified): the played structure's `LigS` names its `cfxs` camera settings, whose exposure
+    block is written as `scenes[0].extras.levelupExposure`. Ported from infinite-library 98a9915;
+    covered by `himap/exposition_test.go`.
+  - `himap/reflection_probes.go`, `cube_faces.go`, `cube_remap.go`, `cube_downscale.go`,
+    `glb_reflection.go`, `probe_assign.go` (new, LOCAL-CHANGE, onyx), `glb.go`,
+    `glb_decorateurs.go`, `maillage_monde.go`, `moduleindex.go` (`ExtractEntree`) (modified): the
+    level's reflection cube maps (`levl` +0x650, one `bitm` cube each, six faces mip-major,
+    tone mapped on one shared white point) are written as `scenes[0].extras.levelupReflections`,
+    and each structure material group carries the index of the probe nearest its centroid
+    (`extras.reflectionProbe`; one glTF material per material and probe). Ported from
+    infinite-library 4959c79 and 193fac0 (main 85a64c2), with its `readTagRef` read inline;
+    `bitmapdecode/` re-synced at 85a64c2 for `DecodeLinearBC6H`, `LinearWhite` and
+    `ToneMapShared`. Covered by `cube_remap_test.go`, `glb_reflection_test.go` and
+    `census_reflection_probes_gamefiles_test.go` (1493 probes on 23 levels, all decode).
+  - `himap/couches_macrolayer.go` (new, LOCAL-CHANGE, onyx), `couches_noms.go`, `decoupe.go`
+    (`postprocessLu.ordre`), `couches_test.go` (modified): the macro-layered object shaders
+    (`6fc2a2a7`, `b14225bb`, `bbeb5a72` and kin) read their bitmap parameters by the texture
+    record's rank, so their layer-1 color map and macro mask now read (materials `123a8f37`,
+    `475c91dc`: `08577a05`, `8ecc6b03`, as the Library measured); and the Forge structure entry
+    reads `base_color_map_texture`/`base_normal_map_texture` instead of the emissive detail mask.
+    Ported from infinite-library 33bd403 and 23488a2.
+  - `himap/couches_noms.go`, `couches_noms_surface_test.go` (LOCAL-CHANGE, onyx): six Deadlock
+    Forge shader families (`b08fc105`, `8d570384`, `c9e584df`, `2299728d`, `206ffbcc`,
+    `03157fae`) read their color maps by name. Ported from infinite-library 7129581.
+  - `himap/taglayout.go`, `efge.go`, `shaders.go`, `materials.go`, `effects.go`, `decs.go`,
+    `shaders_dxil.go` (new, LOCAL-CHANGE, onyx): The Library's tag layout framework (field
+    offsets from the game's own tag definitions), unchanged but for imports; `shaders.go` reads a
+    shader's parameter defaults. Ported from infinite-library 85a64c2.
+  - `himap/couches_noms.go`, `couches.go`, `materiaux.go`, `glb_couches.go`, `textures_monde.go`,
+    `couches_test.go` (LOCAL-CHANGE, onyx): the shader's detail block (`detail_nnhg_map` top /
+    mid / bottom, normal intensity, roughness white / black) is read as `Couches.Detail` and
+    written as `extras.couches.detail`; when a material binds no detail map, the shader's own
+    default bitmap fills it. The Library's fallback fills every unbound register; here it fills
+    only the detail map, because the full fill replaced real color maps on 246 of Recharge's
+    17,284 indexed materials (the Library adopted the same restriction in a638d0a). Ported from
+    infinite-library 7191aa7 (ef1eda7, 2070804).
+  - `himap/camera_fx.go`, `lut.go`, `lut_test.go` (new, LOCAL-CHANGE, onyx), `exposition.go`
+    (`cfxsOf`), `niveau.go` (`SourcesLumiere.ModuleCarte`), `maillage_monde.go` (`Grade`),
+    `glb.go`: the level's camera settings reader and its color-grade LUT (`cfxs` +0x120, a
+    32x32x32 cube), written as `scenes[0].extras.levelupGrade` (a PNG strip, kept uncompressed by
+    `internal/texcompress`). The second `cfxs` bitmap (+0x218, a 1280x720 texture) is not
+    exported, as in the Library. Ported from infinite-library 25e63ba (main 85a64c2).
+  - `himap/camera_fx_test.go` (new, LOCAL-CHANGE, onyx), `exposition.go` (`extrasEclairage`),
+    `maillage_monde.go` (`CameraFX`): the level's camera settings past the exposure block (SSAO
+    radius and intensity, bloom threshold and intensity, self-illumination scale, the LUT and post
+    effect references) written as `scenes[0].extras.levelupCameraFX`. Ported from
+    infinite-library 0ba73ed and ba83fbb; `camera_fx.go` and its test then at 250aee0 (the bloom
+    blocks at their real offsets, highlight +0x78 to tint +0xD0, a "use default" block resolved
+    against the globals' `cfxs`, written under `levelupCameraFX.bloom`), the module reader's import
+    path changed to this tree's.
+  - `himap/brouillard.go`, `brouillard_test.go`, `brouillard_gamefiles_test.go` (new, LOCAL-CHANGE, onyx),
+    `exposition.go` (`extrasEclairage`), `maillage_monde.go` (`Brouillard`): the level's
+    volumetric fog, including colors, in-scatter scale, terrain density factor (flags bit 1,
+    +0x44..+0x50, `terrainFog`), noise remap and distance ramps, the `fogg` its structure's `LigS` names in the reference after the camera's,
+    overridden field by field by the level's `dwsg` (root 6280 bytes; "Dynamic Fog" flags at
+    +0x778, the volumetric block's replace flags at +0x888 and the block at +0x88C, the fade's
+    flags at +0x91C and values at +0x920), written as `scenes[0].extras.levelupFog`. A map with no
+    fog settings writes no key. Ported from infinite-library 5e50f40; comments translated to
+    English.
+  - `himap/terrain_hauteurs.go`, `terrain_hauteurs_test.go` (new, LOCAL-CHANGE, onyx),
+    `terrain_collecte.go` (`collecteTerrains` takes a `hauteurs` out-param), `maillage_monde.go`
+    (`HauteursTerrain`), `exposition.go`: the scenario's first terrain's height grid over the
+    tiles the mesh collection reads (at most 512 samples a side, a whole stride), written as
+    `levelupFog.terrainFog.heights` when the fog's terrain gate is on. The fog injection measures
+    height from it (infinite-library breaker-volumetric.md "Terrain under the fog (2026-11-30)").
+  - `himap/terrain_melange_bake.go` (modified, LOCAL-CHANGE, onyx): only a vegetation-colored
+    look (`estVegetation`) keeps the matte roughness floor; dirt, sand and stone keep the packed
+    map's full range, so their wet and puddle areas read glossy. Ported from infinite-library
+    5f33b05.
+  - `himap/terrain_melange.go`, `terrain_melange_bake.go`, `couches.go`, `glb_couches.go`,
+    `terrain_melange_test.go` (modified, LOCAL-CHANGE, onyx): each terrain palette entry's texture
+    bombing (Material Layer Data +192 amplitude, +196 contrast, +204 flags; `BombeCouche`, read from
+    the terrain composite program 66a7b3c0 of shader 30b9beec) rides on its layer and is exported as
+    `extras.couches.couches[].bombe`; a height-aware one exports its packed map with the raw blue in
+    alpha (`imageControleHauteur`). The viewer reads each bombed map at four hashed taps.
+  - `himap/terrain_melange.go`, `terrain_melange_bake.go`, `terrain_maillage.go`, `couches.go`,
+    `glb_couches.go`, `terrain_melange_test.go` (modified, LOCAL-CHANGE, onyx): the terrain
+    composite's height blend between layers (66a7b3c0's layer loop): each palette entry's height
+    scale (Material Layer Data +12) and blend width (+72) ride on its layer (`HauteurTerrain`,
+    exported as `extras.couches.couches[].hauteurTerrain`, every layer's packed map then with its
+    raw blue in alpha); the groups are drawn in their representatives' palette order and the mask
+    holds each group's own mask (its entries' weights summed, clamped to 1; the first layer's in the
+    red the viewer reads as alpha, `imageMacroHauteur`). The terrain's layer UV set is the game's
+    layer coordinate, world x 1.25 and y -1.25 (terrain vertex program c988d14e).
+  - `himap/terrain_melange_bake.go`, `terrain_melange_test.go` (modified, LOCAL-CHANGE, onyx): a
+    terrain gradient layer's colors follow the terrain pass (66a7b3c0 lines 1206-1232, 1372-1389):
+    packed alpha 0 / 0.5 / 1 -> Material Layer Data +112 / +96 / +160 (`degradeTerrain`).
+  - `himap/props_animes.go`, `glb_props_animes.go`, `glb_props_animes_test.go` (new, LOCAL-CHANGE,
+    onyx) and `glb.go`, `glb_animations.go`, `glb_poses.go`, `kits_forge.go`,
+    `maillage_variante.go`, `maillage_variante_poses.go` (modified): a variant layer's weapon racks
+    and power weapon pads written as skinned props (`rack@<object>`, `pad@<object>`, extras
+    `levelupProp`) with one animation per clip (`<kind>:<clip>@<object>`). Ported from
+    infinite-library 069e0ad (with c7ef96d). Adapted to this tree: `gltfNode.Extras` added, the
+    props writer takes the one-value material rank, and the Library's light-export test is left
+    out (this tree has no light export). The Library's glbmerge changes have no counterpart here
+    (the view loads the variant layer as its own GLB). `props_animes.go` at 64d247e: the power-up,
+    equipment, grenade and vehicle pads too; at this branch: the grenade dispenser's sockets too,
+    the mode's marker instances posed on a direct child of the model root (`marqueursPrisesGrenade`),
+    written as `grenadeSockets` extras (the marker, its joint and the grenade's place on it) so the
+    view places a grenade on each of them. The power weapon pad's `open` and `close` keys name
+    7473a39a and e3417133 (the device state machine `ansm 6ba347af` plays 7473a39a when opening,
+    e3417133 when closing; infinite-library forge-objects.md "The empty power weapon pad's ring").
+  - `himap/ciel.go`, `ciel_test.go` (modified, LOCAL-CHANGE, onyx): `Ciel.CouleurCiel`, the dwsg
+    root's linear RGB at +0x17c8 (after an unresolved `bitm` reference at +0x1794), exported as
+    `scenes[0].extras.ciel.color`; zero on Forge canvases. Its reading as the sky color is the
+    Library's inference; nothing in the view reads it yet. Ported from infinite-library e8dcb1d.
+  - `himap/sondes_forge.go`, `sondes_forge_test.go` (new, LOCAL-CHANGE, onyx): `LitSondesForge`,
+    the reader of a Forge map's own `lightprobes.blob` (UGC envelope, zlib payload, regions of
+    1344-byte probes), returning its irradiance in the `stlm` layout. Ported from
+    infinite-library ec1b6d8.
+  - `himap/couches_style.go`, `materiaux.go`, `maillage_variante.go`,
+    `maillage_variante_palette.go`, `maillage_variante_representation.go`,
+    `maillage_variante_poses.go`, `textures_monde.go`, `representation_gamefiles_test.go`
+    (modified, LOCAL-CHANGE, onyx) and `style_palette_test.go` (new): a Forge object's layered
+    material draws the style its `rtmp` palette names (root +0x24, `styleDePalette`) when its
+    stylelist carries it, else "default", else the first; the object's own Forge style still
+    repaints its zones on top (`PosesVariante.zonesPalette`). Ported from infinite-library 21ec774.
+  - `library/` (new package, LOCAL-CHANGE, onyx): The Library's object model chain, ported from
+    infinite-library 85a64c2 (75ec74f) and trimmed to what the vehicle library reads: `game.go`
+    (without the graph, skeleton and resource readers), `tag.go`, `tag_links.go`, `objects.go`
+    (the root's `hlmt` at +0x78, its render model, the drawn variant; no object enumeration, no
+    render model decode), `variant_objects.go` (the record reader only), `vehicle_mounts.go`,
+    `vehicle_effects.go`, `weapon_effects.go`, `effect_functions.go`, `object_types.go`,
+    `bytes.go`, their tests, and small files holding the helpers they need from other Library
+    files (`labels.go`, `groups.go`, `helpers.go`, `model_variants.go`). `vehicle_chain.go` (new)
+    composes them into one object's chain (`VehicleChain`, `ObjectChain`). `particle_effects.go`
+    (with its test), `particle_look.go`, `particle_model.go` and `geometry.go`: The Library's
+    particle effect, particle look and particle mesh readers, ported for the vehicle effects (they
+    read systems and shader layouts I08's `effet_arme.go` refuses); the weapon effects stay on
+    `effet_arme.go` until the two are compared field by field. `particle_look.go` re-ported at
+    infinite-library 0facd51 (the heat maps' own frame count, the pixel program tracer's traced
+    cores, the mask, gradient and self-palette programs, the traced recipes' constants, reflection
+    dropped from four shaders; gofmt applied), then at 984a617 (the lit, tint, radial and
+    procedural programs), then at 795d7b6 (procedural and the 53c6b84a / 7cb69411 radial shaders
+    left out again), then at 250aee0 (455c929b's recipe constants), then at 76b778d (the Shroud
+    Screen deploy shell's shaders `84b96a4d`, Tex_01/Texture_02/Tex_Alpha/Tex_03 on ProgramRadial,
+    and `83b64e1a`, a Fresnel-gradient sprite; `particle_effects_test.go`'s
+    `TestReadParticleLookShroudShellShaders` ported with it). `particle_model.go`
+    (LOCAL-CHANGE, onyx) reads a mesh's Section index buffer type byte (+0x19): 3 a list, 5 and 0
+    a strip (`particleFaces`, `TestParticleFaces`), the Frag's flash sphere a16ed9b7 having drawn
+    every other face read as a list. `particle_effects.go` and its
+    test at 250aee0: the emitter's movement template read as a tag reference (listed, not applied).
+    `effect_functions.go` and its test at 795d7b6 (curve type 2, transition, read
+    as a clamp; a multi-spline's 20-byte tail read and ignored). `beam.go`,
+    `generator_particles.go` and their tests (new, copied from 795d7b6): the effect generator
+    (`efge`) reader and the GPU particle template's material reader (`GeneratorKind`,
+    `ReadParticleGenerator`). `shield_overlay.go` (new, from 795d7b6, cut): the shield generator
+    material reader and `IsShieldShader` they need; the biped `ShieldOverlay` is left out (it needs
+    readers not ported). `vehicle_damage.go` (with its
+    test, from infinite-library 1bf021a): a vehicle's damage sections and its destruction effect
+    (`vehi` root +0xd68). `objects.go`'s `drawnVariant` follows 1bf021a: a vehicle naming no
+    variant is drawn in its model's `default` variant, as a weapon is.
+    The shield's events (infinite-library c8fdc47, feat/shield-2): `shield_sections.go`
+    unchanged (a model's damage sections, its instant responses and overshield modifiers),
+    `shield_biped.go` (the biped half of `shield_effects.go`, unchanged: the `pbfx` property
+    effects, the Rez Out effect, the depleted attachment) and `shield_events.go` (new, cut from
+    `shield_overlay.go`: `ShieldEvents`, and `ShieldEventGenerators` listing an event effect's
+    shield generator parts by `efge` for the view's own generator reader).
+  - `himap/vehicule_monte.go` (new, LOCAL-CHANGE, onyx): `Arsenal.ObjetMonte` draws a model the
+    Library chain names, in its variant, with the child objects its variant mounts (a Warthog's
+    turret, a Scorpion's guns) posed at their parent markers. The vehicle and grenade models are
+    built through it instead of the `RefModeleVehicule` byte scan; `VehiculeVariante` and
+    `MarqueursVehicule` are removed from `armes.go`.
   - `himap/arsenal_roster.go` (new, LOCAL-CHANGE): `Arsenal.RosterArmes` enumerates every
     weapon's `weap` GlobalID in the installed modules (the weapon-settings group does not
     exist in the game; the `weap` tags themselves are the roster). It reads the unexported
@@ -294,6 +951,15 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     whitened Streets' wet roads and floors, drawing all of them opaque turned Recharge's attic
     windows into solid slabs.
     Covered by `himap/materiaux_melange_test.go` (new).
+    Onyx (2026-11-24, BuildFormat 38): an alpha-blended layered material whose shader declares
+    `transparency` (`Materiau.Transparence`) writes `extras.couverture`, that constant times its
+    first color layer's mean alpha (`Materiau.Couverture`); the viewer blends its layers at it.
+    Recharge's long hall pane films (f53539df, 5cc730a5, bb959f5c) cover 0.01 and drew as solid
+    walls 2 cm behind the glass. A shader's glass block (`Verre`) makes glass only with a
+    see-through blend mode or the transparent pass (`Materiau.voitAuTravers`): Recharge's
+    ff2a209d materials (the Whirlpool's slats) are solid, which replaces the hand-entered
+    8bc0a3d0 entry of `vitresConstatees`. Covered by `himap/couverture_test.go` (new) and
+    `TestVitre`.
   - `himap/emissif.go`, `himap/materiaux.go`, `himap/textures_monde.go`, `himap/glb.go`,
     `himap/glb_couches.go` (LOCAL-CHANGE): `diffuse_emissive` materials carry their
     self-illumination texture (slot 244, from Ekur) as the glTF `emissiveTexture` on the color
@@ -371,6 +1037,7 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     (`OptionsVariante.Filtres`, `BilanVariante.HorsMode`). Zone markers, flag stands, oddball
     spawns of other modes no longer draw. Covered by `himap/filtres_mode_test.go`,
     `himap/kits_forge_test.go` and `himap/kits_forge_gamefiles_test.go` (new).
+  - `himap/filtres_mode.go`: `FiltresMode.Ecarte` exports the same test for the Forge object effects (onyx, feat/forge-fx-column: an effect of an object the match's mode does not create is not served).
   - `himap/origine_forge.go` (new, LOCAL-CHANGE) with `maillage_variante.go`,
     `maillage_variante_representation.go` and `kits_forge.go` (modified): a Forge object drawn
     from an `rtgo` is offset by its own `mode`'s box corner minus the `rtgo`'s (the `rtgo` is the
@@ -442,6 +1109,15 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     (players inside placed solids, 15 stored matches): Origin 948 / 150 feet / torso samples
     -> 12 / 94, Outlook 1861 / 1 -> 3 / 1, Solitude 47 / 100 -> 44 / 96, no map higher.
     Covered by `himap/telescopage_forge_test.go` (modified).
+  - `himap/telescopage_forge.go` (LOCAL-CHANGE, modified): the anchor of the stretch follows the
+    type's scale limit type (`food` root +0xB0, Z-15 "Scale Limit Type"): a World Size type (2,
+    Outlook's door frames 690293631) keeps its model's origin on the axes the reference does not
+    resize, every other type is stretched about its box centre on every stretched axis
+    (`telescopage.tailleMonde`). Origin's slab ramp #2564 (type -1170643676) drawn from its
+    origin rose 0.5 m above the platform players stand on at 62.33; centred, its top meets it at
+    (11.03, 62.33), as the player feet and the type's telescoping asset (ftat 2c9641ea, corners
+    moving about z 0.74) say. Players inside placed solids (`internal/meshbuild/solids_gamefiles_test.go`, 61 stored matches): feet on Origin's six matches 12/36/8/4/22/28 -> 8/21/6/1/6/9 (#2564 off the worst list), Disciple 42 -> 22, every other count unchanged (Outlook 3 / 1). Covered by `himap/telescopage_forge_test.go`
+    (modified).
   - `himap/maillage_variante.go` (LOCAL-CHANGE, modified): `CollecteSolidesVariante` places a
     variant's objects without resolving materials or textures (shared with
     `CollecteMaillageVariante` through `poseGeometrieVariante`), for that measurement.
@@ -470,6 +1146,17 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
       the normal and control maps laid there (`normaleMacro`, `controleMacro`), and a cut lives
       in the mask's alpha (`decoupeMasque`). Read on UV0 they streaked across scaled blocks.
       Swatches only a style draws are read at 256 (`coteEchantillon`).
+    - `himap/couches.go` (`Couches.EtirementObjet`), `couches_style.go`, `glb_couches.go`
+      (`etirementObjet` extra): a Forge style material's layers read UV0 stretched by the placed
+      object's scale, as shaders 7705398e / db8cbebb do (forge_uv_mod_method 0, pixel program
+      41fe438c, vertex program c62dd74f TEXCOORD5); the viewer applies it. Vacancy's exposed
+      brick (object #992 at scale 9.7 x 7.8 x 5.9) drew its brick swatch several times too large.
+    - `himap/couches_style.go` (`adapte`, `couches`), `couches.go` (`Couches.NormaleBase`),
+      `glb_couches.go` (`normaleBase` extra), `textures_monde.go`: a Forge style layer keeps its
+      swatch's own detail normal on the layers' coordinates, stacked additively (the grime lerps
+      toward flat), and the material's own normal map is written once as `normaleBase`, added in
+      xy over the chain by the viewer (db8cbebb pixel program 6020912e). Before, every layer drew
+      the material's normal in place of its swatch's.
     - `himap/glb_poses.go` and `himap/maillage_variante_poses.go`: optional diagnostic
       node names include the original Forge object index and type; disabled by default.
     - `himap/maillage_variante_poses.go` (`avecJeuMacro`): a Forge object's mesh without UV1
@@ -574,7 +1261,10 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     (`dispositionsParticules`, two particle shaders), cross-checked against the shaders' declared
     parameters. A `pmdf` particle mesh reuses the render-model geometry reader at its own root
     offsets (Sections +40, bounds +80, resource groups +172), its vertex buffers read from the
-    tag's own data references, a triangle list without an index buffer. `MarqueursDuModele`,
+    tag's own data references, drawn in order without an index buffer as its Section's index
+    buffer type byte (+0x19, LOCAL-CHANGE) says: 3 a triangle list, 5 and 0 a strip (restarts
+    dropped, every other face wound back; the Frag's flash sphere a16ed9b7 reads 0; census of the
+    486 `pmdf` meshes in `trianglesSansIndices`'s comment; `TestTrianglesSansIndices`). `MarqueursDuModele`,
     `ModeleDeLArme`, `TagArme`, `EmplacementsDesEffets`, `BitmapParticule` and `EspaceBitmap` (a
     bitmap's curve byte at +13 of its bitmaps record, sRGB = 5, and whether its format is signed)
     serve the weapon and first-person libraries. Covered by `himap/effet_arme_test.go` (new) and
@@ -588,6 +1278,11 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     decoded by the emissive functions' `Periodique` reader and refused when their count does not
     match the ranged flag (the Shock Rifle projectile's jittering sprite, the systems some idle
     effects had left out). Covered by `TestProprietePeriodique`.
+  - `himap/animation_effect_events.go` (new, LOCAL-CHANGE), `animations.go` (modified: a member keeps
+    its effect events, the graph its effect references): `GrapheAnimation.EffectEvents` gives a clip's
+    effect events (frame, default effect, marker), ported from The Library's `clip_events.go`;
+    `GraphesDeIndex` reads a graph chain from a module index. Covered by
+    `himap/animation_effect_events_gamefiles_test.go` (translocator device jmad 2ec1ad99).
   - `himap/animation_functions.go` (new, LOCAL-CHANGE), `animations.go` (modified: a member keeps
     its function list): `GrapheAnimation.Functions` decodes the functions an animation sets (the
     member's list at +216, its curves in blob section 16) and `Arsenal.ReloadFunctions`
@@ -600,17 +1295,24 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     variant layer; the app sets it for Forge canvases only.
   - `himap/geometry_normales.go` (new, LOCAL-CHANGE), `geometry.go` (`Mesh.Normales`),
     `maillage_monde.go` (`GroupeMaillage.ajoute` places them, `MaillageMonde.avecNormales`),
-    `placements_scenario.go` (`poseModele`), `armes.go`, `accessoires_armure.go`, `spartan.go`
+    `placements_scenario.go` (`poseModele`), `cuisson.go` (`ParcourtInstances` takes an
+    `avecNormales` flag and reads `MeshAvecNormales` for the world mesh), `mobiles.go`
+    (`poseMobile`), `armes.go`, `accessoires_armure.go`, `spartan.go`
     and `premiere_personne_rig.go` (modified): the game's own vertex normals, the LOD's buffer
     slot 5 (format 15: three unsigned 10-bit fields, each v / 1023 * 2 - 1, a direction that is
     normalized; the 2-bit field is not read), are read for the Spartan, its pieces and
     attachments, the first-person rig and the objects `Arsenal.objet` reads (weapons, grenades,
-    equipment, vehicles), placed by the inverse transpose of the instance, and written as the GLB
-    `NORMAL` (`ajouteNormalesGLB`). Before this those GLBs carried no normal and the view shaded
-    them per face: visible triangle facets on lit close-ups. A group keeps normals only while
-    every mesh it holds has them. Map geometry is unchanged (it reads none). Measured on the
-    Spartan's `mode` (2.46 M vertices) against the triangles' own normals: mean dot 0.86, 73%
-    within 30 degrees, the rest authored bends. Covered by `himap/geometry_normales_test.go`
+    equipment, vehicles), and now for a map's own geometry too: `CollecteMaillageMonde` sets
+    `avecNormales`, so its structure and scenario placements (and their mobiles) read their
+    normals, and `maillage_variante_poses.go` (`geometrieLocale` reads `MeshAvecNormales`) gives
+    a map variant's placed Forge objects theirs, placed by the inverse transpose of the instance,
+    and written as the GLB `NORMAL` (`ajouteNormalesGLB`); animated props go through the same
+    `geometrieLocale` read, so their skinned meshes carry the normals too (`props_animes.go`)
+    (`ajouteNormalesGLB`). Before this those GLBs carried no normal and the view shaded them per
+    face: visible triangle facets on lit close-ups, and a faceted map (Live Fire's pillar). A
+    group keeps normals only while every mesh it holds has them. Measured on the Spartan's `mode`
+    (2.46 M vertices) against the triangles' own normals: mean dot 0.86, 73% within 30 degrees,
+    the rest authored bends. Covered by `himap/geometry_normales_test.go`
     (new) and `himap/geometry_normales_gamefiles_test.go` (new: the Spartan's default armor and
     the BR75).
 
@@ -619,3 +1321,96 @@ because its game-derived fixtures are not shipped here.
 
 - `himap/emissif_fonctions.go`, `emissif.go`, `materiaux.go`, `glb.go` (LOCAL-CHANGE): retain
   object-driven emissive color mapping bytes and their input StringID in GLB material extras.
+
+- `library/weapon_effects.go` (LOCAL-CHANGE): port attachment variant names from infinite-library 6eba6a2.
+- `library/particle_effects_test.go`, `library/vehicle_effects_test.go` (LOCAL-CHANGE): compare attachments including variant slices.
+- `library/weapon_effects.go` (LOCAL-CHANGE): `ReadObjectEffectsWithVariants` reads the attachment variant names of any object (the equipment gadgets' shared bloc d2939254 gates its camo and over_charge glows by them; infinite-library equipment-use-chain.md §3).
+- `himap/armes.go` (LOCAL-CHANGE): `OuvreArsenalAvec` opens the arsenal with extra modules first on its geometry index (the Forge definitions module, so a Forge `bloc` resolves to its render model and markers); `OuvreArsenal` calls it with none.
+- `library/object_attachment_effects.go` (LOCAL-CHANGE, new): `PlacedObjectEffects` reads a placed object's effect attachments (the record's type +0x04 `effe`, marker, scales, variant names; never +0x90, whose use is OPEN) and functions, the attachment half of the Library's `crate_effects.go`; `EffectAttachment.DrawnIn` filters by model variant.
+- `library/object_attachment_effects.go`, `library/weapon_effects.go` (LOCAL-CHANGE): `PlacedObjectEffects` also reads the attachment flags byte (+0xc5) into `EffectAttachment.Flags`; `AttachmentAlwaysCreate` (bit 0) and `AttachmentScaleFromObject` (bit 1) name its bits (infinite-library forge-objects.md "Non-looping attachments", 64413a9b).
+- `library/forge_representation.go` (LOCAL-CHANGE, new): `ReadForgeRepresentation` resolves a placed object's RepresentationID to its `food` record (+0x34 block, name +0x00, Default Representation +0x94, then record 0): object tag +0x24, Crate Variant +0x04; `Game.ForgeObjectModelVariant` names the model variant and its index (Crate Variant, else the object's default +0x70). From the Library's forge-objects.md dig M-variant (main d77cf79a). The record choice is `himap.ForgeRepresentationIndex` (library imports himap; himap cannot import library, whose tests import himap).
+- `himap/forge_representation.go` (LOCAL-CHANGE, new): `ForgeRepresentationIndex` (the game's record choice: named record, Default Representation +0x94, record 0, shared with `library.ReadForgeRepresentation`), `RepresentationRetenue` (a food's chosen record name) and `varianteParDefautObjet` (object root +0x70). `himap/maillage_variante_representation.go`, `maillage_variante.go` (LOCAL-CHANGE): an object whose RepresentationID names no record (or carries none) is drawn by the record the game takes when that record draws another geometry than the type's first-reference model (`selectionRepresentation`, `representationsVariante`); a representation with no Crate Variant the model carries gets the object's default model variant. `himap/representation_test.go` covers the three record cases; `himap/representation_repli_gamefiles_test.go` (`TestRepresentationRepliSolitude`) is the census on `IT3D_FORGE_MVAR`.
+- `library/weapon_effects.go` (LOCAL-CHANGE): `ReadObjectEffects` reads the effect fields (attachments and functions, no root-size check, no barrels) of the shared `object` base of ANY object tag (`bloc`, `scen`, `eqip`, `weap`); `ReadWeaponEffects` and it now share the attachment/function decoding (`objectAttachments`, `objectFunctions`). `library/tag.go` (LOCAL-CHANGE): `TagDependencies` exposes a tag's dependency table (group and GlobalID). `library/tag_test.go` (new, `synthTagWithDeps`) and `library/object_effects_test.go` (new) test both.
+- `library/weapon_charging_effects.go` (LOCAL-CHANGE, new): `ReadWeaponChargingEffects` reads each trigger's charging effect (record +0x30) and charging time (+0x20) from weap root +0xcc0 "new triggers" (268-byte records), the part of infinite-library's `weapon_trigger_fields.go` the held-charge glow needs (Plasma Pistol 3515e05a, Ravager f2f07715).
+- `library/weapon_effects.go` (LOCAL-CHANGE): `objectAttachments` keeps an attachment that names a `lens` or `gldf` tag directly (not an `effe`) in `WeaponEffects.Parts` (`PartAttachment`: group, tag, marker, scales); the Active Camo and Overshield pickups' blue and gold glow (Installation 08 pad_items.go).
+- `himap/lumieres.go`, `niveau.go`, `glb_lumieres.go` (LOCAL-CHANGE): scenario-indexed active lights and INFERRED near-window fields, ported from infinite-library d992cb0. The gamefiles census is in `himap/census_light_gate_gamefiles_test.go`.
+- `files-reader/mapvar/mapvar.go` (LOCAL-CHANGE): `SunColorLightingPalette` identifies the Forge lighting palette selector (infinite-library 9852a07).
+
+- `himap/lumieres.go`, `himap/glb_lumieres.go` (LOCAL-CHANGE, onyx): each placed light's "Fog
+  Intensity" (stlm light record +0x108, `Lumiere.Brouillard`; the float counted back from the
+  inner cone in the Z-15 stlm layout), published as `levelupLights[].fogIntensity`, omitted at 0.
+  Ported from infinite-library 2f213ca; the gamefiles log is
+  `himap/lumieres_brouillard_gamefiles_test.go`.
+
+- `himap/lumieres.go` (LOCAL-CHANGE, onyx): the rest of the light record's shared parameters in
+  the Z-15 stlm order (Dimmer +0x3C, Far Begin +0xE8, Minimum Roughness +0x110, Area Light Radius
+  and Length +0x11C/+0x120, Attenuation flags +0x1DE, Specular and Diffuse Contribution
+  +0x1DF/+0x1E0) on `Lumiere`; read only, not exported. The gamefiles log of Recharge is
+  `himap/lumieres_contribution_gamefiles_test.go` (new).
+- `himap/lumieres_gamefiles_test.go` (LOCAL-CHANGE, onyx, 2026-12-03): counts only the local lights
+  (112 on Recharge); the 2 static type-4 suns now exported beside them no longer fail it.
+
+- Forge lighting (LOCAL-CHANGE, infinite-library 4bb2f03): `files-reader/mapvar/mapvar.go`, `mapvar/lighting_test.go`, `mapvar/lighting_atmosphere_test.go`; `map-images/himap/forge_lighting.go`, `atmosphere_forge_test.go`, `brouillard.go`, `glb.go`, `maillage_monde.go`. Named fields, unresolved tint selections, scene metadata and volumetric overrides.
+
+- Forge zero defaults and wind (LOCAL-CHANGE, infinite-library 4a54423): `files-reader/mapvar/mapvar.go`, `mapvar/lighting_test.go`, `mapvar/lighting_atmosphere_test.go`; `map-images/himap/forge_lighting.go`, `atmosphere_forge_test.go`. Absent atmospheric floats are zero, volumetric overrides apply them, and wind is exported; an absent sun intensity stays nil, as in the Library.
+- `map-images/himap/forge_lighting.go` (LOCAL-CHANGE, onyx): the tint picks' colors resolved in the Forge lighting palette (`SkyTintRgb`, `SunTintRgb`, `InscatterTintRgb`, resolved in meshbuild's `forgeAtmosphere`), exported as `skyTintRgb` / `sunTintRgb` / `inscatterTintRgb` `[r, g, b]` floats alongside their index entries.
+- Recharge's moving pillars (LOCAL-CHANGE, infinite-library 48a4c9b): `himap/mobiles.go`, `mobiles_test.go` (new), `glb.go`, `maillage_monde.go`, `placements_scenario.go` (modified): the four mach d1da6809 pillars of Recharge export as their own `mobile:d1da6809@n` nodes with their footage-measured 215 s loop in the node's `extras.levelupMotion` (offsets additive on translation.y). Loop timing is measured from footage; travel and placement are inferred. The Library's glb_leger.go line has no counterpart here: this tree has no light writer.
+
+- Recharge pillar phase (LOCAL-CHANGE, infinite-library 4bbe8f2): `map-images/himap/mobiles.go`, `mobiles_test.go`. levelupMotion gains phase (clip time at the match start, 73 s) and phaseAt "matchStart".
+
+- Coh texture binding (LOCAL-CHANGE, onyx; infinite-library coh-binding.md): `map-images/himap/couches_hauteur.go`, `couches_noms.go`, `glb_couches.go`, `coh_binding_gamefiles_test.go` (new, gamefiles). A height-blend material's coh bitmap is found through its parameter's ordinal register (an index into the raw texture records) when the register is no $Globals byte offset; the shader's 1x1 default no longer shadows it. A coh larger than 1x1 exports as `hauteurNiveau.texture` with its `echelle` / `decalage`, beside the mean `coh`.
+
+- Energy Sword blade Hologram material (LOCAL-CHANGE, onyx; ported from infinite-library e3eca56d, `fix/sword-blade`, merged to its main): `map-images/himap/hologram.go` (new, with `hologram_test.go`), `materiaux.go`, `textures_monde.go`, `glb.go`, `glb_couches.go` (modified). The energy-weapon shader family's blade half (`4be4892a` / `fe07bc61`, detected structurally by its declared `base_intensity`/`edge_intensity`/`emissive_strength` bytes, not by shader ID) now carries its real Hologram textures, transforms, scalars, flags, two colors and time-animated values (`Materiau.Hologramme`) into `extras.hologram` of the GLB material, in place of the untextured tinted-glass placeholder every other non-opaque material still gets. A hilt of the same family (no shape texture bound) is not read by this pass and keeps that placeholder. `internal/weapons/index.go` `SchemaCurrent` bumped to 50. The viewer's shader port is `web/src/features/match-replay/scene3d/energyField3d.ts` (ported from infinite-library `viewer3d.js` `HOLOGRAM_FRAGMENT`), wired into `weaponModels3d.ts` and `firstPersonArms3d.ts`. The per-view exposure constant (`HologramExposure`, assumption) is carried over unchanged from the Library's own eyeballed value under its Neutral tone map; onyx tone-maps with ACES, so it is a starting point, not a verified match, pending a live look.
+- Wetness layer (LOCAL-CHANGE, onyx; infinite-library wetness-dxil.md, DXIL of ad1c73c1 / program 5b53188f): `map-images/himap/couches_mouillure.go` (new, with `couches_mouillure_test.go`) reads the wetness_* block (mask, puddle normal, height/puddle offsets and contrasts, tint, panning, sediment) by name; `couches.go` gains `Couches.Mouillure`, `couches_noms.go` reads it after the detail block, `textures_monde.go` loads its two textures, `glb_couches.go` publishes `couches.mouille`.
+
+- Forward water material (LOCAL-CHANGE, onyx; infinite-library docs/research/water-dxil.md): `map-images/himap/eau.go` (new, with `eau_test.go`), `materiaux.go`, `glb.go`, `textures_monde.go` (modified). Materials of the forward water shader `0278b76b` (`shadersEau`; Live Fire's canal) are no longer glass (`Vitre()` returns false for them): their DXIL-traced `$Globals` fields (fog colors and depth law, roughness, foam, refraction, caustics, normal layers, and the dead reflection fields by name) and bound textures are read into `Materiau.Eau` and published as `extras.eau` of an opaque GLB material whose base color is a flat stand-in of the fog color. Recharge's pool film shaders (`1e9e7a91`, `2abae03b`) are not water (water-dxil.md section 2) and are left as they were. The viewer's draw is `web/src/features/match-replay/scene3d/water3d.ts`.
+- Gradient-only see-through layers (LOCAL-CHANGE, onyx; infinite-library water-dxil.md section 4.1(a)): `map-images/himap/materiaux.go`, `materiaux_melange_test.go`. `Opaque()`'s alpha-blend gate counts a degrade layer (`CoucheDegrade`) as real content (`coucheReelle`, was `coucheCouleur`), so an alpha-blended material whose only layer is a gradient (Recharge's pool films `c780a68e`, `1c0890f9`) goes out with its layers instead of a bare BLEND; glass stays excluded through `!Vitre()`. Superseded on 2026-11-29 by the entry below: drawing those films opaque put a black disc over the Whirlpool.
+- See-through films and layered see-through materials (LOCAL-CHANGE, onyx; infinite-library docs/research/sweep-blend.md mismatches A, B, C and dam-pool-film.md "The films' real alpha"; reconciles 9bda7983 and d6d3a266): `map-images/himap/film_alpha.go` (new, with `film_alpha_test.go`), `materiaux.go`, `glb.go`, `textures_monde.go`, `materiaux_melange_test.go` (modified). The film shaders `1e9e7a91` (forward entry `839da519`) and `2abae03b` (program `688ee58c`) compute their alpha as `r^2 + fade x (saturate(alpha_Scale x r + alpha_Bias) - r^2)`, `r` the alpha map's red (CONFIRMED from DXIL); `alphaFilmParNoms` reads the alpha map and the three scalars by name (`shadersAlphaFilm`), `textures_monde.go` loads the map, and `calculeCouverturesFilms` sets `Materiau.CouvertureFilm`, the mean of that alpha over the map with the depth fade left out (it needs the scene depth; INFERRED for `alpha_Density > 0`). An alpha-blended, non-glass material whose layers are degrades alone is a film (`FilmDegrade`) when that coverage is under 1: not `Opaque()`, written BLEND with its blend mode, its layers (`CouchesExportees`) and `couverture`. Without a decoded coverage, or at full cover (Streets' wet asphalt `2bc7850d` must read so; same shader and shape), it keeps `coucheReelle`'s opaque drawing. A see-through layered material of another rank that is neither glass, a decal, water, a hologram, an emitter nor a multiply rank (`couchesTransparentes`) exports its layers too. An alpha-blended emitter (blend 3 or 5) writes its picture with its own alpha (`imageCouleurAlpha`). The viewer side is `web/src/features/match-replay/scene3d/mapModel.ts` `seeThroughLayers` and `seeThroughBlending`.
+- Base layer's second control map (LOCAL-CHANGE, onyx; infinite-library detail-layer-dxil.md section 6.1, DXIL of shader 24d83521): `map-images/himap/couches_hauteur.go` reads `layer1_control_map_uv2_texture` (only a bitmap the material binds itself, never the shader's placeholder default) and `layer1_height_offset` (`controleUV2ParNoms`, `exportControleUV2`); `couches.go` gains `Couche.ControleUV2`, `couches_noms.go` reads it on template layer 1 beside its primary control map, `textures_monde.go` loads it, `glb_couches.go` publishes `couches[0].controleUV2` (its image in the control's channel order with the raw blue in alpha) and exports the macro mask with its game red; `couches_controle_uv2_test.go` (new).
+- Macro control map (LOCAL-CHANGE, onyx; DXIL of e0ef557f pixel 693bf529 L1585-1620, same block in 437649f6): `map-images/himap/couches_macrocontrole.go` (new, with `couches_macrocontrole_test.go`) reads `macro_control_map_texture` (a bitmap the material binds itself) and `macro_roughness/occlusion/metallic_intensity` (`macroControleParNoms`, `exportMacroControle`); `couches.go` gains `Couches.MacroControle`, `couches_noms.go` reads it in `couchesDeNiveau`, `textures_monde.go` loads it at the layer size, `glb_couches.go` publishes `extras.couches.macroControle` (image in the control order, imageControle).
+- Material processing kind (LOCAL-CHANGE, onyx; infinite-library composite-dxil.md, "Follow-up: the height-blend threshold form"): `map-images/himap/couches_traitement.go` (new, with `couches_traitement_test.go` and `couches_traitement_gamefiles_test.go`) reads a shader's `k_MaterialProcessing<kind>` from its `shbc` programs' reflection metadata (`readDxilMetadata`, the first program that names one); `couches.go` gains `Couches.Traitement`, `materiaux.go` `LitMateriaux` fills it once per shader (`lecteurTraitements`), `glb_couches.go` publishes `couches.traitement`. The viewer picks the template layers' height blend by it (CompositeDefault's threshold-and-gate form).
+- `map-images/himap/sondes_gamefiles_test.go` (LOCAL-CHANGE, onyx): its half-float decoder is renamed `flottantDeDemi`; `glb_reflection_hdr.go`'s encoder `demiFlottant` took the name, which broke the build of every gamefiles-tagged test of the package.
+- Depth-only alpha clip read by name (LOCAL-CHANGE, onyx; infinite-library poster-clip-dxil.md, DXIL of shader 4c8f46d6): `map-images/himap/decoupe.go` (`decoupeParNoms`, names `alpha_power` / `alpha_add` / `ac_threshold` hashed with `mapvar.LabelHash`), `materiaux.go` (`Decoupe.Noms`, read for an opaque layered material without another cut), `glb.go` (`extras.decoupe` gains `puissance` / `ajout` for such a cut; the crossing gate reads `alphaTrancheDecoupe`), `glb_masques.go` (`alphaTrancheDecoupe`), `decoupe_noms_test.go` (new). Streets' torn posters (`mat_df7b57de`) go out MASK at `ac_threshold` with their first layer's color map as a PNG carrying its alpha, through the existing cut path, instead of a JPEG that drew the holes black.
+- Holographic sign border mask (LOCAL-CHANGE, onyx; infinite-library docs/research/buena-wall.md section 2, DXIL of shbc 06434015): `map-images/himap/emissif.go` (`BordureEmissive`, `bordureEnseigne`), `materiaux.go`, `textures_monde.go`, `glb.go`, `emissif_test.go`. A material of shader `6eb5a1b6` clamps its opacity factor to `min(1, opacity)` and carries its `border_edge_map` (postprocess slot 108, transform register 8, the decoder's `$Globals` +108 / +128), `min_value` (+104) and `border_edge_intensity` (by name); `glb.go` publishes them as `extras.emissionBordure` (the bitmap with its channels exact, `TEXCOORD_1`, scale and offset, the bitmap's sRGB curve), which the viewer multiplies into the sign's light.
+- Screens family (LOCAL-CHANGE, onyx; DXIL of shader `170fd0e8`'s pixel program `01f8ba5a`): `map-images/himap/emissif.go` (`ScanlineEmissive`, `scanlineEcran`, `ControleEcran`, `controleEcran`, `Emissif.bitmaps`), `textures_monde.go`, `glb.go`, `emissif_ecran_test.go`, `emissif_ecran_gamefiles_test.go` (new). A material of the screens and lit panels form reads `base_emissive_amount` as a blend weight clamped to [0, 1] (not a multiplier of the force), its picture on UV2, its scanline term (bitmap at slot 156, panning, remap white/black) and its control map (bitmap at slot 68, sampled on UV0 through its own transform; its blue channel masks the picture by cb^2 and the lit surface under it by 1 - cb). Every texture a light samples (`Emissif.bitmaps`: picture, sign border, scanline, control map) is read by `textures_monde.go`, so `glb.go` exports them in `extras.screenFamily` (`scanline`, `control`). Recharge's Elevator screen (`mat_ce6349de`) binds scanline `f7fb2456` and control map `b3424873` (pinned by `TestEcranRechargeGamefiles`). The control map also carries the surface's roughness remap (`ControleEcran.RugositeBlanc`/`RugositeNoir`: `base_roughness_white`/`base_roughness_black`, 01f8ba5a:198-199, roughness = red x white + black), exported as `control.roughness`; Recharge's Elevator screen reads 0.95 / 0.05. `glb.go` and `glb_couches.go` (`imageEmissionEcran`, `couleurOpaque`) write a screen's picture (170fd0e8 only) as its RGB, opaque: image/jpeg premultiplies an NRGBA by its alpha, which no 170fd0e8 pixel program reads (each samples base_emissive_map's rgb), and the Elevator screen's picture (bitmap 2a2bdabc, 98% of pixels under alpha 64) lost its line art and text to it. Every other opaque emitter keeps `imageCouleur`'s premultiplied write: the neon family (fa04e237) reads its detail map's red and green, and Streets' 4483f670 hides unrelated red and blue under its alpha (`TestEmissifImagesStreetsGamefiles`).
+- Native-size layer textures on large surfaces (LOCAL-CHANGE, onyx; Jordan 2026-11-24, threshold picked 2026-11-30 from the Live Fire / Recharge / Streets census): `map-images/himap/textures_natives.go` (new, with `textures_natives_test.go`), `textures_monde.go`. On a High build (`CapsHigh`), each layer texture (color, normal, control, detail) gets its lowest density at the cap over the materials it covers (world area and layer-set UV area, tiling applied; materials under 1 m² or with collapsed layer UVs left out); one in [8, 64) texels per meter that the cap cuts is read at its native size. `resoutTextures` logs the count and the added GPU estimate. Standard builds are unchanged.
+- BC passthrough (LOCAL-CHANGE, onyx): `map-images/himap/blocs_bc.go` (new), `bitmap.go` (`Texture.Blocs`), `textures_monde.go`, `glb_couches.go` (roles `imageCouleurBC`, `imageNormaleBC`), `glb_masques.go` (`gltfTexture.Extensions`), `cuisson.go` (`OptionsCuisson.PasseBC`), `maillage_monde.go`; `map-images/bitmapdecode/bitmapdecode.go` (`Format.TightLevel`). A KTX2 map build reads its layer color maps stored as BC7 and its layer normal maps stored as signed BC5 as the game's own blocks: the level the size rule keeps and every level below it, rows repacked from the 256-byte resource pitch, the 64..1 tail encoded with bcn from the smallest level. The writer puts them in the GLB as uncompressed KTX2 files of that vkFormat (BC7 sRGB or unorm by the bitmap's curve, BC5 snorm) named through `KHR_texture_basisu`, which texcompress leaves as they are. Only the layered shader reads these roles; decal and wetness normals and every rewritten image keep the old encode. Phase 2 (`bc1_bc7.go` new, `glb_couches.go` `imageBrutBC` / `textureCanaux` / `canauxDeRole`): BC1 bitmaps are converted block for block to BC7 mode 5 (within 2 levels; three-color blocks that use their half point or black are encoded from their pixels by bcn), so they share the BC7 arrays. The texture read only copies the game's levels (`BlocsBC`, source format); the BC1 conversion and the tail (fastest BC7 setting) run in `BlocsBC.Sortie`, inside the writer's parallel deferred encodes. Control-family uses (the control, a gradient's index, the second control map) of a bitmap with kept blocks name one raw linear BC7 image per bitmap, and the layer's extras carry each use's channel order (`canauxTexture`, `canauxControle`, `controleUV2.canaux`: 1 A,G,R,1; 2 A,G,R,B; 3 R,G,B,1; 4 G,1,R,1), which the viewer applies where it samples. `imageASG` and mono formats keep the encode.
+- LOD fallback keeps the finest (LOCAL-CHANGE, onyx): `map-images/himap/geometry.go` (`choisitLOD`). When none of a mesh's LODs fits under `MaxTrianglesPerMesh`, `chooseLOD` keeps the finest instead of the last list entry, and every choice is made by triangle count (the list order is not guaranteed); an unreadable LOD is never picked. Live Fire's main structure (rtgo 386fcb20 mesh 1: 64,643 to 60,165 triangles) gains 7%. The same rule in `map-images/library/geometry.go` (`pickLOD`, the models read through the Library's chain: vehicles, grenades), weapons library schema 57.
+- Masked decals (LOCAL-CHANGE, onyx): `map-images/himap/decal.go` (`masqueDecalDuShader`, `masqueDecal`, `shadersMasqueDecal`), `materiaux.go` (`Materiau.MasqueDecal`, `OpaciteDecal`), `textures_monde.go` (the mask's read), `glb_couches.go` (`imageMasqueDecal`), `glb.go` (`extras.decalMasque`, decal_opacity in the alpha factor). A layered decal of a traced shader (25144b6b, 47b5f7e5, e7c923fb, 6c9041ff, 9b2a48b0, c631cc1b, b0f56e14 and 177ed750, each from its entry-0 DXIL, infinite-library decal-25144b6b-dxil.md; the two-layer 1cee7bc6, 9351ed45, 98a83ad3 and f3a0d39e left out) exports its macro_mask_map_texture's linear red as its coverage mask.
+- Texture read time (LOCAL-CHANGE, onyx): `map-images/himap/textures_monde.go`. A map build's `resoutTextures` (texture caps set; weapon, rig and piece reads have none) logs `textures read` with its counts and milliseconds, the share of the geometry stage that a texture cache keyed by tag identity would save.
+- Layer UV streams (LOCAL-CHANGE, onyx; ported from infinite-library branch decode/layer-uv-streams, docs/research/layer-uv-streams.md, CONFIRMED in HaloInfinite.exe 0x1405bf1e4 and the DXIL): `map-images/himap/geometry_uv.go` (`emplacementUV`, `uvDepuis`, `uvs`), `geometry.go` (the `Mesh.UV` comment), `maillage_monde.go` (comment), `couches.go` (`couchesDuMateriau`), `couches_jeu_uv.go` (new, generated by the Library's gamefiles `TestLayerUVSetCensus`, copied verbatim, 241 shaders), `couches_jeu_uv_lookup.go` (new), `geometry_uv_test.go` and `couches_jeu_uv_test.go` (new, synthetic); `internal/mapmesh/mapmesh.go` (`BuildFormat` 96). Verified entry-for-entry against the Library's final layer-UV version (infinite-library 88035aff; the onyx port already carried its final table): no code difference remained to port; the per-layer (Couche-level) set stays open in the Library as well, and the viewer consumes the per-material `jeuCouches`. A LOD's empty UV slot 1 or 2 takes the previous set's stream (set 1 takes set 0's, set 2 takes set 1's or set 0's), dequantized with the missing set's own bounds, as the game binds it, instead of being zero-filled. A level shader's template layers take the UV set its own pixel program samples them on (`Couches.JeuUV`, exported as `extras.couches.jeuCouches`): set 1 or 0 for the 241 shaders in the table, set 2 otherwise. Not ported: the census test itself (game files) and the object path (`library` package), which the Library left open too.
+- Per-layer UV sets (LOCAL-CHANGE, onyx; generated by infinite-library TestLayerUVSetCensus with LAYER_UV_PER_LAYER_WRITE): `map-images/himap/couches_jeu_uv_par_couche.go` (new, generated `jeuxParCoucheParShader`), `couches_jeu_uv_lookup.go` (`jeuxDesCouches`), `couches.go` (`Couche.JeuUV`, `Couche.HorsGabarit`, `couchesDuMateriau`), `couches_noms.go` (the Forerunner base is `HorsGabarit`), `glb_couches.go` (a layer's `jeu`), `glb.go` (a layered decal's first layer on its own set), test `couches_jeu_uv_test.go` (`TestJeuxDesCouches9a933a15`).
+- `himap/premiere_personne_rig.go` (LOCAL-CHANGE): `RigPremierePersonne.PreparerExport` runs the GLB writer's one-time mesh preparation (retireSansDessin) on a rig's model, and `ModeleAPeau.ClonePourExport` copies a skinned model with read-only content shared and the export state (the surface flags) owned by the copy, so one rig read can be encoded in parallel.
+- `himap/premiere_personne_rig.go` (LOCAL-CHANGE): `Arsenal.ModeleArmePremierePersonne` exposes the first-person weapon model resolution (the 3P render model in its default variant when the weapon tag references its own `mode`, the `mode` itself otherwise) so the first-person rig memo can key on what a rig actually draws, not just on the weapon's `Mode`/`Graphe`.
+- Native probe Y frame (LOCAL-CHANGE, onyx; ported from infinite-library c0332be5, docs/research/native-probe-moments.md): `map-images/himap/sondes.go` (`retourneTranches`), `glb_sondes_test.go` (`TestRetourneTranches`). The game addresses a native `stlm` probe y at tile row block ny-1-y (`m_gridToUVWScale` = (1, -1, 1) / n) with tile rows toward -Y, so the reader flips every Z slice of the irradiance and of the sky visibility on read: probe y at block y, rows toward +Y, the frame the header always stated and the Forge blob already gives (not flipped). Every native probe read before this was mirrored about its region's Y center. The Library's data test (`TestSondesMiroirY`) needs game files and is not ported.
+- Native probe moments and normal bias (LOCAL-CHANGE, onyx; ported from infinite-library c0332be5, docs/research/native-probe-moments.md): `map-images/himap/sondes.go` (`regionOffVSM` / `regionOffDecalZ` / `regionOffPasZ`, `rangsRegion`, `momentsNatifs`, `BiaisNormalSondes`, `RegionSondes.Moments` / `BiaisNormal`), `sondes_forge.go` (`momentsRangementStlm`, `tuilesRangementStlm`), `glb_sondes.go`, `glb_sondes_test.go`, `sondes_forge_test.go`, `sondes_gamefiles_test.go` (the `rangsRegion` signature). Each `stlm` region reads its moments texture by its "VSM bitmap index" at +0x38 (not start + 2: a Z-offset texture can sit between), RG16F 16x16 tiles flipped into the game's Y frame like the irradiance, and the Forge blob's +256 tile likewise; `m_normalBias` = min(1, 0.1 x the smallest cell), the Z cell replaced by the tag's Z spacing when the region has a Z-offset texture. `levelupProbes` regions carry `moments` (absent when none) and `normalBias`; the object carries `momentsTile` 16. The Library's glbmerge and bake changes have no counterpart here.
+- Dropped proxy shells (LOCAL-CHANGE, onyx; ported from infinite-library a664f8e0, docs/research/livefire-wall-sharpness.md): `map-images/himap/proxy_atlas.go` (new, `shaderProxyAtlas`, `retireProxysAtlas`, `retireMateriaux`), `proxy_atlas_test.go` (new, synthetic), `maillage_monde.go` (`retireProxysAtlas` called in `CollecteMaillageMonde` after the material resolution), `internal/mapmesh/mapmesh.go` (`BuildFormat` 95). The meshes whose material is drawn by shader `2aaf6012` (Live Fire's and the Academy tutorial's baked-atlas distance proxies, lying millimetres off the real geometry and covering it) are dropped from the Structure and Decor groups at export; their vertices stay unreferenced, as for an unknown material.
+- Clump vertex normals and tangents (LOCAL-CHANGE, onyx; ported from infinite-library 276b8a40, docs/research/livefire-green-building.md section 4): `map-images/himap/decorateurs.go` (`repereQuaternion`, `repereDecorateur`, `MaillageDecorateur.Normales` / `Tangentes`, `maillageDecorateur` now returns the LOD it read), `decorateurs_pose.go` (`groupeDecorateur` carries the per-vertex frame, `shadersRepereDecorateur`, `filtreReperesDecorateurs`), `maillage_monde.go` (`GroupeMaillage.Tangentes`, `filtreReperesDecorateurs` called in `CollecteMaillageMonde`), `terrain_glb.go` (`ajouteTangentesGLB`), `decorateurs_test.go` (`TestRepereQuaternion`, `TestGroupeDecorateurRepere`, `TestFiltreReperesDecorateurs`), `internal/mapmesh/mapmesh.go` (`BuildFormat` 98). Each clump vertex's own NORMAL and TANGENT (vec4, w the bitangent sign, glTF axes) is read from the dcrt LOD's packed tangent-frame quaternion (slot 5, format 16) and written to the decorator GLB in place of the placeholder up normal; the frame is kept only on carpets whose every material uses a shader that reads it. The viewer port is `web/src/features/match-replay/scene3d/` (the grass/decorator material).
+- Uncompressed texture arrays (LOCAL-CHANGE, onyx/nit-grenades2, 2026-12-01): `map-images/himap/bitmap_couches.go` (`LitCoucheBitmap`) reads an uncompressed array whose rows need no pitch padding at the same level-major layer offsets as a compressed one (112e6ca9, 512x512x4 b8g8r8a8_unorm, the Skewer's, Mangler's and Spiker's firing sprites; each of its four layers decodes to a whole centered sprite at k x LevelSize). It left ten weapons out of the shot table before.
+- `map-images/library/generator_lit.go` and `generator_lit_test.go` (new, LOCAL-CHANGE, onyx): port the lit particle material reader (`GeneratorLitParticles`, `ReadLitParticleMaterial`, `Game.LitParticleMaterialOf`: shader f45bd0ca, the Dynamo's blast chunks efge dd02e9b2; infinite-library docs/research/lit-generators.md) and its synthetic test from infinite-library f1205bde, unchanged. `generator_particles.go` (`ShaderGeneratorKind`) classifies the template after the contrail, and `textureTransformAfter` finds its lower-case `basemap_texture_transform` and `normalmap_texture_transform` (f45bd0ca: frame count 680, transform 688).
+- Lit trails (LOCAL-CHANGE, onyx/nit-grenades2): `map-images/library/generator_trail.go` reads 544876ba (the Spike's lit trail, infinite-library docs/research/lit-generators.md section 2) as a trail at distance U (`trailUV`), with its lit fields (`trailLitFields`: inputMetallic, inputRoughness, inputNonMetalIor, constantSunShadow) and `TrailMaterial.Lit`; `generator_trail_test.go` `TestReadLitTrailMaterial`.
+- Sight regions (LOCAL-CHANGE, onyx, 2026-12-02): `map-images/himap/sight_regions.go` (new: `Arsenal.ForceRegions`, `Arsenal.ExtraitTag`, `avecRegionsForcees`, `empreinteForcees`), `armes.go` (`Arsenal.regionsForcees`, `objetVariante` draws through `modeleDuPlacementForce`), `placements_scenario.go` (`modeleDuPlacementForce`, split from `modeleDuPlacement`), `premiere_personne_rig.go` (`modeleDeLArme` draws through it; `IdentiteModele.forcees` and its accessor `Forcees`, which the first-person rig memo keys on, 2026-12-03). A weapon can draw, per region, a permutation other than its variant's, where its model has it; Installation 08 sets it from the weapon's sight (`internal/weaponicons/sight_regions.go`: the Bandit Evo's `scope` region in its `scope` permutation, the coated Holopoint).
+- Foliage translucency (LOCAL-CHANGE, onyx, fix/grass-color, 2026-12-02): `map-images/himap/couches_translucidite.go` (new, with `couches_translucidite_test.go`) reads the translucency constants (translucencyColor, thicknessRemap_white/_black, translucencyFadeDistance, translucencyMultiplierFar, heightBasedTranslucencyFade, instance_height) of the 14 clump shaders whose G-buffer program writes shading model 2 and the `translucencyColor | 120` byte (DXIL 03dfe9db and the Library shader sweep); `couches.go` (`Couches.Translucidite`, set in `couchesDuMateriau`) and `glb_couches.go` export it as `extras.couches.translucidite`.
+- Clump control channels (LOCAL-CHANGE, onyx, fix/grass-color, 2026-12-02): `map-images/himap/couches_touffe.go` (new: `litTouffe`, `RugositeDistance`, `canauxControleTouffe`) reads the clump shaders' control map (0x255bb2ea) as their programs do (DXIL 03dfe9db, 0675b7e2): gradient index = the alpha from the top (infinite-library livefire-green-building.md section 2.2), roughness = the red through roughnessRemap or the wsb near/far remaps (`Couche.Matiere`, `Couches.RugositeDistance`), thickness = the blue, cavity (green) out of the albedo. `couches.go` (`Couche.ControleTouffe`, `Couches.RugositeDistance`), `couches_noms.go` (the clump entry drops `indiceRouge`; `surfaceParNoms` calls `litTouffe`), `glb_couches.go` (role `imageControleTouffe`, channel order `canauxTouffe` 5, the cut copy of a clump gradient in that order, `extras.couches.rugositeDistance`); tests `TestSurfaceDecorateur`, `TestSurfaceTouffeCouleur`, `TestEcritGLBControleTouffe`, `TestTextureCanauxBrut`.
+- Default-family mask red (LOCAL-CHANGE, onyx, perf/instanced-meshes, 2026-12-05): `map-images/himap/glb_couches.go` writes a Default material's macro mask as `imageMacroHauteur` (the game's red in A) even without a height setting, since its layers 2, 3, 4 read the mask's R, G, B (726131b2, aabac17b); test `couches_masque_defaut_test.go`.
+- Wetness height (LOCAL-CHANGE, onyx, perf/instanced-meshes, 2026-12-05): `map-images/himap/couches_mouillure.go` reads `wetness_rohg_map_texture` and `wetness_heightScale` (`Mouillure.Rohg`, `TransfoRohg`, `EchelleHauteur`) and exports them under `mouille.rohg` / `rohgEchelle` / `rohgDecalage` / `echelleHauteur`; `glb_couches.go` writes the map as `imageCoh`, `textures_monde.go` loads it.
+- Forge Cubemap bag census (LOCAL-CHANGE, onyx; infinite-library forge-cubemap-blob.md): `files-reader/mapvar/cubemap_census_test.go` (new, guarded by `MAPVAR_CUBEMAP_CENSUS_DIR`, never in CI). Counts the per-object bag fields (#8.N) over stored variants and dumps one field or one type; used to look for `m_cubemapVolumeProperties`. `MAPVAR_CUBEMAP_CENSUS_DEPTH` sets the dump depth.
+- Forge Reflection Volumes (LOCAL-CHANGE, onyx; infinite-library forge-cubemap-blob.md): `files-reader/mapvar/cubemap.go`, `cubemap_test.go` (new), `mapvar.go` (`Object.ReflectionVolume`, read in `readGameplayBag`). Type 43333489 carries bag #8.28[0] (CubemapVolumeProperties; Bond omits the panel defaults); its box is the generic shape bag (`shape.go`). Pinned against Jordan's Forge panel on Solitude's 8 volumes (`MAPVAR_SOLITUDE_MVAR`).
+- Forge FX properties (LOCAL-CHANGE, onyx; infinite-library forge-schema.md "MapVariant.FXProperties"): `files-reader/mapvar/fx.go`, `fx_test.go` (new), `mapvar.go` (`Object.FX`, read in `readGameplayBag`): bag #8.25[0], the FX object's override count, its two color overrides (palette type and index) and effect size scale.
+- Forge Reflection Volumes export (LOCAL-CHANGE, onyx): `map-images/himap/forge_reflections.go`, `forge_reflections_test.go` (new), `maillage_monde.go` (`ReflexionsForge`), `glb.go` (`levelupForgeReflections`, volumeExtra's shape plus `blendOnTop`): each Reflection Volume as a box ReflectionVolume (center, half extents from the shape bag, blend distance panel / 10 INFERRED, parallax and active on).
+- Particle exposure override (LOCAL-CHANGE, onyx, fix/shield-arcs, 2026-12-04): `map-images/library/particle_look.go` (`spriteConstants`, `flowConstants`, `meshConstants` gain `useExposureOverride` at byte 24 and `exposureAmount` at 28, so every shader derived from them exports the two at the bytes it declares) and `map-images/himap/effet_arme.go` (the same in its 9b1c511e, 0461c4a7 and 96db07b6 layouts), with `library/particle_effects_test.go` `TestReadParticleLookExposureOverride`. Offsets from each shader's $Globals reflection (9b1c511e d1b154e1, 0461c4a7 2ecd5ea5, 96db07b6 8393c3e9, e2ec040c f3b6d27e); the pixel programs end with out = c + exposureAmount x (c x pvExposure - c) when the override is set (e2ec040c f3b6d27e). The viewer applies it (`particleDraw3d.ts` `particleExposureShare`); weapons library schema 90.
+- `map-images/himap/forge_lumieres.go`, `glb_lumieres.go`, `forge_lumieres_test.go` (LOCAL-CHANGE, onyx, fix/forge-light-decode): a Forge light publishes its .23 Shadow Start Distance as `forge.shadowStart` when above 0 (`ForgeLampe.ShadowStart`), its spot shadow camera's near plane (Library forge-light-bag.md aaf54e36).
+- `files-reader/mapvar/mapvar.go`, `light_rays_test.go`, `map-images/himap/forge_light_rays.go`, `forge_light_rays_test.go`, `forge_lumieres.go` (LOCAL-CHANGE, onyx, fix/forge-light-decode): a ray cone whose bag leaves .29 out takes the registered intensity 10; a Forge light whose palette color resolves to black draws no cone (`ForgeLampe.ColorSet`; Library forge-light-bag.md aaf54e36).
+- Instanced plants (LOCAL-CHANGE, onyx, perf/instanced-plants, 2026-12-04): `map-images/himap/instances.go` (`Instance.LODOverrides`, `insOffLODOverrides` 0xB8, `flottantsDuBloc`, ported from infinite-library instances.go via perf/lod-export), `plantes_instanciees.go` and `plantes_instanciees_test.go` (new): `RuntimeGeoAsset.CategorieAsset` (rtgo root +0x18C, infinite-library lod_census.go `AssetCategory`), `ChoisitPlantes` (foliage_decorators f5d153f3, at least 16 placements per mesh) and its instance table (`matriceGLTF`, O[k], sbsp identity). Slice 2: `maillage_monde.go` (`CollecteMaillageMonde` routes table placements through `routePlante` into `MaillageMonde.Plantes`, `lisMateriaux` reads their materials), `glb.go` (`ajouteGroupeSondes`, structure/decor probes picked with the plants still counted), `glb_plantes.go` (new: one `plante*`/`decorPlante*` node per plant group, EXT_mesh_gpu_instancing TRS, `extras.levelupPlant`), `glb_decorateurs.go` (no duplicate extensionsUsed entry) (onyx docs/PERFORMANCE.md 7.2).
+- Plant LOD levels (LOCAL-CHANGE, onyx, perf/plants-lod-pick, 2026-12-04): `map-images/himap/plantes_niveaux.go` and `plantes_niveaux_test.go` (new: `niveauxParRangs`, `choixCuit`, `NiveauxPlante`, `MeshDuRang` from perf/lod-export lod_niveaux.go), `geometry.go` (`meshDuLOD` split out of `MeshDequant`), `glb.go` (`meshGroupeSondes` split out of `ajouteGroupeSondes`), `glb_plantes.go` (coarser levels as node-less meshes, `levelMeshes`/`levelGeometry`), `plantes_instanciees.go` (`GroupePlante.GeoNiveau`/`Niveaux`), `maillage_monde.go` (`niveauxPlante`).
+- Every repeated mesh instanced (LOCAL-CHANGE, onyx, perf/instanced-meshes, 2026-12-05): `map-images/himap/plantes_instanciees.go` (`ChoisitPlantes` takes every mesh placed 16+ times whatever its category; `TablePlantes.Feuillage`/`GroupePlante.Feuillage` keep the plants apart; `groupesPlantes`), `glb_plantes.go` (`extras.levelupPlant.foliage`), `proxy_atlas.go` and `decal.go` (`retireProxysAtlas`, `retireSansDessin` reach the instanced groups and their levels), `textures_natives.go` (`airesPlantes`: the native texture choice counts each placement at its area factor) (onyx docs/PERFORMANCE.md 7.2).
+- Forge foliage weight (LOCAL-CHANGE, onyx, fix/forge-foliage, 2026-12-05): `map-images/himap/poids_feuillage.go` and `poids_feuillage_test.go` (new) read the LOD stream at slot 4 (format 5, stride 4, w = byte 3 / 255; vertex program 54ba29e6 passes it to TEXCOORD5.w, the bush 26d9cfc7's transmission weight) for the Forge variant geometry (`maillage_variante_poses.go` `geometrieLocale`), carry it through `geometry.go` (`Mesh.PoidsFeuillage`) and `maillage_monde.go` (`GroupeMaillage.PoidsFeuillage`, `ajoute`), and `glb.go` writes it as the `_POIDS` vertex attribute only on geometries a transmitting Forge foliage material draws (`gardePoidsFeuillage`).
+
+- `map-images/library/pmov.go` (new; LOCAL-CHANGE, onyx fix/particle-speed-input): the particle movement template reader (`ReadMovementTemplate`, `Game.MovementTemplate`, `MovementTemplate.Physics`), ported from infinite-library pmov.go (same AGPL-3.0 owner), trimmed to the movements and their parameters. `internal/weapons/lib_effects.go` exports each emitter's physics gravity and drag with it (Solitude's sparks, pmov 7b6b8e9a: gravity 1, drag 2).
+- `map-images/library/phmo_collision.go` (new; LOCAL-CHANGE, onyx feat/weapon-charms): the physics model reader a charm swing collides with (`ReadPhysicsModel`, `Game.PhysicsModel`, `Game.ModelPhysics`, `DecodeHavokConvex`: rigid bodies, sphere and convex hull shapes from their Havok 2022 shape blobs, self-collision pairs), ported from infinite-library cmd/libtool phmo_hull.go and phmo.go (same AGPL-3.0 owner, Library 0e8f00ad). `internal/weapons/charm_collision.go` exports each charm phmo's gun proxy hull and charm sphere with it.
+- Default model variant (LOCAL-CHANGE, onyx, fix/default-variant, 2026-12-05): `map-images/himap/variantes_modele.go` (`resoutVariante`, `variantePosee`, `lecteurVariantes`, `LitVarianteModeleRang0`, `varianteDuMode`, `sansPermutationsManquantes`: the game's three steps, placement name, object +0x70, hlmt variants[0], Library decode/q-variant 39fbff42; a fallback variant's permutation the mode lacks keeps the region's first, INFERRED), `placements_scenario.go` (`modeleDuPlacementResolu`; scenario placements take `variantePosee`, the Arsenal keeps `varianteDuPlacement` through `varianteNommee`), `maillage_variante_representation.go` (Forge representations), `kits_forge.go` (`modeleObjetKit`: kit objects such as the S7 pad mach fca8a400), `default_variant_census_gamefiles_test.go` (new).
+- Player index of a film still being written (LOCAL-CHANGE, onyx, growing film, 2026-12-06): `film-decoder/internal/grammar/pont_identite.go` reads the player index table on the caller's roster when the film has no death feed yet (a live imported film: no highlights chunk), and `replay/film_scan_pont.go` publishes it on `IndexLu`; `internal/build/options.go` gives a film without match stats the film table's seat xuids as that roster.
+- Mid-match kills of a film still being written (LOCAL-CHANGE, onyx, growing-film kills, 2026-12-06): `film-decoder/replay/document_actions_joueur.go` gives `KillCause` a `source` field (absent = kill feed), and `replay/build_score.go` exports `AttachScoreTimeline` so `internal/build/livekills.go` can lay the score curve once it has named the statborg slots after `BuildFromFilm`.
+- Score layer of an FFA and of caller-named slots (LOCAL-CHANGE, onyx, growing-film kills, 2026-12-06): `film-decoder/replay/score_timeline.go` `ScoreInput.NoTeams` (no team curve; the team slots 6 and 8 read as players through `loadPlayerSeries` in `score_timeline_players.go`) and `ScoreInput.Slots` (the caller's slot -> player map replaces the totals bridge on a single-round film).
+
+- `map-images/himap/spartan.go` (modified, infinite-theater-3d, 2026-12-06): `Arsenal.ModeleAPeauObjet` reads a skinned render model without the default-armor lookup (each region's first permutation), for weapon charms (mode 1d08c5bb has no ocgd); `ModeleAPeau` is unchanged.

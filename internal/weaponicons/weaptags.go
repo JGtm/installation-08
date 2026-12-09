@@ -26,17 +26,34 @@ package weaponicons
 import (
 	"fmt"
 	"sort"
+
+	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 )
 
 // maxAtlasIndex bounds the kept indices: beyond it, the value read is not an atlas index
 // but a field of a block that passed the filter by chance.
 const maxAtlasIndex = 128
 
-// weapTagsByIndex returns, per atlas index, the tags that claim it — sorted, deduplicated.
-func weapTagsByIndex(ix *tagIndex) (map[int][]string, error) {
-	offSprite, offIndex, _ := uiBlockOffsets()
+// THE KILL FEED ATLAS IS KEYED BY NAME, NOT BY THAT INDEX (2026-12-01). The block's `sprite index`
+// counts in its `sprite` / `alt sprite` bitmaps, the contour (bc17adf1) and silhouette (e39747c8)
+// sheets; the kill feed atlas (0302cad3) has its own numbering. Its key is the block's `name`
+// StringID: the kill feed naming table (bitd 8646f61a) names each sprite `killfeed_<name>`. Checked
+// on the MA40 AR (name `assault_rifle`, contour index 0, kill feed index 2) and the Scrap Cannon
+// (`gatling_mortar`, contour 19, kill feed 14). Before this the kill feed entries of index.json took
+// the contour index's tags (kill feed 14 listed three Energy Swords).
+
+// weapTagsByIndex returns, per contour/silhouette index, the tags that claim it, and per kill feed
+// index the tags whose UI display `name` is that sprite's cracked name (kfNames) — both sorted,
+// deduplicated. A kill feed sprite whose name is not cracked gets no tags.
+func weapTagsByIndex(ix *tagIndex, kfNames map[int]string) (bySheet, byKillfeed map[int][]string, err error) {
+	offSprite, offIndex, offName := uiBlockOffsets()
+	kfByHash := make(map[uint32]int, len(kfNames))
+	for idx, name := range kfNames {
+		kfByHash[uint32(mapvar.LabelHash(name))] = idx
+	}
 	seen := map[uint32]bool{}
 	byIndex := map[int]map[string]bool{}
+	byKF := map[int]map[string]bool{}
 	for group, refs := range ix.byGroup {
 		if group == "bitm" {
 			continue // bitmaps carry no interface block
@@ -58,18 +75,30 @@ func weapTagsByIndex(ix *tagIndex) (map[int][]string, error) {
 			if !found {
 				continue
 			}
+			tag := fmt.Sprintf("%08x", r.ID)
+			if kf, named := kfByHash[readU32LE(data, abs+offName)]; named {
+				addTag(byKF, kf, tag)
+			}
 			idx := int(readU32LE(data, abs+offIndex))
 			if idx < 0 || idx >= maxAtlasIndex {
 				continue
 			}
-			if byIndex[idx] == nil {
-				byIndex[idx] = map[string]bool{}
-			}
-			byIndex[idx][fmt.Sprintf("%08x", r.ID)] = true
+			addTag(byIndex, idx, tag)
 		}
 	}
-	out := make(map[int][]string, len(byIndex))
-	for idx, set := range byIndex {
+	return sortedTags(byIndex), sortedTags(byKF), nil
+}
+
+func addTag(m map[int]map[string]bool, idx int, tag string) {
+	if m[idx] == nil {
+		m[idx] = map[string]bool{}
+	}
+	m[idx][tag] = true
+}
+
+func sortedTags(m map[int]map[string]bool) map[int][]string {
+	out := make(map[int][]string, len(m))
+	for idx, set := range m {
 		tags := make([]string, 0, len(set))
 		for t := range set {
 			tags = append(tags, t)
@@ -77,5 +106,5 @@ func weapTagsByIndex(ix *tagIndex) (map[int][]string, error) {
 		sort.Strings(tags)
 		out[idx] = tags
 	}
-	return out, nil
+	return out
 }

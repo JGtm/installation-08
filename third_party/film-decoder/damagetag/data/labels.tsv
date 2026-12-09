@@ -15,11 +15,11 @@
 000027cd	MELEE	VALIDE		MELEE (effet partage par 65 weap) [effet weap 6ed50061 #1/2]	effet partage par tout l arsenal : c est la MELEE, pas une arme particuliere
 000027ce	ARME	SOUS_RESERVE	Energy Sword / Infected Energy Sword	[effet weap 000025ad #2/3]	classe sure, nom propre NON garanti : un nom precis peut designer une autre arme de la meme classe (RE_LOG 7ter.50 (3)5, cas 69fd30b9)
 000027d8	OBJET_EXPLOSIF	VALIDE		OBJET EXPLOSIF PORTE (hlmt 8abc1ff6, etat de degat 0/1, 2 weap, classe shield) [effet hlmt 000027c8]	la flaveur de banque est le TYPE D ENERGIE de l explosion, pas l identite de l objet ni le declencheur (RE_LOG 7ter.51 (4) leve par 7ter.57)
-00002805	INCONNU	INCONNU		[effet bipd 058c3b04 #0/4]	
+00002805	MELEE	VALIDE		MELEE (abordage) [effet bipd 058c3b04 #0/4]	LOCAL-CHANGE (Installation 08, 2026-12-01) : degat de melee d ABORDAGE du Spartan (bipd 058c3b04 +0x920) ; son damage type name vaut efd2250b = melee, comme la melee de l arsenal (daa03c35)
 00002806	INCONNU	INCONNU		[effet bipd 058c3b04 #1/4]	
 00002808	INCONNU	INCONNU		[effet bipd 058c3b04 #3/4]	
 0000280a	INCONNU	INCONNU		[effet weap 6ed50061 #0/2]	
-00002b4f	INCONNU	INCONNU		[effet bipd 058c3b04 #2/4]	
+00002b4f	MELEE	VALIDE		MELEE (eviction) [effet bipd 058c3b04 #2/4]	LOCAL-CHANGE (Installation 08, 2026-12-01) : degat de melee d EVICTION du Spartan (bipd 058c3b04 +0x958) ; son damage type name vaut efd2250b = melee, comme la melee de l arsenal (daa03c35)
 00003c35	VEHICULE	VALIDE		ARME DE VEHICULE (vehi fe32c0f4, classe fixed) [effet hlmt 045397ad]	
 00003d2f	INCONNU	INCONNU		[effet weap 0bf807fe #2/3]	
 00004127	ARME	SOUS_RESERVE	Mythic Sandwich / Sandwich	[effet hlmt 0000411b]	classe sure, nom propre NON garanti : un nom precis peut designer une autre arme de la meme classe (RE_LOG 7ter.50 (3)5, cas 69fd30b9)
@@ -188,7 +188,7 @@
 45975ea4	ARME	SOUS_RESERVE	Gravity Hammer	[effet weme 90bf7d55 #0/5]	classe sure, nom propre NON garanti : un nom precis peut designer une autre arme de la meme classe (RE_LOG 7ter.50 (3)5, cas 69fd30b9)
 45e0aa54	INCONNU	INCONNU		[effet effe 275b989a]	
 45f531bb	INCONNU	INCONNU		[effet char f84b48fb, PARTAGE par 2 porteurs]	
-4785ef5e	INCONNU	INCONNU		[effet proj 107f91c3 #0/3, PARTAGE par 6 porteurs]	
+4785ef5e	ARME	SOUS_RESERVE	Scrap Cannon	[effet proj 107f91c3 #0/3, PARTAGE par 6 porteurs]	LOCAL-CHANGE (Installation 08, 2026-12-01) : proj 107f91c3 est tire par six weap, tous nommes Scrap Cannon par le jeu (3d30b955 4d39877f 9e3f1931 de07954c f5ad4e95 fc572ee7, Library) ; aucune autre arme ne le tire
 47eab651	INCONNU	INCONNU		[effet bipd 4e24ec15 #0/5]	
 4844f822	VEHICULE	VALIDE		ARME DE VEHICULE (vehi 4ccc20e6, sb_010_tur_un_machinegun, classe turret) [effet proj 4245740f #1/2]	
 48f0eb59	INCONNU	INCONNU		[effet proj 0d137a65]	
@@ -299,7 +299,7 @@
 8c1a1ef4	ARME	SOUS_RESERVE	Plasma Pistol	[effet proj e44aeb8d]	classe sure, nom propre NON garanti : un nom precis peut designer une autre arme de la meme classe (RE_LOG 7ter.50 (3)5, cas 69fd30b9)
 8c7af874	INCONNU	INCONNU		[effet weme ed2f42fe #3/5]	
 8c7f1e90	VEHICULE	VALIDE		ARME DE VEHICULE (vehi 000df0c4, sb_010_tur_cv_shadeturret, classe fixed) [effet proj e158ddd9]	
-8cf1b446	INCONNU	INCONNU		[effet proj 107f91c3 #1/3, PARTAGE par 6 porteurs]	
+8cf1b446	ARME	SOUS_RESERVE	Scrap Cannon	[effet proj 107f91c3 #1/3, PARTAGE par 6 porteurs]	LOCAL-CHANGE (Installation 08, 2026-12-01) : proj 107f91c3 est tire par six weap, tous nommes Scrap Cannon par le jeu (3d30b955 4d39877f 9e3f1931 de07954c f5ad4e95 fc572ee7, Library) ; aucune autre arme ne le tire
 8e24d86c	INCONNU	INCONNU		[effet proj 3e4a15e8 #0/2]	
 8e555025	INCONNU	INCONNU		[effet hlmt 561b59da]	
 8f8286d5	INCONNU	INCONNU		[effet effe 479af835]	

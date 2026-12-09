@@ -187,6 +187,7 @@ func ReadPlayerTable(chunk0 []byte, ident profile.FilmIdentity) ([]types.PlayerS
 	return grammar.ReadPlayerTable(chunk0, ident)
 }
 
+
 func RegistryFingerprint(reg *grammar.Registry) uint64 { return grammar.RegistryFingerprint(reg) }
 func ScanBipedCreations(fc *grammar.FilmContext) ([]grammar.BipedCreation, types.BipedCreationStats, error) {
 	return grammar.ScanBipedCreations(fc)
@@ -471,6 +472,10 @@ func Load(src source.Source, meta []types.ChunkMeta) (*source.Film, error) {
 func LoadDir(dir string, meta []types.ChunkMeta) (*source.Film, error) {
 	return source.LoadDir(dir, meta)
 }
+
+// SetChunkCaches turns the decoder's per-chunk scan caches on or off (on by default).
+// LOCAL-CHANGE (infinite-theater-3d): see internal/source/chunk_cache.go.
+func SetChunkCaches(on bool) { source.SetChunkCaches(on) }
 
 type MemoryChunks = source.MemoryChunks
 

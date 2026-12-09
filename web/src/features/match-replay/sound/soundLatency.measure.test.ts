@@ -40,10 +40,28 @@ import { parseReloadManifest, reloadLibrary, ventLibrary, weaponTagOf } from './
 import { reloadSoundEvents } from './reloadSound'
 import { buildSoundTimeline, SOUND_CATEGORIES_DEFAULT } from './replaySound'
 import { pickVariantStem, type ReplaySoundEvent } from './replaySoundVariants'
-import { listenerAtOfPlayer } from './soundListenerOf'
-import { placeOf } from './soundSpatial'
+import { placeOf, type SoundListener } from './soundSpatial'
 import { useReplaySound, type ReplaySoundContext } from './useReplaySound'
 import { ventSoundEvents } from './ventSound'
+import { isAliveAt, msToFrames, positionAt } from '@/lib/replay/replayLogic'
+import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
+import { buildLivesByXuid } from '../model/livesPosition'
+import { headingAt } from '../model/headingInterp'
+
+/**
+ * listenerAtOfPlayer — this measurement's stand-in listener (no camera here): the followed player's
+ * position and heading on his live track. Only for the latency figures, which do not depend on
+ * the listener's height; the film export's listener is its camera (`soundListenerOf.ts`).
+ */
+function listenerAtOfPlayer(doc: ReplayDocumentReady, xuid: string): (ms: number) => SoundListener | null {
+  const lives = buildLivesByXuid(doc.tracks).get(xuid) ?? []
+  return (ms) => {
+    const frame = Math.round(msToFrames(ms, doc))
+    const life = lives.find((l) => isAliveAt(l, frame))
+    const pos = life ? positionAt(life.points, frame) : null
+    return life && pos ? { x: pos.x, y: pos.y, heading: headingAt(life.points, frame) ?? 0 } : null
+  }
+}
 
 const DATA = process.env.IT3D_SOUND_MEASURE_DATA ?? ''
 const MATCH = process.env.IT3D_SOUND_MEASURE_MATCH ?? 'd01ba030-7f78-48a7-8ed2-f3be430c3fcf'
@@ -82,9 +100,8 @@ function loadTrack() {
   const foot = footManifest ? footstepSoundEvents(footManifest, doc, 'default', followed) : []
   const reloadManifest = parseReloadManifest(JSON.parse(readFileSync(path.join(SOUNDS(), 'reloads.json'), 'utf8')))
   const tags = [...new Set(Object.keys(doc.weaponLabels ?? {}).map((id) => weaponTagOf(id)).filter((t): t is string => !!t))]
-  const level = () => ({ rmsDb: -20, peakDb: -3 })
   const extras = reloadManifest
-    ? [...reloadSoundEvents(doc, reloadLibrary(reloadManifest, tags, level), followed), ...ventSoundEvents(doc, ventLibrary(reloadManifest, tags, level), followed)]
+    ? [...reloadSoundEvents(doc, reloadLibrary(reloadManifest, tags), followed), ...ventSoundEvents(doc, ventLibrary(reloadManifest, tags), followed)]
     : []
   const all = [...base, ...extras, ...foot].sort((a, b) => a.ms - b.ms)
   return { doc, followed, all, footSet: new Set(foot) }

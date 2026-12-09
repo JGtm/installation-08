@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * dropWall3d_logic.ts — THE DROP WALL AT A FRAME: how far its barrier has risen, how far it has
- * dissolved, and where its panels stand.
+ * dissolved.
  *
  * THE SOURCE is the document, through the placements gate the 2D uses (`placementSpans3d`): the
  * wall PANELS' placement (`equipmentPlacements`, origin `deployed`, a panel identifier), its frame
@@ -14,24 +14,18 @@
  * damage to the wall is recorded (the document's `damages` are players'), so the panels do not
  * crack one by one: they stand whole until the end, then go together.
  *
- * The geometry is the 2D arc (`placementWall`: radius and opening, the concave side toward the
- * planter), cut into flat panels, at the 2D's radius IN METERS (1.6 m, a 2.6 m chord calibrated on the
- * game's wall) converted to world units: drawn as 1.6 u it was a barrier 8 m wide standing 5 m beyond
- * the panel's position, over whatever floor lay there. The height is the 3D wall's on-screen height.
+ * The wall's shape is the game's own model (`dropWall3d`); this file gives its phase, which drives
+ * the shield's transition phase, and the radius of the 2D ring drawn for a wall without a heading.
  * A function of the frame alone: seeking gives the same picture.
  */
-import type { XY } from '@/lib/replay/replayLogic'
-
-import { WALL_OPENING_RAD, WALL_RADIUS_M } from '../layers/placementWall'
+import { WALL_RADIUS_M } from '../layers/placementWall'
 import { metersToU } from './tracks3d'
 
 /** The barrier's rise from the ground at deployment (ms). ESTIMATE; the true value is the deploy animation of the game's drop wall. */
 export const WALL_RISE_MS = 250
 /** The barrier's dissolve after its end (ms). ESTIMATE; the true value is the drop wall's destruction effect in the game. */
 export const WALL_DISSOLVE_MS = 300
-/** The flat panels the arc is cut into. ESTIMATE of the game's segmented barrier; the true count is its model, not in the app. */
-export const WALL_PANEL_COUNT = 5
-/** The arc's radius in world units: the 2D's `WALL_RADIUS_M`, a length in meters. */
+/** The arc's radius in world units: the 2D's `WALL_RADIUS_M`, a length in meters (the ring drawn for a wall without a heading). */
 export const WALL_RADIUS_U = metersToU(WALL_RADIUS_M)
 
 /** The wall at one frame. */
@@ -53,32 +47,4 @@ export function wallPhaseAt(t0: number, end: number, frame: number, frameMs: num
   const rise = Math.min(1, (frame - t0) / (WALL_RISE_MS / frameMs))
   const dissolve = frame <= end ? 0 : (frame - end) / dissolveFrames
   return { rise, dissolve }
-}
-
-/** One flat panel of the barrier, in Halo world axes. */
-export interface WallPanel {
-  /** The middle of the panel's foot. */
-  x: number
-  y: number
-  /** The direction the panel faces, outward from the planter (degrees, Halo convention). */
-  headingDeg: number
-  /** Its width (u): the chord of its share of the arc. */
-  width: number
-}
-
-/**
- * wallPanels — the arc of the 2D wall around `center`, its middle at `headingDeg`, cut into
- * `WALL_PANEL_COUNT` flat panels standing on the chords: each faces away from the center.
- */
-export function wallPanels(center: XY, headingDeg: number): WallPanel[] {
-  const step = WALL_OPENING_RAD / WALL_PANEL_COUNT
-  const first = (headingDeg * Math.PI) / 180 - WALL_OPENING_RAD / 2
-  const offset = WALL_RADIUS_U * Math.cos(step / 2)
-  const width = 2 * WALL_RADIUS_U * Math.sin(step / 2)
-  const out: WallPanel[] = []
-  for (let i = 0; i < WALL_PANEL_COUNT; i++) {
-    const a = first + step * (i + 0.5)
-    out.push({ x: center.x + offset * Math.cos(a), y: center.y + offset * Math.sin(a), headingDeg: (a * 180) / Math.PI, width })
-  }
-  return out
 }

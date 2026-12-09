@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func TestContextRoute(t *testing.T) {
 }
 
 func TestContextScoreRounds(t *testing.T) {
-	stats := build.Stats{GameVariantName: "Ranked:Oddball", TeamScores: &[2]int{200, 185}, Players: []build.StatsPlayer{{XUID: "1", TeamID: 1}}}
+	stats := build.Stats{GameVariantName: "Ranked:Oddball", DeclaredMode: decfilm.ModeOddball, TeamScores: &[2]int{200, 185}, Players: []build.StatsPlayer{{XUID: "1", TeamID: 1}}}
 	payload := map[string]any{"Teams": []any{map[string]any{"TeamId": float64(0), "Stats": map[string]any{"CoreStats": map[string]any{"RoundsWon": float64(1), "RoundsLost": float64(2)}}}, map[string]any{"TeamId": float64(1), "Stats": map[string]any{"CoreStats": map[string]any{"RoundsWon": float64(2), "RoundsLost": float64(1)}}}}}
 	header := contextJSON{}
 	contextScore(header, stats, payload, "1")
@@ -73,7 +74,7 @@ func TestContextScoreRounds(t *testing.T) {
 // those rounds, not in the cumulative points (which would crown the wrong team).
 func TestContextScoreRoundsFresh(t *testing.T) {
 	rounds := [2][3]int{{3, 0, 0}, {1, 0, 0}}
-	stats := build.Stats{GameVariantName: "Ranked:Oddball", TeamScores: &[2]int{150, 240}, TeamRoundsWon: &rounds, Players: []build.StatsPlayer{{XUID: "1", TeamID: 0}}}
+	stats := build.Stats{GameVariantName: "Ranked:Oddball", DeclaredMode: decfilm.ModeOddball, TeamScores: &[2]int{150, 240}, TeamRoundsWon: &rounds, Players: []build.StatsPlayer{{XUID: "1", TeamID: 0}}}
 	payload := map[string]any{"Teams": []any{map[string]any{"TeamId": float64(0), "Stats": map[string]any{"CoreStats": map[string]any{"RoundsWon": float64(0)}}}, map[string]any{"TeamId": float64(1), "Stats": map[string]any{"CoreStats": map[string]any{"RoundsWon": float64(4)}}}}}
 	header := contextJSON{}
 	contextScore(header, stats, payload, "1")
@@ -87,7 +88,7 @@ func TestContextScoreRoundsFresh(t *testing.T) {
 // a 0 - 0 round reading.
 func TestContextScoreRoundsTotalGuard(t *testing.T) {
 	rounds := [2][3]int{{1, 0, 0}, {0, 0, 0}}
-	stats := build.Stats{GameVariantName: "Ranked:Oddball", TeamScores: &[2]int{90, 120}, TeamRoundsWon: &rounds, Players: []build.StatsPlayer{{XUID: "1", TeamID: 0}}}
+	stats := build.Stats{GameVariantName: "Ranked:Oddball", DeclaredMode: decfilm.ModeOddball, TeamScores: &[2]int{90, 120}, TeamRoundsWon: &rounds, Players: []build.StatsPlayer{{XUID: "1", TeamID: 0}}}
 	payload := map[string]any{"Teams": []any{map[string]any{"TeamId": float64(0), "Stats": map[string]any{"CoreStats": map[string]any{"RoundsWon": float64(0)}}}, map[string]any{"TeamId": float64(1), "Stats": map[string]any{"CoreStats": map[string]any{"RoundsWon": float64(0)}}}}}
 	header := contextJSON{}
 	contextScore(header, stats, payload, "1")
@@ -128,80 +129,65 @@ func TestContextOutcome(t *testing.T) {
 	}
 }
 
-// TestContextScoreTimelineTokens pins the [score_timeline] table token matching on the RAW
-// pair name (the API mode name, only the map suffix removed): whole words, the longest
-// token wins, nothing else is normalized. The variant is usually the exact form
-// ("Ranked:King of the Hill"); the playlist name is the fallback for a match whose variant
-// is unreadable.
-func TestContextScoreTimelineTokens(t *testing.T) {
-	for _, tc := range []struct {
-		label string
-		want  any
-	}{
-		{"slayer", "hidden"},
-		{"team snipers", "hidden"},
-		{"ctf", "events"},
-		{"neutral flag", "events"},
-		{"king of the hill", "events"},
-		{"koth", "events"},
-		{"assault", "events"},
-		{"neutral bomb", "events"},
-		{"one bomb", "events"},
-		{"ranked king of the hill on bazaar", "events"},
-		{"super fiesta slayer on strike force", "hidden"},
-		{"hustle ctf on bazaar", "events"},
-		{"oddball on strike force", nil},
-		{"strongholds on bazaar", nil},
-		{"", nil},
-	} {
-		got := contextScoreTimelineToken(tc.label)
-		if got != tc.want {
-			t.Errorf("%q = %v, want %v", tc.label, got, tc.want)
-		}
-	}
-}
-
-// TestContextScoreTimelineKind pins the header field on the variant and its playlist-name
-// fallback: an unknown variant and playlist keep the client default (absent, the "curve"
-// the client computes by absence).
+// TestContextScoreTimelineKind pins the [score_timeline] table on the DECLARED mode: a name
+// decides nothing, an undeclared or curve mode keeps the client default (absent).
 func TestContextScoreTimelineKind(t *testing.T) {
 	for _, tc := range []struct {
-		variant, playlist string
-		want              any
+		mode string
+		want any
 	}{
-		{"Ranked:King of the Hill", "", "events"},
-		{"", "Ranked:King of the Hill on Bazaar", "events"},
-		{"", "", nil},
+		{decfilm.ModeSlayer, "hidden"},
+		{decfilm.ModeCTF, "events"},
+		{decfilm.ModeKOTH, "events"},
+		{decfilm.ModeAssault, "events"},
+		{decfilm.ModeOddball, nil},
+		{decfilm.ModeStrongholds, nil},
+		{"Ranked:King of the Hill", nil},
+		{"", nil},
 	} {
 		header := contextJSON{}
-		contextScoreTimelineKind(header, tc.variant, tc.playlist)
+		contextScoreTimelineKind(header, tc.mode)
 		if header["score_timeline_kind"] != tc.want {
-			t.Errorf("variant %q playlist %q = %v, want %v", tc.variant, tc.playlist, header["score_timeline_kind"], tc.want)
+			t.Errorf("mode %q = %v, want %v", tc.mode, header["score_timeline_kind"], tc.want)
 		}
 	}
 }
 
-// TestContextRegulationSeconds pins the [regulation_seconds] table: the declared variants
-// measure 720s, the rest carry no regulation reading at all.
+// TestContextRegulationSeconds pins the clock the variant declares, from cached films' facts:
+// Ranked Slayer 720 s (139134df), Big Team CTF 900 s (f4a81842, ended at 4:33 by captures); no
+// clock on a rounds match (One Flag a6f5464f, 240 s a round, 5 rounds), on King of the Hill
+// (300 s declared, d01ba030 ran 11:49), on a match that ran past limit and overtime, or when the
+// film declares no limit (Ranked Strongholds).
 func TestContextRegulationSeconds(t *testing.T) {
+	sec := func(v int64) *int64 { return &v }
+	declared := func(mode string, limit *int64) build.Declaration {
+		return build.Declaration{Mode: decfilm.DeclaredMode{Mode: mode}, InfoRead: true, Info: decfilm.InfosDeMatch{DureeSecondes: limit}}
+	}
+	payload := func(played string, rounds float64) map[string]any {
+		team := map[string]any{"Stats": map[string]any{"CoreStats": map[string]any{"RoundsWon": rounds, "RoundsLost": float64(0)}}}
+		return map[string]any{"MatchInfo": map[string]any{"PlayableDuration": played}, "Teams": []any{team}}
+	}
 	for _, tc := range []struct {
-		variant string
-		want    int
-		ok      bool
+		name string
+		d    build.Declaration
+		p    map[string]any
+		want int
+		ok   bool
 	}{
-		{"Ranked:Slayer", 720, true},
-		{"Strongholds:Arena", 720, true},
-		{"CTF:Arena", 720, true},
-		{"Arena:Oddball", 0, false},
-		{"Ranked:King of the Hill", 0, false},
+		{"ranked slayer", declared(decfilm.ModeSlayer, sec(720)), payload("PT12M3.5S", 1), 720, true},
+		{"big team ctf", declared(decfilm.ModeCTF, sec(900)), payload("PT4M33.719S", 1), 900, true},
+		{"one flag rounds", declared(decfilm.ModeCTF, sec(240)), payload("PT19M13.451S", 3), 0, false},
+		{"king of the hill", declared(decfilm.ModeKOTH, sec(300)), payload("PT11M49.609S", 1), 0, false},
+		{"ran past the limit", declared(decfilm.ModeSlayer, sec(300)), payload("PT9M0S", 1), 0, false},
+		{"no declared limit", declared(decfilm.ModeStrongholds, nil), payload("PT14M42S", 1), 0, false},
+		{"no film", build.Declaration{}, payload("PT12M0S", 1), 0, false},
 	} {
-		got, ok := contextRegulationSeconds(tc.variant)
+		got, ok := contextRegulationSeconds(tc.d, tc.p)
 		if got != tc.want || ok != tc.ok {
-			t.Errorf("%s = %d,%v, want %d,%v", tc.variant, got, ok, tc.want, tc.ok)
+			t.Errorf("%s = %d,%v, want %d,%v", tc.name, got, ok, tc.want, tc.ok)
 		}
 	}
 }
-
 func TestContextWithoutStats(t *testing.T) {
 	rec := get(t, newTestHandlers(newFakeStore(t), nil), "/api/matches/abc/context", nil)
 	if rec.Code != http.StatusOK {
@@ -285,6 +271,50 @@ func TestContextKillfeedIcons(t *testing.T) {
 	}
 	if events[0]["weapon_key"] != nil {
 		t.Errorf("melee carries no weapon key: %v", events[0])
+	}
+}
+
+// TestContextKillSourceFromTag — a detail that carries its damage tag is resolved with today's
+// killicon rules, not the rules of its build: the Falcon's grenade launcher (stored with no key
+// and no sprite, rule added 2026-12-01), the spike grenade (stored with its sprite, key added the
+// same day), melee and splatter keep their sprite and get no key, and a label that names two
+// weapons (Needler / Plasma Pistol) without a shot to tell them apart lists both.
+func TestContextKillSourceFromTag(t *testing.T) {
+	root := newFakeStore(t)
+	path, _ := root.MatchReplayPath("abc")
+	if err := root.WriteFile(path, gzipJSON(t, []byte(`{"killCauses":[{"feedMs":30000,"killer":"1","victim":"2"},{"feedMs":31000,"killer":"1","victim":"3"},{"feedMs":32000,"killer":"1","victim":"4"},{"feedMs":33000,"killer":"1","victim":"5"},{"feedMs":34000,"killer":"1","victim":"6"}]}`))); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(variantPath(root, "abc", "kill-details.json"), []byte(`[{"time_ms":30000,"killer":"1","source_tag":"674a7d69"},{"time_ms":31000,"killer":"1","killfeed_sprite":"killfeed-49","source_tag":"ee2d686d"},{"time_ms":32000,"killer":"1","killfeed_sprite":"killfeed-65","source_tag":"daa03c35"},{"time_ms":33000,"killer":"1","killfeed_sprite":"killfeed-60","source_tag":"0000005f"},{"time_ms":34000,"killer":"1","source_tag":"0000dcb1"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(filepath.Join(weaponicons.OutDir(root.Dir()), "index.json"), []byte(`[{"index":49,"style":"killfeed","file":"killfeed-49.png"},{"index":60,"style":"killfeed","file":"killfeed-60.png"},{"index":65,"style":"killfeed","file":"killfeed-65.png"},{"index":87,"style":"killfeed","file":"killfeed-87.png"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := buildContext(root, "abc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := result["highlight_events"].([]contextJSON)
+	if len(events) != 5 {
+		t.Fatalf("events: %v", events)
+	}
+	const prefix = "/static/weapons-assets/halo_infinite/jeu/"
+	for i, want := range []struct{ key, icon string }{
+		{"hinf_falcon_gl", prefix + "killfeed-87.png"},
+		{"hinf_spike_grenade", prefix + "killfeed-49.png"},
+		{"", prefix + "killfeed-65.png"},
+		{"", prefix + "killfeed-60.png"},
+		{"", ""},
+	} {
+		key, _ := events[i]["weapon_key"].(string)
+		icon, _ := events[i]["weapon_image_url"].(string)
+		if key != want.key || icon != want.icon {
+			t.Errorf("kill %d: key %q icon %q, want %q %q (%v)", i, key, icon, want.key, want.icon, events[i])
+		}
+	}
+	if shared, _ := events[4]["weapon_shared"].([]string); len(shared) != 2 || shared[0] != "hinf_needler" || shared[1] != "hinf_plasma_pistol" {
+		t.Errorf("Needler / Plasma Pistol without a shot: %v", events[4])
 	}
 }
 
@@ -537,7 +567,7 @@ func TestContextMedalEventMetadata(t *testing.T) {
 	if err := root.WriteFile(variantPath(root, "abc", "events.json"), []byte(`[{"XUID":1,"EventType":"medal","TimeMS":1000,"TypeHint":50,"MedalType":26}]`)); err != nil {
 		t.Fatal(err)
 	}
-	catalog := `{"Medals":[{"nameId":42,"name":{"value":"Killjoy"},"description":{"value":"End a spree"},"difficultyIndex":0}]}`
+	catalog := `{"Medals":[{"nameId":42,"name":{"value":"Killjoy"},"description":{"value":"End a spree"},"difficultyIndex":0,"typeIndex":0}],"types":["spree","mode"]}`
 	if err := root.WriteFile(filepath.Join(root.Dir(), "medals", "metadata.json"), []byte(catalog)); err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +578,8 @@ func TestContextMedalEventMetadata(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Events) != 1 || got.Events[0]["medal_name_id"] != float64(42) || got.Events[0]["medal_label"] != "Killjoy" || got.Events[0]["medal_description"] != "End a spree" || got.Events[0]["medal_image_url"] != "/static/medals/halo_infinite/42.png" {
+	if len(got.Events) != 1 || got.Events[0]["medal_name_id"] != float64(42) || got.Events[0]["medal_label"] != "Killjoy" || got.Events[0]["medal_description"] != "End a spree" || got.Events[0]["medal_image_url"] != "/static/medals/halo_infinite/42.png" ||
+		got.Events[0]["medal_type"] != "spree" || got.Events[0]["medal_difficulty"] != "Normal" {
 		t.Fatalf("%s", rec.Body.String())
 	}
 }

@@ -15,13 +15,26 @@
 import * as THREE from 'three'
 
 import { isMergedMaterial } from './layeredArrays3d'
-import type { LayeredMerge } from './layeredMerge3d'
+import type { LayeredMerge, MergeStats } from './layeredMerge3d'
 import { concatIndices } from './layeredPlan3d'
 import { probeParts, type ProbePart } from './probes3d'
 import { clearDrawnBy, markDrawnBy } from './surfaceProbe3d'
 
+/** The name of the merged meshes placed under the surfaces' nodes. */
+export const MERGED_MAP_NAME = 'merged-map'
+
 // The attributes a merged material reads; the others stay with the original surfaces.
-const DRAWN_ATTRIBUTES = ['position', 'cMacro', 'cUv', 'cRow'] as const
+const DRAWN_ATTRIBUTES = ['position', 'cMacro', 'cUv', 'cRow', 'cCoh'] as const
+
+/**
+ * drawnAttributesOf: the attributes a merged material's surfaces draw with, in one batch:
+ * `normal` too when the material is shaded from the vertices' normals (a smooth one, on
+ * geometries that carry them); the group key below keeps faceted and smooth surfaces apart, and
+ * a geometry without normals fails the key and draws alone.
+ */
+function drawnAttributesOf(material: THREE.Material): readonly string[] {
+  return (material as THREE.MeshStandardMaterial).flatShading ? DRAWN_ATTRIBUTES : [...DRAWN_ATTRIBUTES, 'normal']
+}
 
 /**
  * releaseGpuIndex releases a hidden surface's GPU index copy, without touching the vertices it
@@ -48,11 +61,13 @@ interface Drawn {
 function groupKey(mesh: THREE.Mesh, material: THREE.Material, idOf: (o: object) => number): string | null {
   const g = mesh.geometry
   const parts: number[] = [idOf(mesh.parent as object), idOf(material)]
-  for (const name of DRAWN_ATTRIBUTES) {
+  for (const name of drawnAttributesOf(material)) {
     const a = g.getAttribute(name)
     if (!a) return null
     parts.push(idOf(a))
   }
+  // A cut surface's shadow depth (layeredMerge3d's mergedCutDepth) travels with its batch.
+  if (mesh.customDepthMaterial) parts.push(idOf(mesh.customDepthMaterial))
   return `${parts.join(',')}|${mesh.castShadow}|${mesh.receiveShadow}|${mesh.matrix.elements.join(',')}`
 }
 
@@ -60,17 +75,18 @@ function groupKey(mesh: THREE.Mesh, material: THREE.Material, idOf: (o: object) 
 function drawOnce(group: readonly Drawn[], tighten: (g: THREE.BufferGeometry) => void, hidden: Set<THREE.Mesh>): THREE.Mesh {
   const first = group[0].mesh
   const geometry = new THREE.BufferGeometry()
-  for (const name of DRAWN_ATTRIBUTES) geometry.setAttribute(name, first.geometry.getAttribute(name))
+  for (const name of drawnAttributesOf(group[0].material)) geometry.setAttribute(name, first.geometry.getAttribute(name))
   const parts = group.map((d) => d.index)
   geometry.setIndex(new THREE.BufferAttribute(concatIndices(parts, first.geometry.getAttribute('position').count), 1))
   tighten(geometry)
   const mesh = new THREE.Mesh(geometry, group[0].material)
-  mesh.name = 'merged-map'
+  mesh.name = MERGED_MAP_NAME
   mesh.position.copy(first.position)
   mesh.quaternion.copy(first.quaternion)
   mesh.scale.copy(first.scale)
   mesh.castShadow = first.castShadow
   mesh.receiveShadow = first.receiveShadow
+  mesh.customDepthMaterial = first.customDepthMaterial
   mesh.raycast = () => {}
   first.parent?.add(mesh)
   for (const { mesh: m } of group) {
@@ -102,6 +118,7 @@ function drawParts(surface: THREE.Mesh, parts: readonly ProbePart[], tighten: (g
     mesh.scale.copy(surface.scale)
     mesh.castShadow = surface.castShadow
     mesh.receiveShadow = surface.receiveShadow
+    mesh.customDepthMaterial = surface.customDepthMaterial
     mesh.renderOrder = surface.renderOrder
     mesh.raycast = () => {}
     surface.parent?.add(mesh)
@@ -121,7 +138,28 @@ function drawParts(surface: THREE.Mesh, parts: readonly ProbePart[], tighten: (g
  * (their index only: the vertices belong to the surfaces). `tighten` bounds a mesh to the
  * vertices its index reads.
  */
-export function batchLayered(merge: LayeredMerge | null, meshes: readonly THREE.Mesh[], tighten: (g: THREE.BufferGeometry) => void): () => void {
+/** The last layers merge's counts (`rejected`: compositions left apart), as the load line logs them. */
+export interface LayersMergeReadout extends MergeStats {
+  /** Merged materials drawn with probes, batches merged, surfaces drawn alone. */
+  probed: number
+  merged: number
+  alone: number
+  /** Other surfaces split between probes. */
+  splitSurfaces: number
+  /** Image transfer time; null when it happens at first render. */
+  uploadMs: number | null
+}
+
+declare global {
+  interface Window {
+    __it3dLayersMerge?: LayersMergeReadout
+  }
+}
+
+/** batchLayered's result: the release, and the meshes it placed (merged meshes and probe parts). */
+export type LayeredBatches = (() => void) & { meshes: readonly THREE.Mesh[] }
+
+export function batchLayered(merge: LayeredMerge | null, meshes: readonly THREE.Mesh[], tighten: (g: THREE.BufferGeometry) => void): LayeredBatches {
   const start = performance.now()
   const ids = new Map<object, number>()
   const idOf = (o: object) => ids.get(o) ?? (ids.set(o, ids.size), ids.size - 1)
@@ -164,6 +202,10 @@ export function batchLayered(merge: LayeredMerge | null, meshes: readonly THREE.
     const s = merge.stats
     const upload = merge.atlas.uploadMs
     const probed = new Set([...groups.values()].map((g) => g[0].material)).size
+    // The load line's counts, readable over CDP (`theater.mjs` captures no console.info).
+    if (typeof window !== 'undefined') {
+      window.__it3dLayersMerge = { ...s, probed, merged, alone, splitSurfaces: apart.length, uploadMs: upload }
+    }
     console.info(
       `3D replay: layers merge, materials ${s.materialsBefore} -> ${s.materialsAfter} (${probed} with probes), ` +
         `meshes ${s.meshes} -> ${merged + alone}, arrays ${s.arrays.join(' ')}, rows ${s.rows} (${s.rejected} left apart), ` +
@@ -173,7 +215,7 @@ export function batchLayered(merge: LayeredMerge | null, meshes: readonly THREE.
   } else if (apart.length > 0) {
     console.info(`3D replay: ${split}`)
   }
-  return () => {
+  const release = () => {
     for (const mesh of batches) {
       mesh.removeFromParent()
       // The vertices are the surfaces' own: removed before `dispose` so their GPU copies stay.
@@ -186,4 +228,5 @@ export function batchLayered(merge: LayeredMerge | null, meshes: readonly THREE.
       clearDrawnBy(m)
     }
   }
+  return Object.assign(release, { meshes: batches as readonly THREE.Mesh[] })
 }

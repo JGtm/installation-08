@@ -69,8 +69,6 @@ export function vehicleSize3d(family: string | undefined): VehicleSize3d {
   return (family && VEHICLE_SIZE_3D[family]) || VEHICLE_SIZE_UNKNOWN
 }
 
-/** Minimum height of the chassis bottom above the floor found under it (u). */
-export const VEHICLE_FLOOR_LIFT = 0.1
 /** Height of an occupant's feet above the chassis bottom (u). */
 export const RIDER_ABOVE_BOTTOM = 0.3
 
@@ -102,13 +100,17 @@ export function vehicleWorldAt(track: ReplayVehicleTrackReady, frame: number): V
 }
 
 /**
- * vehicleBottomY — the three-space height of the chassis bottom. `sampleY` is the sample's
- * three-space height (the vehicle's bottom, see the header), `floorY` the floor found under it
- * (null if none): the chassis never sinks into that floor, and an airborne vehicle keeps its
- * height.
+ * vehicleBottomY — the three-space height of the chassis's ground point. `sampleY` is the sample's
+ * three-space height less a biped's origin height (the vehicle's bottom, see the header), `floorY`
+ * the floor found under it (null if none): the chassis never sinks into that floor, and an airborne
+ * vehicle keeps its height. The game model's ORIGIN goes on this point, not its lowest vertex: every
+ * library chassis has its origin at its ground contact (`libtool markers <id> -bounds`, min z:
+ * Warthog fe32c0f4 -0.018, Mongoose af31ab1a -0.007, Ghost 5b80c406 +0.018, Scrap Cannon post
+ * 3a8060e2 0; 2026-12-08). No lift: a 0.1 u lift over the floor (until 2026-12-08) floated every
+ * vehicle 0.3 m above the ground.
  */
 export function vehicleBottomY(sampleY: number, floorY: number | null): number {
-  return floorY === null ? sampleY : Math.max(sampleY, floorY + VEHICLE_FLOOR_LIFT)
+  return floorY === null ? sampleY : Math.max(sampleY, floorY)
 }
 
 /**

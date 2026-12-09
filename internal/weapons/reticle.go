@@ -33,6 +33,47 @@ type ReticleRange struct {
 	// the same tag: the entries are written and absent together, and the view reads the two of a
 	// weapon from one place.
 	Magnifications []float64 `json:"magnifications"`
+	// Sight is the weapon's scope as its sight (`west`) declares it (weaponicons.ReadSight); nil
+	// when the weapon's frame grants no sight. When set, Magnifications and Zoomed come from it.
+	Sight *SightTiming `json:"sight"`
+}
+
+// SightTiming is the scope timing and screen a weapon's sight declares.
+type SightTiming struct {
+	// West is the sight tag (hex GlobalID).
+	West string `json:"west"`
+	// AdsIn and AdsOut are the zoom-in and zoom-out times, seconds.
+	AdsIn  float64 `json:"adsIn"`
+	AdsOut float64 `json:"adsOut"`
+	// LevelSeconds is each level's transition time from the level before (index = level - 1).
+	LevelSeconds []float64 `json:"levelSeconds"`
+	// FovScale is the sight's `weapon fov scale` (0: unset).
+	FovScale float64 `json:"fovScale"`
+	// HideWeapon is the sight's `hide weapon in ADS` flag: the first-person weapon leaves the screen while aiming.
+	HideWeapon bool `json:"hideWeapon"`
+	// Screen is the scope's CUI screen (hex GlobalID; "" when none).
+	Screen string `json:"screen"`
+}
+
+// withSight replaces the tag's magnifications with the sight's: the zoom the game applies.
+func withSight(a weaponicons.AimAssist, s weaponicons.Sight) weaponicons.AimAssist {
+	a.Magnifications = append([]float64(nil), s.Magnifications...)
+	return a
+}
+
+// sightTiming is the index form of a sight.
+func sightTiming(s weaponicons.Sight) *SightTiming {
+	t := &SightTiming{West: fmt.Sprintf("%08x", s.West), AdsIn: roundRange(s.AdsInSeconds), AdsOut: roundRange(s.AdsOutSeconds),
+		LevelSeconds: []float64{}, FovScale: roundRange(s.FovScale), HideWeapon: s.HideWeapon}
+	for _, v := range s.LevelSeconds {
+		t.LevelSeconds = append(t.LevelSeconds, roundRange(v))
+	}
+	if s.Screen != 0 {
+		t.Screen = fmt.Sprintf("%08x", s.Screen)
+	}
+	// A sight's attachment object is not drawn: the weapon model draws the sight's own region
+	// (weaponicons/sight_regions.go).
+	return t
 }
 
 // rangeSteps is the number of rounding steps per world unit of a written range (0.0001 wu): a
@@ -112,9 +153,21 @@ func reticleRangeOfKey(ix *himap.ModuleIndex, key string) (ReticleRange, error) 
 	if err != nil {
 		return ReticleRange{}, err
 	}
+	// The sight's zoom replaces the weap tag's magnification range (weaponicons/sight.go). A sight
+	// that cannot be read is an error for this weapon, never a silent fall back to the weap value.
+	s, hasSight, err := weaponicons.ReadSight(raw, ix.Extract)
+	if err != nil {
+		return ReticleRange{}, fmt.Errorf("sight: %w", err)
+	}
+	if hasSight {
+		a = withSight(a, s)
+	}
 	r, ok := reticleRangeOf(a)
 	if !ok {
 		return ReticleRange{}, fmt.Errorf("the tag's autoaim range is 0")
+	}
+	if hasSight {
+		r.Sight = sightTiming(s)
 	}
 	return r, nil
 }

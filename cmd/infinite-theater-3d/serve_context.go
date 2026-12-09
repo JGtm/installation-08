@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
@@ -29,7 +30,13 @@ type contextDocument struct {
 		Killer   string `json:"killer"`
 		Victim   string `json:"victim"`
 		Category string `json:"category"`
+		Source   string `json:"source"`
 	} `json:"killCauses"`
+	// Roster names the bots: a kill cause names a bot by its `bid(N.0)` (no xuid).
+	Roster []struct {
+		Name string `json:"name"`
+		Bid  string `json:"bid"`
+	} `json:"roster"`
 }
 
 func (h serverHandlers) handleContext(w http.ResponseWriter, r *http.Request) {
@@ -71,12 +78,11 @@ func buildContext(root *store.Root, id, xuid string) (contextJSON, error) {
 		return nil, err
 	}
 	var payload map[string]any
-	var playlistName string
 	if err == nil {
 		if err = json.Unmarshal(full, &payload); err != nil {
 			return nil, err
 		}
-		facts, _, _, name, e := matchFacts(full)
+		facts, _, _, _, e := matchFacts(full)
 		if e != nil {
 			return nil, e
 		}
@@ -84,8 +90,10 @@ func buildContext(root *store.Root, id, xuid string) (contextJSON, error) {
 			facts.GameVariantName = stats.GameVariantName
 		}
 		stats = facts
-		playlistName = name
 	}
+	// Every mode rule below (rounds, score timeline, clock) reads what the match DECLARES.
+	declared := matchDeclaration(root, id)
+	stats.DeclaredMode = declared.Mode.Mode
 	rows := contextRows(meta, stats, payload, xuid)
 	header := contextHeader(meta, stats, payload, xuid)
 	_, err = os.Stat(variantPath(root, id, "replay.json.gz"))
@@ -106,107 +114,85 @@ func buildContext(root *store.Root, id, xuid string) (contextJSON, error) {
 	if err != nil {
 		return nil, err
 	}
-	contextScoreTimelineKind(header, stats.GameVariantName, playlistName)
+	contextScoreTimelineKind(header, declared.Mode.Mode)
 	contextCached(root, id, header, rows, events)
 	result := contextJSON{"header": header, "scoreboard": rows, "highlight_events": events, "media": contextJSON{"media_items": []any{}}, "source_unavailable": false}
-	if seconds, ok := contextRegulationSeconds(stats.GameVariantName); ok {
+	if declared.Mode.Mode != "" {
+		// The declared mode (decfilm.DeclaredMode.Mode): the viewer's mode call reads it, never
+		// the display label.
+		result["declared_mode"] = declared.Mode.Mode
+	}
+	if seconds, ok := contextRegulationSeconds(declared, payload); ok {
 		result["regulation_seconds"] = seconds
 	}
 	return result, nil
 }
 
-// contextScoreTimelineTokens is the [score_timeline] table of LevelUp's regulation.toml as
-// whole-word tokens (the longest token wins; the raw pair name is stripped of its map
-// suffix before matching, nothing else). "hidden" = the frag score is already read above,
-// "events" = the points are few and the instants carry the information.
-var contextScoreTimelineTokens = map[string]string{
-	"slayer": "hidden", "team snipers": "hidden",
-	"ctf": "events", "neutral flag": "events", "king of the hill": "events",
-	"koth": "events", "assault": "events", "neutral bomb": "events", "one bomb": "events",
+// contextScoreTimelineKinds is LevelUp's regulation.toml [score_timeline] table on the DECLARED
+// mode (build.StoredDeclaration), not on words of the variant name: "hidden" = the frag score is
+// already read above, "events" = the points are few and the instants carry the information. A
+// mode absent here keeps the client default ("curve", which LevelUp emits by absence).
+var contextScoreTimelineKinds = map[string]string{
+	decfilm.ModeSlayer: "hidden",
+	decfilm.ModeCTF:    "events", decfilm.ModeKOTH: "events", decfilm.ModeAssault: "events",
 }
 
-// contextScoreTimelineToken mirrors the table on a RAW pair name (the API mode name, only
-// the map suffix removed): whole words, the longest token wins, nothing else is
-// normalized. It returns the kind ("hidden" or "events"), or "" for the client default
-// ("curve", which LevelUp emits by absence).
-func contextScoreTimelineToken(label string) any {
-	// The token separator of the raw pair name is the playlist colon ("Ranked:King of the
-	// Hill"); it is not a word, so it comes out before the words are counted.
-	low := strings.ToLower(strings.ReplaceAll(label, ":", " "))
-	words := map[string]bool{}
-	for _, w := range strings.Fields(low) {
-		words[w] = true
-	}
-	best := ""
-	for token := range contextScoreTimelineTokens {
-		if strings.Contains(token, " ") {
-			continue // multi-word tokens are matched below, word by word
-		}
-		if words[token] && len(token) > len(best) {
-			best = token
-		}
-	}
-	for _, token := range []string{"team snipers", "king of the hill", "neutral flag", "neutral bomb", "one bomb"} {
-		if len(token) > len(best) && contextLabelHasPhrase(low, token) {
-			best = token
-		}
-	}
-	if best == "" {
-		return nil
-	}
-	return contextScoreTimelineTokens[best]
-}
-
-// contextScoreTimelineKind stamps the header field from the variant, falling back to the
-// playlist name (a match whose variant is unreadable still carries the mode in its
-// playlist). An empty token keeps the field absent: the client default.
-func contextScoreTimelineKind(header contextJSON, variant, playlistName string) {
-	label := contextStripMapSuffix(variant)
-	if label == "" {
-		label = contextStripMapSuffix(playlistName)
-	}
-	if kind := contextScoreTimelineToken(label); kind != nil {
+// contextScoreTimelineKind stamps the header field from the declared mode; an undeclared mode
+// or one without a kind keeps the field absent: the client default.
+func contextScoreTimelineKind(header contextJSON, mode string) {
+	if kind, ok := contextScoreTimelineKinds[mode]; ok {
 		header["score_timeline_kind"] = kind
 	}
 }
 
-// contextStripMapSuffix mirrors LevelUp's modelabel.StripMapSuffix: it removes the map
-// suffix (" on <map>" / " sur <carte>", FR and EN) of a mode label and nothing else.
-func contextStripMapSuffix(label string) string {
-	return strings.TrimSpace(contextMapSuffix.ReplaceAllString(strings.TrimSpace(label), ""))
+// regulationSlackSeconds: how far past its declared limit and overtime a match may run and
+// still be played on that clock (the end of the last kill, the result screen).
+const regulationSlackSeconds = 30
+
+// contextRegulationSeconds is the match clock the variant DECLARES: its film variant's round
+// time limit (build.Declaration.RoundSeconds), where that limit is the match's clock. Not on a
+// rounds match (One Flag 240 s and Oddball 300 s are per round), not on King of the Hill (it
+// declares 300 s and its seven cached matches ran 9 to 13 min), and not on a match that ran past
+// the limit and its declared overtime. It was LevelUp's regulation.toml name list (720 s on ten
+// variant names). ok=false keeps the field out of the header.
+func contextRegulationSeconds(d build.Declaration, payload map[string]any) (int, bool) {
+	limit, overtime, ok := d.RoundSeconds()
+	if !ok || d.Mode.Mode == decfilm.ModeKOTH || contextRoundsPlayed(payload) >= 2 {
+		return 0, false
+	}
+	if played, ok := contextPlayableSeconds(payload); ok && played > float64(limit+overtime+regulationSlackSeconds) {
+		return 0, false
+	}
+	return limit, true
 }
 
-// contextLabelHasPhrase says whether every word of the phrase occurs in the label in order
-// and adjacency ("king of the hill" in "ranked:king of the hill on bazaar").
-func contextLabelHasPhrase(low, phrase string) bool {
-	words := strings.Fields(low)
-	p := strings.Fields(phrase)
-	for i := 0; i+len(p) <= len(words); i++ {
-		matched := true
-		for j, w := range p {
-			if words[i+j] != w {
-				matched = false
-				break
+// contextRoundsPlayed is the most rounds any team's stats count (won + lost + tied).
+func contextRoundsPlayed(payload map[string]any) int {
+	most := 0
+	for _, team := range array(payload["Teams"]) {
+		core := object(object(object(team)["Stats"])["CoreStats"])
+		n := 0
+		for _, k := range []string{"RoundsWon", "RoundsLost", "RoundsTied"} {
+			if v, ok := core[k].(float64); ok {
+				n += int(v)
 			}
 		}
-		if matched {
-			return true
-		}
+		most = max(most, n)
 	}
-	return false
+	return most
 }
 
-// contextRegulationSeconds mirrors LevelUp's regulation.toml [regulation_seconds]: the
-// variants that measure 720s (the ranked 7v7 variants are not declared in the table and
-// carry no regulation reading). ok=false means absent: the field stays out of the header.
-func contextRegulationSeconds(variant string) (int, bool) {
-	switch variant {
-	case "CTF:Arena", "CTF:Arena Neutral Flag", "Team Slayer:Arena", "Slayer:Arena", "Slayer:Arena Super Fiesta", "Slayer:Arena Tactical", "Strongholds:Arena", "Arena:Slayer", "Arena:Team Slayer", "Ranked:Slayer":
-		return 720, true
+// contextPlayableSeconds reads MatchInfo.PlayableDuration (ISO 8601).
+func contextPlayableSeconds(payload map[string]any) (float64, bool) {
+	m := isoDuration.FindStringSubmatch(textValue(object(payload["MatchInfo"])["PlayableDuration"]))
+	if m == nil {
+		return 0, false
 	}
-	return 0, false
+	hours, _ := strconv.ParseFloat(m[1], 64)
+	minutes, _ := strconv.ParseFloat(m[2], 64)
+	seconds, _ := strconv.ParseFloat(m[3], 64)
+	return hours*3600 + minutes*60 + seconds, true
 }
-
 func contextRows(meta store.Match, stats build.Stats, payload map[string]any, xuid string) []contextJSON {
 	players := stats.Players
 	if len(players) == 0 {
@@ -400,11 +386,41 @@ func contextDocumentEvents(root *store.Root, id string, rows []contextJSON, t0 i
 			teams[xuid] = team
 		}
 	}
+	bots := map[string]string{}
+	for _, r := range doc.Roster {
+		if r.Bid != "" {
+			bots[r.Bid] = strings.TrimSuffix(r.Name, " [bot]")
+		}
+	}
 	for _, kill := range doc.KillCauses {
+		// A kill dated before T0 is kept with its negative match time (docs/EVENT-DROPS.md, C1).
+		event := contextJSON{"event_type": "kill", "event_time_ms": int64(kill.FeedMS) - t0, "actor_xuid": kill.Killer}
 		if int64(kill.FeedMS) < t0 {
+			event["before_t0"] = true
+		}
+		if kill.Source != "" {
+			// Not the kill feed: a film whose kill feed is missing, read from its counters and
+			// lives instead (replay.KillCause.Source). An empty killer is a death nobody is
+			// credited with, never a guess.
+			event["kill_source"] = kill.Source
+		}
+		if kill.Killer == "" {
+			event["actor_unknown"] = true
+		}
+		if name, ok := bots[kill.Killer]; ok {
+			event["actor_bot"] = true
+			event["actor_gamertag"] = name
+		}
+		if name, ok := bots[kill.Victim]; ok {
+			event["victim_xuid"] = kill.Victim
+			event["victim_gamertag"] = name
+			event["victim_bot"] = true
+			if kill.Category != "" {
+				event["headshot"] = kill.Category == "Headshot"
+			}
+			events = append(events, event)
 			continue
 		}
-		event := contextJSON{"event_type": "kill", "event_time_ms": int64(kill.FeedMS) - t0, "actor_xuid": kill.Killer}
 		if name := names[kill.Killer]; name != "" {
 			event["actor_gamertag"] = name
 		}
@@ -419,6 +435,9 @@ func contextDocumentEvents(root *store.Root, id string, rows []contextJSON, t0 i
 			if team, ok := teams[kill.Victim]; ok {
 				event["victim_team_id"] = team
 			}
+		} else {
+			// killsource writes no xuid for a bot victim (replay.KillCause.Victim).
+			event["victim_bot"] = true
 		}
 		if kill.Category != "" {
 			event["headshot"] = kill.Category == "Headshot"

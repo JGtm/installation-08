@@ -4,10 +4,10 @@
  * older build format, or an update queued or running) must not mount the viewer: the viewer's gate
  * would drop the scene and show its Update map button underneath this screen, where it cannot be
  * clicked (Streets High after the format 3 upgrade). The pre-game keeps it in its own build step,
- * whose button works, and mounts the viewer once the file is ready. Every request goes to a mocked
+ * which starts the update by itself, and mounts the viewer once the file is ready. Every request goes to a mocked
  * `fetch`.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PreGameScreen } from './PreGameScreen'
@@ -63,15 +63,14 @@ describe('a map file on disk that is not ready', () => {
     localStorage.removeItem(QUALITY_KEY)
   })
 
-  it('outdated: offers Update map on the pre-game, and mounts the viewer once updated', async () => {
+  it('outdated: updates the map by itself, no button, and mounts the viewer once updated', async () => {
     const calls = serve(() => 'outdated')
     render(<PreGameScreen matchId={ID} onBack={vi.fn()} />)
     await flush()
     await flush()
 
     expect(screen.queryByTestId('replay-viewer')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Update map' }))
-    await flush()
+    expect(screen.queryByRole('button', { name: 'Update map' })).toBeNull()
     expect(calls).toContain(`POST /api/matches/${ID}/mesh/build?quality=high`)
     await flush(2000)
     await flush()

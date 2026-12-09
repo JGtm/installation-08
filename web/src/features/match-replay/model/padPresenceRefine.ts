@@ -35,6 +35,7 @@
  *
  * Pure: no React dependency, no canvas. The memoization is on the caller side.
  */
+import { changedIndexes } from '../../../lib/replay/docChange'
 import type { ReplayTrackReady, ReplayWeaponPadReady } from '../../../lib/replay/replayNormalize'
 
 /**
@@ -106,15 +107,73 @@ export function refinePadPresence(
   pads: readonly ReplayWeaponPadReady[],
   tracks: readonly ReplayTrackReady[],
 ): readonly ReplayWeaponPadReady[] {
+  return refineWith(pads, tracks, (win) => refinedLow(win, tracks))
+}
+
+function refineWith(
+  pads: readonly ReplayWeaponPadReady[],
+  tracks: readonly ReplayTrackReady[],
+  low: (win: PadWindow) => number,
+): readonly ReplayWeaponPadReady[] {
   if (pads.length === 0 || tracks.length === 0) return pads
   let touche = false
   const out = pads.map((pad) => {
-    const presence = refineOccupancies(pad, tracks)
+    const presence = refineOccupancies(pad, low)
     if (presence === pad.presence) return pad
     touche = true
     return { ...pad, presence }
   })
   return touche ? out : pads
+}
+
+/** A `refinePadPresence` that remembers its answers between two documents of one live match. */
+export interface PadPresenceRefiner {
+  refine(pads: readonly ReplayWeaponPadReady[], tracks: readonly ReplayTrackReady[]): readonly ReplayWeaponPadReady[]
+}
+
+/**
+ * padPresenceRefiner — `refinePadPresence` for tracks that grow (a live match), equal to it on
+ * every call (padPresenceRefineLive.test.ts). A window's bound reads only the tracks whose points
+ * reach into it (`firstApproach`: a segment is cut to the window, a lone point must lie in it), and
+ * the earliest approach is a minimum, so the bound of a window no changed track reaches (old or new
+ * version, by its points' first and last instant) is the previous answer. Changed tracks are read
+ * by identity (a delta keeps every untouched element, `liveDelta.ts`). WHOLE (no answer kept): the
+ * first call, or tracks that shrank. Still per call: the walk over every pad's occupations.
+ */
+export function padPresenceRefiner(): PadPresenceRefiner {
+  let prevTracks: readonly ReplayTrackReady[] | null = null
+  let lows = new Map<string, number>()
+  return {
+    refine(pads, tracks) {
+      const changed = prevTracks ? changedIndexes(prevTracks, tracks, undefined) : null
+      const spans: [number, number][] = []
+      const addSpan = (t: ReplayTrackReady | undefined) => {
+        const pts = t?.points
+        if (pts && pts.length > 0) spans.push([pts[0].t, pts[pts.length - 1].t])
+      }
+      if (changed && prevTracks) {
+        for (const i of changed.replaced) {
+          addSpan(prevTracks[i])
+          addSpan(tracks[i])
+        }
+        for (let i = changed.appendedFrom; i < tracks.length; i++) addSpan(tracks[i])
+      }
+      const kept = changed ? lows : new Map<string, number>()
+      const next = new Map<string, number>()
+      const out = refineWith(pads, tracks, (win) => {
+        const key = `${win.cx},${win.cy},${win.lo},${win.hi}`
+        let low = next.get(key)
+        if (low !== undefined) return low
+        low = kept.get(key)
+        if (low === undefined || spans.some(([a, b]) => a <= win.hi && b >= win.lo)) low = refinedLow(win, tracks)
+        next.set(key, low)
+        return low
+      })
+      prevTracks = tracks
+      lows = next
+      return out
+    },
+  }
 }
 
 /**
@@ -126,13 +185,13 @@ export function refinePadPresence(
  */
 function refineOccupancies(
   pad: ReplayWeaponPadReady,
-  tracks: readonly ReplayTrackReady[],
+  low: (win: PadWindow) => number,
 ): ReplayWeaponPadReady['presence'] {
   let touche = false
   const out = pad.presence.map((occ) => {
     if (occ.tHigh <= occ.tLow) return occ
     const win = { cx: pad.x, cy: pad.y, lo: occ.tLow, hi: occ.tHigh }
-    const tLow = refinedLow(win, tracks)
+    const tLow = low(win)
     if (tLow === occ.tLow) return occ
     touche = true
     return { ...occ, tLow }

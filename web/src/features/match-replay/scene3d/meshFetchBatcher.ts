@@ -49,6 +49,8 @@ interface Entry {
   settled: boolean
   controller?: AbortController
   bundle?: Entry[]
+  /** The entry's one 'abort' listener on the caller's signal, removed when the entry settles. */
+  onAbort?: () => void
 }
 
 export interface MeshBatcher {
@@ -127,6 +129,11 @@ export function createMeshBatcher(opts: {
   function settle(e: Entry, buffer: ArrayBuffer | null, err: unknown): void {
     if (e.settled) return
     e.settled = true
+    // The caller's signal can live for the session (WeaponModels', the armory library's): a listener
+    // left on it kept the entry, its whole bundle and every entry's onProgress (a GLTF parser with its
+    // parsed source) alive, +256 MB over two match opens (heap snapshot diff, 2026-12-03).
+    if (e.onAbort) e.signal.removeEventListener('abort', e.onAbort)
+    e.onAbort = undefined
     if (err) e.reject(err)
     else e.resolve(buffer as ArrayBuffer)
   }
@@ -162,9 +169,9 @@ export function createMeshBatcher(opts: {
     inflight++
     const controller = new AbortController()
     for (const e of bundle) {
+      // Its abort listener is the one `request` added (a second one here was never removed).
       e.controller = controller
       e.bundle = bundle
-      e.signal.addEventListener('abort', () => onEntryAbort(e), { once: true })
     }
     const start = now()
     let bytes = 0
@@ -242,7 +249,8 @@ export function createMeshBatcher(opts: {
           rejectPromise(abortError())
           return
         }
-        signal.addEventListener('abort', () => onEntryAbort(e), { once: true })
+        e.onAbort = () => onEntryAbort(e)
+        signal.addEventListener('abort', e.onAbort, { once: true })
         pending.push(e)
         if (!flushScheduled) {
           flushScheduled = true

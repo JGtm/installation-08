@@ -59,7 +59,7 @@ const (
 // IL EST DONC OMIS, et ce n est pas un jugement a la main comme celui qui a produit le defaut de
 // 2026-09-18 : c est `TestGoldenInputsFidelite` qui le prouve, en comparant sur huit films reels
 // l ARTEFACT SERIALISE des deux cotes. Si un calque venait a lire ce masque, ce gate rougirait.
-func encodeDirectionsDePosition(w *gwriter, p grammar.BipedPosition) {
+func encodeDirectionsDePosition(w *gwriter, p *grammar.ComponentDirs) {
 	var fd byte
 	for _, c := range []struct {
 		pose bool
@@ -95,7 +95,7 @@ func encodeDirectionsDePosition(w *gwriter, p grammar.BipedPosition) {
 	}
 }
 
-func decodeDirectionsDePosition(r *greader, p *grammar.BipedPosition) {
+func decodeDirectionsDePosition(r *greader, p *grammar.ComponentDirs) {
 	fd := r.byte8()
 	p.HasAim, p.HasVel, p.HasAimB = fd&gdHasAim != 0, fd&gdHasVel != 0, fd&gdHasAimB != 0
 	p.AimFlag0, p.AimFlag1 = fd&gdAimFlag0 != 0, fd&gdAimFlag1 != 0

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { testReplayDoc } from '../test/testDoc'
-import { announcerMatchCalls, lostLeadCalls, modeCallKey, type AnnouncerMatch } from './announcerMatchCalls'
+import { announcerMatchCalls, lostLeadCalls, modeCallKey, spokenModeName, type AnnouncerMatch } from './announcerMatchCalls'
 
 const gameplay = { startMs: 10_000, endMs: 10_000 + 12 * 60_000 }
 const match = (over: Partial<AnnouncerMatch> = {}): AnnouncerMatch => ({
@@ -64,9 +64,17 @@ describe('announcerMatchCalls', () => {
     expect(announcerMatchCalls(rounds, match(), null).map((c) => c.key)).toEqual(['mode.slayer'])
   })
 
-  it('the mode key is the display name in words', () => {
+  it('the mode key is the spoken name in words', () => {
     expect(modeCallKey('King of the Hill')).toBe('mode.king_of_the_hill')
     expect(modeCallKey('CTF')).toBe('mode.ctf')
+  })
+
+  it('the mode said is the declared mode, never the display label', () => {
+    expect(spokenModeName('ctf')).toBe('ctf')
+    expect(spokenModeName('koth')).toBe('king of the hill')
+    expect(modeCallKey(spokenModeName('land_grab')!)).toBe('mode.land_grab')
+    expect(spokenModeName(undefined)).toBeNull()
+    expect(spokenModeName('')).toBeNull()
   })
 })
 

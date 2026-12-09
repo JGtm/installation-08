@@ -43,6 +43,13 @@
  * Each source is rendered for its own length and each window once: the cost is linear in the
  * track, like the just-in-time render.
  *
+ * # THE GAME'S MASTER COMPRESSOR (both paths)
+ *
+ * Both paths render the sources into the master's input, then run the game's master compressor
+ * (`gameCompressor.ts`, the same math as the live player's worklet, `masterBus.ts`) over the whole
+ * summed track in one pass, then the master chain in windows (`finishTrack`). The compressor has
+ * memory far longer than any pre-roll (a 0.5 s release), so it never runs per window.
+ *
  * The times of a source are moved into its group's context with `mixTime.shiftedTime`, so every
  * start and automation event lands on the frame it has in the whole-track render. Checked in
  * Firefox 142 (2026-11-16) against one context holding every source: equal to 2.4e-7 without
@@ -51,12 +58,18 @@
  * panned sound plays, and Firefox starts the new channel's low-pass from rest: a 0.014 step there
  * that the grouped render, stereo from end to end, does not have.
  */
+import { compressTrack } from './gameCompressor'
+import { MASTER_COMPRESSOR } from './masterBus'
 import { shiftedTime } from './mixTime'
-import { soundEnvelopeOf } from './replayAudio'
+import { channelsOf, foldRoute, voiceMatrix, wireVoiceFold } from './panLaw'
+import { soundEnvelopeOf, voiceSendOf } from './replayAudio'
 import type { MixedSound } from './replayAudioMix'
+import { wireReverbRooms, type MixReverb } from './reverbMix'
 import { engineSegmentPlacements, engineSegmentSources, type EngineSegment } from './vehicleEngineMix'
 import { shieldSegmentPlacements, shieldSegmentSources, type ShieldSegment } from './shieldMix'
 import { distanceChain, gainFromDb } from './weaponSoundLogic'
+import { voiceCutoffsAt, type VoiceCutoffs } from './layerFilters'
+import { FILTER_RAMP_S, WEB_AUDIO_BUTTERWORTH_Q_DB } from './wwiseMath'
 
 /** Sampling frequency of the mixing. 48 kHz: the native rate of the delivered assets. */
 export const MIX_SAMPLE_RATE = 48_000
@@ -81,7 +94,7 @@ export type MixBuffers = ReadonlyMap<string, AudioBuffer | null>
 export interface TimedPlacement {
   startS: number
   endS: number
-  place: () => AudioNode
+  place: () => AudioNode | AudioNode[]
 }
 
 /** A fixed-gain bus some sources feed before the master (the engines, the shield). */
@@ -101,7 +114,12 @@ export interface MixSource {
   endS: number
   /** The bus it feeds; absent, it feeds the master directly. */
   bus?: MixBus
-  wire: (ctx: BaseAudioContext, destination: AudioNode, originS: number) => AudioNode
+  /** It feeds the own master bus (`MixedSound.own`), not the world's. */
+  own?: boolean
+  /** It may feed the zone reverb (`reverbMix.ts`): `wire` taps its send into `reverb.send`. */
+  wet?: boolean
+  /** Returns the node(s) to release once the source has stopped. */
+  wire: (ctx: BaseAudioContext, destination: AudioNode, originS: number, reverb?: MixSend) => AudioNode | AudioNode[]
 }
 
 /** What a render reports while it runs, and how it learns that it must stop. */
@@ -116,9 +134,9 @@ export interface RenderHooks {
  * placeMixSound wires one kept sound with its envelope: the EXACT transposition of
  * `ReplayAudioPlayer.play()` (hold gain, plateau, linear fade to zero, `playbackRate` when the
  * variation asks for one), at an absolute moment. THE PLACE multiplies the hold gain, and the
- * stereo panner only exists when the placement puts the sound at a side, as in the player.
+ * channel fold and pan law are the game's (`panLaw.ts`), as in the player.
  *
- * Returns the node connected to `destination` (the panner, or the gain without one). `originS` is
+ * Returns the node connected to `destination` (the fold's output: the gain for a 2D stereo take). `originS` is
  * the clip moment the context's time 0 stands for: 0 for the whole-track render.
  */
 export function placeMixSound(
@@ -127,12 +145,21 @@ export function placeMixSound(
   s: MixedSound,
   buf: AudioBuffer,
   originS = 0,
-): AudioNode {
+  reverb?: MixSend,
+): AudioNode | AudioNode[] {
   const t0 = s.atMs / 1000
   // Every time is computed on the clip axis, then moved into the context (`mixTime.ts`).
   const at = (t: number) => shiftedTime(t, originS, ctx.sampleRate)
   const { fadeStartS, stopS, loop } = soundEnvelopeOf(buf.duration, s.shape)
-  const hold = gainFromDb(s.draw.gainDb) * (s.place?.gain ?? 1)
+  // The dry and the zone reverb send, the player's own decision (`voiceSendOf`): the announcer and
+  // the conclusion are not in the world and send nothing, as live.
+  const v = voiceSendOf(s.draw, s.place, s.reverbDb, !s.conclusion && !s.announcer)
+  const chain = s.chainGain ?? 1
+  const send = reverb && v.sendLevel > 0 ? reverb.send : null
+  const dry = v.dryAlive && (reverb?.dry ?? true)
+  // Without a send the bus chain gain rides the voice gain (one node); with one, it sits after the
+  // tap, as the live chain node does: the send never carries the bus chain.
+  const hold = send ? v.gainLevel : v.gainLevel * chain
   const gain = ctx.createGain()
   gain.gain.setValueAtTime(hold, at(t0))
   gain.gain.setValueAtTime(hold, at(t0 + fadeStartS))
@@ -141,18 +168,101 @@ export function placeMixSound(
   src.buffer = buf
   src.loop = loop
   if (s.draw.playbackRate !== 1) src.playbackRate.value = s.draw.playbackRate
-  src.connect(gain)
+  // The voice's own filters over distance (an event layer's), as the player wires them:
+  // source -> high-pass -> low-pass -> gain.
+  let tail: AudioNode = src
+  for (const f of s.filters ? voiceFilterNodes(ctx, s.filters, t0, stopS, at) : []) {
+    tail.connect(f)
+    tail = f
+  }
+  tail.connect(gain)
   src.start(at(t0))
   src.stop(at(t0 + stopS))
-  if (s.place && s.place.pan !== 0) {
-    const panner = ctx.createStereoPanner()
-    panner.pan.value = s.place.pan
-    gain.connect(panner)
-    panner.connect(destination)
-    return panner
+  // The game's channel fold and pan law (`panLaw.ts`), with the chain's positioning, as in the player.
+  const nCh = channelsOf(buf)
+  const { out } = wireVoiceFold(ctx, gain, nCh, foldRoute(voiceMatrix(nCh, s.place, undefined, s.pos)))
+  if (!send) {
+    if (dry) out.connect(destination)
+    return out
   }
-  gain.connect(destination)
-  return gain
+  const nodes: AudioNode[] = [out]
+  if (dry) {
+    if (chain === 1) out.connect(destination)
+    else {
+      const c = ctx.createGain()
+      c.gain.value = chain
+      out.connect(c)
+      c.connect(destination)
+      nodes.push(c)
+    }
+  }
+  if (v.sendLevel === 1) out.connect(send)
+  else {
+    const g = ctx.createGain()
+    g.gain.value = v.sendLevel
+    out.connect(g)
+    g.connect(send)
+    nodes.push(g)
+  }
+  return nodes
+}
+
+/** Where a source feeds the zone reverb (`reverbMix.ts`): the send bus, and whether its dry plays too. */
+export interface MixSend {
+  send: AudioNode
+  /** false: only the send (the own bus's sends into the world's reverb, the grouped send sum). */
+  dry: boolean
+}
+
+/** disconnectAll — releases what a placement returned (one node, or its dry and send nodes). */
+function disconnectAll(n: AudioNode | readonly AudioNode[]): void {
+  if (Array.isArray(n)) for (const x of n as readonly AudioNode[]) x.disconnect()
+  else (n as AudioNode).disconnect()
+}
+
+/**
+ * voiceFilterNodes — a voice's own Butterworth biquads (`layerFilters.ts`), high-pass then
+ * low-pass, one per curve it carries, as `ReplayAudioPlayer.start` makes them: set at the
+ * listener's distance at the voice's start, then retuned every `FILTER_RAMP_S` of the voice's life
+ * to the distance then, each move ramped over the game's ramp (exponential in the frequency, linear
+ * where an end is 0 Hz), as the page beat's `retuneFilters` does. A bypassed low-pass sits at
+ * Nyquist and a bypassed high-pass at 0 Hz, both exact pass-throughs. The retune step is the
+ * ramp's own length (the live beat retunes every animation frame; INFERRED equal to within one
+ * ramp, since each retune is itself ramped over that length).
+ */
+export function voiceFilterNodes(
+  ctx: BaseAudioContext,
+  f: NonNullable<MixedSound['filters']>,
+  t0: number,
+  stopS: number,
+  at: (clipS: number) => number,
+): BiquadFilterNode[] {
+  const out: BiquadFilterNode[] = []
+  const cutoffsAt = (clipS: number) => {
+    const d = f.distanceAt(clipS)
+    return d === null ? null : voiceCutoffsAt(f.curves, d)
+  }
+  const first = cutoffsAt(t0) ?? { lowpassHz: null, highpassHz: null }
+  for (const type of ['highpass', 'lowpass'] as const) {
+    const curve = type === 'highpass' ? f.curves.highPass : f.curves.lowPass
+    if (!curve?.length) continue
+    const hzOf = (c: VoiceCutoffs) => (type === 'lowpass' ? (c.lowpassHz ?? ctx.sampleRate / 2) : (c.highpassHz ?? 0))
+    const b = ctx.createBiquadFilter()
+    b.type = type
+    b.Q.value = WEB_AUDIO_BUTTERWORTH_Q_DB
+    let prev = hzOf(first)
+    b.frequency.setValueAtTime(prev, at(t0))
+    for (let t = t0 + FILTER_RAMP_S; t < t0 + stopS; t += FILTER_RAMP_S) {
+      const c = cutoffsAt(t)
+      if (!c) continue
+      const hz = hzOf(c)
+      if (prev > 0 && hz > 0) b.frequency.exponentialRampToValueAtTime(hz, at(t))
+      else b.frequency.linearRampToValueAtTime(hz, at(t))
+      prev = hz
+    }
+    out.push(b)
+  }
+  return out
 }
 
 /** The placements of the kept sounds; a sound whose file is absent is a silence, as in live. */
@@ -161,6 +271,7 @@ export function soundPlacements(
   destination: AudioNode,
   sounds: readonly MixedSound[],
   buffers: MixBuffers,
+  reverb?: MixSend,
 ): TimedPlacement[] {
   const out: TimedPlacement[] = []
   for (const s of sounds) {
@@ -168,9 +279,14 @@ export function soundPlacements(
     if (!buf) continue
     const startS = s.atMs / 1000
     const endS = startS + soundEnvelopeOf(buf.duration, s.shape).stopS
-    out.push({ startS, endS, place: () => placeMixSound(ctx, destination, s, buf) })
+    out.push({ startS, endS, place: () => placeMixSound(ctx, destination, s, buf, 0, reverb) })
   }
   return out
+}
+
+/** isWetSound — a kept sound that can feed the zone reverb (it carries send data and is in the world). */
+function isWetSound(s: MixedSound): boolean {
+  return s.reverbDb !== undefined && !s.conclusion && !s.announcer
 }
 
 /** The kept sounds as context-free sources (`MixSource`), straight into the master. */
@@ -181,7 +297,13 @@ export function soundSources(sounds: readonly MixedSound[], buffers: MixBuffers)
     if (!buf) continue
     const startS = s.atMs / 1000
     const endS = startS + soundEnvelopeOf(buf.duration, s.shape).stopS
-    out.push({ startS, endS, wire: (ctx, destination, originS) => placeMixSound(ctx, destination, s, buf, originS) })
+    out.push({
+      startS,
+      endS,
+      ...(s.own ? { own: true } : {}),
+      ...(isWetSound(s) ? { wet: true } : {}),
+      wire: (ctx, destination, originS, reverb) => placeMixSound(ctx, destination, s, buf, originS, reverb),
+    })
   }
   return out
 }
@@ -199,7 +321,7 @@ export function renderScheduled(
   const durationS = ctx.length / ctx.sampleRate
   const pending = [...items].sort((a, b) => a.startS - b.startS)
   let next = 0
-  let live: { node: AudioNode; endS: number }[] = []
+  let live: { node: AudioNode | AudioNode[]; endS: number }[] = []
   const placeBefore = (untilS: number) => {
     for (; next < pending.length && pending[next].startS < untilS; next++) {
       live.push({ node: pending[next].place(), endS: pending[next].endS })
@@ -208,7 +330,7 @@ export function renderScheduled(
   const release = (nowS: number) => {
     live = live.filter((l) => {
       if (l.endS > nowS) return true
-      l.node.disconnect()
+      disconnectAll(l.node)
       return false
     })
   }
@@ -238,6 +360,10 @@ export interface MixJob {
   sounds: readonly MixedSound[]
   engines: readonly EngineSegment[]
   shields: readonly ShieldSegment[]
+  /** The map's ambience voices (`ambienceMix.ts`), into the world master; absent: none. */
+  ambience?: readonly MixSource[]
+  /** The zone reverb (`reverbMix.ts`), returned into the world master before its compressor; absent: dry. */
+  reverb?: MixReverb
 }
 
 /**
@@ -253,7 +379,7 @@ export interface MixJob {
  * context can suspend, grouped (`renderGrouped`, see the header) where it cannot. `path` is only
  * passed by the tests, which render the same job both ways.
  */
-export function renderAudioMix(
+export async function renderAudioMix(
   job: MixJob,
   buffers: MixBuffers,
   durationMs: number,
@@ -262,21 +388,73 @@ export function renderAudioMix(
   path: MixRenderPath = offlineSuspendSupported() ? 'just-in-time' : 'grouped',
 ): Promise<AudioBuffer | null> {
   const frames = Math.max(1, Math.ceil((durationMs / 1000) * MIX_SAMPLE_RATE))
-  if (path === 'grouped') return renderGrouped(mixSources(job, buffers), frames, level, hooks)
-  const ctx = new OfflineAudioContext(MIX_CHANNELS, frames, MIX_SAMPLE_RATE)
-  const master = masterChain(ctx, level)
-  const items = [
-    ...soundPlacements(ctx, master, job.sounds, buffers),
-    ...engineSegmentPlacements(ctx, master, job.engines, buffers),
-    ...shieldSegmentPlacements(ctx, master, job.shields, buffers),
-  ]
-  return renderScheduled(ctx, items, hooks)
+  if (path === 'grouped') return renderGrouped(mixSources(job, buffers), frames, level, hooks, job.reverb)
+  // Each master bus's sources render into its own sum (the world's: every bus and the sounds that
+  // are not the own; the own's: the own sounds); the game's compressor runs over each sum, then the
+  // master chain over their total, as in the grouped render (the compressor is not a Web Audio node).
+  const own = job.sounds.filter((s) => s.own)
+  const parts: MixJob[] = [{ ...job, sounds: job.sounds.filter((s) => !s.own) }]
+  if (own.length > 0) parts.push({ sounds: own, engines: [], shields: [] })
+  const sums: AudioBuffer[] = []
+  for (const [i, part] of parts.entries()) {
+    const ctx = new OfflineAudioContext(MIX_CHANNELS, frames, MIX_SAMPLE_RATE)
+    const sum = ctx.destination
+    // THE ZONE REVERB lives in the world's part, as live (its return feeds the world compressor's
+    // input): one send bus, one convolver per room the clip uses. The own sounds' sends are placed
+    // here too, send only; their dry plays in the own part.
+    const world = i === 0
+    const wetOwn = world ? own.filter(isWetSound) : []
+    const wetAny = (part.sounds.some(isWetSound) || wetOwn.length > 0 || (part.ambience ?? []).some((s) => s.wet)) && (job.reverb?.rooms.length ?? 0) > 0
+    let reverb: MixSend | undefined
+    if (world && wetAny && job.reverb) {
+      const send = ctx.createGain()
+      wireReverbRooms(ctx, send, sum, job.reverb)
+      reverb = { send, dry: true }
+    }
+    const items = [
+      ...soundPlacements(ctx, sum, part.sounds, buffers, reverb),
+      ...(reverb ? soundPlacements(ctx, sum, wetOwn, buffers, { send: reverb.send, dry: false }) : []),
+      ...engineSegmentPlacements(ctx, sum, part.engines, buffers),
+      ...shieldSegmentPlacements(ctx, sum, part.shields, buffers),
+      ...(part.ambience ?? []).map((s) => ({ startS: s.startS, endS: s.endS, place: () => s.wire(ctx, sum, 0, reverb) })),
+    ]
+    const track = await renderScheduled(ctx, items, {
+      cancelled: hooks.cancelled,
+      progress: (f) => hooks.progress?.((SOURCES_SHARE * (i + f)) / parts.length),
+    })
+    if (!track) return null
+    sums.push(track)
+  }
+  return finishBuses(sums, level, hooks)
+}
+
+/**
+ * finishBuses runs the master over the master buses' sums, in place in the first: the game's
+ * master compressor over each sum (`gameCompressor.ts`, one pass over the whole track, its state
+ * continuous), the sums added, then the master chain (volume, distance). Resolves `null` when
+ * cancelled.
+ */
+async function finishBuses(sums: readonly AudioBuffer[], level: MixLevel, hooks: RenderHooks): Promise<AudioBuffer | null> {
+  for (const [i, s] of sums.entries()) {
+    const m = level.masters?.[i]
+    const channels = Array.from({ length: s.numberOfChannels }, (_, c) => s.getChannelData(c))
+    if (m?.compress !== false) compressTrack(channels, MASTER_COMPRESSOR, s.sampleRate)
+    if (m && m.gain !== 1) for (const ch of channels) for (let k = 0; k < ch.length; k++) ch[k] *= m.gain
+  }
+  const track = sums[0]
+  for (const s of sums.slice(1)) addInto(track, s, 0)
+  const ok = await applyMasterChain(track, level, hooks, (f) => hooks.progress?.(SOURCES_SHARE + (1 - SOURCES_SHARE) * f))
+  if (!ok) return null
+  hooks.progress?.(1)
+  return track
 }
 
 /** The level of a render: the master volume (0..1) and the distance setting (0..100). */
 export interface MixLevel {
   volume: number
   distancePercent: number
+  /** The game's Audio settings on the master buses, [world, own] (gameAudioSettings.gameMasters): whether each compressor runs (Dynamic Mode bypasses it) and its fader after it. Absent: both run, unity. */
+  masters?: readonly { compress: boolean; gain: number }[]
 }
 
 /** The two renders of a track: see the header. */
@@ -320,6 +498,7 @@ export function mixSources(job: MixJob, buffers: MixBuffers): MixSource[] {
     ...soundSources(job.sounds, buffers),
     ...engineSegmentSources(job.engines, buffers),
     ...shieldSegmentSources(job.shields, buffers),
+    ...(job.ambience ?? []),
   ]
 }
 
@@ -383,12 +562,19 @@ export function groupSources(sources: readonly MixSource[], totalFrames: number)
   return groups
 }
 
-/** Renders one group in its own context; the buses are created there, once each. */
-function renderGroup(g: SourceGroup): Promise<AudioBuffer> {
+/**
+ * Renders one group in its own context; the buses are created there, once each. `sendOnly`
+ * renders the sources' zone reverb sends instead of their dry (the grouped send sum).
+ */
+function renderGroup(g: SourceGroup, sendOnly = false): Promise<AudioBuffer> {
   const ctx = new OfflineAudioContext(MIX_CHANNELS, g.frames, MIX_SAMPLE_RATE)
   const buses = new Map<string, AudioNode>()
   for (const s of g.sources) {
     let destination: AudioNode = ctx.destination
+    if (sendOnly) {
+      s.wire(ctx, destination, g.originS, { send: ctx.destination, dry: false })
+      continue
+    }
     if (s.bus) {
       let bus = buses.get(s.bus.id)
       if (!bus) {
@@ -429,14 +615,54 @@ function nextBatch(groups: readonly SourceGroup[], from: number): SourceGroup[] 
 
 /**
  * renderGrouped renders a track without `suspend` (see the header): the sources by groups summed
- * into the track, then the master chain over it in windows, in place. Resolves the track, or
- * `null` when `hooks.cancelled` answered `true` between two contexts.
+ * into one sum per master bus (`MixSource.own`), then the master (`finishBuses`) over them, in
+ * place. Resolves the track, or `null` when `hooks.cancelled` answered `true` between two contexts.
  */
 export async function renderGrouped(
   sources: readonly MixSource[],
   totalFrames: number,
   level: MixLevel,
   hooks: RenderHooks = {},
+  reverb?: MixReverb,
+): Promise<AudioBuffer | null> {
+  const own = sources.filter((s) => s.own)
+  const buses = [sources.filter((s) => !s.own)]
+  if (own.length > 0) buses.push(own)
+  const sums: AudioBuffer[] = []
+  for (const [b, bus] of buses.entries()) {
+    const sum = await sumGrouped(bus, totalFrames, hooks, (f) => hooks.progress?.((SOURCES_SHARE * (b + f)) / buses.length))
+    if (!sum) return null
+    sums.push(sum)
+  }
+  // THE ZONE REVERB: every wet source's send (world and own alike) rendered by groups into one send
+  // sum (linear, like the dry), then convolved per room once over the whole track and added into
+  // the world's sum before its compressor, as the just-in-time render and the live player do.
+  const wet = sources.filter((s) => s.wet)
+  if (reverb && reverb.rooms.length > 0 && wet.length > 0) {
+    const send = await sumGrouped(wet, totalFrames, hooks, () => {}, true)
+    if (!send) return null
+    addInto(sums[0], await convolveRooms(send, reverb), 0)
+  }
+  return finishBuses(sums, level, hooks)
+}
+
+/** convolveRooms — the send sum through each room's input, convolver and return, in one context over the whole track. */
+function convolveRooms(send: AudioBuffer, reverb: MixReverb): Promise<AudioBuffer> {
+  const ctx = new OfflineAudioContext(MIX_CHANNELS, send.length, MIX_SAMPLE_RATE)
+  const src = ctx.createBufferSource()
+  src.buffer = send
+  wireReverbRooms(ctx, src, ctx.destination, reverb)
+  src.start(0)
+  return ctx.startRendering()
+}
+
+/** sumGrouped renders `sources` by groups and sums them into one track (`sendOnly`: their reverb sends); `null` when cancelled. */
+async function sumGrouped(
+  sources: readonly MixSource[],
+  totalFrames: number,
+  hooks: RenderHooks,
+  progress: (fraction: number) => void,
+  sendOnly = false,
 ): Promise<AudioBuffer | null> {
   const track = new OfflineAudioContext(MIX_CHANNELS, 1, MIX_SAMPLE_RATE).createBuffer(MIX_CHANNELS, totalFrames, MIX_SAMPLE_RATE)
   const groups = groupSources(sources, totalFrames)
@@ -445,16 +671,13 @@ export async function renderGrouped(
   for (let i = 0; i < groups.length; ) {
     if (hooks.cancelled?.()) return null
     const batch = nextBatch(groups, i)
-    const parts = await Promise.all(batch.map(renderGroup))
+    const parts = await Promise.all(batch.map((g) => renderGroup(g, sendOnly)))
     // Summed in the groups' order, whatever order they finished in: the same job sums the same way.
     batch.forEach((g, j) => addInto(track, parts[j], g.originS * MIX_SAMPLE_RATE))
     i += batch.length
     doneFrames += batch.reduce((n, g) => n + g.frames, 0)
-    hooks.progress?.(SOURCES_SHARE * (doneFrames / groupFrames))
+    progress(doneFrames / groupFrames)
   }
-  const ok = await applyMasterChain(track, level, hooks, (f) => hooks.progress?.(SOURCES_SHARE + (1 - SOURCES_SHARE) * f))
-  if (!ok) return null
-  hooks.progress?.(1)
   return track
 }
 

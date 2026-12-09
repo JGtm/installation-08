@@ -18,8 +18,9 @@ type assetRef struct {
 
 // Discovery collections an assetRef can be looked up in.
 const (
-	kindMap  = "maps"
-	kindMode = "ugcGameVariants"
+	kindMap    = "maps"
+	kindMode   = "ugcGameVariants"
+	kindEngine = "engineGameVariants"
 )
 
 // assetNames remembers every name already resolved in this process. A published asset

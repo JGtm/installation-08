@@ -219,6 +219,102 @@ func TestEventLayersGroupsWhatSoundsTogether(t *testing.T) {
 	}
 }
 
+// TestEventLayersTimedReadsActionDelay: each group starts at the DelayTime of the Play action that
+// reaches it, read from the action's property bundle (the slide scrape 3cc1fc91's actions carry
+// 0x0f = 250 ms; a layer container's groups share their action's delay).
+func TestEventLayersTimedReadsActionDelay(t *testing.T) {
+	near := append([]byte{0, 1, 2, 3}, le32(nil, 1, 401)...)
+	far := append([]byte{0, 1, 2, 3}, le32(nil, 1, 402)...)
+	layer := append([]byte{0, 1, 2, 3}, le32(nil, 2, 300, 301)...)
+	play := func(target uint32, delayMs uint32) []byte {
+		b := le32(binary.LittleEndian.AppendUint16(nil, 0x0403), target)
+		b = append(b, 0, 1, PropDelayTime)
+		return le32(b, delayMs)
+	}
+	bank := buildBank(ID("sb_delays"), [][]byte{
+		hircObject(HircSound, 401, soundBody(9001)),
+		hircObject(HircSound, 402, soundBody(9002)),
+		hircObject(HircSound, 403, soundBody(9003)),
+		hircObject(HircRandomSeq, 300, near),
+		hircObject(HircRandomSeq, 301, far),
+		hircObject(HircLayer, 500, layer),
+		hircObject(HircAction, 200, play(500, 250)),
+		hircObject(HircAction, 201, le32(binary.LittleEndian.AppendUint16(nil, 0x0403), 403)),
+		hircObject(HircEvent, 100, append([]byte{2}, le32(nil, 200, 201)...)),
+	})
+	bk, err := ParseBank(bank)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, delays := bk.EventLayersTimed(100)
+	if want := [][]uint32{{9001}, {9002}, {9003}}; !reflect.DeepEqual(groups, want) {
+		t.Fatalf("groups %v, want %v", groups, want)
+	}
+	if want := []int{250, 250, 0}; !reflect.DeepEqual(delays, want) {
+		t.Fatalf("delays %v, want %v", delays, want)
+	}
+}
+
+// TestLoopCountReadsTheRanSeqLoopField — CAkRanSeqCntr__SetInitialValues' own Loop (0 = infinite,
+// n = n plays), located ranSeqLoopFieldsSize bytes before the children list `childrenAt` finds by
+// the SAME shape match `children` already trusts, since this package's own NodeBaseParams reader
+// (nodeBase) does not reach past the property bundles -- the real NodeBaseParams continues with
+// positioning, aux routing, advanced settings, a variable-length state chunk and an RTPC list this
+// package never parses.
+func TestLoopCountReadsTheRanSeqLoopField(t *testing.T) {
+	bk := &Bank{Objects: map[uint32]HircObject{
+		1: {Type: HircSound, ID: 1, Body: soundBody(9001)},
+		2: {Type: HircSound, ID: 2, Body: soundBody(9002)},
+		3: {Type: HircSound, ID: 3, Body: soundBody(9003)},
+	}}
+	body := func(nodeBaseFiller int, loop uint16, children ...uint32) []byte {
+		b := make([]byte, nodeBaseFiller)
+		b = binary.LittleEndian.AppendUint16(b, loop)
+		b = binary.LittleEndian.AppendUint16(b, 7) // LoopMin, arbitrary
+		b = binary.LittleEndian.AppendUint16(b, 7) // LoopMax, arbitrary
+		b = le32(b, 0, 0, 0)                       // TransitionTime + its min/max modifiers (4+8 bytes)
+		b = binary.LittleEndian.AppendUint16(b, 0) // AvoidRepeat
+		b = append(b, 0, 0, 0, 0)                  // TransitionMode, RandomMode, Mode, bits
+		if got := len(b); got != nodeBaseFiller+ranSeqLoopFieldsSize {
+			t.Fatalf("test helper: loop block is %d bytes, want %d", got-nodeBaseFiller, ranSeqLoopFieldsSize)
+		}
+		b = le32(b, uint32(len(children)))
+		return le32(b, children...)
+	}
+	cases := []struct {
+		name     string
+		filler   int
+		loop     uint16
+		children []uint32
+	}{
+		{"no filler, infinite, one child", 0, 0, []uint32{1}},
+		{"no filler, once, two children", 0, 1, []uint32{1, 2}},
+		{"some filler, five, three children", 11, 5, []uint32{1, 2, 3}},
+	}
+	for i, c := range cases {
+		id := uint32(900 + i)
+		bk.Objects[id] = HircObject{Type: HircRandomSeq, ID: id, Body: body(c.filler, c.loop, c.children...)}
+		if got, ok := bk.LoopCount(id); !ok || got != int(c.loop) {
+			t.Fatalf("%s: LoopCount = %d, %v, want %d, true", c.name, got, ok, c.loop)
+		}
+	}
+	// A type this field does not apply to (a Sound) never reports ok.
+	if _, ok := bk.LoopCount(1); ok {
+		t.Fatal("LoopCount accepted a Sound object")
+	}
+	// A body cut short of the loop block entirely (children still found, but less than
+	// ranSeqLoopFieldsSize bytes sit before them).
+	short := body(0, 3, 1, 2)
+	bk.Objects[998] = HircObject{Type: HircRandomSeq, ID: 998, Body: short[16:]}
+	if _, ok := bk.LoopCount(998); ok {
+		t.Fatal("LoopCount accepted a body with no room for its own loop block before the children")
+	}
+	// No id this bank has at all.
+	if _, ok := bk.LoopCount(12345); ok {
+		t.Fatal("LoopCount accepted an id this bank does not have")
+	}
+}
+
 func TestIDIsLowercaseFNV1(t *testing.T) {
 	// FNV-1 32-bit of "" is the offset basis; Wwise ids ignore case.
 	if ID("") != 2166136261 {
@@ -252,5 +348,22 @@ func TestParseMediaFormatNamesTheCodec(t *testing.T) {
 	}
 	if _, err := ParseMediaFormat([]byte("OggS")); err == nil {
 		t.Fatal("a non-RIFF media parsed")
+	}
+}
+
+// TestRIFFCompleteCatchesAPrefetchStub — a bank's own embedded copy declares the real (full)
+// RIFF size in its header even when only a short prefetch of the body is actually embedded; the
+// size check, not mere presence, is what tells that stub from a complete copy.
+func TestRIFFCompleteCatchesAPrefetchStub(t *testing.T) {
+	full := append(le32([]byte("RIFF"), 20), []byte("WAVEdata............")...) // declares 20, has 20
+	if !RIFFComplete(full) {
+		t.Fatalf("a complete RIFF media read as incomplete: %q", full)
+	}
+	stub := full[:16] // same header, declares 20, only 16 bytes of body actually present
+	if RIFFComplete(stub) {
+		t.Fatal("a truncated prefetch stub read as a complete media")
+	}
+	if RIFFComplete([]byte("OggS")) || RIFFComplete(nil) {
+		t.Fatal("a non-RIFF or empty buffer read as complete")
 	}
 }

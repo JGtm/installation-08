@@ -28,15 +28,18 @@ const INDICES = [0, 2, 1, 0, 3, 2]
  * (structure, published shader), a backdrop (`decor*`), a glass pane (`vitre`), a shadow
  * proxy (`ombre*`).
  */
-function tinyGlb(height = 1): ArrayBuffer {
+function tinyGlb(height = 1, prop = false): ArrayBuffer {
   const bin = new ArrayBuffer(60)
   new Float32Array(bin, 0, 12).set(SQUARE(height))
   new Uint16Array(bin, 48, 6).set(INDICES)
-  const mesh = (material: number) => ({ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material }] })
+  const mesh = (material: number, name?: string) => ({ name, primitives: [{ attributes: { POSITION: 0 }, indices: 1, material }] })
+  // prop: an animated Forge device's piece as glb_props_animes.go writes it, a named prop node
+  // whose `structure` and `ombre` nodes ARE their one-primitive meshes (no group in between).
+  const propNodes = prop ? [{ name: 'powerup@3', children: [9, 10] }, { name: 'structure', mesh: 3 }, { name: 'ombre', mesh: 4 }] : []
   const json = {
     asset: { version: '2.0' },
     scene: 0,
-    scenes: [{ nodes: [0, 1, 2, 3] }],
+    scenes: [{ nodes: prop ? [0, 1, 2, 3, 8] : [0, 1, 2, 3] }],
     nodes: [
       { name: 'structure', children: [4] },
       { name: 'decor_fond', children: [5] },
@@ -46,8 +49,9 @@ function tinyGlb(height = 1): ArrayBuffer {
       { mesh: 1 },
       { mesh: 2 },
       { mesh: 0 },
+      ...propNodes,
     ],
-    meshes: [mesh(0), mesh(1), mesh(2)],
+    meshes: [mesh(0), mesh(1), mesh(2), mesh(0, 'structure'), mesh(0, 'ombre')],
     materials: [
       { name: 'mat_caisse', extras: { shader: 0x377bfad9 } },
       { name: 'mat_fond' },
@@ -103,6 +107,18 @@ describe('loadLayerModel', () => {
     expect((meshUnder(layer.root, 'decor_fond').userData.surface as SurfaceTag).family).toBe('decor')
     expect(meshUnder(layer.root, 'ombre_mandataire').visible).toBe(false)
     expect(crate.geometry.boundsTree).toBeDefined()
+    layer.dispose()
+  })
+
+  it("hides a device prop's one-material shadow proxy, which is its own mesh under the named prop", async () => {
+    const layer = await loadLayerModel(tinyGlb(1, true), null)
+    const prop = layer.root.getObjectByName('powerup@3')
+    const [drawn, shadow] = prop?.children ?? []
+    expect(drawn).toBeInstanceOf(THREE.Mesh)
+    expect(shadow).toBeInstanceOf(THREE.Mesh)
+    expect(shadow?.name).toBe('ombre')
+    expect(shadow?.visible).toBe(false)
+    expect(drawn?.visible).toBe(true)
     layer.dispose()
   })
 

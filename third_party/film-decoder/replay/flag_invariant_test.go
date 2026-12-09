@@ -314,7 +314,7 @@ func TestAttachFlagCarriesDescendLesEquipesJusquAuScan(t *testing.T) {
 		compSteals   = 24
 	)
 	in := FlagInput{
-		Scanned: true,
+		Scanned: true, ModeDeclared: true, // LOCAL-CHANGE (nit-hud): a declared CTF match
 		Records: []types.StatRecord{
 			rec(1000, 12, compSteals),   // « 1 » (equipe 0) vole le drapeau de l'equipe 1
 			rec(2000, 14, compSteals),   // « 2 » (equipe 1) vole celui de l'equipe 0

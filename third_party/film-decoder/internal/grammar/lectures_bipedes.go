@@ -148,6 +148,9 @@ type lecturesBipedes struct {
 	// visees : les visees des records sans position que la marche a lus, dans l ordre du flux
 	// ([canalDesLecturesBipedes.noterLaVisee]).
 	visees []viseeLue
+	// vitales : the vitality (i4/i5) of the records without position that the walk read, in stream
+	// order ([canalDesLecturesBipedes.noterLaVitalite]). LOCAL-CHANGE (infinite-theater-3d).
+	vitales []vitaleLue
 	// vehicules : les records delta de vehicule dont la marche a traverse la position, dans l ordre
 	// du flux ([canalDesLecturesBipedes.noterLaPositionDeVehicule]).
 	vehicules positionsBipedes
@@ -161,6 +164,10 @@ type lecturesBipedes struct {
 	// d un corps mort, ecartes ; generationsRefusees : records de la marche que la garde des
 	// generations vivantes datees ecarte (l ancrage ne rend que ce qu elle accepte).
 	examines, recuperes, horsRecord, corpsMorts, generationsRefusees int
+	// composantsAvecI0 / composantsSansI0: per component index, how many delta records the walk read
+	// announce it, with and without a position (LOCAL-CHANGE infinite-theater-3d: the real counts, the
+	// bit scans miss the records that carry the most components).
+	composantsAvecI0, composantsSansI0 [64]int
 }
 
 // lecturesBipedes rend les lectures bipedes du film, faites une fois par contexte : par la

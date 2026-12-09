@@ -445,6 +445,30 @@ describe('SpartanArmory weapons', () => {
     expect(loadSwatch).toHaveBeenCalled()
   })
 
+  it('paintArms: a weapon list the armor table also names is still the weapon (the MA40, list 3876da1d)', async () => {
+    const shared = () => ({ ...table(), default_styles: { ...table().default_styles, f00dface: '036e9dd8' } })
+    const { io } = fakeIO(new Set(), { 'piece-aaaaaaaa-11111111.glb': paintedPiece }, { 'coatings.json': tableArmes })
+    const fetchArmor = io.fetchJson
+    io.fetchJson = (async (url: string) => (String(url).endsWith('/b/coatings.json') ? shared() : fetchArmor(url))) as typeof io.fetchJson
+    const m = { ...manifest('h4'), coating: { path: 'c', style_id: 1, style_key: '2c5251bc' } }
+    const armory = new SpartanArmory(new ArmorLibrary('/b', io), [
+      { xuid: '1', status: 'armor', manifest: m, weapon_coatings: [{ model_key: '22222222', style_key: '00000000' }] },
+    ], undefined, '/armes', io)
+    armory.dress('1')
+    await settle()
+    const dress = armory.dress('1')
+    if (!dress) throw new Error('dress missing')
+    const arm = [...dress.coat.keys()][0]
+    const weapon = (weaponScene().children[0] as THREE.Mesh).material as THREE.Material
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const paint = await armory.paintArms('1', dress, [arm, weapon], '22222222')
+    // Painted on the weapon side, not with the player's armor coating.
+    expect(info.mock.calls.map((c) => String(c[0])).some((s) => s.includes('1 arm materials, 1 weapon materials painted'))).toBe(true)
+    info.mockRestore()
+    expect(Array.from(paint!.get(weapon)!.paint.data.slice(0, 2))).toEqual([1, -1])
+    expect(Array.from(paint!.get(arm)!.paint.data.slice(0, 2))).toEqual([1, 0])
+  })
+
   it('paintArms: without an entry for the rig weapon, it wears the default style of each list', async () => {
     const { io } = fakeIO(new Set(), { 'piece-aaaaaaaa-11111111.glb': paintedPiece }, { 'coatings.json': tableArmes })
     const armory = new SpartanArmory(new ArmorLibrary('/b', io), weaponPlayers, undefined, '/armes', io)

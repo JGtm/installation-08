@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  engineStemsOf,
+  engineStemsNeeded,
   engineTailSeconds,
   planEngineSegments,
 } from './vehicleEngineMix'
@@ -15,6 +15,7 @@ import {
   ENGINE_CROSSFADE_S,
   ENGINE_RESTART_FADE_S,
   ENGINE_STOP_FADE_S,
+  type EngineStems,
   type EnginePlan,
 } from './vehicleEngineSound'
 
@@ -29,7 +30,22 @@ const DUREES: Record<string, number> = {
 }
 const durOf = (stem: string) => DUREES[stem] ?? null
 
-const plan = (family: string, episodes: EnginePlan['episodes']): EnginePlan => ({ family, episodes })
+/** A one-shot of one layer, one take. */
+const shot = (stem: string) => ({ layers: [[{ stem, gain: 1 }]] })
+
+/** Stems tables for the tested families: a loop and its eng_start / eng_stop one-shots (here named
+ * `_enter` / `_exit`). */
+const STEMS: Record<string, EngineStems> = {
+  warthog: { start: shot('vehicle_warthog_enter'), loop: 'vehicle_warthog_loop', stop: shot('vehicle_warthog_exit') },
+  scorpion: { start: shot('vehicle_scorpion_enter'), loop: 'vehicle_scorpion_loop', stop: shot('vehicle_scorpion_exit') },
+  ghost: { loop: 'vehicle_ghost_loop' }, // no duration declared in DUREES: exercises the missing-file path
+}
+
+const plan = (family: string, episodes: EnginePlan['episodes'], stems: EngineStems = STEMS[family]): EnginePlan => ({
+  family,
+  stems,
+  episodes,
+})
 
 describe('planEngineSegments — the complete chain of one episode within the range', () => {
   const p = plan('warthog', [{ t0Ms: 2_000, t1Ms: 10_000, arrets: [] }])
@@ -43,15 +59,15 @@ describe('planEngineSegments — the complete chain of one episode within the ra
     ])
   })
 
-  it('the enter->loop junction is a 150 ms crossfade that ends at the end of the enter', () => {
+  it('eng_start and the loop both start on the rising edge, as the game graph fires them', () => {
     const [enter, loop] = segs
     expect(enter.atS).toBe(2)
     expect(enter.loop).toBe(false)
-    expect(enter.stopS).toBeCloseTo(2 + 2.1, 6)
-    expect(enter.fadeOutS).toBe(ENGINE_CROSSFADE_S)
+    expect(enter.stopS).toBeUndefined()
+    expect(enter.gain).toBe(1)
     expect(loop.loop).toBe(true)
-    expect(loop.atS).toBeCloseTo(2 + 2.1 - ENGINE_CROSSFADE_S, 6)
-    expect(loop.fadeInS).toBe(ENGINE_CROSSFADE_S)
+    expect(loop.atS).toBe(2)
+    expect(loop.fadeInS).toBe(0)
   })
 
   it('the exit goes out at T1, without a forced end: its ends are ENGRAVED (bank contract)', () => {
@@ -118,14 +134,29 @@ describe('planEngineSegments — a long stop turns the loop off by fade', () => 
   })
 })
 
-describe('absences stay clean silences', () => {
-  it('a missing file skips its segment without breaking the chain', () => {
-    const p = plan('ghost', [{ t0Ms: 0, t1Ms: 5_000, arrets: [] }]) // no duration declared
-    expect(planEngineSegments(p, { startMs: 0, endMs: 10_000 }, durOf)).toEqual([])
+describe('planEngineSegments — a vehicle\'s own engine plays every layer, as live', () => {
+  it('one loop segment per decoded layer, each with its level; an undecoded layer is left out', () => {
+    const stems: EngineStems = {
+      loop: 'vehicle_warthog_loop',
+      layers: [
+        { stem: 'vehicle_warthog_loop', gain: 0.5 },
+        { stem: 'vehicle_scorpion_loop', gain: 0.25 },
+        { stem: 'missing', gain: 1 },
+      ],
+    }
+    const segs = planEngineSegments(plan('warthog', [{ t0Ms: 0, t1Ms: 4_000, arrets: [] }], stems), { startMs: 0, endMs: 10_000 }, durOf)
+    expect(segs.map((s) => [s.stem, s.layer?.level])).toEqual([
+      ['vehicle_warthog_loop', 0.5],
+      ['vehicle_scorpion_loop', 0.25],
+    ])
+    expect(segs.every((s) => s.loop && s.stopS === 4 + ENGINE_CROSSFADE_S)).toBe(true)
   })
+})
 
-  it('a family out of the table produces nothing', () => {
-    expect(planEngineSegments(plan('shade_turret', [{ t0Ms: 0, t1Ms: 5_000, arrets: [] }]), { startMs: 0, endMs: 10_000 }, durOf)).toEqual([])
+describe('absences stay clean silences', () => {
+  it('a missing file (duration not in the bank) and no enter/exit stem (game-sourced plan): no segment', () => {
+    const p = plan('ghost', [{ t0Ms: 0, t1Ms: 5_000, arrets: [] }]) // no duration declared, no enter/exit
+    expect(planEngineSegments(p, { startMs: 0, endMs: 10_000 }, durOf)).toEqual([])
   })
 })
 
@@ -144,10 +175,10 @@ describe('engineTailSeconds — the tail of an engraved exit', () => {
   })
 })
 
-describe('engineStemsOf — the stems to decode, deduplicated', () => {
+describe('engineStemsNeeded — the stems to decode, deduplicated', () => {
   it('two plans of the same family decode only once', () => {
     const plans = [plan('warthog', []), plan('warthog', []), plan('scorpion', [])]
-    expect(engineStemsOf(plans).sort()).toEqual([
+    expect(engineStemsNeeded(plans).sort()).toEqual([
       'vehicle_scorpion_enter', 'vehicle_scorpion_exit', 'vehicle_scorpion_loop', 'vehicle_warthog_enter', 'vehicle_warthog_exit',
       'vehicle_warthog_loop',
     ])

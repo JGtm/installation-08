@@ -7,7 +7,8 @@
  *
  * The Spartan wears an energy shell (`bodyShell3d`): the shield that takes hits, breaks or
  * recharges, the overshield and the camo outline are drawn on it, at the state the scene gives it
- * every frame (`showBodyFx`); under camo, the armor itself fades out.
+ * every frame (`showBodyFx`); under camo, the game's screen-space camo draws over the armor
+ * (`activeCamo3d`).
  *
  * The weapon in hand is the game's model when it is loaded (`weaponModels3d`), otherwise a bar
  * tinted to its shots. In third person, the model is carried by the Spartan's right hand (bone
@@ -19,25 +20,34 @@
  * `releaseWeapon`.
  */
 import * as THREE from 'three'
-import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
+import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
+import { Label } from './labelRenderer3d'
 import { TAG_CLASS } from './actionKit'
 import type { Coat } from './armorCoat3d'
 import { armorMaterial } from './armorMaterial3d'
+import { buildCamo, buildHeldCamo, releaseCamo, releaseHeldCamo, showCamo, showHeldCamo, type CamoOverlay, type HeldCamo } from './activeCamo3d'
 import { energyCopy, energyTintOf, isEnergized } from './energyField3d'
 import type { Dress } from './armory3d'
-import type { BakedLight } from './bakedLightShader'
+import { bakedLightOf, type BakedLight } from './bakedLightShader'
 import { AIM_HEIGHT, BODY_CENTER, BODY_LENGTH, BODY_RADIUS, CROUCH_DROP, EYE_HEIGHT } from './body3d'
-import { makeShell, releaseShell, showShell, type BodyFxState, type BodyShell } from './bodyShell3d'
+import { drawShellOnce, makeShell, releaseShell, showShell, type BodyFxState, type BodyShell } from './bodyShell3d'
+import { costEnd, costRow, costStart } from './effectCost3d'
+import { buildRigidShadow, releaseMergedShadow } from './bodyShadow3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
+import { compileLate } from './compileReady3d'
 import { graftHeroLights } from './heroLightShader3d'
-import { poseSpartan, type SpartanPose } from './pose3d'
-import { assignPlayerProbes } from './playerProbe3d'
+import { poseSpartan, refreshSpartanMatrices, type SpartanPose } from './pose3d'
+import { assignPlayerProbes, onAtlas, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
 import { recoilActive, type Recoil } from './recoil3d'
 import { recoilArms, recoilModel } from './recoilPose3d'
-import { copySpartan, releaseSpartan, type SpartanCopy } from './spartan3d'
+import { drawOnce } from './singlePass3d'
+import { cloakedBy, copySpartan, ownBlendOf, releaseSpartan, syncSpartanCvw, syncSpartanMerge, type SpartanCopy } from './spartan3d'
+import { makeMark, type MarkLabel } from './teamMarks3d'
 import { aimDirThree } from './tracks3d'
 import type { ViewGrip } from './viewGrip3d'
+import { charmChanged, hangCharm, type WeaponCharm } from './weaponCharm3d'
+import { WeaponMerge, weaponMergeOn } from './weaponMerge3d'
 
 // The weapon in hand: a bar at the end of the aim cone, slightly right and under the eye (in the
 // cone's own frame, whose Z follows the aim: its right is its -X).
@@ -65,7 +75,8 @@ function gripToWeapon(barrel: THREE.Vector3, up: THREE.Vector3): THREE.Quaternio
   const z = barrel.clone().cross(y)
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(barrel, y, z))
 }
-// Fully cloaked, the armor keeps this opacity: the shell's outline does the rest.
+// The first-person rig's and held equipment's camo fade (`cloak`, `camouflageRig3d`, `heldEquipment3d`)
+// still uses this; the third-person Spartan draws the game's camo (`activeCamo3d`).
 const CAMO_OPACITY = 0.08
 
 export interface Avatar {
@@ -81,15 +92,51 @@ export interface Avatar {
   weaponCoat: Map<THREE.Material, THREE.Material> | null
   /** The coating (`armory3d.weaponCoat`) whose copies are applied to `model`. */
   weaponCoatFor: Coat | null
+  /**
+   * Every painted copy this player's coatings made, by coating then source material, kept for the
+   * match: disposing a copy on a weapon switch let three free its program, and holding that weapon
+   * again compiled it again (10-16 ms each, 5 times in 100 s on Streets, 2026-11-29). Freed by
+   * `releaseWeapon`.
+   */
+  coatCopies?: Map<Coat, Map<THREE.Material, THREE.Material>>
+  /**
+   * The painted `model` drawn merged (`weaponMerge3d`, tagged with the `weaponCoat` it was built
+   * on), built only while `window.__it3dWeaponMerge` is on; released with the coat or the model.
+   */
+  weaponMerge?: WeaponMerge | null
   /** The player's Spartan (a tinted copy), null without a loaded model. */
   spartan: SpartanCopy | null
   /** The model `spartan` is a copy of (set even if the copy failed: no retry). */
   spartanSource: THREE.Object3D | null
+  /**
+   * False while the copy's programs link (`compilePlayerCopy`): the copy stays hidden until then,
+   * never linked inside its first draw. Unset or true: shown.
+   */
+  spartanLinked?: boolean
   /** The player's outfit worn by `spartan` (`armory3d`), null: the model's default armor. */
   dress: Dress | null
+  /** The map's baked light the player's copies take (`wearSpartan`): the armor and the coated weapon. */
+  baked?: BakedLight | null
+  /** The reflection `placePlayer` last handed the armor (third person only; null in first person). */
+  reflection?: THREE.Texture | CarriedReflection | null
   /** The Spartan's energy shell (`bodyShell3d`), null without a Spartan. */
   shell: BodyShell | null
+  /** The Spartan's active camo overlay (`activeCamo3d`), built with the copy; null without a Spartan. */
+  camo?: CamoOverlay | null
+  /** The weapon in hand's share of that camo (`activeCamo3d.buildHeldCamo`), built on the copy in hand. */
+  weaponCamo?: HeldCamo | null
+  /**
+   * The player's other weapon copies, by source model, each made, coated, camo'd and merged, kept
+   * hidden where it was held (`parkCopy`). A switch back to a weapon (or a state that empties the
+   * hand for a moment, an equipment use) takes its copy back instead of building a new one: a
+   * rebuilt copy's merge was an object made while the match showed (`[merge:weapon-merged] Group <
+   * b_r_grip`, 756 ms, Live Fire 84057a7d at 1:04 under camo, 2026-12-08). Made at load for every
+   * weapon the player carries in the film (`prepareHeldCopy`).
+   */
+  parked?: Map<THREE.Object3D, ParkedCopy>
   tag: CSS2DObject
+  /** The teammate marker under the tag (death X, engagement "!"; `teamMarks3d`), hidden by default. */
+  mark: MarkLabel
   /** `tag`'s opacity as placed by `placeTag` for the last frame; the export paints it (0: hidden). */
   tagOpacity: number
   name: string
@@ -98,6 +145,21 @@ export interface Avatar {
   tint: THREE.Color
   /** The player's clip mix, rewritten every frame (`motion3d`). */
   mix: ClipMix
+  /**
+   * The Spartan's clavicles are at this frame's fresh pose (`placePlayer` posed them), so
+   * `showWeapon` may add the recoil to them once; false on a held pose, which still carries the
+   * recoil of the frame it was posed on. Unset counts as fresh.
+   */
+  armsFresh?: boolean
+}
+
+/** A weapon copy kept hidden while another is in hand (`Avatar.parked`): the copy and what was built on it. */
+interface ParkedCopy {
+  model: THREE.Object3D
+  weaponCoat: Map<THREE.Material, THREE.Material> | null
+  weaponCoatFor: Coat | null
+  weaponMerge: WeaponMerge | null
+  weaponCamo: HeldCamo | null
 }
 
 /** makeAvatar creates player `name` in color `color` and adds it to `scene`. */
@@ -119,12 +181,13 @@ export function makeAvatar(scene: THREE.Scene, name: string, color: THREE.Color)
   el.className = TAG_CLASS
   el.style.borderLeftColor = color.getStyle()
   el.append(name)
-  const tag = new CSS2DObject(el)
+  const tag = new Label(el)
   scene.add(group, tag)
+  const mark = makeMark(scene, color.getStyle())
   return {
     group, body, aim, gun, model: null, modelSource: null, weaponCoat: null, weaponCoatFor: null,
     spartan: null, spartanSource: null, dress: null, shell: null,
-    tag, tagOpacity: 0, name, color: color.getStyle(), tint: color.clone(), mix: newClipMix(),
+    tag, mark, tagOpacity: 0, name, color: color.getStyle(), tint: color.clone(), mix: newClipMix(),
   }
 }
 
@@ -137,37 +200,140 @@ export function makeAvatar(scene: THREE.Scene, name: string, color: THREE.Color)
 export function wearSpartan(a: Avatar, source: THREE.Object3D | null, dress: Dress | null = null, baked: BakedLight | null = null): void {
   if (source === a.spartanSource && dress === a.dress) return
   if (a.shell) releaseShell(a.shell)
+  dropWeaponCamo(a)
+  if (a.camo) releaseCamo(a.camo)
+  a.camo = null
   if (a.spartan) releaseSpartan(a.spartan)
   a.spartanSource = source
   a.dress = dress
+  a.baked = baked
   a.spartan = source ? copySpartan(source, a.tint, dress, baked) : null
   a.shell = a.spartan ? makeShell(a.spartan.rig.root) : null
   if (source && !a.spartan) console.warn('3D replay: the Spartan model does not have the expected bones')
   if (a.spartan) a.group.add(a.spartan.rig.root)
+  // The camo overlay is built with the copy, so the copy's compile below links it.
+  a.camo = a.spartan ? buildCamo(a.spartan.rig.root, a.spartan.materials) : null
+  // The kept weapon copies go to the new Spartan's hand with the new camo, before its compile.
+  if (a.parked) for (const p of a.parked.values()) {
+    if (p.weaponCamo) releaseHeldCamo(p.weaponCamo)
+    p.weaponCamo = null
+    if (!a.spartan) continue
+    a.spartan.rig.rightGrip.add(p.model)
+    if (a.camo) p.weaponCamo = parkedCamo(p.model, a.camo)
+  }
+  // A new copy is new materials, made at the load or later (the outfit arrives after the warm-up):
+  // linked now, in the reflection states it will draw in, and shown once linked.
+  const copy = a.spartan
+  const linked = copy ? compilePlayerCopy(copy.rig.root, copy.materials) : null
+  a.spartanLinked = linked === null
+  // Its energy shell is a new material too, and draws nothing until a hit lights it: drawn once
+  // lit, hidden, as soon as it is linked, so that first lit frame meets a built draw state.
+  const shell = a.shell
+  if (linked) void linked.then(() => {
+    if (shell && a.shell === shell) drawShellOnce(shell)
+    if (a.spartan === copy) a.spartanLinked = true
+  })
+}
+
+/**
+ * compilePlayerCopy links `root`, a player's copy (a Spartan, a coated weapon) made after the
+ * warm-up, off the main thread, in the states it draws in: `cloaked` (the materials `showBodyFx`
+ * cloaks) as its first frame leaves them (`cloak` at 0: each in its own blend state, a blended
+ * decal transparent) and under camo; and, when the level's probes are another size than the
+ * captured ones (`playerReflectionVariant`), the same under the level probe it will carry.
+ * Streets d2d08aa2, 2026-12-01: an outfit's Spartan copy made at the countdown linked
+ * `mat_ab771bde` (a transparent piece) inside its first draw at ready, 8.4 s, envMapCubeUVHeight
+ * 1024 -> 256 and opaque. Null with no late compiler (no live scene).
+ */
+export function compilePlayerCopy(root: THREE.Object3D, cloaked: readonly THREE.Material[] = []): Promise<void> | null {
+  const all: (Promise<void> | null)[] = []
+  const states = () => {
+    withCloak(cloaked, 0, () => all.push(compileLate(root)))
+    if (cloaked.length > 0) withCloak(cloaked, 0.5, () => all.push(compileLate(root)))
+  }
+  states()
+  if (all[0] === null) return null
+  // The level probe, and the probe atlas on the grafted armor (`Lighting.reflectionAt`).
+  const atlas = playerAtlasVariant()
+  for (const variant of [playerReflectionVariant(), atlas ? onAtlas(atlas) : null]) {
+    if (variant) withReflection(standardMaterials([root]), variant, states)
+  }
+  return Promise.all(all).then(() => undefined)
+}
+
+/** withCloak cloaks `materials` at camo strength `camo` while `render` (a compile) runs, then puts back their own state. */
+function withCloak(materials: readonly THREE.Material[], camo: number, render: () => void): void {
+  const own = materials.map((m) => [m.transparent, m.depthWrite, m.opacity, cloakedBy.get(m)] as const)
+  try {
+    cloak(materials, camo)
+    render()
+  } finally {
+    materials.forEach((m, i) => {
+      const [transparent, depthWrite, opacity, cloaked] = own[i]!
+      if (cloaked === undefined) cloakedBy.delete(m)
+      else cloakedBy.set(m, cloaked)
+      if (m.transparent !== transparent) { m.transparent = transparent; m.needsUpdate = true }
+      m.depthWrite = depthWrite
+      m.opacity = opacity
+    })
+  }
 }
 
 /**
  * showBodyFx sets what the body shows this frame (null: nothing): the energy shell, and the armor
  * fading out under camo.
  */
+/** The shield shell's show step per player (`showShell`), a CPU cost row (`effectCost3d`). */
+const SHELL_COST = costRow('BodyFx', 'shield shell', 'per player: shell uniforms')
+
 export function showBodyFx(a: Avatar, fx: BodyFxState | null): void {
-  if (a.shell) showShell(a.shell, fx)
-  if (a.spartan) cloak(a.spartan.materials, fx?.equip.camo ?? 0)
+  if (a.shell) {
+    const cost = costStart()
+    showShell(a.shell, fx)
+    // The shield shell's per-player uniforms (hit, event and translocator shells), timed in `av` (`effectCost3d`).
+    if (cost) costEnd(SHELL_COST, cost, fx?.impacts.length ?? 0)
+  }
+  if (!a.spartan) return
+  // Active camo: the game's screen-space draw over the armor (`activeCamo3d`); the armor itself is
+  // left as it is (the overlay covers it at the camo amount). Marked cloaked so the merged draw
+  // stays off: the camo'd meshes draw after the scene copy, in their own order.
+  const camo = fx?.equip.camo ?? 0
+  for (const m of a.spartan.materials) cloakedBy.set(m, camo > 0)
+  if (a.camo) showCamo(a.camo, camo, performance.now() / 1000)
+  // The weapon in the Spartan's hand goes under the same camo; its merged draw gives the parts back
+  // meanwhile (a merged weapon would draw before the scene copy, which would show it again).
+  const held = a.weaponCamo
+  if (held) {
+    const was = held.on
+    showHeldCamo(held, a.model !== null && a.model.parent === a.spartan.rig.rightGrip, camo > 0)
+    if (held.on !== was) a.weaponMerge?.update(weaponMergeOn() && !held.on)
+  }
+  // The level's CVW team override, on the page's team (before the merged draw: a change rebuilds it).
+  if (fx) syncSpartanCvw(a.spartan, fx.ally)
+  // The armor's merged draw (`spartanMerge3d`, behind `window.__it3dSpartanMerge`), after the probe
+  // (`placeBody`), the first-person hiding (`showWeapon`) and the camo above: it follows them.
+  syncSpartanMerge(a.spartan)
 }
 
 /**
  * cloak makes the armor transparent at camo strength `camo` (opacity `CAMO_OPACITY` at full
- * strength). The switch to transparent only happens on change: it recompiles the material.
+ * strength, times the material's own); at 0 each material is back to its own blend state, a
+ * blended decal still blended. The switch of `transparent` only happens on change: it recompiles
+ * the material.
  */
 export function cloak(materials: readonly THREE.Material[], camo: number): void {
   const see = camo > 0
   for (const m of materials) {
-    if (m.transparent !== see) {
-      m.transparent = see
-      m.depthWrite = !see
+    const own = ownBlendOf(m)
+    cloakedBy.set(m, see)
+    const transparent = see || own.transparent
+    if (m.transparent !== transparent) {
+      m.transparent = transparent
+      drawOnce(m) // translucent and double-sided: one pass at once, as camouflageRig3d
       m.needsUpdate = true
     }
-    m.opacity = cloakOpacity(camo)
+    m.depthWrite = see ? false : own.depthWrite
+    m.opacity = own.opacity * cloakOpacity(camo)
   }
 }
 
@@ -177,20 +343,27 @@ export function cloakOpacity(camo: number): number {
 }
 
 /**
- * placeBody places the player, feet at `feet` (three axes): the group and the capsule (squashed
- * when crouching, `crouch`), the Spartan (pitch, clips, torso), and the aim (from the eye in first
- * person). `eyeDrop`: the eye's drop while fading in (world units), which only the first-person
- * aim follows — the body pose stays instant (`crouch`). `probe`: the map's environment probe at the
- * feet point, applied to the Spartan's armor (`playerProbe3d`).
+ * placePlayer places the player, feet at `feet` (three axes): the group and the capsule (squashed
+ * when crouching, `crouch`), the Spartan's pose (pitch, clips, torso, via `poseSpartan`), and the
+ * aim (from the eye in first person). `eyeDrop`: the eye's drop while fading in (world units),
+ * which only the first-person aim follows — the body pose stays instant (`crouch`). `probe`: the
+ * map's environment probe at the feet point, applied to the Spartan's armor (`playerProbe3d`).
+ *
+ * `posed` false (the screen's half rate, an unseen player on his off frame) holds the Spartan's
+ * pose (`poseSpartan`: heading, clips, torso bends, the expensive half) as it was last frame;
+ * everything else here runs every frame. Either way the bones' world matrices are left stale
+ * until `refreshPoseMatrices`, which the caller runs every frame (the scene does not update world
+ * matrices itself, so a held pose still follows the player's place this frame).
  */
-export function placeBody(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { crouch: boolean; eyeDrop: number }, firstPerson: boolean, probe: THREE.Texture | null = null): void {
+export function placePlayer(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { crouch: boolean; eyeDrop: number }, firstPerson: boolean, probe: THREE.Texture | CarriedReflection | null = null, posed = true): void {
   const crouch = pose.crouch ? CROUCH_DROP : 0
   a.group.position.set(feet.x, feet.y + BODY_CENTER - crouch / 2, feet.z)
   a.body.scale.y = 1 - crouch
   if (a.spartan) {
     // The model's feet are its origin; crouching is carried by the clips.
     a.spartan.rig.root.position.set(0, crouch / 2 - BODY_CENTER, 0)
-    poseSpartan(a.spartan.rig, pose)
+    if (posed) poseSpartan(a.spartan.rig, pose)
+    a.armsFresh = posed
   }
   const d = aimDirThree(pose.h, pose.p)
   // In first person, the aim starts at the camera's eye (placeCamera): the weapon follows the view,
@@ -200,6 +373,29 @@ export function placeBody(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { 
   a.aim.lookAt(a.group.position.x + d[0], a.group.position.y + aimY + d[1], a.group.position.z + d[2])
   // The armor picks up the map's environment where the player is standing (null probe: reflections off).
   if (a.spartan) assignPlayerProbes(a.spartan.materials, probe)
+  // The coated weapon in hand takes the same, in third person (`showWeapon` gives a new coat the
+  // last one). In first person the view's weapon keeps its own (the rig's first-person intensity).
+  a.reflection = firstPerson ? null : probe
+  if (a.weaponCoat && !firstPerson) assignPlayerProbes([...a.weaponCoat.values()], probe)
+}
+
+/**
+ * refreshPoseMatrices pushes the Spartan's bones through to their world matrices (`placePlayer`
+ * leaves them stale), every frame, a held pose included. Without a Spartan (the capsule body),
+ * there are no pose bones: nothing refreshes.
+ */
+export function refreshPoseMatrices(a: Avatar): void {
+  if (a.spartan) refreshSpartanMatrices(a.spartan.rig)
+}
+
+/**
+ * placeBody places the player for the frame: `placePlayer` and, the same frame,
+ * `refreshPoseMatrices`. Kept as the one-step call for callers that never split the two (the
+ * export, tests, the held player); the screen's half rate calls them apart.
+ */
+export function placeBody(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { crouch: boolean; eyeDrop: number }, firstPerson: boolean, probe: THREE.Texture | CarriedReflection | null = null): void {
+  placePlayer(a, feet, pose, firstPerson, probe)
+  refreshPoseMatrices(a)
 }
 
 /**
@@ -207,6 +403,12 @@ export function placeBody(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { 
  * player is the camera (first person), only their weapon is drawn, held in the view the way `view`
  * says (viewGrip3d); null otherwise. `coat`: the player's weapon coating, painted as material
  * copies onto the model's copy; null when it is not ready. After `placeBody`.
+ * `kept`: the player is the camera but the first-person rig draws his weapon: the third-person
+ * copy stays held on the Spartan's grip (hidden with the body) instead of being dropped, so a
+ * switch to another player finds it made, coated, merged and warmed. Dropped, it was rebuilt at
+ * the switch and its first draw froze the view (3.2 s, Live Fire deb8c6b1 at 0:40, 2026-12-02).
+ * `charm`: the player's charm on this weapon (`weaponCharm3d`), hung on the copy at its marker
+ * before the camo, coat and merge below read the copy; null: none.
  */
 export function showWeapon(
   a: Avatar,
@@ -214,18 +416,16 @@ export function showWeapon(
   model: THREE.Object3D | null,
   view: ViewGrip | null,
   coat: Coat | null = null,
+  kept = false,
+  charm: WeaponCharm | null = null,
 ): void {
-  const firstPerson = view !== null
-  const spartan = firstPerson ? null : a.spartan
+  const firstPerson = view !== null || kept
+  const spartan = view !== null ? null : a.spartan
   const holder = spartan ? spartan.rig.rightGrip : a.aim
   const source = held ? model : null
-  if (source !== a.modelSource) detachWeaponCoat(a)
+  // The copy in hand is parked with its coat, camo and merge; a kept copy of `source` comes back.
   holdModel(a, source, holder)
-  if (a.model && a.weaponCoatFor !== coat) {
-    detachWeaponCoat(a)
-    a.weaponCoatFor = coat
-    a.weaponCoat = coat ? applyWeaponCoating(a.model, coat) : null
-  }
+  dressHeld(a, coat, charm, firstPerson)
   if (a.model && view) {
     a.model.position.set(view.x, view.y, view.z)
     a.model.quaternion.setFromAxisAngle(BARREL, view.roll).multiply(MODEL_TURN)
@@ -238,18 +438,112 @@ export function showWeapon(
   }
   // Fire recoil, on top of the pose: the arms carry it in third person (the hands stay on the
   // weapon), the model alone otherwise. The first-person camera does not move.
+  // The arms take it only on a fresh pose, once: a held pose (the half rate, every frame of a
+  // paused view) still carries the recoil it was posed with, and adding it again compounded it
+  // frame after frame until the arms' triangles reached 1e18 m and streaked across the view in
+  // the team's outline color (Vacancy paused 20 min, Breaker at 10 fps, 2026-11-30).
   const recoil = held?.recoil
-  if (a.model && recoilActive(recoil)) {
-    const armed = spartan ? recoilArms(spartan.rig.arms, spartan.rig.rightGrip, GRIP_TO_WEAPON, recoil) : false
+  // A kept copy is not seen: it takes no recoil. Without a Spartan its holder is the aim, in front
+  // of the eye, so it hides itself.
+  if (a.model) a.model.visible = !(kept && !spartan)
+  if (a.model && !kept && recoilActive(recoil)) {
+    const fresh = a.armsFresh !== false
+    const armed = spartan ? (fresh ? recoilArms(spartan.rig.arms, spartan.rig.rightGrip, GRIP_TO_WEAPON, recoil) : spartan.rig.arms.length > 0) : false
     if (!armed) recoilModel(a.model, recoil)
   }
-  if (a.spartan) a.spartan.rig.root.visible = !firstPerson
+  if (spartan) a.armsFresh = false
+  syncWeaponMerge(a)
+  if (a.spartan) a.spartan.rig.root.visible = !firstPerson && a.spartanLinked !== false
   a.body.visible = !firstPerson && !a.spartan
   // The fallback bar does not show in first person: pressed to the eye, it would block the view.
   a.gun.visible = held !== null && a.model === null && !firstPerson
   // The Spartan or the model in hand already shows the aim: the cone (its carrier) no longer draws, its children still do.
   ;(a.aim.material as THREE.Material).visible = a.model === null && !firstPerson && !a.spartan
   if (held) (a.gun.material as THREE.MeshLambertMaterial).color.copy(held.color)
+}
+
+/**
+ * dressHeld puts on the copy in hand what it wears: the charm, the Spartan's camo, the coat (with
+ * the map's light), each only on change. A copy taken back from `parked` already wears them.
+ */
+function dressHeld(a: Avatar, coat: Coat | null, charm: WeaponCharm | null, firstPerson: boolean): void {
+  // A new charm on the same copy: the camo built over the old one is rebuilt with the new one.
+  if (a.model && charmChanged(a.model, charm)) {
+    dropWeaponCamo(a)
+    hangCharm(a.model, charm)
+  }
+  // The copy in hand shares the Spartan's camo (`showBodyFx` switches it). Built with the copy, so
+  // the coat's compile below links its overlays; linked here too when no coat follows.
+  if (a.weaponCamo && (a.weaponCamo.root !== a.model || a.weaponCamo.carrier !== a.camo)) dropWeaponCamo(a)
+  if (!a.weaponCamo && a.model && a.camo) {
+    a.weaponCamo = buildHeldCamo(a.model, a.camo)
+    if (a.weaponCoatFor === coat) void compileLate(a.model)
+  }
+  if (a.model && a.weaponCoatFor !== coat) {
+    detachWeaponCoat(a)
+    a.weaponCoatFor = coat
+    a.weaponCoat = coat ? applyWeaponCoating(a.model, coat, coatCopiesOf(a, coat)) : null
+    // The map's baked light (its probes, lamps and the game's lobe) on the coated copies, as on the
+    // armor holding them and on a pad's coated item (`pickups3d.paintedObject`): without it the
+    // weapon in hand had no lamp light at all (audit 2026-12-01 row 5). Once per copy (the copies
+    // are kept for the match, `coatCopies`).
+    if (a.weaponCoat && a.baked) {
+      for (const m of a.weaponCoat.values()) if (!bakedLightOf(m)) a.baked.apply(m)
+      if (!firstPerson) assignPlayerProbes([...a.weaponCoat.values()], a.reflection ?? null)
+    }
+    // The coated copies are new materials, often made after the load's warm-up (the coat arrives
+    // later): link them now, off the main thread, as `rigPaint3d` does for a painted rig (a coated
+    // weapon on b_r_grip linked inside a draw for 1.6 s after ready, Empyrean 2026-11-30).
+    if (a.weaponCoat) void compilePlayerCopy(a.model)
+  }
+}
+
+/**
+ * prepareHeldCopy makes, at load, player `a`'s copy of weapon `model` as `showWeapon` would at its
+ * first hold (coat, charm, camo, merged draw) and parks it hidden in the Spartan's hand, so a later
+ * switch to it takes the copy back instead of building it while the match shows. The copy in hand
+ * stays in hand. Without a Spartan yet it waits on the aim (`wearSpartan` moves it to the hand).
+ * False (nothing made) for the weapon in hand or one already kept.
+ */
+export function prepareHeldCopy(a: Avatar, model: THREE.Object3D, coat: Coat | null, charm: WeaponCharm | null = null): boolean {
+  if (model === a.modelSource || a.parked?.has(model)) return false
+  const previous = a.modelSource
+  const previousParent = a.model?.parent ?? null
+  holdModel(a, model, a.spartan ? a.spartan.rig.rightGrip : a.aim)
+  dressHeld(a, coat, charm, false)
+  syncWeaponMerge(a)
+  holdModel(a, previous, previousParent)
+  return true
+}
+
+/** parkedCopies: the sources of player `a`'s kept copies (tests, the console). */
+export function parkedCopies(a: Avatar): THREE.Object3D[] {
+  return a.parked ? [...a.parked.keys()] : []
+}
+
+/** parkedCamo: camo overlays on a kept copy, off until it is in hand again. */
+function parkedCamo(model: THREE.Object3D, carrier: CamoOverlay): HeldCamo {
+  const camo = buildHeldCamo(model, carrier)
+  showHeldCamo(camo, false, false)
+  return camo
+}
+
+/** parkCopy puts the copy in hand, with its coat, camo and merge, in `a.parked`, hidden where it is. */
+function parkCopy(a: Avatar): void {
+  if (!a.model || !a.modelSource) return
+  if (a.weaponCamo) showHeldCamo(a.weaponCamo, false, false)
+  a.model.visible = false
+  a.parked ??= new Map()
+  a.parked.set(a.modelSource, {
+    model: a.model, weaponCoat: a.weaponCoat, weaponCoatFor: a.weaponCoatFor,
+    weaponMerge: a.weaponMerge ?? null, weaponCamo: a.weaponCamo ?? null,
+  })
+  a.model = null
+  a.modelSource = null
+  a.weaponCoat = null
+  a.weaponCoatFor = null
+  a.weaponMerge = null
+  a.weaponCamo = null
 }
 
 /** The weapon model drawn in a player's hand: the applied copy, and the model it is a copy of. */
@@ -267,6 +561,22 @@ export function attachBoneOf(
   rigBone: ((name: string, out: THREE.Matrix4) => boolean) | null, out: THREE.Matrix4,
 ): AttachBone {
   const bone = a?.spartan?.skeletons[0]?.bones[node]
+  if (!a || !bone || !a.group.visible) return 'none'
+  if (firstPerson) return rigBone?.(bone.name, out) ? 'drawn' : 'hidden'
+  bone.updateWorldMatrix(true, false)
+  out.copy(bone.matrixWorld)
+  return 'drawn'
+}
+/**
+ * attachBoneNamedOf: attachBoneOf for the bone named `name` (a body marker's bone, `BodyMarker.bone`):
+ * its world matrix in `out` ('drawn'); in first person the rig's bone of that name, else 'hidden';
+ * 'none' without a drawn Spartan or such a bone.
+ */
+export function attachBoneNamedOf(
+  a: Avatar | undefined, name: string, firstPerson: boolean,
+  rigBone: ((name: string, out: THREE.Matrix4) => boolean) | null, out: THREE.Matrix4,
+): AttachBone {
+  const bone = a?.spartan?.skeletons[0]?.bones.find((b) => b.name === name)
   if (!a || !bone || !a.group.visible) return 'none'
   if (firstPerson) return rigBone?.(bone.name, out) ? 'drawn' : 'hidden'
   bone.updateWorldMatrix(true, false)
@@ -292,14 +602,33 @@ export function drawnWeapon(a: Avatar | undefined): DrawnWeapon | null {
   return null
 }
 
-/** holdModel puts a copy of `model` in `holder` (null: none), only re-copying on change. */
-function holdModel(a: Avatar, model: THREE.Object3D | null, holder: THREE.Object3D): void {
+/**
+ * holdModel puts a copy of `model` in `holder` (null: none; `holder` null: where it is), only on
+ * change: the copy in hand is parked (`parkCopy`, hidden, with its coat, camo and merge) and a kept
+ * copy of `model` comes back; only a weapon never held before is copied (a last resort: the load
+ * makes every carried weapon's copy, `prepareHeldCopy`). The copy's shadow is drawn in one mesh
+ * (`bodyShadow3d.buildRigidShadow`), released with the copy.
+ */
+function holdModel(a: Avatar, model: THREE.Object3D | null, holder: THREE.Object3D | null): void {
   if (model !== a.modelSource) {
-    a.model?.removeFromParent()
-    a.modelSource = model
-    a.model = model ? model.clone() : null
+    parkCopy(a)
+    const kept = model ? a.parked?.get(model) : undefined
+    if (model && kept) {
+      a.parked?.delete(model)
+      a.model = kept.model
+      a.modelSource = model
+      a.weaponCoat = kept.weaponCoat
+      a.weaponCoatFor = kept.weaponCoatFor
+      a.weaponMerge = kept.weaponMerge
+      a.weaponCamo = kept.weaponCamo
+      a.model.visible = true
+    } else {
+      a.modelSource = model
+      a.model = model ? model.clone() : null
+      if (a.model) buildRigidShadow(a.model)
+    }
   }
-  if (a.model && a.model.parent !== holder) holder.add(a.model)
+  if (a.model && holder && a.model.parent !== holder) holder.add(a.model)
 }
 
 /**
@@ -307,8 +636,7 @@ function holdModel(a: Avatar, model: THREE.Object3D | null, holder: THREE.Object
  * copy (`armorMaterial3d`) per painted source material, applied to the meshes; returns the source
  * to copy mapping (empty without a painted material).
  */
-export function applyWeaponCoating(model: THREE.Object3D, coat: Coat): Map<THREE.Material, THREE.Material> {
-  const copies = new Map<THREE.Material, THREE.Material>()
+export function applyWeaponCoating(model: THREE.Object3D, coat: Coat, copies = new Map<THREE.Material, THREE.Material>()): Map<THREE.Material, THREE.Material> {
   // The energy fields (the sword's blade) glow in the weapon's own emissive swatch (`energyField3d`).
   const tint = energyTintOf(coat)
   model.traverse((o) => {
@@ -338,8 +666,47 @@ export function applyWeaponCoating(model: THREE.Object3D, coat: Coat): Map<THREE
   return copies
 }
 
+/** coatCopiesOf: the player's kept copies for coating `coat` (made empty on first use). */
+function coatCopiesOf(a: Avatar, coat: Coat): Map<THREE.Material, THREE.Material> {
+  a.coatCopies ??= new Map()
+  let copies = a.coatCopies.get(coat)
+  if (!copies) { copies = new Map(); a.coatCopies.set(coat, copies) }
+  return copies
+}
+
+/**
+ * syncWeaponMerge: the held model's merged draw for this frame (`weaponMerge3d`). Built on the
+ * first frame the switch is on with a painted model, rebuilt when the coat's copies change, and
+ * asked each frame whether it can draw (it falls back to the parts otherwise). With the switch
+ * off and nothing built, nothing happens.
+ */
+function syncWeaponMerge(a: Avatar): void {
+  const on = weaponMergeOn()
+  if (a.weaponMerge && (a.weaponMerge.root !== a.model || a.weaponMerge.tag !== a.weaponCoat)) dropWeaponMerge(a)
+  if (!a.weaponMerge) {
+    if (!on || !a.model || !a.weaponCoat || a.weaponCoat.size === 0) return
+    // The merged materials take the grafts the parts carry, read from the parts themselves.
+    a.weaponMerge = WeaponMerge.build(a.model, a.weaponCoat)
+  }
+  // Under camo the parts draw (`showBodyFx`).
+  a.weaponMerge.update(on && !(a.weaponCamo?.on ?? false))
+}
+
+/** dropWeaponCamo takes the held weapon's camo overlays off (a new copy in hand, a new Spartan, the end). */
+function dropWeaponCamo(a: Avatar): void {
+  if (a.weaponCamo) releaseHeldCamo(a.weaponCamo)
+  a.weaponCamo = null
+}
+
+/** dropWeaponMerge gives the held model's parts their own draws back and releases its merge. */
+function dropWeaponMerge(a: Avatar): void {
+  a.weaponMerge?.release()
+  a.weaponMerge = null
+}
+
 /** detachWeaponCoat returns the meshes to their source materials and releases the painted copies. */
 function detachWeaponCoat(a: Avatar): void {
+  dropWeaponMerge(a)
   if (!a.weaponCoat) return
   const copies = a.weaponCoat
   // The applied copies are the values; restoring looks up source material by copy.
@@ -351,12 +718,24 @@ function detachWeaponCoat(a: Avatar): void {
     const original = list.map((m) => sources.get(m) ?? m)
     o.material = Array.isArray(o.material) ? original : original[0]
   })
-  for (const c of copies.values()) c.dispose()
+  // The copies stay in `coatCopies` (their programs with them) until `releaseWeapon`.
   a.weaponCoat = null
   a.weaponCoatFor = null
 }
 
-/** releaseWeapon releases the player's weapon coating (end of the scene). */
+/** releaseWeapon releases the player's weapon coating and its merged shadow (end of the scene). */
 export function releaseWeapon(a: Avatar): void {
+  if (a.parked) for (const p of a.parked.values()) {
+    if (p.weaponCamo) releaseHeldCamo(p.weaponCamo)
+    p.weaponMerge?.release()
+    releaseMergedShadow(p.model)
+    p.model.removeFromParent()
+  }
+  a.parked?.clear()
+  dropWeaponCamo(a)
+  dropWeaponMerge(a)
   detachWeaponCoat(a)
+  if (a.coatCopies) for (const copies of a.coatCopies.values()) for (const c of copies.values()) c.dispose()
+  a.coatCopies?.clear()
+  if (a.model) releaseMergedShadow(a.model)
 }

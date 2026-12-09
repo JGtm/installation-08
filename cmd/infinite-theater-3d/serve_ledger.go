@@ -53,7 +53,7 @@ const ledgerMedalAttachMs = 500
 // grenade, a detonation before the death it causes, a death before its kill line and the score).
 var ledgerKindRank = map[string]int{
 	"throwStart": 0, "melee": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
-	"detonation": 6, "death": 7, "kill": 8, "medal": 9, "score": 10, "weaponChange": 11, "pickup": 12,
+	"detonation": 6, "death": 7, "lifeEnd": 7, "kill": 8, "medal": 9, "modeEvent": 9, "score": 10, "weaponChange": 11, "pickup": 12,
 }
 
 // ledgerPlayer names who did or took an event.
@@ -66,10 +66,14 @@ type ledgerPlayer struct {
 
 // ledgerEvent is one event of the match.
 type ledgerEvent struct {
-	ID     string         `json:"id"`
-	Kind   string         `json:"kind"`
-	Frame  int            `json:"frame"`
-	Ms     int64          `json:"ms"`
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Frame int    `json:"frame"`
+	Ms    int64  `json:"ms"`
+	// Type narrows the kind for queries (lowercase grenade type, pickup family, medal name,
+	// objective stat, vehicle family); a weapon is in Weapon. See serve_ledger_places.go.
+	Type   string         `json:"type,omitempty"`
+	Pos    *ledgerPos     `json:"pos,omitempty"`
 	Actor  *ledgerPlayer  `json:"actor,omitempty"`
 	Target *ledgerPlayer  `json:"target,omitempty"`
 	Weapon string         `json:"weapon,omitempty"`
@@ -93,8 +97,11 @@ type ledgerResponse struct {
 	ToMs    *int64        `json:"toMs,omitempty"`
 	Clock   ledgerClock   `json:"clock"`
 	Events  []ledgerEvent `json:"events"`
-	// Counts is the number of events of each kind in the window.
+	// Counts is the number of events of each kind in the answer (window and filters applied).
 	Counts map[string]int `json:"counts"`
+	// Types counts the window's events by "kind/type" before the kind, type and player filters:
+	// what a query could ask for.
+	Types map[string]int `json:"types,omitempty"`
 	// Notes names what the ledger could not place (never a silent gap).
 	Notes []string `json:"notes,omitempty"`
 }
@@ -141,6 +148,7 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 	out := buildLedger(doc, events, t0)
 	out.MatchID = id
 	out.window(from, to)
+	out.filter(ledgerFilterOf(r))
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -209,14 +217,34 @@ type ledgerBuilder struct {
 	names    map[string]string
 	events   []ledgerEvent
 	notes    []string
+	// slotTracks and xuidTracks list every life with points, to place a player at a frame
+	// (serve_ledger_places.go); teams is the roster's team by xuid.
+	slotTracks map[uint32][]*replay.Track
+	xuidTracks map[string][]*replay.Track
+	teams      map[string]int
+	// t0Doc is the match's T0 on the document clock (doc ms), nil when the context has no T0.
+	t0Doc *int64
 }
 
 // buildLedger reads every event of the document and of the context's highlight events, in
 // order. `t0` is the context header's `t0_ms` (0 when it has none).
 func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64) ledgerResponse {
-	b := &ledgerBuilder{doc: doc, interval: doc.FrameIntervalMS, bySlot: map[uint32]*replay.Track{}, names: map[string]string{}}
+	b := &ledgerBuilder{doc: doc, interval: doc.FrameIntervalMS, bySlot: map[uint32]*replay.Track{}, names: map[string]string{},
+		slotTracks: map[uint32][]*replay.Track{}, xuidTracks: map[string][]*replay.Track{}, teams: map[string]int{}}
 	for i := range doc.Tracks {
-		b.bySlot[doc.Tracks[i].Slot] = &doc.Tracks[i]
+		t := &doc.Tracks[i]
+		b.bySlot[t.Slot] = t
+		if len(t.Points) > 0 {
+			b.slotTracks[t.Slot] = append(b.slotTracks[t.Slot], t)
+			if t.XUID != "" {
+				b.xuidTracks[t.XUID] = append(b.xuidTracks[t.XUID], t)
+			}
+		}
+	}
+	for _, p := range doc.Roster {
+		if p.Team != nil {
+			b.teams[p.XUID] = *p.Team
+		}
 	}
 	for _, p := range doc.Roster {
 		if p.Name != "" {
@@ -224,11 +252,14 @@ func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64)
 		}
 	}
 	clock := ledgerClock{FrameIntervalMs: doc.FrameIntervalMS, OriginMs: doc.OriginMs, T0Ms: t0}
-	var kills, deaths, medals []ledgerContextEvent
+	var kills, deaths, medals, modes []ledgerContextEvent
 	if doc.OriginMs != nil {
 		offset := t0 - *doc.OriginMs
 		clock.ContextToDocMs = &offset
-		kills, deaths, medals = b.contextEvents(highlights, offset)
+		if t0 > 0 {
+			b.t0Doc = &offset
+		}
+		kills, deaths, medals, modes = b.contextEvents(highlights, offset)
 	} else if len(highlights) > 0 {
 		b.notes = append(b.notes, "kills, deaths and medals not placed: the document has no originMs, so the context clock cannot be put on its frames")
 	}
@@ -236,12 +267,22 @@ func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64)
 	b.damages()
 	b.actions()
 	b.grenadesAndProjectiles()
+	b.shotGrenades()
 	b.weaponChanges()
 	b.pickups()
 	b.deaths(kills, deaths)
 	b.kills(kills)
 	b.medals(medals, kills)
+	b.modeEvents(modes)
 	b.scores()
+	b.objectives()
+	b.ballCarries()
+	b.translocations()
+	b.pings()
+	b.vehicles()
+	b.moreEvents()
+	b.deathCauses()
+	b.place()
 	sort.SliceStable(b.events, func(i, j int) bool {
 		p, q := b.events[i], b.events[j]
 		if p.Frame != q.Frame {
@@ -271,11 +312,57 @@ func (b *ledgerBuilder) msFrame(ms int64) int {
 	return int(math.Round(float64(ms) * ledgerFallbackFPS / 1000))
 }
 
-// player names the biped of a slot: its life's xuid and team, the roster's name.
-func (b *ledgerBuilder) player(slot uint32) *ledgerPlayer {
+// trackWindow is the web's trackWindow (replayLogic.ts): the frame span a track is alive.
+// A slot is reused across respawns and across players (document_tracks.go), so the window,
+// not just the slot, decides which life owns a frame.
+func trackWindow(t *replay.Track) (int, int) {
+	end := t.EndFrame
+	if end == 0 && len(t.Points) > 0 {
+		end = t.Points[len(t.Points)-1].T
+	}
+	return t.StartFrame, end
+}
+
+// trackAt is the web's isAliveAt applied to pick a life: the track among candidates whose
+// window covers frame, else the one whose window is nearest frame (ties: earliest start).
+// candidates share one slot; nil only when there are none.
+func trackAt(candidates []*replay.Track, frame int) *replay.Track {
+	var best *replay.Track
+	bestDist := -1
+	for _, t := range candidates {
+		start, end := trackWindow(t)
+		if frame >= start && frame <= end {
+			return t
+		}
+		d := start - frame
+		if frame > end {
+			d = frame - end
+		}
+		if bestDist < 0 || d < bestDist || (d == bestDist && (best == nil || start < best.StartFrame)) {
+			best, bestDist = t, d
+		}
+	}
+	return best
+}
+
+// player names the biped of a slot AT FRAME: its life's xuid and team, the roster's name.
+//
+// BUG FIX (infinite-theater-3d, fix/shot-owner): this used to resolve to b.bySlot[slot], the
+// LAST track of the document that ever used the slot, regardless of frame. A slot is reused by
+// a later life, possibly a different player (document_tracks.go), so a shot, a weapon change or
+// any other event at an EARLIER frame was handed to whoever owned the slot LAST in the match.
+// Measured on the eb774bea Obituary match: 2005 of 5974 shots (33.6%) landed more than 3 world
+// units from their own attributed player's position at that frame under the old lookup; with
+// the frame-aware lookup below, 122 (2.0%, mostly vehicle/no-track edge cases already excluded
+// elsewhere) remain beyond 3 units.
+func (b *ledgerBuilder) player(slot uint32, frame int) *ledgerPlayer {
 	s := slot
 	p := &ledgerPlayer{Slot: &s}
-	if t := b.bySlot[slot]; t != nil {
+	t := trackAt(b.slotTracks[slot], frame)
+	if t == nil {
+		t = b.bySlot[slot]
+	}
+	if t != nil {
 		team := t.Team
 		p.Team = &team
 		p.XUID = t.XUID
@@ -287,9 +374,10 @@ func (b *ledgerBuilder) player(slot uint32) *ledgerPlayer {
 	return p
 }
 
-// add appends an event at a frame of the grid.
-func (b *ledgerBuilder) add(id, kind string, frame int, actor, target *ledgerPlayer, weapon string, facts map[string]any) {
+// add appends an event at a frame of the grid; the pointer is valid until the next add.
+func (b *ledgerBuilder) add(id, kind string, frame int, actor, target *ledgerPlayer, weapon string, facts map[string]any) *ledgerEvent {
 	b.events = append(b.events, ledgerEvent{ID: id, Kind: kind, Frame: frame, Ms: b.frameMs(frame), Actor: actor, Target: target, Weapon: weapon, Facts: facts})
+	return &b.events[len(b.events)-1]
 }
 
 // label is the document's weapon label of an identifier: as written (`0x...` keys), or an 8-digit
@@ -323,7 +411,8 @@ func (b *ledgerBuilder) shots() {
 		if s.Vehicle != nil {
 			facts["vehicle"] = *s.Vehicle
 		}
-		b.add(fmt.Sprintf("shot/%d", i), "shot", s.T, b.player(s.Slot), nil, b.weaponKey(s.Weapon), facts)
+		e := b.add(fmt.Sprintf("shot/%d", i), "shot", s.T, b.player(s.Slot, s.T), nil, b.weaponKey(s.Weapon), facts)
+		e.Pos = b.ground(s.X, s.Y, b.slotTracks[s.Slot], s.T)
 	}
 }
 
@@ -332,7 +421,7 @@ func (b *ledgerBuilder) damages() {
 		var actor *ledgerPlayer
 		facts := map[string]any{}
 		if d.By != nil {
-			actor = b.player(*d.By)
+			actor = b.player(*d.By, d.T)
 			if *d.By == d.Slot {
 				facts["self"] = true
 			}
@@ -340,8 +429,47 @@ func (b *ledgerBuilder) damages() {
 		if d.Src != nil {
 			facts["src"] = *d.Src
 		}
-		b.add(fmt.Sprintf("damage/%d", i), "damage", d.T, actor, b.player(d.Slot), "", facts)
+		b.add(fmt.Sprintf("damage/%d", i), "damage", d.T, actor, b.player(d.Slot, d.T), "", facts)
 	}
+	// The damage on an entity without a published life (docs/EVENT-DROPS.md, D1): a vehicle when
+	// a vehicle of the document holds that slot at that frame (facts.vehicle), else an object or a
+	// life the document does not publish (facts.entity). The type says which.
+	for i, d := range b.doc.EntityDamages {
+		var actor *ledgerPlayer
+		facts := map[string]any{}
+		if d.By != nil {
+			actor = b.player(*d.By, d.T)
+		}
+		if d.Src != nil {
+			facts["src"] = *d.Src
+		}
+		typ, veh := "unnamed", -1
+		if d.Ent != nil {
+			typ = "entity"
+			facts["entity"] = *d.Ent
+			if veh = b.vehicleOfSlot(*d.Ent, d.T); veh >= 0 {
+				facts["vehicle"] = fmt.Sprintf("vehicle/%d", veh)
+				typ = "vehicle"
+			}
+		}
+		e := b.add(fmt.Sprintf("entityDamage/%d", i), "damage", d.T, actor, nil, "", facts)
+		e.Type = typ
+		if veh >= 0 {
+			e.Pos = vehicleAt(&b.doc.Vehicles[veh], d.T)
+		}
+	}
+}
+
+// vehicleOfSlot is the index of the document's vehicle that holds slot at frame (its life spans
+// it), -1 when none does.
+func (b *ledgerBuilder) vehicleOfSlot(slot uint32, frame int) int {
+	for i := range b.doc.Vehicles {
+		v := &b.doc.Vehicles[i]
+		if v.Slot == slot && frame >= v.T0 && frame <= max(v.T1, v.T1Max) {
+			return i
+		}
+	}
+	return -1
 }
 
 func (b *ledgerBuilder) actions() {
@@ -349,7 +477,7 @@ func (b *ledgerBuilder) actions() {
 		if a.Kind != "melee" && a.Kind != "throwStart" {
 			continue
 		}
-		b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot), nil, "", map[string]any{"eventMs": a.Ms})
+		b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, "", map[string]any{"eventMs": a.Ms})
 	}
 }
 
@@ -369,20 +497,33 @@ func (b *ledgerBuilder) grenadesAndProjectiles() {
 	grenadeOf := map[int]int{}
 	for i, g := range b.doc.Grenades {
 		facts := map[string]any{"rank": g.Rank, "surface": g.Src, "x": g.X, "y": g.Y}
-		if name := b.grenadeName(g.Rank); name != "" {
+		name := b.grenadeName(g.Rank)
+		if name != "" {
 			facts["type"] = name
 		}
+		var throwZ *float32
 		switch {
 		case g.Proj != nil:
 			facts["flight"] = fmt.Sprintf("projectile/%d", *g.Proj)
 			grenadeOf[*g.Proj] = i
+			if *g.Proj >= 0 && *g.Proj < len(b.doc.Projectiles) && len(b.doc.Projectiles[*g.Proj].Z) > 0 {
+				throwZ = &b.doc.Projectiles[*g.Proj].Z[0]
+			}
 		case g.Deto != nil:
 			facts["pointBlank"] = true
 			facts["detonation"] = g.Deto.T
-			b.add(fmt.Sprintf("detonation/grenade/%d", i), "detonation", g.Deto.T, b.player(g.Slot), nil, "",
-				map[string]any{"of": fmt.Sprintf("grenade/%d", i), "rank": g.Rank, "type": b.grenadeName(g.Rank), "x": g.Deto.X, "y": g.Deto.Y, "z": g.Deto.Z, "read": true})
+			d := b.add(fmt.Sprintf("detonation/grenade/%d", i), "detonation", g.Deto.T, b.player(g.Slot, g.Deto.T), nil, "",
+				map[string]any{"of": fmt.Sprintf("grenade/%d", i), "rank": g.Rank, "type": name, "x": g.Deto.X, "y": g.Deto.Y, "z": g.Deto.Z, "read": true})
+			d.Type = strings.ToLower(name)
+			d.Pos = &ledgerPos{X: g.Deto.X, Y: g.Deto.Y, Z: g.Deto.Z, From: posEvent}
 		}
-		b.add(fmt.Sprintf("grenade/%d", i), "grenade", g.T, b.player(g.Slot), nil, "", facts)
+		e := b.add(fmt.Sprintf("grenade/%d", i), "grenade", g.T, b.player(g.Slot, g.T), nil, "", facts)
+		e.Type = strings.ToLower(name)
+		if throwZ != nil {
+			e.Pos = &ledgerPos{X: g.X, Y: g.Y, Z: *throwZ, From: posEvent}
+		} else {
+			e.Pos = b.ground(g.X, g.Y, b.slotTracks[g.Slot], g.T)
+		}
 	}
 	for i, p := range b.doc.Projectiles {
 		var actor *ledgerPlayer
@@ -395,24 +536,55 @@ func (b *ledgerBuilder) grenadesAndProjectiles() {
 			facts["attach"] = map[string]any{"from": p.Attach.FromFrame, "parentSlot": p.Attach.ParentSlot, "node": p.Attach.Node}
 		}
 		detonates := false
+		typ := ""
 		if gi, ok := grenadeOf[i]; ok {
 			g := b.doc.Grenades[gi]
-			actor = b.player(g.Slot)
+			actor = b.player(g.Slot, g.T)
 			facts["grenade"] = fmt.Sprintf("grenade/%d", gi)
+			typ = b.grenadeName(g.Rank)
 			detonates = true
 		} else if p.Shot != nil && *p.Shot >= 0 && *p.Shot < len(b.doc.Shots) {
 			s := b.doc.Shots[*p.Shot]
-			actor = b.player(s.Slot)
+			actor = b.player(s.Slot, s.T)
 			weapon = b.weaponKey(s.Weapon)
 			facts["shot"] = fmt.Sprintf("shot/%d", *p.Shot)
 			l, _ := b.label(s.Weapon)
 			detonates = l.Impact
 		}
-		b.add(fmt.Sprintf("projectile/%d", i), "projectile", p.T0, actor, nil, weapon, facts)
-		if detonates {
-			b.add(fmt.Sprintf("detonation/projectile/%d", i), "detonation", p.DetoT, actor, nil, weapon,
-				map[string]any{"of": fmt.Sprintf("projectile/%d", i), "x": p.DetoX, "y": p.DetoY, "read": p.DetoLue})
+		e := b.add(fmt.Sprintf("projectile/%d", i), "projectile", p.T0, actor, nil, weapon, facts)
+		e.Type = strings.ToLower(typ)
+		if len(p.P) > 0 && len(p.Z) > 0 {
+			e.Pos = &ledgerPos{X: p.P[0][1], Y: p.P[0][2], Z: p.Z[0], From: posEvent}
 		}
+		if detonates {
+			df := map[string]any{"of": fmt.Sprintf("projectile/%d", i), "x": p.DetoX, "y": p.DetoY, "read": p.DetoLue}
+			if typ != "" {
+				df["type"] = typ
+			}
+			d := b.add(fmt.Sprintf("detonation/projectile/%d", i), "detonation", p.DetoT, actor, nil, weapon, df)
+			d.Type = strings.ToLower(typ)
+			d.Pos = b.detonationPos(&p)
+		}
+	}
+}
+
+// shotGrenades reads the dispensers' grenades that gunfire blew up (`grenadeItems[].deto`, the film's
+// detonation of the grenade, in the packet that deletes it): a detonation of the grenade's type at its
+// own place. The film names no shooter, so the event has no actor.
+func (b *ledgerBuilder) shotGrenades() {
+	for i, it := range b.doc.GrenadeItems {
+		if it.Deto == nil {
+			continue
+		}
+		name := b.grenadeName(it.R)
+		facts := map[string]any{"of": fmt.Sprintf("grenadeItem/%d", i), "rank": it.R, "family": it.Family,
+			"holder": it.Holder, "x": it.Deto.X, "y": it.Deto.Y, "z": it.Deto.Z, "read": true, "shotOnDispenser": true}
+		if name != "" {
+			facts["type"] = name
+		}
+		d := b.add(fmt.Sprintf("detonation/item/%d", i), "detonation", it.Deto.T, nil, nil, "", facts)
+		d.Type = strings.ToLower(name)
+		d.Pos = &ledgerPos{X: it.Deto.X, Y: it.Deto.Y, Z: it.Deto.Z, From: posEvent}
 	}
 }
 
@@ -425,7 +597,7 @@ func (b *ledgerBuilder) weaponChanges() {
 		if c.K != nil {
 			facts["weaponSlot"] = *c.K
 		}
-		b.add(fmt.Sprintf("weaponChange/%d", i), "weaponChange", c.T, b.player(c.Slot), nil, b.weaponKey(c.W), facts)
+		b.add(fmt.Sprintf("weaponChange/%d", i), "weaponChange", c.T, b.player(c.Slot, c.T), nil, b.weaponKey(c.W), facts)
 	}
 }
 
@@ -435,7 +607,7 @@ func (b *ledgerBuilder) pickups() {
 		if p.Family != "" {
 			facts["family"] = p.Family
 		}
-		b.add(fmt.Sprintf("pickup/%d", i), "pickup", p.T, b.player(p.Slot), nil, b.weaponKey(p.W), facts)
+		b.add(fmt.Sprintf("pickup/%d", i), "pickup", p.T, b.player(p.Slot, p.T), nil, b.weaponKey(p.W), facts).Type = p.Family
 	}
 }
 
@@ -447,12 +619,14 @@ type ledgerContextEvent struct {
 	// victim is the kill's victim; "" for a death (its actor is the one who died).
 	victim string
 	id     string
+	// victimSlot is the life a kill without a victim xuid (a bot's) was joined to by its end.
+	victimSlot *uint32
 }
 
 // contextEvents places the context's kills and deaths on the document clock and names each
 // kill by its killer, victim and rank among that pair's kills (`kill/<killer>/<victim>/<n>`,
 // stable whatever the window).
-func (b *ledgerBuilder) contextEvents(highlights []contextJSON, offset int64) (kills, deaths, medals []ledgerContextEvent) {
+func (b *ledgerBuilder) contextEvents(highlights []contextJSON, offset int64) (kills, deaths, medals, modes []ledgerContextEvent) {
 	for _, e := range highlights {
 		ms := int64Of(e["event_time_ms"]) + offset
 		switch e["event_type"] {
@@ -461,13 +635,20 @@ func (b *ledgerBuilder) contextEvents(highlights []contextJSON, offset int64) (k
 		case "death":
 			deaths = append(deaths, ledgerContextEvent{ev: e, ms: ms, actor: textValue(e["actor_xuid"])})
 		case "medal":
-			// The web's `collectMedalEvents` keeps a medal with an actor and a name only. Its id is
-			// what both sides read as is: actor, context instant, English name.
+			// Every medal the film awarded is listed (docs/EVENT-DROPS.md, L3): one the context could
+			// not name is "unknown", never dropped. Its id is what both sides read as is: actor,
+			// context instant, English name.
 			name := textValue(e["medal_name"])
-			if actor := textValue(e["actor_xuid"]); actor != "" && name != "" {
-				id := fmt.Sprintf("medal/%s/%d/%s", actor, int64Of(e["event_time_ms"]), name)
-				medals = append(medals, ledgerContextEvent{ev: e, ms: ms, actor: actor, id: id})
+			if name == "" {
+				name = "unknown"
 			}
+			actor := textValue(e["actor_xuid"])
+			id := fmt.Sprintf("medal/%s/%d/%s", actor, int64Of(e["event_time_ms"]), name)
+			medals = append(medals, ledgerContextEvent{ev: e, ms: ms, actor: actor, id: id})
+		case "mode":
+			actor := textValue(e["actor_xuid"])
+			id := fmt.Sprintf("mode/%s/%d", actor, int64Of(e["event_time_ms"]))
+			modes = append(modes, ledgerContextEvent{ev: e, ms: ms, actor: actor, id: id})
 		}
 	}
 	sort.SliceStable(kills, func(i, j int) bool { return kills[i].ms < kills[j].ms })
@@ -477,7 +658,7 @@ func (b *ledgerBuilder) contextEvents(highlights []contextJSON, offset int64) (k
 		kills[i].id = fmt.Sprintf("kill/%s/%d", pair, rank[pair])
 		rank[pair]++
 	}
-	return kills, deaths, medals
+	return kills, deaths, medals, modes
 }
 
 // contextPlayer names a player of a context event from its own fields.
@@ -494,6 +675,21 @@ func contextPlayer(e contextJSON, prefix string) *ledgerPlayer {
 	return p
 }
 
+// killWeapon is a kill's weapon key as the context resolved it (decorateContextKills, through
+// killWeapons: a key several weapons share is named by the killer's own last shot), with the
+// weapons it may be when it could not be resolved.
+func (b *ledgerBuilder) killWeapon(k ledgerContextEvent) (key string, shared []string) {
+	key = textValue(k.ev["weapon_key"])
+	switch v := k.ev["weapon_shared"].(type) {
+	case []string:
+		shared = v
+	case []any:
+		for _, s := range v {
+			shared = append(shared, textValue(s))
+		}
+	}
+	return key, shared
+}
 func (b *ledgerBuilder) kills(kills []ledgerContextEvent) {
 	for _, k := range kills {
 		facts := map[string]any{}
@@ -502,9 +698,40 @@ func (b *ledgerBuilder) kills(kills []ledgerContextEvent) {
 				facts[field] = v
 			}
 		}
+		// How the context named the victim, when it is not the kill cause (serve_context_film.go
+		// fillKillVictims): a bot, a death highlight of the same instant, or not at all.
+		for _, field := range []string{"victim_bot", "victim_source", "victim_unread", "before_t0"} {
+			if v, ok := k.ev[field]; ok {
+				facts[field] = v
+			}
+		}
 		facts["contextMs"] = int64Of(k.ev["event_time_ms"])
-		e := ledgerEvent{ID: k.id, Kind: "kill", Frame: b.msFrame(k.ms), Ms: k.ms, Actor: contextPlayer(k.ev, "actor"), Target: contextPlayer(k.ev, "victim"), Weapon: textValue(k.ev["weapon_key"]), Facts: facts}
+		weapon, shared := b.killWeapon(k)
+		if shared != nil {
+			facts["weaponShared"] = shared
+		}
+		e := ledgerEvent{ID: k.id, Kind: "kill", Frame: b.msFrame(k.ms), Ms: k.ms, Actor: contextPlayer(k.ev, "actor"), Target: contextPlayer(k.ev, "victim"), Weapon: weapon, Facts: facts}
+		if e.Target == nil && k.victimSlot != nil {
+			// A bot victim: the life whose end the kill closes names it (deaths).
+			e.Target = b.player(*k.victimSlot, e.Frame)
+			facts["victimFrom"] = "lifeEnd"
+		}
 		b.events = append(b.events, e)
+	}
+}
+
+// modeEvents lists the film's mode highlight events (type hint 10): who, when, and their code.
+// Their meaning is not decoded (docs/EVENT-DROPS.md, L4); they are listed so that no event the
+// film's highlight chunk holds is missing from the ledger.
+func (b *ledgerBuilder) modeEvents(modes []ledgerContextEvent) {
+	for _, m := range modes {
+		facts := map[string]any{"contextMs": int64Of(m.ev["event_time_ms"])}
+		typ := "mode"
+		if v, ok := m.ev["mode_code"]; ok {
+			facts["code"] = v
+			typ = fmt.Sprintf("code%d", int64Of(v))
+		}
+		b.events = append(b.events, ledgerEvent{ID: m.id, Kind: "modeEvent", Type: typ, Frame: b.msFrame(m.ms), Ms: m.ms, Actor: contextPlayer(m.ev, "actor"), Facts: facts})
 	}
 }
 
@@ -513,7 +740,10 @@ func (b *ledgerBuilder) kills(kills []ledgerContextEvent) {
 func (b *ledgerBuilder) medals(medals, kills []ledgerContextEvent) {
 	for _, m := range medals {
 		facts := map[string]any{"contextMs": int64Of(m.ev["event_time_ms"])}
-		for _, field := range []string{"medal_name", "medal_label", "medal_description", "medal_image_url", "medal_name_id"} {
+		if textValue(m.ev["medal_name"]) == "" {
+			facts["name"] = "unknown"
+		}
+		for _, field := range []string{"medal_name", "medal_label", "medal_description", "medal_image_url", "medal_name_id", "medal_unknown", "medal_code"} {
 			if v, ok := m.ev[field]; ok {
 				facts[strings.TrimPrefix(field, "medal_")] = v
 			}
@@ -544,9 +774,21 @@ func abs64(n int64) int64 {
 }
 
 // deaths reads each life's end that is a death: a kill names its player as victim, or a context
-// death event names him, within [end - ledgerDeathBefore frames, end + ledgerDeathAfterMs]; a life
-// with no such event but a later life of the same player is a death too (cause unread). A life
-// that ends with neither is the end of the film for that player, not a death.
+// death event names him, within [end - ledgerDeathBefore frames, end + ledgerDeathAfterMs].
+//
+// No death the film records is dropped (docs/EVENT-DROPS.md, L1, L2, L5):
+//   - a life without a xuid (a bot's) ends in a death when a kill without a victim xuid (the
+//     killsource's bot victim) falls in its window: the nearest such kill names it, and the kill
+//     gets the life as its target;
+//   - a context death event that no life end claims is a death of its own, at its own instant
+//     (`facts.lifeUnmatched`);
+//   - a life with no such event but a later life of the same player is a death (cause unread) when
+//     the film's death events were not read; when they were, every death of a named player has its
+//     event, so that life end is a `lifeEnd` (a round reset), listed and not counted as a death;
+//     so is a life that ends before the match's T0 (the pre-game spawn, `facts.preGame`). A
+//     neutral death of the document in the window keeps it a death in both cases.
+//
+// A life that ends with none of these is the end of the film for that player, not a death.
 func (b *ledgerBuilder) deaths(kills, deaths []ledgerContextEvent) {
 	later := map[string]int{}
 	for _, t := range b.doc.Tracks {
@@ -558,6 +800,8 @@ func (b *ledgerBuilder) deaths(kills, deaths []ledgerContextEvent) {
 			later[t.XUID] = start
 		}
 	}
+	usedKill := make([]bool, len(kills))
+	usedDeath := make([]bool, len(deaths))
 	for i := range b.doc.Tracks {
 		t := &b.doc.Tracks[i]
 		end := t.EndFrame
@@ -565,33 +809,107 @@ func (b *ledgerBuilder) deaths(kills, deaths []ledgerContextEvent) {
 			end = t.Points[len(t.Points)-1].T
 		}
 		lo, hi := b.frameMs(end-ledgerDeathBefore), b.frameMs(end)+ledgerDeathAfterMs
-		near := func(list []ledgerContextEvent, who func(ledgerContextEvent) string) *ledgerContextEvent {
+		endMs := b.frameMs(end)
+		// near is the unused event of the list nearest the life's end within its window whose
+		// subject is `who`.
+		near := func(list []ledgerContextEvent, used []bool, who func(ledgerContextEvent) string, want string) int {
+			best, gap := -1, int64(math.MaxInt64)
 			for j := range list {
-				if t.XUID != "" && who(list[j]) == t.XUID && list[j].ms >= lo && list[j].ms <= hi {
-					return &list[j]
+				if used[j] || who(list[j]) != want || list[j].ms < lo || list[j].ms > hi {
+					continue
+				}
+				if d := abs64(list[j].ms - endMs); d < gap {
+					best, gap = j, d
 				}
 			}
-			return nil
+			return best
 		}
 		facts := map[string]any{}
 		weapon := ""
-		if k := near(kills, func(e ledgerContextEvent) string { return e.victim }); k != nil {
+		kind := "death"
+		victim := func(e ledgerContextEvent) string { return e.victim }
+		if t.XUID == "" {
+			k := near(kills, usedKill, victim, "")
+			if k < 0 {
+				continue
+			}
+			usedKill[k] = true
+			slot := t.Slot
+			kills[k].victimSlot = &slot
 			facts["cause"] = "killed"
-			facts["kill"] = k.id
-			if killer := contextPlayer(k.ev, "actor"); killer != nil {
+			facts["kill"] = kills[k].id
+			facts["victimBot"] = true
+			if killer := contextPlayer(kills[k].ev, "actor"); killer != nil {
 				facts["killer"] = killer
 			}
-			weapon = textValue(k.ev["weapon_key"])
-		} else if d := near(deaths, func(e ledgerContextEvent) string { return e.actor }); d != nil {
+			weapon, _ = b.killWeapon(kills[k])
+		} else if k := near(kills, usedKill, victim, t.XUID); k >= 0 {
+			usedKill[k] = true
+			facts["cause"] = "killed"
+			facts["kill"] = kills[k].id
+			if killer := contextPlayer(kills[k].ev, "actor"); killer != nil {
+				facts["killer"] = killer
+			}
+			weapon, _ = b.killWeapon(kills[k])
+			if d := near(deaths, usedDeath, func(e ledgerContextEvent) string { return e.actor }, t.XUID); d >= 0 {
+				usedDeath[d] = true
+			}
+		} else if d := near(deaths, usedDeath, func(e ledgerContextEvent) string { return e.actor }, t.XUID); d >= 0 {
+			usedDeath[d] = true
 			facts["cause"] = "died"
-		} else if t.XUID != "" && later[t.XUID] > end {
+		} else if later[t.XUID] > end {
 			facts["cause"] = "unread"
+			preGame := b.t0Doc != nil && endMs < *b.t0Doc
+			if (len(deaths) > 0 || preGame) && !b.neutralDeathNear(t.XUID, lo, hi) {
+				kind = "lifeEnd"
+				if preGame {
+					facts["preGame"] = true
+				}
+			}
 		} else {
 			continue
 		}
 		facts["lifeStart"] = t.StartFrame
-		b.add(fmt.Sprintf("death/%d", t.Slot), "death", end, b.player(t.Slot), nil, weapon, facts)
+		id := fmt.Sprintf("death/%d", t.Slot)
+		if kind == "lifeEnd" {
+			id = fmt.Sprintf("lifeEnd/%d", t.Slot)
+		}
+		b.add(id, kind, end, b.player(t.Slot, end), nil, weapon, facts)
 	}
+	// Every death event no life end claimed is a death at its own instant.
+	for j, d := range deaths {
+		if usedDeath[j] {
+			continue
+		}
+		facts := map[string]any{"cause": "died", "lifeUnmatched": true, "contextMs": int64Of(d.ev["event_time_ms"])}
+		for k := range kills {
+			if kills[k].victim == d.actor && kills[k].victim != "" && abs64(kills[k].ms-d.ms) <= ledgerDeathAfterMs {
+				facts["cause"] = "killed"
+				facts["kill"] = kills[k].id
+				if killer := contextPlayer(kills[k].ev, "actor"); killer != nil {
+					facts["killer"] = killer
+				}
+				break
+			}
+		}
+		b.events = append(b.events, ledgerEvent{ID: fmt.Sprintf("death/event/%s/%d", d.actor, int64Of(d.ev["event_time_ms"])),
+			Kind: "death", Frame: b.msFrame(d.ms), Ms: d.ms, Actor: contextPlayer(d.ev, "actor"), Facts: facts})
+	}
+}
+
+// neutralDeathNear says whether the document's neutral deaths (a death no one is credited with, read
+// by the decoder itself) hold one of this player within [lo, hi] doc ms: such a life end is a death
+// even when the film wrote no death highlight for it.
+func (b *ledgerBuilder) neutralDeathNear(xuid string, lo, hi int64) bool {
+	if b.doc.OriginMs == nil {
+		return false
+	}
+	for _, n := range b.doc.NeutralDeaths {
+		if ms := int64(n.FeedMs) - *b.doc.OriginMs; n.XUID == xuid && ms >= lo && ms <= hi {
+			return true
+		}
+	}
+	return false
 }
 
 // scores reads each team's score ticks (`scoreTimeline`), with the score of every team after it.

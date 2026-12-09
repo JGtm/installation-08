@@ -136,6 +136,29 @@ it('renders one list for free-for-all, not teams', () => {
   expect(reading.players.map((p) => p.xuid)).toEqual(['a', 'b'])
 })
 
+it("reads a bot's counters under its bid (the score timeline's key for a bot)", () => {
+  // A film without match stats: no sheet rows for the bot, its counters published under `bid(N.0)`.
+  const doc = testReplayDoc({
+    roster: [
+      { filmIndex: 0, xuid: 'a', name: 'Alpha', team: -1 },
+      { filmIndex: 2, xuid: '', name: '343 Colson [bot]', bot: true, bid: 'bid(5.0)', team: -1 },
+    ],
+    scoreTimeline: {
+      teams: [],
+      players: [
+        { xuid: 'a', score: series([]), kills: series([{ t: 100, v: 2 }]), deaths: series([]), assists: series([]) },
+        { xuid: 'bid(5.0)', score: series([]), kills: series([{ t: 100, v: 7 }]), deaths: series([{ t: 100, v: 3 }]), assists: series([]) },
+      ],
+    },
+  })
+  const reading = readReplayScoreboard(doc, [row({ xuid: 'a' })], 150)
+  expect(reading).not.toBeNull()
+  if (!reading) return
+  const bot = reading.players.find((p) => p.name === '343 Colson [bot]')
+  expect(bot?.counters).toEqual({ score: 0, kills: 7, deaths: 3, assists: 0 })
+  expect(reading.players[0]?.name).toBe('343 Colson [bot]') // 7 kills before 2
+})
+
 it('hides the assists column when the film records none', () => {
   const doc = testReplayDoc({
     roster: [

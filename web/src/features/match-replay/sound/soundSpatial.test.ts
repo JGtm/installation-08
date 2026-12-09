@@ -9,7 +9,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  FALLOFF_UNITS_PER_WORLD_UNIT,
   falloffGain,
+  falloffReach,
   INAUDIBLE_LEVEL,
   placeOf,
   spatialOf,
@@ -81,6 +83,29 @@ describe('falloffGain', () => {
   })
 })
 
+describe('falloffReach', () => {
+  it('is the distance where the curve goes silent, in world units', () => {
+    expect(falloffReach(RUN)).toBeCloseTo(12, 6)
+  })
+
+  it('reads the point in its own units (a unit-scaled curve is judged at its world distance)', () => {
+    // Audible at 5 world units (5 * the units per world unit), silent from 8 world units: the
+    // reach is 8, not the 5 a point judged in its own (falloff) units would give.
+    const curve: SoundFalloff = [
+      [0, 0, 4],
+      [5 * FALLOFF_UNITS_PER_WORLD_UNIT, 0, 4],
+      [8 * FALLOFF_UNITS_PER_WORLD_UNIT, -1, 4],
+      [20 * FALLOFF_UNITS_PER_WORLD_UNIT, -1, 4],
+    ]
+    expect(falloffGain(curve, 5)).toBeGreaterThan(0)
+    expect(falloffReach(curve)).toBeCloseTo(8, 6)
+  })
+
+  it('is infinity when the curve never reaches silence', () => {
+    expect(falloffReach([[0, 0, 4], [10, -0.5, 4]])).toBe(Infinity)
+  })
+})
+
 describe('spatialOf with a falloff', () => {
   it('follows the falloff, over the 3D distance when both ends have a height', () => {
     const flat = spatialOf({ ...LISTENER, z: 0 }, { x: 7, y: 0, z: 0 }, false, RUN)
@@ -92,6 +117,18 @@ describe('spatialOf with a falloff', () => {
     expect(spatialOf(LISTENER, { x: 12.5, y: 0 }, false, RUN).gain).toBe(0)
     expect(INAUDIBLE_LEVEL).toBeGreaterThan(0)
   })
+
+  it('cuts at maxRadius even where the falloff is still audible', () => {
+    // At 7 the falloff alone is audible (-12 dB, asserted above); a max radius of 5 silences it.
+    const cut = spatialOf({ ...LISTENER, z: 0 }, { x: 7, y: 0, z: 0 }, false, RUN, 5)
+    expect(cut.gain).toBe(0)
+    // Within the max radius the falloff still decides the level.
+    const inside = spatialOf({ ...LISTENER, z: 0 }, { x: 3, y: 0, z: 0 }, false, RUN, 5)
+    expect(inside.gain).toBe(falloffGain(RUN, 3))
+    // A max radius of 0 means no cap (the game data's own "no cap"), not an immediate cut.
+    const noCap = spatialOf({ ...LISTENER, z: 0 }, { x: 3, y: 0, z: 0 }, false, RUN, 0)
+    expect(noCap.gain).toBe(falloffGain(RUN, 3))
+  })
 })
 
 describe('placeOf', () => {
@@ -101,8 +138,12 @@ describe('placeOf', () => {
   })
 
   it('silences a sound that carries a falloff when there is no listener', () => {
-    expect(placeOf(null, { at: { x: 1, y: 1 }, falloff: RUN })).toEqual({ gain: 0, pan: 0 })
+    expect(placeOf(null, { at: { x: 1, y: 1 }, falloff: RUN })).toEqual({ gain: 0, pan: 0, aux: 0 }) // no reverb send either
     expect(placeOf(LISTENER, { at: { x: 7, y: 0 }, falloff: RUN })?.gain).toBeCloseTo(0.2512, 3)
+  })
+
+  it('passes maxRadius through to the cut, even when the falloff is still audible', () => {
+    expect(placeOf(LISTENER, { at: { x: 7, y: 0 }, falloff: RUN, maxRadius: 5 })?.gain).toBe(0)
   })
 
   it('places an event that carries a place, always as OTHERS (never full by the own rule)', () => {

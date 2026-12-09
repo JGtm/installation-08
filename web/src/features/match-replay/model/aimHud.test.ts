@@ -1,38 +1,59 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * aimHud.test.ts — the first-person aim shared by the live HUD and the export: the hip reticle's
- * shape per weapon family, and, at a frame, which ADS overlay is drawn and whether the hip
+ * aimHud.test.ts — the first-person aim shared by the live HUD and the export: the hip reticle (every
+ * weapon's own screen), and, at a frame, which ADS overlay is drawn and whether the hip
  * reticle stays (an overlay with its own reticle hides it past half the fade).
  */
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
-import { aimHudAt, heldModelKey, reticleBoxPx, reticleGeometry, segmentsPath } from './aimHud'
+import { aimHudAt, gameScopeAt, gameReticleAt, heldModelKey, memoGameReticle, memoGameScope, sprintAt } from './aimHud'
+import { setReticleScreens } from './reticleScreens'
 
-describe('reticleGeometry', () => {
-  it('draws each family the way the live SVG did', () => {
-    expect(reticleGeometry('default', 0, 0)).toMatchObject({ ring: 25, dot: true, ticks: [], hit: null })
-    expect(reticleGeometry('large', 0, 0)).toMatchObject({ ring: 32, dot: false })
-    expect(reticleGeometry('precision', 0, 0)).toMatchObject({ ring: 15, dot: true })
-    expect(reticleGeometry('dot', 0, 0)).toMatchObject({ ring: null, dot: true, ticks: [] })
-    const pistol = reticleGeometry('pistol', 0, 0)
-    expect(pistol.ring).toBeNull()
-    expect(segmentsPath(pistol.ticks)).toBe('M50 18L50 23 M50 77L50 82 M18 50L23 50 M77 50L82 50')
+describe('gameReticleAt: every weapon draws its own hip screen, no stand-in', () => {
+  const empty = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
+  // The template: its hit tick list and kill container, one line each.
+  const tick = { id: 'b12b25bd:49796c72c0de3b5e', order: 0, type: 'layout_container_widget', name: 'hit_tick_list', screen: 'b12b25bd', r: { prop_width: 32, prop_height: 32 } }
+  const tickLine = { id: 't:line', parent: tick.id, order: 0, type: 'vectorlinewidget', name: 'l', screen: 'b12b25bd', r: { length: 40, strokethickness: 4 } }
+  const template = { ...empty, nodes: [tick, tickLine] }
+  // A weapon screen (any family, never named in code): one ring.
+  const ring = { id: 'w:ring', order: 1, type: 'vectorarcwidget', name: 'ring', screen: 'w', r: { prop_width: 100, prop_height: 100, strokethickness: 3 } }
+  const weapon = { weap: 'c3542946', screen: 'w', aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, spec: { ...empty, nodes: [ring] } }
+  afterEach(() => setReticleScreens(null))
+
+  it('draws the screen of a weapon that was never on a seen list', () => {
+    setReticleScreens({ template, weapons: { hinf_plasma_pistol: weapon } })
+    const got = gameReticleAt('hinf_plasma_pistol', null, null, undefined)
+    expect(got?.prims.some((p) => p.kind === 'stroke')).toBe(true)
+    // The hit tick draws over it while it lives.
+    const hit = gameReticleAt('hinf_plasma_pistol', { ageMs: 10, kind: 'other' }, null, undefined)
+    expect(hit!.prims.length).toBeGreaterThan(got!.prims.length)
   })
 
-  it('marks a hit in the reticle color and a kill heavier, at the mark opacity', () => {
-    expect(reticleGeometry('circle', 0, 0.4).hit).toMatchObject({ kill: false, opacity: 0.4 })
-    expect(reticleGeometry('circle', 0.8, 0.4).hit).toMatchObject({ kill: true, opacity: 0.8 })
-    expect(segmentsPath(reticleGeometry('circle', 1, 0).hit!.segments)).toBe('M20 20L27 27 M80 20L73 27 M20 80L27 73 M80 80L73 73')
+  it('a weapon with no hip screen in the data draws no reticle, only the hit tick, and says so once', () => {
+    setReticleScreens({ template, weapons: {} })
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    expect(gameReticleAt('hinf_no_screen', null, null, undefined)?.prims).toEqual([])
+    expect(gameReticleAt('hinf_no_screen', { ageMs: 10, kind: 'other' }, null, undefined)?.prims.map((p) => p.kind)).toEqual(['fill'])
+    expect(info.mock.calls.filter((c) => String(c[0]).includes('hinf_no_screen: no hip reticle screen in the game data'))).toHaveLength(1)
+    info.mockRestore()
   })
 
-  it('sizes the box at 10 % of the height, never under 50 px', () => {
-    expect(reticleBoxPx(540)).toBe(54)
-    expect(reticleBoxPx(300)).toBe(50)
+  it('nothing before the screens are served', () => {
+    expect(gameReticleAt('hinf_plasma_pistol', null, null, undefined)).toBeNull()
+  })
+
+  it('the reticle path holds no weapon key list or class table: the screens are its only source', () => {
+    const files = ['./aimHud.ts', './reticleScreens.ts', './hud3d_logic.ts', '../ui/ReplayHud3d.tsx', '../export/exportHud.ts']
+    for (const f of files) {
+      const src = readFileSync(new URL(f, import.meta.url), 'utf8')
+      expect(src, f).not.toMatch(/['"`]hinf_/)
+      expect(src, f).not.toMatch(/reticleShape|reticleGeometry|GAME_RETICLE_SEEN|weaponClassOfKey|drawnReticle/)
+    }
   })
 })
-
 describe('heldModelKey', () => {
   it('is the first eight hex digits, lowercase, without the prefix', () => {
     expect(heldModelKey('0x0A1992BC42C9679F')).toBe('0a1992bc')
@@ -49,45 +70,138 @@ function zoomDoc(level: number): ReplayDocumentReady {
 }
 
 describe('aimHudAt', () => {
-  it('S7 scoped: its own overlay at the zoom level, the hip reticle hidden', () => {
-    const aim = aimHudAt(zoomDoc(2), 'A', 50, '0a1992bc', 'hinf_s7_sniper', null)
-    expect(aim.ads?.design).toBe('s7')
-    expect(aim.adsLevel).toBe(1)
+  it('without the HUD set: the zoom, no ADS overlay, the hip reticle at full size', () => {
+    const aim = aimHudAt(zoomDoc(2), 'A', 50, 'hinf_s7_sniper', null)
     expect(aim.zoom.amount).toBe(1)
-    expect(aim.reticleShown).toBe(false)
-  })
-
-  it('at the hip: no overlay, the hip reticle at full size', () => {
-    const aim = aimHudAt(zoomDoc(0), 'A', 50, '0a1992bc', 'hinf_s7_sniper', null)
-    expect(aim.ads).toBeNull()
+    expect(aim.gameScope).toBe(false)
     expect(aim.reticleShown).toBe(true)
-    expect(aim.reticleScale).toBe(1)
+  })
+})
+
+describe('the game scope screen', () => {
+  const empty = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
+  const quad = { id: 's:q', parent: 's:root', order: 0, type: 'fui_textured_quad_widget', name: 'q', screen: 's', r: { prop_width: 10, prop_height: 10 }, t: { prop_bitmap_reference: 'bitm:0000beef' } }
+  const root = { id: 's:root', order: 0, type: 'layout_container_widget', name: 'root', screen: 's', r: { prop_width: 3840, prop_height: 2160 } }
+  const weapon = { weap: '0a1992bc', screen: 'h', aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, spec: empty, scope: 'sc', mags: [5, 10], magazine: 4 }
+  afterEach(() => setReticleScreens(null))
+
+  it("is the only ADS overlay: drawn whenever the weapon's sight names one, over the hip reticle", () => {
+    setReticleScreens({ template: empty, weapons: { hinf_s7_sniper: weapon }, scopes: { sc: { ...empty, nodes: [root, quad] } } })
+    const zoomed = aimHudAt(zoomDoc(2), 'A', 50, 'hinf_s7_sniper', null)
+    expect(zoomed.gameScope).toBe(true)
+    expect(zoomed.reticleShown).toBe(true)
+    expect(gameScopeAt('hinf_s7_sniper', zoomed.zoom, 4)?.map((p) => p.kind === 'image' && p.bitmap)).toEqual(['0000beef'])
+    // At the hip nothing is drawn.
+    const hip = aimHudAt(zoomDoc(0), 'A', 50, 'hinf_s7_sniper', null)
+    expect(hip.gameScope).toBe(false)
+    expect(gameScopeAt('hinf_s7_sniper', hip.zoom, 4)).toBeNull()
+    // A weapon whose sight names no screen draws none.
+    expect(aimHudAt(zoomDoc(1), 'A', 50, 'hinf_energy_sword', null).gameScope).toBe(false)
+  })
+})
+
+describe('memoGameScope and memoGameReticle (the live HUD repaints its canvases only on a change)', () => {
+  const empty = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
+  const quad = { id: 's:q', parent: 's:root', order: 0, type: 'fui_textured_quad_widget', name: 'q', screen: 's', r: { prop_width: 10, prop_height: 10 }, t: { prop_bitmap_reference: 'bitm:0000beef' } }
+  const root = { id: 's:root', order: 0, type: 'layout_container_widget', name: 'root', screen: 's', r: { prop_width: 3840, prop_height: 2160 } }
+  const weapon = { weap: '0a1992bc', screen: 'h', aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, spec: empty, scope: 'sc', mags: [5, 10], magazine: 4 }
+  const serve = () => setReticleScreens({ template: empty, weapons: { hinf_s7_sniper: weapon }, scopes: { sc: { ...empty, nodes: [root, quad] } } })
+  afterEach(() => setReticleScreens(null))
+
+  it('hands back the same scope primitives for an unchanged zoom and magazine, new ones on a change', () => {
+    serve()
+    const at = memoGameScope()
+    const zoom = aimHudAt(zoomDoc(2), 'A', 50, 'hinf_s7_sniper', null).zoom
+    const first = at('hinf_s7_sniper', zoom, 4)
+    expect(first).not.toBeNull()
+    expect(at('hinf_s7_sniper', { ...zoom }, 4)).toBe(first)
+    expect(at('hinf_s7_sniper', zoom, 3)).not.toBe(first)
+    const mid = at('hinf_s7_sniper', { ...zoom, amount: 0.5 }, 3)
+    expect(mid).not.toBe(first)
+    expect(at('hinf_s7_sniper', { ...zoom, amount: 0.5 }, 3)).toBe(mid)
+    // A replaced HUD set file is a new screen: read again.
+    serve()
+    expect(at('hinf_s7_sniper', { ...zoom, amount: 0.5 }, 3)).not.toBe(mid)
   })
 
-  it('smart link zoomed: the cyan frame, and the hip reticle stays, 30 % smaller', () => {
-    const aim = aimHudAt(zoomDoc(1), 'A', 50, undefined, 'hinf_ma40_ar', null)
-    expect(aim.ads?.design).toBe('smartLink')
-    expect(aim.reticleShown).toBe(true)
-    expect(aim.reticleScale).toBeCloseTo(0.7)
+  it('hands back the same reticle for equal inputs, a new one while a hit tick ages or the tint changes', () => {
+    serve()
+    const at = memoGameReticle()
+    const first = at('hinf_s7_sniper', null, null, [1, 1, 0, 0], { thickness: 0.5, opacity: 1 })
+    expect(first).not.toBeNull()
+    expect(at('hinf_s7_sniper', null, null, [1, 1, 0, 0], { thickness: 0.5, opacity: 1 })).toBe(first)
+    expect(at('hinf_s7_sniper', null, null, [1, 0, 1, 0], { thickness: 0.5, opacity: 1 })).not.toBe(first)
+    const hit = at('hinf_s7_sniper', { ageMs: 10, kind: 'other' as const }, null, undefined, undefined)
+    expect(at('hinf_s7_sniper', { ageMs: 10, kind: 'other' as const }, null, undefined, undefined)).toBe(hit)
+    expect(at('hinf_s7_sniper', { ageMs: 43, kind: 'other' as const }, null, undefined, undefined)).not.toBe(hit)
+    expect(at('hinf_s7_sniper', null, { ageMs: 43 }, undefined, undefined)).not.toBe(hit)
+  })
+})
+// The sprint state comes from the film's sprint stances (`doc.stances` kind `sprint`) of the player's lives.
+describe('sprintAt', () => {
+  const doc = {
+    frameIntervalMs: 1000 / 30,
+    tracks: [
+      { xuid: 'me', slot: 3, startFrame: 0, endFrame: 300, points: [] },
+      { xuid: 'other', slot: 4, startFrame: 0, endFrame: 300, points: [] },
+    ],
+    stances: [
+      { kind: 'sprint', slot: 3, t0: 30, t1: 89 },
+      { kind: 'sprint', slot: 3, t0: 150, t1: 179 },
+      { kind: 'crouch', slot: 3, t0: 0, t1: 300 },
+      { kind: 'sprint', slot: 4, t0: 0, t1: 300 },
+    ],
+  } as unknown as ReplayDocumentReady
+
+  // A slot is a biped, not a player: the engine reassigns it on every respawn, so an OLD slot a
+  // player once had tells nothing about a later life, even one of the SAME xuid in a different
+  // slot. The frame being asked about must only ever see the stances of the ONE life (slot) whose
+  // own window covers it.
+  const livesDoc = {
+    frameIntervalMs: 1000 / 30,
+    tracks: [
+      // The player's first life: slot 10, frames 0..100. It sprinted the whole time.
+      { xuid: 'me', slot: 10, startFrame: 0, endFrame: 100, points: [] },
+      // The player's SECOND life, a respawn: a new slot (20), frames 200..300, which never
+      // sprinted. A frame in this life must never see the first life's (slot 10) sprint stance.
+      { xuid: 'me', slot: 20, startFrame: 200, endFrame: 300, points: [] },
+    ],
+    stances: [
+      { kind: 'sprint', slot: 10, t0: 0, t1: 100 },
+    ],
+  } as unknown as ReplayDocumentReady
+
+  it('never leaks an old life\'s sprint stance into a later life of the same xuid in a different slot', () => {
+    // Frame 50 falls inside the first life (slot 10, 0..100): sprinting, from the stance that life owns.
+    expect(sprintAt(livesDoc, 'me', 50)).toMatchObject({ on: true })
+    // Frame 250 falls inside the SECOND life (slot 20): it has no sprint stance of its own, so the
+    // first life's (slot 10) must not leak in, even though both lives belong to the same xuid.
+    expect(sprintAt(livesDoc, 'me', 250)).toBeUndefined()
   })
 
-  it('selects each weapon its own overlay, by label or by model key', () => {
-    const design = (model: string | undefined, label: string | undefined) => aimHudAt(zoomDoc(1), 'A', 50, model, label, null).ads?.design ?? null
-    expect(design(undefined, 'hinf_skewer')).toBe('skewer')
-    expect(design(undefined, 'hinf_bandit')).toBe('bandit')
-    expect(design(undefined, 'hinf_vestige_carbine')).toBe('vestige')
-    expect(design('1a22fee6', undefined)).toBe('shock')
-    // A weapon nobody captured, not scoped: no overlay, its hip reticle only.
-    expect(design(undefined, 'hinf_unknown')).toBeNull()
+  it('is absent before the first sprint and for another player', () => {
+    expect(sprintAt(doc, 'me', 10)).toBeUndefined()
+    expect(sprintAt(doc, 'nobody', 100)).toBeUndefined()
   })
 
-  it('fading out: the overlay keeps the level it left, the hip reticle returns below half the fade', () => {
-    // The zoom leaves at frame 100; the fade lasts 120 ms = 6 frames.
-    const early = aimHudAt(zoomDoc(2), 'A', 101, '0a1992bc', 'hinf_s7_sniper', null)
-    expect(early.ads?.design).toBe('s7')
-    expect(early.adsLevel).toBe(1)
-    const late = aimHudAt(zoomDoc(2), 'A', 105, '0a1992bc', 'hinf_s7_sniper', null)
-    expect(late.zoom.amount).toBeLessThan(0.5)
-    expect(late.reticleShown).toBe(true)
+  it('is on inside a sprint, aged from its start; the first sprint has no prior state', () => {
+    const s = sprintAt(doc, 'me', 45)!
+    expect(s.on).toBe(true)
+    expect(s.ageMs).toBeCloseTo(500, 5)
+    expect(s.priorMs).toBeUndefined()
+  })
+
+  it('is off after it ends (t1 is the last sprint frame), aged from the end, the sprint as prior', () => {
+    expect(sprintAt(doc, 'me', 89)!.on).toBe(true)
+    const s = sprintAt(doc, 'me', 105)!
+    expect(s.on).toBe(false)
+    expect(s.ageMs).toBeCloseTo(500, 5)
+    expect(s.priorMs).toBeCloseTo(2000, 5)
+  })
+
+  it('a second sprint takes the time since the first as its prior', () => {
+    const s = sprintAt(doc, 'me', 150)!
+    expect(s).toMatchObject({ on: true, ageMs: 0 })
+    expect(s.priorMs).toBeCloseTo(2000, 5)
   })
 })

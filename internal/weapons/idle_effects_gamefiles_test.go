@@ -99,6 +99,27 @@ func TestShockIdleEffectFromGame(t *testing.T) {
 			t.Fatalf("shell vertex %d x = %v", v, x)
 		}
 	}
+	// The emitter flags (+0x78), which himap does not read, from the Library's reader: 0 on all twelve
+	// (read 2026-12-01), so the cylinders take their own direction (no override, 0x08).
+	for i, s := range e.Systems {
+		if s.Emitter.EmitterFlags != 0 {
+			t.Errorf("system %d particle %s emitter flags %#x, read 0", i, s.Particle, s.Emitter.EmitterFlags)
+		}
+	}
+	// The blue housing glow: the effect's two cheap lights, at the attachment's marker.
+	if len(e.Lights) != 2 || e.Lights[0].Light != "c789d886" || e.Lights[0].Camera != 1 || e.Lights[1].Light != "0876765a" || e.Lights[1].Camera != 2 {
+		t.Errorf("lights %+v", e.Lights)
+	}
+	for _, l := range e.Lights {
+		t.Logf("light %s location %q marker %q radius %+v intensity %+v colors %v", l.Light, l.Location, e.Marker, l.Radius.Function, l.Intensity.Function, l.Color.Colors)
+		loc := l.Location
+		if loc == "" {
+			loc = e.Marker
+		}
+		if len(e.Markers[loc]) == 0 {
+			t.Errorf("light %s: no marker %q on the model", l.Light, loc)
+		}
+	}
 	for _, name := range []string{"fx-a119e9dd.png", "fx-399302ae.png", "fx-028aa998.png", "fx-0b5c7ffc.png", "fx-2178e580.png", "fx-b5c0b591.png",
 		"fx-1338bc59.bin", "fx-1ed87b61.bin"} {
 		if !EffectFile(name) {

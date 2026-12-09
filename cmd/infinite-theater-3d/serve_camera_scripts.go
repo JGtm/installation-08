@@ -169,8 +169,8 @@ func (h serverHandlers) handleCameraScriptPut(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var version float64
-	if err := json.Unmarshal(doc["version"], &version); err != nil || version != 1 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_script", "reason": "version must be 1"})
+	if err := json.Unmarshal(doc["version"], &version); err != nil || (version != 1 && version != 2) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_script", "reason": "version must be 1 or 2"})
 		return
 	}
 	var matchID string
@@ -229,6 +229,10 @@ func (h serverHandlers) handleCameraScriptDelete(w http.ResponseWriter, r *http.
 	path, err := h.root.MatchCameraScriptPath(r.PathValue("id"), name)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_name"})
+		return
+	}
+	if err := h.root.GuardWrite(path); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
 	if err := os.Remove(path); err != nil {

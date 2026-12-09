@@ -17,12 +17,15 @@
  */
 import * as THREE from 'three'
 
-import { IMAGE_LIBEREE, LayeredAtlas, mergedMaterial } from './layeredArrays3d'
-import { layeredComposition, usesMaskSet, UV_NAMES, type LayeredComposition } from './layeredMaterial'
+import { meterGlowOf } from './emitterMeter3d'
+import { meshReflectionProbe } from './gameReflections3d'
+import { IMAGE_LIBEREE, LayeredAtlas, mergedCutDepth, mergedMaterial } from './layeredArrays3d'
+import { DETAIL_LAYER, familyOf, layeredComposition, layerUvSelectors, ownProgram, usesMaskSet, UV_NAMES, type ControlUV2Info, type LayeredComposition, type MacroControlInfo, type WetInfo } from './layeredMaterial'
 import {
-  MASK_SLOT, ROW_TEXELS, WEBGL2_LIMITS, assignVertexRows, colorSlot, controlSlot, foldMaskSets, normalSlot, packRow, planArrays,
-  type ArrayLimits, type Slot, type TextureFacts,
+  CLIP_TEXEL, COH_SLOT, CTL_UV2_SLOT, GLOW_TEXEL, MACRO_CTL_SLOT, MASK_SLOT, METER_GLOW_TEXEL, ROW_TEXELS, SLOT_COUNT, WEBGL2_LIMITS, WET_HEIGHT_SLOT, WET_MASK_SLOT, WET_NORMAL_SLOT, assignVertexRows, colorSlot, controlSlot, foldMaskSets, normalSlot, packRow, planArrays, roleArrays,
+  type ArrayLimits, type ClipRow, type CohRow, type ControlUV2Row, type MacroControlRow, type Slot, type TextureFacts, type WetRow,
 } from './layeredPlan3d'
+import { NEAREST_SLOT } from './probeAtlas3d'
 
 /**
  * Comparison switch for the merge (read only by `loadMapModel`): false, the map keeps one
@@ -58,12 +61,58 @@ interface Row {
   composition: LayeredComposition
   slots: (THREE.Texture | null)[]
   glow: [number, number, number]
+  /**
+   * The probe atlas slot the row's surfaces read (`LAYERED_PROBE_SLOT`): the level's own probe
+   * index (`meshReflectionProbe`, game data: the atlas puts the level probes first, so the index
+   * is the slot whatever the film), NEAREST_SLOT without one (the fragment picks the captured probe).
+   */
+  probeSlot: number
+  /** The cutout (CLIP_TEXEL): the classic material's alphaTest and its source; undefined uncut. */
+  clip?: ClipRow
+  /** The surfaces' exposure-meter factor (emitterMeter3d), METER_GLOW_TEXEL's spare channel. */
+  meterGlow: number
 }
 
 interface Member {
   mesh: THREE.Mesh
   classic: THREE.MeshStandardMaterial
   row: number
+}
+
+/** wetRowOf: the wetness layer's row constants from the GLB's `mouille` (ad1c73c1's defaults where a field is missing). */
+export function wetRowOf(w: WetInfo | undefined): WetRow | undefined {
+  if (!w) return undefined
+  return {
+    decalage: w.decalage, precedente: w.precedente, contraste: w.contraste,
+    flaqueDecalage: w.flaqueDecalage, flaqueContraste: w.flaqueContraste,
+    intensiteNormale: w.intensiteNormale ?? 0.5, normaleUV: w.normaleUV ?? 4,
+    maskXform: [...(w.masqueEchelle ?? [1, 1]), ...(w.masqueDecalage ?? [0, 0])] as [number, number, number, number],
+    normalXform: [...(w.normaleEchelle ?? [1, 1]), ...(w.normaleDecalage ?? [0, 0])] as [number, number, number, number],
+    teinte: w.teinte ?? [1, 1, 1], defilement: w.defilement ?? [0, 0],
+    echelleHauteur: w.rohg !== undefined ? (w.echelleHauteur ?? 0) : 0,
+    heightXform: [...(w.rohgEchelle ?? [1, 1]), ...(w.rohgDecalage ?? [0, 0])] as [number, number, number, number],
+  }
+}
+
+/** controlUV2RowOf: the base layer's second control map's row constants from the GLB's `controleUV2`. */
+export function controlUV2RowOf(c: ControlUV2Info | undefined): ControlUV2Row | undefined {
+  if (!c) return undefined
+  return {
+    decalageHauteur: c.decalageHauteur ?? 0,
+    xform: [...(c.echelle ?? [1, 1]), ...(c.decalage ?? [0, 0])] as [number, number, number, number],
+    indice: c.indice === true,
+    canaux: c.canaux,
+  }
+}
+
+/** macroControlRowOf: the macro control map's row constants from the GLB's `macroControle`. */
+export function macroControlRowOf(c: MacroControlInfo | undefined): MacroControlRow | undefined {
+  if (!c) return undefined
+  return {
+    xform: [...(c.echelle ?? [1, 1]), ...(c.decalage ?? [0, 0])] as [number, number, number, number],
+    k: [c.rugosite, c.occlusion, c.metal],
+    canaux: c.canaux,
+  }
 }
 
 function slotsOf(c: LayeredComposition): (THREE.Texture | null)[] {
@@ -73,11 +122,44 @@ function slotsOf(c: LayeredComposition): (THREE.Texture | null)[] {
     slots[normalSlot(k)] = c.normals[k] ?? null
     slots[controlSlot(k)] = c.controls[k] ?? null
   })
+  if (c.detail) {
+    slots[colorSlot(DETAIL_LAYER)] = c.detailMap
+    slots[normalSlot(DETAIL_LAYER)] = c.detailNormal
+    slots[controlSlot(DETAIL_LAYER)] = c.detailControl
+  } else if (c.baseNormal) {
+    // A Forge style material's own normal map (normaleBase) rides the detail block's normal slot,
+    // which its row never draws (no detail color map): a normal-role map like the layers' own, read
+    // on the mask's coordinates by the merged shader's forge chain (layeredArrays3d's layered()).
+    slots[normalSlot(DETAIL_LAYER)] = c.baseNormal
+  }
   slots[MASK_SLOT] = c.mask
-  return Array.from({ length: MASK_SLOT + 1 }, (_, i) => slots[i] ?? null)
+  slots[COH_SLOT] = c.coh
+  slots[WET_MASK_SLOT] = c.wetMask
+  slots[WET_NORMAL_SLOT] = c.wetNormal
+  slots[CTL_UV2_SLOT] = c.controlUV2
+  slots[MACRO_CTL_SLOT] = c.macroControl ?? null
+  slots[WET_HEIGHT_SLOT] = c.wetHeight ?? null
+  return Array.from({ length: SLOT_COUNT }, (_, i) => slots[i] ?? null)
 }
 
-/** collect: the surfaces to merge (opaque layered material, indexed) and their distinct compositions. */
+/**
+ * clipOf: a cut layered material's row clip (its alphaTest, on the style mask's alpha with
+ * `decoupeMasque`, else on the first layer's color map's), undefined uncut; null when the map
+ * the cut reads is missing (the material keeps its own drawing).
+ */
+function clipOf(classic: THREE.MeshStandardMaterial, c: LayeredComposition): ClipRow | undefined | null {
+  if (!(classic.alphaTest > 0)) return undefined
+  const masque = c.mask !== null && c.info.decoupeMasque === true
+  if (!(masque ? c.mask : c.maps[0])) return null
+  return { seuil: classic.alphaTest, masque }
+}
+
+/**
+ * collect: the surfaces to merge (opaque layered material, indexed, cut or not) and their
+ * distinct compositions. A cut material (glTF MASK: Streets' torn posters, foliage atlases) merges
+ * with its clip in its row: until 2026-11-30 it kept its own material, and that per-material draw
+ * lost the torn posters' color live (Streets, mat_df7b57de) where the merged draw had kept it.
+ */
 function collect(meshes: readonly THREE.Mesh[]): { rows: Row[]; members: Member[] } {
   const rows: Row[] = []
   const bySignature = new Map<string, number>()
@@ -86,15 +168,26 @@ function collect(meshes: readonly THREE.Mesh[]): { rows: Row[]; members: Member[
     const classic = mesh.material
     if (Array.isArray(classic) || !(classic instanceof THREE.MeshStandardMaterial)) continue
     const composition = layeredComposition(classic)
-    if (!composition || classic.transparent || classic.alphaTest > 0 || !mesh.geometry.index) continue
+    if (!composition || classic.transparent || !mesh.geometry.index) continue
+    // A terrain (texture bombing, the height blend between layers) keeps its own small program:
+    // drawn through the merged one's dynamic array reads, it compiled for 91 s and lost the WebGL
+    // context on Live Fire (2026-12-01, BuildFormat 100).
+    if (ownProgram(composition.info)) continue
+    const clip = clipOf(classic, composition)
+    if (clip === null) continue
     const e = classic.emissive
     const glow: [number, number, number] = [e.r * classic.emissiveIntensity, e.g * classic.emissiveIntensity, e.b * classic.emissiveIntensity]
-    const signature = `${glow.join(',')}|${JSON.stringify(composition.info)}`
+    // Keyed by the level probe too: one merged material then serves every probe (its slot is in
+    // the row), and the layered batch stops splitting surfaces by probe (2026-11-29: Streets'
+    // structure drew 144 surfaces over 142 materials, all level probes, on shared buffers).
+    const probeSlot = meshReflectionProbe(mesh) ?? NEAREST_SLOT
+    const meterGlow = meterGlowOf(classic)
+    const signature = `${glow.join(',')}|m${meterGlow}|${JSON.stringify(composition.info)}|p${probeSlot}|${clip ? `c${clip.seuil}:${clip.masque}` : ''}`
     let row = bySignature.get(signature)
     if (row === undefined) {
       row = rows.length
       bySignature.set(signature, row)
-      rows.push({ composition, slots: slotsOf(composition), glow })
+      rows.push({ composition, slots: slotsOf(composition), glow, probeSlot, clip, meterGlow })
     }
     members.push({ mesh, classic, row })
   }
@@ -190,6 +283,7 @@ function assignMaterials(members: readonly Member[], rows: readonly Row[], atlas
     fold.set(position, foldMaskSets(members.filter((o) => o.mesh.geometry.getAttribute('position') === position).map(setsOf)))
   }
   const materials = new Map<string, THREE.MeshStandardMaterial>()
+  let depth: THREE.MeshDepthMaterial | undefined
   for (const m of members) {
     const g = m.mesh.geometry
     const { layer } = setsOf(m)
@@ -200,12 +294,57 @@ function assignMaterials(members: readonly Member[], rows: readonly Row[], atlas
       g.setAttribute('cMacro', macro)
       mask = folded
     }
-    const key = `${m.classic.side}|${layer}|${mask ?? '-'}`
+    // A cut row draws with a cut material of its own (alpha-tested, `mergedMaterial`'s `cut`), so
+    // the uncut surfaces keep a program without a discard; its shadow cuts the same holes. The
+    // classic's shading too (placeMaterial's smooth twin on a geometry with normals): a smooth
+    // merged material is never shared with a surface whose geometry carries no normals.
+    const cut = rows[m.row].clip !== undefined
+    const faceted = m.classic.flatShading ? 'f' : 's'
+    const key = `${m.classic.side}|${layer}|${mask ?? '-'}|${faceted}|${cut ? 'cut' : ''}`
     let material = materials.get(key)
-    if (!material) materials.set(key, (material = mergedMaterial(m.classic, atlas)))
+    if (!material) materials.set(key, (material = mergedMaterial(m.classic, atlas, cut)))
     m.mesh.material = material
+    // In place of the classic material's (`layeredCutDepth`), whose maps the arrays now hold.
+    if (cut) m.mesh.customDepthMaterial = (depth ??= mergedCutDepth(atlas))
+  }
+  if (depth) {
+    // Released with the first cut merged material.
+    const owner = [...materials.values()].find((x) => x.alphaTest > 0)
+    owner?.addEventListener('dispose', () => depth?.dispose())
   }
   return [...materials.values()]
+}
+
+declare global {
+  interface Window {
+    /** The merged layered rows (`cRow`): each row's source materials and its layers' kinds and maps, names only (`theater.mjs pick`). */
+    __it3dLayerRows?: LayerRowSource[]
+  }
+}
+
+/** One merged row's sources: the glTF material names (`mat_<id>`) and per layer its kind, map name and uv transform. */
+export interface LayerRowSource {
+  materials: string[]
+  layers: string[]
+}
+
+/** layerRowTable: per packed row (the `cRow` value), the names of what it came from. Names and numbers only. */
+export function layerRowTable(merged: readonly { classic: THREE.Material; row: number }[], rowOf: readonly number[], rows: readonly { composition: LayeredComposition }[], count: number): LayerRowSource[] {
+  const table: LayerRowSource[] = Array.from({ length: count }, () => ({ materials: [], layers: [] }))
+  const seen = new Set<number>()
+  for (const m of merged) {
+    const i = rowOf[m.row]
+    if (i < 0 || i >= count) continue
+    const name = m.classic.name || m.classic.uuid
+    if (!table[i].materials.includes(name) && table[i].materials.length < 8) table[i].materials.push(name)
+    if (seen.has(i)) continue
+    seen.add(i)
+    const c = rows[m.row].composition
+    table[i].layers = c.layers.map((l, k) => {
+      return `${l.sorte} ${c.maps[k]?.name || '(unnamed)'} scale ${l.echelle?.join(',') ?? '1,1'} offset ${l.decalage?.join(',') ?? '0,0'} uv set ${l.jeu ?? c.info.jeuCouches}`
+    })
+  }
+  return table
 }
 
 /** texturesOf: the textures a material holds (fields and the layers' maps). */
@@ -221,10 +360,12 @@ function texturesOf(m: THREE.Material): THREE.Texture[] {
  * closes the image, not here, since the first render still reads it.
  */
 function retire(replaced: ReadonlySet<THREE.Material>, owned: THREE.Material[], all: readonly THREE.Mesh[]): number {
-  const still = new Set(all.map((m) => m.material))
+  const still = new Set(all.flatMap((m) => [m.material].flat()))
   const gone = [...replaced].filter((m) => !still.has(m))
   const goneSet = new Set<THREE.Material>(gone)
-  const kept = new Set(owned.filter((m) => !goneSet.has(m)).flatMap(texturesOf))
+  // A map stays while any material still drawn holds it, owned or not: a plant's plain material
+  // shares the merged surfaces' maps (Aquarius, 2026-12-05).
+  const kept = new Set([...owned.filter((m) => !goneSet.has(m)), ...still].flatMap(texturesOf))
   for (const t of new Set(gone.flatMap(texturesOf))) if (!kept.has(t)) {
     t.userData[IMAGE_LIBEREE] = true
     t.dispose()
@@ -252,13 +393,28 @@ export function convertLayered(drawn: readonly THREE.Mesh[], all: readonly THREE
   if (plan.accepted.length === 0) return null
   const rowOf: number[] = rows.map(() => -1)
   const data = new Float32Array(plan.accepted.length * ROW_TEXELS * 4)
+  const packedSlots: Slot[][] = []
   plan.accepted.forEach((r, i) => {
     rowOf[r] = i
     const slots: Slot[] = rows[r].slots.map((t) => (t ? (plan.slotOf.get(t) ?? null) : null))
-    data.set(packRow(rows[r].composition.layers, slots, rows[r].glow), i * ROW_TEXELS * 4)
+    packedSlots.push(slots)
+    const hn = rows[r].composition.info.hauteurNiveau
+    const xform = [...(hn?.echelle ?? [1, 1]), ...(hn?.decalage ?? [0, 0])] as [number, number, number, number]
+    const baseBlue = rows[r].composition.layers[0]?.sorte === 'couleur'
+    const coh: CohRow | undefined = hn ? { coh: hn.coh, variante: hn.variante === 'macro' ? 2 : 1, h0s: hn.hauteur ?? 1, ni0: hn.intensiteNormale ?? 1, xform, baseBlue } : undefined
+    const c = rows[r].composition
+    data.set(packRow(c.layers, slots, rows[r].glow, c.detail, coh, wetRowOf(c.info.mouille), controlUV2RowOf(c.layers[0]?.controleUV2), familyOf(c.info), rows[r].clip, macroControlRowOf(c.info.macroControle), layerUvSelectors(c.info)), i * ROW_TEXELS * 4)
+    // The glow texel's spare channel: the surfaces' probe slot (`LAYERED_PROBE_SLOT`).
+    data[i * ROW_TEXELS * 4 + GLOW_TEXEL * 4 + 3] = rows[r].probeSlot
+    // The coh base texel's spare channel: the surfaces' exposure-meter factor (emitterMeter3d).
+    data[i * ROW_TEXELS * 4 + METER_GLOW_TEXEL * 4 + 3] = rows[r].meterGlow
+    // The clip texel's spare .z: the layers follow the object's stretch (stretchLayers).
+    data[i * ROW_TEXELS * 4 + CLIP_TEXEL * 4 + 2] = c.info.etirementObjet ? 1 : 0
   })
-  const atlas = new LayeredAtlas(plan.arrays, data, plan.accepted.length)
+  // Each kind of read chooses only among the arrays its maps live in (fragmentHead's roleSampling).
+  const atlas = new LayeredAtlas(plan.arrays, data, plan.accepted.length, roleArrays(packedSlots))
   const merged = members.filter((m) => rowOf[m.row] >= 0)
+  if (typeof window !== 'undefined') window.__it3dLayerRows = layerRowTable(merged, rowOf, rows, plan.accepted.length)
   const duplicated = applyVertexRows(merged, rowOf, all)
   const materials = assignMaterials(merged, rows, atlas)
   const replaced = retire(new Set(merged.map((m) => m.classic)), owned, all)

@@ -5,7 +5,12 @@ import * as THREE from 'three'
 import type { Dress, SpartanArmory } from './armory3d'
 import type { Coat } from './armorCoat3d'
 import type { RigPreparation3d } from './rigPreparation3d'
-import { RigPaint3d } from './rigPaint3d'
+import { bakedRigCopy, needsBakedCopy, RigPaint3d } from './rigPaint3d'
+import { packAtlas } from './bakedLight'
+import { BakedLight, bakedLightOf, CVW_FIRST_PERSON, cvwFlagsOf } from './bakedLightShader'
+import { CamouflageRig3d } from './camouflageRig3d'
+import { clearLateCompiler, setLateCompiler } from './compileReady3d'
+import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
@@ -54,6 +59,140 @@ function paintFor(_root: THREE.Object3D, armory: SpartanArmory, preparation: Rig
     weaponKeyFor,
   })
 }
+
+/** A map's baked light with no regions (enough to graft). */
+function bakedLight(): BakedLight {
+  return new BakedLight([], packAtlas([]), Math.PI)
+}
+
+describe('the rig parts the paint does not cover take the baked light', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('needsBakedCopy: a lit standard material without its own baked graft; never a glow, a basic material or a baked one', () => {
+    expect(needsBakedCopy(new THREE.MeshStandardMaterial())).toBe(true)
+    expect(needsBakedCopy(new THREE.MeshPhysicalMaterial())).toBe(true)
+    const textured = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })
+    expect(needsBakedCopy(textured)).toBe(true)
+    const energy = new THREE.MeshStandardMaterial()
+    energy.userData.energy = {}
+    expect(needsBakedCopy(energy)).toBe(false)
+    expect(needsBakedCopy(new THREE.MeshBasicMaterial())).toBe(false)
+    const grafted = new THREE.MeshStandardMaterial()
+    const light = bakedLight()
+    light.apply(grafted)
+    expect(needsBakedCopy(grafted)).toBe(false)
+    light.dispose()
+  })
+
+  it('bakedRigCopy keeps the original\'s look and hooks, adds the baked graft and the first-person CVW bits', () => {
+    const original = new THREE.MeshStandardMaterial({ map: new THREE.Texture(), roughness: 0.37 })
+    original.customProgramCacheKey = () => 'own-key'
+    const light = bakedLight()
+    const copy = bakedRigCopy(original, light)
+    expect(copy).not.toBe(original)
+    expect(copy.map).toBe(original.map)
+    expect(copy.roughness).toBe(0.37)
+    expect(bakedLightOf(copy)).toBe(light)
+    expect(bakedLightOf(original)).toBeNull()
+    expect(cvwFlagsOf(copy)).toBe(CVW_FIRST_PERSON)
+    expect(copy.customProgramCacheKey()).toMatch(/^own-key\|baked-/)
+    light.dispose()
+  })
+
+  it('with no outfit, every part gets its baked copy, linked before it goes on (the shown material kept meanwhile)', async () => {
+    const { root, material } = armRig()
+    const textured = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })
+    const texturedMesh = new THREE.Mesh(new THREE.BoxGeometry(), textured)
+    root.add(texturedMesh)
+    const light = bakedLight()
+    const links: Array<() => void> = []
+    const compiled: THREE.Material[][] = []
+    const compiler = (object: THREE.Object3D) => {
+      const seen: THREE.Material[] = []
+      object.traverse((o) => { if (o instanceof THREE.Mesh) seen.push(o.material as THREE.Material) })
+      compiled.push(seen)
+      return new Promise<void>((r) => links.push(r))
+    }
+    let loadDone = false
+    const gate = { track: (p: Promise<unknown>) => { void p.then(() => { loadDone = true }); return p } }
+    setLateCompiler(compiler)
+    try {
+      const paint = new RigPaint3d({ xuid: () => '1', armory: () => armoryFor(null).armory, preparation: preparationFor(null), weaponKeyFor: () => null, baked: light, gate } as unknown as ConstructorParameters<typeof RigPaint3d>[0])
+      paint.refresh('rig1', root)
+      const mesh = root.children[0] as THREE.Mesh
+      // Compiled with the baked copies, then the shown materials put back while they link.
+      expect(compiled).toHaveLength(1)
+      const [armCopy, texturedCopy] = compiled[0]
+      for (const copy of [armCopy, texturedCopy]) {
+        expect(bakedLightOf(copy)).toBe(light)
+        expect(cvwFlagsOf(copy)).toBe(CVW_FIRST_PERSON)
+      }
+      expect(paint.sourceMaterial(armCopy)).toBe(material)
+      expect(paint.sourceMaterial(texturedCopy)).toBe(textured)
+      expect(mesh.material).toBe(material)
+      expect(texturedMesh.material).toBe(textured)
+      expect(paint.busy('rig1')).toBe(true)
+      links[0]()
+      await tick()
+      expect(mesh.material).toBe(armCopy)
+      expect(texturedMesh.material).toBe(texturedCopy)
+      expect(loadDone).toBe(true)
+      expect(paint.paintedMaterials()).toEqual(expect.arrayContaining([armCopy, texturedCopy]))
+      // The same (file, no outfit) pair is not redone; a player change restores the originals.
+      paint.refresh('rig1', root)
+      expect(compiled).toHaveLength(1)
+      paint.changePlayer()
+      expect(mesh.material).toBe(material)
+      expect(texturedMesh.material).toBe(textured)
+    } finally {
+      clearLateCompiler(compiler)
+      light.dispose()
+    }
+  })
+
+  it('with paint, the textured part beside the painted arm gets its baked copy in the same link', async () => {
+    const { root, material } = armRig()
+    const textured = new THREE.MeshStandardMaterial({ map: new THREE.Texture() })
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), textured))
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), textured))
+    const light = bakedLight()
+    const links: Array<() => void> = []
+    const compiled: THREE.Material[][] = []
+    const compiler = (object: THREE.Object3D) => {
+      const seen: THREE.Material[] = []
+      object.traverse((o) => { if (o instanceof THREE.Mesh) seen.push(o.material as THREE.Material) })
+      compiled.push(seen)
+      return new Promise<void>((r) => links.push(r))
+    }
+    setLateCompiler(compiler)
+    try {
+      const paint = new RigPaint3d({ xuid: () => '1', armory: () => armoryFor({} as Dress).armory, preparation: preparationFor(coatFor(material)), weaponKeyFor: () => null, baked: light } as unknown as ConstructorParameters<typeof RigPaint3d>[0])
+      paint.refresh('rig1', root)
+      expect(compiled).toHaveLength(1)
+      const [painted, bakedA, bakedB] = compiled[0]
+      expect(paint.sourceMaterial(painted)).toBe(material)
+      expect(paint.sourceMaterial(bakedA)).toBe(textured)
+      // One copy per original, shared by its meshes.
+      expect(bakedB).toBe(bakedA)
+      expect(bakedLightOf(bakedA)).toBe(light)
+      expect((root.children[1] as THREE.Mesh).material).toBe(textured)
+      links[0]()
+      await tick()
+      expect((root.children[1] as THREE.Mesh).material).toBe(bakedA)
+      expect((root.children[2] as THREE.Mesh).material).toBe(bakedA)
+    } finally {
+      clearLateCompiler(compiler)
+      light.dispose()
+    }
+  })
+
+  it('without baked light, a rig with no outfit keeps its originals', () => {
+    const { root, material } = armRig()
+    const paint = paintFor(root, armoryFor(null).armory, preparationFor(null))
+    paint.refresh('rig1', root)
+    expect((root.children[0] as THREE.Mesh).material).toBe(material)
+  })
+})
 
 describe('RigPaint3d', () => {
   afterEach(() => { vi.restoreAllMocks() })
@@ -178,6 +317,169 @@ describe('RigPaint3d', () => {
     expect((root.children[2] as THREE.Mesh).material).not.toBe(piece.material)
     expect(disposeWeaponCopy).toHaveBeenCalledOnce()
     paint.changePlayer()
+  })
+
+  it('puts the painted copies on only once their programs are linked, the shown materials kept meanwhile', async () => {
+    const { root, material } = armRig()
+    let linked!: () => void
+    const compiled: THREE.Material[][] = []
+    const compiler = (object: THREE.Object3D) => {
+      const seen: THREE.Material[] = []
+      object.traverse((o) => { if (o instanceof THREE.Mesh) seen.push(o.material as THREE.Material) })
+      compiled.push(seen)
+      return new Promise<void>((r) => { linked = r })
+    }
+    setLateCompiler(compiler)
+    try {
+      const paint = paintFor(root, armoryFor({} as Dress).armory, preparationFor(coatFor(material)))
+      paint.refresh('rig1', root)
+      const mesh = root.children[0] as THREE.Mesh
+      // Compiled with the copy, then the shown material put back while it links.
+      expect(compiled).toHaveLength(1)
+      const copy = compiled[0][0]
+      expect(copy).not.toBe(material)
+      expect(mesh.material).toBe(material)
+      expect(paint.busy('rig1')).toBe(true)
+      linked()
+      await tick()
+      expect(mesh.material).toBe(copy)
+      expect(paint.busy('rig1')).toBe(false)
+    } finally { clearLateCompiler(compiler) }
+  })
+
+  it('with camo in the match, also links the copies translucent; puts them on after the opaque link, the load waits for both', async () => {
+    const { root, material } = armRig()
+    const links: Array<() => void> = []
+    const seen: { transparent: boolean; depthWrite: boolean }[] = []
+    const compiler = (object: THREE.Object3D) => {
+      object.traverse((o) => { if (o instanceof THREE.Mesh) seen.push({ transparent: (o.material as THREE.Material).transparent, depthWrite: (o.material as THREE.Material).depthWrite }) })
+      return new Promise<void>((r) => links.push(r))
+    }
+    let loadDone = false
+    const gate = { track: (p: Promise<unknown>) => { void p.then(() => { loadDone = true }); return p } }
+    setLateCompiler(compiler)
+    try {
+      const paint = new RigPaint3d({ xuid: () => '1', armory: () => armoryFor({} as Dress).armory, preparation: preparationFor(coatFor(material)), weaponKeyFor: () => null, cloakable: () => true, gate } as unknown as ConstructorParameters<typeof RigPaint3d>[0])
+      paint.refresh('rig1', root)
+      const mesh = root.children[0] as THREE.Mesh
+      // Linked twice, opaque then as camo draws it; the copy is back in its own state at once.
+      expect(seen).toEqual([{ transparent: false, depthWrite: true }, { transparent: true, depthWrite: false }])
+      expect(mesh.material).toBe(material)
+      links[0]()
+      await tick()
+      // On after the opaque link, while the translucent one still runs: never plain for its length.
+      const copy = mesh.material as THREE.Material
+      expect(copy).not.toBe(material)
+      expect(copy.transparent).toBe(false)
+      expect(copy.depthWrite).toBe(true)
+      expect(copy.opacity).toBe(1)
+      expect(loadDone).toBe(false)
+      links[1]()
+      await tick()
+      expect(loadDone).toBe(true)
+    } finally { clearLateCompiler(compiler) }
+  })
+
+  it('a player switch does not re-link an already-cloaked rig\'s translucent program', async () => {
+    // Held-device round 2 (fix/held-device): a followed-player switch cleared the rig's cloak
+    // compile state (`changePlayer`), so the next `refresh` re-ran `compileCloaked` from scratch —
+    // the same race already named for Breaker 2026-11-30 ("a player switch... the Bandit and hands
+    // flat tan"). The held gadget (heldEquipment3d.ts) never has this problem: its cloak compile
+    // runs once per model and a player switch never resets it.
+    const { root, material } = armRig()
+    const seen: { transparent: boolean }[] = []
+    const links: Array<() => void> = []
+    const compiler = (object: THREE.Object3D) => {
+      object.traverse((o) => { if (o instanceof THREE.Mesh) seen.push({ transparent: (o.material as THREE.Material).transparent }) })
+      return new Promise<void>((r) => links.push(r))
+    }
+    setLateCompiler(compiler)
+    try {
+      const paint = new RigPaint3d({ xuid: () => '1', armory: () => armoryFor({} as Dress).armory, preparation: preparationFor(coatFor(material)), weaponKeyFor: () => null, cloakable: () => true } as unknown as ConstructorParameters<typeof RigPaint3d>[0])
+      paint.refresh('rig1', root)
+      // First refresh: the normal opaque link, then the translucent one (camo already in the match).
+      expect(seen.filter((s) => s.transparent).length).toBe(1)
+      for (const r of links.splice(0)) r()
+      await tick()
+
+      // A followed-player switch: the rig FILE (and its root) is the same object either way
+      // (`FirstPersonArms3d` caches rigs by file, not by player) — only the paint state resets.
+      paint.changePlayer()
+      paint.refresh('rig1', root)
+      // The opaque program is repainted fresh (a new player's outfit), but the translucent one was
+      // already linked for this root and must not be queued again.
+      expect(seen.filter((s) => s.transparent).length).toBe(1)
+      for (const r of links.splice(0)) r()
+      await tick()
+    } finally { clearLateCompiler(compiler) }
+  })
+
+  it('paints a part the camo holds see-through in its own blend state, so the copy drops the camo with it', async () => {
+    // Jordan, Solitude de4e1bc4 2026-12-04: WyNoS's BR stayed see-through after his camo, every life.
+    const { root, material } = armRig()
+    const camo = new CamouflageRig3d()
+    camo.apply(root, 1)
+    expect(material.transparent).toBe(true)
+    const links: Array<() => void> = []
+    const compiler = () => new Promise<void>((r) => links.push(r))
+    setLateCompiler(compiler)
+    try {
+      const paint = new RigPaint3d({ xuid: () => '1', armory: () => armoryFor({} as Dress).armory, preparation: preparationFor(coatFor(material)), weaponKeyFor: () => null, cloakable: () => true, ownState: (m: THREE.Material) => camo.ownState(m) } as unknown as ConstructorParameters<typeof RigPaint3d>[0])
+      paint.refresh('rig1', root)
+      // The camo ends before the copy lands: the camo never sees the copy.
+      camo.apply(root, 0)
+      for (const r of links) r()
+      await tick()
+      const copy = (root.children[0] as THREE.Mesh).material as THREE.Material
+      expect(copy).not.toBe(material)
+      expect(copy.transparent).toBe(false)
+      expect(copy.depthWrite).toBe(true)
+      expect(copy.opacity).toBe(1)
+    } finally { clearLateCompiler(compiler) }
+  })
+
+  it('links the copies under the level probe the rig carries in a volume too, and puts them on after both opaque links', async () => {
+    const { root, material } = armRig()
+    const level = new THREE.Texture()
+    const links: Array<() => void> = []
+    const seen: string[] = []
+    const compiler = (object: THREE.Object3D) => {
+      object.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return
+        const m = o.material as THREE.MeshStandardMaterial
+        seen.push(`${m.envMap === level ? 'level' : 'own'}${m.transparent ? '+camo' : ''}`)
+      })
+      return new Promise<void>((r) => links.push(r))
+    }
+    let loadDone = false
+    const gate = { track: (p: Promise<unknown>) => { void p.then(() => { loadDone = true }); return p } }
+    const variant = () => level
+    setLateCompiler(compiler)
+    setPlayerReflectionVariant(variant)
+    try {
+      const paint = new RigPaint3d({ xuid: () => '1', armory: () => armoryFor({} as Dress).armory, preparation: preparationFor(coatFor(material)), weaponKeyFor: () => null, cloakable: () => true, gate } as unknown as ConstructorParameters<typeof RigPaint3d>[0])
+      paint.refresh('rig1', root)
+      const mesh = root.children[0] as THREE.Mesh
+      expect(seen).toEqual(['own', 'own+camo', 'level', 'level+camo'])
+      expect(mesh.material).toBe(material)
+      links[0]()
+      await tick()
+      // The own state alone is not enough: in a volume the next frame draws the level's.
+      expect(mesh.material).toBe(material)
+      links[2]()
+      await tick()
+      const copy = mesh.material as THREE.MeshStandardMaterial
+      expect(copy).not.toBe(material)
+      expect(copy.envMap).toBeNull()
+      expect(loadDone).toBe(false)
+      links[1]()
+      links[3]()
+      await tick()
+      expect(loadDone).toBe(true)
+    } finally {
+      clearLateCompiler(compiler)
+      clearPlayerReflectionVariant(variant)
+    }
   })
 
   it('applies the prepared coating with no wait, and keeps the (file, outfit) pair', () => {

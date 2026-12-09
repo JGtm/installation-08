@@ -2,29 +2,24 @@
 
 package main
 
-// serve_sounds_test.go — the replay sound route. The route serves a file from the data
-// directory when the user has one there (an imported file wins), otherwise from the
-// built-in embedded set: the file is served with audio/ogg and its exact bytes. A name in
-// neither set, a name that is not an .ogg, and a name that would escape the set's folder
-// are a 404. A request never imports or enqueues anything.
+// serve_sounds_test.go — the replay sound route. The app ships no sound files of its own:
+// the route serves a file from the data directory when the user has one there (extracted
+// from their own game install), with audio/ogg and its exact bytes. A name not in the data
+// directory, a name that is not an .ogg, and a name that would escape the set's folder are
+// a 404. A request never imports or enqueues anything.
 
 import (
-	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/llampwall/infinite-theater-3d/internal/sounds"
 )
 
 const soundRoute = "/static/sounds/halo_infinite/"
 
-// soundFixture writes a small sound set into the data directory: one file that the
-// embedded set also holds (so the "imported wins" case is observable) and one the
-// embedded set does not hold (so the data-directory-only case is observable).
+// soundFixture writes a small sound set into the data directory: two files the route must
+// serve from there, since the app has no built-in fallback set.
 func soundFixture(t *testing.T, dataDir string) {
 	t.Helper()
 	dir := soundsDir(dataDir)
@@ -41,40 +36,8 @@ func soundFixture(t *testing.T, dataDir string) {
 	}
 }
 
-// embeddedSoundName is one sound file of the built-in set, chosen by listing it: the
-// test does not depend on any particular name beyond the set being non-empty.
-func embeddedSoundName(t *testing.T) string {
-	t.Helper()
-	entries, err := fs.ReadDir(sounds.Open(), ".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			return e.Name()
-		}
-	}
-	t.Fatal("embedded sound set is empty")
-	return ""
-}
-
-// embeddedSoundBytes reads one file of the built-in set: the bytes the route must serve.
-func embeddedSoundBytes(t *testing.T, name string) []byte {
-	t.Helper()
-	f, err := sounds.Open().Open(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	b, err := io.ReadAll(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
 // TestSoundRouteServesOgg — a file the user imported is served with audio/ogg and its
-// bytes: the data-directory copy wins even when the embedded set holds the same name.
+// bytes.
 func TestSoundRouteServesOgg(t *testing.T) {
 	root := newFakeStore(t)
 	soundFixture(t, root.Dir())
@@ -92,28 +55,20 @@ func TestSoundRouteServesOgg(t *testing.T) {
 	}
 }
 
-// TestSoundRouteEmbeddedFallback — with no import at all, a file of the built-in set is
-// served with audio/ogg and its exact bytes.
-func TestSoundRouteEmbeddedFallback(t *testing.T) {
+// TestSoundRouteNoFallback — with no import at all, the app has nothing of its own to
+// fall back to: a name the data directory does not hold is a 404.
+func TestSoundRouteNoFallback(t *testing.T) {
 	root := newFakeStore(t)
 	h := newTestHandlers(root, nil)
-	name := embeddedSoundName(t)
-	want := embeddedSoundBytes(t, name)
 
-	rec := get(t, h, soundRoute+name, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	if rec.Header().Get("Content-Type") != "audio/ogg" {
-		t.Fatalf("Content-Type = %q, want audio/ogg", rec.Header().Get("Content-Type"))
-	}
-	if got := rec.Body.String(); got != string(want) {
-		t.Fatalf("body = %d bytes, want the embedded file's %d bytes", len(got), len(want))
+	rec := get(t, h, soundRoute+"gunshot_battle_rifle.ogg", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body=%s", rec.Code, rec.Body.String())
 	}
 }
 
-// TestSoundRouteUnknownName — a name in neither the data directory nor the embedded set
-// is a 404, and so is a name that is not an .ogg.
+// TestSoundRouteUnknownName — a name not in the data directory is a 404, and so is a
+// name that is not an .ogg.
 func TestSoundRouteUnknownName(t *testing.T) {
 	root := newFakeStore(t)
 	soundFixture(t, root.Dir())

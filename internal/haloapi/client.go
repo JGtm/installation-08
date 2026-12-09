@@ -159,9 +159,14 @@ type matchInfo struct {
 	Mode  assetRef `json:"UgcGameVariant"`
 }
 
-func (c *Client) Matches(ctx context.Context, xuid string, count int) ([]Match, error) {
+// Matches lists count (1 to 25) matches of the player's history, newest first, skipping the
+// start newest ones (the service pages its history by this offset).
+func (c *Client) Matches(ctx context.Context, xuid string, start, count int) ([]Match, error) {
 	if count < 1 || count > 25 {
 		return nil, errors.New("count must be between 1 and 25")
+	}
+	if start < 0 {
+		return nil, errors.New("start must not be negative")
 	}
 	var result struct {
 		Results []struct {
@@ -169,7 +174,7 @@ func (c *Client) Matches(ctx context.Context, xuid string, count int) ([]Match, 
 			Info matchInfo `json:"MatchInfo"`
 		} `json:"Results"`
 	}
-	_, err := c.json(ctx, fmt.Sprintf("%s/players/xuid(%s)/matches?count=%d&start=0&type=all", c.endpoints.Stats, segment(xuid), count), &result)
+	_, err := c.json(ctx, fmt.Sprintf("%s/players/xuid(%s)/matches?count=%d&start=%d&type=all", c.endpoints.Stats, segment(xuid), count, start), &result)
 	if err != nil {
 		return nil, err
 	}
@@ -263,8 +268,36 @@ func (c *Client) Customization(ctx context.Context, xuid string) ([]byte, error)
 	return c.json(ctx, c.endpoints.Economy+"/players/xuid("+segment(xuid)+")/customization?view=public", &v)
 }
 func (c *Client) Mvar(ctx context.Context, id, version string) ([]byte, error) {
+	f, err := c.MapFiles(ctx, id, version)
+	return f.Mvar, err
+}
+
+// MapFiles are a published map's files the decode and the world mesh read.
+type MapFiles struct {
+	AssetID string
+	// Version is the published discovery asset's version, when supplied by the service.
+	Version string
+	// Mvar is the map variant (map.mvar, else the asset's first .mvar).
+	Mvar []byte
+	// LightProbes is the map's lightprobes.blob, the baked light probes a map published on a Forge
+	// canvas carries (meshbuild.forgeProbes); nil when the asset has none (a native map) or when
+	// it could not be read (LightProbesErr).
+	LightProbes    []byte
+	LightProbesErr error
+	// Cubemaps is the map's cubemap.blob, the baked reflection cubes of the Cubemap objects a
+	// Forge map places (the exe's map-asset blob table 0x143cefda8 lists it beside
+	// lightprobes.blob); nil when the asset has none or when it could not be read (CubemapsErr).
+	Cubemaps    []byte
+	CubemapsErr error
+}
+
+// MapFiles reads a published map's files (MapFiles): an error only when its variant is
+// unavailable; its light probes are optional.
+func (c *Client) MapFiles(ctx context.Context, id, version string) (MapFiles, error) {
 	var a struct {
-		Files struct {
+		AssetID string `json:"AssetId"`
+		Version string `json:"VersionId"`
+		Files   struct {
 			Prefix string   `json:"Prefix"`
 			Paths  []string `json:"FileRelativePaths"`
 		} `json:"Files"`
@@ -275,22 +308,59 @@ func (c *Client) Mvar(ctx context.Context, id, version string) ([]byte, error) {
 	}
 	_, err := c.json(ctx, endpoint, &a)
 	if err != nil {
-		return nil, err
+		return MapFiles{}, err
 	}
-	selected := ""
+	if a.AssetID != "" && !strings.EqualFold(a.AssetID, id) {
+		return MapFiles{}, errors.New("map asset identity mismatch")
+	}
+	if version != "" && a.Version != "" && !strings.EqualFold(a.Version, version) {
+		return MapFiles{}, errors.New("map asset version mismatch")
+	}
+	selected, probes, cubes := "", "", ""
 	for _, p := range a.Files.Paths {
+		if strings.EqualFold(path.Base(p), LightProbesFile) && probes == "" {
+			probes = p
+		}
+		if strings.EqualFold(path.Base(p), CubemapsFile) && cubes == "" {
+			cubes = p
+		}
 		if strings.HasSuffix(strings.ToLower(p), ".mvar") {
 			if selected == "" {
 				selected = p
 			}
 			if strings.EqualFold(path.Base(p), "map.mvar") {
 				selected = p
-				break
 			}
 		}
 	}
 	if selected == "" || a.Files.Prefix == "" {
-		return nil, errors.New("map variant unavailable")
+		return MapFiles{}, errors.New("map variant unavailable")
 	}
-	return c.get(ctx, blobURL(a.Files.Prefix, selected), false)
+	var out MapFiles
+	out.AssetID = a.AssetID
+	out.Version = a.Version
+	if out.Mvar, err = c.get(ctx, blobURL(a.Files.Prefix, selected), false); err != nil {
+		return MapFiles{}, err
+	}
+	if probes != "" {
+		out.LightProbes, out.LightProbesErr = c.get(ctx, blobURL(a.Files.Prefix, probes), false)
+		if out.LightProbesErr != nil {
+			out.LightProbes = nil
+		}
+	}
+	if cubes != "" {
+		out.Cubemaps, out.CubemapsErr = c.get(ctx, blobURL(a.Files.Prefix, cubes), false)
+		if out.CubemapsErr != nil {
+			out.Cubemaps = nil
+		}
+	}
+	return out, nil
 }
+
+// CubemapsFile is the reflection cube file of a map published on a Forge canvas
+// (himap.FichierCubemapsForge; the exe's map-asset blob table 0x143cefda8).
+const CubemapsFile = "cubemap.blob"
+
+// LightProbesFile is the light probes file of a map published on a Forge canvas
+// (himap.FichierSondesForge; infinite-library ec1b6d8).
+const LightProbesFile = "lightprobes.blob"

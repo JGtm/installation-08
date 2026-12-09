@@ -9,8 +9,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// hideChildConsole starts a child of the app without a console window. The packaged app has
+// lowerChildPriority starts a child of the app without a console window. The packaged app has
 // no console, and a console program it starts would otherwise get a new, visible one.
-func hideChildConsole(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+func lowerChildPriority(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW | 0x00004000
 }

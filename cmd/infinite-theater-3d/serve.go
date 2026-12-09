@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
+	"github.com/llampwall/infinite-theater-3d/internal/meshbuild"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
@@ -48,8 +49,13 @@ type serveFlags struct {
 	ui       string // --ui: window (the app's own window) or browser (the default browser)
 	readOnly bool
 	dataDir  string
+	matches  string // --matches: the match store folder ("" IT3D_MATCHES_DIR, else <data>\matches)
 	game     string
 	mapKey   string
+	match    string // --match: the stored match the opened UI starts on ("" the home screen)
+	// restart: started by the app's own restart (Match storage): wait for the copy that started
+	// it to let go of the data folder instead of opening on it.
+	restart bool
 }
 
 // parseServeFlags turns `serve` arguments into serveFlags.
@@ -62,14 +68,20 @@ func parseServeFlags(args []string) (serveFlags, error) {
 	fs.StringVar(&f.ui, "ui", defaultUI(), "UI to open with --open: window (the app's own window) or browser (the default browser)")
 	fs.BoolVar(&f.readOnly, "read-only", false, "refuse every state-changing request (for a server shown to others through a tunnel)")
 	fs.StringVar(&f.dataDir, "data", "", dataDirHelp)
+	fs.StringVar(&f.matches, "matches", "", matchesDirHelp)
 	fs.StringVar(&f.game, "game", "", "game deploy root for map and weapon builds (empty auto-detects)")
 	fs.StringVar(&f.mapKey, "map", "", "installed map whose module index weapon builds open (default: first map in the data store)")
+	fs.StringVar(&f.match, "match", "", "with --open: start the UI on this stored match (its id) instead of the home screen")
+	fs.BoolVar(&f.restart, "restart", false, "internal: the app's own restart; wait for the previous copy to close")
 	err := fs.Parse(args)
 	if err != nil {
 		return f, err
 	}
 	if f.ui != uiWindow && f.ui != uiBrowser {
 		return f, fmt.Errorf("unknown --ui value %q (window or browser)", f.ui)
+	}
+	if f.match != "" && !store.MatchIDValid(f.match) {
+		return f, fmt.Errorf("match id %q is not valid (hex and dashes only)", f.match)
 	}
 	fs.Visit(func(fl *flag.Flag) {
 		if fl.Name == "addr" {
@@ -92,9 +104,18 @@ func runServe(args []string) error {
 	}
 	// The app window's File menu opens the data dir this serve uses.
 	appWindowDataDir = dataDir
+	appStartRoute = startRoute(f.match)
+	// The build identity hashes the exe (about 45 MB): start it now, so the start line (serveCore)
+	// does not wait for it.
+	go appBuildIdentity()
 	// Launch order (serve_launch.go): claim the data folder, then an address, and only then
 	// touch the data. A launch that cannot claim either exits before writing anything.
 	claim, err := claimDataDir(dataDir)
+	// A restart (Match storage) waits for the copy that started it to close and let go.
+	for waited := time.Duration(0); f.restart && errors.Is(err, errDataDirBusy) && waited < restartClaimWait; waited += 200 * time.Millisecond {
+		time.Sleep(200 * time.Millisecond)
+		claim, err = claimDataDir(dataDir)
+	}
 	if errors.Is(err, errDataDirBusy) {
 		return onDataDirBusy(dataDir, f.open, f.ui)
 	}
@@ -109,10 +130,37 @@ func runServe(args []string) error {
 	defer ln.Close()
 	addr := ln.Addr().String()
 	claim.recordAddr(addr)
-	root, err := store.New(dataDir)
+	// The match store: the flag, the variable, the folder saved in Match storage, or the default.
+	// A saved folder that is not there (a drive not connected) is never created or replaced: the
+	// app opens with no matches and the home screen says so, with Retry and another folder.
+	loc, err := store.LocateMatchesDir(f.matches, dataDir)
 	if err != nil {
 		return err
 	}
+	var root *store.Root
+	if loc.Unavailable {
+		slog.Warn("the saved match folder is not available", "matches", loc.Dir)
+		root, err = store.OpenUnavailable(dataDir, loc.Dir)
+	} else {
+		root, err = store.Open(dataDir, loc.Dir)
+	}
+	if err != nil {
+		return err
+	}
+	// The match store's own lock (internal/store/storelock.go): another install pointed at the
+	// same folder keeps it, and this copy lists and plays the matches but writes nothing into
+	// them. A restart waits for the copy it replaces to let go.
+	storeWait := time.Duration(0)
+	if f.restart {
+		storeWait = restartStoreWait
+	}
+	if holder, err := root.LockStore(storeWait); err != nil {
+		slog.Warn("match store lock not taken; the store stays writable", "matches", root.MatchesDir(), "err", err)
+	} else if holder != nil {
+		slog.Warn("the match store is in use by another copy of Hindsight: read-only here",
+			"matches", root.MatchesDir(), "holderPid", holder.PID, "holderData", holder.DataDir, "since", holder.Since)
+	}
+	defer root.ReleaseStore()
 	weaponKeys := weaponCatalogFor(root, f.mapKey)
 	jobs, err := meshJobsFor(root, f.game, weaponKeys)
 	if err != nil {
@@ -126,6 +174,8 @@ func runServe(args []string) error {
 	}
 	h := newServerHandlers(root, f.web, jobs, weaponKeys, labelCat)
 	h.readOnly = f.readOnly
+	// Shared by pointer, so the routes the mux already bound see where the store came from.
+	h.matchStore.loc = loc
 	// The job is shared by pointer, so the routes the mux already bound see the game root.
 	h.coatingsSetup.game = f.game
 	h.callouts.game = f.game
@@ -133,15 +183,22 @@ func runServe(args []string) error {
 	// The startup starts the coatings setup through the same job the POST route uses, so a
 	// run is single-flight whichever way it is started.
 	runServeStartup(h.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, f.game, func() { h.startCoatingsSetup() })
+	h.setup.start(h, f.game)
 	// The startup update check runs once in the background (15 s after startup); a
 	// -dev build skips it inside.
 	startUpdateCheck()
+	// The private update channel, when the package set one (self_update.go); off otherwise.
+	if !f.readOnly {
+		startSelfUpdateCheck()
+	}
 	if f.readOnly {
 		slog.Info("read-only mode: state-changing requests are refused")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The Match storage restart closes a server without a window this way (serve_matchstore.go).
+	appQuit = stop
 
 	// A pending device-code login dies with the server (its wait fires, the session ends
 	// failed; no goroutine is left polling Microsoft).
@@ -156,7 +213,7 @@ func runServe(args []string) error {
 		// window cannot be created, openWindowUI falls back to the default browser and the
 		// process stays running on the signal path, exactly as the browser mode does.
 		coreErr := make(chan error, 1)
-		go func() { coreErr <- serveCore(ctx, srv, ln, addr, dataDir) }()
+		go func() { coreErr <- serveCore(ctx, srv, ln, addr, dataDir, root.MatchesDir()) }()
 		closed := openWindowUI(f.ui, addr)
 		if closed {
 			stop()
@@ -167,13 +224,21 @@ func runServe(args []string) error {
 		fmt.Printf("\n%s is running at %s\nKeep this window open while you use the viewer. Close it to stop.\n\n", appDisplayName, urlForAddr(addr))
 		openOnListen(ctx, addr)
 	}
-	return serveCore(ctx, srv, ln, addr, dataDir)
+	return serveCore(ctx, srv, ln, addr, dataDir, root.MatchesDir())
 }
+
+// restartClaimWait is how long a restarted copy waits for the previous one to let go of the
+// data folder.
+const restartClaimWait = 30 * time.Second
+
+// restartStoreWait is how long a restarted copy waits for the match store's lock. The previous
+// copy has let go of the data folder by then, so its store lock is normally free already.
+const restartStoreWait = 10 * time.Second
 
 // serveCore serves the server and blocks until a cancellation signal or a serve failure,
 // then shuts it down cleanly.
-func serveCore(ctx context.Context, srv *http.Server, ln net.Listener, addr, dataDir string) error {
-	slog.Info("Hindsight serving", "addr", addr, "data", dataDir)
+func serveCore(ctx context.Context, srv *http.Server, ln net.Listener, addr, dataDir, matchesDir string) error {
+	slog.Info("Hindsight serving", append([]any{"addr", addr, "data", dataDir, "matches", matchesDir}, appBuildIdentity().logAttrs()...)...)
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- srv.Serve(ln)
@@ -195,23 +260,35 @@ func serveCore(ctx context.Context, srv *http.Server, ln net.Listener, addr, dat
 // model catalog and the weapon label tables. It implements http.Handler: ServeHTTP serves
 // the static files for non-API paths and the mux for the API routes.
 type serverHandlers struct {
-	root      *store.Root
-	web       string // the --web directory, when given
-	webFS     fs.FS  // the embedded viewer, nil when the build has none
-	readOnly  bool   // when true, the server refuses every state-changing request
-	jobs      *meshjobs.Runner
-	weapKeys  weapons.Catalog
-	labelCat  weapons.LabelCatalog
-	mux       *http.ServeMux
-	remote    *remoteJobs
-	auth      *authSession
-	listCache *matchlistCache
+	root     *store.Root
+	web      string // the --web directory, when given
+	webFS    fs.FS  // the embedded viewer, nil when the build has none
+	readOnly bool   // when true, the server refuses every state-changing request
+	jobs     *meshjobs.Runner
+	weapKeys weapons.Catalog
+	labelCat weapons.LabelCatalog
+	mux      *http.ServeMux
+	remote   *remoteJobs
+	// scoreCache keeps the scores of not-stored matches already read (remote_scores.go).
+	scoreCache *remoteScoreCache
+	auth       *authSession
+	listCache  *matchlistCache
 	// coatingsSetup is the in-app coatings setup job (serve_coatings_setup.go).
 	coatingsSetup *coatingsSetupJob
+	setup         *setupTracker
 	// callouts reads and caches the maps' named areas (serve_callouts.go).
 	callouts *calloutsSource
 	// poses serves the Spartan pose catalog (serve_poses.go).
 	poses *poseStore
+	// diag is the Diagnostics switch (serve_diagnostics.go); with it on, loads keeps a report of
+	// every 3D load (serve_loadreports.go) and freezes one of every freeze in a film
+	// (serve_freezes.go), both sampled by sampler (diag_sampler.go).
+	diag    *diagnostics
+	sampler *diagSampler
+	loads   *loadReports
+	freezes *freezeReports
+	// matchStore is the Match storage panel's state (serve_matchstore.go).
+	matchStore *matchStoreState
 }
 
 // readOnlyHandler is the one middleware the read-only mode wraps the top-level handler in:
@@ -255,6 +332,15 @@ func (h serverHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.serveEmbedded(w, r)
+		return
+	}
+	// While the diagnostics sampler runs (a load or a film recorded, diag_sampler.go) every request
+	// answered is kept for their reports.
+	if h.sampler.active() {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w}
+		h.mux.ServeHTTP(rec, r)
+		h.sampler.record(r.Method, r.URL.Path, rec.status, rec.bytes, time.Since(start))
 		return
 	}
 	h.mux.ServeHTTP(w, r)
@@ -320,26 +406,35 @@ func (h serverHandlers) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if h.web != "" || h.webFS != nil {
 		viewer = "true"
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "version": Version, "viewer": viewer})
+	// commit: a second launch compares it with its own and never opens its UI on another build
+	// (buildguard.go).
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "version": Version, "commit": appCommit(), "viewer": viewer})
 }
 
 // handleMatches answers /api/matches with the match summaries, newest first, enriched with
 // the list fields (mode, playlist, outcome, score, start time, map image) from the stored
 // context data. A match whose context data is missing keeps its stored fields and omits the
 // new ones; the list never fails over a single match.
+//
+// While the match index is being rebuilt from the folders (a store moved or copied in, an index
+// from an older version: thousands of folders to read on a hard drive) it answers 202 with the
+// rebuild's progress, {"indexing":{"running","done","total"}}, and the client asks again.
 func (h serverHandlers) handleMatches(w http.ResponseWriter, r *http.Request) {
-	ms, err := h.root.ListMatches()
+	ms, progress, err := h.root.ListMatchesNow()
 	if err != nil {
 		slog.Error("list matches", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if ms == nil && progress.Total > 0 {
+		writeJSON(w, http.StatusAccepted, map[string]any{"indexing": progress})
 		return
 	}
 	if ms == nil {
 		ms = []store.Match{}
 	}
 	rows := matchlistEnriched(h.root, ms, h.matchlistAccountName(), h.listCache)
-	markMapsReady(rows, func(module string) bool { return jobModuleReady(h.root, module) },
-		func(id string) bool { return hasMatchMvar(h.root, id) })
+	h.mapBuildStates(rows)
 	writeJSON(w, http.StatusOK, rows)
 }
 
@@ -520,8 +615,18 @@ func (h serverHandlers) handleMeshBuild(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	// The viewer is waiting on this map: it goes ahead of the background builds.
-	snap := h.jobs.EnqueueFirst(meshjobs.JobKey(meshKeyOf(meta), quality))
+	// A stored Forge match without its map's light probes gets them before the readiness check,
+	// so a mesh built without them is rebuilt now (forgeProbesPending); once per match per run.
+	if meshbuild.IsForgeCanvas(meta.MapModule) {
+		backfillForgeProbesFor(r.Context(), h.root, meshKeyOf(meta))
+	}
+	key := meshjobs.JobKey(meshKeyOf(meta), quality)
+	var snap meshjobs.Snapshot
+	if r.URL.Query().Get("background") == "1" {
+		snap = h.jobs.Enqueue(key)
+	} else {
+		snap = h.jobs.EnqueueFirst(key)
+	}
 	status := http.StatusAccepted
 	if snap.Ready() {
 		status = http.StatusOK

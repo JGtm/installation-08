@@ -24,14 +24,13 @@ const LIBRARY: ReloadLibrary = new Map([
     {
       combat: {
         durationMs: 1900,
-        gainDb: -3,
         sounds: [
-          { atMs: 0, stems: ['reload_0000000a', 'reload_0000000b'] },
-          { atMs: 600, stems: ['reload_0000000c'] },
-          { atMs: 1400, stems: ['reload_0000000d'] },
+          { atMs: 0, stems: ['reload_0000000a', 'reload_0000000b'], gainDb: -3 },
+          { atMs: 600, stems: ['reload_0000000c'], gainDb: -3 },
+          { atMs: 1400, stems: ['reload_0000000d'], gainDb: -3 },
         ],
       },
-      crouch: { durationMs: 2000, gainDb: -2, sounds: [{ atMs: 100, stems: ['reload_0000000e'] }] },
+      crouch: { durationMs: 2000, sounds: [{ atMs: 100, stems: ['reload_0000000e'], gainDb: -2 }] },
     },
   ],
 ])

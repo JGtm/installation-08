@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
+import { AFTER_AO_LAYER } from './afterAoLayer3d'
 import { FLASH_POOL, FlashLights, flashCurve } from './flash3d'
 
 describe('flashCurve', () => {
@@ -34,6 +35,17 @@ describe('FlashLights', () => {
     const lights = lightsOf(scene)
     expect(lights).toHaveLength(FLASH_POOL)
     expect(lights.every((l) => l.intensity === 0 && !l.castShadow)).toBe(true)
+  })
+
+  it('puts every slot on the after-occlusion layer too, so that pass gathers the same lights', () => {
+    const scene = new THREE.Scene()
+    new FlashLights(scene)
+    const lights = scene.children.filter((o): o is THREE.PointLight => o instanceof THREE.PointLight)
+    expect(lights.length).toBe(FLASH_POOL)
+    for (const l of lights) {
+      expect(l.layers.isEnabled(0)).toBe(true)
+      expect(l.layers.isEnabled(AFTER_AO_LAYER)).toBe(true)
+    }
   })
 
   it('gives the slots to the frame\'s strongest flashes, turns off the rest the next frame', () => {

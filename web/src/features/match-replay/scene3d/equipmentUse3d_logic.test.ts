@@ -63,17 +63,17 @@ describe('firstPersonUses', () => {
     } as Partial<Doc>)
     const uses = firstPersonUses(d, new Map([[1, [{ t: 100, dir: 'back' as const }]]]))
     expect(uses.get(1)).toEqual([
-      { frame: 30, action: FP_USE_ACTION.repulsor },
-      { frame: 60, action: FP_USE_ACTION.sensor },
-      { frame: 75, action: FP_GRAPPLE_FIRE_ACTION },
-      { frame: 90, action: FP_USE_ACTION.shroud_screen },
+      { frame: 30, action: FP_USE_ACTION.repulsor, family: 'repulsor' },
+      { frame: 60, action: FP_USE_ACTION.sensor, family: 'sensor' },
+      { frame: 75, action: FP_GRAPPLE_FIRE_ACTION, family: 'grapple' },
+      { frame: 90, action: FP_USE_ACTION.shroud_screen, family: 'shroud_screen' },
       { frame: 100, action: fpEvadeAction('back') },
-      { frame: 120, action: FP_USE_ACTION.repulsor },
+      { frame: 120, action: FP_USE_ACTION.repulsor, family: 'repulsor' },
     ])
     // Active camo and the translocator activate through their own clips, sorted with the rest.
     expect(uses.get(2)).toEqual([
-      { frame: 15, action: FP_USE_ACTION.translocator_beacon },
-      { frame: 45, action: FP_USE_ACTION.powerup_camo },
+      { frame: 15, action: FP_USE_ACTION.translocator_beacon, family: 'translocator_beacon' },
+      { frame: 45, action: FP_USE_ACTION.powerup_camo, family: 'powerup_camo' },
     ])
     // The clip names are the baked actions, `<set>:equipment_activate`.
     expect(FP_USE_ACTION.repulsor).toBe('knockback:equipment_activate')
@@ -112,7 +112,7 @@ describe('FP_USE_ACTION sets', () => {
       carriedEquipment: families.map((_, r) => ({ slot: 4, r, t0: 0, energy: [], uses: [10 * (r + 1)], tracked: [] })),
     } as Partial<Doc>)
     expect(firstPersonUses(d, new Map()).get(4)).toEqual(
-      families.map((family, r) => ({ frame: 10 * (r + 1), action: FP_USE_ACTION[family] })),
+      families.map((family, r) => ({ frame: 10 * (r + 1), action: FP_USE_ACTION[family], family })),
     )
   })
 })

@@ -62,6 +62,8 @@ export interface WeaponCoating {
   /** The weapon library's model key of the core. */
   model_key: string
   style_key?: string
+  /** The charm hung on the weapon: its `ocad` (8 hex digits, the weapon index's `charms.models` key); absent without one. */
+  charm_key?: string
 }
 
 export interface ReplaySpartan {

@@ -51,6 +51,9 @@ type FlagFilmSignals struct {
 	// Captures / Steals / Grabs : les comptes de la table DRAPEAU appliquee au film, quel que
 	// soit son vrai mode. Hors CTF ils n'ont aucun sens — c'est tout l'objet du verdict.
 	Captures, Steals, Grabs int
+	// Declared — LOCAL-CHANGE (infinite-theater-3d, nit-hud) : le match se declare CTF
+	// ([DeclareMode]). C'est le verdict ([FlagFilmSignals.IsFlagFilm]).
+	Declared bool
 }
 
 // FlagFilmSignalsFrom compte les signaux a partir de deux lectures deja faites : les instants
@@ -74,7 +77,15 @@ func FlagFilmSignalsFrom(bursts []int, evs []NamedEvent) FlagFilmSignals {
 	return s
 }
 
-// IsFlagFilm applique la regle mesuree (cf. en-tete de fichier).
-func (s FlagFilmSignals) IsFlagFilm() bool {
+// IsFlagFilm — LOCAL-CHANGE (infinite-theater-3d, nit-hud) : le verdict est le mode que le match
+// DECLARE ([DeclareMode], pose dans `Declared` par l'appelant), plus la regle des signaux. La
+// regle ecartait tout CTF sans capture burst (`f4a81842`, Oasis CTF:BTB : 0 burst, 1 capture,
+// 3 vols, zero portage publie) ; elle reste lisible par [FlagFilmSignals.SignalsAgree], comme
+// controle publie, et ne decide plus rien.
+func (s FlagFilmSignals) IsFlagFilm() bool { return s.Declared }
+
+// SignalsAgree applique la regle mesuree des trois signaux (cf. en-tete de fichier) : ce que
+// le film seul en disait, avant que le mode declare ne decide.
+func (s FlagFilmSignals) SignalsAgree() bool {
 	return s.Bursts > 0 && s.Captures > 0 && s.Captures <= s.Bursts && s.Steals > 0
 }

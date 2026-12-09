@@ -39,11 +39,11 @@ function renderHud(hud?: HudLevel, withCallouts = false, frags = 2) {
 }
 
 describe('ReplayHud3d at each HUD level', () => {
-  it('first person: weapon corner and reticle', () => {
+  it('first person: weapon corner; no stand-in reticle without the HUD set\'s screens', () => {
     const container = renderHud('full')
     expect(container.textContent).toContain('13')
     expect(container.textContent).toContain('42')
-    expect(container.querySelector('svg')).not.toBeNull()
+    expect(container.querySelector('[data-hud-reticle]')).toBeNull()
   })
 
   it('third person: the weapon corner renders magazine and reserve', () => {

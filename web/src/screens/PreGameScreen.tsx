@@ -41,17 +41,21 @@ import type { LoadState } from '../features/match-replay/model/loading3d_logic'
 import {
   QUALITY_BUILD_COST,
   READY_HOLD_MS,
-  buildDetailOf,
   buildLineOf,
   offersQualityChoice,
   preGameStepOfDocument,
   sceneStepOf,
+  overallLoad,
   splitRosters,
   usePreGameCountdown,
 } from './preGameModel'
+import { hasGpuResume } from '../features/match-replay/scene3d/gpuRecovery3d'
 import { ReplayViewer } from './MatchViewScreen'
 import { MatchNotFetched } from './MatchNotFetched'
 import { ProgressLine } from './ProgressLine'
+import { DriverNote } from './DriverNote'
+import { LoadingCredit } from './LoadingCredit'
+import { matchStageOf, publishAppState } from '../lib/appState'
 import { Screen } from '../ui/Screen'
 import { TickerDot } from '../ui/Ticker'
 
@@ -258,13 +262,16 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
   // The map is ready when the document state says `ready` (mesh check passed) OR when the
   // build phase says `ready` (the build just finished and `state` still holds the doc).
   const mapReady = state.phase === 'ready' || buildPhase.phase === 'ready'
-  const doc =
+  const loadedDoc =
     state.phase === 'ready' || state.phase === 'build' ? state.doc : null
+  const doc = loadedDoc
 
   // Once the document and the map file are there, the viewer mounts UNDER this screen and
   // loads its 3D scene; this screen stays on top and shows the scene's own progress. The
   // countdown starts only when the scene reports ready, and ends by releasing the viewer.
   const [sceneLoad, setSceneLoad] = useState<LoadState | null>(null)
+  // Whether this open has had to build the map: its bar then spans build and scene (`overallLoad`).
+  const hadBuildRef = useRef(false)
   const [viewerLive, setViewerLive] = useState(false)
   const sceneReady = sceneLoad?.kind === 'ready'
   // The full bar stays on screen a moment (its fill animates to 100%) before the countdown
@@ -279,7 +286,13 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
   // The game's countdown beep on each number, through the mounted viewer's sound player.
   const countdownTickRef = useRef<((n: number) => void) | null>(null)
   const onCountdownTick = useCallback((n: number) => countdownTickRef.current?.(n), [])
-  const countdown = usePreGameCountdown(onCountdownDone, barDone, onCountdownTick)
+  // A match reloaded after a lost WebGL context (`gpuRecovery3d`) skips the countdown: it goes
+  // straight back to where it was.
+  const [resuming] = useState(() => hasGpuResume(matchId))
+  const countdown = usePreGameCountdown(onCountdownDone, barDone && !resuming, onCountdownTick)
+  useEffect(() => {
+    if (resuming && barDone) setViewerLive(true)
+  }, [resuming, barDone])
 
   // Escape goes back at any time before the replay starts.
   useEffect(() => {
@@ -303,6 +316,30 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
         countdownTickRef={countdownTickRef}
       />
     ) : null
+  // Where this match has got, for tools driving the app (`window.__it3dState`, appState.ts).
+  const stageChoosing = !viewer && state.phase === 'build' && offersQualityChoice(buildPhase)
+  const buildProgress = buildPhase.phase === 'building' ? buildPhase.progress : undefined
+  const buildError = buildPhase.phase === 'failed' ? buildPhase.error : undefined
+  const docError = state.phase === 'error' ? state.message : undefined
+  const sceneFraction = sceneLoad?.kind === 'loading' ? sceneLoad.fraction : undefined
+  const scenePhase = sceneLoad?.kind === 'loading' ? String(sceneLoad.phase) : undefined
+  useEffect(() => {
+    const scene = !viewer ? null : sceneLoad === null ? { kind: 'loading' as const, fraction: 0, phase: 'mounting' } : sceneLoad.kind === 'loading' ? { kind: 'loading' as const, fraction: sceneFraction ?? 0, phase: scenePhase ?? '' } : sceneLoad
+    publishAppState({
+      route: 'match',
+      matchId,
+      match: matchStageOf({
+        doc: state.phase,
+        docError,
+        build: state.phase === 'build' ? { phase: buildPhase.phase, progress: buildProgress, error: buildError } : undefined,
+        qualityChoice: stageChoosing,
+        scene,
+        live: viewerLive,
+      }),
+    })
+    // sceneFraction is left out on purpose: a stage stamp per percent is enough at the phase level.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchId, state.phase, docError, buildPhase.phase, buildProgress, buildError, stageChoosing, !!viewer, sceneLoad?.kind, scenePhase, Math.round((sceneFraction ?? 0) * 20), viewerLive])
   if (viewerLive) return viewer
 
   const roster = summary ? splitRosters(summary.players, gamertag) : null
@@ -313,7 +350,6 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
   let stepLabel: string
   let fraction: number | null = null
   let buildLine: ReturnType<typeof buildLineOf> | null = null
-  let buildDetail: string | null = null
   switch (state.phase) {
     case 'document':
       stepLabel = preGameStepOfDocument('document')
@@ -323,7 +359,6 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
       break
     case 'build': {
       buildLine = buildLineOf(buildPhase, cancelling, 'en')
-      buildDetail = buildDetailOf(buildPhase)
       stepLabel = buildLine.text
       fraction = buildLine.fraction
       break
@@ -339,11 +374,20 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
       break
   }
   // The scene's own load, once the viewer is mounted under this screen.
+  let part: 'build' | 'between' | 'scene' = state.phase === 'build' && !viewer ? 'build' : 'between'
   if (viewer && sceneLoad) {
     const scene = sceneStepOf(sceneLoad)
     stepLabel = scene.label
     fraction = scene.fraction
+    part = 'scene'
   }
+  // One bar for the whole open: a map build fills its first share and the scene load the rest,
+  // and the label names both steps from the start (Jordan, 2026-11-29: the bar finished, then a
+  // new one he had not been told about started from zero).
+  if (state.phase === 'build' && !viewer && !offersQualityChoice(buildPhase)) hadBuildRef.current = true
+  const overall = overallLoad(hadBuildRef.current, part, fraction, stepLabel)
+  stepLabel = overall.label
+  fraction = overall.fraction
   const counting = barDone && countdown.value !== null
   // The map is not built at this quality and nothing is building: the user picks the quality
   // here, before any build starts, and the pick builds only that quality.
@@ -354,6 +398,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
     {viewer}
     <div className="bc-over">
     <div className="bc-pregame-id"><MatchId matchId={matchId} /></div>
+    <LoadingCredit />
     <Screen
       id="pregame"
       gamertag={gamertag}
@@ -382,7 +427,45 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
           <>
           {eyebrow ? <div className="bc-eyebrow">{eyebrow}</div> : null}
           <h1 className="bc-title">{mapName}</h1>
-          {roster ? (
+          {roster && roster.freeForAll ? (
+            // No team in it (the film's own team structure says so, preGameModel.splitRosters):
+            // one neutral "PLAYERS" list, never "Your team" (Jordan: a free-for-all match has
+            // nobody on anybody's team, so that header is wrong). Split into two columns past 8
+            // players so a full lobby still fits above the progress bar.
+            <div className={'bc-versus bc-versus-solo bc-ffa' + (roster.players.length > 8 ? ' bc-versus-big' : '')} data-testid="pregame-ffa">
+              <div className="bc-side bc-ffa-side">
+                <h4>Players</h4>
+                {roster.players.length > 8 ? (
+                  <div className="bc-ffa-columns">
+                    <div>
+                      {roster.players.slice(0, Math.ceil(roster.players.length / 2)).map((name, i) => (
+                        <div key={`${name}-${i}`}>{name}</div>
+                      ))}
+                    </div>
+                    <div>
+                      {roster.players.slice(Math.ceil(roster.players.length / 2)).map((name, i) => (
+                        <div key={`${name}-${i}`}>{name}</div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  roster.players.map((name, i) => <div key={`${name}-${i}`}>{name}</div>)
+                )}
+              </div>
+            </div>
+          ) : roster && roster.enemy.length === 0 ? (
+            // Nobody on the other side (a film of one team): just that team, no empty "VS"
+            // (Jordan, 2026-12-02: "in these scenarios where there is no other team it just
+            // shows your team").
+            <div className={'bc-versus bc-versus-solo' + (roster.ally.length > 8 ? ' bc-versus-big' : '')} data-testid="pregame-solo">
+              <div className="bc-side bc-ally">
+                <h4>{roster.own}</h4>
+                {roster.ally.map((name, i) => (
+                  <div key={`${name}-${i}`}>{name}</div>
+                ))}
+              </div>
+            </div>
+          ) : roster ? (
             <div className={'bc-versus' + (Math.max(roster.ally.length, roster.enemy.length) > 8 ? ' bc-versus-big' : '')}>
               <div className="bc-side bc-ally">
                 <h4>{roster.own}</h4>
@@ -418,7 +501,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
                   onPick={onPickQuality}
                 />
               ) : counting ? null : (
-                <ProgressLine label={stepLabel} fraction={fraction} detail={buildDetail ?? undefined} />
+                <ProgressLine label={stepLabel} fraction={fraction} />
               )}
               {!choosing && !viewer && state.phase === 'build' && buildLine?.action ? (
                 <div className="bc-pregame-actions">
@@ -433,6 +516,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
                   )}
                 </div>
               ) : null}
+              {!choosing && !counting ? <DriverNote /> : null}
               {counting ? (
                 <div key={countdown.tick} className="bc-count">
                   {countdown.value}

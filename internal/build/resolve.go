@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
@@ -95,6 +94,20 @@ func mapNameFromFilm(in Input) (string, error) {
 		return "", fmt.Errorf("cannot resolve the map from the film (pass --map with the display name): %w", err)
 	}
 	return name, nil
+}
+
+// MapNameOfHeader names the map a film's Header chunk (chunk_00) declares: its map asset id
+// looked up as a build would (the identity table, then link). An error when the header carries
+// no asset id (a plain film writes zeros there) or the id is unknown.
+func MapNameOfHeader(chunk0 []byte, link MapLink) (string, error) {
+	info, err := decfilm.ReadMatchInfo(chunk0)
+	if err != nil {
+		return "", err
+	}
+	if info.CarteAssetID == nil || *info.CarteAssetID == ([16]byte{}) {
+		return "", fmt.Errorf("the film carries no map asset id")
+	}
+	return mapNameOfAsset(guidString(*info.CarteAssetID), link)
 }
 
 // MapLink is the map the match's own metadata names: the map asset id and its public display
@@ -249,8 +262,9 @@ func participantsOf(s Stats) []replay.Participant {
 // target is the variant's victory score (0 = unknown): the viewer's score bars use it as
 // their denominator. On a hill mode (King of the Hill) the entry also asks for the hill hold
 // series and its per-point threshold, which the viewer bars show as the current hill's
-// progress; the threshold is measured in the film, at the match's own points.
-func scoreInput(recs []types.StatRecord, lines []types.PlayerLine, teams map[string]int, s Stats, target int) *replay.ScoreInput {
+// progress; the threshold is measured in the film, at the match's own points. hill is the
+// declared mode's family (King of the Hill), never a keyword of the variant name.
+func scoreInput(recs []types.StatRecord, lines []types.PlayerLine, teams map[string]int, s Stats, target int, hill bool) *replay.ScoreInput {
 	if len(recs) == 0 || len(lines) == 0 {
 		return nil
 	}
@@ -260,19 +274,8 @@ func scoreInput(recs []types.StatRecord, lines []types.PlayerLine, teams map[str
 		TeamByXUID:  teams,
 		TeamScores:  s.TeamScores,
 		TargetScore: target,
-		HillScoring: hillScoring(s.GameVariantName),
+		HillScoring: hill,
 	}
-}
-
-var variantNameWords = regexp.MustCompile(`[^a-z0-9]+`)
-
-// hillScoring says whether the game variant scores by holding a hill ("Ranked:King of the
-// Hill", "KOTH:Arena", ...), with the same words as the map's mode filters
-// (internal/mapmesh/mode_filters.go). Strongholds is not one: it scores a point per second
-// held, so it has no per-point hold bar.
-func hillScoring(variant string) bool {
-	name := " " + variantNameWords.ReplaceAllString(strings.ToLower(variant), " ") + " "
-	return strings.Contains(name, " king of the hill ") || strings.Contains(name, " koth ")
 }
 
 // deathInstants translates the death feed into the form the per-round identity bridge expects.

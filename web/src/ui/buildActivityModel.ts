@@ -23,6 +23,7 @@ export interface BuildActivityView {
   queued: number
   /** The tooltip: the active build, then the queue in order. */
   title: string
+  jobs: { key: string; label: string }[]
 }
 
 export const BUILDS_ACTIVE_POLL_MS = 3000
@@ -34,7 +35,7 @@ export function buildActivityView(body: BuildsBody | null): BuildActivityView | 
   const queue = body.queued ?? []
   const lines = [`Building: ${body.active.label}`, ...queue.map((q, i) => `${i + 1}. ${q.label}`)]
   if (queue.length) lines.splice(1, 0, 'Queued:')
-  return { label: body.active.label, queued: queue.length, title: lines.join('\n') }
+  return { label: body.active.label, queued: queue.length, title: lines.join('\n'), jobs: [body.active, ...queue] }
 }
 
 /** fetchBuilds reads GET /api/builds; exported so OptimizeBanner (optimizeBannerModel.ts)

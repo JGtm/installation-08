@@ -40,18 +40,23 @@
  * while a fanfare plays. Its takes are PRELOADED with the track: the drawing takes
  * place at the arrival at the end, and a file requested at that moment would arrive too late.
  */
+import { gamemodeOfCategory, liveStatesOf, setLiveStates } from './liveStates'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import type { ReplayKill } from '../model/killFeedLogic'
 import { soundUrlOf } from './replayAudioMix'
+import { loadSoundLayersOnce, type SoundLayer } from './layeredSound'
+import { eventTailPlays, eventVoices } from './eventVoices'
+import { spaceLookupOf, type SpaceLookup } from './acousticSpace'
 
 import { persistPreference, readStoredFlag, readStoredNumber } from '../settings/replayPreferences'
-import { endMatchSoundsOf, endMatchSoundStems, type EndMatchSoundSpec } from './endMatchSound'
+import { END_MUSIC_STEMS, endMatchSoundsOf, endMatchSoundStems, type EndMatchSoundSpec } from './endMatchSound'
+import type { AnnouncerVoice } from './announcerVoice'
 import type { AnnouncerContext } from './useAnnouncerTrack'
 import { useSoundTimeline } from './useSoundTimeline'
 import { useSoundCategoryFilter } from './useSoundCategoryFilter'
 import { endMatchSoundsFor, soundFamiliesFor } from './exportSoundFamilies'
-import { INTRO_MUSIC_STEM, INTRO_THEME_START_S, playIntroFrom } from './introSound'
+import { INTRO_THEME_START_S, playIntroFrom } from './introSound'
 import { COUNTDOWN_TICK_STEM } from './countdownSound'
 import { ReplayAudioPlayer, SOUND_LOOKAHEAD_S, soundShapeOf } from './replayAudio'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
@@ -61,7 +66,10 @@ import type { SoundCategory, SoundCategoryFilter } from './replaySound'
 import { objectiveSideResolver } from './objectiveSound'
 import type { FilmAllegiance } from '../../../lib/replay/filmAllegiance'
 import { pickVariantStem, stemsOf, type ReplaySoundEvent } from './replaySoundVariants'
-import { placeOf, type SoundListener } from './soundSpatial'
+import type { SoundListener } from './soundSpatial'
+import { playsOnOwnBus } from './masterBus'
+import { busIndex, defaultSettings, hasStoredSettings, MUSIC_STAND_IN, VO_STAND_IN, loadMixManifestOnce, loadSettings, saveSettings, withHaloDefaults, type GameAudioSettings, type MixBus } from './gameAudioSettings'
+import { currentGameAudioHaloDefaults, subscribeGameAudioHalo } from '../settings/haloSettings'
 import {
   advanceSoundCursor,
   resyncSoundCursor,
@@ -71,6 +79,7 @@ import {
 import { useReplayEngineSound } from './useReplayEngineSound'
 import { useAudioUnlock } from './useAudioUnlock'
 import { useReplayAmbience, type AmbienceUrls } from './useReplayAmbience'
+import type { AmbienceLayout } from './ambienceZones'
 import { useReplayShieldSound } from './useReplayShieldSound'
 import { ambienceAudible } from './ambienceBed'
 import type { EnginePlan } from './vehicleEngineSound'
@@ -78,6 +87,9 @@ import type { EnginePlan } from './vehicleEngineSound'
 /** Persisted preferences — shared pattern (replayPreferences.ts), born here. */
 const SOUND_ON_KEY = 'replay-sound-on'
 const SOUND_VOLUME_KEY = 'replay-sound-volume'
+
+/** The end-of-match music stems (the rest of the conclusion is the announcer voice). */
+const END_MUSIC_STEM_SET: ReadonlySet<string> = new Set(Object.values(END_MUSIC_STEMS))
 
 /** Opening volume: present enough to be heard, low enough not to startle. */
 export const SOUND_VOLUME_DEFAULT = 0.7
@@ -111,6 +123,14 @@ export interface ReplayExportTrack {
    * page, which contradicts "the faithful track".
    */
   distancePercent: number
+  /** The game's Audio settings over the mix manifest's buses, as the page applies them (absent: no manifest). */
+  gameAudio?: { buses: Map<string, MixBus>; settings: GameAudioSettings }
+  /** The layered stems (`layeredSound.ts`) the page plays per layer; the export expands them the same way (`eventVoices.ts`). */
+  layers?: ReadonlyMap<string, readonly SoundLayer[]>
+  /** The map's acoustic space lookup (`acousticSpace.ts`), for layer branches and the listener's Sound Tails pick. */
+  spaceOf?: SpaceLookup | null
+  /** The map's ambience layout and its files' route, once the beds loaded it (`ambienceMix.ts`). */
+  ambience?: { layout: AmbienceLayout; fileUrl: (file: string) => string }
 }
 
 export interface ReplaySound {
@@ -131,6 +151,9 @@ export interface ReplaySound {
   setVolume: (v: number) => void
   /** The sound is enabled but muted by the playback speed (to say, not to hide). */
   mutedBySpeed: boolean
+  /** The game's Audio settings (`gameAudioSettings.ts`): applied live over the mix manifest's buses. */
+  gameAudio: GameAudioSettings
+  setGameAudio: (s: GameAudioSettings) => void
   /** Category filter (settings drawer, phase 2): `true` = category audible. */
   categories: SoundCategoryFilter
   toggleCategory: (category: SoundCategory) => void
@@ -258,6 +281,10 @@ function useInstanceSoundTuning(playerRef: { current: ReplayAudioPlayer | null }
  * than that of the map, and the tests would stay green — required, the forget does not compile.
  */
 export interface ReplaySoundContext extends AnnouncerContext {
+  /** The match's mode category, read from the game variant it declares (the view header's
+   * `mode_category`: "BTB", "Ranked", "Assassin", ...): it sets the live global_gamemode state
+   * (`liveStates.gamemodeOfCategory`). Absent until the header arrives: every state NONE. */
+  modeCategory?: string | null
   /** The allegiance read in the film, seen from the viewpoint (`model.allegiance`): the side
    * of the author of an objective action (`objectiveSideResolver`) and the allied side of the
    * zone sounds. Without allegiance, the actions that have two team variants stay MUTED — the
@@ -291,15 +318,18 @@ export function useReplaySound(
   const tuning = useInstanceSoundTuning(playerRef)
   // THE VEHICLE ENGINES (dedicated sub-hook, same size reason as the other two):
   // continuous states, not events — they go neither through the track nor through the cursor.
-  const engine = useReplayEngineSound(doc)
+  const engine = useReplayEngineSound(doc, on, context.followed ?? null)
   // THE MAP'S AMBIENT BEDS (`ambienceBed.ts`): the zone loop under the replay, same gating as the engines.
-  const ambience = useReplayAmbience(context.ambience)
+  const ambienceUrls = context.ambience
+  const ambience = useReplayAmbience(ambienceUrls)
   // THE FOLLOWED SPARTAN'S SHIELD ALARMS (`shieldSound.ts`): loops and one-shots of his own bar.
   const shields = useReplayShieldSound(doc, context.followed)
 
   // Track PLAYED, categories cut removed AT THE CONSTRUCTION (never downstream, in the
   // player); AVAILABILITY OF THE PANEL independent of this filter (hasSoundEvents above).
-  const { timeline, announcer, introTheme } = useSoundTimeline(doc, kills, { categories, sideOfXuid, allyTeam, announcer: context, on })
+  const voiceRef = useRef<AnnouncerVoice | undefined>(undefined)
+  const { timeline, announcer, introTheme } = useSoundTimeline(doc, kills, { categories, sideOfXuid, allyTeam, announcer: context, on, ambience: ambience.layout })
+  voiceRef.current = announcer?.voice
   const introThemeRef = useRef(introTheme)
   introThemeRef.current = introTheme
   // The END-OF-MATCH VOICE is the announcer's too: cutting the category keeps the fanfare alone.
@@ -313,7 +343,7 @@ export function useReplaySound(
   // The takes of the END enter the preload with the track: the drawing only takes place
   // at the arrival at the end, and a file requested at that moment would sound after the silence.
   const urls = useMemo(
-    () => soundURLsFor(timeline, [...endMatchSoundStems(endMatch), ...(introTheme ? [introTheme] : []), INTRO_MUSIC_STEM, COUNTDOWN_TICK_STEM, ...engine.stems, ...shields.stems]),
+    () => soundURLsFor(timeline, [...endMatchSoundStems(endMatch), ...(introTheme ? [introTheme] : []), COUNTDOWN_TICK_STEM, ...engine.stems, ...shields.stems]),
     [timeline, endMatch, engine.stems, shields.stems],
   )
 
@@ -338,6 +368,88 @@ export function useReplaySound(
   // The end playback follows the same rule: `onEnded` must remain STABLE, otherwise the
   // animation loop would be recreated the day the match header arrives.
   const endMatchRef = useRef(endMatch)
+  // LAYERED STEMS (`layeredSound.ts`): a stem absent here, or with no layers, plays its ordinary
+  // single file, exactly as before this existed. Read once, independent of the track — the set of
+  // layered stems is fixed by the install's own extraction, not by what a match happens to play.
+  const layersRef = useRef<Map<string, SoundLayer[]>>(new Map())
+  // The acoustic space of a layered sound's place (`acousticSpace.ts`), from the beds' zones once
+  // loaded: a grenade blast plays its switch branch of the detonation's zone only.
+  const spaceRef = useRef<SpaceLookup | null>(null)
+  useEffect(() => {
+    spaceRef.current = ambience.layout ? spaceLookupOf(ambience.layout) : null
+  }, [ambience.layout])
+  useEffect(() => {
+    // Nothing fetched before the click, same rule as every other manifest read here
+    // (`useFootstepTrack`, `useReloadTrack`, `useVehicleGunTrack`): the sound preference is read
+    // from storage, but the layers manifest (`events.json`) is only requested once the player exists.
+    if (!on) return
+    let live = true
+    void loadSoundLayersOnce().then((m) => {
+      if (!live) return
+      layersRef.current = m
+      // Already-opened player: preload every layer's file now, so the first occurrence of a
+      // layered gesture does not miss its layers while they decode (`ReplayAudioPlayer.preload`,
+      // itself idempotent per URL).
+      if (playerRef.current) playerRef.current.preload([...m.values()].flatMap((ls) => ls.flatMap((l) => l.urls)))
+    })
+    return () => {
+      live = false
+    }
+  }, [on])
+
+  // THE GAME'S AUDIO SETTINGS: persisted like the other sound preferences, applied over the mix
+  // manifest (`mix.json`), which is fetched with the other manifests once the sound is on.
+  //
+  // THE PLAYER'S OWN HALO SETTINGS set these sliders' default too (`haloSettings.ts`,
+  // `currentGameAudioHaloDefaults`), same as the other Halo-derived settings: only while nothing is
+  // stored (`hasStoredSettings`) — a stored value, from the drawer, always wins and persists. With
+  // no Halo files (or a fetch that has not resolved yet), the bank's own defaults stand, same as
+  // before this existed.
+  const [gameAudio, setGameAudioState] = useState<GameAudioSettings>(() =>
+    hasStoredSettings() ? loadSettings(defaultSettings()) : withHaloDefaults(defaultSettings(), currentGameAudioHaloDefaults()),
+  )
+  const gameAudioRef = useRef(gameAudio)
+  const mixRef = useRef<Map<string, MixBus> | null>(null)
+  const applyGameAudio = useCallback(() => {
+    if (mixRef.current) playerRef.current?.setGameAudio(mixRef.current, gameAudioRef.current)
+  }, [])
+  // THE LIVE WWISE STATES (`liveStates.ts`): global_gamemode from the match's mode, re-applied to the
+  // bus chains when it changes; NONE again when the match closes.
+  const modeCategory = context.modeCategory
+  useEffect(() => {
+    setLiveStates(liveStatesOf({ gamemode: gamemodeOfCategory(modeCategory) }))
+    applyGameAudio()
+    return () => setLiveStates(new Map())
+  }, [modeCategory, applyGameAudio])
+  // Fetched in the sound click (`openPlayer`), with the player: nothing before it.
+  const loadMix = useCallback(() => {
+    if (mixRef.current) return
+    void loadMixManifestOnce().then((m) => {
+      if (!m || mixRef.current) return
+      mixRef.current = busIndex(m)
+      if (!hasStoredSettings()) {
+        gameAudioRef.current = withHaloDefaults(defaultSettings(m), currentGameAudioHaloDefaults())
+        setGameAudioState(gameAudioRef.current)
+      }
+      applyGameAudio()
+    })
+  }, [applyGameAudio])
+  // The Halo settings fetch (`main.tsx`) may still be in flight when the state above is built: when
+  // it resolves after mount, and nothing is stored yet, fold its values into the current settings.
+  useEffect(() => {
+    return subscribeGameAudioHalo((halo) => {
+      if (hasStoredSettings()) return
+      gameAudioRef.current = withHaloDefaults(gameAudioRef.current, halo)
+      setGameAudioState(gameAudioRef.current)
+      applyGameAudio()
+    })
+  }, [applyGameAudio])
+  const setGameAudio = useCallback((s: GameAudioSettings) => {
+    gameAudioRef.current = s
+    setGameAudioState(s)
+    saveSettings(s)
+    applyGameAudio()
+  }, [applyGameAudio])
 
   useEffect(() => { onRef.current = on }, [on])
   useEffect(() => { speedRef.current = speed }, [speed])
@@ -378,9 +490,12 @@ export function useReplaySound(
     shields.attach(player)
     player.resume()
     player.setVolume(level)
+    applyGameAudio()
     player.preload(urlsRef.current.values())
+    player.preload([...layersRef.current.values()].flatMap((ls) => ls.flatMap((l) => l.urls)))
+    loadMix()
     resyncRef.current = true
-  }, [tuning, engine.attach, ambience.attach, shields.attach])
+  }, [tuning, engine.attach, ambience.attach, shields.attach, applyGameAudio, loadMix])
 
   /**
    * wake — WHAT A TRANSPORT GESTURE DOES WHEN THE PREFERENCE IS ALREADY AT "ENABLED".
@@ -476,7 +591,7 @@ export function useReplaySound(
     // THE ENGINES ONLY FOLLOW THE PLAYBACK. A jump (timeline drag, frame step, jump
     // to a landmark) also beats at the stop: reconciling the engines there would start loops
     // that nothing would turn off (the pause already happened), a vehicle idling on a fixed frame.
-    if (playingRef.current) engine.sync(ms)
+    if (playingRef.current) engine.sync(ms, listener.current)
     else engine.stop()
     // The shield loops sound while the replay PLAYS (a frame step is a jump: no beep on a still
     // image); a reseeding step continues nothing, so it fires no break or recharge.
@@ -499,13 +614,20 @@ export function useReplaySound(
     const { cursor, fire, jumped } = advanceSoundCursor(tl, cursorRef.current, ms, aheadMs)
     cursorRef.current = cursor
     if (jumped) player.cancelPending()
+    // Voices with their own filters over distance (event sound layers) follow the listener.
+    player.retuneFilters?.(listener.current)
     for (const e of fire) {
+      // A shot's Sound Tails take plays only for the LISTENER's acoustic space at its start
+      // (`gameShotSound.ts`'s pushStaiTails; the engine indexes the stai by listener 0).
+      const scene = { listener: listener.current, spaceOf: spaceRef.current, layers: layersRef.current }
+      if (!eventTailPlays(e, scene)) continue
       // THE VARIANT DRAWING TAKES PLACE HERE, not at the construction of the track: a track is
       // built once for the whole match, drawing there would make replay the same file at each
       // occurrence of the gesture — exactly what the variant avoids (`replaySoundVariants.ts`).
       const stem = pickVariantStem(e)
+      const layers = layersRef.current.get(stem)
       const url = urlsRef.current.get(stem)
-      if (!url) continue
+      if (!layers && !url) continue
       const shape = soundShapeOf(e)
       // At the stop (no frame, jump to a landmark), a short sound lands with the frame, but
       // a held burst (up to ten seconds) would pull on a frame that no longer moves.
@@ -517,19 +639,25 @@ export function useReplaySound(
       // AN ANNOUNCER VOICE passes out of ceiling, without variation (rule `soundOccupiesVoice`), and
       // the pause turns it off like any sound in flight (rule `soundSurvivesPause`): two distinct questions.
       if (e.announcer) {
-        player.playAnnouncer(url, when)
+        if (url) player.playAnnouncer(url, when, voiceRef.current?.busOf?.(e.stem)) // its line's bus (announcer.json 7): the Dialog slider
         continue
       }
       // The variation drawing only concerns WEAPONS: the table is keyed by weapon
       // stem, any other stem plays as is (drawVariation returns the exact neutral). The SHAPE
       // (held sound or cut shot of a continuous fire burst, schema 71) travels with the event.
-      player.play(
-        url,
-        withEventGain(drawVariation(WEAPON_SOUND_VARIATIONS[e.weapon ?? stem], tuning.variationPercentRef.current), e),
-        shape,
-        placeOf(listener.current, e),
-        { when, footstep: e.footstep === true, reverbDb: e.reverbDb },
-      )
+      const draw = withEventGain(drawVariation(WEAPON_SOUND_VARIATIONS[e.weapon ?? stem], tuning.variationPercentRef.current), e)
+      // THE EVENT'S VOICES (`eventVoices.ts`, shared with the film export): a LAYERED STEM
+      // (`layeredSound.ts`) is one voice per layer at base-when plus its own start offset, its own
+      // falloff, take gain, bus, send and filters; a plain stem is its one file.
+      for (const v of eventVoices(e, stem, draw, scene)) {
+        player.play(
+          v.url ?? (url as string),
+          v.draw,
+          shape,
+          v.place,
+          { when: when !== undefined ? when + v.offsetMs / 1000 / speed : undefined, footstep: e.footstep === true, reverbDb: v.reverbDb, own: playsOnOwnBus(e), bus: v.bus, filters: v.filters, pos: v.pos },
+        )
+      }
     }
   }, [tuning.variationPercentRef, engine.stop, engine.sync, ambience.setAudible, shields.stop, shields.sync])
 
@@ -562,18 +690,21 @@ export function useReplaySound(
     if (!spec || !onRef.current || !player || !soundPlaysAtSpeed(speedRef.current)) return
     for (const stem of endMatchSoundsOf(spec)) {
       const url = urlsRef.current.get(stem)
-      if (url) player.playConclusion(url) // out of voice ceiling (item 11, `soundOccupiesVoice`)
+      // The end-of-match music on the Music slider, its voice on the Dialog slider (INFERRED stand-ins,
+      // `gameAudioSettings.MUSIC_STAND_IN`/`VO_STAND_IN`: neither has a node chain in the data).
+      const bus = END_MUSIC_STEM_SET.has(stem) ? MUSIC_STAND_IN : VO_STAND_IN
+      if (url) player.playConclusion(url, bus) // out of voice ceiling (item 11, `soundOccupiesVoice`)
     }
   }, [])
 
-  // THE INTRO: ordinary route, aligned on the kickoff even decoded late (`introSound.ts`).
+  // THE INTRO: ordinary route, aligned on the kickoff even decoded late (`introSound.ts`). The
+  // multiplayer theme only, from the install (`FootstepManifest.intro`): an install without it
+  // is silent, no fallback to a shipped excerpt any more.
   const playIntro = useCallback(() => {
-    const [url, player, speed] = [urlsRef.current.get(INTRO_MUSIC_STEM), playerRef.current, speedRef.current]
-    if (!url || !player || !onRef.current || !soundPlaysAtSpeed(speed)) return
-    // The whole theme first (it rings out), the shipped excerpt when the install gave none.
     const theme = introThemeRef.current ? urlsRef.current.get(introThemeRef.current) : undefined
-    const sources = theme ? [{ url: theme, startS: INTRO_THEME_START_S }, { url, startS: 0 }] : [{ url, startS: 0 }]
-    void playIntroFrom(player, sources, speed)
+    const [player, speed] = [playerRef.current, speedRef.current]
+    if (!theme || !player || !onRef.current || !soundPlaysAtSpeed(speed)) return
+    void playIntroFrom(player, [{ url: theme, startS: INTRO_THEME_START_S }], speed)
   }, [])
 
   // THE COUNTDOWN TICK: the same beep on each number (no per-number take exists in the game).
@@ -599,8 +730,13 @@ export function useReplaySound(
       engines: engine.plansForExport(),
       variationPercent: tuning.variationPercentRef.current,
       distancePercent: tuning.distancePercentRef.current,
+      ...(mixRef.current ? { gameAudio: { buses: mixRef.current, settings: gameAudioRef.current } } : {}),
+      layers: layersRef.current,
+      spaceOf: spaceRef.current,
+      // The map's ambience as the beds play it (`ambienceMix.ts`): its layout once loaded, and its files' route.
+      ...(ambience.layout && ambienceUrls ? { ambience: { layout: ambience.layout, fileUrl: ambienceUrls.fileUrl } } : {}),
     }),
-    [tuning, engine.plansForExport, locale, announcer],
+    [tuning, engine.plansForExport, locale, announcer, ambience.layout, ambienceUrls],
   )
 
   // THE PAUSE CUTS THE ENGINES (20 ms ramp): without a beat, a loop in flight
@@ -631,6 +767,8 @@ export function useReplaySound(
     volume,
     setVolume,
     mutedBySpeed: on && !soundPlaysAtSpeed(speed),
+    gameAudio,
+    setGameAudio,
     categories,
     toggleCategory,
     tick,

@@ -6,43 +6,96 @@
  * countdown (Jordan, 2026-11-21: its ring fills as the item's return nears). This layer draws the
  * same markers in the 3D view: one `CSS2DObject` per pad, positioned imperatively each frame.
  *
- * ON SCREEN: the icon sits ABOVE the item's anchor, with a thin vertical line from the icon
- * down to the item (F2). The icon is raised by `ICON_OFFSET_UI` nvpt UI units (fitted to the
- * in-game screenshot; the game's line element is in the Template Navpoint, which is null in
- * the pad nvpt tag).
+ * ON SCREEN: the icon is centered on the navpoint's anchor, `NAV_ANCHOR_RAISE_U` (0.45) world
+ * units above the pad's origin (the script's world offset, Library pad-navpoint.md R3.3,
+ * CONFIRMED; the icon has no screen offset). No marker draws a line down to its item: the thin
+ * vertical line above an equipment pad's item is not the HUD's but the item's own pickup effect, a
+ * world particle (effe 7e955dc0's prt3 dd5be119, infinite-library equipment-pad-line.md Round 2),
+ * drawn by `Equipment3dLayer.paintPadItems`; a power weapon's badge has none either (Jordan's
+ * captures, 2026-12-02, CONFIRMED).
  *
- * OFF SCREEN: when the item is off the screen or behind the camera, the icon is docked on an
- * invisible oval around the screen in the item's direction (F1). The oval is fitted to the
- * in-game screenshot: centred slightly above the screen centre, with the icons bunching at
- * the upper-left and upper-right when the player faces away from all pads.
+ * OCCLUSION: a shown pad marker has CanBeOccluded false (`hsc* c2cf3cf4` DoInitialSpawn 0x5f72,
+ * DisplayNavpoint 0xd330; CONFIRMED, R3.1), so it draws through walls: this layer never hides or
+ * dims a marker for occlusion.
+ *
+ * OFF SCREEN, DOCK OR VANISH: the game decides it per pad by its initial spawn delay (`hsc*
+ * c2cf3cf4` DoInitialSpawn 0x5f72; CONFIRMED, R3.1): delay 0 (the default) calls
+ * Navpoint_SetVisibleOffscreen(false) and the marker vanishes off screen; a delay above 0 keeps the
+ * default true and the marker clamps onto the widget's rounded rectangle (`clampToClipBounds`, exe
+ * 0x141471e50) in the offscreen state, when its anchor is off the screen, behind the camera, or on
+ * screen outside the ClipBounds. I08 does not read a pad's initial spawn delay yet, so it stands in
+ * with the item kind: power weapons dock, equipment and power-ups vanish (INFERRED: the Library
+ * infers the delayed pads are the power weapons; docs/TODO.md item 19). Docked markers do not
+ * stack, spread or ease: that `uihg` docking is for navpoints with a docking filter, which the pad
+ * script never creates (R2.6, CONFIRMED).
  *
  * THE SIZES ARE THE GAME'S, FROM THE `nvpt` NAVPOINT TAG (`padnavpoint.json`): the icon's
  * width and height and its alpha, in the game's UI units,
  * scaled to the view through `cqh` (1cqh = 1% of the view height).
  *
- * THE COLOR is the 3D HUD's weapon ink (`--replay-hud-weapon`): the icon is a mask filled with
- * it, as `WeaponIcon` tints its icons.
+ * THE COLOR of an equipment or power-up pad's item icon is the 3D HUD's weapon ink
+ * (`--replay-hud-weapon`): the icon is a mask filled with it, as `WeaponIcon` tints its icons. A
+ * power weapon's hex badge takes the navpoint's own tier inks (`NAV_TIER_INKS`, `padNavpoint3d`):
+ * gold in the power tier, a black hex with a faint white outline and the timer while recharging.
+ *
+ * WHAT DRAWS WHEN follows each element's Draw Flags in the tag (`NAV_DRAW_FLAGS`): the hex in
+ * every state, the arrow off screen only, the name and distance centered or aimed at only, the
+ * timer never off screen; aimed at, the hex fades to 0.25 and the name and distance hide
+ * (`navpointGroupAlpha`).
  *
  * A POWER WEAPON'S PAD shows the navpoint's hex badge, not the weapon's icon, with the weapon's
  * name and its distance stacked above it (the tag's group 2: "name_text" in Industry Demi, the
  * distance number in Normative Pro Bold Italic; Jordan's capture of 2026-11-22: "53.8m" over
- * "SHOCK RIFLE" over the hex). The name and distance show only while the aim (the reticle, the
- * screen's center) is within `NAV_FOCUS_DEGREES` of the item, fading in and out; while the weapon
+ * "SHOCK RIFLE" over the hex). The name and distance show only while the marker is within the
+ * widget's CenterScreenRadius of the screen's center (`navpointScreenRegion`), fading over
+ * `NAV_STATE_FADE_S`; the whole marker fades in and out over `NAV_AUTO_FADE_S`; while the weapon
  * is not up, the hex carries its countdown below ("0:28", the tag's group 4: Industry Demi, size
- * 38, its capitals' top 45 UI units under the hex), docked or not (Jordan and his Vacancy capture,
- * 2026-11-22). Equipment and power-up pads keep the item's icon. Racks and loose weapons get no
+ * 38, its capitals' top 45 UI units under the hex; Jordan's Vacancy capture, 2026-11-22), on
+ * screen only (the timer's Draw Flags carry no offscreen bit). Equipment and power-up pads keep the item's icon. Racks and loose weapons get no
  * navpoint at all: only power weapons, which spawn on pads, carry one (Jordan, 2026-11-22).
  */
 import * as THREE from 'three'
-import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
+import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
+import { Label } from './labelRenderer3d'
+import type { NavMark3d, NavMarkPart } from './navMarks3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { padItemCenter, type PadSpot, type Pickups3dLayer } from './pickups3d'
+import { POWERUP_CLASS } from './padGlow3d'
 import { padIconRefFor, padNameFor } from '../layers/useReplayWeaponPads'
 import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import { REPLAY_TEXT } from '../i18n/i18n'
-import { ovalAngle, ovalPoint, DOCK_CENTER_X, DOCK_CENTER_Y } from './padNavpointMath3d'
-import { aimDegrees, navpointCountdownText, navpointStateAt, NAV_FOCUS_DEGREES, NAV_FOCUS_FADE_S } from './padNavpoint3d'
+import {
+  clampToClipBounds,
+  fromUi,
+  ndcToScreen,
+  screenToNdc,
+  shaderClampNdc,
+  toUi,
+  SCREEN_CENTER_X_UI,
+  SCREEN_CENTER_Y_UI,
+} from './padNavpointMath3d'
+import {
+  navpointDistanceScale,
+  navpointDrawn,
+  navpointGroupAlpha,
+  navpointNumberText,
+  navpointScreenRegion,
+  navpointShown,
+  navpointStateAt,
+  navpointTier,
+  NAV_ANCHOR_RAISE_U,
+  NAV_AUTO_FADE_S,
+  NAV_SCALE_NEAR,
+  NAV_STATE_FADE_S,
+  NAV_NUMBER_FORMAT,
+  NAV_TIER_INKS,
+  NAV_TIER_TINTS,
+  navpointTintMatrix,
+  type LinearRgba,
+  type NavpointScreenState,
+  type NavpointTier,
+} from './padNavpoint3d'
 import { frameToMs } from '@/lib/replay/replayLogic'
 
 /**
@@ -50,21 +103,10 @@ import { frameToMs } from '@/lib/replay/replayLogic'
  * 2160-unit screen, so `n` units are `n / 2160` of the height, in `cqh`.
  */
 export const NAVPOINT_UI_HEIGHT = 2160
-const cq = (uiUnits: number): string => `${(uiUnits * 100) / NAVPOINT_UI_HEIGHT}cqh`
-
-/** The line from the icon down to the item: 1px wide, in the HUD's weapon ink. */
-const LINE_WIDTH_PX = 1
+export const cq = (uiUnits: number): string => `${(uiUnits * 100) / NAVPOINT_UI_HEIGHT}cqh`
 
 /** The distance (world units) at which docked icons are placed in front of the camera. */
 const DOCK_DISTANCE = 50
-
-/**
- * The raised-icon offset above the anchor, in nvpt UI units (2160-unit screen).
- * Fitted to the in-game screenshot (F2): at 15-20 m the icon sits about 20-25 px
- * above the item at 720p, which is about 44 UI units (20-25 / 720 * 2160). The
- * game's line element is in the Template Navpoint, which is null in the pad nvpt tag.
- */
-const ICON_OFFSET_UI = 44
 
 /** One served frame of the navpoint's badge sprites (Go `NavpointSprite`). */
 interface BadgeSprite {
@@ -87,6 +129,8 @@ interface NavpointBadge {
 
 /** The served pad-navpoint presentation (`padnavpoint.json`, the `nvpt` tag). */
 interface NavpointStyle {
+  /** The game's text for each pad item short name (`weaponicons.readPadItemNames`), when served. */
+  itemNames?: Record<string, string>
   iconWidth: number
   iconHeight: number
   iconAlpha: number
@@ -107,15 +151,13 @@ interface NavpointStyle {
  * OS/2 tables), so the em is the size times this factor (32 x 1.4 x 0.7 = 31). Inferred from that
  * one capture, not read from the game.
  */
-const NAV_TEXT_EM_PER_SIZE = 1.4
+export const NAV_TEXT_EM_PER_SIZE = 1.4
 /** The pitch of the name and distance lines, in ems: 46 UI units between their centers in the same capture. */
 const NAV_TEXT_LINE_EM = 1.05
-/** Halo world units to meters (1 u = 3.048 m, `replayScene3d`). */
-const METERS_PER_UNIT = 3.048
 
-/** The distance line for `units` world units: meters with one decimal and a unit, "53.8m". */
+/** The distance line for `units` world units (the distance Number, Format 1): meters with one decimal and a unit, "53.8m". */
 export function navpointDistanceText(units: number): string {
-  return `${(units * METERS_PER_UNIT).toFixed(1)}m`
+  return navpointNumberText(NAV_NUMBER_FORMAT.distance, units)
 }
 
 const HUD_SET = '/static/weapons-assets/halo_infinite/hud/'
@@ -141,6 +183,107 @@ function spriteEl(s: BadgeSprite): HTMLDivElement {
   return el
 }
 
+/**
+ * The item icon's box inside the hex, UI units: the weapon glyph's drawn extent (42 of its 96-unit
+ * sprite, NavpointGlyph-weapon.png) over the item icons' own fill of their box (about 0.95,
+ * ActiveCamouflage.png and Thruster.png). The game's Active Camo glyph and Shock Rifle star read
+ * the same size in solitude_tour (about half the hex's height). INFERRED: the glyph's sizing for
+ * an item icon is not traced.
+ */
+const ITEM_GLYPH_UI = 44
+
+/**
+ * STAND-IN, 2026-12-03 (Jordan approved): the whole pad widget's factor K = P11 / (2 x
+ * fovPixelScale) of the navpoint shader (shbc 2eaba1e7, CONFIRMED form; one K scales the hex, the
+ * glyph and the text). fovPixelScale (view +0x17794 +0x144) is not traced, so K is the value
+ * measured in solitude_tour (the power hex outline 50 UI tall at 6.5 to 46 m against our 63 at
+ * scale 0.9). INFERRED: replace it with the traced formula. Whether it varies with FOV is OPEN.
+ */
+export const NAV_WIDGET_K = 0.79
+
+/**
+ * powerupShortName: a powerup's item-table short name (slot 7 of hsc* a35c6ce9, CONFIRMED), the
+ * key of its text in `itemNames`, from its HUD icon's file; null for any other item.
+ */
+export function powerupShortName(iconUrl: string): string | null {
+  if (/ActiveCamouflage/i.test(iconUrl)) return 'active_camo'
+  if (/Overshield/i.test(iconUrl)) return 'overshield'
+  if (/Translocator|Quantum/i.test(iconUrl)) return 'quantum'
+  return null
+}
+
+/** A typed powerup's glyph stand-in: its HUD icon as a white mask, centred in the hex. */
+function itemGlyphEl(icon: { url: string; mirrored: boolean }): HTMLDivElement {
+  const el = document.createElement('div')
+  const mask = `url("${icon.url}") center / contain no-repeat`
+  el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%)${icon.mirrored ? ' scaleX(-1)' : ''};width:${cq(ITEM_GLYPH_UI)};height:${cq(ITEM_GLYPH_UI)};background:#fff;pointer-events:none;`
+  el.style.setProperty('-webkit-mask', mask)
+  el.style.setProperty('mask', mask)
+  return el
+}
+
+/**
+ * inkedSpriteEl — a badge layer drawn as a mask of its sprite filled with the element's tier ink
+ * (`paintInk`), as the objective navpoint draws its colored elements.
+ */
+function inkedSpriteEl(s: BadgeSprite): HTMLDivElement {
+  const el = spriteEl(s)
+  const mask = `url("${HUD_SET}${s.file}") center / contain no-repeat`
+  el.style.background = 'none'
+  el.style.setProperty('-webkit-mask', mask)
+  el.style.setProperty('mask', mask)
+  return el
+}
+
+/** The SVG filter ids made so far, one per tint (`tintFilter`). */
+const tintFilters = new Map<string, string>()
+
+/**
+ * tintFilter returns the id of a document-level SVG filter that multiplies a sprite's own color
+ * and alpha by `tint` (linear, `navpointTintMatrix`), making it the first time. The hex sprites
+ * carry their own luminance (a grey fill, a white rim around a dark interior), so they are drawn as
+ * images times the tier color, not as masks filled with it.
+ */
+export function tintFilter(tint: LinearRgba): string {
+  const values = navpointTintMatrix(tint)
+  let id = tintFilters.get(values)
+  if (id) return id
+  id = `it3d-navpoint-tint-${tintFilters.size}`
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('width', '0')
+  svg.setAttribute('height', '0')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;'
+  const filter = document.createElementNS(ns, 'filter')
+  filter.setAttribute('id', id)
+  filter.setAttribute('color-interpolation-filters', 'linearRGB')
+  const matrix = document.createElementNS(ns, 'feColorMatrix')
+  matrix.setAttribute('type', 'matrix')
+  matrix.setAttribute('values', values)
+  filter.appendChild(matrix)
+  svg.appendChild(filter)
+  document.body.appendChild(svg)
+  tintFilters.set(values, id)
+  return id
+}
+
+/** paintTint draws a sprite layer times `tint`, or hides it when its tier does not draw it (null). */
+function paintTint(el: HTMLElement, tint: LinearRgba | null): void {
+  el.style.display = tint == null ? 'none' : ''
+  if (tint != null) el.style.filter = `url(#${tintFilter(tint)})`
+}
+
+/** The power badge's tinted layers, recolored when the pad's tier changes. */
+interface BadgeLayers {
+  fill: HTMLDivElement
+  outline: HTMLDivElement
+  rechargeOutline: HTMLDivElement
+  glyph: HTMLDivElement
+  /** The hex's own group (fill, outlines, glyph), faded by the ScreenRegion state. */
+  hex: HTMLDivElement
+}
+
 /** One marker: its projected element and the DOM the icon updates per frame. */
 interface Marker {
   spot: PadSpot
@@ -149,12 +292,8 @@ interface Marker {
   icon: { url: string; mirrored: boolean } | null
   /** The icon box (raised above the anchor). */
   box: HTMLDivElement
-  /** The line from the icon down to the anchor. */
-  line: HTMLDivElement
-  /** Whether the icon was docked last frame (to avoid redundant style writes). */
-  wasDocked: boolean
-  /** The oval parameter angle (radians) for docked markers, null when on screen. */
-  dockAngle: number | null
+  /** This frame: clamped to the ClipBounds (the offscreen state). */
+  docked: boolean
   /** The screen direction (radians, y down) from the screen centre toward the item, when docked. */
   dockDir: number
   /** The off-screen arrow (the navpoint's rotated element), null without a served badge. */
@@ -164,46 +303,45 @@ interface Marker {
   /** The distance line of a power weapon's marker, and the text last written to it. */
   distance: HTMLDivElement | null
   distanceText: string
-  /** The name and distance together, faded in while the aim is on the item; and whether it is. */
+  /** The name and distance together, faded in while the marker is centered; and whether it is. */
   focus: HTMLDivElement | null
   focused: boolean
-  /** This frame: the item is inside the aim cone. */
-  inCone: boolean
+  /** The name label, and the text it shows while the item is up (empty while "incoming": the
+   * script's `navpointIncomingText`, CONFIRMED empty by default, `navpointShown`'s header). */
+  name: HTMLDivElement | null
+  nameText: string
+  /** This frame, on screen: the screen region by AimedAtRadius / CenterScreenRadius. */
+  region: 'aimedat' | 'center' | 'onscreen'
+  /** The whole marker's AutoFade opacity (0-1), and the value last written. */
+  fade: number
+  fadeWritten: number
   /** The countdown under a power weapon's hex while it is not up, and the text last written to it. */
   countdown: HTMLDivElement | null
   countdownText: string
   /** Off screen with nowhere to dock (equipment): not drawn this frame. */
   hidden: boolean
-  /** The icon's last written scale and line length (cqh), to skip redundant style writes. */
+  /** The icon's last written scale, to skip redundant style writes. */
   scale: number
-  lineCqh: number
-  lineAngle: number
+  /** A power weapon's badge layers and its tier last painted (null before the first paint). */
+  badge: BadgeLayers | null
+  tier: NavpointTier | null
+  /** The tier a badged marker is painted in while its item is up (gold `power`, or `general`). */
+  upTier: NavpointTier
+  /** The screen state last written (the Draw Flags and ScreenRegion alphas follow it). */
+  screenState: NavpointScreenState | null
+  /** A badged marker's glyph: a powerup's HUD icon (white mask), or its sprite; neither: the weapon glyph. */
+  glyphIcon?: { url: string; mirrored: boolean }
+  glyphSprite?: BadgeSprite
 }
+
+/** A marker's per-frame fields at their initial values. */
+const MARKER_INIT = { docked: false, dockDir: 0, distanceText: '', focused: false, region: 'onscreen', fade: 0, fadeWritten: -1, countdownText: '', hidden: false, scale: 1, tier: null, upTier: 'power', screenState: null, nameText: '' } as const
 
 /** Scratch vectors for per-frame projection (avoids allocation). */
 const _worldPos = new THREE.Vector3()
 const _camPos = new THREE.Vector3()
 const _dockedWorld = new THREE.Vector3()
 const _anchor = new THREE.Vector3()
-const _forward = new THREE.Vector3()
-const _toItem = new THREE.Vector3()
-
-/**
- * The distance (u) inside which a pad icon draws at the navpoint's full size; farther, it shrinks
- * as the distance grows, down to ICON_MIN_SCALE. Not read from the game (the navpoint's "Scale Far
- * Override" is unset and its default is not decoded yet): Jordan judged the nearest pad's icon,
- * a few units away, the right size.
- */
-const ICON_FULL_SIZE_DISTANCE = 3
-
-/**
- * The icon's height above its pad: this many times the item's float height over the pad's feet,
- * and at least ICON_TOP_GAP (u) over the item's top. Inferred from Jordan's captures (2026-11-21):
- * the icon stays at one height whatever the item, just above the tallest ones.
- */
-const ICON_HEIGHT_FACTOR = 1.5
-const ICON_TOP_GAP = 0.05
-const ICON_MIN_SCALE = 0.25
 
 /** The layer of pad navpoint markers, one per pad the pickups layer draws. */
 export class PadNavpoints3dLayer implements ActionLayer3d {
@@ -215,6 +353,8 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   private shown = false
   private style: NavpointStyle | null = null
   private readonly frameMs: number
+  /** The last update's time (performance.now), for the AutoFade step. */
+  private lastNow: number | null = null
 
   constructor(ctx: ActionContext, pickups: Pickups3dLayer) {
     this.ctx = ctx
@@ -250,60 +390,88 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       }
       const icon = padIconRefFor(spot.pad.weapon, this.ctx.doc.weaponLabels, titleSlug)
       if (!icon) continue // no game icon for this item: the marker is not drawn, nothing is invented.
+      // Powerup and equipment pads wear the same hex (every pad tier runs nvpt 259f5148). The glyph
+      // and tier are MPEquipmentPlacement's (hsc* b1cdc4ba 0x8f98 and 0x8cef, CONFIRMED,
+      // new-decoder-manager 2026-12-03): a PowerUp-class pad is gold, and Camo, Overshield and the
+      // Quantum Translocator take their own type glyphs (bitm 2ad12429 frames 14, 15, 16); every
+      // other item is the "equipment" cube (frame 6) in the general ink. solitude_tour 6.5 and 101 s
+      // show Active Camo as a gold hex around its striped helmet, with name and distance. Frames
+      // 14-16 are not exported yet: those three draw their HUD icon instead, which carries the same
+      // picture (INFERRED stand-in). A powerup docks off screen like a power weapon (a delayed pad,
+      // INFERRED); equipment vanishes off screen (initial spawn delay 0, INFERRED).
+      // A base equipment pad (Thruster, Repulsor, Grappleshot, Threat Sensor, Drop Wall...) shows no
+      // HUD marker at all: the script enables the hex only when the placement's isMessagingVisible
+      // is set (hsc* c2cf3cf4 0xdadb / 0xdbf4, CONFIRMED), which ranked base-equipment placements
+      // leave off (INFERRED, Jordan's play). What those pads show is the item's own pickup effect
+      // (effe 7e955dc0: its line and world icon, depth-tested, camera range 1 to 15 u), drawn by
+      // equipment3d / gameShotEffects3d, so walls hide it and it is gone past 15 u.
+      // The class is the pad's resolved row's (Go internal/placed: map.mvar + game variant), never the
+      // spawner's Forge type or the item's icon name.
+      const powerup = spot.equipClass === POWERUP_CLASS
+      if (!powerup) continue
+      if (style.badge) {
+        this.markers.push(this.buildPower(spot, style, style.badge, { icon, upTier: 'power', docks: true }))
+        continue
+      }
       this.markers.push(this.buildMarker(spot, icon, style))
     }
     this.ready = true
   }
 
-  /** buildMarker makes one marker's element and its DOM (the icon, the line) once. */
+  /** buildMarker makes one marker's element and its DOM (the icon) once. */
   private buildMarker(spot: PadSpot, icon: { url: string; mirrored: boolean }, style: NavpointStyle): Marker {
     const point = document.createElement('div')
     point.style.cssText = 'width:0;height:0;'
 
-    // The icon box, centred on the anchor. The CSS2DRenderer centres the element on the
-    // projected point; we use the element's own layout to raise the icon and draw the line.
+    // The icon box, centred on the anchor (no screen offset, R3.3). The CSS2DRenderer centres the
+    // element on the projected point.
     const box = document.createElement('div')
-    box.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-100%);width:${cq(style.iconWidth)};height:${cq(style.iconHeight)};opacity:${style.iconAlpha};font-family:${HUD_FONT_FAMILY};`
+    box.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.iconWidth)};height:${cq(style.iconHeight)};opacity:${style.iconAlpha};font-family:${HUD_FONT_FAMILY};`
 
     // The icon: a mask filled with the HUD's weapon ink.
     const img = document.createElement('span')
     const mask = `url("${icon.url}") center / contain no-repeat`
     img.style.cssText = `display:block;width:100%;height:100%;background:var(--replay-hud-weapon,#c7ebfa);-webkit-mask:${mask};mask:${mask};${icon.mirrored ? 'transform:scaleX(-1);' : ''}`
     box.appendChild(img)
-
-    // The line: a thin vertical strip from the icon's bottom edge down to the anchor.
-    // Its height is the icon offset (the distance from the icon to the anchor).
-    const line = document.createElement('div')
-    line.style.cssText = `position:absolute;left:50%;top:100%;transform:translateX(-50%);transform-origin:50% 0;width:${LINE_WIDTH_PX}px;height:${cq(ICON_OFFSET_UI)};background:var(--replay-hud-weapon,#c7ebfa);opacity:0.7;pointer-events:none;`
-    box.appendChild(line)
+    // No line down to the item: the one the game shows is the item's own pickup effect (header).
 
     point.appendChild(box)
     const arrow = this.style?.badge ? this.arrowEl(this.style.badge, point) : null
-    const obj = new CSS2DObject(point)
+    const obj = new Label(point)
     obj.visible = false
     this.root.add(obj)
-    return { spot, obj, icon: { url: icon.url, mirrored: icon.mirrored }, box, line, wasDocked: false, dockAngle: null, dockDir: 0, arrow, power: false, distance: null, distanceText: '', focus: null, focused: false, inCone: false, countdown: null, countdownText: '', hidden: false, scale: 1, lineCqh: -1, lineAngle: 0 }
+    return { ...MARKER_INIT, spot, obj, icon: { url: icon.url, mirrored: icon.mirrored }, box, arrow, power: false, distance: null, focus: null, name: null, countdown: null, badge: null }
   }
 
   /**
    * buildPower makes a power weapon's marker: in the icon's box, the filled hex, its outline and
    * the "weapon" glyph (draw order 0, 3, 5); above the box, the weapon's name and over it the
-   * distance; below it, the line to the item.
+   * distance.
    */
-  private buildPower(spot: PadSpot, style: NavpointStyle, badge: NavpointBadge): Marker {
+  private buildPower(spot: PadSpot, style: NavpointStyle, badge: NavpointBadge, item?: { icon?: { url: string; mirrored: boolean }; sprite?: BadgeSprite; upTier: NavpointTier; docks: boolean }): Marker {
     const point = document.createElement('div')
     point.style.cssText = 'width:0;height:0;'
+    // Centred on the anchor, like the item icon (no screen offset on the icon group, R3.3).
     const box = document.createElement('div')
-    box.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-100%);width:${cq(style.iconWidth)};height:${cq(style.iconHeight)};pointer-events:none;`
+    box.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.iconWidth)};height:${cq(style.iconHeight)};pointer-events:none;`
     const hex = document.createElement('div')
-    hex.style.cssText = 'position:absolute;left:50%;top:50%;width:0;height:0;'
-    for (const s of [badge.fill, badge.outline, badge.glyphs.weapon]) hex.appendChild(spriteEl(s))
+    hex.style.cssText = `position:absolute;left:50%;top:50%;width:0;height:0;transition:opacity ${NAV_STATE_FADE_S}s linear;`
+    // Draw order: fill (z 0), the recharging outline (c6e3db3c, z 2), the outline (z 3), the glyph
+    // (z 5). Each is its sprite times the tier's tint (`paintTint`), not a mask.
+    const layers: BadgeLayers = {
+      fill: spriteEl(badge.fill),
+      rechargeOutline: spriteEl(badge.outline),
+      outline: spriteEl(badge.outline),
+      glyph: item?.icon ? itemGlyphEl(item.icon) : spriteEl(item?.sprite ?? badge.glyphs.weapon),
+      hex,
+    }
+    for (const el of [layers.fill, layers.rechargeOutline, layers.outline, layers.glyph]) hex.appendChild(el)
     box.appendChild(hex)
 
     // The text group: its first line (the name) centered `timerOffsetY` above the box's top edge,
     // the distance one line above it; both in one layer that fades with the aim (`focus`).
     const focus = document.createElement('div')
-    focus.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;transition:opacity ${NAV_FOCUS_FADE_S}s linear;pointer-events:none;`
+    focus.style.cssText = `position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;transition:opacity ${NAV_STATE_FADE_S}s linear;pointer-events:none;`
     box.appendChild(focus)
     const nameEm = (style.nameTextSize ?? style.timerSize) * NAV_TEXT_EM_PER_SIZE
     const distanceEm = style.timerSize * NAV_TEXT_EM_PER_SIZE
@@ -314,7 +482,11 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       return el
     }
     const name = textLine(`600 1em Industry, ${HUD_FONT_FAMILY}`, nameEm, cq(style.timerOffsetY), focus)
-    name.textContent = padNameFor(spot.pad.weapon, this.ctx.doc.weaponLabels, REPLAY_TEXT.en, 'en').split(/\s*\/\s*/)[0]
+    // A powerup's name is the game's text for its item-table short name (`itemNames`, read from
+    // the string tables); a weapon keeps its label.
+    const short = item?.icon ? powerupShortName(item.icon.url) : null
+    const nameText = (short && style.itemNames?.[short]) || padNameFor(spot.pad.weapon, this.ctx.doc.weaponLabels, REPLAY_TEXT.en, 'en').split(/\s*\/\s*/)[0]
+    name.textContent = nameText
     const distance = textLine(`italic 700 1em 'Normative Pro', ${HUD_FONT_FAMILY}`, distanceEm, cq(style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm), focus)
     distance.style.textTransform = 'none'
     // The countdown: its capitals' top `numericTimerOffsetY` under the box's bottom edge (its
@@ -322,176 +494,228 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     const countEm = style.numericTimerSize * NAV_TEXT_EM_PER_SIZE
     const countdown = textLine(`600 1em Industry, ${HUD_FONT_FAMILY}`, countEm, `calc(100% + ${cq(style.numericTimerOffsetY + 0.35 * countEm)})`, box)
     countdown.style.display = 'none'
-
-    const line = document.createElement('div')
-    line.style.cssText = `position:absolute;left:50%;top:100%;transform:translateX(-50%);transform-origin:50% 0;width:${LINE_WIDTH_PX}px;height:${cq(ICON_OFFSET_UI)};background:var(--replay-hud-weapon,#c7ebfa);opacity:0.7;pointer-events:none;`
-    box.appendChild(line)
+    countdown.style.transition = `opacity ${NAV_STATE_FADE_S}s linear`
+    // No leader line under a power weapon's badge (Jordan's real-game captures and the Library's
+    // footage check, 2026-12-02, CONFIRMED; the navpoint pass has no line primitive, R2.7).
 
     point.appendChild(box)
     const arrow = this.arrowEl(badge, point)
-    const obj = new CSS2DObject(point)
+    const obj = new Label(point)
     obj.visible = false
     this.root.add(obj)
-    return { spot, obj, icon: null, box, line, wasDocked: false, dockAngle: null, dockDir: 0, arrow, power: true, distance, distanceText: '', focus, focused: false, inCone: false, countdown, countdownText: '', hidden: false, scale: 1, lineCqh: -1, lineAngle: 0 }
+    const upTier = item?.upTier ?? 'power'
+    const m: Marker = { ...MARKER_INIT, spot, obj, icon: null, box, arrow, power: item?.docks ?? true, distance, focus, name, nameText, countdown, badge: layers, upTier, glyphIcon: item?.icon, glyphSprite: item?.sprite }
+    this.paintTier(m, upTier)
+    return m
+  }
+
+  /** paintTier inks a power marker's badge, arrow, distance and timer for `tier` (`NAV_TIER_INKS`). */
+  private paintTier(m: Marker, tier: NavpointTier): void {
+    if (m.tier === tier || !m.badge) return
+    const inks = NAV_TIER_INKS[tier]
+    const tints = NAV_TIER_TINTS[tier]
+    paintTint(m.badge.fill, tints.fill)
+    paintTint(m.badge.outline, tints.outline)
+    paintTint(m.badge.rechargeOutline, tints.rechargeOutline)
+    paintTint(m.badge.glyph, tints.glyph)
+    if (m.arrow) m.arrow.style.background = inks.arrow
+    if (m.distance) m.distance.style.color = inks.distance
+    if (m.countdown && inks.timer) m.countdown.style.color = inks.timer
+    m.tier = tier
   }
 
   /** arrowEl adds the off-screen arrow to a marker, hidden until the marker docks. */
   private arrowEl(badge: NavpointBadge, point: HTMLDivElement): HTMLDivElement {
-    const arrow = spriteEl(badge.arrow)
+    const arrow = inkedSpriteEl(badge.arrow)
+    arrow.style.background = NAV_TIER_INKS.power.arrow
     arrow.style.display = 'none'
     point.appendChild(arrow)
     return arrow
   }
 
   /**
-   * update places each marker at its pad's drawn point, once per frame.
-   * When the item is off screen or behind the camera, the icon is docked on the oval.
-   * Docked icons are spread along the oval so they do not pile up.
+   * update places each marker at its pad's drawn point, once per frame. A power weapon's marker
+   * whose anchor is off screen, behind the camera, or outside the ClipBounds is clamped onto the
+   * widget's rounded rectangle (`clampToClipBounds`) in the offscreen state; docked markers keep
+   * their own clamped points (no stacking, spreading or ease: Library pad-navpoint.md R2.6).
    */
   update(frame: number): void {
     const shown = this.ctx.inputs().show.weaponPads
     if (shown === this.shown && !this.ready) return
     this.shown = shown
+    const now = performance.now()
+    const dt = this.lastNow == null ? 0 : Math.max(0, (now - this.lastNow) / 1000)
+    this.lastNow = now
     if (!this.ready || !shown || !this.style) {
-      for (const m of this.markers) m.obj.visible = false
+      for (const m of this.markers) {
+        m.obj.visible = false
+        m.fade = 0
+      }
       return
     }
     const project = this.ctx.projectToScreen
     const screenToWorld = this.ctx.screenToWorld
 
-    // First pass: project each marker and collect the docked ones with their angles.
-    const dockedAngles: number[] = []
-    const dockedIdx: number[] = []
-
     for (let i = 0; i < this.markers.length; i++) {
       const m = this.markers[i]
       padItemCenter(m.spot, frame, null, null, null, null, null, _worldPos)
-      if (m.power) {
+      m.hidden = false
+      m.docked = false
+      // TAKEN, AND NO RETURN KNOWN: no waypoint over the empty pad (`navpointShown`), for every
+      // pad, not only power weapons: the game's marker "disappears once the item has been taken"
+      // (pickup-pads.md, "Timing"). The Grappleshot's icon stayed over its empty pad on 2b58d3c0.
+      const nav = navpointStateAt(m.spot.pad, frame, this.frameMs)
+      if (!navpointShown(nav)) {
+        m.hidden = true
+        continue
+      }
+      if (m.badge) {
         this.writeDistance(m, _worldPos)
-        m.inCone = this.inAimCone(_worldPos)
-        this.writeCountdown(m, frame)
-      }
-
-      if (!project || !screenToWorld) {
-        m.obj.position.copy(_worldPos)
-        m.dockAngle = null
-        continue
-      }
-
-      const screen = project([_worldPos.x, _worldPos.y, _worldPos.z])
-      const offScreen = !screen || screen[0] < -0.02 || screen[0] > 1.02 || screen[1] < -0.02 || screen[1] > 1.02
-      // Only weapons dock at the screen's edge; an equipment item's navpoint is simply not drawn
-      // off screen (Jordan, 2026-11-21).
-      m.hidden = offScreen && m.spot.slot !== 'power'
-      if (m.hidden) {
-        m.dockAngle = null
-        continue
-      }
-      if (!screen) {
-        // Behind the camera: dock in the mirrored direction.
-        this.ctx.cameraPosition?.(_camPos)
-        const dx = _worldPos.x - _camPos.x
-        const dy = _worldPos.y - _camPos.y
-        const dist = Math.sqrt(dx * dx + dy * dy)
-        if (dist > 0.001) {
-          const angle = ovalAngle(dx / dist, -(dy / dist))
-          m.dockAngle = angle
-          m.dockDir = Math.atan2(-(dy / dist), dx / dist)
-          dockedAngles.push(angle)
-          dockedIdx.push(i)
-        } else {
-          m.dockAngle = null
+        this.writeCountdown(m, nav.seconds)
+        const tier = navpointTier(m.countdownText)
+        this.paintTier(m, tier === 'power' ? m.upTier : tier)
+        // "Incoming" (recharging): the script's text is CONFIG.navpointIncomingText, empty by
+        // default and not overridden by either pad class (navpointShown's header, CONFIRMED) — the
+        // name label is blank while the countdown runs, not the item's name.
+        if (m.name) {
+          const text = tier === 'recharging' ? '' : m.nameText
+          if (m.name.textContent !== text) m.name.textContent = text
         }
-      } else if (screen[0] < -0.02 || screen[0] > 1.02 || screen[1] < -0.02 || screen[1] > 1.02) {
-        // Off screen: dock on the oval in the item's direction from the oval centre.
-        const dirX = screen[0] - DOCK_CENTER_X
-        const dirY = screen[1] - DOCK_CENTER_Y
-        const angle = ovalAngle(dirX, dirY)
-        m.dockAngle = angle
-        m.dockDir = Math.atan2(dirY, dirX)
-        dockedAngles.push(angle)
-        dockedIdx.push(i)
-      } else {
-        m.dockAngle = null
-        this.placeRaised(m, _worldPos, project)
       }
-    }
 
-    // Second pass: place the docked markers on the oval, each in its item's direction. The game
-    // stacks them there (Jordan's capture of 2026-11-21 on Aimbotz: pad badges overlap at the upper
-    // left and right); nothing in its data spreads them apart.
-    if (dockedAngles.length > 0 && screenToWorld) {
-      for (let k = 0; k < dockedIdx.length; k++) {
-        const m = this.markers[dockedIdx[k]]
-        const [ox, oy] = ovalPoint(dockedAngles[k])
-        screenToWorld(ox, oy, DOCK_DISTANCE, _dockedWorld)
-        m.obj.position.copy(_dockedWorld)
-      }
-    }
-
-    // Third pass: toggle lines and arrows, set visibility.
-    for (const m of this.markers) {
-      if (m.hidden) {
-        m.obj.visible = false
+      this.anchorOf(m, _anchor)
+      if (!project || !screenToWorld) {
+        m.obj.position.copy(_anchor)
         continue
       }
-      const docked = m.dockAngle !== null
-      if (docked && m.scale !== 1) this.setIconScale(m, 1)
-      if (docked !== m.wasDocked) {
-        m.line.style.display = docked ? 'none' : ''
-        if (m.arrow) m.arrow.style.display = docked ? '' : 'none'
-        m.wasDocked = docked
+
+      if (!m.power) {
+        // VisibleOffscreen false (the stand-in for an initial spawn delay of 0, INFERRED; see the
+        // header): the marker vanishes off screen.
+        const screen = project([_anchor.x, _anchor.y, _anchor.z])
+        m.hidden = !screen || screen[0] < -0.02 || screen[0] > 1.02 || screen[1] < -0.02 || screen[1] > 1.02
+        if (!m.hidden) this.placeRaised(m, project)
+        continue
       }
+
+      // A power weapon (VisibleOffscreen true, the stand-in for a delayed pad, INFERRED): the widget
+      // clamps its anchor onto the ClipBounds' rounded rectangle when it is outside it, on screen or
+      // not (0x1415a31ef, R2.3).
+      const aspect = this.viewAspect(m)
+      const screen = project([_anchor.x, _anchor.y, _anchor.z])
+      let ux: number
+      let uy: number
+      if (!screen) {
+        // Behind the camera: dock in the mirrored direction (I08's rule, kept; how the game projects
+        // a point behind the camera is not ported).
+        this.ctx.cameraPosition?.(_camPos)
+        const dx = _anchor.x - _camPos.x
+        const dy = _anchor.y - _camPos.y
+        const dist = Math.sqrt(dx * dx + dy * dy)
+        if (dist <= 0.001) {
+          m.hidden = true
+          continue
+        }
+        ux = SCREEN_CENTER_X_UI + (dx / dist) * 1e5
+        uy = SCREEN_CENTER_Y_UI - (dy / dist) * 1e5
+      } else {
+        ;[ux, uy] = toUi(screen[0], screen[1], aspect)
+      }
+      // The CPU test picks the screen state (offscreen: arrow on, ScaleNear); the vertex shader's
+      // own clamp places the drawn marker (`shaderClampNdc`). A point inside the shader's rounded
+      // rectangle draws at its own position even when the CPU test calls it offscreen.
+      const offscreen = !screen || clampToClipBounds(ux, uy).clamped
+      const [ex, ey] = screenToNdc(...fromUi(ux, uy, aspect))
+      const p = shaderClampNdc(ex, ey)
+      m.docked = offscreen
+      if (offscreen) m.dockDir = Math.atan2(uy - SCREEN_CENTER_Y_UI, ux - SCREEN_CENTER_X_UI)
+      if (p.moved || !screen) {
+        const [nx, ny] = ndcToScreen(p.x, p.y)
+        screenToWorld(nx, ny, DOCK_DISTANCE, _dockedWorld)
+        m.obj.position.copy(_dockedWorld)
+      } else {
+        this.placeRaised(m, project)
+      }
+    }
+
+    // Each element by its Draw Flags in the marker's screen state, the ScreenRegion alphas, and the
+    // whole marker's AutoFade in and out (NAV_AUTO_FADE_S, linear INFERRED).
+    const step = dt / NAV_AUTO_FADE_S
+    for (const m of this.markers) {
+      m.fade = m.hidden ? Math.max(0, m.fade - step) : Math.min(1, m.fade + step)
+      m.obj.visible = m.fade > 0
+      if (Math.abs(m.fade - m.fadeWritten) > 0.001) {
+        m.obj.element.style.opacity = m.fade >= 1 ? '' : m.fade.toFixed(3)
+        m.fadeWritten = m.fade
+      }
+      // Fading out, the marker stays where it last was, in its last state.
+      if (m.hidden) continue
+      const docked = m.docked
+      // Clamped to the ClipBounds, the marker stays at ScaleNear (I08's rule, kept).
+      if (docked) this.setIconScale(m, NAV_SCALE_NEAR)
+      const state: NavpointScreenState = docked ? 'offscreen' : m.region
+      if (state !== m.screenState) this.writeScreenState(m, state)
       // The arrow's frame points down (+y on screen): turn it toward the item.
       if (docked && m.arrow) m.arrow.style.transform = `translate(-50%,-50%) rotate(${m.dockDir - Math.PI / 2}rad)`
-      // A power weapon's name and distance: only while the aim is on it (never docked).
-      const focused = m.inCone && !docked
-      if (m.focus && focused !== m.focused) {
-        m.focus.style.opacity = focused ? '1' : '0'
-        m.focused = focused
-      }
-      m.obj.visible = true
     }
   }
 
   /**
-   * placeRaised places an on-screen pad icon: at a point above its pad, twice the item's float
-   * height over the pad's feet (inferred from Jordan's captures of 2026-11-21: the icon stays at
-   * one height whatever the item, and the line takes up the difference), shrunk with its distance
-   * from the camera, its line running from the icon's bottom down to the top of the item.
+   * viewAspect is the projection's width over its height: the exported file's during a video export
+   * (`ActionContext.exportAspect`: the export camera's, so docking and the screen region follow the
+   * file, not the on-screen view), else the marker host's (16:9 before it lays out).
    */
-  private placeRaised(m: Marker, center: THREE.Vector3, project: NonNullable<ActionContext['projectToScreen']>): void {
-    const feetY = m.spot.feet.y
-    const top = m.spot.last?.top ?? center.y
-    _anchor.set(center.x, Math.max(top + ICON_TOP_GAP, feetY + ICON_HEIGHT_FACTOR * (center.y - feetY)), center.z)
-    m.obj.position.copy(_anchor)
-    // An item's icon shrinks with its distance; a power weapon's hex stays at the navpoint's size
-    // (Jordan's capture of 2026-11-22: 100 UI units tall at 53.8 m).
-    if (!m.power) {
-      this.ctx.cameraPosition?.(_camPos)
-      const distance = _camPos.distanceTo(_anchor)
-      this.setIconScale(m, Math.max(ICON_MIN_SCALE, Math.min(1, ICON_FULL_SIZE_DISTANCE / Math.max(distance, 1e-3))))
-    }
-    // The line runs from the icon's bottom center to the item's top as projected: with the camera
-    // pitched, that point is not straight below the icon.
-    const a = project([_anchor.x, _anchor.y, _anchor.z])
-    const t = project([center.x, top, center.z])
+  private viewAspect(m: Marker): number {
+    const exported = this.ctx.exportAspect?.()
+    if (exported) return exported
     const host = m.obj.element.parentElement
-    const aspect = host && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : 16 / 9
-    let dx = 0
-    let dy = 0
-    if (a && t) {
-      dx = (t[0] - a[0]) * 100 * aspect
-      dy = (t[1] - a[1]) * 100
+    return host && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : 16 / 9
+  }
+
+  /**
+   * anchorOf writes the marker's anchor: the pad's origin (`spot.feet`, three axes, +Y up) raised
+   * by NAV_ANCHOR_RAISE_U world units (the script's world offset, R3.3, CONFIRMED).
+   */
+  private anchorOf(m: Marker, out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(m.spot.feet).setY(m.spot.feet.y + NAV_ANCHOR_RAISE_U)
+  }
+
+  /**
+   * writeScreenState shows each of a marker's elements by its Draw Flags (`NAV_DRAW_FLAGS`) in
+   * `state`, at the ScreenRegion group alphas: the arrow off screen only, the name and distance
+   * centered or aimed at only, the timer never off screen, the badge always.
+   */
+  private writeScreenState(m: Marker, state: NavpointScreenState): void {
+    const alpha = navpointGroupAlpha(state)
+    if (m.arrow) m.arrow.style.display = navpointDrawn('arrow', state) ? '' : 'none'
+    if (m.badge) m.badge.hex.style.opacity = String(alpha.icon)
+    if (m.focus) {
+      const focused = navpointDrawn('text', state)
+      m.focus.style.opacity = focused ? String(alpha.text) : '0'
+      m.focused = focused
     }
-    const lineCqh = Math.hypot(dx, dy)
-    const angle = Math.atan2(-dx, dy)
-    if (Math.abs(lineCqh - m.lineCqh) > 0.05 || Math.abs(angle - m.lineAngle) > 0.005) {
-      m.line.style.height = `${lineCqh.toFixed(2)}cqh`
-      m.line.style.transform = `translateX(-50%) rotate(${angle.toFixed(4)}rad)`
-      m.lineCqh = lineCqh
-      m.lineAngle = angle
+    if (m.countdown) {
+      m.countdown.style.visibility = navpointDrawn('timer', state) ? '' : 'hidden'
+      m.countdown.style.opacity = String(alpha.timer)
     }
+    m.screenState = state
+  }
+
+  /**
+   * placeRaised places an on-screen pad icon centered on its anchor (`anchorOf`, already written to
+   * `_anchor` by `update`), sized by its distance from the camera.
+   */
+  private placeRaised(m: Marker, project: NonNullable<ActionContext['projectToScreen']>): void {
+    m.obj.position.copy(_anchor)
+    // Every pad marker, power weapons included, scales with its distance by the shader's curve
+    // (`navpointDistanceScale`, R3.2/R4: blend 1 for every pad; CONFIRMED). Absolute size INFERRED.
+    this.ctx.cameraPosition?.(_camPos)
+    this.setIconScale(m, navpointDistanceScale(_camPos.distanceTo(_anchor)))
+    const a = project([_anchor.x, _anchor.y, _anchor.z])
+    const aspect = this.viewAspect(m)
+    // The screen region: the anchor's offset from the screen center in UI units (2160-unit
+    // height) against AimedAtRadius and CenterScreenRadius (0x1415a31ef, CONFIRMED).
+    m.region = a ? navpointScreenRegion((a[0] - 0.5) * aspect * NAVPOINT_UI_HEIGHT, (a[1] - 0.5) * NAVPOINT_UI_HEIGHT) : 'onscreen'
   }
 
   /**
@@ -509,36 +733,98 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     }
   }
 
-  /**
-   * inAimCone says whether `item` is within `NAV_FOCUS_DEGREES` of the view's axis: the reticle is
-   * the screen's center, so the camera's forward stands in for the player's aim (exact in first
-   * person; in a free camera, the camera's own aim).
-   */
-  private inAimCone(item: THREE.Vector3): boolean {
-    if (!this.ctx.cameraPosition || !this.ctx.screenToWorld) return false
-    this.ctx.cameraPosition(_camPos)
-    this.ctx.screenToWorld(0.5, 0.5, 1, _forward)
-    _forward.sub(_camPos)
-    _toItem.copy(item).sub(_camPos)
-    return aimDegrees([_forward.x, _forward.y, _forward.z], [_toItem.x, _toItem.y, _toItem.z]) <= NAV_FOCUS_DEGREES
-  }
-
-  /** writeCountdown writes a power weapon's countdown under its hex while it is not up, when it changed. */
-  private writeCountdown(m: Marker, frame: number): void {
+  /** writeCountdown writes a power weapon's countdown (`seconds`, `navpointStateAt`) under its hex while it is not up, when it changed. */
+  private writeCountdown(m: Marker, seconds: number | null): void {
     if (!m.countdown) return
-    const text = navpointCountdownText(navpointStateAt(m.spot.pad, frame, this.frameMs).seconds)
+    const text = navpointNumberText(NAV_NUMBER_FORMAT.timer, seconds)
     if (text === m.countdownText) return
     m.countdown.textContent = text
     if ((text === '') !== (m.countdownText === '')) m.countdown.style.display = text === '' ? 'none' : ''
     m.countdownText = text
   }
 
-  /** setIconScale sizes the icon box at `scale` times the navpoint's icon size. */
+  /**
+   * setIconScale sizes the marker at `scale`: an item icon's box at `scale` times the navpoint's
+   * icon size; a power weapon's whole badge (hex, name, distance, countdown) through a CSS scale,
+   * as the shader scales every element of the navpoint by one per-navpoint factor (R4.2).
+   */
   private setIconScale(m: Marker, scale: number): void {
     if (!this.style || Math.abs(scale - m.scale) < 0.01) return
-    m.box.style.width = cq(this.style.iconWidth * scale)
-    m.box.style.height = cq(this.style.iconHeight * scale)
+    if (m.badge) {
+      m.box.style.transform = `translate(-50%,-50%) scale(${(scale * NAV_WIDGET_K).toFixed(3)})`
+    } else {
+      m.box.style.width = cq(this.style.iconWidth * scale)
+      m.box.style.height = cq(this.style.iconHeight * scale)
+    }
     m.scale = scale
+  }
+
+  /**
+   * navMarks: each marker shown at the last `update`, as the parts its DOM shows (`navMarks3d`):
+   * the hex layers in their tier's tints, the name and distance, the countdown and the arrow by
+   * the screen state's Draw Flags and group alphas, at the marker's scale and AutoFade opacity.
+   */
+  navMarks(out: NavMark3d[]): void {
+    const style = this.style
+    if (!style) return
+    for (const m of this.markers) {
+      if (!m.obj.visible || m.fade <= 0) continue
+      const state: NavpointScreenState = m.screenState ?? 'onscreen'
+      const alpha = navpointGroupAlpha(state)
+      const parts: NavMarkPart[] = []
+      let scale = 1
+      if (m.badge && m.tier) {
+        scale = m.scale * NAV_WIDGET_K
+        const tints = NAV_TIER_TINTS[m.tier]
+        const inks = NAV_TIER_INKS[m.tier]
+        const badge = style.badge
+        if (badge) {
+          const sprite = (s: BadgeSprite, tint: LinearRgba | null) => {
+            if (tint) parts.push({ kind: 'image', url: `${HUD_SET}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
+          }
+          sprite(badge.fill, tints.fill)
+          sprite(badge.outline, tints.rechargeOutline)
+          sprite(badge.outline, tints.outline)
+          const item = m.glyphIcon
+          if (item) parts.push({ kind: 'image', url: item.url, width: ITEM_GLYPH_UI, height: ITEM_GLYPH_UI, dx: 0, dy: 0, mirrored: item.mirrored, ink: '#fff', alpha: alpha.icon })
+          else sprite(m.glyphSprite ?? badge.glyphs.weapon, tints.glyph)
+        }
+        const top = -style.iconHeight / 2
+        const nameEm = (style.nameTextSize ?? style.timerSize) * NAV_TEXT_EM_PER_SIZE
+        if (navpointDrawn('text', state)) {
+          const name = m.name?.textContent ?? ''
+          if (name) parts.push({ kind: 'text', text: name.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: nameEm, color: '#fff', dx: 0, dy: top + style.timerOffsetY, alpha: alpha.text })
+          if (m.distanceText) parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.timerSize * NAV_TEXT_EM_PER_SIZE, color: inks.distance, dx: 0, dy: top + style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm, alpha: alpha.text })
+        }
+        if (m.countdownText && navpointDrawn('timer', state)) {
+          const countEm = style.numericTimerSize * NAV_TEXT_EM_PER_SIZE
+          parts.push({ kind: 'text', text: m.countdownText.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: countEm, color: inks.timer ?? NAV_TIER_INKS.recharging.timer ?? '#fff', dx: 0, dy: style.iconHeight / 2 + style.numericTimerOffsetY + 0.35 * countEm, alpha: alpha.timer })
+        }
+      } else if (m.icon) {
+        // The item icon: a mask in the HUD's weapon ink, its box sized by the marker's scale.
+        parts.push({ kind: 'image', url: m.icon.url, width: style.iconWidth * m.scale, height: style.iconHeight * m.scale, dx: 0, dy: 0, mirrored: m.icon.mirrored, ink: 'var(--replay-hud-weapon,#c7ebfa)', alpha: style.iconAlpha })
+      }
+      // The arrow is the point's own child, outside the scaled box: its parts are listed unscaled
+      // by dividing its size by the box's scale.
+      if (m.arrow && style.badge && navpointDrawn('arrow', state) && m.docked) {
+        const a = style.badge.arrow
+        const ink = NAV_TIER_INKS[m.tier ?? 'power'].arrow
+        parts.push({ kind: 'image', url: `${HUD_SET}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+      }
+      if (parts.length > 0) out.push({ obj: m.obj, scale, opacity: Math.min(1, m.fade), parts })
+    }
+  }
+
+  /** navMarkFiles: every sprite and item icon the markers may paint. */
+  navMarkFiles(): string[] {
+    const files = new Set<string>()
+    const b = this.style?.badge
+    if (b) for (const s of [b.fill, b.outline, b.arrow, ...Object.values(b.glyphs)]) if (isSprite(s)) files.add(`${HUD_SET}${s.file}`)
+    for (const m of this.markers) {
+      if (m.icon) files.add(m.icon.url)
+      if (m.glyphIcon) files.add(m.glyphIcon.url)
+    }
+    return [...files]
   }
 
   dispose(): void {

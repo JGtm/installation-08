@@ -51,6 +51,7 @@ func decorateContextKills(root *store.Root, id string, events, rows []contextJSO
 		}
 		byKey[key] = d
 	}
+	var kw *killWeapons
 	for _, event := range events {
 		if event["event_type"] != "kill" {
 			continue
@@ -60,8 +61,29 @@ func decorateContextKills(root *store.Root, id string, events, rows []contextJSO
 		if !ok || conflicts[key] {
 			continue
 		}
-		if detail.WeaponKey != "" {
-			event["weapon_key"] = detail.WeaponKey
+		// The damage source read again with today's tables (killSource), then a source several
+		// weapons share named by the killer's own shots (killWeapons): kill_weapon.go is the one
+		// place kill weapons are resolved; the ledger and its deaths read these events.
+		weapon, sprite, candidates := killSource(detail)
+		if candidates != nil {
+			if kw == nil {
+				kw = matchKillWeapons(root, id)
+			}
+			resolved, shared := kw.resolveContextAmong(weapon, candidates, textValue(event["actor_xuid"]), event["event_time_ms"].(int64), t0)
+			if shared != nil {
+				event["weapon_shared"] = shared
+			} else if resolved != weapon {
+				// The weapon's own kill feed icon; the Bandit Evo has none and keeps the one
+				// it shares with the Bandit.
+				weapon = resolved
+				if s := killfeedSpriteOfWeaponKey()[resolved]; s != "" {
+					sprite = s
+				}
+			}
+		}
+		detail.WeaponKey, detail.KillfeedSprite = weapon, sprite
+		if weapon != "" {
+			event["weapon_key"] = weapon
 		}
 		// The icon is a white mask carried by the alpha (the build drops the RGB), tinted
 		// to the killer's team color client-side: always tinted when served.

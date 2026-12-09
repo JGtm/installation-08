@@ -4307,3 +4307,298 @@ package replay
 //	AVEC ELLE
 //
 //	LE PARC         un artefact 129 : verdict `a republier` (ses socles non pris restent absents sinon).
+
+// v131 (2026-11-24, LOCAL-CHANGE infinite-theater-3d) : les commandes de controle tombent sur le siege du
+// roster sur les films sans tir.
+//
+//	`stances[]`      les `crouch` et `slide` de la commande se posent sur la vie du joueur qui tient la place ;
+//	                 sur un film SANS tir, aucune place de controle n est lue dans les coups, et chaque appui de
+//	                 commande etait ecarte en NoPlayer ; la glissade de la chute n atterrissait jamais sur une
+//	                 posture. La commande se rattache maintenant au siege du roster de son index (la regle des
+//	                 tirs repli_tireur_par_le_siege_de_la_place, 6fe2242a) : les stances accroupi/glissade,
+//	                 glissades de chute incluses, sortent sur ces films. La forme du document ne change pas.
+//
+//	CE QUI MONTE    `SchemaVersion` 130 -> 131. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 130 : verdict `a republier` (ses films sans tir n ont pas leurs stances sinon).
+
+// v132 (2026-11-27, LOCAL-CHANGE infinite-theater-3d) : les pings du film sont publies, RAW.
+//
+//	`pings[]`        le message `PlayerCalloutRequest` (genre 120 de la vue A) : jusqu ici lu par
+//	                 [chargeAppelDeJoueur] (vue_a_pings.go) pour rester aligne sur le flux, puis jete en
+//	                 entier (aucun champ n existait). Il publie maintenant, par ping, l index de frame, le
+//	                 champ `R(5)` brut, la position dequantifiee (meme niveau que les positions de biped),
+//	                 et ses trois references de message (domaines 8, 8, 7) et ses deux listes comptees, TELS
+//	                 QUE LUS. AUCUN role n est decide : lequel des trois Ref0/Ref1/Ref2 est le pingeur, lequel
+//	                 est la cible marquee, ce qu encode R5, ce que nomment les deux listes — rien de cela n
+//	                 est etabli (Library, decode e44ea03, docs/research/hud-pings-nameplates.md). Un
+//	                 recoupement par position de joueur par trame (Library 88c15e0) doit trancher ce que ce
+//	                 calque ne tranche pas.
+//
+//	CE QUI MONTE    `SchemaVersion` 131 -> 132. `SchemaDesFaits` et `grammar.Rev` ne bougent pas (aucun
+//	AVEC ELLE       nouveau champ n entre dans le complement de la section 1 des faits : le ping est lu et
+//	                recueilli par la vue A elle-meme, comme les detonations).
+//
+//	LE PARC         un artefact 131 : verdict `a republier` (ses pings restent absents sinon, bien que le
+//	                film les ecrive).
+
+// v133 (2026-11-27, LOCAL-CHANGE infinite-theater-3d) : les pings sont lus la ou le film les ecrit.
+//
+//	`pings[]`        aucun des 43 films conserves ne porte de message genre 120 (f5454b2a, 36 callout
+//	                 assists : chaque vue A lue jusqu a son terminateur, genre 120 jamais liste). Un ping est
+//	                 ecrit comme DEUX `PlayerGameEventSmall` (genre 82) du meme paquet, chacun envoye au
+//	                 pingeur puis a chaque coequipier : la ligne du fil (texte 0xfa73402f, ou 0x34078605
+//	                 pour un ennemi ; le pingeur en sous-type 1, le lieu en sous-type 3, un sous-type 4 sur
+//	                 un ennemi) et le marqueur (proprietes 0x436d4d78 et 0x907156d5, la position pinguee).
+//	                 Chaque ping publie `event`, `pinger` (l index de participant, `roster[].filmIndex`),
+//	                 `location` (l id de chaine du lieu), `text`, `enemy`, `kind`, et sa position. Ce qu
+//	                 encodent `kind` et la propriete 0x436d4d78 n est pas etabli. `coverage.pings.fromEvents`
+//	                 les compte. La lecture du genre 82 garde desormais le sac de proprietes, sans un bit de
+//	                 plus ni de moins.
+//
+//	CE QUI MONTE    `SchemaVersion` 132 -> 133. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 132 : verdict `a republier` (ses pings restent vides sinon).
+
+// v134 (2026-11-27, LOCAL-CHANGE infinite-theater-3d) : la position des pings est lue sur les tables
+// de la region jouee.
+//
+//	`pings[].x/y/z`  la propriete de position du marqueur (genre 82) etait lue et dequantifiee sur les
+//	                 tables du PROFIL : sur f5454b2a les 110 pings tombaient 20 unites au-dessus du sol.
+//	                 Elle l est maintenant sur celles de la region jouee, comme les detonations
+//	                 (vue_a_charges_armes.go) : le premier ping ennemi tombe a cote de l ennemi vise.
+//
+//	CE QUI MONTE    `SchemaVersion` 133 -> 134. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 133 : verdict `a republier` (ses pings sont mal places).
+
+// v135 (2026-12-01, LOCAL-CHANGE infinite-theater-3d) : the pad candidates' completed occupations,
+// dated.
+//
+//	`padCandidatePicks`  the completed occupations of `padCandidates` (`pad` an index into that list,
+//	                 weapons first, power-ups after), the shape of `padPickups`, dated by the native pickups
+//	                 AFTER the pads and on the pickups their dating left free (`daterLesCandidats`), so the
+//	                 pads' dating and `coverage.padDating` do not move. The server serves those of the
+//	                 candidates it promotes in `padPickups`. A candidate taken once and never respawned before
+//	                 the end had no occupation, and the viewer kept its weapon drawn on the pad until the
+//	                 window closed (deb8c6b1: the S7 Sniper pad taken at frame 2449, the Repulsor at 3030).
+//
+//	CE QUI MONTE    `SchemaVersion` 134 -> 135. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 134 : verdict `a republier` (its promoted pads' pickups stay undated).
+
+// v136 (2026-12-01, LOCAL-CHANGE infinite-theater-3d) : two changes ride on the same version.
+//
+//	`grenadeItems`   the dispensers' grenades from creation to end with the detonation of each one shot
+//	                 (grenade_items.go; deb8c6b1 frames 3652/3663, 41be1009 648/665), and Live Fire decoded
+//	                 on its region tables (view A read no detonation without them).
+//	`grappleLines[].item`  the hook held an OBJECT and pulled it to the carrier's hand
+//	                 (`grapple_items.go`): `obj` the object's slot, `w` its catalog id, `ta` the attach.
+//	                 The line's anchor is the object's creation position, `t1` the carrier's pickup of it.
+//	                 The i59 body names the object instead of a point and attaches on label 6; the scanner
+//	                 dropped both, so the Shock Rifle grappled off its pad on 2b58d3c0 just appeared in hand.
+//	`coverage.grapple` `itemFires`, `itemAttaches`, `itemPulls`, `itemUnresolved`, `itemNoPickup`.
+//
+//	CE QUI MONTE    `SchemaVersion` 135 -> 136, the facts codec magic REPLAYINPUTS30 -> 31 (grapple targets).
+//	AVEC ELLE       `grammar.Rev` does not move.
+//
+//	LE PARC         un artefact 135 : verdict `a republier` (no grenadeItems, no item grapples).
+
+// v137 (2026-12-01, LOCAL-CHANGE infinite-theater-3d) : the shots of a player standing still.
+//
+//	`shots[]`        a biped replicates its position only when it changes; a still shooter had no sample
+//	                 within 120 ms of his shot, and buildShots dropped it as noSlot (2b58d3c0: the three
+//	                 Shock Rifle records of the burst at the grenade pad, 134/150/133 ms from slot 512's
+//	                 nearest sample). Past the tolerance a shot takes the held position when the samples
+//	                 that bracket it carry the same quanta (shots.go, slotTrack.posee).
+//
+//	CE QUI MONTE    `SchemaVersion` 136 -> 137. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 136 : verdict `a republier` (a still shooter's shots are missing).
+
+// v138 (2026-12-01, LOCAL-CHANGE infinite-theater-3d) : every fire record is a shot.
+//
+//	`shots[]`        the fire records after the head of a packet's message list are read (1 729 of 5 511
+//	                 were never read on ec3a25f8, 178 of 2 455 on 0d4244de), and no record is dropped any
+//	                 more: what neither the foot gate nor the vehicle gate places is placed by the fill
+//	                 (shots_remplissage.go), interpolated in the same life, on the nearest sample of that
+//	                 life, on the shooter's last known position, or nowhere (x, y 0). Ambiguous shots and
+//	                 shots of unpublished tracks are published, flagged.
+//	`shots[].ps`     new, optional: the position source when it is not a sample within 120 ms (held,
+//	                 interp, nearest, last, none).
+//	`coverage.shots.position`  new: the count per source (they sum to `available`), `ambiguous`, `noTrack`.
+//	`coverage.shots.aim.lastKnown`  new, optional: aims taken from the slot's last known reading.
+//
+//	CE QUI MONTE    `SchemaVersion` 137 -> 138. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 137 : verdict `a republier` (shots missing: 2 266 -> 2 546 on 0d4244de,
+//	                3 743 -> 6 709 on ec3a25f8).
+
+// v139 (2026-12-01, LOCAL-CHANGE infinite-theater-3d) : no event the film records is dropped
+// (docs/EVENT-DROPS.md, D1 to D3).
+//
+//	`entityDamages[]`  NEW. The `damage_aftermath` messages whose damaged entity has no published life
+//	                   track (a vehicle, an object, no entity named): buildDamages dropped them as
+//	                   `damagesNoTrack` (2987 on e851e2ad, 2098 on a6f5464f). `coverage.playerActions.
+//	                   damagesToEntities` counts them and equals `damagesNoTrack`.
+//	`killCauses[]`     every cause is kept, not only those whose killer has a published track: the
+//	                   served context reads a kill's victim from them.
+//	`grenades[]`       a throw neither the projectile birth nor the thrower's biped placed is placed on
+//	                   the thrower's nearest sample (`s` "biped_nearest") or the birth nearest in time
+//	                   (`s` "projectile_nearest") instead of being counted noSlot.
+//
+//	CE QUI MONTE    `SchemaVersion` 138 -> 139. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 138 : verdict `a republier` (damage on entities and some throws missing).
+
+// v140 (2026-12-01, LOCAL-CHANGE infinite-theater-3d) : the flag layer opens on the mode the match
+// DECLARES (objectives.DeclareMode: its GameVariantCategory, else its film variant's options).
+//
+//	`flagCarries`    published on every declared CTF match. The three film signals (capture bursts,
+//	                 captures <= bursts, steals) dropped three cached CTF:BTB films: f4a81842 0 -> 6
+//	                 carries, 70500b45 0 -> 11, 96809be1 0 -> 2. 926203c7 (112) and ec3a25f8 (6) are
+//	                 unchanged, identical arrays.
+//	`coverage.flagCarries.flagFilm`  now the declared mode; bursts/captures/steals still published.
+//
+//	CE QUI MONTE    `SchemaVersion` 139 -> 140. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 139 : verdict `a republier` (a CTF film without bursts has no flag).
+// v141 (2026-12-01, LOCAL-CHANGE infinite-theater-3d) : the score target is the one the film's own game
+// variant declares (decfilm.DeclaredMatchInfo, `ScoreDeVictoire`), not the name table replay.ScoreTarget.
+//
+//	`scoreTimeline.targetScore`  926203c7 and f9a8ab62 none -> 5 ("Ranked:CTF 5 Captures" was not in the
+//	                 table), 9f9bf071 none -> 3, e851e2ad and ef9b4d99 none -> 100, af884b5a none -> 50,
+//	                 a6f5464f (One Flag) 3 -> 1 (its film says 1). The four Oddball films keep none: their
+//	                 declared 100 is per round and the finals exceed it (publishableTarget). 491c8ccc keeps 3.
+//
+//	CE QUI MONTE    `SchemaVersion` 140 -> 141. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 140 : verdict `a republier` (a target missing, or One Flag's wrong).
+// v142 (2026-12-01, LOCAL-CHANGE infinite-theater-3d) : each hit carries its damage reporting modifier.
+//
+//	`damages[].category`  new, optional: the modifier `damage_aftermath` reads at `FUN_1406d310c(10)`
+//	                 (vue_a_charges.go, kept instead of skipped), under the dead-state's engine names
+//	                 (Headshot, HeadshotMultiplier, SilentMelee, ...); absent for None. On 20 films the
+//	                 same-source damage nearest each of 449 dead-states carries the dead-state's category
+//	                 96 % of the time (Headshot 73/77, HeadshotMultiplier 23/23, SilentMelee 24/24).
+//	                 The reticle's headshot tick reads it for every hit, not only a headshot kill's.
+//
+//	CE QUI MONTE    `SchemaVersion` 141 -> 142, `SchemaDesFaits` 25 -> 26 (the facts carry it).
+//	AVEC ELLE       `grammar.Rev` -> `grammar-2026-12-01.2` (the grammar's output gains the value; no bit read is new).
+//
+//	LE PARC         un artefact 141 : verdict `a republier` (no hit category).
+// v143 (2026-12-05, LOCAL-CHANGE infinite-theater-3d) : a pad weapon rests on its pad until it first moves.
+//
+//	`weaponPads[].presence`, `groundWeapons[].t0`  a `spawned` object whose life track starts after its
+//	                 creation (gwRestUntil) lay at its creation position until the track's first sample:
+//	                 the pad counts that rest as an occupancy ending there, and the ground weapon starts
+//	                 there instead of at creation. eb7f2f94 (Solitude): the Shock Rifle 1a22fee6, on its pad
+//	                 from the start, knocked into the corner at ~75 s; it was drawn in the corner from 0 s.
+//
+//	CE QUI MONTE    `SchemaVersion` 142 -> 143. `SchemaDesFaits` et `grammar.Rev` ne bougent pas (the
+//	AVEC ELLE       grammar reads nothing new; only the replay assembly changes).
+//
+//	LE PARC         un artefact 142 : verdict `a republier` (a knocked pad weapon drawn early, its pad empty).
+// v144 (2026-12-05, LOCAL-CHANGE infinite-theater-3d) : a knocked pad weapon's pad empties at its first move.
+//
+//	`weaponPads[].presence`, `padPickups`  v143 published the rest occupancy as tLow == tHigh == the first
+//	                 move, which every reader takes for "never emptied" (weaponPadTime.ts padStateAt): eb7f2f94's
+//	                 Shock Rifle pad stayed stocked after the 75.3 s blast (first move frame 2283, detonation
+//	                 2282). tLow is now one frame before the first move, tHigh the first move.
+//
+//	CE QUI MONTE    `SchemaVersion` 143 -> 144. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 143 : verdict `a republier` (a knocked pad weapon's pad never empties).
+// v145 (2026-12-05, LOCAL-CHANGE infinite-theater-3d) : a moved ground weapon carries its recorded motion.
+//
+//	`groundWeapons[].flight`  new, optional: the object's delta life track (gwPickupLifeTrack) in the
+//	                 projectile encoding, built by the same `volPublie` (t0, p one grid point per frame,
+//	                 z, fullRate every film-rate sample up to the projectile rule's first impossible
+//	                 step). x/y/z stay the resting place. eb7f2f94's Shock Rifle now flies from its pad
+//	                 (first move frame 2283) to the corner instead of appearing there.
+//
+//	CE QUI MONTE    `SchemaVersion` 144 -> 145. `SchemaDesFaits` et `grammar.Rev` ne bougent pas.
+//	AVEC ELLE
+//
+//	LE PARC         un artefact 144 : verdict `a republier` (no ground weapon flight).
+// v146 (2026-12-04, LOCAL-CHANGE infinite-theater-3d) : the pushes of objects that are not players.
+//
+//	`objectKnockbacks`  new, optional: every `EquipmentObjectKnockedBack` (105) with no
+//	                 `EquipmentKnockbackPlayer` (104) of the same reference 0 after it in its list (a pushed
+//	                 vehicle, grenade or projectile): t, object (reference 0 + 512), gen, by, effect (the
+//	                 message's R(32) word). v145 counted them in `coverage.knockbacks.read105` and dropped them.
+//	`coverage.knockbacks.objects`, `objectsBeforeOrigin`  new: published, and before the first frame.
+//
+//	CE QUI MONTE    `SchemaVersion` 145 -> 146, `SchemaDesFaits` 26 -> 27 (object pushes after the player pushes),
+//	AVEC ELLE       `grammar.Rev` -> `grammar-2026-12-05` (genre 30's payload read: the view-A list goes on past it).
+//
+//	LE PARC         un artefact 145 : verdict `a republier` (no object pushes).
+// v147 (2026-12-05, LOCAL-CHANGE infinite-theater-3d) : a point's vitality is the frame's last record.
+//
+//	`tracks[].points[].sh`, `.hp`  the decimation kept the FIRST record of each frame for everything,
+//	                 vitality included. i5 arrives at 60 Hz, two records per 33 ms frame, and a recharge
+//	                 ends on a q 64 record (flag +0x66 bit 11 cleared): when it was the frame's second it
+//	                 was dropped and the shield stopped at q 63, 0.984 (Empyrean 1033f2f6 slot 512 frame
+//	                 3289, Live Fire 0245c2f8 slot 518 frame 906). The frame's last i5/i4 record now sets
+//	                 sh/hp; position, aim and scope stay first-wins. The shape does not change.
+//	`tracks[].points[]`  the i4/i5 of records WITHOUT position (a player standing still sends no i0) land on
+//	                 their frame: a frame with a point takes them as its later record; a frame without one gets
+//	                 a HELD point (the life's last position) when the biped's next position is unchanged
+//	                 (tracks_vitales_seules.go). eb7f2f94 slot 512: the recharge's q 58 to q 64 in a 4.9 s hole.
+//
+//	CE QUI MONTE    `SchemaVersion` 146 -> 147, `SchemaDesFaits` 27 -> 28 (the position-less vitality),
+//	AVEC ELLE       `grammar.Rev` -> `grammar-2026-12-05.3`.
+//
+//	LE PARC         un artefact 146 : verdict `a republier` (a recharge can end at 0.984).
+// v148 (2026-12-05, LOCAL-CHANGE infinite-theater-3d) : every vitality record of a life, seated or not.
+//
+//	`tracks[].fullRate.vitT`, `sq`, `rc`, `dl`, `hp`  new, optional: every i4/i5 record of the life, with or
+//	                 without position, in stream order: the shield's raw quantum, its +0x66 recharging flag
+//	                 and +0x64 delay countdown, the body's health in thousandths (-1: not in that record).
+//	                 A seated biped sends no i0 (parent test at 0x142f0b6dc): its shield and health had no
+//	                 point to ride and were dropped (damage to drivers and gunners); they ride these columns.
+//	`tracks[].points[]`  unchanged rule; a position-less record that carries only velocity, forward or the aim
+//	                 tail makes no held point.
+//
+//	CE QUI MONTE    `SchemaVersion` 147 -> 148, `SchemaDesFaits` 28 -> 29 (every field of the biped readers,
+//	AVEC ELLE       filmfacts_complet.go), `grammar.Rev` -> `grammar-2026-12-05.4`.
+//
+//	LE PARC         un artefact 147 : verdict `a republier` (a seated player's shield and health are missing).
+// v149 (2026-12-06, LOCAL-CHANGE infinite-theater-3d) : zone modes name their captures.
+//
+//	`objectives`, `zoneStates`, `coverage.zones`  no new field. Installation 08's caller now names the
+//	                 statborg zone family (`zone_captures` 20 B, `zone_secures` 21 A) on a match whose
+//	                 DECLARED mode is Strongholds, Total Control or Land Grab; it read the family from the
+//	                 carrier gates, which have no zone, so these films named nothing, the zone layer had
+//	                 no capture to pair its slots with, and `zoneStates` was absent on all five stored
+//	                 Strongholds films (19628ee2: captures 0 -> 61, attributed 56, 3 zones, 35 intervals,
+//	                 owner check 41/41, letters 3).
+//
+//	CE QUI MONTE    `SchemaVersion` 148 -> 149 (nothing else: the decoder's layers are unchanged).
+//
+//	LE PARC         un artefact 148 d'un mode a zones : verdict `a republier` (no zone states).
+// v150 (2026-12-07, LOCAL-CHANGE infinite-theater-3d) : shots carry the release of a held charge.
+//
+//	`shots[].charged`  new, optional: true when the film's own battery gauge (AmmoRead.Gauge, the
+//	                 viewer's batteryGauge.ts) shows this shot as the release of a held charge — a
+//	                 run of at least minDrainSteps one-quantum drain reads on the shooter's slot,
+//	                 ending in a jump of more than one quantum (the charged shot's cost) within
+//	                 shotChargeToleranceMs of the shot (shot_charge.go: markChargedShots). The
+//	                 Plasma Pistol's charged bolt: drain 429618-441474 ms, release 441503 ms, the
+//	                 same frame as the shot (19628ee2, slot 603). Absent for a weapon the film gives
+//	                 no gauge, and for a shot that is not a release (a tap-fire shot, or the
+//	                 weapon's un-charged barrel).
+//
+//	CE QUI MONTE    `SchemaVersion` 149 -> 150 (nothing else: the decoder's layers are unchanged).
+//
+//	LE PARC         un artefact 149 : verdict `a republier` (no charged shot marks).

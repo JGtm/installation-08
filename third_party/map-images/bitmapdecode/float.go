@@ -92,16 +92,36 @@ func sanitize(v float32) float64 {
 	return math.Min(float64(v), maxHalf)
 }
 
-// toneMap converts linear RGBA floats (4 per pixel) to an 8-bit sRGB image: per channel the
-// extended Reinhard operator L(1 + L/W^2)/(1 + L), W the largest RGB value of the image (at least
-// 1, so values within [0, 1] are kept), then the sRGB transfer function. Alpha is clamped to [0, 1].
+// toneMap converts linear RGBA floats (4 per pixel) to an 8-bit sRGB image on its own white point
+// (LinearWhite): per channel the extended Reinhard operator L(1 + L/W^2)/(1 + L), W the largest RGB
+// value of the image (at least 1, so values within [0, 1] are kept), then the sRGB transfer
+// function. Alpha is clamped to [0, 1]. Every one-image caller of Decode goes through this; a
+// caller that must keep several decoded images on one consistent scale (himap's six cube-map
+// faces, see the package header's HDR note) instead combines their own LinearWhite values and calls
+// ToneMapShared directly — this function is unchanged for every existing caller.
 func toneMap(hdr []float32, w, h int) *image.NRGBA {
+	return ToneMapShared(hdr, w, h, LinearWhite(hdr))
+}
+
+// LinearWhite returns the largest sanitized RGB (not alpha) value among hdr's pixels, at least 1 —
+// the same statistic toneMap computes per image, exposed so a caller can combine it across several
+// decodes (DecodeLinearBC6H) into one shared white point for ToneMapShared.
+func LinearWhite(hdr []float32) float64 {
 	white := 1.0
 	for i, v := range hdr {
 		if i%4 != 3 {
 			white = math.Max(white, sanitize(v))
 		}
 	}
+	return white
+}
+
+// ToneMapShared is toneMap's operator (see its doc) with a caller-supplied white point instead of
+// each image's own max, so several images decoded independently (DecodeLinearBC6H) can be tone
+// mapped on one consistent scale instead of each on its own exposure. white is floored at 1, same
+// as toneMap's per-image default.
+func ToneMapShared(hdr []float32, w, h int, white float64) *image.NRGBA {
+	white = math.Max(1, white)
 	w2 := white * white
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for i, v := range hdr {

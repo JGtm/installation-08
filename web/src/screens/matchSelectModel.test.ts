@@ -14,12 +14,20 @@ import {
   fetchStateLabel,
   filterByTab,
   formatDuration,
+  filterActive,
+  filterByMapMode,
+  filterChoices,
+  filterLabel,
   formatPlayedAt,
   indexOfRow,
   localMatchIdSet,
   mergeMatchRows,
   playerTopMeta,
   previewOf,
+  openLine,
+  formatPlayedAtTime,
+  tabAfterKey,
+  remoteAside,
   rostersOf,
   scoreLabel,
   storedAside,
@@ -67,10 +75,14 @@ describe('mergeMatchRows', () => {
   })
 })
 
-describe('visibleTabs', () => {
-  it('hides Recent when signed out', () => {
-    expect(visibleTabs(true)).toEqual(['All', 'Stored', 'Ranked', 'Recent'])
-    expect(visibleTabs(false)).toEqual(['All', 'Stored', 'Ranked'])
+describe('visibleTabs and tabAfterKey', () => {
+  it('shows All and Stored, and Left/Right move between them without wrapping', () => {
+    expect(visibleTabs()).toEqual(['All', 'Stored'])
+    expect(tabAfterKey('All', 'ArrowRight')).toBe('Stored')
+    expect(tabAfterKey('Stored', 'ArrowRight')).toBeNull()
+    expect(tabAfterKey('Stored', 'ArrowLeft')).toBe('All')
+    expect(tabAfterKey('All', 'ArrowLeft')).toBeNull()
+    expect(tabAfterKey('All', 'Enter')).toBeNull()
   })
 })
 
@@ -81,20 +93,11 @@ describe('filterByTab', () => {
   const rows = [...mergeMatchRows([a, b], [r], localMatchIdSet([a, b]))]
 
   it('All keeps every row', () => {
-    expect(filterByTab(rows, 'All', true).map((row) => row.id)).toEqual(['r', 'a', 'b'])
+    expect(filterByTab(rows, 'All').map((row) => row.id)).toEqual(['r', 'a', 'b'])
   })
 
   it('Stored keeps the stored rows only', () => {
-    expect(filterByTab(rows, 'Stored', true).map((row) => row.id)).toEqual(['a', 'b'])
-  })
-
-  it('Ranked keeps the ranked stored rows only', () => {
-    expect(filterByTab(rows, 'Ranked', true).map((row) => row.id)).toEqual(['a'])
-  })
-
-  it('Recent keeps the not-stored rows, and only when signed in', () => {
-    expect(filterByTab(rows, 'Recent', true).map((row) => row.id)).toEqual(['r'])
-    expect(filterByTab(rows, 'Recent', false)).toEqual([])
+    expect(filterByTab(rows, 'Stored').map((row) => row.id)).toEqual(['a', 'b'])
   })
 })
 
@@ -177,13 +180,13 @@ describe('playerTopMeta', () => {
 })
 
 describe('previewOf', () => {
-  it('shows the score, length and date for a stored match, with its rosters', () => {
+  it('shows the mode and date, the final score and the rosters of a stored match', () => {
     const m = stored({
       scoreMine: 3,
       scoreTheirs: 1,
+      outcome: 'win',
       startTime: '2026-11-09T20:00:00Z',
       modeName: 'SLC',
-      playlistName: 'Free for all',
       mapImageUrl: '/static/maps/halo_infinite/1.png',
       players: [
         { name: 'Jordan', teamId: 0 },
@@ -194,43 +197,50 @@ describe('previewOf', () => {
     })
     const p = previewOf({ kind: 'stored', id: 'm1', match: m }, 'Jordan')
     expect(p.title).toBe('Ascension')
-    expect(p.eyebrow).toBe('Free for all / SLC')
+    expect(p.eyebrow).toBe(`SLC · ${formatPlayedAt('2026-11-09T20:00:00Z')}`)
     expect(p.imageUrl).toBe('/static/maps/halo_infinite/1.png')
-    expect(p.facts).toEqual([
-      { label: 'Final', value: '3 - 1' },
-      { label: 'Length', value: '8:00' },
-      { label: 'Played', value: formatPlayedAt('2026-11-09T20:00:00Z') },
-    ])
+    expect(p.facts).toEqual([{ label: 'Final', value: '3 - 1 Victory' }])
     expect(p.rosters.map((r) => r.title)).toEqual(['Your team', 'Opponents'])
     expect(p.rosters[0].names).toEqual(['Jordan', 'A'])
     expect(p.rosters[1].names).toEqual(['B', 'C'])
-    expect(p.note).toBeNull()
   })
 
   it('reads a row without context fields', () => {
     const m = stored({ mapName: '', mapModule: '' })
     const p = previewOf({ kind: 'stored', id: 'm1', match: m }, null)
     expect(p.title).toBe('Unknown map')
-    expect(p.eyebrow).toBeNull()
+    expect(p.eyebrow).toBe(formatPlayedAt('2026-11-10T18:00:00Z'))
     expect(p.imageUrl).toBeNull()
-    expect(p.facts).toEqual([
-      { label: 'Length', value: '8:00' },
-      { label: 'Played', value: formatPlayedAt('2026-11-10T18:00:00Z') },
-    ])
+    expect(p.facts).toEqual([])
     expect(p.rosters).toEqual([])
   })
 
-  it('says a remote match is not fetched yet and what Enter does', () => {
-    const p = previewOf({ kind: 'remote', id: 'r1', match: remote({ mode: 'SLC' }) }, 'Jordan')
+  it('reads a remote match without a score yet', () => {
+    const p = previewOf({ kind: 'remote', id: 'r1', match: remote({ mode: 'SLC', time: '' }) }, 'Jordan')
     expect(p.title).toBe('Midtown')
     expect(p.eyebrow).toBe('SLC')
     expect(p.facts).toEqual([])
     expect(p.rosters).toEqual([])
-    expect(p.note).toMatch(/not fetched yet/)
-    expect(p.note).toMatch(/Enter/)
   })
 })
 
+describe('openLine', () => {
+  it('says what Open does and roughly how long', () => {
+    expect(openLine(true, true, 'about 2 min')).toBe('Opens at once.')
+    expect(openLine(true, false, 'about 2 min')).toMatch(/^Builds the map first \(about 2 min/)
+    expect(openLine(false, true, 'about 2 min')).toMatch(/^Downloads the film first/)
+    expect(openLine(false, false, 'about 8 min')).toBe('Downloads the film and builds the map first (about 8 min), then opens.')
+  })
+})
+
+describe('formatPlayedAtTime', () => {
+  it('adds the local time of day to the date', () => {
+    const iso = '2026-12-09T05:42:00Z'
+    const time = new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    expect(formatPlayedAtTime(iso)).toBe(`${formatPlayedAt(iso)} · ${time}`)
+    expect(formatPlayedAtTime('soon')).toBe('soon')
+  })
+})
 describe('rostersOf', () => {
   const players = [
     { name: 'Jordan', teamId: 1 },
@@ -277,4 +287,66 @@ describe('fetchStateLabel', () => {
     )
     expect(fetchStateLabel({ phase: 'failed', error: 'boom' })).toBe('Fetch failed: boom')
   })
+})
+
+describe('remoteAside', () => {
+  it('reads the score from the listed player side, with the result', () => {
+    const score = { teamScores: [0, 2] as [number, number], outcomes: ['loss', 'win'] as [string, string], viewerTeam: 1 }
+    expect(remoteAside(score)).toEqual({ score: '2 - 0', result: 'Victory', win: true })
+    expect(remoteAside({ ...score, viewerTeam: 0 })).toEqual({ score: '0 - 2', result: 'Defeat', win: false })
+  })
+
+  it('reads team 1 against team 2 without a mark when the player is not in the match', () => {
+    const score = { teamScores: [50, 49] as [number, number], outcomes: ['win', 'loss'] as [string, string], viewerTeam: -1 }
+    expect(remoteAside(score)).toEqual({ score: '50 - 49', result: '', win: false })
+  })
+
+  it('puts the final score in a not-stored row preview once it has arrived', () => {
+    const row = { kind: 'remote' as const, id: 'r', match: remote({ id: 'r' }) }
+    expect(previewOf(row, null).facts).toEqual([])
+    const score = { teamScores: [3, 2] as [number, number], outcomes: ['win', 'loss'] as [string, string], viewerTeam: 0 }
+    expect(previewOf(row, null, score).facts).toEqual([{ label: 'Final', value: '3 - 2 Victory' }])
+  })
+})
+
+describe('the map and mode filter', () => {
+  const rows = mergeMatchRows(
+    [stored({ matchId: 's', mapName: 'Origin - Ranked', modeName: 'CTF 3 Captures', modeCategory: 'Ranked', isRanked: true })],
+    [
+      remote({ id: 'r1', map: 'Origin', mode: 'CTF:BTB Heavies', modeName: 'CTF', modeCategory: 'BTB' }),
+      remote({ id: 'r2', map: 'Streets - Ranked', mode: 'Ranked:Oddball', modeName: 'Oddball', modeCategory: 'Ranked' }),
+      remote({ id: 'r3', map: 'Breaker', mode: 'Slayer:BTB Fiesta', modeName: 'Slayer', modeCategory: 'Fiesta' }),
+    ],
+    new Set(),
+  )
+  const any = { map: '', mode: '' }
+
+  it('lists maps played ranked first, and modes by category with Ranked first', () => {
+    const { maps, modes } = filterChoices(rows, any)
+    expect(maps).toEqual([
+      { title: 'Ranked', options: [{ value: 'Origin', label: 'Origin' }, { value: 'Streets', label: 'Streets' }] },
+      { title: 'Other', options: [{ value: 'Breaker', label: 'Breaker' }] },
+    ])
+    expect(modes.map((g) => g.title)).toEqual(['Ranked', 'BTB', 'Fiesta'])
+    expect(modes[0].options).toEqual([
+      { value: 'Ranked|CTF 3 Captures', label: 'CTF 3 Captures' },
+      { value: 'Ranked|Oddball', label: 'Oddball' },
+    ])
+  })
+
+  it('keeps a selected choice no row holds', () => {
+    const { maps, modes } = filterChoices(rows, { map: 'Live Fire', mode: 'Ranked|Strongholds' })
+    expect(maps.find((g) => g.title === 'Other')?.options.map((o) => o.value)).toContain('Live Fire')
+    expect(modes[0].options.map((o) => o.value)).toContain('Ranked|Strongholds')
+  })
+
+  it('keeps the rows on the map, ranked or casual, and in the mode of its category', () => {
+    expect(filterByMapMode(rows, { map: 'Origin', mode: '' }).map((r) => r.id).sort()).toEqual(['r1', 's'])
+    expect(filterByMapMode(rows, { map: 'Origin', mode: 'Ranked|CTF 3 Captures' }).map((r) => r.id)).toEqual(['s'])
+    expect(filterByMapMode(rows, { map: '', mode: 'BTB|CTF' }).map((r) => r.id)).toEqual(['r1'])
+    expect(filterByMapMode(rows, any)).toHaveLength(4)
+    expect(filterActive(any)).toBe(false)
+    expect(filterLabel({ map: 'Origin', mode: 'Ranked|CTF 3 Captures' })).toBe('Origin CTF 3 Captures')
+  })
+
 })

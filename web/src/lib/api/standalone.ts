@@ -7,7 +7,17 @@
  * decompressed transparently by the browser's `fetch`), and that match's map mesh (a GLB,
  * range-capable, or a typed 404 when it has not been built).
  */
+
 import type { ReplayDocument } from './types'
+
+export interface MapBuildState {
+  state: 'ready' | 'queued' | 'building' | 'failed' | 'missing-or-stale'
+  position?: number
+  progress?: number
+  stage?: string
+  error?: string
+}
+export type MapBuild = Record<MeshQuality, MapBuildState>
 
 /** One row of `GET /api/matches` (see `internal/store/match.go`). The new match-select
  *  fields are optional: a match whose stored context data is missing omits them, and the
@@ -16,6 +26,8 @@ export interface MatchSummary {
   matchId: string
   mapName: string
   mapModule: string
+  mapAssetId?: string
+  mapBuild?: MapBuild
   build: string
   durationMs: number
   players: { name: string; xuid?: string; teamId: number; isBot?: boolean }[] | null
@@ -118,14 +130,54 @@ async function readErrorBody(res: Response): Promise<unknown> {
   }
 }
 
-/** `GET /api/matches` — the match list, newest first (server-sorted). */
-export async function fetchMatches(signal?: AbortSignal): Promise<MatchSummary[]> {
-  const res = await fetch('/api/matches', { signal })
-  if (!res.ok) {
-    const body = await readErrorBody(res)
-    throw new ApiError(`GET /api/matches: HTTP ${res.status}`, res.status, body)
+/** A match index rebuild on the server: match folders read of folders to read. */
+export interface IndexingProgress {
+  running: boolean
+  done: number
+  total: number
+}
+
+/** How long `fetchMatches` waits between asks while the server rebuilds its match index. */
+export const INDEXING_POLL_MS = 500
+
+function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }, { once: true })
+  })
+}
+
+/**
+ * `GET /api/matches` — the match list, newest first (server-sorted). While the server rebuilds
+ * its match index from the match folders (a store moved or copied in: thousands of folders on a
+ * hard drive) it answers 202 with the rebuild's progress; this reports each one to `onIndexing`
+ * and asks again until the list arrives.
+ */
+export async function fetchMatches(
+  signal?: AbortSignal,
+  onIndexing?: (progress: IndexingProgress) => void,
+): Promise<MatchSummary[]> {
+  for (;;) {
+    const res = await fetch('/api/matches', { signal })
+    if (!res.ok) {
+      const body = await readErrorBody(res)
+      throw new ApiError(`GET /api/matches: HTTP ${res.status}`, res.status, body)
+    }
+    if (res.status === 202) {
+      const body = (await res.json()) as { indexing?: IndexingProgress }
+      if (body.indexing) onIndexing?.(body.indexing)
+      await waitFor(INDEXING_POLL_MS, signal)
+      continue
+    }
+    return (await res.json()) as MatchSummary[]
   }
-  return (await res.json()) as MatchSummary[]
 }
 
 /**
@@ -361,21 +413,62 @@ export interface RemoteMatch {
   time: string
   mapAssetId?: string
   mapImageUrl?: string
+  mapBuild?: MapBuild
+  /** The game variant's name split as a stored match's is ("CTF 3 Captures" in "Ranked"). */
+  modeName?: string
+  modeCategory?: string
+}
+
+/** A not-stored match's final score (`GET /api/remote/scores`): the per-team reading (rounds for
+ *  an Oddball variant, else points), each team's outcome, and the team of the player the list is
+ *  for (-1 when that player is not on team 0 or 1). */
+export interface RemoteScore {
+  teamScores: [number, number]
+  outcomes: [string, string]
+  viewerTeam: number
+}
+
+/** The URL of `GET /api/remote/scores`: `ids` comma-joined, read from the signed-in player's
+ *  side, or with a `gamertag` from that player's. */
+export function remoteScoresUrl(ids: string[], gamertag?: string | null): string {
+  const q = `ids=${ids.map(encodeURIComponent).join(',')}`
+  return gamertag ? `/api/remote/scores?${q}&gamertag=${encodeURIComponent(gamertag)}` : `/api/remote/scores?${q}`
+}
+
+/** The scores of the given not-stored matches, by id; an id the service could not answer is
+ *  absent. */
+export async function fetchRemoteScores(
+  ids: string[],
+  signal?: AbortSignal,
+  gamertag?: string | null,
+): Promise<Record<string, RemoteScore>> {
+  const res = await fetch(remoteScoresUrl(ids, gamertag), { signal })
+  if (!res.ok) throw new ApiError(`GET /api/remote/scores: HTTP ${res.status}`, res.status, await readErrorBody(res))
+  return (await res.json()) as Record<string, RemoteScore>
 }
 
 /** The URL of `GET /api/remote/matches`: the signed-in player's own history, or with a
  *  `gamertag` any player's (`?gamertag=`, URL-encoded). */
-export function remoteMatchesUrl(gamertag?: string | null): string {
-  return gamertag ? `/api/remote/matches?gamertag=${encodeURIComponent(gamertag)}` : '/api/remote/matches'
+export function remoteMatchesUrl(gamertag?: string | null, page?: { start: number; count: number }): string {
+  const q = [
+    ...(gamertag ? [`gamertag=${encodeURIComponent(gamertag)}`] : []),
+    ...(page ? [`start=${page.start}`, `count=${page.count}`] : []),
+  ]
+  return q.length ? `/api/remote/matches?${q.join('&')}` : '/api/remote/matches'
 }
 
 /** `GET /api/remote/matches` — recent matches from the Halo service: the signed-in player's,
  *  or the named player's when `gamertag` is given. 401 when not signed in, 400 for a
  *  malformed gamertag, 404 (`gamertag not found`) when no player has that gamertag, 502 when
  *  the service call itself fails; each carries a typed `{error: string}` body that becomes
- *  this error's message. */
-export async function fetchRemoteMatches(signal?: AbortSignal, gamertag?: string | null): Promise<RemoteMatch[]> {
-  const res = await fetch(remoteMatchesUrl(gamertag), { signal })
+ *  this error's message. With `page`, the `count` matches after the `start` newest (reading
+ *  further back in the history); without, the service's default first page. */
+export async function fetchRemoteMatches(
+  signal?: AbortSignal,
+  gamertag?: string | null,
+  page?: { start: number; count: number },
+): Promise<RemoteMatch[]> {
+  const res = await fetch(remoteMatchesUrl(gamertag, page), { signal })
   if (!res.ok) {
     const body = await readErrorBody(res)
     const message =

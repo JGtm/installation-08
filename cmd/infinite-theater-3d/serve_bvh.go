@@ -179,8 +179,7 @@ func (h serverHandlers) handleVariantBVH(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	variantGLB := variantPath(h.root, id, variantGLBName(quality))
-	bvhPath := variantPath(h.root, id, variantBVHName(quality))
+	variantGLB, bvhPath := variantLayerFiles(h.root, id, quality)
 	serveBVHSidecar(w, r, variantGLB, bvhPath)
 }
 
@@ -199,8 +198,7 @@ func (h serverHandlers) handleVariantBVHPut(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	variantGLB := variantPath(h.root, id, variantGLBName(quality))
-	bvhPath := variantPath(h.root, id, variantBVHName(quality))
+	variantGLB, bvhPath := variantLayerFiles(h.root, id, quality)
 	storeBVHSidecar(w, r, h.root, variantGLB, bvhPath)
 }
 

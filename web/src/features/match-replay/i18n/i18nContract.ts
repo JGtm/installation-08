@@ -800,6 +800,8 @@ export interface ReplayText {
   markMe: string
   healthLabel: string
   shieldLabel: string
+  /** The pickup prompt's verb, before the weapon's name (`pickupPrompt`). */
+  pickupPromptVerb: string
   abilityLabel: string
   loadoutAge: string
   /**

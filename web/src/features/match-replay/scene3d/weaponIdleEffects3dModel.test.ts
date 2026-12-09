@@ -2,6 +2,15 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  APPEARANCE_DOUBLE_SIDED,
+  attachedScales,
+  dataScale,
+  eventStartOf,
+  APPEARANCE_EDGE_FADE,
+  APPEARANCE_INTENSITY_ALPHA,
+  APPEARANCE_RANDOM_MIRROR_U,
+  APPEARANCE_RANDOM_MIRROR_V,
+  APPEARANCE_RANDOM_ROTATION,
   CAMERA_FIRST_PERSON,
   CAMERA_THIRD_PERSON,
   FN_CONSTANT,
@@ -10,18 +19,36 @@ import {
   FN_PERIODIC,
   EVENT_PARTICLES_DIE,
   SYSTEM_KILLED_WITH_EVENT,
+  SYSTEM_LIVE_FOREVER,
   SYSTEM_NO_ADS,
+  SYSTEM_NO_VELOCITY,
+  WEAPON_RUNTIME_IMPORTS,
+  colorPropertyAt,
   curveAt,
+  curveTable,
+  curveTableError,
+  curveValue,
+  CURVE_TABLE_TOLERANCE,
+  prepareCurveTables,
   effectScales,
+  eventSeconds,
+  idleEffectShown,
   functionValue,
   parseIdleEffects,
   propertyAt,
+  shapeSpawn,
+  EMITTER_INSIDE_SHAPE,
+  EMITTER_OVERRIDE_DIRECTION,
+  EMITTER_OVERRIDE_AS_TINT,
+  overrideTint,
   magazineFraction,
   oneShotSeconds,
+  onceDone,
   reloadingAt,
   simulateOnce,
   simulateSystem,
   systemShown,
+  cameraModeShown,
   type IdleEffect,
   type IdleFunction,
   type MagazineEvent,
@@ -72,11 +99,54 @@ describe('weapon idle effect functions', () => {
     expect(propertyAt(rate, () => 0)).toBe(0)
   })
 
+  it('evaluates a kind-10 piece in u = sign(t) |t|^exponent of its own t (exe 0x140474172)', () => {
+    // The shield break pop's intensity (effe 85659616, prt3 a5580db0): 5 (2u^3 - 3u^2 + 1),
+    // u = age^2.2272725, held near 5 for half its life (read before as 5 (2x - 3), always negative).
+    const pop = { type: FN_MULTI_SPLINE, input: 0, rangeInput: 4, min: 0, max: 5, curves: [[{ end: MAX, coefs: [2, -3, 0, 1], width: 1, exponent: 2.2272725 }]] }
+    const at = (x: number) => propertyAt(pop, () => x)
+    expect(at(0)).toBeCloseTo(5, 5)
+    expect(at(0.5)).toBeCloseTo(5 * 0.8827, 3)
+    expect(at(0.75)).toBeCloseTo(5 * 0.4597, 3)
+    expect(at(1)).toBeCloseTo(0, 5)
+    // A middle piece: t from its start over its width; a negative t keeps its sign.
+    const mid = [{ end: 0.5, coefs: [1, 0] }, { end: MAX, coefs: [1, 0], start: 0.5, width: 0.5, exponent: 2 }]
+    expect(curveAt(mid, 0.75)).toBeCloseTo(0.25, 6)
+    expect(curveAt([{ end: MAX, coefs: [1, 0], start: 0.5, width: 0.5, exponent: 2 }], 0.25)).toBeCloseTo(-0.25, 6)
+  })
+
   it('mixes a ranged constant by its range input, an identity by its input', () => {
     const life = { type: FN_CONSTANT, input: 1, rangeInput: 24, ranged: true, min: 0.2, max: 0.135 }
     expect(propertyAt(life, (k) => (k === 24 ? 0 : 0.7))).toBeCloseTo(0.2)
     expect(propertyAt(life, (k) => (k === 24 ? 1 : 0.7))).toBeCloseTo(0.135)
     expect(propertyAt({ type: FN_IDENTITY, input: 13, rangeInput: 2, min: 0, max: 20 }, (k) => (k === 13 ? 0.5 : 0))).toBe(10)
+  })
+
+  // colorPropertyAt (port list item 12): a single `color` header returns it directly; a 2-to-4-color
+  // `colors` gradient evaluates its own sub-function in [0, 1] and interpolates across the stops, as
+  // the Library's own viewer does (effects-model.js colorPropertyAt, lines 249-264).
+  it('evaluates a single color directly, and interpolates a 2-to-4-color gradient by its sub-function', () => {
+    expect(colorPropertyAt({ type: FN_CONSTANT, input: 0, rangeInput: 0, min: 0, max: 0, color: [0.2, 0.4, 0.6] }, () => 0)).toEqual([0.2, 0.4, 0.6])
+    expect(colorPropertyAt(undefined, () => 0)).toEqual([1, 1, 1])
+
+    const two = { type: FN_IDENTITY, input: 0, rangeInput: 0, min: 0, max: 1, colors: [[1, 0, 0], [0, 0, 1]] as [number, number, number][] }
+    expect(colorPropertyAt(two, (k) => (k === 0 ? 0 : 0))).toEqual([1, 0, 0])
+    expect(colorPropertyAt(two, (k) => (k === 0 ? 1 : 0))).toEqual([0, 0, 1])
+    const mid = colorPropertyAt(two, (k) => (k === 0 ? 0.5 : 0))
+    expect(mid[0]).toBeCloseTo(0.5)
+    expect(mid[2]).toBeCloseTo(0.5)
+
+    // Four stops: the sub-function's value picks the segment (3 segments across [0, 1]) and the
+    // fractional part interpolates within it.
+    const four = {
+      type: FN_IDENTITY, input: 0, rangeInput: 0, min: 0, max: 1,
+      colors: [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]] as [number, number, number][],
+    }
+    expect(colorPropertyAt(four, (k) => (k === 0 ? 0 : 0))).toEqual([1, 0, 0])
+    expect(colorPropertyAt(four, (k) => (k === 0 ? 1 / 3 : 0))).toEqual([0, 1, 0])
+    expect(colorPropertyAt(four, (k) => (k === 0 ? 1 : 0))).toEqual([1, 1, 1])
+    const q = colorPropertyAt(four, (k) => (k === 0 ? 1 / 6 : 0)) // halfway through segment 0
+    expect(q[0]).toBeCloseTo(0.5)
+    expect(q[1]).toBeCloseTo(0.5)
   })
 
   it('turns the Shock Rifle effect off while reloading and while not ready', () => {
@@ -90,6 +160,29 @@ describe('weapon idle effect functions', () => {
     const e = { functions: SHOCK_FUNCTIONS, scaleA: 'fx_ready', scaleB: '#118a9c27' } as IdleEffect
     expect(effectScales(e, { ready: true, reloading: false })).toEqual({ scaleA: 1, scaleB: 1 })
     expect(effectScales(e, { ready: true, reloading: true }).scaleA).toBe(0)
+  })
+
+  it('feeds a held weapon as new and turned on: the sword plasma, off with 1 - age, draws', () => {
+    // The Energy Sword's idle plasma (1dc92177): scale A turns off with 1 - age (92f31b80); an
+    // unfed age would fall to its tag default 1, a spent battery.
+    const sword = {
+      functions: [
+        { import: 'age', default: 1, export: '#92f31b80', invert: true },
+        { import: 'turned_on', default: 0, export: '#fbf3eee6', turnOffWith: '#92f31b80' },
+      ],
+      scaleA: '#fbf3eee6', scaleB: '',
+    } as unknown as IdleEffect
+    expect(effectScales(sword, { ready: true, reloading: false }).scaleA).toBe(1)
+  })
+
+  it('turns a charging effect on only over a held charge (the Plasma Pistol 3515e05a)', () => {
+    const charge = { effect: '3515e05a', functions: [], scaleA: '', scaleB: '', charge: true, chargeTime: 1.2 } as unknown as IdleEffect
+    expect(effectScales(charge, { ready: true, reloading: false })).toEqual({ scaleA: 0, scaleB: 0 })
+    expect(effectScales(charge, { ready: true, reloading: false, charging: false }).scaleA).toBe(0)
+    expect(effectScales(charge, { ready: true, reloading: false, charging: true })).toEqual({ scaleA: 1, scaleB: 1 })
+    // An attachment effect ignores the hold.
+    const e = { functions: SHOCK_FUNCTIONS, scaleA: 'fx_ready', scaleB: '#118a9c27' } as IdleEffect
+    expect(effectScales(e, { ready: true, reloading: false, charging: true })).toEqual({ scaleA: 1, scaleB: 1 })
   })
 })
 
@@ -143,6 +236,32 @@ describe('the Heatwave vent functions', () => {
     expect(effectScales({ ...vent, reloadFunctions: undefined }, { ready: true, reloading: true, ammo: 0.5 }).scaleB).toBe(0)
   })
 
+  it('reads active_camouflage as 0 unless the holder is camouflaged: a 1 - active_camouflage glow goes dark under camo', () => {
+    const glow = { effect: 'e', scaleA: 'fx_camo', scaleB: '', functions: [{ import: 'active_camouflage', default: 1, export: 'fx_camo', invert: true }] } as unknown as Parameters<typeof effectScales>[0]
+    expect(effectScales(glow, { ready: true, reloading: false }).scaleA).toBe(1)
+    expect(effectScales(glow, { ready: true, reloading: false, camo: 1 }).scaleA).toBe(0)
+    expect(attachedScales({ effects: [{ effect: 'e', scaleA: 'fx_camo', scaleB: '' }], functions: glow.functions }, 'e').scaleA).toBe(1)
+  })
+
+  it('reads the weapon heat state at rest: the Plasma Pistol vent lights (733238c7) stay off while held', () => {
+    // The Plasma Pistol c3542946's functions as the weapons index carries them: #b828cf23 imports
+    // is_venting (#11caef2b), #1633514b imports overheated, both turned off by 1 - camo (#9f494a78).
+    const functions = [
+      { import: '#11caef2b', default: 1, export: '#b828cf23', turnOffWith: '#9f494a78' },
+      { import: 'overheated', default: 1, export: '#1633514b', turnOffWith: '#9f494a78', mapping: { type: FN_MULTI_SPLINE, input: 0, rangeInput: 0, min: 0, max: 1, curves: [[{ end: 0.02, coefs: [50, 0] }, { end: MAX, coefs: [0, 1] }]] } },
+      { import: 'camo', default: 1, export: '#9f494a78', invert: true, mapping: { type: FN_MULTI_SPLINE, input: 0, rangeInput: 0, min: 0, max: 1, curves: [[{ end: 0.9825, coefs: [0, 0] }, { end: MAX, coefs: [57.14291, -56.14291] }]] } },
+      { import: 'heat', default: 1, export: 'heat' },
+      { import: 'heat', default: 1, export: '#2e2d4d3b', turnOffWith: '#9f494a78' },
+    ] as unknown as IdleEffect['functions']
+    const at = (scaleA: string) => effectScales({ effect: 'e', scaleA, scaleB: scaleA, functions } as unknown as IdleEffect, { ready: true, reloading: false })
+    // Unfed, each read its tag default of 1 and the vent lit the holder whenever the gun was held.
+    expect(functionValue(functions, { camo: 0 }, '#b828cf23')).toBe(1)
+    expect(at('#b828cf23')).toEqual({ scaleA: 0, scaleB: 0 })
+    expect(at('#1633514b')).toEqual({ scaleA: 0, scaleB: 0 })
+    expect(at('#2e2d4d3b')).toEqual({ scaleA: 0, scaleB: 0 })
+    expect(WEAPON_RUNTIME_IMPORTS).toEqual({ heat: 0, overheated: 0, '#11caef2b': 0 })
+  })
+
   it('draws the ready glow at full B while not camouflaged', () => {
     expect(effectScales(ready, { ready: true, reloading: false })).toEqual({ scaleA: 1, scaleB: 1 })
     expect(effectScales(ready, { ready: false, reloading: false }).scaleA).toBe(0)
@@ -191,6 +310,46 @@ describe('simulateSystem, a rate below one particle a loop', () => {
     expect(ages.size).toBeLessThanOrEqual(12)
     expect(simulateSystem(ventShell(), 12, 1, 0, { ...on, scaleA: 0 }, [])).toHaveLength(0)
   })
+
+  it('once: an emission rate on the system age follows its curve over the event', () => {
+    const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+    const burst = () => {
+      const s = ventShell()
+      s.eventDuration = [2, 2]
+      s.emitter.properties = { ...s.emitter.properties, lifespan: { type: FN_CONSTANT, input: 1, rangeInput: 2, min: 0.1, max: 0.1 },
+        // 30 a second at the event's start, falling to 0 at its end.
+        emissionRate: { type: FN_IDENTITY, input: 1, rangeInput: 3, min: 30, max: 0 } }
+      return s
+    }
+    const count = (t: number) => simulateSystem(burst(), t, 1, 0, on, [], 10).length
+    // 0.1 s lives: about 3 alive early, about 0.3 late, none past the event's end.
+    let early = 0
+    let late = 0
+    for (let i = 0; i < 200; i++) {
+      early += count(10.1 + i * 0.002)
+      late += count(11.55 + i * 0.002)
+    }
+    // About 27 a second early, about 3 late (the 1/60 s grid's edge steps drop part of each window).
+    expect(early / 200).toBeGreaterThan(1.2)
+    expect(late / 200).toBeLessThan(0.8)
+    expect(early).toBeGreaterThan(3 * late)
+    expect(count(12.5)).toBe(0)
+  })
+
+  it('once: plays a single event from its start, nothing before, nothing born after', () => {
+    const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+    expect(simulateSystem(ventShell(), 9.9, 1, 0, on, [], 10)).toHaveLength(0)
+    const births = new Set<string>()
+    for (let i = 0; i < 60; i++) {
+      const t = 10 + i * 0.05
+      for (const p of simulateSystem(ventShell(), t, 1, 0, on, [], 10)) births.add((t - p.age).toFixed(3))
+    }
+    // Born only inside the event's 0.35 s, from its start.
+    for (const b of births) expect(Number(b)).toBeGreaterThanOrEqual(10)
+    for (const b of births) expect(Number(b)).toBeLessThan(10.35)
+    // Long after the last life ends: nothing.
+    expect(simulateSystem(ventShell(), 20, 1, 0, on, [], 10)).toHaveLength(0)
+  })
 })
 describe('simulateSystem', () => {
   const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
@@ -203,14 +362,24 @@ describe('simulateSystem', () => {
     expect(a).not.toEqual(c)
   })
 
-  it('emits about rate x lifespan arcs along the housing, none when scale B is 0', () => {
+  it('fills a reused output array exactly as a fresh one (its particle objects are recycled)', () => {
+    const out: LiveParticle[] = []
+    const state = (ps: LiveParticle[]) => JSON.stringify(ps.map((p) => Object.values(p).flat()))
+    for (let f = 0; f < 240; f++) {
+      const t = 10 + f / 60
+      expect(state(simulateSystem(arcs(), t, 1 + (f % 3), 0, on, out))).toBe(state(simulateSystem(arcs(), t, 1 + (f % 3), 0, on, [])))
+      expect(state(simulateOnce(arcs(), f / 240, 2, 0, on, out))).toBe(state(simulateOnce(arcs(), f / 240, 2, 0, on, [])))
+    }
+  })
+
+  it('emits about rate x lifespan arcs along the housing (a cylinder of half-length 0.045, decoded), none when scale B is 0', () => {
     let total = 0
     const out: LiveParticle[] = []
     for (let f = 0; f < 600; f++) {
       for (const p of simulateSystem(arcs(), f / 60, 1, 0, on, out)) {
-        expect(p.x).toBeGreaterThanOrEqual(0)
+        expect(p.x).toBeGreaterThanOrEqual(-0.045)
         expect(p.x).toBeLessThanOrEqual(0.045)
-        expect(p.y).toBe(0)
+        expect(p.y).toBeCloseTo(0)
         expect(p.size).toBeGreaterThan(0)
         expect(p.size).toBeLessThan(0.05)
         expect(p.alpha).toBeGreaterThanOrEqual(0)
@@ -234,6 +403,42 @@ describe('simulateSystem', () => {
     expect(spanning).toBeGreaterThan(killed)
     expect(killed).toBeLessThanOrEqual(8)
   })
+
+  /** One particle a loop at the start, velocity 1 along X, living 0.5 s of a 1 s loop. */
+  function board(flags: number): IdleSystem {
+    return {
+      location: '54b94882', event: 0, eventFlags: 0, eventDuration: [1, 1], coordinateSystem: 1,
+      cameraMode: 0, flags, sizeScale: 1, particle: 'board',
+      emitter: {
+        flags: 0, appearance: 0, particleFlags: 0, shape: 0, axisScale: [0, 0, 0], direction: [1, 0, 0],
+        startingInterpolant: [0, 0, 0], billboard: 10,
+        properties: {
+          startingCount: { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 1, max: 1 },
+          lifespan: { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0.5, max: 0.5 },
+          velocity: { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 1, max: 1 },
+          size: { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 1, max: 1 },
+        },
+      },
+      render: { appearance: 0, blendMode: 9, shader: 'bf9d915f', textures: [], constants: {} },
+    }
+  }
+
+  it('holds a live-forever, no-velocity system in place for its whole loop (Grad Board 45fbed43)', () => {
+    // 0x00483101: bits 12 (live forever), 13 (velocity disabled) and 19 (hard killed with the event).
+    const fixed = board(0x00483101)
+    expect(fixed.flags & SYSTEM_LIVE_FOREVER).not.toBe(0)
+    expect(fixed.flags & SYSTEM_NO_VELOCITY).not.toBe(0)
+    for (let f = 0; f < 120; f++) {
+      const live = simulateSystem(fixed, 10 + f / 60, 1, 0, on, [])
+      expect(live).toHaveLength(1)
+      expect(live[0].x).toBe(0)
+    }
+    // The same system without bits 12 and 13 drifts along X and is gone half of each loop.
+    const moving = board(0x00480101)
+    const counts = Array.from({ length: 120 }, (_, f) => simulateSystem(moving, 10 + f / 60, 1, 0, on, []))
+    expect(counts.some((l) => l.length === 0)).toBe(true)
+    expect(counts.some((l) => l.length === 1 && l[0].x > 0.1)).toBe(true)
+  })
 })
 
 describe('gating', () => {
@@ -245,6 +450,17 @@ describe('gating', () => {
     expect(systemShown(fp, true, true)).toBe(false)
     expect(systemShown(tp, false, false)).toBe(true)
     expect(systemShown(tp, true, false)).toBe(false)
+  })
+
+  it("keeps a gadget's third-person-only part (camera 2: every gadget light, trail and lens flare) off the followed player in first person", () => {
+    // The installed gadget_effects (camo e7be9f5c, overshield b781197a, translocator 730dc70f, repulsor
+    // 7ca85adc, shroud 4396db42) mark every system, generator, light and flare camera 2.
+    expect(cameraModeShown(CAMERA_THIRD_PERSON, true)).toBe(false)
+    expect(cameraModeShown(CAMERA_THIRD_PERSON, false)).toBe(true)
+    expect(cameraModeShown(CAMERA_FIRST_PERSON, false)).toBe(false)
+    expect(cameraModeShown(CAMERA_FIRST_PERSON, true)).toBe(true)
+    expect(cameraModeShown(0, true)).toBe(true)
+    expect(cameraModeShown(undefined, false)).toBe(true)
   })
 
   it('reloads from the start to the clip end or the last stage, cut by a shot', () => {
@@ -268,6 +484,22 @@ describe('parseIdleEffects', () => {
       },
     })
     expect(Object.keys(t!)).toEqual(['1a22fee6'])
+  })
+
+  it('keeps an object with no functions (null in the index, the CTF flag) and reads them as none', () => {
+    const t = parseIdleEffects({
+      idle_effects: { '2a392328': [{ effect: 'bbb190c9', scaleA: '#869186cc', scaleB: '#869186cc', functions: null, markers: {}, systems: [] }] },
+    })
+    expect(t!['2a392328'][0].functions).toEqual([])
+  })
+})
+
+describe("the engine's constant one", () => {
+  it('scales an attachment that names #869186cc (murmur3 "one") at 1, unless the object defines it', () => {
+    const flag = { effect: 'bbb190c9', scaleA: '#869186cc', scaleB: '#869186cc', functions: [], markers: {}, systems: [] } as unknown as IdleEffect
+    expect(effectScales(flag, { ready: true, reloading: false })).toEqual({ scaleA: 1, scaleB: 1 })
+    const own = { ...flag, functions: [{ import: '', default: 0, export: '#869186cc' }] }
+    expect(effectScales(own, { ready: true, reloading: false }).scaleA).toBe(0)
   })
 })
 
@@ -367,6 +599,35 @@ describe('simulateOnce, a one-shot effect', () => {
     expect(simulateOnce(single(1, 1), 0.29, 1, 0, on, out, 0.3)).toHaveLength(1)
   })
 
+  it('starts at its event start: nothing before it, its whole life after it', () => {
+    // The camo's first-person hand sprite: 0.4 s in, an event of 1.5 s.
+    const late: IdleSystem = { ...single(1.5, 0.5), eventStart: 0.4 }
+    for (const t of [0, 0.2, 0.39]) expect(simulateOnce(late, t, 1, 0, on, out)).toHaveLength(0)
+    expect(onceDone(late, 0.2, 0)).toBe(false)
+    const born = simulateOnce(late, 0.4, 1, 0, on, [])
+    expect(born).toHaveLength(1)
+    // The same particle at the same age of its own life as an undelayed play.
+    expect(simulateOnce(late, 0.4 + 0.3, 1, 0, on, []).map((p) => p.size)).toEqual(simulateOnce(single(1.5, 0.5), 0.3, 1, 0, on, []).map((p) => p.size))
+    expect(simulateOnce(late, 0.4 + 0.49, 1, 0, on, out)).toHaveLength(1)
+    expect(simulateOnce(late, 0.4 + 0.5, 1, 0, on, out)).toHaveLength(0)
+    expect(oneShotSeconds(late)).toBeCloseTo(0.4 + 1.5 + 0.5)
+    // killAt stays effect time.
+    expect(simulateOnce(late, 0.45, 1, 0, on, out, 0.45)).toHaveLength(0)
+  })
+
+  it('drops every event start while window.__it3dParticleEventStart is false', () => {
+    const g = globalThis as Record<string, unknown>
+    const late: IdleSystem = { ...single(1.5, 0.5), eventStart: 0.4 }
+    try {
+      g.__it3dParticleEventStart = false
+      expect(eventStartOf(late)).toBe(0)
+      expect(simulateOnce(late, 0, 1, 0, on, [])).toHaveLength(1)
+    } finally {
+      delete g.__it3dParticleEventStart
+    }
+    expect(eventStartOf(late)).toBeCloseTo(0.4)
+  })
+
   it('emits at its rate over the event only, never re-playing it', () => {
     // The projectile's sparks (aee88cad): 8 a second over 0.115 s, lives of 0.1 s.
     const sparks: IdleSystem = { ...single(0.115, 0.1), emitter: { ...arcs().emitter, properties: { emissionRate: k(8), lifespan: k(0.1), size: k(0.02) } } }
@@ -376,8 +637,347 @@ describe('simulateOnce, a one-shot effect', () => {
     expect(simulateOnce(sparks, 1.1, 1, 0, on, out)).toHaveLength(0)
   })
 
+  it('onceDone answers done only where simulateOnce draws nothing, from then on', () => {
+    const sparks: IdleSystem = { ...single(0.115, 0.1), emitter: { ...arcs().emitter, properties: { emissionRate: k(8), lifespan: k(0.1), size: k(0.02) } } }
+    const ranged: IdleSystem = { ...single(0.3, 0.2), eventDuration: [0, 0.4], emitter: { ...arcs().emitter, properties: { startingCount: k(3), emissionRate: k(20), lifespan: { ...k(0.1), ranged: true, max: 0.6 }, size: k(0.02) } } }
+    const curve: IdleSystem = { ...single(0.2, 0.5), emitter: { ...arcs().emitter, properties: { startingCount: k(1), lifespan: { ...k(0.5), type: FN_PERIODIC, periodic: [] }, size: k(0.03) } } }
+    const systems = [single(0.2, 0.5), single(0.2, 0.5, SYSTEM_KILLED_WITH_EVENT), single(0.2, 0.5, 0, EVENT_PARTICLES_DIE), sparks, ranged, curve]
+    let skipped = 0
+    for (const s of systems) {
+      for (const killAt of [Infinity, 0.3]) {
+        for (const rank of [0, 7, 33]) {
+          for (let a = -0.05; a < 2; a += 0.01) {
+            if (!onceDone(s, a, rank, killAt)) continue
+            skipped++
+            expect(simulateOnce(s, a, 3, rank, on, [], killAt)).toHaveLength(0)
+          }
+        }
+      }
+    }
+    // Most of the late ages are skipped: the cut does something.
+    expect(skipped).toBeGreaterThan(1000)
+    // A lifespan whose bound is not read stays simulated past its event.
+    expect(onceDone(curve, 1.5, 0)).toBe(false)
+  })
+
   it('is deterministic in age and seed', () => {
     const a = simulateOnce(single(1, 1), 0.3, 5, 2, on, []).map((p) => [p.x, p.size, p.angle])
     expect(simulateOnce(single(1, 1), 0.3, 5, 2, on, []).map((p) => [p.x, p.size, p.angle])).toEqual(a)
+  })
+})
+describe('attachment variants and sprayer', () => {
+  it('plays unscoped or matching attachments, using the drawn variant by default', () => {
+    const effect = { variants: ['default', 'infected'], drawnVariant: 'default' } as IdleEffect
+    expect(idleEffectShown(effect)).toBe(true)
+    expect(idleEffectShown(effect, 'infected')).toBe(true)
+    expect(idleEffectShown(effect, 'bloodblade')).toBe(false)
+    expect(idleEffectShown({ ...effect, drawnVariant: undefined })).toBe(false)
+    expect(idleEffectShown({ ...effect, variants: [] })).toBe(true)
+  })
+  it('starts a sprayer along its direction and another shape on its radius', () => {
+    const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+    const s = arcs()
+    s.emitter.shape = 0
+    s.emitter.properties.emissionRadius = { type: FN_CONSTANT, input: 1, rangeInput: 1, min: 2, max: 2 }
+    s.emitter.properties.velocity = { type: FN_CONSTANT, input: 1, rangeInput: 1, min: 0, max: 0 }
+    const sprayer = simulateSystem(s, 12.34, 3, 0, on, [])
+    expect(sprayer.length).toBeGreaterThan(0)
+    for (const p of sprayer) { expect(p.x).toBeCloseTo(2); expect(p.y).toBeCloseTo(0); expect(p.z).toBeCloseTo(0) }
+    // Shape 1 (not the cube 9, decoded: weaponIdleEffects3dMotion.test.ts) keeps the ring.
+    s.emitter.shape = 1
+    for (const p of simulateSystem(s, 12.34, 3, 0, on, [])) { expect(p.x).toBeCloseTo(0); expect(Math.hypot(p.y, p.z)).toBeCloseTo(2) }
+  })
+})
+
+describe('eventSeconds (durationMax)', () => {
+  it('keeps the old value, durationMin, when durationMax is at or below it (the common ~97% case)', () => {
+    expect(eventSeconds({ event: 3, eventDuration: [2, 0] } as IdleSystem, 5)).toBe(2)
+    expect(eventSeconds({ event: 3, eventDuration: [2, 2] } as IdleSystem, 5)).toBe(2)
+    expect(eventSeconds({ event: 3, eventDuration: [2, 1] } as IdleSystem, 5)).toBe(2)
+    // No min set at all: the pre-existing default of 1.
+    expect(eventSeconds({ event: 3, eventDuration: [0, 0] } as IdleSystem, 5)).toBe(1)
+  })
+
+  it('picks once, uniformly in [min, max], from the event and rank identity only — not the live seed', () => {
+    const s = { event: 7, eventDuration: [2, 5] } as IdleSystem
+    const a = eventSeconds(s, 11)
+    expect(a).toBeGreaterThanOrEqual(2)
+    expect(a).toBeLessThanOrEqual(5)
+    // Same (event, rank): the same pick every time.
+    expect(eventSeconds(s, 11)).toBe(a)
+    // A different rank (a different system under the same event id) may differ.
+    expect(eventSeconds({ event: 7, eventDuration: [2, 5] } as IdleSystem, 12)).not.toBe(undefined)
+    // A different event id: a different pick, not necessarily equal.
+    const b = eventSeconds({ event: 8, eventDuration: [2, 5] } as IdleSystem, 11)
+    expect(b).toBeGreaterThanOrEqual(2)
+    expect(b).toBeLessThanOrEqual(5)
+  })
+
+  it('simulateSystem\'s loop length actually uses the picked duration, not just durationMin', () => {
+    // A system whose event has a real [1, 4] range: the loop that times its births must be some
+    // value in that range, not hard-pinned to 1 (the pre-durationMax behavior).
+    const s = arcs()
+    s.eventDuration = [1, 4]
+    const d = eventSeconds(s, 0)
+    expect(d).toBeGreaterThanOrEqual(1)
+    expect(d).toBeLessThanOrEqual(4)
+    // Determinism still holds end to end: the same system, time and seed give the same particles.
+    const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+    expect(simulateSystem(s, 12.34, 3, 0, on, []).map((p) => p.x)).toEqual(simulateSystem(s, 12.34, 3, 0, on, []).map((p) => p.x))
+  })
+
+  it('oneShotSeconds bounds by the true max, covering every rank a one-shot system might be drawn under', () => {
+    const base = arcs()
+    base.eventDuration = [1, 4]
+    // Neither killed with the event nor its particles die with it: the bound adds the longest
+    // particle life (arcs()' own lifespan range is [0.2, 0.135], longest abs 0.2).
+    base.flags = 0
+    base.eventFlags = 0
+    expect(oneShotSeconds(base)).toBeCloseTo(4 + 0.2)
+    // durationMax at or below min: unchanged (the old min-only bound).
+    const noRange = arcs()
+    noRange.eventDuration = [2, 0]
+    noRange.flags = 0
+    noRange.eventFlags = 0
+    expect(oneShotSeconds(noRange)).toBeCloseTo(2 + 0.2)
+  })
+})
+
+describe('appearance bits (emitter.appearance 0/1/2/4, render/prt3)', () => {
+  const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+
+  /** Every particle the arcs() system shows over a full second, 60 samples (as 'emits about rate...' already does). */
+  function allOverASecond(s: IdleSystem): LiveParticle[] {
+    const all: LiveParticle[] = []
+    for (let f = 0; f < 60; f++) all.push(...simulateSystem(s, f / 60, 1, 0, on, []))
+    return all
+  }
+
+  it('bit 4, intensityAffectsAlpha: scales and clamps alpha by the (unbounded) intensity; unset leaves alpha alone', () => {
+    const s = arcs()
+    s.emitter.properties.alpha = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 1, max: 1 }
+    s.emitter.properties.intensity = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 3, max: 3 }
+    expect(allOverASecond(s).every((p) => p.alpha === 1)).toBe(true)
+    s.emitter.appearance |= APPEARANCE_INTENSITY_ALPHA
+    // intensity 3, clamped to 1: alpha unchanged (the clamp itself is asserted next).
+    expect(allOverASecond(s).every((p) => p.alpha === 1)).toBe(true)
+    s.emitter.properties.intensity = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0.4, max: 0.4 }
+    expect(allOverASecond(s).every((p) => Math.abs(p.alpha - 0.4) < 1e-9)).toBe(true)
+  })
+
+  it('bit 2, randomRotation: adds a per-particle-fixed random turn only when set', () => {
+    const s = arcs()
+    s.emitter.properties.rotation = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0, max: 0 }
+    const unset = allOverASecond(s).map((p) => p.angle)
+    expect(unset.length).toBeGreaterThan(0)
+    expect(unset.every((a) => a === 0)).toBe(true)
+    s.emitter.appearance |= APPEARANCE_RANDOM_ROTATION
+    const set = allOverASecond(s).map((p) => p.angle)
+    expect(set.some((a) => a !== 0)).toBe(true)
+    // Deterministic: the same particles (same seed/time) always get the same random turns.
+    expect(allOverASecond(s).map((p) => p.angle)).toEqual(set)
+  })
+
+  it('bits 0/1, randomMirrorU/V: packs a per-particle 0-3 mirror code only when their bits are set', () => {
+    const s = arcs()
+    const none = allOverASecond(s).map((p) => p.mirror)
+    expect(none.length).toBeGreaterThan(0)
+    expect(none.every((m) => m === 0)).toBe(true)
+    s.emitter.appearance |= APPEARANCE_RANDOM_MIRROR_U | APPEARANCE_RANDOM_MIRROR_V
+    const both = allOverASecond(s).map((p) => p.mirror)
+    expect(both.every((m) => m >= 0 && m <= 3)).toBe(true)
+    expect(both.some((m) => m !== 0)).toBe(true)
+  })
+
+  it('bit 5 (edge fade) and bit 6 (double-sided) are read as emitter.appearance flags', () => {
+    const s = arcs()
+    expect((s.emitter.appearance & APPEARANCE_EDGE_FADE) !== 0).toBe(false)
+    expect((s.emitter.appearance & APPEARANCE_DOUBLE_SIDED) !== 0).toBe(false)
+    s.emitter.appearance = APPEARANCE_EDGE_FADE | APPEARANCE_DOUBLE_SIDED
+    expect((s.emitter.appearance & APPEARANCE_EDGE_FADE) !== 0).toBe(true)
+    expect((s.emitter.appearance & APPEARANCE_DOUBLE_SIDED) !== 0).toBe(true)
+  })
+})
+
+describe('alphaBlackPoint/alphaWhitePoint (infinite-library effects-model.js particleAt; the Shroud', () => {
+  // Screen deploy shell's 84b96a4d also needs the raw value: particleDraw3d.ts's RADIAL_SHADER
+  // reads p.alphaRaw/alphaBlack/alphaWhite for its own, separate post-Tex_Alpha remap.
+  const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+
+  it('identity (no alphaBlackPoint/alphaWhitePoint declared): alpha is just alpha x alpha2, and the raw/black/white triple defaults to 0/0/1', () => {
+    const s = arcs()
+    s.emitter.properties.alpha = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0.7, max: 0.7 }
+    const [p] = simulateSystem(s, 0, 1, 0, on, [])
+    expect(p.alpha).toBeCloseTo(0.7, 9)
+    expect(p.alphaRaw).toBeCloseTo(0.7, 9)
+    expect(p.alphaBlack).toBe(0)
+    expect(p.alphaWhite).toBe(1)
+  })
+
+  it('a declared black/white point travels with the particle and leaves its alpha unremapped (the pixel program remaps the final alpha, particleBlackWhite)', () => {
+    const s = arcs()
+    s.emitter.properties.alpha = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 1, max: 1 }
+    s.emitter.properties.alphaBlackPoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0.6, max: 0.6 }
+    s.emitter.properties.alphaWhitePoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0, max: 0 }
+    const [p] = simulateSystem(s, 0, 1, 0, on, [])
+    expect(p.alphaRaw).toBeCloseTo(1, 9)
+    expect(p.alphaBlack).toBeCloseTo(0.6, 9)
+    expect(p.alphaWhite).toBeCloseTo(0, 9)
+    expect(p.alpha).toBeCloseTo(1, 9)
+  })
+
+  it('black === white is the identity (no divide-by-zero): alpha stays the raw value', () => {
+    const s = arcs()
+    s.emitter.properties.alpha = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0.3, max: 0.3 }
+    s.emitter.properties.alphaBlackPoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0.5, max: 0.5 }
+    s.emitter.properties.alphaWhitePoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0.5, max: 0.5 }
+    const [p] = simulateSystem(s, 0, 1, 0, on, [])
+    expect(p.alpha).toBeCloseTo(0.3, 9)
+  })
+})
+
+describe('shapeSpawn (decoded shape routines, dispatcher 0x14099e27c)', () => {
+  const fixed = (vals: Record<number, number>) => (j: number) => vals[j] ?? 0.5
+
+  it('line: along local Y (GLB -z) over [-r, r] times the Y scale, a point at r = 0', () => {
+    // Halo Y scale is the exported axisScale[2] (GLB order: Halo x, z, y).
+    const s = shapeSpawn(7, 0.05, 0, 0, [9, 1, 2], fixed({ 221: 1 }))
+    expect(s.pos[0]).toBe(0)
+    expect(s.pos[1]).toBeCloseTo(0)
+    expect(s.pos[2]).toBeCloseTo(-0.1)
+    expect(shapeSpawn(7, 0, 0, 0, [1, 1, 1], fixed({ 221: 1 })).pos.map((v) => Math.abs(v))).toEqual([0, 0, 0])
+    // Angle 0: the direction is +X.
+    const d = shapeSpawn(7, 0.05, 0, 0, [1, 1, 1], fixed({})).dir
+    expect(d[0]).toBeCloseTo(1)
+    expect(Math.hypot(d[1], d[2])).toBeCloseTo(0)
+  })
+
+  it('ring: a circle of radius r in local YZ, its direction tilted by the emission angle', () => {
+    const s = shapeSpawn(2, 0.5, 90, 0, [1, 1, 1], fixed({ 220: 0 }))
+    expect(Math.hypot(...s.pos)).toBeCloseTo(0.5)
+    expect(s.pos[0]).toBe(0)
+    expect(s.dir[0]).toBeCloseTo(0)
+    const disk = shapeSpawn(2, 0.5, 0, EMITTER_INSIDE_SHAPE, [1, 1, 1], fixed({ 223: 0.25 }))
+    expect(Math.hypot(...disk.pos)).toBeCloseTo(0.25)
+  })
+
+  it('cylinder: s in [-1, 1] times the X scale (not r), radius r', () => {
+    const s = shapeSpawn(10, 0, 0, 0, [0.045, 0, 1], fixed({ 221: 1 }))
+    expect(s.pos[0]).toBeCloseTo(0.045)
+    expect(Math.hypot(s.pos[1], s.pos[2])).toBeCloseTo(0)
+    expect(EMITTER_OVERRIDE_DIRECTION).toBe(8)
+  })
+})
+
+describe('dataScale: an attachment scale the data fixes (the translocator anchor, bloc 8d85ecff)', () => {
+  // The anchor's functions as the library exports them (infinite-library translocator-scale-b.md §4).
+  const anchor: IdleFunction[] = [
+    { import: '', default: 1, export: '#49270d9e' },
+    { import: '', default: 1, export: '#0d1f8498' },
+    {
+      import: '#0d1f8498', default: 1, export: '#9ca29cca', invert: true,
+      mapping: { input: 0, rangeInput: 0, type: FN_MULTI_SPLINE, min: 0, max: 1, curves: [[{ end: 0.15875, coefs: [0, 0] }, { end: 0.82625, coefs: [1.4981273, -0.23782772] }, { end: 3.4028235e38, coefs: [0, 1] }]] },
+    },
+    { import: '#7938f27e', default: 1, export: '#29dcb748' },
+  ]
+
+  it("gives 6f791d23 B = 1 (no import, default 1) and c225d16f B = 0 (that, mapped to 1, inverted)", () => {
+    expect(dataScale(anchor, '#0d1f8498')).toBe(1)
+    expect(dataScale(anchor, '#9ca29cca')).toBe(0)
+    expect(attachedScales({ effects: [{ effect: '6f791d23', scaleA: '#49270d9e', scaleB: '#0d1f8498' }], functions: anchor }, '6f791d23')).toEqual({ scaleA: 1, scaleB: 1 })
+  })
+
+  it('does not fix a scale whose chain reaches a game import, or a name the object does not define (the view feeds 1)', () => {
+    expect(dataScale(anchor, '#29dcb748')).toBeNull()
+    expect(dataScale(anchor, '#869186cc')).toBeNull()
+    expect(dataScale(anchor, '')).toBe(1)
+    expect(attachedScales({ effects: [{ effect: 'x', scaleA: '#29dcb748', scaleB: '#869186cc' }], functions: anchor }, 'x')).toEqual({ scaleA: 1, scaleB: 1 })
+    expect(attachedScales(undefined, 'x')).toEqual({ scaleA: 1, scaleB: 1 })
+  })
+})
+
+describe('overrideTint: the emitter color override (infinite-library coverage-effe.md)', () => {
+  const team: [number, number, number] = [0.9, 0.1, 0.6]
+  it('Team Color replaces the authored tint, or multiplies it with the as-tint flag', () => {
+    expect(overrideTint([1, 1, 1], 3, 0, team)).toEqual(team)
+    const tinted = overrideTint([0.5, 1, 0.2], 3, EMITTER_OVERRIDE_AS_TINT, team)
+    ;[0.45, 0.1, 0.12].forEach((v, i) => expect(tinted[i]).toBeCloseTo(v))
+  })
+  it('keeps the authored tint without an override, another slot, or no team given', () => {
+    expect(overrideTint([1, 0.5, 0], undefined, 0, team)).toEqual([1, 0.5, 0])
+    expect(overrideTint([1, 0.5, 0], 1, 0, team)).toEqual([1, 0.5, 0])
+    expect(overrideTint([1, 0.5, 0], 3, 0, undefined)).toEqual([1, 0.5, 0])
+  })
+  it('Color Override 1 and 2 take the placed object\'s colors (a Forge FX object), the unset one keeps the tint', () => {
+    const objectColors = [[0.2, 0.4, 0.8], null] as const
+    expect(overrideTint([1, 1, 1], 1, 0, team, undefined, objectColors)).toEqual([0.2, 0.4, 0.8])
+    expect(overrideTint([1, 0.5, 0], 2, 0, team, undefined, objectColors)).toEqual([1, 0.5, 0])
+    const tinted = overrideTint([0.5, 1, 0.5], 1, EMITTER_OVERRIDE_AS_TINT, undefined, [0, 0, 0], objectColors)
+    ;[0.1, 0.4, 0.4].forEach((v, i) => expect(tinted[i]).toBeCloseTo(v))
+  })
+})
+
+describe('curve tables', () => {
+  /** The largest |table - curve| on a fine grid of [0, 1] (10,000 points, off the table's samples). */
+  const fineError = (segs: Parameters<typeof curveAt>[0]) => {
+    let worst = 0
+    let lo = Infinity, hi = -Infinity
+    for (let s = 0; s <= 10000; s++) {
+      const x = (s + 0.37) / 10001
+      const exact = curveAt(segs, x)
+      lo = Math.min(lo, exact)
+      hi = Math.max(hi, exact)
+      worst = Math.max(worst, Math.abs(curveValue(segs, x) - exact))
+    }
+    return { worst, span: hi - lo }
+  }
+  const smooth = {
+    cubic: [{ end: MAX, coefs: [2, -3, 0, 1] }],
+    pieces: [{ end: 0.3, coefs: [1, 0] }, { end: 0.7, coefs: [0.5, 0.15] }, { end: MAX, coefs: [0.5] }],
+    steepCubic: [{ end: MAX, coefs: [40, -60, 21, 0] }],
+    local: [{ end: MAX, coefs: [2, -3, 0, 1], width: 1, exponent: 2.2272725 }],
+  }
+
+  it('meets the tolerance on smooth curves, measured on a fine grid against the exact curve', () => {
+    for (const [name, segs] of Object.entries(smooth)) {
+      expect(curveTable(segs), name).not.toBeNull()
+      const { worst, span } = fineError(segs)
+      expect(worst, name).toBeLessThan(CURVE_TABLE_TOLERANCE * span)
+    }
+  })
+
+  it('keeps exact evaluation where a table cannot meet it: a jump between pieces, a steep power piece', () => {
+    const jump = [{ end: 0.5, coefs: [0] }, { end: MAX, coefs: [1] }]
+    expect(curveTable(jump)).toBeNull()
+    expect(curveValue(jump, 0.5004)).toBe(curveAt(jump, 0.5004))
+    const root = [{ end: MAX, coefs: [1, 0], width: 1, exponent: 0.05 }]
+    expect(curveTable(root)).toBeNull()
+    expect(curveValue(root, 0.001)).toBe(curveAt(root, 0.001))
+  })
+
+  it('reads the exact curve outside [0, 1]', () => {
+    expect(curveValue(smooth.cubic, 1.5)).toBe(curveAt(smooth.cubic, 1.5))
+    expect(curveValue(smooth.cubic, -0.25)).toBe(curveAt(smooth.cubic, -0.25))
+  })
+
+  it('a property read through its tables stays within 1e-3 of its range of the exact value', () => {
+    const f = { type: FN_MULTI_SPLINE, input: 0, rangeInput: 4, ranged: true, min: -2, max: 6, curves: [smooth.pieces, smooth.local] }
+    const exact = (x: number, r: number) => {
+      const a = curveAt(f.curves[0], x)
+      return f.min + (f.max - f.min) * (a + (curveAt(f.curves[1], x) - a) * r)
+    }
+    let worst = 0
+    for (let s = 0; s < 2000; s++) {
+      const x = (s + 0.5) / 2000, r = (s * 7919 % 2000) / 2000
+      worst = Math.max(worst, Math.abs(propertyAt(f, (k) => (k === 4 ? r : x)) - exact(x, r)))
+    }
+    expect(worst).toBeLessThan(1e-3 * (f.max - f.min))
+  })
+
+  it('prepareCurveTables makes every multi-spline table under a parsed document and counts the exact ones', () => {
+    const doc = { systems: [{ a: { type: FN_MULTI_SPLINE, curves: [smooth.cubic.map((s) => ({ ...s }))] } }, { b: { type: FN_MULTI_SPLINE, curves: [[{ end: 0.5, coefs: [0] }, { end: MAX, coefs: [1] }]] } }] }
+    expect(prepareCurveTables(doc)).toEqual({ tabled: 1, exact: 1 })
+    const segs = doc.systems[0].a!.curves[0]
+    expect(curveTableError(segs, curveTable(segs)!)).toBeLessThan(CURVE_TABLE_TOLERANCE)
   })
 })

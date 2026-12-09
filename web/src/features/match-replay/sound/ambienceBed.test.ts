@@ -5,8 +5,10 @@ import {
   ambienceAudible,
   AmbienceZonesPlayer,
   AMBIENCE_CROSSFADE_S,
+  AMBIENCE_EMITTER_CAP,
   AMBIENCE_FADE_OUT_S,
   bedOffsetS,
+  pickEmitterVoices,
   type AmbienceBus,
 } from './ambienceBed'
 import type { AmbienceLayout } from './ambienceZones'
@@ -172,6 +174,91 @@ describe('AmbienceZonesPlayer', () => {
     await vi.waitFor(() => expect(sources).toHaveLength(2))
     expect(ramps[1]).toHaveBeenCalledWith(1, 0.5 + AMBIENCE_CROSSFADE_S)
   })
+  it('loads placed emitter loops with the layout and plays each into its own output bus at its falloff level', async () => {
+    buffers['fb.ogg'] = fakeBuffer(2)
+    buffers['em.ogg'] = fakeBuffer(1)
+    const { bus, sources, ramps } = fakeBus()
+    const twin = { marker: 'c760ca16' }
+    const busOut = vi.fn((id: string | undefined) => (id === 'c760ca16' ? twin : bus.out) as unknown as AudioNode)
+    bus.busOut = busOut
+    const { layout } = zoneLayout()
+    layout.files.em = 'em.ogg'
+    layout.gains = { fb: -17, em: -12 }
+    layout.busIds = { em: 'c760ca16' }
+    layout.emitters = [{ object: 3, loop: 'em', position: [100, 100, 0] }]
+    layout.falloffs = { em: { volume: [[0, 0, 4], [10, -1, 4]] } }
+    const { fetcher, urls } = layoutFetcher({ layout })
+    const player = new AmbienceZonesPlayer(bus, LAYOUT_URL, fileUrlOf, fetcher)
+    await vi.waitFor(() => expect(urls).toContain(fileUrlOf('em.ogg'))) // fetched at load, before any play
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sources).toHaveLength(0)
+    player.setListener({ x: 100, y: 100, z: 0, heading: 0 })
+    player.setAudible(true)
+    await vi.waitFor(() => expect(sources).toHaveLength(2))
+    // The emitter's voice goes through its loop's own output bus (the bus chain gain, the sliders).
+    expect(busOut).toHaveBeenCalledWith('c760ca16')
+    expect(ramps.map((r) => r.mock.calls[0]?.[0])).toContain(10 ** (-12 / 20))
+  })
+  it('sounds only the emitters inside their falloff, starting and fading them as the listener moves', async () => {
+    buffers['em.ogg'] = fakeBuffer(1)
+    const { bus, ctx, sources } = fakeBus()
+    const { layout } = zoneLayout()
+    layout.files.fb = 'absent.ogg' // a silent bed: every voice below is an emitter's
+    layout.files.em = 'em.ogg'
+    layout.emitters = [
+      { object: 0, loop: 'em', position: [100, 100, 0], scenario: true },
+      { object: 1, loop: 'em', position: [200, 100, 0], scenario: true },
+    ]
+    layout.falloffs = { em: { volume: [[0, 0, 4], [10, -1, 4]] } }
+    const { fetcher, urls } = layoutFetcher({ layout })
+    const player = new AmbienceZonesPlayer(bus, LAYOUT_URL, fileUrlOf, fetcher)
+    await vi.waitFor(() => expect(urls).toContain(fileUrlOf('em.ogg')))
+    await new Promise((r) => setTimeout(r, 0))
+    player.setListener({ x: 100, y: 100, z: 0, heading: 0 })
+    player.setAudible(true)
+    await vi.waitFor(() => expect(sources).toHaveLength(1))
+    // Out of the first one's reach (10) and into the second's: the first fades out, the second starts.
+    ctx.currentTime = 2
+    player.setListener({ x: 198, y: 100, z: 0, heading: 0 })
+    const em = sources
+    expect(em).toHaveLength(2)
+    expect(em[0].stopped).toEqual([2 + AMBIENCE_FADE_OUT_S])
+    expect(em[1].stopped).toEqual([])
+    player.dispose()
+  })
+  it('pickEmitterVoices keeps the loudest audible emitters up to the cap', () => {
+    expect(pickEmitterVoices([0, 0.5, 0.1, 0.9, 0], 2)).toEqual([3, 1])
+    expect(pickEmitterVoices([0, 0.5, 0.1], 5)).toEqual([1, 2])
+    expect(AMBIENCE_EMITTER_CAP).toBeGreaterThan(0)
+  })
+  it('loads a Forge sweetener with the layout and plays it with the bed, at its own level', async () => {
+    buffers['fb.ogg'] = fakeBuffer(2)
+    buffers['sw.ogg'] = fakeBuffer(2)
+    const { bus, ctx, sources, ramps } = fakeBus()
+    const { layout } = zoneLayout()
+    layout.files.sw = 'sw.ogg'
+    layout.sweetener = 'sw'
+    layout.gains = { fb: -17, sw: -6 }
+    const { fetcher, urls } = layoutFetcher({ layout })
+    const player = new AmbienceZonesPlayer(bus, LAYOUT_URL, fileUrlOf, fetcher)
+    await vi.waitFor(() => expect(urls).toContain(fileUrlOf('sw.ogg'))) // fetched at load, before any play
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sources).toHaveLength(0)
+    player.setAudible(true)
+    await vi.waitFor(() => expect(sources).toHaveLength(2))
+    // Two looping voices, the bed at -17 dB and the sweetener at its own -6 dB.
+    expect(sources.every((s) => s.loop)).toBe(true)
+    const levels = ramps.map((r) => r.mock.calls[0]?.[0])
+    expect(levels).toContain(10 ** (-17 / 20))
+    expect(levels).toContain(10 ** (-6 / 20))
+    ctx.currentTime = 4
+    player.setAudible(false)
+    expect(sources.map((s) => s.stopped)).toEqual([[4 + AMBIENCE_FADE_OUT_S], [4 + AMBIENCE_FADE_OUT_S]])
+    player.setAudible(true)
+    expect(sources).toHaveLength(4)
+    expect(sources.slice(2).map((s) => s.started)).toEqual([[4], [4]]) // both resume where they stopped
+    player.dispose()
+  })
   it('a layout 404 is a clean silence and fetches no file', async () => {
     const { bus, sources } = fakeBus()
     const { fetcher, urls } = layoutFetcher({ layout: null })
@@ -273,7 +360,7 @@ describe('AmbienceZonesPlayer', () => {
     expect(voicesOfA[1].started).toEqual([5])
   })
 
-  it('downmixes a 4-channel decode to a 2-channel buffer of averaged samples', async () => {
+  it('downmixes a 4-channel decode to a 2-channel buffer by the game matrix', async () => {
     const length = 2
     const data = [new Float32Array([1, 2]), new Float32Array([3, 4]), new Float32Array([5, 6]), new Float32Array([7, 8])]
     // FL, FR, RL, RR
@@ -293,8 +380,13 @@ describe('AmbienceZonesPlayer', () => {
     await vi.waitFor(() => expect(sources).toHaveLength(1))
     const buf = sources[0].buffer as unknown as AudioBuffer
     expect(buf.numberOfChannels).toBe(2)
-    expect(Array.from(buf.getChannelData(0))).toEqual([3, 4]) // (FL + RL) / 2
-    expect(Array.from(buf.getChannelData(1))).toEqual([5, 6]) // (FR + RR) / 2
+    // The game's 4.0-to-stereo matrix: L = FL + 0.7071 RL, R = FR + 0.7071 RR.
+    const left = Array.from(buf.getChannelData(0))
+    const right = Array.from(buf.getChannelData(1))
+    expect(left[0]).toBeCloseTo(1 + Math.SQRT1_2 * 5, 5)
+    expect(left[1]).toBeCloseTo(2 + Math.SQRT1_2 * 6, 5)
+    expect(right[0]).toBeCloseTo(3 + Math.SQRT1_2 * 7, 5)
+    expect(right[1]).toBeCloseTo(4 + Math.SQRT1_2 * 8, 5)
   })
 
   it('evicts the least recently used non-sounding loop when a fourth decodes, and re-fetches it when needed', async () => {

@@ -191,14 +191,23 @@ func zonesTest() *ZonesStyle {
 func TestZonesStyleCouches(t *testing.T) {
 	zs := zonesTest()
 	c := zs.couches(nil)
-	if c == nil || len(c.Couches) != 4 || c.Style == nil {
+	if c == nil || len(c.Couches) != 4 || c.Style == nil || !c.EtirementObjet {
 		t.Fatalf("couches %+v", c)
 	}
 	for i, want := range []uint32{0x10, 0x20, 0x30, 0x40} {
 		k := c.Couches[i]
-		if k.Bitmap != want || k.Rang != i || k.Normale != 0xA0 || !k.NormaleObjet || k.Controle != 0xA2 || !k.ControleASG {
+		// Each zone keeps its swatch's own normal on the layers' coordinates, stacked additively;
+		// the grime (0x40) has none and lerps the chain toward flat.
+		wantN, wantMel := want+1, 1
+		if want == 0x40 {
+			wantN, wantMel = 0, 0
+		}
+		if k.Bitmap != want || k.Rang != i || k.Normale != wantN || k.NormaleObjet || k.MelangeNormale != wantMel || k.Controle != 0xA2 || !k.ControleASG {
 			t.Errorf("couche %d = %+v", i, k)
 		}
+	}
+	if c.NormaleBase != 0xA0 {
+		t.Errorf("base normal %#x, want the material's 0xa0", c.NormaleBase)
 	}
 	if c.Style.Canaux != [3]SourcePoids{poidsMasque0R, poidsMasque0V, poidsSalete} || c.Style.Masque0 != 0xA1 || c.Style.ASG != 0xA2 {
 		t.Errorf("mask %+v", c.Style)
@@ -249,7 +258,7 @@ func TestStyleBlankUni(t *testing.T) {
 	if k := c.Couches[0]; k.Bitmap != 0x10 {
 		t.Errorf("base = %+v, want the material's own", k)
 	}
-	if k := c.Couches[1]; k.Bitmap != 0x20 || !procheRGB(k.Milieu, want) || !procheRGB(k.Haut, want) || k.Normale != 0xA0 {
+	if k := c.Couches[1]; k.Bitmap != 0x20 || !procheRGB(k.Milieu, want) || !procheRGB(k.Haut, want) || k.Normale != 0x21 {
 		t.Errorf("Mask0 R zone = %+v, want the zone's maps in flat %v", k, want)
 	}
 
@@ -338,20 +347,23 @@ func TestDecoupeMasqueStyle(t *testing.T) {
 		Masque        int              `json:"masque"`
 		JeuMasque     int              `json:"jeuMasque"`
 		DecoupeMasque bool             `json:"decoupeMasque"`
+		Etirement     bool             `json:"etirementObjet"`
+		NormaleBase   *int             `json:"normaleBase"`
 		Couches       []map[string]any `json:"couches"`
 	}
 	if err := json.Unmarshal(raw, &lu); err != nil {
 		t.Fatal(err)
 	}
-	if lu.Masque < 0 || lu.JeuMasque != jeuUVMacro || !lu.DecoupeMasque || len(lu.Couches) != 4 {
+	if lu.Masque < 0 || lu.JeuMasque != jeuUVMacro || !lu.DecoupeMasque || !lu.Etirement || lu.NormaleBase == nil || *lu.NormaleBase < 0 || len(lu.Couches) != 4 {
 		t.Fatalf("export %s", raw)
 	}
 	for i, k := range lu.Couches {
-		if k["normaleMacro"] != true || k["controleMacro"] != true {
-			t.Errorf("couche %d not laid on the mask set: %v", i, k)
+		if k["normaleMacro"] == true || k["controleMacro"] != true {
+			t.Errorf("couche %d: control on the mask set, normal on the layers' set: %v", i, k)
 		}
 	}
-	// Images: four layers' gradients, the shared normal and ASG, and the composed mask; no
+	// Images: four layers' gradients, the base normal and ASG, and the composed mask (the swatch
+	// normals 0x11.. are not in the test's textures); no
 	// color copy for the cut.
 	if len(doc.Images) != 7 {
 		t.Errorf("%d images, want 7", len(doc.Images))

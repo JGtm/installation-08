@@ -14,11 +14,13 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strconv"
@@ -51,53 +53,66 @@ func recodeReady(root *store.Root, id string) bool {
 	return ok && sv >= replay.SchemaVersion
 }
 
-// storedReplaySchemaVersion reads the schemaVersion field of the stored replay document.
-// It reads only as much of the document as it needs: the gzip bytes are decompressed into
-// a buffer (a document is a few MB at most), and the buffer is scanned for the key; the
-// value is the first JSON number that follows it (schemaVersion is a small integer, so a
-// number read right after the key is always its value, and the scan never touches the
-// document's hundreds of thousands of track points). ok false when the document is absent,
-// unreadable, or carries no schemaVersion (nothing to compare: the match is served as-is).
+// storedReplaySchemaVersion reads the top-level schemaVersion field of the stored replay
+// document. It walks the document's top-level fields as JSON tokens straight off the gzip
+// stream and stops at schemaVersion, which the decoder writes first, so an open reads a few
+// bytes, not the whole document. Only a top-level key counts: the document also carries a
+// nested "schemaVersion":"publication-142" stamp near its end (the decoder's layer
+// revisions, replay/layers.go), and the byte scan this replaced found that one first, read
+// no number, and so judged every stored match behind: each was re-decoded on its first open
+// in every session from 2026-11-21 to 2026-12-04. ok false when the document is absent, not
+// gzip, not a JSON object, or has no top-level integer schemaVersion (nothing to compare:
+// the match is served as-is).
 func storedReplaySchemaVersion(root *store.Root, id string) (int, bool) {
 	path, err := root.MatchReplayPath(id)
 	if err != nil {
 		return 0, false
 	}
-	raw, err := os.ReadFile(path) //nolint:gosec // store path
+	f, err := os.Open(path) //nolint:gosec // store path
 	if err != nil {
 		return 0, false
 	}
-	doc, err := gunzipBytes(raw)
+	defer f.Close()
+	gr, err := gzip.NewReader(bufio.NewReader(f))
 	if err != nil {
 		// A document that is not gzip is not one this build wrote; it is served as-is.
 		return 0, false
 	}
-	key := `,"schemaVersion":`
-	i := bytes.Index(doc, []byte(key))
-	if i < 0 {
-		// The key can also be the object's first field.
-		i = bytes.Index(doc, []byte(`"schemaVersion":`))
-		if i < 0 {
+	defer gr.Close()
+	return topLevelSchemaVersion(gr)
+}
+
+// topLevelSchemaVersion reads a JSON object's top-level schemaVersion integer from r,
+// skipping the values of the fields before it (nested objects and arrays whole, so a key of
+// the same name inside them is never taken).
+func topLevelSchemaVersion(r io.Reader) (int, bool) {
+	dec := json.NewDecoder(r)
+	dec.UseNumber()
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return 0, false
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return 0, false
+		}
+		if key, _ := t.(string); key == "schemaVersion" {
+			var n json.Number
+			if err := dec.Decode(&n); err != nil {
+				return 0, false
+			}
+			sv, err := strconv.Atoi(n.String())
+			if err != nil {
+				return 0, false
+			}
+			return sv, true
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
 			return 0, false
 		}
 	}
-	rest := doc[i+len(key):]
-	j := 0
-	for j < len(rest) && (rest[j] < '0' || rest[j] > '9') && rest[j] != '-' {
-		j++
-	}
-	n := j
-	for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
-		n++
-	}
-	if n == j {
-		return 0, false
-	}
-	sv, err := strconv.Atoi(string(rest[j:n]))
-	if err != nil {
-		return 0, false
-	}
-	return sv, true
+	return 0, false
 }
 
 // recodeAttempted records the matches this process already tried to re-code, so a film
@@ -220,6 +235,7 @@ func noteRecodeFailed(id string, err error) {
 func runRecodeAll(args []string) error {
 	fs := flag.NewFlagSet("recode-all", flag.ContinueOnError)
 	data := fs.String("data", "", dataDirHelp)
+	matches := fs.String("matches", "", matchesDirHelp)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -230,7 +246,7 @@ func runRecodeAll(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := store.New(dir)
+	root, err := openStore(dir, *matches)
 	if err != nil {
 		return err
 	}

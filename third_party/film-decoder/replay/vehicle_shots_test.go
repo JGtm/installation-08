@@ -120,18 +120,19 @@ func TestTirAmbiguDeuxVehicules(t *testing.T) {
 	}
 }
 
-// TestTirEnVehiculeSansTrajectoirePubliee — MEME PORTE QUE LES TIRS A PIED : sans trajectoire
-// publiee pour le tireur, le tir change de compteur (Unpublished) au lieu d'etre publie.
+// TestTirEnVehiculeSansTrajectoirePubliee — sans trajectoire publiee pour le tireur, le tir pose sur
+// le vehicule est PUBLIE quand meme (LOCAL-CHANGE infinite-theater-3d, nit-shots : il passait sous
+// `unpublished` et disparaissait) ; le remplissage le compte sous `position.noTrack`.
 func TestTirEnVehiculeSansTrajectoirePubliee(t *testing.T) {
 	doc := vsDoc(nil, []VehicleSample{{T: 10, X: 0, Y: 0}})
 	doc.Tracks = nil
 	attachVehicleShots(context.Background(), doc, orphelinsSansVisee(vsOrphan(20, 0)), vsOwn(), vsClock())
-	if len(doc.Shots) != 0 {
-		t.Fatalf("tirs publies = %d, attendu 0", len(doc.Shots))
+	if len(doc.Shots) != 1 || doc.Shots[0].Vehicle == nil {
+		t.Fatalf("tirs publies = %+v, attendu 1 tir pose sur le vehicule", doc.Shots)
 	}
 	c := doc.Coverage.Shots
-	if c.Attached != 1 || c.NoSlot != 1 || c.Unpublished != 1 || !c.Balanced() {
-		t.Errorf("couverture = %+v, attendu noSlot -> unpublished sans rompre l'invariant", c)
+	if c.Attached != 2 || c.NoSlot != 1 || c.Unpublished != 0 || !c.Balanced() {
+		t.Errorf("couverture = %+v, attendu noSlot -> attached sans rompre l'invariant", c)
 	}
 }
 

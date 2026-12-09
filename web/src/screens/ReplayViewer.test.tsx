@@ -8,10 +8,23 @@ vi.mock('../features/match-replay/ui/Replay3DView', () => ({ Replay3DView: () =>
 vi.mock('./useVariantLayer', () => ({ useVariantLayer: () => null, useVariantSource: () => ({ path: null, pending: false }) }))
 vi.mock('./useMatchReplayContext', () => ({ useMatchReplayContext: () => ({ kills: [], medals: [], context: null, playWindow: null, timeLimitMs: null }) }))
 vi.mock('./useMatchSummary', () => ({ useMatchSummary: () => null, useRemoteMatch: () => null }))
-vi.mock('../features/match-replay/sound/useReplaySound', () => ({ useReplaySound: () => ({ available: false, setTransportPlaying: vi.fn(), seek: vi.fn(), wake: vi.fn(), intro: vi.fn() }) }))
+vi.mock('../features/match-replay/sound/useReplaySound', () => ({ useReplaySound: () => ({ available: false, setTransportPlaying: vi.fn(), seek: vi.fn(), wake: vi.fn(), intro: vi.fn(), categories: new Proxy({}, { get: () => true }), toggleCategory: vi.fn() }) }))
+vi.mock('./useFilmFiles', () => ({ useFilmExport: () => ({ note: null, start: vi.fn(), dismiss: vi.fn() }) }))
 
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+})
+
+it('offers Render video and Export film on the match view, beside each other', () => {
+  render(<ReplayViewer matchId="test" doc={testReplayDoc()} onBack={vi.fn()} />)
+  // Both are icon buttons in the transport's tools row, adjacent.
+  const tools = screen.getAllByRole('button', { name: /Render video|Export film/ })
+    .filter((b) => b.parentElement?.className?.includes('bc-ctl-tools'))
+  const renderVideo = tools.find((b) => b.getAttribute('aria-label') === 'Render video')!
+  const exportFilm = tools.find((b) => b.getAttribute('aria-label') === 'Export film')!
+  expect(renderVideo).toBeTruthy()
+  expect(exportFilm).toBeTruthy()
+  expect([...renderVideo.parentElement!.children].indexOf(renderVideo) + 1).toBe([...renderVideo.parentElement!.children].indexOf(exportFilm))
 })
 
 it('uses a full-window viewer and requests fullscreen on that container', () => {

@@ -485,10 +485,10 @@ export interface HeldReading {
  * is the most useful piece of information on the field. Testing truthiness instead of
  * `undefined` would erase precisely the case that counts.
  */
-export function heldReading(
-  points: ReplayPoint[],
+export function heldReading<P extends { t: number } = ReplayPoint>(
+  points: readonly P[],
   frame: number,
-  pick: (p: ReplayPoint) => number | undefined,
+  pick: (p: P) => number | undefined,
   maxAge: number,
 ): HeldReading | null {
   let i = lastIndexAt(points, frame)

@@ -3,8 +3,10 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { testReplayDoc } from '../features/match-replay/test/testDoc'
 import { PlayerTransport } from './PlayerTransport'
+import { createFrameStore } from './playbackFrameStore'
 import { frameAt } from './scrubMath'
 import { leadFrame, playerEvents } from './scrubMarks'
+import type { TimelineMarks } from './useTimelineMarks'
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import { framesPerSecond } from '../lib/replay/replayLogic'
 
@@ -14,7 +16,7 @@ const sound = { available: false } as any
 function baseProps(): Record<string, unknown> {
   return {
     doc: testReplayDoc(),
-    frame: 0,
+    frameStore: createFrameStore(0),
     playing: false,
     speed: 1,
     viewpoint: null,
@@ -22,6 +24,8 @@ function baseProps(): Record<string, unknown> {
     onSetCameraMode: noop,
     events: [],
     onStepEvent: noop,
+    finderOn: false,
+    onToggleFinder: noop,
     sound,
     onTogglePlay: noop,
     onRestart: noop,
@@ -36,6 +40,8 @@ function baseProps(): Record<string, unknown> {
     settingsRef: { current: null },
     onToggleExport: noop,
     exportDisabled: true,
+    onExportFilm: noop,
+    exportFilmBusy: false,
     onToggleFullscreen: noop,
     fullscreenActive: false,
   }
@@ -138,14 +144,21 @@ it('lays the row out as left side, centered clock, right side', () => {
   expect(row.querySelector('.bc-ctl-left select, .bc-ctl-left button')).toHaveClass('bc-pov')
 })
 
-it('draws scoreboard, settings, export and fullscreen as icon buttons with tooltips, in that order', () => {
+it('draws scoreboard, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
   const { utils } = renderTransport({ exportDisabled: false })
   const tools = [...utils.container.querySelectorAll('.bc-ctl-tools .bc-icon-btn')]
-  expect(tools.map((b) => b.getAttribute('aria-label'))).toEqual(['Scoreboard', 'Settings', 'Export film', 'Fullscreen'])
+  expect(tools.map((b) => b.getAttribute('aria-label'))).toEqual(['Scoreboard', 'Settings', 'Render video', 'Export film', 'Fullscreen'])
   for (const button of tools) {
     expect(button.textContent).toBe('')
     expect(button.querySelector('svg')).toBeTruthy()
-    expect(button.getAttribute('data-tip')).toMatch(new RegExp('^' + button.getAttribute('aria-label')))
+    const label = button.getAttribute('aria-label')!
+    const tip = button.getAttribute('data-tip')!
+    // Most tooltips start with the label; Export film has a custom tip.
+    if (label !== 'Export film') {
+      expect(tip).toMatch(new RegExp('^' + label))
+    } else {
+      expect(tip).toBe('Save this match as a .film file you can share')
+    }
   }
 })
 
@@ -159,21 +172,21 @@ it('shows the camera-script button only when onToggleCamera is given, and calls 
   expect(onToggleCamera).toHaveBeenCalledOnce()
 })
 
-it('sits between settings and export and is pressed while the panel is open', () => {
+it('sits between settings and render video and is pressed while the panel is open', () => {
   const { utils } = renderTransport({ onToggleCamera: noop, cameraOpen: true })
   const tools = [...utils.container.querySelectorAll('.bc-ctl-tools .bc-icon-btn')].map((b) => b.getAttribute('aria-label'))
-  expect(tools).toEqual(['Scoreboard', 'Settings', 'Camera script', 'Export film', 'Fullscreen'])
+  expect(tools).toEqual(['Scoreboard', 'Settings', 'Camera script', 'Render video', 'Export film', 'Fullscreen'])
   expect(screen.getByRole('button', { name: 'Camera script' })).toHaveAttribute('aria-pressed', 'true')
 })
 
 it('fires the handler of every icon button', () => {
   const handlers = {
-    onToggleScoreboard: vi.fn(), onToggleSettings: vi.fn(), onToggleExport: vi.fn(), onToggleFullscreen: vi.fn(),
+    onToggleScoreboard: vi.fn(), onToggleSettings: vi.fn(), onToggleExport: vi.fn(), onExportFilm: vi.fn(), onToggleFullscreen: vi.fn(),
     onRestart: vi.fn(), onTogglePlay: vi.fn(),
   }
   const settingsRef = { current: null as HTMLButtonElement | null }
   renderTransport({ ...handlers, settingsRef, exportDisabled: false })
-  for (const name of ['Scoreboard', 'Settings', 'Export film', 'Fullscreen', 'Restart', 'Play']) {
+  for (const name of ['Scoreboard', 'Settings', 'Render video', 'Export film', 'Fullscreen', 'Restart', 'Play']) {
     fireEvent.click(screen.getByRole('button', { name }))
   }
   for (const handler of Object.values(handlers)) expect(handler).toHaveBeenCalledOnce()
@@ -187,9 +200,20 @@ it('reflects the scoreboard and fullscreen states in the icon buttons', () => {
   expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
 })
 
-it('disables the export button when export is unavailable', () => {
-  renderTransport({ exportDisabled: true })
+it('disables the render video button when the export is unavailable, and Export film while it runs', () => {
+  renderTransport({ exportDisabled: true, exportFilmBusy: true })
+  expect(screen.getByRole('button', { name: 'Render video' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Export film' })).toBeDisabled()
+})
+
+it('saves the match as a .film: the Export film button carries its tooltip and calls onExportFilm', () => {
+  const onExportFilm = vi.fn()
+  renderTransport({ onExportFilm, exportDisabled: false })
+  const button = screen.getByRole('button', { name: 'Export film' })
+  expect(button).not.toBeDisabled()
+  expect(button).toHaveAttribute('data-tip', 'Save this match as a .film file you can share')
+  fireEvent.click(button)
+  expect(onExportFilm).toHaveBeenCalledOnce()
 })
 
 it('groups view, camera mode and POV under one Camera label', () => {
@@ -221,9 +245,9 @@ it('reads Free camera in the picker when no player is followed', () => {
   expect((utils.container.querySelector('.bc-pov') as HTMLSelectElement).value).toBe('')
 })
 
-it('carries the running export progress on the export button', () => {
+it('carries the running render progress on the render video button', () => {
   renderTransport({ exportProgress: 42.4, exportDisabled: true })
-  const button = screen.getByRole('button', { name: 'Exporting 42%' })
+  const button = screen.getByRole('button', { name: 'Rendering 42%' })
   expect(button).not.toBeDisabled()
 })
 const markKills = [
@@ -247,7 +271,8 @@ it('seeks to the lead frame of a clicked mark without a track seek', () => {
 
 it("draws the selected player's kill, death and medal marks, and changes them with the viewpoint", () => {
   const { utils } = renderTransport({ events: playerEvents('A', markKills, markMedals, markName) })
-  const kinds = () => [...utils.container.querySelectorAll('.bc-scrub-mark')].map((m) => m.className.match(/bc-scrub-mark-(kill|death|medal)/)?.[1]).sort()
+  // Each mark carries its kind's glyph (markStyles), which is the legend.
+  const kinds = () => [...utils.container.querySelectorAll('.bc-scrub-mark i')].map((i) => i.className.match(/bc-mark-glyph-(kill|death|medal)/)?.[1]).sort()
   expect(kinds()).toEqual(['death', 'kill', 'medal'])
   expect(screen.getByRole('button', { name: /^Double Kill 0:20/ })).toBeInTheDocument()
   utils.rerender(<PlayerTransport {...({ ...baseProps(), events: playerEvents('B', markKills, markMedals, markName) } as any)} />)
@@ -261,4 +286,66 @@ it('steps to the previous and next event from the bar buttons', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Previous event' }))
   fireEvent.click(screen.getByRole('button', { name: 'Next event' }))
   expect(onStepEvent.mock.calls).toEqual([[-1], [1]])
+})
+
+const stubTimeline = (overrides: Partial<TimelineMarks> = {}): TimelineMarks => ({
+  groups: [
+    {
+      kind: 'detonation', label: 'Detonations (2)',
+      choices: [
+        { key: 'detonation', kind: 'detonation', label: 'All detonations (2)', count: 2 },
+        { key: 'detonation/frag', kind: 'detonation', type: 'frag', label: 'frag (1)', count: 1 },
+      ],
+    },
+  ],
+  ledger: [],
+  playerOn: { kill: true, death: true, medal: false },
+  togglePlayer: noop,
+  ledgerOn: (kind: string) => kind === 'detonation',
+  toggleLedger: noop,
+  ledgerType: () => '',
+  setLedgerType: noop,
+  searchQuery: '',
+  setSearchQuery: noop,
+  searchActive: false,
+  events: [],
+  ...overrides,
+})
+
+it('shows no marks controls without a timeline', () => {
+  renderTransport()
+  expect(screen.queryByRole('button', { name: 'Marks' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Finder' })).toBeNull()
+})
+
+it('the Marks menu lists the player kinds and the ledger kinds, each row carrying its glyph', () => {
+  const { utils } = renderTransport({ timeline: stubTimeline() })
+  fireEvent.click(screen.getByRole('button', { name: 'Marks' }))
+  const rows = [...utils.container.querySelectorAll('.bc-marks-pop .bc-marks-row label, .bc-marks-pop .bc-marks-row')]
+  expect(rows.map((r) => r.textContent)).toEqual(['Kills', 'Deaths', 'Medals', 'Detonations (2)2'])
+  const glyphs = [...utils.container.querySelectorAll('.bc-marks-pop i.bc-mark-glyph')].map((i) => i.className)
+  expect(glyphs).toEqual(['bc-mark-glyph bc-mark-glyph-kill', 'bc-mark-glyph bc-mark-glyph-death', 'bc-mark-glyph bc-mark-glyph-medal', 'bc-mark-glyph bc-mark-glyph-detonation'])
+  expect(utils.container.textContent).toContain('Marks jump to 2 s before their event')
+})
+
+it('a checked kind with several types offers a type select, and toggling a row calls the timeline', () => {
+  const toggleLedger = vi.fn()
+  renderTransport({ timeline: stubTimeline({ toggleLedger }) })
+  fireEvent.click(screen.getByRole('button', { name: 'Marks' }))
+  const type = screen.getByRole('combobox', { name: 'Detonations (2): type' })
+  expect(type).toHaveValue('')
+  fireEvent.change(type, { target: { value: 'frag' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Detonations (2)2' }))
+  expect(toggleLedger).toHaveBeenCalledWith('detonation')
+})
+
+it('the Finder switch reports its state, calls onToggleFinder, and is disabled in 2D', () => {
+  const onToggleFinder = vi.fn()
+  const { utils } = renderTransport({ timeline: stubTimeline(), finderOn: true, onToggleFinder })
+  const finder = screen.getByRole('button', { name: 'Finder' })
+  expect(finder).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(finder)
+  expect(onToggleFinder).toHaveBeenCalledOnce()
+  utils.rerender(<PlayerTransport {...({ ...baseProps(), timeline: stubTimeline(), view: 'top' } as any)} />)
+  expect(screen.getByRole('button', { name: 'Finder' })).toBeDisabled()
 })

@@ -90,6 +90,22 @@ type FluxVueA struct {
 	// Actions : les messages d action du joueur lus ([genreDAction]), dans l ordre
 	// ([messageDAction]).
 	Actions []lecture.MessageDAction
+	// Pings : les messages `PlayerCalloutRequest` lus (genre 120, [GenreAppelDeJoueur]), dans
+	// l ordre ([messageAppelDeJoueur]). LOCAL-CHANGE (infinite-theater-3d) : jusqu ici lus pour
+	// rester alignes puis jetes ; voir [lecture.MessagePlayerCallout] pour ce qui est etabli.
+	Pings []lecture.MessagePlayerCallout
+	// Evenements: every `PlayerGameEventSmall` read (genre 82), whatever its participants.
+	// LOCAL-CHANGE (infinite-theater-3d): the pings live there (grammar/pings.go).
+	Evenements []lecture.EvenementCourt
+	// Tirs: the fire messages (genre 36) read after the head, with their rank in Genres and their
+	// first bit. LOCAL-CHANGE (infinite-theater-3d): see [lecture.VueA.Tirs].
+	Tirs []messageDeTirLu
+}
+
+// messageDeTirLu is a fire message (genre 36) read in full by [lireLaVueA] after the head: its rank
+// in [FluxVueA.Genres] and its first bit (the continuation). LOCAL-CHANGE (infinite-theater-3d).
+type messageDeTirLu struct {
+	rang, debut int
 }
 
 // refDeMessage est une reference d entite d un message de vue A : sa porte, son index et sa
@@ -152,21 +168,29 @@ func lireLaVueA(pay []byte, debut int, bal ProfilDeBalayage, g grammaireDeLaVueA
 // [lireLaVueA] (lot detonations, 2026-10-22) pour tenir sa complexite sous le seuil du depot — un
 // cas par genre collecte, jamais une decision.
 func recueillirLeMessage(br *Lecteur, out *FluxVueA, genre, debut int) {
+	if genre == TypeTirArme && len(out.Genres) > 1 { // LOCAL-CHANGE (infinite-theater-3d): the head is read by its channel
+		out.Tirs = append(out.Tirs, messageDeTirLu{rang: len(out.Genres) - 1, debut: debut})
+	}
 	switch {
 	case genre == GenreJoueurTue:
 		k := br.killLu
 		k.Debut = uint32(debut) //nolint:gosec // position dans un payload
 		out.Kills = append(out.Kills, k)
-	case genre == GenreEvenementJoueurCourt && br.filACouple:
-		e := br.filLu
-		e.Debut = uint32(debut) //nolint:gosec // position dans un payload
-		out.Fil = append(out.Fil, e)
+	case genre == GenreEvenementJoueurCourt:
+		if br.filACouple {
+			e := br.filLu
+			e.Debut = uint32(debut) //nolint:gosec // position dans un payload
+			out.Fil = append(out.Fil, e)
+		}
+		out.Evenements = append(out.Evenements, br.evenementLu) // LOCAL-CHANGE (infinite-theater-3d)
 	case genre == GenreObjetRepousse || genre == GenrePousseeDuJoueur:
 		out.Poussees = append(out.Poussees, messageDePoussee(br, genre, debut))
 	case genre == GenreProjectileDetonate || genre == GenreProjectileImpactEffect:
 		out.Detonations = append(out.Detonations, messageDeDetonation(br, genre, debut))
 	case genreDAction(genre):
 		out.Actions = append(out.Actions, messageDAction(br, genre, debut))
+	case genre == GenreAppelDeJoueur:
+		out.Pings = append(out.Pings, messageAppelDeJoueur(br, debut))
 	}
 }
 

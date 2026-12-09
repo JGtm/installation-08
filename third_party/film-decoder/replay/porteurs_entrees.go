@@ -60,6 +60,19 @@ func (g GardesDesPorteurs) Aucune() bool {
 // jetonVIP : le jeton de la variante VIP, cherche sans casse.
 const jetonVIP = "vip"
 
+// GardesDuMode : LOCAL-CHANGE (infinite-theater-3d, nit-hud). Les gardes du mode que le match
+// DECLARE ([objectives.DeclareMode] : sa GameVariantCategory, ou les options de la variante de
+// son film), jamais un mot-cle du nom ni un motif d'evenements. C'est la garde de la cuisson
+// d'Installation 08 ; [GardesDeLaVariante] reste celle du sync de LevelUp, qui n'a que le nom.
+func GardesDuMode(m objectives.DeclaredMode) GardesDesPorteurs {
+	return GardesDesPorteurs{
+		Drapeau: m.Family == objectives.ObjectiveTypeFlag,
+		Crane:   m.Family == objectives.ObjectiveTypeSkull,
+		Bombe:   m.Family == objectives.ObjectiveTypeBomb,
+		VIP:     m.Family == objectives.ObjectiveTypeVip,
+	}
+}
+
 // GardesDeLaVariante applique les predicats de mode a `game_variant_name`.
 func GardesDeLaVariante(variante string) GardesDesPorteurs {
 	famille := objectives.ObjectiveTypeOf(variante)
@@ -84,15 +97,18 @@ func GardesDeLaVariante(variante string) GardesDesPorteurs {
 //
 // AUCUN FAIT DE MATCH N'ENTRE DANS LE CALQUE : ce qui descend est une TABLE slot -> xuid. Les
 // SOCLES s'y ajoutent chez l'appelant (ils viennent du catalogue de carte, pas du film).
-func EntreeDuDrapeau(recs []types.StatRecord, bursts []int, pont *PontParManche) FlagInput {
-	return withFlagIdentity(FlagInput{Scanned: true, Records: recs, Bursts: bursts}, pont)
+//
+// LOCAL-CHANGE (infinite-theater-3d, nit-hud) : `ctf` est la garde du mode DECLARE
+// ([GardesDuMode] ou [GardesDeLaVariante]) ; elle seule ouvre le calque (`FlagInput.ModeDeclared`).
+func EntreeDuDrapeau(recs []types.StatRecord, bursts []int, pont *PontParManche, ctf bool) FlagInput {
+	return withFlagIdentity(FlagInput{Scanned: true, ModeDeclared: ctf, Records: recs, Bursts: bursts}, pont)
 }
 
-// withFlagIdentity pose le pont COMPLETE sur l'entree du calque — et SEULEMENT sur un film que les
-// trois signaux reconnaissent comme du CTF, la MEME garde que le calque (`attachFlagCarries`) :
-// hors CTF le pont n'est pas resolu du tout (protection du 2026-08-18). Coeur PUR, sans film.
+// withFlagIdentity pose le pont COMPLETE sur l'entree du calque — et SEULEMENT sur un match qui
+// se DECLARE CTF, la MEME garde que le calque (`attachFlagCarries`) : hors CTF le pont n'est pas
+// resolu du tout (protection du 2026-08-18). Coeur PUR, sans film.
 func withFlagIdentity(in FlagInput, pont *PontParManche) FlagInput {
-	if flagFilmSignalsOf(in, pont.Consultations()).IsFlagFilm() {
+	if in.ModeDeclared {
 		in.Identity = pont.Identite()
 	}
 	return in

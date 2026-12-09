@@ -34,7 +34,8 @@ export type LoadPhase3d = (typeof LOAD_PHASES_3D)[number]
  * `index`: geometries; `assets`: models; 0 / 0 when the phase has no count).
  */
 export type LoadState =
-  | { kind: 'loading'; fraction: number; phase: LoadPhase3d; done: number; total: number }
+  /** `compiling`: in `variant-prepare`, its decode and index are done and its shaders are compiling. */
+  | { kind: 'loading'; fraction: number; phase: LoadPhase3d; done: number; total: number; compiling?: boolean }
   | { kind: 'ready' }
   /** `stalled`: the phase the load sat in with no progress at all (`checkStall`), when that is why it failed. */
   | { kind: 'error'; stalled?: LoadPhase3d }
@@ -63,24 +64,49 @@ export function sceneLoadSignal(state: LoadState): string {
 }
 
 /** Estimated costs, in seconds (per MB of GLB for the GLB phases). Calibrate from the
- *  `report()` timings the view logs at the end of each load. */
+ *  `report()` timings the view logs at the end of each load. `variantCompile`, `warmup` and
+ *  `firstFrame` are ESTIMATES from the Streets and Recharge opens of 2026-11-29 with a warm
+ *  shader cache (the layer's capture compile and attach 30 to 55 s, warmup 8 to 22 s, first frame
+ *  4 to 5 s): at 0.3 to 2.5 s the bar sat at 85% for over a minute and then jumped to done. */
 export const LOAD_COSTS_3D = {
   downloadPerMb: 0.004,
   decodePerMb: 0.01,
   indexPerMb: 0.006,
   variantPreparePerMb: 0.02,
+  /** The variant layer's capture compile and attach, after its decode and index. */
+  variantCompile: 30,
   variantBuild: 15,
   assets: 1.5,
-  warmup: 2.5,
-  firstFrame: 0.3,
+  warmup: 15,
+  firstFrame: 4,
   /** The size assumed for a GLB whose response has not arrived yet. */
   unknownMapMb: 100,
   unknownVariantMb: 50,
 } as const
 
+/** Seconds each phase took on a previous load of the same map (`phaseSeconds`), the bar's weights. */
+export type LearnedCosts3d = Partial<Record<LoadPhase3d, number>>
+
+/**
+ * phaseSeconds turns a load's report (each phase's completion time) into each phase's own
+ * duration, in seconds, in the bar's phase order: what `LoadProgress3d` weighs the next load of
+ * the same map with. A phase with no completion time is left out.
+ */
+export function phaseSeconds(phasesMs: Partial<Record<LoadPhase3d, number>>): LearnedCosts3d {
+  const out: LearnedCosts3d = {}
+  let previous = 0
+  for (const phase of LOAD_PHASES_3D) {
+    const at = phasesMs[phase]
+    if (at === undefined) continue
+    out[phase] = Math.max(0, at - previous) / 1000
+    previous = Math.max(previous, at)
+  }
+  return out
+}
+
 type Count = { done: number; total: number }
 /** The counted steps: map images decoded, map geometries indexed, the variant's own, models loaded. */
-export type CountedStep3d = 'decode' | 'index' | 'variant-decode' | 'variant-index' | 'assets'
+export type CountedStep3d = 'decode' | 'index' | 'variant-decode' | 'variant-index' | 'variant-compile' | 'assets' | 'warmup'
 type VariantStatus = 'unknown' | 'none' | 'building' | 'present'
 
 function ratio({ done, total }: Count): number {
@@ -100,11 +126,14 @@ export class LoadProgress3d {
     index: { done: 0, total: 0 },
     'variant-decode': { done: 0, total: 0 },
     'variant-index': { done: 0, total: 0 },
+    'variant-compile': { done: 0, total: 0 },
     assets: { done: 0, total: 0 },
+    warmup: { done: 0, total: 0 },
   }
   private complete = new Set<LoadPhase3d>()
   private failed = false
   private stalledPhase: LoadPhase3d | null = null
+  private failReason: string | null = null
   private lastActivity: number
   private lastSignature = ''
   private shown = 0
@@ -114,9 +143,17 @@ export class LoadProgress3d {
   private readonly started: number
   private readonly now: () => number
   private readonly completedAt = new Map<LoadPhase3d, number>()
+  private readonly learned: LearnedCosts3d
 
-  constructor(now: () => number = () => performance.now()) {
+  /**
+   * `learned`: each phase's seconds on this map's previous load on this machine (`phaseSeconds`);
+   * a phase it names weighs what it really took instead of the estimate (`LOAD_COSTS_3D`). The
+   * shader phases vary most (seconds with a warm cache, minutes on a first open), and the
+   * estimate held the bar near its end for a minute and more (Jordan, 2026-11-30).
+   */
+  constructor(now: () => number = () => performance.now(), learned: LearnedCosts3d = {}) {
     this.now = now
+    this.learned = learned
     this.started = now()
     this.lastActivity = this.started
   }
@@ -181,9 +218,16 @@ export class LoadProgress3d {
     this.changed()
   }
 
-  fail(): void {
+  /** fail ends the load as an error; `reason` is the text the load report records (the first one wins). */
+  fail(reason?: string): void {
     this.failed = true
+    if (reason && this.failReason === null) this.failReason = reason
     this.changed()
+  }
+
+  /** Why the load failed (the error's text, or the stall), or null. */
+  failure(): string | null {
+    return this.failReason
   }
 
   /**
@@ -191,11 +235,18 @@ export class LoadProgress3d {
    * phase it was stuck in; otherwise null. The server's variant build is exempt (the page only
    * waits on it, the server's own build queue shows and logs it), and its silence does not count
    * against the phases after it.
+   *
+   * `blockedMs`: how long the page could not run the check (its timer came that late). That time
+   * does not count as silence: a load blocked inside a synchronous step is working, not stuck. A
+   * cold-cache first open on WebView2 158 (12-04, load mx8wsky7-ylujik) spent 227 s in one
+   * `warmup-render-passes` call waiting on the GPU's compile, and the check that ran after it
+   * failed the load for "no progress for 240 s".
    */
-  checkStall(stallMs: number = LOAD_STALL_MS): LoadPhase3d | null {
+  checkStall(stallMs: number = LOAD_STALL_MS, blockedMs = 0): LoadPhase3d | null {
     const state = this.snapshot()
     if (state.kind !== 'loading') return null
     const now = this.now()
+    if (blockedMs > 0) this.lastActivity = Math.min(now, this.lastActivity + blockedMs)
     // Progress is a change in what the loaders reported, not a call: a repeated identical report
     // does not keep a stuck load alive.
     const signature = this.progressSignature()
@@ -206,7 +257,7 @@ export class LoadProgress3d {
     }
     if (now - this.lastActivity < stallMs) return null
     this.stalledPhase = state.phase
-    this.fail()
+    this.fail(`no progress for ${Math.round((now - this.lastActivity) / 1000)} s in ${state.phase}`)
     return state.phase
   }
 
@@ -239,7 +290,8 @@ export class LoadProgress3d {
     this.shown = Math.min(0.99, Math.max(this.shown, mapped))
     const phase = LOAD_PHASES_3D.find((p) => fractions[p] < 1) ?? 'first-frame'
     const count = this.countOf(phase)
-    return { kind: 'loading', fraction: this.shown, phase, done: count.done, total: count.total }
+    const compiling = phase === 'variant-prepare' && this.counts['variant-compile'].total > 0
+    return { kind: 'loading', fraction: this.shown, phase, done: count.done, total: count.total, ...(compiling ? { compiling } : {}) }
   }
 
   /** The measured timings: when each phase completed, in ms since the load started, and the sizes. */
@@ -295,16 +347,22 @@ export class LoadProgress3d {
     const c = LOAD_COSTS_3D
     const mapMb = this.mapMb()
     const variantMb = this.variantMb()
+    // A learned duration replaces the estimate; a phase that cost nothing last time (absent then)
+    // keeps the estimate. The server's variant build is never learned (it happens once).
+    const l = (phase: LoadPhase3d, estimate: number) => {
+      const s = this.learned[phase]
+      return s !== undefined && s > 0.05 && estimate > 0 ? s : estimate
+    }
     return {
-      download: (mapMb + variantMb) * c.downloadPerMb,
-      decode: mapMb * c.decodePerMb,
-      index: mapMb * c.indexPerMb,
+      download: l('download', (mapMb + variantMb) * c.downloadPerMb),
+      decode: l('decode', mapMb * c.decodePerMb),
+      index: l('index', mapMb * c.indexPerMb),
       // A variant built on the server right now: its build is a cost of its own.
       'variant-build': this.variant.status === 'building' && !this.variant.complete ? c.variantBuild : 0,
-      'variant-prepare': variantMb * c.variantPreparePerMb,
-      assets: c.assets,
-      warmup: c.warmup,
-      'first-frame': c.firstFrame,
+      'variant-prepare': l('variant-prepare', variantMb * c.variantPreparePerMb + (variantMb > 0 ? c.variantCompile : 0)),
+      assets: l('assets', c.assets),
+      warmup: l('warmup', c.warmup),
+      'first-frame': l('first-frame', c.firstFrame),
     }
   }
 
@@ -313,7 +371,11 @@ export class LoadProgress3d {
     const mapBytes = Math.max(this.map.total, this.map.done)
     const variantBytes = this.variant.status === 'present' ? Math.max(this.variant.total, this.variant.done) : 0
     const downloaded = this.map.done + (this.variant.status === 'present' ? this.variant.done : 0)
-    const variantPrep = 0.6 * ratio(this.counts['variant-decode']) + 0.4 * ratio(this.counts['variant-index'])
+    // The decode and index share the phase with the capture compile and attach by their costs.
+    const prepCost = this.variantMb() * LOAD_COSTS_3D.variantPreparePerMb
+    const compileCost = LOAD_COSTS_3D.variantCompile
+    const variantPrep = (prepCost * (0.6 * ratio(this.counts['variant-decode']) + 0.4 * ratio(this.counts['variant-index']))
+      + compileCost * ratio(this.counts['variant-compile'])) / (prepCost + compileCost)
     return {
       download: this.downloadComplete() ? 1 : Math.min(0.999, mapBytes + variantBytes > 0 ? downloaded / (mapBytes + variantBytes) : 0),
       decode: done('decode', ratio(this.counts.decode)),
@@ -321,7 +383,8 @@ export class LoadProgress3d {
       'variant-build': done('variant-build', this.variantBuildProgress),
       'variant-prepare': done('variant-prepare', variantPrep),
       assets: done('assets', ratio(this.counts.assets)),
-      warmup: done('warmup', 0),
+      // The programs linked move the phase; its passes after the compile hold the last tenth.
+      warmup: done('warmup', 0.9 * ratio(this.counts.warmup)),
       'first-frame': done('first-frame', 0),
     }
   }
@@ -335,8 +398,15 @@ export class LoadProgress3d {
       }
       case 'decode': return this.counts.decode
       case 'index': return this.counts.index
-      case 'variant-prepare': return this.counts['variant-index'].total > 0 ? this.counts['variant-index'] : this.counts['variant-decode']
+      // Once its decode and index are counted out, the phase is compiling: the count leaves the
+      // label (`sceneStepOf` names the compile), instead of "81 / 81" standing for a minute.
+      case 'variant-prepare': {
+        if (this.counts['variant-compile'].total > 0) return { done: 0, total: 0 }
+        return this.counts['variant-index'].total > 0 ? this.counts['variant-index'] : this.counts['variant-decode']
+      }
       case 'assets': return this.counts.assets
+      // The shaders the warm-up compiles: "37 / 123" instead of a bar that stands still.
+      case 'warmup': return this.counts.warmup
       default: return { done: 0, total: 0 }
     }
   }

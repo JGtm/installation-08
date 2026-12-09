@@ -207,6 +207,37 @@ func TestRunnerEnqueueFirst(t *testing.T) {
 	}
 }
 
+func TestRunnerCancelQueuedAndRunning(t *testing.T) {
+	f := newFakeStore(t)
+	f.delay = 100 * time.Millisecond
+	r := runnerOf(t, f)
+	r.Start()
+	defer r.Stop(2 * time.Second)
+	r.Enqueue("running")
+	waitBuilding(t, r, "running")
+	r.Enqueue("background")
+	r.EnqueueFirst("urgent")
+	r.EnqueueFirst("urgent2")
+	if !r.Cancel("urgent") || !r.Cancel("background") {
+		t.Fatal("queued cancellation failed")
+	}
+	if s := r.Snapshot("urgent"); s.State != StateCancelled {
+		t.Fatal(s)
+	}
+	if got := r.EnqueueFirst("urgent3"); got.QueuePosition != 2 {
+		t.Fatal(got)
+	}
+	if done, total := r.Progress(); done != 2 || total != 5 {
+		t.Fatalf("progress %d/%d", done, total)
+	}
+	if !r.Cancel("running") {
+		t.Fatal("running cancellation failed")
+	}
+	waitState(t, r, "running", StateCancelled)
+	r.Enqueue("background")
+	waitState(t, r, "background", StateReady)
+}
+
 // TestRunnerFailureAndRetry — a failed build records the error, and a later Enqueue retries
 // and succeeds.
 func TestRunnerFailureAndRetry(t *testing.T) {
@@ -566,5 +597,37 @@ func TestRunnerOverallProgress(t *testing.T) {
 	r.Enqueue("alpha")
 	if _, total := r.Progress(); total != 2 {
 		t.Fatalf("total after re-enqueuing ready alpha = %d, want 2", total)
+	}
+}
+
+// TestRunnerOnQueue: the on-queue hook is told once per module newly queued (absent or outdated
+// output: work redone), never for a module already ready or one joining a queued or running
+// build, and it runs outside the runner's lock (it may call back into the runner).
+func TestRunnerOnQueue(t *testing.T) {
+	f := newFakeStore(t)
+	f.delay = 50 * time.Millisecond
+	f.files["ready"] = true
+	r := runnerOf(t, f)
+	var mu sync.Mutex
+	var told []string
+	r.SetOnQueue(func(module string) {
+		_ = r.Snapshot(module) // would deadlock if the hook ran under the lock
+		mu.Lock()
+		told = append(told, module)
+		mu.Unlock()
+	})
+	r.Enqueue("ready")
+	r.Enqueue("a")
+	r.Enqueue("a")
+	r.EnqueueFirst("b")
+	r.EnqueueFirst("b")
+	r.Start()
+	defer r.Stop(2 * time.Second)
+	waitState(t, r, "a", StateReady)
+	waitState(t, r, "b", StateReady)
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(told) != "[a b]" {
+		t.Fatalf("told = %v, want [a b]", told)
 	}
 }

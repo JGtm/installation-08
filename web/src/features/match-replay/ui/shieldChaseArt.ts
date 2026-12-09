@@ -37,7 +37,8 @@ function buildTinted(img: HTMLImageElement | ImageBitmap): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = CHASE_W
   canvas.height = CHASE_H
-  const ctx = canvas.getContext('2d')
+  // In memory: it is read back right away (a GPU canvas read back waits on the GPU process).
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return canvas
   ctx.drawImage(img, 0, 0, CHASE_W, CHASE_H)
   const data = ctx.getImageData(0, 0, CHASE_W, CHASE_H)

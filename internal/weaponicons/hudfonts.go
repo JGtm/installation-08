@@ -27,7 +27,9 @@ import (
 
 // hudFonts maps a face's full name (name ID 4) to the file stem the build writes. Normative
 // Pro is the HUD's default face (the kill feed and the medals name none); the center
-// scoreboard names Industry at weights 600 (Demi) and 400 (Book).
+// scoreboard names Industry at weights 600 (Demi) and 400 (Book). The small-arms scope screen
+// (cusc 148ef8dc) names consolas_bold (2567d89d) for its three-digit counters; the game ships
+// Consolas (font 5996bbff) and Consolas Bold (4cde192b).
 var hudFonts = map[string]string{
 	"Normative Pro":               "NormativePro-Regular",
 	"Normative Pro Italic":        "NormativePro-Italic",
@@ -39,6 +41,8 @@ var hudFonts = map[string]string{
 	"Industry Medium":             "Industry-Medium",
 	"Industry Demi":               "Industry-Demi",
 	"Industry Bold":               "Industry-Bold",
+	"Consolas":                    "Consolas-Regular",
+	"Consolas Bold":               "Consolas-Bold",
 }
 
 // HudFontNames returns the sorted file names (with .ttf) of the HUD fonts the build writes.

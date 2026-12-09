@@ -38,6 +38,30 @@ func (a *Arsenal) Grenade(ctx context.Context, rang int) (*MaillageMonde, error)
 // LOCAL-CHANGE: exported for the effects the projectile carries (infinite-theater-3d, weapons library).
 func (a *Arsenal) ProjectilesDeGrenade() ([]uint32, error) { return a.projectilesDeGrenade() }
 
+// grenadeItemRangs : les StringID d'item de pad de recharge vers leur rang de type (l'ordre du
+// bloc `gggl`, le même que Arsenal.Grenade). LOCAL-CHANGE (infinite-theater-3d, onyx), CONFIRMÉ le
+// 2026-11-24 sur Recharge contre l'observation de terrain de Jordan (film de jeu) : les quatre
+// pads portent 0x1d97FF3E (Sneaky, Whirlpool : FRAG) et 0x02602F9D (Elevator, Hydro : PLASMA),
+// et ces StringID sont les items nommés en ASCII « Frag Grenade » et « Plasma Grenade » dans les
+// tags fosp du jeu (probes 8/9), rang 0 et 1 dans l'ordre des types du film.
+var grenadeItemRangs = map[uint32]int{
+	0x1d97ff3e: 0, // Frag Grenade
+	0x02602f9d: 1, // Plasma Grenade
+	// Spike Grenade (rank 3), CONFIRMED 2026-12-03 against the films: Live Fire's pad 178
+	// (deb8c6b1) and Streets' pad 152 (6b7e3adc, d2d08aa2) carry 0xa0c7f064, and each film
+	// creates its grenade_spike items (rank 3) on that pad. It was missing, so those pads drew
+	// Frag grenades. The Dynamo's item (rank 2) is in no stored map: unknown, its pad draws none.
+	0xa0c7f064: 3,
+}
+
+// RangGrenadeItem rend le rang de type (Arsenal.Grenade) de l'item de StringID `id` porté par un
+// pad de recharge ; false quand l'item est inconnu. LOCAL-CHANGE (infinite-theater-3d, onyx).
+// de recharge ; false quand l'item est inconnu. LOCAL-CHANGE (infinite-theater-3d, onyx).
+func RangGrenadeItem(id uint32) (int, bool) {
+	r, ok := grenadeItemRangs[id]
+	return r, ok
+}
+
 // projectilesDeGrenade rend le projectile de chaque type de grenade, par rang.
 func (a *Arsenal) projectilesDeGrenade() ([]uint32, error) {
 	ids := a.geo.EntreesDuGroupe(GroupeReglagesGrenades)

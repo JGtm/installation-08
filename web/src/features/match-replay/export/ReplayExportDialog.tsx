@@ -94,7 +94,7 @@ export function ReplayExportDialog({ exporter, locale, onClose, threeDOnly = fal
   const [cleanFrame, setCleanFrame] = useState(false)
   const [withScript, setWithScript] = useState(false)
   const entry3d = useReplay3DExport()
-  const [view3d, setView3d] = useState<View3dChoice>(() => ({ ...initialView3dChoice(entry3d), ...(threeDOnly ? { on: true, minimap: false } : {}) }))
+  const [view3d, setView3d] = useState<View3dChoice>(() => ({ ...initialView3dChoice(entry3d), ...(threeDOnly ? { on: true } : {}) }))
   // The script checkbox is only offered for a script with keys; the export follows it when on.
   const exportScript = withScript && cameraScript !== null && cameraScript.keys.length > 0 ? cameraScript : null
   const chooseFormat = (id: ExportFormatId) => {

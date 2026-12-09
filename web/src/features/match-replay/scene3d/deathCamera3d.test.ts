@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
 import type { Corpse } from './corpses3d'
-import { bodyPosition, deathCameraPose, povSubject } from './deathCamera3d'
+import { bodyPosition, deathCameraBlend, deathCameraPose, povSubject } from './deathCamera3d'
 import { fallSeconds } from './fall3d'
 import type { RagdollBake } from './ragdollBake3d'
 
@@ -51,31 +51,32 @@ describe('povSubject', () => {
   })
 })
 
-describe('deathCameraPose', () => {
-  const opts = { distance: 1.05, rise: 0.2, eyeHeight: 0.62 }
+describe('deathCameraPose (the game GlobalDeathCam)', () => {
+  const fresh = () => ({ position: new THREE.Vector3(), look: new THREE.Vector3() })
 
-  it('a body at the origin, heading 0: the eye is behind and above, the gaze reaches ahead', () => {
-    const pose = deathCameraPose(new THREE.Vector3(0, 0, 0), 0, opts, {
-      position: new THREE.Vector3(),
-      look: new THREE.Vector3(),
-    })
-    expect(pose.position.x).toBeCloseTo(-1.05)
-    expect(pose.position.y).toBeCloseTo(0.82)
+  it('a body at the origin, heading 0: looks at 0.4 u above the floor from 1.3 u back, pitched down 0.096 rad', () => {
+    const pose = deathCameraPose(new THREE.Vector3(0, 0, 0), 0, fresh())
+    expect(pose.look.toArray()).toEqual([0, 0.4, 0])
+    expect(pose.position.x).toBeCloseTo(-1.3 * Math.cos(0.096))
+    expect(pose.position.y).toBeCloseTo(0.4 + 1.3 * Math.sin(0.096))
     expect(pose.position.z).toBeCloseTo(0)
-    expect(pose.look.x).toBeCloseTo(10)
-    expect(pose.look.y).toBeCloseTo(0.62)
-    expect(pose.look.z).toBeCloseTo(0)
+    expect(pose.position.distanceTo(pose.look)).toBeCloseTo(1.3)
   })
 
-  it('moving the body moves the eye and the gaze by the same amount', () => {
-    const pose = deathCameraPose(new THREE.Vector3(4, 0, -3), 0, opts, {
-      position: new THREE.Vector3(),
-      look: new THREE.Vector3(),
-    })
-    expect(pose.position.x).toBeCloseTo(4 - 1.05)
-    expect(pose.position.y).toBeCloseTo(0.82)
-    expect(pose.position.z).toBeCloseTo(-3)
-    expect(pose.look.x).toBeCloseTo(4 + 10)
-    expect(pose.look.z).toBeCloseTo(-3)
+  it('moving the body moves the eye and the look-at point by the same amount', () => {
+    const a = deathCameraPose(new THREE.Vector3(0, 0, 0), 30, fresh())
+    const b = deathCameraPose(new THREE.Vector3(4, 1, -3), 30, fresh())
+    expect(b.position.clone().sub(a.position).toArray().map((v) => +v.toFixed(6))).toEqual([4, 1, -3])
+    expect(b.look.clone().sub(a.look).toArray().map((v) => +v.toFixed(6))).toEqual([4, 1, -3])
+  })
+})
+
+describe('deathCameraBlend', () => {
+  it('runs 0 -> 1 over the 2 s transition, eased at both ends', () => {
+    expect(deathCameraBlend(0)).toBe(0)
+    expect(deathCameraBlend(1)).toBeCloseTo(0.5)
+    expect(deathCameraBlend(0.2)).toBeLessThan(0.1)
+    expect(deathCameraBlend(2)).toBe(1)
+    expect(deathCameraBlend(5)).toBe(1)
   })
 })

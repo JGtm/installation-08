@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * thrusterDashFx.ts — the THRUSTER PUSH: when each measured use happens, which way it pushed, and
- * the timing of its effect. The 3D view's exhaust (`scene3d/thruster3d`) and the game's dodge and
+ * the timing of its effect. The 3D view's contrail (`scene3d/equipment3d` `paintThrusters`) and the game's dodge and
  * evade clips (`scene3d/equipmentUse3d_logic`) read it; the 2D dash on the pawn was retired.
  *
  * THE SOURCE is the document (schema 38): `abilityImpulses`, a FLAT entry per gesture —

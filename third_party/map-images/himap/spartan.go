@@ -103,6 +103,17 @@ func comptesEtRegions(tag []byte) (ComptesMode, []Region, error) {
 // ModeleAPeau lit le render_model `mode` dans son armure par defaut, avec son squelette et les
 // influences de chaque sommet ; ErrSansModele quand le tag manque ou ne se decode pas.
 func (a *Arsenal) ModeleAPeau(ctx context.Context, mode uint32) (*ModeleAPeau, error) {
+	return a.modeleAPeau(ctx, mode, true)
+}
+
+// ModeleAPeauObjet reads a skinned render_model that no customization global names (a weapon
+// charm, mode 1d08c5bb): each region's first permutation, no default armor.
+// LOCAL-CHANGE (infinite-theater-3d): the armor lookup made optional for charms.
+func (a *Arsenal) ModeleAPeauObjet(ctx context.Context, mode uint32) (*ModeleAPeau, error) {
+	return a.modeleAPeau(ctx, mode, false)
+}
+
+func (a *Arsenal) modeleAPeau(ctx context.Context, mode uint32, armure bool) (*ModeleAPeau, error) {
 	if g, _, ok := a.geo.Lookup(mode); !ok || g != GroupeMode {
 		return nil, fmt.Errorf("%w: %08x is not a %q tag of the modules", ErrSansModele, mode, GroupeMode)
 	}
@@ -125,8 +136,10 @@ func (a *Arsenal) ModeleAPeau(ctx context.Context, mode uint32) (*ModeleAPeau, e
 	for _, n := range out.Noeuds {
 		out.Noms = append(out.Noms, NomDuNoeud(n.Name))
 	}
-	if out.Armure, err = armureParDefaut(ctx, a.geo, mode); err != nil {
-		return nil, fmt.Errorf("%w: default armor of %08x: %w", ErrSansModele, mode, err)
+	if armure {
+		if out.Armure, err = armureParDefaut(ctx, a.geo, mode); err != nil {
+			return nil, fmt.Errorf("%w: default armor of %08x: %w", ErrSansModele, mode, err)
+		}
 	}
 	for _, r := range regions {
 		if _, ok := permutationDeLaRegion(r, out.Armure.Variante); ok {

@@ -472,8 +472,17 @@ export function vehicleExplosionKindOf(family: string | undefined): VehicleExplo
  * to anything — including another prop — and the price of the error (a player erased)
  * is heavier than that of the abstention (one piece too many while driving).
  */
+/**
+ * EMBARKABLE_CHASSIS: chassis the film names with no family that are still a real seat. The Shade
+ * Turret emplacement c52938d3 (Deadlock; it mounts the Shade gun 000df0c4, Library SOLVED.md,
+ * `libtool about c52938d3`) carries its gunner's rides with no family (4d57d447, 2026-12-08). Any
+ * other family-less chassis stays refused: an unresolved chassis must not swallow a player.
+ */
+export const EMBARKABLE_CHASSIS: ReadonlySet<string> = new Set(['c52938d3'])
+
 export function vehicleCanEmbark(track: ReplayVehicleTrackReady, kind?: string): boolean {
-  if (track.family === undefined || track.family === '' || vehicleIsHidden(track)) return false
+  if (vehicleIsHidden(track)) return false
+  if (track.family === undefined || track.family === '') return EMBARKABLE_CHASSIS.has(track.chassis?.toLowerCase() ?? '')
   // A THIRD REFUSAL SINCE 2026-09-16 (lot 1.9.9), for the SAME reason as the two
   // others: a MAP ELEMENT carries no one. The server already attributes it no episode
   // (`vehicleFamillesNonPilotables`, on the Go side); the guard is here TOO because

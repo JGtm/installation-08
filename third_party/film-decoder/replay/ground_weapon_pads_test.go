@@ -457,7 +457,7 @@ func TestBuildWeaponPadsGardeLApparitionUniqueEnCandidat(t *testing.T) {
 	scan, _ := gwTestPadScan(t)
 	scan.Creations = scan.Creations[:1]
 	pos := gwTestPositions(nil, 10, 10)
-	pads, picks, cov, _, cands := buildWeaponPadsAndCandidates(PadScans{Weapons: scan}, pos, gwTestClock(), padCatalogs{})
+	pads, picks, cov, _, cands, _ := buildWeaponPadsAndCandidates(PadScans{Weapons: scan}, pos, gwTestClock(), padCatalogs{})
 	if len(pads) != 0 || len(picks) != 0 {
 		t.Fatalf("aucun socle attendu : %+v %+v", pads, picks)
 	}
@@ -469,7 +469,25 @@ func TestBuildWeaponPadsGardeLApparitionUniqueEnCandidat(t *testing.T) {
 	}
 	// La voie a deux apparitions ne rend aucun candidat.
 	full, _ := gwTestPadScan(t)
-	if _, _, _, _, c := buildWeaponPadsAndCandidates(PadScans{Weapons: full}, pos, gwTestClock(), padCatalogs{}); len(c) != 0 {
-		t.Fatalf("un socle recurrent sort aussi en candidat : %+v", c)
+	if _, _, _, _, c, cp := buildWeaponPadsAndCandidates(PadScans{Weapons: full}, pos, gwTestClock(), padCatalogs{}); len(c) != 0 || len(cp) != 0 {
+		t.Fatalf("un socle recurrent sort aussi en candidat : %+v %+v", c, cp)
+	}
+}
+
+// TestBuildWeaponPadsPorteLOccupationDuCandidat (LOCAL-CHANGE (infinite-theater-3d)): a candidate taken
+// once and never respawned (deb8c6b1's S7 Sniper) carries its occupation, `Pad` indexing the candidates;
+// one still on its pad at the end (x=40) carries none.
+func TestBuildWeaponPadsPorteLOccupationDuCandidat(t *testing.T) {
+	scan, _ := gwTestPadScan(t)
+	scan.Creations = []types.EquipmentCreation{gwTestCreation(11, 0, 1_000_000, gwTestFamily(t, 0), 40, 40), scan.Creations[0]}
+	scan.Keyframes.SeenUS = map[types.LifeKey][]uint64{{Slot: 10}: {20_000_000}, {Slot: 11}: {40_000_000, 60_000_000, 80_000_000}}
+	pos := gwTestPositions([]uint64{25_000_000}, 10, 10)
+	pads, _, _, _, cands, candPicks := buildWeaponPadsAndCandidates(PadScans{Weapons: scan}, pos, gwTestClock(), padCatalogs{})
+	if len(pads) != 0 || len(cands) != 2 || len(candPicks) != 1 || cands[candPicks[0].Pad].X != 10 {
+		t.Fatalf("one occupation of the taken candidate expected: %+v %+v", candPicks, cands)
+	}
+	if k, p := candPicks[0], cands[candPicks[0].Pad].Presence[0]; k.TLow != 200 || k.THigh != 400 || k.TLow != p.TLow ||
+		k.THigh != p.THigh || k.tLowUS != p.tLowUS || k.tHighUS != p.tHighUS || k.T != nil {
+		t.Fatalf("occupation %+v, presence %+v: want the window [200, 400], undated before the dating", k, p)
 	}
 }

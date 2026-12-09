@@ -51,6 +51,14 @@ type FilmTablePinning struct {
 	// table de `chunk_00` garde la main, elle est la plus eprouvee. `MotifDuplicate` : le nom lu
 	// est deja epingle ailleurs.
 	MotifPinned, MotifAgree, MotifContradict, MotifDuplicate int
+	// MotifSecondIndex: LOCAL-CHANGE (nit-reticles, 2026-12-01). Motif readings that give a player
+	// the table already seats a SECOND index, the one the replication writes for him
+	// (roster_second_indice.go). Counted apart from `MotifDuplicate`, which they used to be.
+	MotifSecondIndex int
+	// MotifMoved: LOCAL-CHANGE (nit-reticles, 2026-12-01). XUIDs the replication moved from one index
+	// to another during the film, read at their final index instead of counted as disagreements
+	// (index_motif_deplace.go).
+	MotifMoved int
 	// MotifReleve : indices de BOT dont toutes les declarations BOT_METADATA sont closes et que le
 	// motif nomme a un humain — le successeur du bot, qui tient l indice apres la fin de la derniere
 	// declaration (roster_releve.go). Ni accord ni contradiction : les deux lectures portent sur

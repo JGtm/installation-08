@@ -9,8 +9,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BASIS_TRANSCODER_FILES, BASIS_TRANSCODER_PATH, completeMips, createKtx2Loader, ktx2WorkerCount, releaseTexels, withKtx2 } from './ktx2Textures3d'
-import { IMAGE_LIBEREE, isMergedMaterial, LayeredAtlas } from './layeredArrays3d'
+import { BASIS_TRANSCODER_FILES, BASIS_TRANSCODER_PATH, bcTexture, completeMips, createKtx2Loader, isSignedNormal, ktx2WorkerCount, releaseTexels, resetSharedKtx2, withKtx2 } from './ktx2Textures3d'
+import { fragmentHead, IMAGE_LIBEREE, isMergedMaterial, LayeredAtlas } from './layeredArrays3d'
 import { layeredComposition, layeredMaterial, type LayeredInfo } from './layeredMaterial'
 import { textureFacts } from './layeredMerge3d'
 import { loadLayerModel, loadMapModel } from './mapModel'
@@ -237,6 +237,75 @@ describe('withKtx2', () => {
   })
 })
 
+describe('KTX2 images behind a URL, shared across loaders', () => {
+  /** A KTX2Loader stand-in whose loads finish when the test says (`finish`), failing while `fail`. */
+  function heldKtx2() {
+    const pending: { onLoad: (t: THREE.CompressedTexture) => void; onError: (e: unknown) => void }[] = []
+    const load = vi.fn((_url: string, onLoad: (t: THREE.CompressedTexture) => void, _p: unknown, onError: (e: unknown) => void) => {
+      pending.push({ onLoad, onError })
+    })
+    const finish = (fail = false) => {
+      for (const p of pending.splice(0)) {
+        if (fail) p.onError(new Error('404'))
+        else {
+          const t = compressed(4, 3)
+          t.needsUpdate = true
+          p.onLoad(t)
+        }
+      }
+    }
+    return { load, finish, loader: { load, parse: vi.fn() } as unknown as KTX2Loader }
+  }
+
+  /** The image loader withKtx2 hands GLTFLoader, as GLTFLoader calls it. */
+  function imagesOf(loader: GLTFLoader) {
+    return (loader as unknown as { ktx2Loader: Pick<KTX2Loader, 'load'> }).ktx2Loader
+  }
+
+  const loadVia = (images: Pick<KTX2Loader, 'load'>, url: string) =>
+    new Promise<THREE.Texture>((resolve, reject) => images.load(url, resolve, undefined, reject))
+
+  it('transcodes a URL once for N concurrent loaders, each its own texture on one source, each counted', async () => {
+    const { load, finish, loader } = heldKtx2()
+    const url = '/api/first-person/texture-abc.ktx2'
+    const managers = [new THREE.LoadingManager(), new THREE.LoadingManager(), new THREE.LoadingManager()]
+    const started = managers.map((m) => vi.spyOn(m, 'itemStart'))
+    const ended = managers.map((m) => vi.spyOn(m, 'itemEnd'))
+    const loads = managers.map((m) => loadVia(imagesOf(withKtx2(new GLTFLoader(m), loader)), url))
+    finish()
+    const textures = await Promise.all(loads)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(new Set(textures).size).toBe(3)
+    expect(new Set(textures.map((t) => t.source)).size).toBe(1)
+    expect(textures.every((t) => t instanceof THREE.CompressedTexture && t.mipmaps?.length === 3)).toBe(true)
+    // Cloning did not mark the shared texels changed (no second upload of the same source).
+    expect(textures[0].source.version).toBe(1)
+    for (const [i] of managers.entries()) {
+      expect(started[i]).toHaveBeenCalledWith(url)
+      expect(ended[i]).toHaveBeenCalledWith(url)
+    }
+    // A later loader within the window shares it too.
+    const later = await loadVia(imagesOf(withKtx2(new GLTFLoader(), loader)), url)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(later.source).toBe(textures[0].source)
+    resetSharedKtx2(loader)
+  })
+
+  it('does not keep a failed load: the next caller loads again', async () => {
+    const { load, finish, loader } = heldKtx2()
+    const url = '/api/first-person/texture-def.ktx2'
+    const images = imagesOf(withKtx2(new GLTFLoader(), loader))
+    const failed = loadVia(images, url)
+    finish(true)
+    await expect(failed).rejects.toThrow('404')
+    const retry = loadVia(images, url)
+    finish()
+    await expect(retry).resolves.toBeInstanceOf(THREE.CompressedTexture)
+    expect(load).toHaveBeenCalledTimes(2)
+    resetSharedKtx2(loader)
+  })
+})
+
 describe('compressed textures on the paths that read pixels', () => {
   it('completeMips: leaves decoded and full-chain textures alone', () => {
     const decoded = new THREE.Texture()
@@ -310,6 +379,47 @@ describe('compressed textures on the paths that read pixels', () => {
     atlas.dispose()
   })
 
+  it('LayeredAtlas.upload: a map two atlases copy is freed after the second copy, not the first (Live Fire\'s black sandbags)', () => {
+    const shared = compressed(4, 3)
+    shared.colorSpace = THREE.SRGBColorSpace
+    shared.userData[IMAGE_LIBEREE] = true
+    const structure = new LayeredAtlas([{ width: 4, height: 4, settings: 's', members: [shared] }], new Float32Array(4), 1)
+    const instanced = new LayeredAtlas([{ width: 4, height: 4, settings: 's', members: [shared] }], new Float32Array(4), 1)
+    const levelsCopied: number[] = []
+    const gl = {
+      TEXTURE_2D_ARRAY: 0x8c1a, UNPACK_FLIP_Y_WEBGL: 0x9240, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
+      pixelStorei: vi.fn(),
+      compressedTexSubImage3D: (...args: unknown[]) => levelsCopied.push(args[1] as number),
+      texSubImage3D: vi.fn(),
+      generateMipmap: vi.fn(),
+    }
+    const renderer = {
+      getContext: () => gl,
+      initTexture: vi.fn(),
+      properties: { get: () => ({ __webglTexture: {} }) },
+      state: { bindTexture: vi.fn(), unbindTexture: vi.fn() },
+      extensions: { get: (name: string) => (name === 'EXT_texture_compression_bptc' ? BPTC : null) },
+    }
+    structure.upload(renderer as unknown as THREE.WebGLRenderer)
+    expect(shared.mipmaps?.length).toBe(3)
+    instanced.upload(renderer as unknown as THREE.WebGLRenderer)
+    // Both atlases copied all three levels; only then were they dropped.
+    expect(levelsCopied).toEqual([0, 1, 2, 0, 1, 2])
+    expect(shared.mipmaps).toEqual([])
+    // An atlas disposed before its upload stops holding its maps.
+    const other = compressed(4, 3)
+    other.userData[IMAGE_LIBEREE] = true
+    const a = new LayeredAtlas([{ width: 4, height: 4, settings: 's', members: [other] }], new Float32Array(4), 1)
+    const b = new LayeredAtlas([{ width: 4, height: 4, settings: 's', members: [other] }], new Float32Array(4), 1)
+    a.dispose()
+    expect(other.mipmaps?.length).toBe(3)
+    b.upload(renderer as unknown as THREE.WebGLRenderer)
+    expect(other.mipmaps).toEqual([])
+    structure.dispose()
+    instanced.dispose()
+    b.dispose()
+  })
+
   it('layered material: takes the compressed map from the parser, in the layer\'s color space', async () => {
     const { loader } = fakeKtx2()
     const gltf = await withKtx2(new GLTFLoader(), loader).parseAsync(ktx2Glb(), '')
@@ -322,5 +432,80 @@ describe('compressed textures on the paths that read pixels', () => {
     expect(composition?.maps[0]?.flipY).toBe(false)
     expect(m.userData.textures.length).toBe(2)
     m.dispose()
+  })
+})
+
+/** A KTX2 file as himap's blocs_bc.go writes it: `vk`, a `size` square, levels down to 1, smallest first in the file. */
+function bcFile(vk: number, size: number): ArrayBuffer {
+  const levels = Math.log2(size) + 1
+  const sizes = Array.from({ length: levels }, (_, i) => Math.max(1, Math.ceil((size >> i) / 4)) ** 2 * 16)
+  const offsets: number[] = []
+  let pos = 80 + 24 * levels + 64
+  for (let i = levels - 1; i >= 0; i--) {
+    offsets[i] = pos
+    pos += sizes[i]
+  }
+  const bytes = new ArrayBuffer(pos)
+  const v = new DataView(bytes)
+  new Uint8Array(bytes).set([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a])
+  v.setUint32(12, vk, true)
+  v.setUint32(20, size, true)
+  v.setUint32(24, size, true)
+  v.setUint32(40, levels, true)
+  for (let i = 0; i < levels; i++) {
+    v.setBigUint64(80 + 24 * i, BigInt(offsets[i]), true)
+    v.setBigUint64(88 + 24 * i, BigInt(sizes[i]), true)
+    new Uint8Array(bytes, offsets[i], sizes[i]).fill(i + 1)
+  }
+  return bytes
+}
+
+describe('the game\'s own BC blocks (bcTexture)', () => {
+  it('reads a BC7 sRGB color map as BPTC levels, largest first, with no transcoding', () => {
+    const t = bcTexture(bcFile(146, 16))
+    expect(t?.format).toBe(THREE.RGBA_BPTC_Format)
+    expect(t?.colorSpace).toBe(THREE.SRGBColorSpace)
+    expect(t?.mipmaps?.map((m) => [m.width, (m as THREE.CompressedTextureMipmap).data.length, (m as THREE.CompressedTextureMipmap).data[0]])).toEqual([
+      [16, 256, 1], [8, 64, 2], [4, 16, 3], [2, 16, 4], [1, 16, 5],
+    ])
+    expect(t?.minFilter).toBe(THREE.LinearMipmapLinearFilter)
+    expect(isSignedNormal(t)).toBe(false)
+  })
+
+  it('reads a signed BC5 normal map as signed RGTC2, linear', () => {
+    const t = bcTexture(bcFile(142, 8))
+    expect(t?.format).toBe(THREE.SIGNED_RED_GREEN_RGTC2_Format)
+    expect(t?.colorSpace).toBe(THREE.NoColorSpace)
+    expect(isSignedNormal(t)).toBe(true)
+  })
+
+  it('leaves any other KTX2 (a Basis file) to the KTX2 loader', () => {
+    expect(bcTexture(bcFile(0, 8))).toBeNull()
+    expect(bcTexture(new ArrayBuffer(12))).toBeNull()
+  })
+
+  it('remaps a signed array to the 0..1 convention in the merged sampling, and only that array', () => {
+    const head = fragmentHead(2, [false, true])
+    expect(head).toContain('if (a == 0) return textureGrad(uArr0, p, dx, dy);')
+    expect(head).toContain('if (a == 1) return textureGrad(uArr1, p, dx, dy) * vec4(0.5, 0.5, 1.0, 1.0) + vec4(0.5, 0.5, 0.0, 0.0);')
+    // Every read goes through the slot's channel order (a raw control image, himap imageBrutBC).
+    expect(head).toContain('return channels(arraySampleC(code % 16, vec3(uv, slot.y), dx, dy), code / 16);')
+  })
+
+  it('chooses, for each kind of read, only among the arrays holding maps of that kind', () => {
+    const head = fragmentHead(3, [false, true, false], { color: [0], normal: [1], control: [0, 2], mask: [] })
+    const body = (fn: string) => head.slice(head.indexOf(`vec4 ${fn}(`), head.indexOf('}', head.indexOf(`vec4 ${fn}(`)))
+    expect(body('arraySampleC').match(/textureGrad/g)).toHaveLength(1)
+    expect(body('arraySampleN')).toContain('if (a == 1) return textureGrad(uArr1, p, dx, dy) * vec4(0.5')
+    expect(body('arraySampleN')).not.toContain('uArr0')
+    expect(body('arraySampleK').match(/textureGrad/g)).toHaveLength(2)
+    expect(body('arraySampleM')).not.toContain('textureGrad')
+    // A role the merge did not list reads every array (the coh map here).
+    expect(body('arraySampleH').match(/textureGrad/g)).toHaveLength(3)
+    // Each read site calls its own role's functions: the base color, normal and control reads.
+    expect(head).toContain('vec4 c = layerSampleC(')
+    expect(head).toContain('normalOf(layerSampleOnN(')
+    expect(head).toContain('vec4 c = layerSampleOnK(')
+    expect(head).not.toMatch(/[^A-Za-z](fromArray|layerSample|layerSampleOn|arraySample)\(/)
   })
 })

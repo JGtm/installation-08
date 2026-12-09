@@ -10,6 +10,10 @@
  * then). A system draws only in the view its camera mode names, and not while scoped when it is
  * turned off in aimed-down-sight.
  *
+ * The mode's objects drawn on the ground by the objectives layer (the Oddball, a flag out of hand:
+ * `Objectives3dLayer.placedObjects`) carry their effects the same way, third person, at the effect's
+ * markers of the placed copy, on as a ready weapon's (ready, not reloading).
+ *
  * WHEN: the effect's A scale is its weapon functions' (`effectScales`): on while the weapon is ready
  * (held, its ready animation over: the rig's `ready` clip length after a weapon change) and not
  * reloading (a reload of the film, from its start to the rig's reload clip length, cut by a shot).
@@ -24,27 +28,47 @@ import * as THREE from 'three'
 
 import { frameToMs } from '@/lib/replay/replayLogic'
 
+import { assetsOf } from '../model/assetsOf'
+import { chargeHeldAt, heldCharges, type HeldCharge } from '../model/batteryGauge'
 import { weaponInHand } from '../model/weaponInHand'
 import { reloadEpisodesBySlot } from './filmActions3d'
+import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
-import { heldWeaponAt } from './heldWeapon3d'
+import { heldWeaponAt, HeldWeapons3d, type HeldWeapon3d } from './heldWeapon3d'
+import { flagBannerInk } from './flagBanner3d'
 import { IndexField, type FetchJson } from './indexField3d'
+import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objectiveEffects3dModel'
+import type { PlacedObjective } from './objectives3d'
 import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonReload3d'
-import { EffectFiles, ParticlePools } from './particleDraw3d'
+import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
+import { equipFxAt, type EquipFx } from './equip3d'
+import { equipmentUseEffectsOn } from './equipmentFx3d'
+import { EffectFiles, meshAxisRule, ParticlePools } from './particleDraw3d'
+import { GeneratorPools, genSeed } from './particleGenerators3d'
+import { LevelLensFlares3d, particleCastOccluded } from './levelLensFlares3d'
+import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
+import { lightAge, lightAt, lightSeed } from './shotLights3d'
+import { Trails } from './trailGenerators3d'
 import {
   effectScales,
+  idleEffectShown,
   magazineFraction,
   parseIdleEffects,
   reloadingAt,
   simulateSystem,
   systemShown,
+  cameraModeShown,
   type IdleEffect,
   type IdleEffectTable,
+  type IdleFlareEntry,
   type LiveParticle,
   type MagazineEvent,
   type ReloadSpan,
 } from './weaponIdleEffects3dModel'
 import { weaponModelKey } from './weaponModels3d'
+import { carriedFamilies } from './heldEquipment3d'
+
+const CAMO_SCRATCH: EquipFx = { camo: 0, overshield: 0, overshieldAge: -1 }
 
 export { particleMesh, smoothNormals } from './particleDraw3d'
 
@@ -55,21 +79,77 @@ export { particleMesh, smoothNormals } from './particleDraw3d'
  */
 const UNDECODED_SYSTEMS: ReadonlySet<string> = new Set(['2ac9c2ff:67537d26:0'])
 
+/**
+ * Gadget effects whose particle systems and lens flares are not drawn on a carried gadget, by
+ * effect id (docs/TODO.md). The Repulsor's idle effect 7dddc2bb: its white sprite (shader e478aa64,
+ * intensity 1000 to 2500, exposure override 0.5) drew as a white rectangle, and its lens flare
+ * ea3d28d5 (drawn since 9569a241) as a glare from every angle. The sprite's intensity unit and the
+ * flare's falloff axis are unread; the export keeps both.
+ */
+const HELD_UNDRAWN_EFFECTS: ReadonlySet<string> = new Set(['7dddc2bb'])
+
 /** The weapon library's idle effects and their files, read on first use. */
 export class IdleEffectAssets extends EffectFiles {
   private readonly table: IndexField<IdleEffectTable>
+  /** The equipment gadgets' effects (gadget_effects, same shape), by gadget model key. */
+  private readonly gadgets: IndexField<IdleEffectTable>
+  /** Each equipment family's gadget model key (held_equipment's `model`), the key `gadgetEffects` takes. */
+  private readonly heldModels: IndexField<Record<string, string>>
+  /**
+   * Each equipment family's gadget variant (held_equipment's `variant`, its sofa's): only the gadget
+   * effects of that variant draw (camo 734ac9f4 and over_charge 8f36d97b share bloc d2939254).
+   */
+  private readonly heldVariants: IndexField<Record<string, string>>
 
   constructor(base: string, fetchJson?: FetchJson) {
     super(base)
     this.table = new IndexField(base, parseIdleEffects, fetchJson)
+    this.gadgets = new IndexField(base, (doc) => parseIdleEffects({ idle_effects: (doc as { gadget_effects?: unknown } | null)?.gadget_effects }), fetchJson)
+    this.heldModels = new IndexField(base, (doc) => {
+      const held = (doc as { held_equipment?: Record<string, { model?: unknown } | null> } | null)?.held_equipment
+      if (!held) return null
+      const out: Record<string, string> = {}
+      for (const [family, v] of Object.entries(held)) if (typeof v?.model === 'string') out[family] = v.model
+      return out
+    }, fetchJson)
+    this.heldVariants = new IndexField(base, (doc) => {
+      const held = (doc as { held_equipment?: Record<string, { variant?: unknown } | null> } | null)?.held_equipment
+      if (!held) return null
+      const out: Record<string, string> = {}
+      for (const [family, v] of Object.entries(held)) if (typeof v?.variant === 'string' && v.variant) out[family] = v.variant
+      return out
+    }, fetchJson)
+  }
+
+  /** The gadget effects table, each equipment family's gadget model key and its variant (`held_equipment`), once read. */
+  readGadgets(): Promise<[IdleEffectTable | null, Record<string, string> | null, Record<string, string> | null]> {
+    return Promise.all([this.gadgets.read(), this.heldModels.read(), this.heldVariants.read()])
+  }
+
+  /** gadgetVariant: the variant family `family`'s gadget is drawn in (undefined: each effect's drawn default). */
+  gadgetVariant(family: string | null | undefined): string | undefined {
+    return family ? this.heldVariants.get()?.[family] : undefined
   }
 
   effects(key: string): readonly IdleEffect[] | null {
     return this.table.get()?.[key] ?? null
   }
 
+  /** readTable: the idle effects table once its read settles (starts it); null when absent or unreadable. */
+  readTable(): Promise<IdleEffectTable | null> {
+    return this.table.read()
+  }
+
+  /** gadgetEffects: the effects the equipment gadget of model key attaches (gadget_effects), null without any. */
+  gadgetEffects(key: string): readonly IdleEffect[] | null {
+    return this.gadgets.get()?.[key] ?? null
+  }
+
   override dispose(): void {
     this.table.dispose()
+    this.gadgets.dispose()
+    this.heldModels.dispose()
+    this.heldVariants.dispose()
     super.dispose()
   }
 }
@@ -89,6 +169,33 @@ const ROOT_INV = new THREE.Matrix4()
 const MARKER = new THREE.Matrix4()
 const MARKER_Q = new THREE.Quaternion()
 const AT = new THREE.Vector3()
+const MARKER_SCALE = new THREE.Vector3()
+const UP_X = new THREE.Vector3(1, 0, 0)
+const UP_Y = new THREE.Vector3(0, 1, 0)
+const EMITTER = new THREE.Matrix4()
+const LIGHT_POS = new THREE.Vector3()
+const LIGHT_COLOR = new THREE.Color()
+/** Per system, its emitter's turn against its marker (`emitterTurn`), read once. */
+const TURNS = new WeakMap<object, EmitterTurn | null>()
+/** Per idle effect, its CPU cost row (`effectCost3d`), made at its first measured play. */
+const IDLE_COSTS = new WeakMap<IdleEffect, CostRow>()
+/** The gadgets' lens flares' CPU cost (placing, weighing and the staggered occlusion tests). */
+const GADGET_FLARE_COST = costRow('WeaponIdleEffects', 'gadgetLensFlares', 'gadget lens flares')
+const CAM = new THREE.Vector3()
+const CAM_FORWARD = new THREE.Vector3()
+
+/** Per served flare entry, its parsed flare (`parsePadFlare`; null: nothing drawable), read once. */
+const PARSED_FLARES = new WeakMap<object, PadFlare | null>()
+function parsedFlare(raw: IdleFlareEntry): PadFlare | null {
+  let f = PARSED_FLARES.get(raw)
+  if (f === undefined) PARSED_FLARES.set(raw, (f = parsePadFlare(raw)))
+  return f
+}
+
+/** gadgetFlareKey: the moving flare source of flare `fi` of effect `ei` of gadget `key` held by player `xuid`. */
+function gadgetFlareKey(xuid: string, key: string, ei: number, fi: number): string {
+  return `${xuid}:${key}:${ei}:${fi}`
+}
 
 /**
  * One drawn system instance, as the debug hook `window.__it3dIdleEffects` lists it: the weapon, effect,
@@ -119,35 +226,203 @@ declare global {
 
 const DEBUG_HOOK = '__it3dIdleEffects'
 
+/** What the layer asks of the held weapons: the reading of slot `slot` at frame `frame`. */
+export interface HeldReader {
+  at(slot: number, frame: number): HeldWeapon3d | null
+}
+
+/** What the layer asks of the objectives layer: the objects' game models it placed this frame. */
+export interface PlacedObjectivesReader {
+  placedObjects(): readonly PlacedObjective[]
+}
+
+/**
+ * markerFrame writes in `out` the world frame of a marker instance of `model` (`at`, its position,
+ * `q`, its rotation, both in the model's own space): the model's world matrix times the marker's.
+ */
+function markerFrame(model: THREE.Object3D, at: readonly number[], q: readonly number[] | undefined, out: THREE.Matrix4): true {
+  MARKER.makeRotationFromQuaternion(q ? MARKER_Q.set(q[0], q[1], q[2], q[3]) : MARKER_Q.identity()).setPosition(at[0], at[1], at[2])
+  out.copy(model.matrixWorld).multiply(MARKER)
+  return true
+}
+
 /** WeaponIdleEffects3dLayer — the idle effects of every held weapon that has one (header). */
 export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   private readonly ctx: ActionContext
   private assets: IdleEffectAssets | null = null
   private readonly pools: ParticlePools
+  private readonly generators: GeneratorPools
+  private readonly trails: Trails
   private readonly particles: LiveParticle[] = []
   private timelines: Map<number, SlotTimeline> | null = null
+  /** The film's held charges (`chargesOf`), null until read or after a later document. */
+  private charges: HeldCharge[] | null = null
   private slotSeed: Map<number, number> | null = null
   private readonly fetchJson?: FetchJson
   private readonly debugRows: IdleEffectDebugRow[] = []
+  /** The held weapons, read through the scene's per-frame cache (`HeldWeapons3d`, shared with the avatars). */
+  private readonly held: HeldReader
+  /** The objectives layer, updated before this one: the ball and flags it placed on the ground; absent: none drawn. */
+  private readonly objectives: PlacedObjectivesReader | null
+  /**
+   * The gadgets' lens flares (the translocator's five on the forearm, the repulsor's, the thruster's),
+   * as the map's placed flares are drawn (`LevelLensFlares3d`, the same sprite program) in its moving
+   * mode: their sprites made at load for every player and family the film shows carried
+   * (`prepareEffects`), each placed every frame at its gadget's marker; null while none is made.
+   */
+  private flares: LevelLensFlares3d | null = null
+  private occluded: FlareOccluded | null = null
 
-  constructor(ctx: ActionContext, fetchJson?: FetchJson) {
+  constructor(ctx: ActionContext, fetchJson?: FetchJson, held?: HeldReader, objectives?: PlacedObjectivesReader) {
     this.ctx = ctx
     this.fetchJson = fetchJson
-    this.pools = new ParticlePools(ctx.root, 'weapon-idle-effect')
+    this.held = held ?? new HeldWeapons3d(ctx.doc, () => ctx.inputs().locale)
+    this.objectives = objectives ?? null
+    // Its plays loop (every held weapon's idle effect emits for as long as it is shown): loop pools on the GPU too.
+    this.generators = new GeneratorPools(ctx.root, 'weapon-idle-generator', null, true)
+    this.trails = new Trails(ctx.root, null)
+    this.pools = new ParticlePools(ctx.root, 'weapon-idle-effect', {
+      sun: () => ctx.sunLight?.() ?? null,
+      envAt: (p) => ctx.probeAt?.(p) ?? null,
+    }, false, meshAxisRule('idle'))
     if (typeof window !== 'undefined') {
       Object.defineProperty(window, DEBUG_HOOK, { configurable: true, enumerable: false, get: () => this.debugRows.slice() })
     }
   }
 
-  update(frame: number): void {
-    this.pools.begin()
-    this.debugRows.length = 0
-    const inputs = this.ctx.inputs()
-    if (inputs.show.shots) this.draw(frame, inputs.framesPerSecond, inputs.locale)
-    this.pools.end()
+  /**
+   * prepareEffects makes, at load, the pools of every idle effect of the weapons this match shows
+   * (`assetsOf`), so the warm-up compiles and draws them. Made at each weapon's first drawn frame
+   * instead (after the table's read), 25 were made at ready on Breaker, and their first use froze
+   * the view 11 s between +33 and +44 s (a87aa1a4, 2026-11-30). The mode's objects (the Oddball, the
+   * flag), held or on the ground, are among them: their identifier is the object slot's pickup
+   * (`handObject`), a weapon change `assetsOf` reads.
+   */
+  async prepareEffects(): Promise<void> {
+    const base = this.ctx.weaponLibrary?.() ?? null
+    if (!base) return
+    if (!this.assets) this.assets = new IdleEffectAssets(base, this.fetchJson)
+    const assets = this.assets
+    const table = await assets.readTable()
+    if (!table) return
+    const made: Promise<unknown>[] = []
+    // The flag's effects of the teams this film's flags belong to (`objectiveVariants`); every other
+    // key's of its default variant.
+    const variants = objectiveVariants(this.ctx.doc)
+    for (const key of assetsOf(this.ctx.doc).weapons) {
+      const shown = variants.get(key)
+      table[key]?.forEach((e, ei) => {
+        if (shown ? !shown.some((v) => idleEffectShown(e, v)) : !idleEffectShown(e)) return
+        for (const gen of e.generators ?? []) this.generators.prepare(gen, assets)
+        e.systems.forEach((s, si) => {
+          if (UNDECODED_SYSTEMS.has(`${key}:${e.effect}:${si}`) || bannerDrawsSystem(key, s.particle)) return
+          made.push(Promise.resolve(s.render.model ? assets.meshRead(s.render.model) : null).then(() => this.pools.poolOf(`${key}:${ei}:${si}`, s, assets)))
+        })
+      })
+    }
+    // The effects of the gadgets the players carry (`drawGadgets`: the repulsor's, the camo's glow),
+    // under the same pool keys. Left to the first carried frame, two pools of the repulsor's were
+    // made at ready (Live Fire 2acca050, nit55 2026-12-02).
+    // Behind the equipment effects gate (`equipmentFx3d`): off, nothing is read or made.
+    const families = equipmentUseEffectsOn() ? carriedFamilies(this.ctx.doc) : []
+    if (families.length > 0) {
+      const [gadgets, held, variants] = await assets.readGadgets()
+      for (const family of families) {
+        const key = held?.[family]
+        gadgets?.[key ?? '']?.forEach((e, ei) => {
+          if (!key || !idleEffectShown(e, variants?.[family])) return
+          for (const gen of e.generators ?? []) this.generators.prepare(gen, assets)
+          e.systems.forEach((s, si) => {
+            if (HELD_UNDRAWN_EFFECTS.has(e.effect) || UNDECODED_SYSTEMS.has(`${key}:${e.effect}:${si}`) || bannerDrawsSystem(key, s.particle)) return
+            made.push(Promise.resolve(s.render.model ? assets.meshRead(s.render.model) : null).then(() => this.pools.poolOf(`${key}:${ei}:${si}`, s, assets)))
+          })
+        })
+      }
+      this.prepareGadgetFlares(base, gadgets, held, variants)
+    }
+    await Promise.all(made)
   }
 
-  private draw(frame: number, framesPerSecond: number, locale: Parameters<typeof heldWeaponAt>[3]): void {
+  /**
+   * prepareGadgetFlares makes, at load and hidden, the lens flare sprites of every gadget effect each
+   * player is seen carrying (the film's `abilities`, by slot, through `abilityLabels`), one moving
+   * source per player, family and flare (`gadgetFlareKey`); `drawFlares` places them each frame.
+   */
+  private prepareGadgetFlares(base: string, gadgets: IdleEffectTable | null, held: Record<string, string> | null, variants: Record<string, string> | null): void {
+    if (!gadgets || !held) return
+    const doc = this.ctx.doc
+    const xuidOf = new Map(doc.tracks.flatMap((tr) => (tr.xuid ? [[tr.slot, tr.xuid] as const] : [])))
+    const seen = new Set<string>()
+    for (const a of doc.abilities ?? []) {
+      const family = doc.abilityLabels?.[String(a.r)]?.family
+      const xuid = xuidOf.get(a.slot)
+      const key = family ? held[family] : undefined
+      if (!family || !xuid || !key || seen.has(`${xuid}:${family}`)) continue
+      seen.add(`${xuid}:${family}`)
+      gadgets[key]?.forEach((e, ei) => {
+        if (!idleEffectShown(e, variants?.[family]) || HELD_UNDRAWN_EFFECTS.has(e.effect)) return
+        e.flares?.forEach((raw, fi) => {
+          const flare = parsedFlare(raw)
+          if (!flare) return
+          this.flares ??= new LevelLensFlares3d(this.ctx.root, base, '', false)
+          this.flares.buildMoving(gadgetFlareKey(xuid, key, ei, fi), flare)
+        })
+      })
+    }
+  }
+
+  /**
+   * drawFlares places effect `e`'s lens flares (`flares`, gadget effects) of holder `o` at the first
+   * instance of each one's marker for this frame's `update` (`gadgetFlareKey`), in its part's view.
+   * Only the marker's world position is written; the weighing and occlusion are the map flares'.
+   */
+  private drawFlares(e: IdleEffect, ei: number, o: { key: string; firstPerson: boolean; xuid: string; anchor: (location: string, m: number, at: readonly number[], q: readonly number[] | undefined, out: THREE.Matrix4) => boolean }): void {
+    const flares = this.flares
+    if (!flares || !e.flares?.length || !o.xuid || HELD_UNDRAWN_EFFECTS.has(e.effect)) return
+    e.flares.forEach((f, fi) => {
+      if (!cameraModeShown(f.cameraMode, o.firstPerson)) return
+      const location = f.location && e.markers[f.location]?.length ? f.location : e.marker
+      const at = location ? e.markers[location]?.[0] : undefined
+      if (!location || !at || !o.anchor(location, 0, at, e.markerRotations?.[location]?.[0], ANCHOR)) return
+      flares.place(gadgetFlareKey(o.xuid, o.key, ei, fi), AT.setFromMatrixPosition(ANCHOR), ROOT_INV)
+    })
+  }
+
+  /** updateFlares weighs and draws the gadget flares placed this frame (`drawFlares`); the rest are hidden. */
+  private updateFlares(): void {
+    const flares = this.flares
+    if (!flares) return
+    const camera = this.ctx.cameraPosition?.(CAM) ?? null
+    const forward = this.ctx.cameraForward?.(CAM_FORWARD) ?? null
+    if (!camera || !forward) {
+      flares.hide()
+      return
+    }
+    const cast = this.ctx.particleCast
+    // `CAM` is the eye every frame, so the occlusion test is made once (as the map flares').
+    this.occluded ??= cast ? particleCastOccluded(cast, CAM, this.ctx.sightBlocked) : () => false
+    const fov = (this.ctx.levelEffectsCamera?.() as THREE.PerspectiveCamera | null | undefined)?.fov
+    const cost = costStart()
+    this.ctx.root.updateWorldMatrix(true, false)
+    ROOT_INV.copy(this.ctx.root.matrixWorld).invert()
+    flares.update(this.ctx.root.matrixWorld, ROOT_INV, camera, forward, this.occluded, fov)
+    if (cost) costEnd(GADGET_FLARE_COST, cost)
+  }
+
+  update(frame: number): void {
+    this.pools.begin()
+    this.generators.begin()
+    this.trails.begin()
+    this.debugRows.length = 0
+    const inputs = this.ctx.inputs()
+    if (inputs.show.shots) this.draw(frame, inputs.framesPerSecond)
+    this.pools.end()
+    this.generators.end()
+    this.trails.end()
+    this.updateFlares()
+  }
+
+  private draw(frame: number, framesPerSecond: number): void {
     const base = this.ctx.weaponLibrary?.() ?? null
     if (!base) return
     if (!this.assets) this.assets = new IdleEffectAssets(base, this.fetchJson)
@@ -163,7 +438,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     ROOT_INV.copy(this.ctx.root.matrixWorld).invert()
     for (const track of tracks) {
       if (!track.xuid) continue
-      const held = heldWeaponAt(this.ctx.doc, track.slot, f, locale)
+      const held = this.held.at(track.slot, f)
       const key = held ? weaponModelKey(held.id) : null
       const effects = key ? this.assets.effects(key) : null
       if (!key || !effects) continue
@@ -182,41 +457,200 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       const atMs = frameToMs(f, this.ctx.doc)
       const magazine = hand && line ? this.magazineEvents(line, hand.weaponSlot, clipS, atMs, fps) : []
       if (drawn) drawn.model.updateWorldMatrix(true, false)
-      effects.forEach((e, ei) => {
-        const scales = effectScales(e, { ready, reloading, ammo: magazineFraction(magazine, atMs, e.magazine) })
-        if (scales.scaleA <= 0) return
-        e.systems.forEach((s, si) => {
-          if (!systemShown(s, firstPerson, scoped)) return
-          const debugKey = `${key}:${e.effect}:${si}`
-          if (UNDECODED_SYSTEMS.has(debugKey)) return
-          if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return
-          const pool = this.pools.poolOf(`${key}:${ei}:${si}`, s, this.assets)
-          if (!pool) return
-          // Every instance of the marker (the Heatwave's vent marker is on both fins), in both views.
-          const anchors = e.markers[s.location]?.length ?? 0
-          for (let m = 0; m < anchors; m++) {
-            if (firstPerson) {
-              if (!this.ctx.firstPersonEffectAnchor?.(key, s.location, ANCHOR, m)) {
-                // Listed, with no particles: the rig shown is not this weapon's, or lacks the marker or its bone.
-                this.debugRows.push({ key: debugKey, slot: track.slot, xuid: track.xuid ?? '', location: s.location, instance: m, firstPerson, particles: -1, marker: [0, 0, 0], miss: this.ctx.firstPersonAnchorMiss?.() ?? 'unknown' })
-                return
-              }
-            } else {
-              // The marker's frame on the model: its position, then its rotation (the Heatwave's fins turn
-              // their marker a quarter about up, so the vent points out of them).
-              const at = e.markers[s.location][m]
-              const q = e.markerRotations?.[s.location]?.[m]
-              MARKER.makeRotationFromQuaternion(q ? MARKER_Q.set(q[0], q[1], q[2], q[3]) : MARKER_Q.identity()).setPosition(at[0], at[1], at[2])
-              ANCHOR.copy(drawn!.model.matrixWorld).multiply(MARKER)
-            }
-            simulateSystem(s, t, seed * 64 + m, ei * 32 + si, { ...scales, cameraDistance: 0 }, this.particles)
-            for (const p of this.particles) this.pools.write(pool, p, ANCHOR, ROOT_INV)
-            AT.setFromMatrixPosition(ANCHOR)
-            this.debugRows.push({ key: debugKey, slot: track.slot, xuid: track.xuid ?? '', location: s.location, instance: m, firstPerson, particles: this.particles.length, marker: [AT.x, AT.y, AT.z] })
-          }
-        })
+      // The holder's camo (ctive_camouflage, per instance): his weapon's camo-gated glows go dark.
+      const camo = equipFxAt(this.ctx.doc.equipmentEpisodes, track.slot, f, fps, CAMO_SCRATCH).camo
+      // A held charge of the weapon in hand (the Plasma Pistol's): its charging effects are on, from
+      // the drain's start to the release frame (`chargeHeldAt`; the charge-up before it is not in the film).
+      const charging = !!hand && chargeHeldAt(this.chargesOf(), track.slot, hand.weaponSlot, atMs)
+      const scaleIn = { ready, reloading, camo, charging }
+      // A held flag shows its team's effects, tinted by its cloth's ink (as on the ground, `drawObjectives`).
+      const flag = held!.flagTeam
+      this.drawEffects({
+        key, effects, firstPerson, scoped, t, seed, slot: track.slot, xuid: track.xuid,
+        variant: flag === undefined ? undefined : flagVariantOf(flag),
+        tint: flag === undefined ? null : flagBannerInk(this.ctx.inputs(), flag, this.ctx.ink),
+        scales: (e) => effectScales(e, { ...scaleIn, ammo: magazineFraction(magazine, atMs, e.magazine) }),
+        anchor: (location, m, at, q, out) => {
+          if (firstPerson) return this.ctx.firstPersonEffectAnchor?.(key, location, out, m) ?? false
+          return markerFrame(drawn!.model, at, q, out)
+        },
       })
     }
+    if (equipmentUseEffectsOn()) this.drawGadgets(t, fpSlot, scoped)
+    this.drawObjectives(t, scoped)
+  }
+
+  /**
+   * drawObjectives: the effects of each objective object the objectives layer placed on the ground
+   * this frame (`placedObjects`: the Oddball, a flag out of hand), third person at the effect's
+   * markers of the placed copy, on as a ready weapon's. Each object takes its own play keys and seed
+   * (after the players'), so two flags never share a particle stream.
+   */
+  private drawObjectives(t: number, scoped: boolean): void {
+    const placed = this.objectives?.placedObjects() ?? []
+    const first = this.ctx.doc.tracks.length
+    placed.forEach((p, i) => {
+      const effects = this.assets!.effects(p.key)
+      if (!effects) return
+      const object = p.object
+      object.updateWorldMatrix(true, false)
+      this.drawEffects({
+        key: p.key, effects, firstPerson: false, scoped, t, seed: first + i, slot: -1 - i, xuid: '',
+        variant: p.variant ?? undefined,
+        tint: p.ink,
+        scales: (e) => effectScales(e, { ready: true, reloading: false }),
+        anchor: (_location, _m, at, q, out) => markerFrame(object, at, q, out),
+      })
+    })
+  }
+
+  /**
+   * drawGadgets: the effects each drawn equipment gadget attaches (`gadget_effects`: the camo
+   * device's blue glow), at the effect's markers of the gadget copy, in both views (the first-person
+   * rig holds its own copy). A gadget's effects are on while it is drawn: ready, never reloading.
+   */
+  private drawGadgets(t: number, fpSlot: number | null, scoped: boolean): void {
+    for (const track of this.ctx.doc.tracks) {
+      if (!track.xuid) continue
+      const firstPerson = fpSlot === track.slot
+      const gadget = this.ctx.drawnGadget?.(track.xuid, firstPerson) ?? null
+      const effects = gadget ? this.assets!.gadgetEffects(gadget.key) : null
+      if (!gadget || !effects) continue
+      gadget.object.updateWorldMatrix(true, false)
+      this.drawEffects({
+        key: gadget.key, effects, firstPerson, scoped, t, seed: this.slotSeed?.get(track.slot) ?? 0, slot: track.slot, xuid: track.xuid,
+        // The family's own variant: the camo module's blue glow, not the overshield's amber one.
+        variant: this.assets!.gadgetVariant(gadget.family),
+        scales: (e) => effectScales(e, { ready: true, reloading: false }),
+        anchor: (_location, _m, at, q, out) => markerFrame(gadget.object, at, q, out),
+      })
+    }
+  }
+
+  /**
+   * drawEffects draws the idle effects `effects` of model `key` for one holder: each system and
+   * generator at every instance of its marker, placed by `anchor` (the marker's world frame written
+   * in `out`; false: not drawable there), at the scales `scales` gives. Only the effects of model
+   * variant `variant` (absent: each effect's drawn default) draw (`idleEffectShown`). The systems
+   * the flag's banner dressing already draws are left out (`bannerDrawsSystem`). `tint` (absent or
+   * null: none) multiplies every system particle's color: a flag's side ink, INFERRED as its cloth's
+   * (`flagBanner3d`): the data's particle tints are white constants and the attachments' `change
+   * color` is 0, the team color is set by the game at run time and is not in the tags.
+   */
+  private drawEffects(o: {
+    key: string
+    effects: readonly IdleEffect[]
+    variant?: string
+    tint?: THREE.Color | null
+    firstPerson: boolean
+    scoped: boolean
+    t: number
+    seed: number
+    slot: number
+    xuid: string
+    scales: (e: IdleEffect) => ReturnType<typeof effectScales>
+    anchor: (location: string, m: number, at: readonly number[], q: readonly number[] | undefined, out: THREE.Matrix4) => boolean
+  }): void {
+    const { key, firstPerson, scoped, t, seed } = o
+    const drawOne = (e: IdleEffect, ei: number): void => {
+      if (!idleEffectShown(e, o.variant)) return
+      const scales = o.scales(e)
+      if (scales.scaleA <= 0) return
+      this.trails.setFiles(this.assets!)
+      const markerAt = (loc: string, m: number) => e.markers[loc]?.[m] ?? [0, 0, 0]
+      e.generators?.forEach((gen, gi) => {
+        if (!cameraModeShown(gen.camera, firstPerson)) return
+        // INFERRED (Library): an unavailable part marker falls back to the effect attachment.
+        let location = gen.location && e.markers[gen.location]?.length ? gen.location : e.marker
+        if (firstPerson && location && location !== e.marker && !o.anchor(location, 0, markerAt(location, 0), e.markerRotations?.[location]?.[0], ANCHOR)) location = e.marker
+        if (!location) return
+        const marker = e.markers[location] ?? []
+        marker.forEach((at, m) => {
+          const q = e.markerRotations?.[location]?.[m]
+          if (!o.anchor(location, m, at, q, ANCHOR)) return
+          // INFERRED: location 54b94882 uses a world-up frame only for a weapon idle effect
+          // whose attachment marker is at the unrotated model origin (Library 06f5784).
+          if (gen.location === '54b94882' && location === e.marker && at.every(v => Math.abs(v) < 1e-4) && q?.[0] === 0 && q[1] === 0 && q[2] === 0 && q[3] === 1) {
+            ANCHOR.decompose(AT, MARKER_Q, MARKER_SCALE)
+            MARKER_Q.setFromUnitVectors(UP_X, UP_Y)
+            ANCHOR.compose(AT, MARKER_Q, MARKER_SCALE)
+          }
+          const playKey = `${o.slot}:${key}:${ei}:${gi}:${m}:${firstPerson}`
+          const seedValue = genSeed(seed, gi, m)
+          if (gen.kind === 'particles') this.generators.play(playKey, gen, this.assets!, ANCHOR, t, seedValue, true, scales.scaleA, scales.scaleB)
+          else if (gen.kind === 'trail') this.trails.play(playKey, gen, ANCHOR, t, scales, seedValue)
+        })
+      })
+      e.systems.forEach((s, si) => {
+        if (!systemShown(s, firstPerson, scoped)) return
+        const debugKey = `${key}:${e.effect}:${si}`
+        if (HELD_UNDRAWN_EFFECTS.has(e.effect) || UNDECODED_SYSTEMS.has(debugKey) || bannerDrawsSystem(key, s.particle)) return
+        if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return
+        const pool = this.pools.poolOf(`${key}:${ei}:${si}`, s, this.assets)
+        if (!pool) return
+        // Every instance of the marker (the Heatwave's vent marker is on both fins), in both views.
+        const anchors = e.markers[s.location]?.length ?? 0
+        for (let m = 0; m < anchors; m++) {
+          // The marker's frame on the model: its position, then its rotation (the Heatwave's fins turn
+          // their marker a quarter about up, so the vent points out of them).
+          if (!o.anchor(s.location, m, e.markers[s.location][m], e.markerRotations?.[s.location]?.[m], ANCHOR)) {
+            // Listed, with no particles: the rig shown is not this weapon's, or lacks the marker or its bone.
+            if (firstPerson) this.debugRows.push({ key: debugKey, slot: o.slot, xuid: o.xuid, location: s.location, instance: m, firstPerson, particles: -1, marker: [0, 0, 0], miss: this.ctx.firstPersonAnchorMiss?.() ?? 'unknown' })
+            return
+          }
+          simulateSystem(s, t, seed * 64 + m, ei * 32 + si, { ...scales, cameraDistance: 0 }, this.particles)
+          const tint = o.tint
+          if (tint) for (const p of this.particles) { p.r *= tint.r; p.g *= tint.g; p.b *= tint.b }
+          // The emitter's own frame (`emitterTurn`, as a placed effect's): the Shock Rifle's three arc
+          // systems are one emitter rolled 90, -45 and -135 degrees about the barrel (relative angles A).
+          let turn = TURNS.get(s)
+          if (turn === undefined) TURNS.set(s, (turn = emitterTurn(s)))
+          const frame = turn ? emitterFrame(ANCHOR, turn, EMITTER) : ANCHOR
+          for (const p of this.particles) this.pools.write(pool, p, frame, ROOT_INV)
+          AT.setFromMatrixPosition(ANCHOR)
+          this.debugRows.push({ key: debugKey, slot: o.slot, xuid: o.xuid, location: s.location, instance: m, firstPerson, particles: this.particles.length, marker: [AT.x, AT.y, AT.z] })
+        }
+      })
+      this.drawLights(e, ei, o, scales)
+      this.drawFlares(e, ei, o)
+    }
+    // Each effect's CPU cost (`effectCost3d`), by model and effect id.
+    o.effects.forEach((e, ei) => {
+      const cost = costStart()
+      if (!cost) return drawOne(e, ei)
+      const before = this.generators.count
+      drawOne(e, ei)
+      let row = IDLE_COSTS.get(e)
+      if (!row) IDLE_COSTS.set(e, (row = costRow('WeaponIdleEffects', `${key}:${e.effect}`, key)))
+      costEnd(row, cost, this.generators.count - before)
+    })
+  }
+
+  /**
+   * drawLights: effect `e`'s cheap lights (`lights`, the Shock Rifle's blue housing glow), each at the
+   * first instance of its marker, through the shots' light pool (`flashes`), as a shot effect's
+   * (gameShotEffects3d `lights`): intensity π k² I, radius r k, k the marker frame's scale (the rig's).
+   * The idle effect loops, so a light runs its event over and over (`lightAge`).
+   *
+   * NOT DRAWN: a light whose color the game overrides at run time (`override`, a team color): that
+   * color is not in the data (the flag's 334f909d and 177d9563).
+   */
+  private drawLights(e: IdleEffect, ei: number, o: { key: string; firstPerson: boolean; t: number; seed: number; slot: number; xuid: string; anchor: (location: string, m: number, at: readonly number[], q: readonly number[] | undefined, out: THREE.Matrix4) => boolean }, scales: { scaleA: number; scaleB: number }): void {
+    e.lights?.forEach((l, i) => {
+      if (!cameraModeShown(l.camera, o.firstPerson) || l.override > 0) return
+      const location = l.location && e.markers[l.location]?.length ? l.location : e.marker
+      const at = location ? e.markers[location]?.[0] : undefined
+      if (!location || !at || !o.anchor(location, 0, at, e.markerRotations?.[location]?.[0], ANCHOR)) return
+      const x = lightAge(l, o.t, true)
+      if (x === null) return
+      const v = lightAt(l, x, scales.scaleA, scales.scaleB, {}, lightSeed(o.seed, ei, i))
+      if (v.radius <= 0 || v.intensity <= 0) return
+      const k = ANCHOR.getMaxScaleOnAxis()
+      LIGHT_POS.set(l.offset[0], l.offset[2], -l.offset[1]).applyMatrix4(ANCHOR)
+      LIGHT_COLOR.setRGB(...v.color, THREE.LinearSRGBColorSpace)
+      this.ctx.flashes.add(LIGHT_POS, LIGHT_COLOR, Math.PI * k * k * v.intensity, v.radius * k)
+      this.debugRows.push({ key: `${o.key}:${e.effect}:light:${l.light}`, slot: o.slot, xuid: o.xuid, location, instance: 0, firstPerson: o.firstPerson, particles: 1, marker: [LIGHT_POS.x, LIGHT_POS.y, LIGHT_POS.z] })
+    })
   }
 
   /**
@@ -257,6 +691,11 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     }
     return out.sort((a, b) => a.ms - b.ms)
   }
+  /** The film's held charges (`heldCharges`), read once per document. */
+  private chargesOf(): HeldCharge[] {
+    return (this.charges ??= heldCharges(this.ctx.doc))
+  }
+
   private timelinesOf(): Map<number, SlotTimeline> {
     if (this.timelines) return this.timelines
     const doc = this.ctx.doc
@@ -300,6 +739,10 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
 
   dispose(): void {
     this.pools.dispose()
+    this.generators.dispose()
+    this.trails.dispose()
+    this.flares?.dispose()
+    this.flares = null
     this.assets?.dispose()
     if (typeof window !== 'undefined') delete (window as unknown as Record<string, unknown>)[DEBUG_HOOK]
   }

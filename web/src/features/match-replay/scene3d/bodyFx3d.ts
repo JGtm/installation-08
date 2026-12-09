@@ -5,7 +5,8 @@
  * page's inputs.
  *
  * The shield comes from the player's track (`Tracks3d.shield`), the hits on it from the film's
- * damages and shots (`shieldImpacts3d`), the camo and overshield from the
+ * damages and shots (`shieldImpacts3d`), its events (break, recharge, overshield) from the ages
+ * those give, each drawn by its own generator (`shieldEventShell3d`), the camo and overshield from the
  * equipment episodes of their life (`equip3d`), the team from the page's allegiance
  * (`pageAllegiance`), the colors from the theme's inks and settings. A single state object is
  * overwritten on every call (no allocation per player per frame): the caller consumes it right away.
@@ -15,9 +16,16 @@ import * as THREE from 'three'
 import type { ActionContext } from './actionScene3d'
 import { NO_IMPACTS, type BodyFxState } from './bodyShell3d'
 import { equipFxAt, NO_EQUIP_FX } from './equip3d'
-import { ShieldHitAssets } from './shieldGenerator3d'
+import { eventLive, type HealthPlay, type ShieldEventPlay } from './shieldEventShell3d'
+import { ShieldEventAssets, ShieldHitAssets, type ShieldEventName, type ShieldHitLook } from './shieldGenerator3d'
 import { ShieldImpacts, type FlightLine } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
+import { toThree } from './tracks3d'
+import type { TranslocatorScreenPlay } from './translocatorScreen3d'
+import { TranslocatorShellAssets, type TranslocatorShellPlay } from './translocatorShell3d'
+import { riftStations } from '../model/riftStations'
+import { anchorLives, lifeAt, type AnchorLife } from '../model/translocatorLives'
+import { functionValue } from './weaponIdleEffects3dModel'
 
 /** The overshield: the theme's ink paled toward white (a light shell, not a team tint). */
 const OVERSHIELD_WHITE = 0.45
@@ -30,10 +38,15 @@ export class BodyFx3d {
     phase: 0,
     ally: null,
     teamColor: new THREE.Color(),
+    outlineColor: new THREE.Color(),
     overshieldColor: new THREE.Color(),
     camoColor: new THREE.Color(),
     shieldHit: null,
     impacts: NO_IMPACTS,
+    shieldEvent: null,
+    transloc: null,
+    translocScreen: null,
+    health: null,
   }
   private readonly ctx: ActionContext
   private readonly flightLine: FlightLine | undefined
@@ -41,6 +54,23 @@ export class BodyFx3d {
   private hits: ShieldImpacts | null = null
   /** The game's shield impact generator, from the weapon library (created once it is known). */
   private hitAssets: ShieldHitAssets | null = null
+  /** The shield events' generators, from the weapon library (created once it is known). */
+  private eventAssets: ShieldEventAssets | null = null
+  /** The translocator's carrier shell (its library entry and textures), created with the others. */
+  private translocAssets: TranslocatorShellAssets | null = null
+  /** The anchors' lives (`translocatorLives`), read once the library's warmup is known. */
+  private lives: AnchorLife[] | null = null
+  /** The frame's shell play (one per call, overwritten). */
+  private readonly translocPlay: TranslocatorShellPlay = { look: null as never, gameTime: 0, emitter: new THREE.Vector3() }
+  /** The frame's screen effect play (one per call, overwritten). */
+  private readonly screenPlay: TranslocatorScreenPlay = { look: null as never, gameTime: 0 }
+  /** The frame's event play (one per call, overwritten). */
+  private readonly play: ShieldEventPlay = { look: null as never, age: 0 }
+  /** The frame's health pass play (one per call, overwritten). */
+  private readonly healthPlay: HealthPlay = { look: null as never, a: 0, b: 0 }
+  /** The imports the health pass's scales read (overwritten per call). */
+  private readonly healthImports: Record<string, number> = {}
+
 
   /** `flightLine`: the shots layer's drawn flight of a shot (the impact ray follows the tracer). */
   constructor(ctx: ActionContext, flightLine?: FlightLine) {
@@ -48,9 +78,39 @@ export class BodyFx3d {
     this.flightLine = flightLine
   }
 
+  /** documentChanged: a later document of the match (`ActionScene3d.extendDocument`): its per-document caches are read again on next use. */
+  documentChanged(): void {
+    this.hits = null
+    this.lives = null
+  }
+
   dispose(): void {
     this.hitAssets?.dispose()
     this.hitAssets = null
+    this.eventAssets?.dispose()
+    this.eventAssets = null
+    this.translocAssets?.dispose()
+    this.translocAssets = null
+  }
+
+  /** makeAssets: the library's shield assets, once the weapon library is known. */
+  private makeAssets(): void {
+    if (this.hitAssets) return
+    const base = this.ctx.weaponLibrary?.() ?? null
+    if (!base) return
+    this.hitAssets = new ShieldHitAssets(base)
+    this.eventAssets = new ShieldEventAssets(base)
+    if (this.ctx.doc.translocations.length > 0 || this.ctx.doc.riftPoses.length > 0) this.translocAssets = new TranslocatorShellAssets(base)
+  }
+
+  /**
+   * prepare: at load, the shield impact's look with its noise textures in (`ShieldHitAssets.ready`),
+   * so the warm-up draws the shells lit with them bound; null without a weapon library or entry.
+   * Never rejects.
+   */
+  async prepare(): Promise<ShieldHitLook | null> {
+    this.makeAssets()
+    try { return (await this.hitAssets?.ready()) ?? null } catch { return null }
   }
 
   /** at: the body state of player `xuid` at frame `frame` (overwritten on every call). */
@@ -66,14 +126,25 @@ export class BodyFx3d {
     // Team as seen by the page's player, not the tracked player: switching viewpoint or camera
     // recolors no one.
     s.ally = inputs.pageAllegiance.ofXuid(xuid)
-    s.teamColor.copy(this.ctx.ink.of(s.ally === null ? inputs.inks.fx.core : inputs.inks.teamColorOf(s.ally)))
+    // Each takes its own column of the chosen disposition entry (linear): fx for the shell, outline
+    // for the outline; a player whose side is not known takes the effects' core ink.
+    if (s.ally === null) {
+      s.teamColor.copy(this.ctx.ink.of(inputs.inks.fx.core))
+      s.outlineColor.copy(s.teamColor)
+    } else {
+      const team = inputs.inks.teamOf(s.ally)
+      s.teamColor.setRGB(team.fx[0], team.fx[1], team.fx[2])
+      s.outlineColor.setRGB(team.outline[0], team.outline[1], team.outline[2])
+    }
     s.overshieldColor.copy(this.ctx.ink.of(inputs.inks.body.overshield)).lerp(WHITE, OVERSHIELD_WHITE)
     s.camoColor.copy(this.ctx.ink.of(inputs.inks.fx.core))
-    if (!this.hitAssets) {
-      const base = this.ctx.weaponLibrary?.() ?? null
-      if (base) this.hitAssets = new ShieldHitAssets(base)
-    }
+    this.makeAssets()
     s.shieldHit = this.hitAssets?.get() ?? null
+    s.shieldEvent = this.eventAt(s)
+    s.health = this.healthAt(s)
+    s.transloc = slot === undefined ? null : this.translocAt(slot, frame, fps)
+    s.translocScreen = slot === undefined ? null : this.screenAt(slot, frame, fps)
+
     // The hits live as long as the generator's impact time runs: its input saturates at 1.
     const gen = s.shieldHit?.gen
     if (gen && slot !== undefined && gen.inverseHitTime > 0) {
@@ -86,5 +157,97 @@ export class BodyFx3d {
       s.impacts = NO_IMPACTS
     }
     return s
+  }
+
+  /**
+   * healthAt: the biped's health pass for `s`, its effect scales the biped functions its attachment
+   * names, fed the shield at the frame as shield_effects_vitality, the camo as active_camouflage and
+   * a living body (body_vitality 1); null with no library entry or a scale A of 0 (the attachment is
+   * off: a full or an empty shield).
+   */
+  private healthAt(s: BodyFxState): HealthPlay | null {
+    const look = this.eventAssets?.health() ?? null
+    if (!look) return null
+    const imports = this.healthImports
+    imports.shield_effects_vitality = s.shield.value
+    imports.active_camouflage = s.equip.camo
+    imports.body_vitality = 1
+    const a = functionValue(look.functions, imports, look.scaleA)
+    if (!(a > 0)) return null
+    this.healthPlay.look = look
+    this.healthPlay.a = a
+    this.healthPlay.b = functionValue(look.functions, imports, look.scaleB)
+    return this.healthPlay
+  }
+
+  /**
+   * eventAt: the shield event `s` plays, the youngest live one of its film ages (the trigger table:
+   * the break when the shield reached 0, the recharge when its rise began, the overshield when its
+   * episode began); null for none.
+   */
+  private eventAt(s: BodyFxState): ShieldEventPlay | null {
+    const assets = this.eventAssets
+    if (!assets) return null
+    let best: ShieldEventPlay | null = null
+    const consider = (name: ShieldEventName, age: number) => {
+      if (age < 0 || (best && best.age <= age)) return
+      const look = assets.get(name)
+      if (!look) return
+      this.play.look = look
+      this.play.age = age
+      if (eventLive(this.play)) best = this.play
+    }
+    consider('break', s.shield.breakAge)
+    consider('recharge', s.shield.rechargeAge)
+    consider('overshield', s.equip.overshieldAge)
+    if (best === null) return null
+    return best
+  }
+
+  /**
+   * translocAt: the translocator's carrier shell on slot `slot` at `frame`, while an anchor of his
+   * lives (`anchorLives`: the active effect's span; its 2 s `idle` event loops, so the shell shows
+   * throughout), null otherwise. Its emitter is the effect's location `replace`, the marker the exe
+   * plays the active effect at on the unit: fx_root, on the feet turned by the heading
+   * (`ownerMarkerOffset`, GLB axes; the rest pose's, not the animated one: INFERRED).
+   */
+  private translocAt(slot: number, frame: number, fps: number): TranslocatorShellPlay | null {
+    const assets = this.translocAssets
+    const look = assets?.get() ?? null
+    const tl = assets?.translocator() ?? null
+    if (!look || !tl || !this.liveAt(slot, frame, fps)) return null
+    const st = this.ctx.slotState(slot, frame)
+    if (!st) return null
+    const [x, y, z] = toThree(st.x, st.y, st.z)
+    const o = tl.ownerMarkerOffset ?? [0, 0, 0]
+    const h = THREE.MathUtils.degToRad(st.h ?? 0)
+    const c = Math.cos(h)
+    const sn = Math.sin(h)
+    // A turn about three's y by the Halo yaw (markerTurn's): GLB x goes to (cos, 0, -sin).
+    this.translocPlay.emitter.set(x + o[0] * c + o[2] * sn, y - this.ctx.originAboveFloor + o[1], z - o[0] * sn + o[2] * c)
+    this.translocPlay.look = look
+    this.translocPlay.gameTime = frame / fps
+    return this.translocPlay
+  }
+
+  /**
+   * screenAt: the translocator's screen effect for slot `slot` at `frame` (drawn over his own view
+   * in first person, `translocatorScreen3d`), while an anchor of his lives, as the shell; null
+   * otherwise.
+   */
+  private screenAt(slot: number, frame: number, fps: number): TranslocatorScreenPlay | null {
+    const look = this.translocAssets?.screen() ?? null
+    if (!look || !this.liveAt(slot, frame, fps)) return null
+    this.screenPlay.look = look
+    this.screenPlay.gameTime = frame / fps
+    return this.screenPlay
+  }
+
+  /** liveAt: does an anchor of slot `slot` live at `frame` (`anchorLives`, read once the library's warmup is known)? */
+  private liveAt(slot: number, frame: number, fps: number): boolean {
+    const tl = this.translocAssets?.translocator() ?? null
+    if (!tl) return false
+    if (!this.lives) this.lives = anchorLives(this.ctx.doc, riftStations(this.ctx.doc), (tl.warmup ?? 0) * fps)
+    return lifeAt(this.lives, slot, frame) !== null
   }
 }

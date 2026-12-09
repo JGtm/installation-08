@@ -58,6 +58,16 @@ func (h serverHandlers) remoteMatches(w http.ResponseWriter, r *http.Request) {
 		}
 		count = n
 	}
+	// start pages back through the history (the page's filter reads further back with it).
+	start := 0
+	if s := r.URL.Query().Get("start"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n > remoteHistoryDepth {
+			writeJSON(w, 400, map[string]string{"error": "invalid start"})
+			return
+		}
+		start = n
+	}
 	gamertag, searched := r.URL.Query().Get("gamertag"), r.URL.Query().Has("gamertag")
 	if searched {
 		gamertag = strings.TrimSpace(gamertag)
@@ -86,16 +96,55 @@ func (h serverHandlers) remoteMatches(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	matches, err := api.Matches(r.Context(), xuid, count)
+	matches, err := api.Matches(r.Context(), xuid, start, count)
 	if err != nil {
 		writeJSON(w, 502, map[string]string{"error": "match history unavailable"})
 		return
 	}
-	writeJSON(w, 200, remoteMatchesWithImages(h.root, matches))
+	writeJSON(w, 200, h.remoteMatchesWithBuilds(remoteMatchesWithImages(h.root, matches)))
 	// The response is out; now fetch the missing map pictures in the background so the
 	// next list request (the page follows up when a row came back without its image)
 	// finds them stored.
 	h.startMapImageDownloads(api, matches)
+}
+
+// remoteHistoryDepth is the furthest back the history route pages (the start offset's
+// ceiling): enough for weeks of play, without letting a request walk a whole career.
+const remoteHistoryDepth = 2000
+
+type remoteMatchRow struct {
+	haloapi.Match
+	MapBuild map[string]mapBuildState `json:"mapBuild"`
+	// ModeName and ModeCategory: the game variant's name split the way a stored match's are
+	// (contextMode: "Ranked:CTF 3 Captures" is "CTF 3 Captures" in "Ranked"), so the list's
+	// mode filter groups a not-stored row with the stored ones.
+	ModeName     string `json:"modeName,omitempty"`
+	ModeCategory string `json:"modeCategory,omitempty"`
+}
+
+func (h serverHandlers) remoteMatchesWithBuilds(matches []haloapi.Match) []remoteMatchRow {
+	// During a match index rebuild the stored marks are left off (ListMatchesNow answers no list)
+	// rather than holding the account's list until the rebuild ends.
+	local, _, _ := h.root.ListMatchesNow()
+	rows := make([]listSummary, len(local))
+	for i := range local {
+		rows[i].Match = local[i]
+	}
+	h.mapBuildStates(rows)
+	out := make([]remoteMatchRow, len(matches))
+	for i, m := range matches {
+		out[i] = remoteMatchRow{Match: m, MapBuild: map[string]mapBuildState{
+			"standard": {State: "missing-or-stale"}, "high": {State: "missing-or-stale"},
+		}}
+		out[i].ModeName, out[i].ModeCategory = contextMode(m.Mode)
+		for _, row := range rows {
+			if m.MapAssetID != "" && m.MapAssetID == row.MapAssetID && m.MapAssetVersion != "" && m.MapAssetVersion != "latest" && m.MapAssetVersion == row.MapAssetVersion {
+				out[i].MapBuild = row.MapBuild
+				break
+			}
+		}
+	}
+	return out
 }
 
 // gamertagValid is a loose check on a searched gamertag before it reaches the service:
@@ -183,6 +232,21 @@ func (h serverHandlers) startFetch(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !store.MatchIDValid(id) {
 		writeJSON(w, 400, map[string]string{"error": "invalid match id"})
+		return
+	}
+	// Nothing is fetched into a store whose matches are being moved out (serve_matchstore.go),
+	// or into a saved folder that is not there.
+	if h.matchStore.moving() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "The matches are being moved to another folder. Fetch again once the app has restarted."})
+		return
+	}
+	if !h.root.Available() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "The match folder is not available. Connect its drive or choose another folder in Match storage."})
+		return
+	}
+	// Nor into a store another install holds (internal/store/storelock.go).
+	if by := h.root.LockedBy(); by != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": by.Reason()})
 		return
 	}
 	j := h.remote
@@ -337,7 +401,23 @@ func newServerHandlers(root *store.Root, web string, jobs *meshjobs.Runner, weap
 		authMu.Lock()
 		defer authMu.Unlock()
 		return apiClient(ctx, root.Dir())
-	}, fetch: fetchMatch}, listCache: newMatchlistCache(), coatingsSetup: &coatingsSetupJob{}, callouts: newCalloutsSource(root.Dir()), poses: newPoseStore(root, &gamePoseSource{})}
+	}, fetch: fetchMatch}, scoreCache: &remoteScoreCache{}, listCache: newMatchlistCacheAt(filepath.Join(root.Dir(), "cache", "matchlist.json")), coatingsSetup: &coatingsSetupJob{}, callouts: newCalloutsSource(root.Dir()), poses: newPoseStore(root, &gamePoseSource{})}
+	h.setup = newSetupTracker(root.Dir())
+	// runServe replaces it with where the store came from (flag, variable, setting or default).
+	h.matchStore = newMatchStoreState(root.Dir(), store.MatchesLocation{Dir: root.MatchesDir(), Source: store.SourceDefault})
+	h.diag = newDiagnostics(root.Dir())
+	h.sampler = newDiagSampler()
+	mapNameOf := func(id string) string {
+		if meta, err := root.MatchMeta(id); err == nil {
+			return meta.MapName
+		}
+		return ""
+	}
+	h.loads = newLoadReports(root.Dir(), h.sampler)
+	h.loads.mapNameOf = mapNameOf
+	h.freezes = newFreezeReports(root.Dir(), h.sampler)
+	h.freezes.mapNameOf = mapNameOf
+	go appSystemInfo() // read the adapters and Windows build once, off the first report's path
 	h.mux = h.buildMux()
 	return h
 }
@@ -351,19 +431,46 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/auth/login", h.runLoginRoute)
 	mux.HandleFunc("POST /api/auth/logout", h.authLogoutRoute)
 	mux.HandleFunc("GET /api/remote/matches", h.remoteMatches)
+	mux.HandleFunc("GET /api/remote/scores", h.remoteScores)
 	mux.HandleFunc("POST /api/matches/{id}/fetch", h.startFetch)
 	mux.HandleFunc("GET /api/matches/{id}/fetch/state", h.fetchState)
+	mux.HandleFunc("POST /api/films/import", h.handleFilmImport)
+	mux.HandleFunc("POST /api/matches/{id}/film/export", h.handleFilmExport)
 	mux.HandleFunc("GET /api/health", h.handleHealth)
+	mux.HandleFunc("GET /api/setup/state", h.handleSetupState)
+	mux.HandleFunc("POST /api/setup/retry", h.handleSetupRetry)
+	mux.HandleFunc("POST /api/setup/client-step", h.handleSetupClientStep)
 	mux.HandleFunc("POST /api/client-log", handleClientLog)
+	mux.HandleFunc("GET /api/halo-settings", h.handleHaloSettings)
+	mux.HandleFunc("POST /api/load-reports/start", h.handleLoadReportStart)
+	mux.HandleFunc("POST /api/load-reports", h.handleLoadReport)
+	mux.HandleFunc("GET /api/load-reports", h.handleLoadReports)
+	mux.HandleFunc("GET /api/load-reports/{id}", h.handleLoadReportByID)
+	mux.HandleFunc("GET /api/diagnostics", h.handleDiagnostics)
+	mux.HandleFunc("PUT /api/diagnostics", h.handleDiagnosticsSet)
+	mux.HandleFunc("GET /api/system", h.handleSystem)
+	mux.HandleFunc("POST /api/freezes/watch", h.handleFreezeWatch)
+	mux.HandleFunc("POST /api/freezes", h.handleFreezes)
+	mux.HandleFunc("GET /api/freezes", h.handleFreezeList)
+	mux.HandleFunc("GET /api/freezes/{id}", h.handleFreezeByID)
 	mux.HandleFunc("GET /api/coatings/status", h.handleCoatingStatus)
 	mux.HandleFunc("GET /api/coatings/setup/state", h.handleCoatingsSetupState)
 	mux.HandleFunc("POST /api/coatings/setup", h.handleCoatingsSetup)
 	mux.HandleFunc("GET /api/matches", h.handleMatches)
+	mux.HandleFunc("GET /api/match-store", h.handleMatchStore)
+	mux.HandleFunc("POST /api/match-store/retry", h.handleMatchStoreRetry)
+	mux.HandleFunc("POST /api/match-store/pick", h.handleMatchStorePick)
+	mux.HandleFunc("POST /api/match-store/use", h.handleMatchStoreUse)
+	mux.HandleFunc("POST /api/match-store/move", h.handleMatchStoreMove)
+	mux.HandleFunc("POST /api/match-store/move/cancel", h.handleMatchStoreMoveCancel)
+	mux.HandleFunc("POST /api/match-store/restart", h.handleMatchStoreRestart)
+	mux.HandleFunc("POST /api/match-store/remove-originals", h.handleMatchStoreRemoveOriginals)
 	mux.HandleFunc("GET /api/matches/{id}/replay", h.handleReplay)
 	mux.HandleFunc("GET /api/matches/{id}/spartans", h.handleMatchSpartans)
 	mux.HandleFunc("GET /api/matches/{id}/context", h.handleContext)
 	mux.HandleFunc("GET /api/matches/{id}/ledger", h.handleLedger)
 	mux.HandleFunc("GET /api/matches/{id}/mesh.glb", h.handleMesh)
+	mux.HandleFunc("GET /api/matches/{id}/mesh/fx/{file}", h.handleMeshEffect)
 	mux.HandleFunc("GET /api/matches/{id}/ambience.ogg", h.handleAmbience)
 	mux.HandleFunc("GET /api/matches/{id}/ambience.json", h.ambienceLayout)
 	mux.HandleFunc("GET /api/matches/{id}/ambience/{file}", h.ambienceTake)
@@ -376,6 +483,7 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/matches/{id}/variant.glb", h.handleVariant)
 	mux.HandleFunc("GET /api/matches/{id}/variant/state", h.handleVariantState)
 	mux.HandleFunc("POST /api/matches/{id}/variant/build", h.handleVariantBuild)
+	mux.HandleFunc("POST /api/matches/{id}/variant/cancel", h.handleVariantCancel)
 	mux.HandleFunc("GET /api/matches/{id}/variant/bvh", h.handleVariantBVH)
 	mux.HandleFunc("PUT /api/matches/{id}/variant/bvh", h.handleVariantBVHPut)
 	mux.HandleFunc("GET /api/matches/{id}/camera-scripts", h.handleCameraScriptList)
@@ -404,11 +512,14 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/announcer/state", h.handleAnnouncerState)
 	mux.HandleFunc("GET /api/builds", h.handleBuilds)
 	mux.HandleFunc("GET /api/update", handleUpdate)
+	mux.HandleFunc("GET /api/update/self", handleSelfUpdate)
+	mux.HandleFunc("POST /api/update/self/apply", handleSelfUpdateApply)
 	mux.HandleFunc("POST /api/announcer/build", h.handleAnnouncerBuild)
 	mux.HandleFunc("GET /static/weapons-assets/halo_infinite/jeu/{file}", h.handleWeaponIconFile)
 	mux.HandleFunc("GET /static/weapons-assets/halo_infinite/hud/{file}", h.handleHudIconFile)
 	mux.HandleFunc("GET /static/ranks/halo_infinite/{file}", h.handleRankIconFile)
 	mux.HandleFunc("GET /api/backdrop/home", h.handleBackdropHome)
+	mux.HandleFunc("GET /api/display-lut/hdr-output", h.handleDisplayLUT)
 	mux.HandleFunc("GET /static/sounds/halo_infinite/{file}", h.handleSoundFile)
 	return mux
 }

@@ -63,6 +63,9 @@ type indexParMotif struct {
 	absents int
 	// tueursEcartes : TUEURS SANS MORT ecartes seuls ([indexParMotif.retenirLesLectures]).
 	tueursEcartes int
+	// deplaces : LOCAL-CHANGE (nit-reticles) — xuids the replication MOVED from one index to another
+	// (one contiguous run per index), kept at their final index (index_motif_deplace.go).
+	deplaces int
 }
 
 // lireIndexParMotif cherche, pour chaque xuid que le FILM nomme, l index de joueur ecrit devant
@@ -80,6 +83,7 @@ func lireIndexParMotif(f *film, slots []types.PlayerSlot, kf *killFeed) indexPar
 	}
 	vus, lectures := grammar.LecturesDuMotifDesXUID(f.src, xuids)
 	out.lectures = lectures
+	out.deplaces = garderLIndexFinalDesDeplaces(f, vus) // LOCAL-CHANGE (nit-reticles): index_motif_deplace.go
 	out.retenirLesLectures(vus, xuids, nomDuXUID, tueursSansMort(slots, kf, nomDuXUID))
 	out.refuserSiElleSeContredit()
 	return out

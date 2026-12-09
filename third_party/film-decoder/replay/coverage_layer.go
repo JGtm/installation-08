@@ -56,6 +56,9 @@ type LayerCoverage struct {
 	// Aim dit d'où vient la direction de chaque tir posé (cf. ShotAimCoverage). Peuplé par le
 	// seul calque des tirs ; nil partout ailleurs.
 	Aim *ShotAimCoverage `json:"aim,omitempty"`
+	// Position says where the position of each shot comes from (cf. ShotPositionCoverage). Shots
+	// layer only; nil elsewhere. LOCAL-CHANGE (infinite-theater-3d, schema 138).
+	Position *ShotPositionCoverage `json:"position,omitempty"`
 }
 
 // Balanced vérifie l'invariant : tout ce qui existait est soit rattaché, soit rejeté sous

@@ -21,6 +21,13 @@ export function normalizeGamertag(input: string): string | null {
   return /^[\p{L}\p{N} #]+$/u.test(gt) ? gt : null
 }
 
+/** The match ID the input names: a bare match GUID, or one inside a pasted link (Halo
+ *  Waypoint, a stats site), lowercased. `null` when it holds none, so it is a gamertag. */
+export function matchIdIn(input: string): string | null {
+  const m = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(input)
+  return m ? m[0].toLowerCase() : null
+}
+
 /** The last searched gamertag, or '' when none is stored or storage is unavailable. */
 export function loadSavedGamertag(): string {
   try {
@@ -40,9 +47,24 @@ export function saveGamertag(gamertag: string | null): void {
   }
 }
 
-/** The caption over the list: whose matches it shows. */
+/** The caption over the list after a gamertag search: whose matches it shows ('' for the
+ *  signed-in player's own list, which needs no caption). */
 export function listCaption(searched: string | null): string {
-  return searched ? `${searched}'s matches` : 'My matches'
+  return searched ? `${searched}'s matches` : ''
+}
+
+/** What the one search field asks for: a match to open (a match ID, bare or in a pasted link),
+ *  a player's matches (a gamertag), or nothing valid. */
+export type SearchIntent =
+  | { kind: 'match'; id: string }
+  | { kind: 'gamertag'; gamertag: string }
+  | { kind: 'invalid' }
+
+export function searchIntent(input: string): SearchIntent {
+  const id = matchIdIn(input)
+  if (id) return { kind: 'match', id }
+  const gamertag = normalizeGamertag(input)
+  return gamertag ? { kind: 'gamertag', gamertag } : { kind: 'invalid' }
 }
 
 /** The rows of a gamertag search: that player's recent matches only, newest first as the

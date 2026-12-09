@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/mapref"
 
@@ -65,18 +66,22 @@ func TestVariantSolidsHoldNoPlayers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invisible, err := mapmesh.ForgeHiddenObjects(catalog)
+	categories, err := mapref.DefaultForgeCategories()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dirs, err := os.ReadDir(filepath.Join(data, "matches"))
+	invisible, err := mapmesh.ForgeHiddenObjects(catalog, categories)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs, err := os.ReadDir(storedMatchesDir(t, data))
 	if err != nil {
 		t.Skip(err)
 	}
 	only := os.Getenv("IT3D_SOLIDS_ONLY")
 	var table []string
 	for _, d := range dirs {
-		dir := filepath.Join(data, "matches", d.Name())
+		dir := filepath.Join(storedMatchesDir(t, data), d.Name())
 		if only != "" && !strings.HasPrefix(d.Name(), only) {
 			continue
 		}
@@ -158,13 +163,11 @@ func loadStoredMatch(t *testing.T, dir string) (storedMatch, bool) {
 		MapModule string `json:"mapModule"`
 		MapName   string `json:"mapName"`
 	}
-	var stats struct {
-		GameVariantName string `json:"gameVariantName"`
-	}
-	if !readJSON(filepath.Join(dir, "match.json"), &meta) || !readJSON(filepath.Join(dir, "stats.json"), &stats) {
+	if !readJSON(filepath.Join(dir, "match.json"), &meta) {
 		return m, false
 	}
-	m.name, m.module, m.mode = meta.MapName, meta.MapModule, stats.GameVariantName
+	m.name, m.module = meta.MapName, meta.MapModule
+	m.mode = build.StoredDeclaredMode(filepath.Join(dir, "stats.json"), filepath.Join(dir, "chunks")).Mode
 	f, err := os.Open(filepath.Join(dir, "replay.json.gz"))
 	if err != nil {
 		return m, false

@@ -111,17 +111,22 @@ export class StandFigure {
   }
 }
 
-/** barrelOf: the two ends of weapon `model` along its X, at the middle of its cross-section. */
+/**
+ * barrelOf: the two ends of weapon `model` along its X, at the middle of its cross-section. Each
+ * part is placed in the model's frame from its own local transforms up to the model, never from
+ * world matrices: the frame's matrix walk leaves a hidden part's world matrix stale
+ * (`updateVisibleMatrices`), so world matrices gave a part left wherever it last showed, and the
+ * cached barrel ran 14 to 20 m, a long team-colored line across the view (Breaker, 2026-11-30).
+ */
 function barrelOf(model: THREE.Object3D): [THREE.Vector3, THREE.Vector3] {
   const known = barrelByModel.get(model)
   if (known) return known
   _box.makeEmpty()
-  const toModel = _matrix.copy(model.matrixWorld).invert()
   model.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
     const local = new THREE.Box3().copy(o.geometry.boundingBox as THREE.Box3)
-    _box.union(local.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toModel, o.matrixWorld)))
+    _box.union(local.applyMatrix4(toModelOf(o, model, _matrix)))
   })
   const c = _box.isEmpty() ? new THREE.Vector3() : _box.getCenter(new THREE.Vector3())
   const ends: [THREE.Vector3, THREE.Vector3] = _box.isEmpty()
@@ -129,4 +134,15 @@ function barrelOf(model: THREE.Object3D): [THREE.Vector3, THREE.Vector3] {
     : [new THREE.Vector3(_box.min.x, c.y, c.z), new THREE.Vector3(_box.max.x, c.y, c.z)]
   barrelByModel.set(model, ends)
   return ends
+}
+
+const _local = new THREE.Matrix4()
+
+/** toModelOf: `o`'s transform into `model`'s frame, composed from local transforms (into `out`). */
+function toModelOf(o: THREE.Object3D, model: THREE.Object3D, out: THREE.Matrix4): THREE.Matrix4 {
+  out.identity()
+  for (let p: THREE.Object3D | null = o; p && p !== model; p = p.parent) {
+    out.premultiply(p.matrixAutoUpdate ? _local.compose(p.position, p.quaternion, p.scale) : p.matrix)
+  }
+  return out
 }

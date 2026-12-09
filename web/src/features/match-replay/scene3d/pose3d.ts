@@ -16,6 +16,7 @@
 import * as THREE from 'three'
 
 import { newClipMix, type ClipMix, type ClipRig } from './clipSample3d'
+import { markRefreshed } from './matrixWalk3d'
 import { aimDirThree } from './tracks3d'
 
 /** The model's facing at rest (measured on the GLB's feet, head and hands). */
@@ -128,7 +129,8 @@ const parentInv = new THREE.Quaternion()
 
 /**
  * poseSpartan poses the copy: heading on the root, mix's clips (or rest), then the pitch added to
- * the torso around the model's right.
+ * the torso around the model's right. The bones' world matrices stay stale until
+ * `refreshSpartanMatrices`.
  */
 export function poseSpartan(rig: SpartanRig, pose: SpartanPose): void {
   rig.root.rotation.set(0, spartanYaw(pose.h), 0)
@@ -143,7 +145,16 @@ export function poseSpartan(rig: SpartanRig, pose: SpartanPose): void {
   rig.clips?.apply(pose.mix ?? REST)
   const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(pose.p, -PITCH_LIMIT, PITCH_LIMIT))
   PITCH_SHARES.forEach(([, share], i) => bendInModel(rig.joints[i], rig.root, pitch * share))
+}
+
+/**
+ * refreshSpartanMatrices pushes `rig`'s bones through to their world matrices (`poseSpartan` alone
+ * leaves them stale): the step `placeBody` runs after the pose.
+ */
+export function refreshSpartanMatrices(rig: SpartanRig): void {
   rig.root.updateMatrixWorld(true)
+  // The frame's walk keeps these bones instead of recomputing them (`matrixWalk3d` markRefreshed).
+  markRefreshed(rig.root)
 }
 
 /**

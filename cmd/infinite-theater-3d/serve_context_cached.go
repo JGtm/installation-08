@@ -25,6 +25,7 @@ type contextMedal struct {
 		Value string `json:"value"`
 	} `json:"description"`
 	DifficultyIndex int `json:"difficultyIndex"`
+	TypeIndex       int `json:"typeIndex"`
 }
 
 // contextMedalDifficulty maps the Waypoint difficultyIndex to LevelUp's labels
@@ -92,6 +93,8 @@ func contextCached(root *store.Root, id string, header contextJSON, rows, events
 	}
 	var cat struct {
 		Medals []contextMedal `json:"Medals"`
+		// The catalog's own type names, indexed by typeIndex (spree, mode, multikill, ...).
+		Types []string `json:"types"`
 	}
 	if json.Unmarshal(raw, &cat) != nil {
 		return
@@ -127,6 +130,12 @@ func contextCached(root *store.Root, id string, header contextJSON, rows, events
 			event["medal_label"] = m.Name.Value
 			event["medal_description"] = m.Description.Value
 			event["medal_image_url"] = fmt.Sprintf("/static/medals/halo_infinite/%d.png", m.ID)
+			// The game's own classification, so a view can pick out the big plays (multikills,
+			// sprees and the two highest tiers, as the game's own team lanes do).
+			event["medal_difficulty"] = contextMedalDifficulty(m.DifficultyIndex)
+			if m.TypeIndex >= 0 && m.TypeIndex < len(cat.Types) {
+				event["medal_type"] = cat.Types[m.TypeIndex]
+			}
 		}
 	}
 }

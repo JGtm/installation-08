@@ -11,14 +11,10 @@
  * No Web Audio here: pure geometry, testable (soundSpatial.test.ts).
  */
 import type { ReplaySoundEvent } from './replaySoundVariants'
+import { attenuationVolumeGain, curveShape, evalWwiseCurve } from './wwiseMath'
 
 /** Distance, in map units, up to which a sound keeps its full level. */
 export const SPATIAL_FULL_RADIUS = 3
-/**
- * Maximum stereo width: a sound fully to one side keeps about 40% of its level in the other
- * ear, like a head between two ears, never a muted channel.
- */
-export const SPATIAL_PAN_WIDTH = 0.5
 /** Distance below which a sound has no side. */
 export const SPATIAL_CENTER_RADIUS = 0.5
 
@@ -45,14 +41,39 @@ export interface SoundSource {
  * -1 silence: CONFIRMED, the stored values land on round dB figures that way). Beyond the last
  * point the curve holds its last value, silence on every curve the game ships for these sounds.
  */
-export type SoundFalloff = ReadonlyArray<readonly [number, number, number]>
+export type SoundFalloff = ReadonlyArray<readonly [number, number, number]> & {
+  /** The curve's Wwise scaling when not 2 (0: dB, interpolated in dB; `attenuationVolumeGain`). */
+  readonly scaling?: number
+  /** The attenuation's game-defined aux send curve (the zone reverb send by distance), when it has one. */
+  readonly gameAux?: SoundFalloff
+}
+
+/** The exported form of a falloff (`soundtags.Falloff`): the dry curve, its game aux curve, their scalings. */
+export interface RawFalloff {
+  volume?: ReadonlyArray<readonly [number, number, number]>
+  volumeScaling?: number
+  gameAux?: ReadonlyArray<readonly [number, number, number]>
+  gameAuxScaling?: number
+}
 
 /**
- * Game distance units per world unit. INFERRED, not measured: the replay is in Halo world units
- * (1 u = 3.048 m) and the engine is taken to hand Wwise its positions unconverted. What argues
- * for it: the far layer of a sniper shot reaches 90 units (274 m in world units, a big team
- * map; 90 m would cut it off mid-map), and a foot step's 12-unit reach stays inside a room's
- * width in meters. Changing this one constant rescales every falloff.
+ * falloffFrom — the dry curve of an exported falloff as the viewer carries it: its scaling and its
+ * game aux send curve ride on the points (`SoundFalloff`). `undefined` without a dry curve.
+ */
+export function falloffFrom(raw: RawFalloff | undefined): SoundFalloff | undefined {
+  if (!raw?.volume?.length) return undefined
+  const out: SoundFalloff = Object.assign([...raw.volume], {
+    ...(typeof raw.volumeScaling === 'number' ? { scaling: raw.volumeScaling } : {}),
+    ...(raw.gameAux?.length ? { gameAux: Object.assign([...raw.gameAux], typeof raw.gameAuxScaling === 'number' ? { scaling: raw.gameAuxScaling } : {}) } : {}),
+  })
+  return out
+}
+
+/**
+ * Game distance units per world unit: 1. CONFIRMED (wwise-runtime-math.md section 6, exe
+ * `0x1419ae450`): Wwise's distance is the 3D Euclidean distance between emitter and listener
+ * divided by both scaling factors, 1.0 in Halo, and the engine hands Wwise world units
+ * (sound-play-path.md). Changing this one constant rescales every falloff.
  */
 export const FALLOFF_UNITS_PER_WORLD_UNIT = 1
 
@@ -62,51 +83,63 @@ export const FALLOFF_UNITS_PER_WORLD_UNIT = 1
  */
 export const INAUDIBLE_LEVEL = 1e-4
 
-/**
- * shapeOf — the eased position along a curve segment, for Wwise's curve shapes
- * (AkCurveInterpolation). Linear and constant are exact; the curved shapes are the usual forms
- * of their names, INFERRED (the game's segments are mostly linear, constant and sine).
- */
-function shapeOf(interp: number, t: number): number {
-  switch (interp) {
-    case 0: return 1 - (1 - t) ** 3 // log3
-    case 1: return Math.sin((t * Math.PI) / 2) // sine
-    case 2: return 1 - (1 - t) ** 2 // log1
-    case 3: return 0.5 + Math.asin(2 * t - 1) / Math.PI // inverted S-curve
-    case 5: return (1 - Math.cos(Math.PI * t)) / 2 // S-curve
-    case 6: return t * t // exp1
-    case 7: return 1 - Math.cos((t * Math.PI) / 2) // reciprocal sine
-    case 8: return t ** 3 // exp3
-    case 9: return 0 // constant: the segment holds its first value
-    default: return t // 4, linear
-  }
-}
+/** shapeOf — Wwise's curve segment shape: `wwiseMath.curveShape` (the exe's, CONFIRMED). */
+export const shapeOf = curveShape
 
-/** falloffGain — the linear gain of a falloff at a distance in world units. */
+/**
+ * falloffGain — the linear gain of a falloff (an attenuation's dry volume curve, scaling 2: the
+ * only one the build exports) at a distance in world units: the curve read in the stored domain,
+ * then the attenuation volume law (`attenuationVolumeGain`: gain 1 + y, CONFIRMED exe loader). The
+ * RTPC law (`dbCurveGain`) is not this one. Under the voice threshold the gain is 0.
+ */
 export function falloffGain(curve: SoundFalloff, distance: number): number {
   if (curve.length === 0) return 1
-  const d = distance * FALLOFF_UNITS_PER_WORLD_UNIT
-  let v: number
-  if (d <= curve[0][0]) {
-    v = curve[0][1]
-  } else if (d >= curve[curve.length - 1][0]) {
-    v = curve[curve.length - 1][1]
-  } else {
-    let i = 0
-    while (curve[i + 1][0] < d) i++
-    const [x0, y0, interp] = curve[i]
-    const [x1, y1] = curve[i + 1]
-    const t = x1 > x0 ? (d - x0) / (x1 - x0) : 1
-    v = y0 + (y1 - y0) * shapeOf(interp, t)
-  }
-  const gain = Math.min(Math.max(1 + v, 0), 1)
+  const gain = attenuationVolumeGain(curveValueAt(curve, distance), curve.scaling ?? 2)
   return gain < INAUDIBLE_LEVEL ? 0 : gain
 }
 
-/** The placement of a voice: `gain` in ]0, 1], `pan` in [-1, 1], positive to the RIGHT. */
+/**
+ * gameAuxGain — the linear gain of a falloff's game-defined aux send curve at a distance: the same
+ * evaluator and laws as the dry curve (Library wwise-runtime-math.md section 6, exe `0x1419ad940`
+ * evaluates dry, game aux and user aux at the same distance). 1 when the attenuation drives no game
+ * aux curve, or the sound has no falloff (not attenuated).
+ */
+export function gameAuxGain(curve: SoundFalloff | undefined, distance: number): number {
+  return curve?.gameAux ? falloffGain(curve.gameAux, distance) : 1
+}
+
+/**
+ * curveValueAt — an attenuation curve's STORED value at a distance in world units (`evalWwiseCurve`:
+ * each segment's own shape, the end values hold outside the points). A curve with no point reads 0.
+ */
+export function curveValueAt(curve: SoundFalloff, distance: number): number {
+  return evalWwiseCurve(curve, distance * FALLOFF_UNITS_PER_WORLD_UNIT)
+}
+
+/**
+ * falloffReach — the distance, in world units, up to which a falloff still sounds: the first
+ * point at which `falloffGain` goes to 0 (the first with a linear amplitude under the inaudible
+ * threshold). Infinity when the curve never reaches silence: the sound has no reach, and nothing
+ * may be judged by a distance from it.
+ */
+export function falloffReach(curve: SoundFalloff): number {
+  if (curve.length === 0) return Infinity
+  for (const [d] of curve) {
+    if (falloffGain(curve, d / FALLOFF_UNITS_PER_WORLD_UNIT) <= 0) return d / FALLOFF_UNITS_PER_WORLD_UNIT
+  }
+  return Infinity
+}
+
+/** The placement of a voice: `gain` a linear gain (1 is full), `pan` the bearing's LATERAL component
+ * in [-1, 1] (sine of the azimuth, positive to the RIGHT), `ahead` its forward component (cosine,
+ * negative behind; absent: in front). The pan law that turns these into per-side gains is the
+ * game's (`panLaw.ts`), not this module's.
+ * `aux`: the game aux send curve's gain at the same distance (`gameAuxGain`), when it differs from 1. */
 export interface SoundPlacement {
   gain: number
   pan: number
+  ahead?: number
+  aux?: number
 }
 
 const CENTERED: SoundPlacement = { gain: 1, pan: 0 }
@@ -116,24 +149,42 @@ const CENTERED: SoundPlacement = { gain: 1, pan: 0 }
  * sounds full and centered. Otherwise the level follows the sound's own falloff when it has one
  * (`falloffGain`, over the 3D distance when both ends have a height), and else decays inversely
  * with the horizontal distance beyond SPATIAL_FULL_RADIUS, without a floor. The side is the sine
- * of the horizontal bearing.
+ * of the horizontal bearing. `maxRadius`: the game's own per-sound cut (`FootstepManifest.maxRadius`,
+ * `snd!` +0x1c) — past it the sound is silent whatever the falloff says. It is the ENGINE's gate,
+ * apart from Wwise's curves (which hold their last value, no cutoff): the voice stores Max Radius
+ * with its category's "Cull By Max Radius" bit (CONFIRMED, Library `sound-play-path.md`, exe
+ * `0x140878f3c`); the distance compare itself is INFERRED there. The distance is full 3D Euclidean
+ * when both ends have a height (exe `0x1419ae450`, scale 1.0).
  */
-export function spatialOf(listener: SoundListener, source: SoundSource, own: boolean, falloff?: SoundFalloff): SoundPlacement {
+export function spatialOf(
+  listener: SoundListener,
+  source: SoundSource,
+  own: boolean,
+  falloff?: SoundFalloff,
+  maxRadius?: number,
+): SoundPlacement {
   if (own) return CENTERED
   const dx = source.x - listener.x
   const dy = source.y - listener.y
   const d = Math.hypot(dx, dy)
+  const dz = source.z !== undefined && listener.z !== undefined ? source.z - listener.z : 0
   let gain: number
-  if (falloff) {
-    const dz = source.z !== undefined && listener.z !== undefined ? source.z - listener.z : 0
+  let aux = 1
+  if (maxRadius !== undefined && maxRadius > 0 && Math.hypot(d, dz) > maxRadius) {
+    gain = 0
+    aux = 0
+  } else if (falloff) {
     gain = falloffGain(falloff, Math.hypot(d, dz))
+    aux = gameAuxGain(falloff, Math.hypot(d, dz))
   } else {
     gain = d <= SPATIAL_FULL_RADIUS ? 1 : SPATIAL_FULL_RADIUS / d
   }
-  if (d <= SPATIAL_CENTER_RADIUS) return { gain, pan: 0 }
+  const withAux = aux === 1 ? {} : { aux }
+  if (d <= SPATIAL_CENTER_RADIUS) return { gain, pan: 0, ...withAux }
   const h = (listener.heading * Math.PI) / 180
   const side = (dx * Math.sin(h) - dy * Math.cos(h)) / d
-  return { gain, pan: side * SPATIAL_PAN_WIDTH }
+  const ahead = (dx * Math.cos(h) + dy * Math.sin(h)) / d
+  return { gain, pan: side, ahead, ...withAux }
 }
 
 /**
@@ -145,11 +196,11 @@ export function spatialOf(listener: SoundListener, source: SoundSource, own: boo
  */
 export function placeOf(
   listener: SoundListener | null,
-  event: Pick<ReplaySoundEvent, 'at' | 'falloff'>,
+  event: Pick<ReplaySoundEvent, 'at' | 'falloff' | 'maxRadius'>,
 ): SoundPlacement | undefined {
   if (!event.at) return undefined
   if (!listener) return event.falloff ? SILENT : undefined
-  return spatialOf(listener, event.at, false, event.falloff)
+  return spatialOf(listener, event.at, false, event.falloff, event.maxRadius)
 }
 
-const SILENT: SoundPlacement = { gain: 0, pan: 0 }
+const SILENT: SoundPlacement = { gain: 0, pan: 0, aux: 0 }

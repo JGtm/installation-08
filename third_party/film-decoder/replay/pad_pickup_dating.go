@@ -221,6 +221,37 @@ func (d *datationDesSocles) poser(i, c int) {
 	}
 }
 
+// daterLesCandidats (LOCAL-CHANGE (infinite-theater-3d)) dates the pad candidates' completed
+// occupations (`PadCandidatePicks`, `Pad` an index into `cands`) with the same two phases, AFTER
+// the pads' own dating, on the native pickups that dating left free. The server promotes the
+// candidates the map confirms into pads and serves these rows in `padPickups`; undated, the viewer
+// kept a promoted pad's taken weapon drawn until its window closed (deb8c6b1: the S7 Sniper and
+// Repulsor pads, taken at frames 2449 and 3030).
+//
+// The pads go first and keep priority: a native pickup a pad occupation was dated by is never
+// offered to a candidate (one pickup dates at most one occupation), and a candidate never makes a
+// pad's window ambiguous, so the pads' dating and `coverage.padDating` are exactly what they were.
+// It runs at build time because the microsecond fields the dating compares on are not published.
+// Modifies `picks` in place and returns the candidates' own counters (logged, not published).
+func (d *datationDesSocles) daterLesCandidats(cands []WeaponPad, picks []PadPickup, localiser localiserRamasseur) PadDatingStats {
+	if len(picks) == 0 {
+		return PadDatingStats{}
+	}
+	pris := map[int]bool{}
+	for _, c := range d.retenu {
+		if c >= 0 {
+			pris[c] = true
+		}
+	}
+	libres := make([]Pickup, 0, len(d.pickups))
+	for j, p := range d.pickups {
+		if !pris[j] {
+			libres = append(libres, p)
+		}
+	}
+	return lireLesOccupations(cands, picks, libres).trancherParLeCycle(localiser)
+}
+
 // candidatNonDate : la valeur retenue pour une occupation qui ne sera pas datée.
 const candidatNonDate = -1
 

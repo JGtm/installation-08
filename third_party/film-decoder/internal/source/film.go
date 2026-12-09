@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 
 	"github.com/JGtm/halo-infinite-film-decoder/types"
@@ -45,6 +46,31 @@ type Film struct {
 	all    []types.Packet // tous les paquets, ordre chunk PUIS index
 	bounds [][2]int       // par indice de chunk : [debut, fin) dans all
 	meta   []types.ChunkMeta
+	keys   []ChunkKey // LOCAL-CHANGE (infinite-theater-3d): per chunk content key, see ChunkKey
+}
+
+// LOCAL-CHANGE (infinite-theater-3d): ChunkKey names a chunk by its decompressed content (length
+// plus a 64-bit hash), so a per-chunk scan can be kept across decodes of a growing film (the live
+// follower rebuilds the whole film at every update; a closed chunk never changes, and a
+// changed chunk gets a new key).
+type ChunkKey struct {
+	Len  int
+	Hash uint64
+}
+
+// chunkKeySeed is the process's hash seed: keys compare only inside one process.
+var chunkKeySeed = maphash.MakeSeed()
+
+// KeyOfBytes returns the content key of any byte slice (a packet payload), as ChunkKey does for a
+// chunk.
+func KeyOfBytes(b []byte) ChunkKey { return ChunkKey{Len: len(b), Hash: maphash.Bytes(chunkKeySeed, b)} }
+
+// ChunkKey returns the content key of chunk `i` (the zero key out of bounds).
+func (f *Film) ChunkKey(i int) ChunkKey {
+	if i < 0 || i >= len(f.keys) {
+		return ChunkKey{}
+	}
+	return f.keys[i]
 }
 
 // NumChunks : nombre de chunks du film.
@@ -109,7 +135,7 @@ func Load(src Source, meta []types.ChunkMeta) (*Film, error) {
 	if n <= 0 {
 		return nil, errNoChunk
 	}
-	f := &Film{chunks: make([][]byte, n), bounds: make([][2]int, n)}
+	f := &Film{chunks: make([][]byte, n), bounds: make([][2]int, n), keys: make([]ChunkKey, n)}
 	for ch := range n {
 		raw, err := src.Chunk(ch)
 		if err != nil {
@@ -117,6 +143,7 @@ func Load(src Source, meta []types.ChunkMeta) (*Film, error) {
 		}
 		d := inflate(raw)
 		f.chunks[ch] = d
+		f.keys[ch] = ChunkKey{Len: len(d), Hash: maphash.Bytes(chunkKeySeed, d)} // LOCAL-CHANGE (infinite-theater-3d)
 		start := len(f.all)
 		f.all = appendPackets(f.all, d, ch)
 		f.bounds[ch] = [2]int{start, len(f.all)}

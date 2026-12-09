@@ -18,9 +18,9 @@
 .bc-backdrop::after { content: ''; position: absolute; inset: 0;
   background:
     repeating-linear-gradient(0deg, rgba(0,0,0,0.14) 0 1px, transparent 1px 3px),
-    radial-gradient(ellipse at 55% 45%, transparent 35%, rgba(3,6,10,0.7) 100%),
-    linear-gradient(90deg, rgba(5,8,13,0.7), rgba(5,8,13,0.1) 45%),
-    linear-gradient(180deg, rgba(8,16,26,0.5), rgba(5,8,13,0.05) 25%, rgba(5,8,13,0.8)); }
+    radial-gradient(ellipse at 55% 45%, transparent 35%, color-mix(in srgb, var(--studio-abyss) 70%, transparent) 100%),
+    linear-gradient(90deg, color-mix(in srgb, var(--studio-950) 70%, transparent), color-mix(in srgb, var(--studio-950) 10%, transparent) 45%),
+    linear-gradient(180deg, color-mix(in srgb, var(--studio-900) 50%, transparent), color-mix(in srgb, var(--studio-950) 5%, transparent) 25%, color-mix(in srgb, var(--studio-950) 80%, transparent)); }
 
 /* Optimize banner (OptimizeBanner.tsx): a thin bar fixed
  * above everything while the server's startup builds run. `.bc-has-optimize-bar` on <body>
@@ -28,7 +28,7 @@
  * never covers the replay viewer's minimap/camera-view corner or any top-bar control — those
  * stay inside their own frame and move down with it. */
 .bc-optimize-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; height: var(--optimize-bar-height);
-  background: rgba(5,8,13,0.92); border-bottom: 1px solid var(--air-deep); overflow: hidden; }
+  background: color-mix(in srgb, var(--studio-950) 92%, transparent); border-bottom: 1px solid var(--air-deep); overflow: hidden; }
 .bc-optimize-fill { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, var(--air-deep), var(--air));
   transition: width 400ms ease; opacity: 0.55; }
 .bc-optimize-text { position: relative; height: 100%; display: flex; align-items: center; gap: 14px; padding: 0 16px;
@@ -41,6 +41,11 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* Page frame. */
 .bc-stage { position: fixed; inset: 0; z-index: 1; display: grid; grid-template-rows: auto 1fr auto; }
 .bc-view { display: grid; min-height: 0; padding: 28px 36px 8px; animation: bc-wipe 260ms ease-out; }
+/* Small windows: if the desk is still taller than the viewport after the home-screen fixes
+ * below, scroll rather than overlap or clip. */
+@media (max-width: 1366px), (max-height: 820px) {
+  .bc-view { overflow-y: auto; }
+}
 @keyframes bc-wipe { from { opacity: 0; clip-path: polygon(0 0, 0 0, -8% 100%, 0 100%); } to { opacity: 1; clip-path: polygon(0 0, 110% 0, 100% 100%, 0 100%); } }
 
 /* Top bar */
@@ -54,7 +59,10 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* The header's build indicator (BuildActivity): it shrinks before the title or the account
  * control would move; narrower, the queue count goes, then the label shortens. */
 .bc-builds { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; font-family: var(--display); font-size: 12px;
-  letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-dim); white-space: nowrap; cursor: default; }
+  position: relative; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-dim); white-space: nowrap; }
+.bc-builds-trigger { display: flex; align-items: center; gap: 8px; min-width: 0; color: inherit; }
+.bc-builds-menu { position: absolute; top: 100%; right: 0; z-index: 10; background: var(--studio-800); padding: 12px; min-width: 220px; }
+.bc-builds-menu > div { display: flex; justify-content: space-between; gap: 16px; padding: 5px; }
 .bc-topbar > .bc-mark, .bc-topbar > .bc-signin, .bc-topbar > .bc-who { flex: none; }
 .bc-builds-full { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .bc-builds-short { display: none; }
@@ -67,13 +75,13 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-signin { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.18em; text-transform: uppercase; font-size: 12px;
   font-weight: 700; padding: 6px 18px 5px; color: var(--air); border: 1px solid var(--air-deep);
   clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
-.bc-rule { height: 1px; margin: 0 36px; background: linear-gradient(90deg, var(--air) 0, rgba(111,211,255,0.25) 22%, rgba(255,255,255,0.08) 100%); }
+.bc-rule { height: 1px; margin: 0 36px; background: linear-gradient(90deg, var(--air) 0, color-mix(in srgb, var(--air) 25%, transparent) 22%, rgba(255,255,255,0.08) 100%); }
 
 /* Ticker */
 /* Three columns: the left stays empty (the home's credits corner), status items in the center,
  * key hints on the right. */
 .bc-ticker { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 10px 36px; font-size: 12px; color: var(--ink-dim);
-  background: linear-gradient(180deg, transparent, rgba(3,6,10,0.7)); font-family: var(--display); letter-spacing: 0.14em; text-transform: uppercase; }
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--studio-abyss) 70%, transparent)); font-family: var(--display); letter-spacing: 0.14em; text-transform: uppercase; }
 .bc-ticker-items { grid-column: 2; display: flex; align-items: center; gap: 28px; }
 .bc-ticker .bc-keys { grid-column: 3; justify-self: end; display: flex; gap: 18px; }
 .bc-key { display: inline-block; min-width: 22px; padding: 1px 6px; margin-right: 6px; border: 1px solid var(--ink-faint); border-radius: 3px; color: var(--ink); text-align: center; font-size: 11px; }
@@ -88,19 +96,25 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding-right: 10px;
   scrollbar-width: thin; scrollbar-color: var(--studio-700) transparent; }
 .bc-row { position: relative; display: grid; align-items: center; text-align: left; width: 100%;
-  padding: 12px 22px 12px 26px; background: linear-gradient(90deg, rgba(17,26,38,0.82), rgba(17,26,38,0.45));
+  padding: 12px 22px 12px 26px; background: linear-gradient(90deg, color-mix(in srgb, var(--studio-800) 82%, transparent), color-mix(in srgb, var(--studio-800) 45%, transparent));
   clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
   border-left: 3px solid transparent; transition: background 120ms, transform 120ms, border-color 120ms; }
 .bc-row .bc-name { font-family: var(--display); font-stretch: 75%; font-size: 19px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .bc-row .bc-sub { font-size: 12px; color: var(--ink-dim); letter-spacing: 0.06em; margin-top: 2px; }
-.bc-row.bc-focus { background: linear-gradient(90deg, rgba(111,211,255,0.95), rgba(111,211,255,0.62)); color: #04121c; border-left-color: #fff; transform: translateX(8px); }
-.bc-row.bc-focus .bc-sub { color: #0b2c40; }
+.bc-row.bc-focus { background: linear-gradient(90deg, color-mix(in srgb, var(--air) 95%, transparent), color-mix(in srgb, var(--air) 62%, transparent)); color: var(--air-ink); border-left-color: #fff; transform: translateX(8px); }
+.bc-row.bc-focus .bc-sub { color: var(--air-ink-soft); }
+/* A match whose map is not built: its text greyed out (its Fetch/Cancel stay readable), and no
+   blue focus, since it cannot be opened. */
+.bc-row.bc-unavailable .bc-name, .bc-row.bc-unavailable .bc-sub { opacity: 0.4; }
+.bc-row.bc-unavailable.bc-focus { background: linear-gradient(90deg, rgba(150,160,170,0.55), rgba(150,160,170,0.3)); color: var(--ink); }
+.bc-row.bc-unavailable.bc-focus .bc-sub { color: var(--ink-dim); }
+.bc-row button { cursor: pointer; }
 
 /* Plates */
-.bc-plate { position: relative; background: linear-gradient(135deg, rgba(10,16,24,0.92), rgba(17,26,38,0.78)); padding: 18px 26px 18px 22px;
+.bc-plate { position: relative; background: linear-gradient(135deg, color-mix(in srgb, var(--studio-900) 92%, transparent), color-mix(in srgb, var(--studio-800) 78%, transparent)); padding: 18px 26px 18px 22px;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--slant)), calc(100% - var(--slant)) 100%, 0 100%); border-left: 3px solid var(--air); }
 .bc-shot { position: relative; aspect-ratio: 16 / 9; background: var(--studio-800) center / cover no-repeat;
-  clip-path: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%, 0 var(--slant)); box-shadow: 0 0 0 1px rgba(111,211,255,0.25) inset; }
+  clip-path: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%, 0 var(--slant)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--air) 25%, transparent) inset; }
 .bc-shot::before, .bc-shot::after { content: ''; position: absolute; width: 26px; height: 26px; border: 2px solid var(--air); }
 .bc-shot::before { right: 10px; top: 10px; border-left: 0; border-bottom: 0; }
 .bc-shot::after { right: 10px; bottom: 10px; border-left: 0; border-top: 0; }
@@ -117,19 +131,23 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * cropped by the box's aspect ratio, then the name and tagline as text. Text sizes are in
  * container units so they scale with the mark exactly as the image did and never overflow. */
 .bc-wordmark {
-  /* The kept image height in source pixels (of 724): the ring and spire end at y 463 and the
-     lettering starts at y 482. Adjust this one value to move the crop. */
+  /* The kept image height in source pixels (of 724): the ring and spire end near y 465.
+     Adjust this one value to move the crop. */
   --bc-wordmark-ring-height: 468;
   container-type: inline-size; text-align: center; }
 .bc-wordmark-ring { width: 100%; aspect-ratio: 2172 / var(--bc-wordmark-ring-height); overflow: hidden; }
 .bc-wordmark-ring img { display: block; width: 100%; height: auto; }
-.bc-wordmark-name { margin-top: 1.6cqi; padding-left: 0.42em; font-family: var(--display); font-weight: 600; font-size: 11cqi;
-  line-height: 1; letter-spacing: 0.42em; text-transform: uppercase; white-space: nowrap; color: var(--ink); }
+/* The tracking adds a space after the last letter; an equal left padding balances it so the
+ * letters sit optically centered. Letters plus both spaces must fit the box: at 11cqi they ran
+ * 6px over (495 in 489), so the name is 10.7cqi (about 482 in 489). */
+.bc-wordmark-name { --bc-wordmark-track: 0.42em; margin-top: 1.6cqi; padding-left: var(--bc-wordmark-track); font-family: var(--display); font-weight: 600; font-size: 10.7cqi;
+  line-height: 1; letter-spacing: var(--bc-wordmark-track); text-transform: uppercase; white-space: nowrap; color: var(--ink); }
+/* The rule and the tagline dots take the menu's gold (--air: "Main menu", the top bar's "SIGHT"). */
 .bc-wordmark-rule { width: 72%; height: 1px; margin: 2.2cqi auto 0;
-  background: linear-gradient(90deg, transparent, var(--air-hot) 30%, var(--air-hot) 70%, transparent); }
+  background: linear-gradient(90deg, transparent, var(--air) 30%, var(--air) 70%, transparent); }
 .bc-wordmark-tagline { margin-top: 2cqi; padding-left: 0.32em; font-family: var(--display); font-size: clamp(8px, 2.9cqi, 40px);
   letter-spacing: 0.32em; text-transform: uppercase; white-space: nowrap; color: var(--ink-dim); }
-.bc-wordmark-dot { color: var(--air-hot); }
+.bc-wordmark-dot { color: var(--air); }
 .bc-home .bc-row .bc-name { font-size: 26px; }
 .bc-home .bc-row .bc-sub { font-size: 13px; }
 .bc-home .bc-feature { display: flex; flex-direction: column; align-items: flex-start; justify-self: end; width: min(100%, 118vh); }
@@ -147,7 +165,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
    DOM order (field, photo, shade) gives the layering; the ring sits right of center. */
 .bc-ring-img { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; object-fit: cover; object-position: 70% 50%; pointer-events: none; }
 /* Readability shade over the menu side, kept above the photo. */
-.bc-ring-shade { position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(to right, rgba(4, 7, 12, 0.82) 0%, rgba(4, 7, 12, 0.3) 45%, rgba(4, 7, 12, 0.15) 100%); }
+.bc-ring-shade { position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(to right, color-mix(in srgb, var(--studio-abyss) 82%, transparent) 0%, color-mix(in srgb, var(--studio-abyss) 30%, transparent) 45%, color-mix(in srgb, var(--studio-abyss) 15%, transparent) 100%); }
 /* Signed out: the home is one sign-in plate, centered across the desk. */
 .bc-home .bc-home-signin { grid-column: 1 / -1; justify-self: center; width: min(100%, 640px); }
 .bc-home-signin-text { margin: 12px 0 0; font-size: 15px; line-height: 1.5; color: var(--ink-dim); max-width: 46ch; }
@@ -159,38 +177,48 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * it never moves the menu or the featured card. Project links in the menu's display type,
  * authors in the rows' sub-line type. */
 .bc-home-credits { position: fixed; left: 36px; bottom: 10px; z-index: 2; }
+/* Small windows (confirmed at 1280x720): the desk's centered content can run taller than the
+ * viewport, pushing menu rows down into the fixed credits corner, and the logo's own column
+ * can end up too narrow for the wordmark. Anchor the desk to the top, shrink the logo to a
+ * size that always fits its column, and drop the credits out of their fixed corner into the
+ * normal flow below the menu so the two can never overlap. 1936x1293 is above both thresholds
+ * and keeps its current layout untouched. */
+@media (max-width: 1366px), (max-height: 820px) {
+  .bc-home { align-items: start; }
+  .bc-home-logo { width: 72%; margin: 0 0 2vh; }
+  .bc-home-credits { position: static; grid-column: 1 / -1; margin: 18px 0 0; }
+}
 .bc-home-credits .bc-eyebrow { font-size: 11px; margin-bottom: 6px; }
 .bc-credits-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto auto; gap: 2px 14px; justify-content: start; align-items: baseline; }
 .bc-credits-list li { display: contents; }
 .bc-credit-project { font-family: var(--display); font-stretch: 75%; font-size: 14px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); text-decoration: none; transition: color 120ms; }
 .bc-credit-author { font-size: 12px; letter-spacing: 0.06em; color: var(--ink-dim); }
 .bc-credits-more { display: inline-block; margin-top: 6px; font-family: var(--display); font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--ink-faint); text-decoration: none; transition: color 120ms; }
-.bc-credits-maker { display: block; margin-top: 10px; font-size: 12px; letter-spacing: 0.06em; color: var(--ink-dim); text-decoration: none; transition: color 120ms; }
-.bc-credit-project:hover, .bc-credit-project:focus-visible, .bc-credits-more:hover, .bc-credits-more:focus-visible, .bc-credits-maker:hover, .bc-credits-maker:focus-visible { color: var(--air); }
+.bc-credits-title { font-family: var(--display); font-stretch: 75%; font-size: 17px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); }
+.bc-credits-maker { display: block; margin-bottom: 10px; font-size: 13px; letter-spacing: 0.06em; color: var(--ink); text-decoration: none; transition: color 120ms; }
+.bc-credits-thanks { margin: 6px 0 0; max-width: 240px; font-size: 12px; line-height: 1.4; letter-spacing: 0.04em; color: var(--ink-dim); }
+.bc-credits-thanks a { color: var(--ink-dim); text-decoration: none; transition: color 120ms; }
+.bc-credit-project:hover, .bc-credit-project:focus-visible, .bc-credits-more:hover, .bc-credits-more:focus-visible, .bc-credits-maker:hover, .bc-credits-maker:focus-visible, .bc-credits-thanks a:hover, .bc-credits-thanks a:focus-visible { color: var(--air); }
 .bc-progress { height: 8px; margin-top: 14px; background: var(--studio-700); clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 100%, 0 100%); }
 .bc-progress-fill { height: 100%; background: linear-gradient(90deg, var(--air-deep), var(--air)); transition: width 400ms ease; }
 .bc-firstrun-step { margin-top: 10px; font-family: var(--display); font-stretch: 75%; font-size: 17px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .bc-firstrun-error { margin-top: 8px; font-size: 13px; color: var(--loss); }
 .bc-firstrun-note { margin-top: 6px; font-size: 13px; color: var(--ink-dim); letter-spacing: 0.04em; }
 .bc-cta { display: inline-flex; align-items: center; gap: 10px; margin-top: 16px; padding: 9px 26px 8px 18px; font-family: var(--display); font-stretch: 75%; font-weight: 700;
-  letter-spacing: 0.2em; text-transform: uppercase; background: var(--air); color: #04121c; clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%); }
+  letter-spacing: 0.2em; text-transform: uppercase; background: var(--air); color: var(--air-ink); clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%); }
 
-/* Match select: list on the left, the focused row's image and plate on the right. */
-.bc-select { display: grid; height: 100%; min-height: 0; grid-template-columns: minmax(400px, 34vw) 1fr;
-  grid-template-rows: auto minmax(0, 1fr); gap: 16px 3.5vw; }
-/* The head sits on the page's own two columns: the title with the texture switch right-aligned
- * over the Search button in the list column, the filter tabs and Sign out over the image. */
-.bc-select-head { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: end; }
-.bc-select-headline { display: flex; align-items: end; justify-content: space-between; gap: 16px; }
-.bc-select-headtabs { display: flex; align-items: end; gap: 28px; }
-.bc-select-head .bc-title { font-size: 40px; }
-.bc-tabs { display: flex; gap: 4px; margin-left: auto; }
+/* Match library: the left column (title, search, tabs, filters, list) and the preview on the
+ * right. The texture switch, gamertag and Sign out sit in the top bar, Import film in the
+ * bottom bar's left corner. */
+.bc-select { display: grid; height: 100%; min-height: 0; grid-template-columns: minmax(400px, 34vw) 1fr; gap: 16px 3.5vw; }
+.bc-lib-left { display: grid; min-height: 0; grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 14px; }
+.bc-lib-left .bc-title { font-size: 44px; margin: 0; }
+.bc-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--studio-700); }
 .bc-tab { font-family: var(--display); font-stretch: 75%; font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase;
-  padding: 6px 16px 5px; color: var(--ink-dim); border-bottom: 2px solid transparent; cursor: pointer; }
+  padding: 6px 22px 7px; margin-bottom: -1px; color: var(--ink-dim); border-bottom: 2px solid transparent; cursor: pointer; }
 .bc-tab.on { color: var(--ink); border-bottom-color: var(--air); }
-/* The match select head's texture-quality switch (TextureQualityToggle): a small label, then a
- * two-way segmented control (not tabs: it is a setting, not a list filter). */
-.bc-quality { display: flex; align-items: center; gap: 10px; flex: none; }
+/* The texture-quality switch (TextureQualityToggle): a small label, then a two-way segmented
+ * control (not tabs: it is a setting, not a list filter). */.bc-quality { display: flex; align-items: center; gap: 10px; flex: none; }
 .bc-quality-label { font-family: var(--display); letter-spacing: 0.12em; font-size: 13px; color: var(--ink-dim); text-transform: uppercase; }
 .bc-seg { display: inline-flex; border: 1px solid var(--studio-700); }
 .bc-seg-opt { font-family: var(--display); font-stretch: 75%; font-weight: 700; font-size: 12px; letter-spacing: 0.16em;
@@ -198,7 +226,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   transition: color 120ms, background-color 120ms; }
 .bc-seg-opt + .bc-seg-opt { border-left: 1px solid var(--studio-700); }
 .bc-seg-opt.on { color: var(--studio-950); background: var(--air); }
-.bc-seg-opt:not(.on):hover, .bc-seg-opt:focus-visible { color: var(--ink); background-color: rgba(111,211,255,0.12); outline: none; }
+.bc-seg-opt:not(.on):hover, .bc-seg-opt:focus-visible { color: var(--ink); background-color: color-mix(in srgb, var(--air) 12%, transparent); outline: none; }
 .bc-signout { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.18em; text-transform: uppercase; font-size: 12px;
   font-weight: 700; padding: 6px 18px 5px; color: var(--ink-dim); border: 1px solid var(--studio-700);
   clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
@@ -209,20 +237,42 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * the caption naming whose matches the list shows. */
 .bc-gt-search { display: flex; align-items: stretch; gap: 8px; }
 .bc-gt-field { position: relative; flex: 1; min-width: 0; display: flex; }
-.bc-gt-input { flex: 1; min-width: 0; padding: 7px 34px 6px 14px; font-family: var(--display); font-size: 14px; letter-spacing: 0.08em;
-  color: var(--ink); background: rgba(10,16,24,0.82); border: 1px solid var(--studio-700); border-left: 3px solid var(--studio-700);
+.bc-gt-input { flex: 1; min-width: 0; padding: 10px 14px 9px 40px; font-family: var(--display); font-size: 14px; letter-spacing: 0.08em;
+  color: var(--ink); background: color-mix(in srgb, var(--studio-900) 82%, transparent); border: 1px solid var(--studio-700); border-left: 3px solid var(--studio-700);
   transition: border-color 120ms, background-color 120ms; }
 .bc-gt-input::placeholder { color: var(--ink-faint); }
 .bc-gt-input:hover { border-color: var(--air-deep); }
-.bc-gt-input:focus, .bc-gt-input:focus-visible { border-color: var(--air); background: rgba(17,26,38,0.92); outline: none; }
+.bc-gt-input:focus, .bc-gt-input:focus-visible { border-color: var(--air); background: color-mix(in srgb, var(--studio-800) 92%, transparent); outline: none; }
 .bc-gt-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; line-height: 1;
   font-size: 18px; color: var(--ink-dim); background: transparent; cursor: pointer; transition: color 120ms, background-color 120ms; }
-.bc-gt-clear:hover, .bc-gt-clear:focus-visible { color: var(--ink); background-color: rgba(111,211,255,0.1); outline: none; }
+.bc-gt-clear:hover, .bc-gt-clear:focus-visible { color: var(--ink); background-color: color-mix(in srgb, var(--air) 10%, transparent); outline: none; }
 .bc-gt-submit { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.18em; text-transform: uppercase; font-size: 12px;
   font-weight: 700; padding: 6px 18px 5px; color: var(--air); border: 1px solid var(--air-deep);
   clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+.bc-gt-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-52%); font-size: 18px; color: var(--ink-dim); pointer-events: none; }
 .bc-gt-hint { margin-top: 6px; font-size: 12px; color: var(--loss); }
 .bc-list-caption { margin-top: 10px; }
+/* Whose matches the list shows, with the controls that change it (the gamertag field opens in
+ * its place). */
+.bc-player-line { display: flex; align-items: baseline; gap: 16px; margin-top: 10px; }
+.bc-player-change { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.16em; text-transform: uppercase; font-size: 11px;
+  color: var(--ink-dim); background: none; border: 0; padding: 0; cursor: pointer; }
+.bc-player-change:hover, .bc-player-change:focus-visible { color: var(--ink); text-decoration: underline; outline: none; }
+/* The map and mode dropdowns, and the line saying how far back the filter read. */
+.bc-filter-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bc-filter-select { display: flex; align-items: center; min-width: 0; border: 1px solid var(--ink-faint); border-radius: 2px;
+  background: color-mix(in srgb, var(--studio-800) 70%, transparent); }
+.bc-filter-select.on { border-color: var(--air-deep); }
+.bc-filter-select span { padding: 0 0 0 12px; font-family: var(--display); font-stretch: 75%; font-size: 10px; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--ink-faint); }
+.bc-filter-select select { flex: 1; min-width: 0; padding: 8px 10px 7px 8px; font-family: var(--display); font-size: 14px; letter-spacing: 0.04em;
+  color: var(--ink); background: transparent; border: 0; outline: none; color-scheme: dark; cursor: pointer; }
+.bc-filter-select select option, .bc-filter-select select optgroup { background: var(--studio-800); color: var(--ink); }
+.bc-filter-select:focus-within { border-color: var(--air); }
+.bc-filter-status { margin-top: 6px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink-dim); }
+.bc-filter-more { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.16em; text-transform: uppercase; font-size: 11px;
+  color: var(--air); background: none; border: 0; padding: 0; cursor: pointer; }
+.bc-filter-more:hover, .bc-filter-more:focus-visible { color: var(--ink); text-decoration: underline; outline: none; }
 .bc-select-list { min-height: 0; align-content: start; }
 .bc-select-list .bc-row { grid-template-columns: 1fr auto; column-gap: 16px; }
 .bc-empty { color: var(--ink-dim); padding: 30px 0; font-size: 14px; }
@@ -232,21 +282,53 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-result small { display: block; font-size: 10px; letter-spacing: 0.24em; font-weight: 600; }
 .bc-result-win { color: var(--win); }
 .bc-result-loss { color: var(--loss); }
-.bc-row.bc-focus .bc-result small { color: #04121c; }
+.bc-row.bc-focus .bc-result small { color: var(--air-ink); }
 .bc-fetch-state { font-family: var(--display); font-stretch: 75%; font-size: 13px; letter-spacing: 0.14em;
   text-transform: uppercase; color: var(--ink-dim); }
-.bc-row.bc-focus .bc-fetch-state { color: #04121c; }
+.bc-row.bc-focus .bc-fetch-state { color: var(--air-ink); }
+/* A row that is not ready yet: its score (when known) beside its fetch or build state. */
+.bc-row-aside { display: flex; align-items: center; gap: 18px; }
 /* The map-ready marks after a stored match's name (ReadyMarks): STD and HQ, lit when the map is
  * built at that quality, a dim outline when opening it there starts a build. */
 .bc-ready-marks { display: inline-flex; gap: 6px; margin-left: 12px; vertical-align: 3px; }
 .bc-ready { font-family: var(--display); font-stretch: 75%; font-size: 10px; font-weight: 700; letter-spacing: 0.16em; line-height: 1;
   padding: 3px 5px 2px 6px; border: 1px solid var(--ink-faint); border-radius: 2px; color: var(--ink-faint); opacity: 0.7; }
 .bc-ready.on { border-color: var(--win); color: var(--win); background: color-mix(in srgb, var(--win) 14%, transparent); opacity: 1; }
-.bc-row.bc-focus .bc-ready { border-color: rgba(4, 18, 28, 0.35); color: rgba(4, 18, 28, 0.45); }
-.bc-row.bc-focus .bc-ready.on { border-color: #04121c; color: #04121c; background: rgba(4, 18, 28, 0.14); }
+.bc-row.bc-focus .bc-ready { border-color: color-mix(in srgb, var(--air-ink) 35%, transparent); color: color-mix(in srgb, var(--air-ink) 45%, transparent); }
+.bc-row.bc-focus .bc-ready.on { border-color: var(--air-ink); color: var(--air-ink); background: color-mix(in srgb, var(--air-ink) 14%, transparent); }
 .bc-preview { display: flex; flex-direction: column; justify-self: end; align-self: start; width: min(100%, 96vh); min-height: 0; }
 .bc-preview .bc-plate { margin: -34px 40px 0 -24px; z-index: 1; }
 .bc-preview .bc-title { font-size: 34px; }
+.bc-lib-preview .bc-facts { grid-template-columns: repeat(3, auto); gap: 6px 44px; }
+/* The library's map-ready badge (a stored match whose map is built at the chosen quality). */
+.bc-ready-badge { display: inline-block; margin-left: 14px; padding: 3px 7px 2px; vertical-align: 3px; font-family: var(--display); font-stretch: 75%;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.18em; line-height: 1; text-transform: uppercase; color: var(--win);
+  border: 1px solid var(--win); background: color-mix(in srgb, var(--win) 14%, transparent); }
+.bc-ticker .bc-ready-badge { margin: 0 8px 0 0; vertical-align: 0; }
+.bc-row.bc-focus .bc-ready-badge { color: var(--air-ink); border-color: var(--air-ink); background: color-mix(in srgb, var(--air-ink) 12%, transparent); }
+/* Open and the line saying what it will do. */
+.bc-open-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 26px; margin-top: 16px; }
+.bc-open { margin-top: 0; padding: 12px 40px 11px 28px; font-size: 18px; }
+.bc-open:disabled { opacity: 0.6; cursor: default; }
+.bc-open-note { margin: 0; font-size: 14px; color: var(--ink-dim); letter-spacing: 0.02em; }
+.bc-open-error { color: var(--loss); }
+/* Import film in the bottom bar's left corner; the status items follow it. */
+.bc-ticker.bc-ticker-lead { grid-template-columns: auto 1fr auto; gap: 28px; }
+.bc-ticker-lead .bc-ticker-leadslot { grid-column: 1; }
+.bc-ticker-lead .bc-ticker-items { grid-column: 2; }
+.bc-import { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.18em; text-transform: uppercase; font-size: 13px; font-weight: 700;
+  padding: 7px 22px 6px 14px; color: var(--ink); border: 1px solid var(--studio-700); cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+.bc-import:hover, .bc-import:focus-visible { color: var(--air); border-color: var(--air-deep); outline: none; }
+.bc-import:disabled { opacity: 0.5; cursor: default; }
+.bc-topbar .bc-signout { flex: none; }
+/* Sign out in the top bar (TopBar): a small exit icon right after the gamertag, so the account
+ * sits at the bar's right edge. The page's left setting (texture quality) keeps clear of the mark. */
+.bc-topbar .bc-quality { margin-left: 12px; }
+.bc-signout-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; margin-left: -8px;
+  background: none; border: 0; color: var(--ink-dim); cursor: pointer; flex: none; transition: color 120ms; }
+.bc-signout-icon:hover, .bc-signout-icon:focus-visible { color: var(--air); }
+.bc-signout-icon svg { width: 18px; height: 18px; }
 .bc-shot-fallback { position: absolute; inset: 0; display: grid; place-items: center;
   font-family: var(--display); font-stretch: 75%; font-size: 24px; letter-spacing: 0.18em;
   text-transform: uppercase; color: var(--ink-faint); }
@@ -259,7 +341,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-note { margin: 14px 0 0; font-size: 13px; color: var(--ink-dim); }
 
 /* Sign-in plate: the device-code flow over the page (brief 124, item 6). */
-.bc-overlay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(3,6,10,0.6); }
+.bc-overlay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: color-mix(in srgb, var(--studio-abyss) 60%, transparent); }
 .bc-signin-plate { width: min(520px, 90vw); }
 .bc-signin-plate .bc-title { font-size: 22px; }
 .bc-signin-text { margin: 10px 0 0; font-size: 13px; color: var(--ink-dim); }
@@ -269,6 +351,26 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-signin-btn { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.18em; text-transform: uppercase; font-size: 12px;
   font-weight: 700; padding: 6px 18px 5px; color: var(--ink); border: 1px solid var(--studio-700);
   clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+/* Match storage: the panel over the home page (MatchStoragePanel) and the missing-folder plate.
+ * The panel scrolls inside the window when it is taller than a small window. */
+/* The panel's scrim is darker than the plate's default and blurs the page: at 60% over the already dark home
+ * screen, the featured card's brackets and title read as part of the panel (pkg95 and pkg100 shots,
+ * 2026-12-04); at 85% with a 3 px blur, seen live on pkg100, the panel reads as a dialog. The home screen
+ * has no 3D view under it, so the blur costs nothing per frame. */
+.bc-overlay:has(> .bc-storage-plate) { background: color-mix(in srgb, var(--studio-abyss) 85%, transparent); backdrop-filter: blur(3px) saturate(0.6); }
+.bc-storage-plate { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+.bc-storage-plate .bc-title { font-size: 22px; }
+.bc-storage-path, .bc-storage-inline-path { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.bc-storage-path { margin-top: 12px; padding: 8px 12px; font-size: 14px; background: var(--studio-950); border: 1px solid var(--studio-700); }
+.bc-storage-inline-path { font-size: 13px; color: var(--ink); }
+.bc-storage-facts { margin-top: 12px; }
+.bc-storage-warn { margin: 10px 0 0; font-size: 13px; color: var(--loss); }
+.bc-storage-move, .bc-storage-offer { margin-top: 14px; }
+.bc-storage-kept { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-dim); max-height: 120px; overflow-y: auto; }
+.bc-storage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 4px; }
+.bc-storage-actions .bc-signin-btn { margin-top: 16px; }
+.bc-home-signin .bc-plate + .bc-plate { margin-top: 16px; }
+.bc-signin-btn:disabled { cursor: default; opacity: 0.5; }
 .bc-signin-link { display: inline-block; margin-top: 12px; font-size: 12px; color: var(--air); text-decoration: underline; word-break: break-all; }
 
 /* Pre-game: the match's map sharp as the backdrop, the rosters against each other, one
@@ -278,13 +380,16 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * button off the bottom; `safe center` keeps an overflowing panel's top reachable. */
 .bc-pregame { display: grid; place-items: safe center; height: 100%; min-height: 0; overflow-y: auto; }
 .bc-pregame-panel { text-align: center; display: flex; flex-direction: column; align-items: center; gap: clamp(6px, 1.2vh, 12px);
-  padding: 3vh 4vw 4vh; background: radial-gradient(ellipse at center, rgba(5,8,13,0.72) 0, rgba(5,8,13,0.4) 60%, transparent 78%); }
+  padding: 3vh 4vw 4vh; background: radial-gradient(ellipse at center, color-mix(in srgb, var(--studio-950) 72%, transparent) 0, color-mix(in srgb, var(--studio-950) 40%, transparent) 60%, transparent 78%); }
 .bc-pregame .bc-eyebrow { font-size: clamp(12px, 1.6vh, 16px); }
 .bc-pregame .bc-title { font-size: clamp(48px, min(9vw, 13vh), 150px); }
 .bc-versus { display: grid; grid-template-columns: 1fr auto 1fr; gap: 36px; align-items: start; margin: clamp(6px, 1.8vh, 18px) 0 8px;
   width: min(1000px, 92vw); }
 .bc-versus .bc-side { text-align: left; }
 .bc-versus .bc-ally { text-align: right; }
+/* One team only: that side alone, centered, a column as wide as one side of the pair. */
+.bc-versus.bc-versus-solo { grid-template-columns: min(440px, 80vw); justify-content: center; }
+.bc-versus.bc-versus-solo .bc-ally { text-align: center; }
 .bc-versus .bc-side h4 { margin: 0 0 6px; font-family: var(--display); font-size: 14px; letter-spacing: 0.26em;
   text-transform: uppercase; font-weight: 600; }
 .bc-versus .bc-ally h4 { color: var(--team-ally); }
@@ -293,9 +398,18 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   font-size: clamp(14px, min(1.5vw, 2.4vh), 24px); color: var(--ink); border-bottom: 1px solid rgba(255,255,255,0.12); }
 /* Big Team Battle (more than 8 a side): tighter rows so both rosters fit a 1080p window. */
 .bc-versus.bc-versus-big .bc-side div { padding: clamp(2px, 0.45vh, 5px) 0; font-size: clamp(13px, min(1.25vw, 1.9vh), 20px); }
+/* Free-for-all (preGameModel.splitRosters): one neutral "Players" list, not a team color, and
+ * wide enough for two columns once the lobby is bigger than 8. */
+.bc-versus.bc-ffa .bc-side.bc-ffa-side h4 { color: var(--ink-dim); }
+.bc-versus.bc-ffa.bc-versus-big { grid-template-columns: min(760px, 88vw); }
+.bc-ffa-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; text-align: left; }
 .bc-versus .bc-vs { font-family: var(--display); font-stretch: 75%; font-weight: 700; font-size: 44px;
   letter-spacing: 0.08em; color: var(--ink-faint); line-height: 1; padding-top: 4px; }
 .bc-progress { width: min(560px, 80vw); margin-top: 22px; }
+/* A progress line (`ProgressLine`: bar, step, detail) is not the first-run panel's standalone 8px
+ * bar (the `.bc-progress` rule up top, slant-clipped): that rule's fixed height and clip hid the
+ * step line under the pre-game bar, so the bar never said what it was doing. */
+.bc-progress:has(> .bc-bar) { height: auto; clip-path: none; background: none; }
 .bc-progress .bc-bar { height: 3px; background: var(--studio-700); overflow: hidden; }
 .bc-progress .bc-bar i { display: block; height: 100%; background: var(--air); transition: width 300ms ease; }
 .bc-progress .bc-bar i.indeterminate { width: 40%; animation: bc-progress-slide 1.4s ease-in-out infinite; }
@@ -322,15 +436,20 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-quality-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .bc-quality-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 220px;
   padding: 10px 26px 9px 18px; text-align: left; cursor: pointer; color: var(--ink);
-  background: linear-gradient(90deg, rgba(17,26,38,0.9), rgba(17,26,38,0.6)); border-left: 3px solid var(--studio-700);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--studio-800) 90%, transparent), color-mix(in srgb, var(--studio-800) 60%, transparent)); border-left: 3px solid var(--studio-700);
   clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%); transition: background 120ms, border-color 120ms; }
 .bc-quality-option b { font-family: var(--display); font-stretch: 75%; font-weight: 700; font-size: 16px;
   letter-spacing: 0.18em; text-transform: uppercase; }
 .bc-quality-option small { font-size: 12px; letter-spacing: 0.04em; color: var(--ink-dim); }
 .bc-quality-option.on { border-left-color: var(--air); }
-.bc-quality-option:hover, .bc-quality-option:focus-visible { background: linear-gradient(90deg, rgba(111,211,255,0.28), rgba(111,211,255,0.12));
+.bc-quality-option:hover, .bc-quality-option:focus-visible { background: linear-gradient(90deg, color-mix(in srgb, var(--air) 28%, transparent), color-mix(in srgb, var(--air) 12%, transparent));
   border-left-color: #fff; outline: none; }
 .bc-quality-note { margin: 0; font-size: 12px; color: var(--ink-faint); max-width: 520px; }
+/* The old-NVIDIA-driver line under the loading bar (DriverNote): the bar's detail voice, in the
+ * panel's flow so it never covers the bar, the match id or a control. */
+.bc-driver-note { margin: 22px 0 0; font-family: var(--display); font-stretch: 75%; font-weight: 600;
+  font-size: clamp(15px, 2vh, 20px); letter-spacing: 0.16em; text-transform: uppercase; line-height: 1.3;
+  color: var(--air); max-width: min(560px, 80vw); }
 /* A shared match link whose match is not stored here (MatchNotFetched): the id stands in for
  * the map name, so it is set much smaller and may wrap anywhere. */
 .bc-not-fetched { display: flex; flex-direction: column; align-items: center; gap: 12px; }
@@ -362,7 +481,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-player-top { position: relative; z-index: 20; display: flex; align-items: center; gap: 14px;
   padding: 6px 16px; font-family: var(--display); font-stretch: 75%; }
 .bc-player-full .bc-player-top { position: absolute; top: 0; left: 0; right: 0; padding: 10px 16px;
-  background: linear-gradient(180deg, rgba(3,6,10,0.82), rgba(3,6,10,0.55) 70%, transparent); }
+  background: linear-gradient(180deg, color-mix(in srgb, var(--studio-abyss) 82%, transparent), color-mix(in srgb, var(--studio-abyss) 55%, transparent) 70%, transparent); }
 /* The transport's seat: under the stage windowed, over the scene's bottom in fullscreen. */
 .bc-player-bottom { position: relative; z-index: 20; padding: 4px 6px 6px; }
 .bc-player-full .bc-player-bottom { position: absolute; left: 16px; right: 16px; bottom: 12px; padding: 0; }
@@ -406,7 +525,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-signin:hover, .bc-signout:hover, .bc-signin-btn:hover, .bc-player-back:hover, .bc-player-action:hover,
 .bc-gt-submit:hover,
 .bc-signin:focus-visible, .bc-signout:focus-visible, .bc-signin-btn:focus-visible, .bc-player-back:focus-visible,
-.bc-player-action:focus-visible, .bc-gt-submit:focus-visible { --bc-edge: var(--air); color: var(--ink); background-color: rgba(111,211,255,0.1); outline: none; }
+.bc-player-action:focus-visible, .bc-gt-submit:focus-visible { --bc-edge: var(--air); color: var(--ink); background-color: color-mix(in srgb, var(--air) 10%, transparent); outline: none; }
 .bc-signout:disabled, .bc-signin-btn:disabled, .bc-player-action:disabled { cursor: default; opacity: 0.5; --bc-edge: var(--studio-700); background-color: transparent; }
 
 /* Home: every selectable thing says so. Menu rows focus on hover (FocusList) and show the
@@ -419,8 +538,11 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-signin-link:hover, .bc-signin-link:focus-visible { color: var(--ink); }
 
 /* Transport: the lower third (the mockup's `.transport`). */
-.bc-player-transport { container-type: inline-size; padding: 8px 14px 8px 10px; background: linear-gradient(90deg, rgba(10,16,24,0.94), rgba(17,26,38,0.82));
-  clip-path: polygon(0 0, calc(100% - var(--slant)) 0, 100% var(--slant), 100% 100%, 0 100%); border-left: 3px solid var(--air); }
+/* The slanted plate is a pseudo-element: a clip-path on the transport itself would clip its popovers (the Marks filter). */
+.bc-player-transport { position: relative; container-type: inline-size; padding: 8px 14px 8px 10px; border-left: 3px solid var(--air); }
+.bc-player-transport::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--studio-900) 94%, transparent), color-mix(in srgb, var(--studio-800) 82%, transparent));
+  clip-path: polygon(0 0, calc(100% - var(--slant)) 0, 100% var(--slant), 100% 100%, 0 100%); }
 
 /* Scrub bar: our own slider (not a range input), with the played part, the head and the
  * event marks, `role="slider"` for the keyboard and screen readers. */
@@ -429,24 +551,77 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-scrub-track { position: absolute; left: 0; right: 0; top: 12px; height: 3px; background: rgba(255,255,255,0.14); }
 .bc-scrub-played { position: absolute; left: 0; top: 12px; height: 3px; background: var(--air); }
 .bc-scrub-head { position: absolute; top: 6px; width: 3px; height: 15px; background: #fff; box-shadow: 0 0 10px var(--air); }
+/* Broadcast: where a glide is headed (a dashed box), and the speed the picture runs at over the
+   head while it glides or shuttles (`useBroadcastMotion`). */
+.bc-scrub-ghost { position: absolute; top: 3px; width: 11px; height: 21px; margin-left: -5px; border: 2px dashed var(--air); border-radius: 3px; pointer-events: none; }
+.bc-scrub-rate { position: absolute; top: -20px; transform: translateX(-50%); padding: 3px 6px; border-radius: 3px; background: var(--air); color: var(--air-ink, #000); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 2; }
 
-/* The selected player's event marks, one lane per kind so none hides another: medals above the
- * track, kills on it, deaths below it (`scrubMarks`). The button is the hit area, wider than
- * the drawn mark; a group of close events draws wider. */
-.bc-scrub-mark { position: absolute; width: 14px; margin-left: -7px; padding: 0; border: 0; background: none;
-  cursor: pointer; display: flex; justify-content: center; z-index: 1; }
-.bc-scrub-mark i { display: block; }
-.bc-scrub-mark-medal { top: 0; height: 9px; align-items: center; }
-.bc-scrub-mark-medal i { width: 6px; height: 6px; background: var(--air-hot); transform: rotate(45deg); }
-.bc-scrub-mark-kill { top: 7px; height: 13px; align-items: stretch; }
-.bc-scrub-mark-kill i { width: 3px; background: var(--win); }
-.bc-scrub-mark-death { top: 18px; height: 10px; align-items: flex-end; }
-.bc-scrub-mark-death i { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent;
-  border-bottom: 7px solid var(--loss); }
-.bc-scrub-mark-many.bc-scrub-mark-kill i { width: 5px; }
-.bc-scrub-mark-many.bc-scrub-mark-medal i { width: 8px; height: 8px; }
-.bc-scrub-mark-many.bc-scrub-mark-death i { border-left-width: 6px; border-right-width: 6px; }
+/* The timeline's event marks: three lanes so no kind hides another (`scrubMarks.laneOf`) - the
+ * player's medals above the track, his deaths below it, his kills and every match kind on it.
+ * The button is the hit area, centered on the mark; a group of close events draws a larger
+ * glyph. */
+.bc-scrub-mark { position: absolute; width: 12px; margin-left: -6px; padding: 0; border: 0; background: none;
+  cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1; }
+.bc-scrub-lane-medal { top: 0; height: 9px; }
+.bc-scrub-lane-track { top: 6px; height: 15px; }
+.bc-scrub-lane-death { top: 19px; height: 9px; }
+.bc-scrub-mark i { width: 8px; height: 8px; }
+.bc-scrub-mark-many i { width: 11px; height: 11px; }
 .bc-scrub-mark:hover i, .bc-scrub-mark:focus-visible i { filter: brightness(1.3); }
+
+/* One shape and color per mark kind (`markStyles`): the table is the same element in the bar
+ * (`<i>` inside a mark) and in the marks menu's rows (`.bc-marks-row i`, 10 px), so the rows
+ * double as the legend. Shapes are pure CSS (clip-path, border-radius, borders); each rule is
+ * grouped by shape below. */
+.bc-marks-row i.bc-mark-glyph { width: 10px; height: 10px; flex: none; }
+/* Bars: a plain rectangle, the width from its context. */
+.bc-mark-glyph-kill, .bc-mark-glyph-pickup, .bc-mark-glyph-score, .bc-mark-glyph-objective,
+.bc-mark-glyph-flagHome, .bc-mark-glyph-translocation, .bc-mark-glyph-ping { clip-path: inset(0 25% 0 25%); }
+.bc-mark-glyph-kill { background: var(--win); }
+.bc-mark-glyph-pickup { background: #7ee0e6; }
+.bc-mark-glyph-score { background: #fff; }
+.bc-mark-glyph-objective { background: #b388ff; }
+.bc-mark-glyph-flagHome { background: #80deea; }
+.bc-mark-glyph-translocation { background: #63f5e2; }
+.bc-mark-glyph-ping { background: #e0e0e0; }
+/* Diamonds. */
+.bc-mark-glyph-medal, .bc-mark-glyph-abilityUse, .bc-mark-glyph-ballPickup, .bc-mark-glyph-flagTaken,
+.bc-mark-glyph-knockback { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.bc-mark-glyph-medal { background: var(--air-hot); }
+.bc-mark-glyph-abilityUse { background: #c792ea; }
+.bc-mark-glyph-ballPickup { background: #f4ff81; }
+.bc-mark-glyph-flagTaken { background: #40c4ff; }
+.bc-mark-glyph-knockback { background: #e599f7; }
+/* Upward triangles. */
+.bc-mark-glyph-death, .bc-mark-glyph-vehicleSpawn, .bc-mark-glyph-zoneCaptured,
+.bc-mark-glyph-bombPickup { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.bc-mark-glyph-death { background: var(--loss); }
+.bc-mark-glyph-vehicleSpawn { background: #ffd166; }
+.bc-mark-glyph-zoneCaptured { background: #69f0ae; }
+.bc-mark-glyph-bombPickup { background: #ffab91; }
+/* Downward triangles. */
+.bc-mark-glyph-vehicleDestroyed, .bc-mark-glyph-zoneLost, .bc-mark-glyph-bombPlant,
+.bc-mark-glyph-flagDropped, .bc-mark-glyph-ballDrop { clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.bc-mark-glyph-vehicleDestroyed { background: #ef5350; }
+.bc-mark-glyph-zoneLost { background: #ff5252; }
+.bc-mark-glyph-bombPlant { background: #d32f2f; }
+.bc-mark-glyph-flagDropped { background: #f06292; }
+.bc-mark-glyph-ballDrop { background: #d4e157; }
+/* Filled circles. */
+.bc-mark-glyph-detonation, .bc-mark-glyph-grapple, .bc-mark-glyph-vehicleEnter,
+.bc-mark-glyph-vehicleExit { border-radius: 50%; }
+.bc-mark-glyph-detonation { background: #ff8c42; }
+.bc-mark-glyph-grapple { background: #82aaff; }
+.bc-mark-glyph-vehicleEnter { background: #4dd0e1; }
+.bc-mark-glyph-vehicleExit { background: #64b5f6; }
+/* Hollow circles. */
+.bc-mark-glyph-grenade, .bc-mark-glyph-equipmentOff { border-radius: 50%; background: none; }
+.bc-mark-glyph-grenade { box-shadow: inset 0 0 0 2px #ffc857; }
+.bc-mark-glyph-equipmentOff { box-shadow: inset 0 0 0 2px #8d99ae; }
+/* Filled squares. */
+.bc-mark-glyph-equipmentOn { background: #9bf6a3; }
+/* The neutral bar: a kind outside the table. */
+.bc-mark-glyph-neutral { clip-path: inset(0 25% 0 25%); background: rgba(255,255,255,0.5); }
 /* The tooltip opens below the bar (above it the transport's clipped edge would cut it). */
 .bc-scrub-mark-tip { display: none; position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%);
   white-space: pre; padding: 3px 7px; font-size: 12px; line-height: 1.35; text-align: left; color: var(--ink);
@@ -480,13 +655,48 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-ctl .bc-time { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600;
   letter-spacing: 0.06em; text-transform: none; }
 .bc-ctl .bc-time i { color: var(--ink-faint); font-style: normal; }
+/* Live (a match being played now, `liveEdge.ts`): beside the clock, dim until it follows the live
+ * edge, then lit with a red dot, as a livestream's own Live badge. */
+.bc-ctl .bc-live { display: inline-flex; align-items: center; gap: 6px; height: 22px; margin-left: 12px; padding: 0 8px;
+  vertical-align: middle; border: 1px solid var(--studio-700); color: var(--ink-dim); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase; }
+.bc-ctl .bc-live:hover { color: var(--ink); }
+.bc-ctl .bc-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-faint); }
+.bc-ctl .bc-live.on { color: var(--ink); border-color: #e5383b; }
+.bc-ctl .bc-live.on .bc-live-dot { background: #e5383b; }
 .bc-seg { display: flex; }
 .bc-seg button { height: 30px; padding: 0 8px; color: var(--ink-dim); border: 1px solid var(--studio-700); margin-left: -1px;
   font-size: 12px; letter-spacing: 0.08em; }
 .bc-seg button:not(.on):not(:disabled):hover { color: var(--ink); }
-.bc-seg button.on { color: #04121c; background: var(--ink); border-color: var(--ink); font-weight: 700; }
+.bc-seg button.on { color: var(--air-ink); background: var(--ink); border-color: var(--ink); font-weight: 700; }
 .bc-pov { flex: 0 1 auto; min-width: 72px; max-width: 180px; height: 30px; padding: 0 8px; border-left: 3px solid var(--team-ally);
   background: var(--studio-800); font-size: 12px; letter-spacing: 0.04em; text-overflow: ellipsis; }
+/* Marks menu: which kinds the timeline draws. The rows carry the kind's glyph, so the menu
+ * doubles as the legend. Opens above its button (the transport's bottom edge would clip a
+ * menu below); it closes on a click outside it and on Escape. */
+.bc-marks { position: relative; }
+.bc-marks-pop { position: absolute; bottom: calc(100% + 8px); right: 0; width: 250px; max-height: 340px; overflow-y: auto;
+  background: var(--studio-950); border: 1px solid var(--studio-700); padding: 10px 12px; z-index: 5;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.5); font-size: 12px; letter-spacing: 0.02em; text-transform: none; line-height: 1.4; }
+.bc-marks-sec { margin: 8px 0 4px; color: var(--ink-faint); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; }
+.bc-marks-sec:first-child { margin-top: 0; }
+.bc-marks-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; cursor: pointer; color: var(--ink); }
+.bc-marks-row input { margin: 0; accent-color: var(--air); flex: none; }
+.bc-marks-count { margin-left: auto; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.bc-marks-type { margin-left: 26px; width: calc(100% - 26px); height: 24px; border: 0; background: var(--studio-800); color: var(--ink);
+  font-size: 11px; text-transform: none; }
+.bc-marks-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--studio-700); color: var(--ink-faint); font-size: 11px; }
+/* The keyword search box, above the kind checkboxes: typing selects every matching ledger
+ * event instead of the checked kinds (`useTimelineMarks`), AND-ing several words. Clearing it
+ * returns to the checked kinds, which dim (`.bc-marks-inert`) rather than disable while a
+ * search is active, so the choice is still there when the box empties. */
+.bc-marks-search-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.bc-marks-search { flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--studio-700);
+  background: var(--studio-800); color: var(--ink); font-size: 12px; letter-spacing: 0.02em; text-transform: none; }
+.bc-marks-search::placeholder { color: var(--ink-faint); }
+.bc-marks-search-count { flex: none; color: var(--ink-faint); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bc-marks-search-note { margin-top: 0; padding-top: 0; border-top: 0; }
+.bc-marks-inert { opacity: 0.45; }
 
 /* Icon buttons (`IconButton`): a 30 px square, the glyph in the ink color, the air color when
  * pressed. The tooltip is the button's `data-tip`, shown above it on hover and keyboard focus
@@ -494,9 +704,9 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * to the button's right edge (`.bc-tip-end`) so it stays inside the bar. */
 .bc-ctl .bc-icon-btn { position: relative; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
   color: var(--ink-dim); border-radius: 2px; transition: color 120ms, background-color 120ms; }
-.bc-ctl .bc-icon-btn:not(:disabled):hover, .bc-ctl .bc-icon-btn:focus-visible { color: var(--ink); background-color: rgba(111,211,255,0.12); }
+.bc-ctl .bc-icon-btn:not(:disabled):hover, .bc-ctl .bc-icon-btn:focus-visible { color: var(--ink); background-color: color-mix(in srgb, var(--air) 12%, transparent); }
 .bc-ctl .bc-icon-btn:focus-visible { outline: 1px solid var(--air); outline-offset: 0; }
-.bc-ctl .bc-icon-btn[aria-pressed="true"] { color: var(--air); background-color: rgba(111,211,255,0.16); box-shadow: inset 0 -2px 0 var(--air); }
+.bc-ctl .bc-icon-btn[aria-pressed="true"] { color: var(--air); background-color: color-mix(in srgb, var(--air) 16%, transparent); box-shadow: inset 0 -2px 0 var(--air); }
 .bc-ctl .bc-icon-btn:disabled { opacity: 0.4; cursor: default; }
 .bc-icon-btn[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
   padding: 3px 8px; font-family: var(--display); font-stretch: 75%; font-size: 12px; font-weight: 500; line-height: 1.35;
@@ -507,8 +717,8 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-icon-btn[data-tip]:hover::after, .bc-icon-btn[data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: 250ms; }
 /* Play/pause: the one filled button, a little wider than the rest (no clip-path: it would cut
  * the tooltip). */
-.bc-ctl .bc-icon-btn.bc-play { width: 38px; color: #04121c; background: var(--air); }
-.bc-ctl .bc-icon-btn.bc-play:hover, .bc-ctl .bc-icon-btn.bc-play:focus-visible { color: #04121c; background: var(--ink); }
+.bc-ctl .bc-icon-btn.bc-play { width: 38px; color: var(--air-ink); background: var(--air); }
+.bc-ctl .bc-icon-btn.bc-play:hover, .bc-ctl .bc-icon-btn.bc-play:focus-visible { color: var(--air-ink); background: var(--ink); }
 /* A running export: the button fills along its base with the progress. */
 .bc-ctl .bc-icon-btn.bc-exporting { color: var(--air); }
 .bc-ctl .bc-icon-btn.bc-exporting::before { content: ''; position: absolute; left: 3px; bottom: 2px; height: 2px;
@@ -516,6 +726,9 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-pov:hover { color: var(--ink); }
 /* The open list's colors come from `.bc-player option`; the bar's caps and tracking stop here. */
 .bc-pov option { text-transform: none; letter-spacing: 0; }
+/* The event finder's picker: what the marks and [ / ] step through (`PlayerTransport` FinderControls). */
+.bc-pov.bc-finder-pick { max-width: 170px; border-left-color: var(--air-hot); }
+.bc-pov optgroup { text-transform: none; letter-spacing: 0; }
 /* A panel opened from the bar (settings, export): on the right inside the scene's box, and in
  * fullscreen between the strip and the bar laid over it (the safe insets
  * `usePlayerChromeInsets` publishes on the box, 0 windowed), never over either; it sits at the
@@ -535,30 +748,30 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* The scoreboard the Scoreboard button (or a held Tab) opens over the scene
  * (`ReplayScoreboardOverlay`): one connected panel in the light-blue HUD style, the teams as
  * columns of it split by a thin rule. Light blue is the chrome (frame, headers, column heads,
- * the followed row); each team header keeps its team color as a top stripe (`--bc-sb-team`).
+ * the followed row); each team header is filled with its team color (`--bc-sb-team`).
  * It scales with the scene box's height. */
 .bc-sb { max-width: 94%; max-height: 90%; overflow: hidden; font-family: var(--display); font-stretch: 75%;
   font-size: clamp(14px, calc(6px + 1.7cqh), 22px); color: var(--ink); text-shadow: 0 1px 2px rgba(0,0,0,0.6);
-  background: linear-gradient(180deg, rgba(10,30,46,0.94), rgba(5,14,24,0.92));
-  border: 1px solid rgba(111,211,255,0.6); box-shadow: 0 0 0 1px rgba(0,0,0,0.45), 0 0 28px rgba(111,211,255,0.2); }
+  background: linear-gradient(180deg, color-mix(in srgb, var(--studio-glass) 94%, transparent), color-mix(in srgb, var(--studio-glass-deep) 92%, transparent));
+  border: 1px solid color-mix(in srgb, var(--air) 60%, transparent); box-shadow: 0 0 0 1px rgba(0,0,0,0.45), 0 0 28px color-mix(in srgb, var(--air) 20%, transparent); }
 .bc-sb-teams { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .bc-sb-team { border-collapse: collapse; width: 100%; }
-.bc-sb-teams > .bc-sb-team + .bc-sb-team { border-left: 1px solid rgba(111,211,255,0.4); }
-.bc-sb-teamhead th { padding: 0.4em 0.8em; background: rgba(111,211,255,0.16);
+.bc-sb-teams > .bc-sb-team + .bc-sb-team { border-left: 1px solid color-mix(in srgb, var(--air) 40%, transparent); }
+.bc-sb-teamhead th { padding: 0.4em 0.8em; background: color-mix(in srgb, var(--bc-sb-team, var(--air)) 72%, transparent);
   border-top: 4px solid var(--bc-sb-team, var(--air)); border-bottom: 1px solid var(--air); }
 .bc-sb-teamline { display: flex; align-items: baseline; justify-content: space-between; gap: 1.5em; }
 .bc-sb-teamname { font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
 .bc-sb-score { font-size: 1.35em; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
 .bc-sb-cols th { padding: 0.45em 0.8em 0.25em; font-size: 0.7em; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;
   color: var(--air); text-align: right; }
-.bc-sb td { padding: 0.3em 0.8em; text-align: right; font-variant-numeric: tabular-nums; border-top: 1px solid rgba(111,211,255,0.1); }
+.bc-sb td { padding: 0.3em 0.8em; text-align: right; font-variant-numeric: tabular-nums; border-top: 1px solid color-mix(in srgb, var(--air) 10%, transparent); }
 .bc-sb .bc-sb-name { min-width: 9em; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 /* Score leads the stats, the mode's own stat closes them; both a shade brighter. */
 .bc-sb td.bc-sb-points, .bc-sb td.bc-sb-mode { color: #fff; font-weight: 600; }
 .bc-sb .bc-sb-mode { padding-left: 1.1em; }
 .bc-sb-note { margin: 0; padding: 0.35em 0.8em 0.45em; font-size: 0.68em; letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--ink-dim); border-top: 1px solid rgba(111,211,255,0.3); text-align: right; }
-.bc-sb-followed td { color: #fff; background: rgba(111,211,255,0.24); }
+  color: var(--ink-dim); border-top: 1px solid color-mix(in srgb, var(--air) 30%, transparent); text-align: right; }
+.bc-sb-followed td { color: #fff; background: color-mix(in srgb, var(--air) 24%, transparent); }
 .bc-sb-followed td:first-child { box-shadow: inset 3px 0 0 var(--air); }
 
 /* The sound control keeps its own behavior; the chrome only gives it a seat in the row. */
@@ -572,8 +785,8 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * does not define, so the browser dropped it and the track did not show. Chrome/Edge paint the
  * fill with the track gradient; Firefox has its own progress pseudo-element. */
 .bc-sound input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
-  background: linear-gradient(to right, var(--air) 0 var(--played, 0%), rgba(238,244,248,0.28) var(--played, 0%) 100%); }
-.bc-sound input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(238,244,248,0.28); }
+  background: linear-gradient(to right, var(--air) 0 var(--played, 0%), color-mix(in srgb, var(--ink) 28%, transparent) var(--played, 0%) 100%); }
+.bc-sound input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 28%, transparent); }
 .bc-sound input[type="range"]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--air); }
 .bc-sound input[type="range"]::-webkit-slider-thumb { background: var(--ink); }
 .bc-sound input[type="range"]::-moz-range-thumb { background: var(--ink); }
@@ -593,3 +806,33 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* The home ticker's update line: a link to the newer release's download page. */
 .bc-update-link { color: var(--win); text-decoration: none; }
 .bc-update-link:hover, .bc-update-link:focus-visible { text-decoration: underline; }
+/* The home screen's update notice in the top bar (UpdateNotice.tsx): "Update available" is the
+ * link, then the version and the first words of its notes. It shrinks first (ellipsis) so the
+ * mark, the build indicator and the account never move. */
+.bc-update { display: flex; align-items: baseline; gap: .6rem; min-width: 0; flex: 0 1 auto; font-family: var(--display);
+  font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; }
+.bc-update-detail { color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bc-update .bc-update-link { flex: none; }
+button.bc-update-link { background: none; border: 0; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.bc-update-error .bc-update-detail { color: var(--loss, #e06c6c); }
+/* SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md. */
+/* The bottom padding clears the author's corner (LoadingCredit) when the steps run tall. */
+.bc-setup { min-height: 100vh; display: grid; place-items: center; padding: 2rem 2rem 4.5rem; overflow: auto; }
+.bc-setup > * { width: min(48rem, 100%); }
+/* Every row shares the list's columns (rows are display: contents), so the bars line up and the
+   status column fits its longest word; padding keeps the words clear of the plate's slant clip. */
+.bc-setup-steps { display: grid; grid-template-columns: 7rem minmax(0, 1fr) max-content; gap: .55rem 1rem; align-items: center; margin: 1.5rem 0; padding-right: 1.5rem; }
+.bc-setup-row { display: contents; }
+/* The standalone bar rule (.bc-progress, 560px) would overflow the row's middle column. */
+.bc-setup .bc-progress { width: 100%; }
+.bc-setup-row .bc-progress { margin-top: 0; }
+.bc-setup-row .bc-firstrun-error { grid-column: 1 / -1; }
+.bc-setup-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+/* The author's corner on the loading screens (LoadingCredit): the home credits' corner (36px in,
+ * 10px up), down in the ticker's empty left third, so it never meets the centered progress line,
+ * the ticker's centered status or its right-hand keys, or the pre-game's match id (bottom right).
+ * Fixed out of the flow: no layout shift. After `.bc-setup > *` so its width rule does not apply. */
+.bc-load-credit { position: fixed; left: 36px; bottom: 10px; z-index: 2; width: auto; line-height: 1.35; }
+.bc-load-credit-tag { font-size: 12px; letter-spacing: 0.06em; color: var(--ink-dim); }
+.bc-load-credit-link { font-family: var(--display); font-size: 11px; letter-spacing: 0.12em; color: var(--ink-faint); text-decoration: none; transition: color 120ms; }
+.bc-load-credit-link:hover, .bc-load-credit-link:focus-visible { color: var(--air); }

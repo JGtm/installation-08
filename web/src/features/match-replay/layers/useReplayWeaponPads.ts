@@ -36,14 +36,16 @@ import { useTitleSlug } from '@/lib/title-routing'
 
 import { catalogText } from '../i18n/catalogLabel'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
+import { applyGrapplePadTakes } from '../model/padGrappleTake'
 import { applyPadPickupDating } from '../model/padPickupDating'
-import { refinePadPresence } from '../model/padPresenceRefine'
+import { padPresenceRefiner } from '../model/padPresenceRefine'
 import type { ReplayText } from '../i18n/i18nContract'
 import type { PlacementView } from './placementShapes'
 import { withLoadedImage } from './loadedImage'
 import { tintedIconCanvas } from './replayDraw'
 import { weaponFullIcon } from '../model/weaponFullIcon'
 import { frameToMs, type XY } from '../../../lib/replay/replayLogic'
+import { familyKey } from '../../../lib/replay/changeRefine'
 import type { ReplayDocumentReady, ReplayWeaponPadReady } from '../../../lib/replay/replayNormalize'
 import {
   PAD_EQUIPMENT_FAMILIES,
@@ -98,9 +100,7 @@ type PadLabels = ReplayDocumentReady['weaponLabels']
  * `padEquipmentFamilyOf`) crosses it UNCHANGED as well: it is not its concern.
  */
 export function weaponLabelKeyOf(w: string): string {
-  const hex = w.startsWith('0x') || w.startsWith('0X') ? w.slice(2) : w
-  if (!/^[0-9a-fA-F]{1,8}$/.test(hex)) return w
-  return `0x${hex.toUpperCase().padStart(8, '0')}`
+  return familyKey(w)
 }
 
 /**
@@ -366,14 +366,16 @@ export function useReplayWeaponPads({
   //
   // ONE SINGLE PASS PER DOCUMENT, never per frame: the refinement walks the segments of
   // track of each window of uncertainty, which is too expensive to redo sixty times per
-  // second. Memoized on the four sources, like the table it returns.
+  // second. Memoized on the four sources, like the table it returns. A live update reads again
+  // only the windows its changed tracks reach (`padPresenceRefiner`, equal to `refinePadPresence`).
+  const refiner = useMemo(() => padPresenceRefiner(), [])
   const pads = useMemo(
     () =>
-      refinePadPresence(
-        applyPadPickupDating(crossedWeaponPads(doc.weaponPads, doc.mapWeaponPads), doc.padPickups),
+      refiner.refine(
+        applyGrapplePadTakes(applyPadPickupDating(crossedWeaponPads(doc.weaponPads, doc.mapWeaponPads), doc.padPickups), doc.grappleLines),
         doc.tracks,
       ),
-    [doc.weaponPads, doc.mapWeaponPads, doc.padPickups, doc.tracks],
+    [refiner, doc.weaponPads, doc.mapWeaponPads, doc.padPickups, doc.grappleLines, doc.tracks],
   )
   const [hover, setHover] = useState<WeaponPadHover | null>(null)
   const iconsRef = useRef<Map<string, PadIcon>>(new Map())

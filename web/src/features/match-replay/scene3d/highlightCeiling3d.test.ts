@@ -24,9 +24,8 @@ import {
   type ToneChain,
 } from './highlightCeiling3d'
 
-const GRADE: [number, number, number] = [0.93, 1.02, 1.07]
-/** The default view: ACES at the view's exposure (1.15), the grade, no film look. */
-const BASE: ToneChain = { exposure: 1.15, grade: GRADE, film: null }
+/** The default view: ACES at the view's exposure (1.15), no film look. */
+const BASE: ToneChain = { exposure: 1.15, film: null }
 /** demo-3-recharge-pregame's look: the film preset at +0.5 stop. */
 const DEMO3: ToneChain = { ...BASE, film: resolveFilmLook({ preset: 'film', exposure: 0.5 }) }
 const code = (v: number, chain: ToneChain) => chainScreen(v, chain).map((c) => Math.round(c * 255))
@@ -54,17 +53,18 @@ describe('the output chain model', () => {
   })
 
   it('draws the measured demo-3 pixels: the wall (linear 0.24) and armor (0.35) under the look, and by default', () => {
-    // The export's own pixels (frame at 1 s and 1.5 s): wall G 201, armor chest G 222.
-    expect(code(0.24, DEMO3)[1]).toBeGreaterThanOrEqual(199)
-    expect(code(0.24, DEMO3)[1]).toBeLessThanOrEqual(203)
-    expect(code(0.35, DEMO3)[1]).toBeGreaterThanOrEqual(220)
-    expect(code(0.35, DEMO3)[1]).toBeLessThanOrEqual(224)
+    // The export's own pixels (frame at 1 s and 1.5 s): wall G 201, armor chest G 222, drawn with
+    // the former per-channel gain (green x1.02, deleted 2026-12-02): without it, about 2% lower.
+    expect(code(0.24, DEMO3)[1]).toBeGreaterThanOrEqual(195)
+    expect(code(0.24, DEMO3)[1]).toBeLessThanOrEqual(199)
+    expect(code(0.35, DEMO3)[1]).toBeGreaterThanOrEqual(216)
+    expect(code(0.35, DEMO3)[1]).toBeLessThanOrEqual(220)
     // The default view draws the same light 40 code values lower on the wall.
     expect(code(0.24, BASE)[1]).toBeLessThan(166)
   })
 
-  it("caps the default view's red at the grade's 0.93: its white is (237, 255, 255)", () => {
-    expect(code(1000, BASE)).toEqual([237, 255, 255])
+  it("leaves the default view's white neutral: (255, 255, 255), no per-channel gain", () => {
+    expect(code(1000, BASE)).toEqual([255, 255, 255])
   })
 
   it('measures detail as code values per stop: the look leaves less of it in the highlights than the default', () => {
@@ -83,12 +83,16 @@ describe('the output chain model', () => {
 describe('ceilingStops — the highlight ceiling', () => {
   it('never touches the default view below the detail floor (a white surface under the full sun)', () => {
     for (let p = 0.001; p <= DETAIL_FLOOR_LUMINANCE * 0.999; p *= 1.1) expect(ceilingStops(p, BASE, BASE)).toBe(0)
-    expect(DETAIL_FLOOR_LUMINANCE).toBeCloseTo(1.273, 3)
+    // The floor is a white surface under the full sun in the game's units: 9 x 1.25 / pi (three.js
+    // BRDF_Lambert divides the light's pi-scaled intensity by pi), about 3.58.
+    expect(DETAIL_FLOOR_LUMINANCE).toBeCloseTo(9 * 1.25 / Math.PI, 9)
   })
 
-  it('brings an over-lit default frame back to the floor, no further', () => {
-    const c = ceilingStops(2.5, BASE, BASE)
-    expect(c).toBeCloseTo(Math.log2(DETAIL_FLOOR_LUMINANCE / 2.5), 1)
+  it('brings a far-over-lit default frame back to the floor, no further', () => {
+    // Past the floor (about 3.58), the default view darkens until the frame's highlight sits at
+    // the floor (the ceiling binds no further; the old 2.5 test level sat below the new floor).
+    const c = ceilingStops(10, BASE, BASE)
+    expect(c).toBeCloseTo(Math.log2(DETAIL_FLOOR_LUMINANCE / 10), 1)
     expect(c).toBeLessThan(0)
   })
 
@@ -106,17 +110,21 @@ describe('ceilingStops — the highlight ceiling', () => {
     expect(chest).toBeGreaterThan(188)
   })
 
-  it("pulls demo-8's flash-lit freeze (look exposure -0.3, highlight level 1.5 to 2 linear) back by 0.4 to 0.85 stop, inside the cap", () => {
+  it("pulls demo-8's flash-lit freeze (look exposure -0.3) back toward the detail floor, inside the cap", () => {
     const demo8: ToneChain = { ...BASE, film: resolveFilmLook({ preset: 'film', exposure: -0.3 }) }
-    // The export's own freeze frame, inverted through this chain: 97th percentile at about 1.66.
-    const c = ceilingStops(1.66, demo8, BASE)
-    expect(c).toBeLessThan(-0.45)
-    expect(c).toBeGreaterThan(-0.65)
-    expect(ceilingStops(1.5, demo8, BASE)).toBeGreaterThan(-0.5)
+    // The export's own freeze frame, inverted through the old chain (detail floor 1.27): 97th
+    // percentile at about 1.66, past the floor. The floor moved to the game's units (about 3.58),
+    // where that frame is under-lit and only the film look's flatness pulls: 1.66 gets a small
+    // pull, a highlight past the floor (5) goes back to the floor.
+    expect(ceilingStops(1.66, demo8, BASE)).toBeLessThan(0)
+    expect(ceilingStops(1.66, demo8, BASE)).toBeGreaterThan(-0.5)
+    const c = ceilingStops(5, demo8, BASE)
+    expect(c).toBeLessThan(-0.4)
     expect(ceilingStops(2, demo8, BASE)).toBeGreaterThan(-0.9)
-    // The cap only binds on a frame whose highlights pass about 3.3 linear.
-    expect(ceilingStops(3, demo8, BASE)).toBeGreaterThan(-CEILING_MAX_STOPS)
-    expect(ceilingStops(4, demo8, BASE)).toBe(-CEILING_MAX_STOPS)
+    // The cap only binds far past the floor (about 7.5 to 8 linear; about 9.7 under the former
+    // per-channel gain, deleted 2026-12-02).
+    expect(ceilingStops(7, demo8, BASE)).toBeGreaterThan(-CEILING_MAX_STOPS)
+    expect(ceilingStops(20, demo8, BASE)).toBe(-CEILING_MAX_STOPS)
   })
 
   it("leaves the look's full exposure on a dark frame", () => {

@@ -22,6 +22,10 @@ type parametresTerrain struct {
 	Atlas [4]float64
 }
 
+// terrainEchelleCouches (LOCAL-CHANGE (infinite-theater-3d, onyx)): world units to the terrain
+// layers' coordinate, the literal of the game's terrain vertex program (c988d14e line 914).
+const terrainEchelleCouches = 1.25
+
 // assembleTerrain partage les sommets des bords entre les tuiles adjacentes.
 func assembleTerrain(tuiles []tuileTerrain, p parametresTerrain) (GroupeMaillage, error) {
 	g := GroupeMaillage{Indices: map[uint32][]uint32{}}
@@ -48,6 +52,14 @@ func assembleTerrain(tuiles []tuileTerrain, p parametresTerrain) (GroupeMaillage
 				for j := range g.UV {
 					if j == jeuUVMacro && p.Atlas[2] > 0 && p.Atlas[3] > 0 {
 						g.UV[j] = append(g.UV[j], float32((wx-p.Atlas[0])/p.Atlas[2]), float32((p.Atlas[1]-wy)/p.Atlas[3]))
+						continue
+					}
+					// LOCAL-CHANGE (infinite-theater-3d, onyx): the layers' set is the game's terrain
+					// layer coordinate, world x and y times 1.25 and -1.25 (the terrain vertex program
+					// c988d14e, lines 914-915: TEXCOORD0.xy, which the composite 66a7b3c0 scales by each
+					// palette entry's UV scale and bombs on).
+					if j == jeuUVNiveau {
+						g.UV[j] = append(g.UV[j], float32(terrainEchelleCouches*wx), float32(-terrainEchelleCouches*wy))
 						continue
 					}
 					g.UV[j] = append(g.UV[j], float32(wx), float32(wy))

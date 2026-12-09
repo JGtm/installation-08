@@ -103,9 +103,11 @@ const DEFAULT_RIG_GRIP: ViewGrip = { x: 0, y: 0, z: 0, roll: 0 }
 /** The rig's tuned grips, by model key (the player fills them in over time). */
 export const RIG_GRIPS: Readonly<Record<string, ViewGrip | undefined>> = {
   '0a1992bc': { x: -0.015, y: -0.015, z: -0.035, roll: 0 }, // S7 Sniper
-  '1a22fee6': { x: -0.015, y: -0.015, z: 0.01, roll: 0 }, // Shock Rifle
+  '1a22fee6': { x: 0.01, y: -0.01, z: -0.025, roll: 0 }, // Shock Rifle
   '2b1824d5': { x: -0.01, y: -0.005, z: -0.015, roll: 0.035 }, // BR75
-  '6acdc44d': { x: -0.015, y: -0.01, z: -0.025, roll: 0 }, // M392 Bandit
+  '6acdc44d': { x: 0.005, y: -0.01, z: -0.025, roll: 0 }, // M392 Bandit
+  '9387a8b9': { x: 0, y: -0.015, z: -0.015, roll: 0 }, // Shock Rifle
+  'f408190f': { x: 0, y: -0.025, z: 0, roll: 0 }, // Mk50 Sidekick
 }
 
 // The grips currently being tuned, ahead of the table; the session is kept in `localStorage`.

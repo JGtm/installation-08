@@ -86,7 +86,13 @@ vi.mock('../scene3d/cameraScriptStore', async (orig) => {
   }
 })
 
+vi.mock('./exportHud', async (orig) => {
+  const real = await orig<typeof import('./exportHud')>()
+  return { ...real, createExportHud: vi.fn(real.createExportHud) }
+})
+
 import { triggerDownload } from './replayCapture'
+import { createExportHud } from './exportHud'
 import { mixReplayAudio } from '../sound/replayAudioMix'
 import { setScriptPlaybackTime, startScript, stopScript } from '../scene3d/cameraScriptStore'
 import type { CameraScript } from '../scene3d/cameraScript3d'
@@ -185,10 +191,12 @@ function fakeContext(): CanvasRenderingContext2D {
 function load3d(pendingOnce: boolean) {
   const rendered: number[] = []
   const begun: { frameMs?: number; camera?: string }[] = []
+  const pictures: { minimap: boolean }[] = []
   let pending = pendingOnce
   const source = {
     players: [],
     beginExport: vi.fn((s: { frameMs: number }) => { begun.push(s) }),
+    exportPicture: vi.fn((p: { minimap: boolean }) => { pictures.push(p) }),
     exportFrame: vi.fn((f: number) => { rendered.push(f); return document.createElement('canvas') }),
     exportTags: () => [],
     exportPendingLoads: () => {
@@ -199,7 +207,7 @@ function load3d(pendingOnce: boolean) {
     endExport: vi.fn(),
   }
   const release = registerReplay3DExport({ source, live: true, camera: 'tp', pov: null })
-  return { rendered, begun, release }
+  return { rendered, begun, pictures, release }
 }
 
 describe('useReplayExport, 3D at 60 fps', () => {
@@ -218,6 +226,17 @@ describe('useReplayExport, 3D at 60 fps', () => {
     // The scene's match clock: the document's duration of a frame.
     expect(begun[0].frameMs).toBe(50)
     expect(hook.result.current.state).toMatchObject({ phase: 'done', fps: 60, fpsFallback: false })
+  })
+
+  it("the dialog's minimap switch reaches the scene's export setup (the scene draws it into each frame), and a clean frame has none", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeContext() as never)
+    const { release, pictures } = load3d(false)
+    const { hook } = setup()
+    await act(() => hook.result.current.run({ startFrame: 0, endFrame: 10 }, { view3d: { ...VIEW3D, minimap: true } }))
+    expect(pictures).toEqual([{ minimap: true }])
+    await act(() => hook.result.current.run({ startFrame: 0, endFrame: 10 }, { view3d: { ...VIEW3D, minimap: true }, clean: true }))
+    expect(pictures).toEqual([{ minimap: true }, { minimap: false }])
+    release()
   })
 
   it('the 2D map export stays at 30, with no fallback', async () => {
@@ -263,6 +282,25 @@ describe('useReplayExport — the camera script export', () => {
       { t: 500, pos: { at: 'world', point: [0, 0, 0] }, look: { at: 'world', point: [1, 0, 0] } },
     ],
   }
+
+  it('builds script player HUDs and reports coverage unless clean', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeContext() as never)
+    const hud = vi.mocked(createExportHud)
+    hud.mockImplementation(async () => () => {})
+    const { release } = load3d(false)
+    const { hook } = setup()
+    const script: CameraScript = { ...SCRIPT, povs: [{ from: 0, to: 500, xuid: 'player', mode: 'fp' }] }
+    const view3d = { camera: 'free' as const, pov: null, minimap: false }
+    await act(() => hook.result.current.run({ startFrame: 0, endFrame: 10 }, { view3d, script, clean: false }))
+    expect(hud).toHaveBeenCalledWith(DOC, 'player', expect.anything(), null, null, 'en', expect.objectContaining({ aim: true }))
+    expect(hook.result.current.state).toMatchObject({ phase: 'done', draws: { hud: true } })
+    hud.mockClear()
+    await act(() => hook.result.current.run({ startFrame: 0, endFrame: 10 }, { view3d, script, clean: true }))
+    expect(hud).not.toHaveBeenCalled()
+    expect(hook.result.current.state).toMatchObject({ phase: 'done', draws: { hud: false } })
+    release()
+    hud.mockRestore()
+  })
 
   it('starts the script at 0, poses EACH frame at its own script time, and stops it at the end', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeContext() as never)

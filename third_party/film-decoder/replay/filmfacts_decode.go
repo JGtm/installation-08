@@ -261,6 +261,10 @@ func decodeCanauxDelta(r *greader, g *FilmFacts) {
 		for a := range 3 {
 			gr.PosQ[a] = uint32(r.u())
 		}
+		// LOCAL-CHANGE (infinite-theater-3d, nit-grapple, v31): the object the hook aims at.
+		gr.HasTarget = r.bool8()
+		gr.TargetSlot = uint32(r.u())
+		gr.TargetGen = uint32(r.u())
 		g.GrappleReads = append(g.GrappleReads, gr)
 	}
 

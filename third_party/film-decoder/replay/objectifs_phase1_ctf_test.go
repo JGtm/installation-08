@@ -69,7 +69,7 @@ func TestObjectifsPhase1DiscriminantCTF(t *testing.T) {
 		evs := objectives.NamedEvents(src, objectives.ObjectiveTypeFlag)
 		sig := objectives.FlagFilmSignalsFrom(signaux.CaptureBurstTimes(src), evs)
 		compte := objCompteStats(evs)
-		verdict, attendu := sig.IsFlagFilm(), f.Mode == objectives.ObjectiveTypeFlag
+		verdict, attendu := sig.SignalsAgree(), f.Mode == objectives.ObjectiveTypeFlag
 		t.Logf("%s (mode %q) : bursts %d ; table DRAPEAU appliquee -> grabs %d, steals %d, "+
 			"captures %d, returns %d, porteurs tues %d ; VERDICT CTF %v (attendu %v)",
 			f.ID, f.Mode, sig.Bursts, compte[objectives.StatFlagGrabs],

@@ -86,6 +86,21 @@ describe('useMeshBuild', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('starts the update by itself when the map file is outdated', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ state: 'outdated', moduleKey: 'mod-o' })) // check
+      .mockResolvedValueOnce(jsonResponse({ state: 'building', moduleKey: 'mod-o', elapsedMs: 0 })) // POST build
+
+    const { result } = renderHook(() => useMeshBuild('match-o', 2000))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(fetchMock.mock.calls[1]?.[0]).toContain('/mesh/build')
+    expect((fetchMock.mock.calls[1]?.[1] as RequestInit | undefined)?.method).toBe('POST')
+    expect(result.current.phase.phase).toBe('building')
+  })
+
   it('polls while building and stops at ready', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ state: 'building', moduleKey: 'mod-b', elapsedMs: 0 }))

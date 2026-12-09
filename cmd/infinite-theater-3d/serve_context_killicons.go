@@ -70,11 +70,18 @@ var legacyRefreshed sync.Map
 // melee kill from a fall (neither has a weapon key), so without this every one of those
 // kills keeps an empty gap until the match is rebuilt. The kill decode alone takes about
 // two seconds and runs once per match; any failure keeps the stored details as they are.
+//
+// Since 2026-12-01 a kill-details.json without any damage tag (`source_tag`) is legacy too: the
+// server resolves each kill's weapon from its tag with the current killicon rules (killSource),
+// which a file without tags cannot benefit from, and a file written before the film's player
+// table named killers who never died left those kills out. One decode per match brings it up.
+//
+// Since killsource-2026-12-01 a file written by another kill decoder revision is legacy as well
+// (KillDetail.DecoderRev): that revision publishes 41 kill-feed lines the earlier one dropped on 20 of
+// the stored films, and names the xuid of killers only the kill feed carries.
 func refreshLegacyKillDetails(root *store.Root, id string, details []build.KillDetail) []build.KillDetail {
-	for _, d := range details {
-		if d.KillfeedSprite != "" {
-			return details
-		}
+	if build.KillDetailsCurrent(details) {
+		return details
 	}
 	if _, done := legacyRefreshed.LoadOrStore(id, true); done {
 		return details

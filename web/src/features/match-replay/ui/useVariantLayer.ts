@@ -19,8 +19,8 @@ import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
 import type { LoadProgress3d } from '../model/loading3d_logic'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import { loadLayerModel } from '../scene3d/mapModel'
-import { mark, runWhenIdle, timedSync } from '../scene3d/perf3d'
-import { cachedLayerModel, layerModelKey, sessionAssetCache, storeLayerModel } from '../scene3d/sessionAssetCache3d'
+import { mark, runWhenIdle, timed, timedSync } from '../scene3d/perf3d'
+import { cachedLayerModel, evictOtherLayers, layerModelKey, sessionAssetCache, storeLayerModel } from '../scene3d/sessionAssetCache3d'
 import { fetchVariantBuffer } from '../scene3d/variantLayer'
 
 type Prefetch = {
@@ -77,6 +77,7 @@ export function useVariantLayer(
     const key = layerModelKey(variantPath)
     void (async () => {
       try {
+        evictOtherLayers(variantPath)
         let layer = cachedLayerModel(variantPath)
         // Packs the freshly built ray index to store server-side, once the layer is posed; stays
         // null on a cache hit and when a used sidecar already matched (see the map's own `attach` effect).
@@ -106,11 +107,35 @@ export function useVariantLayer(
         }
         if (layer) {
           const resolvedLayer = layer
+          // The recapture draws the layer for the first time: its programs are compiled off the
+          // main thread first (21 s of synchronous compile on Aquarius), AFTER the layer is posed
+          // and lit (`beginLayer`), whose probes set the keys the recapture draws with.
           // Not attached (unmounted meanwhile, or no map posed yet): the cache still holds the
-          // layer unpinned, for a later try, instead of it being disposed here.
-          if (!alive || !timedSync('variant:attach', () => scene.attachLayer(resolvedLayer))) {
+          // layer unpinned, for a later try, instead of it being disposed here; an unmount during
+          // the compile detaches it (the cleanup below), and `finishLayer` then does nothing.
+          const begun = alive && timedSync('variant:attach:begin', () => scene.beginLayer(resolvedLayer))
+          // The compile and the attach are most of this phase's time: the bar counts them (`variant-compile`).
+          if (begun) {
+            // The compile fills the step's first 70% as its programs link; the attach is the rest.
+            progress.step('variant-compile', 0, 100)
+            await timed('variant:capture-compile', () => scene.compileForCapture(resolvedLayer.root, (done, total) => {
+              if (alive && total > 0) progress.step('variant-compile', Math.round((70 * done) / total), 100)
+            }))
+            // Again, right before the recapture: the first compile runs beside the main load, and
+            // what that load put in the scene meanwhile (the players, their prepared outfits) or
+            // changed in the programs' keys was not in it; the recapture linked each of those inside
+            // its draws (17 s of Breaker's load, 2026-11-30: layer materials and a Spartan's, 1.3 to
+            // 3.3 s each). Programs the first pass built are found in the cache: this one compiles
+            // only what is new.
+            if (alive) await timed('variant:capture-compile-again', () => scene.compileForCapture(resolvedLayer.root))
+            // The attach that follows holds the page: the bar shows where it is first.
+            progress.step('variant-compile', 70, 100)
+            await new Promise<void>((resolve) => setTimeout(resolve, 50))
+          }
+          if (!begun || !alive) {
             // no-op
           } else {
+            timedSync('variant:attach', () => scene.finishLayer(resolvedLayer))
             sessionAssetCache.acquire(key)
             // Off the critical path, after an idle moment, same as the map's own upload: the pack
             // (`serializeBVHCache`) and the upload both run after the layer is posed, never

@@ -16,6 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   admitVoice,
+  LOUDNESS_WINDOW_S,
+  loudnessEnvelope,
   ReplayAudioPlayer,
   SOUND_CUT_MAX_S,
   SOUND_FADE_S,
@@ -23,6 +25,7 @@ import {
   SOUND_STEAL_FADE_S,
   soundEnvelope,
   soundEnvelopeOf,
+  voiceLevelAt,
   voiceLevelOf,
   VOLUME_RAMP_S,
 } from './replayAudio'
@@ -164,10 +167,12 @@ describe('ReplayAudioPlayer — voices and volume', () => {
     const p = new ReplayAudioPlayer(1)
     p.preload(['/a.ogg'])
     await flush()
-    for (let i = 0; i < SOUND_MAX_VOICES + 3; i++) p.play('/a.ogg')
+    for (let i = 0; i < SOUND_MAX_VOICES; i++) p.play('/a.ogg')
+    const quieter = { gain: 0.5, pan: 0 }
+    for (let i = 0; i < 3; i++) p.play('/a.ogg', undefined, undefined, quieter)
     expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES)
-    ctx.sources[0].end()
-    p.play('/a.ogg')
+    ctx.currentTime += 3 // they have ended on the audio clock
+    p.play('/a.ogg', undefined, undefined, quieter)
     expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES + 1)
   })
 
@@ -181,13 +186,14 @@ describe('ReplayAudioPlayer — voices and volume', () => {
     expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES + 2)
     // Normal envelope: to the end of the file (3 s here), fade included.
     expect(ctx.sources[SOUND_MAX_VOICES].stopped).toBeCloseTo(ctx.currentTime + 3)
-    // An ordinary sound stays refused: the ceiling has not moved.
-    p.play('/a.ogg')
+    // A quieter ordinary sound stays refused: the ceiling has not moved.
+    const quieter = { gain: 0.5, pan: 0 }
+    p.play('/a.ogg', undefined, undefined, quieter)
     expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES + 2)
     // The end of the conclusions does not return any voice they had not taken.
     ctx.sources[SOUND_MAX_VOICES].end()
     ctx.sources[SOUND_MAX_VOICES + 1].end()
-    p.play('/a.ogg')
+    p.play('/a.ogg', undefined, undefined, quieter)
     expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES + 2)
   })
 
@@ -250,9 +256,10 @@ describe('ReplayAudioPlayer — voices and volume', () => {
     ])
   })
 
-  it('dispose closes the context (nothing runs after the unmount)', () => {
+  it('dispose closes the context (nothing runs after the unmount), once the compressors stopped', async () => {
     const p = new ReplayAudioPlayer(1)
     p.dispose()
+    await flushAudio()
     expect(ctx.closed).toBe(1)
   })
 })
@@ -349,14 +356,98 @@ describe('ReplayAudioPlayer — the ceiling keeps the loudest', () => {
     expect(ctx.sources[0].stopped).toBeCloseTo(t0 + 3, 9)
   })
 
-  it('a sound no louder than every voice in flight is refused, as before', async () => {
+  it('a placed sound strictly quieter than every voice in flight is refused', async () => {
     const p = new ReplayAudioPlayer(1)
     p.preload(['/a.ogg'])
     await flush()
     for (let i = 0; i < SOUND_MAX_VOICES; i++) p.play('/a.ogg', undefined, undefined, far)
-    p.play('/a.ogg', undefined, undefined, far) // same level: no slot taken
+    p.play('/a.ogg', undefined, undefined, { gain: 0.05, pan: 0 })
     expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES)
     expect(ctx.sources.every((s) => s.stopped === ctx.currentTime + 3)).toBe(true)
+  })
+
+  it('a tie goes to the NEWER sound: it takes the oldest of the equal voices', async () => {
+    const p = new ReplayAudioPlayer(1)
+    p.preload(['/a.ogg'])
+    await flush()
+    const t0 = ctx.currentTime
+    for (let i = 0; i < SOUND_MAX_VOICES; i++) {
+      p.play('/a.ogg', undefined, undefined, far)
+      ctx.currentTime += 0.01
+    }
+    p.play('/a.ogg', undefined, undefined, far) // same level as all
+    expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES + 1)
+    expect(ctx.sources[0].stopped).toBeCloseTo(ctx.currentTime + SOUND_STEAL_FADE_S, 9)
+    expect(ctx.sources[1].stopped).toBeCloseTo(t0 + 0.01 + 3, 9)
+  })
+})
+
+/**
+ * EVERY SHOT SOUNDS (measured 2026-12-07 on dfc00732 against the real-game recording: the followed
+ * player fires 8 Bandit shots 396 ms apart, film 69.498 to 72.633 s; the ledger has all 8, our mix
+ * played 7). A first-person shot is several layers of 1.3 to 5 s at about one level, so a burst
+ * fills the ceiling with its own equal-level tails, and a "strictly quieter" rule refused the rest.
+ */
+describe('ReplayAudioPlayer — the followed player\'s burst', () => {
+  const LAYERS = ['/crack.ogg', '/body.ogg', '/tail.ogg']
+
+  async function burstPlayer(): Promise<ReplayAudioPlayer> {
+    const p = new ReplayAudioPlayer(1)
+    fetchMock
+      .mockResolvedValueOnce(okResponse(1.3))
+      .mockResolvedValueOnce(okResponse(3))
+      .mockResolvedValueOnce(okResponse(5))
+    p.preload(LAYERS)
+    await flush()
+    return p
+  }
+
+  it('8 own shots of equal level, 396 ms apart, three layers of 1.3 to 5 s: every layer of every shot starts', async () => {
+    const p = await burstPlayer()
+    const t0 = ctx.currentTime
+    for (let shot = 0; shot < 8; shot++) {
+      for (const url of LAYERS) p.play(url, undefined, undefined, undefined, { own: true })
+      ctx.currentTime += 0.396
+    }
+    expect(ctx.sources).toHaveLength(8 * LAYERS.length)
+    for (let shot = 0; shot < 8; shot++) {
+      for (let l = 0; l < LAYERS.length; l++) {
+        const s = ctx.sources[shot * LAYERS.length + l]
+        expect(s.started).toBeCloseTo(t0 + shot * 0.396, 9)
+        // Audible at its onset: not cut there.
+        expect(s.stopped!).toBeGreaterThan(s.started! + SOUND_STEAL_FADE_S)
+      }
+    }
+  })
+
+  it('a full ceiling of louder world sounds never refuses the followed player\'s own sound', async () => {
+    const p = new ReplayAudioPlayer(1)
+    p.preload(['/a.ogg'])
+    await flush()
+    const loud = { gainDb: 6, playbackRate: 1 }
+    for (let i = 0; i < SOUND_MAX_VOICES; i++) p.play('/a.ogg', loud)
+    p.play('/a.ogg', undefined, undefined, undefined, { own: true }) // level 1 against 2
+    expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES + 1)
+    expect(ctx.sources[SOUND_MAX_VOICES].stopped).toBeCloseTo(ctx.currentTime + 3, 9)
+    // Exactly one of the louder voices gave its slot, with the short fade.
+    expect(ctx.sources.filter((s) => s.stopped === ctx.currentTime + SOUND_STEAL_FADE_S)).toHaveLength(1)
+  })
+
+  it('ranks by the level NOW: a 4 s old tail gives its slot before a fresh quieter voice', async () => {
+    const p = new ReplayAudioPlayer(1)
+    // A decaying file (a gunshot's tail): the peak halves every 0.5 s over 6 s.
+    const rate = 1000
+    const data = Float32Array.from({ length: 6 * rate }, (_, i) => 0.5 ** (i / rate / 0.5))
+    const decaying = { duration: 6, length: data.length, sampleRate: rate, numberOfChannels: 1, getChannelData: () => data } as unknown as AudioBuffer
+    vi.spyOn(ctx, 'decodeAudioData').mockResolvedValueOnce(decaying)
+    p.preload(['/tail.ogg', '/a.ogg'])
+    await flush()
+    p.play('/tail.ogg') // authored level 1
+    ctx.currentTime += 4
+    for (let i = 0; i < SOUND_MAX_VOICES - 1; i++) p.play('/a.ogg', undefined, undefined, { gain: 0.5, pan: 0 })
+    p.play('/a.ogg', undefined, undefined, { gain: 0.4, pan: 0 }) // quieter than every fresh voice
+    expect(ctx.sources).toHaveLength(SOUND_MAX_VOICES + 1)
+    expect(ctx.sources[0].stopped).toBeCloseTo(ctx.currentTime + SOUND_STEAL_FADE_S, 9)
   })
 })
 
@@ -372,10 +463,37 @@ describe('admitVoice — the single rule of the ceiling', () => {
     expect(admitVoice(full, 2, 0.01)).toEqual({ admit: true })
   })
 
-  it('full: takes the QUIETEST, only if strictly quieter than the newcomer', () => {
+  it('full: takes the QUIETEST when the newcomer is at least as loud; a tie goes to the newer', () => {
     const full = [...Array.from({ length: SOUND_MAX_VOICES - 2 }, () => slot(0.5)), slot(0.2), slot(0.05)]
     expect(admitVoice(full, 0, 0.3)).toEqual({ admit: true, steal: full[SOUND_MAX_VOICES - 1] })
-    expect(admitVoice(full, 0, 0.05)).toEqual({ admit: false })
+    expect(admitVoice(full, 0, 0.05)).toEqual({ admit: true, steal: full[SOUND_MAX_VOICES - 1] })
+    expect(admitVoice(full, 0, 0.04)).toEqual({ admit: false })
+  })
+
+  it('the followed player\'s own sound is never refused, even quieter than every voice', () => {
+    const full = Array.from({ length: SOUND_MAX_VOICES }, (_, i) => slot(i === 5 ? 1.5 : 2))
+    expect(admitVoice(full, 0, 0.1, false, true)).toEqual({ admit: true, steal: full[5] })
+    // An own footstep too, though only shots hold the slots.
+    expect(admitVoice(full, 0, 0.1, true, true)).toEqual({ admit: true, steal: full[5] })
+  })
+
+  it('ranks by the level NOW: the loudness envelope and the fade, not the start level', () => {
+    // A loud voice started 4 s ago whose file has decayed to 2% there.
+    const env = Float32Array.from({ length: 100 }, (_, w) => (w * LOUDNESS_WINDOW_S < 4 ? 1 : 0.02))
+    const tail = { level: 1, startS: 0, endS: 5, fadeStartS: 4.75, loudness: env }
+    expect(voiceLevelAt(tail, 1)).toBe(1)
+    expect(voiceLevelAt(tail, 4.1)).toBeCloseTo(0.02, 6)
+    const full = [...Array.from({ length: SOUND_MAX_VOICES - 1 }, () => ({ ...slot(0.5), startS: 4 })), tail]
+    expect(admitVoice(full, 4.1, 0.3)).toEqual({ admit: true, steal: tail })
+  })
+
+  it('loudnessEnvelope: peak per window, 1 at the loudest', () => {
+    const rate = 1000
+    const data = Float32Array.from({ length: rate }, (_, i) => (i < rate / 2 ? 0.8 : 0.2))
+    const env = loudnessEnvelope({ length: rate, sampleRate: rate, numberOfChannels: 1, getChannelData: () => data } as unknown as AudioBuffer)!
+    expect(env).toHaveLength(Math.ceil(1 / LOUDNESS_WINDOW_S))
+    expect(env[0]).toBe(1)
+    expect(env[env.length - 1]).toBeCloseTo(0.25, 6)
   })
 
   it('a FOOTSTEP takes only a footstep\'s slot, never a shot\'s, even a quieter one', () => {
@@ -388,9 +506,10 @@ describe('admitVoice — the single rule of the ceiling', () => {
     expect(admitVoice(withFoot, 0, 0.5)).toEqual({ admit: true, steal: shots[0] })
   })
 
-  it('a voice already in its fade is never taken: it frees its slot on its own', () => {
-    const full = [...Array.from({ length: SOUND_MAX_VOICES - 1 }, () => slot(0.5)), slot(0.01, 10, 1)]
-    expect(admitVoice(full, 2, 0.3)).toEqual({ admit: false })
+  it('a voice already in its fade ranks at its faded level, so it goes first', () => {
+    const fading = slot(0.6, 10, 1)
+    const full = [...Array.from({ length: SOUND_MAX_VOICES - 1 }, () => slot(0.5)), fading]
+    expect(admitVoice(full, 9, 0.3)).toEqual({ admit: true, steal: fading })
   })
 
   it('voiceLevelOf: event gain x distance, the level the voice plays at', () => {
@@ -413,12 +532,13 @@ describe('admitVoice — the single rule of the ceiling', () => {
  * sound would sound at the center).
  */
 describe('ReplayAudioPlayer — the stereo pan', () => {
-  it('without a place: NO panner, and the gain is unchanged', async () => {
+  it('without a place: a mono take is 2D, one panner at center (0.7071 per side), the gain unchanged', async () => {
     const p = new ReplayAudioPlayer(1)
     p.preload(['/a.ogg'])
     await flush()
     p.play('/a.ogg')
-    expect(ctx.panners).toHaveLength(0)
+    expect(ctx.panners).toHaveLength(1)
+    expect(ctx.panners[0].pan.value).toBe(0)
     const voice = ctx.gains[ctx.gains.length - 1]
     expect(voice.gain.calls[0]).toEqual(['set', 1, ctx.currentTime])
   })
@@ -429,17 +549,19 @@ describe('ReplayAudioPlayer — the stereo pan', () => {
     await flush()
     p.play('/a.ogg', undefined, undefined, { gain: 0.5, pan: 0.6 })
     expect(ctx.panners).toHaveLength(1)
-    expect(ctx.panners[0].pan.value).toBe(0.6)
+    // The game's 3D law: lateral 0.6 in front is about 37 degrees right, power 0.98 to R.
+    expect(ctx.panners[0].pan.value).toBeGreaterThan(0.6)
     const voice = ctx.gains[ctx.gains.length - 1]
     expect(voice.gain.calls[0]).toEqual(['set', 0.5, ctx.currentTime])
   })
 
-  it('a CENTERED place (pan 0): no panner, but the gain is multiplied', async () => {
+  it('a CENTERED place (pan 0): the panner at center (3D mono dead ahead, 0.7071 per side), the gain multiplied', async () => {
     const p = new ReplayAudioPlayer(1)
     p.preload(['/a.ogg'])
     await flush()
     p.play('/a.ogg', undefined, undefined, { gain: 0.5, pan: 0 })
-    expect(ctx.panners).toHaveLength(0)
+    expect(ctx.panners).toHaveLength(1)
+    expect(ctx.panners[0].pan.value).toBeCloseTo(0, 9)
     const voice = ctx.gains[ctx.gains.length - 1]
     expect(voice.gain.calls[0]).toEqual(['set', 0.5, ctx.currentTime])
   })
@@ -496,25 +618,51 @@ describe('ReplayAudioPlayer — the recording track', () => {
 
 describe('ReplayAudioPlayer — the reverb send of a sound', () => {
   const URL_ = '/static/sounds/halo_infinite/foot_00000001.ogg'
+  /** The voice's output after its fold (`panLaw.ts`: a mono take leaves through its panner). */
+  const outOf = <T extends { connections: unknown[] }>(g: T): { connections: unknown[] } => {
+    const first = g.connections[0] as { connections: unknown[] }
+    return ctx.panners.includes(first as never) ? first : g
+  }
   const voiceOf = (p: ReplayAudioPlayer, reverbDb?: number) => {
     const before = ctx.gains.length
     p.play(URL_, undefined, undefined, undefined, { reverbDb })
-    return ctx.gains.slice(before)
+    return ctx.gains.slice(before).map((g, i) => (i === 0 ? Object.assign(Object.create(g), { connections: outOf(g).connections }) : g))
   }
-  it('feeds the send directly without data, through its own level with one, not at all when dry', async () => {
+  it('feeds the send directly at the reference, through its own level with one, not at all when dry or without data', async () => {
     const p = new ReplayAudioPlayer(1)
     const { send } = p.reverbBus()
     p.preload([URL_])
     await flush()
-    const [plain] = voiceOf(p)
-    expect(plain.connections).toContain(send)
+    voiceOf(p) // the first play makes the output bus's node (the game's Audio settings)
+    const plain = voiceOf(p) // no send data: dry (the announcer, a grenade blast layer)
+    expect(plain).toHaveLength(1)
+    expect(plain[0].connections).not.toContain(send)
+    const [atRef] = voiceOf(p, 0) // a chain whose 0x17 sum is 0 dB sends at 1
+    expect(atRef.connections).toContain(send)
     const [voice, sendGain] = voiceOf(p, 14)
     expect(voice.connections).not.toContain(send)
     expect(voice.connections).toContain(sendGain)
-    expect(sendGain.gain.value).toBeCloseTo(0.5012, 3)
+    expect(sendGain.gain.value).toBeCloseTo(10 ** (14 / 20), 3)
     expect(sendGain.connections).toContain(send)
-    const dry = voiceOf(p, -60)
+    const dry = voiceOf(p, -90)
     expect(dry).toHaveLength(1)
     expect(dry[0].connections).not.toContain(send)
-  })
+    // Slot 31's far frag tail at 16.7 units (Library wwise-runtime-math.md section 6): dry 0.1121,
+    // game aux curve 0.308, +15 dB of 0x17: the send is 10^(15/20) x 0.308, whatever the dry level.
+    const before = ctx.gains.length
+    p.play(URL_, undefined, undefined, { gain: 0.1121, pan: 0, aux: 0.308 }, { reverbDb: 15 })
+    const [, placedSend] = ctx.gains.slice(before)
+    expect(placedSend.gain.value * 0.1121).toBeCloseTo(10 ** (15 / 20) * 0.308, 3)
+    // A far tail whose dry curve is silent there but whose game aux curve is not: played, dry 0,
+    // the send alive at 10^(15/20) x 0.2.
+    const before2 = ctx.gains.length
+    p.play(URL_, undefined, undefined, { gain: 0, pan: 0, aux: 0.2 }, { reverbDb: 15 })
+    const [tailVoice, tailSend] = ctx.gains.slice(before2)
+    expect(outOf(tailVoice).connections).toEqual([tailSend]) // no dry connection
+    expect(tailSend.gain.value).toBeCloseTo(10 ** (15 / 20) * 0.2, 3)
+    expect(tailSend.connections).toContain(send)
+    // Silent on both: not played.
+    const before3 = ctx.gains.length
+    p.play(URL_, undefined, undefined, { gain: 0, pan: 0, aux: 0 }, { reverbDb: 15 })
+    expect(ctx.gains.length).toBe(before3)  })
 })

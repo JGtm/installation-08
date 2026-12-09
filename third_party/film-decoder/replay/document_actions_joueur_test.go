@@ -61,6 +61,48 @@ func TestBuildDamagesNeGardeQueLesVictimesPubliees(t *testing.T) {
 	}
 }
 
+// TestEveryDamageMessageIsPublished is the guard for damage (LOCAL-CHANGE infinite-theater-3d,
+// docs/EVENT-DROPS.md D1): every `damage_aftermath` message from the origin on is in `damages` (a
+// published life was hit) or in `entityDamages` (a vehicle, an object, or no entity named). The
+// vehicle's slot 800 stands for e851e2ad's 2987 damages on vehicles and objects that were dropped.
+func TestEveryDamageMessageIsPublished(t *testing.T) {
+	const origin, step = 100_000, 100_000
+	msgs := []types.FilmActionMessage{
+		{TimestampUS: 50_000, Genre: types.FilmActionDamage, Actor: types.LifeKey{Slot: 520}, HasActor: true},
+		{TimestampUS: 200_000, Genre: types.FilmActionDamage, Actor: types.LifeKey{Slot: 520}, HasActor: true,
+			Other: types.LifeKey{Slot: 530}, HasOther: true},
+		{TimestampUS: 300_000, Genre: types.FilmActionDamage, Actor: types.LifeKey{Slot: 800}, HasActor: true,
+			Other: types.LifeKey{Slot: 530}, HasOther: true, Source: 77, HasSource: true},
+		{TimestampUS: 400_000, Genre: types.FilmActionDamage},
+		{TimestampUS: 500_000, Genre: 38, Actor: types.LifeKey{Slot: 800}, HasActor: true},
+	}
+	published := map[uint32]bool{520: true, 530: true}
+	var cov PlayerActionsCoverage
+	hits := buildDamages(msgs, published, origin, step, &cov)
+	ents := buildEntityDamages(msgs, published, origin, step, &cov)
+	if len(hits) != 1 || len(ents) != 2 {
+		t.Fatalf("damages %+v, entity damages %+v", hits, ents)
+	}
+	if e := ents[0]; e.T != 2 || e.Ent == nil || *e.Ent != 800 || e.By == nil || *e.By != 530 || e.Src == nil || *e.Src != 77 {
+		t.Fatalf("vehicle damage = %+v", e)
+	}
+	if e := ents[1]; e.T != 3 || e.Ent != nil {
+		t.Fatalf("damage naming no entity = %+v", e)
+	}
+	if cov.DamagesRead != len(hits)+len(ents)+cov.DamagesBeforeOrigin || cov.DamagesToEntities != cov.DamagesNoTrack {
+		t.Fatalf("a damage message is lost: %+v", cov)
+	}
+}
+
+// TestKillCausesAreAllKept: a kill cause whose killer has no published life is kept, since the
+// context reads the kill's victim from it (LOCAL-CHANGE infinite-theater-3d, docs/EVENT-DROPS.md D2).
+func TestKillCausesAreAllKept(t *testing.T) {
+	causes := []KillCause{{FeedMs: 1, Killer: "a", Victim: "b", Class: "weapon"}, {FeedMs: 2, Killer: "c", Class: "weapon"}}
+	if got := keepKillCausesOfPublishedTracks(causes, map[string]bool{"a": true}); len(got) != 2 {
+		t.Fatalf("kept %+v", got)
+	}
+}
+
 // TestLesActionsDuJoueurFontLAllerRetourDesFaits : ce que [encodeActionsDuJoueur] ecrit,
 // [decodeActionsDuJoueur] le relit a l identique, emplacements negatifs compris.
 func TestLesActionsDuJoueurFontLAllerRetourDesFaits(t *testing.T) {
@@ -69,7 +111,7 @@ func TestLesActionsDuJoueurFontLAllerRetourDesFaits(t *testing.T) {
 	st := types.DrawnWeaponStats{Read: 2, SlotUnbound: 5, Duplicates: 1}
 	actions := []types.FilmActionMessage{{TimestampUS: 7, Genre: types.FilmActionDamage,
 		Actor: types.LifeKey{Slot: 520, Gen: 3}, HasActor: true, Other: types.LifeKey{Slot: 530, Gen: 1},
-		HasOther: true, Source: 0xFFFFFFFF, HasSource: true}, {TimestampUS: 9, Genre: 40}}
+		HasOther: true, Source: 0xFFFFFFFF, HasSource: true, Modifier: 2, HasModifier: true}, {TimestampUS: 9, Genre: 40}} // LOCAL-CHANGE (infinite-theater-3d): the modifier
 	var w gwriter
 	encodeActionsDuJoueur(&w, drawn, st, actions)
 	r := &greader{b: w.b}
@@ -79,5 +121,23 @@ func TestLesActionsDuJoueurFontLAllerRetourDesFaits(t *testing.T) {
 	}
 	if !reflect.DeepEqual(gotDrawn, drawn) || gotSt != st || !reflect.DeepEqual(gotActions, actions) {
 		t.Fatalf("aller-retour : %+v %+v %+v", gotDrawn, gotSt, gotActions)
+	}
+}
+
+// TestBuildDamagesNamesTheModifier: a hit's damage reporting modifier is published under the engine's
+// name; None and an unread modifier leave `category` absent (LOCAL-CHANGE infinite-theater-3d).
+func TestBuildDamagesNamesTheModifier(t *testing.T) {
+	hit := func(ts uint64, mod uint8, read bool) types.FilmActionMessage {
+		return types.FilmActionMessage{TimestampUS: ts, Genre: types.FilmActionDamage, Actor: types.LifeKey{Slot: 520},
+			HasActor: true, Modifier: mod, HasModifier: read}
+	}
+	msgs := []types.FilmActionMessage{hit(100, 1, true), hit(200, 2, true), hit(300, 0, true), hit(400, 0, false), hit(500, 6, true)}
+	var cov PlayerActionsCoverage
+	out := buildDamages(msgs, map[uint32]bool{520: true}, 0, 100, &cov)
+	want := []string{"Headshot", "HeadshotMultiplier", "", "", "WeakSpot"}
+	for i, d := range out {
+		if d.Category != want[i] {
+			t.Errorf("damage %d: category %q, want %q", i, d.Category, want[i])
+		}
 	}
 }

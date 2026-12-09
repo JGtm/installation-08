@@ -12,6 +12,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/killsource"
 	"github.com/JGtm/halo-infinite-film-decoder/types"
 )
 
@@ -44,6 +45,27 @@ type Damage struct {
 	// Src est l identifiant `jpt!` de la source du degat (le `R(32)` de tete de la charge), la meme
 	// quantite brute que la source d un kill ; absent quand la porte du message est fermee.
 	Src *uint32 `json:"src,omitempty"`
+	// Category is the message's damage reporting modifier under its engine name (`Headshot`,
+	// `HeadshotMultiplier`, `WeakSpot`, ...), the enum the victim's dead-state carries for a kill;
+	// absent when it is `None` or not read (schema 142). LOCAL-CHANGE (infinite-theater-3d).
+	Category string `json:"category,omitempty"`
+}
+
+// EntityDamage is a `damage_aftermath` message whose damaged entity has no published life track: a
+// vehicle, an object, a life the document does not publish, or a message naming no entity
+// (LOCAL-CHANGE infinite-theater-3d, docs/EVENT-DROPS.md D1). `damages` keeps its meaning (a hit on
+// a published life, which the viewer draws on that life); these are the film's other damage events,
+// which buildDamages used to drop as `damagesNoTrack`.
+type EntityDamage struct {
+	// T is the frame index of the packet that carries the message, on the same axis as Point.T.
+	T int `json:"t"`
+	// Ent is the damaged entity's slot (reference 0 of the message); absent when the message names
+	// none. A vehicle's slot is VehicleTrack.Slot.
+	Ent *uint32 `json:"ent,omitempty"`
+	// By is the Track of the one responsible (reference 1) when that life is published.
+	By *uint32 `json:"by,omitempty"`
+	// Src is the damage source's `jpt!` id, as Damage.Src.
+	Src *uint32 `json:"src,omitempty"`
 }
 
 // KillCause est la CAUSE d un kill : la nature de la source du degat fatal et son modificateur de
@@ -63,6 +85,12 @@ type KillCause struct {
 	// `SilentMelee` l assassinat, `CollisionDamage` l ecrasement, `AttachedDamage` le collage...) ;
 	// absent quand il vaut `None`.
 	Category string `json:"category,omitempty"`
+	// Source names where the kill was read when it is not the kill feed (LOCAL-CHANGE,
+	// infinite-theater-3d): "statborg" (the killer's kills counter and the victim's deaths counter
+	// stepped together; the victim named by the damage at that instant), "statborg+damage" (no
+	// single killer step, the killer named by that damage's responsible life). Absent: the kill feed.
+	// Killer is empty when neither names a killer, never guessed.
+	Source string `json:"source,omitempty"`
 }
 
 // PlayerActionsCoverage dit ce que les quatre calques ont lu et ce qu ils ont ecarte.
@@ -89,6 +117,9 @@ type PlayerActionsCoverage struct {
 	DamagesNoTrack       int `json:"damagesNoTrack"`
 	DamagesBeforeOrigin  int `json:"damagesBeforeOrigin"`
 	DamagesWithoutAuthor int `json:"damagesWithoutAuthor"`
+	// DamagesToEntities (LOCAL-CHANGE infinite-theater-3d): the damagesNoTrack messages published in
+	// `entityDamages`; equal to DamagesNoTrack, so none is lost.
+	DamagesToEntities int `json:"damagesToEntities"`
 	// KillCauses : causes publiees.
 	KillCauses int `json:"killCauses"`
 	// ActionsRead : gestes (rechargement, lancer amorce, coup) lus dans les vues A ; ActionsNoTrack :
@@ -162,6 +193,9 @@ func buildDamages(msgs []types.FilmActionMessage, published map[uint32]bool, ori
 				src := m.Source
 				d.Src = &src
 			}
+			if m.HasModifier && m.Modifier != 0 { // LOCAL-CHANGE (infinite-theater-3d)
+				d.Category = killsource.Category(m.Modifier).Name()
+			}
 			out = append(out, d)
 			cov.DamagesPublished++
 		}
@@ -169,17 +203,48 @@ func buildDamages(msgs []types.FilmActionMessage, published map[uint32]bool, ori
 	return out
 }
 
+// buildEntityDamages publishes the `damage_aftermath` messages that buildDamages leaves out because
+// their damaged entity has no published track (LOCAL-CHANGE infinite-theater-3d, docs/EVENT-DROPS.md
+// D1): nothing before the origin, everything else.
+func buildEntityDamages(msgs []types.FilmActionMessage, published map[uint32]bool, origin, step uint64,
+	cov *PlayerActionsCoverage) []EntityDamage {
+	if step == 0 {
+		return nil
+	}
+	var out []EntityDamage
+	for _, m := range msgs {
+		if m.Genre != types.FilmActionDamage || m.TimestampUS < origin || (m.HasActor && published[m.Actor.Slot]) {
+			continue
+		}
+		d := EntityDamage{T: int((m.TimestampUS - origin) / step)}
+		if m.HasActor {
+			ent := m.Actor.Slot
+			d.Ent = &ent
+		}
+		if m.HasOther && published[m.Other.Slot] {
+			by := m.Other.Slot
+			d.By = &by
+		}
+		if m.HasSource {
+			src := m.Source
+			d.Src = &src
+		}
+		out = append(out, d)
+		cov.DamagesToEntities++
+	}
+	return out
+}
+
 // keepKillCausesOfPublishedTracks garde les causes dont le tueur a une trajectoire publiee : une
 // cause sans piste ne rencontrerait aucune ligne de fil a decorer (meme regle que les morts sans
 // revendication).
-func keepKillCausesOfPublishedTracks(causes []KillCause, published map[string]bool) []KillCause {
-	var out []KillCause
-	for _, c := range causes {
-		if published[c.Killer] {
-			out = append(out, c)
-		}
-	}
-	return out
+//
+// LOCAL-CHANGE (infinite-theater-3d): every cause is kept (docs/EVENT-DROPS.md, D2). The kill
+// causes are where the served context reads a kill's victim and, for a film without its highlight
+// chunk, the kills themselves: a cause dropped because its killer's life is not published lost a
+// kill's victim, or the kill. `published` is no longer read.
+func keepKillCausesOfPublishedTracks(causes []KillCause, _ map[string]bool) []KillCause {
+	return causes
 }
 
 // logPlayerActionsCoverage sort la couverture des quatre calques.
@@ -189,6 +254,7 @@ func logPlayerActionsCoverage(ctx context.Context, cov PlayerActionsCoverage, ki
 		"weaponsBeforeOrigin", cov.DrawnBeforeOrigin, "weaponsSlotUnbound", cov.DrawnSlotUnbound,
 		"damagesRead", cov.DamagesRead, "damagesPublished", cov.DamagesPublished, "damagesNoTrack", cov.DamagesNoTrack,
 		"damagesBeforeOrigin", cov.DamagesBeforeOrigin, "damagesNoAuthor", cov.DamagesWithoutAuthor,
+		"damagesToEntities", cov.DamagesToEntities, // LOCAL-CHANGE (infinite-theater-3d)
 		"causesReceived", killCausesIn, "causesPublished", cov.KillCauses, "actionsRead", cov.ActionsRead,
 		"actionsPublished", cov.ActionsPublished, "actionsNoTrack", cov.ActionsNoTrack,
 		"actionsBeforeOrigin", cov.ActionsBeforeOrigin)

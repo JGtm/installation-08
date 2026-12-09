@@ -16,8 +16,7 @@
  * the game (12 rounds, 3 a shot: the diamonds shrink with each of the 4 shots) but is not decoded:
  * the Commando's digit window backdrop (11 images, 10..0) reads the same input and stays the same in
  * the game at 20, 10 and 1 rounds, so the reading is limited to the weapons it was seen to hold for
- * (`MAGAZINE_GAUGE_WEAPONS`); the others keep their first image. The Stalker Rifle's heat bar reads
- * an input our replay data does not carry (weapon heat): it keeps its first image.
+ * (`MAGAZINE_GAUGE_WEAPONS`); the others keep their first image.
  */
 import * as THREE from 'three'
 
@@ -27,6 +26,8 @@ export const INPUT_TENS = 0x96e4a1a4
 export const INPUT_ONES = 0x688cb12a
 /** The Shock Rifle's and the Commando's gauge input (StringID, name not resolved): the magazine's fraction. */
 export const INPUT_MAGAZINE = 0x90c78538
+/** INFERRED: the Stalker input is a 0..1 heat fraction, by analogy with the ammo gauge. */
+export const INPUT_HEAT = 0x2ac69451
 /** The weapons whose `INPUT_MAGAZINE` gauge was seen in the game to follow the magazine: the Shock Rifle. */
 export const MAGAZINE_GAUGE_WEAPONS: ReadonlySet<string> = new Set(['1a22fee6'])
 
@@ -96,14 +97,13 @@ const BASE = new WeakMap<THREE.Texture, number>()
  * quad's material has a texture of its own: GLTFLoader clones a texture for each material that
  * transforms it.
  */
-export function showRounds(quads: readonly CounterQuad[], rounds: number | null, magazine: number | null = null): void {
-  if (rounds == null || !Number.isFinite(rounds)) return
+export function showRounds(quads: readonly CounterQuad[], rounds: number | null, magazine: number | null = null, heat: number | null = null): void {
   for (const { mesh, spec } of quads) {
     const m = mesh.material
     if (Array.isArray(m) || !(m instanceof THREE.MeshStandardMaterial) || !m.emissiveMap) continue
     const map = m.emissiveMap
     if (!BASE.has(map)) BASE.set(map, map.offset.x)
-    const input = counterInput(spec.entree, rounds, magazine)
+    const input = spec.entree === INPUT_HEAT ? heat : rounds != null && Number.isFinite(rounds) ? counterInput(spec.entree, rounds, magazine) : null
     if (input == null) continue
     map.offset.x = BASE.get(map)! + counterImage(spec, input) / spec.nombre
   }

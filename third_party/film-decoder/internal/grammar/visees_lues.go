@@ -6,13 +6,18 @@ import (
 )
 
 // noterLaVisee retient la visee du record `r` que la marche a lu quand il ne porte pas de position :
-// son masque n annonce pas i0, annonce la visee, et rien d autre avant elle que les composants que la
-// passe de la visee seule sait traverser ([aimOnlyCursorToI21]). La population est celle de cette
-// passe : la bande bipede du contexte ; les generations vivantes a l instant du paquet se jugent a la
+// son masque n annonce pas i0 et annonce la visee. La population est celle de la passe de la visee
+// seule : la bande bipede du contexte ; les generations vivantes a l instant du paquet se jugent a la
 // cloture ([viseesDesCorpsVivants]).
+//
+// LOCAL-CHANGE (infinite-theater-3d, grammar-2026-12-05.4): the components before i21 are the walk's
+// own (`r.Trace.Comps`, each ported by its deserializer), so any of them may precede the aim, not only
+// the i1..i5 the bit scan knows how to cross ([aimOnlyCursorToI21]). Before, a record with i10 (the
+// parent state written at boarding) or any i6..i20 lost its aim; a component the walk did not port
+// still stops the read.
 func (c *canalDesLecturesBipedes) noterLaVisee(p *lecture.Paquet, r *FrameRecord, vie types.LifeKey) {
 	m := r.Trace.Mask
-	if m&1 != 0 || m>>indexDeLaVisee&1 == 0 || m&(1<<indexDeLaVisee-1)&^composantsAvantLaVisee != 0 {
+	if m&1 != 0 || m>>indexDeLaVisee&1 == 0 {
 		return
 	}
 	if !c.bande.Has(r.Slot) {

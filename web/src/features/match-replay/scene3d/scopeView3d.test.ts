@@ -8,8 +8,13 @@ import * as THREE from 'three'
 
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
-import { DEFAULT_SCOPE, scopeOf } from '../model/scopeLogic'
+import type { ScopeTiming } from '../model/scopeLogic'
 import { ScopeView3d } from './scopeView3d'
+
+/** The Bandit Evo's sight (west 9b219167): instant zoom here (no timing smoothing), hides the weapon, fov scale 0.72. */
+const EVO: ScopeTiming = { inMs: 0, outMs: 0, levelMs: [0], hideWeapon: true, fovScale: 0.72 }
+/** A smart link's sight (west 00365272): keeps the weapon, fov scale 0.72. */
+const SMART_LINK: ScopeTiming = { inMs: 0, outMs: 0, levelMs: [0], fovScale: 0.72 }
 
 /** A film where player "A" aims at notch 1 for their whole life. */
 function docWithNotch(): ReplayDocumentReady {
@@ -29,10 +34,10 @@ function docWithNotch(): ReplayDocumentReady {
 }
 
 describe('ScopeView3d', () => {
-  it('hides the arms and zooms with the Bandit', () => {
+  it("hides the arms and zooms with the Bandit Evo's sight", () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
-    expect(view.apply(camera, docWithNotch(), 'A', 6, scopeOf('6acdc44d', null), [1.6])).toBe(true)
+    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO)).toBe(true)
     expect(camera.fov).toBeCloseTo(2 * Math.atan(Math.tan(55 * Math.PI / 360) / 1.6) * 180 / Math.PI)
   })
 
@@ -40,27 +45,27 @@ describe('ScopeView3d', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
     expect(view.mounted).toBe(false)
-    expect(view.apply(camera, docWithNotch(), 'A', 6, scopeOf('6acdc44d', null), [1.6])).toBe(true)
+    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO)).toBe(true)
     expect(view.mounted).toBe(true)
     view.reset(camera)
     expect(view.mounted).toBe(false)
   })
 
-  it('the smart-link zooms without mounting a scope', () => {
+  it('a sight without the hide flag zooms without taking the weapon off, and narrows its field', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
-    view.apply(camera, docWithNotch(), 'A', 6, DEFAULT_SCOPE, [1.4])
+    view.apply(camera, docWithNotch(), 'A', 6, [1.4], SMART_LINK)
     expect(view.mounted).toBe(false)
+    expect(view.weaponFov).toBeCloseTo(0.72)
+    view.reset(camera)
+    expect(view.weaponFov).toBe(1)
   })
 
-  it('the Skewer hides the arms when zoomed, like a scoped rifle', () => {
-    // The Skewer resolves through the label table to a `scope` kind, so a zoom mounts it and the
-    // first-person weapon and arms leave the screen (the overlay's red haze stands for the defocused gun).
+  it('without the sight (index loading, or an index before the flag) nothing hides', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
-    expect(view.mounted).toBe(false)
-    expect(view.apply(camera, docWithNotch(), 'A', 6, scopeOf('0d20c469', 'hinf_skewer'), [1.4])).toBe(true)
-    expect(view.mounted).toBe(true)
+    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], null)).toBe(false)
+    expect(view.weaponFov).toBe(1)
   })
 
   it("setBaseFov makes the base follow the game's setting", () => {
@@ -75,7 +80,7 @@ describe('ScopeView3d', () => {
   it('hold poses a script field of view and folds the scope', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
-    view.apply(camera, docWithNotch(), 'A', 6, scopeOf('6acdc44d', null), [1.6])
+    view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO)
     expect(view.mounted).toBe(true)
     view.hold(camera, 40)
     expect(camera.fov).toBeCloseTo(40)
@@ -96,7 +101,7 @@ describe('ScopeView3d', () => {
     const view = new ScopeView3d(55)
     view.setBaseFov(camera, 67.5)
     // The zoom is smoothed over six frames: by the sixth it's at full magnification.
-    view.apply(camera, docWithNotch(), 'A', 6, DEFAULT_SCOPE, [1.4])
+    view.apply(camera, docWithNotch(), 'A', 6, [1.4], SMART_LINK)
     expect(camera.fov).toBeLessThan(67.5)
     expect(camera.fov).toBeGreaterThan(55 / 2)
   })

@@ -87,3 +87,27 @@ export class SettledResize {
 export function screenPixelRatio(knob: number | null, devicePixelRatio: number): number {
   return knob ?? Math.min(devicePixelRatio || 1, 2)
 }
+
+/**
+ * The drawer's Resolution setting (Look section, next to the 16:9 lock): `native` leaves the
+ * drawing buffer at the screen's own density (today's behavior); `1440p` and `1080p` cap its
+ * HEIGHT in device pixels, so a large or high-density screen can trade sharpness for frame rate.
+ * The canvas's CSS box is untouched: the browser scales the smaller buffer up to fill it. (720p was
+ * dropped, Jordan 2026-12-08: nobody wants it; a stored '720p' reads back as Native.)
+ */
+export type Resolution3d = 'native' | '1440p' | '1080p'
+export const RESOLUTION_3D_CHOICES: readonly Resolution3d[] = ['native', '1440p', '1080p']
+/** The height each choice caps the drawing buffer to (device px); `native` is uncapped. */
+export const RESOLUTION_3D_CAP: Record<Resolution3d, number | null> = { native: null, '1440p': 1440, '1080p': 1080 }
+
+/**
+ * resolutionPixelRatio: `ratio` (the screen's own pixel ratio, from `screenPixelRatio`) capped so
+ * the drawing buffer's height never exceeds `capHeight` device pixels: `min(ratio, capHeight /
+ * cssHeight)`. With the 16:9 lock on, a window large enough and `capHeight` 1080, this makes the
+ * buffer exactly 1920x1080. `capHeight` null (Native) or an unknown `cssHeight` (<= 0, the canvas
+ * has not laid out yet) leaves `ratio` as is.
+ */
+export function resolutionPixelRatio(cssHeight: number, ratio: number, capHeight: number | null): number {
+  if (capHeight === null || cssHeight <= 0) return ratio
+  return Math.min(ratio, capHeight / cssHeight)
+}

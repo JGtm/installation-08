@@ -128,7 +128,14 @@ func mipChainSize(fm bitmapdecode.Format, w, h int) int {
 // reaches it (the `bitmaps` block at 0xD4 of the root block).
 type bitmHdr struct {
 	off, w, h, format, count int
+	// curve is the first record's `curve` byte (+0x0D; himap effet_arme.go bitmapOffCourbe): 5 is
+	// sRGB, the shader samples the bitmap through an sRGB view and reads linear values.
+	curve int
 }
+
+// bitmCurveSRGB is the `curve` value of a bitmap sampled through an sRGB view (himap
+// effet_arme.go courbeSRGB).
+const bitmCurveSRGB = 5
 
 // bitmOffBitmaps is the offset of the `bitmaps` block field in the root block, the way
 // himap's bitmap reader reaches it (a fixed child-block field, not a scan).
@@ -157,6 +164,7 @@ func readBitmHdr(tag []byte) (bitmHdr, error) {
 		h:      int(binary.LittleEndian.Uint16(tag[a+2:])),
 		format: int(binary.LittleEndian.Uint16(tag[a+8:])),
 		count:  s / 40,
+		curve:  int(tag[a+0x0D]),
 	}, nil
 }
 

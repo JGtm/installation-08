@@ -147,8 +147,18 @@ export function CameraScriptIcon() {
   )
 }
 
-/** Export: an arrow down into a tray (the film is saved as a file). */
+/** Render video: a play triangle inside a circle (the match is rendered to a video file). */
 export function ExportIcon() {
+  return (
+    <Glyph>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M6.2 5.3l4.8 2.7-4.8 2.7z" />
+    </Glyph>
+  )
+}
+
+/** Export film: an arrow down into a tray (the match is saved as a `.film` file). */
+export function ExportFilmIcon() {
   return (
     <Glyph>
       <path d="M8 2v8M4.8 7 8 10.2 11.2 7" />

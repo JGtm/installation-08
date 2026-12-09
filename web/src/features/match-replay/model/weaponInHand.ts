@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { frameToMs, isAliveAt, trackWindow } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
-import { LOADOUT_SRC_BIRTH, currentLifeOf, loadoutAt, type LoadoutReading } from '@/lib/replay/rosterLogic'
-import { inventoryAt, type InventoryReading } from './inventoryReading'
+import { LOADOUT_SRC_BIRTH, currentLifeOf, loadoutAt, nearestReading, type LoadoutReading } from '@/lib/replay/rosterLogic'
+import type { InventoryReading } from './inventoryReading'
 import { birthWeaponsOf, pickupEffects, type PickupEffect } from './pickupPlacement'
 import { covers } from './replaySpans'
 
@@ -249,7 +249,14 @@ export function changesInto(doc: ReplayDocumentReady, slot: number, emplacement:
   return { last, next }
 }
 
-/** handOn: `weaponInHand` read on `doc` as given (`weaponInHand` hands it the placed pickups). */
+/**
+ * handOn: `weaponInHand` read on `doc` as given (`weaponInHand` hands it the placed pickups).
+ *
+ * THE LIFE'S INITIAL STATE MAY DATE ONE FRAME BEFORE THE LIFE: the spawn draw and the spawn
+ * inventory are written at the tick the life is created, which can be one frame before its first
+ * sample, so a hand event (selector flip, magazine, inventory) dated at most one frame before the
+ * start counts as a past read of this life from birth on.
+ */
 function handOn(doc: ReplayDocumentReady, slot: number, frame: number): { id: string; weaponSlot: number } | null {
   const life = currentLifeOf(doc, slot, frame)
   if (!life || carriedObjectAt(doc, life.xuid, frame)) return null
@@ -259,12 +266,15 @@ function handOn(doc: ReplayDocumentReady, slot: number, frame: number): { id: st
   const window = trackWindow(life)
   const lo = loadoutAt(doc, slot, frame)
   if (!lo) return weaponFromShots(doc, { slot, frame, birth: window.start }, window.end, events)
-  const inv = inventoryAt(doc, slot, frame)
+  const inv = initialInventory(doc, slot, frame, window)
   const ms = frameToMs(frame, doc)
   const start = frameToMs(window.start, doc)
   const count = readsBefore(events, ms)
   const index = count - 1
-  const eventMs = index >= 0 && events!.ms[index] >= start ? events!.ms[index] : -Infinity
+  // A hand event dated at most ONE FRAME before the life's start is the life's own initial state
+  // (the spawn draw is written at the tick the life is created, one frame before its first sample):
+  // it locates the hand from birth on, as a past read.
+  const eventMs = index >= 0 && events!.ms[index] >= start - frameDurationMs(doc) ? events!.ms[index] : -Infinity
   const invMs = inv ? frameToMs(inv.empty ? frame - inv.empty.age : inv.state.t, doc) : -Infinity
   const invFuture = inv != null && inv.age < 0
   if (eventMs === -Infinity && !(inv && inv.age >= 0)) {
@@ -310,6 +320,29 @@ function handOn(doc: ReplayDocumentReady, slot: number, frame: number): { id: st
   if (k === undefined) return null
   const id = weaponOfEmplacement(doc, slot, frame, lo, k, window.start)
   return id ? { id, weaponSlot: k } : null
+}
+
+/** frameDurationMs — the document's own frame duration (one frame, in ms): the span `frameToMs` puts between two consecutive frames. */
+function frameDurationMs(doc: ReplayDocumentReady): number {
+  return frameToMs(1, doc) - frameToMs(0, doc)
+}
+
+/**
+ * initialInventory — the inventory reading used to locate the hand's INITIAL STATE, relaxed to
+ * one frame before the life's start: a spawn inventory, like the spawn draw, is dated at the tick
+ * the life is created and can land one frame before the life's first sample. The most recent such
+ * reading wins, so a reading one frame before the start outranks an upcoming one of the life. An
+ * empty reading designates no slot and is refused.
+ */
+function initialInventory(
+  doc: ReplayDocumentReady,
+  slot: number,
+  frame: number,
+  window: { start: number; end: number },
+): InventoryReading | null {
+  const read = nearestReading(doc.inventory, slot, frame, { start: window.start - 1, end: window.end })
+  if (!read || read.value.empty) return null
+  return { state: read.value, age: read.age, substituted: false }
 }
 
 /** readsBefore: the number of dated hand reads of `events` at or before instant `ms`. */
@@ -595,6 +628,21 @@ export function flagObjectIdOf(doc: ReplayDocumentReady): string | null {
       const held = life ? handObject(doc, life.slot, sp.t0) : null
       if (held) return held.id
     }
+  }
+  return null
+}
+
+/**
+ * skullObjectIdOf: the weapon identifier of this film's Oddball, the object its first located
+ * carrier holds in hand (`handObject`), as `flagObjectIdOf` reads the flag's; null without any
+ * carry the film can place (a ball never picked up keeps the stand-in shape).
+ */
+export function skullObjectIdOf(doc: ReplayDocumentReady): string | null {
+  for (const c of doc.skullCarries) {
+    if (!c.xuid) continue
+    const life = doc.tracks.find((t) => t.xuid === c.xuid && isAliveAt(t, c.t0))
+    const held = life ? handObject(doc, life.slot, c.t0) : null
+    if (held) return held.id
   }
   return null
 }

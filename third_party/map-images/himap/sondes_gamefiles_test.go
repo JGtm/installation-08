@@ -91,7 +91,7 @@ func TestSondesEspacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	regions, debuts, id, err := litRegionsSondes(ti)
+	regions, rangs, id, err := litRegionsSondes(ti)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,18 +99,18 @@ func TestSondesEspacement(t *testing.T) {
 	res, _ := m.Ressources(f)
 	const tuile = 16
 	for i, r := range regions {
-		brut, err := m.Extract(res[debuts[i]+2])
+		brut, err := m.Extract(res[rangs[i].vsm])
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := res[debuts[i]+2].Donnees(brut)
+		d := res[rangs[i].vsm].Donnees(brut)
 		l, h := r.Nombre[0]*tuile, r.Nombre[1]*tuile
 		if len(d) != l*h*r.Nombre[2]*4 {
 			t.Fatalf("region %d : %d o de moments", i, len(d))
 		}
 		dist := func(x, y, z, ti, tj int) float64 {
 			o := 4 * (z*l*h + (y*tuile+tj)*l + x*tuile + ti)
-			return demiFlottant(binary.LittleEndian.Uint16(d[o:]))
+			return flottantDeDemi(binary.LittleEndian.Uint16(d[o:]))
 		}
 		bas := func(x, y, z int) float64 {
 			return (dist(x, y, z, 1, 1) + dist(x, y, z, tuile-2, 1) + dist(x, y, z, 1, tuile-2) + dist(x, y, z, tuile-2, tuile-2)) / 4
@@ -150,7 +150,7 @@ func TestSondesEspacement(t *testing.T) {
 	}
 }
 
-func demiFlottant(h uint16) float64 {
+func flottantDeDemi(h uint16) float64 {
 	s := 1.0
 	if h&0x8000 != 0 {
 		s = -1
@@ -176,7 +176,7 @@ func cielMoyen(t *testing.T) [3]float64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	regions, debuts, id, err := litRegionsSondes(ti)
+	regions, rangs, id, err := litRegionsSondes(ti)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +185,11 @@ func cielMoyen(t *testing.T) [3]float64 {
 	var s [3]float64
 	var poids float64
 	for i, r := range regions {
-		brut, err := m.Extract(res[debuts[i]+1])
+		brut, err := m.Extract(res[rangs[i].irradiance+1])
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := res[debuts[i]+1].Donnees(brut)
+		d := res[rangs[i].irradiance+1].Donnees(brut)
 		l, h := r.Nombre[0]*TuileSonde, r.Nombre[1]*TuileSonde
 		for z := 0; z < r.Nombre[2]; z++ {
 			for y := 0; y < r.Nombre[1]; y++ {

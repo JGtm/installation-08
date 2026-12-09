@@ -46,9 +46,21 @@ describe('groupMarks', () => {
   const timing = { fps: 1, frameCount: 1001 } // 1 frame per second: fraction = seconds / 1000
   const at = (kind: PlayerEvent['kind'], s: number): PlayerEvent => ({ kind, ms: s * 1000, label: `${kind}@${s}` })
 
-  it('puts each kind in its own lane, so a medal never hides a kill at the same instant', () => {
+  it('puts each lane apart, so a medal never hides a kill at the same instant', () => {
     const marks = groupMarks([at('kill', 100), at('medal', 100), at('death', 100)], timing, 1000)
-    expect(marks.map((m) => m.kind).sort()).toEqual(['death', 'kill', 'medal'])
+    expect(marks.map((m) => m.lane).sort()).toEqual(['death', 'medal', 'track'])
+  })
+
+  it('groups the track across kinds, the first event styling the group', () => {
+    const marks = groupMarks(
+      [{ kind: 'kill', ms: 100_000, label: 'kill' }, { kind: 'event', ledgerKind: 'detonation', ms: 102_000, label: 'det' }],
+      timing,
+      1000,
+    )
+    expect(marks).toHaveLength(1)
+    expect(marks[0].lane).toBe('track')
+    expect(marks[0].style).toBe('kill')
+    expect(marks[0].events.map((e) => e.label)).toEqual(['kill', 'det'])
   })
 
   it('groups marks of one lane closer than the minimum spacing, measured from the first', () => {

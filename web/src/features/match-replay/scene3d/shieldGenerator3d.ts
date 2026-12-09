@@ -9,8 +9,8 @@
  * facing ratio, uv the mesh's texture coordinates, t the game time:
  *
  *   edge   = band(N.V; edge radii)^4               pmask = band(N.V; plasma radii)
- *   p1     = noise1(uv*tile*scale1 + t*speed*(1/24, 1/26))^sharp0 * intensity0
- *   p2     = noise2(uv*tile*scale2 + t*speed*(-1/22, 1/34))^sharp1 * intensity1
+ *   p1     = noise1(uv*tile*scale1 + t*speed*(1/12, 1/13))^sharp0 * intensity0
+ *   p2     = noise2(uv*tile*scale2 + t*speed*(-1/11, 1/17))^sharp1 * intensity1
  *   plasma = blend(p1, p2), mode 0: saturate(1 - |p1 - p2|)^mix(centerSharpness, edgeSharpness, pmask)
  *   hit    = saturate(1 - |p - impact| / hitRadius) * hitColor * hitIntensity
  *   out    = edge*edgeColor + flatColor + (mix(centerColor, plasmaEdgeColor, pmask) + hit) * plasma
@@ -26,21 +26,31 @@
  * 0.05 u. Each hit is its own generator, drawn additively: overlapping hits add up
  * (`shieldImpacts3d` places them, `bodyShell3d` draws them).
  *
+ * The composed color leaves the pixel shader in HDR times its exposure term (`shieldExposure`,
+ * f863791a lines 732-747); the view's exposure, bloom and tone map do the rest, as for every other
+ * material (infinite-library 4a6d686, docs/SOLVED.md "Shield overlay").
+ *
  * NOT decoded (stated, not guessed):
- *  - the override color slots are engine runtime colors: the team color stands for them;
- *  - the engine's exposure (`exposureAmount` times its alternate exposure) is not applied: the hit
- *    intensity, an HDR strength, goes through the view's mapping of every game emissive strength
- *    (`lighting.glowLevel`).
+ *  - the override color slots are engine runtime colors (`slotColor`): slot 3, Team Color, takes
+ *    the player's team color; slots 1, 2 and 4 stand in as white;
+ *  - pvAltExposure, a runtime value: the view's own exposure stands in for it (INFERRED).
  */
 import * as THREE from 'three'
 
-import { IndexField, libraryTexture, type FetchJson } from './indexField3d'
+import { IndexField, libraryTexture, libraryTextureLoaded, type FetchJson } from './indexField3d'
+import type { IdleFunction } from './weaponIdleEffects3dModel'
 
 /** A GPU property: a constant, or a function of an engine input, with its curve when it was read. */
 export interface GeneratorProperty {
   constant?: number
   input?: string
   curve?: GeneratorCurve
+  /**
+   * The curve's value is then added to (1) or multiplied by (2) the input `combineInput` (schema 77;
+   * the health pass's intensities are their curve of effectScaleA times effectScaleA).
+   */
+  combine?: number
+  combineInput?: string
 }
 
 /** One segment of a curve (Go `weapons.CurveSegment`). */
@@ -59,6 +69,16 @@ export interface GeneratorCurve {
   rangeMax: number
   saturate: boolean
   segments: CurveSegment[]
+}
+
+/**
+ * A color property (Go `weapons.ShieldColor`): a property plus the color table entries it reads. A
+ * constant color is table entry `from`; a function color maps its value onto the table from `from`
+ * to `to` (`colorAt`).
+ */
+export interface GeneratorColor extends GeneratorProperty {
+  from: number
+  to: number
 }
 
 export interface GeneratorTexture {
@@ -109,11 +129,20 @@ export interface ShieldGenerator {
   plasmaInnerFadeRadius: number
   plasmaEdgeScaleInner: number
   plasmaEdgeScaleOuter: number
+  /** The oscillation's noise scale and scroll (absent from a library built before schema 34). */
+  oscillationTextureScale?: number
+  oscillationScrollSpeed?: number
   useHitBlob: boolean
   exposureAmount: number
   noise1: GeneratorTexture
   noise2: GeneratorTexture
   hitBlob: GeneratorTexture
+  /** The color properties and their table (absent from a library built before schema 26). */
+  edgeGlowColor?: GeneratorColor
+  plasmaColor?: GeneratorColor
+  plasmaEdgeColor?: GeneratorColor
+  impactColor?: GeneratorColor
+  colors?: [number, number, number][]
 }
 
 /** The shield impact ready to draw: its parameters and its two noise textures. */
@@ -152,19 +181,110 @@ function isCurve(v: unknown): v is GeneratorCurve {
 
 function isProperty(v: unknown): v is GeneratorProperty {
   return isRecord(v) && (v.constant === undefined || typeof v.constant === 'number') &&
-    (v.input === undefined || typeof v.input === 'string') && (v.curve === undefined || isCurve(v.curve))
+    (v.input === undefined || typeof v.input === 'string') && (v.curve === undefined || isCurve(v.curve)) &&
+    (v.combine === undefined || typeof v.combine === 'number') && (v.combineInput === undefined || typeof v.combineInput === 'string')
+}
+
+const COLOR_FIELDS = ['edgeGlowColor', 'plasmaColor', 'plasmaEdgeColor', 'impactColor'] as const
+
+function isColor(v: unknown): boolean {
+  return isProperty(v) && isRecord(v) && typeof v.from === 'number' && typeof v.to === 'number'
+}
+
+function isColorTable(v: unknown): boolean {
+  return Array.isArray(v) && v.every((c: unknown) => Array.isArray(c) && c.length === 3 && c.every((k: unknown) => typeof k === 'number'))
 }
 
 /** parseShieldHit reads `shield_hit` out of the weapon library index (null: absent or malformed). */
 export function parseShieldHit(doc: unknown): ShieldGenerator | null {
+  return parseGenerator(doc, 'shield_hit')
+}
+
+
+function parseGenerator(doc: unknown, key: string): ShieldGenerator | null {
   if (!isRecord(doc)) return null
-  const g = doc.shield_hit
+  return generatorOf(doc[key])
+}
+
+/** generatorOf: `g` as a shield generator entry, null when malformed. */
+function generatorOf(g: unknown): ShieldGenerator | null {
   if (!isRecord(g) || typeof g.generator !== 'string') return null
   if (NUMBER_FIELDS.some((k) => typeof g[k] !== 'number')) return null
   if (PROPERTY_FIELDS.some((k) => !isProperty(g[k]))) return null
   if (TEXTURE_FIELDS.some((k) => !isRecord(g[k]) || typeof (g[k] as Record<string, unknown>).file !== 'string')) return null
   if (!Array.isArray(g.flatColor) || g.flatColor.length !== 3) return null
+  // The colors are optional (an older library has none); present, they must be well formed.
+  if (COLOR_FIELDS.some((k) => g[k] !== undefined && !isColor(g[k]))) return null
+  if (g.colors !== undefined && !isColorTable(g.colors)) return null
   return g as unknown as ShieldGenerator
+}
+
+/**
+ * The shield's events past the hit (Go `weapons.ShieldEvents`, infinite-library c8fdc47, its
+ * docs/SOLVED.md "Shield overlay", the trigger table): the "shield" damage section's stun and
+ * recharge times, and per event its effect, the marker it plays at, its shield generators and the
+ * delay and duration (s, bounds) of the effect event that holds the first of them.
+ */
+export interface ShieldEventEntry {
+  effect: string
+  marker?: string
+  generators: ShieldGenerator[]
+  delay: [number, number]
+  duration: [number, number]
+}
+export interface ShieldEventsEntry {
+  stunTime: number
+  stunDuration: number
+  rechargeTime: number
+  events: Record<string, ShieldEventEntry>
+  /** The biped's health attachment, null in a library before schema 77. */
+  health: ShieldHealthEntry | null
+}
+
+/** The events the body draws a generator for (the depleted loop is particles only). */
+export const SHIELD_EVENTS = ['break', 'recharge', 'overshield', 'despawn'] as const
+export type ShieldEventName = (typeof SHIELD_EVENTS)[number]
+
+const isPair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((k) => typeof k === 'number')
+
+/** parseShieldEvents reads `shield_events` out of the weapon library index (null: absent or malformed). */
+export function parseShieldEvents(doc: unknown): ShieldEventsEntry | null {
+  if (!isRecord(doc)) return null
+  const s = doc.shield_events
+  if (!isRecord(s) || !isRecord(s.events)) return null
+  if (typeof s.stunTime !== 'number' || typeof s.stunDuration !== 'number' || typeof s.rechargeTime !== 'number') return null
+  const events: Record<string, ShieldEventEntry> = {}
+  for (const [name, e] of Object.entries(s.events)) {
+    if (!isRecord(e) || typeof e.effect !== 'string' || !Array.isArray(e.generators) || !isPair(e.delay) || !isPair(e.duration)) return null
+    if (e.marker !== undefined && typeof e.marker !== 'string') return null
+    const generators = e.generators.map(generatorOf)
+    if (generators.some((g) => g === null)) return null
+    events[name] = { effect: e.effect, marker: e.marker, generators: generators as ShieldGenerator[], delay: e.delay, duration: e.duration }
+  }
+  return { stunTime: s.stunTime, stunDuration: s.stunDuration, rechargeTime: s.rechargeTime, events, health: healthOf(s.health) }
+}
+
+/**
+ * The biped's health attachment (Go `weapons.ShieldHealth`, schema 77): a shield generator pass
+ * over the body's own meshes (and the first-person arms), its effect scales A and B the biped
+ * functions `scaleA` and `scaleB` resolve to (`functionValue`): A of shield_effects_vitality, 0 on
+ * an empty and on a full shield; B = fx_camo, 1 - active_camouflage.
+ */
+export interface ShieldHealthEntry {
+  effect: string
+  scaleA: string
+  scaleB: string
+  functions: IdleFunction[]
+  generators: ShieldGenerator[]
+}
+
+function healthOf(h: unknown): ShieldHealthEntry | null {
+  if (!isRecord(h) || typeof h.effect !== 'string' || typeof h.scaleA !== 'string' || typeof h.scaleB !== 'string') return null
+  if (!Array.isArray(h.functions) || !Array.isArray(h.generators)) return null
+  const generators = h.generators.map(generatorOf)
+  if (generators.length === 0 || generators.some((g) => g === null)) return null
+  if (!h.functions.every((f: unknown) => isRecord(f) && typeof f.export === 'string' && typeof f.import === 'string' && typeof f.default === 'number')) return null
+  return { effect: h.effect, scaleA: h.scaleA, scaleB: h.scaleB, functions: h.functions as IdleFunction[], generators: generators as ShieldGenerator[] }
 }
 
 /** constantOf: a property's value when it is a constant, `fallback` when it is a function. */
@@ -194,9 +314,14 @@ export function evalCurve(curve: GeneratorCurve, input: number): number {
 }
 
 /** propertyAt: a property's value at input `input`; null for a function whose curve was not read. */
-export function propertyAt(p: GeneratorProperty, input: number): number | null {
+export function propertyAt(p: GeneratorProperty, input: number, combineValue?: number): number | null {
   if (p.constant !== undefined) return p.constant
-  return p.curve ? evalCurve(p.curve, input) : null
+  if (!p.curve) return null
+  const v = evalCurve(p.curve, input)
+  if (!p.combine) return v
+  // A combined property needs its second input: without it, it is not read (as before schema 77).
+  if (combineValue === undefined) return null
+  return p.combine === 1 ? v + combineValue : v * combineValue
 }
 
 /**
@@ -216,41 +341,198 @@ export function plasmaExponent(g: ShieldGenerator, pmask: number): number {
 // The luminance weights of the vertex shader's color desaturation.
 const LUMA = [0.2125, 0.7154, 0.0721] as const
 
+/** The override slots (cbGeneratorRendererConstants.colorOverrides), the cheap-light enum's values. */
+export const SLOT_NONE = 0
+export const SLOT_TEAM = 3
+
 /**
- * slotColor: the color of override slot `mode` (the engine's runtime colors; the team color
- * stands for them), desaturated by `desaturation` for slots 1..3 as the vertex shader does; slot 0
- * (the property's own color, not decoded) is black. Written in `out`.
+ * slotColor: the engine's runtime color of override slot `mode`, by the cheap-light "color
+ * override mode" enum (infinite-library 4a6d686): 0 none, 1 and 2 Color Override 1 and 2, 3 Team
+ * Color, 4 DWS Sun Color. Slot 3 is `team`; the others stand in as white (INFERRED: slot 0 must
+ * leave a term's own color as it is; the owner's two override colors and the level's sun color
+ * are not read). Slots 1 to 3, the three that carry a player's colors, are desaturated by
+ * `desaturation` as the vertex shader does. Written in `out`.
  */
 export function slotColor(mode: number, team: THREE.Color, desaturation: number, out: THREE.Color): THREE.Color {
-  if (mode < 1 || mode > 4) return out.setRGB(0, 0, 0)
-  out.copy(team)
-  if (mode <= 3 && desaturation !== 0) {
-    const l = LUMA[0] * team.r + LUMA[1] * team.g + LUMA[2] * team.b
+  if (mode === SLOT_TEAM) out.copy(team)
+  else out.setRGB(1, 1, 1)
+  if (mode >= 1 && mode <= 3 && desaturation !== 0) {
+    const l = LUMA[0] * out.r + LUMA[1] * out.g + LUMA[2] * out.b
     const d = Math.min(1, Math.max(0, desaturation))
-    out.setRGB(team.r + (l - team.r) * d, team.g + (l - team.g) * d, team.b + (l - team.b) * d)
+    out.setRGB(out.r + (l - out.r) * d, out.g + (l - out.g) * d, out.b + (l - out.b) * d)
   }
   return out
 }
 
 /**
- * termColor: one of the shader's color terms, its slot's color times its intensity. A tinting
- * generator multiplies by the property's own color, not decoded: the term is not drawn.
+ * shieldExposure: the factor the pixel shader's last step multiplies the composed HDR color by,
+ * lerp(1, pvAltExposure, exposureAmount) (f863791a lines 732-747), divided by the view's exposure
+ * `view`, which the output pass applies to every material after. pvAltExposure is a runtime value:
+ * the view's exposure stands in for it (INFERRED), which makes the factor 1 at exposureAmount 1
+ * (both of the Spartan's generators).
  */
-export function termColor(g: ShieldGenerator, mode: number, intensity: number, team: THREE.Color, out: THREE.Color): THREE.Color {
-  if (g.tintInsteadOfReplace || intensity === 0) return out.setRGB(0, 0, 0)
-  return slotColor(mode, team, constantOf(g.colorOverrideDesaturation, 0), out).multiplyScalar(intensity)
+export function shieldExposure(exposureAmount: number, view: number, alt = view): number {
+  const a = Number.isFinite(exposureAmount) ? exposureAmount : 1
+  const v = view > 0 ? view : 1
+  return (1 + ((alt > 0 ? alt : v) - 1) * a) / v
 }
 
-/** The shield impact's library entry and textures, read on first use. */
+/**
+ * colorAt: a color property's color at input `input`, as the Library's shield.js `evalColor`: a
+ * constant is table entry `from`; a function's value s indexes the entries `from`..`to`, i =
+ * floor(n sat(s)) with n = (to - from) x 0.99999, blending entry from+i into from+i+1 by n s - i. A
+ * missing entry is black; a function whose curve was not read reads s = 0. Written in `out`.
+ */
+export function colorAt(p: GeneratorColor, table: readonly (readonly number[])[], input: number, out: THREE.Color): THREE.Color {
+  const at = (k: number) => table[k] ?? [0, 0, 0]
+  if (p.constant !== undefined) {
+    const c = at(p.from)
+    return out.setRGB(c[0], c[1], c[2])
+  }
+  const s = propertyAt(p, input) ?? 0
+  const n = (p.to - p.from) * 0.99999
+  const i = Math.floor(n * Math.min(1, Math.max(0, s)))
+  const f = n * s - i
+  const a = at(p.from + i)
+  const b = at(p.from + i + 1)
+  return out.setRGB(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
+}
+
+/**
+ * termColor: one of the vertex shader's color terms (66fd2829 lines 1116-1144, the Library's
+ * shield.js `termColor`): its slot's color (`slotColor`) times its intensity, times the property's
+ * own color `own` unless the slot replaces it (a slot above 0 on a generator that does not tint).
+ * `own` null is white (a library before schema 26 carries no colors).
+ */
+export function termColor(g: ShieldGenerator, mode: number, intensity: number, team: THREE.Color, out: THREE.Color, own: THREE.Color | null = null): THREE.Color {
+  slotColor(mode, team, constantOf(g.colorOverrideDesaturation, 0), out).multiplyScalar(intensity)
+  const replace = !g.tintInsteadOfReplace && mode > SLOT_NONE
+  if (!replace && own) out.multiply(own)
+  return out
+}
+
+/**
+ * generatorTexture loads a generator's texture from the library folder `base`, sampled as the
+ * game samples it (infinite-library 4a6d686, docs/SOLVED.md "Shield overlay"): decoded to linear
+ * when the bitmap's curve is sRGB (the hex net 83a84c7e is curve 5, bc1; the 1 x 1 defaults are not
+ * sRGB; that the engine binds the sRGB view is INFERRED), and mipmapped, as the bitmap carries its
+ * chain (10 levels on the hex net) and the pixel shader samples it with an implicit level of
+ * detail. The texture is pushed on `owned`.
+ */
+function generatorTexture(base: string, t: GeneratorTexture, owned: THREE.Texture[]): THREE.Texture {
+  const tex = libraryTexture(`${base}/${t.file}`, (err) => {
+    console.warn('replay 3D: shield generator texture unavailable', t.file, err)
+  })
+  // D3D's convention, as the mesh's glTF texture coordinates: v = 0 is the image's first row.
+  tex.flipY = false
+  tex.colorSpace = t.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  tex.generateMipmaps = true
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  // The shader scrolls the coordinates: the pattern tiles.
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  owned.push(tex)
+  return tex
+}
+
+/** An event's generator ready to draw (`ShieldEventAssets.get`). */
+export interface ShieldEventLook extends ShieldHitLook {
+  name: ShieldEventName
+  hitBlob: THREE.Texture
+  /** The event's delay and duration (s): the generator draws from age `delay` for `duration`. */
+  delay: number
+  duration: number
+  /** The marker the event plays at ('' the biped's origin). */
+  marker: string
+}
+
+/** The health pass ready to draw: its generator and textures, and its scales' functions. */
+export interface ShieldHealthLook extends ShieldHitLook {
+  hitBlob: THREE.Texture
+  scaleA: string
+  scaleB: string
+  functions: IdleFunction[]
+}
+
+/** The shield events' library entry and the first generator of each event, read on first use. */
+export class ShieldEventAssets {
+  private readonly field: IndexField<ShieldEventsEntry>
+  private readonly base: string
+  private readonly textures: THREE.Texture[] = []
+  private readonly byFile = new Map<string, THREE.Texture>()
+  private readonly looks = new Map<ShieldEventName, ShieldEventLook | null>()
+  /** The health pass's look: undefined until the entry is read. */
+  private healthLook: ShieldHealthLook | null | undefined = undefined
+
+  constructor(base: string, fetchJson?: FetchJson) {
+    this.base = base
+    this.field = new IndexField(base, parseShieldEvents, fetchJson)
+  }
+
+  /** entry: the library's shield events, null until read (or when it has none). */
+  entry(): ShieldEventsEntry | null {
+    return this.field.get()
+  }
+
+  /** get: event `name`'s look, null until the entry is read or when the event draws no generator. */
+  get(name: ShieldEventName): ShieldEventLook | null {
+    if (this.looks.has(name)) return this.looks.get(name) ?? null
+    const entry = this.field.get()
+    if (!entry) return null
+    const e = entry.events[name]
+    const gen = e?.generators[0]
+    const look: ShieldEventLook | null = e && gen
+      ? { name, gen, noise1: this.texture(gen.noise1), noise2: this.texture(gen.noise2), hitBlob: this.texture(gen.hitBlob),
+        delay: Math.max(0, e.delay[0]), duration: Math.max(0, e.duration[1]), marker: e.marker ?? '' }
+      : null
+    this.looks.set(name, look)
+    return look
+  }
+
+  /**
+   * health: the biped's health pass, its first generator with its textures and the functions its
+   * scales resolve in; null until the entry is read, or for a library without one (before schema 77).
+   */
+  health(): ShieldHealthLook | null {
+    if (this.healthLook !== undefined) return this.healthLook
+    const entry = this.field.get()
+    if (!entry) return null
+    const h = entry.health
+    const gen = h?.generators[0]
+    this.healthLook = h && gen
+      ? { gen, noise1: this.texture(gen.noise1), noise2: this.texture(gen.noise2), hitBlob: this.texture(gen.hitBlob), scaleA: h.scaleA, scaleB: h.scaleB, functions: h.functions }
+      : null
+    return this.healthLook
+  }
+
+  private texture(t: GeneratorTexture): THREE.Texture {
+    let tex = this.byFile.get(t.file)
+    if (!tex) {
+      tex = generatorTexture(this.base, t, this.textures)
+      this.byFile.set(t.file, tex)
+    }
+    return tex
+  }
+
+  dispose(): void {
+    this.field.dispose()
+    for (const t of this.textures) t.dispose()
+    this.textures.length = 0
+    this.byFile.clear()
+    this.looks.clear()
+    this.healthLook = undefined
+  }
+}
+
+/** A shield generator's library entry and textures (the impact by default), read on first use. */
 export class ShieldHitAssets {
   private readonly field: IndexField<ShieldGenerator>
   private readonly base: string
   private readonly textures: THREE.Texture[] = []
   private look: ShieldHitLook | null = null
 
-  constructor(base: string, fetchJson?: FetchJson) {
+  constructor(base: string, fetchJson?: FetchJson, parse: (doc: unknown) => ShieldGenerator | null = parseShieldHit) {
     this.base = base
-    this.field = new IndexField(base, parseShieldHit, fetchJson)
+    this.field = new IndexField(base, parse, fetchJson)
   }
 
   /** get: the impact's look, null until the library's entry is read (or when it has none). */
@@ -262,17 +544,21 @@ export class ShieldHitAssets {
     return this.look
   }
 
+  /**
+   * ready: the impact's look once the entry is read and both noise textures have their texels,
+   * null when the library has none. Called at load, so the warm-up draws the shell with them
+   * bound (made at the first hit, they were fetched inside the 0:08 freeze on Aquarius,
+   * wmxaeg9fe45ks-3). Never rejects.
+   */
+  async ready(): Promise<ShieldHitLook | null> {
+    await this.field.read()
+    const look = this.get()
+    if (look) await Promise.all([libraryTextureLoaded(look.noise1), libraryTextureLoaded(look.noise2)])
+    return look
+  }
+
   private texture(t: GeneratorTexture): THREE.Texture {
-    const tex = libraryTexture(`${this.base}/${t.file}`, (err) => {
-      console.warn('replay 3D: shield impact texture unavailable', t.file, err)
-    })
-    // D3D's convention, as the mesh's glTF texture coordinates: v = 0 is the image's first row.
-    tex.flipY = false
-    tex.colorSpace = t.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
-    // The shader scrolls the coordinates: the pattern tiles.
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-    this.textures.push(tex)
-    return tex
+    return generatorTexture(this.base, t, this.textures)
   }
 
   dispose(): void {

@@ -382,8 +382,8 @@ func v0OptionsSync(e v0Entree, b v0Base, l v0Lectures, famille string) Options {
 	}
 	switch famille {
 	case "drapeau":
-		opt.Flag = FlagInput{Scanned: true, Records: l.recs, Bursts: l.bursts, Spawns: e.ref.Socles}
-		if decfilm.FlagFilmSignalsFrom(l.bursts, decfilm.NamedEventsFrom(l.recs, decfilm.ObjectiveTypeFlag, nil)).IsFlagFilm() {
+		opt.Flag = FlagInput{Scanned: true, ModeDeclared: true, Records: l.recs, Bursts: l.bursts, Spawns: e.ref.Socles}
+		if decfilm.FlagFilmSignalsFrom(l.bursts, decfilm.NamedEventsFrom(l.recs, decfilm.ObjectiveTypeFlag, nil)).SignalsAgree() {
 			opt.Flag.Identity = l.pont
 		}
 		opt.PlayerTeams, opt.TeamScan, opt.PlayerEntities = l.teams, l.teamScan, l.entities

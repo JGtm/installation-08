@@ -176,7 +176,10 @@ function rowOf(
   return {
     xuid: player.xuid,
     name: playerName(player) ?? '',
-    counters: playerCountersAt(timeline, player.xuid, frame),
+    // A bot's counters are published under its `bid(N.0)`, not under its film key.
+    counters:
+      playerCountersAt(timeline, player.xuid, frame) ??
+      (player.bid ? playerCountersAt(timeline, player.bid, frame) : null),
     modeValue: modeValueOf ? modeValueOf(player.xuid) : null,
   }
 }

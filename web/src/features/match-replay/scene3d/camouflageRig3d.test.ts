@@ -42,3 +42,15 @@ describe('CamouflageRig3d', () => {
     expect(b.arms).toMatchObject({ transparent: false, opacity: 1 })
   })
 })
+
+describe('CamouflageRig3d — a double-sided rig material draws in one pass from its first camo frame', () => {
+  it('sets forceSinglePass with the transparency (pkg95 Solitude: the BR linked its two-pass programs late)', () => {
+    const root = new THREE.Group()
+    const gun = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })
+    root.add(new THREE.Mesh(new THREE.BufferGeometry(), gun))
+    expect(gun.forceSinglePass).toBe(false)
+    new CamouflageRig3d().apply(root, 0.4)
+    expect(gun.transparent).toBe(true)
+    expect(gun.forceSinglePass).toBe(true)
+  })
+})

@@ -301,7 +301,9 @@ func (c *canalDesLecturesBipedes) recueillir(p *lecture.Paquet, recs []FrameReco
 			continue
 		}
 		c.lu.examines++
+		c.compterLesComposants(r.Trace.Mask) // LOCAL-CHANGE (infinite-theater-3d)
 		c.noterLaVisee(p, r, vie)
+		c.noterLaVitalite(p, r, vie) // LOCAL-CHANGE (infinite-theater-3d)
 		rb := recordDeLaMarche(p, r)
 		k = attribuerLesAppels(&rb, r, appels, k, &c.lu.horsRecord)
 		e := bipedeAuJournal{chunk: rb.Chunk, paquet: rb.Packet, vie: vie, rang: -1,
@@ -330,6 +332,7 @@ func (c *canalDesLecturesBipedes) Clore(BilanDeMarche) {
 	gens := c.fc.GenerationsVivantes()
 	c.rejouerLeJournal(gens)
 	c.lu.visees = viseesDesCorpsVivants(c.lu.visees, gens)
+	c.lu.vitales = vitalesDesCorpsVivants(c.lu.vitales, gens) // LOCAL-CHANGE (infinite-theater-3d)
 	rec := c.recuperer()
 	c.lu.recuperes = len(c.positionsRecuperees.records)
 	c.lu.records = append(c.lu.records, rec...)

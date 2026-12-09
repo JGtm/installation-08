@@ -10,13 +10,46 @@
  * Bakes depend on the Spartan (its skeleton, its clips) and the map's surfaces: a new Spartan or
  * a layer placed on the map (`Ground.version`) forgets all of them.
  */
+import * as THREE from 'three'
 import { heldWeaponAt } from './heldWeapon3d'
 import type { ActionContext } from './actionScene3d'
 import type { Death3d } from './deaths3d'
 import { Motion3d } from './motion3d'
-import { bakeBytes, RagdollJob, type RagdollBake } from './ragdollBake3d'
+import { bakeBytes, RagdollJob, seedOf, type RagdollBake } from './ragdollBake3d'
 import { MeshTriangleSource, bodySurfaces } from './ragdollPatch3d'
 import { makeScratch, startOf, type Scratch } from './ragdollStart3d'
+import { movedMatrices, worldMeshesOf, type WorldArray, type WorldGather, type WorldTree } from './ragdollWorld3d'
+import type { WorkerInMessage, WorkerOutMessage } from './ragdollWorkerBaker3d'
+
+/** The readout tools publish (`window.__it3dRagdoll`): updated when a bake finishes or fails. */
+export interface RagdollReadout {
+  worker: boolean
+  baked: number
+  failed: number
+  totalMs: number
+  maxMs: number
+  inFlight: boolean
+  /** The world's size, in meshes and triangles (0: not sent or not gathered yet). */
+  worldMeshes: number
+  worldTriangles: number
+  /** The bytes of the world's arrays, as sent (or as measured when it was refused by size). */
+  worldBytes: number
+  /** Total main-thread time to gather and post the world (ms); 0 when not sent. */
+  worldMs: number
+  /** The longest single gather/post slice (ms). */
+  worldSliceMaxMs: number
+  /** The worker confirmed a complete generation (`worldReady`). */
+  worldReady: boolean
+}
+
+declare global {
+  interface Window {
+    /** The background bakes' readout (`RagdollBakery`), updated when a bake finishes or fails. */
+    __it3dRagdoll?: RagdollReadout
+    /** Set to false to bake the background bakes on the main thread (read when the bakery is made). */
+    __it3dRagdollWorker?: boolean
+  }
+}
 
 /** The baking time a view frame allows itself (ms). */
 export const FRAME_BUDGET_MS = 3
@@ -24,6 +57,8 @@ export const FRAME_BUDGET_MS = 3
 const IDLE_SLACK_MS = 1
 /** With no Spartan loaded, idle baking rests this long before retrying (ms). */
 const RETRY_MS = 500
+/** Over this size the world is not sent to the worker (the 'patch' / 'tris' path stays). */
+const WORLD_MAX_BYTES = 256 * 1024 * 1024
 
 /** Measurements of the bakes done. */
 export interface BakeryStats {
@@ -52,10 +87,45 @@ export class RagdollBakery {
   private idle: IdleHandle | null = null
   private disposed = false
   private readonly totals: BakeryStats = { baked: 0, failed: 0, totalMs: 0, maxMs: 0, bytes: 0 }
+  private worker: Worker | null = null
+  private workerOk: boolean
+  private jobId = 0
+  private inflight: { key: string; id: number; names: string[] } | null = null
+  /** The world sent to the worker (see `worldMeshesOf`'s header for why it can be refused). */
+  private worldGen = 0
+  /** The gathered world (its distinct arrays and trees, its meshes, its true size). */
+  private worldGather: WorldGather | null = null
+  private worldReadyGen = -1
+  private worldBytes = 0
+  private worldMs = 0
+  private worldSliceMaxMs = 0
+  /** The surface each sent mesh came from, aligned with the gathered meshes (`worldMeshesOf`). */
+  private worldSources: THREE.Mesh[] = []
+  /** A moved mesh was warned about (dev builds, once per world). */
+  private worldWarned = false
 
   constructor(ctx: ActionContext) {
     this.ctx = ctx
     this.motion = new Motion3d(ctx, (slot, frame) => heldWeaponAt(ctx.doc, slot, Math.floor(frame), ctx.inputs().locale))
+    const off = typeof window === 'undefined' ? false : window.__it3dRagdollWorker === false
+    this.workerOk = typeof Worker !== 'undefined' && !off
+    if (this.workerOk) this.makeWorker()
+  }
+
+  private makeWorker(): void {
+    const worker = new Worker(new URL('./ragdollWorker3d.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = (e: MessageEvent) => this.onWorkerMessage(e.data as WorkerOutMessage)
+    worker.onerror = () => this.workerFailed()
+    this.worker = worker
+  }
+
+  /** workerFailed: the worker is gone (it crashed, or the page unloaded it): bake on the main thread for good. */
+  private workerFailed(): void {
+    this.workerOk = false
+    this.worker?.terminate()
+    this.worker = null
+    this.inflight = null
+    this.publish()
   }
 
   /**
@@ -87,6 +157,12 @@ export class RagdollBakery {
     this.playhead = frame
     this.hold = hold
     if (!this.validate()) return
+    if (this.workerOk) {
+      // The background bakes run on the worker: at most one job in flight; the seed (reading the
+      // death's pose) stays on the main thread, the stepping does not touch it at all.
+      if (!this.inflight && performance.now() < deadline) this.sendNext()
+      return
+    }
     while (performance.now() < deadline) {
       const d = this.next()
       if (!d) return
@@ -117,6 +193,9 @@ export class RagdollBakery {
   dispose(): void {
     this.disposed = true
     this.cancelIdle()
+    this.worker?.terminate()
+    this.worker = null
+    this.inflight = null
     this.forget()
   }
 
@@ -150,6 +229,87 @@ export class RagdollBakery {
     this.totals.bytes += bakeBytes(bake)
   }
 
+  /** sendNext hands the next unbaked death to the worker (one in flight at a time). */
+  private sendNext(): void {
+    // While the worker's own world is still arriving, a bake would read its triangles through the
+    // request path, answered on the MAIN thread ('patch' / 'tris'): right after ready that was 6.9
+    // s of `trianglesIn` in the first frames (05dfe4e9 on nit32, 2026-12-01). The bakes wait for
+    // 'worldReady', which sends the first; a refused world (over the cap) keeps the request path.
+    if (this.worldGather && this.worldReadyGen !== this.worldGen) return
+    const d = this.next()
+    if (!d || !this.worker || !this.world || !this.scratch) return
+    const k = this.keys.get(d) ?? deathKey(d)
+    const start = startOf(this.ctx, this.motion, this.scratch, this.world, d)
+    const seed = start ? seedOf(start) : null
+    if (!seed || !start) {
+      this.bakes.set(k, null)
+      this.totals.failed++
+      this.publish()
+      return
+    }
+    // The world's snapshot is as sent: a body-surface mesh can move during a match (the map's
+    // motion nodes, `mapMotion3d`; the variant's skinned Forge props), so when any did, its
+    // current matrix goes with the seed and the worker re-applies it to its copy.
+    // Checked per bake in every build (16 compares a mesh): stale matrices would bake a body
+    // against a map piece where it no longer is.
+    const moved = this.worldReadyGen === this.worldGen ? movedMatrices(this.worldSources, this.worldGather?.meshes ?? []) ?? undefined : undefined
+    if (moved && import.meta.env.DEV && !this.worldWarned) {
+      this.worldWarned = true
+      console.warn(`3D replay: ${moved.length} body-surface mesh(es) moved after the ragdoll worker's world was sent; bakes carry their current matrices (map motion node or Forge prop)`)
+    }
+    this.inflight = { key: k, id: ++this.jobId, names: start.names }
+    this.worker.postMessage({ type: 'bake', id: this.jobId, seed, moved } satisfies WorkerInMessage)
+    this.publish()
+  }
+
+  /** onWorkerMessage: the worker's answers ('worldMesh' confirmations, 'patch', 'done', 'failed'). */
+  private onWorkerMessage(msg: WorkerOutMessage): void {
+    if (msg.type === 'worldReady') {
+      this.worldReadyGen = msg.gen
+      this.publish()
+      this.sendNext()
+      return
+    }
+    const inFlight = this.inflight
+    if (!inFlight || msg.id !== inFlight.id) return
+    if (msg.type === 'patch') {
+      const tris = this.world ? this.world.trianglesIn(new THREE.Box3(
+        new THREE.Vector3(msg.box[0], msg.box[1], msg.box[2]),
+        new THREE.Vector3(msg.box[3], msg.box[4], msg.box[5]),
+      )) : new Float32Array(0)
+      this.worker?.postMessage({ type: 'tris', id: msg.id, tris } satisfies WorkerInMessage, [tris.buffer])
+      return
+    }
+    this.inflight = null
+    if (msg.type === 'failed') {
+      if (!this.bakes.has(inFlight.key)) {
+        this.bakes.set(inFlight.key, null)
+        this.totals.failed++
+      }
+      this.publish()
+      this.sendNext()
+      return
+    }
+    if (this.bakes.has(inFlight.key)) {
+      // bakeVisible finished it on the main thread meanwhile (the same bake, to the bit).
+      this.publish()
+      this.sendNext()
+      return
+    }
+    // The bake came back through a structured clone: rebuild the THREE objects from its plain form.
+    const bake = msg.bake
+    bake.feet = new THREE.Vector3(bake.feet.x, bake.feet.y, bake.feet.z)
+    bake.names = inFlight.names // The scratch's names: bodies compare it by identity (corpses3d).
+    this.bakes.set(inFlight.key, bake)
+    this.totals.baked++
+    this.totals.totalMs += bake.stats.ms
+    this.totals.maxMs = Math.max(this.totals.maxMs, bake.stats.ms)
+    this.totals.bytes += bakeBytes(bake)
+    this.publish()
+    // Baking goes on while nothing calls pump: the next death is already sent.
+    if (this.next()) this.sendNext()
+  }
+
   /** next: the death to bake first (visible at the frame, then closest to the playhead). */
   private next(): Death3d | null {
     let best: Death3d | null = null
@@ -179,16 +339,112 @@ export class RagdollBakery {
       this.source = source
       this.version = version
       this.scratch = source ? makeScratch(source) : null
-      this.world = new MeshTriangleSource(bodySurfaces(this.ctx.ground.surfaces()))
+      const surfaces = bodySurfaces(this.ctx.ground.surfaces())
+      this.world = new MeshTriangleSource(surfaces)
+      this.beginWorld(surfaces)
       this.wake()
     }
     return this.scratch !== null
   }
 
+  /**
+   * beginWorld gathers the world for the worker and starts sending it: the generation's
+   * distinct arrays and bounds trees first (the map's surfaces share large vertex buffers, so
+   * each distinct one goes exactly once), then the meshes, one `worldArray` / `worldMesh` per
+   * slice off the frame (a whole-map serialize must not itself be a slow frame). A map over the
+   * send cap stays on the request path ('patch' / 'tris') and the reading says so.
+   */
+  private beginWorld(surfaces: readonly THREE.Mesh[]): void {
+    this.worldGen++
+    this.worldGather = null
+    this.worldBytes = 0
+    this.worldMs = 0
+    this.worldSliceMaxMs = 0
+    this.worldSources = []
+    this.worldWarned = false
+    this.worldReadyGen = -1
+    if (!this.workerOk) return
+    const t0 = performance.now()
+    const gather = worldMeshesOf(surfaces)
+    this.worldMs += performance.now() - t0
+    this.worldBytes = gather.bytes
+    this.worldSources = gather.sources
+    if (gather.bytes > WORLD_MAX_BYTES) {
+      // Too big to send: the request path stays. The bytes are still published, with the reason.
+      this.worldSources = []
+      this.publish()
+      return
+    }
+    this.worldGather = gather
+    this.sliceWorld(0)
+  }
+
+  /** sliceWorld sends one `worldArray` or `worldMesh` (one per call) and chains the next off the frame, until done. */
+  private sliceWorld(i: number): void {
+    if (this.disposed) return
+    const gen = this.worldGen
+    const gather = this.worldGather
+    if (!gather) return
+    const nArrays = gather.arrays.length
+    const nTrees = gather.trees.length
+    const nMeshes = gather.meshes.length
+    if (i >= nArrays + nTrees + nMeshes) {
+      this.publish()
+      return
+    }
+    const t0 = performance.now()
+    if (i < nArrays + nTrees) {
+      // The distinct arrays first, then the trees: each one message, sliced like the meshes.
+      let entry: WorldArray | WorldTree = i < nArrays ? gather.arrays[i] : gather.trees[i - nArrays]
+      // A typed array that is a VIEW into a bigger buffer (a GLB's vertex data are views into its
+      // binary chunk) would be cloned with its whole buffer by postMessage: send a tight copy of
+      // just its bytes instead (what `worldBytes` counts).
+      if ('array' in entry) {
+        const a = entry.array
+        if (a.byteOffset !== 0 || a.byteLength !== a.buffer.byteLength) entry = { id: entry.id, array: a.slice() }
+      }      this.worker?.postMessage({ type: 'worldArray', gen, i, count: nArrays + nTrees, array: entry } satisfies WorkerInMessage)
+    } else {
+      const mesh = gather.meshes[i - nArrays - nTrees]
+      this.worker?.postMessage({ type: 'worldMesh', gen, i: i - nArrays - nTrees, count: nMeshes, mesh } satisfies WorkerInMessage)
+    }
+    const ms = performance.now() - t0
+    this.worldMs += ms
+    this.worldSliceMaxMs = Math.max(this.worldSliceMaxMs, ms)
+    this.publish()
+    this.idle = { kind: 'timer', id: window.setTimeout(() => {
+      this.idle = null
+      if (gen !== this.worldGen) return
+      this.sliceWorld(i + 1)
+    }, 0) }
+  }
+
   private forget(): void {
     this.bakes.clear()
     this.jobs.clear()
+    // The in-flight job is stale now: its answers (and the worker's own job) are dropped on arrival,
+    // replaced by the next 'bake'.
+    this.inflight = null
     this.recount()
+    this.publish()
+  }
+
+  /** publish: the readout for the tools (`window.__it3dRagdoll`), only when a bake settles. */
+  private publish(): void {
+    if (typeof window === 'undefined') return
+    window.__it3dRagdoll = {
+      worker: this.workerOk,
+      baked: this.totals.baked,
+      failed: this.totals.failed,
+      totalMs: this.totals.totalMs,
+      maxMs: this.totals.maxMs,
+      inFlight: this.inflight !== null,
+      worldMeshes: this.worldReadyGen === this.worldGen ? this.worldGather?.meshes.length ?? 0 : 0,
+      worldTriangles: 0, // distinct index arrays (shared by the meshes over them) make a per-mesh total meaningless; the bytes carry the size
+      worldBytes: this.worldBytes,
+      worldMs: this.worldMs,
+      worldSliceMaxMs: this.worldSliceMaxMs,
+      worldReady: this.worldReadyGen === this.worldGen,
+    }
   }
 
   /** recount redoes the measurements from the kept bakes. */
@@ -244,3 +500,5 @@ export class RagdollBakery {
 export function deathKey(d: Pick<Death3d, 'victim' | 'killer' | 'frame' | 'body'>): string {
   return `${d.victim}|${d.killer}|${d.frame}|${d.body?.start}|${d.body?.fall.kind}`
 }
+
+

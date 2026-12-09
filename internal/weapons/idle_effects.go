@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/JGtm/halo-infinite-map-images/library"
 
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
@@ -32,7 +34,9 @@ import (
 // IdleEffect is one effect a weapon attaches: the functions that scale it, the markers its
 // systems are emitted at, and its systems.
 type IdleEffect struct {
-	Effect string `json:"effect"`
+	Effect       string   `json:"effect"`
+	Variants     []string `json:"variants,omitempty"`
+	DrawnVariant string   `json:"drawnVariant,omitempty"`
 	// ScaleA, ScaleB: the weapon functions scaling the effect (its A scale also starts and stops
 	// it), by name (functionName).
 	ScaleA string `json:"scaleA"`
@@ -52,8 +56,36 @@ type IdleEffect struct {
 	ReloadFunctions map[string]float64 `json:"reloadFunctions,omitempty"`
 	// Magazine: the rounds the weapon's first magazine holds loaded (its tag's `rounds loaded
 	// maximum`), the denominator of the engine's primary_ammunition; 0 (left out) without one.
-	Magazine int          `json:"magazine,omitempty"`
-	Systems  []IdleSystem `json:"systems"`
+	Magazine   int              `json:"magazine,omitempty"`
+	Systems    []IdleSystem     `json:"systems"`
+	Marker     string           `json:"marker,omitempty"`
+	Generators []GeneratorEntry `json:"generators,omitempty"`
+	// Lights: the effect's cheap lights (`gldf` parts), read as a shot effect's (readShotLights); their
+	// location is a marker of Markers, or Marker (the attachment's) when they name none. The Shock
+	// Rifle's idle effect 1e471031 has two, its blue housing glow (c789d886 first person, 0876765a
+	// third person).
+	Lights []ShotLight `json:"lights,omitempty"`
+	// Flares: the effect's lens flare parts (`lens`), read as a shot effect's (padFlare), each at its
+	// part's location (a marker of Markers, or Marker when it names none) in its part's camera mode.
+	// Read for gadget effects only (gadget_effects.go): the translocator's 75c1dbbf has five, the
+	// repulsor's 7dddc2bb, the thruster's 857c9529 and the shroud's e401f773 one each.
+	Flares []IdleFlare `json:"flares,omitempty"`
+	// Charge: the effect is a trigger's charging effect (weap "new triggers" record +0x30,
+	// library.ReadWeaponChargingEffects), not an attachment: the game keeps it on while the trigger
+	// charges and holds its charge (the effect root's flags 0x1041: bit 6 force looping, bit 0 deleted
+	// when it deactivates; Plasma Pistol 3515e05a). The view plays it over the film's held charges
+	// (batteryGauge heldCharges) only. ChargeTime: the trigger's charging time, seconds (+0x20).
+	Charge     bool    `json:"charge,omitempty"`
+	ChargeTime float32 `json:"chargeTime,omitempty"`
+}
+
+// IdleFlare is one lens flare part of an idle effect: where it sits (Location, a marker StringID
+// in 8 hex digits, "" for the attachment's marker), its part's camera mode (1 first person only, 2
+// third person only) and the flare with its event's start and duration.
+type IdleFlare struct {
+	Location   string `json:"location,omitempty"`
+	CameraMode int    `json:"cameraMode,omitempty"`
+	ShotFlare
 }
 
 // IdleFunction is a weapon object function (weaponicons.ObjectFunction), by name.
@@ -71,6 +103,9 @@ type IdleFunction struct {
 
 // mappingIdentity is the identity function type (the engine's mapping type 0).
 const mappingIdentity = 0
+
+// mappingConstant is the constant function type (mapping type 1; the view's FN_CONSTANT).
+const mappingConstant = 1
 
 // mappingOf decodes an object function's mapping; nil for the identity 0..1 (or no mapping), and
 // for a kind not decoded (ok false).
@@ -101,6 +136,33 @@ type IdleSystem struct {
 	Emitter          IdleEmitter `json:"emitter"`
 	Render           IdleRender  `json:"render"`
 	Particle         string      `json:"particle"`
+	// CameraRange: the system's own camera range (flags bit 23), replacing its effect's for the
+	// camera distance input; absent when the effect's applies.
+	CameraRange *[2]float32 `json:"cameraRange,omitempty"`
+	// Priority, GameMode, Accessibility, BoundRadius, CameraOffset, NearFade and FarFade
+	// ({cutoff, range}, world units): the system record's own fields (library ParticleSystem, Z-15
+	// effe.xml order); absent when zero. The fades come from both readers (himap's since
+	// onyx/nit-grenades2, audit row 11); the other fields from the Library reader only.
+	Priority      int         `json:"priority,omitempty"`
+	GameMode      int         `json:"gameMode,omitempty"`
+	Accessibility int         `json:"accessibility,omitempty"`
+	BoundRadius   float32     `json:"boundRadius,omitempty"`
+	CameraOffset  float32     `json:"cameraOffset,omitempty"`
+	NearFade      *[2]float32 `json:"nearFade,omitempty"`
+	FarFade       *[2]float32 `json:"farFade,omitempty"`
+	// EventStart: seconds after its effect starts that the system's event starts (eventStarts: its
+	// delay's minimum, after the earlier events for a sequential level of detail, as the effect's
+	// cheap lights start); set on shot effects (withEventStarts), absent when 0. The view starts a
+	// one-shot play of the system then (simulateOnce).
+	EventStart float32 `json:"eventStart,omitempty"`
+}
+
+// fadeOf is a system's {cutoff, range} fade, nil when both are zero.
+func fadeOf(f [2]float32) *[2]float32 {
+	if f == [2]float32{} {
+		return nil
+	}
+	return &f
 }
 
 // IdleEmitter is himap.EmetteurParticules with its vectors in GLB axes (axisScale swizzled, the
@@ -115,17 +177,84 @@ type IdleEmitter struct {
 	StartingInterpolant [3]float32                         `json:"startingInterpolant"`
 	Billboard           int                                `json:"billboard"`
 	Properties          map[string]himap.FonctionParticule `json:"properties"`
+	// RelativeAngles: the emitter's relative direction, Euler triples A and B (yaw, pitch, roll,
+	// radians, Halo's object convention, the placement's: not swizzled), emitter +0x11c and +0x128.
+	// The engine turns the emitter's frame by A blended toward B by the relativeDirection property's
+	// output (infinite-library docs/research/levl-effect-matrix.md). Omitted when all six are 0 (the
+	// emitter's frame is its location's), so most entries keep their shape.
+	RelativeAngles *[2][3]float32 `json:"relativeAngles,omitempty"`
+	// The motion fields an emitter read through the Library carries (infinite-library
+	// docs/research/particle-motion.md, 46731893); absent for himap's reader, which reads none:
+	// EmitterFlags, Z-15's "emitter flags" (+0x78: 0x04 emitted inside the shape, 0x08 override
+	// direction); EndingInterpolant, the translational offset's ending interpolant (the spawn
+	// point's offset is lerp(StartingInterpolant, EndingInterpolant, translationalOffset)), left
+	// out when it equals the starting one; AccelerationStart and AccelerationEnd, the
+	// self-acceleration's interpolants (a = lerp(Start, End, selfAcceleration), in the particle's
+	// storage space: world axes for a world-coordinate system), left out when both are zero.
+	// Vectors in GLB axes.
+	EmitterFlags      int         `json:"emitterFlags,omitempty"`
+	EndingInterpolant *[3]float32 `json:"endingInterpolant,omitempty"`
+	AccelerationStart *[3]float32 `json:"accelerationStart,omitempty"`
+	AccelerationEnd   *[3]float32 `json:"accelerationEnd,omitempty"`
+	// TintOverrideMode and Tint2OverrideMode: the emitter's color override enums for its tint and
+	// tint 2 (+0x454, +0x47c; 0 None, 1 and 2 Color Override 1 and 2, 3 Team Color, 4 DWS Sun
+	// Color), read through the Library reader only; EmitterFlags bit 4 (0x10) says the override
+	// multiplies the authored color instead of replacing it (infinite-library coverage-effe.md
+	// "tintOverrideMode/tint2OverrideMode resolved"). Absent when 0.
+	TintOverrideMode  int `json:"tintOverrideMode,omitempty"`
+	Tint2OverrideMode int `json:"tint2OverrideMode,omitempty"`
+	// MovementGravity and MovementDrag: the physics movement of the emitter's movement template
+	// (`pmov` at emitter +0x3dc, parameters 0 and 1; library pmov.go), the GPU update's property
+	// slots p17 and p18: v += dt * (... - drag * v - gravity * k * z_hat) (infinite-library
+	// particle-motion.md section 4). Read through the Library reader only; absent when the emitter
+	// has no pmov or the value is a constant 0, so an emitter without them writes the same entry.
+	MovementGravity *himap.FonctionParticule `json:"movementGravity,omitempty"`
+	MovementDrag    *himap.FonctionParticule `json:"movementDrag,omitempty"`
+}
+
+// relativeAnglesOf is an emitter's RelativeAngles entry: nil when every angle is 0.
+func relativeAnglesOf(a [2][3]float32) *[2][3]float32 {
+	if a == ([2][3]float32{}) {
+		return nil
+	}
+	return &a
 }
 
 // IdleRender is how a particle draws: its textures (library files), shader constants, blend mode
 // and mesh (a library file, "" for a sprite).
 type IdleRender struct {
-	Appearance uint32               `json:"appearance"`
-	BlendMode  int                  `json:"blendMode"`
-	Shader     string               `json:"shader"`
-	Textures   []IdleTexture        `json:"textures"`
-	Constants  map[string][]float64 `json:"constants"`
-	Model      string               `json:"model,omitempty"`
+	Appearance uint32 `json:"appearance"`
+	BlendMode  int    `json:"blendMode"`
+	Shader     string `json:"shader"`
+	// Program: the Library's program family of the shader (sprite, flow, mesh, heat, distortion,
+	// reflect; library.ParticleLook.Program), for an effect read through the Library's readers
+	// (lib_effects.go); "" for himap's, which the view knows by Shader.
+	Program   string               `json:"program,omitempty"`
+	Textures  []IdleTexture        `json:"textures"`
+	Constants map[string][]float64 `json:"constants"`
+	Model     string               `json:"model,omitempty"`
+	// CenterOffset: the quad/mesh's own drawn center, offset (x, y) from the particle's position in
+	// its own local billboard plane (library.ParticleLook.CenterOffset, particle_look.go "CENTER
+	// OFFSET"); omitted (zero value) for the 86.8% of real tags that never set it, and for every
+	// system read through himap (effet_arme.go does not decode this field). No axis swap: unlike a
+	// marker position or direction, both components are scalars along the particle's own unit
+	// billboard basis (computed independently in GLB axes by particleDraw3d.ts), not raw Halo-axes
+	// vector components, so gltf32 does not apply here.
+	CenterOffset [2]float32 `json:"centerOffset,omitempty"`
+	// SpriteRect: the sprite quad's corner rect, offset (x, y) and scale (z, w) in units of the
+	// particle's size (library.ParticleLook.SpriteRect, the prt3's runtime gpu_sprite_array, which
+	// the particle vertex program reads as spriteOffsetAndScale). Omitted for the square
+	// (-1, -1, 2, 2), the view's default, for a tag without a sprite record and for every system read
+	// through himap. Scalars along the quad's own axes, so no axis swap.
+	SpriteRect *[4]float32 `json:"spriteRect,omitempty"`
+}
+
+// spriteRectOf is the exported sprite rect of `r`: nil for none (zero) or the square default.
+func spriteRectOf(r [4]float32) *[4]float32 {
+	if r == ([4]float32{}) || r == ([4]float32{-1, -1, 2, 2}) {
+		return nil
+	}
+	return &r
 }
 
 // IdleTexture is a bound texture: its shader name, its file (the layers of an array stacked top to
@@ -137,10 +266,18 @@ type IdleTexture struct {
 	Layers int    `json:"layers"`
 	SRGB   bool   `json:"srgb"`
 	Signed bool   `json:"signed"`
+	// Mono: a one-channel format, which the game replicates into R, G, B and A; the PNG holds it as
+	// R=G=B=value, A=255, so the view reads its alpha from R where the shader reads the sample's A.
+	Mono bool `json:"mono,omitempty"`
 }
 
 // effectFilePattern names an effect file of the library: fx-<bitmap>.png, fx-<pmdf>.bin.
 var effectFilePattern = regexp.MustCompile(`^fx-[0-9a-f]{8}\.(png|bin)$`)
+
+// libIdleEffects: the idle effects himap reads none of are taken through the Library's readers
+// (the Energy Sword's plasma, 1dc92177 and 308e2e2d). Held back between 527b82e8 and the port of
+// infinite-library ede2f16 (its ribbon drew as a black band turned from the blade): on again.
+const libIdleEffects = true
 
 // EffectFile says whether name is an idle-effect file of the library.
 func EffectFile(name string) bool { return effectFilePattern.MatchString(name) }
@@ -156,7 +293,13 @@ var knownFunctionNames = func() map[uint32]string {
 		"active_camo", "zoom", "secondary_charged", "fx_ready", "fx_reloading", "fx_ammo", "fx_zoom",
 		"illumination", "heat", "primary_charged", "overheated", "power",
 		// Cracked from the game binary's strings (the Heatwave's functions, 2ac9c2ff).
-		"fx_reload", "fx_camo_off", "animation_event_function_variant_switch", "alt_fire"} {
+		"fx_reload", "fx_camo_off", "animation_event_function_variant_switch", "alt_fire",
+		// The object state imports the view feeds (infinite-library a73e454): the Energy Sword's idle
+		// plasma turns off with 1 - age.
+		"age", "turned_on", "stowed", "alive",
+		// The Spartan biped's shield functions (shield_health.go; infinite-library shield-break.md,
+		// cracked from the exe's object function names).
+		"shield_effects_vitality", "shield_vitality", "body_vitality", "fx_camo", "active_camouflage"} {
 		out[uint32(mapvar.LabelHash(n))] = n
 	}
 	return out
@@ -173,24 +316,44 @@ func functionName(v uint32) string {
 	return fmt.Sprintf("#%08x", v)
 }
 
+// openEffectModules opens the module index the effect passes read tags from and, when
+// wantLibrary, the Library's readers they need (the Library reads particle systems and object
+// chains himap cannot): the map's module plus the game's globals. gm is nil when the Library
+// cannot open (a caller that needs it then reports the failure; a weapon pass falls back to himap).
+func openEffectModules(ctx context.Context, wantLibrary bool, gameRoot, module string) (ix *himap.ModuleIndex, gm *library.Game, err error) {
+	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+	if err != nil {
+		return nil, nil, err
+	}
+	ix, err = himap.NewModuleIndex(paths...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("module index: %w", err)
+	}
+	if !wantLibrary {
+		return ix, nil, nil
+	}
+	if gm, err = library.OpenModules(paths...); err != nil {
+		slog.WarnContext(ctx, "library readers unavailable", "err", err)
+		gm = nil
+	}
+	return ix, gm, nil
+}
+
 // readIdleEffects reads the idle effects of every weapon key and writes their files into dir. The
 // map is never nil; a weapon without one is left out.
 func readIdleEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, keys []string) (map[string][]IdleEffect, error) {
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+	ix, gm, err := openEffectModules(ctx, libIdleEffects, gameRoot, module)
 	if err != nil {
 		return nil, err
 	}
-	ix, err := himap.NewModuleIndex(paths...)
-	if err != nil {
-		return nil, fmt.Errorf("weapon tag index: %w", err)
-	}
-	defer func() {
-		if err := ix.Close(); err != nil {
-			slog.WarnContext(ctx, "closing weapon tag index", "err", err)
-		}
-	}()
+	defer closeModuleIndex(ctx, ix)
 	out := map[string][]IdleEffect{}
 	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
+	// The Library reads idle particle systems himap cannot decode.
+	if gm != nil {
+		w.gm = gm
+		defer func() { _ = gm.Close() }()
+	}
 	for _, key := range keys {
 		id, err := parseKey(key)
 		if err != nil {
@@ -202,7 +365,14 @@ func readIdleEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 		}
 		effects, err := w.effectsOf(ctx, id, raw)
 		if err != nil {
-			return nil, fmt.Errorf("idle effects of %s: %w", key, err)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// One weapon's unreadable effect must not fail every weapon's build: that weapon
+			// keeps no idle effect, like a weapon without one (00016415 on the 2026-11-23 install
+			// hits "unreadable mode markers: block of 3920676029 bytes").
+			slog.WarnContext(ctx, "weapon idle effects unreadable, skipped", "weapon", key, "err", err)
+			continue
 		}
 		if len(effects) > 0 {
 			out[key] = effects
@@ -217,12 +387,19 @@ type effectWriter struct {
 	a       *himap.Arsenal
 	dir     string
 	written map[string]bool
+	// gm: the Library's readers for the idle effects himap does not read (nil: himap only).
+	gm *library.Game
+	// withFlares: idle effects also read their lens flare parts (IdleEffect.Flares); the gadget
+	// pass sets it (gadget_effects.go), the weapons' leaves it off.
+	withFlares bool
 }
 
-// effectsOf reads the idle effects of the weapon `weap` (its tag `raw`).
+// effectsOf reads the idle effects of the weapon `weap` (its tag `raw`): the weapon-only parts
+// (its object functions, its model, its reload functions and magazine) plus the shared idle-effect
+// path (idleEffects) with the weapon's rule of dropping an unscaled attachment.
 func (w effectWriter) effectsOf(ctx context.Context, weap uint32, raw []byte) ([]IdleEffect, error) {
-	atts, err := weaponicons.ReadEffectAttachments(raw)
-	if err != nil || len(atts) == 0 {
+	parsed, err := library.ReadWeaponEffects(weap, raw)
+	if err != nil || len(parsed.Attachments) == 0 {
 		return nil, nil //nolint:nilerr // a weapon without readable attachments has no idle effect
 	}
 	fns, err := weaponicons.ReadObjectFunctions(raw)
@@ -239,35 +416,392 @@ func (w effectWriter) effectsOf(ctx context.Context, weap uint32, raw []byte) ([
 	if err != nil {
 		slog.WarnContext(ctx, "weapon magazine unreadable", "weapon", fmt.Sprintf("%08x", weap), "err", err)
 	}
+	out, err := w.idleEffects(ctx, weap, parsed, mode, fns, true, reloadFns, magazine)
+	if err != nil {
+		return nil, err
+	}
+	charging, err := w.chargingEffects(ctx, weap, raw, mode, fns)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, charging...), nil
+}
+
+// chargingEffects reads the charging effect of each trigger of the weapon `weap` (its tag `raw`) as
+// an idle effect marked Charge: its systems sit at their own locations (the Plasma Pistol's
+// 3515e05a at 4232aaa1, first person event 0, third person event 1), with its cheap lights and each
+// system's eventStart. It has no attachment scale: the view sets its A and B scales from the held
+// charge (scale A, input 13, drives the systems' emission rate, size and intensity).
+func (w effectWriter) chargingEffects(ctx context.Context, weap uint32, raw []byte, mode uint32, fns []weaponicons.ObjectFunction) ([]IdleEffect, error) {
+	triggers, err := library.ReadWeaponChargingEffects(weap, raw)
+	if err != nil {
+		slog.WarnContext(ctx, "weapon triggers unreadable", "weapon", fmt.Sprintf("%08x", weap), "err", err)
+		return nil, nil
+	}
 	var out []IdleEffect
-	for _, at := range atts {
-		if at.PrimaryScale == 0 {
+	seen := map[uint32]bool{}
+	for _, tr := range triggers {
+		if tr.Effect == 0 || seen[tr.Effect] {
+			continue
+		}
+		seen[tr.Effect] = true
+		parsed := &library.WeaponEffects{ID: weap, Attachments: []library.EffectAttachment{{Effect: tr.Effect}}}
+		effects, err := w.idleEffects(ctx, weap, parsed, mode, fns, false, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		for i := range effects {
+			e := &effects[i]
+			e.Charge, e.ChargeTime = true, tr.Time
+			if w.gm != nil {
+				if pe, perr := w.gm.ParticleEffect(tr.Effect); pe != nil && (perr == nil || errors.Is(perr, library.ErrNoParticles)) {
+					withEventStarts(e.Systems, pe)
+				}
+			}
+			out = append(out, *e)
+		}
+	}
+	return out, nil
+}
+
+// idleEffects turns the effect fields of one object (its attachments and object functions, already
+// read) into its IdleEffects, on the render model `mode`. skipUnscaled drops an attachment without
+// a scaling function (the weapon rule: not an idle effect); a gadget's glow is always on while it
+// is drawn, so a gadget passes false. reloadFns and magazine are the weapon-only values the view
+// feeds a held weapon (a gadget passes none).
+func (w effectWriter) idleEffects(ctx context.Context, object uint32, parsed *library.WeaponEffects, mode uint32, fns []weaponicons.ObjectFunction, skipUnscaled bool, reloadFns map[string]float64, magazine int) ([]IdleEffect, error) {
+	var out []IdleEffect
+	// Arsenal.Arme and the first-person rig request the model variant named default.
+	// When the model lacks it, the viewer falls back to default for effect selection.
+	const drawn uint32 = 0x42c9679f
+	for _, la := range parsed.Attachments {
+		at := weaponicons.EffectAttachment{Effect: la.Effect, Marker: la.Marker, PrimaryScale: la.PrimaryScale, SecondaryScale: la.SecondScale}
+
+		if skipUnscaled && at.PrimaryScale == 0 {
 			continue // an effect without a scaling function is not an idle effect (the banner)
 		}
 		fx, err := w.a.EffetDeParticules(at.Effect)
 		if err != nil {
-			continue // not a particle effect (a lens flare), or none of its systems readable
+			// None of its systems himap reads: the Library's readers may (the Energy Sword's plasma).
+			if w.gm == nil {
+				continue
+			}
+			e, ok, lerr := w.libIdleEffect(ctx, w.gm, at, fns, mode)
+			if lerr != nil {
+				return nil, lerr
+			}
+			if !ok {
+				e, lerr = w.effect(at, fns, mode, &himap.EffetParticules{})
+				if lerr != nil {
+					return nil, lerr
+				}
+			}
+			if lerr = w.addIdleGenerators(ctx, &e, at, mode); lerr != nil {
+				return nil, lerr
+			}
+			if lerr = w.addIdleLights(ctx, &e, at, mode); lerr != nil {
+				return nil, lerr
+			}
+			if lerr = w.addIdleFlares(ctx, &e, at, mode); lerr != nil {
+				return nil, lerr
+			}
+			if ok || len(e.Generators) > 0 || len(e.Lights) > 0 || len(e.Flares) > 0 {
+				setIdleVariants(&e, la.Variants, drawn)
+				e.ReloadFunctions = reloadFns
+				e.Magazine = magazine
+				out = append(out, e)
+			}
+			continue
 		}
 		for _, s := range fx.Skipped {
-			slog.WarnContext(ctx, "idle effect system left out", "weapon", fmt.Sprintf("%08x", weap),
+			slog.WarnContext(ctx, "idle effect system left out", "object", fmt.Sprintf("%08x", object),
 				"effect", fmt.Sprintf("%08x", at.Effect), "why", s)
 		}
 		e, err := w.effect(at, fns, mode, fx)
+		if err == nil && len(fx.Skipped) > 0 {
+			err = w.addLibLeftOut(ctx, &e, at.Effect, mode, fx)
+		}
+		if err == nil {
+			err = w.addIdleGenerators(ctx, &e, at, mode)
+		}
+		if err == nil {
+			err = w.addIdleLights(ctx, &e, at, mode)
+		}
+		if err == nil {
+			err = w.addIdleFlares(ctx, &e, at, mode)
+		}
+		setIdleVariants(&e, la.Variants, drawn)
 		e.ReloadFunctions = reloadFns
 		e.Magazine = magazine
 		if err != nil {
 			return nil, err
 		}
-		if len(e.Systems) > 0 {
+		if len(e.Systems) > 0 || len(e.Generators) > 0 || len(e.Lights) > 0 || len(e.Flares) > 0 {
 			out = append(out, e)
 		}
 	}
 	return out, nil
 }
 
+// leftOutSystems returns, in the Library's order, the Library systems of an effect that himap's
+// reader did not read: every Library system whose (event, rank in the event) is not among `read`.
+func leftOutSystems(read []himap.SystemeParticules, lib []library.ParticleSystem) []library.ParticleSystem {
+	readSet := map[[2]int]bool{}
+	for _, s := range read {
+		readSet[[2]int{s.Event, s.Index}] = true
+	}
+	var out []library.ParticleSystem
+	for _, s := range lib {
+		if readSet[[2]int{s.Event, s.Index}] {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// addLibLeftOut adds to `e` the systems of effect `id` that himap's reader left out (fx.Skipped:
+// no himap layout for their particle's shader) and the Library's readers lay out, each matched by
+// its (event, rank in the event) and placed at its own marker on the render model `mode`. The Plasma
+// Pistol's charging effect 3515e05a is the case: himap reads its 3 systems on bb632a18 and d0a86154
+// and leaves out the 4 on c1cb53db (shader b265be7d) and 40681e64 (eba5df59), which the Library lays
+// out on its sprite and selfpalette programs. Without the Library, nothing is added.
+func (w effectWriter) addLibLeftOut(ctx context.Context, e *IdleEffect, id, mode uint32, fx *himap.EffetParticules) error {
+	if w.gm == nil {
+		return nil
+	}
+	pe, err := w.gm.ParticleEffect(id)
+	if pe == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil //nolint:nilerr // an effect the Library cannot read keeps himap's systems alone
+	}
+	missing := leftOutSystems(fx.Systems, pe.Systems)
+	if len(missing) == 0 {
+		return nil
+	}
+	var locs []uint32
+	for _, s := range missing {
+		locs = append(locs, s.Location)
+	}
+	positions, rotations, err := w.modelMarkers(mode, &himap.EffetParticules{}, locs...)
+	if err != nil {
+		return err
+	}
+	if e.Markers == nil {
+		e.Markers = map[string][][3]float64{}
+	}
+	if e.MarkerRotations == nil {
+		e.MarkerRotations = map[string][][4]float64{}
+	}
+	key := fmt.Sprintf("%08x", id)
+	for _, s := range missing {
+		loc := fmt.Sprintf("%08x", s.Location)
+		if len(positions[loc]) == 0 {
+			continue // the model has no such marker: nowhere to emit
+		}
+		sys, ok, err := w.libSystems(ctx, w.gm, key, s)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		e.Markers[loc], e.MarkerRotations[loc] = positions[loc], rotations[loc]
+		e.Systems = append(e.Systems, sys...)
+	}
+	return nil
+}
+
+func (w effectWriter) addIdleGenerators(ctx context.Context, e *IdleEffect, at weaponicons.EffectAttachment, mode uint32) error {
+	if w.gm == nil {
+		return nil
+	}
+	fx, err := w.gm.ParticleEffect(at.Effect)
+	if err != nil && fx == nil {
+		return nil
+	}
+	e.Generators, err = w.libGenerators(ctx, w.gm, generatorShaders{}, at.Effect, fx.Parts)
+	if err != nil || len(e.Generators) == 0 {
+		return err
+	}
+	e.Marker = fmt.Sprintf("%08x", at.Marker)
+	locations := []uint32{at.Marker}
+	for _, p := range fx.Parts {
+		if p.Group == "efge" && p.Location != 0 {
+			locations = append(locations, p.Location)
+		}
+	}
+	positions, rotations, err := w.modelMarkers(mode, &himap.EffetParticules{}, locations...)
+	if err != nil {
+		return err
+	}
+	for k, v := range positions {
+		e.Markers[k] = v
+	}
+	for k, v := range rotations {
+		e.MarkerRotations[k] = v
+	}
+	return nil
+}
+
+// addIdleLights adds the effect's cheap lights (`gldf` parts, Lights) read through the Library, with
+// the markers they sit at; a light without a location sits at the attachment's marker.
+func (w effectWriter) addIdleLights(ctx context.Context, e *IdleEffect, at weaponicons.EffectAttachment, mode uint32) error {
+	if w.gm == nil {
+		return nil
+	}
+	fx, err := w.gm.ParticleEffect(at.Effect)
+	if fx == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil //nolint:nilerr // an effect the Library cannot read keeps no light, as no generator
+	}
+	lights := readShotLights(ctx, fx, w.gm.CheapLight)
+	if len(lights) == 0 {
+		return nil
+	}
+	locations := []uint32{at.Marker}
+	for _, l := range lights {
+		if l.LocationID != 0 {
+			locations = append(locations, l.LocationID)
+		}
+	}
+	positions, rotations, err := w.modelMarkers(mode, &himap.EffetParticules{}, locations...)
+	if err != nil {
+		return err
+	}
+	if e.Markers == nil {
+		e.Markers = map[string][][3]float64{}
+	}
+	if e.MarkerRotations == nil {
+		e.MarkerRotations = map[string][][4]float64{}
+	}
+	for k, v := range positions {
+		e.Markers[k] = v
+	}
+	for k, v := range rotations {
+		e.MarkerRotations[k] = v
+	}
+	e.Marker = fmt.Sprintf("%08x", at.Marker)
+	e.Lights = lights
+	return nil
+}
+
+// addIdleFlares adds the effect's lens flare parts (Flares) read through the Library, when the
+// writer reads them (withFlares), with the markers they sit at; a flare without a location sits at
+// the attachment's marker. A part whose lens tag is unreadable or draws no reflection is left out
+// (padFlare logs it).
+func (w effectWriter) addIdleFlares(ctx context.Context, e *IdleEffect, at weaponicons.EffectAttachment, mode uint32) error {
+	if w.gm == nil || !w.withFlares {
+		return nil
+	}
+	fx, err := w.gm.ParticleEffect(at.Effect)
+	if fx == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil //nolint:nilerr // an effect the Library cannot read keeps no flare, as no light
+	}
+	var flares []IdleFlare
+	locations := []uint32{at.Marker}
+	for _, p := range fx.Parts {
+		if p.Group != "lens" {
+			continue
+		}
+		f, ok := padFlare(ctx, w.a, w, himap.EffectPart{Type: p.ID, Radius: p.RadiusModifier})
+		if !ok || len(f.Reflections) == 0 {
+			continue
+		}
+		loc := ""
+		if p.Location != 0 {
+			loc = fmt.Sprintf("%08x", p.Location)
+			locations = append(locations, p.Location)
+		}
+		flares = append(flares, IdleFlare{Location: loc, CameraMode: p.CameraMode,
+			ShotFlare: ShotFlare{Start: p.Delay[0], Duration: p.Duration[0], PadFlare: f}})
+	}
+	if len(flares) == 0 {
+		return nil
+	}
+	positions, rotations, err := w.modelMarkers(mode, &himap.EffetParticules{}, locations...)
+	if err != nil {
+		return err
+	}
+	if e.Markers == nil {
+		e.Markers = map[string][][3]float64{}
+	}
+	if e.MarkerRotations == nil {
+		e.MarkerRotations = map[string][][4]float64{}
+	}
+	for k, v := range positions {
+		e.Markers[k] = v
+	}
+	for k, v := range rotations {
+		e.MarkerRotations[k] = v
+	}
+	e.Marker = fmt.Sprintf("%08x", at.Marker)
+	e.Flares = flares
+	slog.InfoContext(ctx, "idle effect lens flares read", "effect", e.Effect, "flares", len(flares))
+	return nil
+}
+
+// emitterFlagsMatcher hands each system himap reads the emitter flags (+0x78, IdleEmitter.EmitterFlags)
+// the Library's reader reads for the same emitter: himap does not read them, and without them the view
+// takes a ring, line or cylinder's own direction where the emitter may override it. Each Library
+// emitter answers once, matched on its event, location, particle, shape, axis scale and relative
+// angles, in tag order (the Shock Rifle's three arc systems differ only by their relative angles).
+type emitterFlagsMatcher struct {
+	entries []libEmitterEntry
+}
+
+type libEmitterEntry struct {
+	sys  library.ParticleSystem
+	em   library.ParticleEmitter
+	used bool
+}
+
+// emitterFlagsOf is the matcher of effect `id`, nil when the Library is not open or cannot read it.
+func (w effectWriter) emitterFlagsOf(id uint32) *emitterFlagsMatcher {
+	if w.gm == nil {
+		return nil
+	}
+	fx, err := w.gm.ParticleEffect(id)
+	if fx == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil
+	}
+	m := &emitterFlagsMatcher{}
+	for _, s := range fx.Systems {
+		for _, em := range s.Emitters {
+			m.entries = append(m.entries, libEmitterEntry{sys: s, em: em})
+		}
+	}
+	return m
+}
+
+// flags is the emitter flags of himap's system `s`, false when no unused Library emitter matches it.
+func (m *emitterFlagsMatcher) flags(s himap.SystemeParticules) (int, bool) {
+	if m == nil {
+		return 0, false
+	}
+	for i := range m.entries {
+		c := &m.entries[i]
+		if c.used || c.sys.Event != s.Event || c.sys.Location != s.Location || c.sys.Particle != s.Render.Particle ||
+			c.em.Shape != s.Emitter.Shape || c.em.AxisScale != s.Emitter.AxisScale || c.em.RelativeAngles != s.Emitter.RelativeAngles {
+			continue
+		}
+		c.used = true
+		return c.em.EmitterFlags, true
+	}
+	return 0, false
+}
+
+// setIdleVariants records StringIDs in the same hexadecimal form as model variants.
+func setIdleVariants(e *IdleEffect, variants []uint32, drawn uint32) {
+	for _, v := range variants {
+		e.Variants = append(e.Variants, fmt.Sprintf("%08x", v))
+	}
+	if drawn != 0 {
+		e.DrawnVariant = fmt.Sprintf("%08x", drawn)
+	}
+}
+
 // effect builds one IdleEffect and writes its files.
 func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.ObjectFunction, mode uint32, fx *himap.EffetParticules) (IdleEffect, error) {
-	e := IdleEffect{Effect: fmt.Sprintf("%08x", at.Effect), ScaleA: functionName(at.PrimaryScale),
+	e := IdleEffect{Effect: fmt.Sprintf("%08x", at.Effect), Systems: []IdleSystem{}, ScaleA: functionName(at.PrimaryScale),
 		ScaleB: functionName(at.SecondaryScale)}
 	for _, f := range fns {
 		m, ok := mappingOf(f.Mapping)
@@ -281,7 +815,12 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 	if e.Markers, e.MarkerRotations, err = w.modelMarkers(mode, fx); err != nil {
 		return IdleEffect{}, err
 	}
+	var flags *emitterFlagsMatcher
+	if len(fx.Systems) > 0 {
+		flags = w.emitterFlagsOf(at.Effect)
+	}
 	for _, s := range fx.Systems {
+		f, matched := flags.flags(s) // matched in tag order, before a system is left out below
 		if len(e.Markers[fmt.Sprintf("%08x", s.Location)]) == 0 {
 			continue // the model has no such marker: nowhere to emit
 		}
@@ -289,17 +828,27 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 		if err != nil {
 			return IdleEffect{}, err
 		}
+		if matched {
+			sys.Emitter.EmitterFlags = f
+		} else if flags != nil {
+			slog.Warn("idle effect system without its Library emitter: emitter flags unread", "effect", e.Effect,
+				"particle", fmt.Sprintf("%08x", s.Render.Particle), "event", s.Event)
+		}
 		e.Systems = append(e.Systems, sys)
 	}
 	return e, nil
 }
 
 // modelMarkers reads, on the render model `mode`, every instance of the markers the systems of `fx`
-// emit at: per location, model space at the rest pose (GLB axes), and their rotations.
-func (w effectWriter) modelMarkers(mode uint32, fx *himap.EffetParticules) (map[string][][3]float64, map[string][][4]float64, error) {
+// emit at (and the xtra markers): per location, model space at the rest pose (GLB axes), and their
+// rotations.
+func (w effectWriter) modelMarkers(mode uint32, fx *himap.EffetParticules, extra ...uint32) (map[string][][3]float64, map[string][][4]float64, error) {
 	names := map[uint32]bool{}
 	for _, s := range fx.Systems {
 		names[s.Location] = true
+	}
+	for _, n := range extra {
+		names[n] = true
 	}
 	ms, err := w.a.MarqueursDuModele(mode, names)
 	if err != nil {
@@ -332,8 +881,11 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 			Direction:           gltf32(em.Direction),
 			StartingInterpolant: gltf32(em.StartingOffset),
 			Billboard:           em.Billboard, Properties: em.Properties,
+			RelativeAngles: relativeAnglesOf(em.RelativeAngles),
 		},
-		Render: r,
+		Render:      r,
+		CameraRange: s.CameraRange,
+		NearFade:    fadeOf(s.NearFade), FarFade: fadeOf(s.FarFade),
 	}, nil
 }
 
@@ -341,7 +893,7 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 	out := IdleRender{Appearance: r.Appearance, BlendMode: r.BlendMode, Shader: fmt.Sprintf("%08x", r.Shader), Constants: r.Constants}
 	for _, t := range r.Textures {
-		file, layers, err := w.texture(t.Bitmap)
+		file, layers, mono, err := w.texture(t.Bitmap)
 		if err != nil {
 			return IdleRender{}, err
 		}
@@ -349,7 +901,7 @@ func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 		if err != nil {
 			return IdleRender{}, err
 		}
-		out.Textures = append(out.Textures, IdleTexture{Name: t.Name, File: file, Layers: layers, SRGB: srgb, Signed: signed})
+		out.Textures = append(out.Textures, IdleTexture{Name: t.Name, File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono})
 	}
 	if r.Model != 0 {
 		file, err := w.model(r.Model)
@@ -361,15 +913,17 @@ func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 	return out, nil
 }
 
-// texture writes the bitmap `id` as fx-<id>.png, its layers stacked top to bottom.
-func (w effectWriter) texture(id uint32) (string, int, error) {
-	file := fmt.Sprintf("fx-%08x.png", id)
+// texture writes the bitmap `id` as fx-<id>.png, its layers stacked top to bottom; mono says its
+// format has one channel (IdleTexture.Mono).
+func (w effectWriter) texture(id uint32) (file string, layers int, mono bool, err error) {
+	file = fmt.Sprintf("fx-%08x.png", id)
 	first, layers, err := w.a.BitmapParticule(id, 0, effectTextureSide)
 	if err != nil {
-		return "", 0, err
+		return "", 0, false, fmt.Errorf("bitmap %08x: %w", id, err)
 	}
+	mono = first.Monocanal
 	if w.written[file] {
-		return file, layers, nil
+		return file, layers, mono, nil
 	}
 	b := first.Image.Bounds()
 	sheet := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()*layers))
@@ -377,21 +931,21 @@ func (w effectWriter) texture(id uint32) (string, int, error) {
 	for k := 1; k < layers; k++ {
 		t, _, err := w.a.BitmapParticule(id, k, effectTextureSide)
 		if err != nil {
-			return "", 0, err
+			return "", 0, false, fmt.Errorf("bitmap %08x: %w", id, err)
 		}
 		if t.Image.Bounds().Dx() != b.Dx() || t.Image.Bounds().Dy() != b.Dy() {
-			return "", 0, fmt.Errorf("bitmap %08x: layer %d of another size", id, k)
+			return "", 0, false, fmt.Errorf("bitmap %08x: layer %d of another size", id, k)
 		}
 		draw.Draw(sheet, image.Rect(0, k*b.Dy(), b.Dx(), (k+1)*b.Dy()), t.Image, t.Image.Bounds().Min, draw.Src)
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, sheet); err != nil {
-		return "", 0, err
+		return "", 0, false, err
 	}
 	if err := w.write(file, buf.Bytes()); err != nil {
-		return "", 0, err
+		return "", 0, false, err
 	}
-	return file, layers, nil
+	return file, layers, mono, nil
 }
 
 // model writes the particle mesh `id` as fx-<id>.bin: little-endian float32 records of

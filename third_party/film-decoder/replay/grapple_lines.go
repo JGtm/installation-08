@@ -59,6 +59,23 @@ type GrappleLine struct {
 	// déquantification à mi-bucket (min + step*(q+0,5)) rend un zéro exact hors
 	// d'atteinte en pratique (même argument que Bounds.MinZ).
 	AZ float32 `json:"az,omitempty"`
+	// Item (LOCAL-CHANGE, infinite-theater-3d, nit-grapple, schema 136): the hook held an OBJECT
+	// and pulled it to the carrier's hand (grapple_items.go). The anchor (AX/AY/AZ) is then the
+	// object's position when the hook took it, and T1 the carrier's pickup of it. Absent on a pull
+	// toward a point.
+	Item *GrappleItem `json:"item,omitempty"`
+}
+
+// GrappleItem is the object an item pull brings to the carrier (LOCAL-CHANGE, infinite-theater-3d,
+// nit-grapple).
+type GrappleItem struct {
+	// Obj is the object's slot, as the hook's reference names it (and its creation record).
+	Obj uint32 `json:"obj"`
+	// W is the object's catalog id: the convention of `Pickup.W` (8 lowercase hex digits).
+	W string `json:"w"`
+	// TA is the attach frame: the hook holds the object, which leaves its place toward the hand
+	// and reaches it at T1.
+	TA int `json:"ta"`
 }
 
 // GrappleCoverage dit ce que le calque a lu et ce qu'il en a publié — le dénominateur
@@ -75,6 +92,16 @@ type GrappleCoverage struct {
 	// BrokenBodies : corps tag==3 non décodables (grammaire non établie, cf.
 	// components_biped_anchor.go) — comptés, jamais devinés.
 	BrokenBodies int `json:"brokenBodies"`
+	// LOCAL-CHANGE (infinite-theater-3d, nit-grapple, schema 136): the pulls of an OBJECT
+	// (grapple_items.go). ItemFires / ItemAttaches: reads whose hook names an object, fire and
+	// attach (a repeated attach counts once). ItemPulls: pulls published. ItemUnresolved: attaches
+	// whose object is no weapon object the film creates; ItemNoPickup: attaches the carrier
+	// never picks up within the pull's bound. Neither is drawn.
+	ItemFires      int `json:"itemFires,omitempty"`
+	ItemAttaches   int `json:"itemAttaches,omitempty"`
+	ItemPulls      int `json:"itemPulls,omitempty"`
+	ItemUnresolved int `json:"itemUnresolved,omitempty"`
+	ItemNoPickup   int `json:"itemNoPickup,omitempty"`
 }
 
 // buildGrappleLines assemble les tractions : appariement tir->accroche par vie, ancre
@@ -97,6 +124,9 @@ func buildGrappleLines(reads []types.GrappleRead, entry profile.MapQuantEntry,
 	}
 	bySlot := map[uint32][]types.GrappleRead{}
 	for _, r := range reads {
+		if r.HasTarget {
+			continue // LOCAL-CHANGE (infinite-theater-3d, nit-grapple): an item pull, cf. grapple_items.go
+		}
 		if r.Heavy {
 			cov.HeavyReads++
 		} else {

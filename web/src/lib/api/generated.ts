@@ -6567,6 +6567,8 @@ export interface components {
         Damage: {
             /** Format: int32 */
             by?: number;
+            /** the damage reporting modifier under its engine name (Headshot, HeadshotMultiplier, WeakSpot, ...); absent for None */
+            category?: string;
             /** Format: int32 */
             slot: number;
             /** Format: int32 */
@@ -7829,13 +7831,18 @@ export interface components {
         };
         FullRateTrack: {
             aimT?: number[] | null;
+            dl?: number[] | null;
             gaps?: number[] | null;
             h?: number[] | null;
+            hp?: number[] | null;
             p?: number[] | null;
+            rc?: number[] | null;
+            sq?: number[] | null;
             stickT?: number[] | null;
             sx?: number[] | null;
             sy?: number[] | null;
             t: number[] | null;
+            vitT?: number[] | null;
             x: number[] | null;
             y: number[] | null;
             z: number[] | null;
@@ -7897,6 +7904,16 @@ export interface components {
             /** Format: int64 */
             heavyReads: number;
             /** Format: int64 */
+            itemAttaches?: number;
+            /** Format: int64 */
+            itemFires?: number;
+            /** Format: int64 */
+            itemNoPickup?: number;
+            /** Format: int64 */
+            itemPulls?: number;
+            /** Format: int64 */
+            itemUnresolved?: number;
+            /** Format: int64 */
             lightReads: number;
             /** Format: int64 */
             pullLives: number;
@@ -7905,6 +7922,13 @@ export interface components {
             /** Format: int64 */
             unpairedFires: number;
         };
+        GrappleItem: {
+            /** Format: int32 */
+            obj: number;
+            /** Format: int64 */
+            ta: number;
+            w: string;
+        };
         GrappleLine: {
             /** Format: float */
             ax: number;
@@ -7912,6 +7936,7 @@ export interface components {
             ay: number;
             /** Format: float */
             az?: number;
+            item?: components["schemas"]["GrappleItem"] | null;
             /** Format: int32 */
             slot: number;
             /** Format: int64 */
@@ -7960,6 +7985,8 @@ export interface components {
             /** Format: int64 */
             dropper: number;
             end: string;
+            /** The recorded motion from the first move to rest (schema 145), in the projectile encoding; absent when it never moved. */
+            flight?: components["schemas"]["GroundWeaponFlight"];
             origin: string;
             /** Format: int64 */
             picker: number;
@@ -7976,6 +8003,12 @@ export interface components {
             y: number;
             /** Format: float */
             z?: number;
+        };
+        GroundWeaponFlight: {
+            p: (number[] | null)[] | null;
+            /** Format: int64 */
+            t0: number;
+            z?: number[] | null;
         };
         GroundWeaponAmmo: {
             /** Format: int64 */
@@ -8451,6 +8484,10 @@ export interface components {
             /** Format: int64 */
             noIdentity: number;
             /** Format: int64 */
+            objects: number;
+            /** Format: int64 */
+            objectsBeforeOrigin: number;
+            /** Format: int64 */
             paired: number;
             /** Format: int64 */
             published: number;
@@ -8593,6 +8630,7 @@ export interface components {
             noSlot: number;
             /** Format: int64 */
             outOfWindow: number;
+            position?: components["schemas"]["ShotPositionCoverage"];
             /** Format: int64 */
             refusedByRoster?: number;
             /** Format: int64 */
@@ -8893,6 +8931,8 @@ export interface components {
             zones?: components["schemas"]["ObjectiveZoneDTO"][] | null;
         };
         MapWeaponPadDTO: {
+            equipClass?: string;
+            equipGlow?: string;
             family: string;
             forward?: number[] | null;
             scale?: number[] | null;
@@ -8909,7 +8949,26 @@ export interface components {
         MapWeaponPads: {
             /** Format: int64 */
             catalogN: number;
+            equipmentPads?: components["schemas"]["EquipmentPadDTO"][] | null;
             pads: components["schemas"]["MapWeaponPadDTO"][] | null;
+        };
+        EquipmentPadDTO: {
+            class: string;
+            container: string;
+            forgeType: string;
+            glow: string;
+            hologram: string;
+            inFilm: boolean;
+            /** Format: int64 */
+            index: number;
+            item?: string;
+            modeApplied: boolean;
+            /** Format: float */
+            x: number;
+            /** Format: float */
+            y: number;
+            /** Format: float */
+            z: number;
         };
         MarkResult: {
             /** Format: int64 */
@@ -10385,6 +10444,17 @@ export interface components {
             target_search?: unknown;
             title_key: string;
         };
+        ObjectKnockback: {
+            /** Format: int32 */
+            by?: number;
+            effect?: string;
+            /** Format: int32 */
+            gen: number;
+            /** Format: int32 */
+            object: number;
+            /** Format: int64 */
+            t: number;
+        };
         ObjectiveAction: {
             stat: string;
             /** Format: int64 */
@@ -10493,6 +10563,8 @@ export interface components {
             total_score: number;
         };
         ObjectiveZoneDTO: {
+            /** Format: float */
+            downZ: number;
             family: string;
             /** Format: float */
             fwdX: number;
@@ -10507,6 +10579,10 @@ export interface components {
             role: string;
             /** Format: int64 */
             team: number;
+            /** Format: int32 */
+            typeId: number;
+            /** Format: float */
+            upZ: number;
             /** Format: float */
             x: number;
             /** Format: float */
@@ -11505,6 +11581,8 @@ export interface components {
             mapWeaponPads?: components["schemas"]["MapWeaponPads"];
             matchId: string;
             neutralDeaths?: components["schemas"]["NeutralDeath"][] | null;
+            /** The pushes of objects that are not players (schema 146): each 105 with no 104 after it. */
+            objectKnockbacks?: components["schemas"]["ObjectKnockback"][] | null;
             objectiveObjects?: components["schemas"]["ObjectiveObjectLife"][] | null;
             objectives?: components["schemas"]["ObjectiveAction"][] | null;
             /** Format: int64 */
@@ -12238,6 +12316,8 @@ export interface components {
             watcher_subscribed_players?: string[];
         };
         Shot: {
+            /** The film's battery gauge marks this shot as a held charge's release (replay.Shot.Charged, shot_charge.go, schema 138+). LOCAL-CHANGE (infinite-theater-3d, fix/charged-shot): hand-added, not regenerated (no server run this round). */
+            charged?: boolean;
             /** Format: float */
             h?: number;
             /** Format: int64 */
@@ -12248,6 +12328,8 @@ export interface components {
             slot: number;
             /** Format: int64 */
             t: number;
+            /** where x, y come from when not a sample within 120 ms: held, interp, nearest, last, none */
+            ps?: "held" | "interp" | "nearest" | "last" | "none";
             /** Format: int32 */
             v?: number;
             w?: string;
@@ -12258,6 +12340,8 @@ export interface components {
         };
         ShotAimCoverage: {
             /** Format: int64 */
+            lastKnown?: number;
+            /** Format: int64 */
             none: number;
             /** Format: int64 */
             record: number;
@@ -12265,6 +12349,26 @@ export interface components {
             sameTick: number;
             /** Format: int64 */
             track: number;
+        };
+        ShotPositionCoverage: {
+            /** Format: int64 */
+            ambiguous: number;
+            /** Format: int64 */
+            held: number;
+            /** Format: int64 */
+            interp: number;
+            /** Format: int64 */
+            last: number;
+            /** Format: int64 */
+            nearest: number;
+            /** Format: int64 */
+            noTrack: number;
+            /** Format: int64 */
+            none: number;
+            /** Format: int64 */
+            sample: number;
+            /** Format: int64 */
+            vehicle: number;
         };
         SkillRatingSnapshot: {
             /** Format: double */

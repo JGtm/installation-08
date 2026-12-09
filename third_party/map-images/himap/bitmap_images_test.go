@@ -42,7 +42,7 @@ func TestGLBImagesEmissives(t *testing.T) {
 	m := &MaillageMonde{Materiaux: map[uint32]Materiau{mat.ID: mat}, TexturesCouches: map[uint32]Texture{bitmap: {Image: image.NewNRGBA(image.Rect(0, 0, 40, 4))}},
 		ImagesEmissives: map[uint32]int{bitmap: 10}}
 	doc := &gltfDoc{}
-	e := ecrivainMateriaux{doc: doc, bin: &tamponGLB{}, m: m, rangs: map[uint32]int{}}
+	e := ecrivainMateriaux{doc: doc, bin: &tamponGLB{}, m: m, rangs: map[matKey]int{}}
 	g := doc.Materials[e.rang(mat.ID)]
 	if e.err != nil || g.EmissiveTexture == nil {
 		t.Fatalf("no emissive texture: %v", e.err)

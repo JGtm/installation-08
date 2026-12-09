@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * The lead's per-system fade instrument for one-shot effects (grenade detonations, impacts):
+ * `window.__it3dEffectDebug(effectId?)` lists, for each system of the effect drawn last frame, its
+ * live particles, the camera distance and every fade factor the draw applies this frame, as numbers.
+ *
+ * Off until called: the first call arms recording (and answers with no rows); each later call
+ * answers the last frame's rows. Recording walks only the particles the system already simulated
+ * this frame (no scene traversal), so it stays cheap while armed. `effectId` defaults to the
+ * detonation `playOnce` played last (`noteOnceEffect`).
+ *
+ * The fades, as the particle vertex program applies them (particleDraw3d VERTEX):
+ * - nearFade = sat((d - cutoff) / range), farFade = sat((cutoff - d) / range), from the pool
+ *   material's live uNearFar (so the `__it3dParticleNearFade` switch shows here), d the particle's
+ *   distance plus its camera offset (the shift moves the center along the view ray). The program
+ *   uses the view depth (gl_Position.w), which is at most this distance: off the screen's center
+ *   the program's near fade is a little stronger than the one listed.
+ * - cameraInput: input 11 the simulation fed the system (`cameraInput`), read by the properties
+ *   whose input is 11 (size `in=11`) or whose modifier is 1 (add) or 2 (multiply) with modifier
+ *   input 11. A modifier input with modifier 0 (none: libtool prints `mod=11` without the type, e.g.
+ *   61b3e97b's smoke alpha) does nothing.
+ * - softDepth: always 1. The particle programs here have no soft (depth buffer) fade.
+ *
+ * `totals`: per system play (effect, system, role, seed) over the armed window, so a 0 in `systems`
+ * says whether the system never spawned or already died: the particles born so far (`spawned`, its
+ * largest reading), the most alive at once (`peakAlive`), the effect age of the first frame with a
+ * particle born (`firstSpawn`), of the last frame with one alive (`lastAlive`) and of the first frame
+ * after that with none (`lastDeath`, null while any lives). Frame-quantized: each is a drawn frame's
+ * age. Arming clears them; `__it3dEffectDebug(effectId, true)` clears them again.
+ */
+import type * as THREE from 'three'
+
+/** One system's row (plain numbers only). */
+export interface EffectDebugSystem {
+  effect: string
+  system: number
+  role: string
+  /** Particles simulated and written this frame. */
+  particles: number
+  /** The pool's program is linked and its mesh shown (`Pool.ready`). */
+  ready: boolean
+  /** Camera to the system's anchor, world units (NaN without a camera). */
+  distance: number
+  /** Input 11 the simulation fed this system. */
+  cameraInput: number
+  /** [min, max] over the live particles; null without particles or camera. */
+  nearFade: [number, number] | null
+  farFade: [number, number] | null
+  /** [min, max] particle alpha before the fades. */
+  alpha: [number, number] | null
+  /** The material's live uNearFar (near cutoff, range, far cutoff, range) and uCameraOffset. */
+  uNearFar: [number, number, number, number]
+  cameraOffset: number
+  softDepth: number
+}
+
+/** One system play's totals over the armed window (`noteSystemTotals`). */
+export interface EffectDebugTotals {
+  effect: string
+  system: number
+  role: string
+  seed: number
+  /** Most particles born by any observed age (the dead included). */
+  spawned: number
+  /** Most particles alive in one frame. */
+  peakAlive: number
+  /** Effect age (s) of the first frame with a particle born; null: none yet. */
+  firstSpawn: number | null
+  /** Effect age (s) of the last frame with a particle alive; null: none yet. */
+  lastAlive: number | null
+  /** Effect age (s) of the first frame after `lastAlive` with none alive; null while any lives. */
+  lastDeath: number | null
+  /** Frames observed. */
+  frames: number
+}
+
+export interface EffectDebugAnswer {
+  armed: boolean
+  effect: string | null
+  switches: { nearFade: boolean; cameraOffset: boolean }
+  systems: EffectDebugSystem[]
+  totals: EffectDebugTotals[]
+}
+
+let armed = false
+let lastOnce: string | null = null
+const sources = new Set<() => readonly EffectDebugSystem[]>()
+/** The totals, by `effect:system:role:seed`; bounded so a long armed run stays cheap. */
+const totals = new Map<string, EffectDebugTotals>()
+const TOTALS_MAX = 512
+
+/**
+ * noteSystemTotals folds one frame of a system play into its totals (armed only): `age` the
+ * effect's age, `alive` the particles drawn, `spawned` the particles born by `age` (-1: not
+ * simulated this frame, the play over or not started).
+ */
+export function noteSystemTotals(effect: string, system: number, role: string, seed: number, age: number, alive: number, spawned: number): void {
+  if (!armed) return
+  const key = `${effect}:${system}:${role}:${seed}`
+  let t = totals.get(key)
+  if (!t) {
+    if (totals.size >= TOTALS_MAX) return
+    t = { effect, system, role, seed, spawned: 0, peakAlive: 0, firstSpawn: null, lastAlive: null, lastDeath: null, frames: 0 }
+    totals.set(key, t)
+  }
+  t.frames++
+  if (spawned > t.spawned) t.spawned = spawned
+  if (spawned > 0 && t.firstSpawn === null) t.firstSpawn = age
+  if (alive > t.peakAlive) t.peakAlive = alive
+  if (alive > 0) {
+    if (t.firstSpawn === null) t.firstSpawn = age
+    t.lastAlive = age
+    t.lastDeath = null
+  }
+  else if (t.lastAlive !== null && t.lastDeath === null && age > t.lastAlive) t.lastDeath = age
+}
+
+/** effectDebugArmed: rows are to be recorded this frame. */
+export function effectDebugArmed(): boolean {
+  return armed
+}
+
+/** noteOnceEffect: `effect` was just played once (a detonation); the hook's default. */
+export function noteOnceEffect(effect: string): void {
+  if (armed) lastOnce = effect
+}
+
+/** registerEffectDebug adds a row source (one per effect layer); the answer removes it. */
+export function registerEffectDebug(source: () => readonly EffectDebugSystem[]): () => void {
+  sources.add(source)
+  installHook()
+  return () => {
+    sources.delete(source)
+  }
+}
+
+/** sat: clamp to [0, 1]. */
+function sat(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+/** nearFadeAt: the vertex program's near fade at depth `d` for uNearFar `nf` (1 when off). */
+export function nearFadeAt(d: number, nf: Readonly<{ x: number; y: number }>): number {
+  return nf.y > 0 ? sat((d - nf.x) / nf.y) : 1
+}
+
+/** farFadeAt: the vertex program's far fade at depth `d` for uNearFar `nf` (1 when off). */
+export function farFadeAt(d: number, nf: Readonly<{ z: number; w: number }>): number {
+  return nf.w > 0 ? sat((nf.z - d) / nf.w) : 1
+}
+
+const P = { x: 0, y: 0, z: 0 }
+
+/**
+ * systemRow summarizes one system's frame: `particles` in the marker frame `frame` (world space),
+ * seen from `camera` (world), drawn by `material`.
+ */
+export function systemRow(
+  effect: string, system: number, role: string, particles: readonly Readonly<{ x: number; y: number; z: number; alpha: number }>[],
+  frame: THREE.Matrix4, camera: THREE.Vector3 | null, distance: number, cameraInput: number, ready: boolean,
+  material: THREE.ShaderMaterial,
+): EffectDebugSystem {
+  const nf = material.uniforms.uNearFar?.value as THREE.Vector4 | undefined
+  const offset = Number(material.uniforms.uCameraOffset?.value ?? 0)
+  const u: [number, number, number, number] = nf ? [nf.x, nf.y, nf.z, nf.w] : [0, 0, 0, 0]
+  let near: [number, number] | null = null
+  let far: [number, number] | null = null
+  let alpha: [number, number] | null = null
+  const e = frame.elements
+  for (const p of particles) {
+    alpha = alpha ? [Math.min(alpha[0], p.alpha), Math.max(alpha[1], p.alpha)] : [p.alpha, p.alpha]
+    if (!camera || !nf) continue
+    P.x = e[0] * p.x + e[4] * p.y + e[8] * p.z + e[12]
+    P.y = e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13]
+    P.z = e[2] * p.x + e[6] * p.y + e[10] * p.z + e[14]
+    const d = Math.hypot(P.x - camera.x, P.y - camera.y, P.z - camera.z) + offset
+    const n = nearFadeAt(d, nf)
+    const f = farFadeAt(d, nf)
+    near = near ? [Math.min(near[0], n), Math.max(near[1], n)] : [n, n]
+    far = far ? [Math.min(far[0], f), Math.max(far[1], f)] : [f, f]
+  }
+  return { effect, system, role, particles: particles.length, ready, distance, cameraInput, nearFade: near, farFade: far, alpha, uNearFar: u, cameraOffset: offset, softDepth: 1 }
+}
+
+/** effectDebug answers the hook: arms recording, then lists the last frame's rows of `effectId`. */
+export function effectDebug(effectId?: string, resetTotals = false): EffectDebugAnswer {
+  const g = globalThis as Record<string, unknown>
+  const switches = { nearFade: g.__it3dParticleNearFade !== false, cameraOffset: g.__it3dParticleCameraOffset !== false }
+  if (!armed) {
+    armed = true
+    totals.clear()
+    return { armed: false, effect: effectId ?? null, switches, systems: [], totals: [] }
+  }
+  const effect = effectId ?? lastOnce
+  const systems: EffectDebugSystem[] = []
+  for (const source of sources) for (const r of source()) if (!effect || r.effect === effect) systems.push({ ...r })
+  const sums: EffectDebugTotals[] = []
+  for (const t of totals.values()) if (!effect || t.effect === effect) sums.push({ ...t })
+  if (resetTotals) totals.clear()
+  return { armed: true, effect, switches, systems, totals: sums }
+}
+
+/** effectDebugReset: back to unarmed (tests). */
+export function effectDebugReset(): void {
+  armed = false
+  lastOnce = null
+  totals.clear()
+}
+
+declare global {
+  interface Window {
+    __it3dEffectDebug?: (effectId?: string, resetTotals?: boolean) => EffectDebugAnswer
+  }
+}
+
+function installHook(): void {
+  if (typeof window === 'undefined' || window.__it3dEffectDebug) return
+  window.__it3dEffectDebug = (effectId?: string, resetTotals?: boolean) => effectDebug(effectId, resetTotals)
+}

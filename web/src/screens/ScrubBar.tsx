@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * ScrubBar — the player's scrub bar: our own slider element with the played part and the head,
- * and the selected player's events as marks (`scrubMarks`): medals in a lane above the track,
- * kills on it, deaths below it. Click or drag the track to seek (the pointer is captured, so a
- * drag keeps following outside the bar); Home and End on the keyboard. A mark is its own hit
- * target, wider than what it draws: clicking it seeks `MARK_LEAD_SECONDS` before the event
- * and never starts a track drag. Hovering a mark shows what it is and its clock.
+ * and the events the marks filter checked (`scrubMarks`) as marks: the player's medals in a lane
+ * above the track, his deaths in a lane below it, his kills and every match kind on the track.
+ * Each mark's glyph is its kind's shape and color (`markStyles`). Click or drag the track to
+ * seek (the pointer is captured, so a drag keeps following outside the bar); Home and End on the
+ * keyboard. A mark is its own hit target, wider than what it draws: clicking it seeks
+ * `MARK_LEAD_SECONDS` before the event and never starts a track drag. Hovering a mark shows what
+ * it is and its clock.
  *
  * The bar stays one tab stop; `[` and `]` (the viewer's shortcuts) step through the marks.
  */
@@ -13,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { formatClock, frameToMs, framesPerSecond } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
+import { markGlyphClass } from './markStyles'
 import { clampUnit, frameAt, fractionAtFrame } from './scrubMath'
 import { groupMarks, type PlayerEvent, type ScrubMark } from './scrubMarks'
 
@@ -22,10 +25,13 @@ const TIP_FLIP_FRACTION = 0.75
 export interface ScrubBarProps {
   doc: ReplayDocumentReady
   frame: number
-  /** The selected player's events, in time order. */
+  /** The events the marks filter checked, in time order. */
   events: readonly PlayerEvent[]
   onScrub: (frame: number) => void
   onScrubbingChange?: (scrubbing: boolean) => void
+  /** A mark's click, with its first event (the page seeks, and frames it only while Finder mode
+   *  is on); absent: the mark seeks. */
+  onPickEvent?: (event: PlayerEvent) => void
 }
 
 /** The bar's width in px, followed as it resizes; Infinity until measured (no grouping). */
@@ -44,25 +50,25 @@ function useBarWidth(barRef: React.RefObject<HTMLDivElement | null>): number {
   return width
 }
 
-function Mark({ mark, onScrub }: { mark: ScrubMark; onScrub: (frame: number) => void }) {
+function Mark({ mark, onScrub, onPick }: { mark: ScrubMark; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
   const many = mark.events.length > 1
   return (
     <button
       type="button"
       tabIndex={-1}
-      className={`bc-scrub-mark bc-scrub-mark-${mark.kind}${many ? ' bc-scrub-mark-many' : ''}`}
+      className={`bc-scrub-mark bc-scrub-lane-${mark.lane}${many ? ' bc-scrub-many' : ''}`}
       style={{ left: `${mark.fraction * 100}%` }}
       aria-label={mark.title.replace(/\n/g, '; ')}
       onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => { event.stopPropagation(); onScrub(mark.frame) }}
+      onClick={(event) => { event.stopPropagation(); if (onPick) onPick(mark.events[0]); else onScrub(mark.frame) }}
     >
-      <i />
+      <i className={markGlyphClass(mark.style)} />
       <span className={`bc-scrub-mark-tip${mark.fraction > TIP_FLIP_FRACTION ? ' bc-scrub-mark-tip-end' : ''}`}>{mark.title}</span>
     </button>
   )
 }
 
-export function ScrubBar({ doc, frame, events, onScrub, onScrubbingChange }: ScrubBarProps) {
+export function ScrubBar({ doc, frame, events, onScrub, onScrubbingChange, onPickEvent }: ScrubBarProps) {
   const barRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const last = doc.frameCount - 1
@@ -117,7 +123,7 @@ export function ScrubBar({ doc, frame, events, onScrub, onScrubbingChange }: Scr
       aria-valuetext={clock}
       data-replay-timeline=""
       tabIndex={0}
-      title="Click or drag to seek. Marks: the selected player's medals (top), kills, deaths (bottom); [ and ] step through them"
+      title="Click or drag to seek. Marks: the events the Marks filter checked; [ and ] step through them"
       className="bc-scrub"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -128,7 +134,7 @@ export function ScrubBar({ doc, frame, events, onScrub, onScrubbingChange }: Scr
       <div className="bc-scrub-track" />
       <div className="bc-scrub-played" style={{ width: `${fraction * 100}%` }} />
       <div className="bc-scrub-head" style={{ left: `${fraction * 100}%` }} />
-      {marks.map((mark) => <Mark key={mark.key} mark={mark} onScrub={onScrub} />)}
+      {marks.map((mark) => <Mark key={mark.key} mark={mark} onScrub={onScrub} onPick={onPickEvent} />)}
     </div>
   )
 }

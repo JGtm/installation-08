@@ -36,7 +36,7 @@ import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { BODY_CENTER, TAG_HEIGHT } from './body3d'
 import { Corpses3d, type Corpse } from './corpses3d'
 import { drawRecorder, killIdsOf, ledgerId } from './drawRecorder3d'
-import { bodyPosition } from './deathCamera3d'
+import { bodyPosition, DEATH_CAM } from './deathCamera3d'
 import { fallKindOf, type FallKind } from './fall3d'
 import { FRAME_BUDGET_MS, RagdollBakery, type BakeryStats } from './ragdollBakery3d'
 import { aimDirThree, toThree } from './tracks3d'
@@ -79,6 +79,9 @@ export class Deaths3dLayer implements ActionLayer3d {
   private readonly links: SegmentPool
   private readonly corpses: Corpses3d
   private readonly bakery: RagdollBakery
+  private readonly center = new THREE.Vector3()
+  /** The victim whose newest body hides its head (`hideCorpseHead`), null for none. */
+  private hiddenHead: string | null = null
   private source: readonly ReplayKill[] | null = null
   private deaths: Death3d[] = []
   private readonly a = new THREE.Vector3()
@@ -90,7 +93,7 @@ export class Deaths3dLayer implements ActionLayer3d {
     this.labels = new LabelPool(ctx.root)
     this.crosses = new InstancePool(ctx.root, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), 128)
     this.links = new SegmentPool(ctx.root, new THREE.MeshBasicMaterial({ toneMapped: false }), 64)
-    this.corpses = new Corpses3d(ctx.root, ctx.probeAt, ctx.baked ?? null)
+    this.corpses = new Corpses3d(ctx.root, ctx.reflectionAt ?? ctx.probeAt, ctx.baked ?? null)
     this.bakery = new RagdollBakery(ctx)
   }
 
@@ -166,14 +169,27 @@ export class Deaths3dLayer implements ActionLayer3d {
   }
 
   /**
-   * corpseFeet: the feet of victim `xuid`'s ragdoll body at frame `frame` (three axes), written
+   * corpseFeet: the point on the floor under victim `xuid`'s body as drawn (three axes), written
    * into `out`; null without a body at that frame. Serves the death camera (`deathCamera3d`).
    */
   corpseFeet(xuid: string, frame: number, out: THREE.Vector3): THREE.Vector3 | null {
     const d = this.currentBody(xuid, frame)
     if (!d || !d.body) return null
     bodyPosition(d.body.fall, (frame - d.body.start) / Math.max(1, this.ctx.inputs().framesPerSecond), this.bakery.get(d), out)
+    // Over the floor under the body as drawn: its pelvis, which the ragdoll carries away from the
+    // death spot (the game's death camera centers on the body's bounding sphere, `deathCamera3d`).
+    // The center follows the body, and stays where the body was last drawn once it is removed
+    // (Jordan, 2026-12-01: "the center stays at the head position after we remove the corpse").
+    // Held at the death spot instead (658817df), the ragdoll carried the body out of the shot
+    // (pkg-nit16, Trippy at 62.4 s on d2d08aa2).
+    const center = this.corpses.centerOf(this.corpseStyle(xuid).key, d.body.fall, this.center)
+    if (center) out.set(center.x, out.y, center.z)
     return out
+  }
+
+  /** hideCorpseHead: the head of `xuid`'s newest body is hidden (the death camera starts inside it); null: none. */
+  hideCorpseHead(xuid: string | null): void {
+    this.hiddenHead = xuid
   }
 
   /**
@@ -200,7 +216,9 @@ export class Deaths3dLayer implements ActionLayer3d {
 
   private drawBody(d: Death3d, body: NonNullable<Death3d['body']>, t: number): void {
     const { key, tint } = this.corpseStyle(d.victim)
-    this.corpses.add(body.fall, t, tint, key, this.ctx.dressOf(d.victim), this.bakery.get(d))
+    // Only a body younger than the camera's transition can hold the camera in its head.
+    const hideHead = d.victim === this.hiddenHead && t < DEATH_CAM.transitionSeconds
+    this.corpses.add(body.fall, t, tint, key, this.ctx.dressOf(d.victim), this.bakery.get(d), hideHead)
   }
 
   private draw(d: Death3d, age: number, linkFrames: number): void {

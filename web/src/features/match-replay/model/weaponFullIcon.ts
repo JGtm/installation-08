@@ -57,3 +57,48 @@ export function weaponFullIcon(url: string): FullWeaponIcon {
   }
   return { url, mirrored: false }
 }
+
+/** The in-hand HUD icon's aligned pair (internal/weaponicons/hudicon.go). */
+const HUD_LINE_SEG = '/jeu/hudline-'
+const HUD_BODY_SEG = '/jeu/hudbody-'
+const HUD_FILL_SEG = '/jeu/hudfill-'
+
+/**
+ * The fill under the body: the weapon screen's #f15a5ec0 (`cusc` f79ae875), the body's own bitmap
+ * (data-context #3cfa08e7) with Cur 0 and Edge 0, so the whole shape, tinted 0.29 grey (mode 0, no
+ * tint above it) at opacity 0.3, alpha-blended (25). Its ink is `WEAPON_FILL_INK` (hudColors.ts).
+ */
+export const HUD_ICON_FILL_OPACITY = 0.3
+
+/**
+ * The body's opacity: it is painted in the HUD ink, see-through at this opacity, so it fades from
+ * the ink at the bottom to clear at the top (its ramp) and the line art's interior lines stay
+ * visible over it. CONFIRMED: the weapon screen (`cusc` f79ae875) draws the silhouette atlas
+ * (`bitm e39747c8`) under the line art in its body layer 0xdd409a3e at opacity 0.5; Jordan's
+ * 2026-11-30 capture reads the body's bottom at about 0.45 of the ink over the wall. It replaces
+ * the ink darkened toward black (0.48, 98128aef), which drew the body as a dark shape on a dark
+ * wall instead of the ink's light fade.
+ */
+export const HUD_ICON_BODY_OPACITY = 0.5
+
+/** The HUD's weapon icon: the line art, the body drawn under it when there is one, and the mirror. */
+export interface HudWeaponIcon extends FullWeaponIcon {
+  body?: string
+  /** The whole shape, drawn under the body (`HUD_ICON_FILL_OPACITY`). */
+  fill?: string
+}
+
+/**
+ * weaponLineIcon is the HUD's in-hand weapon icon as the game composes it: the `contour` atlas's
+ * line art (its alpha: the outer outline about 0.9, the interior lines 0.1 to 0.6; infinite-library
+ * docs/research/hud-icons.md) over a body, the `silhouette` atlas's shape faded by the atlases' own
+ * vertical blue ramp, full at the bottom and clear at the top (the ramp is game data, its direction
+ * INFERRED from Jordan's reading of the game's HUD; internal/weaponicons/hudicon.go). The build
+ * writes them aligned (`hudline-NN`, `hudbody-NN`, and the whole shape `hudfill-NN`, one crop);
+ * all are painted as masks, the fill first, then the body, then the line art. `mirrored` marks an atlas icon (pointing left, as
+ * `weaponFullIcon` marks the swapped one); any other URL is returned as is, with no body.
+ */
+export function weaponLineIcon(url: string): HudWeaponIcon {
+  if (!url.includes(CONTOUR_SEG)) return { url, mirrored: false }
+  return { url: url.replace(CONTOUR_SEG, HUD_LINE_SEG), body: url.replace(CONTOUR_SEG, HUD_BODY_SEG), fill: url.replace(CONTOUR_SEG, HUD_FILL_SEG), mirrored: true }
+}

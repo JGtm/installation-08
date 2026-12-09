@@ -2,19 +2,21 @@
 /** Default view choices and export options for the dialog. */
 import type { Export3dOptions } from './export3dFrame'
 import type { Replay3DExportEntry } from './replay3dExportStore'
+import { readStoredFlag } from '../settings/replayPreferences'
+import { MINIMAP_KEY } from '../ui/useMinimap3d'
 
 /** The dialog's 3D view selection and settings. */
 export interface View3dChoice extends Export3dOptions {
   on: boolean
 }
 
-/** Start with the current view and include the minimap. */
+/** Start with the current view, and the minimap as the screen shows it (the 3D view's Minimap switch, `MINIMAP_KEY`, on by default). */
 export function initialView3dChoice(entry: Replay3DExportEntry | null): View3dChoice {
   return {
     on: entry?.live ?? false,
     camera: entry?.camera ?? 'fp',
     pov: entry?.pov ?? null,
-    minimap: true,
+    minimap: readStoredFlag(MINIMAP_KEY, true),
   }
 }
 

@@ -9,9 +9,47 @@ import (
 	"log/slog"
 )
 
+// collecteTerrainsTuiles count the terrain tiles read by collecteTerrains, in the same order
+// and with the same skips (frame, unreadable terrain, empty tile count) it performs, so a
+// collection's progress total is known up front. A nil index (no module index yet, before the
+// BSP opens) counts zero tiles. LOCAL-CHANGE (infinite-theater-3d, onyx).
+func collecteTerrainsTuiles(idx *ModuleIndex, opts OptionsCuisson) int {
+	refs, err := terrainsDuScenario(opts.moduleScenario())
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, ref := range refs {
+		cadre, err := cadreTerrain(ref.Cadre, opts.CadreMaillage)
+		if err != nil {
+			continue
+		}
+		if cadre[2] <= cadre[0] || cadre[3] <= cadre[1] {
+			continue
+		}
+		s, err := ouvreTerrain(idx, ref.ID)
+		if err != nil {
+			continue
+		}
+		_, tuiles, _, err := litTerrainAdapte(idx, s, cadre)
+		if err != nil {
+			continue
+		}
+		if len(tuiles) == 0 {
+			continue
+		}
+		n += len(tuiles)
+	}
+	return n
+}
+
 // LOCAL-CHANGE (infinite-theater-3d): also returns the synthetic textures of the baked palette
 // blend (terrain_melange_bake.go), and the decorators it scatters (decorateurs_pose.go).
-func collecteTerrains(idx *ModuleIndex, opts OptionsCuisson) (GroupeMaillage, map[uint32]Materiau, map[uint32]Texture, []TapisDecorateur, error) {
+// `tick` (nil accepted) is called once per terrain tile read (LOCAL-CHANGE (infinite-theater-3d,
+// onyx)) so a collection's progress callback counts the terrain pass with the structure's
+// instances. `hauteurs` (nil accepted) receives the first terrain's height grid
+// (terrain_hauteurs.go, LOCAL-CHANGE (infinite-theater-3d, onyx)).
+func collecteTerrains(idx *ModuleIndex, opts OptionsCuisson, tick func(), hauteurs **HauteursTerrain) (GroupeMaillage, map[uint32]Materiau, map[uint32]Texture, []TapisDecorateur, error) {
 	var out GroupeMaillage
 	matieres := map[uint32]Materiau{}
 	synthetiques := map[uint32]Texture{}
@@ -42,6 +80,11 @@ func collecteTerrains(idx *ModuleIndex, opts OptionsCuisson) (GroupeMaillage, ma
 		if len(tuiles) == 0 {
 			continue
 		}
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the fog measures height from the scenario's
+		// first terrain (terrain_hauteurs.go).
+		if hauteurs != nil && *hauteurs == nil {
+			*hauteurs = hauteursTerrain(ref.ID, s, plage, tuiles)
+		}
 		params := parametresTerrain{Resolution: s.resolution, Pas: plage.pas, Origine: [3]float64{plage.origine[0], plage.origine[1], s.position[2]}, Amplitude: s.taille[2]}
 		var mat Materiau
 		if cuit, ok := cuitMelangeTerrain(idx, s, plage, tuiles, noeuds, ref.ID, caps); ok {
@@ -66,6 +109,11 @@ func collecteTerrains(idx *ModuleIndex, opts OptionsCuisson) (GroupeMaillage, ma
 		decorateurs = append(decorateurs, poseDecorateurs(idx, s, plage, tuiles, params, ref.ID, caps)...)
 		out.Instances += len(tuiles)
 		matieres[mat.ID] = mat
+		for i := 0; i < len(tuiles); i++ {
+			if tick != nil {
+				tick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
+			}
+		}
 	}
 	return out, matieres, synthetiques, decorateurs, nil
 }

@@ -24,15 +24,15 @@ func TestWeaponKey(t *testing.T) {
 }
 
 // TestModelKeyValid — a model key is well-formed when it is a weapon family, a grenade rank,
-// or the Spartan.
+// a sight attachment object, or the Spartan.
 func TestModelKeyValid(t *testing.T) {
-	valid := []string{"2b1824d5", "grenade0", "grenade3", "spartan"}
+	valid := []string{"2b1824d5", "grenade0", "grenade3", "spartan", "attach-0000c1f5"}
 	for _, k := range valid {
 		if !ModelKeyValid(k) {
 			t.Errorf("ModelKeyValid(%q) = false, want true", k)
 		}
 	}
-	invalid := []string{"", "spartanx", "grenade", "2b18", "2b1824d5g", "GRENade0"}
+	invalid := []string{"", "spartanx", "grenade", "2b18", "2b1824d5g", "GRENade0", "attach-", "attach-0000C1F5", "attach-0000c1f5x", "attach-../x"}
 	for _, k := range invalid {
 		if ModelKeyValid(k) {
 			t.Errorf("ModelKeyValid(%q) = true, want false", k)

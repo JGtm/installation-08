@@ -299,7 +299,7 @@ const defaultIO: ArmorLibraryIO = {
     // Data, not a color: no color-space conversion and no premultiplication.
     const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
     const canvas = new OffscreenCanvas(SWATCH_SIZE, SWATCH_SIZE)
-    const ctx = canvas.getContext('2d')
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }) // read back below
     if (!ctx) throw new Error('2D canvas unavailable')
     ctx.drawImage(bitmap, 0, 0, SWATCH_SIZE, SWATCH_SIZE)
     bitmap.close()

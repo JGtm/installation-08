@@ -59,6 +59,10 @@ func (a *assemblage) poserLibellesEtInventaire() {
 	builtAmmo := buildAmmoReads(a.opt.Inventory, a.opt.InventoryDeltas, a.origin, a.step, a.opt.InventoryDeltaAmmoRefused)
 	a.doc.AmmoReads = keepOfPublishedTracks(builtAmmo, a.doc.Tracks, func(r AmmoRead, slots map[uint32]bool) bool { return slots[r.Slot] })
 	attachAmmoReadCoverage(&a.doc, builtAmmo, a.opt.InventoryDeltaAmmoRefused)
+	// LOCAL-CHANGE (infinite-theater-3d): the shots are already built (poserTirsProjectilesEtGrenades,
+	// above in build.go's order); now that AmmoReads is too, mark which ones are a held charge's
+	// release (shot_charge.go) — the only per-shot signal the film gives for "this one was charged".
+	markChargedShots(a.doc.Shots, a.doc.AmmoReads, a.origin)
 }
 
 // poserCapacitesEtTranslocations publie les rangs de grenade, les lectures de capacite, les
@@ -103,14 +107,23 @@ func (a *assemblage) poserCapacitesEtTranslocations() {
 	logTranslocationCoverage(a.ctx, trCov)
 	var kbCov KnockbackCoverage
 	a.doc.Knockbacks, kbCov = buildKnockbacks(a.opt.Knockbacks, a.opt.KnockbackStats, a.doc.Tracks, a.origin, a.step)
+	// LOCAL-CHANGE (infinite-theater-3d): the object pushes (vehicles, grenades, projectiles).
+	a.doc.ObjectKnockbacks = buildObjectKnockbacks(a.opt.ObjectKnockbacks, a.doc.Tracks, a.origin, a.step, &kbCov)
 	a.doc.Coverage.Knockbacks = &kbCov
 	logKnockbackCoverage(a.ctx, kbCov)
+	// LOCAL-CHANGE (infinite-theater-3d): PINGS (`PlayerCalloutRequest`, genre 120), publies RAW —
+	// aucune reference n'est resolue, aucun role n'est decide (document_pings.go).
+	var pingCov PingCoverage
+	a.doc.Pings, pingCov = buildPings(a.opt.Pings, a.origin, a.step)
+	a.doc.Coverage.Pings = &pingCov
+	logPingCoverage(a.ctx, pingCov)
 	a.palette = classifyAbilityPalette(a.doc.Abilities, a.opt.Labels.Abilities)
 	a.doc.AbilityLabels = abilityLabelsUsed(a.doc.Abilities, a.palette)
 	slog.InfoContext(a.ctx, "replay: a.ability palette",
 		"a.palette", paletteIDOrNone(a.palette), "reads", len(a.doc.Abilities),
 		"namedRanks", len(a.doc.AbilityLabels))
 	a.poserLEquipementPorte()
+	a.poserLesGrenadesDeDistributeur() // LOCAL-CHANGE (infinite-theater-3d): grenade_items.go
 }
 
 // poserImpulsionsEtCharges publie les impulsions de capacite et les charges restantes, nommees
@@ -194,6 +207,7 @@ func (a *assemblage) poserActionsDuJoueur() {
 	slots := publishedSlots(a.doc.Tracks)
 	a.doc.DrawnWeapons = buildDrawnWeapons(a.opt.DrawnWeapons, a.opt.DrawnWeaponStats, slots, a.origin, a.step, &cov)
 	a.doc.Damages = buildDamages(a.opt.Actions, slots, a.origin, a.step, &cov)
+	a.doc.EntityDamages = buildEntityDamages(a.opt.Actions, slots, a.origin, a.step, &cov) // LOCAL-CHANGE (infinite-theater-3d)
 	a.doc.Actions = buildPlayerActions(a.opt.Actions, slots, a.origin, a.step, &cov)
 	a.doc.KillCauses = keepKillCausesOfPublishedTracks(a.opt.KillCauses, publishedXUIDs(a.doc.Tracks, a.reg.PontEpure()))
 	cov.KillCauses = len(a.doc.KillCauses)

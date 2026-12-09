@@ -7,7 +7,27 @@ import (
 	"encoding/json"
 	"strconv"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/library"
 )
+
+func TestIdleGeneratorsInIndex(t *testing.T) {
+	idx := NewIndex(nil, "test")
+	idx.IdleEffects["weapon"] = []IdleEffect{{Effect: "effect", Marker: "root", Systems: []IdleSystem{},
+		Generators: []GeneratorEntry{{Kind: "trail", Location: "part", Trail: &GeneratorTrail{TrailMaterial: &library.TrailMaterial{UV: library.TrailUVDistance}, Textures: map[string]IdleTexture{"baseMap": {File: "fx-12345678.png"}}}}}}}
+	raw, err := json.Marshal(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Index
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	g := decoded.IdleEffects["weapon"][0].Generators[0]
+	if g.Location != "part" || g.Trail == nil || g.Trail.UV != library.TrailUVDistance || g.Trail.Textures["baseMap"].File != "fx-12345678.png" {
+		t.Fatalf("generator lost: %+v", g)
+	}
+}
 
 func TestEffectFile(t *testing.T) {
 	for name, want := range map[string]bool{
@@ -76,5 +96,33 @@ func TestMappingOf(t *testing.T) {
 	}
 	if _, ok := mappingOf(hexBytes("03340000000000000000803f0000000000000000000000000000000000000000")); ok {
 		t.Error("a periodic mapping read")
+	}
+}
+
+func TestIdleEffectVariantsIndex(t *testing.T) {
+	e := IdleEffect{Effect: "test"}
+	setIdleVariants(&e, []uint32{1, 0x1ec48c7a}, 1)
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got["variants"]) != `["00000001","1ec48c7a"]` || string(got["drawnVariant"]) != `"00000001"` {
+		t.Fatalf("index: %s", b)
+	}
+	empty, err := json.Marshal(IdleEffect{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(empty, &got); err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(empty, &fields)
+	if _, ok := fields["variants"]; ok {
+		t.Fatalf("empty variants: %s", empty)
 	}
 }

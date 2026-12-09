@@ -102,12 +102,36 @@ export const SENSOR_DURATION_MS = 15_000
 /**
  * Run of a ping's wave, in milliseconds: the time it takes to reach the radius.
  *
- * THIS IS NOT A MEASUREMENT and the source says nothing of it: it is a RHYTHM choice.
- * 400 ms on a period of 1,800 let the wave read as a strike (it occupies less than a quarter
- * of the cycle) then return the disk to rest — a wave that would fill the period would give
- * a sensor that swells continuously, i.e. the breathing that was just removed.
+ * FROM THE GAME (2026-12-06, libtool tree 4d01d90f, effect 7008e14c): the deployed sensor
+ * (`proj 149cabec`, deployed by `eqip 4d01d90f` Threat Sensor) carries `effe 7008e14c`, whose two
+ * systems (particles 2c0d8cf5 and 98f43832, both the mesh deda85ba) each emit one particle of
+ * lifespan 0.95 s whose scale grows from 0 to its full size over that life: the expanding ping
+ * shell. Its scale and alpha curves are `SENSOR_PING_REACH` and `SENSOR_PING_FADE`. (It replaces a
+ * 400 ms rhythm choice with an easeOutCubic opening and a linear fade, neither in the data.)
  */
-export const SENSOR_SWEEP_MS = 400
+export const SENSOR_SWEEP_MS = 950
+
+/**
+ * The ping shell's scale over its life, as a fraction of full size: `effe 7008e14c` systems 0 and
+ * 1, property `scale` (type 8, input particle age), libtool's samples at age 0, .25, .5, .75 and 1.
+ * Read piecewise-linear between the samples (INFERRED: libtool prints the curve at five points,
+ * not its segments; the samples are near-linear, so the error is small).
+ */
+export const SENSOR_PING_REACH: readonly number[] = [0, 0.3755, 0.751, 0.9872, 1]
+
+/**
+ * The ping shell's alpha over its life: the same effect's `alpha` (type 8, input particle age),
+ * samples at age 0, .25, .5, .75 and 1: full until half its life, then out.
+ */
+export const SENSOR_PING_FADE: readonly number[] = [1, 1, 1, 0.6863, 0]
+
+/** samplesAt reads five evenly spaced curve samples at t in [0, 1], linear between them. */
+function samplesAt(samples: readonly number[], t: number): number {
+  const n = samples.length - 1
+  const x = Math.min(1, Math.max(0, t)) * n
+  const i = Math.min(n - 1, Math.floor(x))
+  return samples[i] + (samples[i + 1] - samples[i]) * (x - i)
+}
 
 /** Disk fill: very low — it is a zone, it must mask nothing. */
 export const SENSOR_FILL_ALPHA = 0.1
@@ -198,16 +222,15 @@ export function sensorPingAgeMs(ageMs: number): number {
  * sensorPing — the current ping's wave, or null when it has finished its run: between two
  * pings, the sensor shows nothing but its disk and its ring.
  *
- * The opening follows an easeOutCubic — the wave leaves the center fast then settles at the
- * edge, the shockwave pattern of the explosion (`explosionFx.drawWave`), for the same
- * reason: that is how an impulse reads. Under reduced motion, no wave.
+ * The opening and the fade follow the game's own curves (`SENSOR_PING_REACH`,
+ * `SENSOR_PING_FADE`, from `effe 7008e14c`). Under reduced motion, no wave.
  */
 export function sensorPing(ageMs: number, reducedMotion: boolean): SensorPingWave | null {
   if (reducedMotion) return null
   const since = sensorPingAgeMs(ageMs)
   if (since >= SENSOR_SWEEP_MS) return null
   const pr = since / SENSOR_SWEEP_MS
-  return { reach: 1 - Math.pow(1 - pr, 3), alpha: (1 - pr) * SENSOR_PING_ALPHA }
+  return { reach: samplesAt(SENSOR_PING_REACH, pr), alpha: samplesAt(SENSOR_PING_FADE, pr) * SENSOR_PING_ALPHA }
 }
 
 /**

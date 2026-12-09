@@ -8,7 +8,7 @@
  * then the mode's own stat (captures in CTF, ball time in Oddball, hill time in Strongholds and
  * King of the Hill). Score, kills, deaths and assists are the film's counters at the frame read;
  * the mode stat is the match total from the match stats (the film has no series for it), and
- * the panel says so under the table. Each team header carries its team color as a stripe
+ * the panel says so under the table. Each team header is filled with its team color
  * (`teamColorOfXuid`, the in-game team color), so the light blue is the chrome and the team
  * color is the identity. A column is drawn only when the data has it (score and assists when
  * the film records any, the mode stat when the sheet has one). A counter the film does not
@@ -138,7 +138,7 @@ export function ReplayScoreboardOverlay({
   reading: ReplayScoreboardReading | null
   sheet: ReadonlyArray<MatchScoreboardRow>
   followedXuid: string | null
-  /** The in-game team color of a player, for each team header's stripe. */
+  /** The in-game team color of a player, for each team header's fill. */
   teamColorOfXuid?: (xuid: string) => string | null
 }) {
   if (!reading) return null

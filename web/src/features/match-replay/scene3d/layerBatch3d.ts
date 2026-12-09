@@ -32,12 +32,27 @@
  */
 import * as THREE from 'three'
 
+// three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
+import './batchedColorTexture3d'
+import { motionNodeOf } from './mapMotion3d'
 import { BACK_FACE_NAME } from './backFaces3d'
+import { shareShadowDepth } from './bodyShadow3d'
 import { isMergedMaterial } from './layeredArrays3d'
 import { clearDrawnBy, drawnBy, markDrawnBy, surfaceFamily } from './surfaceProbe3d'
 
-/** The attributes a merged layered material reads (`layeredArrays3d`). */
-const MERGED_ATTRIBUTES = ['position', 'cMacro', 'cUv', 'cRow']
+/** The attributes a merged layered material reads (`layeredArrays3d`); `normal` too when it is smooth. */
+const MERGED_ATTRIBUTES = ['position', 'cMacro', 'cUv', 'cRow', 'cCoh']
+
+/**
+ * mergedAttributesOf: the attributes a merged layered material's surfaces draw with, in a batch:
+ * `normal` too when the material is shaded from the vertices' normals (a smooth one, on
+ * geometries that carry them). The batch key is an attribute signature of these names, so it
+ * separates smooth from faceted members, and a geometry without normals has no signature and
+ * stays out of the batch: a batch never mixes geometries with and without normals.
+ */
+function mergedAttributesOf(material: THREE.MeshStandardMaterial): string[] {
+  return material.flatShading ? MERGED_ATTRIBUTES : [...MERGED_ATTRIBUTES, 'normal']
+}
 /** What the fog leaves of a surface at the cull distance: under half an 8-bit color level. */
 const FOG_RESIDUAL = 1 / 1024
 
@@ -122,7 +137,7 @@ export function kindOf(material: THREE.Material, isBackFace: boolean): Kind {
 /** drawnAttributes: the attributes a batch copies for a surface (what its material reads). */
 function drawnAttributes(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>, isBackFace: boolean): string[] {
   if (isBackFace) return ['position']
-  if (isMergedMaterial(mesh.material)) return MERGED_ATTRIBUTES
+  if (isMergedMaterial(mesh.material)) return mergedAttributesOf(mesh.material)
   return Object.keys(mesh.geometry.attributes).sort()
 }
 
@@ -161,9 +176,11 @@ export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[
     const a = g.getAttribute(name)
     const source = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data.array : (a as THREE.BufferAttribute).array
     const Ctor = source.constructor as new (n: number) => THREE.TypedArray
-    const array = new Ctor(order.length * a.itemSize)
-    for (let i = 0; i < order.length; i++) for (let c = 0; c < a.itemSize; c++) array[i * a.itemSize + c] = a.getComponent(order[i], c)
-    compact.setAttribute(name, new THREE.BufferAttribute(array, a.itemSize, a.normalized))
+    // Through the attribute's own setter: a normalized attribute (the 8-bit normals, `packNormals`)
+    // reads back denormalized and must be normalized again, not truncated into its integer array.
+    const out = new THREE.BufferAttribute(new Ctor(order.length * a.itemSize), a.itemSize, a.normalized)
+    for (let i = 0; i < order.length; i++) for (let c = 0; c < a.itemSize; c++) out.setComponent(i, c, a.getComponent(order[i], c))
+    compact.setAttribute(name, out)
   }
   compact.setIndex(new THREE.BufferAttribute(order.length > 65535 ? out : new Uint16Array(out), 1))
   return compact
@@ -188,7 +205,7 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh || !visibleInTree(mesh, root)) return
     before++
-    if (!candidate(mesh)) return
+    if (!candidate(mesh) || motionNodeOf(mesh)) return
     const isBackFace = mesh.name === BACK_FACE_NAME
     const kind = kindOf(mesh.material, isBackFace)
     const names = drawnAttributes(mesh, isBackFace)
@@ -229,8 +246,11 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
         batch.setMatrixAt(id, matrix.multiplyMatrices(toRoot, mesh.matrixWorld))
       }
       // Culled against the fog's distance as well as the view (the shadow pass passes no scene: unchanged).
-      const cull = batch.onBeforeRender.bind(batch)
-      batch.onBeforeRender = (renderer, scene, camera, geometry, material, group) => cull(renderer, scene, cullCameraOf(scene, camera), geometry, material, group)
+      // An opaque batch draws its instances unsorted (the depth test orders them; three sorts every
+      // render by default). A batch culls once per view: the passes that draw the scene again from the
+      // same camera (occlusion, outline mask) reuse its draw list (`cullOnce`).
+      if (!first.material.transparent) batch.sortObjects = false
+      cullOnce(batch, !first.material.transparent && members.length <= STATIC_BATCH_MAX)
       drawer = batch
     } else {
       const inst = new THREE.InstancedMesh(first.geometry, first.material, members.length)
@@ -244,6 +264,8 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     drawer.name = isBackFace ? BACK_FACE_NAME : LAYER_BATCH_NAME
     drawer.castShadow = first.castShadow
     drawer.receiveShadow = first.receiveShadow
+    // Its kind's own depth material in the shadow pass (no program re-resolve per caster switch).
+    shareShadowDepth(drawer)
     drawer.raycast = () => {}
     if (first.userData.noOutline) drawer.userData.noOutline = true
     root.add(drawer)
@@ -279,5 +301,89 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
         clearDrawnBy(m)
       }
     },
+  }
+}
+
+const SEEN_VIEW = new THREE.Matrix4()
+
+/** The perf switch `batchOnce` (`perfToggles3d`), on unless the console turned it off. */
+function batchOnce(): boolean {
+  return typeof window === 'undefined' || (window.__it3dPerfToggles as { batchOnce?: boolean } | undefined)?.batchOnce !== false
+}
+
+/**
+ * cullOnce makes `batch` cull (and sort) its instances once per view: three's BatchedMesh rebuilds its
+ * draw list on every render call, and a frame renders the scene from the same camera several times
+ * (the scene, the occlusion's normals, the outline mask), each a walk of every instance (2026-11-23
+ * profile: the top script function, ~2.8 ms a frame on Empyrean). The list is kept while the culling
+ * camera's view-projection is the one it was built for; the shadow pass (onBeforeShadow, the light's
+ * camera) rebuilds it, so the next render does too.
+ */
+/** A batch of at most this many instances keeps a static draw list (no per-item cull). */
+const STATIC_BATCH_MAX = 48
+/** The static draw list's switch: `window.__it3dStaticBatchOff = true` turns it off (live, for a look). */
+function staticOn(): boolean {
+  return typeof window === 'undefined' || (window as { __it3dStaticBatchOff?: boolean }).__it3dStaticBatchOff !== true
+}
+/** Batches made with a static draw list (live reading: `__it3dStaticBatches`). */
+let staticBatches = 0
+if (typeof window !== 'undefined') Object.defineProperty(window, '__it3dStaticBatches', { get: () => staticBatches, configurable: true })
+
+/**
+ * `small` (an opaque batch of at most STATIC_BATCH_MAX instances): while the fog cull is off, the
+ * batch keeps ONE full draw list (every instance, no per-item cull) for every render and camera:
+ * three's BatchedMesh then returns early (r170 onBeforeRender: no per-item walk, no list texture
+ * upload; ~23 uploads a frame on Streets, 2026-11-28 census) and the GPU draws the few off-screen
+ * instances. Entering that mode rebuilds the list once with the cull off (`_visibilityChanged`), so
+ * no instance culled for an older view stays missing; leaving it (the fog cull turned on) rebuilds
+ * as before.
+ */
+function cullOnce(batch: THREE.BatchedMesh, small = false): void {
+  const view = new THREE.Matrix4()
+  let valid = false
+  let full = false
+  const cull = batch.onBeforeRender.bind(batch)
+  const flagged = batch as unknown as { _visibilityChanged: boolean }
+  if (small) staticBatches++
+  batch.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
+    // Not under `batchOnce` (off by default since 2026-11-23): this path walks nothing at all.
+    if (small && !batchCulling.fog && staticOn()) {
+      if (!full) flagged._visibilityChanged = true // one full rebuild on entering the mode
+      const { perObjectFrustumCulled, sortObjects } = batch
+      batch.perObjectFrustumCulled = false
+      batch.sortObjects = false
+      try {
+        cull(renderer, scene, camera, geometry, material, group)
+      } finally {
+        batch.perObjectFrustumCulled = perObjectFrustumCulled
+        batch.sortObjects = sortObjects
+      }
+      full = true
+      valid = false
+      return
+    }
+    full = false
+    const c = cullCameraOf(scene, camera)
+    SEEN_VIEW.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)
+    if (valid && SEEN_VIEW.equals(view) && batchOnce()) {
+      const { perObjectFrustumCulled, sortObjects } = batch
+      batch.perObjectFrustumCulled = false
+      batch.sortObjects = false
+      try {
+        cull(renderer, scene, c, geometry, material, group)
+      } finally {
+        batch.perObjectFrustumCulled = perObjectFrustumCulled
+        batch.sortObjects = sortObjects
+      }
+      return
+    }
+    cull(renderer, scene, c, geometry, material, group)
+    view.copy(SEEN_VIEW)
+    valid = true
+  }
+  const shadow = batch.onBeforeShadow.bind(batch)
+  batch.onBeforeShadow = (...args) => {
+    valid = false
+    shadow(...args)
   }
 }

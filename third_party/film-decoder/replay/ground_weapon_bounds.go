@@ -216,6 +216,33 @@ func gwPickupRefPos(
 	return [3]float32{p.X, p.Y, p.Z}, true
 }
 
+// gwRestUntil (LOCAL-CHANGE (infinite-theater-3d)) returns the first sample of a `spawned`
+// object's life track when that track starts more than gwPickupTrackTolUS after the creation
+// record, 0 otherwise. The creation record carries the object's position (the pad); the life
+// track is the replicated movement, and an object at rest replicates none. So a track that begins
+// later says the object lay at its creation position until then: the pad weapon a grenade knocks
+// off its pad (Solitude eb7f2f94, the Shock Rifle created on its pad at match start, first moved
+// at ~75 s). Without this, the moved object's final resting place was drawn from its creation on
+// and its pad showed empty. A `dropped` object never rests first (it falls from its dropper).
+func gwRestUntil(class string, t0 uint64, life types.ProjectileTrack, moved bool) uint64 {
+	if !moved || class == gwClassDropped || len(life.Pts) == 0 {
+		return 0
+	}
+	if first := life.Pts[0].TimestampUS; first > t0+gwPickupTrackTolUS {
+		return first
+	}
+	return 0
+}
+
+// gwRestLastOnPad (LOCAL-CHANGE (infinite-theater-3d)) is the last instant a rested object is
+// proven on its pad: one frame step before its first move (gwRestUntil), never before its creation.
+func gwRestLastOnPad(t0, restUntil, step uint64) uint64 {
+	if restUntil > t0+step {
+		return restUntil - step
+	}
+	return t0
+}
+
 // naissanceDObjet est une creation d'objet du monde vue par le bornage des vies de cle : sa date,
 // sa generation, et ce qui PROUVE qu'elle est un objet reel (RB2-3, lot J5.4, 2026-09-27).
 type naissanceDObjet struct {

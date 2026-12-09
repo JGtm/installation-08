@@ -17,7 +17,7 @@ import type { ReplayDocument } from '@/lib/api/types'
 
 import type { Action3dInputs } from './action3dInputs'
 import type { Ground, InkCache } from './actionKit'
-import { Flights3dLayer, flightPointAt, publishedPoints } from './flights3d'
+import { carriedOf, Flights3dLayer, flightPointAt, lastHeading, publishedPoints } from './flights3d'
 import { FlashLights } from './flash3d'
 import type { ActionContext } from './actionScene3d'
 import type { AttachBone } from './avatar3d'
@@ -510,6 +510,31 @@ describe('Flights3dLayer — draw records', () => {
     } as unknown as ReplayDocument)
   const body = () => ({ x: 4, y: 1, z: 1, h: 0 }) as unknown as ReturnType<ActionContext['slotState']>
 
+  it('walks only the live sticks, the same ones as a walk over all of them, through seeks back and forth', () => {
+    // Sticks out of film order and overlapping, one long: the window must still find each.
+    const spans: [number, number][] = [[300, 340], [90, 160], [100, 400], [500, 520], [150, 170], [510, 530]]
+    const doc = normalizeReplayDocument({
+      frameIntervalMs: 1000 / 60,
+      tracks: [{ slot: 1, team: 0, xuid: 'X', points: [{ t: 0, x: 4, y: 1, z: 1 }] }],
+      projectiles: [],
+      grenades: spans.map(([t, d], i) => ({ t, slot: 1, i, x: 0, y: 0, rank: 1, s: 'biped', deto: { t: d, x: 4, y: 1, z: 1.5 } })),
+      shots: [],
+      weaponLabels: undefined,
+    } as unknown as ReplayDocument)
+    const { layer } = makeLayer(1, doc, { slotState: body })
+    const frames = [80, 95, 120, 155, 165, 200, 399, 401, 505, 515, 525, 600, 130, 320, 90, 515, 160, 100, 339, 340]
+    for (const frame of frames) {
+      drawRecorder.start()
+      drawRecorder.frame = frame
+      layer.update(frame)
+      const marks = drawRecorder.stop()
+      const drawn = [...marks].filter(([, m]) => m.by.includes('flights3d/stuck')).map(([id]) => id).sort()
+      const live = spans.flatMap(([t, d], i) => (frame >= t && frame < d ? [`grenade/${i}`] : [])).sort()
+      expect(drawn, `frame ${frame}`).toEqual(live)
+    }
+    layer.dispose()
+  })
+
   it('marks a point-blank stick on its body, then its detonation', () => {
     const { layer } = makeLayer(1, stickDoc(), { slotState: body })
     drawRecorder.start()
@@ -543,5 +568,26 @@ describe('Flights3dLayer — draw records', () => {
     expect(mark).not.toHaveBeenCalled()
     mark.mockRestore()
     layer.dispose()
+  })
+})
+describe('carriedOf: a thrown grenade as its game effects see it', () => {
+  const f = { grenade: 1, t0: 0, end: 60, attach: null, index: 4 }
+  it('starts its detonation timer at its flight end, not before', () => {
+    expect(carriedOf(f, 30, 60)).toEqual({ rank: 1, since: 0.5, seed: 4, started: null })
+    expect(carriedOf(f, 90, 60)?.started).toBeCloseTo(0.5)
+  })
+  it('starts it when it sticks to a player, and has none for a shot projectile', () => {
+    const stuck = { ...f, attach: { from: 40 } } as unknown as Parameters<typeof carriedOf>[0]
+    expect(carriedOf(stuck, 46, 60)?.started).toBeCloseTo(0.1)
+    expect(carriedOf({ ...f, grenade: null }, 90, 60)).toBeNull()
+  })
+})
+describe('lastHeading: the way a grenade was going when its flight ended', () => {
+  it('is its last move, past points that did not move, and null for a flight that never moves', () => {
+    const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+    const h = lastHeading([v(0, 1, 0), v(1, 1, 0), v(2, 1, 0), v(2, 1, 0)])
+    expect(h?.toArray().map((x) => +x.toFixed(6))).toEqual([1, 0, 0])
+    expect(lastHeading([v(0, 0, 0), v(0, 0, 0)])).toBeNull()
+    expect(lastHeading([])).toBeNull()
   })
 })

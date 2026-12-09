@@ -21,6 +21,8 @@ function host(frameMs = 1000 / 30): CameraScriptHost {
     setScriptTime: () => undefined,
     capture: () => ({ position: [0, 0, 0], target: [0, 0, 0], verticalFov: 60 }),
     subjectAt: () => null,
+    players: () => [],
+    withSightCast: () => null,
     frameMs,
   }
 }
@@ -34,6 +36,8 @@ function spyHost(): CameraScriptHost {
     setScriptTime,
     capture: () => ({ position: [0, 0, 0], target: [0, 0, 0], verticalFov: 60 }),
     subjectAt: () => null,
+    players: () => [],
+    withSightCast: () => null,
     frameMs: 1000 / 30,
   }
 }

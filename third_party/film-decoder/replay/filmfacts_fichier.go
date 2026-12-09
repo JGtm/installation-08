@@ -263,8 +263,21 @@ const VersionCodecFaits = 2
 // L EN-TETE qui doit le dire. `grammar.Rev` (`grammar-2026-11-12.4`) et `profile.Rev` montent avec ce numero, comme aux schemas 11 et 15.
 // Le SCHEMA 23 (2026-11-13, port) est documente dans filmfacts_schema23.go, le SCHEMA 24 (LOCAL-CHANGE
 // infinite-theater-3d, 2026-11-16, attaches de projectile) dans filmfacts_attaches.go, le SCHEMA 25
-// (LOCAL-CHANGE infinite-theater-3d, 2026-11-19, vie du projectile de chaque lancer) dans filmfacts_lancers.go.
-const SchemaDesFaits = 25
+// (LOCAL-CHANGE infinite-theater-3d, 2026-11-19, vie du projectile de chaque lancer) dans filmfacts_lancers.go, le
+// SCHEMA 26 (LOCAL-CHANGE infinite-theater-3d, 2026-12-01, modificateur de rapport de chaque degat) dans
+// filmfacts_actions.go.
+// SCHEMA 27 (LOCAL-CHANGE infinite-theater-3d, 2026-12-04, object pushes): the complement of section 1
+// carries, after the player pushes, the object pushes (`FilmInputs.ObjectKnockbacks`, every 105 with no
+// 104 after it, filmfacts_poussees.go). A schema 26 file would read that list empty without error, and an
+// empty list reads as "no object was pushed": the header refuses it.
+// SCHEMA 28 (LOCAL-CHANGE infinite-theater-3d, 2026-12-05, shield-refill): after the object pushes, the i4/i5 of
+// biped records without position (FilmInputs.BipedVitals, filmfacts_vitales.go); a 27 file has none.
+// SCHEMA 29 (LOCAL-CHANGE infinite-theater-3d, 2026-12-05, shield-refill round 2): every field the biped
+// readers decode, for positions and records without position (filmfacts_complet.go: the shield's +0x66
+// recharging flag, +0x64 delay, regen pair and tail flags, the body quantum and flags, i1's raw path, i3);
+// the records without position carry their velocity, forward and roll, and i21's tail too
+// (filmfacts_vitales.go). A 28 file has none of them.
+const SchemaDesFaits = 29
 
 // Identifiants de section. Ils ne se reutilisent JAMAIS : un identifiant retire reste retire, sinon
 // un vieux fichier se relit comme une section qui n est pas la sienne.

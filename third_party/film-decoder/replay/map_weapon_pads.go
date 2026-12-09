@@ -48,6 +48,9 @@ type MapWeaponPads struct {
 	// non. Il dit ce que le calque n'affiche pas : Cliffhanger en CTF sert dix Pads pour
 	// un CatalogN de dix-sept.
 	CatalogN int `json:"catalogN"`
+	// EquipmentPads (LOCAL-CHANGE (infinite-theater-3d, onyx)): every equipment pad the map places,
+	// resolved (EquipmentPadDTO), whether or not the film confirms it.
+	EquipmentPads []EquipmentPadDTO `json:"equipmentPads,omitempty"`
 }
 
 // MapWeaponPadDTO est UN emplacement allumé : la position du fichier de carte, et le socle
@@ -86,6 +89,35 @@ type MapWeaponPadDTO struct {
 	Up      []float32 `json:"up,omitempty"`
 	// Scale (LOCAL-CHANGE (infinite-theater-3d)) is a placed Forge weapon's local scale.
 	Scale []float32 `json:"scale,omitempty"`
+	// EquipClass and EquipGlow (LOCAL-CHANGE (infinite-theater-3d, onyx)): when an equipment pad
+	// of the map (`EquipmentPads`) stands at this spawner, its resolved class ("PowerUp",
+	// "Equipment", "Grenade"; "" for none) and the glow effect its placement script picks (8 hex).
+	// EquipGlow absent: no resolved equipment pad here.
+	EquipClass string `json:"equipClass,omitempty"`
+	EquipGlow  string `json:"equipGlow,omitempty"`
+}
+
+// EquipmentPadDTO (LOCAL-CHANGE (infinite-theater-3d, onyx)) is one equipment pad (equipment,
+// power-up or grenade dispenser) of the map, resolved from the match's map.mvar and game variant
+// (cmd/infinite-theater-3d serve_placed.go, internal/placed): its map object, its position (game
+// axes, meters), its final class and item, and the look the placement script picks from the class.
+type EquipmentPadDTO struct {
+	Index     int     `json:"index"`
+	ForgeType string  `json:"forgeType"`
+	X         float32 `json:"x"`
+	Y         float32 `json:"y"`
+	Z         float32 `json:"z"`
+	Class     string  `json:"class"`
+	Item      string  `json:"item,omitempty"`
+	Glow      string  `json:"glow"`
+	Container string  `json:"container"`
+	Hologram  string  `json:"hologram"`
+	// ModeApplied: the match's game variant was read and its overrides applied.
+	ModeApplied bool `json:"modeApplied"`
+	// InFilm: a lit spawner of this match (`Pads`, a pad the film confirms) stands at this pad. A
+	// map row says the object is placed in the map, not that the mode spawns it; until the Library
+	// publishes whether a placed object exists in a mode, the film's own pad is that evidence.
+	InFilm bool `json:"inFilm"`
 }
 
 // BuildMapWeaponPads croise les emplacements d'une carte avec les socles d'un match.

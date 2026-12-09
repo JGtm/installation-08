@@ -245,7 +245,7 @@ describe('useRemoteMatches', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    expect(urls[urls.length - 2]).toBe('/api/remote/matches')
+    expect(urls.filter((u) => u.startsWith('/api/remote/matches')).at(-1)).toBe('/api/remote/matches')
     expect(result.current.loadedFor).toBeNull()
   })
 
@@ -287,7 +287,7 @@ describe('useRemoteMatches', () => {
       await Promise.resolve()
     })
     expect(result.current.state.phase).toBe('ready')
-    act(() => result.current.refresh())
+    act(() => { void result.current.refresh() })
     expect(result.current.state).toEqual({ phase: 'ready', matches: remote })
     await act(async () => {
       release()
@@ -295,6 +295,79 @@ describe('useRemoteMatches', () => {
     })
     expect(calls).toBe(2)
     expect(result.current.state).toEqual({ phase: 'ready', matches: remote })
+  })
+
+  it('asks once for the scores of the rows on screen, from the searched side', async () => {
+    const remote = [{ id: 'r2', map: 'Origin', mode: 'CTF', time: '2026-11-14T12:00:00Z' }]
+    const score = { teamScores: [3, 2], outcomes: ['win', 'loss'], viewerTeam: 0 }
+    const fetchMock = routedFetch({
+      '/api/remote/matches': () => jsonResponse(remote),
+      '/api/remote/scores': () => jsonResponse({ r2: score }),
+      '/api/matches': () => jsonResponse([]),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useRemoteMatches(true, 'Other Player'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      result.current.wantScores(['r2'])
+      result.current.wantScores(['r2'])
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const urls = fetchMock.mock.calls.map((c) => c[0] as string)
+    expect(urls.filter((u) => u.startsWith('/api/remote/scores'))).toEqual(['/api/remote/scores?ids=r2&gamertag=Other%20Player'])
+    expect(result.current.scores).toEqual({ r2: score })
+  })
+
+  it('keeps the rows without scores when the scores route fails', async () => {
+    const remote = [{ id: 'r2', map: 'Origin', mode: 'CTF', time: '2026-11-14T12:00:00Z' }]
+    vi.stubGlobal(
+      'fetch',
+      routedFetch({
+        '/api/remote/matches': () => jsonResponse(remote),
+        '/api/remote/scores': () => jsonResponse({ error: 'sign in required' }, false, 401),
+        '/api/matches': () => jsonResponse([]),
+      }),
+    )
+    const { result } = renderHook(() => useRemoteMatches(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      result.current.wantScores(['r2'])
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(result.current.state).toEqual({ phase: 'ready', matches: remote })
+    expect(result.current.scores).toEqual({})
+  })
+
+  it('more() appends the next page of older matches and stops at the end of the history', async () => {
+    const first = [{ id: 'a', map: 'Streets', mode: 'Slayer', time: 'x' }]
+    const older = Array.from({ length: 25 }, (_, i) => ({ id: `o${i}`, map: 'Origin', mode: 'CTF', time: 'y' }))
+    const fetchMock = vi.fn((url: string) => {
+      if (url.startsWith('/api/remote/matches?start=1&count=25')) return Promise.resolve(jsonResponse(older))
+      if (url.startsWith('/api/remote/matches?start=26&count=25')) return Promise.resolve(jsonResponse([]))
+      if (url.startsWith('/api/remote/matches')) return Promise.resolve(jsonResponse(first))
+      return Promise.resolve(jsonResponse([]))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useRemoteMatches(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await result.current.more()
+    })
+    expect(result.current.state.phase === 'ready' && result.current.state.matches.length).toBe(26)
+    expect(result.current.exhausted).toBe(false)
+    await act(async () => {
+      await result.current.more()
+    })
+    expect(result.current.exhausted).toBe(true)
+    expect(result.current.loadingMore).toBe(false)
   })
 
   it('refresh() reloads both routes', async () => {
@@ -310,7 +383,7 @@ describe('useRemoteMatches', () => {
     })
     const callsAfterLoad = fetchMock.mock.calls.length
 
-    act(() => result.current.refresh())
+    act(() => { void result.current.refresh() })
     await act(async () => {
       await Promise.resolve()
     })

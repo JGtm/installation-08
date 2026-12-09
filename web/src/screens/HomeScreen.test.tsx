@@ -90,19 +90,21 @@ describe('HomeScreen', () => {
     expect(screen.queryByRole('option', { name: /Sign in/ })).toBeNull()
   })
 
-  it('credits the projects it builds on, in order, each linking out to a new browsing context', async () => {
+  it('leads with the author, then the projects it builds on and the thanks, each linking out to a new browsing context', async () => {
     vi.stubGlobal('fetch', routeFetch(true))
     render(<HomeScreen />)
     await screen.findByText('Sign in with Xbox')
     const credits = screen.getByRole('navigation', { name: 'Credits' })
     const links = Array.from(credits.querySelectorAll('a'))
     expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['by Jordan Hewitt', 'https://github.com/llampwall'],
       ['LevelUp', 'https://github.com/JGtm/LevelUp'],
-      ['OpenSpartan', 'https://github.com/dend'],
+      ['OpenSpartan', 'https://github.com/OpenSpartan'],
       ['Ekur', 'https://github.com/TheHaloArchive/ekur'],
       ['SPNKr', 'https://github.com/acurtis166/SPNKr'],
-      ['More in NOTICE', 'https://github.com/llampwall/hindsight#credits'],
-      ['Made by Jordan Hewitt', 'https://github.com/llampwall'],
+      ['Reclaimer', 'https://github.com/Gravemind2401/Reclaimer'],
+      ['ww2ogg', 'https://github.com/hcs64/ww2ogg'],
+      ['All credits', 'https://github.com/llampwall/hindsight#credits'],
     ])
     // The app window's injected script hands cross-origin anchors to the default browser; a
     // plain browser tab must open them in a new tab, never replace the app.
@@ -110,9 +112,11 @@ describe('HomeScreen', () => {
       expect(a.getAttribute('target')).toBe('_blank')
       expect(a.getAttribute('rel')).toBe('noopener noreferrer')
     }
-    expect(credits.textContent).toContain('JGtm')
-    expect(credits.textContent).toContain('Den Delimarsky')
-    expect(credits.textContent).toContain('The Halo Archive')
-    expect(credits.textContent).toContain('Andy Curtis')
+    expect(credits.textContent).toContain('Hindsight')
+    expect(credits.textContent).toContain('Special thanks')
+    expect(credits.textContent).toContain(
+      'JGtm (LevelUp), Den Delimarsky (OpenSpartan), The Halo Archive (Ekur), SPNKr, Reclaimer, ww2ogg',
+    )
+    expect(credits.textContent).not.toContain('Built on')
   })
 })

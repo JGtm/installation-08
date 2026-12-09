@@ -27,6 +27,8 @@ import (
 	_ "image/jpeg" // the himap writer's color maps
 	_ "image/png"  // the himap writer's data maps
 	"io"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -110,6 +112,9 @@ type Stats struct {
 	// BytesIn and BytesOut are the GLB's size before and after.
 	BytesIn, BytesOut int64
 	Duration          time.Duration
+	// CacheHits counts the images taken from the encode cache and CacheMisses the images
+	// encoded (and stored in it); both are 0 without a cache in the context.
+	CacheHits, CacheMisses int
 }
 
 // Preset is the default encoder settings of a class: UASTC LDR 4x4 at pack level 1, no RDO,
@@ -234,11 +239,53 @@ func openGLB(r io.ReaderAt, size int64) (glbFile, error) {
 	return g, nil
 }
 
+// extrasMemo: AssetExtras' answers by path, kept while the file's size and write time are the
+// ones read. A variant layer's JSON chunk is 5-6 MB and costs about 95 ms to parse; the build
+// runner's ready and outdated checks asked for the same file's extras about 12 times per
+// Enqueue, under its lock (2026-12-05: GET /api/builds waited 0.66-2.66 s seven times in one
+// load). A rewritten file (a rebuild renames a new file in) has a new write time and is read again.
+var extrasMemo sync.Map // path -> extrasEntry
+
+type extrasEntry struct {
+	size   int64
+	mod    time.Time
+	extras map[string]any
+}
+
+// extrasMemoMax bounds the memo (a data folder holds a few hundred GLBs).
+const extrasMemoMax = 4096
+
+var extrasMemoN atomic.Int64
+
 // AssetExtras reads the asset.extras object of the GLB at path: a header-only read (the
 // 20-byte header and the JSON chunk the header sizes; the binary chunk is never read, so
 // a multi-gigabyte GLB costs two small reads). Nil with no error when the GLB has no
 // asset.extras; ErrNotGLB (wrapped) when the file is not a GLB with a readable JSON chunk.
+// An unchanged file (same size and write time) is answered from extrasMemo with a stat. The
+// map returned is the caller's own copy.
 func AssetExtras(path string) (map[string]any, error) {
+	if st, err := os.Stat(path); err == nil {
+		if e, ok := extrasMemo.Load(path); ok {
+			if e := e.(extrasEntry); e.size == st.Size() && e.mod.Equal(st.ModTime()) {
+				return maps.Clone(e.extras), nil
+			}
+		}
+		extras, err := assetExtrasRead(path)
+		if err != nil {
+			return nil, err
+		}
+		if extrasMemoN.Add(1) > extrasMemoMax {
+			extrasMemo.Clear()
+			extrasMemoN.Store(1)
+		}
+		extrasMemo.Store(path, extrasEntry{size: st.Size(), mod: st.ModTime(), extras: extras})
+		return maps.Clone(extras), nil
+	}
+	return assetExtrasRead(path)
+}
+
+// assetExtrasRead is AssetExtras' read of the file itself.
+func assetExtrasRead(path string) (map[string]any, error) {
 	f, err := os.Open(path) //nolint:gosec // cache path, set by the caller
 	if err != nil {
 		return nil, err
@@ -391,6 +438,7 @@ func compress(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, o Opt
 		}
 	}
 	classes := classify(g.doc)
+	keep := keptImages(g.doc)
 	st := Stats{ByClass: map[Class]*ClassStats{}, BytesIn: size}
 	var jobs []job
 	imageViews := map[int]bool{}
@@ -398,7 +446,7 @@ func compress(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, o Opt
 		img, _ := iv.(map[string]any)
 		bv, ok := entier(img["bufferView"])
 		mime, _ := img["mimeType"].(string)
-		if !ok || (mime != mimePNG && mime != mimeJPEG) {
+		if !ok || (mime != mimePNG && mime != mimeJPEG) || keep[i] {
 			st.Kept++
 			continue
 		}
@@ -426,9 +474,22 @@ func compress(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, o Opt
 		}
 	}
 
+	// The cache counters run across the build (several GLBs share one cache), so this pass
+	// reports the delta since it started.
+	var cacheHits, cacheMisses int64
+	if cache := encodeCacheFrom(ctx); cache != nil {
+		cacheHits, cacheMisses = cache.hits.Load(), cache.misses.Load()
+	}
 	results, err := encodeAll(ctx, r, g.binOff, views, jobs, preset, o, store)
 	if err != nil {
 		return Stats{}, err
+	}
+	if cache := encodeCacheFrom(ctx); cache != nil {
+		st.CacheHits = int(cache.hits.Load() - cacheHits)
+		st.CacheMisses = int(cache.misses.Load() - cacheMisses)
+		if st.CacheHits+st.CacheMisses > 0 {
+			slog.InfoContext(ctx, "ktx2 encode cache", "hits", st.CacheHits, "misses", st.CacheMisses)
+		}
 	}
 
 	// The document: each encoded image becomes KTX2, its textures name it through the extension.
@@ -545,12 +606,14 @@ func compress(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, o Opt
 
 // encodeAll encodes the jobs on `o.Workers` goroutines and returns their results in order. An
 // image that fails to decode or encode fails the pass: a build must not publish a GLB whose
-// texture silently went missing.
+// texture silently went missing. With an encode cache in the context, an image the cache
+// holds is not decoded or encoded: its KTX2 bytes and size come from the entry.
 func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, jobs []job, preset func(Class) basisu.Options, o Options, store blobs) ([]result, error) {
 	workers := o.Workers
 	if workers <= 0 {
 		workers = max(1, runtime.NumCPU()/2)
 	}
+	cache := encodeCacheFrom(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make([]result, len(jobs))
@@ -575,30 +638,54 @@ func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, j
 					continue
 				}
 				t0 := time.Now()
-				var img image.Image
+				var enc encodedImage
 				var err error
-				if jb.ktx2 {
-					img, err = basisu.Decode(src, 0)
+				if cache == nil {
+					enc, err = decodeAndEncode(src, jb, preset)
+					if err != nil {
+						fail(err)
+						continue
+					}
 				} else {
-					img, _, err = image.Decode(bytes.NewReader(src))
+					key := encodeCacheKey(src, jb.class, preset(jb.class))
+					if e, ok := cache.lookup(key); ok {
+						cache.hits.Add(1)
+						enc = e
+					} else {
+						enc, err = cache.runOnce(ctx, key, func() (encodedImage, error) {
+							cache.misses.Add(1)
+							return decodeAndEncode(src, jb, preset)
+						})
+						if err != nil {
+							fail(err)
+							continue
+						}
+						if enc.data == nil {
+							// A concurrent request finished this key's encode while the file
+							// lookup ran; its entry is on disk, so read it back. If that write
+							// failed (logged once), the entry is missing and this is a plain
+							// miss: encode it here.
+							if e, ok := cache.lookup(key); ok {
+								cache.hits.Add(1)
+								enc = e
+							} else {
+								cache.misses.Add(1)
+								enc, err = decodeAndEncode(src, jb, preset)
+								if err != nil {
+									fail(err)
+									continue
+								}
+								cache.store(ctx, key, enc)
+							}
+						}
+					}
 				}
-				if err != nil {
-					fail(fmt.Errorf("texcompress: image %d: decode: %w", jb.image, err))
-					continue
-				}
-				img, aligned := blockAligned(img)
-				data, err := basisu.Encode(img, preset(jb.class))
-				if err != nil {
-					fail(fmt.Errorf("texcompress: image %d (%s): %w", jb.image, jb.class, err))
-					continue
-				}
-				off, err := store.put(data)
+				off, err := store.put(enc.data)
 				if err != nil {
 					fail(fmt.Errorf("texcompress: image %d: %w", jb.image, err))
 					continue
 				}
-				b := img.Bounds()
-				results[k] = result{off: off, n: int64(len(data)), w: b.Dx(), h: b.Dy(), inSize: v.n, dur: time.Since(t0), aligned: aligned}
+				results[k] = result{off: off, n: int64(len(enc.data)), w: enc.w, h: enc.h, inSize: v.n, dur: time.Since(t0), aligned: enc.aligned}
 				n := done.Add(1)
 				if o.Progress != nil {
 					o.Progress(int(n), len(jobs))
@@ -623,6 +710,29 @@ feed:
 		return nil, err
 	}
 	return results, nil
+}
+
+// decodeAndEncode decodes the job's source image bytes (a PNG or JPEG, or the base level of a
+// KTX2 on the realign path) and encodes them with the job's class preset; the returned image
+// is block-aligned.
+func decodeAndEncode(src []byte, jb job, preset func(Class) basisu.Options) (encodedImage, error) {
+	var img image.Image
+	var err error
+	if jb.ktx2 {
+		img, err = basisu.Decode(src, 0)
+	} else {
+		img, _, err = image.Decode(bytes.NewReader(src))
+	}
+	if err != nil {
+		return encodedImage{}, fmt.Errorf("texcompress: image %d: decode: %w", jb.image, err)
+	}
+	img, aligned := blockAligned(img)
+	data, err := basisu.Encode(img, preset(jb.class))
+	if err != nil {
+		return encodedImage{}, fmt.Errorf("texcompress: image %d (%s): %w", jb.image, jb.class, err)
+	}
+	b := img.Bounds()
+	return encodedImage{data: data, w: b.Dx(), h: b.Dy(), aligned: aligned}, nil
 }
 
 // addExtension adds KHR_texture_basisu to the document's list `key` once.

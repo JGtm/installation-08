@@ -73,7 +73,8 @@ export function paintScoreMeter(ctx: CanvasRenderingContext2D, mask: ScoreMeterM
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
-  const octx = canvas.getContext('2d')
+  // In memory: drawn into the score bar's own in-memory canvas (a GPU source there is read back).
+  const octx = canvas.getContext('2d', { willReadFrequently: true })
   if (!octx) return
   const image = octx.createImageData(w, h)
   const data = image.data
@@ -107,7 +108,8 @@ export function readScoreMeterMask(img: HTMLImageElement, width = 800, height = 
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  const ctx = canvas.getContext('2d')
+  // In memory: it is read back right away (a GPU canvas read back waits on the GPU process).
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return { width: 0, height: 0, ramp: new Uint8ClampedArray(0), shape: new Uint8ClampedArray(0) }
   ctx.clearRect(0, 0, width, height)
   ctx.drawImage(img, 0, 0, width, height)

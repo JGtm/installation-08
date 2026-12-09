@@ -5,17 +5,16 @@ package main
 import (
 	"fmt"
 
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
+
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 )
 
-// contextRoundsDecide mirrors LevelUp's regulation.toml [rounds_decide]: the variants whose
-// result is read in rounds, not points (LevelUp internal/analysis/team_score_display.go).
-func contextRoundsDecide(variant string) bool {
-	switch variant {
-	case "Arena:Oddball", "Ranked:Oddball", "Oddball:Arena":
-		return true
-	}
-	return false
+// contextRoundsDecide says whether the result is read in rounds, not points: an Oddball match,
+// by its DECLARED mode (build.StoredDeclaration). It was LevelUp's regulation.toml
+// [rounds_decide] name list ("Arena:Oddball", "Ranked:Oddball", "Oddball:Arena").
+func contextRoundsDecide(mode string) bool {
+	return mode == decfilm.ModeOddball
 }
 
 func contextScore(header contextJSON, stats build.Stats, payload map[string]any, xuid string) {
@@ -59,7 +58,7 @@ func contextScore(header contextJSON, stats build.Stats, payload map[string]any,
 	// Rounds reading: the per-team won counts from the stats file (fresh) or the raw payload
 	// (the fallback for a match whose stats file predates the rounds field). The total plays
 	// LevelUp's RoundsTotal: the reading needs a match that actually had rounds to read.
-	if contextRoundsDecide(stats.GameVariantName) {
+	if contextRoundsDecide(stats.DeclaredMode) {
 		if stats.TeamRoundsWon != nil && found[0] && found[1] {
 			rounds[0], rounds[1] = (*stats.TeamRoundsWon)[0][0], (*stats.TeamRoundsWon)[1][0]
 		}

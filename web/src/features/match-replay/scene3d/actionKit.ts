@@ -10,11 +10,16 @@
  * Halo world units (see `tracks3d`); positions passed here are already in three.js axes.
  */
 import * as THREE from 'three'
-import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
+import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
+import { warmDrawn } from './compileReady3d'
+import { Label } from './labelRenderer3d'
 import { cssColor } from './cssColor'
 import { drawRecorder } from './drawRecorder3d'
+import { markLive } from './liveUpload3d'
 import { toThree } from './tracks3d'
+import { NearestCaster, verifiedCast } from './nearestCast3d'
+import { rayVerifyOn } from './perfToggles3d'
 
 /** A player or event's label: the same pill everywhere (view and export). */
 export const TAG_CLASS = 'rounded bg-background/70 px-1 text-xs text-foreground whitespace-nowrap border-l-[3px]'
@@ -72,6 +77,10 @@ export class InstancePool {
     this.mesh.frustumCulled = false
     this.mesh.setColorAt(0, new THREE.Color())
     parent.add(this.mesh)
+    // Empty until its layer places something, so no draw of it is issued: the warm-up draws it once
+    // at one degenerate instance (`warmDrawn`, `withOneInstance`), or ANGLE builds its draw-time
+    // executable at its first real draw (CLAUDE.md, "Anything new that draws").
+    warmDrawn.add(this.mesh)
   }
 
   begin(): void {
@@ -91,8 +100,9 @@ export class InstancePool {
 
   end(): void {
     this.mesh.count = this.n
-    this.mesh.instanceMatrix.needsUpdate = true
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
+    // Only the live front, and only what changed since the last upload (markLive).
+    markLive(this.mesh.instanceMatrix, this.n)
+    if (this.mesh.instanceColor) markLive(this.mesh.instanceColor, this.n)
   }
 
   dispose(): void {
@@ -168,7 +178,7 @@ export class LabelPool {
     if (!slot) {
       const el = document.createElement('div')
       el.className = TAG_CLASS
-      const obj = new CSS2DObject(el)
+      const obj = new Label(el)
       this.parent.add(obj)
       slot = { obj, position: obj.position, text: '', color: '' }
       this.slots.push(slot)
@@ -210,11 +220,14 @@ export class Ground {
   private readonly cache = new Map<string, number | null>()
   private readonly origin = new THREE.Vector3()
   private pickables: THREE.Object3D[]
+  /** The pickables' nearest-first caster (`nearestCast3d`): the same first hit as `intersectObjects`, with an early stop. */
+  private nearest: NearestCaster
   private readonly ceiling: number
   private changes = 0
 
   constructor(pickables: THREE.Object3D[], ceiling: number) {
     this.pickables = pickables
+    this.nearest = new NearestCaster(pickables)
     this.ceiling = ceiling
     this.ray.firstHitOnly = true
   }
@@ -222,8 +235,27 @@ export class Ground {
   /** setPickables changes the ground surfaces (a layer added to or removed from the map); cached heights are forgotten. */
   setPickables(pickables: THREE.Object3D[]): void {
     this.pickables = pickables
+    this.nearest = new NearestCaster(pickables)
     this.changes++
     this.cache.clear()
+  }
+
+  /**
+   * first: the first hit of the ray as set (`this.ray`) on the pickables: the early stop's, or with the
+   * `rayVerify` switch on, the full cast's after comparing both (`verifiedCast`).
+   */
+  private first(): THREE.Intersection | null {
+    return rayVerifyOn() ? verifiedCast(this.nearest, this.ray) : this.nearest.cast(this.ray)
+  }
+
+  /**
+   * occluded: whether the map stands on the ray from `from` along `dir` within `far` (the red
+   * reticle's wall test): any hit, the first found (`NearestCaster.occludes`).
+   */
+  occluded(from: THREE.Vector3, dir: THREE.Vector3, far: number): boolean {
+    this.ray.set(from, dir)
+    this.ray.far = far
+    return rayVerifyOn() ? verifiedCast(this.nearest, this.ray, true) !== null : this.nearest.occludes(this.ray)
   }
 
   /** version: changes on every `setPickables` (whatever was cast against the old surfaces must be redone). */
@@ -246,7 +278,7 @@ export class Ground {
     this.origin.set(tx, from, tz)
     this.ray.set(this.origin, DOWN)
     this.ray.far = zHint === null ? Infinity : HINT_REACH_UP + HINT_REACH_DOWN
-    const y3 = this.ray.intersectObjects(this.pickables, false)[0]?.point.y ?? null
+    const y3 = this.first()?.point.y ?? null
     this.cache.set(key, y3)
     return y3
   }
@@ -255,7 +287,7 @@ export class Ground {
   hit(from: THREE.Vector3, dir: THREE.Vector3, far: number): THREE.Vector3 | null {
     this.ray.set(from, dir)
     this.ray.far = far
-    return this.ray.intersectObjects(this.pickables, false)[0]?.point ?? null
+    return this.first()?.point ?? null
   }
 
   /**
@@ -265,7 +297,7 @@ export class Ground {
   hitFace(from: THREE.Vector3, dir: THREE.Vector3, far: number): { point: THREE.Vector3; normal: THREE.Vector3 } | null {
     this.ray.set(from, dir)
     this.ray.far = far
-    const h = this.ray.intersectObjects(this.pickables, false)[0]
+    const h = this.first()
     if (!h) return null
     const normal = h.face ? h.face.normal.clone() : dir.clone().negate()
     if (h.face) {

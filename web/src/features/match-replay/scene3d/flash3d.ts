@@ -15,8 +15,15 @@
  */
 import * as THREE from 'three'
 
+import { seenAfterAo } from './afterAoLayer3d'
+
 /** The set's slots: a handful of flashes at once is enough, past that the weakest fade out. */
 export const FLASH_POOL = 4
+declare global { interface Window { __it3dFlashPool?: number } }
+export function flashPoolSize(): number {
+  const n = typeof window === 'undefined' ? undefined : window.__it3dFlashPool
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 16 ? n : FLASH_POOL
+}
 // At most this many requests per frame (a volley from every player stays under it).
 const MAX_REQUESTS = 128
 // Light falloff with distance (physical: 2).
@@ -36,8 +43,9 @@ export class FlashLights {
   private n = 0
 
   constructor(scene: THREE.Scene) {
-    for (let i = 0; i < FLASH_POOL; i++) {
-      const light = new THREE.PointLight(0xffffff, 0, 1, DECAY)
+    for (let i = 0; i < flashPoolSize(); i++) {
+      // Seen by the after-occlusion pass too (`seenAfterAo`: one light set for every pass).
+      const light = seenAfterAo(new THREE.PointLight(0xffffff, 0, 1, DECAY))
       light.castShadow = false
       this.lights.push(light)
       scene.add(light)

@@ -18,6 +18,7 @@ import { useEffect } from 'react'
 
 import { scriptDocFrame, scriptPlayback, setScriptPlaybackTime } from '../features/match-replay/scene3d/cameraScriptStore'
 import type { CameraScript } from '../features/match-replay/scene3d/cameraScript3d'
+import { cancelFrame, requestFrame } from '../lib/frameClock'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 
 export interface PlaybackLoopDeps {
@@ -78,7 +79,7 @@ export function usePlaybackLoop({ doc, playing, speed, fps, frameRef, setFrame, 
         }
         setFrame(Math.round(frame))
         if (sMs < script.clock.lengthMs) {
-          raf = requestAnimationFrame(step)
+          raf = requestFrame(step)
         } else {
           // The script ends the playback, not the match: no onEnded (that plays the match-end
           // sound). The script stays loaded, holding its last pose.
@@ -93,10 +94,10 @@ export function usePlaybackLoop({ doc, playing, speed, fps, frameRef, setFrame, 
       tick?.(next * 1000 / fps, now)
       setFrame(Math.round(next))
       // Exactly one of these two branches runs, and only the first one schedules another tick.
-      if (next < doc.frameCount - 1) raf = requestAnimationFrame(step)
+      if (next < doc.frameCount - 1) raf = requestFrame(step)
       else { setPlaying(false); onEnded?.() }
     }
-    raf = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(raf)
+    raf = requestFrame(step)
+    return () => cancelFrame(raf)
   }, [playing, speed, fps, doc.frameCount, frameRef, setFrame, setPlaying, tick, seek, onEnded])
 }

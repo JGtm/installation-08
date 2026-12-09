@@ -61,6 +61,8 @@ const (
 	emetOffBillboard      = 212 // emitter: particle billboard style (u16)
 	emetOffInterpolant    = 380 // emitter: starting interpolant (3 x f32)
 	emetOffGabarit        = 996 // emitter: particle movement template (pmov GlobalID)
+	emetOffRelativeA      = 284 // emitter: relative direction Euler A (3 x f32: yaw, pitch, roll); LOCAL-CHANGE (infinite-theater-3d), levl-effect-matrix.md
+	emetOffRelativeB      = 296 // emitter: relative direction Euler B (3 x f32); LOCAL-CHANGE (infinite-theater-3d)
 	proprieteOffDonnees   = 4   // property: the mapping function's data reference
 	prt3OffApparence      = 16  // particle root: appearance flags (u32: bit 0 double-sided, bit 1 no depth test)
 	prt3OffShader         = 40  // particle root: material shader GlobalID (tagref at +32)
@@ -78,6 +80,25 @@ const (
 	fonctionIdentite    = 0  //
 	fonctionConstante   = 1  //
 	melangeAddSrcAlpha  = 9  // the alpha blend mode add_src_times_srcalpha (prt3 plugin enum)
+)
+
+// LOCAL-CHANGE (infinite-theater-3d): the level's camera distance curve (property struct at +8: 4
+// variable bytes, mapping function data at +12) and a system's own camera range (2 x f32 at +0x54,
+// used when system flags bit 23 is set). infinite-library camera-distance-curve.md 7d47666f.
+const (
+	effeOffNiveauCourbe = 8
+	sysOffPortee        = 0x54
+	sysPorteeRemplacee  = 1 << 23
+)
+
+// LOCAL-CHANGE (infinite-theater-3d): a system's near and far fades (near cutoff +0x44, near range
+// +0x48, far range +0x4c, far cutoff +0x50; infinite-library effect-placement-flags.md §2, the
+// Library reader's effeSystemOff* in library/particle_effects.go).
+const (
+	sysOffFonduProcheSeuil = 0x44
+	sysOffFonduProchePlage = 0x48
+	sysOffFonduLoinPlage   = 0x4c
+	sysOffFonduLoinSeuil   = 0x50
 )
 
 // Emitter properties: name (the JSON key the viewer reads) and offset of the property struct in the
@@ -138,7 +159,10 @@ var dispositionsParticules = map[uint32]dispositionShader{
 		constantes: []constanteShader{
 			{"ConstantScreenSize", 0, constEntier}, {"SphereWarpStrength", 4, constFlottant},
 			{"premultiplied_alpha_scale", 8, constFlottant}, {"do_unpremultiply_alpha", 12, constEntier},
-			{"DepthFadeAsVCoord", 16, constEntier}, {"texcoordRotation", 32, constEntier},
+			// LOCAL-CHANGE (onyx fix/shield-arcs): the exposure override (bytes 24, 28), as
+			// library/particle_look.go's spriteConstants; the same in the two layouts below.
+			{"DepthFadeAsVCoord", 16, constEntier}, {"useExposureOverride", 24, constEntier},
+			{"exposureAmount", 28, constFlottant}, {"texcoordRotation", 32, constEntier},
 			{"baseTexture_texture_textureIndex", 36, constEntier}, {"alphaMap_texture_textureIndex", 96, constEntier},
 			{"paletteTexture_texture_textureIndex", 160, constEntier}, {"baseTexture_texture_frameCount", 44, constEntier}, {"baseTexture_texture_transform", 48, constVecteur},
 			{"baseTextureInvert", 64, constEntier}, {"baseTextureDesaturation", 68, constFlottant},
@@ -163,7 +187,8 @@ var dispositionsParticules = map[uint32]dispositionShader{
 		constantes: []constanteShader{
 			{"ConstantScreenSize", 0, constEntier}, {"SphereWarpStrength", 4, constFlottant},
 			{"premultiplied_alpha_scale", 8, constFlottant}, {"do_unpremultiply_alpha", 12, constEntier},
-			{"DepthFadeAsVCoord", 16, constEntier}, {"texcoordRotation", 32, constEntier},
+			{"DepthFadeAsVCoord", 16, constEntier}, {"useExposureOverride", 24, constEntier},
+			{"exposureAmount", 28, constFlottant}, {"texcoordRotation", 32, constEntier},
 			{"baseTexture_texture_textureIndex", 36, constEntier}, {"baseTexture_texture_frameCount", 44, constEntier},
 			{"baseTexture_texture_transform", 48, constVecteur},
 			{"baseTextureInvert", 64, constEntier}, {"baseTextureDesaturation", 68, constFlottant},
@@ -183,6 +208,7 @@ var dispositionsParticules = map[uint32]dispositionShader{
 		constantes: []constanteShader{
 			{"SphereWarpStrength", 4, constFlottant},
 			{"premultiplied_alpha_scale", 8, constFlottant}, {"do_unpremultiply_alpha", 12, constEntier},
+			{"useExposureOverride", 24, constEntier}, {"exposureAmount", 28, constFlottant},
 			{"basemapSlideU", 36, constFlottant}, {"basemapSlideV", 40, constFlottant},
 			{"basemapScaleU", 44, constFlottant}, {"basemapScaleV", 48, constFlottant},
 			{"basemapScaleRateU", 52, constFlottant}, {"basemapScaleRateV", 56, constFlottant},
@@ -214,10 +240,15 @@ var dispositionsParticules = map[uint32]dispositionShader{
 }
 
 // SegmentCourbe is one piece of a multi-spline: the polynomial in the input x (coefficients from
-// the highest degree), up to End (the last piece's End is the largest float).
+// the highest degree), up to End (the last piece's End is the largest float). LOCAL-CHANGE
+// (infinite-theater-3d): a kind-10 piece (Width above 0) is the polynomial in
+// u = sign(t) |t|^Exponent of its own t = (x - Start) / Width (the exe's evaluator 0x140474172).
 type SegmentCourbe struct {
-	End   float32   `json:"end"`
-	Coefs []float32 `json:"coefs"`
+	End      float32   `json:"end"`
+	Coefs    []float32 `json:"coefs"`
+	Start    float32   `json:"start,omitempty"`
+	Width    float32   `json:"width,omitempty"`
+	Exponent float32   `json:"exponent,omitempty"`
 }
 
 // FonctionParticule is an emitter property: its inputs (the plugin's enum: 0 particle age, 1 system
@@ -239,6 +270,13 @@ type FonctionParticule struct {
 	Periodic []Periodique `json:"periodic,omitempty"`
 	// Color: a color function's first color (linear RGB), its header's first word.
 	Color *[3]float32 `json:"color,omitempty"`
+	// Colors: a multi-color gradient function's header colors (2..4 linear RGB stops; onyx
+	// decode: third_party/map-images/library/effect_functions.go MappingFunction.Colors, ported
+	// from infinite-library 6c721e1). litProprieteParticule below (the himap-only reader) does not
+	// read this yet: it only reads nCouleurs == 1 into Color, so a himap-read multi-color property
+	// still carries just one color. Populated for effects read through the Library's own readers
+	// (lib_effects.go particleFunctions).
+	Colors [][3]float32 `json:"colors,omitempty"`
 }
 
 // EmetteurParticules is an emitter of a particle system.
@@ -252,6 +290,7 @@ type EmetteurParticules struct {
 	StartingOffset [3]float32                   `json:"startingInterpolant"`
 	Billboard      int                          `json:"billboard"`
 	Movement       uint32                       `json:"-"`
+	RelativeAngles [2][3]float32                `json:"-"` // LOCAL-CHANGE (infinite-theater-3d): relative direction Euler A and B (yaw, pitch, roll)
 	Properties     map[string]FonctionParticule `json:"properties"`
 }
 
@@ -277,7 +316,10 @@ type RenduParticule struct {
 // SystemeParticules is one particle system of the effect.
 type SystemeParticules struct {
 	// Event: the rank of the event that holds it, its flags and duration bounds (seconds).
-	Event         int        `json:"event"`
+	Event int `json:"event"`
+	// Index: the system's rank among its event's systems (the Library's ParticleSystem.Index), so a
+	// caller can tell which systems this reader left out. LOCAL-CHANGE (infinite-theater-3d).
+	Index         int        `json:"-"`
 	EventFlags    int        `json:"eventFlags"`
 	EventDuration [2]float32 `json:"eventDuration"`
 	// Location: the marker of the weapon's model it is emitted at (StringID).
@@ -288,12 +330,22 @@ type SystemeParticules struct {
 	SizeScale  float32            `json:"sizeScale"`
 	Emitter    EmetteurParticules `json:"emitter"`
 	Render     RenduParticule     `json:"render"`
+	// CameraRange: the system's own camera range when its flags set bit 23 ("override lod camera
+	// distance range"), nil otherwise. LOCAL-CHANGE (infinite-theater-3d).
+	CameraRange *[2]float32 `json:"cameraRange,omitempty"`
+	// NearFade, FarFade: the system's fades, {cutoff, range} in world units (zero: none).
+	// LOCAL-CHANGE (infinite-theater-3d).
+	NearFade [2]float32 `json:"nearFade"`
+	FarFade  [2]float32 `json:"farFade"`
 }
 
 // EffetParticules is the effect's first level of detail: its particle systems, every event.
 type EffetParticules struct {
 	Effect      uint32
 	CameraRange [2]float32
+	// CameraCurve: the level's camera distance curve (the engine's camera distance input is
+	// curve(saturate((d - min) / (max - min)))); nil when unreadable. LOCAL-CHANGE (infinite-theater-3d).
+	CameraCurve *FonctionParticule
 	Systems     []SystemeParticules
 	// Skipped: the systems left out, and why (an unreadable property or particle).
 	Skipped []string
@@ -322,6 +374,11 @@ func (a *Arsenal) EffetDeParticules(id uint32) (*EffetParticules, error) {
 	}
 	out := &EffetParticules{Effect: id,
 		CameraRange: [2]float32{f32Brut(ti.tag, nAbs+effeOffNiveauPortee), f32Brut(ti.tag, nAbs+effeOffNiveauPortee+4)}}
+	if b, ok := ti.donneesDuChamp(niveaux)[effeOffNiveauCourbe+proprieteOffDonnees]; ok {
+		if f, err := litProprieteParticule(ti.tag[nAbs+effeOffNiveauCourbe:nAbs+effeOffNiveauCourbe+4], b); err == nil {
+			out.CameraCurve = &f
+		}
+	}
 	var lieux []uint32
 	if b := ti.subBlockTarget(niveaux, effeOffEmplacements); b >= 0 {
 		abs, taille := ti.blockAbs(b)
@@ -346,7 +403,7 @@ func (a *Arsenal) EffetDeParticules(id uint32) (*EffetParticules, error) {
 				out.Skipped = append(out.Skipped, fmt.Sprintf("event %d system %d: %v", e, s, err))
 				continue
 			}
-			sp.Event = e
+			sp.Event, sp.Index = e, s
 			sp.EventFlags = int(u16(ti.tag, ev+evtOffDrapeaux))
 			sp.EventDuration = [2]float32{f32Brut(ti.tag, ev+evtOffDuree), f32Brut(ti.tag, ev+evtOffDuree+4)}
 			out.Systems = append(out.Systems, sp)
@@ -370,6 +427,11 @@ func (a *Arsenal) litSysteme(ti tagInfo, sys, s, r int, lieux []uint32) (Systeme
 		CameraMode: int(ti.tag[r+sysOffCamera]),
 		Flags:      uint32(u32(ti.tag, r+sysOffDrapeaux)),
 		SizeScale:  f32Brut(ti.tag, r+sysOffEchelleTaille),
+		NearFade:   [2]float32{f32Brut(ti.tag, r+sysOffFonduProcheSeuil), f32Brut(ti.tag, r+sysOffFonduProchePlage)},
+		FarFade:    [2]float32{f32Brut(ti.tag, r+sysOffFonduLoinSeuil), f32Brut(ti.tag, r+sysOffFonduLoinPlage)},
+	}
+	if sp.Flags&sysPorteeRemplacee != 0 {
+		sp.CameraRange = &[2]float32{f32Brut(ti.tag, r+sysOffPortee), f32Brut(ti.tag, r+sysOffPortee+4)}
 	}
 	em := ti.subBlockTarget(sys, s*effeTailleSysteme+effeOffEmetteurs)
 	eAbs, eTaille := ti.blockAbs(em)
@@ -404,6 +466,7 @@ func litEmetteur(ti tagInfo, em, abs int) (EmetteurParticules, error) {
 		StartingOffset: vec(emetOffInterpolant),
 		Billboard:      int(u16(ti.tag, abs+emetOffBillboard)),
 		Movement:       uint32(u32(ti.tag, abs+emetOffGabarit)),
+		RelativeAngles: [2][3]float32{vec(emetOffRelativeA), vec(emetOffRelativeB)},
 		Properties:     map[string]FonctionParticule{},
 	}
 	donnees := ti.donneesDuChamp(em)
@@ -471,7 +534,8 @@ func litProprieteParticule(entrees, b []byte) (FonctionParticule, error) {
 // courbesMultiSpline decodes the sub-function bytes of a multi-spline (function type 8): `n`
 // curves back to back, each a u32 piece count then, per piece, a u32 code, the f32 end of the
 // piece on the input, and its coefficients from the highest degree (four for a cubic piece, code
-// low byte 7; two otherwise, a line). Validated on the Shock Rifle's emitters: the pieces meet at
+// low byte 7; four then start, width and exponent for a kind-10 piece, LOCAL-CHANGE
+// (infinite-theater-3d); two otherwise, a line). Validated on the Shock Rifle's emitters: the pieces meet at
 // their ends (alpha 0 up to 0.898 then 9.836 x - 8.836, which is 0 there and 1 at x = 1), and a
 // curve reads 1 at x = 1 where it scales a whole range (the emission rate 0.0625 x^3 - 1.125 x^2
 // + 2.0625 x). The bytes must be consumed exactly and each curve must end at the largest float,
@@ -500,7 +564,7 @@ func courbesMultiSpline(b []byte, n int) ([][]SegmentCourbe, bool) {
 				return nil, false
 			}
 			nc := 2
-			if code&0xff == codeSegmentCubique {
+			if code&0xff == codeSegmentCubique || code&0xff == MorceauCubiqueLocal {
 				nc = 4
 			}
 			seg := SegmentCourbe{End: math.Float32frombits(fin)}
@@ -510,6 +574,21 @@ func courbesMultiSpline(b []byte, n int) ([][]SegmentCourbe, bool) {
 					return nil, false
 				}
 				seg.Coefs = append(seg.Coefs, fini(math.Float32frombits(v)))
+			}
+			// LOCAL-CHANGE (infinite-theater-3d): a kind-10 piece's start, width and exponent.
+			if code&0xff == MorceauCubiqueLocal {
+				var w [3]float32
+				for i := range w {
+					v, ok := lis()
+					if !ok {
+						return nil, false
+					}
+					w[i] = fini(math.Float32frombits(v))
+				}
+				if !(w[1] > 0) {
+					return nil, false
+				}
+				seg.Start, seg.Width, seg.Exponent = w[0], w[1], w[2]
 			}
 			segs = append(segs, seg)
 		}
@@ -625,7 +704,8 @@ func (a *Arsenal) MarqueursDuModele(mode uint32, noms map[uint32]bool) ([]Marque
 	noeuds, _ := ModeNodes(raw)
 	var out []MarqueurArme
 	for _, g := range groupes {
-		if !noms[g.Nom] {
+		// LOCAL-CHANGE: nil requests all markers for the first-person rig index.
+		if noms != nil && !noms[g.Nom] {
 			continue
 		}
 		for _, in := range g.Instances {
@@ -690,12 +770,22 @@ func (a *Arsenal) BitmapParticule(id uint32, couche, cote int) (Texture, int, er
 }
 
 // bitmapOffCourbe: the `curve` enum of a bitmaps record (plugin: width, height, depth shorts, type
-// byte, pad, format short at +8, flags word at +10, mipmap count at +12, curve byte at +13). 5 is
-// sRGB: the shader samples it through an sRGB view, linear values.
+// byte, pad, format short at +8, flags word at +10, mipmap count at +12, curve byte at +13).
 const (
 	bitmapOffCourbe = 0x0D
 	courbeSRGB      = 5
+	courbeSRGB1     = 1
 )
+
+// courbeEnSRGB says whether the shader samples a bitmap of curve `c` through an sRGB view (linear
+// values). LOCAL-CHANGE (infinite-theater-3d, onyx/nit-light), from the exe (Library
+// sweep-emissive.md follow-up, emissive-picture-channels.md section 1): the three callers of the view
+// choice 0x1408270f0 set its sRGB flag from the curve; curve 5 and curve 1 are sRGB on all three,
+// curve 3 linear on all three. Curves 0, 2 and 4 are sRGB on two of the three paths and linear on
+// 0x140825951; which path binds which texture is not traced, so they stay linear here (INFERRED gap).
+func courbeEnSRGB(c int) bool {
+	return c == courbeSRGB || c == courbeSRGB1
+}
 
 // formatsSignes: the pixel formats sampled as signed normalized values (-1..1); the decoder writes
 // them as (v + 1) / 2.
@@ -728,7 +818,7 @@ func (a *Arsenal) EspaceBitmap(id uint32) (srgb, signe bool, err error) {
 		if abs < 0 || size < bitmapStride || abs+size > len(tag) {
 			continue
 		}
-		return tag[abs+bitmapOffCourbe] == courbeSRGB, formatsSignes[int(u16(tag, abs+bitmapOffFormat))], nil
+		return courbeEnSRGB(int(tag[abs+bitmapOffCourbe])), formatsSignes[int(u16(tag, abs+bitmapOffFormat))], nil
 	}
 	return false, false, fmt.Errorf("himap: unreadable tag %s", GroupeBitmap)
 }

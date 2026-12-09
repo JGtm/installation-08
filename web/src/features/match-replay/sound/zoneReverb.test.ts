@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it, vi } from 'vitest'
 
-import { REVERB_CROSSFADE_S, REVERB_SEND_DB, REVERB_SEND_REFERENCE_DB, REVERB_SWITCH_HOLD_S, ZoneReverbPlayer, reverbSendOf, type ReverbBus } from './zoneReverb'
+import { REVERB_CROSSFADE_S, REVERB_IR_LEVEL_DB, REVERB_SEND_DB, REVERB_SWITCH_HOLD_S, ZoneReverbPlayer, reverbReturnDb, reverbSendOf, type ReverbBus } from './zoneReverb'
 import type { AmbienceLayout } from './ambienceZones'
 
 function fakeBus() {
@@ -123,11 +123,19 @@ describe('ZoneReverbPlayer', () => {
   })
 })
 
-describe('reverbSendOf — a sound\'s game send against the common one', () => {
-  it('is 1 without data or at the reference, 6 dB under at 6 dB under, 0 for a dry first-person shot', () => {
-    expect(reverbSendOf(undefined)).toBe(1)
-    expect(reverbSendOf(REVERB_SEND_REFERENCE_DB)).toBe(1)
-    expect(reverbSendOf(REVERB_SEND_REFERENCE_DB - 6)).toBeCloseTo(10 ** (-6 / 20), 9)
-    expect(reverbSendOf(-60)).toBe(0)
+describe('reverbSendOf — a sound\'s game send: 10^(sum of 0x17 / 20)', () => {
+  it('is 0 without data (dry), 1 at the reference, 6 dB under at 6 dB under, 0 for a dry first-person shot', () => {
+    expect(reverbSendOf(undefined)).toBe(0)
+    expect(reverbSendOf(0)).toBe(1)
+    expect(reverbSendOf(15)).toBeCloseTo(10 ** (15 / 20), 9)
+    expect(reverbSendOf(-90)).toBe(0)
+  })
+})
+describe('reverbReturnDb — the return from the aux bus chain, the by-ear trim only without it', () => {
+  it('reads wet level + bus chain difference from -5 + the IR level; falls back to REVERB_SEND_DB', () => {
+    // Origin's Exterior Open: ReverbLevel -2; its aux bus chain to the master as read (ambience 12).
+    expect(reverbReturnDb({ wetDb: -2, returnDb: -5 })).toBeCloseTo(-2 + REVERB_IR_LEVEL_DB, 9)
+    expect(reverbReturnDb({ wetDb: -2, returnDb: 0 })).toBeCloseTo(3 + REVERB_IR_LEVEL_DB, 9)
+    expect(reverbReturnDb({ wetDb: -2 })).toBe(-2 + REVERB_SEND_DB)
   })
 })

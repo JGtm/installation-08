@@ -3,11 +3,11 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { frontPoint, litImpacts, makeShell, showShell, type BodyFxState } from './bodyShell3d'
-import { glowLevel } from './lighting'
 import {
-  bandMask, constantOf, evalCurve, parseShieldHit, plasmaExponent, propertyAt, slotColor, termColor,
-  type GeneratorCurve, type ShieldGenerator, type ShieldHitLook,
+  bandMask, colorAt, constantOf, evalCurve, parseShieldEvents, parseShieldHit, plasmaExponent, propertyAt, shieldExposure, slotColor, termColor,
+  type GeneratorColor, type GeneratorCurve, type ShieldEventLook, type ShieldGenerator, type ShieldHitLook,
 } from './shieldGenerator3d'
+import { eventInputs, eventLive, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell } from './shieldEventShell3d'
 import type { ShieldImpact } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
 
@@ -60,14 +60,16 @@ function look(): ShieldHitLook {
 function fx(over: Partial<BodyFxState> = {}): BodyFxState {
   return {
     shield: { ...NO_SHIELD_FX },
-    equip: { camo: 0, overshield: 0 },
+    equip: { camo: 0, overshield: 0, overshieldAge: -1 },
     phase: 0,
     ally: false,
     teamColor: TEAM.clone(),
+    outlineColor: TEAM.clone(),
     overshieldColor: new THREE.Color(),
     camoColor: new THREE.Color(),
     shieldHit: look(),
     impacts: [],
+    shieldEvent: null,
     ...over,
   }
 }
@@ -147,27 +149,48 @@ describe('the generator shader helpers', () => {
     expect(propertyAt({ input: 'impactTime', curve: HIT_INTENSITY }, 0)).toBe(90)
     expect(propertyAt({ input: 'impactTime' }, 0)).toBeNull()
   })
+  it('propertyAt: a combined property adds or multiplies its second input, unread without it', () => {
+    const p = { input: 'effectScaleA', curve: HIT_INTENSITY, combine: 2, combineInput: 'effectScaleA' }
+    expect(propertyAt(p, 0)).toBeNull()
+    expect(propertyAt(p, 0, 0.5)).toBe(45)
+    expect(propertyAt({ ...p, combine: 1 }, 0, 0.5)).toBe(90.5)
+  })
   it('constantOf falls back for an undecoded function', () => {
     expect(constantOf({ constant: 0.005 }, 9)).toBe(0.005)
     expect(constantOf({ input: 'impactTime' }, 9)).toBe(9)
   })
 
-  it('slotColor: slot 0 not decoded, slots 1..3 desaturated, slot 4 as is', () => {
+  it('slotColor: slot 3 the team color, the others white; slots 1..3 desaturated', () => {
     const out = new THREE.Color()
-    expect(slotColor(0, TEAM, 0, out).getHex()).toBe(0)
+    for (const s of [0, 1, 2, 4]) expect(slotColor(s, TEAM, 0, out).getHex()).toBe(0xffffff)
     expect(slotColor(3, TEAM, 0, out).equals(TEAM)).toBe(true)
     const grey = 0.2125 + 0.0721
     slotColor(3, TEAM, 1, out)
     expect([out.r, out.g, out.b].map((v) => +v.toFixed(4))).toEqual([grey, grey, grey].map((v) => +v.toFixed(4)))
-    expect(slotColor(4, TEAM, 1, out).equals(TEAM)).toBe(true)
+    // White stays white desaturated; slot 4 is not desaturated.
+    expect(slotColor(1, TEAM, 1, out).toArray().map((v) => +v.toFixed(4))).toEqual([1, 1, 1])
+    expect(slotColor(4, TEAM, 1, out).getHex()).toBe(0xffffff)
   })
 
-  it('termColor: the slot color times the intensity; a tinting generator draws nothing', () => {
+  it('termColor: the slot color times the intensity, times the own color unless the slot replaces it', () => {
     const out = new THREE.Color()
-    termColor(hitEntry(), 3, 0.5, TEAM, out)
+    const own = new THREE.Color(0.5, 1, 0.25)
+    termColor(hitEntry(), 3, 0.5, TEAM, out, own)
     expect([out.r, out.g, out.b]).toEqual([0.5, 0, 0.5])
-    expect(termColor({ ...hitEntry(), tintInsteadOfReplace: true }, 3, 0.5, TEAM, out).getHex()).toBe(0)
+    // A tinting generator multiplies the slot color by the property's own.
+    termColor({ ...hitEntry(), tintInsteadOfReplace: true }, 3, 2, TEAM, out, own)
+    expect([out.r, out.g, out.b]).toEqual([1, 0, 0.5])
+    // Slot 0: white times the own color.
+    termColor(hitEntry(), 0, 2, TEAM, out, own)
+    expect([out.r, out.g, out.b]).toEqual([1, 2, 0.5])
     expect(termColor(hitEntry(), 3, 0, TEAM, out).getHex()).toBe(0)
+  })
+
+  it('shieldExposure: lerp(1, alt, amount) over the view exposure, 1 with the view standing in', () => {
+    expect(shieldExposure(1, 1.7)).toBeCloseTo(1, 9)
+    expect(shieldExposure(0, 2)).toBeCloseTo(0.5, 9)
+    expect(shieldExposure(1, 2, 4)).toBeCloseTo(2, 9)
+    expect(shieldExposure(Number.NaN, 0)).toBe(1)
   })
 })
 
@@ -183,7 +206,7 @@ describe('the shell draws the game impact generator around each hit', () => {
     // The box's front face (z = 0.5), at the ray (x = y = 0), radius 0.1 u at the impact.
     expect([p.x, p.y, p.z]).toEqual([0, 0, 0.5])
     expect(p.w).toBeCloseTo(0.1, 6)
-    expect((u.uImpactGlow.value as number[])[0]).toBeCloseTo(glowLevel(90), 6)
+    expect((u.uImpactGlow.value as number[])[0]).toBeCloseTo(90, 6)
     expect(u.uExtrude.value).toBe(0.005)
     // The hit color is the slot's (its strength is per hit); the edge and plasma colors are constants of 0.
     expect((u.uHitCol.value as THREE.Color).equals(TEAM)).toBe(true)
@@ -198,8 +221,8 @@ describe('the shell draws the game impact generator around each hit', () => {
     const u = shell.material.uniforms
     expect(u.uImpactCount.value).toBe(2)
     const glow = u.uImpactGlow.value as number[]
-    expect(glow[0]).toBeCloseTo(glowLevel(evalCurve(HIT_INTENSITY, 0.1)), 6)
-    expect(glow[1]).toBeCloseTo(glowLevel(evalCurve(HIT_INTENSITY, 0.5)), 6)
+    expect(glow[0]).toBeCloseTo(evalCurve(HIT_INTENSITY, 0.1), 6)
+    expect(glow[1]).toBeCloseTo(evalCurve(HIT_INTENSITY, 0.5), 6)
     // The ray from +X along -Z misses the box: the samples nearest it, the nearest one first.
     expect((u.uImpacts.value as THREE.Vector4[])[1].w).toBeCloseTo(evalCurve(HIT_RADIUS, 0.5), 6)
     showShell(shell, fx({ impacts: [impact(1)] }))
@@ -232,10 +255,146 @@ describe('the shell draws the game impact generator around each hit', () => {
     expect(frontPoint(world, 4, new THREE.Vector3(0, 0, 5), new THREE.Vector3(0, 0, 1), out)).toBe(false)
   })
 
+  it('carries the generator exposure amount to the draw', () => {
+    const shell = makeShell(spartan())
+    showShell(shell, fx({ shieldHit: { ...look(), gen: { ...hitEntry(), exposureAmount: 0 } }, impacts: [impact(0)] }))
+    shell.material.onBeforeRender({ toneMappingExposure: 2 } as THREE.WebGLRenderer, null!, null!, null!, null!, null!)
+    expect(shell.material.uniforms.uExposure.value).toBeCloseTo(0.5, 9)
+  })
+
   it('the overshield alone draws neither the generator nor its extrusion', () => {
     const shell = makeShell(spartan())
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1 } }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 } }))
     expect(shell.material.uniforms.uGen.value).toBe(0)
     expect(shell.material.uniforms.uExtrude.value).toBe(0)
+  })
+
+  it('while the pickup\'s own decoded overshield event plays, the invented continuous shimmer stands aside (no double stack)', () => {
+    const shell = makeShell(spartan())
+    const overshieldLook: ShieldEventLook = { ...look(), name: 'overshield', hitBlob: new THREE.Texture(), delay: 0, duration: 1, marker: '' }
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvent: { look: overshieldLook, age: 0.6 } }))
+    expect(shell.material.uniforms.uOvershield.value).toBe(0)
+    // Past the event's duration, the continuous shimmer is the only look left and resumes.
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: null }))
+    expect(shell.material.uniforms.uOvershield.value).toBe(1)
+    // An unrelated live event (break) does not suppress the overshield shimmer.
+    const breakLook: ShieldEventLook = { ...look(), name: 'break', hitBlob: new THREE.Texture(), delay: 0, duration: 0.75, marker: 'fx_root' }
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: { look: breakLook, age: 0.1 } }))
+    expect(shell.material.uniforms.uOvershield.value).toBe(1)
+  })
+})
+describe('colorAt', () => {
+  it('colorAt reads a constant entry and blends a function along the table', () => {
+    const table = [[0, 0, 0], [1, 0.5, 0], [1, 1, 1]]
+    const out = new THREE.Color()
+    expect(colorAt({ constant: 0, from: 1, to: 1 }, table, 0, out).toArray()).toEqual([1, 0.5, 0])
+    const fn: GeneratorColor = { input: 'systemAge', from: 0, to: 2, curve: { rangeMin: 0, rangeMax: 1, saturate: true, segments: [{ kind: 'identity', domainMax: FLT_MAX, c: [0, 0, 0, 0] }] } }
+    // s = 0.75: n = 1.99998, i = 1, f = n s - 1 ~ 0.5, halfway from entry 1 to entry 2.
+    const c = colorAt(fn, table, 0.75, out)
+    expect(c.r).toBeCloseTo(1, 4)
+    expect(c.g).toBeCloseTo(0.75, 3)
+    expect(c.b).toBeCloseTo(0.5, 3)
+  })
+})
+
+describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
+  const entry = () => ({
+    shield_events: {
+      stunTime: 4, stunDuration: 5, rechargeTime: 2,
+      events: {
+        break: { effect: '85659616', marker: 'fx_root', generators: [hitEntry()], delay: [0, 0], duration: [0.75, 0.75] },
+        depleted: { effect: '5f5e948b', marker: 'fx_root', generators: [], delay: [0, 0], duration: [0, 0] },
+      },
+    },
+  })
+
+  it('reads the section times and each event, and refuses a malformed one', () => {
+    const e = parseShieldEvents(entry())
+    expect(e?.rechargeTime).toBe(2)
+    expect(e?.events.break.marker).toBe('fx_root')
+    expect(e?.events.break.generators).toHaveLength(1)
+    expect(e?.events.depleted.generators).toHaveLength(0)
+    const bad = entry()
+    ;(bad.shield_events.events.break as { duration: unknown }).duration = [0.75]
+    expect(parseShieldEvents(bad)).toBeNull()
+    expect(parseShieldEvents({})).toBeNull()
+  })
+
+  function eventLook(): ShieldEventLook {
+    return { ...look(), name: 'break', hitBlob: new THREE.Texture(), delay: 0, duration: 0.75, marker: 'fx_root' }
+  }
+
+  it('plays from its delay for its duration, its properties on the engine inputs', () => {
+    const l = eventLook()
+    expect(eventLive({ look: l, age: 0 })).toBe(true)
+    expect(eventLive({ look: l, age: 0.74 })).toBe(true)
+    expect(eventLive({ look: l, age: 0.75 })).toBe(false)
+    expect(eventLive({ look: { ...l, delay: 0.2 }, age: 0.1 })).toBe(false)
+    const inputs = eventInputs(l.gen, 'break', 0.3, 12, l.duration)
+    // The age over the event's 0.75 s.
+    expect(inputOf({ input: 'systemAge' }, inputs)).toBeCloseTo(0.4)
+    expect(inputOf({ input: 'shieldVitality' }, inputs)).toBe(0)
+    expect(inputOf({ input: 'effectScaleB' }, inputs)).toBe(1)
+    expect(inputOf({ input: 'damage' }, inputs)).toBe(0)
+  })
+
+  it('draws on the body\'s own meshes, centered on fx_root, hidden past its time', () => {
+    const shell = makeEventShell(spartan())
+    expect(shell.meshes.length).toBeGreaterThan(0)
+    showEventShell(shell, { look: eventLook(), age: 0.1 }, TEAM, 0)
+    expect(shell.meshes.every((m) => m.visible)).toBe(true)
+    const at = shell.material.uniforms.uHitPos.value as THREE.Vector3
+    expect(at.distanceTo(shell.center.clone().applyMatrix4(shell.root.matrixWorld))).toBeLessThan(1e-6)
+    showEventShell(shell, { look: eventLook(), age: 1 }, TEAM, 0)
+    expect(shell.meshes.some((m) => m.visible)).toBe(false)
+    showEventShell(shell, null, TEAM, 0)
+    expect(shell.meshes.some((m) => m.visible)).toBe(false)
+  })
+})
+describe('the health pass (efge 89f05d91 on the biped health attachment)', () => {
+  /** The edge intensity's curve of A (250 -> 0 by the cubic), times A (combine 2). */
+  const EDGE: GeneratorCurve = { rangeMin: 250, rangeMax: 0, saturate: true, segments: [{ kind: 'cubic', domainMax: FLT_MAX, c: [2.1304345, -5.260869, 4.1304345, 0] }] }
+  /** The edge color's curve of B: 0 up to 0.705, then up to 1 at 1. */
+  const EDGE_COLOR: GeneratorCurve = { rangeMin: 0, rangeMax: 1, saturate: true, segments: [{ kind: 'linear', domainMax: 0.705, c: [0, 0, 0, 0] }, { kind: 'linear', domainMax: FLT_MAX, c: [3.3898304, -2.3898304, 0, 0] }] }
+  const healthLook = () => {
+    const gen: ShieldGenerator = {
+      ...hitEntry(), generator: '89f05d91', tintInsteadOfReplace: true, edgeColorMode: 3, hitColorMode: 0,
+      edgeGlowIntensity: { input: 'effectScaleA', curve: EDGE, combine: 2, combineInput: 'effectScaleA' },
+      hitIntensity: { constant: 0 }, hitRadius: { constant: 0 },
+      edgeGlowColor: { input: 'effectScaleB', curve: EDGE_COLOR, from: 0, to: 1 },
+      colors: [[0, 0, 0], [0.7379107, 0.7379107, 0.7379107]],
+    }
+    return { gen, noise1: new THREE.Texture(), noise2: new THREE.Texture(), hitBlob: new THREE.Texture(), scaleA: 'a', scaleB: 'b', functions: [] }
+  }
+
+  it('is hidden at a scale A of 0 and drawn above it', () => {
+    const shell = makeHealthShell(spartan())
+    expect(shell.meshes.length).toBe(1)
+    expect(shell.meshes[0].visible).toBe(false)
+    showHealthShell(shell, { look: healthLook(), a: 0, b: 1 }, TEAM, 0)
+    expect(shell.meshes[0].visible).toBe(false)
+    showHealthShell(shell, { look: healthLook(), a: 0.1, b: 1 }, TEAM, 0)
+    expect(shell.meshes[0].visible).toBe(true)
+  })
+
+  it('the edge: its curve of A times A, in the team color tinted by its color at B', () => {
+    const shell = makeHealthShell(spartan())
+    showHealthShell(shell, { look: healthLook(), a: 0.1, b: 1 }, TEAM, 0)
+    const edge = shell.material.uniforms.uEdgeCol.value as THREE.Color
+    const want = evalCurve(EDGE, 0.1) * 0.1 * 0.7379107
+    expect(edge.r).toBeCloseTo(want, 3)
+    expect(edge.g).toBe(0)
+    // Camo (B = 0): the colors are black.
+    showHealthShell(shell, { look: healthLook(), a: 0.1, b: 0 }, TEAM, 0)
+    expect(edge.r).toBe(0)
+  })
+
+  it('parseShieldEvents reads the health entry, null without one', () => {
+    const doc: { shield_events: Record<string, unknown> } = { shield_events: { stunTime: 4, stunDuration: 5, rechargeTime: 2, events: {} } }
+    expect(parseShieldEvents(doc)?.health).toBeNull()
+    doc.shield_events.health = { effect: 'e38f201a', marker: 'c510bc96', scaleA: '#4cdfc14a', scaleB: 'fx_camo', functions: [{ import: 'shield_effects_vitality', default: 1, export: '#4cdfc14a' }], generators: [healthLook().gen] }
+    const h = parseShieldEvents(doc)?.health
+    expect(h?.effect).toBe('e38f201a')
+    expect(h?.generators[0].edgeGlowIntensity.combine).toBe(2)
   })
 })

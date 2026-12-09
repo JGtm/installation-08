@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReplayFullRateReady } from '@/lib/replay/replayFullRate'
 
 import { aimAt, fineLifePoints, HOLD_AFTER_TICKS, lifeTick } from './fineTracks3d'
+import { pointStateAt } from './tracks3d'
 
 /** A 60 Hz tick on a 100 ms grid, in frames. */
 const TICK = 1 / 6
@@ -40,6 +41,31 @@ describe('fineLifePoints', () => {
     expect(pts[3].t).toBeCloseTo(11 * TICK, 9)
     expect(pts[3].x).toBe(1)
     expect(pts[4].x).toBe(5)
+  })
+
+  it('turns a motionless body with its aim-only samples (2b58d3c0, the grapple at the Shock Rifle)', () => {
+    // The film's own values: TasteThePainbow stands at (10.55, -10.8) from frame 1432.76 to 1572.27
+    // while his aim turns onto the Shock Rifle's pad at (16.13, -13.70), bearing 332.5 degrees.
+    const fr = life({
+      t: [1430.73, 1431.24, 1431.73, 1432.21, 1432.76, 1572.27, 1572.79, 1573.3],
+      x: [10.55, 10.55, 10.55, 10.55, 10.55, 10.55, 10.55, 10.56],
+      y: [-10.78, -10.79, -10.79, -10.8, -10.8, -10.8, -10.8, -10.8],
+      z: [3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5, 3.5],
+      aimT: [1432.21, 1438.3, 1443.36, 1453.97, 1496.94, 1510.09, 1553.58, 1559.64],
+      h: [9.1, 358.73, 336.67, 332.62, 332.36, 332.36, 332.36, 341.67],
+      p: [0.44, 1.67, 5.89, 6.94, 6.06, 6.06, 6.06, 6.06],
+    })
+    const pts = fineLifePoints(fr)
+    const bearing = (Math.atan2(-13.7 + 10.8, 16.13 - 10.55) * 180) / Math.PI + 360
+    for (const f of [1500, 1515, 1535]) {
+      const s = pointStateAt(pts, f)
+      expect(Math.abs((((s.h % 360) + 360) % 360) - bearing)).toBeLessThan(0.5)
+      expect(s.p).toBeCloseTo(6.06, 1)
+      expect([s.x, s.y]).toEqual([10.55, -10.8])
+    }
+    // Points stay in time order, and the body never moves during the silence.
+    expect(pts.every((q, i) => i === 0 || q.t > pts[i - 1].t)).toBe(true)
+    expect(pts.filter((q) => q.t > 1432.76 && q.t < 1572.27).every((q) => q.x === 10.55 && q.y === -10.8)).toBe(true)
   })
 
   it('marks the gap on the point that follows it, with no holding point', () => {

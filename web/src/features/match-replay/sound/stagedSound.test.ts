@@ -18,10 +18,10 @@ const HEATWAVE = '0x2AC9C2FF'
 /** The Heatwave's staged clips, as its manifest entry gives them (lengths and sound frames). */
 const STAGED: StagedLibrary = new Map([
   ['2ac9c2ff', {
-    enter: { durationMs: 700, gainDb: -2, sounds: [{ atMs: 567, stems: ['fins_a', 'fins_b'] }, { atMs: 633, stems: ['vent'] }] },
-    round: { durationMs: 367, gainDb: -2, sounds: [{ atMs: 133, stems: ['round'] }] },
-    roundEmpty: { durationMs: 367, gainDb: -2, sounds: [{ atMs: 133, stems: ['round_empty'] }] },
-    closing: { durationMs: 1033, gainDb: -2, sounds: [{ atMs: 67, stems: ['close'] }] },
+    enter: { durationMs: 700, sounds: [{ atMs: 567, stems: ['fins_a', 'fins_b'], gainDb: -2 }, { atMs: 633, stems: ['vent'], gainDb: -2 }] },
+    round: { durationMs: 367, sounds: [{ atMs: 133, stems: ['round'], gainDb: -2 }] },
+    roundEmpty: { durationMs: 367, sounds: [{ atMs: 133, stems: ['round_empty'], gainDb: -2 }] },
+    closing: { durationMs: 1033, sounds: [{ atMs: 67, stems: ['close'], gainDb: -2 }] },
   }],
 ])
 

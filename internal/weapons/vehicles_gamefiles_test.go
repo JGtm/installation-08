@@ -30,10 +30,26 @@ func TestVehicleModelsGameFiles(t *testing.T) {
 	defer a.Close()
 	dir := t.TempDir()
 	res := Result{}
-	if err := buildVehicleModels(context.Background(), a, dir, &res); err != nil {
+	if err := buildVehicleModels(context.Background(), a, root, module, dir, &res); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"5b80c406", "fe32c0f4"} {
+	// Falcon, Shade, the auto turret and the two fixed turret chassis build too.
+	for _, key := range []string{"0000254b", "000df0c4", "038df01a", "3a8060e2", "b857fb95", VehicleVariantKey("fe32c0f4", "unarmed")} {
+		if fi, err := os.Stat(filepath.Join(dir, FileOf(key))); err != nil || fi.Size() < 1000 {
+			t.Errorf("vehicle %s: not built (%v)", key, err)
+		} else {
+			t.Logf("vehicle %s: %d bytes", key, fi.Size())
+		}
+	}
+	// The Razorback (the Warthog's unarmed variant) draws fewer sections than the default chassis.
+	if base, err := os.Stat(filepath.Join(dir, FileOf("fe32c0f4"))); err == nil {
+		fi, err := os.Stat(filepath.Join(dir, FileOf(VehicleVariantKey("fe32c0f4", "unarmed"))))
+		if err != nil || fi.Size() >= base.Size() {
+			t.Errorf("Warthog unarmed: %v, not smaller than the default chassis (%d bytes)", err, base.Size())
+		}
+	}
+	// Seat 0: the Ghost and Warthog drivers, the Shade's and the fixed turrets' gunner.
+	for _, key := range []string{"5b80c406", "fe32c0f4", "000df0c4", "3a8060e2", "b857fb95"} {
 		raw, err := os.ReadFile(filepath.Join(dir, FileOf(key)))
 		if err != nil || len(raw) < 1000 {
 			t.Fatalf("vehicle %s: %v", key, err)
@@ -41,7 +57,8 @@ func TestVehicleModelsGameFiles(t *testing.T) {
 		var doc struct {
 			Asset struct {
 				Extras struct {
-					Seats map[string][3]float64 `json:"vehicleSeats"`
+					Seats   map[string][3]float64   `json:"vehicleSeats"`
+					Muzzles map[string][][3]float64 `json:"vehicleMuzzles"`
 				} `json:"extras"`
 			} `json:"asset"`
 		}
@@ -52,13 +69,23 @@ func TestVehicleModelsGameFiles(t *testing.T) {
 		if err := json.Unmarshal(raw[20:20+n], &doc); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := doc.Asset.Extras.Seats["0"]; !ok {
-			t.Errorf("vehicle %s: missing driver marker", key)
+		if seat, ok := doc.Asset.Extras.Seats["0"]; !ok {
+			t.Errorf("vehicle %s: missing seat 0 marker", key)
+		} else {
+			t.Logf("vehicle %s: seat 0 at %v", key, seat)
 		}
 		if key == "fe32c0f4" {
 			if _, ok := doc.Asset.Extras.Seats["1"]; !ok {
 				t.Error("Warthog: missing passenger marker")
 			}
+			// The Warthog's gun is a separate turret object, mounted at its chassis' `turret`.
+			if m := doc.Asset.Extras.Muzzles; len(m["turret"]) != 1 || len(m["primary_trigger"]) != 0 {
+				t.Errorf("Warthog muzzles = %v", m)
+			}
+		}
+		// The Ghost's twin bolts leave from its chassis' primary_trigger.
+		if key == "5b80c406" && len(doc.Asset.Extras.Muzzles["primary_trigger"]) == 0 {
+			t.Errorf("Ghost muzzles = %v", doc.Asset.Extras.Muzzles)
 		}
 	}
 }

@@ -16,11 +16,25 @@ package ambience
 //	  +0xc0  a second tag block with the polygon's 4-corner bounding rectangle; not read.
 //	  +0xd4  float32, the zone's height above its floor (the volume is the polygon extruded
 //	          from the floor to floor + height).
+//	  +0x0a  u8, the zone's type flags (1 propagate, 2 transparent, 4 override, 8 remove voxels).
+//	  +0xf8  int16, the zone's local priority.
+//
+// The type flags and the priority were decoded by the Library (2026-12-07; offsets CONFIRMED by
+// its reader). How the game ranks overlapping zones is INFERRED from the priorities' spread on
+// Recharge, Aquarius and Drydock: the highest-priority containing zone that names a sound
+// environment wins, and the catch-all is the single zone at priority -300 with the largest bound
+// volume. There is no parent-zone link field; "Use Parent Zone" (+0x60 bit 1) is set on no zone of
+// those maps.
 //
 // The Forge maps have one or two zones; the native maps 34 to 71, naming 4 to 12 distinct loops
 // (indoor rooms, outdoor areas). Coordinates are game world units, the same frame as the film's
-// player positions. Another palette (root +0x1dc, 148 B per entry) places positional emitters;
-// it is not read here.
+// player positions.
+//
+// The scenario point emitters (pointEmitters): root +0x1dc, 148 B per entry, each a fixed position
+// that loops a sound. +0x08 the position (3 float32), +0x28 the tag reference to its `lsnd`
+// (GlobalID at +0x30, group at +0x3c). CONFIRMED by the Library's reader
+// (mapextractor/internal/himap/emetteurs_son_scenario.go, LitEmetteursPonctuelsScenario, which
+// names no other field: no radius, volume, enable flag or gate is read from the row).
 
 import (
 	"encoding/binary"
@@ -38,7 +52,13 @@ const (
 	paletteOffEnv    = 0x64
 	paletteOffPoly   = 0xac
 	paletteOffHeight = 0xd4
+	paletteOffType   = 0x0a
+	paletteOffPrio   = 0xf8
 	pointStride      = 12
+	levelOffPoints   = 0x1dc
+	pointEntryStride = 148
+	pointOffPosition = 0x08
+	pointOffLoop     = 0x28
 	structTagBlock   = 1
 	groupLoop        = "lsnd"
 	groupEnv         = "snde"
@@ -53,6 +73,11 @@ type zoneLoop struct {
 	Height float64
 	// Points is the floor polygon (x, y); empty when the zone has no readable shape.
 	Points [][2]float64
+	// Priority and Type are the zone's local priority and type flags (zoneRank); HasRank is false
+	// when the entry could not be read.
+	Priority int
+	Type     int
+	HasRank  bool
 }
 
 // zoneLoops returns, in palette order, the zones of the level that name a background sound,
@@ -91,10 +116,70 @@ func zoneLoops(t *announcer.Tag) ([]zoneLoop, error) {
 			zone := r.FieldOffset / paletteStride
 			z := zoneLoop{Zone: zone, Loop: d.GlobalID}
 			z.Points, z.Floor, z.Height = zoneShape(t, palette, zone)
+			z.Priority, z.Type, z.HasRank = zoneRank(t, palette, zone)
 			out = append(out, z)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Zone < out[j].Zone })
+	return out, nil
+}
+
+// pointEmitter is one scenario point emitter: its row in the table, its looping sound and its
+// position (Halo axes, game units).
+type pointEmitter struct {
+	Row      int
+	Loop     uint32
+	Position [3]float64
+}
+
+// pointEmitters returns, in table order, the level's scenario point emitters whose reference names
+// a looping sound (`lsnd`); a row without one is left out, as the Library's reader does.
+func pointEmitters(t *announcer.Tag) ([]pointEmitter, error) {
+	root := -1
+	for _, s := range t.Structs {
+		if s.FieldBlock == -1 && s.Target >= 0 {
+			root = s.Target
+			break
+		}
+	}
+	if root < 0 {
+		return nil, fmt.Errorf("ambience: level without a root record")
+	}
+	table := -1
+	for _, s := range t.Structs {
+		if s.FieldBlock == root && s.FieldOffset == levelOffPoints && s.Type == structTagBlock {
+			table = s.Target
+			break
+		}
+	}
+	if table < 0 || table >= len(t.Blocks) {
+		return nil, nil
+	}
+	data := t.Block(table)
+	if len(data)%pointEntryStride != 0 {
+		return nil, fmt.Errorf("ambience: point emitter table of %d bytes", len(data))
+	}
+	var out []pointEmitter
+	for _, r := range t.Refs {
+		if r.FieldBlock != table || r.FieldOffset%pointEntryStride != pointOffLoop || r.Dep < 0 || r.Dep >= len(t.Deps) {
+			continue
+		}
+		d := t.Deps[r.Dep]
+		if d.Group != groupLoop || d.GlobalID == 0 || d.GlobalID == 0xffffffff {
+			continue
+		}
+		row := r.FieldOffset / pointEntryStride
+		o := row*pointEntryStride + pointOffPosition
+		if o+12 > len(data) {
+			continue
+		}
+		p := pointEmitter{Row: row, Loop: d.GlobalID}
+		for k := 0; k < 3; k++ {
+			p.Position[k] = float64(math.Float32frombits(binary.LittleEndian.Uint32(data[o+4*k:])))
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Row < out[j].Row })
 	return out, nil
 }
 
@@ -137,13 +222,29 @@ func zoneShape(t *announcer.Tag, palette, zone int) (points [][2]float64, floor,
 	return points, floor, height
 }
 
-// zoneEnv is one palette zone's sound environment (its reverb) and its shape.
+// zoneRank reads one palette zone's local priority (int16 at +0xf8) and type flags (u8 at +0x0a);
+// false when the entry is short.
+func zoneRank(t *announcer.Tag, palette, zone int) (priority int, typeFlags int, ok bool) {
+	entry := t.Block(palette)
+	off := zone * paletteStride
+	if entry == nil || off+paletteOffPrio+2 > len(entry) {
+		return 0, 0, false
+	}
+	return int(int16(binary.LittleEndian.Uint16(entry[off+paletteOffPrio:]))), int(entry[off+paletteOffType]), true
+}
+
+// zoneEnv is one palette zone's sound environment (its reverb), its shape and its rank.
 type zoneEnv struct {
 	Zone   int
 	Env    uint32
 	Floor  float64
 	Height float64
 	Points [][2]float64
+	// Priority and Type are the zone's local priority and type flags (zoneRank); HasRank is false
+	// when the entry could not be read.
+	Priority int
+	Type     int
+	HasRank  bool
 }
 
 // zoneEnvs returns, in palette order, the zones of the level that name a sound environment,
@@ -176,6 +277,7 @@ func zoneEnvs(t *announcer.Tag) []zoneEnv {
 			zone := r.FieldOffset / paletteStride
 			z := zoneEnv{Zone: zone, Env: d.GlobalID}
 			z.Points, z.Floor, z.Height = zoneShape(t, palette, zone)
+			z.Priority, z.Type, z.HasRank = zoneRank(t, palette, zone)
 			out = append(out, z)
 		}
 	}

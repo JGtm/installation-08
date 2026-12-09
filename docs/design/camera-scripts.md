@@ -181,6 +181,12 @@ feature (a player leaving the film's motion to pose) is a separate plan that bui
   `window` to 400. `smooth` (document ms, 0 to 2000, default 250) is the half-width of the
   centered Gaussian average of the feet (decision 3); 0 reads the raw sample. The heading of a
   `heading` offset keeps its own `window`.
+- `{ at: "object", object, offset? }` (2026-11-27): a film object's center at `t`, plus `offset`
+  (game axes). `object` is `{ kind: "player", xuid }`, `{ kind: "projectile", index, by? }` (the
+  flight `projectiles[index]`: on its thrower `by` before launch, along the flight, at its end
+  after), `{ kind: "ball" }`, `{ kind: "flag", team }`, `{ kind: "bomb" }` or
+  `{ kind: "vehicle", index }`, resolved as the scene draws them (`ReplayScene3d.objectCenter`,
+  `ScriptSubjects.objectAt`); an object the scene cannot place resolves to nothing.
 - `fov` (optional, 10 to 150), `roll` (optional, degrees, positive turns the frame clockwise),
   `ease` (optional, default `smooth`; the first key's `ease` is ignored).
 - `aperture` (optional, per key): the lens's f-number, 0.7 to 32 (1.4 is very shallow, 8 is
@@ -399,10 +405,80 @@ view selector at the top left.
     player, the captured world position is converted into that player's offset at this frame.
   - Look: Orbit point (the free camera's target, as a world point), or <player> (with the captured
     target converted into an offset from that player's feet).
+- **Event shot** (2026-11-27): with the orbit camera on an event the event finder framed (the
+  camera mode Orbit, added beside Free for viewing; a playing script still drives Free), it
+  writes three keys: the orbit's current place and that place turned 30 degrees to either side
+  about the vertical, at the orbit's reach or in front of the first wall, decor or glass between,
+  1.5 s before the event, at it, and 1.5 s after (`camera-script/eventShot.ts`). The first key
+  is a cut when the script has an earlier key, so each event is its own shot. The keys ride the
+  film object the orbit turns around (`eventFinder.objectOf`: a grenade's or a projectile's
+  flight, the Oddball, a flag, the bomb, a vehicle, a kill's victim, a player's own act): a player
+  through player points, any other object through `object` points; an event of a place (a zone,
+  a placed item) gives world points looking at it. A script with a clock is refused (the keys are
+  on film time). Add key also captures in Orbit.
 - **Key list**: time (match clock), a summary of the anchors, an ease picker, fov and roll
   fields, Go to (seeks to the key's frame through the page's scrub path, `onScrub`, and pauses),
   Set from camera (recaptures this key's pose), and Delete.
 - Unsaved edits are marked on the Save button. Leaving the match with unsaved edits asks once.
+
+## Format version 2: player segments
+
+A top-level `povs` list, sorted, non-overlapping, at most 256 entries:
+
+```json
+{ "version": 2, "povs": [{ "from": 41200, "to": 47800, "xuid": "2533...", "mode": "fp" }] }
+```
+
+- `from`, `to`: script ms, `to > from`, at least 1000 ms long (a shot shorter than that is a
+  flash, not a cut). `mode`: `fp` or `tp`.
+- A segment's edges are cuts. Inside a segment the scene runs in that mode on that player, with
+  everything that implies (fp rig, red reticle, first-person body hiding, the player's HUD level).
+  Outside every segment the script drives the free camera exactly as in version 1.
+- Keys inside a segment are refused by validation. Free-camera runs on either side of a segment
+  are separate runs (the spline does not cross a segment), as across a `cut`.
+- The clock runs through a segment: slow motion in first person works, because the fp rig already
+  renders fractional frames.
+- The script's `look`, `outlines`, `shockLook` and `deathHoldMs` hold through a segment; the
+  script owns the whole output while it plays. `lights` and the lens (`aperture`, `focus`, `near`,
+  `weight`) are free-camera only and do not apply inside a segment.
+- Version 1 scripts are unchanged; a version 1 script with `povs` is refused.
+
+### Editing operations (pure, `scene3d/cameraScriptPovs.ts`)
+
+Mirrors the key-list operations in `camera-script/cameraScriptModel.ts`: every edit builds a
+candidate script and revalidates it through `parseCameraScript`, so an edit that would break the
+format is returned as an error and the input script is left unchanged.
+
+- `addPov(script, at, xuid, mode, options?)`: adds a segment from `at` to the next segment's
+  start, else `at + 5000` ms, capped at `options.filmEndMs` when given; refuses a span shorter
+  than `CAMERA_SCRIPT_POV_MIN_MS`. The span is never shortened just to dodge a key: a key the new
+  segment would cover is moved just outside it (closer keys before `from`, farther ones after
+  `to`, keeping their relative order) or dropped, per `options.keysInside` (`'move'`, the
+  default, or `'drop'`). Adding a segment to a version 1 script makes it version 2.
+- `keysInside(script, from, to)`: the number of keys with `t` strictly inside `(from, to)`, used
+  to decide whether a segment add needs the move/drop choice before it is applied.
+- `retimePov(script, index, edge, at)`: moves one edge (`'from'` or `'to'`) of the segment at
+  `index`, re-sorts the segments by `from`, and revalidates.
+- `setPovMode(script, index, mode)`, `setPovPlayer(script, index, xuid)`,
+  `removePov(script, index)`: switch fp/tp, re-point at another player, or remove a segment.
+
+### Panel controls (`camera-script/CameraScriptPanel.tsx`, "Player segments")
+
+A list beside the key list, one row per segment: the player's name, an fp/tp select, a player
+picker, "From"/"To" times each with a "Set to playhead" button (the panel's own script-time
+cursor, `editor.playheadMs()`), and Delete.
+
+- **Add 1st person** / **Add 3rd person**: adds a segment at the playhead on the player picked in
+  a select above the list (defaulting to the operator's followed player). The panel pre-checks
+  `keysInside` before adding: with none, it adds immediately; with some, it shows an inline choice
+  ("N keys inside: move them out / drop them / cancel", `editor.pendingPov`) instead of a
+  `window.confirm` or any other browser dialog, and the chosen action runs through `addPov`'s
+  `keysInside` option.
+- Each row's edits go straight through `retimePov`/`setPovMode`/`setPovPlayer`/`removePov`; an
+  edit `parseCameraScript` would refuse (an overlap, a span under 1000 ms) surfaces in the
+  panel's error line and leaves the script unchanged, same as a key edit.
+- "Key from map camera" (cutting a hand-written script to a placed map camera) is a separate
+  unit and is not built here.
 
 ## Export additions
 

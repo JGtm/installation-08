@@ -26,9 +26,21 @@ export interface FirstPersonFrameEvents {
   slides: readonly SprintInterval[]
   crouches: readonly SprintInterval[]
   jumps: readonly SprintInterval[]
+  /** Falls with no jump (walking off a ledge): airborne from t0 to t1, landing at t1 + 1, as a jump. */
+  falls: readonly SprintInterval[]
   climbs: readonly SprintInterval[]
   /** Uses that play a game clip (carried equipment, grapple, thruster), sorted by frame. */
   usages: readonly UseShot[]
+  /** The equipment family the life carries at `frame` (`ActionScene3d.carriedFamily`), null or absent when none. */
+  carried?: string | null
+  /**
+   * How much the player walks or runs (0..1, the body's idle-to-moving blend), the body's stride
+   * phase (cycles), and `rel`: the move direction relative to aim (degrees, + = left, 0 = front,
+   * same convention as the third-person body's directional blend, `clipSelect3d.Gait.rel`),
+   * which picks the `moving` overlay's strafe-left/right variant (`movingClip`). Optional and
+   * defaulting to 0 (front) so older callers and fixtures keep working.
+   */
+  gait: { weight: number; phase: number; rel?: number }
   frame: number
   fps: number
   reloadValid: (since: number, frame: number) => boolean
@@ -40,10 +52,27 @@ export interface FirstPersonPose {
   fire: FirstPersonClip | null
   fireTime: number
   fireWeight: number
+  /**
+   * The rig's `moving` overlay (variant 0, the front/back gun sway on a walk or run), added on
+   * top of everything else, weighted by how aligned the move is with front/back (`movingBlend`).
+   */
+  move: FirstPersonClip | null
+  moveTime: number
+  moveWeight: number
+  /**
+   * The `moving` overlay's strafe variant (1 = left, 2 = right, `STRAFE_VARIANT`), blended in
+   * alongside `move` rather than switching discretely: weighted by how aligned the move is with
+   * pure left/right (`movingBlend`), so a diagonal move plays both overlays at partial weight and
+   * a turn through the angle crossfades instead of popping.
+   */
+  moveSide: FirstPersonClip | null
+  moveSideTime: number
+  moveSideWeight: number
 }
 
 export function newFirstPersonPose(): FirstPersonPose {
-  return { base: null, baseTime: 0, baseWeight: 0, fire: null, fireTime: 0, fireWeight: 0 }
+  return { base: null, baseTime: 0, baseWeight: 0, fire: null, fireTime: 0, fireWeight: 0,
+    move: null, moveTime: 0, moveWeight: 0, moveSide: null, moveSideTime: 0, moveSideWeight: 0 }
 }
 
 /** lastAtOrBefore: the last entry of `list` at or before `frame`, or -Infinity if none. */
@@ -71,7 +100,62 @@ interface RigClips {
   slideEnter: FirstPersonClip | null
   slideLoop: FirstPersonClip | null
   slideExit: FirstPersonClip | null
+  /** The `moving` overlay's variants (the rigs carry 3); which one the game plays is not decoded. */
+  moving: readonly (FirstPersonClip | null)[]
 }
+
+/**
+ * STRAFE_VARIANT: which of the rig's 3 `moving` overlay variants is the game's own left-strafe
+ * sample vs its right-strafe sample. INFERRED: the graph's own blend-space parameter for this
+ * node is not decoded (`docs/TODO.md`, "first-person movement audit"), so this is taken from the
+ * `evade_left`/`evade_right` and `dive_left`/`dive_right` pairs in `animations_noms.go`, which
+ * always name left before right — not confirmed against the rig's own geometry (no running app
+ * this speed round to sample the weapon's lean). A single named place to flip if the lead sees it
+ * reversed on screen (swap the two values).
+ */
+const STRAFE_VARIANT = { left: 1, right: 2 } as const
+
+interface MovingBlend {
+  /** Variant 0 (front/back), weighted by how aligned the move is with front/back. */
+  front: FirstPersonClip | null
+  frontWeight: number
+  /** Variant 1 or 2 (the strafe sample on the move's side), weighted by how aligned with left/right. */
+  side: FirstPersonClip | null
+  sideWeight: number
+}
+
+/**
+ * movingBlend: the `moving` overlay's two concurrent weights for this frame's move direction
+ * `rel` (degrees, + = left, 0 = front; `FirstPersonFrameEvents.gait.rel`) — smooth in `rel`, so a
+ * turning strafe crossfades instead of popping between variants at a hard angle. `frontWeight` =
+ * |cos(rel)| (1 at front/back, 0 at pure left/right); `sideWeight` = |sin(rel)| (0 at front/back,
+ * 1 at pure left/right), on the `STRAFE_VARIANT` matching the sign of `rel`. Both are additive
+ * overlay weights (not a normalized pair): at a diagonal both play at partial weight, the same
+ * way a single-variant forward sway already did at partial weight against other stances
+ * (`stanceWindow`). No back variant is exported, so moving backward (`rel` near +-180) still
+ * takes only `front` (variant 0), same as before this blend existed.
+ * `window.__it3dMoveVariant` still overrides every frame (both weights go to 1 on that variant
+ * alone), for comparing variants on screen.
+ */
+function movingBlend(clips: RigClips, rel: number, out: MovingBlend): MovingBlend {
+  const want = typeof window !== 'undefined' ? (window as { __it3dMoveVariant?: unknown }).__it3dMoveVariant : undefined
+  if (typeof want === 'number') {
+    out.front = clips.moving[want] ?? clips.moving[0] ?? null
+    out.frontWeight = 1
+    out.side = null
+    out.sideWeight = 0
+    return out
+  }
+  const rad = (rel * Math.PI) / 180
+  out.front = clips.moving[0] ?? null
+  out.frontWeight = Math.abs(Math.cos(rad))
+  const variant = Math.sin(rad) >= 0 ? STRAFE_VARIANT.left : STRAFE_VARIANT.right
+  out.side = clips.moving[variant] ?? null
+  out.sideWeight = out.side ? Math.abs(Math.sin(rad)) : 0
+  return out
+}
+
+const SCRATCH_MOVING_BLEND: MovingBlend = { front: null, frontWeight: 0, side: null, sideWeight: 0 }
 
 const clipsByRig = new WeakMap<FirstPersonRig, RigClips>()
 
@@ -95,7 +179,8 @@ function clipsForRig(rig: FirstPersonRig) {
       sprintAir: clipOfRig(rig, 'sprint_loop_airborne'), crouch: clipOfRig(rig, 'crouch'),
       jump: clipOfRig(rig, 'jump'), landSoft: clipOfRig(rig, 'land_soft'),
       landHard: clipOfRig(rig, 'land_hard'), climb: clipOfRig(rig, 'clamber'),
-      slideEnter: clipOfRig(rig, 'slide_enter'), slideLoop: clipOfRig(rig, 'slide_loop'), slideExit: clipOfRig(rig, 'slide_exit') }
+      slideEnter: clipOfRig(rig, 'slide_enter'), slideLoop: clipOfRig(rig, 'slide_loop'), slideExit: clipOfRig(rig, 'slide_exit'),
+      moving: [0, 1, 2].map((v) => clipOfRig(rig, 'moving', v)) }
     clipsByRig.set(rig, clips)
   }
   return clips
@@ -193,17 +278,16 @@ export function weaponSwitchPhase(
 
 /** Slide: entry (if there is a clip) at the start of the interval, loop until the end of the
  *  interval, exit (if there is a clip) after the interval, for its own duration. Weight 1 at
- *  phase boundaries; a 0.15 s fade only right at the start with no entry, and right at the end
- *  with no exit. */
+ *  phase boundaries; a 0.15 s fade in with no entry, and a 0.15 s fade out after the interval
+ *  with no exit (`stanceWindow`). */
 function slidePhase(clips: RigClips, slide: SprintInterval | undefined, frame: number, fps: number): { clip: FirstPersonClip; time: number; weight: number } | null {
   const loop = clips.slideLoop
   if (!slide || !loop || loop.durationSeconds <= 0 || frame < slide.t0) return null
   const startTime = (frame - slide.t0) / fps
   const enter = clips.slideEnter
   if (enter && startTime < enter.durationSeconds) return { clip: enter, time: startTime, weight: 1 }
-  if (frame <= slide.t1) {
-    const exit = clips.slideExit
-    const weight = Math.min(enter ? 1 : startTime / 0.15, enter || exit ? 1 : (slide.t1 - frame) / fps / 0.15)
+  if (frame <= slide.t1 || (!clips.slideExit && (frame - slide.t1) / fps < 0.15)) {
+    const weight = stanceWindow(slide.t0, slide.t1, frame, fps, !!enter, !!clips.slideExit)
     return { clip: loop, time: (startTime - (enter?.durationSeconds ?? 0)) % loop.durationSeconds, weight }
   }
   const exit = clips.slideExit
@@ -216,12 +300,35 @@ type Movement = { clip: FirstPersonClip; time: number; weight: number }
 
 /** A fall longer than one second uses the hard landing. */
 const HARD_LANDING_FALL_DURATION = 1
+/** A slide starting up to this long (s) after touching down still counts as the drop slide's. */
+const LANDING_SLIDE_GRACE = 0.1
 
-function loopMotion(clip: FirstPersonClip | null, interval: SprintInterval | undefined, e: FirstPersonFrameEvents): Movement | null {
-  if (!clip || !interval || e.frame > interval.t1 || clip.durationSeconds <= 0) return null
+/** airborne: in the air at this frame, after a jump or off a ledge. */
+function airborne(e: FirstPersonFrameEvents): boolean {
+  const inside = (s: SprintInterval) => s.t0 <= e.frame && e.frame <= s.t1
+  return e.jumps.some(inside) || e.falls.some(inside)
+}
+
+function loopMotion(clip: FirstPersonClip | null, interval: SprintInterval | undefined, e: FirstPersonFrameEvents, tail = 0): Movement | null {
+  if (!clip || !interval || e.frame > interval.t1 + tail * e.fps || clip.durationSeconds <= 0) return null
   const time = (e.frame - interval.t0) / e.fps
   return { clip, time: clip.frameCount <= 2 ? 0 : time % clip.durationSeconds,
     weight: Math.min(1, time / 0.15, (interval.t1 - e.frame) / e.fps / 0.15) }
+}
+
+/**
+ * stanceWindow: the weight of a stance that blends INTO and OUT OF locomotion (sprint, slide):
+ * fades in over 0.15 s from `t0`, fades out over 0.15 s starting at the interval's end `t1`
+ * (the stance-exit blend). An interval shorter than the fade is scaled to peak at full weight,
+ * so a short sprint shows. `heldIn`/`heldOut` keep each side at full weight when that phase's
+ * clip performs the blend.
+ */
+function stanceWindow(t0: number, t1: number, frame: number, fps: number, heldIn: boolean, heldOut: boolean): number {
+  const fade = 0.15
+  const w = Math.min(heldIn ? 1 : Math.min(1, (frame - t0) / (fade * fps)), heldOut ? 1 : Math.max(0, 1 - (frame - t1) / (fade * fps)))
+  const dur = (t1 - t0) / fps
+  const peak = heldIn ? 1 : heldOut ? Math.min(1, dur / fade) : Math.min(1, (dur + fade) / (2 * fade))
+  return w / peak
 }
 
 function once(clip: FirstPersonClip | null, time: number): Movement | null {
@@ -232,7 +339,11 @@ function once(clip: FirstPersonClip | null, time: number): Movement | null {
 /** The phases depend only on the sprint's bounds and the current frame. */
 function sprintPhase(clips: RigClips, sprint: SprintInterval | undefined, e: FirstPersonFrameEvents, inAir: boolean): Movement | null {
   const loop = inAir ? clips.sprintAir ?? clips.sprint : clips.sprint
-  if (!sprint || (!clips.sprintEnter && !clips.sprintExit)) return loopMotion(loop, sprint, e)
+  if (!sprint || (!clips.sprintEnter && !clips.sprintExit)) {
+    if (!sprint) return null
+    const m = loopMotion(loop, sprint, e, 0.15)
+    return m && { ...m, weight: stanceWindow(sprint.t0, sprint.t1, e.frame, e.fps, false, false) }
+  }
   const start = (e.frame - sprint.t0) / e.fps
   const end = (sprint.t1 + 1 - sprint.t0) / e.fps
   const enter = clips.sprintEnter, exit = clips.sprintExit
@@ -245,9 +356,9 @@ function sprintPhase(clips: RigClips, sprint: SprintInterval | undefined, e: Fir
     const time = sinceEnd
     return { clip: exit, time, weight: Math.min(1, short ? time / 0.15 : 1, (exit.durationSeconds - time) / 0.15) }
   }
-  if (!loop || loop.durationSeconds <= 0 || start >= end) return null
+  if (!loop || loop.durationSeconds <= 0 || start >= end + (exit ? 0 : 0.15)) return null
   const time = loop.frameCount <= 2 ? 0 : Math.max(0, start - (enter?.durationSeconds ?? 0)) % loop.durationSeconds
-  const weight = Math.min(1, enter ? 1 : start / 0.15, exit ? 1 : Math.max(0, (sprint.t1 - e.frame) / e.fps / 0.15))
+  const weight = stanceWindow(sprint.t0, sprint.t1, e.frame, e.fps, !!enter, !!exit)
   return { clip: loop, time, weight }
 }
 function movement(clips: RigClips, e: FirstPersonFrameEvents): Movement | null {
@@ -256,16 +367,20 @@ function movement(clips: RigClips, e: FirstPersonFrameEvents): Movement | null {
   const climb = e.climbs.findLast((s) => s.t0 <= e.frame)
   const crouch = e.crouches.findLast((s) => s.t0 <= e.frame)
   const sprint = e.sprints.findLast((s) => s.t0 <= e.frame)
+  const fall = e.falls.findLast((s) => s.t0 <= e.frame)
   let choice = slide && e.frame <= slide.t1 ? null : loopMotion(clips.crouch, crouch, e)
-  const inAir = jump && e.frame <= jump.t1
-  choice = sprintPhase(clips, sprint, e, !!inAir) ?? choice
+  const inAir = airborne(e)
+  choice = sprintPhase(clips, sprint, e, inAir) ?? choice
   choice = slidePhase(clips, slide, e.frame, e.fps) ?? choice
-  if (jump) {
-    const sinceJump = (e.frame - jump.t0) / e.fps
-    const sinceLand = (e.frame - (jump.t1 + 1)) / e.fps
-    const landing = (jump.t1 + 1 - jump.t0) / e.fps > HARD_LANDING_FALL_DURATION ? clips.landHard : clips.landSoft
-    choice = once(clips.jump, sinceJump) ?? choice
-    choice = once(landing, sinceLand) ?? choice
+  // The latest of the jump and the fall lands; a jump plays its takeoff, a fall has none.
+  const air = jump && (!fall || jump.t0 >= fall.t0) ? jump : fall
+  if (air) {
+    // A slide started in the air (a drop slide) carries the landing: no takeoff or landing clip
+    // over it once it has begun.
+    const slid = !!slide && slide.t0 >= air.t0 && slide.t0 <= air.t1 + 1 + LANDING_SLIDE_GRACE * e.fps
+    if (air === jump && !(slid && e.frame >= slide.t0)) choice = once(clips.jump, (e.frame - jump.t0) / e.fps) ?? choice
+    const landing = (air.t1 + 1 - air.t0) / e.fps > HARD_LANDING_FALL_DURATION ? clips.landHard : clips.landSoft
+    if (!slid) choice = once(landing, (e.frame - (air.t1 + 1)) / e.fps) ?? choice
   }
   if (climb && e.frame <= climb.t1) choice = once(clips.climb, (e.frame - climb.t0) / e.fps) ?? choice
   return choice
@@ -278,6 +393,12 @@ export function firstPersonPose(rig: FirstPersonRig, e: FirstPersonFrameEvents, 
   pose.fire = null
   pose.fireTime = 0
   pose.fireWeight = 0
+  pose.move = null
+  pose.moveTime = 0
+  pose.moveWeight = 0
+  pose.moveSide = null
+  pose.moveSideTime = 0
+  pose.moveSideWeight = 0
   if (e.fps <= 0) return pose
   // A shot or reload from before the last weapon change belongs to the holstered weapon:
   // it doesn't play on the rig of the one that's arriving.
@@ -294,6 +415,30 @@ export function firstPersonPose(rig: FirstPersonRig, e: FirstPersonFrameEvents, 
     pose.base = moving.clip
     pose.baseTime = moving.time
     pose.baseWeight = moving.weight
+  }
+  // The walk/run sway: the rig's `moving` overlay at the body's stride phase, on the ground and
+  // outside the stances that bring their own clip (sprint, slide, jump and landing, clamber),
+  // which it gives way to at their weight. Front/back and left/right play concurrently at their
+  // own smooth weight (`movingBlend`), not a hard switch between variants.
+  const blend = movingBlend(clips, e.gait.rel ?? 0, SCRATCH_MOVING_BLEND)
+  if (e.gait.weight > 0) {
+    const own = moving ?? movement(clips, e)
+    const crouched = own?.clip === clips.crouch
+    const taken = own && !crouched ? own.weight : 0
+    const weight = airborne(e) ? 0 : e.gait.weight * (1 - taken)
+    if (weight > 0) {
+      const phaseTime = (phase: number, duration: number) => (((phase % 1) + 1) % 1) * duration
+      if (blend.front && blend.front.durationSeconds > 0 && blend.frontWeight > 0) {
+        pose.move = blend.front
+        pose.moveTime = phaseTime(e.gait.phase, blend.front.durationSeconds)
+        pose.moveWeight = weight * blend.frontWeight
+      }
+      if (blend.side && blend.side.durationSeconds > 0 && blend.sideWeight > 0) {
+        pose.moveSide = blend.side
+        pose.moveSideTime = phaseTime(e.gait.phase, blend.side.durationSeconds)
+        pose.moveSideWeight = weight * blend.sideWeight
+      }
+    }
   }
   const phase = weaponSwitchPhase(rig, e.weaponSwitches, e.frame, e.fps)
   if (phase) {

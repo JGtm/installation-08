@@ -5,17 +5,16 @@
 package endmatchvoice
 
 import (
-	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
-// TestBuildFromTheInstalledGame extracts end_defeat_voice_en_01 from the installed game: it is
-// found, is a real Ogg file, and lands within the candidate's tolerance of its target duration.
+// TestBuildFromTheInstalledGame — with Candidates empty (end_defeat_voice_en_01, this package's
+// only candidate, now comes from internal/eventsounds by direct id), a build against the
+// installed game writes nothing and reports nothing missing: this duration-guess path is kept
+// idle, not broken, for a future stem no direct id is found for.
 func TestBuildFromTheInstalledGame(t *testing.T) {
 	root, err := himap.DeployRoot()
 	if err != nil {
@@ -26,15 +25,7 @@ func TestBuildFromTheInstalledGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	take, ok := res.Manifest.Sounds["end_defeat_voice_en_01"]
-	if !ok {
-		t.Fatalf("end_defeat_voice_en_01 missing: %v", res.Missing)
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, take.File))
-	if err != nil || !bytes.HasPrefix(raw, []byte("OggS")) {
-		t.Fatalf("%+v is not an Ogg file (%v)", take, err)
-	}
-	if d := take.DurationMs - 1094; d < -15 || d > 15 {
-		t.Errorf("duration %dms, want within 15ms of 1094", take.DurationMs)
+	if res.Files != 0 || len(res.Missing) != 0 || len(res.Manifest.Sounds) != 0 {
+		t.Fatalf("files %d missing %v sounds %v, want all empty (Candidates is empty)", res.Files, res.Missing, res.Manifest.Sounds)
 	}
 }

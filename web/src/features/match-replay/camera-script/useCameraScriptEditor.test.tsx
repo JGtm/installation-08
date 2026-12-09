@@ -26,6 +26,7 @@ import type { CameraScript } from '../scene3d/cameraScript3d'
 import { frameToMs } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 
+
 vi.mock('./cameraScriptApi', () => ({
   listCameraScripts: vi.fn(),
   fetchCameraScript: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock('./cameraScriptApi', () => ({
   listPoses: vi.fn(),
 }))
 
-const DOC: ReplayDocumentReady = { frameIntervalMs: 100 } as ReplayDocumentReady
+const DOC: ReplayDocumentReady = { frameCount: 100, frameIntervalMs: 100 } as ReplayDocumentReady
 
 /** A two-key clock-less script: script time is document time, length 1000 ms. */
 const SCRIPT: CameraScript = {
@@ -81,6 +82,8 @@ function fakeHost(): CameraScriptHost {
     setScriptTime: () => undefined,
     capture: () => ({ position: [1, 2, 3], target: [4, 5, 6], verticalFov: 45 }),
     subjectAt: (xuid: string) => (xuid === 'p' ? { x: 10, y: 0, z: 0, h: 90 } : null),
+    players: () => ['p'],
+    withSightCast: () => null,
     frameMs: 1000 / 30,
   }
 }
@@ -169,7 +172,8 @@ it('addKey is a no-op with an error when the camera mode is not free', () => {
   act(() => result.current.addKey())
 
   expect(result.current.script?.keys).toHaveLength(0)
-  expect(result.current.error).toMatch(/free flight/)
+  // Orbit captures too since c403d284: the message names both modes.
+  expect(result.current.error).toMatch(/Free or Orbit/)
 })
 
 it('a player anchor whose subject is in the film anchors to the player; a missing one falls back to the world with a notice', () => {

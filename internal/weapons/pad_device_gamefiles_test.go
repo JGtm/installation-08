@@ -162,6 +162,156 @@ func TestPadDeviceMaterialsFromGame(t *testing.T) {
 	}
 }
 
+// TestRackDeviceFromGame pins the weapon rack's driven light (objectGlow3d OBJECT_INPUTS 6253cfc0):
+// the rack's Forge object 6253cfc0 names its kit foki 2497072f, whose device mach 600ee7cb exports
+// the lit material's input 4a2c3a6a with no import and a default of 1, the dispenser's way.
+func TestRackDeviceFromGame(t *testing.T) {
+	geo, _ := padIndexes(t)
+	ref := func(id uint32, group string) uint32 {
+		raw, err := geo.Extract(id)
+		if err != nil {
+			t.Fatalf("%08x: %v", id, err)
+		}
+		for o := 0; o+16 <= len(raw); o += 4 {
+			r := binary.LittleEndian.Uint32(raw[o:])
+			if string([]byte{raw[o+15], raw[o+14], raw[o+13], raw[o+12]}) != group || r == 0xffffffff {
+				continue
+			}
+			if g, _, ok := geo.Lookup(r); ok && g == group {
+				return r
+			}
+		}
+		return 0
+	}
+	if kit := ref(0x6253cfc0, "foki"); kit != 0x2497072f {
+		t.Fatalf("rack kit %08x, want 2497072f", kit)
+	}
+	device := ref(0x2497072f, "mach")
+	if device != 0x600ee7cb {
+		t.Fatalf("rack device %08x, want 600ee7cb", device)
+	}
+	raw, err := geo.Extract(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	functions, err := weaponicons.ReadObjectFunctions(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range functions {
+		if f.Export == 0x4a2c3a6a {
+			found = true
+			if f.Import != 0 || f.Default != 1 {
+				t.Errorf("rack device input 4a2c3a6a: import %08x default %v", f.Import, f.Default)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("rack device exports no 4a2c3a6a: %+v", functions)
+	}
+}
+
+// TestPadKindsFromGame pins padKinds: each kit references exactly one effect, the table's; the
+// grenade dispenser's device drives its lit materials' input the equipment pad's way (no import,
+// default 1); and the cone's outer glow (efge 507d2751 generator 1) reads its one constant color.
+func TestPadKindsFromGame(t *testing.T) {
+	geo, mats := padIndexes(t)
+	for _, k := range padKinds {
+		raw, err := geo.Extract(k.kit)
+		if err != nil {
+			t.Fatalf("kit %08x: %v", k.kit, err)
+		}
+		var effects []uint32
+		seen := map[uint32]bool{}
+		for o := 0; o+16 <= len(raw); o += 4 {
+			id := binary.LittleEndian.Uint32(raw[o:])
+			if string([]byte{raw[o+15], raw[o+14], raw[o+13], raw[o+12]}) != "effe" || id == 0xffffffff || seen[id] {
+				continue
+			}
+			seen[id] = true
+			if _, err := geo.Extract(id); err != nil {
+				t.Logf("kit %08x: effe %08x at +%x not in the scope (%v)", k.kit, id, o, err)
+				continue
+			}
+			t.Logf("kit %08x: effe %08x at +%x", k.kit, id, o)
+			effects = append(effects, id)
+		}
+		if k.weaponPad != "" {
+			// The weapon pad's kit holds five effects (pad_glow.go); its glow is one of them.
+			found := false
+			for _, id := range effects {
+				found = found || id == k.effect
+			}
+			if !found {
+				t.Errorf("kit %08x effects %08x, want one of them %08x", k.kit, effects, k.effect)
+			}
+			continue
+		}
+		if len(effects) != 1 || effects[0] != k.effect {
+			t.Errorf("kit %08x effects %08x, want [%08x]", k.kit, effects, k.effect)
+		}
+	}
+	raw, err := geo.Extract(0xf6ff874b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	functions, err := weaponicons.ReadObjectFunctions(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(functions) == 0 || functions[0].Export != 0x4a2c3a6a || functions[0].Import != 0 || functions[0].Default != 1 {
+		t.Errorf("grenade dispenser functions %+v", functions)
+	}
+	table, missing := himap.LitMateriaux(mats, geo, []uint32{0xe3d7a05b, 0x876b85dc})
+	if missing != 0 {
+		t.Fatalf("%d materials unreadable", missing)
+	}
+	for _, id := range []uint32{0xe3d7a05b, 0x876b85dc} {
+		e := table[id].Emissif
+		if e == nil || len(e.Objets) != 1 || e.Objets[0].Entree != 0x4a2c3a6a {
+			t.Errorf("material %08x object mapping %+v", id, e)
+		}
+	}
+	gameRoot, err := himap.DeployRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := himap.OuvreArsenal(gameRoot, filepath.Join(gameRoot, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	gen, err := a.TagGenerateur(0x507d2751)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vols, err := readLightVolumes(gen)
+	if err != nil || len(vols) != 2 {
+		t.Fatalf("507d2751 volumes %d: %v", len(vols), err)
+	}
+	want := [3]float32{0.13843165, 0.3467041, 0.41788515}
+	if c := vols[1].ProfileColor; c.From != want || c.To != want || c.Constant == nil || *c.Constant != 0 {
+		t.Errorf("outer glow color %+v", c)
+	}
+	for _, id := range []uint32{0x48e03d70, 0x507d2751} {
+		gen, err := a.TagGenerateur(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vols, err := readLightVolumes(gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Every cone volume takes a quarter of the view's exposure and fades over one unit.
+		for i, v := range vols {
+			if !v.ManualExposure || v.ExposureAmount != 0.25 || v.DepthFadeRange != 1 || v.DepthFadeInvert {
+				t.Errorf("%08x volume %d: manualExposure %v exposureAmount %v depthFadeRange %v invert %v", id, i, v.ManualExposure, v.ExposureAmount, v.DepthFadeRange, v.DepthFadeInvert)
+			}
+		}
+	}
+}
+
 func TestPadCheapLightsFromGame(t *testing.T) {
 	geo, _ := padIndexes(t)
 	// Both cheap lights use the same periodic intensity and constant far attenuation.

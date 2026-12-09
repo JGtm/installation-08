@@ -73,11 +73,11 @@ export interface WeaponsReading {
 
 /**
  * familyKey — the CANONICAL FORM of a weapon family (`0x%08X`), the one of `loadouts[].w` and
- * the keys of `weaponLabels`. SECOND COPY of `weaponLabelKeyOf`'s rule
- * (`features/match-replay/layers/useReplayWeaponPads.ts`): `lib/` never depends on
- * `features/`. A third copy gets centralized, with its guardrail (repo rule no. 6).
+ * the keys of `weaponLabels`; anything else (an equipment family's slug) comes back as is. The one
+ * copy of the rule: `weaponLabelKeyOf` (`features/match-replay/layers/useReplayWeaponPads.ts`)
+ * and the pickup prompt (`model/pickupPrompt.ts`) call it (`lib/` never depends on `features/`).
  */
-function familyKey(w: string): string {
+export function familyKey(w: string): string {
   const hex = w.startsWith('0x') || w.startsWith('0X') ? w.slice(2) : w
   if (!/^[0-9a-fA-F]{1,8}$/.test(hex)) return w
   return `0x${hex.toUpperCase().padStart(8, '0')}`

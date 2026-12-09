@@ -76,6 +76,7 @@ export function buildShotImpactFx(doc: ReplayDocumentReady): GrenadeRestFx[] {
       rest: !!pr.rest,
       seed: explosionSeedOf(pr.detoT),
       tint: impact.tint,
+      ...(shot.w ? { weapon: shot.w } : {}),
       impactStem: impact.impactStem,
       id: `detonation/projectile/${pi}`,
     })

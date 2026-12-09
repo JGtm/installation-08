@@ -13,10 +13,18 @@ import { toReplayKills } from '../model/killFeedLogic'
 import { prepareCallouts } from '../model/mapCallouts'
 import { testReplayDoc } from '../test/testDoc'
 import { SHIELD_CHASE_INK, SHIELD_QUAD_URL } from '../model/shieldHud'
-import { SHIELD_BLOOM_BLUR } from '../model/shieldBloom'
 import { teamEmblemUrl } from '../model/teamEmblem'
-import { SCORE_METER_URL } from '../ui/scoreMeter'
-import { createExportHud } from './exportHud'
+import { paintScoreBarScreen } from '../ui/ScoreBar3d'
+import { paintWarpedCpu } from '../ui/hudWarpPaint'
+import { createExportHud, WATCHED_NAME_TOP_SHARE } from './exportHud'
+import { exportShieldScreen } from './exportShieldScreen'
+import { persistPreference } from '../settings/replayPreferences'
+import { KILL_FEED_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
+
+// The shield screen's own paint is the live HUD's (exportShieldScreen): here only its call is checked.
+vi.mock('./exportShieldScreen', () => ({ exportShieldScreen: vi.fn(), compositeCoverLight: vi.fn() }))
+// The score bar's own paint is the live HUD's (ScoreBar3d, tested there): here only its call is checked.
+vi.mock('../ui/ScoreBar3d', async (importOriginal) => ({ ...(await importOriginal<typeof import('../ui/ScoreBar3d')>()), paintScoreBarScreen: vi.fn() }))
 
 it('draws the requested player HUD without inventing an unknown player state', async () => {
   const doc = testReplayDoc()
@@ -26,8 +34,10 @@ it('draws the requested player HUD without inventing an unknown player state', a
   } as unknown as CanvasRenderingContext2D
   const paint = await createExportHud(doc, 'unknown', [], null, null, 'en')
   paint(ctx, { width: 960, height: 540 }, 0)
-  expect(ctx.save).toHaveBeenCalledOnce()
-  expect(ctx.restore).toHaveBeenCalledOnce()
+  // The HUD's own save, the score bar's (a document without a score layer shows the clock, as the
+  // app does) and the kill feed's (its text style, with no rows).
+  expect(ctx.save).toHaveBeenCalledTimes(3)
+  expect(ctx.restore).toHaveBeenCalledTimes(3)
   expect(ctx.arc).not.toHaveBeenCalled()
 })
 
@@ -151,7 +161,9 @@ function recordingCtxFull() {
   const gradientStops: { offset: number; color: string }[] = []
   const measureText = () => ({ width: 8 })
   const fillRect = (x: number, y: number, w: number, h: number) => { fillRects.push({ x, y, w, h }) }
-  const createLinearGradient = () => ({ addColorStop: (offset: number, color: string) => { gradientStops.push({ offset, color }) } })
+  // One stop list per gradient: the HUD also makes other gradients (the weapon corner's fades).
+  const gradients: { offset: number; color: string }[][] = []
+  const createLinearGradient = () => { const stops: { offset: number; color: string }[] = []; gradients.push(stops); return { addColorStop: (offset: number, color: string) => { stops.push({ offset, color }); gradientStops.push({ offset, color }) } } }
   const noop = () => {}
   const ctx = new Proxy(state, {
     get(target, prop) {
@@ -180,7 +192,9 @@ function recordingCtxFull() {
       return true
     },
   }) as unknown as CanvasRenderingContext2D
-  return { ctx, fills, fillRects, strokes, gradientStops }
+  // The shield bar's gradient: the one with a stop at its center (0.5).
+  const shieldStops = () => gradients.find((g) => g.some((s) => s.offset === 0.5)) ?? []
+  return { ctx, fills, fillRects, strokes, gradientStops, shieldStops }
 }
 
 /** A recording context: every method call and every property write, in order. */
@@ -220,73 +234,62 @@ function aimDoc(level: number, weapon = S7, key = 'hinf_s7_sniper') {
   })
 }
 
-/** A loader that "rasterizes" an overlay to an object carrying its SVG. */
-const fakeLoad = vi.fn(async (svg: string) => ({ svg }) as unknown as CanvasImageSource)
 
 describe('the first-person aim and the place label', () => {
   const VIEW_FILE = { width: 960, height: 540 }
 
   beforeEach(() => {
-    fakeLoad.mockClear()
     document.documentElement.style.setProperty('--reticle-hostile', '#ff1100')
+    document.documentElement.style.setProperty('--team-enemy', '#8b5cf6')
     document.documentElement.style.setProperty('--replay-hud-on-dark', '#eaf2f5')
   })
 
   afterEach(() => {
     document.documentElement.style.removeProperty('--reticle-hostile')
+    document.documentElement.style.removeProperty('--team-enemy')
     document.documentElement.style.removeProperty('--replay-hud-on-dark')
   })
 
-  it('S7 scoped: the S7 overlay over the whole frame, faded with the zoom, no hip reticle', async () => {
-    const hud = await createExportHud(aimDoc(1), 'A', [], null, null, 'en', { aim: true, loadSvg: fakeLoad })
+  // Every reticle is the weapon's own screen from the HUD set (gameReticleAt); without the set
+  // nothing is drawn, never a stand-in shape.
+  it('S7 scoped without the HUD set: no ADS overlay and no drawn hip reticle', async () => {
+    const hud = await createExportHud(aimDoc(1), 'A', [], null, null, 'en', { aim: true })
     const rec = callRecorder()
     hud(rec.ctx, VIEW_FILE, 50)
-    const draws = rec.named('drawImage')
-    expect(draws).toHaveLength(1)
-    expect((draws[0].args[0] as { svg: string }).svg).toContain('data-ads="s7"')
-    expect(draws[0].args.slice(1)).toEqual([0, 0, 960, 540])
-    // The S7's own reticle replaces the hip one: no arc at the center.
-    expect(rec.named('arc')).toHaveLength(0)
-  })
-
-  it('at the hip: the weapon hip reticle at the center, no overlay', async () => {
-    const hud = await createExportHud(aimDoc(0), 'A', [], null, null, 'en', { aim: true, loadSvg: fakeLoad })
-    const rec = callRecorder()
-    hud(rec.ctx, VIEW_FILE, 50)
-    expect(rec.named('drawImage')).toHaveLength(0)
-    // The S7 hip reticle is a dot ('point'): one arc at the center, over its dark halo.
-    const arcs = rec.named('arc')
-    expect(arcs).toHaveLength(2)
-    expect(arcs.every((a) => a.args[0] === 480 && a.args[1] === 270)).toBe(true)
-  })
-
-  it('smart link zoomed: the frame, its magazine count, and the hip reticle kept', async () => {
-    const hud = await createExportHud(aimDoc(1, MA40, 'hinf_ma40_ar'), 'A', [], null, null, 'en', { aim: true, loadSvg: fakeLoad })
-    const rec = callRecorder()
-    hud(rec.ctx, VIEW_FILE, 50)
-    expect((rec.named('drawImage')[0].args[0] as { svg: string }).svg).toContain('data-ads="smartLink"')
-    const u = 540 / 720
-    expect(rec.named('fillText').some((c) => c.args[0] === '04' && c.args[1] === 480 + 152 * u && c.args[2] === 270 - 119 * u)).toBe(true)
-    expect(rec.named('arc').length).toBeGreaterThan(0)
-  })
-
-  it('third person: no reticle and no overlay, nothing rasterized', async () => {
-    const hud = await createExportHud(aimDoc(1), 'A', [], null, null, 'en', { aim: false, loadSvg: fakeLoad })
-    const rec = callRecorder()
-    hud(rec.ctx, VIEW_FILE, 50)
-    expect(fakeLoad).not.toHaveBeenCalled()
     expect(rec.named('drawImage')).toHaveLength(0)
     expect(rec.named('arc')).toHaveLength(0)
   })
 
-  it('over an enemy: the hip reticle turns hostile red, and the red overlays are loaded', async () => {
+  it('at the hip without the HUD set: no stand-in reticle, no overlay', async () => {
+    const hud = await createExportHud(aimDoc(0), 'A', [], null, null, 'en', { aim: true })
+    const rec = callRecorder()
+    hud(rec.ctx, VIEW_FILE, 50)
+    expect(rec.named('drawImage')).toHaveLength(0)
+    expect(rec.named('arc')).toHaveLength(0)
+  })
+
+  it('smart link zoomed without the HUD set: no drawn frame and no stand-in reticle', async () => {
+    const hud = await createExportHud(aimDoc(1, MA40, 'hinf_ma40_ar'), 'A', [], null, null, 'en', { aim: true })
+    const rec = callRecorder()
+    hud(rec.ctx, VIEW_FILE, 50)
+    expect(rec.named('drawImage')).toHaveLength(0)
+    expect(rec.named('arc')).toHaveLength(0)
+  })
+
+  it('third person: no reticle and no overlay', async () => {
+    const hud = await createExportHud(aimDoc(1), 'A', [], null, null, 'en', { aim: false })
+    const rec = callRecorder()
+    hud(rec.ctx, VIEW_FILE, 50)
+    expect(rec.named('drawImage')).toHaveLength(0)
+    expect(rec.named('arc')).toHaveLength(0)
+  })
+
+  it('over an enemy: the on-target test is asked for the weapon in hand (its ink tints the screen, reticletintcolor)', async () => {
     const redReticle = vi.fn(() => true)
-    const hud = await createExportHud(aimDoc(0, MA40, 'hinf_ma40_ar'), 'A', [], null, null, 'en', { aim: true, loadSvg: fakeLoad, redReticle })
-    expect(fakeLoad.mock.calls.some(([svg]) => svg.includes('#ff1100'))).toBe(true)
+    const hud = await createExportHud(aimDoc(0, MA40, 'hinf_ma40_ar'), 'A', [], null, null, 'en', { aim: true, redReticle })
     const rec = callRecorder()
     hud(rec.ctx, VIEW_FILE, 50)
     expect(redReticle).toHaveBeenCalledWith(50, expect.anything(), { weaponId: MA40, zoomLevel: 0 })
-    expect(rec.sets.filter((s) => s.prop === 'strokeStyle').map((s) => s.value)).toContain('#ff1100')
   })
 
   it('the place label bottom left, in capitals, only inside a named area', async () => {
@@ -304,6 +307,29 @@ describe('the first-person aim and the place label', () => {
 })
 
 describe('createExportHud', () => {
+  it("follows the viewer's Kill feed switch, read at paint time (useReplayOverlays)", async () => {
+    const hud = await createExportHud(doc(), 'A', toReplayKills([enemyKill()], 0), null, null, 'en')
+    persistPreference(KILL_FEED_KEY, 'false')
+    const off = recordingCtx()
+    hud(off.ctx, VIEW, 100)
+    expect(off.fills).not.toContain('#ef4444')
+    persistPreference(KILL_FEED_KEY, 'true')
+    const on = recordingCtx()
+    hud(on.ctx, VIEW, 100)
+    expect(on.fills).toContain('#ef4444')
+  })
+
+  it("paints the viewpoint's team's ping lines in the feed (readPingFeed), not the other team's", async () => {
+    const pinged = { ...doc(), pings: [{ event: true, t: 90, pinger: 1, enemy: true }, { event: true, t: 92, pinger: 2, enemy: true }] } as unknown as ReturnType<typeof doc>
+    const hud = await createExportHud(pinged, 'A', [], null, null, 'en')
+    const rec = callRecorder()
+    hud(rec.ctx, VIEW, 100)
+    const texts = rec.named('fillText').map((c) => c.args[0])
+    expect(texts).toContain('Bravo')
+    expect(texts).toContain('Enemy')
+    expect(texts).not.toContain('Charlie')
+  })
+
   it('paints the kill feed with the team colors current at paint time', async () => {
     const hud = await createExportHud(doc(), 'A', toReplayKills([enemyKill()], 0), null, null, 'en')
 
@@ -320,6 +346,26 @@ describe('createExportHud', () => {
     hud(second.ctx, VIEW, 100)
     expect(second.fills).toContain('#8b5cf6')
     expect(second.fills).not.toContain('#ef4444')
+  })
+
+  describe('the watched player name, top left', () => {
+    it('paints the gamertag top left when the name is on, and not when it is off', async () => {
+      const on = await createExportHud(doc(), 'A', [], null, null, 'en', { watchedName: true })
+      const recOn = callRecorder()
+      on(recOn.ctx, VIEW, 100, true)
+      expect(recOn.named('fillText').some((c) => c.args[0] === 'ALPHA' && c.args[1] === VIEW.width * 0.03 && c.args[2] === VIEW.height * WATCHED_NAME_TOP_SHARE)).toBe(true)
+
+      const off = await createExportHud(doc(), 'A', [], null, null, 'en', { watchedName: true })
+      const recOff = callRecorder()
+      off(recOff.ctx, VIEW, 100, false)
+      expect(recOff.named('fillText').some((c) => c.args[0] === 'ALPHA' && c.args[1] === VIEW.width * 0.03)).toBe(false)
+
+      // The option off entirely (a followed-player export): the name never paints.
+      const plain = await createExportHud(doc(), 'A', [], null, null, 'en')
+      const recPlain = callRecorder()
+      plain(recPlain.ctx, VIEW, 100, true)
+      expect(recPlain.named('fillText').some((c) => c.args[0] === 'ALPHA' && c.args[1] === VIEW.width * 0.03)).toBe(false)
+    })
   })
 
   describe('shield bar', () => {
@@ -342,11 +388,12 @@ describe('createExportHud', () => {
 
     it('draws the glass bar and a center fill that drains from both ends at 50%', async () => {
       const hud = await createExportHud(shieldDoc(), 'A', [], null, null, 'en')
-      const { ctx, fillRects, gradientStops } = recordingCtxFull()
+      const { ctx, fillRects, shieldStops } = recordingCtxFull()
       hud(ctx, VIEW, 30)
       // There should be at least one fillRect (the shield fill band).
       expect(fillRects.length).toBeGreaterThan(0)
       // The gradient is bright at the center: main color at offset 0.5, deep at the ends.
+      const gradientStops = shieldStops()
       expect(gradientStops.length).toBe(3)
       expect(gradientStops[1].offset).toBe(0.5)
       expect(gradientStops[1].color).toBe('#c2e3f8')
@@ -356,10 +403,11 @@ describe('createExportHud', () => {
 
     it('turns the fill red when the shield is low', async () => {
       const hud = await createExportHud(shieldDoc(), 'A', [], null, null, 'en')
-      const { ctx, gradientStops } = recordingCtxFull()
+      const { ctx, shieldStops } = recordingCtxFull()
       // Sample at t=200 is 0.2 (< 0.25), so frame 150+ is low.
       hud(ctx, VIEW, 150)
       // The alert color is the main ink of the gradient when low: the center stop turns red.
+      const gradientStops = shieldStops()
       expect(gradientStops.length).toBe(3)
       expect(gradientStops[1].color).toBe('#ff4b3e')
     })
@@ -433,62 +481,26 @@ describe('createExportHud', () => {
       vi.restoreAllMocks()
     })
 
-    it('with the quad loaded, masks the bar to the quad: the quad image drawn with destination-in', async () => {
+    it('with the quad loaded, draws the live HUD\'s own shield screen (exportShieldScreen), not a bar of its own', async () => {
       // Both bitmaps load (jsdom never fires load on its own): the same microtask stub the
       // legacy test uses, this time with the quad among them.
-      const made: FakeQuadImage[] = []
       class FakeQuadImage {
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
         private _src = ''
-        constructor() { made.push(this) }
         get src() { return this._src }
         set src(url: string) { this._src = url; queueMicrotask(() => this.onload?.()) }
       }
       vi.stubGlobal('Image', FakeQuadImage)
-      // The offscreen canvas the quad mode composes on: a recording context (the same stub the
-      // legacy test uses for the chase bitmap's canvas; `getImageData` feeds `tintedChase`).
-      const events: { kind: 'op' | 'set'; name: string; args?: unknown[]; value?: unknown }[] = []
-      const octx = new Proxy({}, {
-        get(_t, prop) {
-          if (prop === 'createLinearGradient') return () => ({ addColorStop: () => {} })
-          if (prop === 'getImageData') return () => ({ data: new Uint8ClampedArray(940 * 64 * 4) })
-          return (...args: unknown[]) => { events.push({ kind: 'op', name: String(prop), args }); return undefined }
-        },
-        set(_t, prop, value) { events.push({ kind: 'set', name: String(prop), value }); return true },
-      }) as unknown as CanvasRenderingContext2D
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
-        tag === 'canvas' ? ({ width: 0, height: 0, getContext: () => octx } as unknown as HTMLElement) : ({} as HTMLElement))
+      vi.mocked(exportShieldScreen).mockClear()
       const hud = await createExportHud(shieldDocWithDamages(), 'A', [], null, null, 'en')
       const dropped = callRecorder()
       hud(dropped.ctx, VIEW, 100)
-      // The frame receives the offscreen canvas, at the bar's position and width with the quad's
-      // aspect (80/940), not the legacy 74/1000, made `lift` pixels taller and raised by as much
-      // for the bend (SHIELD_QUAD_BEND quad units, rounded up); then the bloom's three blurred
-      // layers over it.
-      const draws = dropped.named('drawImage')
-      expect(draws).toHaveLength(1 + SHIELD_BLOOM_BLUR.length)
-      const [, dx, dy, dw, dh] = draws[0].args as [unknown, number, number, number, number]
-      const lift = Math.ceil(10 * 360 / 940)
-      expect(dx).toBe(460)
-      expect(dy).toBeCloseTo(720 * 0.08 - lift, 12)
-      expect(dw).toBe(360)
-      expect(dh).toBe(Math.round(360 * 80 / 940) + lift)
-      // On the offscreen canvas: the chase band is additive, and the quad's alpha is applied
-      // as a mask with `destination-in`: the quad image is read into the boosted-alpha mask
-      // canvas, and that mask is drawn over the whole box right after the mask is set.
-      const quad = made.find((img) => img.src === SHIELD_QUAD_URL)
-      expect(quad).toBeDefined()
-      expect(events.some((e) => e.kind === 'op' && e.name === 'drawImage' && e.args?.[0] === quad)).toBe(true)
-      const maskSet = events.findIndex((e) => e.kind === 'set' && e.name === 'globalCompositeOperation' && e.value === 'destination-in')
-      expect(maskSet).toBeGreaterThanOrEqual(0)
-      const maskDraw = events.findIndex((e, i) => i > maskSet && e.kind === 'op' && e.name === 'drawImage')
-      expect(maskDraw).toBeGreaterThan(maskSet)
-      expect((events[maskDraw].args as unknown[])[3]).toBe(360)
-      expect(events.some((e) => e.kind === 'set' && e.name === 'globalCompositeOperation' && e.value === 'lighter')).toBe(true)
-      // The band sits at the chase's own offset in the 80-tall quad, at the bar's pixel width.
-      const u = 360 / 940
-      expect(events.some((e) => e.kind === 'op' && e.name === 'drawImage' && e.args?.[1] === 0 && Math.abs(e.args?.[2] as number - 8 * u) < 1e-9 && e.args?.[3] === 360 && Math.abs(e.args?.[4] as number - 64 * u) < 1e-9)).toBe(true)
+      expect(exportShieldScreen).toHaveBeenCalledTimes(1)
+      const [, view, frame, art] = vi.mocked(exportShieldScreen).mock.calls[0]
+      expect(view).toEqual({ w: VIEW.width, h: VIEW.height })
+      expect(frame.state).toBeDefined()
+      expect((art.quad as unknown as FakeQuadImage).src).toBe(SHIELD_QUAD_URL)
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
     })
@@ -504,7 +516,7 @@ describe('createExportHud', () => {
     })
   })
 
-  describe('team emblems at the score bars', () => {
+  describe('the score bar is the live HUD\'s own screen (ScoreBar3d)', () => {
     /** The followed player is on camp 0; the timeline names camps 0 (10) and 1 (5) of 250. */
     function scoreDoc() {
       return testReplayDoc({
@@ -523,205 +535,41 @@ describe('createExportHud', () => {
       })
     }
 
-    /** A recording context: every `drawImage` is captured with the `globalAlpha` in effect. */
-    function emblemCtx() {
-      const state: Record<string, unknown> = {}
-      const draws: { img: unknown; x: number; y: number; w: number; h: number; alpha: number }[] = []
-      const ctx = new Proxy(state, {
-        get(target, prop) {
-          if (prop === 'measureText') return () => ({ width: 8 })
-          if (prop === 'drawImage') return (img: unknown, x: number, y: number, w: number, h: number) => { draws.push({ img, x, y, w, h, alpha: (target.globalAlpha as number | undefined) ?? 1 }) }
-          if (typeof prop === 'string' && prop in target) return target[prop]
-          return () => {}
-        },
-        set(target, prop, value) { target[prop as string] = value; return true },
-      }) as unknown as CanvasRenderingContext2D
-      return { ctx, draws }
-    }
+    it('paints the bar through paintScoreBarScreen with the app\'s sides, colors and clock, warped on the CPU path', async () => {
+      vi.mocked(paintScoreBarScreen).mockClear()
+      const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en')
+      hud(callRecorder().ctx, VIEW, 100)
+      expect(paintScoreBarScreen).toHaveBeenCalledTimes(1)
+      const [, left, right, clock, vw, vh, , warp] = vi.mocked(paintScoreBarScreen).mock.calls[0]
+      // The ally (camp 0, the followed player's) in the ally token, the enemy in the enemy token.
+      const sides = [left, right]
+      expect(sides.find((s) => s?.score === 10)?.color).toBe('#22c55e')
+      expect(sides.find((s) => s?.score === 5)?.color).toBe('#ef4444')
+      expect(typeof clock).toBe('string')
+      expect([vw, vh]).toEqual([VIEW.width, VIEW.height])
+      expect(warp).toBe(paintWarpedCpu)
+    })
 
-    /** A loading `Image` (jsdom never fires load on its own) that fails on `fail(url)`: the
-     * icons test's microtask pattern; `made` keeps each instance so a draw matches a URL. */
-    function fakeImages(fail: (url: string) => boolean) {
-      const made: { src: string }[] = []
+    it('preloads both camps\' emblems for the bar', async () => {
       const requested: string[] = []
       class FakeImage {
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
-        // The emblems' size (the tinted scratch canvas takes it).
-        naturalWidth = 64
-        naturalHeight = 64
-        private _src = ''
-        get src() { return this._src }
-        set src(url: string) {
-          this._src = url
-          requested.push(url)
-          made.push(this as { src: string })
-          queueMicrotask(() => (fail(url) ? this.onerror?.() : this.onload?.()))
-        }
+        set src(url: string) { requested.push(url); queueMicrotask(() => this.onerror?.()) }
       }
       vi.stubGlobal('Image', FakeImage)
-      return { made, requested }
-    }
-
-    it('draws each side emblem at the bar outer end, at 0.7, in its team color, when its image loaded', async () => {
-      const { made } = fakeImages(() => false)
-      // The emblem is tinted through a scratch canvas (`tintedIconCanvas`): record each scratch
-      // canvas with the image drawn into it and the color filled over it.
-      const tinted: { canvas: { width: number; height: number }; img?: unknown; color?: string }[] = []
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
-        if (tag !== 'canvas') return {} as HTMLElement
-        const entry: { canvas: { width: number; height: number; getContext: () => unknown }; img?: unknown; color?: string } = { canvas: { width: 0, height: 0, getContext: () => octx } }
-        const state: Record<string, unknown> = { fillStyle: '' }
-        // Every other canvas call (the meter mask read, the shield art) is a no-op returning nothing.
-        const octx: Record<string, unknown> = new Proxy(state, {
-          get(target, prop) {
-            if (prop === 'drawImage') return (img: unknown) => { entry.img = img }
-            if (prop === 'fillRect') return () => { entry.color = target.fillStyle as string }
-            if (prop === 'getImageData') return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
-            if (prop === 'createImageData') return (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
-            if (typeof prop === 'string' && prop in target) return target[prop]
-            return () => undefined
-          },
-          set(target, prop, value) { target[prop as string] = value; return true },
-        })
-        tinted.push(entry)
-        return entry.canvas as unknown as HTMLElement
-      })
-      const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en')
-      const { ctx, draws } = emblemCtx()
-      hud(ctx, VIEW, 100)
-      // The game's proportions (cusc 21a7dab4): 1.55 x the bar height (size * 0.8), a gap of
-      // 0.27 x the bar height beyond the bar's outer end, centered on the bar.
-      const size = Math.max(19, Math.min(39, 7.7 + VIEW.height * 0.0287))
-      const bar = size * 4.2
-      const emblemH = size * 0.8 * 1.55
-      const gap = size * 0.8 * 0.27
-      const y = VIEW.height * 0.94 - size * 0.7
-      const leftBar = VIEW.width / 2 - size * 1.6 - bar
-      const rightBar = VIEW.width / 2 + size * 1.6
-      const allyEmblem = made.find((img) => img.src === teamEmblemUrl(0))
-      const enemyEmblem = made.find((img) => img.src === teamEmblemUrl(1))
-      expect(allyEmblem).toBeDefined()
-      expect(enemyEmblem).toBeDefined()
-      const allyTint = tinted.find((t) => t.img === allyEmblem)
-      const enemyTint = tinted.find((t) => t.img === enemyEmblem)
-      // Tinted in the team colors (the test tokens: ally green, enemy red).
-      expect(allyTint?.color).toBe('#22c55e')
-      expect(enemyTint?.color).toBe('#ef4444')
-      const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
-      expect(draws.some((d) => d.img === allyTint?.canvas && d.alpha === 0.7 && near(d.w, emblemH) && near(d.h, emblemH) && near(d.x, leftBar - gap - emblemH) && near(d.y, y - emblemH / 2))).toBe(true)
-      expect(draws.some((d) => d.img === enemyTint?.canvas && d.alpha === 0.7 && near(d.w, emblemH) && near(d.h, emblemH) && near(d.x, rightBar + bar + gap) && near(d.y, y - emblemH / 2))).toBe(true)
-      vi.unstubAllGlobals()
-      vi.restoreAllMocks()
-    })
-
-    it('draws no emblem when its image failed to load, though it was preloaded', async () => {
-      const { requested } = fakeImages((url) => url.startsWith('/static/weapons-assets/halo_infinite/hud/TeamEmblem'))
-      const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en')
-      const { ctx, draws } = emblemCtx()
-      hud(ctx, VIEW, 100)
-      // The document's two camps were preloaded, their emblems failed: nothing is drawn
-      // (the quad fails in this file too, and there is no shield to draw).
+      await createExportHud(scoreDoc(), 'A', [], null, null, 'en')
       expect(requested).toContain(teamEmblemUrl(0))
       expect(requested).toContain(teamEmblemUrl(1))
-      expect(draws).toHaveLength(0)
       vi.unstubAllGlobals()
     })
-  })
 
-  describe('score bars filled with the game meter', () => {
-    /** The followed player is on camp 0; the timeline names camps 0 (10) and 1 (5) of 250, so
-     * both bars carry a nonzero fill (each side is ~5% of the 250 target). */
-    function scoreDoc() {
-      return testReplayDoc({
-        roster: [
-          { filmIndex: 0, xuid: 'A', name: 'Alpha', team: 0 },
-          { filmIndex: 1, xuid: 'B', name: 'Bravo', team: 0 },
-          { filmIndex: 2, xuid: 'C', name: 'Charlie', team: 1 },
-        ],
-        scoreTimeline: {
-          targetScore: 250,
-          teams: [
-            { teamId: 0, total: [{ t: 10, v: 10 }], rounds: [] },
-            { teamId: 1, total: [{ t: 20, v: 5 }], rounds: [] },
-          ],
-        },
-      })
-    }
-
-    /** A canvas whose 2d context is a fake: `getImageData` serves a fully-shaped mask (B and A
-     * high everywhere), so `readScoreMeterMask` returns a real mask and `paintScoreMeter` runs. */
-    function maskCanvasStub() {
-      const buffer = new Uint8ClampedArray(800 * 64 * 4)
-      for (let i = 0; i < buffer.length; i += 4) { buffer[i + 2] = 255; buffer[i + 3] = 255 } // B ramp, A shape
-      const octx = {
-        clearRect: () => {},
-        drawImage: () => {},
-        getImageData: () => ({ data: buffer }),
-        createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-        putImageData: () => {},
-        // The tinted emblem's scratch canvas (`tintedIconCanvas`).
-        setTransform: () => {},
-        fillRect: () => {},
-      }
-      vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
-        tag === 'canvas' ? ({ width: 0, height: 0, getContext: () => octx } as unknown as HTMLElement) : ({} as HTMLElement))
-    }
-
-    /** A loading `Image` that loads every URL (jsdom never fires load on its own). */
-    function loadingImages() {
-      class FakeImage {
-        onload: (() => void) | null = null
-        onerror: (() => void) | null = null
-        set src(_url: string) { queueMicrotask(() => this.onload?.()) }
-      }
-      vi.stubGlobal('Image', FakeImage)
-    }
-
-    it('with the meter bitmap loaded, fills the bars with the meter, not the flat rect', async () => {
-      loadingImages()
-      maskCanvasStub()
+    it('follows the viewer\'s Score bar switch', async () => {
+      vi.mocked(paintScoreBarScreen).mockClear()
+      persistPreference(SCORE_BAR_KEY, 'false')
       const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en')
-      const rec = callRecorder()
-      hud(rec.ctx, VIEW, 100)
-      // Each side's fill is drawn through the meter (a drawImage of its scratch canvas), at the
-      // bar's position, under the 0.7 fill alpha.
-      const draws = rec.named('drawImage')
-      expect(draws.length).toBeGreaterThanOrEqual(2)
-      expect(rec.sets.some((s) => s.prop === 'globalAlpha' && s.value === 0.7)).toBe(true)
-      // The team colors are NOT used as a fill: the flat fillRect the meter replaces is gone.
-      expect(rec.sets.some((s) => s.prop === 'fillStyle' && (s.value === '#22c55e' || s.value === '#ef4444'))).toBe(false)
-      // No legacy fill at the bar's fill geometry: only the full-width track rect sits at the
-      // fill's y, no partial-width fill rect.
-      const size = Math.max(19, Math.min(39, 7.7 + VIEW.height * 0.0287))
-      const bar = size * 4.2
-      const fillY = VIEW.height * 0.94 - size * 0.7 - size * 0.4
-      const rects = rec.named('fillRect')
-      expect(rects.some((c) => Math.abs((c.args[1] as number) - fillY) < 1 && (c.args[2] as number) > 0 && (c.args[2] as number) < bar)).toBe(false)
-      vi.unstubAllGlobals()
-      vi.restoreAllMocks()
-    })
-
-    it('without the meter bitmap, fills the bars with the flat rect, as before', async () => {
-      // The meter bitmap fails to load (the quad fails in this file too): the legacy fill is used.
-      class FakeImage {
-        onload: (() => void) | null = null
-        onerror: (() => void) | null = null
-        set src(url: string) { queueMicrotask(() => (url === SCORE_METER_URL ? this.onerror?.() : this.onload?.())) }
-      }
-      vi.stubGlobal('Image', FakeImage)
-      const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en')
-      const rec = callRecorder()
-      hud(rec.ctx, VIEW, 100)
-      // The flat fill: each side's team color is set as the fillStyle and a partial-width rect
-      // is drawn at the fill's geometry.
-      expect(rec.sets.some((s) => s.prop === 'fillStyle' && (s.value === '#22c55e' || s.value === '#ef4444'))).toBe(true)
-      const size = Math.max(19, Math.min(39, 7.7 + VIEW.height * 0.0287))
-      const bar = size * 4.2
-      const fillY = VIEW.height * 0.94 - size * 0.7 - size * 0.4
-      const rects = rec.named('fillRect')
-      expect(rects.some((c) => Math.abs((c.args[1] as number) - fillY) < 1 && (c.args[2] as number) > 0 && (c.args[2] as number) < bar)).toBe(true)
-      vi.unstubAllGlobals()
+      hud(callRecorder().ctx, VIEW, 100)
+      expect(paintScoreBarScreen).not.toHaveBeenCalled()
     })
   })
 })

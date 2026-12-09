@@ -8,10 +8,11 @@
  * tick with the camera's listener, everything read in references so the canvas loop is never
  * recreated.
  */
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { ReplayAudioPlayer } from './replayAudio'
 import { AMBIENCE_BUS_GAIN, AmbienceZonesPlayer } from './ambienceBed'
+import type { AmbienceLayout } from './ambienceZones'
 import type { SoundListener } from './soundSpatial'
 import { ZoneReverbPlayer } from './zoneReverb'
 
@@ -28,18 +29,24 @@ export interface ReplayAmbience {
   setAudible: (audible: boolean) => void
   /** Tells where the listener stands (or that there is none, 2D view); cheap to call every frame. */
   setListener: (pos: SoundListener | null) => void
+  /** The match's zone layout once the beds loaded it (null before, or without one): the acoustic
+   * space lookup reads it (`acousticSpace.ts`), with no fetch of its own. */
+  layout: AmbienceLayout | null
 }
 
 export function useReplayAmbience(urls: AmbienceUrls | null | undefined): ReplayAmbience {
   const bedsRef = useRef<AmbienceZonesPlayer | null>(null)
   const playerRef = useRef<ReplayAudioPlayer | null>(null)
   const urlsRef = useRef(urls ?? null)
+  const [layout, setLayout] = useState<AmbienceLayout | null>(null)
 
   const create = useCallback((player: ReplayAudioPlayer) => {
     const u = urlsRef.current
     // The zone reverb listens on the player's send and follows the beds' layout and listener.
     bedsRef.current = u
-      ? new AmbienceZonesPlayer(player.engineBus(AMBIENCE_BUS_GAIN), u.layoutUrl, u.fileUrl, undefined, new ZoneReverbPlayer(player.reverbBus(), u.fileUrl))
+      ? new AmbienceZonesPlayer(player.engineBus(AMBIENCE_BUS_GAIN), u.layoutUrl, u.fileUrl, undefined, new ZoneReverbPlayer(player.reverbBus(), u.fileUrl), (l) => {
+          if (urlsRef.current === u) setLayout(l)
+        })
       : null
   }, [])
 
@@ -47,6 +54,7 @@ export function useReplayAmbience(urls: AmbienceUrls | null | undefined): Replay
   useEffect(() => {
     if (urlsRef.current === (urls ?? null)) return
     urlsRef.current = urls ?? null
+    setLayout(null)
     bedsRef.current?.dispose()
     bedsRef.current = null
     if (playerRef.current) create(playerRef.current)
@@ -68,5 +76,5 @@ export function useReplayAmbience(urls: AmbienceUrls | null | undefined): Replay
   const setAudible = useCallback((audible: boolean) => bedsRef.current?.setAudible(audible), [])
   const setListener = useCallback((pos: SoundListener | null) => bedsRef.current?.setListener(pos), [])
 
-  return { attach, setAudible, setListener }
+  return { attach, setAudible, setListener, layout }
 }

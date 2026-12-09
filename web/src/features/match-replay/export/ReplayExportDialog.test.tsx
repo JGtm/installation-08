@@ -15,6 +15,7 @@ import { ReplayExportDialog } from './ReplayExportDialog'
 import type { CameraScript } from '../scene3d/cameraScript3d'
 import type { ReplayExport } from './useReplayExport'
 import { EXPORT_FORMAT_KEY } from '../settings/replayPreferences'
+import { MINIMAP_KEY } from '../ui/useMinimap3d'
 
 function makeExport(over: Partial<ReplayExport> = {}): ReplayExport {
   return {
@@ -25,6 +26,7 @@ function makeExport(over: Partial<ReplayExport> = {}): ReplayExport {
     saveDone: vi.fn(),
     discardDone: vi.fn(),
     cancel: vi.fn(),
+    frameToMs: (f) => f * 100,
     clockOf: (f) => `frame:${f}`,
     lengthClock: (b) => `${b.startFrame}-${b.endFrame}`,
     zoomLevel: 1,
@@ -201,16 +203,28 @@ describe('ReplayExportDialog — the 3D view', () => {
     release = registerReplay3DExport({ source, live, camera: 'tp', pov: 'x1' })
   }
 
-  it('exports only the available 3D view without offering a blank minimap', async () => {
+  it('3D only (the app\'s dialog): offers the corner minimap, on as the screen shows it, and the run carries it', async () => {
     load3d(true)
     const exporter = makeExport()
     render(<ReplayExportDialog exporter={exporter} locale="en" onClose={vi.fn()} threeDOnly />)
     expect(screen.queryByLabelText('2D map')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('2D minimap in a corner')).not.toBeInTheDocument()
+    expect((screen.getByLabelText('2D mini-map in a corner') as HTMLInputElement).checked).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: /^Export$/ }))
+    expect(exporter.run).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      view3d: { camera: 'tp', pov: 'x1', minimap: true },
+    }))
+  })
+
+  it('3D only: the minimap starts off when the screen\'s Minimap switch is off', async () => {
+    window.localStorage.setItem(MINIMAP_KEY, 'false')
+    load3d(true)
+    const exporter = makeExport()
+    render(<ReplayExportDialog exporter={exporter} locale="en" onClose={vi.fn()} threeDOnly />)
     await userEvent.click(screen.getByRole('button', { name: /^Export$/ }))
     expect(exporter.run).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       view3d: { camera: 'tp', pov: 'x1', minimap: false },
     }))
+    window.localStorage.removeItem(MINIMAP_KEY)
   })
 
   it('offers nothing without a loaded 3D map', () => {

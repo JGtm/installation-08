@@ -156,7 +156,9 @@ func slotFor(tracks map[uint32]slotTrack, occ occupantsDesSlots, pi int, tUS uin
 		if idx, ok := occ.indexA(slot, int64(tUS)); !ok || idx != pi {
 			continue
 		}
-		if _, d := tr.at(tUS); d <= shotPosToleranceUS {
+		_, d := tr.at(tUS)
+		_, tenue := tr.posee(tUS) // LOCAL-CHANGE (infinite-theater-3d): a still biped holds its position
+		if d <= shotPosToleranceUS || tenue {
 			found = slot
 			n++
 		}

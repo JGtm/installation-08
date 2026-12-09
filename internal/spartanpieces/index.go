@@ -30,8 +30,10 @@ import (
 // Bumped when the build output changes the way the view reads it (the view's
 // ARMOR_INDEX_SCHEMA must accept it). 3: the pieces and attachments carry the
 // game's vertex normals (himap geometry_normales.go), the index unchanged: the
-// view reads 2 and 3 alike (ARMOR_INDEX_SCHEMAS).
-const SchemaPieces = 3
+// view reads 2 and 3 alike (ARMOR_INDEX_SCHEMAS). 4 (onyx): the macro-layered object shaders
+// read their layer-1 color map by texture rank (infinite-library 33bd403), the index unchanged.
+// 5 (onyx): the shader's detail block (infinite-library ef1eda7), the index unchanged.
+const SchemaPieces = 5
 
 // FileIndex is the library's index file; its presence says the build is complete.
 const FileIndex = "index.json"

@@ -46,12 +46,23 @@ type VariantTarget struct {
 	// ForgeObjects is a reference catalog of Forge object visibility (JSON), resolved by the
 	// caller; nil keeps every placed object visible, including Forge's own editor-only markers.
 	ForgeObjects []byte
-	// Mode is the match's game variant name ("Ranked:Slayer"): the layer holds the objects that
-	// mode creates (ModeFilters). Empty builds the layer of a match without a known mode.
+	// ForgeCategories is the current build's Forge browser category table (JSON, see
+	// mapref.DefaultForgeCategories): which category paths the current game lists each object
+	// type under. The catalog's own tree names an older build's ids, so its type-level rule
+	// alone never matches a placement; a path the table lists an object under that matches a
+	// hidden prefix hides it too. nil keeps the lookup to the catalog's own tree.
+	ForgeCategories []byte
+	// Mode is the match's DECLARED mode (decfilm.DeclaredMode.Mode, "ctf", "koth", ...): the layer
+	// holds the objects that mode creates (ModeFilters). Empty builds the layer of a match without
+	// a declared mode.
 	Mode string
 	// TextureCaps is the build's texture read sizes (himap.TextureCaps); zero is the standard
 	// caps (himap.CapsStandard), today's output.
 	TextureCaps himap.TextureCaps
+	// GrenadeItems are the recharge pads' grenade items, by object rank (mapvar.Variant.
+	// GrenadeItems, the per-placement field): each known item names the type rank its
+	// dispenser prop's extras carry (grenadeRank). LOCAL-CHANGE (infinite-theater-3d, onyx).
+	GrenadeItems map[int]uint32
 	// Textures is the image format of the written GLB (see Target.Textures).
 	Textures texcompress.Format
 }
@@ -63,7 +74,7 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 	if announce == nil {
 		announce = func(Step) {}
 	}
-	prog := progressOf(ctx, t.Textures == texcompress.FormatKTX2)
+	prog := progressOf(ctx, t.Textures == texcompress.FormatKTX2).timed(ctx, t.Key)
 	// note announces a step and reports it as progress (the runner's reporter, nil-safe).
 	note := func(s Step) {
 		announce(s)
@@ -78,7 +89,7 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 	if err != nil {
 		return Summary{}, err
 	}
-	invisible, err := forgeInvisible(t.ForgeObjects)
+	invisible, err := forgeInvisible(t.ForgeObjects, t.ForgeCategories)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -89,6 +100,7 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 	opts := himap.OptionsVariante{
 		RacineDeploy: gameRoot, CheminModule: t.Module, Objets: t.Objects, Teintes: tints, Invisibles: invisible,
 		StylesForge: styles, Filtres: ModeFilters(t.Mode), TextureCaps: t.TextureCaps,
+		GrenadeItems: t.GrenadeItems,
 	}
 	if t.ForgeMaterials != nil {
 		// The game's own Forge palette resolves every style swatch; the catalog only fills the
@@ -115,6 +127,7 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 	if err != nil {
 		return Summary{}, err
 	}
+	prog.clock.finish()
 	s := Summary{Triangles: placed, Bytes: n}
 	slog.InfoContext(ctx, "variant object layer written", "mapId", t.Key, "objects", bilan.Poses,
 		"triangles", placed, "uniqueTriangles", unique, "models", models,
@@ -140,11 +153,12 @@ func forgeStyles(data []byte, styles map[int32][]mapvar.StyleLayer, grimes map[i
 	return himap.LitStylesForge(data, styles, grimes)
 }
 
-// forgeInvisible resolves the Forge object visibility catalog (see VariantTarget.ForgeObjects);
-// nil data keeps every object visible (nil, nil).
-func forgeInvisible(data []byte) (map[himap.CleObjetVariante]bool, error) {
+// forgeInvisible resolves the Forge object visibility catalog (see VariantTarget.ForgeObjects)
+// with the current build's category table (VariantTarget.ForgeCategories); nil data keeps every
+// object visible (nil, nil).
+func forgeInvisible(data, categories []byte) (map[himap.CleObjetVariante]bool, error) {
 	if data == nil {
 		return nil, nil
 	}
-	return ForgeHiddenObjects(data)
+	return ForgeHiddenObjects(data, categories)
 }

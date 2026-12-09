@@ -1,43 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-/** The followed player's position and heading serve as the export's audio listener. */
-import { isAliveAt, msToFrames, positionAt, trackWindow } from '../../../lib/replay/replayLogic'
-import type { ReplayDocumentReady, ReplayTrackReady } from '../../../lib/replay/replayNormalize'
-import { buildLivesByXuid, deathWindowFrames } from '../model/livesPosition'
-import { headingAt } from '../model/headingInterp'
+/**
+ * soundListenerOf.ts — THE FILM EXPORT'S SOUND LISTENER over film time, from the export camera.
+ *
+ * The page's listener is its camera (`scene3d/soundListener3d.listenerOfCamera`: position with
+ * height, and heading), whatever the mode: first person, third person behind the spring arm, the
+ * free or scripted camera, a vehicle, the death camera. The export's is the camera its own picture
+ * uses, read at each exported frame (`ReplayExportScene3d.listenerTrack`) and looked up here by film
+ * time. It replaces a reconstruction from the followed player's track, which had no height and
+ * stood at the player in every mode.
+ */
 import type { SoundListener } from './soundSpatial'
 
-/** Use the active life, or the most recently ended life within the death window. */
-function lifeOfXuidAt(
-  lives: ReplayTrackReady[] | undefined,
-  frame: number,
-  deathFrames: number,
-): ReplayTrackReady | null {
-  if (!lives || lives.length === 0) return null
-  for (const l of lives) {
-    if (isAliveAt(l, frame)) return l
-  }
-  let best: ReplayTrackReady | null = null
-  let bestD = Number.POSITIVE_INFINITY
-  for (const l of lives) {
-    const d = frame - trackWindow(l).end
-    if (d >= 0 && d <= deathFrames && d < bestD) {
-      bestD = d
-      best = l
-    }
-  }
-  return best
+/** One exported frame's listener at its film time (ms). */
+export interface ListenerSample {
+  ms: number
+  listener: SoundListener
 }
 
-/** Build the life index once for the listener lookup used by every audio event. */
-export function listenerAtOfPlayer(doc: ReplayDocumentReady, xuid: string): (ms: number) => SoundListener | null {
-  const lives = buildLivesByXuid(doc.tracks)
-  const window = deathWindowFrames(doc)
+/**
+ * listenerAtOfTrack — the listener of the exported frame nearest a film time (the camera holds
+ * between two frames, as the page's listener holds between two animation frames); before the
+ * first or after the last, that frame's. Null without a sample.
+ */
+export function listenerAtOfTrack(samples: readonly ListenerSample[]): (ms: number) => SoundListener | null {
+  const sorted = [...samples].sort((a, b) => a.ms - b.ms)
   return (ms: number) => {
-    const frame = Math.round(msToFrames(ms, doc))
-    const life = lifeOfXuidAt(lives.get(xuid), frame, window)
-    if (!life) return null
-    const pos = positionAt(life.points, frame)
-    if (!pos) return null
-    return { x: pos.x, y: pos.y, heading: headingAt(life.points, frame) ?? 0 }
+    if (sorted.length === 0) return null
+    let lo = 0
+    let hi = sorted.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (sorted[mid].ms < ms) lo = mid + 1
+      else hi = mid
+    }
+    const prev = lo > 0 ? sorted[lo - 1] : null
+    const best = prev && ms - prev.ms <= sorted[lo].ms - ms ? prev : sorted[lo]
+    return best.listener
   }
 }

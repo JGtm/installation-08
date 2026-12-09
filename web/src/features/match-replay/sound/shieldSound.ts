@@ -22,6 +22,7 @@
 import { shieldFractionAt, shieldHudAt, shieldHudTrackOf, SHIELD_RECHARGE_FULL_MS, type ShieldHudState, type ShieldHudTrack } from '../model/shieldHud'
 import { buildPlayers, playerStateAt, vitalityPresence } from '../../../lib/replay/rosterLogic'
 import { frameToMs } from '../../../lib/replay/replayLogic'
+import { vitalsOfLife } from '../../../lib/replay/replayFullRate'
 import type { ReplayDocumentReady, ReplayTrackReady } from '../../../lib/replay/replayNormalize'
 
 /** The followed player's shield at a frame: the life it belongs to and that life's bar. */
@@ -48,7 +49,7 @@ export function followedShieldReader(doc: ReplayDocumentReady, xuid: string | nu
     if (!state.alive || !state.life || !state.shield) return null
     const life = state.life
     let track = tracks.get(life)
-    if (!track) tracks.set(life, (track = shieldHudTrackOf(life.points, frameMs, life.points[0]?.t)))
+    if (!track) tracks.set(life, (track = shieldHudTrackOf(vitalsOfLife(life), frameMs, life.points[0]?.t, life.points)))
     return { life, track }
   }
 }

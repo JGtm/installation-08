@@ -249,3 +249,63 @@ package grammar
 // (`drawnWeapons`, `damages`, `killCauses`, `actions`, `stances` de la commande, `ammoReads`) et le schema
 // des faits monte (22 -> 23). Les rejeux et les faits cuits avant se refusent sur cette revision : la
 // recuisson est une decision de l utilisateur.
+//
+//
+// ENTREE `grammar-2026-12-01` (2026-12-01, LOCAL-CHANGE Installation 08 : pings, grappin vers un objet, records
+// de tir apres la tete de la liste). LA SORTIE CHANGE par trois lectures, que `grammar-2026-11-13.2` portait deja
+// dans le code sans que la revision monte (l empreinte avait ete recopiee) :
+//   - LES PINGS (`60f38a4d`, `3d5c21b5`) : le message `PlayerCalloutRequest` (genre 120) de la vue A, lu jusqu ici
+//     pour rester aligne puis jete, est publie tel que lu ([types.PlayerCallout], `vue_a_pings.go`) ; et un ping
+//     se lit aussi dans ses evenements de jeu (genre 82 : la ligne du fil qui nomme le pingeur et le lieu, et le
+//     marqueur qui porte le point vise, `pings.go`). Le document cuit monte aux schemas 132 puis 133.
+//   - LE GRAPPIN VERS UN OBJET (`afcb512e`) : le prefixe du corps d une lecture de grappin porte soit la position
+//     de l ancre, soit une reference d objet ; avec une reference, [types.GrappleRead] rend `HasTarget`,
+//     `TargetSlot` et `TargetGen` au lieu de quanta de position (`components_biped_anchor.go`,
+//     `grapple_state.go`, mesure sur `2b58d3c0`). Les faits montent (`REPLAYINPUTS31`).
+//   - LES RECORDS DE TIR APRES LA TETE (`56a9ed73`) : les records de tir qui suivent la tete de la liste des
+//     messages sont lus (`fire_events.go`, `fire_events_liste_test.go`) ; ils etaient perdus. Aucun schema n a
+//     monte avec ce changement : c est cette revision qui refuse les faits cuits avant lui.
+// AUCUN AUTRE BIT LU NE CHANGE. L empreinte figee a ce rang prend aussi le decoupage de `lecture/paquet.go`
+// (plafond de 500 lignes) : les types des pings et des evenements courts passent tels quels dans
+// `lecture/paquet_pings.go`, sans aucune ligne de code changee. Les rejeux et les faits cuits avant se refusent
+// sur cette revision : la recuisson est une decision de l utilisateur.
+//
+//
+// ENTREE `grammar-2026-12-01.2` (2026-12-01, LOCAL-CHANGE Installation 08 : le modificateur de rapport de chaque
+// degat). LA SORTIE CHANGE par une lecture : `damage_aftermath` (`chargeDegatsApres`, `vue_a_charges.go`) GARDE le
+// modificateur de rapport de degat qu il sautait (`FUN_1406d310c(10)`, l enum a dix valeurs du dead-state), range
+// dans les quatre bits hauts de `lecture.MessageDAction.Drapeaux` et publie en `types.FilmActionMessage.Modifier`
+// / `HasModifier` (valeurs 0 a 9 seules). AUCUN BIT LU NE CHANGE : la meme largeur etait lue et jetee. Le schema
+// des faits monte (25 -> 26) et le document cuit (141 -> 142, `damages[].category`). Les rejeux et les faits cuits
+// avant se refusent sur cette revision : la recuisson est une decision de l utilisateur.
+//
+//
+// ENTREE `grammar-2026-12-05` (2026-12-05, LOCAL-CHANGE Installation 08 : genre 30 and object pushes). LA SORTIE
+// CHANGE par deux lectures : `biped_equipment_activation` (genre 30) has its payload reader
+// (`chargeActivationDEquipement`, `vue_a_charge_activation.go`, ported from 0x142f16ad8 with the widths the
+// Library read, film-format research): the rest of the tick's view-A list is no longer dropped after it (it still
+// stops on mode 3 with the +0x20 flag set, its cold path unread). And every 105 with no 104 after it is kept as
+// an object push ([ObjectKnockback], `poussees.go`). Le schema des faits monte (26 -> 27) et le document
+// cuit (145 -> 146, `objectKnockbacks`). Les rejeux et les faits cuits avant se refusent sur cette revision.
+//
+// ENTREE `grammar-2026-12-05.2` (2026-12-05, LOCAL-CHANGE Installation 08 : genre 30 enum 3 target). LA SORTIE
+// CHANGE : `biped_equipment_activation` with enum 3 and its +0x20 bit set reads its target (cold path 0x14234fdf6:
+// the 2-bit kind and its category-1 or category-2 handle as `consume140c9e990`, then the +0x2C vector as
+// `consume140c9e738` with record state 1; the Library's film-format research), so the view-A list no longer stops
+// there. Les rejeux et les faits cuits avant se refusent sur cette revision.
+//
+// ENTREE `grammar-2026-12-05.3` (2026-12-05, LOCAL-CHANGE Installation 08 : the vitality of records without
+// position). LA SORTIE CHANGE : the walk keeps the i4/i5 of biped delta records that carry no i0
+// ([canalDesLecturesBipedes.noterLaVitalite], `vitales_sans_position.go`, [ScanBipedVitalsOnly]); it read them
+// for their aim and dropped them. The game sends i0 only when the biped moved by more than 1e-4 (gather
+// 0x142f0b490, gate 0x142f0b767..7a7; Library film-format research), so a player standing still sends his shield
+// there (eb7f2f94 slot 512: the recharge's q 58 to q 64). No bit is read otherwise. Le schema des faits monte
+// (27 -> 28) ; les faits cuits avant se refusent sur cette revision.
+//
+// ENTREE `grammar-2026-12-05.4` (2026-12-05, LOCAL-CHANGE Installation 08 : aims and vitality of records without
+// position, round 2). LA SORTIE CHANGE : [canalDesLecturesBipedes.noterLaVisee] reads the aim of a walk-read
+// record without i0 through any component the walk ported before i21 (it refused any i6..i20, e.g. the i10
+// parent state written at boarding): 000d5950 mini reel 385 -> 392 aims. The bit scan behind the walk keeps the
+// i4/i5 it crosses before an aim it accepts ([aimOnlyCursorToI21], [ScanBipedVitalsOnly]): the same gate as the
+// aim; a record without i21 behind the walk stays unread (unconditional relaxation refuted,
+// equipment_recovery.go). Les rejeux et les faits cuits avant se refusent sur cette revision.

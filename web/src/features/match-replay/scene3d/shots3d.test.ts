@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { BEAM_GLOW_DIM, BEAM_GLOW_MULT, BEAM_RADIUS, BEAM_SECONDS, BOLT_SPEED, IMPACT_SECONDS, TRACER_LENGTH, TRACER_SPEED, beamFade, flightForm, impactAge, scopedNoSpray, shotLineShown, tracerSpan } from './shots3d'
+import { warmDrawn } from './compileReady3d'
+import { BEAM_GLOW_DIM, BEAM_GLOW_MULT, BEAM_RADIUS, BEAM_SECONDS, BOLT_SPEED, IMPACT_SECONDS, TRACER_LENGTH, TRACER_SPEED, arcPools, beamFade, flightForm, impactAge, scopedNoSpray, shotLineShown, tracerSpan } from './shots3d'
 
 describe('the default shot looks like the game', () => {
   it('a bullet lives for the length of its flight, never suspended in the air', () => {
@@ -121,5 +123,20 @@ describe('scopedNoSpray', () => {
 
   it('the tracked player\'s scope does not remove a shot\'s spray seen from 3rd person', () => {
     expect(scopedNoSpray(false, true)).toBe(false)
+  })
+})
+
+describe('arcPools', () => {
+  it("makes the arc look's batches at load, empty and drawn by the warm-up", () => {
+    const root = new THREE.Group()
+    const arcs = arcPools(root)
+    expect(root.children).toEqual([arcs.core.mesh, arcs.glow.mesh])
+    for (const pool of [arcs.core, arcs.glow]) {
+      expect(pool.mesh.count).toBe(0)
+      expect(warmDrawn.has(pool.mesh)).toBe(true)
+      expect(pool.mesh.onBeforeRender).not.toBe(THREE.Object3D.prototype.onBeforeRender)
+    }
+    arcs.core.dispose()
+    arcs.glow.dispose()
   })
 })

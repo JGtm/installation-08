@@ -105,6 +105,12 @@ type FireEvent struct {
 	HasAim bool
 	// Aim est la direction UNITAIRE monde du tir (cubemap 30 bits déquantifié).
 	Aim [3]float32
+	// Rank is the record's rank in the packet's message list: 0 for the head, more for a record
+	// read after it. LOCAL-CHANGE (infinite-theater-3d).
+	Rank int
+	// Truncated says that the record's header runs past the payload: only the instant (and the
+	// unit, when it fits) is read. LOCAL-CHANGE (infinite-theater-3d).
+	Truncated bool
 }
 
 // UnitRef est la référence d'unité d'un record : sa présence, son slot (`0x200 + index`), sa
@@ -149,13 +155,33 @@ type canalDesTirs struct {
 func (*canalDesTirs) Interets() []Interet { return nil }
 
 func (c *canalDesTirs) Tete(p *lecture.Paquet) {
-	h, ok := lireEnteteTir36Sous(p.Payload, teteDe(p))
-	if !ok {
-		return // autre type d'événement de tête, ou record tronqué
+	t := teteDe(p)
+	if h, ok := lireEnteteTir36Sous(p.Payload, t); ok {
+		e := evenementDeTir(p.Payload, h)
+		e.Chunk, e.PacketIndex, e.TimestampUS = p.Chunk, p.Index, p.TS
+		c.out = append(c.out, e)
+	} else if len(p.Payload) >= 2 && t.liste && t.genre == TypeTirArme {
+		// LOCAL-CHANGE (infinite-theater-3d): a fire record at the head whose header runs past the
+		// payload (a film cut by a partial download) was dropped. It is kept, flagged, with only
+		// what fits: its instant, and its unit when the reference fits.
+		e := FireEvent{Chunk: p.Chunk, PacketIndex: p.Index, TimestampUS: p.TS, FilmIndex: -1, Truncated: true}
+		if h.unite.Present && h.unite.EndBit <= h.longueurPayload {
+			e.Unit = UnitRef{Present: true, Slot: parentHandleBase + h.unite.Index, Gen: h.unite.Gen,
+				Probe: h.unite.Sonde == 1}
+		}
+		c.out = append(c.out, e)
 	}
-	e := evenementDeTir(p.Payload, h)
-	e.Chunk, e.PacketIndex, e.TimestampUS = p.Chunk, p.Index, p.TS
-	c.out = append(c.out, e)
+	// LOCAL-CHANGE (infinite-theater-3d): the fire records AFTER the head, which the single read of
+	// view A ([lireLaVueA]) crossed in full. Their body starts after the continuation and the genre.
+	for rang, debut := range p.VueA.Tirs {
+		h, ok := lireCorpsTir36(p.Payload, int(debut)+1+LargeurGenreVueA)
+		if !ok {
+			continue // cannot happen: view A read this message to its end
+		}
+		e := evenementDeTir(p.Payload, h)
+		e.Chunk, e.PacketIndex, e.TimestampUS, e.Rank = p.Chunk, p.Index, p.TS, rang+1
+		c.out = append(c.out, e)
+	}
 }
 
 func (c *canalDesTirs) Clore(b BilanDeMarche) { c.lus = b.ChunksLus }
@@ -184,12 +210,19 @@ func lireEnteteTir36(pay []byte) (enteteTir36, bool) {
 // lireEnteteTir36Sous est [lireEnteteTir36] sous la tête `t` de la trame, déjà lue : le corps du
 // record se lit à partir du bit qui la suit.
 func lireEnteteTir36Sous(pay []byte, t teteDeTrame) (enteteTir36, bool) {
-	h := enteteTir36{tireur: -1, longueurPayload: len(pay) * 8}
 	if len(pay) < 2 || !t.liste || t.genre != TypeTirArme {
-		return h, false
+		return enteteTir36{tireur: -1, longueurPayload: len(pay) * 8}, false
 	}
+	return lireCorpsTir36(pay, eventPayloadStartBit)
+}
+
+// lireCorpsTir36 reads the header of a fire record whose body (the three guarded references, then
+// the fields) starts at bit `corps`. LOCAL-CHANGE (infinite-theater-3d): split out of
+// [lireEnteteTir36Sous] so that a record after the head of the list is read by the same grammar.
+func lireCorpsTir36(pay []byte, corps int) (enteteTir36, bool) {
+	h := enteteTir36{tireur: -1, longueurPayload: len(pay) * 8}
 	br := LecteurSur(pay)
-	br.SetBitPos(eventPayloadStartBit)
+	br.SetBitPos(corps)
 	h.unite = lireRefDomaine1(br)
 	for _, dom := range []int{8, 7} { // ref1 domaine 8, ref2 domaine 7 : gardees, sautees
 		if br.ReadBit() {

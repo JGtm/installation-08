@@ -21,9 +21,9 @@
 // (announcer.Discover on the French folder fails, same as the CLI's own --lang fallback), so no
 // _fr_ shipped file can ever be built from it; this package only ever reads the English folder.
 //
-// THE SHIPPED COPY STAYS: an install without the English voice package (a tester's had only
-// French) builds nothing here, so end_defeat_voice_en_01.ogg is kept in internal/sounds as the
-// fallback; the built take wins wherever it exists.
+// NO SHIPPED FALLBACK: the app ships no sound files of its own. An install without the
+// English voice package (a tester's had only French) builds nothing here, and the route
+// answers 404 for end_defeat_voice_en_01.ogg until an extraction provides it.
 package endmatchvoice
 
 import (
@@ -55,9 +55,12 @@ type Candidate struct {
 
 // Candidates are the end-of-match stems this package extracts, each confirmed by a unique
 // duration match against the installed game's English announcer catalog.
-var Candidates = []Candidate{
-	{Stem: "end_defeat_voice_en_01", Vocalization: "defeat", TargetMs: 1094, ToleranceMs: 15},
-}
+//
+// end_defeat_voice_en_01, this package's only candidate, is now extracted by DIRECT id instead
+// (internal/eventsounds, tag 60650144 event d368376a media 11c5664d -- the Library's
+// announcer-objective-lines.md "Defeat" row), so Candidates is empty: this duration-guess path
+// stays for a future stem no direct id is found for, not deleted (2026-12-07).
+var Candidates = []Candidate{}
 
 // Take is an extracted line: its file, the vocalization it came from, and its length.
 type Take struct {

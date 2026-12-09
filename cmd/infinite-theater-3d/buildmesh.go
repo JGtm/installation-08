@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime/pprof"
 
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshbuild"
@@ -42,12 +43,16 @@ func runBuildMesh(args []string) error {
 		return fmt.Errorf("build-mesh: --map and --out are required")
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	stopProfile, err := startCPUProfile()
+	if err != nil {
+		return fmt.Errorf("build-mesh: %w", err)
+	}
+	defer stopProfile()
 	ctx := context.Background()
 	announce := func(step mapmesh.Step) {
 		slog.InfoContext(ctx, "build step", "map", *mapKey, "step", step)
 	}
 	var summary mapmesh.Summary
-	var err error
 	if *mvar != "" {
 		var names []string
 		if *name != "" {
@@ -67,4 +72,29 @@ func runBuildMesh(args []string) error {
 	fmt.Printf("wrote %s: %d bytes, %d triangles (%d scenery), sun=%v probes=%v lights=%d\n",
 		*out, summary.Bytes, summary.Triangles, summary.SceneryTris, summary.Sun, summary.Probes, summary.Lights)
 	return nil
+}
+
+// cpuProfileEnv names a file the build commands write a Go CPU profile to (runtime/pprof, read
+// with `go tool pprof`): a hidden developer switch for measuring where a build spends its time.
+const cpuProfileEnv = "IT3D_CPUPROFILE"
+
+// startCPUProfile starts the CPU profile cpuProfileEnv names, if any, and returns the function
+// that stops it and closes its file (a no-op without the variable).
+func startCPUProfile() (func(), error) {
+	path := os.Getenv(cpuProfileEnv)
+	if path == "" {
+		return func() {}, nil
+	}
+	f, err := os.Create(path) //nolint:gosec // developer-chosen output path
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", cpuProfileEnv, err)
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s: %w", cpuProfileEnv, err)
+	}
+	return func() {
+		pprof.StopCPUProfile()
+		_ = f.Close()
+	}, nil
 }

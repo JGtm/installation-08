@@ -53,13 +53,19 @@ const (
 // envReverb is one sound environment's reverb as the game authors it.
 type envReverb struct {
 	WetDB float64
+	// ReturnDB is the zone reverb's aux bus chain to the master (wwise.Bank.BusChainDB from the
+	// aux bus snde +0x14 names, which shares its id with the share set; Library
+	// audio-settings-mix.md "The reverb return", CONFIRMED); nil when the walk does not reach
+	// the master.
+	ReturnDB *float64
 	// Bins[p][k] is the energy of bin k of partition p (|re|^2 + |im|^2); a partition is as
 	// long as the game kept it.
 	Bins [][]float64
 }
 
-// readEnvReverb reads a sound environment tag's reverb.
-func readEnvReverb(tags tagSource, env uint32) (envReverb, error) {
+// readEnvReverb reads a sound environment tag's reverb; buses resolves the init bank's buses for
+// its aux bus chain (nil leaves ReturnDB unset).
+func readEnvReverb(tags tagSource, env uint32, buses wwise.BusLookup) (envReverb, error) {
 	raw, err := tags.Extract(env)
 	if err != nil {
 		return envReverb{}, fmt.Errorf("sound environment %08x: %w", env, err)
@@ -87,7 +93,16 @@ func readEnvReverb(tags tagSource, env uint32) (envReverb, error) {
 	if err != nil {
 		return envReverb{}, err
 	}
-	return bankReverb(bank, share)
+	er, err := bankReverb(bank, share)
+	if err != nil || buses == nil {
+		return er, err
+	}
+	bank.SetBusLookup(buses)
+	if db, ok := bank.BusChainDB(share); ok {
+		db = math.Round(db*1e4) / 1e4
+		er.ReturnDB = &db
+	}
+	return er, nil
 }
 
 // bankReverb reads the convolution share set `share` of a bank and its impulse response.

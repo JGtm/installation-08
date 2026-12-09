@@ -225,6 +225,67 @@ func TestPremierePriseDuCycleDejaLueFaitSAbstenir(t *testing.T) {
 	}
 }
 
+// TestLesCandidatsSeDatentApresLesSocles (LOCAL-CHANGE (infinite-theater-3d)): a pad candidate
+// (one apparition, taken once, never respawned: deb8c6b1's S7 Sniper pad) is dated by its native
+// pickup like a pad, after the pads, on the pickups the pads left free. The pad's dating is the
+// same with or without the candidate.
+//
+// Pad 0 at the origin sees 20 (at the pad) and 30 (far): the first-of-cycle fallback gives it 20.
+// The candidate at x=50 sees 20 and 30 too; 20 is the pad's, so 30 alone dates it by the reading.
+// MUTATION: offer the candidates every pickup (drop the `pris` filter of [daterLesCandidats]) —
+// RED (20 is localised away from the candidate, 30 is not localised: the candidate abstains).
+func TestLesCandidatsSeDatentApresLesSocles(t *testing.T) {
+	const f = 100_000
+	grille := func(pads []WeaponPad, picks []PadPickup) {
+		for i := range picks {
+			picks[i].tLowUS, picks[i].tHighUS = uint64(picks[i].TLow)*f, uint64(picks[i].THigh)*f
+		}
+		for i := range pads {
+			for p := range pads[i].Presence {
+				pr := &pads[i].Presence[p]
+				pr.tUS, pr.tLowUS, pr.tHighUS = uint64(pr.T0)*f, uint64(pr.TLow)*f, uint64(pr.THigh)*f
+			}
+		}
+	}
+	pickups := []Pickup{
+		{T: 20, W: pickupWeaponForm(famCycle), Kind: PickupWeapon, XUID: "socle"},
+		{T: 30, W: pickupWeaponForm(famCycle), Kind: PickupWeapon, XUID: "candidat"},
+	}
+	for i := range pickups {
+		pickups[i].tUS = uint64(pickups[i].T) * f
+	}
+	loc := localiserFixe(map[int][3]float32{20: {0.4, 0, 0}}) // 30 is not localised
+	pads := []WeaponPad{{Weapon: padWeaponForm(famCycle), Presence: []PadPresence{{T0: 0, TLow: 10, THigh: 40}}}}
+	cands := []WeaponPad{{Weapon: padWeaponForm(famCycle), X: 50, Presence: []PadPresence{{T0: 0, TLow: 15, THigh: 45}}}}
+
+	seuls := []PadPickup{{Pad: 0, TLow: 10, THigh: 40}}
+	grille(pads, seuls)
+	stSeuls := lireLesOccupations(pads, seuls, pickups).trancherParLeCycle(loc)
+
+	picks := []PadPickup{{Pad: 0, TLow: 10, THigh: 40}}
+	candPicks := []PadPickup{{Pad: 0, TLow: 15, THigh: 45}}
+	grille(pads, picks)
+	grille(cands, candPicks)
+	d := lireLesOccupations(pads, picks, pickups)
+	st := d.trancherParLeCycle(loc)
+	stCand := d.daterLesCandidats(cands, candPicks, loc)
+
+	if st != stSeuls || picks[0].T == nil || *picks[0].T != 20 || *picks[0].XUID != "socle" ||
+		seuls[0].T == nil || *seuls[0].T != 20 {
+		t.Fatalf("pad dating changed: %+v %+v vs alone %+v %+v", picks, st, seuls, stSeuls)
+	}
+	if candPicks[0].T == nil || *candPicks[0].T != 30 || candPicks[0].XUID == nil || *candPicks[0].XUID != "candidat" {
+		t.Fatalf("candidate: t = %v, xuid = %v ; want 30 and \"candidat\"", candPicks[0].T, candPicks[0].XUID)
+	}
+	if stCand.Occupations != 1 || stCand.Dated != 1 || stCand.Named != 1 || stCand.FirstOfCycle != 0 {
+		t.Fatalf("candidate stats = %+v, want one occupation dated by the reading", stCand)
+	}
+	// No candidate occupation: nothing to do.
+	if got := d.daterLesCandidats(cands, nil, loc); got != (PadDatingStats{}) {
+		t.Fatalf("no candidate picks: %+v", got)
+	}
+}
+
 // LE LOCALISATEUR POSE LA POSITION DU RAMASSEUR A L'INSTANT EXACT DU RAMASSAGE PUBLIE : deux ramassages d'une meme
 // vie et d'un meme objet dans une meme frame se localisent chacun a leur instant (la cle (vie, frame, objet) les
 // refusait aux pas assez larges pour les confondre). MUTATION : localiser a la frame — ROUGE.

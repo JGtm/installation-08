@@ -16,7 +16,7 @@ func TestMeshKeyOf(t *testing.T) {
 		meta store.Match
 		want string
 	}{
-		{store.Match{MapModule: "fo09_academy", MapAssetID: "a54808fb-9bf5-432a-a3c3-f76cbea944c1"}, "a54808fb-9bf5-432a-a3c3-f76cbea944c1"},
+		{store.Match{MapModule: "fo09_academy", MapAssetID: "a54808fb-9bf5-432a-a3c3-f76cbea944c1"}, forgeMeshKey("a54808fb-9bf5-432a-a3c3-f76cbea944c1", "")},
 		{store.Match{MapModule: "sgh_blueprint", MapAssetID: "336b5174-3579-4fd8-b2f0-922e4a5f7628"}, "sgh_blueprint"},
 		{store.Match{MapModule: "fo11_blank"}, "fo11_blank"},
 		{store.Match{}, ""},
@@ -52,12 +52,54 @@ func TestForgeMeshMatch(t *testing.T) {
 	}
 	save("bbbb", "fo09_academy", asset, true)
 	save("cccc", "sgh_blueprint", "336b5174-3579-4fd8-b2f0-922e4a5f7628", true)
-	if m, ok := forgeMeshMatch(root, asset); !ok || m.MatchID != "bbbb" {
+	if m, ok := forgeMeshMatch(root, "forge_"+forgeMeshRevision+"_match_bbbb"); !ok || m.MatchID != "bbbb" {
 		t.Fatalf("forge match %+v %v", m, ok)
 	}
 	for _, key := range []string{"sgh_blueprint", "336b5174-3579-4fd8-b2f0-922e4a5f7628"} {
 		if _, ok := forgeMeshMatch(root, key); ok {
 			t.Errorf("native key %s built as a Forge map", key)
 		}
+	}
+}
+
+func TestForgeMeshVersionKeys(t *testing.T) {
+	base := store.Match{MapModule: "fo09_academy", MapAssetID: "asset", MapAssetVersion: "v1", MatchID: "aaaa"}
+	other := base
+	other.MatchID = "bbbb"
+	if meshKeyOf(base) != meshKeyOf(other) {
+		t.Fatal("same asset and version must share")
+	}
+	other.MapAssetVersion = "v2"
+	if meshKeyOf(base) == meshKeyOf(other) {
+		t.Fatal("different versions must miss")
+	}
+	other.MapAssetVersion = ""
+	base.MapAssetVersion = ""
+	if meshKeyOf(base) == meshKeyOf(other) {
+		t.Fatal("unknown versions must not share")
+	}
+}
+
+func TestForgeMeshVersionFromMatchStats(t *testing.T) {
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.SaveMatchMeta("abcd", store.Match{MatchID: "abcd", MapModule: "fo09_academy", MapAssetID: "asset"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(variantPath(root, "abcd", "stats-full.json"), []byte(`{"MatchInfo":{"MapVariant":{"AssetId":"asset","VersionId":"v1"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	m, err := root.MatchMeta("abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meshKeyOf(m) != forgeMeshKey("asset", "v1") {
+		t.Fatalf("unexpected key %s", meshKeyOf(m))
+	}
+	rows, err := root.ListMatches()
+	if err != nil || len(rows) != 1 || meshKeyOf(rows[0]) != meshKeyOf(m) {
+		t.Fatalf("list version: %+v %v", rows, err)
 	}
 }

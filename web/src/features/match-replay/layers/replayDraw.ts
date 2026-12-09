@@ -293,6 +293,12 @@ export interface TintedIconOptions {
    * image reapplies the alpha channel of the sprite after the `fillRect`.
    */
   composite?: 'source-in' | 'multiply'
+  /**
+   * A canvas kept in memory (`willReadFrequently`), for a caller that reads it back or draws it into
+   * one: a GPU canvas read back waits on the GPU process, and its first use there builds a program
+   * (seconds on a cold launch while the match shows: the score bar's emblem, 05dfe4e9 on nit34).
+   */
+  readable?: boolean
 }
 
 export function tintedIconCanvas(
@@ -300,11 +306,11 @@ export function tintedIconCanvas(
   color: string,
   options: TintedIconOptions = {},
 ): HTMLCanvasElement {
-  const { mirrored = false, tinted = true, composite = 'source-in' } = options
+  const { mirrored = false, tinted = true, composite = 'source-in', readable = false } = options
   const off = document.createElement('canvas')
   off.width = Math.max(1, img.naturalWidth)
   off.height = Math.max(1, img.naturalHeight)
-  const octx = off.getContext('2d')
+  const octx = readable ? off.getContext('2d', { willReadFrequently: true }) : off.getContext('2d')
   if (!octx) return off
   if (mirrored) {
     octx.translate(off.width, 0)

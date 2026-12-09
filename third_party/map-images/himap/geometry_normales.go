@@ -21,9 +21,10 @@
 //
 // Slot 6 (format 19, stride 4, always 0x80 in its top byte) is not read.
 //
-// Only the models the replay draws close (the Spartan, its pieces and attachments, the first-person
-// rig, weapons and other objects, `MaillageMonde.avecNormales`) read their normals; a map's
-// geometry is written as before, without them.
+// The models the replay draws close (the Spartan, its pieces and attachments, the first-person
+// rig, weapons and other objects) and a map's own geometry (`MaillageMonde.avecNormales`, on for
+// CollecteMaillageMonde) read their normals; a group writes them only while every mesh it holds
+// carries them (ajouteNormales), so the writer never emits a misaligned NORMAL.
 package himap
 
 import (

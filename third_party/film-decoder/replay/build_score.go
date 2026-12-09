@@ -148,3 +148,12 @@ func logHoldThreshold(ctx context.Context, matchID string, r *holdThresholdReadi
 	}
 	slog.InfoContext(ctx, "replay: hill hold threshold", attrs...)
 }
+
+// AttachScoreTimeline lays the score curve on a document already built, from opt.Score
+// (LOCAL-CHANGE, infinite-theater-3d): a live build names the statborg slots only after the
+// document exists (from its lives and damages, internal/build/livekills.go), so its score lines
+// are known after BuildFromFilm. The coverage is returned, not placed.
+func AttachScoreTimeline(ctx context.Context, doc *ReplayDocument, opt Options, matchID string) *ScoreCoverage {
+	c := replayScoreClock(ctx, doc, doc.FrameIntervalMS, matchID, slog.LevelInfo)
+	return attachScoreTimeline(ctx, doc, opt, c, matchID)
+}

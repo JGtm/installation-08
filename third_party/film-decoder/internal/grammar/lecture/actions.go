@@ -20,7 +20,10 @@ type MessageDAction struct {
 	Gen [2]uint8
 	// Genre est le genre du message.
 	Genre uint8
-	// Drapeaux : [ActionRef0], [ActionRef1], [ActionSourceLue].
+	// Drapeaux : [ActionRef0], [ActionRef1], [ActionSourceLue], [ActionModificateurLu] dans les quatre
+	// bits bas ; le modificateur de rapport de degat du genre 0 dans les quatre bits hauts
+	// ([MessageDAction.Modificateur]). LOCAL-CHANGE (infinite-theater-3d) : le modificateur y loge pour
+	// que la taille reste gelee.
 	Drapeaux uint8
 }
 
@@ -31,7 +34,25 @@ const (
 	ActionRef1
 	// ActionSourceLue : la porte de la source du genre 0 est ouverte et son `R(32)` est lu.
 	ActionSourceLue
+	// ActionModificateurLu : le modificateur de rapport de degat du genre 0 est lu et dans l enum
+	// (LOCAL-CHANGE infinite-theater-3d).
+	ActionModificateurLu
 )
+
+// decalageDuModificateur : le modificateur occupe les quatre bits hauts de [MessageDAction.Drapeaux].
+const decalageDuModificateur = 4
+
+// Modificateur rend le modificateur de rapport de degat du genre 0 (l enum du dead-state : None,
+// Headshot, HeadshotMultiplier...) et s il est lu. LOCAL-CHANGE (infinite-theater-3d).
+func (m MessageDAction) Modificateur() (uint8, bool) {
+	return m.Drapeaux >> decalageDuModificateur, m.ADrapeau(ActionModificateurLu)
+}
+
+// PoserModificateur range le modificateur `v` (< 16) et pose [ActionModificateurLu].
+// LOCAL-CHANGE (infinite-theater-3d).
+func (m *MessageDAction) PoserModificateur(v uint8) {
+	m.Drapeaux = m.Drapeaux&(1<<decalageDuModificateur-1) | v<<decalageDuModificateur | ActionModificateurLu
+}
 
 // ADrapeau dit que le drapeau `d` est posé sur le message.
 func (m MessageDAction) ADrapeau(d uint8) bool { return m.Drapeaux&d != 0 }

@@ -42,25 +42,10 @@ var feuillesNonTransportees = map[string]string{
 	// Positions de bipede et de vehicule (meme type, meme codec : `encodePositionSection`).
 	"grammar.BipedPosition.Chunk":       tracabilite + "grammar/offline_biped_band.go:scanBipedChunks",
 	"grammar.BipedPosition.PacketIndex": tracabilite + "grammar/offline_biped_band.go:scanBipedChunks",
-	"grammar.componentDirs.MaskBits": "masque de composants du record, tracabilite : seul " +
+	"grammar.componentDirs.MaskBits": "masque de composants d une POSITION, tracabilite (celui d un record sans position voyage, filmfacts_vitales.go) : seul " +
 		"grammar/offline_biped.go:ScanBipedRecords l ecrit (cf. filmfacts_directions.go, 7,4 Mio evites)",
-	"grammar.BodyVitality.F5c": "bit de vitalite brut : seul grammar/vitality.go:decodeObjectBodyVitality l ecrit ; " +
-		"l assemblage lit Body.Health (HealthAt), transporte",
-	"grammar.BodyVitality.F5d": "idem F5c (decodeObjectBodyVitality)",
-	"grammar.BodyVitality.F5e": "idem F5c (decodeObjectBodyVitality)",
-	"grammar.BodyVitality.Q": "quantum de sante brut : seul decodeObjectBodyVitality l ecrit ; l assemblage " +
-		"lit Body.Health, transporte",
-	"grammar.ShieldVitality.Block64": "champ brut du bouclier : seul grammar/vitality.go:decodeObjectShieldVitality " +
-		"l ecrit ; l assemblage lit Shield.Shield (ShieldAt) et Shield.Q (buildOvershieldEpisodes), transportes",
-	"grammar.ShieldVitality.F66":          "idem Block64 (decodeObjectShieldVitality)",
-	"grammar.ShieldVitality.F67":          "idem Block64 (decodeObjectShieldVitality)",
-	"grammar.ShieldVitality.F68":          "idem Block64 (decodeObjectShieldVitality)",
-	"grammar.ShieldVitality.F69":          "idem Block64 (decodeObjectShieldVitality)",
-	"grammar.ShieldVitality.RegenPresent": "idem Block64 (decodeObjectShieldVitality)",
-	"grammar.ShieldVitality.HasRegen0":    "idem Block64 (decodeObjectShieldVitality)",
-	"grammar.ShieldVitality.Regen0":       "idem Block64 (decodeObjectShieldVitality)",
-	"grammar.ShieldVitality.HasRegen1":    "idem Block64 (decodeObjectShieldVitality)",
-	"grammar.ShieldVitality.Regen1":       "idem Block64 (decodeObjectShieldVitality)",
+	// LOCAL-CHANGE (infinite-theater-3d, facts schema 29): BodyVitality.Q/F5c/F5d/F5e and every
+	// ShieldVitality tail field (Block64, F66..F69, the regen pair) are transported now (filmfacts_complet.go).
 	// Decisions de la marche d'image-cle qui ne servent qu'au diagnostic : l'assemblage ne les lit pas.
 	"grammar.KeyframeWalkStats.ElectionsAttestees": "compteur de diagnostic de la marche " +
 		"(grammar/keyframe_world.go:compter, keyframe_world_attestation.go) ; aucun lecteur hors instruments et tests",

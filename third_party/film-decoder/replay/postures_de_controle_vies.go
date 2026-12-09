@@ -12,7 +12,10 @@ import (
 
 // posturesDeControle porte ce que la pose des postures de la commande lit du document.
 type posturesDeControle struct {
-	places  placesDeControle
+	places placesDeControle
+	// LOCAL-CHANGE (infinite-theater-3d): sieges — the roster occupants by place, the attachment
+	// fallback when the film carries no place read from its shots (a fire-less film).
+	sieges  tireursParPlace
 	occ     occupantsDesSlots
 	horloge replayClock
 	tracks  []Track
@@ -58,6 +61,15 @@ func (p *posturesDeControle) resoudre(place int, ts uint64) (int, bool) {
 	}
 	fr := p.horloge.frame(ts)
 	pi, ok := p.places.joueurA(place, fr)
+	if !ok {
+		// LOCAL-CHANGE (infinite-theater-3d): seat fallback — a fire-less film reads no control
+		// places, so the command attaches to the roster seat of its index (the shot rule,
+		// [tireur], repli_tireur_par_le_siege_de_la_place) instead of being dropped.
+		pi, ok = p.sieges.occupantA(place, fr)
+		if ok {
+			p.cov.CommandsBySeat++
+		}
+	}
 	if !ok {
 		p.cov.NoPlayer++
 		return 0, false

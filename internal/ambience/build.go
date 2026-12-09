@@ -15,6 +15,8 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
+
+	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 	"github.com/llampwall/infinite-theater-3d/internal/wwvorbis"
 )
@@ -65,6 +67,18 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	res := &Result{Manifest: &Manifest{Version: ManifestVersion, Maps: map[string]Bed{}}, Skipped: map[string][]string{}}
 	b := &builder{root: opts.GameRoot, out: opts.OutDir, res: res,
 		streams: &streams{dir: filepath.Join(announcer.SoundRoot(opts.GameRoot), "SFX")}, written: map[uint32]Take{}, reverbs: map[uint32]Reverb{}}
+	// The Forge ambient catalog, which a Forge map variant's override picks from (forge.go). One
+	// that cannot be read leaves every Forge map on its canvas bed, as before.
+	cat, catErr := b.readForgeCatalog()
+	var catWF writeFailure
+	switch {
+	case errors.As(catErr, &catWF):
+		return nil, catWF.err
+	case catErr != nil:
+		slog.WarnContext(ctx, "ambience: forge ambient catalog skipped", "err", catErr)
+	default:
+		res.Manifest.Forge = cat
+	}
 	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -123,7 +137,12 @@ type builder struct {
 	streams *streams
 	written map[uint32]Take   // by media id
 	reverbs map[uint32]Reverb // by sound environment tag id
-	res     *Result
+	// akd holds each written media's `akd ` gains (wwise.AKDs.NormalizeDB folds them into the
+	// take's gainDb under its chain's flag).
+	akd wwise.AKDs
+	// buses finds the buses of the map being read (soundtags.Media.BusObject over its module index).
+	buses wwise.BusLookup
+	res   *Result
 }
 
 // mapBed reads one map's bed. It returns a skip reason when the map has none, an error when a
@@ -150,6 +169,8 @@ func (b *builder) mapBed(key string) (Bed, string, error) {
 			slog.Warn("ambience: closing module index", "map", key, "err", err)
 		}
 	}()
+	media := soundtags.NewMedia(ix, b.root)
+	b.buses = media.BusObject
 	level, ok, err := levelTag(ix, mod, anyMod)
 	if err != nil || !ok {
 		return Bed{}, SkippedNoLevel, err
@@ -190,6 +211,48 @@ func (b *builder) mapBed(key string) (Bed, string, error) {
 			takesOf[z.Loop] = takes
 		}
 	}
+	// The scenario point emitters (level.go pointEmitters): each distinct loop extracted once, like a
+	// zone's, with the falloff its play event's chain names (loopFalloff, the Forge FX emitters' rule).
+	// A loop that cannot be extracted drops its emitters rather than failing the map.
+	points, err := pointEmitters(level)
+	if err != nil {
+		slog.Warn("ambience: point emitters skipped", "map", key, "err", err)
+		points = nil
+	}
+	var emitters []Emitter
+	falloffs := map[string]soundtags.Falloff{}
+	pointLoopOK := map[uint32]bool{}
+	for _, p := range points {
+		ok, seen := pointLoopOK[p.Loop]
+		if !seen {
+			if _, have := takesOf[p.Loop]; have {
+				ok = true
+			} else if !tried[p.Loop] {
+				tried[p.Loop] = true
+				takes, r, err := b.loopTakes(ix, p.Loop)
+				if err != nil {
+					var wf writeFailure
+					if errors.As(err, &wf) {
+						return Bed{}, "", err
+					}
+					slog.Warn("ambience: point emitter loop skipped", "map", key, "loop", fmt.Sprintf("%08x", p.Loop), "err", err)
+				} else if r == "" {
+					takesOf[p.Loop] = takes
+					ok = true
+				}
+			}
+			if ok {
+				if f, has := b.loopFalloff(media, ix, p.Loop); has {
+					falloffs[fmt.Sprintf("%08x", p.Loop)] = f
+				}
+			}
+			pointLoopOK[p.Loop] = ok
+		}
+		if !ok {
+			continue
+		}
+		emitters = append(emitters, Emitter{Object: p.Row, Loop: fmt.Sprintf("%08x", p.Loop), Position: p.Position, Scenario: true})
+	}
 	bed := Bed{
 		Loop:  fmt.Sprintf("%08x", loop),
 		Zones: len(zones),
@@ -199,6 +262,10 @@ func (b *builder) mapBed(key string) (Bed, string, error) {
 	}
 	for l, takes := range takesOf {
 		bed.Loops[fmt.Sprintf("%08x", l)] = takes
+	}
+	bed.Emitters = emitters
+	if len(falloffs) > 0 {
+		bed.Falloffs = falloffs
 	}
 	// The zones' reverbs: every distinct sound environment, once; one that cannot be read is left
 	// out (its zones play dry) rather than failing the map.
@@ -235,27 +302,31 @@ func (b *builder) mapBed(key string) (Bed, string, error) {
 			continue
 		}
 		shaped[z.Zone] = true
-		bed.Shapes = append(bed.Shapes, Shape{
+		s := Shape{
 			Zone:   z.Zone,
 			Loop:   fmt.Sprintf("%08x", z.Loop),
 			Reverb: reverbOf[z.Zone],
 			Floor:  round3(z.Floor),
 			Height: round3(z.Height),
 			Points: roundPoints(z.Points),
-		})
+		}
+		s.Priority, s.Type = rankFields(z.Priority, z.Type, z.HasRank)
+		bed.Shapes = append(bed.Shapes, s)
 	}
 	// Zones whose loop was not extracted (or that name none) still shape their reverb.
 	for _, z := range envs {
 		if shaped[z.Zone] || reverbOf[z.Zone] == "" || len(z.Points) < 3 {
 			continue
 		}
-		bed.Shapes = append(bed.Shapes, Shape{
+		s := Shape{
 			Zone:   z.Zone,
 			Reverb: reverbOf[z.Zone],
 			Floor:  round3(z.Floor),
 			Height: round3(z.Height),
 			Points: roundPoints(z.Points),
-		})
+		}
+		s.Priority, s.Type = rankFields(z.Priority, z.Type, z.HasRank)
+		bed.Shapes = append(bed.Shapes, s)
 	}
 	sort.Slice(bed.Shapes, func(i, j int) bool { return bed.Shapes[i].Zone < bed.Shapes[j].Zone })
 	return bed, "", nil
@@ -266,7 +337,7 @@ func (b *builder) reverb(tags tagSource, env uint32) (Reverb, error) {
 	if r, ok := b.reverbs[env]; ok {
 		return r, nil
 	}
-	er, err := readEnvReverb(tags, env)
+	er, err := readEnvReverb(tags, env, b.buses)
 	if err != nil {
 		return Reverb{}, err
 	}
@@ -278,7 +349,7 @@ func (b *builder) reverb(tags tagSource, env uint32) (Reverb, error) {
 	}
 	b.res.Files++
 	b.res.Bytes += int64(len(wav))
-	r := Reverb{File: name, DurationMs: len(ir[0]) * 1000 / irRate, WetDB: er.WetDB}
+	r := Reverb{File: name, DurationMs: len(ir[0]) * 1000 / irRate, WetDB: er.WetDB, ReturnDB: er.ReturnDB}
 	b.reverbs[env] = r
 	return r, nil
 }
@@ -325,14 +396,26 @@ func (b *builder) loopTakes(tags tagSource, loop uint32) ([]Take, string, error)
 		return nil, "", err
 	}
 	var takes []Take
-	gains := bank.EventMediaGains(event)
+	bank.SetBusLookup(b.buses)
+	mix := bank.EventMediaMix(event)
 	for _, id := range bank.EventMedia(event) {
 		tk, ok, err := b.extract(bank, id)
 		if err != nil {
 			return nil, "", err
 		}
 		if ok {
-			tk.GainDB = gains[id]
+			tk.NormalizeDB = b.akd.NormalizeDB(mix[id], id)
+			tk.GainDB = mix[id].LevelDB(tk.NormalizeDB)
+			tk.BusDB = nil
+			if p := mix[id].Path; p.Reached() {
+				bus := math.Round((p.TotalDB()-mix[id].GainDB)*1e4) / 1e4
+				tk.BusDB = &bus
+			}
+			tk.ReverbDB = mix[id].ReverbDB()
+			tk.Bus = ""
+			if p := mix[id].Path; p.Bus != 0 {
+				tk.Bus = fmt.Sprintf("%08x", p.Bus)
+			}
 			takes = append(takes, tk)
 		}
 	}
@@ -367,7 +450,17 @@ func (b *builder) extract(bank *wwise.Bank, id uint32) (Take, bool, error) {
 	b.res.Bytes += int64(len(s.Ogg))
 	t := Take{File: name, Media: id, DurationMs: s.DurationMs(), Channels: f.Channels}
 	b.written[id] = t
+	b.akd.Note(id, raw)
 	return t, true, nil
+}
+
+// rankFields is a zone's priority and type flags as the manifest publishes them: absent when the
+// zone's entry could not be read.
+func rankFields(priority, typeFlags int, ok bool) (*int, *int) {
+	if !ok {
+		return nil, nil
+	}
+	return &priority, &typeFlags
 }
 
 // round3 rounds a value to three decimals, the precision the manifest publishes for a zone's

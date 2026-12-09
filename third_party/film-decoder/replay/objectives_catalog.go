@@ -139,6 +139,10 @@ type Zone struct {
 	// publie pas son repère : la sérialisation du calque d'objectifs (lot 4) a besoin des
 	// demi-extents, du rayon et du Forward pour que le client dessine la boîte orientée.
 	Shape *mapvar.Shape
+	// TypeID (LOCAL-CHANGE (infinite-theater-3d, onyx)): the zone object's mvar type id. The game
+	// draws the boundary shader of the zone's OBJECT, not of its role (a hill may be a Stronghold
+	// Capture Zone): the viewer picks its wall by it.
+	TypeID int32
 }
 
 // ZoneSet est l'ensemble des zones exploitables d'une carte, avec ce qui a été écarté.
@@ -186,6 +190,7 @@ func (e MapObjectivesEntry) ZonesOfRole(role mapvar.Role) ZoneSet {
 			Center:     o.Pos,
 			Volume:     vol,
 			Shape:      o.Shape,
+			TypeID:     o.TypeID, // LOCAL-CHANGE (infinite-theater-3d, onyx)
 		})
 	}
 	sortZonesSpatially(set.Zones)

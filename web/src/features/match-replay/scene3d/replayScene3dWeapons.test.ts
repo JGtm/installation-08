@@ -24,7 +24,8 @@ function weaponRig(arms: FirstPersonArms3d, file: string, key: string): THREE.Gr
     weaponFiles: Map<string, string>
   }
   const idle = { time: 0, weight: 1 }
-  internal.entries.set(file, { root, materials: [material], mixer: { update: () => {} }, rig, actions: new Map([[clip.name, idle]]), actionList: [idle], clip })
+  // counters: the ammo counter's quads (showRounds iterates them), empty for this minimal rig (show the magazine on the first-person ammo counter, 2026-11-19).
+  internal.entries.set(file, { root, materials: [material], mixer: { update: () => {} }, rig, actions: new Map([[clip.name, idle]]), actionList: [idle], clip, counters: [], parts: new Map() })
   internal.weapons.set(key, rig)
   internal.weaponFiles.set(file, key)
   return root
@@ -33,7 +34,7 @@ function weaponRig(arms: FirstPersonArms3d, file: string, key: string): THREE.Gr
 /** The empty frame: no life event (the poser only reads the arrays and the time). */
 const emptyFrame = {
   reloads: [], strikes: [], shots: [], grenades: [], weaponSwitches: [], sprints: [],
-  slides: [], crouches: [], jumps: [], climbs: [], usages: [], frame: 0, fps: 30,
+  slides: [], crouches: [], jumps: [], falls: [], climbs: [], usages: [], gait: { weight: 0, phase: 0 }, frame: 0, fps: 30,
   reloadValid: () => false,
 } as never
 

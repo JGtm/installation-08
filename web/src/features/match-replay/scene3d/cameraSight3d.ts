@@ -35,7 +35,8 @@ export const SIGHT_MIN_AXIS_COS = 1e-3
  * wall's back faces, which a front-face cast skips; from the target the same wall is a front
  * face. The last LOS_TARGET_MARGIN before the target is not tested. Hits nearer to the camera
  * than its near plane (`near`, a depth along the unit view axis `forward`) are clipped away and
- * ignored: the cast from the camera starts there, the cast from the target stops there.
+ * ignored: the cast from the camera starts there, the cast from the target stops there. `margin`
+ * replaces LOS_TARGET_MARGIN (a lens flare's box tests its points with float slack only).
  */
 export function sightBlockOf(
   cam: SightVec3,
@@ -43,23 +44,67 @@ export function sightBlockOf(
   near: number,
   forward: SightVec3,
   cast: SightCast,
+  margin = LOS_TARGET_MARGIN,
 ): number | null {
   const dx = target[0] - cam[0]
   const dy = target[1] - cam[1]
   const dz = target[2] - cam[2]
   const len = Math.hypot(dx, dy, dz)
-  if (len <= LOS_TARGET_MARGIN) return null
-  const reach = len - LOS_TARGET_MARGIN
+  if (len <= margin) return null
+  const reach = len - margin
   const dir: SightVec3 = [dx / len, dy / len, dz / len]
   const cos = dir[0] * forward[0] + dir[1] * forward[1] + dir[2] * forward[2]
   const clipped = Math.max(0, near) / Math.max(SIGHT_MIN_AXIS_COS, cos) // the near plane, along the sight line
   if (clipped >= reach) return null // everything between camera and target is clipped away
   const fromCam = cast(cam, dir, clipped, reach)
   let best = fromCam ?? Infinity
-  const start: SightVec3 = [target[0] - dir[0] * LOS_TARGET_MARGIN, target[1] - dir[1] * LOS_TARGET_MARGIN, target[2] - dir[2] * LOS_TARGET_MARGIN]
+  const start: SightVec3 = [target[0] - dir[0] * margin, target[1] - dir[1] * margin, target[2] - dir[2] * margin]
   const fromTarget = cast(start, [-dir[0], -dir[1], -dir[2]], 0, reach - clipped)
   if (fromTarget !== null) best = Math.min(best, reach - fromTarget)
   return Number.isFinite(best) ? Math.max(0, best) : null
+}
+
+/**
+ * A sight hit test: whether `SightCast` over the same arguments would find a surface (not null).
+ * It may stop at any hit instead of the first one.
+ */
+export type SightHit = (origin: SightVec3, dir: SightVec3, near: number, far: number) => boolean
+
+/**
+ * sightBlocked: exactly `sightBlockOf(...) !== null`, for a caller that asks only whether the sight
+ * is blocked (the lens flares' occlusion box): the same two casts over the same segments, but the
+ * cast from the target is skipped once the cast from the camera hits (either one hitting blocks the
+ * sight), and each cast only asks whether there is a hit (`SightHit`).
+ *
+ * `twoFaced`: the cast hits both faces of every surface (the surface caster, DoubleSide), so the
+ * cast from the target crosses the same surfaces over the same stretch as the cast from the camera
+ * and is skipped. Not bit-identical to the two-way test: the two casts' end points differ by float
+ * rounding, so a surface within rounding of the near cut or of the target can answer differently
+ * (released by Jordan 2026-12-04; docs/TODO.md "Frame rate and load", one-way flare sight).
+ */
+export function sightBlocked(
+  cam: SightVec3,
+  target: SightVec3,
+  near: number,
+  forward: SightVec3,
+  hit: SightHit,
+  margin = LOS_TARGET_MARGIN,
+  twoFaced = false,
+): boolean {
+  const dx = target[0] - cam[0]
+  const dy = target[1] - cam[1]
+  const dz = target[2] - cam[2]
+  const len = Math.hypot(dx, dy, dz)
+  if (len <= margin) return false
+  const reach = len - margin
+  const dir: SightVec3 = [dx / len, dy / len, dz / len]
+  const cos = dir[0] * forward[0] + dir[1] * forward[1] + dir[2] * forward[2]
+  const clipped = Math.max(0, near) / Math.max(SIGHT_MIN_AXIS_COS, cos)
+  if (clipped >= reach) return false
+  if (hit(cam, dir, clipped, reach)) return true
+  if (twoFaced) return false
+  const start: SightVec3 = [target[0] - dir[0] * margin, target[1] - dir[1] * margin, target[2] - dir[2] * margin]
+  return hit(start, [-dir[0], -dir[1], -dir[2]], 0, reach - clipped)
 }
 
 /**

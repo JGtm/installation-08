@@ -13,8 +13,9 @@ package himap
 
 // vitresConstatees : GlobalID `mat ` -> vitre (true) ou surface opaque (false).
 var vitresConstatees = map[uint32]bool{
-	0x669f626c: true,  // Recharge : vitres du grenier et vitre avant de la turbine (shader 377bfad9)
-	0x8bc0a3d0: false, // Recharge : angle du bassin, cote porte des tuyaux orange (shader ff2a209d)
+	0x669f626c: true, // Recharge : vitres du grenier et vitre avant de la turbine (shader 377bfad9)
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): 0x8bc0a3d0 (Recharge, corner of the pool, shader
+	// ff2a209d) was listed opaque here; its opaque blend mode now says so (Materiau.voitAuTravers).
 }
 
 // shadersVitres : les shaders dont tout materiau constate en jeu est une vitre (sept constats sur

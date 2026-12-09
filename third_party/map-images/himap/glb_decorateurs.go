@@ -21,7 +21,7 @@ func ajouteDecorateurs(doc *gltfDoc, bin *tamponGLB, tapis []TapisDecorateur, ra
 			continue
 		}
 		avant := len(doc.Nodes)
-		ajouteGroupe(doc, bin, t.Nom, &t.Maillage, rangMateriau)
+		ajouteGroupe(doc, bin, t.Nom, &t.Maillage, nil, func(id uint32, _ int) int { return rangMateriau(id) }) // LOCAL-CHANGE (onyx): no reflection probe
 		if len(doc.Nodes) == avant {
 			continue
 		}
@@ -44,7 +44,7 @@ func ajouteDecorateurs(doc *gltfDoc, bin *tamponGLB, tapis []TapisDecorateur, ra
 		doc.Nodes[len(doc.Nodes)-1].Extensions = map[string]any{extInstancing: map[string]any{"attributes": attrs}}
 		ajoute = true
 	}
-	if ajoute {
+	if ajoute && !contient(doc.ExtUsed, extInstancing) { // LOCAL-CHANGE (onyx): the plants may have added it
 		doc.ExtUsed = append(doc.ExtUsed, extInstancing)
 	}
 }

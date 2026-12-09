@@ -70,6 +70,8 @@ type decoupeDesTraces struct {
 	// fin : les morts ecrites, pour finir une vie a la sienne quand elle suit le dernier point
 	// (cf. tracks_fin_de_vie.go). Zero = chaque vie finit a son dernier point.
 	fin clotureParMort
+	// vitales: the i4/i5 of records without position (tracks_vitales_seules.go). LOCAL-CHANGE.
+	vitales []grammar.BipedVital
 }
 
 // decimateTracks projette les positions sur la grille de frames (un point par slot et par
@@ -107,6 +109,7 @@ func decimateTracks(sorted []grammar.BipedPosition, in decoupeDesTraces) ([]Trac
 	accs := map[uint32]*accDeSlot{}
 	var order []uint32
 	cov := TrackCoverage{MinPoints: in.minPoints}
+	vs := nouvellesVitalesSeules(in.vitales) // LOCAL-CHANGE (infinite-theater-3d)
 	for _, p := range sorted {
 		if !p.HasWorld { // quantum sans bornes de carte : pas une coordonnée, on ne publie pas
 			cov.NoWorld++
@@ -119,6 +122,7 @@ func decimateTracks(sorted []grammar.BipedPosition, in decoupeDesTraces) ([]Trac
 			accs[p.Slot] = a
 			order = append(order, p.Slot)
 		}
+		vs.avant(&p, p.Slot, a, bornes[p.Slot], origin, step)
 		vie := vieDuPoint(bornes[p.Slot], a.vie, p.TimestampUS)
 		switch {
 		case len(a.pts) > 0 && vie != a.vie:
@@ -139,6 +143,11 @@ func decimateTracks(sorted []grammar.BipedPosition, in decoupeDesTraces) ([]Trac
 		// zero par le point qu il ouvre, toujours une frame neuve (une lacune passe 5 s).
 		a.plein.ajouter(p, a.lacuneMS > 0)
 		if frame == a.lastFrame {
+			// LOCAL-CHANGE (infinite-theater-3d): the frame's LAST i5 sets its shield (a recharge's q 64 is
+			// often the second of two); a held point takes the real position (tracks_vitales_seules.go).
+			if !vs.remplacerLeTenu(p.Slot, a, func() Point { return pointPublie(p, frame, a.lacuneMS, in.scoped) }) {
+				vitaliteDuDernierRecord(&a.pts[len(a.pts)-1], p)
+			}
 			continue
 		}
 		a.lastFrame = frame
@@ -146,6 +155,7 @@ func decimateTracks(sorted []grammar.BipedPosition, in decoupeDesTraces) ([]Trac
 		a.lacuneMS = 0
 		a.pts = append(a.pts, pt)
 	}
+	vs.aLaFin(accs, bornes, origin, step)
 	repartirLesViseesSeules(in.visees, bornes, accs, origin, &cov)
 	return in.publierLesVies(order, accs, &cov, in.minPoints), cov
 }
@@ -201,6 +211,14 @@ func (in decoupeDesTraces) publierLesVies(order []uint32, accs map[uint32]*accDe
 			cov.FullRateAimOnlySamples += len(plein.seules)
 		}
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): the published order is the lives' time order (start
+	// frame, then slot), no longer slot by slot. Slot by slot, a slot reused once the entity pool
+	// wraps (about 7:45 into the aa631d34 film) put its new life in the middle of the array,
+	// so each live build of a growing film moved every later track (250 of 250 rewritten). In
+	// time order a new life is always appended; a slot's own lives keep their order.
+	slices.SortStableFunc(tracks, func(a, b Track) int {
+		return cmp.Or(cmp.Compare(a.StartFrame, b.StartFrame), cmp.Compare(a.Slot, b.Slot))
+	})
 	return tracks
 }
 
@@ -468,11 +486,21 @@ func pointPublie(p grammar.BipedPosition, frame, lacuneMS int,
 	// c'est normal : le film ne réplique le bouclier que lorsqu'il CHANGE, donc une
 	// mesure de bouclier est déjà une mesure de combat. Ce qui porte le rendu est le
 	// témoin de FORME (27 404/27 404 quanta dans [0,64]), pas ce rapport.
+	// LOCAL-CHANGE (infinite-theater-3d): no longer lost, a later record overrides these.
+	vitaliteDuDernierRecord(&pt, p)
+	return pt
+}
+
+// vitaliteDuDernierRecord sets the point's shield and health from record p when p carries them;
+// called for every record of the frame in order, the last wins. LOCAL-CHANGE (infinite-theater-3d).
+func vitaliteDuDernierRecord(pt *Point, p interface {
+	ShieldAt() (float32, bool)
+	HealthAt() (float32, bool)
+}) {
 	if sh, ok := p.ShieldAt(); ok {
 		pt.Sh = fractionForJSON(sh)
 	}
 	if hp, ok := p.HealthAt(); ok {
 		pt.Hp = fractionForJSON(hp)
 	}
-	return pt
 }

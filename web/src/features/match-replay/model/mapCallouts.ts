@@ -21,6 +21,8 @@ import type { ReplayLocale } from '../i18n/i18n'
 
 /** One named area, as the server serves it. */
 export interface CalloutZone {
+  /** The area's location string id (callouts version 2): the id a ping's feed line names. */
+  id?: number
   en: string
   fr?: string
   polygon: [number, number][]
@@ -37,10 +39,10 @@ export interface MapCallouts {
 
 /**
  * The place label's layout in the first-person HUD, shared by the live HUD and the video export:
- * its left edge and its bottom as shares of the view, its size and letter spacing in HUD ems, bold
- * small caps (upper case).
+ * its left edge and its bottom as shares of the view, at line height 1. Its text is the game's
+ * `GAME_TEXT.place` (`hudFonts`), sized on the view's height.
  */
-export const CALLOUT_LABEL = { left: 0.03, bottom: 0.06, em: 0.42, tracking: 0.12, weight: 700 } as const
+export const CALLOUT_LABEL = { left: 0.03, bottom: 0.06 } as const
 
 /** How far above the track's z the area test probes, in meters (see the header). */
 export const CALLOUT_PROBE_ABOVE_M = 0.5

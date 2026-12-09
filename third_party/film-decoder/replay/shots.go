@@ -50,6 +50,46 @@ func (s slotTrack) at(tUS uint64) (grammar.BipedPosition, uint64) {
 	return best, bestD
 }
 
+// LOCAL-CHANGE (infinite-theater-3d): posee, the position a shot is placed on.
+//
+// A biped replicates its position only when it changes: a player who stands still writes no
+// position record, however long he stays. On 2b58d3c0 (Recharge) the three Shock Rifle records
+// (chunk 5, packets 1628/1630/1632) fall 134, 150 and 133 ms from the nearest sample of slot 512,
+// past [shotPosToleranceUS], while the samples on either side (packets 1612 and 1648) carry the
+// SAME quanta [98590 132097 16529]: the player did not move between them, and the film says so.
+// posee keeps the tolerance for a moving biped and, past it, places the shot on the held position
+// when the samples bracketing the instant are equal. Anything else stays out of the window.
+func (s slotTrack) posee(tUS uint64) (grammar.BipedPosition, bool) {
+	p, _, ok := s.poseeAvecSource(tUS)
+	return p, ok
+}
+
+// poseeAvecSource is [slotTrack.posee] with the source of the position: a sample within
+// [shotPosToleranceUS] ([SourceEchantillon]) or the held position ([SourceTenue]).
+//
+// THE 120 MS WINDOW IS NO LONGER A DROP (onyx, nit-shots). It came with the decoder skeleton
+// (a360fa0f) and its reasons are written where it is used: two replication quanta bound the clock
+// noise WITHOUT allowing an extrapolation (killpos.go), and a shot of a player riding a vehicle has
+// no biped sample near it, so it must reach the vehicle gate (vehicle_shots.go) instead of being
+// placed on the biped. It still decides, first, which shots are placed on foot here; everything
+// it leaves goes to the vehicle gate, then to the fill ([remplirLesTirs]), never out of the
+// document.
+func (s slotTrack) poseeAvecSource(tUS uint64) (grammar.BipedPosition, string, bool) {
+	p, d := s.at(tUS)
+	if d <= shotPosToleranceUS {
+		return p, SourceEchantillon, p.HasWorld
+	}
+	i := sort.Search(len(s.pts), func(i int) bool { return s.pts[i].TimestampUS >= tUS })
+	if i == 0 || i >= len(s.pts) {
+		return grammar.BipedPosition{}, "", false
+	}
+	avant, apres := s.pts[i-1], s.pts[i]
+	if !avant.HasWorld || !apres.HasWorld || avant.Q != apres.Q {
+		return grammar.BipedPosition{}, "", false
+	}
+	return avant, SourceTenue, true
+}
+
 // orphanShot est un événement de tir que la porte du BIPÈDE a écarté, avec la cause du rejet.
 //
 // IL EXISTE PARCE QUE LE REJET N'EST PAS LA FIN DE L'HISTOIRE. Un joueur EMBARQUÉ cesse de
@@ -86,13 +126,17 @@ type orphelinsDesTirs struct {
 // la porte du vehicule la partage, et cov.Aim pointe la meme.
 func buildShots(pos []grammar.BipedPosition, events []grammar.FireEvent, clock replayClock,
 	occ occupantsDesSlots, viseur *viseurDesTirs) ([]Shot, []orphanShot, LayerCoverage) {
-	cov := LayerCoverage{Available: len(events), Aim: viseur.cov}
-	if len(pos) == 0 || len(events) == 0 || occ.vide() {
-		cov.NoSlot = len(events) // rien pour rattacher : tout est écarté, et c'est dit
+	// LOCAL-CHANGE (infinite-theater-3d, onyx nit-shots): EVERY FIRE RECORD BECOMES A SHOT. A record
+	// this gate cannot place on foot is an orphan, counted under its cause (`noSlot`,
+	// `outOfWindow`) until the vehicle gate or the fill ([remplirLesTirs]) places it and moves it to
+	// `attached`. The early return that counted every record `noSlot` without handing any orphan on
+	// (no position, no event, no bridge) is gone: those records go through the same path.
+	cov := LayerCoverage{Available: len(events), Aim: viseur.cov, Position: &ShotPositionCoverage{}}
+	if len(events) == 0 {
 		return nil, nil, cov
 	}
 	tracks := indexBySlot(pos)
-	pose := poseurDeTirs{origin: clock.origin, step: clock.step, viseur: viseur}
+	pose := poseurDeTirs{origin: clock.origin, step: clock.step, frames: clock.frames, viseur: viseur}
 	var out []Shot
 	var orphans []orphanShot
 	for _, e := range events {
@@ -102,6 +146,7 @@ func buildShots(pos []grammar.BipedPosition, events []grammar.FireEvent, clock r
 		// `d` constant d un tireur a l autre, mesure sur a521164d).
 		if s, ok := tirParLUnite(tracks, e, pose); ok {
 			cov.count(reasonAttached)
+			cov.Position.compter(s.Pos)
 			cov.ByUnit++
 			if pi, connu := occ.indexA(s.Slot, int64(e.TimestampUS)); connu && e.HasShooter && pi != e.FilmIndex {
 				cov.UnitOtherIndex++
@@ -110,24 +155,53 @@ func buildShots(pos []grammar.BipedPosition, events []grammar.FireEvent, clock r
 			continue
 		}
 		slot, reason := slotFor(tracks, occ, e.FilmIndex, e.TimestampUS)
+		if reason == reasonAmbiguous {
+			// LOCAL-CHANGE (infinite-theater-3d): two slots of the shooter replicate near the
+			// instant (a bridge defect, never a ride: vehicle_shots.go). The shot was dropped; it
+			// now takes the slot whose sample is nearest in time, and is flagged.
+			slot = slotLePlusProche(tracks, occ, e.FilmIndex, e.TimestampUS)
+			cov.Position.Ambiguous++
+			reason = reasonAttached
+		}
 		if reason != reasonAttached {
 			cov.count(reason)
-			if reason == reasonNoSlot {
-				orphans = append(orphans, orphanShot{ev: e, reason: reason})
-			}
+			orphans = append(orphans, orphanShot{ev: e, reason: reason})
 			continue
 		}
-		p, d := tracks[slot].at(e.TimestampUS)
-		if d > shotPosToleranceUS || !p.HasWorld {
+		p, source, ok := tracks[slot].poseeAvecSource(e.TimestampUS) // LOCAL-CHANGE (infinite-theater-3d): held position
+		if !ok {
 			cov.count(reasonOutOfWindow)
 			orphans = append(orphans, orphanShot{ev: e, reason: reasonOutOfWindow})
 			continue
 		}
 		cov.count(reasonAttached)
-		out = append(out, pose.tir(e, slot, p))
+		s := pose.tir(e, slot, p)
+		s.Pos = sourcePubliee(source)
+		cov.Position.compter(s.Pos)
+		out = append(out, s)
 	}
 	trierTirs(out)
 	return out, orphans, cov
+}
+
+// slotLePlusProche rend, parmi les slots que [slotFor] trouve au joueur `pi` a `tUS`, celui dont
+// l echantillon est le plus proche de l instant ; a egalite, le plus petit. LOCAL-CHANGE
+// (infinite-theater-3d).
+func slotLePlusProche(tracks map[uint32]slotTrack, occ occupantsDesSlots, pi int, tUS uint64) uint32 {
+	best, bestD, trouve := uint32(0), uint64(math.MaxUint64), false
+	for slot, tr := range tracks {
+		if idx, ok := occ.indexA(slot, int64(tUS)); !ok || idx != pi {
+			continue
+		}
+		_, d := tr.at(tUS)
+		if _, tenue := tr.posee(tUS); d > shotPosToleranceUS && !tenue {
+			continue
+		}
+		if !trouve || d < bestD || (d == bestD && slot < best) {
+			best, bestD, trouve = slot, d, true
+		}
+	}
+	return best
 }
 
 // tirParLUnite pose un tir sur le bipede que sa reference 0 designe, quand ce bipede replique une
@@ -140,26 +214,31 @@ func tirParLUnite(tracks map[uint32]slotTrack, e grammar.FireEvent, pose poseurD
 	if !ok {
 		return Shot{}, false
 	}
-	p, d := tr.at(e.TimestampUS)
-	if d > shotPosToleranceUS || !p.HasWorld {
+	p, source, posee := tr.poseeAvecSource(e.TimestampUS) // LOCAL-CHANGE (infinite-theater-3d): held position
+	if !posee {
 		return Shot{}, false
 	}
-	return pose.tir(e, e.Unit.Slot, p), true
+	s := pose.tir(e, e.Unit.Slot, p)
+	s.Pos = sourcePubliee(source)
+	return s, true
 }
 
 // poseurDeTirs construit les tirs publies a pied : la grille du document et le viseur.
 type poseurDeTirs struct {
 	origin, step uint64
-	viseur       *viseurDesTirs
+	// frames borne la frame d un tir a la grille du document (zero : non bornee). LOCAL-CHANGE
+	// (infinite-theater-3d).
+	frames int
+	viseur *viseurDesTirs
 }
 
 // tir construit le tir publie d un evenement, pose sur le slot et la position donnes, avec la
 // visee du tireur a l instant du tir (cf. shots_visee.go).
 func (b poseurDeTirs) tir(e grammar.FireEvent, slot uint32, p grammar.BipedPosition) Shot {
-	delta := e.TimestampUS - b.origin
+	t, o := b.instant(e.TimestampUS)
 	s := Shot{
-		T:    int(delta / b.step),
-		O:    int(delta % b.step / 1000),
+		T:    t,
+		O:    o,
 		Slot: slot,
 		X:    round2(p.X),
 		Y:    round2(p.Y),

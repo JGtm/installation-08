@@ -100,3 +100,46 @@ func TestVariantProgressStages(t *testing.T) {
 		t.Fatalf("stages: %v", reports)
 	}
 }
+
+// TestProgressGeometryDone — the geometry sub-progress moves the fraction forward within
+// [0, the lighting bound), never backwards, and never reaches the bound (the lighting step's
+// own report must stay forward); a nil reporter and a non-positive total report nothing.
+func TestProgressGeometryDone(t *testing.T) {
+	for _, ktx2 := range []bool{true, false} {
+		bound := pngLighting
+		if ktx2 {
+			bound = ktx2Lighting
+		}
+		var fracs []float64
+		var stages []string
+		p := progress{rep: recProgress{add: func(f float64, s string) {
+			fracs = append(fracs, f)
+			stages = append(stages, s)
+		}}, ktx2: ktx2}
+		for i := 1; i <= 100; i++ {
+			p.geometryDone(i, 100)
+		}
+		for i, f := range fracs {
+			if f < 0 || f >= bound {
+				t.Fatalf("ktx2=%v frac %d out of [0, %v): %v", ktx2, i, bound, f)
+			}
+			if i > 0 && f < fracs[i-1] {
+				t.Fatalf("ktx2=%v fracs go backwards at %d: %v", ktx2, i, fracs)
+			}
+			if stages[i] != string(StepGeometry) {
+				t.Fatalf("ktx2=%v stage %d = %q, want %q", ktx2, i, stages[i], string(StepGeometry))
+			}
+		}
+		if fracs[len(fracs)-1] > 0.99*bound {
+			t.Fatalf("ktx2=%v last frac %v passed the 99%% cap", ktx2, fracs[len(fracs)-1])
+		}
+		// A non-positive total and a nil reporter are no-ops.
+		before := len(fracs)
+		p.geometryDone(1, 0)
+		if len(fracs) != before {
+			t.Fatal("a zero total reported")
+		}
+	}
+	np := progress{rep: nil, ktx2: true}
+	np.geometryDone(1, 10)
+}

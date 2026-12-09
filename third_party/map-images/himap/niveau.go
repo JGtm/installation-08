@@ -10,7 +10,8 @@
 //
 //	racine +0x7AC : bloc des structures, 0xDC o par structure
 //	  +0x00 reference du sbsp
-//	  +0x60 bloc de sa lumiere, 0 ou 1 entree de 0x7C o : +0x04 reference du `stlm`
+//	  +0x60 bloc de sa lumiere, 0 ou 1 entree de 0x7C o : +0x04 reference du `stlm`,
+//	        +0x20 reference de ses reglages d'eclairage `LigS` (exposition.go)
 //	racine +0xAEC : reference du `dwsg`
 //
 // Une reference porte le GlobalID de sa cible a refOffGlobalID ; une reference vide vaut
@@ -35,6 +36,7 @@ const (
 	levlStructureChampLum  = 0x60
 	levlStrideLumiere      = 0x7C
 	levlLumiereOffSTLM     = 0x04
+	levlLumiereOffLigS     = 0x20
 	levlOffEtatDuMonde     = 0xAEC
 	referenceVide          = 0xFFFFFFFF
 	groupeScenario         = "levl"
@@ -42,10 +44,12 @@ const (
 	nomVarianteDefinitions = "any"
 )
 
-// StructureNiveau : une structure du scenario. LumiereStatique vaut 0 quand elle n'en a pas.
+// StructureNiveau : une structure du scenario. LumiereStatique et ReglagesLumiere valent 0 quand
+// elle n'en a pas.
 type StructureNiveau struct {
 	BSP             uint32
 	LumiereStatique uint32
+	ReglagesLumiere uint32
 }
 
 // Niveau : les structures du scenario d'une carte, et son etat du monde (0 = aucun).
@@ -105,6 +109,7 @@ func litNiveau(ti tagInfo) (Niveau, error) {
 				return Niveau{}, fmt.Errorf("himap: %s: light of structure %d over %#x bytes", groupeScenario, k, ltaille)
 			}
 			s.LumiereStatique = idReference(ti.tag, labs+levlLumiereOffSTLM)
+			s.ReglagesLumiere = idReference(ti.tag, labs+levlLumiereOffLigS)
 		}
 		out.Structures = append(out.Structures, s)
 	}
@@ -122,6 +127,11 @@ func idReference(tag []byte, o int) uint32 {
 
 // SourcesLumiere : ou lire la lumiere de la structure jouee d'une carte.
 type SourcesLumiere struct {
+	// LOCAL-CHANGE: BSP selects the scenario light indices.
+	BSP uint32
+	// ModuleCarte : le module `pc` qui porte le scenario de la carte. LOCAL-CHANGE (onyx): from
+	// infinite-library 25e63ba, read by lut.go.
+	ModuleCarte string
 	// ModuleStructure : le module `pc` qui porte le sbsp et son `stlm`.
 	ModuleStructure string
 	// LumiereStatique : le GlobalID du `stlm` de la structure ; 0 = aucune lumiere cuite.
@@ -130,6 +140,10 @@ type SourcesLumiere struct {
 	ModuleEtat string
 	// EtatDuMonde : le GlobalID du `dwsg` de la carte ; 0 = aucun.
 	EtatDuMonde uint32
+	// ReglagesLumiere : le GlobalID du `LigS` de la structure ; 0 = aucun.
+	ReglagesLumiere uint32
+	// ModulesReglages : les modules ou chercher ce `LigS` et son `cfxs`, dans l'ordre.
+	ModulesReglages []string
 }
 
 // SourcesLumiereDe resout la lumiere du sbsp `bsp` (MaillageMonde.BSP) : le scenario vient du
@@ -141,16 +155,19 @@ func SourcesLumiereDe(cheminModuleCarte, cheminModuleGeometrie string, bsp uint3
 	if err != nil {
 		return SourcesLumiere{}, err
 	}
-	out := SourcesLumiere{ModuleStructure: cheminModuleGeometrie, EtatDuMonde: n.EtatDuMonde}
+	out := SourcesLumiere{ModuleCarte: cheminModuleCarte, ModuleStructure: cheminModuleGeometrie, EtatDuMonde: n.EtatDuMonde, BSP: bsp}
 	trouve := false
 	for _, s := range n.Structures {
 		if s.BSP == bsp {
-			out.LumiereStatique, trouve = s.LumiereStatique, true
+			out.LumiereStatique, out.ReglagesLumiere, trouve = s.LumiereStatique, s.ReglagesLumiere, true
 			break
 		}
 	}
 	if !trouve {
 		return SourcesLumiere{}, fmt.Errorf("himap: the scenario of %s does not name sbsp %#x", filepath.Base(cheminModuleCarte), bsp)
+	}
+	if out.ReglagesLumiere != 0 { // LOCAL-CHANGE (onyx, from infinite-library 98a9915): exposition.go
+		out.ModulesReglages = modulesReglages(cheminModuleCarte, cheminModuleGeometrie)
 	}
 	if out.EtatDuMonde != 0 {
 		out.ModuleEtat = moduleQuiPorte([]string{cheminModuleCarte, cheminModuleGeometrie}, GroupeEtatDuMonde, out.EtatDuMonde)
@@ -176,6 +193,45 @@ func moduleQuiPorte(cheminsPC []string, groupe string, id uint32) string {
 		}
 	}
 	return ""
+}
+
+// modulesReglages rend ou chercher les reglages d'eclairage et de camera d'une carte : la variante
+// `any` de ses modules `pc`, puis les modules de `any/globals` du meme depot (les reglages partages
+// par plusieurs cartes y vivent ; census_exposure_gamefiles_test.go en dit la repartition).
+func modulesReglages(cheminsPC ...string) []string {
+	var out []string
+	vus := map[string]bool{}
+	ajoute := func(p string) {
+		if k := strings.ToLower(filepath.Clean(p)); !vus[k] {
+			vus[k] = true
+			out = append(out, p)
+		}
+	}
+	for _, c := range cheminsPC {
+		if a, ok := varianteDefinitions(c); ok {
+			ajoute(a)
+		}
+	}
+	for _, c := range cheminsPC {
+		if racine, ok := racineDepot(c); ok {
+			globaux, _ := filepath.Glob(filepath.Join(racine, nomVarianteDefinitions, "globals", "*.module"))
+			for _, g := range globaux {
+				ajoute(g)
+			}
+		}
+	}
+	return out
+}
+
+// racineDepot rend le dossier `deploy` d'un module `pc` : ce qui precede son dossier de variante.
+func racineDepot(cheminPC string) (string, bool) {
+	parties := strings.Split(filepath.Clean(cheminPC), string(filepath.Separator))
+	for i := len(parties) - 1; i > 0; i-- {
+		if strings.EqualFold(parties[i], nomVarianteRendu) {
+			return strings.Join(parties[:i], string(filepath.Separator)), true
+		}
+	}
+	return "", false
 }
 
 // varianteDefinitions rend le meme module dans la variante `any` du depot, quel que soit son

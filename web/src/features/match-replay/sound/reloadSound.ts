@@ -98,7 +98,7 @@ function oneReload(doc: ReplayDocumentReady, library: ReloadLibrary, slot: numbe
   for (const s of clip.sounds) {
     const ms = startMs + s.atMs
     if (ms >= endMs || s.stems.length === 0) continue
-    const e: ReplaySoundEvent = { ms, stem: s.stems[0], gainDb: clip.gainDb }
+    const e: ReplaySoundEvent = { ms, stem: s.stems[0], gainDb: s.gainDb, ...(s.bus ? { bus: s.bus } : {}), ...(s.reverbDb !== undefined ? { reverbDb: s.reverbDb } : {}) }
     if (s.stems.length > 1) e.variants = s.stems
     if (cancelled) e.cutMs = endMs - ms
     const at = positionAt(life.points, msToFrames(ms, doc))

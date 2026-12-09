@@ -8,6 +8,31 @@
  * is not allowed to add.
  */
 
+import { useEffect, useState } from 'react'
+
+import { preferenceFromHalo, subscribePreferenceSource } from './replayPreferences'
+
+/** usePreferenceFromHalo: whether `key`'s value is, right now, the player's Halo setting. */
+export function usePreferenceFromHalo(key: string): boolean {
+  const [fromHalo, setFromHalo] = useState(() => preferenceFromHalo(key))
+  useEffect(() => {
+    setFromHalo(preferenceFromHalo(key))
+    return subscribePreferenceSource(() => setFromHalo(preferenceFromHalo(key)))
+  }, [key])
+  return fromHalo
+}
+
+/** HaloSourceMark: a small tag beside a setting whose value came from the player's Halo settings
+ *  (`haloSettings.ts`); nothing once the user sets it in the drawer. */
+export function HaloSourceMark({ prefKey, label, hint }: { prefKey: string; label: string; hint: string }) {
+  if (!usePreferenceFromHalo(prefKey)) return null
+  return (
+    <span title={hint} aria-label={hint} className="shrink-0 rounded border border-border px-1 text-[10px] leading-4 text-muted-foreground">
+      {label}
+    </span>
+  )
+}
+
 /** A small "(i)" mark for a measurement-coverage caveat, in SVG (not a text glyph, which
  *  renders as a blank box on fonts that lack it). Takes no focus and opens nothing; its only
  *  content is its tooltip/aria-label. */
@@ -62,6 +87,51 @@ export function SettingsToggle({
       <span className="min-w-0 break-words">{label}</span>
       <ToggleTrack on={pressed} />
     </button>
+  )
+}
+
+/** One multi-choice setting (a closed set, like the Resolution cap): label on the left, a row of
+ *  small `role="radio"` buttons on the right, same row height and hover as `SettingsToggle`. */
+export function SettingsChoice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  hint,
+}: {
+  label: string
+  value: T
+  options: readonly { id: T; label: string }[]
+  onChange: (next: T) => void
+  hint?: string
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      title={hint}
+      className="flex min-h-7 w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs"
+    >
+      <span className="min-w-0 break-words">{label}</span>
+      <div className="flex shrink-0 gap-1">
+        {options.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            aria-checked={value === o.id}
+            onClick={() => onChange(o.id)}
+            className={`h-5 cursor-pointer rounded border px-1.5 text-[11px] transition-colors ${
+              value === o.id
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border bg-background text-foreground hover:bg-accent'
+            }`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 

@@ -19,6 +19,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
 import { withMeshopt } from './meshoptGeometry3d'
 import { measureSince, now } from './perf3d'
+import { sharedLoad } from './sharedLoads3d'
 
 /** The folder that serves the Basis transcoder: the build's own assets, at the app's base URL. */
 export const BASIS_TRANSCODER_PATH = `${import.meta.env.BASE_URL}assets/`
@@ -87,34 +88,125 @@ class CompressedMips implements GLTFLoaderPlugin {
   }
 }
 
+/** The KTX2 vkFormats of the game's own blocks a map GLB carries (himap blocs_bc.go). */
+const VK_BC5_SNORM = 142
+const VK_BC7_UNORM = 145
+const VK_BC7_SRGB = 146
+
+/**
+ * bcTexture reads a KTX2 file of the game's own blocks (himap blocs_bc.go: BC7 color maps, signed
+ * BC5 normal maps, no supercompression) as a compressed texture of the same format: nothing to
+ * transcode, the levels are the file's bytes (views on `bytes`, largest first). Null for any other
+ * KTX2 (a Basis file, for the KTX2 loader). three's KTX2 loader would reject these formats.
+ */
+export function bcTexture(bytes: ArrayBuffer): THREE.CompressedTexture | null {
+  if (bytes.byteLength < 80) return null
+  const v = new DataView(bytes)
+  const vk = v.getUint32(12, true)
+  if (vk !== VK_BC5_SNORM && vk !== VK_BC7_UNORM && vk !== VK_BC7_SRGB) return null
+  if (v.getUint32(44, true) !== 0) return null // supercompressed: not written by himap
+  const width = v.getUint32(20, true)
+  const height = v.getUint32(24, true)
+  const levels = Math.max(1, v.getUint32(40, true))
+  if (bytes.byteLength < 80 + 24 * levels) return null
+  const mipmaps: THREE.CompressedTextureMipmap[] = []
+  for (let i = 0; i < levels; i++) {
+    const offset = Number(v.getBigUint64(80 + 24 * i, true))
+    const length = Number(v.getBigUint64(88 + 24 * i, true))
+    if (offset + length > bytes.byteLength) return null
+    mipmaps.push({ data: new Uint8Array(bytes, offset, length), width: Math.max(1, width >> i), height: Math.max(1, height >> i) })
+  }
+  const format = vk === VK_BC5_SNORM ? THREE.SIGNED_RED_GREEN_RGTC2_Format : THREE.RGBA_BPTC_Format
+  const texture = new THREE.CompressedTexture(mipmaps, width, height, format, THREE.UnsignedByteType)
+  texture.colorSpace = vk === VK_BC7_SRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  texture.minFilter = levels > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
+  texture.magFilter = THREE.LinearFilter
+  texture.generateMipmaps = false
+  texture.needsUpdate = true
+  return texture
+}
+
+/** isSignedNormal: the texture is a signed two-channel normal map (`bcTexture`'s BC5): its samples
+ *  run -1..1, the layered shaders remap them to the 0..1 convention of the encoded maps. */
+export function isSignedNormal(texture: THREE.Texture | null | undefined): boolean {
+  return texture?.format === THREE.SIGNED_RED_GREEN_RGTC2_Format
+}
+
 /** The loader GLTFLoader is handed for KTX2 images: `load` for an image behind a URL (what
  *  GLTFLoader calls), `parseBytes` for one embedded in the GLB (what `DirectKtx2Images` calls). */
 interface ImageLoader extends Pick<KTX2Loader, 'load'> {
   parseBytes(bytes: ArrayBuffer): Promise<THREE.CompressedTexture>
 }
 
+/** The KTX2 images behind a URL in flight or recently transcoded, per KTX2 loader (one per
+ *  renderer: its formats are that GPU's), by URL (`sharedLoad`: its lifetime). */
+const sharedKtx2 = new WeakMap<KTX2Loader, Map<string, Promise<THREE.CompressedTexture>>>()
+
+/**
+ * sharedKtx2Image: the transcoded image at `url`, fetched and transcoded once for every GLB parser
+ * that asks for it (GLTFLoader's own `sourceCache` is per parser, so two loaders of the same
+ * first-person texture transcoded it twice). The texture it resolves is never handed out: callers
+ * take a `cloneShared` of it.
+ */
+function sharedKtx2Image(ktx2: KTX2Loader, url: string): Promise<THREE.CompressedTexture> {
+  let byUrl = sharedKtx2.get(ktx2)
+  if (!byUrl) sharedKtx2.set(ktx2, byUrl = new Map())
+  return sharedLoad(byUrl, url, () => {
+    const start = now()
+    return new Promise<THREE.CompressedTexture>((resolve, reject) => {
+      ktx2.load(url, (texture) => {
+        measureSince('ktx2', start)
+        resolve(texture as THREE.CompressedTexture)
+      }, undefined, reject)
+    })
+  })
+}
+
+/**
+ * cloneShared: a texture of its own for one caller (GLTFLoader sets its name, flipY, sampler and
+ * color space on what it is handed) that shares `texture`'s `source`, so three uploads the texels
+ * once per sampler setting (WebGLTextures keys its GL textures by source, and by the sampler, and
+ * counts their users: disposing one clone frees the GL texture only when no other clone of the same
+ * source and sampler uses it). `clone` marks the shared source changed, which would send the same
+ * texels to the GPU again for every later clone; the source's version is put back.
+ */
+export function cloneShared<T extends THREE.Texture>(texture: T): T {
+  const version = texture.source.version
+  const copy = texture.clone() as T
+  copy.source.version = version
+  return copy
+}
+
+/** Test hook: forget every shared KTX2 image of `ktx2`. */
+export function resetSharedKtx2(ktx2: KTX2Loader): void {
+  sharedKtx2.delete(ktx2)
+}
+
 /**
  * countedBy hands `ktx2`'s images to GLTFLoader counted by `manager` from request to transcoded
  * texture, as the PNG images are counted (the loading bar's `materials` step). The shared loader
- * keeps its own manager: the map and the variant layer each count their own images.
+ * keeps its own manager: the map and the variant layer each count their own images. An image
+ * behind a URL is fetched and transcoded once for every caller (`sharedKtx2Image`); each caller
+ * still counts it as its own item.
  */
 function countedBy(ktx2: KTX2Loader, manager: THREE.LoadingManager): ImageLoader {
   let embedded = 0
   return {
-    load(url, onLoad, onProgress, onError) {
+    load(url, onLoad, _onProgress, onError) {
       manager.itemStart(url)
-      const start = now()
-      ktx2.load(url, (texture) => {
-        measureSince('ktx2', start)
+      sharedKtx2Image(ktx2, url).then((texture) => {
         manager.itemEnd(url)
-        onLoad(texture)
-      }, onProgress, (err) => {
+        onLoad(cloneShared(texture))
+      }, (err: unknown) => {
         manager.itemError(url)
         manager.itemEnd(url)
         onError?.(err)
       })
     },
     parseBytes(bytes) {
+      // The game's own blocks need no transcoder (and the KTX2 loader would reject them).
+      const bc = bcTexture(bytes)
+      if (bc) return Promise.resolve(bc)
       const item = `ktx2-embedded:${embedded++}`
       manager.itemStart(item)
       const start = now()

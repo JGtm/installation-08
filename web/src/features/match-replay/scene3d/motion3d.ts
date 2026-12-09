@@ -18,12 +18,15 @@ import { carriedObjectAt } from '../model/weaponInHand'
 import type { ReplayKill } from '../model/killFeedLogic'
 import { covers } from '../model/replaySpans'
 import type { ActionContext } from './actionScene3d'
-import { actionsBySlot, reloadsBySlot, jumpFromAction } from './filmActions3d'
+import { actionsBySlot, fallsOf, reloadsBySlot, jumpFromAction } from './filmActions3d'
 import { spartanClipsOf, type SpartanClips } from './clips3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import {
+  IDLE_BELOW,
+  MOVE_FULL,
   mixStride,
   selectClips,
+  smoothstep,
   type MotionActionKind,
   type MotionEvents,
   type MotionGait,
@@ -61,6 +64,8 @@ export class Motion3d {
   private readonly ctx: ActionContext
   private readonly held: (slot: number, frame: number) => HeldWeapon3d | null
   private readonly stances = new Map<number, MotionStances>()
+  /** Each slot's falls with no jump (`fallsOf`), read on first use. */
+  private readonly fallsBySlot = new Map<number, readonly Span[]>()
   private readonly reloadStarts: Map<number, number[]>
   /** The instants where the hands leave the weapon (`reloadStarts`): a reload in progress stops there. */
   private readonly reloadCuts: Map<number, number[]>
@@ -173,9 +178,42 @@ export class Motion3d {
     doc.weaponChanges.forEach((c, i) => { if (c.slot === slot && c.t === t) drawRecorder.mark(ledgerId.weaponChange(i), by) })
   }
 
+  /**
+   * firstPersonGait writes into `out` how much player `xuid` walks or runs at `frame` (`weight`:
+   * the body's own idle-to-moving blend, `smoothstep(speed, IDLE_BELOW, MOVE_FULL)`), the body's
+   * stride phase (cycles), and `rel` (the move direction relative to aim, degrees, + = left, same
+   * convention as the third-person body's own directional blend, `clipSelect3d.Gait.rel`), which
+   * the first-person rig's moving overlay now follows too, picking its strafe-left/right variant
+   * (`firstPersonActions3d.movingClip`). Weight 0 outside their life or while the animated Spartan
+   * (which gives the stride) isn't loaded.
+   */
+  firstPersonGait(xuid: string, frame: number, fps: number, out: { weight: number; phase: number; rel?: number }): void {
+    out.weight = 0
+    out.phase = 0
+    out.rel = 0
+    const source = this.ctx.spartanModel()
+    const clips = source ? spartanClipsOf(source) : null
+    const life = this.ctx.tracks.life(xuid, frame)
+    if (!clips || !life) return
+    const g = this.gaitOf(life, frame, Math.max(1, fps), clips)
+    out.weight = smoothstep(g.speed, IDLE_BELOW, MOVE_FULL)
+    out.phase = g.phase
+    out.rel = g.rel
+  }
+
   /** The same stances feed the first-person animations. */
   postures(slot: number): MotionStances {
     return this.stances.get(slot) ?? NO_STANCES
+  }
+
+  /** Slot `slot`'s falls with no jump (walking off a ledge), for the first-person landing. */
+  falls(slot: number): readonly Span[] {
+    let list = this.fallsBySlot.get(slot)
+    if (!list) {
+      list = fallsOf(this.ctx.doc, slot, this.postures(slot).jump)
+      this.fallsBySlot.set(slot, list)
+    }
+    return list
   }
 
   /** Uses that play a first-person clip (`equipmentUse3d_logic`), by slot. */

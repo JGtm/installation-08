@@ -11,6 +11,7 @@ import {
   evaluateCameraScript,
   parseCameraScript,
   scriptClockOf,
+  scriptPovAt,
   scriptOutlines,
   scriptShockLook,
   shakeAt,
@@ -102,9 +103,9 @@ describe('parseCameraScript', () => {
     expect(rejects(42)).not.toBe('')
   })
 
-  it('rejects a version that is not exactly 1', () => {
+  it('rejects a version other than 1 or 2', () => {
     const raw = good()
-    ;(raw as unknown as Record<string, unknown>).version = 2
+    ;(raw as unknown as Record<string, unknown>).version = 3
     expect(rejects(raw)).toContain('version')
   })
 
@@ -1210,3 +1211,57 @@ describe('camera weight', () => {
 function toThreeOf(p: ScriptVec3): ScriptVec3 {
   return [p[0], p[2], -p[1]]
 }
+
+
+describe('povs (version 2)', () => {
+  const povs = [{ from: 1000, to: 3000, xuid: 'A', mode: 'fp' as const }, { from: 5000, to: 6000, xuid: 'B', mode: 'tp' as const }]
+  const base = () => ({ ...script([]), version: 2, povs })
+
+  it('parses clean copies of two segments', () => {
+    expect(accepts({ ...base(), povs: povs.map(p => ({ ...p, extra: true })) }).povs).toEqual(povs)
+  })
+  it('rejects version 1 with povs and other versions', () => {
+    expect(rejects({ ...base(), version: 1 })).toContain('povs')
+    expect(rejects({ ...base(), version: 3 })).toBe('version must be 1 or 2')
+  })
+  it('validates segment fields, ordering and count', () => {
+    const bad = [
+      [{ ...povs[0], to: 1999 }],
+      [povs[0], { ...povs[1], from: 2000 }],
+      [povs[1], povs[0]],
+      [{ ...povs[0], mode: 'other' }],
+      [{ ...povs[0], xuid: '' }],
+      [{ ...povs[0], from: NaN }],
+      [{ ...povs[0], to: Infinity }],
+    ]
+    for (const entries of bad) expect(rejects({ ...base(), povs: entries })).toMatch(/povs\[\d+\]/)
+    expect(rejects({ ...base(), povs: Array(257).fill(povs[0]) })).toContain('256')
+    expect(rejects({ ...base(), povs: null })).toContain('array')
+  })
+  it('rejects interior keys and accepts keys on both edges', () => {
+    const k = (t: number) => key(t, w([t, 0, 0]), w([t, 1, 0]))
+    expect(rejects({ ...base(), keys: [k(2000)] })).toContain('key 0')
+    expect(accepts({ ...base(), keys: [k(1000), k(3000)] }).keys).toHaveLength(2)
+  })
+  it('finds segments with exclusive ends', () => {
+    const s = accepts(base())
+    expect(scriptPovAt(s, 1000)).toEqual(povs[0])
+    expect(scriptPovAt(s, 2999.99)).toEqual(povs[0])
+    expect(scriptPovAt(s, 3000)).toBeNull()
+    expect(scriptPovAt(s, 4000)).toBeNull()
+  })
+  it('splits the spline into independent runs', () => {
+    const keys = [0, 1000, 3000, 4000].map((t, i) => key(t, w([i * i, i, 0]), w([i, 2, 1])))
+    const full: CameraScript = { ...script(keys), version: 2, povs: [povs[0]] }
+    for (const [time, subset] of [[500, keys.slice(0, 2)], [3500, keys.slice(2)]] as const) {
+      const actual = eval_(full, time)!.position
+      const expected = eval_(script(subset), time)!.position
+      actual.forEach ( (v, i) => expect(Math.abs(v - expected[i])).toBeLessThan(1e-9))
+    }
+  })
+  it('includes the last segment end in the clock length', () => {
+    const s = accepts(base())
+    expect(scriptClockOf(s).lengthMs).toBe(6000)
+    expect(scriptClockOf({ ...s, clock: { startMs: 0, rates: [{ s: 0, rate: 1, ease: 'linear' }] } }).lengthMs).toBe(6000)
+  })
+})

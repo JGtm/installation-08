@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * firstDraws3d.ts — WITH DIAGNOSTICS ON, every draw in a state the session never drew before is
+ * timed once the match is shown, recorded as `window.__it3dFirstDraws`.
+ *
+ * A program linked ahead (`renderer.compile`, `lateLinks3d`) can still freeze its first draw: ANGLE's
+ * D3D11 backend builds the D3D vertex shader for the draw's vertex input layout (an integer or
+ * unconverted attribute format, a per-instance attribute), the pixel shader for the bound draw
+ * buffers, and a geometry shader for point sprites, at the first draw that needs each, on the GPU
+ * process's main thread. The page's next synchronous GL call waits for it: the freezes of 6 to 22 s
+ * on the demo call (2026-12-03) blocked one rAF callback with the app at one core, the GPU idle and
+ * no new program linked.
+ *
+ * The watch keys each draw by (program, the bound vertex array's enabled attribute formats, the
+ * render target's draw buffers and formats, primitive mode). Keys seen before the match shows are
+ * the warm-up's (counted, not timed). A new key while it shows is drawn between two `getError`
+ * round trips, so its time is the GPU process's work for that one draw: a draw that built a D3D
+ * executable takes hundreds of ms to seconds, one that did not takes a fraction of a ms (the key
+ * is finer than ANGLE's own, so most new keys cost nothing; the time tells them apart). Each record
+ * names the material, the object, the attribute formats, the target and the film time.
+ *
+ * Installed once on the session renderer. Off (`setOn(false)`), its cost is one flag test per draw;
+ * the attribute bookkeeping runs always (only at vertex array setup) so a watch switched on later
+ * still knows the formats.
+ */
+import type * as THREE from 'three'
+
+/** One draw in a state not drawn before while the match was shown. */
+export interface FirstDraw {
+  /** performance.now() at the draw. */
+  at: number
+  /** GPU process time for this draw (the round trip after it, the queue already drained). */
+  ms: number
+  stage: string | null
+  matchId: string | null
+  /** Film time (s) at the draw, null off a film. */
+  filmS: number | null
+  /** `name type` of the drawn material. */
+  material: string
+  /** The drawn object and up to five ancestors, innermost first. */
+  path: string
+  /** The render target: `screen`, or its name or size with its draw buffers' formats. */
+  target: string
+  /** The enabled vertex attributes, `location:size type[n][i][/divisor]`. */
+  layout: string
+  /** The primitive mode (`triangles`, `points`, ...). */
+  mode: string
+  /** What is new against the program's earlier draws: `program`, `layout`, `target`, `mode`. */
+  newIn: string
+}
+
+export interface FirstDrawLog {
+  list: FirstDraw[]
+  /** Keys first drawn before the match showed (the warm-up's coverage). */
+  warmed: number
+  /** Keys first drawn while it showed (each one in `list`, or dropped past the cap). */
+  late: number
+  on: boolean
+  setOn(on: boolean): void
+  reset(): void
+}
+
+declare global {
+  interface Window {
+    __it3dFirstDraws?: FirstDrawLog
+  }
+}
+
+const MAX_RECORDS = 400
+const INSTALLED = Symbol('firstDrawWatch')
+const SHOWN_STAGES = new Set(['countdown', 'ready'])
+/** A first draw this slow is logged to the console as well. */
+export const SLOW_FIRST_DRAW_MS = 100
+
+const MODES = ['points', 'lines', 'line-loop', 'line-strip', 'triangles', 'triangle-strip', 'triangle-fan']
+const TYPES: Record<number, string> = {
+  0x1400: 'i8', 0x1401: 'u8', 0x1402: 'i16', 0x1403: 'u16', 0x1404: 'i32', 0x1405: 'u32', 0x1406: 'f32', 0x140b: 'f16', 0x8d61: 'f16', 0x8368: 'u2_10_10_10', 0x8d9f: 'i2_10_10_10',
+}
+
+type Attrib = { fmt: string; on: boolean }
+type Vao = { attribs: Map<number, Attrib>; sig: number }
+type RendererInternals = THREE.WebGLRenderer & { [INSTALLED]?: boolean }
+type Drawable = Record<string, unknown>
+
+function pathOf(object: THREE.Object3D | null): string {
+  const parts: string[] = []
+  for (let o = object, i = 0; o && i < 6; o = o.parent, i++) parts.push(o.name || o.type)
+  return parts.join(' < ')
+}
+
+function labelOf(material: THREE.Material | null): string {
+  if (!material) return '(no material)'
+  const uniforms = (material as THREE.ShaderMaterial).uniforms
+  if (!material.name && uniforms) {
+    const names = Object.keys(uniforms).slice(0, 4)
+    if (names.length) return `(${names.join(',')}) ${material.type}`
+  }
+  return `${material.name || '(unnamed)'} ${material.type}`
+}
+
+/** targetLabel: `screen`, or the target's name or size, its draw buffer count and each buffer's format/type. */
+export function targetLabel(t: THREE.WebGLRenderTarget | null): string {
+  if (!t) return 'screen'
+  const textures = ((t as { textures?: THREE.Texture[] }).textures ?? [t.texture]).filter(Boolean)
+  const formats = textures.map((x) => `${x.format}/${x.type}`).join(',')
+  const samples = (t as { samples?: number }).samples ? ` msaa${(t as { samples?: number }).samples}` : ''
+  return `${t.texture?.name || `rt ${t.width}x${t.height}`} [${textures.length}: ${formats}]${samples}`
+}
+
+/** layoutLabel: a vertex array's enabled attributes, by location. */
+export function layoutLabel(attribs: Map<number, Attrib>): string {
+  return [...attribs.entries()].filter(([, a]) => a.on).sort((a, b) => a[0] - b[0]).map(([loc, a]) => `${loc}:${a.fmt}`).join(' ')
+}
+
+/**
+ * installFirstDrawWatch wraps the context's program, vertex array and draw calls (and the multi-draw
+ * extension's) and the renderer's `renderBufferDirect` (to name what is drawn), and publishes the
+ * records as `window.__it3dFirstDraws`. Idempotent per renderer. Starts off.
+ */
+export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => number = () => performance.now()): FirstDrawLog {
+  const r = renderer as RendererInternals
+  const list: FirstDraw[] = []
+  const seen = new Set<number>()
+  const log: FirstDrawLog = {
+    list,
+    warmed: 0,
+    late: 0,
+    on: false,
+    setOn(on: boolean) { log.on = on },
+    reset() { list.length = 0; seen.clear(); log.warmed = 0; log.late = 0 },
+  }
+  if (r[INSTALLED]) return (typeof window !== 'undefined' && window.__it3dFirstDraws) || log
+  r[INSTALLED] = true
+  if (typeof window !== 'undefined') window.__it3dFirstDraws = log
+
+  const gl = r.getContext() as WebGL2RenderingContext
+  // Interned signatures: a vertex array's attribute formats and a target's layout, as small numbers.
+  const interner = () => {
+    const ids = new Map<string, number>()
+    const names: string[] = []
+    return { names, id: (s: string): number => {
+      let id = ids.get(s)
+      if (id === undefined) { id = names.length; ids.set(s, id); names.push(s) }
+      return id
+    } }
+  }
+  const layouts = interner()
+  const targets = interner()
+  const programIds = new WeakMap<WebGLProgram, number>()
+  let nextProgram = 1
+  let program = 0
+  const defaultVao: Vao = { attribs: new Map(), sig: -1 }
+  const vaos = new WeakMap<WebGLVertexArrayObject, Vao>()
+  let vao = defaultVao
+  const targetIds = new WeakMap<THREE.WebGLRenderTarget, { n: number; id: number }>()
+  const screenId = targets.id('screen')
+  // Per program: the layouts, targets and modes it was drawn with (what a new key is new in).
+  const programSeen = new Map<number, { layouts: Set<number>; targets: Set<number>; modes: Set<number> }>()
+
+  let drawObject: THREE.Object3D | null = null
+  let drawMaterial: THREE.Material | null = null
+  const draw = r.renderBufferDirect
+  r.renderBufferDirect = function (this: THREE.WebGLRenderer, ...args: Parameters<typeof draw>) {
+    const object = drawObject
+    const material = drawMaterial
+    drawMaterial = args[3] as THREE.Material
+    drawObject = args[4] as THREE.Object3D
+    try { return draw.apply(this, args) } finally { drawObject = object; drawMaterial = material }
+  } as typeof draw
+
+  const wrap = (target: Drawable, name: string, before: (args: unknown[]) => void) => {
+    const f = target[name] as ((...a: unknown[]) => unknown) | undefined
+    if (typeof f !== 'function') return
+    target[name] = function (this: unknown, ...args: unknown[]) {
+      before(args)
+      return f.apply(this, args)
+    }
+  }
+  const g = gl as unknown as Drawable
+  wrap(g, 'useProgram', ([p]) => {
+    if (!p) { program = 0; return }
+    let id = programIds.get(p as WebGLProgram)
+    if (id === undefined) { id = nextProgram++; programIds.set(p as WebGLProgram, id) }
+    program = id
+  })
+  wrap(g, 'bindVertexArray', ([v]) => {
+    if (!v) { vao = defaultVao; return }
+    let s = vaos.get(v as WebGLVertexArrayObject)
+    if (!s) { s = { attribs: new Map(), sig: -1 }; vaos.set(v as WebGLVertexArrayObject, s) }
+    vao = s
+  })
+  const attrib = (loc: number): Attrib => {
+    let a = vao.attribs.get(loc)
+    if (!a) { a = { fmt: 'f32x4', on: false }; vao.attribs.set(loc, a) }
+    return a
+  }
+  const setFmt = (loc: number, fmt: string) => {
+    const a = attrib(loc)
+    const divisor = a.fmt.includes('/') ? a.fmt.slice(a.fmt.indexOf('/')) : ''
+    a.fmt = fmt + divisor
+    vao.sig = -1
+  }
+  wrap(g, 'enableVertexAttribArray', ([loc]) => { attrib(loc as number).on = true; vao.sig = -1 })
+  wrap(g, 'disableVertexAttribArray', ([loc]) => { attrib(loc as number).on = false; vao.sig = -1 })
+  wrap(g, 'vertexAttribPointer', ([loc, size, type, norm]) => setFmt(loc as number, `${TYPES[type as number] ?? type}x${size}${norm ? 'n' : ''}`))
+  wrap(g, 'vertexAttribIPointer', ([loc, size, type]) => setFmt(loc as number, `${TYPES[type as number] ?? type}x${size}i`))
+  wrap(g, 'vertexAttribDivisor', ([loc, d]) => {
+    const a = attrib(loc as number)
+    const base = a.fmt.includes('/') ? a.fmt.slice(0, a.fmt.indexOf('/')) : a.fmt
+    a.fmt = d ? `${base}/${d}` : base
+    vao.sig = -1
+  })
+
+  const layoutId = (): number => {
+    if (vao.sig < 0) vao.sig = layouts.id(layoutLabel(vao.attribs))
+    return vao.sig
+  }
+  const targetId = (): number => {
+    const t = r.getRenderTarget()
+    if (!t) return screenId
+    const n = ((t as { textures?: THREE.Texture[] }).textures ?? [t.texture]).length
+    const c = targetIds.get(t)
+    if (c && c.n === n) return c.id
+    const id = targets.id(targetLabel(t))
+    targetIds.set(t, { n, id })
+    return id
+  }
+
+  const timed = (mode: unknown, run: () => unknown): unknown => {
+    if (!log.on) return run()
+    const m = typeof mode === 'number' && mode >= 0 && mode < 8 ? mode : 7
+    const lay = layoutId()
+    const tgt = targetId()
+    // program < 2^20, layout < 2^14, target < 2^12, mode < 2^3: 49 bits, exact in a double.
+    const key = ((program * 16384 + (lay & 16383)) * 4096 + (tgt & 4095)) * 8 + m
+    if (seen.has(key)) return run()
+    seen.add(key)
+    let ps = programSeen.get(program)
+    if (!ps) { ps = { layouts: new Set(), targets: new Set(), modes: new Set() }; programSeen.set(program, ps) }
+    const newIn = ps.layouts.size === 0 ? 'program' : [!ps.layouts.has(lay) && 'layout', !ps.targets.has(tgt) && 'target', !ps.modes.has(m) && 'mode'].filter(Boolean).join(',')
+    ps.layouts.add(lay)
+    ps.targets.add(tgt)
+    ps.modes.add(m)
+    const state = typeof window !== 'undefined' ? window.__it3dState : undefined
+    const stage = state?.match?.stage ?? null
+    if (stage === null || !SHOWN_STAGES.has(stage)) {
+      log.warmed++
+      return run()
+    }
+    log.late++
+    // Drain the queue first, so the round trip after the draw is this draw's own work.
+    gl.getError()
+    const t = now()
+    const out = run()
+    gl.getError()
+    const ms = now() - t
+    if (list.length < MAX_RECORDS) {
+      let filmS: number | null = null
+      try { filmS = (window as { __it3dPlayer?: { now(): { seconds: number } | null } }).__it3dPlayer?.now()?.seconds ?? null } catch { filmS = null }
+      const record: FirstDraw = {
+        at: Math.round(t),
+        ms: Math.round(ms * 10) / 10,
+        stage,
+        matchId: state?.matchId ?? null,
+        filmS: filmS === null ? null : Math.round(filmS * 10) / 10,
+        material: labelOf(drawMaterial),
+        path: pathOf(drawObject),
+        target: targets.names[tgt],
+        layout: layouts.names[lay],
+        mode: MODES[m] ?? String(mode),
+        newIn,
+      }
+      list.push(record)
+      if (record.ms >= SLOW_FIRST_DRAW_MS) console.warn(`[first-draw] ${record.ms} ms ${record.material} at ${record.path} into ${record.target}, ${record.mode}, layout ${record.layout} (new ${record.newIn})`)
+    }
+    return out
+  }
+
+  const wrapDraw = (target: Drawable, name: string) => {
+    const f = target[name] as ((...a: unknown[]) => unknown) | undefined
+    if (typeof f !== 'function') return
+    target[name] = function (this: unknown, ...args: unknown[]) {
+      return timed(args[0], () => f.apply(this, args))
+    }
+  }
+  for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) wrapDraw(g, name)
+  // The multi-draw extension (BatchedMesh) draws too; its object is the same on every getExtension.
+  const multi = gl.getExtension('WEBGL_multi_draw') as Drawable | null
+  if (multi) for (const name of ['multiDrawArraysWEBGL', 'multiDrawElementsWEBGL', 'multiDrawArraysInstancedWEBGL', 'multiDrawElementsInstancedWEBGL']) wrapDraw(multi, name)
+
+  return log
+}

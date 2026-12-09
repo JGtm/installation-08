@@ -17,16 +17,32 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
 )
 
 // JobWeapons is the module key the runner uses for the single weapon-library build. It shares
 // the runner's queue with the map builds, so it never runs beside one: the library is one job.
 const JobWeapons = "weapons"
 
+// JobWeaponsFull builds the complete weapon model library on the shared queue, after the
+// ranked-only setup build (JobWeapons): it rewrites the ranked models and adds the rest of the
+// catalog. It is ready when the weapons index is complete (not partial) as well as current.
+const JobWeaponsFull = "weapons-full"
+
+// JobVehicles builds the vehicle model library on the shared queue.
+const JobVehicles = "vehicles"
+
 // JobFirstPerson is the module key the runner uses for the single first-person library build.
 // Like JobWeapons it shares the runner's queue with the map builds, so at most one heavy
 // build (map, weapons, or first person) runs at a time.
 const JobFirstPerson = "first-person"
+
+// JobFirstPersonFull builds the complete first-person library on the shared queue, after the
+// ranked-only setup build (JobFirstPerson): it rewrites the ranked rigs and adds the rest of
+// the game's roster. It is ready when the first-person library is ready as well as complete
+// (not partial).
+const JobFirstPersonFull = "first-person-full"
 
 // JobWeaponIcons is the module key the runner uses for the single weapon-icon build (the
 // PNG set and its index.json). Like the other library jobs it shares the runner's queue
@@ -247,6 +263,10 @@ type Runner struct {
 	// server wires it to the store's build-format check). Nil falls back to no outdated
 	// state (tests that do not check formats).
 	outdated func(module string) bool
+	// onQueue is told of every module newly queued because its output did not serve (absent or
+	// outdated), after the lock is released: the server records it as work redone
+	// (serve_redone.go). Nil: nobody is told.
+	onQueue  func(module string)
 	gameRoot string
 
 	mu    sync.Mutex
@@ -318,6 +338,23 @@ func (r *Runner) SetOutdated(f func(string) bool) {
 	r.outdated = f
 }
 
+// SetOnQueue wires in the hook told of each module newly queued (the server calls it before
+// Start). The hook runs outside the runner's lock, so it may read files.
+func (r *Runner) SetOnQueue(f func(module string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onQueue = f
+}
+
+// queuedHook returns the hook to call for module after the lock is released (nil: none).
+func (r *Runner) queuedHook(module string) func() {
+	if r.onQueue == nil {
+		return nil
+	}
+	f := r.onQueue
+	return func() { f(module) }
+}
+
 // Start launches the runner's pump: the single goroutine that builds one module at a time.
 // It returns immediately. It is safe to call once at startup; a second call is a no-op.
 func (r *Runner) Start() {
@@ -337,9 +374,16 @@ func (r *Runner) Start() {
 // after the request is registered: ready, building, or queued (the pump starts the build
 // promptly; a caller watching progress re-queries Snapshot).
 func (r *Runner) Enqueue(module string) Snapshot {
+	var told func()
+	defer func() {
+		if told != nil {
+			told()
+		}
+	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ready(module) {
+		delete(r.cancelled, module)
 		return r.snapshotLocked(module)
 	}
 	if r.active == module {
@@ -354,6 +398,7 @@ func (r *Runner) Enqueue(module string) Snapshot {
 	r.enqueuedTotal++
 	delete(r.cancelled, module)
 	r.kickPumpLocked()
+	told = r.queuedHook(module)
 	return r.snapshotLocked(module)
 }
 
@@ -364,9 +409,18 @@ func (r *Runner) Enqueue(module string) Snapshot {
 // a match's map and then its variant layer keep their order. A module already queued among
 // the background builds is moved up; the running build is never interrupted.
 func (r *Runner) EnqueueFirst(module string) Snapshot {
+	var told func()
+	defer func() {
+		if told != nil {
+			told()
+		}
+	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ready(module) || r.active == module {
+		if r.active != module {
+			delete(r.cancelled, module)
+		}
 		return r.snapshotLocked(module)
 	}
 	at := -1
@@ -384,6 +438,7 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 	default:
 		r.enqueuedTotal++
 		delete(r.cancelled, module)
+		told = r.queuedHook(module)
 	}
 	r.queue = append(r.queue[:r.urgent], append([]string{module}, r.queue[r.urgent:]...)...)
 	r.urgent++
@@ -441,9 +496,18 @@ func (r *Runner) kickPumpLocked() {
 // the only goroutine that ever calls the Builder. It idles on the kick and done channels,
 // so an Enqueue is picked up promptly without a poll interval.
 func (r *Runner) pump() {
+	var restore func()
+	defer func() {
+		if restore != nil {
+			restore()
+		}
+	}()
 	for {
 		r.mu.Lock()
 		if len(r.queue) > 0 && r.active == "" {
+			if restore == nil {
+				restore = jobpriority.Begin()
+			}
 			module := r.queue[0]
 			r.queue = r.queue[1:]
 			if r.urgent > 0 {
@@ -477,6 +541,10 @@ func (r *Runner) pump() {
 			}
 			r.mu.Unlock()
 			continue
+		}
+		if restore != nil {
+			restore()
+			restore = nil
 		}
 		r.mu.Unlock()
 		select {
@@ -522,10 +590,21 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 	r.mu.Unlock()
 }
 
-// Cancel cancels the active build for module, if one is running.
+// Cancel (LOCAL-CHANGE (infinite-theater-3d)) cancels a running or queued build.
 func (r *Runner) Cancel(module string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for i, key := range r.queue {
+		if key == module {
+			r.queue = append(r.queue[:i], r.queue[i+1:]...)
+			if i < r.urgent {
+				r.urgent--
+			}
+			r.cancelled[module] = true
+			r.completedTotal++
+			return true
+		}
+	}
 	if r.active != module || r.cancel == nil || r.cancelling {
 		return false
 	}
@@ -591,6 +670,12 @@ func (r *Runner) snapshotLocked(module string) Snapshot {
 	if pos, ok := r.queuePosition(module); ok {
 		return Snapshot{State: StateQueued, ModuleKey: module, QueuePosition: pos}
 	}
+	if r.cancelled[module] {
+		return Snapshot{State: StateCancelled, ModuleKey: module}
+	}
+	if errText, ok := r.failed[module]; ok {
+		return Snapshot{State: StateFailed, ModuleKey: module, Error: errText}
+	}
 	if r.outdated != nil && r.outdated(module) {
 		return Snapshot{State: StateOutdated, ModuleKey: module}
 	}
@@ -606,9 +691,6 @@ func (r *Runner) snapshotLocked(module string) Snapshot {
 			s.Progress = p.frac
 		}
 		return s
-	}
-	if r.cancelled[module] {
-		return Snapshot{State: StateCancelled, ModuleKey: module}
 	}
 	if errText, ok := r.failed[module]; ok {
 		return Snapshot{State: StateFailed, ModuleKey: module, Error: errText}

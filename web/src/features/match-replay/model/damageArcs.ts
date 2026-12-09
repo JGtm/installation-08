@@ -14,7 +14,8 @@
  * player turns or moves, as in the game.
  */
 import { frameToMs, heldReading, isAliveAt, positionAt } from '@/lib/replay/replayLogic'
-import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
+import { vitalsOfLife, type ReplayVitalPoint } from '@/lib/replay/replayFullRate'
+import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { headingAt } from './headingInterp'
 
 /** One live damage arc of the HUD's ring. */
@@ -42,7 +43,7 @@ export const DAMAGE_ARC_MS = 2000
 const MAX_ARCS = 8
 
 type DamageEntry = NonNullable<ReplayDocumentReady['damages']>[number]
-type VictimPoints = ReplayTrackReady['points']
+type VictimPoints = readonly ReplayVitalPoint[]
 
 /** Built once per document (the per-frame call must not rescan every damage of the match): the damages by victim slot. */
 const damagesBySlot = new WeakMap<ReplayDocumentReady, ReadonlyMap<number, readonly DamageEntry[]>>()
@@ -67,10 +68,16 @@ const healthRecorded = new WeakMap<ReplayDocumentReady, boolean>()
 function recordsHealth(doc: ReplayDocumentReady): boolean {
   let known = healthRecorded.get(doc)
   if (known === undefined) {
-    known = doc.tracks.some((t) => t.points.some((p) => p.hp !== undefined))
+    known = doc.tracks.some((t) => vitalsOfLife(t).some((p) => p.hp !== undefined))
     healthRecorded.set(doc, known)
   }
   return known
+}
+
+/** The victim's vitality readings: the first life of its slot, as `victimPoints` reads it. */
+function vitalsOfVictim(doc: ReplayDocumentReady, slot: number): readonly ReplayVitalPoint[] {
+  const life = doc.tracks.find((t) => t.slot === slot)
+  return life ? vitalsOfLife(life) : []
 }
 
 /**
@@ -159,7 +166,7 @@ export function damageArcsAt(doc: ReplayDocumentReady, slot: number, frame: numb
       bearingDeg: (Math.atan2(side, ahead) * 180) / Math.PI,
       ageMs,
       by,
-      meter: meterOfChain(chain, victimPoints, hpPresent, frame),
+      meter: meterOfChain(chain, vitalsOfVictim(doc, slot), hpPresent, frame),
       pulseMs: ageMs,
     })
   }

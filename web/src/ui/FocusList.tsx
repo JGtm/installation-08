@@ -14,7 +14,7 @@ export interface FocusListProps {
   /** One entry per row; the row's text comes from `name` and `sub`. */
   /** id is the row's stable key when names can repeat (two matches on one map). */
   /** marks: small badges shown after the name (the match list's map-ready marks). */
-  items: { id?: string; name: string; sub?: string; aside?: ReactNode; marks?: ReactNode }[]
+  items: { id?: string; name: string; sub?: string; aside?: ReactNode; marks?: ReactNode; unavailable?: boolean }[]
   /** Selects the focused row (Enter or a click). */
   onSelect?: (index: number) => void
   /** Back action on Escape, when given. */
@@ -25,6 +25,9 @@ export interface FocusListProps {
   index?: number
   /** Called when a key or a hover asks for another row. */
   onIndexChange?: (index: number) => void
+  /** Click and hover as a picker (the match library): hover does not move the focus, a click
+   *  focuses the row and a double-click selects it (Enter still selects). */
+  clickFocuses?: boolean
 }
 
 export function FocusList(props: FocusListProps) {
@@ -55,9 +58,11 @@ export function FocusList(props: FocusListProps) {
           key={item.id ?? item.name}
           role="option"
           aria-selected={i === index}
-          className={'bc-row' + (i === index ? ' bc-focus' : '')}
-          onMouseEnter={() => onHover(i)}
-          onClick={() => onClick(i)}
+          aria-disabled={item.unavailable || undefined}
+          className={'bc-row' + (i === index ? ' bc-focus' : '') + (item.unavailable ? ' bc-unavailable' : '')}
+          onMouseEnter={props.clickFocuses ? undefined : () => onHover(i)}
+          onClick={() => (props.clickFocuses ? onHover(i) : onClick(i))}
+          onDoubleClick={props.clickFocuses ? () => onClick(i) : undefined}
         >
           <div>
             <div className="bc-name">

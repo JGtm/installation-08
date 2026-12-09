@@ -11,7 +11,9 @@
  * flag are not rack weapons: their carrier takes the object's class from how it's carried
  * (`carriedObjectAt`), not from this table (`CARRIED_OBJECT_CLASS`).
  */
-import type { CarriedObject } from '../model/weaponInHand'
+import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
+
+import { carriedObjectAt, weaponInHand, type CarriedObject } from '../model/weaponInHand'
 
 export type WeaponClass = 'rifle' | 'pistol' | 'missile' | 'sword' | 'hammer' | 'ball' | 'turret'
 
@@ -59,4 +61,15 @@ const BY_KEY: Readonly<Record<string, WeaponClass>> = {
 /** weaponClassOfKey: a weapon's class by its label's key; a rifle by default. */
 export function weaponClassOfKey(key: string | undefined): WeaponClass {
   return (key !== undefined && BY_KEY[key]) || DEFAULT_WEAPON_CLASS
+}
+
+/**
+ * weaponClassAt: the class of what player `slot` (`xuid`) holds at `frame`: a carried objective
+ * object's own (`CARRIED_OBJECT_CLASS`), else the weapon in hand's (`weaponInHand`), a rifle without one.
+ */
+export function weaponClassAt(doc: ReplayDocumentReady, slot: number, xuid: string | undefined, frame: number): WeaponClass {
+  const carried = carriedObjectAt(doc, xuid, frame)
+  if (carried) return CARRIED_OBJECT_CLASS[carried]
+  const held = weaponInHand(doc, slot, frame)
+  return held ? weaponClassOfKey(doc.weaponLabels?.[held.id]?.key) : DEFAULT_WEAPON_CLASS
 }

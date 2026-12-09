@@ -135,6 +135,30 @@ type GroundWeapon struct {
 	// c'est-à-dire à l'instant du lâcher. Les deux coexistent : `ammo` quand il est là, le
 	// repli daté sinon.
 	Ammo *GroundWeaponAmmo `json:"ammo,omitempty"`
+	// Flight (LOCAL-CHANGE (infinite-theater-3d), schema 144) is the object's recorded motion from
+	// its first move to its rest: its delta life track in the projectile encoding (`Projectile`'s
+	// t0 / p / z / fullRate, built by the same `volPublie`, one grid point per frame plus every
+	// film-rate sample up to the projectile rule's first impossible step). X/Y/Z stay the resting
+	// place. Absent when the object never moved or its track has fewer than two grid points.
+	Flight *GroundWeaponFlight `json:"flight,omitempty"`
+}
+
+// GroundWeaponFlight is a moving ground weapon's track, shaped as `Projectile`'s flight fields so
+// one reader serves both.
+type GroundWeaponFlight struct {
+	T0       int             `json:"t0"`
+	P        [][3]float32    `json:"p"`
+	Z        []float32       `json:"z,omitempty"`
+	FullRate *FullRateFlight `json:"fullRate,omitempty"`
+}
+
+// gwFlightOf (LOCAL-CHANGE (infinite-theater-3d)) is a moved object's published flight, or nil.
+func gwFlightOf(life types.ProjectileTrack, clock replayClock) *GroundWeaponFlight {
+	v, lu := volPublie(life, clock.origin, clock.step)
+	if !lu || !v.publie() {
+		return nil
+	}
+	return &GroundWeaponFlight{T0: v.t0, P: v.pts, Z: v.z, FullRate: v.plein.rendre()}
 }
 
 // GroundWeaponAmmo est ce qu'il restait dans l'arme quand elle a touché le sol.
@@ -216,14 +240,21 @@ func buildGroundWeaponItems(
 
 	out := make([]GroundWeapon, 0, len(moving))
 	for i, o := range moving {
+		// LOCAL-CHANGE (infinite-theater-3d): an object that rested on its pad first (gwRestUntil)
+		// starts here when it first moves; before that it is the pad's occupancy.
+		t0US := o.Appar.TUS
+		if o.RestUntilUS > 0 {
+			t0US = o.RestUntilUS
+		}
 		g := GroundWeapon{
-			T0: clock.frame(o.Appar.TUS), X: o.Pos[0], Y: o.Pos[1], Z: o.Pos[2],
+			T0: clock.frame(t0US), X: o.Pos[0], Y: o.Pos[1], Z: o.Pos[2],
 			W: fmt.Sprintf("%08x", o.FamilyID), Origin: o.Appar.Class,
 			Dropper: o.DropperSlot, Picker: -1,
 		}
 		if g.Dropper >= 0 {
 			cov.DropperNamed++
 		}
+		g.Flight = gwFlightOf(o.Life, clock) // LOCAL-CHANGE (infinite-theater-3d)
 		if o.HasAmmo {
 			g.Ammo = &GroundWeaponAmmo{Mag: int(o.Ammo.Mag), Res: int(o.Ammo.Res)}
 			cov.AmmoRead++

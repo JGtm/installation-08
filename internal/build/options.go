@@ -9,8 +9,11 @@ package build
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
@@ -25,33 +28,48 @@ import (
 // the document publishes the silence (its coverage sections), it does not invent data.
 func buildOptions(ctx context.Context, matchID string, film *decfilm.Film, deaths []types.Death,
 	killsource *decfilm.Result, in Input, entry decfilm.MapQuantEntry,
-) replay.Options {
-	stats, _ := loadStats(ctx, in)
+) (replay.Options, liveInputs) {
+	stats, haveStats := loadStats(ctx, in)
 	lines, teams, roster := linesOfStats(stats)
 	recs, bursts, horloge := statborg(ctx, matchID, film)
-	gates := replay.GardesDeLaVariante(stats.GameVariantName)
+	if !haveStats {
+		// No API match (an imported film): the lines are the film's own counters (filmstats.go).
+		lines, roster = filmLines(recs, deaths, killsource)
+		slog.InfoContext(ctx, "match lines read from the film", "match_id", matchID, "lines", len(lines),
+			"lines_detail", fmt.Sprint(lines))
+		// The film's own player table (chunk_00 seats) names every human from the first chunk. A
+		// film still being written has no death feed, so without the seats the player index of a
+		// human is not read until the highlights chunk lands, and his lives stay unattached.
+		roster = withFilmTableXUIDs(ctx, matchID, film, roster)
+	}
+	mode := declaredMode(ctx, matchID, stats.GameVariantCategory, film.Chunk(0))
+	gates := replay.GardesDuMode(mode)
 	in.Zone.TeamByXUID = teams
 	if in.ScoreTarget == 0 {
-		if target, ok := replay.ScoreTarget(stats.GameVariantName); ok {
-			in.ScoreTarget = target
+		// The score to win the film's own game variant declares (replay.ScoreTarget's name
+		// table is not read: it lacked "Ranked:CTF 5 Captures" and gave One Flag 3, its film 1).
+		if info, ok := decfilm.DeclaredMatchInfo(film.Chunk(0)); ok && info.ScoreDeVictoire != nil && *info.ScoreDeVictoire > 0 {
+			in.ScoreTarget = int(*info.ScoreDeVictoire)
 		}
 	}
 	pont := replay.NouveauPontParManche(recs, deathInstants(deaths), lines, nil)
-	kills, matchKills, causes := killRefs(killsource, deaths)
+	kills, matchKills, causes := killRefs(killsource, withFeedXUIDs(killsource, withFilmSeats(ctx, matchID, film, deaths)))
+	live := liveInputs{recs: recs, target: in.ScoreTarget, hill: mode.Family == decfilm.ObjectiveTypeHill, haveStats: haveStats}
 	return replay.Options{
 		MapQuant:         &entry,
 		Zone:             in.Zone,
 		Deaths:           deaths,
 		RosterXUIDs:      roster,
 		Participants:     participantsOf(stats),
+		Bots:             botsOf(killsource),
 		ScoreboardTeams:  teams,
-		Score:            scoreInput(recs, lines, teams, stats, in.ScoreTarget),
-		Flag:             replay.EntreeDuDrapeau(recs, bursts, pont),
+		Score:            scoreInput(recs, lines, teams, stats, in.ScoreTarget, mode.Family == decfilm.ObjectiveTypeHill),
+		Flag:             replay.EntreeDuDrapeau(recs, bursts, pont, gates.Drapeau),
 		Vip:              replay.EntreeDeLaCouronne(recs, gates.VIP),
 		Skull:            replay.EntreeDuCrane(recs, gates.Crane, pont),
 		Bomb:             replay.EntreeDeLaBombe(horloge, gates.Bombe),
 		StatborgIdentity: pont.Identite(),
-		Objectives:       objectivesOf(ctx, matchID, recs, deaths, gates, pont),
+		Objectives:       objectivesOf(ctx, matchID, recs, deaths, objectiveFamily(mode, gates), pont),
 		NeutralDeaths:    neutralDeaths(ctx, matchID, killsource),
 		Kills:            kills,
 		MatchKills:       matchKills,
@@ -59,7 +77,16 @@ func buildOptions(ctx context.Context, matchID string, film *decfilm.Film, death
 		ProfilDeBalayage: profileOf(killsource),
 		Labels:           refdata.Labels(),
 		EquipmentEnergy:  refdata.EquipmentEnergy(),
-	}
+	}, live
+}
+
+// liveInputs is what the film kill reading needs from the option assembly once the document is
+// built (filmkills.go): the statborg records and the score layer's settings.
+type liveInputs struct {
+	recs      []types.StatRecord
+	target    int
+	hill      bool
+	haveStats bool
 }
 
 // loadStats reads the optional match stats. Any problem degrades to the zero Stats and is
@@ -79,7 +106,29 @@ func loadStats(ctx context.Context, in Input) (Stats, bool) {
 		slog.WarnContext(ctx, "match stats invalid: building from the film alone", "err", err, "path", in.StatsPath)
 		return s, false
 	}
+	if s.GameVariantCategory == 0 {
+		s.GameVariantCategory = fullStatsCategory(filepath.Join(filepath.Dir(in.StatsPath), "stats-full.json"))
+	}
 	return s, true
+}
+
+// fullStatsCategory reads MatchInfo.GameVariantCategory from the raw match stats the fetch
+// stores beside stats.json; 0 when the file is absent or unreadable (the film's own variant
+// then declares the mode alone).
+func fullStatsCategory(path string) int {
+	raw, err := os.ReadFile(path) //nolint:gosec // store path
+	if err != nil {
+		return 0
+	}
+	var full struct {
+		MatchInfo struct {
+			GameVariantCategory int `json:"GameVariantCategory"`
+		} `json:"MatchInfo"`
+	}
+	if jsonUnmarshal(raw, &full) != nil {
+		return 0
+	}
+	return full.MatchInfo.GameVariantCategory
 }
 
 // statborg reads the entity records of the film once, with their capture bursts and the
@@ -128,9 +177,9 @@ func chunkClock(meta []decfilm.ChunkMeta) map[int]int {
 // Without match lines the attribution is refused and logged, never invented: the layer
 // stays publishable offline but empty.
 func objectivesOf(ctx context.Context, matchID string, recs []types.StatRecord,
-	deaths []types.Death, gates replay.GardesDesPorteurs, pont *replay.PontParManche,
+	deaths []types.Death, family string, pont *replay.PontParManche,
 ) []decfilm.IdentifiedEvent {
-	named := decfilm.NamedEventsFrom(recs, objectiveFamily(gates), nil)
+	named := decfilm.NamedEventsFrom(recs, family, nil)
 	if len(named) == 0 {
 		return nil
 	}
@@ -144,8 +193,13 @@ func objectivesOf(ctx context.Context, matchID string, recs []types.StatRecord,
 	return out
 }
 
-// objectiveFamily is the objective family of the mode, from its variant name.
-func objectiveFamily(gates replay.GardesDesPorteurs) string {
+// objectiveFamily is the objective family whose statborg slots are named for this match. The
+// carrier gates have no zone flag (zones are not carried), so the zone family comes from the
+// declared mode itself: without it a Strongholds, Total Control or Land Grab film named no
+// zone_captures/zone_secures, the zone layer had no capture to pair its slots with, and every
+// such film published no zoneStates (coverage.zones captures 0). VIP stays unnamed here, as
+// before: its crown layer reads its own entry (replay.EntreeDeLaCouronne).
+func objectiveFamily(mode decfilm.DeclaredMode, gates replay.GardesDesPorteurs) string {
 	switch {
 	case gates.Drapeau:
 		return decfilm.ObjectiveTypeFlag
@@ -153,6 +207,8 @@ func objectiveFamily(gates replay.GardesDesPorteurs) string {
 		return decfilm.ObjectiveTypeSkull
 	case gates.Bombe:
 		return decfilm.ObjectiveTypeBomb
+	case mode.Family == decfilm.ObjectiveTypeZone:
+		return decfilm.ObjectiveTypeZone
 	default:
 		return ""
 	}
@@ -197,12 +253,25 @@ func killRefs(res *decfilm.Result, deaths []types.Death) (replay.KillsInput, rep
 		return replay.KillsInput{}, replay.MatchKillsInput{}, nil
 	}
 	byGamertag, _ := gamertagXUIDIndex(deaths)
+	bots := botBids(res)
 	refs := make([]replay.EquipmentKillRef, 0, len(res.Kills))
 	pairs := make([]replay.KillRef, 0, len(res.Kills))
 	causes := make([]replay.KillCause, 0, len(res.Kills))
 	for _, k := range res.Kills {
 		killer, ok := byGamertag[k.Feed.Killer]
 		if !ok {
+			// A bot killer has no xuid: its cause is published under the bot's `bid(N.0)`, the
+			// key the roster and the score lines give it. It has no equipment or pair entry (both
+			// are keyed by xuid).
+			if bid, isBot := bots[k.Feed.Killer]; isBot {
+				cause := replay.KillCause{FeedMs: k.TimeMS, Killer: bid, Class: string(k.Source.Class), Category: categoryOf(k.Source.Category)}
+				if v, vok := byGamertag[k.Victim]; vok {
+					cause.Victim = formatXUID(v)
+				} else {
+					cause.Victim = bots[k.Victim]
+				}
+				causes = append(causes, cause)
+			}
 			continue // no resolved identity: the frag meets no slot, omitting is lossless
 		}
 		ref := replay.EquipmentKillRef{XUID: killer, TimeMS: k.TimeMS}
@@ -222,11 +291,110 @@ func killRefs(res *decfilm.Result, deaths []types.Death) (replay.KillsInput, rep
 		if vok {
 			cause.Victim = formatXUID(victim)
 			pairs = append(pairs, replay.KillRef{KillerXUID: killer, VictimXUID: victim, TimeMS: int64(k.TimeMS)})
+		} else {
+			cause.Victim = bots[k.Victim] // a bot victim: its `bid(N.0)`, empty when the roster lacks it
 		}
 		causes = append(causes, cause)
 	}
 	return replay.KillsInput{Read: true, Kills: refs, Paths: deathsPaths(res)},
 		replay.MatchKillsInput{Read: true, Kills: pairs, Dropped: len(res.Kills) - len(pairs)}, causes
+}
+
+// botBids maps each bot the kill decode's roster declares, by its name with and without the
+// "[bot]" suffix, to its `bid(N.0)` (the form the document's roster and score lines use).
+func botBids(res *decfilm.Result) map[string]string {
+	out := map[string]string{}
+	for _, b := range res.Roster.Bots {
+		id := replay.BotIdentity{BotID: b.BotID, BotIDLu: true}.Bid()
+		if id == "" {
+			continue
+		}
+		out[b.Name] = id
+		out[b.Name+decfilm.BotSuffix] = id
+	}
+	return out
+}
+
+// withFilmSeats adds the film's own player table (chunk_00: each seat's xuid and gamertag, as the
+// game wrote them) to the death feed, for the gamertag -> xuid table. The death feed names only
+// players who died: a killer who never did (a human against bots) had no xuid, and every line he
+// was credited with was dropped. The table is the start of the film, so a player who joined later
+// is still named by the deaths alone. A seat and a death that disagree make the gamertag ambiguous
+// (gamertagXUIDIndex), never one over the other.
+func withFilmSeats(ctx context.Context, matchID string, film *decfilm.Film, deaths []types.Death) []types.Death {
+	if film == nil {
+		return deaths
+	}
+	table, err := decfilm.ScanFilmPlayerTable(film)
+	if err != nil || len(table.Seats) == 0 {
+		if err != nil {
+			slog.InfoContext(ctx, "film player table unread: kill identities from the death feed only", "match_id", matchID, "err", err)
+		}
+		return deaths
+	}
+	out := make([]types.Death, 0, len(table.Seats)+len(deaths))
+	for _, s := range table.Seats {
+		if s.Gamertag != "" && s.XUID != 0 {
+			out = append(out, types.Death{XUID: s.XUID, Gamertag: s.Gamertag})
+		}
+	}
+	return append(out, deaths...)
+}
+
+// withFilmTableXUIDs adds the xuids the film's own player table seats (chunk_00) to the roster
+// the player index table is read with. Unchanged when the table is unread.
+func withFilmTableXUIDs(ctx context.Context, matchID string, film *decfilm.Film, roster []uint64) []uint64 {
+	if film == nil {
+		return roster
+	}
+	table, err := decfilm.ScanFilmPlayerTable(film)
+	if err != nil || len(table.Seats) == 0 {
+		return roster
+	}
+	seen := make(map[uint64]bool, len(roster)+len(table.Seats))
+	out := make([]uint64, 0, len(roster)+len(table.Seats))
+	for _, x := range roster {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	added := 0
+	for _, s := range table.Seats {
+		if s.XUID != 0 && !seen[s.XUID] {
+			seen[s.XUID] = true
+			out = append(out, s.XUID)
+			added++
+		}
+	}
+	if added > 0 {
+		slog.InfoContext(ctx, "index roster completed from the film's player table", "match_id", matchID, "added", added)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// withFeedXUIDs adds the kill feed's own gamertag -> xuid pairs (decfilm.Result.FeedXUIDs,
+// LOCAL-CHANGE) to the deaths. The feed names every killer, including one who joined in progress
+// and never died: neither the film's table nor the death feed carries him (96809be1, HWNKLR), and
+// his kills had no killer xuid. A disagreement with a seat or a death makes the gamertag
+// ambiguous, as for the seats.
+func withFeedXUIDs(res *decfilm.Result, deaths []types.Death) []types.Death {
+	if res == nil || len(res.FeedXUIDs) == 0 {
+		return deaths
+	}
+	names := make([]string, 0, len(res.FeedXUIDs))
+	for name := range res.FeedXUIDs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]types.Death, 0, len(names)+len(deaths))
+	for _, name := range names {
+		if xuid := res.FeedXUIDs[name]; name != "" && xuid != 0 {
+			out = append(out, types.Death{XUID: xuid, Gamertag: name})
+		}
+	}
+	return append(out, deaths...)
 }
 
 // gamertagXUIDIndex builds the gamertag -> xuid table from the film's death feed. A gamertag

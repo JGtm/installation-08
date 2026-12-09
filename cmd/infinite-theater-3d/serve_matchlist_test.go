@@ -75,6 +75,31 @@ func listSummaryRows(t *testing.T, h http.Handler) []map[string]any {
 	return rows
 }
 
+func TestMatchesMapBuildState(t *testing.T) {
+	root := meshTestStore(t)
+	jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
+		return meshjobs.BuildResult{}, nil
+	}, "", func(k string) bool { return k == "moda.high" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.Enqueue("moda")
+	rows := listSummaryRows(t, newTestHandlers(root, jobs))
+	for _, row := range rows {
+		if row["matchId"] != "abc" {
+			continue
+		}
+		states := row["mapBuild"].(map[string]any)
+		standard := states["standard"].(map[string]any)
+		high := states["high"].(map[string]any)
+		if standard["state"] != "queued" || standard["position"] != float64(1) || high["state"] != "ready" {
+			t.Fatal(states)
+		}
+		return
+	}
+	t.Fatal("match missing")
+}
+
 // TestMatchesListCarriesContextFields — the new list fields are present for a stored match
 // with context data, derived from the same stored data the context header reads.
 func TestMatchesListCarriesContextFields(t *testing.T) {

@@ -31,6 +31,9 @@ export const SHIELD_QUAD_CHASE_H = 64
 // settle a clean nested offset (both quads render at the same 40-unit height from bitmaps of
 // different native heights, the main quad's margin_top -8 vs the chase's 0), so it is centered.
 export const SHIELD_QUAD_CHASE_Y = (SHIELD_QUAD_H - SHIELD_QUAD_CHASE_H) / 2
+// The four constants below now serve only the hand-made bar: the low-shield alert (its red is not in
+// the screen's data) and a HUD set without the screen. With the screen's data the bar is drawn from
+// it (`shieldScreenPaint.barFromData`), with no gain, opacity or saturation of ours.
 // The quad's alpha is the outline at full strength and the hex cells at only 20 to 50 %, made
 // for the game's additive HDR draw; used raw as the bar's shape it leaves the fill see-through
 // and the bar reads white. NOT IN THE GAME'S DATA (set by eye in the viewer): the shape is the

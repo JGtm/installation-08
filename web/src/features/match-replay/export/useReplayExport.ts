@@ -78,10 +78,11 @@ import {
   type OverlayPanelSource,
 } from './exportOverlayPanels'
 import { paintOverlayPanel, type OverlayFonts, type OverlayInk } from './overlayPaint'
-import { mixReplayAudio, soundUrlOf, type MixedTracks, type SoundFamily } from '../sound/replayAudioMix'
+import { mixReplayAudio, soundUrlOf, type MixedTracks, type MixOptions, type SoundFamily } from '../sound/replayAudioMix'
 import { followedShieldReader } from '../sound/shieldSound'
 import type { RenderHooks } from '../sound/mixRender'
-import { listenerAtOfPlayer } from '../sound/soundListenerOf'
+import { listenerAtOfTrack } from '../sound/soundListenerOf'
+import type { SoundListener } from '../sound/soundSpatial'
 import { formatClock, frameToMs, msToFrames } from '../../../lib/replay/replayLogic'
 import { buildCaptureFilename, holdDownload, type PendingDownload } from './replayCapture'
 import { tintedIconCanvas } from '../layers/replayDraw'
@@ -129,6 +130,8 @@ import { readVictory } from '../model/victoryLogic'
 import { make3dPainter, type Export3dOptions } from './export3dFrame'
 import { replay3DExportEntry, type ExportCamera3d, type ExportSubframe3d, type Replay3DExportSource } from './replay3dExportStore'
 import { createExportHud } from './exportHud'
+import { loadNavMarkImages, NavMarkPainter } from './exportNavMarks'
+import { scriptHudAt, scriptHudPlayers, scriptSubjectAt } from './scriptHud'
 import { clipWarning, summarizeClipping, type ClipSummary } from './clipMetric'
 import { drawRecorder } from '../scene3d/drawRecorder3d'
 import { renderDrawsOf, type RenderDraws } from './renderCoverage'
@@ -210,6 +213,13 @@ export interface ReplayExportOptions {
     families: { voice: readonly string[]; music: readonly string[] }
     /** The vehicles' ENGINE plan — continuous states, mixed by `vehicleEngineMix.ts`. */
     engines: readonly EnginePlan[]
+    /** The game's Audio settings as the page applies them (`useReplaySound.exportTrack`). */
+    gameAudio?: MixOptions['gameAudio']
+    /** The layered stems and the map's acoustic space lookup the page plays with (`eventVoices.ts`). */
+    layers?: MixOptions['layers']
+    spaceOf?: MixOptions['spaceOf']
+    /** The map's ambience layout and files' route (`ambienceMix.ts`). */
+    ambience?: MixOptions['ambience']
   }
   /** The volume set in the page. The mix follows it, even with speakers muted (decision D6). */
   soundVolume?: number
@@ -368,6 +378,8 @@ export interface ReplayExport {
   /** The screen's zoom level, relayed for the dialog (see `ReplayExportOptions.zoomLevel`). */
   zoomLevel: number
   cancel: () => void
+  /** A film frame's time in ms from the film's start (the director's and camera scripts' time). */
+  frameToMs: (frame: number) => number
   /**
    * The PLAYBACK time of a frame, ready to show: the same clock as the transport bar
    * (`PlayerTransport`, `ScrubBar`), counted from the film's first frame. Not the match clock:
@@ -527,6 +539,7 @@ interface Scene3dRun {
   view3d: Export3dOptions
   /** The script time of each file frame, for a camera-script export; null otherwise. */
   scriptMs: number[] | null
+  script: CameraScript | null
   /** Filled by the painter: the camera of each file frame, once its image is final. */
   track: CameraTrackSample[]
   /** Motion blur: the subframe steps of file frame `index`; null without blur. */
@@ -549,6 +562,8 @@ function take3dScene(view3d: Export3dOptions, format: ExportFormat, frame: numbe
     frame,
     frameMs,
     supersample,
+    // No picture options here: the picture path sets them before its first frame (`framePainter`,
+    // `exportPicture`), so a take for the sound mix's listener cannot choose them.
   })
   return entry.source
 }
@@ -605,35 +620,56 @@ async function framePainter(
   // (reticle, ADS overlays); both draw the place label from the areas the view already loaded.
   // A clean frame carries no HUD at all.
   const scene = scene3d.scene
+  // The picture's options, set here once before the first frame whoever took the scene: the 3D
+  // view's own corner minimap, drawn by the scene into each frame, as the dialog asks (none clean).
+  scene.exportPicture?.({ minimap: scene3d.view3d.minimap && !clean })
   const shutter = scene3d.shutter ?? null
-  const hud = !clean && scene3d.view3d.pov
-    ? await createExportHud(o.doc, scene3d.view3d.pov, o.kills ?? [], o.playWindow, o.timeLimitMs ?? null, o.locale, {
-        aim: scene3d.view3d.camera === 'fp',
+  // A script export (no followed player) names the watched player top left; followed-player and
+  // clean exports carry no such name.
+  const isScript = !clean && !scene3d.view3d.pov && !!scene3d.script && !!scene3d.scriptMs
+  const players = clean ? [] : scene3d.view3d.pov
+    ? [{ xuid: scene3d.view3d.pov, aim: scene3d.view3d.camera === 'fp' }]
+    : scene3d.script && scene3d.scriptMs ? scriptHudPlayers(scene3d.script) : []
+  const huds = await Promise.all(players.map(async (player) => ({
+    ...player,
+    paint: await createExportHud(o.doc, player.xuid, o.kills ?? [], o.playWindow, o.timeLimitMs ?? null, o.locale, {
+        aim: player.aim,
+        watchedName: isScript,
         callouts: replay3DExportEntry()?.callouts ?? null,
+        liveViewHeight: replay3DExportEntry()?.viewHeight?.() ?? null,
         redReticle: scene.redReticle ? (frame, allegiance, held) => scene.redReticle?.(frame, allegiance, held) ?? false : undefined,
-        frameSize: { width: scene3d.format.width, height: scene3d.format.height },
-      })
-    : null
+      }),
+  })))
+  let hud = scene3d.view3d.pov ? huds[0]?.paint : undefined
+  // The 3D view's navpoint markers (pad markers, objective waypoints, pings): their images are
+  // decoded before the first frame. A clean frame carries none.
+  const navMarks = clean ? null : new NavMarkPainter(await loadNavMarkImages(scene.exportNavMarkFiles?.() ?? []))
+  // The watched player's name shows only when the frame has a subject (a POV, or a free shot
+  // looking at a player): recomputed per frame below and threaded through the overlay's paint.
+  let hudShowName = false
   const painter = make3dPainter({
     source: scene3d.scene,
     format: scene3d.format,
     pixelRatio: canvasPixelRatio(),
     ink: { background: paint.ink.background, foreground: paint.ink.foreground },
     font: paint.fonts.sans,
-    map2d: scene3d.view3d.minimap
-      ? () => {
-          o.redraw()
-          return canvas
-        }
-      : null,
-    overlay: (ctx, view, frame) => { hud?.(ctx, view, frame); paintPanel(ctx, view, source, paint, frame) },
+    // The minimap is the 3D view's own corner minimap, drawn by the scene into the 3D frame
+    // (`ExportPicture3d.minimap`), as on screen; the 2D page canvas is not pasted over it.
+    map2d: null,
+    overlay: (ctx, view, frame) => { hud?.(ctx, view, frame, hudShowName); paintPanel(ctx, view, source, paint, frame) },
     clean,
+    navMarks,
     // Motion blur: the frame's subframes, from its file index (a frame painted without one is a
     // single pose).
     subframes: shutter ? (_frame, index) => (index === undefined ? null : subframesOf(shutter(index))) : undefined,
   })
   const scriptMs = scene3d.scriptMs
   return async (frame, index) => {
+    if (!scene3d.view3d.pov && scene3d.script && scriptMs && index !== undefined) {
+      const player = scriptHudAt(scene3d.script, scriptMs[index])
+      hud = huds.find((h) => h.xuid === player?.xuid && h.aim === player.aim)?.paint
+      hudShowName = isScript && scriptSubjectAt(scene3d.script, scriptMs[index]) !== null
+    }
     // A script export poses the camera at the SAME script time the world is sampled at.
     if (scriptMs && index !== undefined) setScriptPlaybackTime(scriptMs[index])
     // The current frame advances in 3D too: the transport bar and the 2D map follow it.
@@ -786,9 +822,19 @@ export function useReplayExport(o: ReplayExportOptions): ReplayExport {
         // `try`) goes through a React render: we WAIT for the canvas to actually be at the
         // format before opening the encoder — hence the order: request, wait, open.
         await waitForExportLayout(canvas, format, o.redraw)
-        const mix = options?.sound === false || scriptSilent || stills
+        const silent = options?.sound === false || scriptSilent || stills !== null
+        // Film quality (3D only): motion blur and supersampling. Off, the frame is the single
+        // pose at the file's size, exactly as before they existed.
+        const blur = view3d ? normalizeMotionBlur(options?.motionBlur) : null
+        const supersample = view3d && options?.supersample === 2 ? 2 : 1
+        // The 3D scene is taken BEFORE THE MIX when the clip has sound: the mix's listener is the
+        // export camera itself (`exportListeners`, the page's listener being its camera), posed over
+        // the clip's frames without drawing. A silent clip takes it at the last moment, as before.
+        if (view3d && !silent) scene3d = take3dScene(view3d, format, mixBounds.startFrame, frameToMs(1, o.doc), supersample)
+        const listenerAt = scene3d && !silent ? exportListenerAt(scene3d, plan, script, o.doc) : undefined
+        const mix = silent
           ? null
-          : await mixExportAudio(o, mixBounds, plan, view3d, {
+          : await mixExportAudio(o, mixBounds, plan, view3d, listenerAt, {
               cancelled: () => cancelRef.current,
               progress: prepareProgress(setState, plan.frames.length, 'mix'),
             })
@@ -824,13 +870,9 @@ export function useReplayExport(o: ReplayExportOptions): ReplayExport {
         if (mix && sink.audioEnabled) {
           await sink.addAudioTracks(exportTracks(mix, o.locale), prepareProgress(setState, plan.frames.length, 'audio'))
         }
-        // The 3D scene is only taken here, at the last moment: the screen's own view stays
-        // alive during preparation.
-        // Film quality (3D only): motion blur and supersampling. Off, the frame is the single
-        // pose at the file's size, exactly as before they existed.
-        const blur = view3d ? normalizeMotionBlur(options?.motionBlur) : null
-        const supersample = view3d && options?.supersample === 2 ? 2 : 1
-        if (view3d) scene3d = take3dScene(view3d, format, mixBounds.startFrame, frameToMs(1, o.doc), supersample)
+        // A silent clip's 3D scene is only taken here, at the last moment: the screen's own view
+        // stays alive during preparation.
+        if (view3d && !scene3d) scene3d = take3dScene(view3d, format, mixBounds.startFrame, frameToMs(1, o.doc), supersample)
         const track: CameraTrackSample[] = []
         const painter = await framePainter(
           canvas,
@@ -841,6 +883,7 @@ export function useReplayExport(o: ReplayExportOptions): ReplayExport {
                 scene: scene3d,
                 format,
                 view3d,
+                script,
                 scriptMs: script ? (plan as ExportPlan & { scriptMs: number[] }).scriptMs : null,
                 track,
                 shutter: blur ? shutterOf(blur, plan, clock, o.doc) : null,
@@ -879,8 +922,8 @@ export function useReplayExport(o: ReplayExportOptions): ReplayExport {
         // the order painted, so the track is too.
         if (order) track.splice(0, track.length, ...order.map((i) => track[i]))
         const marks = drawRecorder.on ? drawRecorder.stop() : null
-        // The HUD (kill feed, score) is painted only with a followed player and without a clean frame.
-        const draws = marks ? renderDrawsOf(marks, plan.frames, o.doc, view3d !== null && options?.clean !== true && !!view3d.pov) : null
+        // A followed player or a script with POVs supplies the HUD, unless the frame is clean.
+        const draws = marks ? renderDrawsOf(marks, plan.frames, o.doc, view3d !== null && options?.clean !== true && (!!view3d.pov || !!(script && scriptHudPlayers(script).length))) : null
         const clip = ok ? await sink.finish() : null
         // `sink` is only released ONCE `finish()` has closed it. On cancellation it stays here,
         // and it is the `finally` that abandons it — otherwise the encoder and its muxer would
@@ -944,7 +987,7 @@ export function useReplayExport(o: ReplayExportOptions): ReplayExport {
   )
 
   const zoomLevel = o.zoomLevel ?? 1
-  return { supported: canExportVideo(), state, defaultBounds, run, saveDone, discardDone, cancel, clockOf, lengthClock, zoomLevel }
+  return { supported: canExportVideo(), state, defaultBounds, run, saveDone, discardDone, cancel, frameToMs: (frame) => frameToMs(frame, o.doc), clockOf, lengthClock, zoomLevel }
 }
 
 /**
@@ -1068,6 +1111,7 @@ async function mixExportAudio(
   bounds: ExportBounds,
   plan: ExportPlan,
   view3d: Export3dOptions | null,
+  listenerAt: ((ms: number) => SoundListener | null) | undefined,
   hooks: RenderHooks,
 ): Promise<MixedTracks | null> {
   // THE TRACK IS READ HERE, at launch: it carries instance settings that live in refs, and
@@ -1098,14 +1142,41 @@ async function mixExportAudio(
       endMatchStems: reachesMatchEnd(o, bounds) ? track.endMatchStems : [],
       families: track.families,
       engines: track.engines,
+      ...(track.gameAudio ? { gameAudio: track.gameAudio } : {}),
+      // The layered stems and the map's acoustic spaces the page plays with (`eventVoices.ts`).
+      ...(track.layers ? { layers: track.layers } : {}),
+      ...(track.spaceOf ? { spaceOf: track.spaceOf } : {}),
+      ...(track.ambience ? { ambience: track.ambience } : {}),
       ...(shield ? { shield: { reader: shield, frameMs: frameToMs(1, o.doc) } } : {}),
-      listenerAt: pov ? listenerAtOfPlayer(o.doc, pov) : undefined,
+      // THE MIX'S LISTENER is the export camera (`exportListenerAt`), as the page's is its camera.
+      listenerAt,
       volume: o.soundVolume ?? 1,
       urlOf: soundUrlOf,
       trimToBounds: !reachesMatchEnd(o, bounds),
       hooks,
     },
   )
+}
+
+/**
+ * exportListenerAt — the mix's listener over film time: the export camera posed at each frame of
+ * the plan (a script's frames at their own script time) and read as the page reads its camera
+ * (`Replay3DExportSource.exportListeners`). Undefined when the scene cannot answer.
+ */
+function exportListenerAt(
+  scene: Replay3DExportSource,
+  plan: ExportPlan,
+  script: CameraScript | null,
+  doc: ReplayDocumentReady,
+): ((ms: number) => SoundListener | null) | undefined {
+  if (!scene.exportListeners) return undefined
+  const scriptMs = script ? (plan as ExportPlan & { scriptMs?: number[] }).scriptMs ?? null : null
+  if (script && scriptMs) startScript(script, 0)
+  const listeners = scene.exportListeners(plan.frames.map((frame, i) => ({
+    frame,
+    ...(scriptMs ? { before: () => setScriptPlaybackTime(scriptMs[i]) } : {}),
+  })))
+  return listenerAtOfTrack(plan.frames.map((frame, i) => ({ ms: frameToMs(frame, doc), listener: listeners[i] })))
 }
 
 /**
@@ -1147,16 +1218,20 @@ function reachesMatchEnd(o: ReplayExportOptions, bounds: ExportBounds): boolean 
  * player plays, and a browser does not even expose the others. The families follow, for
  * whoever opens the clip in an editor.
  */
-function exportTracks(mix: MixedTracks, locale: ReplayLocale): { name: string; buffer: AudioBuffer }[] {
+export function exportTracks(mix: Pick<MixedTracks, 'full' | 'families'>, locale: ReplayLocale): { name: string; buffer: AudioBuffer }[] {
   const t = REPLAY_TEXT[locale]
   const names: Record<SoundFamily, string> = {
     sfx: t.exportTrackSfx,
     voice: t.exportTrackVoice,
     music: t.exportTrackMusic,
   }
+  // ONE family heard: its stem IS the mix (the families superimpose back to it exactly,
+  // `mixReplayAudio`), so a stem track would write the same sound twice. The stems are written
+  // only when there are at least two to separate.
+  const stems = mix.families.length > 1 ? mix.families : []
   return [
     { name: t.exportTrackMix, buffer: mix.full },
-    ...mix.families.map((f) => ({ name: names[f.family], buffer: f.buffer })),
+    ...stems.map((f) => ({ name: names[f.family], buffer: f.buffer })),
   ]
 }
 

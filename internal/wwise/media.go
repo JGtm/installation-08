@@ -61,6 +61,19 @@ func ParseMediaFormat(b []byte) (MediaFormat, error) {
 	return MediaFormat{}, errors.New("wwise: no fmt chunk")
 }
 
+// RIFFComplete reports whether b holds a RIFF/WAVE media's declared bytes in full: its own
+// top-level chunk size (at +4, plus the 8-byte "RIFF"+size header) matches len(b). A bank can
+// embed a short "prefetch" copy of a media that is really streamed, under the same id, for
+// instant playback start while the rest streams from a package; that stub's header still
+// declares the real (full) length, so a size mismatch here -- not just presence in Embedded --
+// is how a caller tells a complete embedded copy from a prefetch stub it must not use whole.
+func RIFFComplete(b []byte) bool {
+	if len(b) < 8 || string(b[:4]) != "RIFF" {
+		return false
+	}
+	return int(binary.LittleEndian.Uint32(b[4:8]))+8 == len(b)
+}
+
 func codecName(tag uint16) string {
 	switch tag {
 	case 0xFFFF:

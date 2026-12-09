@@ -301,13 +301,22 @@ func poseDecorateurs(idx *ModuleIndex, s sourceTerrain, p plageTerrain, tuiles [
 	return out
 }
 
-// groupeDecorateur turns a decorator mesh into a group: positions, normals facing up (a clump
-// is lit like the ground under it), its first UV set on every set, triangles by material.
+// groupeDecorateur turns a decorator mesh into a group: positions, its own per-vertex normals and
+// tangents when the mesh carries its frame (decorateurs.go; filtreReperesDecorateurs keeps them
+// only for the clump shaders whose vertex programs read that frame), else normals facing up (a
+// clump lit like the ground under it), its first UV set on every set, triangles by material.
+// LOCAL-CHANGE (infinite-library 276b8a40): the per-vertex normals and tangents.
 func groupeDecorateur(m MaillageDecorateur) GroupeMaillage {
 	g := GroupeMaillage{Indices: map[uint32][]uint32{}}
+	repere := len(m.Normales) == len(m.Maillage.Vertices) && len(m.Tangentes) == len(m.Maillage.Vertices)
 	for i, v := range m.Maillage.Vertices {
 		g.Sommets = append(g.Sommets, float32(v[0]), float32(v[1]), float32(v[2]))
-		g.Normales = append(g.Normales, 0, 0, 1)
+		if repere {
+			g.Normales = append(g.Normales, m.Normales[i][:]...)
+			g.Tangentes = append(g.Tangentes, m.Tangentes[i][:]...)
+		} else {
+			g.Normales = append(g.Normales, 0, 0, 1)
+		}
 		var uv [2]float32
 		if i < len(m.Maillage.UV[0]) {
 			uv = m.Maillage.UV[0][i]
@@ -327,4 +336,42 @@ func groupeDecorateur(m MaillageDecorateur) GroupeMaillage {
 	}
 	g.Instances = 1
 	return g
+}
+
+// shadersRepereDecorateur (LOCAL-CHANGE, infinite-library 276b8a40): the clump shaders whose
+// G-buffer vertex programs build the vertex frame exactly as bd7bb1c4_1bd827a8 does (every program
+// of each evaluated on keyed random inputs). Left out, their frame differs: 9a375a24, 7f613f65,
+// f4295fbc (the quaternion lerped toward identity by a material constant), 12307544, e2c3620a (no
+// tangent output, a four-component TEXCOORD3), 5e029df3 (a computed frame in place of the
+// quaternion when a vector is non-zero).
+var shadersRepereDecorateur = map[uint32]bool{
+	0xd313108e: true, 0xa8a4da32: true, 0xbd7bb1c4: true, 0x89b8bf6e: true, 0x37eae70f: true,
+	0x0ebc31a9: true, 0x6a40beb9: true, 0xcedf66bd: true, 0x96138734: true, 0x66432a5c: true,
+	0xe1aba2af: true, 0x527726f4: true, 0xf1daf570: true, 0xb191ba21: true, 0xdb79287f: true,
+	0x65abfc99: true, 0xd5a83a7c: true,
+}
+
+// filtreReperesDecorateurs (LOCAL-CHANGE, infinite-library 276b8a40) keeps a carpet's decoded frame
+// only when every material it draws is read and uses a shader of shadersRepereDecorateur; any other
+// carpet goes back to normals facing up and no tangents (the export before the frame was read).
+func (m *MaillageMonde) filtreReperesDecorateurs() {
+	for i := range m.Decorateurs {
+		g := &m.Decorateurs[i].Maillage
+		if len(g.Tangentes) == 0 {
+			continue
+		}
+		garde := len(g.Indices) > 0
+		for id := range g.Indices {
+			if mat, ok := m.Materiaux[id]; !ok || !shadersRepereDecorateur[mat.Shader] {
+				garde = false
+			}
+		}
+		if garde {
+			continue
+		}
+		g.Tangentes = nil
+		for k := 0; k+2 < len(g.Normales); k += 3 {
+			g.Normales[k], g.Normales[k+1], g.Normales[k+2] = 0, 0, 1
+		}
+	}
 }

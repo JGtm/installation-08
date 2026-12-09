@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { BREAK_SECONDS, HIT_SECONDS, NO_SHIELD_FX, shieldFxAt, shieldSamplesOf, type ShieldFx, type ShieldSamples } from './shields3d'
+import { BREAK_SECONDS, depletedRuns, HIT_SECONDS, NO_SHIELD_FX, shieldBreaks, shieldFxAt, shieldSamplesOf, type ShieldFx, type ShieldSamples } from './shields3d'
 
 const FPS = 10
 const fx = (s: ShieldSamples, f: number): ShieldFx => ({ ...shieldFxAt(s, f, FPS, { ...NO_SHIELD_FX }) })
@@ -24,7 +24,43 @@ describe('shieldSamplesOf', () => {
 describe('shieldFxAt', () => {
   it('nothing when the shield is flat', () => {
     expect(fx(LIFE, 5)).toEqual(NO_SHIELD_FX)
-    expect(fx(LIFE, 80)).toEqual(NO_SHIELD_FX)
+    expect(fx(LIFE, 80)).toEqual({ ...NO_SHIELD_FX, value: 0.235 })
+  })
+
+  it('the value: the last measurement at or before the frame, full before the first', () => {
+    expect(fx(LIFE, -3).value).toBe(1)
+    expect(fx(LIFE, 11).value).toBe(1)
+    expect(fx(LIFE, 12).value).toBe(0.75)
+    expect(fx(LIFE, 23).value).toBe(0.5)
+    expect(fx(LIFE, 30).value).toBe(0)
+    expect(fx(LIFE, 42.5).value).toBe(0.094)
+  })
+
+  it('a recharge whose replication stops before full carries on at its rate to full', () => {
+    // eb7f2f94: 1/64 a frame to 0.89 at 740, then no record until 888 (and no later sample).
+    const life = shieldSamplesOf([{ t: 736, sh: 0.827 }, { t: 737, sh: 0.843 }, { t: 738, sh: 0.858 }, { t: 739, sh: 0.874 }, { t: 740, sh: 0.89 }, { t: 888 }])
+    expect(fx(life, 740).value).toBeCloseTo(0.89, 6)
+    expect(fx(life, 742).value).toBeCloseTo(0.89 + 2 * 0.016, 3)
+    expect(fx(life, 742).recharge).toBe(1)
+    expect(fx(life, 760).value).toBe(1)
+    expect(fx(life, 760).recharge).toBe(0)
+    expect(fx(life, 1223).value).toBe(1)
+  })
+
+  it('a later measurement holds the rise: flat stays, a higher one caps it', () => {
+    expect(fx(LIFE, 80).value).toBe(0.235)
+    const life = shieldSamplesOf([{ t: 10, sh: 0.5 }, { t: 11, sh: 0.6 }, { t: 20, sh: 0.7 }])
+    expect(fx(life, 19).value).toBe(0.7)
+  })
+
+  it('a life whose first measurement is the break (full implied before it) breaks there', () => {
+    // 05dfe4e9, melvo man1: no shield sample before 13101, then 0 (nit37: no flood at 432.4).
+    const life = shieldSamplesOf([{ t: 100 }, { t: 131, sh: 0 }, { t: 140 }])
+    const at = fx(life, 132)
+    expect(at.breakAge).toBeCloseTo(0.1, 6)
+    expect(at.broke).toBeGreaterThan(0)
+    expect(at.hit).toBeGreaterThan(0)
+    expect(fx(life, 130).breakAge).toBe(-1)
   })
 
   it('nothing before the first measurement', () => {
@@ -54,6 +90,8 @@ describe('shieldFxAt', () => {
     expect(later.broke).toBeCloseTo(1 - 0.2 / BREAK_SECONDS)
     expect(later.breakAge).toBeCloseTo(0.2)
     expect(fx(LIFE, 24 + BREAK_SECONDS * FPS).broke).toBe(0)
+    // The break event's age runs on past the flash, while no newer measurement drops.
+    expect(fx(LIFE, 24 + BREAK_SECONDS * FPS).breakAge).toBeCloseTo(BREAK_SECONDS)
   })
 
   it('a shield already at zero that stays at zero doesn\'t break', () => {
@@ -94,5 +132,31 @@ describe('shieldFxAt', () => {
     expect(backward).toEqual(forward)
     const jumbled = frames.map((_, i) => fx(LIFE, frames[(i * 37) % frames.length]))
     expect(jumbled).toEqual(frames.map((_, i) => forward[(i * 37) % frames.length]))
+  })
+})
+
+describe('shieldBreaks: the first zero after a shield above it, the break effect played', () => {
+  it('once per drop to zero, not again until the shield has risen', () => {
+    const pts = [{ t: 0, sh: 1 }, { t: 10, sh: 0.4 }, { t: 12, sh: 0 }, { t: 13 }, { t: 90, sh: 0 }, { t: 150, sh: 0.05 }, { t: 151, sh: 0.1 }, { t: 200, sh: 0.004 }, { t: 230 }]
+    expect(shieldBreaks(4, pts, 'x4')).toEqual([{ slot: 4, xuid: 'x4', t: 12 }, { slot: 4, xuid: 'x4', t: 200 }])
+  })
+
+  it('none for a life that starts at zero and never rises, none without measurements', () => {
+    expect(shieldBreaks(1, [{ t: 0, sh: 0 }, { t: 5, sh: 0 }])).toEqual([])
+    expect(shieldBreaks(1, [{ t: 0 }, { t: 5 }])).toEqual([])
+    expect(shieldBreaks(2, [{ t: 0, sh: 0 }, { t: 4, sh: 0.6 }, { t: 9, sh: 0 }])).toEqual([{ slot: 2, t: 9 }])
+  })
+})
+
+describe('depletedRuns: the shield at zero, the broken shield arcs on', () => {
+  it('from the drop to zero to the first rise, and to the life end when it never rises', () => {
+    const pts = [{ t: 0, sh: 1 }, { t: 10, sh: 0.4 }, { t: 12, sh: 0 }, { t: 13 }, { t: 90, sh: 0 }, { t: 150, sh: 0.05 }, { t: 151, sh: 0.1 }, { t: 200, sh: 0 }, { t: 230 }]
+    expect(depletedRuns(4, pts)).toEqual([{ slot: 4, t0: 12, t1: 150 }, { slot: 4, t0: 200, t1: 230 }])
+  })
+
+  it('none while the shield is up, none without measurements', () => {
+    expect(depletedRuns(1, [{ t: 0, sh: 1 }, { t: 5, sh: 0.3 }])).toEqual([])
+    expect(depletedRuns(1, [{ t: 0 }, { t: 5 }])).toEqual([])
+    expect(depletedRuns(2, [{ t: 0, sh: 1 }, { t: 4, sh: 0 }, { t: 9 }], 'x1')).toEqual([{ slot: 2, xuid: 'x1', t0: 4, t1: 9 }])
   })
 })

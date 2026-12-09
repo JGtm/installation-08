@@ -56,4 +56,20 @@ export class LoadGate {
       else check()
     })
   }
+
+  /**
+   * idleWhileProgress is `idle` with a deadline that moves while loads keep finishing: it times out
+   * only after `stallMs` with none finished, or at `capMs`. A fixed deadline let a big match's load
+   * end with the players' armor still dressing (Breaker, 24 players, 2026-11-30): each outfit
+   * arrived after ready and linked its programs inside a draw, 1.6 to 4.5 s each.
+   */
+  async idleWhileProgress(stallMs: number, capMs: number, signal?: AbortSignal, now: () => number = () => performance.now()): Promise<{ timedOut: boolean }> {
+    const cap = now() + capMs
+    for (;;) {
+      const before = this.finished
+      const result = await this.idle(Math.min(stallMs, Math.max(0, cap - now())), signal)
+      if (!result.timedOut || signal?.aborted) return result
+      if (this.finished === before || now() >= cap) return result
+    }
+  }
 }

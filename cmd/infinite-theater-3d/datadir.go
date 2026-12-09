@@ -5,7 +5,8 @@ package main
 // datadir.go — where the data directory is: --data, then IT3D_DATA_DIR, then the `data`
 // folder of the repo checkout the program runs from (gitignored, so built assets and
 // fetched matches sit next to the code but are never committed), then
-// %LOCALAPPDATA%\infinite-theater-3d\data for a binary run outside any checkout.
+// %LOCALAPPDATA%\infinite-theater-3d\data for a binary run outside any checkout. The match
+// store inside it can be placed elsewhere (--matches, IT3D_MATCHES_DIR: openStore).
 
 import (
 	"bufio"
@@ -13,12 +14,28 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
 // dataDirHelp is the --data flag's help text, shared by every subcommand.
 const dataDirHelp = "data directory (default: IT3D_DATA_DIR, else the repo checkout's data folder, else %LOCALAPPDATA%/infinite-theater-3d/data)"
 
+// matchesDirHelp is the --matches flag's help text, shared by every subcommand that opens
+// the match store.
+const matchesDirHelp = "match store folder (default: IT3D_MATCHES_DIR, else the folder chosen in the app's Match storage, else the data directory's matches folder)"
+
 const modulePath = "github.com/llampwall/infinite-theater-3d"
+
+// openStore opens the store over dataDir with the match store resolved from the --matches
+// flag, IT3D_MATCHES_DIR, or the default <dataDir>\matches (store.ResolveMatchesDir).
+func openStore(dataDir, matchesFlag string) (*store.Root, error) {
+	matches, err := store.ResolveMatchesDir(matchesFlag, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	return store.Open(dataDir, matches)
+}
 
 // dataDirFor resolves the data directory from the flag, the environment, the working
 // directory and the executable's location.
@@ -55,15 +72,18 @@ func dataDirFrom(flagVal string, starts []string) (string, error) {
 
 // repoRoot walks up from start to the first directory whose go.mod declares this module.
 // A worktree under the checkout's `.worktrees` folder resolves to the main checkout, so
-// every worktree shares one data folder. No checkout found yields "".
+// every worktree shares one data folder; so does a worktree nested in another worktree's
+// `.worktrees` (climbed level by level). No checkout found yields "".
 func repoRoot(start string) string {
 	for dir := filepath.Clean(start); ; {
 		if declaresModule(filepath.Join(dir, "go.mod")) {
-			parent := filepath.Dir(filepath.Dir(dir))
-			if strings.EqualFold(filepath.Base(filepath.Dir(dir)), ".worktrees") && declaresModule(filepath.Join(parent, "go.mod")) {
-				return parent
+			for {
+				parent := filepath.Dir(filepath.Dir(dir))
+				if !strings.EqualFold(filepath.Base(filepath.Dir(dir)), ".worktrees") || !declaresModule(filepath.Join(parent, "go.mod")) {
+					return dir
+				}
+				dir = parent
 			}
-			return dir
 		}
 		up := filepath.Dir(dir)
 		if up == dir {

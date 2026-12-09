@@ -9,7 +9,7 @@ import * as THREE from 'three'
 
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
-import { zoomAt, zoomedFov, type ScopeSpec } from '../model/scopeLogic'
+import { weaponFovScaleAt, weaponHiddenAt, zoomAt, zoomedFov, type ScopeTiming } from '../model/scopeLogic'
 
 /**
  * ScopeView3d carries the base field of view and the last one set: outside 1st person, the
@@ -20,6 +20,8 @@ export class ScopeView3d {
   private lastFov: number
   /** The scope is mounted as of the last frame set (`apply`): the arms are removed from the screen. */
   mounted = false
+  /** The factor on the first-person weapon's field as of the last frame set (`weaponFovScaleAt`; 1 out of first person). */
+  weaponFov = 1
 
   constructor(baseFov: number) {
     this.baseFov = baseFov
@@ -28,14 +30,15 @@ export class ScopeView3d {
 
   /**
    * apply sets the camera's field of view for frame `frame` (the zoom's effective
-   * magnification) and says whether the arms must leave the screen: a scope or the Bandit
-   * sight mounted past half the smoothing replaces the weapon; a smart-link keeps it.
+   * magnification) and says whether the arms must leave the screen: the sight's own answer
+   * (`timing.hideWeapon`, `weaponHiddenAt`). It also keeps the weapon's field factor (`weaponFov`).
    */
-  apply(camera: THREE.PerspectiveCamera, doc: ReplayDocumentReady, xuid: string, frame: number, spec: ScopeSpec, mags: number[] | null): boolean {
-    const zoom = zoomAt(doc, xuid, frame, spec, mags)
+  apply(camera: THREE.PerspectiveCamera, doc: ReplayDocumentReady, xuid: string, frame: number, mags: number[] | null, timing?: ScopeTiming | null): boolean {
+    const zoom = zoomAt(doc, xuid, frame, mags, timing)
     const fov = zoom.mag > 1 ? zoomedFov(this.baseFov, zoom.mag) : this.baseFov
     this.poseFov(camera, fov)
-    this.mounted = spec.kind !== 'smartLink' && zoom.amount > 0.5
+    this.mounted = weaponHiddenAt(zoom, timing)
+    this.weaponFov = weaponFovScaleAt(zoom, timing)
     return this.mounted
   }
 
@@ -49,12 +52,14 @@ export class ScopeView3d {
   /** reset restores the base field of view (third-person or free camera mode) and folds the scope. */
   reset(camera: THREE.PerspectiveCamera): void {
     this.mounted = false
+    this.weaponFov = 1
     this.poseFov(camera, this.baseFov)
   }
 
   /** hold poses the given vertical field of view and folds the scope, while a camera script plays. */
   hold(camera: THREE.PerspectiveCamera, verticalFov: number): void {
     this.mounted = false
+    this.weaponFov = 1
     this.poseFov(camera, verticalFov)
   }
 

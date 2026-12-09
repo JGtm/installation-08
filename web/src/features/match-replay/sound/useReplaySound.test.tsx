@@ -23,6 +23,7 @@ import { SOUND_MAX_VOICES } from './replayAudio'
 import { SOUND_MAX_SPEED } from './replaySoundCursor'
 import { type FakeContext, flushAudio, installFakeAudio, okAudioResponse } from '../test/fakeAudio'
 import { testReplayDoc } from '../test/testDoc'
+import { resetGruntVoicesCacheForTest } from './grenadeGruntSound'
 import { SOUND_VOLUME_DEFAULT, useReplaySound, type ReplaySoundContext } from './useReplaySound'
 
 /** Default context of the tests of this file: no allegiance, no end of match, no
@@ -112,12 +113,14 @@ describe('useReplaySound — activation', () => {
     await act(async () => { await flushAudio() })
     expect(result.current.on).toBe(true)
     expect(ctx.resumed).toBe(1)
-    // The kill of the match, the intro excerpt that any match can play at the start (item 7),
-    // and the pre-game countdown tick (`countdownSound.ts`).
+    // The kill of the match and the pre-game countdown tick (`countdownSound.ts`). No intro
+    // request here: this test's install gives no `FootstepManifest.intro` theme (item 7), and
+    // the shipped excerpt it used to fall back to is gone — an install without the theme is
+    // silent, never a request for the old premixed stem.
     expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
       '/static/sounds/halo_infinite/hinf_br75.ogg',
-      '/static/sounds/halo_infinite/intro_music_01.ogg',
       '/static/sounds/halo_infinite/ui_countdown_tick.ogg',
+      '/static/sounds/halo_infinite/mix.json',
     ])
   })
 
@@ -226,8 +229,19 @@ describe('useReplaySound — categories (settings drawer, phase 2)', () => {
         { slot: 1, team: -1, xuid: 'K', points: [{ t: 0, x: 0, y: 0 }, { t: 100, x: 10, y: 0 }], startFrame: 0, endFrame: 100 },
         { slot: 2, team: -1, xuid: 'V', points: [{ t: 0, x: 5, y: 5 }, { t: 20, x: 5, y: 4 }], startFrame: 0, endFrame: 20 },
       ],
-      grenades: [{ i: 0, rank: 0, s: '', slot: 1, t: 5, x: 0, y: 0 }], // throw_frag at 500 ms
+      grenades: [{ i: 0, rank: 0, s: '', slot: 1, t: 7, x: 0, y: 0 }], // the throw's gesture (grunt) starts at 167 ms (700 ms minus the 533 ms lead)
     })
+    // The throw's gesture is game-sourced now, not a shipped file: give the event-sound manifest
+    // fetch a grunt take so the grenade category still has something to sound in this test, and
+    // clear the module's per-page memo so it actually reads this test's own fetch mock.
+    resetGruntVoicesCacheForTest()
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        typeof url === 'string' && url.includes('/events.json')
+          ? { ok: true, json: () => Promise.resolve({ sounds: { grenadethrow_spartan01: {} } }) }
+          : okAudioResponse(3),
+      ),
+    )
     const { result } = renderHook(() => useReplaySound(doc, [kill()], 1, NO_CONTEXT))
     act(() => result.current.toggleCategory('weapon'))
     act(() => result.current.toggle())
@@ -257,7 +271,8 @@ describe('useReplaySound — preferences', () => {
     act(() => first.result.current.setVolume(0.3))
     await act(async () => { await flushAudio() })
     first.unmount()
-    expect(ctx.closed).toBe(1) // the context dies with the component
+    await act(async () => { await flushAudio() })
+    expect(ctx.closed).toBe(1) // the context dies with the component (once its compressors stopped)
 
     const { result } = mount()
     expect(result.current.on).toBe(true)
@@ -442,7 +457,7 @@ describe('useReplaySound — the end of match', () => {
     const { result } = mountWithEnd(null)
     act(() => result.current.toggle())
     await act(async () => { await flushAudio() })
-    expect(fetchMock).toHaveBeenCalledTimes(3) // the only sound of the match (the BR kill) + the intro + the countdown tick
+    expect(fetchMock).toHaveBeenCalledTimes(3) // the only sound of the match (the BR kill) + the countdown tick (no intro theme in this install) + the audio mix manifest
     act(() => result.current.endMatch())
     expect(ctx.sources).toHaveLength(0)
   })

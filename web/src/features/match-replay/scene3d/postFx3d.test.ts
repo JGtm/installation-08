@@ -4,27 +4,31 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import type { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 
 import { BLOOM_EXCESS_MAX, BLOOM_RADIUS, BLOOM_STRENGTH, BLOOM_THRESHOLD, GlowBloomPass } from './bloom3d'
+import { GameBloomPass } from './gameBloom3d'
 import { DofPass } from './dof3d'
 import { FILM_LOOK_DEFAULTS, filmSeed, seedOffset, warmthGain } from './filmLook3d'
 import { HighlightMeter3d } from './highlightMeter3d'
-import { buildPostFx, FILM_AGX_TONE_MAPPING, GRADE_GAIN, graftHighlightCeiling, PASS_NAMES, type CeilingUniforms, type PostFx3d } from './postFx3d'
+import { buildPostFx, FILM_AGX_TONE_MAPPING, graftHighlightCeiling, graftRigExclusion, gtaoNoiseOffset, PASS_NAMES, type CeilingUniforms, type PostFx3d } from './postFx3d'
 import type { Outline3d } from './outline3d'
+import { AtmospherePass } from './atmosphere3d'
 
 /** Fake renderer: the compositor only reads its pixel ratio from it (the target is supplied). */
 function rendererFactice(): THREE.WebGLRenderer {
   return { getPixelRatio: () => 1 } as unknown as THREE.WebGLRenderer
 }
 
-/** Where the bloom pass sits: its index, the ambient occlusion's and the output's. */
+/** Where the bloom pass sits: its index, the ambient occlusion's, the after-occlusion pass's and the output's. */
 function places(fx: PostFx3d) {
   const passes = fx.composer.passes
   return {
     bloom: passes.findIndex((p) => p instanceof GlowBloomPass),
     ao: passes.findIndex((p) => p instanceof GTAOPass),
+    afterAo: passes.findIndex((p) => p === fx.afterAo),
     output: passes.findIndex((p) => p instanceof OutputPass),
   }
 }
@@ -37,10 +41,19 @@ describe('buildPostFx — the bloom pass', () => {
     try {
       const at = places(fx)
       expect(fx.bloom).toBeInstanceOf(GlowBloomPass)
-      expect(at.bloom).toBe(at.ao + 1)
+      // The Bruneton haze (on the lit surfaces, from the depth), then the after-occlusion pass (the
+      // particles drawn on the occluded image), between the ambient occlusion and the bloom.
+      expect(fx.composer.passes[at.ao + 1]).toBeInstanceOf(AtmospherePass)
+      // The TAA resolves the HDR image before the particles draw (taa3d).
+      expect(fx.composer.passes[at.ao + 2]).toBe(fx.taa)
+      expect(at.afterAo).toBe(at.ao + 3)
+      expect(at.bloom).toBe(at.afterAo + 1)
       expect(at.output).toBe(at.bloom + 1)
       expect(fx.composer.passes[at.bloom]).toBe(fx.bloom)
-      expect(PASS_NAMES.indexOf('bloom')).toBe(PASS_NAMES.indexOf('ao') + 1)
+      expect(PASS_NAMES.indexOf('taa')).toBe(PASS_NAMES.indexOf('ao') + 1)
+      expect(PASS_NAMES.indexOf('afterAo')).toBe(PASS_NAMES.indexOf('taa') + 1)
+      expect(PASS_NAMES.indexOf('volumetric')).toBe(PASS_NAMES.indexOf('afterAo') + 1)
+      expect(PASS_NAMES.indexOf('bloom')).toBe(PASS_NAMES.indexOf('volumetric') + 1)
       expect(PASS_NAMES.indexOf('output')).toBe(PASS_NAMES.indexOf('bloom') + 1)
     } finally {
       fx.dispose()
@@ -56,7 +69,7 @@ describe('buildPostFx — the bloom pass', () => {
       fx.setBloom(true)
       const pass = fx.bloom!
       expect(fx.composer.passes.length).toBe(count + 1)
-      expect(places(fx).bloom).toBe(places(fx).ao + 1)
+      expect(places(fx).bloom).toBe(places(fx).afterAo + 1)
       const release = vi.spyOn(pass, 'dispose')
       fx.setBloom(false)
       expect(fx.bloom).toBeNull()
@@ -88,22 +101,21 @@ describe('buildPostFx — the bloom pass', () => {
     }
   })
 
-  it("meters its draws as 'bloom' and times it on the GPU only on the frames that ask", () => {
+  it("meters its draws as 'bloom' and enters and leaves the pass timer as 'bloom'", () => {
     const info = { render: { calls: 0, triangles: 0 } }
     const renderer = { getPixelRatio: () => 1, info } as unknown as THREE.WebGLRenderer
     vi.spyOn(UnrealBloomPass.prototype, 'render').mockImplementation(() => { info.render.calls += 13; info.render.triangles += 13 })
     const fx = buildPostFx(renderer, new THREE.Scene(), new THREE.PerspectiveCamera())
     try {
-      const begin = vi.spyOn(fx.bloomGpu, 'begin')
-      const end = vi.spyOn(fx.bloomGpu, 'end')
+      const enter = vi.spyOn(fx.gpu, 'enter')
+      const leave = vi.spyOn(fx.gpu, 'leave')
       const draw = () => (fx.bloom!.render as (...a: unknown[]) => void)(renderer, null, null, 0, false)
       draw()
       expect(fx.costs.bloom).toEqual({ calls: 13, triangles: 13 })
-      expect(begin).not.toHaveBeenCalled()
-      fx.timeBloom = true
-      draw()
-      expect(begin).toHaveBeenCalledTimes(1)
-      expect(end).toHaveBeenCalledTimes(1)
+      expect(enter.mock.calls).toEqual([['bloom']])
+      expect(leave.mock.calls).toEqual([['bloom']])
+      // No timer extension on a stand-in renderer: the pass times nothing.
+      expect(fx.gpu.ms('bloom')).toBeUndefined()
       fx.resetCosts()
       expect(fx.costs.bloom).toEqual({ calls: 0, triangles: 0 })
     } finally {
@@ -158,9 +170,9 @@ describe('buildPostFx — the depth of field pass', () => {
     const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera(), false)
     try {
       fx.setLens(lens)
-      expect(dofAt(fx)).toBe(places(fx).ao + 1)
+      expect(dofAt(fx)).toBe(places(fx).afterAo + 1)
       fx.setBloom(true)
-      expect(places(fx).bloom).toBe(places(fx).ao + 1)
+      expect(places(fx).bloom).toBe(places(fx).afterAo + 1)
       expect(dofAt(fx)).toBe(places(fx).bloom + 1)
       expect(places(fx).output).toBe(dofAt(fx) + 1)
     } finally {
@@ -174,11 +186,12 @@ describe('buildPostFx — the depth of field pass', () => {
       fx.setLens(lens)
       fx.setFilmLook({ preset: 'film' }, 0) // forces the bloom in: it must land before the lens
       const passes = fx.composer.passes
-      expect(places(fx).bloom).toBe(places(fx).ao + 1)
+      expect(places(fx).bloom).toBe(places(fx).afterAo + 1)
       expect(dofAt(fx)).toBe(places(fx).bloom + 1)
       expect(places(fx).output).toBe(dofAt(fx) + 1)
       expect(passes.indexOf(fx.filmPass!)).toBe(passes.indexOf(fx.smaa) + 1)
-      expect(passes[passes.length - 1]).toBe(fx.outline.linePass)
+      expect(passes[passes.length - 2]).toBe(fx.outline.linePass)
+      expect(passes[passes.length - 1]).toBe(fx.hudLight) // the HUD's light over the finished image
       fx.setFilmLook(null)
       fx.setLens(null)
       expect(fx.bloom).toBeNull()
@@ -285,11 +298,12 @@ describe('buildPostFx — the film look', () => {
       fx.setFilmLook({ preset: 'film', bloom: 0.8 }, 0)
       const passes = fx.composer.passes
       expect(fx.bloom).toBeInstanceOf(GlowBloomPass)
-      expect(fx.bloom!.strength).toBe(0.8)
+      expect((fx.bloom as GlowBloomPass).strength).toBe(0.8)
       expect(passes.indexOf(fx.bloom!)).toBe(passes.findIndex((p) => p instanceof OutputPass) - 1)
       const film = fx.filmPass!
       expect(passes.indexOf(film)).toBe(passes.indexOf(fx.smaa) + 1)
-      expect(passes[passes.length - 1]).toBe(fx.outline.linePass) // grain and vignette never touch the line
+      expect(passes[passes.length - 2]).toBe(fx.outline.linePass)
+      expect(passes[passes.length - 1]).toBe(fx.hudLight) // grain and vignette never touch the line or the HUD's light
       expect(film.material.depthTest).toBe(false)
       expect(film.material.depthWrite).toBe(false)
       // The drawer turning bloom off while the look plays changes nothing until the look ends.
@@ -303,9 +317,32 @@ describe('buildPostFx — the film look', () => {
       expect(fx.bloom).toBeNull()
       expect(fx.composer.passes.length).toBe(before.length)
       fx.composer.passes.forEach((p, i) => expect(p).toBe(before[i]))
-      expect((fx.grade.uniforms.uGain.value as THREE.Vector3).toArray()).toEqual(GRADE_GAIN)
       fx.setFilmLook(null) // idempotent
       expect(fx.composer.passes.length).toBe(before.length)
+    } finally {
+      fx.dispose()
+    }
+  })
+
+  it("draws the level's bloom in place of the glow while one is set, and the glow again under a film look", () => {
+    const { fx } = filmRig(true)
+    try {
+      const passes = fx.composer.passes
+      const at = passes.indexOf(fx.bloom!)
+      const level = { highlight: 1, threshold: 2, ambient: 0, intensity: 0.5, layers: [1, 0.5, 0.25] as [number, number, number], tint: [1, 1, 1] as [number, number, number] }
+      fx.setLevelBloom(level)
+      expect(fx.bloom).toBeInstanceOf(GameBloomPass)
+      expect(passes.indexOf(fx.bloom!)).toBe(at)
+      fx.setFilmLook({ preset: 'film' }, 0)
+      expect(fx.bloom).toBeInstanceOf(GlowBloomPass)
+      fx.setFilmLook(null)
+      expect(fx.bloom).toBeInstanceOf(GameBloomPass)
+      fx.setBloom(false)
+      expect(fx.bloom).toBeNull()
+      fx.setBloom(true)
+      fx.setLevelBloom(null)
+      expect(fx.bloom).toBeInstanceOf(GlowBloomPass)
+      expect(passes.indexOf(fx.bloom!)).toBe(at)
     } finally {
       fx.dispose()
     }
@@ -314,7 +351,7 @@ describe('buildPostFx — the film look', () => {
   it("with the drawer's bloom on, the same pass is kept and goes back to the view's strength", () => {
     const { fx } = filmRig(true)
     try {
-      const pass = fx.bloom!
+      const pass = fx.bloom as GlowBloomPass
       expect(pass.strength).toBe(BLOOM_STRENGTH)
       fx.setFilmLook({ preset: 'film' }, 0)
       expect(fx.bloom).toBe(pass)
@@ -365,20 +402,23 @@ describe('buildPostFx — the compositor chain', () => {
       const iSmaa = passes.indexOf(passes.find((p) => (p as SMAAPass).materialBlend !== undefined)!)
       expect(iSortie).toBeGreaterThanOrEqual(0)
       expect(iTeinte).toBe(iSortie + 1)
-      expect(iSmaa).toBe(iTeinte + 1)
-      expect(passes[passes.length - 1]).toBe((fx.outline as Outline3d).linePass)
+      // The game's sharpening (cas3d, TAA frames only) sits between the grade and SMAA.
+      expect(passes.indexOf(fx.cas)).toBe(iTeinte + 1)
+      expect(iSmaa).toBe(iTeinte + 2)
+      expect(passes[passes.length - 2]).toBe((fx.outline as Outline3d).linePass)
+      expect(passes[passes.length - 1]).toBe(fx.hudLight)
     } finally {
       fx.dispose()
     }
   })
 
-  it("grading has neither depth test nor depth write; its gain is GRADE_GAIN", () => {
+  it("grading has neither depth test nor depth write, and no per-channel gain (the game grades only through the level LUT)", () => {
     const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
     try {
       expect(fx.grade.material.depthTest).toBe(false)
       expect(fx.grade.material.depthWrite).toBe(false)
-      const gain = fx.grade.uniforms.uGain.value as THREE.Vector3
-      expect(gain.toArray()).toEqual(GRADE_GAIN)
+      expect((fx.grade.uniforms as Record<string, unknown>).uGain).toBeUndefined()
+      expect(fx.grade.material.fragmentShader).not.toContain('uGain')
     } finally {
       fx.dispose()
     }
@@ -450,7 +490,7 @@ describe('buildPostFx — the highlight ceiling', () => {
       expect(update.mock.calls[0][1]).toBe(hdr.texture)
       expect(update.mock.calls[0][2]).toBe(4200)
       // The view's own exposure (the look's stops ride in the chain's film settings).
-      expect(setChain.mock.calls[0][0]).toEqual({ exposure: 1.15, grade: GRADE_GAIN, film: fx.film })
+      expect(setChain.mock.calls[0][0]).toEqual({ exposure: 1.15, film: fx.film })
       drawOutput()
       expect(ceilingOf(fx).uCeilingOn.value).toBe(1)
       expect(ceilingOf(fx).tCeiling.value).toBe(fx.meter.texture)
@@ -494,5 +534,194 @@ describe('buildPostFx — the highlight ceiling', () => {
     ;(output.material as THREE.ShaderMaterial).fragmentShader = 'void main() { gl_FragColor = vec4(1.0); }'
     expect(() => graftHighlightCeiling(output, null)).toThrow(/OutputShader changed/)
     output.dispose()
+  })
+})
+
+
+describe('volumetric pass gating', () => {
+  it('leaves the chain when fog is absent and returns before bloom', () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    const sun = new THREE.DirectionalLight()
+    const fog = { density: 0.1, near: 1, far: 20, tint: [1, 1, 1] as [number, number, number], indirectIntensity: 1, lightIntensity: 1 }
+    try {
+      expect(fx.volumetric).toBeNull()
+      fx.setVolumetric(fog, [], sun)
+      const pass = fx.volumetric!
+      expect(fx.composer.passes.indexOf(pass)).toBeLessThan(fx.composer.passes.indexOf(fx.bloom!))
+      const render = vi.spyOn(pass, 'render')
+      fx.setVolumetric(null, [], sun)
+      expect(fx.composer.passes).not.toContain(pass)
+      expect(render).not.toHaveBeenCalled()
+    } finally { fx.dispose() }
+  })
+})
+
+describe('setLevelGrade', () => {
+  it('puts the game grade in the chain with the HDR Output LUT after the DWS grade and no highlight ceiling, the grade flag flipped both ways', () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    try {
+      expect(() => fx.setLevelGrade(true)).not.toThrow()
+      expect(fx.grade.uniforms.uGameGradeOn.value).toBe(1)
+      const passes = fx.composer.passes
+      const game = passes.find(p => (p as { material?: { fragmentShader?: string } }).material?.fragmentShader?.includes('float displayKnee(')) as unknown as { uniforms: Record<string, THREE.IUniform>; material: THREE.ShaderMaterial }
+      expect(game).toBeDefined()
+      const src = game.material.fragmentShader
+      // No cfxs LUT; the display cube on the graded PQ code, then the filter, then the decode.
+      expect(game.uniforms.uLut).toBeUndefined()
+      expect(src).toContain('texture(tHdrOutputLut, 0.5 + uHdrOutputLutScale * (pq - 0.5))')
+      expect(src.indexOf('dwsLutCoord(hdr, z)')).toBeLessThan(src.indexOf('texture(tHdrOutputLut'))
+      expect(src.indexOf('texture(tHdrOutputLut')).toBeLessThan(src.indexOf('pqDecode(graded.r)'))
+      expect(src).toContain('vec3 graded = display * uFilter;')
+      // The live switch defaults on; the stage waits for the cube (ready 0 until it has loaded).
+      expect(game.uniforms.uHdrOutputLutWeight.value).toBe(1)
+      expect(game.uniforms.uHdrOutputLutReady.value).toBe(0)
+      // The game has no highlight ceiling: none on this path.
+      expect(src).not.toMatch(/tCeiling|uCeilingOn/)
+      expect(game.uniforms.uCeilingOn).toBeUndefined()
+      expect(passes.indexOf(fx.bloom!)).toBeGreaterThan(passes.findIndex(p => (p as { material?: { fragmentShader?: string } }).material?.fragmentShader?.includes('c.rgb * uExposure')))
+      expect(passes.indexOf(game as never)).toBeLessThan(passes.indexOf(fx.output))
+      expect((fx.grade.uniforms as Record<string, unknown>).uLut).toBeUndefined()
+
+      fx.setLevelGrade(false)
+      expect(fx.grade.uniforms.uGameGradeOn.value).toBe(0)
+      expect(fx.composer.passes).not.toContain(game)
+    } finally {
+      fx.dispose()
+    }
+  })
+})
+
+
+it('avoids reserved GLSL ES identifiers in the game grade', async () => {
+  const { GAME_GRADE_FRAGMENT } = await import('./postFx3d')
+  expect(GAME_GRADE_FRAGMENT).not.toMatch(/\b(?:float|vec[234]|int|bool|sampler3D)\s+(?:sample|input|output|filter|active|common|partition|resource)\b/)
+})
+
+describe('stand-in saturation (STAND-IN, not game data)', () => {
+  it('defaults to 1.22 on the Grade pass, is live on the game grade handle, and 1 leaves color unchanged', async () => {
+    const { STAND_IN_SATURATION, standInSaturate } = await import('./postFx3d')
+    expect(STAND_IN_SATURATION).toBe(1.22)
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    try {
+      expect(fx.grade.uniforms.uStandInSaturation.value).toBe(1.22)
+      expect(fx.grade.material.fragmentShader).toContain('mix(vec3(dot(rgb, vec3(0.2126, 0.7152, 0.0722))), rgb, uStandInSaturation)')
+      const handle = (window as unknown as { __it3dGameGrade: Record<string, THREE.IUniform> }).__it3dGameGrade
+      expect(handle.uStandInSaturation).toBe(fx.grade.uniforms.uStandInSaturation)
+    } finally {
+      fx.dispose()
+    }
+    standInSaturate([0.3, 0.5, 0.7], 1).forEach((c, i) => expect(c).toBeCloseTo([0.3, 0.5, 0.7][i], 12))
+    const [r, , b] = standInSaturate([0.3, 0.5, 0.7], 1.22)
+    expect(b - r).toBeGreaterThan(0.4)
+  })
+})
+
+describe('the light shafts\' depth', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('is the depth the occlusion compares against, and the game exposure pass draws without clearing it', () => {
+    vi.spyOn(RenderPass.prototype, 'render').mockImplementation(() => {})
+    const clears: boolean[] = []
+    vi.spyOn(ShaderPass.prototype, 'render').mockImplementation(function (r: THREE.WebGLRenderer) { clears.push(r.autoClear) } as never)
+    const renderer = { getPixelRatio: () => 1, info: { render: { calls: 0, triangles: 0 } }, toneMappingExposure: 1, autoClear: true } as unknown as THREE.WebGLRenderer
+    const fx = buildPostFx(renderer, new THREE.Scene(), new THREE.PerspectiveCamera())
+    // After the build: GTAO's constructor sets up its own buffers through setGBuffer.
+    const gBuffer = vi.spyOn(GTAOPass.prototype, 'setGBuffer').mockImplementation(() => {})
+    vi.spyOn(GTAOPass.prototype, 'renderPass').mockImplementation(() => {})
+    try {
+      fx.setLevelGrade(true)
+      fx.setLevelBloom({ highlight: 1, threshold: 2, ambient: 0, intensity: 0.5, layers: [1, 0.5, 0.25], tint: [1, 1, 1] })
+      const bloom = fx.bloom as GameBloomPass
+      expect(bloom).toBeInstanceOf(GameBloomPass)
+      const passes = fx.composer.passes
+      const read = fx.composer.renderTarget1
+      const write = fx.composer.renderTarget2
+      const draw = (p: unknown, w: THREE.WebGLRenderTarget, rd: THREE.WebGLRenderTarget) => ((p as { render: (...a: unknown[]) => void }).render)(renderer, w, rd, 0, false)
+      draw(passes[0], write, read)
+      draw(passes.find((p) => p instanceof GTAOPass), write, read)
+      // The two compositor targets carry different depth textures: the cut must read the scene's.
+      expect(write.depthTexture).not.toBe(read.depthTexture)
+      expect(gBuffer.mock.calls[0][0]).toBe(read.depthTexture)
+      expect(bloom.shaftView!.depth()).toBe(gBuffer.mock.calls[0][0])
+      // The exposure pass just before the bloom: after the volumetric pass's swap its write
+      // buffer is the scene's target; three's autoClear there would wipe the depth the cut reads.
+      const exposure = passes[passes.indexOf(bloom) - 1]
+      expect((exposure as { material?: THREE.ShaderMaterial }).material?.fragmentShader).toContain('c.rgb * uExposure')
+      draw(exposure, read, write)
+      expect(clears).toEqual([false])
+      expect(renderer.autoClear).toBe(true)
+    } finally {
+      fx.dispose()
+    }
+  })
+})
+
+describe('setScreenFlood', () => {
+  it('sets the color filter on both grades, at the PQ stage, and clears it', () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    try {
+      fx.setLevelGrade(true)
+      const game = fx.composer.passes.find((p) => (p as { material?: { fragmentShader?: string } }).material?.fragmentShader?.includes('float displayKnee(')) as unknown as { uniforms: Record<string, THREE.IUniform>; material: THREE.ShaderMaterial }
+      expect(game.material.fragmentShader).toContain('* uFilter')
+      expect(fx.grade.material.fragmentShader).not.toMatch(/\b(?:float|vec[234])\s+(?:sample|input|output|filter|active|common|partition|resource)\b/)
+      fx.setScreenFlood({ stops: 2, filter: [0.1, 0.2, 0.9] })
+      expect((game.uniforms.uFilter.value as THREE.Vector3).toArray()).toEqual([0.1, 0.2, 0.9])
+      expect((fx.grade.uniforms.uFilter.value as THREE.Vector3).toArray()).toEqual([0.1, 0.2, 0.9])
+      fx.setScreenFlood(null)
+      expect((game.uniforms.uFilter.value as THREE.Vector3).toArray()).toEqual([1, 1, 1])
+      expect((fx.grade.uniforms.uFilter.value as THREE.Vector3).toArray()).toEqual([1, 1, 1])
+    } finally {
+      fx.dispose()
+    }
+  })
+})
+
+describe('buildPostFx — the occlusion noise moves per TAA frame (the game: 0x1405dbb54)', () => {
+  it('draws the game LCG pair in [0, 1), different from frame to frame', () => {
+    const seen = new Set<string>()
+    for (let f = 0; f < 16; f++) {
+      const [u, v] = gtaoNoiseOffset(f)
+      expect(u).toBeGreaterThanOrEqual(0)
+      expect(u).toBeLessThan(1)
+      expect(v).toBeGreaterThanOrEqual(0)
+      expect(v).toBeLessThan(1)
+      seen.add(`${u},${v}`)
+    }
+    expect(seen.size).toBe(16)
+    expect(gtaoNoiseOffset(5)).toEqual(gtaoNoiseOffset(5))
+  })
+  it('grafts the offset uniform into the occlusion and denoise shaders at build time', () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    try {
+      for (const m of [fx.gtao.gtaoMaterial, fx.gtao.pdMaterial]) {
+        expect(m.fragmentShader).toContain('uniform vec2 uNoiseOffset;')
+        expect(m.fragmentShader).toContain('(vUv * resolution + uNoiseOffset) / noiseResolution')
+        expect(m.uniforms.uNoiseOffset).toBeDefined()
+      }
+    } finally {
+      fx.dispose()
+    }
+  })
+})
+
+describe('graftRigExclusion — the first-person rig stays out of the occlusion (ghost gun, 2026-12-07)', () => {
+  it('skips the rig as a receiver and as an occluder, and reads the reach each frame', () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    try {
+      const fs = fx.gtao.gtaoMaterial.fragmentShader
+      expect(fs).toContain('uniform float uRigReach;')
+      expect(fs).toContain('if (-viewPos.z < uRigReach) { gl_FragColor = vec4(1.0); return; }')
+      expect(fs.split('-sampleSceneViewPos.z >= uRigReach').length - 1).toBe(2)
+      expect(fs).not.toContain('if (abs(viewDelta.z) < thickness) {')
+      // The denoise is untouched.
+      expect(fx.gtao.pdMaterial.fragmentShader).not.toContain('uRigReach')
+      expect(fx.gtao.rigReach()).toBe(0)
+    } finally {
+      fx.dispose()
+    }
+  })
+  it('throws on a shader without the lines it edits', () => {
+    const m = new THREE.ShaderMaterial({ fragmentShader: 'void main() {}' })
+    expect(() => graftRigExclusion(m, { value: 0 })).toThrow(/first-person rig/)
   })
 })

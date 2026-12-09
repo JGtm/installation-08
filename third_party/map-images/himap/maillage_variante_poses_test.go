@@ -70,6 +70,28 @@ func posesDeTest() *PosesVariante {
 	}
 }
 
+// TestPosesPublientLesNormales (LOCAL-CHANGE (infinite-theater-3d)): a variant geometry that
+// carries the game's normals (geometrieLocale reads MeshAvecNormales) is written with NORMAL, and
+// every placement of it shares that one accessor.
+func TestPosesPublientLesNormales(t *testing.T) {
+	pv := posesDeTest()
+	pv.Geometries[0].Maillage.Normales = []float32{0, 0, 1, 0, 0, 1, 0, 0, 1}
+	doc := &gltfDoc{}
+	bin := &tamponGLB{}
+	ajoutePosesVariante(doc, bin, pv, func(id uint32) int { return int(id) })
+	nrm, ok := doc.Meshes[0].Primitives[0].Attributes["NORMAL"]
+	if !ok {
+		t.Fatalf("no NORMAL on a variant geometry that carries normals: %+v", doc.Meshes[0].Primitives[0].Attributes)
+	}
+	for _, m := range doc.Meshes {
+		for _, p := range m.Primitives {
+			if p.Attributes["NORMAL"] != nrm {
+				t.Fatalf("placement mesh %q: NORMAL %d, want the shared %d", m.Name, p.Attributes["NORMAL"], nrm)
+			}
+		}
+	}
+}
+
 // TestPosesPartagees : la geometrie s'ecrit une fois ; deux placements aux memes materiaux
 // partagent un mesh ; la piece de kit est l'enfant d'un noeud qui porte la pose de son objet, et
 // seul ce noeud est une racine.

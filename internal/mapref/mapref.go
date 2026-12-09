@@ -99,6 +99,20 @@ func DefaultForgeObjects() ([]byte, error) {
 	return blob, nil
 }
 
+// DefaultForgeCategories returns the embedded Forge category table (JSON): the current build's
+// Forge browser folder tree, mapping each object type id (the food's GlobalID, decimal, in the
+// same textual form forge_objects.json's flat "objects" map uses for its keys) to the list of
+// category paths the current game lists it under. Built from the installed game's Forge menu
+// (the Library's `libtool forgefx -json`), because the old catalog's category tree names ids from
+// an earlier build that placements never carry.
+func DefaultForgeCategories() ([]byte, error) {
+	blob, err := data.ReadFile("data/forge_categories.json")
+	if err != nil {
+		return nil, fmt.Errorf("mapref: forge categories: %w", err)
+	}
+	return blob, nil
+}
+
 // BackgroundKeys lists every embedded background sidecar's module key, for callers that need to
 // walk the whole catalog (tests, mainly).
 func BackgroundKeys() ([]string, error) {

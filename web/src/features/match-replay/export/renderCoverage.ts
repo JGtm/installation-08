@@ -13,7 +13,7 @@
  * wrong story because an event was silently missing).
  *
  * `by: 'hud-hidden'` on an undrawn kill, medal or score: the export painted no HUD (a clean frame,
- * or no followed player, which is every camera-script export), and the HUD is the only painter of
+ * or no followed player and no script POVs), and the HUD is the only painter of
  * the kill feed and the score. Still `drawn: false`.
  *
  * A score tick's id is its team and value (`score/<team>/<value>`): the HUD paints a value, not a
@@ -77,10 +77,23 @@ export interface LedgerEvent {
   kind: string
   frame: number
   ms: number
+  /** Narrows the kind (lowercase grenade type, pickup family, medal, objective stat, vehicle family). */
+  type?: string
+  /** Where it happened, document world units, Halo axes (z up); see serve_ledger_places.go. */
+  pos?: LedgerPos
   actor?: LedgerPlayer
   target?: LedgerPlayer
   weapon?: string
   facts?: Record<string, unknown>
+}
+
+/** A ledger event's place: `event` (its record), `event-xy` (z from the track), `track` (the subject's track point at `frame`). */
+export interface LedgerPos {
+  x: number
+  y: number
+  z: number
+  from: 'event' | 'event-xy' | 'track'
+  frame?: number
 }
 
 /** The ledger route's answer (the fields the coverage reads). */
@@ -90,7 +103,7 @@ export interface Ledger {
 }
 
 /** `GET /api/matches/{id}/ledger?fromMs=&toMs=` — the match's events in a window of doc ms. */
-export async function fetchLedger(matchId: string, fromMs: number, toMs: number, signal?: AbortSignal): Promise<Ledger> {
+export async function fetchLedger(matchId: string, fromMs: number, toMs: number, signal?: AbortSignal): Promise<Ledger & { clock: { frameIntervalMs: number } }> {
   const q = `fromMs=${Math.floor(fromMs)}&toMs=${Math.ceil(toMs)}`
   const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/ledger?${q}`, { signal })
   if (!res.ok) {
@@ -102,7 +115,7 @@ export async function fetchLedger(matchId: string, fromMs: number, toMs: number,
     }
     throw new ApiError(`GET .../ledger: HTTP ${res.status}`, res.status, body)
   }
-  return (await res.json()) as Ledger
+  return (await res.json()) as Ledger & { clock: { frameIntervalMs: number } }
 }
 
 /** One event of the clip's window, and what drew it. */
@@ -152,6 +165,13 @@ export interface RenderCoverageFailed {
 /** The kinds the HUD alone paints. */
 const HUD_KINDS = new Set(['kill', 'medal', 'score'])
 
+/**
+ * The kinds the coverage joins to draw records: the ledger's kinds when the coverage was built.
+ * The ledger has since added lookup kinds (objectives, Oddball carries, translocations, vehicles)
+ * that the renderer keeps no draw records for; counting them would report them all undrawn.
+ */
+const COVERED_KINDS = new Set(['throwStart', 'melee', 'shot', 'grenade', 'projectile', 'damage', 'detonation', 'death', 'kill', 'medal', 'score', 'weaponChange', 'pickup'])
+
 /** nameOf: a player as the coverage names them (gamertag, else xuid, else team). */
 function nameOf(p: LedgerPlayer | undefined): string | null {
   if (!p) return null
@@ -166,7 +186,7 @@ export function buildCoverage(ledger: Ledger, draws: RenderDraws): RenderCoverag
   const undrawnByKind: Record<string, number> = {}
   let drawnCount = 0
   for (const e of ledger.events) {
-    if (e.ms < window.fromMs || e.ms > window.toMs) continue
+    if (e.ms < window.fromMs || e.ms > window.toMs || !COVERED_KINDS.has(e.kind)) continue
     const mark = draws.marks[e.id]
     const drawn = !!mark && (e.kind !== 'score' || mark.last >= e.frame)
     const by = drawn ? mark.by.join(' + ') : !draws.hud && HUD_KINDS.has(e.kind) ? 'hud-hidden' : null

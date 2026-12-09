@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { buildPlayers, playerStateAt, vitalityPresence } from '@/lib/replay/rosterLogic'
 import { buildFilmAllegiance } from '@/lib/replay/filmAllegiance'
-import { scoreTimelineOf } from '@/lib/replay/scoreTimeline'
+import { playerScoreFor, scoreTimelineOf } from '@/lib/replay/scoreTimeline'
 import { readScoreBanner, type ScoreBannerReading } from './scoreBannerLogic'
 import { frameToMs } from '@/lib/replay/replayLogic'
+import { changedIndexes } from '@/lib/replay/docChange'
+import { vitalsOfLife } from '@/lib/replay/replayFullRate'
 import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
 import { damageArcsAt } from './damageArcs'
 import { shieldHudAt, shieldHudTrackOf, type ShieldHudTrack } from './shieldHud'
@@ -13,18 +15,15 @@ import type { ReplayKill } from './killFeedLogic'
 import { changesInto, handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { equipmentSlotAt } from './equipmentSlotHud'
 import { grenadeBoxAt, inventoryAt, selectedGrenadeFrom, type GrenadeBox } from './inventoryReading'
-import { weaponClassOfKey } from '../scene3d/weaponClass3d'
 import { spawnAmmoAt, spawnAmmoIndex } from './spawnAmmo'
 import { pickupAmmoAt, pickupAmmoIndex } from './pickupAmmo'
-
-export function reticleShape(key: string | undefined): 'circle' | 'precision' | 'pistol' | 'dot' | 'large' | 'default' {
-  if (!key) return 'default'
-  if (['hinf_br75', 'hinf_vk78_commando', 'hinf_bandit', 'hinf_bandit_evo', 'hinf_shock_rifle'].includes(key)) return 'precision'
-  if (['hinf_s7_sniper'].includes(key)) return 'dot'
-  if (['hinf_cqs48_bulldog', 'hinf_heatwave', 'hinf_cindershot'].includes(key) || weaponClassOfKey(key) === 'missile') return 'large'
-  if (weaponClassOfKey(key) === 'pistol') return 'pistol'
-  return weaponClassOfKey(key) === 'rifle' ? 'circle' : 'default'
-}
+import { batteryPercent, gaugeWeapons, weaponFamilyKey } from './batteryGauge'
+import { pickupPromptAt, type PickupPrompt } from './pickupPrompt'
+import { applyGrapplePadTakes } from './padGrappleTake'
+import { applyPadPickupDating } from './padPickupDating'
+import { refinePadPresence, type PadPresenceRefiner } from './padPresenceRefine'
+import { crossedWeaponPads } from '../layers/useReplayWeaponPads'
+import { HIT_TICK_PERSIST_MS, KILL_MARKER_MS, type HitTickKind } from './reticleScreens'
 
 export function impactMark(ageMs: number, durationMs: number): number {
   return ageMs >= 0 && ageMs < durationMs ? 1 - ageMs / durationMs : 0
@@ -37,27 +36,182 @@ export function hudClock(limitMs: number | null, elapsedMs: number): number {
   return limitMs == null ? elapsedMs : Math.max(0, limitMs - elapsedMs)
 }
 
-export function prepareHud(doc: ReplayDocumentReady, xuid: string, kills: readonly ReplayKill[]) {
-  const impacts = new Map<number, number[]>()
-  for (const damage of doc.damages) {
-    if (damage.by === undefined) continue
-    const times = impacts.get(damage.by) ?? []
-    times.push(frameToMs(damage.t, doc))
-    impacts.set(damage.by, times)
-  }
-  for (const times of impacts.values()) times.sort((a, b) => a - b)
-  const eliminations = kills.filter((k) => k.xuid === xuid).map((k) => k.replayMs).sort((a, b) => a - b)
+/**
+ * The hits a player's shots landed, for the reticle's hit tick: each one's instant and whether the
+ * victim was a teammate (the tick's `ishitfriendly` state), a headshot or critical hit
+ * (`ishitenemyheadshotorcritical`; `headshot`, absent = none), or another hit (`ishitother`).
+ */
+export interface HitTicks { ms: number[]; friendly: boolean[]; headshot?: boolean[] }
+
+/**
+ * The damage reporting modifiers the hit tick draws as `ishitenemyheadshotorcritical` on an enemy,
+ * CONFIRMED from the exe: the HUD hit type `0x140eb0e78` switches on the damage record's modifier
+ * (word +0xc, copied from the film's damage_aftermath +0x70 at `0x140809a2b`), Headshot (1) as the
+ * headshot type and HeadshotMultiplier (2), WeakSpot (6) and SweetHeat (8) as the critical type
+ * (the `test cx, 0xfff9` / `cmp si, 4` pair at `0x140eb0ed6`); the data context `0x1404a5fbf`
+ * sets IsHitEnemyHeadShotOrCritical for both. The enum values are the reflection table at
+ * `0x140b911a2`. A `jpt!` flags (+0x4c) bit 0x200 also makes a hit critical; the document does
+ * not carry it yet.
+ */
+const HEADSHOT_OR_CRITICAL = new Set(['Headshot', 'HeadshotMultiplier', 'WeakSpot', 'SweetHeat'])
+
+/** headshotCategory: the hit's damage reporting modifier is a headshot or a critical (weak spot) hit. */
+export function headshotCategory(category: string | undefined): boolean {
+  return category !== undefined && HEADSHOT_OR_CRITICAL.has(category)
+}
+
+/**
+ * prepareHud — the followed player's HUD source. `refiner` (optional) keeps the pads' refined
+ * presence between two documents of one live match (`padPresenceRefiner`); the answer is the same.
+ */
+export function prepareHud(doc: ReplayDocumentReady, xuid: string, kills: readonly ReplayKill[], refiner?: PadPresenceRefiner) {
+  return prepareHudLive(null, doc, xuid, kills, refiner).source
+}
+
+/** One hit a player landed (`prepareHud`'s per-slot lists, sorted by instant). */
+interface Hit { ms: number; friendly: boolean; headshot: boolean }
+
+/**
+ * What `prepareHudLive` keeps between two documents of one live match: the source, and the inputs
+ * its hit lists were read with (a change in any of them reads every damage again).
+ */
+export interface HudLiveState {
+  source: HudSource
+  kills: readonly ReplayKill[]
+  /** The per-slot hit lists, each stably sorted by instant (the answer's `impacts`/`hitTicks`). */
+  hits: Map<number, Hit[]>
+  /** `teamOfSlot` and the headshot kills, as a key: equal keys read every damage the same way. */
+  hitKey: string
+}
+
+export type HudSource = {
+  doc: ReplayDocumentReady
+  xuid: string
+  pads: ReturnType<typeof refinePadPresence>
+  allegiance: ReturnType<typeof buildFilmAllegiance>
+  feed: ReplayKill[]
+  score: ReturnType<typeof scoreTimelineOf>
+  player: ReturnType<typeof buildPlayers>[number] | undefined
+  presence: ReturnType<typeof vitalityPresence>
+  impacts: Map<number, number[]>
+  hitTicks: Map<number, HitTicks>
+  eliminations: number[]
+  ammo: Map<number, AmmoTracking>
+  spawnAmmo: ReturnType<typeof spawnAmmoIndex>
+  pickupAmmo: ReturnType<typeof pickupAmmoIndex>
+  /** The battery weapons of the document (gaugeWeapons): their ammo shows as a percent. */
+  gaugeWeapons: Set<string>
+  shields: Map<ReplayTrackReady, ShieldHudTrack>
+}
+
+/**
+ * prepareHudLive — `prepareHud` for a document that grows (a live match, docs/LIVE-STREAM.md).
+ * The hit lists (`doc.damages`) and the ammo tracking (`doc.ammoReads`) read only the appended
+ * elements and rebuild only the touched slots' lists; the answer equals `prepareHud`'s
+ * (hud3d_logic.live.test.ts). WHOLE (the reason each time): no previous state, another match, another
+ * frame interval (every instant moves), another team or headshot-kill reading, a
+ * replaced or shrunk array. Still whole per update (INFERRED cheap or not appended-only): players,
+ * allegiance, pads, presence, the spawn and pickup ammo indexes.
+ */
+export function prepareHudLive(
+  prev: HudLiveState | null,
+  doc: ReplayDocumentReady,
+  xuid: string,
+  kills: readonly ReplayKill[],
+  refiner?: PadPresenceRefiner,
+): HudLiveState {
+  if (prev && prev.source.doc === doc && prev.source.xuid === xuid && prev.kills === kills) return prev
+  const p = prev?.source.doc
+  // The kills reach the hits only through the headshot kills, which `hitKey` holds.
+  const same = !!p && p.matchId === doc.matchId && p.frameIntervalMs === doc.frameIntervalMs
   const players = buildPlayers(doc, [])
+  const teamOfSlot = new Map<number, number>()
+  for (const p of players) for (const life of p.lives) if (p.team !== undefined && p.team >= 0) teamOfSlot.set(life.slot, p.team)
+  // A hit is a headshot or critical hit when its damage reporting modifier says so (`damages[].category`,
+  // schema 142; the set is the exe's, see HEADSHOT_OR_CRITICAL), or, on a document from before schema
+  // 142, when it is the fatal hit of a kill the
+  // film marks as a headshot.
+  const slotsOfXuid = new Map<string, number[]>()
+  for (const p of players) slotsOfXuid.set(p.xuid, p.lives.map((l) => l.slot))
+  const headshotKills = new Map<number, number[]>()
+  for (const k of kills) {
+    if (!k.headshot) continue
+    for (const slot of slotsOfXuid.get(k.xuid) ?? []) headshotKills.set(slot, [...(headshotKills.get(slot) ?? []), k.replayMs])
+  }
+  const hitKey = JSON.stringify([[...teamOfSlot], [...headshotKills]])
+  const frameMs = frameToMs(1, doc) - frameToMs(0, doc)
+  const hitOf = (damage: ReplayDocumentReady['damages'][number]): Hit => {
+    const by = teamOfSlot.get(damage.by!), victim = teamOfSlot.get(damage.slot)
+    const ms = frameToMs(damage.t, doc)
+    const friendly = by !== undefined && by === victim
+    // INFERRED: the fatal hit is the damage record within one frame of the kill.
+    const headshot = !friendly && (headshotCategory(damage.category) || (headshotKills.get(damage.by!) ?? []).some((k) => Math.abs(k - ms) <= frameMs))
+    return { ms, friendly, headshot }
+  }
+  // A player's own damage (their grenade at their feet) is not a hit.
+  const isHit = (damage: ReplayDocumentReady['damages'][number]) => damage.by !== undefined && damage.by !== damage.slot
+
+  const damages = same && prev!.hitKey === hitKey ? changedIndexes(p!.damages, doc.damages, undefined) : null
+  let hits: Map<number, Hit[]>
+  let impacts: Map<number, number[]>
+  let hitTicks: Map<number, HitTicks>
+  const setSlot = (slot: number, list: readonly Hit[]) => {
+    impacts.set(slot, list.map((h) => h.ms))
+    hitTicks.set(slot, { ms: list.map((h) => h.ms), friendly: list.map((h) => h.friendly), headshot: list.map((h) => h.headshot) })
+  }
+  if (damages && damages.replaced.length === 0) {
+    // Appended hits go after every earlier hit at or before their instant: the stable sort's place.
+    hits = new Map(prev!.hits)
+    impacts = new Map(prev!.source.impacts)
+    hitTicks = new Map(prev!.source.hitTicks)
+    const touched = new Set<number>()
+    for (let i = damages.appendedFrom; i < doc.damages.length; i++) {
+      const damage = doc.damages[i]
+      if (!isHit(damage)) continue
+      const slot = damage.by!
+      let list = hits.get(slot)
+      if (!touched.has(slot)) hits.set(slot, (list = list ? list.slice() : []))
+      touched.add(slot)
+      const hit = hitOf(damage)
+      let at = list!.length
+      while (at > 0 && list![at - 1].ms > hit.ms) at--
+      list!.splice(at, 0, hit)
+    }
+    for (const slot of touched) setSlot(slot, hits.get(slot)!)
+  } else {
+    hits = new Map()
+    impacts = new Map()
+    hitTicks = new Map()
+    for (const damage of doc.damages) {
+      if (!isHit(damage)) continue
+      const list = hits.get(damage.by!) ?? []
+      list.push(hitOf(damage))
+      hits.set(damage.by!, list)
+    }
+    for (const [slot, list] of hits) {
+      list.sort((a, b) => a.ms - b.ms)
+      setSlot(slot, list)
+    }
+  }
+  const reads = same ? changedIndexes(p!.ammoReads, doc.ammoReads, undefined) : null
+  const ammo = reads && reads.replaced.length === 0 ? trackAmmoAppend(prev!.source.ammo, doc, reads.appendedFrom) : trackAmmo(doc)
+
+  const eliminations = kills.filter((k) => k.xuid === xuid).map((k) => k.replayMs).sort((a, b) => a - b)
   const allegiance = buildFilmAllegiance(players, xuid)
   const feed = [...kills].sort((a, b) => a.replayMs - b.replayMs)
   const spawnAmmo = spawnAmmoIndex(doc)
-  return { doc, xuid, allegiance, feed, score: scoreTimelineOf(doc), player: players.find((p) => p.xuid === xuid), presence: vitalityPresence(doc), impacts, eliminations, ammo: trackAmmo(doc), spawnAmmo, pickupAmmo: pickupAmmoIndex(doc, spawnAmmo), shields: new Map<ReplayTrackReady, ShieldHudTrack>() }
+  // The pads as the 3D layer draws them (`pickups3d.prepareWeaponPads`, same order: crossed with
+  // the map, dated by the native pickup, the doubt refined), for the pickup prompt.
+  const crossed = applyGrapplePadTakes(applyPadPickupDating(crossedWeaponPads(doc.weaponPads, doc.mapWeaponPads), doc.padPickups), doc.grappleLines)
+  const pads = refiner ? refiner.refine(crossed, doc.tracks) : refinePadPresence(crossed, doc.tracks)
+  const source: HudSource = { doc, xuid, pads, allegiance, feed, score: scoreTimelineOf(doc), player: players.find((p) => p.xuid === xuid), presence: vitalityPresence(doc), impacts, hitTicks, eliminations, ammo, spawnAmmo, pickupAmmo: pickupAmmoIndex(doc, spawnAmmo), gaugeWeapons: gaugeWeapons(doc), shields: new Map<ReplayTrackReady, ShieldHudTrack>() }
+  return { source, kills, hits, hitKey }
 }
 
 /** The shield bar of a life (`shieldHud`), built on its first read and kept for the source's life. */
 function shieldBar(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady): ShieldHudTrack {
   let track = source.shields.get(life)
-  if (!track) source.shields.set(life, (track = shieldHudTrackOf(life.points, frameToMs(1, source.doc), life.points[0]?.t)))
+  if (!track) source.shields.set(life, (track = shieldHudTrackOf(vitalsOfLife(life), frameToMs(1, source.doc), life.points[0]?.t, life.points)))
   return track
 }
 
@@ -68,9 +222,12 @@ export interface AmmoTracking {
   t: number[]
   mag: (number | undefined)[]
   res: (number | undefined)[]
+  /** The consumed battery fraction (`ammoReads[].gauge`, battery weapons only), carried forward. */
+  gauge: (number | undefined)[]
   /** What each read says itself, before carrying forward. */
   readMag: (number | undefined)[]
   readRes: (number | undefined)[]
+  readGauge: (number | undefined)[]
 }
 
 const ammoKey = (slot: number, w: number) => slot * 8 + w
@@ -81,14 +238,48 @@ export function trackAmmo(doc: ReplayDocumentReady): Map<number, AmmoTracking> {
   for (const read of doc.ammoReads) {
     const key = ammoKey(read.slot, read.w)
     let tracking = tracked.get(key)
-    if (!tracking) tracked.set(key, (tracking = { ms: [], t: [], mag: [], res: [], readMag: [], readRes: [] }))
+    if (!tracking) tracked.set(key, (tracking = { ms: [], t: [], mag: [], res: [], gauge: [], readMag: [], readRes: [], readGauge: [] }))
     const last = tracking.ms.length - 1
     tracking.ms.push(read.ms)
     tracking.t.push(read.t)
     tracking.mag.push(read.mag ?? tracking.mag[last])
     tracking.res.push(read.res ?? tracking.res[last])
+    tracking.gauge.push(read.gauge ?? tracking.gauge[last])
     tracking.readMag.push(read.mag)
     tracking.readRes.push(read.res)
+    tracking.readGauge.push(read.gauge)
+  }
+  return tracked
+}
+
+/**
+ * trackAmmoAppend: `trackAmmo` of `doc` from `prev` (its answer for the reads before `from`): the
+ * appended reads are pushed onto copies of the trackings they touch; the others are kept.
+ */
+function trackAmmoAppend(prev: Map<number, AmmoTracking>, doc: ReplayDocumentReady, from: number): Map<number, AmmoTracking> {
+  const tracked = new Map(prev)
+  const copied = new Set<number>()
+  for (let i = from; i < doc.ammoReads.length; i++) {
+    const read = doc.ammoReads[i]
+    const key = ammoKey(read.slot, read.w)
+    let tracking = tracked.get(key)
+    if (!copied.has(key)) {
+      copied.add(key)
+      tracking = tracking
+        ? { ms: tracking.ms.slice(), t: tracking.t.slice(), mag: tracking.mag.slice(), res: tracking.res.slice(), gauge: tracking.gauge.slice(), readMag: tracking.readMag.slice(), readRes: tracking.readRes.slice(), readGauge: tracking.readGauge.slice() }
+        : { ms: [], t: [], mag: [], res: [], gauge: [], readMag: [], readRes: [], readGauge: [] }
+      tracked.set(key, tracking)
+    }
+    const t = tracking!
+    const last = t.ms.length - 1
+    t.ms.push(read.ms)
+    t.t.push(read.t)
+    t.mag.push(read.mag ?? t.mag[last])
+    t.res.push(read.res ?? t.res[last])
+    t.gauge.push(read.gauge ?? t.gauge[last])
+    t.readMag.push(read.mag)
+    t.readRes.push(read.res)
+    t.readGauge.push(read.gauge)
   }
   return tracked
 }
@@ -98,7 +289,7 @@ export function trackAmmo(doc: ReplayDocumentReady): Map<number, AmmoTracking> {
  * the reads dated at or after that frame count, and a field none of them says stays out: the reads
  * before it describe another weapon (`changesInto`).
  */
-export function ammoAt(tracking: AmmoTracking | undefined, ms: number, sinceFrame = -Infinity): { mag?: number; res?: number } | null {
+export function ammoAt(tracking: AmmoTracking | undefined, ms: number, sinceFrame = -Infinity): { mag?: number; res?: number; gauge?: number } | null {
   if (!tracking) return null
   let start = 0
   let end = tracking.ms.length
@@ -110,18 +301,21 @@ export function ammoAt(tracking: AmmoTracking | undefined, ms: number, sinceFram
   if (!start) return null
   const i = start - 1
   if (tracking.t[i] < sinceFrame) return null
-  if (sinceFrame === -Infinity || tracking.t[0] >= sinceFrame) return { mag: tracking.mag[i], res: tracking.res[i] }
+  if (sinceFrame === -Infinity || tracking.t[0] >= sinceFrame) return { mag: tracking.mag[i], res: tracking.res[i], gauge: tracking.gauge[i] }
   // Carry forward again, from the first read since the change only.
   let mag: number | undefined
   let res: number | undefined
-  for (let j = i; j >= 0 && tracking.t[j] >= sinceFrame && (mag == null || res == null); j--) {
+  let gauge: number | undefined
+  for (let j = i; j >= 0 && tracking.t[j] >= sinceFrame && (mag == null || res == null || gauge == null); j--) {
     mag ??= tracking.readMag[j]
     res ??= tracking.readRes[j]
+    gauge ??= tracking.readGauge[j]
   }
-  return { mag, res }
+  return { mag, res, gauge }
 }
 
-function lastMark(times: readonly number[], now: number, duration: number): number {
+/** lastAt: the index of the last of the sorted `times` at or before `now`, -1 before the first. */
+function lastAt(times: readonly number[], now: number): number {
   let start = 0
   let end = times.length
   while (start < end) {
@@ -129,7 +323,29 @@ function lastMark(times: readonly number[], now: number, duration: number): numb
     if (times[mid] <= now) start = mid + 1
     else end = mid
   }
-  return start ? impactMark(now - times[start - 1], duration) : 0
+  return start - 1
+}
+
+function lastMark(times: readonly number[], now: number, duration: number): number {
+  const i = lastAt(times, now)
+  return i >= 0 ? impactMark(now - times[i], duration) : 0
+}
+
+/**
+ * hitTickAt: the reticle's hit tick at `now` (the last hit the player landed, its age and kind) while
+ * it lives (`HIT_TICK_PERSIST_MS`, the hit tick list's single item); null otherwise.
+ */
+export function hitTickAt(ticks: HitTicks | undefined, now: number): { ageMs: number; kind: HitTickKind } | null {
+  if (!ticks) return null
+  const i = lastAt(ticks.ms, now)
+  if (i < 0 || now - ticks.ms[i] >= HIT_TICK_PERSIST_MS) return null
+  return { ageMs: now - ticks.ms[i], kind: ticks.friendly[i] ? 'friendly' : ticks.headshot?.[i] ? 'headshot' : 'other' }
+}
+
+/** killMarkAt: the reticle's kill marker at `now` (the player's last kill, its age) while it plays (`KILL_MARKER_MS`). */
+export function killMarkAt(kills: readonly number[], now: number): { ageMs: number } | null {
+  const i = lastAt(kills, now)
+  return i >= 0 && now - kills[i] < KILL_MARKER_MS ? { ageMs: now - kills[i] } : null
 }
 
 /**
@@ -161,10 +377,31 @@ function heldAmmo(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady,
   const spawn = !held || (inventory && inventory.age >= 0 && keyframeValid) ? null
     : into && into.last > -Infinity ? pickupAmmoAt(source.pickupAmmo, slot, into.last, frame, held)
     : !(inventory && inventory.age >= 0) ? spawnAmmoAt(source.spawnAmmo, life, frame, held) : null
-  const ammo = fine
-    ? { ...keyframe, mag: fine.mag ?? spawn?.mag ?? keyframe?.mag, res: fine.res ?? spawn?.res ?? keyframe?.res }
+  const counted = fine
+    ? { ...keyframe, mag: fine.mag ?? spawn?.mag ?? keyframe?.mag, res: fine.res ?? spawn?.res ?? keyframe?.res, gauge: fine.gauge ?? keyframe?.gauge }
     : spawn ? { ...keyframe, mag: spawn.mag ?? keyframe?.mag, res: spawn.res ?? keyframe?.res } : keyframe
-  return { inventory, now, held, ammo }
+  return { inventory, now, held, ammo: batteryAmmo(counted, held ? source.gaugeWeapons.has(weaponFamilyKey(held.id)) : false) }
+}
+
+/**
+ * batteryAmmo: a battery weapon's ammo as the HUD shows it, its remaining battery in percent
+ * (`pct`, from the film's consumed gauge) in place of the magazine and reserve (the film's `res: 0`
+ * on a battery slot is no count the game shows). A battery weapon the film has written no gauge
+ * for since it came into the hand is full: 100. Any other weapon is returned unchanged.
+ */
+export function batteryAmmo(ammo: HudAmmo | undefined, battery: boolean): HudAmmo | undefined {
+  const gauge = ammo?.gauge
+  if (gauge == null && !battery) return ammo
+  if (ammo?.mag != null && gauge == null) return ammo
+  return { gauge, pct: batteryPercent(gauge ?? 0) }
+}
+
+/** The HUD's ammo of the weapon in hand: a magazine count (`mag`, `res`) or a battery percent (`pct`). */
+export interface HudAmmo {
+  mag?: number
+  res?: number
+  gauge?: number
+  pct?: number
 }
 
 /**
@@ -201,12 +438,34 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   const nameTag = tagOpacity != null ? { text: (catalogText(label, locale) ?? '').toLocaleUpperCase(locale), opacity: tagOpacity } : null
   const hit = lastMark(source.impacts.get(slot) ?? [], now, 150)
   const elimination = lastMark(source.eliminations, now, 400)
+  const hitTick = hitTickAt(source.hitTicks.get(slot), now)
+  const killMark = killMarkAt(source.eliminations, now)
   const equipment = equipmentSlotAt(doc, slot, frame)
   // The shield bar: smooth recharge, instant drops (`shieldHud`); null when the film carries no shield.
   const shieldState = state.shield ? shieldHudAt(shieldBar(source, state.life), frame) : null
   // Health (0..1) for the strip under the shield; null when the film records none.
   const health = state.health?.value ?? null
-  return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, label, ammo, grenade, away, nameTag, equipment, shape: reticleShape(label?.key), hit, elimination }
+  // The pickup prompt (`pickupPrompt`): the weapon in reach the player does not carry yet, or
+  // the equipment in reach of another family than the one in the slot.
+  // A spent equipment (zero uses) still holds the slot: on Live Fire deb8c6b1 the player crossed
+  // the Repulsor pad (frames 2512-2525, 0.33 u) holding a spent Translocator and did not take it,
+  // then took it at once at 3030, the Translocator gone since 2698.
+  const slotFamily = equipment ? doc.abilityLabels?.[String(equipment.rank)]?.family ?? null : null
+  const reach = pickupPromptAt(doc, state.life, frame, [weapon?.id, awayWeapon?.id], source.pads, slotFamily)
+  const promptLabel = reach ? promptLabelOf(doc, reach) : undefined
+  const prompt = reach && promptLabel ? { ...reach, label: promptLabel, name: (catalogText(promptLabel, locale) ?? '').toLocaleUpperCase(locale) } : null
+  return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
+}
+
+/**
+ * promptLabelOf: the label a pickup prompt names. A weapon's is its `weaponLabels` entry; an
+ * equipment's, its `abilityLabels` name without the icon: the game's equipment prompt (screen
+ * 29ba554a) is the single line "(X) PICK UP REPULSOR" (hud-pickup-prompt.md, video cross-check).
+ */
+function promptLabelOf(doc: ReplayDocumentReady, reach: PickupPrompt): NonNullable<ReplayDocumentReady['weaponLabels']>[string] | undefined {
+  if (reach.kind === 'weapon') return doc.weaponLabels?.[reach.weaponId]
+  const label = Object.values(doc.abilityLabels ?? {}).find((l) => l?.family === reach.weaponId)
+  return label ? { en: label.en, fr: label.fr, key: reach.weaponId } : undefined
 }
 
 /**
@@ -230,12 +489,60 @@ export const NAME_TAG_PAD_Y = 0.2
 export const NAME_TAG_PAD_X = 0.45
 
 /**
- * The weapon corner's thin rules, as the game draws them (owner's in-game capture, 2026-11-20):
- * the grenade and equipment slots are outlines with no backdrop, a rule runs above and below the
- * ammo and weapon row, and an upright rule parts the magazine count from the reserve. Their
- * opacity over the scene (read by eye off that capture, not from the HUD's tags).
+ * The name tag as the weapon screen (`cusc` f79ae875) builds it: a horizontal stack (0x2ddf7299)
+ * of a 32x32 chip (0xd782a7fa: the weapon's damage-type glyph, `bitm 0afb6816`, over a polygon at
+ * opacity 0.85) and the name (0x48e88205: uppercase, tracking 150, opacity 0.8) on a black polygon
+ * at opacity 0.4 (0xea4b2f01). Both polygons expand 5 units past their boxes, so the chip and the
+ * plate touch and stand equally tall. CONFIRMED values: tracking (read as thousandths of an em),
+ * text opacity, plate opacity, chip opacity, the glyph's share of the chip (32 of 42).
+ * INFERRED, fitted to Jordan's 2026-11-30 capture (kinetic Bandit Evo): the chip's fill is the
+ * damage color at half strength (the capture's chip reads #725d26 for #e4b318), and the text is
+ * white tinted 20% toward it (the capture's letters read warm, about #b1a792).
+ */
+export const NAME_TAG = {
+  tracking: 0.15,
+  textOpacity: 0.8,
+  plateOpacity: 0.4,
+  chipOpacity: 0.85,
+  chipShade: 0.5,
+  glyphShare: 32 / 42,
+  textTint: 0.2,
+} as const
+
+/**
+ * The ammo and weapon row's thin rules (owner's in-game capture, 2026-11-20): a rule above and below
+ * the row, and an upright rule parting the magazine count from the reserve. Their opacity over the
+ * scene was read by eye off that capture, not from the HUD's tags (the weapon slot screen f79ae875
+ * draws them as additive bitmap quads and a vectorline, docs/TODO.md). The grenade and equipment
+ * slots' frame is drawn from their screen (`slotBackdrop.ts`, #a41cfe10).
  */
 export const HUD_RULE_ALPHA = 0.75
+
+/**
+ * The live HUD's font size (its em, which sizes the weapon corner, its slots, the name tag and the
+ * pickup prompt): `clamp(min, base + perHeight * view height, max)` CSS pixels, where the view
+ * height is the 3D view's own (the HUD root is a size container, `Replay3DView`). Not proportional
+ * to the view: it stops growing at `max`, so a tall view draws the corner smaller for its height.
+ */
+export const HUD_EM = { min: 19, base: 7.7, perHeight: 0.0287, max: 39 } as const
+
+/** The live HUD's `font-size` CSS (`ReplayHud3d`): `HUD_EM` on the view's height (cqh). */
+export const HUD_EM_CSS = `clamp(${HUD_EM.min}px, calc(${HUD_EM.base}px + ${+(HUD_EM.perHeight * 100).toFixed(4)}cqh), ${HUD_EM.max}px)`
+
+/** hudEmPx: the live HUD's em, in CSS pixels, for a 3D view `viewHeight` CSS pixels tall. */
+export function hudEmPx(viewHeight: number): number {
+  return Math.max(HUD_EM.min, Math.min(HUD_EM.max, HUD_EM.base + HUD_EM.perHeight * viewHeight))
+}
+
+/**
+ * exportHudEm: the HUD's em in an exported frame `frameHeight` pixels tall, the same share of the
+ * height as the live HUD's em takes in the 3D view it was exported from (`liveViewHeight`, CSS
+ * pixels). Without a live view (none registered), the frame is taken as the view.
+ */
+export function exportHudEm(frameHeight: number, liveViewHeight?: number | null): number {
+  const view = liveViewHeight && liveViewHeight > 0 ? liveViewHeight : frameHeight
+  return (hudEmPx(view) * frameHeight) / view
+}
 
 /**
  * The weapon corner's proportions, in ems of the HUD's font size, shared by the live HUD
@@ -251,17 +558,21 @@ export const HUD_CORNER = {
   /** The reserve and the slots' counts: their digits are 0.29 of the slot height. */
   reserveEm: 0.42,
   countEm: 0.42,
-  /**
-   * The slots: the grenade 1.58 and the equipment 1.70 slot heights wide, sharing ONE upright rule
-   * between them (owner's captures of 2026-11-21: the outer uprights and that divider are drawn at
-   * the rule's strength, the top rule at about 7% of it and the bottom rule at about 20%, measured
-   * against the wall behind the empty slots).
-   */
+  /** The slots: the grenade 1.58 and the equipment 1.70 slot heights wide (owner's captures of 2026-11-21). */
   slotHeight: 1.06,
   grenadeSlotWidth: 1.67,
   equipmentSlotWidth: 1.8,
-  slotTopRule: 0.07,
-  slotBottomRule: 0.2,
+  // Each slot's backdrop and frame are drawn from the slot screen's own data (`slotBackdrop.ts`: the
+  // fill, the frame, the dark center and the bottom light of `cusc` af8a25b4 over bd9fbb75), in
+  // linear light; the strengths measured on a capture (black 0.2, ink 0.2 at the bottom, the rules
+  // at 0.75 with the top at 7% and the bottom at 20% of it) are gone with it.
+  /**
+   * The grenade and equipment glyph's own body: the inside of its outline filled in the ink at
+   * this opacity, under the glyph (Jordan, 2026-11-30: "a background of like 50% transparency";
+   * the in-hand weapon's body is drawn at the game's 0.5, `HUD_ICON_BODY_OPACITY`). The fill is
+   * the glyph's enclosed interior (`glyphFill`), not a game bitmap.
+   */
+  slotIconFill: 0.5,
   /**
    * The slot icons, as square boxes: the HUD bitmaps are 96x96 with the glyph inside its own
    * margins, and the game draws the whole bitmap square. Measured on the owner's capture of
@@ -291,6 +602,40 @@ export const HUD_CORNER = {
 } as const
 
 /**
+ * The weapon corner's box in the live HUD (`ReplayHud3d`), shared with the export's painter: a
+ * column whose bottom right corner is `right` of the view's width and `bottom` of its height from
+ * the view's edges, its rows `rowGap` em apart. The ammo row is padded `ammoPadY` em above and below
+ * and `ammoPadLeft` em on the left, its items `ammoGap` em apart, between two rules `ruleEm` em
+ * thick (at least 1 CSS px); the mag | reserve divider stops `dividerInset` em short of the row's
+ * content at each end. The name tag hangs `nameTagGap` of its own em under the column.
+ */
+export const HUD_CORNER_BOX = { right: 0.03, bottom: 0.06, rowGap: 0.35, ammoPadY: 0.35, ammoPadLeft: 0.5, ammoGap: 0.3, dividerInset: 0.15, ruleEm: 0.05, nameTagGap: 0.35 } as const
+
+/**
+ * hudCornerRows: the weapon corner's rows in a view `viewHeight` pixels tall, the HUD's em `em`
+ * pixels and a CSS pixel `cssPx` pixels (the rules' 1 px floor), as the live HUD's flex column lays
+ * them out from its bottom edge: the ammo row's content is its tallest item (the magazine count,
+ * the reserve, the in-hand icon less its overhang), then its padding and rules, then the gap and
+ * the slot row. Returns y positions (rule centers, row centers) and the rule's thickness.
+ */
+export function hudCornerRows(viewHeight: number, em: number, cssPx: number, items: { mag: boolean; reserve: boolean; weapon: boolean }) {
+  const b = HUD_CORNER_BOX
+  const rule = Math.max(cssPx, b.ruleEm * em)
+  const bottom = viewHeight * (1 - b.bottom)
+  const content = Math.max(items.mag ? HUD_CORNER.magEm : 0, items.reserve ? HUD_CORNER.reserveEm : 0, items.weapon ? HUD_CORNER.weaponIcon[1] - 2 * HUD_CORNER.weaponIconOverhang : 0) * em
+  const ammoTop = bottom - 2 * rule - 2 * b.ammoPadY * em - content
+  return {
+    rule,
+    bottom,
+    lowerRule: bottom - rule / 2,
+    ammoCenter: bottom - rule - b.ammoPadY * em - content / 2,
+    upperRule: ammoTop + rule / 2,
+    dividerHalf: Math.max(0, content / 2 - b.dividerInset * em),
+    slotCenter: ammoTop - b.rowGap * em - (HUD_CORNER.slotHeight * em) / 2,
+  }
+}
+
+/**
  * The kill feed's top edge, as a share of the view height. The feed hangs from there and grows
  * down, newest row last: the kill feed screen (`cusc` 49050c80, `eventfeeddc`) aligns its list to
  * the top (vertical alignment -1), and on the owner's two reference frames (751 and 753 px tall)
@@ -298,6 +643,24 @@ export const HUD_CORNER = {
  * "Killed" popup) at the bottom. Measured, not read from the parent HUD screen.
  */
 export const KILL_FEED_TOP_SHARE = 0.524
+
+/**
+ * The kill feed's rows, in ems of the feed's text (`GAME_TEXT.killFeed`), shared by the live feed
+ * (`ReplayHudFeed3d`: a flex column at `left` of the view's width, rows `rowGap` apart, each row
+ * padded `padY` by `padX` with its items `itemGap` apart) and the export's painter (`exportHud`).
+ */
+export const KILL_FEED_ROW = { left: 0.03, lineHeight: 1.2, rowGap: 0.2, padX: 0.5, padY: 0.1, itemGap: 0.4, weaponIcon: [2.4, 1.2], pingGlyph: 1 } as const
+
+/** killFeedRowHeight: a feed row's height in pixels for text `fontPx` tall (its padding and tallest item). */
+export function killFeedRowHeight(fontPx: number): number {
+  const r = KILL_FEED_ROW
+  return (2 * r.padY + Math.max(r.lineHeight, r.weaponIcon[1], r.pingGlyph)) * fontPx
+}
+
+/** killFeedRowTop: the top of row `index` (0 = oldest shown) in a view `viewHeight` pixels tall. */
+export function killFeedRowTop(viewHeight: number, fontPx: number, index: number): number {
+  return viewHeight * KILL_FEED_TOP_SHARE + index * (killFeedRowHeight(fontPx) + KILL_FEED_ROW.rowGap * fontPx)
+}
 
 /** nameTagOpacity: the tag's opacity `ageMs` after the change; null before it and once faded. */
 export function nameTagOpacity(ageMs: number): number | null {
@@ -345,6 +708,10 @@ export interface KillPopup {
   kill: ReplayKill
   /** 1 during the window, then a linear drop to 0 over its last second. */
   opacity: number
+  /** Milliseconds since the kill: drives the "Killed" line's band (`medalFeed.killBandAt`). */
+  ageMs: number
+  /** The victim's side as the viewer colors it (`allegiance.ofXuid`): his name takes that team color. */
+  victimAlly: boolean | null
 }
 
 /**
@@ -363,8 +730,56 @@ export function readKillPopups(source: ReturnType<typeof prepareHud>, frame: num
     .map((kill) => {
       const age = ms - kill.replayMs
       const fadeStart = window - KILL_POPUP_FADE_MS
-      return { kill, opacity: age >= fadeStart ? 1 - (age - fadeStart) / KILL_POPUP_FADE_MS : 1 }
+      return { kill, opacity: age >= fadeStart ? 1 - (age - fadeStart) / KILL_POPUP_FADE_MS : 1, ageMs: age, victimAlly: source.allegiance.ofXuid(kill.victimXuid) }
     })
+}
+
+/**
+ * How long the personal feed's score stays after its last award: the HUD globals' "medal score
+ * message lifetime", 3 s (`uihg` 0000397e, docs/design/hud-parity.md).
+ */
+export const COMBO_SCORE_MS = 3000
+
+/** The personal feed's running score at a frame (the number the game draws over the medal rows). */
+export interface ComboScore {
+  /** The points the awards of the running combo add up to (the film's own increments). */
+  total: number
+  /** 1, then a linear drop to 0 over the window's last second (the kill popup's fade). */
+  opacity: number
+}
+
+/**
+ * comboScoreAt: the score the game's personal feed shows at `ms` (cusc c3e4d873: a text bound to
+ * the feed's `totalscore`, visible while it is not 0). The points are the film's: the followed
+ * player's personal score series (`scoreTimeline.players[].score.total`, a step per award, e.g.
+ * +100 a kill, +50 an assist, +25 a hill tick on King of the Hill), each step dated to its frame.
+ *
+ * INFERRED, the combo rule: an award less than COMBO_SCORE_MS after the previous one joins its
+ * combo and the total sums them; the number goes COMBO_SCORE_MS after the last award. The film
+ * dates the awards and their values; how the game groups them is not read (the feed's data
+ * context is runtime).
+ */
+export function comboScoreAt(points: readonly { t: number; v: number }[], ms: number, msOf: (frame: number) => number): ComboScore | null {
+  let last = -1
+  for (let i = 0; i < points.length && msOf(points[i].t) <= ms; i++) last = i
+  if (last < 0) return null
+  const lastMs = msOf(points[last].t)
+  const age = ms - lastMs
+  if (age >= COMBO_SCORE_MS) return null
+  let first = last
+  while (first > 0 && msOf(points[first].t) - msOf(points[first - 1].t) < COMBO_SCORE_MS) first--
+  const before = first > 0 ? points[first - 1].v : 0
+  const total = points[last].v - before
+  if (total === 0) return null
+  const fadeStart = COMBO_SCORE_MS - KILL_POPUP_FADE_MS
+  return { total, opacity: age >= fadeStart ? 1 - (age - fadeStart) / KILL_POPUP_FADE_MS : 1 }
+}
+
+/** readComboScore: the followed player's personal-feed score at the frame, null when none shows. */
+export function readComboScore(source: ReturnType<typeof prepareHud>, frame: number): ComboScore | null {
+  const points = playerScoreFor(source.score, source.xuid)?.score.total
+  if (!points || points.length === 0) return null
+  return comboScoreAt(points, frameToMs(frame, source.doc), (f) => frameToMs(f, source.doc))
 }
 
 /** The feed is bounded by the instant of the film, independently of the direction of playback. */

@@ -186,6 +186,27 @@ func TestAppWindowURL(t *testing.T) {
 	}
 }
 
+// TestLaunchOnMatch: `--match <id>` starts the window on that match's hash route, and a match id
+// that is not hex and dashes is refused before anything is served.
+func TestLaunchOnMatch(t *testing.T) {
+	f, err := parseServeFlags([]string{"--open", "--match", "bd9df979-7d5a-4a5c-b3c7-94c30b4369dd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := appStartRoute
+	t.Cleanup(func() { appStartRoute = prev })
+	appStartRoute = startRoute(f.match)
+	if got := appWindowURL("http://127.0.0.1:8178", "0.1.0-dev"); got != "http://127.0.0.1:8178/?v=0.1.0-dev#/matches/bd9df979-7d5a-4a5c-b3c7-94c30b4369dd" {
+		t.Fatalf("on a match: %q", got)
+	}
+	if startRoute("") != "" {
+		t.Fatal("no match: want the home screen")
+	}
+	if _, err := parseServeFlags([]string{"--match", "../x"}); err == nil {
+		t.Fatal("a bad match id was accepted")
+	}
+}
+
 // TestStaticRoutesStayWithTheMux: a /static/ path is answered by the mux's own routes
 // (icons, ranks, sounds), never by the viewer's index.html, with a --web directory and
 // with the embedded viewer alike.
@@ -281,7 +302,7 @@ func TestPortInUseOpensExisting(t *testing.T) {
 		t.Fatalf("running copy on the port: %v", err)
 	}
 	got := readUrls(urls)
-	if len(got) != 1 || got[0] != "http://"+addr {
+	if len(got) != 1 || got[0] != "http://"+addr+"/" {
 		t.Fatalf("opened on %v, want one open on http://%s", got, addr)
 	}
 }

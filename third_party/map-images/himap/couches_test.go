@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"testing"
@@ -20,6 +21,11 @@ func TestBreakerShaderNeedsItsBaseTexture(t *testing.T) {
 	pp.textures[240] = 1
 	if got := couchesDuMateriau(0xd2905ea3, read, pp); got == nil || got.Couches[0].Bitmap != 1 || got.Couches[0].Normale != 2 {
 		t.Fatalf("base texture not read: %+v", got)
+	}
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): the gradient is indexed by the control's green
+	// (infinite-library breaker-frigate-shader.md).
+	if got := couchesDuMateriau(0xd2905ea3, read, pp); !got.Couches[0].IndiceVert || got.Couches[0].IndiceRouge {
+		t.Fatalf("frigate gradient index: %+v", got.Couches[0])
 	}
 }
 
@@ -144,7 +150,7 @@ func TestSurfaceFeuillage(t *testing.T) {
 // TestSurfaceForge lit le shader de structure Forge : couleur de base a l'emplacement 4 (hache
 // non resolu), normale et intensite `base_*`, en conservant la priorite des surfaces connues.
 func TestSurfaceForge(t *testing.T) {
-	params := ParametresShader{0xc8ddb4d2: 4, 0x87794a55: 44, 0xbfd10cd8: 80, 0xca775400: 36}
+	params := ParametresShader{0x57485dcd: 4, 0x7fb4ec19: 44, 0xbfd10cd8: 80, 0xca775400: 36} // LOCAL-CHANGE (onyx): infinite-library 23488a2
 	pp := postprocessLu{textures: map[int]uint32{4: 0xA, 44: 0xB}}
 	got := couchesParNoms(params, pp)
 	if got == nil || got.JeuUV != jeuUVDiffus || len(got.Couches) != 1 || got.Couches[0].Bitmap != 0xA || got.Couches[0].Normale != 0xB {
@@ -415,3 +421,203 @@ func TestEcritGLBDegradeRouge(t *testing.T) {
 		t.Fatalf("controle rouge %v, attendu [10 20 30 255] (R = rouge de la carte, pas l'alpha 40)", got)
 	}
 }
+
+// TestEcritGLBControleTouffe (LOCAL-CHANGE (infinite-theater-3d, onyx)): a clump's gradient
+// (ControleTouffe) exports its control as 255 - A, 255, R, B (couches_touffe.go), and the
+// material's far roughness in `couches.rugositeDistance`; a one-channel map is the bottom color.
+func TestEcritGLBControleTouffe(t *testing.T) {
+	controle := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	copy(controle.Pix, []uint8{10, 20, 30, 40})
+	m := &MaillageMonde{
+		Structure: GroupeMaillage{
+			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0},
+			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}},
+			Indices: map[uint32][]uint32{0xA: {0, 1, 2}},
+		},
+		Materiaux: map[uint32]Materiau{0xA: {ID: 0xA, Couches: &Couches{JeuUV: jeuUVDiffus,
+			RugositeDistance: &RugositeDistance{LoinBlanc: 1, LoinNoir: 0.6, Proche: 1, Loin: 6},
+			Couches: []Couche{{Sorte: CoucheDegrade, Bitmap: 0xC1, Controle: 0xC1, ControleTouffe: true,
+				Matiere: &MatiereCouche{Blanc: 0.8, Noir: 0.6}, Opacite: 1}}}}},
+		TexturesCouches: map[uint32]Texture{0xC1: {Image: controle}},
+	}
+	var buf bytes.Buffer
+	if err := EcritGLB(&buf, m, "test", nil); err != nil {
+		t.Fatalf("ecritGLB : %v", err)
+	}
+	b := buf.Bytes()
+	lenJSON := int(binary.LittleEndian.Uint32(b[12:]))
+	var doc gltfDoc
+	if err := json.Unmarshal(bytes.TrimRight(b[20:20+lenJSON], " "), &doc); err != nil {
+		t.Fatalf("JSON glTF : %v", err)
+	}
+	mat := doc.Materials[doc.Meshes[0].Primitives[0].Material]
+	var ex struct {
+		Couches struct {
+			RugositeDistance []float32
+			Couches          []struct {
+				Texture, Controle int
+				Matiere           []float32
+			}
+		}
+	}
+	js, _ := json.Marshal(mat.Extras)
+	if err := json.Unmarshal(js, &ex); err != nil {
+		t.Fatal(err)
+	}
+	if len(ex.Couches.Couches) != 1 || len(ex.Couches.RugositeDistance) != 4 || ex.Couches.RugositeDistance[3] != 6 {
+		t.Fatalf("extras %s", js)
+	}
+	k := ex.Couches.Couches[0]
+	if k.Texture != k.Controle || len(k.Matiere) != 3 || k.Matiere[0] != 0.8 {
+		t.Fatalf("couche %s", js)
+	}
+	vue := doc.BufferViews[doc.Images[doc.Textures[k.Controle].Source].BufferView]
+	data := b[20+lenJSON+8:]
+	img, err := png.Decode(bytes.NewReader(data[vue.ByteOffset : vue.ByteOffset+vue.ByteLength]))
+	if err != nil {
+		t.Fatalf("image controle : %v", err)
+	}
+	px := color.NRGBAModel.Convert(img.At(0, 0)).(color.NRGBA)
+	if got := [4]uint8{px.R, px.G, px.B, px.A}; got != [4]uint8{215, 255, 10, 30} {
+		t.Fatalf("controle touffe %v, attendu [215 255 10 30]", got)
+	}
+	mono := canauxControleTouffe(Texture{Image: controle, Monocanal: true})
+	if got := [4]uint8(mono.Pix[:4]); got != [4]uint8{0, 255, 10, 0} {
+		t.Fatalf("monocanal %v", got)
+	}
+}
+
+// TestCanauxControleVert (LOCAL-CHANGE (infinite-theater-3d, onyx)): a green-indexed control map
+// (Breaker's frigate, Deadlock's 20277774) exports R = its green (the gradient index), V = 255,
+// B = its red (the roughness), whatever its blue and alpha.
+func TestCanauxControleVert(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	copy(src.Pix, []uint8{115, 168, 90, 151})
+	if got := canauxControleVert(Texture{Image: src}).Pix; [4]uint8(got[:4]) != [4]uint8{168, 255, 115, 255} {
+		t.Fatalf("green control %v, want [168 255 115 255]", got[:4])
+	}
+}
+
+// LOCAL-CHANGE (infinite-theater-3d, onyx): the detail tests below ported from infinite-library ef1eda7.
+// TestDetailParNoms (LOCAL-CHANGE (infinite-theater-3d), 2026-11-21, detail maps): le bloc
+// detail global d'un shader de niveau, lu en plus des couches du gabarit : meme image en
+// texture/controle/normale, degrade haut/milieu/bas, intensite de la normale, et matiere
+// (roughness_white/black) seulement quand les DEUX sont declares.
+func TestDetailParNoms(t *testing.T) {
+	c := make([]byte, 128)
+	pose := func(o int, v ...float32) {
+		for i, f := range v {
+			binary.LittleEndian.PutUint32(c[o+4*i:], math.Float32bits(f))
+		}
+	}
+	n1 := nomsCouches[0]
+	pose(100, 0.5, 0.25, 1) // n1.couleur's tint, unused here but keeps the layer non-trivial
+	pose(0, 1, 0, 0)        // detail haut
+	pose(16, 0, 1, 0)       // detail milieu
+	pose(32, 0, 0, 1)       // detail bas
+	pose(48, 10)            // detail intensite normale (bornee a intensiteNormaleMax)
+	pose(56, 0.8)           // detail roughness white
+	pose(60, 0.1)           // detail roughness black
+	params := ParametresShader{
+		n1.couleur:       100,
+		nomDetailNnhgMap: 300, nomDetailTop: 0, nomDetailMid: 16, nomDetailBas: 32,
+		nomDetailIntensiteNormale: 48, nomDetailRugositeBlanc: 56, nomDetailRugositeNoir: 60,
+	}
+	pp := postprocessLu{textures: map[int]uint32{100: 0xC1, 300: 0xDE}, constantes: c}
+	got := couchesParNoms(params, pp)
+	if got == nil || got.Detail == nil {
+		t.Fatalf("detail absent : %+v", got)
+	}
+	d := got.Detail
+	if d.Bitmap != 0xDE || d.Controle != 0xDE || d.Normale != 0xDE {
+		t.Fatalf("une seule image source (texture/controle/normale, remappees chacune a l'export) attendue : %+v", d)
+	}
+	if d.Sorte != CoucheDegrade || d.Haut != [3]float32{1, 0, 0} || d.Milieu != [3]float32{0, 1, 0} || d.Bas != [3]float32{0, 0, 1} {
+		t.Fatalf("degrade detail : %+v", d)
+	}
+	if d.IntensiteNormale != intensiteNormaleMax {
+		t.Fatalf("intensite bornee : %v, attendu %v", d.IntensiteNormale, intensiteNormaleMax)
+	}
+	if d.Melange != 1 || d.MelangeNormale != 1 || d.Opacite != 1 {
+		t.Fatalf("le detail se superpose toujours a pleine opacite : %+v", d)
+	}
+	if d.Matiere == nil || d.Matiere.Blanc != 0.8 || d.Matiere.Noir != 0.1 {
+		t.Fatalf("matiere detail : %+v", d.Matiere)
+	}
+	// Sans la texture packee liee, pas de detail (mais les couches du gabarit restent lues).
+	pp2 := postprocessLu{textures: map[int]uint32{100: 0xC1}, constantes: c}
+	got2 := couchesParNoms(params, pp2)
+	if got2 == nil || got2.Detail != nil {
+		t.Fatalf("detail sans texture liee : %+v", got2)
+	}
+	// Roughness white sans black (ou l'inverse) : pas de matiere plutot qu'une matiere a moitie.
+	params3 := ParametresShader{n1.couleur: 100, nomDetailNnhgMap: 300, nomDetailRugositeBlanc: 56}
+	got3 := couchesParNoms(params3, pp)
+	if got3 == nil || got3.Detail == nil || got3.Detail.Matiere != nil {
+		t.Fatalf("matiere partielle : %+v", got3.Detail)
+	}
+}
+
+// TestEcritGLBDetail (LOCAL-CHANGE (infinite-theater-3d), 2026-11-21, detail maps): Couches.Detail
+// writes an extra "detail" entry in extras.couches, the same shape as a layer.
+func TestEcritGLBDetail(t *testing.T) {
+	couleur := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	detailImg := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	copy(detailImg.Pix, []uint8{128, 128, 0, 255})
+	m := &MaillageMonde{
+		Structure: GroupeMaillage{
+			Sommets: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0},
+			UV:      [NJeuxUV][]float32{{0, 0, 1, 0, 0, 1}, {0, 0, 1, 0, 0, 1}, {0, 0, 4, 0, 0, 4}},
+			Indices: map[uint32][]uint32{0xA: {0, 1, 2}},
+		},
+		Materiaux: map[uint32]Materiau{0xA: {ID: 0xA, Couches: &Couches{JeuUV: jeuUVNiveau, Couches: []Couche{
+			{Sorte: CoucheCouleur, Bitmap: 0xC1, Transfo: transfoNeutre, Teinte: [3]float32{1, 1, 1}, Opacite: 1},
+		}, Detail: &Couche{
+			Sorte: CoucheDegrade, Bitmap: 0xDE, Controle: 0xDE, Normale: 0xDE, Transfo: transfoNeutre,
+			TransfoControle: transfoNeutre, TransfoNormale: transfoNeutre,
+			Haut: [3]float32{0.2, 0.3, 0.4}, Opacite: 1, Melange: 1, MelangeNormale: 1,
+			Matiere: &MatiereCouche{Blanc: 0.8, Noir: 0.1},
+		}}}},
+		TexturesCouches: map[uint32]Texture{0xC1: {Image: couleur}, 0xDE: {Image: detailImg}},
+	}
+	var buf bytes.Buffer
+	if err := EcritGLB(&buf, m, "test", nil); err != nil {
+		t.Fatalf("ecritGLB : %v", err)
+	}
+	b := buf.Bytes()
+	lenJSON := int(binary.LittleEndian.Uint32(b[12:]))
+	var doc gltfDoc
+	if err := json.Unmarshal(bytes.TrimRight(b[20:20+lenJSON], " "), &doc); err != nil {
+		t.Fatalf("JSON glTF : %v", err)
+	}
+	mat := doc.Materials[doc.Meshes[0].Primitives[0].Material]
+	var ex struct {
+		Couches struct {
+			Detail struct {
+				Sorte                      string
+				Texture, Normale, Controle int
+				Haut                       [3]float32
+				Matiere                    [3]float32
+				Melange, MelangeNormale    float64
+			}
+		}
+	}
+	js, _ := json.Marshal(mat.Extras)
+	if err := json.Unmarshal(js, &ex); err != nil {
+		t.Fatal(err)
+	}
+	d := ex.Couches.Detail
+	// Texture et Controle lisent la meme image (role imageControle, alpha/vert/rouge en
+	// R/V/B) ; Normale est une image distincte (role imageNormale, R/V tels quels) du MEME
+	// bitmap source (0xDE) : trois roles d'une seule carte packee, pas trois cartes.
+	if d.Sorte != sorteDegradeG || d.Texture != d.Controle || d.Normale == d.Texture {
+		t.Fatalf("detail %+v (json %s)", d, js)
+	}
+	if d.Haut != [3]float32{0.2, 0.3, 0.4} || d.Matiere != [3]float32{0.8, 0.1, 0} {
+		t.Fatalf("detail degrade/matiere %+v", d)
+	}
+	if d.Melange != 1 || d.MelangeNormale != 1 {
+		t.Fatalf("le detail s'exporte toujours en superposition : %+v", d)
+	}
+}
+

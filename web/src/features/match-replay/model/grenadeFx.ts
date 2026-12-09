@@ -19,6 +19,7 @@
 import { EXPLOSION_MS } from '../layers/explosionFx'
 import type { FxTint } from '../layers/fxInk'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
+import { dispenserGrenadesOf } from './dispenserGrenades'
 
 /** Rank of the Shock/Dynamo type in GrenadeLabels — the order of the ranks is THE data
  *  (established by two independent chains, cf. replay_labels.toml). */
@@ -115,10 +116,14 @@ export interface GrenadeRestFx {
   /** Present = explosion of a SHOT PROJECTILE (`buildShotImpactFx`), not of a grenade: the
    *  layer draws it as an explosion whatever `rank` is, in this nature of discharge. */
   tint?: FxTint
+  /** The shot's weapon (`Shot.w`, `0x...`) of a SHOT PROJECTILE's explosion: the 3D plays its
+   *  projectile's own detonation effects (`GameShotEffects.drawWeaponDetonation`). */
+  weapon?: string
   /** Stem of the sound of the detonation of a shot projectile (register of the weapon). Absent on a
    *  shot projectile = silent explosion; a grenade (without `tint`) sounds by its rank. */
   impactStem?: string
-  /** The detonation's ledger id: `detonation/projectile/<i>` (a flight's end) or `detonation/grenade/<i>` (a point-blank stick). */
+  /** The detonation's ledger id: `detonation/projectile/<i>` (a flight's end), `detonation/grenade/<i>` (a point-blank
+   *  stick) or `detonation/item/<i>` (a dispenser's grenade shot). */
   id?: string
 }
 
@@ -200,6 +205,12 @@ export function buildGrenadeRestFx(doc: ReplayDocumentReady): GrenadeRestFx[] {
       seed: explosionSeedOf(frame),
       id: `detonation/projectile/${g.proj}`,
     })
+  }
+  // A DISPENSER'S GRENADE BLOWN UP BY GUNFIRE (schema 136, `grenadeItems[].deto`): the film's own
+  // detonation of that grenade, at its place, staged like a thrown grenade of its rank.
+  for (const g of dispenserGrenadesOf(doc)) {
+    if (!g.deto) continue
+    out.push({ frame: g.deto.t, x: g.deto.x, y: g.deto.y, z: g.deto.z, rank: g.r, rest: false, seed: explosionSeedOf(g.deto.t), id: `detonation/item/${g.i}` })
   }
   return out
 }

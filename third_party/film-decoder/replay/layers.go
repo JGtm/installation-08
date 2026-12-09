@@ -153,11 +153,14 @@ var couchesDesCalques = map[string]string{
 	"equipmentChanges":    grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentChanges
 	"translocations":      grammar.Rev, // build_inventaire.go <- FilmInputs.Translocations
 	"knockbacks":          grammar.Rev, // build_inventaire.go <- FilmInputs.Knockbacks
+	"pings":               grammar.Rev, // build_inventaire.go <- FilmInputs.Pings (LOCAL-CHANGE infinite-theater-3d)
 	"drawnWeapons":        grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.DrawnWeapons (i42 par trame)
 	"damages":             grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (damage_aftermath, vue A)
+	"entityDamages":       grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (LOCAL-CHANGE infinite-theater-3d)
 	"actions":             grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (genres 38, 39, 40, vue A) ; build_postures.go <- FilmInputs.ControlInputs (sauts)
 	"carriedEquipment":    grammar.Rev, // build_inventaire.go <- FilmInputs.CarriedEquipment
 	"riftPoses":           grammar.Rev, // build_inventaire.go <- FilmInputs.CarriedEquipment
+	"grenadeItems":        grammar.Rev, // grenade_items.go <- FilmInputs.CarriedEquipment + Pads.Powerups + Detonations (LOCAL-CHANGE infinite-theater-3d)
 	"abilityImpulses":     grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityImpulses
 	"abilityCharges":      grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityCharges
 	"weaponLabels":        grammar.Rev, // build_inventaire.go `buildWeaponLabels` <- les identifiants d armes de loadouts / shots / weaponPads
@@ -169,6 +172,7 @@ var couchesDesCalques = map[string]string{
 	"weaponPads":          grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads (ti=42 et ti=37)
 	"padCandidates":       grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads (ti=42 et ti=37), LOCAL-CHANGE (infinite-theater-3d)
 	"padPickups":          grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads
+	"padCandidatePicks":   grammar.Rev, // build_calques.go `daterLesCandidats` (pad_pickup_dating.go) <- FilmInputs.Pads + Pickups, LOCAL-CHANGE (infinite-theater-3d)
 	"groundWeapons":       grammar.Rev, // build_calques.go `buildGroundWeaponItems` <- FilmInputs.Pads + WeaponChanges
 	"objectiveObjects":    grammar.Rev, // build_objective_objects.go <- FilmInputs.Pads.Weapons SEUL : son en-tete mesure « aucune lecture de film ajoutee », ni statborg ni morts
 	"vehicles":            grammar.Rev, // build_vehicles.go <- FilmInputs.Vehicles

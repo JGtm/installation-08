@@ -95,7 +95,7 @@ func runMatches(args []string) error {
 	if err != nil {
 		return err
 	}
-	matches, err := api.Matches(context.Background(), t.XUID, *count)
+	matches, err := api.Matches(context.Background(), t.XUID, 0, *count)
 	if err != nil {
 		return err
 	}
@@ -104,6 +104,7 @@ func runMatches(args []string) error {
 func runFetch(args []string) error {
 	fs := flag.NewFlagSet("fetch", flag.ContinueOnError)
 	data := fs.String("data", "", dataDirHelp)
+	matches := fs.String("matches", "", matchesDirHelp)
 	id := fs.String("match", "", "match id")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -112,7 +113,7 @@ func runFetch(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := store.New(dir)
+	root, err := openStore(dir, *matches)
 	if err != nil {
 		return err
 	}
@@ -272,28 +273,183 @@ func fetchArtifacts(ctx context.Context, root *store.Root, api *haloapi.Client, 
 		slog.Warn("context metadata fetch failed", "id", id, "err", err)
 	}
 	if mapID != "" {
-		mvar, e := api.Mvar(ctx, mapID, mapVersion)
+		files, e := api.MapFiles(ctx, mapID, mapVersion)
 		if e != nil {
 			return e
 		}
-		if e = root.WriteFile(filepath.Join(filepath.Dir(statsPath), "map.mvar"), mvar); e != nil {
+		if e = root.WriteFile(filepath.Join(filepath.Dir(statsPath), "map.mvar"), files.Mvar); e != nil {
 			return e
 		}
+		// A map published on a Forge canvas carries its own baked light probes, which its world
+		// mesh draws instead of the canvas's (meshbuild.forgeProbes); optional.
+		if files.LightProbesErr != nil {
+			slog.Warn("map light probes fetch failed, the canvas's probes stay", "id", id, "map", mapID, "err", files.LightProbesErr)
+		} else if files.LightProbes != nil {
+			if e = root.WriteFile(filepath.Join(filepath.Dir(statsPath), haloapi.LightProbesFile), files.LightProbes); e != nil {
+				return e
+			}
+		}
+		// Its placed Cubemap objects' baked reflection cubes ride beside them; optional too. A map
+		// with none gets an empty file, so the backfill does not ask again (hasMatchForgeCubes).
+		if files.CubemapsErr != nil {
+			slog.Warn("map cubemaps fetch failed, captured probes stay", "id", id, "map", mapID, "err", files.CubemapsErr)
+		} else {
+			if e = root.WriteFile(filepath.Join(filepath.Dir(statsPath), haloapi.CubemapsFile), files.Cubemaps); e != nil {
+				return e
+			}
+		}
+	}
+	if e := storeGameVariant(ctx, root, api, filepath.Dir(statsPath), raw); e != nil {
+		slog.Warn("game variant fetch failed", "id", id, "err", e)
 	}
 	for _, p := range facts.Players {
 		if p.XUID == "" || strings.Trim(p.XUID, "0123456789") != "" {
 			continue
 		}
-		armor, e := api.Customization(ctx, p.XUID)
-		if e != nil {
+		if e := saveCustomization(ctx, root, api, id, p.XUID); e != nil {
 			return e
 		}
-		if e = root.WriteFile(filepath.Join(filepath.Dir(statsPath), "customization", p.XUID+".json"), armor); e != nil {
-			return e
-		}
-		fetchArmorDefinitions(ctx, root, api, armor)
-		fetchWeaponDefinitions(ctx, root, api, armor)
 	}
+	return nil
+}
+
+// gameVariantManifestFile is a game variant's manifest beside its downloaded files
+// (<matchDir>\gamevariant\manifest.json).
+type gameVariantManifestFile struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	Size int    `json:"size"`
+}
+type gameVariantManifest struct {
+	AssetID string                    `json:"assetId"`
+	Version string                    `json:"versionId"`
+	Prefix  string                    `json:"prefix"`
+	Files   []gameVariantManifestFile `json:"files"`
+	// Skipped lists every file the manifest named but was not downloaded (a media file for the
+	// UGC game variant; a localization file or anything under a subfolder for the engine game
+	// variant), by its full relative path.
+	Skipped []string `json:"skipped"`
+	// Engine is the linked engine game variant's own entry, in the same shape, present
+	// whenever the UGC document named an EngineGameVariantLink, nil otherwise. Error is set
+	// instead of Files/Skipped when fetching or storing it failed, so the failure shows in the
+	// stored manifest as well as the log.
+	Engine *gameVariantManifest `json:"engine,omitempty"`
+	Error  string               `json:"error,omitempty"`
+}
+
+// writeGameVariantFiles writes a downloaded GameVariantFiles' kept files under dir (a file
+// per path, named by its base name, falling back to the full relative path with "/" replaced
+// by "_" when two paths share a base name) and returns the manifest entry describing them.
+func writeGameVariantFiles(root *store.Root, dir string, files haloapi.GameVariantFiles) (gameVariantManifest, error) {
+	m := gameVariantManifest{AssetID: files.AssetID, Version: files.Version, Prefix: files.Prefix, Skipped: files.Skipped}
+	seen := map[string]bool{}
+	for _, p := range files.Paths {
+		data := files.Files[p]
+		name := filepath.Base(p)
+		if seen[name] {
+			name = strings.ReplaceAll(p, "/", "_")
+		}
+		seen[name] = true
+		if err := root.WriteFile(filepath.Join(dir, name), data); err != nil {
+			return gameVariantManifest{}, err
+		}
+		m.Files = append(m.Files, gameVariantManifestFile{Path: p, Name: name, Size: len(data)})
+	}
+	return m, nil
+}
+
+// storeGameVariant downloads the match's game variant: the UGC game variant's own files (the
+// mode's settings, which decide which item each pad spawns) under <matchDir>\gamevariant\, its
+// raw discovery document at gamevariant\ugc-game-variant.json, and, when the document links to
+// one (EngineGameVariantLink), the linked engine game variant's raw document
+// (gamevariant\engine-game-variant.json) and files (gamevariant\engine\). It is a no-op (nil)
+// when the match stats name no game variant asset.
+//
+// A UGC game variant whose manifest request itself fails (network, decode) returns that error
+// with nothing stored. One that decodes but is reported unavailable (no files, an identity or
+// version mismatch) still has its raw document stored before the error is returned: a real
+// ranked UGC game variant has been seen listing only images, which is not an error here (its
+// Paths and Prefix are non-empty), but the shape still needs covering. Any failure fetching or
+// storing the linked engine game variant (step 2) is only a warning (slog.Warn) and leaves the
+// UGC game variant's own files in place.
+func storeGameVariant(ctx context.Context, root *store.Root, api *haloapi.Client, matchDir string, raw []byte) error {
+	id, version := gameVariantRef(raw)
+	if id == "" {
+		return nil
+	}
+	dir := filepath.Join(matchDir, "gamevariant")
+	ugcManifest, err := api.GameVariantManifest(ctx, id, version)
+	if len(ugcManifest.Raw) > 0 {
+		if werr := root.WriteFile(filepath.Join(dir, "ugc-game-variant.json"), ugcManifest.Raw); werr != nil {
+			return werr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	files, err := api.GameVariantFilesFrom(ctx, ugcManifest)
+	if err != nil {
+		return err
+	}
+	manifest, err := writeGameVariantFiles(root, dir, files)
+	if err != nil {
+		return err
+	}
+	if engineID, engineVersion := haloapi.EngineGameVariantLink(ugcManifest.Raw); engineID != "" {
+		// The link always gets an entry in the stored manifest, even on failure (Error set
+		// instead of Files/Skipped), so the failure is visible without reading the log.
+		entry := gameVariantManifest{AssetID: engineID, Version: engineVersion}
+		engineManifest, eerr := api.EngineGameVariantManifest(ctx, engineID, engineVersion)
+		if len(engineManifest.Raw) > 0 {
+			if werr := root.WriteFile(filepath.Join(dir, "engine-game-variant.json"), engineManifest.Raw); werr != nil {
+				slog.Warn("engine game variant document not saved", "id", engineID, "err", werr)
+			}
+		}
+		if engineManifest.AssetID != "" {
+			entry.AssetID = engineManifest.AssetID
+		}
+		if engineManifest.Version != "" {
+			entry.Version = engineManifest.Version
+		}
+		entry.Prefix = engineManifest.Prefix
+		switch {
+		case eerr != nil:
+			slog.Warn("engine game variant unavailable", "id", engineID, "err", eerr)
+			entry.Error = eerr.Error()
+		default:
+			engineFiles, derr := api.EngineGameVariantFilesFrom(ctx, engineManifest)
+			if derr != nil {
+				slog.Warn("engine game variant files fetch failed", "id", engineID, "err", derr)
+				entry.Error = derr.Error()
+			} else if written, werr := writeGameVariantFiles(root, filepath.Join(dir, "engine"), engineFiles); werr != nil {
+				slog.Warn("engine game variant files not saved", "id", engineID, "err", werr)
+				entry.Error = werr.Error()
+			} else {
+				entry = written
+			}
+		}
+		manifest.Engine = &entry
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	return root.WriteFile(filepath.Join(dir, "manifest.json"), data)
+}
+
+// saveCustomization fetches one player's customization, saves it beside the match
+// (customizationPath, read by the spartans route) and caches the armor and weapon
+// definitions it names. Online fetches and film imports share it.
+func saveCustomization(ctx context.Context, root *store.Root, api *haloapi.Client, id, xuid string) error {
+	armor, err := api.Customization(ctx, xuid)
+	if err != nil {
+		return err
+	}
+	if err = root.WriteFile(customizationPath(root, id, xuid), armor); err != nil {
+		return err
+	}
+	fetchArmorDefinitions(ctx, root, api, armor)
+	fetchWeaponDefinitions(ctx, root, api, armor)
 	return nil
 }
 

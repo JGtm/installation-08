@@ -73,6 +73,26 @@ func TestShockShotEffectsFromGame(t *testing.T) {
 	if n := len(got.Effects["136580d8"].Systems); n != 11 {
 		t.Errorf("firing effect: %d systems", n)
 	}
+	// The beam: the firing effect's beam generator 02db6752 (shader db4e7b09), once per view (first
+	// person event 0, third person event 2), 0.2 s, from location f674aea6 (unresolved) to `child`
+	// (4d3e4062, the effect's second point).
+	var beams []GeneratorEntry
+	for _, g := range got.Effects["136580d8"].Generators {
+		if g.Kind == "beam" {
+			beams = append(beams, g)
+		}
+	}
+	if len(beams) != 2 {
+		t.Fatalf("firing beams %+v", beams)
+	}
+	for i, b := range beams {
+		if b.Shader != "db4e7b09" || b.Name != "02db6752" || b.Camera != i+1 || b.SecondaryLocation != "4d3e4062" || b.Beam == nil ||
+			b.Beam.Textures["baseMap"].File == "" || b.Duration != [2]float32{0.2, 0.2} {
+			t.Errorf("firing beam %d %+v", i, b)
+			continue
+		}
+		t.Logf("beam %d location %q maxInstances %d ints %v textures %v floats %v", i, b.Location, b.Beam.MaxInstances, b.Beam.Ints, b.Beam.Textures, b.Beam.Floats)
+	}
 	if n := len(got.Effects["3b3d55b3"].Systems); n != 9 {
 		t.Errorf("impact effect: %d systems", n)
 	}

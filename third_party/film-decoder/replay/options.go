@@ -76,6 +76,10 @@ type Options struct {
 	// Detonations : detonations/impacts de projectile de la vue A (genres 5/6). Absente = le repli
 	// repli_detonation_derniere_position_connue sert toujours (cf. projectiles.go).
 	Detonations []types.ProjectileDetonation
+	// Pings : messages `PlayerCalloutRequest` de la vue A (genre 120, LOCAL-CHANGE
+	// infinite-theater-3d, cf. document_pings.go). Absente = le film n'en ecrit aucun, ou le
+	// decodage s'arrete avant d'en lire un.
+	Pings []types.PlayerCallout
 	// ProjectileAttaches (LOCAL-CHANGE infinite-theater-3d): the attach reads of the projectiles that
 	// stick (grammar.ScanProjectileAttaches). Absent = no projectile publishes an attach.
 	ProjectileAttaches []grammar.ProjectileAttach
@@ -178,6 +182,11 @@ type Options struct {
 	// cf. grammar/poussees.go) et les dénominateurs de leur lecture. Entrée de DONNÉES.
 	Knockbacks     []types.Knockback
 	KnockbackStats types.KnockbackStats
+	// ObjectKnockbacks: the pushes of objects that are not players (grammar.ScanAllKnockbacks).
+	// LOCAL-CHANGE (infinite-theater-3d).
+	ObjectKnockbacks []grammar.ObjectKnockback
+	// BipedVitals: the i4/i5 of biped records without position (grammar.ScanBipedVitalsOnly). LOCAL-CHANGE.
+	BipedVitals []grammar.BipedVital
 	// CarriedEquipment / CarriedEquipmentStats : les lectures de l'équipement porté (grammar/equipement_porte.go)
 	// et leurs dénominateurs. Entrée de DONNÉES.
 	CarriedEquipment      []types.CarriedEquipmentRead

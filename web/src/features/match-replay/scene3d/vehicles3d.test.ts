@@ -27,10 +27,9 @@ import type { Ground, InkCache } from './actionKit'
 import type { ActionContext } from './actionScene3d'
 import { FlashLights } from './flash3d'
 import type { Tracks3d } from './tracks3d'
-import { Vehicles3dLayer } from './vehicles3d'
+import { Vehicles3dLayer, clipHoldsWeapon, rideSeat, seatClip, vehicleModelKey } from './vehicles3d'
 import {
   RIDER_ABOVE_BOTTOM,
-  VEHICLE_FLOOR_LIFT,
   VEHICLE_SIZE_3D,
   VEHICLE_SIZE_UNKNOWN,
   buildRiderIndex,
@@ -98,8 +97,9 @@ describe('vehicleSize3d', () => {
 })
 
 describe('vehicleBottomY', () => {
-  it('does not sink into the ground, keeps its height in flight or with no ground', () => {
-    expect(vehicleBottomY(0, 0)).toBe(VEHICLE_FLOOR_LIFT)
+  it('does not sink into the ground nor float over it, keeps its height in flight or with no ground', () => {
+    expect(vehicleBottomY(0, 0)).toBe(0)
+    expect(vehicleBottomY(-0.3, 0)).toBe(0)
     expect(vehicleBottomY(4, 0)).toBe(4)
     expect(vehicleBottomY(2, null)).toBe(2)
   })
@@ -148,6 +148,17 @@ describe('buildRiderIndex and riderSeatAt', () => {
     // Past `t1max`, the vehicle is no longer displayed: no one is seated in it.
     expect(riderSeatAt(index.get('A'), tracks, 45)).toBeNull()
     expect(riderSeatAt(undefined, tracks, 20)).toBeNull()
+  })
+})
+
+describe('rideSeat', () => {
+  it('reads a Warthog turret ride without a seat as the gunner, seat 2; a read seat wins; other turrets stay unknown', () => {
+    const turret = { slot: 9 }
+    expect(rideSeat(track_({ family: 'warthog' }), { turret })).toBe(2)
+    expect(rideSeat(track_({ family: 'warthog_gauss' }), { turret })).toBe(2)
+    expect(rideSeat(track_({ family: 'warthog' }), { seat: 1, turret })).toBe(1)
+    expect(rideSeat(track_({ family: 'warthog' }), {})).toBeNull()
+    expect(rideSeat(track_({ family: 'scorpion' }), { turret })).toBeNull()
   })
 })
 
@@ -208,7 +219,8 @@ describe('Vehicles3dLayer', () => {
     const { layer, root } = makeLayer(show, model)
     layer.update(20)
     expect(root.children.some((child) => child.userData.source === model && child.visible)).toBe(true)
-    expect((root.children[0] as THREE.InstancedMesh).count).toBe(1)
+    // The Banished auto turret (a map element) has its game model too: no box is left.
+    expect((root.children[0] as THREE.InstancedMesh).count).toBe(0)
     layer.dispose()
   })
 
@@ -217,11 +229,97 @@ describe('Vehicles3dLayer', () => {
     model.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()))
     model.userData.vehicleSeats = { 0: [-0.06, 0.166, 0.405] }
     const { layer } = makeLayer(show, model)
+    // Heading 0 faces Halo +X, the model's own front: the seat stays 0.06 behind the center.
     const feet = layer.riderAt('A', 20)
-    expect(feet?.x).toBeCloseTo(10.06)
-    expect(feet?.y).toBeCloseTo(5.905)
-    expect(feet?.z).toBeCloseTo(-19.834)
+    expect(feet?.x).toBeCloseTo(9.94)
+    // The model's origin on the ground point (5), the seat 0.405 above it.
+    expect(feet?.y).toBeCloseTo(5.405)
+    expect(feet?.z).toBeCloseTo(-20.166)
     layer.dispose()
+  })
+
+  it('stands the model on its origin, not its lowest vertex, with no lift over the floor', () => {
+    // Geometry reaching 0.5 below the origin (a box centered on it): drawn by the lowest vertex,
+    // the model floated 0.5 + 0.1 (the old lift) over its ground point.
+    const model = new THREE.Group()
+    model.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()))
+    const { layer, root } = makeLayer(show, model)
+    layer.update(20)
+    const copy = root.children.find((child) => child.userData.source === model && child.visible)
+    expect(copy?.position.y).toBeCloseTo(5)
+    layer.dispose()
+  })
+
+  it('turns the model by the heading alone, its +X nose along the heading (not a half turn more)', () => {
+    const model = new THREE.Group()
+    model.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()))
+    const { layer, root } = makeLayer(show, model)
+    layer.update(20)
+    const copy = root.children.find((child) => child.userData.source === model && child.visible)
+    expect(copy).toBeDefined()
+    // The test vehicle's heading is 0: the model's +X stays on three +X (Halo +X), never -X.
+    const nose = new THREE.Vector3(1, 0, 0).applyQuaternion(copy!.quaternion)
+    expect(nose.x).toBeCloseTo(1)
+    expect(nose.z).toBeCloseTo(0)
+    layer.dispose()
+  })
+
+  it('places a vehicle shot at its chassis weapon marker, the first named it carries', () => {
+    const model = new THREE.Group()
+    model.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()))
+    // The seat test's marker, as a weapon marker: the same world point.
+    model.userData.vehicleMuzzles = { turret: [[-0.06, 0.166, 0.405]] }
+    const { layer } = makeLayer(show, model)
+    const out = new THREE.Vector3()
+    expect(layer.muzzleAt(700, 20, ['primary_trigger', 'turret'], 0, out)).toBe('placed')
+    expect(out.x).toBeCloseTo(9.94)
+    expect(out.y).toBeCloseTo(5.405)
+    expect(out.z).toBeCloseTo(-20.166)
+    expect(layer.muzzleAt(700, 20, ['primary_trigger'], 0, out)).toBe('none')
+    expect(layer.muzzleAt(999, 20, ['turret'], 0, out)).toBe('none')
+    layer.dispose()
+  })
+
+  it('answers loading while the chassis model is not loaded, none for a model without markers', () => {
+    const out = new THREE.Vector3()
+    const loading = makeLayer(show)
+    expect(loading.layer.muzzleAt(700, 20, ['turret'], 0, out)).toBe('loading')
+    loading.layer.dispose()
+    const bare = makeLayer(show, new THREE.Group())
+    expect(bare.layer.muzzleAt(700, 20, ['turret'], 0, out)).toBe('none')
+    bare.layer.dispose()
+  })
+
+  it('picks a life model by its family, else by its chassis', () => {
+    expect(vehicleModelKey({ family: 'falcon' })).toBe('0000254b')
+    expect(vehicleModelKey({ family: 'shade' })).toBe('000df0c4')
+    expect(vehicleModelKey({ family: 'warthog', variant: 'razorback' })).toBe('fe32c0f4-unarmed')
+    expect(vehicleModelKey({ family: 'warthog', variant: 'rockethog' })).toBe('fe32c0f4-rocket')
+    expect(vehicleModelKey({ family: 'tourelle_fixe', chassis: 'B857FB95' })).toBe('b857fb95')
+    expect(vehicleModelKey({ family: 'tourelle_fixe', chassis: '3a8060e2' })).toBe('3a8060e2')
+    expect(vehicleModelKey({ family: 'tourelle_fixe', chassis: '12345678' })).toBeUndefined()
+    expect(vehicleModelKey({ family: 'pelican' })).toBeUndefined()
+  })
+
+  it('seats an emplacement gunner at its single seat, in its seat clip, empty handed', () => {
+    const shade = { family: 'shade' }
+    const scrap = { family: 'tourelle_fixe', chassis: '3a8060e2' }
+    const one = { 0: [-0.096, -0.025, -0.115] }
+    // The Shade's ride carries no seat (4d57d447): the model's one seat is the gunner's.
+    expect(rideSeat(shade, {}, one)).toBe(0)
+    expect(rideSeat(shade, {})).toBeNull()
+    expect(rideSeat(scrap, { seat: 0 }, one)).toBe(0)
+    // A Warthog turret ride is the gunner, seat 2; a seatless ride on several seats says nothing.
+    expect(rideSeat({ family: 'warthog' }, { turret: { slot: 1 } })).toBe(2)
+    expect(rideSeat({ family: 'warthog' }, {}, { 0: [], 1: [], 2: [] })).toBeNull()
+    expect(seatClip(shade, 0)).toBe('shade_d:idle')
+    expect(seatClip(scrap, 0)).toBe('turret_g:idle')
+    expect(seatClip({ family: 'tourelle_fixe', chassis: 'B857FB95' }, 0)).toBe('turret_g:idle')
+    expect(seatClip({ family: 'warthog', variant: 'rockethog' }, 2)).toBe('warthog_g:idle')
+    expect(seatClip({ family: 'warthog' }, 1)).toBe('warthog_p:rifle:idle')
+    expect(seatClip(shade, null)).toBeNull()
+    expect(clipHoldsWeapon('turret_g:idle')).toBe(false)
+    expect(clipHoldsWeapon('warthog_p:rifle:idle')).toBe(true)
   })
 
   it('skips decor, map decor and mounted turrets, keeps the map element', () => {

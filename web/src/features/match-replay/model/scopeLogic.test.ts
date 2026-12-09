@@ -1,38 +1,111 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it, vi } from 'vitest'
-import { labelKeyOf, magsForWeapon, scopeOf } from './scopeLogic'
+import { heldReading, lastIndexAt } from '@/lib/replay/replayLogic'
+import type { ReplayPoint } from '@/lib/api/types'
+import { labelKeyOf, lastLevelChange, magsForWeapon, weaponFovScaleAt, weaponHiddenAt, type Zoom3d } from './scopeLogic'
 import { testReplayDoc } from '../test/testDoc'
 
-// magsForWeapon resolves the held weapon's magnifications: the index's mags when they carry a zoom
-// above 1, the named hand fallback for the weapons whose tags declare no magnification above 1,
-// otherwise null.
+// The scan lastLevelChange replaced (scopeLogic before 2026-11-28), kept here as the reference:
+// every frame it listed the candidates of the last 300 frames, sorted them and read the level twice
+// for each.
+function levelAtRef(points: ReplayPoint[], frame: number, hold: number): number {
+  const aim = heldReading(points, frame, (p) => p.h, hold)
+  if (aim === null) return 0
+  const notch = heldReading(points, frame, (p) => p.s, hold)
+  if (notch === null || notch.age > aim.age) return 0
+  return notch.value > 0 ? Math.min(2, notch.value) : 0
+}
+
+function lastLevelChangeScan(points: ReplayPoint[], lifeStart: number, frame: number, hold: number): number | null {
+  const levelAtOrZero = (f: number) => (f < lifeStart ? 0 : levelAtRef(points, f, hold))
+  const candidates: number[] = []
+  const bound = Math.max(300, hold + 1)
+  const i = lastIndexAt(points, frame)
+  for (let k = i; k >= 0; k--) {
+    const t = points[k].t
+    if (t < frame - bound) break
+    candidates.push(t, t + hold + 1)
+  }
+  candidates.push(lifeStart)
+  candidates.sort((a, b) => b - a)
+  let previous = Infinity
+  for (const c of candidates) {
+    if (c > frame || c === previous) continue
+    previous = c
+    if (levelAtOrZero(c) !== levelAtOrZero(c - 1)) return c
+  }
+  return null
+}
+
+/** A synthetic life: points at random gaps (some on the same frame, some past the 300-frame window), random aim and scope readings. */
+function syntheticLife(seed: number, count: number): ReplayPoint[] {
+  let x = seed >>> 0 || 1
+  const rnd = () => {
+    x ^= x << 13
+    x ^= x >>> 17
+    x ^= x << 5
+    return (x >>> 0) / 0x100000000
+  }
+  const points: ReplayPoint[] = []
+  let t = Math.floor(rnd() * 20)
+  for (let k = 0; k < count; k++) {
+    const gap = rnd()
+    t += gap < 0.05 ? 0 : gap < 0.1 ? 300 + Math.floor(rnd() * 200) : 1 + Math.floor(rnd() * 30)
+    const p: ReplayPoint = { t, x: 0, y: 0 }
+    if (rnd() < 0.6) p.h = rnd() * 360
+    const s = rnd()
+    if (s < 0.5) p.s = s < 0.2 ? 0 : s < 0.35 ? 1 : 2
+    points.push(p)
+  }
+  return points
+}
+
+// lastLevelChange: the life's changes measured once and bisected give the scan's answer at every
+// frame (whole and fractional), across the search window's edge, a hold past the window, and a
+// life starting after its first points.
+describe('lastLevelChange', () => {
+  it('matches the scan it replaced over synthetic lives', () => {
+    let compared = 0
+    for (const [seed, hold, startShift] of [[1, 15, 0], [7, 15, 40], [42, 3, 0], [99, 400, 10], [2026, 60, -5]] as const) {
+      const points = syntheticLife(seed, 160)
+      const lifeStart = points[0].t + startShift
+      const last = points[points.length - 1].t
+      for (let frame = lifeStart - 5; frame <= last + hold + 400; frame += 1) {
+        for (const f of [frame, frame + 0.5]) {
+          expect(lastLevelChange(points, lifeStart, f, hold), `seed ${seed} hold ${hold} frame ${f}`).toBe(lastLevelChangeScan(points, lifeStart, f, hold))
+          compared++
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(10000)
+  })
+
+  it('finds many distinct changes in a synthetic life (the comparison is not over nulls alone)', () => {
+    const points = syntheticLife(7, 160)
+    const found = new Set<number>()
+    for (let f = points[0].t; f < points[points.length - 1].t; f += 3) {
+      const c = lastLevelChange(points, points[0].t + 40, f, 15)
+      if (c !== null) found.add(c)
+    }
+    expect(found.size).toBeGreaterThan(10)
+  })
+})
+
+// magsForWeapon resolves the held weapon's magnifications: the index's mags (read from the weapon's
+// sight), otherwise null. There is no hand table any more.
 describe('magsForWeapon', () => {
-  it('returns the index mags when they carry a zoom above 1', () => {
-    expect(magsForWeapon('0a1992bc', [4, 9])).toEqual([4, 9])
-    expect(magsForWeapon('2b1824d5', [2])).toEqual([2])
-  })
-
-  it('falls back to the hand value when the index mags are all 1, for the named keys', () => {
-    // Shock Rifle: the tag says [1, 1]; the hand table's two-stage scope is restored.
-    expect(magsForWeapon('1a22fee6', [1])).toEqual([2.5, 5])
-    // Both Bandits: the tag says [1]; the hand table's light zoom is restored.
-    expect(magsForWeapon('6acdc44d', [1])).toEqual([1.6])
-    expect(magsForWeapon('2fb21c87', [1])).toEqual([1.6])
-    // The fallback also covers the key with no index mags at all (the index still loading).
-    expect(magsForWeapon('1a22fee6', null)).toEqual([2.5, 5])
-  })
-
-  it('lets the index win when the named key does answer a zoom above 1', () => {
-    // If the tag ever answers the Shock Rifle above 1, the index value is used, not the fallback.
+  it('returns the index mags', () => {
+    expect(magsForWeapon('0a1992bc', [5, 10])).toEqual([5, 10])
     expect(magsForWeapon('1a22fee6', [3])).toEqual([3])
   })
 
-  it('does not invent a fallback for a key the hand table never named', () => {
-    // A weapon the tags answer as [1] but the hand table does not list: no zoom, no warning spam.
-    expect(magsForWeapon('6b049244', [1])).toEqual([1])
+  it('has no hand fallback: the Shock Rifle without index mags does not zoom', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(magsForWeapon('1a22fee6', null)).toBeNull()
+    warn.mockRestore()
   })
 
-  it('warns once and returns null for a key with no mags and no fallback', () => {
+  it('warns once and returns null for a key with no mags', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(magsForWeapon('6b049244', null)).toBeNull()
     expect(magsForWeapon('6b049244', null)).toBeNull()
@@ -67,30 +140,24 @@ describe('labelKeyOf', () => {
   })
 })
 
-// scopeOf: the Stalker Rifle's model key is not in the model table, so its scope must
-// come through the label table — the default scope keeps the first-person gun on screen.
-describe('scopeOf', () => {
-  const doc = testReplayDoc({
-    weaponLabels: { '0xDAF193C7': { en: 'Stalker Rifle', fr: 'Fusil traqueur', key: 'hinf_stalker_rifle' } },
+// What the zoom does to the first-person weapon is its sight's (west 0x128 bit 3, 0x160), never a weapon table.
+describe('the sight and the first-person weapon', () => {
+  const zoom = (amount: number): Zoom3d => ({ level: amount > 0 ? 1 : 0, shownLevel: amount > 0 ? 1 : 0, amount, mag: 1 })
+  const timing = { inMs: 100, outMs: 100, levelMs: [0] }
+
+  it('hides the weapon only when the sight says so, past the hide ratio', () => {
+    expect(weaponHiddenAt(zoom(1), { ...timing, hideWeapon: true })).toBe(true)
+    expect(weaponHiddenAt(zoom(0.4), { ...timing, hideWeapon: true })).toBe(false)
+    expect(weaponHiddenAt(zoom(1), timing)).toBe(false)
+    expect(weaponHiddenAt(zoom(1), null)).toBe(false)
   })
 
-  it('gives the Stalker Rifle a scope through the label table', () => {
-    expect(scopeOf('daf193c7', labelKeyOf(doc, 'daf193c7'))).toEqual({ kind: 'scope' })
-  })
-
-  it('prefers the model table when the model key is listed', () => {
-    // The S7 is listed in both tables; a foreign label key must not shadow the model entry.
-    expect(scopeOf('0a1992bc', 'hinf_skewer')).toEqual({ kind: 'scope' })
-  })
-
-  it('gives the Skewer a scope so the first-person gun is hidden while zoomed', () => {
-    // The Skewer's model key is not in the model table, so it resolves through the label table.
-    // It is a `scope` (not a `smartLink`): in game the zoomed Skewer is fully out of focus at
-    // center (the overlay's red haze stands for it), so the sharp hip weapon must leave the screen.
-    expect(scopeOf('0d20c469', 'hinf_skewer')).toEqual({ kind: 'scope' })
-  })
-
-  it('falls back to the default scope for a weapon no table lists', () => {
-    expect(scopeOf('6b049244', null)).toEqual({ kind: 'smartLink' })
+  it("narrows the weapon's field by the sight's fov scale with the zoom ratio", () => {
+    expect(weaponFovScaleAt(zoom(1), { ...timing, fovScale: 0.72 })).toBeCloseTo(0.72)
+    expect(weaponFovScaleAt(zoom(0.5), { ...timing, fovScale: 0.72 })).toBeCloseTo(0.86)
+    expect(weaponFovScaleAt(zoom(0), { ...timing, fovScale: 0.72 })).toBe(1)
+    // 0 is unset (the Shock Rifle, Stalker, Skewer): the weapon keeps its field.
+    expect(weaponFovScaleAt(zoom(1), { ...timing, fovScale: 0 })).toBe(1)
+    expect(weaponFovScaleAt(zoom(1), null)).toBe(1)
   })
 })

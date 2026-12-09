@@ -25,6 +25,7 @@ import (
 	"sync"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
+	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
@@ -55,7 +56,9 @@ func runBuildReplay(args []string) error {
 	id := args[0]
 	fs := flag.NewFlagSet("build-replay", flag.ContinueOnError)
 	data := fs.String("data", "", dataDirHelp)
+	matches := fs.String("matches", "", matchesDirHelp)
 	recode := fs.Bool("recode", false, "")
+	mapName := fs.String("map", "", "map display name for a film that does not name its map (an imported film)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -66,7 +69,7 @@ func runBuildReplay(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := store.New(dir)
+	root, err := openStore(dir, *matches)
 	if err != nil {
 		return err
 	}
@@ -86,7 +89,21 @@ func runBuildReplay(args []string) error {
 		fmt.Println("progress=0.9")
 		return nil
 	}
-	return buildStored(root, id, importFlags{})
+	return buildStored(root, id, importFlags{mapName: *mapName})
+}
+
+// buildImportedInChild builds an imported film in a child process, with the map name the import
+// settled ("" when the film resolves its own map).
+func buildImportedInChild(ctx context.Context, root *store.Root, id, mapName string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find the app executable: %w", err)
+	}
+	args := buildReplayArgs(root, id, false)
+	if mapName != "" {
+		args = append(args, "--map", mapName)
+	}
+	return runDecodeChild(ctx, exe, args, nil)
 }
 
 // buildStoredInChild builds a stored match's replay in a child process (see the file comment).
@@ -95,7 +112,18 @@ func buildStoredInChild(ctx context.Context, root *store.Root, id string) error 
 	if err != nil {
 		return fmt.Errorf("find the app executable: %w", err)
 	}
-	return runDecodeChild(ctx, exe, []string{"build-replay", id, "--data", root.Dir()}, nil)
+	return runDecodeChild(ctx, exe, buildReplayArgs(root, id, false), nil)
+}
+
+// buildReplayArgs is a decode child's command line: the parent's data directory and its
+// match store both passed explicitly, so the child opens the same store whether it came from
+// --matches, IT3D_MATCHES_DIR or the default.
+func buildReplayArgs(root *store.Root, id string, recode bool) []string {
+	args := []string{"build-replay", id}
+	if recode {
+		args = append(args, "--recode")
+	}
+	return append(args, "--data", root.Dir(), "--matches", root.MatchesDir())
 }
 
 // recodeInChild re-decodes a stored match's film in a child process: the decode runs on the
@@ -120,7 +148,7 @@ func recodeInChild(ctx context.Context, root *store.Root, id string, report func
 			report(frac, stageOfProgress(frac))
 		}
 	}
-	err = runDecodeChildWithOut(ctx, exe, []string{"build-replay", id, "--recode", "--data", root.Dir()}, nil, out)
+	err = runDecodeChildWithOut(ctx, exe, buildReplayArgs(root, id, true), nil, out)
 	if err == nil {
 		if rerr := refreshMatchSummaryAfterRecode(root, id, meta); rerr != nil {
 			return rerr
@@ -134,7 +162,8 @@ func recodeInChild(ctx context.Context, root *store.Root, id string, report func
 func runDecodeChildWithOut(ctx context.Context, exe string, args, extraEnv []string, out *childOutput) error {
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Env = append(append(os.Environ(), decodeChildEnv+"=1"), extraEnv...)
-	hideChildConsole(cmd)
+	cmd.Env = append(cmd.Env, "GOMAXPROCS="+strconv.Itoa(jobpriority.HalfCores()))
+	lowerChildPriority(cmd)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	err := cmd.Run()

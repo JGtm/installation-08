@@ -54,6 +54,23 @@ describe('object inputs', () => {
     expect(objectInputsAt(undefined, new THREE.Vector3())).toBeNull()
   })
 
+  it('lights a weapon rack (Forge type 6253cfc0) at its device default: its bar, 876b85dc, goes blue', () => {
+    // Recharge's rack at game (7.70, 5.92, 2.72): its placed object's box, and its bar's center.
+    const rack = [{ index: 183, type: 0x6253cfc0 | 0, min: [7.576, 5.899, 2.499], max: [7.824, 6.067, 2.963] }]
+    const inputs = objectInputsAt(rack, new THREE.Vector3(7.7, 2.95, -5.98))
+    expect(inputs?.get(0x4a2c3a6a)).toBe(1)
+    close(drivenColor([RED_BLUE], inputs!)!, srgb(0x0092f2))
+  })
+
+  it('lights a power weapon pad (Forge type 5f379533) and a power-up pad (5e86d110) at their device default, never the red still', () => {
+    for (const type of [0x5f379533, 0x5e86d110]) {
+      const pad = [{ index: 40, type: type | 0, min: [16.0, -13.8, 0.0], max: [16.3, -13.6, 0.3] }]
+      const inputs = objectInputsAt(pad, new THREE.Vector3(16.13, 0.1, 13.7))
+      expect(inputs?.get(0x4a2c3a6a)).toBe(1)
+      close(drivenColor([RED_BLUE], inputs!)!, srgb(0x0092f2))
+    }
+  })
+
   it('drives only the mapped input', () => {
     close(drivenColor([RED_BLUE], new Map([[0x4a2c3a6a, 1]]))!, srgb(0x0092f2))
     expect(drivenColor([RED_BLUE], new Map([[0x1234, 1]]))).toBeNull()

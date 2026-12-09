@@ -2564,6 +2564,23 @@ static constexpr IID IID_ICoreWebView2ProcessFailedEventHandler{
     0x990B,
     0x42D9,
     {0xAA, 0x1D, 0x0F, 0xCC, 0x2E, 0x5B, 0xC7, 0xF1}};
+// LOCAL-CHANGE (infinite-theater-3d): WebView2.h's IIDs for the broadcast output window (see
+// it3d_output below), as constant expressions.
+static constexpr IID IID_ICoreWebView2NewWindowRequestedEventHandler{
+    0xD4C185FE,
+    0xC81C,
+    0x4989,
+    {0x97, 0xAF, 0x2D, 0x3F, 0xA7, 0xAB, 0x56, 0x51}};
+static constexpr IID IID_ICoreWebView2NewWindowRequestedEventArgs2{
+    0xBBC7BAED,
+    0x74C6,
+    0x4C92,
+    {0xB6, 0x3A, 0x7F, 0x5A, 0xEA, 0xE0, 0x3D, 0xE3}};
+static constexpr IID IID_ICoreWebView2WindowCloseRequestedEventHandler{
+    0x5C19E9E0,
+    0x092F,
+    0x486B,
+    {0xAF, 0xFA, 0xCA, 0x82, 0x31, 0x91, 0x30, 0x39}};
 
 #if WEBVIEW_MSWEBVIEW2_BUILTIN_IMPL == 1
 enum class webview2_runtime_type { installed = 0, embedded = 1 };
@@ -2817,15 +2834,199 @@ static constexpr auto permission_requested =
 static constexpr auto process_failed =
     cast_info_t<ICoreWebView2ProcessFailedEventHandler>{
         IID_ICoreWebView2ProcessFailedEventHandler};
+
+// LOCAL-CHANGE (infinite-theater-3d): see it3d_output.
+static constexpr auto new_window_requested =
+    cast_info_t<ICoreWebView2NewWindowRequestedEventHandler>{
+        IID_ICoreWebView2NewWindowRequestedEventHandler};
 } // namespace cast_info
 } // namespace mswebview2
+
+// LOCAL-CHANGE (infinite-theater-3d): the broadcast output window. A page's
+// window.open(url, 'it3d-output', 'left=..,top=..') opens in a plain top-level window of this
+// process (class "it3d_output": title bar, no address bar) instead of WebView2's default popup,
+// with the opener link kept, so the page can move live elements (its WebGL canvas) into it. The
+// host app styles and places it by its class name. Any other window.open keeps the default.
+namespace it3d_output {
+static constexpr auto class_name = L"it3d_output";
+static constexpr auto target_name = L"it3d-output";
+
+inline LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  auto controller = reinterpret_cast<ICoreWebView2Controller *>(
+      GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  switch (msg) {
+  case WM_SIZE:
+    if (controller) {
+      RECT r;
+      GetClientRect(hwnd, &r);
+      controller->put_Bounds(r);
+    }
+    break;
+  case WM_CLOSE:
+    DestroyWindow(hwnd);
+    return 0;
+  case WM_DESTROY:
+    if (controller) {
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+      controller->Close();
+      controller->Release();
+    }
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+inline HWND create_window(int x, int y) {
+  static bool registered = false;
+  HINSTANCE instance = GetModuleHandleW(nullptr);
+  if (!registered) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = instance;
+    wc.lpszClassName = class_name;
+    wc.lpfnWndProc = wndproc;
+    wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    RegisterClassExW(&wc);
+    registered = true;
+  }
+  const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+  // The page's left/top is where its content was (window.screenX/Y report the webview's origin,
+  // not the frame's), so the frame goes around that point; placing the frame there moved the
+  // window by the frame's size at every reopen (2026-12-04: 290,451 -> 298,482).
+  if (x != CW_USEDEFAULT && y != CW_USEDEFAULT) {
+    RECT frame{0, 0, 0, 0};
+    if (AdjustWindowRect(&frame, style, FALSE)) {
+      x += frame.left;
+      y += frame.top;
+    }
+  }
+  return CreateWindowExW(0, class_name, L"", style, x, y, 1936, 1119, nullptr, nullptr, instance,
+                         nullptr);
+}
+
+// Hands the new window's webview to the request once its controller exists; closes the window
+// when the page closes it (window.close() from its opener).
+class controller_done : public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
+                        public ICoreWebView2WindowCloseRequestedEventHandler {
+public:
+  controller_done(HWND hwnd, ICoreWebView2NewWindowRequestedEventArgs *args,
+                  ICoreWebView2Deferral *deferral)
+      : m_hwnd(hwnd), m_args(args), m_deferral(deferral) {}
+  virtual ~controller_done() {
+    if (m_args) m_args->Release();
+    if (m_deferral) m_deferral->Release();
+  }
+  ULONG STDMETHODCALLTYPE AddRef() { return ++m_ref; }
+  ULONG STDMETHODCALLTYPE Release() {
+    if (m_ref > 1) return --m_ref;
+    delete this;
+    return 0;
+  }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, LPVOID *ppv) {
+    if (!ppv) return E_POINTER;
+    // IUnknown's IID, as a constant: mingw does not link IID_IUnknown without -luuid.
+    static constexpr IID iid_unknown{0x00000000, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+    if (IsEqualIID(riid, iid_unknown) ||
+        IsEqualIID(riid, IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler)) {
+      *ppv = static_cast<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *>(this);
+    } else if (IsEqualIID(riid, IID_ICoreWebView2WindowCloseRequestedEventHandler)) {
+      *ppv = static_cast<ICoreWebView2WindowCloseRequestedEventHandler *>(this);
+    } else {
+      *ppv = nullptr;
+      return E_NOINTERFACE;
+    }
+    AddRef();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE Invoke(HRESULT res, ICoreWebView2Controller *controller) {
+    ICoreWebView2 *webview = nullptr;
+    if (SUCCEEDED(res) && controller && IsWindow(m_hwnd) &&
+        SUCCEEDED(controller->get_CoreWebView2(&webview)) && webview) {
+      controller->AddRef();
+      SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(controller));
+      RECT r;
+      GetClientRect(m_hwnd, &r);
+      controller->put_Bounds(r);
+      ::EventRegistrationToken token;
+      webview->add_WindowCloseRequested(this, &token);
+      m_args->put_NewWindow(webview);
+      m_args->put_Handled(TRUE);
+      webview->Release();
+      ShowWindow(m_hwnd, SW_SHOWNOACTIVATE);
+      // The controller was made while its window was hidden: it draws nothing until told.
+      controller->put_IsVisible(TRUE);
+    } else if (IsWindow(m_hwnd)) {
+      DestroyWindow(m_hwnd);
+    }
+    m_deferral->Complete();
+    m_deferral->Release();
+    m_deferral = nullptr;
+    m_args->Release();
+    m_args = nullptr;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2 * /*sender*/, IUnknown * /*args*/) {
+    if (IsWindow(m_hwnd)) PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+    return S_OK;
+  }
+
+private:
+  HWND m_hwnd;
+  ICoreWebView2NewWindowRequestedEventArgs *m_args;
+  ICoreWebView2Deferral *m_deferral;
+  std::atomic<ULONG> m_ref{1};
+};
+
+// Hosts the request when it targets the output window; returns whether it did.
+inline bool host(ICoreWebView2Environment *env, ICoreWebView2NewWindowRequestedEventArgs *args) {
+  if (!env) return false;
+  ICoreWebView2NewWindowRequestedEventArgs2 *args2 = nullptr;
+  if (FAILED(args->QueryInterface(IID_ICoreWebView2NewWindowRequestedEventArgs2,
+                                  reinterpret_cast<void **>(&args2))) || !args2) {
+    return false;
+  }
+  LPWSTR name = nullptr;
+  args2->get_Name(&name);
+  args2->Release();
+  bool ours = name && wcscmp(name, target_name) == 0;
+  CoTaskMemFree(name);
+  if (!ours) return false;
+  int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
+  ICoreWebView2WindowFeatures *features = nullptr;
+  if (SUCCEEDED(args->get_WindowFeatures(&features)) && features) {
+    BOOL has = FALSE;
+    UINT32 left = 0, top = 0;
+    if (SUCCEEDED(features->get_HasPosition(&has)) && has &&
+        SUCCEEDED(features->get_Left(&left)) && SUCCEEDED(features->get_Top(&top))) {
+      x = static_cast<int>(left);
+      y = static_cast<int>(top);
+    }
+    features->Release();
+  }
+  HWND hwnd = create_window(x, y);
+  if (!hwnd) return false;
+  ICoreWebView2Deferral *deferral = nullptr;
+  if (FAILED(args->GetDeferral(&deferral)) || !deferral) {
+    DestroyWindow(hwnd);
+    return false;
+  }
+  args->AddRef();
+  auto done = new controller_done(hwnd, args, deferral);
+  if (FAILED(env->CreateCoreWebView2Controller(hwnd, done))) {
+    done->Invoke(E_FAIL, nullptr);
+  }
+  done->Release();
+  return true;
+}
+} // namespace it3d_output
 
 class webview2_com_handler
     : public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
       public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
       public ICoreWebView2WebMessageReceivedEventHandler,
       public ICoreWebView2PermissionRequestedEventHandler,
-      public ICoreWebView2ProcessFailedEventHandler /* LOCAL-CHANGE (infinite-theater-3d) */ {
+      public ICoreWebView2ProcessFailedEventHandler /* LOCAL-CHANGE (infinite-theater-3d) */,
+      public ICoreWebView2NewWindowRequestedEventHandler /* LOCAL-CHANGE (infinite-theater-3d) */ {
   using webview2_com_handler_cb_t =
       std::function<void(ICoreWebView2Controller *, ICoreWebView2 *webview)>;
 
@@ -2868,7 +3069,8 @@ public:
         cast_if_equal_iid(riid, environment_completed, ppv) ||
         cast_if_equal_iid(riid, message_received, ppv) ||
         cast_if_equal_iid(riid, permission_requested, ppv) ||
-        cast_if_equal_iid(riid, process_failed, ppv)) { // LOCAL-CHANGE (infinite-theater-3d)
+        cast_if_equal_iid(riid, process_failed, ppv) ||          // LOCAL-CHANGE (infinite-theater-3d)
+        cast_if_equal_iid(riid, new_window_requested, ppv)) { // LOCAL-CHANGE (infinite-theater-3d)
       return S_OK;
     }
 
@@ -2876,6 +3078,11 @@ public:
   }
   HRESULT STDMETHODCALLTYPE Invoke(HRESULT res, ICoreWebView2Environment *env) {
     if (SUCCEEDED(res)) {
+      // LOCAL-CHANGE (infinite-theater-3d): kept for it3d_output (same environment required).
+      if (env && !m_env) {
+        env->AddRef();
+        m_env = env;
+      }
       res = env->CreateCoreWebView2Controller(m_window, this);
       if (SUCCEEDED(res)) {
         return S_OK;
@@ -2905,6 +3112,7 @@ public:
     webview->add_WebMessageReceived(this, &token);
     webview->add_PermissionRequested(this, &token);
     webview->add_ProcessFailed(this, &token); // LOCAL-CHANGE (infinite-theater-3d)
+    webview->add_NewWindowRequested(this, &token); // LOCAL-CHANGE (infinite-theater-3d)
 
     m_cb(controller, webview);
     return S_OK;
@@ -2952,6 +3160,13 @@ public:
       url.erase(hash);
     }
     sender->Navigate(url.c_str());
+    return S_OK;
+  }
+  // LOCAL-CHANGE (infinite-theater-3d): window.open(.., 'it3d-output') opens in the app's own
+  // output window (it3d_output); any other request keeps WebView2's default popup.
+  HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2 * /*sender*/,
+                                   ICoreWebView2NewWindowRequestedEventArgs *args) {
+    it3d_output::host(m_env, args);
     return S_OK;
   }
 
@@ -3010,6 +3225,17 @@ private:
   msg_cb_t m_msgCb;
   webview2_com_handler_cb_t m_cb;
   std::atomic<ULONG> m_ref_count{1};
+  ICoreWebView2Environment *m_env{}; // LOCAL-CHANGE (infinite-theater-3d): see it3d_output
+public:
+  // LOCAL-CHANGE (infinite-theater-3d): lets go of the kept environment when the window is
+  // destroyed, so the WebView2 browser process can exit (a new window then gets a new one).
+  void release_env() {
+    if (m_env) {
+      m_env->Release();
+      m_env = nullptr;
+    }
+  }
+private:
   std::function<HRESULT()> m_attempt_handler;
   unsigned int m_max_attempts = 5;
   unsigned int m_attempts = 0;
@@ -3231,6 +3457,15 @@ public:
   }
 
   virtual ~win32_edge_engine() {
+    // LOCAL-CHANGE (infinite-theater-3d): close the controller and release the kept environment,
+    // so the WebView2 browser process exits once this window is gone (a window made after it then
+    // starts a new browser process; see cmd/infinite-theater-3d/window_gpu_relaunch_windows.go).
+    if (m_controller) {
+      m_controller->Close();
+    }
+    if (m_com_handler) {
+      m_com_handler->release_env();
+    }
     if (m_com_handler) {
       m_com_handler->Release();
       m_com_handler = nullptr;

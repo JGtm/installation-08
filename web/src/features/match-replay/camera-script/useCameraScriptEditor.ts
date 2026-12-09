@@ -20,6 +20,7 @@ import {
   isFrozenAt,
   newCameraScript,
   newHold,
+  objectName,
   removeKey,
   removeHold as removeHoldModel,
   replaceKey,
@@ -48,10 +49,13 @@ import {
   useCameraScriptHost,
   useScriptPlayback,
 } from '../scene3d/cameraScriptStore'
-import { scriptClockOf, type CameraKey, type CameraScript } from '../scene3d/cameraScript3d'
+import { scriptClockOf, type CameraKey, type CameraScript, type PovMode } from '../scene3d/cameraScript3d'
+import { addPov, keysInside, removePov, retimePov, setPovMode, setPovPlayer, type PovOpResult } from '../scene3d/cameraScriptPovs'
 import type { Hold } from '../scene3d/hold3d'
 import type { CameraMode3d } from '../scene3d/replayScene3d'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
+import { formatClock, frameToMs } from '../../../lib/replay/replayLogic'
+import { applyEventShot } from './eventShot'
 
 const NAME_RE = /^[a-z0-9_-]{1,64}$/
 
@@ -93,6 +97,10 @@ export interface CameraScriptEditor {
   scriptPlaying: boolean
   /** There is a script, a host is registered, and the camera mode is free. */
   canCapture: boolean
+  /** The orbit camera is on a framed event and a script is open: ddEventShot can write its sweep. */
+  canEventShot: boolean
+  hasHost: boolean
+  scriptSaved: boolean
   confirmingDelete: boolean
   refresh: () => void
   open: (name: string) => Promise<void>
@@ -105,6 +113,8 @@ export interface CameraScriptEditor {
   /** Stops a script set on the camera, taking its script time into the cursor. */
   stop: () => void
   addKey: () => void
+  /** Writes a sweep around the framed event into the script (`eventShot`): three keys, a cut first. */
+  addEventShot: () => void
   goToKey: (i: number) => void
   setKeyFromCamera: (i: number) => void
   updateKey: (i: number, patch: Partial<Pick<CameraKey, 'ease' | 'fov' | 'roll' | 't'>>) => void
@@ -126,6 +136,21 @@ export interface CameraScriptEditor {
   setFreeze: (i: number, frozen: boolean) => void
   /** The script's clock has a rate-0 entry at the hold's `at`. */
   frozen: (i: number) => boolean
+  /** Starts adding a player segment at the playhead, on `xuid` (the followed player by
+   * default). When the span would cover keys, this only arms `pendingPov` and asks the panel to
+   * choose move/drop/cancel (`resolvePendingPov`); with no keys covered it adds immediately. */
+  requestAddPov: (xuid: string, mode: PovMode) => void
+  /** The pending add-segment choice ("N keys inside: move them out / drop them / cancel"), or
+   * null when there is none. */
+  pendingPov: { xuid: string; mode: PovMode; count: number } | null
+  /** Resolves `pendingPov`: 'move' or 'drop' adds the segment that way, 'cancel' clears it. */
+  resolvePendingPov: (choice: 'move' | 'drop' | 'cancel') => void
+  retimePov: (i: number, edge: 'from' | 'to', at: number) => void
+  setPovMode: (i: number, mode: PovMode) => void
+  setPovPlayer: (i: number, xuid: string) => void
+  removePov: (i: number) => void
+  /** The playhead in script ms, for a segment's "set to playhead" buttons. */
+  playheadMs: () => number
 }
 
 export function useCameraScriptEditor({
@@ -150,15 +175,17 @@ export function useCameraScriptEditor({
   const [cursorMs, setCursorMs] = useState(0)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [poses, setPoses] = useState<PoseSummary[]>([])
+  const [pendingPov, setPendingPov] = useState<{ at: number; xuid: string; mode: PovMode; count: number } | null>(null)
 
   const host = useCameraScriptHost()
   const playback = useScriptPlayback()
 
   const previewing = playback !== null && !playing
   const scriptPlaying = playback !== null && playing
-  const canCapture = script !== null && host !== null && cameraMode === 'free'
+  const canCapture = script !== null && host !== null && (cameraMode === 'free' || cameraMode === 'orbit')
+  const canEventShot = script !== null && host?.eventShot !== undefined && cameraMode === 'orbit'
   const dirty =
-    script === null ? false : savedCopy === null ? script.keys.length > 0 : isDirty(savedCopy, script)
+    script === null ? false : savedCopy === null ? script.keys.length > 0 || (script.povs?.length ?? 0) > 0 || script.version === 2 : isDirty(savedCopy, script)
 
   const refresh = useCallback((): void => {
     setLoading(true)
@@ -266,7 +293,7 @@ export function useCameraScriptEditor({
   const cancelDelete = useCallback((): void => setConfirmingDelete(false), [])
 
   const play = useCallback((): void => {
-    if (script === null || script.keys.length === 0) return
+    if (script === null || (script.keys.length === 0 && (script.povs?.length ?? 0) === 0)) return
     if (cameraMode !== 'free') setCameraMode('free')
     const length = scriptClockOf(script).lengthMs
     const from = cursorMs >= length ? 0 : cursorMs
@@ -278,8 +305,8 @@ export function useCameraScriptEditor({
 
   const addKey = useCallback((): void => {
     if (script === null) return
-    if (host === null || cameraMode !== 'free') {
-      setError('The camera must be in free flight to capture a key')
+    if (host === null || (cameraMode !== 'free' && cameraMode !== 'orbit')) {
+      setError('The camera must be on Free or Orbit to capture a key')
       return
     }
     const pb = scriptPlayback()
@@ -303,6 +330,25 @@ export function useCameraScriptEditor({
     setScript(res.script)
     if (fellBack) setNotice('Player not in the film here: key pinned to the world')
   }, [script, host, cameraMode, posAnchor, lookAnchor, fovMode, cursorMs, frameRef, doc, stop])
+
+  /** addEventShot writes the orbit's sweep around the event it is framed on into the script (`eventShot`). */
+  const addEventShot = useCallback((): void => {
+    if (script === null) return
+    const shot = host?.eventShot?.() ?? null
+    if (shot === null) {
+      setError('Frame an event first: the event finder with Frame on puts the orbit camera on it')
+      return
+    }
+    if (scriptPlayback() !== null) stop()
+    const res = applyEventShot(script, shot)
+    if (!res.ok) {
+      setError(res.error)
+      return
+    }
+    setScript(res.script)
+    setError(null)
+    setNotice(`Event shot: 3 keys around ${formatClock(shot.eventMs)}${shot.object ? ', riding ' + objectName(shot.object, (x) => x) : ''}`)
+  }, [script, host, stop])
 
   /** Applies a script edit (keys, holds, clock) through the model; an error goes to `error`,
    * and an edit made while a script is set on the camera is re-started on it at the same
@@ -458,6 +504,88 @@ export function useCameraScriptEditor({
     [script],
   )
 
+  /** playheadMs: the script ms the panel acts at right now (as `addKey` computes it), 0 without
+   * a script. Used by the segment rows' "set to playhead" buttons and by `requestAddPov`. */
+  const playheadMs = useCallback((): number => {
+    if (script === null) return 0
+    const pb = scriptPlayback()
+    return scriptTimeNow({ script, frame: frameRef.current, doc, cursorMs: pb !== null ? pb.sMs : cursorMs })
+  }, [script, frameRef, doc, cursorMs])
+
+  const requestAddPov = useCallback(
+    (xuid: string, mode: PovMode): void => {
+      if (script === null) return
+      if (scriptPlayback() !== null) stop()
+      const at = playheadMs()
+      const filmEndMs = frameToMs(doc.frameCount, doc)
+      const nextPovStart = script.povs?.find((p) => p.from >= at)?.from
+      const to = Math.min(nextPovStart ?? Infinity, at + 5000, filmEndMs)
+      const count = keysInside(script, at, to)
+      if (count > 0) {
+        setPendingPov({ at, xuid, mode, count })
+        return
+      }
+      const res = addPov(script, at, xuid, mode, { filmEndMs })
+      if (!res.ok) {
+        setError(res.error)
+        return
+      }
+      setScript(res.script)
+      setError(null)
+    },
+    [script, doc, stop, playheadMs],
+  )
+
+  const resolvePendingPov = useCallback(
+    (choice: 'move' | 'drop' | 'cancel'): void => {
+      const pending = pendingPov
+      if (pending === null) return
+      setPendingPov(null)
+      if (choice === 'cancel' || script === null) return
+      const filmEndMs = frameToMs(doc.frameCount, doc)
+      const res: PovOpResult = addPov(script, pending.at, pending.xuid, pending.mode, { keysInside: choice, filmEndMs })
+      if (!res.ok) {
+        setError(res.error)
+        return
+      }
+      setScript(res.script)
+      setError(null)
+    },
+    [pendingPov, script, doc],
+  )
+
+  const retimePovAction = useCallback(
+    (i: number, edge: 'from' | 'to', at: number): void => {
+      if (script === null) return
+      applyScriptChange(retimePov(script, i, edge, at))
+    },
+    [script, applyScriptChange],
+  )
+
+  const setPovModeAction = useCallback(
+    (i: number, mode: PovMode): void => {
+      if (script === null) return
+      applyScriptChange(setPovMode(script, i, mode))
+    },
+    [script, applyScriptChange],
+  )
+
+  const setPovPlayerAction = useCallback(
+    (i: number, xuid: string): void => {
+      if (script === null) return
+      applyScriptChange(setPovPlayer(script, i, xuid))
+    },
+    [script, applyScriptChange],
+  )
+
+  const removePovAction = useCallback(
+    (i: number): void => {
+      if (script === null) return
+      applyScriptChange(removePov(script, i))
+    },
+    [script, applyScriptChange],
+  )
+
   // When the page stops playing with the script still set (a pause, or the loop reaching the
   // script's end), the cursor takes the script time it stopped at: its length at the end.
   const wasPlaying = useRef(playing)
@@ -485,6 +613,9 @@ export function useCameraScriptEditor({
     previewing,
     scriptPlaying,
     canCapture,
+    canEventShot,
+    hasHost: host !== null,
+    scriptSaved: savedCopy !== null,
     confirmingDelete,
     refresh,
     open,
@@ -495,6 +626,7 @@ export function useCameraScriptEditor({
     play,
     stop,
     addKey,
+    addEventShot,
     goToKey,
     setKeyFromCamera,
     updateKey: updateKeyAction,
@@ -507,5 +639,13 @@ export function useCameraScriptEditor({
     faceCamera,
     setFreeze,
     frozen,
+    requestAddPov,
+    pendingPov: pendingPov === null ? null : { xuid: pendingPov.xuid, mode: pendingPov.mode, count: pendingPov.count },
+    resolvePendingPov,
+    retimePov: retimePovAction,
+    setPovMode: setPovModeAction,
+    setPovPlayer: setPovPlayerAction,
+    removePov: removePovAction,
+    playheadMs,
   }
 }

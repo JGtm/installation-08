@@ -26,9 +26,28 @@ export interface ObjectGlowSpec {
  * The inputs a placed object's type sets, by Forge object type (unsigned) then input StringID.
  * The equipment pad (Forge type e42158df) places the pad device whose function exports 4a2c3a6a
  * with no import and a default of 1: the input never moves, so the pad stays at its mapping's end.
+ * The grenade dispenser (Forge type adeee6d8) places device `mach` f6ff874b, which exports the same
+ * input the same way (no import, default 1), and its lit materials e3d7a05b and 876b85dc map it
+ * (pinned by `internal/weapons/pad_device_gamefiles_test.go`). The weapon rack (Forge type
+ * 6253cfc0) places, through its kit `foki` 2497072f, device `mach` 600ee7cb, which exports the
+ * same input the same way (no import, default 1, read on the installed game 2026-11-25); its bar's
+ * lit material is the dispenser rim's own 876b85dc, so it takes that mapping's blue end too.
+ * The power weapon pad (Forge type 5f379533, kit `foki` 08bdb1d1, device `mach` fca8a400) and the
+ * power-up pad (Forge type 5e86d110, device `mach` 418ec009) export the same input the same way
+ * (functions[0], no import, default 1; libtool `tag fca8a400` / `tag 418ec009`, 2026-12-05). The
+ * power pad's ring sections draw 876b85dc and 811b3953 (`mode` 3269c62f), whose still color is the
+ * mapping's dark red input-0 end: left undriven, the pad drew a red ring the game never shows
+ * (Solitude eb7f2f94 at 76.5 s, the Shock Rifle pad after the knock).
+ * In the game the input follows the pad's state (red while taken and not refilling, a yellow
+ * progress ring while it refills, blue while the item is there, Jordan's account); that state is
+ * not decoded, so a pad shows the device's default, the blue "available" end.
  */
 export const OBJECT_INPUTS: ReadonlyMap<number, ReadonlyMap<number, number>> = new Map([
   [0xe42158df, new Map([[0x4a2c3a6a, 1]])],
+  [0xadeee6d8, new Map([[0x4a2c3a6a, 1]])],
+  [0x6253cfc0, new Map([[0x4a2c3a6a, 1]])],
+  [0x5f379533, new Map([[0x4a2c3a6a, 1]])],
+  [0x5e86d110, new Map([[0x4a2c3a6a, 1]])],
 ])
 
 function bytesOf(d: string | number[]): Uint8Array | null {
@@ -96,19 +115,37 @@ const BOX_SLACK = 0.05
  * world box center in three axes; null when no driving object holds it.
  */
 export function objectInputsAt(objects: unknown, center: THREE.Vector3): ReadonlyMap<number, number> | null {
+  const o = drivingObjectAt(objects, center)
+  return o ? OBJECT_INPUTS.get(o.type >>> 0)! : null
+}
+
+/** drivingObjectAt: the placed driving object (`OBJECT_INPUTS`) whose box holds `center` (three axes), null without one. */
+function drivingObjectAt(objects: unknown, center: THREE.Vector3): PlacedObject | null {
   if (!Array.isArray(objects)) return null
   // three axes (x, y up, z) to game axes (x, -z, y up).
   const [x, y, z] = [center.x, -center.z, center.y]
   for (const o of objects as PlacedObject[]) {
-    const inputs = OBJECT_INPUTS.get(o.type >>> 0)
-    if (!inputs || !Array.isArray(o.min) || !Array.isArray(o.max)) continue
+    if (!OBJECT_INPUTS.has(o.type >>> 0) || !Array.isArray(o.min) || !Array.isArray(o.max)) continue
     if (x < o.min[0] - BOX_SLACK || x > o.max[0] + BOX_SLACK) continue
     if (y < o.min[1] - BOX_SLACK || y > o.max[1] + BOX_SLACK) continue
     if (z < o.min[2] - BOX_SLACK || z > o.max[2] + BOX_SLACK) continue
-    return inputs
+    return o
   }
   return null
 }
+
+/**
+ * The Forge types whose `emissive_on` (input 4a2c3a6a) the item-placement scripts rewrite with the
+ * pad's state at run time (infinite-library forge-objects.md "The empty power weapon pad's ring",
+ * CONFIRMED: `SetStatusBarColor`, hsc* 376ec817 0x25fa): the power weapon pad. Its surfaces get a
+ * material copy of their own per placed object, marked with STATE_GLOW_KEY (the gradient specs), so
+ * `forgeProps3d` can drive each pad's light from its own state.
+ */
+export const STATE_DRIVEN_TYPES: ReadonlySet<number> = new Set([0x5f379533])
+
+/** The mesh userData key holding a state-driven surface's color mappings (`ObjectGlowSpec[]`). */
+export const STATE_GLOW_KEY = 'levelupStateGlow'
+
 
 /**
  * drivenColor: the light color a material takes under `inputs`, null when none of its mappings
@@ -145,14 +182,20 @@ export function objectDrivenSources(scene: THREE.Object3D): (mesh: THREE.Mesh, s
     }
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
     box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld).getCenter(center)
-    const inputs = objectInputsAt(objects, center)
+    const object = drivingObjectAt(objects, center)
+    const inputs = object && OBJECT_INPUTS.get(object.type >>> 0)!
     const color = inputs && drivenColor(specs, inputs)
     if (!color) return source
-    const key = `${source.uuid}|${color.map((v) => v.toFixed(5)).join(',')}`
+    // A state-driven pad's surfaces get a copy per placed object: each pad's light follows its own state.
+    const own = STATE_DRIVEN_TYPES.has(object!.type >>> 0)
+    if (own) mesh.userData[STATE_GLOW_KEY] = specs
+    const key = `${source.uuid}|${color.map((v) => v.toFixed(5)).join(',')}${own ? `|${object!.min.join(',')}` : ''}`
     let copy = copies.get(key)
     if (!copy) {
       copy = source.clone()
       copy.emissive.setRGB(color[0], color[1], color[2], THREE.LinearSRGBColorSpace)
+      // Its view material is its own too (mapModel keys a lit material by this source).
+      if (own) copy.userData[STATE_GLOW_KEY] = true
       copies.set(key, copy)
     }
     return copy

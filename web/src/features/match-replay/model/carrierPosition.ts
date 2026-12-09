@@ -119,7 +119,12 @@ export function buildCarrierPosAt(doc: ReplayDocumentReady): PlayerPosAt {
   return (xuid, frame) => positionOfCarrierAt(embarkedAt, bipedAt, xuid, frame)
 }
 
-/** useCarrierPosAt — the same rereading, memoized for the layer hooks. */
+/**
+ * useCarrierPosAt — the same rereading, memoized for the layer hooks. Keyed on the exact fields it
+ * reads (the lives, the vehicles' rides and samples, the frame interval), never on `doc`: a live
+ * update that moved neither keeps the same function, and the layers memoized on it hold.
+ */
 export function useCarrierPosAt(doc: ReplayDocumentReady): PlayerPosAt {
-  return useMemo(() => buildCarrierPosAt(doc), [doc])
+  const { tracks, vehicles, frameIntervalMs } = doc
+  return useMemo(() => buildCarrierPosAt(doc), [tracks, vehicles, frameIntervalMs]) // eslint-disable-line react-hooks/exhaustive-deps
 }

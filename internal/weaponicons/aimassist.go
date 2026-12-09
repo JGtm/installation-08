@@ -40,7 +40,14 @@ type AimAssist struct {
 	Magnifications []float64
 	// ScalesWithZoom is false when the tag sets "do not scale for magnification".
 	ScalesWithZoom bool
+	// AutoaimAngle is the unscoped autoaim angle's Base Value (radians): the cone the hip reticle's
+	// aim-assist ring and hit tick are sized from (reticle_screens.go).
+	AutoaimAngle float64
 }
+
+// autoaimAngleBefore: the autoaim angle's Base Value sits this many bytes before the autoaim
+// range's, in the same inline im assist struct (the live tag: 0xa44 and 0xa5c on every weap).
+const autoaimAngleBefore = 24
 
 // Names of the root fields read (keys of weapRootFields, weaplayout.go).
 const (
@@ -192,6 +199,13 @@ func readAimFields(tag []byte, at func(string, int) (int, error)) (AimAssist, er
 		return AimAssist{}, fmt.Errorf("autoaim range %g outside its bounds [%g, %g]", r, lo, hi)
 	}
 	out := AimAssist{AutoaimRange: r, ScalesWithZoom: tag[offs[2]]&flagNoMagnificationScale == 0}
+	if o := offs[0] - autoaimAngleBefore; o >= 0 {
+		a := f32(o)
+		if math.IsNaN(a) || a < 0 || a > math.Pi/2 {
+			return AimAssist{}, fmt.Errorf("autoaim angle %g out of range (layout moved)", a)
+		}
+		out.AutoaimAngle = a
+	}
 	mags, err := zoomMagnifications(int(binary.LittleEndian.Uint16(tag[offs[3]:])), f32(offs[4]), f32(offs[4]+4))
 	if err != nil {
 		return AimAssist{}, err

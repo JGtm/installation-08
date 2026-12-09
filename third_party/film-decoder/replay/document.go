@@ -204,16 +204,27 @@ type ReplayDocument struct {
 	Translocations []Translocation `json:"translocations,omitempty"`
 	// Knockbacks : les POUSSÉES d'équipement lues dans le film (cf. document_knockbacks.go).
 	Knockbacks []Knockback `json:"knockbacks,omitempty"`
+	// ObjectKnockbacks: the pushes of objects that are not players (vehicles, grenades, projectiles),
+	// each 105 with no 104 after it (document_knockbacks.go). LOCAL-CHANGE (infinite-theater-3d, schema 146).
+	ObjectKnockbacks []ObjectKnockback `json:"objectKnockbacks,omitempty"`
+	// Pings : les PINGS (`PlayerCalloutRequest`, genre 120 de la vue A) publiés RAW (LOCAL-CHANGE
+	// infinite-theater-3d) ; ce que ce calque ne tranche pas, et que le client ne doit pas supposer,
+	// est dit en tête de document_pings.go. Absent si le film n'écrit aucun ping (`coverage.pings`).
+	Pings []Ping `json:"pings,omitempty"`
 	// DrawnWeapons, Damages, KillCauses : les ACTIONS DU JOUEUR (schema 107, document_actions_joueur.go).
 	DrawnWeapons []DrawnWeapon `json:"drawnWeapons,omitempty"`
 	Damages      []Damage      `json:"damages,omitempty"`
 	KillCauses   []KillCause   `json:"killCauses,omitempty"`
+	// LOCAL-CHANGE (infinite-theater-3d): EntityDamages, the damage events on an entity without a
+	// published life track (vehicle, object), which `damages` does not carry (document_actions_joueur.go).
+	EntityDamages []EntityDamage `json:"entityDamages,omitempty"`
 	// Actions : les GESTES du joueur, rechargement, lancer amorce, coup (schema 108, document_gestes.go).
 	Actions []PlayerAction `json:"actions,omitempty"`
 	// CarriedEquipment et RiftPoses : l'ÉQUIPEMENT PORTÉ (énergie, usages restants, activations) et les
 	// POSES de faille du translocateur (cf. document_equipement_porte.go).
 	CarriedEquipment []CarriedEquipment `json:"carriedEquipment,omitempty"`
 	RiftPoses        []RiftPose         `json:"riftPoses,omitempty"`
+	GrenadeItems     []GrenadeItem      `json:"grenadeItems,omitempty"` // LOCAL-CHANGE (infinite-theater-3d): grenade_items.go
 	// AbilityImpulses est la liste des IMPULSIONS DE CAPACITÉ (cf.
 	// document_ability_impulses.go) : qui, à quelle frame, et de quel ÉQUIPEMENT — l'usage
 	// MESURÉ du propulseur, daté par le corps `tag == 1` des composants i57/i59 (le même dont
@@ -285,6 +296,8 @@ type ReplayDocument struct {
 	// never reappeared. Not pads: the server promotes the ones a map pad or spawn point confirms
 	// into WeaponPads, and serves none of them as candidates.
 	PadCandidates []WeaponPad `json:"padCandidates,omitempty"`
+	// PadCandidatePicks (LOCAL-CHANGE (infinite-theater-3d)): PadCandidates' dated occupations, served in PadPickups.
+	PadCandidatePicks []PadPickup `json:"padCandidatePicks,omitempty"`
 	// Grenades est la liste des LANCERS de grenade rattachés à un slot (cf. grenades.go).
 	// Contrairement aux tirs, chaque lancer porte son auteur DANS le film — il n'est pas
 	// deviné. Ce n'est pas l'inventaire de grenades (c'est i22, non résolu) : c'est

@@ -53,7 +53,7 @@ func TestHudFileNamesIncludeShieldScreenArt(t *testing.T) {
 	for _, n := range HudFileNames() {
 		names[n] = true
 	}
-	for _, want := range []string{"ShieldGlow", "ShieldBurst", "HealthBar"} {
+	for _, want := range []string{"ShieldGlow", "ShieldBurst", "HealthBar", "ReticleKillBurst"} {
 		if !names[want] {
 			t.Errorf("HudFileNames lacks %s", want)
 		}

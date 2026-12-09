@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,21 +103,21 @@ func TestWeaponModelKeyOf(t *testing.T) {
 }
 
 // TestWeaponModelRoute_PrioritizesMissingKey — a GET for a weapon model the library has not
-// built yet moves that key to the front of the weapons job's dispatch order (Runner.
-// Prioritize), read back here through PriorityFromContext at the job's own start.
+// built yet moves that key to the front of the weapons jobs' dispatch order (Runner.
+// Prioritize), on JobWeapons (the ranked setup build) and JobWeaponsFull (the rest of the
+// catalog) alike, read back here through PriorityFromContext at each job's own start.
 func TestWeaponModelRoute_PrioritizesMissingKey(t *testing.T) {
 	root, err := store.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
-	var seenPriority []string
+	seenPriority := map[string][]string{}
 	jobs, err := meshjobs.New(func(ctx context.Context, module, game, out string) (meshjobs.BuildResult, error) {
 		mu.Lock()
-		seenPriority = meshjobs.PriorityFromContext(ctx)
+		seenPriority[module] = append([]string(nil), meshjobs.PriorityFromContext(ctx)...)
 		mu.Unlock()
-		<-ctx.Done()
-		return meshjobs.BuildResult{}, ctx.Err()
+		return meshjobs.BuildResult{}, nil
 	}, "", func(string) bool { return false })
 	if err != nil {
 		t.Fatal(err)
@@ -131,14 +132,17 @@ func TestWeaponModelRoute_PrioritizesMissingKey(t *testing.T) {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
 	jobs.Enqueue(meshjobs.JobWeapons)
+	jobs.Enqueue(meshjobs.JobWeaponsFull)
 	deadline := time.Now().Add(2 * time.Second)
-	for func() bool { mu.Lock(); defer mu.Unlock(); return seenPriority == nil }() && time.Now().Before(deadline) {
+	for func() bool { mu.Lock(); defer mu.Unlock(); return len(seenPriority) != 2 }() && time.Now().Before(deadline) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seenPriority) != 1 || seenPriority[0] != "2b1824d5" {
-		t.Fatalf("priority seen by the build = %v, want [2b1824d5]", seenPriority)
+	for _, module := range []string{meshjobs.JobWeapons, meshjobs.JobWeaponsFull} {
+		if p := seenPriority[module]; len(p) != 1 || p[0] != "2b1824d5" {
+			t.Fatalf("priority seen by %s = %v, want [2b1824d5]", module, p)
+		}
 	}
 }
 
@@ -336,5 +340,39 @@ func TestWeaponStateTransitions(t *testing.T) {
 	body := waitMeshReady(t, h, "/api/weapons/state")
 	if !strings.Contains(body, `"weapons"`) {
 		t.Fatalf("ready state missing key: %s", body)
+	}
+}
+
+func TestVehicleRouteFallback(t *testing.T) {
+	root := meshTestStore(t)
+	dir := filepath.Join(root.Dir(), "vehicles")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fe32c0f4.glb"), []byte("vehicle"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	h := serverHandlers{root: root}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/weapons/{file}", h.handleWeaponModel)
+	get := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/weapons/fe32c0f4.glb", nil)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	if w := get(); w.Code != 200 || w.Body.String() != "vehicle" {
+		t.Fatalf("fallback: %d %q", w.Code, w.Body.String())
+	}
+	dir = filepath.Join(root.Dir(), "weapons")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fe32c0f4.glb"), []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// The vehicle library wins over a stale copy in the weapons folder (ae21186f).
+	if w := get(); w.Code != 200 || w.Body.String() != "vehicle" {
+		t.Fatalf("precedence: %d %q, want the vehicle library's file", w.Code, w.Body.String())
 	}
 }

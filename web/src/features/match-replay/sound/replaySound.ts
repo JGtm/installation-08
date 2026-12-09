@@ -176,6 +176,7 @@ import { padSpawnSoundEvents } from './padSpawnSound'
 import { weaponChangeSoundEvents } from './weaponChangeSound'
 import { equipmentChangeSoundEvents } from './equipmentChangeSound'
 import { abilityImpulseSoundEvents } from './abilityImpulseSound'
+import { burstFollowerShots } from './burstRecordingSound'
 import { KNOCKBACK_SOUND_STEM, knockbackSoundEvents, type RepulsorKillSound } from './knockbackSound'
 import { translocationSoundEvents } from './translocationSound'
 import { riftPoseSoundEvents } from './riftPoseSound'
@@ -184,12 +185,16 @@ import { announcerSoundEvents, type AnnouncerTrackInput } from './announcerSound
 import { skullSoundEvents } from './skullSound'
 import { zoneSoundEvents } from './zoneSound'
 import { fireBurstSoundEvents, OTHER_SHOOTER_GAIN_DB } from './fireBurstSound'
-import { frameToMs } from '../../../lib/replay/replayLogic'
+import { frameToMs, msToFrames } from '../../../lib/replay/replayLogic'
+import { magazineAtReload } from '../model/reloadMagazine'
+import { reloadReadings, type ReloadReading } from '../model/reloadStarts'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { soundEvent, type ReplaySoundEvent } from './replaySoundVariants'
 import { vehicleDestructionSound } from './vehicleDestructionSound'
+import { vehiclePositionAt } from '../model/vehiclesLayer'
 import { vehicleShotSoundStem } from '../model/vehicleWeaponRegistry'
-import { buildLivesBySlot, lifeOfSlotAt, soundPositionOfSlot } from '../model/livesPosition'
+import { buildLivesBySlot, lifeOfSlotAt, soundPositionOfSlot, type PlayerPosAt } from '../model/livesPosition'
+import { buildCarrierPosAt } from '../model/carrierPosition'
 
 export { pickVariantStem, SOUND_VARIANTS, stemsOf, type ReplaySoundEvent } from './replaySoundVariants'
 export { OBJECTIVE_SOUND_STEMS, objectiveSoundStem, type ObjectiveSide } from './objectiveSound'
@@ -201,7 +206,7 @@ export { EQUIPMENT_PICKUP_SOUND_STEM, equipmentChangeSoundEvents } from './equip
 export { ABILITY_IMPULSE_SOUND_STEMS, abilityImpulseSoundEvents } from './abilityImpulseSound'
 export { KNOCKBACK_SOUND_STEM, knockbackSoundEvents } from './knockbackSound'
 export { TRANSLOCATION_SOUND_STEM, translocationSoundEvents } from './translocationSound'
-export { RIFT_POSE_SOUND_STEM, RIFT_POSE_HIT_OFFSET_MS, riftPoseSoundEvents } from './riftPoseSound'
+export { RIFT_POSE_HIT_OFFSET_MS, riftPoseSoundEvents } from './riftPoseSound'
 export {
   CARRIED_END_SOUND_STEMS,
   CARRIED_USE_SOUND_STEMS,
@@ -582,8 +587,13 @@ export function buildSoundTimeline(
   // Absent (old calls, availability measurement), the announcer stays silent: the replay does
   // not guess a language.
   announcer?: AnnouncerTrackInput,
+  // A LIVE MATCH's shot loop, built per shot (`shotSoundEventsLive`, for this doc and followed
+  // player): its sorted events are merged ahead of the rest's at equal times, as the whole
+  // build's stable sort orders them (the shot loop is pushed first).
+  shotRun?: { sorted: readonly ReplaySoundEvent[] },
 ): ReplaySoundEvent[] {
   const out: ReplaySoundEvent[] = []
+  let sortedShots: readonly ReplaySoundEvent[] | null = null
   // THE FOLLOWED PLAYER (from the announcer's own input, the only part of the track that already
   // carries it): his own shots stay WITHOUT A PLACE — full, centered, the audio perspective
   // follows the life, not the camera (`soundPositionOfSlot`) — and every other shooter's carries
@@ -591,12 +601,18 @@ export function buildSoundTimeline(
   const followed = announcer?.followed ?? null
   const shotLives = buildLivesBySlot(doc.tracks)
   if (categories.weapon) {
-    for (const s of doc.shots) {
-      const stem = shotSoundStem(doc, s)
-      if (!stem) continue
-      const own = followed !== null && lifeOfSlotAt(shotLives, s.slot, s.t)?.xuid === followed
-      const ev = soundEvent(frameToMs(s.t, doc), stem, own ? undefined : { x: s.x, y: s.y })
-      out.push(own ? ev : { ...ev, gainDb: OTHER_SHOOTER_GAIN_DB })
+    // A weapon whose recording is the WHOLE burst (BR75, Pulse Carbine) sounds once per pull, on
+    // its first record: the others of the pull stay silent (`burstRecordingSound.ts`).
+    // A live match hands the shot loop's events already built and sorted (`shotSoundEventsLive`).
+    if (shotRun) {
+      sortedShots = shotRun.sorted
+    } else {
+      const followers = burstFollowerShots(doc.shots, (w) => (w ? doc.weaponLabels?.[w]?.key : undefined))
+      for (const [i, s] of doc.shots.entries()) {
+        if (followers.has(i)) continue
+        const ev = shotSoundEventOf(doc, shotLives, followed, s)
+        if (ev) out.push(ev)
+      }
     }
     // THE CONTINUOUS SHOT (schema 71, lot M4b): each burst holds its loop, or replays its shot
     // at the rate of the weapon, and ends on the tail shot. Doctrine: `fireBurstSound.ts`.
@@ -605,15 +621,21 @@ export function buildSoundTimeline(
     // deduce — that is the channel that replaced the rule "at the first shot" removed the same
     // day. Doctrine, sounds and choice of `swapped`: `weaponChangeSound.ts`.
     out.push(...weaponChangeSoundEvents(doc, followed))
-    // The DESTRUCTION of a vehicle (schema 30, lot of 2026-09-05): the SAME signal as
-    // the visual effect — `end === VEHICLE_END_DESTROYED` AND `tEnd` published, nothing else.
-    // INERT TODAY: every existing artifact publishes `end: "unknown"`, therefore zero
-    // events — the sound is ready, it does not invent the measurement. A one-shot sound effect,
-    // category WEAPONS of the drawer (like the coils), never the engine bus. Doctrine,
-    // deduplicated sets of sounds and join family -> set: `vehicleDestructionSound.ts`.
+    // The DESTRUCTION of a vehicle (schema 30, lot of 2026-09-05, from the game itself since
+    // 2026-12-07): the SAME signal as the visual effect — `end === VEHICLE_END_DESTROYED` AND
+    // `tEnd` published, nothing else. The film gives it (measured 2026-11-21 on three BTB films:
+    // 29 of 54, 6 of 25 and 66 of 101 published lives destroyed, every one matched to a vehicle
+    // death). PLACED where the vehicle is at its destruction (its last held position), as a
+    // MARKER (`vehicleDestroyed: true`): `useSoundTimeline.ts`'s `withGameVehicleDestruction`
+    // expands it into the game's own layered explosion once the extracted manifest is loaded
+    // (doctrine, the family -> effect join: `vehicleDestructionSound.ts`).
     for (const v of doc.vehicles) {
       const boom = vehicleDestructionSound(v)
-      if (boom) out.push(soundEvent(frameToMs(boom.frame, doc), boom.stem))
+      if (boom) {
+        const ev = soundEvent(frameToMs(boom.frame, doc), boom.family, vehiclePositionAt(v, boom.frame) ?? undefined)
+        ev.vehicleDestroyed = true
+        out.push(ev)
+      }
     }
   }
   // The explosions scheduled BY A KILL, kept in passing: they are the ones that
@@ -622,12 +644,23 @@ export function buildSoundTimeline(
   // The repulsor kills scheduled: the push of the same moment is not replayed (knockbackSound.ts).
   const repulsorKills: RepulsorKillSound[] = []
   if (kills.length > 0 && doc.tracks.length > 0) {
+    let posAt: PlayerPosAt | null = null
     for (const k of kills) {
       const snd = killSound(k)
       if (!snd || !categories[snd.category]) continue
       const ev = soundEvent(k.replayMs, snd.stem)
       out.push(ev)
-      if (snd.category === 'grenade') killExplosions.push(ev)
+      if (snd.category === 'grenade') {
+        // A grenade kill's blast needs a place: its layers are distance bands (events.json 23),
+        // and a positionless blast plays every band, the close crackle included, for everyone.
+        // `grenadeSoundEvents` moves it to its flight end's position when the two pair; until
+        // then (and when no flight end pairs) it sounds at the VICTIM at the kill time. INFERRED:
+        // the victim of a grenade kill stood inside its blast; the kill carries no blast position.
+        posAt ??= buildCarrierPosAt(doc)
+        const at = k.victimXuid ? posAt(k.victimXuid, msToFrames(k.replayMs, doc)) : null
+        if (at) ev.at = { x: at.x, y: at.y }
+        killExplosions.push(ev)
+      }
       if (snd.stem === KNOCKBACK_SOUND_STEM) repulsorKills.push({ ms: ev.ms, xuid: k.xuid })
     }
   }
@@ -730,5 +763,52 @@ export function buildSoundTimeline(
   if (categories.announcer && announcer) {
     out.push(...announcerSoundEvents({ doc, sideOfXuid, allyTeam, ...announcer }, announcer.locale))
   }
-  return out.sort((a, b) => a.ms - b.ms)
+  out.sort((a, b) => a.ms - b.ms)
+  return sortedShots ? mergeSoundEvents(sortedShots, out) : out
+}
+
+/** The shot loop's event of one published shot (not a burst follower), or null when it has no sound. */
+export function shotSoundEventOf(
+  doc: ReplayDocumentReady,
+  shotLives: ReturnType<typeof buildLivesBySlot>,
+  followed: string | null,
+  s: ReplayDocumentReady['shots'][number],
+): ReplaySoundEvent | null {
+  const stem = shotSoundStem(doc, s)
+  if (!stem) return null
+  const own = followed !== null && lifeOfSlotAt(shotLives, s.slot, s.t)?.xuid === followed
+  const ev = soundEvent(frameToMs(s.t, doc), stem, own ? undefined : { x: s.x, y: s.y })
+  // The film marks this shot a held charge's release (`Shot.charged`, shot_charge.go):
+  // `withGameShots` (gameShotSound.ts) then picks the weapon's charged shot sound over its
+  // normal one. LOCAL-CHANGE (infinite-theater-3d, fix/charged-shot): the single place this flag
+  // is set, from `s.charged` -- `fix/pp-sound-wire`'s `charged` field existed with nothing to set it.
+  const chargedEv = s.charged ? { ...ev, charged: true as const } : ev
+  // The own shot has no place but still plays in the shooter's acoustic space (`acousticSpace.ts`).
+  if (!own) return { ...chargedEv, gainDb: OTHER_SHOOTER_GAIN_DB }
+  // Its first-person low-ammo layer follows the rounds left after it (`gameShotSound.ts`'s
+  // clipcountGain), from the same reading the reload's empty clip uses (`magazineAtReload`).
+  let readings = reloadsOfDoc.get(doc)
+  if (!readings) reloadsOfDoc.set(doc, (readings = reloadReadings(doc)))
+  const mag = magazineAtReload(doc, s.slot, ev.ms, readings.get(s.slot)?.starts ?? [])
+  const ownEv: ReplaySoundEvent = { ...chargedEv, spaceAt: { x: s.x, y: s.y } }
+  if (mag !== null) ownEv.mag = mag
+  return ownEv
+}
+
+/** Each document's reload starts by slot, read once (`reloadReadings`). */
+const reloadsOfDoc = new WeakMap<ReplayDocumentReady, Map<number, ReloadReading>>()
+
+/**
+ * mergeSoundEvents — two time-sorted lists as one, `a`'s events ahead of `b`'s at equal times:
+ * exactly the stable sort of `[...a, ...b]`.
+ */
+export function mergeSoundEvents(a: readonly ReplaySoundEvent[], b: readonly ReplaySoundEvent[]): ReplaySoundEvent[] {
+  const out: ReplaySoundEvent[] = new Array(a.length + b.length)
+  let i = 0
+  let j = 0
+  let k = 0
+  while (i < a.length && j < b.length) out[k++] = b[j].ms < a[i].ms ? b[j++] : a[i++]
+  while (i < a.length) out[k++] = a[i++]
+  while (j < b.length) out[k++] = b[j++]
+  return out
 }

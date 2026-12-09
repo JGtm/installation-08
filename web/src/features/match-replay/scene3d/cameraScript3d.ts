@@ -55,7 +55,26 @@ export interface PlayerPoint {
   /** Document ms, 0 to 2000: the feet are a centered Gaussian average over ±smooth (default 250, 0 = raw). */
   smooth?: number
 }
-export type ScriptPoint = WorldPoint | PlayerPoint
+/**
+ * A moving object of the film a camera can turn around (the orbit camera, an `object` point): a
+ * player, a projectile's flight (a thrown grenade or a fired round, `projectiles[index]`: on its
+ * thrower `by` before launch, along its flight, at its detonation after), the Oddball, a team's
+ * flag, the bomb, or a vehicle (`vehicles[index]`).
+ */
+export type SceneObject =
+  | { kind: 'player'; xuid: string }
+  | { kind: 'projectile'; index: number; by?: string }
+  | { kind: 'ball' }
+  | { kind: 'flag'; team: number }
+  | { kind: 'bomb' }
+  | { kind: 'vehicle'; index: number }
+/** An object's center at the time drawn (`ScriptSubjects.objectAt`), plus `offset` (game axes). */
+export interface ObjectPoint {
+  at: 'object'
+  object: SceneObject
+  offset?: ScriptVec3
+}
+export type ScriptPoint = WorldPoint | PlayerPoint | ObjectPoint
 
 export interface ClockRate {
   s: number
@@ -106,8 +125,12 @@ export interface CameraShake {
   decay: number
   freq?: number
 }
+export type PovMode = 'fp' | 'tp'
+export interface CameraPov { from: number; to: number; xuid: string; mode: PovMode }
+
 export interface CameraScript {
-  version: 1
+  version: 1 | 2
+  povs?: CameraPov[]
   matchId: string
   name: string
   keys: CameraKey[]
@@ -141,6 +164,8 @@ export interface CameraScript {
 export type ShockLook = 'beam' | 'arc' | 'game'
 export const SHOCK_LOOKS: readonly ShockLook[] = ['beam', 'arc', 'game']
 
+export const CAMERA_SCRIPT_POV_MIN_MS = 1000
+export const CAMERA_SCRIPT_POVS_MAX = 256
 export const CAMERA_SCRIPT_MAX_KEYS = 512
 export const CAMERA_SCRIPT_FOV_MIN = 10
 export const CAMERA_SCRIPT_FOV_MAX = 150
@@ -222,7 +247,35 @@ function parsePoint(raw: unknown): { point: ScriptPoint } | { error: string } {
     }
     return { point: out }
   }
-  return { error: "at must be 'world' or 'player'" }
+  if (p.at === 'object') {
+    const object = parseSceneObject(p.object)
+    if (object === null) return { error: 'object must be a player, projectile, ball, flag, bomb or vehicle' }
+    const out: ObjectPoint = { at: 'object', object }
+    if (p.offset !== undefined) {
+      if (!isVec3(p.offset)) return { error: 'offset must be 3 finite numbers' }
+      out.offset = [p.offset[0], p.offset[1], p.offset[2]]
+    }
+    return { point: out }
+  }
+  return { error: "at must be 'world', 'player' or 'object'" }
+}
+
+/** parseSceneObject: a clean copy of a raw `SceneObject`, null when it is not one. */
+export function parseSceneObject(raw: unknown): SceneObject | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const o = raw as Record<string, unknown>
+  const index = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0
+  switch (o.kind) {
+    case 'player': return typeof o.xuid === 'string' && o.xuid.length > 0 ? { kind: 'player', xuid: o.xuid } : null
+    case 'projectile':
+      if (!index(o.index)) return null
+      return typeof o.by === 'string' && o.by.length > 0 ? { kind: 'projectile', index: o.index, by: o.by } : { kind: 'projectile', index: o.index }
+    case 'ball': return { kind: 'ball' }
+    case 'flag': return index(o.team) ? { kind: 'flag', team: o.team } : null
+    case 'bomb': return { kind: 'bomb' }
+    case 'vehicle': return index(o.index) ? { kind: 'vehicle', index: o.index } : null
+    default: return null
+  }
 }
 
 /** Validates a raw `clock` (version 1); returns a clean copy with only the known fields, or a short reason. */
@@ -264,7 +317,8 @@ function parseClock(raw: unknown): { clock: ScriptClock } | { error: string } {
 export function parseCameraScript(raw: unknown, expectedMatchId?: string): ParseResult {
   if (typeof raw !== 'object' || raw === null) return { ok: false, error: 'script is not an object' }
   const r = raw as Record<string, unknown>
-  if (r.version !== 1) return { ok: false, error: 'version must be exactly 1' }
+  if (r.version !== 1 && r.version !== 2) return { ok: false, error: 'version must be 1 or 2' }
+  if (r.version === 1 && 'povs' in r) return { ok: false, error: 'povs requires version 2' }
   if (typeof r.matchId !== 'string' || r.matchId.length === 0) {
     return { ok: false, error: 'matchId must be a non-empty string' }
   }
@@ -279,12 +333,33 @@ export function parseCameraScript(raw: unknown, expectedMatchId?: string): Parse
     return { ok: false, error: `keys has ${r.keys.length} entries; at most ${CAMERA_SCRIPT_MAX_KEYS}` }
   }
 
+  let povs: CameraPov[] | undefined
+  if (r.version === 2 && 'povs' in r) {
+    if (!Array.isArray(r.povs)) return { ok: false, error: 'povs must be an array' }
+    if (r.povs.length > CAMERA_SCRIPT_POVS_MAX) return { ok: false, error: `povs has ${r.povs.length} entries; at most ${CAMERA_SCRIPT_POVS_MAX}` }
+    povs = []
+    for (let i = 0; i < r.povs.length; i++) {
+      const rawPov = r.povs[i]
+      if (typeof rawPov !== 'object' || rawPov === null) return { ok: false, error: `povs[${i}] is not an object` }
+      const p = rawPov as Record<string, unknown>
+      if (!isFiniteNumber(p.from) || p.from < 0) return { ok: false, error: `povs[${i}].from must be a finite number >= 0` }
+      if (!isFiniteNumber(p.to) || p.to - p.from < CAMERA_SCRIPT_POV_MIN_MS) return { ok: false, error: `povs[${i}].to must be finite and at least ${CAMERA_SCRIPT_POV_MIN_MS} ms after from` }
+      if (typeof p.xuid !== 'string' || p.xuid.length === 0) return { ok: false, error: `povs[${i}].xuid must be a non-empty string` }
+      if (p.mode !== 'fp' && p.mode !== 'tp') return { ok: false, error: `povs[${i}].mode must be fp or tp` }
+      if (i > 0 && p.from < povs[i - 1].from) return { ok: false, error: `povs[${i}]: entries are not sorted by from` }
+      if (i > 0 && p.from < povs[i - 1].to) return { ok: false, error: `povs[${i}]: entries overlap` }
+      povs.push({ from: p.from, to: p.to, xuid: p.xuid, mode: p.mode })
+    }
+  }
+
   const keys: CameraKey[] = []
   for (let i = 0; i < r.keys.length; i++) {
     const raw = r.keys[i]
     if (typeof raw !== 'object' || raw === null) return { ok: false, error: `key ${i} is not an object` }
     const k = raw as Record<string, unknown>
     if (!isFiniteNumber(k.t) || k.t < 0) return { ok: false, error: `key ${i}: t must be a finite number >= 0` }
+    const keyTime = k.t
+    if (povs?.some(p => p.from < keyTime && keyTime < p.to)) return { ok: false, error: `key ${i}: inside a pov segment` }
     if (i > 0) {
       const prevT = keys[i - 1].t
       if (k.t < prevT) return { ok: false, error: `key ${i}: keys are not sorted by t` }
@@ -389,7 +464,8 @@ export function parseCameraScript(raw: unknown, expectedMatchId?: string): Parse
     lights = parsed.lights
   }
 
-  const script: CameraScript = { version: 1, matchId: r.matchId, name: r.name, keys }
+  const script: CameraScript = { version: r.version, matchId: r.matchId, name: r.name, keys }
+  if (povs !== undefined) script.povs = povs
   if (clock !== undefined) script.clock = clock
   if (holds !== undefined) script.holds = holds
   if (shakes !== undefined) script.shakes = shakes
@@ -489,6 +565,8 @@ export function scriptShockLook(script: CameraScript | null): ShockLook {
  */
 export interface ScriptSubjects {
   feetAt(xuid: string, tMs: number, sMs?: number): { x: number; y: number; z: number; h: number } | null
+  /** An object's center (a player's body) in GAME coordinates at document ms `tMs`; null when unknown. Absent: object points resolve to nothing. */
+  objectAt?(object: SceneObject, tMs: number): Vec3 | null
 }
 
 /** circularMeanDeg — the mean direction of a set of angles in degrees, in [0, 360). */
@@ -542,6 +620,11 @@ function easeIntegral(ease: Ease, u: number): number {
   }
 }
 
+/** The POV active at script time, with an exclusive end. */
+export function scriptPovAt(script: CameraScript, sMs: number): CameraPov | null {
+  return script.povs?.find(p => p.from <= sMs && sMs < p.to) ?? null
+}
+
 /** The script's clock view: script time to document time, the rate at script time, and the script's length in script ms. */
 export interface ScriptClockView {
   docMsAt(s: number): number
@@ -558,12 +641,13 @@ export function scriptClockOf(script: CameraScript): ScriptClockView {
   const keys = script.keys
   const lastKeyT = keys.length > 0 ? keys[keys.length - 1].t : 0
 
+  const lastPovT = script.povs?.[script.povs.length - 1]?.to ?? 0
   const clock = script.clock
   if (clock === undefined) {
     return {
       docMsAt: (s: number): number => s,
       rateAt: (): number => 1,
-      lengthMs: lastKeyT,
+      lengthMs: Math.max(lastKeyT, lastPovT),
     }
   }
 
@@ -616,7 +700,7 @@ export function scriptClockOf(script: CameraScript): ScriptClockView {
       if (rates[i].ease === 'cut') return u >= 1 ? r1 : r0 // cut: the previous rate holds until s1, then jumps
       return r0 + (r1 - r0) * easeOf(rates[i].ease, u)
     },
-    lengthMs: Math.max(lastKeyT, lastS),
+    lengthMs: Math.max(lastKeyT, lastS, lastPovT),
   }
 }
 
@@ -683,6 +767,12 @@ function smoothedFeet(xuid: string, tMs: number, sMs: number, smooth: number, su
  */
 function resolvePoint(point: ScriptPoint, tMs: number, sMs: number, subjects: ScriptSubjects, isLook: boolean): Vec3 | null {
   if (point.at === 'world') return point.point
+  if (point.at === 'object') {
+    const c = subjects.objectAt?.(point.object, tMs) ?? null
+    if (c === null) return null
+    const o = point.offset ?? [0, 0, 0]
+    return [c[0] + o[0], c[1] + o[1], c[2] + o[2]]
+  }
   const raw = subjects.feetAt(point.xuid, tMs, sMs)
   if (raw === null) return null
   const [x, y, z] = smoothedFeet(point.xuid, tMs, sMs, point.smooth ?? PLAYER_SMOOTH_DEFAULT_MS, subjects, [raw.x, raw.y, raw.z])
@@ -809,7 +899,7 @@ function rawPose(script: CameraScript, sMs: number, subjects: ScriptSubjects, ba
 
   const tMs = scriptClockOf(script).docMsAt(sMs) // document time: where the world is
 
-  const isCut = (i: number): boolean => keys[i].ease === 'cut'
+  const isCut = (i: number): boolean => keys[i].ease === 'cut' || (i > 0 && (script.povs?.some(p => keys[i - 1].t < p.to && keys[i].t >= p.to) ?? false))
   // Two keys are in the same run when no cut key sits between them (a cut key starts a new run).
   const sameRun = (a: number, b: number): boolean => {
     for (let i = Math.min(a, b) + 1; i <= Math.max(a, b); i++) if (isCut(i)) return false

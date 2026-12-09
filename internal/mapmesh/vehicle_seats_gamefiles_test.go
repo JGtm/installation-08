@@ -34,7 +34,7 @@ func TestVehicleSeatAnimationsGameFiles(t *testing.T) {
 	for _, clip := range clips {
 		names[clip.Nom] = true
 	}
-	for _, name := range []string{"ghost_d:idle", "warthog_d:idle", "warthog_p:rifle:idle", "warthog_g:idle"} {
+	for _, name := range []string{"ghost_d:idle", "warthog_d:idle", "warthog_p:rifle:idle", "warthog_g:idle", "shade_d:idle", "turret_g:idle"} {
 		if !names[name] {
 			t.Errorf("missing seat clip %s", name)
 		}

@@ -10,7 +10,8 @@
  * neighboring shots do not get the same burst, and the same frame always renders the same one.
  *
  * The flash only draws at the end of a drawn weapon (`muzzleFlashSite`): with no held weapon
- * model (not loaded, player hidden, a vehicle's shot), no burst. In first person, the drawn
+ * model (not loaded, player hidden), no burst. A vehicle's shot bursts at its chassis' weapon
+ * marker when its flight leaves one (`mountFlashSite`), with no marker it has no burst. In first person, the drawn
  * weapon is the arms+weapon rig, which has no Spartan held-weapon model: the burst is then at the
  * muzzle of the rig the shot's flight left from (`rigFlashSite`), along the shot's direction.
  * Nothing is ever placed at the eye.
@@ -88,6 +89,22 @@ export function rigFlashSite(
   barrel: THREE.Vector3,
 ): boolean {
   if (!rigDrawn || path.to === null) return false
+  pos.copy(path.from)
+  barrel.subVectors(path.to, path.from).normalize()
+  return true
+}
+
+/**
+ * mountFlashSite: where a vehicle shot's burst draws when its flight leaves its chassis' weapon
+ * marker (`path.mounted`, `vehicleMuzzle3d`): at that marker, along the flight. False for any
+ * other flight, and for a mounted one with no direction (a turret whose shooter's aim is not read).
+ */
+export function mountFlashSite(
+  path: { from: THREE.Vector3; to: THREE.Vector3 | null; mounted?: boolean },
+  pos: THREE.Vector3,
+  barrel: THREE.Vector3,
+): boolean {
+  if (!path.mounted || path.to === null) return false
   pos.copy(path.from)
   barrel.subVectors(path.to, path.from).normalize()
   return true

@@ -2,7 +2,8 @@
 /** replayCamera3d.test.ts — checks the tracked states and the height measured on the floor. */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { measureOriginAboveFloor, ReplayCamera3d } from './replayCamera3d'
+import { gotoFramePose, measureOriginAboveFloor, MeshBroadphase, movingMesh, raycasterFloorCast, ReplayCamera3d } from './replayCamera3d'
+import { SurfaceCaster } from './surfaceCaster3d'
 import { MAP_CUT_REST, MapCut3d } from './mapCut3d'
 import type { CameraScript } from './cameraScript3d'
 import type { Tracks3d } from './tracks3d'
@@ -36,8 +37,8 @@ describe('ReplayCamera3d', () => {
     floor.rotation.x = -Math.PI / 2
     floor.updateMatrixWorld()
     const points = [0.5, 1, 1.5].map((z) => ({ x: 0, y: 0, z }))
-    expect(measureOriginAboveFloor(points, [floor], new THREE.Raycaster())).toBeCloseTo(1)
-    expect(measureOriginAboveFloor(points, [], new THREE.Raycaster())).toBe(0)
+    expect(measureOriginAboveFloor(points, raycasterFloorCast([floor], new THREE.Raycaster()))).toBeCloseTo(1)
+    expect(measureOriginAboveFloor(points, raycasterFloorCast([], new THREE.Raycaster()))).toBe(0)
   })
 
   it('lands on the layer floor, not the canvas ground beneath it', () => {
@@ -55,9 +56,17 @@ describe('ReplayCamera3d', () => {
     layerFloor.updateMatrixWorld()
     const points = [{ x: 0, y: 0, z: 0.5 }]
     // Map alone: the ray reaches the canvas ground and reports a 1.48u drop (the bug).
-    expect(measureOriginAboveFloor(points, [canvasGround], new THREE.Raycaster())).toBeCloseTo(1.48)
+    expect(measureOriginAboveFloor(points, raycasterFloorCast([canvasGround], new THREE.Raycaster()))).toBeCloseTo(1.48)
     // Map plus layer: the nearest surface is the layer floor, a 0.07u drop.
-    expect(measureOriginAboveFloor(points, [canvasGround, layerFloor], new THREE.Raycaster())).toBeCloseTo(0.07)
+    expect(measureOriginAboveFloor(points, raycasterFloorCast([canvasGround, layerFloor], new THREE.Raycaster()))).toBeCloseTo(0.07)
+    // The scene measures through the surface caster's sight cast (`ReplayScene3d.floorCast`): the same drops.
+    const down = new THREE.Vector3(0, -1, 0)
+    const casterCast = (meshes: THREE.Mesh[]) => {
+      const caster = new SurfaceCaster(meshes, 0)
+      return (from: THREE.Vector3, length: number) => caster.cast(from, down, length, true)?.point.y ?? null
+    }
+    expect(measureOriginAboveFloor(points, casterCast([canvasGround]))).toBeCloseTo(1.48)
+    expect(measureOriginAboveFloor(points, casterCast([canvasGround, layerFloor]))).toBeCloseTo(0.07)
   })
 
   it('a set script drives the free camera', () => {
@@ -142,8 +151,23 @@ describe('ReplayCamera3d', () => {
     const tracked = new ReplayCamera3d({ tracks: null, povXuid: 'A', mode: 'tp', action: null, originAboveFloor: 0, camera, subjects: { feetAt: () => null }, gameFov: 100, pickables: () => [], raycaster: new THREE.Raycaster() })
     tracked.setScript(script)
     expect(tracked.activeScript()).toBeNull()
+    tracked.povSegment = { xuid: 'A', mode: 'fp' }
+    expect(tracked.activeScript()).toBe(script)
+    tracked.setScript(null)
+    expect(tracked.povSegment).toBeNull()
     placement.setScript(null)
     expect(placement.activeScript()).toBeNull()
+  })
+
+  it('keeps a script active in a first-person POV segment', () => {
+    const script: CameraScript = { version: 2, matchId: 'm', name: 's', keys: [] }
+    const placement = new ReplayCamera3d({ tracks: null, povXuid: 'A', mode: 'fp', action: null, originAboveFloor: 0, camera: new THREE.PerspectiveCamera(), subjects: { feetAt: () => null }, gameFov: 100, pickables: () => [], raycaster: new THREE.Raycaster() })
+    placement.setScript(script)
+    expect(placement.activeScript()).toBeNull()
+    placement.povSegment = { xuid: 'A', mode: 'fp' }
+    expect(placement.activeScript()).toBe(script)
+    placement.setScript(null)
+    expect(placement.povSegment).toBeNull()
   })
 
   it('reports the script pose lens each placement, and none without one', () => {
@@ -260,6 +284,131 @@ describe('ReplayCamera3d', () => {
     expect(camera.near).toBe(0.02)
   })
 
+  it('the spring arm broadphase answers the same nearest hit as a raycast over every mesh, testing few of them', () => {
+    let seed = 0x1234567
+    const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
+    const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
+    const meshes: THREE.Mesh[] = []
+    // 400 small pieces over a 60-unit map, a few map-wide slabs, and a mover (a motion node's child).
+    for (let n = 0; n < 400; n++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.3 + rand() * 2, 0.3 + rand() * 2, 0.3 + rand() * 2), material)
+      m.position.set(rand() * 60 - 30, rand() * 6, rand() * 60 - 30)
+      m.rotation.set(rand(), rand(), rand())
+      meshes.push(m)
+    }
+    for (let n = 0; n < 3; n++) {
+      const slab = new THREE.Mesh(new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), material)
+      slab.position.y = n * 2.5
+      meshes.push(slab)
+    }
+    const pillar = new THREE.Group()
+    pillar.userData.levelupMotion = { period: 2, times: [0, 1], offsets: [0, 1] }
+    const mover = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material)
+    pillar.add(mover)
+    meshes.push(mover)
+    for (const m of meshes) m.updateMatrixWorld(true)
+    const grid = new MeshBroadphase(meshes)
+    const raycaster = new THREE.Raycaster()
+    raycaster.firstHitOnly = true
+    const out: THREE.Mesh[] = []
+    const dir = new THREE.Vector3()
+    const eye = new THREE.Vector3()
+    let hits = 0
+    let tested = 0
+    for (let n = 0; n < 500; n++) {
+      if (n === 250) { pillar.position.set(rand() * 10, 1, rand() * 10); pillar.updateMatrixWorld(true) } // the mover moves after the grid
+      eye.set(rand() * 60 - 30, rand() * 6, rand() * 60 - 30)
+      dir.set(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1).normalize()
+      const length = 0.5 + rand() * 2
+      raycaster.far = length
+      raycaster.set(eye, dir)
+      const all = raycaster.intersectObjects(meshes, false)[0]
+      const some = raycaster.intersectObjects(grid.candidates(eye, dir, length, out), false)[0]
+      expect(some?.distance ?? null).toBe(all?.distance ?? null)
+      expect(some?.object ?? null).toBe(all?.object ?? null)
+      tested += out.length
+      if (all) hits++
+    }
+    expect(hits).toBeGreaterThan(50)
+    expect(tested / 500).toBeLessThan(20) // of 404 meshes
+    expect(movingMesh(mover)).toBe(true)
+    expect(movingMesh(meshes[0])).toBe(false)
+  })
+
+  describe('the death camera (a first-person player, dead) stays out of the walls', () => {
+    // The body at the origin, heading 0: the death camera looks at [0, 0.4, 0] from 1.3 u back,
+    // pitched down 0.096 rad (the eye near [-1.294, 0.525, 0]). The wall's near face is at x -0.45,
+    // between the two.
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.1, 4, 4), new THREE.MeshBasicMaterial())
+    wall.position.set(-0.5, 1, 0)
+    wall.updateMatrixWorld()
+    const dead = (pickables: () => THREE.Mesh[]) => {
+      const point = { x: 0, y: 0, z: 0, h: 0, p: 0, crouch: false, slot: 1 }
+      const tracks = { sample: () => null, lastLifeBefore: () => point, firstLifeAfter: () => point } as unknown as Tracks3d
+      const camera = new THREE.PerspectiveCamera()
+      const action = { corpseFeet: () => new THREE.Vector3(0, 0, 0) }
+      const placement = new ReplayCamera3d({ tracks, povXuid: 'A', mode: 'fp', action: action as never, originAboveFloor: 0, camera, subjects: { feetAt: () => null }, gameFov: 100, pickables, raycaster: new THREE.Raycaster() })
+      return { camera, placement }
+    }
+
+    it('without a wall, the eye keeps its natural death-cam pose', () => {
+      const { camera, placement } = dead(() => [])
+      placement.placeCamera(10)
+      expect(camera.position.x).toBeCloseTo(-1.3 * Math.cos(0.096))
+      expect(camera.position.y).toBeCloseTo(0.4 + 1.3 * Math.sin(0.096))
+      expect(camera.position.z).toBeCloseTo(0)
+    })
+
+    it('leaves the eye the player died with and reaches the death camera after the 2 s transition', () => {
+      const point = { x: 0, y: 0, z: 0, h: 0, p: 0, crouch: false, slot: 1, dropOeil: 0 }
+      const tracks = { sample: () => null, lastLifeBefore: () => point, firstLifeAfter: () => point, lifeEndBefore: () => 100 } as unknown as Tracks3d
+      const camera = new THREE.PerspectiveCamera()
+      const action = { corpseFeet: () => new THREE.Vector3(0, 0, 0) }
+      const placement = new ReplayCamera3d({ tracks, povXuid: 'A', mode: 'fp', action: action as never, originAboveFloor: 0, framesPerSecond: 30, camera, subjects: { feetAt: () => null }, gameFov: 100, pickables: () => [], raycaster: new THREE.Raycaster() })
+      placement.placeCamera(100) // the death frame: the first-person eye
+      expect(camera.position.x).toBeCloseTo(0)
+      expect(camera.position.y).toBeCloseTo(0.62)
+      placement.placeCamera(130) // 1 s: half way
+      expect(camera.position.x).toBeCloseTo(-0.5 * 1.3 * Math.cos(0.096))
+      placement.placeCamera(160) // 2 s: the death camera
+      expect(camera.position.x).toBeCloseTo(-1.3 * Math.cos(0.096))
+      expect(camera.position.y).toBeCloseTo(0.4 + 1.3 * Math.sin(0.096))
+    })
+
+    it('a wall between the head and the eye pulls the eye to the near side, on the first frame and after', () => {
+      const { camera, placement } = dead(() => [wall])
+      placement.placeCamera(10) // the very first frame after the switch to third person
+      expect(camera.position.x).toBeGreaterThan(-0.45) // in front of the wall's near face
+      expect(camera.position.x).toBeGreaterThan(-0.9) // pulled in from the natural -1.05
+      for (let n = 0; n < 5; n++) placement.placeCamera(10, 0.016)
+      expect(camera.position.x).toBeGreaterThan(-0.45) // it does not ease back through the wall
+      expect(camera.position.x).toBeLessThan(-0.2) // ... nor all the way to the head
+    })
+  })
+
+  it('after the transition, keeps the direction the viewer orbited to, at the death camera distance', () => {
+    const point = { x: 0, y: 0, z: 0, h: 0, p: 0, crouch: false, slot: 1, dropOeil: 0 }
+    let alive = false
+    const tracks = { sample: () => (alive ? point : null), lastLifeBefore: () => point, firstLifeAfter: () => point, lifeEndBefore: () => 100 } as unknown as Tracks3d
+    const camera = new THREE.PerspectiveCamera()
+    const action = { corpseFeet: () => new THREE.Vector3(0, 0, 0), riderAt: () => null, riderHeadingAt: () => null }
+    const placement = new ReplayCamera3d({ tracks, povXuid: 'A', mode: 'fp', action: action as never, originAboveFloor: 0, framesPerSecond: 30, camera, subjects: { feetAt: () => null }, gameFov: 100, pickables: () => [], raycaster: new THREE.Raycaster() })
+    expect(placement.placeCamera(100)).toBe('dead')
+    expect(placement.deathOrbitCenter()).toBeNull() // during the transition
+    placement.placeCamera(170)
+    const center = placement.deathOrbitCenter()
+    expect(center?.toArray()).toEqual([0, 0.4, 0])
+    // The viewer's orbit turns the camera to the +z side, farther away.
+    camera.position.set(0, 0.4, 3)
+    placement.placeCamera(171)
+    expect(camera.position.x).toBeCloseTo(0)
+    expect(camera.position.z).toBeCloseTo(1.3)
+    // A respawn leaves the orbit.
+    alive = true
+    expect(placement.placeCamera(200)).not.toBe('dead')
+    expect(placement.deathOrbitCenter()).toBeNull()
+  })
+
   it('clearing the script stops the placement', () => {
     const script: CameraScript = {
       version: 1,
@@ -284,5 +433,22 @@ describe('ReplayCamera3d', () => {
     placement.placeCamera(10)
     expect(camera.position.x).toBeCloseTo(0) // the free camera keeps its last pose
     expect(camera.position.y).toBeCloseTo(5)
+  })
+
+  describe('gotoFramePose (theater.mjs goto, no --look)', () => {
+    it('frames the target from the current camera side, raised by half the distance', () => {
+      const pose = gotoFramePose([0, 0, 0], [10, 0, 0], 4)
+      expect(pose.position[0]).toBeCloseTo(4)
+      expect(pose.position[1]).toBeCloseTo(0)
+      expect(pose.position[2]).toBeCloseTo(2)
+      expect(pose.target).toEqual([0, 0, 0])
+    })
+
+    it('falls back to +x when the camera is directly above or below the target', () => {
+      const pose = gotoFramePose([5, 5, 5], [5, 5, 50], 4)
+      expect(pose.position[0]).toBeCloseTo(9)
+      expect(pose.position[1]).toBeCloseTo(5)
+      expect(pose.position[2]).toBeCloseTo(7)
+    })
   })
 })

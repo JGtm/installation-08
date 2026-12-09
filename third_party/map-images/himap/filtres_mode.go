@@ -57,3 +57,7 @@ func (f FiltresMode) ecarte(o mapvar.Object) bool {
 	}
 	return inclus && !actif
 }
+
+// Ecarte (LOCAL-CHANGE (infinite-theater-3d, onyx)) is ecarte for other packages: whether the mode
+// does not create object o. The Forge object effects use it (internal/mapmesh ModesWithout).
+func (f FiltresMode) Ecarte(o mapvar.Object) bool { return f.ecarte(o) }

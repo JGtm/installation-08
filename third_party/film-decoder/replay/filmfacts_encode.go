@@ -216,6 +216,10 @@ func encodeCanauxDelta(w *gwriter, g *FilmFacts) {
 		for a := range 3 {
 			w.u(uint64(gr.PosQ[a]))
 		}
+		// LOCAL-CHANGE (infinite-theater-3d, nit-grapple, v31): the object the hook aims at.
+		w.bool8(gr.HasTarget)
+		w.u(uint64(gr.TargetSlot))
+		w.u(uint64(gr.TargetGen))
 	}
 
 	w.u(uint64(len(g.Translocations)))

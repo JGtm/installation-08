@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * appState.ts — where the page is, published for tools as `window.__it3dState`.
+ *
+ * A tool driving the app over CDP (tools/open-match.mjs) reads this one object instead of guessing
+ * from the page's text: which route is up, whether setup is running, and how far an opened match
+ * has got (document, map check, map build, scene load, countdown, ready), with the error when one
+ * stops it. Every publish stamps `at` (ms since epoch), so a reader can tell a stage that is still
+ * moving from one that has stalled.
+ */
+
+export type MatchStage =
+  | { stage: 'document' }
+  | { stage: 'map-check' }
+  /** The map is being built (or waits for it); `build` is useMeshBuild's phase name. */
+  | { stage: 'map-build'; build: string; progress?: number }
+  /** Built at no texture quality yet: the page waits for a pick (the quality choice). */
+  | { stage: 'quality-choice' }
+  | { stage: 'scene'; fraction: number; phase: string }
+  | { stage: 'countdown' }
+  | { stage: 'ready' }
+  | { stage: 'error'; message: string }
+
+export interface AppState {
+  route: 'home' | 'list' | 'match'
+  matchId?: string
+  setup?: string
+  match?: MatchStage
+  /** When anything in this state last changed (ms since epoch). */
+  at: number
+}
+
+/** One event of the match's ledger (its JSON from `GET /api/matches/{id}/ledger`). */
+export interface LedgerEventRef {
+  ms: number
+  kind: string
+  [key: string]: unknown
+}
+
+/** The open match's player, for tools (MatchViewScreen's ReplayViewer). */
+export interface It3dPlayer {
+  /** Seeks to doc seconds (the ledger's `ms` / 1000). */
+  seek: (seconds: number) => void
+  play: (on: boolean) => void
+  speed: (x: number) => void
+  now: () => { seconds: number; frame: number; playing: boolean; speed: number }
+  /** Follows a player by xuid (null: the free camera), as picking them in the viewer does. */
+  follow: (xuid: string | null) => void
+  /**
+   * Jumps the free camera (GAME coordinates, z up): `theater.mjs goto`. With `opts.look`, `pos`
+   * is the camera's own place, looking at `opts.look`; without it, `pos` is the TARGET to frame
+   * from `opts.dist` away (default 4). Returns the camera's resulting place and look target, or
+   * `error` when the open build cannot (no 3D scene to lend a free camera).
+   */
+  goto: (
+    pos: [number, number, number],
+    opts?: { look?: [number, number, number]; dist?: number },
+  ) => { position: [number, number, number]; target: [number, number, number] } | { error: string }
+  /**
+   * Frames one of the match's ledger events: the lead seek (2 s before it) and, in the 3D view,
+   * the orbit camera on its object (Finder mode turns on for the session). Says what it reached,
+   * or why not.
+   */
+  frameLedgerEvent: (event: LedgerEventRef) => string
+}
+
+declare global {
+  interface Window {
+    __it3dState?: AppState
+    __it3dPlayer?: It3dPlayer
+  }
+}
+
+/** publishAppState merges `part` into `window.__it3dState`; `match` is dropped when the route leaves a match. */
+export function publishAppState(part: Partial<Omit<AppState, 'at'>>): void {
+  if (typeof window === 'undefined') return
+  const prev: AppState = window.__it3dState ?? { route: 'home', at: 0 }
+  const next: AppState = { ...prev, ...part, at: Date.now() }
+  if (next.route !== 'match') {
+    delete next.matchId
+    delete next.match
+  }
+  window.__it3dState = next
+}
+
+/** matchStageOf: the opened match's stage from the pre-game screen's own state. */
+export function matchStageOf(s: {
+  doc: 'document' | 'mesh' | 'build' | 'ready' | 'missing' | 'error'
+  docError?: string
+  build?: { phase: string; progress?: number; error?: string }
+  qualityChoice: boolean
+  scene: { kind: 'loading'; fraction: number; phase: string } | { kind: 'ready' } | { kind: 'error' } | null
+  live: boolean
+}): MatchStage {
+  if (s.live) return { stage: 'ready' }
+  if (s.doc === 'missing') return { stage: 'error', message: 'match not stored' }
+  if (s.doc === 'error') return { stage: 'error', message: s.docError ?? 'document failed' }
+  if (s.build?.phase === 'failed') return { stage: 'error', message: s.build.error ?? 'map build failed' }
+  if (s.scene?.kind === 'error') return { stage: 'error', message: 'scene load failed' }
+  if (s.scene?.kind === 'ready') return { stage: 'countdown' }
+  if (s.scene?.kind === 'loading') return { stage: 'scene', fraction: s.scene.fraction, phase: s.scene.phase }
+  if (s.doc === 'document') return { stage: 'document' }
+  if (s.doc === 'mesh') return { stage: 'map-check' }
+  if (s.qualityChoice) return { stage: 'quality-choice' }
+  if (s.doc === 'build' || s.build) return { stage: 'map-build', build: s.build?.phase ?? 'checking', progress: s.build?.progress }
+  return { stage: 'scene', fraction: 0, phase: 'mounting' }
+}

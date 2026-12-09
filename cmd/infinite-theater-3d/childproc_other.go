@@ -6,5 +6,5 @@ package main
 
 import "os/exec"
 
-// hideChildConsole: outside Windows a child process opens no window.
-func hideChildConsole(*exec.Cmd) {}
+// lowerChildPriority: outside Windows a child process opens no window.
+func lowerChildPriority(*exec.Cmd) {}

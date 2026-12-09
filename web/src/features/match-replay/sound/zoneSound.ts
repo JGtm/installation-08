@@ -55,6 +55,7 @@ import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { frameToMs, msToFrames } from '../../../lib/replay/replayLogic'
 import { soundEvent, type ReplaySoundEvent } from './replaySoundVariants'
 import { covers } from '../model/replaySpans'
+import { zoneContestSoundEvents } from './zoneContestSound'
 
 /** The side of a zone state, as seen from the page — the same notion as in `objectiveSound.ts`. */
 export type ZoneSide = 'ally' | 'enemy'
@@ -67,14 +68,25 @@ export type ZoneSide = 'ally' | 'enemy'
  * `_enemy`), the other four are DESIGNATED BY EAR by the user — a designation counts as a
  * measurement for product use (RECETTE_SONS_ARMES §5).
  *
- * THE TWO PAIRS ARE COMPLETE, and that is new: until 2026-08-27 the enemy side of the
- * capture was MUTE for lack of a designated sound.
+ * SECURING IS A COMPLETE PAIR; CAPTURING IS NOT, AND THAT IS NOW A MEASUREMENT, not a gap
+ * waiting on a designation. Until 2026-08-27 the enemy side of the capture was mute for lack
+ * of a designated sound; the zone bank build-out of 2026-12-07 (`internal/eventsounds`
+ * ManifestVersion 13/15) read the game's own event instead of guessing further: `d8a2fcb8`
+ * ("capturing, team") is the ONLY event in the whole zone bank with its double-Play,
+ * two-simultaneous-media shape, it carries no RTPC or switch (`libtool sound -bank -tree`:
+ * every side-dependent event in this bank marks it with an `rtpc` or `switch` line, this one
+ * has neither), and no other event's media length or meaning fits the enemy trigger (the
+ * contested witness `c3327c0b` is 1.18 s and already its own sound; the captured copies are
+ * 2.30 s and already captured's sound). The game has no enemy-side capturing sound — the
+ * trigger stays silent on that side, same rule as every other unmeasured side in this file.
  */
 export const ZONE_SOUND_STEMS = {
-  /** The gauge climbs: someone is in the process of taking the zone. Rendered in loop, 3 s. */
+  /**
+   * The gauge climbs: someone is in the process of taking the zone. Rendered in loop, 3 s.
+   * TEAM ONLY (see the header): the game has no enemy-side capturing sound.
+   */
   capturing: {
     ally: 'objective_zone_capturing_team',
-    enemy: 'objective_zone_capturing_enemy',
   },
   /** A side holds all the zones: one tick per second. Rendered short (1.2 s) and at -12 dBTP. */
   tick: {
@@ -92,8 +104,6 @@ export const ZONE_SOUND_STEMS = {
    * the flag return. It sounds the same for everyone.
    */
   contested: 'objective_zone_contested',
-  /** The hill moves (King of the Hill). No side. */
-  newZone: 'objective_zone_new',
   /**
    * THE HILL SECURING, in King of the Hill. Designated by ear by the user on 2026-08-30
    * (`93f632c0` allied, `dcf980a5` enemy — two gestures of identical shape and disjoint
@@ -198,6 +208,12 @@ export function zoneSoundEvents(
     if (allyTeam === null || owner === null || owner === undefined) return undefined
     return owner === allyTeam ? 'ally' : 'enemy'
   }
+  // CONTESTED FROM PRESENCE when the zones can be placed (Jordan's rule from play, 2026-12-06:
+  // an enemy enters a zone the team is in or holds; `zoneContestSound.ts`). The gauge's rule
+  // below (an interrupted ramp) stays only as the fallback for a film whose zones cannot be placed.
+  const contests = zoneContestSoundEvents(doc, allyTeam)
+  if (contests) out.push(...contests)
+  out.push(...missedCaptures(doc, zones, sideOf))
 
   for (const z of zones) {
     // A HILL DOES NOT SOUND ITS GAUGE: its grammar is securing (below).
@@ -209,7 +225,7 @@ export function zoneSoundEvents(
         // is CONTESTATION, and it sounds at the instant the gauge stops climbing — not at the
         // start of the ramp, where nothing was yet contested. No side: the game has only
         // one sound for it.
-        out.push(soundEvent(frameToMs(r.end, doc), ZONE_SOUND_STEMS.contested))
+        if (!contests) out.push(soundEvent(frameToMs(r.end, doc), ZONE_SOUND_STEMS.contested))
         continue
       }
       // THE SIDE COMES FROM THE DOCUMENT WHEN IT MEASURES IT (schema 64), and from the
@@ -217,8 +233,10 @@ export function zoneSoundEvents(
       // `null` when the interval that opens is NEUTRAL, and the sound then stayed completely
       // silent — a neutralized base sounded neither the capture nor the contested.
       const c = sideOf(rampSide(z.gaugeRamps, r.end) ?? arrival)
-      if (!c) continue
-      out.push(soundEvent(frameToMs(r.start, doc), ZONE_SOUND_STEMS.capturing[c]))
+      // TEAM ONLY: the game has no enemy-side capturing sound (ZONE_SOUND_STEMS.capturing's
+      // own doc). An enemy capture in progress stays silent, same as an unresolved side.
+      if (c !== 'ally') continue
+      out.push(soundEvent(frameToMs(r.start, doc), ZONE_SOUND_STEMS.capturing.ally))
     }
   }
   out.push(...dominationTicks(zones, allyTeam, doc))
@@ -226,6 +244,43 @@ export function zoneSoundEvents(
   out.push(...hillSecurings(zones, allyTeam, doc))
   return out.sort((a, b) => a.ms - b.ms)
 }
+
+/**
+ * missedCaptures — the CAPTURE sound (`objective_zone_captured_team` / `_enemy`, the same pair
+ * `objectiveSound.ts` plays for `zone_captures`) at an owner change the zone state measures but
+ * no `zone_captures` action dates: the zone layer pairs captures to zones by geometry and some stay
+ * unattributed (19628ee2: 61 captures, 56 attributed), and those flips were silent.
+ *
+ * Only a flip TO a side sounds (a neutralized zone is not a capture), only on a zone that is not
+ * a hill (a hill's hand changes are its securing's grammar), and never next to a dated action of
+ * the same kind (`TOLERANCE_FRAMES`), so the two sources never sound the same capture twice.
+ */
+function missedCaptures(
+  doc: ReplayDocumentReady,
+  zones: readonly ZoneStateLike[],
+  sideOf: (owner: number | null | undefined) => ZoneSide | undefined,
+): ReplaySoundEvent[] {
+  const dated = doc.objectives.filter((a) => a.stat === 'zone_captures').map((a) => a.t)
+  const out: ReplaySoundEvent[] = []
+  for (const z of zones) {
+    if (z.spans.some((s) => s.active)) continue
+    const spans = [...z.spans].sort((a, b) => a.t0 - b.t0)
+    for (let i = 1; i < spans.length; i++) {
+      const s = spans[i]
+      if (s.owner == null || s.owner === spans[i - 1].owner) continue
+      if (dated.some((t) => Math.abs(t - s.t0) <= TOLERANCE_FRAMES)) continue
+      const side = sideOf(s.owner)
+      if (side) out.push(soundEvent(frameToMs(s.t0, doc), ZONE_CAPTURED_STEMS[side]))
+    }
+  }
+  return out
+}
+
+/** The capture pair, the same files `objectiveSound.ts` plays for a dated `zone_captures`. */
+const ZONE_CAPTURED_STEMS = {
+  ally: 'objective_zone_captured_team',
+  enemy: 'objective_zone_captured_enemy',
+} as const
 
 /**
  * ZONE_SECURING_MIN_MS — below it, the interval is not a securing but a TRANSFER.
@@ -494,30 +549,15 @@ function endOfDomination(zones: readonly ZoneStateLike[], t: number, owner: numb
  * between two sub-intervals of the same period, so two `active` intervals of the SAME zone
  * that touch (`t0 === previous.t1 + 1`) belong to the same hill. A jump, or an interval of
  * ANOTHER zone, opens a period — that is, a movement.
+ *
+ * SILENT: the game's own new-zone sound is not found yet (not in bank `1c609526`), see
+ * `docs/TODO.md` "0.2.0 GATE".
  */
 function subsequentHills(
   zones: readonly ZoneStateLike[],
   doc: ReplayDocumentReady,
 ): ReplaySoundEvent[] {
-  const debuts: number[] = []
-  for (const z of zones) debuts.push(...periodStarts(z.spans))
-  debuts.sort((a, b) => a - b)
-  return debuts
-    .slice(1)
-    .map((t) => soundEvent(frameToMs(t, doc), ZONE_SOUND_STEMS.newZone))
-}
-
-/**
- * periodStarts returns the start of each hill PERIOD of ONE zone: the `active` intervals
- * fused by contiguity (cf. `subsequentHills`).
- */
-function periodStarts(spans: readonly SpanLike[]): number[] {
-  const actifs = spans.filter((s) => s.active).sort((a, b) => a.t0 - b.t0)
-  const out: number[] = []
-  let finPrecedente: number | null = null
-  for (const s of actifs) {
-    if (finPrecedente === null || s.t0 !== finPrecedente + 1) out.push(s.t0)
-    finPrecedente = s.t1
-  }
-  return out
+  void zones
+  void doc
+  return []
 }

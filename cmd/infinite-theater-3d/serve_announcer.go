@@ -15,13 +15,15 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/ambience"
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
+	"github.com/llampwall/infinite-theater-3d/internal/audiomix"
 	"github.com/llampwall/infinite-theater-3d/internal/endmatchvoice"
 	"github.com/llampwall/infinite-theater-3d/internal/eventsounds"
-	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/footstepsounds"
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/reloadsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/uisounds"
+	"github.com/llampwall/infinite-theater-3d/internal/vehiclesounds"
 )
 
 // announcerJobLanguage is the language the server's announcer job extracts: the CLI default,
@@ -39,7 +41,7 @@ func announcerReady(dataDir string) bool {
 // soundLibraryStatus is built when every manifest of the sound library is there, stale when any is old.
 func soundLibraryStatus(dir string) (built, stale bool) {
 	built, stale = true, false
-	for _, status := range []func(string) (bool, bool){announcer.ManifestStatus, reloadsounds.ManifestStatus, footstepsounds.ManifestStatus, uisounds.ManifestStatus, ambience.ManifestStatus, eventsounds.ManifestStatus, endmatchvoice.ManifestStatus} {
+	for _, status := range []func(string) (bool, bool){announcer.ManifestStatus, reloadsounds.ManifestStatus, footstepsounds.ManifestStatus, uisounds.ManifestStatus, ambience.ManifestStatus, eventsounds.ManifestStatus, endmatchvoice.ManifestStatus, vehiclesounds.ManifestStatus, audiomix.ManifestStatus} {
 		b, s := status(dir)
 		built = built && b
 		stale = stale || s
@@ -54,7 +56,7 @@ func buildAnnouncer(ctx context.Context, root *store.Root, gameRoot string) (mes
 	if err != nil {
 		return meshjobs.BuildResult{}, err
 	}
-	slog.InfoContext(ctx, "announcer sounds built", "language", folder, "lines", len(res.Manifest.Lines), "files", res.Files, "bytes", res.Bytes)
+	slog.InfoContext(ctx, "announcer sounds built", "language", folder, "lines", len(res.Manifest.Lines), "files", res.Files, "bytes", res.Bytes, "skipped", len(res.Skipped), "skippedLines", res.Skipped)
 	reloads, err := buildReloadSounds(ctx, gameRoot, root.Dir())
 	if err != nil {
 		return meshjobs.BuildResult{}, err
@@ -79,7 +81,14 @@ func buildAnnouncer(ctx context.Context, root *store.Root, gameRoot string) (mes
 	if err != nil {
 		return meshjobs.BuildResult{}, err
 	}
-	return meshjobs.BuildResult{Bytes: res.Bytes + reloads.Bytes + footsteps.Bytes + ui.Bytes + beds.Bytes + events.Bytes + voice.Bytes, Triangles: 0}, nil
+	vehicles, err := buildVehicleSounds(ctx, gameRoot, root.Dir())
+	if err != nil {
+		return meshjobs.BuildResult{}, err
+	}
+	if _, err := buildAudioMix(ctx, gameRoot, root.Dir()); err != nil {
+		return meshjobs.BuildResult{}, err
+	}
+	return meshjobs.BuildResult{Bytes: res.Bytes + reloads.Bytes + footsteps.Bytes + ui.Bytes + beds.Bytes + events.Bytes + voice.Bytes + vehicles.Bytes, Triangles: 0}, nil
 }
 
 // handleAnnouncerState answers GET /api/announcer/state with the sound library's build state,

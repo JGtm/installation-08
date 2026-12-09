@@ -153,8 +153,11 @@ func HudFileNames() []string {
 	for stem := range hudSources {
 		out = append(out, stem)
 	}
-	out = append(out, "DamageArc", "ShieldChase", "ShieldQuad", "ScoreMeter", "ShieldGlow", "ShieldBurst", "HealthBar",
+	out = append(out, "DamageArc", "ShieldChase", "ShieldQuad", "ScoreMeter", "ShieldGlow", "ShieldBurst", "HealthBar", "ScopeVignette-shock", "ReticleKillBurst",
 		"NavpointFill", "NavpointOutline", "NavpointArrow", "NavpointGlyph-weapon", "NavpointGlyph-equipment")
+	out = append(out, pingFileStems()...)
+	out = append(out, objectiveFileStems()...)
+	out = append(out, zoneWallStems()...)
 	for k := 0; k < teamEmblemCount; k++ {
 		out = append(out, fmt.Sprintf("TeamEmblem%d", k))
 	}
@@ -164,16 +167,18 @@ func HudFileNames() []string {
 
 // HudSetReady says whether the HUD icon set is built: index.json, DamageArc.png,
 // ShieldChase.png, ShieldQuad.png, ScoreMeter.png, ShieldGlow.png, ShieldBurst.png,
-// HealthBar.png, the last team emblem (TeamEmblem8.png), AND the HUD's default font are all
-// present in the output folder. A set built before one of those was added is missing it,
+// HealthBar.png, the objective waypoint (objective-navpoint.json, written after its images; its
+// carrier glyph ObjectiveCarrierGlyph-ball.png, added with the carrier navpoint), the last team emblem (TeamEmblem8.png), the hill wall's index (zone-wall.json,
+// written after its four bitmaps), the Strongholds wall's (stronghold-wall.json, after its
+// three) AND the HUD's default font are all present in the output folder. A set built before one of those was added is missing it,
 // so it is not ready and gets rebuilt once; so is a set decoded by an older decoder
-// (DecoderStampCurrent).
+// (DecoderStampCurrent) or holding an older reticle-screens.json (reticleScreensCurrent).
 func HudSetReady(dataDir string) bool {
 	dir := HudOutDir(dataDir)
-	if !DecoderStampCurrent(dir) {
+	if !DecoderStampCurrent(dir) || !reticleScreensCurrent(dir) || !padNavpointCurrent(dir) {
 		return false
 	}
-	for _, name := range []string{"index.json", "pad-navpoint.json", "hud-colors.json", "NavpointFill.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "TeamEmblem8.png", hudFontRequired} {
+	for _, name := range []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, hudFontRequired} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			return false
 		}
@@ -327,10 +332,15 @@ func BuildHud(ctx context.Context, gameRoot, dataDir string) (files, named, byte
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	itemNames, err := readPadItemNames(ctx, ix)
+	if err != nil {
+		return 0, 0, 0, err
+	}
 	navJSON, err := json.Marshal(struct {
 		PadNavpoint
-		Badge NavpointBadge `json:"badge"`
-	}{navpoint, badge})
+		Badge     NavpointBadge     `json:"badge"`
+		ItemNames map[string]string `json:"itemNames"`
+	}{navpoint, badge, itemNames})
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -345,6 +355,18 @@ func BuildHud(ctx context.Context, gameRoot, dataDir string) (files, named, byte
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	pingFiles, pingBytes, err := buildPingNavpoints(ix, out)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	written += pingFiles
+	total += pingBytes
+	objFiles, objBytes, err := buildObjectiveNavpoint(ix, out)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	written += objFiles
+	total += objBytes
 	colorFiles, colorBytes, err := buildHudColors(ix, out)
 	if err != nil {
 		return 0, 0, 0, err
@@ -387,7 +409,7 @@ func BuildHud(ctx context.Context, gameRoot, dataDir string) (files, named, byte
 	}
 	written += meterFiles
 	total += meterBytes
-	for _, build := range []func(context.Context, *tagIndex, string) (int, int, error){buildShieldGlow, buildShieldBurst, buildHealthBar} {
+	for _, build := range []func(context.Context, *tagIndex, string) (int, int, error){buildShieldGlow, buildShieldBurst, buildHealthBar, buildScopeVignettes, buildZoneWall, buildReticleKillBurst, buildReticleScreens} {
 		n, b, err := build(ctx, ix, out)
 		if err != nil {
 			return 0, 0, 0, err
@@ -850,6 +872,74 @@ func buildHealthBar(ctx context.Context, ix *tagIndex, out string) (written, byt
 		return 0, 0, fmt.Errorf("health bar tag %08x: %w", healthBarTag, err)
 	}
 	return writeHudFile(out, "HealthBar.png", cropNRGBALeft(img, healthBarW, healthBarH))
+}
+
+// scopeVignetteShockTag is the Shock Rifle scope's vignette mask: bitm 669c581e, bound by widget
+// 0x74a1cda0 of its scope screen cusc 3cbf72d9 (the sight west 787b7a8e's `sight 2D screen`;
+// infinite-library docs/research/scope-zoom.md, CONFIRMED values). 512x512, white RGB, the shape in
+// A: opaque at the edges, clear in a rounded rectangle in the middle. The widget tints it black.
+const scopeVignetteShockTag = 0x669c581e
+
+// buildScopeVignettes writes ScopeVignette-shock.png, the pixels of the Shock Rifle scope's
+// vignette mask (scopeVignetteShockTag), kept as decoded (the web code reads A).
+func buildScopeVignettes(ctx context.Context, ix *tagIndex, out string) (written, bytes int, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	ref, err := ownedBitmapEntry(ix, scopeVignetteShockTag)
+	if err != nil {
+		return 0, 0, err
+	}
+	m, err := ix.open(ref.Module)
+	if err != nil {
+		return 0, 0, fmt.Errorf("scope vignette tag %08x: %w", scopeVignetteShockTag, err)
+	}
+	f, ok := ix.byEntry[ref.Module][ref.Entry]
+	if !ok {
+		return 0, 0, fmt.Errorf("scope vignette tag %08x: entry %d out of range", scopeVignetteShockTag, ref.Entry)
+	}
+	img, err := decodeBitmapTag(m, f)
+	if err != nil {
+		return 0, 0, fmt.Errorf("scope vignette tag %08x: %w", scopeVignetteShockTag, err)
+	}
+	return writeHudFile(out, "ScopeVignette-shock.png", img)
+}
+
+// reticleKillBurstTag is the kill marker's burst: bitm eb1ce02e, drawn twice by the shared weapon
+// reticle template cusc b12b25bd (quads 0x0024c5ca and 0x37bbd125 of its kill container, additive,
+// scaled and faded by the kill animation; infinite-library docs/research/hud-reticle.md). 128x128
+// BC7, white RGB, an X-shaped glow in A; the container tints it red.
+const reticleKillBurstTag = 0xeb1ce02e
+
+// buildReticleKillBurst writes ReticleKillBurst.png, the pixels of the kill marker's burst
+// (reticleKillBurstTag), kept as decoded (the web code tints it).
+func buildReticleKillBurst(ctx context.Context, ix *tagIndex, out string) (written, bytes int, err error) {
+	return writeBitmapAsIs(ctx, ix, reticleKillBurstTag, out, "ReticleKillBurst.png")
+}
+
+// writeBitmapAsIs writes bitm `id`'s first image as PNG `name`, kept as decoded (no scaling, no
+// tint).
+func writeBitmapAsIs(ctx context.Context, ix *tagIndex, id uint32, out, name string) (written, bytes int, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	ref, err := ownedBitmapEntry(ix, id)
+	if err != nil {
+		return 0, 0, err
+	}
+	m, err := ix.open(ref.Module)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bitm %08x: %w", id, err)
+	}
+	f, ok := ix.byEntry[ref.Module][ref.Entry]
+	if !ok {
+		return 0, 0, fmt.Errorf("bitm %08x: entry %d out of range", id, ref.Entry)
+	}
+	img, err := decodeBitmapTag(m, f)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bitm %08x: %w", id, err)
+	}
+	return writeHudFile(out, name, img)
 }
 
 // writeHudAtlas decodes each named image, scales it to hudIconSize×hudIconSize, and

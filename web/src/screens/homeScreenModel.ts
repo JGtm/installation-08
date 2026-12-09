@@ -52,6 +52,35 @@ export function cleanMapName(m: MatchSummary): string {
   return name.replace(/\s*-\s*Ranked$/i, '')
 }
 
+/** The key two matches share when they are on the same map: the plate's name, trimmed and
+ *  lowercased ("" when the match names no map, which never matches). */
+function mapKey(m: MatchSummary): string {
+  return (m.mapName || '').trim().replace(/\s*-\s*Ranked$/i, '').trim().toLowerCase()
+}
+
+/**
+ * The featured panel's picture: the match's own `mapImageUrl`; else, for a match with no Halo
+ * match record (an imported film has a map name but no map id or image), the picture of the newest
+ * other match in `matches` on the same-named map; else null (the panel draws its fallback).
+ */
+export function featuredImageUrl(featured: MatchSummary, matches: MatchSummary[]): string | null {
+  if (featured.mapImageUrl) return featured.mapImageUrl
+  const key = mapKey(featured)
+  if (!key) return null
+  let donor: MatchSummary | null = null
+  for (const m of matches) {
+    if (m === featured || !m.mapImageUrl || mapKey(m) !== key) continue
+    if (!donor || matchPlayTime(m) > matchPlayTime(donor)) donor = m
+  }
+  return donor?.mapImageUrl ?? null
+}
+
+/** The date cell's label: "Played" when the match names when it was played, "Imported" when
+ *  only its import time is known (an imported film). */
+export function playedLabel(m: MatchSummary): string {
+  return m.startTime ? 'Played' : 'Imported'
+}
+
 /** The score line: "3 : 1" from `scoreMine`/`scoreTheirs` when present, else the team
  *  scores, else nothing. */
 export function scoreLabel(m: MatchSummary): string {
@@ -85,7 +114,7 @@ export function featuredFacts(m: MatchSummary): FeaturedFacts {
   if (score) facts.push({ label: 'Final', value: score })
   const result = resultLabel(m)
   if (result) facts.push({ label: 'Result', value: result })
-  facts.push({ label: 'Played', value: formatPlayedAt(matchPlayTime(m)) })
+  facts.push({ label: playedLabel(m), value: formatPlayedAt(matchPlayTime(m)) })
   return { mapName: cleanMapName(m), facts }
 }
 
@@ -101,7 +130,18 @@ export function homeMenu(signedIn: boolean, readOnly = false): HomeMenuItem[] {
   } else if (!readOnly) {
     menu.push({ name: 'Sign in', sub: 'Connect your Xbox account', route: SIGN_IN_ROUTE })
   }
+  if (!readOnly) menu.push({ name: 'Match storage', sub: 'Where your matches are kept', route: MATCH_STORAGE_ROUTE })
   return menu
+}
+
+/** The home screen with its Match storage panel open (the home menu row and the app window's
+ *  File, Match storage both land here). */
+export const MATCH_STORAGE_ROUTE = '/?storage=1'
+
+/** Whether a location hash asks for the Match storage panel. */
+export function wantsMatchStorage(hash: string): boolean {
+  const query = hash.split('?')[1] ?? ''
+  return new URLSearchParams(query).get('storage') === '1'
 }
 
 /** The existing sign-in flow: the match select page opens its device-code plate directly. */

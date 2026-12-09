@@ -54,6 +54,11 @@ export interface ReplayShortcutHandlers {
   setCameraMode?: (mode: CameraMode3d) => void
   /** Seeks to the selected player's previous (-1) or next (1) kill, death or medal: the keys [ and ]; absent = the keys are not listened to. */
   stepEvent?: (direction: -1 | 1) => void
+  /** Broadcast: J and L shuttle (each press one rung of 1x, 2x, 4x, 8x, 16x) instead of seeking;
+   *  absent = J and L seek like the arrows. */
+  shuttle?: (dir: -1 | 1) => void
+  /** Broadcast: K stops, paused, instead of toggling; absent = K toggles like Space. */
+  stop?: () => void
   /** The arrow keys' jump, in seconds (cf. SKIP_SECONDS of the bar). */
   skipSeconds: number
   /** `false` when the page has no replay loaded: nothing is listened to. */
@@ -130,6 +135,7 @@ type PlayerKeyAction =
   | 'cameraFirst'
   | 'cameraThird'
   | 'cameraFree'
+  | 'cameraOrbit'
   | 'previousEvent'
   | 'nextEvent'
 
@@ -147,12 +153,12 @@ const PLAYER_KEYS = new Map<string, PlayerKeyAction>([
   ['r', 'restart'], ['R', 'restart'],
   ['f', 'fullscreen'], ['F', 'fullscreen'],
   ['v', 'view'], ['V', 'view'],
-  ['1', 'cameraFirst'], ['2', 'cameraThird'], ['3', 'cameraFree'],
+  ['1', 'cameraFirst'], ['2', 'cameraThird'], ['3', 'cameraFree'], ['4', 'cameraOrbit'],
   ['[', 'previousEvent'], [']', 'nextEvent'],
 ])
 
 /** The camera mode each camera key chooses. */
-const CAMERA_KEY_MODE: Partial<Record<PlayerKeyAction, CameraMode3d>> = { cameraFirst: 'fp', cameraThird: 'tp', cameraFree: 'free' }
+const CAMERA_KEY_MODE: Partial<Record<PlayerKeyAction, CameraMode3d>> = { cameraFirst: 'fp', cameraThird: 'tp', cameraFree: 'free', cameraOrbit: 'orbit' }
 
 export function isTypingTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
@@ -166,7 +172,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 export function useReplayShortcuts(h: ReplayShortcutHandlers): void {
-  const { togglePlay, seekBy, stepFrames, restart, toggleSound, toggleFullscreen, toggleView, setCameraMode, stepEvent, skipSeconds, enabled, zoom } = h
+  const { togglePlay, seekBy, stepFrames, restart, toggleSound, toggleFullscreen, toggleView, setCameraMode, stepEvent, shuttle, stop, skipSeconds, enabled, zoom } = h
   // FRAMING BY REFERENCE, and not as an effect dependency: its object is recreated on every
   // render, and framing changes sixty times a second during playback. As a dependency, the
   // keyboard listener would re-subscribe at that rate. The reference is written inside an
@@ -180,9 +186,9 @@ export function useReplayShortcuts(h: ReplayShortcutHandlers): void {
   // dependencies the window listener was removed and re-added every frame, and a Space pressed
   // during that churn could be lost (Jordan: "the spacebar plays but doesnt pause"). The
   // listener is now registered once per `enabled` and reads the current handlers at key time.
-  const live = useRef({ togglePlay, seekBy, stepFrames, restart, toggleSound, toggleFullscreen, toggleView, setCameraMode, stepEvent, skipSeconds })
+  const live = useRef({ togglePlay, seekBy, stepFrames, restart, toggleSound, toggleFullscreen, toggleView, setCameraMode, stepEvent, shuttle, stop, skipSeconds })
   useEffect(() => {
-    live.current = { togglePlay, seekBy, stepFrames, restart, toggleSound, toggleFullscreen, toggleView, setCameraMode, stepEvent, skipSeconds }
+    live.current = { togglePlay, seekBy, stepFrames, restart, toggleSound, toggleFullscreen, toggleView, setCameraMode, stepEvent, shuttle, stop, skipSeconds }
   })
   useEffect(() => {
     if (!enabled) return
@@ -200,6 +206,7 @@ export function useReplayShortcuts(h: ReplayShortcutHandlers): void {
       cameraFirst: camera('cameraFirst'),
       cameraThird: camera('cameraThird'),
       cameraFree: camera('cameraFree'),
+      cameraOrbit: camera('cameraOrbit'),
       previousEvent: () => live.current.stepEvent?.(-1),
       nextEvent: () => live.current.stepEvent?.(1),
     }
@@ -231,6 +238,11 @@ export function useReplayShortcuts(h: ReplayShortcutHandlers): void {
       // stays with the browser.
       const action = PLAYER_KEYS.get(e.key)
       if (!action) return
+      // Broadcast's J K L: the shuttle and its stop, before the table's seek and toggle.
+      const lower = e.key.toLowerCase()
+      const { shuttle, stop } = live.current
+      if (shuttle && (lower === 'j' || lower === 'l')) { e.preventDefault(); shuttle(lower === 'j' ? -1 : 1); return }
+      if (stop && lower === 'k') { e.preventDefault(); stop(); return }
       if (action === 'view' && !toggleView) return // no view on this page: the key stays with the browser
       if (CAMERA_KEY_MODE[action] && !setCameraMode) return // no camera choice here: the key stays with the browser
       if ((action === 'previousEvent' || action === 'nextEvent') && !stepEvent) return

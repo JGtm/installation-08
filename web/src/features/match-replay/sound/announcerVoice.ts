@@ -32,13 +32,15 @@ export type AnnouncerLines = Readonly<Record<string, Readonly<Partial<Record<Rep
 export interface AnnouncerVoice {
   takes(key: string, locale: ReplayLocale): readonly AnnouncerTake[]
   stems(locale: ReplayLocale): readonly string[]
+  /** The output bus of a take's line (announcer manifest 7), for the game's Dialog slider. */
+  busOf?(stem: string): string | undefined
 }
 
 /** The manifest `build-sounds` writes (`internal/announcer/extract.go`). */
 export interface AnnouncerManifest {
   version: number
   language: string
-  lines: Readonly<Record<string, { takes: ReadonlyArray<{ file: string; durationMs: number }> }>>
+  lines: Readonly<Record<string, { bus?: string; takes: ReadonlyArray<{ file: string; durationMs: number }> }>>
 }
 
 /** Where the sound route serves the manifest. */
@@ -113,7 +115,11 @@ export function voiceNamesOfCall(key: string): readonly string[] {
 
 /** The manifest version this viewer reads: `ManifestVersion` in `internal/announcer/extract.go`.
  *  An older manifest is refused (silent) until the server's announcer job rebuilds it. */
-const MANIFEST_VERSION = 5
+const MANIFEST_VERSION = 7
+
+/** The oldest manifest version of the same take format (5 and 6 differ only in the lines read; 7 adds
+ *  each line's optional `bus`). */
+const MANIFEST_MIN_VERSION = 5
 
 /** A take's file: the game's Vorbis stream in an Ogg file, named after its line. */
 const TAKE_FILE = /^[a-z0-9_]+\.ogg$/
@@ -125,6 +131,8 @@ function stemOfFile(file: string): string {
 
 /** manifestVoice — the extracted lines, for every locale (see the header). */
 export function manifestVoice(manifest: AnnouncerManifest): AnnouncerVoice {
+  const busByStem = new Map<string, string>()
+  for (const l of Object.values(manifest.lines)) if (typeof l.bus === 'string') for (const t of l.takes) busByStem.set(stemOfFile(t.file), l.bus)
   const takesOf = (name: string): AnnouncerTake[] =>
     (manifest.lines[name]?.takes ?? []).map((t) => ({ stem: stemOfFile(t.file), durationMs: t.durationMs }))
   return {
@@ -137,6 +145,9 @@ export function manifestVoice(manifest: AnnouncerManifest): AnnouncerVoice {
     },
     stems() {
       return Object.values(manifest.lines).flatMap((l) => l.takes.map((t) => stemOfFile(t.file)))
+    },
+    busOf(stem) {
+      return busByStem.get(stem)
     },
   }
 }
@@ -167,6 +178,13 @@ export function combineVoices(...voices: readonly AnnouncerVoice[]): AnnouncerVo
     stems(locale) {
       return voices.flatMap((v) => v.stems(locale))
     },
+    busOf(stem) {
+      for (const v of voices) {
+        const bus = v.busOf?.(stem)
+        if (bus) return bus
+      }
+      return undefined
+    },
   }
 }
 
@@ -174,13 +192,13 @@ export function combineVoices(...voices: readonly AnnouncerVoice[]): AnnouncerVo
 export function parseAnnouncerManifest(raw: unknown): AnnouncerManifest | null {
   if (!raw || typeof raw !== 'object') return null
   const m = raw as Partial<AnnouncerManifest>
-  if (m.version !== MANIFEST_VERSION || typeof m.language !== 'string' || !m.lines || typeof m.lines !== 'object') return null
-  const lines: Record<string, { takes: { file: string; durationMs: number }[] }> = {}
+  if (typeof m.version !== 'number' || m.version < MANIFEST_MIN_VERSION || m.version > MANIFEST_VERSION || typeof m.language !== 'string' || !m.lines || typeof m.lines !== 'object') return null
+  const lines: Record<string, { bus?: string; takes: { file: string; durationMs: number }[] }> = {}
   for (const [name, line] of Object.entries(m.lines)) {
     const takes = (Array.isArray(line?.takes) ? line.takes : []).filter(
       (t) => typeof t?.file === 'string' && TAKE_FILE.test(t.file) && typeof t.durationMs === 'number' && t.durationMs > 0,
     )
-    if (takes.length > 0) lines[name] = { takes }
+    if (takes.length > 0) lines[name] = typeof line.bus === 'string' && /^[0-9a-f]{8}$/.test(line.bus) ? { bus: line.bus, takes } : { takes }
   }
   return { version: MANIFEST_VERSION, language: m.language, lines }
 }

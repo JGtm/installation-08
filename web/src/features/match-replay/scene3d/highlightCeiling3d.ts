@@ -24,8 +24,8 @@
  * - the default view's own detail at P (a film look never draws the frame's highlights flatter
  *   than the game-matched view would), and
  * - the detail floor: the default view's detail at `DETAIL_FLOOR_LUMINANCE`, a white surface under
- *   the full sun (SUN_INTENSITY / pi x (1 + SKY_FILL_SHARE) = 1.27). Lit surfaces brighter than
- *   that are past what the view's lights are made to give.
+ *   the full sun (9 / pi x 1.25 = 3.62, Recharge's game sun). Lit surfaces
+ *   brighter than that are past what the view's lights are made to give.
  * "Detail" is the chain's slope: screen luma code values per stop of light (`chainSlope`).
  * Darkening never goes below the chain's own steepest point (below it, darker is flatter).
  *
@@ -47,8 +47,6 @@ import { contrastCurve, saturate, warmthGain, type FilmLookSettings } from './fi
 export interface ToneChain {
   /** The renderer's own exposure (the view's, `lighting.ts`). */
   exposure: number
-  /** The grade pass's per-channel gain on screen values (`postFx3d.GRADE_GAIN`). */
-  grade: readonly [number, number, number]
   /** The camera script's film look, resolved, or null for the default view. */
   film: FilmLookSettings | null
 }
@@ -58,11 +56,16 @@ export const METER_PERCENTILE = 0.97
 /** The ceiling never darkens a frame more than this (stops). */
 export const CEILING_MAX_STOPS = 1.5
 /**
- * Linear luminance of a white surface under the full sun: SUN_INTENSITY / pi x (1 + SKY_FILL_SHARE)
- * = 3.2 / pi x 1.25 (`lighting.ts`, the bloom threshold's own reasoning in `bloom3d.ts`). The
- * default view's slope there (about 15 code values per stop) is the detail floor.
+ * Linear luminance of a white surface under the full sun: the map's game sun x 2^ev x pi divided
+ * by pi (three.js BRDF_Lambert), x 1.25 (the deleted sky fill share 0.25), at Recharge's declared game intensity 9:
+ * 9 / pi x 1.25 (`lighting.ts`'s game units). The sun no longer has a fitted view constant, so
+ * the floor follows Recharge's own sun (INFERRED: 9 stands in for the map's own value, the view
+ * has no per-map table here). The 1.25 is the open sky's IBL diffuse, which now lights only a
+ * material without baked light: under the baked graft the sky's share is the game's sky term
+ * (`bakedIrradiance`), so on a map with probes or lamps the floor's sky part is the former fill's,
+ * kept unchanged (INFERRED: not re-derived from the sky term).
  */
-export const DETAIL_FLOOR_LUMINANCE = (3.2 / Math.PI) * 1.25
+export const DETAIL_FLOOR_LUMINANCE = (9 / Math.PI) * 1.25
 /** The ceiling's easing time constant, in ms of the clock it runs on. */
 export const CEILING_TAU_MS = 250
 /** A clock step longer than this (or backward) is a cut: the ceiling snaps to the frame's value. */
@@ -120,7 +123,7 @@ export function srgbEncode(x: number): number {
 
 /**
  * chainScreen: the screen color (0..1) the chain draws for a grey of linear luminance `v` (before
- * exposure): exposure (with the look's stops), ACES or AgX, sRGB, the grade, then the film pass
+ * exposure): exposure (with the look's stops), ACES or AgX, sRGB, then the film pass
  * (warmth, film curve, saturation; the vignette and grain are position effects, left out).
  */
 export function chainScreen(v: number, chain: ToneChain): Rgb {
@@ -128,10 +131,10 @@ export function chainScreen(v: number, chain: ToneChain): Rgb {
   const e = chain.exposure * (film ? Math.pow(2, film.exposure) : 1)
   const x = Math.max(v, 0) * e
   const tone = film?.tone === 'agx' ? agx([x, x, x]) : acesFilmic([x, x, x])
-  const graded = tone.map((c, i) => srgbEncode(c) * chain.grade[i])
-  if (!film) return graded.map(clamp01) as Rgb
+  const encoded = tone.map(srgbEncode)
+  if (!film) return encoded.map(clamp01) as Rgb
   const w = warmthGain(film.warmth)
-  const curved = graded.map((c, i) => contrastCurve(clamp01(c) * w[i], film.contrast)) as Rgb
+  const curved = encoded.map((c, i) => contrastCurve(clamp01(c) * w[i], film.contrast)) as Rgb
   return saturate(curved, film.saturation).map(clamp01) as Rgb
 }
 

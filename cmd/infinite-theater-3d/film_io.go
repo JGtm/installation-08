@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
+package main
+
+// film_io.go — importing a `.film` into the match store and exporting a stored match as one
+// (internal/filmfile owns the format). An exported film carries the store files a matchmade film
+// needs beside its chunks (manifest, stats, map variant, map/mode pair, Forge probes), so an
+// import of it rebuilds the same document. A plain film carries none of them: its match
+// id and map come from its `asq_*` file name, and when the name does not name the map, the import
+// asks for it (needs_map) and never guesses.
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/llampwall/infinite-theater-3d/internal/build"
+	"github.com/llampwall/infinite-theater-3d/internal/filmfile"
+	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
+	"github.com/llampwall/infinite-theater-3d/internal/refdata"
+	"github.com/llampwall/infinite-theater-3d/internal/store"
+)
+
+// carriedFilmFiles are the store files an exported film carries beside its chunks (match folder
+// names). match.json names the match id and map; it is read on import, never written (the build
+// writes it).
+var carriedFilmFiles = []string{
+	"manifest.json", "stats.json", "stats-full.json", "map.mvar", "map-mode-pair.json",
+	haloapi.LightProbesFile, haloapi.CubemapsFile, "match.json",
+}
+
+// Film import error codes (the route's `error` field).
+const (
+	filmErrNeedsMap   = "needs_map"
+	filmErrNotAFilm   = "not_a_film"
+	filmErrUnreadable = "unreadable"
+)
+
+// filmImportError is a failed import's code, cause, and for needs_map the maps to choose from.
+type filmImportError struct {
+	Code string
+	Err  error
+	Maps []string
+}
+
+func (e *filmImportError) Error() string {
+	if e.Code == filmErrNeedsMap {
+		return "the film does not name its map: choose one (--map), from: " + strings.Join(e.Maps, ", ")
+	}
+	return e.Code + ": " + e.Err.Error()
+}
+
+// filmImport is a read film ready to store: its match id and the map name to build with ("" when
+// the film's own header or carried files resolve it, as the original build did).
+type filmImport struct {
+	id      string
+	mapName string
+	film    filmfile.Film
+}
+
+// prepareFilmImport reads path and settles the match id and the map. matchID and mapName are the
+// caller's overrides ("" for none).
+func prepareFilmImport(path, matchID, mapName string) (filmImport, error) {
+	f, err := filmfile.Read(path)
+	if err != nil {
+		if errors.Is(err, filmfile.ErrTooShort) || errors.Is(err, filmfile.ErrNotFilm) {
+			return filmImport{}, &filmImportError{Code: filmErrNotAFilm, Err: err}
+		}
+		return filmImport{}, &filmImportError{Code: filmErrUnreadable, Err: err}
+	}
+	if len(f.Chunks) < 2 || !f.EndMarker {
+		return filmImport{}, &filmImportError{Code: filmErrNotAFilm, Err: errors.New("the film is not finished (no end marker)")}
+	}
+	var carried store.Match
+	if raw, ok := f.Extras["match.json"]; ok {
+		_ = json.Unmarshal(raw, &carried)
+	}
+	p := filmImport{film: f, id: matchID}
+	if p.id == "" {
+		p.id = carried.MatchID
+	}
+	if p.id == "" {
+		p.id = filmfile.MatchIDOfName(path)
+	}
+	if p.id == "" {
+		p.id = filmContentID(f)
+	}
+	p.id = strings.ToLower(p.id)
+	if !store.MatchIDValid(p.id) {
+		return filmImport{}, &filmImportError{Code: filmErrUnreadable, Err: fmt.Errorf("match id %q is not valid", p.id)}
+	}
+	if mapName != "" {
+		p.mapName = mapName
+		return p, nil
+	}
+	// The film's own header (a matchmade film's chunk_00 names its map asset), or the carried map
+	// variant (a Forge map): the build resolves those itself, exactly as it did for the original.
+	if _, err := build.MapNameOfHeader(f.Chunks[0].Data, carriedMapLink(f.Extras)); err == nil {
+		return p, nil
+	}
+	if _, ok := f.Extras["map.mvar"]; ok {
+		return p, nil
+	}
+	if carried.MapName != "" {
+		p.mapName = carried.MapName
+		return p, nil
+	}
+	if name, _, ok := filmfile.MapOfName(path); ok {
+		p.mapName = name
+		return p, nil
+	}
+	return filmImport{}, &filmImportError{Code: filmErrNeedsMap, Err: errors.New("map unknown"), Maps: knownMapNames()}
+}
+
+// filmContentID names a film without an id of its own from its bytes (the same film always gets
+// the same id, so importing it again replaces it), in the store's GUID form.
+func filmContentID(f filmfile.Film) string {
+	h := sha256.New()
+	for _, c := range f.Chunks {
+		h.Write(c.Data)
+	}
+	s := fmt.Sprintf("%x", h.Sum(nil))
+	return s[0:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:32]
+}
+
+// carriedMapLink reads a carried map-mode-pair.json's MapLink (the shape storedMapLink reads).
+func carriedMapLink(extras map[string][]byte) build.MapLink {
+	var pair struct {
+		MapLink struct {
+			AssetID    string          `json:"AssetId"`
+			PublicName json.RawMessage `json:"PublicName"`
+		} `json:"MapLink"`
+	}
+	raw, ok := extras["map-mode-pair.json"]
+	if !ok || json.Unmarshal(raw, &pair) != nil {
+		return build.MapLink{}
+	}
+	var name string
+	if json.Unmarshal(pair.MapLink.PublicName, &name) != nil {
+		var v struct {
+			Value string `json:"value"`
+		}
+		_ = json.Unmarshal(pair.MapLink.PublicName, &v)
+		name = v.Value
+	}
+	return build.MapLink{AssetID: pair.MapLink.AssetID, Name: name}
+}
+
+// knownMapNames lists the native maps the identity table knows (what needs_map offers).
+func knownMapNames() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range refdata.AllMapIdentities() {
+		if id.Module == "" || id.Canvas != "" || id.Name == "" || seen[id.Name] {
+			continue
+		}
+		seen[id.Name] = true
+		out = append(out, id.Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// storeFilmImport writes the film's chunks, its manifest (the carried one, else the chunk list)
+// and its carried files into the match's folder. progress reports chunks written.
+func storeFilmImport(root *store.Root, p filmImport, progress func(done, total int)) error {
+	chunkDir, err := root.MatchChunksDir(p.id)
+	if err != nil {
+		return err
+	}
+	total := len(p.film.Chunks)
+	for i, c := range p.film.Chunks {
+		if err := root.WriteFile(filepath.Join(chunkDir, fmt.Sprintf("chunk_%02d.bin", c.Index)), c.Data); err != nil {
+			return fmt.Errorf("write chunk %d: %w", c.Index, err)
+		}
+		if progress != nil {
+			progress(i+1, total)
+		}
+	}
+	manifestPath, _ := root.MatchManifestPath(p.id)
+	manifest, ok := p.film.Extras["manifest.json"]
+	if !ok {
+		if manifest, err = p.film.Manifest(); err != nil {
+			return err
+		}
+	}
+	if err := root.WriteFile(manifestPath, manifest); err != nil {
+		return fmt.Errorf("write manifest: %w", err)
+	}
+	for _, name := range carriedFilmFiles {
+		data, ok := p.film.Extras[name]
+		if !ok || name == "manifest.json" || name == "match.json" {
+			continue
+		}
+		if err := root.WriteFile(variantPath(root, p.id, name), data); err != nil {
+			return fmt.Errorf("write %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+var chunkFileRE = regexp.MustCompile(`^chunk_(\d+)\.bin$`)
+
+// exportFilm writes the stored match id as a `.film` at path: its chunks in index order, typed
+// and timed by its manifest, and the carried store files it has.
+func exportFilm(root *store.Root, id, path string) error {
+	chunkDir, err := root.MatchChunksDir(id)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(chunkDir)
+	if err != nil {
+		return fmt.Errorf("the match has no stored film: %w", err)
+	}
+	var table filmfile.ChunkTable
+	manifestPath, _ := root.MatchManifestPath(id)
+	if raw, err := os.ReadFile(manifestPath); err == nil { //nolint:gosec // store path
+		_ = json.Unmarshal(raw, &table)
+	}
+	byIndex := map[int]filmfile.TableEntry{}
+	for _, e := range table.Chunks {
+		byIndex[e.Index] = e
+	}
+	var chunks []filmfile.Chunk
+	for _, e := range entries {
+		m := chunkFileRE.FindStringSubmatch(e.Name())
+		if e.IsDir() || m == nil {
+			continue
+		}
+		var idx int
+		_, _ = fmt.Sscanf(m[1], "%d", &idx)
+		data, err := os.ReadFile(filepath.Join(chunkDir, e.Name())) //nolint:gosec // store path
+		if err != nil {
+			return fmt.Errorf("read %s: %w", e.Name(), err)
+		}
+		c := filmfile.Chunk{Index: idx, Type: filmfile.ChunkTypeReplication, Complete: true, Data: data}
+		if t, ok := byIndex[idx]; ok {
+			c.Type, c.StartMS = t.ChunkType, t.StartMS
+		} else if idx == 0 {
+			c.Type = filmfile.ChunkTypeHeader
+		}
+		chunks = append(chunks, c)
+	}
+	if len(chunks) < 2 {
+		return errors.New("the match has no stored film")
+	}
+	sort.Slice(chunks, func(i, j int) bool { return chunks[i].Index < chunks[j].Index })
+	if chunks[0].Index != 0 {
+		return errors.New("the stored film has no header chunk (chunk_00.bin)")
+	}
+	extras := map[string][]byte{}
+	for _, name := range carriedFilmFiles {
+		p := variantPath(root, id, name)
+		if name == "manifest.json" {
+			p = manifestPath
+		}
+		if data, err := os.ReadFile(p); err == nil { //nolint:gosec // store path
+			extras[name] = data
+		}
+	}
+	return filmfile.Write(path, chunks, extras)
+}
+
+var unsafeNameChars = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]+`)
+
+// defaultFilmName is the suggested export file name: map, mode and date (no player names).
+func defaultFilmName(root *store.Root, id string) string {
+	meta, _ := root.MatchMeta(id)
+	var stats build.Stats
+	if p, err := root.MatchStatsPath(id); err == nil {
+		if raw, err := os.ReadFile(p); err == nil { //nolint:gosec // store path
+			_ = json.Unmarshal(raw, &stats)
+		}
+	}
+	var full struct {
+		MatchInfo struct {
+			StartTime string `json:"StartTime"`
+		} `json:"MatchInfo"`
+	}
+	if raw, err := os.ReadFile(variantPath(root, id, "stats-full.json")); err == nil {
+		_ = json.Unmarshal(raw, &full)
+	}
+	var parts []string
+	if meta.MapName != "" {
+		parts = append(parts, meta.MapName)
+	}
+	if mode, _ := contextMode(stats.GameVariantName); mode != "" {
+		parts = append(parts, mode)
+	}
+	when := full.MatchInfo.StartTime
+	if when == "" {
+		when = meta.ImportedAt
+	}
+	if t, err := time.Parse(time.RFC3339, when); err == nil {
+		parts = append(parts, t.Local().Format("2006-01-02 1504"))
+	}
+	if len(parts) == 0 {
+		parts = append(parts, id[:8])
+	}
+	name := unsafeNameChars.ReplaceAllString(strings.Join(parts, " - "), " ")
+	return strings.TrimSpace(name) + ".film"
+}

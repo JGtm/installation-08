@@ -23,8 +23,12 @@ import (
 // hours old.
 const buildTempMinAge = 6 * time.Hour
 
-// buildTempDirs are the data folders builds write into (relative to the data folder).
-var buildTempDirs = []string{"maps", "variant-cache", "matches", "weapons", "first-person", "spartan-pieces"}
+// buildTempDirs are the data folders builds write into (relative to the data folder), walked
+// whole. The match store is not among them: no build writes into a match folder any more (the
+// variant layers build in variant-cache since 2026-12-04), and walking every match folder on a
+// hard drive with thousands of matches at each start is minutes of seeking. Only the match
+// store's own top level is swept (one listing): the match index's interrupted temp writes.
+var buildTempDirs = []string{"maps", "variant-cache", "weapons", "first-person", "spartan-pieces"}
 
 // isBuildTemp reports whether a file name is one of the builds' intermediates.
 func isBuildTemp(name string) bool {
@@ -37,27 +41,38 @@ func isBuildTemp(name string) bool {
 }
 
 // removeStaleBuildTemps deletes the build intermediates older than buildTempMinAge under the
-// build folders of dataDir, and logs what it freed. Errors are logged, never returned.
-func removeStaleBuildTemps(dataDir string, now time.Time) {
+// build folders of dataDir, and the interrupted atomic writes (".tmp-*") at the top of the match
+// store matchesDir (one listing, no match folder entered), and logs what it freed. Errors are
+// logged, never returned.
+func removeStaleBuildTemps(dataDir, matchesDir string, now time.Time) {
 	var files int
 	var bytes int64
+	remove := func(path string, d fs.DirEntry) {
+		info, err := d.Info()
+		if err != nil || now.Sub(info.ModTime()) < buildTempMinAge {
+			return
+		}
+		if err := os.Remove(path); err != nil {
+			slog.Warn("stale build temp not removed", "file", path, "err", err)
+			return
+		}
+		files++
+		bytes += info.Size()
+	}
 	for _, dir := range buildTempDirs {
 		_ = filepath.WalkDir(filepath.Join(dataDir, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !d.Type().IsRegular() || !isBuildTemp(d.Name()) {
-				return nil
+			if err == nil && !d.IsDir() && d.Type().IsRegular() && isBuildTemp(d.Name()) {
+				remove(path, d)
 			}
-			info, err := d.Info()
-			if err != nil || now.Sub(info.ModTime()) < buildTempMinAge {
-				return nil
-			}
-			if err := os.Remove(path); err != nil {
-				slog.Warn("stale build temp not removed", "file", path, "err", err)
-				return nil
-			}
-			files++
-			bytes += info.Size()
 			return nil
 		})
+	}
+	if entries, err := os.ReadDir(matchesDir); err == nil {
+		for _, d := range entries {
+			if !d.IsDir() && d.Type().IsRegular() && (strings.HasPrefix(d.Name(), ".tmp-") || isBuildTemp(d.Name())) {
+				remove(filepath.Join(matchesDir, d.Name()), d)
+			}
+		}
 	}
 	if files > 0 {
 		slog.Info("stale build temps removed", "files", files, "bytes", bytes)

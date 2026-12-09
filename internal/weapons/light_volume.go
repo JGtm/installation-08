@@ -19,6 +19,14 @@
 //	pixel     = light * saturate(centerOffset * (1 - r^2)) ^ volumeFalloff, r the distance from
 //	            the quad's center (uv in -1..1); soft against the scene over DepthFadeRange;
 //	            blended additively (mode 8, add_src_times_dstalpha)
+//	exposure  = the view's exposure, as a material takes it; with ManualExposure, only the share
+//	            ExposureAmount of it: lerp(c, c * exposure, ExposureAmount)
+//
+// The pixel stage (`shbc` 2f12843a) reads, of $Globals: 160 DepthFadeRange, 164 DepthFadeInvert,
+// 200 centerOffset, 204 volumeFalloff, 212 manualExposure, 216 exposureAmount, 220
+// writeLightingIntensity (Library docs/research/light-volume-shader.md, research/light-volume-shader
+// 64677ae). The depth fade splits between color and alpha by the engine's ecInscatterScale, a
+// runtime value not in the tags.
 //
 // The $Globals layout (248 bytes, padded to 16 registers in the tag) is the shaders' DXIL
 // reflection. The compute stage's property inputs, by index: the profile position, the game time,
@@ -52,11 +60,19 @@ type LightVolume struct {
 	ProfileIntensity GeneratorProperty `json:"profileIntensity"`
 	ProfileOffset    GeneratorProperty `json:"profileOffset"`
 	DepthFadeRange   float32           `json:"depthFadeRange"`
+	DepthFadeInvert  bool              `json:"depthFadeInvert"`
+	ManualExposure   bool              `json:"manualExposure"`
+	ExposureAmount   float32           `json:"exposureAmount"`
 	CenterOffset     float32           `json:"centerOffset"`
 	VolumeFalloff    float32           `json:"volumeFalloff"`
 	BrightnessRatio  float32           `json:"brightnessRatio"`
 	FarFade          [2]float32        `json:"farFade"`
 	Additive         bool              `json:"additive"`
+	// ColorOverrideMode (+84, the color override enum: 1 and 2 Color Override 1 and 2, 3 Team Color)
+	// and TintInsteadOfReplace (+80): the slot that replaces (or, with the flag, multiplies) the
+	// profile color, as a particle emitter's tint override mode does. Absent when 0 (the pad cone).
+	ColorOverrideMode    int  `json:"colorOverrideMode,omitempty"`
+	TintInsteadOfReplace bool `json:"tintInsteadOfReplace,omitempty"`
 }
 
 // GeneratorColor is a color GPU property: a function of one input blending the property buffer's
@@ -71,6 +87,8 @@ type GeneratorColor struct {
 const (
 	lvOffMaxCount      = 8
 	lvOffLength        = 16
+	lvOffTintInstead   = 80
+	lvOffColorOverride = 84
 	lvOffProfileLength = 32
 	lvOffDensity       = 48
 	lvOffThickness     = 64
@@ -79,9 +97,12 @@ const (
 	lvOffIntensity     = 128
 	lvOffOffset        = 144
 	lvOffDepthFade     = 160
+	lvOffDepthInvert   = 164
 	lvOffCenterOffset  = 200
 	lvOffFalloff       = 204
 	lvOffBrightness    = 208
+	lvOffManualExpo    = 212
+	lvOffExpoAmount    = 216
 	lvOffFarFade       = 240
 	alphaBlendAddDst   = 8 // add_src_times_dstalpha
 )
@@ -119,32 +140,40 @@ func decodeLightVolume(gt generatorTag) (LightVolume, error) {
 	}
 	color.GeneratorProperty = prop(lvOffColor)
 	return LightVolume{
-		MaxCount:         int(int32(u(lvOffMaxCount))),
-		Length:           prop(lvOffLength),
-		ProfileLength:    prop(lvOffProfileLength),
-		ProfileDensity:   prop(lvOffDensity),
-		ProfileThickness: prop(lvOffThickness),
-		ProfileColor:     color,
-		ProfileAlpha:     prop(lvOffAlpha),
-		ProfileIntensity: prop(lvOffIntensity),
-		ProfileOffset:    prop(lvOffOffset),
-		DepthFadeRange:   f(lvOffDepthFade),
-		CenterOffset:     f(lvOffCenterOffset),
-		VolumeFalloff:    f(lvOffFalloff),
-		BrightnessRatio:  f(lvOffBrightness),
-		FarFade:          [2]float32{f(lvOffFarFade), f(lvOffFarFade + 4)},
-		Additive:         gt.additive || gt.alphaMode == alphaBlendAddDst,
+		MaxCount:             int(int32(u(lvOffMaxCount))),
+		Length:               prop(lvOffLength),
+		ProfileLength:        prop(lvOffProfileLength),
+		ProfileDensity:       prop(lvOffDensity),
+		ProfileThickness:     prop(lvOffThickness),
+		ProfileColor:         color,
+		ProfileAlpha:         prop(lvOffAlpha),
+		ProfileIntensity:     prop(lvOffIntensity),
+		ProfileOffset:        prop(lvOffOffset),
+		DepthFadeRange:       f(lvOffDepthFade),
+		DepthFadeInvert:      u(lvOffDepthInvert) != 0,
+		ManualExposure:       u(lvOffManualExpo) != 0,
+		ExposureAmount:       f(lvOffExpoAmount),
+		CenterOffset:         f(lvOffCenterOffset),
+		VolumeFalloff:        f(lvOffFalloff),
+		BrightnessRatio:      f(lvOffBrightness),
+		FarFade:              [2]float32{f(lvOffFarFade), f(lvOffFarFade + 4)},
+		Additive:             gt.additive || gt.alphaMode == alphaBlendAddDst,
+		ColorOverrideMode:    int(int32(u(lvOffColorOverride))),
+		TintInsteadOfReplace: u(lvOffTintInstead) != 0,
 	}, nil
 }
 
-// propertyColors reads the two colors of the property buffer: register 0's x is the register
-// before them (12 in the pad cone: the colors sit at registers 13 and 14, RGBA, linear).
+// propertyColors reads the colors of the property buffer: register 0's x is the register before
+// them (12 in the pad cone: the colors sit at registers 13 and 14, RGBA, linear). A color property
+// that is a constant holds one color, the buffer's last register (efge 507d2751 generator 1:
+// register 0's x is 8, the color sits at register 9 of a 10-register buffer, and the property's
+// constant is 0, so the drawn color is that one); From and To are then both that color.
 func propertyColors(props []byte) (GeneratorColor, error) {
 	if len(props) < 16 {
 		return GeneratorColor{}, fmt.Errorf("property buffer of %d bytes", len(props))
 	}
 	at := int(binary.LittleEndian.Uint32(props)) + 1
-	if (at+2)*postConstantStride > len(props) {
+	if (at+1)*postConstantStride > len(props) {
 		return GeneratorColor{}, fmt.Errorf("property colors at register %d past %d bytes", at, len(props))
 	}
 	rgb := func(r int) [3]float32 {
@@ -153,6 +182,9 @@ func propertyColors(props []byte) (GeneratorColor, error) {
 			v[k] = math.Float32frombits(binary.LittleEndian.Uint32(props[r*postConstantStride+4*k:]))
 		}
 		return v
+	}
+	if (at+2)*postConstantStride > len(props) {
+		return GeneratorColor{From: rgb(at), To: rgb(at)}, nil
 	}
 	return GeneratorColor{From: rgb(at), To: rgb(at + 1)}, nil
 }

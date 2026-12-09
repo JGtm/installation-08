@@ -28,14 +28,14 @@ const VENTS: VentLibrary = new Map([
     'c3542946',
     {
       combat: {
-        enter: { durationMs: 300, gainDb: -3, sounds: [{ atMs: 0, stems: ['vent_enter_1', 'vent_enter_2'] }] },
-        loop: { durationMs: 200, gainDb: -3, sounds: [] },
-        exit: { durationMs: 400, gainDb: -3, sounds: [{ atMs: 50, stems: ['vent_exit_1'] }] },
+        enter: { durationMs: 300, sounds: [{ atMs: 0, stems: ['vent_enter_1', 'vent_enter_2'], gainDb: -3 }] },
+        loop: { durationMs: 200, sounds: [] },
+        exit: { durationMs: 400, sounds: [{ atMs: 50, stems: ['vent_exit_1'], gainDb: -3 }] },
       },
       crouch: {
-        enter: { durationMs: 300, gainDb: -2, sounds: [{ atMs: 0, stems: ['vent_enter_c'] }] },
-        loop: { durationMs: 200, gainDb: -2, sounds: [] },
-        exit: { durationMs: 400, gainDb: -2, sounds: [{ atMs: 50, stems: ['vent_exit_c'] }] },
+        enter: { durationMs: 300, sounds: [{ atMs: 0, stems: ['vent_enter_c'], gainDb: -2 }] },
+        loop: { durationMs: 200, sounds: [] },
+        exit: { durationMs: 400, sounds: [{ atMs: 50, stems: ['vent_exit_c'], gainDb: -2 }] },
       },
     },
   ],

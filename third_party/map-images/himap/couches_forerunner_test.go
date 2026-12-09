@@ -40,6 +40,18 @@ func TestBaseForerunner(t *testing.T) {
 	if out.Couches[1].Rang != 1 || out.Couches[1].Bitmap != 0x2c8e996e {
 		t.Fatalf("layer 2 %+v", out.Couches[1])
 	}
+	if b.Matiere != nil {
+		t.Fatalf("base matiere without layer1_base_roughness: %+v", b.Matiere)
+	}
+	// Origin's door panel (mat b005f47a, shader 71c12c90): layer1_metallic = 1 (+220),
+	// layer1_base_roughness = 0.225 (+232). The base carries both, so it draws as a metal.
+	put(220, 1)
+	put(232, 0.225)
+	params[nomsMatiere[0][2]] = 220
+	params[nomRugositeBase] = 232
+	if m := couchesDeNiveau(params, pp).Couches[0].Matiere; m == nil || m.Metal != 1 || m.Blanc != 0.225 || m.Noir != 0.225 {
+		t.Fatalf("base matiere %+v (want metal 1, roughness 0.225)", m)
+	}
 	// Without the Forerunner colors the layers stay as read.
 	delete(params, forerunnerHaut)
 	if out := couchesDeNiveau(params, pp); out == nil || len(out.Couches) != 1 || out.Couches[0].Rang != 1 {

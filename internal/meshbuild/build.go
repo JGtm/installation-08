@@ -4,12 +4,17 @@ package meshbuild
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
 )
@@ -51,7 +56,34 @@ func BuildMap(ctx context.Context, module string, quality meshjobs.Quality, text
 	}
 	target.TextureCaps = capsOfQuality(quality)
 	target.Textures = texturesOf(textures)
-	return mapmesh.Build(ctx, gameRoot, target, out, generatorTag, announce)
+	summary, err := mapmesh.Build(ctx, gameRoot, target, out, generatorTag, announce)
+	if err != nil {
+		return summary, err
+	}
+	if err := writeLevelEffects(ctx, gameRoot, target.MapModule, out); err != nil {
+		slog.WarnContext(ctx, "map effects unavailable", "err", err)
+	}
+	return summary, nil
+}
+
+func writeLevelEffects(ctx context.Context, gameRoot, module, glb string) error {
+	placements, err := himap.LitEffetsScenario(module)
+	if err != nil {
+		return err
+	}
+	dir := strings.TrimSuffix(glb, filepath.Ext(glb)) + ".fx"
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	effects, err := weapons.WriteLevelEffects(ctx, gameRoot, module, dir, placements)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(effects)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "level_effects.json"), b, 0o644)
 }
 
 // generatorTag is written into every built GLB's extras, naming the chain that produced it.

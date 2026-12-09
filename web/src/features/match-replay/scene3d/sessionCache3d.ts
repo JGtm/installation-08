@@ -141,6 +141,22 @@ export class SessionCache3d {
     }
   }
 
+  /**
+   * evictUnpinned: disposes and drops every unpinned entry whose key starts with one of `prefixes`,
+   * except the keys in `keep`, whatever the byte total. Returns the keys evicted.
+   */
+  evictUnpinned(prefixes: readonly string[], keep: ReadonlySet<string> = new Set()): string[] {
+    const evicted: string[] = []
+    for (const [key, entry] of [...this.entries]) {
+      if (entry.refCount > 0 || keep.has(key) || !prefixes.some((p) => key.startsWith(p))) continue
+      this.entries.delete(key)
+      this.totalBytesHeld -= entry.bytes
+      this.disposeEntry(key, entry)
+      evicted.push(key)
+    }
+    return evicted
+  }
+
   /** clear: disposes and drops every entry (pinned or not) — only for teardown (tests, a dev reload). */
   clear(): void {
     for (const [key, entry] of this.entries) this.disposeEntry(key, entry)

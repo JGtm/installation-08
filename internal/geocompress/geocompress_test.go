@@ -228,6 +228,101 @@ func TestCompressRoundTrip(t *testing.T) {
 	}
 }
 
+// TestCompressNormalAt12Bits — the game writes normals at 10 bits per component, so NORMAL goes
+// through the exponential filter with 12-bit mantissas in shared component mode: unit normals
+// round trip within 2^-11, the error lands in Stats, and the compressed view is smaller than the
+// same buffer encoded at 24 bits.
+func TestCompressNormalAt12Bits(t *testing.T) {
+	n := 48
+	var nrm []float32
+	for i := range n {
+		a := 2 * math.Pi * float64(i) / float64(n)
+		v := [3]float64{math.Cos(a), math.Sin(a), 0.7}
+		l := math.Sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])
+		nrm = append(nrm, float32(v[0]/l), float32(v[1]/l), float32(v[2]/l))
+	}
+	var pos []float32
+	for i := range n {
+		pos = append(pos, float32(i)*0.13+0.001, 2, float32(i)*-0.07)
+	}
+	var idx []uint32
+	for i := range n {
+		idx = append(idx, uint32(i))
+	}
+	var bin bytes.Buffer
+	add := func(b []byte) int {
+		for bin.Len()%4 != 0 {
+			bin.WriteByte(0)
+		}
+		off := bin.Len()
+		bin.Write(b)
+		return off
+	}
+	f32 := func(f []float32) []byte {
+		b := make([]byte, 4*len(f))
+		for i, v := range f {
+			binary.LittleEndian.PutUint32(b[i*4:], math.Float32bits(v))
+		}
+		return b
+	}
+	ib := make([]byte, 4*len(idx))
+	for i, v := range idx {
+		binary.LittleEndian.PutUint32(ib[i*4:], v)
+	}
+	offPos, offNrm := add(f32(pos)), add(f32(nrm))
+	offIdx := add(ib)
+	doc := map[string]any{
+		"asset":       map[string]any{"version": "2.0"},
+		"scene":       0,
+		"scenes":      []any{map[string]any{"nodes": []any{0}}},
+		"nodes":       []any{map[string]any{"mesh": 0}},
+		"bufferViews": []any{
+			map[string]any{"buffer": 0, "byteOffset": offPos, "byteLength": 4 * len(pos), "target": 34962},
+			map[string]any{"buffer": 0, "byteOffset": offNrm, "byteLength": 4 * len(nrm), "target": 34962},
+			map[string]any{"buffer": 0, "byteOffset": offIdx, "byteLength": 4 * len(idx), "target": 34963},
+		},
+		"accessors": []any{
+			map[string]any{"bufferView": 0, "componentType": 5126, "count": n, "type": "VEC3"},
+			map[string]any{"bufferView": 1, "componentType": 5126, "count": n, "type": "VEC3"},
+			map[string]any{"bufferView": 2, "componentType": 5125, "count": len(idx), "type": "SCALAR"},
+		},
+		"meshes":  []any{map[string]any{"primitives": []any{map[string]any{"attributes": map[string]any{"POSITION": 0, "NORMAL": 1}, "indices": 2}}}},
+		"buffers": []any{map[string]any{"byteLength": bin.Len()}},
+	}
+	glb := assemble(t, doc, bin.Bytes())
+	out, st, err := CompressGLB(context.Background(), glb, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := st.MaxAttributeError["NORMAL"]
+	if !ok || e <= 0 || e > math.Exp2(-11) {
+		t.Fatalf("NORMAL max error %v (%v), want a nonzero value at most 2^-11", e, ok)
+	}
+	p := parse(t, out)
+	got := floatsOf(p.viewBytes(t, 1))
+	for i := range nrm {
+		if d := math.Abs(float64(got[i]) - float64(nrm[i])); d > math.Exp2(-11) {
+			t.Fatalf("normal %d = %v, off by %g (bound 2^-11)", i, got[i], d)
+		}
+	}
+	// The same normals at 24 bits make a larger compressed view.
+	f24, err := meshopt.EncodeFilterExp(nrm, n, 12, 24, meshopt.ExpSharedComponent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v24, err := meshopt.EncodeVertexBuffer(f24, n, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := p.doc["bufferViews"].([]any)[1].(map[string]any)
+	mo := v["extensions"].(map[string]any)[Extension].(map[string]any)
+	n12, _ := entier(mo["byteLength"])
+	if int64(n12) >= int64(len(v24)) {
+		t.Fatalf("NORMAL view at 12 bits is %d bytes, at 24 bits %d: not smaller", n12, len(v24))
+	}
+	t.Logf("NORMAL view: %d bytes at 12 bits vs %d at 24", n12, len(v24))
+}
+
 // TestViewerFixture — with IT3D_GEOCOMPRESS_FIXTURE=1, prints the compressed 6 x 6 grid GLB as
 // base64: the fixture of the viewer's decoder test (meshoptGeometry3d.test.ts), whose generator
 // mirrors testGLB.

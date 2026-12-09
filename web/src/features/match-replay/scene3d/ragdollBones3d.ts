@@ -111,6 +111,56 @@ export function readDeathFrame(bones: readonly THREE.Bone[], names: string[]): D
   }
 }
 
+/**
+ * The death pose in the form a message may carry: structured-clone friendly. The quaternions
+ * are flat (4 per, x y z w), the matrix its 16 elements; Float64 keeps every value exact.
+ */
+export interface PackedDeathFrame {
+  names: string[]
+  /** 7 per bone: local quaternion (4), local position (3). */
+  base: Float32Array
+  /** The index (in `names`) of each driven bone. */
+  index: Int16Array
+  /** The driven bone above each driven bone (index into `DRIVEN`), -1: none. */
+  anchor: Int16Array
+  /** 4 per driven bone: its world rotation at the death (x y z w). */
+  world0: Float64Array
+  /** 4 per driven bone: the chain (or the parent's world rotation, with no anchor). */
+  chain: Float64Array
+  /** The inverse of the pelvis's parent's world matrix (16). */
+  pelvisParentInv: Float64Array
+}
+
+/**
+ * packDeathFrame makes `f` structured-clone friendly (for a message to a worker); unpackDeathFrame
+ * reads it back, to the bit.
+ */
+export function packDeathFrame(f: DeathFrame): PackedDeathFrame {
+  const n = f.world0.length
+  const world0 = new Float64Array(4 * n)
+  const chain = new Float64Array(4 * n)
+  f.world0.forEach((q, i) => q.toArray(world0, 4 * i))
+  f.chain.forEach((q, i) => q.toArray(chain, 4 * i))
+  const pelvisParentInv = new Float64Array(16)
+  f.pelvisParentInv.toArray(pelvisParentInv)
+  return { names: f.names, base: f.base, index: f.index, anchor: f.anchor, world0, chain, pelvisParentInv }
+}
+
+/** unpackDeathFrame reads a packed death frame back into `DeathFrame` (the bit, exactly). */
+export function unpackDeathFrame(p: PackedDeathFrame): DeathFrame {
+  const n = p.world0.length / 4
+  const at = (arr: Float64Array, i: number) => new THREE.Quaternion().fromArray(arr, 4 * i)
+  return {
+    names: p.names,
+    base: p.base,
+    index: p.index,
+    anchor: p.anchor,
+    world0: Array.from({ length: n }, (_, i) => at(p.world0, i)),
+    chain: Array.from({ length: n }, (_, i) => at(p.chain, i)),
+    pelvisParentInv: new THREE.Matrix4().fromArray(p.pelvisParentInv),
+  }
+}
+
 /** Cluster rotations since the death, and the particles' positions. */
 export interface SimFrame {
   clusters: Record<ClusterName, THREE.Quaternion>

@@ -9,14 +9,17 @@ import type { MatchSummary } from '../lib/api/standalone'
 import {
   cleanMapName,
   featuredFacts,
+  featuredImageUrl,
   featuredMatch,
   formatPlayedAt,
   homeMenu,
   homeMode,
   matchPlayTime,
+  playedLabel,
   resultLabel,
   scoreLabel,
   tickerItems,
+  wantsMatchStorage,
 } from './homeScreenModel'
 
 function match(over: Partial<MatchSummary>): MatchSummary {
@@ -133,26 +136,70 @@ describe('featuredFacts', () => {
     ])
   })
 
-  it('omits empty cells', () => {
+  it('omits empty cells, and labels an import-only date "Imported"', () => {
     const facts = featuredFacts(match({}))
     expect(facts.facts).toEqual([
-      { label: 'Played', value: formatPlayedAt('2026-11-01T12:00:00Z') },
+      { label: 'Imported', value: formatPlayedAt('2026-11-01T12:00:00Z') },
     ])
   })
 })
 
+describe('playedLabel', () => {
+  it('is "Played" with a startTime and "Imported" without one', () => {
+    expect(playedLabel(match({ startTime: '2026-11-05T09:00:00Z' }))).toBe('Played')
+    expect(playedLabel(match({}))).toBe('Imported')
+  })
+})
+
+describe('featuredImageUrl', () => {
+  const imported = match({ matchId: 'imported', mapName: 'Bazaar', mapModule: '', importedAt: '2026-12-01T00:00:00Z' })
+
+  it('uses the match\'s own picture', () => {
+    const own = match({ matchId: 'a', mapImageUrl: '/static/maps/halo_infinite/own.jpg' })
+    const other = match({ matchId: 'b', mapImageUrl: '/static/maps/halo_infinite/other.jpg', startTime: '2026-11-30T00:00:00Z' })
+    expect(featuredImageUrl(own, [own, other])).toBe('/static/maps/halo_infinite/own.jpg')
+  })
+
+  it('borrows the newest same-named map\'s picture, case-insensitive and trimmed', () => {
+    const older = match({ matchId: 'o', mapName: 'bazaar', mapImageUrl: '/old.jpg', startTime: '2026-11-01T00:00:00Z' })
+    const newer = match({ matchId: 'n', mapName: '  BAZAAR - Ranked ', mapImageUrl: '/new.jpg', startTime: '2026-11-20T00:00:00Z' })
+    const elsewhere = match({ matchId: 'x', mapName: 'Recharge', mapImageUrl: '/recharge.jpg', startTime: '2026-11-25T00:00:00Z' })
+    expect(featuredImageUrl(imported, [older, imported, newer, elsewhere])).toBe('/new.jpg')
+  })
+
+  it('is null when no match on that map has a picture', () => {
+    const noPic = match({ matchId: 'p', mapName: 'Bazaar' })
+    const elsewhere = match({ matchId: 'x', mapName: 'Recharge', mapImageUrl: '/recharge.jpg' })
+    expect(featuredImageUrl(imported, [imported, noPic, elsewhere])).toBeNull()
+  })
+
+  it('never borrows for a match with no map name', () => {
+    const nameless = match({ matchId: 'z', mapName: '' })
+    const other = match({ matchId: 'y', mapName: '', mapImageUrl: '/y.jpg' })
+    expect(featuredImageUrl(nameless, [nameless, other])).toBeNull()
+  })
+})
+
 describe('homeMenu', () => {
-  it('is Watch plus Recent matches when signed in', () => {
-    expect(homeMenu(true).map((m) => m.name)).toEqual(['Watch', 'Recent matches'])
+  it('is Watch plus Recent matches when signed in, then Match storage', () => {
+    expect(homeMenu(true).map((m) => m.name)).toEqual(['Watch', 'Recent matches', 'Match storage'])
   })
 
   it('is Watch plus Sign in when signed out, and Sign in opens the plate directly', () => {
-    expect(homeMenu(false).map((m) => m.name)).toEqual(['Watch', 'Sign in'])
+    expect(homeMenu(false).map((m) => m.name)).toEqual(['Watch', 'Sign in', 'Match storage'])
     expect(homeMenu(false).find((m) => m.name === 'Sign in')?.route).toBe('/matches?signin=1')
   })
 
   it('points the watch rows at the match select page', () => {
-    expect(homeMenu(true).every((m) => m.route === '/matches')).toBe(true)
+    expect(homeMenu(true).filter((m) => m.name !== 'Match storage').every((m) => m.route === '/matches')).toBe(true)
+  })
+
+  it('opens the Match storage panel on the home page', () => {
+    const row = homeMenu(true).find((m) => m.name === 'Match storage')
+    expect(row?.route).toBe('/?storage=1')
+    expect(wantsMatchStorage('#' + row?.route)).toBe(true)
+    expect(wantsMatchStorage('#/')).toBe(false)
+    expect(wantsMatchStorage('#/matches?signin=1')).toBe(false)
   })
 
   it('offers no Sign in row on a read-only server', () => {

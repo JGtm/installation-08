@@ -5,7 +5,10 @@ import { describe, expect, it } from 'vitest'
 import type { Coat, CoatPaint } from './armorCoat3d'
 import { neutralPaint, type CoatingSwatch } from './armorCoating3d'
 import { packPaint } from './armorMaterial3d'
-import { ENERGY_INTENSITY, energize, energyCopy, energyTintOf, isEnergized, isEnergyField } from './energyField3d'
+import {
+  createHologramMaterial, drawHolograms, ENERGY_INTENSITY, energize, energyCopy, energyTintOf,
+  hologramExposureMult, isEnergized, isEnergyField, isHologram, tickHologram, type HologramExtras,
+} from './energyField3d'
 import { darkMetalFallback, DARK_GLASS } from './fallbackMetal3d'
 
 /** The Energy Sword's blade as the library writes it (`mat_e134dc33`): alpha blended, untextured, tint 0.6 0.8 1 at 0.25. */
@@ -100,5 +103,98 @@ describe('energyCopy', () => {
     expect(c.emissiveIntensity).toBe(16)
     expect(c.blending).toBe(THREE.AdditiveBlending)
     expect(m.emissive.g).toBeCloseTo(0.8)
+  })
+})
+
+/** hologram: a minimal, complete `extras.hologram` (himap `hologramExtras`): a readable shape and palette. */
+function hologram(extra: Partial<HologramExtras> = {}): HologramExtras {
+  return { textures: { texAlpha: 0, palette: 1 }, values: { base: 1.25, edge: 0.1, emissive: 30 }, ...extra }
+}
+
+/** A blade whose GLB also carries the real Hologram material. */
+function hologramBlade(extra: Partial<HologramExtras> = {}): THREE.MeshStandardMaterial {
+  const m = blade()
+  m.userData.hologram = hologram(extra)
+  return m
+}
+
+describe('isHologram', () => {
+  it('recognizes an energy field whose GLB also carries extras.hologram', () => {
+    expect(isHologram(hologramBlade())).toBe(true)
+    expect(isHologram(blade())).toBe(false) // no hologram extras: the flat-fill fallback stays
+    const glass = hologramBlade()
+    glass.userData.vitre = true
+    expect(isHologram(glass)).toBe(false) // isEnergyField's own exclusions still apply
+  })
+})
+
+describe('hologramExposureMult', () => {
+  it('ported from infinite-library viewer3d.js: 0 without noon/midnight exposures (no day/night mix)', () => {
+    expect(hologramExposureMult({}, 0.5)).toBe(0)
+    expect(hologramExposureMult(undefined, 0.5)).toBe(0)
+  })
+
+  it('interpolates between the noon and midnight multipliers across the two exposures', () => {
+    const values = { noonExposure: -1, midnightExposure: 1, noonExposureMult: 1, midnightExposureMult: 0.2 }
+    // e = 0.5 maps to x = -1 (sat(0) * 2.25 - 1 = -1): exactly the noon exposure, s = 0.
+    expect(hologramExposureMult(values, 0.5)).toBeCloseTo(1, 5)
+    // e = 2 saturates x to 1.25 (sat(1) * 2.25 - 1): past the midnight exposure, s clamps to 1.
+    expect(hologramExposureMult(values, 2)).toBeCloseTo(0.2, 5)
+  })
+})
+
+describe('createHologramMaterial', () => {
+  it('is null for an energy field without hologram extras (the flat-fill fallback stays)', () => {
+    expect(createHologramMaterial(blade(), null)).toBeNull()
+  })
+
+  it('builds an unlit, double-sided MeshBasicMaterial carrying the hologram uniforms', () => {
+    const source = hologramBlade({ additive: false })
+    const m = createHologramMaterial(source, null)
+    expect(m).not.toBeNull()
+    expect(m).toBeInstanceOf(THREE.MeshBasicMaterial)
+    expect(m!.transparent).toBe(true)
+    expect(m!.depthWrite).toBe(false)
+    expect(m!.side).toBe(THREE.DoubleSide)
+    expect(m!.blending).toBe(THREE.NormalBlending)
+    expect(m!.userData.energy).toBe(true)
+    expect(m!.userData.hologramUniforms).toBeDefined()
+    // Every value the shader reads is present (0 for one the extras lack), not only the ones given.
+    expect(m!.userData.hologramUniforms.holoV_base.value).toBeCloseTo(1.25)
+    expect(m!.userData.hologramUniforms.holoV_tex01Power.value).toBe(0)
+  })
+
+  it('draws additive when the Hologram material\'s own blend is', () => {
+    const m = createHologramMaterial(hologramBlade({ additive: true }), null)
+    expect(m!.blending).toBe(THREE.AdditiveBlending)
+  })
+})
+
+describe('tickHologram', () => {
+  it('advances holoTime and a scroll, and is inert on a material with no hologram uniforms', () => {
+    const scrolls: HologramExtras['scrolls'] = [{ target: 'fade', component: -1, from: 0, to: 1, frequency: 1 }]
+    const m = createHologramMaterial(hologramBlade({ scrolls }), null)!
+    tickHologram(m, 0.25)
+    expect(m.userData.hologramUniforms.holoTime.value).toBe(0.25)
+    expect(m.userData.hologramUniforms.holoV_fade.value).toBeCloseTo(0.25, 5)
+    expect(() => tickHologram(blade(), 1)).not.toThrow()
+  })
+})
+
+describe('drawHolograms', () => {
+  it('swaps a hologram blade mesh in place and leaves a plain mesh alone', () => {
+    const scene = new THREE.Group()
+    const holoMesh = new THREE.Mesh(new THREE.BufferGeometry(), hologramBlade())
+    const plainMesh = new THREE.Mesh(new THREE.BufferGeometry(), blade())
+    scene.add(holoMesh, plainMesh)
+    drawHolograms(scene, null)
+    expect(holoMesh.material).toBeInstanceOf(THREE.MeshBasicMaterial)
+    expect(plainMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial)
+    // The team outline skips the blade: its geometry is the quads, not the cutout.
+    expect(holoMesh.userData.noOutline).toBe(true)
+    expect(plainMesh.userData.noOutline).toBeUndefined()
+    // A frame tick runs through the swapped mesh's own onBeforeRender, not the plain one's.
+    expect(holoMesh.onBeforeRender).not.toBe(THREE.Object3D.prototype.onBeforeRender)
+    expect(plainMesh.onBeforeRender).toBe(THREE.Object3D.prototype.onBeforeRender)
   })
 })

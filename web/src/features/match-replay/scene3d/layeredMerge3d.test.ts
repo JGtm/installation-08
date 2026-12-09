@@ -3,11 +3,13 @@ import * as THREE from 'three'
 import type { GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import { describe, expect, it, vi } from 'vitest'
 
-import { isMergedMaterial } from './layeredArrays3d'
+import { fragmentHead, isMergedMaterial, MERGED_CUT_DEPTH_CACHE_KEY, MERGED_CUT_TEST } from './layeredArrays3d'
 import { batchLayered } from './layeredBatch3d'
-import { layeredMaterial, prepareLayerUVs, type LayeredInfo } from './layeredMaterial'
+import { FRAGMENT_HEAD, layeredMaterial, prepareLayerUVs, type LayeredInfo } from './layeredMaterial'
 import { convertLayered } from './layeredMerge3d'
-import { GLOW_TEXEL, ROW_TEXELS } from './layeredPlan3d'
+import { guardMaterial, Lighting } from './lighting'
+import { CLIP_TEXEL, GLOW_TEXEL, KEEP_METAL_TEXEL, KEEP_ROUGH_TEXEL, METER_GLOW_TEXEL, ROW_TEXELS } from './layeredPlan3d'
+import { setMeterGlow } from './emitterMeter3d'
 import { tightenBounds } from './mapModel'
 import { probeParts } from './probes3d'
 import { drawersOf, probeSurface, tagSurface } from './surfaceProbe3d'
@@ -21,7 +23,7 @@ function textures(): THREE.Texture[] {
  * Two surfaces of a node on the same four-vertex buffer, which share vertices 1 and 2, and a
  * layer-less glass pane on the same buffer.
  */
-async function scene() {
+async function scene(layerSet = 2) {
   const maps = textures()
   const parser = { getDependency: async (_: string, i: number) => maps[i] } as unknown as GLTFParser
   const position = new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)
@@ -35,8 +37,8 @@ async function scene() {
     return g
   }
   const base = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, flatShading: true })
-  const infoA: LayeredInfo = { couches: [{ sorte: 'couleur', texture: 0, normale: 1 }], masque: 2, jeuMasque: 1, jeuCouches: 2 }
-  const infoB: LayeredInfo = { couches: [{ sorte: 'degrade', texture: 3 }], masque: -1, jeuMasque: 0, jeuCouches: 2 }
+  const infoA: LayeredInfo = { couches: [{ sorte: 'couleur', texture: 0, normale: 1 }], masque: 2, jeuMasque: 1, jeuCouches: layerSet }
+  const infoB: LayeredInfo = { couches: [{ sorte: 'degrade', texture: 3 }], masque: -1, jeuMasque: 0, jeuCouches: layerSet }
   const classicA = await layeredMaterial(base, infoA, parser)
   const classicB = await layeredMaterial(base, infoB, parser)
   classicB.emissive.setRGB(1, 0.5, 0)
@@ -54,6 +56,30 @@ async function scene() {
 }
 
 describe('convertLayered', () => {
+  it('keeps live level fog on both classic and merged map programs', async () => {
+    const { a, b, glass, owned } = await scene()
+    const classic = a.material as THREE.Material
+    convertLayered([a, b], [a, b, glass], owned)
+    const merged = a.material as THREE.Material
+    const programs = [classic, merged].map((material) => {
+      guardMaterial(material)
+      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }
+      material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+      expect(shader.fragmentShader).toContain('float levelFogK = levelFogDist / levelFogZ;')
+      return shader
+    })
+    const lighting = new Lighting({ shadowMap: {} } as THREE.WebGLRenderer, new THREE.Scene())
+    lighting.setLevelFog({ tint: [1, 1, 1], density: 0.02, near: 0, far: 40, indirectIntensity: 2, lightIntensity: 0.5 })
+    lighting.setLevelHaze(true)
+    for (const shader of programs) {
+      expect(shader.uniforms.levelFogEnabled.value).toBe(1)
+      // The density is scaled by the haze noise's mean (lighting.ts HAZE_NOISE_MEAN, 8cd37d38).
+      expect(shader.uniforms.levelFogDensity.value).toBeCloseTo(0.018)
+      expect(shader.uniforms.levelFogFar.value).toBe(40)
+    }
+    lighting.setLevelHaze(false)
+    for (const shader of programs) expect(shader.uniforms.levelFogEnabled.value).toBe(0)
+  })
   it('places a merged material, one row per composition, and duplicates shared vertices', async () => {
     const { maps, a, b, glass, owned } = await scene()
     const disposed = new Set<THREE.Texture>()
@@ -73,9 +99,66 @@ describe('convertLayered', () => {
     expect([position.getX(4), position.getY(4), position.getX(5), position.getY(5)]).toEqual([-1, 1, 1, -1])
     // b has no mask: it reads a's mask set, to share its material.
     expect(b.geometry.getAttribute('cMacro')).toBe(a.geometry.getAttribute('cMacro'))
-    // b's own light is in its row (intensity included), not in the material.
+    // b's own light is in its row (intensity included), not in the material; the glow texel's w is
+    // its probe slot, NEAREST_SLOT (-2) without a level probe.
     const params = merge!.atlas.params.image.data as unknown as Float32Array
-    expect(Array.from(params.slice((ROW_TEXELS + GLOW_TEXEL) * 4, (ROW_TEXELS + GLOW_TEXEL) * 4 + 4))).toEqual([2, 1, 0, 0])
+    expect(Array.from(params.slice((ROW_TEXELS + GLOW_TEXEL) * 4, (ROW_TEXELS + GLOW_TEXEL) * 4 + 4))).toEqual([2, 1, 0, -2])
+  })
+  it("keeps the maps a surface outside the merge still draws (a plant's plain material, Aquarius 2026-12-05)", async () => {
+    const { maps, a, b, glass, owned } = await scene()
+    const classicA = a.material as THREE.Material
+    // A plant shares a's layered material; another holds b's glow map on a plain material.
+    const plantSame = new THREE.Mesh(new THREE.BufferGeometry(), classicA)
+    const plantPlain = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map: maps[3] }))
+    const disposed = new Set<THREE.Texture>()
+    for (const t of maps) t.addEventListener('dispose', () => disposed.add(t))
+    let classicDisposed = false
+    classicA.addEventListener('dispose', () => { classicDisposed = true })
+    convertLayered([a, b], [a, b, glass, plantSame, plantPlain], owned)
+    expect(isMergedMaterial(a.material)).toBe(true)
+    expect(classicDisposed).toBe(false)
+    // Every map stays: a's through its material, b's glow through the plain one (b's material goes).
+    expect(disposed).toEqual(new Set())
+    for (const t of maps) expect(t.userData.imageReleased).toBeUndefined()
+  })
+  it('draws the layers on the set the export names (himap couches_jeu_uv.go: 68dc3af4 reads set 1)', async () => {
+    const { a, b, glass, owned } = await scene(1)
+    convertLayered([a, b], [a, b, glass], owned)
+    expect(isMergedMaterial(a.material)).toBe(true)
+    // uv(k) offsets every coordinate by k: vertex 0 reads (1, 1) on set 1, never set 2's (2, 2).
+    for (const m of [a, b]) {
+      const layer = m.geometry.getAttribute('cUv')
+      expect([layer.getX(0), layer.getY(0)]).toEqual([1, 1])
+    }
+  })
+  it("puts a surface's level probe in its row, and keys the rows by it", async () => {
+    const { a, b, glass, owned } = await scene()
+    a.userData.reflectionProbe = 5
+    const merge = convertLayered([a, b], [a, b, glass], owned)
+    const params = merge!.atlas.params.image.data as unknown as Float32Array
+    const slotOf = (row: number) => params[(row * ROW_TEXELS + GLOW_TEXEL) * 4 + 3]
+    expect([slotOf(0), slotOf(1)]).toEqual([5, -2])
+    // The same look on another probe is another row, on the same material.
+    const again = await scene()
+    again.a.userData.reflectionProbe = 5
+    again.b.material = again.a.material
+    again.b.userData.reflectionProbe = 6
+    const twice = convertLayered([again.a, again.b], [again.a, again.b, again.glass], again.owned)
+    expect(twice?.stats).toMatchObject({ rows: 2, materialsAfter: 1 })
+    const p2 = twice!.atlas.params.image.data as unknown as Float32Array
+    expect([p2[GLOW_TEXEL * 4 + 3], p2[(ROW_TEXELS + GLOW_TEXEL) * 4 + 3]]).toEqual([5, 6])
+  })
+
+  it("puts a surface's exposure-meter factor in its row, read by the lighting-only chunk", async () => {
+    const { a, b, glass, owned } = await scene()
+    setMeterGlow(b.material as THREE.Material, 3.5)
+    const merge = convertLayered([a, b], [a, b, glass], owned)
+    const params = merge!.atlas.params.image.data as unknown as Float32Array
+    const factorOf = (row: number) => params[(row * ROW_TEXELS + METER_GLOW_TEXEL) * 4 + 3]
+    expect([factorOf(0), factorOf(1)]).toEqual([1, 3.5])
+    const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }
+    ;(a.material as THREE.Material).onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+    expect(shader.fragmentShader).toContain(`#define METER_GLOW_K ( P_TEXEL(${METER_GLOW_TEXEL}).w )`)
   })
 
   it("replaces the shader's maps with arrays read at the vertex's row", async () => {
@@ -90,8 +173,66 @@ describe('convertLayered', () => {
     expect(Object.keys(shader.uniforms).sort()).toEqual(['uArr0', 'uArr1', 'uArr2', 'uParams'])
     expect(shader.fragmentShader).toContain('uniform highp sampler2DArray uArr2;')
     expect(shader.fragmentShader).not.toContain('uLayer')
+    // The merged shader reads the row's own roughness / metal switch texels (layeredPlan3d); a
+    // uniform array cannot be written per triangle, so KEEP_* are defined from the texel.
+    expect(shader.fragmentShader).toContain(`#define KEEP_ROUGH(k) (k < 4 ? P_TEXEL(${KEEP_ROUGH_TEXEL})[k] : 0.0)`)
+    expect(shader.fragmentShader).toContain(`#define KEEP_METAL(k) (k < 4 ? P_TEXEL(${KEEP_METAL_TEXEL})[k] : 0.0)`)
+    expect(shader.fragmentShader).toContain('KEEP_ROUGH(k) > 0.5 ? -1.0 : o.y')
+    expect(shader.fragmentShader).not.toContain('uniform float uKeepRough')
     expect(shader.fragmentShader).toContain(`totalEmissiveRadiance = P_TEXEL(${GLOW_TEXEL}).rgb;`)
     expect(shader.vertexShader).toContain('vRow = cRow;')
+  })
+
+  it('merges a cut surface with its clip in its row, on an alpha-tested opaque material whose shadow cuts too', async () => {
+    const { a, b, glass, owned } = await scene()
+    // a: a cut layered material (glTF MASK at 0.3, a torn poster); b stays uncut.
+    ;(a.material as THREE.MeshStandardMaterial).alphaTest = 0.3
+    const merge = convertLayered([a, b], [a, b, glass], owned)
+    expect(merge?.stats).toMatchObject({ meshes: 2, rows: 2, rejected: 0 })
+    const cut = a.material as THREE.MeshStandardMaterial
+    const uncut = b.material as THREE.MeshStandardMaterial
+    expect(isMergedMaterial(cut) && isMergedMaterial(uncut)).toBe(true)
+    expect(cut).not.toBe(uncut)
+    // Opaque, depth-writing, alpha-tested at MERGED_CUT_TEST; the uncut material tests nothing.
+    expect([cut.transparent, cut.depthWrite, cut.alphaTest]).toEqual([false, true, MERGED_CUT_TEST])
+    expect(uncut.alphaTest).toBe(0)
+    const params = merge!.atlas.params.image.data as unknown as Float32Array
+    const clip = (row: number) => Array.from(params.slice((row * ROW_TEXELS + CLIP_TEXEL) * 4, (row * ROW_TEXELS + CLIP_TEXEL) * 4 + 4))
+    expect(clip(0)[0]).toBeCloseTo(0.3)
+    expect(clip(0).slice(1)).toEqual([0, 0, 0])
+    expect(clip(1)).toEqual([0, 0, 0, 0])
+    // The main program: the color stays the layers' composition; the alpha three.js tests is the
+    // row's first-layer alpha shifted by its own threshold (discard below 0.3).
+    const main = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }
+    cut.onBeforeCompile(main as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+    expect(main.fragmentShader).toContain('diffuseColor.rgb = surf.color;\n#define MATERIAL_AO surf.ctl.x\n#ifdef USE_ALPHATEST\ndiffuseColor.a = mergedCutAlpha();\n#endif')
+    expect(main.fragmentShader).not.toContain('uTex0')
+    expect(main.fragmentShader).toContain(`vec4 cut = P_TEXEL(${CLIP_TEXEL});`)
+    expect(main.fragmentShader).toContain(`return a - cut.x + ${MERGED_CUT_TEST.toFixed(1)};`)
+    // The shadow: the same row clip on the depth program, shared by the atlas's cut surfaces.
+    const depth = a.customDepthMaterial as THREE.MeshDepthMaterial
+    expect(depth).toBeInstanceOf(THREE.MeshDepthMaterial)
+    expect(b.customDepthMaterial).toBeUndefined()
+    expect([depth.alphaTest, depth.transparent, depth.depthWrite]).toEqual([MERGED_CUT_TEST, false, true])
+    // The array count, then the arrays each kind of read reaches (the role sets change the text).
+    expect(depth.customProgramCacheKey()).toMatch(new RegExp(`^${MERGED_CUT_DEPTH_CACHE_KEY}-${merge!.atlas.arrays.length}-rC`))
+    const shadow = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.depth.vertexShader, fragmentShader: THREE.ShaderLib.depth.fragmentShader }
+    depth.onBeforeCompile(shadow as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+    const at = shadow.fragmentShader.indexOf('diffuseColor.a = mergedCutAlpha();')
+    expect(at).toBeGreaterThan(0)
+    expect(at).toBeLessThan(shadow.fragmentShader.indexOf('#include <alphatest_fragment>'))
+    expect(shadow.vertexShader).toContain('vRow = cRow;')
+    expect(Object.keys(shadow.uniforms)).toContain('uParams')
+  })
+
+  it('defines KEEP_ROUGH exactly once per shader (LAYER_COMPOSE only uses it)', () => {
+    // LAYER_COMPOSE is included by both shaders after their own KEEP_* defines: a second define
+    // there would re-define the macro with a different body (a GLSL compile error) and reference
+    // uKeepRough, which the merged shader does not declare.
+    const merged = fragmentHead(3)
+    expect(merged.match(/#define KEEP_ROUGH/g)).toHaveLength(1)
+    expect(merged).not.toContain('uKeepRough')
+    expect(FRAGMENT_HEAD.match(/#define KEEP_ROUGH/g)).toHaveLength(1)
   })
 })
 

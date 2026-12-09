@@ -24,6 +24,7 @@ import { cssColor } from './cssColor'
 import { drawersOf, inObjectLayer, surfaceFamily } from './surfaceProbe3d'
 import { flatShare, hiddenFromTop, type HeightSpan } from './topDownLogic'
 import { flatTopLight } from './topDownShade3d'
+import { withoutHaze } from './lighting'
 
 /** The lift of a top-down camera above its cut, keeps the near plane positive (u). */
 export const TOP_LIFT = 2
@@ -94,10 +95,8 @@ export class TopDownStage {
   /** Run `draw` with the scene staged for a top-down render, and give everything back after it. */
   run(how: StageRun, draw: () => void): void {
     const scene = this.scene
-    const saved = { fog: scene.fog, background: scene.background }
+    const saved = { background: scene.background }
     scene.background = how.clear === false ? null : this.studioColor()
-    // No fog: it measures from the camera, and the map's shading is by world height alone.
-    scene.fog = null
     const always = [...this.hidden, ...this.clutterOf()]
     const hidden = how.mapOnly ? [...always, ...this.transients()] : always
     const states = hidden.map((h) => ({ obj: h.obj, visible: h.obj.visible }))
@@ -105,12 +104,13 @@ export class TopDownStage {
     const restoreLight = this.sunOut()
     const restoreFlat = flatTopLight(this.span)
     try {
-      draw()
+      // No haze: it measures from the camera, and the map's shading is by world height alone.
+      // Put out by uniforms (`withoutHaze`), so the map draws with the view's programs.
+      withoutHaze(scene, draw)
     } finally {
       restoreFlat()
       restoreLight()
       for (const s of states) s.obj.visible = s.visible
-      scene.fog = saved.fog
       scene.background = saved.background
     }
   }

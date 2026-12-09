@@ -77,6 +77,7 @@ function canStartBuild(phase: MeshBuildPhase): boolean {
 }
 
 /**
+ * A file in an older build format (`outdated`) is always rebuilt at once, `autoBuild` or not.
  * `autoBuild`: when the first state check of a (matchId, quality) pair finds nothing to load
  * (absent, cancelled or outdated), start the build at once instead of waiting for `build()`.
  * The pre-game passes it when the user picked a different quality on its quality choice: the
@@ -108,7 +109,9 @@ export function useMeshBuild(
         const body = await fetchMeshState(matchId, controller.signal, quality)
         if (controller.signal.aborted) return
         const checked = phaseOfMeshState(body)
-        if (autoBuildRef.current && canStartBuild(checked)) {
+        // An outdated file is an update of a map the user already built at this quality: it
+        // starts by itself, no button (Jordan, 2026-11-25: "this needs to happen automatically").
+        if (checked.phase === 'outdated' || (autoBuildRef.current && canStartBuild(checked))) {
           setPhase({ phase: 'queued', moduleKey: moduleKeyOf(checked) })
           const started = await requestMeshBuild(matchId, controller.signal, quality)
           if (controller.signal.aborted) return

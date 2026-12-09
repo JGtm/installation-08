@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/basisu"
 )
@@ -234,6 +235,11 @@ func TestCompressGLB(t *testing.T) {
 	if a, b := dec.NRGBAAt(1, 3).A, dec.NRGBAAt(6, 3).A; a > 16 || b < 240 {
 		t.Errorf("cut-out alpha %d / %d", a, b)
 	}
+	// And its color where the alpha keeps it: grey 90, not black (a cut layered material's first
+	// layer, Streets' torn posters, keeps its color through the KTX2 encode).
+	if c := dec.NRGBAAt(6, 3); c.R < 80 || c.R > 100 || c.G < 80 || c.G > 100 || c.B < 80 || c.B > 100 {
+		t.Errorf("cut-out color where kept = %v, want grey 90", c)
+	}
 	// The mask's gradient is in its original orientation and channels.
 	mask := p.view(t, int(p.doc["images"].([]any)[2].(map[string]any)["bufferView"].(float64)))
 	if dec, err = basisu.Decode(mask, 0); err != nil {
@@ -279,6 +285,19 @@ func TestClassify(t *testing.T) {
 	}
 	if got := classify(doc); !slices.Equal(got, []Class{ClassNormal, ClassData, ClassColor}) {
 		t.Errorf("classes %v", got)
+	}
+	// The sky dome's 8-bit textures: an sRGB one is color, any other data.
+	dome := map[string]any{
+		"images":   []any{map[string]any{"mimeType": mimePNG}, map[string]any{"mimeType": mimePNG}},
+		"textures": []any{map[string]any{"source": json.Number("0")}, map[string]any{"source": json.Number("1")}},
+		"scenes": []any{map[string]any{"extras": map[string]any{"levelupSkyDome": map[string]any{"textures": map[string]any{
+			"831dfe10": map[string]any{"texture": json.Number("0"), "srgb": true},
+			"00000001": map[string]any{"texture": json.Number("1"), "srgb": false},
+			"31d02b31": map[string]any{"bufferView": json.Number("7"), "format": "rgb9e5"},
+		}}}}},
+	}
+	if got := classify(dome); !slices.Equal(got, []Class{ClassColor, ClassData}) {
+		t.Errorf("sky dome classes %v", got)
 	}
 }
 
@@ -481,5 +500,36 @@ func TestGPUSizes(t *testing.T) {
 	// 1024 down to 4: one byte per texel (1,398,096); 2x2 and 1x1: one block each.
 	if n := gpuBlocks(1024, 1024); n != 1398096+2*16 {
 		t.Errorf("gpuBlocks(1024,1024) = %d", n)
+	}
+}
+
+// TestAssetExtrasMemo: an unchanged file is answered from the memo (the runner's checks asked
+// for one 5-6 MB header about 12 times per Enqueue), a rewritten file is read again, and a
+// caller writing into its answer never changes the next caller's.
+func TestAssetExtrasMemo(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "layer.glb")
+	write := func(format int, at time.Time) {
+		doc := map[string]any{"asset": map[string]any{"version": "2.0", "extras": map[string]any{"buildFormat": format}}}
+		if err := os.WriteFile(p, minimalGLB(t, doc, nil), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t0 := time.Date(2026, 12, 5, 1, 0, 0, 0, time.UTC)
+	write(126, t0)
+	a, err := AssetExtras(p)
+	if err != nil || a["buildFormat"] != json.Number("126") {
+		t.Fatalf("first read = %v, %v", a, err)
+	}
+	a["buildFormat"] = "mutated by a caller"
+	if b, _ := AssetExtras(p); b["buildFormat"] != json.Number("126") {
+		t.Fatalf("memo answer changed by a caller: %v", b)
+	}
+	write(127, t0.Add(time.Second))
+	if c, _ := AssetExtras(p); c["buildFormat"] != json.Number("127") {
+		t.Fatalf("rewritten file answered from the memo: %v", c)
 	}
 }

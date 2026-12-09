@@ -107,8 +107,16 @@ type GrappleRead struct {
 	// Le corps léger est le tir.
 	Heavy bool
 	// PosQ : les trois quanta de la position de l'ancre, aux largeurs d'axe de la carte
-	// installées au moment du balayage (WorldObjectPrecision.AxisW).
+	// installées au moment du balayage (WorldObjectPrecision.AxisW). Zero when HasTarget.
 	PosQ [3]uint32
+	// LOCAL-CHANGE (infinite-theater-3d, nit-grapple): the hook aimed at an OBJECT. The body's
+	// prefix carries either the anchor position (PosQ) or an object reference; with a reference,
+	// HasTarget is set and TargetSlot / TargetGen name the object's life (the reference's value
+	// plus its category base 0x200, and its 2-bit generation tail). Measured on 2b58d3c0
+	// (Recharge): the fire and the attach of a grapple at the Shock Rifle on its pad both name
+	// slot 1405 gen 1, the object the film creates there with family 0x1a22fee6.
+	HasTarget             bool
+	TargetSlot, TargetGen uint32
 }
 
 // HeldWeaponChangeKind qualifie un changement d'arme en main.

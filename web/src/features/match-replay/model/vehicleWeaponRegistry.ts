@@ -67,15 +67,24 @@ export function vehicleShotStyleOf(
 
 /**
  * vehicleShotSoundStem — the stem of the FIRST variant of the firing sound, or `undefined`
- * (weapon absent from the registry, or decided silence). The variants attach through
- * `SOUND_VARIANTS`.
+ * (no weapon id on the shot). The variants attach through `SOUND_VARIANTS`.
+ *
+ * THE TITLE REGISTRY (`doc.vehicleWeapons`) IS NOT POPULATED BY ANY BUILD YET (2026-12-07): no
+ * server code writes `document.go`'s `VehicleWeapons` field, so `vehicleWeaponOf` never resolves
+ * today. Rather than wait on that unbuilt mechanism, a weapon the registry does not name falls
+ * back to its own `weap` tag id, in the SAME 16-hex-digit template the film already carries on
+ * `Shot.w` (`vehiclesounds.WeaponKey` on the Go side): `useVehicleGunTrack`'s manifest
+ * (`vehicleGunManifest.ts`) is keyed this way, read directly off the install, no registry needed.
+ * A gun that manifest does not cover plays nothing (`withGameShots` leaves the event's stem
+ * unresolved, no shipped file is named for it): clean silence, never an invented sound.
  */
 export function vehicleShotSoundStem(
   doc: Pick<ReplayDocumentReady, 'vehicleWeapons'>,
   w: string | undefined,
 ): string | undefined {
+  if (!w) return undefined
   const stem = vehicleWeaponOf(doc, w)?.sound
-  return stem ? stem : undefined
+  return stem ? stem : w
 }
 
 /**

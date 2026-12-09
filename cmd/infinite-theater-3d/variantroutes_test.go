@@ -4,9 +4,9 @@ package main
 
 import (
 	"context"
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -175,52 +175,29 @@ func TestVariantQualityRoutes(t *testing.T) {
 	}
 }
 
-func TestVariantCacheKeyTracksInputs(t *testing.T) {
-	base := variantCacheKey("asset", "version", "map", "build", "Slayer", meshjobs.QualityStandard, []byte("variant"))
-	if base == "" || base != variantCacheKey("asset", "version", "map", "build", "Slayer", meshjobs.QualityStandard, []byte("variant")) {
-		t.Fatal("stable inputs must share a key")
-	}
-	for _, other := range []string{
-		variantCacheKey("asset", "version2", "map", "build", "Slayer", meshjobs.QualityStandard, []byte("variant")),
-		variantCacheKey("asset", "version", "map", "build", "CTF", meshjobs.QualityStandard, []byte("variant")),
-		variantCacheKey("asset", "version", "map", "build", "Slayer", meshjobs.QualityHigh, []byte("variant")),
-		variantCacheKey("asset", "version", "map", "build", "Slayer", meshjobs.QualityStandard, []byte("different")),
-	} {
-		if base == other {
-			t.Fatal("different inputs shared a key")
-		}
-	}
-	if variantCacheKey("asset", "", "map", "build", "Slayer", meshjobs.QualityStandard, []byte("variant")) != "" {
-		t.Fatal("missing version must not be shared")
-	}
-}
-
-func TestVariantCacheReusesLayer(t *testing.T) {
+// TestSharedVariantNativeHitAndMiss: a layer is keyed by its inputs (asset, version, mode, quality),
+// never by the app build, so a new exe with unchanged inputs serves the layer it has (no build:
+// the game root does not exist).
+func TestSharedVariantNativeHitAndMiss(t *testing.T) {
 	root := meshTestStore(t)
-	if err := root.SaveMatchMeta("abc", store.Match{MatchID: "abc", MapModule: "map", Build: "build"}); err != nil {
+	if err := root.SaveMatchMeta("abc", store.Match{MatchID: "abc", MapAssetID: "asset", MapModule: "sgh_interlock"}); err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string]string{"stats-full.json": `{"MatchInfo":{"MapVariant":{"AssetId":"asset","VersionId":"version"}}}`, "stats.json": `{"gameVariantName":"Slayer"}`, "map.mvar": "variant"} {
+	for name, data := range map[string]string{"stats-full.json": `{"MatchInfo":{"MapVariant":{"AssetId":"asset","VersionId":"v1"}}}`, "stats.json": `{"gameVariantName":"Ranked:Slayer","gameVariantCategory":6}`, "map.mvar": "variant"} {
 		if err := root.WriteFile(variantPath(root, "abc", name), []byte(data)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	key := variantCacheKey("asset", "version", "map", "build", "Slayer", meshjobs.QualityStandard, []byte("variant"))
-	path := filepath.Join(root.Dir(), "variant-cache", key+".glb")
+	path := sharedVariantPath(root, "asset", "v1", decfilm.ModeSlayer, meshjobs.QualityStandard)
 	if err := root.WriteFile(path, formatGLB(t, mapmesh.BuildFormat, false, map[string]any{mapmesh.VariantRevisionKey: mapmesh.VariantRevision})); err != nil {
 		t.Fatal(err)
 	}
-	out := variantPath(root, "abc", "variant.glb")
-	if _, err := buildMatchVariant(context.Background(), root, "abc", "missing-game", out, meshjobs.QualityStandard); err != nil {
+	if _, err := buildMatchVariant(context.Background(), root, "abc", "missing-game", variantPath(root, "abc", "variant.glb"), meshjobs.QualityStandard); err != nil {
 		t.Fatal(err)
 	}
-	if !glbFormatCurrent(out) {
-		t.Fatal("cached layer was not copied")
-	}
-}
-
-func TestVariantBuildRevision(t *testing.T) {
-	if variantBuildRevision() == "" {
-		t.Fatal("running build needs a revision fingerprint")
+	for _, other := range []string{sharedVariantPath(root, "asset", "v2", decfilm.ModeSlayer, meshjobs.QualityStandard), sharedVariantPath(root, "asset", "v1", decfilm.ModeCTF, meshjobs.QualityStandard), sharedVariantPath(root, "other", "v1", decfilm.ModeSlayer, meshjobs.QualityStandard)} {
+		if other == path || glbVariantCurrent(other) {
+			t.Fatal("unexpected cache hit", other)
+		}
 	}
 }

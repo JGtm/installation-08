@@ -96,6 +96,15 @@ type Stats struct {
 	// GameVariantName is the playlist variant as the API names it ("Oddball", "CTF", ...).
 	// Drives the mode gates (skull, flag, bomb, VIP layers) and the objective family.
 	GameVariantName string `json:"gameVariantName"`
+	// GameVariantCategory is the service's declared mode of the variant
+	// (MatchInfo.GameVariantCategory: 15 CTF, 18 Oddball, ...). With the film's own variant it
+	// decides every mode gate (decfilm.DeclaredModeOf); the name above is for display only.
+	// Zero in a stats.json written before it existed: loadStats then reads it from the
+	// stats-full.json beside it.
+	GameVariantCategory int `json:"gameVariantCategory,omitempty"`
+	// DeclaredMode is the match's declared mode (StoredDeclaration's Mode.Mode), set by the
+	// server before its context rules read it (the rounds reading); never stored.
+	DeclaredMode string `json:"-"`
 	// Players are the scoreboard rows. The (kills, deaths, assists) triple is the pairing
 	// key of the statborg entity slot to the player, so a row with empty counters pairs
 	// nothing and degrades the score curve and the objective attribution.
@@ -172,13 +181,23 @@ func Build(ctx context.Context, in Input) (replay.ReplayDocument, Report, error)
 	report.Build = buildOfChunk0(film.Chunk(0))
 	deaths := scanDeaths(ctx, matchID, film)
 	killsource := decodeKills(ctx, matchID, film, entry)
-	doc, err := replay.BuildFromFilm(ctx, matchID, in.TitleSlug, film,
-		buildOptions(ctx, matchID, film, deaths, killsource, in, entry))
+	opts, live := buildOptions(ctx, matchID, film, deaths, killsource, in, entry)
+	doc, err := replay.BuildFromFilm(ctx, matchID, in.TitleSlug, film, opts)
 	if err != nil {
 		return replay.ReplayDocument{}, report, fmt.Errorf("decode %s: %w", matchID, err)
 	}
+	// No kill feed (missing from the film), or one whose line-by-line attribution is refused
+	// (LineByLinePublishable: the finished film aa631d34 publishes none of its 141 feed kills):
+	// the counters and lives name the kills, each with its source. A film without match stats also
+	// gets its score lines from the slots they name (filmkills.go).
+	filmDetails := withFilmKills(ctx, matchID, &doc, opts, live, deaths, killsource)
 	fillReport(&report, doc, killsource)
-	report.KillDetails = killDetails(killsource, deaths)
+	report.KillDetails = killDetails(killsource, withFeedXUIDs(killsource, withFilmSeats(ctx, matchID, film, deaths)))
+	if len(report.KillDetails) == 0 {
+		// The kill feed published no line (missing from the film, or a refused feed): the kills the
+		// counters and lives published carry their fatal damage's source instead.
+		report.KillDetails = filmDetails
+	}
 	report.Events = filmEvents(ctx, matchID, film)
 	return doc, report, nil
 }
@@ -274,6 +293,12 @@ func decodeKills(ctx context.Context, matchID string, film *decfilm.Film, entry 
 	res, err := decfilm.Decode(ctx, matchID, film, &opts)
 	if err != nil {
 		slog.WarnContext(ctx, "kill feed not decoded: kill layers degrade", "err", err, "match_id", matchID)
+		if errors.Is(err, decfilm.ErrNoKillFeed) {
+			// A film without its kill feed (a growing film before its final chunk is written) still
+			// declares its bots: keep that roster so their bodies are named and drawn. Nil when
+			// the film declares no bot.
+			return decfilm.ResultatDeBotsSansKillFeed(film)
+		}
 		return nil
 	}
 	return res

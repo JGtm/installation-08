@@ -103,7 +103,24 @@ try {
     # -H=windowsgui: the packaged exe is a GUI-subsystem program, so a double-click opens
     # no console window; launched from a terminal it takes that terminal's console over
     # (cmd\infinite-theater-3d\console_windows.go).
-    & go build -tags embedweb -trimpath -ldflags "-s -w -H=windowsgui -X main.Version=$Version -extldflags=-static" -o $exe ./cmd/infinite-theater-3d
+    # The commit the exe is built from, for the server log's start line and every report's
+    # build identity (cmd\infinite-theater-3d\build_identity.go): `git -C` honors a worktree's
+    # .git file. Go's own VCS stamp is turned off (-buildvcs=false): in a package worktree it named
+    # the main checkout's HEAD instead (pkg93 said main's 3ea7b3e4).
+    $commit = (& git -C $repo rev-parse HEAD 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $commit) { $commit = '' }
+    elseif (& git -C $repo status --porcelain --untracked-files=no 2>$null) { $commit = "$commit-dirty" }
+    # The private update channel (cmd\infinite-theater-3d\self_update.go): baked in only when both
+    # variables are set in the packaging shell, never committed. Unset, the build has no self-update.
+    $updateFlags = ''
+    if ($env:IT3D_UPDATE_MANIFEST_URL -and $env:IT3D_UPDATE_PUBLIC_KEY) {
+        $updateFlags = " -X main.UpdateManifestURL=$($env:IT3D_UPDATE_MANIFEST_URL) -X main.UpdatePublicKey=$($env:IT3D_UPDATE_PUBLIC_KEY)"
+        Write-Host "Update channel: $($env:IT3D_UPDATE_MANIFEST_URL)"
+    }
+    elseif ($env:IT3D_UPDATE_MANIFEST_URL -or $env:IT3D_UPDATE_PUBLIC_KEY) {
+        throw 'Set both IT3D_UPDATE_MANIFEST_URL and IT3D_UPDATE_PUBLIC_KEY, or neither.'
+    }
+    & go build -tags embedweb -trimpath -buildvcs=false -ldflags "-s -w -H=windowsgui -X main.Version=$Version -X main.Commit=$commit$updateFlags -extldflags=-static" -o $exe ./cmd/infinite-theater-3d
     if ($LASTEXITCODE -ne 0) { throw "go build failed (exit $LASTEXITCODE)" }
 }
 finally { Pop-Location }

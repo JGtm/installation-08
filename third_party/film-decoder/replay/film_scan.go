@@ -51,8 +51,10 @@ func (s *filmScan) balayerPositions() error {
 	}
 	s.lirePontDIdentite()
 	s.opt.observe(s.ctx, "translocations", s.in.Translocations)
-	s.in.Knockbacks, s.in.KnockbackStats = grammar.ScanKnockbacks(s.fc)
+	// LOCAL-CHANGE (infinite-theater-3d): the object pushes too (every 105 without its 104).
+	s.in.Knockbacks, s.in.ObjectKnockbacks, s.in.KnockbackStats = grammar.ScanAllKnockbacks(s.fc)
 	s.opt.observe(s.ctx, "knockbacks", s.in.Knockbacks)
+	s.in.BipedVitals = grammar.ScanBipedVitalsOnly(s.fc) // LOCAL-CHANGE (infinite-theater-3d), facts schema 28
 	if s.pont.ErrPositions != nil {
 		return s.pont.ErrPositions
 	}

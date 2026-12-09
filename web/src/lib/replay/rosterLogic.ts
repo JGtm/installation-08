@@ -24,6 +24,7 @@ import { refineAbilityReading, refineWeaponsReading } from './changeRefine'
 import type { PlayerMarkKind } from './playerMarks'
 import { groupByCamp, type ReplayCamp } from './replayCamps'
 import { heldReading, isAliveAt, trackWindow } from './replayLogic'
+import { vitalsOfLife } from './replayFullRate'
 import type { ReplayDocumentReady, ReplayTrackReady } from './replayNormalize'
 
 /**
@@ -42,6 +43,12 @@ export interface ReplayPlayer {
   xuid: string
   /** True for a bot declared by the film (roster/tracks `bot`). */
   bot?: boolean
+  /**
+   * A bot's stable id as the film writes it (`roster[].bid`, `bid(N.0)`): the key the score
+   * timeline publishes a bot's counters under. Absent for a human and for a bot whose id the
+   * film did not write.
+   */
+  bid?: string
   /** The match's scoreboard row, when the join succeeds. */
   board?: MatchScoreboardRow
   /** Gamertag written by the FILM. Used when the database has nothing to say about this player. */
@@ -134,6 +141,7 @@ export function buildPlayers(
     byXUID.set(key, {
       xuid: key,
       bot: entry.bot || undefined,
+      bid: entry.bid || undefined,
       filmName: entry.name,
       team: entry.team ?? undefined,
       lives: [],
@@ -494,7 +502,7 @@ export function vitalityPresence(doc: ReplayDocumentReady): VitalityPresence {
   let shield = (doc.coverage?.keyframes?.records ?? 0) > 0
   let health = false
   for (const t of doc.tracks) {
-    for (const p of t.points) {
+    for (const p of vitalsOfLife(t)) {
       if (p.sh !== undefined) shield = true
       if (p.hp !== undefined) health = true
       if (shield && health) return { shield, health }
@@ -530,8 +538,8 @@ export function playerStateAt(
   const live = player.lives.find((l) => isAliveAt(l, frame)) ?? null
   if (live) {
     const spawnFull = { value: 1, age: 0 }
-    const shield = heldReading(live.points, frame, (p) => p.sh, Number.POSITIVE_INFINITY)
-    const health = heldReading(live.points, frame, (p) => p.hp, Number.POSITIVE_INFINITY)
+    const shield = heldReading(vitalsOfLife(live), frame, (p) => p.sh, Number.POSITIVE_INFINITY)
+    const health = heldReading(vitalsOfLife(live), frame, (p) => p.hp, Number.POSITIVE_INFINITY)
     return {
       alive: true,
       life: live,

@@ -21,6 +21,7 @@ type matchPayload struct {
 		Playlist struct {
 			PublicName string `json:"PublicName"`
 		} `json:"Playlist"`
+		Category int `json:"GameVariantCategory"`
 	} `json:"MatchInfo"`
 	Players []struct {
 		ID         string `json:"PlayerId"`
@@ -46,12 +47,29 @@ type matchPayload struct {
 	} `json:"Teams"`
 }
 
+// gameVariantRef reads the match's game variant asset id and version from its raw stats
+// JSON (MatchInfo.UgcGameVariant), or empty strings when absent or malformed.
+func gameVariantRef(raw []byte) (id, version string) {
+	var p struct {
+		Info struct {
+			Mode struct {
+				ID      string `json:"AssetId"`
+				Version string `json:"VersionId"`
+			} `json:"UgcGameVariant"`
+		} `json:"MatchInfo"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return "", ""
+	}
+	return p.Info.Mode.ID, p.Info.Mode.Version
+}
+
 func matchFacts(raw []byte) (build.Stats, string, string, string, error) {
 	var p matchPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return build.Stats{}, "", "", "", err
 	}
-	f := build.Stats{GameVariantName: p.Info.Mode.Name}
+	f := build.Stats{GameVariantName: p.Info.Mode.Name, GameVariantCategory: p.Info.Category}
 	for _, player := range p.Players {
 		var t struct {
 			ID    int `json:"TeamId"`

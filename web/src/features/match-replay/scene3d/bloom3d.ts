@@ -26,14 +26,15 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 /**
  * Light (linear radiance, brightest channel, before exposure) above which a pixel glows.
  *
- * Chosen from the view's own lights: a white diffuse surface under the full sun, face on, sends
- * SUN_INTENSITY / pi = 3.2 / pi = 1.02, plus the open-sky fill (SKY_FILL_SHARE, a quarter of it):
- * 1.27 at most, and real albedos (0.8 and under) keep a sunlit wall near 1.0. A map's lamp glows
- * at `glowLevel(force)` = 0.6 log2(1 + force) times its color: 1.5 is a white lamp of game force
- * 4.7, force 20 gives 2.6, force 100 gives 4.0, and the sword's field is lit at its paint's
- * emission (16). Past 1.5 the view's ACES curve (exposure 1.15) is already at 0.87 of white
- * (0.94 on screen): the brighter light can no longer show as brightness, and shows as glow.
- * Mirror-like metal catching the sun goes past it too, as a sun glint does in the game.
+ * The pass runs BEFORE exposure on the scene's linear HDR image (the file header), so this is
+ * scene-referred light, not an exposed value. The sun now runs at the map's own declared game
+ * intensity x pi (three.js BRDF_Lambert divides it by pi on the surface): a map whose sun exceeds
+ * 9 (Recharge's) lights a white surface above this threshold and glows, which is the intent
+ * (mirror-like metal catching the sun glows too). A map's lamp now glows at the game's color x
+ * force (`lighting.emissionLevel`, no compression), so any white lamp of force 1.5 or more is over
+ * the threshold, and the sword's field is lit at its paint's emission (16).
+ * INFERRED: the fitted value. Its old reasoning was the compressed lamp scale (glowLevel, deleted
+ * 2026-12-02); the game's own bloom threshold is not decoded (docs/TODO.md).
  */
 export const BLOOM_THRESHOLD = 1.5
 

@@ -12,6 +12,7 @@
  * with the chosen camera and followed player, and the on-screen view goes silent; at the end,
  * everything comes back (`endExport`). One 3D view per page.
  */
+import type { NavMarkPart } from '../scene3d/navMarks3d'
 import { useSyncExternalStore } from 'react'
 
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
@@ -19,6 +20,7 @@ import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import type { PreparedCallouts } from '../model/mapCallouts'
 import type { HeldWeapon } from '../scene3d/redReticle3d'
 import type { CameraMode3d } from '../scene3d/replayScene3d'
+import type { SoundListener } from '../sound/soundSpatial'
 
 /** A 3D export's setup: the file's size, the camera and the followed player. */
 export interface Export3dSetup {
@@ -39,6 +41,16 @@ export interface Export3dSetup {
    * filtered down to it (2x2 box in linear light). Absent or 1: the file's size, as before.
    */
   supersample?: 1 | 2
+}
+
+/**
+ * What the exported PICTURE carries beyond the 3D image, set by the picture path once before its
+ * first frame (`exportPicture`), never by `beginExport`: a take of the scene made for another
+ * purpose (the sound mix's listener track) cannot choose or lock it.
+ */
+export interface ExportPicture3d {
+  /** The dialog's minimap switch (off for a clean frame): the 3D view's own corner minimap (`topDownMinimap3d`) drawn into each frame, in the corner and at the size the screen draws it. */
+  minimap: boolean
 }
 
 /**
@@ -66,6 +78,22 @@ export interface ExportTag3d {
   color: string
   /** Opacity the screen's distance rule gave it (1 full, a fade between, 0 never painted). */
   opacity: number
+  /** A player's tag in the game's look (3D view, `teamMarks3d`): team-colored outlined text, no plate. */
+  game?: boolean
+  /** The teammate marker under a game-look tag, painted at full opacity even when the name is not. */
+  mark?: 'engaged' | 'dead'
+}
+
+/**
+ * A navpoint marker (pad, objective, ping) projected into the exported image: its point in file
+ * pixels and its parts in the navpoint's UI units (`scene3d/navMarks3d`).
+ */
+export interface ExportNavMark3d {
+  x: number
+  y: number
+  scale: number
+  opacity: number
+  parts: readonly NavMarkPart[]
 }
 
 /** What the scene lends to the export. */
@@ -73,6 +101,8 @@ export interface Replay3DExportSource {
   readonly players: readonly { xuid: string; name: string }[]
   /** Takes the scene: renders at the file's size, camera and followed player set, on-screen view silent. */
   beginExport(setup: Export3dSetup): void
+  /** The picture's options (`ExportPicture3d`), set before the first frame; `beginExport` resets them to none. */
+  exportPicture?(picture: ExportPicture3d): void
   /**
    * Poses frame `frame`, renders it and returns a 2D canvas read out of the drawing buffer right
    * after the render (`exportReadback3d`), valid until the next call. Never the WebGL canvas: in a
@@ -85,6 +115,10 @@ export interface Replay3DExportSource {
   exportFrame(frame: number, subframes?: readonly ExportSubframe3d[]): HTMLCanvasElement
   /** The visible tags of the last rendered frame. */
   exportTags(): readonly ExportTag3d[]
+  /** The navpoint markers of the last rendered frame (a blurred frame's: its center's). */
+  exportNavMarks?(): readonly ExportNavMark3d[]
+  /** Every image the navpoint markers may paint, preloaded before the first frame. */
+  exportNavMarkFiles?(): string[]
   /**
    * Null when nothing the scene draws is still loading; otherwise a promise that resolves once
    * the pending loads (weapon models, armor, first-person rigs a frame just asked for) settled,
@@ -101,6 +135,12 @@ export interface Replay3DExportSource {
   redReticle?(frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: HeldWeapon | null): boolean
   /** The camera as it drew the frame just rendered (the export's camera track). */
   exportCamera?(): ExportCamera3d
+  /**
+   * The sound listener of each step (`listenerOfCamera` of the export camera posed at its frame,
+   * after its `before`), without drawing; called after `beginExport`, before the first frame. The
+   * live listener is the camera, so the export's is the camera its own picture uses.
+   */
+  exportListeners?(steps: readonly { frame: number; before?: () => void }[]): SoundListener[]
   /** The exposure of the frame just rendered (the export's clipping check), null before any. */
   exportExposure?(): ExportExposure3d | null
 }
@@ -154,6 +194,11 @@ export interface Replay3DExportEntry {
   pov: string | null
   /** The map's named areas the view loaded (`useMapCallouts`): the export HUD's place label. */
   callouts?: PreparedCallouts | null
+  /**
+   * The 3D view's height in CSS pixels, read at export time: the live HUD's size container, on
+   * which its em is sized (`hudEmPx`); the export HUD keeps the same share of its frame's height.
+   */
+  viewHeight?: () => number
 }
 
 let entry: Replay3DExportEntry | null = null

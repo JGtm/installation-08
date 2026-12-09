@@ -104,8 +104,18 @@ type gwPickupObject struct {
 	FamilyID uint32
 	// Pos est la position de RÉFÉRENCE (dernier point de piste, ou création) ; Moved dit
 	// laquelle des deux.
-	Pos    [3]float32
-	Moved  bool
+	Pos   [3]float32
+	Moved bool
+	// RestUntilUS (LOCAL-CHANGE (infinite-theater-3d)): for a `spawned` object whose life track
+	// starts later than its creation (beyond gwPickupTrackTolUS), the instant of that track's
+	// first sample. Until then the film gives the object no movement, so it lay at its CREATION
+	// position (Appar), on its pad: a pad weapon knocked off later by an explosion. 0 otherwise.
+	// The pad chain counts that rest as an occupancy ending at RestUntilUS, and the ground
+	// weapon layer starts the moved object there, not at its creation (gwRestUntil).
+	RestUntilUS uint64
+	// Life (LOCAL-CHANGE (infinite-theater-3d)) is the object's delta life track when it moved
+	// (gwPickupLifeTrack), the motion the ground weapon layer publishes as its `flight`.
+	Life   types.ProjectileTrack
 	Bounds gwPickupBounds
 	Picker gwPickupHit
 	Status string
@@ -330,6 +340,10 @@ func gwPickupResolve(
 	life, moved := gwPickupLifeTrack(in.tracks, c.TimestampUS, lifeEnd)
 	o.Appar.HasDelta = moved
 	o.Pos, o.Moved = gwPickupRefPos(c, life, moved)
+	o.RestUntilUS = gwRestUntil(o.Appar.Class, c.TimestampUS, life, moved) // LOCAL-CHANGE (infinite-theater-3d)
+	if moved {
+		o.Life = life // LOCAL-CHANGE (infinite-theater-3d): published as GroundWeapon.Flight
+	}
 	o.Bounds = gwPickupBoundsFrom(c.TimestampUS, lifeEnd, filmEnd, in.kfTimes,
 		gwPickupSeenWithin(in.seen, c.TimestampUS, lifeEnd))
 	// DEUX CHEMINS VERS `never`, ET UNE SEULE RAISON : aucune image-clé ne prouve la
@@ -396,11 +410,15 @@ func gwPickupPadGaps(objs []gwPickupObject, members []int) ([]float64, int) {
 	manques := 0
 	for i := 0; i+1 < len(ms); i++ {
 		prev, next := objs[ms[i]], objs[ms[i+1]]
-		if prev.Status != gwPickupStatusDated || prev.Picker.TUS > next.Appar.TUS {
+		left, dated := prev.Picker.TUS, prev.Status == gwPickupStatusDated
+		if prev.RestUntilUS > 0 { // LOCAL-CHANGE (infinite-theater-3d): it left the pad when it first moved
+			left, dated = prev.RestUntilUS, true
+		}
+		if !dated || left > next.Appar.TUS {
 			manques++
 			continue
 		}
-		gaps = append(gaps, float64(next.Appar.TUS-prev.Picker.TUS)/1e6)
+		gaps = append(gaps, float64(next.Appar.TUS-left)/1e6)
 	}
 	return gaps, manques
 }

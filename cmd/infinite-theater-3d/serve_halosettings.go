@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
+package main
+
+import (
+	"net/http"
+
+	"github.com/llampwall/infinite-theater-3d/internal/halosettings"
+)
+
+// handleHaloSettings answers GET /api/halo-settings: the player's own Halo Infinite settings this
+// viewer maps (internal/halosettings), read fresh from %LOCALAPPDATA%\HaloInfinite\Settings on each
+// request, read-only. The viewer asks once when it starts and takes each value as the default of
+// its matching setting. Nothing is logged: the values stay between this server and its page.
+func (h serverHandlers) handleHaloSettings(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, halosettings.Read(halosettings.Dir()))
+}

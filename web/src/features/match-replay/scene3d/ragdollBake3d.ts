@@ -16,7 +16,10 @@
 import * as THREE from 'three'
 
 import { BELLY_FORWARD, FACE_FORWARD, HEAD_REACH, P, PARTICLES, STERNUM_FORWARD } from './ragdollBody3d'
-import { DRIVEN, driveBones, pelvisLocal, readDeathFrame, type DeathFrame, type SimFrame } from './ragdollBones3d'
+import {
+  DRIVEN, driveBones, packDeathFrame, pelvisLocal, readDeathFrame, unpackDeathFrame,
+  type DeathFrame, type PackedDeathFrame, type SimFrame,
+} from './ragdollBones3d'
 import { kickVelocities, type KickInput } from './ragdollKick3d'
 import { TrianglePatch, type TriangleSource } from './ragdollPatch3d'
 import { STEP_SECONDS, broken, createRagdoll, kickRagdoll, maxStep, stepRagdoll, type RagdollState } from './ragdollSolver3d'
@@ -69,12 +72,44 @@ export interface RagdollStart {
   world: TriangleSource
 }
 
+/**
+ * A bake's input, ready to hand off: the packed death frame, the particles at death, the kick
+ * velocities (`kickVelocities`'s output, the same array a main-thread bake would kick with), and
+ * the skeleton's root (feet, yaw). Structured-clone friendly (the worker's 'bake' message).
+ */
+export interface RagdollSeed {
+  frame: PackedDeathFrame
+  x0: Float64Array
+  kick: Float64Array
+  feet: [number, number, number]
+  yaw: number
+}
+
+/**
+ * seedOf reads a death's pose, its particles and its kick on the main thread (the posed bones
+ * are needed); null when the skeleton lacks the driven bones or the particle bones.
+ */
+export function seedOf(s: RagdollStart): RagdollSeed | null {
+  const frame = readDeathFrame(s.bones, s.names)
+  const x0 = frame && particlesOf(s.bones)
+  if (!frame || !x0) return null
+  return {
+    frame: packDeathFrame(frame),
+    x0,
+    kick: kickVelocities(s.kick, x0),
+    feet: [s.feet.x, s.feet.y, s.feet.z],
+    yaw: s.yaw,
+  }
+}
+
 /** RagdollJob: a bake in progress (see the header). */
 export class RagdollJob {
   private readonly frame: DeathFrame
   private readonly state: RagdollState
   private readonly x0: Float64Array
-  private readonly world: TriangleSource
+  private readonly world: TriangleSource | null
+  /** The box a (re)read of the map must cover, once the next step needs one; null otherwise. */
+  pendingPatch: THREE.Box3 | null = null
   private patch: TrianglePatch | null = null
   private patches = 0
   private triangles = 0
@@ -93,14 +128,19 @@ export class RagdollJob {
   /** The bake was abandoned (a non-finite state): it will return nothing. */
   failed = false
 
-  private constructor(frame: DeathFrame, x0: Float64Array, s: RagdollStart) {
-    this.frame = frame
-    this.x0 = x0
-    this.world = s.world
-    this.feet = s.feet.clone()
-    this.yaw = s.yaw
-    this.state = createRagdoll(x0)
-    kickRagdoll(this.state, kickVelocities(s.kick, x0))
+  /** fromSeed makes a bake from a main-thread seed (the same input a worker would get). */
+  static fromSeed(seed: RagdollSeed, world: TriangleSource | null): RagdollJob {
+    return new RagdollJob(seed, world)
+  }
+
+  private constructor(seed: RagdollSeed, world: TriangleSource | null) {
+    this.frame = unpackDeathFrame(seed.frame)
+    this.x0 = seed.x0
+    this.world = world
+    this.feet = new THREE.Vector3(...seed.feet)
+    this.yaw = seed.yaw
+    this.state = createRagdoll(seed.x0)
+    kickRagdoll(this.state, seed.kick)
     const maxSamples = Math.ceil(MAX_STEPS / STEPS_PER_SAMPLE) + 1
     this.rot = new Int16Array(4 * DRIVEN.length * maxSamples)
     this.pelvis = new Float32Array(3 * maxSamples)
@@ -110,20 +150,31 @@ export class RagdollJob {
   /** start: a death's bake, null if the skeleton lacks the driven bones or the particle bones. */
   static start(s: RagdollStart): RagdollJob | null {
     const t0 = performance.now()
-    const frame = readDeathFrame(s.bones, s.names)
-    const x0 = frame && particlesOf(s.bones)
-    if (!frame || !x0) return null
-    const job = new RagdollJob(frame, x0, s)
+    const seed = seedOf(s)
+    if (!seed) return null
+    const job = RagdollJob.fromSeed(seed, s.world)
     job.record()
     job.ms += performance.now() - t0
     return job
   }
 
-  /** advance moves the bake forward to deadline `deadline` (`performance.now()`); returns the finished bake, or null. */
+  /**
+   * advance moves the bake forward to deadline `deadline` (`performance.now()`); returns the
+   * finished bake, or null. With no world, it stops before the step that would need a (re)read
+   * of the map, leaving `pendingPatch` set: `supplyPatch` feeds it, the next advance continues.
+   */
   advance(deadline: number): RagdollBake | null {
     if (this.result || this.failed) return this.result
     const t0 = performance.now()
     while (!this.finished()) {
+      const b = this.patchBox()
+      if (b) {
+        if (this.world) this.setPatch(this.world.trianglesIn(b), b)
+        else {
+          this.pendingPatch = b
+          break
+        }
+      }
       this.step()
       if (broken(this.state)) {
         // Safety net: a non-finite state (a mis-read degenerate triangle...) abandons the bake;
@@ -138,12 +189,18 @@ export class RagdollJob {
     return this.result
   }
 
+  /** supplyPatch feeds the awaited map chunk (`pendingPatch`), then the next `advance` continues. */
+  supplyPatch(tris: Float32Array): void {
+    if (!this.pendingPatch) return
+    this.setPatch(tris, this.pendingPatch)
+    this.pendingPatch = null
+  }
+
   private finished(): boolean {
     return this.steps >= MAX_STEPS || this.calm >= REST_HOLD / STEP_SECONDS
   }
 
   private step(): void {
-    this.ensurePatch()
     stepRagdoll(this.state, this.patch)
     this.steps++
     const resting = this.steps * STEP_SECONDS >= REST_AFTER && maxStep(this.state) < REST_STEP
@@ -151,17 +208,24 @@ export class RagdollJob {
     if (this.steps % STEPS_PER_SAMPLE === 0 || this.finished()) this.record()
   }
 
-  /** ensurePatch rereads the map around the pelvis when a particle nears the chunk's edge. */
-  private ensurePatch(): void {
+  /**
+   * patchBox: the box the next step must read, null when the loaded patch still holds (same
+   * rules `ensurePatch` had: first step, a particle within `PATCH_MARGIN` of its edge, at most
+   * `MAX_PATCHES` reads).
+   */
+  private patchBox(): THREE.Box3 | null {
     const x = this.state.x
     if (this.patch) {
       let inside = true
       for (let i = 0; i < PARTICLES.length && inside; i++) inside = this.patch.inside(x[3 * i], x[3 * i + 1], x[3 * i + 2], PATCH_MARGIN)
-      if (inside || this.patches >= MAX_PATCHES) return
+      if (inside || this.patches >= MAX_PATCHES) return null
     }
     const c = new THREE.Vector3(x[3 * P('pelvis')], x[3 * P('pelvis') + 1], x[3 * P('pelvis') + 2])
-    const box = new THREE.Box3(c.clone().subScalar(PATCH_HALF), c.clone().addScalar(PATCH_HALF))
-    const tris = this.world.trianglesIn(box)
+    return new THREE.Box3(c.clone().subScalar(PATCH_HALF), c.clone().addScalar(PATCH_HALF))
+  }
+
+  /** setPatch stores a read of the map (the same chunk `ensurePatch` built). */
+  private setPatch(tris: Float32Array, box: THREE.Box3): void {
     this.patch = new TrianglePatch(tris, box)
     this.patches++
     this.triangles += this.patch.count

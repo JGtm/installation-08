@@ -59,7 +59,11 @@ func LitCoucheBitmap(idx *ModuleIndex, id uint32, couche, cote int) (Texture, er
 		return Texture{}, fmt.Errorf("himap: bitmap %#x: layer %d outside its %d", id, couche, e.prof)
 	}
 	fm, ok := bitmapdecode.Lookup(e.format)
-	if !ok || !fm.Compressed() {
+	// LOCAL-CHANGE (infinite-theater-3d, onyx/nit-grenades2): an uncompressed array whose rows need
+	// no pitch padding is read too, at the same level-major offsets: 112e6ca9 (512x512x4
+	// b8g8r8a8_unorm, the Skewer's, Mangler's and Spiker's firing sprites) holds its four largest
+	// levels first, each a whole centered sprite at k x 1 MiB (gamefiles probe, 2026-12-01).
+	if !ok || (!fm.Compressed() && fm.PitchedSize(e.larg, e.haut) != fm.LevelSize(e.larg, e.haut)) {
 		return Texture{}, fmt.Errorf("%w : %d", ErrFormatBitmap, e.format)
 	}
 	if donnees == nil {

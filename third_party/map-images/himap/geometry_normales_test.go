@@ -121,11 +121,33 @@ func TestAjouteGardeLesNormalesAlignees(t *testing.T) {
 		t.Fatalf("a mesh without normals must drop the group's: %d left", len(g.Normales))
 	}
 
-	var carte GroupeMaillage // a map's meshes: no normals read, none written
-	carte.ajoute(sans, in, 0)
-	carte.ajoute(avec, in, 0)
-	if carte.Normales != nil {
-		t.Fatalf("a group started without normals must keep none: %d", len(carte.Normales))
+	var sansNormale GroupeMaillage // a group whose first mesh reads no normal
+	sansNormale.ajoute(sans, in, 0)
+	sansNormale.ajoute(avec, in, 0)
+	if sansNormale.Normales != nil {
+		t.Fatalf("a group started without normals must keep none: %d", len(sansNormale.Normales))
+	}
+}
+
+// TestCarteAvecNormalesGardeLesNormales: a native map's structure group (CollecteMaillageMonde,
+// avecNormales on) carries the game's normals: while every mesh it adds has them, Normales match
+// Sommets; the first mesh that reads none drops the group's, which is why every vertex path
+// (structure instances, scenario placements, their mobiles) must carry normals.
+func TestCarteAvecNormalesGardeLesNormales(t *testing.T) {
+	in := PlacementScenario{Echelle: 1}.Instance()
+	avec := &Mesh{Vertices: [][3]float64{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
+		Triangles: [][3]int{{0, 1, 2}, {1, 3, 2}, {0, 2, 3}},
+		Normales: [][3]float32{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}}
+	sans := &Mesh{Vertices: avec.Vertices, Triangles: avec.Triangles}
+	carte := &MaillageMonde{avecNormales: true}
+	carte.Structure.ajoute(avec, in, 0)
+	carte.Structure.ajoute(avec, in, 0)
+	if len(carte.Structure.Normales) != len(carte.Structure.Sommets) {
+		t.Fatalf("map structure: %d normals for %d coordinates", len(carte.Structure.Normales), len(carte.Structure.Sommets))
+	}
+	carte.Structure.ajoute(sans, in, 0) // a vertex path that reads no normal
+	if carte.Structure.Normales != nil {
+		t.Fatalf("one mesh without normals must drop the group's: %d left", len(carte.Structure.Normales))
 	}
 }
 

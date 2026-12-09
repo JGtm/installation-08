@@ -26,11 +26,9 @@ func Save(dir string, credentials []byte) error {
 		return fmt.Errorf("encrypt credentials: %w", err)
 	}
 	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
-	root, err := store.New(dir)
-	if err != nil {
-		return err
-	}
-	return root.WriteFile(filepath.Join(dir, "auth", "tokens.dat"), unsafe.Slice(out.Data, out.Size))
+	// No store.New here: opening the store would create the default matches folder in the data
+	// directory even when IT3D_MATCHES_DIR places the match store elsewhere.
+	return store.WriteFileAtomic(filepath.Join(dir, "auth", "tokens.dat"), unsafe.Slice(out.Data, out.Size))
 }
 
 // Load decrypts credentials previously saved by the same Windows user.

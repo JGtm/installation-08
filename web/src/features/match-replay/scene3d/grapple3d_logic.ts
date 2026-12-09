@@ -47,10 +47,37 @@ export function fpCableStart(eye: THREE.Vector3, look: THREE.Quaternion, rigHand
 /** The hook's flight from the hand to the anchor (ms): the fire-to-attach gap the decoder measures. */
 export const GRAPPLE_HOOK_FLIGHT_MS = 150
 
-/** A pull as the document publishes it (the fields this module reads). */
+/**
+ * A pull as the document publishes it (the fields this module reads). `item` (schema 136): the hook
+ * held an OBJECT and brought it to the hand; `ta` is the attach frame, when the object leaves its
+ * place, and `t1` the carrier's pickup of it (`third_party/film-decoder/replay/grapple_items.go`).
+ */
 export interface GrapplePull {
   t0: number
   t1: number
+  item?: { ta: number; w?: string } | null
+}
+
+/** The frame the hook lands: the published attach of an item pull, else the measured flight after the fire. */
+function landedAt(pull: GrapplePull, frameMs: number): number {
+  if (pull.item && pull.item.ta >= pull.t0) return Math.min(pull.item.ta, pull.t1)
+  return pull.t0 + (frameMs > 0 ? Math.min(GRAPPLE_HOOK_FLIGHT_MS / frameMs, pull.t1 - pull.t0) : 0)
+}
+
+/**
+ * grappleReleased — the pull as the carrier holds it: cut at his first weapon draw after the hook
+ * has landed. Drawing a weapon puts the grappleshot away and drops the cable (Jordan, 2026-11-25,
+ * on Recharge 1ed01f55: he switches weapons to let go, and the film's draw at frame 1613 falls
+ * 0.7 s into a pull the decoder closes at 1672). The document's `t1` is the carrier's closest pass
+ * to the anchor within 2.5 s of the attach: no let-go is in the film, so without a draw the pull
+ * keeps that end. `draws` are the carrier's own `drawnWeapons` frames. An item pull ends at the
+ * pickup, the frame of the draw that equips the item (strictly before `t1` only cuts it).
+ */
+export function grappleReleased<P extends GrapplePull>(pull: P, draws: readonly number[], frameMs: number): P {
+  const landed = landedAt(pull, frameMs)
+  let end = pull.t1
+  for (const t of draws) if (t > landed && t < end) end = t
+  return end === pull.t1 ? pull : { ...pull, t1: end }
 }
 
 /** The grapple at one frame. */
@@ -59,16 +86,99 @@ export interface GrapplePhase {
   reach: number
   /** The hook holds the anchor: the cable is taut and pulls. */
   attached: boolean
+  /**
+   * An item pull only: part of the way from its place back to the hand the held object has come,
+   * in [0, 1] (0 until the attach). The hook rides the object.
+   */
+  carry: number
 }
 
 /**
  * grapplePhaseAt — the hook's progress at `frame`, or null outside the pull (before the fire,
  * after the arrival, or an empty window). The flight never outlasts the pull: a pull shorter than
- * the measured flight lands its hook at the arrival.
+ * the measured flight lands its hook at the arrival. An item pull's hook lands at its attach and
+ * the object then comes to the hand at a constant pace, reaching it at the pickup.
  */
 export function grapplePhaseAt(pull: GrapplePull, frame: number, frameMs: number): GrapplePhase | null {
   if (!(pull.t1 > pull.t0) || frame < pull.t0 || frame > pull.t1) return null
-  const flight = frameMs > 0 ? Math.min(GRAPPLE_HOOK_FLIGHT_MS / frameMs, pull.t1 - pull.t0) : 0
+  const flight = landedAt(pull, frameMs) - pull.t0
   const reach = flight > 0 ? Math.min(1, (frame - pull.t0) / flight) : 1
-  return { reach, attached: reach >= 1 }
+  return { reach, attached: reach >= 1, carry: pull.item ? grappleCarryAt(pull, frame) ?? 0 : 0 }
+}
+
+/**
+ * grappleCarryAt — an item pull's object in flight at `frame`: the part of the way from its place to
+ * the hand, in [0, 1), from the attach (`item.ta`) to the pickup (`t1`, excluded: the hand holds it
+ * then); null outside, or for a pull toward a point. The pace is constant: the film carries the
+ * object's departure and its arrival, not its speed in between.
+ */
+export function grappleCarryAt(pull: GrapplePull, frame: number): number | null {
+  const ta = pull.item?.ta
+  if (ta === undefined || !(pull.t1 > ta) || frame < ta || frame >= pull.t1) return null
+  return (frame - ta) / (pull.t1 - ta)
+}
+
+/**
+ * ITEM_PAD_RADIUS_U — an item pull's anchor and the pad that held the object (u). The anchor is the
+ * object's creation position, the pad its spawner: one and the same point (0.003 u apart on the
+ * Shock Rifle of 2b58d3c0); the margin is the server's own crossing tolerance, a meter.
+ */
+export const ITEM_PAD_RADIUS_U = 1
+
+/**
+ * itemPadOf — the index of the pad an item pull takes its object from: the pad of the same weapon
+ * (`sameWeapon`, the document's two spellings of an id) within ITEM_PAD_RADIUS_U of the anchor, the
+ * nearest; -1 when none (a weapon lying on the ground).
+ */
+export function itemPadOf(
+  pull: { ax: number; ay: number; az?: number; item?: { w: string } | null },
+  pads: readonly { x: number; y: number; z?: number; weapon: string }[],
+  sameWeapon: (a: string, b: string) => boolean,
+): number {
+  if (!pull.item) return -1
+  let best = -1
+  let bestD = ITEM_PAD_RADIUS_U * ITEM_PAD_RADIUS_U
+  pads.forEach((pad, i) => {
+    if (!sameWeapon(pad.weapon, pull.item!.w)) return
+    const dz = pad.z !== undefined && pull.az !== undefined ? pad.z - pull.az : 0
+    const d = (pad.x - pull.ax) ** 2 + (pad.y - pull.ay) ** 2 + dz * dz
+    if (d <= bestD) {
+      best = i
+      bestD = d
+    }
+  })
+  return best
+}
+
+/** What `grappleHandAt` reads of the scene: the first-person slot and hand, and a player's feet. */
+export interface GrappleHandSource {
+  firstPersonSlot(frame: number): number | null
+  firstPersonLeftHand?: (out: THREE.Vector3) => THREE.Vector3 | null
+  slotState(slot: number, frame: number): { x: number; y: number; z: number } | null
+  readonly originAboveFloor: number
+}
+
+/** Hand height above the feet (u): the cable starts there in third person. */
+export const GRAPPLE_HAND_ABOVE_FEET_U = 0.45
+
+/**
+ * grappleHandAt — where the cable leaves, and where a pulled object ends, written in `out`: the
+ * viewer's own left hand in first person (`firstPersonLeftHand`), otherwise the carrier's hand
+ * height over his feet; null when the carrier is not alive at `frame`. `toThree` maps Halo axes.
+ */
+export function grappleHandAt(
+  src: GrappleHandSource,
+  slot: number,
+  frame: number,
+  toThree: (x: number, y: number, z: number) => [number, number, number],
+  out: THREE.Vector3,
+): THREE.Vector3 | null {
+  if (slot === src.firstPersonSlot(frame)) {
+    const fp = src.firstPersonLeftHand?.(out) ?? null
+    if (fp) return fp
+  }
+  const s = src.slotState(slot, frame)
+  if (!s) return null
+  const [x, y, z] = toThree(s.x, s.y, s.z)
+  return out.set(x, y - src.originAboveFloor + GRAPPLE_HAND_ABOVE_FEET_U, z)
 }

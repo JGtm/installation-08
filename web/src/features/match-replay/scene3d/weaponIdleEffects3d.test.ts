@@ -12,7 +12,11 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { testReplayDoc } from '../test/testDoc'
 import type { Action3dInputs } from './action3dInputs'
 import type { ActionContext } from './actionScene3d'
+import { warmDrawn } from './compileReady3d'
+import type { PlacedObjective } from './objectives3d'
 import { particleMesh, smoothNormals, WeaponIdleEffects3dLayer } from './weaponIdleEffects3d'
+import { GeneratorPools } from './particleGenerators3d'
+import { Trails } from './trailGenerators3d'
 import {
   CAMERA_FIRST_PERSON,
   CAMERA_THIRD_PERSON,
@@ -81,6 +85,9 @@ interface Setup {
   firstPerson?: boolean
   scoped?: boolean
   anchor?: boolean
+  index?: unknown
+  /** The objects the objectives layer placed this frame (`placedObjects`); absent: no objectives layer. */
+  placed?: PlacedObjective[]
 }
 
 async function layerFor(o: Setup = {}) {
@@ -92,9 +99,11 @@ async function layerFor(o: Setup = {}) {
     out.makeTranslation(1, 1, 1)
     return o.anchor ?? true
   })
+  const flashes = { add: vi.fn() }
   const ctx = {
     doc: o.doc ?? shockDoc(),
     root,
+    flashes,
     inputs: () => ({ show: { shots: o.shots ?? true }, framesPerSecond: 10, locale: 'en' } as unknown as Action3dInputs),
     drawnWeapon: drawn,
     firstPersonSlot: () => (o.firstPerson ? 512 : null),
@@ -103,31 +112,100 @@ async function layerFor(o: Setup = {}) {
     firstPersonEffectAnchor: anchor,
     weaponClipSeconds: (_key: string, action: string) => (action === 'reload_full' ? 2 : action === 'ready' ? 0.5 : null),
   } as unknown as ActionContext
-  const layer = new WeaponIdleEffects3dLayer(ctx, () => Promise.resolve<unknown>(INDEX))
+  const placed = o.placed
+  const layer = new WeaponIdleEffects3dLayer(ctx, () => Promise.resolve<unknown>(o.index ?? INDEX), undefined, placed ? { placedObjects: () => placed } : undefined)
   layer.update(50) // starts the index read
   await Promise.resolve()
   await Promise.resolve()
   const pools = () => root.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh)
   const drawnCount = (name: string) => pools().filter((p) => p.name === `weapon-idle-effect:${name}`).reduce((n, p) => n + (p.visible ? p.count : 0), 0)
-  return { layer, drawn, anchor, pools, drawnCount }
+  return { layer, drawn, anchor, pools, drawnCount, flashes }
 }
 
 describe('WeaponIdleEffects3dLayer', () => {
+  it('plays both generator kinds at their own marker or the attachment fallback', async () => {
+    const points: number[] = [], trailPoints: number[] = []
+    const particle = vi.spyOn(GeneratorPools.prototype, 'play').mockImplementation((_k, _g, _f, anchor) => { points.push(new THREE.Vector3().setFromMatrixPosition(anchor).x); return true })
+    const trail = vi.spyOn(Trails.prototype, 'play').mockImplementation((_k, _g, anchor) => { trailPoints.push(new THREE.Vector3().setFromMatrixPosition(anchor).x); return true })
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const index = { idle_effects: { '1a22fee6': [{ ...fx, marker: 'root', markers: { root: [[0, 0, 0]], part: [[1, 0, 0], [2, 0, 0]] },
+      systems: [], generators: [{ kind: 'particles', location: 'part' }, { kind: 'trail', location: 'missing' }] }] } }
+    const { layer } = await layerFor({ index })
+    layer.update(50)
+    expect(particle).toHaveBeenCalledTimes(2)
+    expect(trail).toHaveBeenCalledTimes(1)
+    expect(points).toEqual([11, 12])
+    expect(trailPoints).toEqual([10])
+    layer.dispose()
+    particle.mockRestore(); trail.mockRestore()
+  })
+  it('uses the INFERRED up frame only for an unrotated origin attachment', async () => {
+    const directions: THREE.Vector3[] = []
+    const particle = vi.spyOn(GeneratorPools.prototype, 'play').mockImplementation((_k, _g, _f, anchor) => {
+      directions.push(new THREE.Vector3(1, 0, 0).transformDirection(anchor)); return true
+    })
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const makeIndex = (x: number) => ({ idle_effects: { '1a22fee6': [{ ...fx, marker: 'root', markers: { root: [[x, 0, 0]] }, markerRotations: { root: [[0, 0, 0, 1]] }, systems: [], generators: [{ kind: 'particles', location: '54b94882' }] }] } })
+    const a = await layerFor({ index: makeIndex(0) }); a.layer.update(50); a.layer.dispose()
+    const b = await layerFor({ index: makeIndex(1) }); b.layer.update(50); b.layer.dispose()
+    expect(directions[0].y).toBeCloseTo(1)
+    expect(directions[1].x).toBeCloseTo(1)
+    particle.mockRestore()
+  })
   it('draws the third-person systems on the drawn rifle, at its marker, and asks nothing of other weapons', async () => {
     const { layer, drawn, drawnCount, pools } = await layerFor()
     layer.update(50)
     expect(drawnCount('tp')).toBe(3)
     expect(drawnCount('fp')).toBe(0)
     expect(drawn).not.toHaveBeenCalledWith('B')
-    // In world space: the model's position plus the marker, plus the particle's spread along the barrel.
+    // In world space: the model's position plus the marker, plus the particle's spread along the barrel
+    // (a cylinder: +-the X scale, 0.045; decoded, dispatcher 0x14099e27c).
     const m = new THREE.Matrix4()
     const tp = pools().find((p) => p.name === 'weapon-idle-effect:tp')!
     tp.getMatrixAt(0, m)
     const at = new THREE.Vector3().setFromMatrixPosition(m)
-    expect(at.x).toBeGreaterThanOrEqual(10.306)
+    expect(at.x).toBeGreaterThanOrEqual(10.306 - 0.045 - 1e-6)
     expect(at.x).toBeLessThanOrEqual(10.306 + 0.045 + 1e-6)
     expect(at.y).toBeCloseTo(2.044)
     expect(at.z).toBeCloseTo(3)
+    layer.dispose()
+  })
+
+  it('turns a system by its relative angles (the Shock Rifle arcs\' roll about the barrel)', async () => {
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const rolled = system(CAMERA_THIRD_PERSON, 0)
+    rolled.emitter.startingInterpolant = [0, 0.1, 0]
+    rolled.emitter.relativeAngles = [[0, 0, Math.PI / 2], [0, 0, 0]]
+    const index = { idle_effects: { '1a22fee6': [{ ...fx, systems: [rolled] }] } }
+    const { layer, pools } = await layerFor({ index })
+    layer.update(50)
+    const m = new THREE.Matrix4()
+    pools().find((p) => p.name === 'weapon-idle-effect:tp')!.getMatrixAt(0, m)
+    const at = new THREE.Vector3().setFromMatrixPosition(m)
+    // The offset 0.1 up (GLB y) rolled a quarter about the barrel (X) lies across it (GLB z).
+    expect(at.y).toBeCloseTo(2.044)
+    expect(Math.abs(at.z - 3)).toBeCloseTo(0.1)
+    layer.dispose()
+  })
+
+  it('lights the effect\'s cheap lights in their own view, at the attachment marker, but not a run-time colored one', async () => {
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const fn = (v: number) => ({ input: 0, function: { type: FN_CONSTANT, input: 0, rangeInput: 0, min: v, max: v } })
+    const light = (name: string, camera: number, override = 0) => ({
+      light: name, event: 0, start: 0, delay: [0, 0], duration: [1, 1], camera, offset: [0, 0, 0], flags: 0, override,
+      color: { ...fn(1), colors: [[0.23, 0.5, 0.96]] }, intensity: fn(0.0125), radius: fn(0.25),
+    })
+    const index = { idle_effects: { '1a22fee6': [{ ...fx, marker: 'ee18be86', markers: { ...fx.markers, ee18be86: [[0.2, 0, 0]] },
+      lights: [light('fp', CAMERA_FIRST_PERSON), light('tp', CAMERA_THIRD_PERSON), light('team', CAMERA_THIRD_PERSON, 3)] }] } }
+    const { layer, flashes } = await layerFor({ index })
+    flashes.add.mockClear()
+    layer.update(50)
+    expect(flashes.add).toHaveBeenCalledTimes(1)
+    const [pos, color, intensity, radius] = flashes.add.mock.calls[0] as [THREE.Vector3, THREE.Color, number, number]
+    expect(pos.x).toBeCloseTo(10.2)
+    expect(color.b).toBeCloseTo(0.96)
+    expect(intensity).toBeCloseTo(Math.PI * 0.0125)
+    expect(radius).toBeCloseTo(0.25)
     layer.dispose()
   })
 
@@ -149,6 +227,80 @@ describe('WeaponIdleEffects3dLayer', () => {
     const rows = (window as unknown as { __it3dIdleEffects?: { key: string; slot: number; particles: number }[] }).__it3dIdleEffects ?? []
     expect(rows).toContainEqual(expect.objectContaining({ key: '1a22fee6:1e471031:0', slot: 512, particles: -1 }))
     hidden.layer.dispose()
+  })
+
+  it('draws a placed objective object\'s third-person systems at its marker on the placed copy, in any view', async () => {
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const ball = (camera: number, particle: string) => ({ ...system(camera, 0), particle })
+    // The Oddball's attachment: no weapon function gates it (its scale is fixed by the data).
+    const index = { idle_effects: { ...INDEX.idle_effects, '0017592c': [{ ...fx, effect: 'bfcde6cd', scaleA: '', scaleB: '', functions: [],
+      systems: [ball(CAMERA_THIRD_PERSON, 'ball'), ball(CAMERA_FIRST_PERSON, 'ballfp')] }] } }
+    const object = new THREE.Object3D()
+    object.position.set(20, 1, 0)
+    const placed: PlacedObjective[] = [{ key: '0017592c', object, variant: null, ink: null }]
+    for (const firstPerson of [false, true]) {
+      const { layer, drawnCount, pools } = await layerFor({ index, placed, firstPerson })
+      layer.update(50)
+      expect(drawnCount('ball')).toBe(3)
+      expect(drawnCount('ballfp')).toBe(0)
+      const m = new THREE.Matrix4()
+      pools().find((p) => p.name === 'weapon-idle-effect:ball')!.getMatrixAt(0, m)
+      const at = new THREE.Vector3().setFromMatrixPosition(m)
+      expect(Math.abs(at.x - 20.306)).toBeLessThanOrEqual(0.045 + 1e-6)
+      expect(at.y).toBeCloseTo(1.044)
+      layer.dispose()
+    }
+  })
+
+  it('draws nothing on a placed object of another variant than the effect\'s', async () => {
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const index = { idle_effects: { '2a392328': [{ ...fx, scaleA: '', scaleB: '', functions: [], variants: ['f6bae26f'], drawnVariant: '42c9679f',
+      systems: [{ ...system(CAMERA_THIRD_PERSON, 0), particle: 'flag' }] }] } }
+    const object = new THREE.Object3D()
+    const off = await layerFor({ index, placed: [{ key: '2a392328', object, variant: null, ink: null }] })
+    off.layer.update(50)
+    expect(off.drawnCount('flag')).toBe(0)
+    off.layer.dispose()
+    const on = await layerFor({ index, placed: [{ key: '2a392328', object, variant: 'f6bae26f', ink: null }] })
+    on.layer.update(50)
+    expect(on.drawnCount('flag')).toBe(3)
+    on.layer.dispose()
+  })
+
+  it('draws a flag\'s team variant, tinted by its ink, without the systems the banner dressing draws', async () => {
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const sys = (particle: string) => ({ ...system(CAMERA_THIRD_PERSON, 0), particle })
+    // The flag's effects carry no functions (null in the index) and scale by the engine's `one`.
+    const effect = (variant: string, particles: string[]) => ({ ...fx, scaleA: '#869186cc', scaleB: '#869186cc', functions: null,
+      variants: [variant], drawnVariant: '42c9679f', systems: particles.map(sys) })
+    const index = { idle_effects: { '2a392328': [
+      effect('f6bae26f', ['glow', '89299b6f']),
+      effect('6565cd0e', ['glow', '89299b6f', 'e40c5d9f', '5653df7d']),
+    ] } }
+    const ink = new THREE.Color(0.5, 0.25, 1)
+    const placed: PlacedObjective[] = [{ key: '2a392328', object: new THREE.Object3D(), variant: '6565cd0e', ink }]
+    const { layer, drawnCount, pools } = await layerFor({ index, placed })
+    layer.update(50)
+    expect(drawnCount('glow')).toBe(3) // cobra's only: the neutral effect stays off
+    for (const banner of ['89299b6f', 'e40c5d9f', '5653df7d']) expect(drawnCount(banner)).toBe(0)
+    const glow = pools().find((p) => p.name === 'weapon-idle-effect:glow')!
+    const color = glow.geometry.getAttribute('aColor')
+    const g = color.getX(0) / ink.r
+    expect(g).toBeGreaterThan(0)
+    expect(color.getY(0)).toBeCloseTo(g * ink.g)
+    expect(color.getZ(0)).toBeCloseTo(g * ink.b)
+    layer.dispose()
+  })
+
+  it('prepareEffects makes the pools of every system of the match\'s weapons before any frame, hidden and marked for the warm-up', async () => {
+    const root = new THREE.Group()
+    const ctx = { doc: shockDoc(), root, weaponLibrary: () => '/api/weapons' } as unknown as ActionContext
+    const layer = new WeaponIdleEffects3dLayer(ctx, () => Promise.resolve<unknown>(INDEX))
+    await layer.prepareEffects()
+    const pools = root.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh)
+    expect(pools.map((p) => p.name).sort()).toEqual(['weapon-idle-effect:fp', 'weapon-idle-effect:tp'])
+    expect(pools.every((p) => warmDrawn.has(p) && !p.visible)).toBe(true)
+    layer.dispose()
   })
 
   it('is off with the Shots switch', async () => {

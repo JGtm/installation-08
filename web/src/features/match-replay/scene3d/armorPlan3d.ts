@@ -38,12 +38,13 @@ export interface ArmorIndex {
 }
 
 /** The index version the library builds today (`spartanpieces.SchemaPieces`). */
-export const ARMOR_INDEX_SCHEMA = 3
+export const ARMOR_INDEX_SCHEMA = 5
 /**
  * The index versions the view reads: 3 is 2 with the game's vertex normals in the GLBs (the index
- * itself unchanged), so a library built before them still draws, faceted, until it is rebuilt.
+ * itself unchanged), so a library built before them still draws, faceted, until it is rebuilt; 4
+ * is 3 with the macro-layered object materials' layer-1 color maps read (index unchanged).
  */
-export const ARMOR_INDEX_SCHEMAS: readonly number[] = [2, ARMOR_INDEX_SCHEMA]
+export const ARMOR_INDEX_SCHEMAS: readonly number[] = [2, 3, 4, ARMOR_INDEX_SCHEMA]
 /** The default armor's own core permutation (Mark VII, that of the `spartan` model). */
 export const DEFAULT_CORE = '13d24f1f'
 

@@ -7,6 +7,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
+import { clearLateCompiler, setLateCompiler } from './compileReady3d'
 import { FlagBanners, flagBannerInk } from './flagBanner3d'
 import { emblemFileOf, parseBanners, quadCenter } from './flagBanner3dModel'
 
@@ -108,12 +109,44 @@ describe('FlagBanners', () => {
     expect(cloth.material.color.equals(new THREE.Color())).toBe(true)
     banners.dispose()
   })
+
+  it('keeps its quads out of the team outline', async () => {
+    const banners = new FlagBanners('/api/weapons', () => Promise.resolve<unknown>(index))
+    banners.dress(new THREE.Group(), FLAG, 0, null)
+    await flush()
+    const quads = banners.dress(new THREE.Group(), FLAG, 0, null).getObjectByName('team-banner')!.children
+    expect(quads.every((q) => q.userData.noOutline === true)).toBe(true)
+    banners.dispose()
+  })
+
+  it('hands out the bare model while the banner links, the dressed one once it is shown', async () => {
+    let link: () => void = () => undefined
+    const compiler = () => new Promise<void>((resolve) => { link = resolve })
+    setLateCompiler(compiler)
+    try {
+      const banners = new FlagBanners('/api/weapons', () => Promise.resolve<unknown>(index))
+      const flag = new THREE.Group()
+      banners.dress(flag, FLAG, 0, null)
+      await flush()
+      // A pool cloning this now would keep the banner hidden for good: the bare model instead.
+      expect(banners.dress(flag, FLAG, 0, null)).toBe(flag)
+      link()
+      await flush()
+      const dressed = banners.dress(flag, FLAG, 0, null)
+      expect(dressed).not.toBe(flag)
+      expect(dressed.getObjectByName('team-banner')!.visible).toBe(true)
+      banners.dispose()
+    } finally {
+      clearLateCompiler(compiler)
+    }
+  })
 })
 
 describe('flagBannerInk', () => {
   const inputs = {
     allegiance: { ofTeam: (t: number | null | undefined) => (t === 0 ? true : t === 1 ? false : null), ofXuid: () => null },
-    inks: { teamColorOf: (ally: boolean) => (ally ? 'ally-ink' : 'enemy-ink') },
+    // A banner is in the world: it takes the side's in-world color.
+    inks: { teamWorldOf: (ally: boolean) => (ally ? 'ally-ink' : 'enemy-ink') },
   } as unknown as Parameters<typeof flagBannerInk>[0]
   const ink = { of: (css: string | null | undefined) => new THREE.Color().setHSL(css === 'ally-ink' ? 0.6 : 0, 1, 0.5) }
 

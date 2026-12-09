@@ -26,8 +26,7 @@ import { filmClockTrusted } from '@/lib/replay/scoreTimeline'
 
 import { frameToMs, msToFrames } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
-import { soundEvent, type ReplaySoundEvent } from '../sound/replaySoundVariants'
-import { ZONE_SOUND_STEMS } from '../sound/zoneSound'
+import type { ReplaySoundEvent } from '../sound/replaySoundVariants'
 
 /** The state of the countdown at a given frame: what is left of the fuse, and the run. */
 export interface BombCountdownState {
@@ -66,19 +65,11 @@ export function activeBombCountdown(
 /**
  * bombArmingSoundEvents — the sound of `bomb_armed`, one event per arming.
  *
- * THE STEM IS THE ONE OF THE NEW HILL (`ZONE_SOUND_STEMS.newZone`, designated by ear
- * by the user on 2026-08-27): user decision of the port — a sound accompanies the
- * start of the countdown, and the extracted Assault bank has no « armed bomb » gesture
- * of its own designated. Borrowed by REFERENCE, never copied: if the designation changes, it
- * changes for both at once. No camp — the channel does not say who arms, and this
- * sound asserts nothing (same property as the new hill).
- *
- * THE CLOCK ASKS FOR NO RESYNC: `t` is already the frame index of the document (the
- * origin subtraction is done on the Go side), the same `frameToMs` conversion as everywhere. The
- * clock guard lives on the caller side (`replaySound.ts` builds its events only on a
- * document from which it reads the frames) — and an empty `bombArmings` returns an empty list.
+ * SILENT: this borrowed the new-hill stem (`ZONE_SOUND_STEMS.newZone`) by reference; the
+ * game's own new-zone sound is not found yet (not in bank `1c609526`), see `docs/TODO.md`
+ * "0.2.0 GATE". No replacement sound is played for a bomb arming until then.
  */
 export function bombArmingSoundEvents(doc: ReplayDocumentReady): ReplaySoundEvent[] {
-  if (!filmClockTrusted(doc)) return []
-  return doc.bombArmings.map((a) => soundEvent(frameToMs(a.t, doc), ZONE_SOUND_STEMS.newZone))
+  void doc
+  return []
 }

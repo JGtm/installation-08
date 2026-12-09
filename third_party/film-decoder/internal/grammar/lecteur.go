@@ -79,6 +79,14 @@ type Lecteur struct {
 	refsDuMessage [3]refDeMessage
 	pousseeLue    lecture.MessageDePoussee
 	detonationLue lecture.MessageDeDetonation
+	// calloutLu : la charge et la position du dernier message `PlayerCalloutRequest` (genre 120,
+	// [chargeAppelDeJoueur]) ; la lecture de la vue A le recueille avec ses references de message.
+	// LOCAL-CHANGE (infinite-theater-3d) : champ ajoute pour publier le ping, jusqu'ici jete.
+	calloutLu lecture.MessagePlayerCallout
+	// evenementLu: the last `PlayerGameEventSmall` read whole (genre 82), and proprietesLues the
+	// property bag the last game event header read. LOCAL-CHANGE (infinite-theater-3d).
+	evenementLu    lecture.EvenementCourt
+	proprietesLues []lecture.ProprieteDEvenement
 	// actionLue : la charge gardee du dernier message d action ([chargeDegatsApres]) ; la lecture de
 	// la vue A la recueille avec les references du message ([messageDAction]).
 	actionLue lecture.MessageDAction

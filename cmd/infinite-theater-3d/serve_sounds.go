@@ -6,17 +6,12 @@ package main
 //
 // The viewer addresses /static/sounds/halo_infinite/<stem>.ogg, and the announcer
 // extraction's manifest /static/sounds/halo_infinite/announcer.json and takes
-// (announcer_<line>_<nn>.ogg, data directory only). The set is
-// built into the binary (internal/sounds, from JGtm's LevelUp), so the viewer
-// is not silent on a fresh install. The route serves a file from the user's
-// data directory when it is there, so an imported file wins over the built-in
-// one; otherwise it answers from the embedded set. A request never imports or
-// enqueues anything: a name that is in neither set, or that would escape the
-// folder, is a 404.
+// (announcer_<line>_<nn>.ogg, data directory only). The app ships NO sound files
+// of its own: every .ogg the route serves came from the user's own game install,
+// extracted into the data directory. A request for a stem that was never
+// extracted, or a name that would escape the folder, is a quiet 404.
 
 import (
-	"bytes"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -26,11 +21,12 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/ambience"
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
+	"github.com/llampwall/infinite-theater-3d/internal/audiomix"
 	"github.com/llampwall/infinite-theater-3d/internal/endmatchvoice"
 	"github.com/llampwall/infinite-theater-3d/internal/eventsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/footstepsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/reloadsounds"
-	"github.com/llampwall/infinite-theater-3d/internal/sounds"
+	"github.com/llampwall/infinite-theater-3d/internal/vehiclesounds"
 )
 
 // soundsDir is the replay sound folder below the data directory.
@@ -50,7 +46,7 @@ func soundFile(name string) bool {
 
 // soundManifest says whether name is one of the extractions' manifests.
 func soundManifest(name string) bool {
-	return name == announcer.ManifestName || name == reloadsounds.ManifestName || name == footstepsounds.ManifestName || name == ambience.ManifestName || name == eventsounds.ManifestName || name == endmatchvoice.ManifestName
+	return name == announcer.ManifestName || name == reloadsounds.ManifestName || name == footstepsounds.ManifestName || name == ambience.ManifestName || name == eventsounds.ManifestName || name == endmatchvoice.ManifestName || name == vehiclesounds.ManifestName || name == audiomix.ManifestName
 }
 
 // soundContentType is the media type of a sound route file.
@@ -61,15 +57,11 @@ func soundContentType(name string) string {
 	return "audio/ogg"
 }
 
-// embeddedSounds is the built-in sound set the route falls back to. It is
-// open once: the set is compiled into the binary and never changes.
-var embeddedSounds = sounds.Open()
-
 // handleSoundFile answers GET /static/sounds/halo_infinite/{file} with the
 // sound, range-capable via http.ServeContent: the file in the data directory
-// when it exists (an imported file wins), otherwise the built-in one. A name
-// in neither set, a name that is not an .ogg, or a name that would escape the
-// set's folder is a 404. Nothing is imported or enqueued here.
+// when it exists (extracted from the user's own game install). A name not in
+// the data directory, a name that is not an .ogg, or a name that would escape
+// the set's folder is a 404. Nothing is imported or enqueued here.
 func (h serverHandlers) handleSoundFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
 	if !soundFile(name) {
@@ -82,37 +74,16 @@ func (h serverHandlers) handleSoundFile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	f, err := os.Open(full)
-	if err != nil && !os.IsNotExist(err) {
-		slog.Error("open sound", "err", err, "file", name)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	if f != nil {
-		defer f.Close()
-		w.Header().Set("Content-Type", soundContentType(name))
-		http.ServeContent(w, r, name, time.Time{}, f)
-		return
-	}
-	serveEmbeddedSound(w, r, name)
-}
-
-// serveEmbeddedSound answers a sound request from the built-in set: the named
-// file's bytes, range-capable via http.ServeContent (an in-memory reader, the
-// same capability as the data-directory path), or a 404 when the set has no
-// such name.
-func serveEmbeddedSound(w http.ResponseWriter, r *http.Request, name string) {
-	f, err := embeddedSounds.Open(name)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Error("open sound", "err", err, "file", name)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
-	raw, err := io.ReadAll(f)
-	_ = f.Close()
-	if err != nil {
-		slog.Error("read embedded sound", "err", err, "file", name)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "audio/ogg")
-	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(raw))
+	defer f.Close()
+	w.Header().Set("Content-Type", soundContentType(name))
+	http.ServeContent(w, r, name, time.Time{}, f)
 }

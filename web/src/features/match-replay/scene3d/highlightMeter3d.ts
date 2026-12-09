@@ -113,6 +113,8 @@ void main() {
 
 /** The probe's render order: three draws it first of the transparent list. */
 export const PROBE_RENDER_ORDER = -1e9
+/** The probe's name: the after-occlusion walk never moves it (`afterAoLayer3d`). */
+export const METER_PROBE_NAME = 'highlight-meter-probe'
 
 /**
  * makeMeterProbe: an object that draws nothing (a zero-area triangle, no color, no depth) and is
@@ -127,7 +129,7 @@ export function makeMeterProbe(reach: (renderer: THREE.WebGLRenderer) => void): 
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
   const material = new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, colorWrite: false })
   const probe = new THREE.Mesh(geometry, material)
-  probe.name = 'highlight-meter-probe'
+  probe.name = METER_PROBE_NAME
   probe.frustumCulled = false
   probe.castShadow = false
   probe.receiveShadow = false
@@ -204,9 +206,16 @@ export class HighlightMeter3d {
     const key = tableKey(chain)
     if (key === this.key) return
     this.key = key
-    const base: ToneChain = { exposure: chain.exposure, grade: chain.grade, film: null }
+    const base: ToneChain = { exposure: chain.exposure, film: null }
     ;(this.ceilingMaterial.uniforms.uTable.value as Float32Array).set(ceilingTable(chain, base))
   }
+
+  /**
+   * The meter's own programs, for the warm-up (`warmup3d` `passExtras`): not a composer pass, so
+   * `passMaterials` never sees them. Left out, both linked inside the scene's first draw (5 s of
+   * Vacancy's load, 2026-11-30, with the bar full).
+   */
+  materials(): THREE.Material[] { return [this.cellsMaterial, this.ceilingMaterial] }
 
   /** reset: the next frame takes its own ceiling at once (no easing from the last one). */
   reset(): void { this.clock.reset() }

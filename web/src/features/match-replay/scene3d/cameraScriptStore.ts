@@ -11,7 +11,8 @@ import { useSyncExternalStore } from 'react'
 
 import { msToFrames } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
-import { scriptClockOf, type CameraScript, type ScriptClockView, type ScriptVec3 } from './cameraScript3d'
+import type { SightCast } from './cameraSight3d'
+import { scriptClockOf, type CameraScript, type SceneObject, type ScriptClockView, type ScriptVec3 } from './cameraScript3d'
 
 /** The camera's pose in GAME coordinates (z up) and its vertical field of view in degrees. */
 export interface CameraScriptCapture {
@@ -38,8 +39,39 @@ export interface CameraScriptHost {
   capture(): CameraScriptCapture
   /** A player's feet in GAME coordinates and heading at a frame; null out of life. */
   subjectAt(xuid: string, frame: number): CameraScriptSubject | null
+  players(): string[]
+  withSightCast<T>(measure: (cast: SightCast) => T): T | null
   /** The match duration of a document frame (ms). */
   frameMs: number
+  /**
+   * Puts the orbit camera on the event at the replay instant `event.ms`: around its film object
+   * `event.object` wherever it is, else around its place in GAME coordinates (an event's `pos`);
+   * absent on hosts that cannot.
+   */
+  frameEvent?(x: number, y: number, z: number, event?: { ms: number; object?: SceneObject }): void
+  /** The orbit camera's sweep around the event it framed (`EventShot`), null when it is not on one. */
+  eventShot?(): EventShot | null
+  /**
+   * Switches to the free camera and puts it at `pos` looking at `target` (GAME coordinates, z
+   * up): a direct jump (`theater.mjs goto`), unlike the free camera's usual start behind the
+   * followed player. Absent on hosts that cannot.
+   */
+  setFreePose?(pos: ScriptVec3, target: ScriptVec3): void
+}
+
+/**
+ * An event shot's geometry, measured by the scene (`camera-script/eventShot`): the framed event's
+ * instant (document ms), the orbit's center and the camera's three places along the sweep (GAME
+ * coordinates, each in front of the walls), and the film object the orbit turns around (null on a
+ * still place).
+ */
+export interface EventShot {
+  eventMs: number
+  center: ScriptVec3
+  positions: [ScriptVec3, ScriptVec3, ScriptVec3]
+  object: SceneObject | null
+  /** The height of a body's center above the feet (u): a player object's center. */
+  bodyCenter: number
 }
 
 let entry: CameraScriptHost | null = null

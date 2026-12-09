@@ -63,9 +63,10 @@ func GardesDe(opt Options) GardesDeCuisson {
 	}
 }
 
-// drapeauBalayable : le calque du drapeau est demande ET les trois signaux du film disent CTF.
-func drapeauBalayable(in FlagInput, cons *objectives.ReplisALaConsultation) bool {
-	return in.Scanned && flagFilmSignalsOf(in, cons).IsFlagFilm()
+// drapeauBalayable : le calque du drapeau est demande ET le match se declare CTF.
+// LOCAL-CHANGE (infinite-theater-3d, nit-hud) : c'etaient les trois signaux du film.
+func drapeauBalayable(in FlagInput, _ *objectives.ReplisALaConsultation) bool {
+	return in.Scanned && in.ModeDeclared
 }
 
 // zonesBalayables : l appelant a fourni un catalogue de zones (Bastion, colline de KOTH).

@@ -5,7 +5,6 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import { RELOAD_LEVEL_TARGET_DB } from './reloadLoudness'
 import {
   RELOAD_MANIFEST_URL,
   loadReloadManifest,
@@ -22,7 +21,7 @@ const STALKER_VENT = {
   enter: {
     animation: 'combat:pistol:stalker:vent_enter',
     durationMs: 700,
-    sounds: [{ atMs: 0, takes: [{ file: 'reload_00000010.ogg', durationMs: 400 }, { file: 'reload_00000011.ogg', durationMs: 410 }] }],
+    sounds: [{ atMs: 0, takes: [{ file: 'reload_00000010.ogg', durationMs: 400, gainDb: -2, busDb: -5 }, { file: 'reload_00000011.ogg', durationMs: 410, gainDb: -2, busDb: -5 }] }],
   },
   loop: { animation: 'combat:pistol:stalker:vent_loop', durationMs: 500, sounds: [] },
   exit: {
@@ -40,8 +39,8 @@ const MANIFEST: ReloadManifest = {
         animation: 'combat:rifle:br:reload_1',
         durationMs: 1933,
         sounds: [
-          { atMs: 0, takes: [{ file: 'reload_00000001.ogg', durationMs: 300 }, { file: 'reload_00000002.ogg', durationMs: 310 }] },
-          { atMs: 333, takes: [{ file: 'reload_00000003.ogg', durationMs: 200 }] },
+          { atMs: 0, takes: [{ file: 'reload_00000001.ogg', durationMs: 300, gainDb: -4, busDb: -5 }, { file: 'reload_00000002.ogg', durationMs: 310, gainDb: -4, busDb: -5 }] },
+          { atMs: 333, takes: [{ file: 'reload_00000003.ogg', durationMs: 200, gainDb: -7, busDb: -6 }] },
         ],
       },
       crouch: {
@@ -83,7 +82,7 @@ describe('parseReloadManifest', () => {
     const m = parseReloadManifest(written)
     expect(m).toEqual(MANIFEST)
     expect(m?.vents?.daf193c7.combat?.loop.sounds).toEqual([])
-    expect(reloadLibrary(m!, ['2b1824d5'], () => null).get('2b1824d5')?.combat?.sounds).toHaveLength(2)
+    expect(reloadLibrary(m!, ['2b1824d5']).get('2b1824d5')?.combat?.sounds).toHaveLength(2)
   })
 
   it('refuses a vent that is not three clips', () => {
@@ -104,47 +103,49 @@ describe('parseReloadManifest', () => {
 })
 
 describe('reloadLibrary', () => {
-  it('keeps the match weapons only, each animation with its stems and one gain', () => {
+  it('keeps the match weapons only, each sound with its stems at the game level', () => {
     expect(takeFilesOf(MANIFEST, ['2b1824d5'])).toEqual(['reload_00000001.ogg', 'reload_00000002.ogg', 'reload_00000003.ogg'])
-    const levels: Record<string, { rmsDb: number; peakDb: number }> = {
-      'reload_00000001.ogg': { rmsDb: -18, peakDb: -3 },
-      'reload_00000002.ogg': { rmsDb: -18, peakDb: -3 },
-      'reload_00000003.ogg': { rmsDb: -22, peakDb: -6 },
-    }
-    const lib = reloadLibrary(MANIFEST, ['2b1824d5', 'ffffffff'], (f) => levels[f])
+    const lib = reloadLibrary(MANIFEST, ['2b1824d5', 'ffffffff'])
     expect([...lib.keys()]).toEqual(['2b1824d5'])
     const combat = lib.get('2b1824d5')?.combat
     expect(combat?.durationMs).toBe(1933)
+    // The authored volume, plus the bus path's difference from the chain the master threshold assumes (-5).
     expect(combat?.sounds).toEqual([
-      { atMs: 0, stems: ['reload_00000001', 'reload_00000002'] },
-      { atMs: 333, stems: ['reload_00000003'] },
+      { atMs: 0, stems: ['reload_00000001', 'reload_00000002'], gainDb: -4 },
+      { atMs: 333, stems: ['reload_00000003'], gainDb: -8 },
     ])
-    expect(combat?.gainDb).toBeCloseTo(RELOAD_LEVEL_TARGET_DB + 18)
     expect(lib.get('2b1824d5')?.crouch?.sounds).toHaveLength(1)
   })
 
-  it('a take without a level still plays, and counts for nothing in the gain', () => {
-    const lib = reloadLibrary(MANIFEST, ['0a1992bc'], () => null)
-    expect(lib.get('0a1992bc')?.combat).toMatchObject({ gainDb: 0, sounds: [{ atMs: 0, stems: ['reload_00000009'] }] })
+  it('a sound whose chain uses the game aux sends keeps its reverbDb (version 9); one without is dry', () => {
+    const m: ReloadManifest = {
+      ...MANIFEST,
+      weapons: { '2b1824d5': { combat: { animation: 'combat:rifle:br:reload_1', durationMs: 1933, sounds: [
+        { atMs: 0, takes: [{ file: 'reload_00000001.ogg', durationMs: 300, gainDb: -4, busDb: -5, reverbDb: 21 }] },
+        { atMs: 333, takes: [{ file: 'reload_00000003.ogg', durationMs: 200, gainDb: -7, busDb: -6 }] },
+      ] } } },
+    }
+    const sounds = reloadLibrary(m, ['2b1824d5']).get('2b1824d5')?.combat?.sounds
+    expect(sounds?.[0].reverbDb).toBe(21)
+    expect(sounds && 'reverbDb' in sounds[1]).toBe(false)
+  })
+
+  it('a take from a manifest without levels plays at the file level', () => {
+    const lib = reloadLibrary(MANIFEST, ['0a1992bc'])
+    expect(lib.get('0a1992bc')?.combat).toMatchObject({ sounds: [{ atMs: 0, stems: ['reload_00000009'], gainDb: 0 }] })
   })
 })
 
 describe('ventLibrary', () => {
-  it('keeps the match heat weapons only, each phase with its stems and one gain', () => {
+  it('keeps the match heat weapons only, each phase with its stems at the game level', () => {
     expect(takeFilesOf(MANIFEST, ['daf193c7'])).toEqual(['reload_00000010.ogg', 'reload_00000011.ogg', 'reload_00000012.ogg'])
-    const levels: Record<string, { rmsDb: number; peakDb: number }> = {
-      'reload_00000010.ogg': { rmsDb: -18, peakDb: -3 },
-      'reload_00000011.ogg': { rmsDb: -18, peakDb: -3 },
-      'reload_00000012.ogg': { rmsDb: -22, peakDb: -6 },
-    }
-    const lib = ventLibrary(MANIFEST, ['daf193c7', '2b1824d5'], (f) => levels[f])
+    const lib = ventLibrary(MANIFEST, ['daf193c7', '2b1824d5'])
     expect([...lib.keys()]).toEqual(['daf193c7'])
     const combat = lib.get('daf193c7')?.combat
     expect(combat?.enter.durationMs).toBe(700)
-    expect(combat?.enter.sounds).toEqual([{ atMs: 0, stems: ['reload_00000010', 'reload_00000011'] }])
-    expect(combat?.enter.gainDb).toBeCloseTo(RELOAD_LEVEL_TARGET_DB + 18)
+    expect(combat?.enter.sounds).toEqual([{ atMs: 0, stems: ['reload_00000010', 'reload_00000011'], gainDb: -2 }])
     expect(combat?.loop.durationMs).toBe(500)
     expect(combat?.loop.sounds).toEqual([])
-    expect(combat?.exit.sounds).toEqual([{ atMs: 50, stems: ['reload_00000012'] }])
+    expect(combat?.exit.sounds).toEqual([{ atMs: 50, stems: ['reload_00000012'], gainDb: 0 }])
   })
 })

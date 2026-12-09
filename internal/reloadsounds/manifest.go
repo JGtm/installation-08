@@ -15,9 +15,12 @@ package reloadsounds
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 )
 
 // ManifestName is the file the viewer reads to learn which weapons have extracted reload sounds.
@@ -25,8 +28,13 @@ const ManifestName = "reloads.json"
 
 // ManifestVersion is the manifest's format version; a manifest of an older version is stale and
 // the extraction runs again. Version 2 adds the heat weapons' vents, 3 the staged reloads'
-// first-person sounds (Staged).
-const ManifestVersion = 3
+// first-person sounds (Staged), 4 the shooter's hit and kill sounds (Hits), 5 their friendly hit and
+// shield break (Hits.FriendlyHit, Hits.ShieldBreak), 6 every take's game level (gainDb, busDb), 7
+// the Energy Sword's and Gravity Hammer's swing (Melee), 8 every take's output bus id (bus), 9
+// every take's zone reverb send (reverbDb) when its chain uses the game-defined aux sends, 10 the
+// scope-in and scope-out sounds of every weapon's sight (Zoom, zoom.go), 11 every take's gainDb
+// includes the game's loudness normalization (normalizeDb).
+const ManifestVersion = 11
 
 // takeFile is the name of every take file a manifest lists: reload_<media id, 8 hex digits>.ogg.
 // A rebuild removes the ones its manifest no longer lists, and no other file.
@@ -48,6 +56,17 @@ type Manifest struct {
 	// stage, chamber_1: the Heatwave, Cindershot, Hydra) to the sounds its first-person reload clips
 	// post that no other clip of its graph posts, each from the sound's first-person event.
 	Staged map[string]Staged `json:"staged,omitempty"`
+	// Hits maps a weapon tag to the shooter's hit tick, kill confirm and headshot kill sounds its
+	// damage names (hits.go).
+	Hits map[string]Hits `json:"hits,omitempty"`
+	// Melee maps a melee weapon tag (the Energy Sword, the Gravity Hammer) to its rig's two swing
+	// takes ("melee_strike_1", "melee_strike_2"), each the clip's own weapon-tagged sounds at
+	// their frame offsets (version 7, melee.go). The generic hit and the shared armor foley are
+	// excluded there, never written here.
+	Melee map[string]map[string]Reload `json:"melee,omitempty"`
+	// Zoom maps a weapon tag whose sight names zoom sounds to them, per zoom level (version 10,
+	// zoom.go).
+	Zoom map[string]Zoom `json:"zoom,omitempty"`
 }
 
 // Staged is one staged reload's first-person clips: the enter, a round (full and empty magazine),
@@ -111,6 +130,39 @@ type Take struct {
 	File       string `json:"file"`
 	Media      uint32 `json:"media"`
 	DurationMs int    `json:"durationMs"`
+	// GainDB is the volume the game's mix hierarchy authors for the media (the sum of its node
+	// chain's volumes), and BusDB what its path to the master bus adds to it (wwise.BusPath),
+	// absent when the path does not reach a master bus (version 6).
+	GainDB float64  `json:"gainDb"`
+	BusDB  *float64 `json:"busDb,omitempty"`
+	// NormalizeDB is the part of GainDB the game's loudness normalization adds for this take
+	// (wwise.AKDs.NormalizeDB); absent when 0 (version 11).
+	NormalizeDB float64 `json:"normalizeDb,omitempty"`
+	// Bus is the media's output bus id (8 hex digits, wwise.BusPath.Bus), where the viewer starts
+	// the Audio settings' bus walk in mix.json; absent when no node names one (version 8).
+	Bus string `json:"bus,omitempty"`
+	// ReverbDB is the take's zone reverb send, dB against its own level, set only when its node
+	// chain effectively uses the game-defined aux sends (wwise.MediaMix.ReverbDB); absent, the take
+	// is dry (version 9).
+	ReverbDB *float64 `json:"reverbDb,omitempty"`
+}
+
+// withMix sets a take's game level from its node chain's mix, with normalizeDB, its loudness
+// normalization (soundtags.Media.NormalizeDB), folded in.
+func (t Take) withMix(m wwise.MediaMix, normalizeDB float64) Take {
+	t.NormalizeDB = normalizeDB
+	t.GainDB = m.LevelDB(normalizeDB)
+	t.ReverbDB = m.ReverbDB()
+	t.BusDB = nil
+	if m.Path.Reached() {
+		bus := math.Round((m.Path.TotalDB()-m.GainDB)*1e4) / 1e4
+		t.BusDB = &bus
+	}
+	t.Bus = ""
+	if m.Path.Bus != 0 {
+		t.Bus = fmt.Sprintf("%08x", m.Path.Bus)
+	}
+	return t
 }
 
 // ManifestStatus reads the manifest in dir: built when it is there and readable, stale when its
@@ -166,6 +218,31 @@ func removeStaleTakes(dir string, m *Manifest) (int, error) {
 		for _, c := range []VentClip{s.Enter, s.Round, s.RoundEmpty, s.Closing} {
 			for _, snd := range c.Sounds {
 				for _, t := range snd.Takes {
+					keep[t.File] = true
+				}
+			}
+		}
+	}
+	for _, h := range m.Hits {
+		for _, ts := range [][]HitTake{h.Hit, h.Kill, h.HeadshotKill} {
+			for _, t := range ts {
+				keep[t.File] = true
+			}
+		}
+	}
+	for _, strikes := range m.Melee {
+		for _, r := range strikes {
+			for _, s := range r.Sounds {
+				for _, t := range s.Takes {
+					keep[t.File] = true
+				}
+			}
+		}
+	}
+	for _, z := range m.Zoom {
+		for _, lv := range z.Levels {
+			for _, ts := range [][]HitTake{lv.In, lv.Out} {
+				for _, t := range ts {
 					keep[t.File] = true
 				}
 			}

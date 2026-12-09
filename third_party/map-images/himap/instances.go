@@ -3,6 +3,7 @@ package himap
 // LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
+	"encoding/binary"
 	"encoding/xml"
 	"fmt"
 	"math"
@@ -41,6 +42,9 @@ const (
 	// struct. Chaque enregistrement est une reference de tag `mat ` (refMateriauStride) ; une
 	// partie de maillage designe son materiau par son RANG dans cette liste (PartMaillage).
 	insOffMateriaux = 0xF0
+	// insOffLODOverrides (LOCAL-CHANGE (infinite-theater-3d, onyx), infinite-library instances.go):
+	// the `lod Overrides > Lod Levels Block` tag-block, one f32 per level.
+	insOffLODOverrides = 0xB8
 )
 
 // refMateriauStride : un enregistrement `per Instance Material Block`, une reference de tag
@@ -82,6 +86,10 @@ type Instance struct {
 	// Materiaux : les GlobalID des tags `mat ` de l'instance, dans l'ordre du bloc. Vide quand
 	// le bloc l'est ; un rang hors liste se lit alors comme « materiau inconnu ».
 	Materiaux []uint32 `json:"materials,omitempty"`
+	// LODOverrides (LOCAL-CHANGE (infinite-theater-3d, onyx), ported from infinite-library
+	// instances.go and docs/research/lod-distances.md): `lod Overrides > Lod Levels Block` @0xB8,
+	// O[k] the distance where level k starts (scale already in; O[0] = 0).
+	LODOverrides []float32 `json:"lod_overrides,omitempty"`
 }
 
 // MeshKey identifie le mesh source d'une instance (référence de tag opaque + index).
@@ -227,6 +235,10 @@ func instancesFromTagInfo(ti tagInfo) (BSPInstances, error) {
 		if cible, ok := sousBlocs[i*instanceStride+insOffMateriaux]; ok {
 			in.Materiaux = ti.materiauxInstance(cible)
 		}
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): ported from infinite-library instances.go.
+		if cible, ok := sousBlocs[i*instanceStride+insOffLODOverrides]; ok {
+			in.LODOverrides = ti.flottantsDuBloc(cible)
+		}
 		res.Instances = append(res.Instances, in)
 	}
 	return res, nil
@@ -241,6 +253,23 @@ func (ti tagInfo) materiauxInstance(cible int) []uint32 {
 	out := make([]uint32, size/refMateriauStride)
 	for k := range out {
 		out[k] = uint32(u32(ti.tag, abs+k*refMateriauStride+refOffGlobalID))
+	}
+	return out
+}
+
+// flottantsDuBloc lit un data-block de f32 consecutifs (un `Lod Levels Block`, 4 o par
+// enregistrement). LOCAL-CHANGE (infinite-theater-3d, onyx): ported from infinite-library.
+func (ti tagInfo) flottantsDuBloc(cible int) []float32 {
+	if cible < 0 {
+		return nil
+	}
+	abs, size := ti.blockAbs(cible)
+	if abs < 0 || size <= 0 || abs+size > len(ti.tag) || size%4 != 0 {
+		return nil
+	}
+	out := make([]float32, size/4)
+	for k := range out {
+		out[k] = math.Float32frombits(binary.LittleEndian.Uint32(ti.tag[abs+4*k:]))
 	}
 	return out
 }

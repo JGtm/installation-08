@@ -6,8 +6,9 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-import { evalGameFunction, GlowAnimator, glowStateAt, gradientAt, periodicWave, readGlowAnim, type GlowAnimSpec } from './glowAnimation3d'
-import { glowLevel, IMAGE_GLOW_MAX, imageGlowLevel } from './lighting'
+import { driveModelGlow, evalGameFunction, GlowAnimator, glowStateAt, gradientAt, periodicWave, readGlowAnim, type GlowAnimSpec } from './glowAnimation3d'
+import { emissionLevel } from './lighting'
+import { meterGlowOf } from './emitterMeter3d'
 
 /** A periodic function as the build writes it: one wave, output [min, max]. */
 function periodic(onde: number, frequence: number, min = 0, max = 1, sub: [number, number] = [0, 1]): GlowAnimSpec['fonction'] {
@@ -80,12 +81,12 @@ function signMaterials(): { view: THREE.MeshBasicMaterial; source: THREE.MeshSta
   const map = new THREE.Texture()
   const source = new THREE.MeshStandardMaterial({ emissive: new THREE.Color(0.2, 0.5, 1), emissiveIntensity: 5, emissiveMap: map })
   const view = new THREE.MeshBasicMaterial({ map })
-  view.color.setRGB(0.2, 0.5, 1).multiplyScalar(imageGlowLevel(5))
+  view.color.setRGB(0.2, 0.5, 1).multiplyScalar(emissionLevel(5))
   return { view, source, map }
 }
 
 describe('GlowAnimator', () => {
-  it('moves the light and its picture on match time, capped, on its own copy of the texture', () => {
+  it('moves the light and its picture on match time, on its own copy of the texture', () => {
     const { view, source, map } = signMaterials()
     const anim = new GlowAnimator()
     anim.add(view, source, SIGN, true, 1)
@@ -95,9 +96,20 @@ describe('GlowAnimator', () => {
     anim.update(2)
     const s = glowStateAt(SIGN, [1, 1, 0, 0], 2, 1)
     expect(view.map?.offset.y).toBeCloseTo(s.uv[3])
-    expect(view.color.b).toBeCloseTo(imageGlowLevel(5 * s.force))
-    expect(view.color.b).toBeLessThanOrEqual(IMAGE_GLOW_MAX)
+    expect(view.color.b).toBeCloseTo(5 * s.force)
     expect(map.offset.y).toBe(0)
+  })
+
+  it('drives every light at the game\'s color x force, the meter reading it as it is', () => {
+    const { view, source } = signMaterials()
+    const anim = new GlowAnimator()
+    anim.add(view, source, SIGN, true, 1)
+    anim.update(2)
+    const force = 5 * glowStateAt(SIGN, [1, 1, 0, 0], 2, 1).force
+    // No picture normalization, no cap: the game's color times its animated force.
+    expect(view.color.b).toBeCloseTo(force)
+    expect(view.color.g).toBeCloseTo(0.5 * force)
+    expect(meterGlowOf(view)).toBe(1)
   })
 
   it('off: writes the still light back once, then does no per-frame work', () => {
@@ -120,7 +132,7 @@ describe('GlowAnimator', () => {
     color.mockRestore()
     anim.setEnabled(true)
     anim.update(3.3)
-    expect(view.color.b).toBeCloseTo(imageGlowLevel(5 * glowStateAt(SIGN, [1, 1, 0, 0], 3.3, 1).force))
+    expect(view.color.b).toBeCloseTo(emissionLevel(5 * glowStateAt(SIGN, [1, 1, 0, 0], 3.3, 1).force))
   })
 
   it('drives the copies the environment probes make of a material, sharing its texture', () => {
@@ -138,20 +150,20 @@ describe('GlowAnimator', () => {
     anim.update(4)
     expect(copy.emissiveIntensity).toBe(view.emissiveIntensity)
     expect(copy.emissiveMap).toBe(view.emissiveMap)
-    expect(view.emissiveIntensity).toBeCloseTo(glowLevel(20 * glowStateAt(SIGN, [1, 1, 0, 0], 4, 9).force))
+    expect(view.emissiveIntensity).toBeCloseTo(emissionLevel(20 * glowStateAt(SIGN, [1, 1, 0, 0], 4, 9).force))
   })
 
   it('restores the exact still light of a lit (light-mask) material', () => {
     const source = new THREE.MeshStandardMaterial({ emissive: new THREE.Color(0.745, 0.018, 0.745), emissiveIntensity: 120 })
     const view = new THREE.MeshStandardMaterial()
     view.emissive.copy(source.emissive)
-    view.emissiveIntensity = glowLevel(120)
+    view.emissiveIntensity = emissionLevel(120)
     const anim = new GlowAnimator()
     anim.add(view, source, [{ cible: 'force', periode: 1, fonction: periodic(10, 0.2, 1.759288, 0.5858429) }], false, 3)
     anim.update(7)
-    expect(view.emissiveIntensity).not.toBe(glowLevel(120))
+    expect(view.emissiveIntensity).not.toBe(emissionLevel(120))
     anim.setEnabled(false)
-    expect(view.emissiveIntensity).toBe(glowLevel(120))
+    expect(view.emissiveIntensity).toBe(emissionLevel(120))
     expect(view.emissive.equals(source.emissive)).toBe(true)
   })
 })
@@ -209,5 +221,62 @@ describe('GlowAnimator resetCopies / markBaseline', () => {
     anim.add(baseMaterial, source, [], false, 0)
     anim.resetCopies()
     expect(anim.size).toBe(1)
+  })
+})
+
+describe('driveModelGlow', () => {
+  // A rig's flickering strip as the weapon GLBs write it (mat_ff35273f: additive, white at 0.936,
+  // a 'force' function only) and an ammo digit of the same kind, whose texture the counter moves.
+  const FLICKER: GlowAnimSpec[] = [{ cible: 'force', periode: 1, fonction: periodic(10, 0.5, 0.2, 1) }]
+
+  function rig(): { root: THREE.Group; strip: THREE.MeshStandardMaterial; plain: THREE.MeshStandardMaterial; dark: THREE.MeshStandardMaterial } {
+    const strip = new THREE.MeshStandardMaterial({ emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0.9362745, emissiveMap: new THREE.Texture() })
+    strip.userData = { melange: 1, id: 7, emissionAnim: FLICKER }
+    const plain = new THREE.MeshStandardMaterial({ emissive: new THREE.Color(1, 0.133, 1), emissiveIntensity: 3 })
+    const dark = new THREE.MeshStandardMaterial()
+    dark.userData = { emissionAnim: FLICKER } // no light of its own: nothing to animate
+    const root = new THREE.Group()
+    root.add(new THREE.Mesh(new THREE.BufferGeometry(), strip), new THREE.Mesh(new THREE.BufferGeometry(), [plain, dark]))
+    return { root, strip, plain, dark }
+  }
+
+  it('registers each animated self-lit material of a weapon model or rig and drives it on match time', () => {
+    const { root, strip } = rig()
+    const anim = new GlowAnimator()
+    expect(driveModelGlow(root, anim)).toBe(1)
+    anim.update(4.2)
+    // The light is the game's color x force: the still force times the function's factor (emissionLevel).
+    expect(strip.emissiveIntensity).toBeCloseTo(0.9362745 * glowStateAt(FLICKER, [1, 1, 0, 0], 4.2, 7).force)
+    expect(strip.emissive.getHex()).toBe(0xffffff)
+    anim.setEnabled(false)
+    expect(strip.emissiveIntensity).toBeCloseTo(0.9362745)
+  })
+
+  it('gives every still self-lit material the color x force rule and leaves the rest alone', () => {
+    const { root, plain, dark } = rig()
+    driveModelGlow(root, new GlowAnimator())
+    expect(plain.emissiveIntensity).toBe(3)
+    expect(plain.emissive.g).toBeCloseTo(0.133)
+    expect(dark.emissiveIntensity).toBe(1)
+    expect(dark.emissive.getHex()).toBe(0)
+  })
+
+  it('leaves an ammo counter texture to the counter: a force function never writes the texture transform', () => {
+    const { root, strip } = rig()
+    const map = strip.emissiveMap as THREE.Texture
+    const anim = new GlowAnimator()
+    driveModelGlow(root, anim)
+    expect(strip.emissiveMap).toBe(map) // no copy without a uv function
+    map.offset.x = 3 / 13 // the counter's image (`ammoCounter3d.showRounds`)
+    anim.update(1.5)
+    expect(map.offset.x).toBeCloseTo(3 / 13)
+  })
+
+  it('registers a material once, however many meshes share it (the weapon copies share their source)', () => {
+    const { root, strip } = rig()
+    root.add(new THREE.Mesh(new THREE.BufferGeometry(), strip))
+    const anim = new GlowAnimator()
+    expect(driveModelGlow(root, anim)).toBe(1)
+    expect(driveModelGlow(root, anim)).toBe(0)
   })
 })

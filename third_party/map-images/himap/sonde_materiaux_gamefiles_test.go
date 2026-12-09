@@ -72,7 +72,7 @@ func TestSondeMateriaux(t *testing.T) {
 	// Drapeaux d'instance (flags, plugin : bit 3 cinema only, bit 15 isHLOD), ponderes par
 	// triangles, sur les instances que le parcours garde.
 	parBit := map[int][2]int{}
-	ParcourtInstances(context.Background(), idx, bsp, func(m *Mesh, in Instance, decor, _ bool) {
+	ParcourtInstances(context.Background(), idx, bsp, false, func(m *Mesh, in Instance, decor, _ bool) {
 		for bit := 0; bit < 16; bit++ {
 			if in.Flags&(1<<bit) != 0 {
 				v := parBit[bit]
@@ -86,7 +86,7 @@ func TestSondeMateriaux(t *testing.T) {
 
 	// Parts : couverture des triangles et rangs hors liste.
 	tris, couverts, horsListe, sansParts := 0, 0, 0, 0
-	ParcourtInstances(context.Background(), idx, bsp, func(m *Mesh, in Instance, _, _ bool) {
+	ParcourtInstances(context.Background(), idx, bsp, false, func(m *Mesh, in Instance, _, _ bool) {
 		tris += len(m.Triangles)
 		if len(m.Parts) == 0 {
 			sansParts++

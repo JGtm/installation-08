@@ -13,8 +13,11 @@ import {
   footstepReplayEvents,
   footstepSoundEvents,
   footstepTimedEvents,
+  FIRST_STEP_FRACTION,
   FOOTSTEP_GAIN_DB,
+  STEP_INTERVAL_MS,
   type FootstepInput,
+  type FootstepTimedEvent,
 } from './footstepSound'
 import type { FootstepManifest } from './footstepManifest'
 import { testReplayDoc } from '../test/testDoc'
@@ -68,6 +71,68 @@ describe('footstepTimedEvents — cadence', () => {
   })
 })
 
+describe('footstepTimedEvents — the animation cadence', () => {
+  const steps = (input: FootstepInput) => footstepTimedEvents(input).filter((e) => e.kind === 'step')
+  const gaps = (times: number[]) => times.slice(1).map((t, i) => t - times[i])
+
+  it('a straight 3 s run steps every 367 ms (22-frame run cycle, two steps)', () => {
+    const run = steps(horizontal(2.2, 150))
+    expect(run.every((e) => e.action === 'run')).toBe(true)
+    expect(run.length).toBeGreaterThanOrEqual(8)
+    for (const g of gaps(run.map((e) => e.timeMs))) expect(g).toBeCloseTo(366.67, 1)
+    expect(STEP_INTERVAL_MS.run).toBeCloseTo(366.67, 1)
+  })
+
+  it('a sprint (the film\'s sprint stance) steps every 283 ms (17-frame cycle)', () => {
+    const input = { ...horizontal(2.9, 150), stances: [{ kind: 'sprint', t0: 0, t1: 150 }] }
+    const sprint = steps(input)
+    expect(sprint.every((e) => e.action === 'sprint')).toBe(true)
+    for (const g of gaps(sprint.map((e) => e.timeMs))) expect(g).toBeCloseTo(283.33, 1)
+  })
+
+  it('a crouch walk (the crouch stance) plays the shuffle every 467 ms', () => {
+    const input = { ...horizontal(1.6, 150), stances: [{ kind: 'crouch', t0: 0, t1: 150 }] }
+    const crouch = steps(input)
+    expect(crouch.every((e) => e.action === 'shuffle')).toBe(true)
+    for (const g of gaps(crouch.map((e) => e.timeMs))) expect(g).toBeCloseTo(466.67, 1)
+  })
+
+  it('a start after a stop puts the first step well inside one interval', () => {
+    // Still for 1 s (50 frames), then a run.
+    const step = 2.2 * (FRAME_MS / 1000)
+    const points = Array.from({ length: 151 }, (_, i) => ({ t: i, x: Math.max(0, i - 50) * step, y: 0 }))
+    const first = steps({ points, stances: [], frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })[0]
+    const startMs = 50 * FRAME_MS
+    expect(first.timeMs - startMs).toBeGreaterThan(0)
+    expect(first.timeMs - startMs).toBeLessThan(STEP_INTERVAL_MS.run / 2)
+  })
+
+  it('the first step after a landing comes promptly, not a whole interval late', () => {
+    const step = 2.2 * (FRAME_MS / 1000)
+    const points = Array.from({ length: 101 }, (_, i) => ({ t: i, x: i * step, y: 0, z: i >= 20 && i <= 40 ? Math.sin(((i - 20) / 20) * Math.PI) : 0 }))
+    const events = footstepTimedEvents({ points, stances: [{ kind: 'jumpDerived', t0: 20, t1: 40 }], frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })
+    const landMs = events.find((e) => e.kind === 'land')!.timeMs
+    const after = events.filter((e) => e.kind === 'step' && e.timeMs > landMs - FRAME_MS)[0]
+    // The first foot falls a quarter interval after the last airborne frame.
+    expect(after.timeMs - (landMs - FRAME_MS)).toBeCloseTo(FIRST_STEP_FRACTION * STEP_INTERVAL_MS.run, 6)
+    expect(after.timeMs - landMs).toBeLessThan(STEP_INTERVAL_MS.run / 2)
+  })
+
+  it('a seek into the middle of a run hears the same steps as playing from the start', () => {
+    // The steps are one pure timeline of the whole film: a seek to 1.5 s reads the same events
+    // the play from 0 reaches there, on the same 367 ms grid.
+    const fromStart = steps(horizontal(2.2, 150))
+    const seekMs = 1500
+    const afterSeek = steps(horizontal(2.2, 150)).filter((e) => e.timeMs >= seekMs)
+    expect(afterSeek.map((e) => e.timeMs)).toEqual(fromStart.filter((e) => e.timeMs >= seekMs).map((e) => e.timeMs))
+    const anchor = fromStart[0].timeMs
+    for (const e of afterSeek) {
+      const n = (e.timeMs - anchor) / STEP_INTERVAL_MS.run
+      expect(n).toBeCloseTo(Math.round(n), 6)
+    }
+  })
+})
+
 describe('footstepTimedEvents — the silences', () => {
   it('a stationary player makes NO step', () => {
     expect(footstepTimedEvents({ points: Array.from({ length: 50 }, (_, i) => ({ t: i, x: 5, y: 5 })), stances: [], frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })).toHaveLength(0)
@@ -83,15 +148,15 @@ describe('footstepTimedEvents — the silences', () => {
 })
 
 describe('footstepTimedEvents — the slide', () => {
-  it('marks one slide_into at the start and one slide_outof at the end, nothing between', () => {
+  it('marks one slide_outof at the start and one slide_into 300 ms into the slide, nothing after', () => {
     const speed = 6
     const step = speed * (FRAME_MS / 1000)
     const points = Array.from({ length: 60 }, (_, i) => ({ t: i, x: i * step, y: 0 }))
     const stances = [{ kind: 'slide', t0: 10, t1: 40 }]
     const events = footstepTimedEvents({ points, stances, frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })
     const slides = events.filter((e) => e.kind === 'slide')
-    // No scrape during the slide: the slide_outof already plays the surface's slide take.
-    expect(slides.map((e) => [e.action, e.timeMs])).toEqual([['slide_into', 10 * FRAME_MS], ['slide_outof', 41 * FRAME_MS]])
+    // The surface's slide take (the slide_outof) is the slide's own scrape: heard while sliding.
+    expect(slides.map((e) => [e.action, e.timeMs])).toEqual([['slide_into', 10 * FRAME_MS + 300], ['slide_outof', 10 * FRAME_MS]])
     // No ordinary steps while sliding.
     expect(events.filter((e) => e.kind === 'step' && e.timeMs >= 10 * FRAME_MS && e.timeMs <= 40 * FRAME_MS)).toHaveLength(0)
   })
@@ -110,8 +175,8 @@ describe('footstepTimedEvents — the slide', () => {
     const events = footstepTimedEvents({ points, stances, frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })
     const outof = events.filter((e) => e.kind === 'slide' && e.action === 'slide_outof')
     expect(outof).toHaveLength(1)
-    // It fires on the take-off frame, where the slide span ends.
-    expect(outof[0].timeMs).toBe(31 * FRAME_MS)
+    // It fires at the slide's start; the take-off adds none.
+    expect(outof[0].timeMs).toBe(10 * FRAME_MS)
   })
 })
 
@@ -134,6 +199,34 @@ describe('footstepTimedEvents — the landing', () => {
     const { points, stances } = jump(3)
     const events = footstepTimedEvents({ points, stances, frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })
     expect(events.filter((e) => e.kind === 'land' && e.action === 'landhard')).toHaveLength(1)
+  })
+
+  it('a walk-off fall lands with no jump-up', () => {
+    const points = Array.from({ length: 30 }, (_, i) => ({ t: i, x: i * 0.05, y: 0, z: i <= 10 ? 0 : i >= 20 ? -1.2 : -(i - 10) * 0.12 }))
+    const events = footstepTimedEvents({ points, stances: [{ kind: 'fall', t0: 10, t1: 19 }], frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })
+    expect(events.some((e) => e.kind === 'jump')).toBe(false)
+    expect(events.filter((e) => e.kind === 'land').map((e) => [e.action, e.timeMs])).toEqual([['land', 20 * FRAME_MS]])
+  })
+})
+
+describe('footstepSoundEvents — the air from the film', () => {
+  it("lands the film's jump actions and its walk-off falls (no jumpDerived stance)", () => {
+    // 33 ms frames. A jump action at frame 20 (rises 0.9 u, back down by frame 40), then a walk-off
+    // fall at frames 70 to 80 (1.5 u at 4.5 u/s).
+    const z = (t: number) => (t > 20 && t < 40 ? 0.9 * Math.sin(((t - 20) / 20) * Math.PI) : t <= 70 ? 0 : t >= 80 ? -1.5 : -(t - 70) * 0.15)
+    const doc = testReplayDoc({
+      frameIntervalMs: 33,
+      tracks: [{ slot: 1, team: 0, xuid: 'ME', startFrame: 0, endFrame: 120,
+        points: Array.from({ length: 121 }, (_, t) => ({ t, x: 0, y: 0, z: z(t), h: 0 })) }],
+      actions: [{ kind: 'jump', slot: 1, t: 20, ms: 20 * 33 }],
+    })
+    const events = footstepSoundEvents(MANIFEST, doc, 'default', null)
+    expect(events.filter((e) => e.stem === 'move_jumpup')).toHaveLength(1)
+    const lands = events.filter((e) => e.stem === 'move_land').map((e) => Math.round(e.ms / 33))
+    expect(lands).toHaveLength(2)
+    expect(lands[0]).toBeGreaterThanOrEqual(38)
+    expect(lands[0]).toBeLessThanOrEqual(42)
+    expect(lands[1]).toBe(80)
   })
 })
 
@@ -185,13 +278,46 @@ describe('footstepReplayEvents — the take and the place', () => {
     expect(placed).toHaveLength(2)
     expect(placed[0].gainDb).toBe(-11)
     expect(['foot_a', 'foot_b']).toContain(placed[0].stem)
-    expect(placed[0].falloff).toBe(fall.aa.volume)
+    expect(placed[0].falloff).toEqual(fall.aa.volume)
     expect(placed[1]).toMatchObject({ stem: 'foot_c', gainDb: -20, falloff: fall.bb.volume })
     expect(placed.every((e) => e.at !== undefined && e.ms === placed[0].ms)).toBe(true)
     // The followed player's own steps: the same layers, unplaced, no falloff.
     const own = footstepReplayEvents(manifest, 'default', timed, 'P')
     expect(own).toHaveLength(2)
     expect(own.every((e) => e.at === undefined && e.falloff === undefined)).toBe(true)
+  })
+
+  it('plays the first-person slide for the followed player, the third-person one for others, each at its delay', () => {
+    const manifest: FootstepManifest = {
+      version: 13,
+      feet: {
+        default: {
+          slide: {
+            takes: [
+              { file: 'foot_s1.ogg', media: 1, durationMs: 1, gainDb: -7 },
+              { file: 'foot_s2.ogg', media: 2, durationMs: 1, gainDb: -7 },
+            ],
+            layers: [[0, 1], [1, 0]],
+            delays: [250, 250],
+          },
+        },
+      },
+      movement: { slide_into: { takes: [{ file: 'foot_i3p.ogg', media: 3, durationMs: 1 }] } },
+      feetFirstPerson: { default: { slide: { takes: [{ file: 'foot_f1.ogg', media: 4, durationMs: 1, gainDb: -3, delayMs: 10 }], layers: [[0]], delays: [250] } } },
+      movementFirstPerson: { slide_into: { takes: [{ file: 'foot_i1p.ogg', media: 5, durationMs: 1, gainDb: -17 }] } },
+    }
+    const at = { x: 0, y: 0, z: 0 }
+    const timed: FootstepTimedEvent[] = [
+      { timeMs: 1000, kind: 'slide', action: 'slide_outof', xuid: 'P', position: at },
+      { timeMs: 1300, kind: 'slide', action: 'slide_into', xuid: 'P', position: at },
+    ]
+    const own = footstepReplayEvents(manifest, 'default', timed, 'P')
+    expect(own.map((e) => [e.stem, e.ms, e.at])).toEqual([['foot_f1', 1260, undefined], ['foot_i1p', 1300, undefined]])
+    const other = footstepReplayEvents(manifest, 'default', timed, 'Q')
+    expect(other.map((e) => e.ms)).toEqual([1250, 1250, 1300])
+    for (const e of other.slice(0, 2)) expect(['foot_s1', 'foot_s2']).toContain(e.stem)
+    expect(other[2].stem).toBe('foot_i3p')
+    expect(other.every((e) => e.at !== undefined)).toBe(true)
   })
 
   it('with nobody followed, every step is placed', () => {

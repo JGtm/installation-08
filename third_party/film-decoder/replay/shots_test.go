@@ -136,8 +136,10 @@ func TestBuildShots_PublishesOffsetInsideFrame(t *testing.T) {
 	}
 }
 
-// TestBuildShots_RejectsAmbiguous : deux bipeds au même cap -> aucune désignation, donc
-// aucun tir publié. Un tir placé au mauvais endroit serait pire que pas de tir.
+// TestBuildShots_RejectsAmbiguous : deux slots du même joueur à l'instant -> le tir est publié sur
+// le slot dont l'échantillon est le plus proche (à égalité, le plus petit), et MARQUÉ ambigu.
+// LOCAL-CHANGE (infinite-theater-3d, nit-shots) : il n'était pas publié ; tout record de tir est un
+// tir (shots_remplissage.go).
 func TestBuildShots_RejectsAmbiguous(t *testing.T) {
 	var pos []grammar.BipedPosition
 	for i := range uint64(20) {
@@ -146,14 +148,19 @@ func TestBuildShots_RejectsAmbiguous(t *testing.T) {
 		pos = append(pos, posAt(11, ts, 5, 5, 90)) // même cap : ambigu
 	}
 	events := []grammar.FireEvent{fireAt(1_200_000, 3, 90), fireAt(1_300_000, 3, 90)}
-	// DEUX slots pour le MEME joueur au meme instant : le rattachement est ambigu, et rien ne
-	// doit etre publie. C'est le cas que la categorie `Ambiguous` existe pour nommer.
+	// DEUX slots pour le MEME joueur au meme instant : le rattachement est ambigu. Les deux slots
+	// echantillonnent a l'instant meme : le plus petit porte le tir.
 	shots, _, cov := buildShots(pos, events, grilleDeTest, occupantsPlats(map[uint32]int{10: 3, 11: 3}), nouveauViseur(pos, nil, nil))
-	if len(shots) != 0 {
-		t.Fatalf("tirs publiés malgré l'ambiguïté : %+v", shots)
+	if len(shots) != len(events) {
+		t.Fatalf("tirs publiés = %d, attendu %d : %+v", len(shots), len(events), shots)
 	}
-	if cov.Ambiguous != len(events) {
-		t.Errorf("attendu %d rejets pour ambiguite, obtenu %+v", len(events), cov)
+	for _, s := range shots {
+		if s.Slot != 10 || s.X != 1 || s.Y != 1 {
+			t.Errorf("tir = %+v, attendu sur le slot 10 en (1, 1)", s)
+		}
+	}
+	if cov.Ambiguous != 0 || cov.Position == nil || cov.Position.Ambiguous != len(events) {
+		t.Errorf("attendu %d tirs marques ambigus et aucun rejet, obtenu %+v / %+v", len(events), cov, cov.Position)
 	}
 	if !cov.Balanced() {
 		t.Errorf("fuite dans la couverture : %+v", cov)

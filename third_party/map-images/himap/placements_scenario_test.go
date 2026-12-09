@@ -91,6 +91,47 @@ func TestPermutationDeLaRegion(t *testing.T) {
 	}
 }
 
+// TestResoutVariante (onyx, fix/default-variant): the game's three steps (decode/q-variant
+// 39fbff42): the placement's name when the hlmt has it, else the object's +0x70, else the hlmt's
+// variants[0] (Live Fire's S7 pad fca8a400: ring 811b3953, not 876b85dc).
+func TestResoutVariante(t *testing.T) {
+	r := Region{Name: 0xA, Permutations: []Permutation{{Name: 0x1, SectionIndex: 0}, {Name: 0x2, SectionIndex: 30}}}
+	lecteur := func(variantes map[uint32]VarianteModele, rang0 VarianteModele) lecteurVariante {
+		return lecteurVariante{
+			nom: func(nom uint32) (VarianteModele, bool) {
+				v, ok := variantes[nom]
+				return v, ok
+			},
+			rang0: func() (VarianteModele, bool) { return rang0, rang0 != nil },
+		}
+	}
+	lit := lecteur(map[uint32]VarianteModele{0x77: {0xA: 0x1}, 0x55: {0xA: 0x2}}, VarianteModele{0xA: 0x2})
+	// 1. The placement's name, present.
+	if v, repli := resoutVariante(0x77, 0x55, lit); repli || v[0xA] != 0x1 {
+		t.Fatalf("named variant: %v %v", v, repli)
+	}
+	// 2. Name 0, +0x70 set; and a name the hlmt lacks retries with +0x70.
+	for _, nom := range []uint32{0, 0x99} {
+		if v, repli := resoutVariante(nom, 0x55, lit); !repli || v[0xA] != 0x2 {
+			t.Fatalf("name %x, +0x70: %v %v", nom, v, repli)
+		}
+	}
+	// 3. Name 0, +0x70 zero: variants[0], even when it is not each region's first permutation.
+	v, repli := resoutVariante(0, 0, lit)
+	if p, ok := permutationDeLaRegion(r, v); !repli || !ok || p.SectionIndex != 30 {
+		t.Fatalf("variants[0]: %+v %v %v", p, ok, repli)
+	}
+	// No variant at all: nil, the first permutations.
+	if v, repli := resoutVariante(0, 0, lecteur(nil, nil)); v != nil || !repli {
+		t.Fatalf("no variant: %v %v", v, repli)
+	}
+	// A permutation the mode lacks keeps the region's first (INFERRED, open in the game).
+	sans, n := sansPermutationsManquantes([]Region{r}, VarianteModele{0xA: 0x9, 0xB: 0x3})
+	if p, ok := permutationDeLaRegion(r, sans); n != 1 || !ok || p.SectionIndex != 0 || sans[0xB] != 0x3 {
+		t.Fatalf("missing permutation: %v %d %+v %v", sans, n, p, ok)
+	}
+}
+
 // TestInstancePlacement : le lacet tourne l'avant autour de Z, le tangage le leve, l'echelle
 // s'applique avant la base.
 func TestInstancePlacement(t *testing.T) {
@@ -122,35 +163,41 @@ func TestVitre(t *testing.T) {
 	table := map[uint32]Materiau{
 		0xA: {ID: 0xA, PasseTransparente: true},
 		0xB: {ID: 0xB, PasseTransparente: true, Couches: &Couches{}},
-		0xC: {ID: 0xC, Verre: true, Couches: &Couches{}},
+		0xC: {ID: 0xC, Verre: true, Melange: MelangeAlpha},
+		0xE: {ID: 0xE, Verre: true, PasseTransparente: true, Couches: &Couches{}},
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the glass block with an opaque blend mode,
+		// outside the transparent pass, is solid (Recharge's Whirlpool slats, 385e202f).
+		0xD: {ID: 0xD, Shader: 0xff2a209d, Verre: true, Melange: MelangeOpaque, Couches: &Couches{}},
 	}
-	for _, id := range []uint32{0xA, 0xC} {
+	for _, id := range []uint32{0xA, 0xC, 0xE} {
 		if g := materiauGLTF(id, table); g.AlphaMode != "BLEND" || g.Extras["vitre"] != true {
 			t.Fatalf("vitre %x : %+v", id, g)
 		}
 	}
-	if g := materiauGLTF(0xB, table); g.AlphaMode != "OPAQUE" || g.Extras["vitre"] != nil {
-		t.Fatalf("decalque : %+v", g)
+	for _, id := range []uint32{0xB, 0xD} {
+		if g := materiauGLTF(id, table); g.AlphaMode != "OPAQUE" || g.Extras["vitre"] != nil {
+			t.Fatalf("opaque %x : %+v", id, g)
+		}
 	}
 }
 
-// TestVitresConstatees : le constat en jeu l'emporte sur les marqueurs lus, dans les deux sens.
+// TestVitresConstatees : le constat en jeu l'emporte sur les marqueurs lus.
 func TestVitresConstatees(t *testing.T) {
-	var vitre, opaque uint32
+	var vitre uint32
 	for id, v := range vitresConstatees {
 		if v {
 			vitre = id
-		} else {
-			opaque = id
 		}
 	}
-	if vitre == 0 || opaque == 0 {
-		t.Fatal("la table doit porter un constat de chaque sens")
+	if vitre == 0 {
+		t.Fatal("la table doit porter un constat de vitre")
 	}
 	if !(Materiau{ID: vitre}).Vitre() {
 		t.Fatalf("%08x constatee vitre, lue opaque", vitre)
 	}
-	if (Materiau{ID: opaque, Verre: true, Couches: &Couches{}}).Vitre() {
-		t.Fatalf("%08x constatee opaque, lue vitre", opaque)
+	// LOCAL-CHANGE (infinite-theater-3d, onyx): Recharge's 8bc0a3d0, once listed opaque, reads
+	// opaque from its data (glass block, opaque blend mode, not in the transparent pass).
+	if (Materiau{ID: 0x8bc0a3d0, Shader: 0xff2a209d, Verre: true, Melange: MelangeOpaque, Couches: &Couches{}}).Vitre() {
+		t.Fatal("8bc0a3d0 reads glass")
 	}
 }
