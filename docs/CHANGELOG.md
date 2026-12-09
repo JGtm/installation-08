@@ -7,8 +7,10 @@
 - Switching the followed player in first person no longer freezes while the new player's arms
   and weapon compile: the switch shows copies prepared at load until the new paint is ready.
 - With Diagnostics on, the first-draw watch no longer adds freezes of up to 1.5 s.
-- A match decodes only the sounds it plays, not every sound layer of the install (about 1 GB
-  of decoded audio before), and a closed match's audio context is now released.
+- Much less memory per open match: sounds are decoded in a window around the playhead instead of
+  every sound the match plays (about 0.85 GB on Live Fire) or every sound layer of the install
+  (about 1 GB before that), and the loaded map file (about 1 GB on Live Fire) is no longer kept
+  in memory after the map is built.
 
 ### Viewer
 
