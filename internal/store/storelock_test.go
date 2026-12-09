@@ -3,6 +3,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,46 +28,91 @@ func twoInstalls(t *testing.T) (a, b *Root) {
 	return a, b
 }
 
-// TestStoreLockSecondHandleFails — the second install's lock fails and names the first holder.
-func TestStoreLockSecondHandleFails(t *testing.T) {
+// olderBuild holds the store's lock the way a build before the shared lock did: exclusively,
+// with its holder record written.
+func olderBuild(t *testing.T, matches, dataDir string) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(matches, StoreLockName), os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lockExclusive(f); err != nil {
+		_ = f.Close()
+		t.Fatalf("older build's exclusive lock: %v", err)
+	}
+	raw, _ := json.Marshal(StoreHolder{PID: os.Getpid(), DataDir: dataDir, Since: time.Now()})
+	_ = f.Truncate(0)
+	_, _ = f.WriteAt(append(raw, '\n'), 0)
+	t.Cleanup(func() { _ = unlockExclusive(f); _ = f.Close() })
+	return f
+}
+
+// TestStoreLockSharedBothWrite — two current copies (two build variants over one match store)
+// both hold the lock and both write: a match each saves shows in the other's listing.
+func TestStoreLockSharedBothWrite(t *testing.T) {
 	a, b := twoInstalls(t)
 	if h, err := a.LockStore(0); err != nil || h != nil {
 		t.Fatalf("first lock: holder %v err %v", h, err)
 	}
-	h, err := b.LockStore(0)
-	if err != nil || h == nil {
-		t.Fatalf("second lock: holder %v err %v, want the first holder", h, err)
+	if h, err := b.LockStore(0); err != nil || h != nil {
+		t.Fatalf("second lock: holder %v err %v, want shared", h, err)
 	}
-	if h.PID != os.Getpid() || h.DataDir != a.Dir() || h.Since.IsZero() {
-		t.Fatalf("holder %+v, want pid %d data %s", h, os.Getpid(), a.Dir())
-	}
-	if why := h.Reason(); !strings.Contains(why, "in use by another copy of Hindsight") || !strings.Contains(why, a.Dir()) {
-		t.Fatalf("reason %q", why)
-	}
-	if b.LockedBy() == nil || a.LockedBy() != nil {
+	if a.LockedBy() != nil || b.LockedBy() != nil {
 		t.Fatalf("lockedBy a=%v b=%v", a.LockedBy(), b.LockedBy())
+	}
+	if err := a.SaveMatchMeta("abcd1234", Match{MatchID: "abcd1234"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SaveMatchMeta("ef015678", Match{MatchID: "ef015678"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]*Root{"a": a, "b": b} {
+		ms, err := r.ListMatches()
+		if err != nil || len(ms) != 2 {
+			t.Fatalf("%s lists %d matches (%v), want both", name, len(ms), err)
+		}
 	}
 }
 
-// TestStoreLockedRefusesWrites — the read-only install writes nothing into the store (match
-// files, match.json, the index), still lists the matches, and may still write outside it.
+// TestStoreSoleHolder — a copy is alone only while no other copy holds the store; the check
+// leaves its own shared lock in place.
+func TestStoreSoleHolder(t *testing.T) {
+	a, b := twoInstalls(t)
+	if _, err := a.LockStore(0); err != nil {
+		t.Fatal(err)
+	}
+	if !a.SoleHolder() {
+		t.Fatal("a alone, SoleHolder false")
+	}
+	if _, err := b.LockStore(0); err != nil {
+		t.Fatal(err)
+	}
+	if a.SoleHolder() || b.SoleHolder() {
+		t.Fatal("two holders, SoleHolder true")
+	}
+	b.ReleaseStore()
+	if !a.SoleHolder() {
+		t.Fatal("b released, a not alone")
+	}
+	if a.LockedBy() != nil {
+		t.Fatal("the check left a read-only")
+	}
+}
+
+// TestStoreLockedRefusesWrites — a copy that finds an older build holding the store
+// exclusively writes nothing into it, still lists the matches, and may write outside it.
 func TestStoreLockedRefusesWrites(t *testing.T) {
 	a, b := twoInstalls(t)
 	if _, err := a.LockStore(0); err != nil {
 		t.Fatal(err)
 	}
-	replay, _ := a.MatchReplayPath("abcd1234")
-	if err := a.WriteFile(replay, []byte("x")); err != nil {
-		t.Fatal(err)
-	}
 	if err := a.SaveMatchMeta("abcd1234", Match{MatchID: "abcd1234"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(a.indexPath()); err != nil {
-		t.Fatalf("holder wrote no index: %v", err)
-	}
-	if h, _ := b.LockStore(0); h == nil {
-		t.Fatal("second install took the lock")
+	a.ReleaseStore()
+	olderBuild(t, a.MatchesDir(), a.Dir())
+	if h, _ := b.LockStore(0); h == nil || h.DataDir != a.Dir() {
+		t.Fatalf("lock beside an older build's: holder %v, want it named", h)
 	}
 	other, _ := b.MatchReplayPath("ef01")
 	err := b.WriteFile(other, []byte("x"))
@@ -74,56 +120,26 @@ func TestStoreLockedRefusesWrites(t *testing.T) {
 	if !errors.Is(err, ErrStoreLocked) || !errors.As(err, &locked) || locked.Holder.DataDir != a.Dir() {
 		t.Fatalf("write into a held store: %v", err)
 	}
-	if err := b.SaveMatchMeta("abcd1234", Match{MatchID: "abcd1234", MapName: "changed"}); !errors.Is(err, ErrStoreLocked) {
-		t.Fatalf("SaveMatchMeta: %v", err)
+	if why := locked.Holder.Reason(); !strings.Contains(why, "in use by another copy of Hindsight") {
+		t.Fatalf("reason %q", why)
 	}
 	if err := b.WriteFile(filepath.Join(b.MapsDir(), "m.glb"), []byte("x")); err != nil {
 		t.Fatalf("write outside the store: %v", err)
 	}
-	// Its index rebuild reads but never writes: remove the holder's index, list from b.
-	before, _ := os.ReadFile(a.indexPath())
-	if err := os.Remove(a.indexPath()); err != nil {
-		t.Fatal(err)
-	}
-	ms, err := b.ListMatches()
-	if err != nil || len(ms) != 1 {
+	if ms, err := b.ListMatches(); err != nil || len(ms) != 1 {
 		t.Fatalf("read-only listing: %v %v", ms, err)
 	}
-	if _, err := os.Stat(a.indexPath()); !os.IsNotExist(err) {
-		t.Fatalf("read-only install wrote the index (before %d bytes): %v", len(before), err)
+	if b.SoleHolder() {
+		t.Fatal("read-only copy reports itself alone")
 	}
 }
 
-// TestStoreLockReleasedOnClose — once the holder lets go, the other install takes the lock
-// (and becomes writable).
-func TestStoreLockReleasedOnClose(t *testing.T) {
-	a, b := twoInstalls(t)
-	if _, err := a.LockStore(0); err != nil {
-		t.Fatal(err)
-	}
-	if h, _ := b.LockStore(0); h == nil {
-		t.Fatal("second install took a held lock")
-	}
-	a.ReleaseStore()
-	if h, err := b.LockStore(0); err != nil || h != nil {
-		t.Fatalf("after release: holder %v err %v", h, err)
-	}
-	if b.LockedBy() != nil {
-		t.Fatal("still read-only after taking the lock")
-	}
-	if h := ReadStoreHolder(b.MatchesDir()); h.DataDir != b.Dir() {
-		t.Fatalf("lock file names %+v, want data %s", h, b.Dir())
-	}
-}
-
-// TestStoreLockWaitTakesAfterRelease — a restart's wait gets the lock once the copy it
-// replaces lets go.
+// TestStoreLockWaitTakesAfterRelease — a restart's wait gets the lock once an exclusive holder
+// lets go.
 func TestStoreLockWaitTakesAfterRelease(t *testing.T) {
 	a, b := twoInstalls(t)
-	if _, err := a.LockStore(0); err != nil {
-		t.Fatal(err)
-	}
-	time.AfterFunc(300*time.Millisecond, a.ReleaseStore)
+	f := olderBuild(t, a.MatchesDir(), a.Dir())
+	time.AfterFunc(300*time.Millisecond, func() { _ = unlockExclusive(f) })
 	start := time.Now()
 	h, err := b.LockStore(5 * time.Second)
 	if err != nil || h != nil {

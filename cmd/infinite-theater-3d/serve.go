@@ -62,7 +62,7 @@ type serveFlags struct {
 func parseServeFlags(args []string) (serveFlags, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	var f serveFlags
-	fs.StringVar(&f.addr, "addr", "127.0.0.1:8177", "listen address (loopback by default)")
+	fs.StringVar(&f.addr, "addr", defaultServeAddr(), "listen address (loopback by default)")
 	fs.StringVar(&f.web, "web", "", "directory of static files to serve for non-API paths (optional; the embedded viewer answers when no directory is given)")
 	fs.BoolVar(&f.open, "open", false, "open the UI on the server's address once it is listening")
 	fs.StringVar(&f.ui, "ui", defaultUI(), "UI to open with --open: window (the app's own window) or browser (the default browser)")
@@ -133,7 +133,9 @@ func runServe(args []string) error {
 	// The match store: the flag, the variable, the folder saved in Match storage, or the default.
 	// A saved folder that is not there (a drive not connected) is never created or replaced: the
 	// app opens with no matches and the home screen says so, with Retry and another folder.
-	loc, err := store.LocateMatchesDir(f.matches, dataDir)
+	// A variant build resolves it from the default build's data folder (variant.go), so both
+	// builds list one store.
+	loc, err := store.LocateMatchesDir(f.matches, matchStoreHome(dataDir))
 	if err != nil {
 		return err
 	}

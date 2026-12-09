@@ -28,6 +28,19 @@ func lockExclusive(f *os.File) error {
 	return err
 }
 
+// lockShared takes a shared LockFileEx lock on the same byte without waiting: any number of
+// copies hold it together, and it excludes an exclusive holder (an older build, or a copy
+// checking that it is alone: Root.SoleHolder); errLockHeld when an exclusive holder has it.
+func lockShared(f *os.File) error {
+	ov := windows.Overlapped{OffsetHigh: lockOffsetHigh}
+	err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)
+	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		return errLockHeld
+	}
+	return err
+}
+
+// unlockExclusive releases the lock lockExclusive or lockShared took.
 func unlockExclusive(f *os.File) error {
 	ov := windows.Overlapped{OffsetHigh: lockOffsetHigh}
 	return windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &ov)

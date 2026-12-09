@@ -16,9 +16,18 @@
 
 .PARAMETER Repo
     The repo root (default: the parent of this script's folder).
+
+.PARAMETER Icon
+    An .ico file for the exe's icon instead of assets\icon\hindsight.ico (a build variant,
+    tools\package.ps1 -Icon). package.ps1 puts the default resources back after its build.
+
+.PARAMETER DisplayName
+    The FileDescription and ProductName instead of appDisplayName (a build variant).
 #>
 param(
-    [string]$Repo
+    [string]$Repo,
+    [string]$Icon,
+    [string]$DisplayName
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,7 +39,13 @@ if (-not (Test-Path $cmd)) { throw "cmd dir not found: $cmd" }
 # --- 1. Read the display name from the Go constant.
 $windowGo = Get-Content (Join-Path $cmd 'window.go') -Raw
 if ($windowGo -notmatch 'appDisplayName\s*=\s*"([^"]+)"') { throw 'the appDisplayName constant was not found in window.go' }
-$displayName = $Matches[1]
+# (PowerShell names are case-insensitive: $displayName IS the -DisplayName parameter.)
+if (-not $DisplayName) { $DisplayName = $Matches[1] }
+$iconRef = '../../assets/icon/hindsight.ico'
+if ($Icon) {
+    if (-not (Test-Path -LiteralPath $Icon)) { throw "icon not found: $Icon" }
+    $iconRef = (Resolve-Path -LiteralPath $Icon).Path.Replace('\', '/')
+}
 
 # --- 2. Read the version from the Version default.
 $serveGo = Get-Content (Join-Path $cmd 'serve.go') -Raw
@@ -57,7 +72,7 @@ $rc = @"
 // tools\embed-manifest.ps1 replaces the default with app.manifest after the build.
 
 // App icon: resource ID 1, so Explorer and the taskbar use it as the exe's own icon.
-1 ICON "../../assets/icon/hindsight.ico"
+1 ICON "$iconRef"
 
 1 VERSIONINFO
 FILEVERSION $fileVersion

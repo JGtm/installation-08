@@ -3,11 +3,13 @@
 package store
 
 // storelock.go — the match store's own lock. Two installs (two data folders) can name the same
-// match store (IT3D_MATCHES_DIR, --matches or the saved folder on an external drive); only one
-// of them may write into it. The server takes an exclusive OS lock on <store>\.store.lock when it
-// opens the store and holds it for the life of the process (the operating system lets go when
-// the process ends, even when it is killed). The holder writes who it is into the file. A copy
-// that finds the lock held still lists and plays the matches, but its store is read-only: every
+// match store (IT3D_MATCHES_DIR, --matches, the saved folder on an external drive, or a second
+// build variant beside the default one). The server takes a SHARED OS lock on <store>\.store.lock
+// when it opens the store and holds it for the life of the process (the operating system lets go
+// when the process ends, even when it is killed): current copies hold it together and all write.
+// Moving or switching the store needs the copy to be alone (SoleHolder). The holder writes who it
+// is into the file (the last one to open wins). A copy that finds the lock held EXCLUSIVELY (a
+// build from before the shared lock) still lists and plays the matches, but its store is read-only: every
 // write under the match store (Root.WriteFile/WriteCopy/WriteStream, SaveMatchMeta, the match
 // index) is refused with a StoreLockedError naming the other install.
 
@@ -111,7 +113,13 @@ func (r *Root) tryLockStore() (*StoreHolder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the match store lock: %w", err)
 	}
-	if err := lockExclusive(f); err != nil {
+	// Shared: every current copy (a second build variant beside the default one) holds it together
+	// and writes into the store, whose writes are cross-process safe (temp file and rename,
+	// store.go WriteFile/WriteCopy/WriteStream; the index's own lock and merge, index.go
+	// commitIndex). An older build that takes it exclusively still turns a later copy read-only,
+	// and is itself refused while a current copy holds it. Moving or switching the store needs
+	// the copy to be alone (SoleHolder).
+	if err := lockShared(f); err != nil {
 		_ = f.Close()
 		if !errors.Is(err, errLockHeld) {
 			return nil, fmt.Errorf("lock the match store: %w", err)
@@ -158,6 +166,37 @@ func (r *Root) LockedBy() *StoreHolder {
 		return nil
 	}
 	return s.lockedBy.Load()
+}
+
+// ErrStoreShared is a move or switch of the match store refused while another copy of Hindsight
+// has it open too.
+var ErrStoreShared = errors.New("the match folder is open in another copy of Hindsight too; close it first")
+
+// SoleHolder reports whether this process is the only copy holding the match store (true also
+// when it holds no lock: a CLI Root, or a store folder that is not there). It briefly trades its
+// shared lock for an exclusive one, which any other holder's lock refuses, and takes the shared
+// one back.
+func (r *Root) SoleHolder() bool {
+	s := &r.lock
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return s.lockedBy.Load() == nil
+	}
+	_ = unlockExclusive(s.file)
+	alone := lockExclusive(s.file) == nil
+	if alone {
+		_ = unlockExclusive(s.file)
+	}
+	if err := lockShared(s.file); err != nil {
+		// An older build took it exclusively in between: read-only from now on.
+		_ = s.file.Close()
+		s.file = nil
+		h := ReadStoreHolder(r.matches)
+		s.lockedBy.Store(&h)
+		return false
+	}
+	return alone
 }
 
 // ReleaseStore lets go of the store lock (the file stays: removing it would race a copy

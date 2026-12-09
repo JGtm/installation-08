@@ -42,7 +42,26 @@ param(
     [switch]$SkipLoadCheck,
 
     # Where the exe, the release folder and the zip are written (default: dist\ in the repo).
-    [string]$OutDir
+    [string]$OutDir,
+
+    # --- A build variant: a second build that runs beside the default one at the same time
+    # (cmd\infinite-theater-3d\variant.go). With none of these the output is the default build.
+    # The variant's id (lowercase letters, digits, dashes): its own data folder (data-<id>) and
+    # WebView2 profile, sharing the default build's match store.
+    [ValidatePattern('^$|^[a-z0-9][a-z0-9-]*$')]
+    [string]$Variant,
+    # The exe's file name (default hindsight.exe).
+    [string]$ExeName = 'hindsight.exe',
+    # An .ico for the exe and its window (default assets\icon\hindsight.ico).
+    [string]$Icon,
+    # The window title's name and the exe's product name (default Hindsight).
+    [string]$Title,
+    # The default HTTP port (default 8177) and the DevTools port the window opens by default
+    # (default none). The --addr flag and IT3D_DEVTOOLS_PORT(_<ID>) still override them.
+    [ValidateRange(0, 65535)]
+    [int]$Port = 0,
+    [ValidateRange(0, 65535)]
+    [int]$DevToolsPort = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -96,7 +115,28 @@ $outDir = if ($OutDir) { $OutDir } else { Join-Path $repo 'dist' }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 # The exe takes the app's name (installation-08.exe before the Hindsight rename); the Go package folder (cmd\infinite-theater-3d), the module
 # path and the data folder (%LOCALAPPDATA%\infinite-theater-3d) keep the old one.
-$exeName = 'hindsight.exe'
+$exeName = $ExeName
+if ($exeName -notmatch '\.exe$') { $exeName += '.exe' }
+$variantFlags = ''
+if ($Variant) { $variantFlags += " -X main.VariantID=$Variant" }
+if ($Title) { $variantFlags += " -X 'main.VariantTitle=$Title'" }
+if ($Port) { $variantFlags += " -X main.VariantPort=$Port" }
+if ($DevToolsPort) { $variantFlags += " -X main.VariantDevToolsPort=$DevToolsPort" }
+if ($variantFlags) { Write-Host "Variant:$variantFlags" }
+# A variant icon or title: regenerate the PE resources for this build only, and put the
+# tracked default ones back afterwards (in the finally below).
+$rsrcDir = Join-Path (Join-Path $repo 'cmd') 'infinite-theater-3d'
+$rsrcSaved = $null
+if ($Icon -or $Title) {
+    $rsrcSaved = @{
+        syso = [IO.File]::ReadAllBytes((Join-Path $rsrcDir 'rsrc_windows_amd64.syso'))
+        rc   = [IO.File]::ReadAllBytes((Join-Path $rsrcDir 'resources.rc'))
+    }
+    $resArgs = @{ Repo = $repo }
+    if ($Icon) { $resArgs.Icon = (Resolve-Path -LiteralPath $Icon).Path }
+    if ($Title) { $resArgs.DisplayName = $Title }
+    & (Join-Path $scriptDir 'resources.ps1') @resArgs
+}
 $exe = Join-Path $outDir $exeName
 Push-Location $repo
 try {
@@ -120,10 +160,16 @@ try {
     elseif ($env:IT3D_UPDATE_MANIFEST_URL -or $env:IT3D_UPDATE_PUBLIC_KEY) {
         throw 'Set both IT3D_UPDATE_MANIFEST_URL and IT3D_UPDATE_PUBLIC_KEY, or neither.'
     }
-    & go build -tags embedweb -trimpath -buildvcs=false -ldflags "-s -w -H=windowsgui -X main.Version=$Version -X main.Commit=$commit$updateFlags -extldflags=-static" -o $exe ./cmd/infinite-theater-3d
+    & go build -tags embedweb -trimpath -buildvcs=false -ldflags "-s -w -H=windowsgui -X main.Version=$Version -X main.Commit=$commit$updateFlags$variantFlags -extldflags=-static" -o $exe ./cmd/infinite-theater-3d
     if ($LASTEXITCODE -ne 0) { throw "go build failed (exit $LASTEXITCODE)" }
 }
-finally { Pop-Location }
+finally {
+    Pop-Location
+    if ($rsrcSaved) {
+        [IO.File]::WriteAllBytes((Join-Path $rsrcDir 'rsrc_windows_amd64.syso'), $rsrcSaved.syso)
+        [IO.File]::WriteAllBytes((Join-Path $rsrcDir 'resources.rc'), $rsrcSaved.rc)
+    }
+}
 
 # Embed the app manifest (per-monitor-v2 DPI awareness, long-path awareness, Common Controls
 # v6, Windows 10) into the just-built exe, replacing Go's own default manifest. Without this
@@ -154,7 +200,7 @@ if (-not $SkipLoadCheck) {
 }
 
 # --- 5. The release folder and the zip.
-$name = "hindsight-$Version-windows-amd64"
+$name = "$([IO.Path]::GetFileNameWithoutExtension($exeName))-$Version-windows-amd64"
 $pkgDir = Join-Path $outDir $name
 New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
 Get-ChildItem -LiteralPath $pkgDir -File | Remove-Item

@@ -8,6 +8,8 @@ docs/sys/lookup.json
 *.test
 *.out
 /data/
+# A build variant's own data folder beside it (cmd/infinite-theater-3d/variant.go).
+/data-*/
 /web/node_modules/
 /web/dist/
 .worktrees/

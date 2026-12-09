@@ -30,7 +30,7 @@ const modulePath = "github.com/llampwall/infinite-theater-3d"
 // openStore opens the store over dataDir with the match store resolved from the --matches
 // flag, IT3D_MATCHES_DIR, or the default <dataDir>\matches (store.ResolveMatchesDir).
 func openStore(dataDir, matchesFlag string) (*store.Root, error) {
-	matches, err := store.ResolveMatchesDir(matchesFlag, dataDir)
+	matches, err := store.ResolveMatchesDir(matchesFlag, matchStoreHome(dataDir))
 	if err != nil {
 		return nil, err
 	}
@@ -52,22 +52,35 @@ func dataDirFor(flagVal string) (string, error) {
 
 // dataDirFrom is dataDirFor with the directories to search for a repo checkout given.
 func dataDirFrom(flagVal string, starts []string) (string, error) {
+	storeHome = ""
 	if flagVal != "" {
 		return flagVal, nil
 	}
-	if env := os.Getenv("IT3D_DATA_DIR"); env != "" {
+	// A variant build reads IT3D_DATA_DIR_<ID> instead (variant.go).
+	if env := variantEnv("IT3D_DATA_DIR"); env != "" {
 		return env, nil
 	}
+	base := ""
 	for _, start := range starts {
 		if root := repoRoot(start); root != "" {
-			return filepath.Join(root, "data"), nil
+			base = root
+			break
 		}
 	}
-	la := os.Getenv("LOCALAPPDATA")
-	if la == "" {
-		return "", fmt.Errorf("no data directory: pass --data or set IT3D_DATA_DIR")
+	if base == "" {
+		la := os.Getenv("LOCALAPPDATA")
+		if la == "" {
+			return "", fmt.Errorf("no data directory: pass --data or set IT3D_DATA_DIR")
+		}
+		base = filepath.Join(la, "infinite-theater-3d")
 	}
-	return filepath.Join(la, "infinite-theater-3d", "data"), nil
+	// A variant keeps its own data folder beside the default one and shares the default
+	// build's match store (matchStoreHome).
+	if s := variantSuffix(); s != "" {
+		storeHome = filepath.Join(base, "data")
+		return filepath.Join(base, "data"+s), nil
+	}
+	return filepath.Join(base, "data"), nil
 }
 
 // repoRoot walks up from start to the first directory whose go.mod declares this module.

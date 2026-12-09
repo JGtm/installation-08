@@ -20,6 +20,17 @@ func lockExclusive(f *os.File) error {
 	return err
 }
 
+// lockShared takes a shared flock on f without waiting; errLockHeld when an exclusive holder
+// has it.
+func lockShared(f *os.File) error {
+	err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return errLockHeld
+	}
+	return err
+}
+
+// unlockExclusive releases the lock lockExclusive or lockShared took.
 func unlockExclusive(f *os.File) error {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 }

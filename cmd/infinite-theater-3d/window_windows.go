@@ -36,7 +36,9 @@ func webviewUserDataFolder() string {
 			local = home
 		}
 	}
-	return filepath.Join(local, "infinite-theater-3d", "webview2")
+	// A variant build has its own profile (variant.go): two apps on one profile would share a
+	// browser process and its window placement.
+	return filepath.Join(local, "infinite-theater-3d", "webview2"+variantSuffix())
 }
 
 // webviewAdditionalBrowserArguments keeps a render at full speed when the window is not
@@ -71,7 +73,12 @@ func applyWebViewEnvDefaults() {
 	}
 	if os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") == "" {
 		args := webviewAdditionalBrowserArguments
-		if port, err := strconv.Atoi(os.Getenv(devToolsPortEnv)); err == nil && port > 0 && port < 65536 {
+		// The variable (IT3D_DEVTOOLS_PORT_<ID> for a variant build) wins over the build's default.
+		portText := variantEnv(devToolsPortEnv)
+		if portText == "" {
+			portText = VariantDevToolsPort
+		}
+		if port, err := strconv.Atoi(portText); err == nil && port > 0 && port < 65536 {
 			args += " --remote-debugging-port=" + strconv.Itoa(port)
 		}
 		_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args)
@@ -86,7 +93,7 @@ var openWindow = openWindowApp
 // appWindowTitle is the app window's title: the display name and the version, so the build in
 // use is always on screen (two builds can be installed side by side).
 func appWindowTitle() string {
-	return appDisplayName + " " + Version
+	return appTitleName() + " " + Version
 }
 
 const (
