@@ -12,7 +12,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { catalogText } from '../i18n/catalogLabel'
 import type { ReplayLocale } from '../i18n/i18n'
 import { fxTintOf, type FxTint } from '../layers/fxInk'
-import { weaponInHand, flagTeamInHand, handObject } from '../model/weaponInHand'
+import { weaponInHand, flagTeamInHand, handObject, stateFrame } from '../model/weaponInHand'
 
 export interface HeldWeapon3d {
   id: string
@@ -43,7 +43,7 @@ export class HeldWeapons3d {
   }
 
   at(slot: number, frame: number): HeldWeapon3d | null {
-    const f = Math.floor(frame)
+    const f = stateFrame(frame)
     if (f !== this.frame) {
       this.frame = f
       this.cache.clear()

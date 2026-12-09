@@ -11,7 +11,8 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
 import { aimHudAt, gameScopeAt, gameReticleAt, heldModelKey, memoGameReticle, memoGameScope, sprintAt } from './aimHud'
 import { setReticleScreens } from './reticleScreens'
-import { carriedObjectAt } from './weaponInHand'
+import { testReplayDoc } from '../test/testDoc'
+import { carriedObjectAt, weaponInHand } from './weaponInHand'
 
 describe('gameReticleAt: every weapon draws its own hip screen, no stand-in', () => {
   const empty = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
@@ -103,14 +104,22 @@ describe('the game scope screen', () => {
   it('draws no sight screen while the skull is in hand, a stowed weapon\'s neither, to the carry\'s last frame', () => {
     setReticleScreens({ template: empty, weapons: { hinf_s7_sniper: weapon }, scopes: { sc: { ...empty, nodes: [root, quad] } } })
     // a Live Fire film: the carrier zoomed (s=1 from 1478) while the skull's carry ran to 1483.
-    const doc = { ...zoomDoc(1), skullCarries: [{ xuid: 'A', t0: 40, t1: 60, closed: true }], flagCarries: [] } as ReplayDocumentReady
-    expect(aimHudAt(doc, 'A', 50, 'hinf_s7_sniper', null).gameScope).toBe(false)
+    // The label is the in-hand object's, as the HUD reads it (`readHud`: `weaponInHand`'s label).
+    const doc = testReplayDoc({
+      frameIntervalMs: 20,
+      tracks: [{ slot: 1, team: 0, xuid: 'A', startFrame: 0, endFrame: 1000, points: [{ t: 0, x: 0, y: 0, z: 0, h: 0, s: 1 }, { t: 100, x: 0, y: 0, z: 0, h: 0, s: 0 }] }],
+      loadouts: [{ t: 0, slot: 1, w: ['0xAAAA'], src: 'birth', k: [0] }],
+      weaponLabels: { '0xAAAA': { en: 'S7', fr: 'S7', key: 'hinf_s7_sniper' } },
+      skullCarries: [{ xuid: 'A', t0: 40, t1: 60, closed: true }],
+    })
+    const scopeAt = (f: number) => aimHudAt(doc, 'A', f, doc.weaponLabels?.[weaponInHand(doc, 1, f)?.id ?? '']?.key, null).gameScope
+    expect(scopeAt(30)).toBe(true)
+    expect(scopeAt(50)).toBe(false)
     // The live HUD's fractional playhead inside the carry's last frame is still the carry.
-    expect(aimHudAt(doc, 'A', 60.5, 'hinf_s7_sniper', null).gameScope).toBe(false)
     expect(carriedObjectAt(doc, 'A', 60.5)).toBe('skull')
+    expect(scopeAt(60.5)).toBe(false)
     // From the next frame the weapon is back in hand and its sight screen draws.
-    expect(carriedObjectAt(doc, 'A', 61)).toBeNull()
-    expect(aimHudAt(doc, 'A', 61, 'hinf_s7_sniper', null).gameScope).toBe(true)
+    expect(scopeAt(61)).toBe(true)
   })
 })
 

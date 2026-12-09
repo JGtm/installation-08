@@ -6,6 +6,20 @@ import type { InventoryReading } from './inventoryReading'
 import { birthWeaponsOf, pickupEffects, type PickupEffect } from './pickupPlacement'
 import { covers } from './replaySpans'
 
+/**
+ * stateFrame: the doc frame whose held state a playhead at `frame` shows: the whole frame it is in.
+ * ONE frame time for every reader of the hand, the carried object and the weapon's ammo, so the live
+ * HUD (which plays a fractional playhead for its fades) and the 3D view (`heldWeapon3d`, floored)
+ * never disagree on a switch, pickup or drop frame. The floor is the film's own semantics: a hand,
+ * a carry (`[t0, t1]`) and a weapon change are dated in whole frames (`t`), and the state of frame
+ * `t` holds until frame `t + 1`; a per-shot magazine read dated between two frames (`ammoReads.ms`)
+ * belongs to the frame it falls in. Read raw, the HUD flipped mid-frame (a Live Fire film: the
+ * stowed Bandit Evo's sight screen over the skull at 1483 < f < 1484).
+ */
+export function stateFrame(frame: number): number {
+  return Math.floor(frame)
+}
+
 /** The in-hand weapon slot of a life across the film: sorted instants and slot (0 or 1). */
 export interface HandTrack {
   ms: number[]
@@ -107,7 +121,7 @@ const handTracksCache = new WeakMap<ReplayDocumentReady, Map<number, HandTrack>>
  * hand holds a picked-up weapon from its pickup on.
  */
 export function weaponInHand(doc: ReplayDocumentReady, slot: number, frame: number): { id: string; weaponSlot: number } | null {
-  return handOn(withPlacedPickups(doc), slot, frame)
+  return handOn(withPlacedPickups(doc), slot, stateFrame(frame))
 }
 
 /**
@@ -117,7 +131,8 @@ export function weaponInHand(doc: ReplayDocumentReady, slot: number, frame: numb
  * an objective emplacement (2), the life has no loadout reading, or the other emplacement holds
  * nothing.
  */
-export function weaponAway(doc: ReplayDocumentReady, slot: number, frame: number): { id: string; weaponSlot: number } | null {
+export function weaponAway(doc: ReplayDocumentReady, slot: number, at: number): { id: string; weaponSlot: number } | null {
+  const frame = stateFrame(at)
   const placed = withPlacedPickups(doc)
   const hand = handOn(placed, slot, frame)
   if (!hand || (hand.weaponSlot !== 0 && hand.weaponSlot !== 1)) return null
@@ -561,11 +576,7 @@ export type CarriedObject = 'skull' | 'flag'
  * (`carried`, and `carried_open` whose end is not dated). A carrier holds the object instead of
  * a weapon: no carrier of the CTF films fires during a carry.
  *
- * A CARRY COVERS WHOLE FRAMES: a fractional frame (the live HUD's playhead between two doc frames)
- * reads the frame it is in, as the 3D view's held object does (`heldWeapon3d`, floored). Read raw,
- * the HUD let the carry end one frame early: on a Live Fire film (the followed player, carry 1331-1483,
- * zoomed from 1478) frames 1483 < f < 1484 put the stowed Bandit Evo's sight screen over the
- * skull still in hand.
+ * A CARRY COVERS WHOLE FRAMES: a fractional frame reads the frame it is in (`stateFrame`).
  */
 export function carriedObjectAt(
   doc: Pick<ReplayDocumentReady, 'skullCarries' | 'flagCarries'>,
@@ -573,7 +584,7 @@ export function carriedObjectAt(
   frame: number,
 ): CarriedObject | null {
   if (!xuid) return null
-  const f = Math.floor(frame)
+  const f = stateFrame(frame)
   if ((doc.skullCarries ?? []).some((c) => c.xuid === xuid && covers(c, f))) return 'skull'
   return carriedFlagOf(doc, xuid, f) ? 'flag' : null
 }
@@ -586,7 +597,7 @@ function carriedFlagOf(
 ): ReplayDocumentReady['flagCarries'][number] | null {
   for (const f of doc.flagCarries ?? []) {
     for (const sp of f.spans) {
-      if (sp.xuid === xuid && (sp.state === 'carried' || sp.state === 'carried_open') && covers(sp, Math.floor(frame))) return f
+      if (sp.xuid === xuid && (sp.state === 'carried' || sp.state === 'carried_open') && covers(sp, stateFrame(frame))) return f
     }
   }
   return null
@@ -607,7 +618,8 @@ export function flagTeamInHand(doc: ReplayDocumentReady, slot: number, frame: nu
  * the object slot by this life, failing that any pickup of the match (the carrying is dated by
  * the score or the flag spans, its pickup can follow it by a few frames or be missing).
  */
-export function handObject(doc: ReplayDocumentReady, slot: number, frame: number): { id: string; weaponSlot: number } | null {
+export function handObject(doc: ReplayDocumentReady, slot: number, at: number): { id: string; weaponSlot: number } | null {
+  const frame = stateFrame(at)
   const life = currentLifeOf(doc, slot, frame)
   if (!life || !carriedObjectAt(doc, life.xuid, frame)) return null
   let own: string | undefined, other: string | undefined

@@ -12,7 +12,7 @@ import { shieldHudAt, shieldHudTrackOf, type ShieldHudTrack } from './shieldHud'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { catalogText, type CatalogLabel } from '../i18n/catalogLabel'
 import type { ReplayKill } from './killFeedLogic'
-import { changesInto, handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
+import { changesInto, handChangeAt, stateFrame, weaponAway, weaponInHand } from './weaponInHand'
 import { equipmentSlotAt } from './equipmentSlotHud'
 import { grenadeBoxAt, inventoryAt, selectedGrenadeFrom, type GrenadeBox } from './inventoryReading'
 import { spawnAmmoAt, spawnAmmoIndex } from './spawnAmmo'
@@ -352,8 +352,10 @@ export function killMarkAt(kills: readonly number[], now: number): { ageMs: numb
  * heldAmmo: the weapon in hand of life `life` at `frame`, and its ammo as the HUD shows it (the
  * magazine `mag`, the reserve `res`), with the inventory keyframe and instant it was read from.
  */
-function heldAmmo(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady, frame: number) {
+function heldAmmo(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady, at: number) {
   const { doc } = source
+  // The held state of the whole frame the playhead is in, the 3D view's (`stateFrame`).
+  const frame = stateFrame(at)
   const slot = life.slot
   const inventory = inventoryAt(doc, slot, frame)
   const now = frameToMs(frame, doc)
@@ -423,24 +425,28 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   const state = playerStateAt(player, frame, presence)
   if (!state.alive || !state.life) return null
   const slot = state.life.slot
-  const { inventory, now, held, ammo } = heldAmmo(source, state.life, frame)
+  // The held state (weapon, ammo, grenades, equipment, prompt) is the whole frame's, the 3D view's
+  // (`stateFrame`); the fades and markers (`now`) keep the fractional playhead.
+  const f = stateFrame(frame)
+  const now = frameToMs(frame, doc)
+  const { inventory, held, ammo } = heldAmmo(source, state.life, f)
   const weapon = held
   const label = weapon ? doc.weaponLabels?.[weapon.id] : undefined
-  const box = grenadeBoxAt(doc, slot, frame, inventory)
+  const box = grenadeBoxAt(doc, slot, f, inventory)
   const grenade = grenadeHudFrom(box, doc.grenadeLabels, locale)
   // The other emplacement of the in-hand weapon: the small dimmed icon of the upper row.
-  const awayWeapon = weaponAway(doc, slot, frame)
+  const awayWeapon = weaponAway(doc, slot, f)
   const away = awayWeapon ? { id: awayWeapon.id, label: doc.weaponLabels?.[awayWeapon.id] } : null
   // The in-hand weapon's name tag, dated by the latest change within the life (a life's spawn
   // shows none): full opacity for the first NAME_TAG_HOLD_MS, then a linear fade.
-  const changeFrame = handChangeAt(doc, slot, frame)
+  const changeFrame = handChangeAt(doc, slot, f)
   const tagOpacity = changeFrame != null && label ? nameTagOpacity(now - frameToMs(changeFrame, doc)) : null
   const nameTag = tagOpacity != null ? { text: (catalogText(label, locale) ?? '').toLocaleUpperCase(locale), opacity: tagOpacity } : null
   const hit = lastMark(source.impacts.get(slot) ?? [], now, 150)
   const elimination = lastMark(source.eliminations, now, 400)
   const hitTick = hitTickAt(source.hitTicks.get(slot), now)
   const killMark = killMarkAt(source.eliminations, now)
-  const equipment = equipmentSlotAt(doc, slot, frame)
+  const equipment = equipmentSlotAt(doc, slot, f)
   // The shield bar: smooth recharge, instant drops (`shieldHud`); null when the film carries no shield.
   const shieldState = state.shield ? shieldHudAt(shieldBar(source, state.life), frame) : null
   // Health (0..1) for the strip under the shield; null when the film records none.
@@ -451,7 +457,7 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   // the Repulsor pad (frames 2512-2525, 0.33 u) holding a spent Translocator and did not take it,
   // then took it at once at 3030, the Translocator gone since 2698.
   const slotFamily = equipment ? doc.abilityLabels?.[String(equipment.rank)]?.family ?? null : null
-  const reach = pickupPromptAt(doc, state.life, frame, [weapon?.id, awayWeapon?.id], source.pads, slotFamily)
+  const reach = pickupPromptAt(doc, state.life, f, [weapon?.id, awayWeapon?.id], source.pads, slotFamily)
   const promptLabel = reach ? promptLabelOf(doc, reach) : undefined
   const prompt = reach && promptLabel ? { ...reach, label: promptLabel, name: (catalogText(promptLabel, locale) ?? '').toLocaleUpperCase(locale) } : null
   return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }

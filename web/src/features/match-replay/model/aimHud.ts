@@ -9,7 +9,6 @@
 import { frameToMs, isAliveAt } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { zoomAt, type ScopeTiming, type Zoom3d } from './scopeLogic'
-import { carriedObjectAt } from './weaponInHand'
 import { hexRgb } from './shieldFlood'
 import { bloomFractionAt } from './reticleBloom'
 import { CANVAS_H, DEFAULT_VFOV_RAD, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type SprintMoment } from './reticleScreens'
@@ -193,10 +192,10 @@ export interface AimHud {
  */
 export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, labelKey: string | null | undefined, mags: number[] | null, timing?: ScopeTiming | null, weaponId?: string | null): AimHud {
   const zoom = zoomAt(doc, xuid, frame, mags, timing)
-  // The sight screen is the IN-HAND object's own: a carried objective (skull, flag) has none, so
-  // while one is in hand no scope draws, whatever weapon is stowed and whatever the film's zoom says.
-  const carrying = carriedObjectAt(doc, xuid, frame) !== null
-  const gameScope = !carrying && zoom.shownLevel > 0 && zoom.amount > 0 && gameScopeDrawn(labelKey)
+  // The sight screen is the IN-HAND object's own: `labelKey` is the label of what `weaponInHand`
+  // holds at the whole frame (`stateFrame`), none while a skull or flag is carried, so a carry draws
+  // no scope whatever weapon is stowed and whatever the film's zoom says.
+  const gameScope = zoom.shownLevel > 0 && zoom.amount > 0 && gameScopeDrawn(labelKey)
   // The hip reticle keeps its size while zoomed: its CUI screen sizes it from the fov-adjusted aim and
   // bloom cones (`fovadjustedaimassist_` / `fovadjustedbloom_adjustedconeincanvasunits`), and how the
   // exe adjusts them for the zoomed field is not decoded (`reticleCones`). BLOCKED on that decode; the

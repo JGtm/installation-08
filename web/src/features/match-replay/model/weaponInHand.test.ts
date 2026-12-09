@@ -10,7 +10,7 @@ import type { ReplayDocument } from '@/lib/api/types'
 import { heldWeaponAt } from '../scene3d/heldWeapon3d'
 import { CARRIED_OBJECT_CLASS } from '../scene3d/weaponClass3d'
 import { testReplayDoc } from '../test/testDoc'
-import { weaponInHand, carriedObjectAt, flagObjectIdOf, flagTeamInHand, handObject, settledDrawnWeapons, skullObjectIdOf, CANCELLED_SWAP_MAX_FRAMES } from './weaponInHand'
+import { weaponInHand, carriedObjectAt, flagObjectIdOf, flagTeamInHand, handObject, settledDrawnWeapons, skullObjectIdOf, stateFrame, CANCELLED_SWAP_MAX_FRAMES } from './weaponInHand'
 
 const FLAG = '2a392328'
 
@@ -120,6 +120,28 @@ describe('the spawn hand', () => {
   it('keeps the old rule for a keyframe row: two weapons and no read leave the hand empty', () => {
     const doc = spawnDoc({ loadouts: [{ t: 0, slot: 512, w: ['0xAAAA', '0xBBBB'] }] })
     expect(weaponInHand(doc, 512, 20)).toBeNull()
+  })
+})
+
+describe('one frame time for the HUD and the 3D view (stateFrame)', () => {
+  it('a switch read between two frames belongs to the frame it falls in, for the hand, the 3D view and the carry', () => {
+    // A per-shot magazine read of emplacement 1 dated half way through frame 50: read raw, the hand
+    // switched at 50.5 while the 3D view (floored) still showed emplacement 0.
+    const doc = testReplayDoc({
+      frameIntervalMs: 20,
+      tracks: [track(512, 'A', 0, 100)],
+      loadouts: [{ t: 0, slot: 512, w: ['0xAAAA', '0xBBBB'], src: 'birth', k: [0, 1] }],
+      ammoReads: [{ t: 50, ms: 50.5 * 20, slot: 512, w: 1, mag: 3, src: 'delta' }],
+      skullCarries: [{ xuid: 'A', t0: 70, t1: 80, closed: true }],
+    })
+    expect(stateFrame(50.7)).toBe(50)
+    expect(weaponInHand(doc, 512, 50)?.id).toBe('0xAAAA')
+    expect(weaponInHand(doc, 512, 51)?.id).toBe('0xBBBB')
+    expect(weaponInHand(doc, 512, 50.7)).toEqual(weaponInHand(doc, 512, 50))
+    expect(heldWeaponAt(doc, 512, 50.7, 'en')?.id).toBe(weaponInHand(doc, 512, 50.7)?.id)
+    // The carry's last frame, fractional, is still the carry: no weapon in hand.
+    expect(weaponInHand(doc, 512, 80.5)).toBeNull()
+    expect(weaponInHand(doc, 512, 81)?.id).toBe('0xBBBB')
   })
 })
 
