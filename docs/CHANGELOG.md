@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Updates install from inside the app: the update line opens a window with what's new and an
+  Update now button; the match library checks for updates too.
+
 ## 0.2.2
 
 - Export film opens its save window again: the window was closed by the app before it showed, so

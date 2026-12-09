@@ -399,12 +399,32 @@ timeout, 64 KiB cap). The manifest is JSON: `version`, `commit`, `url` (https do
 malformed file counts as no update (with a log line). An update is offered when the manifest's
 commit differs from the running build's commit (`main.Commit`).
 
-`GET /api/update/self` reports the state (available, version, notes, phase, bytes done/total,
-error, download link); `POST /api/update/self/apply`, sent only by the home screen's "Update now",
-downloads to `<exe>.new`, checks the SHA-256, renames the running exe to `<exe>~`, puts the new one
-in its place, starts it with `--restart` and closes this copy. Any failure undoes the renames and
-leaves this copy running; the home screen shows the error and the download link. A folder that
-cannot be written fails before the download.
+`GET /api/update/self` reports the state (checked, available, version, notes, phase, bytes
+done/total, error, download link); `POST /api/update/self/apply`, sent only by the update dialog's
+"Update now", downloads to `<exe>.new`, checks the SHA-256, renames the running exe to `<exe>~`,
+puts the new one in its place, starts it with `--restart` and closes this copy. Any failure undoes
+the renames and leaves this copy running; the dialog and the update line show the error, "Try
+again" and the download link. A folder that cannot be written fails before the download.
+
+The public release check (`update_check.go`) asks GitHub's latest release 15 s after start;
+`GET /api/update` reports its cached answer: `current`, `latest`, `url` (the release page),
+`newer`, `checked`, `error`, and the release's `name` and `notes` (its markdown body, capped at
+8 KB). `POST /api/update/check` runs both checks again now and answers `{release, self}` (the two
+states above). Each check runs at most once every 5 minutes (GitHub allows 60 unauthenticated
+requests an hour), never two at once, and the channel is never asked while an update is being
+applied; inside that window the route answers the cached states. The startup check and the
+channel's background check follow the same window. A `-dev` build answers its unchecked state.
+
+The update line ("Update available", the version and the first words of its notes) sits in the top
+bar of the home screen and the match library (`web/src/screens/UpdateNotice.tsx`). Both pages ask
+the two checks on open and every 5 s until the server's first check has run (up to 2 minutes,
+`useUpdates.ts`); the match library also sends `POST /api/update/check` on open. Clicking the line
+opens the update dialog (`UpdateDialog.tsx`): "Hindsight <version>", the running version, the
+release notes (headings, lists and bold drawn as plain text, scrollable), and **Update now** when
+the channel has the update (its progress shows in the dialog and the line) or **Open download
+page** when it does not, with **Not now** (or Escape) to close. Nothing installs without Update
+now. The dialog says the app restarts after updating and the previous version is kept beside it as
+`hindsight.exe~`.
 
 Publishing a build:
 
