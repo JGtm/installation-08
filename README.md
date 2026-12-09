@@ -1,14 +1,16 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-horizontal-tagline-dark.svg"><img alt="Hindsight: Replay, Analysis, Simulation" src="assets/brand/logo-horizontal-tagline-light.svg" width="480"></picture></p>
 
-**Halo Infinite's Theater, reborn outside the game, with everything turned up.**
+**Halo Infinite, taken apart and rebuilt from scratch in three.js, from the game's own files.**
 
-Pick any recent match, yours or anyone else's, and Hindsight rebuilds it from your installed
-game: the real map, every Spartan in their own armor and coatings, their weapons, grenades and
-equipment, the kill feed, the HUD and the match's sounds. Watch it through anyone's eyes, over
-their shoulder, or from a free camera anywhere on the map, and export any moment to a video.
+The maps and their lighting, every Spartan's armor and coatings, the weapons, grenades and
+equipment, the effects, the HUD and the sounds are read from your installed copy of the game and
+drawn outside its engine. Nothing is recreated by hand and no game files ship with the app. It is
+close to the game now, and still being finished.
 
-The matches stay yours. Hindsight keeps the ones you open on your PC, and you can share any of
-them as a single `.film` file.
+Today Hindsight plays theater films, the game's own recording of every match, without launching
+the game. It also does a few things the game's Theater can't: it renders any stretch of a match
+to a video file, keeps the matches you open on your PC, saves one as a single `.film` file you
+can share, and plays matches from more than a year and several game updates ago.
 
 By Jordan Hewitt ([llampwall](https://github.com/llampwall)). Hindsight began as a 3D replay inside JGtm's [LevelUp](https://github.com/JGtm/LevelUp) and still uses his published decoding modules; see [Credits](#credits).
 
