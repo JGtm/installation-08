@@ -146,6 +146,9 @@ const (
 	emitterOffTintOverride   = 0x454
 	emitterOffTint2Override  = 0x47c
 	emitterOffInterpolantEnd = 0x188
+	// LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade): the "particle center offset"
+	// (2 x f32), which the engine turns into the sprite rect's x, y (ParticleEmitter.CenterOffset).
+	emitterOffCenterOffset = 0x194
 	emitterOffAccelStart     = 0x394
 	emitterOffAccelEnd       = 0x3a0
 	// LodEventsParallel: the level's flags bit for events that start together (else in turn).
@@ -223,6 +226,11 @@ type ParticleEmitter struct {
 	// RelativeAngles: the relative direction's Euler triples A and B (yaw, pitch, roll, radians).
 	// LOCAL-CHANGE (infinite-theater-3d).
 	RelativeAngles [2][3]float32
+	// CenterOffset: the emitter's "particle center offset" (+0x194, cx, cy). LOCAL-CHANGE
+	// (infinite-theater-3d fix/oddball-fp-flame-fade): the cached-constants fill 0x14082ffe8 keeps the
+	// prt3's sprite rect z, w and overwrites x = -(cx + 0.5) x z, y = 2 cy - 1 from it
+	// (0x140830105..0x140830185; infinite-library oddball-materials.md section 4, CONFIRMED).
+	CenterOffset   [2]float32
 	Properties     map[string]MappingFunction
 	propertyErrors []string
 }
@@ -475,7 +483,8 @@ func readEmitter(rec []byte, base int, data map[int][]byte) (ParticleEmitter, er
 		// LOCAL-CHANGE (infinite-theater-3d, onyx): the motion fields (see emitterOffEmitterFlags).
 		EmitterFlags: int(rec[emitterOffEmitterFlags]), InterpolantEnd: vec(emitterOffInterpolantEnd),
 		AccelerationStart: vec(emitterOffAccelStart), AccelerationEnd: vec(emitterOffAccelEnd),
-		TintOverrideMode: int(rec[emitterOffTintOverride]), Tint2OverrideMode: int(rec[emitterOffTint2Override])}
+		TintOverrideMode: int(rec[emitterOffTintOverride]), Tint2OverrideMode: int(rec[emitterOffTint2Override]),
+		CenterOffset: [2]float32{finite(f32At(rec, emitterOffCenterOffset)), finite(f32At(rec, emitterOffCenterOffset+4))}}
 	// The movement template is a tag reference like any other in the package (objects.go tagRef):
 	// its GlobalID sits at the reference's +0x08, the header's first word (0xbcbcbcbc, a fill
 	// float) at +0x00. A reference of a group other than pmov is none, not an id.

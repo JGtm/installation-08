@@ -190,6 +190,11 @@ type IdleEmitter struct {
 	// output (infinite-library docs/research/levl-effect-matrix.md). Omitted when all six are 0 (the
 	// emitter's frame is its location's), so most entries keep their shape.
 	RelativeAngles *[2][3]float32 `json:"relativeAngles,omitempty"`
+	// ParticleCenterOffset: the emitter's "particle center offset" (+0x194, cx, cy), always written
+	// (schema 118). The engine draws a sprite's quad from the prt3's rect z, w with x = -(cx + 0.5) x z
+	// and y = 2 cy - 1 (0x14082ffe8; infinite-library oddball-materials.md section 4, CONFIRMED); the
+	// prt3's own center offset (IdleRender.CenterOffset) does not move the quad.
+	ParticleCenterOffset [2]float32 `json:"particleCenterOffset"`
 	// The motion fields an emitter read through the Library carries (infinite-library
 	// docs/research/particle-motion.md, 46731893); absent for himap's reader, which reads none:
 	// EmitterFlags, Z-15's "emitter flags" (+0x78: 0x04 emitted inside the shape, 0x08 override
@@ -944,7 +949,7 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 			Direction:           gltf32(em.Direction),
 			StartingInterpolant: gltf32(em.StartingOffset),
 			Billboard:           em.Billboard, Properties: em.Properties,
-			RelativeAngles: relativeAnglesOf(em.RelativeAngles),
+			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
 		},
 		Render:      r,
 		CameraRange: s.CameraRange,

@@ -126,7 +126,7 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 			Direction:           gltf32(em.Direction),
 			StartingInterpolant: gltf32(em.Interpolant),
 			Billboard:           em.Billboard, Properties: particleFunctions(em.Properties),
-			RelativeAngles: relativeAnglesOf(em.RelativeAngles),
+			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
 		}
 		emitterMotion(&emitter, em)
 		if em.Movement != 0 {

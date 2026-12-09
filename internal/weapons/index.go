@@ -527,7 +527,10 @@ const EquipmentRuleCurrent = 2
 // (oflowmap_texture_frameCount, flowStrength, oflowLooped, flowAffectsAlpha; library flowCores)
 // and 9c8f6a88's its fresnel (fresnelIntensity, fresnelPower, opacityMin, fresnelInvert); a 116
 // library draws the Oddball flames and skull shell without the flow warp, frame blend or fresnel.
-const SchemaCurrent = 117
+// 118 (fix/oddball-fp-flame-fade): every idle/shot emitter carries particleCenterOffset (emitter
+// +0x194), from which the drawer rebuilds a sprite rect's x, y as the engine does; a 117 library
+// keeps the prt3's rect and its +0x18 center shift, drawing the Oddball flames about 0.9 size high.
+const SchemaCurrent = 118
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

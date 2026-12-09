@@ -63,6 +63,7 @@ const (
 	emetOffGabarit        = 996 // emitter: particle movement template (pmov GlobalID)
 	emetOffRelativeA      = 284 // emitter: relative direction Euler A (3 x f32: yaw, pitch, roll); LOCAL-CHANGE (infinite-theater-3d), levl-effect-matrix.md
 	emetOffRelativeB      = 296 // emitter: relative direction Euler B (3 x f32); LOCAL-CHANGE (infinite-theater-3d)
+	emetOffCenterOffset   = 404 // emitter: particle center offset (2 x f32, +0x194); LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade)
 	proprieteOffDonnees   = 4   // property: the mapping function's data reference
 	prt3OffApparence      = 16  // particle root: appearance flags (u32: bit 0 double-sided, bit 1 no depth test)
 	prt3OffShader         = 40  // particle root: material shader GlobalID (tagref at +32)
@@ -291,6 +292,7 @@ type EmetteurParticules struct {
 	Billboard      int                          `json:"billboard"`
 	Movement       uint32                       `json:"-"`
 	RelativeAngles [2][3]float32                `json:"-"` // LOCAL-CHANGE (infinite-theater-3d): relative direction Euler A and B (yaw, pitch, roll)
+	CenterOffset   [2]float32                   `json:"-"` // LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade): emitter "particle center offset" +0x194 (cx, cy), the sprite rect's x, y source
 	Properties     map[string]FonctionParticule `json:"properties"`
 }
 
@@ -467,6 +469,7 @@ func litEmetteur(ti tagInfo, em, abs int) (EmetteurParticules, error) {
 		Billboard:      int(u16(ti.tag, abs+emetOffBillboard)),
 		Movement:       uint32(u32(ti.tag, abs+emetOffGabarit)),
 		RelativeAngles: [2][3]float32{vec(emetOffRelativeA), vec(emetOffRelativeB)},
+		CenterOffset:   [2]float32{f32Brut(ti.tag, abs+emetOffCenterOffset), f32Brut(ti.tag, abs+emetOffCenterOffset+4)},
 		Properties:     map[string]FonctionParticule{},
 	}
 	donnees := ti.donneesDuChamp(em)
