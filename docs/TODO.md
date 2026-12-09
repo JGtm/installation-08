@@ -34,8 +34,13 @@ are in [PARITY.md](PARITY.md).
   (`theater.mjs heap textures`); dropping them after upload saved nothing measurable and was not
   kept. Geometry: 1.44 GB on the CPU (`theater.mjs heap geometry`): 441 MB kept for rays (BVH),
   about 245 MB of index arrays only drawn (merged map, shadow meshes, back faces, rebuilt each
-  open), 292 MB in geometries no mesh holds (owner not yet named). Next: release the drawn-only
-  indexes after upload, name the meshless geometries.
+  open), 292 MB in geometries no mesh holds: the surface caster's cube trees, freed at close,
+  growing within a match. rc.8 (d67ec6a2): drawn-only indexes released after upload (no second
+  upload across a reopen, `__it3dIndexReuploads` 0); renderer 4.4 GB private at the first ready,
+  5.0 after a reopen; GPU process 8.3 to 8.5 GB private; first-open working-set peak 11.8 GB. The
+  caster cap thrashed at 128 MB (about 13,000 worker rebuilds in three minutes of play), raised to
+  320 MB as a growth bound only. Still open: the GPU process's 8.3 GB private, and hidden weapon
+  models at 184 MB of CPU geometry after a reopen (`theater.mjs heap geometry`).
 - After a GPU-relaunch resume, a 4.7 s freeze while shown with first-person paint steps in it
   (rc.6): likely the resume restoring the followed player after ready. A restored follow must
   paint under LoadGate like a normal open.
