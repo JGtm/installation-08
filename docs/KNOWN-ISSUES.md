@@ -132,6 +132,10 @@ engineering backlog; this page keeps only the user-visible parts of it.
   was the last straw. The view now does less work during such a move (see docs/CHANGELOG.md
   "0.2.0"), but this is not yet confirmed to prevent it. If your machine is busy, open
   the app on the monitor you want to use instead.
+- The first time a match plays after it opens, the picture can stop for about 1 to 3 seconds,
+  usually around the first grenade explosions (on Live Fire, around 0:21 to 0:30). Played again,
+  the same stretch is smooth. The cause is not yet pinned: no new shader is compiled when it
+  happens, and the graphics process is busy while the page waits.
 - The 2D map view is one fixed picture of the whole map, cut over its highest walked floor:
   interiors under a walked roof are hidden (players there show as markers over the roof).
   It leaves out foliage, coarse decor, decals and every see-through surface (glass

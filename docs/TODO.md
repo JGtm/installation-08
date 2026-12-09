@@ -41,9 +41,17 @@ are in [PARITY.md](PARITY.md).
   about 5,600 worker rebuilds in 3 min of play, trees 250 to 300 MB). The GPU process's private
   bytes are Windows commit for its GPU allocations ("GPU Process Memory\Total Committed" 7.7 GB of
   8.7 private, `theater.mjs memdump`): only less GPU memory lowers it.
-- Old imported film 335fae24 (Recharge, 2025) on rc.11: three 0.8 to 1.1 s freezes in play at
-  1:07 to 1:12, an 800 ms frame callback with no new program, no late link (machine CPU 85%
-  from other work). Not yet attributed.
+- First-play freezes: 0.5 to 3 s the first time a stretch plays after an open, around the first
+  frag detonations, gone on a replay of the same stretch on the same page. In the freeze log on
+  every build from 0.1.2-test.79 through 0.2.0 and 0.2.1-rc.12 (Live Fire 7d798138 at 0:20 to
+  0:32: 2 to 9 per build, worst 1.1 to 5.6 s). rc.12 on 335fae24 (Recharge, first frag
+  detonation at 1:07.3): 2.9 s at 1:09, programs 330 to 330, no late link, no first draws; a
+  1,920 ms long animation frame with 3.3 ms blocking and the GPU at 0% for about 3 s, so the GPU
+  process is busy while the page waits (rc.11 showed the same wait as 800 ms inside the rAF loop,
+  in a sync GL call). INFERRED: ANGLE building a D3D executable at a draw the warm-up did not
+  make with the same state (the explosion pools drawn at one instance, or other targets or
+  inputs). Next: on a fresh open, `theater.mjs trace --deep` over the first detonation, to read
+  which program and executable the GPU process builds; fix at the warm-up.
 
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
