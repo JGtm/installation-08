@@ -19,6 +19,9 @@
   stays off (Native) by default.
 - After the 3D view changes size, the HUD no longer leaves a stale second copy of the shield bar
   (or other HUD pieces) in a corner.
+- The HUD and the first-person view now agree on the frame a weapon is switched, picked up or
+  dropped: a weapon's scope or ammo no longer shows for a moment over an Oddball skull or flag
+  still in hand.
 
 ## 0.2.0
 
