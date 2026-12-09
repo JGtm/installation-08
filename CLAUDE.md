@@ -12,6 +12,8 @@ Before searching for files with Glob/Grep, check docs/sys/lookup.json — a conc
 
 Jordan's test build is `dist\hindsight.exe` (gitignored), built from `main` (remote `origin`) and replaced in place by each build. If the app is running, move the old file aside to `hindsight.exe~` first. Builds from before the Hindsight rename (2026-12-05) are `installation-08.exe`; `theater.mjs install` closes either name. No zips, no per-version folders, no `.old` copies, and never `P:\documents\levelup-3d`.
 
+**Close what you open (Jordan, 2026-12-08).** More than one build of the app can run on this PC at once, and Jordan cannot tell whether an open one is in use. Each app holds several GB. An agent that opens, installs or relaunches an app for a check closes it the moment the check ends, by PID (never by name), unless Jordan is using it, and its report says which app it opened and that it closed it. Never leave an app running "for later".
+
 ## Branches
 
 - All general work starts from `origin/main` and merges back to `main` as real commits (no squashes). A private downstream branch merges `main`; nothing goes the other way.
