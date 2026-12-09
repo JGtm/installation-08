@@ -1063,6 +1063,58 @@ switch (cmd) {
       for (const l of v.out) console.log(`  ${l.slice(0, 200)}`)
       done()
     }
+    if (rest[0] === 'geometry') {
+      // Every live mesh's geometry CPU bytes (attribute and index arrays, each array counted once),
+      // totaled by what the mesh is: shown or hidden, with a ray index (BVH) or not, and its name's
+      // first word. Arrays no mesh reaches are totaled apart. Which geometry copies are only drawn.
+      await send('HeapProfiler.enable')
+      await send('HeapProfiler.collectGarbage', {}, 120000)
+      const id = (await send('Runtime.evaluate', { expression: 'Object.prototype', objectGroup: 'it3d-heap' })).result?.result?.objectId
+      const q = await send('Runtime.queryObjects', { prototypeObjectId: id, objectGroup: 'it3d-heap' }, 300000)
+      const arr = q.result?.objects?.objectId
+      if (!arr) fail(3, `queryObjects: ${q.error?.message ?? 'timeout'}`)
+      const r = await send('Runtime.callFunctionOn', { objectId: arr, returnByValue: true, functionDeclaration: `function () {
+        // An array any ray-indexed (BVH) mesh uses is kept: counted under 'kept (bvh)'. Every other
+        // array goes to the first mesh met that uses it, split vertex / index.
+        const by = {}; const seen = new Set()
+        const arrays = (g) => { const out = []; try { for (const a of Object.values(g.attributes || {})) { const x = a && (a.array || (a.data && a.data.array)); if (x && x.byteLength) out.push(['v', x]) } if (g.index && g.index.array) out.push(['i', g.index.array]) } catch {} return out }
+        const meshes = []
+        for (const x of this) { let ok = false; try { ok = x && (x.isMesh === true || x.isLine === true || x.isPoints === true) && !!x.geometry } catch {} if (ok) meshes.push(x) }
+        const add = (kind, n, v, i) => { const e = by[kind] || (by[kind] = { n: 0, mb: 0, vmb: 0, imb: 0 }); e.n += n; e.vmb += v / 1048576; e.imb += i / 1048576; e.mb = e.vmb + e.imb }
+        for (const x of meshes) {
+          if (!x.geometry.boundsTree) continue
+          let v = 0, i = 0; for (const [t, a] of arrays(x.geometry)) if (!seen.has(a)) { seen.add(a); if (t === 'v') v += a.byteLength; else i += a.byteLength }
+          add('kept (bvh)', 1, v, i)
+        }
+        for (const x of meshes) {
+          let v = 0, i = 0; for (const [t, a] of arrays(x.geometry)) if (!seen.has(a)) { seen.add(a); if (t === 'v') v += a.byteLength; else i += a.byteLength }
+          if (v + i === 0) continue
+          let name = ''; try { name = String(x.name || x.geometry.name || '') } catch {}
+          const known = /^(merged-map|merged-glow|merged-plain|merged-decal|structure-back|depth-prepass|map-shadow)$/.test(name) ? name : (name.split(/[^A-Za-z]+/).filter(Boolean)[0] || '').slice(0, 24)
+          add((x.isInstancedMesh ? 'Instanced' : x.isSkinnedMesh ? 'Skinned' : x.isMesh ? 'Mesh' : 'Line/Points') + (x.visible ? ' shown' : ' hidden') + (known ? ' ' + known : ''), 1, v, i)
+        }
+        // Geometries no mesh holds (libraries, casters, ragdolls), by name and ray index.
+        for (const x of this) {
+          let g = false; try { g = x && x.isBufferGeometry === true } catch {} if (!g) continue
+          let v = 0, i = 0; for (const [t, a] of arrays(x)) if (!seen.has(a)) { seen.add(a); if (t === 'v') v += a.byteLength; else i += a.byteLength }
+          if (v + i === 0) continue
+          let name = ''; try { name = (String(x.name || '').split(/[^A-Za-z]+/).filter(Boolean)[0] || '').slice(0, 24) } catch {}
+          add('geometry, no mesh' + (x.boundsTree ? ' +bvh' : '') + (name ? ' ' + name : ''), 1, v, i)
+        }
+        let loose = 0, looseN = 0
+        for (const x of this) { let a = null; try { if (x && x.isBufferAttribute === true) a = x.array } catch {} if (a && a.byteLength && !seen.has(a)) { seen.add(a); loose += a.byteLength; looseN++ } }
+        by['(attributes no mesh reaches)'] = { n: looseN, mb: loose / 1048576, vmb: loose / 1048576, imb: 0 }
+        return by
+      }` }, 300000)
+      await send('Runtime.releaseObjectGroup', { objectGroup: 'it3d-heap' })
+      await send('HeapProfiler.disable')
+      const v = r.result?.result?.value
+      if (!v) fail(3, `callFunctionOn: ${r.error?.message ?? JSON.stringify(r.result?.exceptionDetails ?? 'timeout')}`)
+      const rows = Object.entries(v).sort((a, b) => b[1].mb - a[1].mb)
+      console.log(`  total ${rows.reduce((a, [, e]) => a + e.mb, 0).toFixed(0)} MB`)
+      for (const [k, e] of rows.slice(0, Number(rest[1] ?? 30))) console.log(`  ${String(e.n).padStart(6)}  ${e.mb.toFixed(0).padStart(6)} MB (vertex ${e.vmb.toFixed(0)}, index ${e.imb.toFixed(0)})  ${k}`)
+      done()
+    }
     if (rest[0] === 'textures') {
       // Every live texture's CPU level bytes (mipmaps' and image data), totaled by kind and by whether
       // it carries a GLB byte range (`texelRelease3d` TEXEL_SOURCE): which textures hold the CPU copies.
