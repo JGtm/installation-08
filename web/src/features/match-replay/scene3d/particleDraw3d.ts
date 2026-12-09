@@ -885,6 +885,8 @@ export interface Pool {
   /** x the particle's raw (pre-remap) alpha, y/z its alphaBlackPoint/alphaWhitePoint (4bddb93). */
   alphaBW: THREE.InstancedBufferAttribute
   mode: 'perpendicular' | 'facing' | 'parallel' | 'mesh' | 'meshLocal' | 'local' | 'localVertical' | 'vertical'
+  /** A 'meshLocal' pool on the CONFIRMED style-10 mesh basis (STYLE_TEN_YZ) whatever its owner's rule (`styleTenMeshOf`). */
+  styleTenMesh: boolean
   n: number
   /** A lit pool's first particle this frame, world space (its probe's point); null otherwise. */
   at: THREE.Vector3 | null
@@ -1450,6 +1452,24 @@ const MESH_LOCAL = new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new
  * is not traced; the Dam pool's style-10 meshes (direction (1, 0, 0), the emitter's X) are unchanged.
  */
 const STYLE_TEN_YZ = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0))
+
+/**
+ * STYLE_TEN_MESH_SHADERS: the shaders whose style-10 mesh vertex programs the Library read and
+ * CONFIRMED on STYLE_TEN_YZ (infinite-library oddball-materials.md section 3, branch
+ * decode/oddball-materials 486e318b): 9c8f6a88 (vertex 8b9fc04d / 422b6e85, L1138-1194, L1340-1354)
+ * and 1b9b5020 (vertex 1b9b2328 / 5eac8a94, the same branch at L1230-1259). Mesh x goes to the
+ * emitter's left, y to its up, z to its forward, times rec[+12]. With the Oddball skull's relative
+ * angles (0, +pi/2, -pi/2) that lands the skull shells ef15af85 and 0330b15f unrotated in fx_root's
+ * frame. Pools that draw style-10 meshes on MESH_LOCAL (the weapon idle pools, fitted to the
+ * Energy Sword) take STYLE_TEN_YZ for these shaders only, so the sword keeps its basis until the
+ * two are reconciled.
+ */
+export const STYLE_TEN_MESH_SHADERS: ReadonlySet<string> = new Set(['9c8f6a88', '1b9b5020'])
+
+/** styleTenMeshOf: whether system `s` drawn in `mode` takes STYLE_TEN_YZ (STYLE_TEN_MESH_SHADERS) on a pool whose rule is MESH_LOCAL. */
+export function styleTenMeshOf(s: IdleSystem, mode: Pool['mode']): boolean {
+  return mode === 'meshLocal' && STYLE_TEN_MESH_SHADERS.has(s.render.shader)
+}
 /** The emitter's X (Halo forward) in the GLB axes the pools write in: a style-10 level mesh's spin axis (STYLE_TEN_YZ). */
 const EMITTER_X = new THREE.Vector3(1, 0, 0)
 const X = new THREE.Vector3()
@@ -1593,7 +1613,7 @@ export class ParticlePools {
     const co = s.render.centerOffset
     const centerOffset: [number, number] | null = co && (co[0] || co[1]) ? [co[0], co[1]] : null
     const rect = spriteRectOf(s, mode)
-    const pool: Pool = { mesh: new THREE.InstancedMesh(g, material, POOL_CAPACITY), color: attr(4), params: attr(4), bill: attr(4), rand: attr(4), alphaBW: attr(4), mode, n: 0, at, centerOffset, rectHalf: [rect[0], rect[1]], ready: true }
+    const pool: Pool = { mesh: new THREE.InstancedMesh(g, material, POOL_CAPACITY), color: attr(4), params: attr(4), bill: attr(4), rand: attr(4), alphaBW: attr(4), mode, styleTenMesh: styleTenMeshOf(s, mode), n: 0, at, centerOffset, rectHalf: [rect[0], rect[1]], ready: true }
     g.setAttribute('aColor', pool.color)
     g.setAttribute('aParams', pool.params)
     g.setAttribute('aBill', pool.bill)
@@ -1669,7 +1689,7 @@ export class ParticlePools {
       // z on X x Z = -Y. The roll about the direction comes first, as for 'mesh' (inferred), as in
       // infinite-library ede2f16. On the level effects' basis the roll is about the emitter's X
       // instead (STYLE_TEN_YZ, EMITTER_X: Recharge's rain).
-      if (this.styleTenYZ) LOCAL.makeRotationAxis(EMITTER_X, p.angle).multiply(STYLE_TEN_YZ).scale(this.meshScale(p))
+      if (this.styleTenYZ || pool.styleTenMesh) LOCAL.makeRotationAxis(EMITTER_X, p.angle).multiply(STYLE_TEN_YZ).scale(this.meshScale(p))
       else LOCAL.makeRotationAxis(Z, p.angle).multiply(MESH_LOCAL).scale(this.meshScale(p))
     } else if (pool.mode === 'parallel') {
       // The direction is the frame's Z; the shader turns the quad about it and rolls it by the angle.

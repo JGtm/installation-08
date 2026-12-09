@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { clearLateCompiler, setLateCompiler } from './compileReady3d'
 import { sharedWaterSnapshot } from './water3d'
+import { emitterFrame, emitterTurn } from './levelEffects3d'
 
 import {
   blackWhiteOf,
@@ -690,5 +691,51 @@ describe('cameraOffsetShift: the particle vertex program\'s camera offset (e49f1
     expect(at.clone().add(cameraOffsetShift(at, camera, 0.5)).distanceTo(camera)).toBeCloseTo(5.5)
     expect(cameraOffsetShift(at, camera, 0).length()).toBe(0)
     expect(cameraOffsetShift(camera.clone(), camera, -0.1).length()).toBe(0)
+  })
+})
+
+describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root (STYLE_TEN_MESH_SHADERS)', () => {
+  // ef15af85 (shader 9c8f6a88, mesh 2b6a1a75): billboard 10, relative angles (0, +pi/2, -pi/2).
+  // The vertex program puts mesh x on the emitter's left, y on its up, z on its forward; the turn
+  // returns that to the identity (infinite-library oddball-materials.md section 3).
+  const shell = (shader: string) => {
+    const files = { texture: () => new THREE.Texture(), mesh: () => new THREE.BoxGeometry() } as unknown as EffectFiles
+    const s = system(shader, shader === '1b9b5020' ? 'mesh' : 'sprite', 10, 'fx-2b6a1a75.bin')
+    s.emitter.relativeAngles = [[0, Math.PI / 2, -Math.PI / 2], [0, 0, 0]]
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-303a2c30.png', layers: 15, srgb: true, signed: false },
+      { name: 'alphaMap', file: 'fx-303a2c30.png', layers: 15, srgb: true, signed: false },
+      { name: 'uvDistortionMap', file: 'fx-8108de04.png', layers: 1, srgb: false, signed: true },
+    ]
+    const pools = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect', null, false, meshAxisRule('idle'))
+    return { s, pools, pool: pools.poolOf('p', s, files)! }
+  }
+  const at: LiveParticle = {
+    x: 0, y: 0, z: 0, dir: [1, 0, 0], size: 1.015, scaleX: 1, scaleY: 1, angle: 0,
+    r: 1, g: 1, b: 1, alpha: 1, alphaRaw: 1, alphaBlack: 0, alphaWhite: 1, palette: 0, frame: 0, age: 0, rand0: 0, rand1: 0, mirror: 0,
+  }
+
+  for (const shader of ['9c8f6a88', '1b9b5020']) {
+    it(`draws ${shader}'s mesh in its location's own axes, times its size`, () => {
+      const { s, pools, pool } = shell(shader)
+      expect(pool.mode).toBe('meshLocal')
+      expect(pool.styleTenMesh).toBe(true)
+      const turn = emitterTurn(s)!
+      pools.write(pool, at, emitterFrame(new THREE.Matrix4(), turn, new THREE.Matrix4()), new THREE.Matrix4())
+      const m = new THREE.Matrix4()
+      pool.mesh.getMatrixAt(0, m)
+      // The mesh file is in GLB axes, (hx, hz, -hy); the location frame too: the identity times the size.
+      const e = m.elements.map((c) => +(c / 1.015).toFixed(6) + 0)
+      expect([e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]]).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1])
+    })
+  }
+
+  it('leaves another style-10 idle mesh (the Energy Sword family) on MESH_LOCAL', () => {
+    const files = { texture: () => new THREE.Texture(), mesh: () => new THREE.BoxGeometry() } as unknown as EffectFiles
+    const s = system('4391da18', 'sprite', 10, 'fx-sword.bin')
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-baseTexture.png', layers: 1, srgb: false, signed: false }]
+    const pool = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect').poolOf('p', s, files)!
+    expect(pool.mode).toBe('meshLocal')
+    expect(pool.styleTenMesh).toBe(false)
   })
 })
