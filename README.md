@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="assets/icon/hindsight-mark-placeholder.png" alt="Hindsight mark" width="640">
-</p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-horizontal-dark.svg"><img alt="Hindsight" src="assets/brand/logo-horizontal-light.svg" width="420"></picture></p>
 <h1 align="center">Hindsight</h1>
 <p align="center">Replay · Analysis · Simulation</p>
 
@@ -13,8 +11,7 @@ every Spartan in their own armor and coatings, their weapons, grenades and equip
 feed, the HUD, and the match's sounds. Then you can watch it from anyone's eyes, over their
 shoulder, or from a free camera anywhere on the map, and export the moment to a video.
 
-By Jordan Hewitt ([llampwall](https://github.com/llampwall)), built on JGtm's
-[LevelUp](https://github.com/JGtm/LevelUp). See [Credits](#credits).
+By Jordan Hewitt ([llampwall](https://github.com/llampwall)). Hindsight began as a 3D replay inside JGtm's [LevelUp](https://github.com/JGtm/LevelUp) and still uses his published decoding modules; see [Credits](#credits).
 
 ## What you can do
 
@@ -152,8 +149,8 @@ release, because the version name is baked in.
   [halo-infinite-files-reader](https://github.com/JGtm/halo-infinite-files-reader)
   (GPL-3.0-only as a whole, with its vendored `ooz` decompressor; the others are AGPL-3.0), plus
   [halo-api](https://github.com/JGtm/halo-api) (used directly as a Go module, not vendored).
-  The replay sound set was hand-produced by LevelUp. See
-  [third_party/README.md](third_party/README.md) for versions and the changes made here.
+  Early versions used a replay sound set hand-produced by LevelUp; since 0.2.0 every sound is read from the game's own audio in your install.
+  See [third_party/README.md](third_party/README.md) for versions and the changes made here.
 - **[TheHaloArchive](https://github.com/TheHaloArchive)**: [ekur](https://github.com/TheHaloArchive/ekur)
   (Copyright (c) 2026 The Halo Archive, GPL-3.0-or-later), the coating reference for armor,
   weapon and first-person coatings: `internal/ekurport` translates parts of Ekur 1.3.1 to
