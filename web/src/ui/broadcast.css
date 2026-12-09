@@ -633,18 +633,14 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-scrub-ghost { position: absolute; top: 3px; width: 11px; height: 21px; margin-left: -5px; border: 2px dashed var(--air); border-radius: 3px; pointer-events: none; }
 .bc-scrub-rate { position: absolute; top: -20px; transform: translateX(-50%); padding: 3px 6px; border-radius: 3px; background: var(--air); color: var(--air-ink, #000); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 2; }
 
-/* The lane's marks, one row per kind: the button is the hit area, from the event's tick to the
- * end of its art (a weapon icon, medal art, or the kind's glyph). A death draws no tick: its
- * glyph sits inside the respawn block. */
-.bc-scrub-mark { position: absolute; top: 2px; bottom: 3px; margin-left: -1px; padding: 0 0 0 6px; border: 0; background: none;
+/* The lane's marks, one row per kind: the button is the hit area and its art (medal art or the
+ * kind's glyph), centered on the event's moment; no tick line (Jordan, 2026-12-09: the icon
+ * marks the moment). */
+.bc-scrub-mark { position: absolute; top: 2px; bottom: 3px; padding: 0; border: 0; background: none; transform: translateX(-50%);
   cursor: pointer; display: flex; align-items: center; gap: 3px; z-index: 1; color: #fff; }
-.bc-lane-mark-death { padding-left: 4px; }
-.bc-lane-tick { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: color-mix(in srgb, var(--bc-team, #3a3046) 50%, #fff); }
 .bc-scrub-mark i.bc-mark-glyph { flex: none; width: var(--bc-lane-glyph, 14px); height: var(--bc-lane-glyph, 14px); }
 .bc-scrub-mark .bc-lane-art { flex: none; display: block; }
 .bc-scrub-mark:hover .bc-lane-art, .bc-scrub-mark:hover i, .bc-scrub-mark:focus-visible i { filter: brightness(1.3); }
-.bc-scrub-mark:hover .bc-lane-tick { background: #fff; }
-
 /* One shape and color per mark kind (`markStyles`): the table is the same element in the bar
  * (`<i>` inside a mark) and in the marks menu's rows (`.bc-marks-row i`, 10 px), so the rows
  * double as the legend. Shapes are pure CSS (clip-path, border-radius, borders); each rule is

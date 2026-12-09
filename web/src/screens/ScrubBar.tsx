@@ -2,9 +2,10 @@
 /**
  * ScrubBar — the viewer's timeline: a ruler (minute labels, 10 s / 30 s / 60 s ticks, the gold
  * progress line) over a thick lane, one row per enabled mark kind (`timelineLane`), tinted with
- * the followed player's team color. A kill draws a tick and its reticle (the weapon named in the
- * hover text), a medal a tick and the medal art, a death the dark block of the player's respawn
- * and its red X, every other kind a tick and its glyph (`markStyles`). The whole lane darkens across each of the player's deaths. A
+ * the followed player's team color. Each mark's art is centered on its moment, with no tick
+ * line: a kill's reticle (the weapon named in the hover text), a medal's art, a death's red X
+ * (over the dark block of the player's respawn), every other kind's glyph (`markStyles`). The
+ * whole lane darkens across each of the player's deaths. A
  * white playhead runs down through ruler and lane, with the gold clock tab riding it.
  *
  * Click or drag anywhere on ruler or lane to seek (the pointer is captured, so a drag keeps
@@ -97,7 +98,6 @@ function Mark({ mark, icon, onScrub, onPick }: { mark: ScrubMark; icon: ArtSizes
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => { event.stopPropagation(); if (onPick) onPick(mark.events[0]); else onScrub(mark.frame) }}
     >
-      {!death && <span className="bc-lane-tick" aria-hidden="true" />}
       <MarkArt mark={mark} icon={icon} />
     </button>
   )
