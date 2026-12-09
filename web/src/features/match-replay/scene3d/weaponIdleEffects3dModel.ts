@@ -355,6 +355,7 @@ export const SYSTEM_NO_ADS = 1 << 16
 export const SYSTEM_KILLED_WITH_EVENT = 1 << 19
 
 /** Emission shapes (plugin enum) whose routines are decoded (`shapeSpawn`). */
+export const SHAPE_GLOBE = 1
 const SHAPE_RING = 2
 const SHAPE_LINE = 7
 const SHAPE_CYLINDER = 10
@@ -1402,17 +1403,24 @@ function recycle(out: LiveParticle[]): LiveParticle[] {
   return spare
 }
 
-const SHAPES_DECODED = new Set([SHAPE_RING, SHAPE_LINE, SHAPE_CYLINDER])
+const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_RING, SHAPE_LINE, SHAPE_CYLINDER])
 
 /** Emitter flag (`emitterFlags`): a cylinder's direction is a random unit vector (the exe draws it from a table). */
 export const EMITTER_RANDOM_DIRECTION = 0x01
 
 /**
- * shapeSpawn is a ring, line or cylinder emitter's spawn offset and own direction (GLB axes, the
- * location's frame), from the exe's routines (dispatcher 0x14099e27c; decoder, CONFIRMED). `r` is the
- * emission radius, `angleDeg` the emission angle (degrees), `flags` the emitter flags; the position
- * is then times the axis scale componentwise (`axisScale`, GLB order as exported: Halo x, z, y). In
- * Halo's local axes, turned to GLB's (x, z, -y):
+ * shapeSpawn is a globe, ring, line or cylinder emitter's spawn offset and own direction (GLB axes,
+ * the location's frame), from the exe's routines (dispatcher 0x14099e27c; decoder, CONFIRMED). `r` is
+ * the emission radius, `angleDeg` the emission angle (degrees), `flags` the emitter flags; the
+ * position is then times the axis scale componentwise (`axisScale`, GLB order as exported: Halo x, z,
+ * y). In Halo's local axes, turned to GLB's (x, z, -y):
+ *  - GLOBE (1, 0x14099f110, read 2026-12-08 with libtool exe func): a unit vector u from the exe's
+ *    table of 1026 at 0x143b5e6a0 (a random entry; uniform on the sphere here, the table is not
+ *    read), position r u, with EMITTER_INSIDE_SHAPE times an imported function of a random in [0, 1]
+ *    (call [0x143607ec0]; INFERRED cbrt, a uniform ball); direction u (outward), unless
+ *    EMITTER_OVERRIDE_DIRECTION (the routine then leaves the direction unwritten). The Oddball
+ *    crackle 00407324 is a globe of radius 0.01 and 0.015 (infinite-library oddball-effect-chain.md
+ *    14 item 6); it was spawned on a ring before.
  *  - LINE (7, 0x14099f460): position (0, t, 0), t uniform in [-r, r]: along local Y, half-length
  *    r × the Y scale, a point at r = 0; direction a cone about +X of half-angle A, (cos φ, sin φ sin θ,
  *    sin φ cos θ), φ uniform in [0, A], θ in [0, 2π).
@@ -1435,7 +1443,17 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   let d0: number
   let d1: number
   let d2: number
-  if (shape === SHAPE_LINE) {
+  if (shape === SHAPE_GLOBE) {
+    const zc = 2 * rnd(221) - 1
+    const k = Math.sqrt(Math.max(0, 1 - zc * zc))
+    d0 = k * Math.cos(th)
+    d1 = k * Math.sin(th)
+    d2 = zc
+    const rr = inside ? r * Math.cbrt(rnd(223)) : r
+    p0 = rr * d0
+    p1 = rr * d1
+    p2 = rr * d2
+  } else if (shape === SHAPE_LINE) {
     p0 = 0
     p1 = (2 * rnd(221) - 1) * r
     p2 = 0
