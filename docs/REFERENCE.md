@@ -382,22 +382,25 @@ cgo is needed because the vendored files-reader includes the `ooz` decompressor,
 are compressed with the Basis Universal encoder (`internal/basisu`; its first compile takes about
 a minute), and map geometry with meshoptimizer's codecs (`internal/meshopt`).
 
-### Private self-update channel
+### Self-update
 
-A privately distributed build can update itself (`cmd/infinite-theater-3d/self_update.go`). The
-channel is baked in at package time from two environment variables, both or neither (never
-committed):
+Every packaged build updates itself in place (`cmd/infinite-theater-3d/self_update.go`); a `-dev`
+build does not. Its source is one of two:
 
-- `IT3D_UPDATE_MANIFEST_URL`: the https URL of the manifest (`-X main.UpdateManifestURL`).
-- `IT3D_UPDATE_PUBLIC_KEY`: the base64 ed25519 public key that signs it (`-X main.UpdatePublicKey`).
+- **The public release** (default): GitHub's latest release, read from the API 20 s after start
+  and every 4 hours (`self_update_release.go`). The update is that release's `hindsight.exe`
+  asset, the same file the README's download link serves, checked against the SHA-256 GitHub
+  publishes for the asset (`digest`). A release needs nothing else.
+- **A private channel**, baked in at package time from two environment variables, both or neither
+  (never committed): `IT3D_UPDATE_MANIFEST_URL`, the https URL of a signed manifest
+  (`-X main.UpdateManifestURL`), and `IT3D_UPDATE_PUBLIC_KEY`, the base64 ed25519 key that signs
+  it (`-X main.UpdatePublicKey`). The server fetches the manifest on the same schedule (https
+  only, 15 s timeout, 64 KiB cap). The manifest is JSON: `version`, `commit`, `url` (https
+  download of the exe), `sha256` (of the exe), `notes`, and `sig`, the base64 ed25519 signature
+  over `version + "\n" + commit + "\n" + sha256 + "\n" + url`. A bad signature, a non-https URL or
+  a malformed file counts as no update (with a log line).
 
-Without them, and on every `-dev` build, the feature is off and only the public release check runs.
-With them, the server fetches the manifest 20 s after start and every 4 hours (https only, 15 s
-timeout, 64 KiB cap). The manifest is JSON: `version`, `commit`, `url` (https download of the exe),
-`sha256` (of the exe), `notes`, and `sig`, the base64 ed25519 signature over
-`version + "\n" + commit + "\n" + sha256 + "\n" + url`. A bad signature, a non-https URL or a
-malformed file counts as no update (with a log line). An update is offered when the manifest's
-commit differs from the running build's commit (`main.Commit`).
+An update is offered only when its version orders after the running build's (`versionNewer`).
 
 `GET /api/update/self` reports the state (checked, available, version, notes, phase, bytes
 done/total, error, download link); `POST /api/update/self/apply`, sent only by the update dialog's

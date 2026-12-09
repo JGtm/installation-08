@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+- Updates come straight from the same `hindsight.exe` the download link serves: the app checks
+  GitHub's latest release, downloads its exe, checks it against the SHA-256 GitHub publishes for
+  it, swaps it in and restarts. A release is just the exe; there is no separate update file.
+  A 0.2.3 copy downloads 0.2.4 by hand once.
+
 ## 0.2.3
 
 - Updates install from inside the app: the "Update available" line opens a window with what's

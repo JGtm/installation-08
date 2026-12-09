@@ -61,12 +61,7 @@ param(
     [ValidateRange(0, 65535)]
     [int]$Port = 0,
     [ValidateRange(0, 65535)]
-    [int]$DevToolsPort = 0,
-
-    # Bake in the PUBLIC update channel (docs\RELEASING.md): the manifest at the latest GitHub
-    # release and the public key from %LOCALAPPDATA%\infinite-theater-3d\update-public-channel.pub.
-    # Every public release is packaged with it, so installed copies update in place.
-    [switch]$PublicChannel
+    [int]$DevToolsPort = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -157,19 +152,9 @@ try {
     elseif (& git -C $repo status --porcelain --untracked-files=no 2>$null) { $commit = "$commit-dirty" }
     # The private update channel (cmd\infinite-theater-3d\self_update.go): baked in only when both
     # variables are set in the packaging shell, never committed. Unset, the build has no self-update.
+    # A build without them updates in place from the latest GitHub release's hindsight.exe.
     $updateFlags = ''
-    if ($PublicChannel) {
-        if ($env:IT3D_UPDATE_MANIFEST_URL -or $env:IT3D_UPDATE_PUBLIC_KEY) {
-            throw '-PublicChannel and the IT3D_UPDATE_* variables are exclusive: clear the variables.'
-        }
-        $pubFile = Join-Path $env:LOCALAPPDATA 'infinite-theater-3d\update-public-channel.pub'
-        if (-not (Test-Path $pubFile)) { throw "-PublicChannel: $pubFile is missing (docs\RELEASING.md, Rules)." }
-        $pubKey = (Get-Content $pubFile -Raw).Trim()
-        $publicManifest = 'https://github.com/llampwall/hindsight/releases/latest/download/channel.json'
-        $updateFlags = " -X main.UpdateManifestURL=$publicManifest -X main.UpdatePublicKey=$pubKey"
-        Write-Host "Update channel: $publicManifest (public)"
-    }
-    elseif ($env:IT3D_UPDATE_MANIFEST_URL -and $env:IT3D_UPDATE_PUBLIC_KEY) {
+    if ($env:IT3D_UPDATE_MANIFEST_URL -and $env:IT3D_UPDATE_PUBLIC_KEY) {
         $updateFlags = " -X main.UpdateManifestURL=$($env:IT3D_UPDATE_MANIFEST_URL) -X main.UpdatePublicKey=$($env:IT3D_UPDATE_PUBLIC_KEY)"
         Write-Host "Update channel: $($env:IT3D_UPDATE_MANIFEST_URL)"
     }

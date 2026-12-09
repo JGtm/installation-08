@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// self_update.go — the self-updater for builds packaged with an update channel. A packaged build carries
-// an update channel (UpdateManifestURL and UpdatePublicKey, set by tools/package.ps1 from
-// IT3D_UPDATE_MANIFEST_URL and IT3D_UPDATE_PUBLIC_KEY); both empty, the feature is off and only
-// the public release check (update_check.go) runs. With a channel, the server fetches the signed
-// manifest at start and every few hours in the background, and offers the update when the
-// manifest's version is newer than this build's (an older or equal one is never offered, so a
-// local test build is not "updated" back to the last published one). The update is applied only on an explicit POST
-// from the home screen: download beside the exe, verify its SHA-256, swap the files, start the
-// new copy and close this one. Any failure rolls the swap back and leaves this copy running.
+// self_update.go — the in-place self-updater. Every packaged (non -dev) build has one, fed from
+// one of two sources:
+//
+//   - The public release (the default): GitHub's latest release, the same one the README's
+//     download link serves. The update is its `hindsight.exe` asset, checked against the SHA-256
+//     GitHub publishes for that asset (fetchReleaseUpdate). A release needs nothing but the exe.
+//   - A private channel, when the build was packaged with one (UpdateManifestURL and
+//     UpdatePublicKey, set by tools/package.ps1 from IT3D_UPDATE_MANIFEST_URL and
+//     IT3D_UPDATE_PUBLIC_KEY): a signed manifest at that address.
+//
+// The server checks at start and every few hours in the background, and offers the update when
+// its version is newer than this build's (an older or equal one is never offered, so a local test
+// build is not "updated" back to the last published one). The update is applied only on an
+// explicit POST from the update window: download beside the exe, verify its SHA-256, swap the
+// files, start the new copy and close this one. Any failure rolls the swap back and leaves this
+// copy running.
 //
 //	GET  /api/update/self        the channel's state: available, version, notes, apply progress
 //	POST /api/update/self/apply  download and apply the available update
@@ -192,6 +199,9 @@ type selfUpdater struct {
 	exePath     func() (string, error)
 	// start starts the swapped-in exe and closes this copy (restartExeAt in the app).
 	start func(exe string) error
+	// fetch, when set, answers the update instead of the signed manifest at manifestURL (the
+	// public release source, fetchReleaseUpdate).
+	fetch func(ctx context.Context) (updateManifest, error)
 
 	// now is the clock the re-check throttle reads (time.Now when nil).
 	now func() time.Time
@@ -224,29 +234,35 @@ func (u *selfUpdater) recheck(ctx context.Context, minAge time.Duration) {
 	}
 }
 
-// selfUpdate is the app's updater; nil when the build has no channel or is a -dev build.
+// selfUpdate is the app's updater; nil on a -dev build.
 var selfUpdate *selfUpdater
 
-// startSelfUpdateCheck sets up the channel and starts its background checks. Off on a -dev
-// build and on a build without a channel.
+// startSelfUpdateCheck sets up the updater and starts its background checks: the private channel
+// when the build carries one, the public release otherwise. Off on a -dev build.
 func startSelfUpdateCheck() {
-	if UpdateManifestURL == "" || UpdatePublicKey == "" || strings.HasSuffix(Version, "-dev") {
-		return
-	}
-	pub, err := parseUpdatePublicKey(UpdatePublicKey)
-	if err != nil {
-		slog.Warn("self-update off", "err", err)
+	if strings.HasSuffix(Version, "-dev") {
 		return
 	}
 	u := &selfUpdater{
-		manifestURL: UpdateManifestURL,
-		pub:         pub,
-		current:     appBuildIdentity().Commit,
-		version:     Version,
-		client:      httpsOnlyClient(),
-		exePath:     os.Executable,
-		start:       restartExeAt,
-		st:          selfUpdateStatus{Enabled: true, Phase: "idle"},
+		current: appBuildIdentity().Commit,
+		version: Version,
+		client:  httpsOnlyClient(),
+		exePath: os.Executable,
+		start:   restartExeAt,
+		st:      selfUpdateStatus{Enabled: true, Phase: "idle"},
+	}
+	if UpdateManifestURL != "" || UpdatePublicKey != "" {
+		pub, err := parseUpdatePublicKey(UpdatePublicKey)
+		if err != nil || UpdateManifestURL == "" {
+			slog.Warn("self-update off: the build's update channel is incomplete", "err", err)
+			return
+		}
+		u.manifestURL, u.pub = UpdateManifestURL, pub
+	} else {
+		client := u.client
+		u.fetch = func(ctx context.Context) (updateManifest, error) {
+			return fetchReleaseUpdate(ctx, client, releasesAPI)
+		}
 	}
 	selfUpdate = u
 	go func() {
@@ -269,7 +285,13 @@ func (u *selfUpdater) check(ctx context.Context) {
 	}
 	u.checking = true
 	u.mu.Unlock()
-	m, err := fetchManifest(ctx, u.client, u.manifestURL, u.pub)
+	var m updateManifest
+	var err error
+	if u.fetch != nil {
+		m, err = u.fetch(ctx)
+	} else {
+		m, err = fetchManifest(ctx, u.client, u.manifestURL, u.pub)
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.checking = false
