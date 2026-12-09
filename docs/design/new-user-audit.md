@@ -3,11 +3,11 @@
 A walkthrough of Hindsight as a Halo player who just downloaded it, done before the launch posts.
 Audit only: nothing here is fixed yet.
 
-**Status: PARTIAL.** The walk was paused when the shared test app was needed elsewhere. Covered
-live: home screen, match library (list, scroll, filters, gamertag and match ID search, preview
-panel), the start of opening a match. Covered by code reading only: shortcuts, free and orbit
-camera hints, film export and import errors, video render, error strings, settings labels.
-Still to walk live: see [Not yet covered](#not-yet-covered).
+**Status.** Two sessions. The first covered the home screen and the match library live, and
+shortcuts, camera hints, error strings and settings labels by code. The second (findings 15 to
+22, [Second session](#second-session-in-match-export-map-build)) covered loading to ready, the
+in-match bar, a 5 s video render, film export, and a map-build wait and its cancel. What is still
+open is in [Not yet covered](#not-yet-covered). Checks use arena matches only.
 
 Screenshots are kept outside the repo (they show game imagery); they are named by file below.
 
@@ -28,8 +28,8 @@ Evidence marked *code* was read, not seen running.
   handled correctly (no error).
 - **Evidence (code):** `web/src/screens/useFilmFiles.ts:151-152` puts `a.error` / `String(err)`
   on screen; `cmd/infinite-theater-3d/filedialog_windows.go:70,104` builds `file dialog: ... 0x%08x`;
-  `cmd/infinite-theater-3d/film_routes.go:73,167` returns `err.Error()`. Whether the dialog
-  failure seen earlier happens only under automation is not yet checked live.
+  `cmd/infinite-theater-3d/film_routes.go:73,167` returns `err.Error()`. The export dialog
+  failure itself is a real bug for everyone: see 15.
 - **Fix:** map dialog and export failures to plain sentences ("Windows could not open the save
   window. Try again, or restart Hindsight.") and log the code. **S**
 
@@ -149,12 +149,94 @@ Evidence marked *code* was read, not seen running.
   its requests.
 - Help > Report an issue opens a form with only the app and Windows versions.
 
+## Second session: in match, export, map build
+
+### 15. BLOCKER: Export film never opens the save window, for anyone
+- **Tries:** Export film, from the match view or the library.
+- **Happens:** no dialog appears; the top bar says `Export failed: file dialog: Show 0x6618d340`
+  in small grey text. The hex number changes on every try. It is not caused by automation.
+- **Cause (code, read against the Windows SDK's IFileDialog method order):**
+  `cmd/infinite-theater-3d/filedialog_windows.go:28` sets `vtblSetDefaultExtension = 23`, but slot
+  23 of IFileDialog is `Close` (SetDefaultExtension is 22). Line 91 therefore calls
+  `Close(hr)` with the pointer to the string "film" as the HRESULT, and `Show` (line 98) returns that
+  value straight away: the "error code" is the low 32 bits of a pointer, which is why it changes.
+  Only the save path calls it, so Import film's open window is not affected (inferred; the open
+  dialog was not driven, since a native window cannot be closed by the test tools).
+- **Evidence:** `29-export-film.jpg`, `30-settings.jpg` (note in the top bar).
+- **Fix:** set it to 22, then export a film by hand once. **S**
+
+### 16. BAD: Render video defaults to the whole match and takes about 24x real time
+- **Tries:** Render video, then Export.
+- **Happens:** the range starts as the whole match (here 0:22 to 9:47, "Exported range: 9:24").
+  A 5 s range took about 2 minutes to render (298 frames, the progress line counts them with a
+  good time estimate), so the default would take hours. The range is two 199 px sliders over the
+  whole match, about 3 s per pixel: setting a short range by dragging is close to impossible, and
+  there is no "from here" or typed time.
+- **Evidence:** `23-render-dialog.jpg`; slider widths read from the page.
+- **Fix:** default to the 10 s around the playhead, and add "start here" / "end here" buttons
+  (or time fields). **S-M**
+
+### 17. BAD: "Save video" gives no sign that it saved, or where
+- **Tries:** after the render, clicks Save video.
+- **Happens:** the file lands in the Windows Downloads folder; the dialog stays exactly as it was
+  ("File ready: ... Save video"), so a user clicks again or goes looking.
+- **Evidence:** `25-save-video.jpg`; the mp4 appeared in Downloads.
+- **Fix:** after the click, say "Saved to Downloads" with a "Show in folder" button. **S**
+
+### 18. BAD: "Opens at once" took about 3 minutes on a Ready arena match
+- **Tries:** opens a Live Fire Slayer match marked READY, "Opens at once".
+- **Happens:** the pre-game screen showed loading for about 3 minutes before ready (first open of
+  that match in this app run). A full-roster match (16 vs 16, not an arena match) took
+  4 minutes including the film download.
+- **Evidence:** state polled every 5 s while it loaded; `22-ready.jpg`.
+- **Fix:** say "Ready to load (about N min)" from the app's own load reports instead of
+  "Opens at once" (**S**); load time itself is its own work.
+
+### 19. BAD: with a big roster, the pre-game progress bar and buttons are below the fold
+- **Tries:** opens a match with many players.
+- **Happens:** the roster fills the screen and the progress line, the quality choice and the
+  Cancel button sit below it in a scroll area (a plain white scrollbar appears). The screen shows
+  only "MATCH LOADING" in the footer; nothing moves for minutes.
+- **Evidence:** `21-loading-stuck.jpg`; `web/src/screens/PreGameScreen.tsx:471-506` (roster, then
+  `ProgressLine`). Seen on a 16 vs 16 match before the arena-only rule; an arena roster fits.
+- **Fix:** pin the progress line and actions to the bottom of the screen. **S**
+
+### 20. MINOR: map build in the library shows no progress for the first minute
+- **Happens:** after Open on an unbuilt map, the preview says "Film Downloading / Map
+  Preparing…" and "Preparing…. Opens when ready. CANCEL" (with a doubled full stop) for 50 s with
+  no number, after promising "about 8 min". Cancel worked at once and left the film downloaded,
+  with Open now saying "Builds the map first (about 8 min the first time)".
+- **Evidence:** `26-unbuilt-open.jpg`, `27-building.jpg`, `28-cancelled.jpg`.
+- **Fix:** show the download and build percentages in that line; fix the "…." typo. **S**
+
+### 21. MINOR: sound is off when a match opens
+- **Happens:** the viewer opens muted; the only sign is a crossed speaker. Its tooltip still
+  says "Weapon sounds on kills, grenade throws and equipment activations, cut at one second ...
+  Off by default", which does not match the README ("the match's sounds").
+- **Evidence:** bottom bar read from the page; `22-ready.jpg`.
+- **Fix:** start with sound on at a low level, or show "Sound off, press M" once; update the
+  tooltip. **S**
+
+### 22. MINOR: render video's Follow list shows a raw numeric player ID
+- **Happens:** one entry in Follow is a long number instead of a name.
+- **Evidence:** dialog text read from the page.
+- **Fix:** label unresolved players "Unknown player" plus their team. **S**
+
+Also seen: Escape does nothing once a match is live (code binds it only before the viewer shows,
+`PreGameScreen.tsx:299-307`); "← Matches" works. One shader program fails to link at every load
+(`'normal' : undeclared identifier`, reported by the app's own load check; one of about 200 draws
+nothing). The render dialog's note "The field scrolls inside the video frame while it computes"
+reads oddly.
+
+Good in this pass: Match ID is a button that copies, with a tooltip. The camera buttons have
+clear tooltips (Free and Orbit list their controls). Marks and Finder explain themselves. 2D
+switches at once. The settings drawer is grouped and readable. The render progress line has a
+reliable time estimate. Cancel on a map build is immediate and keeps the downloaded film.
+
 ## Not yet covered
 
-- Loading feedback through to ready, and what is on screen at ready.
-- Every bottom and top bar control live: player picker, 3D/2D, camera modes, play, seek, speeds,
-  Marks, Finder; settings drawer, sound, fullscreen, Match ID copy; Escape in the live viewer.
-- Rendering a 5 s video and exporting / importing a `.film` by hand (including whether the
-  dialog error is automation-only).
-- A map build wait and its cancel; first-run sign-in and the Getting ready panel (this install
-  was already signed in and prepared).
+- Import film with the native open window (not driven: a native window cannot be closed by the
+  test tools).
+- Fullscreen, speeds, seeking, the scoreboard, and the player picker, beyond reading their labels.
+- First-run sign-in and the Getting ready panel (this install was already signed in and
+  prepared).
