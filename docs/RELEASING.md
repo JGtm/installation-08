@@ -40,7 +40,10 @@ file, key or manifest. Never add one.
    The notes open with a direct download heading,
    `## [⬇ Download Hindsight <version> (hindsight.exe)](https://github.com/llampwall/hindsight/releases/download/v<version>/hindsight.exe)`,
    and one line: the one file is the whole app, the unsigned-app prompt, and that later versions
-   install from inside the app (v0.2.4's notes are the model).
+   install from inside the app. Then a `---` line and the marker `<!-- app -->` (GitHub hides it):
+   the app's update window shows only what follows the marker, so the download link and
+   first-install help stay on the page (`web/src/screens/updateNotes.ts`, `inAppNotes`).
+   v0.2.4's notes are the model.
    Marking it the latest release is what publishes the update.
 6. **Check.** `gh api repos/llampwall/hindsight/releases/latest` names the new tag and its
    `hindsight.exe` digest equals the local exe's SHA-256; open an older install and confirm it

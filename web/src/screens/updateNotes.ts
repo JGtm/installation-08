@@ -34,7 +34,20 @@ export function notesSpans(line: string): NotesSpan[] {
 }
 
 /** The notes as blocks, in order. */
+/** The marker in a release's notes (an HTML comment, so GitHub does not show it) after which the
+ *  app's update window starts: what comes before it is for the release page only (the download
+ *  link and first-install help). docs/RELEASING.md, step 5. */
+export const IN_APP_MARKER = '<!-- app -->'
+
+/** The part of a release's notes the app shows: everything after IN_APP_MARKER, or the whole
+ *  notes when there is none. */
+export function inAppNotes(markdown: string): string {
+  const at = markdown.indexOf(IN_APP_MARKER)
+  return at < 0 ? markdown : markdown.slice(at + IN_APP_MARKER.length)
+}
+
 export function notesBlocks(markdown: string): NotesBlock[] {
+  markdown = inAppNotes(markdown)
   const blocks: NotesBlock[] = []
   let para: string[] = []
   let list: NotesSpan[][] | null = null

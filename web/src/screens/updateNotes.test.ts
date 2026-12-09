@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { notesBlocks, notesSpans } from './updateNotes'
+import { inAppNotes, notesBlocks, notesSpans } from './updateNotes'
 
 describe('notesSpans', () => {
   it('reads **bold**, keeps a link as its text and drops backticks', () => {
@@ -28,5 +28,16 @@ describe('notesBlocks', () => {
   })
   it('answers no blocks for empty notes', () => {
     expect(notesBlocks('  \n\n')).toEqual([])
+  })
+})
+
+describe('inAppNotes', () => {
+  it('drops the release-page part before the app marker', () => {
+    const md = '## [Download](https://x/hindsight.exe)\n\nThat one file is the whole app.\n\n---\n<!-- app -->\n\n**Updates** install.'
+    expect(inAppNotes(md).trim()).toBe('**Updates** install.')
+    expect(notesBlocks(md)).toEqual([{ kind: 'para', spans: [{ text: 'Updates', bold: true }, { text: ' install.' }] }])
+  })
+  it('keeps notes without the marker whole', () => {
+    expect(inAppNotes('- a\n- b')).toBe('- a\n- b')
   })
 })
