@@ -177,5 +177,17 @@ export function compileShadowDepth(
     root.add(stand)
   }
   if (heldTwins.length === 0) return Promise.resolve()
-  return compileReady(renderer, root, camera, scene)
+  // Without the scene's fog: the shadow pass draws with no scene (r170 `WebGLShadowMap.renderObject`,
+  // `renderBufferDirect(shadowCamera, null, ...)`, three's empty scene), so its depth programs carry
+  // no fog, while the scene's lights stay (the render state's). Compiled under a fogged scene, every
+  // twin's key held the fog and none was the shadow pass's program (Recharge's FogExp2, 0.2.1: the
+  // dispenser grenade's mapped depth program linked in its first shadow draw at 0:23, 688 ms).
+  // `compileReady` builds the programs synchronously; the fog is put back before it waits.
+  const fog = scene.fog
+  scene.fog = null
+  try {
+    return compileReady(renderer, root, camera, scene)
+  } finally {
+    scene.fog = fog
+  }
 }

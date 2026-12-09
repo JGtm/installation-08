@@ -50,8 +50,18 @@ are in [PARITY.md](PARITY.md).
   process is busy while the page waits (rc.11 showed the same wait as 800 ms inside the rAF loop,
   in a sync GL call). INFERRED: ANGLE building a D3D executable at a draw the warm-up did not
   make with the same state (the explosion pools drawn at one instance, or other targets or
-  inputs). Next: on a fresh open, `theater.mjs trace --deep` over the first detonation, to read
-  which program and executable the GPU process builds; fix at the warm-up.
+  inputs). 0.2.1 on 335fae24, app freshly launched (2026-12-09, profile plus `trace --deep`):
+  first play froze at 0:21 (0.3 to 1.6 s) and 0:23 (1.1 to 2.1 s). A reopen in the same app
+  froze only for 0.7 s at the start of play, so whatever pays for it lasts for the app session. One part is
+  fixed: `compileShadowDepth` compiled the shadow twins under the scene's fog, while three's
+  shadow pass draws with no scene (no fog), so on a fogged map (Recharge's FogExp2) no twin was
+  the shadow pass's program. CONFIRMED: depth programs in the app's cache came in fogged/unfogged
+  pairs, and the dispenser grenade's unfogged mapped one linked in its first shadow draw at 0:23
+  (688 ms, `GetProgramiv` in the trace). Still open: the rest of the 0:21/0:23 freezes is a
+  590 ms frame with 0 ms blocking and the GPU busy, and a 1.6 s rAF script with no new program and
+  the GPU at 7% (first launch run). Neither is named yet: the next fresh-launch trace on a build
+  with the fog fix should start before ready, since the film plays from 0 as soon as the match is
+  ready.
 
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
