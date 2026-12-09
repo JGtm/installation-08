@@ -27,6 +27,35 @@ func TestDirectionProjecteur(t *testing.T) {
 	}
 }
 
+// TestFaisceauNatif (LOCAL-CHANGE, fix/spot-beam-rule): the exe's beam rule on Recharge's lamps
+// (CONFIRMED, Library new-decoder-manager); a Forge light keeps DirectionProjecteur.
+func TestFaisceauNatif(t *testing.T) {
+	h := math.Sqrt2 / 2
+	for _, c := range []struct {
+		nom     string
+		o       [3]float64
+		attendu [3]float64
+	}{
+		{"#76 6ac6b9b6", [3]float64{-1.5708, -0.7854, 0}, [3]float64{-h, 0, -h}},
+		{"#115 79d83694", [3]float64{1.5708, 0.7854, 0}, [3]float64{h, 0, -h}},
+		{"#145 37e914cb", [3]float64{-0.0025, -0.7854, -1.5708}, [3]float64{-h, -h, 0}},
+		{"#63 9db5e79f", [3]float64{-0.785, 0, math.Pi}, [3]float64{0, 0, 1}},
+	} {
+		if d := AxeLumiere(Lumiere{Type: LumiereProjecteur, Orientation: c.o}); !procheDe(d, c.attendu, 1e-4) {
+			t.Errorf("%s: %v, want %v", c.nom, d, c.attendu)
+		}
+	}
+	forge := Lumiere{Type: LumiereProjecteur, Forge: &ForgeLampe{}, Orientation: [3]float64{0, -math.Pi / 4, 0}}
+	if d := AxeLumiere(forge); !procheDe(d, DirectionProjecteur(forge.Orientation), 1e-12) {
+		t.Fatalf("forge: %v", d)
+	}
+	// The published entry carries the native beam.
+	e := extrasLumieres([]Lumiere{{Type: LumiereProjecteur, Orientation: [3]float64{-1.5708, -0.7854, 0}, Portee: 6, Energie: 8, ConeExterieur: 120}}, nil)
+	if len(e) != 1 || !procheDe(e[0]["direction"].([3]float64), [3]float64{-h, 0, -h}, 1e-4) {
+		t.Fatalf("extras: %+v", e)
+	}
+}
+
 // TestEcritGLBLumieres : omni et projecteurs publies avec leur direction, les autres types non.
 func TestEcritGLBLumieres(t *testing.T) {
 	m := &MaillageMonde{
