@@ -74,9 +74,7 @@ type matchStoreState struct {
 }
 
 func newMatchStoreState(dataDir string, loc store.MatchesLocation) *matchStoreState {
-	// The Match storage setting and its records live with the match store's home folder: a
-	// variant build's are the default build's (variant.go).
-	return &matchStoreState{dataDir: matchStoreHome(dataDir), loc: loc, move: matchStoreMove{State: "idle"}}
+	return &matchStoreState{dataDir: dataDir, loc: loc, move: matchStoreMove{State: "idle"}}
 }
 
 // moving says whether a move is running or finished and waiting for the restart: fetches are

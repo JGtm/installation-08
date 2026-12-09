@@ -30,7 +30,7 @@ const modulePath = "github.com/llampwall/infinite-theater-3d"
 // openStore opens the store over dataDir with the match store resolved from the --matches
 // flag, IT3D_MATCHES_DIR, or the default <dataDir>\matches (store.ResolveMatchesDir).
 func openStore(dataDir, matchesFlag string) (*store.Root, error) {
-	matches, err := store.ResolveMatchesDir(matchesFlag, matchStoreHome(dataDir))
+	matches, err := store.ResolveMatchesDir(matchesFlag, dataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -52,12 +52,10 @@ func dataDirFor(flagVal string) (string, error) {
 
 // dataDirFrom is dataDirFor with the directories to search for a repo checkout given.
 func dataDirFrom(flagVal string, starts []string) (string, error) {
-	storeHome = ""
 	if flagVal != "" {
 		return flagVal, nil
 	}
-	// A variant build reads IT3D_DATA_DIR_<ID> instead (variant.go).
-	if env := variantEnv("IT3D_DATA_DIR"); env != "" {
+	if env := os.Getenv("IT3D_DATA_DIR"); env != "" {
 		return env, nil
 	}
 	base := ""
@@ -74,12 +72,8 @@ func dataDirFrom(flagVal string, starts []string) (string, error) {
 		}
 		base = filepath.Join(la, "infinite-theater-3d")
 	}
-	// A variant keeps its own data folder beside the default one and shares the default
-	// build's match store (matchStoreHome).
-	if s := variantSuffix(); s != "" {
-		storeHome = filepath.Join(base, "data")
-		return filepath.Join(base, "data"+s), nil
-	}
+	// A build variant shares this folder (variant.go): its caches are built under
+	// cross-process locks (serve_jobs_lock.go).
 	return filepath.Join(base, "data"), nil
 }
 

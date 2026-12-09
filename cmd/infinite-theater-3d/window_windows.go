@@ -189,7 +189,7 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 			if err != nil {
 				return err
 			}
-			logDir := filepath.Join(dir, "logs")
+			logDir := filepath.Join(dir, logsDirName())
 			logFile := filepath.Join(logDir, serverLogName)
 			if _, statErr := os.Stat(logFile); statErr == nil {
 				return openInExplorer(logFile)

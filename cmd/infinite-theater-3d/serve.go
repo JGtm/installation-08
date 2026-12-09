@@ -133,9 +133,7 @@ func runServe(args []string) error {
 	// The match store: the flag, the variable, the folder saved in Match storage, or the default.
 	// A saved folder that is not there (a drive not connected) is never created or replaced: the
 	// app opens with no matches and the home screen says so, with Retry and another folder.
-	// A variant build resolves it from the default build's data folder (variant.go), so both
-	// builds list one store.
-	loc, err := store.LocateMatchesDir(f.matches, matchStoreHome(dataDir))
+	loc, err := store.LocateMatchesDir(f.matches, dataDir)
 	if err != nil {
 		return err
 	}

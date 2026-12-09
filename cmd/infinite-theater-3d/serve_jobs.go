@@ -365,7 +365,7 @@ func glbModule(key string) bool {
 func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) (*meshjobs.Runner, error) {
 	ready := func(module string) bool { return jobModuleReady(root, module) }
 	dest := meshJobDest(root)
-	r, err := meshjobs.New(meshJobBuild(root, weaponKeys, dest), gameRoot, ready)
+	r, err := meshjobs.New(crossProcessBuild(root, meshJobBuild(root, weaponKeys, dest)), gameRoot, ready)
 	if err != nil {
 		return nil, err
 	}

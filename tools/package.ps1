@@ -46,8 +46,8 @@ param(
 
     # --- A build variant: a second build that runs beside the default one at the same time
     # (cmd\infinite-theater-3d\variant.go). With none of these the output is the default build.
-    # The variant's id (lowercase letters, digits, dashes): its own data folder (data-<id>) and
-    # WebView2 profile, sharing the default build's match store.
+    # The variant's id (lowercase letters, digits, dashes): its own server lock, logs and WebView2
+    # profile; the data folder, its caches and the match store are shared with the default build.
     [ValidatePattern('^$|^[a-z0-9][a-z0-9-]*$')]
     [string]$Variant,
     # The exe's file name (default hindsight.exe).

@@ -6,23 +6,22 @@ package main
 // one at the same time (tools\package.ps1 -Variant ...). The packaging sets these with
 // `-ldflags -X main.<Name>=<value>`; an empty value keeps the default build exactly as it was.
 //
-// What a variant changes, and why each must differ for two copies to run together:
-//   - the data folder (<base>\data-<id> beside <base>\data): the folder's server.lock admits one
-//     server (serve_launch.go), and map, weapon and variant builds lock within one process only
-//     (variantroutes.go variantBuildLocks), so the two builds never share build caches, logs or
-//     settings.
-//   - the match store is NOT split: a variant opens the default build's store (matchStoreHome),
-//     so a match fetched or imported in one shows in the other. Its writes are cross-process safe
-//     (internal/store/storelock.go).
+// What a variant shares: the data folder, so its map, weapon, first-person, spartan-piece and
+// variant-layer caches and the match store. Two copies building the same output take a
+// cross-process lock per job key first (serve_jobs_lock.go), and the match store's lock is shared
+// (internal/store/storelock.go); derived match documents are keyed by decoder revision
+// (docrev.go). settings.json holds only the match store's folder, so it is shared too.
+//
+// What a variant keeps its own, and why each must differ for two copies to run together:
+//   - server.lock / server.addr (server.lock-<id>): the lock admits one server per name
+//     (serve_launch.go), and the address record sends a second double-click to its own build.
+//   - logs (logs-<id>): the server log, load reports, freeze reports and setup steps.
 //   - the WebView2 profile (webview2-<id>) and the saved window placement beside it.
 //   - the default HTTP port and DevTools port, and the window title.
-//   - environment overrides that must differ per build are read with an _<ID> suffix
-//     (variantEnv): IT3D_DATA_DIR_<ID>, IT3D_DEVTOOLS_PORT_<ID>. The match store variable
-//     (IT3D_MATCHES_DIR) is shared on purpose.
-
+//   - the DevTools port variable is read as IT3D_DEVTOOLS_PORT_<ID> (variantEnv), so the one
+//     user variable set for the default build does not open the same port in both.
 import (
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -75,15 +74,5 @@ func defaultServeAddr() string {
 	return "127.0.0.1:" + port
 }
 
-// storeHome is the data folder whose match store (and Match storage setting) this build uses;
-// set by dataDirFor. Empty means the data folder itself.
-var storeHome string
-
-// matchStoreHome is the data folder the match store resolves from: for a variant on its
-// derived data folder, the default build's data folder beside it; otherwise dataDir.
-func matchStoreHome(dataDir string) string {
-	if storeHome != "" && filepath.Clean(dataDir) != filepath.Clean(storeHome) {
-		return storeHome
-	}
-	return dataDir
-}
+// logsDirName is the data folder's logs folder for this build: logs, or logs-<id>.
+func logsDirName() string { return "logs" + variantSuffix() }

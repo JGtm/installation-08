@@ -78,10 +78,10 @@ func (t *setupTracker) log(step string, start time.Time, bytes int64, result str
 	if err != nil {
 		return
 	}
-	if err = os.MkdirAll(filepath.Join(t.dir, "logs"), 0755); err != nil {
+	if err = os.MkdirAll(filepath.Join(t.dir, logsDirName()), 0755); err != nil {
 		return
 	}
-	f, err := os.OpenFile(filepath.Join(t.dir, "logs", "setup-steps.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(filepath.Join(t.dir, logsDirName(), "setup-steps.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		return
 	}

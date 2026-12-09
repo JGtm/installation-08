@@ -95,8 +95,8 @@ type loadReports struct {
 
 func newLoadReports(dataDir string, sampler *diagSampler) *loadReports {
 	return &loadReports{
-		dir:     filepath.Join(dataDir, "logs", "loads"),
-		setup:   filepath.Join(dataDir, "logs", "setup-steps.jsonl"),
+		dir:     filepath.Join(dataDir, logsDirName(), "loads"),
+		setup:   filepath.Join(dataDir, logsDirName(), "setup-steps.jsonl"),
 		build:   buildStamp(),
 		sampler: sampler,
 		now:     time.Now,

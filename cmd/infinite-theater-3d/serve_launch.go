@@ -47,7 +47,7 @@ func claimDataDir(dir string) (*dataDirClaim, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("data folder: %w", err)
 	}
-	lock, err := lockFile(filepath.Join(dir, serverLockName))
+	lock, err := lockFile(filepath.Join(dir, serverLockName+variantSuffix()))
 	if err != nil {
 		return nil, err
 	}
@@ -56,21 +56,21 @@ func claimDataDir(dir string) (*dataDirClaim, error) {
 
 // recordAddr writes the address this server listens on beside its lock.
 func (c *dataDirClaim) recordAddr(addr string) {
-	if err := os.WriteFile(filepath.Join(c.dir, serverAddrName), []byte(addr), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(c.dir, serverAddrName+variantSuffix()), []byte(addr), 0o644); err != nil {
 		slog.Warn("could not record the server address", "err", err)
 	}
 }
 
 // release removes the address record and lets go of the lock (and its file).
 func (c *dataDirClaim) release() {
-	_ = os.Remove(filepath.Join(c.dir, serverAddrName))
+	_ = os.Remove(filepath.Join(c.dir, serverAddrName+variantSuffix()))
 	_ = c.lock.Close()
-	_ = os.Remove(filepath.Join(c.dir, serverLockName))
+	_ = os.Remove(filepath.Join(c.dir, serverLockName+variantSuffix()))
 }
 
 // recordedAddr reads the address the data folder's holder recorded ("" when none).
 func recordedAddr(dir string) string {
-	b, err := os.ReadFile(filepath.Join(dir, serverAddrName))
+	b, err := os.ReadFile(filepath.Join(dir, serverAddrName+variantSuffix()))
 	if err != nil {
 		return ""
 	}

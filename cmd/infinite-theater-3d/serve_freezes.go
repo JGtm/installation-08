@@ -52,7 +52,7 @@ type freezeReports struct {
 }
 
 func newFreezeReports(dataDir string, sampler *diagSampler) *freezeReports {
-	return &freezeReports{dir: filepath.Join(dataDir, "logs", "freezes"), build: buildStamp(), sampler: sampler, now: time.Now, system: appSystemInfo}
+	return &freezeReports{dir: filepath.Join(dataDir, logsDirName(), "freezes"), build: buildStamp(), sampler: sampler, now: time.Now, system: appSystemInfo}
 }
 
 func watchLease(id string) string { return "watch:" + id }

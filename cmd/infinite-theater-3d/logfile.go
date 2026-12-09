@@ -29,7 +29,7 @@ const serverLogKeepBytes = 64 << 20
 // runs' files one place older (server.log to server.log.1, .1 to .2, ...) and dropping what
 // falls past serverLogKeep runs or serverLogKeepBytes in all.
 func openServerLog(dataDir string) (*os.File, error) {
-	dir := filepath.Join(dataDir, "logs")
+	dir := filepath.Join(dataDir, logsDirName())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
