@@ -152,6 +152,16 @@ type shaderLayout struct {
 	constants []shaderConstant
 }
 
+// has reports whether the layout already carries constant `name` (LOCAL-CHANGE, fix/oddball-fp-flame-fade).
+func (s shaderLayout) has(name string) bool {
+	for _, c := range s.constants {
+		if c.name == name {
+			return true
+		}
+	}
+	return false
+}
+
 // Constant lists of the three particle shaders (see the header).
 //
 // LOCAL-CHANGE (onyx fix/shield-arcs): the three carry the exposure override, useExposureOverride
@@ -1336,9 +1346,30 @@ var tracedCores = map[uint32][]string{
 // the same term as 96db07b6's MESH_FRESNEL. derivedLayout takes only the sprite program's constants,
 // so these four are added from the shader's own declared bytes. 9c8f6a88 (tracedCores) also has a
 // fresnel opacity, not traced here, so not listed.
-var fresnelCores = map[uint32]bool{0xc7e13323: true}
+//
+// LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade): 9c8f6a88 (the Oddball skull shell
+// ef15af85) added: its pixel 189b6342 L1140-1163 multiplies the alpha by fresnelIntensity x
+// |N.V|^fresnelPower, inverted by fresnelInvert, with opacityMin 0 on the skull (infinite-library
+// decode/oddball-materials 486e318b, docs/research/oddball-materials.md section 1.2, CONFIRMED).
+var fresnelCores = map[uint32]bool{0xc7e13323: true, 0x9c8f6a88: true}
 
 var fresnelConstantNames = []string{"fresnelIntensity", "fresnelPower", "opacityMin", "fresnelInvert"}
+
+// LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade): flowCores are derived sprite-core
+// shaders whose forward pixel program warps the flipbook by its flow map and blends each frame into
+// the next (infinite-library decode/oddball-materials 486e318b, docs/research/oddball-materials.md
+// section 2, CONFIRMED): c8fefad4 pixel 98683624 L684-975 (the flames 029c944c, b6946b1f) and
+// 9c8f6a88 pixel 189b6342 (the skull shell ef15af85, the same code). The frame and its fraction
+// come from oflowmap_texture_frameCount; flowStrength scales the signed flow; oflowLooped wraps the
+// last frame's next frame to 0; flowAffectsAlpha samples the alpha map at the same warped UVs and
+// blends it the same way. derivedLayout takes only the sprite program's constants, so these are
+// added from the shader's own declared bytes.
+var flowCores = map[uint32]bool{0xc8fefad4: true, 0x9c8f6a88: true}
+
+var flowCoreConstants = []shaderConstant{
+	{"oflowmap_texture_frameCount", 0, constInt}, {"flowStrength", 0, constFloat},
+	{"oflowLooped", 0, constInt}, {"flowAffectsAlpha", 0, constInt},
+}
 
 // derivedLayout lays out a shader from the parameters it declares (StringID -> byte) and its texture
 // records `tex` (n of them): see the header. `unread` are textures the shader binds that its program
@@ -1477,6 +1508,16 @@ func ReadParticleLook(id uint32, tag []byte, declared map[uint32]int) (*Particle
 						kind = constInt
 					}
 					lay.constants = append(lay.constants, shaderConstant{name: name, at: b, kind: kind})
+				}
+			}
+		}
+		if flowCores[l.Shader] {
+			for _, c := range flowCoreConstants {
+				if lay.has(c.name) {
+					continue
+				}
+				if b, ok := declared[ShaderConstantHash(c.name)]; ok {
+					lay.constants = append(lay.constants, shaderConstant{name: c.name, at: b, kind: c.kind})
 				}
 			}
 		}

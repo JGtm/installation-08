@@ -393,6 +393,43 @@ func TestReadParticleLookDeclared(t *testing.T) {
 	}
 }
 
+// TestReadParticleLookFlowCores (LOCAL-CHANGE, fix/oddball-fp-flame-fade): the Oddball flame
+// shader c8fefad4 carries its flow constants from its declared bytes (flowCores); a derived shader
+// outside flowCores does not.
+func TestReadParticleLookFlowCores(t *testing.T) {
+	declared := map[uint32]int{
+		ShaderConstantHash("baseTexture_texture_textureIndex"):    36,
+		ShaderConstantHash("alphaMap_texture_textureIndex"):       96,
+		ShaderConstantHash("paletteTexture_texture_textureIndex"): 160,
+		ShaderConstantHash("baseTexture_texture_frameCount"):      44,
+		ShaderConstantHash("oflowmap_texture_frameCount"):         180,
+		ShaderConstantHash("oflowLooped"):                         188,
+		ShaderConstantHash("flowAffectsAlpha"):                    196,
+		ShaderConstantHash("flowStrength"):                        200,
+	}
+	tag := synthParticle(0xc8fefad4, 36)
+	l, err := ReadParticleLook(3, tag, declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"oflowmap_texture_frameCount", "oflowLooped", "flowAffectsAlpha", "flowStrength"} {
+		if _, ok := l.Constants[name]; !ok {
+			t.Errorf("c8fefad4: %s not carried (%v)", name, l.Constants)
+		}
+	}
+	// synthParticle writes 0.1 at byte 192..; byte 200 reads 0 there, 44 reads 4.
+	if l.Constants["flowStrength"][0] != 0 || l.Constants["baseTexture_texture_frameCount"][0] != 4 {
+		t.Errorf("values %v", l.Constants)
+	}
+	other, err := ReadParticleLook(3, synthParticle(0x12345678, 36), declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := other.Constants["flowStrength"]; ok {
+		t.Errorf("12345678 is not a flow core: %v", other.Constants)
+	}
+}
+
 // TestReadParticleLookTransformRegister: a derived shader that declares no <name>_texture_transform
 // (bf9d915f) takes each texture's UV transform from the register its record names, as Live Fire's
 // Grad Board ID column 4405f6e1 carries them (`libtool tag 4405f6e1`: baseTexture f5a0c214 at

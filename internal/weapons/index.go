@@ -523,7 +523,11 @@ const EquipmentRuleCurrent = 2
 // attachment's own marker (idle_effects.go `attachmentLocation`, infinite-library
 // oddball-effect-chain.md 12.4) instead of being left out; a 115 library has no flames or mesh
 // shells on the Oddball skull (bfcde6cd's 029c944c, ef15af85, 0330b15f, b6946b1f at fx_root).
-const SchemaCurrent = 116
+// 117 (fix/oddball-fp-flame-fade): particles on c8fefad4 and 9c8f6a88 carry their flow constants
+// (oflowmap_texture_frameCount, flowStrength, oflowLooped, flowAffectsAlpha; library flowCores)
+// and 9c8f6a88's its fresnel (fresnelIntensity, fresnelPower, opacityMin, fresnelInvert); a 116
+// library draws the Oddball flames and skull shell without the flow warp, frame blend or fresnel.
+const SchemaCurrent = 117
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
