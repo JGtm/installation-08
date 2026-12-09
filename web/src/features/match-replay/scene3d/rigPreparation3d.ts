@@ -66,6 +66,7 @@ export class RigPreparation3d {
   private readonly coats = new Map<string, Map<string, { coat: Coat; dress: Dress }>>()
   private queue: Item[] = []
   private running = false
+  private current: Item | null = null
   private generation = 0
   private disposed = false
 
@@ -99,8 +100,17 @@ export class RigPreparation3d {
   }
 
   /** A rig just loaded: its (player, rig) pairs enter the queue. */
-  rigLoaded(file: string): void {
-    for (const item of this.plan([file])) if (!this.queue.some((q) => q.xuid === item.xuid && q.file === item.file)) this.queue.push(item)
+  rigLoaded(file: string): void { this.enqueue(this.plan([file])) }
+
+  /** The match's players or the armory arrived: every loaded rig's missing pairs enter the queue; nothing in flight is dropped. */
+  replan(): void { this.enqueue(this.plan(this.source.loadedFiles())) }
+
+  private enqueue(items: Item[]): void {
+    const same = (a: Item, b: Item) => a.xuid === b.xuid && a.file === b.file
+    for (const item of items) {
+      if (this.current && same(this.current, item)) continue
+      if (!this.queue.some((q) => same(q, item))) this.queue.push(item)
+    }
     this.queue = this.ordered(this.queue)
     this.advance()
   }
@@ -137,19 +147,23 @@ export class RigPreparation3d {
   private advance(): void {
     if (this.disposed || this.running || !this.queue.length) return
     const next = this.queue[0]
-    const eager = next.xuid === this.source.xuid() || this.allAtLoad()
-    if (!eager && !(this.source.shown?.() ?? false)) {
+    const shown = this.source.shown?.() ?? false
+    // Another player's paint runs eagerly only inside the load: planned after the film shows (a
+    // late player list), it takes the idle slots like a big match's.
+    const eager = next.xuid === this.source.xuid() || (this.allAtLoad() && !shown)
+    if (!eager && !shown) {
       // Waits for the film to show; checked again shortly.
       setTimeout(() => this.advance(), 1000)
       return
     }
     this.running = true
+    this.current = next
     this.queue.shift()
     const generation = this.generation
     const run = () => {
       const work = this.prepare(next, generation)
       if (eager) void (this.source.gate?.track(work) ?? work)
-      const finish = () => { this.running = false; this.advance() }
+      const finish = () => { this.running = false; this.current = null; this.advance() }
       void work.then(finish, finish)
     }
     if (eager) run()

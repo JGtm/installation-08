@@ -63,6 +63,28 @@ it('a small match prepares every armored player at once, the tracked one first, 
   expect(paintArms).toHaveBeenCalledTimes(4)
 })
 
+it('players arriving after the rigs loaded are planned then, at load in a small match', async () => {
+  const dresses = new Map<string, Dress>()
+  const dressOf = (x: string) => { if (!dresses.has(x)) dresses.set(x, {} as Dress); return dresses.get(x)! }
+  const paintArms = vi.fn(async () => new Map() as Coat)
+  const armory = { regions: () => [], dress: dressOf, paintArms } as unknown as SpartanArmory
+  let list: { xuid: string; team: number }[] = []
+  const preparation = new RigPreparation3d({
+    loadedFiles: () => ['a', 'b'], materialsFor: () => [], armIndex: async () => null,
+    piece: async () => null, armory: () => armory, xuid: () => '1',
+    weaponKeyFor: () => null, players: () => list, shown: () => false,
+  })
+  preparation.rigLoaded('a')
+  preparation.rigLoaded('b')
+  for (let i = 0; i < 10; i++) await flush()
+  expect(paintArms).toHaveBeenCalledTimes(2) // the tracked player only
+  list = players(3)
+  preparation.replan()
+  preparation.replan() // twice: nothing queued twice
+  for (let i = 0; i < 20; i++) await flush()
+  expect(paintArms).toHaveBeenCalledTimes(6)
+})
+
 it('a big match prepares only the tracked player until the film shows', async () => {
   const dress = {} as Dress
   const paintArms = vi.fn(async () => new Map() as Coat)

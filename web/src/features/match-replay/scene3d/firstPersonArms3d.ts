@@ -462,13 +462,20 @@ export class FirstPersonArms3d {
    * setPlayers: the match's players and teams. With the armory (`follow`, or `prepareArmory`), every
    * armored player's rig paint is prepared, at load in a small match (`RigPreparation3d`).
    */
-  setPlayers(players: readonly { xuid: string; team: number }[]): void { this.players = players }
+  setPlayers(players: readonly { xuid: string; team: number }[]): void {
+    this.players = players
+    this.preparation.replan()
+  }
 
-  /** prepareArmory hands the armory over before anyone is followed, so a free-camera load prepares every player too. */
+  /**
+   * prepareArmory hands the armory over before anyone is followed, so a free-camera load prepares
+   * every player too. Either order of players and armory re-plans: rc.3 stored them and never
+   * planned again, so only the followed player was prepared (Live Fire, 2026-12-08).
+   */
   prepareArmory(armory: SpartanArmory | null): void {
-    if (this.armory || !armory) return
-    this.armory = armory
-    this.preparation.changePlayer()
+    if (!armory) return
+    if (!this.armory) this.armory = armory
+    this.preparation.replan()
   }
 
   follow(armory: SpartanArmory | null, xuid: string | null): void {
