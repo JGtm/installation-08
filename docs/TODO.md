@@ -27,18 +27,46 @@ are in [PARITY.md](PARITY.md).
   film's own swap (a Live Fire film, the carrier: weaponChange "dropped" k=1 and drawnWeapons d=0
   at 1470, carry to 1483, zoom from 1478), so the skull stays in hand and the Bandit's scope is
   held back for 0.4 s; decide whether a carry ends at the object's drop from the hand.
-- Memory (0.2.1, Live Fire High on defaults). rc.7 steady: renderer about 5 GB private, GPU
-  process 8.4 GB private (6.0 GB dedicated, 1.4 GB shared GPU memory). Closing a match frees its
-  GPU memory before the next upload (dedicated 6.0 to 2.05 GB within 10 s); a reopen peaks at
-  6.1 GB dedicated of 16, working set 10.6 GB. Texture levels: 251 MB unique still on the CPU
-  (`theater.mjs heap textures`); dropping them after upload saved nothing measurable and was not
-  kept. Geometry: 1.44 GB on the CPU (`theater.mjs heap geometry`): 441 MB kept for rays (BVH),
-  about 245 MB of index arrays only drawn (merged map, shadow meshes, back faces, rebuilt each
-  open), 292 MB in geometries no mesh holds (owner not yet named). Next: release the drawn-only
-  indexes after upload, name the meshless geometries.
-- After a GPU-relaunch resume, a 4.7 s freeze while shown with first-person paint steps in it
-  (rc.6): likely the resume restoring the followed player after ready. A restored follow must
-  paint under LoadGate like a normal open.
+- Memory, 0.2.1 state (Live Fire 7d798138, High, defaults, 2026-12-08). rc.9 (95c7a8fa) at the
+  first ready: renderer 4.4 GB private (rc.6 5.0, rc.7 5.1), GPU process 8.0 GB private, 5.73 GB
+  dedicated GPU memory (rc.8 5.94); first-open working-set peak 11.5 GB (rc.7 12.1). High
+  reopen: 5.84 GB dedicated. Standard reopen: 4.76 GB dedicated, so an 8 GB card is fine on the
+  default (Standard); High needs about 6 GB. In 0.2.1: GLB body off the map model's closures,
+  rolling audio decode window, ambience player ref dropped, drawn-only indexes released after
+  upload (d67ec6a2; `__it3dIndexReuploads` 0 across play and reopen), texture arrays sized to
+  their layers plus a quarter (584c427a), TAA's idle view-size targets released (95c7a8fa).
+  Tried and reverted: map texture levels dropped after upload (no measurable saving); SMAA in 8
+  bits (a paused-frame diff against half float: 3,358 pixels off by more than 8 levels, up to
+  60, over a noise floor of 225); the caster cube-tree cap (thrashed at 128 MB and at 320 MB:
+  about 5,600 worker rebuilds in 3 min of play, trees 250 to 300 MB). The GPU process's private
+  bytes are Windows commit for its GPU allocations ("GPU Process Memory\Total Committed" 7.7 GB of
+  8.7 private, `theater.mjs memdump`): only less GPU memory lowers it.
+- Check on rc.10 (the 0.2.1 candidate): the resumed follow after a GPU relaunch is set while the
+  match loads (9e643e4a). Write a resume for another player in first person into sessionStorage
+  (`it3d:gpu-resume`), reload, and expect no freeze with first-person paint steps after ready.
+
+### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
+
+- Map geometry on the GPU: vertex and index buffers about 1.2 to 1.4 GB (census 1.6 GB, which
+  counts geometries never uploaded).
+- Map material arrays at High: BC7 1024 arrays 669 MB, BC5 arrays 245 MB, single BC7 1024
+  textures 347 MB. A size change is a quality-tier decision (Standard already exists).
+- Sun shadow: three 4096 maps by design (per-frame, static `kept`, resting-rack `combined`,
+  `shadowSplit3d`), 128 MB each. Dropping `combined` draws the 14 resting racks in every frame's
+  shadow pass instead (a frame-time trade to measure).
+- View-size chain: 14 targets at 2150x1209, mostly RGBA half float (about 21 MB each).
+- Weapon-library sprite flipbook strips: about 12 RGBA8 images, 512x7680 to 512x10240, about
+  190 MB uncompressed: candidates for BC compression.
+- Two 1024x3018 RGBA float data textures, 47 MB each (owner not pinned: baked light or clustered
+  lights by shape); five view-size canvases, 10 MB each; probe atlas 4032x4111 half float 126 MB
+  (its data rows use alpha: no 11-11-10).
+- Surface caster cube trees: 250 to 300 MB within a match on Live Fire, freed at close. A cap
+  must evict only cubes idle for many seconds (a size cap thrashed).
+- Hidden weapon prototypes: 184 MB of CPU geometry after a reopen; rig and piece merges, charm
+  copies and prepared paints read their arrays after ready (needs the same reader audit as the
+  map).
+- Caster-cap churn, reopen working-set peak (10.5 to 11.5 GB), renderer right after a reopen
+  (7.0 GB before collection settles).
 - A forced context loss through WEBGL_lose_context never restores, so its cover ends on the
   Ctrl+R message; only a real GPU-process restart tests the host relaunch path.
 - Shadows switched on mid-match: the shadow-depth programs of weapon charms and grenade
