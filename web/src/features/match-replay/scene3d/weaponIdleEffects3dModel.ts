@@ -23,8 +23,9 @@
  *
  * NOT APPLIED: the emitters' per-particle alpha black and white points (the two decoded particle
  * shaders read only their constant ones, off here: ALPHA_BLACK_WHITE_POINT 0; the GPU simulation
- * that might fold them in is not in the tags), the shaders' depth fade (1 cm soft edges), the
- * camera-distance input (no property of these effects reads it).
+ * that might fold them in is not in the tags), the shaders' depth fade (1 cm soft edges) except the
+ * plasma's (7094f70e, into its threshold: particleDraw3d PLASMA_DEPTH_FADE), the camera-distance
+ * input (no property of these effects reads it).
  *
  * DETERMINISM: everything is a function of the match time and a player seed (`unitHash`): the same
  * frame always draws the same particles.
@@ -253,6 +254,13 @@ export interface IdleEffect {
   reloadFunctions?: Record<string, number>
   /** The rounds the weapon's magazine holds loaded (its tag's `rounds loaded maximum`); absent in an older library. */
   magazine?: number
+  /**
+   * The camera distance (world units) from the attachment marker at which the effect's level of
+   * detail is non-rendering, so it draws nothing in third person (`internal/weapons` IdleEffect
+   * LodCutoff, schema 116): 30 on both Oddball effects. Absent: always drawn. The levels between
+   * (the Oddball's 15 to 30 set) are not read; the first level draws there.
+   */
+  lodCutoff?: number
   systems: IdleSystem[]
   /**
    * The effect's cheap lights (`gldf` parts, internal/weapons idle_effects.go `IdleEffect.Lights`, read

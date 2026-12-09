@@ -56,6 +56,10 @@ const (
 	effeLodSize       = 0x8c
 	effeLodOffCamera  = 0x24
 	effeLodOffFlags   = 0x4a
+	// effeLodOffDistance: a level's "lod distance" (f32); effeOffGlobalSizeScale: the root's "global
+	// size scale" (f32). LOCAL-CHANGE (onyx, fix/oddball-fx; infinite-library oddball-effect-chain.md 12).
+	effeLodOffDistance     = 0x04
+	effeOffGlobalSizeScale = 0x3c
 	// effeOffFlags: the root "flags" u32 (Z-15 effe.xml); effeLodOffLoopStart: the level's "lod loop
 	// start event", an i16 event index (-1 none). LOCAL-CHANGE (infinite-theater-3d, onyx).
 	effeOffFlags          = 0x24
@@ -288,6 +292,11 @@ type ParticleEffect struct {
 	// particle_effects.go (a633ac63).
 	RootFlags      uint32
 	LoopStartEvent int
+	// LodDistances and LodNonRendering are every level's lod distance and non-rendering flag (lod
+	// flags bit 0), in level order; GlobalSizeScale the root's global size scale. LOCAL-CHANGE (onyx).
+	LodDistances    []float32
+	LodNonRendering []bool
+	GlobalSizeScale float32
 	Locations      []uint32
 	Systems        []ParticleSystem
 	Parts          []EffectPart
@@ -326,6 +335,16 @@ func ReadParticleEffect(id uint32, tag []byte) (*ParticleEffect, error) {
 		CameraRange: [2]float32{finite(f32At(lods, effeLodOffCamera)), finite(f32At(lods, effeLodOffCamera+4))},
 		LodFlags:    int(u16(lods, effeLodOffFlags)),
 		RootFlags:   uint32(u32(rb, effeOffFlags)), LoopStartEvent: int(int16(u16(lods, effeLodOffLoopStart)))}
+	// Every level's lod distance (+0x04) and non-rendering flag (+0x4a bit 0), and the root's global
+	// size scale (+0x3c). LOCAL-CHANGE (onyx, fix/oddball-fx): infinite-library
+	// oddball-effect-chain.md 12 and 12.3 (LOD k is the highest k with d / (global size scale x the
+	// effect's scale) >= its distance).
+	out.GlobalSizeScale = finite(f32At(rb, effeOffGlobalSizeScale))
+	for k := 0; k < nl && (k+1)*effeLodSize <= len(lods); k++ {
+		rec := lods[k*effeLodSize : (k+1)*effeLodSize]
+		out.LodDistances = append(out.LodDistances, finite(f32At(rec, effeLodOffDistance)))
+		out.LodNonRendering = append(out.LodNonRendering, u16(rec, effeLodOffFlags)&1 != 0)
+	}
 	lodBlock := n.tagBlock(root, effeOffLods)
 	if b, ok := n.dataFields(lodBlock)[effeLodOffCameraCurve+fnVariablesBytes]; ok {
 		if f, err := DecodeMappingFunction(lods[effeLodOffCameraCurve:effeLodOffCameraCurve+fnVariablesBytes], b); err == nil {

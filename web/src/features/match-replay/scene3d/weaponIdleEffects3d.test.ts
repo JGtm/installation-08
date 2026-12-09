@@ -81,6 +81,8 @@ function shockDoc(over: Parameters<typeof testReplayDoc>[0] = {}): ReplayDocumen
 
 interface Setup {
   doc?: ReplayDocumentReady
+  /** The rendering camera's world position (ctx.cameraPosition); absent: none. */
+  camera?: [number, number, number]
   shots?: boolean
   firstPerson?: boolean
   scoped?: boolean
@@ -110,6 +112,7 @@ async function layerFor(o: Setup = {}) {
     scopeMounted: () => o.scoped ?? false,
     weaponLibrary: () => '/api/weapons',
     firstPersonEffectAnchor: anchor,
+    cameraPosition: (out: THREE.Vector3) => (o.camera ? out.set(...o.camera) : null),
     weaponClipSeconds: (_key: string, action: string) => (action === 'reload_full' ? 2 : action === 'ready' ? 0.5 : null),
   } as unknown as ActionContext
   const placed = o.placed
@@ -364,5 +367,20 @@ describe('partFrame (a generator part\'s relative offset and orientation)', () =
     // No part frame: the anchor as it is.
     const a = new THREE.Matrix4().makeTranslation(1, 2, 3)
     expect(partFrame({ ...gen, partOffset: undefined, partOrientation: undefined }, a.clone()).equals(a)).toBe(true)
+  })
+})
+describe('lodCutoff (the effect\'s non-rendering level of detail)', () => {
+  it('draws nothing in third person at or past the cutoff from the attachment marker, as the Oddball past 30', async () => {
+    const plays: string[] = []
+    const particle = vi.spyOn(GeneratorPools.prototype, 'play').mockImplementation((k) => { plays.push(k); return true })
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const index = { idle_effects: { '1a22fee6': [{ ...fx, marker: 'root', markers: { root: [[0, 0, 0]] }, markerRotations: { root: [[0, 0, 0, 1]] }, systems: [], lodCutoff: 30, generators: [{ kind: 'particles', location: 'root' }] }] } }
+    // The drawn model stands at (10, 2, 3).
+    const near = await layerFor({ index, camera: [10, 2, 3 + 29] }); near.layer.update(50); near.layer.dispose()
+    const n = plays.length
+    expect(n).toBeGreaterThan(0)
+    const far = await layerFor({ index, camera: [10, 2, 3 + 31] }); far.layer.update(50); far.layer.dispose()
+    expect(plays.length).toBe(n)
+    particle.mockRestore()
   })
 })

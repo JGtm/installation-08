@@ -560,6 +560,18 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
    * (`flagBanner3d`): the data's particle tints are white constants and the attachments' `change
    * color` is 0, the team color is set by the game at run time and is not in the tags.
    */
+  /**
+   * pastLodCutoff: the camera is at or past effect `e`'s `lodCutoff` from its attachment marker, so
+   * the effect's level there is non-rendering and it draws nothing (the game picks the highest level
+   * whose lod distance the nearest view's distance reaches, `0x1404f6ba0`; infinite-library
+   * oddball-effect-chain.md 12.3). False without a camera.
+   */
+  private pastLodCutoff(e: IdleEffect, marker: string, at: readonly number[], anchor: (location: string, m: number, at: readonly number[], q: readonly number[] | undefined, out: THREE.Matrix4) => boolean): boolean {
+    const camera = this.ctx.cameraPosition?.(CAM) ?? null
+    if (!camera || !anchor(marker, 0, at, e.markerRotations?.[marker]?.[0], ANCHOR)) return false
+    return AT.setFromMatrixPosition(ANCHOR).distanceTo(camera) >= (e.lodCutoff ?? Infinity)
+  }
+
   private drawEffects(o: {
     key: string
     effects: readonly IdleEffect[]
@@ -579,8 +591,9 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       if (!idleEffectShown(e, o.variant)) return
       const scales = o.scales(e)
       if (scales.scaleA <= 0) return
-      this.trails.setFiles(this.assets!)
       const markerAt = (loc: string, m: number) => e.markers[loc]?.[m] ?? [0, 0, 0]
+      if (!firstPerson && e.lodCutoff && e.marker && this.pastLodCutoff(e, e.marker, markerAt(e.marker, 0), o.anchor)) return
+      this.trails.setFiles(this.assets!)
       e.generators?.forEach((gen, gi) => {
         if (!cameraModeShown(gen.camera, firstPerson)) return
         // INFERRED (Library): an unavailable part marker falls back to the effect attachment.

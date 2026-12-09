@@ -70,6 +70,13 @@ type IdleEffect struct {
 	// Read for gadget effects only (gadget_effects.go): the translocator's 75c1dbbf has five, the
 	// repulsor's 7dddc2bb, the thruster's 857c9529 and the shroud's e401f773 one each.
 	Flares []IdleFlare `json:"flares,omitempty"`
+	// LodCutoff: the camera distance (world units) from which the effect draws nothing, the first
+	// level past the first whose lod flags mark it non-rendering, its lod distance times the root's
+	// global size scale (the game divides the distance by that scale times the effect's creation
+	// scale, 1 for an attachment: INFERRED). Absent: always drawn. Both Oddball effects stop at 30
+	// (infinite-library oddball-effect-chain.md 3.1, 12.3). The levels between (the Oddball's 15-30
+	// set) are not read: LOD 0 draws there.
+	LodCutoff float32 `json:"lodCutoff,omitempty"`
 	// Charge: the effect is a trigger's charging effect (weap "new triggers" record +0x30,
 	// library.ReadWeaponChargingEffects), not an attachment: the game keeps it on while the trigger
 	// charges and holds its charge (the effect root's flags 0x1041: bit 6 force looping, bit 0 deleted
@@ -506,6 +513,7 @@ func (w effectWriter) idleEffects(ctx context.Context, object uint32, parsed *li
 				return nil, lerr
 			}
 			if ok || len(e.Generators) > 0 || len(e.Lights) > 0 || len(e.Flares) > 0 {
+				w.setLodCutoff(&e, at.Effect)
 				setIdleVariants(&e, la.Variants, drawn)
 				e.ReloadFunctions = reloadFns
 				e.Magazine = magazine
@@ -530,6 +538,7 @@ func (w effectWriter) idleEffects(ctx context.Context, object uint32, parsed *li
 		if err == nil {
 			err = w.addIdleFlares(ctx, &e, at, mode)
 		}
+		w.setLodCutoff(&e, at.Effect)
 		setIdleVariants(&e, la.Variants, drawn)
 		e.ReloadFunctions = reloadFns
 		e.Magazine = magazine
@@ -840,6 +849,36 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 		e.Systems = append(e.Systems, sys)
 	}
 	return e, nil
+}
+
+// lodCutoffOf is an effect's LodCutoff (see IdleEffect), 0 when no level past the first is
+// non-rendering.
+func lodCutoffOf(fx *library.ParticleEffect) float32 {
+	if fx == nil {
+		return 0
+	}
+	scale := fx.GlobalSizeScale
+	if !(scale > 0) {
+		scale = 1
+	}
+	for k := 1; k < len(fx.LodDistances) && k < len(fx.LodNonRendering); k++ {
+		if fx.LodNonRendering[k] && fx.LodDistances[k] > 0 {
+			return fx.LodDistances[k] * scale
+		}
+	}
+	return 0
+}
+
+// setLodCutoff sets e's LodCutoff from effect `id` read through the Library (none without it).
+func (w effectWriter) setLodCutoff(e *IdleEffect, id uint32) {
+	if w.gm == nil {
+		return
+	}
+	fx, err := w.gm.ParticleEffect(id)
+	if fx == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return
+	}
+	e.LodCutoff = lodCutoffOf(fx)
 }
 
 // attachmentLocation is where a system at location `loc` of an effect attached at `marker` plays:
