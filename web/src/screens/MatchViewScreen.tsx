@@ -25,7 +25,7 @@ import { useReplayFullscreen } from '../features/match-replay/hooks/useReplayFul
 import { useReplayShortcuts } from '../features/match-replay/hooks/useReplayShortcuts'
 import type { SceneView3d } from '../features/match-replay/scene3d/topDownLogic'
 import type { CameraMode3d } from '../features/match-replay/scene3d/replayScene3d'
-import { hasGpuResume, setGpuResumeSource, takeGpuResume } from '../features/match-replay/scene3d/gpuRecovery3d'
+import { hasGpuResume, peekGpuResume, setGpuResumeSource, takeGpuResume } from '../features/match-replay/scene3d/gpuRecovery3d'
 import { ReplaySettingsDrawer } from '../features/match-replay/settings/ReplaySettingsDrawer'
 import { useCameraScriptEditor } from '../features/match-replay/camera-script/useCameraScriptEditor'
 import { CameraScriptPanel } from '../features/match-replay/camera-script/CameraScriptPanel'
@@ -343,6 +343,19 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     setGpuResumeSource(() => ({ matchId, frame: frameRef.current, playing, speed, viewpoint: camera.player, cameraMode: camera.mode, view, at: 0 }))
     return () => setGpuResumeSource(null)
   }, [matchId, playing, speed, camera.player, camera.mode, view])
+  // The resumed viewpoint, camera and view are set as the match view mounts, while the match loads:
+  // the load then prepares and paints that player's first-person rig under its gate, as for a normal
+  // open. Set after ready, the follow painted while shown (rc.6: a 4.7 s freeze after a relaunch).
+  const viewpointResumed = useRef(false)
+  useEffect(() => {
+    if (viewpointResumed.current) return
+    viewpointResumed.current = true
+    const place = peekGpuResume(matchId)
+    if (!place) return
+    if (place.viewpoint !== camera.player) camera.setPov(place.viewpoint)
+    camera.setMode(place.cameraMode)
+    setView(place.view)
+  }, [matchId, camera])
   const resumed = useRef(false)
   useEffect(() => {
     if (held || resumed.current) return

@@ -4,7 +4,7 @@ import type * as THREE from 'three'
 
 import {
   COVER_RELAUNCHING, COVER_RELOADING, COVER_STUCK, RELOADS_MAX, RESUME_KEY, RESTORE_WAIT_MS, RESUME_MAX_AGE_MS,
-  hasGpuResume, installGpuRecovery, reloadAllowed, saveGpuResume, setGpuResumeSource, takeGpuResume, type GpuResume,
+  hasGpuResume, installGpuRecovery, peekGpuResume, reloadAllowed, saveGpuResume, setGpuResumeSource, takeGpuResume, type GpuResume,
 } from './gpuRecovery3d'
 
 function memoryStore() {
@@ -48,6 +48,18 @@ describe('gpu resume', () => {
     saveGpuResume(place, store)
     expect(takeGpuResume('m1', place.at + RESUME_MAX_AGE_MS + 1, store)).toBeNull()
     expect(hasGpuResume('m1', 2000, store)).toBe(false)
+  })
+
+  it('is peeked while the match loads without being taken, for its own match, while fresh', () => {
+    const store = memoryStore()
+    saveGpuResume(place, store)
+    expect(peekGpuResume('m1', 2000, store)).toEqual(place)
+    expect(peekGpuResume('m1', 2000, store)).toEqual(place)
+    expect(peekGpuResume('m2', 2000, store)).toBeNull()
+    expect(peekGpuResume('m1', place.at + RESUME_MAX_AGE_MS + 1, store)).toBeNull()
+    // Still there for the after-ready restore of the frame and play state.
+    expect(takeGpuResume('m1', 2000, store)).toEqual(place)
+    expect(peekGpuResume('m1', 2000, store)).toBeNull()
   })
 
   it('allows RELOADS_MAX automatic reloads inside the window, then none', () => {

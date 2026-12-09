@@ -73,6 +73,16 @@ export function hasGpuResume(matchId: string, now: number = Date.now(), store: S
   return !!r && r.matchId === matchId && now - r.at <= RESUME_MAX_AGE_MS
 }
 
+/**
+ * peekGpuResume: the waiting resume for `matchId`, left in place (`takeGpuResume` removes it once the
+ * match is live). The viewer reads it while the match loads, so the resumed viewpoint and camera are
+ * prepared and painted under the load like a normal open's, not switched to after ready.
+ */
+export function peekGpuResume(matchId: string, now: number = Date.now(), store: Store | null = session()): GpuResume | null {
+  const r = readResume(store)
+  return r && r.matchId === matchId && now - r.at <= RESUME_MAX_AGE_MS ? r : null
+}
+
 /** takeGpuResume: the waiting resume for `matchId`, once (it is removed; a stale or other match's one too). */
 export function takeGpuResume(matchId: string, now: number = Date.now(), store: Store | null = session()): GpuResume | null {
   const r = readResume(store)
