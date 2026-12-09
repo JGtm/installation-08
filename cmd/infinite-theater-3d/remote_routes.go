@@ -403,6 +403,15 @@ func newServerHandlers(root *store.Root, web string, jobs *meshjobs.Runner, weap
 		return apiClient(ctx, root.Dir())
 	}, fetch: fetchMatch}, scoreCache: &remoteScoreCache{}, listCache: newMatchlistCacheAt(filepath.Join(root.Dir(), "cache", "matchlist.json")), coatingsSetup: &coatingsSetupJob{}, callouts: newCalloutsSource(root.Dir()), poses: newPoseStore(root, &gamePoseSource{})}
 	h.setup = newSetupTracker(root.Dir())
+	remote := h.remote
+	h.nameplates = newNameplateSource(func(ctx context.Context, rel string) ([]byte, error) {
+		api, _, err := remote.client(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return api.GameCMSFile(ctx, rel)
+	})
+	h.nameplates.drawer = &lazyEmblemDrawer{}
 	// runServe replaces it with where the store came from (flag, variable, setting or default).
 	h.matchStore = newMatchStoreState(root.Dir(), store.MatchesLocation{Dir: root.MatchesDir(), Source: store.SourceDefault})
 	h.diag = newDiagnostics(root.Dir())
@@ -467,6 +476,9 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/match-store/remove-originals", h.handleMatchStoreRemoveOriginals)
 	mux.HandleFunc("GET /api/matches/{id}/replay", h.handleReplay)
 	mux.HandleFunc("GET /api/matches/{id}/spartans", h.handleMatchSpartans)
+	mux.HandleFunc("GET /api/matches/{id}/nameplates", h.handleMatchNameplates)
+	mux.HandleFunc("GET /api/nameplates/{theme}/{palette}/card", h.handleNameplateCard)
+	mux.HandleFunc("GET /api/nameplates/{theme}/{palette}/emblem", h.handleNameplateEmblem)
 	mux.HandleFunc("GET /api/matches/{id}/context", h.handleContext)
 	mux.HandleFunc("GET /api/matches/{id}/ledger", h.handleLedger)
 	mux.HandleFunc("GET /api/matches/{id}/mesh.glb", h.handleMesh)
