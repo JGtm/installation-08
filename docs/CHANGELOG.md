@@ -7,12 +7,16 @@
 - Switching the followed player in first person no longer freezes while the new player's arms
   and weapon compile: the switch shows copies prepared at load until the new paint is ready.
 - With Diagnostics on, the first-draw watch no longer adds freezes of up to 1.5 s.
+- A match decodes only the sounds it plays, not every sound layer of the install (about 1 GB
+  of decoded audio before), and a closed match's audio context is now released.
 
 ### Viewer
 
 - The 3D view now keeps the game's 16:9 frame by default, letterboxed in a window of any other
   shape. If you already turned the 16:9 lock on or off, your choice is kept. The resolution cap
   stays off (Native) by default.
+- After the 3D view changes size, the HUD no longer leaves a stale second copy of the shield bar
+  (or other HUD pieces) in a corner.
 
 ## 0.2.0
 
