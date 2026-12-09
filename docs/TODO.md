@@ -34,7 +34,7 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
-- Pad item outline, blue tier now the passive ping's `ostd 35126fa3` (fix/pad-item-outline, 2026-12-09): NOT SEEN; look at a grenade dispenser from far against the reference. The footage cyan stand-in is gone, so the hue moves to the data's (0.25, 0.57, 0.81) through the same display-color path gold uses; whether the resolve takes it as display or linear is still not traced.
+- Pad item outline, blue tier now the passive ping's `ostd 35126fa3` (fix/pad-item-outline, 2026-12-09), round 2: color now linear x intensity (was sRGB-decoded, intensity dropped), gold brightens too. NOT SEEN; look at a grenade dispenser near and far against `game-pad.png`, and at a gold power pad.
 - Passive ping range: `sptp 4dd3ada2` default range 6 u for every priority (a grenade's type 1 entry has range 0); not drawn. Trace whether the sweep `0x140711d60` drops objects past that range before outlining one only that far.
 - Six `weap` tags (10ffb3d4, 4d39877f, 9e3f1931, 9f7aa5a5, a0623d35, f5ad4e95, unnamed) override their outline with `ostd 229d13f3` (3 to 4 u fade to 0); the viewer has no tier for it. Name them and give them that style if any is a pad or rack item.
 - Shot pad grenades (`detonation/item/<i>`, schema 151): the ledger event has no actor because the film's detonation names no shooter; a grenade dropped on the ground (not on a dispenser) is still not tracked, so its detonation is not published (`grenade_items.go` header).

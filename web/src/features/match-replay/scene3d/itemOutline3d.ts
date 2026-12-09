@@ -173,8 +173,9 @@ void main() {
 
 const materials = new Map<string, THREE.ShaderMaterial>()
 
-function displayColor(c: readonly [number, number, number]): THREE.Color {
-  return new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)
+/** linearColor: a tag's linear color as a three color, no transfer applied (the working space is linear). */
+function linearColor(c: readonly [number, number, number]): THREE.Color {
+  return new THREE.Color().setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace)
 }
 
 /**
@@ -188,11 +189,15 @@ export function outlineMaterial(tier: PickupOutlineTier, ring = 0): THREE.Shader
   if (known) return known
   const style = PICKUP_OUTLINE_STYLES[tier]
   const uniforms = {
-    // The style's color as a display color, as the line drew before the resolve port (add7bb58). The
-    // footage-sampled cyan the blue tier took while it read 229d13f3 (color x 16 on its inner ring,
-    // clipped to white) is gone: the passive ping's 35126fa3 is color x 1.5 at alpha 1, like gold.
-    // Whether the resolve takes the color as display or linear is not traced (INFERRED, docs/TODO.md).
-    uColor: { value: displayColor(style.color) },
+    // The style's color as stored: linear. The exe copies the `ostd` record raw into the per-object
+    // outline array (`0x1404a4380`, movups at 0x1404a4669..) and the resolve multiplies the cbuffer
+    // color into the HDR scene color with no decode (`b928f0b9` listing 1029-1042). Until 2026-12-09
+    // it was decoded as sRGB (`displayColor`, a leftover from add7bb58), which turned blue's pale
+    // cyan (0.25, 0.57, 0.81) x 1.5 into a deep blue (0.05, 0.29, 0.62) x 1.5 and gold's into a
+    // dark orange ("the dimmest outline ever", Jordan, 2026-12-09). Times the style's intensity:
+    // the resolve's C is color x intensity (infinite-library SOLVED.md "Player outlines", `composite`
+    // here); the hull dropped it until 2026-12-09 (blue 1.5, gold 1.2).
+    uColor: { value: linearColor(style.color).multiplyScalar(style.intensity) },
     uColorScale: colorScale,
     uWeight: { value: style.weight },
     uRing: { value: ring },
