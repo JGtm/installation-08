@@ -122,8 +122,8 @@ shared as a file.
 - Routes: `POST /api/films/import` (`{"path", "map"}`; without a path the server opens the file
   dialog; errors `not_a_film`, `unreadable`, `needs_map` with `maps`; the job's progress is the
   fetch state, `GET /api/matches/{id}/fetch/state`) and `POST /api/matches/{id}/film/export`
-  (`{"path"}`; without one the save dialog). Player armor is not carried; it is fetched again
-  for a signed-in import from the command line.
+  (`{"path"}`; without one the save dialog). The playlist (`playlist.json`) is not carried yet, so
+  an imported match shows no playlist name.
 
 ## One-time builds
 
