@@ -597,6 +597,29 @@ describe('ForgeProps3d with the film\'s dispenser grenades', () => {
     expect(shown(3663)).toEqual([false, false])
   })
 
+  it('raises the sockets of a dispenser with no pad when the film\'s grenades appear after the first frame', () => {
+    // Matchmaking 205e48d5 (Recharge): no weapon pad joins dispenser 190, its film grenades are created
+    // at frame 13; laid at frame 0, the held `fillopen` pose buried the sockets for the whole film.
+    const { root, socket, clips } = socketLayer(new THREE.Vector3(...toThree(3.1, 5.2, 2.2)))
+    root.updateMatrixWorld(true)
+    const scene = new THREE.Scene()
+    scene.add(root)
+    const props = new ForgeProps3d(root, clips)
+    props.setGrenadeModels(() => new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1)))
+    props.attach(scene)
+    props.fillGrenades()
+    const g = (i: number, t0: number, t1: number) => ({ i, t0, t1, x: 3.1, y: 5.2, z: 2.2, r: 1, family: 'grenade_plasma', holder: 1399 })
+    props.bindGrenadeItems([g(0, 13, 731), g(1, 4223, 4720)])
+    props.update(0, 33)
+    expect(socket.children.map((c) => c.visible)).toEqual([false])
+    expect(socket.position.y).toBeCloseTo(0.0073) // empty: buried by the clip
+    props.update(4700, 33)
+    expect(socket.children.map((c) => c.visible)).toEqual([true])
+    expect(socket.position.y).toBeCloseTo(0.3) // full: back at rest, the grenade above the body
+    props.update(4800, 33)
+    expect(socket.position.y).toBeCloseTo(0.0073)
+  })
+
   it('keeps a dispenser no film grenade joins full for the whole film', () => {
     const sockets: Socket[] = [{ joint: 'door', translation: [0.07, 0, 0.2], rotation: [0, 0, 0, 1] }]
     const { root, door, clips } = grenadeLayer(new THREE.Vector3(...toThree(4.24, 39.03, 0.8)), sockets, 3)

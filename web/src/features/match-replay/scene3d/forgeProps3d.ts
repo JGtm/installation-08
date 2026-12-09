@@ -633,7 +633,11 @@ export class ForgeProps3d {
       const added = this.ensureGrenades(p)
       const reshown = p.kind === 'grenade' && this.showGrenades(p, frame)
       this.lightGrenades(p)
-      const key = pose.map((l) => `${l.clip}:${l.t.toFixed(3)}`).join('|')
+      // A dispenser's `full` is part of its pose: it decides whether the sockets are restored on top
+      // of the laid clips. Without it, a dispenser with no pad (one held `fillopen` pose for the whole
+      // film) laid at a frame before the film's first grenades (matchmaking 205e48d5: created at frame
+      // 13) kept its sockets buried for the rest of the film, every grenade sunk into its body.
+      const key = pose.map((l) => `${l.clip}:${l.t.toFixed(3)}`).join('|') + (p.kind === 'grenade' && p.full ? '|full' : '')
       if (key === p.posed) {
         if (added || reshown) this.moved(p, frame)
         else this.settle(p, frame, frameMs)
