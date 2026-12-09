@@ -2,10 +2,27 @@
 
 ## 0.2.1
 
+### Look
+
+- Hindsight has its own logo and app icon: the exe and taskbar icon, the browser tab, the top bar
+  and the home screen.
+
 ### Loading and performance
 
+- Every player's first-person armor is painted while the match loads (in matches of up to 12
+  armored players; larger matches paint the rest in the background after the match opens), so
+  switching to another player in first person shows their own armor at once, never raw or grey.
 - Switching the followed player in first person no longer freezes while the new player's arms
   and weapon compile: the switch shows copies prepared at load until the new paint is ready.
+- After the app reloads itself following a graphics driver reset, the player you were following
+  is prepared during the load instead of freezing the view for several seconds after it.
+- Less memory on the GPU and in the app: map geometry that is only drawn leaves the CPU once it is
+  on the GPU (about 0.25 GB on Live Fire), texture arrays no longer reserve twice their room
+  (about 0.2 GB), and an anti-aliasing mode that is off no longer holds its screen-size buffers
+  (about 0.15 GB). On Live Fire the page settles at about 4.4 GB, down from about 5 GB.
+- Where you pick the texture quality, the app now says that High uses about 6 GB of video memory
+  and that an 8 GB card should pick Standard (the default, about 4.8 GB).
+- First-person arm armor pieces use their full-resolution textures.
 - With Diagnostics on, the first-draw watch no longer adds freezes of up to 1.5 s.
 - Much less memory per open match: sounds are decoded in a window around the playhead instead of
   every sound the match plays (about 0.85 GB on Live Fire) or every sound layer of the install
@@ -22,6 +39,11 @@
 - The HUD and the first-person view now agree on the frame a weapon is switched, picked up or
   dropped: a weapon's scope or ammo no longer shows for a moment over an Oddball skull or flag
   still in hand.
+- With a player selected, the timeline's marks show only that player's events (an Oddball
+  pickup, a flag grab, a grenade), and the marks menu counts only those. Events that belong to no
+  one player, such as a team's score or a zone capture, still show. With nobody selected, every
+  player's marks show as before.
+- The match ID in the top bar is labeled "Match ID:". A click still copies the ID.
 
 ### Films
 
