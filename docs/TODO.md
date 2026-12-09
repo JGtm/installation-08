@@ -76,9 +76,17 @@ are in [PARITY.md](PARITY.md).
   `tintFilter`, whose `<svg>` is the "new svg" in most records) left 0.37 s at 0:21 and 0.95 s at
   0:23 on a new div (one sample). The paint kinds in that region: the pad navpoints (sprites under
   the tint filter, masks), the weapon and grenade panel (`mask-image` PNGs, text shadows), the score
-  bar, the location name. Next, rather than one paint kind at a time: draw the real HUD and pad
-  markers once during the load, as they will show at ready, so every pipeline they use is built
-  before the match shows. Fix it at the load, never by hiding it.
+  bar, the location name. The cause of the 0:21 one: the pre-game page over the loading viewer was
+  opaque, so the compositor culled the viewer's HUD and never rastered it during the load. Fixed:
+  the page is drawn at 0.998 opacity over the viewer (`.bc-over-viewer`). 0.2.2-dev.3, 3 fresh
+  launches: no freeze at 0:21 in any (was 0.8 to 2.4 s in 4 of 5 before), no late links while shown.
+  Still open, the same kind of first raster for HUD markers made mid-play, so not on the page under
+  the curtain: the King of the Hill objective navpoint at 0:22.7 (0.31 and 0.49 s in 2 of 3 launches,
+  `ObjectiveOutline/Fill-neutral.png` fetched at that moment, `ObjectiveNavpoints3dLayer`), and the
+  first enemy pings at 0:32 (1.5 s, `PingEnemy-fill/inner.png`, `PingMarkers3dLayer`; also 0.6 to
+  1.1 s at 0:31 to 0:37 on new divs and spans). Next: each marker layer draws one sample of each
+  state it can show (objective neutral/friendly/enemy with its glyphs, each ping kind) under the
+  pre-game page during the load, then removes it, as `warmSightScreens` does for the sights.
 
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
