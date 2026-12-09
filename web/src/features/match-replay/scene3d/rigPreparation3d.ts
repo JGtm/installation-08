@@ -50,6 +50,14 @@ export interface SourcePreparation {
 
 interface Item { xuid: string; file: string }
 
+/**
+ * The live scene's preparation, read over CDP (`theater.mjs eval "JSON.stringify(window.__it3dRigPrep)"`):
+ * the players known, the armored ones planned, the (player, rig) coats prepared and still queued,
+ * and how many ran eagerly (inside the load) or idle (after ready).
+ */
+export const rigPrepStats = { playersKnown: 0, playersPlanned: 0, prepared: 0, queued: 0, eager: 0, idle: 0 }
+if (typeof window !== 'undefined') (window as unknown as { __it3dRigPrep?: typeof rigPrepStats }).__it3dRigPrep = rigPrepStats
+
 const idle = (run: () => void): void => {
   const w = typeof window !== 'undefined' ? (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }) : null
   if (w?.requestIdleCallback) w.requestIdleCallback(run, { timeout: 2000 })
@@ -70,7 +78,10 @@ export class RigPreparation3d {
   private generation = 0
   private disposed = false
 
-  constructor(source: SourcePreparation) { this.source = source }
+  constructor(source: SourcePreparation) {
+    this.source = source
+    Object.assign(rigPrepStats, { playersKnown: 0, playersPlanned: 0, prepared: 0, queued: 0, eager: 0, idle: 0 })
+  }
 
   /** The view is gone: nothing more is prepared (the idle wait stops). */
   dispose(): void { this.disposed = true; this.queue = []; this.generation++ }
@@ -112,6 +123,8 @@ export class RigPreparation3d {
       if (!this.queue.some((q) => same(q, item))) this.queue.push(item)
     }
     this.queue = this.ordered(this.queue)
+    rigPrepStats.playersKnown = this.source.players?.().length ?? 0
+    rigPrepStats.playersPlanned = this.players().length
     this.advance()
   }
 
@@ -159,6 +172,9 @@ export class RigPreparation3d {
     this.running = true
     this.current = next
     this.queue.shift()
+    rigPrepStats.queued = this.queue.length
+    if (eager) rigPrepStats.eager++
+    else rigPrepStats.idle++
     const generation = this.generation
     const run = () => {
       const work = this.prepare(next, generation)
@@ -193,5 +209,6 @@ export class RigPreparation3d {
     let byFile = this.coats.get(xuid)
     if (!byFile) { byFile = new Map(); this.coats.set(xuid, byFile) }
     byFile.set(file, { coat, dress })
+    rigPrepStats.prepared++
   }
 }

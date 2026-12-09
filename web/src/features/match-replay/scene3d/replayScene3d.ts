@@ -1009,6 +1009,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       }
     })
     this.players = tracks.players.map((p) => ({ xuid: p.xuid, name: p.name }))
+    // A stored film's players arrive here (`addAvatars` is the live updates' path): without this
+    // the arms never had the players, and rc.4 still painted only the followed one (2026-12-08).
+    this.feedArms()
     const allPoints = tracks.players.flatMap((p) => tracks.allPoints(p.xuid))
     seg('origin', () => {
       // The map's structure alone: the layer is posed later (`attachLayer`), which re-measures the
