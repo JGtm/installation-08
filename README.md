@@ -1,14 +1,14 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-horizontal-dark.svg"><img alt="Hindsight" src="assets/brand/logo-horizontal-light.svg" width="420"></picture></p>
-<p align="center">Replay · Analysis · Simulation</p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-horizontal-tagline-dark.svg"><img alt="Hindsight: Replay, Analysis, Simulation" src="assets/brand/logo-horizontal-tagline-light.svg" width="480"></picture></p>
 
-Formerly Installation 08.
+**Halo Infinite's Theater, reborn outside the game, with everything turned up.**
 
-Rewatch your Halo Infinite matches in full 3D, on your own PC.
+Pick any recent match, yours or anyone else's, and Hindsight rebuilds it from your installed
+game: the real map, every Spartan in their own armor and coatings, their weapons, grenades and
+equipment, the kill feed, the HUD and the match's sounds. Watch it through anyone's eyes, over
+their shoulder, or from a free camera anywhere on the map, and export any moment to a video.
 
-Pick a recent match, and Hindsight rebuilds it: the real map from your installed game,
-every Spartan in their own armor and coatings, their weapons, grenades and equipment, the kill
-feed, the HUD, and the match's sounds. Then you can watch it from anyone's eyes, over their
-shoulder, or from a free camera anywhere on the map, and export the moment to a video.
+The matches stay yours. Hindsight keeps the ones you open on your PC, and you can share any of
+them as a single `.film` file.
 
 By Jordan Hewitt ([llampwall](https://github.com/llampwall)). Hindsight began as a 3D replay inside JGtm's [LevelUp](https://github.com/JGtm/LevelUp) and still uses his published decoding modules; see [Credits](#credits).
 

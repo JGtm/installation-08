@@ -11,6 +11,11 @@ The logo and app icon. Every file is paths only (no fonts), so it renders the sa
 | `logo-stacked.svg` | Mark above the wordmark, for dark grounds (the app's home screen). |
 | `logo-horizontal-dark.svg` | Mark beside the wordmark, for dark grounds. |
 | `logo-horizontal-light.svg` | Mark beside the wordmark, for light grounds. |
+| `logo-horizontal-tagline-dark.svg` | Horizontal logo with the tagline "Replay · Analysis · Simulation", for dark grounds (the README). |
+| `logo-horizontal-tagline-light.svg` | The same, for light grounds. |
+| `logo-horizontal-tagline-white.svg` | The same in one colour, white. |
+| `logo-horizontal-tagline-black.svg` | The same in one colour, black. |
+| `logo-stacked-tagline.svg` | Stacked logo with the tagline, for dark grounds. |
 | `app-icon.svg` | The app icon at 1024: the mark on a rounded dark tile. |
 
 The exe's icon (`assets/icon/hindsight.ico`) holds the designer's pixel-hinted renders at
