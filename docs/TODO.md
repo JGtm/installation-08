@@ -57,11 +57,19 @@ are in [PARITY.md](PARITY.md).
   shadow pass draws with no scene (no fog), so on a fogged map (Recharge's FogExp2) no twin was
   the shadow pass's program. CONFIRMED: depth programs in the app's cache came in fogged/unfogged
   pairs, and the dispenser grenade's unfogged mapped one linked in its first shadow draw at 0:23
-  (688 ms, `GetProgramiv` in the trace). Still open: the rest of the 0:21/0:23 freezes is a
-  590 ms frame with 0 ms blocking and the GPU busy, and a 1.6 s rAF script with no new program and
-  the GPU at 7% (first launch run). Neither is named yet: the next fresh-launch trace on a build
-  with the fog fix should start before ready, since the film plays from 0 as soon as the match is
-  ready.
+  (688 ms, `GetProgramiv` in the trace). On 0.2.2-dev.1 (the fix, three fresh launches): no late
+  link while shown in any of them, and late links during the load went from 33 (503 ms) to 25 (127 to
+  138 ms). Still open: two of the three launches froze at 0:21, film frame 648, the first frame drawn
+  after ready (0.6 to 0.7 s, then 1.7 to 2.4 s); the traced one did not. The third launch's trace
+  (60 s from before the open) has the cause: at ready the GPU process's main thread spent
+  1,353 ms in `RasterDecoderImpl::DoEndRasterCHROMIUM::Flush`, waiting on a Dawn worker task
+  (`DawnPlatformImpl::RunWorkerTask` 1,344 ms): a DOM raster building its pipeline. The page's WebGL
+  calls queue behind it: the 0.6 s rAF script blocked with the GPU idle, then the 2.4 s frame with
+  0 ms blocking. The freeze records 2 new elements (an svg and a div) at that moment: the HUD shown
+  when play starts. INFERRED that this is the 1:09/1:10 canvas and svg freezes too. Next: name the
+  element whose first paint builds the pipeline (`trace --deep` from before the open, or remove HUD
+  parts one at a time), then paint it once during the load, as `warmSightScreens` does for the 2D
+  sight canvases. Fix it at the load, never by hiding it.
 
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
