@@ -74,16 +74,15 @@ describe('addPickupOutline', () => {
     expect(goldHull.uniforms.uWeight.value).toBe(PICKUP_OUTLINE_STYLES.power.weight)
     expect(blueHull.uniforms.uWeight.value).toBe(PICKUP_OUTLINE_STYLES.standard.weight)
     expect(goldHull.uniforms.uViewport).toBe(blueHull.uniforms.uViewport)
-    // The style's color as a display color, no intensity: read as linear x intensity x opacity it
-    // clipped blue to white (2026-12-07).
+    // The resolve's C: the tag's linear color (no sRGB decode) times the style's intensity.
     const c = goldHull.uniforms.uColor.value as THREE.Color
-    const want = new THREE.Color().setRGB(0.6375969, 0.462077, 0.1878208, THREE.SRGBColorSpace)
-    expect(c.r).toBeCloseTo(want.r, 6)
-    expect(c.g).toBeCloseTo(want.g, 6)
-    expect(c.b).toBeCloseTo(want.b, 6)
+    expect(c.r).toBeCloseTo(0.6375969 * 1.2, 6)
+    expect(c.g).toBeCloseTo(0.462077 * 1.2, 6)
+    expect(c.b).toBeCloseTo(0.1878208 * 1.2, 6)
     const bc = blueHull.uniforms.uColor.value as THREE.Color
-    expect(Math.max(bc.r, bc.g, bc.b)).toBeLessThan(1)
-    expect(bc.b).toBeGreaterThan(bc.r * 2)
+    expect(bc.r).toBeCloseTo(0.2501583 * 1.5, 6)
+    expect(bc.g).toBeCloseTo(0.5711249 * 1.5, 6)
+    expect(bc.b).toBeCloseTo(0.8069523 * 1.5, 6)
   })
 
   it('draws one hull per ring, inner first, each marking what it draws', () => {
