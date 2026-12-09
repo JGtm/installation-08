@@ -6,7 +6,9 @@
  * one per pad kind, keyed by the Forge object type that places it: the equipment pad (`effe`
  * cf098056) and the grenade dispenser (`effe` 1c491e84, the same parts, its first event without
  * the delay), each played by the pad's Forge kit. Described here on the equipment pad's effect, its events in play
- * order and, per lens flare, its drawn reflections with their fx-* textures. The effect loops two
+ * order and, per lens flare, its reflections with their fx-* textures. No pad draws its lens flares
+ * (`PAD_FLARES`: their source is the pad's base, hidden by the pad's own top); the rest of this
+ * note describes how a flare is drawn when one is. The effect loops two
  * events one after the other (`activeEvents`): after a 0.5 s delay, event 0's flare for 0.5 s, then
  * event 1's bluer flare for 1 s; a flare shows only while its event plays. What the tags fix and
  * this draws:
@@ -202,19 +204,26 @@ export function parseWeaponPadGlows(doc: unknown): WeaponPadGlows | null {
 }
 
 /**
- * Whether the weapon pad draws its effect's lens flares. It does not: it draws the effect's two
- * light volumes (the upward cones, `efge` 2082950b in event 0 and c8f7b43c in event 1, each at its
- * own profile) only. CONFIRMED (`libtool tag fd507a55 -grep parts`): each event's lens part
- * (`lens` 53eb86ab, 07d3889e) sits 0.01 along the effect's location frame from its origin, the
- * location marker 54b94882 is on neither the pad's model (`libtool markers fca8a400`) nor the
- * device, so the origin is the pad's base, and each lens's occlusion box sits at that source
- * (offset distance 0, direction 0) and is depth-tested there. This layer's sight test cannot see
- * the pad's own model, so it drew the star at the pad's foot, pulled toward the camera by its
- * radius: the ball in front of and beneath the pad (Jordan, 2026-12-06: the game shows none).
- * INFERRED: the game's depth test hides the box under the pad's own top; not drawn until the pad
- * model takes part in the sight test.
+ * Whether a pad draws its effect's lens flares. No pad does: each draws its effect's light volumes
+ * (the upward cones) only. The rule holds for every pad glow this layer draws, because each pad
+ * effect places its lens parts at its origin under a location marker the pad's model lacks:
+ * - the weapon pads' `effe` fd507a55 (CONFIRMED, `libtool tag fd507a55 -grep parts`): each event's
+ *   lens part (`lens` 53eb86ab, 07d3889e) sits 0.01 along the location frame from the origin, and
+ *   the location marker 54b94882 is on neither the pad's model (`libtool markers fca8a400`) nor
+ *   the device;
+ * - the grenade dispenser's and blue equipment pad's `effe` 1c491e84 (CONFIRMED, `libtool tag
+ *   1c491e84`): event 0's `lens` c2f90227 and event 1's `lens` 37393001 at relative offset 0 under
+ *   location 54b94882, which is not a marker of the dispenser's model `mode` dc52d061 (`libtool
+ *   markers f6ff874b -name 54b94882`) nor of the equipment pad's `mode` ec6cf1a4 (`markers
+ *   58f5b4af -name 54b94882`).
+ * So the origin is the pad's base, and each lens's occlusion box sits at that source (offset
+ * distance 0, direction 0) and is depth-tested there. This layer's sight test cannot see the pad's
+ * own model, so it drew the star at the pad (the weapon pad's ball at its foot, Jordan 2026-12-06;
+ * the grenade dispenser's starburst once the flare drew at its full intensity, 10 for c2f90227's
+ * star, 2026-12-09: the game shows neither). INFERRED: the game's depth test hides the box under
+ * the pad's own top; not drawn until the pad model takes part in the sight test.
  */
-export const WEAPON_PAD_FLARES = false
+export const PAD_FLARES = false
 
 /**
  * One weapon pad the glow is drawn on: its source (three axes) and whether its weapon is Power
@@ -577,7 +586,7 @@ export class PadGlow3d {
       if (sources.length > 0) this.kinds.push({ data, sources, pads: indices })
     }
     this.sources = this.kinds.flatMap((k) => k.sources)
-    for (const [kind, k] of this.kinds.entries()) this.buildKind(kind, k, WEAPON_PAD_FLARES)
+    for (const [kind, k] of this.kinds.entries()) this.buildKind(kind, k)
     // Made at load, before the warm-up: hidden until its pad's weapon is spawned, never linked late.
     for (const v of this.volumes) v.mesh.visible = false
     return this.drawn.length > 0 || this.volumes.length > 0 ? this.root : null
@@ -717,7 +726,7 @@ export class PadGlow3d {
     if (late) this.root.visible = linkThenShow(this.root, () => { this.root.visible = true }, false, 'pad-glow')
   }
 
-  private buildKind(kind: number, { data, sources, pads }: Kind, flares = true): void {
+  private buildKind(kind: number, { data, sources, pads }: Kind, flares = PAD_FLARES): void {
     // The cone's generators are created by their events and kept through the loop (an inference:
     // the game shows the cone steadily), so they are drawn whatever event plays.
     for (const [s, source] of sources.entries()) {
