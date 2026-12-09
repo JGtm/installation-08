@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+### Loading and performance
+
+- Switching the followed player in first person no longer freezes while the new player's arms
+  and weapon compile: the switch shows copies prepared at load until the new paint is ready.
+- With Diagnostics on, the first-draw watch no longer adds freezes of up to 1.5 s.
+
 ## 0.2.0
 
 This release replaces most of the viewer's guessed and hand-tuned look and feel with the
