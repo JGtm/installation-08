@@ -411,6 +411,7 @@ export const EN_TEXT = {
   exportEtaFmt: (clock) => `about ${clock} remaining`,
   exportDoneFmt: (filename) => `File ready: ${filename}`,
   exportSaveVideo: 'Save video',
+  exportSavedFmt: (filename) => `Saved to Downloads: ${filename}`,
   exportMutedFallback: 'MUTED clip: this browser refused the audio track.',
   exportFpsFallbackFmt: (fps) => `${fps} fps clip: this browser cannot encode 60 fps at this size.`,
   exportTrackMix: 'Full mix',

@@ -40,6 +40,7 @@
   camera holds its place and keeps looking at the death spot.
 - Render video opens on a short clip, 5 s either side of the playhead (or the open camera
   script's shot) instead of the whole film, and each bound has -1s and +1s nudges.
+- After "Save video", the export dialog says where the clip went: "Saved to Downloads: <name>".
 
 ## 0.2.1
 

@@ -472,6 +472,14 @@ describe('ReplayExportDialog — the computation phases', () => {
     expect(exporter.saveDone).toHaveBeenCalled()
   })
 
+  it('once saved, says where the file went: the downloads folder, with its name', async () => {
+    const user = userEvent.setup()
+    setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })
+    expect(screen.queryByText(/Saved to Downloads/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save video' }))
+    expect(screen.getByText('Saved to Downloads: replay-m-0m00s-5m00s.mp4')).toBeInTheDocument()
+  })
+
   it('closing WITHOUT saving releases the clip: `discardDone` is called', async () => {
     const user = userEvent.setup()
     const { exporter, onClose } = setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })

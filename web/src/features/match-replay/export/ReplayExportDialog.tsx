@@ -514,8 +514,16 @@ function ExportProgress({ exporter, locale }: { exporter: ReplayExport; locale: 
  * does not close: the user can still re-read the name, or ask for another one.
  */
 function ExportDone({ exporter, t, onClose }: { exporter: ReplayExport; t: ReplayText; onClose: () => void }) {
+  // Once saved, the dialog says where: the clip is a download, so it lands in the downloads
+  // folder (the app has no route to reveal a file, so the text is all there is).
+  const [saved, setSaved] = useState(false)
   return (
     <div className="mt-3">
+      {saved && (
+        <p role="status" className="mb-2 break-all text-[12.5px] text-foreground">
+          {t.exportSavedFmt(exporter.state.filename ?? '')}
+        </p>
+      )}
       <div className="flex items-center justify-end gap-2">
         <button
           type="button"
@@ -529,7 +537,10 @@ function ExportDone({ exporter, t, onClose }: { exporter: ReplayExport; t: Repla
         </button>
         <button
           type="button"
-          onClick={exporter.saveDone}
+          onClick={() => {
+            exporter.saveDone()
+            setSaved(true)
+          }}
           className="h-8 cursor-pointer rounded-full bg-primary px-4 text-[12.5px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
         >
           {t.exportSaveVideo}

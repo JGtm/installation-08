@@ -986,6 +986,11 @@ export interface ReplayText {
   exportDoneFmt: (filename: string) => string
   /** The button that delivers the clip: it starts from a click, not from code. */
   exportSaveVideo: string
+  /**
+   * "Saved to Downloads: replay-....mp4" — said once "Save video" is clicked: the clip is a
+   * download, so it lands in the downloads folder, and nothing else says where.
+   */
+  exportSavedFmt: (filename: string) => string
   /** Sound was requested, the browser refused it: the clip is silent, and we SAY SO. */
   exportMutedFallback: string
   /** A 3D clip meant for 60 fps that the browser could only encode at `fps`: said, never silent. */
