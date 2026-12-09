@@ -2,6 +2,8 @@
 
 ## 0.2.2
 
+- Export film opens its save window again: the window was closed by the app before it showed, so
+  every export failed with "file dialog: Show 0x..." since 0.2.0.
 - The match list ends with "Load older matches" (Up/Down and Enter or a click), for your own
   matches and a searched gamertag's, so older matches load without a map or mode filter.
 
