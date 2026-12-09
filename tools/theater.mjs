@@ -1116,8 +1116,8 @@ switch (cmd) {
       done()
     }
     if (rest[0] === 'textures') {
-      // Every live texture's CPU level bytes (mipmaps' and image data), totaled by kind and by whether
-      // it carries a GLB byte range (`texelRelease3d` TEXEL_SOURCE): which textures hold the CPU copies.
+      // Every live texture's CPU level bytes (mipmaps' and image data), totaled by kind, each
+      // array once (clones share their levels): which textures hold the CPU copies.
       await send('HeapProfiler.enable')
       await send('HeapProfiler.collectGarbage', {}, 120000)
       const id = (await send('Runtime.evaluate', { expression: 'Object.prototype', objectGroup: 'it3d-heap' })).result?.result?.objectId
@@ -1133,7 +1133,7 @@ switch (cmd) {
             for (const m of (x.mipmaps || [])) { const d = m && m.data; if (d && d.byteLength) { if (seen.has(d)) shared += d.byteLength; else { seen.add(d); b += d.byteLength } } }
             const d = x.image && x.image.data; if (d && d.byteLength) { if (seen.has(d)) shared += d.byteLength; else { seen.add(d); b += d.byteLength } }
           } catch {}
-          const kind = (x.isCompressedArrayTexture ? 'CompressedArray' : x.isDataArrayTexture ? 'DataArray' : x.isCompressedTexture ? 'Compressed' : x.isDataTexture ? 'Data' : x.isCubeTexture ? 'Cube' : 'Texture') + (x.userData && x.userData.it3dTexelSource ? ' +src' : '')
+          const kind = (x.isCompressedArrayTexture ? 'CompressedArray' : x.isDataArrayTexture ? 'DataArray' : x.isCompressedTexture ? 'Compressed' : x.isDataTexture ? 'Data' : x.isCubeTexture ? 'Cube' : 'Texture')
           const e = by[kind] || (by[kind] = { n: 0, mb: 0, sharedMb: 0 }); e.n++; e.mb += b / 1048576; e.sharedMb += shared / 1048576
         }
         return by
