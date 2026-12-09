@@ -14,6 +14,7 @@
  */
 import * as THREE from 'three'
 
+import { releaseIndexAfterUpload } from './indexRelease3d'
 import { isMergedMaterial } from './layeredArrays3d'
 import type { LayeredMerge, MergeStats } from './layeredMerge3d'
 import { concatIndices } from './layeredPlan3d'
@@ -79,6 +80,7 @@ function drawOnce(group: readonly Drawn[], tighten: (g: THREE.BufferGeometry) =>
   const parts = group.map((d) => d.index)
   geometry.setIndex(new THREE.BufferAttribute(concatIndices(parts, first.geometry.getAttribute('position').count), 1))
   tighten(geometry)
+  releaseIndexAfterUpload(geometry)
   const mesh = new THREE.Mesh(geometry, group[0].material)
   mesh.name = MERGED_MAP_NAME
   mesh.position.copy(first.position)

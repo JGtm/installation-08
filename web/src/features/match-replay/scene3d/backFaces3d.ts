@@ -18,6 +18,7 @@
 import * as THREE from 'three'
 
 import { batchedSibling } from './depthPrepass3d'
+import { releaseIndexAfterUpload } from './indexRelease3d'
 import { concatIndices } from './layeredPlan3d'
 
 /** The back of a wall or slab, seen only where the map has a gap (linear RGB, not a UI color). */
@@ -104,6 +105,7 @@ function backGeometry(group: readonly THREE.Mesh[], shared: Map<string, THREE.Bu
     geometry.setAttribute('position', position)
     geometry.setIndex(new THREE.BufferAttribute(concatIndices(indices.map((i) => i.array), position.count), 1))
     tighten(geometry)
+    releaseIndexAfterUpload(geometry)
     shared.set(key, geometry)
   }
   return geometry

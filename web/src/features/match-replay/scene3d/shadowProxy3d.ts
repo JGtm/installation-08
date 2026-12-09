@@ -17,6 +17,8 @@
  */
 import * as THREE from 'three'
 
+import { releaseIndexAfterUpload } from './indexRelease3d'
+
 /** The layer of the shadow meshes; the sun's shadow camera enables it (`lighting`). */
 export const SHADOW_PROXY_LAYER = 1
 
@@ -82,6 +84,7 @@ export function buildShadowProxies(root: THREE.Object3D, meshes: readonly THREE.
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', group[0].geometry.getAttribute('position'))
     geometry.setIndex(new THREE.BufferAttribute(index, 1))
+    releaseIndexAfterUpload(geometry)
     // `shadowSide` fixes the face drawn in the shadow pass: the same as the original surfaces'.
     const material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: shadowSideOf(group[0].material) })
     const proxy = new THREE.Mesh(geometry, material)
