@@ -136,8 +136,9 @@ engineering backlog; this page keeps only the user-visible parts of it.
   usually around the first grenade explosions (on Live Fire, around 0:21 to 0:30). Played again,
   the same stretch is smooth. One cause is fixed for the next release: on maps with fog, the
   shaders that draw shadows were prepared ahead with fog switched on, so the real ones were still
-  built during play. The rest happens as the HUD first appears when play starts: the graphics
-  process prepares how to draw a new part of the page and the view waits for it.
+  built during play, and the HUD is now drawn once while the match loads. What remains is shorter
+  and comes when a kind of map marker first appears (the hill's marker, the first enemy pings):
+  the graphics process prepares how to draw it and the view waits for it.
 - The 2D map view is one fixed picture of the whole map, cut over its highest walked floor:
   interiors under a walked roof are hidden (players there show as markers over the roof).
   It leaves out foliage, coarse decor, decals and every see-through surface (glass
