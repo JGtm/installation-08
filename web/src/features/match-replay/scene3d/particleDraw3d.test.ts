@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { clearLateCompiler, setLateCompiler } from './compileReady3d'
+import { sharedWaterSnapshot } from './water3d'
 
 import {
   blackWhiteOf,
@@ -163,6 +164,14 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     const m = materialOf(plasma, files, 'facing')
     expect(m?.defines.PLASMA_SHADER).toBe('')
     expect(m?.uniforms.uPlasmaNoiseBLayers.value).toBe(3)
+    // No depth fade range: no scene depth read (the threshold's fade is 0, 7094f70e 172bcccb L800).
+    expect(m?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
+    // The Oddball crackle 00407324: range 0.1, read against the shared scene snapshot.
+    plasma.render.constants = { DepthFadeRange: [0.1], DepthFadeExponent: [1], plasmaValueMultiplier: [1] }
+    const faded = materialOf(plasma, files, 'facing')
+    expect(faded?.defines.PLASMA_DEPTH_FADE).toBe('')
+    expect(faded?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 9), 0, 1, 1])
+    expect(faded?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
   })
 })
 

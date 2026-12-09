@@ -38,6 +38,7 @@ import { linkThenShow, warmDrawn } from './compileReady3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { markLive } from './liveUpload3d'
 import { shieldExposure } from './shieldGenerator3d'
+import { makeWaterProbe, sharedWaterSnapshot } from './water3d'
 import {
   APPEARANCE_DOUBLE_SIDED,
   APPEARANCE_EDGE_FADE,
@@ -407,6 +408,31 @@ uniform float uExposure;
 uniform sampler2D uPlasmaNoiseB;
 uniform float uPlasmaNoiseBLayers;
 uniform float uPlasmaNoiseBFrames;
+// The plasma threshold (7094f70e 172bcccb L760-800, L860-885; infinite-library
+// oddball-effect-chain.md 13.1): value = sat((1 - fade x COLOR0.a x alphaMap) x plasmaValueMultiplier
+// + |noiseA - noiseB|), the palette read at U = value. fade = sat((sceneDepth - particleDepth) /
+// DepthFadeRange) (inverted by DepthFadeInvert) ^ DepthFadeExponent, in view-depth world units, 0 when
+// the material's depth fade is off. uPlasmaFade: x DepthFadeRange, y DepthFadeInvert, z
+// DepthFadeExponent, w plasmaValueMultiplier. The scene depth is the snapshot water3d takes after the
+// opaque pass (uWaterDepth, uWaterSnap, uWaterCam: near, far, ortho); without one this render, fade
+// is 1 (no surface known behind: the crackle as drawn away from geometry).
+uniform vec4 uPlasmaFade;
+#ifdef PLASMA_DEPTH_FADE
+uniform sampler2D uWaterDepth;
+uniform float uWaterSnap;
+uniform vec3 uWaterCam;
+float plasmaViewDepth(float z) {
+  float n = uWaterCam.x, f = uWaterCam.y;
+  return uWaterCam.z > 0.5 ? n + z * (f - n) : (n * f) / (f - z * (f - n));
+}
+float plasmaDepthFade() {
+  if (uWaterSnap < 0.5) return 1.0;
+  float scene = plasmaViewDepth(texelFetch(uWaterDepth, ivec2(gl_FragCoord.xy), 0).r);
+  float t = (scene - plasmaViewDepth(gl_FragCoord.z)) / max(uPlasmaFade.x, 1e-6);
+  if (uPlasmaFade.y > 0.5) t = 1.0 - t;
+  return pow(clamp(t, 0.0, 1.0), max(uPlasmaFade.z, 1e-4));
+}
+#endif
 #endif
 // SELFPALETTE_SHADER (eba5df59): alpha is the base's clamped red times vertex alpha, and the palette
 // is read at that value on both axes through its own transform (listing f2b501c9 840, 846-859, 864;
@@ -641,7 +667,7 @@ void main() {
   float paletteIndex = uFlags.x > 0.5 ? 1.0 - base4.r : base4.r;
 #ifdef PLASMA_SHADER
   vec4 noiseB4 = layerAt(uPlasmaNoiseB, uPlasmaNoiseBLayers, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uPlasmaNoiseBFrames));
-  paletteIndex = abs(base4.r - noiseB4.r);
+  float plasmaDiff = abs(base4.r - noiseB4.r);
 #endif
   float alpha;
   if (uHasTex.x > 0.5) {
@@ -659,6 +685,14 @@ void main() {
   } else {
     alpha = base4.a;
   }
+#ifdef PLASMA_SHADER
+#ifdef PLASMA_DEPTH_FADE
+  float plasmaFade = plasmaDepthFade();
+#else
+  float plasmaFade = 0.0;
+#endif
+  paletteIndex = clamp((1.0 - plasmaFade * vColor.a * alpha) * uPlasmaFade.w + plasmaDiff, 0.0, 1.0);
+#endif
 #ifdef HEAT_SHADER
   // The heat map is read on ONE layer of its sheet, floor(fract(frame) * heatMap_texture_frameCount),
   // its own frame count (the Library's pixel program tracer, bf4bc711 line 1041, 7e5acef). Sampling
@@ -1180,6 +1214,14 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uPlasmaNoiseB = { value: files.texture(plasmaNoiseB.file, plasmaNoiseB.srgb) }
     uniforms.uPlasmaNoiseBLayers = { value: Math.max(1, plasmaNoiseB.layers) }
     uniforms.uPlasmaNoiseBFrames = { value: Math.max(1, num(c, 'plasmaNoiseTextureB_texture_frameCount', 0, 1)) }
+    uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), num(c, 'plasmaValueMultiplier', 0, 1)) }
+    if (plasmaDepthFades(c)) {
+      // The shared scene snapshot's uniform objects: every reader sees this render's copy.
+      const snap = sharedWaterSnapshot().uniforms
+      uniforms.uWaterDepth = snap.uWaterDepth
+      uniforms.uWaterSnap = snap.uWaterSnap
+      uniforms.uWaterCam = snap.uWaterCam
+    }
   }
   if (dist) {
     uniforms.uDist = { value: files.texture(dist.file, dist.srgb) }
@@ -1243,6 +1285,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   if (tint) defines.TINT_SHADER = ''
   if (radial) defines.RADIAL_SHADER = ''
   if (plasmaNoiseB) defines.PLASMA_SHADER = ''
+  if (plasmaNoiseB && plasmaDepthFades(c)) defines.PLASMA_DEPTH_FADE = ''
   const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -1267,6 +1310,17 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     }
   }
   return material
+}
+
+/**
+ * plasmaDepthFades: a plasma material (7094f70e) fades into its threshold against the scene depth
+ * (PLASMA_DEPTH_FADE): its DepthFadeRange is above 0. INFERRED that the engine's
+ * cbParticleCachedConstants.depthFadeEnabled is set exactly then (a range of 0 would divide by 0;
+ * infinite-library oddball-effect-chain.md 13.1). The pools that draw one keep the scene snapshot
+ * (`water3d.makeWaterProbe`) taken each render.
+ */
+export function plasmaDepthFades(c: Record<string, number[]>): boolean {
+  return num(c, 'DepthFadeRange') > 0
 }
 
 /**
@@ -1417,6 +1471,8 @@ export class ParticlePools {
   private readonly light: ParticleLight | null
   private readonly styleTenYZ: boolean
   private readonly meshAxisScale: MeshAxisRule
+  /** The scene snapshot's probe, made with the first depth-faded plasma pool (`plasmaDepthFades`). */
+  private snapshotProbe: THREE.Mesh | null = null
 
   /**
    * `light`: the scene's sun and probes, for the lit program (without it, lit pools draw unlit by the
@@ -1522,6 +1578,13 @@ export class ParticlePools {
     this.root.add(pool.mesh)
     this.pools.set(id, pool)
     warmDrawn.add(pool.mesh)
+    // A plasma pool that fades against the scene depth reads the shared scene snapshot; its probe
+    // (one per pools root) takes it after the opaque pass of every render (water3d).
+    if (material.defines.PLASMA_DEPTH_FADE === '' && !this.snapshotProbe) {
+      this.snapshotProbe = makeWaterProbe()
+      this.snapshotProbe.name = `${this.prefix}:depth-snapshot-probe`
+      this.root.add(this.snapshotProbe)
+    }
     // A lit pool draws with the probe `end` binds (`litEnv`, its cube-UV defines from the probe's
     // size): bind one now, so the compile below builds that program and not the probe-less one (a
     // grenade's lit pool linked its probe program inside a draw for 2 s after ready, Empyrean
@@ -1634,5 +1697,9 @@ export class ParticlePools {
     }
     this.pools.clear()
     this.quad.dispose()
+    // Its geometry's dispose releases its hold on the shared snapshot (makeWaterProbe).
+    this.snapshotProbe?.removeFromParent()
+    this.snapshotProbe?.geometry.dispose()
+    this.snapshotProbe = null
   }
 }
