@@ -18,17 +18,22 @@ const LEDGER: LedgerEvent[] = [
   ev('d1', 'detonation', 5000, { type: 'plasma', actor: A, pos: { x: 1, y: 2, z: 3, from: 'event' } }),
   ev('d2', 'detonation', 9000, { type: 'frag', actor: B }),
   ev('k1', 'kill', 7000, { weapon: 'hinf_br75', actor: A, target: B }),
+  ev('b1', 'ballPickup', 11000, { actor: A }),
+  ev('b2', 'ballPickup', 12000, { actor: B }),
+  ev('b3', 'ballPickup', 13000, { actor: { slot: 7, gamertag: 'Bot' } }),
+  ev('s1', 'score', 14000, { actor: { team: 0 } }),
+  ev('n1', 'knockback', 15000, { actor: B, target: A }),
 ]
 
 const kill = { xuid: 'a', victimXuid: 'b', victimGamertag: 'Bravo', replayMs: 7000, weaponLabel: 'BR75', medals: [] }
 const medal = { ms: 7100, xuid: 'a', name: 'Ace' }
 
-function hook() {
+function hook(player: string | null = 'a') {
   return renderHook(() =>
     useTimelineMarks({
       matchId: 'm1',
       doc: testReplayDoc(),
-      player: 'a',
+      player,
       kills: [kill as never],
       medals: [medal],
       nameOfXuid: (xuid: string) => (xuid === 'a' ? 'Alpha' : 'Bravo'),
@@ -69,17 +74,39 @@ describe('useTimelineMarks', () => {
   it('checks a ledger kind, draws its events, and narrows to one type', async () => {
     const { result } = hook()
     await act(async () => {})
-    expect(result.current.groups.map((g) => g.kind)).toEqual(['kill', 'detonation'])
+    expect(result.current.groups.map((g) => g.kind)).toEqual(['kill', 'detonation', 'knockback', 'score', 'ballPickup'])
     act(() => result.current.toggleLedger('detonation'))
     expect(result.current.ledgerOn('detonation')).toBe(true)
-    // Both detonations join the player's kill, in time order.
-    expect(result.current.events.map((e) => e.ms)).toEqual([5000, 7000, 9000])
+    // The selected player's detonation joins his kill, in time order; the other player's does not.
+    expect(result.current.events.map((e) => e.ms)).toEqual([5000, 7000])
     act(() => result.current.setLedgerType('detonation', 'frag'))
-    expect(result.current.events.map((e) => e.ms)).toEqual([7000, 9000])
+    expect(result.current.events.map((e) => e.ms)).toEqual([7000])
     expect(JSON.parse(window.localStorage.getItem('it3d.timelineMarks')!)).toEqual({
       player: ['kill', 'death'],
       ledger: { detonation: { type: 'frag' } },
     })
+  })
+
+  it('with a player selected, an objective kind draws his events only; with nobody, everyone\'s', async () => {
+    window.localStorage.setItem('it3d.timelineMarks', JSON.stringify({ player: [], ledger: { ballPickup: { type: '' } } }))
+    const one = hook('a')
+    await act(async () => {})
+    expect(one.result.current.events.map((e) => e.ms)).toEqual([11000])
+    const all = hook(null)
+    await act(async () => {})
+    expect(all.result.current.events.map((e) => e.ms)).toEqual([11000, 12000, 13000])
+  })
+
+  it('keeps the match\'s own events (no player in them) and counts a pushed player, not a kill\'s victim', async () => {
+    window.localStorage.setItem('it3d.timelineMarks', JSON.stringify({ player: [], ledger: { score: { type: '' }, knockback: { type: '' }, kill: { type: '' } } }))
+    const asA = hook('a')
+    await act(async () => {})
+    // A's own kill, the team's score tick, and the push A took.
+    expect(asA.result.current.events.map((e) => e.ms)).toEqual([7000, 14000, 15000])
+    const asB = hook('b')
+    await act(async () => {})
+    // B was the kill's victim (his side is the death kind): only the score tick and the push he made.
+    expect(asB.result.current.events.map((e) => e.ms)).toEqual([14000, 15000])
   })
 
   it('ignores the old event finder\'s key entirely', async () => {

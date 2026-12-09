@@ -2,7 +2,8 @@
 /**
  * useTimelineMarks — the timeline's marks filter: which kinds the scrub bar draws. Two sets at
  * once: the selected player's own kinds (kills, deaths, medals) and the match's ledger kinds
- * (every kind from `eventFinder.finderGroups`, a checked one optionally narrowed to a type).
+ * (every kind from `eventFinder.finderGroups`, a checked one optionally narrowed to a type; with a
+ * player selected, only that player's events of it and the match's own, `eventFinder.ofPlayer`).
  * The default is the player's kills and deaths only.
  *
  * The selection is remembered in this browser under its own key, `it3d.timelineMarks`. The old
@@ -17,7 +18,7 @@ import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import { displayPlayerName } from '../lib/players/displayName'
 import { frameToMs } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
-import { finderEvents, finderGroups, queryWords, searchEvents, type FinderGroup } from './eventFinder'
+import { finderEvents, finderGroups, ofPlayer, queryWords, searchEvents, type FinderGroup } from './eventFinder'
 import { playerEvents, type PlayerEvent, type ScrubMedal } from './scrubMarks'
 
 /** The selection's own key; the old finder's keys are read neither here nor anywhere. */
@@ -190,11 +191,14 @@ export function useTimelineMarks(p: {
     const own = player
       ? playerEvents(player, kills, medals, nameOf).filter((e) => stored.player.includes(e.kind as PlayerMarkKind))
       : []
+    // A checked kind draws the selected player's events only (and the match's own, no player in
+    // them); with nobody selected, everyone's (`ofPlayer`).
+    const mine = player ? ledger.filter((e) => ofPlayer(e, player)) : ledger
     const match: PlayerEvent[] = []
     for (const g of groups) {
       const entry = stored.ledger[g.kind]
       if (!entry) continue
-      match.push(...finderEvents(ledger, { key: g.kind, kind: g.kind, label: g.label, count: g.choices[0].count, ...(entry.type ? { type: entry.type } : {}) }, nameOf))
+      match.push(...finderEvents(mine, { key: g.kind, kind: g.kind, label: g.label, count: g.choices[0].count, ...(entry.type ? { type: entry.type } : {}) }, nameOf))
     }
     return [...own, ...match].sort((a, b) => a.ms - b.ms)
   }, [searchActive, searchMatches, player, kills, medals, nameOf, stored, groups, ledger])

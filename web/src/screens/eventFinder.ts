@@ -212,6 +212,33 @@ export function finderEvents(
   return out.sort((a, b) => a.ms - b.ms)
 }
 
+/**
+ * The kinds whose target's side is its own kind: a kill's victim has the `death` event (its actor),
+ * so a kill is the player's only as its killer. Every other kind's target (a repulsor's pushed
+ * player) counts as the player's own moment.
+ */
+const TARGET_SIDE_ELSEWHERE = new Set(['kill'])
+
+/** Whether a ledger person is a player (a gamertag, xuid or slot), not a team or nobody. */
+function isPlayer(p: LedgerEvent['actor']): boolean {
+  return !!p && (!!p.xuid || !!p.gamertag || p.slot !== undefined)
+}
+
+/**
+ * ofPlayer: whether a ledger event shows on the bar while `xuid` is the selected player. One rule
+ * for every kind: an event no player is in (a team's score tick or zone capture, a flag back
+ * home, a zone turning active, a vehicle spawn, a mode event with no actor) is the match's and
+ * always shows; an event with a player in it shows only when the selected player is its actor,
+ * or its target where the target's side has no kind of its own (`TARGET_SIDE_ELSEWHERE`). With
+ * nobody selected (null) every event shows.
+ */
+export function ofPlayer(e: LedgerEvent, xuid: string | null): boolean {
+  if (!xuid) return true
+  const target = TARGET_SIDE_ELSEWHERE.has(e.kind) ? undefined : e.target
+  if (!isPlayer(e.actor) && !isPlayer(e.target)) return true
+  return e.actor?.xuid === xuid || target?.xuid === xuid
+}
+
 /** How far (ms) the ledger's event may sit from the kill feed's: a death is logged ~50 ms before its kill. */
 export const MATCH_SLACK_MS = 250
 
