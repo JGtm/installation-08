@@ -8,6 +8,8 @@
   matches and a searched gamertag's, so older matches load without a map or mode filter.
 - The home screen's credits sit under the main menu at every window size and no longer draw over
   the Match storage tile.
+- A film export or import that fails says what happened in a plain sentence instead of a raw
+  system error; the details go to the log.
 
 ## 0.2.1
 
