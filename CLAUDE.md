@@ -60,6 +60,8 @@ brief says so. A lookup libtool lacks becomes a new verb in the Library's `cmd/l
 
 ## Driving the app: read its state, never wait blind
 
+**Test on arena matches only (Jordan, 2026-12-09).** Every check, look, walkthrough and readycheck uses an arena (4v4) match: Live Fire, Recharge, Aquarius, Streets, Solitude and the like. Never Big Team Battle: it is still buggy and loads slower. Every brief that touches the app says so.
+
 Load the `theater` skill (a user-level skill, not in this repo) before any work that looks at the app. Everything goes through `node tools/theater.mjs`: never write your own CDP script, seek helper or wait loop; extend the tool instead. To look at an event: `node tools/theater.mjs events <matchId> kind=detonation type=frag` lists them with ids, and `node tools/theater.mjs clip <matchId> <eventId> <outDir>` frames it (the camera rides the event's object, a grenade from the thrower's hand to the blast) and writes a sheet, full-size frames and an mp4. Never follow a player or seek by hand to find an event.
 
 - Open a match in the running app with `node tools/open-match.mjs <matchId>` (CDP 9333). Never write your own wait loop. It navigates a page that is anywhere else at once, answers the quality choice, prints each stage, and exits as soon as the match is ready (0), errors (2), stalls (3) or times out (4); no app on the port is 5, at once.
