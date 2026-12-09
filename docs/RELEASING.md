@@ -9,7 +9,7 @@ How a public release is made. One branch, one exe, one channel.
 | Exe | `dist\hindsight.exe` |
 | Version | `MAJOR.MINOR.PATCH`, tag `vMAJOR.MINOR.PATCH`; candidates are `-rc.N` |
 | Update channel | GitHub release assets (see below) |
-| Who says go | Jordan, explicitly, each time. No agent pushes to `origin`, tags, publishes a release or posts anywhere without it. |
+| Who says go | Jordan, explicitly, for each tag, release and post. Merging finished work to `main` (and pushing it) needs no yes. |
 
 ## Steps
 
@@ -38,7 +38,7 @@ How a public release is made. One branch, one exe, one channel.
    is a GUI-subsystem build: its printed output (including the "wrote channel.json" line) is not
    visible from an agent's hidden-console shell, so check `channel.json` itself rather than the
    console text.
-5. **Tag and push** (after Jordan's go): `git tag v<version>`, `git push origin main v<version>`.
+5. **Tag** (after Jordan's go): `git tag v<version>`, `git push origin v<version>`.
 6. **GitHub release** `v<version>`, titled `Hindsight <version>`, with four assets:
    `hindsight-<version>-windows-amd64.zip`, `SHA256SUMS.txt`, `hindsight.exe`, `channel.json`.
    Marking it the latest release is what publishes the update: installed copies read

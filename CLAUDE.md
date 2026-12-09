@@ -12,7 +12,12 @@ Before searching for files with Glob/Grep, check docs/sys/lookup.json — a conc
 
 Jordan's test build is `dist\hindsight.exe` (gitignored), built from `main` (remote `origin`) and replaced in place by each build. If the app is running, move the old file aside to `hindsight.exe~` first. Builds from before the Hindsight rename (2026-12-05) are `installation-08.exe`; `theater.mjs install` closes either name. No zips, no per-version folders, no `.old` copies, and never `P:\documents\levelup-3d`.
 
-How a release is made is in `docs/RELEASING.md`. Nothing is pushed to `origin`, tagged, released or published to the update channel without Jordan's explicit yes.
+## Branches
+
+- All general work starts from `origin/main` and merges back to `main` as real commits (no squashes). A private downstream branch merges `main`; nothing goes the other way.
+- Finished, checked work is pushed to `origin` without asking (Jordan, 2026-12-08).
+- Tags, GitHub releases, the update channel and any public post need Jordan's explicit yes. The procedure is in `docs/RELEASING.md`.
+- Before any push to `origin`, check `git log origin/main..HEAD --stat` and the messages for anything private: private feature names, partner or tester names, other players' gamertags, and local paths outside the repo.
 
 ## Visual changes: live first, merge only what was seen
 
