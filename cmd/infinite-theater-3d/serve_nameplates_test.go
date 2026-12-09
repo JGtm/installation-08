@@ -157,4 +157,8 @@ func TestMatchNameplates(t *testing.T) {
 	if rec := get(t, h, "/api/nameplates/33333333/00000005/card?stem=../x", nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad stem: %d", rec.Code)
 	}
+	// A stem with capitals is a real one ("3626999-SpartanEmblem") and must not be refused.
+	if rec := get(t, h, "/api/nameplates/33333333/00000005/card?stem=3626999-SpartanEmblem", nil); rec.Code == http.StatusBadRequest {
+		t.Fatalf("mixed-case stem refused: %d", rec.Code)
+	}
 }

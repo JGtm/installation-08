@@ -345,13 +345,14 @@ func parseHex8(v string) (uint32, bool) {
 	return uint32(n), err == nil
 }
 
-// stemValid accepts an emblem stem: lowercase letters, digits, '-' and '_' only.
+// stemValid accepts an emblem stem: letters, digits, '-' and '_' only. Stems come in both cases
+// ("104-001-esports-c9-em-21365e7a", "3626999-SpartanEmblem").
 func stemValid(s string) bool {
 	if s == "" || len(s) > 128 {
 		return false
 	}
 	for _, c := range s {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
 			return false
 		}
 	}
