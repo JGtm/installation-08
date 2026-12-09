@@ -41,6 +41,7 @@ func TestReadReturnsOnlyMappedKeys(t *testing.T) {
 		"friendly_ui_color":             3,
 		"event_feed_background_mode":    1,
 		"event_feed_background_opacity": 50,
+		"navpoint_opacity":              70,
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Read = %+v, want %+v", got, want)

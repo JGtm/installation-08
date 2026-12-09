@@ -17,6 +17,7 @@
  */
 import { FEED_BACKGROUND_MODE_KEY, FEED_BACKGROUND_MODES, FEED_BACKGROUND_OPACITY_KEY } from '../model/feedBackground'
 import { HUD_OPACITY_KEY } from '../model/hudOpacity'
+import { NAVPOINT_OPACITY_KEY } from '../model/navpointOpacity'
 import { SCREEN_EFFECTS_EXPOSURE_KEY, SCREEN_EFFECTS_KEY } from '../model/screenEffects'
 import { RETICLE_OUTLINE_OPACITY_KEY, RETICLE_OUTLINE_THICKNESS_KEY } from '../model/reticleOutline'
 import { SHARPENING_KEY } from '../scene3d/cas3d'
@@ -51,6 +52,8 @@ export const HALO_MAPPINGS: readonly HaloMapping[] = [
   // The reticle outline (track R's settings): the game's units, so the integers go as they are.
   { halo: 'reticle_outline_thickness', key: RETICLE_OUTLINE_THICKNESS_KEY, convert: asNumber },
   { halo: 'reticle_outline_opacity', key: RETICLE_OUTLINE_OPACITY_KEY, convert: asNumber },
+  // HUD Marker Opacity (MP file), the game's own 0..100 (`navpointOpacity`).
+  { halo: 'navpoint_opacity', key: NAVPOINT_OPACITY_KEY, convert: asNumber },
   // The screen effect settings (`screenEffects`), in the game's own 0..100.
   { halo: 'spec_control_screen_effects', key: SCREEN_EFFECTS_KEY, convert: asNumber },
   { halo: 'spec_control_exposure', key: SCREEN_EFFECTS_EXPOSURE_KEY, convert: asNumber },

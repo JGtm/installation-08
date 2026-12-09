@@ -22,6 +22,8 @@ import { useReplay3dSharpening } from './useReplay3dSharpening'
 import { SHARPENING_KEY, SHARPENING_MAX, SHARPENING_MIN, SHARPENING_STEP } from '../scene3d/cas3d'
 import { HUD_OPACITY_KEY, HUD_OPACITY_MAX, HUD_OPACITY_MIN, HUD_OPACITY_STEP } from '../model/hudOpacity'
 import { useReplay3dHudOpacity } from './useReplay3dHudOpacity'
+import { NAVPOINT_OPACITY_KEY, NAVPOINT_OPACITY_MAX, NAVPOINT_OPACITY_MIN, NAVPOINT_OPACITY_STEP, navpointOpacityLabel } from '../model/navpointOpacity'
+import { useReplay3dNavpointOpacity } from './useReplay3dNavpointOpacity'
 import { RETICLE_OUTLINE_OPACITY_KEY, RETICLE_OUTLINE_THICKNESS_KEY, RETICLE_OUTLINE_OPACITY_MAX, RETICLE_OUTLINE_OPACITY_MIN, RETICLE_OUTLINE_STEP, RETICLE_OUTLINE_THICKNESS_MAX, RETICLE_OUTLINE_THICKNESS_MIN } from '../model/reticleOutline'
 import { useReplay3dReticleOutline } from './useReplay3dReticleOutline'
 import { SCREEN_EFFECTS_EXPOSURE_KEY, SCREEN_EFFECTS_KEY, SCREEN_EFFECTS_MAX, SCREEN_EFFECTS_MIN, SCREEN_EFFECTS_STEP } from '../model/screenEffects'
@@ -39,6 +41,7 @@ export function Look3dSection({ locale }: { locale: ReplayLocale }) {
   const { fov, setFov } = useReplay3dFov()
   const { sharpening, setSharpening } = useReplay3dSharpening()
   const { hudOpacity, setHudOpacity } = useReplay3dHudOpacity()
+  const { navpointOpacity, setNavpointOpacity } = useReplay3dNavpointOpacity()
   const feedBackground = useReplay3dFeedBackground()
   const [uiBloom, toggleUiBloom] = useReplay3dUiBloom()
   const reticleOutline = useReplay3dReticleOutline()
@@ -166,6 +169,20 @@ export function Look3dSection({ locale }: { locale: ReplayLocale }) {
             className="h-3 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted accent-primary"
           />
           <span className="w-7 shrink-0 text-right font-mono tabular-nums text-foreground">{hudOpacity}</span>
+        </label>
+        <label className="col-span-2 flex items-center gap-2 text-xs text-muted-foreground" title={t.lookNavpointOpacityHint}>
+          <span className="shrink-0">{t.lookNavpointOpacity}</span><HaloSourceMark prefKey={NAVPOINT_OPACITY_KEY} label={t.lookFromHalo} hint={t.lookFromHaloHint} />
+          <input
+            type="range"
+            min={NAVPOINT_OPACITY_MIN}
+            max={NAVPOINT_OPACITY_MAX}
+            step={NAVPOINT_OPACITY_STEP}
+            value={navpointOpacity}
+            onChange={(e) => setNavpointOpacity(Number(e.currentTarget.value))}
+            aria-label={t.lookNavpointOpacity}
+            className="h-3 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted accent-primary"
+          />
+          <span className="w-7 shrink-0 text-right font-mono tabular-nums text-foreground">{navpointOpacityLabel(navpointOpacity)}</span>
         </label>
         <div className="col-span-2 flex items-center gap-1">
           <div className="min-w-0 flex-1">

@@ -32,6 +32,7 @@ import { activePingMarkers, pingsOf, seenPings, type ReplayPingEvent } from '../
 import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { Label } from './labelRenderer3d'
+import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
 import type { NavMark3d, NavMarkPart } from './navMarks3d'
 import { navpointScaleAt } from './objectiveNavpoints3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, navpointDistanceText } from './padNavpointMarkers3d'
@@ -151,7 +152,8 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     // A ping without an enemy draws the same diamond in white (Jordan's note on shot 23).
     const tint = (c: string | undefined) => (c === 'enemy' && !ping.enemy ? 'white' : c)
     const point = document.createElement('div')
-    point.style.cssText = 'width:0;height:0;'
+    // The HUD Marker Opacity setting (`navpointOpacity`), live through its document token.
+    point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
     const scale0 = navpointScaleAt(null)
     const box = document.createElement('div')
     box.style.cssText = `position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;transform:scale(${scale0.toFixed(3)});`
@@ -298,7 +300,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
         const r = style.arrowOffset ?? 0
         parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
       }
-      out.push({ obj: m.obj, scale: m.scale, opacity: 1, parts })
+      out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
     }
   }
 

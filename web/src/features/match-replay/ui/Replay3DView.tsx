@@ -69,6 +69,7 @@ import { useReplay3dAids } from '../settings/useReplay3dAids'
 import { useReplay3dAspectLock } from '../settings/useReplay3dAspectLock'
 import { useReplay3dFov } from '../settings/useReplay3dFov'
 import { useReplay3dLook } from '../settings/useReplay3dLook'
+import { useReplay3dNavpointOpacity } from '../settings/useReplay3dNavpointOpacity'
 import { useReplay3dResolution } from '../settings/useReplay3dResolution'
 import { RESOLUTION_3D_CAP } from '../scene3d/settledResize3d'
 import type { ReplayWindowBounds } from '../model/replayWindow'
@@ -730,6 +731,8 @@ export const Replay3DView = memo(function Replay3DView({
   // off) were warmed instead, and the drawer's passes and level effects were made and linked at the
   // countdown (Breaker, 2026-11-30: the level grade's two passes linked in a draw, 2.5 s cold).
   const { look } = useReplay3dLook()
+  // The HUD Marker Opacity setting's document token, applied while the view shows (`navpointOpacity`).
+  useReplay3dNavpointOpacity()
   mapEffectsRef.current = look.levelEffects ?? false
   useEffect(() => {
     mapScene?.setLook(look)

@@ -41,6 +41,7 @@ describe('haloDefaultsOf', () => {
     expect(d.get('replay-3d-feed-background-mode')).toBe('yours')
     expect(d.get('replay-3d-feed-background-opacity')).toBe('50')
     expect(haloDefaultsOf({ bloom_enabled: 0 }).get('replay-3d-ui-bloom')).toBe('false')
+    expect(haloDefaultsOf({ navpoint_opacity: 70 }).get('replay-3d-navpoint-opacity')).toBe('70')
     expect(haloDefaultsOf({ reticle_outline_thickness: 150 }).get('replay-3d-reticle-outline-thickness')).toBe('150')
     const screen = haloDefaultsOf({ spec_control_screen_effects: 0, spec_control_exposure: 0 })
     expect(screen.get('replay-3d-screen-effects')).toBe('0')
@@ -48,7 +49,7 @@ describe('haloDefaultsOf', () => {
   })
 
   it('drops what maps to nothing: an index past the list, a non-integer, an unknown key', () => {
-    const d = haloDefaultsOf({ enemy_ui_color: 16, event_feed_background_mode: 3, hud_opacity: 50.5, navpoint_opacity: 70 })
+    const d = haloDefaultsOf({ enemy_ui_color: 16, event_feed_background_mode: 3, hud_opacity: 50.5, navpoint_opacity: 70.5, spec_control_basic: 3 })
     expect(d.size).toBe(0)
     expect(haloDefaultsOf(null).size).toBe(0)
   })

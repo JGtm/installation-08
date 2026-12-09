@@ -36,6 +36,7 @@ var Keys = map[string]bool{
 	"event_feed_background_opacity": true, // MP file: 0..100, default 50
 	"reticle_outline_thickness":     true, // Reticle Outline Thickness, 0..200, default 100
 	"reticle_outline_opacity":       true, // Reticle Outline Opacity, 0..100, default 60
+	"navpoint_opacity":              true, // MP file: HUD Marker Opacity, 0..100, default 100
 	"bloom_enabled":                 true, // UI Visual Effects > Bloom, 0/1, default 1
 	"spec_control_screen_effects":   true, // Full Screen Effects, 0..100 (ScreenShaderMultiplier x 100), default 100
 	"spec_control_exposure":         true, // Screen effect Exposure, 0..100 (ScreenEffectsExposureMultiplier x 100), default 100
