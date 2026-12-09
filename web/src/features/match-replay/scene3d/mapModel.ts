@@ -1380,7 +1380,16 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
     instancedDraws = await timed(`${label}:plants`, () => batchPlants(plants, gltf.parser as unknown as GltfParserLike, undefined, typeof module === 'string' ? module : null))
   }
   for (const m of owned) guardMaterial(m)
-  return { scene: gltf.scene, groups, skinned, glass, motion, animations: gltf.animations, owned, merge, instanced: instancedDraws, parser: gltf.parser, glowAnimation }
+  const prepared: Prepared = { scene: gltf.scene, groups, skinned, glass, motion, animations: gltf.animations, owned, merge, instanced: instancedDraws, parser: gltf.parser, glowAnimation }
+  // This function's closures (the material copies `glowCopy`, `tintCopy`, `water`..., which the
+  // model keeps) share one V8 context with `gltf` and `ctx`, and some of them name `gltf.parser`:
+  // the decoder, and the whole GLB body with it, stayed alive for the session (rc.4 heap, Live Fire:
+  // a GLTFParser holding a 1,065 MB body after load, 2026-12-08). Every read through them is done
+  // (the jobs and plants above are awaited): the decoder is cut off both, so only
+  // `prepared.parser` holds it, until `releaseParser`.
+  ;(gltf as { parser: GLTFParser | null }).parser = null
+  ;(ctx as { parser: GLTFParser | null }).parser = null
+  return prepared
 }
 
 /**
