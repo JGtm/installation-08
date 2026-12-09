@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Shooting a grenade on its pad in a matchmaking film now draws its blast and plays its sound.
+  Stored matches re-decode once when you next open them.
+
 ## 0.2.6
 
 - The followed player's Halo nameplate shows over the view: their emblem, gamertag and service
