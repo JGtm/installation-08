@@ -289,7 +289,9 @@ func startUpdateCheck() {
 	}
 	go func() {
 		time.Sleep(15 * time.Second)
-		releaseCheck.check(context.Background(), 0)
+		// Throttled like the on-demand re-check: a page that asked in the first seconds already
+		// has the answer.
+		releaseCheck.check(context.Background(), updateRecheckAfter)
 	}()
 }
 

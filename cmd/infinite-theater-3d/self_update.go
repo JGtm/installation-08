@@ -252,7 +252,8 @@ func startSelfUpdateCheck() {
 	go func() {
 		time.Sleep(20 * time.Second)
 		for {
-			u.check(context.Background())
+			// Skipped when an on-demand re-check (POST /api/update/check) ran moments ago.
+			u.recheck(context.Background(), updateRecheckAfter)
 			time.Sleep(selfUpdateEvery)
 		}
 	}()
