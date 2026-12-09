@@ -96,6 +96,39 @@ export function playerEvents(
   return out.sort((a, b) => a.ms - b.ms)
 }
 
+/** A kill feed entry another player got credit for (not a suicide, a fall or the map). */
+function credited(k: ReplayKill): boolean {
+  return !!k.xuid && k.xuid !== k.victimXuid
+}
+
+/** The whole match's kills, deaths and medals (free camera, nobody followed), in time order. A
+ *  feed entry is drawn once: a kill when another player got credit for it ("killer > victim"),
+ *  otherwise a death (a suicide, a fall), so the two rows never repeat each other. */
+export function matchEvents(
+  kills: readonly ReplayKill[],
+  medals: readonly ScrubMedal[],
+  nameOf: (xuid: string, fallback?: string) => string,
+): PlayerEvent[] {
+  const out: PlayerEvent[] = []
+  for (const k of kills) {
+    const victim = k.victimXuid || k.victimGamertag ? nameOf(k.victimXuid, k.victimGamertag) : 'Someone'
+    const weapon = k.weaponLabel ? ` (${k.weaponLabel})` : ''
+    if (credited(k)) out.push({ kind: 'kill', ms: k.replayMs, label: `Kill: ${nameOf(k.xuid)} > ${victim}${weapon}` })
+    else out.push({ kind: 'death', ms: k.replayMs, label: `Death: ${victim}${weapon}` })
+  }
+  for (const m of medals) {
+    out.push({ kind: 'medal', ms: m.ms, label: `${m.name}: ${nameOf(m.xuid)}`, ...(m.imageUrl ? { medalUrl: m.imageUrl } : {}) })
+  }
+  return out.sort((a, b) => a.ms - b.ms)
+}
+
+/** `matchEvents`' counts by kind, for the Marks menu. */
+export function matchCounts(kills: readonly ReplayKill[], medals: readonly ScrubMedal[]): { kill: number; death: number; medal: number } {
+  let kill = 0
+  for (const k of kills) if (credited(k)) kill++
+  return { kill, death: kills.length - kill, medal: medals.length }
+}
+
 /** The frame an event's mark seeks to: `MARK_LEAD_SECONDS` before it, inside the document. */
 export function leadFrame(ms: number, fps: number, frameCount: number): number {
   const last = Math.max(0, frameCount - 1)

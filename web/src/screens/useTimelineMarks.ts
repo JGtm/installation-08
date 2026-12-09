@@ -4,7 +4,8 @@
  * once: the selected player's own kinds (kills, deaths, medals) and the match's ledger kinds
  * (every kind from `eventFinder.finderGroups`, a checked one optionally narrowed to a type; with a
  * player selected, only that player's events of it and the match's own, `eventFinder.ofPlayer`).
- * The default is the player's kills and deaths only.
+ * `player` is the FOLLOWED player: in free camera it is null and every kind reads the whole match
+ * (the player kinds through `scrubMarks.matchEvents`). The default is kills and deaths only.
  *
  * The selection is remembered in this browser under its own key, `it3d.timelineMarks`. The old
  * event finder's key (`it3d.eventFinder`, one choice an agent tool could leave anywhere) is
@@ -19,7 +20,7 @@ import { displayPlayerName } from '../lib/players/displayName'
 import { frameToMs } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 import { finderEvents, finderGroups, ofPlayer, queryWords, searchEvents, type FinderGroup } from './eventFinder'
-import { playerEvents, type PlayerEvent, type ScrubMedal } from './scrubMarks'
+import { matchEvents, playerEvents, type PlayerEvent, type ScrubMedal } from './scrubMarks'
 
 /** The selection's own key; the old finder's keys are read neither here nor anywhere. */
 export const MARKS_KEY = 'it3d.timelineMarks'
@@ -193,9 +194,9 @@ export function useTimelineMarks(p: {
   )
   const events = useMemo(() => {
     if (searchActive) return searchMatches
-    const own = player
-      ? playerEvents(player, kills, medals, nameOf).filter((e) => stored.player.includes(e.kind as PlayerMarkKind))
-      : []
+    // The followed player's own kills, deaths and medals; in free camera, the whole match's.
+    const own = (player ? playerEvents(player, kills, medals, nameOf) : matchEvents(kills, medals, nameOf))
+      .filter((e) => stored.player.includes(e.kind as PlayerMarkKind))
     const match: PlayerEvent[] = []
     for (const g of groups) {
       const entry = stored.ledger[g.kind]

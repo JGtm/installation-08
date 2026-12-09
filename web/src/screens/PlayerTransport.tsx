@@ -43,7 +43,7 @@ import type { ReplaySound } from '../features/match-replay/sound/useReplaySound'
 import { displayPlayerName } from '../lib/players/displayName'
 import { ScrubBar } from './ScrubBar'
 import { markGlyphClass } from './markStyles'
-import { MARK_LEAD_SECONDS, type PlayerEvent, type ScrubMedal } from './scrubMarks'
+import { MARK_LEAD_SECONDS, matchCounts, type PlayerEvent, type ScrubMedal } from './scrubMarks'
 import { deadSpans, laneKinds } from './timelineLane'
 import type { PlayerMarkKind, TimelineMarks } from './useTimelineMarks'
 import {
@@ -372,10 +372,10 @@ export function PlayerTransport(props: PlayerTransportProps) {
     return { kill: k, death: d }
   }, [kills, viewpoint])
   const menuCounts = useMemo(() => {
-    if (!viewpoint) return undefined
+    if (!viewpoint) return kills ? matchCounts(kills, medals ?? []) : undefined
     const medal = medals ? medals.filter((m) => m.xuid === viewpoint).length : undefined
     return { ...(counts ?? {}), ...(medal != null ? { medal } : {}) }
-  }, [counts, medals, viewpoint])
+  }, [counts, kills, medals, viewpoint])
   const dead = useMemo(() => {
     if (!viewpoint || !kills) return []
     const player = players.find((p) => p.xuid === viewpoint)
@@ -384,12 +384,13 @@ export function PlayerTransport(props: PlayerTransportProps) {
     return deadSpans(deaths, starts, frameToMs(Math.max(0, doc.frameCount - 1), doc))
   }, [viewpoint, kills, players, doc])
 
-  // The lane's rows: the kinds the marks filter has on (the player's own only while one is followed).
+  // The lane's rows: the kinds the marks filter has on (kills, deaths, medals: the followed
+  // player's, or the whole match's in free camera).
   const enabledKinds = useMemo(() => {
     if (!timeline || timeline.searchActive) return []
-    const own = viewpoint ? PLAYER_MARK_ROWS.filter((r) => timeline.playerOn[r.kind]).map((r) => r.kind as string) : []
+    const own = PLAYER_MARK_ROWS.filter((r) => timeline.playerOn[r.kind]).map((r) => r.kind as string)
     return [...own, ...timeline.groups.filter((g) => timeline.ledgerOn(g.kind)).map((g) => g.kind)]
-  }, [timeline, viewpoint])
+  }, [timeline])
   const rowKinds = useMemo(() => laneKinds(enabledKinds, props.events), [enabledKinds, props.events])
   const marksOn = timeline ? (timeline.searchActive ? 'Search' : String(enabledKinds.length)) : ''
   const canFinder = props.view === '3d'

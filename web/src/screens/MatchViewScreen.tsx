@@ -317,7 +317,9 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // kinds), and Finder mode: while on, an event reached (a mark's click, `[` or `]`) is framed
   // with the orbit camera riding its object (a grenade from the thrower's hand to the blast).
   const timeline = useTimelineMarks({
-    matchId, doc, player: camera.player, kills, medals: replayContext.medals, nameOfXuid: action.nameOfXuid,
+    // The followed player (null in free camera: the whole match), not the reference player the
+    // free camera keeps for its start pose.
+    matchId, doc, player: camera.followed, kills, medals: replayContext.medals, nameOfXuid: action.nameOfXuid,
   })
   const finder = useFinderMode(camera)
   // The camera choices made by the user: while Finder is on they win, and Finder turns off
