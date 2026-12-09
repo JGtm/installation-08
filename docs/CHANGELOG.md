@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.6
+
+- The followed player's Halo nameplate shows over the view: their emblem, gamertag and service
+  tag on the nameplate they wore in that match, as the game draws it. It is in exported videos
+  too. Turn it on or off under Overlays in the settings, and put it in the bottom left (the
+  default) or the top left.
+
 ## 0.2.5
 
 - A new timeline. It is a thick lane with one row per kind of mark you have on: kills as green
