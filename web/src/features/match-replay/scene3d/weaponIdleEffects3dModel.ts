@@ -112,6 +112,12 @@ export interface IdleEmitter {
    */
   relativeAngles?: [[number, number, number], [number, number, number]]
   /**
+   * The emitter's particle center offset (+0x194, cx, cy), from weapons schema 118: the engine
+   * rebuilds a sprite rect's x, y from it (particleDraw3d `uploadedSpriteRect`). Absent from older
+   * data and the level export, which keep the prt3's rect.
+   */
+  particleCenterOffset?: [number, number]
+  /**
    * The motion fields an emitter read through the Library carries (internal/weapons/lib_effects.go
    * `emitterMotion`; infinite-library docs/research/particle-motion.md, 46731893), absent from older
    * data and himap's reader: Z-15's "emitter flags" (+0x78, `EMITTER_INSIDE_SHAPE`,

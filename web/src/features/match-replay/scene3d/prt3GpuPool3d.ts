@@ -17,7 +17,7 @@
  */
 import * as THREE from 'three'
 import { warmDrawn } from './compileReady3d'
-import { materialOf, modeOf, PARTICLE_VERTEX, spriteQuad, spriteRectOf, type EffectFiles, type Pool } from './particleDraw3d'
+import { materialOf, modeOf, PARTICLE_VERTEX, quadCenterOffsetOf, spriteQuad, spriteRectOf, type EffectFiles, type Pool } from './particleDraw3d'
 import { packPrt3, prt3Frame, prt3Instances, PRT3_CURVE_W, PRT3_GPU_GLSL, PRT3_PROPS, PRT3_REC, prt3GpuStats, type Prt3Pack } from './prt3Gpu3d'
 import type { IdleSystem } from './weaponIdleEffects3dModel'
 
@@ -174,8 +174,8 @@ export class Prt3GpuPools {
     curves.needsUpdate = true
     if (this.styleTenYZ && mode === 'local') material.uniforms.uFacing.value = 5
     const rect = spriteRectOf(s, mode)
-    const co = s.render.centerOffset
-    const centerOffset: [number, number] | null = co && (co[0] || co[1]) ? [co[0], co[1]] : null
+    // The prt3's center offset moves only a mesh, never a sprite quad (quadCenterOffsetOf).
+    const centerOffset = quadCenterOffsetOf(s, mode)
     Object.assign(material.uniforms, {
       uP3Plays: { value: plays }, uP3Per: { value: per }, uP3D: { value: pack.d }, uP3Mode: { value: MODE_CODE[mode] },
       uP3Center: { value: new THREE.Vector2(centerOffset?.[0] ?? 0, centerOffset?.[1] ?? 0) }, uP3Rect: { value: new THREE.Vector2(rect[0], rect[1]) },

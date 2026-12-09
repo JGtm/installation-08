@@ -1013,11 +1013,40 @@ export const SPRITE_RECT_SQUARE: readonly [number, number, number, number] = [-1
  * The pad line dd5be119's (-0.125, -1, 0.25, 2) gives [0.125, 1, 0, 0]: 1/8 as wide.
  */
 export function spriteRectOf(s: IdleSystem, mode: Pool['mode']): [number, number, number, number] {
-  const r = s.render.spriteRect
+  const r = uploadedSpriteRect(s)
   if (!r || mode === 'mesh' || mode === 'meshLocal' || !(r[2] > 0) || !(r[3] > 0)) return [1, 1, 0, 0]
   const hx = r[2] / 2
   const hy = r[3] / 2
   return [hx, hy, (r[0] + hx) / hx, (r[1] + hy) / hy]
+}
+
+/**
+ * uploadedSpriteRect is the rect the engine uploads as spriteOffsetAndScale for system `s`: the
+ * prt3's runtime sprite rect (`IdleRender.spriteRect`) keeps its z, w, and its x, y are rebuilt
+ * from the emitter's particle center offset (cx, cy) as x = -(cx + 0.5) x z, y = 2 cy - 1
+ * (0x14082ffe8 at 0x140830105..0x140830185; infinite-library oddball-materials.md section 4,
+ * CONFIRMED). The Oddball flames' (-0.7, 0, 1.4, 2) with (0, 0.3) becomes (-0.7, -0.4, 1.4, 2);
+ * a (0, 0) offset gives (-z/2, -1), the square rect and the pad line's as tagged. Data without the
+ * offset (a library before weapons schema 118, the level export) keeps the tag's rect.
+ */
+export function uploadedSpriteRect(s: IdleSystem): [number, number, number, number] | undefined {
+  const r = s.render.spriteRect
+  const c = s.emitter.particleCenterOffset
+  if (!r || !c) return r
+  return [-(c[0] + 0.5) * r[2], 2 * c[1] - 1, r[2], r[3]]
+}
+
+/**
+ * quadCenterOffsetOf is the prt3 center offset (`IdleRender.centerOffset`, +0x18) a pool shifts its
+ * particles by: none for a sprite quad, which the vertex template builds only from
+ * spriteOffsetAndScale (the prt3's offset has no effect on it, infinite-library
+ * oddball-materials.md section 4, CONFIRMED; the flames' (0, 0.5) lifted them half a size); a mesh
+ * particle's programs are not that template and keep it.
+ */
+export function quadCenterOffsetOf(s: IdleSystem, mode: Pool['mode']): [number, number] | null {
+  if (mode !== 'mesh' && mode !== 'meshLocal') return null
+  const co = s.render.centerOffset
+  return co && (co[0] || co[1]) ? [co[0], co[1]] : null
 }
 
 /**
@@ -1679,8 +1708,7 @@ export class ParticlePools {
     const attr = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(POOL_CAPACITY * n), n).setUsage(THREE.DynamicDrawUsage)
     if (this.styleTenYZ && mode === 'local') material.uniforms.uFacing.value = 5
     const at = material.defines.LIT_SHADER === '' ? new THREE.Vector3() : null
-    const co = s.render.centerOffset
-    const centerOffset: [number, number] | null = co && (co[0] || co[1]) ? [co[0], co[1]] : null
+    const centerOffset = quadCenterOffsetOf(s, mode)
     const rect = spriteRectOf(s, mode)
     const pool: Pool = { mesh: new THREE.InstancedMesh(g, material, POOL_CAPACITY), color: attr(4), params: attr(4), bill: attr(4), rand: attr(4), alphaBW: attr(4), mode, styleTenMesh: styleTenMeshOf(s, mode), n: 0, at, centerOffset, rectHalf: [rect[0], rect[1]], ready: true }
     g.setAttribute('aColor', pool.color)

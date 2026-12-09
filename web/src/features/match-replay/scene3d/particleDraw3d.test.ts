@@ -19,6 +19,8 @@ import {
   nearFarOf,
   PARTICLE_VERTEX,
   ParticlePools,
+  quadCenterOffsetOf,
+  uploadedSpriteRect,
   particleExposureShare,
   programOf,
   SPRITE_QUAD_HALF_EXTENT,
@@ -766,5 +768,35 @@ describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root
     const pool = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect').poolOf('p', s, files)!
     expect(pool.mode).toBe('meshLocal')
     expect(pool.styleTenMesh).toBe(false)
+  })
+})
+describe('uploadedSpriteRect and quadCenterOffsetOf: the quad comes from the emitter center offset only', () => {
+  const flame = () => {
+    const s = system('c8fefad4', 'sprite', 1)
+    s.render.spriteRect = [-0.7, 0, 1.4, 2]
+    s.render.centerOffset = [0, 0.5]
+    return s
+  }
+  it('rebuilds x, y from the emitter offset: the Oddball flames (0, 0.3) give (-0.7, -0.4, 1.4, 2)', () => {
+    const s = flame()
+    s.emitter.particleCenterOffset = [0, 0.3]
+    expect(uploadedSpriteRect(s)!.map((v) => +v.toFixed(6))).toEqual([-0.7, -0.4, 1.4, 2])
+    // Half sides 0.7 and 1; the quad's center 0.6 S above the particle (from -0.4 S to +1.6 S).
+    expect(spriteRectOf(s, 'facing').map((v) => +v.toFixed(6))).toEqual([0.7, 1, 0, 0.6])
+  })
+  it('leaves a (0, 0) emitter on the square and pad-line rects as tagged', () => {
+    const s = system('e478aa64', 'sprite', 1)
+    s.emitter.particleCenterOffset = [0, 0]
+    s.render.spriteRect = [-1, -1, 2, 2]
+    expect(uploadedSpriteRect(s)).toEqual([-1, -1, 2, 2])
+    s.render.spriteRect = [-0.125, -1, 0.25, 2]
+    expect(uploadedSpriteRect(s)).toEqual([-0.125, -1, 0.25, 2])
+  })
+  it('keeps the tag rect for data without the offset', () => {
+    expect(uploadedSpriteRect(flame())).toEqual([-0.7, 0, 1.4, 2])
+  })
+  it('shifts no sprite quad by the prt3 center offset, a mesh still', () => {
+    expect(quadCenterOffsetOf(flame(), 'facing')).toBeNull()
+    expect(quadCenterOffsetOf(flame(), 'meshLocal')).toEqual([0, 0.5])
   })
 })
