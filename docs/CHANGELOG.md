@@ -38,6 +38,8 @@
   with the times.
 - "Shot from event" on a kill no longer follows the victim after they die: from the kill on, the
   camera holds its place and keeps looking at the death spot.
+- Render video opens on a short clip, 5 s either side of the playhead (or the open camera
+  script's shot) instead of the whole film, and each bound has -1s and +1s nudges.
 
 ## 0.2.1
 

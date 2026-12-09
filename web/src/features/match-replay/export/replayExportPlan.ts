@@ -82,6 +82,35 @@ export function defaultExportBounds(
   return { startFrame: 0, endFrame: Math.max(doc.frameCount - 1, 0) }
 }
 
+/** The clip the dialog offers by default: this long either side of the playhead (match ms). */
+export const CLIP_AROUND_MS = 5000
+
+/**
+ * clipAroundBounds — the range the dialog opens on: CLIP_AROUND_MS before the playhead to
+ * CLIP_AROUND_MS after it, clamped to the domain. A whole film takes hours to render, so a short
+ * clip is the default and the user widens it. `frameMs` is one film frame's length (ms); without
+ * a time scale the whole domain is returned.
+ */
+export function clipAroundBounds(playheadFrame: number, domain: ExportBounds, frameMs: number): ExportBounds {
+  if (!(frameMs > 0) || !Number.isFinite(playheadFrame)) return domain
+  const half = CLIP_AROUND_MS / frameMs
+  return clampExportBounds({ startFrame: playheadFrame - half, endFrame: playheadFrame + half }, domain)
+}
+
+/**
+ * scriptShotBounds — a camera script's shot (its first key to its last, on the film), as export
+ * bounds clamped to the domain; null for a script without keys. The dialog opens on it when a
+ * script is open: the shot is the clip the user is making.
+ */
+export function scriptShotBounds(script: CameraScript, domain: ExportBounds, frameMs: number): ExportBounds | null {
+  if (script.keys.length === 0 || !(frameMs > 0)) return null
+  const clock = scriptClockOf(script)
+  return clampExportBounds(
+    { startFrame: clock.docMsAt(clock.startMs) / frameMs, endFrame: clock.docMsAt(clock.lengthMs) / frameMs },
+    domain,
+  )
+}
+
 /**
  * clampExportBounds brings bounds back inside the allowed domain and restores their order.
  *

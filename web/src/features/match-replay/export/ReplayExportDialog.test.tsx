@@ -84,6 +84,50 @@ describe('ReplayExportDialog — at rest', () => {
   })
 })
 
+describe('ReplayExportDialog — the default range is a short clip', () => {
+  // 100 ms per frame: 5 s is 50 frames, 1 s is 10.
+  const film = () => makeExport({ defaultBounds: () => ({ startFrame: 0, endFrame: 1000 }) })
+  const values = () => [(screen.getByLabelText('Start') as HTMLInputElement).value, (screen.getByLabelText('End') as HTMLInputElement).value]
+
+  it('opens on 5 s either side of the playhead', () => {
+    render(<ReplayExportDialog exporter={film()} locale="en" onClose={vi.fn()} playheadFrame={() => 300} />)
+    expect(values()).toEqual(['250', '350'])
+  })
+
+  it('is clamped to the film near its ends', () => {
+    render(<ReplayExportDialog exporter={film()} locale="en" onClose={vi.fn()} playheadFrame={() => 20} />)
+    expect(values()).toEqual(['0', '70'])
+    cleanup()
+    render(<ReplayExportDialog exporter={film()} locale="en" onClose={vi.fn()} playheadFrame={() => 990} />)
+    expect(values()).toEqual(['940', '1000'])
+  })
+
+  it('an open camera script\'s shot wins over the playhead', () => {
+    const script: CameraScript = {
+      version: 1,
+      matchId: 'm',
+      name: 'shot',
+      keys: [
+        { t: 40000, pos: { at: 'world', point: [0, 0, 0] }, look: { at: 'world', point: [1, 0, 0] } },
+        { t: 46000, pos: { at: 'world', point: [0, 0, 0] }, look: { at: 'world', point: [1, 0, 0] } },
+      ],
+    }
+    render(<ReplayExportDialog exporter={film()} locale="en" onClose={vi.fn()} playheadFrame={() => 300} cameraScript={script} />)
+    expect(values()).toEqual(['400', '460'])
+  })
+
+  it('nudges each bound by 1 s, and they still cannot cross', async () => {
+    const user = userEvent.setup()
+    const exporter = film()
+    render(<ReplayExportDialog exporter={exporter} locale="en" onClose={vi.fn()} playheadFrame={() => 300} />)
+    await user.click(screen.getByRole('button', { name: 'Start 1 s earlier' }))
+    await user.click(screen.getByRole('button', { name: 'End 1 s later' }))
+    expect(values()).toEqual(['240', '360'])
+    await user.click(screen.getByRole('button', { name: 'Export' }))
+    expect(exporter.run).toHaveBeenCalledWith({ startFrame: 240, endFrame: 360 }, expect.anything())
+  })
+})
+
 describe('ReplayExportDialog — the file format', () => {
   afterEach(() => {
     window.localStorage.removeItem(EXPORT_FORMAT_KEY)

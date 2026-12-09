@@ -562,6 +562,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                   onClose={() => closePanel('export')}
                   threeDOnly
                   cameraScript={editor.script}
+                  playheadFrame={() => frameRef.current}
                 />
               )}
             </div>

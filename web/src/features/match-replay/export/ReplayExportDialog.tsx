@@ -25,6 +25,12 @@
  * arithmetic, because a bound that corrects itself inside a component is a bound that cannot
  * be tested.
  *
+ * # THE RANGE OPENS ON A SHORT CLIP (2026-12-09)
+ *
+ * Opened from the viewer (`playheadFrame`), the range is the open camera script's shot, else
+ * 5 s either side of the playhead (`clipAroundBounds`): the whole film used to be the default,
+ * hours to render. The sliders span the whole film, so each bound has a 1 s nudge either side.
+ *
  * # THE TWO SLIDERS CANNOT CROSS
  *
  * They are bounded to the gameplay window AND to each other: dragging the end before the
@@ -64,7 +70,7 @@ import { useReplay3DExport } from './replay3dExportStore'
 import { persistExportFormat, readExportFormat } from '../settings/replayPreferences'
 import type { ReplayText } from '../i18n/i18nContract'
 import { DEFAULT_EXPORT_FRAMING, EXPORT_FORMATS, type ExportFormatId, type ExportFraming } from './exportFormats'
-import { clampExportBounds, etaLabel, type ExportBounds } from './replayExportPlan'
+import { clampExportBounds, clipAroundBounds, etaLabel, scriptShotBounds, type ExportBounds } from './replayExportPlan'
 import type { ReplayExport, ReplayExportState } from './useReplayExport'
 import { scriptClockOf, type CameraScript } from '../scene3d/cameraScript3d'
 import { SCENE3D_TEXT } from '../i18n/scene3dText'
@@ -77,17 +83,32 @@ interface Props {
   threeDOnly?: boolean
   /** The camera script open in the page's camera panel; a script export is offered with it. */
   cameraScript?: CameraScript | null
+  /**
+   * The playhead's film frame, read once when the dialog opens: the range starts as a short clip
+   * around it (`clipAroundBounds`), or the open script's shot. Absent, the range is the whole film.
+   */
+  playheadFrame?: () => number
 }
+
+/** One nudge of a bound (match ms). */
+const NUDGE_MS = 1000
 
 /** Is the export busy? The two active phases, and only those. */
 export function isExportBusy(state: ReplayExportState): boolean {
   return state.phase === 'prepare' || state.phase === 'encode'
 }
 
-export function ReplayExportDialog({ exporter, locale, onClose, threeDOnly = false, cameraScript = null }: Props) {
+export function ReplayExportDialog({ exporter, locale, onClose, threeDOnly = false, cameraScript = null, playheadFrame }: Props) {
   const t = REPLAY_TEXT[locale]
   const domain = exporter.defaultBounds()
-  const [bounds, setBounds] = useState<ExportBounds>(domain)
+  const frameMs = exporter.frameToMs(1)
+  // The range opens on the open script's shot, else a short clip around the playhead: the whole
+  // film takes hours to render.
+  const [bounds, setBounds] = useState<ExportBounds>(() => {
+    if (playheadFrame === undefined) return domain
+    const shot = cameraScript !== null ? scriptShotBounds(cameraScript, domain, frameMs) : null
+    return shot ?? clipAroundBounds(playheadFrame(), domain, frameMs)
+  })
   const [withSound, setWithSound] = useState(true)
   const [format, setFormat] = useState<ExportFormatId>(readExportFormat)
   const [framing, setFraming] = useState<ExportFraming>(DEFAULT_EXPORT_FRAMING)
@@ -230,6 +251,7 @@ function ExportForm({
             value={bounds.startFrame}
             domain={domain}
             clock={exporter.clockOf(bounds.startFrame)}
+            nudgeFrames={nudgeFrames(exporter)}
             onChange={onBound.start}
           />
           <BoundSlider
@@ -237,6 +259,7 @@ function ExportForm({
             value={bounds.endFrame}
             domain={domain}
             clock={exporter.clockOf(bounds.endFrame)}
+            nudgeFrames={nudgeFrames(exporter)}
             onChange={onBound.end}
           />
         </div>
@@ -358,34 +381,55 @@ function FramingChoice({
   )
 }
 
-/** A bound slider, with its match clock on the right. */
+/** NUDGE_MS in film frames; 0 without a time scale (the nudge buttons then do nothing). */
+function nudgeFrames(exporter: ReplayExport): number {
+  const frameMs = exporter.frameToMs(1)
+  return frameMs > 0 ? NUDGE_MS / frameMs : 0
+}
+
+const NUDGE_BUTTON =
+  'h-6 shrink-0 cursor-pointer rounded-full px-1.5 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground'
+
+/**
+ * A bound slider, with its match clock on the right and a 1 s nudge either side: the slider
+ * spans the whole film (seconds per pixel), so the nudges set a bound to the second.
+ */
 function BoundSlider({
   label,
   value,
   domain,
   clock,
+  nudgeFrames,
   onChange,
 }: {
   label: string
   value: number
   domain: ExportBounds
   clock: string
+  nudgeFrames: number
   onChange: (v: number) => void
 }) {
   return (
-    <label className="flex items-center gap-3 text-[12.5px] text-foreground">
-      <span className="w-12 shrink-0 text-muted-foreground">{label}</span>
+    <div className="flex items-center gap-1.5 text-[12.5px] text-foreground">
+      <span className="w-10 shrink-0 text-muted-foreground">{label}</span>
+      <button type="button" aria-label={`${label} 1 s earlier`} onClick={() => onChange(value - nudgeFrames)} className={NUDGE_BUTTON}>
+        -1s
+      </button>
       <input
         type="range"
         min={domain.startFrame}
         max={domain.endFrame}
+        step="any"
         value={value}
         onChange={(e) => onChange(Number(e.currentTarget.value))}
         aria-label={label}
         className="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted accent-primary"
       />
-      <span className="w-12 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{clock}</span>
-    </label>
+      <button type="button" aria-label={`${label} 1 s later`} onClick={() => onChange(value + nudgeFrames)} className={NUDGE_BUTTON}>
+        +1s
+      </button>
+      <span className="w-11 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{clock}</span>
+    </div>
   )
 }
 
