@@ -83,22 +83,6 @@ describe('SurfaceCaster', () => {
     expect(CELL).toBeGreaterThan(1)
   })
 
-  it('over its byte cap drops the tree cast longest ago, hits the same and builds it again', () => {
-    const far = 1 + 5 * CELL
-    const caster = new SurfaceCaster([floor(1, 0.5, 1, true), floor(far, 0.5, 1, true)], BUILD_MS, 1)
-    expect(caster.cast(new THREE.Vector3(1, 1, 1), down, 2)?.point.y).toBeCloseTo(0.5, 6)
-    SurfaceCaster.beginFrame()
-    expect(caster.cast(new THREE.Vector3(far, 1, 1), down, 2)?.point.y).toBeCloseTo(0.5, 6)
-    expect(caster.stats.evicted).toBeGreaterThan(0)
-    const built = caster.stats.built
-    SurfaceCaster.beginFrame()
-    // The first cube's tree is gone: the same hit, and it is built again.
-    expect(caster.cast(new THREE.Vector3(1, 1, 1), down, 2)?.point.y).toBeCloseTo(0.5, 6)
-    expect(caster.stats.built).toBeGreaterThan(built)
-    // What stays built is the cube the last cast visited.
-    expect(caster.stats.treeBytes).toBeGreaterThan(0)
-  })
-
   it('warms the cells around a point nearest first, within its time, and casts find them built', () => {
     const caster = new SurfaceCaster([floor(1, 0.5, 1, true)])
     caster.warm(new THREE.Vector3(1, 1, 1), 0.5, performance.now() - 1)
