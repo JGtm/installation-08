@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * useSelfUpdate — the private update channel's state for the home screen's update notice
- * (`GET /api/update/self`, `POST /api/update/self/apply`, cmd/infinite-theater-3d/self_update.go).
- * A build without a channel answers enabled false and the notice stays the public release link.
- * Asked on mount, once more after the server's first check has run, and every second while an
- * update is being applied (download progress).
+ * useSelfUpdate — the in-place update channel's state (`GET /api/update/self`,
+ * cmd/infinite-theater-3d/self_update.go) and the words the update line and its dialog show for
+ * it. A build without a channel answers enabled false and the update goes through the release
+ * page. The hook that asks the server is `useUpdates`.
  */
-import { useCallback, useEffect, useState } from 'react'
 
 export interface SelfUpdateState {
   enabled: boolean
+  /** The channel has answered at least once since the app started. */
+  checked?: boolean
   available: boolean
+  /** The running version. */
+  current?: string
   version?: string
   notes?: string
   /** idle, downloading, installing, restarting or failed. */
@@ -21,8 +23,6 @@ export interface SelfUpdateState {
   /** The download link, for fetching the update by hand after a failure. */
   download?: string
 }
-
-const BUSY = new Set(['downloading', 'installing', 'restarting'])
 
 /** How many words of an update's notes the top bar shows before the ellipsis: the notes can be a
  *  whole changelog, so the notice never shows them all. */
@@ -62,53 +62,4 @@ export function selfUpdateLabel(s: SelfUpdateState | null): string | null {
     default:
       return null
   }
-}
-
-export function useSelfUpdate(): { state: SelfUpdateState | null; apply: () => void } {
-  const [state, setState] = useState<SelfUpdateState | null>(null)
-  const ask = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const res = await fetch('/api/update/self', { signal })
-      if (!res.ok) return
-      setState((await res.json()) as SelfUpdateState)
-    } catch {
-      // No server, an old server without the route, or an abort: no private update notice.
-    }
-  }, [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void ask(controller.signal)
-    const timer = setTimeout(() => void ask(controller.signal), 25_000)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [ask])
-
-  const busy = state !== null && BUSY.has(state.phase)
-  useEffect(() => {
-    if (!busy) return
-    const timer = setInterval(() => void ask(), 1000)
-    return () => clearInterval(timer)
-  }, [busy, ask])
-
-  const apply = useCallback(() => {
-    setState((s) => (s ? { ...s, phase: 'downloading', done: 0, total: 0, error: undefined } : s))
-    void (async () => {
-      try {
-        const res = await fetch('/api/update/self/apply', { method: 'POST' })
-        if (!res.ok) {
-          const body = (await res.json().catch(() => ({}))) as { error?: string }
-          setState((s) => (s ? { ...s, phase: 'failed', error: body.error ?? `status ${res.status}` } : s))
-          return
-        }
-        await ask()
-      } catch (e: unknown) {
-        setState((s) => (s ? { ...s, phase: 'failed', error: e instanceof Error ? e.message : String(e) } : s))
-      }
-    })()
-  }, [ask])
-
-  return { state, apply }
 }

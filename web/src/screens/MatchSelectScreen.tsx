@@ -21,6 +21,7 @@ import { ProgressLine } from './ProgressLine'
 import { useTextureQuality } from '../features/match-replay/settings/useTextureQuality'
 import { buildMap, cancelMap, fetchFilm } from './mapBuilds'
 import { FocusList } from '../ui/FocusList'
+import { modalOpen } from '../ui/useFocusList'
 import { Plate } from '../ui/Plate'
 import { Screen } from '../ui/Screen'
 import { TickerDot } from '../ui/Ticker'
@@ -51,6 +52,8 @@ import { SignInPlate } from './SignInPlate'
 import { TextureQualityToggle } from './TextureQualityToggle'
 import { useAuthState } from './useAuthState'
 import { useRemoteMatches } from './useRemoteMatches'
+import { UpdateNotice } from './UpdateNotice'
+import { useUpdates } from './useUpdates'
 import { importFraction, useFilmExport, useFilmImport } from './useFilmFiles'
 
 /** The stored-match list, as today: loading, unreachable (with the server's message) or ready. */
@@ -77,7 +80,8 @@ function typingTarget(target: EventTarget | null): boolean {
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement ||
-    target instanceof HTMLButtonElement
+    target instanceof HTMLButtonElement ||
+    modalOpen()
   )
 }
 
@@ -169,6 +173,13 @@ export function MatchSelectScreen() {
   const [focusId, setFocusId] = useState<string | null>(null)
   // The row Open was pressed on while it was not ready: it opens once its film and map are.
   const [openWhenReady, setOpenWhenReady] = useState<string | null>(null)
+  // The update line in the top bar; opening the library asks the server to check again (it
+  // answers its cache when the last check is recent).
+  const updates = useUpdates()
+  const { recheck } = updates
+  useEffect(() => {
+    recheck()
+  }, [recheck])
 
   const loadMatches = useCallback((signal: AbortSignal) => {
     setMatches({ phase: 'loading' })
@@ -523,6 +534,7 @@ export function MatchSelectScreen() {
       onSignIn={onSignIn}
       onSignOut={onSignOut}
       leftControl={<TextureQualityToggle />}
+      topBarControl={<UpdateNotice updates={updates} />}
       backdropUrl={backdropUrl}
       items={ticker}
       keys={keys}

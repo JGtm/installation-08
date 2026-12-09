@@ -36,6 +36,11 @@ vi.mock('./useRemoteMatches', () => ({
     refresh: vi.fn(),
   }),
 }))
+const recheck = vi.hoisted(() => ({ fn: (() => {}) as () => void }))
+vi.mock('./useUpdates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./useUpdates')>()),
+  useUpdates: () => ({ release: null, self: null, recheck: recheck.fn, apply: () => {} }),
+}))
 vi.mock('../ui/Screen', () => ({ Screen: ({ children, lead }: { children: React.ReactNode; lead?: React.ReactNode }) => <div>{lead}{children}</div> }))
 
 // The list's row (FocusList's role=option), not the map dropdown's <option> of the same name.
@@ -100,6 +105,16 @@ describe('match library', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(calls).toContain('POST /api/matches/remote/mesh/cancel?quality=high'))
     expect(calls).toContain('POST /api/matches/remote/variant/cancel?quality=high')
+  })
+
+  it('asks the server to check for updates again on open', async () => {
+    const fn = vi.fn()
+    recheck.fn = fn
+    stubFetch([])
+    render(<MatchSelectScreen />)
+    await listRow(/Remote/i)
+    expect(fn).toHaveBeenCalledTimes(1)
+    recheck.fn = () => {}
   })
 
   it('opens a match ID typed in the search field', async () => {

@@ -27,13 +27,20 @@ export interface UseFocusListOptions {
   onIndexChange?: (index: number) => void
 }
 
-/** Whether the key event comes from a control that owns its own keyboard. */
+/** Whether a modal dialog (`aria-modal="true"`, the update dialog) is open: the page's own keys
+ *  wait while it is, so Escape closes the dialog instead of leaving the page. */
+export function modalOpen(): boolean {
+  return typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]') !== null
+}
+
+/** Whether the key event comes from a control that owns its own keyboard, or a modal is open. */
 function isTypingTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement ||
-    target instanceof HTMLButtonElement
+    target instanceof HTMLButtonElement ||
+    modalOpen()
   )
 }
 

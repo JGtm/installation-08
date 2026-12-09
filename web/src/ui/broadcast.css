@@ -817,6 +817,16 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-update .bc-update-link { flex: none; }
 button.bc-update-link { background: none; border: 0; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .bc-update-error .bc-update-detail { color: var(--loss, #e06c6c); }
+/* The update dialog (UpdateDialog.tsx): the Match storage panel's plate, with the release notes in
+ * a scrolling box so a long changelog never pushes the buttons out of the window. */
+.bc-update-notes { margin-top: 12px; padding: 10px 14px; max-height: min(320px, 45vh); overflow-y: auto; font-size: 13px; line-height: 1.5;
+  color: var(--ink-dim); background: var(--studio-950); border: 1px solid var(--studio-700); }
+.bc-update-notes > :first-child { margin-top: 0; }
+.bc-update-notes p { margin: 8px 0 0; }
+.bc-update-notes ul { margin: 6px 0 0; padding-left: 18px; }
+.bc-update-notes b { color: var(--ink); }
+.bc-update-notes-h { margin: 12px 0 0; font-family: var(--display); font-stretch: 75%; font-size: 12px; font-weight: 700; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--ink); }
 /* SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md. */
 /* The bottom padding clears the author's corner (LoadingCredit) when the steps run tall. */
 .bc-setup { min-height: 100vh; display: grid; place-items: center; padding: 2rem 2rem 4.5rem; overflow: auto; }
