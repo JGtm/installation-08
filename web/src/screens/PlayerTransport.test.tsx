@@ -346,6 +346,14 @@ it("the Marks menu counts the followed player's kills, deaths and medals", () =>
   expect(rows.map((r) => r.textContent)).toEqual(['Kills1', 'Deaths1', 'Medals1'])
 })
 
+it("the plate reads the followed player's K / D / A from the match sheet, else the feed's K / D", () => {
+  const withSheet = renderTransport({ timeline: stubTimeline(), viewpoint: 'A', kills: markKills, sheet: [{ xuid: 'A', gamertag: 'A', team_side: null, kills: 8, deaths: 12, assists: 3 }] })
+  expect(withSheet.utils.container.querySelector('.bc-tl-plate-kd')?.textContent).toBe('8 / 12 / 3')
+  withSheet.utils.unmount()
+  const noSheet = renderTransport({ timeline: stubTimeline(), viewpoint: 'A', kills: markKills })
+  expect(noSheet.utils.container.querySelector('.bc-tl-plate-kd')?.textContent).toBe('1 / 1')
+})
+
 it('a checked kind with several types offers a type select, and toggling a row calls the timeline', () => {
   const toggleLedger = vi.fn()
   renderTransport({ timeline: stubTimeline({ toggleLedger }) })

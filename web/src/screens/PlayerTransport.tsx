@@ -373,6 +373,17 @@ export function PlayerTransport(props: PlayerTransportProps) {
     }
     return { kill: k, death: d }
   }, [kills, viewpoint])
+  // The plate's K / D / A, as Halo writes it: the match sheet's row for him (the scoreboard's own
+  // numbers), else the kill feed's kills and deaths with no assists.
+  const kda = useMemo(() => {
+    if (!viewpoint) return null
+    const row = sheet?.find((r) => r.xuid === viewpoint)
+    const k = row?.kills ?? counts?.kill
+    const d = row?.deaths ?? counts?.death
+    if (k == null || d == null) return null
+    const a = row?.assists
+    return a != null ? `${k} / ${d} / ${a}` : `${k} / ${d}`
+  }, [viewpoint, sheet, counts])
   const menuCounts = useMemo(() => {
     if (!viewpoint) return kills ? matchCounts(kills, medals ?? []) : undefined
     const medal = medals ? medals.filter((m) => m.xuid === viewpoint).length : undefined
@@ -519,7 +530,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
           </span>
           <span className="bc-tl-plate-foot">
             <span className="bc-tl-plate-team">{viewpoint ? (followedTeam?.name ?? '') : 'Whole match'}</span>
-            {counts && <span className="bc-tl-plate-kd">{counts.kill} – {counts.death}</span>}
+            {kda && <span className="bc-tl-plate-kd" title="Kills / Deaths / Assists">{kda}</span>}
           </span>
         </button>
         <div className="bc-tl-keys" aria-hidden="true">
