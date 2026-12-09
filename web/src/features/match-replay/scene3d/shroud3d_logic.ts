@@ -16,7 +16,7 @@
  * whose collision hull is centered on the object's origin: its vertices sit 1.76 u from the
  * center on each axis (median vertex distance 1.77 u, face planes 1.72 to 1.75 u). The render
  * model mode 0x646070ea is the same radius, a double-walled sphere (section 1.3 of
- * P:\software\infinite-library\docs\research\shroud-screen.md): `shroud3d.ts` builds the same
+ * the infinite-library repo's docs\research\shroud-screen.md): `shroud3d.ts` builds the same
  * shape procedurally (its two UV sets, section 1.3), since the mesh itself is not carried through
  * the weapons library.
  *

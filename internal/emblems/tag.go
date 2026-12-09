@@ -2,7 +2,7 @@
 
 package emblems
 
-// Ported from the Library: P:\software\infinite-library\tag.go (tagInfo, bestTagInfo and the
+// Ported from the Library: the infinite-library repo's tag.go (tagInfo, bestTagInfo and the
 // block helpers) and objects.go (tagRef, fourCC). Only what the emblem readers use.
 //
 // A decompressed tag starts with a header that holds three tables: dependencies, data blocks and

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * wwiseMath.ts — the Wwise runtime's own value rules, as Halo Infinite's exe applies them
- * (CONFIRMED, `P:\software\infinite-library\docs\research\wwise-runtime-math.md`, round 2):
+ * (CONFIRMED, `the infinite-library repo's docs\research\wwise-runtime-math.md`, round 2):
  *
  * - `dbCurveGain`: a dB-scaled curve's (scaling 2) stored value to a linear gain, section 3b
  *   (exe `0x1419b1440`). Curves interpolate in the STORED domain; this is applied after.

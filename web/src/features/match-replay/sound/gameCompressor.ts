@@ -2,7 +2,7 @@
 /**
  * gameCompressor.ts — THE GAME'S COMPRESSOR, sample for sample: the Wwise Compressor (plugin
  * `0x006C0003`) as the game's exe runs it, decoded at the Library
- * (`P:\software\infinite-library\docs\research\wwise-master-compressor.md`: "For I08" and sections
+ * (`the infinite-library repo's docs\research\wwise-master-compressor.md`: "For I08" and sections
  * 4 and 6; Init `0x141ab18c0`, Execute `0x141ab17d0`, the channel-linked process routine
  * `0x141ab1cf0`; CONFIRMED there unless marked).
  *

@@ -65,7 +65,7 @@ export interface SoundLayer {
 /**
  * STAI_INDEX_OF_SPACE — an `acoustic_space_type` value (`acousticSpace.ts`) to the index of a
  * Sound Tails `stai` entry, for the LISTENER's zone (CONFIRMED, the game exe,
- * `P:\software\infinite-library\docs\research\sound-play-path.md`: the stai index is the
+ * `the infinite-library repo's docs\research\sound-play-path.md`: the stai index is the
  * `snde` +0x18 "weapon environment" enum of the zone the listener is in, no remap): 0 default, 1
  * InteriorNarrow, 2 InteriorSmall, 3 InteriorMed, 4 InteriorLarge, 5 ExteriorSmall, 6 ExteriorMed,
  * 7 ExteriorLarge, 8 ExteriorHalfOpen, 9 ExteriorOpen. Entries 5 to 7 always equal entry 0 in the

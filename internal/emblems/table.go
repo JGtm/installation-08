@@ -2,7 +2,7 @@
 
 package emblems
 
-// Ported from the Library: P:\software\infinite-library\internal\viewer\nameplate_table.txt and
+// Ported from the Library: the infinite-library repo's internal/viewer/nameplate_table.txt and
 // the table reader of server_armor_nameplate_game.go.
 //
 // A player's appearance names a Spartan emblem item; its ThemeName is the key of the square emblem

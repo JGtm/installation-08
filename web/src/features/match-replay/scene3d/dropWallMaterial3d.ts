@@ -3,7 +3,7 @@
  * dropWallMaterial3d.ts — THE DEPLOYED DROP WALL'S SHIELD, read from the weapon library index's
  * `drop_wall` field (Go `weapons.DropWall`, `internal/weapons/dropwall.go`): `bloc 91625e05`'s model
  * (`attach-91625e05.glb`, mode e9126718) drawn with `mat 7f25ce10`'s pixel program (`shdv
- * ba125350`). The GLSL is the Library's port (P:\software\infinite-library\internal\viewer\web\
+ * ba125350`). The GLSL is the Library's port (the infinite-library repo's internal/viewer/web\
  * dropwall.js, commit 84c351c0, traced from `ba125350_0e8685a3_pixel.txt`), carried over line for
  * line; only the transition phase is driven here, from the film's deploy and removal.
  */

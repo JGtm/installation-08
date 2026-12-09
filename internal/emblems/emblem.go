@@ -2,7 +2,7 @@
 
 package emblems
 
-// Ported from the Library: P:\software\infinite-library\emblem.go (the `embl` and `vart` readers)
+// Ported from the Library: the infinite-library repo's emblem.go (the `embl` and `vart` readers)
 // and textures\swatch_variant.go + textures\layouts.go readMaterialSwatch (a `mwsw` color variant).
 //
 // The game's one `embl` tag lists every emblem and every emblem palette:

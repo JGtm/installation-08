@@ -2,7 +2,7 @@
 /**
  * shroudMaterial3d.ts — THE SHROUD SCREEN'S DEPLOYED BUBBLE MATERIAL, read from the weapon library
  * index's `shroud` field (Go `weapons.ShroudMaterial`, `internal/weapons/shroud.go`). Decoded in
- * P:\software\infinite-library\docs\research\shroud-screen.md (sections 2, 3; both addenda for
+ * the infinite-library repo's docs\research\shroud-screen.md (sections 2, 3; both addenda for
  * the dissolve/formation timing); the shape here is the JSON wire type `shroud.go` writes.
  */
 import * as THREE from 'three'

@@ -4,7 +4,7 @@
 // about 5.33:1, behind the gamertag) from the game files: the `embl` tag's emblem records and
 // palettes, each record's `vart` vector art, and the palettes' `mwsw` swatch colors.
 //
-// Ported from the Library (P:\software\infinite-library emblem.go, emblem_raster.go,
+// Ported from the Library (the infinite-library repo's emblem.go, emblem_raster.go,
 // emblem_nameplate.go, internal\viewer\server_armor_nameplate_game.go), whose renders matched
 // Waypoint's own images (its TestNameplateSpade).
 package emblems

@@ -2,7 +2,7 @@
 
 package emblems
 
-// Ported from the Library: P:\software\infinite-library\emblem_raster.go (RenderVectorArtRect,
+// Ported from the Library: the infinite-library repo's emblem_raster.go (RenderVectorArtRect,
 // the sample grid, linearToSRGB8).
 //
 // Every layer is an opaque fill in one palette color, drawn over the layers before it. The

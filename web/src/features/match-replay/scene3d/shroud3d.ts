@@ -2,7 +2,7 @@
 /**
  * shroud3d.ts — THE SHROUD SCREEN'S BUBBLE DRAWN, as the game's own shader (`shdv 5137930f`,
  * material `mat c3214bb8`) draws it. Decoded instruction by instruction in
- * P:\software\infinite-library\docs\research\shroud-screen.md, section 5 (both addenda for the
+ * the infinite-library repo's docs\research\shroud-screen.md, section 5 (both addenda for the
  * dissolve/formation timing and the two-phase deploy); `shroud3d_logic.ts` carries the pure math,
  * `shroudMaterial3d.ts` the library entry and its 9 loaded textures.
  *

@@ -20,7 +20,7 @@
  * `engineStemsOf` below, `vehicleEngines` of the extracted manifest). The crossfade and
  * stop/restart-fade MECHANICS this contract set stay (the player degrades an absent enter/exit to a
  * direct loop in / silent fade out, exactly the "late loading" path already written for them)
- * (`P:\software\infinite-library\docs\research\vehicle-engine-sound.md`).
+ * (`the infinite-library repo's docs\research\vehicle-engine-sound.md`).
  *
  *   enter -> loop x N -> exit
  *
@@ -230,7 +230,7 @@ export interface EngineLayerStem {
 /**
  * FAMILY_VEHI -- `VehicleTrack.family` -> the vehicle's `vehi` tag id, the key of the manifest's
  * `vehicleEngines`. CONFIRMED: the vehi ids of the Library's engine table
- * (`P:\software\infinite-library\docs\research\vehicle-engine-sound.md`, 2026-12-07).
+ * (`the infinite-library repo's docs\research\vehicle-engine-sound.md`, 2026-12-07).
  */
 export const FAMILY_VEHI: Readonly<Record<string, string>> = {
   warthog: '00002705',
