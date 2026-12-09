@@ -10,6 +10,8 @@
   the Match storage tile.
 - A film export or import that fails says what happened in a plain sentence instead of a raw
   system error; the details go to the log.
+- When the app's background server stops answering, the match library says so and asks you to
+  restart Hindsight, instead of naming a developer command.
 
 ## 0.2.1
 

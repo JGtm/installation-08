@@ -179,10 +179,10 @@ export function MatchSelectScreen() {
         setMatches({ phase: 'ready', matches: list })
       } catch (err) {
         if (signal.aborted) return
-        setMatches({
-          phase: 'unreachable',
-          message: err instanceof Error ? err.message : String(err),
-        })
+        const message = err instanceof Error ? err.message : String(err)
+        // The raw cause is for the log; the page says a plain sentence.
+        console.warn('match list: server not reachable:', message)
+        setMatches({ phase: 'unreachable', message })
       }
     })()
   }, [])
@@ -660,9 +660,7 @@ export function MatchSelectScreen() {
             )}
             {matches.phase === 'unreachable' && (
               <div className="bc-empty bc-empty-bad">
-                Could not reach the server: {matches.message}
-                <br />
-                Is `it3d.exe serve` running on 127.0.0.1:8177?
+                Hindsight&apos;s background server is not answering. Close and reopen Hindsight.
               </div>
             )}
             {matches.phase === 'ready' && searchStatus}

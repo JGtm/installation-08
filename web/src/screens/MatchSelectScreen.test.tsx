@@ -58,6 +58,17 @@ function stubFetch(calls: string[], body: (url: string) => unknown = (url) => (u
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.location.hash = ''; mocked.state = 'missing-or-stale'; mocked.wantScores = () => {}; mocked.signedIn = false; mocked.exhausted = false; mocked.more = () => Promise.resolve() })
 
 describe('match library', () => {
+  it('says the background server is not answering in plain words, with no program name or raw error', async () => {
+    window.location.hash = '#/matches'
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    render(<MatchSelectScreen />)
+    await screen.findByText("Hindsight's background server is not answering. Close and reopen Hindsight.")
+    expect(document.body.textContent).not.toMatch(/it3d|\.exe|127\.0\.0\.1|Failed to fetch/)
+    expect(warn).toHaveBeenCalledWith('match list: server not reachable:', 'Failed to fetch')
+    warn.mockRestore()
+  })
+
   it('selects on click, opens on double-click by fetching and building at the chosen quality', async () => {
     localStorage.setItem('replay-texture-quality', 'high')
     window.location.hash = '#/matches'
