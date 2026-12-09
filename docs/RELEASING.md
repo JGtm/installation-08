@@ -20,24 +20,21 @@ How a public release is made. One branch, one exe, one channel.
    up to date, in the same commit range as the release.
 3. **Package the release** from the same commit, with the public channel baked in:
    ```powershell
-   $env:IT3D_UPDATE_MANIFEST_URL = 'https://github.com/llampwall/hindsight/releases/latest/download/channel.json'
-   $env:IT3D_UPDATE_PUBLIC_KEY   = '<public channel key, base64>'
-   tools\package.ps1 -Version <version>
+   tools\package.ps1 -Version <version> -PublicChannel -OutDir tmp\pkg-<version>
    ```
-   Both variables or neither. Clear them afterwards so no other build inherits them.
+   `-PublicChannel` bakes in the manifest address (`releases/latest/download/channel.json`) and the
+   public key from `update-public-channel.pub`. A release packaged without it cannot update in
+   place, and its users must download every later version by hand (0.2.0 to 0.2.2 shipped that
+   way).
 4. **Sign the manifest** for that exe, with the public channel's signing key:
    ```powershell
-   dist\hindsight.exe update-manifest --exe dist\hindsight.exe `
-     --url https://github.com/llampwall/hindsight/releases/download/v<version>/hindsight.exe `
-     --key <public channel key file> --out channel.json --notes "<one line>"
+   tools\sign-public-channel.ps1 -Exe tmp\pkg-<version>\hindsight.exe -Version <version> `
+     -Notes "<one line>" -Out tmp\pkg-<version>\channel.json
    ```
-   The `--url` must be the exact address the exe will have as a release asset. `--key` must point at
-   the public channel's own key file. Never leave `--key` off: the default key file is not the
-   public channel's key. If the named file is missing, the command silently creates a NEW
-   key pair instead of failing, and the manifest it signs is trusted by no installed build. The exe
-   is a GUI-subsystem build: its printed output (including the "wrote channel.json" line) is not
-   visible from an agent's hidden-console shell, so check `channel.json` itself rather than the
-   console text.
+   The script signs with the public channel's own key file and refuses to run if it is missing
+   (`update-manifest` would otherwise make a NEW key pair that no installed build trusts). It
+   checks the written `channel.json` (version, download address, the exe's SHA-256), since the
+   GUI exe prints nothing to an agent's shell.
 5. **Tag** (after Jordan's go): `git tag v<version>`, `git push origin v<version>`.
 6. **GitHub release** `v<version>`, titled `Hindsight <version>`, with four assets:
    `hindsight-<version>-windows-amd64.zip`, `SHA256SUMS.txt`, `hindsight.exe`, `channel.json`.
@@ -49,8 +46,10 @@ How a public release is made. One branch, one exe, one channel.
 ## Rules
 
 - The signing keys live only in `%LOCALAPPDATA%\infinite-theater-3d\` on Jordan's PC. Never read,
-  printed, copied or committed. The public key is not a secret, but it is passed at package time
-  and is not committed either, so a source build has no channel.
+  printed, copied or committed. The public channel's key is `update-signing-public-channel.key`
+  (made 2026-12-09); `update-signing.key` is the private channel's and never signs a public
+  release. The public key is not a secret and sits beside them as `update-public-channel.pub`; it
+  is passed at package time and is not committed, so a source build has no channel.
 - A release that should not reach installed copies yet is published as a pre-release: it does not
   become "latest", so the channel does not move.
 - To pull a bad release: mark the previous good release as latest. Copies that already updated
