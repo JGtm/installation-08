@@ -234,9 +234,10 @@ export class PingMarkers3dLayer implements ActionLayer3d {
       m.docked = docked
       if (this.ctx.cameraPosition) {
         this.ctx.cameraPosition(_cam)
-        const meters = _cam.distanceTo(_world)
-        this.setScale(m, navpointScaleAt(docked ? null : meters))
-        const text = navpointDistanceText(meters)
+        // World units (the curve's NAV_DISTANCE_*_U); the text converts to meters itself.
+        const units = _cam.distanceTo(_world)
+        this.setScale(m, navpointScaleAt(docked ? null : units))
+        const text = navpointDistanceText(units)
         if (text !== m.distanceText) {
           m.distance.textContent = text
           m.distanceText = text
