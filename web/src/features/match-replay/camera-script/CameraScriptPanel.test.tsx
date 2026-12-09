@@ -71,6 +71,7 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     goToKey: vi.fn(),
     setKeyFromCamera: vi.fn(),
     updateKey: vi.fn(),
+    setPace: vi.fn(),
     deleteKey: vi.fn(),
     poses: [],
     addHold: vi.fn(),

@@ -21,9 +21,10 @@ import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import type { CameraScriptCapture, CameraScriptSubject } from '../scene3d/cameraScriptStore'
 import { HOLD_BLEND_DEFAULT_MS, HOLD_TURN_DEFAULT_MS, type Hold } from '../scene3d/hold3d'
 
-/** A fresh, empty script: version 1, no keys, no clock (script time is document time). */
+/** A fresh, empty script: version 1, no keys, no clock (script time is document time), and an
+ * even pace (one speed over each run, `CameraScript.pace`), the better default for a short shot. */
 export function newCameraScript(matchId: string, name: string): CameraScript {
-  return { version: 1, matchId, name, keys: [] }
+  return { version: 1, matchId, name, keys: [], pace: 'even' }
 }
 
 /**

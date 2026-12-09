@@ -24,6 +24,9 @@
 - A new script's name is suggested from the film time ("shot-1m36"), any typed name is turned
   into a valid one ("Kill Clip" becomes "kill-clip"), and a refused name stays in the field
   with the reason shown.
+- New scripts move the camera at an even pace along the whole path, easing in and out only at
+  its ends, so keys spaced unevenly in time no longer make the camera surge between them; the
+  panel's Pace choice switches a script back to timing by its keys.
 
 ## 0.2.1
 

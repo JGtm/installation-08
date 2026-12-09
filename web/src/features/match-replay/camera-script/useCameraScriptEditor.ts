@@ -51,7 +51,7 @@ import {
   useCameraScriptHost,
   useScriptPlayback,
 } from '../scene3d/cameraScriptStore'
-import { scriptClockOf, type CameraKey, type CameraScript, type PovMode } from '../scene3d/cameraScript3d'
+import { scriptClockOf, type CameraKey, type CameraPace, type CameraScript, type PovMode } from '../scene3d/cameraScript3d'
 import { addPov, keysInside, removePov, retimePov, setPovMode, setPovPlayer, type PovOpResult } from '../scene3d/cameraScriptPovs'
 import type { Hold } from '../scene3d/hold3d'
 import type { CameraMode3d } from '../scene3d/replayScene3d'
@@ -125,6 +125,8 @@ export interface CameraScriptEditor {
   setKeyFromCamera: (i: number) => void
   updateKey: (i: number, patch: Partial<Pick<CameraKey, 'ease' | 'fov' | 'roll' | 't'>>) => void
   deleteKey: (i: number) => void
+  /** Sets the script's run timing: 'even' (one speed) or 'keys' (each key at its own time). */
+  setPace: (pace: CameraPace) => void
   /** The pose catalog (idle, emote, stance clips); empty when the game is not installed. */
   poses: PoseSummary[]
   /** Adds a hold for `xuid` at the current script time with the documented defaults; the
@@ -435,6 +437,14 @@ export function useCameraScriptEditor({
     [script, applyScriptChange],
   )
 
+  const setPace = useCallback(
+    (pace: CameraPace): void => {
+      if (script === null) return
+      applyScriptChange({ ok: true, script: { ...script, pace } })
+    },
+    [script, applyScriptChange],
+  )
+
   const deleteKey = useCallback(
     (i: number): void => {
       if (script === null) return
@@ -649,6 +659,7 @@ export function useCameraScriptEditor({
     goToKey,
     setKeyFromCamera,
     updateKey: updateKeyAction,
+    setPace,
     deleteKey,
     poses,
     addHold,

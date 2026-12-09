@@ -232,6 +232,18 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
         </div>
         <p className="text-xs text-foreground">{status}</p>
         {range !== null && <p className="text-xs text-muted-foreground">{formatShotRange(range)}</p>}
+        {script !== null && (
+          <select
+            className={SELECT}
+            aria-label="Pace"
+            title="Even: one speed over the whole move, easing at its ends. Key times: each key is reached at its own time."
+            value={script.pace ?? 'keys'}
+            onChange={(e) => editor.setPace(e.target.value === 'even' ? 'even' : 'keys')}
+          >
+            <option value="even">Even pace</option>
+            <option value="keys">Pace by key times</option>
+          </select>
+        )}
         {script !== null && script.clock !== undefined && (
           <p className="text-xs text-muted-foreground">Clock: {script.clock.rates.length} rate entries</p>
         )}

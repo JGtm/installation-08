@@ -292,6 +292,14 @@ feature (a player leaving the film's motion to pose) is a separate plan that bui
     floor can act, which no measured room reached. The ceiling eases with a 250 ms time constant
     on the wall clock on screen and on the file frame's script time (else match time) in an
     export, so an export is reproducible.
+- `pace` (optional, top level, `even` or `keys`, 2026-12-09): `keys`, or absent, is the timing
+  above (each key passed at its `t`). `even` travels each run's position spline at one speed,
+  easing only at the run's ends (a half-cosine ramp over a quarter of the run, at most 1 s; a
+  `linear` end does not ramp), so uneven key spacing no longer surges the camera; the look, fov,
+  roll, lens and weight curves pass each key when the position does. A run with a dwell (two
+  keys under 0.05 u apart) keeps the key timing. Scripts made in the panel start with `even`.
+  The range a script plays and exports is its first key (or segment, hold or clock entry) to its
+  last (`scriptClockOf().startMs` to `lengthMs`), never script time 0 to the first key.
 - `name`: 1 to 64 characters, `[a-z0-9_-]`. The server writes the name that is in the URL.
 - `lights` (optional): hero light rigs, cinematography rather than a game effect, at most 8, one
   per player: `[{ "xuid": "2533...", "key": 2.5, "fill": 0.8, "rim": 3, "azimuth": 40,

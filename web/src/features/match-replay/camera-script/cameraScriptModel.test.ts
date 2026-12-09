@@ -54,7 +54,7 @@ function tOf(r: KeyOpResult): number[] {
 }
 
 it('newCameraScript builds an empty version-1 script with no clock', () => {
-  expect(newCameraScript('m', 'intro')).toEqual({ version: 1, matchId: 'm', name: 'intro', keys: [] })
+  expect(newCameraScript('m', 'intro')).toEqual({ version: 1, matchId: 'm', name: 'intro', keys: [], pace: 'even' })
   expect(newCameraScript('m', 'intro').clock).toBeUndefined()
 })
 
