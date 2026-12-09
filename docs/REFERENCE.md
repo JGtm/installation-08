@@ -329,6 +329,22 @@ Routes (all under `/api` unless noted; state-changing routes accept loopback ori
 - Static assets: `GET /static/weapons-assets/halo_infinite/jeu/{file}` (weapon icons),
   `.../hud/{file}` (HUD equipment and grenade icons), `GET /static/ranks/halo_infinite/{file}`
   (rank badges), `GET /static/sounds/halo_infinite/{file}` (replay sounds).
+- `GET /api/halo-settings`: `{found, values}`, the player's own Halo Infinite settings the viewer
+  maps (`internal/halosettings` `Keys`), read-only from `%LOCALAPPDATA%\HaloInfinite\Settings`;
+  each value becomes the default of a viewer setting (`web/src/features/match-replay/settings/haloSettings.ts`).
+
+### Team colors
+
+Each team keeps one color whoever is followed (`settings/teamColorRule.ts`,
+`settings/observerColors.ts`). When the signed-in gamertag is on a team of the match and a player
+is followed, the user's own team draws in his Friendly UI color and the other team in his Enemy UI
+color. In free camera, or in a match he is not in, the two teams draw in his Observer Team 1 and
+Team 2 colors (film team 0, Eagle, is Team 1). The colors come from his Halo settings
+(`friendly_ui_color`, `enemy_ui_color`, `observer_team_1_color`, `observer_team_2_color`, indices
+into the game's Disposition Colors lists, `settings/dispositionPalette.ts`), else the game's
+defaults (Sky, Salmon, Aubergine, Pineapple). Allegiance (the red reticle, the announcer, the
+sounds) stays relative to the followed player. A free-for-all keeps the followed player in the
+Friendly color and everyone else in the Enemy color.
 
 ## Packaging
 

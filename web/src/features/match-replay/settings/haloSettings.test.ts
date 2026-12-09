@@ -48,8 +48,16 @@ describe('haloDefaultsOf', () => {
     expect(screen.get('replay-3d-screen-effects-exposure')).toBe('0')
   })
 
+  it('maps the two Observer Team colors to entries of the Observer Team list', () => {
+    const d = haloDefaultsOf({ observer_team_1_color: 7, observer_team_2_color: 15 })
+    expect(d.get('replay-observer-team-1-color')).toBe('purple')
+    expect(d.get('replay-observer-team-2-color')).toBe('yellow')
+    expect(haloDefaultsOf({ observer_team_1_color: 0 }).get('replay-observer-team-1-color')).toBe('light_orange')
+    expect(haloDefaultsOf({ observer_team_1_color: 16, observer_team_2_color: -1 }).size).toBe(0)
+  })
+
   it('drops what maps to nothing: an index past the list, a non-integer, an unknown key', () => {
-    const d = haloDefaultsOf({ enemy_ui_color: 16, event_feed_background_mode: 3, hud_opacity: 50.5, navpoint_opacity: 70.5, spec_control_basic: 3 })
+    const d = haloDefaultsOf({ enemy_ui_color: 16,event_feed_background_mode: 3, hud_opacity: 50.5, navpoint_opacity: 70.5, spec_control_basic: 3 })
     expect(d.size).toBe(0)
     expect(haloDefaultsOf(null).size).toBe(0)
   })

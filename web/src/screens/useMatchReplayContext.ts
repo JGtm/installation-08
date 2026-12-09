@@ -105,6 +105,9 @@ export function useMatchReplayContext(matchId: string, doc: ReplayDocumentReady)
     const timeLimitMs = context?.regulation_seconds != null ? context.regulation_seconds * 1000 : null
     return {
       context,
+      // The signed-in user's own film key in this match (his gamertag on the roster), null when he
+      // is not in it or not signed in: the team colors read his team from it (`teamColorRule.ts`).
+      ownXuid: xuid,
       kills,
       medals,
       playWindow,
@@ -112,5 +115,5 @@ export function useMatchReplayContext(matchId: string, doc: ReplayDocumentReady)
       // What the announcer reads of the match: its mode's name, its clock, whether it went to overtime.
       announcerMatch: { mode: spokenModeName(context?.declared_mode), timeLimitMs, playWindow, overtime: context?.header.is_overtime === true },
     }
-  }, [context, kills, medals, playWindow])
+  }, [context, xuid, kills, medals, playWindow])
 }

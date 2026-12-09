@@ -9,6 +9,7 @@ import { Replay3DView } from '../features/match-replay/ui/Replay3DView'
 import type { LoadState } from '../features/match-replay/model/loading3d_logic'
 import type { PageAction3dInputs } from '../features/match-replay/scene3d/action3dInputs'
 import { useReplayInks } from '../features/match-replay/layers/useReplayInks'
+import { usePublishTeamColors } from '../features/match-replay/settings/teamColorRule'
 import { normalizeMapObjectives } from '../features/match-replay/layers/objectivesLayer'
 import { buildShotFx } from '../features/match-replay/model/shotFx'
 import { atPlaybackStart, firstSpawnFrame } from '../features/match-replay/model/playbackStart'
@@ -184,6 +185,16 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     () => buildDocumentTeamIdentity(doc, viewpoint, inks.teamColorOf, inks.neutral),
     [doc, viewpoint, inks],
   )
+  // One fixed color per team (`teamColorRule.ts`): the user's own team in his Friendly color when
+  // he played in the match and a player is followed, else the Observer Team pair. The allegiance
+  // above stays relative to the followed player; only the color each slot carries moves.
+  const ownXuid = replayContext.ownXuid ?? null
+  usePublishTeamColors({
+    camps: identity.allegiance.camps.map((c) => c.team),
+    ownTeam: ownXuid ? identity.allegiance.teamOfXuid(ownXuid) : null,
+    freeCamera: camera.followed === null,
+    allyTeam: identity.allegiance.allyTeam,
+  })
   const endMatch = useMemo(() => endMatchSoundSpec(identity.allegiance, replayContext.context?.scoreboard ?? [], replayContext.context?.header.outcome_code, 'en'), [identity.allegiance, replayContext.context])
   // Memoized on the match: the ambience seam compares its urls by reference, a fresh object per
   // render would dispose and rebuild the beds at every re-render of this screen.
