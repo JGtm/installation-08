@@ -68,6 +68,7 @@ import {
 import type { StreamTargetChunk } from 'mediabunny'
 
 import { repairAvcDescription } from './avcDescription'
+import { EXPORT_COLOR_SPACE, rgbaToI420Bt709Limited } from './exportI420'
 import { ExportFileTarget } from './replayExportFileTarget'
 import { yieldToEvents } from './eventLoopYield'
 
@@ -842,7 +843,7 @@ export async function openVideoExport(o: VideoExportOptions): Promise<VideoExpor
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       const packet = EncodedPacket.fromEncodedChunk(chunk)
-      const checked = withRepairedDescription(meta, packet.data)
+      const checked = withExportColorSpace(withRepairedDescription(meta, packet.data))
       writes = writes.then(() => videoSource.add(packet, checked))
     },
     error: (err) => {
@@ -875,6 +876,42 @@ function withRepairedDescription(
 }
 
 /**
+ * withExportColorSpace makes the container's `colr` box say what the frames are: limited-range
+ * BT.709 (`EXPORT_COLOR_SPACE`), whatever color space the browser's encoder reports. mediabunny
+ * writes `colr` from `decoderConfig.colorSpace`; the frames carry exactly this space by
+ * construction (`exportI420.ts`), so the declaration is the data's, not a guess.
+ */
+function withExportColorSpace(meta: EncodedVideoChunkMetadata | undefined): EncodedVideoChunkMetadata | undefined {
+  if (!meta?.decoderConfig) return meta
+  return { ...meta, decoderConfig: { ...meta.decoderConfig, colorSpace: EXPORT_COLOR_SPACE } }
+}
+
+/** A canvas-sized scratch 2D context, for a source canvas that has none (a WebGL canvas). */
+let scratch: CanvasRenderingContext2D | null = null
+
+/**
+ * readCanvasRgba reads the top-left `width x height` pixels of the canvas as sRGB RGBA. A 2D
+ * canvas is read directly (made with `willReadFrequently` where it is created, so the read does
+ * not stall the GPU each frame); any other canvas is first drawn into a CPU-backed scratch one.
+ */
+function readCanvasRgba(canvas: HTMLCanvasElement, width: number, height: number): Uint8ClampedArray {
+  let ctx = canvas.getContext('2d')
+  if (!ctx) {
+    if (!scratch || scratch.canvas.width !== width || scratch.canvas.height !== height) {
+      const c = document.createElement('canvas')
+      c.width = width
+      c.height = height
+      scratch = c.getContext('2d', { willReadFrequently: true })
+      if (!scratch) throw new Error('2D context unavailable for the export readback')
+    }
+    scratch.clearRect(0, 0, width, height)
+    scratch.drawImage(canvas, 0, 0)
+    ctx = scratch
+  }
+  return ctx.getImageData(0, 0, width, height, { colorSpace: 'srgb' }).data
+}
+
+/**
  * makeSink assembles the three gestures. OUTSIDE `openVideoExport` to keep the repo's 80-line
  * rule, and because opening (asynchronous, fallible) and use (synchronous, repeated eighteen
  * thousand times) do not have the same nature.
@@ -895,21 +932,30 @@ function makeSink(
   fileTarget: ExportFileTarget,
 ): Omit<VideoExportSink, 'fpsFallback'> {
   let closed = false
+  /** The frame's I420 bytes, reused from frame to frame (`VideoFrame` copies them). */
+  let i420: Uint8Array | undefined
 
   const addFrame = async (canvas: HTMLCanvasElement, index: number) => {
     const failed = failureOf()
     if (failed) throw failed
     if (closed) return
+    // THE PIXELS ARE OURS, IN LIMITED-RANGE BT.709 (`exportI420.ts`): a canvas frame left the
+    // YUV conversion and its range to the browser's encoder path, which changed under us
+    // (full range, crushed blacks in most players).
+    //
+    // THE CROP IS EXPLICIT. A canvas of a different size than the config (odd, or not yet at the
+    // format) must not pass implicitly: only the config's `size` is read from its top-left
+    // corner, so a 1919x601 canvas yields a 1918x600 frame, as `visibleRect` did before.
+    i420 = rgbaToI420Bt709Limited(readCanvasRgba(canvas, size.width, size.height), size.width, size.height, i420)
     // THE TIMESTAMP IS COMPUTED, NEVER MEASURED (see the header): that is what makes the
     // clip's duration independent of compute time.
-    const frame = new VideoFrame(canvas, {
+    const frame = new VideoFrame(i420, {
+      format: 'I420',
+      codedWidth: size.width,
+      codedHeight: size.height,
       timestamp: frameTimestampUs(index, fps),
       duration: frameDurationUs(index, fps),
-      // THE CROP IS EXPLICIT. A canvas of a different size than the config (odd, or not yet
-      // at the format) must not pass implicitly: without `visibleRect`, a 1919x601 frame
-      // would be pushed into an encoder configured at 1918x600, and the behavior then
-      // depends on the browser version — implicit scaling here, encoder error elsewhere.
-      visibleRect: { x: 0, y: 0, width: size.width, height: size.height },
+      colorSpace: EXPORT_COLOR_SPACE,
     })
     try {
       // the preset's quantizer, under ITS codec's key, only in quantizer mode: in the rate
