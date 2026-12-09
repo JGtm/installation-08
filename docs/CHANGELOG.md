@@ -8,6 +8,12 @@
   and weapon compile: the switch shows copies prepared at load until the new paint is ready.
 - With Diagnostics on, the first-draw watch no longer adds freezes of up to 1.5 s.
 
+### Viewer
+
+- The 3D view now keeps the game's 16:9 frame by default, letterboxed in a window of any other
+  shape. If you already turned the 16:9 lock on or off, your choice is kept. The resolution cap
+  stays off (Native) by default.
+
 ## 0.2.0
 
 This release replaces most of the viewer's guessed and hand-tuned look and feel with the
