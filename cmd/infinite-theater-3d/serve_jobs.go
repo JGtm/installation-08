@@ -387,7 +387,7 @@ func meshJobDest(root *store.Root) func(string) string {
 	return func(module string) string {
 		module, quality := meshjobs.SplitQuality(module)
 		if id, ok := recodeJobID(module); ok {
-			p, _ := root.MatchReplayPath(id)
+			p, _ := root.MatchReplayWritePath(id)
 			return p
 		}
 		if id, ok := variantJobID(module); ok {

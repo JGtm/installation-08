@@ -111,7 +111,7 @@ func refreshLegacyKillDetails(root *store.Root, id string, details []build.KillD
 	}
 	raw, err := json.Marshal(fresh)
 	if err == nil {
-		err = root.WriteFile(variantPath(root, id, "kill-details.json"), raw)
+		err = root.WriteFile(docWritePath(root, id, "kill-details.json"), raw)
 	}
 	if err != nil {
 		slog.Warn("kill details refreshed but not stored", "match_id", id, "err", err)

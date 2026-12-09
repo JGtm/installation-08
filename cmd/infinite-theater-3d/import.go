@@ -143,7 +143,7 @@ func buildStoredJSON(root *store.Root, matchID string, f importFlags) ([]byte, e
 	if err != nil {
 		return nil, fmt.Errorf("gzip %s: %w", matchID, err)
 	}
-	replayPath, _ := root.MatchReplayPath(matchID)
+	replayPath, _ := root.MatchReplayWritePath(matchID)
 	if err := root.WriteFile(replayPath, gz); err != nil {
 		return nil, fmt.Errorf("write replay %s: %w", matchID, err)
 	}
@@ -151,14 +151,14 @@ func buildStoredJSON(root *store.Root, matchID string, f importFlags) ([]byte, e
 	if err != nil {
 		return nil, fmt.Errorf("encode kill details %s: %w", matchID, err)
 	}
-	if err := root.WriteFile(variantPath(root, matchID, "kill-details.json"), details); err != nil {
+	if err := root.WriteFile(docWritePath(root, matchID, "kill-details.json"), details); err != nil {
 		return nil, fmt.Errorf("write kill details %s: %w", matchID, err)
 	}
 	events, err := json.Marshal(report.Events)
 	if err != nil {
 		return nil, fmt.Errorf("encode events %s: %w", matchID, err)
 	}
-	if err := root.WriteFile(variantPath(root, matchID, "events.json"), events); err != nil {
+	if err := root.WriteFile(docWritePath(root, matchID, "events.json"), events); err != nil {
 		return nil, fmt.Errorf("write events %s: %w", matchID, err)
 	}
 	if f.rebuild {

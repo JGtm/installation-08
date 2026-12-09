@@ -45,6 +45,12 @@ func variantGLBName(quality meshjobs.Quality) string {
 }
 
 func variantPath(root *store.Root, id, name string) string {
+	// A derived document is read as this decoder revision's file, else the plain name
+	// (store.MatchDocPath, docrev.go).
+	if derivedDocs[name] {
+		p, _ := root.MatchDocPath(id, name)
+		return p
+	}
 	meta, _ := root.MatchMetaPath(id)
 	return filepath.Join(filepath.Dir(meta), name)
 }

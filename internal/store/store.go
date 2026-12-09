@@ -211,13 +211,64 @@ func (r *Root) MatchStatsPath(id string) (string, error) {
 	return filepath.Join(d, "stats.json"), nil
 }
 
-// MatchReplayPath is the match's built document, replay.json.gz.
-func (r *Root) MatchReplayPath(id string) (string, error) {
+// DocumentRevision keys a match's derived documents (the replay document, events.json,
+// kill-details.json: what a build writes from the stored film) by the decoder revision that
+// made them, so two builds with different decoders sharing one match store each keep their own
+// file and neither overwrites or rebuilds the other's. The app sets it at startup; "" keeps the
+// plain names. The raw inputs (chunks, manifest, stats, customization, game variant, mvar) are
+// shared as they are.
+var DocumentRevision string
+
+// derivedName is name with the revision before its extension: replay.json.gz becomes
+// replay.<rev>.json.gz, events.json becomes events.<rev>.json.
+func derivedName(name, rev string) string {
+	if rev == "" {
+		return name
+	}
+	base, ext := name, ""
+	if i := strings.Index(name, "."); i > 0 {
+		base, ext = name[:i], name[i:]
+	}
+	return base + "." + rev + ext
+}
+
+// MatchDocPath is where a derived document of the match is read: this decoder revision's file
+// when there is one, else the plain name an earlier build wrote (served as long as it is
+// current, never overwritten: writes go to MatchDocWritePath).
+func (r *Root) MatchDocPath(id, name string) (string, error) {
 	d, err := r.matchDir(id)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(d, "replay.json.gz"), nil
+	if rev := DocumentRevision; rev != "" {
+		p := filepath.Join(d, derivedName(name, rev))
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+	}
+	return filepath.Join(d, name), nil
+}
+
+// MatchDocWritePath is where this decoder revision writes a derived document of the match.
+func (r *Root) MatchDocWritePath(id, name string) (string, error) {
+	d, err := r.matchDir(id)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, derivedName(name, DocumentRevision)), nil
+}
+
+// ReplayDocName is the replay document's plain name.
+const ReplayDocName = "replay.json.gz"
+
+// MatchReplayPath is the match's built document to read (MatchDocPath of replay.json.gz).
+func (r *Root) MatchReplayPath(id string) (string, error) {
+	return r.MatchDocPath(id, ReplayDocName)
+}
+
+// MatchReplayWritePath is where a build writes the match's document (MatchDocWritePath).
+func (r *Root) MatchReplayWritePath(id string) (string, error) {
+	return r.MatchDocWritePath(id, ReplayDocName)
 }
 
 // MatchMetaPath is the match's summary, match.json.
@@ -375,7 +426,7 @@ func WriteFileAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	return renameRetry(tmpName, path)
 }
 
 // WriteCopy copies srcFile to dst atomically (a streamed temp file, then rename).
@@ -409,7 +460,7 @@ func WriteCopyAtomic(dst, srcFile string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, dst)
+	return renameRetry(tmpName, dst)
 }
 
 // WriteStream streams src to path atomically (a temp file in the same directory, then
@@ -437,7 +488,7 @@ func (r *Root) WriteStream(path string, src io.Reader) (int64, error) {
 	if err := tmp.Close(); err != nil {
 		return n, err
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := renameRetry(tmpName, path); err != nil {
 		return n, err
 	}
 	return n, nil
