@@ -41,10 +41,9 @@ are in [PARITY.md](PARITY.md).
   about 5,600 worker rebuilds in 3 min of play, trees 250 to 300 MB). The GPU process's private
   bytes are Windows commit for its GPU allocations ("GPU Process Memory\Total Committed" 7.7 GB of
   8.7 private, `theater.mjs memdump`): only less GPU memory lowers it.
-- Check on rc.11 (the 0.2.1 candidate, from main 6910fa7d or later; rc.10 predates the SMAA and
-  caster-cap reverts): the resumed follow after a GPU relaunch is set while the
-  match loads (9e643e4a). Write a resume for another player in first person into sessionStorage
-  (`it3d:gpu-resume`), reload, and expect no freeze with first-person paint steps after ready.
+- Old imported film 335fae24 (Recharge, 2025) on rc.11: three 0.8 to 1.1 s freezes in play at
+  1:07 to 1:12, an 800 ms frame callback with no new program, no late link (machine CPU 85%
+  from other work). Not yet attributed.
 
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
