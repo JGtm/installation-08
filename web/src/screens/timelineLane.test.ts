@@ -20,8 +20,8 @@ it('keeps the lane 84 px until the rows would drop under the minimum row', () =>
 })
 
 it('sizes the art from the row: 22 px medals, 18 px glyphs in a 28 px row', () => {
-  expect(laneArtSizes(28)).toEqual({ medal: 22, glyph: 18 })
-  expect(laneArtSizes(42)).toEqual({ medal: 28, glyph: 18 })
+  expect(laneArtSizes(28)).toEqual({ medal: 26, glyph: 14 })
+  expect(laneArtSizes(42)).toEqual({ medal: 34, glyph: 14 })
 })
 
 it('puts each event in its kind row', () => {

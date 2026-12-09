@@ -55,13 +55,16 @@ function useBarWidth(barRef: React.RefObject<HTMLDivElement | null>): number {
   return width
 }
 
-/** The art's sizes in px, from the row's height: medal art `row - 6` square (at most 28), a
- *  glyph (the kill reticle, the death X, every other kind's shape) `row - 10` (at most 18):
- *  22 px medals and 18 px glyphs in a 28 px row; the two-row lane's 42 px rows stop at the caps. */
+/** A glyph's size in the lane: the same as in the row key column (`.bc-tl-keys`), so a kind's
+ *  shape reads the same in both (Jordan, 2026-12-09: larger in the lane looked bad). */
+export const LANE_GLYPH_PX = 14
+
+/** The art's sizes in px: a glyph (the kill reticle, the death X, every other kind's shape) at
+ *  LANE_GLYPH_PX in every row; medal art nearly fills its row, `row - 2` square (at most 34): 26 px
+ *  in a 28 px row. */
 export function laneArtSizes(rowPx: number): { medal: number; glyph: number } {
   const row = Math.floor(rowPx)
-  const fit = (v: number, max: number) => Math.min(max, Math.max(10, v))
-  return { medal: fit(row - 6, 28), glyph: fit(row - 10, 18) }
+  return { medal: Math.min(34, Math.max(10, row - 2)), glyph: LANE_GLYPH_PX }
 }
 
 type ArtSizes = ReturnType<typeof laneArtSizes>

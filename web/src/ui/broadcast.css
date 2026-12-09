@@ -586,6 +586,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* The key column: one glyph per lane row, naming it. */
 .bc-tl-keys { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; background: #0d0a12; box-shadow: inset 0 0 0 1px var(--bc-team); }
 .bc-tl-keys > span { flex: 1; display: grid; place-items: center; min-height: 0; }
+/* 14 px: LANE_GLYPH_PX (ScrubBar.tsx), the lane's own glyph size, so key and lane match. */
 .bc-tl-keys i.bc-mark-glyph { width: 14px; height: 14px; }
 /* The menus above the timeline (Marks, the follow picker), at its left edge. */
 .bc-tl .bc-marks-pop, .bc-tl-pop { position: absolute; left: 0; right: auto; bottom: calc(100% + 6px); z-index: 5; }
