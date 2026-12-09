@@ -415,13 +415,30 @@ export class RigPaint3d {
       this.source.landed?.(rig.root)
     }
     // Every program already in three's cache (a prepared player's paint, `RigPreparation3d`, its
-    // copies' programs held by the retired copies): on this frame, no baked frame between the two
-    // players. Not with a level probe variant to link (below), which is never cached here.
+    // copies' programs held by the retired copies), in the scene's state AND under the level probe
+    // variant when there is one (below): on this frame, no baked frame between the two players.
+    // rc.5 skipped this whenever a variant existed, which is every map with level probes: one grey
+    // frame stayed on every switch (Live Fire, one player to another, 2026-12-08).
     const cloakableNow = this.source.cloakable?.() ?? false
-    if (!playerReflectionVariant() && compileIfCached(rig.root)) {
+    const variantNow = playerReflectionVariant()
+    let cachedNow = compileIfCached(rig.root)
+    if (cachedNow && variantNow) {
+      const painted = standardMaterials([rig.root]).filter((m) => rig.copies.has(m))
+      withReflection(painted, variantNow, () => { cachedNow = compileIfCached(rig.root) })
+    }
+    if (cachedNow) {
       land()
+      const pending: Promise<void>[] = []
       const cloakedNow = this.compileCloakedOnce(rig.root, cloakableNow)
-      if (cloakedNow) void (this.source.gate?.track(cloakedNow) ?? cloakedNow)
+      if (cloakedNow) pending.push(cloakedNow)
+      if (variantNow && cloakableNow) {
+        const painted = standardMaterials([rig.root]).filter((m) => rig.copies.has(m))
+        withReflection(painted, variantNow, () => { const c = compileCloaked(rig.root); if (c) pending.push(c) })
+      }
+      if (pending.length > 0) {
+        const all = Promise.all(pending).then(() => undefined)
+        void (this.source.gate?.track(all) ?? all)
+      }
       return
     }
     // The painted materials are linked off the main thread (the warm-up ran before the paint)
