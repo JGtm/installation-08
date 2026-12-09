@@ -43,6 +43,10 @@ export interface PlayerEvent {
   pos?: { x: number; y: number; z: number }
   /** The film object the event is about (`eventFinder.objectOf`): the orbit camera turns around it. */
   object?: SceneObject
+  /** A kill's weapon icon, as the kill feed draws it (`WeaponIcon`): the timeline lane shows it. */
+  weapon?: { url: string; tinted: boolean; label: string }
+  /** A medal's art (the game's own badge): the timeline lane shows it. */
+  medalUrl?: string
 }
 
 /** The lane a mark draws in: the player's medals above the track, his deaths below it, the rest on it. */
@@ -67,6 +71,7 @@ export interface ScrubMedal {
   ms: number
   xuid: string
   name: string
+  imageUrl?: string
 }
 
 /** The selected player's kills, deaths and medals, in time order; none without a player. */
@@ -84,10 +89,13 @@ export function playerEvents(
     } else if (k.xuid === xuid) {
       const victim = k.victimXuid || k.victimGamertag ? nameOf(k.victimXuid, k.victimGamertag) : ''
       const weapon = k.weaponLabel ? ` (${k.weaponLabel})` : ''
-      out.push({ kind: 'kill', ms: k.replayMs, label: victim ? `Kill: ${victim}${weapon}` : `Kill${weapon}` })
+      const icon = k.weaponImageUrl ? { weapon: { url: k.weaponImageUrl, tinted: !!k.weaponTinted, label: k.weaponLabel || '' } } : {}
+      out.push({ kind: 'kill', ms: k.replayMs, label: victim ? `Kill: ${victim}${weapon}` : `Kill${weapon}`, ...icon })
     }
   }
-  for (const m of medals) if (m.xuid === xuid) out.push({ kind: 'medal', ms: m.ms, label: m.name })
+  for (const m of medals) {
+    if (m.xuid === xuid) out.push({ kind: 'medal', ms: m.ms, label: m.name, ...(m.imageUrl ? { medalUrl: m.imageUrl } : {}) })
+  }
   return out.sort((a, b) => a.ms - b.ms)
 }
 

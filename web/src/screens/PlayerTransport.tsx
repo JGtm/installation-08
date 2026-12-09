@@ -1,33 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * PlayerTransport — the lower third of the player: the scrub bar (`ScrubBar`, with the events
- * the marks filter checked as marks, one shape and color per kind) and the controls row under
- * it.
+ * PlayerTransport — the lower third of the player: the controls row, then the timeline under it.
  *
- * The row is three columns, `1fr auto 1fr`, so the clock sits dead center whatever the sides
- * hold:
- *  - left: the camera group, the POV picker first at the far left, then view (3D / 2D) and
- *    camera mode (the one home of every camera choice); then, hugging the clock, restart,
- *    previous event, play/pause and next event;
- *  - center: the clock;
- *  - right: hugging the clock, the marks controls (a "Marks" button whose menu checks the kinds
- *    the timeline draws, its rows carrying each kind's glyph so they double as the legend, and
- *    the "Finder" mode switch: while on, reaching an event frames it with the orbit camera),
- *    then the speed segments; at the far right, sound, then scoreboard, settings, video render
- *    and film export and fullscreen as icon buttons with hover tooltips.
+ * The controls row is three columns, `1fr auto 1fr`, so the clock sits dead center whatever the
+ * sides hold:
+ *  - left: view (3D / 2D) and camera mode (the one home of every camera choice); then, hugging
+ *    the clock, restart, previous event, play/pause (gold, wider) and next event;
+ *  - center: the big clock "/ total";
+ *  - right: the speed segments, then sound, a divider, and the icon buttons (scoreboard,
+ *    settings, camera script, video render, film export, fullscreen) with hover tooltips.
  * In a narrow bar the clock takes a row of its own (still centered) and the two sides share the
  * row under it.
+ *
+ * The timeline (`ScrubBar`) is a thick lane for the followed player. At its left, a plate in his
+ * team's color (name, team, kills and deaths) opens the follow picker (the teams in columns, plus
+ * Free camera); in free camera it reads the match instead. Above the plate, the two angled
+ * buttons: "Marks" opens the kinds the lane draws (its rows carry each kind's glyph, so it
+ * doubles as the legend, and its search box), "Finder" switches the mode in which reaching an
+ * event frames it with the orbit camera. Beside the plate, a narrow column names each row.
  *
  * There are no seek buttons: Left and Right seek from anywhere through the viewer's shortcuts.
  * It owns no playback state: every control calls back into the viewer. Left and Right are not
  * handled on the slider because those shortcuts already seek on them (handling them here too
  * would seek twice); the slider adds Home and End.
  */
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type RefObject } from 'react'
 
 import { useFrame, type PlaybackFrameStore } from './playbackFrameStore'
-import { formatClock, frameToMs } from '../lib/replay/replayLogic'
+import { formatClock, frameToMs, trackWindow } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
+import type { MatchScoreboardRow } from '../lib/api/types'
+import type { TeamNamingText } from '../lib/halo/teamLabel'
+import { campLabel } from '../lib/replay/replayCamps'
+import { buildPlayers, groupByTeam, rosterEntryKey } from '../lib/replay/rosterLogic'
+import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import { SPEED_MULTIPLIERS } from '../features/match-replay/settings/useReplaySettings'
 import type { SceneView3d } from '../features/match-replay/scene3d/topDownLogic'
 import type { CameraMode3d } from '../features/match-replay/scene3d/replayScene3d'
@@ -35,10 +41,10 @@ import { SCENE3D_TEXT } from '../features/match-replay/i18n/scene3dText'
 import { ReplaySoundControls } from '../features/match-replay/sound/ReplaySoundControls'
 import type { ReplaySound } from '../features/match-replay/sound/useReplaySound'
 import { displayPlayerName } from '../lib/players/displayName'
-import { rosterEntryKey } from '../lib/replay/rosterLogic'
 import { ScrubBar } from './ScrubBar'
 import { markGlyphClass } from './markStyles'
 import { MARK_LEAD_SECONDS, type PlayerEvent } from './scrubMarks'
+import { deadSpans, laneKinds } from './timelineLane'
 import type { PlayerMarkKind, TimelineMarks } from './useTimelineMarks'
 import {
   CameraScriptIcon,
@@ -63,18 +69,24 @@ export interface PlayerTransportProps {
   frameStore: PlaybackFrameStore
   playing: boolean
   speed: number
-  /** The followed player: null in free view (the picker then reads "Free camera"). */
+  /** The followed player: null in free view (the plate then reads the match). */
   viewpoint: string | null
   cameraMode: CameraMode3d
   onSetCameraMode: (mode: CameraMode3d) => void
-  /** The events the marks filter checked, drawn as scrub marks. */
+  /** The events the marks filter checked, drawn as the lane's marks. */
   events: readonly PlayerEvent[]
   /** Seeks to the previous (-1) or next (1) event. */
   onStepEvent: (direction: -1 | 1) => void
-  /** A scrub mark's click with its event (seek, and frame only while Finder mode is on). */
+  /** A mark's click with its event (seek, and frame only while Finder mode is on). */
   onPickEvent?: (event: PlayerEvent) => void
   /** The marks filter: which kinds the timeline draws (`useTimelineMarks`). */
   timeline?: TimelineMarks
+  /** The match's kills (replay axis): the plate's kills and deaths, the lane's dead stretches. */
+  kills?: readonly ReplayKill[]
+  /** A player's team color (the app's ally/enemy ink): the plate, the lane's tint, the picker. */
+  teamColorOfXuid?: (xuid: string) => string | null
+  /** The match sheet: it only names the teams (`campLabel`). */
+  sheet?: readonly MatchScoreboardRow[]
   /** Finder mode: reaching an event frames it with the orbit camera (`useFinderMode`). */
   finderOn: boolean
   onToggleFinder: () => void
@@ -119,32 +131,23 @@ const CAMERA_MODES: { mode: CameraMode3d; short: string; name: string; title: st
   { mode: 'orbit', short: CAMERA_TEXT.cameraOrbitShort, name: CAMERA_TEXT.cameraOrbit, title: `${CAMERA_TEXT.cameraOrbit} (4). ${CAMERA_TEXT.cameraOrbitHint}` },
 ]
 
-type CameraGroupProps = Pick<
-  PlayerTransportProps,
-  'doc' | 'viewpoint' | 'cameraMode' | 'onSetCameraMode' | 'onSetViewpoint' | 'view' | 'onSetView'
->
+/** Team names as the plate and the picker write them: the bare name (Cobra), else "Team N". */
+const TEAM_TEXT: TeamNamingText = {
+  teamLabelFmt: (name) => name,
+  teamNumberedFmt: (n) => `Team ${n}`,
+}
 
-/** The camera group: POV (at the bar's far left), view (3D / 2D), camera mode. In 2D the mode
- *  segment is disabled (kept in place, so the bar does not jump); the POV picker still chooses
- *  whom the 2D cut follows. */
-function CameraGroup({ doc, viewpoint, cameraMode, onSetCameraMode, onSetViewpoint, view, onSetView }: CameraGroupProps) {
+/** The plate's ink when nobody is followed. */
+const NEUTRAL_TEAM = '#3a3046'
+
+type CameraGroupProps = Pick<PlayerTransportProps, 'cameraMode' | 'onSetCameraMode' | 'view' | 'onSetView'>
+
+/** The camera group: view (3D / 2D), camera mode. In 2D the mode segment is disabled (kept in
+ *  place, so the bar does not jump). */
+function CameraGroup({ cameraMode, onSetCameraMode, view, onSetView }: CameraGroupProps) {
   const in2d = view === 'top'
   return (
     <div className="bc-ctl-group bc-camera" role="group" aria-label={CAMERA_TEXT.cameraGroup}>
-      <select
-        className="bc-pov"
-        value={viewpoint ?? ''}
-        onChange={(event) => onSetViewpoint(event.target.value || null)}
-        aria-label="Viewpoint"
-        title="The followed player; Free camera follows no one"
-      >
-        <option value="">Free camera</option>
-        {/* A bot has no xuid: it is followed by its `bot:<name>` key, the key of its 3D player. */}
-        {doc.roster.map((entry) => {
-          const key = rosterEntryKey(entry)
-          return key ? <option key={key} value={key}>{displayPlayerName(entry.name, entry.xuid)}</option> : null
-        })}
-      </select>
       <div className="bc-seg" role="group" aria-label="View" title="View (V)">
         <button type="button" className={view === '3d' ? 'on' : ''} aria-pressed={view === '3d'} onClick={() => onSetView('3d')}>3D</button>
         <button type="button" className={in2d ? 'on' : ''} aria-pressed={in2d} onClick={() => onSetView('top')}>2D</button>
@@ -176,78 +179,31 @@ const PLAYER_MARK_ROWS: { kind: PlayerMarkKind; label: string }[] = [
   { kind: 'medal', label: 'Medals' },
 ]
 
+/** A row's name in the lane's key column (its tooltip). */
+function kindLabel(kind: string, timeline?: TimelineMarks): string {
+  const own = PLAYER_MARK_ROWS.find((r) => r.kind === kind)
+  if (own) return own.label
+  return timeline?.groups.find((g) => g.kind === kind)?.label ?? kind
+}
+
 /** A search's match count, as the popover's header reads it: "No matches", "1 match", "12 matches". */
 function matchCountLabel(count: number): string {
   if (count === 0) return 'No matches'
   return `${count} match${count === 1 ? '' : 'es'}`
 }
 
-/** The marks controls: "Marks" opens the kinds the timeline draws (the rows carry each kind's
- *  glyph, so the menu doubles as the legend; a checked kind with several types narrows to one),
- * a keyword search box above them (typing selects every matching ledger event instead, AND-ing
- * several words; clearing it returns to the checked kinds), and "Finder" switches the mode in
- * which reaching an event frames it with the orbit camera. The menu closes on a click outside
- * it and on Escape; the search box itself keeps Escape (it blurs instead, see `onKeyDown`) and
- * every other key from the viewer's shortcuts, being a plain `<input>` (`isEditableTarget`). */
-function MarksControls({ timeline, finderOn, onToggleFinder, canFinder }: {
+/** The marks filter's menu: the search, then the player's and the match's kinds (with their
+ *  glyphs, the legend, and their counts where known). The search box keeps Escape (it blurs
+ *  instead, see `onKeyDown`) and every other key from the viewer's shortcuts, being a plain
+ *  `<input>` (`isEditableTarget`). */
+export function MarksPopup({ timeline, style, playerCounts }: {
   timeline: TimelineMarks
-  finderOn: boolean
-  onToggleFinder: () => void
-  /** The 3D view: Finder frames with the orbit camera, which the 2D view does not have. */
-  canFinder: boolean
+  style?: CSSProperties
+  /** The followed player's own counts, by kind, where the bar knows them. */
+  playerCounts?: Partial<Record<PlayerMarkKind, number>>
 }) {
-  const [open, setOpen] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const onPointer = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('pointerdown', onPointer)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('pointerdown', onPointer)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open])
   return (
-    <div className="bc-ctl-group bc-marks" ref={rootRef} role="group" aria-label="Timeline marks">
-      <div className="bc-seg">
-        <button
-          type="button"
-          className={open ? 'on' : ''}
-          aria-expanded={open}
-          title="Marks: which events the timeline shows; the glyphs are the legend"
-          onClick={() => setOpen((v) => !v)}
-        >
-          Marks
-        </button>
-        <button
-          type="button"
-          className={finderOn ? 'on' : ''}
-          aria-pressed={finderOn}
-          disabled={!canFinder}
-          title={canFinder
-            ? 'Finder: reaching an event (a mark, [ or ]) puts the orbit camera on it'
-            : 'Finder: camera modes apply to the 3D view'}
-          onClick={onToggleFinder}
-        >
-          Finder
-        </button>
-      </div>
-      {open && <MarksPopup timeline={timeline} />}
-    </div>
-  )
-}
-
-/** The marks filter's menu: the search, then the player's and the match's kinds (with their glyphs,
- *  the legend). */
-export function MarksPopup({ timeline, style }: { timeline: TimelineMarks; style?: CSSProperties }) {
-  return (
-        <div className="bc-marks-pop" style={style}>
+        <div className="bc-marks-pop" style={style} data-tl-menu="">
           <div className="bc-marks-search-row">
             <input
               type="text"
@@ -272,6 +228,7 @@ export function MarksPopup({ timeline, style }: { timeline: TimelineMarks; style
                 <input type="checkbox" checked={timeline.playerOn[kind]} onChange={() => timeline.togglePlayer(kind)} />
                 <i className={`bc-mark-glyph ${markGlyphClass(kind)}`} />
                 <span>{label}</span>
+                {playerCounts?.[kind] != null && <span className="bc-marks-count">{playerCounts[kind]}</span>}
               </label>
             ))}
             {timeline.groups.length > 0 && <div className="bc-marks-sec">Match</div>}
@@ -309,8 +266,60 @@ export function MarksPopup({ timeline, style }: { timeline: TimelineMarks; style
   )
 }
 
+interface PickerTeam {
+  key: string
+  name: string
+  color: string
+  players: { key: string; name: string }[]
+}
+
+/** The follow picker: Free camera, then the teams side by side, each player a button. */
+function PovPicker({ teams, viewpoint, onPick }: { teams: PickerTeam[]; viewpoint: string | null; onPick: (xuid: string | null) => void }) {
+  return (
+    <div className="bc-tl-pop bc-pov-pop" data-tl-menu="" role="group" aria-label="Follow a player">
+      <button type="button" className="bc-pov-item bc-pov-free" aria-pressed={viewpoint === null} onClick={() => onPick(null)}>Free camera</button>
+      <div className="bc-pov-teams" style={{ gridTemplateColumns: `repeat(${Math.min(Math.max(teams.length, 1), 4)}, minmax(0, 1fr))` }}>
+        {teams.map((team) => (
+          <div key={team.key} className="bc-pov-team" style={{ '--bc-team': team.color } as CSSProperties}>
+            <div className="bc-pov-team-name">{team.name}</div>
+            {team.players.map((p) => (
+              <button key={p.key} type="button" className="bc-pov-item" aria-pressed={p.key === viewpoint} onClick={() => onPick(p.key)}>
+                {p.name}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+type Menu = 'marks' | 'pov' | null
+
+/** One menu open at a time; it closes on a click outside every menu part and on Escape. */
+function useMenu(): [Menu, (m: Menu) => void] {
+  const [menu, setMenu] = useState<Menu>(null)
+  useEffect(() => {
+    if (!menu) return
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target?.closest?.('[data-tl-menu]')) setMenu(null)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenu(null)
+    }
+    window.addEventListener('pointerdown', onPointer)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onPointer)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
+  return [menu, setMenu]
+}
+
 export function PlayerTransport(props: PlayerTransportProps) {
-  const { doc, playing, speed, sound } = props
+  const { doc, playing, speed, sound, viewpoint, timeline, kills, teamColorOfXuid, sheet } = props
   const frame = useFrame(props.frameStore)
   const clock = formatClock(frameToMs(frame, doc))
   const total = formatClock(frameToMs(doc.frameCount - 1, doc))
@@ -319,52 +328,90 @@ export function PlayerTransport(props: PlayerTransportProps) {
   const renderLabel = exporting ? `Rendering ${exportPct}%` : 'Render video'
   const noEvents = props.events.length === 0
   const fullscreenLabel = props.fullscreenActive ? 'Exit fullscreen' : 'Fullscreen'
+  const [menu, setMenu] = useMenu()
+  const toggleMenu = (m: Exclude<Menu, null>) => setMenu(menu === m ? null : m)
+
+  // The players by team (the film decides, the sheet names), for the plate and the picker.
+  const players = useMemo(() => buildPlayers(doc, [...(sheet ?? [])]), [doc, sheet])
+  const teams = useMemo<PickerTeam[]>(() => {
+    const groups = groupByTeam(players)
+    const nameOf = (key: string) => {
+      const entry = doc.roster.find((r) => rosterEntryKey(r) === key)
+      return entry ? displayPlayerName(entry.name, entry.xuid) : displayPlayerName(players.find((p) => p.xuid === key)?.filmName, key)
+    }
+    const out: PickerTeam[] = groups.map((g) => ({
+      key: `t${g.team}`,
+      name: campLabel({ team: g.team, side: g.side }, sheet ?? [], TEAM_TEXT),
+      color: (g.players[0] && teamColorOfXuid?.(g.players[0].xuid)) || NEUTRAL_TEAM,
+      players: g.players.map((p) => ({ key: p.xuid, name: nameOf(p.xuid) })),
+    }))
+    // A roster entry the film files under no team still gets followed (a mode without sides).
+    const filed = new Set(out.flatMap((t) => t.players.map((p) => p.key)))
+    const rest = doc.roster.map(rosterEntryKey).filter((key) => key && !filed.has(key))
+    if (rest.length > 0) out.push({ key: 'rest', name: 'Players', color: NEUTRAL_TEAM, players: rest.map((key) => ({ key, name: nameOf(key) })) })
+    return out
+  }, [players, doc.roster, sheet, teamColorOfXuid])
+
+  const followedTeam = viewpoint ? teams.find((t) => t.players.some((p) => p.key === viewpoint)) : undefined
+  const followedName = viewpoint ? followedTeam?.players.find((p) => p.key === viewpoint)?.name ?? viewpoint : null
+  const teamColor = viewpoint ? (teamColorOfXuid?.(viewpoint) || followedTeam?.color || NEUTRAL_TEAM) : NEUTRAL_TEAM
+
+  // The followed player's kills and deaths, and his dead stretches (death to his next life).
+  const counts = useMemo(() => {
+    if (!viewpoint || !kills) return null
+    let k = 0
+    let d = 0
+    for (const kill of kills) {
+      if (kill.victimXuid === viewpoint) d++
+      else if (kill.xuid === viewpoint) k++
+    }
+    return { kill: k, death: d }
+  }, [kills, viewpoint])
+  const dead = useMemo(() => {
+    if (!viewpoint || !kills) return []
+    const player = players.find((p) => p.xuid === viewpoint)
+    const starts = (player?.lives ?? []).map((life) => frameToMs(trackWindow(life).start, doc))
+    const deaths = kills.filter((k) => k.victimXuid === viewpoint).map((k) => k.replayMs)
+    return deadSpans(deaths, starts, frameToMs(Math.max(0, doc.frameCount - 1), doc))
+  }, [viewpoint, kills, players, doc])
+
+  // The lane's rows: the kinds the marks filter has on (the player's own only while one is followed).
+  const enabledKinds = useMemo(() => {
+    if (!timeline || timeline.searchActive) return []
+    const own = viewpoint ? PLAYER_MARK_ROWS.filter((r) => timeline.playerOn[r.kind]).map((r) => r.kind as string) : []
+    return [...own, ...timeline.groups.filter((g) => timeline.ledgerOn(g.kind)).map((g) => g.kind)]
+  }, [timeline, viewpoint])
+  const rowKinds = useMemo(() => laneKinds(enabledKinds, props.events), [enabledKinds, props.events])
+  const marksOn = timeline ? (timeline.searchActive ? 'Search' : String(enabledKinds.length)) : ''
+  const canFinder = props.view === '3d'
+
   return (
     <div ref={props.rootRef} className="bc-player-transport">
-      <ScrubBar
-        doc={doc}
-        frame={frame}
-        events={props.events}
-        onScrub={props.onScrub}
-        onScrubbingChange={props.onScrubbingChange}
-        onPickEvent={props.onPickEvent}
-      />
       <div className="bc-ctl">
         <div className="bc-ctl-side bc-ctl-left">
           <CameraGroup
-            doc={doc}
-            viewpoint={props.viewpoint}
             cameraMode={props.cameraMode}
             onSetCameraMode={props.onSetCameraMode}
-            onSetViewpoint={props.onSetViewpoint}
             view={props.view}
             onSetView={props.onSetView}
           />
           <div className="bc-ctl-group bc-ctl-play" role="group" aria-label="Playback">
-            <IconButton label="Restart" tip="Restart (R)" onClick={props.onRestart}><RestartIcon /></IconButton>
-            <IconButton label="Previous event" tip="Previous event ([)" disabled={noEvents} onClick={() => props.onStepEvent(-1)}>
+            <IconButton label="Restart" tip="Restart (R)" className="bc-box" onClick={props.onRestart}><RestartIcon /></IconButton>
+            <IconButton label="Previous event" tip="Previous event ([)" className="bc-box" disabled={noEvents} onClick={() => props.onStepEvent(-1)}>
               <PrevEventIcon />
             </IconButton>
             <IconButton label={playing ? 'Pause' : 'Play'} tip={`${playing ? 'Pause' : 'Play'} (Space)`} className="bc-play" onClick={props.onTogglePlay}>
               {playing ? <PauseIcon /> : <PlayIcon />}
             </IconButton>
-            <IconButton label="Next event" tip="Next event (])" disabled={noEvents} onClick={() => props.onStepEvent(1)}>
+            <IconButton label="Next event" tip="Next event (])" className="bc-box" disabled={noEvents} onClick={() => props.onStepEvent(1)}>
               <NextEventIcon />
             </IconButton>
           </div>
         </div>
         <span className="bc-time">
-          {clock} <i>/</i> {total}
+          <b>{clock}</b> <i>/</i> <span>{total}</span>
         </span>
         <div className="bc-ctl-side bc-ctl-right">
-          {props.timeline && (
-            <MarksControls
-              timeline={props.timeline}
-              finderOn={props.finderOn}
-              onToggleFinder={props.onToggleFinder}
-              canFinder={props.view === '3d'}
-            />
-          )}
           <div className="bc-seg bc-speed" role="group" aria-label="Speed">
             {SPEED_MULTIPLIERS.map((value) => (
               <button key={value} type="button" className={value === speed ? 'on' : ''} aria-pressed={value === speed} onClick={() => props.onSetSpeed(value)}>
@@ -374,6 +421,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
           </div>
           <div className="bc-ctl-group bc-ctl-tools">
             <span className="bc-sound"><ReplaySoundControls sound={sound} locale="en" /></span>
+            <span className="bc-ctl-divider" aria-hidden="true" />
             <IconButton label="Scoreboard" tip="Scoreboard (hold Tab)" pressed={props.scoreboardOn} onClick={props.onToggleScoreboard}>
               <ScoreboardIcon />
             </IconButton>
@@ -409,6 +457,56 @@ export function PlayerTransport(props: PlayerTransportProps) {
             </IconButton>
           </div>
         </div>
+      </div>
+
+      <div className="bc-tl" style={{ '--bc-team': teamColor } as CSSProperties}>
+        <div className="bc-tl-tools" role="group" aria-label="Timeline marks">
+          {timeline && (
+            <>
+              <button type="button" className="bc-ol" data-tl-menu="" aria-label="Marks" aria-expanded={menu === 'marks'}
+                title="Marks: which events the timeline shows; the glyphs are the legend" onClick={() => toggleMenu('marks')}>
+                Marks<span className="bc-ol-val">{marksOn}</span>
+              </button>
+              <button type="button" className="bc-ol" aria-label="Finder" aria-pressed={props.finderOn} disabled={!canFinder}
+                title={canFinder
+                  ? 'Finder: reaching an event (a mark, [ or ]) puts the orbit camera on it'
+                  : 'Finder: camera modes apply to the 3D view'}
+                onClick={props.onToggleFinder}>
+                Finder<span className="bc-ol-val">{props.finderOn ? 'On' : 'Off'}</span>
+              </button>
+            </>
+          )}
+        </div>
+        <button type="button" className="bc-tl-plate" data-tl-menu="" aria-label={viewpoint ? `Followed player: ${followedName}` : 'Followed player: free camera'}
+          aria-expanded={menu === 'pov'} title="Follow a player" onClick={() => toggleMenu('pov')}>
+          <span className="bc-tl-plate-top">
+            <span className="bc-tl-plate-name">{viewpoint ? followedName : 'Free camera'}</span>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2"><path d="M4 8l8 8 8-8" /></svg>
+          </span>
+          <span className="bc-tl-plate-foot">
+            <span className="bc-tl-plate-team">{viewpoint ? (followedTeam?.name ?? '') : 'Whole match'}</span>
+            {counts && <span className="bc-tl-plate-kd">{counts.kill} – {counts.death}</span>}
+          </span>
+        </button>
+        <div className="bc-tl-keys" aria-hidden="true">
+          {rowKinds.map((kind) => (
+            <span key={kind} title={kindLabel(kind, timeline)}><i className={`bc-mark-glyph ${markGlyphClass(kind)}`} /></span>
+          ))}
+        </div>
+        <ScrubBar
+          doc={doc}
+          frame={frame}
+          events={props.events}
+          kinds={enabledKinds}
+          dead={dead}
+          onScrub={props.onScrub}
+          onScrubbingChange={props.onScrubbingChange}
+          onPickEvent={props.onPickEvent}
+        />
+        {menu === 'marks' && timeline && <MarksPopup timeline={timeline} playerCounts={counts ?? undefined} />}
+        {menu === 'pov' && (
+          <PovPicker teams={teams} viewpoint={viewpoint} onPick={(key) => { props.onSetViewpoint(key); setMenu(null) }} />
+        )}
       </div>
     </div>
   )

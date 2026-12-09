@@ -532,37 +532,104 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-cta:disabled { cursor: default; filter: none; box-shadow: none; opacity: 0.5; }
 .bc-signin-link:hover, .bc-signin-link:focus-visible { color: var(--ink); }
 
-/* Transport: the lower third (the mockup's `.transport`). */
-/* The slanted plate is a pseudo-element: a clip-path on the transport itself would clip its popovers (the Marks filter). */
-.bc-player-transport { position: relative; container-type: inline-size; padding: 8px 14px 8px 10px; border-left: 3px solid var(--air); }
-.bc-player-transport::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--studio-900) 94%, transparent), color-mix(in srgb, var(--studio-800) 82%, transparent));
-  clip-path: polygon(0 0, calc(100% - var(--slant)) 0, 100% var(--slant), 100% 100%, 0 100%); }
+/* Transport: the lower third (Jordan's viewer mockup, 2026-12-09): the controls row on top, then
+ * the thick timeline. A dark violet gradient with a gold hairline along its top edge. */
+.bc-player-transport { position: relative; container-type: inline-size; padding: 0 16px 10px;
+  background: linear-gradient(180deg, #17121e, #0c0a11); font-family: var(--display); }
+.bc-player-transport::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, var(--air) 0, color-mix(in srgb, var(--air) 25%, transparent) 22%, rgba(255,255,255,0.1) 100%); }
 
-/* Scrub bar: our own slider (not a range input), with the played part, the head and the
- * event marks, `role="slider"` for the keyboard and screen readers. */
-.bc-scrub { position: relative; height: 28px; cursor: pointer; outline-offset: 4px; }
-.bc-scrub:focus-visible { outline: 2px solid var(--air); }
-.bc-scrub-track { position: absolute; left: 0; right: 0; top: 12px; height: 3px; background: rgba(255,255,255,0.14); }
-.bc-scrub-played { position: absolute; left: 0; top: 12px; height: 3px; background: var(--air); }
-.bc-scrub-head { position: absolute; top: 6px; width: 3px; height: 15px; background: #fff; box-shadow: 0 0 10px var(--air); }
+/* The timeline (`PlayerTransport` + `ScrubBar`): a grid of the player plate, the rows' key column
+ * and the slider (ruler over lane). The tools (Marks, Finder) sit above the plate, in the
+ * ruler's row. The lane takes the followed player's team color (`--bc-team`). */
+.bc-tl { position: relative; display: grid; grid-template-columns: 232px 30px minmax(0, 1fr); grid-template-rows: 30px auto; column-gap: 4px; }
+@container (max-width: 760px) { .bc-tl { grid-template-columns: 150px 26px minmax(0, 1fr); } }
+.bc-tl-tools { grid-column: 1 / span 2; grid-row: 1; display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+/* The angled outline buttons (the mockup's `.ol`): the clipped corner's edge is drawn by ::after. */
+.bc-ol { --bc-ol-edge: #3a3046; position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box;
+  height: 26px; padding: 1px 18px 0 12px; border: 1px solid var(--bc-ol-edge); background: none; cursor: pointer;
+  font-family: var(--display); font-stretch: 75%; font-weight: 700; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase;
+  white-space: nowrap; color: var(--ink); clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  transition: color 120ms, background-color 120ms; }
+.bc-ol::after { content: ''; position: absolute; top: -1px; right: -1px; width: 8px; height: calc(100% + 2px); pointer-events: none;
+  background: linear-gradient(to bottom right, transparent calc(50% - 1.5px), var(--bc-ol-edge) calc(50% - 1.5px), var(--bc-ol-edge) 50%, transparent 50%); }
+.bc-ol:not(:disabled):hover, .bc-ol:focus-visible, .bc-ol[aria-expanded="true"], .bc-ol[aria-pressed="true"] {
+  --bc-ol-edge: var(--air); background-color: color-mix(in srgb, var(--air) 10%, transparent); outline: none; }
+.bc-ol:disabled { opacity: 0.4; cursor: default; }
+.bc-ol-val { color: var(--air); }
+@container (max-width: 760px) { .bc-ol { padding: 1px 14px 0 8px; letter-spacing: 0.1em; gap: 5px; } }
+/* The player plate: his team's color, name, team and kills - deaths; it opens the follow picker. */
+.bc-tl-plate { grid-column: 1; grid-row: 2; min-width: 0; box-sizing: border-box; padding: 10px 12px 8px; border: 0; cursor: pointer;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 4px; text-align: left;
+  background: var(--bc-team); color: #fff; font-family: var(--display); font-stretch: 75%; }
+.bc-tl-plate:hover, .bc-tl-plate:focus-visible, .bc-tl-plate[aria-expanded="true"] { box-shadow: inset 0 0 0 2px rgba(255,255,255,0.8); outline: none; }
+.bc-tl-plate-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.bc-tl-plate-name { min-width: 0; font-size: 23px; font-weight: 700; letter-spacing: 0.03em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-tl-plate-top svg { flex: none; }
+.bc-tl-plate-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; min-width: 0; }
+.bc-tl-plate-team { min-width: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-tl-plate-kd { flex: none; font-size: 20px; font-weight: 700; letter-spacing: 0.04em; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container (max-width: 760px) { .bc-tl-plate-name { font-size: 17px; } .bc-tl-plate-kd { font-size: 15px; } .bc-tl-plate-team { letter-spacing: 0.1em; } }
+/* The key column: one glyph per lane row, naming it. */
+.bc-tl-keys { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; background: #0d0a12; box-shadow: inset 0 0 0 1px var(--bc-team); }
+.bc-tl-keys > span { flex: 1; display: grid; place-items: center; min-height: 0; }
+.bc-tl-keys i.bc-mark-glyph { width: 10px; height: 10px; }
+/* The menus above the timeline (Marks, the follow picker), at its left edge. */
+.bc-tl .bc-marks-pop, .bc-tl-pop { position: absolute; left: 0; right: auto; bottom: calc(100% + 6px); z-index: 5; }
+.bc-tl .bc-marks-pop { width: 266px; }
+.bc-tl-pop { width: 380px; max-width: calc(100vw - 32px); max-height: 360px; overflow-y: auto; box-sizing: border-box; padding: 8px;
+  background: var(--studio-950); border: 1px solid #3a3046; box-shadow: 0 8px 24px rgba(0,0,0,0.6); }
+.bc-pov-teams { display: grid; gap: 8px; margin-top: 6px; }
+.bc-pov-team-name { padding: 5px 10px 4px; font-stretch: 75%; font-size: 13px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;
+  background: var(--bc-team); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-pov-item { display: block; width: 100%; box-sizing: border-box; min-height: 32px; padding: 0 10px; border: 0; background: none; cursor: pointer;
+  text-align: left; color: var(--ink); font-family: var(--display); font-size: 15px; letter-spacing: 0.04em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-pov-item:hover, .bc-pov-item:focus-visible { background: color-mix(in srgb, var(--air) 12%, transparent); outline: none; }
+.bc-pov-item[aria-pressed="true"] { color: #fff; box-shadow: inset 3px 0 0 var(--air); }
+.bc-pov-free { font-stretch: 75%; font-size: 13px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; }
+
+/* Scrub bar: our own slider (not a range input) spanning the ruler and the lane, with the
+ * played part, the playhead, the clock tab and the event marks, `role="slider"` for the keyboard
+ * and screen readers. */
+.bc-scrub { grid-column: 3; grid-row: 1 / span 2; position: relative; display: flex; flex-direction: column; min-width: 0; cursor: pointer; }
+.bc-scrub:focus-visible { outline: 2px solid var(--air); outline-offset: 2px; }
+.bc-tl-ruler { position: relative; flex: none; height: 30px; }
+.bc-tl-tick { position: absolute; bottom: 0; width: 1px; height: 4px; background: rgba(255,255,255,0.22); }
+.bc-tl-tick-half { height: 8px; }
+.bc-tl-tick-minute { height: 12px; background: rgba(255,255,255,0.5); }
+.bc-tl-label { position: absolute; top: 5px; margin-left: 6px; font-size: 11px; letter-spacing: 0.16em; color: var(--ink-dim); white-space: nowrap; pointer-events: none; }
+.bc-scrub-played { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--air); }
+.bc-tl-lane { position: relative; flex: none; height: var(--bc-lane-h, 84px); overflow: hidden; display: flex; flex-direction: column;
+  background: color-mix(in srgb, var(--bc-team, #3a3046) 24%, #060509); }
+.bc-tl-row { position: relative; flex: 1; min-height: 0; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.1); }
+.bc-tl-row:last-child { box-shadow: none; }
+/* A death row's respawn block, and the whole lane's shade across each dead stretch. */
+.bc-tl-block { position: absolute; top: 2px; bottom: 3px; background: rgba(6,5,9,0.92); }
+.bc-tl-dead { position: absolute; top: 0; height: 100%; background: rgba(6,5,9,0.5); pointer-events: none; }
+.bc-scrub-head { position: absolute; top: 26px; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(6,5,9,0.75); pointer-events: none; z-index: 2; }
+/* The gold clock tab riding the playhead, notched at its bottom, clamped inside the bar. */
+.bc-tl-tab { position: absolute; top: 0; width: 80px; height: 30px; margin-left: -40px; box-sizing: border-box; padding: 0 7px 7px;
+  display: flex; align-items: center; justify-content: space-between; background: var(--air); color: var(--air-ink);
+  clip-path: polygon(0 0, 100% 0, 100% 77%, 58% 77%, 50% 100%, 42% 77%, 0 77%); pointer-events: none; z-index: 3;
+  font-stretch: 75%; font-size: 19px; font-weight: 700; line-height: 1; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+.bc-tl-tab-grip { width: 6px; height: 11px; background: repeating-linear-gradient(90deg, var(--air-ink) 0 2px, transparent 2px 4px); }
 /* Broadcast: where a glide is headed (a dashed box), and the speed the picture runs at over the
    head while it glides or shuttles (`useBroadcastMotion`). */
 .bc-scrub-ghost { position: absolute; top: 3px; width: 11px; height: 21px; margin-left: -5px; border: 2px dashed var(--air); border-radius: 3px; pointer-events: none; }
 .bc-scrub-rate { position: absolute; top: -20px; transform: translateX(-50%); padding: 3px 6px; border-radius: 3px; background: var(--air); color: var(--air-ink, #000); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 2; }
 
-/* The timeline's event marks: three lanes so no kind hides another (`scrubMarks.laneOf`) - the
- * player's medals above the track, his deaths below it, his kills and every match kind on it.
- * The button is the hit area, centered on the mark; a group of close events draws a larger
- * glyph. */
-.bc-scrub-mark { position: absolute; width: 12px; margin-left: -6px; padding: 0; border: 0; background: none;
-  cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1; }
-.bc-scrub-lane-medal { top: 0; height: 9px; }
-.bc-scrub-lane-track { top: 6px; height: 15px; }
-.bc-scrub-lane-death { top: 19px; height: 9px; }
-.bc-scrub-mark i { width: 8px; height: 8px; }
-.bc-scrub-mark-many i { width: 11px; height: 11px; }
-.bc-scrub-mark:hover i, .bc-scrub-mark:focus-visible i { filter: brightness(1.3); }
+/* The lane's marks, one row per kind: the button is the hit area, from the event's tick to the
+ * end of its art (a weapon icon, medal art, or the kind's glyph). A death draws no tick: its
+ * glyph sits inside the respawn block. */
+.bc-scrub-mark { position: absolute; top: 2px; bottom: 3px; margin-left: -1px; padding: 0 0 0 6px; border: 0; background: none;
+  cursor: pointer; display: flex; align-items: center; gap: 3px; z-index: 1; color: #fff; }
+.bc-lane-mark-death { padding-left: 4px; }
+.bc-lane-tick { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: color-mix(in srgb, var(--bc-team, #3a3046) 50%, #fff); }
+.bc-scrub-mark i.bc-mark-glyph { flex: none; width: min(10px, var(--bc-lane-icon, 10px)); height: min(10px, var(--bc-lane-icon, 10px)); }
+.bc-scrub-mark .bc-lane-art { flex: none; display: block; }
+.bc-scrub-mark:hover .bc-lane-art, .bc-scrub-mark:hover i, .bc-scrub-mark:focus-visible i { filter: brightness(1.3); }
+.bc-scrub-mark:hover .bc-lane-tick { background: #fff; }
 
 /* One shape and color per mark kind (`markStyles`): the table is the same element in the bar
  * (`<i>` inside a mark) and in the marks menu's rows (`.bc-marks-row i`, 10 px), so the rows
@@ -617,39 +684,38 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-mark-glyph-equipmentOn { background: #9bf6a3; }
 /* The neutral bar: a kind outside the table. */
 .bc-mark-glyph-neutral { clip-path: inset(0 25% 0 25%); background: rgba(255,255,255,0.5); }
-/* The tooltip opens below the bar (above it the transport's clipped edge would cut it). */
-.bc-scrub-mark-tip { display: none; position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%);
-  white-space: pre; padding: 3px 7px; font-size: 12px; line-height: 1.35; text-align: left; color: var(--ink);
-  text-transform: none; letter-spacing: 0.02em;
-  background: var(--studio-950); border: 1px solid var(--studio-700); pointer-events: none; z-index: 2; }
-.bc-scrub-mark-tip.bc-scrub-mark-tip-end { left: auto; right: 0; transform: none; }
-.bc-scrub-mark:hover .bc-scrub-mark-tip { display: block; }
 
-/* Controls row (the mockup's `.ctl`): three columns, `1fr auto 1fr`, so the clock is dead
- * center whatever the sides hold. Left: the camera group (POV picker at the far left), then the
- * playback buttons hugging the clock. Right: the speed segments hugging the clock, then sound and
- * the icon buttons at the far right. When a side is short of room the POV picker shrinks first
- * (its name ellipsized). In a narrow bar the clock takes its own centered row and the two sides
- * share the row under it. Every control is 30 px tall. */
-.bc-ctl { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 16px; row-gap: 6px;
-  margin-top: 6px; font-family: var(--display); font-stretch: 75%;
-  letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; color: var(--ink); white-space: nowrap; }
-.bc-ctl-side { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.bc-ctl-left .bc-ctl-play, .bc-ctl-right .bc-ctl-tools { margin-left: auto; }
-@container (max-width: 980px) {
+/* Controls row (the mockup's controls): three columns, `1fr auto 1fr`, so the clock is dead
+ * center whatever the sides hold. Left: view and camera mode segments, then the playback buttons
+ * hugging the clock. Right: the speed segments hugging the clock, then sound, a divider and the
+ * icon buttons at the far right. In a narrow bar the clock takes its own centered row and the
+ * two sides share the row under it, each wrapping. Segments and buttons are 36 px tall. */
+.bc-ctl { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 20px; row-gap: 6px;
+  min-height: 56px; padding: 4px 0; box-sizing: border-box; font-family: var(--display); font-stretch: 75%;
+  letter-spacing: 0.1em; font-size: 14px; color: var(--ink); white-space: nowrap; }
+.bc-ctl-side { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+@container (max-width: 1100px) {
   .bc-ctl { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .bc-ctl .bc-time { grid-column: 1 / -1; grid-row: 1; justify-self: center; }
   .bc-ctl-side { flex-wrap: wrap; row-gap: 6px; }
+  .bc-ctl-right { justify-content: flex-end; }
 }
 .bc-ctl-group { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
-/* The camera group gives way first: below its natural width its POV picker shrinks. */
-.bc-ctl-group.bc-camera { min-width: 0; gap: 8px; }
+.bc-ctl-group.bc-camera { min-width: 0; gap: 14px; flex-wrap: wrap; row-gap: 6px; }
 .bc-ctl-tools { gap: 2px; }
 .bc-seg button:disabled { opacity: 0.4; cursor: default; }
 .bc-ctl button, .bc-ctl select { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
-.bc-ctl .bc-time { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600;
-  letter-spacing: 0.06em; text-transform: none; }
-.bc-ctl .bc-time i { color: var(--ink-faint); font-style: normal; }
+.bc-ctl .bc-seg { padding-left: 1px; }
+.bc-ctl .bc-seg button { box-sizing: border-box; height: 36px; min-width: 44px; padding: 1px 12px 0; border: 1px solid #3a3046; margin-left: -1px;
+  font-weight: 600; font-size: 14px; letter-spacing: 0.1em; color: var(--ink-dim); text-align: center; transition: color 120ms, background-color 120ms; }
+.bc-ctl .bc-seg button:not(.on):not(:disabled):hover { color: var(--ink); background-color: color-mix(in srgb, var(--air) 12%, transparent); }
+.bc-ctl .bc-seg button.on { color: var(--studio-950); background: var(--ink); border-color: var(--ink); font-weight: 700; }
+@container (max-width: 760px) { .bc-ctl .bc-seg button { min-width: 0; padding: 1px 8px 0; font-size: 13px; letter-spacing: 0.04em; } }
+.bc-ctl .bc-time { display: inline-flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; }
+.bc-ctl .bc-time b { display: inline-block; min-width: 76px; text-align: right; font-size: 34px; font-weight: 700; line-height: 1; letter-spacing: 0.02em; }
+.bc-ctl .bc-time i { font-size: 20px; font-weight: 600; color: var(--ink-faint); font-style: normal; }
+.bc-ctl .bc-time span { font-size: 20px; font-weight: 600; color: var(--ink-dim); }
+.bc-ctl-divider { flex: none; width: 1px; height: 22px; margin: 0 8px; background: rgba(255,255,255,0.14); }
 /* Live (a match being played now, `liveEdge.ts`): beside the clock, dim until it follows the live
  * edge, then lit with a red dot, as a livestream's own Live badge. */
 .bc-ctl .bc-live { display: inline-flex; align-items: center; gap: 6px; height: 22px; margin-left: 12px; padding: 0 8px;
@@ -664,12 +730,9 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   font-size: 12px; letter-spacing: 0.08em; }
 .bc-seg button:not(.on):not(:disabled):hover { color: var(--ink); }
 .bc-seg button.on { color: var(--air-ink); background: var(--ink); border-color: var(--ink); font-weight: 700; }
-.bc-pov { flex: 0 1 auto; min-width: 72px; max-width: 180px; height: 30px; padding: 0 8px; border-left: 3px solid var(--team-ally);
-  background: var(--studio-800); font-size: 12px; letter-spacing: 0.04em; text-overflow: ellipsis; }
 /* Marks menu: which kinds the timeline draws. The rows carry the kind's glyph, so the menu
  * doubles as the legend. Opens above its button (the transport's bottom edge would clip a
  * menu below); it closes on a click outside it and on Escape. */
-.bc-marks { position: relative; }
 .bc-marks-pop { position: absolute; bottom: calc(100% + 8px); right: 0; width: 250px; max-height: 340px; overflow-y: auto;
   background: var(--studio-950); border: 1px solid var(--studio-700); padding: 10px 12px; z-index: 5;
   box-shadow: 0 8px 24px rgba(0,0,0,0.5); font-size: 12px; letter-spacing: 0.02em; text-transform: none; line-height: 1.4; }
@@ -693,12 +756,15 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-marks-search-note { margin-top: 0; padding-top: 0; border-top: 0; }
 .bc-marks-inert { opacity: 0.45; }
 
-/* Icon buttons (`IconButton`): a 30 px square, the glyph in the ink color, the air color when
- * pressed. The tooltip is the button's `data-tip`, shown above it on hover and keyboard focus
- * (below it the transport's clipped edge would cut it); at the bar's right end it is anchored
+/* Icon buttons (`IconButton`): a 36 px square, the glyph in the ink color, the air color when
+ * pressed; the playback ones are outlined boxes (`.bc-box`). The tooltip is the button's
+ * `data-tip`, shown above it on hover and keyboard focus; at the bar's right end it is anchored
  * to the button's right edge (`.bc-tip-end`) so it stays inside the bar. */
-.bc-ctl .bc-icon-btn { position: relative; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+.bc-ctl .bc-icon-btn { position: relative; flex: none; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center;
   color: var(--ink-dim); border-radius: 2px; transition: color 120ms, background-color 120ms; }
+.bc-ctl .bc-icon-btn svg { width: 20px; height: 20px; }
+.bc-ctl .bc-icon-btn.bc-box { border: 1px solid #3a3046; border-radius: 0; color: var(--ink); }
+.bc-ctl .bc-icon-btn.bc-box:not(:disabled):hover { border-color: var(--air); }
 .bc-ctl .bc-icon-btn:not(:disabled):hover, .bc-ctl .bc-icon-btn:focus-visible { color: var(--ink); background-color: color-mix(in srgb, var(--air) 12%, transparent); }
 .bc-ctl .bc-icon-btn:focus-visible { outline: 1px solid var(--air); outline-offset: 0; }
 .bc-ctl .bc-icon-btn[aria-pressed="true"] { color: var(--air); background-color: color-mix(in srgb, var(--air) 16%, transparent); box-shadow: inset 0 -2px 0 var(--air); }
@@ -712,18 +778,12 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-icon-btn[data-tip]:hover::after, .bc-icon-btn[data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: 250ms; }
 /* Play/pause: the one filled button, a little wider than the rest (no clip-path: it would cut
  * the tooltip). */
-.bc-ctl .bc-icon-btn.bc-play { width: 38px; color: var(--air-ink); background: var(--air); }
+.bc-ctl .bc-icon-btn.bc-play { width: 56px; color: var(--air-ink); background: var(--air); }
 .bc-ctl .bc-icon-btn.bc-play:hover, .bc-ctl .bc-icon-btn.bc-play:focus-visible { color: var(--air-ink); background: var(--ink); }
 /* A running export: the button fills along its base with the progress. */
 .bc-ctl .bc-icon-btn.bc-exporting { color: var(--air); }
 .bc-ctl .bc-icon-btn.bc-exporting::before { content: ''; position: absolute; left: 3px; bottom: 2px; height: 2px;
   width: calc((100% - 6px) * var(--bc-progress-ratio, 0)); background: var(--air); }
-.bc-pov:hover { color: var(--ink); }
-/* The open list's colors come from `.bc-player option`; the bar's caps and tracking stop here. */
-.bc-pov option { text-transform: none; letter-spacing: 0; }
-/* The event finder's picker: what the marks and [ / ] step through (`PlayerTransport` FinderControls). */
-.bc-pov.bc-finder-pick { max-width: 170px; border-left-color: var(--air-hot); }
-.bc-pov optgroup { text-transform: none; letter-spacing: 0; }
 /* A panel opened from the bar (settings, export): on the right inside the scene's box, and in
  * fullscreen between the strip and the bar laid over it (the safe insets
  * `usePlayerChromeInsets` publishes on the box, 0 windowed), never over either; it sits at the

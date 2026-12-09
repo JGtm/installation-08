@@ -72,11 +72,15 @@ it('renders one speed segment per multiplier, with the current one pressed', () 
   expect(screen.getByRole('button', { name: '1×', pressed: true })).toBeInTheDocument()
 })
 
-it('renders the viewpoint picker with roster entries', () => {
-  const { doc, utils } = renderTransport()
-  const select = utils.container.querySelector('.bc-pov') as HTMLSelectElement
-  expect(select).toBeTruthy()
-  expect(select.options.length).toBe(doc.roster.length + 1) // the roster plus "Free camera"
+it('the player plate opens the follow picker: Free camera, then every roster entry', () => {
+  const onSetViewpoint = vi.fn()
+  const { doc, utils } = renderTransport({ onSetViewpoint })
+  fireEvent.click(screen.getByRole('button', { name: /^Followed player/ }))
+  const items = utils.container.querySelectorAll('.bc-pov-pop .bc-pov-item')
+  expect(items.length).toBe(doc.roster.length + 1) // the roster plus "Free camera"
+  fireEvent.click(screen.getByRole('button', { name: 'Free camera' }))
+  expect(onSetViewpoint).toHaveBeenCalledWith(null)
+  expect(utils.container.querySelector('.bc-pov-pop')).toBeNull()
 })
 
 it('calls onTogglePlay when the play button is clicked', () => {
@@ -140,8 +144,8 @@ it('lays the row out as left side, centered clock, right side', () => {
   const row = utils.container.querySelector('.bc-ctl')!
   const cells = [...row.children].map((el) => el.className)
   expect(cells).toEqual(['bc-ctl-side bc-ctl-left', 'bc-time', 'bc-ctl-side bc-ctl-right'])
-  // The POV picker is the first control at the far left.
-  expect(row.querySelector('.bc-ctl-left select, .bc-ctl-left button')).toHaveClass('bc-pov')
+  // The view segment is the first control at the far left (the POV moved to the timeline's plate).
+  expect(row.querySelector('.bc-ctl-left button')).toHaveTextContent('3D')
 })
 
 it('draws scoreboard, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
@@ -216,12 +220,11 @@ it('saves the match as a .film: the Export film button carries its tooltip and c
   expect(onExportFilm).toHaveBeenCalledOnce()
 })
 
-it('groups view, camera mode and POV under one Camera label', () => {
+it('groups view and camera mode under one Camera label', () => {
   renderTransport()
   const group = screen.getByRole('group', { name: 'Camera' })
   expect(group.querySelector('[aria-label="View"]')).toBeTruthy()
   expect(group.querySelector('[aria-label="Camera mode"]')).toBeTruthy()
-  expect(group.querySelector('.bc-pov')).toBeTruthy()
 })
 
 it('presses the current camera mode and calls onSetCameraMode with the clicked one', () => {
@@ -237,12 +240,12 @@ it('keeps the camera mode segment in place but disabled in 2D', () => {
   for (const name of ['1st person', '3rd person', 'Free view']) {
     expect(screen.getByRole('button', { name })).toBeDisabled()
   }
-  expect(screen.getByRole('combobox', { name: 'Viewpoint' })).not.toBeDisabled()
+  expect(screen.getByRole('button', { name: /^Followed player/ })).not.toBeDisabled()
 })
 
-it('reads Free camera in the picker when no player is followed', () => {
+it('reads Free camera on the plate when no player is followed', () => {
   const { utils } = renderTransport({ viewpoint: null, cameraMode: 'free' })
-  expect((utils.container.querySelector('.bc-pov') as HTMLSelectElement).value).toBe('')
+  expect(utils.container.querySelector('.bc-tl-plate-name')).toHaveTextContent('Free camera')
 })
 
 it('carries the running render progress on the render video button', () => {
