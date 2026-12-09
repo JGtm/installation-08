@@ -9,11 +9,11 @@ const USHORT = 0x1403
 const TRIANGLES = 4
 const POINTS = 0
 
-/** A context that only counts: each getError after a draw costs `cost` ms on the fake clock. */
+/** A context that only counts: each draw call costs `cost` ms on the fake clock; a GPU round trip
+ *  (`getError`) is never allowed on the draw path. */
 function fakeRenderer() {
   let clock = 0
   let cost = 0
-  let drewSince = false
   const gl = {
     useProgram: () => {},
     bindVertexArray: () => {},
@@ -22,9 +22,9 @@ function fakeRenderer() {
     vertexAttribPointer: () => {},
     vertexAttribIPointer: () => {},
     vertexAttribDivisor: () => {},
-    drawArrays: () => { drewSince = true },
-    drawElements: () => { drewSince = true },
-    getError: () => { if (drewSince) { clock += cost; drewSince = false } return 0 },
+    drawArrays: () => { clock += cost },
+    drawElements: () => { clock += cost },
+    getError: () => { throw new Error('getError on the draw path: a GPU round trip that freezes the page') },
     getExtension: () => null,
   }
   let target: THREE.WebGLRenderTarget | null = null

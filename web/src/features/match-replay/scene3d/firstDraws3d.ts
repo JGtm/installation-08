@@ -13,10 +13,11 @@
  *
  * The watch keys each draw by (program, the bound vertex array's enabled attribute formats, the
  * render target's draw buffers and formats, primitive mode). Keys seen before the match shows are
- * the warm-up's (counted, not timed). A new key while it shows is drawn between two `getError`
- * round trips, so its time is the GPU process's work for that one draw: a draw that built a D3D
- * executable takes hundreds of ms to seconds, one that did not takes a fraction of a ms (the key
- * is finer than ANGLE's own, so most new keys cost nothing; the time tells them apart). Each record
+ * the warm-up's (counted, not timed). A new key while it shows is recorded with the draw call's
+ * main-thread time and NO GPU round trip (2026-12-08: the `getError` pair that used to bracket it
+ * made the page wait for the GPU process's whole queue, a 1516 ms freeze of its own on Live Fire).
+ * The GPU process's work for that draw (a D3D executable takes hundreds of ms to seconds) lands at
+ * the page's next synchronous call: the freeze record of that frame, matched by `at`. Each record
  * names the material, the object, the attribute formats, the target and the film time.
  *
  * Installed once on the session renderer. Off (`setOn(false)`), its cost is one flag test per draw;
@@ -29,7 +30,7 @@ import type * as THREE from 'three'
 export interface FirstDraw {
   /** performance.now() at the draw. */
   at: number
-  /** GPU process time for this draw (the round trip after it, the queue already drained). */
+  /** The draw call's main-thread time (no GPU round trip: the GPU process's work shows later). */
   ms: number
   stage: string | null
   matchId: string | null
@@ -248,11 +249,12 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
       return run()
     }
     log.late++
-    // Drain the queue first, so the round trip after the draw is this draw's own work.
-    gl.getError()
+    // No GPU round trip here: a `getError` before the draw made the page wait for the GPU process's
+    // whole queue (one 1516 ms on Live Fire, rc.9, 2026-12-08) and so ADDED the freezes it was there
+    // to explain. The draw call's own main-thread time only; the GPU process's work for it shows as
+    // a stall at the page's next synchronous call, in the freeze record whose frame holds `at`.
     const t = now()
     const out = run()
-    gl.getError()
     const ms = now() - t
     if (list.length < MAX_RECORDS) {
       let filmS: number | null = null
