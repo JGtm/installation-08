@@ -8,6 +8,7 @@
  * unchanged by the redesign.
  */
 import type { MatchSummary, RemoteMatch, RemoteScore } from '../lib/api/standalone'
+import { fetchFailureText } from './matchNotFetchedModel'
 import type { FetchRowPhase } from './useMatchFetchQueue'
 
 /** The tabs above the list: every row, or the stored matches only. */
@@ -360,8 +361,8 @@ export function storedAside(match: MatchSummary): { score: string; result: strin
   return { score, result: resultLabel(match) }
 }
 
-/** The label a fetch row shows in place of the score. The wording of the failed states
- *  stays the one the old panel used, including the film-that-is-no-longer-available one. */
+/** The label a fetch row shows in place of the score. A failed fetch reads the same plain
+ *  sentence as the shared-link panel (`fetchFailureText`), never the server's raw error. */
 export function fetchStateLabel(phase: FetchRowPhase): string {
   switch (phase.phase) {
     case 'idle':
@@ -377,8 +378,6 @@ export function fetchStateLabel(phase: FetchRowPhase): string {
     case 'blocked':
       return 'Another fetch is already in progress…'
     case 'failed':
-      return phase.error === 'film not available'
-        ? 'This film is no longer available on the Halo service.'
-        : `Fetch failed: ${phase.error}`
+      return fetchFailureText(phase.error)
   }
 }

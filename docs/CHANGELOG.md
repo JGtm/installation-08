@@ -12,6 +12,8 @@
   system error; the details go to the log.
 - When the app's background server stops answering, the match library says so and asks you to
   restart Hindsight, instead of naming a developer command.
+- A match download that fails says why in plain words (not found, sign-in expired, service busy,
+  no connection) instead of the server's raw error.
 
 ## 0.2.1
 
