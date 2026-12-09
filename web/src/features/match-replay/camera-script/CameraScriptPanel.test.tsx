@@ -91,6 +91,7 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     setPovPlayer: vi.fn(),
     removePov: vi.fn(),
     playheadMs: vi.fn().mockReturnValue(0),
+    blocked: [],
     ...overrides,
   }
 }

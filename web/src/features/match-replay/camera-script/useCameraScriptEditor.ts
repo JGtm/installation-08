@@ -9,7 +9,7 @@
  * page is paused, or playing with it) is `previewing`/`scriptPlaying`; edits to the script while
  * one is set are re-started on the camera at the same script time so the preview shows them.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   addHold as addHoldModel,
@@ -67,6 +67,7 @@ import {
   nearestClipEvent,
 } from './eventShot'
 import { fetchLedger, type LedgerEvent } from '../export/renderCoverage'
+import { blockedMoves, type BlockedMove } from './pathCheck'
 
 const NAME_RE = /^[a-z0-9_-]{1,64}$/
 
@@ -173,6 +174,8 @@ export interface CameraScriptEditor {
   removePov: (i: number) => void
   /** The playhead in script ms, for a segment's "set to playhead" buttons. */
   playheadMs: () => number
+  /** Per key, the move after it that passes through or behind the map (`pathCheck`), else null. */
+  blocked: (BlockedMove | null)[]
 }
 
 export function useCameraScriptEditor({
@@ -695,6 +698,15 @@ export function useCameraScriptEditor({
     [script, applyScriptChange],
   )
 
+  // The path against the map, after each edit (`pathCheck`): per key, the move after it that
+  // passes through or behind map geometry. Null entries without a 3D host or map surfaces.
+  const blocked = useMemo((): (BlockedMove | null)[] => {
+    if (script === null) return []
+    const subjects = host?.scriptSubjects?.()
+    if (host === null || subjects === undefined) return script.keys.map(() => null)
+    return host.withSightCast((cast) => blockedMoves(script, subjects, cast)) ?? script.keys.map(() => null)
+  }, [script, host])
+
   // When the page stops playing with the script still set (a pause, or the loop reaching the
   // script's end), the cursor takes the script time it stopped at: its length at the end.
   const wasPlaying = useRef(playing)
@@ -760,5 +772,6 @@ export function useCameraScriptEditor({
     setPovPlayer: setPovPlayerAction,
     removePov: removePovAction,
     playheadMs,
+    blocked,
   }
 }

@@ -2063,6 +2063,11 @@ export class ReplayScene3d implements Replay3DExportSource {
    * null when the player has no state there. A held player answers with the held body (feet at
    * the hold's start, the hold's heading), so a key anchored on them orbits a body that stays put.
    */
+  /** The subjects a camera script's anchors resolve against, as the camera uses them (the panel's path check, `pathCheck`). */
+  cameraScriptSubjects(): ScriptSubjects {
+    return this.scriptSubjects
+  }
+
   scriptSubjectAt(xuid: string, frame: number, sMs?: number): { x: number; y: number; z: number; h: number } | null {
     const held = this.holdOf(xuid, sMs)
     // The feet use the drop the bodies are drawn with (`placeAvatars`: `originAboveFloor`), so an

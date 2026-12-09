@@ -437,6 +437,12 @@ view selector at the top left.
   keys"), Play, Stop and Shot from event; then Capture, the compact key rows, and an
   **Advanced** fold with Pace, the orbit's Event shot, player segments and holds (open while the
   script uses any of them).
+- **Path check (audit B3)**: after each edit the editor samples each move (key i to key i + 1, a
+  move into a cut skipped) every 100 ms through `evaluateCameraScript` and tests the sight from the
+  camera to its look point with `sightBlockOf` against the scene's sight cast (both ways, so a
+  camera inside a wall counts; a `near` cutaway is honored). A key whose move is blocked shows
+  "Through the map from m:ss to m:ss" (`camera-script/pathCheck.ts`). It only flags; "Raise path"
+  and "Add cutaway" fixes are not built.
 
 ## Format version 2: player segments
 

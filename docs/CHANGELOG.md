@@ -33,6 +33,9 @@
 - The camera panel is laid out for a short shot: an empty panel leads with Shot from event (or a
   named script by hand), an open script shows its shot, key count and Play first, key rows take
   two lines, and pace, player segments, holds and the orbit's event shot sit under Advanced.
+- The camera panel checks a script's path against the map after each edit: a key whose move
+  passes through a wall, or puts the map between the camera and what it looks at, says so in red
+  with the times.
 
 ## 0.2.1
 

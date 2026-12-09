@@ -29,6 +29,12 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
+- Camera scripts (`docs/design/camera-scripts-audit.md` plan): items 1 to 5 are on
+  `feat/camera-script-polish` and the path check flags blocked moves; still open: "Raise path" and
+  "Add cutaway" fixes for a flagged move, "Look at" centering the subject (6), keys and range on
+  the timeline (7), retiming a key in place (8), the export panel for a script (9), undo (10),
+  shot presets (11), and folding the panel while a script plays.
+
 - Map file weight: compressed textures (for example KTX2/Basis; files are 600 to 900 MB
   today, mostly texture data) and a lower-detail build option for weaker machines.
 - Live Fire: check whether the three extra structures its scenario names are ever visible

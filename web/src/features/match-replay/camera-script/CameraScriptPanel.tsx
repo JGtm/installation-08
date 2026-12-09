@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { formatShotRange, keySummary, shotRange } from './cameraScriptModel'
 import type { CameraScriptEditor } from './useCameraScriptEditor'
+import type { BlockedMove } from './pathCheck'
 import type { CameraPov, Ease, PovMode } from '../scene3d/cameraScript3d'
 import type { PoseSummary } from './cameraScriptApi'
 import { isEditableTarget } from '../../../lib/dom/editableTarget'
@@ -497,6 +498,7 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
                     fov={key.fov}
                     roll={key.roll}
                     canCapture={editor.canCapture}
+                    blocked={editor.blocked[i] ?? null}
                     onEase={(ease) => editor.updateKey(i, { ease })}
                     onFov={(fov) => editor.updateKey(i, { fov })}
                     onRoll={(roll) => editor.updateKey(i, { roll })}
@@ -571,6 +573,8 @@ interface KeyRowProps {
   fov?: number
   roll?: number
   canCapture: boolean
+  /** The move after this key passes through or behind the map here (`pathCheck`), else null. */
+  blocked?: BlockedMove | null
   onEase: (ease: Ease) => void
   onFov: (fov: number | undefined) => void
   onRoll: (roll: number | undefined) => void
@@ -579,7 +583,7 @@ interface KeyRowProps {
   onDelete: () => void
 }
 
-function KeyRow({ index, t, summary, ease, fov, roll, canCapture, onEase, onFov, onRoll, onGoTo, onSetFromCamera, onDelete }: KeyRowProps) {
+function KeyRow({ index, t, summary, ease, fov, roll, canCapture, blocked, onEase, onFov, onRoll, onGoTo, onSetFromCamera, onDelete }: KeyRowProps) {
   const label = `Key ${index + 1}`
   // Compact: the key's number, time and anchors with Go to on one line; its ease, lens and the
   // rarer edits on the second.
@@ -642,6 +646,11 @@ function KeyRow({ index, t, summary, ease, fov, roll, canCapture, onEase, onFov,
           ×
         </button>
       </div>
+      {blocked && (
+        <p className="pl-5 text-xs text-destructive" title="The map is between the camera and what it looks at: move or add a key there, or set a cutaway">
+          Through the map from {formatScriptMs(blocked.fromMs)} to {formatScriptMs(blocked.toMs)}
+        </p>
+      )}
     </div>
   )
 }
