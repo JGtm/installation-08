@@ -194,6 +194,7 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Viewer UI (open)
 
+- Followed-player nameplate (`FollowedNameplate3d`, `model/nameplates.ts`, branch feat/nameplate-overlay): unseen; needs the lead's look (bottom-left place, text sizes vs the game card) once `/api/matches/{id}/nameplates` lands from its branch.
 - 2D view: floors above the followed player are cut away entirely (players there float over
   black; draw other floors faintly), skylight patches are overexposed, the map sits under
   the header and the control bar, and there is no corner minimap yet.

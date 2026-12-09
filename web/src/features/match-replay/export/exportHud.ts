@@ -48,7 +48,8 @@ import { ensureHudFonts, GAME_TEXT, gameTextCanvas, HUD_CANVAS_ROWS, HUD_FONT_FA
 import { drawRecorder, killIdsOf, ledgerId } from '../scene3d/drawRecorder3d'
 import { isReticleOutlineOpacity, isReticleOutlineThickness, RETICLE_OUTLINE_OPACITY_DEFAULT, RETICLE_OUTLINE_OPACITY_KEY, RETICLE_OUTLINE_THICKNESS_DEFAULT, RETICLE_OUTLINE_THICKNESS_KEY, reticleOutlineValues } from '../model/reticleOutline'
 import { readStoredFlag, readStoredNumber } from '../settings/replayPreferences'
-import { KILL_FEED_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
+import { KILL_FEED_KEY, NAMEPLATE_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
+import { loadNameplates, nameplateFor, paintNameplate } from '../model/nameplates'
 import { exportShieldScreen } from './exportShieldScreen'
 
 /** `color-mix(in srgb, color, #000 65%)` in hex: darken `hex` toward black by `amount` (0..1). */
@@ -167,6 +168,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   // The built icon set's own per-weapon damage type (same fetch PickupPrompt3d uses), awaited
   // here so the synchronous per-frame draw below can read it without a round trip.
   const damageTypeByIndex = await fetchDamageTypeIndex()
+  // The HUD player's Halo nameplate (`model/nameplates`): the match's cards fetched and decoded before the first frame.
+  const nameplate = nameplateFor(await loadNameplates(doc.matchId), xuid, names.get(xuid))
   const images = new Map<string, HTMLImageElement>()
   // The game's HUD faces, loaded before the first frame (a canvas draws with whatever face is
   // loaded at paint time, so a late font would change the text mid-video).
@@ -630,6 +633,13 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       ctx.fillStyle = color
       ctx.fillText(name.toLocaleUpperCase(locale), w * 0.03, h * WATCHED_NAME_TOP_SHARE)
       ctx.restore()
+    }
+
+    // THE HUD PLAYER'S NAMEPLATE, bottom left above the place label (`NAMEPLATE_LAYOUT`), as the live
+    // `FollowedNameplate3d` draws it, at the viewer's Nameplate switch. A script export shows it only
+    // while the frame has a subject (as its watched name).
+    if (nameplate && readStoredFlag(NAMEPLATE_KEY, true) && (!options.watchedName || showName)) {
+      paintNameplate(ctx, nameplate, w, h, HUD_FONT_FAMILY)
     }
 
     /** The kill feed, left, hanging from KILL_FEED_TOP_SHARE, newest row last; leaves the alpha at 1. */

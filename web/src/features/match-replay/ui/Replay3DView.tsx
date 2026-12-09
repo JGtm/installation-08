@@ -80,6 +80,7 @@ import type { SoundListener } from '../sound/soundSpatial'
 import { ReplayCadence3d } from './ReplayCadence3d'
 import { ReplayLoading3d } from './ReplayLoading3d'
 import { useMapCallouts } from './useMapCallouts'
+import { loadNameplates } from '../model/nameplates'
 import { useMinimap3d } from './useMinimap3d'
 import { useSurfaceProbe } from './useSurfaceProbe'
 import { useViewGripTuner } from './useViewGripTuner'
@@ -763,6 +764,9 @@ export const Replay3DView = memo(function Replay3DView({
   }, [ready, resolution])
   // The map's named areas: the HUD's place label, and the export HUD's (lent with the scene).
   const callouts = useMapCallouts(doc.matchId)
+  // The players' nameplates (card and emblem images), fetched and decoded in the background while the
+  // match loads, so the HUD's card (`FollowedNameplate3d`) is whole when it first shows. Never blocks the load.
+  useEffect(() => { void loadNameplates(doc.matchId) }, [doc.matchId])
   // The HUD's size container is the view's box (CSS px, below): the export HUD sizes its em on it.
   const viewHeightRef = useRef(box.height)
   viewHeightRef.current = box.height
