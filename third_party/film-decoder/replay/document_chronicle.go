@@ -4602,3 +4602,16 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 149 -> 150 (nothing else: the decoder's layers are unchanged).
 //
 //	LE PARC         un artefact 149 : verdict `a republier` (no charged shot marks).
+//
+// v151 (2026-12-09, LOCAL-CHANGE infinite-theater-3d) : a matchmaking film's shot dispenser grenades detonate.
+//
+//	`grenadeItems[].deto`  now linked when the grenade's deletion is read up to 250 ms after the
+//	                 detonation (was 66 ms): a matchmaking film reads it 117 to 168 ms later
+//	                 (205e48d5, Recharge: the Remote Detonation kill at frame 4720 is plasma grenade
+//	                 1625 on dispenser 1399, deleted 133 ms after detonation 38/1), where the custom
+//	                 games the layer was measured on read it in the same packet (grenade_items.go,
+//	                 grenadeItemEndAfterUS). A shot grenade's `t1` is its detonation's frame.
+//
+//	CE QUI MONTE    `SchemaVersion` 150 -> 151 (nothing else: no field is added).
+//
+//	LE PARC         un artefact 150 : verdict `a republier` (matchmaking shot dispenser grenades unlinked).

@@ -491,6 +491,12 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   drain run; shape golden re-frozen (also absorbs the equipment pad fields of the placed-objects change,
   which had not re-frozen it); chronicle cap 4604 (`internal/depottest/taille_test.go`). Tests replay
   `TestMarkChargedShots`.
+- Matchmaking shot dispenser grenades detonate (schema 151, LOCAL-CHANGE, shot-pad-grenades):
+  `replay/grenade_items.go` `grenadeItemEndAfterUS` 66 ms -> 250 ms (a matchmaking film reads the shot
+  grenade's deletion 117 to 168 ms after its detonation, 205e48d5; custom games in the same packet), and a
+  shot grenade's `t1` is its detonation's frame; `replay/document_schema.go` 150 -> 151 with its chronicle
+  entry so stored documents re-decode; shape golden restamped; chronicle cap 4617. Test replay
+  `TestShotDispenserGrenadeDeletedPacketsLater`.
 - Genre 30 payload (`biped_equipment_activation`, LOCAL-CHANGE, onyx, equipment-use-effects): ported from reader
   0x142f16ad8 with the Library's widths (film-format research) in `internal/grammar/vue_a_charge_activation.go`; the
   view-A list no longer stops at it (it still does on mode 3 with the +0x20 flag set, the cold path unread).

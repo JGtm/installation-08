@@ -76,4 +76,8 @@ package replay
 // jump within shotChargeToleranceMs of the shot — shot_charge.go; the Plasma Pistol's charged
 // bolt), so the viewer can draw the charged projectile and play the charged shot sound; a 149
 // artifact's shots have no charge mark.
-const SchemaVersion = 150
+// LOCAL-CHANGE (infinite-theater-3d, shot-pad-grenades): 150 -> 151, a shot dispenser grenade links to its
+// detonation when its deletion is read up to 250 ms later (grenade_items.go, grenadeItemEndAfterUS; was
+// 66 ms), as a matchmaking film writes it, and ends at its detonation; a 150 artifact leaves a
+// matchmaking film's shot dispenser grenades without `deto` (205e48d5: 0 -> 3).
+const SchemaVersion = 151

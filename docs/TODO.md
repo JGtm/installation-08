@@ -34,6 +34,7 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
+- Shot pad grenades (`detonation/item/<i>`, schema 151): the ledger event has no actor because the film's detonation names no shooter; a grenade dropped on the ground (not on a dispenser) is still not tracked, so its detonation is not published (`grenade_items.go` header).
 - Camera scripts (`docs/design/camera-scripts-audit.md` plan): items 1 to 5 are on
   `feat/camera-script-polish` and the path check flags blocked moves; still open: "Raise path" and
   "Add cutaway" fixes for a flagged move, "Look at" centering the subject (6), keys and range on

@@ -1,6 +1,6 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
-schema 150
+schema 151
 empreinte-stockee 25aac958c5f9aedf
 empreinte-servie 25aac958c5f9aedf
 empreinte-cuite 720951ff71008c41

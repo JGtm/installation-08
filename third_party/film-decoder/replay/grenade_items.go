@@ -15,7 +15,8 @@ package replay
 //
 // A SHOT GRENADE DETONATES AS A PROJECTILE. When gunfire destroys a dispenser's grenade, the film writes a
 // `projectile_detonate` message (view A, genre 5) at the grenade, naming a projectile that no throw created
-// and no track replicates, in the SAME packet as the grenade object's deletion. Measured:
+// and no track replicates, in the SAME packet as the grenade object's deletion on a custom game, a few
+// packets later on a matchmaking film ([grenadeItemEndAfterUS]). Measured:
 //
 //   - deb8c6b1 (Live Fire, TasteThePainbow): plasma grenades 1457/1 and 1458/1 on dispenser 1382 (created
 //     at 1895.092 s at (11.37, 23.22, 0.41)) are deleted at 1897.243 s and 1897.611 s; the film writes
@@ -102,8 +103,14 @@ const (
 )
 
 // grenadeItemEndAfterUS bounds how long after the detonation a read deletion still names the grenade it
-// destroyed: measured 0 (same packet) on deb8c6b1; two frames of margin.
-const grenadeItemEndAfterUS uint64 = 66_000
+// destroyed. Measured: 0 ms (same packet) on the custom games deb8c6b1, 41be1009, 2b58d3c0 (Recharge
+// tour), adc4bc45 (Lattice tour), eb7f2f94 (Solitude tour); 117, 133 and 168 ms on the matchmaking film
+// 205e48d5 (Recharge), whose three shot dispenser grenades are deleted 4 to 5 frames after their
+// detonation (the one at frame 4720, 133 ms, is the Remote Detonation kill). The pair's other grenade,
+// alive and untouched, is deleted 368 ms (deb8c6b1) and 567 ms (41be1009) after its sibling's detonation
+// at the earliest, so the bound sits between 168 and 368. The 66 ms bound this layer shipped with
+// (562d4e37, measured on custom games only) left every matchmaking shot unlinked.
+const grenadeItemEndAfterUS uint64 = 250_000
 
 // grenadeRanks names the rank of each grenade family, in the order of `grenadeLabels` (Frag, Plasma,
 // Dynamo, Spike; refdata replay_labels.json), the order every grenade rank of the document uses.
@@ -159,8 +166,10 @@ func buildGrenadeItems(in grenadeItemInputs) ([]GrenadeItem, GrenadeItemCoverage
 	}
 	var out []GrenadeItem
 	for _, g := range lives {
+		// A shot grenade ends at its detonation, the instant it is destroyed (Deto's frame equals T1): its
+		// deletion can be read a few packets later ([grenadeItemEndAfterUS]).
 		end := g.endUS
-		if g.deto != nil && !g.endRead {
+		if g.deto != nil {
 			end = g.deto.TimestampUS
 		}
 		if (g.endRead || g.deto != nil) && end < in.origin {

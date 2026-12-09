@@ -163,6 +163,42 @@ func TestGrenadeOutlivingADetonationIsNotIt(t *testing.T) {
 	}
 }
 
+// 205e48d5 (Recharge, matchmaking): the plasma dispenser 1399's grenade 1625 is shot at frame 4720 (the
+// Remote Detonation kill, detonation 38/1) and its deletion is read 133 ms later (frame 4724); its sibling
+// 1624 stays until a pickup 2886 ms later. The late deletion still names the grenade the detonation
+// destroyed, and the grenade ends at its detonation (frame 4720), not at the deletion read.
+func TestShotDispenserGrenadeDeletedPacketsLater(t *testing.T) {
+	const deto, origin, pad1399 = 6_128_996_162, 6_128_996_162 - 4720*padStepUS, 1399
+	created := uint64(deto - 16_533_000)
+	in := grenadeItemInputs{
+		reads: []types.CarriedEquipmentRead{
+			padNew(created, 1624, pad1399, plasmaGlobalID),
+			padNew(created, 1625, pad1399, plasmaGlobalID),
+			padDel(deto+133_000, 1625, pad1399),
+			padDel(deto+2_886_000, 1624, pad1399),
+		},
+		creations: []types.EquipmentCreation{
+			padAt(created, 1624, 3.10, 5.20, 2.20), padAt(created, 1625, 3.10, 5.20, 2.20),
+		},
+		detos: []types.ProjectileDetonation{padDeto(deto, 38, 3.29, 5.17, 2.52)},
+		refs:  padGrenadeRefs(), origin: origin, step: padStepUS,
+	}
+	items, cov := buildGrenadeItems(in)
+	var shot []GrenadeItem
+	for _, it := range items {
+		if it.Deto != nil {
+			shot = append(shot, it)
+		}
+	}
+	want := GrenadeDetonation{T: 4720, X: 3.29, Y: 5.17, Z: 2.52}
+	if len(shot) != 1 || *shot[0].Deto != want || *shot[0].T1 != 4720 || shot[0].R != 1 {
+		t.Fatalf("one shot plasma grenade at frame 4720 expected: %+v", items)
+	}
+	if cov.Detonated != 1 || cov.Unlinked != 0 {
+		t.Fatalf("coverage %+v", cov)
+	}
+}
+
 // A grenade attached to a player (a published track's slot) is carried, not on a dispenser.
 func TestGrenadeOnAPlayerIsNotADispenserGrenade(t *testing.T) {
 	in := deb8Inputs()
