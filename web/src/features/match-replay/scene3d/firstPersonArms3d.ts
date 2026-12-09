@@ -231,6 +231,8 @@ export class FirstPersonArms3d {
   private armory: SpartanArmory | null = null
   private xuid: string | null = null
   private readonly preparation: RigPreparation3d
+  /** The match's players and teams, for every player's paint (`setPlayers`). */
+  private players: readonly { xuid: string; team: number }[] = []
   private readonly paint: RigPaint3d
   /** The map's baked light, grafted onto the armor's painted copies. */
   private readonly baked?: BakedLight | null
@@ -312,6 +314,23 @@ export class FirstPersonArms3d {
       armory: () => this.armory,
       xuid: () => this.xuid,
       weaponKeyFor: (file) => this.weaponFiles.get(file) ?? null,
+      // Every player's paint, not only the tracked one's (`RigPreparation3d`'s header).
+      players: () => this.players,
+      gate: this.gate ?? null,
+      shown: () => {
+        const stage = typeof window !== 'undefined' ? (window as { __it3dState?: { match?: { stage?: string } } }).__it3dState?.match?.stage : undefined
+        return stage === 'countdown' || stage === 'ready'
+      },
+      pieceMaterials: (scene) => {
+        const out: THREE.Material[] = []
+        scene.traverse((object) => {
+          if (!(object instanceof THREE.Mesh)) return
+          for (const m of Array.isArray(object.material) ? object.material : [object.material]) {
+            if (isPaintedMaterial(m) && m.userData.style && !out.includes(m)) out.push(m)
+          }
+        })
+        return out
+      },
     })
     this.paint = new RigPaint3d({
       xuid: () => this.xuid,
@@ -437,6 +456,19 @@ export class FirstPersonArms3d {
     const rig = this.weapons.get(key)
     if (!rig || this.entries.has(rig.file)) return
     this.loadRig(rig)
+  }
+
+  /**
+   * setPlayers: the match's players and teams. With the armory (`follow`, or `prepareArmory`), every
+   * armored player's rig paint is prepared, at load in a small match (`RigPreparation3d`).
+   */
+  setPlayers(players: readonly { xuid: string; team: number }[]): void { this.players = players }
+
+  /** prepareArmory hands the armory over before anyone is followed, so a free-camera load prepares every player too. */
+  prepareArmory(armory: SpartanArmory | null): void {
+    if (this.armory || !armory) return
+    this.armory = armory
+    this.preparation.changePlayer()
   }
 
   follow(armory: SpartanArmory | null, xuid: string | null): void {
@@ -1063,6 +1095,7 @@ export class FirstPersonArms3d {
 
   dispose(): void {
     this.gadget.dispose()
+    this.preparation.dispose()
     this.paint.changePlayer()
     this.dressing.changePlayer()
     this.abort.abort()

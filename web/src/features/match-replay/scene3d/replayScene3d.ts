@@ -1157,6 +1157,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (this.weaponModels && this.armory) this.buildAvatar(p.xuid, a)
     }
     this.players = tracks.players.map((p) => ({ xuid: p.xuid, name: p.name }))
+    this.feedArms()
   }
 
   /** applyLevelEffects hands the level effects' look flags (`setLook`) to the action layers, if built. */
@@ -1319,6 +1320,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.arms = models ? new FirstPersonArms3d(this.scene, firstPersonFolder(models.base), models.gate, this.model?.baked ?? null, (p) => this.lighting.firstPersonReflectionAt(p), this.textureLoader) : null
     this.armsIndexing = null
     if (this.arms) { const loading = this.arms.load(); this.armsIndexing = loading; void (models?.gate?.track(loading) ?? loading) }
+    this.feedArms()
     // The S7 scope lens's bitmaps (scopeLens3d), counted by the index reads like the shield's.
     if (models) loadScopeLensBitmaps(models.base)
     // The lens's CVW mask draws the players' Spartan copies (bodies and armor).
@@ -1363,6 +1365,18 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.charms = null
     this.armorChoices.clear()
     this.prepareAvatars()
+    this.feedArms()
+  }
+
+  /**
+   * feedArms hands the first-person arms the match's players (with their teams) and the armory, so
+   * every player's rig paint prepares (`RigPreparation3d`: at load in a small match), not only the
+   * followed player's at the switch.
+   */
+  private feedArms(): void {
+    if (!this.arms) return
+    this.arms.setPlayers((this.tracks?.players ?? []).map((p) => ({ xuid: p.xuid, team: p.team })))
+    if (this.armory) this.arms.prepareArmory(this.armory)
   }
 
   /** armorChoice: player `xuid`'s armor choice (region -> permutation), which picks their forearm's equipment marker; null without a manifest. */

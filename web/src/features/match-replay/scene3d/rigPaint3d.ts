@@ -243,7 +243,9 @@ export class RigPaint3d {
     // placed after it was prepared carry their own materials (the coating doesn't know them),
     // or a rig already painted made them invisible (the coating still carries them). Either
     // way it's stale: the paint is recomputed.
-    if (preparedCoat && materials.length > 0 && materials.every((m) => preparedCoat.has(m)) && [...preparedCoat.keys()].every((m) => materials.includes(m))) {
+    // A coat may carry MORE than the rig shows now: the player's arm pieces are in it before they
+    // are placed (`RigPreparation3d`), so a superset still applies with no wait.
+    if (preparedCoat && materials.length > 0 && materials.every((m) => preparedCoat.has(m))) {
       this.apply(rig, preparedCoat, started)
       return
     }

@@ -1,16 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * rigPreparation3d.ts — THE BACKGROUND PREPARATION OF THE TRACKED PLAYER'S FIRST-PERSON RIGS.
+ * rigPreparation3d.ts — THE BACKGROUND PREPARATION OF THE FIRST-PERSON RIGS' PAINT, EVERY PLAYER.
  *
- * The player's arm pieces (`ArmPieces3d`) and the rigs' coats prepare in the background, one
- * batch at a time. Each coat is specific to its file and can only be applied once it covers all
- * of the dressed rig's materials. A player change clears the preparation.
+ * A coat is specific to a (player, rig file) pair: the player's arm coating and the weapon's own
+ * coating over the rig's materials AND that player's arm pieces' materials (placed pieces share the
+ * cached piece's materials, `attachPiece`), so it applies with no wait at a switch. Coats are kept
+ * per player across switches, valid while the player's dress stays the same object.
+ *
+ * Who is prepared (2026-12-08, Jordan: "an extra 30 seconds loading is 100%
+ * worth not having the armor pop in"): the tracked player first, always eagerly; then every other
+ * armored player. A match of `ALL_AT_LOAD_MAX` armored players or fewer prepares them eagerly,
+ * tracked by the load gate (painted before ready). A bigger one (Big Team Battle: 19 to 26 distinct
+ * arm coats, about 110 s of paint) prepares them after the film shows, one rig per idle slot, the
+ * tracked player's team first; a switch to a player not yet prepared takes `RigPaint3d`'s fallback.
  */
 import type * as THREE from 'three'
 
 import type { Coat } from './armorCoat3d'
-import type { SpartanArmory } from './armory3d'
+import type { Dress, SpartanArmory } from './armory3d'
 import { armPlan, type ArmIndex } from './armPieces3d'
+import type { LoadGate } from './loadGate3d'
+
+/** Armored players up to which every player's paint is prepared at load (tracked by the gate). */
+export const ALL_AT_LOAD_MAX = 12
 
 /** The accesses the preparation asks of `FirstPersonArms3d`. */
 export interface SourcePreparation {
@@ -22,69 +34,150 @@ export interface SourcePreparation {
   /** An arm piece's scene, through `ArmPieces3d`'s cache. */
   piece(file: string): Promise<THREE.Object3D | null>
   armory(): SpartanArmory | null
+  /** The tracked player. */
   xuid(): string | null
   /** The weapon model key for file `file`'s rig, null with no loaded model for it. */
   weaponKeyFor(file: string): string | null
+  /** The match's players with their team (none: only the tracked player is prepared). */
+  players?(): readonly { xuid: string; team: number }[]
+  /** The load gate: every eager preparation is tracked by it. */
+  gate?: LoadGate | null
+  /** Is the film shown (after ready)? The idle preparation of a big match waits for it. */
+  shown?(): boolean
+  /** A piece scene's paintable materials (`isPaintedMaterial` with a style). */
+  pieceMaterials?(scene: THREE.Object3D): THREE.Material[]
+}
+
+interface Item { xuid: string; file: string }
+
+const idle = (run: () => void): void => {
+  const w = typeof window !== 'undefined' ? (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }) : null
+  if (w?.requestIdleCallback) w.requestIdleCallback(run, { timeout: 2000 })
+  else setTimeout(run, 50)
 }
 
 /**
- * RigPreparation3d: prepares the tracked player's rigs in the background. Pieces preload once
- * per batch (they are the same for every rig); the coat precomputes per rig file, so it can be
- * applied with no wait at the switch.
+ * RigPreparation3d: prepares the (player, rig) coats. The tracked player's go first and eagerly;
+ * the others follow the rule in the header.
  */
 export class RigPreparation3d {
   private readonly source: SourcePreparation
-  private readonly coats = new Map<string, Coat>()
-  private queue: string[] = []
+  /** By player, then rig file: the coat and the dress it was computed for. */
+  private readonly coats = new Map<string, Map<string, { coat: Coat; dress: Dress }>>()
+  private queue: Item[] = []
   private running = false
   private generation = 0
+  private disposed = false
 
   constructor(source: SourcePreparation) { this.source = source }
 
-  /** The coat prepared for a rig file, null otherwise (the coat computes at the switch). */
-  coat(file: string): Coat | null { return this.coats.get(file) ?? null }
+  /** The view is gone: nothing more is prepared (the idle wait stops). */
+  dispose(): void { this.disposed = true; this.queue = []; this.generation++ }
+
+  /** The tracked player's coat prepared for a rig file, null otherwise (the coat computes at the switch). */
+  coat(file: string): Coat | null {
+    const xuid = this.source.xuid()
+    const e = xuid ? this.coats.get(xuid)?.get(file) : undefined
+    if (!e) return null
+    return this.source.armory()?.dress(xuid!) === e.dress ? e.coat : null
+  }
 
   /**
-   * abandon: the prepared coat no longer covers the rig's materials (a piece was placed onto
-   * it since it was prepared) — it no longer applies, the coat recomputes at the switch.
+   * abandon: the tracked player's prepared coat no longer covers the rig's materials — it no longer
+   * applies, the coat recomputes at the switch.
    */
-  abandon(file: string): void { this.coats.delete(file) }
+  abandon(file: string): void {
+    const xuid = this.source.xuid()
+    if (xuid) this.coats.get(xuid)?.delete(file)
+  }
 
-  /** The tracked player changes: prepares their loaded rigs, and those that will load after. */
+  /** The tracked player changes: a paint in flight is dropped, and the queue starts again from them. */
   changePlayer(): void {
     this.generation++
-    this.coats.clear()
-    this.queue = this.source.loadedFiles()
+    this.queue = this.plan(this.source.loadedFiles())
     this.advance()
   }
 
-  /** A rig just loaded: it enters the queue, if not already in it. */
+  /** A rig just loaded: its (player, rig) pairs enter the queue. */
   rigLoaded(file: string): void {
-    if (!this.queue.includes(file)) this.queue.push(file)
+    for (const item of this.plan([file])) if (!this.queue.some((q) => q.xuid === item.xuid && q.file === item.file)) this.queue.push(item)
+    this.queue = this.ordered(this.queue)
     this.advance()
   }
 
-  /** One batch at a time; with no tracked player, nothing prepares (the queue waits). */
-  private advance(): void {
-    if (this.running || !this.queue.length || !this.source.xuid()) return
-    this.running = true
-    const batch = this.queue.splice(0)
-    const finish = () => { this.running = false; this.advance() }
-    void this.prepare(batch).then(finish, finish)
+  /** Every armored player of the match (the tracked one included), in preparation order. */
+  private players(): string[] {
+    const armory = this.source.armory()
+    const tracked = this.source.xuid()
+    const all = (this.source.players?.() ?? []).filter((p) => armory?.regions(p.xuid))
+    const team = all.find((p) => p.xuid === tracked)?.team
+    const rank = (p: { xuid: string; team: number }) => (p.xuid === tracked ? 0 : p.team === team ? 1 : 2)
+    const list = [...all].sort((a, b) => rank(a) - rank(b)).map((p) => p.xuid)
+    if (tracked && !list.includes(tracked)) list.unshift(tracked)
+    return list
   }
 
-  private async prepare(batch: string[]): Promise<void> {
-    const generation = this.generation
-    const armory = this.source.armory()
-    const xuid = this.source.xuid()
-    if (!armory || !xuid) return
-    const index = await this.source.armIndex()
-    if (index) await Promise.all(armPlan(index, armory.regions(xuid)).map((p) => this.source.piece(p.file)))
-    const dress = armory.dress(xuid)
-    if (!dress) return
-    for (const file of batch) {
-      const coat = await armory.paintArms(xuid, dress, this.source.materialsFor(file), this.source.weaponKeyFor(file))
-      if (coat && generation === this.generation && this.source.xuid() === xuid) this.coats.set(file, coat)
+  private allAtLoad(): boolean { return this.players().length <= ALL_AT_LOAD_MAX }
+
+  /** The pairs still to prepare for `files`, tracked player first. */
+  private plan(files: string[]): Item[] {
+    const out: Item[] = []
+    for (const xuid of this.players()) {
+      for (const file of files) if (!this.coats.get(xuid)?.has(file)) out.push({ xuid, file })
     }
+    return out
+  }
+
+  private ordered(items: Item[]): Item[] {
+    const order = this.players()
+    return [...items].sort((a, b) => order.indexOf(a.xuid) - order.indexOf(b.xuid))
+  }
+
+  /** One pair at a time. The tracked player's, and every pair of a small match, run at once; a big match's others in idle slots once shown. */
+  private advance(): void {
+    if (this.disposed || this.running || !this.queue.length) return
+    const next = this.queue[0]
+    const eager = next.xuid === this.source.xuid() || this.allAtLoad()
+    if (!eager && !(this.source.shown?.() ?? false)) {
+      // Waits for the film to show; checked again shortly.
+      setTimeout(() => this.advance(), 1000)
+      return
+    }
+    this.running = true
+    this.queue.shift()
+    const generation = this.generation
+    const run = () => {
+      const work = this.prepare(next, generation)
+      if (eager) void (this.source.gate?.track(work) ?? work)
+      const finish = () => { this.running = false; this.advance() }
+      void work.then(finish, finish)
+    }
+    if (eager) run()
+    else idle(run)
+  }
+
+  private async prepare({ xuid, file }: Item, generation: number): Promise<void> {
+    const armory = this.source.armory()
+    if (!armory) return
+    let dress = armory.dress(xuid)
+    if (!dress) {
+      await armory.dressed(xuid)
+      dress = armory.dress(xuid)
+    }
+    if (!dress) return
+    const materials = [...this.source.materialsFor(file)]
+    const index = await this.source.armIndex()
+    if (index) {
+      const scenes = await Promise.all(armPlan(index, armory.regions(xuid)).map((p) => this.source.piece(p.file)))
+      for (const scene of scenes) {
+        if (!scene) continue
+        for (const m of this.source.pieceMaterials?.(scene) ?? []) if (!materials.includes(m)) materials.push(m)
+      }
+    }
+    const coat = await armory.paintArms(xuid, dress, materials, this.source.weaponKeyFor(file))
+    if (!coat || generation !== this.generation) return
+    let byFile = this.coats.get(xuid)
+    if (!byFile) { byFile = new Map(); this.coats.set(xuid, byFile) }
+    byFile.set(file, { coat, dress })
   }
 }
