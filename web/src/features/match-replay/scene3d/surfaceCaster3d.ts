@@ -74,12 +74,9 @@ export const WORLD_MAX_BYTES = 256 * 1024 * 1024
  * match: 292 MB on Live Fire after two minutes of play (rc.7, `theater.mjs heap geometry`,
  * 2026-12-08). Past this, the cubes cast longest ago drop their trees (`evictTrees`) down to
  * EVICT_TO of it: such a cube is unbuilt again, cast through its listed meshes' own trees (the same
- * hit) and built again within the frame budget if rays come back. At 128 MB Live Fire thrashed: the
- * load's warm-up alone filled it, and three minutes of play rebuilt about 13,000 cubes on the worker
- * (rc.8, 2026-12-08). The cap bounds the growth over a long match; it is not sized to save the
- * working set.
+ * hit) and built again within the frame budget if rays come back.
  */
-export const CUBE_TREES_MAX_BYTES = 320 * 1024 * 1024
+export const CUBE_TREES_MAX_BYTES = 128 * 1024 * 1024
 const EVICT_TO = 0.75
 /** About how many bytes of the world one `shareWorld` message carries (a bigger array goes alone). */
 const WORLD_SLICE_BYTES = 16 * 1024 * 1024
