@@ -126,3 +126,20 @@ func TestIdleEffectVariantsIndex(t *testing.T) {
 		t.Fatalf("empty variants: %s", empty)
 	}
 }
+
+// The location `replace` is the attachment's own marker (the Oddball skull's fx_root c510bc96);
+// any other location, and `replace` on an attachment without a marker, stays as it is.
+func TestAttachmentLocationReplace(t *testing.T) {
+	if got := attachmentLocation(0x54b94882, 0xc510bc96); got != 0xc510bc96 {
+		t.Fatalf("replace at fx_root = %08x, want c510bc96", got)
+	}
+	if got := attachmentLocation(0x69d15ac1, 0xc510bc96); got != 0x69d15ac1 {
+		t.Fatalf("a named location moved: %08x", got)
+	}
+	if got := attachmentLocation(0x54b94882, 0xffffffff); got != 0x54b94882 {
+		t.Fatalf("replace without a marker = %08x, want 54b94882", got)
+	}
+	if attachmentMarkers(0) != nil || len(attachmentMarkers(0xc510bc96)) != 1 {
+		t.Fatal("attachmentMarkers")
+	}
+}

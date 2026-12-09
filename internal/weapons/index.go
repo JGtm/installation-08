@@ -519,7 +519,11 @@ const EquipmentRuleCurrent = 2
 // b857fb95, `turret_g`) GLBs gain vehicleSeats "0", and the Spartan body's BodyAnimations gains
 // their seat clips shade_d:idle and turret_g:idle; a 114 library's gunner stands at a generic
 // offset holding his own weapon.
-const SchemaCurrent = 115
+// 116 (fix/oddball-fx): an idle effect's systems at the location `replace` (54b94882) play at the
+// attachment's own marker (idle_effects.go `attachmentLocation`, infinite-library
+// oddball-effect-chain.md 12.4) instead of being left out; a 115 library has no flames or mesh
+// shells on the Oddball skull (bfcde6cd's 029c944c, ef15af85, 0330b15f, b6946b1f at fx_root).
+const SchemaCurrent = 116
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
