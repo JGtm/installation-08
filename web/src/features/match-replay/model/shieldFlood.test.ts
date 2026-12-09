@@ -22,13 +22,14 @@ describe('shieldFlood', () => {
     expect(shieldFloodAt(175)!.flash).toBeCloseTo(0.21, 4)
   })
 
-  it('tints toward the team color, the two layers multiplying', () => {
+  it('tints toward the team color, the darker layer winning per channel', () => {
     shieldFloodFilter({ flash: 1, grid: 0, stops: 2 }, [0.1, 0.5, 0.9]).forEach((c, i) => expect(c).toBeCloseTo([0.1, 0.5, 0.9][i], 9))
     expect(shieldFloodFilter({ flash: 0, grid: 0, stops: 0 }, [0.1, 0.5, 0.9])).toEqual([1, 1, 1])
     const f = shieldFloodFilter({ flash: 1, grid: 1, stops: 2 }, [0, 1, 0.5])
     expect(f[0]).toBe(0)
     expect(f[1]).toBe(1)
-    expect(f[2]).toBeCloseTo(0.25, 6)
+    expect(f[2]).toBeCloseTo(0.5, 6)
+    expect(shieldFloodFilter({ flash: 0.5, grid: 1, stops: 1 }, [0.5, 1, 1])[0]).toBeCloseTo(0.5, 6)
     expect(shieldFloodFilter({ flash: 0.5, grid: 0, stops: 1 }, [0, 1, 1])[0]).toBeCloseTo(0.5, 6)
   })
 
