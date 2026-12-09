@@ -14,6 +14,11 @@ are in [PARITY.md](PARITY.md).
 
 Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
+- The skull chain is on main since 695deb53 (carried from the private branch, 2026-12-09). SEEN on 0.2.2-dev.5 (Live Fire 7d798138, 44 to 52 s, first person): bone skull in hand, blue-violet shell glow, starburst with ring, blue cast on the wall, and the screen pulse's full-frame blue dip at 0:48. Third person carry and the dropped skull NOT SEEN, because of the next item.
+- Ball navpoint sits ON the skull: dropped, carried in third person, and even for the carrier in first person ("0.8m" over the skull in hand). In the game the marker floats above the ball with the distance under it (Library ref `ref-dropped-vod0116-close-9715s.jpg`), and the carrier sees none. "Mode objectives" off does not remove it. Fix the anchor height and hide it for the followed carrier.
+- Event finder orbit on `ball/0/drop` (7d798138, 50.6 s) shows first-person arms and a rifle in frame while the view reads Orbit / Free camera.
+- First person draws the skull in hand 0.2 s before the ledger's ballPickup (51.85 s against 52.07 s) while the ground marker still reads 2.3 m.
+
 - I, screen pulse `sefc 132b7387`: color filter and exposure flash drawn on fix/oddball-pulse (`model/oddballPulse.ts`, `replayScene3d` showScreenLayers), folded with the shield flood by the game's max/min rule; look at Jordan's settings (only the blue dip shows, every 1 s for 0.35 s) on an Oddball film in first person (Vacancy f8a8d3de or Recharge bd9df979).
 - I, edge vignette `mat eff4d4d6` (Full Screen Effects / 100): not drawn. Needs the weapons build to export the layer's material tint and texture `6fed7fbe` (sRGB) like `translocator_screen.go` does, then a fullscreen quad made at load (the `TranslocatorScreenPass` shape) adding tint x lin(tex.rgb) x tex.a x alpha^2; where in the chain the game adds it is INFERRED (13.5 item 2). Invisible at Jordan's FSE 0.
 - I, radial blur (Blur / 100): not drawn, and the viewer has no Blur setting yet (`screenEffects.ts` has Full Screen Effects and Exposure only; the Halo settings import would seed it from `ScreenEffectsRadialBlurMultiplier`). The model computes its length (`oddballPulse.radialBlur`); the pass's step fractions and cap are INFERRED (13.5 item 3). Invisible at Jordan's Blur 0.
