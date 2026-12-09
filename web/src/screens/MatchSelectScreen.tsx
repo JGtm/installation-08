@@ -712,11 +712,10 @@ export function MatchSelectScreen() {
                           id: OLDER_ROW,
                           name: '',
                           unavailable: olderRow !== 'more' || undefined,
+                          action: true,
                           marks:
                             olderRow === 'more' ? (
-                              <span className="bc-filter-more" onClick={loadOlder}>
-                                Load older matches
-                              </span>
+                              <span className="bc-filter-more">Load older matches</span>
                             ) : (
                               <span className="bc-filter-more">{olderRow === 'loading' ? 'Loading older matches…' : 'No older matches'}</span>
                             ),
