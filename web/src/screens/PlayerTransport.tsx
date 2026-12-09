@@ -360,6 +360,8 @@ export function PlayerTransport(props: PlayerTransportProps) {
   const followedTeam = viewpoint ? teams.find((t) => t.players.some((p) => p.key === viewpoint)) : undefined
   const followedName = viewpoint ? followedTeam?.players.find((p) => p.key === viewpoint)?.name ?? viewpoint : null
   const teamColor = viewpoint ? (teamColorOfXuid?.(viewpoint) || followedTeam?.color || NEUTRAL_TEAM) : NEUTRAL_TEAM
+  // The other team's color (the plate's deaths count in it): the first team that is not his.
+  const foeColor = (followedTeam && teams.find((t) => t.key !== followedTeam.key && t.key !== 'rest')?.color) || '#fff'
 
   // The followed player's kills and deaths (the plate), and for the Marks menu his medals, each
   // counted as `playerEvents` builds the lane's marks; and his dead stretches (death to next life).
@@ -493,7 +495,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
         </div>
       </div>
 
-      <div className="bc-tl" style={{ '--bc-team': teamColor } as CSSProperties}>
+      <div className="bc-tl" style={{ '--bc-team': teamColor, '--bc-foe': foeColor } as CSSProperties}>
         <div className="bc-tl-tools" role="group" aria-label="Timeline marks">
           {timeline && (
             <>
@@ -519,7 +521,11 @@ export function PlayerTransport(props: PlayerTransportProps) {
           </span>
           <span className="bc-tl-plate-foot">
             <span className="bc-tl-plate-team">{viewpoint ? (followedTeam?.name ?? '') : 'Whole match'}</span>
-            {counts && <span className="bc-tl-plate-kd">{counts.kill} – {counts.death}</span>}
+            {counts && (
+              <span className="bc-tl-plate-kd" title={`${counts.kill} kills, ${counts.death} deaths`}>
+                <span className="bc-kd-k">{counts.kill}</span><span className="bc-kd-sep"> – </span><span className="bc-kd-d">{counts.death}</span>
+              </span>
+            )}
           </span>
         </button>
         <div className="bc-tl-keys" aria-hidden="true">

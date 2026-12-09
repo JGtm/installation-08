@@ -579,7 +579,13 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-tl-plate-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .bc-tl-plate-name { min-width: 0; font-size: 23px; font-weight: 700; letter-spacing: 0.03em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bc-tl-plate-top svg { flex: none; }
-.bc-tl-plate-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; min-width: 0; }
+/* The foot is a dark strip across the plate's bottom, so the counts read in the team colors: the
+ * kills in the player's own team's (`--bc-team`), the deaths in the other team's (`--bc-foe`). */
+.bc-tl-plate-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+  margin: 0 -12px -8px; padding: 6px 12px 7px; background: #0b0910; }
+.bc-tl-plate-kd .bc-kd-k { color: var(--bc-team); }
+.bc-tl-plate-kd .bc-kd-d { color: var(--bc-foe, #fff); }
+.bc-tl-plate-kd .bc-kd-sep { color: rgba(255,255,255,0.45); }
 .bc-tl-plate-team { min-width: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bc-tl-plate-kd { flex: none; font-size: 20px; font-weight: 700; letter-spacing: 0.04em; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @container (max-width: 760px) { .bc-tl-plate-name { font-size: 17px; } .bc-tl-plate-kd { font-size: 15px; } .bc-tl-plate-team { letter-spacing: 0.1em; } }
