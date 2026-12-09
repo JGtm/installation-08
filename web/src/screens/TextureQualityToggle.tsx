@@ -7,7 +7,7 @@
  * is the quality the next match opens with, and every mounted reader moves with it.
  */
 import { TEXTURE_QUALITIES, useTextureQuality } from '../features/match-replay/settings/useTextureQuality'
-import { QUALITY_BUILD_COST } from './preGameModel'
+import { HIGH_VIDEO_MEMORY_NOTE, QUALITY_BUILD_COST } from './preGameModel'
 
 export function TextureQualityToggle() {
   const { quality, setQuality } = useTextureQuality()
@@ -16,7 +16,7 @@ export function TextureQualityToggle() {
       className="bc-quality"
       role="radiogroup"
       aria-label="Texture quality"
-      title="Which map textures matches open with. High looks sharper; a map's first High build takes longer and uses more space."
+      title={`Which map textures matches open with. High looks sharper; a map's first High build takes longer and uses more space. ${HIGH_VIDEO_MEMORY_NOTE}`}
     >
       <span className="bc-quality-label">Textures</span>
       <span className="bc-seg">

@@ -39,6 +39,7 @@ import { useAuthState } from './useAuthState'
 import { cleanMapName } from './matchSelectModel'
 import type { LoadState } from '../features/match-replay/model/loading3d_logic'
 import {
+  HIGH_VIDEO_MEMORY_NOTE,
   QUALITY_BUILD_COST,
   READY_HOLD_MS,
   buildLineOf,
@@ -202,6 +203,7 @@ function QualityChoice({
           )
         })}
       </div>
+      <p className="bc-quality-note">{HIGH_VIDEO_MEMORY_NOTE}</p>
       <p className="bc-quality-note">
         Each map only needs to be built once per quality. Matches on this map will skip this step after that.
       </p>

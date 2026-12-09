@@ -158,6 +158,13 @@ export const QUALITY_BUILD_COST: Record<TextureQuality, { name: string; time: st
   high: { name: 'High', time: 'about 8 min', size: 'up to about 1.4 GB on disk' },
 }
 
+/**
+ * What High costs in video memory, said where the quality is picked. Measured from the GPU
+ * process's dedicated memory on Live Fire at defaults (0.2.1-rc.9, 2026-12-08): High 5.7 to
+ * 5.8 GB, Standard 4.8 GB, so an 8 GB card has room at Standard and is tight at High.
+ */
+export const HIGH_VIDEO_MEMORY_NOTE = 'High uses about 6 GB of video memory; on an 8 GB card, pick Standard.'
+
 /** Whether the pre-game offers the texture-quality choice before a build: only when the map
  *  is not built at the current quality and nothing is building (a first build, or a build the
  *  user cancelled). An outdated map is an update of a file already built at this quality, a
