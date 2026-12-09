@@ -5,7 +5,8 @@
  * legend. The shapes are CSS: an inline element (the lane's `i`, sized from its row; the key
  * column's and the menu row's `i`) carries `bc-mark-glyph` plus one `bc-mark-glyph-<kind>` class
  * (broadcast.css, the rules grouped by shape). A kill is a green reticle (a ring with four
- * ticks; Jordan, 2026-12-09: no weapon pictures on the lane), a death a red X. Kinds the ledger
+ * ticks; Jordan, 2026-12-09: no weapon pictures on the lane), a death a red X, a grenade throw a
+ * grenade. Kinds the ledger
  * can carry beyond the table (and a match event with no ledger kind) draw the neutral bar.
  *
  * Pure: no React, no DOM.

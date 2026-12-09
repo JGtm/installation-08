@@ -698,10 +698,16 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-mark-glyph-grapple { background: #82aaff; }
 .bc-mark-glyph-vehicleEnter { background: #4dd0e1; }
 .bc-mark-glyph-vehicleExit { background: #64b5f6; }
+/* A grenade throw: a grenade (round body, cap, lever), the shape a mask over the fill so it
+ * scales with the element (Jordan, 2026-12-09: a ring read as just another circle). */
+.bc-mark-glyph-grenade {
+  --bc-grenade: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='10.2' r='5.3'/%3E%3Crect x='4.8' y='2.6' width='4.4' height='3.4' rx='0.6'/%3E%3Cpath d='M9.2 3.4h2.4q1.6 0 1.6 1.6v4.2' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  background: #ffc857;
+  -webkit-mask: var(--bc-grenade) center / contain no-repeat;
+  mask: var(--bc-grenade) center / contain no-repeat;
+}
 /* Hollow circles. */
-.bc-mark-glyph-grenade, .bc-mark-glyph-equipmentOff { border-radius: 50%; background: none; }
-.bc-mark-glyph-grenade { box-shadow: inset 0 0 0 2px #ffc857; }
-.bc-mark-glyph-equipmentOff { box-shadow: inset 0 0 0 2px #8d99ae; }
+.bc-mark-glyph-equipmentOff { border-radius: 50%; background: none; box-shadow: inset 0 0 0 2px #8d99ae; }
 /* Filled squares. */
 .bc-mark-glyph-equipmentOn { background: #9bf6a3; }
 /* The neutral bar: a kind outside the table. */
