@@ -1007,6 +1007,9 @@ switch (cmd) {
     done(`${frames} frames drawn (${count.get('FireAnimationFrame') ?? 0} rAF callbacks); ${labels} positioned labels on screen now`)
   }
   case 'heap': {
+    // A heap walk stops the page for seconds (its GC and object query): marked on the page, so the
+    // freeze it causes is recorded as this walk (`freezeWatch3d`), not a GPU stall.
+    await send('Runtime.evaluate', { expression: '((window.__it3dInspected ??= []).push(performance.now()), true)' })
     if (rest[0] === 'free') {
       // Lets go of what earlier heap runs pinned: inspector object groups and the heap profiler
       // (a queryObjects result stayed alive while the profiler stayed enabled, pinning the heap).

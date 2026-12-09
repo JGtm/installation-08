@@ -65,6 +65,20 @@ it('merges long frames that come close together, calls a backward jump a seek, k
   expect(posts.filter((p) => p.path === '/api/freezes').every((p) => p.keepalive)).toBe(true)
 })
 
+it('a freeze where theater.mjs marked a heap walk names the walk', () => {
+  vi.useFakeTimers()
+  ;(window as { __it3dInspected?: number[] }).__it3dInspected = [1050]
+  const { w, posts } = watch()
+  let t = 1000
+  for (let i = 0; i < 5; i++) { w.frame(t, 100 + i, 20); t += 16 }
+  t += 3000
+  w.frame(t, 110, 20)
+  for (let i = 0; i < 80; i++) { t += 16; w.frame(t, 111 + i, 20) }
+  w.dispose()
+  delete (window as { __it3dInspected?: unknown }).__it3dInspected
+  expect(freezesOf(posts)[0].causes).toContain('devtools heap walk (theater.mjs heap)')
+})
+
 it('a gap while the page was hidden is not a freeze', () => {
   const posts: Posted[] = []
   const w = new FreezeWatch3d({ post: (path, body, keepalive) => { posts.push({ path, body: body as Record<string, unknown>, keepalive }) }, origin: 0 })

@@ -208,7 +208,7 @@ export class FreezeWatch3d {
   }
 
   private gather(e: Episode): Record<string, unknown> {
-    const w = (typeof window !== 'undefined' ? window : {}) as { __it3dLateLinks?: LateLinkLog; __it3dFirstDraws?: FirstDrawLog; __it3dState?: { matchId?: string | null; stage?: string | null } }
+    const w = (typeof window !== 'undefined' ? window : {}) as { __it3dLateLinks?: LateLinkLog; __it3dFirstDraws?: FirstDrawLog; __it3dInspected?: number[]; __it3dState?: { matchId?: string | null; stage?: string | null } }
     const from = e.start - 50
     const to = e.end + 50
     const ms = e.end - e.start
@@ -231,6 +231,9 @@ export class FreezeWatch3d {
     const newPrograms = Math.max(0, e.programsAfter - e.programsBefore)
 
     const causes: string[] = []
+    // A DevTools heap walk (`theater.mjs heap`, which marks itself) stops the page with nothing of ours running.
+    const inspected = (w.__it3dInspected ?? []).some((t) => t >= e.start - 2000 && t <= e.end)
+    if (inspected) causes.push('devtools heap walk (theater.mjs heap)')
     if (seek) causes.push('seek')
     if (links.length) causes.push(`${links.length} late link${links.length > 1 ? 's' : ''} ${Math.round(links.reduce((a, l) => a + l.ms, 0))} ms`)
     if (firstDraws.length) causes.push(`${firstDraws.length} first draw${firstDraws.length > 1 ? 's' : ''} ${Math.round(firstDraws.reduce((a, d) => a + d.ms, 0))} ms (${firstDraws[0].material})`)
