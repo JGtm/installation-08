@@ -1,5 +1,4 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-horizontal-dark.svg"><img alt="Hindsight" src="assets/brand/logo-horizontal-light.svg" width="420"></picture></p>
-<h1 align="center">Hindsight</h1>
 <p align="center">Replay · Analysis · Simulation</p>
 
 Formerly Installation 08.
