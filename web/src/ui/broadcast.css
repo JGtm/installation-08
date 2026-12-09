@@ -51,7 +51,9 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* Top bar */
 .bc-topbar { display: flex; align-items: center; gap: 20px; padding: 18px 36px; }
 .bc-mark { font-family: var(--display); font-stretch: 75%; font-weight: 700; font-size: 20px; letter-spacing: 0.22em; text-transform: uppercase; }
-.bc-mark b { color: var(--air); font-weight: 700; }
+/* The wordmark image (assets/brand/wordmark.svg) sits on the text baseline at the type's cap
+ * height, so the bar keeps the line box the text mark had. */
+.bc-mark img { display: inline-block; height: 14px; width: auto; vertical-align: baseline; }
 .bc-crumb { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.2em; text-transform: uppercase; font-size: 13px; color: var(--ink-dim); }
 .bc-topbar .bc-spacer { flex: 1; }
 .bc-who { font-family: var(--display); letter-spacing: 0.12em; font-size: 13px; color: var(--ink-dim); text-transform: uppercase; }
@@ -127,22 +129,13 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-home .bc-row { padding: 16px 26px 16px 30px; }
 /* The app's wordmark above the main menu, like a game's title screen. */
 .bc-home-logo { display: block; width: 100%; margin: 0 0 4vh -2%; filter: drop-shadow(0 6px 18px rgb(0 0 0 / 0.55)); user-select: none; pointer-events: none; }
-/* The placeholder wordmark (HindsightWordmark): the ring-and-spire top of the 2172 x 724 image,
- * cropped by the box's aspect ratio, then the name and tagline as text. Text sizes are in
- * container units so they scale with the mark exactly as the image did and never overflow. */
-.bc-wordmark {
-  /* The kept image height in source pixels (of 724): the ring and spire end near y 465.
-     Adjust this one value to move the crop. */
-  --bc-wordmark-ring-height: 468;
-  container-type: inline-size; text-align: center; }
-.bc-wordmark-ring { width: 100%; aspect-ratio: 2172 / var(--bc-wordmark-ring-height); overflow: hidden; }
-.bc-wordmark-ring img { display: block; width: 100%; height: auto; }
-/* The tracking adds a space after the last letter; an equal left padding balances it so the
- * letters sit optically centered. Letters plus both spaces must fit the box: at 11cqi they ran
- * 6px over (495 in 489), so the name is 10.7cqi (about 482 in 489). */
-.bc-wordmark-name { --bc-wordmark-track: 0.42em; margin-top: 1.6cqi; padding-left: var(--bc-wordmark-track); font-family: var(--display); font-weight: 600; font-size: 10.7cqi;
-  line-height: 1; letter-spacing: var(--bc-wordmark-track); text-transform: uppercase; white-space: nowrap; color: var(--ink); }
-/* The rule and the tagline dots take the menu's gold (--air: "Main menu", the top bar's "SIGHT"). */
+/* The home title mark (HindsightWordmark): the stacked logo, then the rule and tagline as text.
+ * Sizes are in container units so everything scales with the box and never overflows. The
+ * logo keeps the height the earlier ring-and-name mark took (21.5cqi ring, 1.6cqi gap,
+ * 10.7cqi name), so the menu below does not move; its width follows its own aspect ratio. */
+.bc-wordmark { container-type: inline-size; text-align: center; }
+.bc-wordmark-logo { display: block; height: 33.8cqi; width: auto; margin: 0 auto; }
+/* The rule and the tagline dots take the menu's gold (--air: "Main menu"). */
 .bc-wordmark-rule { width: 72%; height: 1px; margin: 2.2cqi auto 0;
   background: linear-gradient(90deg, transparent, var(--air) 30%, var(--air) 70%, transparent); }
 .bc-wordmark-tagline { margin-top: 2cqi; padding-left: 0.32em; font-family: var(--display); font-size: clamp(8px, 2.9cqi, 40px);

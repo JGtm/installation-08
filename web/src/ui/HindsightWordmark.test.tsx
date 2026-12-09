@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * HindsightWordmark.test.tsx — the placeholder mark: the name and tagline are real text, and
- * the cropped ring image is decorative (empty alt).
+ * HindsightWordmark.test.tsx — the home title mark: the stacked logo image carries the name as
+ * its alt text, and the tagline is real text.
  */
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
@@ -9,14 +9,13 @@ import { describe, expect, it } from 'vitest'
 import { HindsightWordmark, WORDMARK_IMAGE } from './HindsightWordmark'
 
 describe('HindsightWordmark', () => {
-  it('renders the name and tagline as text over a decorative ring image', () => {
+  it('renders the stacked logo named Hindsight over the tagline text', () => {
     const { container } = render(<HindsightWordmark className="bc-home-logo" />)
-    expect(screen.getByText('HINDSIGHT')).toBeTruthy()
+    const img = screen.getByAltText('Hindsight')
+    expect(img.getAttribute('src')).toBe(WORDMARK_IMAGE)
+    expect(WORDMARK_IMAGE).toBe('/hindsight-logo-stacked.svg')
     const tagline = container.querySelector('.bc-wordmark-tagline')
     expect(tagline?.textContent).toBe('REPLAY · ANALYSIS · SIMULATION')
-    const img = container.querySelector('img')
-    expect(img?.getAttribute('src')).toBe(WORDMARK_IMAGE)
-    expect(img?.getAttribute('alt')).toBe('')
     expect(container.firstElementChild?.className).toBe('bc-wordmark bc-home-logo')
   })
 })

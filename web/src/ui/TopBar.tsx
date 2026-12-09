@@ -30,7 +30,7 @@ export function TopBar({ gamertag, onSignIn, crumb, topBarControl, leftControl, 
   return (
     <>
       <div className="bc-topbar">
-        <div className="bc-mark">Hind<b>sight</b></div>
+        <div className="bc-mark"><img src="/hindsight-wordmark.svg" alt="Hindsight" draggable={false} /></div>
         {crumb ? <div className="bc-crumb">{crumb}</div> : null}
         {leftControl}
         <div className="bc-spacer" />
