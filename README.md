@@ -48,8 +48,10 @@ anywhere.
 
 ### Run it
 
-1. Download the release zip, unzip it anywhere, and double-click `hindsight.exe`.
-   It starts a small local server and opens the viewer in its own window.
+1. **[Download `hindsight.exe`](https://github.com/llampwall/hindsight/releases/latest/download/hindsight.exe)**
+   (always the latest version; that one file is the whole app), put it in a folder of its own and
+   double-click it. It starts a small local server and opens the viewer in its own window. New
+   versions install from inside the app, so this is the only download.
 
    The app is not code-signed, so the first time Windows shows **"Windows protected your PC"**.
    Click **More info**, then **Run anyway**. That is the normal prompt for unsigned software.
@@ -73,17 +75,20 @@ shares: weapons, armor, first-person arms, coatings and the announcer. The home 
 
 Your matches and builds live in `%LOCALAPPDATA%\infinite-theater-3d\data`.
 
-The app tells you when a new release is out. To report a bug, use **Help > Report an issue**
-in the app's menu.
+When a new version is out, the app shows **Update available** at the top; click it, then
+**Update now**, and it installs and restarts. To report a bug, use **Help > Report an issue** in
+the app's menu.
 
 ### Checking a download
 
-Each release comes with a `SHA256SUMS` file. To confirm your zip is the one that was published,
-hash it and compare the result with its line in that file:
+Each file on the [release page](https://github.com/llampwall/hindsight/releases/latest) shows its
+SHA-256. To confirm your copy is the one that was published, hash it and compare:
 
 ```powershell
-Get-FileHash .\hindsight-<version>-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\hindsight.exe -Algorithm SHA256
 ```
+
+The release also has a zip with the same exe plus the license files of the code it includes.
 
 ## Watching a replay
 

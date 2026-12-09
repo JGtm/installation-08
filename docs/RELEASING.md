@@ -36,8 +36,19 @@ How a public release is made. One branch, one exe, one channel.
    checks the written `channel.json` (version, download address, the exe's SHA-256), since the
    GUI exe prints nothing to an agent's shell.
 5. **Tag** (after Jordan's go): `git tag v<version>`, `git push origin v<version>`.
-6. **GitHub release** `v<version>`, titled `Hindsight <version>`, with four assets:
-   `hindsight-<version>-windows-amd64.zip`, `SHA256SUMS.txt`, `hindsight.exe`, `channel.json`.
+6. **GitHub release** `v<version>`, titled `Hindsight <version>`, with three assets:
+   `hindsight.exe`, `hindsight-<version>-windows-amd64.zip` (the exe plus the license files) and
+   `channel.json`. No `SHA256SUMS.txt`: GitHub shows each asset's SHA-256, and every extra file
+   makes the page harder to read. Label each asset (the label shows in place of the file name):
+   `gh release upload` with `file#label`, or PATCH the asset's `label` afterwards:
+   - `hindsight.exe  (download this: it is the whole app)`
+   - `hindsight-<version>-windows-amd64.zip  (the same app plus its license files)`
+   - `channel.json  (used by the app to update itself)`
+
+   The notes open with a direct download heading,
+   `## [⬇ Download Hindsight <version> (hindsight.exe)](https://github.com/llampwall/hindsight/releases/download/v<version>/hindsight.exe)`,
+   and one line: the one file is the whole app, the unsigned-app prompt, and that later versions
+   install from inside the app (v0.2.3's notes are the model).
    Marking it the latest release is what publishes the update: installed copies read
    `releases/latest/download/channel.json`, check its signature, and offer "Update now".
 7. **Check.** Fetch the manifest URL and confirm it names the new version; open an older install
