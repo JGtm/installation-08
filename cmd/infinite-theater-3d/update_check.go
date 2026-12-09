@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
 // update_check.go — the update check: the GitHub release lookup, the release
-// version ordering it compares, the one startup check that runs in the background,
-// and the /api/update route that reports its cached result.
+// version ordering it compares, the startup check that runs in the background,
+// the on-demand re-check (throttled), and the /api/update routes:
+//
+//	GET  /api/update        the public release check's cached result
+//	POST /api/update/check  re-run the release check and the channel check now (at most once
+//	                        every updateRecheckAfter), answering both states
 
 package main
 
@@ -15,10 +19,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // releasesAPI is the GitHub API endpoint that answers the repository's latest release.
 const releasesAPI = "https://api.github.com/repos/llampwall/hindsight/releases/latest"
+
+const (
+	// releaseNotesMax caps the release notes (the release's markdown body) the check keeps.
+	releaseNotesMax = 8 << 10
+	// updateRecheckAfter is the shortest gap between two on-demand re-checks: GitHub's
+	// unauthenticated API allows 60 requests an hour per address.
+	updateRecheckAfter = 5 * time.Minute
+)
 
 // updateInfo is the update-check result the /api/update route reports.
 type updateInfo struct {
@@ -28,6 +41,21 @@ type updateInfo struct {
 	Newer   bool   `json:"newer"`
 	Checked bool   `json:"checked"`
 	Err     string `json:"error"`
+	// Name is the release's title and Notes its notes (markdown, capped at releaseNotesMax).
+	Name  string `json:"name,omitempty"`
+	Notes string `json:"notes,omitempty"`
+}
+
+// capNotes cuts s to at most max bytes on a character boundary, marking the cut.
+func capNotes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimRight(s[:cut], " \t\r\n") + "\n\n…"
 }
 
 // checkForUpdate asks the release API (api) for the latest release and compares its
@@ -66,6 +94,8 @@ func checkForUpdate(ctx context.Context, client *http.Client, api, current strin
 	var rel struct {
 		TagName string `json:"tag_name"`
 		HTMLURL string `json:"html_url"`
+		Name    string `json:"name"`
+		Body    string `json:"body"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
 		info.Err = fmt.Sprintf("decode release answer: %v", err)
@@ -74,6 +104,8 @@ func checkForUpdate(ctx context.Context, client *http.Client, api, current strin
 	info.Checked = true
 	info.Latest = strings.TrimPrefix(rel.TagName, "v")
 	info.URL = rel.HTMLURL
+	info.Name = strings.TrimSpace(rel.Name)
+	info.Notes = capNotes(strings.TrimSpace(rel.Body), releaseNotesMax)
 	info.Newer = versionNewer(info.Latest, current)
 	return info
 }
@@ -199,34 +231,102 @@ func leadingNumber(s string) (n int64, rest string, has bool) {
 	return n, s[i:], true
 }
 
-// updateState caches the startup update check's result so the /api/update route
-// can report it (checked stays false until the check has run).
-var updateState struct {
-	mu   sync.Mutex
-	info updateInfo
+// releaseChecker caches the public release check's result so the /api/update route can report
+// it (checked stays false until a check has run), and runs at most one check at a time.
+type releaseChecker struct {
+	api     string
+	client  *http.Client
+	version string
+	now     func() time.Time
+
+	mu       sync.Mutex
+	info     updateInfo
+	finished time.Time // when the last check finished (zero before the first)
+	running  bool
 }
 
-// startUpdateCheck schedules the one startup update check: a goroutine runs it
-// after a short delay (so it does not race server startup) and stores the
-// result. A -dev build skips it; that build's menu reports its own message.
+// releaseCheck is the app's public release check.
+var releaseCheck = &releaseChecker{api: releasesAPI, client: http.DefaultClient, version: Version, now: time.Now}
+
+// cached is the last result.
+func (c *releaseChecker) cached() updateInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	info := c.info
+	info.Current = c.version
+	return info
+}
+
+// check asks the release API now unless a check is under way, the build is a -dev one, or
+// (minAge > 0) the last check finished under minAge ago; either way it answers the result held
+// afterwards.
+func (c *releaseChecker) check(ctx context.Context, minAge time.Duration) updateInfo {
+	c.mu.Lock()
+	recent := !c.finished.IsZero() && c.now().Sub(c.finished) < minAge
+	if c.running || recent || strings.HasSuffix(c.version, "-dev") {
+		c.mu.Unlock()
+		return c.cached()
+	}
+	c.running = true
+	c.mu.Unlock()
+
+	info := checkForUpdate(ctx, c.client, c.api, c.version)
+
+	c.mu.Lock()
+	c.info = info
+	c.finished = c.now()
+	c.running = false
+	c.mu.Unlock()
+	return c.cached()
+}
+
+// startUpdateCheck schedules the startup update check: a goroutine runs it after a short delay
+// (so it does not race server startup). A -dev build skips it; that build's menu reports its own
+// message.
 func startUpdateCheck() {
 	if strings.HasSuffix(Version, "-dev") {
 		return
 	}
 	go func() {
 		time.Sleep(15 * time.Second)
-		info := checkForUpdate(context.Background(), http.DefaultClient, releasesAPI, Version)
-		updateState.mu.Lock()
-		updateState.info = info
-		updateState.mu.Unlock()
+		releaseCheck.check(context.Background(), 0)
 	}()
 }
 
 // handleUpdate answers GET /api/update with the cached update-check result.
 func handleUpdate(w http.ResponseWriter, r *http.Request) {
-	updateState.mu.Lock()
-	info := updateState.info
-	updateState.mu.Unlock()
-	info.Current = Version
-	writeJSON(w, http.StatusOK, info)
+	writeJSON(w, http.StatusOK, releaseCheck.cached())
+}
+
+// updateCheckAnswer is what POST /api/update/check answers: both checks' states.
+type updateCheckAnswer struct {
+	Release updateInfo       `json:"release"`
+	Self    selfUpdateStatus `json:"self"`
+}
+
+// recheckUpdates re-runs both checks (each throttled to once every updateRecheckAfter, never two
+// at once, the channel's never while an apply runs) and answers both states. The two checks run
+// side by side.
+func recheckUpdates(ctx context.Context, rc *releaseChecker, su *selfUpdater) updateCheckAnswer {
+	var wg sync.WaitGroup
+	if su != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			su.recheck(ctx, updateRecheckAfter)
+		}()
+	}
+	release := rc.check(ctx, updateRecheckAfter)
+	wg.Wait()
+	ans := updateCheckAnswer{Release: release, Self: selfUpdateStatus{Current: rc.version, Phase: "idle"}}
+	if su != nil {
+		ans.Self = su.status()
+	}
+	return ans
+}
+
+// handleUpdateCheck answers POST /api/update/check (the match library asks it on open).
+func handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	// The checks finish (and are cached) even when the page that asked goes away.
+	writeJSON(w, http.StatusOK, recheckUpdates(context.WithoutCancel(r.Context()), releaseCheck, selfUpdate))
 }

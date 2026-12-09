@@ -512,6 +512,7 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/announcer/state", h.handleAnnouncerState)
 	mux.HandleFunc("GET /api/builds", h.handleBuilds)
 	mux.HandleFunc("GET /api/update", handleUpdate)
+	mux.HandleFunc("POST /api/update/check", handleUpdateCheck)
 	mux.HandleFunc("GET /api/update/self", handleSelfUpdate)
 	mux.HandleFunc("POST /api/update/self/apply", handleSelfUpdateApply)
 	mux.HandleFunc("POST /api/announcer/build", h.handleAnnouncerBuild)

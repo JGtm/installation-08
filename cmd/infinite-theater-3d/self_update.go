@@ -13,6 +13,8 @@
 //	GET  /api/update/self        the channel's state: available, version, notes, apply progress
 //	POST /api/update/self/apply  download and apply the available update
 //
+// POST /api/update/check (update_check.go) re-runs this check on demand (selfUpdater.recheck).
+//
 // The manifest is written by the `update-manifest` subcommand (self_update_publish.go).
 
 package main
@@ -191,9 +193,35 @@ type selfUpdater struct {
 	// start starts the swapped-in exe and closes this copy (restartExeAt in the app).
 	start func(exe string) error
 
-	mu       sync.Mutex
-	manifest updateManifest
-	st       selfUpdateStatus
+	// now is the clock the re-check throttle reads (time.Now when nil).
+	now func() time.Time
+
+	mu        sync.Mutex
+	manifest  updateManifest
+	st        selfUpdateStatus
+	checking  bool      // a check is under way: another one waits for the next turn
+	checkedAt time.Time // when the last check finished
+}
+
+// clock is u.now, or time.Now.
+func (u *selfUpdater) clock() time.Time {
+	if u.now != nil {
+		return u.now()
+	}
+	return time.Now()
+}
+
+// recheck asks the channel again now (POST /api/update/check) unless an apply is under way, a
+// check is running, or the last one finished under minAge ago.
+func (u *selfUpdater) recheck(ctx context.Context, minAge time.Duration) {
+	u.mu.Lock()
+	applying := u.st.Phase != "idle" && u.st.Phase != "failed"
+	recent := !u.checkedAt.IsZero() && u.clock().Sub(u.checkedAt) < minAge
+	skip := applying || u.checking || recent
+	u.mu.Unlock()
+	if !skip {
+		u.check(ctx)
+	}
 }
 
 // selfUpdate is the app's updater; nil when the build has no channel or is a -dev build.
@@ -231,10 +259,20 @@ func startSelfUpdateCheck() {
 }
 
 // check asks the channel once and records the answer; a failure means "no update" plus a log line.
+// Only one check runs at a time: a second one started meanwhile returns at once.
 func (u *selfUpdater) check(ctx context.Context) {
+	u.mu.Lock()
+	if u.checking {
+		u.mu.Unlock()
+		return
+	}
+	u.checking = true
+	u.mu.Unlock()
 	m, err := fetchManifest(ctx, u.client, u.manifestURL, u.pub)
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.checking = false
+	u.checkedAt = u.clock()
 	if u.st.Phase != "idle" && u.st.Phase != "failed" {
 		return // an apply is under way: leave its manifest alone
 	}
