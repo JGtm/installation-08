@@ -53,7 +53,9 @@ import (
 // 19 (onyx, 2026-12-03): the rig memo keys on the sight's forced regions too (rig_memo.go), so
 // the Bandit Evo gets its own rig with the Holopoint; an 18 library may hold the M392's rig for
 // the Evo, depending on which the build reached first.
-const SchemaFirstPerson = 19
+// 20 (fix/fp-arm-coat, 2026-12-08): the arm pieces read their masks and normals at the
+// arsenal's 1024 side instead of 256 (himap pieces_armure.go ignored SurfaceCote).
+const SchemaFirstPerson = 20
 
 // EffectMarker is a marker an idle effect emits at, on the rig: its name (StringID, hex), the bone
 // that carries it (its glTF node name), and its position and rotation (quaternion x, y, z, w) in the

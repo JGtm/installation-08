@@ -1235,8 +1235,10 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
   - `himap/maillage_monde.go` (a `surfaceCote` field), `himap/textures_monde.go` (the
     `coteSurfaceDure` reader), `himap/armes.go` (an `Arsenal.surfaceCote` field and
     `Arsenal.SurfaceCote` setter, copied onto each `Arme`/`Grenade`/`Equipement` mesh in
-    `objet`), and `himap/premiere_personne_rig.go` (copied onto the first-person rig's
-    `Maillage`) (all LOCAL-CHANGE): the hard-surface side a weapon-library or first-person-rig
+    `objet`), `himap/premiere_personne_rig.go` (copied onto the first-person rig's
+    `Maillage`) and `himap/pieces_armure.go` (copied onto each armor piece's `Maillage` in
+    `Armurerie.modele`, fix/fp-arm-coat 2026-12-08: the first-person arm pieces read at 1024; the
+    3P piece library's arsenal sets none and stays at 256) (all LOCAL-CHANGE): the hard-surface side a weapon-library or first-person-rig
     build reads its textures at, set per arsenal. A map build leaves it zero and reads
     `coteSurface` (256, the pre-change output); the weapon library sets 512 and the
     first-person library sets 1024, so their sharpened hard surfaces stay the map build's
