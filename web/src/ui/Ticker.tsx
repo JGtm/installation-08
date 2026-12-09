@@ -3,7 +3,7 @@
  * Ticker — the status line along the bottom of every broadcast page: free-form status
  * items in the center (server state, "N matches stored", the coatings notice) and the
  * key hints for the current page on the right (e.g. ["Up/Down", "Move"], ["Enter", "Select"]).
- * The left third stays empty: the home screen's credits corner sits there.
+ * The left third stays empty: the loading screens' author corner sits there.
  */
 import type { ReactNode } from 'react'
 

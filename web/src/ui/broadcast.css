@@ -80,8 +80,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-rule { height: 1px; margin: 0 36px; background: linear-gradient(90deg, var(--air) 0, color-mix(in srgb, var(--air) 25%, transparent) 22%, rgba(255,255,255,0.08) 100%); }
 
 /* Ticker */
-/* Three columns: the left stays empty (the home's credits corner), status items in the center,
- * key hints on the right. */
+/* Three columns: the left stays empty, status items in the center, key hints on the right. */
 .bc-ticker { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 10px 36px; font-size: 12px; color: var(--ink-dim);
   background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--studio-abyss) 70%, transparent)); font-family: var(--display); letter-spacing: 0.14em; text-transform: uppercase; }
 .bc-ticker-items { grid-column: 2; display: flex; align-items: center; gap: 28px; }
@@ -165,21 +164,22 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* The first-start "Getting ready" plate: across the desk, above the coatings row. */
 .bc-home .bc-firstrun { grid-column: 1 / -1; justify-self: center; width: min(100%, 720px); }
 .bc-home .bc-firstrun .bc-title { font-size: clamp(26px, 2.6vw, 40px); }
-/* The credits corner (HomeCredits): the page's bottom left corner, down in the ticker's empty
- * left third and on its margins (the ticker centers its status items), out of the desk's grid so
- * it never moves the menu or the featured card. Project links in the menu's display type,
- * authors in the rows' sub-line type. */
-.bc-home-credits { position: fixed; left: 36px; bottom: 10px; z-index: 2; }
-/* Small windows (confirmed at 1280x720): the desk's centered content can run taller than the
- * viewport, pushing menu rows down into the fixed credits corner, and the logo's own column
- * can end up too narrow for the wordmark. Anchor the desk to the top, shrink the logo to a
- * size that always fits its column, and drop the credits out of their fixed corner into the
- * normal flow below the menu so the two can never overlap. 1936x1293 is above both thresholds
- * and keeps its current layout untouched. */
+/* The credits (HomeCredits): the desk's last row, at its bottom left, in the normal flow under
+ * the menu at every window size. The desk's first row takes the free height, so on a tall window
+ * the credits still sit at the bottom corner; on a short one they follow the menu and the page
+ * scrolls (the home's `.bc-view` below), so they can never draw over the menu tiles. A fixed
+ * corner overlapped the Match storage tile at 1512x938. Project links in the menu's display
+ * type, authors in the rows' sub-line type. */
+.bc-home { grid-template-rows: 1fr; row-gap: 24px; }
+.bc-home-credits { grid-column: 1 / -1; align-self: end; justify-self: start; }
+.bc-view:has(> .bc-home) { overflow-y: auto; }
+/* Small windows (confirmed at 1280x720): the logo's own column can end up too narrow for the
+ * wordmark, and the centered desk wastes height. Anchor the desk to the top and shrink the logo
+ * to a size that always fits its column. 1936x1293 is above both thresholds and keeps its
+ * current layout untouched. */
 @media (max-width: 1366px), (max-height: 820px) {
   .bc-home { align-items: start; }
   .bc-home-logo { width: 72%; margin: 0 0 2vh; }
-  .bc-home-credits { position: static; grid-column: 1 / -1; margin: 18px 0 0; }
 }
 .bc-home-credits .bc-eyebrow { font-size: 11px; margin-bottom: 6px; }
 .bc-credits-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto auto; gap: 2px 14px; justify-content: start; align-items: baseline; }
@@ -830,7 +830,7 @@ button.bc-update-link { background: none; border: 0; padding: 0; font: inherit; 
 .bc-setup-row .bc-progress { margin-top: 0; }
 .bc-setup-row .bc-firstrun-error { grid-column: 1 / -1; }
 .bc-setup-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
-/* The author's corner on the loading screens (LoadingCredit): the home credits' corner (36px in,
+/* The author's corner on the loading screens (LoadingCredit): the bottom left corner (36px in,
  * 10px up), down in the ticker's empty left third, so it never meets the centered progress line,
  * the ticker's centered status or its right-hand keys, or the pre-game's match id (bottom right).
  * Fixed out of the flow: no layout shift. After `.bc-setup > *` so its width rule does not apply. */

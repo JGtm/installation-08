@@ -6,6 +6,8 @@
   every export failed with "file dialog: Show 0x..." since 0.2.0.
 - The match list ends with "Load older matches" (Up/Down and Enter or a click), for your own
   matches and a searched gamertag's, so older matches load without a map or mode filter.
+- The home screen's credits sit under the main menu at every window size and no longer draw over
+  the Match storage tile.
 
 ## 0.2.1
 

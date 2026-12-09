@@ -10,7 +10,7 @@
  * weapons, armor, first-person arms), the "Getting ready" plate (`FirstRunPanel`) shows its
  * progress; the coatings control then shows only its button for a failed setup.
  *
- * The credits corner (`HomeCredits`) sits at the desk's bottom left in every mode.
+ * The credits (`HomeCredits`) are the desk's last row, at its bottom left, in every mode.
  *
  * The Match storage panel (`MatchStorageDialog`) opens over the page on `#/?storage=1` (the menu's
  * Match storage row, the app window's File, Match storage). When the saved match folder is not

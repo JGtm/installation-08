@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * HomeCredits — the home screen's credits corner (bottom left). The author leads; then one
+ * HomeCredits — the home screen's credits (the desk's last row, bottom left). The author leads; then one
  * "Special thanks" line naming the projects this app owes (each project a link to its source,
  * its author before it where the line names one); and a last link to the full credits (README's
  * Credits section and NOTICE.md say what each project gave and which code is included). Names
