@@ -198,9 +198,13 @@ describe('masterBus — the worklet', () => {
     const m = masterCompressor(ctx as unknown as BaseAudioContext, url)
     expect(await m.ready).toBe(true)
     expect(typeof made[0].port.onmessage).toBe('function')
+    const input = ctx.gains[0] as unknown as { connections: unknown[] }
+    expect(input.connections).toContain(made[0])
     const stopped = m.dispose()
-    // Asked to stop; the port stays open (and the node wired) until the processor says it has, so
-    // its `return false` happens while the context still runs.
+    // The input is cut BEFORE the stop: a node still fed stays pending whatever `process` returns.
+    expect(input.connections).not.toContain(made[0])
+    // Asked to stop; the port stays open until the processor says it has, so its `return false`
+    // happens while the context still runs.
     expect(made[0].port.postMessage).toHaveBeenCalledWith({ stop: true })
     expect(made[0].port.close).not.toHaveBeenCalled()
     expect(m.dispose()).toBe(stopped) // twice is the same wait

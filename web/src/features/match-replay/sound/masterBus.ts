@@ -187,6 +187,10 @@ export function masterCompressor(ctx: BaseAudioContext, workletUrl: WorkletUrlLo
       disposing = Promise.resolve()
       return disposing
     }
+    // Nothing may feed the node when its processor returns false: a node with a connected input
+    // stays a pending activity whatever `process` returns (probe on the app, 2026-12-08), and the
+    // caller closes the context right after. So the input is cut FIRST, then the stop is asked.
+    input.disconnect()
     disposing = new Promise<void>((resolve) => {
       let done = false
       const finish = () => {
@@ -195,7 +199,9 @@ export function masterCompressor(ctx: BaseAudioContext, workletUrl: WorkletUrlLo
         port.onmessage = null
         port.close()
         unhook()
-        resolve()
+        // One more render quantum (128 frames, under 3 ms) before the caller may close the
+        // context, so the audio thread sees the node inactive while it still runs.
+        setTimeout(resolve, 20)
       }
       port.onmessage = (ev: MessageEvent<{ stopped?: boolean }>) => {
         if (ev.data?.stopped) finish()
