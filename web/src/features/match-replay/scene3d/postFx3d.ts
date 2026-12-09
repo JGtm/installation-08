@@ -617,6 +617,12 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
   const smaa = new SMAAPass(1, 1) as SMAAPass & { materialBlend: THREE.ShaderMaterial }
   smaa.materialBlend.depthTest = false
   smaa.materialBlend.depthWrite = false
+  // Its edges (0 or 1) and blend weights (areas in [0, 1]) in 8 bits, as the reference SMAA keeps
+  // them: three's pass makes both half-float RGBA, about 21 MB each at 2150 x 1209 (`theater.mjs
+  // heap gpu`, 2026-12-08). Set before its first render, which allocates them.
+  const smaaTargets = smaa as unknown as { edgesRT: THREE.WebGLRenderTarget; weightsRT: THREE.WebGLRenderTarget }
+  smaaTargets.edgesRT.texture.type = THREE.UnsignedByteType
+  smaaTargets.weightsRT.texture.type = THREE.UnsignedByteType
   // The game's sharpening after its TAA (`cas3d`), on the display image, at SMAA's place; its
   // strength is the viewer's Sharpening setting (persisted, read here before the first render).
   const cas = new CasPass()
