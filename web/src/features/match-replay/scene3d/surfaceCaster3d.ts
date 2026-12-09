@@ -68,6 +68,16 @@ export interface SurfaceHit {
  * `bytes`), the ragdoll world's cap: a bigger map keeps the gathers on the main thread.
  */
 export const WORLD_MAX_BYTES = 256 * 1024 * 1024
+/**
+ * The most bytes the cubes' own trees keep (their triangles, index and nodes). Each cube copies the
+ * world triangles it meets, and every cube a particle or sight ray reached stayed built for the whole
+ * match: 292 MB on Live Fire after two minutes of play (rc.7, `theater.mjs heap geometry`,
+ * 2026-12-08). Past this, the cubes cast longest ago drop their trees (`evictTrees`) down to
+ * EVICT_TO of it: such a cube is unbuilt again, cast through its listed meshes' own trees (the same
+ * hit) and built again within the frame budget if rays come back.
+ */
+export const CUBE_TREES_MAX_BYTES = 128 * 1024 * 1024
+const EVICT_TO = 0.75
 /** About how many bytes of the world one `shareWorld` message carries (a bigger array goes alone). */
 const WORLD_SLICE_BYTES = 16 * 1024 * 1024
 /** With a host calling `beginFrame`, `sync` reads the clock for a stale frame once every this many calls. */
@@ -120,6 +130,19 @@ interface Cube {
   pending: boolean
   /** Split in eight halves (too many triangles for one tree). */
   split: boolean
+  /** The cast that last visited it (`evictTrees` drops the oldest first). */
+  used?: number
+  /** Its own tree's bytes while built (counted in `treeBytes`). */
+  bytes?: number
+}
+
+/** treeBytes: a cube tree's triangles, index and packed nodes. */
+function treeBytes(tree: MeshBVH): number {
+  const g = tree.geometry
+  let b = (g.getAttribute('position')?.array as ArrayBufferView | undefined)?.byteLength ?? 0
+  b += (g.index?.array as ArrayBufferView | undefined)?.byteLength ?? 0
+  for (const r of (tree as unknown as { _roots?: ArrayBuffer[] })._roots ?? []) b += r.byteLength
+  return b
 }
 
 /** One frame's costs (`stats.frame` is the frame running, `stats.last` the frame before). */
@@ -301,6 +324,10 @@ export class SurfaceCaster {
   private readonly worldPending = new Set<Cube>()
   /** `sync` calls since it last read the clock. */
   private syncCalls = 0
+  /** The cubes holding their own tree, and those trees' bytes (`CUBE_TREES_MAX_BYTES`). */
+  private readonly builtCubes = new Set<Cube>()
+  private builtBytes = 0
+  private readonly treesMax: number
 
   /**
    * beginFrame starts a new rendered frame for every caster: each one's build budget starts over,
@@ -311,8 +338,9 @@ export class SurfaceCaster {
     QUIET = quiet
   }
 
-  constructor(meshes: readonly THREE.Mesh[], buildMs = BUILD_MS) {
+  constructor(meshes: readonly THREE.Mesh[], buildMs = BUILD_MS, treesMax = CUBE_TREES_MAX_BYTES) {
     this.buildMs = buildMs
+    this.treesMax = treesMax
     this.meshes = meshes.filter((m) => !(m as THREE.InstancedMesh).isInstancedMesh)
     this.boxes = this.meshes.map((m) => {
       m.updateWorldMatrix(true, false)
@@ -342,6 +370,8 @@ export class SurfaceCaster {
     casts: 0, sightCasts: 0, cubesVisited: 0, frames: 0, budgetMs: 0,
     /** Cubes whose tree the worker built (and the round trips their builds cost, `workerMs`). */
     workerBuilds: 0, workerMs: 0,
+    /** Bytes the built cube trees hold now, and the trees dropped over the cap (`evictTrees`). */
+    treeBytes: 0, evicted: 0,
     /**
      * The world on the worker (`shareWorld`): its size as sent (0: not sent), the cubes asked of it
      * (`warm` and the casts' builds, `postCubes`) and the cubes it decided that were installed here.
@@ -612,6 +642,7 @@ export class SurfaceCaster {
   /** visit casts against a cube the segment crosses for t in [t0, t1]. */
   private visit(cube: Cube, t0: number, t1: number): void {
     this.visited++
+    cube.used = this.stamp
     if (cube.tree === undefined && !cube.split && this.mayBuild()) this.build(cube)
     if (cube.tree === null) return
     if (cube.split) { this.visitHalves(cube, t0, t1); return }
@@ -832,7 +863,36 @@ export class SurfaceCaster {
     // same geometry, same option).
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(TRIS.slice(0, n), 3))
-    cube.tree = new MeshBVH(g, { maxLeafTris: 8 })
+    this.place(cube, new MeshBVH(g, { maxLeafTris: 8 }))
+  }
+
+  /** place gives a cube its own tree and counts its bytes; over the cap, the oldest trees go. */
+  private place(cube: Cube, tree: MeshBVH): void {
+    cube.tree = tree
+    cube.bytes = treeBytes(tree)
+    this.builtCubes.add(cube)
+    this.builtBytes += cube.bytes
+    if (this.builtBytes > this.treesMax) this.evictTrees()
+    this.stats.treeBytes = this.builtBytes
+  }
+
+  /**
+   * evictTrees drops the trees of the cubes cast longest ago until the kept ones fit EVICT_TO of the
+   * cap. A dropped cube is unbuilt again (its candidates stay): the same hits, through its meshes' own
+   * trees, until a later visit or warm builds it again. A cube the cast in progress visited stays.
+   */
+  private evictTrees(): void {
+    const keep = this.treesMax * EVICT_TO
+    const oldest = [...this.builtCubes].sort((a, b) => (a.used ?? -1) - (b.used ?? -1))
+    for (const cube of oldest) {
+      if (this.builtBytes <= keep) break
+      if (cube.used === this.stamp) continue
+      this.builtCubes.delete(cube)
+      this.builtBytes -= cube.bytes ?? 0
+      cube.bytes = 0
+      cube.tree = undefined
+      this.stats.evicted++
+    }
   }
 
   /**
@@ -873,7 +933,7 @@ export class SurfaceCaster {
     }
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(data.positions), 3))
-    cube.tree = MeshBVH.deserialize(data.serialized, g, { setIndex: true })
+    this.place(cube, MeshBVH.deserialize(data.serialized, g, { setIndex: true }))
     this.stats.workerBuilds++
     this.stats.workerMs += performance.now() - sent.at
   }
@@ -1063,7 +1123,7 @@ export class SurfaceCaster {
       } else {
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(r.positions), 3))
-        cube.tree = MeshBVH.deserialize(r.serialized, g, { setIndex: true })
+        this.place(cube, MeshBVH.deserialize(r.serialized, g, { setIndex: true }))
         this.stats.workerBuilds++
         this.stats.triangles += g.getAttribute('position').count / 3
       }
@@ -1100,6 +1160,8 @@ export class SurfaceCaster {
     this.workerFailed()
     this.cubes.clear()
     this.farCubes.clear()
+    this.builtCubes.clear()
+    this.builtBytes = 0
     this.warmed.clear()
     this.rayMeshes = null
   }
