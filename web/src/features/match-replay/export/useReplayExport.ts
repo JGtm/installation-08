@@ -582,7 +582,7 @@ function shutterOf(
   const scriptMs = plan.scriptMs
   if (clock && scriptMs) {
     const frameAt = (s: number) => msToFrames(clock.docMsAt(s), doc)
-    return (i) => scriptShutterSteps(scriptMs[i], plan.frames[i], blur, plan.fps, clock.lengthMs, frameAt)
+    return (i) => scriptShutterSteps(scriptMs[i], plan.frames[i], blur, plan.fps, clock.lengthMs, frameAt, clock.startMs)
   }
   return (i) => planShutterSteps(plan.frames, i, blur)
 }
@@ -779,13 +779,13 @@ export function useReplayExport(o: ReplayExportOptions): ReplayExport {
       // THE RATE: 60 for the 3D view, 30 for the 2D map (cf. `EXPORT_FPS_3D`). The encoder may
       // refuse 60 at this size; it then falls back to 30 and the dialog says so.
       const wantedFps = view3d ? EXPORT_FPS_3D : EXPORT_FPS
-      // The script's DOCUMENT range: the film time at script time 0 to the film time at its
-      // length. It drives the sound mix and the file name; the frames themselves come from
-      // the script's own plan.
+      // The script's DOCUMENT range: the film time at the script's start (its first key) to the
+      // film time at its length. It drives the sound mix and the file name; the frames
+      // themselves come from the script's own plan.
       const clock = script ? scriptClockOf(script) : null
       const mixBounds =
         script && clock
-          ? { startFrame: msToFrames(clock.docMsAt(0), o.doc), endFrame: msToFrames(clock.docMsAt(clock.lengthMs), o.doc) }
+          ? { startFrame: msToFrames(clock.docMsAt(clock.startMs), o.doc), endFrame: msToFrames(clock.docMsAt(clock.lengthMs), o.doc) }
           : bounds
       // A script whose clock slows, freezes or speeds the film cannot carry its sound: the
       // clip's time and the match's time no longer run together, so the clip is silent.

@@ -6,6 +6,7 @@ import {
   addHold,
   captureKey,
   faceCameraHeading,
+  formatShotRange,
   gameFovOfVertical,
   insertKey,
   isDirty,
@@ -18,6 +19,7 @@ import {
   replaceKey,
   scriptTimeNow,
   setFreezeAt,
+  shotRange,
   updateHold,
   updateKey,
   type KeyOpResult,
@@ -52,6 +54,23 @@ function tOf(r: KeyOpResult): number[] {
 it('newCameraScript builds an empty version-1 script with no clock', () => {
   expect(newCameraScript('m', 'intro')).toEqual({ version: 1, matchId: 'm', name: 'intro', keys: [] })
   expect(newCameraScript('m', 'intro').clock).toBeUndefined()
+})
+
+it('a clock-less script ranges from its first key to its last (preview and export)', () => {
+  const late: CameraScript = {
+    ...base(),
+    keys: [96000, 100000, 103000, 107000].map((t) => ({ t, pos: world([t / 1000, 0, 0]), look: world([0, 0, 0]) })),
+  }
+  const clock = scriptClockOf(late)
+  expect(clock.startMs).toBe(96000)
+  expect(clock.lengthMs).toBe(107000)
+  const range = shotRange(late)
+  expect(range).toEqual({ fromDocMs: 96000, toDocMs: 107000, lengthMs: 11000 })
+  expect(formatShotRange(range!)).toBe('Shot 1:36 to 1:47, 11 s')
+  expect(shotRange(newCameraScript('m', 'x'))).toBeNull()
+  // A clocked script still starts at its clock's first entry.
+  const clocked: CameraScript = { ...late, clock: { startMs: 90000, rates: [{ s: 0, rate: 1, ease: 'smooth' }] } }
+  expect(scriptClockOf(clocked).startMs).toBe(0)
 })
 
 it('scriptTimeNow follows the film without a clock and the cursor with one', () => {

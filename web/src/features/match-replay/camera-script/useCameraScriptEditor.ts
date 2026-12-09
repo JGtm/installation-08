@@ -295,8 +295,11 @@ export function useCameraScriptEditor({
   const play = useCallback((): void => {
     if (script === null || (script.keys.length === 0 && (script.povs?.length ?? 0) === 0)) return
     if (cameraMode !== 'free') setCameraMode('free')
-    const length = scriptClockOf(script).lengthMs
-    const from = cursorMs >= length ? 0 : cursorMs
+    // The shot is the script's range, first key to last: Play starts at the first key, or
+    // resumes at the cursor when a Stop or a Go to left it strictly inside the range. The
+    // playback loop stops at the last key.
+    const { startMs, lengthMs } = scriptClockOf(script)
+    const from = cursorMs > startMs && cursorMs < lengthMs ? cursorMs : startMs
     startScript(script, from)
     const pb = scriptPlayback()
     if (pb !== null) showFrame(scriptDocFrame(pb, doc))

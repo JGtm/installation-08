@@ -219,7 +219,9 @@ function ExportForm({
       {withScript && cameraScript ? (
         // The script decides the range: the sliders are out of play, and its length is shown.
         <p className="mt-3 text-[11.5px] text-muted-foreground">
-          {SCENE3D_TEXT[locale].exportCameraScriptLengthFmt(formatClock(scriptClockOf(cameraScript).lengthMs))}
+          {SCENE3D_TEXT[locale].exportCameraScriptLengthFmt(
+            formatClock(scriptClockOf(cameraScript).lengthMs - scriptClockOf(cameraScript).startMs),
+          )}
         </p>
       ) : (
         <div className="mt-3 flex flex-col gap-2">

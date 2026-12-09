@@ -625,11 +625,30 @@ export function scriptPovAt(script: CameraScript, sMs: number): CameraPov | null
   return script.povs?.find(p => p.from <= sMs && sMs < p.to) ?? null
 }
 
-/** The script's clock view: script time to document time, the rate at script time, and the script's length in script ms. */
+/**
+ * The script's clock view: script time to document time, the rate at script time, and the
+ * script's RANGE in script ms: `startMs` (its first key, segment, hold or rate entry) to
+ * `lengthMs` (its last). Preview and export play the range, never script time 0 to the start.
+ */
 export interface ScriptClockView {
   docMsAt(s: number): number
   rateAt(s: number): number
+  startMs: number
   lengthMs: number
+}
+
+/**
+ * The script ms where the shot starts: the earliest of its first key, first player segment,
+ * first hold and first clock entry (0 for an empty script). A clock-less script made on the film
+ * keys at document time, so its shot starts at its first key, not at the film's start.
+ */
+export function scriptStartMs(script: CameraScript): number {
+  let start = Infinity
+  if (script.keys.length > 0) start = Math.min(start, script.keys[0].t)
+  if (script.povs !== undefined && script.povs.length > 0) start = Math.min(start, script.povs[0].from)
+  for (const h of script.holds ?? []) start = Math.min(start, h.at)
+  if (script.clock !== undefined && script.clock.rates.length > 0) start = Math.min(start, script.clock.rates[0].s)
+  return Number.isFinite(start) ? Math.max(0, start) : 0
 }
 
 /**
@@ -644,10 +663,12 @@ export function scriptClockOf(script: CameraScript): ScriptClockView {
   const lastPovT = script.povs?.[script.povs.length - 1]?.to ?? 0
   const clock = script.clock
   if (clock === undefined) {
+    const lengthMs = Math.max(lastKeyT, lastPovT)
     return {
       docMsAt: (s: number): number => s,
       rateAt: (): number => 1,
-      lengthMs: Math.max(lastKeyT, lastPovT),
+      startMs: Math.min(scriptStartMs(script), lengthMs),
+      lengthMs,
     }
   }
 
@@ -700,6 +721,7 @@ export function scriptClockOf(script: CameraScript): ScriptClockView {
       if (rates[i].ease === 'cut') return u >= 1 ? r1 : r0 // cut: the previous rate holds until s1, then jumps
       return r0 + (r1 - r0) * easeOf(rates[i].ease, u)
     },
+    startMs: Math.min(scriptStartMs(script), Math.max(lastKeyT, lastS, lastPovT)),
     lengthMs: Math.max(lastKeyT, lastS, lastPovT),
   }
 }

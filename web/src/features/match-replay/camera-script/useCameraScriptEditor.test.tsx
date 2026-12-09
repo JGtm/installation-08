@@ -266,6 +266,28 @@ it('play from a cursor at the script length starts at 0', async () => {
   expect(scriptPlayback()?.sMs).toBe(0)
 })
 
+it('play on a script made late in the film starts at its first key, not the film start', async () => {
+  const late: CameraScript = {
+    ...SCRIPT,
+    keys: [
+      { t: 5000, pos: { at: 'world', point: [0, 0, 0] }, look: { at: 'world', point: [1, 0, 0] } },
+      { t: 8000, pos: { at: 'world', point: [2, 0, 0] }, look: { at: 'world', point: [3, 0, 0] } },
+    ],
+  }
+  vi.mocked(fetchCameraScript).mockResolvedValue(late)
+  const showFrame = vi.fn()
+  const { result } = renderEditor({ showFrame })
+  await act(async () => {
+    await result.current.open('intro')
+  })
+  expect(result.current.cursorMs).toBe(0)
+
+  act(() => result.current.play())
+
+  expect(scriptPlayback()?.sMs).toBe(5000)
+  expect(showFrame).toHaveBeenCalledWith(50)
+})
+
 it('stop takes the script time into the cursor, stops the camera and pauses the page', async () => {
   const setPlaying = vi.fn()
   const { result } = renderEditor({ playing: true, setPlaying })

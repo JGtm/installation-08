@@ -9,6 +9,7 @@
  */
 import {
   parseCameraScript,
+  scriptClockOf,
   type CameraKey,
   type CameraScript,
   type ParseResult,
@@ -23,6 +24,41 @@ import { HOLD_BLEND_DEFAULT_MS, HOLD_TURN_DEFAULT_MS, type Hold } from '../scene
 /** A fresh, empty script: version 1, no keys, no clock (script time is document time). */
 export function newCameraScript(matchId: string, name: string): CameraScript {
   return { version: 1, matchId, name, keys: [] }
+}
+
+/** A script's shot on the film: the document ms where it starts and ends, and its length in script ms. */
+export interface ShotRange {
+  fromDocMs: number
+  toDocMs: number
+  lengthMs: number
+}
+
+/**
+ * The script's shot: its range (first key to last, `scriptClockOf`) on the film's clock, or null
+ * when it has nothing to play. The panel's header reads it as "Shot 1:36 to 1:47, 11 s".
+ */
+export function shotRange(script: CameraScript): ShotRange | null {
+  if (script.keys.length === 0 && (script.povs?.length ?? 0) === 0) return null
+  const clock = scriptClockOf(script)
+  return {
+    fromDocMs: clock.docMsAt(clock.startMs),
+    toDocMs: clock.docMsAt(clock.lengthMs),
+    lengthMs: Math.max(0, clock.lengthMs - clock.startMs),
+  }
+}
+
+/** A film time as m:ss (whole seconds, floored, as the transport shows it). */
+export function formatFilmClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const s = total % 60
+  return `${Math.floor(total / 60)}:${s < 10 ? '0' : ''}${s}`
+}
+
+/** "Shot 1:36 to 1:47, 11 s": the shot's range on the film and its length (one decimal under 10 s). */
+export function formatShotRange(range: ShotRange): string {
+  const sec = range.lengthMs / 1000
+  const len = sec < 10 ? `${Math.round(sec * 10) / 10}` : `${Math.round(sec)}`
+  return `Shot ${formatFilmClock(range.fromDocMs)} to ${formatFilmClock(range.toDocMs)}, ${len} s`
 }
 
 /** The inputs to `scriptTimeNow`: the script, the film frame being drawn, the document, and the

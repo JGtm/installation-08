@@ -10,9 +10,9 @@
  */
 import { useEffect, useRef, useState } from 'react'
 
-import { keySummary } from './cameraScriptModel'
+import { formatShotRange, keySummary, shotRange } from './cameraScriptModel'
 import type { CameraScriptEditor } from './useCameraScriptEditor'
-import { scriptClockOf, type CameraPov, type Ease, type PovMode } from '../scene3d/cameraScript3d'
+import type { CameraPov, Ease, PovMode } from '../scene3d/cameraScript3d'
 import type { PoseSummary } from './cameraScriptApi'
 import { isEditableTarget } from '../../../lib/dom/editableTarget'
 
@@ -136,6 +136,7 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
   const addHeldPlayers = players.filter((p) => !heldXuids.has(p.xuid))
   const canPlay = script !== null && (script.keys.length > 0 || (script.povs?.length ?? 0) > 0)
   const canStop = editor.previewing || editor.scriptPlaying
+  const range = script !== null ? shotRange(script) : null
   const canSave = script !== null && editor.dirty
   const status = editor.scriptPlaying
     ? 'Playing'
@@ -230,9 +231,7 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
           </button>
         </div>
         <p className="text-xs text-foreground">{status}</p>
-        {script !== null && (
-          <p className="text-xs text-muted-foreground">Length: {formatScriptMs(scriptClockOf(script).lengthMs)}</p>
-        )}
+        {range !== null && <p className="text-xs text-muted-foreground">{formatShotRange(range)}</p>}
         {script !== null && script.clock !== undefined && (
           <p className="text-xs text-muted-foreground">Clock: {script.clock.rates.length} rate entries</p>
         )}

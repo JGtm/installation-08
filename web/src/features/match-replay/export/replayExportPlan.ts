@@ -154,7 +154,8 @@ export function buildExportPlan(
  * buildScriptExportPlan lays out the frame sequence of a CAMERA SCRIPT export.
  *
  * The file's time axis here is SCRIPT time, not the match's: video frame `i` sits at script
- * time `i / fps` s (the last one exactly at the script's length, same floor-and-epsilon rule
+ * time `startMs + i / fps` s, from the script's start (its first key, `scriptClockOf`) to its
+ * length (the last one exactly at the script's length, same floor-and-epsilon rule
  * as `buildExportPlan`), and the film frame painted for it is where the script's clock maps
  * that script time to (`docMsAt`). When the clock slows, freezes or speeds the film the
  * frames are non-uniform — that is the point of a script.
@@ -170,13 +171,17 @@ export function buildScriptExportPlan(
   holdMs = 0,
 ): ExportPlan & { scriptMs: number[] } {
   const clock = scriptClockOf(script)
+  // The script's range: its first key (or segment, hold, clock entry) to its last. A clock-less
+  // script keys on document time, so starting at 0 would film the whole match before the shot.
   const lengthMs = Math.max(clock.lengthMs, 0)
+  const startMs = Math.min(Math.max(clock.startMs, 0), lengthMs)
+  const spanMs = lengthMs - startMs
   const stepMs = 1000 / fps
   // Same rule as buildExportPlan: floor (never overshoot the length), and the epsilon keeps
   // an exact multiple of the rate from landing one frame short in binary.
-  const steps = Math.max(Math.floor(lengthMs / stepMs + 1e-9), 0)
+  const steps = Math.max(Math.floor(spanMs / stepMs + 1e-9), 0)
   const scriptMs: number[] = []
-  for (let i = 0; i < steps; i++) scriptMs.push(i * stepMs)
+  for (let i = 0; i < steps; i++) scriptMs.push(startMs + i * stepMs)
   scriptMs.push(lengthMs)
   const frames = scriptMs.map((s) => msToFrames(clock.docMsAt(s), doc))
   const held = Math.max(Math.floor(holdMs / stepMs + 1e-9), 0)
@@ -188,7 +193,7 @@ export function buildScriptExportPlan(
     frames,
     scriptMs,
     fps,
-    durationMs: lengthMs,
+    durationMs: spanMs,
     holdMs: Math.max(holdMs, 0),
   }
 }

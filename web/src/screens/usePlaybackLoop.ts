@@ -57,7 +57,7 @@ export function usePlaybackLoop({ doc, playing, speed, fps, frameRef, setFrame, 
         // The script drives the film: wall ms times the page speed (a preview multiplier) advance
         // the SCRIPT clock, clamped to the script's length; the film frame follows the clock's
         // document time.
-        const sMs = Math.min(script.clock.lengthMs, Math.max(0, script.sMs + dt * speed))
+        const sMs = Math.min(script.clock.lengthMs, Math.max(script.clock.startMs, script.sMs + dt * speed))
         setScriptPlaybackTime(sMs)
         const frame = Math.min(doc.frameCount - 1, Math.max(0, scriptDocFrame(script, doc)))
         frameRef.current = frame

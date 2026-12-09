@@ -17,6 +17,11 @@
 - The viewer's settings panel lists the keyboard shortcuts, and the README table now has `4` for
   the orbit camera.
 
+### Camera scripts
+
+- A camera script plays and exports only its shot, from its first key to its last, instead of
+  from the start of the film; the panel shows it as "Shot 1:36 to 1:47, 11 s".
+
 ## 0.2.1
 
 ### Look

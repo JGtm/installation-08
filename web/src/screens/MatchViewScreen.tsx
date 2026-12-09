@@ -236,10 +236,10 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const seekBy = useCallback((seconds: number) => stepFrames(seconds * fps), [stepFrames, fps])
   const togglePlay = useCallback(() => {
     if (held) return
-    // Pressing play again with a script at its end restarts the script from 0 before playing.
+    // Pressing play again with a script at its end restarts the script from its first key.
     if (!playing) {
       const script = scriptPlayback()
-      if (script !== null && script.sMs >= script.clock.lengthMs) setScriptPlaybackTime(0)
+      if (script !== null && script.sMs >= script.clock.lengthMs) setScriptPlaybackTime(script.clock.startMs)
     }
     sound.wake(); if (!playing && atPlaybackStart(frameRef.current, startFrame)) sound.intro(); setPlaying((p) => !p)
   }, [held, playing, startFrame, sound.wake, sound.intro])
