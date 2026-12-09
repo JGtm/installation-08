@@ -93,6 +93,18 @@ describe('footstepSoundEventsLive', () => {
     expect(s1.perTrack[1]).not.toBe(s0.perTrack[1])
   })
 
+  it('a follow change alone reads only the old and the new followed player again', () => {
+    const d0 = testReplayDoc({ frameIntervalMs: 33, tracks: [run(1, 'A', 0, 60), run(2, 'B', 0, 60), run(3, 'C', 0, 60)] })
+    const s0 = footstepSoundEventsLive(null, MANIFEST, d0, 'default', 'A')
+    const s1 = footstepSoundEventsLive(s0, MANIFEST, d0, 'default', 'B')
+    expect(s1.events).toEqual(footstepSoundEvents(MANIFEST, d0, 'default', 'B'))
+    expect(s1.perTrack[2]).toBe(s0.perTrack[2])
+    expect(s1.perTrack[0]).not.toBe(s0.perTrack[0])
+    expect(s1.perTrack[1]).not.toBe(s0.perTrack[1])
+    const s2 = footstepSoundEventsLive(s1, MANIFEST, d0, 'default', null)
+    expect(s2.events).toEqual(footstepSoundEvents(MANIFEST, d0, 'default', null))
+  })
+
   it('another followed player, another match or a shrunk document rebuilds whole', () => {
     const d0 = testReplayDoc({ frameIntervalMs: 33, tracks: [run(1, 'A', 0, 60), run(2, 'B', 0, 60)] })
     const s = footstepSoundEventsLive(null, MANIFEST, d0, 'default', null)

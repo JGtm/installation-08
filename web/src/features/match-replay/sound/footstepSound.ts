@@ -397,6 +397,19 @@ export function footstepSoundEventsLive(
   }
   if (!prev) return whole()
   if (prev.doc === doc && prev.manifest === manifest && prev.surface === surface && prev.followed === followed) return prev
+  // A viewpoint change alone: `followed` only decides which steps are the player's own
+  // (`footstepReplayEvents`), so only the old and the new followed player's tracks are read again.
+  // Rebuilding every track here was 260 ms of the 444 ms freeze of a follow switch (rc.2, Live Fire,
+  // 2026-12-08).
+  if (prev.doc === doc && prev.manifest === manifest && prev.surface === surface) {
+    const redo = new Set<number>()
+    doc.tracks.forEach((t, i) => {
+      const key = trackIdentity(t)
+      if (key !== '' && (key === prev.followed || key === followed)) redo.add(i)
+    })
+    const perTrack = footstepEventsPerTrack(manifest, doc, surface, followed, redo, prev.perTrack)
+    return { doc, manifest, surface, followed, perTrack, events: joinSorted(perTrack) }
+  }
   const p = prev.doc
   if (
     prev.manifest !== manifest ||
