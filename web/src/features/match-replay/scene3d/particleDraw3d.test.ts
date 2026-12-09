@@ -167,8 +167,12 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(m?.uniforms.uPlasmaNoiseBLayers.value).toBe(3)
     // No depth fade range: no scene depth read (the threshold's fade is 0, 7094f70e 172bcccb L800).
     expect(m?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
-    // The Oddball crackle 00407324: range 0.1, read against the shared scene snapshot.
+    // The Oddball crackle 00407324: range 0.1, prt3 appearance 0x84 (bit 2, the fade's switch), read
+    // against the shared scene snapshot.
     plasma.render.constants = { DepthFadeRange: [0.1], DepthFadeExponent: [1], plasmaValueMultiplier: [1] }
+    plasma.render.appearance = 0x80
+    expect(materialOf(plasma, files, 'facing')?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
+    plasma.render.appearance = 0x84
     const faded = materialOf(plasma, files, 'facing')
     expect(faded?.defines.PLASMA_DEPTH_FADE).toBe('')
     expect(faded?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 9), 0, 1, 1])
@@ -179,6 +183,10 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     const flame = system('c8fefad4', 'sprite', 9)
     flame.render.textures = [tex('baseTexture', 16), tex('alphaMap', 16), tex('paletteTexture')]
     flame.render.constants = { DepthFadeRange: [1], DepthFadeExponent: [1] }
+    // prt3 appearance 0x85: bit 2 on (the flames); 0x91 (the shells) would leave it off.
+    flame.render.appearance = 0x91
+    expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    flame.render.appearance = 0x85
     const m = materialOf(flame, files, 'facing')
     expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
     expect(m?.defines.PLASMA_DEPTH_FADE).toBeUndefined()

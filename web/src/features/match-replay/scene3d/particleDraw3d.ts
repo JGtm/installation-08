@@ -1264,7 +1264,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uTintMax = { value: new THREE.Vector4(num(c, 'tint_max', 0), num(c, 'tint_max', 1), num(c, 'tint_max', 2), 1) }
     uniforms.uTintMult = { value: new THREE.Vector4(num(c, 'tint_mult_min'), num(c, 'tint_mult_max'), num(c, 'randomMult'), num(c, 'randomColor')) }
   }
-  const colorFade = !plasmaNoiseB && colorDepthFades(r.shader, c)
+  const colorFade = !plasmaNoiseB && colorDepthFades(r.shader, c, r.appearance)
   if (colorFade) {
     uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), 1) }
     const snap = sharedWaterSnapshot().uniforms
@@ -1277,7 +1277,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uPlasmaNoiseBLayers = { value: Math.max(1, plasmaNoiseB.layers) }
     uniforms.uPlasmaNoiseBFrames = { value: Math.max(1, num(c, 'plasmaNoiseTextureB_texture_frameCount', 0, 1)) }
     uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), num(c, 'plasmaValueMultiplier', 0, 1)) }
-    if (plasmaDepthFades(c)) {
+    if (plasmaDepthFades(c, r.appearance)) {
       // The shared scene snapshot's uniform objects: every reader sees this render's copy.
       const snap = sharedWaterSnapshot().uniforms
       uniforms.uWaterDepth = snap.uWaterDepth
@@ -1347,7 +1347,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   if (tint) defines.TINT_SHADER = ''
   if (radial) defines.RADIAL_SHADER = ''
   if (plasmaNoiseB) defines.PLASMA_SHADER = ''
-  if (plasmaNoiseB && plasmaDepthFades(c)) defines.PLASMA_DEPTH_FADE = ''
+  if (plasmaNoiseB && plasmaDepthFades(c, r.appearance)) defines.PLASMA_DEPTH_FADE = ''
   if (colorFade) defines.COLOR_DEPTH_FADE = ''
   // The flow warp and frame blend: a sprite-core shader that carries flowStrength and its flow map
   // (particle_look.go flowCores, schema 117: c8fefad4, 9c8f6a88). The flow program keeps its own path.
@@ -1393,8 +1393,22 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
  * infinite-library oddball-effect-chain.md 13.1). The pools that draw one keep the scene snapshot
  * (`water3d.makeWaterProbe`) taken each render.
  */
-export function plasmaDepthFades(c: Record<string, number[]>): boolean {
-  return num(c, 'DepthFadeRange') > 0
+export function plasmaDepthFades(c: Record<string, number[]>, appearance?: number): boolean {
+  return depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
+}
+
+/**
+ * RENDER_APPEARANCE_DEPTH_FADE: the prt3's own appearance flags (+0x10, `IdleRender.appearance`)
+ * bit 2, which the emitter's cached-constants fill copies into cbParticleCachedConstants
+ * .depthFadeEnabled (0x14082ffe8 at 0x14083007b; infinite-library decode/oddball-materials
+ * 5c00ddf9, oddball-materials.md section 4, CONFIRMED). The Oddball flames 0x85 and arcs 0x84 have
+ * it; the starburst 0x80 and the shells ef15af85/0330b15f 0x91 do not.
+ */
+export const RENDER_APPEARANCE_DEPTH_FADE = 1 << 2
+
+/** depthFadeEnabled: the depth fade's switch (RENDER_APPEARANCE_DEPTH_FADE); an export without the prt3's flags keeps the range test alone. */
+export function depthFadeEnabled(appearance: number | undefined): boolean {
+  return appearance === undefined || (appearance & RENDER_APPEARANCE_DEPTH_FADE) !== 0
 }
 
 /** The flame flipbook shader (flipbook read through a 2D palette, flow map). */
@@ -1406,8 +1420,8 @@ export const FLAME_SHADER = 'c8fefad4'
  * a game view, INFERRED) when its DepthFadeRange is above 0: the Oddball's flames 029c944c (1.0 wu)
  * and b6946b1f (0.125 wu).
  */
-export function colorDepthFades(shader: string | undefined, c: Record<string, number[]>): boolean {
-  return shader === FLAME_SHADER && num(c, 'DepthFadeRange') > 0
+export function colorDepthFades(shader: string | undefined, c: Record<string, number[]>, appearance?: number): boolean {
+  return shader === FLAME_SHADER && depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
 }
 
 /**
