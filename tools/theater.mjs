@@ -920,6 +920,43 @@ switch (cmd) {
     for (const [k, ms] of top) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
     done()
   }
+  case 'memdump': {
+    // One detailed memory-infra dump (read-only): per process, its footprint and its allocators'
+    // sizes as Chromium and ANGLE report them (gpu/gl, gpu/shared_images, skia, malloc,
+    // partition_alloc, shared_memory, v8...). `memdump [depth] [process filter]`: allocator path
+    // depth shown (default 2), and a process name to keep (gpu, renderer, browser).
+    const depth = Math.max(1, Number(rest[0] ?? 2))
+    const only = rest[1] ?? null
+    const events = []
+    listeners.set('Tracing.dataCollected', (p) => events.push(...p.value))
+    const complete = new Promise((r) => listeners.set('Tracing.tracingComplete', r))
+    const started = await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['disabled-by-default-memory-infra'], memoryDumpConfig: { triggers: [] } } })
+    if (started.error) fail(3, `Tracing.start: ${started.error.message}`)
+    const dump = await send('Tracing.requestMemoryDump', { deterministic: false, levelOfDetail: 'detailed' }, 120000)
+    if (dump.error || !dump.result?.success) console.log(`memory dump: ${dump.error?.message ?? 'not successful'}`)
+    await send('Tracing.end')
+    await Promise.race([complete, new Promise((r) => setTimeout(r, 60000))])
+    const names = new Map()
+    for (const e of events) if (e.ph === 'M' && e.name === 'process_name') names.set(e.pid, e.args?.name ?? '?')
+    const hex = (v) => (typeof v === 'string' ? parseInt(v, 16) : Number(v ?? 0))
+    const mb = (b) => `${(b / 1048576).toFixed(0).padStart(7)} MB`
+    for (const e of events) {
+      const dumps = e.args?.dumps
+      if (e.ph !== 'v' || !dumps) continue
+      const name = names.get(e.pid) ?? '?'
+      if (only && !name.toLowerCase().includes(only.toLowerCase())) continue
+      const totals = dumps.process_totals ?? {}
+      console.log(`${name} (pid ${e.pid}): private footprint ${mb(hex(totals.private_footprint_bytes)).trim()}, resident ${mb(hex(totals.resident_set_bytes)).trim()}`)
+      const rows = []
+      for (const [path, a] of Object.entries(dumps.allocators ?? {})) {
+        if (path.split('/').length > depth) continue
+        const size = hex(a.attrs?.size?.value)
+        if (size >= 8 * 1048576) rows.push([path, size, hex(a.attrs?.effective_size?.value)])
+      }
+      for (const [path, size, eff] of rows.sort((x, y) => y[1] - x[1]).slice(0, 40)) console.log(`  ${mb(size)}${eff && eff !== size ? `  (effective ${mb(eff).trim()})` : ''}  ${path}`)
+    }
+    done()
+  }
   case 'trace': {
     // One timeline trace over <seconds> (read-only): the frame rate, then the renderer main
     // thread's time by kind (script, style, layout, paint, composite), so DOM overlay cost shows
@@ -1061,6 +1098,80 @@ switch (cmd) {
       if (!v) fail(3, `callFunctionOn: ${r.error?.message ?? JSON.stringify(r.result?.exceptionDetails ?? 'timeout')}`)
       console.log(`${v.n} objects walked; ${v.out.length} match:`)
       for (const l of v.out) console.log(`  ${l.slice(0, 200)}`)
+      done()
+    }
+    if (rest[0] === 'gpu') {
+      // What the WebGL context holds, from three's side (ANGLE reports none of it): every texture
+      // three has uploaded (renderer.properties) sized from its format, mips and layers; every render
+      // target with its MSAA samples and depth; every vertex and index buffer of a live mesh. Counted
+      // once each, totaled by kind and format, biggest first. Estimates: no driver padding.
+      await send('HeapProfiler.enable')
+      await send('HeapProfiler.collectGarbage', {}, 120000)
+      const id = (await send('Runtime.evaluate', { expression: 'Object.prototype', objectGroup: 'it3d-heap' })).result?.result?.objectId
+      const q = await send('Runtime.queryObjects', { prototypeObjectId: id, objectGroup: 'it3d-heap' }, 300000)
+      const arr = q.result?.objects?.objectId
+      if (!arr) fail(3, `queryObjects: ${q.error?.message ?? 'timeout'}`)
+      const r = await send('Runtime.callFunctionOn', { objectId: arr, returnByValue: true, functionDeclaration: `function () {
+        const renderer = window.__it3dView && window.__it3dView.renderer
+        if (!renderer) return { error: 'no renderer' }
+        const props = renderer.properties
+        // Bytes per texel or per 4x4 block (compressed), by three's format and type constants.
+        const BLOCK = { 33776: 8, 33777: 8, 33778: 16, 33779: 16, 36492: 16, 36494: 16, 36495: 16, 36283: 8, 36284: 8, 36285: 16, 36286: 16 }
+        const CH = { 1021: 4, 1023: 4, 1028: 1, 1030: 2, 1024: 1, 1025: 2, 1029: 1, 1031: 2, 1026: 1, 1027: 2, 1033: 4, 1034: 4, 1035: 4 }
+        const TYPE = { 1009: 1, 1010: 1, 1011: 2, 1012: 2, 1013: 4, 1014: 4, 1015: 4, 1016: 2, 1017: 2, 1018: 2, 1019: 4, 1020: 4 }
+        const texBytes = (t, w, h, layers, mips) => {
+          const f = t.format
+          if (BLOCK[f]) { let b = 0, ww = w, hh = h; for (let i = 0; i < mips; i++) { b += Math.ceil(ww / 4) * Math.ceil(hh / 4) * BLOCK[f]; ww = Math.max(1, ww >> 1); hh = Math.max(1, hh >> 1) } return b * layers }
+          const per = (CH[f] ?? 4) * (TYPE[t.type] ?? 1)
+          let b = 0, ww = w, hh = h; for (let i = 0; i < mips; i++) { b += ww * hh * per; ww = Math.max(1, ww >> 1); hh = Math.max(1, hh >> 1) }
+          return b * layers
+        }
+        const by = {}
+        const add = (k, b) => { const e = by[k] || (by[k] = { n: 0, mb: 0 }); e.n++; e.mb += b / 1048576 }
+        const seen = new Set()
+        const rtTextures = new Set()
+        for (const x of this) {
+          let rt = false; try { rt = x && x.isRenderTarget === true } catch {} if (!rt) continue
+          let p = null; try { p = props.get(x) } catch {} if (!p || !p.__webglFramebuffer) continue
+          const w = x.width, h = x.height, layers = x.depth || 1, samples = Math.max(1, x.samples || 0)
+          let b = 0
+          for (const t of (x.textures || [x.texture])) { if (!t) continue; rtTextures.add(t); b += texBytes(t, w, h, x.isWebGLCubeRenderTarget ? 6 : layers, t.generateMipmaps ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1) * (samples > 1 ? 1 + samples : 1) }
+          if (x.depthBuffer) b += w * h * 4 * layers * samples
+          add('render target ' + w + 'x' + h + (samples > 1 ? ' x' + samples + ' MSAA' : '') + (layers > 1 ? ' [' + layers + ']' : ''), b)
+        }
+        for (const x of this) {
+          let t = false; try { t = x && x.isTexture === true } catch {} if (!t || rtTextures.has(x)) continue
+          let p = null; try { p = props.get(x) } catch {} if (!p || !p.__webglTexture) continue
+          // Clones share one GL texture per source (three keys uploads by source): count each once.
+          const key = p.__webglTexture
+          if (seen.has(key)) continue
+          seen.add(key)
+          const img = x.image || {}
+          const mips = x.mipmaps && x.mipmaps.length ? x.mipmaps.length : (x.generateMipmaps ? Math.floor(Math.log2(Math.max(img.width || 1, img.height || 1))) + 1 : 1)
+          const w = (x.mipmaps && x.mipmaps[0] && x.mipmaps[0].width) || img.width || 0
+          const h = (x.mipmaps && x.mipmaps[0] && x.mipmaps[0].height) || img.height || 0
+          const layers = x.isCubeTexture ? 6 : (img.depth || 1)
+          const b = texBytes(x, w, h, layers, mips)
+          const kind = x.isCompressedArrayTexture ? 'compressed array' : x.isCompressedTexture ? 'compressed' : x.isDataArrayTexture ? 'data array' : x.isData3DTexture ? 'data 3D' : x.isDataTexture ? 'data' : x.isCubeTexture ? 'cube' : x.isCanvasTexture ? 'canvas' : 'image'
+          add('texture ' + kind + ' fmt ' + x.format + '/' + x.type + (Math.max(w, h) >= 2048 ? ' >=2048' : Math.max(w, h) >= 1024 ? ' 1024' : ' <1024'), b)
+        }
+        const bufs = new Set()
+        let vb = 0, ib = 0, vn = 0, inn = 0
+        for (const x of this) {
+          let g = false; try { g = x && x.isBufferGeometry === true } catch {} if (!g) continue
+          let p = null; try { for (const a of Object.values(x.attributes || {})) { const d = a.isInterleavedBufferAttribute ? a.data : a; if (bufs.has(d)) continue; bufs.add(d); vb += d.count * (d.stride || d.itemSize) * (d.array ? d.array.BYTES_PER_ELEMENT : 4); vn++ } if (x.index && !bufs.has(x.index)) { bufs.add(x.index); ib += x.index.count * x.index.array.BYTES_PER_ELEMENT; inn++ } } catch {}
+        }
+        by['buffers vertex (live geometries)'] = { n: vn, mb: vb / 1048576 }
+        by['buffers index (live geometries)'] = { n: inn, mb: ib / 1048576 }
+        return by
+      }` }, 300000)
+      await send('Runtime.releaseObjectGroup', { objectGroup: 'it3d-heap' })
+      await send('HeapProfiler.disable')
+      const v = r.result?.result?.value
+      if (!v || v.error) fail(3, `callFunctionOn: ${v?.error ?? r.error?.message ?? JSON.stringify(r.result?.exceptionDetails ?? 'timeout')}`)
+      const rows = Object.entries(v).sort((a, b) => b[1].mb - a[1].mb)
+      console.log(`  total ${rows.reduce((a, [, e]) => a + e.mb, 0).toFixed(0)} MB (estimate)`)
+      for (const [k, e] of rows.slice(0, Number(rest[1] ?? 40))) console.log(`  ${String(e.n).padStart(6)}  ${e.mb.toFixed(0).padStart(6)} MB  ${k}`)
       done()
     }
     if (rest[0] === 'geometry') {
