@@ -431,7 +431,8 @@ export function useCameraScriptEditor({
     } else {
       base = script
     }
-    const res = applyEventShot(base, shot, { leadMs: EVENT_CLIP_LEAD_MS, tailMs: EVENT_CLIP_TAIL_MS })
+    // A kill's victim is gone after the kill: the keys from the kill on hold the camera's place there.
+    const res = applyEventShot(base, shot, { leadMs: EVENT_CLIP_LEAD_MS, tailMs: EVENT_CLIP_TAIL_MS, endsLife: event.kind === 'kill' })
     if (!res.ok) {
       setError(res.error)
       return

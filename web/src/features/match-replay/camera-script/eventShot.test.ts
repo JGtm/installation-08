@@ -78,4 +78,22 @@ describe('Shot from event', () => {
     const keys = eventShotKeys(place, script(), { leadMs: 3000, tailMs: 3000 })
     expect(keys.map((k) => k.t)).toEqual([40600, 43600, 46600])
   })
+
+  it('on a kill, no key from the kill on follows the dead victim: they hold the place at the kill, looking at the death spot', () => {
+    const victim: EventShot = { ...place, object: { kind: 'player', xuid: 'V' } }
+    const keys = eventShotKeys(victim, script(), { leadMs: 3000, tailMs: 3000, endsLife: true })
+    expect(keys.map((k) => k.t)).toEqual([40600, 43600, 46600])
+    // Before the kill the victim is alive: the first key rides them.
+    expect(keys[0].pos.at).toBe('player')
+    for (const k of keys.slice(1)) {
+      expect(k.pos).toEqual({ at: 'world', point: [20.5, -2.8, 2.7] })
+      expect(k.look).toEqual({ at: 'world', point: [19.6, -2.83, 2.2] })
+    }
+  })
+
+  it('a medal shot on a living earner still rides them to the end', () => {
+    const earner: EventShot = { ...place, object: { kind: 'player', xuid: 'K' } }
+    const keys = eventShotKeys(earner, script(), { leadMs: 3000, tailMs: 3000 })
+    expect(keys.every((k) => k.pos.at === 'player' && k.look.at === 'player')).toBe(true)
+  })
 })

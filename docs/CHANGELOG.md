@@ -36,6 +36,8 @@
 - The camera panel checks a script's path against the map after each edit: a key whose move
   passes through a wall, or puts the map between the camera and what it looks at, says so in red
   with the times.
+- "Shot from event" on a kill no longer follows the victim after they die: from the kill on, the
+  camera holds its place and keeps looking at the death spot.
 
 ## 0.2.1
 

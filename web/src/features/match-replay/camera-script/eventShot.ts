@@ -36,6 +36,11 @@ export const EVENT_CLIP_KINDS: ReadonlySet<string> = new Set(['kill', 'medal'])
 export interface SweepTiming {
   leadMs: number
   tailMs: number
+  /**
+   * The ridden player dies at the event (a kill's victim): their body is gone after it and they
+   * respawn elsewhere, so the keys from the event on are pinned to the world (`eventShotKeys`).
+   */
+  endsLife?: boolean
 }
 
 /**
@@ -67,7 +72,14 @@ export function clipNameOf(kind: string, ms: number): string {
   return `${kind}-${Math.floor(total / 60)}m${s < 10 ? '0' : ''}${s}`
 }
 
-/** eventShotKeys: the shot's three keys, in time order. */
+/**
+ * eventShotKeys: the shot's three keys, in time order.
+ *
+ * When the ridden player dies at the event (`timing.endsLife`), no key from the event on follows
+ * them: the event key and the tail key both hold the camera's place at the event, pinned to the
+ * world and looking at the death spot (the orbit's center). The event key is pinned too, because a
+ * player anchor resolves at the time being drawn, so after the kill it would chase the respawn.
+ */
 export function eventShotKeys(
   shot: EventShot,
   script: CameraScript,
@@ -75,11 +87,13 @@ export function eventShotKeys(
 ): CameraKey[] {
   const times = [Math.max(0, shot.eventMs - timing.leadMs), shot.eventMs, shot.eventMs + timing.tailMs]
   const cut = script.keys.some((k) => k.t < times[0])
+  const diesAt = timing.endsLife === true && shot.object?.kind === 'player'
   return shot.positions.map((p, i): CameraKey => {
     const o = shot.object
+    const held = diesAt && i > 0 ? shot.positions[1] : null
     const key: CameraKey =
-      o === null
-        ? { t: times[i], pos: { at: 'world', point: p }, look: { at: 'world', point: shot.center } }
+      held !== null || o === null
+        ? { t: times[i], pos: { at: 'world', point: [...(held ?? p)] }, look: { at: 'world', point: [...shot.center] } }
         : o.kind === 'player'
           ? {
               t: times[i],
