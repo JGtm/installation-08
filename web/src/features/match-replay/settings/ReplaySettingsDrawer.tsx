@@ -46,7 +46,7 @@ interface ReplaySettingsDrawerProps extends ReplayLayerControls {
   maxHeight?: number
 }
 
-/** What is drawn over the picture: minimap, the HUD's score bar and kill feed, the scoreboard. */
+/** What is drawn over the picture: minimap, the HUD's score bar, kill feed and nameplate, the scoreboard. */
 function OverlaysSection({ scoreboard }: { scoreboard?: { on: boolean; toggle: () => void } }) {
   const o = useReplayOverlays()
   return (
@@ -56,6 +56,7 @@ function OverlaysSection({ scoreboard }: { scoreboard?: { on: boolean; toggle: (
         <SettingsToggle label="Minimap" pressed={o.minimap} onToggle={o.toggleMinimap} />
         <SettingsToggle label="Score bar" pressed={o.scoreBar} onToggle={o.toggleScoreBar} />
         <SettingsToggle label="Kill feed" pressed={o.killFeed} onToggle={o.toggleKillFeed} />
+        <SettingsToggle label="Nameplate" pressed={o.nameplate} onToggle={o.toggleNameplate} />
         {scoreboard && <SettingsToggle label="Scoreboard" pressed={scoreboard.on} onToggle={scoreboard.toggle} />}
       </div>
     </section>

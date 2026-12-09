@@ -44,6 +44,7 @@ import { reticleOutlineValues } from '../model/reticleOutline'
 import { useReplay3dReticleOutline } from '../settings/useReplay3dReticleOutline'
 import { useReplay3dHudOpacity } from '../settings/useReplay3dHudOpacity'
 import { useKillFeedShown, useScoreBarShown } from '../settings/useReplayOverlays'
+import { FollowedNameplate3d } from './FollowedNameplate3d'
 
 
 // The game's HUD faces (Normative Pro by default), registered once; until they load, and on
@@ -379,6 +380,8 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     {ath?.prompt && <PickupPrompt3d prompt={ath.prompt} verb={REPLAY_TEXT[locale].pickupPromptVerb} />}
     {/* The location text widget sets no tint: white (cusc b1c58b9e). */}
     {place && <div data-hud-callout style={{ position: 'absolute', left: `${CALLOUT_LABEL.left * 100}%`, bottom: `${CALLOUT_LABEL.bottom * 100}%`, lineHeight: 1, color: '#fff', ...gameTextCss(GAME_TEXT.place) }}>{place}</div>}
+    {/* The followed player's Halo nameplate, bottom left above the place label (`NAMEPLATE_LAYOUT`). */}
+    <FollowedNameplate3d matchId={doc.matchId} xuid={xuid} gamertag={doc.roster.find((p) => p.xuid === xuid)?.name} />
     {/* The game's bottom-right corner: the away weapon (small, dimmed), the one grenade box and
         the equipment on the upper row; mag | reserve and the in-hand weapon below; the in-hand
         weapon's name under it, only right after a swap, fading as the game fades it. The name tag
