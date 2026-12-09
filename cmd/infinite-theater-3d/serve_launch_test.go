@@ -62,7 +62,7 @@ func TestDataDirBusyOpensHolder(t *testing.T) {
 	if err := onDataDirBusy(dir, true, uiBrowser); err != nil {
 		t.Fatalf("double-click on a busy folder: %v", err)
 	}
-	if got := readUrls(urls); len(got) != 1 || got[0] != "http://"+addr {
+	if got := readUrls(urls); len(got) != 1 || got[0] != "http://"+addr+"/" {
 		t.Fatalf("opened %v, want http://%s", got, addr)
 	}
 	if err := onDataDirBusy(dir, false, uiBrowser); !errors.Is(err, errDataDirBusy) {
