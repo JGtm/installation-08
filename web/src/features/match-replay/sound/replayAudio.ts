@@ -741,6 +741,15 @@ export class ReplayAudioPlayer {
     }
   }
 
+  /**
+   * evict forgets decoded sounds no longer near the playback (`useReplaySound`'s rolling window):
+   * a voice playing one keeps its own reference, and a later need decodes it again. One still
+   * loading is left alone.
+   */
+  evict(urls: Iterable<string>): void {
+    for (const url of urls) if (!this.loading.has(url)) this.buffers.delete(url)
+  }
+
   private async load(url: string): Promise<void> {
     try {
       const res = await fetch(url)

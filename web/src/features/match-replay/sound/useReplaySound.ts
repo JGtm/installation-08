@@ -248,6 +248,33 @@ function soundURLsFor(
 }
 
 /**
+ * THE ROLLING WINDOW: what is decoded is the timeline's sounds from `SOUND_PREFETCH_BEHIND_S` behind
+ * the cursor to `SOUND_PREFETCH_AHEAD_S` ahead of it (times the speed), plus the extras (end of
+ * match, intro, countdown, engines, shields), never the whole match up front: every variant of every
+ * stem of a Live Fire match was 2,968 s of float PCM, 849 MB (rc.5, theater.mjs retained,
+ * 2026-12-08). Decoding is `decodeAudioData`, off the main thread; the window moves every
+ * `SOUND_PREFETCH_STEP_S` of film and at a jump, so a sound is decoded well before its moment. Right
+ * after a jump, a sound of the first instant may be silent (never a wait, `ReplayAudioPlayer.play`).
+ */
+export const SOUND_PREFETCH_AHEAD_S = 20
+export const SOUND_PREFETCH_BEHIND_S = 5
+export const SOUND_PREFETCH_STEP_S = 2
+
+/** windowStems: every stem (each variant) of the events of `tl` (in time order) between `fromMs` and `toMs`. */
+export function windowStems(tl: readonly { ms: number; stem: string; variants?: readonly string[] }[], fromMs: number, toMs: number): Set<string> {
+  let lo = 0
+  let hi = tl.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (tl[mid].ms < fromMs) lo = mid + 1
+    else hi = mid
+  }
+  const out = new Set<string>()
+  for (let i = lo; i < tl.length && tl[i].ms <= toMs; i++) for (const stem of stemsOf(tl[i])) out.add(stem)
+  return out
+}
+
+/**
  * Sub-hook: the INSTANCE SETTINGS of the weapon sounds (admin page — variation RANGED and
  * distance), extracted for the same reason as the category filter: keep the main hook
  * under the readability threshold. The variation is read at the DRAWING (ref, not a
@@ -354,10 +381,17 @@ export function useReplaySound(
 
   // The takes of the END enter the preload with the track: the drawing only takes place
   // at the arrival at the end, and a file requested at that moment would sound after the silence.
-  const urls = useMemo(
-    () => soundURLsFor(timeline, [...endMatchSoundStems(endMatch), ...(introTheme ? [introTheme] : []), COUNTDOWN_TICK_STEM, ...engine.stems, ...shields.stems]),
-    [timeline, endMatch, engine.stems, shields.stems],
+  // The stems with no moment on the clock: always decoded (`SOUND_PREFETCH_AHEAD_S`'s window is the timeline's).
+  const extraStems = useMemo(
+    () => [...endMatchSoundStems(endMatch), ...(introTheme ? [introTheme] : []), COUNTDOWN_TICK_STEM, ...engine.stems, ...shields.stems],
+    [endMatch, introTheme, engine.stems, shields.stems],
   )
+  const urls = useMemo(() => soundURLsFor(timeline, extraStems), [timeline, extraStems])
+  const extraStemsRef = useRef(extraStems)
+  extraStemsRef.current = extraStems
+  // The window's own decoded URLs (only these are ever evicted) and the film moment it was taken at.
+  const windowedRef = useRef<Set<string>>(new Set())
+  const prefetchAtRef = useRef(Number.NEGATIVE_INFINITY)
 
   const cursorRef = useRef<SoundCursor>({ ms: 0, idx: 0 })
   // The next beat PLACES the cursor without playing anything. True at activation and at any
@@ -384,6 +418,8 @@ export function useReplaySound(
   // single file, exactly as before this existed. Read once, independent of the track — the set of
   // layered stems is fixed by the install's own extraction, not by what a match happens to play.
   const layersRef = useRef<Map<string, SoundLayer[]>>(new Map())
+  // `prefetchWindow`, declared below: the layers' arrival takes the window again with them.
+  const prefetchWindowRef = useRef<(ms: number) => void>(() => {})
   // The acoustic space of a layered sound's place (`acousticSpace.ts`), from the beds' zones once
   // loaded: a grenade blast plays its switch branch of the detonation's zone only.
   const spaceRef = useRef<SpaceLookup | null>(null)
@@ -402,7 +438,7 @@ export function useReplaySound(
       // Already-opened player: preload the layer files of the stems this match plays now, so the
       // first occurrence of a layered gesture does not miss its layers while they decode
       // (`ReplayAudioPlayer.preload`, itself idempotent per URL).
-      if (playerRef.current) playerRef.current.preload(layerURLsFor(m, urlsRef.current.keys()))
+      if (playerRef.current) prefetchWindowRef.current(cursorRef.current.ms)
     })
     return () => {
       live = false
@@ -466,17 +502,36 @@ export function useReplaySound(
   useEffect(() => { onRef.current = on }, [on])
   useEffect(() => { speedRef.current = speed }, [speed])
   useEffect(() => { endMatchRef.current = endMatch }, [endMatch])
+  /**
+   * prefetchWindow decodes the extras and the timeline's sounds around film moment `ms`
+   * (`SOUND_PREFETCH_AHEAD_S`), and forgets the window's earlier sounds no longer in it.
+   */
+  const prefetchWindow = useCallback((ms: number) => {
+    const player = playerRef.current
+    if (!player) return
+    prefetchAtRef.current = ms
+    const keep = new Set<string>()
+    for (const stem of extraStemsRef.current) { const u = urlsRef.current.get(stem); if (u) keep.add(u) }
+    for (const u of layerURLsFor(layersRef.current, extraStemsRef.current)) keep.add(u)
+    const aheadMs = SOUND_PREFETCH_AHEAD_S * 1000 * Math.max(1, speedRef.current)
+    const stems = windowStems(timelineRef.current, ms - SOUND_PREFETCH_BEHIND_S * 1000, ms + aheadMs)
+    const want = new Set<string>()
+    for (const stem of stems) { const u = urlsRef.current.get(stem); if (u) want.add(u) }
+    for (const u of layerURLsFor(layersRef.current, stems)) want.add(u)
+    player.preload(keep)
+    player.preload(want)
+    player.evict([...windowedRef.current].filter((u) => !want.has(u) && !keep.has(u)))
+    windowedRef.current = want
+  }, [])
+  prefetchWindowRef.current = prefetchWindow
+
   useEffect(() => {
     timelineRef.current = timeline
     urlsRef.current = urls
     resyncRef.current = true
-    // A match that changes while the sound is running: the new sounds load, the
-    // old ones stay in cache (same player, same URLs where applicable).
-    if (onRef.current) {
-      playerRef.current?.preload(urls.values())
-      playerRef.current?.preload(layerURLsFor(layersRef.current, urls.keys()))
-    }
-  }, [timeline, urls])
+    // A match that changes while the sound is running: the window is taken again on the new track.
+    if (onRef.current) prefetchWindow(cursorRef.current.ms)
+  }, [timeline, urls, prefetchWindow])
 
   // The player dies WITH the component: an AudioContext left open survives the page.
   useEffect(() => () => {
@@ -506,11 +561,10 @@ export function useReplaySound(
     player.resume()
     player.setVolume(level)
     applyGameAudio()
-    player.preload(urlsRef.current.values())
-    player.preload(layerURLsFor(layersRef.current, urlsRef.current.keys()))
+    prefetchWindow(cursorRef.current.ms)
     loadMix()
     resyncRef.current = true
-  }, [tuning, engine.attach, ambience.attach, shields.attach, applyGameAudio, loadMix])
+  }, [tuning, engine.attach, ambience.attach, shields.attach, applyGameAudio, loadMix, prefetchWindow])
 
   /**
    * wake — WHAT A TRANSPORT GESTURE DOES WHEN THE PREFERENCE IS ALREADY AT "ENABLED".
@@ -612,6 +666,8 @@ export function useReplaySound(
     // image); a reseeding step continues nothing, so it fires no break or recharge.
     if (playingRef.current) shields.sync(ms, !resyncRef.current)
     else shields.stop()
+    // The decode window follows the cursor (`SOUND_PREFETCH_AHEAD_S`): every few seconds of film, and at a jump.
+    if (resyncRef.current || Math.abs(ms - prefetchAtRef.current) >= SOUND_PREFETCH_STEP_S * 1000) prefetchWindow(ms)
     if (resyncRef.current) {
       resyncRef.current = false
       cursorRef.current = resyncSoundCursor(tl, ms)
@@ -674,7 +730,7 @@ export function useReplaySound(
         )
       }
     }
-  }, [tuning.variationPercentRef, engine.stop, engine.sync, ambience.setAudible, shields.stop, shields.sync])
+  }, [tuning.variationPercentRef, engine.stop, engine.sync, ambience.setAudible, shields.stop, shields.sync, prefetchWindow])
 
   /**
    * seek — THE PATH OF THE JUMPS: it raises the reseeding flag then beats once.

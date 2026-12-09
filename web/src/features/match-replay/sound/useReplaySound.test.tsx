@@ -117,9 +117,10 @@ describe('useReplaySound — activation', () => {
     // request here: this test's install gives no `FootstepManifest.intro` theme (item 7), and
     // the shipped excerpt it used to fall back to is gone — an install without the theme is
     // silent, never a request for the old premixed stem.
+    // The extras first (no moment on the clock), then the window around the cursor (`windowStems`).
     expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
-      '/static/sounds/halo_infinite/hinf_br75.ogg',
       '/static/sounds/halo_infinite/ui_countdown_tick.ogg',
+      '/static/sounds/halo_infinite/hinf_br75.ogg',
       '/static/sounds/halo_infinite/mix.json',
     ])
   })

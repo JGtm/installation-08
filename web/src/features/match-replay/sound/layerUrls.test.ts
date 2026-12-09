@@ -3,7 +3,19 @@
 import { expect, it } from 'vitest'
 
 import type { SoundLayer } from './layeredSound'
-import { layerURLsFor } from './useReplaySound'
+import { layerURLsFor, windowStems } from './useReplaySound'
+
+it('the decode window holds the stems (every variant) of the events between its ends only', () => {
+  const tl = [
+    { ms: 0, stem: 'a' },
+    { ms: 1000, stem: 'b', variants: ['b', 'b2'] },
+    { ms: 5000, stem: 'c' },
+    { ms: 25000, stem: 'd' },
+  ]
+  expect([...windowStems(tl, 500, 5000)].sort()).toEqual(['b', 'b2', 'c'])
+  expect([...windowStems(tl, 6000, 20000)]).toEqual([])
+  expect([...windowStems(tl, -5000, 100)]).toEqual(['a'])
+})
 
 const layer = (...urls: string[]): SoundLayer => ({ urls, offsetMs: 0, gainDb: 0 })
 
