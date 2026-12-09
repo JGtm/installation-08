@@ -358,6 +358,16 @@ void main() {
 }`
 
 const FRAGMENT = /* glsl */ `
+#ifdef FLOW_BLEND
+// The flow warp and frame blend (flowCores: c8fefad4 pixel 98683624 L684-975, 9c8f6a88 pixel
+// 189b6342; infinite-library oddball-materials.md section 2): uFlowMap the signed flow flipbook,
+// uFlow x its frame count, y flowStrength, z oflowLooped, w flowAffectsAlpha; uFlowXf its transform.
+uniform sampler2D uFlowMap;
+uniform float uFlowLayers;
+uniform vec4 uFlow;
+uniform vec4 uFlowXf;
+uniform float uFlowSigned;
+#endif
 uniform sampler2D uBase;
 uniform sampler2D uAlpha;
 uniform sampler2D uPalette;
@@ -667,7 +677,27 @@ void main() {
   normalUV += d * uNormalScroll.y;
 #endif
 #endif
+#ifdef FLOW_BLEND
+  // The frame and its fraction come from the flow map's frame count (the base's is never read); the
+  // last frame's next is 0 when looped. Each frame is read at UVs pushed along its own flow sample:
+  // back by the fraction for this frame, forward by the rest for the next, then blended.
+  float flowX = fract(frame) * uFlow.x;
+  float flowF = floor(flowX);
+  float flowS = flowX - flowF;
+  float flowG = (flowF >= uFlow.x - 1.0 && uFlow.z > 0.5) ? 0.0 : flowF + 1.0;
+  vec2 flowUV = baseUV * uFlowXf.xy + uFlowXf.zw;
+  vec2 flow0 = layerAt(uFlowMap, uFlowLayers, flowUV, flowF).rg;
+  vec2 flow1 = layerAt(uFlowMap, uFlowLayers, flowUV, flowG).rg;
+  if (uFlowSigned > 0.5) { flow0 = flow0 * 2.0 - 1.0; flow1 = flow1 * 2.0 - 1.0; }
+  vec2 flowA = baseUV - flow0 * flowS * uFlow.y;
+  vec2 flowB = baseUV + flow1 * (1.0 - flowS) * uFlow.y;
+  vec4 base4 = mix(
+    layerAt(uBase, uLayers.x, flowA * uBaseXf.xy + uBaseXf.zw, flowF),
+    layerAt(uBase, uLayers.x, flowB * uBaseXf.xy + uBaseXf.zw, flowG),
+    flowS);
+#else
   vec4 base4 = layerAt(uBase, uLayers.x, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uFrames.x));
+#endif
   // The palette index: the base's red, inverted only (RECIPES).
   float paletteIndex = uFlags.x > 0.5 ? 1.0 - base4.r : base4.r;
 #ifdef PLASMA_SHADER
@@ -678,6 +708,20 @@ void main() {
   if (uHasTex.x > 0.5) {
     float alphaFrame = uFlags.w > 0.5 ? frame : uAlphaAnim.x + uAlphaAnim.y * vParams.z;
     vec4 a4 = layerAt(uAlpha, uLayers.y, alphaUV * uAlphaXf.xy + uAlphaXf.zw, floor(fract(alphaFrame) * uFrames.y));
+#ifdef FLOW_BLEND
+    // flowAffectsAlpha with SYNC_TEXTURE_ANIM: the alpha map's own frames and fraction, read at the
+    // base's flow-pushed UVs and blended (98683624 L946-975). Without it, the plain UV above.
+    if (uFlow.w > 0.5 && uFlags.w > 0.5) {
+      float aX = fract(alphaFrame) * uFrames.y;
+      float aF = floor(aX);
+      float aS = aX - aF;
+      float aG = (aF >= uFrames.y - 1.0 && uFlow.z > 0.5) ? 0.0 : aF + 1.0;
+      a4 = mix(
+        layerAt(uAlpha, uLayers.y, flowA * uAlphaXf.xy + uAlphaXf.zw, aF),
+        layerAt(uAlpha, uLayers.y, flowB * uAlphaXf.xy + uAlphaXf.zw, aG),
+        aS);
+    }
+#endif
     alpha = uFlags.y > 0.5 ? a4.r : a4.a;
     // Black and white points before the invert (RECIPES).
     alpha = blackWhite(alpha, uAlphaBW);
@@ -1305,6 +1349,17 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   if (plasmaNoiseB) defines.PLASMA_SHADER = ''
   if (plasmaNoiseB && plasmaDepthFades(c)) defines.PLASMA_DEPTH_FADE = ''
   if (colorFade) defines.COLOR_DEPTH_FADE = ''
+  // The flow warp and frame blend: a sprite-core shader that carries flowStrength and its flow map
+  // (particle_look.go flowCores, schema 117: c8fefad4, 9c8f6a88). The flow program keeps its own path.
+  const flowMap = !flow && !model && c.flowStrength !== undefined ? tex('oflowmap') : undefined
+  if (flowMap) {
+    defines.FLOW_BLEND = ''
+    uniforms.uFlowMap = { value: files.texture(flowMap.file, flowMap.srgb) }
+    uniforms.uFlowLayers = { value: Math.max(1, flowMap.layers) }
+    uniforms.uFlow = { value: new THREE.Vector4(Math.max(1, num(c, 'oflowmap_texture_frameCount', 0, 1)), num(c, 'flowStrength'), num(c, 'oflowLooped'), num(c, 'flowAffectsAlpha')) }
+    uniforms.uFlowXf = { value: vec4Of(c, 'oflowmap_texture_transform') }
+    uniforms.uFlowSigned = { value: flowMap.signed ? 1 : 0 }
+  }
   const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,

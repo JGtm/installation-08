@@ -694,6 +694,27 @@ describe('cameraOffsetShift: the particle vertex program\'s camera offset (e49f1
   })
 })
 
+describe('materialOf: the flow warp and frame blend (FLOW_BLEND, flowCores)', () => {
+  it('turns on for a sprite-core shader that carries flowStrength and its flow map, with the flow constants', () => {
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    const s = system('c8fefad4', 'sprite', 1)
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-6341241d.png', layers: 16, srgb: true, signed: false },
+      { name: 'alphaMap', file: 'fx-6341241d.png', layers: 16, srgb: true, signed: false },
+      { name: 'paletteTexture', file: 'fx-0a18016c.png', layers: 1, srgb: true, signed: false },
+      { name: 'oflowmap', file: 'fx-32c13a0a.png', layers: 16, srgb: false, signed: true },
+    ]
+    s.render.constants = { oflowmap_texture_frameCount: [16], flowStrength: [0.01], oflowLooped: [1], flowAffectsAlpha: [1], oflowmap_texture_transform: [1, 1, 0, 0] }
+    const m = materialOf(s, files, 'facing')!
+    expect(m.defines.FLOW_BLEND).toBe('')
+    expect((m.uniforms.uFlow.value as THREE.Vector4).toArray().map((v) => +v.toFixed(4))).toEqual([16, 0.01, 1, 1])
+    expect(m.uniforms.uFlowSigned.value).toBe(1)
+    // A 116 library (no flowStrength): the plain flipbook.
+    delete s.render.constants.flowStrength
+    expect(materialOf(s, files, 'facing')!.defines.FLOW_BLEND).toBeUndefined()
+  })
+})
+
 describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root (STYLE_TEN_MESH_SHADERS)', () => {
   // ef15af85 (shader 9c8f6a88, mesh 2b6a1a75): billboard 10, relative angles (0, +pi/2, -pi/2).
   // The vertex program puts mesh x on the emitter's left, y on its up, z on its forward; the turn
