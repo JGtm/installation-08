@@ -64,6 +64,10 @@ export function useReplayAmbience(urls: AmbienceUrls | null | undefined): Replay
   useEffect(() => () => {
     bedsRef.current?.dispose()
     bedsRef.current = null
+    // The player goes too: this ref was the one thing holding the closed match's whole player (its
+    // context, buffers and buses) after a reopen, through the unmounted view's retained fiber
+    // (rc.6 heap who: `{current: <player, ctx closed>}` in a hook list, 2026-12-08).
+    playerRef.current = null
   }, [])
 
   const attach = useCallback((player: ReplayAudioPlayer) => {
