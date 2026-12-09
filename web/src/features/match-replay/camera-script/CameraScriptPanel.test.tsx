@@ -59,7 +59,8 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     confirmingDelete: false,
     refresh: vi.fn(),
     open: vi.fn().mockResolvedValue(undefined),
-    create: vi.fn(),
+    create: vi.fn().mockReturnValue(true),
+    suggestedName: vi.fn().mockReturnValue('shot-1m36'),
     save: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
     cancelDelete: vi.fn(),
@@ -143,6 +144,17 @@ it('New calls create with the name input\'s value', () => {
   fireEvent.change(screen.getByRole('textbox', { name: 'New script name' }), { target: { value: 'fresh' } })
   fireEvent.click(screen.getByRole('button', { name: 'New' }))
   expect(editor.create).toHaveBeenCalledWith('fresh')
+})
+
+it('a refused name stays in the field with the reason shown; the suggestion is the placeholder', () => {
+  const editor = makeEditor({ create: vi.fn().mockReturnValue(false), error: "A script named 'intro' already exists" })
+  renderPanel(editor)
+  const field = screen.getByRole('textbox', { name: 'New script name' })
+  expect(field).toHaveAttribute('placeholder', 'shot-1m36')
+  fireEvent.change(field, { target: { value: 'intro' } })
+  fireEvent.click(screen.getByRole('button', { name: 'New' }))
+  expect(field).toHaveValue('intro')
+  expect(screen.getByText("A script named 'intro' already exists")).toBeInTheDocument()
 })
 
 it('Save is disabled when clean and enabled when dirty', () => {

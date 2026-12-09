@@ -26,6 +26,8 @@ import {
   replaceKey,
   scriptTimeNow,
   setFreezeAt as setFreezeAtModel,
+  slugScriptName,
+  suggestScriptName,
   updateKey,
   updateHold as updateHoldModel,
   type KeyOpResult,
@@ -104,7 +106,11 @@ export interface CameraScriptEditor {
   confirmingDelete: boolean
   refresh: () => void
   open: (name: string) => Promise<void>
-  create: (name: string) => void
+  /** Starts a new script named from the typed text (slugged; empty takes `suggestedName()`).
+   * False when refused, with the reason in `error`: the panel then keeps the typed text. */
+  create: (name: string) => boolean
+  /** A default name for a new script, from the film time ("shot-1m36"), unique in the match. */
+  suggestedName: () => string
   save: () => Promise<void>
   /** Two-step: the first call arms the confirm, the second deletes on the server. */
   remove: () => Promise<void>
@@ -236,15 +242,23 @@ export function useCameraScriptEditor({
     [matchId],
   )
 
+  const suggestedName = useCallback(
+    (): string => suggestScriptName(frameToMs(frameRef.current, doc), scripts.map((s) => s.name)),
+    [frameRef, doc, scripts],
+  )
+
   const create = useCallback(
-    (name: string): void => {
+    (typed: string): boolean => {
+      // An empty field takes the suggested name; any other text is made a valid name ("Kill
+      // Clip" is "kill-clip"), so only text with no letter or digit, or a taken name, is refused.
+      const name = typed.trim() === '' ? suggestedName() : slugScriptName(typed)
       if (!NAME_RE.test(name)) {
-        setError('Name must be 1 to 64 characters of [a-z0-9_-]')
-        return
+        setError('A name needs at least one letter or digit')
+        return false
       }
       if (scripts.some((s) => s.name === name)) {
         setError(`A script named '${name}' already exists`)
-        return
+        return false
       }
       setScript(newCameraScript(matchId, name))
       setSavedCopy(null)
@@ -252,8 +266,9 @@ export function useCameraScriptEditor({
       setConfirmingDelete(false)
       setError(null)
       setNotice(null)
+      return true
     },
-    [matchId, scripts],
+    [matchId, scripts, suggestedName],
   )
 
   const save = useCallback(async (): Promise<void> => {
@@ -623,6 +638,7 @@ export function useCameraScriptEditor({
     refresh,
     open,
     create,
+    suggestedName,
     save,
     remove,
     cancelDelete,

@@ -26,6 +26,33 @@ export function newCameraScript(matchId: string, name: string): CameraScript {
   return { version: 1, matchId, name, keys: [] }
 }
 
+/**
+ * A typed script name as a valid one (`[a-z0-9_-]`, 1 to 64): lower case, spaces and other
+ * characters as single dashes, no dash at either end. "Kill Clip" is "kill-clip"; text with no
+ * letter or digit gives ''.
+ */
+export function slugScriptName(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-]+|[-]+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/, '')
+}
+
+/**
+ * A default name for a new script: "shot-1m36" for a shot made at 1:36 of the film, with "-2",
+ * "-3"... when that name is taken.
+ */
+export function suggestScriptName(filmMs: number, taken: readonly string[]): string {
+  const total = Math.max(0, Math.floor(filmMs / 1000))
+  const s = total % 60
+  const stem = `shot-${Math.floor(total / 60)}m${s < 10 ? '0' : ''}${s}`
+  if (!taken.includes(stem)) return stem
+  for (let n = 2; ; n++) if (!taken.includes(`${stem}-${n}`)) return `${stem}-${n}`
+}
+
 /** A script's shot on the film: the document ms where it starts and ends, and its length in script ms. */
 export interface ShotRange {
   fromDocMs: number

@@ -188,7 +188,7 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
           <input
             className={INPUT}
             aria-label="New script name"
-            placeholder="new-name"
+            placeholder={editor.suggestedName()}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
           />
@@ -196,8 +196,8 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
             type="button"
             className={BTN}
             onClick={() => {
-              editor.create(newName)
-              setNewName('')
+              // A refused name stays in the field, with the reason below, to be fixed in place.
+              if (editor.create(newName)) setNewName('')
             }}
           >
             New

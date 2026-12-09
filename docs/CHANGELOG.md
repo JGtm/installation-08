@@ -21,6 +21,9 @@
 
 - A camera script plays and exports only its shot, from its first key to its last, instead of
   from the start of the film; the panel shows it as "Shot 1:36 to 1:47, 11 s".
+- A new script's name is suggested from the film time ("shot-1m36"), any typed name is turned
+  into a valid one ("Kill Clip" becomes "kill-clip"), and a refused name stays in the field
+  with the reason shown.
 
 ## 0.2.1
 

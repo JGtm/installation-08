@@ -20,6 +20,8 @@ import {
   scriptTimeNow,
   setFreezeAt,
   shotRange,
+  slugScriptName,
+  suggestScriptName,
   updateHold,
   updateKey,
   type KeyOpResult,
@@ -54,6 +56,15 @@ function tOf(r: KeyOpResult): number[] {
 it('newCameraScript builds an empty version-1 script with no clock', () => {
   expect(newCameraScript('m', 'intro')).toEqual({ version: 1, matchId: 'm', name: 'intro', keys: [] })
   expect(newCameraScript('m', 'intro').clock).toBeUndefined()
+})
+
+it('slugScriptName makes typed text a valid name; suggestScriptName names by film time, unique', () => {
+  expect(slugScriptName('Kill Clip')).toBe('kill-clip')
+  expect(slugScriptName('  Double kill!! @ 1:36 ')).toBe('double-kill-1-36')
+  expect(slugScriptName('!!!')).toBe('')
+  expect(slugScriptName('a'.repeat(80))).toHaveLength(64)
+  expect(suggestScriptName(96500, [])).toBe('shot-1m36')
+  expect(suggestScriptName(96500, ['shot-1m36', 'shot-1m36-2'])).toBe('shot-1m36-3')
 })
 
 it('a clock-less script ranges from its first key to its last (preview and export)', () => {
