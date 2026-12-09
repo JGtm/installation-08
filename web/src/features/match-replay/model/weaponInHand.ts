@@ -560,6 +560,12 @@ export type CarriedObject = 'skull' | 'flag'
  * by its carry periods; a flag by the spans of its life that name this player as carrier
  * (`carried`, and `carried_open` whose end is not dated). A carrier holds the object instead of
  * a weapon: no carrier of the CTF films fires during a carry.
+ *
+ * A CARRY COVERS WHOLE FRAMES: a fractional frame (the live HUD's playhead between two doc frames)
+ * reads the frame it is in, as the 3D view's held object does (`heldWeapon3d`, floored). Read raw,
+ * the HUD let the carry end one frame early: on a Live Fire film (the followed player, carry 1331-1483,
+ * zoomed from 1478) frames 1483 < f < 1484 put the stowed Bandit Evo's sight screen over the
+ * skull still in hand.
  */
 export function carriedObjectAt(
   doc: Pick<ReplayDocumentReady, 'skullCarries' | 'flagCarries'>,
@@ -567,8 +573,9 @@ export function carriedObjectAt(
   frame: number,
 ): CarriedObject | null {
   if (!xuid) return null
-  if (doc.skullCarries.some((c) => c.xuid === xuid && covers(c, frame))) return 'skull'
-  return carriedFlagOf(doc, xuid, frame) ? 'flag' : null
+  const f = Math.floor(frame)
+  if ((doc.skullCarries ?? []).some((c) => c.xuid === xuid && covers(c, f))) return 'skull'
+  return carriedFlagOf(doc, xuid, f) ? 'flag' : null
 }
 
 /** carriedFlagOf: the flag whose spans name player `xuid` as its carrier at `frame`, null when none. */
@@ -577,9 +584,9 @@ function carriedFlagOf(
   xuid: string,
   frame: number,
 ): ReplayDocumentReady['flagCarries'][number] | null {
-  for (const f of doc.flagCarries) {
+  for (const f of doc.flagCarries ?? []) {
     for (const sp of f.spans) {
-      if (sp.xuid === xuid && (sp.state === 'carried' || sp.state === 'carried_open') && covers(sp, frame)) return f
+      if (sp.xuid === xuid && (sp.state === 'carried' || sp.state === 'carried_open') && covers(sp, Math.floor(frame))) return f
     }
   }
   return null

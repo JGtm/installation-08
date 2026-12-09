@@ -23,6 +23,10 @@ are in [PARITY.md](PARITY.md).
   and shadow contrast.
 - Decoder upstreaming: the shot aim fix is open upstream; the control-view reader (crouch,
   slide, jump) is next.
+- Oddball carry end: `skullCarries` ends at the ballDrop mode event, about 13 frames after the
+  film's own swap (a Live Fire film, the carrier: weaponChange "dropped" k=1 and drawnWeapons d=0
+  at 1470, carry to 1483, zoom from 1478), so the skull stays in hand and the Bandit's scope is
+  held back for 0.4 s; decide whether a carry ends at the object's drop from the hand.
 
 ## After migration (owner's queue, in this order)
 

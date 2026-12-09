@@ -11,6 +11,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
 import { aimHudAt, gameScopeAt, gameReticleAt, heldModelKey, memoGameReticle, memoGameScope, sprintAt } from './aimHud'
 import { setReticleScreens } from './reticleScreens'
+import { carriedObjectAt } from './weaponInHand'
 
 describe('gameReticleAt: every weapon draws its own hip screen, no stand-in', () => {
   const empty = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
@@ -97,6 +98,19 @@ describe('the game scope screen', () => {
     expect(gameScopeAt('hinf_s7_sniper', hip.zoom, 4)).toBeNull()
     // A weapon whose sight names no screen draws none.
     expect(aimHudAt(zoomDoc(1), 'A', 50, 'hinf_energy_sword', null).gameScope).toBe(false)
+  })
+
+  it('draws no sight screen while the skull is in hand, a stowed weapon\'s neither, to the carry\'s last frame', () => {
+    setReticleScreens({ template: empty, weapons: { hinf_s7_sniper: weapon }, scopes: { sc: { ...empty, nodes: [root, quad] } } })
+    // a Live Fire film: the carrier zoomed (s=1 from 1478) while the skull's carry ran to 1483.
+    const doc = { ...zoomDoc(1), skullCarries: [{ xuid: 'A', t0: 40, t1: 60, closed: true }], flagCarries: [] } as ReplayDocumentReady
+    expect(aimHudAt(doc, 'A', 50, 'hinf_s7_sniper', null).gameScope).toBe(false)
+    // The live HUD's fractional playhead inside the carry's last frame is still the carry.
+    expect(aimHudAt(doc, 'A', 60.5, 'hinf_s7_sniper', null).gameScope).toBe(false)
+    expect(carriedObjectAt(doc, 'A', 60.5)).toBe('skull')
+    // From the next frame the weapon is back in hand and its sight screen draws.
+    expect(carriedObjectAt(doc, 'A', 61)).toBeNull()
+    expect(aimHudAt(doc, 'A', 61, 'hinf_s7_sniper', null).gameScope).toBe(true)
   })
 })
 
