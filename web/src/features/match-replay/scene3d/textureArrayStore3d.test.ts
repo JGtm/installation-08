@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-import { TextureArrayStore, arrayKeyOf } from './textureArrayStore3d'
+import { TextureArrayStore, arrayKeyOf, roomAfterSettle, settledDepth } from './textureArrayStore3d'
 
 /** A decoded map: RGBA bytes, as a DataTexture holds them. */
 function decoded(w: number, h: number, setup: (t: THREE.DataTexture) => void = () => {}): THREE.DataTexture {
@@ -115,35 +115,43 @@ describe('TextureArrayStore', () => {
     expect(gl.texSubImage3D.mock.calls.map((c) => c[4])).toEqual([0, 1, 2, 3, 4])
   })
 
-  it('settle gives each array room for as many layers again and copies them; past it, a full array opens a new one and only that is copied', () => {
+  it('settle sizes each array to its layers and a quarter more and copies them; past it, a full array opens a small new one and only that is copied', () => {
+    expect([settledDepth(5), settledDepth(206), roomAfterSettle(9), roomAfterSettle(258)]).toEqual([9, 258, 4, 65])
     const store = new TextureArrayStore()
-    const textures = Array.from({ length: 13 }, () => decoded(8, 8))
+    const textures = Array.from({ length: 10 }, () => decoded(8, 8))
     for (const t of textures.slice(0, 5)) store.place(t)
     const group = store.place(textures[0])!.group
     expect(group.depth).toBe(8)
     const { renderer, gl } = fakeRenderer()
     store.settle(renderer)
-    expect(group.depth).toBe(16)
+    expect(group.depth).toBe(9)
     expect(gl.texSubImage3D.mock.calls.map((c) => c[4])).toEqual([0, 1, 2, 3, 4])
     const settled = group.uniform.value
     const dispose = vi.spyOn(settled, 'dispose')
-    for (const t of textures.slice(5, 12)) store.place(t)
+    for (const t of textures.slice(5, 9)) store.place(t)
     gl.texSubImage3D.mockClear()
     store.flush(renderer)
-    expect(gl.texSubImage3D.mock.calls.map((c) => c[4])).toEqual([5, 6, 7, 8, 9, 10, 11])
+    expect(gl.texSubImage3D.mock.calls.map((c) => c[4])).toEqual([5, 6, 7, 8])
     expect(group.uniform.value).toBe(settled)
     // Full: the next texture of the key opens a new array, the old one stays as it is.
-    for (const t of textures.slice(12)) store.place(t)
-    const extra = Array.from({ length: 4 }, () => decoded(8, 8))
-    for (const t of extra) store.place(t)
-    const opened = store.place(extra[3])!
+    const opened = store.place(textures[9])!
     expect(opened.group).not.toBe(group)
-    expect([opened.group.key, opened.group.depth, opened.layer]).toEqual([group.key, 32, 0])
+    expect([opened.group.key, opened.group.depth, opened.layer]).toEqual([group.key, 4, 0])
     expect(group.uniform.value).toBe(settled)
     expect(dispose).not.toHaveBeenCalled()
     gl.texSubImage3D.mockClear()
     store.flush(renderer)
-    expect(gl.texSubImage3D.mock.calls.map((c) => c[4])).toEqual([12, 13, 14, 15, 0])
+    expect(gl.texSubImage3D.mock.calls.map((c) => c[4])).toEqual([0])
+  })
+
+  it('settle shrinks an array that grew past its room during the load', () => {
+    const store = new TextureArrayStore()
+    const textures = Array.from({ length: 17 }, () => decoded(8, 8))
+    for (const t of textures) store.place(t)
+    const group = store.place(textures[0])!.group
+    expect(group.depth).toBe(32)
+    store.settle(fakeRenderer().renderer)
+    expect(group.depth).toBe(settledDepth(17))
   })
 
   it('flush copies only the layers not yet copied, generating levels for a mipmapped array; a no-op otherwise', () => {

@@ -34,6 +34,16 @@ export type ArrayTexture = THREE.DataArrayTexture | THREE.CompressedArrayTexture
 
 const FIRST_CAPACITY = 4
 
+/** settledDepth: an array's layers at the load's end, its held layers and a quarter more (at least FIRST_CAPACITY more). */
+export function settledDepth(held: number): number {
+  return held + Math.max(FIRST_CAPACITY, Math.ceil(held / 4))
+}
+
+/** roomAfterSettle: a new array opened after the load, when its key's array is full: a quarter of that one's layers. */
+export function roomAfterSettle(fullDepth: number): number {
+  return Math.max(FIRST_CAPACITY, Math.ceil(fullDepth / 4))
+}
+
 const MIPMAPPED = new Set<THREE.TextureFilter>([
   THREE.NearestMipmapNearestFilter, THREE.NearestMipmapLinearFilter, THREE.LinearMipmapNearestFilter, THREE.LinearMipmapLinearFilter,
 ])
@@ -149,7 +159,16 @@ export class ArrayGroup {
    * the new array and every layer is copied again at the next flush.
    */
   grow(capacity: number): void {
-    if (capacity <= this.capacity || this.members.length === 0) return
+    if (capacity <= this.capacity) return
+    this.resize(capacity)
+  }
+
+  /**
+   * resize reallocates the array to `capacity` layers, at least the ones it holds (`settle` may
+   * shrink one that grew past its room); every layer is copied again at the next flush.
+   */
+  resize(capacity: number): void {
+    if (capacity < this.members.length || capacity === this.capacity || this.members.length === 0) return
     this.capacity = capacity
     const old = this.uniform.value
     this.uniform.value = arrayTexture(this.members[0], this.capacity)
@@ -230,7 +249,7 @@ export class TextureArrayStore {
     if (known && known.group.key === key) return known
     let group = this.open.get(key)
     if (!group || (group.full && this.settled)) {
-      group = new ArrayGroup(this.groups.length, key, t, group ? group.depth * 2 : FIRST_CAPACITY)
+      group = new ArrayGroup(this.groups.length, key, t, group ? roomAfterSettle(group.depth) : FIRST_CAPACITY)
       this.groups.push(group)
       this.open.set(key, group)
     }
@@ -241,16 +260,17 @@ export class TextureArrayStore {
   }
 
   /**
-   * settle, at the end of the load (its warm-up, before ready): every array a key adds to grows to
-   * hold at least twice the layers it holds, the layers are copied (`flush`), and from then on a
-   * full array opens a new one (see the class). The room is for the weapons first held later in the
-   * film; one placed past it costs its own layers only.
+   * settle, at the end of the load (its warm-up, before ready): every array a key adds to is sized
+   * to the layers it holds and a quarter more (`settledDepth`), the layers are copied (`flush`), and
+   * from then on a full array opens a new one (see the class). The room is for the weapons first
+   * held later in the film; one placed past it costs its own layers only. The doubling this replaces
+   * left Live Fire's 256 x 256 array at 512 layers for 206 (rc.8, `theater.mjs heap gpu`,
+   * 2026-12-08): about 200 MB of empty layers across the arrays.
    */
   settle(renderer: THREE.WebGLRenderer): void {
     for (const g of this.open.values()) {
-      let capacity = g.depth
-      while (capacity < 2 * g.members.length) capacity *= 2
-      if (capacity > g.depth) { g.grow(capacity); this.pending = true }
+      const capacity = settledDepth(g.members.length)
+      if (capacity !== g.depth) { g.resize(capacity); this.pending = true }
     }
     this.settled = true
     this.flush(renderer)
