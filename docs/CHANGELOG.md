@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.5
+
+- A new timeline. It is a thick lane with one row per kind of mark you have on: kills as green
+  reticles, deaths as red X's, medals with the game's own art, grenade throws as grenades, and
+  every other kind with its own symbol. Each mark sits right on its moment; click it to jump
+  there. The lane darkens while the player is waiting to respawn. A ruler above it marks the
+  minutes, and the clock rides the playhead.
+- The plate left of the timeline names the followed player, with their team and K / D / A from
+  the scoreboard. Click it to follow someone else, from two team columns. The Marks and Finder
+  buttons sit above it.
+- In free camera the timeline shows the whole match: each team's kills on their own row in that
+  team's color, everyone's medals, and every other kind you have on.
+- Each team keeps one color whoever you follow. In a match you played, your team is your Friendly
+  UI color and the other team your Enemy color, as you saw it in game; in free camera, or a match
+  you were not in, the teams take your Observer Team 1 and Team 2 colors. All of them come from
+  your Halo settings.
+- The controls are one cleaner row above the timeline: camera and view modes on the left, the
+  big clock in the middle, speed, sound and the tool buttons on the right.
+- The viewer's header shows the map in big type with its mode, and the Hindsight wordmark sits
+  centered above the game. Back to the match library is the arrow at the top left.
+- The HUD always draws above the 3D name labels.
+- Ping markers scale with distance like the game's other markers, and the settings have a HUD
+  Marker Opacity slider for them.
+
 ## 0.2.4
 
 - Updates come straight from the same `hindsight.exe` the download link serves: the app checks
