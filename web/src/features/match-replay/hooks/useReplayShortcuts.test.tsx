@@ -2,7 +2,7 @@
 import { renderHook } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
-import { useReplayShortcuts, type ReplayShortcutHandlers } from './useReplayShortcuts'
+import { REPLAY_SHORTCUT_LIST, useReplayShortcuts, type ReplayShortcutHandlers } from './useReplayShortcuts'
 
 function handlers(overrides: Partial<ReplayShortcutHandlers> = {}): ReplayShortcutHandlers {
   return {
@@ -46,5 +46,23 @@ it('steps to the previous and next event with [ and ]', () => {
   press('[')
   press(']')
   expect(stepEvent.mock.calls).toEqual([[-1], [1]])
+  unmount()
+})
+it('lists every key the player listens to, generated from its table', () => {
+  const find = (does: string) => REPLAY_SHORTCUT_LIST.find((s) => s.does === does)?.keys
+  expect(find('Play / pause')).toEqual(['Space', 'K'])
+  expect(find('Back 10 seconds')).toEqual(['Left', 'J'])
+  expect(find('Orbit camera')).toEqual(['4'])
+  expect(find('Scoreboard')).toEqual(['Tab (hold)'])
+  // Each listed single key really does something: pressing it calls a handler.
+  const h = handlers({ setCameraMode: vi.fn(), toggleView: vi.fn(), stepEvent: vi.fn() })
+  const { unmount } = renderHook(() => useReplayShortcuts(h))
+  for (const entry of REPLAY_SHORTCUT_LIST) {
+    for (const label of entry.keys) {
+      if (label === 'Tab (hold)') continue
+      const key = label === 'Space' ? ' ' : label === 'Left' ? 'ArrowLeft' : label === 'Right' ? 'ArrowRight' : label.toLowerCase()
+      expect(press(key).defaultPrevented, `${label} (${entry.does})`).toBe(true)
+    }
+  }
   unmount()
 })

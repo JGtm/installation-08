@@ -16,6 +16,7 @@
  */
 import { useEffect, useRef, type RefObject } from 'react'
 
+import { REPLAY_SHORTCUT_LIST } from '../hooks/useReplayShortcuts'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { LayersSection, type ReplayLayerControls } from './ReplaySettingsLayers'
 import { Aids3dSection } from './ReplaySettingsAids3d'
@@ -58,6 +59,24 @@ function OverlaysSection({ scoreboard }: { scoreboard?: { on: boolean; toggle: (
         {scoreboard && <SettingsToggle label="Scoreboard" pressed={scoreboard.on} onToggle={scoreboard.toggle} />}
       </div>
     </section>
+  )
+}
+
+/** The keyboard shortcuts, listed from the table the player's keyboard reads
+ *  (`REPLAY_SHORTCUT_LIST`), folded under its title so it does not lengthen the drawer. */
+function ShortcutsSection() {
+  return (
+    <details className="space-y-1" data-testid="replay-shortcuts">
+      <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Keyboard shortcuts</summary>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+        {REPLAY_SHORTCUT_LIST.map((s) => (
+          <div key={s.does} className="contents">
+            <dt className="font-medium text-foreground">{s.keys.join(' / ')}</dt>
+            <dd className="text-muted-foreground">{s.does}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   )
 }
 
@@ -163,6 +182,7 @@ export function ReplaySettingsDrawer({ locale, onClose, show, toggle, triggerRef
         </div>
       </section>
       {sound.gameAudio && <GameAudioSection settings={sound.gameAudio} onChange={sound.setGameAudio} />}
+      <ShortcutsSection />
     </div>
   )
 }

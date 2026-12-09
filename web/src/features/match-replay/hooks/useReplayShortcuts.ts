@@ -157,6 +157,58 @@ const PLAYER_KEYS = new Map<string, PlayerKeyAction>([
   ['[', 'previousEvent'], [']', 'nextEvent'],
 ])
 
+/** What each player action does, in the words of the shortcut list (`REPLAY_SHORTCUT_LIST`). */
+const PLAYER_ACTION_LABEL: Record<PlayerKeyAction, string> = {
+  play: 'Play / pause',
+  back: 'Back 10 seconds',
+  forward: 'Forward 10 seconds',
+  previousFrame: 'Previous frame',
+  nextFrame: 'Next frame',
+  sound: 'Sound on / off',
+  restart: 'Restart',
+  fullscreen: 'Fullscreen',
+  view: 'Switch between the 3D view and the top-down view',
+  cameraFirst: 'First-person camera',
+  cameraThird: 'Third-person camera',
+  cameraFree: 'Free camera',
+  cameraOrbit: 'Orbit camera',
+  previousEvent: "Previous kill, death or medal of the selected player",
+  nextEvent: "Next kill, death or medal of the selected player",
+}
+
+/** How a key reads in the list: letters in capitals, the space bar and arrows by name. */
+function keyLabel(key: string): string {
+  if (key === ' ') return 'Space'
+  if (key === 'ArrowLeft') return 'Left'
+  if (key === 'ArrowRight') return 'Right'
+  return key.length === 1 ? key.toUpperCase() : key
+}
+
+/** One line of the shortcut list: the keys and what they do. */
+export interface ReplayShortcutEntry {
+  keys: string[]
+  does: string
+}
+
+/**
+ * THE SHORTCUT LIST the settings drawer shows, generated from `PLAYER_KEYS` (the table the
+ * listener reads), so a key added there shows up here. Tab is the scoreboard's own hold
+ * (`useScoreboardHold`), outside this table. The zoom and pan keys are left out: the match view
+ * does not pass `zoom`, so they do nothing there.
+ */
+export const REPLAY_SHORTCUT_LIST: readonly ReplayShortcutEntry[] = (() => {
+  const byAction = new Map<PlayerKeyAction, string[]>()
+  for (const [key, action] of PLAYER_KEYS) {
+    const label = keyLabel(key)
+    const keys = byAction.get(action) ?? []
+    if (!keys.includes(label)) keys.push(label)
+    byAction.set(action, keys)
+  }
+  const out: ReplayShortcutEntry[] = [...byAction].map(([action, keys]) => ({ keys, does: PLAYER_ACTION_LABEL[action] }))
+  out.push({ keys: ['Tab (hold)'], does: 'Scoreboard' })
+  return out
+})()
+
 /** The camera mode each camera key chooses. */
 const CAMERA_KEY_MODE: Partial<Record<PlayerKeyAction, CameraMode3d>> = { cameraFirst: 'fp', cameraThird: 'tp', cameraFree: 'free', cameraOrbit: 'orbit' }
 

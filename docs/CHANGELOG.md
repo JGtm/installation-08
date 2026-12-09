@@ -14,6 +14,8 @@
   restart Hindsight, instead of naming a developer command.
 - A match download that fails says why in plain words (not found, sign-in expired, service busy,
   no connection) instead of the server's raw error.
+- The viewer's settings panel lists the keyboard shortcuts, and the README table now has `4` for
+  the orbit camera.
 
 ## 0.2.1
 

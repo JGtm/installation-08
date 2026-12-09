@@ -85,7 +85,8 @@ Get-FileHash .\hindsight-<version>-windows-amd64.zip -Algorithm SHA256
 
 ## Watching a replay
 
-The player has a control bar and a timeline at the bottom; the keyboard covers the rest.
+The player has a control bar and a timeline at the bottom; the keyboard covers the rest. The
+same list is under **Keyboard shortcuts** at the bottom of the viewer's settings panel.
 
 | Key | Does |
 |---|---|
@@ -93,7 +94,7 @@ The player has a control bar and a timeline at the bottom; the keyboard covers t
 | Left / Right, or J / L | Back / forward 10 seconds |
 | `,` / `.` | Previous / next frame |
 | `[` / `]` | Previous / next kill, death or medal of the selected player |
-| 1 / 2 / 3 | First person / third person / free camera |
+| 1 / 2 / 3 / 4 | First person / third person / free / orbit camera |
 | V | Switch between the 3D view and the top-down view |
 | Tab (hold) | Scoreboard |
 | M | Sound on / off |
