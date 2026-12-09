@@ -17,6 +17,13 @@
 - The viewer's settings panel lists the keyboard shortcuts, and the README table now has `4` for
   the orbit camera.
 
+### Look
+
+- The Oddball skull carries the game's own effects: the flames, the shell glow over the cranium,
+  the starburst at its forehead ring, the blue cast it throws on nearby walls, and the full-screen
+  pulse while it is held. Weapons' idle effects (glows, flames, sparks) play at their own
+  attachment points and stop past their distance cutoff.
+
 ### Camera scripts
 
 - A camera script plays and exports only its shot, from its first key to its last, instead of

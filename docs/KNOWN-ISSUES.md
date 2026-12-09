@@ -33,6 +33,11 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - A stored match built before a recent fix may still show the old (incorrect) version of a
   map or variant; rebuilding it picks up the fix.
 
+## Oddball
+
+- The ball's marker draws on the skull itself (and over the carrier's own skull in first
+  person); in the game it floats above the ball and the carrier sees none.
+
 ## Sounds
 
 - Weapon reload sounds are extracted from your own game install and timed to each weapon's
