@@ -78,6 +78,20 @@ export class RigPaint3d {
    * runs once per model and is never reset by a player switch).
    */
   private readonly cloakCompiled = new WeakSet<THREE.Object3D>()
+  /**
+   * One baked-only copy per rig original (`bakedRigCopy`: the same for every player), made and
+   * linked when the rig loads (`prepareBaked`), kept for the session. A player switch puts these on
+   * while the new paint computes: before 2026-12-08 it restored the RAW loaded materials, whose
+   * programs no load ever built, and each linked inside a draw (5 late links switching players on
+   * Live Fire, rc.9; program keys ending `onBeforeCompile(){}`).
+   */
+  private readonly bakedShared = new Map<THREE.Material, THREE.Material>()
+  /**
+   * The previous player's painted copies, off the rigs but not yet disposed: the next player's
+   * copies take the same program keys, and disposing these first released those programs, so the
+   * next paint relinked them (about 20 on one switch). Disposed once no rig is painting.
+   */
+  private retired: THREE.Material[] = []
 
   constructor(source: SourcePaint) {
     this.source = source
@@ -122,11 +136,70 @@ export class RigPaint3d {
     if (rig) rig.stale = true
   }
 
-  /** The player changes (or the view is released): abandons an in-progress paint and restores materials. */
+  /**
+   * The player changes (or the view is released): abandons an in-progress paint and puts each rig
+   * part's baked-only copy on (`bakedShared`, linked at load; the original where it has none). The
+   * painted copies retire, disposed once no rig is painting (`retired`).
+   */
   changePlayer(): void {
     this.generation++
-    for (const rig of this.rigs.values()) this.remove(rig)
+    for (const rig of this.rigs.values()) this.retire(rig)
     this.rigs.clear()
+  }
+
+  /**
+   * prepareBaked makes `root`'s baked-only copies (one per original, shared by every player) and
+   * links them off the main thread, the rig's own materials back on after; resolves once linked,
+   * null when there is nothing to link (no baked light, or every copy already made). Called by the
+   * rig's load before the rig can show.
+   */
+  prepareBaked(root: THREE.Object3D): Promise<void> | null {
+    const baked = this.source.baked
+    if (!baked) return null
+    const before: [THREE.Mesh, THREE.Material | THREE.Material[]][] = []
+    let made = false
+    const shared = (m: THREE.Material) => {
+      const original = this.sourceMaterial(m)
+      if (!needsBakedCopy(original)) return m
+      let copy = this.bakedShared.get(original)
+      if (!copy) {
+        copy = bakedRigCopy(original, baked)
+        this.bakedShared.set(original, copy)
+        this.copies.set(copy, original)
+        made = true
+      }
+      return copy
+    }
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return
+      before.push([object, object.material])
+      object.material = Array.isArray(object.material) ? object.material.map(shared) : shared(object.material)
+    })
+    const linking = made ? compileLate(root) : null
+    for (const [object, material] of before) object.material = material
+    return linking
+  }
+
+  /** retire takes a rig's painted copies off (its baked-only copies on) and keeps them until no rig paints. */
+  private retire(rig: { root: THREE.Object3D; copies: Map<THREE.Material, THREE.Material>; applying?: object | null }): void {
+    rig.applying = null // a paint still linking never lands
+    const onSwitch = (m: THREE.Material) => {
+      const original = rig.copies.get(m) ?? this.sourceMaterial(m)
+      return this.bakedShared.get(original) ?? original
+    }
+    rig.root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return
+      object.material = Array.isArray(object.material) ? object.material.map(onSwitch) : onSwitch(object.material)
+    })
+    this.retired.push(...rig.copies.keys())
+    rig.copies.clear()
+  }
+
+  /** Disposes the retired copies once no rig is painting (the new copies then hold their programs). */
+  private disposeRetired(): void {
+    if (!this.retired.length || this.busy()) return
+    for (const copy of this.retired) { this.copies.delete(copy); copy.dispose() }
+    this.retired = []
   }
 
   /**
@@ -329,6 +402,7 @@ export class RigPaint3d {
         })
         if (!inUse) { this.copies.delete(old); rig.copies.delete(old); old.dispose() }
       }
+      this.disposeRetired()
     }
     // The painted materials are linked off the main thread (the warm-up ran before the paint)
     // BEFORE they go on: the rig keeps the materials it shows until then. Put on at once, the

@@ -220,9 +220,31 @@ describe('RigPaint3d', () => {
     expect(disposeB).not.toHaveBeenCalled()
     expect((b.root.children[0] as THREE.Mesh).material).toBe(copyB)
     paint.changePlayer()
-    expect(disposeB).toHaveBeenCalledOnce()
+    // Off the rigs (no baked light here, so the originals), but kept until the next paint lands:
+    // the next player's copies reuse their programs.
     expect((a.root.children[0] as THREE.Mesh).material).toBe(a.material)
     expect((b.root.children[0] as THREE.Mesh).material).toBe(b.material)
+    expect(disposeB).not.toHaveBeenCalled()
+    paint.refresh('b', b.root)
+    expect(disposeB).toHaveBeenCalledOnce()
+  })
+
+  it('a player change shows the baked-only copies linked at load, never the raw materials', () => {
+    const a = armRig()
+    const armory = armoryFor({} as Dress)
+    const baked = { apply: () => {} } as unknown as NonNullable<ConstructorParameters<typeof RigPaint3d>[0]['baked']>
+    const paint = new RigPaint3d({ armory: () => armory.armory, xuid: () => 'x1', weaponKeyFor: () => null, preparation: { coat: () => coatFor(a.material) } as unknown as RigPreparation3d, baked })
+    paint.prepareBaked(a.root)
+    expect((a.root.children[0] as THREE.Mesh).material).toBe(a.material) // the rig's own back on
+    paint.refresh('a', a.root)
+    const painted = (a.root.children[0] as THREE.Mesh).material as THREE.Material
+    paint.changePlayer()
+    const shown = (a.root.children[0] as THREE.Mesh).material as THREE.Material
+    expect(shown).not.toBe(a.material)
+    expect(shown).not.toBe(painted)
+    expect(paint.sourceMaterial(shown)).toBe(a.material)
+    paint.changePlayer() // again: the same shared copy, nothing new to link
+    expect((a.root.children[0] as THREE.Mesh).material).toBe(shown)
   })
 
   it('applies a prepared coat to a styled rig weapon and the arms', () => {

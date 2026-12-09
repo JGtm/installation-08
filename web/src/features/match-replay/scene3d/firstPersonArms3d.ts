@@ -1217,6 +1217,10 @@ export class FirstPersonArms3d {
         // (`show` finds no entry until then, as while it loads), with its sight parts and shells.
         const linking = linkLateRig(gltf.scene, this.warmed)
         if (linking) await linking
+        // Its baked-only copies (shared by every player), linked now: a player switch shows them
+        // while the new paint computes, never the raw materials (`RigPaint3d.prepareBaked`).
+        const bakedLinking = this.paint.prepareBaked(gltf.scene)
+        if (bakedLinking) await bakedLinking
         if (this.abort.signal.aborted) {
           this.detachSightParts(entry)
           this.release(gltf.scene)
