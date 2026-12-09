@@ -1826,7 +1826,12 @@ switch (cmd) {
     // picture only (a device-metrics override on this session, cleared before it ends), so a
     // narrow-window check never resizes Jordan's window.
     const size = /^(\d+)x(\d+)$/.exec(rest[1] ?? '')
-    if (size) await send('Emulation.setDeviceMetricsOverride', { width: Number(size[1]), height: Number(size[2]), deviceScaleFactor: 0, mobile: false })
+    if (size) {
+      await send('Emulation.setDeviceMetricsOverride', { width: Number(size[1]), height: Number(size[2]), deviceScaleFactor: 0, mobile: false })
+      // The 3D view re-lays out its buffers and HUD only after the size settles
+      // (settledResize3d RESIZE_SETTLE_MS, 150 ms): wait past it, or the HUD is the old layout's.
+      await new Promise((r) => setTimeout(r, 750))
+    }
     try {
       // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken.
       await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
