@@ -597,6 +597,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           onPickEvent={marks.reach}
           timeline={timeline}
           kills={kills}
+          medals={replayContext.medals}
           teamColorOfXuid={identity.colorOfXuid}
           sheet={scoreboardSheet}
           finderOn={finder.on}

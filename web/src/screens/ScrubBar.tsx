@@ -2,9 +2,9 @@
 /**
  * ScrubBar — the viewer's timeline: a ruler (minute labels, 10 s / 30 s / 60 s ticks, the gold
  * progress line) over a thick lane, one row per enabled mark kind (`timelineLane`), tinted with
- * the followed player's team color. A kill draws a tick and its weapon's icon, a medal a tick and
- * the medal art, a death the dark block of the player's respawn and its glyph, every other kind a
- * tick and its glyph (`markStyles`). The whole lane darkens across each of the player's deaths. A
+ * the followed player's team color. A kill draws a tick and its reticle (the weapon named in the
+ * hover text), a medal a tick and the medal art, a death the dark block of the player's respawn
+ * and its red X, every other kind a tick and its glyph (`markStyles`). The whole lane darkens across each of the player's deaths. A
  * white playhead runs down through ruler and lane, with the gold clock tab riding it.
  *
  * Click or drag anywhere on ruler or lane to seek (the pointer is captured, so a drag keeps
@@ -16,7 +16,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
-import { WeaponIcon } from '../components/ui/WeaponIcon'
 import { formatClock, frameToMs, framesPerSecond } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 import { markGlyphClass } from './markStyles'
@@ -56,18 +55,25 @@ function useBarWidth(barRef: React.RefObject<HTMLDivElement | null>): number {
   return width
 }
 
-/** What a mark draws after its tick: the weapon icon of a kill, the art of a medal (each event
- *  of a group, in a row), else its kind's glyph. */
-function MarkArt({ mark, icon }: { mark: ScrubMark; icon: number }) {
-  const first = mark.events[0]
-  if (mark.style === 'kill' && first.weapon) {
-    return <WeaponIcon imageUrl={first.weapon.url} tinted={first.weapon.tinted} label={first.weapon.label || 'Kill'} width={icon * 3} height={icon} className="bc-lane-art" />
-  }
+/** The art's sizes in px, from the row's height: medal art `row - 6` square (at most 28), a
+ *  glyph (the kill reticle, the death X, every other kind's shape) `row - 10` (at most 18):
+ *  22 px medals and 18 px glyphs in a 28 px row; the two-row lane's 42 px rows stop at the caps. */
+export function laneArtSizes(rowPx: number): { medal: number; glyph: number } {
+  const row = Math.floor(rowPx)
+  const fit = (v: number, max: number) => Math.min(max, Math.max(10, v))
+  return { medal: fit(row - 6, 28), glyph: fit(row - 10, 18) }
+}
+
+type ArtSizes = ReturnType<typeof laneArtSizes>
+
+/** What a mark draws after its tick: the art of a medal (each event of a group, in a row), else
+ *  its kind's glyph (a kill's reticle: the weapon is named in the hover text, not pictured). */
+function MarkArt({ mark, icon }: { mark: ScrubMark; icon: ArtSizes }) {
   if (mark.style === 'medal' && mark.events.some((e) => e.medalUrl)) {
     return (
       <>
         {mark.events.map((e, i) => (e.medalUrl
-          ? <img key={i} src={e.medalUrl} alt="" width={icon} height={icon} className="bc-lane-art" loading="lazy" decoding="async" />
+          ? <img key={i} src={e.medalUrl} alt="" width={icon.medal} height={icon.medal} className="bc-lane-art" loading="lazy" decoding="async" />
           : <i key={i} className={`bc-mark-glyph ${markGlyphClass('medal')}`} />))}
       </>
     )
@@ -75,7 +81,7 @@ function MarkArt({ mark, icon }: { mark: ScrubMark; icon: number }) {
   return <i className={`bc-mark-glyph ${markGlyphClass(mark.style)}`} />
 }
 
-function Mark({ mark, icon, onScrub, onPick }: { mark: ScrubMark; icon: number; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
+function Mark({ mark, icon, onScrub, onPick }: { mark: ScrubMark; icon: ArtSizes; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
   const death = mark.style === 'death'
   return (
     <button
@@ -141,7 +147,7 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], onScrub, o
   const ticks = useMemo(() => rulerTicks(durationMs), [durationMs])
   const height = laneHeight(Math.max(1, rows.length))
   const rowPx = height / Math.max(1, rows.length)
-  const icon = Math.max(10, Math.min(20, Math.floor(rowPx - 9)))
+  const icon = laneArtSizes(rowPx)
   const fraction = fractionAtFrame(frame, doc.frameCount)
   const pct = `${fraction * 100}%`
   const clock = formatClock(frameToMs(frame, doc))
@@ -158,7 +164,7 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], onScrub, o
       tabIndex={0}
       title="Click or drag to seek. Marks: the events the Marks filter checked; [ and ] step through them"
       className="bc-scrub"
-      style={{ '--bc-lane-h': `${height}px`, '--bc-lane-icon': `${icon}px` } as CSSProperties}
+      style={{ '--bc-lane-h': `${height}px`, '--bc-lane-glyph': `${icon.glyph}px` } as CSSProperties}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}

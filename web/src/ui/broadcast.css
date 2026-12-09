@@ -586,7 +586,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* The key column: one glyph per lane row, naming it. */
 .bc-tl-keys { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; background: #0d0a12; box-shadow: inset 0 0 0 1px var(--bc-team); }
 .bc-tl-keys > span { flex: 1; display: grid; place-items: center; min-height: 0; }
-.bc-tl-keys i.bc-mark-glyph { width: 10px; height: 10px; }
+.bc-tl-keys i.bc-mark-glyph { width: 14px; height: 14px; }
 /* The menus above the timeline (Marks, the follow picker), at its left edge. */
 .bc-tl .bc-marks-pop, .bc-tl-pop { position: absolute; left: 0; right: auto; bottom: calc(100% + 6px); z-index: 5; }
 .bc-tl .bc-marks-pop { width: 266px; }
@@ -639,7 +639,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   cursor: pointer; display: flex; align-items: center; gap: 3px; z-index: 1; color: #fff; }
 .bc-lane-mark-death { padding-left: 4px; }
 .bc-lane-tick { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: color-mix(in srgb, var(--bc-team, #3a3046) 50%, #fff); }
-.bc-scrub-mark i.bc-mark-glyph { flex: none; width: min(10px, var(--bc-lane-icon, 10px)); height: min(10px, var(--bc-lane-icon, 10px)); }
+.bc-scrub-mark i.bc-mark-glyph { flex: none; width: var(--bc-lane-glyph, 14px); height: var(--bc-lane-glyph, 14px); }
 .bc-scrub-mark .bc-lane-art { flex: none; display: block; }
 .bc-scrub-mark:hover .bc-lane-art, .bc-scrub-mark:hover i, .bc-scrub-mark:focus-visible i { filter: brightness(1.3); }
 .bc-scrub-mark:hover .bc-lane-tick { background: #fff; }
@@ -648,11 +648,20 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * (`<i>` inside a mark) and in the marks menu's rows (`.bc-marks-row i`, 10 px), so the rows
  * double as the legend. Shapes are pure CSS (clip-path, border-radius, borders); each rule is
  * grouped by shape below. */
-.bc-marks-row i.bc-mark-glyph { width: 10px; height: 10px; flex: none; }
+.bc-marks-row i.bc-mark-glyph { width: 12px; height: 12px; flex: none; }
 /* Bars: a plain rectangle, the width from its context. */
-.bc-mark-glyph-kill, .bc-mark-glyph-pickup, .bc-mark-glyph-score, .bc-mark-glyph-objective,
+.bc-mark-glyph-pickup, .bc-mark-glyph-score, .bc-mark-glyph-objective,
 .bc-mark-glyph-flagHome, .bc-mark-glyph-translocation, .bc-mark-glyph-ping { clip-path: inset(0 25% 0 25%); }
-.bc-mark-glyph-kill { background: var(--win); }
+/* A kill: a reticle (a ring with four ticks) in the win green, which reads on the dark
+ * team-tinted lane. Drawn with gradients so it scales with the element. */
+.bc-mark-glyph-kill { background:
+  linear-gradient(var(--win), var(--win)) 50% 0 / 2px 30% no-repeat,
+  linear-gradient(var(--win), var(--win)) 50% 100% / 2px 30% no-repeat,
+  linear-gradient(var(--win), var(--win)) 0 50% / 30% 2px no-repeat,
+  linear-gradient(var(--win), var(--win)) 100% 50% / 30% 2px no-repeat,
+  radial-gradient(circle closest-side, transparent calc(62% - 1.5px), var(--win) calc(62% - 1.5px), var(--win) calc(62% + 0.5px), transparent calc(62% + 1px)); }
+/* A death: a red X. */
+.bc-mark-glyph-death { background: var(--loss); clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%); }
 .bc-mark-glyph-pickup { background: #7ee0e6; }
 .bc-mark-glyph-score { background: #fff; }
 .bc-mark-glyph-objective { background: #b388ff; }
@@ -668,9 +677,8 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-mark-glyph-flagTaken { background: #40c4ff; }
 .bc-mark-glyph-knockback { background: #e599f7; }
 /* Upward triangles. */
-.bc-mark-glyph-death, .bc-mark-glyph-vehicleSpawn, .bc-mark-glyph-zoneCaptured,
+.bc-mark-glyph-vehicleSpawn, .bc-mark-glyph-zoneCaptured,
 .bc-mark-glyph-bombPickup { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-.bc-mark-glyph-death { background: var(--loss); }
 .bc-mark-glyph-vehicleSpawn { background: #ffd166; }
 .bc-mark-glyph-zoneCaptured { background: #69f0ae; }
 .bc-mark-glyph-bombPickup { background: #ffab91; }

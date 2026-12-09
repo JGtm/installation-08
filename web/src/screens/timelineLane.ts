@@ -13,7 +13,7 @@ import { clampUnit } from './scrubMath'
 /** The lane's height in px when it holds few rows (the mockup's 84 px). */
 export const LANE_MIN_HEIGHT_PX = 84
 /** The smallest row: past this many rows the lane grows instead of squeezing them. */
-export const LANE_MIN_ROW_PX = 14
+export const LANE_MIN_ROW_PX = 28
 /** A dead stretch never runs longer than this (a player who left, or a film that stops saying). */
 export const MAX_DEAD_MS = 30_000
 

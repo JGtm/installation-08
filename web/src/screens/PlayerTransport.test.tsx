@@ -331,6 +331,13 @@ it('the Marks menu lists the player kinds and the ledger kinds, each row carryin
   expect(utils.container.textContent).toContain('Marks jump to 2 s before their event')
 })
 
+it("the Marks menu counts the followed player's kills, deaths and medals", () => {
+  const { utils } = renderTransport({ timeline: stubTimeline(), viewpoint: 'A', kills: markKills, medals: markMedals })
+  fireEvent.click(screen.getByRole('button', { name: 'Marks' }))
+  const rows = [...utils.container.querySelectorAll('.bc-marks-pop .bc-marks-row')].slice(0, 3)
+  expect(rows.map((r) => r.textContent)).toEqual(['Kills1', 'Deaths1', 'Medals1'])
+})
+
 it('a checked kind with several types offers a type select, and toggling a row calls the timeline', () => {
   const toggleLedger = vi.fn()
   renderTransport({ timeline: stubTimeline({ toggleLedger }) })

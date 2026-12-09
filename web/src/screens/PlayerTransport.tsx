@@ -43,7 +43,7 @@ import type { ReplaySound } from '../features/match-replay/sound/useReplaySound'
 import { displayPlayerName } from '../lib/players/displayName'
 import { ScrubBar } from './ScrubBar'
 import { markGlyphClass } from './markStyles'
-import { MARK_LEAD_SECONDS, type PlayerEvent } from './scrubMarks'
+import { MARK_LEAD_SECONDS, type PlayerEvent, type ScrubMedal } from './scrubMarks'
 import { deadSpans, laneKinds } from './timelineLane'
 import type { PlayerMarkKind, TimelineMarks } from './useTimelineMarks'
 import {
@@ -83,6 +83,9 @@ export interface PlayerTransportProps {
   timeline?: TimelineMarks
   /** The match's kills (replay axis): the plate's kills and deaths, the lane's dead stretches. */
   kills?: readonly ReplayKill[]
+  /** The match's medals (replay axis), the same list the lane's medal marks come from: the
+   *  Marks menu's Medals count. */
+  medals?: readonly ScrubMedal[]
   /** A player's team color (the app's ally/enemy ink): the plate, the lane's tint, the picker. */
   teamColorOfXuid?: (xuid: string) => string | null
   /** The match sheet: it only names the teams (`campLabel`). */
@@ -319,7 +322,7 @@ function useMenu(): [Menu, (m: Menu) => void] {
 }
 
 export function PlayerTransport(props: PlayerTransportProps) {
-  const { doc, playing, speed, sound, viewpoint, timeline, kills, teamColorOfXuid, sheet } = props
+  const { doc, playing, speed, sound, viewpoint, timeline, kills, medals, teamColorOfXuid, sheet } = props
   const frame = useFrame(props.frameStore)
   const clock = formatClock(frameToMs(frame, doc))
   const total = formatClock(frameToMs(doc.frameCount - 1, doc))
@@ -356,7 +359,8 @@ export function PlayerTransport(props: PlayerTransportProps) {
   const followedName = viewpoint ? followedTeam?.players.find((p) => p.key === viewpoint)?.name ?? viewpoint : null
   const teamColor = viewpoint ? (teamColorOfXuid?.(viewpoint) || followedTeam?.color || NEUTRAL_TEAM) : NEUTRAL_TEAM
 
-  // The followed player's kills and deaths, and his dead stretches (death to his next life).
+  // The followed player's kills and deaths (the plate), and for the Marks menu his medals, each
+  // counted as `playerEvents` builds the lane's marks; and his dead stretches (death to next life).
   const counts = useMemo(() => {
     if (!viewpoint || !kills) return null
     let k = 0
@@ -367,6 +371,11 @@ export function PlayerTransport(props: PlayerTransportProps) {
     }
     return { kill: k, death: d }
   }, [kills, viewpoint])
+  const menuCounts = useMemo(() => {
+    if (!viewpoint) return undefined
+    const medal = medals ? medals.filter((m) => m.xuid === viewpoint).length : undefined
+    return { ...(counts ?? {}), ...(medal != null ? { medal } : {}) }
+  }, [counts, medals, viewpoint])
   const dead = useMemo(() => {
     if (!viewpoint || !kills) return []
     const player = players.find((p) => p.xuid === viewpoint)
@@ -503,7 +512,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
           onScrubbingChange={props.onScrubbingChange}
           onPickEvent={props.onPickEvent}
         />
-        {menu === 'marks' && timeline && <MarksPopup timeline={timeline} playerCounts={counts ?? undefined} />}
+        {menu === 'marks' && timeline && <MarksPopup timeline={timeline} playerCounts={menuCounts} />}
         {menu === 'pov' && (
           <PovPicker teams={teams} viewpoint={viewpoint} onPick={(key) => { props.onSetViewpoint(key); setMenu(null) }} />
         )}

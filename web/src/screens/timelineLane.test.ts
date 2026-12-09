@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { expect, it } from 'vitest'
-import { deadSpans, laneHeight, laneKinds, laneRows, LANE_MIN_HEIGHT_PX, MAX_DEAD_MS, rulerTicks } from './timelineLane'
+import { deadSpans, laneHeight, laneKinds, laneRows, LANE_MIN_HEIGHT_PX, LANE_MIN_ROW_PX, MAX_DEAD_MS, rulerTicks } from './timelineLane'
+import { laneArtSizes } from './ScrubBar'
 import type { PlayerEvent } from './scrubMarks'
 
 const ev = (kind: PlayerEvent['kind'], ms: number, ledgerKind?: string): PlayerEvent => ({ kind, ms, label: kind, ...(ledgerKind ? { ledgerKind } : {}) })
@@ -13,7 +14,14 @@ it('orders the rows player kinds first, then the match kinds in the marks table 
 
 it('keeps the lane 84 px until the rows would drop under the minimum row', () => {
   expect(laneHeight(3)).toBe(LANE_MIN_HEIGHT_PX)
-  expect(laneHeight(10)).toBeGreaterThan(LANE_MIN_HEIGHT_PX)
+  // Four kinds on (kills, deaths, medals, grenades): 28 px rows, not 21.
+  expect(laneHeight(4)).toBe(4 * LANE_MIN_ROW_PX)
+  expect(LANE_MIN_ROW_PX).toBe(28)
+})
+
+it('sizes the art from the row: 22 px medals, 18 px glyphs in a 28 px row', () => {
+  expect(laneArtSizes(28)).toEqual({ medal: 22, glyph: 18 })
+  expect(laneArtSizes(42)).toEqual({ medal: 28, glyph: 18 })
 })
 
 it('puts each event in its kind row', () => {
