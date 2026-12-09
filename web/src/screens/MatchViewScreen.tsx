@@ -475,9 +475,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         onPointerEnter={chrome.onScopeEnter}
         onPointerLeave={chrome.onScopeLeave}
       >
-        <button type="button" className="bc-player-backlink" onClick={onBack}>
-          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6"><path d="M20 12H5M11 5l-7 7 7 7" /></svg>
-          Matches
+        <button type="button" className="bc-player-backlink" onClick={onBack} aria-label="Back to matches" title="Back to matches">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6"><path d="M20 12H5M11 5l-7 7 7 7" /></svg>
         </button>
         <span className="bc-player-title">
           {mapName && <span className="bc-player-map">{mapName}</span>}

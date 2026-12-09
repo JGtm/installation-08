@@ -475,9 +475,9 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * centered on the window, then the date, the match ID and the notices at the right. */
 .bc-player-top { position: relative; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
   padding: 7px 16px 7px 8px; font-family: var(--display); font-stretch: 75%; container-type: inline-size; }
-.bc-player-backlink { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 0; background: none;
-  cursor: pointer; font-family: var(--display); font-stretch: 75%; font-size: 12px; font-weight: 600; letter-spacing: 0.16em;
-  text-transform: uppercase; color: var(--ink-faint); transition: color 120ms; }
+/* Back to the match library: an arrow only (its name is the label and tooltip). */
+.bc-player-backlink { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; background: none;
+  cursor: pointer; color: var(--ink-faint); transition: color 120ms; }
 .bc-player-backlink:hover, .bc-player-backlink:focus-visible { color: var(--ink); }
 .bc-player-title { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
 .bc-player-top .bc-player-map { font-size: 28px; line-height: 1; letter-spacing: 0.05em; white-space: nowrap; }
