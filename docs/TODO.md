@@ -164,6 +164,13 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   variant at load. A fresh open with shadows on has none.
 - Follow switch freeze: about 100 ms left (`buildTracks3d` inside the footstep rebuild, and a
   followed-slot sound pass of about 90 ms).
+- Footsteps now sound at the body's foot plants (`lifePhase3d`, `footstepPhase`, fix/footstep-timing):
+  the plant phases (left at the clips' sync, right half a cycle later) are INFERRED until the
+  locomotion loops' foot-event frames (set 000033ce, audit UNRESOLVED 4) are decoded; not heard yet.
+- Footstep whole build costs about 660 ms on a 4 MB arena film (Streets 5d148965, research test
+  `footstepDrift.research.test.ts`): every life's phase clock at the full rate. Move it off the
+  main thread or share the body's phases if it shows as a freeze when the sound turns on.
+- Footstep live scheduling (latency, seek, rate change in the page's sound player) not audited.
 
 ## After migration (owner's queue, in this order)
 

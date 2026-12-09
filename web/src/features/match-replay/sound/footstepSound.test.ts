@@ -13,13 +13,13 @@ import {
   footstepReplayEvents,
   footstepSoundEvents,
   footstepTimedEvents,
-  FIRST_STEP_FRACTION,
+  defaultClock,
   FOOTSTEP_GAIN_DB,
-  STEP_INTERVAL_MS,
   type FootstepInput,
   type FootstepTimedEvent,
 } from './footstepSound'
 import type { FootstepManifest } from './footstepManifest'
+import { phaseAt } from './footstepPhase'
 import { testReplayDoc } from '../test/testDoc'
 
 /** A manifest that has a single take per sound: enough to see WHICH sound the rules name. */
@@ -71,65 +71,93 @@ describe('footstepTimedEvents — cadence', () => {
   })
 })
 
-describe('footstepTimedEvents — the animation cadence', () => {
+describe('footstepTimedEvents — steps where the legs plant a foot', () => {
   const steps = (input: FootstepInput) => footstepTimedEvents(input).filter((e) => e.kind === 'step')
   const gaps = (times: number[]) => times.slice(1).map((t, i) => t - times[i])
+  // The GLB's strides (footstepPhase.ts): a step every half stride of ground.
+  const RUN_STRIDE = 1.5327
+  const SPRINT_STRIDE = 1.6319
+  const CROUCH_STRIDE = 0.6182
 
-  it('a straight 3 s run steps every 367 ms (22-frame run cycle, two steps)', () => {
-    const run = steps(horizontal(2.2, 150))
+  it('a run at the run clip\'s own speed steps every 367 ms (22-frame cycle, two plants)', () => {
+    const speed = RUN_STRIDE / (22 / 30)
+    const run = steps(horizontal(speed, 150))
     expect(run.every((e) => e.action === 'run')).toBe(true)
-    expect(run.length).toBeGreaterThanOrEqual(8)
-    for (const g of gaps(run.map((e) => e.timeMs))) expect(g).toBeCloseTo(366.67, 1)
-    expect(STEP_INTERVAL_MS.run).toBeCloseTo(366.67, 1)
+    expect(run.length).toBeGreaterThanOrEqual(7)
+    for (const g of gaps(run.map((e) => e.timeMs)).slice(1)) expect(g).toBeCloseTo(366.67, 0)
   })
 
-  it('a sprint (the film\'s sprint stance) steps every 283 ms (17-frame cycle)', () => {
+  it('the steps follow the ground, not the clock: a faster run steps more often, half a stride apart', () => {
+    for (const speed of [2.2, 2.6]) {
+      const run = steps(horizontal(speed, 200))
+      for (const g of gaps(run.map((e) => e.timeMs)).slice(1)) expect(g).toBeCloseTo(((RUN_STRIDE / 2) / speed) * 1000, 0)
+    }
+  })
+
+  it('a sprint (the film\'s sprint stance) steps every half sprint stride', () => {
     const input = { ...horizontal(2.9, 150), stances: [{ kind: 'sprint', t0: 0, t1: 150 }] }
     const sprint = steps(input)
     expect(sprint.every((e) => e.action === 'sprint')).toBe(true)
-    for (const g of gaps(sprint.map((e) => e.timeMs))) expect(g).toBeCloseTo(283.33, 1)
+    // Past the stance's 150 ms fade in, the sprint clip alone sets the stride.
+    for (const g of gaps(sprint.filter((e) => e.timeMs > 400).map((e) => e.timeMs))) expect(g).toBeCloseTo(((SPRINT_STRIDE / 2) / 2.9) * 1000, 0)
   })
 
-  it('a crouch walk (the crouch stance) plays the shuffle every 467 ms', () => {
-    const input = { ...horizontal(1.6, 150), stances: [{ kind: 'crouch', t0: 0, t1: 150 }] }
+  it('a crouch walk (the crouch stance) plays the shuffle every half crouch stride', () => {
+    const input = { ...horizontal(0.8, 200), stances: [{ kind: 'crouch', t0: 0, t1: 200 }] }
     const crouch = steps(input)
     expect(crouch.every((e) => e.action === 'shuffle')).toBe(true)
-    for (const g of gaps(crouch.map((e) => e.timeMs))) expect(g).toBeCloseTo(466.67, 1)
+    for (const g of gaps(crouch.filter((e) => e.timeMs > 400).map((e) => e.timeMs))) expect(g).toBeCloseTo(((CROUCH_STRIDE / 2) / 0.8) * 1000, 0)
   })
 
-  it('a start after a stop puts the first step well inside one interval', () => {
+  it('every step sits on a foot plant of the body\'s phase clock, alternating feet', () => {
+    const input = horizontal(2.2, 150)
+    const clock = defaultClock(input)
+    const run = steps(input)
+    run.forEach((e, i) => {
+      const phase = phaseAt(clock, e.timeMs / FRAME_MS)
+      expect(phase * 2).toBeCloseTo(Math.round(phase * 2), 4)
+      if (i > 0) expect(Math.round(phase * 2) - Math.round(phaseAt(clock, run[i - 1].timeMs / FRAME_MS) * 2)).toBe(1)
+    })
+  })
+
+  it('a start after a stop: the legs stand on the left foot, the right foot plants first', () => {
     // Still for 1 s (50 frames), then a run.
     const step = 2.2 * (FRAME_MS / 1000)
     const points = Array.from({ length: 151 }, (_, i) => ({ t: i, x: Math.max(0, i - 50) * step, y: 0 }))
-    const first = steps({ points, stances: [], frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })[0]
-    const startMs = 50 * FRAME_MS
-    expect(first.timeMs - startMs).toBeGreaterThan(0)
-    expect(first.timeMs - startMs).toBeLessThan(STEP_INTERVAL_MS.run / 2)
+    const input = { points, stances: [], frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' }
+    const first = steps(input)[0]
+    expect(first.timeMs).toBeGreaterThan(50 * FRAME_MS)
+    expect(phaseAt(defaultClock(input), first.timeMs / FRAME_MS)).toBeCloseTo(0.5, 4)
   })
 
-  it('the first step after a landing comes promptly, not a whole interval late', () => {
+  it('a jump keeps the legs\' phase: the steps after the landing stay on its plants, none in the air', () => {
     const step = 2.2 * (FRAME_MS / 1000)
     const points = Array.from({ length: 101 }, (_, i) => ({ t: i, x: i * step, y: 0, z: i >= 20 && i <= 40 ? Math.sin(((i - 20) / 20) * Math.PI) : 0 }))
-    const events = footstepTimedEvents({ points, stances: [{ kind: 'jumpDerived', t0: 20, t1: 40 }], frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' })
-    const landMs = events.find((e) => e.kind === 'land')!.timeMs
-    const after = events.filter((e) => e.kind === 'step' && e.timeMs > landMs - FRAME_MS)[0]
-    // The first foot falls a quarter interval after the last airborne frame.
-    expect(after.timeMs - (landMs - FRAME_MS)).toBeCloseTo(FIRST_STEP_FRACTION * STEP_INTERVAL_MS.run, 6)
-    expect(after.timeMs - landMs).toBeLessThan(STEP_INTERVAL_MS.run / 2)
+    const input = { points, stances: [{ kind: 'jumpDerived', t0: 20, t1: 40 }], frameIntervalMs: FRAME_MS, xuid: 'P', surface: 'default' }
+    const clock = defaultClock(input)
+    const all = steps(input)
+    expect(all.filter((e) => e.timeMs > 20 * FRAME_MS && e.timeMs <= 40 * FRAME_MS)).toHaveLength(0)
+    const after = all.filter((e) => e.timeMs > 40 * FRAME_MS)
+    expect(after.length).toBeGreaterThan(0)
+    for (const e of after) {
+      const phase = phaseAt(clock, e.timeMs / FRAME_MS)
+      expect(phase * 2).toBeCloseTo(Math.round(phase * 2), 4)
+    }
+  })
+
+  it('a clamber plays no step', () => {
+    const input = { ...horizontal(2.2, 100), stances: [{ kind: 'clamber', t0: 0, t1: 100 }] }
+    expect(steps(input)).toHaveLength(0)
   })
 
   it('a seek into the middle of a run hears the same steps as playing from the start', () => {
     // The steps are one pure timeline of the whole film: a seek to 1.5 s reads the same events
-    // the play from 0 reaches there, on the same 367 ms grid.
+    // the play from 0 reaches there.
     const fromStart = steps(horizontal(2.2, 150))
     const seekMs = 1500
     const afterSeek = steps(horizontal(2.2, 150)).filter((e) => e.timeMs >= seekMs)
+    expect(afterSeek.length).toBeGreaterThan(0)
     expect(afterSeek.map((e) => e.timeMs)).toEqual(fromStart.filter((e) => e.timeMs >= seekMs).map((e) => e.timeMs))
-    const anchor = fromStart[0].timeMs
-    for (const e of afterSeek) {
-      const n = (e.timeMs - anchor) / STEP_INTERVAL_MS.run
-      expect(n).toBeCloseTo(Math.round(n), 6)
-    }
   })
 })
 

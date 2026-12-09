@@ -16,15 +16,14 @@ import { msToFrames } from '@/lib/replay/replayLogic'
 import { familyOf } from '../layers/shotEffects'
 import { carriedObjectAt } from '../model/weaponInHand'
 import type { ReplayKill } from '../model/killFeedLogic'
-import { covers } from '../model/replaySpans'
 import type { ActionContext } from './actionScene3d'
-import { actionsBySlot, fallsOf, reloadsBySlot, jumpFromAction } from './filmActions3d'
+import { actionsBySlot, fallsOf, reloadsBySlot } from './filmActions3d'
+import { lifePhases, motionStancesBySlot, NO_STANCES } from './lifePhase3d'
 import { spartanClipsOf, type SpartanClips } from './clips3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import {
   IDLE_BELOW,
   MOVE_FULL,
-  mixStride,
   selectClips,
   smoothstep,
   type MotionActionKind,
@@ -40,25 +39,15 @@ import { dodgeShots, firstPersonUses, type DodgeShot, type UseShot } from './equ
 import { fallKindOf } from './fall3d'
 import { bracketAt, gaitAt, headingAt, smoothAt, type Bracket, type Gait } from './gait3d'
 import { heldWeaponAt, type HeldWeapon3d } from './heldWeapon3d'
-import { filmPosture } from './posturesFilm3d'
 import { thrusterBursts } from './thruster3d_logic'
 import type { LifeView } from './tracks3d'
 import { CARRIED_OBJECT_CLASS, DEFAULT_WEAPON_CLASS, weaponClassOfKey, type WeaponClass } from './weaponClass3d'
 import { weaponModelKey } from './weaponModels3d'
 
-const STANCE_KINDS: Readonly<Record<string, keyof MotionStances>> = {
-  crouch: 'crouch',
-  sprint: 'sprint',
-  slide: 'slide',
-  clamber: 'clamber',
-  jumpDerived: 'jump',
-}
-const NO_SPANS: readonly Span[] = []
 const NO_FRAMES: readonly number[] = []
 const NO_SWAPS: readonly WeaponSwap[] = []
 const NO_DODGES: readonly DodgeShot[] = []
 const NO_USES: readonly UseShot[] = []
-const NO_STANCES: MotionStances = { crouch: NO_SPANS, sprint: NO_SPANS, slide: NO_SPANS, clamber: NO_SPANS, jump: NO_SPANS }
 
 export class Motion3d {
   private readonly ctx: ActionContext
@@ -90,32 +79,12 @@ export class Motion3d {
   constructor(ctx: ActionContext, held: (slot: number, frame: number) => HeldWeapon3d | null) {
     this.ctx = ctx
     this.held = held
-    for (const s of ctx.doc.stances) {
-      const kind = STANCE_KINDS[s.kind]
-      if (!kind) continue
-      let byKind = this.stances.get(s.slot)
-      if (!byKind) {
-        byKind = { crouch: [], sprint: [], slide: [], clamber: [], jump: [] }
-        this.stances.set(s.slot, byKind)
-      }
-      ;(byKind[kind] as Span[]).push(filmPosture(s, ctx.doc))
-    }
+    // The body's stances, shared with the footstep sounds (`lifePhase3d`).
+    for (const [slot, byKind] of motionStancesBySlot(ctx.doc, ctx.tracks)) this.stances.set(slot, byKind)
     const reloads = reloadsBySlot(ctx.doc)
     this.reloadStarts = reloads.starts
     this.reloadCuts = reloads.cuts
     this.coups = actionsBySlot(ctx.doc, 'melee')
-    for (const [slot, starts] of actionsBySlot(ctx.doc, 'jump')) {
-      let postures = this.stances.get(slot)
-      if (!postures) {
-        postures = { crouch: [], sprint: [], slide: [], clamber: [], jump: [] }
-        this.stances.set(slot, postures)
-      }
-      for (const start of starts) {
-        if (postures.jump.some((j) => covers({ t0: j.t0, t1: j.t1 + 1 }, start))) continue
-        ;(postures.jump as Span[]).push(jumpFromAction(ctx.doc, ctx.tracks, slot, start))
-      }
-    }
-    for (const byKind of this.stances.values()) for (const list of Object.values(byKind)) (list as Span[]).sort((a, b) => a.t0 - b.t0)
     for (const g of ctx.doc.grenades) this.grenades.set(g.slot, [...(this.grenades.get(g.slot) ?? []), g.t])
     for (const list of this.grenades.values()) list.sort((a, b) => a - b)
   }
@@ -254,26 +223,13 @@ export class Motion3d {
   /**
    * phaseOf: the locomotion phase (cycles) at each point of the life: each step's distance
    * divided by that point's blend's stride (rifle class: strides don't change from one class to
-   * another). Computed once per life.
+   * another). Computed once per life, by the function the footstep sounds read
+   * (`lifePhase3d.lifePhases`), so a step sounds where a foot plants.
    */
   private phaseOf(life: LifeView, fps: number, clips: SpartanClips): Float64Array {
     const known = this.phases.get(life)
     if (known) return known
-    const out = new Float64Array(life.pts.length)
-    const fallback = clips.get('combat:rifle:locomote_run_front')?.stride ?? 1
-    const g: Gait = { speed: 0, heading: 0, distance: 0 }
-    const q: MotionInput = { frame: 0, fps, weapon: DEFAULT_WEAPON_CLASS, gait: null, stances: this.stances.get(life.slot) ?? NO_STANCES, events: { melee: NO_FRAMES, grenade: NO_FRAMES, reload: NO_FRAMES, swaps: NO_SWAPS } }
-    const motion: MotionGait = { speed: 0, rel: 0, phase: 0 }
-    for (let k = 1; k < life.pts.length; k++) {
-      const p = life.pts[k]
-      gaitAt(life.pts, life.dist, p.t, fps, g)
-      motion.speed = g.speed
-      motion.rel = g.heading - p.h
-      q.frame = p.t
-      q.gait = motion
-      const stride = mixStride(selectClips(q, clips, this.scratch)) || fallback
-      out[k] = out[k - 1] + (life.dist[k] - life.dist[k - 1]) / stride
-    }
+    const out = lifePhases(life, fps, clips, this.stances.get(life.slot) ?? NO_STANCES, this.scratch)
     this.phases.set(life, out)
     return out
   }
