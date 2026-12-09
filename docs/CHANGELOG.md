@@ -30,6 +30,9 @@
 - "Shot from event" in the camera panel turns the kill or medal nearest the playhead into a ready
   6 s shot: a sweep around the player from 3 s before to 3 s after, kept in front of walls, in
   its own script named after the event, and plays it.
+- The camera panel is laid out for a short shot: an empty panel leads with Shot from event (or a
+  named script by hand), an open script shows its shot, key count and Play first, key rows take
+  two lines, and pace, player segments, holds and the orbit's event shot sit under Advanced.
 
 ## 0.2.1
 

@@ -428,6 +428,15 @@ view selector at the top left.
   fields, Go to (seeks to the key's frame through the page's scrub path, `onScrub`, and pauses),
   Set from camera (recaptures this key's pose), and Delete.
 - Unsaved edits are marked on the Save button. Leaving the match with unsaved edits asks once.
+- **Layout (2026-12-09, `camera-scripts-audit.md` items 2 and 5)**: with no script open the panel
+  leads with **Shot from event** (the kill or medal nearest the playhead, within 15 s of the
+  ledger, framed by `frameEvent` and written as the `eventShot` sweep from 3 s before to 3 s after,
+  in its own script named after the event, then played), then the name field (empty takes the
+  suggested `shot-1m36`; typed text is slugged; a refused name stays in the field). With a script
+  open: the script row (picker, New, Save, Delete), the shot line ("Shot 1:36 to 1:47, 11 s · 4
+  keys"), Play, Stop and Shot from event; then Capture, the compact key rows, and an
+  **Advanced** fold with Pace, the orbit's Event shot, player segments and holds (open while the
+  script uses any of them).
 
 ## Format version 2: player segments
 
