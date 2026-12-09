@@ -41,6 +41,27 @@ describe('HudLightPass', () => {
     pass.dispose()
   })
 
+  it('makes a new texture when a canvas changes size (three keeps a texture\'s first storage: a resized canvas drew as a scaled ghost)', () => {
+    const pass = new HudLightPass()
+    try {
+      const uniforms = (pass as unknown as { uniforms: Record<string, THREE.IUniform> }).uniforms
+      const light = document.createElement('canvas'), cover = document.createElement('canvas')
+      light.width = cover.width = 1600; light.height = cover.height = 900
+      pass.set('shield', light, [0, 0, 1, 1], 1, cover)
+      const first = uniforms.tLight3.value, firstCover = uniforms.tCover3.value
+      pass.set('shield', light, [0, 0, 1, 1], 1, cover)
+      expect(uniforms.tLight3.value).toBe(first)
+      expect(uniforms.tCover3.value).toBe(firstCover)
+      light.width = cover.width = 1120; light.height = cover.height = 630
+      pass.set('shield', light, [0, 0, 1, 1], 1, cover)
+      expect(uniforms.tLight3.value).not.toBe(first)
+      expect(uniforms.tCover3.value).not.toBe(firstCover)
+      expect((uniforms.tLight3.value as THREE.CanvasTexture).image).toBe(light)
+    } finally {
+      pass.dispose()
+    }
+  })
+
   it("composites a GPU-made surface (linear P, coverage A) as scene x (1 - A g) + P g, in the one program", () => {
     for (let i = 0; i < HUD_LIGHT_SOURCES.length; i++) expect(HUD_LIGHT_FRAGMENT).toContain(`if (uSurface${i} > 0.5) s = surfaceOf(s, tLight${i}`)
     expect(HUD_LIGHT_FRAGMENT).toContain('return s * (1.0 - clamp(p.a * gain, 0.0, 1.0)) + max(p.rgb, vec3(0.0)) * gain;')

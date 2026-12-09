@@ -118,6 +118,8 @@ export class HudLightPass extends Pass {
   private readonly black = blackTexture()
   private readonly textures: (THREE.CanvasTexture | null)[] = new Array(SLOTS).fill(null)
   private readonly covers: (THREE.CanvasTexture | null)[] = new Array(SLOTS).fill(null)
+  /** The canvas size each texture's storage was made at (`canvasTexture`). */
+  private readonly sizes = new WeakMap<object, readonly [number, number]>()
   /** Each slot's GPU-made surface (`setSurface`), owned by its painter (not disposed here). */
   private readonly surfaces: (THREE.Texture | null)[] = new Array(SLOTS).fill(null)
   private readonly quad: FullScreenQuad
@@ -193,10 +195,18 @@ export class HudLightPass extends Pass {
     this.uniforms[`uGain${i}`].value = gain
   }
 
-  /** canvasTexture: slot `i`'s texture of `canvas` in `list`, made once per canvas and marked for upload. */
+  /**
+   * canvasTexture: slot `i`'s texture of `canvas` in `list`, made once per canvas AND size and marked
+   * for upload. three (0.170) allocates a texture's storage once (`texStorage2D`, immutable) and later
+   * uploads go to its corner (`texSubImage2D` at 0, 0): a canvas resized after its first upload landed
+   * as a scaled copy in the bottom-left of the old storage, over the old picture's leftover pixels
+   * (two shield bars after the 16:9 box changed size, 0.2.1-rc.4); a larger canvas did not upload at
+   * all. A new size therefore gets a new texture.
+   */
   private canvasTexture(list: (THREE.CanvasTexture | null)[], i: number, canvas: HTMLCanvasElement): THREE.CanvasTexture {
     let tex = list[i]
-    if (!tex || tex.image !== canvas) {
+    const sized = tex ? this.sizes.get(tex) : undefined
+    if (!tex || tex.image !== canvas || !sized || sized[0] !== canvas.width || sized[1] !== canvas.height) {
       tex?.dispose()
       tex = new THREE.CanvasTexture(canvas)
       // The canvas keeps its pixels premultiplied: taken as they are (a light pixel is srgb(L) already).
@@ -206,6 +216,7 @@ export class HudLightPass extends Pass {
       tex.minFilter = THREE.LinearFilter
       tex.magFilter = THREE.LinearFilter
       list[i] = tex
+      this.sizes.set(tex, [canvas.width, canvas.height])
     }
     tex.needsUpdate = true
     return tex
