@@ -84,9 +84,17 @@ are in [PARITY.md](PARITY.md).
   the curtain: the King of the Hill objective navpoint at 0:22.7 (0.31 and 0.49 s in 2 of 3 launches,
   `ObjectiveOutline/Fill-neutral.png` fetched at that moment, `ObjectiveNavpoints3dLayer`), and the
   first enemy pings at 0:32 (1.5 s, `PingEnemy-fill/inner.png`, `PingMarkers3dLayer`; also 0.6 to
-  1.1 s at 0:31 to 0:37 on new divs and spans). Next: each marker layer draws one sample of each
-  state it can show (objective neutral/friendly/enemy with its glyphs, each ping kind) under the
-  pre-game page during the load, then removes it, as `warmSightScreens` does for the sights.
+  1.1 s at 0:31 to 0:37 on new divs and spans). Tried and not merged (local branch
+  `wip/hud-marker-warm`, 0855dca4): the objective and ping layers hand the warm-up one sample of
+  every look (`hudWarmSamples`), laid on a stage just under the pre-game page until ready
+  (`hudWarmStage3d`). 0.2.2-dev.4, 4 fresh launches: 0:23 froze 0.28, 1.5, none and 0.28 s (dev.3:
+  0.31, 0.49, none), 0:32/0:33 0.68, 0.28, none; no gain shown, and one launch froze 1.0 s at 0:21
+  again (3 new spans, the rAF blocked, GPU 8%; dev.3 had none at 0:21 in 3). Traced, the 0:23 one
+  (283 ms) is a 277 ms `SkiaOutputSurfaceImplOnGpu::SwapBuffers` with the GPU at 97%: real GPU work
+  finishing a frame, not a page pipeline being built, so a look sample does not reach it. These
+  remaining freezes are 0.3 to 1.5 s and vary launch to launch; the next step needs a trace that
+  catches the 1.5 s, GPU-idle kind (it started too late in each run here: begin it before the open
+  and keep it under about 30 s, or the file passes 600 MB).
 
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
