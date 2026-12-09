@@ -27,6 +27,25 @@ are in [PARITY.md](PARITY.md).
   film's own swap (a Live Fire film, the carrier: weaponChange "dropped" k=1 and drawnWeapons d=0
   at 1470, carry to 1483, zoom from 1478), so the skull stays in hand and the Bandit's scope is
   held back for 0.4 s; decide whether a carry ends at the object's drop from the hand.
+- Memory (0.2.1, Live Fire High on defaults). rc.7 steady: renderer about 5 GB private, GPU
+  process 8.4 GB private (6.0 GB dedicated, 1.4 GB shared GPU memory). Closing a match frees its
+  GPU memory before the next upload (dedicated 6.0 to 2.05 GB within 10 s); a reopen peaks at
+  6.1 GB dedicated of 16, working set 10.6 GB. Texture levels: 251 MB unique still on the CPU
+  (`theater.mjs heap textures`); dropping them after upload saved nothing measurable and was not
+  kept. Geometry: 1.44 GB on the CPU (`theater.mjs heap geometry`): 441 MB kept for rays (BVH),
+  about 245 MB of index arrays only drawn (merged map, shadow meshes, back faces, rebuilt each
+  open), 292 MB in geometries no mesh holds (owner not yet named). Next: release the drawn-only
+  indexes after upload, name the meshless geometries.
+- After a GPU-relaunch resume, a 4.7 s freeze while shown with first-person paint steps in it
+  (rc.6): likely the resume restoring the followed player after ready. A restored follow must
+  paint under LoadGate like a normal open.
+- A forced context loss through WEBGL_lose_context never restores, so its cover ends on the
+  Ctrl+R message; only a real GPU-process restart tests the host relaunch path.
+- Shadows switched on mid-match: the shadow-depth programs of weapon charms and grenade
+  pedestals link inside a draw (rc.3, Live Fire: 556 ms and 143 ms). Compile their shadow-depth
+  variant at load. A fresh open with shadows on has none.
+- Follow switch freeze: about 100 ms left (`buildTracks3d` inside the footstep rebuild, and a
+  followed-slot sound pass of about 90 ms).
 
 ## After migration (owner's queue, in this order)
 
