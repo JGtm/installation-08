@@ -77,6 +77,9 @@ const (
 	effePartOffType       = 0x30
 	effePartOffRadiusMod  = 0x60
 	effePartOffOffset     = 0x68
+	// effePartOffOrientation: the part's "relative orientation" (yaw, pitch, roll, radians; Z-15
+	// effe.xml, libtool tag bfcde6cd: the Oddball spark part reads (0, pi/2, 0)). LOCAL-CHANGE (onyx).
+	effePartOffOrientation = 0x74
 	effePartOffScalesA    = 0x80
 	effePartOffScalesB    = 0x84
 	effeSystemSize        = 0x78
@@ -264,7 +267,10 @@ type EffectPart struct {
 	Flags             int
 	RadiusModifier    [2]float32
 	Offset            [3]float32
-	ScalesA, ScalesB  uint32
+	// Orientation is the part's relative orientation (+0x74: yaw, pitch, roll, radians, Halo's object
+	// convention). LOCAL-CHANGE (onyx).
+	Orientation      [3]float32
+	ScalesA, ScalesB uint32
 }
 
 // ParticleEffect is what the reader takes of an effect: its first level of detail.
@@ -375,6 +381,7 @@ func (out *ParticleEffect) readEvent(n *tagNavigator, evBlock, e int, ev []byte)
 				Location: location, SecondaryLocation: secondary, CameraMode: int(parts[rec+effePartOffCamera]), Flags: int(u16(parts, rec+effePartOffFlags)),
 				RadiusModifier: [2]float32{f(effePartOffRadiusMod), f(effePartOffRadiusMod + 4)},
 				Offset:         [3]float32{f(effePartOffOffset), f(effePartOffOffset + 4), f(effePartOffOffset + 8)},
+				Orientation:    [3]float32{f(effePartOffOrientation), f(effePartOffOrientation + 4), f(effePartOffOrientation + 8)},
 				ScalesA:        uint32(u32(parts, rec+effePartOffScalesA)), ScalesB: uint32(u32(parts, rec+effePartOffScalesB))})
 		}
 	}

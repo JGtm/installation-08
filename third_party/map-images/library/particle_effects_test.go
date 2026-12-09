@@ -113,6 +113,7 @@ func synthEffect() []byte {
 	putF32(part, effePartOffRadiusMod, 1)
 	putF32(part, effePartOffRadiusMod+4, 2)
 	putF32(part, effePartOffOffset, 0.5)
+	putF32(part, effePartOffOrientation+4, 1.5707964) // LOCAL-CHANGE (onyx): the part's relative orientation (pitch)
 	binary.LittleEndian.PutUint32(part[effePartOffScalesA:], 32)
 	binary.LittleEndian.PutUint32(part[effePartOffScalesB:], 64)
 	sys := make([]byte, 2*effeSystemSize)
@@ -177,7 +178,7 @@ func TestReadParticleEffect(t *testing.T) {
 	if e.DeathDelay != 0.5 || e.CameraRange != [2]float32{1, 120} || e.LodFlags != LodEventsParallel || len(e.Locations) != 2 {
 		t.Errorf("effect %+v", e)
 	}
-	if len(e.Parts) != 1 || e.Parts[0] != (EffectPart{Event: 0, ID: 0x22222222, Group: "gldf", Duration: [2]float32{1, 1}, Location: 0xaaaa0002, SecondaryLocation: 0xaaaa0001, CameraMode: 2, Flags: 2, RadiusModifier: [2]float32{1, 2}, Offset: [3]float32{0.5, 0, 0}, ScalesA: 32, ScalesB: 64}) {
+	if len(e.Parts) != 1 || e.Parts[0] != (EffectPart{Event: 0, ID: 0x22222222, Group: "gldf", Duration: [2]float32{1, 1}, Location: 0xaaaa0002, SecondaryLocation: 0xaaaa0001, CameraMode: 2, Flags: 2, RadiusModifier: [2]float32{1, 2}, Offset: [3]float32{0.5, 0, 0}, Orientation: [3]float32{0, 1.5707964, 0}, ScalesA: 32, ScalesB: 64}) {
 		t.Errorf("parts %+v", e.Parts)
 	}
 	if len(e.Systems) != 1 || len(e.Skipped) != 1 || !strings.Contains(e.Skipped[0], "location 5") {

@@ -40,11 +40,11 @@ import { IndexField, type FetchJson } from './indexField3d'
 import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objectiveEffects3dModel'
 import type { PlacedObjective } from './objectives3d'
 import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonReload3d'
-import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
+import { emitterFrame, emitterTurn, haloEulerQuaternion, type EmitterTurn } from './levelEffects3d'
 import { equipFxAt, type EquipFx } from './equip3d'
 import { equipmentUseEffectsOn } from './equipmentFx3d'
 import { EffectFiles, meshAxisRule, ParticlePools } from './particleDraw3d'
-import { GeneratorPools, genSeed } from './particleGenerators3d'
+import { GeneratorPools, genSeed, type GeneratorEntry } from './particleGenerators3d'
 import { LevelLensFlares3d, particleCastOccluded } from './levelLensFlares3d'
 import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
 import { lightAge, lightAt, lightSeed } from './shotLights3d'
@@ -169,10 +169,33 @@ const ROOT_INV = new THREE.Matrix4()
 const MARKER = new THREE.Matrix4()
 const MARKER_Q = new THREE.Quaternion()
 const AT = new THREE.Vector3()
-const MARKER_SCALE = new THREE.Vector3()
-const UP_X = new THREE.Vector3(1, 0, 0)
-const UP_Y = new THREE.Vector3(0, 1, 0)
+const PART = new THREE.Matrix4()
 const EMITTER = new THREE.Matrix4()
+
+/** Per part orientation triple, its rotation (`partFrame`), made once. */
+const PART_TURNS = new WeakMap<readonly number[], THREE.Matrix4>()
+
+/**
+ * partFrame moves and turns `anchor` (a generator's location frame) by its part's relative offset
+ * and orientation (`GeneratorEntry.partOffset`, `partOrientation`): location x T(offset) x
+ * R(orientation), the orientation in Halo's object convention (`haloEulerQuaternion`). The compose
+ * order is INFERRED as for an emitter's relative direction (`emitterFrame`); the part-to-location
+ * compose in the effect creation 0x1404e0128 is not decoded. Returns `anchor`.
+ */
+export function partFrame(gen: GeneratorEntry, anchor: THREE.Matrix4): THREE.Matrix4 {
+  const off = gen.partOffset
+  const rot = gen.partOrientation
+  if (!off && !rot) return anchor
+  if (rot) {
+    let turn = PART_TURNS.get(rot)
+    if (!turn) PART_TURNS.set(rot, (turn = new THREE.Matrix4().makeRotationFromQuaternion(haloEulerQuaternion(rot[0], rot[1], rot[2]))))
+    PART.copy(turn)
+  } else {
+    PART.identity()
+  }
+  if (off) PART.setPosition(off[0], off[1], off[2])
+  return anchor.multiply(PART)
+}
 const LIGHT_POS = new THREE.Vector3()
 const LIGHT_COLOR = new THREE.Color()
 /** Per system, its emitter's turn against its marker (`emitterTurn`), read once. */
@@ -568,13 +591,11 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
         marker.forEach((at, m) => {
           const q = e.markerRotations?.[location]?.[m]
           if (!o.anchor(location, m, at, q, ANCHOR)) return
-          // INFERRED: location 54b94882 uses a world-up frame only for a weapon idle effect
-          // whose attachment marker is at the unrotated model origin (Library 06f5784).
-          if (gen.location === '54b94882' && location === e.marker && at.every(v => Math.abs(v) < 1e-4) && q?.[0] === 0 && q[1] === 0 && q[2] === 0 && q[3] === 1) {
-            ANCHOR.decompose(AT, MARKER_Q, MARKER_SCALE)
-            MARKER_Q.setFromUnitVectors(UP_X, UP_Y)
-            ANCHOR.compose(AT, MARKER_Q, MARKER_SCALE)
-          }
+          // The part's own offset and orientation turn the generator's frame (the Oddball sparks
+          // 6182862e rise because their part is pitched pi/2; infinite-library
+          // oddball-effect-chain.md 3.2, 14 item F). This replaces the world-up stand-in the
+          // location 54b94882 took before (Library 06f5784, INFERRED there).
+          partFrame(gen, ANCHOR)
           const playKey = `${o.slot}:${key}:${ei}:${gi}:${m}:${firstPerson}`
           const seedValue = genSeed(seed, gi, m)
           if (gen.kind === 'particles') this.generators.play(playKey, gen, this.assets!, ANCHOR, t, seedValue, true, scales.scaleA, scales.scaleB)
