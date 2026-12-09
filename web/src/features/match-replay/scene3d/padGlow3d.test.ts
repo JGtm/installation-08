@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { activeEvents, equipmentPadSources, fadeIn, rowExists, fadeOut, flareWeight, OCCLUSION_EVERY, occlusionBoxRadius, occlusionVisible, PadGlow3d, parsePadFlare, parsePadGlow, parsePadGlows, parseWeaponPadGlows, padGlowsOn, type PadFlare, WEAPON_PAD_FLARES, weaponPadGlowKindOf } from './padGlow3d'
+import { activeEvents, equipmentPadSources, fadeIn, rowExists, fadeOut, flareWeight, OCCLUSION_EVERY, occlusionBoxRadius, occlusionVisible, PadGlow3d, parsePadFlare, parsePadGlow, parsePadGlows, parseWeaponPadGlows, padGlowsOn, type PadFlare, PAD_FLARES, weaponPadGlowKindOf } from './padGlow3d'
 import { sightBlockOf, type SightCast } from './cameraSight3d'
 import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh'
 
@@ -179,7 +179,7 @@ describe('equipmentPadSources', () => {
 
 describe('the weapon pad glow', () => {
   it('draws no lens flare at the pad (the ball at its foot): its effect fd507a55 shows the cones only', async () => {
-    expect(WEAPON_PAD_FLARES).toBe(false)
+    expect(PAD_FLARES).toBe(false)
     const { forgeType: _, ...entry } = served.pad_glow
     const glow = new PadGlow3d(new THREE.Scene(), 'base', async () => ({ pad_glows: [{ ...entry, weaponPad: 'power', effect: 'fd507a55' }] }))
     // The served entry has flares and no volumes: nothing is left to draw.
@@ -189,6 +189,17 @@ describe('the weapon pad glow', () => {
     expect(sprites).toHaveLength(0)
   })
 
+  it('draws no lens flare on a grenade dispenser either: its effect 1c491e84 shows the cones only (no starburst)', async () => {
+    const entry = { ...served.pad_glow, forgeType: 'adeee6d8', effect: '1c491e84' }
+    const glow = new PadGlow3d(new THREE.Scene(), 'base', async () => ({ pad_glows: [entry] }))
+    glow.setEquipmentPads([{ forgeType: 'adeee6d8', x: 3.1, y: 5.2, z: 2.2, class: 'Grenade', glow: '1c491e84', inFilm: true }])
+    glow.setObjects([{ type: GRENADE_DISPENSER_TYPE | 0, min: [2.93, 5.01, 2.2], max: [3.27, 5.32, 2.25] }])
+    // The served entry has flares and no volumes: nothing is left to draw.
+    expect(await glow.prepare()).toBeNull()
+    const sprites: THREE.Sprite[] = []
+    glow.root.traverse((o) => { if (o instanceof THREE.Sprite) sprites.push(o) })
+    expect(sprites).toHaveLength(0)
+  })
   it('reads the power-up pad glow (schema 103) beside the weapon pad two', () => {
     const { forgeType: _, ...entry } = served.pad_glow
     const glows = parseWeaponPadGlows({ pad_glows: [{ ...entry, weaponPad: 'powerup', effect: '59cedc82' }] })
