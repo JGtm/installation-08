@@ -91,6 +91,25 @@ export function setLateCompiler(compiler: LateCompiler): void { lateCompiler = c
 /** clearLateCompiler: the scene is gone; only its own compiler is cleared (a newer scene's stays). */
 export function clearLateCompiler(compiler: LateCompiler): void { if (lateCompiler === compiler) lateCompiler = null }
 
+/** The live scene's synchronous compile: true when every program of the object was already in three's cache. */
+export type CachedCompiler = (object: THREE.Object3D) => boolean
+let cachedCompiler: CachedCompiler | null = null
+export function setCachedCompiler(compiler: CachedCompiler): void { cachedCompiler = compiler }
+export function clearCachedCompiler(compiler: CachedCompiler): void { if (cachedCompiler === compiler) cachedCompiler = null }
+
+/**
+ * compileIfCached sets `object`'s programs up synchronously (three's `renderer.compile`) and answers
+ * true when none was made: every one came from the program cache, nothing links, the object may draw
+ * this frame. False otherwise (the programs it started link off the main thread; the caller waits on
+ * `compileLate`) or with no compiler. A first-person switch to a prepared player lands its paint on
+ * the switch frame this way: through `compileLate` alone it waited a frame on the cached programs and
+ * showed one frame of the baked arms (rc.2, 2026-12-08).
+ */
+export function compileIfCached(object: THREE.Object3D): boolean {
+  if (!cachedCompiler) return false
+  try { return cachedCompiler(object) } catch { return false }
+}
+
 /**
  * compileLate compiles an object made after the warm-up through the registered compiler; null
  * when no compiler is registered (the caller draws at once). The promise settles when the

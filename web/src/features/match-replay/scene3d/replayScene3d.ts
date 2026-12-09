@@ -93,7 +93,7 @@ import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
 import { volumetricWarmMaterials } from './volumetric3d'
-import { clearLateCompiler, clearLateDrawer, compileReady, setLateCompiler, setLateDrawer } from './compileReady3d'
+import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
 import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
@@ -368,6 +368,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   private lateDrawer: ((objects: readonly THREE.Object3D[]) => void) | null = null
   /** The compiler this scene registered for late objects (setLateCompiler), cleared at dispose. */
   private lateCompiler: ((object: THREE.Object3D, alone?: boolean) => Promise<void>) | null = null
+  private cachedCompiler: ((object: THREE.Object3D) => boolean) | null = null
   /** This scene's source of the level probe players carry (playerProbe3d.setPlayerReflectionVariant). */
   private reflectionVariant: (() => THREE.Texture | null) | null = null
 
@@ -745,6 +746,23 @@ export class ReplayScene3d implements Replay3DExportSource {
         for (const o of hidden) o.visible = false
         this.renderer.setRenderTarget(target)
       }
+    })
+    // The same set-up done synchronously: true when no program was made (all from three's cache).
+    setCachedCompiler(this.cachedCompiler = (object) => {
+      const programs = this.renderer.info.programs
+      if (!programs) return false
+      const before = programs.length
+      const target = this.renderer.getRenderTarget()
+      const hidden: THREE.Object3D[] = []
+      try {
+        this.renderer.setRenderTarget(this.post.composer.readBuffer)
+        object.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true } })
+        this.renderer.compile(object, this.camera, this.scene)
+      } finally {
+        for (const o of hidden) o.visible = false
+        this.renderer.setRenderTarget(target)
+      }
+      return programs.length === before
     })
     // Objects made after the warm-up that draw nothing until a later moment (a remade shield
     // shell): drawn once as the scene pass will draw them (the scene's lights, its next buffer),
@@ -3118,6 +3136,7 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   private disposeParts(): void {
     if (this.lateCompiler) clearLateCompiler(this.lateCompiler)
+    if (this.cachedCompiler) clearCachedCompiler(this.cachedCompiler)
     if (this.lateDrawer) clearLateDrawer(this.lateDrawer)
     if (this.reflectionVariant) clearPlayerReflectionVariant(this.reflectionVariant)
     this.screenSettings.dispose()

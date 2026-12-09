@@ -18,7 +18,7 @@
  * the whole rig takes the map's baked light, CVW and k, linked before it goes on.
  */
 import * as THREE from 'three'
-import { compileLate } from './compileReady3d'
+import { compileIfCached, compileLate } from './compileReady3d'
 import { measureSince, now } from './perf3d'
 import type { LoadGate } from './loadGate3d'
 
@@ -413,6 +413,16 @@ export class RigPaint3d {
       this.disposeRetired()
       // Pieces placed hidden for this paint show now, with it on (`AWAITING_PAINT`).
       this.source.landed?.(rig.root)
+    }
+    // Every program already in three's cache (a prepared player's paint, `RigPreparation3d`, its
+    // copies' programs held by the retired copies): on this frame, no baked frame between the two
+    // players. Not with a level probe variant to link (below), which is never cached here.
+    const cloakableNow = this.source.cloakable?.() ?? false
+    if (!playerReflectionVariant() && compileIfCached(rig.root)) {
+      land()
+      const cloakedNow = this.compileCloakedOnce(rig.root, cloakableNow)
+      if (cloakedNow) void (this.source.gate?.track(cloakedNow) ?? cloakedNow)
+      return
     }
     // The painted materials are linked off the main thread (the warm-up ran before the paint)
     // BEFORE they go on: the rig keeps the materials it shows until then. Put on at once, the
