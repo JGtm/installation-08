@@ -34,6 +34,12 @@ function scene(n: number): { scene: THREE.Scene; labels: Label[]; groups: THREE.
 }
 
 describe('LabelRenderer', () => {
+  it('keeps its labels z order inside its own stacking context, under the HUD', () => {
+    const r = new LabelRenderer()
+    expect(r.domElement.style.isolation).toBe('isolate')
+    expect(r.domElement.style.zIndex).toBe('0')
+  })
+
   it('places the labels as CSS2DRenderer does: transform, display and z order', () => {
     const { scene: s, labels, groups } = scene(5)
     groups[1].visible = false // an invisible ancestor hides its label
