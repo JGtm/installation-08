@@ -240,6 +240,13 @@ export function eyebrowOf(match: MatchSummary): string {
  *  played. The stored summary wins (`modeName`, `startTime`); then the remote row
  *  (`mode`, `time`); then the import date. `''` when nothing is known. */
 export function playerTopMeta(summary: MatchSummary | null, remote: RemoteMatch | null): string {
+  const { mode, played } = playerTopParts(summary, remote)
+  return [mode, played].filter(Boolean).join(' · ')
+}
+
+/** `playerTopMeta`'s two parts apart: the viewer's header sets the mode in gold beside the map
+ *  and the date at the right. Each `''` when unknown. */
+export function playerTopParts(summary: MatchSummary | null, remote: RemoteMatch | null): { mode: string; played: string } {
   const mode = summary?.modeName || remote?.mode || ''
   const time = summary?.startTime || remote?.time || ''
   const played = time
@@ -247,7 +254,7 @@ export function playerTopMeta(summary: MatchSummary | null, remote: RemoteMatch 
     : summary
       ? `Imported ${formatPlayedAt(summary.importedAt)}`
       : ''
-  return [mode, played].filter(Boolean).join(' · ')
+  return { mode, played }
 }
 
 /** One fact cell of the preview plate: a label and its value. */

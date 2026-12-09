@@ -65,7 +65,7 @@ import { PlayerTransport } from './PlayerTransport'
 import { useFilmExport } from './useFilmFiles'
 import { createFrameStore, useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { usePlayerChromeVisibility } from './usePlayerChromeVisibility'
-import { cleanMapName, playerTopMeta } from './matchSelectModel'
+import { cleanMapName, playerTopParts } from './matchSelectModel'
 
 /** The arrow/J/L seek step, in seconds. */
 const SKIP_SECONDS = 10
@@ -456,10 +456,10 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const chrome = usePlayerChromeVisibility({ overlay: fullscreen.active, menuOpen, scrubbing })
   const chromeClass = `bc-chrome ${chrome.visible ? '' : 'bc-hidden'}`
 
-  // The top strip content. `playerTopMeta` formats the match date with `toLocaleDateString`;
+  // The top strip content. `playerTopParts` formats the match date with `toLocaleDateString`;
   // memoize it on its inputs, not per render of this screen.
   const mapName = summary ? cleanMapName(summary.mapName || summary.mapModule || '') : remote?.map ? cleanMapName(remote.map) : null
-  const meta = useMemo(() => playerTopMeta(summary, remote), [summary, remote])
+  const meta = useMemo(() => playerTopParts(summary, remote), [summary, remote])
 
   return (
     <div
@@ -473,10 +473,19 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         onPointerEnter={chrome.onScopeEnter}
         onPointerLeave={chrome.onScopeLeave}
       >
-        <button type="button" className="bc-player-back" onClick={onBack}>← Matches</button>
-        {mapName && <span className="bc-player-map">{mapName}</span>}
-        {meta && <span className="bc-player-meta">{meta}</span>}
+        <button type="button" className="bc-player-backlink" onClick={onBack}>
+          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6"><path d="M20 12H5M11 5l-7 7 7 7" /></svg>
+          Matches
+        </button>
+        <span className="bc-player-title">
+          {mapName && <span className="bc-player-map">{mapName}</span>}
+          {meta.mode && <span className="bc-player-mode">{meta.mode}</span>}
+        </span>
+        {/* The wordmark, centered on the window (not on the gap); hidden when the strip is too
+            narrow for it to clear the left and right content. */}
+        <span className="bc-player-wordmark" aria-hidden="true"><img src="/hindsight-wordmark.svg" alt="" draggable={false} /></span>
         <span className="bc-spacer" />
+        {meta.played && <span className="bc-player-meta">{meta.played}</span>}
         {filmExport.note && (
           <span data-testid="film-export-note" title="Clear" className="bc-player-notice" onClick={filmExport.dismiss}>
             {filmExport.note}
