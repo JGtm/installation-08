@@ -30,6 +30,27 @@ describe('taa3d — the velocity encoding (1d61c96f, 5970bd7a)', () => {
   })
 })
 
+describe('taa3d — the idle targets', () => {
+  type Inner = { velocity: THREE.WebGLRenderTarget; history: THREE.WebGLRenderTarget[]; drawnOnce: boolean; historyValid: boolean; releaseIdle(): void; wakeTargets(): void }
+  it('releases its view-size targets once drawn and off, and takes the view size back for a frame it draws', () => {
+    const taa = new TaaPass(new THREE.PerspectiveCamera(), () => null)
+    taa.setSize(1920, 1080)
+    const inner = taa as unknown as Inner
+    inner.releaseIdle()
+    // Not drawn yet (the warm-up links its programs by drawing): kept.
+    expect(inner.velocity.width).toBe(1920)
+    inner.drawnOnce = true
+    inner.releaseIdle()
+    expect([inner.velocity.width, inner.history[0].width, inner.history[1].height]).toEqual([1, 1, 1])
+    taa.setSize(2560, 1440)
+    expect(inner.velocity.width).toBe(1)
+    inner.historyValid = true
+    inner.wakeTargets()
+    expect([inner.velocity.width, inner.velocity.height, inner.history[1].width]).toEqual([2560, 1440, 2560])
+    expect(inner.historyValid).toBe(false)
+  })
+})
+
 describe('taa3d — the camera jitter', () => {
   afterEach(() => { delete window.__it3dTaa })
 

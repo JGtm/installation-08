@@ -357,6 +357,8 @@ export class TaaPass extends Pass {
   framesValid = 0
   /** The programs have been drawn once (the warm-up). */
   private drawnOnce = false
+  /** The view-size targets are released (`releaseIdle`): the TAA is off. */
+  private idle = false
   /** The camera carries this frame's jitter. */
   private jittered = false
   private readonly jitterPx: [number, number] = [0, 0]
@@ -441,10 +443,41 @@ export class TaaPass extends Pass {
     if (width === this.width && height === this.height) return
     this.width = width
     this.height = height
-    this.velocity.setSize(width, height)
-    for (const t of this.history) t.setSize(width, height)
+    if (!this.idle) {
+      this.velocity.setSize(width, height)
+      for (const t of this.history) t.setSize(width, height)
+    }
     this.historyValid = false
     this.hasPrev = false
+  }
+
+  /**
+   * releaseIdle: once the warm-up has drawn the programs and the TAA is off (the default, SMAA's
+   * frames), its view-size targets go: the velocity, the two histories (two attachments each) and the
+   * objects' velocity over each scene depth, about 147 MB at 2150 x 1209 that only the warm-up's one
+   * draw used (rc.8, `theater.mjs heap gpu`, 2026-12-08). three frees a target resized to 1 x 1.
+   * They come back at the view's size on the first frame the TAA draws (`wakeTargets`).
+   */
+  private releaseIdle(): void {
+    if (this.idle || !this.drawnOnce) return
+    this.velocity.setSize(1, 1)
+    for (const t of this.history) t.setSize(1, 1)
+    for (const t of this.objectTargets.values()) {
+      // Disposing a target disposes its depth texture: detach the scene's first.
+      t.depthTexture = null
+      t.dispose()
+    }
+    this.objectTargets.clear()
+    this.idle = true
+  }
+
+  /** wakeTargets: the targets at the view's size again, for a frame the TAA draws (its history starts over). */
+  private wakeTargets(): void {
+    if (!this.idle) return
+    this.idle = false
+    this.velocity.setSize(this.width, this.height)
+    for (const t of this.history) t.setSize(this.width, this.height)
+    this.historyValid = false
   }
 
   render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
@@ -458,8 +491,10 @@ export class TaaPass extends Pass {
       }
       this.historyValid = false
       this.endFrame()
+      this.releaseIdle()
       return
     }
+    this.wakeTargets()
     this.framesValid = this.historyValid ? this.framesValid + 1 : 0
     this.draw(renderer, readBuffer, depth, this.renderToScreen ? null : readBuffer)
     this.historyValid = true
