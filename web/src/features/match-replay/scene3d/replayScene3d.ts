@@ -58,7 +58,9 @@ import { clipTime, MapMotion } from './mapMotion3d'
 import { SurfaceCaster, type SurfaceHit } from './surfaceCaster3d'
 import { attachRenderer, detachRenderer, getSessionKtx2Loader } from './sessionRenderer3d'
 import { CAMERA_FAR_MIN, drawnBox, farPlaneFor } from './cameraFar3d'
-import { farthestCorner, Lighting } from './lighting'
+import { farthestCorner, Lighting, withoutHaze } from './lighting'
+import { syncLayerView, type LayerView } from './layerView3d'
+import { LIGHT_TERM_UNIFORMS } from './lightTerms3d'
 import { depthFogOf, setDepthFog, setFogStartView } from './depthFog3d'
 import { atmosphereMeterMaterials, atmosphereOf, atmosphereReady, setAtmosphere } from './atmosphere3d'
 import { ForgeProps3d, type RestingGrenade } from './forgeProps3d'
@@ -2478,6 +2480,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     // On screen the highlight ceiling eases on the wall clock (a paused frame orbited still adapts).
     this.post.setExposureClock(t)
     const knobs = this.applyKnobs()
+    // The layer view diagnostic (layerView3d): null unless the lead sets it, then nothing changes.
+    const layerView = syncLayerView()
+    if (layerView) this.applyLayerView(layerView)
     this.post.resetCosts()
     const shadowCost = this.lighting.split.cost
     shadowCost.calls = shadowCost.triangles = 0
@@ -2573,7 +2578,10 @@ export class ReplayScene3d implements Replay3DExportSource {
         if (auto?.awaitingMeter) window.__it3dWake?.()
         // The game's pvExposure for the programs that read it as a value (the Strongholds wall).
         viewPvExposure.value = auto ? auto.pvExposure : Number.NaN
-        this.post.composer.render()
+        // The layer view's flat views draw at a fixed exposure; it and the lighting view draw without haze.
+        if (layerView === 'albedo' || layerView === 'normals') this.renderer.toneMappingExposure = this.lighting.layerViewExposure()
+        if (layerView && layerView !== 'fog') withoutHaze(this.scene, () => this.post.composer.render())
+        else this.post.composer.render()
       }), knobs.fastWalk))
       const calls = this.renderer.info.render.calls
       const triangles = this.renderer.info.render.triangles
@@ -2661,6 +2669,22 @@ export class ReplayScene3d implements Replay3DExportSource {
     })
     this.slowPrevPrograms = info.programs?.length ?? 0
     this.slowPrevTextures = info.memory.textures
+  }
+
+  /**
+   * applyLayerView switches, for this frame only, the passes a layer view leaves out (layerView3d):
+   * `applyKnobs` and `applyLightTerms` set them back at the next frame. The flat views (albedo,
+   * normals) drop the occlusion, bloom, volumetric march and atmosphere; the lighting view the
+   * volumetric march and atmosphere; the fog view the occlusion.
+   */
+  private applyLayerView(view: LayerView): void {
+    const flat = view === 'albedo' || view === 'normals'
+    if (flat || view === 'fog') this.post.gtao.enabled = false
+    if (flat && this.post.bloom) this.post.bloom.enabled = false
+    if (view !== 'fog') {
+      if (this.post.volumetric) this.post.volumetric.enabled = false
+      LIGHT_TERM_UNIFORMS.uTermFog.value = 0
+    }
   }
 
   /**
