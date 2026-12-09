@@ -1098,8 +1098,13 @@ switch (cmd) {
           let g = false; try { g = x && x.isBufferGeometry === true } catch {} if (!g) continue
           let v = 0, i = 0; for (const [t, a] of arrays(x)) if (!seen.has(a)) { seen.add(a); if (t === 'v') v += a.byteLength; else i += a.byteLength }
           if (v + i === 0) continue
-          let name = ''; try { name = (String(x.name || '').split(/[^A-Za-z]+/).filter(Boolean)[0] || '').slice(0, 24) } catch {}
-          add('geometry, no mesh' + (x.boundsTree ? ' +bvh' : '') + (name ? ' ' + name : ''), 1, v, i)
+          let name = '', sig = ''
+          try {
+            name = (String(x.name || '').split(/[^A-Za-z]+/).filter(Boolean)[0] || '').slice(0, 24)
+            // Its attribute names and userData keys: what made it (a loader, a merge, a library).
+            sig = ' [' + Object.keys(x.attributes || {}).sort().join(',') + (x.index ? ',idx' : '') + ']' + (Object.keys(x.userData || {}).length ? ' ud=' + Object.keys(x.userData).sort().slice(0, 5).join('|') : '') + (Object.keys(x.morphAttributes || {}).length ? ' morph' : '')
+          } catch {}
+          add('geometry, no mesh' + (x.boundsTree ? ' +bvh' : '') + (name ? ' ' + name : '') + sig, 1, v, i)
         }
         let loose = 0, looseN = 0
         for (const x of this) { let a = null; try { if (x && x.isBufferAttribute === true) a = x.array } catch {} if (a && a.byteLength && !seen.has(a)) { seen.add(a); loose += a.byteLength; looseN++ } }
