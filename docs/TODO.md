@@ -66,10 +66,19 @@ are in [PARITY.md](PARITY.md).
   (`DawnPlatformImpl::RunWorkerTask` 1,344 ms): a DOM raster building its pipeline. The page's WebGL
   calls queue behind it: the 0.6 s rAF script blocked with the GPU idle, then the 2.4 s frame with
   0 ms blocking. The freeze records 2 new elements (an svg and a div) at that moment: the HUD shown
-  when play starts. INFERRED that this is the 1:09/1:10 canvas and svg freezes too. Next: name the
-  element whose first paint builds the pipeline (`trace --deep` from before the open, or remove HUD
-  parts one at a time), then paint it once during the load, as `warmSightScreens` does for the 2D
-  sight canvases. Fix it at the load, never by hiding it.
+  when play starts. INFERRED that this is the 1:09/1:10 canvas and svg freezes too. Deep trace on
+  dev.2 (started at the warm-up's end): the stall is Skia Graphite's `TaskList::addCommands`
+  (801 ms on the GPU main thread) behind a Dawn worker's pipeline build (378 ms), rastering cc layer
+  58, the HUD overlay (`LayoutBlockFlow (positioned) DIV`, 2150x1209 over the view), invalidated over
+  its lower two thirds. Not a WebGL program. Two single-paint-kind warm-ups were tried live on fresh
+  launches (a 24 px element at 0.03 opacity painted during the load): a CSS `mask-image` sprite did
+  not help (2.3 s at 0:21); a sprite under a linearRGB `feColorMatrix` filter (the pad navpoints'
+  `tintFilter`, whose `<svg>` is the "new svg" in most records) left 0.37 s at 0:21 and 0.95 s at
+  0:23 on a new div (one sample). The paint kinds in that region: the pad navpoints (sprites under
+  the tint filter, masks), the weapon and grenade panel (`mask-image` PNGs, text shadows), the score
+  bar, the location name. Next, rather than one paint kind at a time: draw the real HUD and pad
+  markers once during the load, as they will show at ready, so every pipeline they use is built
+  before the match shows. Fix it at the load, never by hiding it.
 
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
