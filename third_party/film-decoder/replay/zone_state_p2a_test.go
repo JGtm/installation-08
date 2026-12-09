@@ -30,7 +30,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/source"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // SEUILS DE LA PHASE 2a — ecrits avant la mesure (arbitrage §Phase 2a).

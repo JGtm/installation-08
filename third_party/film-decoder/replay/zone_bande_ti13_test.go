@@ -47,7 +47,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/grammar"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // bandeHorsCorpus — les films du controle de bande ABSENTS du corpus gele de la phase 2a, avec

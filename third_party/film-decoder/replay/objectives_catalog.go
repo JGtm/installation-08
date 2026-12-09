@@ -28,7 +28,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // MapObjectivesSchemaVersion est la version de forme attendue du catalogue. Elle doit

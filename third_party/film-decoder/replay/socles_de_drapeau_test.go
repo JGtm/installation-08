@@ -16,7 +16,7 @@ package replay
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 func TestEquipeDuSocle_LeLabelNeutralisePasLeTeamIndex(t *testing.T) {

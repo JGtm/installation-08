@@ -32,7 +32,7 @@ package replay
 // mode. Le champ se remplit À LA REQUÊTE, au service, et le SchemaVersion de l'artefact ne
 // bouge pas — rien n'a changé dans l'artefact.
 
-import "github.com/JGtm/halo-infinite-files-reader/mapvar"
+import "github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 
 // MapWeaponPadMatchM est le rayon de confirmation, en mètres. Le même seuil que la mesure
 // du plan, écrit AVANT elle : 32 positions d'oracle sur trois cartes, 32 appariées, médiane

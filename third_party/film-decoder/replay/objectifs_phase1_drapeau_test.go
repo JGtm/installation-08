@@ -37,7 +37,7 @@ import (
 	"github.com/JGtm/halo-infinite-film-decoder/internal/profile"
 	"github.com/JGtm/halo-infinite-film-decoder/internal/source"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // objSeuilMarqueur — le seuil du gate 1, ecrit avant la mesure et jamais rebaisse.
