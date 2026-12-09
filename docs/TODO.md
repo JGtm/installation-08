@@ -10,6 +10,15 @@ are in [PARITY.md](PARITY.md).
 - Film export: not checked since the UI redesign (the transport bar itself is done).
 - Installer: the release package builds (`tools\package.ps1`); the installer path is unchecked.
 
+## Oddball skull port (Jordan, 2026-12-08)
+
+Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
+
+- I, screen pulse `sefc 132b7387`: color filter and exposure flash drawn on fix/oddball-pulse (`model/oddballPulse.ts`, `replayScene3d` showScreenLayers), folded with the shield flood by the game's max/min rule; look at Jordan's settings (only the blue dip shows, every 1 s for 0.35 s) on an Oddball film in first person (Vacancy f8a8d3de or Recharge bd9df979).
+- I, edge vignette `mat eff4d4d6` (Full Screen Effects / 100): not drawn. Needs the weapons build to export the layer's material tint and texture `6fed7fbe` (sRGB) like `translocator_screen.go` does, then a fullscreen quad made at load (the `TranslocatorScreenPass` shape) adding tint x lin(tex.rgb) x tex.a x alpha^2; where in the chain the game adds it is INFERRED (13.5 item 2). Invisible at Jordan's FSE 0.
+- I, radial blur (Blur / 100): not drawn, and the viewer has no Blur setting yet (`screenEffects.ts` has Full Screen Effects and Exposure only; the Halo settings import would seed it from `ScreenEffectsRadialBlurMultiplier`). The model computes its length (`oddballPulse.radialBlur`); the pass's step fractions and cap are INFERRED (13.5 item 3). Invisible at Jordan's Blur 0.
+- G, forehead ring: no change made. The coat's emission (color x 9) is added inside the lit color (`armorMaterial3d.ts` and `armorMerged3d.ts`, `totalEmissiveRadiance`) and the whole frame is then multiplied by the scene exposure (`postFx3d` gameExposure pass), which is the game's `pvExposure x (lighting + emission)` (13.2); the "own exposure" stand-in the audit cites (`lighting.ts:101`) is gone (`emissionLevel` passes the force as is). If the ring still blows out on the look, the cause is elsewhere (the scene exposure level in first person, or the AO multiply on the emission color, `armor.col` after `asg.r`).
+
 ## Other open work
 
 - Map file weight: compressed textures (for example KTX2/Basis; files are 600 to 900 MB

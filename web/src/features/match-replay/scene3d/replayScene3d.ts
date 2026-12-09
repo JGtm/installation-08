@@ -123,6 +123,8 @@ import { TopDownView3d } from './topDownView3d'
 import { TranslocatorScreenPass } from './translocatorScreen3d'
 import { ScreenEffectSettings3d } from './screenEffectSettings3d'
 import { shieldFloodAt, shieldFloodFilter } from '../model/shieldFlood'
+import { combineScreenLayers, oddballPulseAge, oddballPulseAt } from '../model/oddballPulse'
+import { carriedObjectAt } from '../model/weaponInHand'
 import type { DeadPose, MarkerPose } from './playerMarkers3d'
 import { sharedStore } from './pieceMerge3d'
 import { stepCharmSwings } from './charmSwing3d'
@@ -3397,7 +3399,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (firstPerson && p.xuid === this.povXuid) this.arms?.showTranslocator(rigVisible ? fx?.transloc ?? null : null) // the translocator's shell on his own arms
       if (firstPerson && p.xuid === this.povXuid) this.arms?.showHealth(rigVisible ? fx?.health ?? null : null, fx?.teamColor ?? null, fx?.phase ?? 0) // the health pass on his own arms
       if (firstPerson && !rider && p.xuid === this.povXuid) this.translocScreen?.show(fx?.translocScreen ?? null, this.screenSettings.shader) // its screen effect over his own view
-      if (firstPerson && p.xuid === this.povXuid && fx) this.showShieldFlood(fx) // the shield break's flood over his own view
+      // The screen effects over his own view: the shield break's flood and, while he carries the
+      // Oddball skull, its pulse (sefc 132b7387), folded together as the game's accumulator does.
+      if (firstPerson && p.xuid === this.povXuid) this.showScreenLayers(fx, !rider && this.doc && carriedObjectAt(this.doc, p.xuid, f) === 'skull' ? f / this.fps : null)
       // With the first-person rig shown, the third-person copy is kept on the hidden body
       // (`showWeapon`'s `kept`): a switch to another player finds it made and warmed.
       const weaponModel = held?.model ?? null
@@ -3418,16 +3422,24 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
 
   /**
-   * showShieldFlood: the shield break's screen effect (`shieldFlood`, sefc 8c2ba62e) for the player
-   * seen in first person, from his shield's last break (`fx.shield.breakAge`): its exposure boost,
-   * times the Exposure setting, and its team-color filter, on the post chain (`setScreenFlood`).
+   * showScreenLayers: the screen effects of the player seen in first person, on the post chain
+   * (`setScreenFlood`), each exposure boost times the Exposure setting:
+   * - the shield break's (`shieldFlood`, sefc 8c2ba62e), from his shield's last break
+   *   (`fx.shield.breakAge`): its boost and team-color filter;
+   * - the Oddball skull's pulse (`oddballPulse`, sefc 132b7387) while he carries it, `skullS` being
+   *   the film time (s) on the skull's idle effect clock: its boost and blue filter.
+   * Folded as the game folds layers (`combineScreenLayers`: largest boost, darkest filter).
    */
-  private showShieldFlood(fx: BodyFxState): void {
-    const age = fx.shield.breakAge
-    const flood = age >= 0 ? shieldFloodAt(age * 1000) : null
-    if (!flood) return
-    const c = fx.teamColor
-    this.post.setScreenFlood({ stops: flood.stops * this.screenSettings.exposure, filter: shieldFloodFilter(flood, [c.r, c.g, c.b]) })
+  private showScreenLayers(fx: BodyFxState | null, skullS: number | null): void {
+    const age = fx ? fx.shield.breakAge : -1
+    const flood = fx && age >= 0 ? shieldFloodAt(age * 1000) : null
+    const c = fx?.teamColor
+    const shield = flood && c ? { stops: flood.stops * this.screenSettings.exposure, filter: shieldFloodFilter(flood, [c.r, c.g, c.b]) } : null
+    // Its vignette and radial blur are not drawn yet (docs/TODO.md "Oddball skull port"); the viewer
+    // has no Blur setting, so the blur scale is the game's default until one exists.
+    const pulse = skullS !== null ? oddballPulseAt(oddballPulseAge(skullS), { exposure: this.screenSettings.exposure, shader: this.screenSettings.shader, blur: 1 }) : null
+    const layer = combineScreenLayers([shield, pulse])
+    if (layer) this.post.setScreenFlood(layer)
   }
 
   /**
