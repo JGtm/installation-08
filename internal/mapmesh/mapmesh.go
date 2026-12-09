@@ -529,7 +529,10 @@ const (
 	// 151 (fix/charm-light): himap's diffusGenerique shaders (41bbd6ad, 0325d014, 14499d29,
 	// 5a4ba711, 9337a7cc; 41bbd6ad alone is on 324 materials) bake their own control map
 	// (metal from blue) and normal map; a 150 map draws those surfaces flat.
-	BuildFormat                = 151
+	// 152 (fix/spot-lamp-pitch): a native spot lamp's published direction tilts by +pitch (himap
+	// AxeLumiere; Recharge #76 6ac6b9b6 now aims onto the grenade pad, not into a wall; INFERRED,
+	// Library new-decoder-manager). Every native map with placed lights rebuilds.
+	BuildFormat                = 152
 	BuildFormatKey             = "buildFormat"
 	BreakerMaterialRevisionKey = "breakerMaterialRevision"
 	// ForgeProbesKey (onyx): true in a Forge map's asset.extras when its light probes are the map's

@@ -207,6 +207,20 @@ func DirectionProjecteur(orientation [3]float64) [3]float64 {
 	return [3]float64{-y * math.Sin(lacet), y * math.Cos(lacet), z}
 }
 
+// AxeLumiere (LOCAL-CHANGE, infinite-theater-3d fix/spot-lamp-pitch) is the beam axis a light
+// publishes: a native spot (not Forge) tilts by +orientation[1], the opposite sign from
+// DirectionProjecteur. INFERRED by the Library's new-decoder-manager from the 2 tilted lamps
+// checked against the geometry: Recharge #76 6ac6b9b6 (yaw -pi/2, pitch -pi/4) aimed into a wall
+// 0.36 u away with DirectionProjecteur's sign and onto the grenade pad 2.16 u away with this one;
+// #145 37e914cb aimed over a void and now lands on the floor. A Forge light keeps
+// DirectionProjecteur, which `orientationDeDirection` inverts, and so does the type-4 baked sun.
+func AxeLumiere(l Lumiere) [3]float64 {
+	if l.Type != LumiereProjecteur || l.Forge != nil {
+		return DirectionProjecteur(l.Orientation)
+	}
+	return DirectionProjecteur([3]float64{l.Orientation[0], -l.Orientation[1], l.Orientation[2]})
+}
+
 // LitLumieres reads active scenario-indexed lights, falling back to the baked lights
 // when the structure has no indexed lights; also retain the baked sun when indexed lights exist.
 func LitLumieres(s SourcesLumiere) ([]Lumiere, error) {

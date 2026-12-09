@@ -58,7 +58,7 @@ func extrasLumieres(ls []Lumiere, gobo func(uint32) (int, bool)) []map[string]an
 		// "farStart" the far window's start (+0xBC), "range" its end (+0x40): the exe's light fill
 		// (lumieres.go, Lumiere fields).
 		entree := map[string]any{
-			"type": nom, "position": l.Position, "direction": DirectionProjecteur(l.Orientation), "color": l.Couleur,
+			"type": nom, "position": l.Position, "direction": AxeLumiere(l), "color": l.Couleur, // LOCAL-CHANGE: native spot pitch sign (AxeLumiere).
 			"near": [2]float64{l.DebutProche, l.DebutLointain}, "farStart": l.LargeurProche, "energy": l.Energie * l.FacteurEnergie(), "range": l.Portee, "cone": [2]float64{l.ConeInterieur, l.ConeExterieur},
 		}
 		if l.Haut != nil { // LOCAL-CHANGE (onyx, fix/forge-light-cones): the light's own up axis, the gobo's roll.
