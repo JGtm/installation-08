@@ -619,7 +619,6 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-tl-row { position: relative; flex: 1; min-height: 0; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.1); }
 .bc-tl-row:last-child { box-shadow: none; }
 /* A death row's respawn block, and the whole lane's shade across each dead stretch. */
-.bc-tl-block { position: absolute; top: 2px; bottom: 3px; background: rgba(6,5,9,0.92); }
 .bc-tl-dead { position: absolute; top: 0; height: 100%; background: rgba(6,5,9,0.5); pointer-events: none; }
 .bc-scrub-head { position: absolute; top: 26px; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(6,5,9,0.75); pointer-events: none; z-index: 2; }
 /* The gold clock tab riding the playhead, notched at its bottom, clamped inside the bar. */
