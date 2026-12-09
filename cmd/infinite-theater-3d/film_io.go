@@ -4,7 +4,8 @@ package main
 
 // film_io.go — importing a `.film` into the match store and exporting a stored match as one
 // (internal/filmfile owns the format). An exported film carries the store files a matchmade film
-// needs beside its chunks (manifest, stats, map variant, map/mode pair, Forge probes), so an
+// needs beside its chunks (manifest, stats, map variant, map/mode pair, Forge probes, each
+// player's armor and the game variant folder), so an
 // import of it rebuilds the same document. A plain film carries none of them: its match
 // id and map come from its `asq_*` file name, and when the name does not name the map, the import
 // asks for it (needs_map) and never guesses.
@@ -34,6 +35,65 @@ import (
 var carriedFilmFiles = []string{
 	"manifest.json", "stats.json", "stats-full.json", "map.mvar", "map-mode-pair.json",
 	haloapi.LightProbesFile, haloapi.CubemapsFile, "match.json",
+}
+
+// carriedFilmDirs are the store folders an exported film carries whole (every file, at any depth),
+// each file as a trailer entry named "<folder>/<path with forward slashes>": customization/ holds
+// each player's armor (<xuid>.json, serve_spartans.go), gamevariant/ the match's declared mode and
+// its settings (fetch_gamevariant.go; read by the placed-objects and objectives routes). A film
+// exported before these were carried has none of them, and its players draw in the default armor
+// as before.
+var carriedFilmDirs = []string{"customization", "gamevariant"}
+
+// carriedDirEntry reports whether the trailer entry name is a file inside a carried folder, and
+// its store path below the match folder when the name is safe (a local relative path that cannot
+// leave the folder: a shared film is untrusted input).
+func carriedDirEntry(name string) (string, bool) {
+	for _, dir := range carriedFilmDirs {
+		rest, ok := strings.CutPrefix(name, dir+"/")
+		if !ok {
+			continue
+		}
+		rel := filepath.FromSlash(rest)
+		if rest == "" || strings.Contains(rest, `\`) || !filepath.IsLocal(rel) {
+			return "", false
+		}
+		return filepath.Join(dir, rel), true
+	}
+	return "", false
+}
+
+// readCarriedDirs adds every file under the match's carried folders to extras.
+func readCarriedDirs(root *store.Root, id string, extras map[string][]byte) error {
+	base := filepath.Dir(variantPath(root, id, "match.json"))
+	for _, dir := range carriedFilmDirs {
+		top := filepath.Join(base, dir)
+		err := filepath.WalkDir(top, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				if p == top && errors.Is(err, os.ErrNotExist) {
+					return filepath.SkipDir // the match has no such folder
+				}
+				return err
+			}
+			if d.IsDir() || !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".tmp-") {
+				return nil
+			}
+			rel, err := filepath.Rel(top, p)
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(p) //nolint:gosec // store path
+			if err != nil {
+				return fmt.Errorf("read %s: %w", rel, err)
+			}
+			extras[dir+"/"+filepath.ToSlash(rel)] = data
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Film import error codes (the route's `error` field).
@@ -203,6 +263,17 @@ func storeFilmImport(root *store.Root, p filmImport, progress func(done, total i
 			return fmt.Errorf("write %s: %w", name, err)
 		}
 	}
+	// The carried folders (a film exported before they were carried has none: each player then
+	// falls back to the default armor, as a match fetched without customization does).
+	for name, data := range p.film.Extras {
+		rel, ok := carriedDirEntry(name)
+		if !ok {
+			continue
+		}
+		if err := root.WriteFile(variantPath(root, p.id, rel), data); err != nil {
+			return fmt.Errorf("write %s: %w", name, err)
+		}
+	}
 	return nil
 }
 
@@ -264,6 +335,9 @@ func exportFilm(root *store.Root, id, path string) error {
 		if data, err := os.ReadFile(p); err == nil { //nolint:gosec // store path
 			extras[name] = data
 		}
+	}
+	if err := readCarriedDirs(root, id, extras); err != nil {
+		return err
 	}
 	return filmfile.Write(path, chunks, extras)
 }

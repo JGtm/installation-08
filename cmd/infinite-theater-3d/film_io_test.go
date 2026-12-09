@@ -53,6 +53,12 @@ func TestFilmExportImportRoundTrip(t *testing.T) {
 		"map.mvar":            []byte("mvar bytes"),
 		"map-mode-pair.json":  []byte(`{"MapLink":{"AssetId":"x","PublicName":"Aquarius"}}`),
 		"match.json":          []byte(`{"matchId":"` + id + `","mapName":"Aquarius","importedAt":"2026-12-01T20:00:00Z"}`),
+		// Each player's armor and the game variant folder (fake xuids).
+		"customization/1000000000000001.json":    []byte(`{"ArmorCores":{"ArmorCores":[{"CoreId":"a"}]}}`),
+		"customization/1000000000000002.json":    []byte(`{"ArmorCores":{"ArmorCores":[{"CoreId":"b"}]}}`),
+		"gamevariant/manifest.json":              []byte(`{"AssetId":"g1"}`),
+		"gamevariant/settings.bin":               {0, 1, 2, 3, 0xff},
+		"gamevariant/engine/engine-settings.bin": []byte("engine-settings"),
 	}
 	for name, data := range files {
 		p := filepath.Join(src.MatchesDir(), id, filepath.FromSlash(name))
@@ -91,6 +97,101 @@ func TestFilmExportImportRoundTrip(t *testing.T) {
 		got, err := os.ReadFile(filepath.Join(dst.MatchesDir(), id, filepath.FromSlash(name)))
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("%s differs after the round trip (err %v)", name, err)
+		}
+	}
+}
+
+// TestFilmImportWithoutCarriedDirs: a film exported before customization/ and gamevariant/ were
+// carried still imports, and leaves neither folder (each player falls back to the default armor).
+func TestFilmImportWithoutCarriedDirs(t *testing.T) {
+	const id = "0123abcd-0000-1111-2222-333344445556"
+	chunks := []filmfile.Chunk{
+		{Index: 0, Type: filmfile.ChunkTypeHeader, Data: bytes.Repeat([]byte{7}, 5000)},
+		{Index: 1, Type: filmfile.ChunkTypeReplication, Data: bytes.Join([][]byte{filmPacket(1, 10, []byte("a")), filmPacket(7, 11, nil)}, nil)},
+		{Index: 2, Type: filmfile.ChunkTypeFinal, Data: bytes.Join([][]byte{filmPacket(9, 90, []byte{1, 2, 3, 4}), filmPacket(7, 91, nil)}, nil)},
+	}
+	out := filepath.Join(t.TempDir(), "old.film")
+	if err := filmfile.Write(out, chunks, map[string][]byte{
+		"map.mvar":   []byte("mvar bytes"),
+		"match.json": []byte(`{"matchId":"` + id + `","mapName":"Aquarius"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := prepareFilmImport(out, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storeFilmImport(dst, p, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range carriedFilmDirs {
+		if _, err := os.Stat(filepath.Join(dst.MatchesDir(), id, dir)); !os.IsNotExist(err) {
+			t.Fatalf("%s/ exists after importing a film without it (err %v)", dir, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dst.MatchesDir(), id, "map.mvar")); err != nil || string(got) != "mvar bytes" {
+		t.Fatalf("map.mvar %q %v", got, err)
+	}
+}
+
+// TestCarriedDirEntryUnsafeNames: a shared film's folder entries never write outside their folder.
+func TestCarriedDirEntryUnsafeNames(t *testing.T) {
+	if rel, ok := carriedDirEntry("customization/1000000000000001.json"); !ok || rel != filepath.Join("customization", "1000000000000001.json") {
+		t.Fatalf("plain entry: %q %v", rel, ok)
+	}
+	if rel, ok := carriedDirEntry("gamevariant/engine/x.bin"); !ok || rel != filepath.Join("gamevariant", "engine", "x.bin") {
+		t.Fatalf("nested entry: %q %v", rel, ok)
+	}
+	for _, name := range []string{
+		"customization/", "customization/../stats.json", "gamevariant/../../x", "customization/a/../../b",
+		`customization/..\x`, "customization//abs", "customization/C:/x", "stats.json", "customizationx/a",
+	} {
+		if rel, ok := carriedDirEntry(name); ok {
+			t.Fatalf("%q accepted as %q", name, rel)
+		}
+	}
+}
+
+// TestImportCopiesCarriedDirs: the `import --chunks` path copies --customization and
+// --gamevariant folders (nested files too) into the match folder byte for byte.
+func TestImportCopiesCarriedDirs(t *testing.T) {
+	src := t.TempDir()
+	files := map[string][]byte{
+		"chunks/chunk_00.bin":                    []byte("h"),
+		"customization/1000000000000001.json":    []byte(`{"a":1}`),
+		"gamevariant/manifest.json":              []byte(`{"AssetId":"g1"}`),
+		"gamevariant/engine/engine-settings.bin": {9, 8, 7},
+	}
+	for name, data := range files {
+		p := filepath.Join(src, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := parseImportFlags([]string{"--chunks", filepath.Join(src, "chunks"),
+		"--customization", filepath.Join(src, "customization"), "--gamevariant", filepath.Join(src, "gamevariant")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "0123abcd-0000-1111-2222-333344445557"
+	if err := copyFilmToStore(root, id, f); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range files {
+		got, err := os.ReadFile(filepath.Join(root.MatchesDir(), id, filepath.FromSlash(name)))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s differs after import (err %v)", name, err)
 		}
 	}
 }

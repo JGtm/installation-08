@@ -23,6 +23,12 @@
   dropped: a weapon's scope or ammo no longer shows for a moment over an Oddball skull or flag
   still in hand.
 
+### Films
+
+- An exported `.film` now carries each player's armor and the match's game variant, so players in
+  a shared film draw in their own armor instead of the default one. Films exported before this
+  still import, with the default armor as before.
+
 ## 0.2.0
 
 This release replaces most of the viewer's guessed and hand-tuned look and feel with the

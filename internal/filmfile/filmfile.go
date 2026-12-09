@@ -27,7 +27,8 @@
 //
 // (little endian). Its entry ChunkTableName holds the exact chunk list (index, type, start_ms,
 // size) so a header chunk of any size and the service's own start_ms survive the round trip;
-// every other entry is a store file carried verbatim (manifest.json, stats.json, map.mvar, ...).
+// every other entry is a store file carried verbatim (manifest.json, stats.json, map.mvar, ...,
+// and a file inside a carried store folder under its slash path, customization/<xuid>.json).
 package filmfile
 
 import (

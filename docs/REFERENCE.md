@@ -83,8 +83,10 @@ The same steps the viewer takes are available without it:
 - `decode --chunks <dir> --map <name> --out <doc.json> [--manifest <file>] [--stats <file>]
   [--catalog <file>]`: build a replay document from film chunks already on disk.
 - `import --chunks <dir> --map <name> [--manifest <file>] [--stats <file>] [--mvar <file>]
-  [--match <id>] [--catalog <file>] [--data <dir>]`: build and store a match from local files.
-  `--mvar` and `--stats` add the map variant and the scoreboard rows.
+  [--customization <dir>] [--gamevariant <dir>] [--match <id>] [--catalog <file>] [--data <dir>]`:
+  build and store a match from local files. `--mvar` and `--stats` add the map variant and the
+  scoreboard rows; `--customization` (each player's armor, `<xuid>.json`) and `--gamevariant`
+  copy a stored match's folders of those names whole.
 - `import --film <file.film> [--map <name>] [--match <id>] [--data <dir>]`: store and build a
   match from a single-file film (see [Film files](#film-files)).
 - `rebuild <match-id> [--data <dir>]`: rebuild a stored match from its saved inputs, with no
@@ -112,8 +114,11 @@ shared as a file.
   itself, **Export film** opens a save dialog (the suggested name is map, mode and date). The
   file is the plain layout followed by a trailer
   after the end marker carrying the exact chunk list and the match's store files (manifest,
-  stats, map variant, map/mode pair, Forge light probes and cubemaps). A reader of the plain layout
-  stops at the end marker and ignores the trailer. Importing the file rebuilds the same match.
+  stats, map variant, map/mode pair, Forge light probes and cubemaps, and every file of its
+  `customization/` and `gamevariant/` folders: each player's armor and the game variant). A reader
+  of the plain layout stops at the end marker and ignores the trailer. Importing the file rebuilds
+  the same match. A film exported before those folders were carried still imports; its players
+  draw in the default armor.
 - Routes: `POST /api/films/import` (`{"path", "map"}`; without a path the server opens the file
   dialog; errors `not_a_film`, `unreadable`, `needs_map` with `maps`; the job's progress is the
   fetch state, `GET /api/matches/{id}/fetch/state`) and `POST /api/matches/{id}/film/export`

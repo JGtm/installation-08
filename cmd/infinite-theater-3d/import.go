@@ -33,12 +33,15 @@ type importFlags struct {
 	manifest string
 	mvar     string
 	stats    string
-	match    string
-	mapName  string
-	catalog  string
-	dataDir  string
-	matches  string // --matches: the match store folder ("" IT3D_MATCHES_DIR, else <data>\matches)
-	rebuild  bool
+	// customization and gameVariant are store folders copied whole (film_io.go carriedFilmDirs).
+	customization string
+	gameVariant   string
+	match         string
+	mapName       string
+	catalog       string
+	dataDir       string
+	matches       string // --matches: the match store folder ("" IT3D_MATCHES_DIR, else <data>\matches)
+	rebuild       bool
 }
 
 // parseImportFlags turns `import` arguments into importFlags. The chunks folder and the
@@ -51,6 +54,8 @@ func parseImportFlags(args []string) (importFlags, error) {
 	fs.StringVar(&f.manifest, "manifest", "", "film manifest; copied into the store (optional)")
 	fs.StringVar(&f.mvar, "mvar", "", "map variant; copied into the store (optional)")
 	fs.StringVar(&f.stats, "stats", "", "match stats JSON; copied into the store (optional)")
+	fs.StringVar(&f.customization, "customization", "", "folder of each player's armor (<xuid>.json, a stored match's customization folder); copied into the store (optional: without it players draw in the default armor)")
+	fs.StringVar(&f.gameVariant, "gamevariant", "", "the match's game variant folder (a stored match's gamevariant folder); copied into the store (optional)")
 	fs.StringVar(&f.match, "match", "", "match id for the store and the document; derived when absent")
 	fs.StringVar(&f.mapName, "map", "", "display name of the map (catalog key, e.g. \"Live Fire\"); absent, it is resolved from the film's map asset id (chunk_00) through the embedded identity table")
 	fs.StringVar(&f.catalog, "catalog", "", "map quantization catalog JSON; the embedded catalog is the default")
@@ -331,7 +336,32 @@ func copyFilmToStore(root *store.Root, matchID string, f importFlags) error {
 			return fmt.Errorf("copy stats: %w", err)
 		}
 	}
+	for _, d := range []struct{ name, src string }{{"customization", f.customization}, {"gamevariant", f.gameVariant}} {
+		if d.src == "" {
+			continue
+		}
+		if err := copyDirToStore(root, d.src, variantPath(root, matchID, d.name)); err != nil {
+			return fmt.Errorf("copy %s: %w", d.name, err)
+		}
+	}
 	return nil
+}
+
+// copyDirToStore copies every regular file under src (at any depth) to the same path under dst.
+func copyDirToStore(root *store.Root, src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		return root.WriteCopy(filepath.Join(dst, rel), p)
+	})
 }
 
 // writeGzip compresses the document as JSON into a gzip byte slice (the caller writes it
