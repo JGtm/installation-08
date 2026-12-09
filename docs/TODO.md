@@ -34,6 +34,7 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
+- Matchmaking Recharge 205e48d5: the `adeee6d8` Grenade row at (3.10, 5.20, 2.20) is reached by no `SpawnKindGrenade` point of `mapvar.SpawnPoints(variant)` (its three sibling rows are), so `spawnPositionsOf` missed it; the film's grenades now confirm it (`filmGrenadePositions`), but why the variant's point is absent or of another kind there is not read yet.
 - Shot pad grenades (`detonation/item/<i>`, schema 151): the ledger event has no actor because the film's detonation names no shooter; a grenade dropped on the ground (not on a dispenser) is still not tracked, so its detonation is not published (`grenade_items.go` header).
 - Camera scripts (`docs/design/camera-scripts-audit.md` plan): items 1 to 5 are on
   `feat/camera-script-polish` and the path check flags blocked moves; still open: "Raise path" and

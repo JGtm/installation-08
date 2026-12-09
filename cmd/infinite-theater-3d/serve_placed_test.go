@@ -67,3 +67,21 @@ func TestPlacedAttachEquipmentPadsGrenadeSpawnPoints(t *testing.T) {
 		t.Errorf("grenade dispenser with no nearby spawn point: InFilm = %v, want false", e[1].InFilm)
 	}
 }
+
+// TestPlacedAttachEquipmentPadsFilmGrenades: a Grenade row no variant spawn point reaches is
+// confirmed by the film's own dispenser grenades created at it (matchmaking Recharge 205e48d5, the
+// plasma dispenser at (3.10, 5.20, 2.20): 22 film grenades, InFilm false, no blue glow).
+func TestPlacedAttachEquipmentPadsFilmGrenades(t *testing.T) {
+	rows := []replay.EquipmentPadDTO{
+		{Index: 190, X: 3.10, Y: 5.20, Z: 2.20, Class: "Grenade", Glow: "1c491e84"},
+		{Index: 191, X: 5.99, Y: 5.54, Z: 2.23, Class: "Grenade", Glow: "1c491e84"},
+	}
+	items := []replay.GrenadeItem{{T0: 13, X: 3.1, Y: 5.2, Z: 2.2, R: 1, Family: "grenade_plasma", Holder: 1399}}
+	got := attachEquipmentPads(nil, rows, filmGrenadePositions(items))
+	if e := got.EquipmentPads; !e[0].InFilm {
+		t.Errorf("dispenser with film grenades: InFilm = %v, want true", e[0].InFilm)
+	}
+	if e := got.EquipmentPads; e[1].InFilm {
+		t.Errorf("dispenser 2.9 u away with none: InFilm = %v, want false", e[1].InFilm)
+	}
+}
