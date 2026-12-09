@@ -44,7 +44,7 @@ import { displayPlayerName } from '../lib/players/displayName'
 import { ScrubBar } from './ScrubBar'
 import { markGlyphClass } from './markStyles'
 import { MARK_LEAD_SECONDS, matchCounts, type PlayerEvent, type ScrubMedal } from './scrubMarks'
-import { deadSpans, laneKinds } from './timelineLane'
+import { deadSpans, laneKinds, rowBaseKind } from './timelineLane'
 import type { PlayerMarkKind, TimelineMarks } from './useTimelineMarks'
 import {
   CameraScriptIcon,
@@ -199,9 +199,11 @@ function matchCountLabel(count: number): string {
  *  glyphs, the legend, and their counts where known). The search box keeps Escape (it blurs
  *  instead, see `onKeyDown`) and every other key from the viewer's shortcuts, being a plain
  *  `<input>` (`isEditableTarget`). */
-export function MarksPopup({ timeline, style, playerCounts }: {
+export function MarksPopup({ timeline, style, playerCounts, freeCamera }: {
   timeline: TimelineMarks
   style?: CSSProperties
+  /** Nobody followed: the lane has no deaths row, so the menu offers none. */
+  freeCamera?: boolean
   /** The followed player's own counts, by kind, where the bar knows them. */
   playerCounts?: Partial<Record<PlayerMarkKind, number>>
 }) {
@@ -226,7 +228,7 @@ export function MarksPopup({ timeline, style, playerCounts }: {
           )}
           <div className={timeline.searchActive ? 'bc-marks-inert' : undefined}>
             <div className="bc-marks-sec">Player</div>
-            {PLAYER_MARK_ROWS.map(({ kind, label }) => (
+            {PLAYER_MARK_ROWS.filter((r) => !freeCamera || r.kind !== 'death').map(({ kind, label }) => (
               <label key={kind} className="bc-marks-row">
                 <input type="checkbox" checked={timeline.playerOn[kind]} onChange={() => timeline.togglePlayer(kind)} />
                 <i className={`bc-mark-glyph ${markGlyphClass(kind)}`} />
@@ -384,14 +386,36 @@ export function PlayerTransport(props: PlayerTransportProps) {
     return deadSpans(deaths, starts, frameToMs(Math.max(0, doc.frameCount - 1), doc))
   }, [viewpoint, kills, players, doc])
 
+  // Free camera in a two-sided match splits the kills into one row per team (the first team's on
+  // top), each row's reticles in its team's color; it has no deaths row (every death is a kill).
+  const sides = useMemo(() => (viewpoint ? [] : teams.filter((t) => t.key !== 'rest')), [teams, viewpoint])
+  const split = sides.length === 2
+  const laneEvents = useMemo(() => {
+    if (!split) return props.events
+    const teamOf = new Map(sides.flatMap((t) => t.players.map((p) => [p.key, t.key] as const)))
+    return props.events.map((e) => {
+      const team = e.kind === 'kill' && e.actor ? teamOf.get(e.actor) : undefined
+      return team ? { ...e, row: `kill:${team}` } : e
+    })
+  }, [split, sides, props.events])
+  const rowInk = useMemo(
+    () => (split ? Object.fromEntries(sides.map((t) => [`kill:${t.key}`, t.color])) : undefined),
+    [split, sides],
+  )
   // The lane's rows: the kinds the marks filter has on (kills, deaths, medals: the followed
   // player's, or the whole match's in free camera).
   const enabledKinds = useMemo(() => {
     if (!timeline || timeline.searchActive) return []
-    const own = PLAYER_MARK_ROWS.filter((r) => timeline.playerOn[r.kind]).map((r) => r.kind as string)
+    const own = PLAYER_MARK_ROWS
+      .filter((r) => timeline.playerOn[r.kind] && (viewpoint || r.kind !== 'death'))
+      .flatMap((r) => (r.kind === 'kill' && split ? sides.map((t) => `kill:${t.key}`) : [r.kind as string]))
     return [...own, ...timeline.groups.filter((g) => timeline.ledgerOn(g.kind)).map((g) => g.kind)]
-  }, [timeline])
-  const rowKinds = useMemo(() => laneKinds(enabledKinds, props.events), [enabledKinds, props.events])
+  }, [timeline, viewpoint, split, sides])
+  const rowKinds = useMemo(() => laneKinds(enabledKinds, laneEvents), [enabledKinds, laneEvents])
+  const rowLabel = (kind: string) => {
+    const team = kind.startsWith('kill:') ? sides.find((t) => `kill:${t.key}` === kind) : undefined
+    return team ? `Kills: ${team.name}` : kindLabel(kind, timeline)
+  }
   const marksOn = timeline ? (timeline.searchActive ? 'Search' : String(enabledKinds.length)) : ''
   const canFinder = props.view === '3d'
 
@@ -500,20 +524,23 @@ export function PlayerTransport(props: PlayerTransportProps) {
         </button>
         <div className="bc-tl-keys" aria-hidden="true">
           {rowKinds.map((kind) => (
-            <span key={kind} title={kindLabel(kind, timeline)}><i className={`bc-mark-glyph ${markGlyphClass(kind)}`} /></span>
+            <span key={kind} title={rowLabel(kind)} style={rowInk?.[kind] ? { '--win': rowInk[kind] } as CSSProperties : undefined}>
+              <i className={`bc-mark-glyph ${markGlyphClass(rowBaseKind(kind))}`} />
+            </span>
           ))}
         </div>
         <ScrubBar
           doc={doc}
           frame={frame}
-          events={props.events}
+          events={laneEvents}
+          rowInk={rowInk}
           kinds={enabledKinds}
           dead={dead}
           onScrub={props.onScrub}
           onScrubbingChange={props.onScrubbingChange}
           onPickEvent={props.onPickEvent}
         />
-        {menu === 'marks' && timeline && <MarksPopup timeline={timeline} playerCounts={menuCounts} />}
+        {menu === 'marks' && timeline && <MarksPopup timeline={timeline} playerCounts={menuCounts} freeCamera={!viewpoint} />}
         {menu === 'pov' && (
           <PovPicker teams={teams} viewpoint={viewpoint} onPick={(key) => { props.onSetViewpoint(key); setMenu(null) }} />
         )}

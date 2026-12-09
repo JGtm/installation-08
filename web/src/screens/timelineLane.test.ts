@@ -12,6 +12,15 @@ it('orders the rows player kinds first, then the match kinds in the marks table 
   expect(laneKinds([], [ev('event', 1, 'pickup'), ev('kill', 2)])).toEqual(['kill', 'pickup'])
 })
 
+it("splits a kind into its own rows by an event's row key, in the order enabled (free camera's team kills)", () => {
+  const rows = laneKinds(['kill:t1', 'kill:t0', 'medal', 'grenade'], [])
+  expect(rows).toEqual(['kill:t1', 'kill:t0', 'medal', 'grenade'])
+  const events: PlayerEvent[] = [{ ...ev('kill', 1000), row: 'kill:t0' }, { ...ev('kill', 2000), row: 'kill:t1' }, { ...ev('kill', 3000), row: 'kill:t0' }]
+  const lane = laneRows(rows, events, { fps: 30, frameCount: 300 }, Number.POSITIVE_INFINITY)
+  expect(lane.map((r) => [r.kind, r.marks.length])).toEqual([['kill:t1', 1], ['kill:t0', 2], ['medal', 0], ['grenade', 0]])
+  expect(lane[1].marks[0].style).toBe('kill')
+})
+
 it('keeps the lane 84 px until the rows would drop under the minimum row', () => {
   expect(laneHeight(3)).toBe(LANE_MIN_HEIGHT_PX)
   // Four kinds on (kills, deaths, medals, grenades): 28 px rows, not 21.

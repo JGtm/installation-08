@@ -322,12 +322,20 @@ it('shows no marks controls without a timeline', () => {
 })
 
 it('the Marks menu lists the player kinds and the ledger kinds, each row carrying its glyph', () => {
-  const { utils } = renderTransport({ timeline: stubTimeline() })
+  const { utils } = renderTransport({ timeline: stubTimeline(), viewpoint: 'A' })
   fireEvent.click(screen.getByRole('button', { name: 'Marks' }))
   const rows = [...utils.container.querySelectorAll('.bc-marks-pop .bc-marks-row label, .bc-marks-pop .bc-marks-row')]
-  expect(rows.map((r) => r.textContent)).toEqual(['Kills', 'Deaths', 'Medals', 'Detonations (2)2'])
+  expect(rows.map((r) => r.textContent?.replace(/\d+$/, ''))).toEqual(['Kills', 'Deaths', 'Medals', 'Detonations (2)'])
   const glyphs = [...utils.container.querySelectorAll('.bc-marks-pop i.bc-mark-glyph')].map((i) => i.className)
   expect(glyphs).toEqual(['bc-mark-glyph bc-mark-glyph-kill', 'bc-mark-glyph bc-mark-glyph-death', 'bc-mark-glyph bc-mark-glyph-medal', 'bc-mark-glyph bc-mark-glyph-detonation'])
+  expect(utils.container.textContent).toContain('Marks jump to 2 s before their event')
+})
+
+it('in free camera the Marks menu offers no deaths (the lane has no deaths row)', () => {
+  const { utils } = renderTransport({ timeline: stubTimeline() })
+  fireEvent.click(screen.getByRole('button', { name: 'Marks' }))
+  const rows = [...utils.container.querySelectorAll('.bc-marks-pop .bc-marks-row')]
+  expect(rows.map((r) => r.textContent)).toEqual(['Kills', 'Medals', 'Detonations (2)2'])
   expect(utils.container.textContent).toContain('Marks jump to 2 s before their event')
 })
 

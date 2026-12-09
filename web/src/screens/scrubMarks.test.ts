@@ -35,19 +35,17 @@ describe('playerEvents', () => {
 })
 
 describe('matchEvents (free camera)', () => {
-  it("draws everyone's: a credited kill once as a kill, an uncredited death as a death, every medal", () => {
+  it("draws everyone's credited kills (with the killer) and medals, no deaths", () => {
     const all = [...kills, kill('B', 'B', 120_000, ''), kill('', 'C', 130_000, '')]
     expect(matchEvents(all, medals, nameOf)).toEqual([
-      { kind: 'medal', ms: 50_000, label: 'Perfect: Bravo' },
-      { kind: 'kill', ms: 100_000, label: 'Kill: Bravo > Charlie (BR75)' },
-      { kind: 'death', ms: 120_000, label: 'Death: Bravo' },
-      { kind: 'death', ms: 130_000, label: 'Death: Charlie' },
-      { kind: 'kill', ms: 156_000, label: 'Kill: Alpha > Bravo (BR75)' },
-      { kind: 'kill', ms: 157_000, label: 'Kill: Alpha > Charlie' },
-      { kind: 'medal', ms: 157_200, label: 'Double Kill: Alpha' },
-      { kind: 'kill', ms: 174_000, label: 'Kill: Charlie > Alpha (BR75)' },
+      { kind: 'medal', ms: 50_000, label: 'Perfect: Bravo', actor: 'B' },
+      { kind: 'kill', ms: 100_000, label: 'Kill: Bravo > Charlie (BR75)', actor: 'B' },
+      { kind: 'kill', ms: 156_000, label: 'Kill: Alpha > Bravo (BR75)', actor: 'A' },
+      { kind: 'kill', ms: 157_000, label: 'Kill: Alpha > Charlie', actor: 'A' },
+      { kind: 'medal', ms: 157_200, label: 'Double Kill: Alpha', actor: 'A' },
+      { kind: 'kill', ms: 174_000, label: 'Kill: Charlie > Alpha (BR75)', actor: 'C' },
     ])
-    expect(matchCounts(all, medals)).toEqual({ kill: 4, death: 2, medal: 2 })
+    expect(matchCounts(all, medals)).toEqual({ kill: 4, medal: 2 })
   })
 })
 

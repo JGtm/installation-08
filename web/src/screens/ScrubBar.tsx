@@ -33,6 +33,8 @@ export interface ScrubBarProps {
   kinds?: readonly string[]
   /** The followed player's dead stretches (death to next life), as bar fractions. */
   dead?: readonly LaneSpan[]
+  /** A row's own ink, by row key (free camera's per-team kill rows): its kill reticles take it. */
+  rowInk?: Readonly<Record<string, string>>
   onScrub: (frame: number) => void
   onScrubbingChange?: (scrubbing: boolean) => void
   /** A mark's click, with its first event (the page seeks, and frames it only while Finder mode
@@ -103,7 +105,7 @@ function Mark({ mark, icon, onScrub, onPick }: { mark: ScrubMark; icon: ArtSizes
   )
 }
 
-export function ScrubBar({ doc, frame, events, kinds = [], dead = [], onScrub, onScrubbingChange, onPickEvent }: ScrubBarProps) {
+export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent }: ScrubBarProps) {
   const barRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const last = doc.frameCount - 1
@@ -185,7 +187,7 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], onScrub, o
       </div>
       <div className="bc-tl-lane">
         {rows.map((row) => (
-          <div key={row.kind} className="bc-tl-row" data-kind={row.kind}>
+          <div key={row.kind} className="bc-tl-row" data-kind={row.kind} style={rowInk?.[row.kind] ? { '--win': rowInk[row.kind] } as CSSProperties : undefined}>
             {row.marks.map((mark) => <Mark key={mark.key} mark={mark} icon={icon} onScrub={onScrub} onPick={onPickEvent} />)}
           </div>
         ))}

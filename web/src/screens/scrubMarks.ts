@@ -45,6 +45,10 @@ export interface PlayerEvent {
   object?: SceneObject
   /** A medal's art (the game's own badge): the timeline lane shows it. */
   medalUrl?: string
+  /** Who did it (a kill's killer), where the bar needs it: free camera splits kills by team. */
+  actor?: string
+  /** The lane row it draws in, when not its kind's own (`timelineLane.rowKey`): "kill:<team>". */
+  row?: string
 }
 
 /** The lane a mark draws in: the player's medals above the track, his deaths below it, the rest on it. */
@@ -101,9 +105,10 @@ function credited(k: ReplayKill): boolean {
   return !!k.xuid && k.xuid !== k.victimXuid
 }
 
-/** The whole match's kills, deaths and medals (free camera, nobody followed), in time order. A
- *  feed entry is drawn once: a kill when another player got credit for it ("killer > victim"),
- *  otherwise a death (a suicide, a fall), so the two rows never repeat each other. */
+/** The whole match's kills and medals (free camera, nobody followed), in time order. Free camera
+ *  has no deaths row (every death is someone's kill): a kill is one another player got credit
+ *  for ("killer > victim"), with its killer as `actor` so the bar can split kills by team; a
+ *  suicide or a fall is not drawn. */
 export function matchEvents(
   kills: readonly ReplayKill[],
   medals: readonly ScrubMedal[],
@@ -111,22 +116,22 @@ export function matchEvents(
 ): PlayerEvent[] {
   const out: PlayerEvent[] = []
   for (const k of kills) {
+    if (!credited(k)) continue
     const victim = k.victimXuid || k.victimGamertag ? nameOf(k.victimXuid, k.victimGamertag) : 'Someone'
     const weapon = k.weaponLabel ? ` (${k.weaponLabel})` : ''
-    if (credited(k)) out.push({ kind: 'kill', ms: k.replayMs, label: `Kill: ${nameOf(k.xuid)} > ${victim}${weapon}` })
-    else out.push({ kind: 'death', ms: k.replayMs, label: `Death: ${victim}${weapon}` })
+    out.push({ kind: 'kill', ms: k.replayMs, label: `Kill: ${nameOf(k.xuid)} > ${victim}${weapon}`, actor: k.xuid })
   }
   for (const m of medals) {
-    out.push({ kind: 'medal', ms: m.ms, label: `${m.name}: ${nameOf(m.xuid)}`, ...(m.imageUrl ? { medalUrl: m.imageUrl } : {}) })
+    out.push({ kind: 'medal', ms: m.ms, label: `${m.name}: ${nameOf(m.xuid)}`, actor: m.xuid, ...(m.imageUrl ? { medalUrl: m.imageUrl } : {}) })
   }
   return out.sort((a, b) => a.ms - b.ms)
 }
 
 /** `matchEvents`' counts by kind, for the Marks menu. */
-export function matchCounts(kills: readonly ReplayKill[], medals: readonly ScrubMedal[]): { kill: number; death: number; medal: number } {
+export function matchCounts(kills: readonly ReplayKill[], medals: readonly ScrubMedal[]): { kill: number; medal: number } {
   let kill = 0
   for (const k of kills) if (credited(k)) kill++
-  return { kill, death: kills.length - kill, medal: medals.length }
+  return { kill, medal: medals.length }
 }
 
 /** The frame an event's mark seeks to: `MARK_LEAD_SECONDS` before it, inside the document. */

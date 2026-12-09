@@ -20,19 +20,34 @@ export const MAX_DEAD_MS = 30_000
 /** The player's own kinds lead, in this order; the match's kinds follow in the marks table's order. */
 const PLAYER_ORDER = ['kill', 'death', 'medal']
 
+/** A row key's kind: "kill:t0" (one team's kills, free camera) is a kill row. */
+export function rowBaseKind(row: string): string {
+  const i = row.indexOf(':')
+  return i < 0 ? row : row.slice(0, i)
+}
+
+/** The row an event draws in: its own `row` when it has one ("kill:t0"), else its kind's. */
+export function rowKey(e: PlayerEvent): string {
+  return e.row ?? eventKind(e)
+}
+
 function kindRank(kind: string): number {
-  const i = PLAYER_ORDER.indexOf(kind)
+  const base = rowBaseKind(kind)
+  const i = PLAYER_ORDER.indexOf(base)
   if (i >= 0) return i
-  const j = (MARK_KINDS as readonly string[]).indexOf(kind)
+  const j = (MARK_KINDS as readonly string[]).indexOf(base)
   return j >= 0 ? 100 + j : 1000
 }
 
-/** The rows the lane draws: every enabled kind (even an empty one, so the row stays put), plus
- *  any kind the events carry that the list lacks (a search's matches), in menu order. */
+/** The rows the lane draws: every enabled row (even an empty one, so the row stays put), plus
+ *  any row the events carry that the list lacks (a search's matches), in menu order; a kind's
+ *  split rows ("kill:t0", "kill:t1") keep the order they were enabled in. */
 export function laneKinds(enabled: readonly string[], events: readonly PlayerEvent[]): string[] {
   const kinds = new Set(enabled)
-  for (const e of events) kinds.add(eventKind(e))
-  return [...kinds].sort((a, b) => kindRank(a) - kindRank(b) || a.localeCompare(b))
+  for (const e of events) kinds.add(rowKey(e))
+  const order = [...kinds]
+  return order.sort((a, b) => kindRank(a) - kindRank(b)
+    || (rowBaseKind(a) === rowBaseKind(b) ? order.indexOf(a) - order.indexOf(b) : a.localeCompare(b)))
 }
 
 /** The lane's height for `rows` rows: the mockup's 84 px, taller once a row would drop under
@@ -55,7 +70,7 @@ export function laneRows(
 ): LaneRow[] {
   return kinds.map((kind) => ({
     kind,
-    marks: groupMarks(events.filter((e) => eventKind(e) === kind), timing, widthPx).map((m) => ({ ...m, key: `${kind}-${m.key}` })),
+    marks: groupMarks(events.filter((e) => rowKey(e) === kind), timing, widthPx).map((m) => ({ ...m, key: `${kind}-${m.key}` })),
   }))
 }
 
