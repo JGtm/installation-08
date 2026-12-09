@@ -14,6 +14,8 @@ export const SCORE_BAR_KEY = 'replay-3d-score-bar'
 export const KILL_FEED_KEY = 'replay-3d-kill-feed'
 /** The followed player's Halo nameplate card (`FollowedNameplate3d`, `exportHud`). */
 export const NAMEPLATE_KEY = 'replay-3d-nameplate'
+/** Where the nameplate card sits: top left when set, bottom left (the default) otherwise. */
+export const NAMEPLATE_TOP_KEY = 'replay-3d-nameplate-top'
 
 export function useScoreBarShown(): boolean {
   return usePersistedFlag(SCORE_BAR_KEY, true)[0]
@@ -27,15 +29,21 @@ export function useNameplateShown(): boolean {
   return usePersistedFlag(NAMEPLATE_KEY, true)[0]
 }
 
+export function useNameplateTop(): boolean {
+  return usePersistedFlag(NAMEPLATE_TOP_KEY, false)[0]
+}
+
 export interface ReplayOverlays {
   minimap: boolean
   scoreBar: boolean
   killFeed: boolean
   nameplate: boolean
+  nameplateTop: boolean
   toggleMinimap: () => void
   toggleScoreBar: () => void
   toggleKillFeed: () => void
   toggleNameplate: () => void
+  toggleNameplateTop: () => void
 }
 
 export function useReplayOverlays(): ReplayOverlays {
@@ -43,5 +51,6 @@ export function useReplayOverlays(): ReplayOverlays {
   const [scoreBar, toggleScoreBar] = usePersistedFlag(SCORE_BAR_KEY, true)
   const [killFeed, toggleKillFeed] = usePersistedFlag(KILL_FEED_KEY, true)
   const [nameplate, toggleNameplate] = usePersistedFlag(NAMEPLATE_KEY, true)
-  return { minimap, scoreBar, killFeed, nameplate, toggleMinimap, toggleScoreBar, toggleKillFeed, toggleNameplate }
+  const [nameplateTop, toggleNameplateTop] = usePersistedFlag(NAMEPLATE_TOP_KEY, false)
+  return { minimap, scoreBar, killFeed, nameplate, nameplateTop, toggleMinimap, toggleScoreBar, toggleKillFeed, toggleNameplate, toggleNameplateTop }
 }

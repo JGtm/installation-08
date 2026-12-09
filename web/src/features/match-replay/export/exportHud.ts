@@ -48,7 +48,7 @@ import { ensureHudFonts, GAME_TEXT, gameTextCanvas, HUD_CANVAS_ROWS, HUD_FONT_FA
 import { drawRecorder, killIdsOf, ledgerId } from '../scene3d/drawRecorder3d'
 import { isReticleOutlineOpacity, isReticleOutlineThickness, RETICLE_OUTLINE_OPACITY_DEFAULT, RETICLE_OUTLINE_OPACITY_KEY, RETICLE_OUTLINE_THICKNESS_DEFAULT, RETICLE_OUTLINE_THICKNESS_KEY, reticleOutlineValues } from '../model/reticleOutline'
 import { readStoredFlag, readStoredNumber } from '../settings/replayPreferences'
-import { KILL_FEED_KEY, NAMEPLATE_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
+import { KILL_FEED_KEY, NAMEPLATE_KEY, NAMEPLATE_TOP_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
 import { loadNameplates, nameplateFor, paintNameplate } from '../model/nameplates'
 import { exportShieldScreen } from './exportShieldScreen'
 
@@ -639,7 +639,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // `FollowedNameplate3d` draws it, at the viewer's Nameplate switch. A script export shows it only
     // while the frame has a subject (as its watched name).
     if (nameplate && readStoredFlag(NAMEPLATE_KEY, true) && (!options.watchedName || showName)) {
-      paintNameplate(ctx, nameplate, w, h, HUD_FONT_FAMILY)
+      paintNameplate(ctx, nameplate, w, h, HUD_FONT_FAMILY, readStoredFlag(NAMEPLATE_TOP_KEY, false))
     }
 
     /** The kill feed, left, hanging from KILL_FEED_TOP_SHARE, newest row last; leaves the alpha at 1. */

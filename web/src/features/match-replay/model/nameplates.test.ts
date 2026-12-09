@@ -103,3 +103,15 @@ describe('nameplates model', () => {
     expect(box.width / box.height).toBeCloseTo(1280 / 240)
   })
 })
+
+describe('nameplateBox placement', () => {
+  it('sits bottom left by default and top left when asked, same size', () => {
+    const card = { naturalWidth: 1280, naturalHeight: 240 }
+    const bottom = nameplateBox(1920, 1080, card)
+    const top = nameplateBox(1920, 1080, card, true)
+    expect(top.x).toBe(bottom.x)
+    expect(top.width).toBeCloseTo(bottom.width)
+    expect(top.y).toBeCloseTo(1080 * 0.04)
+    expect(bottom.y + bottom.height).toBeCloseTo(1080 * 0.9)
+  })
+})

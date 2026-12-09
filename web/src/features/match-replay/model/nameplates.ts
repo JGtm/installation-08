@@ -145,6 +145,8 @@ export const NAMEPLATE_LAYOUT = {
   left: 0.03,
   /** Bottom of the card, as a share of the view's height (above the place label at 0.06). */
   bottom: 0.1,
+  /** Top of the card when the drawer puts it top left, as a share of the view's height. */
+  top: 0.04,
   /** The card's height, as a share of the view's height. */
   height: 0.065,
   /** The card's width over its height when its image has not said (Halo's 1280x240). */
@@ -157,12 +159,13 @@ export const NAMEPLATE_LAYOUT = {
   serviceAlpha: 0.85,
 } as const
 
-/** The card's box in a view `w` x `h` (CSS or frame pixels), for the card image `card` when loaded. */
-export function nameplateBox(w: number, h: number, card?: { naturalWidth: number; naturalHeight: number } | null): { x: number; y: number; width: number; height: number } {
+/** The card's box in a view `w` x `h` (CSS or frame pixels), for the card image `card` when loaded,
+ *  bottom left or, with `atTop`, top left. */
+export function nameplateBox(w: number, h: number, card?: { naturalWidth: number; naturalHeight: number } | null, atTop = false): { x: number; y: number; width: number; height: number } {
   const L = NAMEPLATE_LAYOUT
   const height = h * L.height
   const aspect = card && card.naturalWidth > 0 && card.naturalHeight > 0 ? card.naturalWidth / card.naturalHeight : L.aspect
-  return { x: w * L.left, y: h * (1 - L.bottom) - height, width: height * aspect, height }
+  return { x: w * L.left, y: atTop ? h * L.top : h * (1 - L.bottom) - height, width: height * aspect, height }
 }
 
 /**
@@ -170,11 +173,11 @@ export function nameplateBox(w: number, h: number, card?: { naturalWidth: number
  * card, emblem in its left square, gamertag in `textColor`, service tag under it. Draws nothing and
  * returns false when the card image is not loaded.
  */
-export function paintNameplate(ctx: CanvasRenderingContext2D, plate: Nameplate, w: number, h: number, fontFamily: string): boolean {
+export function paintNameplate(ctx: CanvasRenderingContext2D, plate: Nameplate, w: number, h: number, fontFamily: string, atTop = false): boolean {
   const card = nameplateImage(plate.image)
   if (!card) return false
   const L = NAMEPLATE_LAYOUT
-  const box = nameplateBox(w, h, card)
+  const box = nameplateBox(w, h, card, atTop)
   ctx.save()
   ctx.shadowBlur = 0
   ctx.shadowColor = 'transparent'

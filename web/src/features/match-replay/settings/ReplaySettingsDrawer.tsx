@@ -24,7 +24,7 @@ import { GameAudioSection } from './ReplaySettingsGameAudio'
 import { Look3dSection } from './ReplaySettingsLook3d'
 import { Perf3dSection } from './ReplaySettingsPerf3d'
 import { TeamColorsSection } from './ReplaySettingsTeamColors'
-import { SettingsToggle } from './SettingsControls'
+import { SettingsChoice, SettingsToggle } from './SettingsControls'
 import { SOUND_CATEGORIES } from '../sound/replaySound'
 import type { ReplaySound } from '../sound/useReplaySound'
 import { TEXTURE_QUALITIES, useTextureQuality } from './useTextureQuality'
@@ -59,6 +59,17 @@ function OverlaysSection({ scoreboard }: { scoreboard?: { on: boolean; toggle: (
         <SettingsToggle label="Nameplate" pressed={o.nameplate} onToggle={o.toggleNameplate} />
         {scoreboard && <SettingsToggle label="Scoreboard" pressed={scoreboard.on} onToggle={scoreboard.toggle} />}
       </div>
+      {o.nameplate && (
+        <SettingsChoice
+          label="Nameplate place"
+          value={o.nameplateTop ? 'top' : 'bottom'}
+          options={[
+            { id: 'bottom', label: 'Bottom left' },
+            { id: 'top', label: 'Top left' },
+          ]}
+          onChange={(next) => { if ((next === 'top') !== o.nameplateTop) o.toggleNameplateTop() }}
+        />
+      )}
     </section>
   )
 }
