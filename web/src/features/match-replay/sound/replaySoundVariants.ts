@@ -179,6 +179,13 @@ export const SOUND_VARIANTS: Readonly<Record<string, readonly string[]>> = {
   // draws a variant AT EACH dash. Same shape as the grapple, and for the same reason — it is
   // the same kind of gesture, a single impulse without loop or tail.
   thruster_activate: ['thruster_activate', 'thruster_activate_v2', 'thruster_activate_v3'],
+  // THE WORLD TWINS (events.json 30, `equipmentWorldTwin.ts`): another player's gesture plays the
+  // `_nonplayer` event, each its own random container's takes; the Threat Sensor's player event too.
+  grapple_fire_world: ['grapple_fire_world', 'grapple_fire_world_v2', 'grapple_fire_world_v3'],
+  repulsor_kill_world: ['repulsor_kill_world', 'repulsor_kill_world_v2'],
+  thruster_activate_world: ['thruster_activate_world', 'thruster_activate_world_v2', 'thruster_activate_world_v3'],
+  shroud_deploy_world: ['shroud_deploy_world', 'shroud_deploy_world_v2', 'shroud_deploy_world_v3'],
+  sensor_activate_player: ['sensor_activate_player', 'sensor_activate_player_v2', 'sensor_activate_player_v3'],
   // THE CRANE of Oddball (bank `sb_004_mod_mp_oddball`, render of 2026-08-29): four of its
   // gestures are `RandomSequence` with several `.wem`, exactly like the grapple. The game
   // DRAWS a variant at each reading; the replay does too. `objective_skull_spawn` is not in it:
