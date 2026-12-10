@@ -82,8 +82,8 @@ type flagFreeLife struct {
 
 // flagFreeSample est une position datee d'un objet libre.
 type flagFreeSample struct {
-	TUS  uint64
-	X, Y float32
+	TUS     uint64
+	X, Y, Z float32
 }
 
 // First rend la position de CREATION de la vie.
@@ -155,7 +155,7 @@ func flagFreeLives(scan WorldObjectScan, flags map[uint32]Label) []flagFreeLife 
 func flagFreeLifeOf(id uint32, k types.LifeKey, c types.EquipmentCreation,
 	tracks []types.ProjectileTrack, lifeEnd uint64) flagFreeLife {
 	l := flagFreeLife{ID: id, Key: k, T0US: c.TimestampUS, T1US: c.TimestampUS,
-		Pts: []flagFreeSample{{TUS: c.TimestampUS, X: c.X, Y: c.Y}}}
+		Pts: []flagFreeSample{{TUS: c.TimestampUS, X: c.X, Y: c.Y, Z: c.Z}}}
 	tr, moved := gwPickupLifeTrack(tracks, c.TimestampUS, lifeEnd)
 	if !moved {
 		return l
@@ -164,7 +164,7 @@ func flagFreeLifeOf(id uint32, k types.LifeKey, c types.EquipmentCreation,
 		if p.TimestampUS <= l.Pts[len(l.Pts)-1].TUS {
 			continue // le premier point replique coincide avec la creation : un seul point
 		}
-		l.Pts = append(l.Pts, flagFreeSample{TUS: p.TimestampUS, X: p.X, Y: p.Y})
+		l.Pts = append(l.Pts, flagFreeSample{TUS: p.TimestampUS, X: p.X, Y: p.Y, Z: p.Z})
 	}
 	l.T1US = l.Pts[len(l.Pts)-1].TUS
 	return l
@@ -218,8 +218,10 @@ func flagFreeSampleLess(a, b flagFreeSample) bool {
 		return a.TUS < b.TUS
 	case a.X != b.X:
 		return a.X < b.X
+	case a.Y != b.Y:
+		return a.Y < b.Y
 	}
-	return a.Y < b.Y
+	return a.Z < b.Z // LOCAL-CHANGE (infinite-theater-3d): Z is kept, so it orders too.
 }
 
 // flagFreeDropWindowMS — l'ecart maximal, en millisecondes, entre la fin d'un portage et la
@@ -388,6 +390,9 @@ func repositionFlagDrops(raws []flagCarryRaw, ctx flagCarryCtx, scan FlagCarrySc
 		if !ok {
 			continue
 		}
+		// LOCAL-CHANGE (infinite-theater-3d): the free life's every sample (with its height) rides
+		// on the drop, so the client draws the fall the film recorded instead of a jump to its rest.
+		raws[i].fall = l.Pts
 		x, y := l.Last()
 		if x == raws[i].x1 && y == raws[i].y1 {
 			continue

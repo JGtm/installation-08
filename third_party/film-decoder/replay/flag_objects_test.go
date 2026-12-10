@@ -157,6 +157,12 @@ func TestLeLacherPrendLaPositionDeLaPisteLibre(t *testing.T) {
 	if cov.DropsRepositioned != 1 || !cov.Balanced() {
 		t.Errorf("couverture %+v, attendu 1 lacher repositionne et l'invariant tenu", *cov)
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): the drop carries the free life's every sample, in order,
+	// ending at its rest, so the client draws the fall instead of a jump to (97, 93).
+	p := f.Spans[2].Path
+	if len(p) != 2 || p[0].X != 95.2 || p[1].X != 97 || p[1].Y != 93 || p[0].T >= p[1].T {
+		t.Errorf("fall path %+v, want the two free-life samples in frame order ending at (97,93)", p)
+	}
 }
 
 // TestFlagFreeLivesApparieCreationEtPiste — une vie libre est un record de CREATION plus la piste

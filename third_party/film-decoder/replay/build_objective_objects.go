@@ -142,8 +142,10 @@ func objectiveObjectPointLess(a, b ObjectiveObjectPoint) bool {
 		return a.T < b.T
 	case a.X != b.X:
 		return a.X < b.X
+	case a.Y != b.Y:
+		return a.Y < b.Y
 	}
-	return a.Y < b.Y
+	return a.Z < b.Z // LOCAL-CHANGE (infinite-theater-3d): Z is published, so it orders too.
 }
 
 // objectiveObjectLifeOf convertit UNE vie libre en sa forme publiée. Faux quand la vie tombe
@@ -167,10 +169,10 @@ func objectiveObjectLifeOf(l flagFreeLife, family string, label Label,
 		// UN SEUL POINT PAR FRAME : deux échantillons de la même frame se dessineraient au même
 		// endroit de l'axe, et le second seul vaut — c'est la position la plus récente connue.
 		if n := len(vie.Pts); n > 0 && vie.Pts[n-1].T == t {
-			vie.Pts[n-1] = ObjectiveObjectPoint{T: t, X: p.X, Y: p.Y}
+			vie.Pts[n-1] = ObjectiveObjectPoint{T: t, X: p.X, Y: p.Y, Z: p.Z}
 			continue
 		}
-		vie.Pts = append(vie.Pts, ObjectiveObjectPoint{T: t, X: p.X, Y: p.Y})
+		vie.Pts = append(vie.Pts, ObjectiveObjectPoint{T: t, X: p.X, Y: p.Y, Z: p.Z})
 	}
 	if len(vie.Pts) == 0 {
 		return ObjectiveObjectLife{}, false

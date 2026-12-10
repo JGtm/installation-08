@@ -67,6 +67,7 @@ import {
   zoneSpanAt,
   zoneWallKind,
   type FeetZAt,
+  type LooseFall,
   type Objectives3dFamilies,
   type Objectives3dShown,
   type ObjectPlace,
@@ -537,10 +538,13 @@ export class Objectives3dLayer implements ActionLayer3d {
     for (const f of this.flags) {
       const place = flagPlaceAt3d(f, frame, this.posOf, this.zOf)
       if (!place || (place.on === 'carrier' && this.ctx.playerFeet(place.xuid, frame))) continue
-      const at = place.on === 'floor' ? this.floorAt(place.at, place.hint) : this.floorUnderCarrier(place.xuid, frame)
+      const at = place.on === 'floor' ? this.floorAt(place.at, place.hint, place.fall) : this.floorUnderCarrier(place.xuid, frame)
       if (!at) continue
       // A flag lying where it fell: the game's boundary around it (`flagBoundary3d`), its origin on
-      // the floor, in its team's in-world ink as an owned hill wall takes its owner's.
+      // the floor, in its team's in-world ink as an owned hill wall takes its owner's. It is keyed
+      // on the flag's drawn origin, so during the fall (`looseObjectAt`) it rides the falling flag
+      // and settles with it at rest. The flag keeps its upright standing pose while it falls: the
+      // film records no rotation for a loose flag.
       if (this.boundaries && place.on === 'floor' && flagDroppedAt3d(f, frame)) {
         const css = sideInkOf(this.page.allegiance, inputs.inks.teamWorldOf)(f.carry.team)
         if (css !== null) this.boundaries.add(at, this.ctx.ink.of(css))
@@ -567,6 +571,8 @@ export class Objectives3dLayer implements ActionLayer3d {
    * The bomb and the crowns: above the carrier, or on the ground. The skull: on the ground only,
    * once carried it is in its carrier's hand (held weapon, `heldWeapon3d`). On the ground it is the
    * game's model standing on its lowest point, as a flag is; the sphere stands in until it loads.
+   * Thrown or dropped, it flies along its recorded samples (`skullPlaceAt`, `looseObjectAt`) in the
+   * same standing pose: the film records no rotation for the ball.
    */
   private paintCarriedObjects(frame: number, inks: ReplayInks, shown: Objectives3dShown): void {
     const objectInk = this.ctx.ink.of(inks.neutral)
@@ -608,7 +614,7 @@ export class Objectives3dLayer implements ActionLayer3d {
    * on the ground. The returned vector is shared: consume it before the next call.
    */
   private placeOf(place: ObjectPlace, frame: number): THREE.Vector3 | null {
-    if (place.on === 'floor') return this.floorAt(place.at, place.hint)
+    if (place.on === 'floor') return this.floorAt(place.at, place.hint, place.fall)
     const feet = this.ctx.playerFeet(place.xuid, frame)
     const base = feet ? this.v.copy(feet) : this.floorUnderCarrier(place.xuid, frame)
     if (!base) return null
@@ -640,7 +646,7 @@ export class Objectives3dLayer implements ActionLayer3d {
       const base = feet ? feet.clone() : this.floorUnderCarrier(place.xuid, frame)?.clone() ?? null
       return base ? base.setY(base.y + BODY_CENTER) : null
     }
-    const at = this.floorAt(place.at, place.hint)
+    const at = this.floorAt(place.at, place.hint, place.fall)
     return at ? at.clone().setY(at.y + lift) : null
   }
 
@@ -718,9 +724,17 @@ export class Objectives3dLayer implements ActionLayer3d {
     return at ? this.floorAt(at, this.zOf(xuid, frame)) : null
   }
 
-  private floorAt(at: XY, hint: number | null): THREE.Vector3 | null {
-    const y = this.ctx.ground.floorY(at.x, at.y, hint) ?? hint
-    if (y === null) return null
+  /**
+   * floorAt: the three.js point under an object on the ground at `at`. A loose object with its
+   * recorded height (`fall`, `looseObjectAt`) stands `z - zRest` above the floor under its REST
+   * point, so its fall ends exactly where it lies at rest; its orientation stays the caller's
+   * standing pose (the film records no rotation for it).
+   */
+  private floorAt(at: XY, hint: number | null, fall?: LooseFall): THREE.Vector3 | null {
+    const ground = fall ? fall.rest : at
+    const floor = this.ctx.ground.floorY(ground.x, ground.y, hint) ?? hint
+    if (floor === null) return null
+    const y = fall ? floor + (fall.z - fall.zRest) : floor
     const [x, , z] = toThree(at.x, at.y, 0)
     return this.v.set(x, y, z)
   }

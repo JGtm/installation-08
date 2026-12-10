@@ -4615,3 +4615,16 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 150 -> 151 (nothing else: no field is added).
 //
 //	LE PARC         un artefact 150 : verdict `a republier` (matchmaking shot dispenser grenades unlinked).
+//
+// v152 (2026-12-10, LOCAL-CHANGE infinite-theater-3d) : a dropped flag and a free Oddball fall in the air.
+//
+//	`flagCarries[].spans[].path`  new on a `dropped` span: the free life that explains the drop
+//	                 (`flagFreeAtDrop`), every sample one per frame with its height, from the drop
+//	                 to its rest or re-grab (flag_carries_lives.go, flagFallPath). Before, only the
+//	                 rest point was published and the flag jumped there at the drop.
+//	`objectiveObjects[].pts[].z`  new: the replicated height the ti=42 track already read (it was
+//	                 dropped at `flagFreeSample`), so a thrown or dropped skull draws its arc.
+//
+//	CE QUI MONTE    `SchemaVersion` 151 -> 152.
+//
+//	LE PARC         un artefact 151 : verdict `a republier` (flags jump to their rest, skulls slide on the floor).

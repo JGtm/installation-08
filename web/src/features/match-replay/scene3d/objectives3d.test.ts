@@ -27,6 +27,7 @@ import {
   bombPlaceAt,
   carryHintAt,
   flagPlaceAt3d,
+  looseObjectAt,
   markersToDraw,
   objectivesShown,
   prepareFlag,
@@ -184,6 +185,83 @@ describe('skullPlaceAt', () => {
 
   it('with no life and no carry: nothing', () => {
     expect(skullPlaceAt({ lives: [], carries: [], socle: null }, 30, posOf, zOf)).toBeNull()
+  })
+
+  it('thrown with heights (schema 152): between its samples and in the air, landing on its rest', () => {
+    const thrown: ReplayObjectiveObjectReady = {
+      t0: 30, t1: 32, family: 'skull', fr: '', en: '',
+      pts: [{ t: 30, x: 0, y: 0, z: 6 }, { t: 31, x: 2, y: 0, z: 5 }, { t: 32, x: 3, y: 0, z: 1 }],
+    }
+    const s = { lives: [instant(0), thrown, instant(50)], carries, socle: { x: 2, y: 2 } }
+    expect(skullPlaceAt(s, 30.5, posOf, zOf)).toEqual({
+      on: 'floor', at: { x: 1, y: 0 }, hint: 3, fall: { z: 5.5, zRest: 1, rest: { x: 3, y: 0 } },
+    })
+    const rest = skullPlaceAt(s, 32, posOf, zOf)
+    expect(rest).toEqual({ on: 'floor', at: { x: 3, y: 0 }, hint: 3, fall: { z: 1, zRest: 1, rest: { x: 3, y: 0 } } })
+  })
+
+  it('thrown without heights (older document): its last point, on the floor, as before', () => {
+    const thrown: ReplayObjectiveObjectReady = {
+      t0: 30, t1: 32, family: 'skull', fr: '', en: '',
+      pts: [{ t: 30, x: 0, y: 0 }, { t: 31, x: 2, y: 0 }, { t: 32, x: 3, y: 0 }],
+    }
+    const s = { lives: [instant(0), thrown, instant(50)], carries, socle: { x: 2, y: 2 } }
+    expect(skullPlaceAt(s, 30.5, posOf, zOf)).toEqual({ on: 'floor', at: { x: 0, y: 0 }, hint: 3 })
+  })
+})
+
+describe('looseObjectAt', () => {
+  const rest = { x: 4, y: 4 }
+  const path = [{ t: 20, x: 0, y: 0, z: 10 }, { t: 21, x: 2, y: 2, z: 8 }, { t: 22, x: 4, y: 4, z: 2 }]
+
+  it('interpolates x, y and z between two samples at the fractional frame', () => {
+    const p = looseObjectAt(path, 20.25, rest)
+    expect(p?.at).toEqual({ x: 0.5, y: 0.5 })
+    expect(p?.fall.z).toBeCloseTo(9.5)
+    expect(p?.fall.zRest).toBe(2)
+  })
+
+  it('at and after the last sample: the rest point, no height above it (the standing pose)', () => {
+    for (const f of [22, 25]) {
+      const p = looseObjectAt(path, f, rest)
+      expect(p?.at).toEqual(rest)
+      expect(p ? p.fall.z - p.fall.zRest : null).toBe(0)
+    }
+  })
+
+  it('before the first sample: the first', () => {
+    expect(looseObjectAt(path, 19.5, rest)).toEqual({ at: { x: 0, y: 0 }, fall: { z: 10, zRest: 2, rest } })
+  })
+
+  it('no samples, or samples without height: null (the caller keeps its old answer)', () => {
+    expect(looseObjectAt([], 20, rest)).toBeNull()
+    expect(looseObjectAt([{ t: 20, x: 0, y: 0 }], 20, rest)).toBeNull()
+  })
+})
+
+describe('flagPlaceAt3d with a fall (schema 152)', () => {
+  const span = (path?: { t: number; x: number; y: number; z: number }[]): ReplayFlagCarryReady => ({
+    team: 0,
+    spans: [
+      { state: 'carried', t0: 10, t1: 19, x: 1, y: 1, xuid: 'A', returnProgress: [] },
+      { state: 'dropped', t0: 20, t1: 29, x: 4, y: 4, xuid: null, returnProgress: [], path },
+    ],
+  })
+  const posOf = (xuid: string): XY | null => (xuid === 'A' ? { x: 9, y: 9 } : null)
+  const path = [{ t: 20, x: 0, y: 0, z: 10 }, { t: 21, x: 2, y: 2, z: 8 }, { t: 22, x: 4, y: 4, z: 2 }]
+
+  it('mid-fall: between its samples, its height from the path', () => {
+    const p = flagPlaceAt3d(prepareFlag(span(path)), 21.5, posOf, zOf)
+    expect(p).toEqual({ on: 'floor', at: { x: 3, y: 3 }, hint: 3, fall: { z: 5, zRest: 2, rest: { x: 4, y: 4 } } })
+  })
+
+  it('at rest: the span point at zero height above it (the standing pose as before)', () => {
+    const p = flagPlaceAt3d(prepareFlag(span(path)), 25, posOf, zOf)
+    expect(p).toEqual({ on: 'floor', at: { x: 4, y: 4 }, hint: 3, fall: { z: 2, zRest: 2, rest: { x: 4, y: 4 } } })
+  })
+
+  it('no path (older document): at its rest from the drop, as before', () => {
+    expect(flagPlaceAt3d(prepareFlag(span()), 20.5, posOf, zOf)).toEqual({ on: 'floor', at: { x: 4, y: 4 }, hint: 3 })
   })
 })
 

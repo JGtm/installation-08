@@ -7776,6 +7776,7 @@ export interface components {
             soloSeconds: number;
         };
         FlagSpan: {
+            path?: components["schemas"]["ObjectiveObjectPoint"][] | null;
             returnProgress?: components["schemas"]["GaugePoint"][] | null;
             state: string;
             /** Format: int64 */
@@ -10532,6 +10533,8 @@ export interface components {
             x: number;
             /** Format: float */
             y: number;
+            /** Format: float */
+            z?: number;
         };
         ObjectiveObjectsCoverage: {
             /** Format: int64 */

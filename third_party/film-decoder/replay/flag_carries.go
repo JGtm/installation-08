@@ -214,6 +214,9 @@ type flagCarryRaw struct {
 	steal    bool
 	x0, y0   float32
 	x1, y1   float32
+	// fall is the free life that explains the drop (`repositionFlagDrops`): the object's own
+	// samples from the drop to its rest or re-grab. LOCAL-CHANGE (infinite-theater-3d).
+	fall     []flagFreeSample
 	captured bool
 	// closed dit qu un FAIT a ferme le portage. Faux : rien ne l a ferme, il court jusqu a la
 	// fin du rejeu et aucune transition de fin n est emise.
