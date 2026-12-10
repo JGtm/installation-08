@@ -109,8 +109,9 @@ func (h serverHandlers) remoteMatches(w http.ResponseWriter, r *http.Request) {
 }
 
 // remoteHistoryDepth is the furthest back the history route pages (the start offset's
-// ceiling): enough for weeks of play, without letting a request walk a whole career.
-const remoteHistoryDepth = 2000
+// ceiling). Each request is one page of at most 25, so the ceiling bounds only the offset:
+// deep enough for a whole career since launch (Nov 2021), so older seasons' films stay reachable.
+const remoteHistoryDepth = 100000
 
 type remoteMatchRow struct {
 	haloapi.Match
