@@ -551,6 +551,72 @@ export function exportHudEm(frameHeight: number, liveViewHeight?: number | null)
 }
 
 /**
+ * The weapon slot screen's icon box (`cusc` f79ae875 #71692ff2 @f3ade2, pivot_x 1): the same box,
+ * holding the same quads at their bitmaps' own size (`prop_scale_to_bounds` 0), draws the in-hand
+ * weapon at scale 0.8 and, in the slot's away state (@75380a, `isweaponslotactive` conv 1), the
+ * away weapon at scale 0.48, `prop_offset_x` -300 Res4k units from the in-hand icon's place.
+ * CONFIRMED (`libtool cui 869eb7e0`, the weapon cradle's rows a and b; SOLVED.md "HUD layout").
+ */
+export const WEAPON_SLOT_ICON = { activeScale: 0.8, awayScale: 0.48, awayOffsetX: 300 } as const
+
+/**
+ * Res4k HUD units per HUD em in the weapon corner, the one rule every data length of the corner is
+ * converted by (`cornerEm`): the ability slot box (`cusc` bd9fbb75, 94 units tall at the slot's
+ * scale 0.9) keeps the 1.06 em the corner was measured against: 79.8 units per em. INFERRED: the
+ * HUD em (`HUD_EM`) is fitted, not data, and the slot widths once measured (1.67 + 1.8 em for
+ * 250 units) gave 72. At a 1080 px view this draws one unit as 0.485 px, the game 0.5 (H / 2160).
+ */
+export const HUD_CORNER_UNITS_PER_EM = (94 * 0.9) / 1.06
+
+/**
+ * awayWeaponLayout: the away weapon's icon box and the distance from the corner's right edge (the
+ * in-hand icon's right edge) to the away icon's right edge, both in ems, from the in-hand box
+ * `weaponIcon`. The game draws the same art at 0.48 / 0.8 = 0.6 of the in-hand scale, so the box
+ * is the in-hand box at 0.6 (same aspect: the art fits it on the same side as in hand), and its
+ * right edge sits the slot's 300 units left (pivot_x 1: the scale keeps the right edge).
+ */
+export function awayWeaponLayout(weaponIcon: readonly [number, number]): { icon: [number, number]; right: number } {
+  const k = WEAPON_SLOT_ICON.awayScale / WEAPON_SLOT_ICON.activeScale
+  return { icon: [weaponIcon[0] * k, weaponIcon[1] * k], right: WEAPON_SLOT_ICON.awayOffsetX / HUD_CORNER_UNITS_PER_EM }
+}
+
+/** A served icon crop's pixel size: the PNG's natural size, the atlas image cropped at 1:1. */
+export interface IconPx { w: number; h: number }
+
+/**
+ * weaponArtSize: the drawn size, in corner ems, of a weapon atlas icon whose served crop is `px`,
+ * in the weapon slot's icon box at `scale` (`WEAPON_SLOT_ICON`). The slot's quads set
+ * `prop_scale_to_bounds` 0, so each draws its bitmap at the bitmap's own size whatever width and
+ * height it names (exe rule, `reticleScreens.ts` `quadContentSize`): one Res4k unit per texel of
+ * the `bc17adf1` / `e39747c8` image (the two atlases' images share their size index by index, and
+ * the served crop keeps the same texels), times the box's scale. A pistol image (140 x 110) is
+ * therefore drawn far narrower than a rifle's (337 x 119). Null when the size is not known (not
+ * loaded, or not an atlas icon): the caller fits the icon to its box instead.
+ */
+export function weaponArtSize(px: IconPx | null | undefined, scale: number): [number, number] | null {
+  if (!px || !(px.w > 0) || !(px.h > 0)) return null
+  return [(px.w * scale) / HUD_CORNER_UNITS_PER_EM, (px.h * scale) / HUD_CORNER_UNITS_PER_EM]
+}
+
+/** cornerEm: a length in Res4k HUD units, in weapon corner ems (`HUD_CORNER_UNITS_PER_EM`). */
+export function cornerEm(units: number): number {
+  return units / HUD_CORNER_UNITS_PER_EM
+}
+
+/**
+ * The grenade and equipment slots, in Res4k units (CONFIRMED, `libtool cui 26dfe4da`): the
+ * abilities row (#fa71effb, stacked right to left from its end, `gutterwidth` -20) holds the
+ * grenade slot (template af8a25b4) and the equipment slot (0b461a5f), each the slot template
+ * bd9fbb75 at scale 0.9 with its 150 x 94 box (@36f9e9); the icon quad is 75 x 75 in the grenade
+ * slot and 90 x 90 in the equipment slot.
+ */
+export const ABILITY_SLOT = { box: [150, 94], scale: 0.9, gutter: -20, grenadeIcon: 75, equipmentIcon: 90 } as const
+
+/** The in-hand weapon's icon box (`HUD_CORNER.weaponIcon`, explained there) and the away one from it. */
+const IN_HAND_WEAPON_ICON = [3.6, 1.45] as const
+const AWAY_WEAPON = awayWeaponLayout(IN_HAND_WEAPON_ICON)
+
+/**
  * The weapon corner's proportions, in ems of the HUD's font size, shared by the live HUD
  * (`ReplayHud3d`) and the export painter (`exportHud`). Measured in pixels off the owner's in-game
  * capture (2026-11-20, a custom game on a bot training map), scaled so the grenade and equipment
@@ -564,10 +630,16 @@ export const HUD_CORNER = {
   /** The reserve and the slots' counts: their digits are 0.29 of the slot height. */
   reserveEm: 0.42,
   countEm: 0.42,
-  /** The slots: the grenade 1.58 and the equipment 1.70 slot heights wide (owner's captures of 2026-11-21). */
-  slotHeight: 1.06,
-  grenadeSlotWidth: 1.67,
-  equipmentSlotWidth: 1.8,
+  /**
+   * The slots (`ABILITY_SLOT`, CONFIRMED): both 150 x 94 at scale 0.9, 135 x 84.6 Res4k units, in
+   * corner ems (`HUD_CORNER_UNITS_PER_EM`). They replace widths measured off the owner's captures of
+   * 2026-11-21 (grenade 1.67, equipment 1.8 em); the height stays 1.06 em by the units rule.
+   */
+  slotHeight: cornerEm(ABILITY_SLOT.box[1] * ABILITY_SLOT.scale),
+  grenadeSlotWidth: cornerEm(ABILITY_SLOT.box[0] * ABILITY_SLOT.scale),
+  equipmentSlotWidth: cornerEm(ABILITY_SLOT.box[0] * ABILITY_SLOT.scale),
+  /** The abilities row's gutter (-20 units): each slot overlaps the next by 20 units (0.25 em). */
+  slotGutter: cornerEm(ABILITY_SLOT.gutter),
   // Each slot's backdrop and frame are drawn from the slot screen's own data (`slotBackdrop.ts`: the
   // fill, the frame, the dark center and the bottom light of `cusc` af8a25b4 over bd9fbb75), in
   // linear light; the strengths measured on a capture (black 0.2, ink 0.2 at the bottom, the rules
@@ -581,17 +653,25 @@ export const HUD_CORNER = {
   slotIconFill: 0.5,
   /**
    * The slot icons, as square boxes: the HUD bitmaps are 96x96 with the glyph inside its own
-   * margins, and the game draws the whole bitmap square. Measured on the owner's capture of
-   * 2026-11-21 (a 41 px slot): the frag, whose glyph fills its bitmap's height, stands 31 px tall
-   * (0.76 slot heights); Shroud Screen, whose glyph fills its bitmap's width, is 33 px wide (0.81).
+   * margins, and the game draws the whole bitmap square, fitted (`prop_scale_to_bounds` 1,
+   * preserve aspect) to the slot's icon quad: 75 x 75 for the grenade (bd9fbb75 #e6a7160c) and
+   * 90 x 90 for the equipment (0b461a5f #746711ed), at the slot's 0.9 (`ABILITY_SLOT`, CONFIRMED).
+   * They replace sizes measured off the owner's capture of 2026-11-21 (0.8 and 0.86 em; the capture
+   * read Shroud Screen 0.81 slot heights wide, the data's box is 0.96: its glyph has margins).
    */
-  grenadeIcon: [0.8, 0.8],
-  equipmentIcon: [0.86, 0.86],
+  grenadeIcon: [cornerEm(ABILITY_SLOT.grenadeIcon * ABILITY_SLOT.scale), cornerEm(ABILITY_SLOT.grenadeIcon * ABILITY_SLOT.scale)],
+  equipmentIcon: [cornerEm(ABILITY_SLOT.equipmentIcon * ABILITY_SLOT.scale), cornerEm(ABILITY_SLOT.equipmentIcon * ABILITY_SLOT.scale)],
   /** The slots' counts sit above the slot's middle: their center 0.18 slot heights higher (same capture). */
   countLift: 0.19,
-  /** The away weapon: 2.2 by 0.47 slot heights, its right end 0.63 slot heights before the grenade slot. */
-  awayIcon: [2.4, 0.55],
-  awayGap: 0.65,
+  /**
+   * The away weapon (`awayWeaponLayout`): an atlas icon at its own size (`weaponArtSize`, scale
+   * 0.48); the box below only fits an icon whose size is not known yet. The in-hand box at 0.6, its right edge 300 Res4k units
+   * (3.76 em) left of the corner's right edge. It replaces a box measured off a capture (2.4 by
+   * 0.55 em, 0.65 em left of the grenade slot), which drew a rifle at about 0.45 of the in-hand
+   * icon's width instead of the game's 0.6, and further left.
+   */
+  awayIcon: AWAY_WEAPON.icon,
+  awayRight: AWAY_WEAPON.right,
   /**
    * The in-hand weapon, 0.58 slot heights right of the reserve. The game fits it to a fixed WIDTH,
    * 3.4 slot heights, whatever its height: a thin rifle stood 0.86 slot heights tall (2026-11-20
@@ -601,8 +681,11 @@ export const HUD_CORNER = {
    * the row (`weaponIconOverhang`, negative margins) so the rules above and below do not move.
    * The icon now fills the box's width, so the live HUD leaves the whole `weaponGap` before it,
    * as the export does (it took 0.3 em off for the slack of a height-fitted icon).
+   * Since 2026-12-09 the box only holds the row's place (the ammo sits left of it) and fits an
+   * icon whose size is not known yet: an atlas icon draws at its own size (`weaponArtSize`, scale
+   * 0.8), right-aligned in the box and centered on the row, overflowing it when wider (a launcher).
    */
-  weaponIcon: [3.6, 1.45],
+  weaponIcon: IN_HAND_WEAPON_ICON,
   weaponIconOverhang: 0.25,
   weaponGap: 0.6,
 } as const
@@ -686,20 +769,55 @@ export interface HudGrenade {
   rank: number
   name: string
   count: number
+  /**
+   * The slot markers under the grenade box (`GRENADE_MARKER`): one per grenade type carried, in
+   * rank order, the shown type's marker `selected` (bright), the others dim.
+   */
+  markers: GrenadeMarker[]
 }
+
+/** One slot marker under the grenade box. */
+export interface GrenadeMarker { rank: number; selected: boolean }
+
+/**
+ * grenadeMarkersFrom: the slot markers for the counters `counts` with `shown` the rank the box
+ * draws. INFERRED: the marker list's item source (bd9fbb75 #3cae036e @d2ecc0, `prop_item_source`
+ * from the slot's #c29ca41e, at most 4 items, one per grenade type) lists the types carried; the
+ * game's frames show one marker with frags alone and two once plasmas are picked up. The item's
+ * selected state (#68fcfe62) is read as the type the box shows (from the film's selector `gs`,
+ * else `grenadeHudFrom`'s choice when the selection is indeterminate).
+ */
+export function grenadeMarkersFrom(counts: readonly number[], shown: number): GrenadeMarker[] {
+  const out: GrenadeMarker[] = []
+  counts.forEach((c, rank) => { if (c > 0) out.push({ rank, selected: rank === shown }) })
+  return out
+}
+
+/**
+ * The grenade slot markers' look, in the slot's own Res4k units (before the slot's 0.9), CONFIRMED
+ * from bd9fbb75 (`libtool cui 26dfe4da`): the list @d2ecc0 sits at the bottom of the slot's
+ * content (v-align 1, height 5, `prop_margin_bottom` -15), centered under the 150 x 94 box; each
+ * item @badfb6 is 30 x 5 with a 30 x 4 white rounded bar #83a45267 (roundness 2, stroke 2) at its
+ * top over a black outline #6e2476d8 (stroke 6, opacity 0.55, no fill). The item's selected state
+ * @ab15a3 takes the bar to opacity 1.5, tint white; the other state @7b86fd to opacity 0.5, tint
+ * 0.631 grey (333 ms). The slot's tint (#835c0245 hud_wires) multiplies both. `top` is the bar's
+ * top below the box's bottom edge (94 + 15 - 5 - 94 = 10). INFERRED: the items' pitch (the list's
+ * spacing is not read; taken as the item width, no gutter) and the outline drawn outside the bar.
+ */
+export const GRENADE_MARKER = { width: 30, height: 4, pitch: 30, top: 10, outline: 3, outlineOpacity: 0.55, selected: { opacity: 1, tint: 1 }, other: { opacity: 0.5, tint: 0.631 } } as const
 
 /** grenadeHudFrom: the one grenade box the game draws, from the box's counters and selector
  * (`selectedGrenadeFrom`). */
 export function grenadeHudFrom(box: GrenadeBox | null, labels: CatalogLabel[] | undefined, locale: ReplayLocale): HudGrenade {
   const generic = REPLAY_TEXT[locale].soundCategory.grenade
-  if (!box) return { rank: 0, name: catalogText(labels?.[0], locale) ?? generic, count: 0 }
+  if (!box) return { rank: 0, name: catalogText(labels?.[0], locale) ?? generic, count: 0, markers: [] }
   const sel = selectedGrenadeFrom(box.g, box.gs)
   if (sel === 'indeterminate') {
     const rank = (box.g[0] ?? 0) > 0 ? 0 : box.g.findIndex((c) => c > 0)
-    return { rank, name: catalogText(labels?.[rank], locale) ?? `rank ${rank}`, count: box.g[rank] }
+    return { rank, name: catalogText(labels?.[rank], locale) ?? `rank ${rank}`, count: box.g[rank], markers: grenadeMarkersFrom(box.g, rank) }
   }
   const rank = sel ? sel.rank : 0
-  return { rank, name: catalogText(labels?.[rank], locale) ?? (sel ? `rank ${rank}` : generic), count: sel ? box.g[rank] : box.g[0] ?? 0 }
+  return { rank, name: catalogText(labels?.[rank], locale) ?? (sel ? `rank ${rank}` : generic), count: sel ? box.g[rank] : box.g[0] ?? 0, markers: grenadeMarkersFrom(box.g, rank) }
 }
 
 /** Life window of an elimination of the followed player in the 3D HUD popup, in seconds. */

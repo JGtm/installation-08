@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /** hud3d_logic.test.ts — HUD 3D: ammo, kill feed, score banner, and reticle logic. */
 import { describe, expect, it } from 'vitest'
-import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS } from './hud3d_logic'
+import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize, ABILITY_SLOT, cornerEm, grenadeMarkersFrom, grenadeHudFrom } from './hud3d_logic'
 import { handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { testReplayDoc } from '../test/testDoc'
 import { buildExportPlan } from '../export/replayExportPlan'
@@ -580,20 +580,20 @@ describe('HUD 3D weapon corner: away weapon, one grenade box, name tag', () => {
 
   it('shows one grenade box: the read selection, the deduced single type, frag when indeterminate, and rank 0 without counters', () => {
     const read = cornerDoc({ inventory: [{ t: 20, slot: 530, d: 0, am: [{ mag: 13, res: 54 }, { mag: 30, res: 90 }], g: [1, 3], gs: 1 }] })
-    expect(readHud(prepareHud(read, 'A', []), 30, 'en')?.grenade).toEqual({ rank: 1, name: 'Plasma', count: 3 })
+    expect(readHud(prepareHud(read, 'A', []), 30, 'en')?.grenade).toMatchObject({ rank: 1, name: 'Plasma', count: 3 })
 
     const deduced = cornerDoc({ inventory: [{ t: 20, slot: 530, d: 0, am: [{ mag: 13, res: 54 }, { mag: 30, res: 90 }], g: [0, 3] }] })
-    expect(readHud(prepareHud(deduced, 'A', []), 30, 'en')?.grenade).toEqual({ rank: 1, name: 'Plasma', count: 3 })
+    expect(readHud(prepareHud(deduced, 'A', []), 30, 'en')?.grenade).toMatchObject({ rank: 1, name: 'Plasma', count: 3 })
 
     const indeterminate = cornerDoc({ inventory: [{ t: 20, slot: 530, d: 0, am: [{ mag: 13, res: 54 }, { mag: 30, res: 90 }], g: [2, 3] }] })
-    expect(readHud(prepareHud(indeterminate, 'A', []), 30, 'en')?.grenade).toEqual({ rank: 0, name: 'Frag', count: 2 })
+    expect(readHud(prepareHud(indeterminate, 'A', []), 30, 'en')?.grenade).toMatchObject({ rank: 0, name: 'Frag', count: 2 })
 
     // Indeterminate without frags: the lowest carried rank.
     const noFrag = cornerDoc({ inventory: [{ t: 20, slot: 530, d: 0, am: [{ mag: 13, res: 54 }, { mag: 30, res: 90 }], g: [0, 3, 1] }] })
-    expect(readHud(prepareHud(noFrag, 'A', []), 30, 'en')?.grenade).toEqual({ rank: 1, name: 'Plasma', count: 3 })
+    expect(readHud(prepareHud(noFrag, 'A', []), 30, 'en')?.grenade).toMatchObject({ rank: 1, name: 'Plasma', count: 3 })
 
     const noCounters = cornerDoc({ inventory: [{ t: 20, slot: 530, d: 0, am: [{ mag: 13, res: 54 }, { mag: 30, res: 90 }], g: [] }] })
-    expect(readHud(prepareHud(noCounters, 'A', []), 30, 'en')?.grenade).toEqual({ rank: 0, name: 'Frag', count: 0 })
+    expect(readHud(prepareHud(noCounters, 'A', []), 30, 'en')?.grenade).toMatchObject({ rank: 0, name: 'Frag', count: 0 })
   })
 
   it('holds the last read grenade selection through a delta read that carries no selector', () => {
@@ -603,7 +603,7 @@ describe('HUD 3D weapon corner: away weapon, one grenade box, name tag', () => {
       { t: 20, slot: 530, g: [2, 1], gs: 0, src: 'kf' },
       { t: 50, slot: 530, g: [1, 1], src: 'delta' },
     ] })
-    expect(readHud(prepareHud(doc, 'A', []), 60, 'en')?.grenade).toEqual({ rank: 0, name: 'Frag', count: 1 })
+    expect(readHud(prepareHud(doc, 'A', []), 60, 'en')?.grenade).toMatchObject({ rank: 0, name: 'Frag', count: 1 })
 
     // Never across lives: a plasma selector read before this life (frame 10, the life starts at
     // 20) does not carry over; the delta's selection stays indeterminate and shows as frag.
@@ -611,7 +611,7 @@ describe('HUD 3D weapon corner: away weapon, one grenade box, name tag', () => {
       { t: 10, slot: 530, g: [0, 2], gs: 1, src: 'kf' },
       { t: 50, slot: 530, g: [1, 1], src: 'delta' },
     ] })
-    expect(readHud(prepareHud(otherLife, 'A', []), 60, 'en')?.grenade).toEqual({ rank: 0, name: 'Frag', count: 1 })
+    expect(readHud(prepareHud(otherLife, 'A', []), 60, 'en')?.grenade).toMatchObject({ rank: 0, name: 'Frag', count: 1 })
   })
 
   it('builds each slot\'s change list from that slot\'s events alone', () => {
@@ -698,5 +698,71 @@ describe('comboScoreAt (the personal feed score)', () => {
   })
   it('starts a new combo after a gap', () => {
     expect(comboScoreAt(pts, 9100, msOf)).toEqual({ total: 100, opacity: 1 })
+  })
+})
+
+describe('awayWeaponLayout (the away weapon in the weapon corner)', () => {
+  it('draws the away icon at the weapon slot screen\'s 0.48 / 0.8 of the in-hand box, same aspect', () => {
+    const { icon } = awayWeaponLayout([3.6, 1.45])
+    expect(WEAPON_SLOT_ICON.awayScale / WEAPON_SLOT_ICON.activeScale).toBeCloseTo(0.6)
+    expect(icon[0]).toBeCloseTo(2.16)
+    expect(icon[1]).toBeCloseTo(0.87)
+    expect(icon[0] / icon[1]).toBeCloseTo(3.6 / 1.45)
+    expect(HUD_CORNER.awayIcon).toEqual(icon)
+  })
+  it('puts its right edge the slot\'s 300 Res4k units left of the corner\'s right edge', () => {
+    // 94 x 0.9 units of ability slot = 1.06 em: 79.8 units per em, so 300 units = 3.76 em.
+    expect(HUD_CORNER_UNITS_PER_EM).toBeCloseTo(79.81, 1)
+    expect(awayWeaponLayout([3.6, 1.45]).right).toBeCloseTo(3.759, 2)
+    expect(HUD_CORNER.awayRight).toBeCloseTo(3.759, 2)
+  })
+})
+
+describe('weaponArtSize (an atlas icon at its bitmap own size)', () => {
+  const U = HUD_CORNER_UNITS_PER_EM
+  it('draws the crop one Res4k unit per texel at the icon box scale, in corner ems', () => {
+    // BR75 hudline-01 crop 329 x 111, in hand (0.8) and away (0.48).
+    expect(weaponArtSize({ w: 329, h: 111 }, WEAPON_SLOT_ICON.activeScale)).toEqual([329 * 0.8 / U, 111 * 0.8 / U])
+    expect(weaponArtSize({ w: 329, h: 111 }, WEAPON_SLOT_ICON.awayScale)).toEqual([329 * 0.48 / U, 111 * 0.48 / U])
+  })
+  it('keeps each weapon its own size: a pistol is far narrower than a rifle', () => {
+    const rifle = weaponArtSize({ w: 329, h: 111 }, 0.8)!
+    const pistol = weaponArtSize({ w: 136, h: 106 }, 0.8)!
+    expect(pistol[0] / rifle[0]).toBeCloseTo(136 / 329)
+    expect(pistol[1] / rifle[1]).toBeCloseTo(106 / 111)
+  })
+  it('is null without a known size, so the caller fits the box', () => {
+    expect(weaponArtSize(null, 0.8)).toBeNull()
+    expect(weaponArtSize({ w: 0, h: 10 }, 0.8)).toBeNull()
+  })
+})
+
+describe('the ability slots in corner ems (one units rule)', () => {
+  it('sizes both slots from the slot screen: 150 x 94 at 0.9, overlapping by the -20 gutter', () => {
+    expect(HUD_CORNER.slotHeight).toBeCloseTo(1.06)
+    expect(HUD_CORNER.grenadeSlotWidth).toBeCloseTo(cornerEm(135))
+    expect(HUD_CORNER.equipmentSlotWidth).toBe(HUD_CORNER.grenadeSlotWidth)
+    expect(HUD_CORNER.slotGutter).toBeCloseTo(cornerEm(ABILITY_SLOT.gutter))
+    expect(HUD_CORNER.slotGutter).toBeLessThan(0)
+  })
+  it('fits the grenade glyph to 75 and the equipment glyph to 90 units, at the slot scale', () => {
+    expect(HUD_CORNER.grenadeIcon[0]).toBeCloseTo(cornerEm(67.5))
+    expect(HUD_CORNER.equipmentIcon[0]).toBeCloseTo(cornerEm(81))
+  })
+})
+
+describe('grenade slot markers (one per type carried, the shown one bright)', () => {
+  it('draws one marker with one type carried', () => {
+    expect(grenadeMarkersFrom([2, 0, 0, 0], 0)).toEqual([{ rank: 0, selected: true }])
+  })
+  it('draws two once a second type is picked up, the selected first, the other dim', () => {
+    expect(grenadeMarkersFrom([2, 2, 0, 0], 0)).toEqual([{ rank: 0, selected: true }, { rank: 1, selected: false }])
+    // After switching to plasma: the first dim, the second bright.
+    expect(grenadeMarkersFrom([2, 2, 0, 0], 1)).toEqual([{ rank: 0, selected: false }, { rank: 1, selected: true }])
+  })
+  it('follows the film selector through grenadeHudFrom, and draws none with nothing carried', () => {
+    expect(grenadeHudFrom({ g: [2, 2], gs: 1, age: 0 }, undefined, 'en').markers).toEqual([{ rank: 0, selected: false }, { rank: 1, selected: true }])
+    expect(grenadeHudFrom({ g: [0, 0], age: 0 }, undefined, 'en').markers).toEqual([])
+    expect(grenadeHudFrom(null, undefined, 'en').markers).toEqual([])
   })
 })

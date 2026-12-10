@@ -8,7 +8,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { catalogText } from '../i18n/catalogLabel'
 import type { ReplayKill } from '../model/killFeedLogic'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y } from '../model/hud3d_logic'
+import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER, type GrenadeMarker } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { glyphFillUrl } from '../model/glyphFill'
 import { magsForWeapon } from '../model/scopeLogic'
@@ -29,7 +29,7 @@ import { ensureHudFonts, GAME_TEXT, gameTextCss, HUD_FONT_FAMILY } from './hudFo
 import { shieldFlash } from '../model/shieldHud'
 import { frameToMs, formatClock, msToFrames } from '@/lib/replay/replayLogic'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
-import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, MIRROR_STYLE, weaponFullIcon, weaponLineIcon, type HudWeaponIcon } from '../model/weaponFullIcon'
+import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, MIRROR_STYLE, weaponFullIcon, weaponLineIcon, type FullWeaponIcon, type HudWeaponIcon } from '../model/weaponFullIcon'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
 import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex } from '../model/damageTypeGlyph'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
@@ -388,12 +388,14 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
         hangs out of the column's flow (absolute, below the box) so the corner never shifts when
         the tag appears or fades away. */}
     {ath && <div ref={cornerRef} style={{ position: 'absolute', right: `${HUD_CORNER_BOX.right * 100}%`, bottom: `${HUD_CORNER_BOX.bottom * 100}%`, display: 'flex', flexDirection: 'column', alignItems: 'end', gap: `${HUD_CORNER_BOX.rowGap}em`, lineHeight: 1, color: tokenCssVar('replay-hud-weapon') }}>
-      <div style={{ display: 'flex', alignItems: 'center' }}>
-        {awayIcon && away && <WeaponIcon imageUrl={awayIcon.url} tinted={away.label?.tinted} label={catalogText(away.label, locale) ?? ''} {...em(HUD_CORNER.awayIcon)} style={{ ...(awayIcon.mirrored ? {} : MIRROR_STYLE), marginRight: `${HUD_CORNER.awayGap}em` }} />}
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+        {/* The away weapon hangs out of the row's flow: its right edge is the weapon slot's offset
+            from the corner's right edge (`awayWeaponLayout`), centered on the slot row. */}
+        {awayIcon && away && <AwayWeapon3d icon={awayIcon} tinted={away.label?.tinted} label={catalogText(away.label, locale) ?? ''} />}
         <div ref={slotsRef} style={SLOTS_STYLE}>
           {/* The grenade slot. No grenade carried, the slot stays empty: the game writes no 0 and
               draws no icon. */}
-          <span data-hud-grenade={ath.grenade.count > 0 ? ath.grenade.rank : 'none'} style={{ ...SLOT_STYLE, minWidth: `${HUD_CORNER.grenadeSlotWidth}em` }}>{ath.grenade.count > 0 && <>{grenadeLabel?.img ? <SlotGlyph url={grenadeLabel.img} tinted={grenadeLabel.tinted} label={ath.grenade.name} size={HUD_CORNER.grenadeIcon} /> : <span style={NAME_STYLE}>{ath.grenade.name}</span>}<span style={COUNT_STYLE}>{ath.grenade.count}</span></>}</span>
+          <span data-hud-grenade={ath.grenade.count > 0 ? ath.grenade.rank : 'none'} style={{ ...SLOT_STYLE, position: 'relative', minWidth: `${HUD_CORNER.grenadeSlotWidth}em`, marginRight: `${HUD_CORNER.slotGutter}em` }}>{ath.grenade.count > 0 && <>{grenadeLabel?.img ? <SlotGlyph url={grenadeLabel.img} tinted={grenadeLabel.tinted} label={ath.grenade.name} size={HUD_CORNER.grenadeIcon} /> : <span style={NAME_STYLE}>{ath.grenade.name}</span>}<span style={COUNT_STYLE}>{ath.grenade.count}</span></>}<GrenadeMarkers3d markers={ath.grenade.markers ?? []} /></span>
           {ath.equipment
             ? <EquipmentHud3d doc={doc} rank={ath.equipment.rank} uses={ath.equipment.uses} locale={locale} />
             : <span aria-hidden="true" data-hud-equipment="none" style={{ ...SLOT_STYLE, width: `${HUD_CORNER.equipmentSlotWidth}em` }} />}
@@ -409,7 +411,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
           {ath.ammo?.mag != null && <span aria-hidden="true" style={{ alignSelf: 'stretch', width: 0, margin: `${HUD_CORNER_BOX.dividerInset}em 0`, borderLeft: RULE }} />}
           <span style={{ fontSize: `${HUD_CORNER.reserveEm}em`, fontVariantNumeric: 'tabular-nums', color: tokenCssVar('replay-hud-weapon-reserve'), textShadow: AMMO_SHADOW }}>{ath.ammo.res}</span>
         </>}
-        {icon && <HudWeaponArt icon={icon} tinted={ath.label?.tinted} label={catalogText(ath.label, locale) ?? ''} size={HUD_CORNER.weaponIcon} lineInk={WEAPON_LINE_INK} bodyInk={WEAPON_BODY_INK} fillInk={WEAPON_FILL_INK} style={{ marginLeft: `${HUD_CORNER.weaponGap}em`, marginTop: `${-HUD_CORNER.weaponIconOverhang}em`, marginBottom: `${-HUD_CORNER.weaponIconOverhang}em` }} />}
+        {icon && <HudWeaponArt icon={icon} tinted={ath.label?.tinted} label={catalogText(ath.label, locale) ?? ''} size={HUD_CORNER.weaponIcon} artScale={WEAPON_SLOT_ICON.activeScale} lineInk={WEAPON_LINE_INK} bodyInk={WEAPON_BODY_INK} fillInk={WEAPON_FILL_INK} style={{ marginLeft: `${HUD_CORNER.weaponGap}em`, marginTop: `${-HUD_CORNER.weaponIconOverhang}em`, marginBottom: `${-HUD_CORNER.weaponIconOverhang}em` }} />}
       </div>
       {ath.nameTag && <NameTag3d text={ath.nameTag.text} opacity={ath.nameTag.opacity} iconUrl={ath.label?.img} />}
     </div>}
@@ -423,15 +425,69 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
  * name their own (the in-hand row's, `WEAPON_LINE_INK` and `WEAPON_BODY_INK`). With `fillInk` (the
  * in-hand row's `WEAPON_FILL_INK`), the whole shape goes under the body at `HUD_ICON_FILL_OPACITY`.
  */
-function HudWeaponArt({ icon, tinted, label, size, style, lineInk, bodyInk, fillInk }: { icon: HudWeaponIcon; tinted?: boolean; label: string; size: readonly [number, number]; style?: CSSProperties; lineInk?: string; bodyInk?: string; fillInk?: string }) {
+function HudWeaponArt({ icon, tinted, label, size, artScale, style, lineInk, bodyInk, fillInk }: { icon: HudWeaponIcon; tinted?: boolean; label: string; size: readonly [number, number]; artScale?: number; style?: CSSProperties; lineInk?: string; bodyInk?: string; fillInk?: string }) {
   const layer: CSSProperties = { position: 'absolute', inset: 0 }
-  return <span style={{ position: 'relative', display: 'inline-block', flex: 'none', ...em(size), ...(icon.mirrored ? {} : MIRROR_STYLE), ...style }}>
-    {icon.fill && fillInk && <WeaponIcon imageUrl={icon.fill} tinted={tinted} label="" width="100%" height="100%" style={{ ...layer, opacity: HUD_ICON_FILL_OPACITY, color: fillInk }} />}
-    {icon.body && <WeaponIcon imageUrl={icon.body} tinted={tinted} label="" width="100%" height="100%" style={{ ...layer, opacity: HUD_ICON_BODY_OPACITY, ...(bodyInk ? { color: bodyInk } : {}) }} />}
-    <WeaponIcon imageUrl={icon.url} tinted={tinted} label={label} width="100%" height="100%" style={{ ...layer, ...(lineInk ? { color: lineInk } : {}) }} />
+  // With `artScale` (the weapon slot's icon box), an atlas icon draws at its own size
+  // (`weaponArtSize`), right-aligned in the box and centered on it; otherwise it fits the box.
+  const px = useIconPx(artScale != null && icon.mirrored ? icon.url : null)
+  const art = artScale != null ? weaponArtSize(px, artScale) : null
+  const place: CSSProperties = art
+    ? { position: 'absolute', right: 0, top: '50%', width: `${art[0]}em`, height: `${art[1]}em`, marginTop: `${-art[1] / 2}em` }
+    : layer
+  return <span style={{ position: 'relative', display: 'inline-block', flex: 'none', ...em(size), ...style }}>
+    <span style={{ ...place, ...(icon.mirrored ? {} : MIRROR_STYLE) }}>
+      {icon.fill && fillInk && <WeaponIcon imageUrl={icon.fill} tinted={tinted} label="" width="100%" height="100%" style={{ ...layer, opacity: HUD_ICON_FILL_OPACITY, color: fillInk }} />}
+      {icon.body && <WeaponIcon imageUrl={icon.body} tinted={tinted} label="" width="100%" height="100%" style={{ ...layer, opacity: HUD_ICON_BODY_OPACITY, ...(bodyInk ? { color: bodyInk } : {}) }} />}
+      <WeaponIcon imageUrl={icon.url} tinted={tinted} label={label} width="100%" height="100%" style={{ ...layer, ...(lineInk ? { color: lineInk } : {}) }} />
+    </span>
   </span>
 }
 
+/**
+ * The away weapon, out of the slot row's flow: an atlas icon at its own size at the away scale
+ * (`weaponArtSize`, 0.48), else fitted to `HUD_CORNER.awayIcon`; its right edge the weapon slot's
+ * offset from the corner's right edge (`awayWeaponLayout`), centered on the slot row.
+ */
+function AwayWeapon3d({ icon, tinted, label }: { icon: FullWeaponIcon; tinted?: boolean; label: string }) {
+  const px = useIconPx(icon.mirrored ? icon.url : null)
+  const [w, h] = weaponArtSize(px, WEAPON_SLOT_ICON.awayScale) ?? HUD_CORNER.awayIcon
+  return <WeaponIcon imageUrl={icon.url} tinted={tinted} label={label} width={`${w}em`} height={`${h}em`} style={{ ...(icon.mirrored ? {} : MIRROR_STYLE), position: 'absolute', right: `${HUD_CORNER.awayRight}em`, top: '50%', marginTop: `${-h / 2}em` }} />
+}
+
+/** useIconPx: a served icon's natural pixel size once it has loaded (null before, or with no url). */
+function useIconPx(url: string | null): IconPx | null {
+  const [px, setPx] = useState<{ url: string; size: IconPx } | null>(null)
+  useEffect(() => {
+    if (!url || typeof Image === 'undefined') return
+    let live = true
+    const img = new Image()
+    img.onload = () => { if (live && img.naturalWidth > 0 && img.naturalHeight > 0) setPx({ url, size: { w: img.naturalWidth, h: img.naturalHeight } }) }
+    img.src = url
+    return () => { live = false }
+  }, [url])
+  return px && px.url === url ? px.size : null
+}
+
+/**
+ * The grenade slot markers (`GRENADE_MARKER`, bd9fbb75's marker list): one bar per grenade type
+ * carried, centered under the slot's box, the shown type's bright and the others dim, each over its
+ * dark outline, in the slot's ink. Sizes are the slot's units at its 0.9 scale, in corner ems.
+ */
+function GrenadeMarkers3d({ markers }: { markers: readonly GrenadeMarker[] }) {
+  if (markers.length === 0) return null
+  const m = GRENADE_MARKER, k = ABILITY_SLOT.scale
+  const w = cornerEm(m.width * k), h = cornerEm(m.height * k), pitch = cornerEm(m.pitch * k), o = cornerEm(m.outline * k)
+  return <span aria-hidden="true" data-hud-grenade-markers={markers.length} style={{ position: 'absolute', top: `calc(100% + ${cornerEm(m.top * k)}em)`, left: '50%', width: `${pitch * markers.length}em`, height: `${h}em`, transform: 'translateX(-50%)', pointerEvents: 'none' }}>
+    {markers.map((mk, i) => {
+      const look = mk.selected ? m.selected : m.other
+      const left = i * pitch + (pitch - w) / 2
+      return <span key={mk.rank}>
+        <span style={{ position: 'absolute', left: `${left - o}em`, top: `${-o}em`, width: `${w + 2 * o}em`, height: `${h + 2 * o}em`, boxSizing: 'border-box', border: `${o}em solid #000`, borderRadius: `${o + h / 2}em`, opacity: m.outlineOpacity }} />
+        <span style={{ position: 'absolute', left: `${left}em`, top: 0, width: `${w}em`, height: `${h}em`, borderRadius: `${h / 2}em`, background: 'currentColor', filter: look.tint < 1 ? `brightness(${look.tint})` : undefined, opacity: look.opacity }} />
+      </span>
+    })}
+  </span>
+}
 /**
  * A grenade or equipment glyph in its slot: its body (`glyphFill`, the inside of its outline) in the
  * ink at `HUD_CORNER.slotIconFill`, under the glyph, both in one box of `size` ems. Until the body
