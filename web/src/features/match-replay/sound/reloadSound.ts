@@ -188,7 +188,8 @@ export function factsBySlot(doc: ReplayDocumentReady): Map<number, SlotFacts> {
     of(slot).interrupts.push(...r.cuts)
   }
   for (const a of doc.actions) if (INTERRUPTING_ACTIONS.has(a.kind)) of(a.slot).interrupts.push(a.ms)
-  for (const s of doc.shots) by.get(s.slot)?.shots.push(frameToMs(s.t, doc))
+  // A shot's own millisecond (frame plus `Shot.O`), as its sound and `reloadMagazine` read it.
+  for (const s of doc.shots) by.get(s.slot)?.shots.push(frameToMs(s.t, doc) + (s.o ?? 0))
   for (const c of doc.weaponChanges) by.get(c.slot)?.changes.push(frameToMs(c.t, doc))
   for (const d of doc.drawnWeapons) if (d.d != null) by.get(d.slot)?.hands.push({ ms: frameToMs(d.t, doc), d: d.d })
   const asc = (a: number, b: number) => a - b

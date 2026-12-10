@@ -801,7 +801,9 @@ export function shotSoundEventOf(
   const stem = shotSoundStem(doc, s)
   if (!stem) return null
   const own = followed !== null && lifeOfSlotAt(shotLives, s.slot, s.t)?.xuid === followed
-  const ev = soundEvent(frameToMs(s.t, doc), stem, own ? undefined : { x: s.x, y: s.y })
+  // At the shot's own millisecond: its frame PLUS its offset inside the frame (`Shot.O`, the film's
+  // sub-frame time). The frame alone put the MA5K's 50 ms rounds (1200 RPM) 33 and 66 ms apart.
+  const ev = soundEvent(frameToMs(s.t, doc) + (s.o ?? 0), stem, own ? undefined : { x: s.x, y: s.y })
   // The film marks this shot a held charge's release (`Shot.charged`, shot_charge.go):
   // `withGameShots` (gameShotSound.ts) then picks the weapon's charged shot sound over its
   // normal one. LOCAL-CHANGE (infinite-theater-3d, fix/charged-shot): the single place this flag

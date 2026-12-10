@@ -208,12 +208,13 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   film-rpm.md; 0.6% of its film intervals sit under it). Kept by the zero-drop rule, both sound; whether
   the game fired twice is unanswered (`shotDouble.research.test.ts` lists it). The Purging Shock Rifle (burst 5)
   would sound twice per pull if it shares the `hinf_shock_rifle` key (WHOLE_BURST_RECORDINGS caps at 3).
-- Two layers of one shot event draw from take pools that overlap, so both can play the same take at
-  0 ms (Outlook 05dfe4e9: own VK78 layers 39689bac/2830286f at 728.77 s, own Needler 073f4435/16aff9f5
-  at 57.98 s, Fuel Rod 3P 16f85c68/151ac623/252755f7 at 90.95 s): extraction flattening a switch or the
-  game's own data is unchecked (`libtool sound <tag> -tree` per weapon).
-- Shot sounds post at the record's frame (`frameToMs(s.t)`), not its millisecond (`t*interval + o`):
-  the MA5K's 50 ms rounds (1200 RPM) post 33/66 ms apart (Outlook 199.02 s, TasteThePainbow).
+- Shared media across one shot's layers is the game's own data for the VK78 1P (`libtool sound 5749d94b
+  -tree`: nodes 206967ab in the once-per-start container 18a45de8 and 290bd37a in the loop pool 34514cf2
+  both play media 39689bac). Open: our VK78 1P layer 0 (18a45de8, 3 s takes, once per Start in the game)
+  posts on every shot. Needler 1P (f759d503): our layer 0 flattens SEQUENCE 14820946 (grain switch
+  1b446e99, then the 3.8 s take switch 32ee0436) into one 60-take random pool, so a 3.8 s take can be
+  drawn as a per-shot grain; action 204a4929 also plays 32ee0436 (our layer 2). Fix in shots_loop.go
+  (`loopFireTakes`), manifest bump. Fuel Rod 3P (16f85c68/151ac623/252755f7) not checked.
 
 ## After migration (owner's queue, in this order)
 
