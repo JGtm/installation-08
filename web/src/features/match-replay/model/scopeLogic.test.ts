@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { heldReading, lastIndexAt } from '@/lib/replay/replayLogic'
 import type { ReplayPoint } from '@/lib/api/types'
-import { labelKeyOf, lastLevelChange, magsForWeapon, weaponFovScaleAt, weaponHiddenAt, type Zoom3d } from './scopeLogic'
+import { labelKeyOf, lastLevelChange, magsForWeapon, scopeLevelChanges, weaponFovScaleAt, weaponHiddenAt, type Zoom3d } from './scopeLogic'
 import { testReplayDoc } from '../test/testDoc'
 
 // The scan lastLevelChange replaced (scopeLogic before 2026-11-28), kept here as the reference:
@@ -88,6 +90,21 @@ describe('lastLevelChange', () => {
       if (c !== null) found.add(c)
     }
     expect(found.size).toBeGreaterThan(10)
+  })
+})
+
+// The ledger's Go port of the level rule (cmd/infinite-theater-3d/serve_ledger_zooms.go, kind
+// "zoom") is pinned to this one by a shared fixture: both sides must list its `changes`.
+describe('scopeLevelChanges on the shared ledger fixture', () => {
+  it('lists the fixture changes the Go ledger lists', () => {
+    const fixture = JSON.parse(readFileSync(resolve(process.cwd(), '../cmd/infinite-theater-3d/testdata/zoom_rule.json'), 'utf8')) as {
+      frameIntervalMs: number
+      lives: { start: number; end: number; points: ReplayPoint[]; changes: { t: number; from: number; to: number }[] }[]
+    }
+    const doc = testReplayDoc({ frameIntervalMs: fixture.frameIntervalMs })
+    for (const life of fixture.lives) {
+      expect(scopeLevelChanges(doc, life.points, life.start, life.end)).toEqual(life.changes)
+    }
   })
 })
 

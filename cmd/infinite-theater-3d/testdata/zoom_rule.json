@@ -1,0 +1,54 @@
+{
+  "_comment": "The scope level rule's shared fixture: web scopeLogic.test.ts checks scopeLevelChanges against `changes`, Go serve_ledger_zooms_test.go checks zoomLevelChanges against the same. frameIntervalMs 33: hold = 5000/33 frames.",
+  "frameIntervalMs": 33,
+  "lives": [
+    {
+      "start": 100,
+      "end": 650,
+      "points": [
+        { "t": 100, "x": 0, "y": 0, "h": 10 },
+        { "t": 110, "x": 0, "y": 0, "h": 12, "s": 1 },
+        { "t": 130, "x": 0, "y": 0, "h": 15, "s": 2 },
+        { "t": 150, "x": 0, "y": 0, "h": 20 },
+        { "t": 200, "x": 0, "y": 0, "h": 30, "s": 1 },
+        { "t": 210, "x": 0, "y": 0, "h": 31, "s": 1 },
+        { "t": 500, "x": 0, "y": 0, "s": 1 },
+        { "t": 520, "x": 0, "y": 0, "h": 40, "s": 1 },
+        { "t": 600, "x": 0, "y": 0, "h": 41, "s": 2 },
+        { "t": 610, "x": 0, "y": 0, "h": 42, "s": 2 }
+      ],
+      "changes": [
+        { "t": 110, "from": 0, "to": 1 },
+        { "t": 130, "from": 1, "to": 2 },
+        { "t": 150, "from": 2, "to": 0 },
+        { "t": 200, "from": 0, "to": 1 },
+        { "t": 362.5151515151515, "from": 1, "to": 0 },
+        { "t": 520, "from": 0, "to": 1 },
+        { "t": 600, "from": 1, "to": 2 }
+      ]
+    },
+    {
+      "start": 1000,
+      "end": 1100,
+      "points": [
+        { "t": 1000, "x": 0, "y": 0, "h": 5, "s": 1 },
+        { "t": 1010, "x": 0, "y": 0, "h": 6, "s": 1 }
+      ],
+      "changes": []
+    },
+    {
+      "_comment": "Two 0 -> 1 changes less than a frame apart (a point at 1899, the window end of 1747 at 1899.515): one scope-in.",
+      "start": 1700,
+      "end": 1950,
+      "points": [
+        { "t": 1700, "x": 0, "y": 0, "h": 1 },
+        { "t": 1747, "x": 0, "y": 0, "h": 2 },
+        { "t": 1899, "x": 0, "y": 0, "h": 3, "s": 1 }
+      ],
+      "changes": [
+        { "t": 1899, "from": 0, "to": 1 },
+        { "t": 1899.5151515151515, "from": 0, "to": 1 }
+      ]
+    }
+  ]
+}
