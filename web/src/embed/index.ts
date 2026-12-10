@@ -5,6 +5,10 @@
  * `mountScene(el, host)` draws the replay scene of a match in `el`; the host keeps the clock, the
  * playback bar and everything around the view. See `mountScene.tsx` for the contract.
  */
+// The window globals the scene's sources read (`window.__it3dState`): the declaration build compiles only what the entry
+// reaches, so it needs this file in its program. Nothing is imported from it.
+import type {} from '@/lib/appState'
+
 export { mountScene } from './mountScene'
 export type { SceneHandle, SceneHost } from './mountScene'
 export type { Replay3DExportSource, Export3dSetup, ExportSubframe3d, ExportTag3d } from '@/features/match-replay/export/replay3dExportStore'
