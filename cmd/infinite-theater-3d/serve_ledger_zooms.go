@@ -119,14 +119,22 @@ func zoomLevelChanges(points []replay.Point, start, end int, hold float64) []zoo
 		}
 		return zoomLevelAt(points, f, hold)
 	}
+	// A change to the level the raw change before it already reached is that change seen again
+	// (a fractional window end compared with a frame before a point that arrived in between): dropped,
+	// over the whole life's candidates, as the web's levelChangesOf drops it.
 	var out []zoomLevelChange
+	reached := -1
 	for _, c := range cands {
-		if c <= float64(start) || c > float64(end) {
+		from, to := level(c-1), level(c)
+		if from == to {
 			continue
 		}
-		if from, to := level(c-1), level(c); from != to {
-			out = append(out, zoomLevelChange{T: c, From: from, To: to})
+		repeat := to == reached
+		reached = to
+		if repeat || c <= float64(start) || c > float64(end) {
+			continue
 		}
+		out = append(out, zoomLevelChange{T: c, From: from, To: to})
 	}
 	return out
 }
@@ -152,9 +160,8 @@ func zoomSpansOf(points []replay.Point, start, end int, hold float64, msOf func(
 	if lv := zoomLevelAt(points, float64(start), hold); lv > 0 {
 		open(float64(start), lv, true)
 	}
-	// A change compares the level at c with the level at c - 1, not with the change before it: two
-	// candidates less than a frame apart (a point at t and a window end at t' + hold + 1) can both
-	// read 0 -> 1. The span follows the level as it stands (`now`), so such a pair is one scope-in.
+	// The span follows the level as it stands (`now`); zoomLevelChanges already drops a repeated
+	// change, so `c.To == now` is only a guard.
 	now := 0
 	if cur != nil {
 		now = cur.maxLevel

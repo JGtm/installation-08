@@ -18,7 +18,35 @@ function levelAtRef(points: ReplayPoint[], frame: number, hold: number): number 
   return notch.value > 0 ? Math.min(2, notch.value) : 0
 }
 
+// The changes the shared rule drops (scopeLogic levelChangesOf): a raw change (level at c differs from
+// c - 1) whose level is the one the raw change before it already reached, over the whole life.
+const REPEATED = new WeakMap<ReplayPoint[], Map<string, Set<number>>>()
+function repeatedChanges(points: ReplayPoint[], lifeStart: number, hold: number): Set<number> {
+  const byKey = REPEATED.get(points) ?? new Map<string, Set<number>>()
+  REPEATED.set(points, byKey)
+  const key = `${lifeStart}/${hold}`
+  const cached = byKey.get(key)
+  if (cached) return cached
+  const out = repeatedChangesOf(points, lifeStart, hold)
+  byKey.set(key, out)
+  return out
+}
+
+function repeatedChangesOf(points: ReplayPoint[], lifeStart: number, hold: number): Set<number> {
+  const levelAtOrZero = (f: number) => (f < lifeStart ? 0 : levelAtRef(points, f, hold))
+  const all = [...new Set([lifeStart, ...points.flatMap((p) => [p.t, p.t + hold + 1])])].sort((a, b) => a - b)
+  const out = new Set<number>()
+  let reached: number | null = null
+  for (const c of all) {
+    if (levelAtOrZero(c) === levelAtOrZero(c - 1)) continue
+    if (levelAtOrZero(c) === reached) out.add(c)
+    reached = levelAtOrZero(c)
+  }
+  return out
+}
+
 function lastLevelChangeScan(points: ReplayPoint[], lifeStart: number, frame: number, hold: number): number | null {
+  const repeated = repeatedChanges(points, lifeStart, hold)
   const levelAtOrZero = (f: number) => (f < lifeStart ? 0 : levelAtRef(points, f, hold))
   const candidates: number[] = []
   const bound = Math.max(300, hold + 1)
@@ -34,7 +62,7 @@ function lastLevelChangeScan(points: ReplayPoint[], lifeStart: number, frame: nu
   for (const c of candidates) {
     if (c > frame || c === previous) continue
     previous = c
-    if (levelAtOrZero(c) !== levelAtOrZero(c - 1)) return c
+    if (levelAtOrZero(c) !== levelAtOrZero(c - 1) && !repeated.has(c)) return c
   }
   return null
 }

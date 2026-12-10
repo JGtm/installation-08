@@ -205,10 +205,22 @@ function levelChangesOf(points: LifePoints, lifeStart: number, hold: number): Le
   }
   note(lifeStart, Infinity)
   const levelAtOrZero = (f: number) => (f < lifeStart ? 0 : levelAt(points, f, hold))
-  const changes = [...reachOf.entries()]
+  const raw = [...reachOf.entries()]
     .filter(([c]) => levelAtOrZero(c) !== levelAtOrZero(c - 1))
     .sort((a, b) => a[0] - b[0])
-    .map(([t, reach]) => ({ t, reach }))
+  // A candidate is compared with the frame one before it, which for a fractional candidate (a hold
+  // window's end, t + hold + 1) can sit before a point that arrived in between: a scope-in at frame
+  // 1899 and the window end of the point at 1747 (1899.515) both read 0 -> 1 (05dfe4e9, slot 528,
+  // doc 62667 ms; 173 of 424 scope-ins of that film). A change to the level the previous change
+  // already reached is that same change seen again: dropped, so the scope-in sounds and smooths once.
+  // The ledger's port applies the same rule (serve_ledger_zooms.go, shared fixture zoom_rule.json).
+  const changes: { t: number; reach: number }[] = []
+  let reached: number | null = null
+  for (const [t, reach] of raw) {
+    const to = levelAtOrZero(t)
+    if (to !== reached) changes.push({ t, reach })
+    reached = to
+  }
   const out: LevelChanges = { length: points.length, lifeStart, hold, changes }
   LEVEL_CHANGES.set(points, out)
   return out
