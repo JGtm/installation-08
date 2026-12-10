@@ -32,7 +32,7 @@ export function servedDocument(): ServedReplayDocument {
     ],
     grenades: [{ i: 0, rank: 1, s: 'frag', slot: 7, t: 5, x: 1, y: 2, deto: { t: 12, x: 3, y: 4, z: 1.5 } }],
     shots: [{ slot: 7, t: 3, x: 1, y: 2, o: 4 }, { slot: 8, t: 4, x: 1, y: 2 }],
-    damage: [{ t: 5, slot: 7, by: 8, effect: 'shield', shield: 10, body: 0 }],
+    damage: [{ t: 5, slot: 7, by: 8, category: 'shield' }],
     drawnWeapons: [{ slot: 7, t: 3, d: 1 }],
     killCauses: [{ feedMs: 1200, killer: 'xuid-1', class: 'weapon' }],
   } as ServedReplayDocument
