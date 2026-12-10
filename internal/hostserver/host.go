@@ -93,6 +93,8 @@ type Match struct {
 	ID string
 	// MapName names a map the identity table does not hold (a community map).
 	MapName string
+	// ModeName names the game mode when the stats carry none.
+	ModeName string
 	// Chunk0 is the first chunk of the film, decompressed.
 	Chunk0 []byte
 }
@@ -422,4 +424,52 @@ func (x *Host) nameplateSource() *nameplateSource {
 	})
 	s.drawer = &lazyEmblemDrawer{}
 	return s
+}
+
+// libraryJobs are the runner keys of the one-time libraries the scene reads, in the order the
+// startup queues them.
+var libraryJobs = []string{
+	meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop,
+	meshjobs.JobAnnouncer, meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces,
+}
+
+// LibrariesStatus is the state of the libraries' first build as one status (the states of
+// Status: absent until PrepareLibraries has queued them, unavailable without a game) with the
+// mean progress of the libraries. The coatings setup, which queues three of them when it ends,
+// reads as building while it runs.
+func (x *Host) LibrariesStatus() Status {
+	snaps := make([]meshjobs.Snapshot, 0, len(libraryJobs))
+	for _, key := range libraryJobs {
+		if x.jobs != nil {
+			snaps = append(snaps, x.jobs.Snapshot(key))
+			continue
+		}
+		state := meshjobs.StateAbsent
+		if jobModuleReady(x.h.root, key) {
+			state = meshjobs.StateReady
+		}
+		snaps = append(snaps, meshjobs.Snapshot{ModuleKey: key, State: state})
+	}
+	return librariesStatus(snaps, x.jobs == nil, x.coatingsSetupRunning())
+}
+
+// coatingsSetupRunning says whether the coatings setup job is running.
+func (x *Host) coatingsSetupRunning() bool {
+	j := x.h.coatingsSetup
+	if j == nil {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.active
+}
+
+// librariesStatus folds the libraries' builds into one status: aggregateStatus, except that a
+// running coatings setup makes it building.
+func librariesStatus(snaps []meshjobs.Snapshot, noRunner, setupRunning bool) Status {
+	out := aggregateStatus(snaps, noRunner)
+	if setupRunning && out.State != StateUnavailable {
+		out.State, out.Error = StateBuilding, ""
+	}
+	return out
 }
