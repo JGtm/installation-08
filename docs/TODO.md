@@ -214,10 +214,12 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 - Shared media across one shot's layers is the game's own data for the VK78 1P (`libtool sound 5749d94b
   -tree`: nodes 206967ab in the once-per-start container 18a45de8 and 290bd37a in the loop pool 34514cf2
   both play media 39689bac). Open: our VK78 1P layer 0 (18a45de8, 3 s takes, once per Start in the game)
-  posts on every shot. Needler 1P (f759d503): our layer 0 flattens SEQUENCE 14820946 (grain switch
-  1b446e99, then the 3.8 s take switch 32ee0436) into one 60-take random pool, so a 3.8 s take can be
-  drawn as a per-shot grain; action 204a4929 also plays 32ee0436 (our layer 2). Fix in shots_loop.go
-  (`loopFireTakes`), manifest bump. Fuel Rod 3P (16f85c68/151ac623/252755f7) not checked.
+  posts on every shot; playing it once per firing episode needs the episode from the records, i.e. the
+  weapon's decoded fire period in the manifest (no such field yet), and the same holds for any looping
+  weapon's Start-once layer. The looping weapons' FIRST-PERSON release takes (the single-play step the
+  Stop event's break leads to: Needler 247cb1be, MA40/MA5K 20 takes of 0.3 to 0.9 s) are left out of the
+  per-shot pool since manifest 29 and not yet played at a release. Fuel Rod 3P (16f85c68/151ac623/
+  252755f7 shared across layers) not checked.
 
 ## After migration (owner's queue, in this order)
 

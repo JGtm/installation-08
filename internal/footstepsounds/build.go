@@ -333,6 +333,50 @@ func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
 		}
 	}
 	groups, delays, switches, roots := b.media.EventLayerNodes(bk, event)
+	// A looping fire sound's first-person groups keep only their per-shot media (version 29,
+	// shots_loop.go's loopPerShotMedia): not a step another Play action plays as its own group, and
+	// not the single-play part the Stop event's break leads to.
+	if firstPerson && b.loops[id] {
+		groups = append([][]uint32(nil), groups...)
+		switches = append([]*wwise.SpaceSwitch(nil), switches...)
+		directs := map[uint32]bool{}
+		for _, r := range roots {
+			if r != 0 {
+				directs[r] = true
+			}
+		}
+		for g, r := range roots {
+			if r == 0 {
+				continue
+			}
+			keep := loopPerShotMedia(bk, r, directs)
+			if keep == nil {
+				continue
+			}
+			kept := groups[g][:0:0]
+			for _, m := range groups[g] {
+				if keep[m] {
+					kept = append(kept, m)
+				}
+			}
+			groups[g] = kept
+			if sw := switches[g]; sw != nil {
+				filtered := *sw
+				filtered.Branches = nil
+				for _, br := range sw.Branches {
+					nb := br
+					nb.Media = nil
+					for _, m := range br.Media {
+						if keep[m] {
+							nb.Media = append(nb.Media, m)
+						}
+					}
+					filtered.Branches = append(filtered.Branches, nb)
+				}
+				switches[g] = &filtered
+			}
+		}
+	}
 	var layerDelays []int
 	var layerSpaces []*SpaceLayer
 	var layerRTPCs [][]wwise.CurveRTPC

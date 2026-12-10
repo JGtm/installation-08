@@ -67,7 +67,10 @@ const ManifestName = "footsteps.json"
 // plays (the default run's three layers sound one at a time).
 // 28: StaiTailsFirstPersonEmpty, the tails whose first-person event plays nothing (the shooter's
 // own shot then plays no tail, where it played the world tail at distance zero).
-const ManifestVersion = 28
+// 29: a looping fire sound's first-person per-shot layers hold only their per-shot media
+// (shots_loop.go's loopPerShotMedia): the Needler's no longer draws its 3.8 s takes or its
+// release takes as a grain.
+const ManifestVersion = 29
 
 // rtpcNames labels the RTPC ids a layer is known to carry (FNV-1 of the lowercase name): the Bandit
 // click's weapon_clipcount, and the gates on a step's world layers (`libtool sound a25b3e34 -tree`,
