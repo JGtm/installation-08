@@ -27,6 +27,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type RefObject } from 'react'
 
 import { useFrame, type PlaybackFrameStore } from './playbackFrameStore'
+import { inkOn } from '../ui/teamInk'
 import { formatClock, frameToMs, trackWindow } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 import type { MatchScoreboardRow } from '../lib/api/types'
@@ -285,7 +286,7 @@ function PovPicker({ teams, viewpoint, onPick }: { teams: PickerTeam[]; viewpoin
       <button type="button" className="bc-pov-item bc-pov-free" aria-pressed={viewpoint === null} onClick={() => onPick(null)}>Free camera</button>
       <div className="bc-pov-teams" style={{ gridTemplateColumns: `repeat(${Math.min(Math.max(teams.length, 1), 4)}, minmax(0, 1fr))` }}>
         {teams.map((team) => (
-          <div key={team.key} className="bc-pov-team" style={{ '--bc-team': team.color } as CSSProperties}>
+          <div key={team.key} className="bc-pov-team" style={{ '--bc-team': team.color, '--bc-team-ink': inkOn(team.color) } as CSSProperties}>
             <div className="bc-pov-team-name">{team.name}</div>
             {team.players.map((p) => (
               <button key={p.key} type="button" className="bc-pov-item" aria-pressed={p.key === viewpoint} onClick={() => onPick(p.key)}>
@@ -504,7 +505,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
         </div>
       </div>
 
-      <div className="bc-tl" style={{ '--bc-team': teamColor } as CSSProperties}>
+      <div className="bc-tl" style={{ '--bc-team': teamColor, '--bc-team-ink': inkOn(teamColor) } as CSSProperties}>
         <div className="bc-tl-tools" role="group" aria-label="Timeline marks">
           {timeline && (
             <>
