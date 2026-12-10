@@ -610,6 +610,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private slowPrevTextures = 0
   private slowPrevAt = 0
   private slowPrevFilm = 0
+  /** Takes this scene's census hooks off `window` (they hold the scene): called at `dispose`. */
+  private uninstallSceneCensus: (() => void) | null = null
   /** The draw census published as `window.__it3dDrawCensus` (it holds the renderer): taken off at `dispose`. */
   private drawCensus: ReturnType<typeof installDrawCensus> | null = null
   /** The slow-frame window published on `window.__it3dSlowFrames` (its counters read the ring). */
@@ -835,7 +837,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.gpu = new GpuTimer(this.renderer)
     this.lighting.split.gpu = this.post.gpu // the shadow updates timed apart from the render they run in
     installPerfToggles()
-    installSceneCensus(this.scene)
+    this.uninstallSceneCensus = installSceneCensus(this.scene)
     this.drawCensus = installDrawCensus(this.renderer, this.post.gpu)
     // The knobs as read at the frame's start (bodyCull: the perf switch).
     installBodyCull(this.scene, () => this.knobs.bodyCull)
@@ -3239,6 +3241,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     own('__it3dCasterStats', this.caster?.caster.stats)
     own('__it3dScreenFamily', screenFamilyHook)
     own('__it3dDrawCensus', this.drawCensus)
+    this.uninstallSceneCensus?.()
   }
 
   private disposeParts(): void {

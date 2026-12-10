@@ -110,6 +110,9 @@ export function detachRenderer(): void {
  */
 export function disposeSessionRenderer(): void {
   ktx2?.dispose()
+  // A decode still on its way to the disposed loader (a load that outlived the scene) would make its
+  // pool start new workers, which nothing terminates any more: the pool takes no worker now.
+  ktx2?.setWorkerLimit(0)
   ktx2 = null
   if (renderer) disposeSessionPmrem(renderer)
   renderer?.dispose()
