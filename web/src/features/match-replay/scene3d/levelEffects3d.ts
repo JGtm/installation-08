@@ -6,7 +6,9 @@ import { cameraInput, type ShotEffect } from './gameShotEffects3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
 import { indexReads } from './indexField3d'
 import { type LevelLensFlareData, LevelLensFlares3d, parseLevelLensFlares, particleCastOccluded } from './levelLensFlares3d'
-import { EffectFiles, meshAxisRule, ParticlePools, type Pool } from './particleDraw3d'
+import { EffectFiles, meshAxisRule, modeOf, ParticlePools, type Pool } from './particleDraw3d'
+import { billHalfOf, effectDebugArmed, effectDebugTarget, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { haloOf, materialFacts, meshFacts, particleRows, r4, type LevelDrawPath } from './levelEffectDebug3d'
 import { prt3GpuCount, prt3GpuOff, prt3GpuReasons } from './prt3Gpu3d'
 import { Prt3GpuPools, type Prt3GpuPool } from './prt3GpuPool3d'
 import { GeneratorPools, genSeed } from './particleGenerators3d'
@@ -676,6 +678,9 @@ export class LevelEffects3dLayer implements ActionLayer3d {
   /** Per effect id, its CPU cost row (`costOf`). */
   private readonly costs = new Map<string, CostRow>()
   readonly stats: LevelEffectsStats = { culling: false, placements: 0, placementsSimulated: 0, placementsCulled: 0, systemsSimulated: 0, systemsCulled: 0, particles: 0 }
+  /** The effect instrument's rows of this frame (`__it3dEffectDebug`, levelEffectDebug3d): only for the effect it names, only while armed. */
+  private readonly debugRows: EffectDebugSystem[] = []
+  private readonly unregisterDebug: () => void
   // The frame's scratch objects: nothing is allocated per frame or per placement.
   private readonly inverse = new THREE.Matrix4()
   private readonly anchor = new THREE.Matrix4()
@@ -750,6 +755,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     this.enabled = this.built
     // The console stats are the scenario layer's (`window.__it3dLevelEffects`).
     if (!forge && typeof window !== 'undefined') window.__it3dLevelEffects = this.stats
+    this.unregisterDebug = registerEffectDebug(() => this.debugRows)
     const prefix = forge ? 'forge-object-' : 'level-'
     // Empty holders: pools and generators are made at load (`prepareEffects`), not at a first play.
     this.pools = new ParticlePools(ctx.root, `${prefix}effect`, { sun: () => ctx.sunLight?.() ?? null, envAt: p => ctx.probeAt?.(p) ?? null }, true, meshAxisRule('level'))
@@ -929,6 +935,51 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     return row
   }
 
+  /** poolMissing: why `poolOf` gave system `s` no pool (`ParticlePools.poolOf`'s three refusals). */
+  private poolMissing(s: IdleSystem, files: EffectFiles): string {
+    if (!modeOf(s)) return `unsupported program or billboard (shader ${s.render.shader}, program ${s.render.program ?? 'none'}, billboard ${s.emitter.billboard})`
+    if (s.render.model && !files.mesh(s.render.model)) return `mesh ${s.render.model} still loading`
+    return `textures its program needs are missing (${s.render.textures.map((t) => t.name).join(',')})`
+  }
+
+  /**
+   * noteDebug records system `j` of placement `i` for the effect instrument (`levelEffectDebug3d`):
+   * called only for the effect it names while armed. `frame` the frame drawn in (world), `from` the
+   * pool's first instance written this frame.
+   */
+  private noteDebug(i: number, effect: string, j: number, s: IdleSystem, path: LevelDrawPath, skipped: string | null, pool: Pool | null, gpu: Prt3GpuPool | null,
+    frame: THREE.Matrix4, camera: THREE.Vector3 | null, distance: number, fx: Parameters<typeof cameraInput>[0], from = 0): void {
+    const camIn = cameraInput(fx, distance, s)
+    const drawn = pool && skipped === null ? this.particles : []
+    const material = (pool?.mesh.material ?? gpu?.mesh.material ?? null) as THREE.ShaderMaterial | null
+    const row: EffectDebugSystem = material && material.uniforms
+      ? systemRow(effect, j, 'level', drawn, frame, camera, distance, camIn, pool?.ready ?? true, material)
+      : { effect, system: j, role: 'level', particles: 0, ready: false, distance, cameraInput: camIn, nearFade: null, farFade: null, alpha: null, uNearFar: [0, 0, 0, 0], cameraOffset: 0, softDepth: 1 }
+    if (pool && skipped === null) row.billHalf = billHalfOf(pool.bill, from, pool.n)
+    const o = this.anchors?.[i].elements
+    row.level = {
+      placement: i,
+      origin: o ? haloOf(o[12], o[13], o[14]) : [0, 0, 0],
+      particle: s.particle,
+      shader: s.render.shader,
+      program: s.render.program ?? null,
+      billboard: s.emitter.billboard,
+      model: s.render.model ?? null,
+      path,
+      skipped,
+      mode: pool?.mode ?? null,
+      centerOffset: pool ? pool.centerOffset : (gpu?.centerOffset ?? null),
+      rectHalf: pool ? pool.rectHalf : null,
+      ready: pool ? pool.ready : null,
+      material: material ? materialFacts(material) : null,
+      mesh: pool ? meshFacts(pool.mesh) : gpu ? meshFacts(gpu.mesh) : null,
+      gpuPlays: gpu ? gpu.n : null,
+      gpuCapacity: gpu ? gpu.capacity : null,
+      list: pool && skipped === null ? particleRows(drawn, pool.mesh.instanceMatrix.array, pool.bill.array, from) : [],
+    }
+    this.debugRows.push(row)
+  }
+
   /** setEnabled is the look flag's live hand into the layer (`Look3d.levelEffects`, read by `replayScene3d.setLook`). */
   setEnabled(enabled: boolean): void {
     // The Forge object effects are not the Map effects switch's: `ActionScene3d.setLevelEffectsEnabled`
@@ -959,12 +1010,14 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     // Switch off (at match open, or turned off mid-match on a built layer): only the noticed effects
     // draw (`NOTICED_LEVEL_EFFECTS`). Everything else drawn is hidden once; with no noticed effect
     // placed, no work at all, every frame.
+    this.debugRows.length = 0
     const noticedOnly = !this.enabled
     if (noticedOnly) {
       if (!this.hidden) { this.hide(); this.hidden = true }
       if (!this.hasNoticed) return
     } else this.hidden = false
     this.pools.begin(); this.gpu.begin(); this.gens.begin(); this.trails.begin()
+    const debugEffect = effectDebugArmed() ? effectDebugTarget() : null
     // Each frame shows only the volumes its placements update (LightVolumeMesh.updateAt).
     for (const v of this.volumes) v.mesh.mesh.visible = false
     const stats = this.stats
@@ -1056,11 +1109,18 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         const k = view ? anchor.getMaxScaleOnAxis() : 1
         let simulated = 0
         let culled = 0
+        const debug = debugEffect === p.effect
         for (let j = 0; j < fx.systems.length; j++) {
           const s = fx.systems[j]
-          if (!systemShown(s, false, false) || DROPPED_LEVEL_PARTICLES.has(s.particle)) continue
+          if (!systemShown(s, false, false) || DROPPED_LEVEL_PARTICLES.has(s.particle)) {
+            if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', DROPPED_LEVEL_PARTICLES.has(s.particle) ? 'particle dropped (DROPPED_LEVEL_PARTICLES)' : 'not shown (systemShown: its flags hide it)', null, null, anchor, camera, distance, fx)
+            continue
+          }
           const sysOnce = starts ? (starts[s.event] ?? -Infinity) : once
-          if (sysOnce === -Infinity) continue
+          if (sysOnce === -Infinity) {
+            if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', 'its event has not started', null, null, anchor, camera, distance, fx)
+            continue
+          }
           // The play's seed: a one-shot's carries its start, so a repeat pass draws fresh randoms.
           const sysSeed = starts && sysOnce !== null ? i + 4096 * Math.round(sysOnce * 10) : seed
           // A play of a GPU-drawn system (prt3GpuPool3d): no CPU simulation, one play row. A loop, or
@@ -1072,7 +1132,11 @@ export class LevelEffects3dLayer implements ActionLayer3d {
               let r = this.reach.get(gpu)
               if (r === undefined) this.reach.set(gpu, (r = systemReach(s, gpu.quadRadius, gpu.centerOffset)))
               this.sphere.set(at, r * k)
-              if (!this.frustum.intersectsSphere(this.sphere)) { culled++; continue }
+              if (!this.frustum.intersectsSphere(this.sphere)) {
+                culled++
+                if (debug) this.noteDebug(i, p.effect, j, s, 'gpu', `culled (reach ${r4(r * k)} u outside the view)`, null, gpu, anchor, camera, distance, fx)
+                continue
+              }
             }
             simulated++
             let turn = this.turns.get(s)
@@ -1080,13 +1144,21 @@ export class LevelEffects3dLayer implements ActionLayer3d {
             const local = turn ? emitterFrame(anchors[i], turn, this.emitterLocal) : null
             const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : anchor
             this.gpu.play(gpu, frame, inverse, pAge, sysSeed, cameraInput(fx, distance, s), sysOnce)
+            if (debug) this.noteDebug(i, p.effect, j, s, 'gpu', null, null, gpu, frame, camera, distance, fx)
             continue
           }
           const pool = this.pools.poolOf(`${p.effect}:${j}`, s, files)
-          if (!pool) continue
+          if (!pool) {
+            if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', this.poolMissing(s, files), null, null, anchor, camera, distance, fx)
+            continue
+          }
           if (view && !(pool.at && pool.n === 0)) {
             this.sphere.set(at, this.systemRadius(pool, s, k))
-            if (!this.frustum.intersectsSphere(this.sphere)) { culled++; continue }
+            if (!this.frustum.intersectsSphere(this.sphere)) {
+              culled++
+              if (debug) this.noteDebug(i, p.effect, j, s, 'cpu', `culled (reach ${r4(this.sphere.radius)} u outside the view)`, pool, null, anchor, camera, distance, fx)
+              continue
+            }
           }
           simulated++
           // The emitter's own frame (`emitterTurn`): a pure rotation about the location's origin, so the
@@ -1099,8 +1171,10 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           const toFrame = local ? worldToEmitter(local, this.toFrame) : toEmitter[i]
           simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides }, this.particles, sysOnce)
           const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : anchor
+          const from = pool.n
           for (const particle of this.particles) this.pools.write(pool, particle, frame, inverse)
           stats.particles += this.particles.length
+          if (debug) this.noteDebug(i, p.effect, j, s, 'cpu', null, pool, null, frame, camera, distance, fx, from)
         }
         stats.systemsSimulated += simulated
         stats.systemsCulled += culled
@@ -1149,6 +1223,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     this.abort.abort(); this.pools.dispose(); this.gpu.dispose(); this.gens.dispose(); this.trails.dispose(); this.files?.dispose(); this.lensFlares?.dispose()
     for (const v of this.volumes) { v.mesh.mesh.removeFromParent(); v.mesh.dispose() }
     this.volumes = []
+    this.unregisterDebug()
     if (typeof window !== 'undefined' && window.__it3dLevelEffects === this.stats) delete window.__it3dLevelEffects
   }
 }

@@ -765,6 +765,9 @@ export interface LiveParticle {
   frame: number
   /** Age in seconds (the mesh shader's scrolling clock). */
   age: number
+  /** Its lifespan (seconds, Infinity: forever) and its intensity property (before `emissionLevel`): read by the effect instrument only. */
+  life?: number
+  intensity?: number
   /** Two per-particle randoms (the mesh shader's random UV offsets). */
   rand0: number
   rand1: number
@@ -1343,6 +1346,8 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   o.palette = Math.min(1, Math.max(0, v('paletteAnimation', 0)))
   o.frame = v('frameIndex', 0) + v('animationRate', 0) * age
   o.age = age
+  o.life = life
+  o.intensity = intensity
   o.rand0 = rnd(300)
   o.rand1 = rnd(301)
   o.mirror = mirror
@@ -1395,7 +1400,7 @@ function paValue(name: string, fallback: number): number {
 function newParticle(): LiveParticle {
   return {
     x: 0, y: 0, z: 0, dir: [0, 0, 0],
-    size: 0, scaleX: 0, scaleY: 0, aspect: 0, angle: 0,
+    size: 0, scaleX: 0, scaleY: 0, aspect: 0, angle: 0, life: 0, intensity: 0,
     r: 0, g: 0, b: 0, alpha: 0, alphaRaw: 0, alphaBlack: 0, alphaWhite: 0,
     palette: 0, frame: 0, age: 0, rand0: 0, rand1: 0, mirror: 0,
   }
