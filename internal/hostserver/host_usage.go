@@ -26,10 +26,6 @@ type Usage struct {
 	Libraries int64
 	// Maps has one entry per map that has a built file or a registered match, by map key.
 	Maps []MapUsage
-	// Textures is always 0 on this line of the scene: a layer carries its own images, there is
-	// no depot of images shared between layers. The field stays so a host written against the
-	// earlier packages keeps compiling.
-	Textures int64
 	// Other is everything else under the folder: shared definitions the registrations fetched,
 	// files no registered match or built map owns, temporary files, the lock files.
 	Other int64

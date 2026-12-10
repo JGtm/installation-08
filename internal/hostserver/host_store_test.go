@@ -83,8 +83,8 @@ func TestUsageTellsKindsApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Libraries != 75 || u.Textures != 0 {
-		t.Errorf("libraries %d textures %d, want 75 and 0", u.Libraries, u.Textures)
+	if u.Libraries != 75 {
+		t.Errorf("libraries %d, want 75", u.Libraries)
 	}
 	matchFolderA := treeSize(filepath.Join(dir, "matches", storeMatchA))
 	// Other: the gamecms file, the unregistered match's folder, the orphan layer and the match

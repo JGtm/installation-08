@@ -16,10 +16,6 @@ type Usage struct {
 	Libraries int64
 	// Maps has one entry per map that has a built file or a registered match, sorted by key.
 	Maps []MapUsage
-	// Textures is always 0: a map object layer carries its own images, there is no depot of
-	// images shared between layers. The field stays so that a host written against the earlier
-	// packages keeps compiling.
-	Textures int64
 	// Other is everything else under the folder: definitions shared by every registration,
 	// files no registered match or built map owns, temporary files.
 	Other int64
@@ -47,7 +43,7 @@ func (h *Host) Usage() (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	out := Usage{Libraries: u.Libraries, Textures: u.Textures, Other: u.Other}
+	out := Usage{Libraries: u.Libraries, Other: u.Other}
 	for _, m := range u.Maps {
 		out.Maps = append(out.Maps, MapUsage(m))
 	}
