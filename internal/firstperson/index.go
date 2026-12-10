@@ -55,7 +55,9 @@ import (
 // the Evo, depending on which the build reached first.
 // 20 (fix/fp-arm-coat, 2026-12-08): the arm pieces read their masks and normals at the
 // arsenal's 1024 side instead of 256 (himap pieces_armure.go ignored SurfaceCote).
-const SchemaFirstPerson = 20
+// 21 (feat/fp-flag-pickup, 2026-12-10): rigs bake `relaxed/any/any/any/ready_initial` as action
+// `ready_initial` (the CTF flag's draw, jmad 34bf179a, played at its pickup).
+const SchemaFirstPerson = 21
 
 // EffectMarker is a marker an idle effect emits at, on the rig: its name (StringID, hex), the bone
 // that carries it (its glTF node name), and its position and rotation (quaternion x, y, z, w) in the

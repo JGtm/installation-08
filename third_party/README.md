@@ -927,6 +927,10 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     (`EtiquetteCherchee`). Covered by `himap/premiere_personne_actions_test.go` (new) and
     `himap/premiere_personne_jeux_gamefiles_test.go` (new), which reads each family A ability's
     item set field (eqip root +0x904, word +0x338).
+  - `himap/premiere_personne_rig.go` (LOCAL-CHANGE): `ActionPremierePersonne.Mode` and
+    `clipsDuMode` look an action up under a mode other than `any`; the rig bakes
+    `relaxed/any/any/any/ready_initial` as action `ready_initial` (the CTF flag's draw, jmad
+    34bf179a, which has no `ready`).
   - `himap/terrain_melange.go`, `himap/terrain_melange_bake.go` (new, LOCAL-CHANGE) and
     `terrain_collecte.go`, `terrain_maillage.go`, `maillage_monde.go` (modified): an `rtrn`
     terrain now publishes its palette blend instead of one palette color. Each node's weight

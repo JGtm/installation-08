@@ -31,7 +31,15 @@ type ActionPremierePersonne struct {
 	// d'un equipement est l'action `equipment_activate` sous le jeu de cet equipement ; son clip
 	// s'appelle `<jeu>:<action>` (NomActionDuJeu).
 	Jeu string
+	// Mode (LOCAL-CHANGE, infinite-theater-3d): the path's first level (`<mode>/any/any/any/<action>`,
+	// clipsDuMode), empty for `any`. The CTF flag's FP graph (jmad 34bf179a) carries its draw only as
+	// `relaxed/any/any/any/ready_initial` (67 frames) and no `ready` at any mode.
+	Mode string
 }
+
+// ModeDecontracte (LOCAL-CHANGE) is the `relaxed` mode of the FP tree: the carried objectives' graphs
+// (the CTF flag, jmad 34bf179a) put their idle, posing and draw clips under it.
+const ModeDecontracte = "relaxed"
 
 // Jeux d'equipement de l'arbre FP (StringID nommes par murmur3 sur le graphe de chaque arme, 79
 // graphes sur 79) : le repulseur (`ability_knockback`), le capteur de menace
@@ -83,6 +91,8 @@ var ActionsPremierePersonne = []ActionPremierePersonne{
 	{Nom: ActionUsageEquipement, Jeu: JeuMurDeploye},
 	{Nom: ActionUsageEquipement, Jeu: JeuRepulseur}, {Nom: ActionUsageEquipement, Jeu: JeuCapteurMenace},
 	{Nom: ActionUsageEquipement, Jeu: JeuCamo}, {Nom: ActionUsageEquipement, Jeu: JeuTranslocateur},
+	// LOCAL-CHANGE (infinite-theater-3d): the first draw of a carried objective (the flag's pickup).
+	{Nom: "ready_initial", Mode: ModeDecontracte},
 }
 
 // RigPremierePersonne : le rig d'une arme.
@@ -443,12 +453,30 @@ func (r *RigPremierePersonne) litClips(gs *GraphesAnimation) error {
 // (recopie dans les extras du clip) : par l'arbre et le nom pour une action sans jeu, par le chemin
 // du jeu sinon.
 func clipsDeLActionRig(gs *GraphesAnimation, ac ActionPremierePersonne) ([]ClipAction, string, error) {
+	if ac.Mode != "" {
+		return clipsDuMode(gs, ac.Mode, ac.Nom)
+	}
 	if ac.Jeu == "" {
 		clips, err := gs.ClipsDeLAction(ac.Nom, ac.Surcouche)
 		return clips, PrefixeNomPremierePersonne + ac.Nom, err
 	}
 	clips, err := gs.ClipsDeLActionDuJeu(ac.Jeu, ac.Nom)
 	return clips, NomDuJeuPremierePersonne(ac.Jeu, ac.Nom), err
+}
+
+// clipsDuMode (LOCAL-CHANGE, infinite-theater-3d) returns the clips of `<mode>/any/any/any/<action>`
+// and their variants, under the action's own name; empty when the tree does not carry that path.
+func clipsDuMode(gs *GraphesAnimation, mode, action string) ([]ClipAction, string, error) {
+	chemin := [NiveauxModes]string{EtiquetteCherchee(mode), "any", "any", "any", EtiquetteCherchee(action)}
+	nom := fmt.Sprintf("%s:any:any:any:%s", mode, action)
+	g, rang, err := gs.designeeSurchargee(chemin)
+	if err != nil {
+		return nil, nom, fmt.Errorf("action %q: %w", nom, err)
+	}
+	if g == nil {
+		return nil, nom, nil
+	}
+	return chaineDeVariantes(action, SourceArbre, g, rang), nom, nil
 }
 
 // pistesSurSquelette rend le clip `c`, decode sur les os `de` d'un graphe herite, avec une piste par
