@@ -12,7 +12,7 @@ import type { KillEvent } from '../../match-view/_momentum'
 import { toReplayKills } from '../model/killFeedLogic'
 import { prepareCallouts } from '../model/mapCallouts'
 import { testReplayDoc } from '../test/testDoc'
-import { SHIELD_CHASE_INK, SHIELD_QUAD_URL } from '../model/shieldHud'
+import { SHIELD_CHASE_INK, shieldQuadUrl } from '../model/shieldHud'
 import { teamEmblemUrl } from '../model/teamEmblem'
 import { paintScoreBarScreen } from '../ui/ScoreBar3d'
 import { paintWarpedCpu } from '../ui/hudWarpPaint'
@@ -106,7 +106,7 @@ const VIEW = { width: 1280, height: 720 }
 class FakeQuadFailingImage {
   onload: (() => void) | null = null
   onerror: (() => void) | null = null
-  set src(url: string) { queueMicrotask(() => (url === SHIELD_QUAD_URL ? this.onerror?.() : this.onload?.())) }
+  set src(url: string) { queueMicrotask(() => (url === shieldQuadUrl() ? this.onerror?.() : this.onload?.())) }
 }
 
 beforeEach(() => {
@@ -479,7 +479,7 @@ describe('createExportHud', () => {
       class FakeImage {
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
-        set src(url: string) { queueMicrotask(() => (url === SHIELD_QUAD_URL ? this.onerror?.() : this.onload?.())) }
+        set src(url: string) { queueMicrotask(() => (url === shieldQuadUrl() ? this.onerror?.() : this.onload?.())) }
       }
       vi.stubGlobal('Image', FakeImage)
       // The bitmap read by `tintedChase`: a canvas stub over a buffer of the bitmap's own size.
@@ -531,7 +531,7 @@ describe('createExportHud', () => {
       const [, view, frame, art] = vi.mocked(exportShieldScreen).mock.calls[0]
       expect(view).toEqual({ w: VIEW.width, h: VIEW.height })
       expect(frame.state).toBeDefined()
-      expect((art.quad as unknown as FakeQuadImage).src).toBe(SHIELD_QUAD_URL)
+      expect((art.quad as unknown as FakeQuadImage).src).toBe(shieldQuadUrl())
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
     })

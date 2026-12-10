@@ -10,10 +10,11 @@
  * first request (`GET /api/display-lut/hdr-output`, RGBA float32, edge size in `X-Lut-Size`). Loaded
  * once per session; null when the install has none (the game grade then draws without the stage).
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 
 /** The route that serves the cube (cmd/infinite-theater-3d serve_display_lut.go). */
-export const HDR_OUTPUT_LUT_ROUTE = '/api/display-lut/hdr-output'
+export const hdrOutputLutRoute = (): string => serverUrl('/api/display-lut/hdr-output')
 
 let session: Promise<THREE.Data3DTexture | null> | null = null
 
@@ -44,7 +45,7 @@ export function loadHdrOutputLut(): Promise<THREE.Data3DTexture | null> {
   session ??= (async () => {
     let tex: THREE.Data3DTexture | null = null
     try {
-      const res = await fetch(HDR_OUTPUT_LUT_ROUTE)
+      const res = await fetch(hdrOutputLutRoute())
       if (res.ok) tex = hdrOutputLutTexture(new Float32Array(await res.arrayBuffer()), Number(res.headers.get('X-Lut-Size')))
     } catch {
       tex = null

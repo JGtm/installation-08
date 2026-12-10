@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { lazyImage } from './lazyImage'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { WeaponIcon } from '@/components/ui/WeaponIcon'
 import { resolveToken } from '@/lib/accessibility/resolveToken'
@@ -20,7 +21,7 @@ import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { ReplayHudFeed3d } from './ReplayHudFeed3d'
 import { ReplayKillPopup3d } from './ReplayKillPopup3d'
 import { ShieldHud3d } from './ShieldBar3d'
-import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
+import { damageArcUrl, paintDamageArcs } from './damageArcPaint'
 import { ScoreBar3d, scoreBarSides, type ScoreBarSide } from './ScoreBar3d'
 import { scoreBarObjectivesAt, type ScoreBarObjective } from '../model/scoreBarObjectives'
 import { AMMO_SHADOW_INK, ensureHudColors, WEAPON_BODY_INK, WEAPON_FILL_INK, WEAPON_LINE_INK } from './hudColors'
@@ -86,8 +87,7 @@ const NAME_STYLE = { fontSize: `${HUD_CORNER.countEm}em`, fontWeight: 700 } as c
 const em = ([w, h]: readonly [number, number]) => ({ width: `${w}em`, height: `${h}em` })
 
 /** The game's damage-arc bitmap, loaded once; the canvas layer below paints with it when it is ready. */
-const damageArcImage = new Image()
-damageArcImage.src = DAMAGE_ARC_URL
+const damageArcImage = lazyImage(damageArcUrl)
 
 /**
  * ScoreBanner — the match score and clock, bottom center: drawn at every HUD level (`hudLevel`),
@@ -150,12 +150,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The damage-arc canvas: a full-size layer under the reticle, repainted each frame.
   const damageArcCanvasRef = useRef<HTMLCanvasElement | null>(null)
   // Repaint once the bitmap has loaded (a paused frame would otherwise stay without its arcs).
-  const [damageArcReady, setDamageArcReady] = useState(() => damageArcImage.complete && damageArcImage.naturalWidth > 0)
+  const [damageArcReady, setDamageArcReady] = useState(() => damageArcImage().complete && damageArcImage().naturalWidth > 0)
   useEffect(() => {
     if (damageArcReady) return
     const onLoad = () => setDamageArcReady(true)
-    damageArcImage.addEventListener('load', onLoad)
-    return () => damageArcImage.removeEventListener('load', onLoad)
+    damageArcImage().addEventListener('load', onLoad)
+    return () => damageArcImage().removeEventListener('load', onLoad)
   }, [damageArcReady])
   // The pads' refined presence is kept between live updates (`padPresenceRefiner`, same answer).
   const padRefiner = useMemo(() => padPresenceRefiner(), [])
@@ -346,7 +346,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
-    paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage : null)
+    paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage() : null)
   }, [frame, damageArcs, damageArcReady])
   const icon = ath?.label?.img ? weaponLineIcon(ath.label.img) : null
   // The away weapon (small, dimmed, left of the upper row) and the selected grenade's label.
