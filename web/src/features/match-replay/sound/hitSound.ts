@@ -21,6 +21,12 @@
  * so a grenade's or a melee's hit sounds the held weapon's case (the same kill media, another delay and
  * tick pool). A hit on a teammate plays the desd's "dealt friendly hit" instead of the tick.
  *
+ * A MELEE KILL (kill sprite killfeed-65) is not confirmed here: `replaySound` already posts its
+ * `melee_kill` for his own melee kills (`meleeKillIsHeard`), the same kill media 3a70f021 through the
+ * BR75's lethal event 78a1363d (snd! 762b789c's only event, `libtool sound 762b789c`) with its delay
+ * and level, under the melee filter. Posting the held weapon's kill as well played it twice (with the
+ * BR75 in hand, the same event at the same time). The melee damage's own desd is still unread.
+ *
  * SHIELD BREAK: a hit of his after which the victim's shield is empty, when it was not just before
  * (the victim's shield samples, `shieldHud`), plays the desd's "dealt shield break" (media 1773138b,
  * heard in four of Jordan's captures). INFERRED: the frame after the hit is read, allowing the
@@ -40,6 +46,7 @@ import { weaponInHand } from '../model/weaponInHand'
 import { shieldFractionAt, shieldHudTrackOf, type ShieldHudTrack } from '../model/shieldHud'
 import { weaponTagOf, type HitLibrary, type HitSound, type WeaponHitSounds } from './reloadManifest'
 import { trackIdentity } from './reloadSound'
+import { killSound, MELEE_KILL_SOUND_STEM } from './replaySound'
 import type { ReplaySoundEvent } from './replaySoundVariants'
 
 /** hitSoundEvents — the followed player's hit ticks and kill confirms, for the weapons the library has them for. */
@@ -67,6 +74,8 @@ export function hitSoundEvents(
     out.push(e)
   }
   for (const k of myKills) {
+    // His melee kill's confirm is `replaySound`'s `melee_kill` (the same media, one post only).
+    if (killSound(k)?.stem === MELEE_KILL_SOUND_STEM) continue
     const frame = Math.floor(msToFrames(k.replayMs, doc))
     const slot = mine.find((s) => currentLifeOf(doc, s, frame))
     if (slot === undefined) continue
