@@ -535,6 +535,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private readonly exportScene: ReplayExportScene3d
   private readonly cameraPlacement: ReplayCamera3d
   private action: ActionScene3d | null = null
+  /** The layer's device props are joined to their targets (poseForgeProps, ForgeProps3d `bindDeviceTargets`). */
+  private forgeDevicesBound = false
   private arms: FirstPersonArms3d | null = null
   /** The translocator's screen effect over the followed player's view (`translocatorScreen3d`), made at load when the match has one. */
   private translocScreen: TranslocatorScreenPass | null = null
@@ -1693,6 +1695,16 @@ export class ReplayScene3d implements Replay3DExportSource {
       props.bind(prepareWeaponPads(this.doc))
       props.bindGrenadeItems(dispenserGrenadesOf(this.doc))
       this.forgePropsDoc = this.doc
+      this.forgeDevicesBound = false
+    }
+    // The Forge devices a match state drives (a Flag Spawn's clamps, by its flag) join once the
+    // Forge objects' effects are read (`ActionScene3d.deviceTargets`).
+    if (!this.forgeDevicesBound) {
+      const targets = this.action?.deviceTargets() ?? null
+      if (targets) {
+        props.bindDeviceTargets(targets)
+        this.forgeDevicesBound = true
+      }
     }
     props.update(frame, this.msPerFrame)
     // The props at rest are drawn into the kept shadow map's resting tier, not at every frame (`shadowSplit3d`).
