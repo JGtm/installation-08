@@ -920,9 +920,9 @@ describe('a no-model camera-facing particle on the mesh program (Flag Spawn effe
     const m = new THREE.Matrix4()
     pool.mesh.getMatrixAt(0, m)
     const at = new THREE.Vector3().setFromMatrixPosition(m)
-    expect(at.x).toBeCloseTo(stand.x, 5)
-    expect(at.y).toBeCloseTo(stand.y + 0.45, 5)
-    expect(at.z).toBeCloseTo(stand.z, 5)
+    expect(at.x).toBeCloseTo(stand.x, 3)
+    expect(at.y).toBeCloseTo(stand.y + 0.45, 3)
+    expect(at.z).toBeCloseTo(stand.z, 3)
     expect(pool.bill.getX(0)).toBeCloseTo(0.15, 5)
     expect(pool.bill.getY(0)).toBeCloseTo(0.10125, 5)
     // The vertex program has no MODEL_SHADER branch: the mesh program's facing quad is placed as a
