@@ -465,11 +465,12 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         left = box(left, slotY, '', undefined, false, null, 1, HUD_CORNER.equipmentSlotWidth, HUD_CORNER.equipmentIcon)
       }
       // The one grenade box the game draws at a time (`ath.grenade`); with none carried, the
-      // slot stays empty (no icon, no 0).
+      // slot stays empty (no icon, no 0). It overlaps the equipment slot by the abilities row's
+      // gutter (-20 units, `HUD_CORNER.slotGutter`), as the live HUD's row does.
       const grenadeLabel = doc.grenadeLabels?.[ath.grenade.rank]
       left = ath.grenade.count > 0
-        ? box(left, slotY, ath.grenade.name, grenadeLabel?.img, !!grenadeLabel?.tinted, ath.grenade.count, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
-        : box(left, slotY, '', undefined, false, null, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
+        ? box(left - size * HUD_CORNER.slotGutter, slotY, ath.grenade.name, grenadeLabel?.img, !!grenadeLabel?.tinted, ath.grenade.count, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
+        : box(left - size * HUD_CORNER.slotGutter, slotY, '', undefined, false, null, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
       // Each slot's frame is its screen's (#a41cfe10), drawn with its backdrop in `box`.
       // The away weapon: dimmed, its solid silhouette (the game's away slot draws the filled shape,
       // not the in-hand icon's line art: Halopedia HINF-OSHUD.png and HINF-LaunchSiteMangler.png),

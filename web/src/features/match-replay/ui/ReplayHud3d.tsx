@@ -395,7 +395,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
         <div ref={slotsRef} style={SLOTS_STYLE}>
           {/* The grenade slot. No grenade carried, the slot stays empty: the game writes no 0 and
               draws no icon. */}
-          <span data-hud-grenade={ath.grenade.count > 0 ? ath.grenade.rank : 'none'} style={{ ...SLOT_STYLE, minWidth: `${HUD_CORNER.grenadeSlotWidth}em` }}>{ath.grenade.count > 0 && <>{grenadeLabel?.img ? <SlotGlyph url={grenadeLabel.img} tinted={grenadeLabel.tinted} label={ath.grenade.name} size={HUD_CORNER.grenadeIcon} /> : <span style={NAME_STYLE}>{ath.grenade.name}</span>}<span style={COUNT_STYLE}>{ath.grenade.count}</span></>}</span>
+          <span data-hud-grenade={ath.grenade.count > 0 ? ath.grenade.rank : 'none'} style={{ ...SLOT_STYLE, minWidth: `${HUD_CORNER.grenadeSlotWidth}em`, marginRight: `${HUD_CORNER.slotGutter}em` }}>{ath.grenade.count > 0 && <>{grenadeLabel?.img ? <SlotGlyph url={grenadeLabel.img} tinted={grenadeLabel.tinted} label={ath.grenade.name} size={HUD_CORNER.grenadeIcon} /> : <span style={NAME_STYLE}>{ath.grenade.name}</span>}<span style={COUNT_STYLE}>{ath.grenade.count}</span></>}</span>
           {ath.equipment
             ? <EquipmentHud3d doc={doc} rank={ath.equipment.rank} uses={ath.equipment.uses} locale={locale} />
             : <span aria-hidden="true" data-hud-equipment="none" style={{ ...SLOT_STYLE, width: `${HUD_CORNER.equipmentSlotWidth}em` }} />}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /** hud3d_logic.test.ts — HUD 3D: ammo, kill feed, score banner, and reticle logic. */
 import { describe, expect, it } from 'vitest'
-import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize } from './hud3d_logic'
+import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize, ABILITY_SLOT, cornerEm } from './hud3d_logic'
 import { handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { testReplayDoc } from '../test/testDoc'
 import { buildExportPlan } from '../export/replayExportPlan'
@@ -734,5 +734,19 @@ describe('weaponArtSize (an atlas icon at its bitmap own size)', () => {
   it('is null without a known size, so the caller fits the box', () => {
     expect(weaponArtSize(null, 0.8)).toBeNull()
     expect(weaponArtSize({ w: 0, h: 10 }, 0.8)).toBeNull()
+  })
+})
+
+describe('the ability slots in corner ems (one units rule)', () => {
+  it('sizes both slots from the slot screen: 150 x 94 at 0.9, overlapping by the -20 gutter', () => {
+    expect(HUD_CORNER.slotHeight).toBeCloseTo(1.06)
+    expect(HUD_CORNER.grenadeSlotWidth).toBeCloseTo(cornerEm(135))
+    expect(HUD_CORNER.equipmentSlotWidth).toBe(HUD_CORNER.grenadeSlotWidth)
+    expect(HUD_CORNER.slotGutter).toBeCloseTo(cornerEm(ABILITY_SLOT.gutter))
+    expect(HUD_CORNER.slotGutter).toBeLessThan(0)
+  })
+  it('fits the grenade glyph to 75 and the equipment glyph to 90 units, at the slot scale', () => {
+    expect(HUD_CORNER.grenadeIcon[0]).toBeCloseTo(cornerEm(67.5))
+    expect(HUD_CORNER.equipmentIcon[0]).toBeCloseTo(cornerEm(81))
   })
 })
