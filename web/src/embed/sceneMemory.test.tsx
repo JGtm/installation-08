@@ -24,6 +24,7 @@ import { replay3DExportEntry } from '@/features/match-replay/export/replay3dExpo
 import { GlowAnimator } from '@/features/match-replay/scene3d/glowAnimation3d'
 import type { MapModel } from '@/features/match-replay/scene3d/mapModel'
 import { cachedWeaponModels, sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
+import { RESUME_KEY, setGpuResumeSource } from '@/features/match-replay/scene3d/gpuRecovery3d'
 import { getSessionKtx2Loader, getSessionRenderer } from '@/features/match-replay/scene3d/sessionRenderer3d'
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { serverUrl } from '@/lib/api/client'
@@ -323,5 +324,16 @@ describe('releaseSceneSession and the shared renderer', () => {
     const second = await openCloseRelease()
     expect(await collected(second.renderer, true)).toBe(true)
     expect(await collected(second.canvas)).toBe(true)
+  }, 30_000)
+
+  it('shows no GPU cover and saves no resume point for the context loss the release itself causes', async () => {
+    await openAndClose()
+    setGpuResumeSource(() => ({ matchId: 'm1', at: 0 }) as never)
+    const canvas = getSessionRenderer().domElement
+    releaseSceneSession()
+    canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+    setGpuResumeSource(null)
+    expect(document.getElementById('it3d-gpu-cover')).toBeNull()
+    expect(sessionStorage.getItem(RESUME_KEY)).toBeNull()
   }, 30_000)
 })

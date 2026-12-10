@@ -35,6 +35,8 @@ declare global {
 
 let renderer: THREE.WebGLRenderer | null = null
 let ktx2: KTX2Loader | null = null
+/** Takes the recovery's canvas listeners (and its timer) off: the release's own context loss is no loss to recover from. */
+let removeGpuRecovery: (() => void) | null = null
 
 /** getSessionRenderer: the session's one WebGLRenderer, created lazily on first use. */
 export function getSessionRenderer(): THREE.WebGLRenderer {
@@ -52,7 +54,7 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // preventDefault); `gpuRecovery3d` covers the page at the loss and reloads the match at the
     // restore, back where it was, instead of three relinking every program inside frozen frames.
     renderer.domElement.style.background = '#000'
-    installGpuRecovery(renderer)
+    removeGpuRecovery = installGpuRecovery(renderer)
     installGpuHeartbeat()
     renderer.info.autoReset = false
     // three's shader error check reads each new program's link status and info log on first use,
@@ -115,6 +117,8 @@ export function disposeSessionRenderer(): void {
   ktx2?.setWorkerLimit(0)
   ktx2 = null
   if (renderer) disposeSessionPmrem(renderer)
+  removeGpuRecovery?.()
+  removeGpuRecovery = null
   renderer?.dispose()
   renderer?.forceContextLoss()
   // The logs the two watches publish hold this renderer in their closures: the next renderer publishes its own.
