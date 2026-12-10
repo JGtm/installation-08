@@ -173,8 +173,6 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 - Footstep live scheduling (latency, seek, rate change in the page's sound player) not audited.
 - Step world-layer gates (manifest 27) read team_allegiance at its default 1 and Occlusion at 0: who
   sets team_allegiance per object is unknown (no exe akids name), and the viewer computes no occlusion.
-- Descending stairs read as falls: `fallsOf` marks Recharge's Control stairs (205e48d5, 132.0-132.66 s
-  and 136.75-137.12 s) as air, so the steps stop and a `land` armor foley fires at the bottom.
 
 ## After migration (owner's queue, in this order)
 

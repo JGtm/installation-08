@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { listenerHeightGain } from './eventVoices'
+import { PLAYER_GRAVITY } from '../scene3d/filmActions3d'
 import { busPathDb } from './masterBus'
 import { planAudioMix } from './replayAudioMix'
 import {
@@ -242,8 +243,10 @@ describe('footstepTimedEvents — the landing', () => {
 describe('footstepSoundEvents — the air from the film', () => {
   it("lands the film's jump actions and its walk-off falls (no jumpDerived stance)", () => {
     // 33 ms frames. A jump action at frame 20 (rises 0.9 u, back down by frame 40), then a walk-off
-    // fall at frames 70 to 80 (1.5 u at 4.5 u/s).
-    const z = (t: number) => (t > 20 && t < 40 ? 0.9 * Math.sin(((t - 20) / 20) * Math.PI) : t <= 70 ? 0 : t >= 80 ? -1.5 : -(t - 70) * 0.15)
+    // fall from frame 70: 1.5 u at the player's gravity, on the ground again at frame 91 (a steady
+    // 4.5 u/s descent would be faster than a free fall: a walk down a slope, `fasterThanFreeFall`).
+    const fall = (t: number) => -(PLAYER_GRAVITY / 2) * ((t - 70) * 0.033) ** 2
+    const z = (t: number) => (t > 20 && t < 40 ? 0.9 * Math.sin(((t - 20) / 20) * Math.PI) : t <= 70 ? 0 : Math.max(-1.5, fall(t)))
     const doc = testReplayDoc({
       frameIntervalMs: 33,
       tracks: [{ slot: 1, team: 0, xuid: 'ME', startFrame: 0, endFrame: 120,
@@ -256,7 +259,7 @@ describe('footstepSoundEvents — the air from the film', () => {
     expect(lands).toHaveLength(2)
     expect(lands[0]).toBeGreaterThanOrEqual(38)
     expect(lands[0]).toBeLessThanOrEqual(42)
-    expect(lands[1]).toBe(80)
+    expect(lands[1]).toBe(91)
   })
 })
 
