@@ -50,8 +50,8 @@ describe('the banner quads', () => {
   it('hangs the cloth from its edge at the marker, its middle where the emblem is moved to', () => {
     const [x, y, z] = quadCenter(b.marker, b.cloth)
     expect(x).toBeCloseTo(0.0037, 6)
-    // 0.05 of the height above the marker, 0.475 of the width out along `across` (-Z).
-    expect(y).toBeCloseTo(0.554 + 0.05 * 0.2813, 6)
+    // 0.05 of the height below the marker (the engine's rect, y = 2 cy - 1), 0.475 of the width out along `across` (-Z).
+    expect(y).toBeCloseTo(0.554 - 0.05 * 0.2813, 6)
     expect(z).toBeCloseTo(-0.475 * 0.375, 6)
     const e = quadCenter(b.marker, b.emblem!)
     expect(e[2]).toBeCloseTo(-0.175, 6)

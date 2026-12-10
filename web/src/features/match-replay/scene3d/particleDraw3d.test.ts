@@ -771,11 +771,11 @@ describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root
     expect(pool.styleTenMesh).toBe(false)
   })
 })
-describe('localFacingOf: a no-mesh style-10 sprite on the mesh program lies on the emitter Y/Z plane', () => {
-  it('puts the Energy Sword plasma and the flag cloth glows (no model, mesh program, style 10) on uFacing 5 in any pool', () => {
+describe('localFacingOf: a no-mesh style-10 sprite on the mesh program lies on the emitter X/Z plane, on the flag cloth', () => {
+  it('puts the Energy Sword plasma and the flag cloth glows (no model, mesh program, style 10) on uFacing 4 in any pool', () => {
     const s = system('1b9b5020', 'mesh', 10)
-    expect(localFacingOf(s, false)).toBe(5)
-    expect(localFacingOf(s, true)).toBe(5)
+    expect(localFacingOf(s, false)).toBe(4)
+    expect(localFacingOf(s, true)).toBe(4)
     const files = { texture: () => new THREE.Texture(), mesh: () => null } as unknown as EffectFiles
     s.render.textures = [
       { name: 'baseTexture', file: 'fx-baseTexture.png', layers: 1, srgb: false, signed: false },
@@ -783,10 +783,30 @@ describe('localFacingOf: a no-mesh style-10 sprite on the mesh program lies on t
     ]
     const pool = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect').poolOf('p', s, files)!
     expect(pool.mode).toBe('local')
-    expect((pool.mesh.material as THREE.ShaderMaterial).uniforms.uFacing.value).toBe(5)
+    expect((pool.mesh.material as THREE.ShaderMaterial).uniforms.uFacing.value).toBe(4)
   })
 
-  it('keeps uFacing 3 for style 6 on the mesh program and style 10 on another program, outside a Y/Z pool', () => {
+  it('lays a flag cloth glow on the cloth: same plane, same side, same extent (weapon index idle_effects 2a392328)', () => {
+    // cb2f5c51: location 6bcc95e3 (marker rotation (0, 1, 0, 0), GLB), relative yaw -pi/2, center offset (-0.475, -0.05).
+    const s = system('e2ec040c', 'mesh', 10)
+    s.emitter.particleCenterOffset = [-0.475, -0.05]
+    const frame = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion(0, 1, 0, 0))
+      .multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(0, 1, 0), -Math.PI / 2))
+    // uFacing 4: side = frame (1, 0, 0), up = frame (0, 1, 0) (the vertex shader's 'local' branch).
+    const side = new THREE.Vector3(1, 0, 0).applyMatrix4(frame)
+    const up = new THREE.Vector3(0, 1, 0).applyMatrix4(frame)
+    expect(localFacingOf(s, false)).toBe(4)
+    // The cloth's across (banners.go haloAcross, Halo +Y = GLB -Z) and up.
+    expect(side.toArray().map((v) => +v.toFixed(6) + 0)).toEqual([0, 0, -1])
+    expect(up.toArray().map((v) => +v.toFixed(6) + 0)).toEqual([0, 1, 0])
+    // One-sided along +side by 0.475 of the width, 0.05 of the height down: the cloth's quadCenter.
+    const [hx, hy, sx, sy] = spriteRectOf(s, 'local')
+    expect([hx, hy, +sx.toFixed(6), +sy.toFixed(6)]).toEqual([1, 1, 0.95, -0.1])
+    // A system with no offset stays centered.
+    expect(spriteRectOf(system('e2ec040c', 'mesh', 10), 'local')).toEqual([1, 1, 0, 0])
+  })
+
+  it('keeps uFacing 3 for style 6 on the mesh program and style 10 on another program, outside a Y/Z pool (5 inside)', () => {
     expect(localFacingOf(system('1b9b5020', 'mesh', 6), false)).toBe(3)
     expect(localFacingOf(system('4391da18', 'sprite', 10), false)).toBe(3)
     expect(localFacingOf(system('4391da18', 'sprite', 10), true)).toBe(5)
