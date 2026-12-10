@@ -471,7 +471,8 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
  * 29ba554a) is the single line "(X) PICK UP REPULSOR" (hud-pickup-prompt.md, video cross-check).
  * The CTF flag's is its label when the document has one, else the game's own name for the flag
  * `weap` 2a392328: its UI display name StringID 0dec588c reads "Flag" (`libtool text`); the
- * document labels weapons only, so the flag has none (match 491c8ccc).
+ * document labels weapons only, so the flag has none (match 491c8ccc). Its icon is the flag weap's
+ * own contour icon from the built set (`damageTypeGlyph.promptIconOf`, contour index 26).
  */
 const FLAG_PROMPT_LABEL = { key: 'flag', en: 'Flag', fr: 'Flag' }
 
