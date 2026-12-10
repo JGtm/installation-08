@@ -83,12 +83,12 @@ describe('mergeMatchRows', () => {
 
 describe('visibleTabs and tabAfterKey', () => {
   it('shows All, Stored and Saved, and Left/Right move between them without wrapping', () => {
-    expect(visibleTabs()).toEqual(['All', 'Stored', 'Saved'])
-    expect(tabAfterKey('All', 'ArrowRight')).toBe('Stored')
-    expect(tabAfterKey('Stored', 'ArrowRight')).toBe('Saved')
-    expect(tabAfterKey('Saved', 'ArrowRight')).toBeNull()
-    expect(tabAfterKey('Saved', 'ArrowLeft')).toBe('Stored')
-    expect(tabAfterKey('Stored', 'ArrowLeft')).toBe('All')
+    expect(visibleTabs()).toEqual(['All', 'Downloaded', 'Favorites'])
+    expect(tabAfterKey('All', 'ArrowRight')).toBe('Downloaded')
+    expect(tabAfterKey('Downloaded', 'ArrowRight')).toBe('Favorites')
+    expect(tabAfterKey('Favorites', 'ArrowRight')).toBeNull()
+    expect(tabAfterKey('Favorites', 'ArrowLeft')).toBe('Downloaded')
+    expect(tabAfterKey('Downloaded', 'ArrowLeft')).toBe('All')
     expect(tabAfterKey('All', 'ArrowLeft')).toBeNull()
     expect(tabAfterKey('All', 'Enter')).toBeNull()
   })
@@ -105,7 +105,7 @@ describe('filterByTab', () => {
   })
 
   it('Stored keeps the stored rows only', () => {
-    expect(filterByTab(rows, 'Stored').map((row) => row.id)).toEqual(['a', 'b'])
+    expect(filterByTab(rows, 'Downloaded').map((row) => row.id)).toEqual(['a', 'b'])
   })
 
   it('Saved lists the saved matches newest saved first, as their rows or from their summary', () => {
@@ -114,7 +114,7 @@ describe('filterByTab', () => {
       { matchId: 'gone', savedAt: '2026-12-03T00:00:00Z', map: 'Live Fire - Ranked', modeName: 'Slayer', modeCategory: 'Ranked', time: '2026-10-01T00:00:00Z' },
       { matchId: 'r', savedAt: '2026-12-02T00:00:00Z' },
     ]
-    const out = filterByTab(rows, 'Saved', saved)
+    const out = filterByTab(rows, 'Favorites', saved)
     expect(out.map((row) => [row.kind, row.id])).toEqual([
       ['remote', 'gone'],
       ['remote', 'r'],
@@ -123,7 +123,7 @@ describe('filterByTab', () => {
     // The row built from the summary takes part in the map and mode filter like any other.
     expect(mapOf(out[0])).toBe('Live Fire')
     expect(filterByMapMode(out, { map: 'Live Fire', mode: 'Ranked|Slayer' }).map((row) => row.id)).toEqual(['gone'])
-    expect(filterByTab(rows, 'Saved').length).toBe(0)
+    expect(filterByTab(rows, 'Favorites').length).toBe(0)
   })
 })
 

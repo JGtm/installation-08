@@ -28,7 +28,7 @@ export interface MatchNotFetchedView {
 }
 
 export const NOT_FETCHED_TITLE = 'Match not on this install'
-export const NOT_FETCHED_MESSAGE = 'This match is not stored here yet. Fetch it from the Halo service to watch it.'
+export const NOT_FETCHED_MESSAGE = 'This match is not downloaded here yet. Fetch it from the Halo service to watch it.'
 export const SIGN_IN_MESSAGE = 'Sign in with your Xbox account to fetch this match from the Halo service.'
 export const READ_ONLY_MESSAGE = 'This server is read-only: it cannot fetch matches.'
 export const BUSY_MESSAGE = 'The server is busy with another fetch. This match can be fetched once that one is done.'

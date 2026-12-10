@@ -3,8 +3,8 @@
  * MatchSelectScreen: the match library (Jordan's approved layout, 2026-12-08). The top bar
  * carries the texture-quality toggle (the one place quality is chosen), the gamertag and Sign
  * out. The left column holds the title, one search field (a gamertag lists that player's
- * matches, a match ID opens that match), the All / Stored / Saved tabs, the map and mode filters
- * and the list (a star on each row saves it; saving a match that is not stored downloads its
+ * matches, a match ID opens that match), the All / Downloaded / Favorites tabs, the map and mode
+ * filters and the list (a star on each row makes it a favorite; starring a match that is not stored downloads its
  * film, so it outlives Halo's match history; S toggles the selected row); the right column previews the selected row with one Open button and a line saying
  * what Open will do and roughly how long it takes. The bottom bar holds Import film, the stored
  * count and the key hints.
@@ -323,7 +323,7 @@ export function MatchSelectScreen() {
   const tabRows = filterByTab(rows, tab, saved)
   const savedIds = savedIdSet(saved)
   // Every row the page knows: the list's, plus the Saved tab's rows built from saved summaries.
-  const knownRows = tab === 'Saved' ? [...rows, ...tabRows.filter((r) => !rows.some((x) => x.id === r.id))] : rows
+  const knownRows = tab === 'Favorites' ? [...rows, ...tabRows.filter((r) => !rows.some((x) => x.id === r.id))] : rows
   const choices = filterChoices(tabRows, mapMode)
   const filtered = filterByMapMode(tabRows, mapMode)
   const filterKey = filterActive(mapMode) ? `${mapMode.map}/${mapMode.mode}` : ''
@@ -520,8 +520,8 @@ export function MatchSelectScreen() {
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (typingTarget(event.target)) return
-      // S saves or unsaves the selected row (the star does the same).
-      if ((event.key === 's' || event.key === 'S') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      // F adds the selected row to favorites or removes it (the star does the same).
+      if ((event.key === 'f' || event.key === 'F') && !event.ctrlKey && !event.metaKey && !event.altKey) {
         if (focused && focusId !== OLDER_ROW) {
           event.preventDefault()
           void toggleSave(focused)
@@ -555,7 +555,7 @@ export function MatchSelectScreen() {
         ? matches.indexing ? 'Reading the match store' : 'Connecting to server'
         : matches.phase === 'unreachable'
           ? 'Server not reachable'
-          : `${stored.length} match${stored.length === 1 ? '' : 'es'} stored`}
+          : `${stored.length} match${stored.length === 1 ? '' : 'es'} downloaded`}
     </span>,
     <span key="ready-legend">
       <span className="bc-ready-badge">Ready</span> opens at once
@@ -586,9 +586,9 @@ export function MatchSelectScreen() {
 
   const keys: [string, string][] = [
     ['Up/Down', 'Move'],
-    ['Left/Right', 'All / Stored / Saved'],
+    ['Left/Right', 'All / Downloaded / Favorites'],
     ['Enter', 'Open'],
-    ['S', 'Save'],
+    ['F', 'Favorite'],
     ['Esc', 'Back'],
   ]
 
@@ -756,8 +756,8 @@ export function MatchSelectScreen() {
                       ? scanning || remote.loadingMore
                         ? `Looking for ${filterText}…`
                         : `No ${filterText} matches.`
-                      : tab === 'Saved'
-                        ? 'No saved matches. Star a match to keep it.'
+                      : tab === 'Favorites'
+                        ? 'No favorites yet. Star a match to keep it.'
                         : 'No matches in this list.'}
                   </div>
                 ) : (

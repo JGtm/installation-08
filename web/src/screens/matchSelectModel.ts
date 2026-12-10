@@ -12,8 +12,9 @@ import type { MatchSummary, RemoteMatch, RemoteScore } from '../lib/api/standalo
 import { fetchFailureText } from './matchNotFetchedModel'
 import type { FetchRowPhase } from './useMatchFetchQueue'
 
-/** The tabs above the list: every row, the stored matches only, or the saved (starred) ones. */
-export const MATCH_TABS = ['All', 'Stored', 'Saved'] as const
+/** The tabs above the list: every row, the stored matches only (shown as Downloaded), or the
+ *  saved (starred) ones (shown as Favorites). */
+export const MATCH_TABS = ['All', 'Downloaded', 'Favorites'] as const
 export type MatchTab = (typeof MATCH_TABS)[number]
 
 /** One row of the one list: a stored match, or a recent match not stored yet. */
@@ -55,16 +56,16 @@ export function visibleTabs(): MatchTab[] {
   return [...MATCH_TABS]
 }
 
-/** Filters the one list by a tab. The Saved tab lists `saved` (newest saved first), each as
+/** Filters the one list by a tab. The Favorites tab lists `saved` (newest saved first), each as
  *  its row in `rows` when the list holds it, else as a not-stored row built from its saved
  *  summary (a saved match off the online history page and not stored yet). */
 export function filterByTab(rows: MatchRow[], tab: MatchTab, saved: SavedMatch[] = []): MatchRow[] {
-  if (tab === 'Stored') return rows.filter((r) => r.kind === 'stored')
-  if (tab === 'Saved') return savedRows(rows, saved)
+  if (tab === 'Downloaded') return rows.filter((r) => r.kind === 'stored')
+  if (tab === 'Favorites') return savedRows(rows, saved)
   return rows
 }
 
-/** The Saved tab's rows: `saved` in its order (newest saved first), each matched to its row. */
+/** The Favorites tab's rows: `saved` in its order (newest saved first), each matched to its row. */
 export function savedRows(rows: MatchRow[], saved: SavedMatch[]): MatchRow[] {
   const byId = new Map(rows.map((r) => [r.id, r]))
   const sorted = [...saved].sort((a, b) => b.savedAt.localeCompare(a.savedAt))

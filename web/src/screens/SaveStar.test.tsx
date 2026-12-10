@@ -16,7 +16,7 @@ describe('SaveStar', () => {
         <SaveStar saved={false} stored={false} onToggle={onToggle} />
       </div>,
     )
-    const star = screen.getByRole('button', { name: 'Save match' })
+    const star = screen.getByRole('button', { name: 'Add to favorites' })
     expect(star.getAttribute('aria-pressed')).toBe('false')
     expect(star.getAttribute('data-tip')).toBe(saveStarTip(false, false))
     fireEvent.click(star)
@@ -28,7 +28,7 @@ describe('SaveStar', () => {
 
   it('reads as pressed, and says how to unsave, when saved', () => {
     render(<SaveStar saved stored onToggle={() => {}} />)
-    const star = screen.getByRole('button', { name: 'Unsave match' })
+    const star = screen.getByRole('button', { name: 'Remove from favorites' })
     expect(star.getAttribute('aria-pressed')).toBe('true')
     expect(star.className).toContain(' on')
     expect(saveStarTip(false, false)).toMatch(/downloads its film/)
