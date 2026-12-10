@@ -60,6 +60,15 @@ function Glyph({ children, filled }: { children: ReactNode; filled?: boolean }) 
   )
 }
 
+/** The Saved star (the match library): filled when the match is saved, an outline when not. */
+export function StarIcon({ filled }: { filled?: boolean }) {
+  return (
+    <Glyph filled={filled}>
+      <path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" />
+    </Glyph>
+  )
+}
+
 export function PlayIcon() {
   return <Glyph filled><path d="M4.5 2.5v11l9-5.5z" /></Glyph>
 }

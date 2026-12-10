@@ -7,8 +7,14 @@
  */
 import { describe, expect, it } from 'vitest'
 
+import type { SavedMatch } from '../lib/api/saved'
 import type { MatchSummary, RemoteMatch } from '../lib/api/standalone'
 import {
+  mapOf,
+  remoteOfSaved,
+  savedIdSet,
+  savedSummaryOf,
+  toggleSavedList,
   cleanMapName,
   eyebrowOf,
   fetchStateLabel,
@@ -76,10 +82,12 @@ describe('mergeMatchRows', () => {
 })
 
 describe('visibleTabs and tabAfterKey', () => {
-  it('shows All and Stored, and Left/Right move between them without wrapping', () => {
-    expect(visibleTabs()).toEqual(['All', 'Stored'])
+  it('shows All, Stored and Saved, and Left/Right move between them without wrapping', () => {
+    expect(visibleTabs()).toEqual(['All', 'Stored', 'Saved'])
     expect(tabAfterKey('All', 'ArrowRight')).toBe('Stored')
-    expect(tabAfterKey('Stored', 'ArrowRight')).toBeNull()
+    expect(tabAfterKey('Stored', 'ArrowRight')).toBe('Saved')
+    expect(tabAfterKey('Saved', 'ArrowRight')).toBeNull()
+    expect(tabAfterKey('Saved', 'ArrowLeft')).toBe('Stored')
     expect(tabAfterKey('Stored', 'ArrowLeft')).toBe('All')
     expect(tabAfterKey('All', 'ArrowLeft')).toBeNull()
     expect(tabAfterKey('All', 'Enter')).toBeNull()
@@ -98,6 +106,49 @@ describe('filterByTab', () => {
 
   it('Stored keeps the stored rows only', () => {
     expect(filterByTab(rows, 'Stored').map((row) => row.id)).toEqual(['a', 'b'])
+  })
+
+  it('Saved lists the saved matches newest saved first, as their rows or from their summary', () => {
+    const saved: SavedMatch[] = [
+      { matchId: 'a', savedAt: '2026-12-01T00:00:00Z' },
+      { matchId: 'gone', savedAt: '2026-12-03T00:00:00Z', map: 'Live Fire - Ranked', modeName: 'Slayer', modeCategory: 'Ranked', time: '2026-10-01T00:00:00Z' },
+      { matchId: 'r', savedAt: '2026-12-02T00:00:00Z' },
+    ]
+    const out = filterByTab(rows, 'Saved', saved)
+    expect(out.map((row) => [row.kind, row.id])).toEqual([
+      ['remote', 'gone'],
+      ['remote', 'r'],
+      ['stored', 'a'],
+    ])
+    // The row built from the summary takes part in the map and mode filter like any other.
+    expect(mapOf(out[0])).toBe('Live Fire')
+    expect(filterByMapMode(out, { map: 'Live Fire', mode: 'Ranked|Slayer' }).map((row) => row.id)).toEqual(['gone'])
+    expect(filterByTab(rows, 'Saved').length).toBe(0)
+  })
+})
+
+describe('saved summary and toggle', () => {
+  it('a stored row saves its map, mode, time and score', () => {
+    const row = { kind: 'stored', id: 'a', match: stored({ matchId: 'a', mapName: 'Recharge', modeName: 'CTF', modeCategory: 'Ranked', startTime: '2026-11-01T00:00:00Z', scoreMine: 3, scoreTheirs: 1, outcome: 'win' }) } as const
+    expect(savedSummaryOf(row)).toMatchObject({ map: 'Recharge', modeName: 'CTF', modeCategory: 'Ranked', time: '2026-11-01T00:00:00Z', score: '3 - 1', result: 'Victory' })
+  })
+
+  it('a not-stored row saves its listing and the score the service answered', () => {
+    const row = { kind: 'remote', id: 'r', match: remote({ id: 'r', map: 'Aquarius', mode: 'Slayer' }) } as const
+    const s = savedSummaryOf(row, { teamScores: [50, 47], outcomes: ['win', 'loss'], viewerTeam: 0 })
+    expect(s).toMatchObject({ map: 'Aquarius', mode: 'Slayer', score: '50 - 47', result: 'Victory' })
+    const back = remoteOfSaved({ matchId: 'r', savedAt: 'x', ...s })
+    expect(back).toMatchObject({ id: 'r', map: 'Aquarius', mode: 'Slayer' })
+  })
+
+  it('toggles a match in and out of the list, newest saved first', () => {
+    const now = new Date('2026-12-10T00:00:00Z')
+    const one = toggleSavedList([], 'a', { map: 'Streets' }, now)
+    expect(one).toEqual([{ matchId: 'a', savedAt: '2026-12-10T00:00:00.000Z', map: 'Streets' }])
+    const two = toggleSavedList(one, 'b', {}, now)
+    expect(two.map((s) => s.matchId)).toEqual(['b', 'a'])
+    expect(savedIdSet(two)).toEqual(new Set(['a', 'b']))
+    expect(toggleSavedList(two, 'a', {}, now).map((s) => s.matchId)).toEqual(['b'])
   })
 })
 
