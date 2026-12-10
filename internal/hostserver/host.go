@@ -117,6 +117,8 @@ type Host struct {
 	allow   func(*http.Request) bool
 	handler http.Handler
 	closed  atomic.Bool
+	// unbind puts back the backfill clients open() replaced.
+	unbind func()
 	// refused holds, by match id, the map-unknown refusal of the match's last Register.
 	refused sync.Map
 }
@@ -165,9 +167,25 @@ func open(o Options) (*Host, error) {
 	}
 	x := &Host{h: h, jobs: jobs, httpc: o.HTTPClient, creds: o.Credentials, game: o.Game, allow: o.AllowOrigin}
 	x.h.nameplates = x.nameplateSource()
+	x.unbind = x.bindBackfills()
 	h = x.h
 	x.handler = x.originGuard(h.buildHostMux())
 	return x, nil
+}
+
+// bindBackfills makes the three backfills the build routes start (charms, Forge probes, game
+// variant) fetch through the host's client and tokens. Their defaults read the sign-in file of the
+// data folder, refresh its token with a client of their own and rewrite the file: a folder shared
+// with the standalone app would then be changed, and a request would leave the host's network.
+// Without a network lent they fail with ErrNoNetwork, which skips the backfill quietly. The
+// returned function puts the defaults back.
+func (x *Host) bindBackfills() func() {
+	oldCharms, oldProbes, oldVariant := charmsBackfillClient, forgeProbesClient, gameVariantClient
+	own := func(ctx context.Context, _ *store.Root) (*haloapi.Client, error) { return x.api(ctx) }
+	charmsBackfillClient = own
+	forgeProbesClient = own
+	gameVariantClient = own
+	return func() { charmsBackfillClient, forgeProbesClient, gameVariantClient = oldCharms, oldProbes, oldVariant }
 }
 
 // noGamePoses is the pose source of a host without a game.
@@ -413,6 +431,9 @@ func (x *Host) Close(grace time.Duration) {
 	}
 	if x.jobs != nil {
 		x.jobs.Stop(grace)
+	}
+	if x.unbind != nil {
+		x.unbind()
 	}
 	hostOpen.Store(false)
 }
