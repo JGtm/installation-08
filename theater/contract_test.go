@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
+package theater_test
+
+// contract_test.go - what a host process may rely on: a complete use of the package compiles and
+// behaves as documented, and the exported surface only grows.
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
+
+	"github.com/llampwall/infinite-theater-3d/theater"
+)
+
+// The match the contract registers: a real film's first chunk (the decoder's minifilm) and stats
+// that name a map variant and one player.
+const contractMatchID = "fb1a1a72-0000-4000-8000-000000000001"
+
+// fakeHalo is a host's HTTP transport: it answers the Halo services' URLs with canned documents
+// and records what was asked.
+type fakeHalo struct {
+	mu    sync.Mutex
+	calls []string
+	// tokens are the Spartan tokens the requests to the Halo services carried, in order.
+	tokens []string
+}
+
+func (f *fakeHalo) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, r.URL.Host+r.URL.Path)
+	if strings.HasSuffix(r.URL.Host, "halowaypoint.com") {
+		f.tokens = append(f.tokens, r.Header.Get("x-343-authorization-spartan"))
+	}
+	f.mu.Unlock()
+	body, status := "", http.StatusNotFound
+	switch p := r.URL.Path; {
+	case strings.HasSuffix(p, "/stats"):
+		body, status = `{"MatchInfo":{"MapVariant":{"AssetId":"map","VersionId":"ver"},"UgcGameVariant":{"PublicName":"Slayer"}},"Players":[{"PlayerId":"xuid(123)","LastTeamId":1}]}`, 200
+	case strings.Contains(p, "/Maps/map/versions/ver"):
+		body, status = `{"AssetId":"map","VersionId":"ver","Files":{"Prefix":"https://blob.example/map","FileRelativePaths":["map.mvar"]}}`, 200
+	case r.URL.Host == "blob.example":
+		body, status = "map-data", 200
+	case strings.Contains(p, "/customization"):
+		body, status = `{"ArmorCores":{"ArmorCores":[]},"SpartanBody":{"BodyType":"Medium"}}`, 200
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+}
+
+func (f *fakeHalo) asked() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.calls, "|")
+}
+
+// miniChunk0 is the first chunk of the decoder's minifilm, decompressed, read from the decoder
+// module the build already fetched.
+func miniChunk0(t *testing.T) []byte {
+	t.Helper()
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/JGtm/halo-infinite-film-decoder").Output()
+	if err != nil {
+		t.Fatalf("locate the film decoder module: %v", err)
+	}
+	chunk0, err := decfilm.ReadFilmChunk(filepath.Join(strings.TrimSpace(string(out)), "replay", "testdata", "minifilm_fb1a1a72"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return chunk0
+}
+
+// open opens a host over a temporary folder with no game, reading the fake Halo with a token the
+// call's context names, and closes it with the test.
+func open(t *testing.T, allow func(*http.Request) bool) (*theater.Host, *fakeHalo) {
+	t.Helper()
+	halo := &fakeHalo{}
+	h, err := theater.Open(theater.Config{
+		DataDir:     t.TempDir(),
+		HTTPClient:  &http.Client{Transport: halo},
+		Credentials: func(context.Context) (theater.Credentials, error) { return theater.Credentials{Spartan: "tok", Clearance: "clr"}, nil },
+		AllowOrigin: allow,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close(time.Second) })
+	return h, halo
+}
+
+func request(h http.Handler, method, path, origin string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// TestContractCompleteUse: Open, Register, Prepare, Status, Cancel, PrepareLibraries and Close,
+// with a fake transport and no game. Registering stores the match through the host's transport
+// and nothing else; without a game the builds read unavailable, never a panic.
+func TestContractCompleteUse(t *testing.T) {
+	h, halo := open(t, nil)
+	chunk0 := miniChunk0(t)
+
+	if st := h.Status(contractMatchID, theater.QualityStandard); st.State != theater.StateAbsent {
+		t.Fatalf("status before registering = %+v, want absent", st)
+	}
+	if err := h.Register(context.Background(), theater.Match{ID: contractMatchID, MapName: "Aquarius", ModeName: "Slayer", Chunk0: chunk0}); err != nil {
+		t.Fatal(err)
+	}
+	asked := halo.asked()
+	for _, want := range []string{"/matches/" + contractMatchID + "/stats", "/Maps/map/versions/ver", "blob.example", "/players/xuid(123)/customization"} {
+		if !strings.Contains(asked, want) {
+			t.Errorf("the registration never asked for %q; asked: %s", want, asked)
+		}
+	}
+	if len(halo.tokens) == 0 {
+		t.Fatal("no request reached the Halo services")
+	}
+	for _, tok := range halo.tokens {
+		if tok != "tok" {
+			t.Fatalf("a request carried the token %q, want the host's", tok)
+		}
+	}
+	for _, q := range []theater.Quality{theater.QualityStandard, theater.QualityHigh} {
+		if st := h.Prepare(contractMatchID, q); st.State != theater.StateUnavailable {
+			t.Errorf("Prepare(%s) without a game = %+v, want unavailable", q, st)
+		}
+		if st := h.Status(contractMatchID, q); st.State != theater.StateUnavailable {
+			t.Errorf("Status(%s) without a game = %+v, want unavailable", q, st)
+		}
+		if st := h.Cancel(contractMatchID, q); st.State != theater.StateUnavailable {
+			t.Errorf("Cancel(%s) without a game = %+v, want unavailable", q, st)
+		}
+	}
+	for name, st := range map[string]theater.Status{
+		"Prepare": h.Prepare(contractMatchID, "ultra"), "Status": h.Status(contractMatchID, "ultra"), "Cancel": h.Cancel(contractMatchID, "ultra"),
+	} {
+		if st.State != theater.StateFailed {
+			t.Errorf("%s with an unknown quality = %+v, want failed", name, st)
+		}
+	}
+	h.PrepareLibraries() // no game: a no-op, not a panic
+	if st := h.LibrariesStatus(); st.State != theater.StateUnavailable {
+		t.Errorf("LibrariesStatus without a game = %+v, want unavailable", st)
+	}
+
+	if err := h.Register(context.Background(), theater.Match{ID: "not a match id", Chunk0: chunk0}); err == nil {
+		t.Error("an invalid match id was registered")
+	}
+	if err := h.Register(context.Background(), theater.Match{ID: contractMatchID}); err == nil {
+		t.Error("a match without its first chunk was registered")
+	}
+}
+
+// TestContractNoNetworkNoRegister: a host that lends no HTTP client cannot register a match, and
+// the package makes no request of its own.
+func TestContractNoNetworkNoRegister(t *testing.T) {
+	h, err := theater.Open(theater.Config{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close(time.Second)
+	if err := h.Register(context.Background(), theater.Match{ID: contractMatchID, Chunk0: miniChunk0(t)}); err == nil {
+		t.Fatal("Register without an HTTP client succeeded")
+	}
+}
+
+// TestContractOneHostPerProcess: a second Open while a host is open is ErrAlreadyOpen, and a
+// closed host's place can be taken.
+func TestContractOneHostPerProcess(t *testing.T) {
+	h, _ := open(t, nil)
+	if _, err := theater.Open(theater.Config{DataDir: t.TempDir()}); !errors.Is(err, theater.ErrAlreadyOpen) {
+		t.Fatalf("a second Open = %v, want ErrAlreadyOpen", err)
+	}
+	h.Close(time.Second)
+	h2, err := theater.Open(theater.Config{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Open after Close: %v", err)
+	}
+	h.Close(time.Second) // closing a host again must not free the place the second one holds
+	if _, err := theater.Open(theater.Config{DataDir: t.TempDir()}); !errors.Is(err, theater.ErrAlreadyOpen) {
+		t.Fatalf("a stale Close freed the place of the open host: %v", err)
+	}
+	h2.Close(time.Second)
+	if _, err := theater.Open(theater.Config{}); err == nil {
+		t.Fatal("Open without a data folder succeeded")
+	}
+}
