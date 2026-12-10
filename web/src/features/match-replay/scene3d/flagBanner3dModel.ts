@@ -15,6 +15,8 @@
  * Model space, glTF axes of the weapon GLB (up = +Y). Pure functions; `flagBanner3d` builds the meshes.
  */
 
+import { bannerDrawsSystem } from './objectiveEffects3dModel'
+
 export type Vec3 = readonly [number, number, number]
 
 /** One quad of a banner (see `internal/weapons.BannerLayer`). */
@@ -47,15 +49,42 @@ export const BANNER_UP: Vec3 = [0, 1, 0]
 export function parseBanners(doc: unknown): BannerTable | null {
   const raw = (doc as { banners?: unknown } | null)?.banners
   if (!raw || typeof raw !== 'object') return null
+  const idle = (doc as { idle_effects?: unknown }).idle_effects
   const out: Record<string, FlagBanner> = {}
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     const b = value as { marker?: unknown; cloth?: unknown; emblem?: unknown } | null
-    const marker = vec3(b?.marker)
+    const marker = bannerSystemMarker(idle, key) ?? vec3(b?.marker)
     const cloth = layerOf(b?.cloth)
     if (!marker || !cloth || cloth.files.length !== 1) continue
     out[key] = { marker, cloth, emblem: layerOf(b?.emblem) }
   }
   return out
+}
+
+/**
+ * bannerSystemMarker — where the banner's particles are emitted on weapon `key`: the marker of the
+ * LOCATION of the cloth's own system (`bannerDrawsSystem`) in the index's `idle_effects`, GLB axes.
+ * The server's `marker` field is the effect's ATTACHMENT marker (`internal/weapons/banners.go`), but
+ * an effect's systems are emitted at their own location: on the flag (weap 2a392328) every system,
+ * the cloth 89299b6f included, sits at location 6bcc95e3 (y 0.4068), not at the attachment f6738069
+ * (y 0.554, near the pole's top 0.582). At the attachment, the cloth (0.28 tall, anchored 0.05 below
+ * its middle) stood with its middle at the pole's top; at its location it spans y 0.28 to 0.56, hung
+ * from below the top. CONFIRMED from the index (`idle_effects['2a392328']`). null when the index
+ * carries no such system (older data): the caller keeps the attachment marker.
+ */
+export function bannerSystemMarker(idle: unknown, key: string): Vec3 | null {
+  const effects = (idle as Record<string, unknown> | null | undefined)?.[key]
+  if (!Array.isArray(effects)) return null
+  for (const e of effects as { systems?: unknown; markers?: Record<string, unknown> }[]) {
+    if (!Array.isArray(e?.systems)) continue
+    for (const s of e.systems as { particle?: unknown; location?: unknown }[]) {
+      if (typeof s?.particle !== 'string' || typeof s.location !== 'string' || !bannerDrawsSystem(key, s.particle)) continue
+      const at = e.markers?.[s.location]
+      const first = Array.isArray(at) ? vec3(at[0]) : null
+      if (first) return first
+    }
+  }
+  return null
 }
 
 function vec3(v: unknown): Vec3 | null {
