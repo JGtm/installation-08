@@ -78,3 +78,29 @@ describe('pickupPromptAt', () => {
     expect(pickupPromptAt(d, LIFE, 50, [], d.weaponPads, 'repulsor')).toBeNull()
   })
 })
+
+describe('pickupPromptAt, the CTF flag', () => {
+  // The player (team 0) walks x = frame / 10; at frame 50 they stand at x = 5.
+  const life = { ...LIFE, team: 0 } as unknown as ReplayTrackReady
+  const FLAG = '0x2A392328'
+  const labels = { [FLAG]: { key: 'flag' } }
+  const flag = (team: number, state: string, x: number, xuid: string | null = null) => ({ team, spans: [{ t0: 0, t1: 100, state, x, y: 0, xuid, returnProgress: [] }] })
+
+  it('prompts for another team\'s flag on its stand or dropped, within reach', () => {
+    expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'home', 5.5)] }), life, 50, [], [], null, FLAG)).toEqual({ weaponId: FLAG, source: 'ground', kind: 'flag', team: 1 })
+    expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'dropped', 4.5)] }), life, 50, [], [], null, FLAG)?.kind).toBe('flag')
+  })
+
+  it('is silent for the own team\'s flag, a carried flag, out of reach, or without the flag id or label', () => {
+    expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(0, 'dropped', 5)] }), life, 50, [], [], null, FLAG)).toBeNull()
+    expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'carried', 5, 'B')] }), life, 50, [], [], null, FLAG)).toBeNull()
+    expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'home', 5 + PICKUP_PROMPT_RADIUS + 0.01)] }), life, 50, [], [], null, FLAG)).toBeNull()
+    expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'home', 5)] }), life, 50, [], [], null, null)).toBeNull()
+    expect(pickupPromptAt(doc({ flagCarries: [flag(1, 'home', 5)] }), life, 50, [], [], null, FLAG)).toBeNull()
+  })
+
+  it('yields to a nearer weapon', () => {
+    const d = doc({ weaponLabels: { ...labels, w1: { key: 'hinf_br75' } }, groundWeapons: [ground('w1', 5.1)], flagCarries: [flag(1, 'home', 5.5)] })
+    expect(pickupPromptAt(d, life, 50, [], [], null, FLAG)?.weaponId).toBe('w1')
+  })
+})

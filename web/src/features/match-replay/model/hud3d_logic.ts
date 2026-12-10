@@ -12,7 +12,7 @@ import { shieldHudAt, shieldHudTrackOf, type ShieldHudTrack } from './shieldHud'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { catalogText, type CatalogLabel } from '../i18n/catalogLabel'
 import type { ReplayKill } from './killFeedLogic'
-import { changesInto, handChangeAt, stateFrame, weaponAway, weaponInHand } from './weaponInHand'
+import { changesInto, flagObjectIdOf, handChangeAt, stateFrame, weaponAway, weaponInHand } from './weaponInHand'
 import { equipmentSlotAt } from './equipmentSlotHud'
 import { grenadeBoxAt, inventoryAt, selectedGrenadeFrom, type GrenadeBox } from './inventoryReading'
 import { spawnAmmoAt, spawnAmmoIndex } from './spawnAmmo'
@@ -102,6 +102,8 @@ export type HudSource = {
   /** The battery weapons of the document (gaugeWeapons): their ammo shows as a percent. */
   gaugeWeapons: Set<string>
   shields: Map<ReplayTrackReady, ShieldHudTrack>
+  /** The film's CTF flag `weap` id (`flagObjectIdOf`), for the flag's pickup prompt; null without one. */
+  flagId?: string | null
 }
 
 /**
@@ -204,7 +206,7 @@ export function prepareHudLive(
   // the map, dated by the native pickup, the doubt refined), for the pickup prompt.
   const crossed = applyGrapplePadTakes(applyPadPickupDating(crossedWeaponPads(doc.weaponPads, doc.mapWeaponPads), doc.padPickups), doc.grappleLines)
   const pads = refiner ? refiner.refine(crossed, doc.tracks) : refinePadPresence(crossed, doc.tracks)
-  const source: HudSource = { doc, xuid, pads, allegiance, feed, score: scoreTimelineOf(doc), player: players.find((p) => p.xuid === xuid), presence: vitalityPresence(doc), impacts, hitTicks, eliminations, ammo, spawnAmmo, pickupAmmo: pickupAmmoIndex(doc, spawnAmmo), gaugeWeapons: gaugeWeapons(doc), shields: new Map<ReplayTrackReady, ShieldHudTrack>() }
+  const source: HudSource = { doc, xuid, pads, allegiance, feed, score: scoreTimelineOf(doc), player: players.find((p) => p.xuid === xuid), presence: vitalityPresence(doc), impacts, hitTicks, eliminations, ammo, spawnAmmo, pickupAmmo: pickupAmmoIndex(doc, spawnAmmo), gaugeWeapons: gaugeWeapons(doc), shields: new Map<ReplayTrackReady, ShieldHudTrack>(), flagId: doc.flagCarries.length > 0 ? flagObjectIdOf(doc) : null }
   return { source, kills, hits, hitKey }
 }
 
@@ -457,7 +459,7 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   // the Repulsor pad (frames 2512-2525, 0.33 u) holding a spent Translocator and did not take it,
   // then took it at once at 3030, the Translocator gone since 2698.
   const slotFamily = equipment ? doc.abilityLabels?.[String(equipment.rank)]?.family ?? null : null
-  const reach = pickupPromptAt(doc, state.life, f, [weapon?.id, awayWeapon?.id], source.pads, slotFamily)
+  const reach = pickupPromptAt(doc, state.life, f, [weapon?.id, awayWeapon?.id], source.pads, slotFamily, source.flagId ?? null)
   const promptLabel = reach ? promptLabelOf(doc, reach) : undefined
   const prompt = reach && promptLabel ? { ...reach, label: promptLabel, name: (catalogText(promptLabel, locale) ?? '').toLocaleUpperCase(locale) } : null
   return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
@@ -469,7 +471,7 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
  * 29ba554a) is the single line "(X) PICK UP REPULSOR" (hud-pickup-prompt.md, video cross-check).
  */
 function promptLabelOf(doc: ReplayDocumentReady, reach: PickupPrompt): NonNullable<ReplayDocumentReady['weaponLabels']>[string] | undefined {
-  if (reach.kind === 'weapon') return doc.weaponLabels?.[reach.weaponId]
+  if (reach.kind === 'weapon' || reach.kind === 'flag') return doc.weaponLabels?.[reach.weaponId]
   const label = Object.values(doc.abilityLabels ?? {}).find((l) => l?.family === reach.weaponId)
   return label ? { en: label.en, fr: label.fr, key: reach.weaponId } : undefined
 }

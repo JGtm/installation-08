@@ -570,7 +570,7 @@ function PickupPrompt3d({ prompt, verb }: { prompt: NonNullable<ReturnType<typeo
   const damageType = damageTypeForIconUrl(prompt.label.img, byIndex)
   const damageColor = damageType === null ? null : DAMAGE_TYPE_COLOR[damageType]
   return <div data-hud-pickup={prompt.weaponId} style={{ position: 'absolute', left: '50%', top: `${PICKUP_PROMPT.top * 100}%`, transform: 'translate(-50%, -50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35em', lineHeight: 1, whiteSpace: 'nowrap' }}>
-    {icon && <HudWeaponArt icon={icon} tinted={prompt.label.tinted} label={prompt.name} size={PICKUP_PROMPT.iconEm} style={{ color: tokenCssVar('replay-hud-weapon'), opacity: 0.85 }} />}
+    {icon && <HudWeaponArt icon={icon} tinted={prompt.label.tinted} label={prompt.name} size={PICKUP_PROMPT.iconEm} style={{ color: tokenCssVar(prompt.kind === 'flag' ? 'team-enemy' : 'replay-hud-weapon'), opacity: 0.85 }} />}
     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45em', fontSize: `${PICKUP_PROMPT.em}em`, letterSpacing: `${PICKUP_PROMPT.trackingEm}em`, textTransform: 'uppercase', fontWeight: 600 }}>
       <svg viewBox="0 0 24 24" aria-hidden="true" style={{ width: '1.6em', height: '1.6em', overflow: 'visible' }}>
         <circle cx="12" cy="12" r="11" fill="none" stroke={PICKUP_PROMPT.tint} strokeWidth="1.5" opacity="0.9" />
