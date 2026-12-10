@@ -29,6 +29,7 @@ import {
   SYSTEM_DISABLE_NEAR_FADE,
   smoothNormals,
   spriteRectOf,
+  spriteStyleTenQuad,
   verticalQuadHalf,
 } from './particleDraw3d'
 import {
@@ -808,8 +809,30 @@ describe('localFacingOf: a no-mesh style-10 sprite on the mesh program lies on t
 
   it('keeps uFacing 3 for style 6 on the mesh program and style 10 on another program, outside a Y/Z pool (5 inside)', () => {
     expect(localFacingOf(system('1b9b5020', 'mesh', 6), false)).toBe(3)
-    expect(localFacingOf(system('4391da18', 'sprite', 10), false)).toBe(3)
+    expect(localFacingOf(system('eba5df59', 'selfpalette', 10), false)).toBe(3)
     expect(localFacingOf(system('4391da18', 'sprite', 10), true)).toBe(5)
+  })
+
+  it('stands a style-10 sprite-program quad upright on the cloth basis in a weapon pool (flag 4864c20f, 2378843f, 7eb309ad)', () => {
+    const s = system('e478aa64', 'sprite', 10)
+    expect(spriteStyleTenQuad(s)).toBe(true)
+    expect(localFacingOf(s, false)).toBe(4)
+    // A sprite-program mesh particle is not a quad.
+    expect(spriteStyleTenQuad(system('4391da18', 'sprite', 10, 'fx-sword.bin'))).toBe(false)
+  })
+
+  it('moves the flag glow 4864c20f along the cloth from the pole: square rect rebuilt from its offset (0, -0.45)', () => {
+    const s = system('e478aa64', 'sprite', 10)
+    s.emitter.particleCenterOffset = [0, -0.45]
+    expect(uploadedSpriteRect(s)!.map((v) => +v.toFixed(6))).toEqual([-1, -1.9, 2, 2])
+    // Centered 0.9 of its half side along cy; its quarter roll (cy onto -side) puts that center
+    // 0.9 along +side, the side the cloth's own rect (center +0.95) extends to.
+    expect(spriteRectOf(s, 'local').map((v) => +v.toFixed(6) + 0)).toEqual([1, 1, 0, -0.9])
+    const turn = 0.25 * 2 * Math.PI
+    const cy = -0.9
+    expect(+(-Math.sin(turn) * cy).toFixed(6)).toBe(0.9)
+    // No offset, no exported rect: no rect, as before.
+    expect(uploadedSpriteRect(system('e478aa64', 'sprite', 10))).toBeUndefined()
   })
 })
 describe('uploadedSpriteRect and quadCenterOffsetOf: the quad comes from the emitter center offset only', () => {
