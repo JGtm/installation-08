@@ -229,11 +229,15 @@ func (x *Host) Register(ctx context.Context, m Match) error {
 	if err := fetchArtifacts(ctx, root, api, m.ID); err != nil {
 		return fmt.Errorf("register %s: match data: %w", m.ID, err)
 	}
+	if err := nameGameMode(root, m.ID, m.ModeName); err != nil {
+		slog.Warn("register: the host's game mode name was not recorded", "match_id", m.ID, "err", err)
+	}
 	meta, err := summaryOfChunk0(root, m)
 	if err != nil {
 		x.noteRefusal(m.ID, err)
 		return err
 	}
+	meta = completeSummary(root, meta)
 	if err := root.SaveMatchMeta(m.ID, meta); err != nil {
 		return fmt.Errorf("register %s: summary: %w", m.ID, err)
 	}
@@ -249,9 +253,9 @@ func (x *Host) noteRefusal(id string, err error) {
 	}
 }
 
-// summaryOfChunk0 is the summary a registration writes: the map the film names, with its module
-// from the identity table. Players and length are not filled in: that completion (the old
-// host's match_summary.go) is still to be written.
+// summaryOfChunk0 is the summary a registration writes from the film's first chunk: the map the
+// film names, with its module from the identity table. The players and the length are not in the
+// film's first chunk; completeSummary adds them from the stored stats.
 func summaryOfChunk0(root *store.Root, m Match) (store.Match, error) {
 	name, err := build.MapNameOfHeader(m.Chunk0, storedMapLink(root, m.ID))
 	if err != nil && m.MapName != "" {
