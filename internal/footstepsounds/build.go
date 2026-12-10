@@ -25,7 +25,8 @@ const (
 	SkippedNotRandom  = "event_not_container" // the event targets no media container
 	SkippedNotVorbis  = "media_not_vorbis"    // a media is not Wwise Vorbis
 	SkippedTagMissing = "tag_missing"         // the tag is not in the module index
-	// SkippedMediaMissing: a fire loop's media in no bank and no package of this install.
+	// SkippedMediaMissing: a fire loop's or a first-person event's media in no bank and no
+	// package of this install.
 	SkippedMediaMissing = "media_missing"
 )
 
@@ -286,9 +287,11 @@ func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
 	at := map[uint32]int{}
 	for _, media := range b.media.EventMedia(bk, event) {
 		t, ok, err := b.extract(bk, media)
-		if err != nil && b.loops[id] {
-			// A fire loop's grain this install lacks (the Commando's 950584736): the layer keeps
-			// its other takes.
+		if err != nil && (b.loops[id] || firstPerson) {
+			// A fire loop's grain this install lacks (the Commando's 950584736), or a first-person
+			// take it lacks (a step's player event names 748462238, in no bank and no package;
+			// `libtool sound -akd 2c9ca09e`: not found): the layer keeps its other takes, and an
+			// entry left with none falls back to the third-person takes.
 			b.res.Silent[SkippedMediaMissing] = append(b.res.Silent[SkippedMediaMissing], fmt.Sprintf("%d", media))
 			continue
 		}
