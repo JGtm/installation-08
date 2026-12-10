@@ -175,7 +175,7 @@ func HudFileNames() []string {
 // (DecoderStampCurrent) or holding an older reticle-screens.json (reticleScreensCurrent).
 func HudSetReady(dataDir string) bool {
 	dir := HudOutDir(dataDir)
-	if !DecoderStampCurrent(dir) || !reticleScreensCurrent(dir) || !padNavpointCurrent(dir) {
+	if !DecoderStampCurrent(dir) || !reticleScreensCurrent(dir) || !padNavpointCurrent(dir) || !hudIndexHasCrop(dir) {
 		return false
 	}
 	for _, name := range []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, hudFontRequired} {
@@ -184,6 +184,13 @@ func HudSetReady(dataDir string) bool {
 		}
 	}
 	return true
+}
+
+// hudIndexHasCrop says whether the set's index.json carries each glyph's crop box (crop_w): a set
+// written before it is rebuilt once, so the slots can draw the glyphs at the game's size.
+func hudIndexHasCrop(dir string) bool {
+	blob, err := os.ReadFile(filepath.Join(dir, "index.json"))
+	return err == nil && strings.Contains(string(blob), `"crop_w"`)
 }
 
 // decodeBitmapTag decodes a `bitm` tag's first image, mip 0, through the shared bitmap
@@ -944,13 +951,13 @@ func writeBitmapAsIs(ctx context.Context, ix *tagIndex, id uint32, out, name str
 
 // writeHudAtlas decodes each named image, scales it to hudIconSize×hudIconSize, and
 // writes the PNG. Returns the byte count, file count, and decoded descriptors.
-func writeHudAtlas(ctx context.Context, ix *tagIndex, entries []hudName, out string) (total, written int, decoded map[string]bitmImg, err error) {
-	decoded = map[string]bitmImg{}
+func writeHudAtlas(ctx context.Context, ix *tagIndex, entries []hudName, out string) (total, written int, decoded map[string]hudDecoded, err error) {
+	decoded = map[string]hudDecoded{}
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return 0, 0, nil, err
 		}
-		cropped, im, err := decodeAlphaGlyph(ix, e.Atlas, e.Index)
+		cropped, im, box, err := decodeAlphaGlyphBox(ix, e.Atlas, e.Index)
 		if err != nil {
 			return 0, 0, nil, fmt.Errorf("hud icon %s (index %d): %w", e.File, e.Index, err)
 		}
@@ -965,7 +972,7 @@ func writeHudAtlas(ctx context.Context, ix *tagIndex, entries []hudName, out str
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		decoded[e.File] = im
+		decoded[e.File] = hudDecoded{im: im, crop: box}
 		total += int(fi.Size())
 		written++
 	}
@@ -1018,7 +1025,16 @@ func fitDown(src *image.NRGBA, size int) *image.NRGBA {
 	return img
 }
 
-// hudIndexEntry is one index.json line of the HUD set.
+// hudDecoded is one decoded HUD glyph: its source image and the crop's box in that image.
+type hudDecoded struct {
+	im   bitmImg
+	crop image.Rectangle
+}
+
+// hudIndexEntry is one index.json line of the HUD set. The crop is the glyph's box in the source
+// image (the PNG is that crop scaled to fit hudIconSize): the game's slot quads (cusc bd9fbb75
+// #e6a7160c, prop_scale_to_bounds 1, preserve aspect) fit the WHOLE source image to their box, so a
+// client draws the glyph at crop / source of the box, placed where the crop sits in the image.
 type hudIndexEntry struct {
 	Index    int    `json:"index"`
 	File     string `json:"file"`
@@ -1026,20 +1042,25 @@ type hudIndexEntry struct {
 	Source   string `json:"source_tag"`
 	SourceW  int    `json:"source_w"`
 	SourceH  int    `json:"source_h"`
+	CropX    int    `json:"crop_x"`
+	CropY    int    `json:"crop_y"`
+	CropW    int    `json:"crop_w"`
+	CropH    int    `json:"crop_h"`
 }
 
 // writeHudIndex writes the HUD set's index.json.
-func writeHudIndex(out string, entries []hudName, decoded map[string]bitmImg) error {
+func writeHudIndex(out string, entries []hudName, decoded map[string]hudDecoded) error {
 	outs := make([]hudIndexEntry, 0, len(entries))
 	for _, e := range entries {
-		im, ok := decoded[e.File]
+		d, ok := decoded[e.File]
 		if !ok {
 			continue
 		}
 		outs = append(outs, hudIndexEntry{
 			Index: e.Index, File: e.File, GameName: e.Game,
 			Source:  fmt.Sprintf("%08x", e.Atlas),
-			SourceW: im.W, SourceH: im.H,
+			SourceW: d.im.W, SourceH: d.im.H,
+			CropX: d.crop.Min.X, CropY: d.crop.Min.Y, CropW: d.crop.Dx(), CropH: d.crop.Dy(),
 		})
 	}
 	blob, err := json.MarshalIndent(outs, "", " ")

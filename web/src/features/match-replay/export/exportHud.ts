@@ -26,6 +26,7 @@ import { SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER } from '../ui/shieldBarGeomet
 import type { ReplayKill } from '../model/killFeedLogic'
 import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, weaponFullIcon, weaponLineIcon } from '../model/weaponFullIcon'
+import { hudGlyphCrops, hudGlyphFile, slotGlyphFit, type GlyphCrop } from '../model/slotGlyphFit'
 import { compositeSlotBackdrop } from '../ui/slotBackdropPaint'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
 import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex } from '../model/damageTypeGlyph'
@@ -177,7 +178,20 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   // The score bar's objective icons (CTF flags, zone letters): the bar's own style and images,
   // decoded before the first frame, for a film with flags or zones only.
   const objectivesReady = (doc.flagCarries?.length ?? 0) > 0 || (doc.zoneStates?.length ?? 0) > 0 ? prepareScoreObjectives() : Promise.resolve(false)
-  const [, scoreObjectives] = await Promise.all([fontsReady, objectivesReady, ...[...urls].map((url) => new Promise<void>((resolve) => {
+  // The slot glyphs' crops in their atlas images (`slotGlyphFit`), read before the first frame.
+  const glyphCrops = new Map<string, GlyphCrop>()
+  const glyphDirs = new Set<string>()
+  for (const label of [...Object.values(doc.grenadeLabels ?? {}), ...Object.values(doc.abilityLabels ?? {})]) {
+    const at = label.img ? hudGlyphFile(label.img) : null
+    if (at) glyphDirs.add(at.dir)
+  }
+  const cropsReady = Promise.all([...glyphDirs].map((dir) => hudGlyphCrops(dir).then((m) => { for (const [file, c] of m) glyphCrops.set(`${dir}${file}`, c) })))
+  const glyphPlace = (url: string | undefined, box: readonly [number, number]) => {
+    const at = url ? hudGlyphFile(url) : null
+    const c = at ? glyphCrops.get(`${at.dir}${at.file}`) : undefined
+    return c ? slotGlyphFit(c, box) : null
+  }
+  const [, scoreObjectives] = await Promise.all([fontsReady, objectivesReady, cropsReady, ...[...urls].map((url) => new Promise<void>((resolve) => {
     const img = new Image()
     img.onload = () => { images.set(url, img); resolve() }
     img.onerror = () => resolve()
@@ -450,8 +464,12 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         ctx.fillStyle = weaponInk
         // The glyph's body (`glyphFill`) under it, in the ink at `HUD_CORNER.slotIconFill`.
         const fill = img && hasIcon ? fills.get(img) : undefined
-        if (fill) { ctx.globalAlpha = alpha * HUD_CORNER.slotIconFill; icon(ctx, fill, weaponInk, true, false, contentX, cy - iconHeight / 2, width, iconHeight); ctx.globalAlpha = alpha }
-        if (!icon(ctx, img, weaponInk, tinted, false, contentX, cy - iconHeight / 2, width, iconHeight) && text) ctx.fillText(text, contentX, cy)
+        // The glyph where the game's fitted atlas image puts it (`slotGlyphFit`), else the whole box.
+        const place = glyphPlace(img, [width, iconHeight])
+        const gx = place ? contentX + width / 2 + place.dx - place.w / 2 : contentX, gy = place ? cy + place.dy - place.h / 2 : cy - iconHeight / 2
+        const gw = place ? place.w : width, gh = place ? place.h : iconHeight
+        if (fill) { ctx.globalAlpha = alpha * HUD_CORNER.slotIconFill; icon(ctx, fill, weaponInk, true, false, gx, gy, gw, gh); ctx.globalAlpha = alpha }
+        if (!icon(ctx, img, weaponInk, tinted, false, gx, gy, gw, gh) && text) ctx.fillText(text, contentX, cy)
         // The count sits above the slot's middle (`HUD_CORNER.countLift`).
         ctx.fillText(count, contentX + labelWidth + gap, cy - size * HUD_CORNER.countLift)
         ctx.restore()
