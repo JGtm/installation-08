@@ -78,6 +78,29 @@ func miniChunk0(t *testing.T) []byte {
 	return chunk0
 }
 
+// minifilmMapIdByte is a byte inside the map asset id of the decoder's minifilm first chunk (the
+// id is not byte aligned, so it cannot be searched for): flipping a bit of it gives an id no table
+// holds. unknownMapChunk0 checks the effect, so a changed minifilm fails there, not silently.
+const minifilmMapIdByte = 845424
+
+// unknownMapChunk0 is the minifilm's first chunk with its map asset id changed to one no table
+// holds: the film still reads, but its map is not recognised.
+func unknownMapChunk0(t *testing.T) []byte {
+	t.Helper()
+	chunk0 := miniChunk0(t)
+	before, err := decfilm.ReadMatchInfo(chunk0)
+	if err != nil || before.CarteAssetID == nil {
+		t.Fatalf("read the minifilm's match info: %v", err)
+	}
+	was := *before.CarteAssetID
+	chunk0[minifilmMapIdByte] ^= 0x01
+	after, err := decfilm.ReadMatchInfo(chunk0)
+	if err != nil || after.CarteAssetID == nil || *after.CarteAssetID == was {
+		t.Fatalf("flipping byte %d no longer changes the minifilm's map asset id (%v): find a byte of the id again", minifilmMapIdByte, err)
+	}
+	return chunk0
+}
+
 // open opens a host over a temporary folder with no game, reading the fake Halo with a token the
 // call's context names, and closes it with the test.
 func open(t *testing.T, allow func(*http.Request) bool) (*theater.Host, *fakeHalo) {
@@ -196,5 +219,47 @@ func TestContractOneHostPerProcess(t *testing.T) {
 	h2.Close(time.Second)
 	if _, err := theater.Open(theater.Config{}); err == nil {
 		t.Fatal("Open without a data folder succeeded")
+	}
+}
+
+// TestContractMapUnknown: a match whose map is not recognised is refused with ErrMapUnknown (not
+// only a message), leaves nothing registered, and reads StateFailed with Status.Err set, until it
+// is registered again with a film that names a known map.
+func TestContractMapUnknown(t *testing.T) {
+	h, _ := open(t, nil)
+	err := h.Register(context.Background(), theater.Match{ID: contractMatchID, Chunk0: unknownMapChunk0(t)})
+	if !errors.Is(err, theater.ErrMapUnknown) {
+		t.Fatalf("Register of an unrecognised map = %v, want ErrMapUnknown", err)
+	}
+	for _, q := range []theater.Quality{theater.QualityStandard, theater.QualityHigh} {
+		for name, st := range map[string]theater.Status{"Status": h.Status(contractMatchID, q), "Prepare": h.Prepare(contractMatchID, q)} {
+			if st.State != theater.StateFailed || !errors.Is(st.Err, theater.ErrMapUnknown) || st.Error == "" {
+				t.Errorf("%s(%s) after the refusal = %+v, want failed with ErrMapUnknown", name, q, st)
+			}
+		}
+	}
+	// Any other refusal is not a map refusal: an invalid match id, a film that does not read.
+	if err := h.Register(context.Background(), theater.Match{ID: "not a match id", Chunk0: unknownMapChunk0(t)}); errors.Is(err, theater.ErrMapUnknown) {
+		t.Errorf("an invalid match id reads as an unknown map: %v", err)
+	}
+	if err := h.Register(context.Background(), theater.Match{ID: contractMatchID, Chunk0: []byte("not a film")}); errors.Is(err, theater.ErrMapUnknown) {
+		t.Errorf("a film that does not read is an unknown map: %v", err)
+	}
+	// A film that names a known map registers, and the refusal is forgotten.
+	if err := h.Register(context.Background(), theater.Match{ID: contractMatchID, Chunk0: miniChunk0(t)}); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.Status(contractMatchID, theater.QualityStandard); st.Err != nil || st.State == theater.StateFailed {
+		t.Errorf("Status after a good registration = %+v, want no refusal", st)
+	}
+	// Removing the match forgets a refusal too.
+	if err := h.Register(context.Background(), theater.Match{ID: contractMatchID, Chunk0: unknownMapChunk0(t)}); !errors.Is(err, theater.ErrMapUnknown) {
+		t.Fatalf("second refusal = %v", err)
+	}
+	if _, err := h.RemoveMatch(contractMatchID); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.Status(contractMatchID, theater.QualityStandard); st.State != theater.StateAbsent || st.Err != nil {
+		t.Errorf("Status after RemoveMatch = %+v, want absent", st)
 	}
 }

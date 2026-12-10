@@ -48,9 +48,10 @@ const (
 	StateUnavailable = "unavailable"
 )
 
-// ErrMapUnknown is Register's refusal of a match whose map no table recognises; it also stands
-// in Status.Err of such a match, which has no summary to build from.
-var ErrMapUnknown = errors.New("the film's map is not recognised")
+// ErrMapUnknown is Register's refusal of a match whose map no table or catalog recognises (it
+// matches under errors.Is); it also stands in Status.Err of such a match, which has no summary
+// to build from.
+var ErrMapUnknown = refdata.ErrMapUnknown
 
 // ErrOpen is Open's refusal while another Host of this process is open.
 var ErrOpen = errors.New("a host is already open in this process")
@@ -211,7 +212,7 @@ func (x *Host) originGuard(next http.Handler) http.Handler {
 }
 
 // Register stores a match the host knows so its map and variant layer can be built: the stats,
-// the map variant and the players' customization, read through Options.Client, then a summary
+// the map variant and the players' customization, read through Options.HTTPClient with the tokens of Options.Credentials, then a summary
 // named after the map the film's first chunk identifies. It copies no film and decodes nothing.
 func (x *Host) Register(ctx context.Context, m Match) error {
 	if !store.MatchIDValid(m.ID) {
@@ -230,7 +231,7 @@ func (x *Host) Register(ctx context.Context, m Match) error {
 	}
 	meta, err := summaryOfChunk0(root, m)
 	if err != nil {
-		x.refused.Store(m.ID, err)
+		x.noteRefusal(m.ID, err)
 		return err
 	}
 	if err := root.SaveMatchMeta(m.ID, meta); err != nil {
@@ -238,6 +239,14 @@ func (x *Host) Register(ctx context.Context, m Match) error {
 	}
 	x.refused.Delete(m.ID)
 	return nil
+}
+
+// noteRefusal remembers a map-unknown refusal of match id (any other failure is not remembered:
+// it says nothing of the match, and the host may simply ask again).
+func (x *Host) noteRefusal(id string, err error) {
+	if errors.Is(err, ErrMapUnknown) {
+		x.refused.Store(id, err)
+	}
 }
 
 // summaryOfChunk0 is the summary a registration writes: the map the film names, with its module
@@ -249,7 +258,7 @@ func summaryOfChunk0(root *store.Root, m Match) (store.Match, error) {
 		name, err = m.MapName, nil
 	}
 	if err != nil {
-		return store.Match{}, fmt.Errorf("register %s: %w: %v", m.ID, ErrMapUnknown, err)
+		return store.Match{}, fmt.Errorf("register %s: map identity: %w", m.ID, err)
 	}
 	meta := store.Match{MatchID: m.ID, MapName: name, ImportedAt: time.Now().UTC().Format(time.RFC3339)}
 	if info, e := decfilm.ReadMatchInfo(m.Chunk0); e == nil && info.CarteAssetID != nil {

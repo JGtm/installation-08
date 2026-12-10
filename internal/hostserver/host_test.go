@@ -5,6 +5,7 @@ package hostserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -170,5 +171,26 @@ func TestRegisterReadsThroughTheHostsTransport(t *testing.T) {
 	}
 	if r.Header.Get("x-343-authorization-spartan") != "spartan-token" || r.Header.Get("343-clearance") != "clearance-id" {
 		t.Errorf("request tokens %q / %q, want the host's", r.Header.Get("x-343-authorization-spartan"), r.Header.Get("343-clearance"))
+	}
+}
+
+// A match refused for its map reads failed with the typed cause until it is registered again or
+// removed; any other refusal says nothing of the match and is not remembered.
+func TestMapUnknownRefusalIsRemembered(t *testing.T) {
+	x := openTestHost(t, nil)
+	x.noteRefusal(testMatchID, fmt.Errorf("register: map identity: %w", ErrMapUnknown))
+	st := x.Status(testMatchID, meshjobs.QualityHigh)
+	if st.State != StateFailed || !errors.Is(st.Err, ErrMapUnknown) || st.Error == "" {
+		t.Fatalf("Status after the refusal = %+v, want failed with ErrMapUnknown", st)
+	}
+	if _, err := x.RemoveMatch(testMatchID); err != nil {
+		t.Fatal(err)
+	}
+	if st := x.Status(testMatchID, meshjobs.QualityHigh); st.State != StateAbsent || st.Err != nil {
+		t.Fatalf("Status after RemoveMatch = %+v, want absent", st)
+	}
+	x.noteRefusal(testMatchID, errors.New("film unreadable"))
+	if st := x.Status(testMatchID, meshjobs.QualityHigh); st.State != StateAbsent {
+		t.Fatalf("a refusal that is not about the map was remembered: %+v", st)
 	}
 }
