@@ -13,10 +13,20 @@
 import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 
+import { sharedResource } from './sharedResources3d'
+
 /** The route that serves the cube (cmd/infinite-theater-3d serve_display_lut.go). */
 export const hdrOutputLutRoute = (): string => serverUrl('/api/display-lut/hdr-output')
 
-let session: Promise<THREE.Data3DTexture | null> | null = null
+/** The session's cube: the load in flight or done. Released with the session, the texture disposed. */
+const session = sharedResource(() => ({
+  load: null as Promise<THREE.Data3DTexture | null> | null,
+  dispose(): void {
+    const load = this.load
+    this.load = null
+    void load?.then((tex) => tex?.dispose())
+  },
+}))
 
 /**
  * hdrOutputLutTexture builds the cube's texture from the served RGBA float32 texels (storage order:
@@ -42,7 +52,8 @@ export function hdrOutputLutTexture(texels: Float32Array, size: number): THREE.D
 
 /** loadHdrOutputLut fetches the cube once per session; a failure resolves null and the next call tries again. */
 export function loadHdrOutputLut(): Promise<THREE.Data3DTexture | null> {
-  session ??= (async () => {
+  const held = session()
+  held.load ??= (async () => {
     let tex: THREE.Data3DTexture | null = null
     try {
       const res = await fetch(hdrOutputLutRoute())
@@ -50,8 +61,8 @@ export function loadHdrOutputLut(): Promise<THREE.Data3DTexture | null> {
     } catch {
       tex = null
     }
-    if (!tex) session = null
+    if (!tex && held.load) held.load = null
     return tex
   })()
-  return session
+  return held.load
 }
