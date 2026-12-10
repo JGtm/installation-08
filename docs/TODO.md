@@ -176,6 +176,12 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   STMG default 1); 283ac05e is silent at Occlusion 0, 31f5c330 at Occlusion >= 5 (`libtool sound
   -who-plays -props`). At allegiance 1 and no occlusion only 31f5c330 (~-6 dB) plays, about 4.7 dB
   under the three summed. BLOCKED on who sets team_allegiance per object (no exe akids name).
+- First-person reload (fix/fp-reload-melee, reloads.json v12): the followed player's plain reload,
+  staged reload and sword/hammer swing play the first-person rig's clips from the player events;
+  not heard yet. Open: six weapons with a reload have no `reload_full`/`reload_empty` in their FP
+  rig and keep the 3P reload (0bf807fe, 1e180a74, 61ecbf82, 7ef26779, 851a37ac, 91e5dd74); the heat
+  weapons' vents still play the 3P world events for him; the swings' FP clips still exclude
+  8042fd3c and 42c713a2, which the rig posts for the player (8042fd3c -8 dB, player-only).
 - Descending stairs read as falls: `fallsOf` marks Recharge's Control stairs (205e48d5, 132.0-132.66 s
   and 136.75-137.12 s) as air, so the steps stop and a `land` armor foley fires at the bottom.
 

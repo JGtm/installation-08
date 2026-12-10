@@ -46,10 +46,35 @@ export interface ReloadManifest {
    * events post (the generic hit and the shared armor foley are excluded at the extraction).
    */
   melee?: Readonly<Record<string, Readonly<Partial<Record<MeleeStrikeName, ReloadManifestClip>>>>>
+  /**
+   * The swing from each sound's first-person event (manifest v12), for the swinging player himself:
+   * the game's player events play 11 to 12 dB under the world ones, and two of the sword's layers
+   * have a player event only.
+   */
+  meleeFirstPerson?: Readonly<Record<string, Readonly<Partial<Record<MeleeStrikeName, ReloadManifestClip>>>>>
+  /**
+   * The first-person rig's plain reload clips (manifest v12), per weapon tag: every sound each posts
+   * from its first-person event, at the rig's frames. The followed player hears these in place of
+   * `weapons`' third-person reload. A staged weapon has none: `staged` is its first-person reload
+   * (since v12 with every sound its clips post).
+   */
+  firstPerson?: Readonly<Record<string, Readonly<Partial<Record<FirstPersonReloadName, ReloadManifestClip>>>>>
 }
 
 /** The rig's two strike takes of a melee weapon's swing. */
 export type MeleeStrikeName = 'melee_strike_1' | 'melee_strike_2'
+
+/** The first-person rig's plain reload clips: rounds left in the magazine, and an empty one. */
+export type FirstPersonReloadName = 'reload_full' | 'reload_empty'
+
+/** One weapon's first-person reload as the track plays it; `empty` absent when the rig has none. */
+export interface FirstPersonReloadClips {
+  full?: ReloadClip
+  empty?: ReloadClip
+}
+
+/** The first-person reloads by weapon tag. */
+export type FirstPersonReloadLibrary = ReadonlyMap<string, FirstPersonReloadClips>
 
 /** One take of a hit or kill sound in the manifest, with its start delay after the hit. */
 export interface HitTakeManifest {
@@ -255,22 +280,31 @@ export function parseReloadManifest(raw: unknown): ReloadManifest | null {
       hits[tag] = { hit, kill, headshotKill, friendlyHit, shieldBreak }
     }
   }
-  let melee: Record<string, Partial<Record<MeleeStrikeName, ReloadManifestClip>>> | undefined
-  if (m.melee) {
-    melee = {}
-    for (const [tag, strikes] of Object.entries(m.melee)) {
-      const out: Partial<Record<MeleeStrikeName, ReloadManifestClip>> = {}
-      for (const [name, clip] of Object.entries(strikes ?? {})) {
-        if (!isClip(clip)) return null
-        out[name as MeleeStrikeName] = withSounds(clip)
-      }
-      melee[tag] = out
-    }
-  }
+  const melee = namedClips<MeleeStrikeName>(m.melee)
+  const meleeFirstPerson = namedClips<MeleeStrikeName>(m.meleeFirstPerson)
+  const firstPerson = namedClips<FirstPersonReloadName>(m.firstPerson)
+  if (melee === null || meleeFirstPerson === null || firstPerson === null) return null
   return {
     ...(m as ReloadManifest), weapons,
     ...(vents ? { vents } : {}), ...(staged ? { staged } : {}), ...(hits ? { hits } : {}), ...(melee ? { melee } : {}),
+    ...(meleeFirstPerson ? { meleeFirstPerson } : {}), ...(firstPerson ? { firstPerson } : {}),
   }
+}
+
+/** namedClips checks a map of weapon tag to named clips: undefined when absent, null when malformed. */
+function namedClips<K extends string>(raw: unknown): Record<string, Partial<Record<K, ReloadManifestClip>>> | undefined | null {
+  if (!raw) return undefined
+  if (typeof raw !== 'object') return null
+  const out: Record<string, Partial<Record<K, ReloadManifestClip>>> = {}
+  for (const [tag, clips] of Object.entries(raw as Record<string, unknown>)) {
+    const named: Partial<Record<K, ReloadManifestClip>> = {}
+    for (const [name, clip] of Object.entries((clips ?? {}) as Record<string, unknown>)) {
+      if (!isClip(clip)) return null
+      named[name as K] = withSounds(clip)
+    }
+    out[tag] = named
+  }
+  return out
 }
 
 /** loadReloadManifest reads the manifest from the sound route; `null` when nothing was extracted. */
@@ -307,13 +341,34 @@ export function takeFilesOf(manifest: ReloadManifest, tags: Iterable<string>): s
         }
       }
     }
-    const swing = manifest.melee?.[tag]
-    if (swing) {
-      of(swing.melee_strike_1)
-      of(swing.melee_strike_2)
+    for (const swing of [manifest.melee?.[tag], manifest.meleeFirstPerson?.[tag]]) {
+      if (swing) {
+        of(swing.melee_strike_1)
+        of(swing.melee_strike_2)
+      }
+    }
+    const fp = manifest.firstPerson?.[tag]
+    if (fp) {
+      of(fp.reload_full)
+      of(fp.reload_empty)
     }
   }
   return [...files]
+}
+
+/** firstPersonReloadLibrary builds the track's first-person reloads for the given weapon tags, each sound at the game's level. */
+export function firstPersonReloadLibrary(manifest: ReloadManifest, tags: Iterable<string>): FirstPersonReloadLibrary {
+  const out = new Map<string, FirstPersonReloadClips>()
+  for (const tag of tags) {
+    const fp = manifest.firstPerson?.[tag]
+    const full = fp?.reload_full, empty = fp?.reload_empty
+    const clips: FirstPersonReloadClips = {
+      ...(full && full.sounds.length > 0 ? { full: clipOf(full) } : {}),
+      ...(empty && empty.sounds.length > 0 ? { empty: clipOf(empty) } : {}),
+    }
+    if (clips.full || clips.empty) out.set(tag, clips)
+  }
+  return out
 }
 
 /**
@@ -393,6 +448,8 @@ export function hitLibrary(manifest: ReloadManifest, tags: Iterable<string>): Hi
 export interface MeleeSwing {
   strike1: ReloadClip
   strike2?: ReloadClip
+  /** The same takes from each sound's first-person event (manifest v12), for the swinging player himself. */
+  firstPerson?: { strike1: ReloadClip; strike2?: ReloadClip }
 }
 
 /** The melee swings by weapon tag (`meleeSwingSound.ts`'s `MeleeLibrary`). */
@@ -406,7 +463,13 @@ export function meleeLibrary(manifest: ReloadManifest, tags: Iterable<string>): 
     const strike1 = strikes?.melee_strike_1
     if (!strike1 || strike1.sounds.length === 0) continue
     const strike2 = strikes?.melee_strike_2
-    out.set(tag, { strike1: clipOf(strike1), ...(strike2 && strike2.sounds.length > 0 ? { strike2: clipOf(strike2) } : {}) })
+    const fp = manifest.meleeFirstPerson?.[tag]
+    const fp1 = fp?.melee_strike_1, fp2 = fp?.melee_strike_2
+    out.set(tag, {
+      strike1: clipOf(strike1),
+      ...(strike2 && strike2.sounds.length > 0 ? { strike2: clipOf(strike2) } : {}),
+      ...(fp1 && fp1.sounds.length > 0 ? { firstPerson: { strike1: clipOf(fp1), ...(fp2 && fp2.sounds.length > 0 ? { strike2: clipOf(fp2) } : {}) } } : {}),
+    })
   }
   return out
 }

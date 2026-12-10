@@ -12,6 +12,11 @@
  * the shared armor foley `42c713a2` are excluded at the extraction, never here: both are sourced
  * elsewhere). `melee_strike_1` and `melee_strike_2` are the rig's two takes of the same swing:
  * one is drawn per event, seeded from the event's own time so a seek replays the same pick.
+ *
+ * THE FOLLOWED PLAYER'S OWN SWING (the shot event without a place) plays the same clips from each
+ * sound's first-person event (`meleeFirstPerson`, manifest v12): the sword's world events play at
+ * -5 dB where the game gives the swinging player -16/-17, and its af64b18d and 80934da4 layers have
+ * a player event only (libtool, 2026-12-09).
  */
 import { hash32 } from './grenadeGruntSound'
 import type { MeleeLibrary } from './reloadManifest'
@@ -40,7 +45,10 @@ export function withMeleeSwings(track: readonly ReplaySoundEvent[], library: Mel
       out.push(e)
       continue
     }
-    const clip = swing.strike2 && hash32(`${e.ms}:${e.stem}`) % 2 === 1 ? swing.strike2 : swing.strike1
+    // The followed player's own swing (a shot without a place, as `gameShotSound.ts` reads it)
+    // plays the first-person takes where the manifest has them (v12).
+    const takes = !e.at && swing.firstPerson ? swing.firstPerson : swing
+    const clip = takes.strike2 && hash32(`${e.ms}:${e.stem}`) % 2 === 1 ? takes.strike2 : takes.strike1
     for (const s of clip.sounds) {
       if (s.stems.length === 0) continue
       const ev: ReplaySoundEvent = { ...e, ms: e.ms + s.atMs, stem: s.stems[0], gainDb: (e.gainDb ?? 0) + s.gainDb, ...(s.bus ? { bus: s.bus } : {}) }
