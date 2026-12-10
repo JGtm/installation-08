@@ -14,6 +14,15 @@
  * bursts per pull (up to 9 hits heard, 9 voices against the 8-voice ceiling). So the timeline
  * sounds only the FIRST record of each pull group and keeps the others silent.
  *
+ * The Shock Rifle is the same case by another road (2026-12-09): it fires 3 rounds per pull (barrel
+ * `+0x38` burst count 3, CONFIRMED by the Library against the films' per-burst mode), recorded about
+ * 17 ms apart (one per 60 Hz tick: 8 of 8 pulls on match 205e48d5 are 3 records 16 to 21 ms
+ * apart), and its shot is a looping sound (`lsnd` 7da2a96a, `internal/footstepsounds/shots.go`'s
+ * `loopShots`) whose Start event plays each layer ONCE (`libtool sound 7da2a96a -tree`: random
+ * containers, loop 1, no trigger-rate grain like the automatic rifles'). INFERRED (strong): the game
+ * starts that sound once per firing episode, so once per pull. One post per record played the same
+ * take three times 17 ms apart: the phasing "doubled" shot heard on 2026-12-09.
+ *
  * A pull group, read from the film alone: consecutive records of the SAME shooter (slot) with the
  * SAME weapon, each within `BURST_RECORD_MAX_GAP_FRAMES` of the previous one, at most the weapon's
  * rounds per burst. Another weapon from that shooter, a longer gap, or a full group starts a new
@@ -21,13 +30,14 @@
  */
 
 /**
- * Weapon key -> rounds per burst, for the weapons whose fire recording is the whole burst. Only
- * the two the audit confirmed by their takes; a burst weapon whose recording is one round is
- * absent and keeps one sound per record.
+ * Weapon key -> rounds per burst, for the weapons whose fire sound plays once per pull: the two the
+ * audit confirmed by their takes, and the Shock Rifle, whose looping shot sound starts once per pull
+ * (above). A burst weapon whose recording is one round is absent and keeps one sound per record.
  */
 export const WHOLE_BURST_RECORDINGS: Readonly<Record<string, number>> = {
   hinf_br75: 3,
   hinf_pulse_carbine: 5,
+  hinf_shock_rifle: 3,
 }
 
 /**

@@ -5,13 +5,13 @@ import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { buildSoundTimeline } from './replaySound'
 
 /** A document with only the given shots and weapon labels: every other list empty, every other field absent. */
-function docWithShots(shots: { t: number; slot: number; w: string }[]): ReplayDocumentReady {
+function docWithShots(shots: { t: number; slot: number; w: string; o?: number }[]): ReplayDocumentReady {
   const doc: Record<string | symbol, unknown> = {
     frameIntervalMs: 1000 / 30,
     frameCount: 600,
     tracks: [],
-    shots: shots.map((s) => ({ ...s, o: 0, x: 0, y: 0, h: 0, p: 0 })),
-    weaponLabels: { br: { key: 'hinf_br75' }, pc: { key: 'hinf_pulse_carbine' }, ar: { key: 'hinf_ma40_ar' } },
+    shots: shots.map((s) => ({ o: 0, ...s, x: 0, y: 0, h: 0, p: 0 })),
+    weaponLabels: { br: { key: 'hinf_br75' }, pc: { key: 'hinf_pulse_carbine' }, ar: { key: 'hinf_ma40_ar' }, sr: { key: 'hinf_shock_rifle' } },
   }
   const EMPTY_LISTS = /s$|Episodes$|Changes$|Timeline$/
   return new Proxy(doc, {
@@ -50,6 +50,12 @@ describe('whole-burst recordings: one take per trigger pull', () => {
   it('the Pulse Carbine sounds once per five-bolt pull', () => {
     const shots = [30, 32, 34, 36, 38].map((t) => ({ t, slot: 1, w: 'pc' }))
     expect(fireSounds(docWithShots(shots), 'hinf_pulse_carbine')).toHaveLength(1)
+  })
+
+  it('the Shock Rifle sounds once per three-round pull (match 205e48d5, 87.35 s: f2647 o2, f2647 o19, f2648 o3)', () => {
+    const pull = (t0: number) => [{ t: t0, o: 2, slot: 516, w: 'sr' }, { t: t0, o: 19, slot: 516, w: 'sr' }, { t: t0 + 1, o: 3, slot: 516, w: 'sr' }]
+    const events = fireSounds(docWithShots([...pull(30), ...pull(45)]), 'hinf_shock_rifle')
+    expect(events.map((e) => Math.round(e.ms))).toEqual([1000, 1500])
   })
 
   it('a weapon whose recording is one round keeps one sound per record', () => {
