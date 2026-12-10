@@ -44,8 +44,9 @@ engineering backlog; this page keeps only the user-visible parts of it.
   reload animation, but the loudness target across weapons is an estimated guess, not yet
   checked by ear in a real match. Shell-loading weapons (Cindershot, Heatwave, Hydra) play
   one loading sound per reload regardless of how many shells are loaded.
-- Footsteps all use the game's default surface (no grass, metal or water variants yet), and
-  their step rate is estimated from speed.
+- Footsteps all use the game's default surface (no grass, metal or water variants yet). Each
+  step plays where a foot plants in the body's animation; the exact foot-down frames of the
+  game's run and walk loops are not decoded yet, so the plants are placed half a stride apart.
 - The Shock Rifle's housing electricity comes from the game's own effect, but a few of its
   details (how the effect loops, how particles spread from their emitters) are read as
   closely as the data allows rather than exactly. Its three-beam shots are drawn by the

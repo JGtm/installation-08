@@ -1,9 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.2.7
 
+- Footsteps play when a foot lands on screen. They used to run on their own beat, out of step
+  with the legs, and restarted after every stop, landing or slide.
 - Shooting a grenade on its pad in a matchmaking film now draws its blast and plays its sound.
   Stored matches re-decode once when you next open them.
+- Grenade and equipment pads: the items on a pad take the game's own pickup outline and color,
+  the pad's glow shows when the film's grenades confirm it, Forge pads draw their light cones
+  instead of a lens flare, and the items sit at the right height.
+- Map spotlights aim the way the game aims them.
+- Nameplates whose emblem name has capital letters load.
 - Rendered videos match the viewer's contrast. They are now standard limited-range video, which
   every player reads right; before, most players crushed their shadows and highlights.
 - Render video ends with Save as: pick the folder and the name instead of a file dropped in
