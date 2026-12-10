@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+# Guards for the host entry (the published replay document, the generated host server routes) on the
+# branches LevelUp builds on. cgo needs a MinGW-w64 gcc: windows-latest ships one on PATH.
+name: levelup-guards
+
+on:
+  push:
+    branches: [integration/hindsight, 'pr/**']
+  pull_request:
+    branches: [integration/hindsight, 'pr/**']
+
+jobs:
+  guards:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      GOWORK: 'off'
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: gcc version
+        shell: bash
+        run: gcc --version
+
+      - name: Go build
+        shell: bash
+        run: go build ./...
+
+      - name: Go tests
+        shell: bash
+        run: go test ./theater/... ./internal/hostserver/... ./internal/build/publishedcontract/...
+
+      - name: Generated host server is current
+        shell: bash
+        run: node tools/genhostserver/genhostserver.mjs --check
+
+      - name: Web install
+        working-directory: web
+        shell: bash
+        run: npm ci
+
+      - name: Embed typecheck
+        working-directory: web
+        shell: bash
+        run: npx tsc -p tsconfig.embed.json --noEmit
+
+      - name: Embed tests
+        working-directory: web
+        shell: bash
+        run: npx vitest run src/embed --maxWorkers=2
