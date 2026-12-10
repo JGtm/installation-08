@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -241,23 +243,42 @@ func (x *Host) Register(ctx context.Context, m Match) error {
 		return fmt.Errorf("register %s: %w", m.ID, err)
 	}
 	root := x.h.root
+	// A failure removes what this call wrote, unless the match was registered before it: its
+	// files are then the earlier registration's.
+	_, statErr := os.Lstat(filepath.Join(root.MatchesDir(), m.ID))
+	fresh := errors.Is(statErr, os.ErrNotExist)
+	fail := func(err error) error {
+		if fresh {
+			x.discard(m.ID)
+		}
+		return err
+	}
 	if err := fetchArtifacts(ctx, root, api, m.ID); err != nil {
-		return fmt.Errorf("register %s: match data: %w", m.ID, err)
+		return fail(fmt.Errorf("register %s: match data: %w", m.ID, err))
 	}
 	if err := nameGameMode(root, m.ID, m.ModeName); err != nil {
 		slog.Warn("register: the host's game mode name was not recorded", "match_id", m.ID, "err", err)
 	}
 	meta, err := summaryOfChunk0(root, m)
 	if err != nil {
+		fail(nil)
 		x.noteRefusal(m.ID, err)
 		return err
 	}
 	meta = completeSummary(root, meta)
 	if err := root.SaveMatchMeta(m.ID, meta); err != nil {
-		return fmt.Errorf("register %s: summary: %w", m.ID, err)
+		return fail(fmt.Errorf("register %s: summary: %w", m.ID, err))
 	}
 	x.refused.Delete(m.ID)
 	return nil
+}
+
+// discard removes the files a failed Register wrote for match id. A removal that fails is logged:
+// the registration's own error is the one the host needs.
+func (x *Host) discard(id string) {
+	if _, err := x.RemoveMatch(id); err != nil {
+		slog.Warn("register: the files of the failed registration were not removed", "match_id", id, "err", err)
+	}
 }
 
 // noteRefusal remembers a map-unknown refusal of match id (any other failure is not remembered:
