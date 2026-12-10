@@ -535,7 +535,10 @@ const (
 	// 154 (fix/recharge-turbine): Recharge's bottom-mid rotor (mach 7adcd834) goes out as three
 	// rotating mobiles from its model graph's "device_position" clip (himap tournants.go); every
 	// native map rebuilds once.
-	BuildFormat                = 154
+	// 155 (fix/aquarius-parity): shader 377bfad9 is glass (himap shadersVitres), so Aquarius's
+	// seven 377bfad9 materials (the Blue Courtyard floor panel 8c5613ad over the cyan pipes and
+	// its siblings) go out see-through instead of opaque; every native map rebuilds once.
+	BuildFormat                = 155
 	BuildFormatKey             = "buildFormat"
 	BreakerMaterialRevisionKey = "breakerMaterialRevision"
 	// ForgeProbesKey (onyx): true in a Forge map's asset.extras when its light probes are the map's
