@@ -254,7 +254,22 @@ export function shieldHealthQuads(part: SpecPart, inputs: ShieldScreenInputs, bi
   return screenQuads(part, inputs, bitmapSize, SHIELD_HEALTH_GROUP, true, true)
 }
 
-function screenQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bitmap: string) => [number, number] | null, groupName: string, all: boolean, inputAnims = false): { quads: ShieldLightQuad[]; w: number; h: number } | null {
+/** A box on the HUD canvas (units, y down). */
+export interface CanvasBox { x: number; y: number; w: number; h: number }
+
+/**
+ * shieldGroupBox: where the screen's layout rule (`layoutBox`, from the canvas root down) puts the
+ * group `groupName` on the HUD canvas, before the warp; null when the screen has no such group. The
+ * bar's group (`SHIELD_BAR_GROUP`) lands at (1480, 80, 880 x 64): the panel #cca12790 at the canvas's
+ * 120 padding less its margin_top 120 (y 0), the row #5274dfaf at margin_top 80, the group at its top.
+ */
+export function shieldGroupBox(part: SpecPart, groupName: string, bitmapSize: (bitmap: string) => [number, number] | null): CanvasBox | null {
+  let found: CanvasBox | null = null
+  screenQuads(part, { shield: 1, brokenAgeMs: null }, bitmapSize, groupName, false, false, (b) => { found = b })
+  return found
+}
+
+function screenQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bitmap: string) => [number, number] | null, groupName: string, all: boolean, inputAnims = false, onBox?: (box: CanvasBox) => void): { quads: ShieldLightQuad[]; w: number; h: number } | null {
   const s = indexOf(part)
   const shieldNow = Math.max(0, Math.min(1, inputs.shield))
   const healthNow = Math.max(0, Math.min(1, inputs.health ?? 1))
@@ -483,7 +498,13 @@ function screenQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bi
   const leads = new Set<string>()
   for (let n: SpecNode | undefined = group; n; n = n.parent ? s.nodes.get(n.parent) : undefined) leads.add(n.id)
   const walkTo = (n: SpecNode, parent: Frame, opacity: number, tint: [number, number, number], blend: number) => {
-    if (n.id === group.id) return walk(out, n, parent, opacity, tint, blend, true, undefined)
+    if (n.id === group.id) {
+      if (!onBox) return walk(out, n, parent, opacity, tint, blend, true, undefined)
+      // The chain above the group sets no scale or rotation: its frame is a translation.
+      const box = layoutBox(sized, n.id, parent.w, parent.h, parent.pad)
+      onBox({ x: parent.m[4] + box.x, y: parent.m[5] + box.y, w: box.w, h: box.h })
+      return
+    }
     if (!leads.has(n.id) || !shown(n.id)) return
     const op = opacity * Math.max(0, real(n.id, 'prop_opacity', 1))
     if (op <= 0) return

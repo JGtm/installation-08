@@ -22,9 +22,9 @@
  * INFERRED (stated here, not in the data):
  * - "a" is the shield and "b" the overshield or recharge: the glow is our `broken` state (empty,
  *   not recharging), and the burst starts when `broken` begins.
- * - Where the glow sits: its bottom edge 28 game units below the bar's center. The layout puts
- *   the glow container's bottom at 48 and the bar's center near 20 (if the bar's unset vertical
- *   alignment centers it), and the owner's two reference frames agree within a few units.
+ * - Where the glow sits (no longer inferred, 2026-12-09): the screen's layout rule puts the glow's
+ *   top at 120 - 242 and the bar group's top at 80 (`SHIELD_GLOW_TOP`, `SHIELD_GLOW_NOTCH_BOTTOM`,
+ *   `shieldScreenPaint.SHIELD_SCREEN_CENTER_Y`): the glow's bottom 22 below the bar's center.
  * - The glow is drawn fully lit. The game also loops the glow quads' meter value 0 -> 1 -> 0 every
  *   666 ms, but what that meter does to this bitmap is not settled, and both reference frames show
  *   the glow fully lit.
@@ -61,8 +61,28 @@ export const SHIELD_GLOW_H = 256
  * line down the middle. A drawing fix, not game data.
  */
 export const SHIELD_GLOW_SEAM_TRIM = 2 * 1080 / 512
-/** The glow's bottom edge below the bar's center, in game units (inferred, see the header). */
-export const SHIELD_GLOW_BOTTOM_BELOW_CENTER = 28
+/**
+ * The glow's top on the HUD canvas: its stack #e9508852 (v-align 0, margin_top -242) under the
+ * full-screen group #8538acf3 inside the canvas's 120 padding, so 120 - 242 (the layout rule,
+ * `shieldScreen.shieldLightQuads`; pinned by its test on the served screen).
+ */
+export const SHIELD_GLOW_TOP = 120 - 242
+/**
+ * The glow bitmap's notch (f47d743f, 512 x 256, drawn 1080 x 256): the cut-out its inner end leaves
+ * for the bar. Measured on the decoded bitmap's alpha: from column 305 inward (1080 / 512 x 305 = 643
+ * units from the quad's outer end, 437 from the screen's middle) each column's alpha ends (last row at
+ * half its column's peak) at row 185 to 186; outward of column 280 the wing runs on down to row 243.
+ * The notch's bottom edge in canvas units is SHIELD_GLOW_TOP + 186 x (256 / 256) = 64.
+ */
+export const SHIELD_GLOW_NOTCH_ROW = 186
+export const SHIELD_GLOW_NOTCH_HALF_W = 437
+export const SHIELD_GLOW_NOTCH_BOTTOM = SHIELD_GLOW_TOP + SHIELD_GLOW_NOTCH_ROW * (256 / 256)
+/**
+ * The glow's bottom edge below the bar's center, in game units: the same layout as the bar's
+ * (glow bottom 120 - 242 + 256 = 134, bar center 112 at `shieldScreenPaint.SHIELD_SCREEN_CENTER_Y`).
+ * Was 28 (inferred against a bar center of 79).
+ */
+export const SHIELD_GLOW_BOTTOM_BELOW_CENTER = 22
 
 /** The frame flash's loop: opacity 0 -> 1 at half -> 0. */
 export const SHIELD_FLASH_LOOP_MS = 666
