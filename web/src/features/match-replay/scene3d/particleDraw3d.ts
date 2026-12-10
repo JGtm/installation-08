@@ -307,9 +307,10 @@ void main() {
     // uFacing 5: style 10 on the emitter's Y and Z (Halo axes; GLB -z and y), the reading of
     // emitterToWorldMatrix registers 1 and 2 as its column_major columns (STYLE_TEN_YZ, below).
     // uFacing 3 (a 'local' pool localFacingOf does not put on uFacing 4 or 5: style 6 on the mesh
-    // program, style 10 on another program): side on the marker's Z, up on its X. The no-mesh style-10
-    // mesh-program quads (the Energy Sword's plasma, the CTF flag's cloth glows) take uFacing 4, the
-    // emitter's X/Z basis the flag's cloth stands on (localFacingOf).
+    // program, style 10 on a program other than mesh and sprite): side on the marker's Z, up on its X.
+    // The no-mesh style-10 mesh-program quads (the Energy Sword's plasma, the CTF flag's cloth glows)
+    // and the style-10 sprite-program quads (the flag's glow and pole lines) take uFacing 4, the
+    // emitter's X/Z basis the flag's cloth stands on (localFacingOf, spriteStyleTenQuad).
     vec3 at = center + camShift;
     vec3 side = normalize(mat3(m) * (uFacing > 4.5 ? vec3(0.0, 0.0, -1.0) : uFacing > 3.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
     vec3 up = normalize(mat3(m) * (uFacing > 3.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
@@ -1012,7 +1013,27 @@ export function modeOf(s: IdleSystem): Pool['mode'] | null {
  */
 export function localFacingOf(s: IdleSystem, styleTenYZ: boolean): 3 | 4 | 5 {
   if (noMeshStyleTenQuad(s)) return 4
-  return styleTenYZ ? 5 : 3
+  if (styleTenYZ) return 5
+  return spriteStyleTenQuad(s) ? 4 : 3
+}
+
+/**
+ * spriteStyleTenQuad: system `s` is a style-10 quad on the sprite program (no mesh). The sprite
+ * vertex programs build its corner on the same basis as the mesh program's style 10: the branch
+ * `billboardType == 10` loads cbParticleRenderConstants.emitterToWorldMatrix registers 1 and 2
+ * as Right and Up (shdv e478aa64 sprite permutations c8113ced and 271e9916 lines 1064-1076, mesh
+ * permutation 8b9fc04d lines 1138-1150, the same registers the mesh program reads), then turns
+ * them in their own plane by rotation x 2 pi (c8113ced lines 765-768, 1094-1105) and places
+ * corner = center + S (cx R Right' + cy Up') (lines 1194-1205). CONFIRMED: the quad stands upright
+ * on the emitter's up, never flat. A weapon pool therefore draws it on the basis it gives the
+ * mesh program's no-mesh quads (uFacing 4, the flag cloth's): INFERRED that the two programs'
+ * quads share a plane, as the data says for the CTF flag's glow 4864c20f (sprite program, the
+ * cloth's own location and relative yaw -pi/2, a quarter roll, center offset (0, -0.45) that moves
+ * it along the cloth from the pole) and its pole lines 2378843f and 7eb309ad (scaleX 0.035 and
+ * 0.1 by scaleY 1: thin and upright along the pole, where uFacing 3 laid them flat across it).
+ */
+export function spriteStyleTenQuad(s: IdleSystem): boolean {
+  return !s.render.model && programOf(s) === 'sprite' && s.emitter.billboard === BILLBOARD_LOCAL
 }
 
 /** noMeshStyleTenQuad: system `s` is a style-10 quad drawn by the mesh program without a mesh (`localFacingOf`). */
@@ -1065,9 +1086,16 @@ export function spriteRectOf(s: IdleSystem, mode: Pool['mode']): [number, number
  * square one, so its emitter offset still moves it: the flag's cloth glows (-0.475, -0.05) extend
  * from the pole to the cloth's side as the cloth does (`flagBanner3dModel` `quadCenter`), not
  * centered on it. INFERRED: the rect the engine rebuilds reaches that program's bound quad.
+ * A sprite-program quad with no exported rect has the square one (`IdleRender.spriteRect` is
+ * absent for the square), so its emitter offset moves it too: the flag's glow 4864c20f (0, -0.45).
  */
+/** squareWhenAbsent: system `s` is a quad whose missing exported rect is the square one (`uploadedSpriteRect`). */
+function squareWhenAbsent(s: IdleSystem): boolean {
+  return !s.render.model && (programOf(s) !== 'mesh' || noMeshStyleTenQuad(s))
+}
+
 export function uploadedSpriteRect(s: IdleSystem): [number, number, number, number] | undefined {
-  const r = s.render.spriteRect ?? (noMeshStyleTenQuad(s) && s.emitter.particleCenterOffset ? [...SPRITE_RECT_SQUARE] as [number, number, number, number] : undefined)
+  const r = s.render.spriteRect ?? (squareWhenAbsent(s) && s.emitter.particleCenterOffset ? [...SPRITE_RECT_SQUARE] as [number, number, number, number] : undefined)
   const c = s.emitter.particleCenterOffset
   if (!r || !c) return r
   return [-(c[0] + 0.5) * r[2], 2 * c[1] - 1, r[2], r[3]]
