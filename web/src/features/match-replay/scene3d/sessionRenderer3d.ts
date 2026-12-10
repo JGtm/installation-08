@@ -114,6 +114,11 @@ export function disposeSessionRenderer(): void {
   if (renderer) disposeSessionPmrem(renderer)
   renderer?.dispose()
   renderer?.forceContextLoss()
+  // The logs the two watches publish hold this renderer in their closures: the next renderer publishes its own.
+  if (renderer && typeof window !== 'undefined') {
+    delete window.__it3dLateLinks
+    delete window.__it3dFirstDraws
+  }
   renderer?.domElement.remove()
   renderer = null
 }
