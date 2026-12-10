@@ -5,6 +5,7 @@ package hostserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 
+	"github.com/llampwall/infinite-theater-3d/internal/build"
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
@@ -152,5 +155,46 @@ func TestCompleteSummaryKeepsWhatIsThere(t *testing.T) {
 	kept := completeSummary(root, store.Match{MatchID: registerMatchID, DurationMS: 5, Players: []store.Player{{Name: "Zed", XUID: "9"}}})
 	if len(kept.Players) != 1 || kept.Players[0].Name != "Zed" || kept.DurationMS != 5 {
 		t.Fatalf("a filled summary was changed: %+v", kept)
+	}
+}
+
+// minifilmMapIDByte is a byte inside the map asset id of the minifilm's first chunk: flipping a
+// bit of it gives an id no table holds.
+const minifilmMapIDByte = 845424
+
+// A film whose map no table holds is refused with ErrMapUnknown unless the host names the map;
+// the summary of a registered match carries the film's own build key and map asset id.
+func TestRegisterIdentityFromTheFirstChunk(t *testing.T) {
+	x := registerHost(t)
+	good := minifilmChunk0(t)
+	if err := x.Register(context.Background(), Match{ID: registerMatchID, Chunk0: good}); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := x.h.root.MatchMeta(registerMatchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := build.IdentityOfChunk0(build.Input{}, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Build == "" || meta.Build != want.Build || meta.MapAssetID != want.MapAssetID || meta.MapModule != want.MapModule || meta.MapName != want.MapName {
+		t.Fatalf("summary = %+v, want the film's identity %+v", meta, want)
+	}
+
+	unknown := minifilmChunk0(t)
+	unknown[minifilmMapIDByte] ^= 0x01
+	other := "00000000-0000-4000-8000-0000000000f2"
+	if err := x.Register(context.Background(), Match{ID: other, Chunk0: unknown}); !errors.Is(err, ErrMapUnknown) {
+		t.Fatalf("an unrecognised map: %v, want ErrMapUnknown", err)
+	}
+	if err := x.Register(context.Background(), Match{ID: other, MapName: "Aquarius", Chunk0: unknown}); err != nil {
+		t.Fatalf("the host named the map: %v", err)
+	}
+	if m, err := x.h.root.MatchMeta(other); err != nil || m.MapModule == "" || m.MapName != "Aquarius" {
+		t.Fatalf("summary of the named map = %+v, %v", m, err)
+	}
+	if st := x.Status(other, meshjobs.QualityStandard); st.Err != nil {
+		t.Fatalf("the refusal was not forgotten by the registration that followed: %+v", st)
 	}
 }
