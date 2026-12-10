@@ -62,10 +62,21 @@ const ManifestName = "footsteps.json"
 // 26: the steps' and landings' first-person events (FeetFirstPerson walk/run/sprint/shuffle/land/
 // landhard, MovementFirstPerson land/landhard/jumpup), which the followed player hears instead of
 // the world's three layers.
-const ManifestVersion = 26
+// 27: the steps' and movement sounds' third-person layers carry their RTPC curves (Footstep.RTPCs):
+// team_allegiance, Occlusion and height_above_listener pick which of a step's world layers the game
+// plays (the default run's three layers sound one at a time).
+const ManifestVersion = 27
 
-// rtpcNames labels the RTPC ids a first-person layer is known to carry (FNV-1 of the name).
-var rtpcNames = map[uint32]string{wwise.NameID("weapon_clipcount"): "weapon_clipcount"}
+// rtpcNames labels the RTPC ids a layer is known to carry (FNV-1 of the lowercase name): the Bandit
+// click's weapon_clipcount, and the gates on a step's world layers (`libtool sound a25b3e34 -tree`,
+// `sound -who-plays -props 13ffa253`): team_allegiance d4d4bef6, occlusion 0af62540 (the bank
+// prints it "Occlusion"), height_above_listener 006c582d.
+var rtpcNames = map[uint32]string{
+	wwise.NameID("weapon_clipcount"):      "weapon_clipcount",
+	wwise.NameID("team_allegiance"):       "team_allegiance",
+	wwise.NameID("occlusion"):             "occlusion",
+	wwise.NameID("height_above_listener"): "height_above_listener",
+}
 
 // takeFile is the name of every take file a manifest lists: foot_<media id, 8 hex digits>.ogg.
 // A rebuild removes the ones its manifest no longer lists, and no other file.
@@ -186,8 +197,9 @@ type Footstep struct {
 	// layer's take from the zone's branch only (acousticSpace.ts), never from the whole layer.
 	// Absent when no layer is one.
 	Spaces []*SpaceLayer `json:"spaces,omitempty"`
-	// RTPCs, parallel to Layers, are each first-person layer's RTPC curves: its node's and its
-	// ancestors' (wwise.Bank.RTPCChain, version 18); nil when no layer carries one.
+	// RTPCs, parallel to Layers, are each first-person layer's RTPC curves, and (version 27) each
+	// foot and movement sound's third-person layer's: its node's and its ancestors'
+	// (wwise.Bank.RTPCChain, version 18); nil when no layer carries one.
 	RTPCs [][]wwise.CurveRTPC `json:"rtpcs,omitempty"`
 }
 

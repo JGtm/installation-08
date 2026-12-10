@@ -26,6 +26,7 @@ import type { ChainPositioning } from './panLaw'
 import type { ReplaySoundEvent } from './replaySoundVariants'
 import { placeOf, type SoundListener, type SoundPlacement, type SoundSource } from './soundSpatial'
 import type { SoundDraw } from './weaponSoundLogic'
+import { HEIGHT_ABOVE_LISTENER_ID, rtpcVolumeGain } from './wwiseMath'
 
 /** One voice an event plays. */
 export interface EventVoice {
@@ -59,6 +60,17 @@ export function eventTailPlays(e: Pick<ReplaySoundEvent, 'stai'>, scene: Pick<Ev
 }
 
 /**
+ * listenerHeightGain — the linear gain of an event's `height_above_listener` gate (a step's world
+ * layer, footstep manifest 27) at the source's height minus the listener's, in world units
+ * (INFERRED: the engine hands Wwise world units, as for distance). 1 without a gate, or when either
+ * height is unknown (no guess).
+ */
+export function listenerHeightGain(e: Pick<ReplaySoundEvent, 'heightGate' | 'at'>, listener: SoundListener | null): number {
+  if (!e.heightGate || e.at?.z === undefined || listener?.z === undefined) return 1
+  return rtpcVolumeGain(e.heightGate, { [HEIGHT_ABOVE_LISTENER_ID]: e.at.z - listener.z })
+}
+
+/**
  * eventVoices — the voices of one event whose variant `stem` is already drawn, at `draw`. A layer
  * silent at the listener's distance on both its dry and its game aux curve is left out (it takes
  * no voice), as is a layer whose space branch is not the one playing.
@@ -66,7 +78,10 @@ export function eventTailPlays(e: Pick<ReplaySoundEvent, 'stai'>, scene: Pick<Ev
 export function eventVoices(e: ReplaySoundEvent, stem: string, draw: SoundDraw, scene: EventVoiceScene): EventVoice[] {
   const layers = scene.layers?.get(stem)
   if (!layers) {
-    return [{ draw, place: placeOf(scene.listener, e), offsetMs: 0, reverbDb: e.reverbDb, bus: e.bus, ...(e.pos ? { pos: e.pos } : {}) }]
+    const gate = listenerHeightGain(e, scene.listener)
+    if (gate <= 0) return []
+    const gated = gate === 1 ? draw : { ...draw, gainDb: draw.gainDb + 20 * Math.log10(gate) }
+    return [{ draw: gated, place: placeOf(scene.listener, e), offsetMs: 0, reverbDb: e.reverbDb, bus: e.bus, ...(e.pos ? { pos: e.pos } : {}) }]
   }
   const { listener, spaceOf } = scene
   // A spaced layer (an acoustic_space_type branch) plays only in its space: the sound's place, or

@@ -72,6 +72,9 @@ type builder struct {
 	// loops marks the looping sound tags (`lsnd`) read as shots: their events are the loop's
 	// play events (soundtags.LoopEvent), not a sound tag's.
 	loops map[uint32]bool
+	// worldCurves is set while the foot and movement sounds are read: their third-person layers
+	// carry their RTPC curves too (version 27), the gates that pick which world layers sound.
+	worldCurves bool
 }
 
 // events returns the reader of a tag's third-person or first-person event: a looping sound's
@@ -113,6 +116,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		surfaces = append(surfaces, surface)
 	}
 	sort.Strings(surfaces)
+	b.worldCurves = true
 	for _, surface := range surfaces {
 		actions := feetIDs[surface]
 		for _, action := range sortedActions(actions) {
@@ -133,6 +137,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		}
 		res.Manifest.Movement[action] = f
 	}
+	b.worldCurves = false
 	if err := b.firstPersonMovement(); err != nil {
 		return nil, err
 	}
@@ -320,10 +325,11 @@ func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
 			layerSpaces = append(layerSpaces, sp)
 			spaced = spaced || sp != nil
 			// The first-person event's layer RTPCs (version 18): the Bandit's click layer
-			// 10e48503 follows weapon_clipcount. The third-person events and the foley are not
-			// read: nothing in the viewer evaluates them.
+			// 10e48503 follows weapon_clipcount. The foot and movement sounds' third-person
+			// layers too (version 27): team_allegiance, Occlusion and height_above_listener gate
+			// them (footstepSound.ts evaluates the gates). Other third-person events are not read.
 			var rs []wwise.CurveRTPC
-			if firstPerson && roots[g] != 0 {
+			if (firstPerson || b.worldCurves) && roots[g] != 0 {
 				if rs, err = bk.RTPCChain(roots[g], rtpcNames); err != nil {
 					return Footstep{}, err
 				}

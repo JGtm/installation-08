@@ -8,6 +8,8 @@
  */
 import { describe, expect, it } from 'vitest'
 
+import { listenerHeightGain } from './eventVoices'
+import { busPathDb } from './masterBus'
 import { planAudioMix } from './replayAudioMix'
 import {
   footstepReplayEvents,
@@ -362,6 +364,40 @@ describe('footstepReplayEvents — the take and the place', () => {
     expect(own.map((e) => [e.stem, e.at])).toEqual([['foot_p', undefined]])
     const other = footstepReplayEvents(manifest, 'default', timed, 'Q')
     expect(other.map((e) => e.stem)).toEqual(['foot_a', 'foot_b', 'foot_c'])
+  })
+
+  it("another player's run step plays only the world layers the game's gates let through (manifest 27)", () => {
+    // The game's run tag a25b3e34, event 2ae5030d (libtool sound a25b3e34 -tree, -who-plays -props).
+    const take = (file: string, media: number, gainDb: number) => ({ file, media, durationMs: 1, gainDb, busDb: -5 })
+    const team = { rtpc: 'team_allegiance', rtpcId: 'd4d4bef6', param: 'volume', scaling: 2, on: '1b9bf3a9', points: [[0, 0, 4], [0.5, 0, 4], [0.5, -1, 4], [1, -1, 4]] as [number, number, number][] }
+    // An unnamed curve on the chain (289657e2's 8f1c1cc0): no value given, skipped.
+    const other = { rtpcId: '8f1c1cc0', param: 'volume', scaling: 2, on: '289657e2', points: [[0, 0, 4], [1, -0.75, 4]] as [number, number, number][] }
+    const occA = { rtpc: 'occlusion', rtpcId: '0af62540', param: 'volume', scaling: 2, on: '31f5c330', points: [[0, 0, 4], [5, -1, 9], [100, -1, 4]] as [number, number, number][] }
+    const occB = { rtpc: 'occlusion', rtpcId: '0af62540', param: 'volume', scaling: 2, on: '283ac05e', points: [[0, -1, 4], [5, 0, 9], [100, 0, 4]] as [number, number, number][] }
+    const height = { rtpc: 'height_above_listener', rtpcId: '006c582d', param: 'volume', scaling: 2, on: '283ac05e', points: [[-10, -1, 4], [-1, -1, 4], [0, 0, 4], [1, -1, 4], [10, -1, 4]] as [number, number, number][] }
+    const manifest: FootstepManifest = {
+      version: 27,
+      feet: { default: { run: {
+        takes: [take('foot_a.ogg', 1, -12.6), take('foot_b.ogg', 2, -6), take('foot_c.ogg', 3, -3.6)],
+        layers: [[0], [1], [2]],
+        rtpcs: [[team, other], [occA, other], [height, occB]],
+      } } },
+      movement: {},
+    }
+    const timed: FootstepTimedEvent[] = [{ timeMs: 500, kind: 'step', action: 'run', xuid: 'P', position: { x: 0, y: 0, z: 0 } }]
+    const out = footstepReplayEvents(manifest, 'default', timed, 'Q')
+    // team_allegiance 1 silences foot_a, Occlusion 0 silences foot_c: foot_b alone, at its own level.
+    expect(out.map((e) => [e.stem, e.gainDb])).toEqual([['foot_b', -6 + busPathDb(-5)]])
+  })
+
+  it('a height_above_listener gate is read at play time against the listener', () => {
+    const height = { rtpcId: '006c582d', param: 'volume', scaling: 2, points: [[-10, -1, 4], [-1, -1, 4], [0, 0, 4], [1, -1, 4], [10, -1, 4]] as [number, number, number][] }
+    const at = { x: 0, y: 0, z: 2 }
+    expect(listenerHeightGain({ at, heightGate: [height] }, { x: 0, y: 0, heading: 0, z: 2 })).toBe(1)
+    expect(listenerHeightGain({ at, heightGate: [height] }, { x: 0, y: 0, heading: 0, z: 1.5 })).toBeCloseTo(0.5)
+    expect(listenerHeightGain({ at, heightGate: [height] }, { x: 0, y: 0, heading: 0, z: 0 })).toBe(0)
+    expect(listenerHeightGain({ at, heightGate: [height] }, { x: 0, y: 0, heading: 0 })).toBe(1)
+    expect(listenerHeightGain({ at }, { x: 0, y: 0, heading: 0, z: 0 })).toBe(1)
   })
 
   it('with nobody followed, every step is placed', () => {

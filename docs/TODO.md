@@ -171,11 +171,8 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   `footstepDrift.research.test.ts`): every life's phase clock at the full rate. Move it off the
   main thread or share the body's phases if it shows as a freeze when the sound turns on.
 - Footstep live scheduling (latency, seek, rate change in the page's sound player) not audited.
-- Other players' steps play all three world layers of a step event; the game never does. Run
-  2ae5030d: 13ffa253 plays at team_allegiance <= 0.5, 31f5c330 and 283ac05e above it (both
-  STMG default 1); 283ac05e is silent at Occlusion 0, 31f5c330 at Occlusion >= 5 (`libtool sound
-  -who-plays -props`). At allegiance 1 and no occlusion only 31f5c330 (~-6 dB) plays, about 4.7 dB
-  under the three summed. BLOCKED on who sets team_allegiance per object (no exe akids name).
+- Step world-layer gates (manifest 27) read team_allegiance at its default 1 and Occlusion at 0: who
+  sets team_allegiance per object is unknown (no exe akids name), and the viewer computes no occlusion.
 - Descending stairs read as falls: `fallsOf` marks Recharge's Control stairs (205e48d5, 132.0-132.66 s
   and 136.75-137.12 s) as air, so the steps stop and a `land` armor foley fires at the bottom.
 

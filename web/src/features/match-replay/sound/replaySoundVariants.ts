@@ -22,6 +22,7 @@
 import type { ChainPositioning } from './panLaw'
 import type { SoundFalloff } from './soundSpatial'
 import { VEHICLE_SHOT_SOUND_VARIANTS } from './vehicleShotSound'
+import type { RtpcVolumeCurve } from './wwiseMath'
 
 /** A sound event placed on the replay clock. */
 export interface ReplaySoundEvent {
@@ -111,6 +112,12 @@ export interface ReplaySoundEvent {
    * Audio settings walk its bus chain (`gameAudioSettings.ts`). Absent: the sfx chain (INFERRED).
    */
   bus?: string
+  /**
+   * The take's `height_above_listener` volume curves (footstep manifest 27): the game gates a step's
+   * world layer on the source's height minus the listener's, so it is read where the listener is
+   * known, at play time (`eventVoices.ts`'s `listenerHeightGain`). Absent: no such gate.
+   */
+  heightGate?: readonly RtpcVolumeCurve[]
   /** The take's chain positioning (`panLaw.ChainPositioning`, footstep manifest 25); absent: decided by whether it has a place. */
   pos?: ChainPositioning
   /**
