@@ -1,6 +1,6 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-horizontal-tagline-dark.svg"><img alt="Hindsight: Replay, Analysis, Simulation" src="assets/brand/logo-horizontal-tagline-light.svg" width="480"></picture></p>
 
-**Halo Infinite, taken apart and rebuilt from scratch in three.js, using the files from your own Halo install.**
+**Watch, share, and render clips from Halo Infinite matches outside the game. Maps, weapons and effects rebuilt in a custom three.js engine from the files in your own Halo install.**
 
 The maps and their lighting, every Spartan's armor and coatings, the weapons, grenades and
 equipment, the effects, the HUD and the sounds are read from your installed copy of the game and
