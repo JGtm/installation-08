@@ -190,6 +190,10 @@ type FlagSpan struct {
 	// n'est dans la zone. L'escalier TIENT la derniere valeur jusqu'au point suivant, comme celui
 	// des zones. Preuve, appariement et pieges : flag_return_gauge.go.
 	ReturnProgress []GaugePoint `json:"returnProgress,omitempty"`
+	// Path is a `dropped` span's FALL: the object's own samples (one per frame, with height) from
+	// the drop to its rest or re-grab, as the free life replicates them (`flagFreeAtDrop`). Empty
+	// when no free life explains the drop. LOCAL-CHANGE (infinite-theater-3d).
+	Path []ObjectiveObjectPoint `json:"path,omitempty"`
 }
 
 // FlagCarriesCoverage porte les denominateurs du calque. Sans eux, « 12 portages » se lirait

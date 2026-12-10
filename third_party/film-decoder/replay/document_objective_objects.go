@@ -63,6 +63,9 @@ type ObjectiveObjectPoint struct {
 	T int     `json:"t"`
 	X float32 `json:"x"`
 	Y float32 `json:"y"`
+	// Z is the object's recorded height (its origin), so a fall or a throw draws in the air.
+	// LOCAL-CHANGE (infinite-theater-3d).
+	Z float32 `json:"z"`
 }
 
 // ObjectiveObjectsCoverage porte les dénominateurs du calque. Sans eux, « 16 vies » se lirait

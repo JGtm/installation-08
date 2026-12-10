@@ -80,4 +80,7 @@ package replay
 // detonation when its deletion is read up to 250 ms later (grenade_items.go, grenadeItemEndAfterUS; was
 // 66 ms), as a matchmaking film writes it, and ends at its detonation; a 150 artifact leaves a
 // matchmaking film's shot dispenser grenades without `deto` (205e48d5: 0 -> 3).
-const SchemaVersion = 151
+// LOCAL-CHANGE (infinite-theater-3d, flag-fall): 151 -> 152, a `dropped` flag span carries its fall
+// (`path`: the free life's samples with height, flag_carries_lives.go flagFallPath) and every
+// `objectiveObjects` point its height `z`; a 151 artifact has neither, and its flag jumps to its rest.
+const SchemaVersion = 152

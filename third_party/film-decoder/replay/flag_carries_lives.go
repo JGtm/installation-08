@@ -80,6 +80,8 @@ type flagTransition struct {
 	state string
 	xuid  *string
 	x, y  float32
+	// path is a drop's fall, in frames (LOCAL-CHANGE (infinite-theater-3d), `FlagSpan.Path`).
+	path []ObjectiveObjectPoint
 }
 
 // assembleFlagLives rend la vie de chaque drapeau : des spans contigus, tries, sans recouvrement.
@@ -241,8 +243,10 @@ func applyFlagLifeEvent(ev flagLifeEvent, raws []flagCarryRaw, scan FlagCarrySca
 			frame: st.ctx.frameOfMatchMS(r.t0), state: state, xuid: &xuid, x: r.x0, y: r.y0,
 		})
 	case flagLifeClose:
-		next := flagTransition{frame: st.ctx.frameOfMatchMS(r.t1) + 1, state: FlagStateDropped, x: r.x1, y: r.y1}
+		next := flagTransition{frame: st.ctx.frameOfMatchMS(r.t1) + 1, state: FlagStateDropped, x: r.x1, y: r.y1,
+			path: flagFallPath(r.fall, st.ctx)}
 		if r.endsHome() {
+			next.path = nil
 			if f >= len(scan.Spawns) {
 				// Socle inconnu : on n invente pas sa position. La transition SANS ETAT
 				// borne le portage sans rien affirmer de la suite.
@@ -393,7 +397,27 @@ func spansOfTransitions(ts []flagTransition, frames int) []FlagSpan {
 			out[n-1].T1 = t1
 			continue
 		}
-		out = append(out, FlagSpan{State: t.state, T0: t0, T1: t1, XUID: t.xuid, X: t.x, Y: t.y})
+		out = append(out, FlagSpan{State: t.state, T0: t0, T1: t1, XUID: t.xuid, X: t.x, Y: t.y, Path: t.path})
+	}
+	return out
+}
+
+// flagFallPath converts a drop's free-life samples to frames: one point per frame (the latest
+// sample of a frame wins, as `objectiveObjectLifeOf` does), none dropped otherwise. Nil with no
+// samples. LOCAL-CHANGE (infinite-theater-3d).
+func flagFallPath(fall []flagFreeSample, ctx flagCarryCtx) []ObjectiveObjectPoint {
+	if len(fall) == 0 {
+		return nil
+	}
+	out := make([]ObjectiveObjectPoint, 0, len(fall))
+	for _, p := range fall {
+		t := ctx.frameOfMatchMS(ctx.matchMSOfUS(p.TUS))
+		pt := ObjectiveObjectPoint{T: t, X: p.X, Y: p.Y, Z: p.Z}
+		if n := len(out); n > 0 && out[n-1].T >= t {
+			out[n-1] = pt
+			continue
+		}
+		out = append(out, pt)
 	}
 	return out
 }
