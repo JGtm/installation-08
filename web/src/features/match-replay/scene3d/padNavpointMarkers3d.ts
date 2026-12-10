@@ -487,8 +487,9 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     const name = textLine(`600 1em Industry, ${HUD_FONT_FAMILY}`, nameEm, cq(style.timerOffsetY), focus)
     // A powerup's name is the game's text for its item-table short name (`itemNames`, read from
     // the string tables); a weapon keeps its label.
+    const locale = this.ctx.inputs().locale
     const short = item?.icon ? powerupShortName(item.icon.url) : null
-    const nameText = (short && style.itemNames?.[short]) || padNameFor(spot.pad.weapon, this.ctx.doc.weaponLabels, REPLAY_TEXT.en, 'en').split(/\s*\/\s*/)[0]
+    const nameText = (short && style.itemNames?.[short]) || padNameFor(spot.pad.weapon, this.ctx.doc.weaponLabels, REPLAY_TEXT[locale], locale).split(/\s*\/\s*/)[0]
     name.textContent = nameText
     const distance = textLine(`italic 700 1em 'Normative Pro', ${HUD_FONT_FAMILY}`, distanceEm, cq(style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm), focus)
     distance.style.textTransform = 'none'
