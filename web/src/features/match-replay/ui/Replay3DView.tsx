@@ -148,6 +148,35 @@ async function downloadMapModel(
   return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache))
 }
 
+/*
+ * THE SESSION LIBRARIES ARE BUILT OUT HERE, never inside the view. A library outlives every match
+ * (`sessionAssetCache3d`) and keeps its growth callback for life: a callback written inside the
+ * view's effects would keep the view's whole render scope (V8 shares one context per function
+ * between its inner closures), and with it the first match's scene, document and players, for the
+ * whole session. These functions name only the served folder and the library.
+ */
+
+/** newWeaponModels: a weapon model library for `base`, stored in the session cache and re-sized there as its models load. */
+function newWeaponModels(base: string, ktx2: Parameters<typeof loadMapModel>[2]): WeaponModels {
+  const models: WeaponModels = new WeaponModels(base, undefined, undefined, undefined, undefined, ktx2, () => storeWeaponModels(base, models))
+  storeWeaponModels(base, models)
+  return models
+}
+
+/** newArmorLibrary: an armor library for `base`, stored and re-sized like `newWeaponModels`. */
+function newArmorLibrary(base: string): ArmorLibrary {
+  const library: ArmorLibrary = new ArmorLibrary(base, undefined, () => storeArmorLibrary(base, library))
+  storeArmorLibrary(base, library)
+  return library
+}
+
+/** newWeaponCoatLibrary: the weapon-coating library for `base`, stored and re-sized like `newWeaponModels`. */
+function newWeaponCoatLibrary(base: string): ArmorLibrary {
+  const library: ArmorLibrary = new ArmorLibrary(base, undefined, () => storeWeaponCoatLibrary(base, library))
+  storeWeaponCoatLibrary(base, library)
+  return library
+}
+
 export interface Replay3DViewProps {
   meshPath: string
   /** The variant's object layer, placed on the map once loaded; null with no layer. */
@@ -290,7 +319,12 @@ export const Replay3DView = memo(function Replay3DView({
       setLoad(next)
     }
     push()
-    return progress.subscribe(push)
+    const unsubscribe = progress.subscribe(push)
+    return () => {
+      unsubscribe()
+      // No scene, no load state: a page left with `ready` (or `error`) would tell the next waiter about a scene that is gone.
+      delete document.documentElement.dataset.it3dSceneLoad
+    }
   }, [progress, meshPath])
   // The stall watchdog: a load with no progress at all for LOAD_STALL_MS fails with the phase it
   // sat in, shown on screen and written to server.log, instead of spinning forever. Time the page
@@ -466,26 +500,19 @@ export const Replay3DView = memo(function Replay3DView({
     if (!mapScene || !weaponsPath) return
     const key = weaponModelsKey(weaponsPath)
     let weapons = cachedWeaponModels(weaponsPath)
-    if (weapons) {
-      mark('cache-hit:weapon-library')
-      weapons.useGate(gateRef.current ?? undefined)
-    } else {
-      weapons = new WeaponModels(
-        weaponsPath, gateRef.current ?? undefined, undefined, undefined, undefined, mapScene.textureLoader,
-        // Re-sizes this SAME cache entry (no dispose, `SessionCache3d.set`'s same-value path) every
-        // time a new weapon/Spartan/grenade GLB finishes loading: without this, `loadedBytes()` at
-        // store time (just the index, nothing decoded yet) would stay ~0 forever and the library
-        // would never count against the cap or be evicted (`storeWeaponModels`'s own doc comment).
-        () => storeWeaponModels(weaponsPath, weapons!),
-      )
-      storeWeaponModels(weaponsPath, weapons)
-    }
+    if (weapons) mark('cache-hit:weapon-library')
+    // Re-sized in the cache as each GLB loads (`newWeaponModels`): counted against the cap, evictable.
+    else weapons = newWeaponModels(weaponsPath, mapScene.textureLoader)
+    const library = weapons
+    library.useGate(gateRef.current ?? undefined)
     sessionAssetCache.acquire(key)
-    weaponsRef.current = weapons
-    mapScene.setWeaponModels(weapons)
+    weaponsRef.current = library
+    mapScene.setWeaponModels(library)
     return () => {
       weaponsRef.current = null
       mapScene.setWeaponModels(null)
+      // The library outlives this match: it must not keep the match's load gate.
+      library.useGate(undefined)
       sessionAssetCache.release(key)
     }
   }, [mapScene, weaponsPath])
@@ -494,10 +521,7 @@ export const Replay3DView = memo(function Replay3DView({
     const key = armorLibraryKey(piecesPath)
     let library = cachedArmorLibrary(piecesPath)
     if (library) mark('cache-hit:armor-library')
-    else {
-      library = new ArmorLibrary(piecesPath, undefined, () => storeArmorLibrary(piecesPath, library!))
-      storeArmorLibrary(piecesPath, library)
-    }
+    else library = newArmorLibrary(piecesPath)
     sessionAssetCache.acquire(key)
     // The weapon-coating library (swatches, coating tables, weapon-piece GLBs): the same session
     // cache as armor-lib/weapon-lib, so a later match whose players share a weapon's coating or
@@ -510,10 +534,7 @@ export const Replay3DView = memo(function Replay3DView({
       weaponKey = weaponCoatLibraryKey(weaponsPath)
       libraryArme = cachedWeaponCoatLibrary(weaponsPath)
       if (libraryArme) mark('cache-hit:weapon-coat-library')
-      else {
-        libraryArme = new ArmorLibrary(weaponsPath, undefined, () => storeWeaponCoatLibrary(weaponsPath, libraryArme!))
-        storeWeaponCoatLibrary(weaponsPath, libraryArme)
-      }
+      else libraryArme = newWeaponCoatLibrary(weaponsPath)
       sessionAssetCache.acquire(weaponKey)
     }
     // The library (geometries, textures, coatings) is session-cached and NOT owned by this armory:

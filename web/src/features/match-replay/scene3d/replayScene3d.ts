@@ -25,7 +25,7 @@ import * as THREE from 'three'
 import { markStep, newProfile, PASS_COST_NAMES } from './renderProfile3d'
 import { costEnd, costFrameEnd, costRow, costStart } from './effectCost3d'
 import { SlowFrameRing } from './slowFrames3d'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
 import { loadScopeLensBitmaps, setScopeLensSubjects } from './scopeLens3d'
@@ -56,6 +56,7 @@ import { gameTagLook, setMark, type TeamMark } from './teamMarks3d'
 import { FreeFly } from './freeFly3d'
 import { clipTime, MapMotion } from './mapMotion3d'
 import { SurfaceCaster, type SurfaceHit } from './surfaceCaster3d'
+import { SceneOrbitControls } from './orbitControls3d'
 import { attachRenderer, detachRenderer, getSessionKtx2Loader } from './sessionRenderer3d'
 import { CAMERA_FAR_MIN, drawnBox, farPlaneFor } from './cameraFar3d'
 import { farthestCorner, Lighting, withoutHaze } from './lighting'
@@ -265,6 +266,9 @@ export function husk(target: object): void {
     else if (v !== null && typeof v === 'object') self[k] = null
   }
 }
+
+/** The screens family's console switch: module-level, so it holds no scene (its closure reaches only the family's state). */
+const screenFamilyHook = { on: () => screenFamilyState.on, set: (on: boolean) => setScreenFamily(on) }
 
 export class ReplayScene3d implements Replay3DExportSource {
   private readonly renderer: THREE.WebGLRenderer
@@ -711,7 +715,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.scene.matrixAutoUpdate = false
     this.lighting = new Lighting(this.renderer, this.scene)
     this.camera = new THREE.PerspectiveCamera(verticalFovOf(GAME_FOV_DEFAULT), 1, 0.02, CAMERA_FAR_MIN)
-    this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
+    this.orbit = new SceneOrbitControls(this.camera, this.renderer.domElement)
     this.orbit.enabled = false
     // The user's hand on the orbit (a drag, a wheel step): player hiding treats the orbit as free
     // while it is held and for a settle after (`updateOcclusionQueries`).
@@ -840,7 +844,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       window.__it3dFilmTicks = this.filmTickCount
       // The screens family's live switch (screenFamily3d): a recompile each way, the A/B for the
       // blend and the scanline (the scanline term on a running app, before a packaged build).
-      window.__it3dScreenFamily = { on: () => screenFamilyState.on, set: (on) => setScreenFamily(on) }
+      window.__it3dScreenFamily = screenFamilyHook
       // The slow-frame log's window: one object, whose counters read the ring in place (the
       // screen's frames only; the export's `render` returns early and never reaches it).
       this.slowWindow = {
@@ -1673,6 +1677,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.remeasureFloorDrop()
     this.top?.sync(this.ciel, this.mapRoots())
     this.lighting.releaseLayer(layer.surfaces)
+    // The layer stays in the session cache: the glow entries of this scene's probe copies leave it.
+    layer.glowAnimation.resetCopies()
     this.padGlow?.setObjects(null)
   }
 
@@ -3200,7 +3206,27 @@ export class ReplayScene3d implements Replay3DExportSource {
     // 2026-12-02). Its graph is emptied now and every field dropped once the closing view's own
     // cleanups (which still call the setters, now no-ops) have run, so what stays is an empty husk.
     this.scene.clear()
+    this.unpublishWindowHooks()
     setTimeout(() => husk(this), 2000)
+  }
+
+  /**
+   * unpublishWindowHooks takes off `window` what this scene put there for the console (its closures
+   * reach the scene, so a host page that closed the scene would keep it, whole, until the next one
+   * replaced them). Only what is still this scene's own: a later scene's hooks stay.
+   */
+  private unpublishWindowHooks(): void {
+    if (typeof window === 'undefined') return
+    const w = window as unknown as Record<string, unknown>
+    const own = (name: string, value: unknown) => { if (w[name] === value) delete w[name] }
+    for (const name of ['__it3dPadGlowDebug', '__it3dHeldGadgetDebug']) delete w[name]
+    const view = w.__it3dView as { scene?: unknown } | undefined
+    if (view?.scene === this.scene) delete w.__it3dView
+    own('__it3dPoseSkips', this.poseSkips)
+    own('__it3dFilmTicks', this.filmTickCount)
+    own('__it3dSlowFrames', this.slowWindow)
+    own('__it3dCasterStats', this.caster?.caster.stats)
+    own('__it3dScreenFamily', screenFamilyHook)
   }
 
   private disposeParts(): void {
@@ -3250,12 +3276,17 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     // The map itself is session-cached by its served path (`sessionAssetCache3d`): only removed from
     // this scene, not disposed — the caller (`Replay3DView`) releases its hold, which disposes it
-    // only when evicted.
+    // only when evicted. What this scene put on it goes with the scene: the batch, the probe parts
+    // and copies, the glow entries of those copies; the map waiting in the cache keeps nothing of
+    // this match. Its batches call this scene's lighting each frame (`batchDraws`' facts): released
+    // with the scene, or the next match's first render of the cached model fails on the emptied scene.
     if (this.model?.lightCones) this.scene.remove(this.model.lightCones.root)
-    // Its batches call this scene's lighting each frame (`batchDraws`' facts): released with the
-    // scene, or the next match's first render of the cached model fails on the emptied scene.
-    this.model?.unbatchDraws()
-    if (this.model) this.scene.remove(this.model.root)
+    if (this.model) {
+      this.model.unbatchDraws()
+      this.lighting.releaseLayer(this.model.surfaces)
+      this.model.glowAnimation.resetCopies()
+      this.scene.remove(this.model.root)
+    }
     this.model = null // no map: a layer arriving after release is refused (`attachLayer`)
     this.motion?.restore()
     this.motion = null
