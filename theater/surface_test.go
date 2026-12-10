@@ -19,7 +19,7 @@ import (
 var frozenSurface = []string{
 	"BuildFormat", "Config", "Credentials", "ErrAlreadyOpen", "ErrBuilding", "ErrMapUnknown", "Host", "Host.Cancel", "Host.Close",
 	"Host.Handler", "Host.LibrariesStatus", "Host.Prepare", "Host.PrepareLibraries", "Host.Register", "Host.RemoveMap", "Host.RemoveMatch",
-	"Host.Status", "Host.Usage", "MapUsage", "Match", "Open", "Quality", "QualityHigh", "QualityStandard", "StateAbsent", "StateBuilding", "StateFailed",
+	"Host.Status", "Host.Usage", "KillCause", "KillCauses", "MapUsage", "Match", "Open", "Quality", "QualityHigh", "QualityStandard", "StateAbsent", "StateBuilding", "StateFailed",
 	"StateOutdated", "StateQueued", "StateReady", "StateUnavailable", "Status", "Usage", "VariantRevision",
 }
 
