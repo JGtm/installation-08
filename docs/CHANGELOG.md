@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The scene speaks French. A host that passes a French locale (`fr`, `fr-FR`...) gets every text of the 3D view and of the replay in French, with the game's own French names for equipment; any other language still gets English. The announcer voices stay the English recordings, the only ones delivered. Weapon-spot names over the 3D map now follow the host's language instead of staying in English.
+
 ## 0.2.8
 
 First person sounds and feels like the game's own:
