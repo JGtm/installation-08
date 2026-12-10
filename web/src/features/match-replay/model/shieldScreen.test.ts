@@ -2,7 +2,10 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { cuiVertexRgb, parseReticleScreens, type ReticleScreens, type SpecTrack } from './reticleScreens'
-import { mappingCurve, SHIELD_SCREEN, shieldBarQuads, shieldHealthQuads, shieldLightQuads, trackAt } from './shieldScreen'
+import { mappingCurve, SHIELD_BAR_GROUP, SHIELD_SCREEN, shieldBarQuads, shieldGroupBox, shieldHealthQuads, shieldLightQuads, trackAt } from './shieldScreen'
+import { SHIELD_GLOW_TOP } from './shieldAlert'
+import { SHIELD_SCREEN_CENTER_Y } from '../ui/shieldScreenPaint'
+import { SHIELD_QUAD_H } from '../ui/shieldBarGeometry'
 
 // The screens come from the user's install (reticle-screens.json, Go weaponicons.ReticleScreens);
 // nothing of them is in the repository. RETICLE_SCREENS_JSON names a built file (format 6 or later);
@@ -72,6 +75,22 @@ describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('shieldLightQuads (the served shi
   it('ends the burst after its 766 ms and keeps the glow', () => {
     const quads = shieldLightQuads(part, { shield: 0, brokenAgeMs: 1000 }, size)
     expect(quads.map((q) => q.bitmap)).toEqual(['f47d743f', 'f47d743f'])
+  })
+})
+
+describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('the bar and the glow on one layout (the served shield screen)', () => {
+  const part = served?.hud?.[SHIELD_SCREEN] ?? (null as never)
+  const size = (b: string) => served?.bitmapSizes?.[b] ?? null
+  it('puts the bar group where the painter draws it', () => {
+    const box = shieldGroupBox(part, SHIELD_BAR_GROUP, size)!
+    expect(box).toEqual({ x: 1480, y: 80, w: 880, h: 64 })
+    // The painter centers the group on the 940 x 80 quad whose middle is SHIELD_SCREEN_CENTER_Y.
+    expect(SHIELD_SCREEN_CENTER_Y).toBe(box.y + box.h / 2)
+    expect(SHIELD_SCREEN_CENTER_Y - SHIELD_QUAD_H / 2 + (SHIELD_QUAD_H - box.h) / 2).toBe(box.y)
+  })
+  it('puts the glow where the alert constants say', () => {
+    const glow = shieldLightQuads(part, { shield: 0, brokenAgeMs: 1000 }, size)
+    for (const q of glow) expect(q.m[5]).toBeCloseTo(SHIELD_GLOW_TOP)
   })
 })
 
