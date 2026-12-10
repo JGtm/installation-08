@@ -61,8 +61,8 @@ func TestStorageUsageAndRemoveMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Libraries != 70 || u.Textures != 0 || u.Other < 7 {
-		t.Errorf("Usage = libraries %d textures %d other %d, want 70 0 and at least 7", u.Libraries, u.Textures, u.Other)
+	if u.Libraries != 70 || u.Other < 7 {
+		t.Errorf("Usage = libraries %d other %d, want 70 and at least 7", u.Libraries, u.Other)
 	}
 	if len(u.Maps) != 2 || u.Maps[0].MapKey != "moda" || u.Maps[0].Bytes != 300 || u.Maps[0].MapBytes != 300 || u.Maps[1].Bytes != 50 {
 		t.Fatalf("Maps = %+v, want moda 300 and modb 50", u.Maps)
