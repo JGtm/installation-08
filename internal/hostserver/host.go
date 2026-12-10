@@ -17,7 +17,6 @@ package hostserver
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,8 +24,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
@@ -254,35 +251,30 @@ func (x *Host) noteRefusal(id string, err error) {
 }
 
 // summaryOfChunk0 is the summary a registration writes from the film's first chunk: the map the
-// film names, with its module from the identity table. The players and the length are not in the
-// film's first chunk; completeSummary adds them from the stored stats.
+// film names, with its module, read by the same function a decode's report is (the identity
+// table, then the match's own map link, then the Forge canvas of its stored map variant; the
+// host's Match.MapName is the override when the film's map is in none). The players and the
+// length are not in the film's first chunk; completeSummary adds them from the stored stats.
 func summaryOfChunk0(root *store.Root, m Match) (store.Match, error) {
-	name, err := build.MapNameOfHeader(m.Chunk0, storedMapLink(root, m.ID))
+	in := build.Input{MatchMap: storedMapLink(root, m.ID), ForgeMap: storedForgeMap(root, m.ID)}
+	ident, err := build.IdentityOfChunk0(in, m.Chunk0)
 	if err != nil && m.MapName != "" {
-		name, err = m.MapName, nil
+		in.MapName = m.MapName
+		var named error
+		if ident, named = build.IdentityOfChunk0(in, m.Chunk0); named == nil {
+			err = nil
+		}
 	}
 	if err != nil {
 		return store.Match{}, fmt.Errorf("register %s: map identity: %w", m.ID, err)
 	}
-	meta := store.Match{MatchID: m.ID, MapName: name, ImportedAt: time.Now().UTC().Format(time.RFC3339)}
-	if info, e := decfilm.ReadMatchInfo(m.Chunk0); e == nil && info.CarteAssetID != nil {
-		meta.MapAssetID = guidOf(*info.CarteAssetID)
-		if ident, e := refdata.LookupMapIdentity(meta.MapAssetID); e == nil {
-			meta.MapModule = ident.Module
-		}
+	if ident.MapModule == "" {
+		return store.Match{}, fmt.Errorf("register %s: the film names no map module: %w", m.ID, ErrMapUnknown)
 	}
-	if meta.MapModule == "" {
-		return store.Match{}, fmt.Errorf("register %s: no module for map %q: %w", m.ID, name, ErrMapUnknown)
-	}
-	return meta, nil
-}
-
-// guidOf renders a film GUID in the canonical lowercase form (the first three fields
-// little-endian, as the film writes them).
-func guidOf(g [16]byte) string {
-	return fmt.Sprintf("%08x-%04x-%04x-%x-%x",
-		binary.LittleEndian.Uint32(g[:4]), binary.LittleEndian.Uint16(g[4:6]),
-		binary.LittleEndian.Uint16(g[6:8]), g[8:10], g[10:])
+	return store.Match{
+		MatchID: m.ID, MapName: ident.MapName, MapAssetID: ident.MapAssetID, MapModule: ident.MapModule,
+		Build: ident.Build, ImportedAt: time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }
 
 // api builds the Halo API client for one call: the host's HTTP client, the host's tokens. The
