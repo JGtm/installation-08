@@ -3,9 +3,10 @@
  * sceneDocument.ts — THE DOCUMENT A HOST HANDS THE SCENE, and how the scene prepares it.
  *
  * A host gives `mountScene` the replay document EXACTLY as the server serves it (`ServedReplayDocument`:
- * the decoder's JSON plus the keys the server writes next to it, such as `killCauses`). It copies none of
+ * the decoder's JSON, with ITS channel names, plus the keys the server writes next to it, such as `killCauses`). It copies none of
  * the scene's boundary and builds no field of its own. The scene passes the document ONCE through the same
- * boundary the standalone viewer uses (`normalizeReplayDocument`: nullable lists filled in, the full rate of
+ * boundary the standalone viewer uses (`fromPublishedDocument`: the decoder's channel names, `damage`, `gestures`,
+ * `reloads`, `vitals`, `crouchCommand`, read into the names the scene knows; then `normalizeReplayDocument`: nullable lists filled in, the full rate of
  * the lives and of the projectiles re-read from its differential columns, the attach kept only whole, the
  * lists the scene reads by life derived) and draws from the result. Two copies of that boundary, one in the
  * scene and one in a host, drifted twice; there is now only one.
@@ -16,6 +17,7 @@
  * gets the first preparation back.
  */
 import type { ReplayDocument } from '@/lib/api/types'
+import { fromPublishedDocument, type PublishedReplayDocument } from '@/lib/replay/publishedDocument'
 import { normalizeReplayDocument } from '@/lib/replay/replayNormalize'
 import type { ReplayFullRateFlightRaw } from '@/lib/replay/replayFullRate'
 import type { ReplayDocumentReady, ReplayGrenadeDetonation, ReplayProjectileAttach } from '@/lib/replay/replayReadyTypes'
@@ -28,9 +30,11 @@ export type ServedProjectileAttach = ReplayProjectileAttach & { pose?: number[] 
 
 /**
  * ServedReplayDocument — the replay document as the server serves it (`GET /api/replay/<match>`, the decoder's
- * JSON plus its `killCauses` key). It is the contract's type for the document; nothing in it is prepared.
+ * JSON plus its `killCauses` key). It is the contract's type for the document; nothing in it is prepared. The
+ * scene's own `damages` and `actions` are not part of it: the published channels are `damage`, `gestures`,
+ * `reloads` and `vitals`, and a host that passes the scene's names does not type-check.
  */
-export type ServedReplayDocument = Omit<ReplayDocument, 'projectiles' | 'grenades'> & {
+export type ServedReplayDocument = Omit<PublishedReplayDocument, 'damages' | 'actions' | 'projectiles' | 'grenades'> & {
   /** A projectile's `fullRate` (differential columns) and `attach` (raw pose) are read by the scene's boundary. */
   projectiles?: (ServedProjectile & { fullRate?: ReplayFullRateFlightRaw | null; attach?: ServedProjectileAttach | null })[] | null
   /** A throw's `deto` is kept by the boundary only when all four of its fields are there. */
@@ -43,7 +47,7 @@ const prepared = new WeakMap<object, ReplayDocumentReady>()
 export function preparedDocumentOf(served: ServedReplayDocument): ReplayDocumentReady {
   let ready = prepared.get(served)
   if (!ready) {
-    ready = normalizeReplayDocument(served)
+    ready = normalizeReplayDocument(fromPublishedDocument(served))
     prepared.set(served, ready)
   }
   return ready

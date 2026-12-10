@@ -81,10 +81,11 @@ function servedDocument(): ServedReplayDocument {
       { slot: 7, t: 3, x: 1, y: 2, o: 4 },
       { slot: 7, t: 4, x: 1, y: 2 },
     ],
-    damages: [
+    // The decoder's channel names; the roster's film index 3 holds slot 7.
+    damage: [
       { t: 5, slot: 7, by: 8, category: 'shield' },
     ],
-    actions: [{ kind: 'melee', ms: 700, slot: 7, t: 7 }],
+    gestures: [{ kind: 'melee', ms: 700, place: 3, t: 7 }],
     ammoReads: [{ ms: 500, slot: 7, src: 'film', t: 5, w: 1, mag: 8 }],
     drawnWeapons: [{ slot: 7, t: 3, d: 1 }],
     killCauses: [{ feedMs: 1200, killer: 'xuid-1', class: 'weapon' }],
@@ -413,7 +414,7 @@ describe('the document the scene prepares', () => {
     const doc = await preparedOf(servedDocument())
     expect(doc.shots.map((s) => s.o)).toEqual([4, 0])
     expect(doc.damages).toEqual([{ t: 5, slot: 7, by: 8, category: 'shield' }])
-    // The actions cross the boundary whole.
+    // The published gestures are read as actions.
     expect(doc.actions).toEqual([{ t: 7, ms: 700, slot: 7, kind: 'melee' }])
     expect(doc.ammoReads).toHaveLength(1)
     expect(doc.drawnWeapons).toEqual([{ slot: 7, t: 3, d: 1 }])
@@ -423,7 +424,7 @@ describe('the document the scene prepares', () => {
   it('gives empty lists for the ones a document does not carry', async () => {
     const served = servedDocument()
     delete served.shots
-    delete served.damages
+    delete served.damage
     delete served.killCauses
     const doc = await preparedOf(served)
     expect(doc.shots).toEqual([])
