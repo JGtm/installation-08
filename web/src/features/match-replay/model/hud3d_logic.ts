@@ -579,6 +579,24 @@ export function awayWeaponLayout(weaponIcon: readonly [number, number]): { icon:
   return { icon: [weaponIcon[0] * k, weaponIcon[1] * k], right: WEAPON_SLOT_ICON.awayOffsetX / HUD_CORNER_UNITS_PER_EM }
 }
 
+/** A served icon crop's pixel size: the PNG's natural size, the atlas image cropped at 1:1. */
+export interface IconPx { w: number; h: number }
+
+/**
+ * weaponArtSize: the drawn size, in corner ems, of a weapon atlas icon whose served crop is `px`,
+ * in the weapon slot's icon box at `scale` (`WEAPON_SLOT_ICON`). The slot's quads set
+ * `prop_scale_to_bounds` 0, so each draws its bitmap at the bitmap's own size whatever width and
+ * height it names (exe rule, `reticleScreens.ts` `quadContentSize`): one Res4k unit per texel of
+ * the `bc17adf1` / `e39747c8` image (the two atlases' images share their size index by index, and
+ * the served crop keeps the same texels), times the box's scale. A pistol image (140 x 110) is
+ * therefore drawn far narrower than a rifle's (337 x 119). Null when the size is not known (not
+ * loaded, or not an atlas icon): the caller fits the icon to its box instead.
+ */
+export function weaponArtSize(px: IconPx | null | undefined, scale: number): [number, number] | null {
+  if (!px || !(px.w > 0) || !(px.h > 0)) return null
+  return [(px.w * scale) / HUD_CORNER_UNITS_PER_EM, (px.h * scale) / HUD_CORNER_UNITS_PER_EM]
+}
+
 /** The in-hand weapon's icon box (`HUD_CORNER.weaponIcon`, explained there) and the away one from it. */
 const IN_HAND_WEAPON_ICON = [3.6, 1.45] as const
 const AWAY_WEAPON = awayWeaponLayout(IN_HAND_WEAPON_ICON)
@@ -623,7 +641,8 @@ export const HUD_CORNER = {
   /** The slots' counts sit above the slot's middle: their center 0.18 slot heights higher (same capture). */
   countLift: 0.19,
   /**
-   * The away weapon (`awayWeaponLayout`): the in-hand box at 0.6, its right edge 300 Res4k units
+   * The away weapon (`awayWeaponLayout`): an atlas icon at its own size (`weaponArtSize`, scale
+   * 0.48); the box below only fits an icon whose size is not known yet. The in-hand box at 0.6, its right edge 300 Res4k units
    * (3.76 em) left of the corner's right edge. It replaces a box measured off a capture (2.4 by
    * 0.55 em, 0.65 em left of the grenade slot), which drew a rifle at about 0.45 of the in-hand
    * icon's width instead of the game's 0.6, and further left.
@@ -639,6 +658,9 @@ export const HUD_CORNER = {
    * the row (`weaponIconOverhang`, negative margins) so the rules above and below do not move.
    * The icon now fills the box's width, so the live HUD leaves the whole `weaponGap` before it,
    * as the export does (it took 0.3 em off for the slack of a height-fitted icon).
+   * Since 2026-12-09 the box only holds the row's place (the ammo sits left of it) and fits an
+   * icon whose size is not known yet: an atlas icon draws at its own size (`weaponArtSize`, scale
+   * 0.8), right-aligned in the box and centered on the row, overflowing it when wider (a launcher).
    */
   weaponIcon: IN_HAND_WEAPON_ICON,
   weaponIconOverhang: 0.25,

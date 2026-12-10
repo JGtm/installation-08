@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /** hud3d_logic.test.ts — HUD 3D: ammo, kill feed, score banner, and reticle logic. */
 import { describe, expect, it } from 'vitest'
-import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout } from './hud3d_logic'
+import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize } from './hud3d_logic'
 import { handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { testReplayDoc } from '../test/testDoc'
 import { buildExportPlan } from '../export/replayExportPlan'
@@ -715,5 +715,24 @@ describe('awayWeaponLayout (the away weapon in the weapon corner)', () => {
     expect(HUD_CORNER_UNITS_PER_EM).toBeCloseTo(79.81, 1)
     expect(awayWeaponLayout([3.6, 1.45]).right).toBeCloseTo(3.759, 2)
     expect(HUD_CORNER.awayRight).toBeCloseTo(3.759, 2)
+  })
+})
+
+describe('weaponArtSize (an atlas icon at its bitmap own size)', () => {
+  const U = HUD_CORNER_UNITS_PER_EM
+  it('draws the crop one Res4k unit per texel at the icon box scale, in corner ems', () => {
+    // BR75 hudline-01 crop 329 x 111, in hand (0.8) and away (0.48).
+    expect(weaponArtSize({ w: 329, h: 111 }, WEAPON_SLOT_ICON.activeScale)).toEqual([329 * 0.8 / U, 111 * 0.8 / U])
+    expect(weaponArtSize({ w: 329, h: 111 }, WEAPON_SLOT_ICON.awayScale)).toEqual([329 * 0.48 / U, 111 * 0.48 / U])
+  })
+  it('keeps each weapon its own size: a pistol is far narrower than a rifle', () => {
+    const rifle = weaponArtSize({ w: 329, h: 111 }, 0.8)!
+    const pistol = weaponArtSize({ w: 136, h: 106 }, 0.8)!
+    expect(pistol[0] / rifle[0]).toBeCloseTo(136 / 329)
+    expect(pistol[1] / rifle[1]).toBeCloseTo(106 / 111)
+  })
+  it('is null without a known size, so the caller fits the box', () => {
+    expect(weaponArtSize(null, 0.8)).toBeNull()
+    expect(weaponArtSize({ w: 0, h: 10 }, 0.8)).toBeNull()
   })
 })

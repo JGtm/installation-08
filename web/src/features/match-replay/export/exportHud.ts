@@ -11,7 +11,7 @@ import { paintWarpedCpu } from '../ui/hudWarpPaint'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { ReplayLocale } from '../i18n/i18n'
 import { paintMedalFeed } from './exportMedalFeed'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y } from '../model/hud3d_logic'
+import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { glyphFillUrl } from '../model/glyphFill'
 import { FEED_PLATE_GRAY_LINEAR, feedPlateAlpha, feedPlateShown } from '../model/feedBackground'
@@ -187,6 +187,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   let alertArt: ShieldAlertArt | null = null
   const alertArtNow = () => (alertArt ??= alertArtOf(images.get(SHIELD_GLOW_URL), images.get(SHIELD_BURST_URL), images.get(HEALTH_BAR_URL)))
   const painted = new Map<string, HTMLCanvasElement>()
+  /** A loaded icon's natural pixel size (the served crop's), null when it did not load. */
+  const iconPx = (url: string): IconPx | null => { const img = images.get(url); return img && img.naturalWidth > 0 && img.naturalHeight > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null }
   function icon(ctx: CanvasRenderingContext2D, url: string | undefined, color: string, tinted: boolean, mirror: boolean, x: number, y: number, w: number, h: number): boolean {
     const img = url ? images.get(url) : undefined
     if (!img || !url) return false
@@ -475,7 +477,9 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       // edge (`awayWeaponLayout`), as the live HUD lays it.
       const awayIcon = ath.away?.label?.img ? weaponFullIcon(ath.away.label.img) : null
       if (awayIcon) {
-        const awayWidth = size * HUD_CORNER.awayIcon[0], awayHeight = size * HUD_CORNER.awayIcon[1]
+        // An atlas icon at its own size (`weaponArtSize`, the away scale), else fitted to the box.
+        const awayArt = (awayIcon.mirrored ? weaponArtSize(iconPx(awayIcon.url), WEAPON_SLOT_ICON.awayScale) : null) ?? HUD_CORNER.awayIcon
+        const awayWidth = size * awayArt[0], awayHeight = size * awayArt[1]
         const awayRight = right - size * HUD_CORNER.awayRight
         ctx.save(); ctx.textAlign = 'right' // drawn solid, as the game's tour shows it (2026-12-03)
         if (!icon(ctx, awayIcon.url, weaponInk, !!ath.away?.label?.tinted, !awayIcon.mirrored, awayRight - awayWidth, slotY - awayHeight / 2, awayWidth, awayHeight)) ctx.fillText(catalogText(ath.away?.label, locale) ?? '', awayRight, slotY)
@@ -483,7 +487,11 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       }
       const rowY = rows.ammoCenter
       const weapon = ath.label?.img ? weaponLineIcon(ath.label.img) : null
-      const iconWidth = size * HUD_CORNER.weaponIcon[0], iconHeight = size * HUD_CORNER.weaponIcon[1]
+      // The box holds the row's place (the ammo sits left of it); an atlas icon draws at its own
+      // size (`weaponArtSize`, the in-hand scale), right-aligned and centered on the row, as live.
+      const iconWidth = size * HUD_CORNER.weaponIcon[0]
+      const art = (weapon?.mirrored ? weaponArtSize(iconPx(weapon.url), WEAPON_SLOT_ICON.activeScale) : null) ?? HUD_CORNER.weaponIcon
+      const artWidth = size * art[0], iconHeight = size * art[1]
       // The in-hand icon: its fill and body (`weaponLineIcon`), then its line art in the same box, in
       // the weapon slot screen's inks (f79ae875: fill #f15a5ec0 0.29 grey, body #dd409a3e 0.831 grey,
       // line art #5ecff193 white; no tint above them), with no shadow.
@@ -491,15 +499,15 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       // The whole shape under the body (#f15a5ec0: 0.29 grey at 0.3).
       if (weapon?.fill) {
         ctx.save(); ctx.globalAlpha *= HUD_ICON_FILL_OPACITY
-        icon(ctx, weapon.fill, WEAPON_FILL_INK, !!ath.label?.tinted, !weapon.mirrored, right - iconWidth, rowY - iconHeight / 2, iconWidth, iconHeight)
+        icon(ctx, weapon.fill, WEAPON_FILL_INK, !!ath.label?.tinted, !weapon.mirrored, right - artWidth, rowY - iconHeight / 2, artWidth, iconHeight)
         ctx.restore()
       }
       if (weapon?.body) {
         ctx.save(); ctx.globalAlpha *= HUD_ICON_BODY_OPACITY
-        icon(ctx, weapon.body, WEAPON_BODY_INK, !!ath.label?.tinted, !weapon.mirrored, right - iconWidth, rowY - iconHeight / 2, iconWidth, iconHeight)
+        icon(ctx, weapon.body, WEAPON_BODY_INK, !!ath.label?.tinted, !weapon.mirrored, right - artWidth, rowY - iconHeight / 2, artWidth, iconHeight)
         ctx.restore()
       }
-      const hasWeapon = weapon && icon(ctx, weapon.url, resolveToken('replay-hud-weapon'), !!ath.label?.tinted, !weapon.mirrored, right - iconWidth, rowY - iconHeight / 2, iconWidth, iconHeight)
+      const hasWeapon = weapon && icon(ctx, weapon.url, resolveToken('replay-hud-weapon'), !!ath.label?.tinted, !weapon.mirrored, right - artWidth, rowY - iconHeight / 2, artWidth, iconHeight)
       ctx.restore()
       ctx.textAlign = 'right'
       // "mag | reserve": both white, the magazine count left of the reserve and larger, the game's thin
