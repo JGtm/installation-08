@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -226,10 +227,14 @@ func TestContractOneHostPerProcess(t *testing.T) {
 // only a message), leaves nothing registered, and reads StateFailed with Status.Err set, until it
 // is registered again with a film that names a known map.
 func TestContractMapUnknown(t *testing.T) {
-	h, _ := open(t, nil)
+	dir := t.TempDir()
+	h, _ := openAt(t, dir)
 	err := h.Register(context.Background(), theater.Match{ID: contractMatchID, Chunk0: unknownMapChunk0(t)})
 	if !errors.Is(err, theater.ErrMapUnknown) {
 		t.Fatalf("Register of an unrecognised map = %v, want ErrMapUnknown", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "matches", contractMatchID)); !os.IsNotExist(err) {
+		t.Errorf("the refused match's folder is still on the disk: %v", err)
 	}
 	for _, q := range []theater.Quality{theater.QualityStandard, theater.QualityHigh} {
 		for name, st := range map[string]theater.Status{"Status": h.Status(contractMatchID, q), "Prepare": h.Prepare(contractMatchID, q)} {
