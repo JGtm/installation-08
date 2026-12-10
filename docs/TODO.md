@@ -34,6 +34,8 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
+- Following the contributor's line (this fork keeps the published film decoder from `go.mod` and merges his versions, decided 2026-12-10). `git fetch origin --tags`, then `node tools/upstream-watch.mjs [ref]` (default `origin/main`) lists his commits since the last merge into this branch: those that touch `third_party/film-decoder` (carry them into the published decoder; on a merge conflict, delete those files) and the others, with the reading-boundary files they touch and any old channel name (`damages`, `actions`, `entityDamages`, `killCauses`) on added lines. Then merge the tag. `node --test tools/upstream-watch.test.mjs` tests the tool; `go test ./internal/build/publishedcontract` fails when the scene reads a channel the published decoder does not write.
+
 - Zoom ledger (feat/ledger-zooms, 2026-12-09): the ledger's span weapon comes from the life's shots, not `weaponInHand` (32 of 251 spans on 05dfe4e9 have no type): a Go port of the hand would name them all.
 
 - Threat Sensor only in the hand during its use (fix/held-sensor-sentinel, 2026-12-09): held_equipment reads the sofa attached object's visibility behavior (+0xa9); the sensor (sofa a0ed8dfc, 1 = shown by its animation) is now carried on the backpack (its carried eqip's marker) and drawn at left_grip only during its use clip; weapons index schema 119 (one rebuild); NOT SEEN. The backpack look is INFERRED: the sofa's second attached object (bloc 6193bc83 on bf1cdc66, unnamed marker) is not read.
