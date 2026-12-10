@@ -91,16 +91,46 @@ describe('pickupPromptAt, the CTF flag', () => {
     expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'dropped', 4.5)] }), life, 50, [], [], null, FLAG)?.kind).toBe('flag')
   })
 
-  it('is silent for the own team\'s flag, a carried flag, out of reach, or without the flag id or label', () => {
+  it('is silent for the own team\'s flag, a carried flag, out of reach, or without the flag id', () => {
     expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(0, 'dropped', 5)] }), life, 50, [], [], null, FLAG)).toBeNull()
     expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'carried', 5, 'B')] }), life, 50, [], [], null, FLAG)).toBeNull()
     expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'home', 5 + PICKUP_PROMPT_RADIUS + 0.01)] }), life, 50, [], [], null, FLAG)).toBeNull()
     expect(pickupPromptAt(doc({ weaponLabels: labels, flagCarries: [flag(1, 'home', 5)] }), life, 50, [], [], null, null)).toBeNull()
-    expect(pickupPromptAt(doc({ flagCarries: [flag(1, 'home', 5)] }), life, 50, [], [], null, FLAG)).toBeNull()
   })
 
   it('yields to a nearer weapon', () => {
     const d = doc({ weaponLabels: { ...labels, w1: { key: 'hinf_br75' } }, groundWeapons: [ground('w1', 5.1)], flagCarries: [flag(1, 'home', 5.5)] })
     expect(pickupPromptAt(d, life, 50, [], [], null, FLAG)?.weaponId).toBe('w1')
+  })
+})
+describe('pickupPromptAt, match 491c8ccc (Empyrean CTF), the first take of team 1\'s flag', () => {
+  // The document's real shape: weaponLabels carry the weapons only (no 0x2A392328), the flag of
+  // team 1 is home at (-19.018555, -41.914185) for frames 0-1351 and carried from 1352 by a team 0
+  // player, whose points 1347-1352 are copied from the document. Frame 1330 is NOT the document's:
+  // a point 0.31 u from the stand, to show the label rule apart from the reach.
+  const labels = { '0x0A1992BC': { key: 'hinf_bandit_evo' }, '0x71AB0A2C': { key: 'hinf_m41_spnkr' } }
+  const flags = [{ team: 1, spans: [
+    { t0: 0, t1: 1351, state: 'home', x: -19.018555, y: -41.914185, xuid: null, returnProgress: [] },
+    { t0: 1352, t1: 1419, state: 'carried', x: -19.09, y: -41.25, xuid: '2535449175915481', returnProgress: [] },
+  ] }]
+  const taker = { slot: 517, team: 0, xuid: '2535449175915481', startFrame: 2, endFrame: 3135, points: [
+    { t: 1330, x: -19.02, y: -41.6, z: 140.36 },
+    { t: 1347, x: -19.22, y: -40.74, z: 140.36 },
+    { t: 1350, x: -19.19, y: -40.97, z: 140.36 },
+    { t: 1351, x: -19.16, y: -41.07, z: 140.36 },
+    { t: 1352, x: -19.13, y: -41.17, z: 140.36 },
+  ] } as unknown as ReplayTrackReady
+  const d = doc({ weaponLabels: labels, flagCarries: flags })
+
+  it('prompts though the document has no label for the flag', () => {
+    expect(pickupPromptAt(d, taker, 1330, [], [], null, '0x2A392328')).toEqual({ weaponId: '0x2A392328', source: 'ground', kind: 'flag', team: 1 })
+  })
+
+  it('is silent at the real frame before the take: the player stands 0.856 u from the stand, past the 0.75 u reach', () => {
+    expect(pickupPromptAt(d, taker, 1351, [], [], null, '0x2A392328')).toBeNull()
+  })
+
+  it('is silent once the flag is carried', () => {
+    expect(pickupPromptAt(d, taker, 1352, [], [], null, '0x2A392328')).toBeNull()
   })
 })

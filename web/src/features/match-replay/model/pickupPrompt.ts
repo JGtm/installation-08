@@ -134,8 +134,8 @@ function placeAt(points: readonly Point[], frame: number): [number, number, numb
  * layer draws them (`prepareWeaponPads`; the raw `doc.weaponPads` when omitted); `equipment`, the
  * family in the player's equipment slot (null: empty); `flagId`, the film's flag `weap` id
  * (`flagObjectIdOf`; null: no flag prompt). A takeable flag (`takeableFlags`) in reach prompts as an item
- * does, named by the flag's `weaponLabels` entry ("FLAG", StringID 0dec588c, the weap's UI display
- * name), and the nearest item in reach wins.
+ * does, named "FLAG" (StringID 0dec588c, the weap's UI display name; `hud3d_logic.promptLabelOf`),
+ * and the nearest item in reach wins.
  */
 export function pickupPromptAt(
   doc: ReplayDocumentReady,
@@ -179,7 +179,9 @@ export function pickupPromptAt(
     if (padStateAt(pad, frame) !== 'empty') consider(pad.weapon, pad.x, pad.y, pad.z, 'pad')
   }
   const flagKey = flagId ? familyKey(flagId) : null
-  if (flagKey && doc.weaponLabels?.[flagKey]) {
+  // The flag is named without a `weaponLabels` entry: the document labels weapons only, never the
+  // flag object (match 491c8ccc: 14 labels, no 0x2A392328), so requiring one silenced every flag.
+  if (flagKey) {
     for (const f of takeableFlags(doc, life.team, frame)) {
       const d = Math.hypot(f.x - at[0], f.y - at[1])
       if (d <= bestD) {
