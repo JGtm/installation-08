@@ -3,9 +3,7 @@
 # app that is on neither list (a new route of the contributor must be decided at the merge that
 # brings it) and an allowed route the app no longer has.
 #
-# allow = read by the scene embedded in a host page. Lines marked "(to confirm)" are routes the
-# scene of the 0.2 line reads that the old host did not serve; confirm them against the page's
-# reads when the host's page is wired.
+# allow = read by the scene embedded in a host page (the replay view and what it loads).
 
 allow GET /api/matches/{id}/mesh.glb
 allow GET /api/matches/{id}/mesh/state
@@ -34,19 +32,34 @@ allow GET /static/weapons-assets/halo_infinite/hud/{file}
 allow GET /static/sounds/halo_infinite/{file}
 allow GET /api/coatings/status
 allow POST /api/client-log
-# (to confirm) new in the 0.2 line
-allow POST /api/matches/{id}/variant/cancel
+# New in the 0.2 line, decided against the replay view (web/src/features/match-replay and what it
+# loads); the line after "read:" is the proof.
+# read: scene3d/levelEffects3d.ts:769 (level effect files)
 allow GET /api/matches/{id}/mesh/fx/{file}
-allow GET /api/matches/{id}/ambience.ogg
+# read: model/nameplates.ts:41 (the match's nameplates, loaded by ui/FollowedNameplate3d.tsx)
 allow GET /api/matches/{id}/nameplates
+# read: model/nameplates.ts preload of Nameplate.image and Nameplate.emblem, the URLs the server
+# writes in serve_nameplates.go (card, emblem)
 allow GET /api/nameplates/{theme}/{palette}/card
 allow GET /api/nameplates/{theme}/{palette}/emblem
+# read: camera-script/cameraScriptApi.ts:158 (listPoses, mounted by screens/MatchViewScreen.tsx:32)
 allow GET /api/spartan/poses
+# read: model/damageTypeGlyph.ts:48 (damage glyphs of ui/ReplayHud3d.tsx:35)
 allow GET /static/weapons-assets/halo_infinite/jeu/{file}
-allow GET /static/ranks/halo_infinite/{file}
-allow GET /api/backdrop/home
+# read: scene3d/hdrOutputLut3d.ts:47 (post chain, scene3d/postFx3d.ts:80)
 allow GET /api/display-lut/hdr-output
+# read: settings/haloSettings.ts:136 (defaults of the replay's sound and preferences)
 allow GET /api/halo-settings
+
+# Not read by the replay view: no line of web/src asks for them from it.
+# only screens/mapBuilds.ts:50 (pre-game screen) builds "<layer>/cancel"; the host's cancel is its own
+deny POST /api/matches/{id}/variant/cancel
+# web/src reads ambience.json and ambience/{file} only (lib/api/standalone.ts:221,226)
+deny GET /api/matches/{id}/ambience.ogg
+# no web/src file reads /static/ranks; only the match context's own rank icons name it
+deny GET /static/ranks/halo_infinite/{file}
+# only ui/RingBackdrop.tsx:16, the app's home screen
+deny GET /api/backdrop/home
 
 # The app's own screens and services: the host has its own.
 deny GET /api/auth/state
