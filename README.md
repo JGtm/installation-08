@@ -58,6 +58,11 @@ anywhere.
    (If Windows instead says it found a threat and removed the file, that is a different problem:
    please report it rather than work around it.)
 
+   Or from a terminal, if you have Node 18 or later: `npx hindsight-app`. It downloads the same
+   `hindsight.exe` from the latest release, checks its SHA-256 against the release's, keeps it in
+   `%LOCALAPPDATA%\infinite-theater-3d\bin` and starts it. The script is in
+   [`packaging/npm`](packaging/npm).
+
 2. **Sign in** from the home screen. You get a short code and a Microsoft link; open the link,
    sign in with your Xbox account, and enter the code. The app never sees your password, and
    it stores its sign-in encrypted for your Windows user only.
