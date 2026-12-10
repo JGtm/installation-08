@@ -147,16 +147,18 @@ function newContainer(): HTMLElement {
  * openAndClose mounts the scene on `served`, waits for it to load, and unmounts it. Its own
  * function, so that nothing of the scene stays on the test's stack: only the weak reference leaves.
  */
-async function openAndClose(served: ServedReplayDocument = servedDocument()): Promise<{ load: string | undefined; scene: WeakRef<object> | null; match: WeakRef<object>; control: WeakRef<object> }> {
+async function openAndClose(served: ServedReplayDocument = servedDocument()): Promise<{ load: string | undefined; scene: WeakRef<object> | null; graph: WeakRef<object> | null; match: WeakRef<object>; control: WeakRef<object> }> {
   const el = newContainer()
   const handle = mountScene(el, hostOf(served))
   const load = await untilReady()
   const source = replay3DExportEntry()?.source
   const scene = source ? new WeakRef<object>(source) : null
+  // The scene's three.js graph (players, layers, effects): what a renderer kept from it would keep.
+  const graph = source ? new WeakRef<object>((source as unknown as { scene: object }).scene) : null
   act(() => handle.unmount())
   forgetDevRoot()
   el.remove()
-  return { load, scene, match: new WeakRef<object>(served), control: new WeakRef<object>({ control: true }) }
+  return { load, scene, graph, match: new WeakRef<object>(served), control: new WeakRef<object>({ control: true }) }
 }
 
 beforeAll(() => {
@@ -190,10 +192,13 @@ describe('a closed scene in a host page', () => {
     // The match goes, whatever still holds the scene's husk: the scene empties itself two seconds after the close
     // (`ReplayScene3d.dispose`), and the console hooks that may keep the husk reach no match data.
     expect(await collected(first.match, true)).toBe(true)
+    // The session renderer stays for the next scene: it keeps nothing of this one's graph.
+    expect(await collected(first.graph!)).toBe(true)
     // A second opening on the cached map and libraries: the first match's view built them, the second keeps nothing either.
     const second = await openAndClose()
     expect(second.load).toBe('ready')
     expect(await collected(second.match, true)).toBe(true)
+    expect(await collected(second.graph!)).toBe(true)
   }, 30_000)
 
   it('reopens on the one cached map, which keeps nothing of the closed scene', async () => {
@@ -293,6 +298,15 @@ describe('releaseSceneSession', () => {
 })
 
 describe('releaseSceneSession and the shared renderer', () => {
+  it('leaves the released KTX2 loader unable to start a worker for a decode that arrives late', () => {
+    const loader = getSessionKtx2Loader() as unknown as { workerPool: { setWorkerCreator: (c: () => Worker) => void; postMessage: (m: unknown) => Promise<unknown> } }
+    releaseSceneSession()
+    const creator = vi.fn(() => ({ addEventListener: vi.fn(), postMessage: vi.fn() }) as unknown as Worker)
+    loader.workerPool.setWorkerCreator(creator)
+    void loader.workerPool.postMessage({ type: 'transcode' })
+    expect(creator).not.toHaveBeenCalled()
+  })
+
   /** Opens and closes a scene, releases the session, and hands back weak references to its renderer and canvas only. */
   async function openCloseRelease(): Promise<{ renderer: WeakRef<object>; canvas: WeakRef<object> }> {
     await openAndClose()
