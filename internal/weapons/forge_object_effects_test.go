@@ -103,3 +103,33 @@ func TestEffectLoopOfEvents(t *testing.T) {
 		t.Fatal("parallel flag lost")
 	}
 }
+
+// TestForgeMarkerFrames: a system's own marker (not `replace`) gets one frame per instance on the
+// placed object, by frameOf; `replace`, none, a repeat and a marker the model lacks get none.
+func TestForgeMarkerFrames(t *testing.T) {
+	e := ShotEffect{Systems: []IdleSystem{{Location: "54b94882"}, {Location: "e5627476"}, {Location: "e5627476"}, {Location: "00000000"}, {Location: "0000abcd"}}}
+	names := systemMarkers(e)
+	if len(names) != 2 || names[0] != 0xe5627476 || names[1] != 0xabcd {
+		t.Fatalf("names %x", names)
+	}
+	in := himap.InstanceForge(mapvar.Object{Pos: mapvar.Vec3{X: 10, Y: 20, Z: 30}, Forward: mapvar.Vec3{Y: 1}, Up: mapvar.Vec3{Z: 1}})
+	a, b := himap.TransformeIdentite(), himap.TransformeIdentite()
+	a.Trans = [3]float64{0, 0.06, 0}
+	b.Trans = [3]float64{1, 0, 0}
+	got := markerFramesOf(in, false, names, func(n uint32) []himap.Transforme {
+		if n == 0xe5627476 {
+			return []himap.Transforme{a, b}
+		}
+		return nil
+	})
+	fs, ok := got["e5627476"]
+	if len(got) != 1 || !ok || len(fs) != 2 {
+		t.Fatalf("frames %+v", got)
+	}
+	if fs[0] != frameOf(in, a, false) || fs[1] != frameOf(in, b, false) {
+		t.Fatalf("instances %+v", fs)
+	}
+	if markerFramesOf(in, false, nil, nil) != nil {
+		t.Fatal("no names gives frames")
+	}
+}

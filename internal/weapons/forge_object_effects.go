@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -57,6 +58,18 @@ type ForgeObjectEffect struct {
 	// MarkerFound is false when the marker (or the object's model) could not be read and Frame is
 	// the object's origin.
 	MarkerFound bool `json:"markerFound"`
+	// MarkerFrames are the world frames (as Frame: the placement composed with the marker, same
+	// object-scale rule) of every instance of each model marker a system of the effect names as its
+	// own location (other than `replace` 54b94882, which is the attachment marker itself), keyed by
+	// the marker (8 hex). A system plays at every instance of its marker, as a weapon's idle systems
+	// do. A named marker the model lacks is absent. The Flag Spawn's 8e0fadad: system 1 names
+	// e5627476, which the stand's render model 0eca27ee carries 3 times (nodes 2, 3, 4).
+	MarkerFrames map[string][]EffectFrame `json:"markerFrames,omitempty"`
+	// tag, inst and objectScaled carry the object tag, its placement and the attachment's
+	// object-scale flag to the marker frames' pass (markerFramesOf), after the effect is decoded.
+	tag          uint32
+	inst         himap.Instance
+	objectScaled bool
 	// MPType is the object tag's multiplayer object type (+0x2c0 block, its first byte;
 	// library.ReadMultiplayerObjectType): 32 is "fx" (library.MultiplayerObjectFX). Absent when the tag
 	// has no multiplayer object record. Exported only: nothing is gated on it.
@@ -349,7 +362,7 @@ func ForgeObjectAttachments(gm *library.Game, objs []mapvar.Object, fns map[stri
 				PrimaryScale: objHex(a.PrimaryScale), SecondScale: objHex(a.SecondScale),
 				Position: inst.Position, Forward: inst.Forward, Up: inst.Up, Scale: inst.Scale,
 				Frame: frameOf(inst, m, a.Flags&library.AttachmentScaleFromObject != 0), MarkerFound: found, FX: o.FX, MPType: info.mpType,
-				Gate: gate, Labels: labels})
+				Gate: gate, Labels: labels, tag: r.tag, inst: inst, objectScaled: a.Flags&library.AttachmentScaleFromObject != 0})
 			if fns != nil {
 				if _, ok := fns[objHex(r.tag)]; !ok {
 					fns[objHex(r.tag)] = fx.Functions
@@ -360,36 +373,85 @@ func ForgeObjectAttachments(gm *library.Game, objs []mapvar.Object, fns map[stri
 	return out
 }
 
-// objectMarkers reads an object tag's marker through its render model (himap ModeleDeLArme, the
-// object's hlmt -> mode, then MarqueursDuModele): the first instance's model transform. Each model's
-// markers are read once.
-func objectMarkers(ctx context.Context, a *himap.Arsenal) func(tag, name uint32) (himap.Transforme, bool) {
+// objectMarkerInstances reads an object tag's marker through its render model (himap ModeleDeLArme,
+// the object's hlmt -> mode, then MarqueursDuModele): every instance's model transform, in the
+// model's order (nil: no such marker, or no readable model). Each (tag, marker) is read once.
+func objectMarkerInstances(ctx context.Context, a *himap.Arsenal) func(tag, name uint32) []himap.Transforme {
 	type key struct{ tag, name uint32 }
-	cache := map[key]*himap.Transforme{}
-	return func(tag, name uint32) (himap.Transforme, bool) {
+	cache := map[key][]himap.Transforme{}
+	return func(tag, name uint32) []himap.Transforme {
 		k := key{tag, name}
-		if t, ok := cache[k]; ok {
-			if t == nil {
-				return himap.Transforme{}, false
-			}
-			return *t, true
+		if ts, ok := cache[k]; ok {
+			return ts
 		}
 		cache[k] = nil
 		mode, ok := a.ModeleDeLArme(tag)
 		if !ok {
-			return himap.Transforme{}, false
+			return nil
 		}
 		ms, err := a.MarqueursDuModele(mode, map[uint32]bool{name: true})
-		if err != nil || len(ms) == 0 {
-			if err != nil {
-				slog.DebugContext(ctx, "Forge object marker unreadable", "tag", objHex(tag), "marker", objHex(name), "err", err)
+		if err != nil {
+			slog.DebugContext(ctx, "Forge object marker unreadable", "tag", objHex(tag), "marker", objHex(name), "err", err)
+			return nil
+		}
+		var ts []himap.Transforme
+		for _, m := range ms {
+			if m.Nom == name {
+				ts = append(ts, m.Model)
 			}
+		}
+		cache[k] = ts
+		return ts
+	}
+}
+
+// objectMarkers is objectMarkerInstances' first instance: the attachment marker's frame.
+func objectMarkers(instances func(tag, name uint32) []himap.Transforme) func(tag, name uint32) (himap.Transforme, bool) {
+	return func(tag, name uint32) (himap.Transforme, bool) {
+		ts := instances(tag, name)
+		if len(ts) == 0 {
 			return himap.Transforme{}, false
 		}
-		t := ms[0].Model
-		cache[k] = &t
-		return t, true
+		return ts[0], true
 	}
+}
+
+// systemMarkers lists, once each in first-seen order, the locations effect `e`'s systems name other
+// than `replace` (locationReplace: the attachment marker, already the placement's Frame) and none.
+func systemMarkers(e ShotEffect) []uint32 {
+	var out []uint32
+	seen := map[uint32]bool{}
+	for _, s := range e.Systems {
+		v, err := strconv.ParseUint(s.Location, 16, 32)
+		if err != nil || v == 0 || uint32(v) == locationReplace || seen[uint32(v)] {
+			continue
+		}
+		seen[uint32(v)] = true
+		out = append(out, uint32(v))
+	}
+	return out
+}
+
+// markerFramesOf is the world frame of every instance of each marker in `names` on the object placed
+// at `inst` (frameOf, the attachment's `objectScaled` rule), keyed by marker (8 hex); a marker with no
+// instance (`instances` returns none) is left out. Nil when none resolves.
+func markerFramesOf(inst himap.Instance, objectScaled bool, names []uint32, instances func(name uint32) []himap.Transforme) map[string][]EffectFrame {
+	var out map[string][]EffectFrame
+	for _, n := range names {
+		ts := instances(n)
+		if len(ts) == 0 {
+			continue
+		}
+		fs := make([]EffectFrame, 0, len(ts))
+		for _, t := range ts {
+			fs = append(fs, frameOf(inst, t, objectScaled))
+		}
+		if out == nil {
+			out = map[string][]EffectFrame{}
+		}
+		out[objHex(n)] = fs
+	}
+	return out
 }
 
 // WriteForgeObjectEffects decodes the effects the placed objects `objs` carry (ForgeObjectAttachments)
@@ -411,7 +473,8 @@ func WriteForgeObjectEffects(ctx context.Context, gameRoot, mapModule, dir strin
 	}
 	defer func() { _ = a.Close() }()
 	fns := map[string][]library.ObjectFunction{}
-	markers := objectMarkers(ctx, a)
+	instances := objectMarkerInstances(ctx, a)
+	markers := objectMarkers(instances)
 	all := ForgeObjectAttachments(gm, objs, fns, markers)
 	w := effectWriter{a: a, gm: gm, dir: dir, written: map[string]bool{}}
 	out := &ForgeObjectEffects{Effects: map[string]ShotEffect{}, Functions: fns, Placements: []ForgeObjectEffect{}, Loops: map[string]EffectLoop{}}
@@ -450,6 +513,8 @@ func WriteForgeObjectEffects(ctx context.Context, gameRoot, mapModule, dir strin
 			return nil, err
 		}
 		if decode(p.Effect) {
+			tag := p.tag
+			p.MarkerFrames = markerFramesOf(p.inst, p.objectScaled, systemMarkers(out.Effects[p.Effect]), func(name uint32) []himap.Transforme { return instances(tag, name) })
 			out.Placements = append(out.Placements, p)
 		}
 	}
