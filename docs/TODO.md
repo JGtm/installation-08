@@ -34,7 +34,7 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
-- Zoom ledger (feat/ledger-zooms, 2026-12-09): `scopeLevelChanges` lists two 0 -> 1 changes under a frame apart (a point at t and an older point's window end at t' + hold + 1; 173 of 424 raw scope-ins on 05dfe4e9), so `zoomSound` likely plays the scope-in twice there (INFERRED, not heard); the ledger merges them. The ledger's span weapon comes from the life's shots, not `weaponInHand` (32 of 251 spans on 05dfe4e9 have no type): a Go port of the hand would name them all.
+- Zoom ledger (feat/ledger-zooms, 2026-12-09): the ledger's span weapon comes from the life's shots, not `weaponInHand` (32 of 251 spans on 05dfe4e9 have no type): a Go port of the hand would name them all.
 
 - End-of-film world weapons (fix/end-own-weapon, 2026-12-09): the 3D layer no longer draws a ground weapon first published on the film's last frame (`pickups3d.leavesHandAfterFilm`; Recharge 205e48d5 frame 14341 of 14342 put TasteThePainbow's Bandit lying at the camera); NOT SEEN. The decoder still publishes them (5 on that film: `spawned`/`dropped`, end `open`, flight from 14342): settle in `film-decoder` whether a weapon still held at the last keyframe should be a ground item at all.
 
