@@ -22,4 +22,11 @@ var vitresConstatees = map[uint32]bool{
 // deux cartes, aucune paroi opaque). Un constat par materiau de vitresConstatees l'emporte.
 var shadersVitres = map[uint32]bool{
 	0x71ea41c5: true,
+	// LOCAL-CHANGE (infinite-theater-3d, onyx), 2026-12-10: shader 377bfad9 is on 8 materials in
+	// the whole game (libtool `about 377bfad9`), every one blended in its tag (alpha blend mode 3,
+	// fe83e339 5), and both seen in game are glass: Recharge's attic windows (669f626c) and
+	// Aquarius's Blue Courtyard floor panel over the cyan pipes (8c5613ad, aquarius_tour 35.6 s).
+	// The other six are on Aquarius (25d3d004, 5811f87b, 5f62a6f9, 65dd1c35, a07e5971 share
+	// 8c5613ad's layer bitmap e358dd07). Their one color layer had them drawn opaque (Opaque).
+	0x377bfad9: true,
 }

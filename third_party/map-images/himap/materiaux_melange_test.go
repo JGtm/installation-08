@@ -70,6 +70,10 @@ func TestCoucheAlphaVitre(t *testing.T) {
 		{Materiau{ID: 0x2bc7850d, Shader: 0x2abae03b, Melange: MelangeAlpha, Couches: degrade()}, true, false},                         // no decoded alpha
 		{Materiau{ID: 0x06815a0e, Shader: 0x1e9e7a91, Melange: MelangeAlpha, Couches: degrade()}, true, false},
 		{Materiau{ID: 0x669f626c, Shader: 0x377bfad9, Melange: MelangeAlpha, Couches: couleur()}, false, false},
+		// LOCAL-CHANGE (onyx, 2026-12-10): Aquarius's Blue Courtyard floor glass, one color layer,
+		// glass by its shader (shadersVitres), not by an observation of its own.
+		{Materiau{ID: 0x8c5613ad, Shader: 0x377bfad9, Melange: MelangeAlpha, Couches: couleur()}, false, false},
+		{Materiau{ID: 0xfe83e339, Shader: 0x377bfad9, Melange: MelangeAlphaPremultiplie, Couches: couleur()}, false, false},
 		{Materiau{ID: 1, Shader: 0x71ea41c5, Melange: MelangeAlpha, Couches: couleur()}, false, false},
 		{Materiau{ID: 2, Melange: MelangeAlphaPremultiplie, Verre: true, Couches: couleur()}, false, false},
 		{Materiau{ID: 0xc780a68e, Shader: 0x1e9e7a91, Melange: MelangeAlpha, Couches: degrade(), CouvertureFilm: cov(0.12)}, false, true},
