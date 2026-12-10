@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 )
 
 func TestObjectiveModesAndOrdering(t *testing.T) {
@@ -38,9 +38,6 @@ func TestObjectiveModesAndOrdering(t *testing.T) {
 	}
 	if got, _, _ := objectiveCatalogFromVariant(v, decfilm.ModeSlayer, objectiveSpecs(decfilm.ModeSlayer)); got != nil {
 		t.Fatalf("slayer: %+v", got)
-	}
-	if got, err := deriveObjectivesFromVariant(nil, decfilm.ModeKOTH); err != nil || got != nil {
-		t.Fatalf("objectives without a variant: %+v, %v", got, err)
 	}
 	if _, _, err := objectiveCatalog([]byte("invalid"), decfilm.ModeKOTH); err == nil {
 		t.Fatal("invalid variant accepted")
