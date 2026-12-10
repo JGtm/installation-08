@@ -309,7 +309,7 @@ void main() {
     // uFacing 3 (a 'local' pool localFacingOf does not put on uFacing 4 or 5: style 6 on the mesh
     // program, style 10 on another program): side on the marker's Z, up on its X. The no-mesh style-10
     // mesh-program quads (the Energy Sword's plasma, the CTF flag's cloth glows) take uFacing 4, the
-    // emitter's X/Z basis the flag's cloth stands on (`localFacingOf`).
+    // emitter's X/Z basis the flag's cloth stands on (localFacingOf).
     vec3 at = center + camShift;
     vec3 side = normalize(mat3(m) * (uFacing > 4.5 ? vec3(0.0, 0.0, -1.0) : uFacing > 3.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
     vec3 up = normalize(mat3(m) * (uFacing > 3.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
