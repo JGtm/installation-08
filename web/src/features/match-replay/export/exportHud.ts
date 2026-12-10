@@ -441,7 +441,9 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         // The slot's backdrop, as the live HUD's: the slot screen's fill, dark center and bottom
         // light (`slotBackdrop.ts`), laid on the frame's pixels in linear light (the live HUD hands it
         // to the 3D view's HUD pass, which the export's frames do not run).
-        compositeSlotBackdrop(ctx, [{ x: right - boxWidth, y: cy - slotHeight / 2, w: boxWidth, h: slotHeight }], 1)
+        // A slot holding nothing is drawn in its state 0 (`SLOT_EMPTY_STATE`): dark, at 0.7.
+        const empty = !img && !text && num == null
+        compositeSlotBackdrop(ctx, [{ x: right - boxWidth, y: cy - slotHeight / 2, w: boxWidth, h: slotHeight, empty }], 1)
         // The slot screen's glyph and count set no drop shadow (bd9fbb75 #e6a7160c, #ed0a027e).
         ctx.save(); ctx.globalAlpha = alpha; ctx.textAlign = 'left'; ctx.shadowColor = 'transparent'
         const contentX = right - boxWidth / 2 - (labelWidth + gap + countWidth) / 2
@@ -477,8 +479,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       const markers = ath.grenade.markers ?? []
       if (markers.length > 0) {
         const m = GRENADE_MARKER, k = ABILITY_SLOT.scale, em = (u: number) => size * cornerEm(u * k)
-        const mw = em(m.width), mh = em(m.height), pitch = em(m.pitch), o = em(m.outline)
-        const top = slotY + slotHeight / 2 + em(m.top), x0 = (left + grenadeRight) / 2 - (pitch * markers.length) / 2
+        const mw = em(m.width * m.shape), mh = em(m.height * m.shape), pitch = em(m.pitch), o = em(m.outline)
+        const top = slotY + slotHeight / 2 + em(m.top) + em(m.height * (1 - m.shape)) / 2, x0 = (left + grenadeRight) / 2 - (pitch * markers.length) / 2
         ctx.save(); ctx.shadowColor = 'transparent'
         markers.forEach((mk, i) => {
           const x = x0 + i * pitch + (pitch - mw) / 2

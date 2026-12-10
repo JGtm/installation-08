@@ -801,10 +801,15 @@ export function grenadeMarkersFrom(counts: readonly number[], shown: number): Gr
  * top over a black outline #6e2476d8 (stroke 6, opacity 0.55, no fill). The item's selected state
  * @ab15a3 takes the bar to opacity 1.5, tint white; the other state @7b86fd to opacity 0.5, tint
  * 0.631 grey (333 ms). The slot's tint (#835c0245 hud_wires) multiplies both. `top` is the bar's
- * top below the box's bottom edge (94 + 15 - 5 - 94 = 10). INFERRED: the items' pitch (the list's
- * spacing is not read; taken as the item width, no gutter) and the outline drawn outside the bar.
+ * top below the box's bottom edge (94 + 15 - 5 - 94 = 10). The bar and its outline set no
+ * xpandtobounds (the medal feed's #7580073d sets it 1 and is a rectangle filling its box), so each
+ * is the four-sided polygon at base angle 45 inscribed in its 30 x 4 box: vertices at 45, 135, 225
+ * and 315 degrees on the box's ellipse, a bar shape (1 / sqrt 2) of the box each way, 21.2 x 2.8,
+ * leaving 8.8 units between two items. INFERRED: the inscribed rule (it matches Jordan's frame 181:
+ * two bars about 23 units long with a gap), the items' pitch (the list's spacing is not read; taken
+ * as the item width) and the outline drawn outside the bar.
  */
-export const GRENADE_MARKER = { width: 30, height: 4, pitch: 30, top: 10, outline: 3, outlineOpacity: 0.55, selected: { opacity: 1, tint: 1 }, other: { opacity: 0.5, tint: 0.631 } } as const
+export const GRENADE_MARKER = { width: 30, height: 4, shape: Math.SQRT1_2, pitch: 30, top: 10, outline: 3, outlineOpacity: 0.55, selected: { opacity: 1, tint: 1 }, other: { opacity: 0.5, tint: 0.631 } } as const
 
 /** grenadeHudFrom: the one grenade box the game draws, from the box's counters and selector
  * (`selectedGrenadeFrom`). */

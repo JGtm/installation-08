@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 import type { SpecNode, SpecPart } from './reticleScreens'
-import { SLOT_BOX, slotBackdropAt, slotBackdropLayers, type BitmapPixels, type SlotSample } from './slotBackdrop'
+import { SLOT_BOX, SLOT_EMPTY_STATE, slotBackdropAt, slotBackdropLayers, type BitmapPixels, type SlotSample } from './slotBackdrop'
 
 const HUD_WIRES: [number, number, number, number] = [1, 0.553, 0.784, 1]
 
@@ -73,6 +73,15 @@ describe('slotBackdropLayers', () => {
     expect(layers[2].additive).toBe(true)
     expect(layers[2].left).toEqual([1, 1, 1, 1])
     expect(layers[2].right).toEqual([1, 1, 1, 0])
+  })
+
+  it("draws the empty slot in its state 0: the root's tint and opacity replaced (SLOT_EMPTY_STATE)", () => {
+    const rest = slotBackdropLayers(slotPart())!
+    const empty = slotBackdropLayers(slotPart(), SLOT_EMPTY_STATE)!
+    // The frame takes the root's tint alone: the state's dark blue-grey instead of hud_wires, at 0.7 of its opacity.
+    expect(empty[1].tint).toEqual([0.255, 0.29, 0.333])
+    expect(empty[1].opacity).toBeCloseTo(rest[1].opacity * 0.7)
+    expect(empty[0].tint.map((v) => +v.toFixed(3))).toEqual([0.092, 0.105, 0.12])
   })
 
   it('is null when the screen lacks a quad', () => {
