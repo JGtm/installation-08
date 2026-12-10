@@ -161,6 +161,11 @@ export function flagSpawnTargets(placements: readonly Placement[]): Map<number, 
  * flagHomeSince: the frame the placement's flag came home and sits there at `frame` (its `home`
  * span's first frame), null while it is away or the film says nothing.
  */
+/** gatedFlagEffectPlays: off until the state the flag spawn's gate function reads is decoded. */
+export function gatedFlagEffectPlays(): boolean {
+  return false
+}
+
 export function flagHomeSince(flag: ReplayFlagCarryReady, frame: number): number | null {
   const now = flagSpanAt(flag, frame)
   return now && now.state === 'home' ? now.t0 : null
@@ -1235,9 +1240,12 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         }
         // A gated attachment plays only from the state that drives it: a flag spawn's home effect
         // while its flag is home, looping from the frame it came home (`flagSpawnGates`).
+        // The flag spawn's gated effect (8e0fadad) is a hazard band and a warning triangle: it is
+        // not what a home flag shows in the game, and the state its gate function reads is not
+        // decoded, so it stays off (Jordan, 2026-12-10). The pairing still drives the stand's clamps.
         let ink: THREE.Color | null = null
         if (p.gate) {
-          const home = p.flag ? flagHomeSince(p.flag, frame) : null
+          const home = p.flag && gatedFlagEffectPlays() ? flagHomeSince(p.flag, frame) : null
           if (home === null) continue
           pAge = Math.max(0, (frame - home) / fps)
           ink = flagBannerInk(this.ctx.inputs(), p.flag!.team, this.ctx.ink)
