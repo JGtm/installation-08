@@ -79,6 +79,32 @@ describe('the banner quads', () => {
     expect(b.marker).toEqual([0.0037, 0.554, 0])
   })
 
+  it('turns the cloth and emblem by the cloth system emitter frame: marker rotation times its relative yaw', () => {
+    // 6bcc95e3's rotation (0, 1, 0, 0) and 89299b6f's relative yaw -pi/2: +90 degrees about up.
+    const withFrame = {
+      ...index,
+      idle_effects: {
+        [FLAG]: [{
+          marker: 'f6738069',
+          markers: { '6bcc95e3': [[-0.0249, 0.4068, 0]] },
+          markerRotations: { '6bcc95e3': [[0, 1, 0, 0]] },
+          systems: [{ particle: '89299b6f', location: '6bcc95e3', flags: 0, emitter: { relativeAngles: [[-Math.PI / 2, 0, 0], [0, 0, 0]], properties: {} } }],
+        }],
+      },
+    }
+    const placed = parseBanners(withFrame)![FLAG]
+    // The across (emitter Halo +Y, GLB -Z) lands on the model's GLB -X, the style-10 quad side the
+    // cloth's glows take (particleDraw3d localFacingOf, uFacing 5).
+    expect(placed.cloth.across).toEqual([-1, 0, 0])
+    // The emblem's offset (0.175 along the emitter's +Y) follows it, to the cloth's middle.
+    expect(placed.emblem!.across).toEqual([-1, 0, 0])
+    expect(placed.emblem!.offset).toEqual([-0.175, -0.01, 0])
+    // No yaw: the marker's turn alone.
+    const noYaw = structuredClone(withFrame)
+    delete (noYaw.idle_effects[FLAG][0].systems[0].emitter as { relativeAngles?: unknown }).relativeAngles
+    expect(parseBanners(noYaw)![FLAG].cloth.across).toEqual([0, 0, 1])
+  })
+
   it('shows the emblem of the flag team, none for a flag of no team', () => {
     expect(emblemFileOf(b.emblem, 0)).toBe(emblems[0])
     expect(emblemFileOf(b.emblem, 1)).toBe(emblems[1])
