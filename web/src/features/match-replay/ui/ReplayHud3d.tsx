@@ -314,7 +314,9 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       const box = el.getBoundingClientRect()
       const slots = Array.from(el.querySelectorAll('[data-hud-grenade],[data-hud-equipment]'), (s) => {
         const r = s.getBoundingClientRect()
-        return { x: (r.left - box.left) * dpr, y: (r.top - box.top) * dpr, w: r.width * dpr, h: r.height * dpr }
+        // A slot holding nothing is drawn in its state 0, under the other (`SLOT_EMPTY_STATE`).
+        const empty = s.getAttribute('data-hud-grenade') === 'none' || s.getAttribute('data-hud-equipment') === 'none'
+        return { x: (r.left - box.left) * dpr, y: (r.top - box.top) * dpr, w: r.width * dpr, h: r.height * dpr, empty }
       })
       const cover = slotCoverRef.current ?? (slotCoverRef.current = document.createElement('canvas'))
       const light = slotLightRef.current ?? (slotLightRef.current = document.createElement('canvas'))
@@ -476,14 +478,16 @@ function useIconPx(url: string | null): IconPx | null {
 function GrenadeMarkers3d({ markers }: { markers: readonly GrenadeMarker[] }) {
   if (markers.length === 0) return null
   const m = GRENADE_MARKER, k = ABILITY_SLOT.scale
-  const w = cornerEm(m.width * k), h = cornerEm(m.height * k), pitch = cornerEm(m.pitch * k), o = cornerEm(m.outline * k)
+  const w = cornerEm(m.width * m.shape * k), h = cornerEm(m.height * m.shape * k), pitch = cornerEm(m.pitch * k), o = cornerEm(m.outline * k)
+  // The bar's top inside its 30 x 4 box (the inscribed polygon is centered in it).
+  const dy = cornerEm(m.height * (1 - m.shape) * k) / 2
   return <span aria-hidden="true" data-hud-grenade-markers={markers.length} style={{ position: 'absolute', top: `calc(100% + ${cornerEm(m.top * k)}em)`, left: '50%', width: `${pitch * markers.length}em`, height: `${h}em`, transform: 'translateX(-50%)', pointerEvents: 'none' }}>
     {markers.map((mk, i) => {
       const look = mk.selected ? m.selected : m.other
       const left = i * pitch + (pitch - w) / 2
       return <span key={mk.rank}>
-        <span style={{ position: 'absolute', left: `${left - o}em`, top: `${-o}em`, width: `${w + 2 * o}em`, height: `${h + 2 * o}em`, boxSizing: 'border-box', border: `${o}em solid #000`, borderRadius: `${o + h / 2}em`, opacity: m.outlineOpacity }} />
-        <span style={{ position: 'absolute', left: `${left}em`, top: 0, width: `${w}em`, height: `${h}em`, borderRadius: `${h / 2}em`, background: 'currentColor', filter: look.tint < 1 ? `brightness(${look.tint})` : undefined, opacity: look.opacity }} />
+        <span style={{ position: 'absolute', left: `${left - o}em`, top: `${dy - o}em`, width: `${w + 2 * o}em`, height: `${h + 2 * o}em`, boxSizing: 'border-box', border: `${o}em solid #000`, borderRadius: `${o + h / 2}em`, opacity: m.outlineOpacity }} />
+        <span style={{ position: 'absolute', left: `${left}em`, top: `${dy}em`, width: `${w}em`, height: `${h}em`, borderRadius: `${h / 2}em`, background: 'currentColor', filter: look.tint < 1 ? `brightness(${look.tint})` : undefined, opacity: look.opacity }} />
       </span>
     })}
   </span>
