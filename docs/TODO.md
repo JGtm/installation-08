@@ -23,6 +23,7 @@ are in [PARITY.md](PARITY.md).
   and shadow contrast.
 - Decoder upstreaming: the shot aim fix is open upstream; the control-view reader (crouch,
   slide, jump) is next.
+- Published decoder v1.10.0, what the scene lost (decoder v1.10.1 to restore, nothing is invented here): crouch and slide stances (read by tracks3d, posturesFilm3d, reticleBloom, firstPersonEvents3d, footstepSound), the responsible life of a damage whose life has ended (`by`: damage arcs, hit sound, shield impacts), the stuck projectile's pose in game units (published as raw 16-bit integers: flights3d draws a stuck grenade far from its bone), `jump` actions on builds up to 1.11 (only the derived jump stance remains), and the player of a reload on big films (`reloads[].place` is not corrected by the unit as `gestures[].place` is: about 20 percent of reloads land on another player on a 28-player film).
 - Oddball carry end: `skullCarries` ends at the ballDrop mode event, about 13 frames after the
   film's own swap (a Live Fire film, the carrier: weaponChange "dropped" k=1 and drawnWeapons d=0
   at 1470, carry to 1483, zoom from 1478), so the skull stays in hand and the Bandit's scope is
