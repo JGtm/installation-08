@@ -530,7 +530,10 @@ const EquipmentRuleCurrent = 2
 // 118 (fix/oddball-fp-flame-fade): every idle/shot emitter carries particleCenterOffset (emitter
 // +0x194), from which the drawer rebuilds a sprite rect's x, y as the engine does; a 117 library
 // keeps the prt3's rect and its +0x18 center shift, drawing the Oddball flames about 0.9 size high.
-const SchemaCurrent = 118
+// 119 (fix/held-sensor-sentinel): held_equipment honors the sofa attached object's visibility
+// behavior (+0xa9): the Threat Sensor (sofa a0ed8dfc, 1 = shown by its animation) is no longer
+// carried on left_grip; a 118 library draws it in the left hand the whole match.
+const SchemaCurrent = 119
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
