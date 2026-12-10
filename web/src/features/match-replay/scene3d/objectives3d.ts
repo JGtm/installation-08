@@ -44,11 +44,13 @@ import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { BODY_CENTER, HEAD_TOP } from './body3d'
 import type { SceneObject } from './cameraScript3d'
 import { flagBannerInk } from './flagBanner3d'
+import { FlagBoundaries } from './flagBoundary3d'
 import { standingWeaponPose } from './groundWeaponPose3d'
 import { flagVariantOf } from './objectiveEffects3dModel'
 import {
   bombExplosionsOf,
   bombPlaceAt,
+  flagDroppedAt3d,
   flagPlaceAt3d,
   markersToDraw,
   objectivesShown,
@@ -260,6 +262,8 @@ function poleGeometry(radius: number, height: number): THREE.BufferGeometry {
 /** The mode's objectives layer. */
 export class Objectives3dLayer implements ActionLayer3d {
   private readonly volumes: ZoneVolumes
+  /** The dropped flags' boundaries (`flagBoundary3d`), made at load for a film with flags; null otherwise. */
+  private readonly boundaries: FlagBoundaries | null
   private readonly markers: InstancePool
   /** Flags and the ball placed on the ground: copies of the game's models. */
   private readonly objectModels: WeaponModelPool
@@ -306,6 +310,8 @@ export class Objectives3dLayer implements ActionLayer3d {
     this.skullSources = { lives: doc.objectiveObjects, carries: doc.skullCarries, socle: skullSocle(doc.objectiveObjects) }
     this.explosions = bombExplosionsOf(doc)
     this.volumes = new ZoneVolumes(ctx.root)
+    // Made at load, hidden (no instance) until a flag lies dropped: the warm-up links and draws it.
+    this.boundaries = this.flags.length > 0 ? new FlagBoundaries(ctx.root) : null
     this.markers = new InstancePool(ctx.root, poleGeometry(MARKER_RADIUS, MARKER_HEIGHT), new THREE.MeshLambertMaterial(), MARKER_CAP)
     this.objectModels = new WeaponModelPool(ctx.root)
     this.skull =new InstancePool(ctx.root, new THREE.SphereGeometry(SKULL_RADIUS, 16, 12), new THREE.MeshLambertMaterial(), 1)
@@ -339,6 +345,7 @@ export class Objectives3dLayer implements ActionLayer3d {
     const loads: Promise<void>[] = []
     if (kinds.has('hill')) loads.push(this.volumes.hillWalls.prepare())
     if (kinds.has('stronghold')) loads.push(this.volumes.strongholdWalls.prepare())
+    if (this.boundaries) loads.push(this.boundaries.prepare())
     await Promise.all(loads)
   }
 
@@ -363,6 +370,7 @@ export class Objectives3dLayer implements ActionLayer3d {
 
   private begin(): void {
     this.volumes.begin()
+    this.boundaries?.begin()
     for (const p of this.instancePools()) p.begin()
     this.objectModels.begin()
     this.placed.length = 0
@@ -384,7 +392,9 @@ export class Objectives3dLayer implements ActionLayer3d {
   }
 
   private end(frame: number): void {
-    this.volumes.end(frameToMs(frame, this.ctx.doc) / 1000)
+    const seconds = frameToMs(frame, this.ctx.doc) / 1000
+    this.volumes.end(seconds)
+    this.boundaries?.end(seconds)
     for (const p of this.instancePools()) p.end()
   }
 
@@ -467,6 +477,12 @@ export class Objectives3dLayer implements ActionLayer3d {
       if (!place || (place.on === 'carrier' && this.ctx.playerFeet(place.xuid, frame))) continue
       const at = place.on === 'floor' ? this.floorAt(place.at, place.hint) : this.floorUnderCarrier(place.xuid, frame)
       if (!at) continue
+      // A flag lying where it fell: the game's boundary around it (`flagBoundary3d`), its origin on
+      // the floor, in its team's in-world ink as an owned hill wall takes its owner's.
+      if (this.boundaries && place.on === 'floor' && flagDroppedAt3d(f, frame)) {
+        const css = sideInkOf(this.page.allegiance, inputs.inks.teamWorldOf)(f.carry.team)
+        if (css !== null) this.boundaries.add(at, this.ctx.ink.of(css))
+      }
       at.y += pose.lift
       const ink = flagBannerInk(inputs, f.carry.team, this.ctx.ink)
       // Its effects are its team's variant's, tinted by the cloth's ink (`weaponIdleEffects3d`).
@@ -649,6 +665,7 @@ export class Objectives3dLayer implements ActionLayer3d {
 
   dispose(): void {
     this.volumes.dispose()
+    this.boundaries?.dispose()
     for (const p of this.instancePools()) p.dispose()
     this.objectModels.dispose()
     this.placed.length = 0
