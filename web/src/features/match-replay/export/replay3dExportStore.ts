@@ -13,6 +13,7 @@
  * everything comes back (`endExport`). One 3D view per page.
  */
 import type { NavMarkPart } from '../scene3d/navMarks3d'
+import type { Aids3d } from '../scene3d/aids3d'
 import { useSyncExternalStore } from 'react'
 
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
@@ -103,6 +104,13 @@ export interface Replay3DExportSource {
   beginExport(setup: Export3dSetup): void
   /** The picture's options (`ExportPicture3d`), set before the first frame; `beginExport` resets them to none. */
   exportPicture?(picture: ExportPicture3d): void
+  /**
+   * The analysis aids of the export under way, set before the first frame (`resolveExportAids`):
+   * a clean export draws no aid unless the camera script's own `aids` field names some. `clean`:
+   * the clean-frame option; `scriptAids`: the script's `aids` field, null when it has none. The
+   * stored settings are never touched; `endExport` ends the choice.
+   */
+  exportAids?(clean: boolean, scriptAids: Partial<Aids3d> | null): void
   /**
    * Poses frame `frame`, renders it and returns a 2D canvas read out of the drawing buffer right
    * after the render (`exportReadback3d`), valid until the next call. Never the WebGL canvas: in a

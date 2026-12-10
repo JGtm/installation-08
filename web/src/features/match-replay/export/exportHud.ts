@@ -668,10 +668,18 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     }
     ctx.restore()
 
+    // THE HUD PLAYER'S NAMEPLATE's placement, resolved once for this frame: the nameplate draws at
+    // all when the viewer's Nameplate switch is on and, for a script export, the frame has its
+    // subject; it lands TOP LEFT with the Nameplate-at-top switch, else bottom left above the place
+    // label. The plain watched name below stands down when the nameplate takes that corner, so the
+    // two never draw the same name twice in the same spot.
+    const nameplateShown = !!nameplate && readStoredFlag(NAMEPLATE_KEY, true) && (!options.watchedName || showName)
+    const nameplateAtTop = nameplateShown && readStoredFlag(NAMEPLATE_TOP_KEY, false)
+
     // THE WATCHED PLAYER'S NAME, top left: the roster name, uppercase, in the player's team color
     // as the kill feed / score bar color that team, with the HUD's dark shadow, clear of the kill
     // feed. Only for a script export with a subject (a free shot looking at a player, or a POV).
-    if (options.watchedName && showName) {
+    if (options.watchedName && showName && !nameplateAtTop) {
       const name = names.get(xuid) ?? xuid
       const align = source.allegiance.ofXuid(xuid)
       const color = align === true ? ally : align === false ? enemy : white
@@ -688,9 +696,9 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
 
     // THE HUD PLAYER'S NAMEPLATE, bottom left above the place label (`NAMEPLATE_LAYOUT`), as the live
     // `FollowedNameplate3d` draws it, at the viewer's Nameplate switch. A script export shows it only
-    // while the frame has a subject (as its watched name).
-    if (nameplate && readStoredFlag(NAMEPLATE_KEY, true) && (!options.watchedName || showName)) {
-      paintNameplate(ctx, nameplate, w, h, HUD_FONT_FAMILY, readStoredFlag(NAMEPLATE_TOP_KEY, false))
+    // while the frame has a subject (as its watched name); `nameplateAtTop` puts it top left instead.
+    if (nameplateShown) {
+      paintNameplate(ctx, nameplate, w, h, HUD_FONT_FAMILY, nameplateAtTop)
     }
 
     /** The kill feed, left, hanging from KILL_FEED_TOP_SHARE, newest row last; leaves the alpha at 1. */

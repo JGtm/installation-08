@@ -623,6 +623,10 @@ async function framePainter(
   // The picture's options, set here once before the first frame whoever took the scene: the 3D
   // view's own corner minimap, drawn by the scene into each frame, as the dialog asks (none clean).
   scene.exportPicture?.({ minimap: scene3d.view3d.minimap && !clean })
+  // The analysis aids this export draws: a clean frame draws none unless the camera script's own
+  // `aids` field names some, the script's explicit choice winning over the stored toggles. Set
+  // here once before the first frame, same as the picture options above; `endExport` ends it.
+  scene.exportAids?.(clean, scene3d.script?.aids ?? null)
   const shutter = scene3d.shutter ?? null
   // A script export (no followed player) names the watched player top left; followed-player and
   // clean exports carry no such name.
