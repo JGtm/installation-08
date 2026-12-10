@@ -14,9 +14,6 @@
  * "Kept alive" is read on the garbage collector itself (`--expose-gc` turned on at run time, a weak
  * reference to the match), with a control object that must be collected in the same turns.
  */
-import v8 from 'node:v8'
-import vm from 'node:vm'
-
 import { act } from '@testing-library/react'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -31,11 +28,9 @@ import { getSessionKtx2Loader, getSessionRenderer } from '@/features/match-repla
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { serverUrl } from '@/lib/api/client'
 import { installFakeWebgl } from '@/test/fakeWebgl'
+import { collected, hostOf, serve, servedDocument, untilReady } from '@/test/sceneHarness'
 
-import { mountScene, releaseSceneSession, type PageAction3dInputs, type ServedReplayDocument } from './index'
-
-v8.setFlagsFromString('--expose_gc')
-const gc = vm.runInNewContext('gc') as () => void
+import { mountScene, releaseSceneSession, type ServedReplayDocument } from './index'
 
 /** The maps the mocked loader made, each with what the tests read of it. */
 const maps = vi.hoisted(() => ({ made: [] as { unbatched: number; disposed: number; glow: { size: number } }[] }))
@@ -74,89 +69,6 @@ vi.mock('@/features/match-replay/scene3d/meshFetch', async (original) => ({
   ...(await original<typeof import('@/features/match-replay/scene3d/meshFetch')>()),
   fetchMesh: async () => new ArrayBuffer(8),
 }))
-
-/** Two players and a little action, so the action layers have something to build. */
-function servedDocument(): ServedReplayDocument {
-  return {
-    matchId: 'm1',
-    titleSlug: 'halo_infinite',
-    schemaVersion: 130,
-    frameCount: 40,
-    frameIntervalMs: 100,
-    bounds: { minX: 0, minY: 0, maxX: 100, maxY: 100 },
-    roster: [{ filmIndex: 3, name: 'Alpha', xuid: 'xuid-1', seat: 0 }, { filmIndex: 4, name: 'Bravo', xuid: 'xuid-2', seat: 1 }],
-    tracks: [
-      { slot: 7, team: 0, xuid: 'xuid-1', startFrame: 2, points: [{ t: 2, x: 10, y: 20 }, { t: 30, x: 12, y: 22 }] },
-      { slot: 8, team: 1, xuid: 'xuid-2', startFrame: 2, points: [{ t: 2, x: 30, y: 20 }, { t: 30, x: 32, y: 22 }] },
-    ],
-    grenades: [{ i: 0, rank: 1, s: 'frag', slot: 7, t: 5, x: 1, y: 2, deto: { t: 12, x: 3, y: 4, z: 1.5 } }],
-    shots: [{ slot: 7, t: 3, x: 1, y: 2, o: 4 }, { slot: 8, t: 4, x: 1, y: 2 }],
-    damage: [{ t: 5, slot: 7, by: 8, effect: 'shield', shield: 10, body: 0 }],
-    drawnWeapons: [{ slot: 7, t: 3, d: 1 }],
-    killCauses: [{ feedMs: 1200, killer: 'xuid-1', class: 'weapon' }],
-  } as ServedReplayDocument
-}
-
-/** Every ink reads as one color: the tests read what is kept, not what is drawn. */
-const anyInk: unknown = new Proxy(() => '#fff', {
-  get: (_target, key) => (key === 'teamOf' ? () => ({ fx: [1, 1, 1], outline: [1, 1, 1] }) : anyInk),
-})
-const ACTION = {
-  shotFx: [],
-  kills: [],
-  mapObjectives: [],
-  allegiance: { ofTeam: () => 'ally', ofXuid: () => 'ally' },
-  pageAllegiance: { ofXuid: () => 'ally' },
-  inks: anyInk,
-  show: {
-    shots: true, kills: true, weaponPads: true, groundWeapons: true, groundWeaponsSpecialOnly: false, groundWeaponsStarting: true,
-    placements: true, vehicles: true, objectives: true, flags: true, vipCrown: true, bombCarrier: true,
-  },
-  shotHoldFrames: 3,
-  framesPerSecond: 10,
-  deathHoldFrames: 10,
-  colorOfSlot: () => '#fff',
-  colorOfXuid: () => '#fff',
-  nameOfSlot: () => null,
-  nameOfXuid: () => 'A',
-  seatedOfXuid: () => true,
-  locale: 'en',
-} as unknown as PageAction3dInputs
-
-function json(body: unknown): Response {
-  return { ok: true, status: 200, json: async () => body } as Response
-}
-
-/** The server: the map is built, the variant layer failed (no layer), everything else is absent. */
-async function serve(url: string): Promise<Response> {
-  if (url.includes('/mesh/')) return json({ state: 'ready', moduleKey: 'mod' })
-  if (url.includes('/variant/')) return json({ state: 'failed' })
-  return { ok: false, status: 404, json: async () => ({}), text: async () => '' } as unknown as Response
-}
-
-/** Lets the scene load, in act, until it says `ready` (bounded). */
-async function untilReady(): Promise<string | undefined> {
-  const end = Date.now() + 10_000
-  while (Date.now() < end && document.documentElement.dataset.it3dSceneLoad !== 'ready') {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    })
-  }
-  return document.documentElement.dataset.it3dSceneLoad
-}
-
-/** Whether `ref`'s object has been collected after a few collections, each in its own turn. */
-async function collected(ref: WeakRef<object>, afterHusk = false): Promise<boolean> {
-  // A closed scene's own timer empties it two seconds after the close (`ReplayScene3d.dispose`): collected after that.
-  if (afterHusk) await new Promise((resolve) => setTimeout(resolve, 2100))
-  for (let i = 0; i < 10; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    gc()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    if (ref.deref() === undefined) return true
-  }
-  return false
-}
 
 /** Frames asked of the browser and not yet run or cancelled. */
 const frames = new Set<number>()
@@ -237,10 +149,7 @@ function newContainer(): HTMLElement {
  */
 async function openAndClose(served: ServedReplayDocument = servedDocument()): Promise<{ load: string | undefined; scene: WeakRef<object> | null; match: WeakRef<object>; control: WeakRef<object> }> {
   const el = newContainer()
-  const handle = mountScene(el, {
-    serverBase: '/s', matchId: 'm1', document: served, frameRef: { current: 3 }, followedXuid: 'xuid-1',
-    cameraMode: 'fp', view: '3d', quality: 'standard', locale: 'en', action: ACTION,
-  })
+  const handle = mountScene(el, hostOf(served))
   const load = await untilReady()
   const source = replay3DExportEntry()?.source
   const scene = source ? new WeakRef<object>(source) : null
@@ -367,10 +276,7 @@ describe('releaseSceneSession', () => {
 
   it('waits for the mounted scene to unmount (a host page cleans up before its scene does)', async () => {
     const el = newContainer()
-    const handle = mountScene(el, {
-      serverBase: '/s', matchId: 'm1', document: servedDocument(), frameRef: { current: 3 }, followedXuid: 'xuid-1',
-      cameraMode: 'fp', view: '3d', quality: 'standard', locale: 'en', action: ACTION,
-    })
+    const handle = mountScene(el, hostOf(servedDocument()))
     expect(await untilReady()).toBe('ready')
     const renderer = getSessionRenderer()
     const rendererDispose = vi.spyOn(renderer, 'dispose')
@@ -383,5 +289,29 @@ describe('releaseSceneSession', () => {
     expect(rendererDispose).toHaveBeenCalledTimes(1)
     expect(maps.made[0].disposed).toBe(1)
     expect(sessionAssetCache.size).toBe(0)
+  }, 30_000)
+})
+
+describe('releaseSceneSession and the shared renderer', () => {
+  /** Opens and closes a scene, releases the session, and hands back weak references to its renderer and canvas only. */
+  async function openCloseRelease(): Promise<{ renderer: WeakRef<object>; canvas: WeakRef<object> }> {
+    await openAndClose()
+    const renderer = getSessionRenderer()
+    const refs = { renderer: new WeakRef<object>(renderer), canvas: new WeakRef<object>(renderer.domElement) }
+    releaseSceneSession()
+    return refs
+  }
+
+  // SKIPPED on this base: the module-level shader materials the renderer drew (the sky meter of `atmosphere3d`, the
+  // post passes) keep it through three's own `dispose` listeners until they are disposed; a disposed renderer is
+  // kept by them, canvas and lost context included. Re-enable once those materials are released at
+  // `disposeSessionRenderer`.
+  it.skip('lets the renderer and its canvas (and with them the lost WebGL context) be collected', async () => {
+    const first = await openCloseRelease()
+    expect(await collected(first.renderer, true)).toBe(true)
+    expect(await collected(first.canvas)).toBe(true)
+    const second = await openCloseRelease()
+    expect(await collected(second.renderer, true)).toBe(true)
+    expect(await collected(second.canvas)).toBe(true)
   }, 30_000)
 })

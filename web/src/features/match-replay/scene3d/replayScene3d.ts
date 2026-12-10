@@ -238,6 +238,15 @@ const EXPORT_LOAD_WAIT_MS = 20_000
 /** The longest the warm-up waits for the match's effect pools and their files (ms): local reads. */
 const EFFECT_POOLS_WAIT_MS = 20_000
 
+/**
+ * after resolves with `value` once `ms` have passed: the losing timer of a `Promise.race`. Made here, outside
+ * the scene's methods, so the timer's closure holds nothing of a scene (a timer made inside a method keeps
+ * that method's `this` for its whole delay, a closed scene and its renderer with it).
+ */
+function after<T = void>(ms: number, value?: T): Promise<T> {
+  return new Promise<T>((resolve) => { setTimeout(() => resolve(value as T), ms) })
+}
+
 /** What a disposed scene's methods answer: nothing (falsy for a boolean answer such as `beginLayer`;
  *  its callers only `await` the async ones, never chain `.then` on them). */
 const DISPOSED_ANSWER = undefined
@@ -404,7 +413,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (wm && ranks.length > 0) {
         await timed('dispenser-grenades', () => Promise.race([
           Promise.all(ranks.map((rank) => wm.grenadeLoaded(rank))),
-          new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS)),
+          after(EFFECT_POOLS_WAIT_MS),
         ]))
       }
       this.forgeProps?.fillGrenades()
@@ -412,15 +421,15 @@ export class ReplayScene3d implements Replay3DExportSource {
       // and draws them (`warmDrawn`), and their files read so that draw uploads the textures.
       await timed('effect-pools', async () => {
         const deadline = performance.now() + EFFECT_POOLS_WAIT_MS
-        await Promise.race([this.action?.prepareEffects(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+        await Promise.race([this.action?.prepareEffects(), after(EFFECT_POOLS_WAIT_MS)])
         await indexReads.idle(Math.max(0, deadline - performance.now()))
       })
       // The atmosphere's tables, drawn once their programs linked off the main thread (`setAtmosphere`).
-      await timed('atmosphere', () => Promise.race([atmosphereReady(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))]))
+      await timed('atmosphere', () => Promise.race([atmosphereReady(), after(EFFECT_POOLS_WAIT_MS)]))
       // The gadgets the players carry, as their carried copy draws them (`prepareGadgets`).
       const gadgets = await timed('gadgets', () => this.prepareGadgets())
       // The players' weapon charms, one hidden copy of each (`prepareCharms`), for the warm-up.
-      const charmCopies = await timed('charms', () => Promise.race([this.prepareCharms(), new Promise<THREE.Object3D[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
+      const charmCopies = await timed('charms', () => Promise.race([this.prepareCharms(), after<THREE.Object3D[]>(EFFECT_POOLS_WAIT_MS, [])]))
       gadgets.push(...charmCopies)
       // The first-person charms: each loaded rig carries its own hidden copies before the compile
       // below (`loadedRoots`), so the copy a rig shows is not a new material at its first draw; their
@@ -428,12 +437,12 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.arms?.prepareCharms(this.charms?.sources() ?? [])
       // The vehicles' lit copies (the map's light on each, `Vehicles3dLayer.prepareModels`), their
       // models waited for as the effect pools are.
-      const litModels = await timed('lit-models', async () => (await Promise.race([this.action?.prepareModels() ?? Promise.resolve([]), new Promise<THREE.Object3D[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])))
+      const litModels = await timed('lit-models', async () => (await Promise.race([this.action?.prepareModels() ?? Promise.resolve([]), after<THREE.Object3D[]>(EFFECT_POOLS_WAIT_MS, [])])))
       // The weapon pads' glows (the kit's spawned effect by the weapon's tier), in the scene hidden
       // until their weapon is up, so the warm-up compiles them.
-      const padGlowRoot = await timed('weapon-pad-glow', () => Promise.race([this.prepareWeaponPadGlow(), new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))]))
+      const padGlowRoot = await timed('weapon-pad-glow', () => Promise.race([this.prepareWeaponPadGlow(), after<null>(EFFECT_POOLS_WAIT_MS, null)]))
       // The Forge pads' glows (`PadGlow3d.prepare`): made now, not at the first frame after ready.
-      const forgePadGlowRoot = await timed('pad-glow', () => Promise.race([this.preparePadGlow(), new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))]))
+      const forgePadGlowRoot = await timed('pad-glow', () => Promise.race([this.preparePadGlow(), after<null>(EFFECT_POOLS_WAIT_MS, null)]))
       // The translocator's screen effect: its quad in the scene, hidden, so the warm-up links it.
       if (!this.translocScreen && this.doc && (this.doc.translocations.length > 0 || this.doc.riftPoses.length > 0)) {
         this.translocScreen = new TranslocatorScreenPass()
@@ -446,7 +455,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // inside the 0:08 freeze on Aquarius (wmxaeg9fe45ks-3).
       const shellLoad = this.action?.prepareBodyFx() ?? Promise.resolve(null)
       void this.weaponModels?.gate?.track(shellLoad)
-      setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
+      setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, after<null>(EFFECT_POOLS_WAIT_MS, null)])))
       try {
         await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {
@@ -601,6 +610,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private slowPrevTextures = 0
   private slowPrevAt = 0
   private slowPrevFilm = 0
+  /** The draw census published as `window.__it3dDrawCensus` (it holds the renderer): taken off at `dispose`. */
+  private drawCensus: ReturnType<typeof installDrawCensus> | null = null
   /** The slow-frame window published on `window.__it3dSlowFrames` (its counters read the ring). */
   private slowWindow: { frames: number; slow: number; threshold: { ms: number; gap: number }; last: () => unknown; clear: () => void; summary: () => unknown } | null = null
   /** The console's performance knobs (perfToggles3d), read at each frame. */
@@ -825,7 +836,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.split.gpu = this.post.gpu // the shadow updates timed apart from the render they run in
     installPerfToggles()
     installSceneCensus(this.scene)
-    installDrawCensus(this.renderer, this.post.gpu)
+    this.drawCensus = installDrawCensus(this.renderer, this.post.gpu)
     // The knobs as read at the frame's start (bodyCull: the perf switch).
     installBodyCull(this.scene, () => this.knobs.bodyCull)
     const self = this
@@ -1526,7 +1537,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         const model = models.model(family)
         const key = models.modelKey(family)
         if (!model || !key) continue
-        if (this.armory) await Promise.race([this.armory.paintObject(key, model), new Promise((resolve) => setTimeout(resolve, left()))])
+        if (this.armory) await Promise.race([this.armory.paintObject(key, model), after(left())])
         const holder = new THREE.Group()
         holder.name = `gadget-warm:${family}`
         holder.visible = false
@@ -3121,7 +3132,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (!poses) return gateWait
     const poseWait = Promise.race([
       poses.then(() => false),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(true), EXPORT_LOAD_WAIT_MS)),
+      after<boolean>(EXPORT_LOAD_WAIT_MS, true),
     ])
     return gateWait ? Promise.all([gateWait, poseWait]).then(([a, b]) => a || b) : poseWait
   }
@@ -3227,6 +3238,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     own('__it3dSlowFrames', this.slowWindow)
     own('__it3dCasterStats', this.caster?.caster.stats)
     own('__it3dScreenFamily', screenFamilyHook)
+    own('__it3dDrawCensus', this.drawCensus)
   }
 
   private disposeParts(): void {

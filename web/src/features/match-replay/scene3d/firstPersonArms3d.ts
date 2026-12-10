@@ -61,6 +61,7 @@ import { CamouflageRig3d } from './camouflageRig3d'
 import { makeTranslocatorShell, showTranslocatorShell, type TranslocatorShell, type TranslocatorShellPlay } from './translocatorShell3d'
 import { makeHealthShell, releaseHealthShell, showHealthShell, type HealthPlay, type HealthShell } from './shieldEventShell3d'
 import { withKtx2 } from './ktx2Textures3d'
+import { releaseTexture } from './textureRelease3d'
 import { useAt } from './equipmentUse3d_logic'
 import { boneNamed, HeldGadget, type BodyMarker, type GadgetLook } from './heldEquipment3d'
 
@@ -1123,7 +1124,7 @@ export class FirstPersonArms3d {
       if (!(object instanceof THREE.Mesh)) return
       object.geometry.dispose()
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
-        for (const value of [...Object.values(material), ...Object.values(material.userData.armorMaps ?? {})]) if (value instanceof THREE.Texture) value.dispose()
+        for (const value of [...Object.values(material), ...Object.values(material.userData.armorMaps ?? {})]) if (value instanceof THREE.Texture) releaseTexture(value)
         material.dispose()
       }
     })

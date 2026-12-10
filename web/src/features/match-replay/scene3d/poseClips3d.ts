@@ -17,6 +17,7 @@ import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 
 import { clipsOf, type GltfAnimationJson, type SpartanClip } from './clips3d'
+import { releaseTexture } from './textureRelease3d'
 
 /** Delay before requesting a failed pose again (ms). */
 const RETRY_MS = 30_000
@@ -113,7 +114,7 @@ function disposeBody(gltf: GLTF): void {
     const m = o.material as THREE.Material | THREE.Material[]
     const list = Array.isArray(m) ? m : [m]
     for (const material of list) {
-      for (const v of Object.values(material)) if (v instanceof THREE.Texture) v.dispose()
+      for (const v of Object.values(material)) if (v instanceof THREE.Texture) releaseTexture(v)
       material.dispose()
     }
   })
