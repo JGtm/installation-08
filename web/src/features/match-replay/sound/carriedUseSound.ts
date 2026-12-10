@@ -42,8 +42,19 @@ export const CARRIED_USE_SOUND_STEMS: Readonly<Record<string, string>> = {
 }
 
 /**
+ * The followed player's own use plays the sound tag's "SFX Player Event Name" where the stem above is
+ * its world event: the Threat Sensor/Seeker's snd! fd0b7435 names world ccf37e75 and player 5d40da42
+ * (events.json 30, `sensor_activate_player`). The game posts the player event for the user's own
+ * player, the world event for everyone else.
+ */
+export const CARRIED_USE_PLAYER_STEMS: Readonly<Record<string, string>> = {
+  sensor_activate: 'sensor_activate_player',
+}
+
+/**
  * carriedUseSoundEvents — one sound per published use of a family in the table, on its frame,
- * at the carrier's position (absent for the followed player's own use).
+ * at the carrier's position (absent for the followed player's own use, which plays the player
+ * event where the sound has one).
  */
 export function carriedUseSoundEvents(
   doc: ReplayDocumentReady,
@@ -55,7 +66,11 @@ export function carriedUseSoundEvents(
     const family = doc.abilityLabels?.[String(c.r)]?.family
     const stem = family ? CARRIED_USE_SOUND_STEMS[family] : undefined
     if (!stem) continue
-    for (const u of c.uses) out.push(soundEvent(frameToMs(u, doc), stem, soundPositionOfSlot(lives, c.slot, u, followed)))
+    for (const u of c.uses) {
+      const at = soundPositionOfSlot(lives, c.slot, u, followed)
+      const own = followed !== null && at === undefined
+      out.push(soundEvent(frameToMs(u, doc), (own ? CARRIED_USE_PLAYER_STEMS[stem] : undefined) ?? stem, at))
+    }
   }
   return out
 }

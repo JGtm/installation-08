@@ -260,3 +260,49 @@ func TestGrenadeExplosionsPlayOnlyTheirOwnDetonationSound(t *testing.T) {
 		}
 	}
 }
+
+// TestPlayerEventsHaveTheirWorldTwin — the followed player hears an equipment's `_player` event
+// and every other player its `_nonplayer` event (ManifestVersion 30): each `_world` stem names
+// another event than the stem it twins, in the same bank, and the Threat Sensor's player event is
+// its own stem.
+func TestPlayerEventsHaveTheirWorldTwin(t *testing.T) {
+	byStem := map[string]Sound{}
+	for _, s := range Sounds {
+		byStem[s.Stem] = s
+	}
+	event := func(s Sound) (string, uint32) {
+		if len(s.Layers) > 0 {
+			return s.Layers[0].Name, s.Layers[0].Event
+		}
+		return s.Name, s.Event
+	}
+	for twin, want := range map[string]uint32{
+		"camo_activate_world":         0x788950ef,
+		"camo_deactivate_world":       0x4ccc5a7e,
+		"shroud_deploy_world":         0x97fbdae6,
+		"grapple_fire_world":          0x1478b180,
+		"repulsor_kill_world":         0xa874ad2e,
+		"thruster_activate_world":     0xc4c81ff9,
+		"translocator_teleport_world": 0xc35cf81b,
+	} {
+		w, ok := byStem[twin]
+		if !ok {
+			t.Errorf("%s: no stem", twin)
+			continue
+		}
+		base, ok := byStem[strings.TrimSuffix(twin, "_world")]
+		if !ok {
+			t.Errorf("%s: no player stem to twin", twin)
+			continue
+		}
+		wb, we := event(w)
+		bb, be := event(base)
+		if we != want || we == be || wb != bb {
+			t.Errorf("%s: event %08x bank %q, want %08x in the player stem's bank %q (player event %08x)", twin, we, wb, want, bb, be)
+		}
+	}
+	p, ok := byStem["sensor_activate_player"]
+	if !ok || p.Event != 0x5d40da42 || p.Tag != byStem["sensor_activate"].Tag {
+		t.Errorf("sensor_activate_player = %+v, want event 5d40da42 in sensor_activate's bank", p)
+	}
+}

@@ -176,6 +176,9 @@ export interface FootstepManifest {
    * as the shooter hears the tail of their own shot (absent: no first-person event). */
   staiTails?: Readonly<Record<string, FootstepEntry>>
   staiTailsFirstPerson?: Readonly<Record<string, FootstepEntry>>
+  /** The tails whose first-person event plays nothing (version 28): the shooter's own shot plays
+   *  no tail for them (the BR75's, `libtool sound -event e33301cc`: no actions). */
+  staiTailsFirstPersonEmpty?: readonly string[]
   /**
    * The sound a weapon's projectile makes passing near the listener, by weapon key: its flyby
    * tag's enter sound, with volumes and falloffs (version 8, `internal/footstepsounds/flybys.go`,

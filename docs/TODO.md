@@ -179,6 +179,18 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   rig and keep the 3P reload (0bf807fe, 1e180a74, 61ecbf82, 7ef26779, 851a37ac, 91e5dd74); the heat
   weapons' vents still play the 3P world events for him; the swings' FP clips still exclude
   8042fd3c and 42c713a2, which the rig posts for the player (8042fd3c -8 dB, player-only).
+- Overshield start/end (09eec642, 40d46c8f, bank sb_007_abl_overshield) have no world twin: neither
+  hashes to a `_player` name tried; the bank's mono events 07eba275 and e97750be are candidates (unnamed).
+- Weapon pickup sound BLOCKED: `weapon_pickup` (event 168832f6) is snd! 909f4b80's player event, a
+  landing foley; no weap field names a pickup sound (only "Ammo Pickup Sound"), the FP ready clip is the
+  likely real one (fp-sound-audit row 14). Nothing changed.
+- The followed player's melee kill plays the kill confirm media 3a70f021 twice when his held weapon has
+  hit sounds: `melee_kill` and `hitSound.ts`'s kill confirm are the same "dealt lethal hit".
+- Held auto-fire tails (lsnd stai, MA40 e2b02758 -> bb352ae3) are not exported, so their player stop
+  event is unchecked.
+- Plain event stems (sensor_activate, the equipment `_world` twins) play at file level: their chain
+  totals (Threat Sensor world -12 dB, player +3 dB) are not applied (events.json plain entries carry no
+  gainDb; the chain levels are not established for the equipment twins).
 
 ## After migration (owner's queue, in this order)
 

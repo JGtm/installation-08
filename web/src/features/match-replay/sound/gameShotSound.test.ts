@@ -306,6 +306,14 @@ describe('Sound Tails on shots (footsteps.json 22)', () => {
     expect(tails[0].falloff).toBeUndefined()
   })
 
+  it('plays no tail for the shooter\'s own shot when the tail\'s first-person event is empty; others keep the world tail', () => {
+    const m: FootstepManifest = { ...STAI, staiTailsFirstPersonEmpty: ['bb4128bd'] }
+    const own = withGameShots([{ ms: 0, stem: 'hinf_bandit' }], m).filter((e) => e.stai)
+    expect(own.map((e) => e.stem)).toEqual(['foot_21', 'foot_24'])
+    const other = withGameShots([{ ms: 0, stem: 'hinf_bandit', at: { x: 10, y: 0 } }], m).filter((e) => e.stai)
+    expect(other.map((e) => e.stem)).toEqual(['foot_21', 'foot_23', 'foot_24'])
+  })
+
   it('adds nothing for a weapon whose fire names no stai', () => {
     const out = withGameShots([{ ms: 0, stem: 'hinf_bandit', at: { x: 1, y: 0 } }], MANIFEST)
     expect(out.some((e) => e.stai)).toBe(false)

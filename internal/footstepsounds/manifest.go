@@ -65,7 +65,9 @@ const ManifestName = "footsteps.json"
 // 27: the steps' and movement sounds' third-person layers carry their RTPC curves (Footstep.RTPCs):
 // team_allegiance, Occlusion and height_above_listener pick which of a step's world layers the game
 // plays (the default run's three layers sound one at a time).
-const ManifestVersion = 27
+// 28: StaiTailsFirstPersonEmpty, the tails whose first-person event plays nothing (the shooter's
+// own shot then plays no tail, where it played the world tail at distance zero).
+const ManifestVersion = 28
 
 // rtpcNames labels the RTPC ids a layer is known to carry (FNV-1 of the lowercase name): the Bandit
 // click's weapon_clipcount, and the gates on a step's world layers (`libtool sound a25b3e34 -tree`,
@@ -134,6 +136,10 @@ type Manifest struct {
 	// plays in the same player context); absent when the tail has no first-person event.
 	StaiTails            map[string]Footstep `json:"staiTails,omitempty"`
 	StaiTailsFirstPerson map[string]Footstep `json:"staiTailsFirstPerson,omitempty"`
+	// StaiTailsFirstPersonEmpty lists the tails whose tag names a first-person event that reaches
+	// no media (version 28): the game plays nothing for the shooter's own shot, so neither does the
+	// viewer (the BR75's five tails; `libtool sound -event e33301cc`: no actions).
+	StaiTailsFirstPersonEmpty []string `json:"staiTailsFirstPersonEmpty,omitempty"`
 	// Flybys maps a weapon key to the sound its projectile makes passing near the listener (its
 	// flyby tag's enter sound, version 8, flybys.go), with its volumes and falloffs.
 	Flybys map[string]Footstep `json:"flybys,omitempty"`
