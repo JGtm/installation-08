@@ -206,13 +206,20 @@ func scanImgs(data []byte) []bitmImg {
 // own `bitmaps` record: the format is the record's, decoded through the shared
 // bitmapdecode (no format is assumed by the caller).
 func decodeAlphaGlyph(ix *tagIndex, id uint32, idx int) (*image.NRGBA, bitmImg, error) {
+	img, im, _, err := decodeAlphaGlyphBox(ix, id, idx)
+	return img, im, err
+}
+
+// decodeAlphaGlyphBox is decodeAlphaGlyph plus the crop's box in the source image's pixels (the
+// whole image when nothing is opaque enough to crop to).
+func decodeAlphaGlyphBox(ix *tagIndex, id uint32, idx int) (*image.NRGBA, bitmImg, image.Rectangle, error) {
 	im, px, fm, ok := atlasImageInfo(ix, id, idx)
 	if !ok {
-		return nil, bitmImg{}, fmt.Errorf("atlas image %d of tag %08x not readable", idx, id)
+		return nil, bitmImg{}, image.Rectangle{}, fmt.Errorf("atlas image %d of tag %08x not readable", idx, id)
 	}
 	src, err := fm.Decode(px, im.W, im.H, bitmapdecode.Tight)
 	if err != nil {
-		return nil, bitmImg{}, fmt.Errorf("atlas image %d of tag %08x: %w", idx, id, err)
+		return nil, bitmImg{}, image.Rectangle{}, fmt.Errorf("atlas image %d of tag %08x: %w", idx, id, err)
 	}
 	glyph := image.NewNRGBA(image.Rect(0, 0, im.W, im.H))
 	minX, minY, maxX, maxY := im.W, im.H, -1, -1
@@ -239,7 +246,7 @@ func decodeAlphaGlyph(ix *tagIndex, id uint32, idx int) (*image.NRGBA, bitmImg, 
 		}
 	}
 	if maxX < minX || maxY < minY {
-		return glyph, im, nil
+		return glyph, im, image.Rect(0, 0, im.W, im.H), nil
 	}
 	crop := image.NewNRGBA(image.Rect(0, 0, maxX-minX+1, maxY-minY+1))
 	for y := minY; y <= maxY; y++ {
@@ -248,7 +255,7 @@ func decodeAlphaGlyph(ix *tagIndex, id uint32, idx int) (*image.NRGBA, bitmImg, 
 			copy(crop.Pix[do:do+4], glyph.Pix[so:so+4])
 		}
 	}
-	return crop, im, nil
+	return crop, im, image.Rect(minX, minY, maxX+1, maxY+1), nil
 }
 
 // writePNG writes img as a best-compressed PNG.

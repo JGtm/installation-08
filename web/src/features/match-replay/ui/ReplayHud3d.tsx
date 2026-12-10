@@ -30,6 +30,7 @@ import { shieldFlash } from '../model/shieldHud'
 import { frameToMs, formatClock, msToFrames } from '@/lib/replay/replayLogic'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, MIRROR_STYLE, weaponFullIcon, weaponLineIcon, type FullWeaponIcon, type HudWeaponIcon } from '../model/weaponFullIcon'
+import { hudGlyphCrops, hudGlyphFile, slotGlyphFit, type GlyphCrop } from '../model/slotGlyphFit'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
 import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex } from '../model/damageTypeGlyph'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
@@ -505,7 +506,19 @@ function SlotGlyph({ url, tinted, label, size }: { url: string; tinted?: boolean
     if (tinted) void glyphFillUrl(url).then((found) => { if (live) setFill(found) })
     return () => { live = false }
   }, [url, tinted])
-  const layer: CSSProperties = { position: 'absolute', inset: 0 }
+  // The game fits the glyph's whole atlas image (margins included) to the box (`slotGlyphFit`):
+  // the served crop draws where it sits in that image; until the set's crops are known, it fills the box.
+  const [crop, setCrop] = useState<{ url: string; crop: GlyphCrop } | null>(null)
+  useEffect(() => {
+    let live = true
+    const at = hudGlyphFile(url)
+    if (at) void hudGlyphCrops(at.dir).then((m) => { const c = m.get(at.file); if (live && c) setCrop({ url, crop: c }) })
+    return () => { live = false }
+  }, [url])
+  const place = crop && crop.url === url ? slotGlyphFit(crop.crop, size) : null
+  const layer: CSSProperties = place
+    ? { position: 'absolute', left: `${size[0] / 2 + place.dx - place.w / 2}em`, top: `${size[1] / 2 + place.dy - place.h / 2}em`, width: `${place.w}em`, height: `${place.h}em` }
+    : { position: 'absolute', inset: 0 }
   return <span style={{ position: 'relative', display: 'inline-block', flex: 'none', ...em(size) }}>
     {fill && <WeaponIcon imageUrl={fill} tinted label="" width="100%" height="100%" style={{ ...layer, opacity: HUD_CORNER.slotIconFill }} />}
     <WeaponIcon imageUrl={url} tinted={tinted} label={label} width="100%" height="100%" style={layer} />
