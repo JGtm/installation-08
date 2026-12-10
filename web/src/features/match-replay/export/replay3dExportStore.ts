@@ -23,6 +23,7 @@ import type { ReplayKill } from '../model/killFeedLogic'
 import type { PreparedCallouts } from '../model/mapCallouts'
 import type { ReplayWindowBounds } from '../model/replayWindow'
 import type { PlayerFilter3d } from '../scene3d/playerVisibility3d'
+import type { TopDownImageRequest } from '../scene3d/topDownFrameLogic'
 import type { HeldWeapon } from '../scene3d/redReticle3d'
 import type { CameraMode3d } from '../scene3d/replayScene3d'
 import type { SoundListener } from '../sound/soundSpatial'
@@ -197,6 +198,13 @@ export interface Replay3DExportSource {
    * counts as one of these loads while its fonts and images arrive.
    */
   exportPendingLoads(): Promise<boolean> | null
+  /**
+   * The map alone seen from above as an image file, in the world rectangle and the pixel size the host asks for
+   * (`TopDownImageRequest`: the host's own 2D map calibration), cut at the heights given (default: the heights the
+   * match walked); transparent where the map draws nothing. Rendered at once on the scene's renderer, whatever the
+   * view on screen. Rejects while the map is not loaded.
+   */
+  renderTopDownImage?(req: TopDownImageRequest): Promise<Blob>
   /** Returns the scene to the on-screen view (size, camera, followed player). */
   endExport(): void
   /**

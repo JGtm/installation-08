@@ -24,6 +24,7 @@ import type { LoadState } from '@/features/match-replay/model/loading3d_logic'
 import type { ReplayWindowBounds } from '@/features/match-replay/model/replayWindow'
 import type { PageAction3dInputs } from '@/features/match-replay/scene3d/action3dInputs'
 import type { CameraMode3d } from '@/features/match-replay/scene3d/replayScene3d'
+import type { TopDownImageRequest } from '@/features/match-replay/scene3d/topDownFrameLogic'
 import type { SceneView3d } from '@/features/match-replay/scene3d/topDownLogic'
 import { playerFilterOf } from '@/features/match-replay/scene3d/playerVisibility3d'
 import { Replay3DView } from '@/features/match-replay/ui/Replay3DView'
@@ -114,6 +115,12 @@ export interface SceneHandle {
   update(next: Partial<SceneHost>): void
   /** The loaded scene, for rendering it frame by frame (`beginExport`, `exportFrame`, `endExport`); null until the view has loaded its map. */
   exportSource(): Replay3DExportSource | null
+  /**
+   * The map alone seen from above as a PNG or WebP file, framed on the world rectangle and the pixel size asked: a host
+   * that draws its own 2D map passes that map's calibration and lays the image on its background pixel for pixel.
+   * Rejects until the view has loaded its map.
+   */
+  renderTopDownImage(req: TopDownImageRequest): Promise<Blob>
   /** Removes the scene from the page and frees its page-wide registrations; a scene can then be mounted again. */
   unmount(): void
 }
@@ -217,6 +224,11 @@ export function mountScene(el: HTMLElement, host: SceneHost): SceneHandle {
     },
     exportSource() {
       return root ? (replay3DExportEntry()?.source ?? null) : null
+    },
+    renderTopDownImage(req) {
+      const source = root ? replay3DExportEntry()?.source : null
+      if (!source?.renderTopDownImage) return Promise.reject(new Error('renderTopDownImage: the scene has not loaded its map'))
+      return source.renderTopDownImage(req)
     },
     unmount() {
       if (!root) return
