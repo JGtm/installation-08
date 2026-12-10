@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
+// host.go - the entries a host process calls into the generated server. Written by hand:
+// tools/genhostserver never touches it. It reaches the generated code only through names that
+// code already declares, so a merge that renames one of them fails the build here, not at run
+// time.
+//
+// A Host is the scene's server for a host process: the routes the scene's page reads (and no
+// sign-in, match list, fetch, export or update route; see tools/genhostserver/routes.txt),
+// over a data folder the host chose, with the Halo API read through a client the host builds
+// from its own sign-in.
+//
+// One Host per process: the generated code keeps process state (pose and callout caches, the
+// early-match set), so Open refuses a second Host until the first is closed.
+package hostserver
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
+
+	"github.com/llampwall/infinite-theater-3d/internal/build"
+	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
+	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/refdata"
+	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/weapons"
+)
+
+// The states a Host reports for a match's builds: the runner's own states plus StateUnavailable.
+const (
+	StateAbsent      = string(meshjobs.StateAbsent)
+	StateQueued      = string(meshjobs.StateQueued)
+	StateBuilding    = string(meshjobs.StateBuilding)
+	StateReady       = string(meshjobs.StateReady)
+	StateOutdated    = string(meshjobs.StateOutdated)
+	StateFailed      = string(meshjobs.StateFailed)
+	StateUnavailable = "unavailable"
+)
+
+// ErrMapUnknown is Register's refusal of a match whose map no table recognises; it also stands
+// in Status.Err of such a match, which has no summary to build from.
+var ErrMapUnknown = errors.New("the film's map is not recognised")
+
+// ErrOpen is Open's refusal while another Host of this process is open.
+var ErrOpen = errors.New("a host is already open in this process")
+
+var hostOpen atomic.Bool
+
+// Options is what Open needs.
+type Options struct {
+	// DataDir is the data folder the host chose.
+	DataDir string
+	// Game is the game's deploy root. Empty means no game: nothing is built.
+	Game string
+	// Client builds the Halo API client Register reads with, from the host's own sign-in. It is
+	// called at each Register, so a rotated token is picked up.
+	Client func(ctx context.Context) (*haloapi.Client, error)
+	// AllowOrigin decides whether a state-changing request may come from its Origin. Nil keeps
+	// the standalone app's rule (no Origin, or a loopback one).
+	AllowOrigin func(*http.Request) bool
+}
+
+// Match is a match to register.
+type Match struct {
+	ID string
+	// MapName names a map the identity table does not hold (a community map).
+	MapName string
+	// Chunk0 is the first chunk of the film, decompressed.
+	Chunk0 []byte
+}
+
+// Status is the state of a match's builds at one quality: its map and, when it has one, its
+// variant layer.
+type Status struct {
+	State    string
+	Progress float64
+	Error    string
+	// Err is ErrMapUnknown for a match whose last Register was refused for its map.
+	Err error
+}
+
+// Host is the server mounted by a host process.
+type Host struct {
+	h       serverHandlers
+	jobs    *meshjobs.Runner // nil without a game root
+	client  func(ctx context.Context) (*haloapi.Client, error)
+	game    string
+	allow   func(*http.Request) bool
+	handler http.Handler
+	closed  atomic.Bool
+	// refused holds, by match id, the map-unknown refusal of the match's last Register.
+	refused sync.Map
+}
+
+// Open builds the server over o.DataDir and starts its build queue.
+func Open(o Options) (*Host, error) {
+	if o.DataDir == "" {
+		return nil, errors.New("host: no data folder")
+	}
+	if !hostOpen.CompareAndSwap(false, true) {
+		return nil, ErrOpen
+	}
+	x, err := open(o)
+	if err != nil {
+		hostOpen.Store(false)
+		return nil, err
+	}
+	return x, nil
+}
+
+func open(o Options) (*Host, error) {
+	root, err := store.New(o.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	labelCat, err := weapons.LoadLabelCatalog()
+	if err != nil {
+		return nil, err
+	}
+	weaponKeys := weaponCatalogFor(root, "")
+	var jobs *meshjobs.Runner
+	if o.Game != "" {
+		if jobs, err = meshJobsFor(root, o.Game, weaponKeys); err != nil {
+			return nil, err
+		}
+		jobs.Start()
+	}
+	h := serverHandlers{
+		root: root, jobs: jobs, weapKeys: weaponKeys, labelCat: labelCat,
+		coatingsSetup: &coatingsSetupJob{game: o.Game}, game: o.Game,
+		poses: newPoseStore(root, hostPoseSource(o.Game)),
+	}
+	if o.Game != "" {
+		h.callouts = newCalloutsSource(root.Dir())
+		h.callouts.game = o.Game
+	}
+	x := &Host{h: h, jobs: jobs, client: o.Client, game: o.Game, allow: o.AllowOrigin}
+	x.h.nameplates = x.nameplateSource()
+	h = x.h
+	x.handler = x.originGuard(h.buildHostMux())
+	return x, nil
+}
+
+// noGamePoses is the pose source of a host without a game.
+type noGamePoses struct{}
+
+func (noGamePoses) List(context.Context) ([]mapmesh.Pose, error) { return nil, errGameUnavailable }
+func (noGamePoses) GLB(context.Context, string) ([]byte, error)  { return nil, errGameUnavailable }
+
+func hostPoseSource(game string) poseSource {
+	if game == "" {
+		return noGamePoses{}
+	}
+	return &gamePoseSource{game: game}
+}
+
+// Handler is the routes the scene's page reads, bound to /api/... and /static/... paths.
+func (x *Host) Handler() http.Handler { return x.handler }
+
+// originGuard applies the host's origin rule to state-changing requests, then hands the request
+// on without its Origin header: the generated routes would otherwise apply their own loopback
+// rule a second time (originAllowed is a plain function, not a field the host can set).
+func (x *Host) originGuard(next http.Handler) http.Handler {
+	if x.allow == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if !x.allow(r) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin_refused"})
+				return
+			}
+			r = r.Clone(r.Context())
+			r.Header.Del("Origin")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Register stores a match the host knows so its map and variant layer can be built: the stats,
+// the map variant and the players' customization, read through Options.Client, then a summary
+// named after the map the film's first chunk identifies. It copies no film and decodes nothing.
+func (x *Host) Register(ctx context.Context, m Match) error {
+	if !store.MatchIDValid(m.ID) {
+		return fmt.Errorf("register: invalid match id %q", m.ID)
+	}
+	if len(m.Chunk0) == 0 {
+		return fmt.Errorf("register %s: no film chunk", m.ID)
+	}
+	if x.client == nil {
+		return fmt.Errorf("register %s: no client", m.ID)
+	}
+	api, err := x.client(ctx)
+	if err != nil {
+		return fmt.Errorf("register %s: %w", m.ID, err)
+	}
+	root := x.h.root
+	if err := fetchArtifacts(ctx, root, api, m.ID); err != nil {
+		return fmt.Errorf("register %s: match data: %w", m.ID, err)
+	}
+	meta, err := summaryOfChunk0(root, m)
+	if err != nil {
+		x.refused.Store(m.ID, err)
+		return err
+	}
+	if err := root.SaveMatchMeta(m.ID, meta); err != nil {
+		return fmt.Errorf("register %s: summary: %w", m.ID, err)
+	}
+	x.refused.Delete(m.ID)
+	return nil
+}
+
+// summaryOfChunk0 is the summary a registration writes: the map the film names, with its module
+// from the identity table. Players and length are not filled in: that completion (the old
+// host's match_summary.go) is still to be written.
+func summaryOfChunk0(root *store.Root, m Match) (store.Match, error) {
+	name, err := build.MapNameOfHeader(m.Chunk0, storedMapLink(root, m.ID))
+	if err != nil && m.MapName != "" {
+		name, err = m.MapName, nil
+	}
+	if err != nil {
+		return store.Match{}, fmt.Errorf("register %s: %w: %v", m.ID, ErrMapUnknown, err)
+	}
+	meta := store.Match{MatchID: m.ID, MapName: name, ImportedAt: time.Now().UTC().Format(time.RFC3339)}
+	if info, e := decfilm.ReadMatchInfo(m.Chunk0); e == nil && info.CarteAssetID != nil {
+		meta.MapAssetID = guidOf(*info.CarteAssetID)
+		if ident, e := refdata.LookupMapIdentity(meta.MapAssetID); e == nil {
+			meta.MapModule = ident.Module
+		}
+	}
+	if meta.MapModule == "" {
+		return store.Match{}, fmt.Errorf("register %s: no module for map %q: %w", m.ID, name, ErrMapUnknown)
+	}
+	return meta, nil
+}
+
+// guidOf renders a film GUID in the canonical lowercase form (the first three fields
+// little-endian, as the film writes them).
+func guidOf(g [16]byte) string {
+	return fmt.Sprintf("%08x-%04x-%04x-%x-%x",
+		binary.LittleEndian.Uint32(g[:4]), binary.LittleEndian.Uint16(g[4:6]),
+		binary.LittleEndian.Uint16(g[6:8]), g[8:10], g[10:])
+}
+
+// builds are the runner keys a match's status reads at quality q.
+func (x *Host) builds(id string, q meshjobs.Quality) ([]string, bool) {
+	if !store.MatchIDValid(id) {
+		return nil, false
+	}
+	meta, err := x.h.root.MatchMeta(id)
+	if err != nil || meta.MapModule == "" {
+		return nil, false
+	}
+	keys := []string{meshjobs.JobKey(meshKeyOf(meta), q)}
+	if hasMatchMvar(x.h.root, id) {
+		keys = append(keys, variantJobKey(id, q))
+	}
+	return keys, true
+}
+
+// Prepare queues the match's builds at quality q and answers the state at once. High goes ahead
+// of the queue (a player waiting); Standard queues behind it.
+func (x *Host) Prepare(id string, q meshjobs.Quality) Status {
+	if keys, ok := x.builds(id, q); ok && x.jobs != nil {
+		for _, key := range keys {
+			if q == meshjobs.QualityHigh {
+				x.jobs.EnqueueFirst(key)
+			} else {
+				x.jobs.Enqueue(key)
+			}
+		}
+	}
+	return x.Status(id, q)
+}
+
+// Cancel takes the match's builds at quality q out of the queue and cancels the one that runs.
+func (x *Host) Cancel(id string, q meshjobs.Quality) Status {
+	if keys, ok := x.builds(id, q); ok && x.jobs != nil {
+		for _, key := range keys {
+			x.jobs.Cancel(key)
+		}
+	}
+	return x.Status(id, q)
+}
+
+// Status is the state of the match's builds at quality q.
+func (x *Host) Status(id string, q meshjobs.Quality) Status {
+	keys, ok := x.builds(id, q)
+	if !ok {
+		if err, refused := x.refused.Load(id); refused {
+			return Status{State: StateFailed, Error: err.(error).Error(), Err: ErrMapUnknown}
+		}
+		return Status{State: StateAbsent, Error: "match not registered"}
+	}
+	var snaps []meshjobs.Snapshot
+	for _, key := range keys {
+		if x.jobs != nil {
+			snaps = append(snaps, x.jobs.Snapshot(key))
+			continue
+		}
+		state := meshjobs.StateAbsent
+		if jobModuleReady(x.h.root, key) {
+			state = meshjobs.StateReady
+		}
+		snaps = append(snaps, meshjobs.Snapshot{ModuleKey: key, State: state})
+	}
+	return aggregateStatus(snaps, x.jobs == nil)
+}
+
+// aggregateStatus folds the builds of one match into one status: building or queued while any
+// is, else failed, else outdated, else absent (unavailable with no runner), ready only when
+// every build is.
+func aggregateStatus(snaps []meshjobs.Snapshot, noRunner bool) Status {
+	has := map[meshjobs.State]bool{}
+	var progress float64
+	var failure string
+	for _, s := range snaps {
+		has[s.State] = true
+		if s.State == meshjobs.StateReady {
+			progress++
+		} else {
+			progress += s.Progress
+		}
+		if s.State == meshjobs.StateFailed && failure == "" {
+			failure = s.Error
+		}
+	}
+	out := Status{Progress: progress / float64(len(snaps))}
+	switch {
+	case has[meshjobs.StateBuilding]:
+		out.State = StateBuilding
+	case has[meshjobs.StateQueued]:
+		out.State = StateQueued
+	case has[meshjobs.StateFailed]:
+		out.State, out.Error = StateFailed, failure
+	case has[meshjobs.StateOutdated]:
+		out.State = StateOutdated
+	case has[meshjobs.StateAbsent] || has[meshjobs.StateCancelled]:
+		out.State = StateAbsent
+		if noRunner {
+			out.State = StateUnavailable
+		}
+	default:
+		out.State = StateReady
+	}
+	return out
+}
+
+// PrepareLibraries queues the one-time libraries the scene reads, those not already built. It
+// never blocks and does nothing without a game.
+func (x *Host) PrepareLibraries() {
+	if x.jobs == nil {
+		slog.Info("host: no game root, libraries not prepared")
+		return
+	}
+	root := x.h.root
+	runServeStartup(x.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, x.game, func() { x.h.startCoatingsSetup() })
+}
+
+// Close stops the build queue, giving a running build grace to stop, and lets another Host be
+// opened. A second Close of the same Host does nothing.
+func (x *Host) Close(grace time.Duration) {
+	if !x.closed.CompareAndSwap(false, true) {
+		return
+	}
+	if x.jobs != nil {
+		x.jobs.Stop(grace)
+	}
+	hostOpen.Store(false)
+}
+
+// nameplateSource reads the nameplate themes through the host's client, like the app's own
+// (newServerHandlers); without a client every read fails and the route answers its error.
+func (x *Host) nameplateSource() *nameplateSource {
+	s := newNameplateSource(func(ctx context.Context, rel string) ([]byte, error) {
+		if x.client == nil {
+			return nil, errors.New("no client")
+		}
+		api, err := x.client(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return api.GameCMSFile(ctx, rel)
+	})
+	s.drawer = &lazyEmblemDrawer{}
+	return s
+}

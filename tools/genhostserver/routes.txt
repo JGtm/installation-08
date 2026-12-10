@@ -1,0 +1,110 @@
+# Which routes of the app's mux (cmd/infinite-theater-3d/remote_routes.go, buildMux) a host serves.
+# One line per route: "allow <pattern>" or "deny <pattern>". The generator refuses a route of the
+# app that is on neither list (a new route of the contributor must be decided at the merge that
+# brings it) and an allowed route the app no longer has.
+#
+# allow = read by the scene embedded in a host page. Lines marked "(to confirm)" are routes the
+# scene of the 0.2 line reads that the old host did not serve; confirm them against the page's
+# reads when the host's page is wired.
+
+allow GET /api/matches/{id}/mesh.glb
+allow GET /api/matches/{id}/mesh/state
+allow POST /api/matches/{id}/mesh/build
+allow POST /api/matches/{id}/mesh/cancel
+allow GET /api/matches/{id}/mesh/bvh
+allow PUT /api/matches/{id}/mesh/bvh
+allow GET /api/matches/{id}/variant.glb
+allow GET /api/matches/{id}/variant/state
+allow POST /api/matches/{id}/variant/build
+allow GET /api/matches/{id}/variant/bvh
+allow PUT /api/matches/{id}/variant/bvh
+allow POST /api/bundle
+allow GET /api/weapons
+allow GET /api/weapons/{file}
+allow GET /api/first-person/index.json
+allow GET /api/first-person/bras.json
+allow GET /api/first-person/{file}
+allow GET /api/spartan-pieces/{file}
+allow GET /api/matches/{id}/spartans
+allow GET /api/matches/{id}/callouts
+allow GET /api/spartan/poses/{id}
+allow GET /api/matches/{id}/ambience.json
+allow GET /api/matches/{id}/ambience/{file}
+allow GET /static/weapons-assets/halo_infinite/hud/{file}
+allow GET /static/sounds/halo_infinite/{file}
+allow GET /api/coatings/status
+allow POST /api/client-log
+# (to confirm) new in the 0.2 line
+allow POST /api/matches/{id}/variant/cancel
+allow GET /api/matches/{id}/mesh/fx/{file}
+allow GET /api/matches/{id}/ambience.ogg
+allow GET /api/matches/{id}/nameplates
+allow GET /api/nameplates/{theme}/{palette}/card
+allow GET /api/nameplates/{theme}/{palette}/emblem
+allow GET /api/spartan/poses
+allow GET /static/weapons-assets/halo_infinite/jeu/{file}
+allow GET /static/ranks/halo_infinite/{file}
+allow GET /api/backdrop/home
+allow GET /api/display-lut/hdr-output
+allow GET /api/halo-settings
+
+# The app's own screens and services: the host has its own.
+deny GET /api/auth/state
+deny POST /api/auth/login
+deny POST /api/auth/logout
+deny GET /api/remote/matches
+deny GET /api/remote/scores
+deny POST /api/matches/{id}/fetch
+deny GET /api/matches/{id}/fetch/state
+deny POST /api/films/import
+deny POST /api/matches/{id}/film/export
+deny GET /api/health
+deny GET /api/setup/state
+deny POST /api/setup/retry
+deny POST /api/setup/client-step
+deny POST /api/load-reports/start
+deny POST /api/load-reports
+deny GET /api/load-reports
+deny GET /api/load-reports/{id}
+deny GET /api/diagnostics
+deny PUT /api/diagnostics
+deny GET /api/system
+deny POST /api/freezes/watch
+deny POST /api/freezes
+deny GET /api/freezes
+deny GET /api/freezes/{id}
+deny GET /api/coatings/setup/state
+deny POST /api/coatings/setup
+deny GET /api/matches
+deny GET /api/match-store
+deny POST /api/match-store/retry
+deny POST /api/match-store/pick
+deny POST /api/match-store/use
+deny POST /api/match-store/move
+deny POST /api/match-store/move/cancel
+deny POST /api/match-store/restart
+deny POST /api/match-store/remove-originals
+deny GET /api/matches/{id}/replay
+deny GET /api/matches/{id}/context
+deny GET /api/matches/{id}/ledger
+deny GET /api/matches/{id}/camera-scripts
+deny GET /api/matches/{id}/camera-scripts/{name}
+deny PUT /api/matches/{id}/camera-scripts/{name}
+deny DELETE /api/matches/{id}/camera-scripts/{name}
+deny GET /api/matches/{id}/exports/{name}
+deny PUT /api/matches/{id}/exports/{name}
+deny GET /api/matches/{id}/exports/{name}/camera
+deny PUT /api/matches/{id}/exports/{name}/camera
+deny GET /api/weapons/state
+deny POST /api/weapons/build
+deny GET /api/first-person/state
+deny POST /api/first-person/build
+deny GET /api/spartan-pieces/state
+deny POST /api/spartan-pieces/build
+deny GET /api/announcer/state
+deny POST /api/announcer/build
+deny GET /api/builds
+deny GET /api/update
+deny POST /api/update/check
+deny GET /api/update/self
+deny POST /api/update/self/apply
