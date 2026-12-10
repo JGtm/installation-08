@@ -27,12 +27,18 @@ import type { Mat, SpecPart } from '../model/reticleScreens'
 import { encodeLightRgb, rasterizeQuadsBest, type ShieldExtraLight } from './shieldLightPaint'
 
 /**
- * The quad's middle on the HUD canvas, in canvas units from the top. INFERRED: the screen's panel
- * is 3840 x 158 at margin_top -120 under the canvas's 120 padding (its top at the canvas's top,
- * SOLVED.md "HUD layout"), and the bar is taken as centered in it (158 / 2). Warped it lands at
- * 197 units, within 8 of where the old placement (fitted to the owner's capture) had it.
+ * The quad's middle on the HUD canvas, in canvas units from the top: the bar's group #cd9666b3 (880 x
+ * 64) where the screen's layout rule puts it (`shieldScreen.shieldGroupBox`, pinned by its test on the
+ * served screen): the panel #cca12790 at the canvas's 120 padding less its margin_top 120 (y 0), the
+ * row #5274dfaf at margin_top 80, the group at the row's top, so 80..144, middle 112. The empty-shield
+ * glow (#e9508852, laid out by the same rule at -122, `SHIELD_GLOW_TOP`) ends its notch at 64
+ * (`SHIELD_GLOW_NOTCH_BOTTOM`), so the bar hangs 16 units under the notch's edge, inside it, and the
+ * health row #7d136844 (margin_top 94) is 14 below the bar's middle (`HEALTH_BELOW_BAR_CENTER`).
+ * INFERRED: the row's and the group's `prop_position_y` (42, -120) take no part in the layout (the
+ * exe's layout rule reads none; with them the bar would sit at 2, above the glow, where no capture
+ * shows it). Was 79 (the panel's middle, an inference): the bar's top at 47, 17 units up into the glow.
  */
-export const SHIELD_SCREEN_CENTER_Y = 79
+export const SHIELD_SCREEN_CENTER_Y = 112
 /** The quad's top-left on the HUD canvas. */
 export const SHIELD_SCREEN_X = 1920 - SHIELD_QUAD_W / 2
 export const SHIELD_SCREEN_Y = SHIELD_SCREEN_CENTER_Y - SHIELD_QUAD_H / 2

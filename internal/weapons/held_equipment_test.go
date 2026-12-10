@@ -30,7 +30,11 @@ func TestHeldFromSofa(t *testing.T) {
 	}{
 		{sofaAttach{parent: id("l_lower_arm")}, HeldEquipment{Carried: "l_lower_arm", Use: "l_lower_arm"}, true},
 		{sofaAttach{parent: id("knockback_attach")}, HeldEquipment{Carried: "knockback_attach", Use: "knockback_attach"}, true},
-		{sofaAttach{parent: id("backpack"), secondary: id("left_grip")}, HeldEquipment{Carried: "backpack", Use: "left_grip"}, true},
+		// The Threat Sensor (sofa a0ed8dfc): on left_grip, no secondary, shown by its animation
+		// (visibility 1): used there, never carried there.
+		{sofaAttach{parent: id("left_grip"), visibility: sofaVisibleByAnimation}, HeldEquipment{Use: "left_grip"}, true},
+		// Visible by default (2) or always (0): stays, carried and used alike.
+		{sofaAttach{parent: id("left_grip"), visibility: 2}, HeldEquipment{Carried: "left_grip", Use: "left_grip"}, true},		{sofaAttach{parent: id("backpack"), secondary: id("left_grip")}, HeldEquipment{Carried: "backpack", Use: "left_grip"}, true},
 		{sofaAttach{parent: id("equipment"), secondary: 0x12345678}, HeldEquipment{Carried: "equipment"}, true},
 		{sofaAttach{parent: 0x12345678}, HeldEquipment{}, false},
 		{sofaAttach{}, HeldEquipment{}, false},

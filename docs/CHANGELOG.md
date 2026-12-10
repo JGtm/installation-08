@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.2.8
+
+First person sounds and feels like the game's own:
+
+- Your own footsteps, reloads, sword and hammer swings, Threat Sensor and melee kills play the
+  game's first-person sounds at the game's levels. They played the sounds meant for other
+  players, which were several times louder (footsteps about 14 dB, armor rustle on reload about
+  18 dB).
+- Other players' footsteps play only the layers the game lets through, and walking down stairs or
+  a slope no longer reads as a fall with a landing sound at the bottom.
+- Your own shots no longer play the far-away echo tail the game plays only for other players'
+  shots. This was the doubled, phasing sound on the Bandit and other single-shot weapons.
+- The melee kill sound plays only for your own melee kills, once. It played for every player's
+  melee kill, from anywhere on the map, and twice for your own.
+- The Shock Rifle sounds once per trigger pull, the Needler's per-shot sound no longer draws its
+  long takes, a Needler shot the film records twice plays once, and automatic weapons fire at
+  their own even rhythm (the MA5K's rounds 50 ms apart instead of alternating 33 and 66).
+- The scope-in sound plays once; it often played twice.
+- Equipment used by other players plays the version meant for hearing someone else.
+
+HUD:
+
+- The shield bar sits in the notch of the visor's red low-shield frame, as one piece.
+- Scope parts draw at the game's sizes: the BR75's range numbers are small labels beside the
+  line instead of huge digits across it, and the Skewer, Commando, Bandit Evo and SPNKr sights
+  are corrected the same way.
+- Weapon icons in the bottom-right corner draw each weapon at its own size, the holstered weapon
+  at the game's scale and position, and the grenade and equipment boxes and icons at the game's
+  sizes. An empty equipment box is dark.
+- The small lines under the grenade box show which grenade slot is selected and whether the
+  other slot holds grenades.
+
+Fixes:
+
+- The Threat Sensor no longer sits in your left hand; it shows only while you deploy it.
+- A stray weapon no longer appears in front of the camera on a film's last frame.
+
 ## 0.2.7
 
 - Footsteps play when a foot lands on screen. They used to run on their own beat, out of step

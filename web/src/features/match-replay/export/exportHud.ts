@@ -11,7 +11,7 @@ import { paintWarpedCpu } from '../ui/hudWarpPaint'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { ReplayLocale } from '../i18n/i18n'
 import { paintMedalFeed } from './exportMedalFeed'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y } from '../model/hud3d_logic'
+import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { glyphFillUrl } from '../model/glyphFill'
 import { FEED_PLATE_GRAY_LINEAR, feedPlateAlpha, feedPlateShown } from '../model/feedBackground'
@@ -26,6 +26,7 @@ import { SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER } from '../ui/shieldBarGeomet
 import type { ReplayKill } from '../model/killFeedLogic'
 import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, weaponFullIcon, weaponLineIcon } from '../model/weaponFullIcon'
+import { hudGlyphCrops, hudGlyphFile, slotGlyphFit, type GlyphCrop } from '../model/slotGlyphFit'
 import { compositeSlotBackdrop } from '../ui/slotBackdropPaint'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
 import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex } from '../model/damageTypeGlyph'
@@ -177,7 +178,20 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   // The score bar's objective icons (CTF flags, zone letters): the bar's own style and images,
   // decoded before the first frame, for a film with flags or zones only.
   const objectivesReady = (doc.flagCarries?.length ?? 0) > 0 || (doc.zoneStates?.length ?? 0) > 0 ? prepareScoreObjectives() : Promise.resolve(false)
-  const [, scoreObjectives] = await Promise.all([fontsReady, objectivesReady, ...[...urls].map((url) => new Promise<void>((resolve) => {
+  // The slot glyphs' crops in their atlas images (`slotGlyphFit`), read before the first frame.
+  const glyphCrops = new Map<string, GlyphCrop>()
+  const glyphDirs = new Set<string>()
+  for (const label of [...Object.values(doc.grenadeLabels ?? {}), ...Object.values(doc.abilityLabels ?? {})]) {
+    const at = label.img ? hudGlyphFile(label.img) : null
+    if (at) glyphDirs.add(at.dir)
+  }
+  const cropsReady = Promise.all([...glyphDirs].map((dir) => hudGlyphCrops(dir).then((m) => { for (const [file, c] of m) glyphCrops.set(`${dir}${file}`, c) })))
+  const glyphPlace = (url: string | undefined, box: readonly [number, number]) => {
+    const at = url ? hudGlyphFile(url) : null
+    const c = at ? glyphCrops.get(`${at.dir}${at.file}`) : undefined
+    return c ? slotGlyphFit(c, box) : null
+  }
+  const [, scoreObjectives] = await Promise.all([fontsReady, objectivesReady, cropsReady, ...[...urls].map((url) => new Promise<void>((resolve) => {
     const img = new Image()
     img.onload = () => { images.set(url, img); resolve() }
     img.onerror = () => resolve()
@@ -187,6 +201,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   let alertArt: ShieldAlertArt | null = null
   const alertArtNow = () => (alertArt ??= alertArtOf(images.get(SHIELD_GLOW_URL), images.get(SHIELD_BURST_URL), images.get(HEALTH_BAR_URL)))
   const painted = new Map<string, HTMLCanvasElement>()
+  /** A loaded icon's natural pixel size (the served crop's), null when it did not load. */
+  const iconPx = (url: string): IconPx | null => { const img = images.get(url); return img && img.naturalWidth > 0 && img.naturalHeight > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null }
   function icon(ctx: CanvasRenderingContext2D, url: string | undefined, color: string, tinted: boolean, mirror: boolean, x: number, y: number, w: number, h: number): boolean {
     const img = url ? images.get(url) : undefined
     if (!img || !url) return false
@@ -439,15 +455,21 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         // The slot's backdrop, as the live HUD's: the slot screen's fill, dark center and bottom
         // light (`slotBackdrop.ts`), laid on the frame's pixels in linear light (the live HUD hands it
         // to the 3D view's HUD pass, which the export's frames do not run).
-        compositeSlotBackdrop(ctx, [{ x: right - boxWidth, y: cy - slotHeight / 2, w: boxWidth, h: slotHeight }], 1)
+        // A slot holding nothing is drawn in its state 0 (`SLOT_EMPTY_STATE`): dark, at 0.7.
+        const empty = !img && !text && num == null
+        compositeSlotBackdrop(ctx, [{ x: right - boxWidth, y: cy - slotHeight / 2, w: boxWidth, h: slotHeight, empty }], 1)
         // The slot screen's glyph and count set no drop shadow (bd9fbb75 #e6a7160c, #ed0a027e).
         ctx.save(); ctx.globalAlpha = alpha; ctx.textAlign = 'left'; ctx.shadowColor = 'transparent'
         const contentX = right - boxWidth / 2 - (labelWidth + gap + countWidth) / 2
         ctx.fillStyle = weaponInk
         // The glyph's body (`glyphFill`) under it, in the ink at `HUD_CORNER.slotIconFill`.
         const fill = img && hasIcon ? fills.get(img) : undefined
-        if (fill) { ctx.globalAlpha = alpha * HUD_CORNER.slotIconFill; icon(ctx, fill, weaponInk, true, false, contentX, cy - iconHeight / 2, width, iconHeight); ctx.globalAlpha = alpha }
-        if (!icon(ctx, img, weaponInk, tinted, false, contentX, cy - iconHeight / 2, width, iconHeight) && text) ctx.fillText(text, contentX, cy)
+        // The glyph where the game's fitted atlas image puts it (`slotGlyphFit`), else the whole box.
+        const place = glyphPlace(img, [width, iconHeight])
+        const gx = place ? contentX + width / 2 + place.dx - place.w / 2 : contentX, gy = place ? cy + place.dy - place.h / 2 : cy - iconHeight / 2
+        const gw = place ? place.w : width, gh = place ? place.h : iconHeight
+        if (fill) { ctx.globalAlpha = alpha * HUD_CORNER.slotIconFill; icon(ctx, fill, weaponInk, true, false, gx, gy, gw, gh); ctx.globalAlpha = alpha }
+        if (!icon(ctx, img, weaponInk, tinted, false, gx, gy, gw, gh) && text) ctx.fillText(text, contentX, cy)
         // The count sits above the slot's middle (`HUD_CORNER.countLift`).
         ctx.fillText(count, contentX + labelWidth + gap, cy - size * HUD_CORNER.countLift)
         ctx.restore()
@@ -463,25 +485,54 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         left = box(left, slotY, '', undefined, false, null, 1, HUD_CORNER.equipmentSlotWidth, HUD_CORNER.equipmentIcon)
       }
       // The one grenade box the game draws at a time (`ath.grenade`); with none carried, the
-      // slot stays empty (no icon, no 0).
+      // slot stays empty (no icon, no 0). It overlaps the equipment slot by the abilities row's
+      // gutter (-20 units, `HUD_CORNER.slotGutter`), as the live HUD's row does.
       const grenadeLabel = doc.grenadeLabels?.[ath.grenade.rank]
+      const grenadeRight = left - size * HUD_CORNER.slotGutter
       left = ath.grenade.count > 0
-        ? box(left, slotY, ath.grenade.name, grenadeLabel?.img, !!grenadeLabel?.tinted, ath.grenade.count, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
-        : box(left, slotY, '', undefined, false, null, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
+        ? box(grenadeRight, slotY, ath.grenade.name, grenadeLabel?.img, !!grenadeLabel?.tinted, ath.grenade.count, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
+        : box(grenadeRight, slotY, '', undefined, false, null, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
+      // The slot markers under the grenade box (`GRENADE_MARKER`), as the live HUD's
+      // `GrenadeMarkers3d`: one bar per type carried, the shown type's bright, over a dark outline.
+      const markers = ath.grenade.markers ?? []
+      if (markers.length > 0) {
+        const m = GRENADE_MARKER, k = ABILITY_SLOT.scale, em = (u: number) => size * cornerEm(u * k)
+        const mw = em(m.width * m.shape), mh = em(m.height * m.shape), pitch = em(m.pitch), o = em(m.outline)
+        const top = slotY + slotHeight / 2 + em(m.top) + em(m.height * (1 - m.shape)) / 2, x0 = (left + grenadeRight) / 2 - (pitch * markers.length) / 2
+        ctx.save(); ctx.shadowColor = 'transparent'
+        markers.forEach((mk, i) => {
+          const x = x0 + i * pitch + (pitch - mw) / 2
+          ctx.globalAlpha = m.outlineOpacity; ctx.strokeStyle = '#000'; ctx.lineWidth = o
+          ctx.beginPath(); ctx.roundRect(x - o / 2, top - o / 2, mw + o, mh + o, mh / 2 + o / 2); ctx.stroke()
+          const look = mk.selected ? m.selected : m.other
+          ctx.globalAlpha = look.opacity; ctx.fillStyle = weaponInk; ctx.filter = look.tint < 1 ? `brightness(${look.tint})` : 'none'
+          ctx.beginPath(); ctx.roundRect(x, top, mw, mh, mh / 2); ctx.fill()
+          ctx.filter = 'none'
+        })
+        ctx.restore()
+      }
       // Each slot's frame is its screen's (#a41cfe10), drawn with its backdrop in `box`.
-      left -=size * HUD_CORNER.awayGap
       // The away weapon: dimmed, its solid silhouette (the game's away slot draws the filled shape,
-      // not the in-hand icon's line art: Halopedia HINF-OSHUD.png and HINF-LaunchSiteMangler.png).
+      // not the in-hand icon's line art: Halopedia HINF-OSHUD.png and HINF-LaunchSiteMangler.png),
+      // at 0.6 of the in-hand box, its right edge the weapon slot's offset from the corner's right
+      // edge (`awayWeaponLayout`), as the live HUD lays it.
       const awayIcon = ath.away?.label?.img ? weaponFullIcon(ath.away.label.img) : null
       if (awayIcon) {
-        const awayWidth = size * HUD_CORNER.awayIcon[0], awayHeight = size * HUD_CORNER.awayIcon[1]
+        // An atlas icon at its own size (`weaponArtSize`, the away scale), else fitted to the box.
+        const awayArt = (awayIcon.mirrored ? weaponArtSize(iconPx(awayIcon.url), WEAPON_SLOT_ICON.awayScale) : null) ?? HUD_CORNER.awayIcon
+        const awayWidth = size * awayArt[0], awayHeight = size * awayArt[1]
+        const awayRight = right - size * HUD_CORNER.awayRight
         ctx.save(); ctx.textAlign = 'right' // drawn solid, as the game's tour shows it (2026-12-03)
-        if (!icon(ctx, awayIcon.url, weaponInk, !!ath.away?.label?.tinted, !awayIcon.mirrored, left - awayWidth, slotY - awayHeight / 2, awayWidth, awayHeight)) ctx.fillText(catalogText(ath.away?.label, locale) ?? '', left, slotY)
+        if (!icon(ctx, awayIcon.url, weaponInk, !!ath.away?.label?.tinted, !awayIcon.mirrored, awayRight - awayWidth, slotY - awayHeight / 2, awayWidth, awayHeight)) ctx.fillText(catalogText(ath.away?.label, locale) ?? '', awayRight, slotY)
         ctx.restore()
       }
       const rowY = rows.ammoCenter
       const weapon = ath.label?.img ? weaponLineIcon(ath.label.img) : null
-      const iconWidth = size * HUD_CORNER.weaponIcon[0], iconHeight = size * HUD_CORNER.weaponIcon[1]
+      // The box holds the row's place (the ammo sits left of it); an atlas icon draws at its own
+      // size (`weaponArtSize`, the in-hand scale), right-aligned and centered on the row, as live.
+      const iconWidth = size * HUD_CORNER.weaponIcon[0]
+      const art = (weapon?.mirrored ? weaponArtSize(iconPx(weapon.url), WEAPON_SLOT_ICON.activeScale) : null) ?? HUD_CORNER.weaponIcon
+      const artWidth = size * art[0], iconHeight = size * art[1]
       // The in-hand icon: its fill and body (`weaponLineIcon`), then its line art in the same box, in
       // the weapon slot screen's inks (f79ae875: fill #f15a5ec0 0.29 grey, body #dd409a3e 0.831 grey,
       // line art #5ecff193 white; no tint above them), with no shadow.
@@ -489,15 +540,15 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       // The whole shape under the body (#f15a5ec0: 0.29 grey at 0.3).
       if (weapon?.fill) {
         ctx.save(); ctx.globalAlpha *= HUD_ICON_FILL_OPACITY
-        icon(ctx, weapon.fill, WEAPON_FILL_INK, !!ath.label?.tinted, !weapon.mirrored, right - iconWidth, rowY - iconHeight / 2, iconWidth, iconHeight)
+        icon(ctx, weapon.fill, WEAPON_FILL_INK, !!ath.label?.tinted, !weapon.mirrored, right - artWidth, rowY - iconHeight / 2, artWidth, iconHeight)
         ctx.restore()
       }
       if (weapon?.body) {
         ctx.save(); ctx.globalAlpha *= HUD_ICON_BODY_OPACITY
-        icon(ctx, weapon.body, WEAPON_BODY_INK, !!ath.label?.tinted, !weapon.mirrored, right - iconWidth, rowY - iconHeight / 2, iconWidth, iconHeight)
+        icon(ctx, weapon.body, WEAPON_BODY_INK, !!ath.label?.tinted, !weapon.mirrored, right - artWidth, rowY - iconHeight / 2, artWidth, iconHeight)
         ctx.restore()
       }
-      const hasWeapon = weapon && icon(ctx, weapon.url, resolveToken('replay-hud-weapon'), !!ath.label?.tinted, !weapon.mirrored, right - iconWidth, rowY - iconHeight / 2, iconWidth, iconHeight)
+      const hasWeapon = weapon && icon(ctx, weapon.url, resolveToken('replay-hud-weapon'), !!ath.label?.tinted, !weapon.mirrored, right - artWidth, rowY - iconHeight / 2, artWidth, iconHeight)
       ctx.restore()
       ctx.textAlign = 'right'
       // "mag | reserve": both white, the magazine count left of the reserve and larger, the game's thin

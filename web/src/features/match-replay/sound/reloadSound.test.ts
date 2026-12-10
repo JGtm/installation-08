@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReplayDocument } from '@/lib/api/types'
 
 import { testReplayDoc } from '../test/testDoc'
-import type { ReloadLibrary } from './reloadManifest'
+import type { ReloadLibrary, StagedLibrary } from './reloadManifest'
 import { firstAt, reloadSoundEvents } from './reloadSound'
 
 const FPS = 30
@@ -74,6 +74,30 @@ describe('reloadSoundEvents', () => {
     const events = reloadSoundEvents(doc({ actions: [reload(30)] }), LIBRARY, 'A')
     expect(events.length).toBeGreaterThan(0)
     expect(events.every((e) => e.at === undefined)).toBe(true)
+  })
+
+  it("the followed player hears the first-person rig's clip, the empty one on an empty magazine; the others the third-person clip", () => {
+    const fp = {
+      reloads: new Map([['2b1824d5', {
+        full: { durationMs: 2400, sounds: [{ atMs: 0, stems: ['reload_000000f1'], gainDb: -31 }, { atMs: 1800, stems: ['reload_000000f2'], gainDb: -36 }] },
+        empty: { durationMs: 2700, sounds: [{ atMs: 1567, stems: ['reload_000000e1'], gainDb: -21 }] },
+      }]]),
+    }
+    const own = reloadSoundEvents(doc({ actions: [reload(30)] }), LIBRARY, 'A', fp)
+    expect(own.map((e) => [Math.round(e.ms), e.stem, e.gainDb, e.at])).toEqual([[1000, 'reload_000000f1', -31, undefined], [2800, 'reload_000000f2', -36, undefined]])
+    const emptied = doc({ actions: [reload(30)], ammoReads: [{ t: 20, ms: ms(20), slot: 1, w: 0, mag: 0 }] as unknown as ReplayDocument['ammoReads'] })
+    expect(reloadSoundEvents(emptied, LIBRARY, 'A', fp).map((e) => e.stem)).toEqual(['reload_000000e1'])
+    // Another player (not followed) keeps the third-person clip, placed.
+    const other = reloadSoundEvents(doc({ actions: [reload(30)] }), LIBRARY, 'B', fp)
+    expect(other.map((e) => e.stem)).toEqual(['reload_0000000a', 'reload_0000000c', 'reload_0000000d'])
+    expect(other.every((e) => e.at !== undefined)).toBe(true)
+  })
+
+  it("a staged weapon's reload is the staged clips' alone for the followed player; without a first-person clip he keeps the third-person one", () => {
+    const staged = new Map([['2b1824d5', {}]]) as unknown as StagedLibrary
+    expect(reloadSoundEvents(doc({ actions: [reload(30)] }), LIBRARY, 'A', { staged })).toEqual([])
+    expect(reloadSoundEvents(doc({ actions: [reload(30)] }), LIBRARY, 'B', { staged })).toHaveLength(3)
+    expect(at(reloadSoundEvents(doc({ actions: [reload(30)] }), LIBRARY, 'A', { reloads: new Map() }))).toEqual([1000, 1600, 2400])
   })
 
   it('the same action written twice at one instant (an equipment use, a melee, a slide) is no reload', () => {

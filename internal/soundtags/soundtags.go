@@ -77,6 +77,18 @@ func FirstPersonEvent(t *announcer.Tag) (event, bank uint32, ok bool) {
 	return eventAt(t, FirstPersonEventOff, FirstPersonBankOff)
 }
 
+// FirstPersonEventID returns a one-shot sound tag's "SFX Player Event Name" (+0x18) as stored,
+// whether or not the tag names a bank of its own for it (+0x48): a tag without that bank defines
+// the player event in its main bank (the BR75's tails: player event e33301cc in bank 405b8c4f,
+// `libtool sound bad15ebd`). 0 when the field is absent or empty.
+func FirstPersonEventID(t *announcer.Tag) uint32 {
+	data := t.TagData()
+	if len(data) < FirstPersonEventOff+4 {
+		return 0
+	}
+	return binary.LittleEndian.Uint32(data[FirstPersonEventOff:])
+}
+
 // LoopEvent returns the third-person play event of a looping sound tag (`lsnd`) and the tag of
 // its bank; false when it has none.
 func LoopEvent(t *announcer.Tag) (event, bank uint32, ok bool) {

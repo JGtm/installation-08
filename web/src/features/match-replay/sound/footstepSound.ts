@@ -26,10 +26,11 @@ import { GAIT_WINDOW, lifeDistances } from '../scene3d/gait3d'
 import { lifePhases, motionStancesBySlot, NO_STANCES } from '../scene3d/lifePhase3d'
 import type { MotionStances, Span } from '../scene3d/clipSelect3d'
 import { buildTracks3d, type LifePoint } from '../scene3d/tracks3d'
-import { falloffOf, layersOf, type FootstepEntry, type FootstepManifest } from './footstepManifest'
+import { falloffOf, layerRtpcsOf, layersOf, type FootstepEntry, type FootstepManifest } from './footstepManifest'
 import { LOCOMOTION_CLIPS, plantFrames, type PhaseClock } from './footstepPhase'
 import { busPathDb } from './masterBus'
 import type { ReplaySoundEvent } from './replaySoundVariants'
+import { HEIGHT_ABOVE_LISTENER_ID, OCCLUSION_ID, rtpcVolumeGain, TEAM_ALLEGIANCE_ID } from './wwiseMath'
 
 /** The gaits a ground step takes on (`shuffle` is the crouch walk, the game's own action name). */
 export type FootstepGait = 'walk' | 'run' | 'sprint' | 'shuffle'
@@ -104,6 +105,16 @@ const LAND_HARD = 1.8
 //    23): the default run's three world layers near -12.6, -6 and -3.6 dB, its one first-person
 //    layer near -15.7 dB, each plus the -5 dB bus path. --
 export const FOOTSTEP_GAIN_DB = -3
+
+// -- WHICH WORLD LAYERS SOUND (manifest 27). A step's world event layers are gated by RTPC volume
+//    curves on their chains (CONFIRMED, `libtool sound a25b3e34 -tree`, `-who-plays -props`): the
+//    default run's 13ffa253 is silent at team_allegiance > 0.5, 31f5c330 at Occlusion >= 5, 283ac05e
+//    at Occlusion 0 and at |height_above_listener| >= 1. The viewer gives each gate what it knows:
+//    team_allegiance its game default 1 (no setter found; INFERRED 0 friendly, 1 enemy), Occlusion its
+//    default 0 (the viewer computes no occlusion), and height_above_listener the step's height minus
+//    the listener's at play time (`eventVoices.listenerHeightGain`). Every other curve is skipped. So
+//    the default run plays 31f5c330 alone, where all three layers played before. --
+export const STEP_GATE_VALUES: Readonly<Record<string, number>> = { [TEAM_ALLEGIANCE_ID]: 1, [OCCLUSION_ID]: 0 }
 
 /**
  * gaitOf — the gait at a frame, decided as the viewer picks the body's locomotion clip
@@ -324,17 +335,28 @@ export function footstepReplayEvents(
   for (const e of events) {
     const own = followed !== null && e.xuid === followed
     // The followed player's own slide plays the game's first-person event where it was extracted.
-    const layers = (own ? layersOf(firstPersonEntryFor(manifest, surface, e.kind, e.action)) : null) ?? layersOf(entryFor(manifest, surface, e.kind, e.action))
+    const fp = own ? firstPersonEntryFor(manifest, surface, e.kind, e.action) : undefined
+    const firstPerson = fp !== undefined && layersOf(fp) !== null
+    const entry = firstPerson ? fp : entryFor(manifest, surface, e.kind, e.action)
+    const layers = layersOf(entry)
     if (!layers) continue
+    // The world event's gates (manifest 27); the first-person event plays as before.
+    const gates = firstPerson ? [] : layerRtpcsOf(entry)
     layers.forEach((takes, i) => {
+      const curves = gates[i] ?? null
+      const gate = rtpcVolumeGain(curves, STEP_GATE_VALUES)
+      if (gate <= 0) return
       const take = pickTake(e, i, takes)
       // Each take starts when the game starts it: its Play action's delay plus its own.
-      const ev: ReplaySoundEvent = { ms: e.timeMs + take.startMs, stem: take.stem, gainDb: (take.gainDb ?? FOOTSTEP_GAIN_DB) + busPathDb(take.busDb), footstep: true, ...(take.bus ? { bus: take.bus } : {}) }
+      const gateDb = gate === 1 ? 0 : 20 * Math.log10(gate)
+      const ev: ReplaySoundEvent = { ms: e.timeMs + take.startMs, stem: take.stem, gainDb: (take.gainDb ?? FOOTSTEP_GAIN_DB) + busPathDb(take.busDb) + gateDb, footstep: true, ...(take.bus ? { bus: take.bus } : {}) }
       if (take.reverbDb !== undefined) ev.reverbDb = take.reverbDb
       if (!own) {
         ev.at = e.position
         const falloff = falloffOf(manifest, take)
         if (falloff) ev.falloff = falloff
+        const heightGate = curves?.filter((c) => c.rtpcId === HEIGHT_ABOVE_LISTENER_ID)
+        if (heightGate && heightGate.length > 0) ev.heightGate = heightGate
       }
       out.push(ev)
     })

@@ -29,6 +29,29 @@ func TestClipRankResolvesByActionThroughTheModeTree(t *testing.T) {
 	}
 }
 
+// The first-person reload is the action's entry in mode "any" when the rig has one, whatever comes
+// first in the tree; without one, ClipRank's first entry.
+func TestAnyModeRankPrefersModeAny(t *testing.T) {
+	anyID, armed := himap.NomAnimation("any"), himap.NomAnimation("armored")
+	full := himap.NomAnimation("reload_full")
+	g := &himap.GrapheAnimation{
+		Entrees: []himap.EntreeMode{
+			{Etiquettes: [himap.NiveauxModes]uint32{armed, anyID, anyID, anyID, full}, Graphe: -1, Animation: 4},
+			{Etiquettes: [himap.NiveauxModes]uint32{anyID, anyID, anyID, anyID, full}, Graphe: -1, Animation: 7},
+			{Etiquettes: [himap.NiveauxModes]uint32{armed, anyID, anyID, anyID, himap.NomAnimation("reload_empty")}, Graphe: -1, Animation: 9},
+		},
+	}
+	if rang, parent, ok := anyModeRank(g, "reload_full"); !ok || parent != 0 || rang != 7 {
+		t.Fatalf("reload_full: got (%d, parent %d, %v), want (7, 0, true)", rang, parent, ok)
+	}
+	if rang, _, ok := anyModeRank(g, "reload_empty"); !ok || rang != 9 {
+		t.Fatalf("reload_empty without a mode-any entry: got (%d, %v), want (9, true)", rang, ok)
+	}
+	if _, _, ok := anyModeRank(g, "reload_1"); ok {
+		t.Fatal("a clip the rig does not name resolved")
+	}
+}
+
 func TestClipRankFollowsAnInheritedGraph(t *testing.T) {
 	anyID := himap.NomAnimation("any")
 	g := &himap.GrapheAnimation{

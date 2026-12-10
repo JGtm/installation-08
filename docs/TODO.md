@@ -34,6 +34,23 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
+- Zoom ledger (feat/ledger-zooms, 2026-12-09): the ledger's span weapon comes from the life's shots, not `weaponInHand` (32 of 251 spans on 05dfe4e9 have no type): a Go port of the hand would name them all.
+
+- Threat Sensor only in the hand during its use (fix/held-sensor-sentinel, 2026-12-09): held_equipment reads the sofa attached object's visibility behavior (+0xa9); the sensor (sofa a0ed8dfc, 1 = shown by its animation) is now carried on the backpack (its carried eqip's marker) and drawn at left_grip only during its use clip; weapons index schema 119 (one rebuild); NOT SEEN. The backpack look is INFERRED: the sofa's second attached object (bloc 6193bc83 on bf1cdc66, unnamed marker) is not read.
+- End-of-film world weapons (fix/end-own-weapon, 2026-12-09): the 3D layer no longer draws a ground weapon first published on the film's last frame (`pickups3d.leavesHandAfterFilm`; Recharge 205e48d5 frame 14341 of 14342 put TasteThePainbow's Bandit lying at the camera); seen clean in the app 2026-12-09. The decoder still publishes them (5 on that film: `spawned`/`dropped`, end `open`, flight from 14342): settle in `film-decoder` whether a weapon still held at the last keyframe should be a ground item at all.
+
+- Sight quads at their bitmap's size (fix/scope-stretch, 2026-12-09): `prop_scale_to_bounds` 0 quads in the sight and hip screens now draw at the bitmap's own size (BR75 range numbers 32 x 160 were drawn 800 x 800); NOT SEEN. The same rule resizes the Commando sight's housings #1b5b20fe/#a3f89e01 (410 x 722 to 820 x 1444), the Skewer sight's three 1892 x 1144 quads (to 212 x 520, 408 x 928, 214 x 512), the BR75 side posts, the Bandit Evo sight's #593a7486 (30 x 240 to 28 x 224) and the SPNKr hip screen's #0264833a/#533a7976 (22 x 22 to 20 x 12). Seen 2026-12-09: BR75 numbers (Jordan) and Skewer match the game; Commando housing ~1.4x too wide vs commando-scoped-game.jpg (fix/commando-sight); Bandit Evo and SPNKr not compared.
+- Sight quads at their bitmap's size (fix/scope-stretch, 2026-12-09): `prop_scale_to_bounds` 0 quads in the sight and hip screens now draw at the bitmap's own size (BR75 range numbers 32 x 160 were drawn 800 x 800); NOT SEEN. The same rule resizes the Commando sight's housings #1b5b20fe/#a3f89e01 (410 x 722 to 820 x 1444), the Skewer sight's three 1892 x 1144 quads (to 212 x 520, 408 x 928, 214 x 512), the BR75 side posts, the Bandit Evo sight's #593a7486 (30 x 240 to 28 x 224) and the SPNKr hip screen's #0264833a/#533a7976 (22 x 22 to 20 x 12): each wants a side-by-side. BR75 numbers and Skewer seen right (2026-12-09).
+- Commando sight MAG/AMMO labels too far out (fix/commando-sight, 2026-12-09): the four text widgets (#40da362a, #c64078c0, #5657df80, #4f76b026, `cusc 0cebbdc9`) set no width; drawn at width 0 their edges sit 660 units out (margins 1320, halved), the text widget's constructor (0x141526af0) keeps the base 240 x 160 and leaves resize-to-text off, so they now end 540 out (x 278 / 522 on an 800 x 450 frame), NOT SEEN; the game shows about 405 (x 309 / 489). OPEN: the remaining ~135 units; nothing traced so far (text-box alignment, offsets) moves them there. The same default moves the 1.4x sight's (148ef8dc) unsized texts 120 inward too. The housing (820 x 1444) and the c34f2c93 plates already match the game within about 4 %.
+- Shield bar in the visor notch (fix/shield-visor-align, 2026-12-09): the bar now sits where the screen's layout puts group #cd9666b3 (canvas 80..144, middle 112, was 79), 16 units under the glow notch's edge (64); NOT SEEN. Look at a shield break against 173-style game frames (bar inside the notch, a thin dark band between the red and the outline).
+- Away weapon icon (fix/secondary-weapon-icon, 2026-12-09): now 0.6 of the in-hand box (slot f79ae875 icon box #71692ff2 scale 0.48 away vs 0.8 in hand) with its right edge 300 units (3.76 em) left of the corner's right edge (away offset_x -300); NOT SEEN. Both slots now draw each atlas icon at its own size (`weaponArtSize`: crop px x 0.8 or 0.48 Res4k units, the served PNG's natural size; Sidekick 136 x 106 against BR75 329 x 111); NOT SEEN. The units-per-em it converts with (79.8, from the ability slot's height) is INFERRED: the slot widths give 72.
+- Weapon corner layout from data (fix/secondary-weapon-icon, 2026-12-09): slot boxes (135 x 84.6 units), the -20 gutter and the grenade/equipment icon boxes (75 / 90 at 0.9) now come from 26dfe4da / bd9fbb75; NOT SEEN. Still measured (INFERRED), because the CUI layout solver (margins inside centered and stacked containers, `prop_position_*` against alignment) is not decoded: the corner's place (`HUD_CORNER_BOX` right 0.03, bottom 0.06, rowGap, ammo pads), the count's placement and lift (`countLift`, gap 0.15 em; data: count group margin_left 70, text 50 x 50 margin_bottom 27), the icon's offset in the slot (data: icon box margin_right 32), font sizes (`magEm`, `reserveEm`, `countEm`; data fonts 70, 35, 40) and `weaponGap`.
+- Slot glyph size (fix/secondary-weapon-icon, 2026-12-09): the slot icon quads fit the WHOLE atlas image (grenades 128 x 128, equipment 100 x 100) to 75 / 90 units, so the glyph draws at crop / image of the box (`slotGlyphFit`, crop boxes now in the HUD set's index.json; the set rebuilds once); NOT SEEN, and the new glyph heights need the rebuilt set to read. INFERRED: the sprite frame is the atlas image of LevelUp's pinned index.
+- Grenade slot markers (fix/secondary-weapon-icon, 2026-12-09): one bar per type carried under the grenade box (bd9fbb75 list @d2ecc0, item 30 x 4 bar, selected opacity 1.5 white / other 0.5 at 0.631), from the film's counts `g` and selector `gs`; NOT SEEN. Since the lead's look: each bar is the polygon inscribed in its 30 x 4 box (no `expandtobounds`: 21.2 x 2.8, gap 8.8), and an empty slot draws in its state 0 (root tint 0.255/0.29/0.333 at 0.7, under the other slot). INFERRED: the item pitch (no spacing read), the inscribed-polygon rule, state 0 = empty, and that the list's items are the carried types. Open: the slot icon and count ink (bd9fbb75 #e6a7160c lerps hud_wires toward its own tint at 0.35; ours draw the neutral HUD ink), and the count's place in the slot (still measured). BLOCKED: the two-box grenade popup shown on a pickup or switch (Jordan's frame 181): its CUI screen is not found (not 26dfe4da / af8a25b4 / bd9fbb75; the slot's `state` 3 plays only the #3a2fe736 flash), so no size, place or timing to draw it from.
+- Shield screen `prop_position_y` (row #5274dfaf 42, bar #cd9666b3 -120): INFERRED unused by the layout; trace its use in the exe widget update to settle it.
+- Shield fallback burst (`SHIELD_BURST_TOP_ABOVE_CENTER` 20, no-data path only): not re-derived for the new bar middle 112; the data puts the burst quad #a06468e2's top at 120 (8 below the bar's middle).
+- Served-screen tests already failing on main with RETICLE_SCREENS_JSON set (glow contour, track tint/opacity, fill cmask tint, shieldBarPixels middle column); shieldBarPixels.test.ts also fails to load without it (null part).
+
 - Pad glow starburst (fix/pad-glow-shape, 2026-12-09): the Forge pads (grenade dispenser, blue equipment pad, `effe` 1c491e84) no longer draw their lens flares (`PAD_FLARES`), as the weapon pad since 2026-12-06; NOT SEEN. The lens source is the pad's base; drawing it needs the pad's own model in the flare sight test.
 - Dispenser grenades near black since Nov 30: two candidates, 5c4c9036 (2026-12-02, probe and scene environment 1.5 to 1) and ac3ef76b (2026-12-05, copies moved from the source's materials under `scene.environment` to `copyPerProbe` + `BakedLight.apply` + the reflection at the dispenser); which one darkens them is not measured, nor whether the live envMapIntensity 1.5 comes from the probe volume's Intensity Scale.
 - Dispenser grenade resting effect `e633fce7` / `efge 7405a301` (Library livefire-look-audit.md 3): check the draw spawns on the 0.03 sphere surface (emitInsideShape 0), applies overallInstanceScale input 6 (1 to 5), intensity 50 and exposure override 0.5; not checked yet.
@@ -171,13 +188,41 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   `footstepDrift.research.test.ts`): every life's phase clock at the full rate. Move it off the
   main thread or share the body's phases if it shows as a freeze when the sound turns on.
 - Footstep live scheduling (latency, seek, rate change in the page's sound player) not audited.
-- Other players' steps play all three world layers of a step event; the game never does. Run
-  2ae5030d: 13ffa253 plays at team_allegiance <= 0.5, 31f5c330 and 283ac05e above it (both
-  STMG default 1); 283ac05e is silent at Occlusion 0, 31f5c330 at Occlusion >= 5 (`libtool sound
-  -who-plays -props`). At allegiance 1 and no occlusion only 31f5c330 (~-6 dB) plays, about 4.7 dB
-  under the three summed. BLOCKED on who sets team_allegiance per object (no exe akids name).
-- Descending stairs read as falls: `fallsOf` marks Recharge's Control stairs (205e48d5, 132.0-132.66 s
-  and 136.75-137.12 s) as air, so the steps stop and a `land` armor foley fires at the bottom.
+- Step world-layer gates (manifest 27) read team_allegiance at its default 1 and Occlusion at 0: who
+  sets team_allegiance per object is unknown (no exe akids name), and the viewer computes no occlusion.
+- First-person reload (fix/fp-reload-melee, reloads.json v12): the followed player's plain reload,
+  staged reload and sword/hammer swing play the first-person rig's clips from the player events;
+  not heard yet. Open: six weapons with a reload have no `reload_full`/`reload_empty` in their FP
+  rig and keep the 3P reload (0bf807fe, 1e180a74, 61ecbf82, 7ef26779, 851a37ac, 91e5dd74); the heat
+  weapons' vents still play the 3P world events for him; the swings' FP clips still exclude
+  8042fd3c and 42c713a2, which the rig posts for the player (8042fd3c -8 dB, player-only).
+- Overshield start/end (09eec642, 40d46c8f, bank sb_007_abl_overshield) have no world twin: neither
+  hashes to a `_player` name tried; the bank's mono events 07eba275 and e97750be are candidates (unnamed).
+- Weapon pickup sound BLOCKED: `weapon_pickup` (event 168832f6) is snd! 909f4b80's player event, a
+  landing foley; no weap field names a pickup sound (only "Ammo Pickup Sound"), the FP ready clip is the
+  likely real one (fp-sound-audit row 14). Nothing changed.
+- The melee damage's own desd (bipd melee jpt! -> desd "dealt lethal hit") is unread: the melee kill
+  confirm posts the BR75's lethal event 78a1363d (same global media 3a70f021) as a stand-in.
+- Held auto-fire tails (lsnd stai, MA40 e2b02758 -> bb352ae3) are not exported, so their player stop
+  event is unchecked.
+- Plain event stems (sensor_activate, the equipment `_world` twins) play at file level: their chain
+  totals (Threat Sensor world -12 dB, player +3 dB) are not applied (events.json plain entries carry no
+  gainDb; the chain levels are not established for the equipment twins).
+- Shot doubling: match 205e48d5 still has ONE same-shooter pair, a Bandit Evo at 283.07 s (slot 566,
+  f8577 o28 and f8578 o29, 34 ms apart, headings 190/193.8): two distinct film fire records (type 105,
+  own aim and position each, so not a decoder double), far under the Bandit Evo's 368 ms floor (Library
+  film-rpm.md; 0.6% of its film intervals sit under it). Kept by the zero-drop rule, both sound; whether
+  the game fired twice is unanswered (`shotDouble.research.test.ts` lists it). The Purging Shock Rifle (burst 5)
+  would sound twice per pull if it shares the `hinf_shock_rifle` key (WHOLE_BURST_RECORDINGS caps at 3).
+- Shared media across one shot's layers is the game's own data for the VK78 1P (`libtool sound 5749d94b
+  -tree`: nodes 206967ab in the once-per-start container 18a45de8 and 290bd37a in the loop pool 34514cf2
+  both play media 39689bac). Open: our VK78 1P layer 0 (18a45de8, 3 s takes, once per Start in the game)
+  posts on every shot; playing it once per firing episode needs the episode from the records, i.e. the
+  weapon's decoded fire period in the manifest (no such field yet), and the same holds for any looping
+  weapon's Start-once layer. The looping weapons' FIRST-PERSON release takes (the single-play step the
+  Stop event's break leads to: Needler 247cb1be, MA40/MA5K 20 takes of 0.3 to 0.9 s) are left out of the
+  per-shot pool since manifest 29 and not yet played at a release. Fuel Rod 3P (16f85c68/151ac623/
+  252755f7 shared across layers) not checked.
 
 ## After migration (owner's queue, in this order)
 

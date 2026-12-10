@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { testReplayDoc } from '../test/testDoc'
-import { jumpFromAction } from './filmActions3d'
+import { fallsOf, fasterThanFreeFall, jumpFromAction, PLAYER_GRAVITY } from './filmActions3d'
 import { buildTracks3d } from './tracks3d'
 
 function film(z: number[], atFullRate = true) {
@@ -46,9 +46,45 @@ describe('film jump landing', () => {
   it('recognizes the same landing at 10 Hz', () => {
     expect(end(film([0, 0.2, 0.4, 0.2, 0, 0, 0], false))).toBe(4)
   })
+  it('keeps the arc when its apex dips a height step and holds (205e48d5, 131.46 s)', () => {
+    // The film's heights at 10 Hz here: up to 3.11, a 0.02 dip and a still pair at the top, then down.
+    const z = [2.2, 2.6, 2.9, 3.05, 3.11, 3.09, 3.09, 3.07, 3.0, 2.8, 2.5, 2.2, 2.2, 2.2]
+    expect(end(film(z, false))).toBe(11)
+  })
   it('stops at the last position before a gap', () => {
     const doc = film([0, 0.1, 0.2, 0.1, 0])
     doc.tracks[0].fullRate!.gaps = [3]
     expect(end(doc)).toBeCloseTo(2 / 6)
+  })
+})
+
+/** A walking track at 30 Hz (33 ms frames): 2.8 u/s level, then the given heights, then level. */
+function walk(descent: number[]) {
+  const z = [3.03, 3.03, 3.03, ...descent, ...Array.from({ length: 6 }, () => descent.at(-1)!)]
+  const points = z.map((h, i) => ({ t: i, x: i * 2.8 * 0.033, y: 0, z: h }))
+  return testReplayDoc({ frameIntervalMs: 33, tracks: [{ slot: 1, team: 0, xuid: 'A', startFrame: 0, endFrame: points.length - 1, points }] })
+}
+
+describe('walk-off falls', () => {
+  it('a walk down a slope is not a fall (205e48d5, 136.75 s: 0.81 u in 0.33 s, faster than gravity)', () => {
+    const doc = walk([3.0, 2.97, 2.92, 2.86, 2.78, 2.69, 2.6, 2.51, 2.4, 2.31, 2.22])
+    expect(fallsOf(doc, 1, [])).toEqual([])
+  })
+  it('a walk-off drop of the same height still is', () => {
+    // Free fall from the ledge at the player's gravity: z = 3.03 - g t² / 2 down to 2.22.
+    const drop: number[] = []
+    for (let i = 1; ; i++) {
+      const h = 3.03 - (PLAYER_GRAVITY * (i * 0.033) ** 2) / 2
+      if (h <= 2.22) break
+      drop.push(Math.round(h * 100) / 100)
+    }
+    drop.push(2.22)
+    const falls = fallsOf(walk(drop), 1, [])
+    expect(falls).toHaveLength(1)
+    expect(falls[0].t1 + 1).toBe(2 + drop.length)
+  })
+  it('free fall needs its time: a drop faster than gravity allows is the ground pulling', () => {
+    expect(fasterThanFreeFall(0.81, 0.33, 0.033)).toBe(true)
+    expect(fasterThanFreeFall(0.81, 0.45, 0.033)).toBe(false)
   })
 })

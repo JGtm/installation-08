@@ -200,6 +200,19 @@ export function padBoxLook(state: PadState): BoxLook {
   return state === 'uncertain' ? 'ghost' : null
 }
 
+/**
+ * leavesHandAfterFilm — a ground weapon the film first publishes on its LAST frame (`t0` is
+ * `frameCount - 1`): the match-end teardown. On that frame every player is hit at once and every
+ * weapon still in a hand is also published as a world weapon (origin `spawned` or `dropped`, end
+ * `open`), placed at the hand, its flight starting on the frame after the film. Inside the film it
+ * is still held: the held weapon draws it, and drawing the world copy too put a second, lying
+ * weapon at the hand, in front of the first-person camera (Recharge 205e48d5, TasteThePainbow's
+ * Bandit, mag 8 / reserve 43, at frame 14341 of 14342). Not drawn.
+ */
+export function leavesHandAfterFilm(item: Pick<ReplayGroundWeapon, 't0'>, frameCount: number): boolean {
+  return frameCount > 0 && item.t0 >= frameCount - 1
+}
+
 /** groundBoxLook — present: solid; vanishing undated: ghost; otherwise nothing. */
 export function groundBoxLook(item: ReplayGroundWeapon, frame: number): BoxLook {
   const presence = groundWeaponPresenceAt(item, frame)
@@ -1124,7 +1137,9 @@ export class Pickups3dLayer implements ActionLayer3d {
     includeStarting: boolean,
   ): void {
     const { p } = this.scratch
+    const frameCount = this.ctx.doc.frameCount // read each frame: the live path extends the film
     for (const spot of this.groundFor(specialOnly, includeStarting)) {
+      if (leavesHandAfterFilm(spot.item, frameCount)) continue
       const look = groundBoxLook(spot.item, frame)
       if (!look) continue
       // A ground weapon keeps its model to the end, undated vanishing included: the box is only

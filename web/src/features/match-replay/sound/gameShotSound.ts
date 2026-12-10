@@ -267,7 +267,8 @@ export function withGameShots(
  * the shot, at its place (INFERRED strong: the parent's emitter), at its own authored volume plus
  * bus path, falloff and radius: the engine adds no volume or RTPC (CONFIRMED, `sound-play-path.md`).
  * The shooter's own shot plays the tail's first-person event (same player context, CONFIRMED there),
- * or its third-person layers heard at distance zero without one. A third-person tail takes the same
+ * nothing when that event exists but plays nothing (`staiTailsFirstPersonEmpty`, the BR75's tails),
+ * or its third-person layers heard at distance zero when the tag names none. A third-person tail takes the same
  * peak anchor as its shot (`anchorDb`), so tail and shot keep the game's balance.
  */
 function pushStaiTails(
@@ -287,8 +288,12 @@ function pushStaiTails(
     if (Number.isInteger(i)) byTail.set(key, [...(byTail.get(key) ?? []), i])
   }
   const own = !e.at
+  const emptyForShooter = own ? new Set(manifest.staiTailsFirstPersonEmpty ?? []) : null
   let anchor: number | undefined
   for (const [key, indexes] of byTail) {
+    // The tail's first-person event exists and plays nothing (the BR75's five): the game plays no
+    // tail for the shooter, so his own shot plays none (footsteps.json 27). Others keep the world tail.
+    if (emptyForShooter?.has(key)) continue
     const fp = firstPerson ? manifest.staiTailsFirstPerson?.[key] : undefined
     const layers = layersFor(key, fp ?? manifest.staiTails?.[key], fp !== undefined)
     if (!layers) continue

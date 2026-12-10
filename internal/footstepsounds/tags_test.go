@@ -17,6 +17,16 @@ func TestStepsAndLandingsReadTheirPlayerEvent(t *testing.T) {
 	}
 }
 
+func TestTheStepGateRTPCsAreNamed(t *testing.T) {
+	// The ids the bank prints for the gates of the default run's world layers (libtool sound
+	// a25b3e34 -tree, sound -who-plays -props 13ffa253).
+	for id, name := range map[uint32]string{0xd4d4bef6: "team_allegiance", 0x0af62540: "occlusion", 0x006c582d: "height_above_listener"} {
+		if got := rtpcNames[id]; got != name {
+			t.Errorf("%08x: %q, want %q", id, got, name)
+		}
+	}
+}
+
 func TestTheTableListsEverySpartanFootAndMovementSound(t *testing.T) {
 	// 15 surfaces x 7 actions minus the two the game has not (grasstall and rock slides).
 	if got := len(feetIDs); got != 15 {
