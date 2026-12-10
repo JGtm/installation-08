@@ -825,17 +825,30 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   const margins = (id: string, x: boolean) => (x ? real(id, 'prop_margin_left', 0) + real(id, 'prop_margin_right', 0) : real(id, 'prop_margin_top', 0) + real(id, 'prop_margin_bottom', 0))
   // A quad that sets no size has its bitmap's (the frame it shows), scaled to the one side it sets
   // (`ReticleScreens.bitmapSizes`): the S7's zoom tabs set none, and their stack lays them out at 172.
-  const natural = (id: string, x: boolean): number => {
+  const bitmapSizeOf = (id: string): [number, number] | null => {
     const node = s.nodes.get(id)
     const b = node && QUADS.has(node.type) ? node.t?.prop_bitmap_reference?.replace(/^bitm:/, '') : undefined
-    if (!b) return 0
+    if (!b) return null
     const frame = Math.round(real(id, 'prop_sprite_frame', 0))
     const sz = served?.bitmapSizes?.[frame > 0 ? `${b}#${frame}` : b] ?? served?.bitmapSizes?.[b]
-    if (!sz || sz[0] <= 0 || sz[1] <= 0) return 0
+    return sz && sz[0] > 0 && sz[1] > 0 ? sz : null
+  }
+  const natural = (id: string, x: boolean): number => {
+    const sz = bitmapSizeOf(id)
+    if (!sz) return 0
     const other = real(id, x ? 'prop_height' : 'prop_width', 0)
     return other > 0 ? (x ? (other * sz[0]) / sz[1] : (other * sz[1]) / sz[0]) : sz[x ? 0 : 1]
   }
+  // `quadContentSize`: a quad with `prop_scale_to_bounds` 0 is its bitmap's own size whatever width
+  // and height it sets (the BR75 sight's range numbers, #c508c063: a 32 x 160 bitmap in an 800 x 800
+  // box, drawn 25x wide and 5x tall).
+  const nativeSize = (id: string): [number, number] | null => {
+    const node = s.nodes.get(id)
+    return node && QUADS.has(node.type) ? quadContentSize(real(id, 'prop_scale_to_bounds', 1), bitmapSizeOf(id)) : null
+  }
   const declared = (id: string, x: boolean): number => {
+    const own = nativeSize(id)
+    if (own) return own[x ? 0 : 1]
     const v = real(id, x ? 'prop_width' : 'prop_height', 0)
     return v > 0 ? v : natural(id, x)
   }
@@ -915,6 +928,9 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
     const ink: Argb = t ? [tint[0] * t[0], tint[1] * t[1], tint[2] * t[2], tint[3] * t[3]] : tint
     const box = layoutBox(sized, n.id, parent.w, parent.h, parent.pad)
     if (slot?.x) { box.x = slot.at; box.w = slot.size } else if (slot) { box.y = slot.at; box.h = slot.size }
+    // The content size holds even where the quad stretches (alignment -1, a stack's filler).
+    const native = nativeSize(n.id)
+    if (native) { box.w = native[0]; box.h = native[1] }
     const px = real(n.id, 'prop_pivot_x', 0) * box.w, py = real(n.id, 'prop_pivot_y', 0) * box.h
     const rot = (real(n.id, 'prop_rotation_z', 0) * Math.PI) / 180
     const sx = real(n.id, 'prop_scale_x', 1), sy = real(n.id, 'prop_scale_y', 1)
@@ -1044,6 +1060,20 @@ export function layoutBox(real: (id: string, prop: string, fallback?: number) =>
   const x = axis(real(id, 'prop_width', 0), pw - pad[0] - pad[2], pad[0], real(id, 'prop_horizontal_alignment', 0), real(id, 'prop_offset_x', 0), real(id, 'prop_margin_left', 0), real(id, 'prop_margin_right', 0))
   const y = axis(real(id, 'prop_height', 0), ph - pad[1] - pad[3], pad[1], real(id, 'prop_vertical_alignment', 0), real(id, 'prop_offset_y', 0), real(id, 'prop_margin_top', 0), real(id, 'prop_margin_bottom', 0))
   return { x: x.at, y: y.at, w: x.size, h: y.size }
+}
+
+/**
+ * quadContentSize: a bitmap quad's laid-out size when its content decides it, null when its width
+ * and height do. CONFIRMED from the exe (shieldScreen.ts `nativeSize`): the quad's size vfunc
+ * 0x14157bd40 -> 0x14157b910 takes the content size (vfunc +0x220, the bitmap's size times a scale
+ * the constructor sets to 1) while flag bit 19 is clear; `prop_scale_to_bounds` is that bit (setter
+ * 0x14157b0c0), set by default in the quad constructor 0x14157b1d0. So `scaleToBounds` 0 is the
+ * bitmap's own size [w, h] in canvas units, one texel a unit, whatever width and height the quad sets;
+ * anything else (and an unknown bitmap size) leaves the quad its width and height.
+ */
+export function quadContentSize(scaleToBounds: number, bitmapSize: readonly [number, number] | null | undefined): [number, number] | null {
+  if (scaleToBounds !== 0 || !bitmapSize || bitmapSize[0] <= 0 || bitmapSize[1] <= 0) return null
+  return [bitmapSize[0], bitmapSize[1]]
 }
 
 type Real = (id: string, prop: string, fallback?: number) => number
