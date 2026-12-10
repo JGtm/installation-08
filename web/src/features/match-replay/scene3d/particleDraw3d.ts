@@ -107,9 +107,18 @@ export class EffectFiles {
     this.query = query
   }
 
-  /** texture is the library file `file`, its texels read as the shader reads them (sRGB or not). */
-  texture(file: string, srgb: boolean): THREE.Texture {
-    let t = this.textures.get(file)
+  /**
+   * texture is the library file `file`, its texels read as the shader reads them (sRGB or not).
+   * `mips`: with a mip chain, minified by it (trilinear), as the game's particle pixel programs
+   * read their base and alpha maps (an implicit-gradient `sample`, never `sampleLevel`: e49f1516
+   * pixel 08495562, 0c6d98c9 pixels 384753e7/6dc2046e/e68996cc). Without one, a texture tiled
+   * many times across a small particle (the CTF Flag Spawn's 3ef499ba at 80x8, 35x50 and 45x50
+   * repeats, effect 8e0fadad) aliases into a regular grid of dots instead of averaging to a haze.
+   * Palettes and lookup maps stay on the plain texture (one level, read exactly).
+   */
+  texture(file: string, srgb: boolean, mips = false): THREE.Texture {
+    const key = mips ? `${file}\nmips` : file
+    let t = this.textures.get(key)
     if (!t) {
       t = libraryTexture(`${this.base}/${file}${this.query}`, (err) => {
         console.warn('replay 3D: weapon effect texture unavailable', file, err)
@@ -118,9 +127,9 @@ export class EffectFiles {
       t.flipY = false
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
       t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping
-      t.generateMipmaps = false
-      t.minFilter = THREE.LinearFilter
-      this.textures.set(file, t)
+      t.generateMipmaps = mips
+      t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
+      this.textures.set(key, t)
     }
     return t
   }
@@ -601,9 +610,14 @@ varying vec3 vViewW;
 varying vec4 vClipPos;
 varying float vNearFar;
 
+// layerAt reads layer 'layer' of a sheet of 'layers' stacked rows at the wrapped coordinates 'uv'.
+// The mip level comes from the gradients of the unwrapped coordinates (on the sheet's own scale), as
+// the game's implicit-gradient sample picks it: the wrap seam of fract would otherwise pick the
+// smallest level along a line. On a texture without mips the gradients change nothing.
 vec4 layerAt(sampler2D t, float layers, vec2 uv, float layer) {
   vec2 f = fract(uv);
-  return texture2D(t, vec2(f.x, (clamp(layer, 0.0, layers - 1.0) + f.y) / layers));
+  vec2 sheet = vec2(1.0, 1.0 / layers);
+  return textureGrad(t, vec2(f.x, (clamp(layer, 0.0, layers - 1.0) + f.y) / layers), dFdx(uv) * sheet, dFdy(uv) * sheet);
 }
 
 // paletteAt reads a palette (index, row) on one layer of its sheet, clamped rather than wrapped: an
@@ -1282,8 +1296,9 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   const uniforms: Record<string, THREE.IUniform> = {
     uFacing: { value: mode === 'facing' ? 1 : mode === 'parallel' ? 2 : mode === 'local' ? 3 : mode === 'localVertical' ? 4 : mode === 'vertical' ? 6 : 0 },
     uSpriteShift: { value: new THREE.Vector2(...spriteRectOf(s, mode).slice(2, 4)) },
-    uBase: { value: files.texture(base.file, base.srgb) },
-    uAlpha: { value: files.texture(alphaTex.file, alphaTex.srgb) },
+    // The base and alpha maps with their mip chains (EffectFiles.texture `mips`, read by layerAt).
+    uBase: { value: files.texture(base.file, base.srgb, true) },
+    uAlpha: { value: files.texture(alphaTex.file, alphaTex.srgb, true) },
     uPalette: { value: files.texture(paletteTex.file, paletteTex.srgb) },
     uHasTex: { value: new THREE.Vector2(alpha ? 1 : 0, palette ? 1 : 0) },
     uBaseMono: { value: base.mono ? 1 : 0 },

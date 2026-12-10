@@ -112,6 +112,22 @@ describe('materialOf: sprite opacity without an alpha map', () => {
   })
 })
 
+describe('materialOf: base and alpha maps with their mip chains (the Flag Spawn dots, effe 8e0fadad)', () => {
+  it('asks for the mipped base and alpha maps and the plain palette', () => {
+    const asked: Array<[string, boolean]> = []
+    const files = { texture: (file: string, _srgb: boolean, mips = false) => { asked.push([file, mips]); return new THREE.Texture() } } as unknown as EffectFiles
+    const s = system('e49f1516', 'sprite', 1)
+    const tex = (name: string, file: string): IdleTexture => ({ name, file, layers: 1, srgb: true, signed: false })
+    // System 4 of the Flag Spawn effect: base 3ef499ba repeated 45x50 across a 0.17 m quad.
+    s.render.textures = [tex('baseTexture', 'fx-3ef499ba.png'), tex('alphaMap', 'fx-78da190e.png'), tex('paletteTexture', 'fx-pal.png')]
+    s.render.constants = { baseTexture_texture_transform: [45, 50, 0, 0] }
+    expect(materialOf(s, files, 'facing')).not.toBeNull()
+    expect(asked).toContainEqual(['fx-3ef499ba.png', true])
+    expect(asked).toContainEqual(['fx-78da190e.png', true])
+    expect(asked).toContainEqual(['fx-pal.png', false])
+  })
+})
+
 describe('materialOf: the exposure override (useExposureOverride, exposureAmount)', () => {
   const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
   const crackle = (constants: Record<string, number[]>): IdleSystem => {
