@@ -34,6 +34,8 @@ import { frameToMs, msToFrames, type XY } from '@/lib/replay/replayLogic'
 import type { ObjectiveElementReady } from '../layers/objectivesLayer'
 import type { ReplayInks } from '../layers/useReplayInks'
 import { vipActiveAt } from '../layers/vipCrownLayer'
+import { flagSpanAt } from '../layers/flagCarriesLayer'
+import type { FlagNavState } from './objectiveNavpointModel3d'
 import { flagObjectIdOf, skullObjectIdOf } from '../model/weaponInHand'
 import type { CarrierPosAt } from '../model/carriedGlyphPlace'
 import { buildCarrierPosAt } from '../model/carrierPosition'
@@ -171,6 +173,11 @@ export interface ObjectiveMark {
   model: THREE.Object3D | null
   /** Its library model key (the weapon index's `navpoint_markers` key), null when unknown. */
   modelKey: string | null
+  /** A flag's span state now (home, dropped, carried); null for the ball. */
+  flagState?: FlagNavState | null
+  /** A dropped flag's span start frame and the film's return gauge now (`flagSpanAt`). */
+  spanT0?: number
+  returnProgress?: number | null
 }
 
 /** The batches of a zone's opacity: circular and rectangular outlines, and their walls. */
@@ -667,7 +674,9 @@ export class Objectives3dLayer implements ActionLayer3d {
       const at = place ? this.objectAt({ kind: 'flag', team: f.carry.team }, frame) : null
       if (!place || !at) continue
       const carrier = place.on === 'carrier' ? place.xuid : null
-      out.push({ kind: 'flag', team: f.carry.team, carrier, at, model: modelOf(`flag:${f.carry.team}`, carrier), modelKey: flagKey })
+      const now = flagSpanAt(f.carry, frame)
+      const flagState: FlagNavState = carrier ? 'carried' : now?.state === 'dropped' ? 'dropped' : 'home'
+      out.push({ kind: 'flag', team: f.carry.team, carrier, at, model: modelOf(`flag:${f.carry.team}`, carrier), modelKey: flagKey, flagState, spanT0: now?.t0, returnProgress: now?.returnProgress ?? null })
     }
     const ball = skullPlaceAt(this.skullSources, frame, this.posOf, this.zOf)
     const at = ball ? this.objectAt({ kind: 'ball' }, frame) : null

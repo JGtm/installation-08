@@ -29,6 +29,10 @@
  * before the warm-up) and the markers are made then, hidden; nothing is drawn in WebGL, so no
  * program links. NOT DRAWN: the carrier navpoint's label.
  *
+ * FLAGS: the label group shows the CTF parcel's word for the flag's state and the viewpoint's side
+ * (`flagLabelFor`: DEFEND, DELIVER, CAPTURE, RETURN), and a dropped flag's radial meter fills with
+ * its return gauge (`flagReturnFraction`) in the flag's ownership ink.
+ *
  * THE CAPTURE RING (`zoneMeter3d`): a zone with a running gauge shows the template's radial meter
  * of its ownership (the diamond's for neutral and enemy, the circle's for friendly), filled to the
  * gauge, in the pushing side's ink (`has_progress`: navpoint_white with no side named). It rides
@@ -66,6 +70,8 @@ import {
   zoneImages,
   zoneMeterSprite,
   zoneOwnershipOf,
+  flagLabelFor,
+  flagReturnFraction,
   type ObjectiveAnchors,
   type ObjectiveNavpointStyle,
   type ObjectiveOwnership,
@@ -281,7 +287,9 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     box.appendChild(arrow)
     let label: HTMLDivElement | null = null
     let meter: HTMLDivElement | null = null
-    if (key.startsWith('zone:')) {
+    // Zones and flags carry the template's label group and radial meter (a flag's: its return
+    // gauge, the parcel's SetObjectNavpointCenterBarProgress).
+    if (key.startsWith('zone:') || key.startsWith('flag:')) {
       // The ring draws under the shapes (the meters' draw order 0, the fill's 1).
       meter = document.createElement('div')
       meter.style.cssText = 'position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:none;pointer-events:none;'
@@ -410,6 +418,15 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
       const m = this.markerOf(key, style)
       const own = objectiveOwnershipOf(mark, inputs.allegiance.ofTeam)
       this.paint(m, style, own, objectiveImages(style, own, mark.kind), style.states[own].distanceColor)
+      if (mark.kind === 'flag' && mark.flagState) {
+        // Its team holds the other flag: the other flag's carrier is on the flag's side.
+        const ofXuid = inputs.allegiance.ofXuid
+        const side = mark.team === null ? null : inputs.allegiance.ofTeam(mark.team)
+        const holds = side !== null && marks.some((o) => o !== mark && o.kind === 'flag' && o.carrier !== null && ofXuid(o.carrier) === side)
+        this.setLabel(m, flagLabelFor(mark.flagState, own, holds))
+        const progress = mark.flagState === 'dropped' ? flagReturnFraction(mark.returnProgress ?? null, mark.spanT0 ?? null, frame, this.ctx.doc.frameIntervalMs) : null
+        this.paintMeter(m, style, own, progress, own)
+      }
       const anchor = this.objectAnchor(mark, style, _at)
       this.placeWaypoint(key, m, _at, style, own, anchor, state)
     }
