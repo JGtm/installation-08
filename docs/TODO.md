@@ -370,3 +370,4 @@ checking whether Live Fire's three extra structures are ever visible (they add 2
   adding French while they work in lifted code, so an earlier pass would not hold. Finish
   with a repo-wide search for French words and accented letters that comes back empty
   outside upstream files.
+- Billboard style 2 (parallel) axes are swapped against the game's vertex program 8b9fc04d: fix is commit baba4baf on branch fix/parallel-billboard-axis, NOT merged. Needs a look at the Shock Rifle plume, Disruptor, Gravity Hammer and the Flag Spawn effect 8e0fadad (now off, gatedFlagEffectPlays) before merging. Flag items parked 2026-12-10: home haze source, skull eye glow, cloth wind, the flag's pickup reach, carrier labels, Oddball loose flight not yet seen (ledger has no ball-drop event).
