@@ -268,3 +268,19 @@ func TestContractMapUnknown(t *testing.T) {
 		t.Errorf("Status after RemoveMatch = %+v, want absent", st)
 	}
 }
+
+// TestContractGameNotFound: a GameRoot that is not a folder reads failed with ErrGameNotFound, not
+// absent, once PrepareLibraries ran.
+func TestContractGameNotFound(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-game-here")
+	h, err := theater.Open(theater.Config{DataDir: t.TempDir(), GameRoot: missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close(time.Second) })
+	h.PrepareLibraries()
+	st := h.LibrariesStatus()
+	if st.State != theater.StateFailed || !errors.Is(st.Err, theater.ErrGameNotFound) || !strings.Contains(st.Error, missing) {
+		t.Fatalf("LibrariesStatus = %+v, want failed with ErrGameNotFound naming the folder", st)
+	}
+}
