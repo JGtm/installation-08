@@ -13,6 +13,9 @@
 // each frame (`Tour`). The playback rate is the clip's (INFERRED 1x: no rate field, script or
 // machine function was found).
 //
+// A device with no `Rani` (Recharge's bottom-mid rotor, mach 7adcd834) plays its "device_position"
+// clip from its model's own graph or a graph it inherits (grapheDuModeleAvecClip).
+//
 // Only a clip that turns bones about a fixed axis is read; a clip that moves or scales a bone, or
 // turns a bone under another turning bone, leaves the machine baked (logged).
 package himap
@@ -25,10 +28,19 @@ import (
 )
 
 // machinesTournantes: the machines posed as rotating mobiles, and the name (StringID) of the clip
-// their `Rani` state plays.
+// their `Rani` state plays, or of the device clip their model's own graph holds.
 var machinesTournantes = map[uint32]uint32{
 	// Recharge's turbine: Rani 5da97103 state "rotation" (41e1307d) -> jmad 445e6e32 clip 0.
 	0x7784cd68: 0xd54739a9,
+	// Recharge's bottom-mid turbine, the rotor behind the window frame at (14.85, -5.40, 0.60):
+	// no Rani; its hlmt 8c6a4031 names jmad 27f4e4b4 (no clip of its own, one mode entry
+	// any:any:any:any:position -> graph 0 animation 0), whose parent jmad 8dcd2073 holds
+	// "device_position" (00a16819): 1350 frames at 30 fps, 45 s, three sibling bones turning about
+	// the rotor's axis (Halo y), 26 turns each (one of them the other way), so the loop is
+	// seamless. The device's cooked position speed (mach +0x6dc, "position transition time" in
+	// Z-15) is 0.0222 positions/s: position 0 to 1 in 45 s, the clip's own length, so the clip
+	// plays at 1x (208 deg/s). LOCAL-CHANGE (infinite-theater-3d).
+	0x7adcd834: 0x00a16819,
 }
 
 // Tour : une rotation en boucle, en cles echantillonnees, autour d'un axe fixe.
@@ -91,19 +103,20 @@ func litTournant(idx *ModuleIndex, clipNom uint32, machTag []byte, a *RuntimeGeo
 		return nil, err
 	}
 	g, err := grapheDuDispositif(idx, machTag, noeuds)
+	if err != nil || rangDuClip(g, clipNom) < 0 {
+		// A device with no Rani: the clip is in its model's own graph or one it inherits.
+		if gm, errModele := grapheDuModeleAvecClip(idx, machTag, noeuds, clipNom); errModele == nil {
+			g, err = gm, nil
+		} else if err == nil {
+			err = errModele
+		} else {
+			err = fmt.Errorf("%w; %w", err, errModele)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	rang := -1
-	for _, an := range g.Animations {
-		if an.Nom == clipNom {
-			rang = an.Rang
-			break
-		}
-	}
-	if rang < 0 {
-		return nil, fmt.Errorf("graph %08x has no clip %08x", g.ID, clipNom)
-	}
+	rang := rangDuClip(g, clipNom)
 	clip, err := g.Decode(rang)
 	if err != nil {
 		return nil, err
@@ -183,6 +196,68 @@ func litTournant(idx *ModuleIndex, clipNom uint32, machTag []byte, a *RuntimeGeo
 		mt.influences[k] = inf
 	}
 	return mt, nil
+}
+
+// rangDuClip rend le rang de l'animation `nom` du graphe `g`, -1 sans elle (ou sans graphe).
+func rangDuClip(g *GrapheAnimation, nom uint32) int {
+	if g == nil {
+		return -1
+	}
+	for _, an := range g.Animations {
+		if an.Nom == nom {
+			return an.Rang
+		}
+	}
+	return -1
+}
+
+// grapheDuModeleAvecClip rend le graphe qui porte le clip `nom` parmi ceux du modele de l'objet
+// (chaque hlmt que le tag nomme, chaque jmad de ce hlmt, puis les graphes qu'il herite), dont les
+// os couvrent le squelette. Le balayage des octets peut nommer un hlmt sans rapport (un champ de
+// faible valeur, infinite-library recharge-turbine.md) : un graphe sans le clip ou sans les os du
+// modele est ecarte.
+func grapheDuModeleAvecClip(idx *ModuleIndex, objet []byte, noeuds []Noeud, nom uint32) (*GrapheAnimation, error) {
+	var vus []uint32
+	dejaVu := map[uint32]bool{}
+	var essaie func(id uint32, profondeur int) *GrapheAnimation
+	essaie = func(id uint32, profondeur int) *GrapheAnimation {
+		if dejaVu[id] || profondeur > 8 {
+			return nil
+		}
+		dejaVu[id] = true
+		vus = append(vus, id)
+		jmad, err := idx.Extract(id)
+		if err != nil {
+			return nil
+		}
+		g, err := LitGrapheAnimation(id, jmad)
+		if err != nil {
+			return nil
+		}
+		if rangDuClip(g, nom) >= 0 {
+			if _, err := rangsDesNoeuds(g.Os, noeuds); err == nil {
+				return g
+			}
+		}
+		for _, p := range g.Parents {
+			if trouve := essaie(p, profondeur+1); trouve != nil {
+				return trouve
+			}
+		}
+		return nil
+	}
+	for _, h := range refsInlineDuGroupe(objet, idx, GroupeHlmt) {
+		hlmt, err := idx.Extract(h)
+		if err != nil {
+			continue
+		}
+		for _, id := range refsInlineDuGroupe(hlmt, idx, GroupeGrapheAnimation) {
+			if g := essaie(id, 0); g != nil {
+				return g, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("no model graph holds clip %08x over the %d nodes (graphs seen %08x)", nom, len(noeuds), vus)
 }
 
 // anglesAutourDunAxe rend l'axe (repere du parent) et l'angle deroule de chaque rotation de `rots`
