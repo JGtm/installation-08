@@ -52,9 +52,24 @@ type FilmUnavailableError struct{}
 
 func (*FilmUnavailableError) Error() string { return "film is not available" }
 
-type httpError struct{ status int }
+// ErrAuthRejected is matched, with errors.Is, by the error of a Halo service that refused the
+// request's tokens with HTTP 401 or 403. A refusal by a file store that takes no token (the
+// map's blobs) is not one. The message of the error is unchanged.
+var ErrAuthRejected = errors.New("Halo service refused the tokens")
+
+type httpError struct {
+	status int
+	// auth is true when the request carried the player's tokens.
+	auth bool
+}
 
 func (e *httpError) Error() string { return fmt.Sprintf("Halo service returned HTTP %d", e.status) }
+
+// Is matches ErrAuthRejected for a 401 or 403 answer to a request that carried tokens.
+func (e *httpError) Is(target error) bool {
+	return target == ErrAuthRejected && e.auth && (e.status == http.StatusUnauthorized || e.status == http.StatusForbidden)
+}
+
 func (c *Client) wait(ctx context.Context) error {
 	c.mu.Lock()
 	now := time.Now()
@@ -105,9 +120,9 @@ func (c *Client) get(ctx context.Context, endpoint string, auth bool) ([]byte, e
 				return body, nil
 			}
 			if resp.StatusCode != 429 && resp.StatusCode < 500 {
-				return nil, &httpError{resp.StatusCode}
+				return nil, &httpError{status: resp.StatusCode, auth: auth}
 			}
-			err = &httpError{resp.StatusCode}
+			err = &httpError{status: resp.StatusCode, auth: auth}
 		}
 		if attempt == 2 {
 			if e, ok := err.(*httpError); ok {

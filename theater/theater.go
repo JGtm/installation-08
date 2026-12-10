@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
 	"github.com/llampwall/infinite-theater-3d/internal/hostserver"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
@@ -116,6 +117,14 @@ var ErrMapUnknown = hostserver.ErrMapUnknown
 // ErrGameNotFound is LibrariesStatus's Err, with State StateFailed, once PrepareLibraries ran
 // with a Config.GameRoot that is not a folder: no library can be built. Error names the folder.
 var ErrGameNotFound = hostserver.ErrGameNotFound
+
+// ErrAuthRejected is matched, with errors.Is, by the error of Register when a Halo service
+// refused the tokens Config.Credentials gave with HTTP 401 or 403, so a host can fetch fresh
+// tokens and register again once. The error's text is unchanged ("Halo service returned HTTP
+// <code>"). A refusal by the map file store, which takes no token, is not one, and neither is a
+// refusal of an optional read (the match's context, game variant or map extras), which Register
+// logs and goes on without.
+var ErrAuthRejected = haloapi.ErrAuthRejected
 
 // ErrAlreadyOpen is Open's error while another Host of this process is open.
 var ErrAlreadyOpen = errors.New("theater: a host is already open in this process")
