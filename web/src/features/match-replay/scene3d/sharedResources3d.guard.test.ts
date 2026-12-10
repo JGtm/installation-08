@@ -7,7 +7,8 @@
  * WebGL context and the scene it drew, after the session is released. Such a resource is declared
  * with `sharedResource(make)` (`sharedResources3d.ts`), which `releaseSceneSession` disposes. This
  * guard reads every source of the web app and refuses a module-level declaration that makes one
- * (`const X = new THREE.SphereGeometry(...)`) or holds one (`let x: THREE.ShaderMaterial | null`).
+ * (`const X = new THREE.SphereGeometry(...)`) or holds one (`let x: THREE.ShaderMaterial | null`, a holder
+ * object, a pass in a `let`, a map of resources).
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,6 +22,10 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..
 const GPU_CLASS = String.raw`THREE\.[A-Za-z0-9]*(?:Geometry|Material|Texture|RenderTarget|Mesh|Points|Sprite|Line|LineSegments)\b`
 const MAKES = new RegExp(String.raw`^(?:export\s+)?(?:const|let|var)\s+\w+(?:\s*:[^=]+)?\s*=\s*new\s+${GPU_CLASS}`)
 const HOLDS = new RegExp(String.raw`^(?:export\s+)?(?:let|var)\s+\w+\s*:[^=]*${GPU_CLASS}`)
+/** A holder object (`const x = { mesh: null as THREE.Mesh | null }`), a pass kept in a `let`, a map of GPU resources (a `Set` of live instances is not one). */
+const HOLDS_IN_OBJECT = new RegExp(String.raw`^(?:export\s+)?const\s+\w+\s*=\s*\{[^}]*\bas\s+${GPU_CLASS}`)
+const HOLDS_PASS = /^(?:export\s+)?(?:let|var)\s+\w+\s*:\s*\w*Pass\b/
+const MAPS_GPU = new RegExp(String.raw`^(?:export\s+)?(?:const|let|var)\s+\w+(?:\s*:[^=]+)?\s*=\s*new\s+Map<[^=]*${GPU_CLASS}`)
 
 function sources(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -35,30 +40,18 @@ export function offenders(files: readonly { name: string; text: string }[]): str
   const out: string[] = []
   for (const { name, text } of files) {
     text.split(/\r?\n/).forEach((line, i) => {
-      if (MAKES.test(line) || HOLDS.test(line)) out.push(`${name}:${i + 1}`)
+      if (MAKES.test(line) || HOLDS.test(line) || HOLDS_IN_OBJECT.test(line) || HOLDS_PASS.test(line) || MAPS_GPU.test(line)) out.push(`${name}:${i + 1}`)
     })
   }
   return out
 }
 
 /**
- * The module-level resources the 0.2.x base already held when this guard came in (2026-12-10), by file
- * and count: still to be moved to `sharedResource`. A file may only go down (a stale count fails, so it
- * is lowered with the move); none may go up, and no other file may appear. Until they are moved, a
- * released session's renderer stays reachable through their `dispose` listeners (the skipped test of
- * `embed/sceneMemory.test.tsx`).
+ * The module-level resources allowed by file and count. Empty: every GPU resource a module shares
+ * between scenes goes through `sharedResource`, so none is left holding a renderer after the session
+ * is released. An entry needs a dated reason; a count may only go down.
  */
-const KNOWN: Readonly<Record<string, number>> = {
-  'features/match-replay/scene3d/activeCamo3d.ts': 2,
-  'features/match-replay/scene3d/atmosphere3d.ts': 3,
-  'features/match-replay/scene3d/bodyShadow3d.ts': 1,
-  'features/match-replay/scene3d/energyField3d.ts': 1,
-  'features/match-replay/scene3d/genGpuPool3d.ts': 1,
-  'features/match-replay/scene3d/hdrOutputLut3d.ts': 1,
-  'features/match-replay/scene3d/scopeLens3d.ts': 4,
-  'features/match-replay/scene3d/shadowDepth3d.ts': 1,
-  'features/match-replay/scene3d/taaMovers3d.ts': 2,
-}
+const KNOWN: Readonly<Record<string, number>> = {}
 
 /** countsOf: the offenders of `files` counted by file, with forward slashes. */
 function countsOf(files: readonly { name: string; text: string }[]): Record<string, number> {
@@ -76,12 +69,15 @@ describe('module-level GPU resources', () => {
     expect(file('const UNIT = new THREE.SphereGeometry(1, 8, 6)')).toEqual(['f.ts:1'])
     expect(file('let material: THREE.ShaderMaterial | null = null')).toEqual(['f.ts:1'])
     expect(file('export const QUAD = new THREE.Mesh(g, m)')).toEqual(['f.ts:1'])
+    expect(file('const primer = { mesh: null as THREE.Mesh | null }')).toEqual(['f.ts:1'])
+    expect(file('let warmTemplate: GameBloomPass | null = null')).toEqual(['f.ts:1'])
+    expect(file('const standIns = new Map<number, THREE.DataTexture>()')).toEqual(['f.ts:1'])
     expect(file('const UP = new THREE.Vector3(0, 1, 0)')).toEqual([])
     expect(file('const unitSphere = sharedResource(() => new THREE.SphereGeometry(1, 8, 6))')).toEqual([])
     expect(file('  const m = new THREE.ShaderMaterial({})')).toEqual([])
   })
 
-  it('no new one in the web app: they go through sharedResource, the known ones only go down', () => {
+  it('none in the web app: they all go through sharedResource', () => {
     const files = sources(SRC).map((full) => ({ name: path.relative(SRC, full), text: fs.readFileSync(full, 'utf8') }))
     expect(files.length).toBeGreaterThan(100)
     expect(countsOf(files)).toEqual(KNOWN)
