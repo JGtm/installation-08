@@ -199,8 +199,10 @@ export class Flights3dLayer implements ActionLayer3d {
     this.plasmaHalo = new InstancePool(ctx.root, new THREE.SphereGeometry(1, 16, 10), additive(), 256)
     this.blasts = new InstancePool(ctx.root, new THREE.SphereGeometry(1, 16, 12), veil(), 128)
     this.nappes = new InstancePool(ctx.root, new THREE.CylinderGeometry(1, 1, 0.04, 24), veil(), 64)
+    // Front faces only: drawn DoubleSide, the sphere's near and far faces stack additively into an
+    // opaque fill (the flat red disc a clean export showed). Nothing else about the look changes.
     const shell = drawOnce(new THREE.MeshBasicMaterial({
-      toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide,
     }))
     this.radii = new InstancePool(ctx.root, new THREE.SphereGeometry(1, 24, 16), shell, 64)
     this.explosions = new Explosions3d(ctx.root)
