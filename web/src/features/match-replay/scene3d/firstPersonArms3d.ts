@@ -4,7 +4,7 @@ import type { LoadGate } from './loadGate3d'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
-import { api, API_BASE_URL } from '@/lib/api/client'
+import { api, serverUrl } from '@/lib/api/client'
 import { viewmodelScale } from '../model/fovLogic'
 import { darkMetalFallback } from './fallbackMetal3d'
 import { drawHolograms, type HologramTextureLoader } from './energyField3d'
@@ -1181,7 +1181,7 @@ export class FirstPersonArms3d {
         if (!clip) throw new Error('missing idle clip')
         const path = rigUrl(this.folder, rig.file)
         const buffer = await fetchMesh(path, () => {}, this.abort.signal)
-        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${API_BASE_URL}${this.folder}/`)
+        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${serverUrl(this.folder)}/`)
         const animation = gltf.animations.find((a) => a.name === clip.name)
         if (!animation) {
           this.release(gltf.scene)
