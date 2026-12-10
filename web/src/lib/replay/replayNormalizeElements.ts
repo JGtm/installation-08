@@ -84,8 +84,9 @@ export function normalizeGrenadeReadElement(gr: RawEl<'grenadeReads'>): ReadyEl<
 }
 
 export function normalizeGrenadeElement(g: RawEl<'grenades'>): ReadyEl<'grenades'> {
-  const deto = grenadeDetonationOf((g as { deto?: unknown }).deto)
-  return deto ? { ...g, deto } : g
+  const { deto: rawDeto, ...rest } = g as typeof g & { deto?: unknown }
+  const deto = grenadeDetonationOf(rawDeto)
+  return deto ? { ...rest, deto } : rest
 }
 
 export function normalizeInventoryElement(inv: RawEl<'inventory'>): ReadyEl<'inventory'> {
@@ -98,13 +99,15 @@ export function normalizeLoadoutElement(lo: RawEl<'loadouts'>): ReadyEl<'loadout
 
 export function normalizeProjectileElement(pr: RawEl<'projectiles'>, ctx: ElementContext): ReadyEl<'projectiles'> {
   const p = (pr.p ?? []) as ReplayStep[]
-  const rawFullRate = (pr as { fullRate?: ReplayFullRateFlightRaw }).fullRate
+  // The raw columns never cross: without `frameIntervalMs` (an artifact older than the schema) the flight is
+  // dropped, never kept as differential columns that would read as absolute ones.
+  const { fullRate: rawFullRate, attach: rawAttach, ...rest } = pr as typeof pr & { fullRate?: ReplayFullRateFlightRaw | null; attach?: unknown }
   return {
-    ...pr,
+    ...rest,
     p,
     z: pr.z && pr.z.length === p.length ? pr.z : undefined,
     ...(rawFullRate && ctx.frameIntervalMs ? { fullRate: decodeFullRateFlight(rawFullRate, ctx.frameIntervalMs) } : {}),
-    attach: attachOf((pr as { attach?: unknown }).attach),
+    attach: attachOf(rawAttach),
   }
 }
 

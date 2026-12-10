@@ -15,9 +15,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerReplay3DExport, type Replay3DExportSource } from '@/features/match-replay/export/replay3dExportStore'
 import type { Replay3DViewProps } from '@/features/match-replay/ui/Replay3DView'
 import { NO_PLAYER_FILTER, xuidHighlighted, xuidShown } from '@/features/match-replay/scene3d/playerVisibility3d'
+import { dispositionEntry } from '@/features/match-replay/settings/dispositionPalette'
 import { getServerBase, serverUrl, setServerBase } from '@/lib/api/client'
 
-import { mountScene, type SceneHandle, type SceneHost } from './index'
+import { mountScene, type PageAction3dInputs, type SceneHandle, type SceneHost, type ServedReplayDocument } from './index'
 
 const view = vi.hoisted(() => ({ props: [] as unknown[] }))
 vi.mock('@/features/match-replay/ui/Replay3DView', () => ({
@@ -30,14 +31,101 @@ vi.mock('@/features/match-replay/ui/Replay3DView', () => ({
 const lastProps = (): Replay3DViewProps => view.props[view.props.length - 1] as Replay3DViewProps
 
 const FRAME = { current: 0 }
-const DOC = { matchId: 'm1' } as unknown as SceneHost['doc']
-const ACTION = { colorOfXuid: () => '#fff' } as unknown as SceneHost['action']
+
+/** The film's frame in ms: the unit of every differential time column of the full rate. */
+const FRAME_MS = 100
+
+/**
+ * A document as the server serves it (the decoder's JSON plus its `killCauses` key), with the fields the scene
+ * reads through its boundary: a life with a full rate that has no `aimT` (differential columns), a projectile
+ * with a full-rate flight and a raw `attach`, a grenade throw with a partial `deto` and one with a whole one,
+ * and the lists the scene reads by life (damage, actions, shots, kill causes).
+ */
+function servedDocument(): ServedReplayDocument {
+  return {
+    matchId: 'm1',
+    titleSlug: 'halo_infinite',
+    schemaVersion: 130,
+    frameCount: 40,
+    frameIntervalMs: FRAME_MS,
+    bounds: { minX: 0, minY: 0, maxX: 100, maxY: 100 },
+    roster: [{ filmIndex: 3, name: 'Alpha', xuid: 'xuid-1', seat: 0 }],
+    tracks: [
+      {
+        slot: 7,
+        team: 0,
+        xuid: 'xuid-1',
+        startFrame: 2,
+        points: [{ t: 2, x: 10, y: 20 }],
+        // Differential columns: the first value is absolute, the next ones are gaps. No `aimT`, `h` or `p`: a life without aim.
+        fullRate: { t: [200, 100, 50], x: [1000, 50, -25], y: [2000, 0, 100], z: [300, 10, 0], gaps: [2] },
+      },
+    ],
+    projectiles: [
+      {
+        t0: 4,
+        detoT: 9,
+        detoX: 1,
+        detoY: 2,
+        p: [[0, 1, 2], [1, 3, 4]],
+        z: [5],
+        fullRate: { t: [400, 100], x: [100, 100], y: [0, 50], z: [500, 10] },
+        attach: { fromFrame: 6, parentSlot: 7, node: 12, pose: [32768, 0, 65535] },
+      },
+    ],
+    grenades: [
+      { i: 0, rank: 1, s: 'frag', slot: 7, t: 5, x: 1, y: 2, deto: { t: 9, x: 1, y: 2 } },
+      { i: 1, rank: 1, s: 'frag', slot: 7, t: 6, x: 3, y: 4, deto: { t: 12, x: 3, y: 4, z: 1.5 } },
+    ],
+    shots: [
+      { slot: 7, t: 3, x: 1, y: 2, o: 4 },
+      { slot: 7, t: 4, x: 1, y: 2 },
+    ],
+    damages: [
+      { t: 5, slot: 7, by: 8, category: 'shield' },
+    ],
+    actions: [{ kind: 'melee', ms: 700, slot: 7, t: 7 }],
+    ammoReads: [{ ms: 500, slot: 7, src: 'film', t: 5, w: 1, mag: 8 }],
+    drawnWeapons: [{ slot: 7, t: 3, d: 1 }],
+    killCauses: [{ feedMs: 1200, killer: 'xuid-1', class: 'weapon' }],
+  } satisfies ServedReplayDocument
+}
+
+const DOC = servedDocument()
+
+/** Every ink of the replay, typed by the exported contract: the scene reads `body.overshield` on its first image. */
+const INKS: PageAction3dInputs['inks'] = {
+  teamColorOf: (isAlly) => (isAlly ? '#1' : '#2'),
+  teamOf: (isAlly) => dispositionEntry(isAlly ? 'friendly' : 'enemy', ''),
+  teamWorldOf: (isAlly) => (isAlly ? '#11' : '#22'),
+  geometry: '#g',
+  shot: '#s',
+  grenade: '#n',
+  floor: { fill: '#f', edge: '#e' },
+  neutral: '#u',
+  zone: { fill: '#z', outline: '#o' },
+  pad: { powerup: '#p1', power: '#p2', classic: '#p3' },
+  fx: {
+    tint: { kinetic: '#k', plasma_cool: '#c', plasma_green: '#pg', plasma_hot: '#h', forerunner: '#fo', electric: '#el', needle: '#ne', blast: '#b', neutral: '#nu' },
+    core: '#core',
+  },
+  grapple: '#a',
+  labelStroke: '#l',
+  self: '#y',
+  wall: '#w',
+  rift: { rim: '#r1', core: '#r2' },
+  shroud: { core: '#sc', glow: '#sg', cell: '#sl' },
+  body: { overshield: '#gold' },
+  mark: { fill: '#m1', outline: '#m2' },
+}
+/** Only the fields the tests read; the inks above are whole. */
+const ACTION = { colorOfXuid: () => '#fff', inks: INKS } as unknown as PageAction3dInputs
 
 function host(over: Partial<SceneHost> = {}): SceneHost {
   return {
     serverBase: '/s',
     matchId: 'm1',
-    doc: DOC,
+    document: DOC,
     frameRef: FRAME,
     followedXuid: null,
     cameraMode: 'fp',
@@ -105,7 +193,7 @@ describe('mountScene', () => {
     await act(async () => { handle = mountScene(el, host({ followedXuid: 'x1', cameraMode: 'tp', view: 'top', timeLimitMs: 600000 })) })
     await settle()
     const p = lastProps()
-    expect(p.doc).toBe(DOC)
+    expect(p.doc.matchId).toBe('m1')
     expect(p.frameRef).toBe(FRAME)
     expect(p.viewpoint).toBe('x1')
     expect(p.cameraMode).toBe('tp')
@@ -243,6 +331,112 @@ describe('mountScene', () => {
     await act(async () => { handle = mountScene(el, host()) })
     const other = document.createElement('div')
     expect(() => mountScene(other, host())).toThrow(/one scene per page/i)
+  })
+})
+
+describe('the document the scene prepares', () => {
+  /** The prepared document of the first drawn image of a scene mounted on `served`. */
+  async function preparedOf(served: ServedReplayDocument, over: Partial<SceneHost> = {}) {
+    serve('ready')
+    await act(async () => { handle = mountScene(el, host({ document: served, ...over })) })
+    await settle()
+    return lastProps().doc
+  }
+
+  it('reads a life\'s full rate from its differential columns, and gives a life without aim empty aim columns', async () => {
+    const doc = await preparedOf(servedDocument())
+    const full = doc.tracks[0].fullRate
+    // Frames are fractional (ms / the film's frame), world units are centi-units / 100, columns are cumulated.
+    expect(full).toEqual({
+      t: [2, 3, 3.5],
+      x: [10, 10.5, 10.25],
+      y: [20, 20, 21],
+      z: [3, 3.1, 3.1],
+      gaps: [2],
+      aimT: [],
+      h: [],
+      p: [],
+    })
+    // The grid points go through untouched.
+    expect(doc.tracks[0].points).toEqual([{ t: 2, x: 10, y: 20 }])
+  })
+
+  it('reads a projectile\'s flight at the film\'s rate, drops a height that does not follow its path and keeps its attach whole', async () => {
+    const [pr] = (await preparedOf(servedDocument())).projectiles
+    expect(pr.fullRate).toEqual({ t: [4, 5], x: [1, 2], y: [0, 0.5], z: [5, 5.1] })
+    expect(pr.z).toBeUndefined()
+    // Kept whole, without the published pose offset, which the scene does not read.
+    expect(pr.attach).toEqual({ fromFrame: 6, parentSlot: 7, node: 12 })
+  })
+
+  it('keeps a throw\'s detonation only when it is whole', async () => {
+    const [partial, whole] = (await preparedOf(servedDocument())).grenades
+    expect(partial.deto).toBeUndefined()
+    expect(whole.deto).toEqual({ t: 12, x: 3, y: 4, z: 1.5 })
+  })
+
+  it('keeps a projectile\'s height when it follows its path point for point', async () => {
+    const served = servedDocument()
+    served.projectiles![0].z = [5, 6]
+    expect((await preparedOf(served)).projectiles[0].z).toEqual([5, 6])
+  })
+
+  it('fills in what the scene reads and the server does not always write', async () => {
+    const doc = await preparedOf(servedDocument())
+    expect(doc.shots.map((s) => s.o)).toEqual([4, 0])
+    expect(doc.damages).toEqual([{ t: 5, slot: 7, by: 8, category: 'shield' }])
+    // The actions cross the boundary whole.
+    expect(doc.actions).toEqual([{ t: 7, ms: 700, slot: 7, kind: 'melee' }])
+    expect(doc.ammoReads).toHaveLength(1)
+    expect(doc.drawnWeapons).toEqual([{ slot: 7, t: 3, d: 1 }])
+    expect(doc.killCauses).toEqual([{ feedMs: 1200, killer: 'xuid-1', class: 'weapon' }])
+  })
+
+  it('gives empty lists for the ones a document does not carry', async () => {
+    const served = servedDocument()
+    delete served.shots
+    delete served.damages
+    delete served.killCauses
+    const doc = await preparedOf(served)
+    expect(doc.shots).toEqual([])
+    expect(doc.damages).toEqual([])
+    expect(doc.killCauses).toEqual([])
+    expect(doc.zoneStates).toEqual([])
+  })
+
+  it('holds back the full rate of a document that does not say its frame interval', async () => {
+    const served = servedDocument()
+    delete served.frameIntervalMs
+    const doc = await preparedOf(served)
+    // Differential columns read as absolute ones would put the life in the wrong place: the scene falls back on the grid.
+    expect(doc.tracks[0].fullRate).toBeUndefined()
+    expect(doc.projectiles[0].fullRate).toBeUndefined()
+  })
+
+  it('prepares a document once: a later change of the host keeps the same prepared document', async () => {
+    const first = await preparedOf(servedDocument(), { document: DOC })
+    await act(async () => handle!.update({ followedXuid: 'x2', cameraMode: 'tp' }))
+    expect(lastProps().doc).toBe(first)
+    // The same raw document handed again (a scene mounted after another) is not prepared again either.
+    act(() => handle!.unmount())
+    handle = null
+    await act(async () => { handle = mountScene(el, host({ document: DOC })) })
+    await settle()
+    expect(lastProps().doc).toBe(first)
+  })
+
+  it('prepares the new document when the host replaces it', async () => {
+    const first = await preparedOf(servedDocument())
+    const next = servedDocument()
+    next.matchId = 'm2'
+    await act(async () => handle!.update({ document: next }))
+    expect(lastProps().doc).not.toBe(first)
+    expect(lastProps().doc.matchId).toBe('m2')
+  })
+
+  it('hands the view the inks the host gave, whole', async () => {
+    await preparedOf(servedDocument())
+    expect(lastProps().action.inks.body.overshield).toBe('#gold')
   })
 })
 
