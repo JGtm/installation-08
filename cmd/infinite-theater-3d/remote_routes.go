@@ -415,6 +415,7 @@ func newServerHandlers(root *store.Root, web string, jobs *meshjobs.Runner, weap
 	// runServe replaces it with where the store came from (flag, variable, setting or default).
 	h.matchStore = newMatchStoreState(root.Dir(), store.MatchesLocation{Dir: root.MatchesDir(), Source: store.SourceDefault})
 	h.diag = newDiagnostics(root.Dir())
+	h.saved = newSavedList(root.Dir())
 	h.sampler = newDiagSampler()
 	mapNameOf := func(id string) string {
 		if meta, err := root.MatchMeta(id); err == nil {
@@ -474,6 +475,9 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/match-store/move/cancel", h.handleMatchStoreMoveCancel)
 	mux.HandleFunc("POST /api/match-store/restart", h.handleMatchStoreRestart)
 	mux.HandleFunc("POST /api/match-store/remove-originals", h.handleMatchStoreRemoveOriginals)
+	mux.HandleFunc("GET /api/saved", h.handleSavedList)
+	mux.HandleFunc("PUT /api/saved/{id}", h.handleSavedPut)
+	mux.HandleFunc("DELETE /api/saved/{id}", h.handleSavedDelete)
 	mux.HandleFunc("GET /api/matches/{id}/replay", h.handleReplay)
 	mux.HandleFunc("GET /api/matches/{id}/spartans", h.handleMatchSpartans)
 	mux.HandleFunc("GET /api/matches/{id}/nameplates", h.handleMatchNameplates)
