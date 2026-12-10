@@ -27,7 +27,7 @@ import { framesPerSecond } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { useReplaySpartans, type ReplayArmorSource } from '@/lib/replay/spartanArmor'
 
-import { registerReplay3DExport } from '../export/replay3dExportStore'
+import { registerReplay3DExport, type ExportHudView } from '../export/replay3dExportStore'
 import { registerOverviewSource, useOverviewShown } from './overviewSource'
 import { registerCameraScriptHost } from '../scene3d/cameraScriptStore'
 import { sixteenByNineBox } from '../model/aspectLockLogic'
@@ -335,6 +335,8 @@ export const Replay3DView = memo(function Replay3DView({
   useEffect(() => {
     actionRef.current = inputs
   }, [inputs])
+  // What the scene needs of the view to paint the HUD into an exported frame (`Export3dOverlays.hud`), read at `beginExport`.
+  const hudViewRef = useRef<ExportHudView>({ locale, playWindow, timeLimitMs, callouts: null, killFeed, viewHeight: 0 })
 
   // THE SCENE, one per mesh and per document: download, decode, then attach.
   useEffect(() => {
@@ -411,6 +413,7 @@ export const Replay3DView = memo(function Replay3DView({
         const tracks = buildTracks3d(loadDoc)
         timedSync('map:attach', () => scene.attach(posedModel, tracks, (xuid) => cssColor(colorRef.current(xuid), NEUTRAL)))
         scene.enableAction(loadDoc, () => actionRef.current, meshPath, mapEffectsRef.current)
+        scene.setHudView(() => hudViewRef.current)
         sceneRef.current = scene
         setMapScene(scene)
         setFallbackPov(tracks.players[0]?.xuid ?? null)
@@ -781,6 +784,9 @@ export const Replay3DView = memo(function Replay3DView({
   // The HUD's size container is the view's box (CSS px, below): the export HUD sizes its em on it.
   const viewHeightRef = useRef(box.height)
   viewHeightRef.current = box.height
+  useEffect(() => {
+    hudViewRef.current = { locale, playWindow, timeLimitMs, callouts, killFeed, viewHeight: box.height }
+  }, [locale, playWindow, timeLimitMs, callouts, killFeed, box.height])
   // The loaded scene can be used for video export; screen state serves as its dialog's default.
   useEffect(() => {
     const scene = sceneRef.current

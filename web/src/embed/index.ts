@@ -11,7 +11,7 @@ import type {} from '@/lib/appState'
 
 export { mountScene } from './mountScene'
 export type { SceneHandle, SceneHost } from './mountScene'
-export type { Replay3DExportSource, Export3dSetup, ExportSubframe3d, ExportTag3d } from '@/features/match-replay/export/replay3dExportStore'
+export type { Replay3DExportSource, Export3dSetup, Export3dOverlays, Export3dHudInputs, ExportSubframe3d, ExportTag3d } from '@/features/match-replay/export/replay3dExportStore'
 export type { LoadState } from '@/features/match-replay/model/loading3d_logic'
 export type { ReplayInks } from '@/features/match-replay/layers/useReplayInks'
 export type { Action3dShow, PageAction3dInputs } from '@/features/match-replay/scene3d/action3dInputs'
