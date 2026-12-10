@@ -92,16 +92,28 @@ function damagesOf(published: readonly PublishedDamage[]): NonNullable<ReplayDoc
 
 type Actions = NonNullable<ReplayDocument['actions']>
 
-/** Resolves a roster film index to the track slot that player holds at a frame, or undefined. */
+/**
+ * Resolves a roster film index to the track slot of the life that player holds at a frame: the life
+ * covering it, else the player's nearest life (a gesture on the death frame lands one frame after the
+ * published end of its life). Undefined when the player has no life at all, as the old list dropped the
+ * gestures of a slot with no published life.
+ */
 function slotResolver(doc: PublishedReplayDocument): (place: number, frame: number) => number | undefined {
   const tracks = doc.tracks ?? []
   const byPlace = new Map<number, NonNullable<ReplayDocument['tracks']>>()
   for (const r of doc.roster ?? []) {
-    const lives = tracks.filter((t) => (r.xuid ? t.xuid === r.xuid : r.bot === true && t.bot === r.name))
-    byPlace.set(r.filmIndex, lives)
+    byPlace.set(r.filmIndex, tracks.filter((t) => (r.xuid ? t.xuid === r.xuid : r.bot === true && t.bot === r.name)))
   }
-  return (place, frame) =>
-    byPlace.get(place)?.find((t) => (t.startFrame ?? 0) <= frame && frame <= (t.endFrame ?? Number.MAX_SAFE_INTEGER))?.slot
+  return (place, frame) => {
+    let best: { slot: number; dist: number } | undefined
+    for (const t of byPlace.get(place) ?? []) {
+      const start = t.startFrame ?? 0
+      const end = t.endFrame ?? Number.MAX_SAFE_INTEGER
+      const dist = frame < start ? start - frame : frame > end ? frame - end : 0
+      if (!best || dist < best.dist) best = { slot: t.slot, dist }
+    }
+    return best?.slot
+  }
 }
 
 function actionsOf(doc: PublishedReplayDocument): Actions {
