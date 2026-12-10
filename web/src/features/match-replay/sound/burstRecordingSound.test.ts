@@ -5,13 +5,19 @@ import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { buildSoundTimeline } from './replaySound'
 
 /** A document with only the given shots and weapon labels: every other list empty, every other field absent. */
-function docWithShots(shots: { t: number; slot: number; w: string; o?: number }[]): ReplayDocumentReady {
+function docWithShots(shots: { t: number; slot: number; w: string; o?: number; h?: number }[]): ReplayDocumentReady {
   const doc: Record<string | symbol, unknown> = {
     frameIntervalMs: 1000 / 30,
     frameCount: 600,
     tracks: [],
-    shots: shots.map((s) => ({ o: 0, ...s, x: 0, y: 0, h: 0, p: 0 })),
-    weaponLabels: { br: { key: 'hinf_br75' }, pc: { key: 'hinf_pulse_carbine' }, ar: { key: 'hinf_ma40_ar' }, sr: { key: 'hinf_shock_rifle' } },
+    shots: shots.map((s) => ({ o: 0, x: 0, y: 0, h: 0, p: 0, ...s })),
+    weaponLabels: {
+      br: { key: 'hinf_br75' },
+      pc: { key: 'hinf_pulse_carbine' },
+      ar: { key: 'hinf_ma40_ar' },
+      sr: { key: 'hinf_shock_rifle' },
+      nd: { key: 'hinf_needler' },
+    },
   }
   const EMPTY_LISTS = /s$|Episodes$|Changes$|Timeline$/
   return new Proxy(doc, {
@@ -56,6 +62,22 @@ describe('whole-burst recordings: one take per trigger pull', () => {
     const pull = (t0: number) => [{ t: t0, o: 2, slot: 516, w: 'sr' }, { t: t0, o: 19, slot: 516, w: 'sr' }, { t: t0 + 1, o: 3, slot: 516, w: 'sr' }]
     const events = fireSounds(docWithShots([...pull(30), ...pull(45)]), 'hinf_shock_rifle')
     expect(events.map((e) => Math.round(e.ms))).toEqual([1000, 1500])
+  })
+
+  it('a record published three times over sounds once (match 05dfe4e9, 707.025 s: Needler f21425 o3, x3)', () => {
+    const same = { t: 30, o: 3, slot: 708, w: 'nd', h: 160.4 }
+    const events = fireSounds(docWithShots([same, same, same, { t: 33, o: 0, slot: 708, w: 'nd', h: 150 }]), 'hinf_needler')
+    expect(events.map((e) => Math.round(e.ms))).toEqual([1000, 1100])
+  })
+
+  it('two records of one frame with another aim are two shots and both sound', () => {
+    const shots = [{ t: 30, o: 3, slot: 1, w: 'nd', h: 10 }, { t: 30, o: 3, slot: 1, w: 'nd', h: 12 }]
+    expect(fireSounds(docWithShots(shots), 'hinf_needler')).toHaveLength(2)
+  })
+
+  it('a duplicated BR record does not count as one of its pull\'s rounds', () => {
+    const shots = [{ t: 30, slot: 1, w: 'br' }, { t: 30, slot: 1, w: 'br' }, { t: 32, slot: 1, w: 'br' }, { t: 34, slot: 1, w: 'br' }]
+    expect(fireSounds(docWithShots(shots), 'hinf_br75')).toHaveLength(1)
   })
 
   it('a weapon whose recording is one round keeps one sound per record', () => {

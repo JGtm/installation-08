@@ -52,6 +52,23 @@ interface ShotRecord {
   readonly t: number
   readonly slot: number
   readonly w?: string
+  readonly o?: number
+  readonly x?: number
+  readonly y?: number
+  readonly h?: number
+  readonly p?: number
+}
+
+/**
+ * recordSignature — every field a shot record carries. A record IDENTICAL to its shooter's previous
+ * one (same frame, same millisecond, same weapon, place and aim) is the same shot published again,
+ * not a second trigger pull: on match 05dfe4e9 (Outlook) a Needler record sits three times at 707.025 s
+ * (slot 708, f21425 o3, heading 160.4, pitch -13.8; ledger shot/2394 to 2396), on a weapon whose
+ * rounds are 83.3 ms apart (720 RPM, Library weapon sheet). The zero-drop rule keeps every record;
+ * the sound plays the shot once.
+ */
+function recordSignature(s: ShotRecord): string {
+  return `${s.t}|${s.o ?? 0}|${s.w}|${s.x}|${s.y}|${s.h}|${s.p}`
 }
 
 /**
@@ -68,7 +85,7 @@ export function burstFollowerShots(
 }
 
 /** The open pull of each slot while `scanBurstFollowers` walks the records in time order. */
-export type BurstFollowerOpen = Map<number, { w: string | undefined; lastT: number; count: number; rounds: number }>
+export type BurstFollowerOpen = Map<number, { w: string | undefined; lastT: number; count: number; rounds: number; sig: string }>
 
 /**
  * scanBurstFollowers — `burstFollowerShots`' walk over the records `indexes` (sorted here by
@@ -85,19 +102,27 @@ export function scanBurstFollowers(
   const order = indexes.sort((a, b) => shots[a].t - shots[b].t || a - b)
   for (const i of order) {
     const s = shots[i]
+    const sig = recordSignature(s)
+    const g = open.get(s.slot)
+    // The same record published again (`recordSignature`): silent, and it does not count as a round.
+    if (g && g.sig === sig) {
+      followers.add(i)
+      continue
+    }
     const key = keyOf(s.w)
     const rounds = key ? WHOLE_BURST_RECORDINGS[key] : undefined
     if (rounds === undefined) {
-      open.delete(s.slot)
+      // No pull to continue (rounds 0): the entry only remembers the record for the check above.
+      open.set(s.slot, { w: s.w, lastT: s.t, count: 0, rounds: 0, sig })
       continue
     }
-    const g = open.get(s.slot)
-    if (g && g.w === s.w && s.t - g.lastT <= BURST_RECORD_MAX_GAP_FRAMES && g.count < g.rounds) {
+    if (g && g.rounds > 0 && g.w === s.w && s.t - g.lastT <= BURST_RECORD_MAX_GAP_FRAMES && g.count < g.rounds) {
       followers.add(i)
       g.lastT = s.t
       g.count++
+      g.sig = sig
       continue
     }
-    open.set(s.slot, { w: s.w, lastT: s.t, count: 1, rounds })
+    open.set(s.slot, { w: s.w, lastT: s.t, count: 1, rounds, sig })
   }
 }
