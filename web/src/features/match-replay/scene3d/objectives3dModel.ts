@@ -10,8 +10,9 @@
  *    skull, above them for the bomb), or on the ground at a Halo (x, y) point, with a height
  *    hint to find the right floor (`ObjectPlace`).
  *
- * The height hint comes from the carrier closest in time: object channels only publish (x, y),
- * and the first floor under the ceiling would sometimes be a roof.
+ * The height hint comes from the carrier closest in time: the first floor under the ceiling would
+ * sometimes be a roof. A loose object whose film records its height (schema 152: a dropped flag's
+ * `path`, the Oddball's `pts[].z`) also falls through the air to that floor (`looseObjectAt`).
  */
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import type { XY } from '@/lib/replay/replayLogic'
@@ -28,6 +29,7 @@ import { filmClockTrusted } from '@/lib/replay/scoreTimeline'
 import { BOMB_DETONATION_STAT } from '../layers/bombBlastFx'
 import { bombCarrierActiveAt, bombGroundAt } from '../layers/bombCarrierLayer'
 import { flagPlaceAt, flagSpanAt } from '../layers/flagCarriesLayer'
+import { objectiveObjectAt } from '../layers/objectiveObjectsLayer'
 import type { ObjectiveElementReady } from '../layers/objectivesLayer'
 import { skullCarrierActiveAt } from '../layers/skullCarrierLayer'
 import { gaugeRampAt, zoneCatalogMatches, zoneElementsOf, zoneLetterOf } from '../layers/zoneStatesLayer'
@@ -243,10 +245,66 @@ export function strongholdWallStateAt(z: PreparedZone, frame: number, k: ZoneInk
 /** A player's feet height (Halo z) at a frame, or null. */
 export type FeetZAt = (xuid: string, frame: number) => number | null
 
-/** Where an object sits: above its carrier, or on the ground at a Halo (x, y). */
+/**
+ * A loose object's recorded height (schema 152): `z` its origin's Halo z now, `zRest` its origin's
+ * Halo z at its last sample, `rest` where it came to rest. The drawer stands it at
+ * `floorY(rest) + (z - zRest)`, so the fall ends exactly on the standing pose it draws at rest.
+ */
+export interface LooseFall {
+  z: number
+  zRest: number
+  rest: XY
+}
+
+/**
+ * Where an object sits: above its carrier, or on the ground at a Halo (x, y). A loose object
+ * whose film records its height also carries `fall` (absent otherwise: on the floor, as before).
+ */
 export type ObjectPlace =
   | { on: 'carrier'; xuid: string }
-  | { on: 'floor'; at: XY; hint: number | null }
+  | { on: 'floor'; at: XY; hint: number | null; fall?: LooseFall }
+
+/** One recorded sample of a loose object: film frame, Halo x, y and (schema 152) z. */
+export interface LooseSample {
+  t: number
+  x: number
+  y: number
+  z?: number
+}
+
+/**
+ * looseObjectAt: THE ONE RULE for a loose objective object (a dropped flag's `path`, a free
+ * Oddball life's `pts`) at a fractional frame. Between two samples, x, y and z are interpolated
+ * linearly at the view's fractional frame (the film records one sample per frame; a straight line
+ * between them, as a carrier's 2D point is read between frames). Before the first sample, the
+ * first; at or after the last, the rest point `rest` at the last sample's height (fall offset 0).
+ * Null when the samples carry no height (a document before schema 152, a fixture): the caller then
+ * keeps its old answer unchanged.
+ *
+ * ORIENTATION IS NOT IN THE FILM: the loose-object track (ti=42) replicates position only. The
+ * drawer keeps the object's standing pose while it falls (the flag upright, the ball as it rests);
+ * no tumble or spin is invented.
+ */
+export function looseObjectAt(samples: readonly LooseSample[], frame: number, rest: XY): { at: XY; fall: LooseFall } | null {
+  const n = samples.length
+  if (n === 0) return null
+  const last = samples[n - 1]
+  if (typeof last.z !== 'number') return null
+  const zRest = last.z
+  const zOf = (p: LooseSample): number => p.z ?? zRest
+  if (frame >= last.t) return { at: { x: rest.x, y: rest.y }, fall: { z: zRest, zRest, rest } }
+  const first = samples[0]
+  if (frame <= first.t) return { at: { x: first.x, y: first.y }, fall: { z: zOf(first), zRest, rest } }
+  let i = 0
+  while (i < n - 2 && samples[i + 1].t <= frame) i += 1
+  const a = samples[i]
+  const b = samples[i + 1]
+  const u = b.t > a.t ? (frame - a.t) / (b.t - a.t) : 1
+  return {
+    at: { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u },
+    fall: { z: zOf(a) + (zOf(b) - zOf(a)) * u, zRest, rest },
+  }
+}
 
 /** A span that names its carrier. */
 export interface CarrySpan {
@@ -297,7 +355,15 @@ export function flagPlaceAt3d(f: PreparedFlag, frame: number, posOf: CarrierPosA
   const place = flagPlaceAt(now, frame, posOf)
   const carried = now.state === 'carried' || now.state === 'carried_open'
   if (carried && !place.loose && now.xuid) return { on: 'carrier', xuid: now.xuid }
-  return { on: 'floor', at: place.at, hint: carryHintAt(f.carries, frame, zOf) }
+  const hint = carryHintAt(f.carries, frame, zOf)
+  if (now.state === 'dropped') {
+    // A dropped span published with its fall (`path`, schema 152): the flag falls from the drop to
+    // its rest (`looseObjectAt`). Without one it lies at its rest from the drop, as before.
+    const span = f.carry.spans.find((sp) => frame >= sp.t0 && frame <= sp.t1)
+    const loose = span?.path ? looseObjectAt(span.path, frame, place.at) : null
+    if (loose) return { on: 'floor', at: loose.at, hint, fall: loose.fall }
+  }
+  return { on: 'floor', at: place.at, hint }
 }
 
 /**
@@ -319,10 +385,25 @@ export interface SkullSources {
 export function skullPlaceAt(s: SkullSources, frame: number, posOf: CarrierPosAt, zOf: FeetZAt): ObjectPlace | null {
   if (s.lives.length === 0 && s.carries.length === 0) return null
   const presence = skullPresenceAt(s.lives, s.carries, frame, s.socle, posOf)
-  if (presence.state === 'free') return { on: 'floor', at: presence.at, hint: carryHintAt(s.carries, frame, zOf) }
+  if (presence.state === 'free') {
+    const hint = carryHintAt(s.carries, frame, zOf)
+    const life = s.carries.some((c) => covers(c, frame)) ? null : activeSkullLife(s.lives, frame)
+    // The life `skullPresenceAt` read its point from: with heights (schema 152), the ball moves
+    // between its samples and through the air to its rest (`looseObjectAt`); without, as before.
+    const end = life ? life.pts[life.pts.length - 1] : null
+    const loose = life && end ? looseObjectAt(life.pts, frame, { x: end.x, y: end.y }) : null
+    if (loose) return { on: 'floor', at: loose.at, hint, fall: loose.fall }
+    return { on: 'floor', at: presence.at, hint }
+  }
   if (presence.state === 'absent') return null
   const carry = skullCarrierActiveAt(s.carries, frame)[0]
   return carry ? { on: 'carrier', xuid: carry.xuid } : null
+}
+
+/** activeSkullLife: the free life `skullPresenceAt` reads at `frame` (its first one `objectiveObjectAt` answers), or null. */
+function activeSkullLife(lives: readonly ReplayObjectiveObjectReady[], frame: number): ReplayObjectiveObjectReady | null {
+  for (const life of lives) if (objectiveObjectAt(life, frame)) return life
+  return null
 }
 
 /**
