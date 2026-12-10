@@ -347,7 +347,7 @@ func TestServedDocKeepsStoredFieldsAndAddsNew(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := gunzipBytesForTest(t, replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, raw))
+	out := gunzipBytesForTest(t, replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, raw, ""))
 	var fields map[string]json.RawMessage
 	if err = json.Unmarshal(out, &fields); err != nil {
 		t.Fatal(err)
@@ -401,7 +401,7 @@ func TestServedDocNamesTitleSlug(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := gunzipBytesForTest(t, replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, raw))
+	out := gunzipBytesForTest(t, replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, raw, ""))
 	var fields map[string]json.RawMessage
 	if err = json.Unmarshal(out, &fields); err != nil {
 		t.Fatal(err)
@@ -579,7 +579,7 @@ func TestServedPromotedPadPickupsMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := enrichReplayDocument(context.Background(), root, id, weaponsCatalog{}, raw)
+	out, err := enrichReplayDocument(context.Background(), root, id, weaponsCatalog{}, raw, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +651,7 @@ func TestPlacedWeaponCandidatesMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx, err := openForgeWeapons()
+	idx, err := openForgeWeapons("")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -140,7 +140,7 @@ var servedReplays = struct {
 // applied: mapObjectives, then the weapon steps (pads, tiers, labels, pad-join check), in
 // LevelUp's GetReplay order. The document is decoded once and re-encoded once. A failure to
 // decode it is logged and serves the stored document raw unchanged.
-func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) []byte {
+func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte, game string) []byte {
 	key := variantPath(root, id, "replay.json.gz")
 	// A match stored before game variants were fetched gets its own now (warning on failure).
 	backfillGameVariant(ctx, root, id)
@@ -151,7 +151,7 @@ func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat
 	if ok && cached.stamp == stamp {
 		return cached.gz
 	}
-	enriched, err := enrichReplayDocument(ctx, root, id, cat, raw)
+	enriched, err := enrichReplayDocument(ctx, root, id, cat, raw, game)
 	if err != nil {
 		slog.WarnContext(ctx, "enrich replay document", "id", id, "err", err)
 		return raw
@@ -178,7 +178,7 @@ func servedDocInputsStamp(root *store.Root, id string) string {
 // every enrichment is applied to the struct, then it is written back once. Each enrichment
 // is best-effort on its own inputs (an absent field is logged, never an error); the one
 // hard failure is a document that does not decode at all.
-func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) ([]byte, error) {
+func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte, game string) ([]byte, error) {
 	doc, err := decodeReplayDocument(raw)
 	if err != nil {
 		return nil, err
@@ -218,7 +218,7 @@ func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat 
 	var placed []replay.MapWeaponPadDTO
 	var placedPicks []replay.PadPickup
 	if variant != nil && len(doc.PadCandidates) > 0 {
-		idx, err := openForgeWeapons()
+		idx, err := openForgeWeapons(game)
 		if err != nil {
 			slog.WarnContext(ctx, "read Forge weapon definitions", "err", err)
 		} else {

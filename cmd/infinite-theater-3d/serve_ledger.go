@@ -129,7 +129,7 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	doc, err := decodeReplayDocument(replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw))
+	doc, err := decodeReplayDocument(replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw, h.game))
 	if err != nil {
 		slog.Error("decode replay for ledger", "err", err, "id", id)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
