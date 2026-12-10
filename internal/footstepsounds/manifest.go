@@ -62,7 +62,9 @@ const ManifestName = "footsteps.json"
 // 26: the steps' and landings' first-person events (FeetFirstPerson walk/run/sprint/shuffle/land/
 // landhard, MovementFirstPerson land/landhard/jumpup), which the followed player hears instead of
 // the world's three layers.
-const ManifestVersion = 26
+// 27: StaiTailsFirstPersonEmpty, the tails whose first-person event plays nothing (the shooter's
+// own shot then plays no tail, where it played the world tail at distance zero).
+const ManifestVersion = 27
 
 // rtpcNames labels the RTPC ids a first-person layer is known to carry (FNV-1 of the name).
 var rtpcNames = map[uint32]string{wwise.NameID("weapon_clipcount"): "weapon_clipcount"}
@@ -123,6 +125,10 @@ type Manifest struct {
 	// plays in the same player context); absent when the tail has no first-person event.
 	StaiTails            map[string]Footstep `json:"staiTails,omitempty"`
 	StaiTailsFirstPerson map[string]Footstep `json:"staiTailsFirstPerson,omitempty"`
+	// StaiTailsFirstPersonEmpty lists the tails whose tag names a first-person event that reaches
+	// no media (version 27): the game plays nothing for the shooter's own shot, so neither does the
+	// viewer (the BR75's five tails; `libtool sound -event e33301cc`: no actions).
+	StaiTailsFirstPersonEmpty []string `json:"staiTailsFirstPersonEmpty,omitempty"`
 	// Flybys maps a weapon key to the sound its projectile makes passing near the listener (its
 	// flyby tag's enter sound, version 8, flybys.go), with its volumes and falloffs.
 	Flybys map[string]Footstep `json:"flybys,omitempty"`

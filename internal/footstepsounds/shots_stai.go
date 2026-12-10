@@ -4,6 +4,7 @@ package footstepsounds
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
@@ -67,6 +68,17 @@ func (b *builder) shotStai(snd uint32) (map[string]string, error) {
 				b.res.Manifest.StaiTails = map[string]Footstep{}
 			}
 			b.res.Manifest.StaiTails[key] = f
+			if len(fp.Takes) == 0 {
+				// A player event that plays nothing: the shooter hears no tail (version 27).
+				empty, err := b.firstPersonEventEmpty(tid)
+				if err != nil {
+					return nil, fmt.Errorf("footstepsounds: stai %08x tail %08x first person: %w", staiID, tid, err)
+				}
+				if empty {
+					b.res.Manifest.StaiTailsFirstPersonEmpty = append(b.res.Manifest.StaiTailsFirstPersonEmpty, key)
+					sort.Strings(b.res.Manifest.StaiTailsFirstPersonEmpty)
+				}
+			}
 			if len(fp.Takes) > 0 {
 				if b.res.Manifest.StaiTailsFirstPerson == nil {
 					b.res.Manifest.StaiTailsFirstPerson = map[string]Footstep{}

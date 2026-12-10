@@ -248,6 +248,30 @@ func (b *builder) firstPersonTakes(id uint32) (Footstep, error) {
 	return b.eventTakes(id, true)
 }
 
+// firstPersonEventEmpty reports whether a sound tag NAMES a first-person event ("SFX Player Event
+// Name") that reaches no media at all: the game posts it for the user's own player and nothing
+// plays (the BR75's tail player event e33301cc has no actions, `libtool sound -event e33301cc`).
+// A tag without a player event is not empty: it has none.
+func (b *builder) firstPersonEventEmpty(id uint32) (bool, error) {
+	tag, err := b.tag(id)
+	if err != nil {
+		return false, nil //nolint:nilerr // a tag this install lacks names nothing
+	}
+	event, bankTag, ok := b.events(id, true)(tag)
+	if !ok {
+		// No bank of its own for the player event: it is defined in the tag's main bank.
+		event = soundtags.FirstPersonEventID(tag)
+		if _, bankTag, ok = b.events(id, false)(tag); !ok || event == 0 {
+			return false, nil
+		}
+	}
+	bk, err := b.media.Bank(bankTag)
+	if err != nil {
+		return false, err
+	}
+	return len(b.media.EventMedia(bk, event)) == 0, nil
+}
+
 // eventTakes reads one of a sound tag's two events. A missing first-person event is not
 // recorded as silent: most sounds have none.
 func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
