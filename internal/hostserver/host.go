@@ -7,8 +7,9 @@
 //
 // A Host is the scene's server for a host process: the routes the scene's page reads (and no
 // sign-in, match list, fetch, export or update route; see tools/genhostserver/routes.txt),
-// over a data folder the host chose, with the Halo API read through a client the host builds
-// from its own sign-in.
+// over a data folder the host chose, with the Halo API read through the HTTP client and the
+// sign-in the host lends (Options.HTTPClient, Options.Credentials): the package opens no
+// transport of its own.
 //
 // One Host per process: the generated code keeps process state (pose and callout caches, the
 // early-match set), so Open refuses a second Host until the first is closed.
@@ -62,13 +63,30 @@ type Options struct {
 	DataDir string
 	// Game is the game's deploy root. Empty means no game: nothing is built.
 	Game string
-	// Client builds the Halo API client Register reads with, from the host's own sign-in. It is
-	// called at each Register, so a rotated token is picked up.
-	Client func(ctx context.Context) (*haloapi.Client, error)
+	// HTTPClient carries every request the package makes to the Halo API. It is the host's own
+	// (its network guard, its proxy, its limits); the package never builds a transport. Nil means
+	// no network access: Register and the nameplate reads fail with ErrNoNetwork before any request.
+	HTTPClient *http.Client
+	// Credentials returns the host's sign-in tokens for one call. It is called at each Register
+	// and each nameplate read, with that call's context, so a rotated token is picked up and the
+	// host can tell from the context whose tokens to give. Nil means no network access.
+	Credentials func(ctx context.Context) (Credentials, error)
 	// AllowOrigin decides whether a state-changing request may come from its Origin. Nil keeps
 	// the standalone app's rule (no Origin, or a loopback one).
 	AllowOrigin func(*http.Request) bool
 }
+
+// Credentials are the two tokens the Halo services read from a signed-in player.
+type Credentials struct {
+	// Spartan is the Spartan token (x-343-authorization-spartan).
+	Spartan string
+	// Clearance is the flight clearance id (343-clearance).
+	Clearance string
+}
+
+// ErrNoNetwork is the failure of a read of the Halo API when the host lent no HTTP client or no
+// credentials.
+var ErrNoNetwork = errors.New("host: no HTTP client or credentials for the Halo API")
 
 // Match is a match to register.
 type Match struct {
@@ -93,7 +111,8 @@ type Status struct {
 type Host struct {
 	h       serverHandlers
 	jobs    *meshjobs.Runner // nil without a game root
-	client  func(ctx context.Context) (*haloapi.Client, error)
+	httpc   *http.Client
+	creds   func(ctx context.Context) (Credentials, error)
 	game    string
 	allow   func(*http.Request) bool
 	handler http.Handler
@@ -144,7 +163,7 @@ func open(o Options) (*Host, error) {
 		h.callouts = newCalloutsSource(root.Dir())
 		h.callouts.game = o.Game
 	}
-	x := &Host{h: h, jobs: jobs, client: o.Client, game: o.Game, allow: o.AllowOrigin}
+	x := &Host{h: h, jobs: jobs, httpc: o.HTTPClient, creds: o.Credentials, game: o.Game, allow: o.AllowOrigin}
 	x.h.nameplates = x.nameplateSource()
 	h = x.h
 	x.handler = x.originGuard(h.buildHostMux())
@@ -199,10 +218,7 @@ func (x *Host) Register(ctx context.Context, m Match) error {
 	if len(m.Chunk0) == 0 {
 		return fmt.Errorf("register %s: no film chunk", m.ID)
 	}
-	if x.client == nil {
-		return fmt.Errorf("register %s: no client", m.ID)
-	}
-	api, err := x.client(ctx)
+	api, err := x.api(ctx)
 	if err != nil {
 		return fmt.Errorf("register %s: %w", m.ID, err)
 	}
@@ -252,6 +268,19 @@ func guidOf(g [16]byte) string {
 	return fmt.Sprintf("%08x-%04x-%04x-%x-%x",
 		binary.LittleEndian.Uint32(g[:4]), binary.LittleEndian.Uint16(g[4:6]),
 		binary.LittleEndian.Uint16(g[6:8]), g[8:10], g[10:])
+}
+
+// api builds the Halo API client for one call: the host's HTTP client, the host's tokens. The
+// client is never built without the host's transport (haloapi.New(nil, ...) would open its own).
+func (x *Host) api(ctx context.Context) (*haloapi.Client, error) {
+	if x.httpc == nil || x.creds == nil {
+		return nil, ErrNoNetwork
+	}
+	c, err := x.creds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return haloapi.New(x.httpc, haloapi.DefaultEndpoints, c.Spartan, c.Clearance), nil
 }
 
 // builds are the runner keys a match's status reads at quality q.
@@ -385,10 +414,7 @@ func (x *Host) Close(grace time.Duration) {
 // (newServerHandlers); without a client every read fails and the route answers its error.
 func (x *Host) nameplateSource() *nameplateSource {
 	s := newNameplateSource(func(ctx context.Context, rel string) ([]byte, error) {
-		if x.client == nil {
-			return nil, errors.New("no client")
-		}
-		api, err := x.client(ctx)
+		api, err := x.api(ctx)
 		if err != nil {
 			return nil, err
 		}

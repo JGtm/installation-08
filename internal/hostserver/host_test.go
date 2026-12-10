@@ -3,9 +3,12 @@
 package hostserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,7 +17,12 @@ import (
 
 func openTestHost(t *testing.T, allow func(*http.Request) bool) *Host {
 	t.Helper()
-	x, err := Open(Options{DataDir: t.TempDir(), AllowOrigin: allow})
+	return openWith(t, Options{DataDir: t.TempDir(), AllowOrigin: allow})
+}
+
+func openWith(t *testing.T, o Options) *Host {
+	t.Helper()
+	x, err := Open(o)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -94,5 +102,73 @@ func TestHostOriginRuleIsTheHosts(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), r)
 	if asked != 2 {
 		t.Errorf("the origin rule was asked %d times, want 2 (the two POSTs)", asked)
+	}
+}
+
+const testMatchID = "00000000-0000-4000-8000-000000000001"
+
+// recordingTransport is a host's own HTTP transport: it answers every request with a 404 and
+// remembers it.
+type recordingTransport struct {
+	mu   sync.Mutex
+	reqs []*http.Request
+}
+
+func (t *recordingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	t.reqs = append(t.reqs, r)
+	t.mu.Unlock()
+	return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+}
+
+type ctxKey struct{}
+
+// Without an HTTP client and credentials from the host, a read of the Halo API fails before any
+// request: the package never opens a transport of its own.
+func TestRegisterWithoutNetworkFailsAtOnce(t *testing.T) {
+	x := openTestHost(t, nil)
+	err := x.Register(context.Background(), Match{ID: testMatchID, Chunk0: []byte("film")})
+	if !errors.Is(err, ErrNoNetwork) {
+		t.Fatalf("Register without network: %v, want ErrNoNetwork", err)
+	}
+	// One of the two alone is still no network.
+	x.Close(time.Second)
+	y := openWith(t, Options{DataDir: t.TempDir(), HTTPClient: &http.Client{Transport: &recordingTransport{}}})
+	if err := y.Register(context.Background(), Match{ID: testMatchID, Chunk0: []byte("film")}); !errors.Is(err, ErrNoNetwork) {
+		t.Fatalf("Register with a client and no credentials: %v, want ErrNoNetwork", err)
+	}
+}
+
+// Every request of a registration goes through the transport the host lent, carries the tokens
+// the host's Credentials gave for that call, and Credentials sees the call's own context.
+func TestRegisterReadsThroughTheHostsTransport(t *testing.T) {
+	tr := &recordingTransport{}
+	var seen any
+	x := openWith(t, Options{
+		DataDir:    t.TempDir(),
+		HTTPClient: &http.Client{Transport: tr},
+		Credentials: func(ctx context.Context) (Credentials, error) {
+			seen = ctx.Value(ctxKey{})
+			return Credentials{Spartan: "spartan-token", Clearance: "clearance-id"}, nil
+		},
+	})
+	ctx := context.WithValue(context.Background(), ctxKey{}, "player-a")
+	if err := x.Register(ctx, Match{ID: testMatchID, Chunk0: []byte("film")}); err == nil {
+		t.Fatal("Register against a transport that answers 404 succeeded")
+	}
+	if seen != "player-a" {
+		t.Errorf("Credentials saw context value %v, want the Register call's", seen)
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if len(tr.reqs) == 0 {
+		t.Fatal("the registration made no request through the host's transport")
+	}
+	r := tr.reqs[0]
+	if !strings.Contains(r.URL.Host, "halowaypoint") || !strings.Contains(r.URL.Path, testMatchID) {
+		t.Errorf("first request %s, want the match's stats document", r.URL)
+	}
+	if r.Header.Get("x-343-authorization-spartan") != "spartan-token" || r.Header.Get("343-clearance") != "clearance-id" {
+		t.Errorf("request tokens %q / %q, want the host's", r.Header.Get("x-343-authorization-spartan"), r.Header.Get("343-clearance"))
 	}
 }
