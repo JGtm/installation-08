@@ -41,8 +41,9 @@ engineering backlog; this page keeps only the user-visible parts of it.
 ## Sounds
 
 - Weapon reload sounds are extracted from your own game install and timed to each weapon's
-  reload animation, but the loudness target across weapons is an estimated guess, not yet
-  checked by ear in a real match. Shell-loading weapons (Cindershot, Heatwave, Hydra) play
+  reload animation. The followed player's reload plays the game's first-person sound at its own
+  level; for other players the loudness target is an estimated guess, not yet checked by ear.
+  Six weapons have no first-person reload sound yet. Shell-loading weapons (Cindershot, Heatwave, Hydra) play
   one loading sound per reload regardless of how many shells are loaded.
 - Footsteps all use the game's default surface (no grass, metal or water variants yet). Each
   step plays where a foot plants in the body's animation; the exact foot-down frames of the
@@ -76,7 +77,12 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - Your own weapon's shots play a few dB louder than in the game.
 - The game's mode mix (arena or Big Team) is not applied yet, and neither is its ducking:
   in the game your own fire and nearby explosions briefly lower the ambience.
-- Weapons that fire in a loop have no shot tail.
+- Weapons that fire in a loop have no shot tail. Their first-person layer the game plays once
+  per trigger hold (the VK78 Commando's, for one) plays on every shot, and the sound the game
+  plays when the trigger is released is not played.
+- Weapon pickups play a stand-in sound: the game data does not say which sound a pickup uses.
+- Your own weapon-ready, weapon-away, clamber, landing foley, health and pain sounds are not
+  played yet.
 - The ambience can come out several dB louder or quieter from one playback of the same
   moment to the next, most noticeably in quiet stretches.
 - Setting **Sound effects** to 0 also silences the ambience.
@@ -88,7 +94,12 @@ engineering backlog; this page keeps only the user-visible parts of it.
   M41 SPNKr and a few others) do not draw that part.
 - Reticle outlines are a thin hard line where the game draws a soft dark outline.
 - Reticles are now drawn from the game's own screen data, but not every one has been checked
-  against a real capture yet.
+  against a real capture yet. The Commando sight's MAG and AMMO labels sit a little farther
+  out from the center than in the game, and scope overlays sit about 10% farther from the
+  center vertically.
+- The bottom-right weapon corner's position on screen and the spacing inside it are measured
+  from captures, not yet read from the game's layout rules. The popup that shows both grenade
+  slots on a pickup or switch is not drawn.
 - The Plasma Pistol's charged bolt does not draw its glowing core, and its charge-up and
   charge-hold sounds are missing.
 - Active Camo is missing the lit device face on the player, and the cloak's strength can vary
