@@ -34,6 +34,8 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
+- End-of-film world weapons (fix/end-own-weapon, 2026-12-09): the 3D layer no longer draws a ground weapon first published on the film's last frame (`pickups3d.leavesHandAfterFilm`; Recharge 205e48d5 frame 14341 of 14342 put TasteThePainbow's Bandit lying at the camera); NOT SEEN. The decoder still publishes them (5 on that film: `spawned`/`dropped`, end `open`, flight from 14342): settle in `film-decoder` whether a weapon still held at the last keyframe should be a ground item at all.
+
 - Sight quads at their bitmap's size (fix/scope-stretch, 2026-12-09): `prop_scale_to_bounds` 0 quads in the sight and hip screens now draw at the bitmap's own size (BR75 range numbers 32 x 160 were drawn 800 x 800); NOT SEEN. The same rule resizes the Commando sight's housings #1b5b20fe/#a3f89e01 (410 x 722 to 820 x 1444), the Skewer sight's three 1892 x 1144 quads (to 212 x 520, 408 x 928, 214 x 512), the BR75 side posts, the Bandit Evo sight's #593a7486 (30 x 240 to 28 x 224) and the SPNKr hip screen's #0264833a/#533a7976 (22 x 22 to 20 x 12): each wants a side-by-side.
 - Shield bar in the visor notch (fix/shield-visor-align, 2026-12-09): the bar now sits where the screen's layout puts group #cd9666b3 (canvas 80..144, middle 112, was 79), 16 units under the glow notch's edge (64); NOT SEEN. Look at a shield break against 173-style game frames (bar inside the notch, a thin dark band between the red and the outline).
 - Shield screen `prop_position_y` (row #5274dfaf 42, bar #cd9666b3 -120): INFERRED unused by the layout; trace its use in the exe widget update to settle it.

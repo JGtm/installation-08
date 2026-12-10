@@ -46,6 +46,7 @@ import {
   padItemHeldOrigin,
   padSpinPerFrame,
   PAD_SPIN_PERIOD_S,
+  leavesHandAfterFilm,
   shownGroundWeapons,
   type GroundSources,
 } from './pickups3d'
@@ -152,6 +153,29 @@ describe('shownGroundWeapons', () => {
 
   it('keeps only special weapons when the filter is on', () => {
     expect(shownGroundWeapons(doc, true, true)).toEqual([sniperOnGround])
+  })
+})
+
+describe('leavesHandAfterFilm', () => {
+  // Recharge 205e48d5: 14342 frames; at the last one (14341) TasteThePainbow's Bandit is still in
+  // his hand and also published as a world weapon (spawned, open), its flight from 14342.
+  const FRAMES = 14342
+  it('drops a ground weapon first published on the film\'s last frame', () => {
+    const endOfFilm = groundWeapon({ t0: 14341, t1: 14341, t1max: 14341, origin: 'spawned', end: 'open' })
+    expect(groundBoxLook(endOfFilm, 14341)).toBe('solid') // the data alone would draw it
+    expect(leavesHandAfterFilm(endOfFilm, FRAMES)).toBe(true)
+  })
+
+  it('keeps every weapon published before the last frame, a drop just before the end included', () => {
+    expect(leavesHandAfterFilm(groundWeapon({ t0: 14208, t1: 14341, t1max: 14341, end: 'open' }), FRAMES)).toBe(false)
+    expect(leavesHandAfterFilm(groundWeapon({ t0: 14340 }), FRAMES)).toBe(false)
+    expect(leavesHandAfterFilm(groundWeapon(), FRAMES)).toBe(false)
+  })
+
+  it('follows the film as the live path extends it', () => {
+    const atEdge = groundWeapon({ t0: 99 })
+    expect(leavesHandAfterFilm(atEdge, 100)).toBe(true)
+    expect(leavesHandAfterFilm(atEdge, 101)).toBe(false)
   })
 })
 
