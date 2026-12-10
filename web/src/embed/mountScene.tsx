@@ -17,6 +17,7 @@
  * `useAutoExport`): the page's address is the host's.
  */
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { replay3DExportEntry, type Replay3DExportSource } from '@/features/match-replay/export/replay3dExportStore'
@@ -27,6 +28,8 @@ import type { CameraMode3d } from '@/features/match-replay/scene3d/replayScene3d
 import type { TopDownImageRequest } from '@/features/match-replay/scene3d/topDownFrameLogic'
 import type { SceneView3d } from '@/features/match-replay/scene3d/topDownLogic'
 import { playerFilterOf } from '@/features/match-replay/scene3d/playerVisibility3d'
+import { sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
+import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { Replay3DView } from '@/features/match-replay/ui/Replay3DView'
 import { setServerBase, serverUrl } from '@/lib/api/client'
 import { meshUrl, type MeshQuality } from '@/lib/api/standalone'
@@ -212,6 +215,7 @@ export function mountScene(el: HTMLElement, host: SceneHost): SceneHandle {
   if (mounted) throw new Error('mountScene: one scene per page; unmount the mounted scene first')
   mounted = true
   setServerBase(host.serverBase)
+  sessionAssetCache.setCap(HOST_PAGE_CACHE_CAP_BYTES)
   let current = host
   let root: Root | null = createRoot(el)
   const render = () => root?.render(<Scene el={el} host={current} />)
@@ -235,6 +239,22 @@ export function mountScene(el: HTMLElement, host: SceneHost): SceneHandle {
       root.unmount()
       root = null
       mounted = false
+      drainStaleUpdates()
     },
   }
+}
+
+/**
+ * drainStaleUpdates renders and removes an empty root of the scene's own React. The scene bundles
+ * its React, which renders nothing else: a state update queued while the view unmounts (an effect's
+ * cleanup that resets a state) waits in React's module-level queue until that React renders again,
+ * and keeps the previous state with it — the view's whole scene, its document and its players —
+ * until the next `mountScene`. Any render drains that queue; the updates of the unmounted view are
+ * then dropped with its fibers.
+ */
+function drainStaleUpdates(): void {
+  if (typeof document === 'undefined') return
+  const scratch = createRoot(document.createElement('div'))
+  flushSync(() => scratch.render(null))
+  scratch.unmount()
 }

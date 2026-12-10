@@ -29,6 +29,16 @@
  */
 export const DEFAULT_CACHE_CAP_BYTES = 3 * 1024 ** 3 // 3 GB
 
+/**
+ * The byte cap when the scene is mounted in a host page (`mountScene`), not the standalone viewer.
+ * A host page does other work beside the 3D (its own 2D replay, its own data) inside the same
+ * renderer process, and the 3 GB that suits a page dedicated to the 3D left it no room: the cached
+ * maps alone could take most of what the process can hold. 1 GiB keeps the libraries and one map
+ * of ordinary size warm between two openings; a heavier map is let go once its scene closes and is
+ * loaded again at the next opening.
+ */
+export const HOST_PAGE_CACHE_CAP_BYTES = 1024 ** 3 // 1 GiB
+
 /** What `set` is given: the resource, its estimated GPU/CPU footprint, and how to free it. */
 export interface CacheEntryInit<T> {
   value: T
@@ -53,7 +63,7 @@ interface Entry {
 export class SessionCache3d {
   private readonly entries = new Map<string, Entry>()
   private totalBytesHeld = 0
-  private readonly capBytes: number
+  private capBytes: number
   private readonly label: string
 
   constructor(capBytes: number = DEFAULT_CACHE_CAP_BYTES, label = 'it3d:session-cache') {
@@ -64,6 +74,17 @@ export class SessionCache3d {
   /** The cache's current estimated footprint (bytes), the sum of every entry still held. */
   get totalBytes(): number {
     return this.totalBytesHeld
+  }
+
+  /** The byte cap in force. */
+  get cap(): number {
+    return this.capBytes
+  }
+
+  /** setCap changes the byte cap and evicts unpinned entries, oldest first, until the new cap holds. */
+  setCap(capBytes: number): void {
+    this.capBytes = capBytes
+    this.evictOverCap()
   }
 
   /** The number of entries currently held (pinned or not). */
