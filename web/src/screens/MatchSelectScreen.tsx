@@ -23,6 +23,7 @@ import { buildMap, cancelMap, fetchFilm } from './mapBuilds'
 import { FocusList } from '../ui/FocusList'
 import { modalOpen } from '../ui/useFocusList'
 import { Plate } from '../ui/Plate'
+import { BACKDROP_SRC as HOME_BACKDROP_SRC } from '../ui/RingBackdrop'
 import { Screen } from '../ui/Screen'
 import { TickerDot } from '../ui/Ticker'
 import {
@@ -442,7 +443,9 @@ export function MatchSelectScreen() {
     },
     [filtered],
   )
-  const backdropUrl = focused ? previewOf(focused, gamertag).imageUrl : null
+  // No selected match, or one without a map image (an empty library, a local film): the home
+  // screen's ring scene, so the page never stands on the bare base.
+  const backdropUrl = (focused ? previewOf(focused, gamertag).imageUrl : null) ?? HOME_BACKDROP_SRC
 
   const onMenuSelect = (index: number) => {
     if (olderRow && index === filtered.length) {

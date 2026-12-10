@@ -13,7 +13,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 
-const BACKDROP_SRC = '/api/backdrop/home'
+export const BACKDROP_SRC = '/api/backdrop/home'
 /** The retry interval (ms): the background build finishes seconds after a first load. */
 export const RETRY_MS = 5000
 /** Retries before giving up: about ten minutes of them. */
