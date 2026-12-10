@@ -285,8 +285,8 @@ export function flagLabelFor(state: FlagNavState, own: ObjectiveOwnership, ownTe
 /**
  * THE RETURN GAUGE (CONFIRMED, d5752b8c's FlagReturnTimerMonitorThread): while the flag is
  * Resetting or Returning, flagReturnTimer += flagReturnTimerRate x dt; the waypoint's center bar
- * shows max(timer / flagResetSeconds, 0) (`SetObjectNavpointCenterBarProgress`), so the ring FILLS,
- * and the flag resets when timer >= flagResetSeconds. The rate is CalculateReturnRateHarmonic(n) =
+ * shows max(timer / flagResetSeconds, 0) (`SetObjectNavpointCenterBarProgress`), a share that grows;
+ * the drawn meter is the remaining share (`flagReturnRemaining`), and the flag resets when timer >= flagResetSeconds. The rate is CalculateReturnRateHarmonic(n) =
  * 1 + captureRateAcceleration x (1 + 1/2 + ... + 1/n), n the owning team's bipeds in the inner
  * radius (captureRateAcceleration 1.0); a Contested flag refills backward at flagContestRefillRate
  * 1.0. CONFIG flagResetSeconds is 15, which the mode's init args may override.
@@ -303,4 +303,17 @@ export function flagReturnFraction(gauge: number | null, spanT0: number | null, 
   if (spanT0 === null || !(frameIntervalMs > 0)) return null
   const seconds = ((frame - spanT0) * frameIntervalMs) / 1000
   return Math.min(Math.max(seconds / FLAG_RESET_SECONDS, 0), 1)
+}
+
+/**
+ * flagReturnRemaining: the share of the return still to run, which is what the dropped flag's
+ * border meter draws: FULL at the drop, draining to empty as the flag nears its return (the
+ * owner's real-game footage, 2026-12-10). The script's timer counts up (flagReturnFraction); the
+ * template's Radial Meter elements (727fd251, 47e1f701 in mp_control_area, shared with zones) carry
+ * only `fill` and `progress` and no direction or inverted field (`libtool navpoint
+ * mp_control_area`), so the flip is not in the data and is stated here. Zones keep their own fill.
+ */
+export function flagReturnRemaining(gauge: number | null, spanT0: number | null, frame: number, frameIntervalMs: number): number | null {
+  const progress = flagReturnFraction(gauge, spanT0, frame, frameIntervalMs)
+  return progress === null ? null : 1 - progress
 }

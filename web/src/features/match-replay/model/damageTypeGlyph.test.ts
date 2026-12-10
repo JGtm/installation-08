@@ -10,7 +10,38 @@ import {
   damageGlyphUrl,
   damageTypeForIconUrl,
   iconIndexFromUrl,
+  iconUrlForWeapId,
+  promptIconOf,
+  weapIconUrls,
 } from './damageTypeGlyph'
+
+describe('weap icon lookup', () => {
+  // The built set's own entries for index 26 (the flag's UI display sprite index).
+  const entries = [
+    { index: 26, style: 'contour', file: 'contour-26.png', tags_weap: ['0000398f', '2a392328'] },
+    { index: 26, style: 'silhouette', file: 'silhouette-26.png', tags_weap: ['0000398f', '2a392328'] },
+    { index: 26, style: 'killfeed', file: 'killfeed-26.png' },
+  ]
+  const byWeap = weapIconUrls(entries)
+
+  it('maps each weap tag to its contour icon only', () => {
+    expect(byWeap.get('2a392328')).toBe('/static/weapons-assets/halo_infinite/jeu/contour-26.png')
+    expect(byWeap.size).toBe(2)
+  })
+
+  it('reads a weapon id in any case, with or without 0x', () => {
+    expect(iconUrlForWeapId('0x2A392328', byWeap)).toBe('/static/weapons-assets/halo_infinite/jeu/contour-26.png')
+    expect(iconUrlForWeapId('2a392328', byWeap)).toBe('/static/weapons-assets/halo_infinite/jeu/contour-26.png')
+    expect(iconUrlForWeapId('0x12345678', byWeap)).toBeNull()
+    expect(iconUrlForWeapId('repulsor', byWeap)).toBeNull()
+  })
+
+  it('the prompt keeps a label icon and gives the unlabeled flag its tinted weap icon', () => {
+    expect(promptIconOf({ img: '/x/contour-03.png', tinted: false }, '0x2A392328', byWeap)).toEqual({ img: '/x/contour-03.png', tinted: false })
+    expect(promptIconOf({}, '0x2A392328', byWeap)).toEqual({ img: '/static/weapons-assets/halo_infinite/jeu/contour-26.png', tinted: true })
+    expect(promptIconOf({}, 'repulsor', byWeap)).toBeNull()
+  })
+})
 
 describe('iconIndexFromUrl', () => {
   it('reads the atlas index off any of the four built icon styles', () => {

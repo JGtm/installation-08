@@ -6,6 +6,7 @@ import {
   carrierImages,
   flagLabelFor,
   flagReturnFraction,
+  flagReturnRemaining,
   FLAG_RESET_SECONDS,
   headClamped,
   navpointLift,
@@ -173,5 +174,15 @@ describe('flag waypoint label and return gauge', () => {
     expect(flagReturnFraction(null, 100, 100 + 30 * FLAG_RESET_SECONDS * 2, fi)).toBe(1)
     expect(flagReturnFraction(null, null, 100, fi)).toBeNull()
     expect(flagReturnFraction(null, 100, 50, fi)).toBe(0)
+  })
+
+  it('the drawn return meter is the remaining share: full at the drop, empty at the return', () => {
+    const fi = 1000 / 30
+    expect(flagReturnRemaining(null, 100, 100, fi)).toBe(1)
+    expect(flagReturnRemaining(null, 100, 100 + 30 * (FLAG_RESET_SECONDS / 2), fi)).toBeCloseTo(0.5, 6)
+    expect(flagReturnRemaining(null, 100, 100 + 30 * FLAG_RESET_SECONDS * 2, fi)).toBe(0)
+    expect(flagReturnRemaining(0.25, 0, 0, fi)).toBe(0.75)
+    expect(flagReturnRemaining(1.3, 0, 0, fi)).toBe(0)
+    expect(flagReturnRemaining(null, null, 100, fi)).toBeNull()
   })
 })

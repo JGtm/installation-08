@@ -30,8 +30,9 @@
  * program links. NOT DRAWN: the carrier navpoint's label.
  *
  * FLAGS: the label group shows the CTF parcel's word for the flag's state and the viewpoint's side
- * (`flagLabelFor`: DEFEND, DELIVER, CAPTURE, RETURN), and a dropped flag's radial meter fills with
- * its return gauge (`flagReturnFraction`) in the flag's ownership ink.
+ * (`flagLabelFor`: DEFEND, DELIVER, CAPTURE, RETURN), and a dropped flag's radial meter shows the
+ * return time still to run (`flagReturnRemaining`: full at the drop, draining to empty) in the
+ * flag's ownership ink.
  *
  * THE CAPTURE RING (`zoneMeter3d`): a zone with a running gauge shows the template's radial meter
  * of its ownership (the diamond's for neutral and enemy, the circle's for friendly), filled to the
@@ -71,7 +72,7 @@ import {
   zoneMeterSprite,
   zoneOwnershipOf,
   flagLabelFor,
-  flagReturnFraction,
+  flagReturnRemaining,
   type ObjectiveAnchors,
   type ObjectiveNavpointStyle,
   type ObjectiveOwnership,
@@ -424,7 +425,8 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
         const side = mark.team === null ? null : inputs.allegiance.ofTeam(mark.team)
         const holds = side !== null && marks.some((o) => o !== mark && o.kind === 'flag' && o.carrier !== null && ofXuid(o.carrier) === side)
         this.setLabel(m, flagLabelFor(mark.flagState, own, holds))
-        const progress = mark.flagState === 'dropped' ? flagReturnFraction(mark.returnProgress ?? null, mark.spanT0 ?? null, frame, this.ctx.doc.frameIntervalMs ?? 0) : null
+        // The meter shows the return time still to run: full at the drop, empty at the return.
+        const progress = mark.flagState === 'dropped' ? flagReturnRemaining(mark.returnProgress ?? null, mark.spanT0 ?? null, frame, this.ctx.doc.frameIntervalMs ?? 0) : null
         this.paintMeter(m, style, own, progress, own)
       }
       const anchor = this.objectAnchor(mark, style, _at)

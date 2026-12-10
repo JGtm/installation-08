@@ -32,7 +32,7 @@ import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, MIRROR_STYLE, weaponFullIcon, weaponLineIcon, type FullWeaponIcon, type HudWeaponIcon } from '../model/weaponFullIcon'
 import { hudGlyphCrops, hudGlyphFile, slotGlyphFit, type GlyphCrop } from '../model/slotGlyphFit'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
-import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex } from '../model/damageTypeGlyph'
+import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex, fetchWeapIconUrls, promptIconOf } from '../model/damageTypeGlyph'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import type { HeldWeapon } from '../scene3d/redReticle3d'
 import type { HudLevel } from '../model/hudLevel'
@@ -564,13 +564,16 @@ const PICKUP_PROMPT = PICKUP_PROMPT_LAYOUT
  * icon set's own per-weapon `damage_type` (damageTypeGlyph.ts).
  */
 function PickupPrompt3d({ prompt, verb }: { prompt: NonNullable<ReturnType<typeof readHud>>['prompt'] & object; verb: string }) {
-  const icon = prompt.label.img ? weaponLineIcon(prompt.label.img) : null
   const [byIndex, setByIndex] = useState<ReadonlyMap<number, number>>(() => new Map())
-  useEffect(() => { fetchDamageTypeIndex().then(setByIndex) }, [])
-  const damageType = damageTypeForIconUrl(prompt.label.img, byIndex)
+  const [byWeap, setByWeap] = useState<ReadonlyMap<string, string>>(() => new Map())
+  useEffect(() => { fetchDamageTypeIndex().then(setByIndex); fetchWeapIconUrls().then(setByWeap) }, [])
+  // The label's icon, or (the CTF flag, unlabeled) its weap tag's own icon from the built set.
+  const art = promptIconOf(prompt.label, prompt.weaponId, byWeap)
+  const icon = art ? weaponLineIcon(art.img) : null
+  const damageType = damageTypeForIconUrl(art?.img, byIndex)
   const damageColor = damageType === null ? null : DAMAGE_TYPE_COLOR[damageType]
   return <div data-hud-pickup={prompt.weaponId} style={{ position: 'absolute', left: '50%', top: `${PICKUP_PROMPT.top * 100}%`, transform: 'translate(-50%, -50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35em', lineHeight: 1, whiteSpace: 'nowrap' }}>
-    {icon && <HudWeaponArt icon={icon} tinted={prompt.label.tinted} label={prompt.name} size={PICKUP_PROMPT.iconEm} style={{ color: tokenCssVar(prompt.kind === 'flag' ? 'team-enemy' : 'replay-hud-weapon'), opacity: 0.85 }} />}
+    {icon && <HudWeaponArt icon={icon} tinted={art?.tinted} label={prompt.name} size={PICKUP_PROMPT.iconEm} style={{ color: tokenCssVar(prompt.kind === 'flag' ? 'team-enemy' : 'replay-hud-weapon'), opacity: 0.85 }} />}
     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45em', fontSize: `${PICKUP_PROMPT.em}em`, letterSpacing: `${PICKUP_PROMPT.trackingEm}em`, textTransform: 'uppercase', fontWeight: 600 }}>
       <svg viewBox="0 0 24 24" aria-hidden="true" style={{ width: '1.6em', height: '1.6em', overflow: 'visible' }}>
         <circle cx="12" cy="12" r="11" fill="none" stroke={PICKUP_PROMPT.tint} strokeWidth="1.5" opacity="0.9" />
