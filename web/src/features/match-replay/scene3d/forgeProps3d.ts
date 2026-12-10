@@ -78,8 +78,51 @@ const JOIN_RADIUS = 1
  * The device kinds the build writes (himap props_animes.go `sortesProps`): the weapon rack, the
  * power weapon pad, the power-up pad, the equipment and grenade dispensers, the vehicle pad.
  */
-export type PropKind = 'rack' | 'pad' | 'powerup' | 'equip' | 'grenade' | 'vehicle'
-const PROP_KINDS: ReadonlySet<string> = new Set<PropKind>(['rack', 'pad', 'powerup', 'equip', 'grenade', 'vehicle'])
+export type PropKind = 'rack' | 'pad' | 'powerup' | 'equip' | 'grenade' | 'vehicle' | 'device'
+const PROP_KINDS: ReadonlySet<string> = new Set<PropKind>(['rack', 'pad', 'powerup', 'equip', 'grenade', 'vehicle', 'device'])
+
+/**
+ * A device machine posed by its device position (himap props_position.go): kind `device`, one clip
+ * `position`, and its cooked position speed (`positionSpeed` extras, positions per second). The
+ * game holds the clip at position x its length and moves position toward its target at that speed.
+ * The CTF Flag Spawn (mach f075ae6a) is one: its flag parcel (`hsc*` d5752b8c) sets the target to
+ * 0 when the flag spawns on it and to 1 when a player takes the flag (levelEffects3d
+ * FLAG_SPAWN_LABEL, `flagSpawnTargets`); `bindDeviceTargets` joins it to them.
+ */
+export const DEVICE_CLIP = 'position'
+
+/** A span of a device's target: from frame `t0` to frame `t1`, position `target` (0 or 1). */
+export interface DeviceTargetSpan { t0: number; t1: number; target: number }
+
+/**
+ * devicePositionAt — a device's position at frame `frame`: from 0 (INFERRED: a device starts at
+ * position 0, the value its parcel sets at the flag's first spawn), it moves toward each span's
+ * target at `speed` positions per second (`frameMs` the film's frame interval) and holds the last
+ * target between and after the spans. A speed of 0 or less (none exported) jumps to the target.
+ */
+export function devicePositionAt(spans: readonly DeviceTargetSpan[], frame: number, frameMs: number, speed: number): number {
+  let p = 0
+  let target = 0
+  let at = Number.NaN
+  const step = (until: number) => {
+    if (p === target) return
+    if (!(speed > 0) || Number.isNaN(at)) { p = target; return }
+    if (!(until > at)) return
+    const d = (speed * (until - at) * frameMs) / 1000
+    p = p < target ? Math.min(target, p + d) : Math.max(target, p - d)
+  }
+  for (const sp of spans) {
+    if (sp.t0 > frame) break
+    step(sp.t0)
+    at = sp.t0
+    target = sp.target
+    const end = Math.min(sp.t1, frame)
+    step(end)
+    at = end
+  }
+  step(frame)
+  return p
+}
 
 /**
  * The default grenade rank of a dispenser whose extras name no `grenadeRank`: rank 0 (the frag
@@ -290,6 +333,9 @@ interface Prop {
   /** Each clip's length (its last key, seconds), by key. */
   lengths: Map<string, number>
   pad: ReplayWeaponPadReady | null
+  /** A device (kind `device`): its cooked position speed and the target spans it is joined to (`bindDeviceTargets`). */
+  positionSpeed?: number
+  deviceTargets?: readonly DeviceTargetSpan[] | null
   /** The pose last laid ('' for the rest pose), so an unchanged frame costs nothing. */
   posed: string
   /** The grenade sockets of the dispenser (`grenadeSockets` extras), in the exporter's order. */
@@ -385,7 +431,7 @@ function propsOf(root: THREE.Object3D, animations: readonly THREE.AnimationClip[
       const tracks = a.tracks.map((t) => ({ binding: new THREE.PropertyBinding(node, t.name), interpolant: t.createInterpolant() }))
       clips.set(clip, { length: a.duration, tracks })
     }
-    if (!clips.has('fill')) {
+    if (!clips.has(kind === 'device' ? DEVICE_CLIP : 'fill')) {
       console.warn('3D replay: Forge prop without its clips, left at rest', node.name)
       return
     }
@@ -402,8 +448,10 @@ function propsOf(root: THREE.Object3D, animations: readonly THREE.AnimationClip[
         if ((o as THREE.Mesh).isMesh && o.userData[STATE_GLOW_KEY]) glows.push({ mesh: o as THREE.Mesh, material: null, on: new THREE.Color() })
       })
     }
+    const positionSpeed = typeof extras.positionSpeed === 'number' && extras.positionSpeed > 0 ? extras.positionSpeed : undefined
     out.push({
       kind, object: extras.object, node, home: null, rest, clips, lengths, pad: null, posed: '',
+      ...(kind === 'device' ? { positionSpeed, deviceTargets: null } : {}),
       sockets: sockets.slice(0, GRENADE_COUNT_BY_RANK.get(rank) ?? sockets.length), grenades: [], rank,
       socketItems: [], shown: '', resting: false, changedAt: Number.NaN, glows, emissiveOn: Number.NaN,
     })
@@ -483,6 +531,18 @@ export class ForgeProps3d {
     // grenades updates that prop's own world matrices (`update`, `ensureGrenades`), so the
     // frame's matrix walk (`matrixWalk3d`) skips the props' joints instead of recomposing each.
     this.group.matrixWorldAutoUpdate = false
+  }
+
+  /**
+   * bindDeviceTargets joins each device prop to the target spans of its Forge object (`object`, the
+   * prop's mvar index); a device not in `targets` stays at rest.
+   */
+  bindDeviceTargets(targets: ReadonlyMap<number, readonly DeviceTargetSpan[]>): void {
+    for (const p of this.props) {
+      if (p.kind !== 'device') continue
+      p.deviceTargets = targets.get(p.object) ?? null
+      p.posed = ''
+    }
   }
 
   /**
@@ -619,7 +679,13 @@ export class ForgeProps3d {
   update(frame: number, frameMs: number): void {
     for (const p of this.props) {
       let pose: PropLayer[]
-      if (p.pad) {
+      if (p.kind === 'device') {
+        // A device joined to a match state (`bindDeviceTargets`) is posed at its position; an
+        // unjoined one stays at rest.
+        if (!p.deviceTargets) { this.settle(p, frame, frameMs); continue }
+        const len = p.lengths.get(DEVICE_CLIP) ?? 0
+        pose = [{ clip: DEVICE_CLIP, t: devicePositionAt(p.deviceTargets, frame, frameMs, p.positionSpeed ?? 0) * len }]
+      } else if (p.pad) {
         pose = propPoseAt(p.kind, p.pad, frame, frameMs, p.lengths)
         if (p.glows.length > 0) lightPad(p, padEmissiveOnAt(p.pad, frame, frameMs))
       } else if (p.kind === 'grenade') {

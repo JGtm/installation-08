@@ -21,7 +21,7 @@ import { Trails } from './trailGenerators3d'
 import type { ReplayFlagCarryReady, ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
 import { flagSpanAt, homeAnchorOf } from '../layers/flagCarriesLayer'
 import { flagBannerInk } from './flagBanner3d'
-import { padIncomingEffectAt } from './forgeProps3d'
+import { padIncomingEffectAt, type DeviceTargetSpan } from './forgeProps3d'
 import type { PadSpot } from './pickups3d'
 import {
   FN_CONSTANT,
@@ -63,6 +63,8 @@ interface Placement {
   labels?: string[]
   /** The flag whose home state turns this gated placement on (`flagSpawnGates`). */
   flag?: ReplayFlagCarryReady
+  /** A gated Forge attachment's object (its mvar index, ForgeObjectEffect Object). */
+  object?: number
 }
 
 /**
@@ -95,6 +97,21 @@ export function flagSpawnGates(placements: readonly Placement[], carries: readon
       if (d < bestD) { bestD = d; best = home }
     }
     out.push({ ...p, flag: best.c })
+  }
+  return out
+}
+
+/**
+ * flagSpawnTargets: the device position targets of each `flag_spawn` object (by its mvar index)
+ * that `flagSpawnGates` paired with a flag: 0 while the flag is home, 1 while it is away (the flag
+ * parcel's Device_SetPosition, FLAG_SPAWN_LABEL), one span per span of the flag. The stand's
+ * device prop (forgeProps3d `bindDeviceTargets`) is posed from them.
+ */
+export function flagSpawnTargets(placements: readonly Placement[]): Map<number, DeviceTargetSpan[]> {
+  const out = new Map<number, DeviceTargetSpan[]>()
+  for (const p of placements) {
+    if (!p.flag || p.object === undefined || !p.labels?.includes(FLAG_SPAWN_LABEL) || out.has(p.object)) continue
+    out.set(p.object, p.flag.spans.map((sp) => ({ t0: sp.t0, t1: sp.t1, target: sp.state === 'home' ? 0 : 1 })))
   }
   return out
 }
@@ -226,7 +243,7 @@ export function parseForgeObjectEffects(raw: unknown, withFx = true): LevelEffec
   const v = raw as { effects?: unknown; placements?: unknown; loops?: unknown; padIncoming?: unknown }
   if (!Array.isArray(v.placements)) return null
   const vec = (x: unknown): x is Vec => Array.isArray(x) && x.length === 3 && x.every(n => typeof n === 'number' && Number.isFinite(n))
-  const frames = v.placements.flatMap((p: { effect?: unknown; frame?: Partial<EffectFrame>; colorOverrides?: unknown; mpType?: unknown; gate?: unknown; labels?: unknown }) => {
+  const frames = v.placements.flatMap((p: { effect?: unknown; frame?: Partial<EffectFrame>; colorOverrides?: unknown; mpType?: unknown; gate?: unknown; labels?: unknown; object?: unknown }) => {
     const f = p?.frame
     if (typeof p?.effect !== 'string' || !f || !vec(f.origin) || !vec(f.x) || !vec(f.y) || !vec(f.z)) return []
     const mpType = typeof p.mpType === 'number' ? p.mpType : undefined
@@ -238,7 +255,7 @@ export function parseForgeObjectEffects(raw: unknown, withFx = true): LevelEffec
     return [{
       effect: p.effect, position: frame.origin, orientation: [0, 0, 0] as Vec, frame,
       ...(colorOverrides ? { colorOverrides } : {}), ...(mpType !== undefined ? { mpType } : {}),
-      ...(gate ? { gate, ...(labels ? { labels } : {}) } : {}),
+      ...(gate ? { gate, ...(labels ? { labels } : {}), ...(typeof p.object === 'number' ? { object: p.object } : {}) } : {}),
     }]
   })
   const index = parseLevelEffects({ effects: v.effects, placements: frames })
@@ -800,9 +817,21 @@ export class LevelEffects3dLayer implements ActionLayer3d {
    */
   /** The match's weapon pads, for the Forge index's pad incoming effects (`padIncomingPlacements`). */
   private readonly pads: PadIncomingSource | null
+  /** The sidecar this layer reads (the constructor's `source`). */
+  private readonly source: 'level' | 'forge-objects'
+
+  /**
+   * deviceTargets: the Flag Spawns' device targets (`flagSpawnTargets`) once the Forge objects'
+   * effects are read; null before, and for the scenario's level effects.
+   */
+  deviceTargets(): ReadonlyMap<number, readonly DeviceTargetSpan[]> | null {
+    if (!this.index || this.source !== 'forge-objects') return null
+    return flagSpawnTargets(flagSpawnGates(this.index.placements.filter((p) => p.gate), this.ctx.doc.flagCarries ?? []))
+  }
 
   constructor(ctx: ActionContext, source: 'level' | 'forge-objects' = 'level', pads: PadIncomingSource | null = null) {
     this.ctx = ctx
+    this.source = source
     this.pads = pads
     const forge = source === 'forge-objects'
     this.alwaysOn = forge
