@@ -479,6 +479,13 @@ type HeldRemoval struct {
 // left and named in Left), then the holding folder itself once it is empty. Nothing outside it
 // is touched; a holding folder that is itself a link is refused.
 func RemoveHeldOriginals(from string) (HeldRemoval, error) {
+	return RemoveHeldOriginalsKeeping(from, nil)
+}
+
+// RemoveHeldOriginalsKeeping is RemoveHeldOriginals with a keep rule: an entry keep answers
+// true for (by its folder name, the match id) is left and named in Left with keep's reason
+// (a saved match the current store does not hold). A nil keep removes every entry.
+func RemoveHeldOriginalsKeeping(from string, keep func(name string) (bool, string)) (HeldRemoval, error) {
 	var r HeldRemoval
 	held := filepath.Join(filepath.Clean(from), HeldDirName)
 	info, err := os.Lstat(held)
@@ -497,6 +504,12 @@ func RemoveHeldOriginals(from string) (HeldRemoval, error) {
 	}
 	for _, e := range entries {
 		dir := filepath.Join(held, e.Name())
+		if keep != nil {
+			if k, why := keep(e.Name()); k {
+				r.Left = append(r.Left, e.Name()+": "+why+"; kept")
+				continue
+			}
+		}
 		ei, err := os.Lstat(dir)
 		if err != nil {
 			r.Left = append(r.Left, e.Name()+": "+err.Error())
