@@ -18,6 +18,14 @@
  *  - `vitals[]` -> the vitality columns `tracks[].fullRate` used to carry (`vitT`, `sq`, `hp`), so `vitalsOf`
  *    reads one shape. The recharge flag `rc` and the recharge delay `dl` are not published and stay absent
  *    (nothing in the scene reads them).
+ *  - `stances[]`: the held crouch button (`crouchCommand`, published on every build whose control inputs are
+ *    read, at 60 Hz and at 30 Hz) is the scene's `crouch` stance, millisecond bounds included. When a film
+ *    publishes it, it REPLACES the crouch component (`crouch`, read on older builds only), never doubles it.
+ *    The slide is published nowhere on those builds (the game does not tell it from the crouch) and none is
+ *    estimated; a slide component read on an older film passes through untouched.
+ *  - `damage[].by` may name a life that has ended (a posthumous damage); it is read as the slot, as before.
+ *  - `projectiles[].attach.pose` is raw 16-bit integers of unproven range: it is not read here (see
+ *    `replayNormalizeElements.attachOf`), a stuck projectile sits on its node.
  *  - `offUnitDamage[]` replaces `entityDamages`: the web reads neither.
  *
  * A document that already has the old names (an artifact stored before the switch) passes through untouched.
@@ -175,14 +183,26 @@ function tracksWithVitals(doc: PublishedReplayDocument): ReplayDocument['tracks'
   })
 }
 
+type Stances = NonNullable<ReplayDocument['stances']>
+
+/** The crouch the scene reads: the held command where the film publishes it, else the crouch component. */
+function stancesOf(stances: Stances): Stances {
+  if (!stances.some((s) => s.kind === 'crouchCommand')) return stances
+  return stances
+    .filter((s) => s.kind !== 'crouch')
+    .map((s) => (s.kind === 'crouchCommand' ? { ...s, kind: 'crouch' } : s))
+}
+
 /**
  * fromPublishedDocument reads the document as the server serves it into the shape the scene reads
  * (see the header). A document with none of the published layers is returned as is.
  */
 export function fromPublishedDocument(raw: PublishedReplayDocument): ReplayDocument {
-  if (!raw.damage && !raw.gestures && !raw.reloads) return raw as ReplayDocument
+  const crouchCommand = raw.stances?.some((s) => s.kind === 'crouchCommand') ?? false
+  if (!raw.damage && !raw.gestures && !raw.reloads && !crouchCommand) return raw as ReplayDocument
   return {
     ...raw,
+    ...(crouchCommand ? { stances: stancesOf(raw.stances ?? []) } : {}),
     damages: damagesOf(raw.damage ?? []),
     actions: actionsOf(raw),
     tracks: tracksWithVitals(raw),

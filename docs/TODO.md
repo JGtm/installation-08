@@ -23,7 +23,14 @@ are in [PARITY.md](PARITY.md).
   and shadow contrast.
 - Decoder upstreaming: the shot aim fix is open upstream; the control-view reader (crouch,
   slide, jump) is next.
-- Published decoder v1.10.0, what the scene lost (decoder v1.10.1 to restore, nothing is invented here): crouch and slide stances (read by tracks3d, posturesFilm3d, reticleBloom, firstPersonEvents3d, footstepSound), the responsible life of a damage whose life has ended (`by`: damage arcs, hit sound, shield impacts), the stuck projectile's pose in game units (published as raw 16-bit integers: flights3d draws a stuck grenade far from its bone), `jump` actions on builds up to 1.11 (only the derived jump stance remains), and the player of a reload on big films (`reloads[].place` is not corrected by the unit as `gestures[].place` is: about 20 percent of reloads land on another player on a 28-player film).
+- Published decoder v1.10.1, what the scene still lacks (nothing is invented here): the slide stance (the same button
+  as the crouch, and no component separates them on builds 1.9 to 1.13; a slide component read on an older film still
+  plays), the exact pose of a stuck projectile (published as raw 16-bit integers of unproven range: the scene sits it on
+  its bone, offset zero, and never reads the pose), the jump press at 30 Hz (half of the presses last one tick and are
+  not seen; builds 1.11 and before keep the derived jump `jumpDerived`), and about one crouch hold in fifty on 30 Hz
+  films (a one-tick hold falls between two inputs). Restored by v1.10.1: the crouch (read from the held crouch command
+  on every build, at the millisecond), the responsible of a posthumous damage (no damage arc is drawn for it: the
+  arc needs the attacker alive at the hit, as for any attacker without a life then), the author of a reload.
 - Oddball carry end: `skullCarries` ends at the ballDrop mode event, about 13 frames after the
   film's own swap (a Live Fire film, the carrier: weaponChange "dropped" k=1 and drawnWeapons d=0
   at 1470, carry to 1483, zoom from 1478), so the skull stays in hand and the Bandit's scope is
