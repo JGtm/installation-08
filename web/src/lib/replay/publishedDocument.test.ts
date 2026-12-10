@@ -106,4 +106,43 @@ describe('fromPublishedDocument', () => {
     const old = { ...base, damages: [{ t: 1, slot: 600 }], actions: [] } as unknown as PublishedReplayDocument
     expect(fromPublishedDocument(old)).toBe(old)
   })
+
+  it('reads the held crouch command as the crouch stance, at the millisecond, on every build', () => {
+    const doc = fromPublishedDocument({
+      ...base,
+      damage: [],
+      stances: [
+        { slot: 600, kind: 'crouchCommand', t0: 10, t1: 14, ms0: 330, ms1: 480 },
+        { slot: 600, kind: 'sprint', t0: 20, t1: 30 },
+        { slot: 600, kind: 'jumpDerived', t0: 60, t1: 62 },
+      ],
+    } as PublishedReplayDocument)
+    expect(doc.stances).toEqual([
+      { slot: 600, kind: 'crouch', t0: 10, t1: 14, ms0: 330, ms1: 480 },
+      { slot: 600, kind: 'sprint', t0: 20, t1: 30 },
+      { slot: 600, kind: 'jumpDerived', t0: 60, t1: 62 },
+    ])
+  })
+
+  it('lets the crouch command replace the crouch component read on an older film, never both', () => {
+    const doc = fromPublishedDocument({
+      ...base,
+      damage: [],
+      stances: [
+        { slot: 600, kind: 'crouch', t0: 1, t1: 5 },
+        { slot: 600, kind: 'crouchCommand', t0: 10, t1: 14, ms0: 330, ms1: 480 },
+      ],
+    } as PublishedReplayDocument)
+    expect(doc.stances?.map((s) => s.kind)).toEqual(['crouch'])
+    expect(doc.stances?.[0].t0).toBe(10)
+  })
+
+  it('keeps the crouch component of a film that publishes no crouch command, and invents no slide', () => {
+    const doc = fromPublishedDocument({
+      ...base,
+      damage: [],
+      stances: [{ slot: 600, kind: 'crouch', t0: 1, t1: 5 }],
+    } as PublishedReplayDocument)
+    expect(doc.stances).toEqual([{ slot: 600, kind: 'crouch', t0: 1, t1: 5 }])
+  })
 })
