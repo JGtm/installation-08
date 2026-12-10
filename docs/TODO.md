@@ -184,8 +184,8 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 - Weapon pickup sound BLOCKED: `weapon_pickup` (event 168832f6) is snd! 909f4b80's player event, a
   landing foley; no weap field names a pickup sound (only "Ammo Pickup Sound"), the FP ready clip is the
   likely real one (fp-sound-audit row 14). Nothing changed.
-- The followed player's melee kill plays the kill confirm media 3a70f021 twice when his held weapon has
-  hit sounds: `melee_kill` and `hitSound.ts`'s kill confirm are the same "dealt lethal hit".
+- The melee damage's own desd (bipd melee jpt! -> desd "dealt lethal hit") is unread: the melee kill
+  confirm posts the BR75's lethal event 78a1363d (same global media 3a70f021) as a stand-in.
 - Held auto-fire tails (lsnd stai, MA40 e2b02758 -> bb352ae3) are not exported, so their player stop
   event is unchecked.
 - Plain event stems (sensor_activate, the equipment `_world` twins) play at file level: their chain
