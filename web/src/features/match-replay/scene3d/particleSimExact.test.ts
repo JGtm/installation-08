@@ -169,7 +169,8 @@ function emitterSystem(shape: number, flags = 0): IdleSystem {
   } as unknown as IdleSystem
 }
 
-const liveState = (ps: LiveParticle[]) => ps.map((p) => Object.values(p).flat())
+// The instrument's fields (`life`, `intensity`, read by levelEffectDebug3d) came after the recording.
+const liveState = (ps: LiveParticle[]) => ps.map(({ life: _life, intensity: _intensity, ...p }) => Object.values(p).flat())
 
 describe('effect emitter particles: full state, exactly as recorded on the unrefactored code', () => {
   it('matches the recorded state', () => {

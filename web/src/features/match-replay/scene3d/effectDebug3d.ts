@@ -27,8 +27,13 @@
  * particle born (`firstSpawn`), of the last frame with one alive (`lastAlive`) and of the first frame
  * after that with none (`lastDeath`, null while any lives). Frame-quantized: each is a drawn frame's
  * age. Arming clears them; `__it3dEffectDebug(effectId, true)` clears them again.
+ *
+ * Placed level effects (`LevelEffects3dLayer`) record rows only for the effect named in a call
+ * (`effectDebugTarget`), each with a `level` block (levelEffectDebug3d): name it, let a frame draw,
+ * then ask again.
  */
 import type * as THREE from 'three'
+import type { LevelSystemDebug } from './levelEffectDebug3d'
 
 /** One system's row (plain numbers only). */
 export interface EffectDebugSystem {
@@ -56,6 +61,8 @@ export interface EffectDebugSystem {
   billHalf?: [number, number, number, number] | null
   /** The anchor frame's scale k the half sides took (the first-person rig's); absent where not recorded. */
   anchorScale?: number
+  /** A placed level effect's system (`levelEffectDebug3d`): its path, skip reason, draw state and live particles. */
+  level?: LevelSystemDebug
 }
 
 /** billHalfOf: the [min x, max x, min y, max y] of `bill`'s x and y over instances [from, to); null when empty. */
@@ -103,6 +110,7 @@ export interface EffectDebugAnswer {
 
 let armed = false
 let lastOnce: string | null = null
+let target: string | null = null
 const sources = new Set<() => readonly EffectDebugSystem[]>()
 /** The totals, by `effect:system:role:seed`; bounded so a long armed run stays cheap. */
 const totals = new Map<string, EffectDebugTotals>()
@@ -137,6 +145,15 @@ export function noteSystemTotals(effect: string, system: number, role: string, s
 /** effectDebugArmed: rows are to be recorded this frame. */
 export function effectDebugArmed(): boolean {
   return armed
+}
+
+/**
+ * effectDebugTarget: the effect id last asked for by name (`__it3dEffectDebug('091b7d6f')`), null
+ * before one is or while unarmed. The level effects record rows only for it (a map places hundreds
+ * of systems), so their rows show from the frame after the first call that names it.
+ */
+export function effectDebugTarget(): string | null {
+  return armed ? target : null
 }
 
 /** noteOnceEffect: `effect` was just played once (a detonation); the hook's default. */
@@ -207,9 +224,11 @@ export function effectDebug(effectId?: string, resetTotals = false): EffectDebug
   const switches = { nearFade: g.__it3dParticleNearFade !== false, cameraOffset: g.__it3dParticleCameraOffset !== false }
   if (!armed) {
     armed = true
+    target = effectId ?? null
     totals.clear()
     return { armed: false, effect: effectId ?? null, switches, systems: [], totals: [] }
   }
+  if (effectId) target = effectId
   const effect = effectId ?? lastOnce
   const systems: EffectDebugSystem[] = []
   for (const source of sources) for (const r of source()) if (!effect || r.effect === effect) systems.push({ ...r })
@@ -223,6 +242,7 @@ export function effectDebug(effectId?: string, resetTotals = false): EffectDebug
 export function effectDebugReset(): void {
   armed = false
   lastOnce = null
+  target = null
   totals.clear()
 }
 
