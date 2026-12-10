@@ -53,6 +53,8 @@ describe('levelEffectDebug3d', () => {
     mesh.count = 2
     mesh.frustumCulled = false
     expect(meshFacts(mesh)).toMatchObject({ visible: true, frustumCulled: false, renderOrder: 0, count: 2 })
+    // A GLB xy plane is a Halo xz plane: up on Halo z.
+    expect(meshFacts(mesh).bounds).toEqual([[-0.5, 0, -0.5], [0.5, 0, 0.5]])
   })
 
   it('effectDebugTarget is the effect last named while armed', () => {
