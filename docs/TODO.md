@@ -203,8 +203,10 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   totals (Threat Sensor world -12 dB, player +3 dB) are not applied (events.json plain entries carry no
   gainDb; the chain levels are not established for the equipment twins).
 - Shot doubling: match 205e48d5 still has ONE same-shooter pair, a Bandit Evo at 283.07 s (slot 566,
-  f8577 o28 and f8578 o29, 34 ms apart, headings 190/193.8), below any Bandit cadence; real record or
-  decoder double is unchecked (`shotDouble.research.test.ts` lists it). The Purging Shock Rifle (burst 5)
+  f8577 o28 and f8578 o29, 34 ms apart, headings 190/193.8): two distinct film fire records (type 105,
+  own aim and position each, so not a decoder double), far under the Bandit Evo's 368 ms floor (Library
+  film-rpm.md; 0.6% of its film intervals sit under it). Kept by the zero-drop rule, both sound; whether
+  the game fired twice is unanswered (`shotDouble.research.test.ts` lists it). The Purging Shock Rifle (burst 5)
   would sound twice per pull if it shares the `hinf_shock_rifle` key (WHOLE_BURST_RECORDINGS caps at 3).
 
 ## After migration (owner's queue, in this order)
