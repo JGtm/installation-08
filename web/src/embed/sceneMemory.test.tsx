@@ -316,11 +316,7 @@ describe('releaseSceneSession and the shared renderer', () => {
     return refs
   }
 
-  // SKIPPED on this base: the module-level shader materials the renderer drew (the sky meter of `atmosphere3d`, the
-  // post passes) keep it through three's own `dispose` listeners until they are disposed; a disposed renderer is
-  // kept by them, canvas and lost context included. Re-enable once those materials are released at
-  // `disposeSessionRenderer`.
-  it.skip('lets the renderer and its canvas (and with them the lost WebGL context) be collected', async () => {
+  it('lets the renderer and its canvas (and with them the lost WebGL context) be collected', async () => {
     const first = await openCloseRelease()
     expect(await collected(first.renderer, true)).toBe(true)
     expect(await collected(first.canvas)).toBe(true)
