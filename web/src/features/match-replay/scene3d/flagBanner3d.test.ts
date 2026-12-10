@@ -58,6 +58,27 @@ describe('the banner quads', () => {
     expect(Math.abs(e[2] - z)).toBeLessThan(0.01)
   })
 
+  it('anchors the cloth at its own system location, not the attachment marker, so it hangs below the pole top', () => {
+    // The flag's effect: attached at f6738069 (y 0.554), its systems emitted at 6bcc95e3 (y 0.4068).
+    const withIdle = {
+      ...index,
+      idle_effects: {
+        [FLAG]: [{
+          marker: 'f6738069',
+          markers: { '6bcc95e3': [[-0.0249, 0.4068, 0]], f6738069: [[0.0037, 0.554, 0]] },
+          systems: [{ particle: '2378843f', location: 'f6738069' }, { particle: '89299b6f', location: '6bcc95e3' }],
+        }],
+      },
+    }
+    const placed = parseBanners(withIdle)![FLAG]
+    expect(placed.marker).toEqual([-0.0249, 0.4068, 0])
+    const [, y] = quadCenter(placed.marker, placed.cloth)
+    // Top edge below the pole's top (GLB max y 0.582); before, the cloth's middle sat there.
+    expect(y + placed.cloth.height / 2).toBeLessThan(0.582)
+    // An index without the system keeps the attachment marker.
+    expect(b.marker).toEqual([0.0037, 0.554, 0])
+  })
+
   it('shows the emblem of the flag team, none for a flag of no team', () => {
     expect(emblemFileOf(b.emblem, 0)).toBe(emblems[0])
     expect(emblemFileOf(b.emblem, 1)).toBe(emblems[1])
