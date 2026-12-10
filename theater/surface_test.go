@@ -17,10 +17,10 @@ import (
 // frozenSurface is the exported symbols the package promises. A symbol may be added; one in this
 // list must stay.
 var frozenSurface = []string{
-	"BuildFormat", "Config", "Credentials", "ErrAlreadyOpen", "ErrMapUnknown", "Host", "Host.Cancel", "Host.Close",
-	"Host.Handler", "Host.LibrariesStatus", "Host.Prepare", "Host.PrepareLibraries", "Host.Register", "Host.Status",
-	"Match", "Open", "Quality", "QualityHigh", "QualityStandard", "StateAbsent", "StateBuilding", "StateFailed",
-	"StateOutdated", "StateQueued", "StateReady", "StateUnavailable", "Status", "VariantRevision",
+	"BuildFormat", "Config", "Credentials", "ErrAlreadyOpen", "ErrBuilding", "ErrMapUnknown", "Host", "Host.Cancel", "Host.Close",
+	"Host.Handler", "Host.LibrariesStatus", "Host.Prepare", "Host.PrepareLibraries", "Host.Register", "Host.RemoveMap", "Host.RemoveMatch",
+	"Host.Status", "Host.Usage", "MapUsage", "Match", "Open", "Quality", "QualityHigh", "QualityStandard", "StateAbsent", "StateBuilding", "StateFailed",
+	"StateOutdated", "StateQueued", "StateReady", "StateUnavailable", "Status", "Usage", "VariantRevision",
 }
 
 // exportedSurface lists the exported symbols of the package's non-test files, methods as

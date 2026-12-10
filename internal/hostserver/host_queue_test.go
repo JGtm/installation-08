@@ -123,3 +123,29 @@ func TestLibrariesStatus(t *testing.T) {
 		t.Fatalf("host without a game: %+v, want unavailable", st)
 	}
 }
+
+// blockedHost is a host with one registered match on module whose runner is blocked.
+func blockedHost(t *testing.T, module, id string) (*Host, *meshjobs.Runner) {
+	t.Helper()
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.SaveMatchMeta(id, store.Match{MatchID: id, MapName: module, MapModule: module}); err != nil {
+		t.Fatal(err)
+	}
+	jobs := blockedRunner(t)
+	return &Host{h: serverHandlers{root: root, jobs: jobs}, jobs: jobs}, jobs
+}
+
+// waitBuildingModule waits until the runner is building module.
+func waitBuildingModule(t *testing.T, jobs *meshjobs.Runner, module string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for jobs.Snapshot(module).State != meshjobs.StateBuilding {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never started building", module)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
