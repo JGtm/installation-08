@@ -131,7 +131,12 @@ function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rig
   return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow)))} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
 }
 
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null }) {
+/**
+ * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to their
+ * life (shield, damage arcs, reticle, weapon corner, kill popups, place name) is not drawn; the score, the clock
+ * and the kill feed are.
+ */
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean }) {
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
   // The game's HUD Opacity setting (`hudOpacity`): every HUD screen binds it to its root's opacity,
@@ -182,10 +187,10 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     raf = requestFrame(tick)
     return () => cancelFrame(raf)
   }, [frameRef, sceneRef, source, hud])
-  const ath = readHud(source, frame, locale)
+  const ath = followedShown ? readHud(source, frame, locale) : null
   const fil = readKillFeed(source, frame)
   const pingFeed = readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc))
-  const popups = readKillPopups(source, frame)
+  const popups = followedShown ? readKillPopups(source, frame) : []
   const combo = readComboScore(source, frame)
   const score = readScoreHud(source, frame)
   // Dead or not yet spawned (`ath` null), the player keeps the score, clock and feed: only
@@ -360,7 +365,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
   if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{feed}{banner}</div></div>
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
-  const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)
+  const place = followedShown ? calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale) : null
   // The shield-break flood is drawn by the 3D renderer (`replayScene3d` showShieldFlood, `shieldFlood`).
   return <div ref={hudRootRef} className="pointer-events-none absolute inset-0" style={HUD_STYLE}>
     {/* The HUD screens, at the HUD Opacity setting (`hudGroup`). Paint order is kept: the sight

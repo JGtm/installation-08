@@ -79,6 +79,7 @@ import { srgbToLinear } from './gameTonemap3d'
 import { NAV_SCALE_NEAR, navpointDistanceScale, type LinearRgba } from './padNavpoint3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, NAV_WIDGET_K, navpointDistanceText, tintFilter } from './padNavpointMarkers3d'
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
+import { xuidShownIn } from './playerVisibility3d'
 import { dockEase, dockSlot, insideZone, ZONE_LABEL_TEXT, zoneTextStateFor } from './zoneDock3d'
 import { METER_STEPS, meterMaskUrl, meterStep, readMeterSource } from './zoneMeter3d'
 
@@ -407,6 +408,8 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     state.marks = marks.length
     for (const mark of marks) {
       if (mark.kind === 'flag' ? !shown.flags : !shown.skullFree) continue
+      // A carried object, and the navpoint over its carrier, are the carrier's: they follow the host's lists with him.
+      if (mark.carrier && !xuidShownIn(this.ctx, mark.carrier)) continue
       const key = markKey(mark)
       if (mark.carrier && style.carrier) this.drawCarrier(`carrier:${key}`, mark, style, state)
       const m = this.markerOf(key, style)

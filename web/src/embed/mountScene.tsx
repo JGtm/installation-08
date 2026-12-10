@@ -25,6 +25,7 @@ import type { ReplayWindowBounds } from '@/features/match-replay/model/replayWin
 import type { PageAction3dInputs } from '@/features/match-replay/scene3d/action3dInputs'
 import type { CameraMode3d } from '@/features/match-replay/scene3d/replayScene3d'
 import type { SceneView3d } from '@/features/match-replay/scene3d/topDownLogic'
+import { playerFilterOf } from '@/features/match-replay/scene3d/playerVisibility3d'
 import { Replay3DView } from '@/features/match-replay/ui/Replay3DView'
 import { setServerBase, serverUrl } from '@/lib/api/client'
 import { meshUrl, type MeshQuality } from '@/lib/api/standalone'
@@ -66,6 +67,31 @@ export interface SceneHost {
    * server time and disk, so it is the host's call. Read when a (match, quality) check answers.
    */
   autoBuild?: boolean
+  /**
+   * PLAYER KEYS (`solo`, `hidden`, `highlighted`). A player is named by its xuid. A BOT has no xuid: it is named
+   * by the string `bot:<name>`, where `<name>` is the roster entry's `name`, byte for byte (an entry with `bot: true`;
+   * the film's tracks carry the same string in `bot`). A host reads it from the replay document it already holds:
+   * `xuid || (bot ? 'bot:' + name : '')`. Two bots of the same name share one key.
+   *
+   * Solo: when it names anyone, the scene shows only these players (xuids or bot keys) and what belongs to no
+   * player. Everything that belongs to a player follows: body, name tag, outline, shots, projectiles,
+   * grenades, trails, equipment, kill markers and bodies, carried objects, and the followed player's own HUD.
+   * An element that names several players (a kill, a knockback, a vehicle and its occupants, a feed line) is
+   * shown as soon as one of them is, or when none can be read; only a player's own body, tag, outline and weapon
+   * follows that player alone. Empty or absent: no solo. Read at each `update`.
+   */
+  solo?: string[]
+  /** Hide: the scene shows none of these players (xuids or bot keys), in the same way as a solo hides the others; a player in both lists is hidden. Read at each `update`. */
+  hidden?: string[]
+  /** The players (xuids or bot keys) drawn with a stronger outline: thicker and brighter, under camouflage too. Read at each `update`. */
+  highlighted?: string[]
+  /** False hides the scene's own corner minimap, for a host that draws its own 2D view. True by default. */
+  minimap?: boolean
+  /**
+   * True marks, with a diamond over the name tag, each player who carries a power weapon or has a power-up
+   * (camouflage, overshield) running. False by default.
+   */
+  carriers?: boolean
   /** Each load state of the view (download, decoding, assets, warm-up, ready, error). */
   onLoadState?: (state: LoadState) => void
   /**
@@ -118,6 +144,13 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
   const variant = useVariantSource(host.matchId, host.quality)
   const armor = useMemo<ReplayArmorSource>(() => ({ matchId: host.matchId, piecesPath: replaySpartanPiecesPath() }), [host.matchId])
 
+  // The host's lists, rebuilt only when their content changes (a host may hand fresh arrays at every update).
+  const listsKey = JSON.stringify([host.solo ?? [], host.hidden ?? [], host.highlighted ?? []])
+  const players = useMemo(() => {
+    const [solo, hidden, highlighted] = JSON.parse(listsKey) as [string[], string[], string[]]
+    return playerFilterOf({ solo, hidden, highlighted })
+  }, [listsKey])
+
   const onBuildStateRef = useRef(host.onBuildState)
   onBuildStateRef.current = host.onBuildState
   const buildKey = JSON.stringify(buildStateOf(gate.phase))
@@ -147,6 +180,9 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
       view={host.view}
       cameraMode={host.cameraMode}
       onLoadState={host.onLoadState}
+      players={players}
+      minimap={host.minimap ?? true}
+      carriers={host.carriers ?? false}
     />
   )
 }

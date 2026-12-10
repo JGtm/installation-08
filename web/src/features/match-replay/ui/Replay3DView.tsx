@@ -61,6 +61,7 @@ import {
   weaponCoatLibraryKey, weaponModelsKey,
 } from '../scene3d/sessionAssetCache3d'
 import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
+import { killsShown, xuidShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
 import { ReplayScene3d, type CameraMode3d, type PovStatus } from '../scene3d/replayScene3d'
 import type { SceneView3d } from '../scene3d/topDownLogic'
 import { buildTracks3d } from '../scene3d/tracks3d'
@@ -196,10 +197,16 @@ export interface Replay3DViewProps {
   /** Called with each load state (download, decoding, assets, warm-up, ready, error), so a
    *  page can show the scene's real progress and know when it is ready. */
   onLoadState?: (load: LoadState) => void
+  /** The host's solo, hide and highlight lists (`playerVisibility3d`); absent: every player shown. */
+  players?: PlayerFilter3d
+  /** False hides the scene's own corner minimap (the host draws its own 2D view); true by default. */
+  minimap?: boolean
+  /** True marks the players who carry a power weapon or a power-up (`carriers3d`); false by default. */
+  carriers?: boolean
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode,
+  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, carriers = false,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -319,7 +326,9 @@ export const Replay3DView = memo(function Replay3DView({
   // The action layers re-read their inputs on every frame: theme and drawer change without
   // rebuilding the scene. Analysis aids are specific to 3D: the view adds them in here.
   const { aids } = useReplay3dAids()
-  const inputs = useMemo<Action3dInputs>(() => ({ ...action, aids }), [action, aids])
+  const inputs = useMemo<Action3dInputs>(() => ({ ...action, aids, players, carriers }), [action, aids, players, carriers])
+  // The feed line of a kill names two players: it stays while either is shown (`xuidsShown`).
+  const hudKills = useMemo(() => killsShown(action.kills, players), [action.kills, players])
   const actionRef = useRef(inputs)
   useEffect(() => {
     actionRef.current = inputs
@@ -874,7 +883,7 @@ export const Replay3DView = memo(function Replay3DView({
 
   // The broadcast overview on screen: the corner minimap would repeat it in the output picture.
   const overviewShown = useOverviewShown()
-  useMinimap3d(sceneRef, ready && !compact, overviewShown)
+  useMinimap3d(sceneRef, ready && !compact, overviewShown, minimap)
   const surface = useSurfaceProbe(sceneRef)
   const viewGrip = useViewGripTuner(sceneRef, ready && mode === 'fp')
   return (
@@ -891,7 +900,7 @@ export const Replay3DView = memo(function Replay3DView({
       >
         <div ref={hostRef} className="absolute inset-0" onClick={surface.onClick} />
         {/* How much of the HUD each view draws: `hudLevelOf` (first person all, third person no aim, free view score and feed, 2D score). */}
-        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} />}
+        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={hudKills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} followedShown={xuidShown(players, pov)} />}
         {surface.probe && (
           <button
             type="button"
