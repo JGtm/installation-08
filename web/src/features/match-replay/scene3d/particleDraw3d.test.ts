@@ -885,3 +885,49 @@ describe('uploadedSpriteRect and quadCenterOffsetOf: the quad comes from the emi
     expect(quadCenterOffsetOf(flame(), 'meshLocal')).toEqual([0, 0.5])
   })
 })
+describe('a no-model camera-facing particle on the mesh program (Flag Spawn effe 8e0fadad system 3, prt3 52510171)', () => {
+  // The effect debug's CONFIRMED state: shader e2ec040c (the particle-model program), billboard 1,
+  // no model, its emitter frame X = Halo (-1, 0, 0), Y = Halo (0, 0, -1) at the stand origin, and the
+  // particle 0.45 along the frame's -Y (Halo up). The pool draws it centered on the instance
+  // translation (PARTICLE_VERTEX facing branch), with no sprite shift and no center offset.
+  const stand = new THREE.Vector3(-19.025, 140.4063, 41.9133) // Halo (-19.025, -41.9133, 140.4063)
+  const frame = new THREE.Matrix4().makeBasis(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1)).setPosition(stand)
+  const glow = (): IdleSystem => {
+    const s = system('e2ec040c', 'mesh', 1)
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false },
+      { name: 'uvDistortionMap', file: 'fx-dist.png', layers: 1, srgb: false, signed: false },
+    ]
+    return s
+  }
+  it('is a facing pool with the square quad and no shift', () => {
+    const s = glow()
+    expect(programOf(s)).toBe('mesh')
+    expect(modeOf(s)).toBe('facing')
+    expect(spriteRectOf(s, 'facing')).toEqual([1, 1, 0, 0])
+    expect(quadCenterOffsetOf(s, 'facing')).toBeNull()
+  })
+  it('writes its instance 0.45 up the pole, the translation the facing vertex centers on', () => {
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    const pools = new ParticlePools(new THREE.Object3D(), 'test', null, true)
+    const pool = pools.poolOf('p', glow(), files)!
+    expect(pool.mode).toBe('facing')
+    const particle: LiveParticle = {
+      x: 0, y: -0.45, z: 0, dir: [1, 0, 0], size: 0.075, scaleX: 2, scaleY: 1.35, angle: 0,
+      r: 1, g: 1, b: 1, alpha: 1, alphaRaw: 1, alphaBlack: 0, alphaWhite: 1, palette: 0, frame: 0, age: 0, rand0: 0, rand1: 0, mirror: 0,
+    }
+    pools.write(pool, particle, frame, new THREE.Matrix4())
+    const m = new THREE.Matrix4()
+    pool.mesh.getMatrixAt(0, m)
+    const at = new THREE.Vector3().setFromMatrixPosition(m)
+    expect(at.x).toBeCloseTo(stand.x, 5)
+    expect(at.y).toBeCloseTo(stand.y + 0.45, 5)
+    expect(at.z).toBeCloseTo(stand.z, 5)
+    expect(pool.bill.getX(0)).toBeCloseTo(0.15, 5)
+    expect(pool.bill.getY(0)).toBeCloseTo(0.10125, 5)
+    // The vertex program has no MODEL_SHADER branch: the mesh program's facing quad is placed as a
+    // sprite program's is, around the instance translation.
+    expect(PARTICLE_VERTEX).toContain('vec3 center = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;')
+    expect(PARTICLE_VERTEX).not.toContain('MODEL_SHADER')
+  })
+})
