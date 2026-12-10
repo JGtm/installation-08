@@ -3,6 +3,8 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import {
   emitterFrame,
+  systemFrames,
+  systemPlayCount,
   emitterTurn,
   frameAnchor,
   padIncomingPlacements,
@@ -319,6 +321,15 @@ describe('Forge object effects', () => {
     expect(parseForgeObjectEffects({ effects: { '77778b1a': effect }, placements: [] })).toBeNull()
     expect(parseForgeObjectEffects(null)).toBeNull()
   })
+  it('carries each placement\'s marker frames, and drops malformed ones', () => {
+    const frame = { origin: [1, 2, 3], x: [0, 2, 0], y: [-1, 0, 0], z: [0, 0, 1] }
+    const index = parseForgeObjectEffects({ effects: { '77778b1a': effect }, placements: [
+      { effect: '77778b1a', frame, markerFrames: { e5627476: [frame, { origin: [1] }], abcd0000: [null] } },
+      { effect: '77778b1a', frame },
+    ] })
+    expect(index?.placements[0].markerFrames).toEqual({ e5627476: [frame] })
+    expect(index?.placements[1].markerFrames).toBeUndefined()
+  })
   it('carries an FX object\'s color overrides, and drops malformed ones', () => {
     const frame = { origin: [1, 2, 3], x: [0, 2, 0], y: [-1, 0, 0], z: [0, 0, 1] }
     const index = parseForgeObjectEffects({ effects: { be3a4833: { ...effect, effect: 'be3a4833' } }, placements: [
@@ -384,5 +395,26 @@ describe('Forge object effects', () => {
     const fwd = new THREE.Vector3(1, 0, 0).applyMatrix4(m).sub(at)
     expect(fwd.x).toBeCloseTo(0); expect(fwd.y).toBeCloseTo(0); expect(fwd.z).toBeCloseTo(-2)
     expect(m.determinant()).toBeGreaterThan(0)
+  })
+})
+
+describe('systemFrames', () => {
+  const f = (x: number) => ({ origin: [x, 0, 0] as [number, number, number], x: [1, 0, 0] as [number, number, number], y: [0, 1, 0] as [number, number, number], z: [0, 0, 1] as [number, number, number] })
+  // The Flag Spawn's 8e0fadad: system 1 names e5627476 (three instances on the stand), the rest `replace`.
+  const p = { markerFrames: { e5627476: [f(1), f(2), f(3)] } }
+  it('plays a system at every instance of its own marker', () => {
+    expect(systemFrames(p, 'e5627476')).toEqual([f(1), f(2), f(3)])
+    expect(frameAnchor(systemFrames(p, 'e5627476')![1]).elements[12]).toBeCloseTo(2)
+  })
+  it('keeps the placement frame for replace, no location or a marker the model lacks', () => {
+    expect(systemFrames(p, '54b94882')).toBeNull()
+    expect(systemFrames(p, undefined)).toBeNull()
+    expect(systemFrames({}, 'e5627476')).toBeNull()
+    expect(systemFrames({ markerFrames: { e5627476: [] } }, 'e5627476')).toBeNull()
+  })
+  it('counts the most plays a placement makes, 1 at its own frame', () => {
+    expect(systemPlayCount([{}, p], 'e5627476')).toBe(3)
+    expect(systemPlayCount([{}, p], '54b94882')).toBe(1)
+    expect(systemPlayCount([], 'e5627476')).toBe(1)
   })
 })
