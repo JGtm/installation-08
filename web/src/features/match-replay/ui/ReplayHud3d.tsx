@@ -388,8 +388,10 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
         hangs out of the column's flow (absolute, below the box) so the corner never shifts when
         the tag appears or fades away. */}
     {ath && <div ref={cornerRef} style={{ position: 'absolute', right: `${HUD_CORNER_BOX.right * 100}%`, bottom: `${HUD_CORNER_BOX.bottom * 100}%`, display: 'flex', flexDirection: 'column', alignItems: 'end', gap: `${HUD_CORNER_BOX.rowGap}em`, lineHeight: 1, color: tokenCssVar('replay-hud-weapon') }}>
-      <div style={{ display: 'flex', alignItems: 'center' }}>
-        {awayIcon && away && <WeaponIcon imageUrl={awayIcon.url} tinted={away.label?.tinted} label={catalogText(away.label, locale) ?? ''} {...em(HUD_CORNER.awayIcon)} style={{ ...(awayIcon.mirrored ? {} : MIRROR_STYLE), marginRight: `${HUD_CORNER.awayGap}em` }} />}
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+        {/* The away weapon hangs out of the row's flow: its right edge is the weapon slot's offset
+            from the corner's right edge (`awayWeaponLayout`), centered on the slot row. */}
+        {awayIcon && away && <WeaponIcon imageUrl={awayIcon.url} tinted={away.label?.tinted} label={catalogText(away.label, locale) ?? ''} {...em(HUD_CORNER.awayIcon)} style={{ ...(awayIcon.mirrored ? {} : MIRROR_STYLE), position: 'absolute', right: `${HUD_CORNER.awayRight}em`, top: '50%', marginTop: `${-HUD_CORNER.awayIcon[1] / 2}em` }} />}
         <div ref={slotsRef} style={SLOTS_STYLE}>
           {/* The grenade slot. No grenade carried, the slot stays empty: the game writes no 0 and
               draws no icon. */}

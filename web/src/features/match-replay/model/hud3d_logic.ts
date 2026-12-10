@@ -551,6 +551,39 @@ export function exportHudEm(frameHeight: number, liveViewHeight?: number | null)
 }
 
 /**
+ * The weapon slot screen's icon box (`cusc` f79ae875 #71692ff2 @f3ade2, pivot_x 1): the same box,
+ * holding the same quads at their bitmaps' own size (`prop_scale_to_bounds` 0), draws the in-hand
+ * weapon at scale 0.8 and, in the slot's away state (@75380a, `isweaponslotactive` conv 1), the
+ * away weapon at scale 0.48, `prop_offset_x` -300 Res4k units from the in-hand icon's place.
+ * CONFIRMED (`libtool cui 869eb7e0`, the weapon cradle's rows a and b; SOLVED.md "HUD layout").
+ */
+export const WEAPON_SLOT_ICON = { activeScale: 0.8, awayScale: 0.48, awayOffsetX: 300 } as const
+
+/**
+ * Res4k HUD units per HUD em in the weapon corner: the ability slot box (`cusc` bd9fbb75, 94 units
+ * tall at the slot's scale 0.9) is the corner's `slotHeight` (1.06 em): 79.8 units per em. The em
+ * itself is measured, not data: the two slots' widths, also measured, give 72 (2 x 150 x 0.9 with
+ * gutter -20 = 250 units against 1.67 + 1.8 em).
+ */
+export const HUD_CORNER_UNITS_PER_EM = (94 * 0.9) / 1.06
+
+/**
+ * awayWeaponLayout: the away weapon's icon box and the distance from the corner's right edge (the
+ * in-hand icon's right edge) to the away icon's right edge, both in ems, from the in-hand box
+ * `weaponIcon`. The game draws the same art at 0.48 / 0.8 = 0.6 of the in-hand scale, so the box
+ * is the in-hand box at 0.6 (same aspect: the art fits it on the same side as in hand), and its
+ * right edge sits the slot's 300 units left (pivot_x 1: the scale keeps the right edge).
+ */
+export function awayWeaponLayout(weaponIcon: readonly [number, number]): { icon: [number, number]; right: number } {
+  const k = WEAPON_SLOT_ICON.awayScale / WEAPON_SLOT_ICON.activeScale
+  return { icon: [weaponIcon[0] * k, weaponIcon[1] * k], right: WEAPON_SLOT_ICON.awayOffsetX / HUD_CORNER_UNITS_PER_EM }
+}
+
+/** The in-hand weapon's icon box (`HUD_CORNER.weaponIcon`, explained there) and the away one from it. */
+const IN_HAND_WEAPON_ICON = [3.6, 1.45] as const
+const AWAY_WEAPON = awayWeaponLayout(IN_HAND_WEAPON_ICON)
+
+/**
  * The weapon corner's proportions, in ems of the HUD's font size, shared by the live HUD
  * (`ReplayHud3d`) and the export painter (`exportHud`). Measured in pixels off the owner's in-game
  * capture (2026-11-20, a custom game on a bot training map), scaled so the grenade and equipment
@@ -589,9 +622,14 @@ export const HUD_CORNER = {
   equipmentIcon: [0.86, 0.86],
   /** The slots' counts sit above the slot's middle: their center 0.18 slot heights higher (same capture). */
   countLift: 0.19,
-  /** The away weapon: 2.2 by 0.47 slot heights, its right end 0.63 slot heights before the grenade slot. */
-  awayIcon: [2.4, 0.55],
-  awayGap: 0.65,
+  /**
+   * The away weapon (`awayWeaponLayout`): the in-hand box at 0.6, its right edge 300 Res4k units
+   * (3.76 em) left of the corner's right edge. It replaces a box measured off a capture (2.4 by
+   * 0.55 em, 0.65 em left of the grenade slot), which drew a rifle at about 0.45 of the in-hand
+   * icon's width instead of the game's 0.6, and further left.
+   */
+  awayIcon: AWAY_WEAPON.icon,
+  awayRight: AWAY_WEAPON.right,
   /**
    * The in-hand weapon, 0.58 slot heights right of the reserve. The game fits it to a fixed WIDTH,
    * 3.4 slot heights, whatever its height: a thin rifle stood 0.86 slot heights tall (2026-11-20
@@ -602,7 +640,7 @@ export const HUD_CORNER = {
    * The icon now fills the box's width, so the live HUD leaves the whole `weaponGap` before it,
    * as the export does (it took 0.3 em off for the slack of a height-fitted icon).
    */
-  weaponIcon: [3.6, 1.45],
+  weaponIcon: IN_HAND_WEAPON_ICON,
   weaponIconOverhang: 0.25,
   weaponGap: 0.6,
 } as const

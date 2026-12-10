@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /** hud3d_logic.test.ts — HUD 3D: ammo, kill feed, score banner, and reticle logic. */
 import { describe, expect, it } from 'vitest'
-import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS } from './hud3d_logic'
+import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout } from './hud3d_logic'
 import { handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { testReplayDoc } from '../test/testDoc'
 import { buildExportPlan } from '../export/replayExportPlan'
@@ -698,5 +698,22 @@ describe('comboScoreAt (the personal feed score)', () => {
   })
   it('starts a new combo after a gap', () => {
     expect(comboScoreAt(pts, 9100, msOf)).toEqual({ total: 100, opacity: 1 })
+  })
+})
+
+describe('awayWeaponLayout (the away weapon in the weapon corner)', () => {
+  it('draws the away icon at the weapon slot screen\'s 0.48 / 0.8 of the in-hand box, same aspect', () => {
+    const { icon } = awayWeaponLayout([3.6, 1.45])
+    expect(WEAPON_SLOT_ICON.awayScale / WEAPON_SLOT_ICON.activeScale).toBeCloseTo(0.6)
+    expect(icon[0]).toBeCloseTo(2.16)
+    expect(icon[1]).toBeCloseTo(0.87)
+    expect(icon[0] / icon[1]).toBeCloseTo(3.6 / 1.45)
+    expect(HUD_CORNER.awayIcon).toEqual(icon)
+  })
+  it('puts its right edge the slot\'s 300 Res4k units left of the corner\'s right edge', () => {
+    // 94 x 0.9 units of ability slot = 1.06 em: 79.8 units per em, so 300 units = 3.76 em.
+    expect(HUD_CORNER_UNITS_PER_EM).toBeCloseTo(79.81, 1)
+    expect(awayWeaponLayout([3.6, 1.45]).right).toBeCloseTo(3.759, 2)
+    expect(HUD_CORNER.awayRight).toBeCloseTo(3.759, 2)
   })
 })

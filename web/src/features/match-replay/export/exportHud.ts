@@ -469,14 +469,16 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         ? box(left, slotY, ath.grenade.name, grenadeLabel?.img, !!grenadeLabel?.tinted, ath.grenade.count, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
         : box(left, slotY, '', undefined, false, null, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
       // Each slot's frame is its screen's (#a41cfe10), drawn with its backdrop in `box`.
-      left -=size * HUD_CORNER.awayGap
       // The away weapon: dimmed, its solid silhouette (the game's away slot draws the filled shape,
-      // not the in-hand icon's line art: Halopedia HINF-OSHUD.png and HINF-LaunchSiteMangler.png).
+      // not the in-hand icon's line art: Halopedia HINF-OSHUD.png and HINF-LaunchSiteMangler.png),
+      // at 0.6 of the in-hand box, its right edge the weapon slot's offset from the corner's right
+      // edge (`awayWeaponLayout`), as the live HUD lays it.
       const awayIcon = ath.away?.label?.img ? weaponFullIcon(ath.away.label.img) : null
       if (awayIcon) {
         const awayWidth = size * HUD_CORNER.awayIcon[0], awayHeight = size * HUD_CORNER.awayIcon[1]
+        const awayRight = right - size * HUD_CORNER.awayRight
         ctx.save(); ctx.textAlign = 'right' // drawn solid, as the game's tour shows it (2026-12-03)
-        if (!icon(ctx, awayIcon.url, weaponInk, !!ath.away?.label?.tinted, !awayIcon.mirrored, left - awayWidth, slotY - awayHeight / 2, awayWidth, awayHeight)) ctx.fillText(catalogText(ath.away?.label, locale) ?? '', left, slotY)
+        if (!icon(ctx, awayIcon.url, weaponInk, !!ath.away?.label?.tinted, !awayIcon.mirrored, awayRight - awayWidth, slotY - awayHeight / 2, awayWidth, awayHeight)) ctx.fillText(catalogText(ath.away?.label, locale) ?? '', awayRight, slotY)
         ctx.restore()
       }
       const rowY = rows.ammoCenter
