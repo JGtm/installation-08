@@ -306,10 +306,10 @@ void main() {
     // Y (style 6) or Z (style 10); it does not face the camera.
     // uFacing 5: style 10 on the emitter's Y and Z (Halo axes; GLB -z and y), the reading of
     // emitterToWorldMatrix registers 1 and 2 as its column_major columns (STYLE_TEN_YZ, below).
-    // uFacing 3 (a 'local' pool localFacingOf does not put on uFacing 5: style 6 on the mesh program,
-    // style 10 on another program): side on the marker's Z, up on its X. The style-10 mesh-program
-    // sprites it was fitted to (the Energy Sword's plasma, style10-basis-reconcile.md section 8) take
-    // uFacing 5 now, the mesh program's own reading.
+    // uFacing 3 (a 'local' pool localFacingOf does not put on uFacing 4 or 5: style 6 on the mesh
+    // program, style 10 on another program): side on the marker's Z, up on its X. The no-mesh style-10
+    // mesh-program quads (the Energy Sword's plasma, the CTF flag's cloth glows) take uFacing 4, the
+    // emitter's X/Z basis the flag's cloth stands on (`localFacingOf`).
     vec3 at = center + camShift;
     vec3 side = normalize(mat3(m) * (uFacing > 4.5 ? vec3(0.0, 0.0, -1.0) : uFacing > 3.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
     vec3 up = normalize(mat3(m) * (uFacing > 3.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
@@ -991,19 +991,33 @@ export function modeOf(s: IdleSystem): Pool['mode'] | null {
 }
 
 /**
- * localFacingOf is the uFacing of a 'local' pool for system `s`: 5 (STYLE_TEN_YZ, the emitter's Y and
- * Z) on a pool whose owner reads style 10 that way (`styleTenYZ`: the level pools), and for every
- * no-mesh style-10 sprite on the mesh program in any pool; 3 otherwise. CONFIRMED in the mesh
- * program's vertex listing (e2ec040c/71bb3008): the corner is the bound vertex buffer's position
- * (lines 694, 763-769, 897-901), with no branch on whether the system names a model, and it goes
- * through the same style-10 phi (lines 1228-1248, emitterToWorldMatrix registers 1 and 2) as a mesh's
- * vertex (lines 1430-1444). So the Energy Sword's plasma 85a397f3 and the CTF flag's cloth glows
- * (idle effect 2a392328) lie in the emitter's Y/Z plane, not the X/Z basis fitted to the sword.
- * INFERRED: the quad the game binds for a no-mesh system lies in its local XY plane.
+ * localFacingOf is the uFacing of a 'local' pool for system `s`: 4 (the emitter's X and Z, side on X,
+ * up on Z) for every no-mesh style-10 sprite on the mesh program (`noMeshStyleTenQuad`) in any pool;
+ * 5 (STYLE_TEN_YZ, the emitter's Y and Z) on a pool whose owner reads style 10 that way
+ * (`styleTenYZ`: the level pools); 3 otherwise.
+ *
+ * The mesh program's vertex (e2ec040c/71bb3008) takes a no-mesh quad's corner from the bound vertex
+ * buffer (lines 694, 763-769, 897-901) through the same style-10 phi as a mesh (lines 1228-1248),
+ * CONFIRMED; which plane of its local frame the bound quad lies in is not read. The CTF flag settles
+ * it: its cloth 89299b6f is such a system (mesh program, no model, style 10, location 6bcc95e3 turned
+ * 180 degrees about up, relative yaw -pi/2, center offset (-0.475, -0.05)), and so are its four cloth
+ * glows cb2f5c51, c4546903, a4cf0716, a1c9add8, with the same location, turn and offset (CONFIRMED,
+ * weapon index `idle_effects['2a392328']`). The cloth stands in the model's Halo Y/Z plane extending
+ * along +Y (the owner's look, 2026-12-10). Through the chain (marker x turn, a net +90 degrees about
+ * up) the emitter's +X lands on the model's Halo +Y and its Z on up: this basis, with the center
+ * offset's one-sided shift along +X (`uploadedSpriteRect`), puts each glow on the cloth. Uncovered in
+ * the owner's top-down shot: uFacing 5 drew them upright on the model's X/Z plane (emitter Y), and
+ * uFacing 3 flat (side on emitter Z, up on X). INFERRED from the cloth: the bound quad lies in the
+ * emitter's local X/Z plane after the phi. The Energy Sword's plasma 85a397f3 takes it too.
  */
-export function localFacingOf(s: IdleSystem, styleTenYZ: boolean): 3 | 5 {
-  if (styleTenYZ) return 5
-  return !s.render.model && programOf(s) === 'mesh' && s.emitter.billboard === BILLBOARD_LOCAL ? 5 : 3
+export function localFacingOf(s: IdleSystem, styleTenYZ: boolean): 3 | 4 | 5 {
+  if (noMeshStyleTenQuad(s)) return 4
+  return styleTenYZ ? 5 : 3
+}
+
+/** noMeshStyleTenQuad: system `s` is a style-10 quad drawn by the mesh program without a mesh (`localFacingOf`). */
+export function noMeshStyleTenQuad(s: IdleSystem): boolean {
+  return !s.render.model && programOf(s) === 'mesh' && s.emitter.billboard === BILLBOARD_LOCAL
 }
 
 /**
@@ -1047,9 +1061,13 @@ export function spriteRectOf(s: IdleSystem, mode: Pool['mode']): [number, number
  * CONFIRMED). The Oddball flames' (-0.7, 0, 1.4, 2) with (0, 0.3) becomes (-0.7, -0.4, 1.4, 2);
  * a (0, 0) offset gives (-z/2, -1), the square rect and the pad line's as tagged. Data without the
  * offset (a library before weapons schema 118, the level export) keeps the tag's rect.
+ * A no-mesh style-10 quad on the mesh program (`noMeshStyleTenQuad`) exports no rect; it takes the
+ * square one, so its emitter offset still moves it: the flag's cloth glows (-0.475, -0.05) extend
+ * from the pole to the cloth's side as the cloth does (`flagBanner3dModel` `quadCenter`), not
+ * centered on it. INFERRED: the rect the engine rebuilds reaches that program's bound quad.
  */
 export function uploadedSpriteRect(s: IdleSystem): [number, number, number, number] | undefined {
-  const r = s.render.spriteRect
+  const r = s.render.spriteRect ?? (noMeshStyleTenQuad(s) && s.emitter.particleCenterOffset ? [...SPRITE_RECT_SQUARE] as [number, number, number, number] : undefined)
   const c = s.emitter.particleCenterOffset
   if (!r || !c) return r
   return [-(c[0] + 0.5) * r[2], 2 * c[1] - 1, r[2], r[3]]

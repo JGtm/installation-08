@@ -113,13 +113,18 @@ function layerOf(v: unknown): BannerLayer | null {
 }
 
 /**
- * quadCenter — the center of a layer's quad: its anchor (marker plus offset) moved by minus the
- * pivot along the width and the height.
+ * quadCenter — the center of a layer's quad: its anchor (marker plus offset) moved by -pivot.x of
+ * the width along `across` and +pivot.y of the height up. The pivot is the system's emitter center
+ * offset (cx, cy), and this is the rect the engine rebuilds from it, x = -(cx + 0.5) w,
+ * y = 2 cy - 1 on a quad 2 high (exe 0x14082ffe8, CONFIRMED; particleDraw3d `uploadedSpriteRect`),
+ * which also places the cloth's glow systems (same offset): the cloth (-0.475, -0.05) extends 0.475 of
+ * its width out along `across` and sits 0.05 of its height BELOW its anchor (it sat as far above until
+ * 2026-12-10, a sign the glows did not share).
  */
 export function quadCenter(marker: Vec3, layer: BannerLayer): Vec3 {
   const out = [0, 0, 0] as [number, number, number]
   for (let i = 0; i < 3; i++) {
-    out[i] = marker[i] + layer.offset[i] - layer.pivot[0] * layer.width * layer.across[i] - layer.pivot[1] * layer.height * BANNER_UP[i]
+    out[i] = marker[i] + layer.offset[i] - layer.pivot[0] * layer.width * layer.across[i] + layer.pivot[1] * layer.height * BANNER_UP[i]
   }
   return out
 }
