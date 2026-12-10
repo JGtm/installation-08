@@ -74,7 +74,31 @@ export const PICKUP_PROMPT_LAYOUT = { top: 0.59, em: 0.42, tint: 'rgb(228, 252, 
 export interface PickupPrompt {
   weaponId: string
   source: 'ground' | 'pad'
-  kind: 'weapon' | 'equipment'
+  kind: 'weapon' | 'equipment' | 'flag'
+  /** A flag's owner team (`flagCarries[].team`), for its team-colored icon; absent otherwise. */
+  team?: number
+}
+
+/**
+ * takeableFlags — the CTF flags the player could take at `frame`: each flag of another team than the
+ * player's lying on the ground (its span `home` or `dropped`, `flagSpanAt`'s states), at its
+ * published place. A carried flag (by anyone, the player included) prompts nobody. The place has no
+ * height (`flagCarries` spans carry x, y), so the reach is judged on the floor plan, as a ground
+ * weapon recorded without one is. A dropped flag still falling (`path`) is judged at its rest.
+ * The reach is the general item reach (`PICKUP_PROMPT_RADIUS`): the flag `weap` (2a392328) holds no
+ * pickup radius of its own (INFERRED, `libtool tag 2a392328`: no pickup or interact distance field).
+ */
+function takeableFlags(doc: ReplayDocumentReady, team: number, frame: number): { team: number; x: number; y: number }[] {
+  const out: { team: number; x: number; y: number }[] = []
+  for (const carry of doc.flagCarries ?? []) {
+    if (carry.team === team) continue
+    for (const sp of carry.spans) {
+      if (frame < sp.t0 || frame > sp.t1) continue
+      if (sp.state === 'home' || sp.state === 'dropped') out.push({ team: carry.team, x: sp.x, y: sp.y })
+      break
+    }
+  }
+  return out
 }
 
 /** The equipment families the film names (`abilityLabels[].family`). */
@@ -108,7 +132,10 @@ function placeAt(points: readonly Point[], frame: number): [number, number, numb
  * pickupPromptAt — what the game would prompt `life`'s player to pick up at `frame`, or null.
  * `carried` holds the weapon ids the player has (in hand and away); `pads`, the pads as the 3D
  * layer draws them (`prepareWeaponPads`; the raw `doc.weaponPads` when omitted); `equipment`, the
- * family in the player's equipment slot (null: empty).
+ * family in the player's equipment slot (null: empty); `flagId`, the film's flag `weap` id
+ * (`flagObjectIdOf`; null: no flag prompt). A takeable flag (`takeableFlags`) in reach prompts as an item
+ * does, named by the flag's `weaponLabels` entry ("FLAG", StringID 0dec588c, the weap's UI display
+ * name), and the nearest item in reach wins.
  */
 export function pickupPromptAt(
   doc: ReplayDocumentReady,
@@ -117,6 +144,7 @@ export function pickupPromptAt(
   carried: readonly (string | undefined | null)[],
   pads: readonly ReplayWeaponPadReady[] = doc.weaponPads,
   equipment: string | null = null,
+  flagId: string | null = null,
 ): PickupPrompt | null {
   const at = placeAt(life.points, frame)
   if (!at) return null
@@ -149,6 +177,16 @@ export function pickupPromptAt(
   }
   for (const pad of pads) {
     if (padStateAt(pad, frame) !== 'empty') consider(pad.weapon, pad.x, pad.y, pad.z, 'pad')
+  }
+  const flagKey = flagId ? familyKey(flagId) : null
+  if (flagKey && doc.weaponLabels?.[flagKey]) {
+    for (const f of takeableFlags(doc, life.team, frame)) {
+      const d = Math.hypot(f.x - at[0], f.y - at[1])
+      if (d <= bestD) {
+        bestD = d
+        best = { weaponId: flagKey, source: 'ground', kind: 'flag', team: f.team }
+      }
+    }
   }
   return best
 }
