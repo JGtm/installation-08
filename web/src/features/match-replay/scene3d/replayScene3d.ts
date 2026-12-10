@@ -33,7 +33,7 @@ import { FirstPersonArms3d, type GadgetInUse } from './firstPersonArms3d'
 import { boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
 import { firstPersonFolder } from './firstPersonRig3d'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
-import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d, Replay3DExportSource } from '../export/replay3dExportStore'
+import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportHudScene, ExportHudView, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d, Replay3DExportSource } from '../export/replay3dExportStore'
 import type { Action3dInputs } from './action3dInputs'
 import { resolveExportAids, type Aids3d } from './aids3d'
 import { Ground, InkCache, TAG_CLASS } from './actionKit'
@@ -101,7 +101,7 @@ import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './play
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
-import { xuidHighlighted, xuidShown } from './playerVisibility3d'
+import { NO_PLAYER_FILTER, xuidHighlighted, xuidShown } from './playerVisibility3d'
 import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
 import type { EventShot } from './cameraScriptStore'
@@ -548,6 +548,10 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The hidden corpse copies have been fronted (`prepCorpses`); they are otherwise made lazily per death. */
   private corpsesPrepped = false
   private doc: ReplayDocumentReady | null = null
+  /** The page's inputs of the action layers, as `enableAction` was given them (the exported HUD reads its kills and player lists). */
+  private actionInputs: (() => Action3dInputs) | null = null
+  /** What the view holds for the exported HUD besides those (`setHudView`). */
+  private hudView: (() => ExportHudView) | null = null
   private readonly scopeView = new ScopeView3d(verticalFovOf(GAME_FOV_DEFAULT))
   /** The game's FOV setting (horizontal degrees at 16:9): the camera's base field and a camera script's base. */
   private gameFovDeg = GAME_FOV_DEFAULT
@@ -904,6 +908,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.lighting.setAutoExposure(auto.stepFrame(frame * this.msPerFrame, dtFrames))
         viewPvExposure.value = auto.pvExposure
       },
+      hudSource: () => this.exportHudSource(),
+      redReticle: (frame, allegiance, held) => this.redReticle(frame, allegiance, held),
     })
   }
   /** attach poses the map and the players, lights the play area, and captures the environment. */
@@ -1038,6 +1044,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (mapEffects !== undefined) this.lookLevelEffects = mapEffects
     this.actionArgs = { inputs, meshPath }
     this.doc = doc
+    this.actionInputs = inputs
     this.fps = framesPerSecond(doc)
     this.msPerFrame = frameToMs(1, doc)
     // Kept when a later document rebuilds the layers (`extendDocument`): its surfaces are the map's
@@ -2307,6 +2314,15 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   /** setTopFollowed: the player the top-down view rings and tells floors against; null (free camera): the living players' median. */
   setTopFollowed(xuid: string | null): void { this.topFollowed = xuid }
+  /** setHudView: where the view reads what it holds for the exported HUD (locale, play window, time limit, place names, kill feed); re-read at each `beginExport`. */
+  setHudView(view: () => ExportHudView): void { this.hudView = view }
+  /** exportHudSource gathers what the exported HUD is built from; null before the document and the view's inputs are set. */
+  private exportHudSource(): ExportHudScene | null {
+    const inputs = this.actionInputs?.()
+    const view = this.hudView?.()
+    if (!this.doc || !inputs || !view) return null
+    return { ...view, doc: this.doc, kills: inputs.kills, players: inputs.players ?? NO_PLAYER_FILTER }
+  }
   /** setMinimap shows or hides the corner minimap over the 3D view (first and third person). */
   setMinimap(on: boolean): void { this.top?.setMinimap(on) }
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
@@ -3093,9 +3109,16 @@ export class ReplayScene3d implements Replay3DExportSource {
   /**
    * Loads still in flight: one gate counts the weapon models, armor and rigs (cf. `loadGate3d`),
    * a held player's pose clip loads on its own (`poseClips`), and the weapon index's fields read on
-   * their own (`indexReads`, the Shock Rifle's shot table among them). Resolves true on a timeout.
+   * their own (`indexReads`, the Shock Rifle's shot table among them), and the exported HUD's fonts and
+   * images while it builds (`Export3dOverlays.hud`). Resolves true on a timeout.
    */
   exportPendingLoads(): Promise<boolean> | null {
+    const loads = this.sceneLoadsPending()
+    const hud = this.exportScene.exportHudPending(EXPORT_LOAD_WAIT_MS)
+    if (!hud) return loads
+    return loads ? Promise.all([loads, hud]).then(([a, b]) => a || b) : hud
+  }
+  private sceneLoadsPending(): Promise<boolean> | null {
     const gate = this.weaponModels?.gate
     const modelWait = gate && gate.pending > 0 ? gate.idle(EXPORT_LOAD_WAIT_MS).then((r) => r.timedOut) : null
     const indexWait = indexReads.pending > 0 ? indexReads.idle(EXPORT_LOAD_WAIT_MS).then((r) => r.timedOut) : null

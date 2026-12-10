@@ -230,6 +230,10 @@ describe('the layers of the action scene', () => {
     const view = fs.readFileSync(path.join(here, '..', 'ui', 'Replay3DView.tsx'), 'utf8')
     expect(view).toContain('followedShown={xuidShown(players, pov)}')
     expect(view).toContain('killsShown(action.kills, players)') // a feed line names two players
+    // The HUD painted into an exported frame follows the same lists (`Export3dOverlays.hud`).
+    const exported = fs.readFileSync(path.join(here, 'replayExportScene3d.ts'), 'utf8')
+    expect(exported).toContain('killsShown(over?.kills ?? scene.kills, scene.players)')
+    expect(exported).toContain('xuidShown(scene.players, pov)')
   })
 })
 

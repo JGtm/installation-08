@@ -108,6 +108,14 @@ export interface ExportHudOptions {
    * Absent, the frame's own height stands for the view.
    */
   liveViewHeight?: number | null
+  /**
+   * False draws only the clock, the score and the kill feed: nothing that belongs to the followed player's
+   * own life (shield, damage arcs, aim, weapon corner, place label), as the screen does for a free camera or
+   * a hidden player. True by default.
+   */
+  own?: boolean
+  /** False leaves the kill feed out (the host draws its own). True by default. */
+  killFeed?: boolean
 }
 
 export async function createExportHud(doc: ReplayDocumentReady, xuid: string, kills: readonly ReplayKill[], playWindow: ReplayWindowBounds | null, timeLimitMs: number | null, locale: ReplayLocale, options: ExportHudOptions = {}) {
@@ -123,6 +131,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   const aimOn = options.aim === true
   // The game's reticle screens, served by the HUD set, before the first frame is painted.
   if (aimOn) await ensureReticleImages()
+  const ownOn = options.own !== false
+  const feedOn = options.killFeed !== false
   const urls = new Set<string>()
   for (const label of Object.values(doc.weaponLabels ?? {})) if (label.img) { urls.add(weaponFullIcon(label.img).url); const line = weaponLineIcon(label.img); urls.add(line.url); if (line.body) urls.add(line.body); if (line.fill) urls.add(line.fill) }
   for (const label of Object.values(doc.grenadeLabels ?? {})) if (label.img) urls.add(label.img)
@@ -225,7 +235,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // takes of the live view: the export's own `7.7 + h * 0.0287` on the frame's height drew the
     // corner about 15% larger than a view taller than 1090 CSS px, where the live em stops at 39 px.
     const size = exportHudEm(h, options.liveViewHeight)
-    const ath = readHud(source, frame, locale)
+    const ath = ownOn ? readHud(source, frame, locale) : null
     const score = readScoreHud(source, frame)
     // The shield-break flood is in the 3D frame already (the scene's post chain, `shieldFlood`).
     ctx.save()
@@ -394,7 +404,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       // layer as the live HUD (under the reticle, over the rest of the HUD).
       if (ath.shieldState) paintDamageArcs(ctx, ath.damageArcs ?? [], { x: w / 2, y: h / 2 }, h, images.get(damageArcUrl()))
     }
-    if (killFeedShown) paintFeed()
+    if (killFeedShown && feedOn) paintFeed()
     // The hip reticle, over the rest (the ADS overlay was painted first, under everything).
     if (aim && ath) {
       const onEnemy = !!ath.weaponId && !!options.redReticle?.(frame, source.allegiance, { weaponId: ath.weaponId, zoomLevel: aim.zoom.level })
@@ -407,7 +417,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // `ReplayKillPopup3d`: the same reads of the film frame, the same layout (`exportMedalFeed`).
     paintMedalFeed(ctx, view, readKillPopups(source, frame), readComboScore(source, frame), locale, images)
     // The place name under the game's motion tracker (`mapCallouts`), bottom left.
-    const place = calloutName(calloutOfLivesAt(options.callouts ?? null, lives.get(xuid), frame), locale)
+    const place = ownOn ? calloutName(calloutOfLivesAt(options.callouts ?? null, lives.get(xuid), frame), locale) : null
     if (place) {
       // The live label's text (`GAME_TEXT.place`: Industry Demi 36 on the 2160-row canvas, tracking
       // 80, its black (2, 4) shadow with no blur), on the frame's height.
