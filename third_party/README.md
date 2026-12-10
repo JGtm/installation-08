@@ -124,7 +124,6 @@ The source files below are as of 2026-11-13, with the documented changes noted p
 
 | Directory | Upstream | Version | Zip hash | License |
 | --- | --- | --- | --- | --- |
-| film-decoder | https://github.com/JGtm/halo-infinite-film-decoder | v1.3.6 | `h1:CP7zIqapzMcHHam2aKBMsXAsaNgJCzjTWk27petIpxc=` | AGPL-3.0 |
 | map-images | https://github.com/JGtm/halo-infinite-map-images | v1.0.1 | `h1:Op1TrnECQKrCxOjWkI2Cb9WGf+S5nOikyap5eGZdPA=` | AGPL-3.0 |
 | files-reader | https://github.com/JGtm/halo-infinite-files-reader | v1.0.1 | `h1:sqD4leKw4x9yC+JdXWAVHOio6LOqF+VzKgcWZ5SL688=` | GPL-3.0-only (the whole module, `ooz` included) |
 | webview_go | https://github.com/webview/webview_go | v0.0.0-20240831120633-6173450d4dd6 | `h1:VQpB2SpK88C6B5lPHTuSZKb2Qee1QWwiFlC5CKY4AW0=` | MIT (webview.h and the Go bindings; `libs/mswebview2/include/WebView2.h` is Microsoft's own SDK header, 3-Clause BSD, see `libs/mswebview2/LICENSE`) |
@@ -135,7 +134,7 @@ The source files below are as of 2026-11-13, with the documented changes noted p
 
 `map-images` and `files-reader` are packages of this repository's own module (`github.com/llampwall/infinite-theater-3d`), so a host that imports the application gets them with it: a `replace` in this `go.mod` would be ignored once the module is a dependency. Their `go.mod` and `go.sum` were removed on 2026-12-09 (LOCAL-CHANGE), their import paths became `github.com/llampwall/infinite-theater-3d/third_party/map-images/...` and `.../third_party/files-reader/...` in every Go file of the repository, and the `replace` and `require` lines for the two upstream modules left `go.mod`. No other line of these packages changed.
 
-`film-decoder` still imports the same two copies (LOCAL-CHANGE): its import lines were rewritten to the new paths so it keeps reading the local `mapvar` and `himap` types the application passes to it (the published v1.0.1 lacks symbols and its types are different Go types). Its own `go.mod` and `go.sum` are unchanged and now only informational; the decoder copy goes away with the move to the published decoder.
+`film-decoder` is no longer vendored: the root `go.mod` requires the published `github.com/JGtm/halo-infinite-film-decoder v1.10.0` (resolved by the Go proxy, no `replace`). The application adapts to the published document at its own reading boundary (`internal/build`, `cmd/infinite-theater-3d/serve_*.go`, `web/src/lib/replay/`). Every `film-decoder/...` LOCAL-CHANGE entry in this file describes the removed copy and is kept as history only; the application still passes the published decoder the `mapvar` types of the published `halo-infinite-files-reader` where a decoder function takes them (`serve_objectives.go`).
 
 `webview_go` uses cgo (a C++ toolchain) on every platform; the app window needs it on Windows
 only. Replaced `jchv/go-webview2` (a hand-written Go COM binding to WebView2): making the app
