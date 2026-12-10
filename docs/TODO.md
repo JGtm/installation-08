@@ -208,6 +208,12 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   film-rpm.md; 0.6% of its film intervals sit under it). Kept by the zero-drop rule, both sound; whether
   the game fired twice is unanswered (`shotDouble.research.test.ts` lists it). The Purging Shock Rifle (burst 5)
   would sound twice per pull if it shares the `hinf_shock_rifle` key (WHOLE_BURST_RECORDINGS caps at 3).
+- Two layers of one shot event draw from take pools that overlap, so both can play the same take at
+  0 ms (Outlook 05dfe4e9: own VK78 layers 39689bac/2830286f at 728.77 s, own Needler 073f4435/16aff9f5
+  at 57.98 s, Fuel Rod 3P 16f85c68/151ac623/252755f7 at 90.95 s): extraction flattening a switch or the
+  game's own data is unchecked (`libtool sound <tag> -tree` per weapon).
+- Shot sounds post at the record's frame (`frameToMs(s.t)`), not its millisecond (`t*interval + o`):
+  the MA5K's 50 ms rounds (1200 RPM) post 33/66 ms apart (Outlook 199.02 s, TasteThePainbow).
 
 ## After migration (owner's queue, in this order)
 
