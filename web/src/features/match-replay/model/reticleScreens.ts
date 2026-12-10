@@ -849,6 +849,11 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   const declared = (id: string, x: boolean): number => {
     const own = nativeSize(id)
     if (own) return own[x ? 0 : 1]
+    // A text widget that sets no size has the base widget's (`TEXT_DEFAULT_SIZE`).
+    if (s.nodes.get(id)?.type === 'fui_text_widget') {
+      const v = real(id, x ? 'prop_width' : 'prop_height', NaN)
+      return Number.isNaN(v) ? TEXT_DEFAULT_SIZE[x ? 0 : 1] : v
+    }
     const v = real(id, x ? 'prop_width' : 'prop_height', 0)
     return v > 0 ? v : natural(id, x)
   }
@@ -1063,7 +1068,18 @@ export function layoutBox(real: (id: string, prop: string, fallback?: number) =>
 }
 
 /**
- * quadContentSize: a bitmap quad's laid-out size when its content decides it, null when its width
+ * TEXT_DEFAULT_SIZE: a `fui_text_widget`'s width and height when it sets none. CONFIRMED from the exe:
+ * the text widget's constructor 0x141526af0 calls the base widget constructor (0x14151fd50 ->
+ * 0x14151fd80: width 240 at +0x1e0, height 160 at +0x230) and sets no size of its own; it clears
+ * ResizeToTextWidth (+0x311b, the high byte of `mov dword [rbx+0x3118], 0x101`) and
+ * ResizeToTextHeight (+0x311c), the `prop_text_resize_to_width/height` flags (getters 0x141525bd0,
+ * 0x141525bb0; property table 0x1400dc980), so an unset text box neither fits its text nor shrinks
+ * to nothing. The Commando sight's MAG/AMMO texts (cusc 0cebbdc9) set only a height.
+ */
+export const TEXT_DEFAULT_SIZE: readonly [number, number] = [240, 160]
+
+/**
+ * quadContentSize:a bitmap quad's laid-out size when its content decides it, null when its width
  * and height do. CONFIRMED from the exe (shieldScreen.ts `nativeSize`): the quad's size vfunc
  * 0x14157bd40 -> 0x14157b910 takes the content size (vfunc +0x220, the bitmap's size times a scale
  * the constructor sets to 1) while flag bit 19 is clear; `prop_scale_to_bounds` is that bit (setter

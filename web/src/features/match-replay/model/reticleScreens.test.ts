@@ -603,6 +603,33 @@ describe('scope screens', () => {
     expect(box('20e6f96d')).toMatchObject({ w: 800, h: 800 })
   })
 
+  // The Commando sight (0cebbdc9): its MAG label sets a height of 100 and no width, centered, 1320 of
+  // right margin, its text right-aligned. The text widget is the base widget's 240 wide (exe), so the
+  // text ends 540 left of center, not 660.
+  it('gives a text widget that sets no width the base widget\'s 240', () => {
+    const node = (id: string, parent: string, order: number, type: string, r: Record<string, number>, t?: Record<string, string>) =>
+      ({ id, parent, order, type, name: id, screen: 's', r, ...(t ? { t } : {}) })
+    const spec = {
+      nodes: [
+        node('s:root', '', 0, 'layout_container_widget', { prop_width: 3840, prop_height: 2160 }),
+        node('s:mag', 's:root', 0, 'fui_text_widget', { prop_height: 100, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_margin_right: 1320, prop_margin_bottom: 862, prop_text_font_size: 16, prop_text_horizontal_alignment: 2 }, { prop_text_id: '#6e748641' }),
+        node('s:ammo', 's:root', 1, 'fui_text_widget', { prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_margin_left: 1320, prop_text_font_size: 16 }, { prop_text_id: '#8e7ba2d1' }),
+      ].map((n) => (n.parent ? n : { ...n, parent: undefined })),
+      binds: [], exprs: [], anims: [], states: [],
+    }
+    setReticleScreens({ template: empty, weapons: { cmd: { ...weapon, scope: 'sc', mags: [2] } }, scopes: { sc: spec }, strings: { '#6e748641': 'Mag', '#8e7ba2d1': 'Ammo' } })
+    const prims = reticlePrims(scopeScreenOf('cmd')!, { aimCone: 0, bloomCone: 0, sight: { amount: 1, level: 1, mag: 2 } })
+    const text = (s: string) => {
+      const p = prims.find((q) => q.kind === 'text' && q.text === s)
+      if (!p || p.kind !== 'text') throw new Error(`no ${s}`)
+      return { left: p.m[4], top: p.m[5], w: p.w, h: p.h, align: p.align }
+    }
+    // Box -780..-540 (center -660), right-aligned: the text ends at -540.
+    expect(text('Mag')).toEqual({ left: -780, top: -481, w: 240, h: 100, align: 1 })
+    // No height either: 160 tall, centered.
+    expect(text('Ammo')).toEqual({ left: 540, top: -80, w: 240, h: 160, align: 0 })
+  })
+
   // The BR75 sight's shape: a centered container that resizes to its content and sets no size
   // (#fc4daca8) holds a 1600 ring container that sets no alignment (#ad3c3311: 0, top-left), its
   // four 800 quarters in its corners. Measured to its content the container is 1600 square and the
