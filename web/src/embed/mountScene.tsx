@@ -30,10 +30,11 @@ import { Replay3DView } from '@/features/match-replay/ui/Replay3DView'
 import { setServerBase, serverUrl } from '@/lib/api/client'
 import { meshUrl, type MeshQuality } from '@/lib/api/standalone'
 import { normalizeLocale } from '@/lib/i18n/locale'
-import type { ReplayDocumentReady } from '@/lib/replay/replayReadyTypes'
 import { replaySpartanPiecesPath, type ReplayArmorSource } from '@/lib/replay/spartanArmor'
 import { MESH_BUILD_POLL_MS, useMeshBuild, type MeshBuildPhase } from '@/screens/useMeshBuild'
 import { useVariantSource } from '@/screens/useVariantLayer'
+
+import { preparedDocumentOf, type ServedReplayDocument } from './sceneDocument'
 
 /** What the host page gives the scene. Every field but the callbacks and the optional ones is read at each `update`. */
 export interface SceneHost {
@@ -43,8 +44,12 @@ export interface SceneHost {
    */
   serverBase: string
   matchId: string
-  /** The replay document, made by the host. */
-  doc: ReplayDocumentReady
+  /**
+   * The replay document EXACTLY as the server serves it. The scene prepares it itself, once per document
+   * object (see `sceneDocument.ts`): a host copies none of the scene's boundary and adds no field. Hand a new
+   * object to change it; the same object handed again is not prepared again.
+   */
+  document: ServedReplayDocument
   /** The host's clock: the frame to draw, read at every drawn image. */
   frameRef: { current: number }
   /** The player followed (first and third person, the free camera's start); null for none. */
@@ -159,6 +164,8 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
   }, [buildKey])
 
   if (!meshReady) return null
+  // The scene's own boundary, once per served document (memoized on its identity, across mounts too).
+  const doc = preparedDocumentOf(host.document)
   return (
     <Replay3DView
       meshPath={meshUrl(host.matchId, host.quality)}
@@ -167,7 +174,7 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
       variantProgress={variant.progress}
       weaponsPath={serverUrl('/api/weapons')}
       armor={armor}
-      doc={host.doc}
+      doc={doc}
       frameRef={host.frameRef as RefObject<number>}
       viewpoint={host.followedXuid}
       colorOfXuid={host.action.colorOfXuid}
