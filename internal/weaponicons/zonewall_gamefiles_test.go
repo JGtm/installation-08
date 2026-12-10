@@ -23,7 +23,7 @@ func TestZoneWallFromGame(t *testing.T) {
 		out = t.TempDir()
 	}
 	ix := buildIndex("")
-	if n, _, err := buildZoneWall(context.Background(), ix, out); err != nil || n != 9 {
+	if n, _, err := buildZoneWall(context.Background(), ix, out); err != nil || n != 11 {
 		t.Fatalf("build: %d files, %v", n, err)
 	}
 	read := func(name string) ZoneWallIndex {

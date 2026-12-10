@@ -44,10 +44,10 @@ func hudIconFile(name string) bool {
 }
 
 // hudJSONFile is a JSON file of the HUD set: its index, the navpoints (pad, ping, objective), the HUD colors and the
-// walls' indexes (zone-wall.json, stronghold-wall.json).
+// walls' indexes (zone-wall.json, stronghold-wall.json, flag-boundary.json).
 func hudJSONFile(name string) bool {
 	switch name {
-	case "index.json", "pad-navpoint.json", "ping-navpoint.json", "objective-navpoint.json", "hud-colors.json", "zone-wall.json", "stronghold-wall.json", weaponicons.ReticleScreensName:
+	case "index.json", "pad-navpoint.json", "ping-navpoint.json", "objective-navpoint.json", "hud-colors.json", "zone-wall.json", "stronghold-wall.json", "flag-boundary.json", weaponicons.ReticleScreensName:
 		return true
 	}
 	return false

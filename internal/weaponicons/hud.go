@@ -170,7 +170,7 @@ func HudFileNames() []string {
 // HealthBar.png, the objective waypoint (objective-navpoint.json, written after its images; its
 // carrier glyph ObjectiveCarrierGlyph-ball.png, added with the carrier navpoint), the last team emblem (TeamEmblem8.png), the hill wall's index (zone-wall.json,
 // written after its four bitmaps), the Strongholds wall's (stronghold-wall.json, after its
-// three) AND the HUD's default font are all present in the output folder. A set built before one of those was added is missing it,
+// three), the flag boundary's (flag-boundary.json, after its one) AND the HUD's default font are all present in the output folder. A set built before one of those was added is missing it,
 // so it is not ready and gets rebuilt once; so is a set decoded by an older decoder
 // (DecoderStampCurrent) or holding an older reticle-screens.json (reticleScreensCurrent).
 func HudSetReady(dataDir string) bool {
@@ -178,7 +178,7 @@ func HudSetReady(dataDir string) bool {
 	if !DecoderStampCurrent(dir) || !reticleScreensCurrent(dir) || !padNavpointCurrent(dir) || !hudIndexHasCrop(dir) {
 		return false
 	}
-	for _, name := range []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, hudFontRequired} {
+	for _, name := range []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, flagBoundaryIndexFile, hudFontRequired} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			return false
 		}

@@ -300,6 +300,14 @@ export function flagPlaceAt3d(f: PreparedFlag, frame: number, posOf: CarrierPosA
   return { on: 'floor', at: place.at, hint: carryHintAt(f.carries, frame, zOf) }
 }
 
+/**
+ * flagDroppedAt3d — the flag lies where it fell at `frame` (its span's state is `dropped`: not
+ * carried, not home): the game draws its boundary then (`flagBoundary3d`).
+ */
+export function flagDroppedAt3d(f: PreparedFlag, frame: number): boolean {
+  return flagSpanAt(f.carry, frame)?.state === 'dropped'
+}
+
 /** The skull's sources: its free lives, its carries, its stand (`skullSocle`). */
 export interface SkullSources {
   lives: readonly ReplayObjectiveObjectReady[]
