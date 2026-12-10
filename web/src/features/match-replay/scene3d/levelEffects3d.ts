@@ -833,7 +833,12 @@ export class LevelEffects3dLayer implements ActionLayer3d {
       const read = fetch(resolve(`${match[1]}/mesh/fx/${file}${match[2] ?? ''}`), { signal: this.abort.signal })
         .then(r => r.ok ? r.json() : null).then(v => {
           if (forge) {
-            this.index = parseForgeObjectEffects(v, this.fxBuilt)
+            // The gated attachments a match state drives take their flag here, as the index is read:
+            // the loading screen's first poses (`primeFirstFrame`) update the layer before
+            // `prepareEffects`, so pairing later left them unpaired (and never played).
+            const index = parseForgeObjectEffects(v, this.fxBuilt)
+            if (index) index.placements = flagSpawnGates(index.placements, this.ctx.doc.flagCarries ?? [])
+            this.index = index
             return
           }
           if (this.noticedOnly) {
@@ -866,14 +871,16 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     if (!index || !files) return
     // The weapon pads' incoming effects join the placements here, at load, before any anchor is
     // measured, so their pools are made with the rest (shown only in their window, `update`).
-    if (index.padIncoming && this.pads && !this.anchors) {
+    // The loading screen's first poses may have updated the layer already (`primeFirstFrame`, before
+    // the warm-up calls this): the per-placement caches they measured are dropped so the new
+    // placements get theirs.
+    if (index.padIncoming && this.pads) {
       index.placements.push(...padIncomingPlacements(index.padIncoming, this.pads.spots, index.effects))
       index.padIncoming = undefined
-    }
-    // The gated attachments a match state drives (a flag spawn's home effect, `flagSpawnGates`) keep
-    // their placement and take their flag; the rest are dropped here, before any pool is made.
-    if (!this.anchors && index.placements.some((p) => p.gate && !p.flag)) {
-      index.placements = flagSpawnGates(index.placements, this.ctx.doc.flagCarries ?? [])
+      this.anchors = null
+      this.toEmitter = null
+      this.triggers = null
+      this.clocks.clear()
     }
     const made: Promise<unknown>[] = []
     // Per effect, its placements and how many play once from a moving node (`triggerOf`). Unknown
