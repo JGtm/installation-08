@@ -84,6 +84,24 @@ describe('fromPublishedDocument', () => {
     expect(vitalsOf((doc.tracks ?? [])[1].fullRate, 33, [])).toEqual([{ t: 10, sq: 0, sh: 0, hp: 1 }])
   })
 
+  it('gives each reading of a reused slot to the life covering its frame', () => {
+    const twoLives = {
+      ...base,
+      damage: [],
+      tracks: [
+        { slot: 700, startFrame: 0, endFrame: 99, fullRate: { t: [0], x: [0], y: [0], z: [0] } },
+        { slot: 700, startFrame: 100, endFrame: 200, fullRate: { t: [0], x: [0], y: [0], z: [0] } },
+      ],
+      vitals: [
+        { t: 10, ms: 330, slot: 700, sh: 0.5, hp: 1 },
+        { t: 150, ms: 4950, slot: 700, sh: 0.25, hp: 1 },
+      ],
+    } as unknown as PublishedReplayDocument
+    const lives = fromPublishedDocument(twoLives).tracks ?? []
+    expect(vitalsOf(lives[0].fullRate, 33, []).map((v) => v.sh)).toEqual([0.5])
+    expect(vitalsOf(lives[1].fullRate, 33, []).map((v) => v.sh)).toEqual([0.25])
+  })
+
   it('returns a document that already has the old names untouched', () => {
     const old = { ...base, damages: [{ t: 1, slot: 600 }], actions: [] } as unknown as PublishedReplayDocument
     expect(fromPublishedDocument(old)).toBe(old)

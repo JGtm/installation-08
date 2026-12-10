@@ -131,25 +131,38 @@ function actionsOf(doc: PublishedReplayDocument): Actions {
   return out.sort((a, b) => a.ms - b.ms || a.t - b.t)
 }
 
-/** Puts `vitals[]` back into each life's full-rate vitality columns (differential ms, shield quantum, health in thousandths). */
+/**
+ * Puts `vitals[]` back into each life's full-rate vitality columns (differential ms, shield quantum, health in
+ * thousandths). A slot can be held by several lives: a reading goes to the life covering its frame, else to the
+ * slot's nearest life.
+ */
 function tracksWithVitals(doc: PublishedReplayDocument): ReplayDocument['tracks'] {
   const vitals = doc.vitals ?? []
+  const tracks = doc.tracks ?? []
   if (vitals.length === 0) return doc.tracks
-  const bySlot = new Map<number, PublishedVital[]>()
+  const livesOfSlot = new Map<number, number[]>()
+  tracks.forEach((t, i) => livesOfSlot.set(t.slot, [...(livesOfSlot.get(t.slot) ?? []), i]))
+  const readsOf = new Map<number, PublishedVital[]>()
   for (const v of vitals) {
-    const list = bySlot.get(v.slot)
-    if (list) list.push(v)
-    else bySlot.set(v.slot, [v])
+    let life: number | undefined
+    let best = Infinity
+    for (const i of livesOfSlot.get(v.slot) ?? []) {
+      const start = tracks[i].startFrame ?? 0
+      const end = tracks[i].endFrame ?? Number.MAX_SAFE_INTEGER
+      const dist = v.t < start ? start - v.t : v.t > end ? v.t - end : 0
+      if (dist < best) [life, best] = [i, dist]
+    }
+    if (life !== undefined) readsOf.set(life, [...(readsOf.get(life) ?? []), v])
   }
-  return (doc.tracks ?? []).map((t) => {
-    const reads = bySlot.get(t.slot)
+  return tracks.map((t, i) => {
+    const reads = readsOf.get(i)
     if (!reads || !t.fullRate) return t
     let prev = 0
-    const vitT: number[] = []
-    for (const v of reads) {
-      vitT.push(v.ms - prev)
+    const vitT = reads.map((v) => {
+      const gap = v.ms - prev
       prev = v.ms
-    }
+      return gap
+    })
     return {
       ...t,
       fullRate: {
