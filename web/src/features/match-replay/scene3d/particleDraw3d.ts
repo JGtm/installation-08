@@ -306,10 +306,10 @@ void main() {
     // Y (style 6) or Z (style 10); it does not face the camera.
     // uFacing 5: style 10 on the emitter's Y and Z (Halo axes; GLB -z and y), the reading of
     // emitterToWorldMatrix registers 1 and 2 as its column_major columns (STYLE_TEN_YZ, below).
-    // uFacing 3 (the weapon and shot pools' style 10): side on the marker's Z, up on its X, so the
-    // particle's baked quarter turn puts its wide scale across the Energy Sword's prong gap and the
-    // narrow one along the blade (infinite-library edb769d, style10-basis-reconcile.md section 8;
-    // checked there against Jordan's in-game stills). The quad's plane and normal are unchanged.
+    // uFacing 3 (a 'local' pool localFacingOf does not put on uFacing 5: style 6 on the mesh program,
+    // style 10 on another program): side on the marker's Z, up on its X. The style-10 mesh-program
+    // sprites it was fitted to (the Energy Sword's plasma, style10-basis-reconcile.md section 8) take
+    // uFacing 5 now, the mesh program's own reading.
     vec3 at = center + camShift;
     vec3 side = normalize(mat3(m) * (uFacing > 4.5 ? vec3(0.0, 0.0, -1.0) : uFacing > 3.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
     vec3 up = normalize(mat3(m) * (uFacing > 3.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
@@ -977,11 +977,9 @@ export function modeOf(s: IdleSystem): Pool['mode'] | null {
   if (!programOf(s)) return null
   // A mesh of billboard style 10 lies on the style-10 quad's basis (Pools.write 'meshLocal').
   if (s.render.model) return s.emitter.billboard === BILLBOARD_LOCAL ? 'meshLocal' : 'mesh'
-  // A mesh-program sprite (no mesh, billboard style 6 or 10) lies on the style-10 quad's basis, the
-  // marker's XZ plane: the mesh program's vertex (4391da18/422b6e85) places a particle on the basis its
-  // style picks for a quad corner, so the Energy Sword's idle plasma 85a397f3 spans the gap between the
-  // blades instead of running along them (infinite-library 1190a1a, SOLVED "Held props' effects"; 12
-  // idle systems on 6 weapons). INFERRED there: every no-mesh billboard on the mesh program does.
+  // A mesh-program sprite (no mesh, billboard style 6 or 10) lies on its style's quad basis: the mesh
+  // program's vertex places a quad corner on the basis its style picks, as it does a mesh's vertex
+  // (style 10: `localFacingOf`, the emitter's Y/Z plane).
   if (programOf(s) === 'mesh' && (s.emitter.billboard === BILLBOARD_LOCAL_VERTICAL || s.emitter.billboard === BILLBOARD_LOCAL)) return 'local'
   if (s.emitter.billboard === BILLBOARD_PERPENDICULAR) return 'perpendicular'
   if (s.emitter.billboard === BILLBOARD_PARALLEL) return 'parallel'
@@ -990,6 +988,22 @@ export function modeOf(s: IdleSystem): Pool['mode'] | null {
   if (s.emitter.billboard === BILLBOARD_LOCAL) return 'local'
   if (s.emitter.billboard === BILLBOARD_VERTICAL) return 'vertical'
   return null
+}
+
+/**
+ * localFacingOf is the uFacing of a 'local' pool for system `s`: 5 (STYLE_TEN_YZ, the emitter's Y and
+ * Z) on a pool whose owner reads style 10 that way (`styleTenYZ`: the level pools), and for every
+ * no-mesh style-10 sprite on the mesh program in any pool; 3 otherwise. CONFIRMED in the mesh
+ * program's vertex listing (e2ec040c/71bb3008): the corner is the bound vertex buffer's position
+ * (lines 694, 763-769, 897-901), with no branch on whether the system names a model, and it goes
+ * through the same style-10 phi (lines 1228-1248, emitterToWorldMatrix registers 1 and 2) as a mesh's
+ * vertex (lines 1430-1444). So the Energy Sword's plasma 85a397f3 and the CTF flag's cloth glows
+ * (idle effect 2a392328) lie in the emitter's Y/Z plane, not the X/Z basis fitted to the sword.
+ * INFERRED: the quad the game binds for a no-mesh system lies in its local XY plane.
+ */
+export function localFacingOf(s: IdleSystem, styleTenYZ: boolean): 3 | 5 {
+  if (styleTenYZ) return 5
+  return !s.render.model && programOf(s) === 'mesh' && s.emitter.billboard === BILLBOARD_LOCAL ? 5 : 3
 }
 
 /**
@@ -1711,7 +1725,7 @@ export class ParticlePools {
     for (const name of ['position', 'uv', 'normal']) g.setAttribute(name, geometry.getAttribute(name))
     if (geometry.index) g.setIndex(geometry.index)
     const attr = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(POOL_CAPACITY * n), n).setUsage(THREE.DynamicDrawUsage)
-    if (this.styleTenYZ && mode === 'local') material.uniforms.uFacing.value = 5
+    if (mode === 'local') material.uniforms.uFacing.value = localFacingOf(s, this.styleTenYZ)
     const at = material.defines.LIT_SHADER === '' ? new THREE.Vector3() : null
     const centerOffset = quadCenterOffsetOf(s, mode)
     const rect = spriteRectOf(s, mode)
