@@ -12,6 +12,7 @@ import {
   type EffectFiles,
   litEnv,
   litSun,
+  localFacingOf,
   materialOf,
   type MeshAxisRule,
   meshAxisRule,
@@ -768,6 +769,27 @@ describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root
     const pool = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect').poolOf('p', s, files)!
     expect(pool.mode).toBe('meshLocal')
     expect(pool.styleTenMesh).toBe(false)
+  })
+})
+describe('localFacingOf: a no-mesh style-10 sprite on the mesh program lies on the emitter Y/Z plane', () => {
+  it('puts the Energy Sword plasma and the flag cloth glows (no model, mesh program, style 10) on uFacing 5 in any pool', () => {
+    const s = system('1b9b5020', 'mesh', 10)
+    expect(localFacingOf(s, false)).toBe(5)
+    expect(localFacingOf(s, true)).toBe(5)
+    const files = { texture: () => new THREE.Texture(), mesh: () => null } as unknown as EffectFiles
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-baseTexture.png', layers: 1, srgb: false, signed: false },
+      { name: 'uvDistortionMap', file: 'fx-uvDistortionMap.png', layers: 1, srgb: false, signed: true },
+    ]
+    const pool = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect').poolOf('p', s, files)!
+    expect(pool.mode).toBe('local')
+    expect((pool.mesh.material as THREE.ShaderMaterial).uniforms.uFacing.value).toBe(5)
+  })
+
+  it('keeps uFacing 3 for style 6 on the mesh program and style 10 on another program, outside a Y/Z pool', () => {
+    expect(localFacingOf(system('1b9b5020', 'mesh', 6), false)).toBe(3)
+    expect(localFacingOf(system('4391da18', 'sprite', 10), false)).toBe(3)
+    expect(localFacingOf(system('4391da18', 'sprite', 10), true)).toBe(5)
   })
 })
 describe('uploadedSpriteRect and quadCenterOffsetOf: the quad comes from the emitter center offset only', () => {
