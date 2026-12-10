@@ -532,7 +532,10 @@ const (
 	// 153 (fix/spot-beam-rule; 152 was the reverted pitch flip, already built on installed apps): a
 	// native lamp's published direction is the exe's beam (himap FaisceauNatif: o[0] rolls the up
 	// axis and never moves the beam). Every native map with placed lights rebuilds.
-	BuildFormat                = 153
+	// 154 (fix/recharge-turbine): Recharge's bottom-mid rotor (mach 7adcd834) goes out as three
+	// rotating mobiles from its model graph's "device_position" clip (himap tournants.go); every
+	// native map rebuilds once.
+	BuildFormat                = 154
 	BuildFormatKey             = "buildFormat"
 	BreakerMaterialRevisionKey = "breakerMaterialRevision"
 	// ForgeProbesKey (onyx): true in a Forge map's asset.extras when its light probes are the map's
