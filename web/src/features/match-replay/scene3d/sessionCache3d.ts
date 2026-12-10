@@ -33,11 +33,17 @@ export const DEFAULT_CACHE_CAP_BYTES = 3 * 1024 ** 3 // 3 GB
  * The byte cap when the scene is mounted in a host page (`mountScene`), not the standalone viewer.
  * A host page does other work beside the 3D (its own 2D replay, its own data) inside the same
  * renderer process, and the 3 GB that suits a page dedicated to the 3D left it no room: the cached
- * maps alone could take most of what the process can hold. 1 GiB keeps the libraries and one map
- * of ordinary size warm between two openings; a heavier map is let go once its scene closes and is
- * loaded again at the next opening.
+ * maps alone could take most of what the process can hold.
+ *
+ * The estimate counts ONE copy of each resource (the arrays, decoded pictures and compressed levels
+ * the page keeps, the ray index, the baked light): the copy uploaded to the GPU comes on top, and a
+ * measure on the desktop app found the page holding well over the estimate (three maps opened and
+ * closed: 2.5 GB of heap under a 1 GiB cap). Half a gibibyte keeps the libraries and a light map
+ * warm while the page shows the scene; a heavier map is let go once its scene closes and loaded
+ * again at the next opening. A host that leaves the scene for good frees the rest with
+ * `releaseSceneSession`.
  */
-export const HOST_PAGE_CACHE_CAP_BYTES = 1024 ** 3 // 1 GiB
+export const HOST_PAGE_CACHE_CAP_BYTES = 512 * 1024 ** 2 // 512 MiB
 
 /** What `set` is given: the resource, its estimated GPU/CPU footprint, and how to free it. */
 export interface CacheEntryInit<T> {

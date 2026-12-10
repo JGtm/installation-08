@@ -101,16 +101,19 @@ export function detachRenderer(): void {
 }
 
 /**
- * disposeSessionRenderer: frees the renderer's context and the KTX2 loader, and drops the
- * singletons so the next call to `getSessionRenderer` makes a fresh one. Only for teardown (a test
- * resetting state between cases, or a deliberate full reload); a 3D view that merely unmounts must
- * call `detachRenderer` instead, or the next match pays the shader-compile and GPU-upload cost again.
+ * disposeSessionRenderer: frees the renderer and its WebGL context (`dispose`, then
+ * `forceContextLoss`: the browser lets go of the context at once instead of at the canvas's
+ * collection), terminates the KTX2 loader's workers, and drops the singletons so the next call to
+ * `getSessionRenderer` makes a fresh one. For a full release (`releaseSceneSession`, a test
+ * resetting state); a 3D view that merely unmounts must call `detachRenderer` instead, or the next
+ * match pays the shader-compile and GPU-upload cost again.
  */
 export function disposeSessionRenderer(): void {
   ktx2?.dispose()
   ktx2 = null
   if (renderer) disposeSessionPmrem(renderer)
   renderer?.dispose()
+  renderer?.forceContextLoss()
   renderer?.domElement.remove()
   renderer = null
 }
