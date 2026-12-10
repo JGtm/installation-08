@@ -10,6 +10,7 @@ How a public release is made. One branch, one exe, one download.
 | Version | `MAJOR.MINOR.PATCH`, tag `vMAJOR.MINOR.PATCH`; candidates are `-rc.N` |
 | Download | `https://github.com/llampwall/hindsight/releases/latest/download/hindsight.exe` |
 | Updates | the same file: installed copies update in place from the latest release's `hindsight.exe` |
+| npx | `npx hindsight-app` (`packaging\npm`) downloads the latest release's `hindsight.exe` and checks it against the asset's SHA-256 digest. It needs no change per release; it breaks only if that asset is renamed |
 | Who says go | Jordan, explicitly, for each tag, release and post. Merging finished work to `main` (and pushing it) needs no yes. |
 
 The one rule: the download link to `hindsight.exe` is the only thing a user ever clicks. The app
