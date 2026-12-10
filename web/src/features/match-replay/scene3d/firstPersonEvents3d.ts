@@ -37,8 +37,8 @@ export function prepareFirstPersonEvents(doc: ReplayDocumentReady, held: (slot: 
   // flag spans, its pickup event can trail them by a few frames): that start is a candidate too,
   // so the take is a weapon change and the flag's first-person draw plays from it.
   const slotsOf = new Map<string, number[]>()
-  for (const t of doc.tracks) if (t.xuid) slotsOf.set(t.xuid, [...(slotsOf.get(t.xuid) ?? []), t.slot])
-  for (const f of doc.flagCarries) for (const sp of f.spans) {
+  for (const t of doc.tracks ?? []) if (t.xuid) slotsOf.set(t.xuid, [...(slotsOf.get(t.xuid) ?? []), t.slot])
+  for (const f of doc.flagCarries ?? []) for (const sp of f.spans) {
     if (!sp.xuid || (sp.state !== 'carried' && sp.state !== 'carried_open')) continue
     for (const slot of slotsOf.get(sp.xuid) ?? []) candidate(slot, sp.t0)
   }
