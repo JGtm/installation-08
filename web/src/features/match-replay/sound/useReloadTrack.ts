@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import {
+  firstPersonReloadLibrary,
   hitLibrary,
   loadReloadManifest,
   meleeLibrary,
@@ -19,6 +20,7 @@ import {
   stagedLibrary,
   ventLibrary,
   weaponTagOf,
+  type FirstPersonReloadLibrary,
   type HitLibrary,
   type MeleeLibrary,
   type ReloadLibrary,
@@ -31,6 +33,8 @@ import { zoomLibrary, type ZoomLibrary } from './zoomSound'
 /** The match's extracted weapon sounds, ready to play: the reloads and the vents. */
 export interface ReloadTrack {
   reloads: ReloadLibrary
+  /** The first-person rig's reload clips (the followed player's, manifest v12), by weapon tag. */
+  firstPersonReloads?: FirstPersonReloadLibrary
   vents: VentLibrary
   /** The staged reloads' first-person sounds (the followed player's). */
   staged: StagedLibrary
@@ -83,7 +87,7 @@ export function useReloadTrack(doc: ReplayDocumentReady, enabled: boolean, sourc
       if (!manifest) return
       if (live) {
         setTrack({
-          reloads: reloadLibrary(manifest, tags), vents: ventLibrary(manifest, tags),
+          reloads: reloadLibrary(manifest, tags), firstPersonReloads: firstPersonReloadLibrary(manifest, tags), vents: ventLibrary(manifest, tags),
           staged: stagedLibrary(manifest, tags), hits: hitLibrary(manifest, tags), melee: meleeLibrary(manifest, tags),
           zoom: zoomLibrary(manifest, tags),
         })

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * wwiseMath.ts — the Wwise runtime's own value rules, as Halo Infinite's exe applies them
- * (CONFIRMED, `P:\software\infinite-library\docs\research\wwise-runtime-math.md`, round 2):
+ * (CONFIRMED, `the infinite-library repo's docs\research\wwise-runtime-math.md`, round 2):
  *
  * - `dbCurveGain`: a dB-scaled curve's (scaling 2) stored value to a linear gain, section 3b
  *   (exe `0x1419b1440`). Curves interpolate in the STORED domain; this is applied after.
@@ -29,6 +29,38 @@ export function dbCurveGain(y: number): number {
   if (y < 0) return 1 + y
   if (y < 1) return 1 / (1 - y)
   return DB_CEILING_GAIN
+}
+
+/**
+ * The game parameters that gate a step's world layers (FNV-1 of the lowercase name; `libtool sound
+ * a25b3e34 -tree`, `sound -who-plays -props 13ffa253`, `sound -rtpc`): team_allegiance (STMG
+ * default 1), occlusion (STMG default 0) and height_above_listener.
+ */
+export const TEAM_ALLEGIANCE_ID = 'd4d4bef6'
+export const OCCLUSION_ID = '0af62540'
+export const HEIGHT_ABOVE_LISTENER_ID = '006c582d'
+
+/** One RTPC curve as the sound manifests write it (`wwise.CurveRTPC`), the fields a volume read needs. */
+export interface RtpcVolumeCurve {
+  rtpcId: string
+  param: string
+  scaling: number
+  points: ReadonlyArray<readonly [number, number, number]>
+}
+
+/**
+ * rtpcVolumeGain — the linear gain of every volume curve (scaling 2, `dbCurveGain`) whose game
+ * parameter has a value in `values` (by its id, 8 hex digits), multiplied. A curve whose parameter
+ * has no value is skipped (no guess): its layer keeps its authored level there.
+ */
+export function rtpcVolumeGain(curves: readonly RtpcVolumeCurve[] | null | undefined, values: Readonly<Record<string, number>>): number {
+  let gain = 1
+  for (const c of curves ?? []) {
+    const x = values[c.rtpcId]
+    if (x === undefined || c.param !== 'volume' || c.scaling !== 2) continue
+    gain *= dbCurveGain(evalWwiseCurve(c.points, x))
+  }
+  return gain
 }
 
 /** Wwise's AkCurveInterpolation ids, as the banks store them in each point's third column. */

@@ -2,7 +2,7 @@
 // $Globals constants, animated function parameters) of a material tag whose shader this fork does
 // not decode semantically (no known color layer, emission or decal role) — the Shroud Screen's own
 // bespoke shader (shdv 5137930f, mat c3214bb8), decoded by hand in
-// P:\software\infinite-library\docs\research\shroud-screen.md and ported by
+// the infinite-library repo's docs\research\shroud-screen.md and ported by
 // internal/weapons/shroud.go. LitMateriau (materiaux.go) already reads this same postprocess block
 // but keeps it private and returns nil for every semantic field on an unrecognized shader; this
 // file is the minimal exported door onto the same machinery (tagCandidates, rootBlockRefs,

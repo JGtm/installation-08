@@ -25,9 +25,10 @@ var (
 const (
 	vtblSetFileTypes        = 4
 	vtblSetFileName         = 15
-	vtblSetDefaultExtension = 23
-	fosOverwritePrompt      = 0x2
-	fosFileMustExist        = 0x1000
+	vtblSetDefaultExtension = 22 // 23 is Close: calling it closed the save dialog before Show
+
+	fosOverwritePrompt = 0x2
+	fosFileMustExist   = 0x1000
 )
 
 // filterSpec is COMDLG_FILTERSPEC.

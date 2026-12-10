@@ -10,9 +10,10 @@
  */
 import { useEffect, useRef, useState } from 'react'
 
-import { keySummary } from './cameraScriptModel'
+import { formatShotRange, keySummary, shotRange } from './cameraScriptModel'
 import type { CameraScriptEditor } from './useCameraScriptEditor'
-import { scriptClockOf, type CameraPov, type Ease, type PovMode } from '../scene3d/cameraScript3d'
+import type { BlockedMove } from './pathCheck'
+import type { CameraPov, Ease, PovMode } from '../scene3d/cameraScript3d'
 import type { PoseSummary } from './cameraScriptApi'
 import { isEditableTarget } from '../../../lib/dom/editableTarget'
 
@@ -56,6 +57,9 @@ function readNumberField(raw: string): number | undefined | null {
 
 const BTN =
   'rounded border border-border bg-muted px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-muted/80 disabled:cursor-not-allowed disabled:opacity-50'
+/** The panel's one main action at a time (Play, or Shot from event on the empty panel): the app's primary tokens. */
+const BTN_PRIMARY =
+  'rounded border border-primary bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50'
 const SELECT = 'rounded border border-border bg-muted px-1.5 py-0.5 text-xs text-foreground'
 const INPUT = 'rounded border border-border bg-muted px-1.5 py-0.5 text-xs text-foreground'
 // The number inputs are NARROW on purpose: they hold at most a few digits plus a sign, and a
@@ -74,6 +78,7 @@ interface CameraScriptPanelProps {
 
 export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, followedXuid }: CameraScriptPanelProps) {
   const [newName, setNewName] = useState('')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [povPlayer, setPovPlayer] = useState<string>(followedXuid ?? players[0]?.xuid ?? '')
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -136,205 +141,11 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
   const addHeldPlayers = players.filter((p) => !heldXuids.has(p.xuid))
   const canPlay = script !== null && (script.keys.length > 0 || (script.povs?.length ?? 0) > 0)
   const canStop = editor.previewing || editor.scriptPlaying
+  const range = script !== null ? shotRange(script) : null
   const canSave = script !== null && editor.dirty
-  const status = editor.scriptPlaying
-    ? 'Playing'
-    : editor.previewing
-      ? `Previewing at ${formatScriptMs(editor.cursorMs)} (Stop to fly the camera)`
-      : formatScriptMs(editor.cursorMs)
-
-  return (
-    <div
-      ref={panelRef}
-      tabIndex={-1}
-      role="region"
-      data-replay-escape-layer=""
-      aria-label="Camera script"
-      style={{ width: PANEL_WIDTH }}
-      className="flex flex-col gap-3 overflow-y-auto rounded-lg border border-border bg-card px-3 py-3 text-sm text-foreground shadow-xl outline-none"
-    >
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold">Camera script</h2>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close camera script"
-          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          ×
-        </button>
-      </div>
-
-      <section className="space-y-1.5">
-        <h3 className="text-xs font-medium text-muted-foreground">Script</h3>
-        <select
-          className={SELECT}
-          aria-label="Script"
-          value={script ? (editor.scriptSaved ? script.name : '__unsaved__') : ''}
-          onChange={(e) => void editor.open(e.target.value)}
-        >
-          <option value="" disabled>
-            No script
-          </option>
-          {script && !editor.scriptSaved && <option value="__unsaved__" disabled>{script.name} (unsaved)</option>}
-          {editor.scripts.map((s) => (
-            <option key={s.name} value={s.name}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <div className="flex items-center gap-1.5">
-          <input
-            className={INPUT}
-            aria-label="New script name"
-            placeholder="new-name"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-          />
-          <button
-            type="button"
-            className={BTN}
-            onClick={() => {
-              editor.create(newName)
-              setNewName('')
-            }}
-          >
-            New
-          </button>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button type="button" className={BTN} disabled={!canSave} onClick={() => void editor.save()}>
-            Save{editor.dirty ? ' ·' : ''}
-          </button>
-          {script !== null && (
-            <button type="button" className={BTN} onClick={() => void editor.remove()}>
-              {editor.confirmingDelete ? 'Confirm delete' : 'Delete'}
-            </button>
-          )}
-          {script !== null && editor.confirmingDelete && (
-            <button type="button" className={BTN} onClick={editor.cancelDelete}>
-              Cancel
-            </button>
-          )}
-        </div>
-      </section>
-
-      <section className="space-y-1.5">
-        <h3 className="text-xs font-medium text-muted-foreground">Transport</h3>
-        <div className="flex items-center gap-1.5">
-          <button type="button" className={BTN} disabled={!canPlay} onClick={editor.play}>
-            Play
-          </button>
-          <button type="button" className={BTN} disabled={!canStop} onClick={editor.stop}>
-            Stop
-          </button>
-        </div>
-        <p className="text-xs text-foreground">{status}</p>
-        {script !== null && (
-          <p className="text-xs text-muted-foreground">Length: {formatScriptMs(scriptClockOf(script).lengthMs)}</p>
-        )}
-        {script !== null && script.clock !== undefined && (
-          <p className="text-xs text-muted-foreground">Clock: {script.clock.rates.length} rate entries</p>
-        )}
-      </section>
-
-      <section className="space-y-1.5">
-        <h3 className="text-xs font-medium text-muted-foreground">Capture</h3>
-        <div className="space-y-1">
-          <select
-            className={SELECT}
-            aria-label="Position"
-            value={editor.posAnchor.kind === 'player' ? editor.posAnchor.xuid : 'world'}
-            onChange={(e) => onPosition(e.target.value)}
-          >
-            <option value="world">World</option>
-            {players.map((p) => (
-              <option key={p.xuid} value={p.xuid}>
-                Follow {p.name}
-              </option>
-            ))}
-          </select>
-          {editor.posAnchor.kind === 'player' && (
-            <label className="flex items-center gap-1.5 text-xs text-foreground">
-              <input
-                type="checkbox"
-                checked={editor.posAnchor.relative === 'heading'}
-                onChange={(e) => onHeading(e.target.checked)}
-              />
-              Turns with heading
-            </label>
-          )}
-        </div>
-        <select
-          className={SELECT}
-          aria-label="Look"
-          value={editor.lookAnchor.kind === 'player' ? editor.lookAnchor.xuid : 'orbit'}
-          onChange={(e) => onLook(e.target.value)}
-        >
-          <option value="orbit">Orbit point</option>
-          {players.map((p) => (
-            <option key={p.xuid} value={p.xuid}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <select
-          className={SELECT}
-          aria-label="Field of view"
-          value={editor.fovMode}
-          onChange={(e) => editor.setFovMode(e.target.value === 'capture' ? 'capture' : 'base')}
-        >
-          <option value="base">Viewer FOV</option>
-          <option value="capture">Capture FOV</option>
-        </select>
-        <button
-          type="button"
-          className={BTN}
-          disabled={!editor.canCapture}
-          title={editor.canCapture ? undefined : script === null ? 'No script open' : 'The camera must be on Free or Orbit'}
-          onClick={editor.addKey}
-        >
-          Add key (C)
-        </button>
-        <button
-          type="button"
-          className={BTN}
-          disabled={!editor.canEventShot}
-          title={
-            editor.canEventShot
-              ? 'Writes a sweep around the framed event: from 1.5 s before it to 1.5 s after, from this side and distance, as its own shot'
-              : script === null ? 'No script open' : 'Frame an event first (event finder, Frame on): the camera must be on Orbit'
-          }
-          onClick={editor.addEventShot}
-        >
-          Event shot
-        </button>
-      </section>
-
-      <section className="space-y-1.5">
-        <h3 className="text-xs font-medium text-muted-foreground">Keys</h3>
-        {script !== null && script.keys.length > 0
-          ? script.keys.map((key, i) => (
-              <KeyRow
-                key={i}
-                index={i}
-                t={key.t}
-                summary={keySummary(key, nameOfXuid)}
-                ease={key.ease ?? 'smooth'}
-                fov={key.fov}
-                roll={key.roll}
-                canCapture={editor.canCapture}
-                onEase={(ease) => editor.updateKey(i, { ease })}
-                onFov={(fov) => editor.updateKey(i, { fov })}
-                onRoll={(roll) => editor.updateKey(i, { roll })}
-                onGoTo={() => editor.goToKey(i)}
-                onSetFromCamera={() => editor.setKeyFromCamera(i)}
-                onDelete={() => editor.deleteKey(i)}
-              />
-            ))
-          : <p className="text-xs text-muted-foreground">No keys</p>}
-      </section>
-
+  // The advanced sections (player segments, holds), shown under Advanced.
+  const advancedSections = script === null ? null : (
+    <>
       {script !== null && (
         <section className="space-y-1.5">
           <h3 className="text-xs font-medium text-muted-foreground">Player segments</h3>
@@ -463,6 +274,291 @@ export function CameraScriptPanel({ editor, players, nameOfXuid, onClose, follow
         </section>
       )}
 
+    </>
+  )
+  const status = editor.scriptPlaying
+    ? 'Playing'
+    : editor.previewing
+      ? `Previewing at ${formatScriptMs(editor.cursorMs)} (Stop to fly the camera)`
+      : null
+  const keyCount = script?.keys.length ?? 0
+  // Advanced (pace, player segments, holds, the orbit's event shot) is folded away; a script
+  // that already uses any of it opens with it shown.
+  const usesAdvanced =
+    script !== null && ((script.povs?.length ?? 0) > 0 || holds.length > 0 || script.clock !== undefined || editor.pendingPov !== null)
+  const advancedShown = advancedOpen || usesAdvanced
+
+  const newScriptRow = (
+    <div className="flex items-center gap-1.5">
+      <input
+        className={`${INPUT} min-w-0 flex-1`}
+        aria-label="New script name"
+        placeholder={editor.suggestedName()}
+        value={newName}
+        onChange={(e) => setNewName(e.target.value)}
+      />
+      <button
+        type="button"
+        className={BTN}
+        onClick={() => {
+          // A refused name stays in the field, with the reason below, to be fixed in place.
+          if (editor.create(newName)) setNewName('')
+        }}
+      >
+        New
+      </button>
+    </div>
+  )
+
+  const scriptPicker = (
+    <select
+      className={`${SELECT} min-w-0 flex-1`}
+      aria-label="Script"
+      value={script ? (editor.scriptSaved ? script.name : '__unsaved__') : ''}
+      onChange={(e) => void editor.open(e.target.value)}
+    >
+      <option value="" disabled>
+        {editor.scripts.length > 0 ? 'Open a saved script' : 'No saved scripts'}
+      </option>
+      {script && !editor.scriptSaved && <option value="__unsaved__" disabled>{script.name} (unsaved)</option>}
+      {editor.scripts.map((s) => (
+        <option key={s.name} value={s.name}>
+          {s.name}
+        </option>
+      ))}
+    </select>
+  )
+
+  const shotFromEventButton = (primary: boolean) => (
+    <button
+      type="button"
+      className={primary ? BTN_PRIMARY : BTN}
+      disabled={!editor.canShotFromEvent}
+      title="The kill or medal nearest the playhead, as a ready 6 s shot around the player"
+      onClick={() => void editor.shotFromEvent()}
+    >
+      Shot from event
+    </button>
+  )
+
+  return (
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      role="region"
+      data-replay-escape-layer=""
+      aria-label="Camera script"
+      style={{ width: PANEL_WIDTH }}
+      className="flex flex-col gap-3 overflow-y-auto rounded-lg border border-border bg-card px-3 py-3 text-sm text-foreground shadow-xl outline-none"
+    >
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold">Camera script</h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close camera script"
+          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          ×
+        </button>
+      </div>
+
+      {script === null ? (
+        // EMPTY STATE: one clear first action, then the slower ways in.
+        <section className="space-y-2" aria-label="Start a shot">
+          <p className="text-xs text-muted-foreground">
+            Put the playhead near a kill or a medal and make a short shot around it in one click.
+          </p>
+          {shotFromEventButton(true)}
+          <p className="pt-1 text-xs text-muted-foreground">
+            Or build one by hand: name it, fly the free camera, and press C at each moment you want a key.
+          </p>
+          {newScriptRow}
+          {editor.scripts.length > 0 && <div className="flex">{scriptPicker}</div>}
+        </section>
+      ) : (
+        <>
+          {/* THE SHOT: which script, its range, and the transport. */}
+          <section className="space-y-1.5" aria-label="Shot">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {scriptPicker}
+              <button
+                type="button"
+                className={BTN}
+                title={`Start another script, named ${editor.suggestedName()}`}
+                onClick={() => editor.create('')}
+              >
+                New
+              </button>
+              <button type="button" className={BTN} disabled={!canSave} onClick={() => void editor.save()}>
+                Save{editor.dirty ? ' ·' : ''}
+              </button>
+              <button type="button" className={BTN} onClick={() => void editor.remove()}>
+                {editor.confirmingDelete ? 'Confirm delete' : 'Delete'}
+              </button>
+              {editor.confirmingDelete && (
+                <button type="button" className={BTN} onClick={editor.cancelDelete}>
+                  Cancel
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-foreground tabular-nums">
+              {range !== null ? formatShotRange(range) : 'No keys yet'}
+              {keyCount > 0 && <span className="text-muted-foreground">{` · ${keyCount} key${keyCount === 1 ? '' : 's'}`}</span>}
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button type="button" className={BTN_PRIMARY} disabled={!canPlay} onClick={editor.play}>
+                Play
+              </button>
+              <button type="button" className={BTN} disabled={!canStop} onClick={editor.stop}>
+                Stop
+              </button>
+              {shotFromEventButton(false)}
+            </div>
+            {status !== null && <p className="text-xs text-muted-foreground">{status}</p>}
+          </section>
+
+          {/* CAPTURE: what the next key is pinned to, and the key itself. */}
+          <section className="space-y-1.5" aria-label="Capture">
+            <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
+              <span className={NUM_LABEL}>Position</span>
+              <select
+                className={SELECT}
+                aria-label="Position"
+                value={editor.posAnchor.kind === 'player' ? editor.posAnchor.xuid : 'world'}
+                onChange={(e) => onPosition(e.target.value)}
+              >
+                <option value="world">World</option>
+                {players.map((p) => (
+                  <option key={p.xuid} value={p.xuid}>
+                    Follow {p.name}
+                  </option>
+                ))}
+              </select>
+              {editor.posAnchor.kind === 'player' && (
+                <>
+                  <span />
+                  <label className="flex items-center gap-1.5 text-xs text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={editor.posAnchor.relative === 'heading'}
+                      onChange={(e) => onHeading(e.target.checked)}
+                    />
+                    Turns with heading
+                  </label>
+                </>
+              )}
+              <span className={NUM_LABEL}>Look</span>
+              <select
+                className={SELECT}
+                aria-label="Look"
+                value={editor.lookAnchor.kind === 'player' ? editor.lookAnchor.xuid : 'orbit'}
+                onChange={(e) => onLook(e.target.value)}
+              >
+                <option value="orbit">Orbit point</option>
+                {players.map((p) => (
+                  <option key={p.xuid} value={p.xuid}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <span className={NUM_LABEL}>Lens</span>
+              <select
+                className={SELECT}
+                aria-label="Field of view"
+                value={editor.fovMode}
+                onChange={(e) => editor.setFovMode(e.target.value === 'capture' ? 'capture' : 'base')}
+              >
+                <option value="base">Viewer FOV</option>
+                <option value="capture">Capture FOV</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              className={BTN}
+              disabled={!editor.canCapture}
+              title={editor.canCapture ? undefined : 'Switch the camera to Free or Orbit to capture a key'}
+              onClick={editor.addKey}
+            >
+              Add key (C)
+            </button>
+          </section>
+
+          {/* KEYS: one compact row each. */}
+          <section className="space-y-1" aria-label="Keys">
+            <h3 className="text-xs font-medium text-muted-foreground">Keys</h3>
+            {keyCount > 0
+              ? script.keys.map((key, i) => (
+                  <KeyRow
+                    key={i}
+                    index={i}
+                    t={key.t}
+                    summary={keySummary(key, nameOfXuid)}
+                    ease={key.ease ?? 'smooth'}
+                    fov={key.fov}
+                    roll={key.roll}
+                    canCapture={editor.canCapture}
+                    blocked={editor.blocked[i] ?? null}
+                    onEase={(ease) => editor.updateKey(i, { ease })}
+                    onFov={(fov) => editor.updateKey(i, { fov })}
+                    onRoll={(roll) => editor.updateKey(i, { roll })}
+                    onGoTo={() => editor.goToKey(i)}
+                    onSetFromCamera={() => editor.setKeyFromCamera(i)}
+                    onDelete={() => editor.deleteKey(i)}
+                  />
+                ))
+              : <p className="text-xs text-muted-foreground">No keys: fly the free camera and press C, or use Shot from event.</p>}
+          </section>
+
+          {/* ADVANCED: folded away until asked for (or already in use). */}
+          <section className="space-y-2 border-t border-border pt-2">
+            <button
+              type="button"
+              aria-expanded={advancedShown}
+              className="flex w-full items-center justify-between text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default"
+              disabled={usesAdvanced}
+              onClick={() => setAdvancedOpen((open) => !open)}
+            >
+              <span>Advanced</span>
+              <span aria-hidden="true">{advancedShown ? '−' : '+'}</span>
+            </button>
+            {advancedShown && (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    className={SELECT}
+                    aria-label="Pace"
+                    title="Even: one speed over the whole move, easing at its ends. Key times: each key is reached at its own time."
+                    value={script.pace ?? 'keys'}
+                    onChange={(e) => editor.setPace(e.target.value === 'even' ? 'even' : 'keys')}
+                  >
+                    <option value="even">Even pace</option>
+                    <option value="keys">Pace by key times</option>
+                  </select>
+                  <button
+                    type="button"
+                    className={BTN}
+                    disabled={!editor.canEventShot}
+                    title={
+                      editor.canEventShot
+                        ? 'Writes a sweep around the framed event: from 1.5 s before it to 1.5 s after, from this side and distance, as its own shot'
+                        : 'Frame an event first (event finder, Frame on): the camera must be on Orbit'
+                    }
+                    onClick={editor.addEventShot}
+                  >
+                    Event shot
+                  </button>
+                </div>
+                {script.clock !== undefined && (
+                  <p className="text-xs text-muted-foreground">Clock: {script.clock.rates.length} rate entries</p>
+                )}
+                {advancedSections}
+              </>
+            )}
+          </section>
+        </>
+      )}
+
       {editor.error !== null && <p className="text-xs text-destructive">{editor.error}</p>}
       {editor.notice !== null && <p className="text-xs text-muted-foreground">{editor.notice}</p>}
     </div>
@@ -477,6 +573,8 @@ interface KeyRowProps {
   fov?: number
   roll?: number
   canCapture: boolean
+  /** The move after this key passes through or behind the map here (`pathCheck`), else null. */
+  blocked?: BlockedMove | null
   onEase: (ease: Ease) => void
   onFov: (fov: number | undefined) => void
   onRoll: (roll: number | undefined) => void
@@ -485,15 +583,21 @@ interface KeyRowProps {
   onDelete: () => void
 }
 
-function KeyRow({ index, t, summary, ease, fov, roll, canCapture, onEase, onFov, onRoll, onGoTo, onSetFromCamera, onDelete }: KeyRowProps) {
+function KeyRow({ index, t, summary, ease, fov, roll, canCapture, blocked, onEase, onFov, onRoll, onGoTo, onSetFromCamera, onDelete }: KeyRowProps) {
   const label = `Key ${index + 1}`
+  // Compact: the key's number, time and anchors with Go to on one line; its ease, lens and the
+  // rarer edits on the second.
   return (
-    <div role="group" aria-label={label} className="space-y-1 rounded border border-border p-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs text-foreground">{summary}</span>
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatScriptMs(t)}</span>
+    <div role="group" aria-label={label} className="space-y-1 rounded border border-border px-1.5 py-1">
+      <div className="flex items-center gap-1.5">
+        <span className="w-4 shrink-0 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
+        <span className="shrink-0 text-xs tabular-nums text-foreground">{formatScriptMs(t)}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={summary}>{summary}</span>
+        <button type="button" className={BTN} aria-label={`${label} go to`} onClick={onGoTo}>
+          Go to
+        </button>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 pl-5">
         <select
           className={SELECT}
           aria-label={`${label} ease`}
@@ -528,18 +632,25 @@ function KeyRow({ index, t, summary, ease, fov, roll, canCapture, onEase, onFov,
             if (value !== null) onRoll(value)
           }}
         />
+        <button
+          type="button"
+          className={BTN}
+          aria-label={`${label} set from camera`}
+          title="Recapture this key from the camera, keeping its ease, FOV and roll"
+          disabled={!canCapture}
+          onClick={onSetFromCamera}
+        >
+          Set
+        </button>
+        <button type="button" className={BTN} aria-label={`${label} delete`} title="Delete this key" onClick={onDelete}>
+          ×
+        </button>
       </div>
-      <div className="flex items-center gap-1.5">
-        <button type="button" className={BTN} aria-label={`${label} go to`} onClick={onGoTo}>
-          Go to
-        </button>
-        <button type="button" className={BTN} aria-label={`${label} set from camera`} disabled={!canCapture} onClick={onSetFromCamera}>
-          Set from camera
-        </button>
-        <button type="button" className={BTN} aria-label={`${label} delete`} onClick={onDelete}>
-          Delete
-        </button>
-      </div>
+      {blocked && (
+        <p className="pl-5 text-xs text-destructive" title="The map is between the camera and what it looks at: move or add a key there, or set a cutaway">
+          Through the map from {formatScriptMs(blocked.fromMs)} to {formatScriptMs(blocked.toMs)}
+        </p>
+      )}
     </div>
   )
 }

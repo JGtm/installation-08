@@ -292,6 +292,14 @@ feature (a player leaving the film's motion to pose) is a separate plan that bui
     floor can act, which no measured room reached. The ceiling eases with a 250 ms time constant
     on the wall clock on screen and on the file frame's script time (else match time) in an
     export, so an export is reproducible.
+- `pace` (optional, top level, `even` or `keys`, 2026-12-09): `keys`, or absent, is the timing
+  above (each key passed at its `t`). `even` travels each run's position spline at one speed,
+  easing only at the run's ends (a half-cosine ramp over a quarter of the run, at most 1 s; a
+  `linear` end does not ramp), so uneven key spacing no longer surges the camera; the look, fov,
+  roll, lens and weight curves pass each key when the position does. A run with a dwell (two
+  keys under 0.05 u apart) keeps the key timing. Scripts made in the panel start with `even`.
+  The range a script plays and exports is its first key (or segment, hold or clock entry) to its
+  last (`scriptClockOf().startMs` to `lengthMs`), never script time 0 to the first key.
 - `name`: 1 to 64 characters, `[a-z0-9_-]`. The server writes the name that is in the URL.
 - `lights` (optional): hero light rigs, cinematography rather than a game effect, at most 8, one
   per player: `[{ "xuid": "2533...", "key": 2.5, "fill": 0.8, "rim": 3, "azimuth": 40,
@@ -420,6 +428,21 @@ view selector at the top left.
   fields, Go to (seeks to the key's frame through the page's scrub path, `onScrub`, and pauses),
   Set from camera (recaptures this key's pose), and Delete.
 - Unsaved edits are marked on the Save button. Leaving the match with unsaved edits asks once.
+- **Layout (2026-12-09, `camera-scripts-audit.md` items 2 and 5)**: with no script open the panel
+  leads with **Shot from event** (the kill or medal nearest the playhead, within 15 s of the
+  ledger, framed by `frameEvent` and written as the `eventShot` sweep from 3 s before to 3 s after,
+  in its own script named after the event, then played), then the name field (empty takes the
+  suggested `shot-1m36`; typed text is slugged; a refused name stays in the field). With a script
+  open: the script row (picker, New, Save, Delete), the shot line ("Shot 1:36 to 1:47, 11 s · 4
+  keys"), Play, Stop and Shot from event; then Capture, the compact key rows, and an
+  **Advanced** fold with Pace, the orbit's Event shot, player segments and holds (open while the
+  script uses any of them).
+- **Path check (audit B3)**: after each edit the editor samples each move (key i to key i + 1, a
+  move into a cut skipped) every 100 ms through `evaluateCameraScript` and tests the sight from the
+  camera to its look point with `sightBlockOf` against the scene's sight cast (both ways, so a
+  camera inside a wall counts; a `near` cutaway is honored). A key whose move is blocked shows
+  "Through the map from m:ss to m:ss" (`camera-script/pathCheck.ts`). It only flags; "Raise path"
+  and "Add cutaway" fixes are not built.
 
 ## Format version 2: player segments
 

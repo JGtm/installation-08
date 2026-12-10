@@ -71,3 +71,30 @@ it('compileShadowDepth compiles one twin per depth kind against the scene, none 
   expect(twins).toHaveLength(2) // a and b are one kind; the mapped one another
   expect(twins.every((t) => t instanceof THREE.MeshDepthMaterial)).toBe(true)
 })
+
+it('compileShadowDepth compiles without the scene fog the shadow pass never draws with, and puts it back', async () => {
+  const scene = new THREE.Scene()
+  const fog = new THREE.FogExp2(0x808080, 0.01)
+  scene.fog = fog
+  const caster = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map: new THREE.Texture() }))
+  caster.castShadow = true
+  const sun = new THREE.DirectionalLight()
+  sun.castShadow = true
+  scene.add(caster, sun)
+  const fogAtCompile: (THREE.Fog | THREE.FogExp2 | null)[] = []
+  const renderer = {
+    shadowMap: { enabled: true, type: THREE.PCFShadowMap },
+    localClippingEnabled: false,
+    compile: (root: THREE.Object3D, _camera: THREE.Camera, target: THREE.Scene) => {
+      // three keys a program on its target scene's fog (WebGLPrograms `fogExp2`, the `fog` layer bit).
+      fogAtCompile.push(target.fog)
+      const out = new Set<THREE.Material>()
+      root.traverse((o) => { const m = (o as THREE.Mesh).material; if (m && !Array.isArray(m)) out.add(m) })
+      return out
+    },
+    properties: { get: () => ({}) },
+  } as unknown as THREE.WebGLRenderer
+  await compileShadowDepth(renderer, scene, new THREE.PerspectiveCamera())
+  expect(fogAtCompile).toEqual([null])
+  expect(scene.fog).toBe(fog)
+})

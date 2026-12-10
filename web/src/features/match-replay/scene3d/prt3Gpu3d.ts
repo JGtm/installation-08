@@ -122,11 +122,12 @@ function gridOf(f: ParticleFunction, d: number): { c: number; n: number } | null
   return { c: Math.ceil(r * PRT3_RATE_STEP), n: Math.floor(d / PRT3_RATE_STEP) }
 }
 
-/** Emission shapes `particleAt` decodes that this port does not: line, cylinder (the ring, 2, is ported). */
+/** Emission shapes `particleAt` decodes that this port does not: line, cylinder (the ring, 2, and the globe, 1, are ported). */
 const SHAPES_NOT_PORTED = new Set([7, 10])
 const SHAPE_RING = 2
+const SHAPE_GLOBE = 1
 /** Pack bits past the first six: 64 ring, 128 the ring keeps the emitter's direction, 256 lives forever, 512 translational offset. */
-const BIT_RING = 64, BIT_OVERRIDE_DIR = 128, BIT_FOREVER = 256, BIT_OFFSET = 512
+const BIT_RING = 64, BIT_OVERRIDE_DIR = 128, BIT_FOREVER = 256, BIT_OFFSET = 512, BIT_GLOBE = 1024
 /** A lifespan standing for "forever" on the GPU (finite, so float32 uniforms stay exact). */
 const FOREVER = 1e30
 /** System inputs that are the same in every loop (simulateSystem's `si`): a function of only these gives every loop the same count. */
@@ -343,7 +344,8 @@ export function packPrt3(s: IdleSystem, rank: number): Prt3Pack {
   const grid = ageRate ? gridOf(ageRate, d) : null
   const bits = (killed ? 1 : 0) | (s.flags & SYSTEM_NO_VELOCITY ? 2 : 0) | (e.shape === SHAPE_CUBE ? 4 : 0) | (e.shape === 0 ? 8 : 0) |
     ((e.emitterFlags ?? 0) & EMITTER_INSIDE_SHAPE ? 16 : 0) | (ageRate ? 32 : 0) | (e.shape === SHAPE_RING ? BIT_RING : 0) |
-    ((e.emitterFlags ?? 0) & EMITTER_OVERRIDE_DIRECTION ? BIT_OVERRIDE_DIR : 0) | (forever ? BIT_FOREVER : 0) | (offset ? BIT_OFFSET : 0)
+    ((e.emitterFlags ?? 0) & EMITTER_OVERRIDE_DIRECTION ? BIT_OVERRIDE_DIR : 0) | (forever ? BIT_FOREVER : 0) | (offset ? BIT_OFFSET : 0) |
+    (e.shape === SHAPE_GLOBE ? BIT_GLOBE : 0)
   const start = [...e.startingInterpolant] as [number, number, number]
   return {
     props, curves, rows: Math.max(1, rows.length), stops, d, loops, bits, longest: life,
@@ -529,9 +531,9 @@ export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LivePa
   // particleAt (the sprayer, the cube, the ring, else at the location).
   const v = (n: string) => prop(PRT3_SLOT[n], M_PARTICLE)
   const emission = v('emissionRadius')
-  const cube = (pack.bits & 4) !== 0, sprayer = (pack.bits & 8) !== 0, ring = (pack.bits & BIT_RING) !== 0
+  const cube = (pack.bits & 4) !== 0, sprayer = (pack.bits & 8) !== 0, ring = (pack.bits & BIT_RING) !== 0, globe = (pack.bits & BIT_GLOBE) !== 0
   const along = sprayer ? emission : 0
-  const radius = sprayer || cube || ring ? 0 : emission
+  const radius = sprayer || cube || ring || globe ? 0 : emission
   let [dx, dy, dz] = pack.dir
   let cx = 0, cy = 0, cz = 0
   if (ring) {
@@ -543,6 +545,16 @@ export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LivePa
     cy = rr * Math.cos(th) * pack.axisScale[1]
     cz = -rr * Math.sin(th) * pack.axisScale[2]
     if (!(pack.bits & BIT_OVERRIDE_DIR)) { dx = Math.cos(A); dy = Math.sin(A) * Math.cos(th); dz = -Math.sin(A) * Math.sin(th) }
+  } else if (globe) {
+    // shapeSpawn's globe: a point on the sphere (in the ball, inside) of radius r, its direction outward.
+    const th = rnd(220) * Math.PI * 2
+    const zc = 2 * rnd(221) - 1
+    const k = Math.sqrt(Math.max(0, 1 - zc * zc))
+    const rr = pack.bits & 16 ? emission * Math.cbrt(rnd(223)) : emission
+    cx = rr * k * Math.cos(th) * pack.axisScale[0]
+    cy = rr * zc * pack.axisScale[1]
+    cz = -rr * k * Math.sin(th) * pack.axisScale[2]
+    if (!(pack.bits & BIT_OVERRIDE_DIR)) { dx = k * Math.cos(th); dy = zc; dz = -k * Math.sin(th) }
   }
   const ra = rnd(201) * Math.PI * 2
   // Input 18 is 0.1 x the live speed, and the draw axis lies along the velocity (particleAt). With no
@@ -778,8 +790,9 @@ bool prt3Particle(int i) {
   bool cube = (uP3Bits & 4) != 0;
   bool sprayer = (uP3Bits & 8) != 0;
   bool ring = (uP3Bits & ${BIT_RING}) != 0;
+  bool globe = (uP3Bits & ${BIT_GLOBE}) != 0;
   float along = sprayer ? emission : 0.0;
-  float radius = sprayer || cube || ring ? 0.0 : emission;
+  float radius = sprayer || cube || ring || globe ? 0.0 : emission;
   vec3 dir = uP3Dir;
   vec3 cc = vec3(0.0);
   if (ring) {
@@ -788,6 +801,13 @@ bool prt3Particle(int i) {
     float rr = (uP3Bits & 16) != 0 ? emission * sqrt(p3Rnd(223)) : emission;
     cc = vec3(0.0, rr * cos(th) * uP3Axis.y, -rr * sin(th) * uP3Axis.z);
     if ((uP3Bits & ${BIT_OVERRIDE_DIR}) == 0) dir = vec3(cos(A), sin(A) * cos(th), -sin(A) * sin(th));
+  } else if (globe) {
+    float th = p3Rnd(220) * 6.283185307179586;
+    float zc = 2.0 * p3Rnd(221) - 1.0;
+    float k = sqrt(max(0.0, 1.0 - zc * zc));
+    float rr = (uP3Bits & 16) != 0 ? emission * pow(p3Rnd(223), 1.0 / 3.0) : emission;
+    cc = vec3(rr * k * cos(th) * uP3Axis.x, rr * zc * uP3Axis.y, -rr * k * sin(th) * uP3Axis.z);
+    if ((uP3Bits & ${BIT_OVERRIDE_DIR}) == 0) dir = vec3(k * cos(th), zc, -k * sin(th));
   }
   float ra = p3Rnd(201) * 6.283185307179586;
   float vel = (uP3Bits & 2) != 0 ? 0.0 : p3V(${PRT3_SLOT.velocity});

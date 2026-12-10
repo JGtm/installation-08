@@ -181,6 +181,7 @@ import { KNOCKBACK_SOUND_STEM, knockbackSoundEvents, type RepulsorKillSound } fr
 import { translocationSoundEvents } from './translocationSound'
 import { riftPoseSoundEvents } from './riftPoseSound'
 import { carriedEndSoundEvents, carriedUseSoundEvents } from './carriedUseSound'
+import { worldTwinOf } from './equipmentWorldTwin'
 import { announcerSoundEvents, type AnnouncerTrackInput } from './announcerSound'
 import { skullSoundEvents } from './skullSound'
 import { zoneSoundEvents } from './zoneSound'
@@ -523,6 +524,19 @@ export function killSourceSpriteStem(imageURL: string | undefined): string {
   return file.endsWith('.png') ? file.slice(0, -'.png'.length) : ''
 }
 
+/** The melee kill confirm's stem (`KILL_SPRITE_SOUND_STEMS['killfeed-65']`). */
+export const MELEE_KILL_SOUND_STEM = 'melee_kill'
+
+/**
+ * meleeKillIsHeard — the melee kill confirm is the killer's own HUD sound: the desd's "dealt lethal
+ * hit" (desd 0aa76706 +0xf8 -> snd! 762b789c, event 78a1363d, `libtool sound 762b789c`: on the
+ * player master bus 624ab2d3, the one the player events use; the world events end on 44148a3c).
+ * Only the followed player's own melee kills play it; without a followed player nobody's HUD sounds.
+ */
+export function meleeKillIsHeard(kill: Pick<ReplayKill, 'xuid'>, followed: string | null): boolean {
+  return followed !== null && kill.xuid === followed
+}
+
 /** A resolved kill sound, with the category that answered — serves the filter per category. */
 interface KillSound {
   stem: string
@@ -648,7 +662,13 @@ export function buildSoundTimeline(
     for (const k of kills) {
       const snd = killSound(k)
       if (!snd || !categories[snd.category]) continue
-      const ev = soundEvent(k.replayMs, snd.stem)
+      // The melee kill confirm is the desd's "dealt lethal hit" (desd 0aa76706 +0xf8 -> snd!
+      // 762b789c, event 78a1363d, on the player master bus 624ab2d3): the killer's own HUD sound,
+      // heard only for the followed player's own melee kills (`meleeKillIsHeard`).
+      if (snd.stem === MELEE_KILL_SOUND_STEM && !meleeKillIsHeard(k, followed)) continue
+      // Another player's repulsor kill posts the pulse's `_nonplayer` event (`equipmentWorldTwin.ts`).
+      const other = followed !== null && k.xuid !== followed
+      const ev = other ? worldTwinOf(soundEvent(k.replayMs, snd.stem)) : soundEvent(k.replayMs, snd.stem)
       out.push(ev)
       if (snd.category === 'grenade') {
         // A grenade kill's blast needs a place: its layers are distance bands (events.json 23),
@@ -671,6 +691,9 @@ export function buildSoundTimeline(
   // on a MEASURED end (`endRead`) — an episode closed by the death sounds nothing more,
   // the kill already sounds there and nothing has measured a deactivation.
   if (categories.equipment) {
+    // Every PLACED equipment event below is another player's gesture: it plays the world twin of a
+    // `_player` stem (`equipmentWorldTwin.ts`), the followed player's own keeps the player event.
+    const equipmentFrom = out.length
     // Positioned at the bearer (cloak hum, overshield chime — a sound of the body, same
     // reasoning as the shields): the followed player's own episode stays without a place.
     for (const e of doc.equipmentEpisodes) {
@@ -736,6 +759,7 @@ export function buildSoundTimeline(
     out.push(...carriedUseSoundEvents(doc, followed))
     // THE END OF THE REPAIR FIELD: the deletion, written by the film, of the object it spawns.
     out.push(...carriedEndSoundEvents(doc))
+    for (let i = equipmentFrom; i < out.length; i++) if (out[i].at) out[i] = worldTwinOf(out[i])
   }
   // The OBJECTIVE ACTIONS: each one sounds at its frame, in the side of its author. Without
   // a side resolver (caller that does not have the film's allegiance), the only actions that
@@ -777,7 +801,9 @@ export function shotSoundEventOf(
   const stem = shotSoundStem(doc, s)
   if (!stem) return null
   const own = followed !== null && lifeOfSlotAt(shotLives, s.slot, s.t)?.xuid === followed
-  const ev = soundEvent(frameToMs(s.t, doc), stem, own ? undefined : { x: s.x, y: s.y })
+  // At the shot's own millisecond: its frame PLUS its offset inside the frame (`Shot.O`, the film's
+  // sub-frame time). The frame alone put the MA5K's 50 ms rounds (1200 RPM) 33 and 66 ms apart.
+  const ev = soundEvent(frameToMs(s.t, doc) + (s.o ?? 0), stem, own ? undefined : { x: s.x, y: s.y })
   // The film marks this shot a held charge's release (`Shot.charged`, shot_charge.go):
   // `withGameShots` (gameShotSound.ts) then picks the weapon's charged shot sound over its
   // normal one. LOCAL-CHANGE (infinite-theater-3d, fix/charged-shot): the single place this flag

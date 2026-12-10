@@ -222,6 +222,11 @@
   ],
   "reticle.hit-tick": [
     {
+      "video": "C:\\Users\\Jordan\\Videos\\halo\\lattice overkill 8-28-26.mp4",
+      "t": 5.30,
+      "note": "Bandit Evo hits on Lattice (2560x1440, 120 fps; also 4.97 s and 5.35 s): four SINGLE pale blue-white wedges on the outer ring's diagonals, pointed end in and overlapping the ring edge, wide end out. No doubled lines on any hit in the clip, though most of Jordan's hits are headshots."
+    },
+    {
       "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\2_medium_distance_kills.mp4",
       "t": 1.1,
       "note": "MA40 hit tick on target, frames 33-34 (1.100-1.133 s): four single tapered lines on the diagonals from the cone's circle (about 35 units) to about 63-70, gone by frame 35. Frames: P:\\software\\infinite-library\\references\\jordan\\reticles\\01-ma40-hit-ticks-f33-35-f47-49-grid10px.png, 02 (strip), 03 (ours)."
@@ -233,6 +238,11 @@
     }
   ],
   "reticle.kill-marker": [
+    {
+      "video": "C:\\Users\\Jordan\\Videos\\halo\\lattice overkill 8-28-26.mp4",
+      "t": 14.8,
+      "note": "Bandit Evo kill on Lattice (also 8.9 s): white X on the first frame, then a soft red-pink X glowing through the reticle center while it closes; single lines, no doubles."
+    },
     {
       "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\2_medium_distance_kills.mp4",
       "t": 2.967,

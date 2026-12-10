@@ -78,12 +78,13 @@ func (w effectWriter) libIdleEffect(ctx context.Context, gm *library.Game, at we
 	}
 	var locs []uint32
 	for _, s := range fx.Systems {
-		locs = append(locs, s.Location)
+		locs = append(locs, attachmentLocation(s.Location, at.Marker))
 	}
 	if e.Markers, e.MarkerRotations, err = w.modelMarkers(mode, &himap.EffetParticules{}, locs...); err != nil {
 		return unplaced(err)
 	}
 	for _, s := range fx.Systems {
+		s.Location = attachmentLocation(s.Location, at.Marker) // `replace`: the attachment's marker
 		if len(e.Markers[fmt.Sprintf("%08x", s.Location)]) == 0 {
 			continue // the model has no such marker: nowhere to emit
 		}
@@ -125,7 +126,7 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 			Direction:           gltf32(em.Direction),
 			StartingInterpolant: gltf32(em.Interpolant),
 			Billboard:           em.Billboard, Properties: particleFunctions(em.Properties),
-			RelativeAngles: relativeAnglesOf(em.RelativeAngles),
+			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
 		}
 		emitterMotion(&emitter, em)
 		if em.Movement != 0 {

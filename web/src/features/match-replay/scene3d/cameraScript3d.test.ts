@@ -1265,3 +1265,64 @@ describe('povs (version 2)', () => {
     expect(scriptClockOf({ ...s, clock: { startMs: 0, rates: [{ s: 0, rate: 1, ease: 'linear' }] } }).lengthMs).toBe(6000)
   })
 })
+
+describe('pace: even (one speed over a run)', () => {
+  // The audit's shot (docs/design/camera-scripts-audit.md, "Result quality"): keys at 96, 100,
+  // 103 and 107 s, 7.6 u, 10.8 u and 6.0 u apart. Timed by the keys that is about 1.9, 3.6 and
+  // 1.5 u/s: the camera more than doubles its speed in the middle.
+  const P0: ScriptVec3 = [0, 0, 2]
+  const P1: ScriptVec3 = [7.6, 0, 2]
+  const P2: ScriptVec3 = [7.6 + 10.8 * Math.cos(Math.PI / 3), 10.8 * Math.sin(Math.PI / 3), 2]
+  const P3: ScriptVec3 = [P2[0] + 6, P2[1], 2]
+  const look = w([5, 5, 0])
+  const shot = (pace?: 'even' | 'keys'): CameraScript => ({
+    ...script([key(96000, w(P0), look), key(100000, w(P1), look), key(103000, w(P2), look), key(107000, w(P3), look)]),
+    ...(pace ? { pace } : {}),
+  })
+  /** Speeds (u/s) every 50 ms from `from` to `to`. */
+  function speeds(s: CameraScript, from: number, to: number): number[] {
+    const out: number[] = []
+    let prev = eval_(s, from)!.position
+    for (let t = from + 50; t <= to + 1e-6; t += 50) {
+      const p = eval_(s, t)!.position
+      out.push(Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) / 0.05)
+      prev = p
+    }
+    return out
+  }
+  const ratio = (v: number[]) => Math.max(...v) / Math.min(...v)
+
+  it('keeps the speed within 5% between the eased ends, where key timing surges', () => {
+    // The ends ease over 1 s each (a quarter of the 11 s run, capped at 1 s); in between, one speed.
+    const even = speeds(shot('even'), 97000, 106000)
+    expect(ratio(even)).toBeLessThan(1.05)
+    const byKeys = speeds(shot('keys'), 97000, 106000)
+    expect(ratio(byKeys)).toBeGreaterThan(1.8)
+  })
+
+  it('still starts and ends at rest on the first and last keys, and passes through every key', () => {
+    const s = shot('even')
+    const v = speeds(s, 96000, 107000)
+    expect(v[0]).toBeLessThan(0.2)
+    expect(v[v.length - 1]).toBeLessThan(0.2)
+    const p0 = eval_(s, 96000)!.position
+    const p3 = eval_(s, 107000)!.position
+    expect(p0[0]).toBeCloseTo(P0[0], 6)
+    expect(p3[0]).toBeCloseTo(P3[0], 6)
+    // Somewhere along the run the camera is at key 2's point (it is passed, not cut around).
+    let nearest = Infinity
+    for (let t = 96000; t <= 107000; t += 10) {
+      const p = eval_(s, t)!.position
+      nearest = Math.min(nearest, Math.hypot(p[0] - P2[0], p[1] - P2[2], p[2] + P2[1]))
+    }
+    expect(nearest).toBeLessThan(0.05)
+  })
+
+  it('a script without pace keeps the key timing; a dwell keeps it too; bad values are refused', () => {
+    expect(eval_(shot(), 101000)).toEqual(eval_(shot('keys'), 101000))
+    const dwell: CameraScript = { ...script([key(0, w(P0), look), key(1000, w(P0), look), key(3000, w(P1), look)]), pace: 'even' }
+    expect(eval_(dwell, 2000)).toEqual(eval_({ ...dwell, pace: 'keys' }, 2000))
+    expect(accepts({ ...shot('even') }).pace).toBe('even')
+    expect(rejects({ ...shot(), pace: 'fast' })).toMatch(/pace/)
+  })
+})

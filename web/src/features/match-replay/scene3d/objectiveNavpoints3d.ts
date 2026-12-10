@@ -50,6 +50,7 @@ import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import type { BodyMarker } from './heldEquipment3d'
 import { IndexField } from './indexField3d'
 import { Label } from './labelRenderer3d'
+import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
 import type { NavMark3d, NavMarkPart } from './navMarks3d'
 import {
   carrierAffiliationOf,
@@ -250,7 +251,8 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     let m = this.markers.get(key)
     if (m) return m
     const point = document.createElement('div')
-    point.style.cssText = 'width:0;height:0;'
+    // The HUD Marker Opacity setting (`navpointOpacity`), live through its document token.
+    point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
     // The scaled box (`navpointScaleAt`), about the anchor: the Label's own element carries the
     // CSS2D transform, so the widget's scale sits on this child.
     const box = document.createElement('div')
@@ -619,7 +621,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
         const r = style.arrowOffset
         parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
       }
-      if (parts.length > 0) out.push({ obj: m.obj, scale: m.scale, opacity: 1, parts })
+      if (parts.length > 0) out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
     }
   }
 

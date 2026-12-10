@@ -59,10 +59,29 @@ const ManifestName = "footsteps.json"
 // 24: every falloff's game aux send curve (gameAux) and a non-dB scaling (volumeScaling,
 // gameAuxScaling); a scaling-0 dry curve is no longer dropped (soundtags.FalloffOf).
 // 25: every take's positioning (Take.Pos, Manifest.Positionings: 3D spatialization, panner, 2D pan).
-const ManifestVersion = 25
+// 26: the steps' and landings' first-person events (FeetFirstPerson walk/run/sprint/shuffle/land/
+// landhard, MovementFirstPerson land/landhard/jumpup), which the followed player hears instead of
+// the world's three layers.
+// 27: the steps' and movement sounds' third-person layers carry their RTPC curves (Footstep.RTPCs):
+// team_allegiance, Occlusion and height_above_listener pick which of a step's world layers the game
+// plays (the default run's three layers sound one at a time).
+// 28: StaiTailsFirstPersonEmpty, the tails whose first-person event plays nothing (the shooter's
+// own shot then plays no tail, where it played the world tail at distance zero).
+// 29: a looping fire sound's first-person per-shot layers hold only their per-shot media
+// (shots_loop.go's loopPerShotMedia): the Needler's no longer draws its 3.8 s takes or its
+// release takes as a grain.
+const ManifestVersion = 29
 
-// rtpcNames labels the RTPC ids a first-person layer is known to carry (FNV-1 of the name).
-var rtpcNames = map[uint32]string{wwise.NameID("weapon_clipcount"): "weapon_clipcount"}
+// rtpcNames labels the RTPC ids a layer is known to carry (FNV-1 of the lowercase name): the Bandit
+// click's weapon_clipcount, and the gates on a step's world layers (`libtool sound a25b3e34 -tree`,
+// `sound -who-plays -props 13ffa253`): team_allegiance d4d4bef6, occlusion 0af62540 (the bank
+// prints it "Occlusion"), height_above_listener 006c582d.
+var rtpcNames = map[uint32]string{
+	wwise.NameID("weapon_clipcount"):      "weapon_clipcount",
+	wwise.NameID("team_allegiance"):       "team_allegiance",
+	wwise.NameID("occlusion"):             "occlusion",
+	wwise.NameID("height_above_listener"): "height_above_listener",
+}
 
 // takeFile is the name of every take file a manifest lists: foot_<media id, 8 hex digits>.ogg.
 // A rebuild removes the ones its manifest no longer lists, and no other file.
@@ -120,6 +139,10 @@ type Manifest struct {
 	// plays in the same player context); absent when the tail has no first-person event.
 	StaiTails            map[string]Footstep `json:"staiTails,omitempty"`
 	StaiTailsFirstPerson map[string]Footstep `json:"staiTailsFirstPerson,omitempty"`
+	// StaiTailsFirstPersonEmpty lists the tails whose tag names a first-person event that reaches
+	// no media (version 28): the game plays nothing for the shooter's own shot, so neither does the
+	// viewer (the BR75's five tails; `libtool sound -event e33301cc`: no actions).
+	StaiTailsFirstPersonEmpty []string `json:"staiTailsFirstPersonEmpty,omitempty"`
 	// Flybys maps a weapon key to the sound its projectile makes passing near the listener (its
 	// flyby tag's enter sound, version 8, flybys.go), with its volumes and falloffs.
 	Flybys map[string]Footstep `json:"flybys,omitempty"`
@@ -183,8 +206,9 @@ type Footstep struct {
 	// layer's take from the zone's branch only (acousticSpace.ts), never from the whole layer.
 	// Absent when no layer is one.
 	Spaces []*SpaceLayer `json:"spaces,omitempty"`
-	// RTPCs, parallel to Layers, are each first-person layer's RTPC curves: its node's and its
-	// ancestors' (wwise.Bank.RTPCChain, version 18); nil when no layer carries one.
+	// RTPCs, parallel to Layers, are each first-person layer's RTPC curves, and (version 27) each
+	// foot and movement sound's third-person layer's: its node's and its ancestors'
+	// (wwise.Bank.RTPCChain, version 18); nil when no layer carries one.
 	RTPCs [][]wwise.CurveRTPC `json:"rtpcs,omitempty"`
 }
 

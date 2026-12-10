@@ -158,7 +158,18 @@ export interface CameraScript {
    * the library has none).
    */
   shockLook?: ShockLook
+  /**
+   * How the camera is timed along a run (`evenRunTiming`): 'even' moves it at one speed over the
+   * whole run, easing only at the run's ends, so the keys' spacing in time no longer sets the
+   * speed (the default for scripts made in the panel); 'keys', or absent, passes each key at its
+   * own `t` (a script written before `pace` keeps its timing).
+   */
+  pace?: CameraPace
 }
+
+/** The run timings (`CameraScript.pace`). */
+export type CameraPace = 'even' | 'keys'
+export const CAMERA_PACES: readonly CameraPace[] = ['even', 'keys']
 
 /** The Shock Rifle shot's looks (`CameraScript.shockLook`). */
 export type ShockLook = 'beam' | 'arc' | 'game'
@@ -482,6 +493,10 @@ export function parseCameraScript(raw: unknown, expectedMatchId?: string): Parse
     if (typeof r.outlines !== 'boolean') return { ok: false, error: 'outlines must be true or false' }
     script.outlines = r.outlines
   }
+  if (r.pace !== undefined) {
+    if (!CAMERA_PACES.includes(r.pace as CameraPace)) return { ok: false, error: `pace must be one of ${CAMERA_PACES.join(', ')}` }
+    script.pace = r.pace as CameraPace
+  }
   if (r.shockLook !== undefined) {
     if (!SHOCK_LOOKS.includes(r.shockLook as ShockLook)) return { ok: false, error: `shockLook must be one of ${SHOCK_LOOKS.join(', ')}` }
     script.shockLook = r.shockLook as ShockLook
@@ -625,11 +640,30 @@ export function scriptPovAt(script: CameraScript, sMs: number): CameraPov | null
   return script.povs?.find(p => p.from <= sMs && sMs < p.to) ?? null
 }
 
-/** The script's clock view: script time to document time, the rate at script time, and the script's length in script ms. */
+/**
+ * The script's clock view: script time to document time, the rate at script time, and the
+ * script's RANGE in script ms: `startMs` (its first key, segment, hold or rate entry) to
+ * `lengthMs` (its last). Preview and export play the range, never script time 0 to the start.
+ */
 export interface ScriptClockView {
   docMsAt(s: number): number
   rateAt(s: number): number
+  startMs: number
   lengthMs: number
+}
+
+/**
+ * The script ms where the shot starts: the earliest of its first key, first player segment,
+ * first hold and first clock entry (0 for an empty script). A clock-less script made on the film
+ * keys at document time, so its shot starts at its first key, not at the film's start.
+ */
+export function scriptStartMs(script: CameraScript): number {
+  let start = Infinity
+  if (script.keys.length > 0) start = Math.min(start, script.keys[0].t)
+  if (script.povs !== undefined && script.povs.length > 0) start = Math.min(start, script.povs[0].from)
+  for (const h of script.holds ?? []) start = Math.min(start, h.at)
+  if (script.clock !== undefined && script.clock.rates.length > 0) start = Math.min(start, script.clock.rates[0].s)
+  return Number.isFinite(start) ? Math.max(0, start) : 0
 }
 
 /**
@@ -644,10 +678,12 @@ export function scriptClockOf(script: CameraScript): ScriptClockView {
   const lastPovT = script.povs?.[script.povs.length - 1]?.to ?? 0
   const clock = script.clock
   if (clock === undefined) {
+    const lengthMs = Math.max(lastKeyT, lastPovT)
     return {
       docMsAt: (s: number): number => s,
       rateAt: (): number => 1,
-      lengthMs: Math.max(lastKeyT, lastPovT),
+      startMs: Math.min(scriptStartMs(script), lengthMs),
+      lengthMs,
     }
   }
 
@@ -700,6 +736,7 @@ export function scriptClockOf(script: CameraScript): ScriptClockView {
       if (rates[i].ease === 'cut') return u >= 1 ? r1 : r0 // cut: the previous rate holds until s1, then jumps
       return r0 + (r1 - r0) * easeOf(rates[i].ease, u)
     },
+    startMs: Math.min(scriptStartMs(script), Math.max(lastKeyT, lastS, lastPovT)),
     lengthMs: Math.max(lastKeyT, lastS, lastPovT),
   }
 }
@@ -986,7 +1023,17 @@ function rawPose(script: CameraScript, sMs: number, subjects: ScriptSubjects, ba
   const fovOf = (i: number): number => keys[i].fov ?? baseGameFov
   const rollOf = (i: number): number => keys[i].roll ?? 0
 
-  const gamePos = pathAt(at('pos'), run, k, sMs)
+  // EVEN PACE: the camera's position moves at one speed over the run, and every other curve
+  // (look, fov, roll, lens, weight) passes each key when the position does: the run's key times
+  // are replaced by the times the even motion reaches them, and k by the segment it is in.
+  const even = script.pace === 'even' ? evenRun(at('pos'), run, sMs) : null
+  if (even !== null) {
+    run.t = (i) => even.times[i - a]
+    k = a
+    while (k + 1 < b && even.times[k + 1 - a] <= sMs) k++
+  }
+
+  const gamePos = even !== null ? even.pos : pathAt(at('pos'), run, k, sMs)
   const gameLook = pathAt(at('look'), run, k, sMs)
   const position = toThree(...gamePos)
   const target = toThree(...gameLook)
@@ -1442,6 +1489,87 @@ function arcTable(pt: (i: number) => Vec3, run: RunTiming, j: number): number[] 
     prev = p
   }
   return cum
+}
+
+/** An even-paced run's eased end lasts a quarter of the run, at most this (script ms). */
+export const EVEN_PACE_RAMP_MAX_MS = 1000
+/** A segment shorter than this (world units) is a dwell: its run keeps the key timing. */
+const EVEN_PACE_MIN_SEGMENT_U = 0.05
+
+/** An even-paced run at one time: the times the motion passes each key (index i - a), and the position. */
+interface EvenRun {
+  times: number[]
+  pos: Vec3
+}
+
+/**
+ * EVEN PACE (`CameraScript.pace: 'even'`): the run's whole spline is traveled at one speed V,
+ * easing only at its ends. An end that eases to rest (`easeStart`/`easeEnd`) ramps the speed
+ * between 0 and V over R = min(T / 4, EVEN_PACE_RAMP_MAX_MS) on a half cosine (C1, no jolt); a
+ * `linear` end starts or stops at V. V is set so the distance over the run's time T is its
+ * length: L = V (T - R_start / 2 - R_end / 2). The key spacing in time then no longer sets the
+ * speed. Null when the run has no length or no time (the key timing applies).
+ */
+function evenRun(pt: (i: number) => Vec3, run: RunTiming, sMs: number): EvenRun | null {
+  const { a, b } = run
+  const tA = run.t(a)
+  const T = run.t(b) - tA
+  const tables: number[][] = []
+  const cum = [0]
+  for (let j = a; j < b; j++) {
+    const table = arcTable(pt, run, j)
+    tables.push(table)
+    cum.push(cum[cum.length - 1] + table[ARC_STEPS])
+  }
+  const L = cum[cum.length - 1]
+  if (!(L > CR_EPS) || !(T > 0)) return null
+  // A dwell (two keys at one place) is a stop the author asked for: the run keeps its key timing.
+  for (const table of tables) if (table[ARC_STEPS] < EVEN_PACE_MIN_SEGMENT_U) return null
+  const R = Math.min(T / 4, EVEN_PACE_RAMP_MAX_MS)
+  const rs = run.easeStart ? R : 0
+  const re = run.easeEnd ? R : 0
+  const V = L / (T - rs / 2 - re / 2)
+  const cruiseEnd = T - re
+  // Distance traveled `tau` ms into the run: the ramps' closed-form integrals plus the cruise.
+  const dist = (tau: number): number => {
+    const x = Math.min(Math.max(tau, 0), T)
+    let d = 0
+    if (rs > 0) {
+      const y = Math.min(x, rs)
+      d += (V / 2) * (y - (rs / Math.PI) * Math.sin((Math.PI * y) / rs))
+    }
+    d += V * Math.max(0, Math.min(x, cruiseEnd) - rs)
+    if (re > 0 && x > cruiseEnd) {
+      const y = Math.min(x - cruiseEnd, re)
+      d += (V / 2) * (y + (re / Math.PI) * Math.sin((Math.PI * y) / re))
+    }
+    return d
+  }
+  // The time each key is passed: `dist` is strictly increasing on (0, T), so bisection finds it.
+  const times: number[] = [tA]
+  for (let i = 1; i < cum.length - 1; i++) {
+    let lo = 0
+    let hi = T
+    for (let it = 0; it < 48; it++) {
+      const mid = (lo + hi) / 2
+      if (dist(mid) < cum[i]) lo = mid
+      else hi = mid
+    }
+    times.push(tA + (lo + hi) / 2)
+  }
+  times.push(tA + T)
+
+  // The position: the distance at sMs, to its segment, to the spline's parameter through the table.
+  const d = Math.min(L, Math.max(0, dist(sMs - tA)))
+  let j = 0
+  while (j + 1 < tables.length && cum[j + 1] <= d) j++
+  const table = tables[j]
+  const target = d - cum[j]
+  let i = 1
+  while (i < ARC_STEPS && table[i] < target) i++
+  const span = table[i] - table[i - 1]
+  const u = (i - 1 + (span > 0 ? Math.min(1, Math.max(0, (target - table[i - 1]) / span)) : 0)) / ARC_STEPS
+  return { times, pos: splineAt(pt, run, a + j, u) }
 }
 
 /**

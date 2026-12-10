@@ -16,6 +16,7 @@
  */
 import { useEffect, useRef, type RefObject } from 'react'
 
+import { REPLAY_SHORTCUT_LIST } from '../hooks/useReplayShortcuts'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { LayersSection, type ReplayLayerControls } from './ReplaySettingsLayers'
 import { Aids3dSection } from './ReplaySettingsAids3d'
@@ -23,7 +24,7 @@ import { GameAudioSection } from './ReplaySettingsGameAudio'
 import { Look3dSection } from './ReplaySettingsLook3d'
 import { Perf3dSection } from './ReplaySettingsPerf3d'
 import { TeamColorsSection } from './ReplaySettingsTeamColors'
-import { SettingsToggle } from './SettingsControls'
+import { SettingsChoice, SettingsToggle } from './SettingsControls'
 import { SOUND_CATEGORIES } from '../sound/replaySound'
 import type { ReplaySound } from '../sound/useReplaySound'
 import { TEXTURE_QUALITIES, useTextureQuality } from './useTextureQuality'
@@ -45,7 +46,7 @@ interface ReplaySettingsDrawerProps extends ReplayLayerControls {
   maxHeight?: number
 }
 
-/** What is drawn over the picture: minimap, the HUD's score bar and kill feed, the scoreboard. */
+/** What is drawn over the picture: minimap, the HUD's score bar, kill feed and nameplate, the scoreboard. */
 function OverlaysSection({ scoreboard }: { scoreboard?: { on: boolean; toggle: () => void } }) {
   const o = useReplayOverlays()
   return (
@@ -55,9 +56,39 @@ function OverlaysSection({ scoreboard }: { scoreboard?: { on: boolean; toggle: (
         <SettingsToggle label="Minimap" pressed={o.minimap} onToggle={o.toggleMinimap} />
         <SettingsToggle label="Score bar" pressed={o.scoreBar} onToggle={o.toggleScoreBar} />
         <SettingsToggle label="Kill feed" pressed={o.killFeed} onToggle={o.toggleKillFeed} />
+        <SettingsToggle label="Nameplate" pressed={o.nameplate} onToggle={o.toggleNameplate} />
         {scoreboard && <SettingsToggle label="Scoreboard" pressed={scoreboard.on} onToggle={scoreboard.toggle} />}
       </div>
+      {o.nameplate && (
+        <SettingsChoice
+          label="Nameplate place"
+          value={o.nameplateTop ? 'top' : 'bottom'}
+          options={[
+            { id: 'bottom', label: 'Bottom left' },
+            { id: 'top', label: 'Top left' },
+          ]}
+          onChange={(next) => { if ((next === 'top') !== o.nameplateTop) o.toggleNameplateTop() }}
+        />
+      )}
     </section>
+  )
+}
+
+/** The keyboard shortcuts, listed from the table the player's keyboard reads
+ *  (`REPLAY_SHORTCUT_LIST`), folded under its title so it does not lengthen the drawer. */
+function ShortcutsSection() {
+  return (
+    <details className="space-y-1" data-testid="replay-shortcuts">
+      <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Keyboard shortcuts</summary>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+        {REPLAY_SHORTCUT_LIST.map((s) => (
+          <div key={s.does} className="contents">
+            <dt className="font-medium text-foreground">{s.keys.join(' / ')}</dt>
+            <dd className="text-muted-foreground">{s.does}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   )
 }
 
@@ -163,6 +194,7 @@ export function ReplaySettingsDrawer({ locale, onClose, show, toggle, triggerRef
         </div>
       </section>
       {sound.gameAudio && <GameAudioSection settings={sound.gameAudio} onChange={sound.setGameAudio} />}
+      <ShortcutsSection />
     </div>
   )
 }

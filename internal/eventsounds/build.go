@@ -133,7 +133,9 @@ const ManifestName = "events.json"
 // 28: every layer's gainDb includes the game's loudness normalization (LayerTake.NormalizeDb).
 // 29: every falloff's game aux send curve (gameAux) and a non-dB scaling (volumeScaling,
 // gameAuxScaling); a scaling-0 dry curve is no longer dropped (soundtags.FalloffOf).
-const ManifestVersion = 29
+// 30: sensor_activate_player (the Threat Sensor's player event) and the equipment `_world` twins
+// (each `_player` equipment event's `_nonplayer` event), for every player but the followed one.
+const ManifestVersion = 30
 
 // Sound is one event sound the viewer plays: its file stem, where its bank is (Tag xor Name),
 // the event that posts it, and how many of the event's media to write as numbered variants.
@@ -329,14 +331,48 @@ var Sounds = []Sound{
 	//     of fd0b7435 is actually the Threat Seeker (eqip 2f3f467b), not the Sensor, but the
 	//     Sensor's own activate effect (effe 242a1fb1) references the same sound, so the one stem
 	//     serves both equipment families (EQUIPMENT_SOUND_STEMS / CARRIED_USE_SOUND_STEMS in
-	//     carriedUseSound.ts already route sensor and threat_seeker to the same stem). The event's
-	//     second action (SFX Player Event 5d40da42, 0.987-1.184 s) is a different trigger, not used
-	//     here. Ping, scan and reveal carry no sound (the doc's own confirmed absence).
+	//     carriedUseSound.ts already route sensor and threat_seeker to the same stem). The tag's
+	//     "SFX Player Event Name" (5d40da42, 0.987-1.184 s) is the user's own player's: it is
+	//     sensor_activate_player below. Ping, scan and reveal carry no sound (the doc's own confirmed absence).
 	//   - the Drop Wall's deploy, `snd! c0b2f968` (own bank sbnk 60b0f79c, event a4c1b0fb, 3 takes
 	//     0.911/1.172/1.274 s — the creation effect of bloc 91625e05's Play side; the event's
 	//     Stop_E_O action is the wall's collapse, a different sound (snd! 4ce827f5) not wired here).
 	{Stem: "sensor_activate", Tag: 0x7acb11cc, Event: 0xccf37e75, Variants: 3},
 	{Stem: "wall_activate", Tag: 0x60b0f79c, Event: 0xa4c1b0fb, Variants: 3},
+	// sensor_activate_player (ManifestVersion 30): the same snd! fd0b7435's "SFX Player Event
+	// Name" 5d40da42 (same bank, 3 stereo takes 0.987-1.184 s; `libtool sound fd0b7435`: world
+	// chain total -12 dB, player chain +3 dB). The game posts the player event for the user's own
+	// player, the world event for everyone else: the viewer plays this for the followed player's
+	// own Sensor/Seeker use (carriedUseSound.ts).
+	{Stem: "sensor_activate_player", Tag: 0x7acb11cc, Event: 0x5d40da42, Variants: 3},
+
+	// The equipment WORLD twins (ManifestVersion 30). Every equipment stem above that plays a
+	// `play_007_abl_*_player` event (the user's own player) has a `_nonplayer` event in the same
+	// bank: its id is the Wwise FNV-1 hash of the twin name, and each one is defined in the bank
+	// with its own mono takes (`libtool sound -bank <bank>`, 2026-12-09). The game plays the
+	// `_player` event for the user's own player and the `_nonplayer` event for every other one; the
+	// viewer plays these `_world` stems for every player but the followed one (equipmentWorldTwin.ts).
+	//   - camo activate  aa932bc4 -> 788950ef (1 take 1.924 s)  bank sb_007_abl_activecamo
+	//   - camo end       afde714f -> 4ccc5a7e (1 take 2.173 s)
+	//   - shroud deploy  ecd34df7 -> 97fbdae6 (3 takes 1.55-1.76 s)  sb_007_abl_shroud
+	//   - grapple fire   34df0941 -> 1478b180 (3 takes 0.20-0.29 s)  sb_007_abl_grapplinghook
+	//   - repulsor pulse 5fa136df -> a874ad2e (2 takes 1.69-1.73 s)  sb_007_abl_knockback
+	//   - thruster       307114b6 -> c4c81ff9 (3 takes 0.74-0.98 s)  sb_007_abl_evade
+	//   - translocator start 10f62776 (`..._quantum_teleport_player_start`) -> c35cf81b
+	//     (`..._quantum_teleport_nonplayer_start`, 3 takes 3.48-4.18 s), the teleport effect
+	//     efe84c70 kept as it is (its name is not known, so not known to be a player event).
+	// The overshield's events 09eec642/40d46c8f do not hash to a `_player` name tried, so they
+	// have no twin here (docs/TODO.md).
+	{Stem: "camo_activate_world", Layers: []Layer{{Name: "sb_007_abl_activecamo", Event: 0x788950ef}}},
+	{Stem: "camo_deactivate_world", Name: "sb_007_abl_activecamo", Event: 0x4ccc5a7e},
+	{Stem: "shroud_deploy_world", Name: "sb_007_abl_shroud", Event: 0x97fbdae6, Variants: 3},
+	{Stem: "grapple_fire_world", Name: "sb_007_abl_grapplinghook", Event: 0x1478b180, Variants: 3},
+	{Stem: "repulsor_kill_world", Name: "sb_007_abl_knockback", Event: 0xa874ad2e, Variants: 2},
+	{Stem: "thruster_activate_world", Name: "sb_007_abl_evade", Event: 0xc4c81ff9, Variants: 3},
+	{Stem: "translocator_teleport_world", Layers: []Layer{
+		{Name: "sb_007_abl_quantum", Event: 0xc35cf81b, Takes: 3},
+		{Name: "sb_007_abl_quantum", Event: 0xefe84c70, Media: 596614165, BaseOffsetMs: 200},
+	}},
 
 	// The Spartan grenade-throw grunt, one per multiplayer Spartan voice (the eight
 	// `vo ai un mpspartan01..08` dialogues): each voice's `grenadethrow` line (snd! 9d2a84bf,

@@ -182,6 +182,52 @@ describe('holdDownload — the download waits for a click', () => {
     create.mockRestore()
   })
 
+  it('`saveAs` opens the save dialog with the name prefilled and writes the clip to the picked file', async () => {
+    const written: Blob[] = []
+    const close = vi.fn(async () => {})
+    const picker = vi.fn(async () => ({
+      name: 'my clip.mp4',
+      createWritable: async () => ({ write: async (b: Blob) => { written.push(b) }, close }),
+    }))
+    vi.stubGlobal('showSaveFilePicker', picker)
+    const blob = new Blob(['mp4'])
+    const outcome = await holdDownload(blob, 'replay-m-0m00s-0m05s.mp4').saveAs()
+    expect(picker).toHaveBeenCalledWith(expect.objectContaining({
+      suggestedName: 'replay-m-0m00s-0m05s.mp4',
+      types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }],
+    }))
+    expect(written).toEqual([blob])
+    expect(close).toHaveBeenCalled()
+    expect(outcome).toEqual({ where: 'picked', name: 'my clip.mp4' })
+    expect(document.querySelector('a[download]')).toBeNull()
+  })
+
+  it('`saveAs` cancelled in the dialog saves nothing and resolves null', async () => {
+    vi.stubGlobal('showSaveFilePicker', vi.fn(async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }) }))
+    const pending = holdDownload(new Blob(['mp4']), 'replay-m-0m00s-0m05s.mp4')
+    const save = vi.spyOn(pending, 'save')
+    expect(await pending.saveAs()).toBeNull()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('`saveAs` without a save dialog falls back to the download, into the downloads folder', async () => {
+    vi.stubGlobal('showSaveFilePicker', undefined)
+    const pending = holdDownload(new Blob(['mp4']), 'replay-m-0m00s-0m05s.mp4')
+    const save = vi.spyOn(pending, 'save').mockImplementation(() => {})
+    expect(await pending.saveAs()).toEqual({ where: 'downloads', name: 'replay-m-0m00s-0m05s.mp4' })
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('`saveAs` rejects when the picked file cannot be written, and aborts the write', async () => {
+    const abort = vi.fn(async () => {})
+    vi.stubGlobal('showSaveFilePicker', vi.fn(async () => ({
+      name: 'locked.mp4',
+      createWritable: async () => ({ write: async () => { throw new Error('locked') }, close: async () => {}, abort }),
+    })))
+    await expect(holdDownload(new Blob(['mp4']), 'x.mp4').saveAs()).rejects.toThrow('locked')
+    expect(abort).toHaveBeenCalled()
+  })
+
   it('`release` revokes the URL WITHOUT placing an anchor: the clip does not come down', () => {
     const pending = holdDownload(new Blob(['mp4']), 'replay-m-0m00s-0m00s.mp4')
     pending.release()

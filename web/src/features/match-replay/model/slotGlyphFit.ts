@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * slotGlyphFit.ts — where a grenade or equipment glyph draws inside its slot's icon box.
+ *
+ * CONFIRMED (`libtool cui 26dfe4da`): the slot's icon quad (bd9fbb75 #e6a7160c in the grenade slot,
+ * 75 x 75; #746711ed in the equipment slot, 90 x 90) sets `prop_scale_to_bounds` 1 and
+ * `prop_preserve_aspect_ratio` 1, and its sprite frame picks one image of the atlas (grenades
+ * `a2dcd69e`, 128 x 128 images; equipment `c6b7ad41`, 100 x 100). So the WHOLE image, margins
+ * included, is fitted to the box, and the glyph is only the part of it its alpha covers.
+ *
+ * The served glyph (`/halo_infinite/hud/<Name>.png`) is that alpha's crop, scaled to fill 96 px, so
+ * fitting it to the box drew it as large as the box (Jordan's frame 181: the game's frag about 52%
+ * of the slot's height, ours 74%). The set's index.json names each crop's box in its source image
+ * (`crop_x`, `crop_y`, `crop_w`, `crop_h` of `source_w` x `source_h`, internal/weaponicons/hud.go),
+ * and `slotGlyphFit` places the crop where the game's fitted image puts it. INFERRED: the sprite
+ * frame is the atlas image of the same index (LevelUp's pins, hud.go `hudSources`).
+ */
+
+/** One glyph's crop in its source atlas image, pixels. */
+export interface GlyphCrop { sourceW: number; sourceH: number; cropX: number; cropY: number; cropW: number; cropH: number }
+
+/** The glyph's drawn size and its center's offset from the box's center, in the box's units. */
+export interface GlyphPlace { w: number; h: number; dx: number; dy: number }
+
+/**
+ * slotGlyphFit: the crop's place when its whole source image is fitted (preserving its aspect,
+ * centered) to a `box` (width, height); null for a crop that is not usable.
+ */
+export function slotGlyphFit(c: GlyphCrop, box: readonly [number, number]): GlyphPlace | null {
+  if (!(c.sourceW > 0 && c.sourceH > 0 && c.cropW > 0 && c.cropH > 0)) return null
+  const s = Math.min(box[0] / c.sourceW, box[1] / c.sourceH)
+  return {
+    w: c.cropW * s,
+    h: c.cropH * s,
+    dx: (c.cropX + c.cropW / 2 - c.sourceW / 2) * s,
+    dy: (c.cropY + c.cropH / 2 - c.sourceH / 2) * s,
+  }
+}
+
+/** The HUD set's folder in a glyph URL, and the glyph's file name. */
+const HUD_FILE = /^(.*\/halo_infinite\/hud\/)([^/?#]+\.png)(?:[?#].*)?$/
+
+/** hudGlyphFile: the HUD set's folder URL and file name of a served glyph URL; null for any other URL. */
+export function hudGlyphFile(url: string): { dir: string; file: string } | null {
+  const m = HUD_FILE.exec(url)
+  return m ? { dir: m[1], file: m[2] } : null
+}
+
+/** parseHudIndex: the crops index.json names, by file; entries without a crop (a set built before it) are left out. */
+export function parseHudIndex(json: unknown): Map<string, GlyphCrop> {
+  const out = new Map<string, GlyphCrop>()
+  if (!Array.isArray(json)) return out
+  for (const e of json as Record<string, unknown>[]) {
+    const n = (k: string) => (typeof e?.[k] === 'number' ? (e[k] as number) : NaN)
+    const c: GlyphCrop = { sourceW: n('source_w'), sourceH: n('source_h'), cropX: n('crop_x'), cropY: n('crop_y'), cropW: n('crop_w'), cropH: n('crop_h') }
+    if (typeof e?.file === 'string' && Object.values(c).every((v) => Number.isFinite(v))) out.set(e.file, c)
+  }
+  return out
+}
+
+const loads = new Map<string, Promise<Map<string, GlyphCrop>>>()
+
+/** hudGlyphCrops: the crops of the HUD set at `dir` (its index.json), fetched once; empty when unreadable. */
+export function hudGlyphCrops(dir: string): Promise<Map<string, GlyphCrop>> {
+  let p = loads.get(dir)
+  if (!p) {
+    p = typeof fetch === 'function'
+      ? fetch(`${dir}index.json`).then((r) => (r.ok ? r.json() : null)).then(parseHudIndex, () => new Map<string, GlyphCrop>())
+      : Promise.resolve(new Map<string, GlyphCrop>())
+    loads.set(dir, p)
+  }
+  return p
+}

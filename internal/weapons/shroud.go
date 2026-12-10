@@ -6,7 +6,7 @@
 // UV0 equirectangular / UV1 polar-planar) draws its one part with `mat c3214bb8`, the only
 // material in the installation that binds shader `shdv 5137930f`: a 100% self-illuminated,
 // alpha-clipped (not blended) shader with no clustered lighting. Decoded instruction by
-// instruction in P:\software\infinite-library\docs\research\shroud-screen.md (sections 2, 3, 5,
+// instruction in the infinite-library repo's docs\research\shroud-screen.md (sections 2, 3, 5,
 // 7.2, 8 and both addenda); this file reads the same tags the research read and publishes them in
 // the shape web/src/features/match-replay/scene3d/shroud3d.ts ports to GLSL. The mesh is not
 // carried here (onyx generates the same sphere procedurally, both UV sets, in shroud3d.ts): the

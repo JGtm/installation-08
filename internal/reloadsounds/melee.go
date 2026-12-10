@@ -49,6 +49,22 @@ func excludeMeleeShared(s uint32) bool {
 	return s != meleeGenericHit && s != meleeSharedFoley
 }
 
+// meleeFirstPerson reads one melee weapon's two strike takes from each sound's first-person event
+// ("SFX Player Event Name"): what the swinging player himself hears. The world events play -5 dB
+// where the player events play -16/-17 (the sword), and the sword's af64b18d and 80934da4 have a
+// player event only (CONFIRMED with libtool, 2026-12-09). Nil when no strike posts a playable
+// first-person sound.
+func (b *builder) meleeFirstPerson(key string, jmad uint32) (map[string]Reload, error) {
+	out, err := b.firstPersonClips(jmad, meleeStrikeClips, excludeMeleeShared)
+	if err != nil {
+		return nil, fmt.Errorf("reloadsounds: melee %s first person: %w", key, err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
 // melee reads one melee weapon's two strike takes into the manifest's Melee entry; nil when the
 // installed game names neither clip.
 func (b *builder) melee(key string, jmad uint32) (map[string]Reload, error) {

@@ -59,7 +59,8 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     confirmingDelete: false,
     refresh: vi.fn(),
     open: vi.fn().mockResolvedValue(undefined),
-    create: vi.fn(),
+    create: vi.fn().mockReturnValue(true),
+    suggestedName: vi.fn().mockReturnValue('shot-1m36'),
     save: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
     cancelDelete: vi.fn(),
@@ -67,9 +68,12 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     stop: vi.fn(),
     addKey: vi.fn(),
     addEventShot: vi.fn(),
+    shotFromEvent: vi.fn().mockResolvedValue(undefined),
+    canShotFromEvent: true,
     goToKey: vi.fn(),
     setKeyFromCamera: vi.fn(),
     updateKey: vi.fn(),
+    setPace: vi.fn(),
     deleteKey: vi.fn(),
     poses: [],
     addHold: vi.fn(),
@@ -87,6 +91,7 @@ function makeEditor(overrides: Partial<CameraScriptEditor> = {}): CameraScriptEd
     setPovPlayer: vi.fn(),
     removePov: vi.fn(),
     playheadMs: vi.fn().mockReturnValue(0),
+    blocked: [],
     ...overrides,
   }
 }
@@ -145,6 +150,17 @@ it('New calls create with the name input\'s value', () => {
   expect(editor.create).toHaveBeenCalledWith('fresh')
 })
 
+it('a refused name stays in the field with the reason shown; the suggestion is the placeholder', () => {
+  const editor = makeEditor({ create: vi.fn().mockReturnValue(false), error: "A script named 'intro' already exists" })
+  renderPanel(editor)
+  const field = screen.getByRole('textbox', { name: 'New script name' })
+  expect(field).toHaveAttribute('placeholder', 'shot-1m36')
+  fireEvent.change(field, { target: { value: 'intro' } })
+  fireEvent.click(screen.getByRole('button', { name: 'New' }))
+  expect(field).toHaveValue('intro')
+  expect(screen.getByText("A script named 'intro' already exists")).toBeInTheDocument()
+})
+
 it('Save is disabled when clean and enabled when dirty', () => {
   const { utils } = renderPanel(makeEditor({ script: SCRIPT, dirty: false }))
   expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled()
@@ -168,8 +184,28 @@ it('Delete arms the confirm; when armed, Cancel calls cancelDelete and Confirm d
 })
 
 it('Add key is disabled when capture is unavailable', () => {
-  renderPanel(makeEditor({ canCapture: false }))
+  renderPanel(makeEditor({ canCapture: false, script: SCRIPT }))
   expect(screen.getByRole('button', { name: /Add key/ })).toBeDisabled()
+})
+
+it('the empty panel leads with Shot from event and offers a named script by hand', () => {
+  const editor = makeEditor()
+  renderPanel(editor)
+  expect(screen.queryByRole('button', { name: /Add key/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Shot from event' }))
+  expect(editor.shotFromEvent).toHaveBeenCalledOnce()
+  expect(screen.getByRole('textbox', { name: 'New script name' })).toBeInTheDocument()
+})
+
+it('an open script shows its shot range and key count; Advanced is folded until asked for', () => {
+  const editor = makeEditor({ script: { ...SCRIPT, keys: [{ ...KEY_0, t: 96000 }, { ...KEY_1, t: 107000 }] } })
+  renderPanel(editor)
+  expect(screen.getByText('Shot 1:36 to 1:47, 11 s')).toBeInTheDocument()
+  expect(screen.getByText(/· 2 keys/)).toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: 'Pace' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Advanced/ }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Pace' }), { target: { value: 'even' } })
+  expect(editor.setPace).toHaveBeenCalledWith('even')
 })
 
 it('Add key calls addKey when capture is available', () => {
@@ -180,7 +216,8 @@ it('Add key calls addKey when capture is available', () => {
 })
 
 it('pressing c on the window calls addKey; typing c into the name input does not', () => {
-  const editor = makeEditor({ canCapture: true, script: SCRIPT })
+  // The name input is on the empty panel; capture availability is the editor's call.
+  const editor = makeEditor({ canCapture: true })
   renderPanel(editor)
   fireEvent.keyDown(window, { key: 'c' })
   expect(editor.addKey).toHaveBeenCalledOnce()

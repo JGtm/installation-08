@@ -110,7 +110,7 @@ export function useSoundTimeline(
     // Each producer's events, in producer order: the answer is the stable sort of the track then
     // these, built as merges of sorted lists (`mergeExtras`) rather than one sort of everything.
     const extras: ReplaySoundEvent[][] = []
-    if (categories.weapon && weaponSounds?.reloads) extras.push(reloadSoundEvents(doc, weaponSounds.reloads, followed))
+    if (categories.weapon && weaponSounds?.reloads) extras.push(reloadSoundEvents(doc, weaponSounds.reloads, followed, { reloads: weaponSounds.firstPersonReloads, staged: weaponSounds.staged }))
     if (categories.weapon && weaponSounds?.vents) extras.push(ventSoundEvents(doc, weaponSounds.vents, followed))
     if (categories.weapon && weaponSounds?.staged) extras.push(stagedSoundEvents(doc, weaponSounds.staged, followed))
     // The followed player's hit ticks and kill confirms, from his weapon's damage sounds.

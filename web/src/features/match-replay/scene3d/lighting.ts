@@ -1211,6 +1211,14 @@ export class Lighting {
     this.applyExposure()
   }
 
+  /**
+   * layerViewExposure: the fixed exposure of the layer view diagnostic's flat views (layerView3d),
+   * the view's own with the level exposure off (`applyExposure` at no stops).
+   */
+  layerViewExposure(): number {
+    return this.gameGrade ? 1.97 : levelAcesExposure(null)
+  }
+
   /** Recharge's +1 stop is already included in the lighting calibration. */
   private applyExposure(): void {
     const stops = this.levelExposure ? this.levelStops : null

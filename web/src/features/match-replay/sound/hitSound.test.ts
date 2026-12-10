@@ -12,6 +12,7 @@ import { testReplayDoc } from '../test/testDoc'
 import type { ReplayKill } from '../model/killFeedLogic'
 import { hitSoundEvents } from './hitSound'
 import { hitLibrary, parseReloadManifest, type HitLibrary } from './reloadManifest'
+import { killSound, meleeKillIsHeard, MELEE_KILL_SOUND_STEM } from './replaySound'
 
 const FPS = 30
 const MA40 = '0x48C19D2D'
@@ -110,6 +111,19 @@ describe('hitSoundEvents', () => {
       [2160, 'reload_1773138b'],
       [2383, 'reload_2dde1ea3'],
     ])
+  })
+
+  it("his melee kill's one confirm is replaySound's melee_kill; a bullet kill keeps the held weapon's", () => {
+    const melee = { ...kill(90), weaponImageUrl: '/assets/killfeed/killfeed-65.png?v=2' } as ReplayKill
+    const d = doc({ damages: [{ t: 30, slot: 2, by: 1 }, { t: 90, slot: 2, by: 1 }, { t: 150, slot: 2, by: 1 }] })
+    expect(hitSoundEvents(d, [melee, kill(150)], LIBRARY, 'A').map((e) => [Math.round(e.ms), e.stem])).toEqual([
+      [1090, 'reload_25cec4bc'],
+      [5100, 'reload_3a70f021'],
+    ])
+    // The other path posts exactly one confirm for it: the followed player's own melee kill.
+    expect(killSound(melee)?.stem).toBe(MELEE_KILL_SOUND_STEM)
+    expect(meleeKillIsHeard(melee, 'A')).toBe(true)
+    expect(killSound(kill(150))?.stem).not.toBe(MELEE_KILL_SOUND_STEM)
   })
 
   it('a weapon the library has no sounds for stays silent', () => {

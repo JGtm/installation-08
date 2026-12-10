@@ -101,6 +101,23 @@ func TestRelativeAnglesEntry(t *testing.T) {
 	}
 }
 
+// TestParticleCenterOffsetEntry: the emitter's particle center offset (+0x194) is always written,
+// zero included, so the drawer can tell a schema-118 emitter at (0, 0) from older data.
+func TestParticleCenterOffsetEntry(t *testing.T) {
+	for _, c := range []struct {
+		in   [2]float32
+		want string
+	}{{[2]float32{}, `"particleCenterOffset":[0,0]`}, {[2]float32{0, 0.3}, `"particleCenterOffset":[0,0.3]`}} {
+		b, err := json.Marshal(IdleEmitter{ParticleCenterOffset: c.in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), c.want) {
+			t.Errorf("%v: %s", c.in, b)
+		}
+	}
+}
+
 // TestLibRenderCenterOffsetZeroOmitted: the zero offset (the 86.8% majority per
 // particle_look.go's header) round-trips as the zero value, so IdleRender's omitempty JSON tag
 // drops it as the Library's own server_effects.go does.

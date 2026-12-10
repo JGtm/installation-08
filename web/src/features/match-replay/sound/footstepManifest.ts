@@ -98,7 +98,9 @@ export interface FootstepEntry {
   spaces?: ReadonlyArray<FootstepSpaceLayer | null>
   /**
    * Parallel to `layers` (version 18): each first-person layer's Wwise RTPC curves, its node's and
-   * its ancestors' (`wwise.Bank.RTPCChain`); null or empty for a layer without one.
+   * its ancestors' (`wwise.Bank.RTPCChain`), and (version 27) each foot and movement sound's world
+   * layer's (the team_allegiance, Occlusion and height_above_listener gates, `footstepSound.ts`);
+   * null or empty for a layer without one.
    */
   rtpcs?: ReadonlyArray<ReadonlyArray<FootstepRTPC> | null>
 }
@@ -130,8 +132,8 @@ export interface FootstepManifest {
   movement: Readonly<Record<string, FootstepEntry>>
   /**
    * `feet` and `movement` as the camera's own player hears them: the sound tag's first-person
-   * event, heard in 2D (no falloff), keyed the same way. Only the slide has them so far (each
-   * surface's slide scrape, and slide_into); an absent entry plays the third-person one (version 13).
+   * event, heard in 2D (no falloff), keyed the same way: the slide scrape and slide_into (version
+   * 13), the steps and landings (version 26); an absent entry plays the third-person one.
    */
   feetFirstPerson?: Readonly<Record<string, Readonly<Partial<Record<string, FootstepEntry>>>>>
   movementFirstPerson?: Readonly<Record<string, FootstepEntry>>
@@ -174,6 +176,9 @@ export interface FootstepManifest {
    * as the shooter hears the tail of their own shot (absent: no first-person event). */
   staiTails?: Readonly<Record<string, FootstepEntry>>
   staiTailsFirstPerson?: Readonly<Record<string, FootstepEntry>>
+  /** The tails whose first-person event plays nothing (version 28): the shooter's own shot plays
+   *  no tail for them (the BR75's, `libtool sound -event e33301cc`: no actions). */
+  staiTailsFirstPersonEmpty?: readonly string[]
   /**
    * The sound a weapon's projectile makes passing near the listener, by weapon key: its flyby
    * tag's enter sound, with volumes and falloffs (version 8, `internal/footstepsounds/flybys.go`,
@@ -229,6 +234,20 @@ function buildLayers(entry: FootstepEntry): FootstepLayer[] | null {
     .map((l, li) => l.filter((i) => i >= 0 && i < takes.length).map((i) => withStem(entry.delays?.[li] ?? 0)(takes[i])))
     .filter((l) => l.length > 0)
   return layers.length > 0 ? layers : [takes.map(withStem(0))]
+}
+
+/**
+ * layerRtpcsOf — each layer's RTPC curves, parallel to `layersOf(entry)` (the same empty layers
+ * left out); null for a layer without any.
+ */
+export function layerRtpcsOf(entry: FootstepEntry | undefined): ReadonlyArray<ReadonlyArray<FootstepRTPC> | null> {
+  const takes = entry?.takes
+  if (!entry?.rtpcs || !takes || takes.length === 0) return []
+  const out: (ReadonlyArray<FootstepRTPC> | null)[] = []
+  ;(entry.layers ?? []).forEach((l, li) => {
+    if (l.some((i) => i >= 0 && i < takes.length)) out.push(entry.rtpcs?.[li] ?? null)
+  })
+  return out
 }
 
 /** falloffOf — the falloff a take names, if the manifest has it. */

@@ -207,6 +207,28 @@ func DirectionProjecteur(orientation [3]float64) [3]float64 {
 	return [3]float64{-y * math.Sin(lacet), y * math.Cos(lacet), z}
 }
 
+// FaisceauNatif (LOCAL-CHANGE, infinite-theater-3d fix/spot-beam-rule) is a native light record's
+// beam in Halo axes (+z up) from its stored triple o (record +0x10/+0x14/+0x18):
+// (sin o[1], cos o[1] sin o[2], -cos o[1] cos o[2]). o[0] does not move the beam, it rolls the
+// light's up axis. CONFIRMED by the Library's new-decoder-manager from the exe (0x1404a8568,
+// 0x140501c24, 0x1406e8ec4, 0x1405931e0, 0x1404a9ee9) and Recharge #76 6ac6b9b6, #115 79d83694,
+// #145 37e914cb and #63 9db5e79f. DirectionProjecteur, which read o[0] as a yaw, stays for the
+// Forge lights (their triple is built by its inverse, orientationDeDirection) and the baked sun.
+func FaisceauNatif(o [3]float64) [3]float64 {
+	sb, cb := math.Sincos(o[1])
+	sc, cc := math.Sincos(o[2])
+	return [3]float64{sb, cb * sc, -cb * cc}
+}
+
+// AxeLumiere (LOCAL-CHANGE, fix/spot-beam-rule): the beam a light publishes, FaisceauNatif for a
+// native light, DirectionProjecteur for a Forge light (see FaisceauNatif).
+func AxeLumiere(l Lumiere) [3]float64 {
+	if l.Forge != nil {
+		return DirectionProjecteur(l.Orientation)
+	}
+	return FaisceauNatif(l.Orientation)
+}
+
 // LitLumieres reads active scenario-indexed lights, falling back to the baked lights
 // when the structure has no indexed lights; also retain the baked sun when indexed lights exist.
 func LitLumieres(s SourcesLumiere) ([]Lumiere, error) {

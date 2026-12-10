@@ -289,6 +289,8 @@ type serverHandlers struct {
 	freezes *freezeReports
 	// matchStore is the Match storage panel's state (serve_matchstore.go).
 	matchStore *matchStoreState
+	// nameplates serves the players' nameplates (serve_nameplates.go).
+	nameplates *nameplateSource
 }
 
 // readOnlyHandler is the one middleware the read-only mode wraps the top-level handler in:

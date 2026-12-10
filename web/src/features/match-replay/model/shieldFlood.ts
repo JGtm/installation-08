@@ -27,7 +27,8 @@
  * INFERRED (stated here, not in the data):
  * - The instant response is the shield's depletion, so the flood starts at the break (the frame the
  *   film's shield reaches 0, `shields3d` breakAge).
- * - A layer at strength s filters by lerp(1, team color, s); the two filtering layers multiply.
+ * - A layer at strength s filters by lerp(1, team color, s) (CONFIRMED since, oddball-effect-chain.md
+ *   13.5 item 4); the two filtering layers keep the darker per channel (CONFIRMED there too).
  * - The boost reaches the frame at once (whether it moves the adapted exposure or its target is not
  *   traced).
  * - The grid's material and the radial blur are not drawn (the material is not decoded; the blur is
@@ -82,9 +83,10 @@ export function hexRgb(hex: string): [number, number, number] {
 /**
  * shieldFloodFilter: the color filter the composite multiplies the PQ-encoded color by, for the
  * team color `rgb` (linear, the tag's override): each filtering layer is lerp(1, team, strength),
- * and the layers multiply.
+ * and the darkest per channel wins (CONFIRMED, infinite-library oddball-effect-chain.md 13.5 item 4:
+ * the accumulator `0x140b8d75e..0x140b8d7e3` keeps min(block, candidate), the block reset to 1).
  */
 export function shieldFloodFilter(frame: ShieldFloodFrame, [r, g, b]: readonly [number, number, number]): [number, number, number] {
-  const ch = (t: number) => (1 + (t - 1) * frame.flash) * (1 + (t - 1) * frame.grid)
+  const ch = (t: number) => Math.min(1 + (t - 1) * frame.flash, 1 + (t - 1) * frame.grid)
   return [ch(r), ch(g), ch(b)]
 }

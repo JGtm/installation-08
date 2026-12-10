@@ -334,6 +334,58 @@ func isSubset(a, b map[uint32]bool) bool {
 	return true
 }
 
+// loopPerShotMedia is, for one layer group of a looping fire sound's FIRST-PERSON Start event
+// (root: the group's node, wwise.Bank.EventLayerNodes), the media it plays per shot, or nil when
+// nothing under it is excluded. Two kinds of node under the root are not part of the per-shot pool:
+//   - a node another Play action of the same event targets directly (directs): it is its own
+//     group already. The Needler's player Start (7474d8d8) plays sequence 14820946, whose second
+//     step is switch 32ee0436 (the 3.8 s takes), and action 204a4929 plays 32ee0436 itself
+//     (`libtool sound f759d503 -tree`); flattening 14820946 drew a 3.8 s take as a per-shot grain.
+//   - a single-play container (Loop Count 1) beside a loop-forever one in the same parent: the
+//     loop is the per-shot stream (re-triggered while the trigger is held), and the single-play
+//     sibling is what the parent sequence plays after the Stop event breaks the loop (the
+//     Needler's 247cb1be, 0.5 to 0.7 s, after the 0.13 s grain loop 0c11cf1a in 083002f2), not a
+//     shot.
+func loopPerShotMedia(bk *wwise.Bank, root uint32, directs map[uint32]bool) map[uint32]bool {
+	keep := map[uint32]bool{}
+	excluded := false
+	var walk func(n uint32, depth int)
+	walk = func(n uint32, depth int) {
+		if depth > 16 {
+			return
+		}
+		kids := bk.Children(n)
+		if len(kids) == 0 {
+			for _, m := range bk.NodeMedia(n) {
+				keep[m] = true
+			}
+			return
+		}
+		looping := false
+		for _, k := range kids {
+			if c, ok := bk.LoopCount(k); ok && c == 0 {
+				looping = true
+			}
+		}
+		for _, k := range kids {
+			if k != root && directs[k] {
+				excluded = true
+				continue
+			}
+			if c, ok := bk.LoopCount(k); looping && ok && c == 1 {
+				excluded = true
+				continue
+			}
+			walk(k, depth+1)
+		}
+	}
+	walk(root, 0)
+	if !excluded {
+		return nil
+	}
+	return keep
+}
+
 func max1(n int) int {
 	if n < 1 {
 		return 1

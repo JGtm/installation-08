@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CameraScript } from '../scene3d/cameraScript3d'
 import type { EventShot } from '../scene3d/cameraScriptStore'
-import { applyEventShot, eventShotKeys } from './eventShot'
+import { applyEventShot, clipNameOf, clipObjectOf, eventShotKeys, nearestClipEvent } from './eventShot'
 
 const script = (keys: CameraScript['keys'] = []): CameraScript => ({ version: 1, matchId: 'm', name: 's', keys })
 
@@ -50,5 +50,50 @@ describe('eventShotKeys', () => {
   it('refuses a script with a clock', () => {
     const res = applyEventShot({ ...script(), clock: { startMs: 0, rates: [{ s: 0, rate: 1, ease: 'smooth' }] } }, place)
     expect(res.ok).toBe(false)
+  })
+})
+
+describe('Shot from event', () => {
+  const pos = { x: 1, y: 2, z: 3 }
+  const events = [
+    { kind: 'shot', ms: 100000, pos },
+    { kind: 'kill', ms: 90000, pos, actor: { xuid: 'K' }, target: { xuid: 'V' } },
+    { kind: 'medal', ms: 104000, pos, actor: { xuid: 'K' } },
+    { kind: 'kill', ms: 101000 }, // no place on the map: never chosen
+  ]
+
+  it('picks the kill or medal nearest the playhead that has a place', () => {
+    expect(nearestClipEvent(events, 100000)?.ms).toBe(104000)
+    expect(nearestClipEvent(events, 93000)?.ms).toBe(90000)
+    expect(nearestClipEvent([events[0]], 100000)).toBeNull()
+  })
+
+  it('rides a kill\'s victim and a medal\'s earner, and names the shot by the event', () => {
+    expect(clipObjectOf(events[1])).toEqual({ kind: 'player', xuid: 'V' })
+    expect(clipObjectOf(events[2])).toEqual({ kind: 'player', xuid: 'K' })
+    expect(clipNameOf('kill', 101600)).toBe('kill-1m41')
+  })
+
+  it('a 3 s lead and tail make a 6 s sweep whose range is the shot', () => {
+    const keys = eventShotKeys(place, script(), { leadMs: 3000, tailMs: 3000 })
+    expect(keys.map((k) => k.t)).toEqual([40600, 43600, 46600])
+  })
+
+  it('on a kill, no key from the kill on follows the dead victim: they hold the place at the kill, looking at the death spot', () => {
+    const victim: EventShot = { ...place, object: { kind: 'player', xuid: 'V' } }
+    const keys = eventShotKeys(victim, script(), { leadMs: 3000, tailMs: 3000, endsLife: true })
+    expect(keys.map((k) => k.t)).toEqual([40600, 43600, 46600])
+    // Before the kill the victim is alive: the first key rides them.
+    expect(keys[0].pos.at).toBe('player')
+    for (const k of keys.slice(1)) {
+      expect(k.pos).toEqual({ at: 'world', point: [20.5, -2.8, 2.7] })
+      expect(k.look).toEqual({ at: 'world', point: [19.6, -2.83, 2.2] })
+    }
+  })
+
+  it('a medal shot on a living earner still rides them to the end', () => {
+    const earner: EventShot = { ...place, object: { kind: 'player', xuid: 'K' } }
+    const keys = eventShotKeys(earner, script(), { leadMs: 3000, tailMs: 3000 })
+    expect(keys.every((k) => k.pos.at === 'player' && k.look.at === 'player')).toBe(true)
   })
 })

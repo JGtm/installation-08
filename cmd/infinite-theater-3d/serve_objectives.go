@@ -254,8 +254,10 @@ func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat 
 	// Every equipment pad of the map, resolved from map.mvar and the game variant (serve_placed.go).
 	// Every pickup spawn point of the variant (grenade dispensers included) also confirms a row's
 	// InFilm: buildMapWeaponPads keeps grenade spawn points out of `doc.MapWeaponPads.Pads` (the
-	// weapon-pad family list), so that list alone never confirms a Grenade-class row.
-	doc.MapWeaponPads = attachEquipmentPads(doc.MapWeaponPads, equipmentPadsFor(ctx, root, id), spawnPositionsOf(variant))
+	// weapon-pad family list), so that list alone never confirms a Grenade-class row. The film's
+	// own dispenser grenades confirm theirs too (filmGrenadePositions).
+	confirmed := append(spawnPositionsOf(variant), filmGrenadePositions(doc.GrenadeItems)...)
+	doc.MapWeaponPads = attachEquipmentPads(doc.MapWeaponPads, equipmentPadsFor(ctx, root, id), confirmed)
 	doc.WeaponTiers = weaponTiersFor(declared)
 	enrichWeaponLabels(ctx, cat, doc)
 	checkWeaponTierJoin(ctx, id, cat, doc)

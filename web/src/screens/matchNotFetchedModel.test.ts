@@ -3,6 +3,12 @@ import { describe, expect, it } from 'vitest'
 
 import {
   BUSY_MESSAGE,
+  FETCH_FAILED_MESSAGE,
+  FETCH_NETWORK_MESSAGE,
+  FETCH_NOT_FOUND_MESSAGE,
+  FETCH_SERVICE_MESSAGE,
+  FETCH_SIGNED_OUT_MESSAGE,
+  fetchFailureText,
   FILM_GONE_MESSAGE,
   matchNotFetchedView,
   NOT_FETCHED_MESSAGE,
@@ -54,6 +60,28 @@ describe('matchNotFetchedView', () => {
     expect(matchNotFetchedView(signedOut, false, { phase: 'failed', error: 'sign-in failed: no token' }, false)).toMatchObject({ message: SIGN_IN_MESSAGE, action: 'signin' })
     // Signed in already: signing in again changes nothing, so the page offers another try.
     expect(matchNotFetchedView(signedIn, false, { phase: 'failed', error: 'sign-in failed: expired' }, false).action).toBe('retry')
-    expect(matchNotFetchedView(signedIn, false, { phase: 'failed', error: 'boom' }, false)).toMatchObject({ message: 'Fetch failed: boom', action: 'retry', actionLabel: 'Try again' })
+    expect(matchNotFetchedView(signedIn, false, { phase: 'failed', error: 'boom' }, false)).toMatchObject({ message: FETCH_FAILED_MESSAGE, action: 'retry', actionLabel: 'Try again' })
+  })
+})
+
+describe('fetchFailureText', () => {
+  it('maps each known failure kind to a plain sentence', () => {
+    expect(fetchFailureText('film not available')).toBe(FILM_GONE_MESSAGE)
+    expect(fetchFailureText('film: Halo service returned HTTP 404')).toBe(FETCH_NOT_FOUND_MESSAGE)
+    expect(fetchFailureText('sign-in failed: token expired')).toBe(FETCH_SIGNED_OUT_MESSAGE)
+    expect(fetchFailureText('stats: Halo service returned HTTP 401')).toBe(FETCH_SIGNED_OUT_MESSAGE)
+    expect(fetchFailureText('film: Halo service returned HTTP 429')).toBe(FETCH_SERVICE_MESSAGE)
+    expect(fetchFailureText('film: Halo service returned HTTP 503')).toBe(FETCH_SERVICE_MESSAGE)
+    expect(fetchFailureText('film: service request failed')).toBe(FETCH_NETWORK_MESSAGE)
+    expect(fetchFailureText('dial tcp: lookup example.invalid: no such host')).toBe(FETCH_NETWORK_MESSAGE)
+    expect(fetchFailureText('invalid compressed film chunk')).toBe(FETCH_FAILED_MESSAGE)
+  })
+
+  it('never shows the raw server text', () => {
+    for (const raw of ['film: Halo service returned HTTP 500', 'boom', 'sign-in failed: AADSTS70000']) {
+      const text = fetchFailureText(raw)
+      expect(text).not.toContain(raw)
+      expect(text).not.toMatch(/HTTP|AADSTS|boom/)
+    }
   })
 })

@@ -80,6 +80,8 @@ export interface FeedMedal {
   ms: number
   xuid: string
   name: string
+  /** The medal's art (the game's own badge), when the context resolved one. */
+  imageUrl?: string
 }
 
 /**
@@ -91,9 +93,9 @@ export function medalsOfFeed(entries: readonly ReplayFeedEntry[]): FeedMedal[] {
   const out: FeedMedal[] = []
   for (const e of entries) {
     if (e.kill) {
-      for (const m of e.kill.medals) out.push({ ms: e.replayMs + m.tMs - e.kill.tMs, xuid: m.xuid, name: m.name })
+      for (const m of e.kill.medals) out.push({ ms: e.replayMs + m.tMs - e.kill.tMs, xuid: m.xuid, name: m.name, imageUrl: m.imageUrl || undefined })
     } else if (e.medal) {
-      out.push({ ms: e.replayMs, xuid: e.medal.xuid, name: e.medal.name })
+      out.push({ ms: e.replayMs, xuid: e.medal.xuid, name: e.medal.name, imageUrl: e.medal.imageUrl || undefined })
     }
   }
   return out

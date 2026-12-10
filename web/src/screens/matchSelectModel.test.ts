@@ -285,7 +285,10 @@ describe('fetchStateLabel', () => {
     expect(fetchStateLabel({ phase: 'failed', error: 'film not available' })).toBe(
       'This film is no longer available on the Halo service.',
     )
-    expect(fetchStateLabel({ phase: 'failed', error: 'boom' })).toBe('Fetch failed: boom')
+    expect(fetchStateLabel({ phase: 'failed', error: 'boom' })).toBe('The match could not be fetched. Try again.')
+    expect(fetchStateLabel({ phase: 'failed', error: 'film: Halo service returned HTTP 429' })).toBe(
+      'The Halo service is busy or not answering right now. Try again in a few minutes.',
+    )
   })
 })
 

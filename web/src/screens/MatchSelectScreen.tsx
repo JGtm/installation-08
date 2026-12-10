@@ -21,6 +21,7 @@ import { ProgressLine } from './ProgressLine'
 import { useTextureQuality } from '../features/match-replay/settings/useTextureQuality'
 import { buildMap, cancelMap, fetchFilm } from './mapBuilds'
 import { FocusList } from '../ui/FocusList'
+import { modalOpen } from '../ui/useFocusList'
 import { Plate } from '../ui/Plate'
 import { Screen } from '../ui/Screen'
 import { TickerDot } from '../ui/Ticker'
@@ -51,6 +52,8 @@ import { SignInPlate } from './SignInPlate'
 import { TextureQualityToggle } from './TextureQualityToggle'
 import { useAuthState } from './useAuthState'
 import { useRemoteMatches } from './useRemoteMatches'
+import { UpdateNotice } from './UpdateNotice'
+import { useUpdates } from './useUpdates'
 import { importFraction, useFilmExport, useFilmImport } from './useFilmFiles'
 
 /** The stored-match list, as today: loading, unreachable (with the server's message) or ready. */
@@ -64,6 +67,9 @@ type MatchesState =
 const FILTER_WANT = 10
 const FILTER_SCAN = 100
 
+/** The focus id of the unfiltered list's last row, "Load older matches" (no match id can be it). */
+const OLDER_ROW = '\u0000older'
+
 function navigate(path: string): void {
   window.location.hash = path
 }
@@ -74,7 +80,8 @@ function typingTarget(target: EventTarget | null): boolean {
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement ||
-    target instanceof HTMLButtonElement
+    target instanceof HTMLButtonElement ||
+    modalOpen()
   )
 }
 
@@ -166,6 +173,13 @@ export function MatchSelectScreen() {
   const [focusId, setFocusId] = useState<string | null>(null)
   // The row Open was pressed on while it was not ready: it opens once its film and map are.
   const [openWhenReady, setOpenWhenReady] = useState<string | null>(null)
+  // The update line in the top bar; opening the library asks the server to check again (it
+  // answers its cache when the last check is recent).
+  const updates = useUpdates()
+  const { recheck } = updates
+  useEffect(() => {
+    recheck()
+  }, [recheck])
 
   const loadMatches = useCallback((signal: AbortSignal) => {
     setMatches({ phase: 'loading' })
@@ -176,10 +190,10 @@ export function MatchSelectScreen() {
         setMatches({ phase: 'ready', matches: list })
       } catch (err) {
         if (signal.aborted) return
-        setMatches({
-          phase: 'unreachable',
-          message: err instanceof Error ? err.message : String(err),
-        })
+        const message = err instanceof Error ? err.message : String(err)
+        // The raw cause is for the log; the page says a plain sentence.
+        console.warn('match list: server not reachable:', message)
+        setMatches({ phase: 'unreachable', message })
       }
     })()
   }, [])
@@ -314,8 +328,18 @@ export function MatchSelectScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteIdsKey, remote.wantScores])
   const tabs = visibleTabs()
-  const focusIndex = indexOfRow(filtered, focusId)
-  const focused = filtered[focusIndex]
+  // Without a filter, the list's last row reads the next page of older matches (the filter
+  // has its own "Search further back"). It is a list row so Up/Down and Enter reach it.
+  const olderRow: 'more' | 'loading' | 'end' | null =
+    signedIn && !filterKey && tab === 'All' && remoteState.phase === 'ready' && remoteCount > 0
+      ? remote.exhausted ? 'end' : remote.loadingMore ? 'loading' : 'more'
+      : null
+  const loadOlder = () => {
+    if (!remote.loadingMore && !remote.exhausted) void remote.more()
+  }
+  const focusIndex = olderRow && focusId === OLDER_ROW ? filtered.length : indexOfRow(filtered, focusId)
+  // On the older-matches row the preview keeps the last match.
+  const focused = filtered[Math.min(focusIndex, filtered.length - 1)]
 
   const refreshRows = useCallback(async () => {
     if (signedIn) { await remote.refresh(); return }
@@ -414,12 +438,17 @@ export function MatchSelectScreen() {
     (i: number) => {
       const row = filtered[i]
       if (row) setFocusId(row.id)
+      else if (i === filtered.length) setFocusId(OLDER_ROW)
     },
     [filtered],
   )
   const backdropUrl = focused ? previewOf(focused, gamertag).imageUrl : null
 
   const onMenuSelect = (index: number) => {
+    if (olderRow && index === filtered.length) {
+      loadOlder()
+      return
+    }
     const row = filtered[index]
     if (row) openRow(row)
   }
@@ -505,6 +534,7 @@ export function MatchSelectScreen() {
       onSignIn={onSignIn}
       onSignOut={onSignOut}
       leftControl={<TextureQualityToggle />}
+      topBarControl={<UpdateNotice updates={updates} />}
       backdropUrl={backdropUrl}
       items={ticker}
       keys={keys}
@@ -642,9 +672,7 @@ export function MatchSelectScreen() {
             )}
             {matches.phase === 'unreachable' && (
               <div className="bc-empty bc-empty-bad">
-                Could not reach the server: {matches.message}
-                <br />
-                Is `it3d.exe serve` running on 127.0.0.1:8177?
+                Hindsight&apos;s background server is not answering. Close and reopen Hindsight.
               </div>
             )}
             {matches.phase === 'ready' && searchStatus}
@@ -671,23 +699,42 @@ export function MatchSelectScreen() {
               <FocusList
                 className="bc-select-list"
                 clickFocuses
-                items={filtered.map((r) => {
-                  const { name, sub } = rowText(r)
-                  const aside = asideOf(r, remote.scores[r.id])
-                  const progress = busyOf(r)
-                  return {
-                    id: r.id,
-                    name,
-                    sub,
-                    marks: isReady(r) ? <span className="bc-ready-badge">Ready</span> : undefined,
-                    aside: (
-                      <div className="bc-row-aside">
-                        {progress ? <span className="bc-fetch-state">{progress}</span> : null}
-                        {aside ? <ResultAside {...aside} /> : null}
-                      </div>
-                    ),
-                  }
-                })}
+                items={[
+                  ...filtered.map((r) => {
+                    const { name, sub } = rowText(r)
+                    const aside = asideOf(r, remote.scores[r.id])
+                    const progress = busyOf(r)
+                    return {
+                      id: r.id,
+                      name,
+                      sub,
+                      marks: isReady(r) ? <span className="bc-ready-badge">Ready</span> : undefined,
+                      aside: (
+                        <div className="bc-row-aside">
+                          {progress ? <span className="bc-fetch-state">{progress}</span> : null}
+                          {aside ? <ResultAside {...aside} /> : null}
+                        </div>
+                      ),
+                    }
+                  }),
+                  // The older-matches row: a single click loads (a match row needs a double-click).
+                  ...(olderRow
+                    ? [
+                        {
+                          id: OLDER_ROW,
+                          name: '',
+                          unavailable: olderRow !== 'more' || undefined,
+                          action: true,
+                          marks:
+                            olderRow === 'more' ? (
+                              <span className="bc-filter-more">Load older matches</span>
+                            ) : (
+                              <span className="bc-filter-more">{olderRow === 'loading' ? 'Loading older matches…' : 'No older matches'}</span>
+                            ),
+                        },
+                      ]
+                    : []),
+                ]}
                 onSelect={onMenuSelect}
                 onBack={onBack}
                 index={focusIndex}

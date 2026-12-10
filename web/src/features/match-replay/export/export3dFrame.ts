@@ -82,7 +82,9 @@ export function make3dPainter(d: Paint3dDeps): (frame: number, index?: number) =
   const canvas = document.createElement('canvas')
   canvas.width = d.format.width
   canvas.height = d.format.height
-  const ctx = canvas.getContext('2d')
+  // `willReadFrequently`: the encoder reads this canvas back every frame (`replayVideoEncoder`,
+  // limited-range I420), and a GPU-backed canvas would stall on each `getImageData`.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error('2D context unavailable for 3D composition')
   const view = { width: d.format.width / d.pixelRatio, height: d.format.height / d.pixelRatio }
   return (frame, index) => {

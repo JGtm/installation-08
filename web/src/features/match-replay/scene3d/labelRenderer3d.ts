@@ -57,6 +57,12 @@ export class LabelRenderer {
   constructor(element: HTMLElement = document.createElement('div')) {
     this.domElement = element
     element.style.overflow = 'hidden'
+    // Each label's depth order is a z-index (`render`). The layer is its own stacking context, so
+    // those z-indexes order the labels among themselves only: without it they competed with the
+    // HUD drawn over the view, and a ping or name tag painted over the reticle. The HUD draws
+    // above every label (Jordan, 2026-12-09).
+    element.style.isolation = 'isolate'
+    element.style.zIndex = '0'
   }
 
   getSize(): { width: number; height: number } {

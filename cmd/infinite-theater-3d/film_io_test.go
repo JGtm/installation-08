@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -251,6 +252,13 @@ func TestFilmImportRouteErrors(t *testing.T) {
 	if _, out := storeRequest(t, h, "POST", "/api/films/import", nil); out["cancelled"] != true {
 		t.Fatalf("cancelled: %v", out)
 	}
+	pickFilmFile = func(bool, string, string) (string, bool, error) {
+		return "", false, errors.New("file dialog: Show 0x80070005")
+	}
+	if code, out := storeRequest(t, h, "POST", "/api/films/import", nil); code != 500 || out["error"] != filmErrDialog || len(out) != 1 {
+		t.Fatalf("dialog failure: %d %v", code, out)
+	}
+	pickFilmFile = func(bool, string, string) (string, bool, error) { return "", false, nil }
 	origBuild := buildImportedFilm
 	t.Cleanup(func() { buildImportedFilm = origBuild })
 	var builtMap string

@@ -1,5 +1,156 @@
 # Changelog
 
+## 0.2.8
+
+First person sounds and feels like the game's own:
+
+- Your own footsteps, reloads, sword and hammer swings, Threat Sensor and melee kills play the
+  game's first-person sounds at the game's levels. They played the sounds meant for other
+  players, which were several times louder (footsteps about 14 dB, armor rustle on reload about
+  18 dB).
+- Other players' footsteps play only the layers the game lets through, and walking down stairs or
+  a slope no longer reads as a fall with a landing sound at the bottom.
+- Your own shots no longer play the far-away echo tail the game plays only for other players'
+  shots. This was the doubled, phasing sound on the Bandit and other single-shot weapons.
+- The melee kill sound plays only for your own melee kills, once. It played for every player's
+  melee kill, from anywhere on the map, and twice for your own.
+- The Shock Rifle sounds once per trigger pull, the Needler's per-shot sound no longer draws its
+  long takes, a Needler shot the film records twice plays once, and automatic weapons fire at
+  their own even rhythm (the MA5K's rounds 50 ms apart instead of alternating 33 and 66).
+- The scope-in sound plays once; it often played twice.
+- Equipment used by other players plays the version meant for hearing someone else.
+
+HUD:
+
+- The shield bar sits in the notch of the visor's red low-shield frame, as one piece.
+- Scope parts draw at the game's sizes: the BR75's range numbers are small labels beside the
+  line instead of huge digits across it, and the Skewer, Commando, Bandit Evo and SPNKr sights
+  are corrected the same way.
+- Weapon icons in the bottom-right corner draw each weapon at its own size, the holstered weapon
+  at the game's scale and position, and the grenade and equipment boxes and icons at the game's
+  sizes. An empty equipment box is dark.
+- The small lines under the grenade box show which grenade slot is selected and whether the
+  other slot holds grenades.
+
+Fixes:
+
+- The Threat Sensor no longer sits in your left hand; it shows only while you deploy it.
+- A stray weapon no longer appears in front of the camera on a film's last frame.
+
+## 0.2.7
+
+- Footsteps play when a foot lands on screen. They used to run on their own beat, out of step
+  with the legs, and restarted after every stop, landing or slide.
+- Shooting a grenade on its pad in a matchmaking film now draws its blast and plays its sound.
+  Stored matches re-decode once when you next open them.
+- Grenade and equipment pads: the items on a pad take the game's own pickup outline and color,
+  the pad's glow shows when the film's grenades confirm it, Forge pads draw their light cones
+  instead of a lens flare, and the items sit at the right height.
+- Map spotlights aim the way the game aims them.
+- Nameplates whose emblem name has capital letters load.
+- Rendered videos match the viewer's contrast. They are now standard limited-range video, which
+  every player reads right; before, most players crushed their shadows and highlights.
+- Render video ends with Save as: pick the folder and the name instead of a file dropped in
+  Downloads.
+
+## 0.2.6
+
+- The followed player's Halo nameplate shows over the view: their emblem, gamertag and service
+  tag on the nameplate they wore in that match, as the game draws it. It is in exported videos
+  too. Turn it on or off under Overlays in the settings, and put it in the bottom left (the
+  default) or the top left.
+
+## 0.2.5
+
+- A new timeline. It is a thick lane with one row per kind of mark you have on: kills as green
+  reticles, deaths as red X's, medals with the game's own art, grenade throws as grenades, and
+  every other kind with its own symbol. Each mark sits right on its moment; click it to jump
+  there. The lane darkens while the player is waiting to respawn. A ruler above it marks the
+  minutes, and the clock rides the playhead.
+- The plate left of the timeline names the followed player, with their team and K / D / A from
+  the scoreboard. Click it to follow someone else, from two team columns. The Marks and Finder
+  buttons sit above it.
+- In free camera the timeline shows the whole match: each team's kills on their own row in that
+  team's color, everyone's medals, and every other kind you have on.
+- Each team keeps one color whoever you follow. In a match you played, your team is your Friendly
+  UI color and the other team your Enemy color, as you saw it in game; in free camera, or a match
+  you were not in, the teams take your Observer Team 1 and Team 2 colors. All of them come from
+  your Halo settings.
+- The controls are one cleaner row above the timeline: camera and view modes on the left, the
+  big clock in the middle, speed, sound and the tool buttons on the right.
+- The viewer's header shows the map in big type with its mode, and the Hindsight wordmark sits
+  centered above the game. Back to the match library is the arrow at the top left.
+- The HUD always draws above the 3D name labels.
+- Ping markers scale with distance like the game's other markers, and the settings have a HUD
+  Marker Opacity slider for them.
+
+## 0.2.4
+
+- Updates come straight from the same `hindsight.exe` the download link serves: the app checks
+  GitHub's latest release, downloads its exe, checks it against the SHA-256 GitHub publishes for
+  it, swaps it in and restarts. A release is just the exe; there is no separate update file.
+  A 0.2.3 copy downloads 0.2.4 by hand once.
+
+## 0.2.3
+
+- Updates install from inside the app: the "Update available" line opens a window with what's
+  new and an Update now button, which downloads the new version, checks it, swaps it in and
+  restarts (the previous version stays beside it as `hindsight.exe~`). 0.2.2 and earlier could
+  only open the download page, so this one version is downloaded by hand; every later one
+  installs from the app.
+- The update line shows in the match library as well as on the home screen, and the match
+  library checks for a new version each time you open it. The line no longer misses an update
+  when GitHub answers slowly at start.
+
+## 0.2.2
+
+- Export film opens its save window again: the window was closed by the app before it showed, so
+  every export failed with "file dialog: Show 0x..." since 0.2.0.
+- The match list ends with "Load older matches" (Up/Down and Enter or a click), for your own
+  matches and a searched gamertag's, so older matches load without a map or mode filter.
+- The home screen's credits sit under the main menu at every window size and no longer draw over
+  the Match storage tile.
+- A film export or import that fails says what happened in a plain sentence instead of a raw
+  system error; the details go to the log.
+- When the app's background server stops answering, the match library says so and asks you to
+  restart Hindsight, instead of naming a developer command.
+- A match download that fails says why in plain words (not found, sign-in expired, service busy,
+  no connection) instead of the server's raw error.
+- The viewer's settings panel lists the keyboard shortcuts, and the README table now has `4` for
+  the orbit camera.
+
+### Look
+
+- The Oddball skull carries the game's own effects: the flames, the shell glow over the cranium,
+  the starburst at its forehead ring, the blue cast it throws on nearby walls, and the full-screen
+  pulse while it is held. Weapons' idle effects (glows, flames, sparks) play at their own
+  attachment points and stop past their distance cutoff.
+
+### Camera scripts
+
+- A camera script plays and exports only its shot, from its first key to its last, instead of
+  from the start of the film; the panel shows it as "Shot 1:36 to 1:47, 11 s".
+- A new script's name is suggested from the film time ("shot-1m36"), any typed name is turned
+  into a valid one ("Kill Clip" becomes "kill-clip"), and a refused name stays in the field
+  with the reason shown.
+- New scripts move the camera at an even pace along the whole path, easing in and out only at
+  its ends, so keys spaced unevenly in time no longer make the camera surge between them; the
+  panel's Pace choice switches a script back to timing by its keys.
+- "Shot from event" in the camera panel turns the kill or medal nearest the playhead into a ready
+  6 s shot: a sweep around the player from 3 s before to 3 s after, kept in front of walls, in
+  its own script named after the event, and plays it.
+- The camera panel is laid out for a short shot: an empty panel leads with Shot from event (or a
+  named script by hand), an open script shows its shot, key count and Play first, key rows take
+  two lines, and pace, player segments, holds and the orbit's event shot sit under Advanced.
+- The camera panel checks a script's path against the map after each edit: a key whose move
+  passes through a wall, or puts the map between the camera and what it looks at, says so in red
+  with the times.
+- "Shot from event" on a kill no longer follows the victim after they die: from the kill on, the
+  camera holds its place and keeps looking at the death spot.
+- Render video opens on a short clip, 5 s either side of the playhead (or the open camera
+  script's shot) instead of the whole film, and each bound has -1s and +1s nudges.
+- After "Save video", the export dialog says where the clip went: "Saved to Downloads: <name>".
+
 ## 0.2.1
 
 ### Look

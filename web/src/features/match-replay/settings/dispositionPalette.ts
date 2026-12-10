@@ -105,6 +105,64 @@ const ENEMY_ENTRIES: readonly DispositionEntry[] = [
     bitmap: '#da3a04', killFeed: '#da3a04', motionTracker: '#da3a04', text: '#da3a04', navpoint: '#da3a04' },
 ]
 
+/**
+ * The catalog's third list, "Observer Team Colors" (`dcgd a8677112`, read with `libtool tag
+ * a8677112 -grep "Observer Team Colors"`, 2026-12-09): the colors the game gives the two teams
+ * when a spectator sees a match by team (Observer Team 1 / Team 2 Color, `observer_team_1_color` /
+ * `observer_team_2_color` in SpecControlSettings.json, indices into this list; registrations
+ * `0x1410c985c` default 7 and `0x1410c9758` default 15, infinite-library
+ * docs/research/player-settings.md). The same 16 names (each StringID checked with `libtool hash`),
+ * in their own order; a value can differ from the Friendly/Enemy lists' in the last digits (light
+ * blue's in-world red is 0.06666259 here, 0.06662595 in Friendly), so this list keeps its own values.
+ */
+const OBSERVER_TEAM_ENTRIES: readonly DispositionEntry[] = [
+  { name: 'light_orange', inWorld: [0.7156935, 0.09758735, 0.0409152], outline: [0.7156935, 0.09758735, 0.0409152], fx: [0.838799, 0.1169707, 0.04970657],
+    bitmap: '#dc5839', killFeed: '#dc5839', motionTracker: '#dc5839', text: '#dc5839', navpoint: '#dc5839' },
+  { name: 'orange', inWorld: [0.7011019, 0.04231141, 0.001214108], outline: [0.7011019, 0.04231141, 0.001214108], fx: [0.9386857, 0.05612849, 0.001517635],
+    bitmap: '#da3a04', killFeed: '#da3a04', motionTracker: '#da3a04', text: '#da3a04', navpoint: '#da3a04' },
+  { name: 'light_red', inWorld: [0.9911021, 0.0409152, 0.0409152], outline: [0.9911021, 0.0409152, 0.0409152], fx: [0.9911021, 0.1499598, 0.1499598],
+    bitmap: '#fe3939', killFeed: '#fe3939', motionTracker: '#fe3939', text: '#fe3939', navpoint: '#fe3939' },
+  { name: 'red', inWorld: [0.6866853, 0.05286065, 0.05286065], outline: [0.6866853, 0.05286065, 0.05286065], fx: [0.838799, 0.05780544, 0.05780544],
+    bitmap: '#d84141', killFeed: '#d84141', motionTracker: '#d84141', text: '#d84141', navpoint: '#d84141' },
+  { name: 'light_pink', inWorld: [0.9386857, 0.3231432, 0.7991027], outline: [0.9386857, 0.3231432, 0.7991027], fx: [0.9386857, 0.3231432, 0.7991027],
+    bitmap: '#f89ae7', killFeed: '#f89ae7', motionTracker: '#f89ae7', text: '#f89ae7', navpoint: '#f89ae7' },
+  { name: 'pink', inWorld: [0.5520114, 0.04231141, 0.4125426], outline: [0.5520114, 0.04231141, 0.4125426], fx: [0.8307699, 0.07818743, 0.6239604],
+    bitmap: '#c43aac', killFeed: '#c43aac', motionTracker: '#c43aac', text: '#c43aac', navpoint: '#c43aac' },
+  { name: 'light_purple', inWorld: [0.2746773, 0.1356333, 0.4019778], outline: [0.2746773, 0.1356333, 0.4019778], fx: [0.4232677, 0.1559265, 0.6653873],
+    bitmap: '#8f67aa', killFeed: '#8f67aa', motionTracker: '#8f67aa', text: '#8f67aa', navpoint: '#8f67aa' },
+  { name: 'purple', inWorld: [0.2663556, 0.04231141, 0.5520114], outline: [0.2663556, 0.04231141, 0.5520114], fx: [0.3712377, 0.05780544, 0.7681512],
+    bitmap: '#8d3ac4', killFeed: '#8d3ac4', motionTracker: '#8d3ac4', text: '#8d3ac4', navpoint: '#8d3ac4' },
+  { name: 'light_blue', inWorld: [0.06666259, 0.4793202, 0.9911021], outline: [0.06666259, 0.4793202, 0.9911021], fx: [0.06662595, 0.4793202, 0.9911021],
+    bitmap: '#49b8fe', killFeed: '#49b8fe', motionTracker: '#49b8fe', text: '#49b8fe', navpoint: '#49b8fe' },
+  { name: 'blue', inWorld: [0.04373503, 0.3371637, 1], outline: [0.04373503, 0.3371637, 1], fx: [0.04373503, 0.3371637, 1],
+    bitmap: '#3b9dff', killFeed: '#3b9dff', motionTracker: '#3b9dff', text: '#3b9dff', navpoint: '#3b9dff' },
+  { name: 'light_mint', inWorld: [0.2541521, 1, 0.5149177], outline: [0.2541521, 1, 0.5149177], fx: [0.2541521, 1, 0.5149177],
+    bitmap: '#8affbe', killFeed: '#8affbe', motionTracker: '#8affbe', text: '#8affbe', navpoint: '#8affbe' },
+  { name: 'mint', inWorld: [0.01680738, 0.8468732, 0.2050787], outline: [0.01680738, 0.8468732, 0.2050787], fx: [0.01680738, 0.8468732, 0.2050787],
+    bitmap: '#23ed7d', killFeed: '#23ed7d', motionTracker: '#23ed7d', text: '#23ed7d', navpoint: '#23ed7d' },
+  { name: 'light_green', inWorld: [0.3613068, 0.7011019, 0.1221388], outline: [0.3613068, 0.7011019, 0.1221388], fx: [0.3613068, 0.7011019, 0.1221388],
+    bitmap: '#a2da62', killFeed: '#a2da62', motionTracker: '#a2da62', text: '#a2da62', navpoint: '#a2da62' },
+  { name: 'green', inWorld: [0.2746773, 0.8468732, 0.01680738], outline: [0.2746773, 0.8468732, 0.01680738], fx: [0.2746773, 0.8468732, 0.01680738],
+    bitmap: '#8fed23', killFeed: '#8fed23', motionTracker: '#8fed23', text: '#8fed23', navpoint: '#8fed23' },
+  { name: 'light_yellow', inWorld: [0.9734453, 0.9130986, 0.1070231], outline: [0.9734453, 0.9130986, 0.1070231], fx: [0.8468732, 0.791298, 0.09305897],
+    bitmap: '#fcf55c', killFeed: '#fcf55c', motionTracker: '#fcf55c', text: '#fcf55c', navpoint: '#fcf55c' },
+  { name: 'yellow', inWorld: [1, 0.8227857, 0], outline: [1, 0.8227857, 0], fx: [1, 0.8227857, 0],
+    bitmap: '#ffea00', killFeed: '#ffea00', motionTracker: '#ffea00', text: '#ffea00', navpoint: '#ffea00' },
+]
+
+/** observerTeamEntries: the game's Observer Team list, in its own index order. */
+export function observerTeamEntries(): readonly DispositionEntry[] {
+  return OBSERVER_TEAM_ENTRIES
+}
+
+/** The game's observer defaults, Team 1 index 7 (Aubergine) and Team 2 index 15 (Pineapple). */
+export const OBSERVER_TEAM_DEFAULT: readonly [string, string] = [OBSERVER_TEAM_ENTRIES[7].name, OBSERVER_TEAM_ENTRIES[15].name]
+
+/** observerTeamEntry: the Observer Team list's entry named `name`, null for an unknown name. */
+export function observerTeamEntry(name: string): DispositionEntry | null {
+  return OBSERVER_TEAM_ENTRIES.find((e) => e.name === name) ?? null
+}
+
 /** Which list a setting picks from. */
 export type Disposition = 'friendly' | 'enemy'
 

@@ -102,6 +102,14 @@ export interface GeneratorEntry {
   particles: GeneratorParticles
   /** A light volume generator's volume (kind 'volume', `lightVolume3d` parseLightVolume); placed Forge object effects only. */
   volume?: unknown
+  /**
+   * The generator part's relative offset (GLB axes) and orientation (yaw, pitch, roll, radians,
+   * Halo's object convention), absent when zero (`weapons.GeneratorEntry.PartOffset`,
+   * `PartOrientation`): the generator's frame is its location's moved by the offset, then turned by
+   * the orientation (`partFrame`, weaponIdleEffects3d).
+   */
+  partOffset?: [number, number, number]
+  partOrientation?: [number, number, number]
 }
 
 export const GEN_CAPACITY = 512

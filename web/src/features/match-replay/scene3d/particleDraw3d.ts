@@ -38,6 +38,7 @@ import { linkThenShow, warmDrawn } from './compileReady3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { markLive } from './liveUpload3d'
 import { shieldExposure } from './shieldGenerator3d'
+import { makeWaterProbe, sharedWaterSnapshot } from './water3d'
 import {
   APPEARANCE_DOUBLE_SIDED,
   APPEARANCE_EDGE_FADE,
@@ -357,6 +358,16 @@ void main() {
 }`
 
 const FRAGMENT = /* glsl */ `
+#ifdef FLOW_BLEND
+// The flow warp and frame blend (flowCores: c8fefad4 pixel 98683624 L684-975, 9c8f6a88 pixel
+// 189b6342; infinite-library oddball-materials.md section 2): uFlowMap the signed flow flipbook,
+// uFlow x its frame count, y flowStrength, z oflowLooped, w flowAffectsAlpha; uFlowXf its transform.
+uniform sampler2D uFlowMap;
+uniform float uFlowLayers;
+uniform vec4 uFlow;
+uniform vec4 uFlowXf;
+uniform float uFlowSigned;
+#endif
 uniform sampler2D uBase;
 uniform sampler2D uAlpha;
 uniform sampler2D uPalette;
@@ -407,6 +418,36 @@ uniform float uExposure;
 uniform sampler2D uPlasmaNoiseB;
 uniform float uPlasmaNoiseBLayers;
 uniform float uPlasmaNoiseBFrames;
+// The plasma threshold (7094f70e 172bcccb L760-800, L860-885; infinite-library
+// oddball-effect-chain.md 13.1): value = sat((1 - fade x COLOR0.a x alphaMap) x plasmaValueMultiplier
+// + |noiseA - noiseB|), the palette read at U = value. fade = sat((sceneDepth - particleDepth) /
+// DepthFadeRange) (inverted by DepthFadeInvert) ^ DepthFadeExponent, in view-depth world units, 0 when
+// the material's depth fade is off. uPlasmaFade: x DepthFadeRange, y DepthFadeInvert, z
+// DepthFadeExponent, w plasmaValueMultiplier. The scene depth is the snapshot water3d takes after the
+// opaque pass (uWaterDepth, uWaterSnap, uWaterCam: near, far, ortho); without one this render, fade
+// is 1 (no surface known behind: the crackle as drawn away from geometry).
+#endif
+// COLOR_DEPTH_FADE (c8fefad4, the flame flipbook: 98683624 pixel L459-L512): the color is multiplied
+// by the same fade (%171 into %477-%483, with ecInscatterScale 0, INFERRED for a game view); the
+// Oddball's first-person flames 029c944c fade over 1.0 wu, the third-person b6946b1f over 0.125.
+#if defined(PLASMA_SHADER) || defined(COLOR_DEPTH_FADE)
+uniform vec4 uPlasmaFade;
+#endif
+#if defined(PLASMA_DEPTH_FADE) || defined(COLOR_DEPTH_FADE)
+uniform sampler2D uWaterDepth;
+uniform float uWaterSnap;
+uniform vec3 uWaterCam;
+float plasmaViewDepth(float z) {
+  float n = uWaterCam.x, f = uWaterCam.y;
+  return uWaterCam.z > 0.5 ? n + z * (f - n) : (n * f) / (f - z * (f - n));
+}
+float plasmaDepthFade() {
+  if (uWaterSnap < 0.5) return 1.0;
+  float scene = plasmaViewDepth(texelFetch(uWaterDepth, ivec2(gl_FragCoord.xy), 0).r);
+  float t = (scene - plasmaViewDepth(gl_FragCoord.z)) / max(uPlasmaFade.x, 1e-6);
+  if (uPlasmaFade.y > 0.5) t = 1.0 - t;
+  return pow(clamp(t, 0.0, 1.0), max(uPlasmaFade.z, 1e-4));
+}
 #endif
 // SELFPALETTE_SHADER (eba5df59): alpha is the base's clamped red times vertex alpha, and the palette
 // is read at that value on both axes through its own transform (listing f2b501c9 840, 846-859, 864;
@@ -636,17 +677,51 @@ void main() {
   normalUV += d * uNormalScroll.y;
 #endif
 #endif
+#ifdef FLOW_BLEND
+  // The frame and its fraction come from the flow map's frame count (the base's is never read); the
+  // last frame's next is 0 when looped. Each frame is read at UVs pushed along its own flow sample:
+  // back by the fraction for this frame, forward by the rest for the next, then blended.
+  float flowX = fract(frame) * uFlow.x;
+  float flowF = floor(flowX);
+  float flowS = flowX - flowF;
+  float flowG = (flowF >= uFlow.x - 1.0 && uFlow.z > 0.5) ? 0.0 : flowF + 1.0;
+  vec2 flowUV = baseUV * uFlowXf.xy + uFlowXf.zw;
+  vec2 flow0 = layerAt(uFlowMap, uFlowLayers, flowUV, flowF).rg;
+  vec2 flow1 = layerAt(uFlowMap, uFlowLayers, flowUV, flowG).rg;
+  if (uFlowSigned > 0.5) { flow0 = flow0 * 2.0 - 1.0; flow1 = flow1 * 2.0 - 1.0; }
+  vec2 flowA = baseUV - flow0 * flowS * uFlow.y;
+  vec2 flowB = baseUV + flow1 * (1.0 - flowS) * uFlow.y;
+  vec4 base4 = mix(
+    layerAt(uBase, uLayers.x, flowA * uBaseXf.xy + uBaseXf.zw, flowF),
+    layerAt(uBase, uLayers.x, flowB * uBaseXf.xy + uBaseXf.zw, flowG),
+    flowS);
+#else
   vec4 base4 = layerAt(uBase, uLayers.x, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uFrames.x));
+#endif
   // The palette index: the base's red, inverted only (RECIPES).
   float paletteIndex = uFlags.x > 0.5 ? 1.0 - base4.r : base4.r;
 #ifdef PLASMA_SHADER
   vec4 noiseB4 = layerAt(uPlasmaNoiseB, uPlasmaNoiseBLayers, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uPlasmaNoiseBFrames));
-  paletteIndex = abs(base4.r - noiseB4.r);
+  float plasmaDiff = abs(base4.r - noiseB4.r);
 #endif
   float alpha;
   if (uHasTex.x > 0.5) {
     float alphaFrame = uFlags.w > 0.5 ? frame : uAlphaAnim.x + uAlphaAnim.y * vParams.z;
     vec4 a4 = layerAt(uAlpha, uLayers.y, alphaUV * uAlphaXf.xy + uAlphaXf.zw, floor(fract(alphaFrame) * uFrames.y));
+#ifdef FLOW_BLEND
+    // flowAffectsAlpha with SYNC_TEXTURE_ANIM: the alpha map's own frames and fraction, read at the
+    // base's flow-pushed UVs and blended (98683624 L946-975). Without it, the plain UV above.
+    if (uFlow.w > 0.5 && uFlags.w > 0.5) {
+      float aX = fract(alphaFrame) * uFrames.y;
+      float aF = floor(aX);
+      float aS = aX - aF;
+      float aG = (aF >= uFrames.y - 1.0 && uFlow.z > 0.5) ? 0.0 : aF + 1.0;
+      a4 = mix(
+        layerAt(uAlpha, uLayers.y, flowA * uAlphaXf.xy + uAlphaXf.zw, aF),
+        layerAt(uAlpha, uLayers.y, flowB * uAlphaXf.xy + uAlphaXf.zw, aG),
+        aS);
+    }
+#endif
     alpha = uFlags.y > 0.5 ? a4.r : a4.a;
     // Black and white points before the invert (RECIPES).
     alpha = blackWhite(alpha, uAlphaBW);
@@ -659,6 +734,14 @@ void main() {
   } else {
     alpha = base4.a;
   }
+#ifdef PLASMA_SHADER
+#ifdef PLASMA_DEPTH_FADE
+  float plasmaFade = plasmaDepthFade();
+#else
+  float plasmaFade = 0.0;
+#endif
+  paletteIndex = clamp((1.0 - plasmaFade * vColor.a * alpha) * uPlasmaFade.w + plasmaDiff, 0.0, 1.0);
+#endif
 #ifdef HEAT_SHADER
   // The heat map is read on ONE layer of its sheet, floor(fract(frame) * heatMap_texture_frameCount),
   // its own frame count (the Library's pixel program tracer, bf4bc711 line 1041, 7e5acef). Sampling
@@ -682,6 +765,9 @@ void main() {
   }
 #if defined(HEAT_SHADER) && !defined(LIT_SHADER)
   color += heatColor * uHeatParams.y;
+#endif
+#ifdef COLOR_DEPTH_FADE
+  color *= plasmaDepthFade();
 #endif
   float o = alpha * vColor.a;
   bool bwDone = false;
@@ -821,6 +907,11 @@ void main() {
 #endif
   o *= vNearFar;
   if (!bwDone && (vAlphaBW.y != 0.0 || vAlphaBW.z != 1.0)) o = particleBlackWhite(o, vAlphaBW.y, vAlphaBW.z);
+  // Every particle pixel program ends with a_out = saturate(a x ...) (e478aa64 1e0b2286 L1003-1010,
+  // 98683624 @1216; infinite-library oddball-materials.md section 1): the skull shell's 4|N.V|^5
+  // fresnel (9c8f6a88 189b6342 L1146-1163) never pushes the alpha past 1. A float render target
+  // would not clamp it.
+  o = min(o, 1.0);
   if (o <= 0.0) discard;
   gl_FragColor = vec4(color * uExposure, o);
 }`
@@ -843,6 +934,8 @@ export interface Pool {
   /** x the particle's raw (pre-remap) alpha, y/z its alphaBlackPoint/alphaWhitePoint (4bddb93). */
   alphaBW: THREE.InstancedBufferAttribute
   mode: 'perpendicular' | 'facing' | 'parallel' | 'mesh' | 'meshLocal' | 'local' | 'localVertical' | 'vertical'
+  /** A 'meshLocal' pool on the CONFIRMED style-10 mesh basis (STYLE_TEN_YZ) whatever its owner's rule (`styleTenMeshOf`). */
+  styleTenMesh: boolean
   n: number
   /** A lit pool's first particle this frame, world space (its probe's point); null otherwise. */
   at: THREE.Vector3 | null
@@ -925,11 +1018,40 @@ export const SPRITE_RECT_SQUARE: readonly [number, number, number, number] = [-1
  * The pad line dd5be119's (-0.125, -1, 0.25, 2) gives [0.125, 1, 0, 0]: 1/8 as wide.
  */
 export function spriteRectOf(s: IdleSystem, mode: Pool['mode']): [number, number, number, number] {
-  const r = s.render.spriteRect
+  const r = uploadedSpriteRect(s)
   if (!r || mode === 'mesh' || mode === 'meshLocal' || !(r[2] > 0) || !(r[3] > 0)) return [1, 1, 0, 0]
   const hx = r[2] / 2
   const hy = r[3] / 2
   return [hx, hy, (r[0] + hx) / hx, (r[1] + hy) / hy]
+}
+
+/**
+ * uploadedSpriteRect is the rect the engine uploads as spriteOffsetAndScale for system `s`: the
+ * prt3's runtime sprite rect (`IdleRender.spriteRect`) keeps its z, w, and its x, y are rebuilt
+ * from the emitter's particle center offset (cx, cy) as x = -(cx + 0.5) x z, y = 2 cy - 1
+ * (0x14082ffe8 at 0x140830105..0x140830185; infinite-library oddball-materials.md section 4,
+ * CONFIRMED). The Oddball flames' (-0.7, 0, 1.4, 2) with (0, 0.3) becomes (-0.7, -0.4, 1.4, 2);
+ * a (0, 0) offset gives (-z/2, -1), the square rect and the pad line's as tagged. Data without the
+ * offset (a library before weapons schema 118, the level export) keeps the tag's rect.
+ */
+export function uploadedSpriteRect(s: IdleSystem): [number, number, number, number] | undefined {
+  const r = s.render.spriteRect
+  const c = s.emitter.particleCenterOffset
+  if (!r || !c) return r
+  return [-(c[0] + 0.5) * r[2], 2 * c[1] - 1, r[2], r[3]]
+}
+
+/**
+ * quadCenterOffsetOf is the prt3 center offset (`IdleRender.centerOffset`, +0x18) a pool shifts its
+ * particles by: none for a sprite quad, which the vertex template builds only from
+ * spriteOffsetAndScale (the prt3's offset has no effect on it, infinite-library
+ * oddball-materials.md section 4, CONFIRMED; the flames' (0, 0.5) lifted them half a size); a mesh
+ * particle's programs are not that template and keep it.
+ */
+export function quadCenterOffsetOf(s: IdleSystem, mode: Pool['mode']): [number, number] | null {
+  if (mode !== 'mesh' && mode !== 'meshLocal') return null
+  const co = s.render.centerOffset
+  return co && (co[0] || co[1]) ? [co[0], co[1]] : null
 }
 
 /**
@@ -1176,10 +1298,26 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uTintMax = { value: new THREE.Vector4(num(c, 'tint_max', 0), num(c, 'tint_max', 1), num(c, 'tint_max', 2), 1) }
     uniforms.uTintMult = { value: new THREE.Vector4(num(c, 'tint_mult_min'), num(c, 'tint_mult_max'), num(c, 'randomMult'), num(c, 'randomColor')) }
   }
+  const colorFade = !plasmaNoiseB && colorDepthFades(r.shader, c, r.appearance)
+  if (colorFade) {
+    uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), 1) }
+    const snap = sharedWaterSnapshot().uniforms
+    uniforms.uWaterDepth = snap.uWaterDepth
+    uniforms.uWaterSnap = snap.uWaterSnap
+    uniforms.uWaterCam = snap.uWaterCam
+  }
   if (plasmaNoiseB) {
     uniforms.uPlasmaNoiseB = { value: files.texture(plasmaNoiseB.file, plasmaNoiseB.srgb) }
     uniforms.uPlasmaNoiseBLayers = { value: Math.max(1, plasmaNoiseB.layers) }
     uniforms.uPlasmaNoiseBFrames = { value: Math.max(1, num(c, 'plasmaNoiseTextureB_texture_frameCount', 0, 1)) }
+    uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), num(c, 'plasmaValueMultiplier', 0, 1)) }
+    if (plasmaDepthFades(c, r.appearance)) {
+      // The shared scene snapshot's uniform objects: every reader sees this render's copy.
+      const snap = sharedWaterSnapshot().uniforms
+      uniforms.uWaterDepth = snap.uWaterDepth
+      uniforms.uWaterSnap = snap.uWaterSnap
+      uniforms.uWaterCam = snap.uWaterCam
+    }
   }
   if (dist) {
     uniforms.uDist = { value: files.texture(dist.file, dist.srgb) }
@@ -1243,6 +1381,19 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   if (tint) defines.TINT_SHADER = ''
   if (radial) defines.RADIAL_SHADER = ''
   if (plasmaNoiseB) defines.PLASMA_SHADER = ''
+  if (plasmaNoiseB && plasmaDepthFades(c, r.appearance)) defines.PLASMA_DEPTH_FADE = ''
+  if (colorFade) defines.COLOR_DEPTH_FADE = ''
+  // The flow warp and frame blend: a sprite-core shader that carries flowStrength and its flow map
+  // (particle_look.go flowCores, schema 117: c8fefad4, 9c8f6a88). The flow program keeps its own path.
+  const flowMap = !flow && !model && c.flowStrength !== undefined ? tex('oflowmap') : undefined
+  if (flowMap) {
+    defines.FLOW_BLEND = ''
+    uniforms.uFlowMap = { value: files.texture(flowMap.file, flowMap.srgb) }
+    uniforms.uFlowLayers = { value: Math.max(1, flowMap.layers) }
+    uniforms.uFlow = { value: new THREE.Vector4(Math.max(1, num(c, 'oflowmap_texture_frameCount', 0, 1)), num(c, 'flowStrength'), num(c, 'oflowLooped'), num(c, 'flowAffectsAlpha')) }
+    uniforms.uFlowXf = { value: vec4Of(c, 'oflowmap_texture_transform') }
+    uniforms.uFlowSigned = { value: flowMap.signed ? 1 : 0 }
+  }
   const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -1267,6 +1418,44 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     }
   }
   return material
+}
+
+/**
+ * plasmaDepthFades: a plasma material (7094f70e) fades into its threshold against the scene depth
+ * (PLASMA_DEPTH_FADE): its DepthFadeRange is above 0. INFERRED that the engine's
+ * cbParticleCachedConstants.depthFadeEnabled is set exactly then (a range of 0 would divide by 0;
+ * infinite-library oddball-effect-chain.md 13.1). The pools that draw one keep the scene snapshot
+ * (`water3d.makeWaterProbe`) taken each render.
+ */
+export function plasmaDepthFades(c: Record<string, number[]>, appearance?: number): boolean {
+  return depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
+}
+
+/**
+ * RENDER_APPEARANCE_DEPTH_FADE: the prt3's own appearance flags (+0x10, `IdleRender.appearance`)
+ * bit 2, which the emitter's cached-constants fill copies into cbParticleCachedConstants
+ * .depthFadeEnabled (0x14082ffe8 at 0x14083007b; infinite-library decode/oddball-materials
+ * 5c00ddf9, oddball-materials.md section 4, CONFIRMED). The Oddball flames 0x85 and arcs 0x84 have
+ * it; the starburst 0x80 and the shells ef15af85/0330b15f 0x91 do not.
+ */
+export const RENDER_APPEARANCE_DEPTH_FADE = 1 << 2
+
+/** depthFadeEnabled: the depth fade's switch (RENDER_APPEARANCE_DEPTH_FADE); an export without the prt3's flags keeps the range test alone. */
+export function depthFadeEnabled(appearance: number | undefined): boolean {
+  return appearance === undefined || (appearance & RENDER_APPEARANCE_DEPTH_FADE) !== 0
+}
+
+/** The flame flipbook shader (flipbook read through a 2D palette, flow map). */
+export const FLAME_SHADER = 'c8fefad4'
+
+/**
+ * colorDepthFades: a flame flipbook material (c8fefad4) multiplies its color by the scene-depth fade
+ * (COLOR_DEPTH_FADE; pixel 98683624 L459-L512, the fade %171 lerped in by 1 - ecInscatterScale, 0 in
+ * a game view, INFERRED) when its DepthFadeRange is above 0: the Oddball's flames 029c944c (1.0 wu)
+ * and b6946b1f (0.125 wu).
+ */
+export function colorDepthFades(shader: string | undefined, c: Record<string, number[]>, appearance?: number): boolean {
+  return shader === FLAME_SHADER && depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
 }
 
 /**
@@ -1366,6 +1555,24 @@ const MESH_LOCAL = new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new
  * is not traced; the Dam pool's style-10 meshes (direction (1, 0, 0), the emitter's X) are unchanged.
  */
 const STYLE_TEN_YZ = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0))
+
+/**
+ * STYLE_TEN_MESH_SHADERS: the shaders whose style-10 mesh vertex programs the Library read and
+ * CONFIRMED on STYLE_TEN_YZ (infinite-library oddball-materials.md section 3, branch
+ * decode/oddball-materials 486e318b): 9c8f6a88 (vertex 8b9fc04d / 422b6e85, L1138-1194, L1340-1354)
+ * and 1b9b5020 (vertex 1b9b2328 / 5eac8a94, the same branch at L1230-1259). Mesh x goes to the
+ * emitter's left, y to its up, z to its forward, times rec[+12]. With the Oddball skull's relative
+ * angles (0, +pi/2, -pi/2) that lands the skull shells ef15af85 and 0330b15f unrotated in fx_root's
+ * frame. Pools that draw style-10 meshes on MESH_LOCAL (the weapon idle pools, fitted to the
+ * Energy Sword) take STYLE_TEN_YZ for these shaders only, so the sword keeps its basis until the
+ * two are reconciled.
+ */
+export const STYLE_TEN_MESH_SHADERS: ReadonlySet<string> = new Set(['9c8f6a88', '1b9b5020'])
+
+/** styleTenMeshOf: whether system `s` drawn in `mode` takes STYLE_TEN_YZ (STYLE_TEN_MESH_SHADERS) on a pool whose rule is MESH_LOCAL. */
+export function styleTenMeshOf(s: IdleSystem, mode: Pool['mode']): boolean {
+  return mode === 'meshLocal' && STYLE_TEN_MESH_SHADERS.has(s.render.shader)
+}
 /** The emitter's X (Halo forward) in the GLB axes the pools write in: a style-10 level mesh's spin axis (STYLE_TEN_YZ). */
 const EMITTER_X = new THREE.Vector3(1, 0, 0)
 const X = new THREE.Vector3()
@@ -1417,6 +1624,8 @@ export class ParticlePools {
   private readonly light: ParticleLight | null
   private readonly styleTenYZ: boolean
   private readonly meshAxisScale: MeshAxisRule
+  /** The scene snapshot's probe, made with the first depth-faded plasma pool (`plasmaDepthFades`). */
+  private snapshotProbe: THREE.Mesh | null = null
 
   /**
    * `light`: the scene's sun and probes, for the lit program (without it, lit pools draw unlit by the
@@ -1504,10 +1713,9 @@ export class ParticlePools {
     const attr = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(POOL_CAPACITY * n), n).setUsage(THREE.DynamicDrawUsage)
     if (this.styleTenYZ && mode === 'local') material.uniforms.uFacing.value = 5
     const at = material.defines.LIT_SHADER === '' ? new THREE.Vector3() : null
-    const co = s.render.centerOffset
-    const centerOffset: [number, number] | null = co && (co[0] || co[1]) ? [co[0], co[1]] : null
+    const centerOffset = quadCenterOffsetOf(s, mode)
     const rect = spriteRectOf(s, mode)
-    const pool: Pool = { mesh: new THREE.InstancedMesh(g, material, POOL_CAPACITY), color: attr(4), params: attr(4), bill: attr(4), rand: attr(4), alphaBW: attr(4), mode, n: 0, at, centerOffset, rectHalf: [rect[0], rect[1]], ready: true }
+    const pool: Pool = { mesh: new THREE.InstancedMesh(g, material, POOL_CAPACITY), color: attr(4), params: attr(4), bill: attr(4), rand: attr(4), alphaBW: attr(4), mode, styleTenMesh: styleTenMeshOf(s, mode), n: 0, at, centerOffset, rectHalf: [rect[0], rect[1]], ready: true }
     g.setAttribute('aColor', pool.color)
     g.setAttribute('aParams', pool.params)
     g.setAttribute('aBill', pool.bill)
@@ -1522,6 +1730,13 @@ export class ParticlePools {
     this.root.add(pool.mesh)
     this.pools.set(id, pool)
     warmDrawn.add(pool.mesh)
+    // A plasma pool that fades against the scene depth reads the shared scene snapshot; its probe
+    // (one per pools root) takes it after the opaque pass of every render (water3d).
+    if ((material.defines.PLASMA_DEPTH_FADE === '' || material.defines.COLOR_DEPTH_FADE === '') && !this.snapshotProbe) {
+      this.snapshotProbe = makeWaterProbe()
+      this.snapshotProbe.name = `${this.prefix}:depth-snapshot-probe`
+      this.root.add(this.snapshotProbe)
+    }
     // A lit pool draws with the probe `end` binds (`litEnv`, its cube-UV defines from the probe's
     // size): bind one now, so the compile below builds that program and not the probe-less one (a
     // grenade's lit pool linked its probe program inside a draw for 2 s after ready, Empyrean
@@ -1576,7 +1791,7 @@ export class ParticlePools {
       // z on X x Z = -Y. The roll about the direction comes first, as for 'mesh' (inferred), as in
       // infinite-library ede2f16. On the level effects' basis the roll is about the emitter's X
       // instead (STYLE_TEN_YZ, EMITTER_X: Recharge's rain).
-      if (this.styleTenYZ) LOCAL.makeRotationAxis(EMITTER_X, p.angle).multiply(STYLE_TEN_YZ).scale(this.meshScale(p))
+      if (this.styleTenYZ || pool.styleTenMesh) LOCAL.makeRotationAxis(EMITTER_X, p.angle).multiply(STYLE_TEN_YZ).scale(this.meshScale(p))
       else LOCAL.makeRotationAxis(Z, p.angle).multiply(MESH_LOCAL).scale(this.meshScale(p))
     } else if (pool.mode === 'parallel') {
       // The direction is the frame's Z; the shader turns the quad about it and rolls it by the angle.
@@ -1634,5 +1849,9 @@ export class ParticlePools {
     }
     this.pools.clear()
     this.quad.dispose()
+    // Its geometry's dispose releases its hold on the shared snapshot (makeWaterProbe).
+    this.snapshotProbe?.removeFromParent()
+    this.snapshotProbe?.geometry.dispose()
+    this.snapshotProbe = null
   }
 }

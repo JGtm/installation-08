@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { heldReading, lastIndexAt } from '@/lib/replay/replayLogic'
 import type { ReplayPoint } from '@/lib/api/types'
-import { labelKeyOf, lastLevelChange, magsForWeapon, weaponFovScaleAt, weaponHiddenAt, type Zoom3d } from './scopeLogic'
+import { labelKeyOf, lastLevelChange, magsForWeapon, scopeLevelChanges, weaponFovScaleAt, weaponHiddenAt, type Zoom3d } from './scopeLogic'
 import { testReplayDoc } from '../test/testDoc'
 
 // The scan lastLevelChange replaced (scopeLogic before 2026-11-28), kept here as the reference:
@@ -16,7 +18,35 @@ function levelAtRef(points: ReplayPoint[], frame: number, hold: number): number 
   return notch.value > 0 ? Math.min(2, notch.value) : 0
 }
 
+// The changes the shared rule drops (scopeLogic levelChangesOf): a raw change (level at c differs from
+// c - 1) whose level is the one the raw change before it already reached, over the whole life.
+const REPEATED = new WeakMap<ReplayPoint[], Map<string, Set<number>>>()
+function repeatedChanges(points: ReplayPoint[], lifeStart: number, hold: number): Set<number> {
+  const byKey = REPEATED.get(points) ?? new Map<string, Set<number>>()
+  REPEATED.set(points, byKey)
+  const key = `${lifeStart}/${hold}`
+  const cached = byKey.get(key)
+  if (cached) return cached
+  const out = repeatedChangesOf(points, lifeStart, hold)
+  byKey.set(key, out)
+  return out
+}
+
+function repeatedChangesOf(points: ReplayPoint[], lifeStart: number, hold: number): Set<number> {
+  const levelAtOrZero = (f: number) => (f < lifeStart ? 0 : levelAtRef(points, f, hold))
+  const all = [...new Set([lifeStart, ...points.flatMap((p) => [p.t, p.t + hold + 1])])].sort((a, b) => a - b)
+  const out = new Set<number>()
+  let reached: number | null = null
+  for (const c of all) {
+    if (levelAtOrZero(c) === levelAtOrZero(c - 1)) continue
+    if (levelAtOrZero(c) === reached) out.add(c)
+    reached = levelAtOrZero(c)
+  }
+  return out
+}
+
 function lastLevelChangeScan(points: ReplayPoint[], lifeStart: number, frame: number, hold: number): number | null {
+  const repeated = repeatedChanges(points, lifeStart, hold)
   const levelAtOrZero = (f: number) => (f < lifeStart ? 0 : levelAtRef(points, f, hold))
   const candidates: number[] = []
   const bound = Math.max(300, hold + 1)
@@ -32,7 +62,7 @@ function lastLevelChangeScan(points: ReplayPoint[], lifeStart: number, frame: nu
   for (const c of candidates) {
     if (c > frame || c === previous) continue
     previous = c
-    if (levelAtOrZero(c) !== levelAtOrZero(c - 1)) return c
+    if (levelAtOrZero(c) !== levelAtOrZero(c - 1) && !repeated.has(c)) return c
   }
   return null
 }
@@ -88,6 +118,21 @@ describe('lastLevelChange', () => {
       if (c !== null) found.add(c)
     }
     expect(found.size).toBeGreaterThan(10)
+  })
+})
+
+// The ledger's Go port of the level rule (cmd/infinite-theater-3d/serve_ledger_zooms.go, kind
+// "zoom") is pinned to this one by a shared fixture: both sides must list its `changes`.
+describe('scopeLevelChanges on the shared ledger fixture', () => {
+  it('lists the fixture changes the Go ledger lists', () => {
+    const fixture = JSON.parse(readFileSync(resolve(process.cwd(), '../cmd/infinite-theater-3d/testdata/zoom_rule.json'), 'utf8')) as {
+      frameIntervalMs: number
+      lives: { start: number; end: number; points: ReplayPoint[]; changes: { t: number; from: number; to: number }[] }[]
+    }
+    const doc = testReplayDoc({ frameIntervalMs: fixture.frameIntervalMs })
+    for (const life of fixture.lives) {
+      expect(scopeLevelChanges(doc, life.points, life.start, life.end)).toEqual(life.changes)
+    }
   })
 })
 

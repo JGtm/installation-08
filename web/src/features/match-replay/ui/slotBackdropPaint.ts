@@ -7,11 +7,14 @@
  * Until the HUD set serves the screen and its bitmaps, nothing is drawn.
  */
 import { hudScreenPart, type SpecPart } from '../model/reticleScreens'
-import { SLOT_BOX, SLOT_SCREEN, slotBackdropAt, slotBackdropLayers, type BitmapPixels, type SlotLayer, type SlotSample } from '../model/slotBackdrop'
+import { SLOT_BOX, SLOT_EMPTY_STATE, SLOT_SCREEN, slotBackdropAt, slotBackdropLayers, type BitmapPixels, type SlotLayer, type SlotSample } from '../model/slotBackdrop'
 import { reticleImage } from './reticleImages'
 
-/** A slot's box, in device pixels of the canvas (or frame) it is painted on. */
-export interface SlotRect { x: number; y: number; w: number; h: number }
+/**
+ * A slot's box, in device pixels of the canvas (or frame) it is painted on. mpty: the slot holds
+ * nothing and is drawn in its state 0 (SLOT_EMPTY_STATE), under the other slots.
+ */
+export interface SlotRect { x: number; y: number; w: number; h: number; empty?: boolean }
 
 const pixelCache = new Map<string, BitmapPixels>()
 
@@ -32,15 +35,25 @@ export function bitmapPixels(bitmap: string): BitmapPixels | null {
   return p
 }
 
-let layersOf: { part: SpecPart; layers: SlotLayer[] | null } | null = null
+let layersOf: { part: SpecPart; layers: SlotLayer[] | null; empty: SlotLayer[] | null } | null = null
 
 /** servedSlotLayers: the backdrop's layers from the served slot screen, null until it is served (and its bitmaps loaded). */
 export function servedSlotLayers(): SlotLayer[] | null {
   const part = hudScreenPart(SLOT_SCREEN)
   if (!part) return null
-  if (layersOf?.part !== part) layersOf = { part, layers: slotBackdropLayers(part) }
+  if (layersOf?.part !== part) layersOf = { part, layers: slotBackdropLayers(part), empty: slotBackdropLayers(part, SLOT_EMPTY_STATE) }
   const layers = layersOf.layers
   return layers && layers.every((l) => bitmapPixels(l.bitmap)) ? layers : null
+}
+
+/** servedEmptySlotLayers: the same backdrop in the slot's state 0 (SLOT_EMPTY_STATE), null until served. */
+export function servedEmptySlotLayers(): SlotLayer[] | null {
+  return servedSlotLayers() ? layersOf?.empty ?? null : null
+}
+
+/** paintOrder: the slots with the empty ones first, so the others draw over them (state 0's offset_z 20). */
+function paintOrder<T extends { empty?: boolean }>(slots: readonly T[]): T[] {
+  return [...slots.filter((s) => s.empty), ...slots.filter((s) => !s.empty)]
 }
 
 /**
@@ -50,7 +63,7 @@ export function servedSlotLayers(): SlotLayer[] | null {
 export function deviceRects(ctx: CanvasRenderingContext2D, slots: readonly SlotRect[]): SlotRect[] {
   const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null
   if (!m) return [...slots]
-  return slots.map((r) => ({ x: m.a * r.x + m.e, y: m.d * r.y + m.f, w: m.a * r.w, h: m.d * r.h }))
+  return slots.map((r) => ({ x: m.a * r.x + m.e, y: m.d * r.y + m.f, w: m.a * r.w, h: m.d * r.h, empty: r.empty }))
 }
 
 const srgb = (v: number) => { const c = v > 1 ? 1 : v < 0 ? 0 : v; return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055 }
@@ -60,13 +73,15 @@ const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) 
 function forEachSlotPixel(slots: readonly SlotRect[], layers: readonly SlotLayer[], fn: (x: number, y: number, s: SlotSample) => void): void {
   const s: SlotSample = { cover: [0, 0, 0, 0], light: [0, 0, 0] }
   const tmp = [0, 0, 0]
-  for (const r of slots) {
+  const empty = servedEmptySlotLayers() ?? layers
+  for (const r of paintOrder(slots)) {
+    const use = r.empty ? empty : layers
     const x0 = Math.round(r.x), y0 = Math.round(r.y), x1 = Math.round(r.x + r.w), y1 = Math.round(r.y + r.h)
     if (x1 <= x0 || y1 <= y0) continue
     for (let y = y0; y < y1; y++) {
       const uy = ((y + 0.5 - r.y) / r.h) * SLOT_BOX[1]
       for (let x = x0; x < x1; x++) {
-        slotBackdropAt(layers, bitmapPixels, ((x + 0.5 - r.x) / r.w) * SLOT_BOX[0], uy, s, tmp)
+        slotBackdropAt(use, bitmapPixels, ((x + 0.5 - r.x) / r.w) * SLOT_BOX[0], uy, s, tmp)
         fn(x, y, s)
       }
     }
@@ -122,7 +137,7 @@ export function paintSlotBackdrops(cover: HTMLCanvasElement, light: HTMLCanvasEl
 export function compositeSlotBackdrop(ctx: CanvasRenderingContext2D, slots: readonly SlotRect[], gain: number): boolean {
   const layers = servedSlotLayers()
   if (!layers || gain <= 0) return false
-  for (const r of deviceRects(ctx, slots)) {
+  for (const r of paintOrder(deviceRects(ctx, slots))) {
     const x0 = Math.max(0, Math.round(r.x)), y0 = Math.max(0, Math.round(r.y))
     const x1 = Math.min(ctx.canvas.width, Math.round(r.x + r.w)), y1 = Math.min(ctx.canvas.height, Math.round(r.y + r.h))
     if (x1 <= x0 || y1 <= y0) continue

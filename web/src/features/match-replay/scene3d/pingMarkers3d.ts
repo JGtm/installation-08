@@ -12,7 +12,12 @@
  * decimal) stands at the navpoint's number group offset, in its font and size.
  *
  * OFF SCREEN, a marker docks on the game's rounded-rectangle clamp (`gameClampPoint`, same shape
- * as the pad navpoints) in the ping's direction with the navpoint's arrow turned toward it. NOT
+ * as the pad navpoints) in the ping's direction with the navpoint's arrow turned toward it.
+ *
+ * THE WHOLE WIDGET SCALES WITH DISTANCE as every non-docked navpoint does (`navpointScaleAt`: the
+ * navpoint shader's distance scale, CONFIRMED for every navpoint, Library pad-navpoint.md
+ * R4.2/R4.4); a docked marker stays at ScaleNear. Before this a ping drew at its authored size at
+ * every distance (Jordan, 2026-12-09). NOT
  * DRAWN YET: the stack count that replaces the "!" (its image
  * animations are not decoded), the markers' intro animation. How long
  * a marker stays is `PING_MARKER_MS`, a stand-in (not game data).
@@ -27,7 +32,9 @@ import { activePingMarkers, pingsOf, seenPings, type ReplayPingEvent } from '../
 import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { Label } from './labelRenderer3d'
+import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
 import type { NavMark3d, NavMarkPart } from './navMarks3d'
+import { navpointScaleAt } from './objectiveNavpoints3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, navpointDistanceText } from './padNavpointMarkers3d'
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
 import { toThree } from './tracks3d'
@@ -101,6 +108,10 @@ interface Marker {
   docked: boolean
   /** The dock direction last written (radians, y down), for the export's paint list. */
   dockDir: number
+  /** The box every part sits in, scaled as a whole (the Label's own element keeps the CSS2D transform). */
+  box: HTMLDivElement
+  /** The widget's scale now (`navpointScaleAt`). */
+  scale: number
 }
 
 /** The distance (u) in front of the camera at which a docked marker is placed (the pad navpoints' own). */
@@ -141,32 +152,37 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     // A ping without an enemy draws the same diamond in white (Jordan's note on shot 23).
     const tint = (c: string | undefined) => (c === 'enemy' && !ping.enemy ? 'white' : c)
     const point = document.createElement('div')
-    point.style.cssText = 'width:0;height:0;'
+    // The HUD Marker Opacity setting (`navpointOpacity`), live through its document token.
+    point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
+    const scale0 = navpointScaleAt(null)
+    const box = document.createElement('div')
+    box.style.cssText = `position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;transform:scale(${scale0.toFixed(3)});`
+    point.appendChild(box)
     for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
       if (!(l.alpha > 0)) continue
       const el = document.createElement('div')
       const mask = `url("${HUD_SET}${l.file}") center / contain no-repeat`
       const scale = l.scale > 0 ? l.scale : 1
       el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(l.width * scale)};height:${cq(l.height * scale)};opacity:${l.alpha};background:${inkOf(tint(l.color2 ?? l.color), styles.colors)};-webkit-mask:${mask};mask:${mask};pointer-events:none;`
-      point.appendChild(el)
+      box.appendChild(el)
     }
     const em = style.distanceSize * NAV_TEXT_EM_PER_SIZE
     const weight = /medium/i.test(style.distanceFont) ? 500 : 400
     const distance = document.createElement('div')
     const ink = inkOf(tint('enemy'), styles.colors)
     distance.style.cssText = `position:absolute;left:0;top:${cq(style.distanceOffsetY)};transform:translate(-50%,-50%);white-space:nowrap;line-height:1;color:${ink};font:italic ${weight} 1em 'Normative Pro', ${HUD_FONT_FAMILY};font-size:${cq(em)};pointer-events:none;`
-    point.appendChild(distance)
+    box.appendChild(distance)
     let arrow: HTMLDivElement | null = null
     if (style.arrow?.file) {
       arrow = document.createElement('div')
       const mask = `url("${HUD_SET}${style.arrow.file}") center / contain no-repeat`
       arrow.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(tint('enemy'), styles.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
-      point.appendChild(arrow)
+      box.appendChild(arrow)
     }
     const obj = new Label(point)
     obj.visible = false
     this.ctx.root.add(obj)
-    return { ping, obj, distance, distanceText: '', arrow, docked: false, dockDir: 0 }
+    return { ping, obj, distance, distanceText: '', arrow, docked: false, dockDir: 0, box, scale: scale0 }
   }
 
   update(frame: number): void {
@@ -218,7 +234,10 @@ export class PingMarkers3dLayer implements ActionLayer3d {
       m.docked = docked
       if (this.ctx.cameraPosition) {
         this.ctx.cameraPosition(_cam)
-        const text = navpointDistanceText(_cam.distanceTo(_world))
+        // World units (the curve's NAV_DISTANCE_*_U); the text converts to meters itself.
+        const units = _cam.distanceTo(_world)
+        this.setScale(m, navpointScaleAt(docked ? null : units))
+        const text = navpointDistanceText(units)
         if (text !== m.distanceText) {
           m.distance.textContent = text
           m.distanceText = text
@@ -232,6 +251,13 @@ export class PingMarkers3dLayer implements ActionLayer3d {
       m.obj.removeFromParent()
       this.markers.delete(ping)
     }
+  }
+
+  /** setScale scales the marker's whole widget to `scale`, when it moved. */
+  private setScale(m: Marker, scale: number): void {
+    if (Math.abs(scale - m.scale) < 0.005) return
+    m.box.style.transform = `scale(${scale.toFixed(3)})`
+    m.scale = scale
   }
 
   /**
@@ -275,7 +301,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
         const r = style.arrowOffset ?? 0
         parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
       }
-      out.push({ obj: m.obj, scale: 1, opacity: 1, parts })
+      out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
     }
   }
 

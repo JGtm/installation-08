@@ -1,14 +1,16 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-horizontal-tagline-dark.svg"><img alt="Hindsight: Replay, Analysis, Simulation" src="assets/brand/logo-horizontal-tagline-light.svg" width="480"></picture></p>
 
-**Halo Infinite's Theater, reborn outside the game, with everything turned up.**
+**Halo Infinite, taken apart and rebuilt from scratch in three.js, using the files from your own Halo install.**
 
-Pick any recent match, yours or anyone else's, and Hindsight rebuilds it from your installed
-game: the real map, every Spartan in their own armor and coatings, their weapons, grenades and
-equipment, the kill feed, the HUD and the match's sounds. Watch it through anyone's eyes, over
-their shoulder, or from a free camera anywhere on the map, and export any moment to a video.
+The maps and their lighting, every Spartan's armor and coatings, the weapons, grenades and
+equipment, the effects, the HUD and the sounds are read from your installed copy of the game and
+drawn outside its engine. Nothing is recreated by hand and no game files ship with the app. It is
+close to the game now, and still being finished.
 
-The matches stay yours. Hindsight keeps the ones you open on your PC, and you can share any of
-them as a single `.film` file.
+Today Hindsight plays theater films, the game's own recording of every match, without launching
+the game. It also does a few things the game's Theater can't: it renders any stretch of a match
+to a video file, keeps the matches you open on your PC, saves one as a single `.film` file you
+can share, and plays matches from more than a year and several game updates ago.
 
 By Jordan Hewitt ([llampwall](https://github.com/llampwall)). Hindsight began as a 3D replay inside JGtm's [LevelUp](https://github.com/JGtm/LevelUp) and still uses his published decoding modules; see [Credits](#credits).
 
@@ -46,8 +48,10 @@ anywhere.
 
 ### Run it
 
-1. Download the release zip, unzip it anywhere, and double-click `hindsight.exe`.
-   It starts a small local server and opens the viewer in its own window.
+1. **[Download `hindsight.exe`](https://github.com/llampwall/hindsight/releases/latest/download/hindsight.exe)**
+   (always the latest version; that one file is the whole app), put it in a folder of its own and
+   double-click it. It starts a small local server and opens the viewer in its own window. New
+   versions install from inside the app, so this is the only download.
 
    The app is not code-signed, so the first time Windows shows **"Windows protected your PC"**.
    Click **More info**, then **Run anyway**. That is the normal prompt for unsigned software.
@@ -71,21 +75,25 @@ shares: weapons, armor, first-person arms, coatings and the announcer. The home 
 
 Your matches and builds live in `%LOCALAPPDATA%\infinite-theater-3d\data`.
 
-The app tells you when a new release is out. To report a bug, use **Help > Report an issue**
-in the app's menu.
+When a new version is out, the app shows **Update available** at the top; click it, then
+**Update now**, and it installs and restarts. To report a bug, use **Help > Report an issue** in
+the app's menu.
 
 ### Checking a download
 
-Each release comes with a `SHA256SUMS` file. To confirm your zip is the one that was published,
-hash it and compare the result with its line in that file:
+Each file on the [release page](https://github.com/llampwall/hindsight/releases/latest) shows its
+SHA-256. To confirm your copy is the one that was published, hash it and compare:
 
 ```powershell
-Get-FileHash .\hindsight-<version>-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\hindsight.exe -Algorithm SHA256
 ```
+
+The release also has a zip with the same exe plus the license files of the code it includes.
 
 ## Watching a replay
 
-The player has a control bar and a timeline at the bottom; the keyboard covers the rest.
+The player has a control bar and a timeline at the bottom; the keyboard covers the rest. The
+same list is under **Keyboard shortcuts** at the bottom of the viewer's settings panel.
 
 | Key | Does |
 |---|---|
@@ -93,7 +101,7 @@ The player has a control bar and a timeline at the bottom; the keyboard covers t
 | Left / Right, or J / L | Back / forward 10 seconds |
 | `,` / `.` | Previous / next frame |
 | `[` / `]` | Previous / next kill, death or medal of the selected player |
-| 1 / 2 / 3 | First person / third person / free camera |
+| 1 / 2 / 3 / 4 | First person / third person / free / orbit camera |
 | V | Switch between the 3D view and the top-down view |
 | Tab (hold) | Scoreboard |
 | M | Sound on / off |

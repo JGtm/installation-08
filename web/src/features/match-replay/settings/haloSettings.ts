@@ -17,12 +17,14 @@
  */
 import { FEED_BACKGROUND_MODE_KEY, FEED_BACKGROUND_MODES, FEED_BACKGROUND_OPACITY_KEY } from '../model/feedBackground'
 import { HUD_OPACITY_KEY } from '../model/hudOpacity'
+import { NAVPOINT_OPACITY_KEY } from '../model/navpointOpacity'
 import { SCREEN_EFFECTS_EXPOSURE_KEY, SCREEN_EFFECTS_KEY } from '../model/screenEffects'
 import { RETICLE_OUTLINE_OPACITY_KEY, RETICLE_OUTLINE_THICKNESS_KEY } from '../model/reticleOutline'
 import { SHARPENING_KEY } from '../scene3d/cas3d'
 import type { GameAudioSettings } from '../sound/gameAudioSettings'
-import { dispositionEntries } from './dispositionPalette'
+import { dispositionEntries, observerTeamEntries } from './dispositionPalette'
 import { applyHaloDefaults } from './replayPreferences'
+import { OBSERVER_TEAM_COLOR_KEYS } from './teamColorRule'
 import { FOV_KEY } from './useReplay3dFov'
 import { UI_BLOOM_KEY } from './useReplay3dUiBloom'
 import { TEAM_COLOR_KEYS } from './useTeamColors'
@@ -45,12 +47,18 @@ export const HALO_MAPPINGS: readonly HaloMapping[] = [
   { halo: 'hud_opacity', key: HUD_OPACITY_KEY, convert: asNumber },
   { halo: 'friendly_ui_color', key: TEAM_COLOR_KEYS.friendly, convert: (i) => dispositionEntries('friendly')[i]?.name ?? null },
   { halo: 'enemy_ui_color', key: TEAM_COLOR_KEYS.enemy, convert: (i) => dispositionEntries('enemy')[i]?.name ?? null },
+  // Observer Team 1 / Team 2 Color (main file), indices into the Observer Team list: the fixed team
+  // colors of free camera and of a match the user is not in (`teamColorRule.ts`). No picker.
+  { halo: 'observer_team_1_color', key: OBSERVER_TEAM_COLOR_KEYS[0], convert: (i) => observerTeamEntries()[i]?.name ?? null },
+  { halo: 'observer_team_2_color', key: OBSERVER_TEAM_COLOR_KEYS[1], convert: (i) => observerTeamEntries()[i]?.name ?? null },
   { halo: 'event_feed_background_mode', key: FEED_BACKGROUND_MODE_KEY, convert: (i) => FEED_BACKGROUND_MODES[i] ?? null },
   { halo: 'event_feed_background_opacity', key: FEED_BACKGROUND_OPACITY_KEY, convert: asNumber },
   { halo: 'bloom_enabled', key: UI_BLOOM_KEY, convert: (v) => (v === 0 ? 'false' : v === 1 ? 'true' : null) },
   // The reticle outline (track R's settings): the game's units, so the integers go as they are.
   { halo: 'reticle_outline_thickness', key: RETICLE_OUTLINE_THICKNESS_KEY, convert: asNumber },
   { halo: 'reticle_outline_opacity', key: RETICLE_OUTLINE_OPACITY_KEY, convert: asNumber },
+  // HUD Marker Opacity (MP file), the game's own 0..100 (`navpointOpacity`).
+  { halo: 'navpoint_opacity', key: NAVPOINT_OPACITY_KEY, convert: asNumber },
   // The screen effect settings (`screenEffects`), in the game's own 0..100.
   { halo: 'spec_control_screen_effects', key: SCREEN_EFFECTS_KEY, convert: asNumber },
   { halo: 'spec_control_exposure', key: SCREEN_EFFECTS_EXPOSURE_KEY, convert: asNumber },

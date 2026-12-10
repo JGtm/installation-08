@@ -93,9 +93,9 @@ function stepsOf(
 /**
  * scriptShutterSteps: the steps of a camera-script file frame at script time `sMs` (film frame
  * `frame`). Each subframe's script time is `sMs + offset * (1000 / fps)`, kept inside the script
- * (0 to `lengthMs`: the clock has no time outside it), and its film frame is where the script's
- * clock maps that time (`frameAt`, the plan's own conversion), so a slowed or frozen film blurs
- * by the film's motion and the camera by its own.
+ * (`startMs` to `lengthMs`: the script's range, outside which the shot has no time), and its
+ * film frame is where the script's clock maps that time (`frameAt`, the plan's own conversion),
+ * so a slowed or frozen film blurs by the film's motion and the camera by its own.
  */
 export function scriptShutterSteps(
   sMs: number,
@@ -104,13 +104,15 @@ export function scriptShutterSteps(
   fps: number,
   lengthMs: number,
   frameAt: (sMs: number) => number,
+  startMs = 0,
 ): ShutterStep[] {
   const stepMs = 1000 / fps
   const end = Math.max(lengthMs, 0)
+  const start = Math.min(Math.max(startMs, 0), end)
   return stepsOf(
     subframeOffsets(blur.subframes, blur.shutterDeg),
     (o) => {
-      const s = Math.min(Math.max(sMs + o * stepMs, 0), end)
+      const s = Math.min(Math.max(sMs + o * stepMs, start), end)
       return { frame: frameAt(s), scriptMs: s }
     },
     { frame, scriptMs: sMs },

@@ -7,7 +7,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { exportFilm, importFraction, useFilmExport, useFilmImport } from './useFilmFiles'
+import { exportFilm, filmErrorText, importFraction, useFilmExport, useFilmImport } from './useFilmFiles'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return { ok: status < 400, status, json: async () => body } as Response
@@ -129,10 +129,36 @@ describe('useFilmExport', () => {
       result.current.start('abc')
     })
     await act(async () => {
-      resolveFetch(jsonResponse({ error: 'dialog closed' }, 409))
+      resolveFetch(jsonResponse({ error: 'dialog_failed' }, 500))
       await Promise.resolve()
     })
-    expect(result.current.note).toBe('Export failed: dialog closed')
+    expect(result.current.note).toBe('Could not open the save dialog. Try again, or restart Hindsight.')
     vi.unstubAllGlobals()
+  })
+})
+
+describe('filmErrorText', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('says a plain sentence for each known code', () => {
+    expect(filmErrorText('dialog_failed', 'import')).toBe('Could not open the file dialog. Try again, or restart Hindsight.')
+    expect(filmErrorText('dialog_failed', 'export')).toBe('Could not open the save dialog. Try again, or restart Hindsight.')
+    expect(filmErrorText('export_failed', 'export')).toContain('could not be saved')
+    expect(filmErrorText('not_a_film', 'import')).toBe('That file is not a Halo theater film.')
+  })
+
+  it('passes the server refusals that are sentences through', () => {
+    expect(filmErrorText('The match folder is not available.', 'import')).toBe('The match folder is not available.')
+  })
+
+  it('never shows a raw system error, and logs it', () => {
+    for (const raw of ['file dialog: Show 0x80070005', 'HTTP 502', 'TypeError: Failed to fetch', new Error('boom')]) {
+      const text = filmErrorText(raw, 'export')
+      expect(text).toBe('The film could not be exported. Try again.')
+    }
+    expect(console.warn).toHaveBeenCalled()
   })
 })

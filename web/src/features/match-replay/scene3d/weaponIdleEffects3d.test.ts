@@ -14,7 +14,7 @@ import type { Action3dInputs } from './action3dInputs'
 import type { ActionContext } from './actionScene3d'
 import { warmDrawn } from './compileReady3d'
 import type { PlacedObjective } from './objectives3d'
-import { particleMesh, smoothNormals, WeaponIdleEffects3dLayer } from './weaponIdleEffects3d'
+import { partFrame, particleMesh, smoothNormals, WeaponIdleEffects3dLayer } from './weaponIdleEffects3d'
 import { GeneratorPools } from './particleGenerators3d'
 import { Trails } from './trailGenerators3d'
 import {
@@ -81,6 +81,8 @@ function shockDoc(over: Parameters<typeof testReplayDoc>[0] = {}): ReplayDocumen
 
 interface Setup {
   doc?: ReplayDocumentReady
+  /** The rendering camera's world position (ctx.cameraPosition); absent: none. */
+  camera?: [number, number, number]
   shots?: boolean
   firstPerson?: boolean
   scoped?: boolean
@@ -110,6 +112,7 @@ async function layerFor(o: Setup = {}) {
     scopeMounted: () => o.scoped ?? false,
     weaponLibrary: () => '/api/weapons',
     firstPersonEffectAnchor: anchor,
+    cameraPosition: (out: THREE.Vector3) => (o.camera ? out.set(...o.camera) : null),
     weaponClipSeconds: (_key: string, action: string) => (action === 'reload_full' ? 2 : action === 'ready' ? 0.5 : null),
   } as unknown as ActionContext
   const placed = o.placed
@@ -139,15 +142,15 @@ describe('WeaponIdleEffects3dLayer', () => {
     layer.dispose()
     particle.mockRestore(); trail.mockRestore()
   })
-  it('uses the INFERRED up frame only for an unrotated origin attachment', async () => {
+  it('turns a generator by its part orientation, not a world-up stand-in (the Oddball sparks 6182862e)', async () => {
     const directions: THREE.Vector3[] = []
     const particle = vi.spyOn(GeneratorPools.prototype, 'play').mockImplementation((_k, _g, _f, anchor) => {
       directions.push(new THREE.Vector3(1, 0, 0).transformDirection(anchor)); return true
     })
     const fx = INDEX.idle_effects['1a22fee6'][0]
-    const makeIndex = (x: number) => ({ idle_effects: { '1a22fee6': [{ ...fx, marker: 'root', markers: { root: [[x, 0, 0]] }, markerRotations: { root: [[0, 0, 0, 1]] }, systems: [], generators: [{ kind: 'particles', location: '54b94882' }] }] } })
-    const a = await layerFor({ index: makeIndex(0) }); a.layer.update(50); a.layer.dispose()
-    const b = await layerFor({ index: makeIndex(1) }); b.layer.update(50); b.layer.dispose()
+    const makeIndex = (gen: Record<string, unknown>) => ({ idle_effects: { '1a22fee6': [{ ...fx, marker: 'root', markers: { root: [[0, 0, 0]] }, markerRotations: { root: [[0, 0, 0, 1]] }, systems: [], generators: [{ kind: 'particles', location: '54b94882', ...gen }] }] } })
+    const a = await layerFor({ index: makeIndex({ partOrientation: [0, Math.PI / 2, 0] }) }); a.layer.update(50); a.layer.dispose()
+    const b = await layerFor({ index: makeIndex({}) }); b.layer.update(50); b.layer.dispose()
     expect(directions[0].y).toBeCloseTo(1)
     expect(directions[1].x).toBeCloseTo(1)
     particle.mockRestore()
@@ -349,5 +352,35 @@ describe('particle meshes', () => {
     expect(g.getAttribute('uv').getX(1)).toBe(1)
     const n = smoothNormals(g.getAttribute('position').array as Float32Array)
     expect(Math.hypot(n[0], n[1], n[2])).toBeCloseTo(1)
+  })
+})
+
+describe('partFrame (a generator part\'s relative offset and orientation)', () => {
+  it('pitches the Oddball sparks 6182862e up: part orientation (0, pi/2, 0) turns +X to up, offset 0.02 forward', () => {
+    const gen = { kind: 'particles', event: 1, delay: [0, 0], duration: [1, 1], name: '', shader: '', blend: 9, maxLifetime: 2, particles: {} as never, partOffset: [0.02, 0, 0], partOrientation: [0, Math.PI / 2, 0] } as Parameters<typeof partFrame>[0]
+    const m = partFrame(gen, new THREE.Matrix4())
+    const x = new THREE.Vector3(1, 0, 0).transformDirection(m)
+    expect(x.x).toBeCloseTo(0, 6)
+    expect(x.y).toBeCloseTo(1, 6)
+    expect(x.z).toBeCloseTo(0, 6)
+    expect(new THREE.Vector3().setFromMatrixPosition(m).x).toBeCloseTo(0.02, 9)
+    // No part frame: the anchor as it is.
+    const a = new THREE.Matrix4().makeTranslation(1, 2, 3)
+    expect(partFrame({ ...gen, partOffset: undefined, partOrientation: undefined }, a.clone()).equals(a)).toBe(true)
+  })
+})
+describe('lodCutoff (the effect\'s non-rendering level of detail)', () => {
+  it('draws nothing in third person at or past the cutoff from the attachment marker, as the Oddball past 30', async () => {
+    const plays: string[] = []
+    const particle = vi.spyOn(GeneratorPools.prototype, 'play').mockImplementation((k) => { plays.push(k); return true })
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const index = { idle_effects: { '1a22fee6': [{ ...fx, marker: 'root', markers: { root: [[0, 0, 0]] }, markerRotations: { root: [[0, 0, 0, 1]] }, systems: [], lodCutoff: 30, generators: [{ kind: 'particles', location: 'root' }] }] } }
+    // The drawn model stands at (10, 2, 3).
+    const near = await layerFor({ index, camera: [10, 2, 3 + 29] }); near.layer.update(50); near.layer.dispose()
+    const n = plays.length
+    expect(n).toBeGreaterThan(0)
+    const far = await layerFor({ index, camera: [10, 2, 3 + 31] }); far.layer.update(50); far.layer.dispose()
+    expect(plays.length).toBe(n)
+    particle.mockRestore()
   })
 })

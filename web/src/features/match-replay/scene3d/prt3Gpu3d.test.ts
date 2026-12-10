@@ -273,7 +273,8 @@ describe('prt3Gpu3d', () => {
       ['ring once', ring(), [0.3, 0.9, 1.8], 400, true],
       ['forever', forever(), [0.5, 9.3, 200.4], 100, false],
       ['forever capped', forever(10), [9.3, 70.6, 500.2], 60, false],
-      ['forever once', forever(), [0.6, 4.2], 400, true],
+      // 800 seeds: the starfield is a globe (shape 1), a 3D spread whose mean is noisier than the ring's.
+      ['forever once', forever(), [0.6, 4.2], 800, true],
       ['offset', offset(), [0.7, 12.4], 300, false],
       ['offset once', offset(), [0.3, 0.9], 400, true],
       ['exact alpha', exactAlpha(), [0.7, 12.4], 300, false],
@@ -318,6 +319,8 @@ describe('prt3Gpu3d', () => {
     const s = starfield()
     // A backward launch at 4 wu/s, scaleX 10 x input 18: 4 on both paths, the axis along -X.
     s.emitter.properties = { ...s.emitter.properties, velocity: constant(-4), scaleX: { type: FN_IDENTITY, input: 18, rangeInput: 2, min: 0, max: 10 } }
+    // The globe's own direction is outward; the override keeps the emission direction (+X).
+    s.emitter.emitterFlags = EMITTER_OVERRIDE_DIRECTION
     expect(prt3GpuReasons(s, false)).toEqual([])
     const cpu = simulateSystem(s, 3.3, 7, 1, inputs, [])
     expect(cpu.length).toBeGreaterThan(0)

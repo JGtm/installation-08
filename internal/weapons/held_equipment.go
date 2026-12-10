@@ -199,6 +199,8 @@ func readHeldEquipment(ctx context.Context, gameRoot, module string, equipment m
 			// `eqip`'s marker. The Repulsor's sofa 6845f2b3 parents scen 547e170b on
 			// knockback_attach (4573f4c3, the left forearm) with secondary 0 and visibility 0
 			// (always), so its gadget is on the forearm from pickup, not on the belt `equipment`.
+			// The Threat Sensor's sofa a0ed8dfc parents on left_grip with visibility 1 (shown by its
+			// animation): it does not stay, it keeps its carried `eqip`'s marker (sofaStaysOn).
 			if use != "" && sofaStaysOn(ctx, ix, sofa, use) {
 				carried = use
 			}
@@ -262,16 +264,29 @@ const (
 	sofaAttachedOffVariant       = 0x8c
 	sofaAttachedOffParent        = 0x94
 	sofaAttachedOffSecondaryPrnt = 0x9c
+	sofaAttachedOffVisibility    = 0xa9
 )
 
+// sofaVisibleByAnimation is the attached object's "visibility behavior" (u8 at +0xa9, Z-15
+// sofa.xml: 0 always visible, 1 visibility controlled by animation (not visible by default), 2
+// controlled by animation (visible by default), 3 visible when implementation active, 4 hidden
+// when implementation active, 5 visible when in input slot) that hides the object until its
+// animation shows it. CONFIRMED (`libtool tag a0ed8dfc`, 2026-12-09): the Threat Sensor's sofa
+// a0ed8dfc parents scen c533613f on left_grip (b9358677), no secondary, visibility 1; every other
+// equipment sofa that stays on its marker reads 0 (Repulsor 6845f2b3, translocator 8f1be870,
+// repair field 0e1febf8, Grappleshot ec68a5d8, Thruster 97621f35).
+const sofaVisibleByAnimation = 1
+
 // sofaAttach is what a `sofa` root says about its gadget: the pickup it belongs to, and its first
-// attached object's default and secondary parent markers (StringIDs, 0 when none) and its variant
+// attached object's default and secondary parent markers (StringIDs, 0 when none), its variant
 // (+0x8c, the Library's sofa_attachments.go, CONFIRMED: `camo` 734ac9f4 in sofa 2bfccb4a and
-// `over_charge` 8f36d97b in sofa 06e8fb6c pick between the two glows of their shared bloc d2939254).
+// `over_charge` 8f36d97b in sofa 06e8fb6c pick between the two glows of their shared bloc d2939254)
+// and its visibility behavior (+0xa9, sofaVisibleByAnimation).
 type sofaAttach struct {
 	pickup            uint32
 	parent, secondary uint32
 	variant           uint32
+	visibility        uint8
 }
 
 // readSofaAttach reads a decompressed `sofa` tag's pickup and its first attached object's parent
@@ -304,6 +319,9 @@ func readSofaAttach(raw []byte) (sofaAttach, error) {
 		return sofaAttach{}, err
 	}
 	if out.variant, err = first.StringID(sofaAttachedOffVariant); err != nil {
+		return sofaAttach{}, err
+	}
+	if out.visibility, err = first.U8(sofaAttachedOffVisibility); err != nil {
 		return sofaAttach{}, err
 	}
 	return out, nil
@@ -379,8 +397,9 @@ func sofaStaysOn(ctx context.Context, ix *himap.ModuleIndex, id uint32, use stri
 
 // heldFromSofa turns a sofa's parent markers into a placement: a gadget with no secondary parent
 // marker stays on its default one for as long as it is attached (carried and used alike); with
-// one, it is carried on the default and used at the secondary. False when the default marker is
-// not one of the body markers the view knows.
+// one, it is carried on the default and used at the secondary. A gadget its animation shows
+// (sofaVisibleByAnimation, the Threat Sensor) is hidden while carried: it is on its marker only
+// in use (no Carried). False when the default marker is not one of the body markers the view knows.
 func heldFromSofa(s sofaAttach) (HeldEquipment, bool) {
 	parent, ok := useMarkerNames[s.parent]
 	if !ok {
@@ -390,6 +409,9 @@ func heldFromSofa(s sofaAttach) (HeldEquipment, bool) {
 		return HeldEquipment{}, false
 	}
 	if s.secondary == 0 {
+		if s.visibility == sofaVisibleByAnimation {
+			return HeldEquipment{Use: parent}, true
+		}
 		return HeldEquipment{Carried: parent, Use: parent}, true
 	}
 	use, ok := useMarkerNames[s.secondary]

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import {
-  groupMarks, leadFrame, MARK_LEAD_SECONDS, MIN_MARK_SPACING_PX, nextEventFrame, playerEvents, previousEventFrame,
+  groupMarks, leadFrame, MARK_LEAD_SECONDS, matchCounts, matchEvents, MIN_MARK_SPACING_PX, nextEventFrame, playerEvents, previousEventFrame,
   type PlayerEvent,
 } from './scrubMarks'
 
@@ -31,6 +31,21 @@ describe('playerEvents', () => {
 
   it('counts a self-kill as a death only', () => {
     expect(playerEvents('A', [kill('A', 'A', 10_000)], [], nameOf)).toEqual([{ kind: 'death', ms: 10_000, label: 'Death' }])
+  })
+})
+
+describe('matchEvents (free camera)', () => {
+  it("draws everyone's credited kills (with the killer) and medals, no deaths", () => {
+    const all = [...kills, kill('B', 'B', 120_000, ''), kill('', 'C', 130_000, '')]
+    expect(matchEvents(all, medals, nameOf)).toEqual([
+      { kind: 'medal', ms: 50_000, label: 'Perfect: Bravo', actor: 'B' },
+      { kind: 'kill', ms: 100_000, label: 'Kill: Bravo > Charlie (BR75)', actor: 'B' },
+      { kind: 'kill', ms: 156_000, label: 'Kill: Alpha > Bravo (BR75)', actor: 'A' },
+      { kind: 'kill', ms: 157_000, label: 'Kill: Alpha > Charlie', actor: 'A' },
+      { kind: 'medal', ms: 157_200, label: 'Double Kill: Alpha', actor: 'A' },
+      { kind: 'kill', ms: 174_000, label: 'Kill: Charlie > Alpha (BR75)', actor: 'C' },
+    ])
+    expect(matchCounts(all, medals)).toEqual({ kill: 4, medal: 2 })
   })
 })
 

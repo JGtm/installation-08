@@ -17,6 +17,11 @@
  * `document.documentElement` to the entries' HUD color (kill feed, text, tracker and bitmap are
  * the same color on every entry), so every CSS consumer (SVG HUD, Tailwind `tokenCssVar`, export)
  * follows a change at once, without a reload.
+ *
+ * ONE COLOR PER TEAM (2026-12-09): the entries above are the user's Friendly/Enemy choice; what
+ * every consumer draws is `shown`, the color of each slot's team under `teamColorRule.ts` (the
+ * match screen publishes it to `observerColors.ts`), so following another player never recolors
+ * a team.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
@@ -28,6 +33,7 @@ import {
   type Disposition,
   type DispositionEntry,
 } from './dispositionPalette'
+import { observerPair, useObserverState } from './observerColors'
 import { persistPreference, readStoredString, resetPreference, subscribePreference, subscribeReset } from './replayPreferences'
 
 export const TEAM_COLOR_KEYS: Readonly<Record<Disposition, string>> = {
@@ -65,7 +71,9 @@ export interface TeamColors {
   /** The enemy entry. */
   enemy: DispositionEntry
   /**
-   * What the picture draws in each slot: the two entries above. The CSS variables follow this pair.
+   * What the picture draws in each slot: while a match is shown, the color of the slot's TEAM (one
+   * fixed color per team, `observerColors.ts` and `teamColorRule.ts`), else the two entries above.
+   * The CSS variables follow this pair.
    */
   shown: { ally: DispositionEntry; enemy: DispositionEntry }
   /** setAlly / setEnemy take an entry name of the lists; anything else is ignored. */
@@ -110,7 +118,8 @@ export function useTeamColors(): TeamColors {
 
   const allyEntry = dispositionEntry('friendly', ally)
   const enemyEntry = dispositionEntry('enemy', enemy)
-  const shown = useMemo(() => ({ ally: allyEntry, enemy: enemyEntry }), [allyEntry, enemyEntry])
+  const observer = useObserverState()
+  const shown = useMemo(() => observerPair(allyEntry, enemyEntry, observer), [allyEntry, enemyEntry, observer])
 
   // The CSS variables are the single source of truth for every CSS consumer; setting them on
   // the root makes all of them follow, live. Every instance applies the same shown pair.

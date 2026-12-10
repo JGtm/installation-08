@@ -152,6 +152,7 @@ try {
     elseif (& git -C $repo status --porcelain --untracked-files=no 2>$null) { $commit = "$commit-dirty" }
     # The private update channel (cmd\infinite-theater-3d\self_update.go): baked in only when both
     # variables are set in the packaging shell, never committed. Unset, the build has no self-update.
+    # A build without them updates in place from the latest GitHub release's hindsight.exe.
     $updateFlags = ''
     if ($env:IT3D_UPDATE_MANIFEST_URL -and $env:IT3D_UPDATE_PUBLIC_KEY) {
         $updateFlags = " -X main.UpdateManifestURL=$($env:IT3D_UPDATE_MANIFEST_URL) -X main.UpdatePublicKey=$($env:IT3D_UPDATE_PUBLIC_KEY)"

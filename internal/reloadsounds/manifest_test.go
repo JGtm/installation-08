@@ -114,6 +114,35 @@ func TestRemoveStaleTakesKeepsStagedTakes(t *testing.T) {
 	}
 }
 
+// The first-person reload and swing takes (version 12) are kept by a rebuild.
+func TestRemoveStaleTakesKeepsFirstPersonTakes(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg", "reload_00000003.ogg"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clip := func(file string) map[string]Reload {
+		return map[string]Reload{"x": {Sounds: []Sound{{Takes: []Take{{File: file}}}}}}
+	}
+	m := &Manifest{Version: ManifestVersion,
+		FirstPerson:      map[string]map[string]Reload{"2b1824d5": clip("reload_00000001.ogg")},
+		MeleeFirstPerson: map[string]map[string]Reload{"4ff3937e": clip("reload_00000002.ogg")},
+	}
+	removed, err := removeStaleTakes(dir, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Errorf("removed %d takes, want 1", removed)
+	}
+	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("the first-person take %s was removed: %v", f, err)
+		}
+	}
+}
+
 // The hit and kill takes (hits.go) share the reload_ file names: a rebuild keeps them.
 func TestRemoveStaleTakesKeepsHitTakes(t *testing.T) {
 	dir := t.TempDir()

@@ -138,6 +138,16 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 			}
 			res.Manifest.Melee[key] = strikes
 		}
+		fp, err := b.meleeFirstPerson(key, jmad)
+		if err != nil {
+			return nil, err
+		}
+		if len(fp) > 0 {
+			if res.Manifest.MeleeFirstPerson == nil {
+				res.Manifest.MeleeFirstPerson = map[string]map[string]Reload{}
+			}
+			res.Manifest.MeleeFirstPerson[key] = fp
+		}
 	}
 	if err := writeManifest(opts.OutDir, res.Manifest); err != nil {
 		return nil, err
@@ -201,7 +211,13 @@ func (b *builder) weapon(id uint32, labels himap.EtiquettesArme) error {
 	if len(stances) > 0 {
 		// The film plays a weapon's reload whenever it has one, vent clip or not: no vent entry.
 		b.res.Manifest.Weapons[key] = stances
-		return b.staged(id, key)
+		if err := b.staged(id, key); err != nil {
+			return err
+		}
+		if _, ok := b.res.Manifest.Staged[key]; ok {
+			return nil // the staged clips are the first-person reload of this weapon
+		}
+		return b.firstPersonReload(id, key)
 	}
 	// The heat weapons vent where the others reload: read their vent clips, if they have any.
 	vents, err := b.vent(key, class, typ)
@@ -415,10 +431,103 @@ const (
 	modeAny          = "any"
 )
 
+// The first-person rig's plain reload clips, by their action names in the weapon's own graph: the
+// magazine still holding rounds, and the empty one (the BR75's graph 6d609d45: reload_full 72
+// frames, reload_empty 81 frames, CONFIRMED with libtool `clips 6d609d45 -sounds`).
+const (
+	fpReloadFull  = "reload_full"
+	fpReloadEmpty = "reload_empty"
+)
+
+// firstPersonReload reads a weapon's first-person rig reload clips: every sound each clip posts,
+// from its first-person event ("SFX Player Event Name"), at the rig's own frames. That is what the
+// game plays for the player himself: the first-person clip posts the third-person clip's sounds
+// (armor foley 5e34b3ed, 42c713a2, the handling 38ede75d, 0ed00eaf, 9af14857 on the BR75) plus the
+// player-only layers (2203929b, 862a3a51, and on reload_empty 08cbe47c, f5bd6392), whose world
+// events carry no media. A weapon without a first-person rig or such a clip gets no entry, and the
+// viewer keeps the third-person reload for it.
+func (b *builder) firstPersonReload(id uint32, key string) error {
+	src, err := b.arsenal.SourcesArme(id)
+	if err != nil {
+		return nil //nolint:nilerr // a weapon without a first-person block has no first-person reload
+	}
+	clips, err := b.firstPersonClips(src.Graphe, []string{fpReloadFull, fpReloadEmpty}, nil)
+	if err != nil {
+		return fmt.Errorf("reloadsounds: %s first-person reload: %w", key, err)
+	}
+	if len(clips) > 0 {
+		if b.res.Manifest.FirstPerson == nil {
+			b.res.Manifest.FirstPerson = map[string]map[string]Reload{}
+		}
+		b.res.Manifest.FirstPerson[key] = clips
+	}
+	return nil
+}
+
+// firstPersonClips reads the named action clips of a first-person graph (`anyModeRank`, the
+// parent graph loaded when the clip is inherited), each with the sounds `keep` accepts (nil: all)
+// from their first-person events. A clip the graph does not carry, or that posts no playable
+// sound, is left out.
+func (b *builder) firstPersonClips(graph uint32, actions []string, keep func(uint32) bool) (map[string]Reload, error) {
+	raw, err := b.tags.Extract(graph)
+	if err != nil {
+		return nil, fmt.Errorf("graph %08x: %w", graph, err)
+	}
+	g, err := himap.LitGrapheAnimation(graph, raw)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Reload{}
+	for _, clip := range actions {
+		rang, parent, ok := anyModeRank(g, clip)
+		if !ok {
+			continue
+		}
+		gg := g
+		if parent != 0 {
+			praw, err := b.tags.Extract(parent)
+			if err != nil {
+				return nil, fmt.Errorf("%s: parent %08x: %w", clip, parent, err)
+			}
+			if gg, err = himap.LitGrapheAnimation(parent, praw); err != nil {
+				return nil, fmt.Errorf("%s: %w", clip, err)
+			}
+		}
+		r, err := b.reloadOf(gg, rang, "first_person:"+clip, keep, true)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", clip, err)
+		}
+		if len(r.Sounds) > 0 {
+			out[clip] = r
+		}
+	}
+	return out, nil
+}
+
+// anyModeRank is ClipRank preferring the action's entry in mode "any" (the rig's default mode, the
+// one `staged` reads too), else its first entry.
+func anyModeRank(g *himap.GrapheAnimation, clipName string) (rang int, parent uint32, ok bool) {
+	id, anyMode := himap.NomAnimation(clipName), himap.NomAnimation(modeAny)
+	for _, e := range g.Entrees {
+		if e.Etiquettes[himap.NiveauxModes-1] != id || e.Etiquettes[0] != anyMode {
+			continue
+		}
+		if e.Graphe == -1 {
+			return e.Animation, 0, true
+		}
+		if e.Graphe >= 0 && e.Graphe < len(g.Parents) {
+			return e.Animation, g.Parents[e.Graphe], true
+		}
+	}
+	return ClipRank(g, clipName)
+}
+
 // staged reads the first-person sounds of a weapon whose first-person rig reloads in stages (its
-// graph names a reload_enter in mode any): each clip's sounds that no other animation of the graph
-// posts (the handling sounds every clip shares are left to the third-person reload), from their
-// first-person events. A weapon without a first-person rig or a staged reload gets no entry.
+// graph names a reload_enter in mode any): every sound each clip posts, from its first-person
+// event. Since manifest version 12 the handling sounds the clips share with the graph's other
+// animations are kept too (the game posts them from the first-person clip for the player himself);
+// the viewer plays the staged clips for the followed player in place of the third-person reload. A
+// weapon without a first-person rig or a staged reload gets no entry.
 func (b *builder) staged(id uint32, key string) error {
 	src, err := b.arsenal.SourcesArme(id)
 	if err != nil {
@@ -435,13 +544,11 @@ func (b *builder) staged(id uint32, key string) error {
 	}
 	anyMode := himap.NomAnimation(modeAny)
 	ranks := map[string]int{}
-	reloadRanks := map[int]bool{}
 	for _, e := range g.Entrees {
 		a, ok := actions[e.Etiquettes[himap.NiveauxModes-1]]
 		if !ok || e.Graphe != -1 {
 			continue
 		}
-		reloadRanks[e.Animation] = true
 		if _, seen := ranks[a]; !seen && e.Etiquettes[0] == anyMode {
 			ranks[a] = e.Animation
 		}
@@ -449,26 +556,6 @@ func (b *builder) staged(id uint32, key string) error {
 	if _, ok := ranks[stagedEnter]; !ok {
 		return nil
 	}
-	tag, err := b.tag(g.ID)
-	if err != nil {
-		return err
-	}
-	shared := map[uint32]bool{}
-	for _, an := range g.Animations {
-		if reloadRanks[an.Rang] {
-			continue
-		}
-		posted, err := animationSounds(tag, an.Groupe, an.Membre)
-		if err != nil {
-			return fmt.Errorf("reloadsounds: first-person graph %08x animation %d: %w", g.ID, an.Rang, err)
-		}
-		for _, p := range posted {
-			for _, s := range p.Sounds {
-				shared[s] = true
-			}
-		}
-	}
-	keep := func(s uint32) bool { return !shared[s] }
 	var st Staged
 	for _, c := range []struct {
 		action string
@@ -478,7 +565,7 @@ func (b *builder) staged(id uint32, key string) error {
 		if !ok {
 			continue
 		}
-		r, err := b.reloadOf(g, rang, "first_person:"+c.action, keep, true)
+		r, err := b.reloadOf(g, rang, "first_person:"+c.action, nil, true)
 		if err != nil {
 			return fmt.Errorf("reloadsounds: %s %s: %w", key, c.action, err)
 		}

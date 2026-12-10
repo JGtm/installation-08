@@ -126,3 +126,36 @@ func TestIdleEffectVariantsIndex(t *testing.T) {
 		t.Fatalf("empty variants: %s", empty)
 	}
 }
+
+// The location `replace` is the attachment's own marker (the Oddball skull's fx_root c510bc96);
+// any other location, and `replace` on an attachment without a marker, stays as it is.
+func TestAttachmentLocationReplace(t *testing.T) {
+	if got := attachmentLocation(0x54b94882, 0xc510bc96); got != 0xc510bc96 {
+		t.Fatalf("replace at fx_root = %08x, want c510bc96", got)
+	}
+	if got := attachmentLocation(0x69d15ac1, 0xc510bc96); got != 0x69d15ac1 {
+		t.Fatalf("a named location moved: %08x", got)
+	}
+	if got := attachmentLocation(0x54b94882, 0xffffffff); got != 0x54b94882 {
+		t.Fatalf("replace without a marker = %08x, want 54b94882", got)
+	}
+	if attachmentMarkers(0) != nil || len(attachmentMarkers(0xc510bc96)) != 1 {
+		t.Fatal("attachmentMarkers")
+	}
+}
+
+// The Oddball effects' levels (bfcde6cd, 1bd5f740): 0 at 0, 1 at 15, 2 at 30 non-rendering, global
+// size scale 1: nothing is drawn from 30 on. No non-rendering level past the first: no cutoff.
+func TestLodCutoffOf(t *testing.T) {
+	skull := &library.ParticleEffect{LodDistances: []float32{0, 15, 30}, LodNonRendering: []bool{false, false, true}, GlobalSizeScale: 1}
+	if got := lodCutoffOf(skull); got != 30 {
+		t.Fatalf("skull cutoff %v, want 30", got)
+	}
+	skull.GlobalSizeScale = 2
+	if got := lodCutoffOf(skull); got != 60 {
+		t.Fatalf("scaled cutoff %v, want 60", got)
+	}
+	if got := lodCutoffOf(&library.ParticleEffect{LodDistances: []float32{0}, LodNonRendering: []bool{true}}); got != 0 {
+		t.Fatalf("one level: %v", got)
+	}
+}

@@ -12,7 +12,7 @@ import { useSyncExternalStore } from 'react'
 import { msToFrames } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import type { SightCast } from './cameraSight3d'
-import { scriptClockOf, type CameraScript, type SceneObject, type ScriptClockView, type ScriptVec3 } from './cameraScript3d'
+import { scriptClockOf, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
 
 /** The camera's pose in GAME coordinates (z up) and its vertical field of view in degrees. */
 export interface CameraScriptCapture {
@@ -57,6 +57,8 @@ export interface CameraScriptHost {
    * followed player. Absent on hosts that cannot.
    */
   setFreePose?(pos: ScriptVec3, target: ScriptVec3): void
+  /** The subjects a script's anchors resolve against, as the camera uses them (the panel's path check); absent on hosts that cannot. */
+  scriptSubjects?(): ScriptSubjects
 }
 
 /**

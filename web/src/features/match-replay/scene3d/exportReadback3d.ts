@@ -70,7 +70,9 @@ export class ExportReadback3d {
     const canvas = this.canvas ?? document.createElement('canvas')
     canvas.width = width
     canvas.height = height
-    const ctx = canvas.getContext('2d')
+    // CPU-backed like the composer it is drawn into (`export3dFrame`, read back each frame for
+    // limited-range I420): `putImageData` then `drawImage` stay plain copies, no GPU round trip.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) throw new Error('2D context unavailable for the 3D export readback')
     this.canvas = canvas
     this.ctx = ctx

@@ -34,10 +34,35 @@ export const READ_ONLY_MESSAGE = 'This server is read-only: it cannot fetch matc
 export const BUSY_MESSAGE = 'The server is busy with another fetch. This match can be fetched once that one is done.'
 export const FILM_GONE_MESSAGE = 'This film is no longer available on the Halo service.'
 
+export const FETCH_NOT_FOUND_MESSAGE = 'The Halo service has no film for this match.'
+export const FETCH_SIGNED_OUT_MESSAGE = 'Your Xbox sign-in has expired. Sign in again, then fetch the match.'
+export const FETCH_SERVICE_MESSAGE = 'The Halo service is busy or not answering right now. Try again in a few minutes.'
+export const FETCH_NETWORK_MESSAGE = 'Could not reach the Halo service. Check your internet connection and try again.'
+export const FETCH_FAILED_MESSAGE = 'The match could not be fetched. Try again.'
+
 /** The server words a fetch that failed at its sign-in step `sign-in failed: <cause>`
  *  (`fetchStepSignIn` in `cmd/infinite-theater-3d/fetch.go`). */
 function isSignInFailure(error: string): boolean {
   return error.startsWith('sign-in failed')
+}
+
+/**
+ * A failed fetch's reason, in a plain sentence. The server reports the failing step and its
+ * raw cause (`fetchFailureReason` in `remote_routes.go`, which also writes it to the server
+ * log); the page never shows that text. The Halo client words a refused request
+ * `Halo service returned HTTP <status>` and a request that never got an answer `service request
+ * failed`; anything not recognized gets a generic sentence.
+ */
+export function fetchFailureText(error: string): string {
+  if (error === 'film not available') return FILM_GONE_MESSAGE
+  const status = /HTTP (\d{3})/.exec(error)?.[1]
+  if (isSignInFailure(error) || status === '401' || status === '403') return FETCH_SIGNED_OUT_MESSAGE
+  if (status === '404' || /not found/i.test(error)) return FETCH_NOT_FOUND_MESSAGE
+  if (status === '429' || status?.startsWith('5') || /unavailable|too many requests/i.test(error)) return FETCH_SERVICE_MESSAGE
+  if (/service request failed|timeout|timed out|connection|no such host|dial|network|failed to fetch/i.test(error)) {
+    return FETCH_NETWORK_MESSAGE
+  }
+  return FETCH_FAILED_MESSAGE
 }
 
 function view(
@@ -91,7 +116,7 @@ export function matchNotFetchedView(
       if (isSignInFailure(fetch.error) && auth.phase !== 'signed_in') {
         return view(SIGN_IN_MESSAGE, readOnly ? null : 'signin', null, true)
       }
-      return view(`Fetch failed: ${fetch.error}`, 'retry', null, true)
+      return view(fetchFailureText(fetch.error), 'retry', null, true)
   }
 
   if (readOnly) return view(READ_ONLY_MESSAGE)

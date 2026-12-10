@@ -683,8 +683,14 @@ describe('attachment variants and sprayer', () => {
     const sprayer = simulateSystem(s, 12.34, 3, 0, on, [])
     expect(sprayer.length).toBeGreaterThan(0)
     for (const p of sprayer) { expect(p.x).toBeCloseTo(2); expect(p.y).toBeCloseTo(0); expect(p.z).toBeCloseTo(0) }
-    // Shape 1 (not the cube 9, decoded: weaponIdleEffects3dMotion.test.ts) keeps the ring.
+    // Shape 1 is the globe (0x14099f110, `shapeSpawn`): on the sphere of the radius.
     s.emitter.shape = 1
+    const axis = s.emitter.axisScale
+    s.emitter.axisScale = [1, 1, 1]
+    for (const p of simulateSystem(s, 12.34, 3, 0, on, [])) expect(Math.hypot(p.x, p.y, p.z)).toBeCloseTo(2)
+    s.emitter.axisScale = axis
+    // A shape not decoded (not the cube 9, decoded: weaponIdleEffects3dMotion.test.ts) keeps the ring.
+    s.emitter.shape = 5
     for (const p of simulateSystem(s, 12.34, 3, 0, on, [])) { expect(p.x).toBeCloseTo(0); expect(Math.hypot(p.y, p.z)).toBeCloseTo(2) }
   })
 })
@@ -866,6 +872,19 @@ describe('shapeSpawn (decoded shape routines, dispatcher 0x14099e27c)', () => {
     expect(s.pos[0]).toBeCloseTo(0.045)
     expect(Math.hypot(s.pos[1], s.pos[2])).toBeCloseTo(0)
     expect(EMITTER_OVERRIDE_DIRECTION).toBe(8)
+  })
+
+  it('globe: a point on the sphere of radius r, its direction outward (the Oddball crackle 00407324)', () => {
+    for (const [a, b] of [[0, 0.5], [0.3, 0.9], [0.8, 0.1]]) {
+      const s = shapeSpawn(1, 0.015, 0, 0, [1, 1, 1], fixed({ 220: a, 221: b }))
+      expect(Math.hypot(...s.pos)).toBeCloseTo(0.015, 9)
+      expect(s.dir[0]).toBeCloseTo(s.pos[0] / 0.015, 9)
+      expect(s.dir[1]).toBeCloseTo(s.pos[1] / 0.015, 9)
+      expect(s.dir[2]).toBeCloseTo(s.pos[2] / 0.015, 9)
+    }
+    // Inside the shape: a ball (r cbrt(u)).
+    const ball = shapeSpawn(1, 0.5, 0, EMITTER_INSIDE_SHAPE, [1, 1, 1], fixed({ 223: 0.125 }))
+    expect(Math.hypot(...ball.pos)).toBeCloseTo(0.25, 9)
   })
 })
 

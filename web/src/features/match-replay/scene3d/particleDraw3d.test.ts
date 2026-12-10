@@ -2,6 +2,8 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { clearLateCompiler, setLateCompiler } from './compileReady3d'
+import { sharedWaterSnapshot } from './water3d'
+import { emitterFrame, emitterTurn } from './levelEffects3d'
 
 import {
   blackWhiteOf,
@@ -17,6 +19,8 @@ import {
   nearFarOf,
   PARTICLE_VERTEX,
   ParticlePools,
+  quadCenterOffsetOf,
+  uploadedSpriteRect,
   particleExposureShare,
   programOf,
   SPRITE_QUAD_HALF_EXTENT,
@@ -163,6 +167,35 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     const m = materialOf(plasma, files, 'facing')
     expect(m?.defines.PLASMA_SHADER).toBe('')
     expect(m?.uniforms.uPlasmaNoiseBLayers.value).toBe(3)
+    // No depth fade range: no scene depth read (the threshold's fade is 0, 7094f70e 172bcccb L800).
+    expect(m?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
+    // The Oddball crackle 00407324: range 0.1, prt3 appearance 0x84 (bit 2, the fade's switch), read
+    // against the shared scene snapshot.
+    plasma.render.constants = { DepthFadeRange: [0.1], DepthFadeExponent: [1], plasmaValueMultiplier: [1] }
+    plasma.render.appearance = 0x80
+    expect(materialOf(plasma, files, 'facing')?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
+    plasma.render.appearance = 0x84
+    const faded = materialOf(plasma, files, 'facing')
+    expect(faded?.defines.PLASMA_DEPTH_FADE).toBe('')
+    expect(faded?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 9), 0, 1, 1])
+    expect(faded?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+  })
+
+  it('fades the flame flipbook c8fefad4 color by its DepthFadeRange (Oddball flames 029c944c)', () => {
+    const flame = system('c8fefad4', 'sprite', 9)
+    flame.render.textures = [tex('baseTexture', 16), tex('alphaMap', 16), tex('paletteTexture')]
+    flame.render.constants = { DepthFadeRange: [1], DepthFadeExponent: [1] }
+    // prt3 appearance 0x85: bit 2 on (the flames); 0x91 (the shells) would leave it off.
+    flame.render.appearance = 0x91
+    expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    flame.render.appearance = 0x85
+    const m = materialOf(flame, files, 'facing')
+    expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
+    expect(m?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([1, 0, 1, 1])
+    expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    flame.render.constants = {}
+    expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
   })
 })
 
@@ -668,5 +701,102 @@ describe('cameraOffsetShift: the particle vertex program\'s camera offset (e49f1
     expect(at.clone().add(cameraOffsetShift(at, camera, 0.5)).distanceTo(camera)).toBeCloseTo(5.5)
     expect(cameraOffsetShift(at, camera, 0).length()).toBe(0)
     expect(cameraOffsetShift(camera.clone(), camera, -0.1).length()).toBe(0)
+  })
+})
+
+describe('materialOf: the flow warp and frame blend (FLOW_BLEND, flowCores)', () => {
+  it('turns on for a sprite-core shader that carries flowStrength and its flow map, with the flow constants', () => {
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    const s = system('c8fefad4', 'sprite', 1)
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-6341241d.png', layers: 16, srgb: true, signed: false },
+      { name: 'alphaMap', file: 'fx-6341241d.png', layers: 16, srgb: true, signed: false },
+      { name: 'paletteTexture', file: 'fx-0a18016c.png', layers: 1, srgb: true, signed: false },
+      { name: 'oflowmap', file: 'fx-32c13a0a.png', layers: 16, srgb: false, signed: true },
+    ]
+    s.render.constants = { oflowmap_texture_frameCount: [16], flowStrength: [0.01], oflowLooped: [1], flowAffectsAlpha: [1], oflowmap_texture_transform: [1, 1, 0, 0] }
+    const m = materialOf(s, files, 'facing')!
+    expect(m.defines.FLOW_BLEND).toBe('')
+    expect((m.uniforms.uFlow.value as THREE.Vector4).toArray().map((v) => +v.toFixed(4))).toEqual([16, 0.01, 1, 1])
+    expect(m.uniforms.uFlowSigned.value).toBe(1)
+    // A 116 library (no flowStrength): the plain flipbook.
+    delete s.render.constants.flowStrength
+    expect(materialOf(s, files, 'facing')!.defines.FLOW_BLEND).toBeUndefined()
+  })
+})
+
+describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root (STYLE_TEN_MESH_SHADERS)', () => {
+  // ef15af85 (shader 9c8f6a88, mesh 2b6a1a75): billboard 10, relative angles (0, +pi/2, -pi/2).
+  // The vertex program puts mesh x on the emitter's left, y on its up, z on its forward; the turn
+  // returns that to the identity (infinite-library oddball-materials.md section 3).
+  const shell = (shader: string) => {
+    const files = { texture: () => new THREE.Texture(), mesh: () => new THREE.BoxGeometry() } as unknown as EffectFiles
+    const s = system(shader, shader === '1b9b5020' ? 'mesh' : 'sprite', 10, 'fx-2b6a1a75.bin')
+    s.emitter.relativeAngles = [[0, Math.PI / 2, -Math.PI / 2], [0, 0, 0]]
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-303a2c30.png', layers: 15, srgb: true, signed: false },
+      { name: 'alphaMap', file: 'fx-303a2c30.png', layers: 15, srgb: true, signed: false },
+      { name: 'uvDistortionMap', file: 'fx-8108de04.png', layers: 1, srgb: false, signed: true },
+    ]
+    const pools = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect', null, false, meshAxisRule('idle'))
+    return { s, pools, pool: pools.poolOf('p', s, files)! }
+  }
+  const at: LiveParticle = {
+    x: 0, y: 0, z: 0, dir: [1, 0, 0], size: 1.015, scaleX: 1, scaleY: 1, angle: 0,
+    r: 1, g: 1, b: 1, alpha: 1, alphaRaw: 1, alphaBlack: 0, alphaWhite: 1, palette: 0, frame: 0, age: 0, rand0: 0, rand1: 0, mirror: 0,
+  }
+
+  for (const shader of ['9c8f6a88', '1b9b5020']) {
+    it(`draws ${shader}'s mesh in its location's own axes, times its size`, () => {
+      const { s, pools, pool } = shell(shader)
+      expect(pool.mode).toBe('meshLocal')
+      expect(pool.styleTenMesh).toBe(true)
+      const turn = emitterTurn(s)!
+      pools.write(pool, at, emitterFrame(new THREE.Matrix4(), turn, new THREE.Matrix4()), new THREE.Matrix4())
+      const m = new THREE.Matrix4()
+      pool.mesh.getMatrixAt(0, m)
+      // The mesh file is in GLB axes, (hx, hz, -hy); the location frame too: the identity times the size.
+      const e = m.elements.map((c) => +(c / 1.015).toFixed(6) + 0)
+      expect([e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]]).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1])
+    })
+  }
+
+  it('leaves another style-10 idle mesh (the Energy Sword family) on MESH_LOCAL', () => {
+    const files = { texture: () => new THREE.Texture(), mesh: () => new THREE.BoxGeometry() } as unknown as EffectFiles
+    const s = system('4391da18', 'sprite', 10, 'fx-sword.bin')
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-baseTexture.png', layers: 1, srgb: false, signed: false }]
+    const pool = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect').poolOf('p', s, files)!
+    expect(pool.mode).toBe('meshLocal')
+    expect(pool.styleTenMesh).toBe(false)
+  })
+})
+describe('uploadedSpriteRect and quadCenterOffsetOf: the quad comes from the emitter center offset only', () => {
+  const flame = () => {
+    const s = system('c8fefad4', 'sprite', 1)
+    s.render.spriteRect = [-0.7, 0, 1.4, 2]
+    s.render.centerOffset = [0, 0.5]
+    return s
+  }
+  it('rebuilds x, y from the emitter offset: the Oddball flames (0, 0.3) give (-0.7, -0.4, 1.4, 2)', () => {
+    const s = flame()
+    s.emitter.particleCenterOffset = [0, 0.3]
+    expect(uploadedSpriteRect(s)!.map((v) => +v.toFixed(6))).toEqual([-0.7, -0.4, 1.4, 2])
+    // Half sides 0.7 and 1; the quad's center 0.6 S above the particle (from -0.4 S to +1.6 S).
+    expect(spriteRectOf(s, 'facing').map((v) => +v.toFixed(6))).toEqual([0.7, 1, 0, 0.6])
+  })
+  it('leaves a (0, 0) emitter on the square and pad-line rects as tagged', () => {
+    const s = system('e478aa64', 'sprite', 1)
+    s.emitter.particleCenterOffset = [0, 0]
+    s.render.spriteRect = [-1, -1, 2, 2]
+    expect(uploadedSpriteRect(s)).toEqual([-1, -1, 2, 2])
+    s.render.spriteRect = [-0.125, -1, 0.25, 2]
+    expect(uploadedSpriteRect(s)).toEqual([-0.125, -1, 0.25, 2])
+  })
+  it('keeps the tag rect for data without the offset', () => {
+    expect(uploadedSpriteRect(flame())).toEqual([-0.7, 0, 1.4, 2])
+  })
+  it('shifts no sprite quad by the prt3 center offset, a mesh still', () => {
+    expect(quadCenterOffsetOf(flame(), 'facing')).toBeNull()
+    expect(quadCenterOffsetOf(flame(), 'meshLocal')).toEqual([0, 0.5])
   })
 })

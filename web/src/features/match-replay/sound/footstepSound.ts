@@ -5,25 +5,32 @@
  * THE SOURCE IS THE TRACK ITSELF: a player's positions per frame give a horizontal ground speed,
  * and the film's movement stances and jump actions give the two states the speed cannot, the AIR
  * (a jump, or a walk-off fall read from the heights) and the SLIDE (`slide`). No foot step sound is invented: an event is emitted only where the film
- * puts the player on the ground and moving, at the cadence of the game's locomotion animation for
- * the player's gait (two steps per authored cycle, `STEP_INTERVAL_MS`). The take is drawn deterministically at construction — seeded by the
+ * puts the player on the ground and moving, where the body's legs plant a foot: the locomotion
+ * phase the body plays its clips at (`lifePhase3d`, ground distance over the blend's stride)
+ * crossing a foot plant (`footstepPhase`). The take is drawn deterministically at construction — seeded by the
  * event's time and the player's xuid — so the live player and the export draw the SAME file.
  *
  * WHAT IS MEASURED AND WHAT IS NOT. The film publishes a position, a frame interval, and the
- * stances; it does NOT publish a foot fall rate nor a per-frame surface. The cadence comes from
- * the animations' authored cycle lengths (CONFIRMED) with evenly spaced feet (INFERRED), and the surface is a parameter the caller fixes ("default" until a later task picks it per
+ * stances; it does NOT publish a foot fall rate nor a per-frame surface. The steps follow the
+ * Spartan clips' strides (CONFIRMED, from the GLB) with the plants at the clips' sync point and
+ * half a cycle later (INFERRED), and the surface is a parameter the caller fixes ("default" until a later task picks it per
  * material). The constants name their kind of authority in a comment.
  */
 import { changedIndexes } from '../../../lib/replay/docChange'
+import { framesPerSecond } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { botKey } from '../../../lib/replay/rosterLogic'
 import { covers } from '../model/replaySpans'
 import { actionsBySlot, fallsOf, jumpFromAction } from '../scene3d/filmActions3d'
-import { GAIT_WINDOW } from '../scene3d/gait3d'
-import { buildTracks3d } from '../scene3d/tracks3d'
-import { falloffOf, layersOf, type FootstepEntry, type FootstepManifest } from './footstepManifest'
+import { GAIT_WINDOW, lifeDistances } from '../scene3d/gait3d'
+import { lifePhases, motionStancesBySlot, NO_STANCES } from '../scene3d/lifePhase3d'
+import type { MotionStances, Span } from '../scene3d/clipSelect3d'
+import { buildTracks3d, type LifePoint } from '../scene3d/tracks3d'
+import { falloffOf, layerRtpcsOf, layersOf, type FootstepEntry, type FootstepManifest } from './footstepManifest'
+import { LOCOMOTION_CLIPS, plantFrames, type PhaseClock } from './footstepPhase'
 import { busPathDb } from './masterBus'
 import type { ReplaySoundEvent } from './replaySoundVariants'
+import { HEIGHT_ABOVE_LISTENER_ID, OCCLUSION_ID, rtpcVolumeGain, TEAM_ALLEGIANCE_ID } from './wwiseMath'
 
 /** The gaits a ground step takes on (`shuffle` is the crouch walk, the game's own action name). */
 export type FootstepGait = 'walk' | 'run' | 'sprint' | 'shuffle'
@@ -44,6 +51,12 @@ export interface FootstepInput {
   frameIntervalMs: number
   xuid: string
   surface: string
+  /**
+   * The body's phase clock for this life (`footstepPhase`): the steps sound where it crosses a
+   * foot plant. Absent, it is integrated from `points` and `stances` with the travel direction as
+   * the aim (`defaultClock`), as the body would for a player who looks where he goes.
+   */
+  clock?: PhaseClock
 }
 
 // -- SPEED THRESHOLDS, in world units per second (the film's positions are world units, 1 u =
@@ -56,29 +69,14 @@ const SPRINT_MIN_SPEED = 2.7
 // Below this horizontal speed a step is not heard (a shuffle, a slide in place). ESTIMATED.
 const MIN_STEP_SPEED = 0.5
 
-// -- THE CADENCE: TIME BETWEEN TWO FOOT STEPS, from the game's locomotion animations. The game
-//    sounds a step on each left- and right-foot frame event of the movement animation it plays,
-//    two per authored cycle. Cycle lengths CONFIRMED (Library sound audit item 4, animation set
-//    000033ce at 30 fps): run 22 frames, walk 26, sprint 17, crouch walk 28. The steps are spaced
-//    evenly, half a cycle apart: INFERRED until the loops' foot-event frames are decoded (audit
-//    UNRESOLVED 4). The interval is not scaled by speed: the game plays its loops at their authored
-//    rate. (The viewer's body animation advances its phase by ground distance over the clip's
-//    stride, `motion3d.phaseOf`, from the runtime-loaded Spartan clips the sound timeline does not
-//    have; at a clip's own speed both give the same cadence.) --
-const ANIMATION_FPS = 30
-const STEPS_PER_CYCLE = 2
-const CYCLE_FRAMES: Record<FootstepGait, number> = { run: 22, walk: 26, sprint: 17, shuffle: 28 }
-export const STEP_INTERVAL_MS: Readonly<Record<FootstepGait, number>> = {
-  run: (CYCLE_FRAMES.run / ANIMATION_FPS / STEPS_PER_CYCLE) * 1000, // 366.7 ms
-  walk: (CYCLE_FRAMES.walk / ANIMATION_FPS / STEPS_PER_CYCLE) * 1000, // 433.3 ms
-  sprint: (CYCLE_FRAMES.sprint / ANIMATION_FPS / STEPS_PER_CYCLE) * 1000, // 283.3 ms
-  shuffle: (CYCLE_FRAMES.shuffle / ANIMATION_FPS / STEPS_PER_CYCLE) * 1000, // 466.7 ms
-}
-// -- THE FIRST STEP after a start from standing, a landing or a slide's end comes this fraction of
-//    the gait's interval after the player starts moving on the ground, not a whole interval late.
-//    INFERRED: the game's loop starts at its entry transition's own foot event, which is not
-//    decoded; a quarter interval (about 90 ms running) puts the first foot down promptly. --
-export const FIRST_STEP_FRACTION = 0.25
+// -- WHEN A FOOT STEP SOUNDS: where the body's legs plant a foot. The game sounds a step on each
+//    left- and right-foot frame event of the movement animation it plays. The viewer's legs play
+//    those animations at a PHASE integrated from ground distance over the blend's stride
+//    (`lifePhase3d.lifePhases`, shared with `motion3d`), so a step sounds where that same phase
+//    crosses a foot plant (`footstepPhase.plantFrames`: the left foot at each whole cycle, the
+//    right half a cycle later, INFERRED until the loops' foot-event frames are decoded, audit
+//    UNRESOLVED 4). A fixed time cadence per gait (the authored loop's half length) drifted
+//    against the legs at every speed but the clip's own and restarted at each stop. --
 // -- THE SLIDE plays two sounds, both at its start: the slide_into and the slide_outof. The game's
 //    slide_outof event resolves to the surface's own slide takes (its 39 takes are exactly the 13
 //    surfaces' 3 slide takes, checked 2026-11-19 against footsteps.json; the switch on the surface
@@ -103,9 +101,20 @@ const LAND_HARD = 1.8
 
 // -- THE LEVEL OF A TAKE WITHOUT ITS OWN (a manifest older than version 3, which did not carry the
 //    game's authored volumes). A placement choice, not a measurement. Version 3 takes play at the
-//    volume the game's mix hierarchy authors for them (walk -29 dB, run -11 and -20 dB, sprint
-//    -9.5 and -14 dB, slides -7 dB). --
+//    volume the game's mix hierarchy authors for them, loudness normalization included (version
+//    23): the default run's three world layers near -12.6, -6 and -3.6 dB, its one first-person
+//    layer near -15.7 dB, each plus the -5 dB bus path. --
 export const FOOTSTEP_GAIN_DB = -3
+
+// -- WHICH WORLD LAYERS SOUND (manifest 27). A step's world event layers are gated by RTPC volume
+//    curves on their chains (CONFIRMED, `libtool sound a25b3e34 -tree`, `-who-plays -props`): the
+//    default run's 13ffa253 is silent at team_allegiance > 0.5, 31f5c330 at Occlusion >= 5, 283ac05e
+//    at Occlusion 0 and at |height_above_listener| >= 1. The viewer gives each gate what it knows:
+//    team_allegiance its game default 1 (no setter found; INFERRED 0 friendly, 1 enemy), Occlusion its
+//    default 0 (the viewer computes no occlusion), and height_above_listener the step's height minus
+//    the listener's at play time (`eventVoices.listenerHeightGain`). Every other curve is skipped. So
+//    the default run plays 31f5c330 alone, where all three layers played before. --
+export const STEP_GATE_VALUES: Readonly<Record<string, number>> = { [TEAM_ALLEGIANCE_ID]: 1, [OCCLUSION_ID]: 0 }
 
 /**
  * gaitOf — the gait at a frame, decided as the viewer picks the body's locomotion clip
@@ -139,6 +148,30 @@ function coversAny(spans: ReadonlyArray<{ t0: number; t1: number }>, frame: numb
 }
 
 /**
+ * defaultClock — the phase clock of a track with no life given: its points as a life (no
+ * replication gaps, the aim along the travel) and its stances as the body reads them.
+ */
+export function defaultClock(input: FootstepInput): PhaseClock {
+  const { points, stances, frameIntervalMs } = input
+  let h = 0
+  const pts: LifePoint[] = points.map((p, i) => {
+    const q = points[i + 1] ?? p
+    const o = i > 0 ? points[i - 1] : p
+    if (q !== o && (q.x !== o.x || q.y !== o.y)) h = (Math.atan2(q.y - o.y, q.x - o.x) * 180) / Math.PI
+    return { t: p.t, x: p.x, y: p.y, z: p.z ?? 0, g: 0, h, p: 0, aim: true }
+  })
+  const kinds: Record<string, keyof MotionStances> = { crouch: 'crouch', sprint: 'sprint', slide: 'slide', clamber: 'clamber', jumpDerived: 'jump', jump: 'jump' }
+  const byKind: Record<keyof MotionStances, Span[]> = { crouch: [], sprint: [], slide: [], clamber: [], jump: [] }
+  for (const s of stances) {
+    const k = kinds[s.kind]
+    if (k) byKind[k].push({ t0: s.t0, t1: s.t1 })
+  }
+  for (const list of Object.values(byKind)) list.sort((a, b) => a.t0 - b.t0)
+  const life = { t1: pts[pts.length - 1]?.t ?? 0, slot: 0, pts, dist: lifeDistances(pts) }
+  return { pts, phases: lifePhases(life, 1000 / frameIntervalMs, LOCOMOTION_CLIPS, byKind) }
+}
+
+/**
  * footstepTimedEvents — the timed foot sounds of one player's track. PURE: same input, same
  * events, no clock, no take, no randomness.
  */
@@ -146,6 +179,7 @@ export function footstepTimedEvents(input: FootstepInput): FootstepTimedEvent[] 
   const { points, stances, frameIntervalMs, xuid } = input
   const out: FootstepTimedEvent[] = []
   if (points.length < 2 || frameIntervalMs <= 0) return out
+  const clock = input.clock ?? defaultClock(input)
 
   // In the air: a jump (the decoder's `jumpDerived`, or `jump` from the film's jump actions) or a
   // walk-off `fall`, which lands like a jump but leaves the ground without a jump-up.
@@ -154,6 +188,8 @@ export function footstepTimedEvents(input: FootstepInput): FootstepTimedEvent[] 
   const slides = stances.filter((s) => s.kind === 'slide')
   const crouches = stances.filter((s) => s.kind === 'crouch')
   const sprints = stances.filter((s) => s.kind === 'sprint')
+  // A clamber plays its own clip over the legs: no foot plants there.
+  const clambers = stances.filter((s) => s.kind === 'clamber')
   const sprintBySpeed = sprints.length === 0
 
   // Cumulative ground distance, for the speed over the viewer's gait window (`gait3d.GAIT_WINDOW`):
@@ -166,8 +202,6 @@ export function footstepTimedEvents(input: FootstepInput): FootstepTimedEvent[] 
   let inAir = false
   let peakZ: number | null = null
   let sliding = false
-  // The film time of the next foot step, or null when the player is not walking on the ground.
-  let nextStepMs: number | null = null
 
   for (let i = 1; i < points.length; i++) {
     const p = points[i]
@@ -190,7 +224,6 @@ export function footstepTimedEvents(input: FootstepInput): FootstepTimedEvent[] 
       } else if (p.z !== undefined && (peakZ === null || p.z > peakZ)) {
         peakZ = p.z
       }
-      nextStepMs = null
       sliding = false
       continue
     }
@@ -204,7 +237,6 @@ export function footstepTimedEvents(input: FootstepInput): FootstepTimedEvent[] 
       }
       inAir = false
       peakZ = null
-      nextStepMs = null
     }
 
     if (slide) {
@@ -215,22 +247,15 @@ export function footstepTimedEvents(input: FootstepInput): FootstepTimedEvent[] 
         out.push({ timeMs, kind: 'slide', action: 'slide_outof', xuid, position: at(p) })
         sliding = true
       }
-      nextStepMs = null
     } else {
       sliding = false
-      if (speed >= MIN_STEP_SPEED) {
+      if (speed >= MIN_STEP_SPEED && !coversAny(clambers, p.t)) {
         const gait = gaitOf(speed, coversAny(crouches, p.t), coversAny(sprints, p.t), sprintBySpeed)
-        const interval = STEP_INTERVAL_MS[gait]
-        const prevMs = prev.t * frameIntervalMs
-        // Moving from standing, a landing or a slide: the first foot comes down promptly.
-        if (nextStepMs === null) nextStepMs = prevMs + FIRST_STEP_FRACTION * interval
-        while (nextStepMs <= timeMs) {
-          const u = (nextStepMs - prevMs) / dt
-          out.push({ timeMs: nextStepMs, kind: 'step', action: gait, xuid, position: between(prev, p, u) })
-          nextStepMs += interval
+        // Each foot the legs plant between the two points, at its own frame.
+        for (const plant of plantFrames(clock, prev.t, p.t)) {
+          const u = (plant.frame - prev.t) / (p.t - prev.t)
+          out.push({ timeMs: plant.frame * frameIntervalMs, kind: 'step', action: gait, xuid, position: between(prev, p, u) })
         }
-      } else {
-        nextStepMs = null
       }
     }
   }
@@ -239,8 +264,9 @@ export function footstepTimedEvents(input: FootstepInput): FootstepTimedEvent[] 
 
 /**
  * firstPersonEntryFor — the first-person entry of a timed event (the followed player's own, as
- * `shotsFirstPerson` is for his shots): the slide scrape and slide_into so far; `undefined` where
- * the manifest has none, and the third-person entry plays instead.
+ * `shotsFirstPerson` is for his shots): the sound tag's player event, the steps and landings
+ * (manifest version 26) and the slide scrape and slide_into; `undefined` where the manifest has
+ * none, and the third-person entry plays instead.
  */
 function firstPersonEntryFor(manifest: FootstepManifest, surface: string, kind: FootstepTimedEvent['kind'], action: string): FootstepEntry | undefined {
   switch (kind) {
@@ -309,17 +335,28 @@ export function footstepReplayEvents(
   for (const e of events) {
     const own = followed !== null && e.xuid === followed
     // The followed player's own slide plays the game's first-person event where it was extracted.
-    const layers = (own ? layersOf(firstPersonEntryFor(manifest, surface, e.kind, e.action)) : null) ?? layersOf(entryFor(manifest, surface, e.kind, e.action))
+    const fp = own ? firstPersonEntryFor(manifest, surface, e.kind, e.action) : undefined
+    const firstPerson = fp !== undefined && layersOf(fp) !== null
+    const entry = firstPerson ? fp : entryFor(manifest, surface, e.kind, e.action)
+    const layers = layersOf(entry)
     if (!layers) continue
+    // The world event's gates (manifest 27); the first-person event plays as before.
+    const gates = firstPerson ? [] : layerRtpcsOf(entry)
     layers.forEach((takes, i) => {
+      const curves = gates[i] ?? null
+      const gate = rtpcVolumeGain(curves, STEP_GATE_VALUES)
+      if (gate <= 0) return
       const take = pickTake(e, i, takes)
       // Each take starts when the game starts it: its Play action's delay plus its own.
-      const ev: ReplaySoundEvent = { ms: e.timeMs + take.startMs, stem: take.stem, gainDb: (take.gainDb ?? FOOTSTEP_GAIN_DB) + busPathDb(take.busDb), footstep: true, ...(take.bus ? { bus: take.bus } : {}) }
+      const gateDb = gate === 1 ? 0 : 20 * Math.log10(gate)
+      const ev: ReplaySoundEvent = { ms: e.timeMs + take.startMs, stem: take.stem, gainDb: (take.gainDb ?? FOOTSTEP_GAIN_DB) + busPathDb(take.busDb) + gateDb, footstep: true, ...(take.bus ? { bus: take.bus } : {}) }
       if (take.reverbDb !== undefined) ev.reverbDb = take.reverbDb
       if (!own) {
         ev.at = e.position
         const falloff = falloffOf(manifest, take)
         if (falloff) ev.falloff = falloff
+        const heightGate = curves?.filter((c) => c.rtpcId === HEIGHT_ABOVE_LISTENER_ID)
+        if (heightGate && heightGate.length > 0) ev.heightGate = heightGate
       }
       out.push(ev)
     })
@@ -505,8 +542,18 @@ function footstepEventsPerTrack(
   // The air, as the first-person gun reads it (motion3d): each film jump action until its landing,
   // and each walk-off fall. Most films carry their jumps only as actions, no `jumpDerived` stance.
   const jumpStarts = actionsBySlot(doc, 'jump')
-  let tracks3d: ReturnType<typeof buildTracks3d> | null | undefined
-  const tracks3dOf = () => (tracks3d === undefined ? (tracks3d = jumpStarts.size > 0 ? buildTracks3d(doc) : null) : tracks3d)
+  // The lives the body draws, and its stances: each track's phase clock (`lifePhase3d`).
+  let tracks3d: ReturnType<typeof buildTracks3d> | undefined
+  const tracks3dOf = () => (tracks3d ??= buildTracks3d(doc))
+  let motionStances: Map<number, MotionStances> | undefined
+  const motionStancesOf = (slot: number) => (motionStances ??= motionStancesBySlot(doc, tracks3dOf())).get(slot) ?? NO_STANCES
+  const fps = framesPerSecond(doc)
+  const clockOf = (track: ReplayDocumentReady['tracks'][number], key: string): PhaseClock | undefined => {
+    if (track.points.length === 0) return undefined
+    const life = tracks3dOf().life(key, track.points[0].t)
+    if (!life || life.slot !== track.slot) return undefined
+    return { pts: life.pts, phases: lifePhases(life, fps, LOCOMOTION_CLIPS, motionStancesOf(track.slot)) }
+  }
   const airBySlot = new Map<number, { kind: string; t0: number; t1: number }[]>()
   const airOf = (slot: number) => {
     let air = airBySlot.get(slot)
@@ -537,7 +584,7 @@ function footstepEventsPerTrack(
     const xuid = trackIdentity(track)
     if (!xuid) return []
     const stances = [...stancesOf(track.slot), ...airOf(track.slot)]
-    const timed = footstepTimedEvents({ points: track.points, stances, frameIntervalMs, xuid, surface })
+    const timed = footstepTimedEvents({ points: track.points, stances, frameIntervalMs, xuid, surface, clock: clockOf(track, xuid) })
     return timed.length > 0 ? footstepReplayEvents(manifest, surface, timed, followed) : []
   })
 }

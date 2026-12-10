@@ -74,6 +74,42 @@ func TestHeldGrappleFromSofaGame(t *testing.T) {
 	t.Logf("held thruster = %+v (present %v)", held["thruster"], held["thruster"] != HeldEquipment{})
 }
 
+// TestHeldSensorHiddenUntilUseGame — the Threat Sensor's sofa a0ed8dfc parents its scenery on
+// left_grip with no secondary marker and visibility behavior 1 (shown by its animation): the
+// family is used at left_grip and never carried there (it drew in the first-person left hand the
+// whole match while its schema-118 placement read carried left_grip).
+func TestHeldSensorHiddenUntilUseGame(t *testing.T) {
+	ctx := context.Background()
+	root, module := heldModule(t)
+	ix, err := moduleIndex(ctx, root, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := ix.Extract(0xa0ed8dfc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := readSofaAttach(raw)
+	closeModuleIndex(ctx, ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.visibility != sofaVisibleByAnimation || s.secondary != 0 {
+		t.Errorf("sofa a0ed8dfc: visibility %d secondary %08x, want %d and 0", s.visibility, s.secondary, sofaVisibleByAnimation)
+	}
+	held, err := readHeldEquipment(ctx, root, module, map[string]string{"sensor": "72199cba", "repulsor": "7ca85adc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := held["sensor"]; h.Use != "left_grip" || h.Carried == "left_grip" {
+		t.Errorf("held sensor = %+v, want used at left_grip and not carried there", h)
+	}
+	if r := held["repulsor"]; r.Carried != "knockback_attach" || r.Use != "knockback_attach" {
+		t.Errorf("held repulsor = %+v, want carried and used at knockback_attach", r)
+	}
+	t.Logf("held sensor = %+v, repulsor = %+v", held["sensor"], held["repulsor"])
+}
+
 // TestHeldGrappleModelsGame — logs what the Grappleshot's device is drawn from: the render model
 // of the sofa's attached scenery (1240bd6e) against the pickup's (273fe0eb), the markers each
 // carries, and the first-person arms' l_lower_arm. Read-only, for the record.

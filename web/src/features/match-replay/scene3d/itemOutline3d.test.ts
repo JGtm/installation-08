@@ -74,22 +74,21 @@ describe('addPickupOutline', () => {
     expect(goldHull.uniforms.uWeight.value).toBe(PICKUP_OUTLINE_STYLES.power.weight)
     expect(blueHull.uniforms.uWeight.value).toBe(PICKUP_OUTLINE_STYLES.standard.weight)
     expect(goldHull.uniforms.uViewport).toBe(blueHull.uniforms.uViewport)
-    // The style's color as a display color, no intensity: read as linear x intensity x opacity it
-    // clipped blue to white (2026-12-07).
+    // The resolve's C: the tag's linear color (no sRGB decode) times the style's intensity.
     const c = goldHull.uniforms.uColor.value as THREE.Color
-    const want = new THREE.Color().setRGB(0.6375969, 0.462077, 0.1878208, THREE.SRGBColorSpace)
-    expect(c.r).toBeCloseTo(want.r, 6)
-    expect(c.g).toBeCloseTo(want.g, 6)
-    expect(c.b).toBeCloseTo(want.b, 6)
+    expect(c.r).toBeCloseTo(0.6375969 * 1.2, 6)
+    expect(c.g).toBeCloseTo(0.462077 * 1.2, 6)
+    expect(c.b).toBeCloseTo(0.1878208 * 1.2, 6)
     const bc = blueHull.uniforms.uColor.value as THREE.Color
-    expect(Math.max(bc.r, bc.g, bc.b)).toBeLessThan(1)
-    expect(bc.b).toBeGreaterThan(bc.r * 2)
+    expect(bc.r).toBeCloseTo(0.2501583 * 1.5, 6)
+    expect(bc.g).toBeCloseTo(0.5711249 * 1.5, 6)
+    expect(bc.b).toBeCloseTo(0.8069523 * 1.5, 6)
   })
 
   it('draws one hull per ring, inner first, each marking what it draws', () => {
     const { root, mesh } = item(new THREE.MeshStandardMaterial())
-    addPickupOutline(root, 'standard', 1440)
-    // Blue weight 2 at 1440 lines: 2.67 px, three rings.
+    addPickupOutline(root, 'standard', 2160)
+    // Blue weight 1.5 at 2160 lines: 3 px, three rings.
     const hulls = hullsOf(mesh)
     expect(hulls).toHaveLength(3)
     expect(hulls.map((h) => h.renderOrder)).toEqual([1, 2, 3])
@@ -112,19 +111,20 @@ describe('the resolve formula (b928f0b9)', () => {
     expect(ringAlpha(gold, 0, 1080, 0)).toBeCloseTo(1, 6)
     expect(ringAlpha(gold, 1, 1080, 0)).toBeCloseTo(1 / 3, 6)
     expect(ringAlpha(gold, 2, 1080, 0)).toBe(0)
-    // Blue at 1080 lines: w 2 px, opacity 4: 4 then 2.
-    expect(ringAlpha(blue, 0, 1080, 0)).toBeCloseTo(4, 6)
-    expect(ringAlpha(blue, 1, 1080, 0)).toBeCloseTo(2, 6)
+    // Blue (35126fa3) at 1080 lines: w 1.5 px, opacity 1: 1 then a third.
+    expect(ringAlpha(blue, 0, 1080, 0)).toBeCloseTo(1, 6)
+    expect(ringAlpha(blue, 1, 1080, 0)).toBeCloseTo(1 / 3, 6)
     expect(ringAlpha(blue, 2, 1080, 0)).toBe(0)
     // Under one pixel the alpha takes the width too (540 lines: gold w 0.75).
     expect(ringAlpha(gold, 0, 540, 0)).toBeCloseTo(0.75, 6)
   })
 
   it('fades with distance as each style says', () => {
-    // Blue: whole to 3 u, gone from 4 u.
-    expect(ringAlpha(blue, 0, 1080, 3)).toBeCloseTo(4, 6)
-    expect(ringAlpha(blue, 0, 1080, 3.5)).toBeCloseTo(2, 6)
-    expect(ringAlpha(blue, 0, 1080, 4)).toBe(0)
+    // Blue, the passive ping's 35126fa3: 1 at the eye to 0.2 at 20 u, never gone (it once read
+    // 229d13f3's 3 to 4 u fade to 0, a hairline gone a few steps from the pad).
+    expect(ringAlpha(blue, 0, 1080, 10)).toBeCloseTo(0.6, 6)
+    expect(ringAlpha(blue, 0, 1080, 4)).toBeGreaterThan(0.8)
+    expect(ringAlpha(blue, 0, 1080, 200)).toBeCloseTo(0.2, 6)
     // Gold: 1 at the eye to 0.2 at 20 u.
     expect(ringAlpha(gold, 0, 1080, 10)).toBeCloseTo(0.6, 6)
     expect(ringAlpha(gold, 0, 1080, 30)).toBeCloseTo(0.2, 6)
@@ -132,14 +132,14 @@ describe('the resolve formula (b928f0b9)', () => {
 
   it('composites C a + scene sat(1 - a (1 - additiveness))', () => {
     expect(composite(gold, 0, 1, 0.5)).toBeCloseTo(0.6375969 * 1.2 + 0.5 * 0.2, 6)
-    // Blue's inner ring (a 4) replaces the scene and is 16 x its color.
-    expect(composite(blue, 2, 4, 0.5)).toBeCloseTo(0.8478432 * 16, 5)
+    // Blue's inner ring (a 1) is 1.5 x its color over a fifth of the scene.
+    expect(composite(blue, 2, 1, 0.5)).toBeCloseTo(0.8069523 * 1.5 + 0.5 * 0.2, 6)
   })
 
   it('counts the rings a target needs', () => {
     expect(ringCount(gold, 1080)).toBe(2)
     expect(ringCount(blue, 1080)).toBe(2)
-    expect(ringCount(blue, 2160)).toBe(4)
+    expect(ringCount(blue, 2160)).toBe(3)
     expect(ringCount(gold, 540)).toBe(1)
   })
 })

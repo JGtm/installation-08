@@ -9,7 +9,7 @@
  * page is paused, or playing with it) is `previewing`/`scriptPlaying`; edits to the script while
  * one is set are re-started on the camera at the same script time so the preview shows them.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   addHold as addHoldModel,
@@ -26,6 +26,8 @@ import {
   replaceKey,
   scriptTimeNow,
   setFreezeAt as setFreezeAtModel,
+  slugScriptName,
+  suggestScriptName,
   updateKey,
   updateHold as updateHoldModel,
   type KeyOpResult,
@@ -49,13 +51,23 @@ import {
   useCameraScriptHost,
   useScriptPlayback,
 } from '../scene3d/cameraScriptStore'
-import { scriptClockOf, type CameraKey, type CameraScript, type PovMode } from '../scene3d/cameraScript3d'
+import { scriptClockOf, type CameraKey, type CameraPace, type CameraScript, type PovMode } from '../scene3d/cameraScript3d'
 import { addPov, keysInside, removePov, retimePov, setPovMode, setPovPlayer, type PovOpResult } from '../scene3d/cameraScriptPovs'
 import type { Hold } from '../scene3d/hold3d'
 import type { CameraMode3d } from '../scene3d/replayScene3d'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { formatClock, frameToMs } from '../../../lib/replay/replayLogic'
-import { applyEventShot } from './eventShot'
+import {
+  applyEventShot,
+  clipNameOf,
+  clipObjectOf,
+  EVENT_CLIP_LEAD_MS,
+  EVENT_CLIP_SEARCH_MS,
+  EVENT_CLIP_TAIL_MS,
+  nearestClipEvent,
+} from './eventShot'
+import { fetchLedger, type LedgerEvent } from '../export/renderCoverage'
+import { blockedMoves, type BlockedMove } from './pathCheck'
 
 const NAME_RE = /^[a-z0-9_-]{1,64}$/
 
@@ -104,7 +116,11 @@ export interface CameraScriptEditor {
   confirmingDelete: boolean
   refresh: () => void
   open: (name: string) => Promise<void>
-  create: (name: string) => void
+  /** Starts a new script named from the typed text (slugged; empty takes `suggestedName()`).
+   * False when refused, with the reason in `error`: the panel then keeps the typed text. */
+  create: (name: string) => boolean
+  /** A default name for a new script, from the film time ("shot-1m36"), unique in the match. */
+  suggestedName: () => string
   save: () => Promise<void>
   /** Two-step: the first call arms the confirm, the second deletes on the server. */
   remove: () => Promise<void>
@@ -115,10 +131,17 @@ export interface CameraScriptEditor {
   addKey: () => void
   /** Writes a sweep around the framed event into the script (`eventShot`): three keys, a cut first. */
   addEventShot: () => void
+  /** One click to a short shot: the kill or medal nearest the playhead, swept in three keys over
+   * 6 s on the free camera, its own script when nothing unsaved is open, then played. */
+  shotFromEvent: () => Promise<void>
+  /** A 3D host that can frame an event is registered (Shot from event can run). */
+  canShotFromEvent: boolean
   goToKey: (i: number) => void
   setKeyFromCamera: (i: number) => void
   updateKey: (i: number, patch: Partial<Pick<CameraKey, 'ease' | 'fov' | 'roll' | 't'>>) => void
   deleteKey: (i: number) => void
+  /** Sets the script's run timing: 'even' (one speed) or 'keys' (each key at its own time). */
+  setPace: (pace: CameraPace) => void
   /** The pose catalog (idle, emote, stance clips); empty when the game is not installed. */
   poses: PoseSummary[]
   /** Adds a hold for `xuid` at the current script time with the documented defaults; the
@@ -151,6 +174,8 @@ export interface CameraScriptEditor {
   removePov: (i: number) => void
   /** The playhead in script ms, for a segment's "set to playhead" buttons. */
   playheadMs: () => number
+  /** Per key, the move after it that passes through or behind the map (`pathCheck`), else null. */
+  blocked: (BlockedMove | null)[]
 }
 
 export function useCameraScriptEditor({
@@ -236,15 +261,23 @@ export function useCameraScriptEditor({
     [matchId],
   )
 
+  const suggestedName = useCallback(
+    (): string => suggestScriptName(frameToMs(frameRef.current, doc), scripts.map((s) => s.name)),
+    [frameRef, doc, scripts],
+  )
+
   const create = useCallback(
-    (name: string): void => {
+    (typed: string): boolean => {
+      // An empty field takes the suggested name; any other text is made a valid name ("Kill
+      // Clip" is "kill-clip"), so only text with no letter or digit, or a taken name, is refused.
+      const name = typed.trim() === '' ? suggestedName() : slugScriptName(typed)
       if (!NAME_RE.test(name)) {
-        setError('Name must be 1 to 64 characters of [a-z0-9_-]')
-        return
+        setError('A name needs at least one letter or digit')
+        return false
       }
       if (scripts.some((s) => s.name === name)) {
         setError(`A script named '${name}' already exists`)
-        return
+        return false
       }
       setScript(newCameraScript(matchId, name))
       setSavedCopy(null)
@@ -252,8 +285,9 @@ export function useCameraScriptEditor({
       setConfirmingDelete(false)
       setError(null)
       setNotice(null)
+      return true
     },
-    [matchId, scripts],
+    [matchId, scripts, suggestedName],
   )
 
   const save = useCallback(async (): Promise<void> => {
@@ -295,8 +329,11 @@ export function useCameraScriptEditor({
   const play = useCallback((): void => {
     if (script === null || (script.keys.length === 0 && (script.povs?.length ?? 0) === 0)) return
     if (cameraMode !== 'free') setCameraMode('free')
-    const length = scriptClockOf(script).lengthMs
-    const from = cursorMs >= length ? 0 : cursorMs
+    // The shot is the script's range, first key to last: Play starts at the first key, or
+    // resumes at the cursor when a Stop or a Go to left it strictly inside the range. The
+    // playback loop stops at the last key.
+    const { startMs, lengthMs } = scriptClockOf(script)
+    const from = cursorMs > startMs && cursorMs < lengthMs ? cursorMs : startMs
     startScript(script, from)
     const pb = scriptPlayback()
     if (pb !== null) showFrame(scriptDocFrame(pb, doc))
@@ -349,6 +386,74 @@ export function useCameraScriptEditor({
     setError(null)
     setNotice(`Event shot: 3 keys around ${formatClock(shot.eventMs)}${shot.object ? ', riding ' + objectName(shot.object, (x) => x) : ''}`)
   }, [script, host, stop])
+
+  /**
+   * shotFromEvent: the one-click short shot. The kill or medal nearest the playhead (within
+   * EVENT_CLIP_SEARCH_MS, from the match ledger) is framed by the orbit camera (`frameEvent`, the
+   * event finder's own framing) and its sweep (`eventShot`) written as three keys from
+   * EVENT_CLIP_LEAD_MS before the event to EVENT_CLIP_TAIL_MS after it, riding the player. With no
+   * script, or an empty one, or a saved one, the shot gets a new script of its own named after the
+   * event; an open script with unsaved keys takes it as its own shot (a cut first). Then it plays.
+   */
+  const shotFromEvent = useCallback(async (): Promise<void> => {
+    if (host === null || host.frameEvent === undefined || host.eventShot === undefined) {
+      setError('The 3D view is not ready for an event shot')
+      return
+    }
+    const nowMs = frameToMs(frameRef.current, doc)
+    let event: LedgerEvent | null = null
+    try {
+      const ledger = await fetchLedger(matchId, Math.max(0, nowMs - EVENT_CLIP_SEARCH_MS), nowMs + EVENT_CLIP_SEARCH_MS)
+      event = nearestClipEvent(ledger.events, nowMs)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      return
+    }
+    if (event === null || event.pos === undefined) {
+      setError('No kill or medal within 15 s of the playhead: move the playhead near one')
+      return
+    }
+    if (scriptPlayback() !== null) stop()
+    host.frameEvent(event.pos.x, event.pos.y, event.pos.z, { ms: event.ms, object: clipObjectOf(event) })
+    const shot = host.eventShot()
+    if (shot === null) {
+      setError('The camera could not frame that event')
+      return
+    }
+    const ownScript = script === null || script.keys.length === 0 || !dirty
+    let base: CameraScript
+    if (ownScript) {
+      const taken = scripts.map((s) => s.name)
+      const stem = clipNameOf(event.kind, event.ms)
+      let name = stem
+      for (let n = 2; taken.includes(name); n++) name = `${stem}-${n}`
+      base = script !== null && script.keys.length === 0 ? { ...script } : newCameraScript(matchId, name)
+    } else {
+      base = script
+    }
+    // A kill's victim is gone after the kill: the keys from the kill on hold the camera's place there.
+    const res = applyEventShot(base, shot, { leadMs: EVENT_CLIP_LEAD_MS, tailMs: EVENT_CLIP_TAIL_MS, endsLife: event.kind === 'kill' })
+    if (!res.ok) {
+      setError(res.error)
+      return
+    }
+    if (ownScript && base !== script) {
+      setSavedCopy(null)
+      setConfirmingDelete(false)
+    }
+    setScript(res.script)
+    setError(null)
+    const who = event.kind === 'kill' ? event.target?.gamertag : event.actor?.gamertag
+    setNotice(`Shot from the ${event.kind === 'kill' ? 'kill' : (event.type ?? 'medal')} at ${formatClock(event.ms)}${who ? ', on ' + who : ''}`)
+    // Play it from its first key, on the free camera.
+    if (cameraMode !== 'free') setCameraMode('free')
+    const from = Math.max(0, shot.eventMs - EVENT_CLIP_LEAD_MS) // the shot's first key
+    setCursorMs(from)
+    startScript(res.script, from)
+    const pb = scriptPlayback()
+    if (pb !== null) showFrame(scriptDocFrame(pb, doc))
+    setPlaying(true)
+  }, [host, frameRef, doc, matchId, script, dirty, scripts, stop, cameraMode, setCameraMode, showFrame, setPlaying])
 
   /** Applies a script edit (keys, holds, clock) through the model; an error goes to `error`,
    * and an edit made while a script is set on the camera is re-started on it at the same
@@ -413,6 +518,14 @@ export function useCameraScriptEditor({
     (i: number, patch: Partial<Pick<CameraKey, 'ease' | 'fov' | 'roll' | 't'>>): void => {
       if (script === null) return
       applyScriptChange(updateKey(script, i, patch))
+    },
+    [script, applyScriptChange],
+  )
+
+  const setPace = useCallback(
+    (pace: CameraPace): void => {
+      if (script === null) return
+      applyScriptChange({ ok: true, script: { ...script, pace } })
     },
     [script, applyScriptChange],
   )
@@ -586,6 +699,15 @@ export function useCameraScriptEditor({
     [script, applyScriptChange],
   )
 
+  // The path against the map, after each edit (`pathCheck`): per key, the move after it that
+  // passes through or behind map geometry. Null entries without a 3D host or map surfaces.
+  const blocked = useMemo((): (BlockedMove | null)[] => {
+    if (script === null) return []
+    const subjects = host?.scriptSubjects?.()
+    if (host === null || subjects === undefined) return script.keys.map(() => null)
+    return host.withSightCast((cast) => blockedMoves(script, subjects, cast)) ?? script.keys.map(() => null)
+  }, [script, host])
+
   // When the page stops playing with the script still set (a pause, or the loop reaching the
   // script's end), the cursor takes the script time it stopped at: its length at the end.
   const wasPlaying = useRef(playing)
@@ -620,6 +742,7 @@ export function useCameraScriptEditor({
     refresh,
     open,
     create,
+    suggestedName,
     save,
     remove,
     cancelDelete,
@@ -627,9 +750,12 @@ export function useCameraScriptEditor({
     stop,
     addKey,
     addEventShot,
+    shotFromEvent,
+    canShotFromEvent: host !== null && host.frameEvent !== undefined && host.eventShot !== undefined,
     goToKey,
     setKeyFromCamera,
     updateKey: updateKeyAction,
+    setPace,
     deleteKey,
     poses,
     addHold,
@@ -647,5 +773,6 @@ export function useCameraScriptEditor({
     setPovPlayer: setPovPlayerAction,
     removePov: removePovAction,
     playheadMs,
+    blocked,
   }
 }

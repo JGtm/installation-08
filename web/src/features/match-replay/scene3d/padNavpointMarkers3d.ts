@@ -58,6 +58,7 @@ import * as THREE from 'three'
 import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
 import { Label } from './labelRenderer3d'
+import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
 import type { NavMark3d, NavMarkPart } from './navMarks3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { padItemCenter, type PadSpot, type Pickups3dLayer } from './pickups3d'
@@ -421,7 +422,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   /** buildMarker makes one marker's element and its DOM (the icon) once. */
   private buildMarker(spot: PadSpot, icon: { url: string; mirrored: boolean }, style: NavpointStyle): Marker {
     const point = document.createElement('div')
-    point.style.cssText = 'width:0;height:0;'
+    point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
 
     // The icon box, centred on the anchor (no screen offset, R3.3). The CSS2DRenderer centres the
     // element on the projected point.
@@ -450,7 +451,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
    */
   private buildPower(spot: PadSpot, style: NavpointStyle, badge: NavpointBadge, item?: { icon?: { url: string; mirrored: boolean }; sprite?: BadgeSprite; upTier: NavpointTier; docks: boolean }): Marker {
     const point = document.createElement('div')
-    point.style.cssText = 'width:0;height:0;'
+    point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
     // Centred on the anchor, like the item icon (no screen offset on the icon group, R3.3).
     const box = document.createElement('div')
     box.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.iconWidth)};height:${cq(style.iconHeight)};pointer-events:none;`
@@ -645,7 +646,8 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       m.fade = m.hidden ? Math.max(0, m.fade - step) : Math.min(1, m.fade + step)
       m.obj.visible = m.fade > 0
       if (Math.abs(m.fade - m.fadeWritten) > 0.001) {
-        m.obj.element.style.opacity = m.fade >= 1 ? '' : m.fade.toFixed(3)
+        // The AutoFade times the HUD Marker Opacity setting's token (`navpointOpacity`).
+        m.obj.element.style.opacity = navpointOpacityCss(m.fade)
         m.fadeWritten = m.fade
       }
       // Fading out, the marker stays where it last was, in its last state.
@@ -811,7 +813,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
         const ink = NAV_TIER_INKS[m.tier ?? 'power'].arrow
         parts.push({ kind: 'image', url: `${HUD_SET}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
       }
-      if (parts.length > 0) out.push({ obj: m.obj, scale, opacity: Math.min(1, m.fade), parts })
+      if (parts.length > 0) out.push({ obj: m.obj, scale, opacity: Math.min(1, m.fade) * navpointOpacityFactor(), parts })
     }
   }
 

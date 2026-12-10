@@ -70,6 +70,13 @@ type IdleEffect struct {
 	// Read for gadget effects only (gadget_effects.go): the translocator's 75c1dbbf has five, the
 	// repulsor's 7dddc2bb, the thruster's 857c9529 and the shroud's e401f773 one each.
 	Flares []IdleFlare `json:"flares,omitempty"`
+	// LodCutoff: the camera distance (world units) from which the effect draws nothing, the first
+	// level past the first whose lod flags mark it non-rendering, its lod distance times the root's
+	// global size scale (the game divides the distance by that scale times the effect's creation
+	// scale, 1 for an attachment: INFERRED). Absent: always drawn. Both Oddball effects stop at 30
+	// (infinite-library oddball-effect-chain.md 3.1, 12.3). The levels between (the Oddball's 15-30
+	// set) are not read: LOD 0 draws there.
+	LodCutoff float32 `json:"lodCutoff,omitempty"`
 	// Charge: the effect is a trigger's charging effect (weap "new triggers" record +0x30,
 	// library.ReadWeaponChargingEffects), not an attachment: the game keeps it on while the trigger
 	// charges and holds its charge (the effect root's flags 0x1041: bit 6 force looping, bit 0 deleted
@@ -183,6 +190,11 @@ type IdleEmitter struct {
 	// output (infinite-library docs/research/levl-effect-matrix.md). Omitted when all six are 0 (the
 	// emitter's frame is its location's), so most entries keep their shape.
 	RelativeAngles *[2][3]float32 `json:"relativeAngles,omitempty"`
+	// ParticleCenterOffset: the emitter's "particle center offset" (+0x194, cx, cy), always written
+	// (schema 118). The engine draws a sprite's quad from the prt3's rect z, w with x = -(cx + 0.5) x z
+	// and y = 2 cy - 1 (0x14082ffe8; infinite-library oddball-materials.md section 4, CONFIRMED); the
+	// prt3's own center offset (IdleRender.CenterOffset) does not move the quad.
+	ParticleCenterOffset [2]float32 `json:"particleCenterOffset"`
 	// The motion fields an emitter read through the Library carries (infinite-library
 	// docs/research/particle-motion.md, 46731893); absent for himap's reader, which reads none:
 	// EmitterFlags, Z-15's "emitter flags" (+0x78: 0x04 emitted inside the shape, 0x08 override
@@ -506,6 +518,7 @@ func (w effectWriter) idleEffects(ctx context.Context, object uint32, parsed *li
 				return nil, lerr
 			}
 			if ok || len(e.Generators) > 0 || len(e.Lights) > 0 || len(e.Flares) > 0 {
+				w.setLodCutoff(&e, at.Effect)
 				setIdleVariants(&e, la.Variants, drawn)
 				e.ReloadFunctions = reloadFns
 				e.Magazine = magazine
@@ -519,7 +532,7 @@ func (w effectWriter) idleEffects(ctx context.Context, object uint32, parsed *li
 		}
 		e, err := w.effect(at, fns, mode, fx)
 		if err == nil && len(fx.Skipped) > 0 {
-			err = w.addLibLeftOut(ctx, &e, at.Effect, mode, fx)
+			err = w.addLibLeftOut(ctx, &e, at, mode, fx)
 		}
 		if err == nil {
 			err = w.addIdleGenerators(ctx, &e, at, mode)
@@ -530,6 +543,7 @@ func (w effectWriter) idleEffects(ctx context.Context, object uint32, parsed *li
 		if err == nil {
 			err = w.addIdleFlares(ctx, &e, at, mode)
 		}
+		w.setLodCutoff(&e, at.Effect)
 		setIdleVariants(&e, la.Variants, drawn)
 		e.ReloadFunctions = reloadFns
 		e.Magazine = magazine
@@ -566,7 +580,8 @@ func leftOutSystems(read []himap.SystemeParticules, lib []library.ParticleSystem
 // Pistol's charging effect 3515e05a is the case: himap reads its 3 systems on bb632a18 and d0a86154
 // and leaves out the 4 on c1cb53db (shader b265be7d) and 40681e64 (eba5df59), which the Library lays
 // out on its sprite and selfpalette programs. Without the Library, nothing is added.
-func (w effectWriter) addLibLeftOut(ctx context.Context, e *IdleEffect, id, mode uint32, fx *himap.EffetParticules) error {
+func (w effectWriter) addLibLeftOut(ctx context.Context, e *IdleEffect, at weaponicons.EffectAttachment, mode uint32, fx *himap.EffetParticules) error {
+	id := at.Effect
 	if w.gm == nil {
 		return nil
 	}
@@ -579,8 +594,9 @@ func (w effectWriter) addLibLeftOut(ctx context.Context, e *IdleEffect, id, mode
 		return nil
 	}
 	var locs []uint32
-	for _, s := range missing {
-		locs = append(locs, s.Location)
+	for i := range missing {
+		missing[i].Location = attachmentLocation(missing[i].Location, at.Marker)
+		locs = append(locs, missing[i].Location)
 	}
 	positions, rotations, err := w.modelMarkers(mode, &himap.EffetParticules{}, locs...)
 	if err != nil {
@@ -812,7 +828,7 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 			Export: functionName(f.Export), TurnOffWith: functionName(f.TurnOffWith), Invert: f.Invert, Mapping: m})
 	}
 	var err error
-	if e.Markers, e.MarkerRotations, err = w.modelMarkers(mode, fx); err != nil {
+	if e.Markers, e.MarkerRotations, err = w.modelMarkers(mode, fx, attachmentMarkers(at.Marker)...); err != nil {
 		return IdleEffect{}, err
 	}
 	var flags *emitterFlagsMatcher
@@ -821,6 +837,7 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 	}
 	for _, s := range fx.Systems {
 		f, matched := flags.flags(s) // matched in tag order, before a system is left out below
+		s.Location = attachmentLocation(s.Location, at.Marker)
 		if len(e.Markers[fmt.Sprintf("%08x", s.Location)]) == 0 {
 			continue // the model has no such marker: nowhere to emit
 		}
@@ -837,6 +854,57 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 		e.Systems = append(e.Systems, sys)
 	}
 	return e, nil
+}
+
+// lodCutoffOf is an effect's LodCutoff (see IdleEffect), 0 when no level past the first is
+// non-rendering.
+func lodCutoffOf(fx *library.ParticleEffect) float32 {
+	if fx == nil {
+		return 0
+	}
+	scale := fx.GlobalSizeScale
+	if !(scale > 0) {
+		scale = 1
+	}
+	for k := 1; k < len(fx.LodDistances) && k < len(fx.LodNonRendering); k++ {
+		if fx.LodNonRendering[k] && fx.LodDistances[k] > 0 {
+			return fx.LodDistances[k] * scale
+		}
+	}
+	return 0
+}
+
+// setLodCutoff sets e's LodCutoff from effect `id` read through the Library (none without it).
+func (w effectWriter) setLodCutoff(e *IdleEffect, id uint32) {
+	if w.gm == nil {
+		return
+	}
+	fx, err := w.gm.ParticleEffect(id)
+	if fx == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return
+	}
+	e.LodCutoff = lodCutoffOf(fx)
+}
+
+// attachmentLocation is where a system at location `loc` of an effect attached at `marker` plays:
+// the location `replace` (54b94882) is the attachment's own marker, any other location itself.
+// CONFIRMED in the exe (infinite-library oddball-effect-chain.md 12.4): the attachment update hands
+// the record's marker to the creator, the datum keeps it at +0x18, and the location resolver
+// 0x1404bf4d8 returns it for `replace` unless it is 0 or -1 (then `any`, which no model carries).
+// The Oddball skull's flames and mesh shells (bfcde6cd at fx_root c510bc96) were left out without it.
+func attachmentLocation(loc, marker uint32) uint32 {
+	if loc == locationReplace && marker != 0 && marker != 0xffffffff {
+		return marker
+	}
+	return loc
+}
+
+// attachmentMarkers is the attachment marker as an extra marker to read, none when it is unset.
+func attachmentMarkers(marker uint32) []uint32 {
+	if marker == 0 || marker == 0xffffffff {
+		return nil
+	}
+	return []uint32{marker}
 }
 
 // modelMarkers reads, on the render model `mode`, every instance of the markers the systems of `fx`
@@ -881,7 +949,7 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 			Direction:           gltf32(em.Direction),
 			StartingInterpolant: gltf32(em.StartingOffset),
 			Billboard:           em.Billboard, Properties: em.Properties,
-			RelativeAngles: relativeAnglesOf(em.RelativeAngles),
+			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
 		},
 		Render:      r,
 		CameraRange: s.CameraRange,

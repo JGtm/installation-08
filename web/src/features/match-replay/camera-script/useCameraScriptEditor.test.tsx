@@ -138,17 +138,41 @@ it('create validates the name: a bad name and a duplicate both stay out', async 
   const { result } = renderEditor()
   await waitFor(() => expect(result.current.scripts).toHaveLength(1))
 
-  act(() => result.current.create('Bad Name'))
+  let ok = true
+  act(() => {
+    ok = result.current.create('!!!')
+  })
+  expect(ok).toBe(false)
   expect(result.current.script).toBeNull()
-  expect(result.current.error).toBe('Name must be 1 to 64 characters of [a-z0-9_-]')
+  expect(result.current.error).toBe('A name needs at least one letter or digit')
 
-  act(() => result.current.create('intro'))
+  act(() => {
+    ok = result.current.create('Intro')
+  })
+  expect(ok).toBe(false)
   expect(result.current.script).toBeNull()
   expect(result.current.error).toMatch(/already exists/)
 
-  act(() => result.current.create('fresh'))
+  act(() => {
+    ok = result.current.create('fresh')
+  })
+  expect(ok).toBe(true)
   expect(result.current.script).toMatchObject({ version: 1, matchId: 'm', name: 'fresh', keys: [] })
   expect(result.current.dirty).toBe(false)
+})
+
+it('create slugs a typed name and takes the suggested name for an empty field', () => {
+  const { result } = renderEditor()
+  act(() => {
+    result.current.create('Kill Clip')
+  })
+  expect(result.current.script?.name).toBe('kill-clip')
+  // Frame 10 of a 100 ms film is 0:01.
+  expect(result.current.suggestedName()).toBe('shot-0m01')
+  act(() => {
+    result.current.create('  ')
+  })
+  expect(result.current.script?.name).toBe('shot-0m01')
 })
 
 it('addKey on a clock-less script captures at the film frame\'s time', () => {
@@ -264,6 +288,28 @@ it('play from a cursor at the script length starts at 0', async () => {
   act(() => result.current.play())
 
   expect(scriptPlayback()?.sMs).toBe(0)
+})
+
+it('play on a script made late in the film starts at its first key, not the film start', async () => {
+  const late: CameraScript = {
+    ...SCRIPT,
+    keys: [
+      { t: 5000, pos: { at: 'world', point: [0, 0, 0] }, look: { at: 'world', point: [1, 0, 0] } },
+      { t: 8000, pos: { at: 'world', point: [2, 0, 0] }, look: { at: 'world', point: [3, 0, 0] } },
+    ],
+  }
+  vi.mocked(fetchCameraScript).mockResolvedValue(late)
+  const showFrame = vi.fn()
+  const { result } = renderEditor({ showFrame })
+  await act(async () => {
+    await result.current.open('intro')
+  })
+  expect(result.current.cursorMs).toBe(0)
+
+  act(() => result.current.play())
+
+  expect(scriptPlayback()?.sMs).toBe(5000)
+  expect(showFrame).toHaveBeenCalledWith(50)
 })
 
 it('stop takes the script time into the cursor, stops the camera and pauses the page', async () => {

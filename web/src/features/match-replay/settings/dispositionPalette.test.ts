@@ -8,6 +8,9 @@ import {
   dispositionLabel,
   linearToSrgbHex,
   nearestDisposition,
+  OBSERVER_TEAM_DEFAULT,
+  observerTeamEntries,
+  observerTeamEntry,
 } from './dispositionPalette'
 
 describe('the disposition lists (dcgd a8677112)', () => {
@@ -31,6 +34,18 @@ describe('the disposition lists (dcgd a8677112)', () => {
     const lightRed = dispositionEntry('enemy', 'light_red')
     expect(lightRed.fx[1]).toBeCloseTo(0.15, 3)
     expect(lightRed.inWorld[1]).toBeCloseTo(0.0409, 3)
+  })
+
+  it('holds the Observer Team list in its own order, defaults Aubergine and Pineapple', () => {
+    const names = observerTeamEntries().map((e) => e.name)
+    expect(names).toEqual([
+      'light_orange', 'orange', 'light_red', 'red', 'light_pink', 'pink', 'light_purple', 'purple',
+      'light_blue', 'blue', 'light_mint', 'mint', 'light_green', 'green', 'light_yellow', 'yellow',
+    ])
+    expect(OBSERVER_TEAM_DEFAULT).toEqual(['purple', 'yellow'])
+    expect(OBSERVER_TEAM_DEFAULT.map(dispositionLabel)).toEqual(['Aubergine', 'Pineapple'])
+    for (const e of observerTeamEntries()) expect(linearToSrgbHex(e.inWorld)).toBe(e.bitmap)
+    expect(observerTeamEntry('nope')).toBeNull()
   })
 
   it('labels, falls back and finds the nearest entry', () => {

@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * itemOutline3d.ts — THE PICKUP OUTLINE ON A PAD ITEM, in two looks. An object's outline comes
- * from its `Tracking Info` entry of ping type 1 (flags 0xf, "immediate response"): its `outline
- * override` (+0x50) names an `ostd`, and an entry with none takes the blue look.
- * - Blue (`standard`): `ostd` 229d13f3 and its copies 2c8e2be6, 844486ce, c9934466. Most
- *   weapons (the BR75 2b1824d5 names none) and the equipment without an override.
+ * from its `Tracking Info` entry of ping type 1 (flags 0xf, "immediate response"): the passive
+ * ping. Its `outline override` (+0x50) names an `ostd`; an entry with none takes the ping
+ * definition's own outline type (`sptp` +0x60), the ping handler `0x1408ebddc` (infinite-library
+ * `oddball-passes.md` Round 4). Ping type 1 is the passive ping: `0x140a217a8` returns `sptg` +0x1c
+ * (active) for type 0 and `sptg` +0x38 (passive) for type 1, and `sptg 004252f0` +0x38 is
+ * `sptp 4dd3ada2`, whose outline type is `ostd 35126fa3` (libtool `exe func`, `tag`, 2026-12-09).
+ * - Blue (`standard`): `ostd 35126fa3`, the passive ping's default. Every grenade (Frag 0000ae3e,
+ *   Plasma, Spike, Dynamo), the BR75 2b1824d5 and the other items whose type 1 entry names no
+ *   override. (`ostd 229d13f3`, the 3 to 4 u fade this look once took, is only an override six
+ *   unnamed `weap` tags name, `libtool where 229d13f3 -holders`; never a default.)
  * - Gold (`power`): `ostd` c778df48. A raw sweep of every `weap` and `eqip` (libtool `tag <id>
  *   -grep "outline override"`, 2026-12-02) finds it named by exactly the power pad items: S7
  *   Sniper (00008594, 0a1992bc), Energy Sword, Gravity Hammer, Skewer, Cindershot, M41 SPNKr, Fuel
@@ -17,13 +23,14 @@
  *  - width `w = min(weight x height / 1080, 6)`; drawn where `s <= w`;
  *  - alpha `a = opacity x (1 - s / w)` (x `w` when `w < 1`) x the occlusion factor x the distance
  *    fade `lerp(fadeEndValue, 1, sat((fadeEnd - depth) / (fadeEnd - fadeStart)))`. Not saturated:
- *    the blue style's opacity 4 makes its inner ring 4 (listing 840, 1024-1031);
+ *    an opacity above 1 would make the inner ring above 1 (listing 840, 1024-1031);
  *  - output `C a + scene sat(1 - a (1 - additiveness))`, `C` = color x intensity, linear (1034-1043),
  *    written into the scene color (the kernel also writes the velocity target, and the header carries
  *    the TAA biases), so TAA, bloom and the tone map all come after it. Here: into the scene pass's
  *    HDR target, which exposure, TAA, bloom and the tone map follow (`postFx3d`).
- * The glow is the HDR value: blue's inner ring is color x 16, which the bloom spreads; gold's is
- * color x 1.2 at alpha 1, a thin line that does not bloom much. Both in the game's exposed units: the
+ * The glow is the HDR value: blue's inner ring is color x 1.5 and gold's color x 1.2, both at
+ * alpha 1, a thin line that does not bloom much. Both fade from 1 at the eye to 0.2 at 20 u and
+ * hold 0.2 beyond, so a pad item keeps its line at any distance. Both in the game's exposed units: the
  * hull divides by the view's exposure, which the output applies after (`outlineColorScale`).
  *
  * A SILHOUETTE, not every edge: each mesh is drawn again (back faces) as one hull per ring of the
@@ -36,9 +43,10 @@
  * see-through part (glass) takes no hull; a stencil-only copy marks its pixels in the scene pass,
  * since the glass itself draws in the later after-occlusion pass.
  *
- * Not drawn: the inline (blue's 0.05 px, gold's 0), the fade in and out, the pattern textures
- * (`ocPerTextureParams`, engine-filled). Neither style thins (blue thins from 500 u, gold's end
- * value is 1). The distance fade reads the hull fragment's view depth, not the seed object's.
+ * Not drawn: the fade in and out, the pattern textures (`ocPerTextureParams`, engine-filled), the
+ * passive ping's sweep range (`sptp 4dd3ada2` default range 6 per priority; whether it limits the
+ * outline is not traced, docs/TODO.md). Neither style has an inline or thins (both thin end values
+ * are 1). The distance fade reads the hull fragment's view depth, not the seed object's.
  */
 import * as THREE from 'three'
 
@@ -63,9 +71,9 @@ export interface PickupOutlineStyle {
   fadeEndValue: number
 }
 
-/** The outline types, by tier: `ostd` 229d13f3 (blue) and c778df48 (gold). */
+/** The outline types, by tier: `ostd` 35126fa3 (blue, the passive ping's) and c778df48 (gold). */
 export const PICKUP_OUTLINE_STYLES: Readonly<Record<PickupOutlineTier, PickupOutlineStyle>> = {
-  standard: { color: [0.5752034, 0.7608336, 0.8478432], opacity: 4, additiveness: 0.2, intensity: 4, weight: 2, fadeStart: 3, fadeEnd: 4, fadeEndValue: 0 },
+  standard: { color: [0.2501583, 0.5711249, 0.8069523], opacity: 1, additiveness: 0.2, intensity: 1.5, weight: 1.5, fadeStart: 0, fadeEnd: 20, fadeEndValue: 0.2 },
   power: { color: [0.6375969, 0.462077, 0.1878208], opacity: 1, additiveness: 0.2, intensity: 1.2, weight: 1.5, fadeStart: 0, fadeEnd: 20, fadeEndValue: 0.2 },
 }
 /** The stencil value an outlined item's pixels carry; its hull draws where the stencil differs. */
@@ -165,15 +173,9 @@ void main() {
 
 const materials = new Map<string, THREE.ShaderMaterial>()
 
-/**
- * STAND-IN, not game data: the blue outline's display color, the spike grenade's line sampled from
- * Jordan's reference (live_fire_equip_pads.mp4 34 s, median of its brightest edge pixels, about
- * 107/186/203). Replace with the traced resolve's color.
- */
-export const STANDARD_OUTLINE_STAND_IN: readonly [number, number, number] = [0.42, 0.73, 0.8]
-
-function displayColor(c: readonly [number, number, number]): THREE.Color {
-  return new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)
+/** linearColor: a tag's linear color as a three color, no transfer applied (the working space is linear). */
+function linearColor(c: readonly [number, number, number]): THREE.Color {
+  return new THREE.Color().setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace)
 }
 
 /**
@@ -187,13 +189,15 @@ export function outlineMaterial(tier: PickupOutlineTier, ring = 0): THREE.Shader
   if (known) return known
   const style = PICKUP_OUTLINE_STYLES[tier]
   const uniforms = {
-    // The style's color as a display color, as the line drew before the resolve port (add7bb58). Read
-    // as linear and times intensity x opacity (16 on blue's inner ring) it clipped every blue outline
-    // to white, where the game draws a thin cyan line (Jordan, 2026-12-07; live_fire_equip_pads.mp4
-    // 34 s). How the game's resolve lands blue is not traced yet (INFERRED, see docs/TODO.md).
-    // STAND-IN (not game data): the blue tier takes the cyan sampled from that reference until the
-    // resolve is traced (Jordan, 2026-12-07: "use the correct colors... you can find the data later").
-    uColor: { value: displayColor(tier === 'standard' ? STANDARD_OUTLINE_STAND_IN : style.color) },
+    // The style's color as stored: linear. The exe copies the `ostd` record raw into the per-object
+    // outline array (`0x1404a4380`, movups at 0x1404a4669..) and the resolve multiplies the cbuffer
+    // color into the HDR scene color with no decode (`b928f0b9` listing 1029-1042). Until 2026-12-09
+    // it was decoded as sRGB (`displayColor`, a leftover from add7bb58), which turned blue's pale
+    // cyan (0.25, 0.57, 0.81) x 1.5 into a deep blue (0.05, 0.29, 0.62) x 1.5 and gold's into a
+    // dark orange ("the dimmest outline ever", Jordan, 2026-12-09). Times the style's intensity:
+    // the resolve's C is color x intensity (infinite-library SOLVED.md "Player outlines", `composite`
+    // here); the hull dropped it until 2026-12-09 (blue 1.5, gold 1.2).
+    uColor: { value: linearColor(style.color).multiplyScalar(style.intensity) },
     uColorScale: colorScale,
     uWeight: { value: style.weight },
     uRing: { value: ring },

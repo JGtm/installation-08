@@ -113,6 +113,7 @@ func synthEffect() []byte {
 	putF32(part, effePartOffRadiusMod, 1)
 	putF32(part, effePartOffRadiusMod+4, 2)
 	putF32(part, effePartOffOffset, 0.5)
+	putF32(part, effePartOffOrientation+4, 1.5707964) // LOCAL-CHANGE (onyx): the part's relative orientation (pitch)
 	binary.LittleEndian.PutUint32(part[effePartOffScalesA:], 32)
 	binary.LittleEndian.PutUint32(part[effePartOffScalesB:], 64)
 	sys := make([]byte, 2*effeSystemSize)
@@ -177,7 +178,7 @@ func TestReadParticleEffect(t *testing.T) {
 	if e.DeathDelay != 0.5 || e.CameraRange != [2]float32{1, 120} || e.LodFlags != LodEventsParallel || len(e.Locations) != 2 {
 		t.Errorf("effect %+v", e)
 	}
-	if len(e.Parts) != 1 || e.Parts[0] != (EffectPart{Event: 0, ID: 0x22222222, Group: "gldf", Duration: [2]float32{1, 1}, Location: 0xaaaa0002, SecondaryLocation: 0xaaaa0001, CameraMode: 2, Flags: 2, RadiusModifier: [2]float32{1, 2}, Offset: [3]float32{0.5, 0, 0}, ScalesA: 32, ScalesB: 64}) {
+	if len(e.Parts) != 1 || e.Parts[0] != (EffectPart{Event: 0, ID: 0x22222222, Group: "gldf", Duration: [2]float32{1, 1}, Location: 0xaaaa0002, SecondaryLocation: 0xaaaa0001, CameraMode: 2, Flags: 2, RadiusModifier: [2]float32{1, 2}, Offset: [3]float32{0.5, 0, 0}, Orientation: [3]float32{0, 1.5707964, 0}, ScalesA: 32, ScalesB: 64}) {
 		t.Errorf("parts %+v", e.Parts)
 	}
 	if len(e.Systems) != 1 || len(e.Skipped) != 1 || !strings.Contains(e.Skipped[0], "location 5") {
@@ -389,6 +390,43 @@ func TestReadParticleLookDeclared(t *testing.T) {
 	delete(declared, ShaderConstantHash("paletteTexture_texture_textureIndex"))
 	if _, err := ReadParticleLook(3, synthParticle(0x12345678, 36), declared); !errors.Is(err, ErrShaderNotLaidOut) {
 		t.Errorf("no program's textures: %v", err)
+	}
+}
+
+// TestReadParticleLookFlowCores (LOCAL-CHANGE, fix/oddball-fp-flame-fade): the Oddball flame
+// shader c8fefad4 carries its flow constants from its declared bytes (flowCores); a derived shader
+// outside flowCores does not.
+func TestReadParticleLookFlowCores(t *testing.T) {
+	declared := map[uint32]int{
+		ShaderConstantHash("baseTexture_texture_textureIndex"):    36,
+		ShaderConstantHash("alphaMap_texture_textureIndex"):       96,
+		ShaderConstantHash("paletteTexture_texture_textureIndex"): 160,
+		ShaderConstantHash("baseTexture_texture_frameCount"):      44,
+		ShaderConstantHash("oflowmap_texture_frameCount"):         180,
+		ShaderConstantHash("oflowLooped"):                         188,
+		ShaderConstantHash("flowAffectsAlpha"):                    196,
+		ShaderConstantHash("flowStrength"):                        200,
+	}
+	tag := synthParticle(0xc8fefad4, 36)
+	l, err := ReadParticleLook(3, tag, declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"oflowmap_texture_frameCount", "oflowLooped", "flowAffectsAlpha", "flowStrength"} {
+		if _, ok := l.Constants[name]; !ok {
+			t.Errorf("c8fefad4: %s not carried (%v)", name, l.Constants)
+		}
+	}
+	// synthParticle writes 0.1 at byte 192..; byte 200 reads 0 there, 44 reads 4.
+	if l.Constants["flowStrength"][0] != 0 || l.Constants["baseTexture_texture_frameCount"][0] != 4 {
+		t.Errorf("values %v", l.Constants)
+	}
+	other, err := ReadParticleLook(3, synthParticle(0x12345678, 36), declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := other.Constants["flowStrength"]; ok {
+		t.Errorf("12345678 is not a flow core: %v", other.Constants)
 	}
 }
 

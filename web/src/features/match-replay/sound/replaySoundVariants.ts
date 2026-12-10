@@ -22,6 +22,7 @@
 import type { ChainPositioning } from './panLaw'
 import type { SoundFalloff } from './soundSpatial'
 import { VEHICLE_SHOT_SOUND_VARIANTS } from './vehicleShotSound'
+import type { RtpcVolumeCurve } from './wwiseMath'
 
 /** A sound event placed on the replay clock. */
 export interface ReplaySoundEvent {
@@ -111,6 +112,12 @@ export interface ReplaySoundEvent {
    * Audio settings walk its bus chain (`gameAudioSettings.ts`). Absent: the sfx chain (INFERRED).
    */
   bus?: string
+  /**
+   * The take's `height_above_listener` volume curves (footstep manifest 27): the game gates a step's
+   * world layer on the source's height minus the listener's, so it is read where the listener is
+   * known, at play time (`eventVoices.ts`'s `listenerHeightGain`). Absent: no such gate.
+   */
+  heightGate?: readonly RtpcVolumeCurve[]
   /** The take's chain positioning (`panLaw.ChainPositioning`, footstep manifest 25); absent: decided by whether it has a place. */
   pos?: ChainPositioning
   /**
@@ -179,6 +186,13 @@ export const SOUND_VARIANTS: Readonly<Record<string, readonly string[]>> = {
   // draws a variant AT EACH dash. Same shape as the grapple, and for the same reason — it is
   // the same kind of gesture, a single impulse without loop or tail.
   thruster_activate: ['thruster_activate', 'thruster_activate_v2', 'thruster_activate_v3'],
+  // THE WORLD TWINS (events.json 30, `equipmentWorldTwin.ts`): another player's gesture plays the
+  // `_nonplayer` event, each its own random container's takes; the Threat Sensor's player event too.
+  grapple_fire_world: ['grapple_fire_world', 'grapple_fire_world_v2', 'grapple_fire_world_v3'],
+  repulsor_kill_world: ['repulsor_kill_world', 'repulsor_kill_world_v2'],
+  thruster_activate_world: ['thruster_activate_world', 'thruster_activate_world_v2', 'thruster_activate_world_v3'],
+  shroud_deploy_world: ['shroud_deploy_world', 'shroud_deploy_world_v2', 'shroud_deploy_world_v3'],
+  sensor_activate_player: ['sensor_activate_player', 'sensor_activate_player_v2', 'sensor_activate_player_v3'],
   // THE CRANE of Oddball (bank `sb_004_mod_mp_oddball`, render of 2026-08-29): four of its
   // gestures are `RandomSequence` with several `.wem`, exactly like the grapple. The game
   // DRAWS a variant at each reading; the replay does too. `objective_skull_spawn` is not in it:

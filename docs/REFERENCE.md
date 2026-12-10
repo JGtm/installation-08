@@ -329,6 +329,22 @@ Routes (all under `/api` unless noted; state-changing routes accept loopback ori
 - Static assets: `GET /static/weapons-assets/halo_infinite/jeu/{file}` (weapon icons),
   `.../hud/{file}` (HUD equipment and grenade icons), `GET /static/ranks/halo_infinite/{file}`
   (rank badges), `GET /static/sounds/halo_infinite/{file}` (replay sounds).
+- `GET /api/halo-settings`: `{found, values}`, the player's own Halo Infinite settings the viewer
+  maps (`internal/halosettings` `Keys`), read-only from `%LOCALAPPDATA%\HaloInfinite\Settings`;
+  each value becomes the default of a viewer setting (`web/src/features/match-replay/settings/haloSettings.ts`).
+
+### Team colors
+
+Each team keeps one color whoever is followed (`settings/teamColorRule.ts`,
+`settings/observerColors.ts`). When the signed-in gamertag is on a team of the match and a player
+is followed, the user's own team draws in his Friendly UI color and the other team in his Enemy UI
+color. In free camera, or in a match he is not in, the two teams draw in his Observer Team 1 and
+Team 2 colors (film team 0, Eagle, is Team 1). The colors come from his Halo settings
+(`friendly_ui_color`, `enemy_ui_color`, `observer_team_1_color`, `observer_team_2_color`, indices
+into the game's Disposition Colors lists, `settings/dispositionPalette.ts`), else the game's
+defaults (Sky, Salmon, Aubergine, Pineapple). Allegiance (the red reticle, the announcer, the
+sounds) stays relative to the followed player. A free-for-all keeps the followed player in the
+Friendly color and everyone else in the Enemy color.
 
 ## Packaging
 
@@ -382,29 +398,52 @@ cgo is needed because the vendored files-reader includes the `ooz` decompressor,
 are compressed with the Basis Universal encoder (`internal/basisu`; its first compile takes about
 a minute), and map geometry with meshoptimizer's codecs (`internal/meshopt`).
 
-### Private self-update channel
+### Self-update
 
-A privately distributed build can update itself (`cmd/infinite-theater-3d/self_update.go`). The
-channel is baked in at package time from two environment variables, both or neither (never
-committed):
+Every packaged build updates itself in place (`cmd/infinite-theater-3d/self_update.go`); a `-dev`
+build does not. Its source is one of two:
 
-- `IT3D_UPDATE_MANIFEST_URL`: the https URL of the manifest (`-X main.UpdateManifestURL`).
-- `IT3D_UPDATE_PUBLIC_KEY`: the base64 ed25519 public key that signs it (`-X main.UpdatePublicKey`).
+- **The public release** (default): GitHub's latest release, read from the API 20 s after start
+  and every 4 hours (`self_update_release.go`). The update is that release's `hindsight.exe`
+  asset, the same file the README's download link serves, checked against the SHA-256 GitHub
+  publishes for the asset (`digest`). A release needs nothing else.
+- **A private channel**, baked in at package time from two environment variables, both or neither
+  (never committed): `IT3D_UPDATE_MANIFEST_URL`, the https URL of a signed manifest
+  (`-X main.UpdateManifestURL`), and `IT3D_UPDATE_PUBLIC_KEY`, the base64 ed25519 key that signs
+  it (`-X main.UpdatePublicKey`). The server fetches the manifest on the same schedule (https
+  only, 15 s timeout, 64 KiB cap). The manifest is JSON: `version`, `commit`, `url` (https
+  download of the exe), `sha256` (of the exe), `notes`, and `sig`, the base64 ed25519 signature
+  over `version + "\n" + commit + "\n" + sha256 + "\n" + url`. A bad signature, a non-https URL or
+  a malformed file counts as no update (with a log line).
 
-Without them, and on every `-dev` build, the feature is off and only the public release check runs.
-With them, the server fetches the manifest 20 s after start and every 4 hours (https only, 15 s
-timeout, 64 KiB cap). The manifest is JSON: `version`, `commit`, `url` (https download of the exe),
-`sha256` (of the exe), `notes`, and `sig`, the base64 ed25519 signature over
-`version + "\n" + commit + "\n" + sha256 + "\n" + url`. A bad signature, a non-https URL or a
-malformed file counts as no update (with a log line). An update is offered when the manifest's
-commit differs from the running build's commit (`main.Commit`).
+An update is offered only when its version orders after the running build's (`versionNewer`).
 
-`GET /api/update/self` reports the state (available, version, notes, phase, bytes done/total,
-error, download link); `POST /api/update/self/apply`, sent only by the home screen's "Update now",
-downloads to `<exe>.new`, checks the SHA-256, renames the running exe to `<exe>~`, puts the new one
-in its place, starts it with `--restart` and closes this copy. Any failure undoes the renames and
-leaves this copy running; the home screen shows the error and the download link. A folder that
-cannot be written fails before the download.
+`GET /api/update/self` reports the state (checked, available, version, notes, phase, bytes
+done/total, error, download link); `POST /api/update/self/apply`, sent only by the update dialog's
+"Update now", downloads to `<exe>.new`, checks the SHA-256, renames the running exe to `<exe>~`,
+puts the new one in its place, starts it with `--restart` and closes this copy. Any failure undoes
+the renames and leaves this copy running; the dialog and the update line show the error, "Try
+again" and the download link. A folder that cannot be written fails before the download.
+
+The public release check (`update_check.go`) asks GitHub's latest release 15 s after start;
+`GET /api/update` reports its cached answer: `current`, `latest`, `url` (the release page),
+`newer`, `checked`, `error`, and the release's `name` and `notes` (its markdown body, capped at
+8 KB). `POST /api/update/check` runs both checks again now and answers `{release, self}` (the two
+states above). Each check runs at most once every 5 minutes (GitHub allows 60 unauthenticated
+requests an hour), never two at once, and the channel is never asked while an update is being
+applied; inside that window the route answers the cached states. The startup check and the
+channel's background check follow the same window. A `-dev` build answers its unchecked state.
+
+The update line ("Update available", the version and the first words of its notes) sits in the top
+bar of the home screen and the match library (`web/src/screens/UpdateNotice.tsx`). Both pages ask
+the two checks on open and every 5 s until the server's first check has run (up to 2 minutes,
+`useUpdates.ts`); the match library also sends `POST /api/update/check` on open. Clicking the line
+opens the update dialog (`UpdateDialog.tsx`): "Hindsight <version>", the running version, the
+release notes (headings, lists and bold drawn as plain text, scrollable), and **Update now** when
+the channel has the update (its progress shows in the dialog and the line) or **Open download
+page** when it does not, with **Not now** (or Escape) to close. Nothing installs without Update
+now. The dialog says the app restarts after updating and the previous version is kept beside it as
+`hindsight.exe~`.
 
 Publishing a build:
 

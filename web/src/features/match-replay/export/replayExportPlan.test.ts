@@ -255,6 +255,22 @@ describe('buildScriptExportPlan — the frames of a camera script', () => {
     expect(plan.frames[plan.frames.length - 1]).toBe(40) // 2000 ms of a 50 ms film
   })
 
+  it('a clockless script made late in the film exports its keys only, first key to last', () => {
+    // Keys at 1:36 and 1:47 of the film: the file is the 11 s shot, not 1:47 of footage.
+    const late: CameraScript = {
+      ...clockless,
+      keys: [
+        { t: 96000, pos: { at: 'world', point: [0, 0, 0] }, look: { at: 'world', point: [1, 0, 0] } },
+        { t: 107000, pos: { at: 'world', point: [5, 0, 0] }, look: { at: 'world', point: [6, 0, 0] } },
+      ],
+    }
+    const plan = buildScriptExportPlan(late, testReplayDoc({ frameIntervalMs: 50, frameCount: 4000 }), 30)
+    expect(plan.durationMs).toBe(11000)
+    expect(plan.scriptMs[0]).toBe(96000)
+    expect(plan.scriptMs[plan.scriptMs.length - 1]).toBe(107000)
+    expect(plan.scriptMs).toHaveLength(11 * 30 + 1)
+  })
+
   it('a clockless script exports the same film frames as the plain plan over its range', () => {
     // Without a clock the script time equals the match time: the two plans must agree.
     const plain = buildExportPlan({ startFrame: 0, endFrame: 40 }, DOC, 30)

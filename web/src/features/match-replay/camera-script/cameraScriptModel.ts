@@ -9,6 +9,7 @@
  */
 import {
   parseCameraScript,
+  scriptClockOf,
   type CameraKey,
   type CameraScript,
   type ParseResult,
@@ -20,9 +21,72 @@ import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import type { CameraScriptCapture, CameraScriptSubject } from '../scene3d/cameraScriptStore'
 import { HOLD_BLEND_DEFAULT_MS, HOLD_TURN_DEFAULT_MS, type Hold } from '../scene3d/hold3d'
 
-/** A fresh, empty script: version 1, no keys, no clock (script time is document time). */
+/** A fresh, empty script: version 1, no keys, no clock (script time is document time), and an
+ * even pace (one speed over each run, `CameraScript.pace`), the better default for a short shot. */
 export function newCameraScript(matchId: string, name: string): CameraScript {
-  return { version: 1, matchId, name, keys: [] }
+  return { version: 1, matchId, name, keys: [], pace: 'even' }
+}
+
+/**
+ * A typed script name as a valid one (`[a-z0-9_-]`, 1 to 64): lower case, spaces and other
+ * characters as single dashes, no dash at either end. "Kill Clip" is "kill-clip"; text with no
+ * letter or digit gives ''.
+ */
+export function slugScriptName(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-]+|[-]+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/, '')
+}
+
+/**
+ * A default name for a new script: "shot-1m36" for a shot made at 1:36 of the film, with "-2",
+ * "-3"... when that name is taken.
+ */
+export function suggestScriptName(filmMs: number, taken: readonly string[]): string {
+  const total = Math.max(0, Math.floor(filmMs / 1000))
+  const s = total % 60
+  const stem = `shot-${Math.floor(total / 60)}m${s < 10 ? '0' : ''}${s}`
+  if (!taken.includes(stem)) return stem
+  for (let n = 2; ; n++) if (!taken.includes(`${stem}-${n}`)) return `${stem}-${n}`
+}
+
+/** A script's shot on the film: the document ms where it starts and ends, and its length in script ms. */
+export interface ShotRange {
+  fromDocMs: number
+  toDocMs: number
+  lengthMs: number
+}
+
+/**
+ * The script's shot: its range (first key to last, `scriptClockOf`) on the film's clock, or null
+ * when it has nothing to play. The panel's header reads it as "Shot 1:36 to 1:47, 11 s".
+ */
+export function shotRange(script: CameraScript): ShotRange | null {
+  if (script.keys.length === 0 && (script.povs?.length ?? 0) === 0) return null
+  const clock = scriptClockOf(script)
+  return {
+    fromDocMs: clock.docMsAt(clock.startMs),
+    toDocMs: clock.docMsAt(clock.lengthMs),
+    lengthMs: Math.max(0, clock.lengthMs - clock.startMs),
+  }
+}
+
+/** A film time as m:ss (whole seconds, floored, as the transport shows it). */
+export function formatFilmClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const s = total % 60
+  return `${Math.floor(total / 60)}:${s < 10 ? '0' : ''}${s}`
+}
+
+/** "Shot 1:36 to 1:47, 11 s": the shot's range on the film and its length (one decimal under 10 s). */
+export function formatShotRange(range: ShotRange): string {
+  const sec = range.lengthMs / 1000
+  const len = sec < 10 ? `${Math.round(sec * 10) / 10}` : `${Math.round(sec)}`
+  return `Shot ${formatFilmClock(range.fromDocMs)} to ${formatFilmClock(range.toDocMs)}, ${len} s`
 }
 
 /** The inputs to `scriptTimeNow`: the script, the film frame being drawn, the document, and the

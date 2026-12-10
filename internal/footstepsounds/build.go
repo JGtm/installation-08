@@ -25,7 +25,8 @@ const (
 	SkippedNotRandom  = "event_not_container" // the event targets no media container
 	SkippedNotVorbis  = "media_not_vorbis"    // a media is not Wwise Vorbis
 	SkippedTagMissing = "tag_missing"         // the tag is not in the module index
-	// SkippedMediaMissing: a fire loop's media in no bank and no package of this install.
+	// SkippedMediaMissing: a fire loop's or a first-person event's media in no bank and no
+	// package of this install.
 	SkippedMediaMissing = "media_missing"
 )
 
@@ -72,6 +73,9 @@ type builder struct {
 	// loops marks the looping sound tags (`lsnd`) read as shots: their events are the loop's
 	// play events (soundtags.LoopEvent), not a sound tag's.
 	loops map[uint32]bool
+	// worldCurves is set while the foot and movement sounds are read: their third-person layers
+	// carry their RTPC curves too (version 27), the gates that pick which world layers sound.
+	worldCurves bool
 }
 
 // events returns the reader of a tag's third-person or first-person event: a looping sound's
@@ -113,6 +117,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		surfaces = append(surfaces, surface)
 	}
 	sort.Strings(surfaces)
+	b.worldCurves = true
 	for _, surface := range surfaces {
 		actions := feetIDs[surface]
 		for _, action := range sortedActions(actions) {
@@ -133,6 +138,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		}
 		res.Manifest.Movement[action] = f
 	}
+	b.worldCurves = false
 	if err := b.firstPersonMovement(); err != nil {
 		return nil, err
 	}
@@ -159,9 +165,16 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 // the followed player: the slide's scrape (each surface's slide tag, event "SFX Player Event Name",
 // 1cbdecf2 on the default surface), its slide_into (e4d8c41c), and the grenade throw's four armor
 // foley sounds (version 21: each tag's "SFX Player Event Name" is authored 8 to 24 dB under its
-// world event, `libtool sound 272a6f97`: f0b +16 dB at the node against -8 dB). Others keep their
-// third-person takes for now; adding an action here is all a later one needs.
+// world event, `libtool sound 272a6f97`: f0b +16 dB at the node against -8 dB), and (version 26)
+// the steps and landings. A step tag's player event is its own sound, not a quieter copy: the
+// default run `a25b3e34` has 3P event 2ae5030d (three layers, 13ffa253 10 takes chain -20 dB,
+// 31f5c330 and 283ac05e 30 takes each chain -11 dB, bus -5 dB) and 1P event 57e1965e (bank
+// 683589c4, ONE layer 19a28648, 11 other takes, chain -23 dB, normalized +3.9 to +10.7 dB, bus
+// -5 dB; `libtool sound a25b3e34 -tree`, `sound -who-plays -props 19a28648`), so the followed
+// player's run step is one take near -21 dB where the three world layers summed near -6 dB.
+// Only actions whose tag has a player event get an entry; the others keep their third-person takes.
 var firstPersonActions = map[string]bool{slide: true, slideInto: true,
+	walk: true, run: true, sprint: true, shuffle: true, land: true, landhard: true, jumpUp: true,
 	throwFoley0A: true, throwFoley0B: true, throwFoley3: true, throwFoley18: true}
 
 // firstPersonMovement reads the first-person events of firstPersonActions into
@@ -240,6 +253,30 @@ func (b *builder) firstPersonTakes(id uint32) (Footstep, error) {
 	return b.eventTakes(id, true)
 }
 
+// firstPersonEventEmpty reports whether a sound tag NAMES a first-person event ("SFX Player Event
+// Name") that reaches no media at all: the game posts it for the user's own player and nothing
+// plays (the BR75's tail player event e33301cc has no actions, `libtool sound -event e33301cc`).
+// A tag without a player event is not empty: it has none.
+func (b *builder) firstPersonEventEmpty(id uint32) (bool, error) {
+	tag, err := b.tag(id)
+	if err != nil {
+		return false, nil //nolint:nilerr // a tag this install lacks names nothing
+	}
+	event, bankTag, ok := b.events(id, true)(tag)
+	if !ok {
+		// No bank of its own for the player event: it is defined in the tag's main bank.
+		event = soundtags.FirstPersonEventID(tag)
+		if _, bankTag, ok = b.events(id, false)(tag); !ok || event == 0 {
+			return false, nil
+		}
+	}
+	bk, err := b.media.Bank(bankTag)
+	if err != nil {
+		return false, err
+	}
+	return len(b.media.EventMedia(bk, event)) == 0, nil
+}
+
 // eventTakes reads one of a sound tag's two events. A missing first-person event is not
 // recorded as silent: most sounds have none.
 func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
@@ -279,9 +316,11 @@ func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
 	at := map[uint32]int{}
 	for _, media := range b.media.EventMedia(bk, event) {
 		t, ok, err := b.extract(bk, media)
-		if err != nil && b.loops[id] {
-			// A fire loop's grain this install lacks (the Commando's 950584736): the layer keeps
-			// its other takes.
+		if err != nil && (b.loops[id] || firstPerson) {
+			// A fire loop's grain this install lacks (the Commando's 950584736), or a first-person
+			// take it lacks (a step's player event names 748462238, in no bank and no package;
+			// `libtool sound -akd 2c9ca09e`: not found): the layer keeps its other takes, and an
+			// entry left with none falls back to the third-person takes.
 			b.res.Silent[SkippedMediaMissing] = append(b.res.Silent[SkippedMediaMissing], fmt.Sprintf("%d", media))
 			continue
 		}
@@ -294,6 +333,50 @@ func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
 		}
 	}
 	groups, delays, switches, roots := b.media.EventLayerNodes(bk, event)
+	// A looping fire sound's first-person groups keep only their per-shot media (version 29,
+	// shots_loop.go's loopPerShotMedia): not a step another Play action plays as its own group, and
+	// not the single-play part the Stop event's break leads to.
+	if firstPerson && b.loops[id] {
+		groups = append([][]uint32(nil), groups...)
+		switches = append([]*wwise.SpaceSwitch(nil), switches...)
+		directs := map[uint32]bool{}
+		for _, r := range roots {
+			if r != 0 {
+				directs[r] = true
+			}
+		}
+		for g, r := range roots {
+			if r == 0 {
+				continue
+			}
+			keep := loopPerShotMedia(bk, r, directs)
+			if keep == nil {
+				continue
+			}
+			kept := groups[g][:0:0]
+			for _, m := range groups[g] {
+				if keep[m] {
+					kept = append(kept, m)
+				}
+			}
+			groups[g] = kept
+			if sw := switches[g]; sw != nil {
+				filtered := *sw
+				filtered.Branches = nil
+				for _, br := range sw.Branches {
+					nb := br
+					nb.Media = nil
+					for _, m := range br.Media {
+						if keep[m] {
+							nb.Media = append(nb.Media, m)
+						}
+					}
+					filtered.Branches = append(filtered.Branches, nb)
+				}
+				switches[g] = &filtered
+			}
+		}
+	}
 	var layerDelays []int
 	var layerSpaces []*SpaceLayer
 	var layerRTPCs [][]wwise.CurveRTPC
@@ -313,10 +396,11 @@ func (b *builder) eventTakes(id uint32, firstPerson bool) (Footstep, error) {
 			layerSpaces = append(layerSpaces, sp)
 			spaced = spaced || sp != nil
 			// The first-person event's layer RTPCs (version 18): the Bandit's click layer
-			// 10e48503 follows weapon_clipcount. The third-person events and the foley are not
-			// read: nothing in the viewer evaluates them.
+			// 10e48503 follows weapon_clipcount. The foot and movement sounds' third-person
+			// layers too (version 27): team_allegiance, Occlusion and height_above_listener gate
+			// them (footstepSound.ts evaluates the gates). Other third-person events are not read.
 			var rs []wwise.CurveRTPC
-			if firstPerson && roots[g] != 0 {
+			if (firstPerson || b.worldCurves) && roots[g] != 0 {
 				if rs, err = bk.RTPCChain(roots[g], rtpcNames); err != nil {
 					return Footstep{}, err
 				}

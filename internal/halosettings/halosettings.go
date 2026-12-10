@@ -32,10 +32,13 @@ var Keys = map[string]bool{
 	"hud_opacity":                   true, // Gameplay > HUD Opacity, 0..200, default 100
 	"friendly_ui_color":             true, // Friendly UI Color, index into dcgd a8677112's Friendly list
 	"enemy_ui_color":                true, // Enemy UI Color, index into its Enemy list
+	"observer_team_1_color":         true, // Observer Team 1 Color, index into its Observer Team list, default 7
+	"observer_team_2_color":         true, // Observer Team 2 Color, index into its Observer Team list, default 15
 	"event_feed_background_mode":    true, // MP file: 0 none, 1 yours (default), 2 all
 	"event_feed_background_opacity": true, // MP file: 0..100, default 50
 	"reticle_outline_thickness":     true, // Reticle Outline Thickness, 0..200, default 100
 	"reticle_outline_opacity":       true, // Reticle Outline Opacity, 0..100, default 60
+	"navpoint_opacity":              true, // MP file: HUD Marker Opacity, 0..100, default 100
 	"bloom_enabled":                 true, // UI Visual Effects > Bloom, 0/1, default 1
 	"spec_control_screen_effects":   true, // Full Screen Effects, 0..100 (ScreenShaderMultiplier x 100), default 100
 	"spec_control_exposure":         true, // Screen effect Exposure, 0..100 (ScreenEffectsExposureMultiplier x 100), default 100

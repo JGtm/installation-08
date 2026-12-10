@@ -45,6 +45,29 @@ type GeneratorEntry struct {
 	// Volume is a light volume generator (Kind GeneratorVolume, light_volume.go), written for placed
 	// Forge object effects only (forgeLightVolumes).
 	Volume *LightVolume `json:"volume,omitempty"`
+	// PartOffset and PartOrientation are the generator part's relative offset (+0x68, GLB axes) and
+	// relative orientation (+0x74, yaw, pitch, roll in radians, Halo's object convention, as an
+	// emitter's relativeAngles), absent when zero: the generator's frame is its location's, moved by
+	// the offset and turned by the orientation. The Oddball skull's sparks efge 6182862e sit 0.02
+	// forward and pitched pi/2, so they rise out of the skull (infinite-library
+	// oddball-effect-chain.md 3.2; written by the idle effects, fix/oddball-fx).
+	PartOffset      *[3]float32 `json:"partOffset,omitempty"`
+	PartOrientation *[3]float32 `json:"partOrientation,omitempty"`
+}
+
+// partFrameOf is a part's relative offset (GLB axes: Halo x, z, -y) and orientation (Halo Euler
+// triple), each nil when zero.
+func partFrameOf(p library.EffectPart) (*[3]float32, *[3]float32) {
+	var off, rot *[3]float32
+	if p.Offset != ([3]float32{}) {
+		o := [3]float32{p.Offset[0], p.Offset[2], -p.Offset[1]}
+		off = &o
+	}
+	if p.Orientation != ([3]float32{}) {
+		r := p.Orientation
+		rot = &r
+	}
+	return off, rot
 }
 
 // GeneratorVolume is the light volume generator kind (shader e11fafc2's family: the beam drawn as
@@ -172,6 +195,7 @@ func (w effectWriter) libGeneratorKinds(ctx context.Context, gm *library.Game, s
 			if p.Location != 0 {
 				entry.Location = fmt.Sprintf("%08x", p.Location)
 			}
+			entry.PartOffset, entry.PartOrientation = partFrameOf(p)
 			if sh.kind == library.GeneratorTrail {
 				tm, err := library.ReadTrailMaterial(g, sh.declared)
 				if err == nil {

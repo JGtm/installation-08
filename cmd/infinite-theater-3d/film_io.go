@@ -96,11 +96,14 @@ func readCarriedDirs(root *store.Root, id string, extras map[string][]byte) erro
 	return nil
 }
 
-// Film import error codes (the route's `error` field).
+// Film import and export error codes (the routes' `error` field). The dialog and export codes
+// carry no detail: the cause goes to the log, and the page says a plain sentence.
 const (
 	filmErrNeedsMap   = "needs_map"
 	filmErrNotAFilm   = "not_a_film"
 	filmErrUnreadable = "unreadable"
+	filmErrDialog     = "dialog_failed"
+	filmErrExport     = "export_failed"
 )
 
 // filmImportError is a failed import's code, cause, and for needs_map the maps to choose from.

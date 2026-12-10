@@ -22,6 +22,34 @@ export type FilmImportState =
 const ERROR_TEXT: Record<string, string> = {
   not_a_film: 'That file is not a Halo theater film.',
   unreadable: 'The film could not be read.',
+  export_failed: 'The film could not be saved there. Try another folder, or try again.',
+  read_only: 'This copy of Hindsight cannot change its stored matches.',
+  not_found: 'That match is no longer stored on this install.',
+}
+
+const DIALOG_TEXT = {
+  import: 'Could not open the file dialog. Try again, or restart Hindsight.',
+  export: 'Could not open the save dialog. Try again, or restart Hindsight.',
+}
+
+const FALLBACK_TEXT = {
+  import: 'The film could not be imported. Try again.',
+  export: 'The film could not be exported. Try again.',
+}
+
+/**
+ * The sentence a film import or export failure shows. Known codes get their own sentence; the
+ * server's own refusals that are already sentences (the match folder is moving or missing) pass
+ * through; anything else (a system error code, a dropped connection) gets a plain fallback, and
+ * the raw text goes to the console log only.
+ */
+export function filmErrorText(error: unknown, op: 'import' | 'export'): string {
+  const raw = typeof error === 'string' ? error : String(error)
+  if (raw === 'dialog_failed') return DIALOG_TEXT[op]
+  if (ERROR_TEXT[raw]) return ERROR_TEXT[raw]
+  if (/^[A-Z][^:]*\s[^:]*\.$/.test(raw)) return raw
+  console.warn(`film ${op} failed:`, raw)
+  return FALLBACK_TEXT[op]
 }
 
 interface ImportAnswer {
@@ -67,7 +95,10 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
   const answer = useCallback((a: ImportAnswer) => {
     if (a.cancelled) return setState({ phase: 'idle' })
     if (a.error === 'needs_map' && a.path) return setState({ phase: 'needs_map', path: a.path, maps: a.maps ?? [] })
-    if (a.error) return setState({ phase: 'error', message: ERROR_TEXT[a.error] ? `${ERROR_TEXT[a.error]} ${a.detail ?? ''}`.trim() : a.error })
+    if (a.error) {
+      if (a.detail) console.warn('film import:', a.error, a.detail)
+      return setState({ phase: 'error', message: filmErrorText(a.error, 'import') })
+    }
     if (a.matchId) {
       return setState({
         phase: 'working',
@@ -82,7 +113,7 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
 
   const start = useCallback(() => {
     setState({ phase: 'picking' })
-    postJSON('/api/films/import').then(answer, (err: unknown) => setState({ phase: 'error', message: String(err) }))
+    postJSON('/api/films/import').then(answer, (err: unknown) => setState({ phase: 'error', message: filmErrorText(err, 'import') }))
   }, [answer])
 
   const chooseMap = useCallback(
@@ -90,7 +121,7 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
       if (state.phase !== 'needs_map') return
       const path = state.path
       setState({ phase: 'picking' })
-      postJSON('/api/films/import', { path, map }).then(answer, (err: unknown) => setState({ phase: 'error', message: String(err) }))
+      postJSON('/api/films/import', { path, map }).then(answer, (err: unknown) => setState({ phase: 'error', message: filmErrorText(err, 'import') }))
     },
     [state, answer],
   )
@@ -110,7 +141,8 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
           setState({ phase: 'done', matchId: workingId })
           onReadyRef.current(workingId)
         } else if (s.state === 'failed') {
-          setState({ phase: 'error', message: s.error ?? 'The import failed.' })
+          if (s.error) console.warn('film import failed:', s.error)
+          setState({ phase: 'error', message: FALLBACK_TEXT.import })
         } else if (s.state === 'copying' || s.state === 'building') {
           setState({ phase: 'working', matchId: workingId, step: s.state, done: s.done ?? 0, total: s.total ?? 0 })
         }
@@ -148,8 +180,8 @@ export function useFilmExport() {
   const start = useCallback((matchId: string) => {
     setNote('Exporting…')
     void exportFilm(matchId).then(
-      (a) => setNote(a.cancelled ? null : a.error ? `Export failed: ${a.error}` : `Saved ${a.path}`),
-      (err: unknown) => setNote(`Export failed: ${String(err)}`),
+      (a) => setNote(a.cancelled ? null : a.error ? filmErrorText(a.error, 'export') : `Saved ${a.path}`),
+      (err: unknown) => setNote(filmErrorText(err, 'export')),
     )
   }, [])
   const dismiss = useCallback(() => setNote(null), [])

@@ -32,7 +32,8 @@ import { botKey, currentLifeOf } from '../../../lib/replay/rosterLogic'
 import { weaponInHand } from '../model/weaponInHand'
 import { reloadReadings } from '../model/reloadStarts'
 import { covers } from '../model/replaySpans'
-import { weaponTagOf, type ReloadClip, type ReloadLibrary } from './reloadManifest'
+import { magazineAtReload } from '../model/reloadMagazine'
+import { weaponTagOf, type FirstPersonReloadLibrary, type ReloadClip, type ReloadLibrary, type StagedLibrary } from './reloadManifest'
 import type { ReplaySoundEvent } from './replaySoundVariants'
 
 /** The actions that end a reload from the very instant they share with it. */
@@ -62,27 +63,50 @@ export function reloadSoundEvents(
   doc: ReplayDocumentReady,
   library: ReloadLibrary | undefined,
   followed: string | null = null,
+  firstPerson: FirstPersonReloads = {},
 ): ReplaySoundEvent[] {
   if (!library || library.size === 0) return []
   const facts = factsBySlot(doc)
   const out: ReplaySoundEvent[] = []
   for (const [slot, f] of facts) {
+    const own = followed !== null && trackIdentity(doc, slot) === followed
     for (let i = 0; i < f.reloads.length; i++) {
-      out.push(...oneReload(doc, library, slot, f, i, followed))
+      out.push(...oneReload(doc, library, slot, f, i, own ? firstPerson : null))
     }
   }
   return out.sort((a, b) => a.ms - b.ms)
 }
 
-/** oneReload — the sounds of the i-th reload of a player. */
-function oneReload(doc: ReplayDocumentReady, library: ReloadLibrary, slot: number, f: SlotFacts, i: number, followed: string | null): ReplaySoundEvent[] {
+/**
+ * The followed player's own reload sources (manifest v12): the first-person rig's plain reload
+ * clips, and the staged reloads (`stagedSound.ts`), which carry every sound of his staged reload.
+ */
+export interface FirstPersonReloads {
+  reloads?: FirstPersonReloadLibrary
+  staged?: StagedLibrary
+}
+
+/**
+ * oneReload — the sounds of the i-th reload of a player; `firstPerson` is set for the followed player.
+ *
+ * THE FOLLOWED PLAYER HEARS THE FIRST-PERSON RIG'S CLIP (manifest v12), as the game plays it for
+ * him: the rig's `reload_full`, or `reload_empty` when the magazine was empty at the action
+ * (`magazineAtReload`), every sound from its first-person event, at the rig's frames. On the BR75
+ * that is the armor foley 16 and 12 dB under the third-person clip's world events, the handling 3 to
+ * 5 dB under, and four player-only layers the world events have no media for (libtool `clips
+ * 6d609d45 -sounds`, `sound <snd!> -json`, 2026-12-09). A staged weapon's reload is `stagedSound.ts`'s
+ * alone for him. A weapon with neither keeps the third-person reload.
+ */
+function oneReload(doc: ReplayDocumentReady, library: ReloadLibrary, slot: number, f: SlotFacts, i: number, firstPerson: FirstPersonReloads | null): ReplaySoundEvent[] {
   const startMs = f.reloads[i]
   const frame = Math.floor(msToFrames(startMs, doc))
   const held = weaponInHand(doc, slot, frame)
   const tag = held ? weaponTagOf(held.id) : null
   const life = currentLifeOf(doc, slot, frame)
-  const clip = tag && life ? clipAt(doc, library, tag, slot, frame) : undefined
-  if (!held || !life || !clip) return []
+  if (!held || !life || !tag) return []
+  if (firstPerson && firstPerson.staged?.has(tag)) return []
+  const clip = (firstPerson ? firstPersonClipAt(doc, firstPerson.reloads, tag, slot, startMs, f.reloads) : undefined) ?? clipAt(doc, library, tag, slot, frame)
+  if (!clip) return []
   const endMs = Math.min(
     startMs + clip.durationMs,
     frameToMs(trackWindow(life).end, doc),
@@ -93,7 +117,6 @@ function oneReload(doc: ReplayDocumentReady, library: ReloadLibrary, slot: numbe
     f.hands.find((h) => h.ms > startMs && h.d !== held.weaponSlot)?.ms ?? Infinity,
   )
   const cancelled = endMs < startMs + clip.durationMs
-  const xuid = trackIdentity(doc, slot)
   const out: ReplaySoundEvent[] = []
   for (const s of clip.sounds) {
     const ms = startMs + s.atMs
@@ -102,7 +125,7 @@ function oneReload(doc: ReplayDocumentReady, library: ReloadLibrary, slot: numbe
     if (s.stems.length > 1) e.variants = s.stems
     if (cancelled) e.cutMs = endMs - ms
     const at = positionAt(life.points, msToFrames(ms, doc))
-    if (at && !(followed !== null && xuid === followed)) e.at = { x: at.x, y: at.y }
+    if (at && !firstPerson) e.at = { x: at.x, y: at.y }
     out.push(e)
   }
   return out
@@ -120,6 +143,21 @@ function clipAt(doc: ReplayDocumentReady, library: ReloadLibrary, tag: string, s
   if (!clips) return undefined
   const crouched = doc.stances.some((s) => s.kind === 'crouch' && s.slot === slot && covers(s, frame))
   return (crouched ? clips.crouch : undefined) ?? clips.combat
+}
+
+/** firstPersonClipAt — the rig's reload clip for the magazine at the action: the empty one when it was empty and the rig has one. */
+function firstPersonClipAt(
+  doc: ReplayDocumentReady,
+  library: FirstPersonReloadLibrary | undefined,
+  tag: string,
+  slot: number,
+  startMs: number,
+  starts: readonly number[],
+): ReloadClip | undefined {
+  const clips = library?.get(tag)
+  if (!clips) return undefined
+  const empty = clips.empty && magazineAtReload(doc, slot, startMs, starts) === 0 ? clips.empty : undefined
+  return empty ?? clips.full ?? clips.empty
 }
 
 /** firstAt — the first instant of a sorted list after ms (at ms too when `inclusive`), or Infinity. */
@@ -150,7 +188,8 @@ export function factsBySlot(doc: ReplayDocumentReady): Map<number, SlotFacts> {
     of(slot).interrupts.push(...r.cuts)
   }
   for (const a of doc.actions) if (INTERRUPTING_ACTIONS.has(a.kind)) of(a.slot).interrupts.push(a.ms)
-  for (const s of doc.shots) by.get(s.slot)?.shots.push(frameToMs(s.t, doc))
+  // A shot's own millisecond (frame plus `Shot.O`), as its sound and `reloadMagazine` read it.
+  for (const s of doc.shots) by.get(s.slot)?.shots.push(frameToMs(s.t, doc) + (s.o ?? 0))
   for (const c of doc.weaponChanges) by.get(c.slot)?.changes.push(frameToMs(c.t, doc))
   for (const d of doc.drawnWeapons) if (d.d != null) by.get(d.slot)?.hands.push({ ms: frameToMs(d.t, doc), d: d.d })
   const asc = (a: number, b: number) => a - b

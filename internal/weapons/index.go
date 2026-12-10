@@ -519,7 +519,21 @@ const EquipmentRuleCurrent = 2
 // b857fb95, `turret_g`) GLBs gain vehicleSeats "0", and the Spartan body's BodyAnimations gains
 // their seat clips shade_d:idle and turret_g:idle; a 114 library's gunner stands at a generic
 // offset holding his own weapon.
-const SchemaCurrent = 115
+// 116 (fix/oddball-fx): an idle effect's systems at the location `replace` (54b94882) play at the
+// attachment's own marker (idle_effects.go `attachmentLocation`, infinite-library
+// oddball-effect-chain.md 12.4) instead of being left out; a 115 library has no flames or mesh
+// shells on the Oddball skull (bfcde6cd's 029c944c, ef15af85, 0330b15f, b6946b1f at fx_root).
+// 117 (fix/oddball-fp-flame-fade): particles on c8fefad4 and 9c8f6a88 carry their flow constants
+// (oflowmap_texture_frameCount, flowStrength, oflowLooped, flowAffectsAlpha; library flowCores)
+// and 9c8f6a88's its fresnel (fresnelIntensity, fresnelPower, opacityMin, fresnelInvert); a 116
+// library draws the Oddball flames and skull shell without the flow warp, frame blend or fresnel.
+// 118 (fix/oddball-fp-flame-fade): every idle/shot emitter carries particleCenterOffset (emitter
+// +0x194), from which the drawer rebuilds a sprite rect's x, y as the engine does; a 117 library
+// keeps the prt3's rect and its +0x18 center shift, drawing the Oddball flames about 0.9 size high.
+// 119 (fix/held-sensor-sentinel): held_equipment honors the sofa attached object's visibility
+// behavior (+0xa9): the Threat Sensor (sofa a0ed8dfc, 1 = shown by its animation) is no longer
+// carried on left_grip; a 118 library draws it in the left hand the whole match.
+const SchemaCurrent = 119
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

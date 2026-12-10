@@ -56,6 +56,10 @@ const (
 	effeLodSize       = 0x8c
 	effeLodOffCamera  = 0x24
 	effeLodOffFlags   = 0x4a
+	// effeLodOffDistance: a level's "lod distance" (f32); effeOffGlobalSizeScale: the root's "global
+	// size scale" (f32). LOCAL-CHANGE (onyx, fix/oddball-fx; infinite-library oddball-effect-chain.md 12).
+	effeLodOffDistance     = 0x04
+	effeOffGlobalSizeScale = 0x3c
 	// effeOffFlags: the root "flags" u32 (Z-15 effe.xml); effeLodOffLoopStart: the level's "lod loop
 	// start event", an i16 event index (-1 none). LOCAL-CHANGE (infinite-theater-3d, onyx).
 	effeOffFlags          = 0x24
@@ -77,6 +81,9 @@ const (
 	effePartOffType       = 0x30
 	effePartOffRadiusMod  = 0x60
 	effePartOffOffset     = 0x68
+	// effePartOffOrientation: the part's "relative orientation" (yaw, pitch, roll, radians; Z-15
+	// effe.xml, libtool tag bfcde6cd: the Oddball spark part reads (0, pi/2, 0)). LOCAL-CHANGE (onyx).
+	effePartOffOrientation = 0x74
 	effePartOffScalesA    = 0x80
 	effePartOffScalesB    = 0x84
 	effeSystemSize        = 0x78
@@ -139,6 +146,9 @@ const (
 	emitterOffTintOverride   = 0x454
 	emitterOffTint2Override  = 0x47c
 	emitterOffInterpolantEnd = 0x188
+	// LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade): the "particle center offset"
+	// (2 x f32), which the engine turns into the sprite rect's x, y (ParticleEmitter.CenterOffset).
+	emitterOffCenterOffset = 0x194
 	emitterOffAccelStart     = 0x394
 	emitterOffAccelEnd       = 0x3a0
 	// LodEventsParallel: the level's flags bit for events that start together (else in turn).
@@ -216,6 +226,11 @@ type ParticleEmitter struct {
 	// RelativeAngles: the relative direction's Euler triples A and B (yaw, pitch, roll, radians).
 	// LOCAL-CHANGE (infinite-theater-3d).
 	RelativeAngles [2][3]float32
+	// CenterOffset: the emitter's "particle center offset" (+0x194, cx, cy). LOCAL-CHANGE
+	// (infinite-theater-3d fix/oddball-fp-flame-fade): the cached-constants fill 0x14082ffe8 keeps the
+	// prt3's sprite rect z, w and overwrites x = -(cx + 0.5) x z, y = 2 cy - 1 from it
+	// (0x140830105..0x140830185; infinite-library oddball-materials.md section 4, CONFIRMED).
+	CenterOffset   [2]float32
 	Properties     map[string]MappingFunction
 	propertyErrors []string
 }
@@ -264,7 +279,10 @@ type EffectPart struct {
 	Flags             int
 	RadiusModifier    [2]float32
 	Offset            [3]float32
-	ScalesA, ScalesB  uint32
+	// Orientation is the part's relative orientation (+0x74: yaw, pitch, roll, radians, Halo's object
+	// convention). LOCAL-CHANGE (onyx).
+	Orientation      [3]float32
+	ScalesA, ScalesB uint32
 }
 
 // ParticleEffect is what the reader takes of an effect: its first level of detail.
@@ -282,6 +300,11 @@ type ParticleEffect struct {
 	// particle_effects.go (a633ac63).
 	RootFlags      uint32
 	LoopStartEvent int
+	// LodDistances and LodNonRendering are every level's lod distance and non-rendering flag (lod
+	// flags bit 0), in level order; GlobalSizeScale the root's global size scale. LOCAL-CHANGE (onyx).
+	LodDistances    []float32
+	LodNonRendering []bool
+	GlobalSizeScale float32
 	Locations      []uint32
 	Systems        []ParticleSystem
 	Parts          []EffectPart
@@ -320,6 +343,16 @@ func ReadParticleEffect(id uint32, tag []byte) (*ParticleEffect, error) {
 		CameraRange: [2]float32{finite(f32At(lods, effeLodOffCamera)), finite(f32At(lods, effeLodOffCamera+4))},
 		LodFlags:    int(u16(lods, effeLodOffFlags)),
 		RootFlags:   uint32(u32(rb, effeOffFlags)), LoopStartEvent: int(int16(u16(lods, effeLodOffLoopStart)))}
+	// Every level's lod distance (+0x04) and non-rendering flag (+0x4a bit 0), and the root's global
+	// size scale (+0x3c). LOCAL-CHANGE (onyx, fix/oddball-fx): infinite-library
+	// oddball-effect-chain.md 12 and 12.3 (LOD k is the highest k with d / (global size scale x the
+	// effect's scale) >= its distance).
+	out.GlobalSizeScale = finite(f32At(rb, effeOffGlobalSizeScale))
+	for k := 0; k < nl && (k+1)*effeLodSize <= len(lods); k++ {
+		rec := lods[k*effeLodSize : (k+1)*effeLodSize]
+		out.LodDistances = append(out.LodDistances, finite(f32At(rec, effeLodOffDistance)))
+		out.LodNonRendering = append(out.LodNonRendering, u16(rec, effeLodOffFlags)&1 != 0)
+	}
 	lodBlock := n.tagBlock(root, effeOffLods)
 	if b, ok := n.dataFields(lodBlock)[effeLodOffCameraCurve+fnVariablesBytes]; ok {
 		if f, err := DecodeMappingFunction(lods[effeLodOffCameraCurve:effeLodOffCameraCurve+fnVariablesBytes], b); err == nil {
@@ -375,6 +408,7 @@ func (out *ParticleEffect) readEvent(n *tagNavigator, evBlock, e int, ev []byte)
 				Location: location, SecondaryLocation: secondary, CameraMode: int(parts[rec+effePartOffCamera]), Flags: int(u16(parts, rec+effePartOffFlags)),
 				RadiusModifier: [2]float32{f(effePartOffRadiusMod), f(effePartOffRadiusMod + 4)},
 				Offset:         [3]float32{f(effePartOffOffset), f(effePartOffOffset + 4), f(effePartOffOffset + 8)},
+				Orientation:    [3]float32{f(effePartOffOrientation), f(effePartOffOrientation + 4), f(effePartOffOrientation + 8)},
 				ScalesA:        uint32(u32(parts, rec+effePartOffScalesA)), ScalesB: uint32(u32(parts, rec+effePartOffScalesB))})
 		}
 	}
@@ -449,7 +483,8 @@ func readEmitter(rec []byte, base int, data map[int][]byte) (ParticleEmitter, er
 		// LOCAL-CHANGE (infinite-theater-3d, onyx): the motion fields (see emitterOffEmitterFlags).
 		EmitterFlags: int(rec[emitterOffEmitterFlags]), InterpolantEnd: vec(emitterOffInterpolantEnd),
 		AccelerationStart: vec(emitterOffAccelStart), AccelerationEnd: vec(emitterOffAccelEnd),
-		TintOverrideMode: int(rec[emitterOffTintOverride]), Tint2OverrideMode: int(rec[emitterOffTint2Override])}
+		TintOverrideMode: int(rec[emitterOffTintOverride]), Tint2OverrideMode: int(rec[emitterOffTint2Override]),
+		CenterOffset: [2]float32{finite(f32At(rec, emitterOffCenterOffset)), finite(f32At(rec, emitterOffCenterOffset+4))}}
 	// The movement template is a tag reference like any other in the package (objects.go tagRef):
 	// its GlobalID sits at the reference's +0x08, the header's first word (0xbcbcbcbc, a fill
 	// float) at +0x00. A reference of a group other than pmov is none, not an id.

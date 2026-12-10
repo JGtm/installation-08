@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, parseReticleScreens, quadAlpha, reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, scopeScreenOf, setReticleScreens, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
+import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, scopeScreenOf, setReticleScreens, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
 import { hitTickAt, killMarkAt } from './hud3d_logic'
 import { verticalFovOf } from './fovLogic'
 
@@ -561,6 +561,73 @@ describe('scope screens', () => {
     expect(Math.abs(box('0000f222').cx - 2247.5)).toBeLessThanOrEqual(0.5)
     expect([box('0000f111').w, box('0000f222').w]).toEqual([445, 445])
     expect(box('0000ab01')).toEqual({ cx: 0, cy: -685, w: 172, h: 50 })
+  })
+
+  it('quadContentSize: scale_to_bounds 0 is the bitmap\'s own size, anything else the quad\'s', () => {
+    expect(quadContentSize(0, [32, 160])).toEqual([32, 160])
+    expect(quadContentSize(1, [32, 160])).toBeNull()
+    expect(quadContentSize(0, null)).toBeNull()
+    expect(quadContentSize(0, [0, 160])).toBeNull()
+  })
+
+  // The BR75 sight (a5bbf481): its range numbers #c508c063 set 800 x 800 with scale_to_bounds 0 over a
+  // 32 x 160 bitmap (23aae9d9: "100", "400", "500" stacked); its side posts #28d62cd4 set 32 x 160
+  // over 32 x 128. Drawn at the set size the digits came out 25x wide and 5x tall.
+  it('draws a scale_to_bounds 0 quad at its bitmap\'s size and aspect, laid out by that size', () => {
+    const node = (id: string, parent: string, order: number, type: string, r: Record<string, number>, bitmap?: string) =>
+      ({ id, parent, order, type, name: id, screen: 's', r, ...(bitmap ? { t: { prop_bitmap_reference: `bitm:${bitmap}` } } : {}) })
+    const spec = {
+      nodes: [
+        node('s:root', '', 0, 'layout_container_widget', { prop_width: 3840, prop_height: 2160 }),
+        node('s:range', 's:root', 0, 'fui_textured_quad_widget', { prop_width: 800, prop_height: 800, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_margin_left: 120, prop_margin_top: 338, prop_scale_to_bounds: 0 }, '23aae9d9'),
+        node('s:post', 's:root', 1, 'fui_textured_quad_widget', { prop_width: 32, prop_height: 160, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_margin_left: 1000, prop_scale_to_bounds: 0 }, 'fc3c34bd'),
+        // Stretched (alignment -1) the content size still holds, from the room's start.
+        node('s:fill', 's:root', 2, 'fui_textured_quad_widget', { prop_horizontal_alignment: -1, prop_vertical_alignment: -1, prop_scale_to_bounds: 0 }, '0000f111'),
+        // Unset scale_to_bounds is 1 (the quad constructor): the set size stretches the bitmap.
+        node('s:ring', 's:root', 3, 'fui_textured_quad_widget', { prop_width: 800, prop_height: 800, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5 }, '20e6f96d'),
+      ].map((n) => (n.parent ? n : { ...n, parent: undefined })),
+      binds: [], exprs: [], anims: [], states: [],
+    }
+    setReticleScreens({ template: empty, weapons: { br: { ...weapon, scope: 'sc', mags: [2.5] } }, scopes: { sc: spec }, bitmapSizes: { '23aae9d9': [32, 160], fc3c34bd: [32, 128], '0000f111': [16, 16], '20e6f96d': [800, 800] } })
+    const prims = reticlePrims(scopeScreenOf('br')!, { aimCone: 0, bloomCone: 0, sight: { amount: 1, level: 1, mag: 2.5 } })
+    const box = (b: string) => {
+      const p = prims.find((q) => q.kind === 'image' && q.bitmap === b)
+      if (!p || p.kind !== 'image') throw new Error(`no ${b}`)
+      const [a, , , d, e, f] = p.m
+      return { cx: e + (a * p.w) / 2, cy: f + (d * p.h) / 2, w: p.w * Math.abs(a), h: p.h * Math.abs(d) }
+    }
+    // Centered by half its margins: (120 / 2, 338 / 2) off the screen's center, 32 x 160 (aspect 1:5).
+    expect(box('23aae9d9')).toEqual({ cx: 60, cy: 169, w: 32, h: 160 })
+    expect(box('fc3c34bd')).toEqual({ cx: 500, cy: 0, w: 32, h: 128 })
+    expect(box('0000f111')).toEqual({ cx: -1920 + 8, cy: -1080 + 8, w: 16, h: 16 })
+    expect(box('20e6f96d')).toMatchObject({ w: 800, h: 800 })
+  })
+
+  // The Commando sight (0cebbdc9): its MAG label sets a height of 100 and no width, centered, 1320 of
+  // right margin, its text right-aligned. The text widget is the base widget's 240 wide (exe), so the
+  // text ends 540 left of center, not 660.
+  it('gives a text widget that sets no width the base widget\'s 240', () => {
+    const node = (id: string, parent: string, order: number, type: string, r: Record<string, number>, t?: Record<string, string>) =>
+      ({ id, parent, order, type, name: id, screen: 's', r, ...(t ? { t } : {}) })
+    const spec = {
+      nodes: [
+        node('s:root', '', 0, 'layout_container_widget', { prop_width: 3840, prop_height: 2160 }),
+        node('s:mag', 's:root', 0, 'fui_text_widget', { prop_height: 100, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_margin_right: 1320, prop_margin_bottom: 862, prop_text_font_size: 16, prop_text_horizontal_alignment: 2 }, { prop_text_id: '#6e748641' }),
+        node('s:ammo', 's:root', 1, 'fui_text_widget', { prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_margin_left: 1320, prop_text_font_size: 16 }, { prop_text_id: '#8e7ba2d1' }),
+      ].map((n) => (n.parent ? n : { ...n, parent: undefined })),
+      binds: [], exprs: [], anims: [], states: [],
+    }
+    setReticleScreens({ template: empty, weapons: { cmd: { ...weapon, scope: 'sc', mags: [2] } }, scopes: { sc: spec }, strings: { '#6e748641': 'Mag', '#8e7ba2d1': 'Ammo' } })
+    const prims = reticlePrims(scopeScreenOf('cmd')!, { aimCone: 0, bloomCone: 0, sight: { amount: 1, level: 1, mag: 2 } })
+    const text = (s: string) => {
+      const p = prims.find((q) => q.kind === 'text' && q.text === s)
+      if (!p || p.kind !== 'text') throw new Error(`no ${s}`)
+      return { left: p.m[4], top: p.m[5], w: p.w, h: p.h, align: p.align }
+    }
+    // Box -780..-540 (center -660), right-aligned: the text ends at -540.
+    expect(text('Mag')).toEqual({ left: -780, top: -481, w: 240, h: 100, align: 1 })
+    // No height either: 160 tall, centered.
+    expect(text('Ammo')).toEqual({ left: 540, top: -80, w: 240, h: 160, align: 0 })
   })
 
   // The BR75 sight's shape: a centered container that resizes to its content and sets no size

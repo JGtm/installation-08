@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { fireEvent, render, screen } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { dispositionEntry, observerTeamEntry } from '../features/match-replay/settings/dispositionPalette'
+import { observerPair } from '../features/match-replay/settings/observerColors'
+import { teamColorsByTeam } from '../features/match-replay/settings/teamColorRule'
 import { testReplayDoc } from '../features/match-replay/test/testDoc'
+import { buildDocumentTeamIdentity } from '../lib/replay/teamIdentityFromDocument'
 import { PlayerTransport } from './PlayerTransport'
 import { createFrameStore } from './playbackFrameStore'
 import { frameAt } from './scrubMath'
@@ -52,6 +56,49 @@ function renderTransport(overrides: Record<string, unknown> = {}) {
   return { doc: props.doc as ReturnType<typeof testReplayDoc>, utils: render(<PlayerTransport {...(props as any)} />) }
 }
 
+describe('fixed team colors on the plate and the picker (teamColorRule)', () => {
+  // Alpha on Eagle (film team 0), Bravo on Cobra (film team 1).
+  const teamDoc = () => testReplayDoc({
+    roster: [
+      { filmIndex: 0, xuid: 'a', name: 'Alpha', team: 0 },
+      { filmIndex: 1, xuid: 'b', name: 'Bravo', team: 1 },
+    ],
+  })
+  const FRIENDLY = dispositionEntry('friendly', 'light_blue')
+  const ENEMY = dispositionEntry('enemy', 'light_red')
+  const OBSERVER = [observerTeamEntry('purple')!, observerTeamEntry('yellow')!] as const
+
+  /** The chain the match screen runs: the rule, the observer pair, then the document identity. */
+  function teamColorOfXuidFor(doc: ReturnType<typeof testReplayDoc>, viewpoint: string, ownTeam: number | null) {
+    const allyTeam = buildDocumentTeamIdentity(doc, viewpoint, () => '', '#888').allegiance.allyTeam
+    const byTeam = teamColorsByTeam({ camps: [0, 1], ownTeam, freeCamera: false, friendly: FRIENDLY, enemy: ENEMY, observer: OBSERVER })
+    const pair = observerPair(FRIENDLY, ENEMY, { byTeam, allyTeam })
+    return buildDocumentTeamIdentity(doc, viewpoint, (ally) => (ally ? pair.ally : pair.enemy).killFeed, '#888').colorOfXuid
+  }
+
+  /** The plate's color (the followed player's team) and the picker's team headers, Eagle first. */
+  function plateColors(viewpoint: string, ownTeam: number | null) {
+    const doc = teamDoc()
+    const { utils } = renderTransport({ doc, viewpoint, teamColorOfXuid: teamColorOfXuidFor(doc, viewpoint, ownTeam) })
+    const tl = utils.container.querySelector('.bc-tl') as HTMLElement
+    fireEvent.click(screen.getByRole('button', { name: /^Followed player/ }))
+    const headers = [...utils.container.querySelectorAll('.bc-pov-team')].map((el) => (el as HTMLElement).style.getPropertyValue('--bc-team'))
+    const out = { plate: tl.style.getPropertyValue('--bc-team'), headers }
+    utils.unmount()
+    return out
+  }
+
+  it('in his own match (Cobra), his team is friendly and the other enemy, whoever is followed', () => {
+    expect(plateColors('b', 1)).toEqual({ plate: FRIENDLY.killFeed, headers: [ENEMY.killFeed, FRIENDLY.killFeed] })
+    expect(plateColors('a', 1)).toEqual({ plate: ENEMY.killFeed, headers: [ENEMY.killFeed, FRIENDLY.killFeed] })
+  })
+
+  it('in a match he is not in, Eagle takes Observer Team 1 and Cobra Team 2, whoever is followed', () => {
+    expect(plateColors('a', null)).toEqual({ plate: OBSERVER[0].killFeed, headers: [OBSERVER[0].killFeed, OBSERVER[1].killFeed] })
+    expect(plateColors('b', null)).toEqual({ plate: OBSERVER[1].killFeed, headers: [OBSERVER[0].killFeed, OBSERVER[1].killFeed] })
+  })
+})
+
 it('renders the scrub bar as a slider with the match time', () => {
   renderTransport()
   const slider = screen.getByRole('slider', { name: 'Match time' })
@@ -72,11 +119,15 @@ it('renders one speed segment per multiplier, with the current one pressed', () 
   expect(screen.getByRole('button', { name: '1×', pressed: true })).toBeInTheDocument()
 })
 
-it('renders the viewpoint picker with roster entries', () => {
-  const { doc, utils } = renderTransport()
-  const select = utils.container.querySelector('.bc-pov') as HTMLSelectElement
-  expect(select).toBeTruthy()
-  expect(select.options.length).toBe(doc.roster.length + 1) // the roster plus "Free camera"
+it('the player plate opens the follow picker: Free camera, then every roster entry', () => {
+  const onSetViewpoint = vi.fn()
+  const { doc, utils } = renderTransport({ onSetViewpoint })
+  fireEvent.click(screen.getByRole('button', { name: /^Followed player/ }))
+  const items = utils.container.querySelectorAll('.bc-pov-pop .bc-pov-item')
+  expect(items.length).toBe(doc.roster.length + 1) // the roster plus "Free camera"
+  fireEvent.click(screen.getByRole('button', { name: 'Free camera' }))
+  expect(onSetViewpoint).toHaveBeenCalledWith(null)
+  expect(utils.container.querySelector('.bc-pov-pop')).toBeNull()
 })
 
 it('calls onTogglePlay when the play button is clicked', () => {
@@ -140,8 +191,8 @@ it('lays the row out as left side, centered clock, right side', () => {
   const row = utils.container.querySelector('.bc-ctl')!
   const cells = [...row.children].map((el) => el.className)
   expect(cells).toEqual(['bc-ctl-side bc-ctl-left', 'bc-time', 'bc-ctl-side bc-ctl-right'])
-  // The POV picker is the first control at the far left.
-  expect(row.querySelector('.bc-ctl-left select, .bc-ctl-left button')).toHaveClass('bc-pov')
+  // The view segment is the first control at the far left (the POV moved to the timeline's plate).
+  expect(row.querySelector('.bc-ctl-left button')).toHaveTextContent('3D')
 })
 
 it('draws scoreboard, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
@@ -216,12 +267,11 @@ it('saves the match as a .film: the Export film button carries its tooltip and c
   expect(onExportFilm).toHaveBeenCalledOnce()
 })
 
-it('groups view, camera mode and POV under one Camera label', () => {
+it('groups view and camera mode under one Camera label', () => {
   renderTransport()
   const group = screen.getByRole('group', { name: 'Camera' })
   expect(group.querySelector('[aria-label="View"]')).toBeTruthy()
   expect(group.querySelector('[aria-label="Camera mode"]')).toBeTruthy()
-  expect(group.querySelector('.bc-pov')).toBeTruthy()
 })
 
 it('presses the current camera mode and calls onSetCameraMode with the clicked one', () => {
@@ -237,12 +287,12 @@ it('keeps the camera mode segment in place but disabled in 2D', () => {
   for (const name of ['1st person', '3rd person', 'Free view']) {
     expect(screen.getByRole('button', { name })).toBeDisabled()
   }
-  expect(screen.getByRole('combobox', { name: 'Viewpoint' })).not.toBeDisabled()
+  expect(screen.getByRole('button', { name: /^Followed player/ })).not.toBeDisabled()
 })
 
-it('reads Free camera in the picker when no player is followed', () => {
+it('reads Free camera on the plate when no player is followed', () => {
   const { utils } = renderTransport({ viewpoint: null, cameraMode: 'free' })
-  expect((utils.container.querySelector('.bc-pov') as HTMLSelectElement).value).toBe('')
+  expect(utils.container.querySelector('.bc-tl-plate-name')).toHaveTextContent('Free camera')
 })
 
 it('carries the running render progress on the render video button', () => {
@@ -319,13 +369,36 @@ it('shows no marks controls without a timeline', () => {
 })
 
 it('the Marks menu lists the player kinds and the ledger kinds, each row carrying its glyph', () => {
-  const { utils } = renderTransport({ timeline: stubTimeline() })
+  const { utils } = renderTransport({ timeline: stubTimeline(), viewpoint: 'A' })
   fireEvent.click(screen.getByRole('button', { name: 'Marks' }))
   const rows = [...utils.container.querySelectorAll('.bc-marks-pop .bc-marks-row label, .bc-marks-pop .bc-marks-row')]
-  expect(rows.map((r) => r.textContent)).toEqual(['Kills', 'Deaths', 'Medals', 'Detonations (2)2'])
+  expect(rows.map((r) => r.textContent?.replace(/\d+$/, ''))).toEqual(['Kills', 'Deaths', 'Medals', 'Detonations (2)'])
   const glyphs = [...utils.container.querySelectorAll('.bc-marks-pop i.bc-mark-glyph')].map((i) => i.className)
   expect(glyphs).toEqual(['bc-mark-glyph bc-mark-glyph-kill', 'bc-mark-glyph bc-mark-glyph-death', 'bc-mark-glyph bc-mark-glyph-medal', 'bc-mark-glyph bc-mark-glyph-detonation'])
   expect(utils.container.textContent).toContain('Marks jump to 2 s before their event')
+})
+
+it('in free camera the Marks menu offers no deaths (the lane has no deaths row)', () => {
+  const { utils } = renderTransport({ timeline: stubTimeline() })
+  fireEvent.click(screen.getByRole('button', { name: 'Marks' }))
+  const rows = [...utils.container.querySelectorAll('.bc-marks-pop .bc-marks-row')]
+  expect(rows.map((r) => r.textContent)).toEqual(['Kills', 'Medals', 'Detonations (2)2'])
+  expect(utils.container.textContent).toContain('Marks jump to 2 s before their event')
+})
+
+it("the Marks menu counts the followed player's kills, deaths and medals", () => {
+  const { utils } = renderTransport({ timeline: stubTimeline(), viewpoint: 'A', kills: markKills, medals: markMedals })
+  fireEvent.click(screen.getByRole('button', { name: 'Marks' }))
+  const rows = [...utils.container.querySelectorAll('.bc-marks-pop .bc-marks-row')].slice(0, 3)
+  expect(rows.map((r) => r.textContent)).toEqual(['Kills1', 'Deaths1', 'Medals1'])
+})
+
+it("the plate reads the followed player's K / D / A from the match sheet, else the feed's K / D", () => {
+  const withSheet = renderTransport({ timeline: stubTimeline(), viewpoint: 'A', kills: markKills, sheet: [{ xuid: 'A', gamertag: 'A', team_side: null, kills: 8, deaths: 12, assists: 3 }] })
+  expect(withSheet.utils.container.querySelector('.bc-tl-plate-kd')?.textContent).toBe('8 / 12 / 3')
+  withSheet.utils.unmount()
+  const noSheet = renderTransport({ timeline: stubTimeline(), viewpoint: 'A', kills: markKills })
+  expect(noSheet.utils.container.querySelector('.bc-tl-plate-kd')?.textContent).toBe('1 / 1')
 })
 
 it('a checked kind with several types offers a type select, and toggling a row calls the timeline', () => {

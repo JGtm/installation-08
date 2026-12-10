@@ -70,7 +70,8 @@ func (h serverHandlers) handleFilmImport(w http.ResponseWriter, r *http.Request)
 	if body.Path == "" {
 		path, ok, err := pickFilmFile(false, "Import a film", "")
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			slog.Error("film import dialog failed", "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": filmErrDialog})
 			return
 		}
 		if !ok {
@@ -164,7 +165,8 @@ func (h serverHandlers) handleFilmExport(w http.ResponseWriter, r *http.Request)
 	if body.Path == "" {
 		path, ok, err := pickFilmFile(true, "Export film", defaultFilmName(h.root, id))
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			slog.Error("film export dialog failed", "match_id", id, "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": filmErrDialog})
 			return
 		}
 		if !ok {
@@ -175,7 +177,7 @@ func (h serverHandlers) handleFilmExport(w http.ResponseWriter, r *http.Request)
 	}
 	if err := exportFilm(h.root, id, body.Path); err != nil {
 		slog.Error("film export failed", "match_id", id, "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": filmErrExport})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"path": body.Path})

@@ -10,7 +10,7 @@
  * weapons, armor, first-person arms), the "Getting ready" plate (`FirstRunPanel`) shows its
  * progress; the coatings control then shows only its button for a failed setup.
  *
- * The credits corner (`HomeCredits`) sits at the desk's bottom left in every mode.
+ * The credits (`HomeCredits`) are the desk's last row, at its bottom left, in every mode.
  *
  * The Match storage panel (`MatchStorageDialog`) opens over the page on `#/?storage=1` (the menu's
  * Match storage row, the app window's File, Match storage). When the saved match folder is not
@@ -47,7 +47,7 @@ import { TickerDot } from '../ui/Ticker'
 import { useAuthState } from './useAuthState'
 import { useCoatingsNotice } from './useCoatingsNotice'
 import { UpdateNotice } from './UpdateNotice'
-import { useSelfUpdate } from './useSelfUpdate'
+import { useUpdates } from './useUpdates'
 import {
   featuredFacts,
   featuredImageUrl,
@@ -75,33 +75,6 @@ function navigate(path: string): void {
   window.location.hash = path
 }
 
-/** The server's startup update check (`GET /api/update`, run 15 s after the server starts):
- *  asked on mount and once more after the check has had time to run. Null until a newer
- *  release is known; any failure stays null (the update line is a convenience). */
-function useUpdateNotice(): { latest: string; url: string } | null {
-  const [update, setUpdate] = useState<{ latest: string; url: string } | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    const ask = async () => {
-      try {
-        const res = await fetch('/api/update', { signal: controller.signal })
-        if (!res.ok) return
-        const body = (await res.json()) as { newer?: boolean; latest?: string; url?: string }
-        if (body.newer && body.latest && body.url) setUpdate({ latest: body.latest, url: body.url })
-      } catch {
-        // No server, an old server without the route, or an abort: no update line.
-      }
-    }
-    void ask()
-    const timer = setTimeout(() => void ask(), 20_000)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [])
-  return update
-}
-
 /** The match store's state for the home page: whether its folder is there. Null until known or
  *  when the server has no such route. */
 function useMatchStoreState(reloadKey: number): MatchStoreState | null {
@@ -120,9 +93,8 @@ function useMatchStoreState(reloadKey: number): MatchStoreState | null {
 
 export function HomeScreen() {
   const [state, setState] = useState<MatchesState>({ phase: 'loading' })
-  const update = useUpdateNotice()
-  // The private update channel, when this build has one: it takes the public notice's place.
-  const selfUpdate = useSelfUpdate()
+  // The update line in the top bar: the release check and the in-place channel.
+  const updates = useUpdates()
   // Bumped when the match store comes back (Retry): the matches and the store state are read again.
   const [reloadKey, setReloadKey] = useState(0)
   const reload = useCallback(() => setReloadKey((k) => k + 1), [])
@@ -232,7 +204,7 @@ export function HomeScreen() {
         </span>,
         ...tickerText.map((text) => <span key={text}>{text}</span>),
       ]}
-      topBarControl={<UpdateNotice self={selfUpdate.state} apply={selfUpdate.apply} release={update} />}
+      topBarControl={<UpdateNotice updates={updates} />}
       keys={[['Up/Down', 'Move'], ['Enter', 'Select']]}
     >
       <RingBackdrop />

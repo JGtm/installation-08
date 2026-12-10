@@ -23,7 +23,7 @@ function makeExport(over: Partial<ReplayExport> = {}): ReplayExport {
     state: { phase: 'idle', done: 0, total: 0, pct: 0 },
     defaultBounds: () => ({ startFrame: 0, endFrame: 100 }),
     run: vi.fn(async () => {}),
-    saveDone: vi.fn(),
+    saveDone: vi.fn(async () => ({ where: 'downloads' as const, name: 'replay-m-0m00s-5m00s.mp4' })),
     discardDone: vi.fn(),
     cancel: vi.fn(),
     frameToMs: (f) => f * 100,
@@ -81,6 +81,50 @@ describe('ReplayExportDialog — at rest', () => {
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalled()
     expect(exporter.run).not.toHaveBeenCalled()
+  })
+})
+
+describe('ReplayExportDialog — the default range is a short clip', () => {
+  // 100 ms per frame: 5 s is 50 frames, 1 s is 10.
+  const film = () => makeExport({ defaultBounds: () => ({ startFrame: 0, endFrame: 1000 }) })
+  const values = () => [(screen.getByLabelText('Start') as HTMLInputElement).value, (screen.getByLabelText('End') as HTMLInputElement).value]
+
+  it('opens on 5 s either side of the playhead', () => {
+    render(<ReplayExportDialog exporter={film()} locale="en" onClose={vi.fn()} playheadFrame={() => 300} />)
+    expect(values()).toEqual(['250', '350'])
+  })
+
+  it('is clamped to the film near its ends', () => {
+    render(<ReplayExportDialog exporter={film()} locale="en" onClose={vi.fn()} playheadFrame={() => 20} />)
+    expect(values()).toEqual(['0', '70'])
+    cleanup()
+    render(<ReplayExportDialog exporter={film()} locale="en" onClose={vi.fn()} playheadFrame={() => 990} />)
+    expect(values()).toEqual(['940', '1000'])
+  })
+
+  it('an open camera script\'s shot wins over the playhead', () => {
+    const script: CameraScript = {
+      version: 1,
+      matchId: 'm',
+      name: 'shot',
+      keys: [
+        { t: 40000, pos: { at: 'world', point: [0, 0, 0] }, look: { at: 'world', point: [1, 0, 0] } },
+        { t: 46000, pos: { at: 'world', point: [0, 0, 0] }, look: { at: 'world', point: [1, 0, 0] } },
+      ],
+    }
+    render(<ReplayExportDialog exporter={film()} locale="en" onClose={vi.fn()} playheadFrame={() => 300} cameraScript={script} />)
+    expect(values()).toEqual(['400', '460'])
+  })
+
+  it('nudges each bound by 1 s, and they still cannot cross', async () => {
+    const user = userEvent.setup()
+    const exporter = film()
+    render(<ReplayExportDialog exporter={exporter} locale="en" onClose={vi.fn()} playheadFrame={() => 300} />)
+    await user.click(screen.getByRole('button', { name: 'Start 1 s earlier' }))
+    await user.click(screen.getByRole('button', { name: 'End 1 s later' }))
+    expect(values()).toEqual(['240', '360'])
+    await user.click(screen.getByRole('button', { name: 'Export' }))
+    expect(exporter.run).toHaveBeenCalledWith({ startFrame: 240, endFrame: 360 }, expect.anything())
   })
 })
 
@@ -415,17 +459,50 @@ describe('ReplayExportDialog — the computation phases', () => {
     expect(screen.getByText(/The field scrolls inside the video frame while it computes/)).toBeInTheDocument()
   })
 
-  it('at the END, names the ready file and renders the "Save video" button', () => {
+  it('at the END, names the ready file and renders the "Save as…" button', () => {
     setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })
     expect(screen.getByText('File ready: replay-m-0m00s-5m00s.mp4')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save video' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save as…' })).toBeInTheDocument()
   })
 
-  it('clicking "Save video" starts the download', async () => {
+  it('clicking "Save as…" asks where to save', async () => {
     const user = userEvent.setup()
     const { exporter } = setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })
-    await user.click(screen.getByRole('button', { name: 'Save video' }))
+    await user.click(screen.getByRole('button', { name: 'Save as…' }))
     expect(exporter.saveDone).toHaveBeenCalled()
+  })
+
+  it('once saved, says where the file went: the downloads folder, with its name', async () => {
+    const user = userEvent.setup()
+    setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })
+    expect(screen.queryByText(/Saved to Downloads/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save as…' }))
+    expect(screen.getByText('Saved to Downloads: replay-m-0m00s-5m00s.mp4')).toBeInTheDocument()
+  })
+
+  it('once saved through the save dialog, names the file the user picked', async () => {
+    const user = userEvent.setup()
+    const { exporter } = setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })
+    vi.mocked(exporter.saveDone).mockResolvedValueOnce({ where: 'picked', name: 'my clip.mp4' })
+    await user.click(screen.getByRole('button', { name: 'Save as…' }))
+    expect(await screen.findByText('Saved: my clip.mp4')).toBeInTheDocument()
+  })
+
+  it('cancelling the save dialog says nothing was saved', async () => {
+    const user = userEvent.setup()
+    const { exporter } = setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })
+    vi.mocked(exporter.saveDone).mockResolvedValueOnce(null)
+    await user.click(screen.getByRole('button', { name: 'Save as…' }))
+    expect(screen.queryByText(/Saved/)).not.toBeInTheDocument()
+  })
+
+  it('a failed write says so and keeps the button', async () => {
+    const user = userEvent.setup()
+    const { exporter } = setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })
+    vi.mocked(exporter.saveDone).mockRejectedValueOnce(new Error('locked'))
+    await user.click(screen.getByRole('button', { name: 'Save as…' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be written')
+    expect(screen.getByRole('button', { name: 'Save as…' })).toBeInTheDocument()
   })
 
   it('closing WITHOUT saving releases the clip: `discardDone` is called', async () => {
@@ -439,8 +516,8 @@ describe('ReplayExportDialog — the computation phases', () => {
   it('saving does NOT close: the state stays `done`, and the button is still there', async () => {
     const user = userEvent.setup()
     const { onClose } = setup({ state: { phase: 'done', done: 10, total: 10, pct: 100, filename: 'replay-m-0m00s-5m00s.mp4' } })
-    await user.click(screen.getByRole('button', { name: 'Save video' }))
+    await user.click(screen.getByRole('button', { name: 'Save as…' }))
     expect(onClose).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Save video' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save as…' })).toBeInTheDocument()
   })
 })

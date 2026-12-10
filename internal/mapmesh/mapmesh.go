@@ -529,7 +529,10 @@ const (
 	// 151 (fix/charm-light): himap's diffusGenerique shaders (41bbd6ad, 0325d014, 14499d29,
 	// 5a4ba711, 9337a7cc; 41bbd6ad alone is on 324 materials) bake their own control map
 	// (metal from blue) and normal map; a 150 map draws those surfaces flat.
-	BuildFormat                = 151
+	// 153 (fix/spot-beam-rule; 152 was the reverted pitch flip, already built on installed apps): a
+	// native lamp's published direction is the exe's beam (himap FaisceauNatif: o[0] rolls the up
+	// axis and never moves the beam). Every native map with placed lights rebuilds.
+	BuildFormat                = 153
 	BuildFormatKey             = "buildFormat"
 	BreakerMaterialRevisionKey = "breakerMaterialRevision"
 	// ForgeProbesKey (onyx): true in a Forge map's asset.extras when its light probes are the map's

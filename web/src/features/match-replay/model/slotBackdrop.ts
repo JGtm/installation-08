@@ -49,8 +49,8 @@
  * - A node that sets no `prop_alpha_blend_mode` takes its parent's; none of the slot's ancestors sets
  *   one, so #a41cfe10 and #ce885514 alpha-blend (#a41cfe10's `prop_additive_blend` 1 is not read for
  *   the two-tone program, shieldScreen.ts).
- * - The slot's states (the root's dim state on its `state`, the content's dim on a count of 0) are not
- *   played: the backdrop is drawn at rest.
+ * - Of the slot's states, only state 0 is drawn (`SLOT_EMPTY_STATE`, for a slot holding nothing); the
+ *   content's dim on a count of 0 is not played.
  */
 import { quadAlpha, type Argb, type SpecNode, type SpecPart } from './reticleScreens'
 
@@ -92,8 +92,23 @@ function defaultReal(prop: string): number {
 const clamp01 = (v: number) => (v > 1 ? 1 : v < 0 ? 0 : v)
 const rgba = (c: Argb | undefined): [number, number, number, number] => (c ? [c[1], c[2], c[3], c[0]] : [1, 1, 1, 1])
 
-/** slotBackdropLayers: the backdrop's quads read from the slot screen, in draw order; null when the screen lacks one. */
-export function slotBackdropLayers(part: SpecPart): SlotLayer[] | null {
+/** The slot's root (bd9fbb75 @e383dc), whose tint and opacity the slot's states set. */
+export const SLOT_ROOT = '#f6def3be'
+
+/**
+ * The slot's state 0 (bd9fbb75 state group #2eb73d1d, @9c9dbf on the slot's `state` == 0, 167 ms):
+ * the root at opacity 0.7, tinted (0.255, 0.29, 0.333) instead of hud_wires, pushed 20 units back
+ * (`prop_offset_z` 20, so the other slot draws over it), and the count at opacity 0.4. CONFIRMED
+ * values; INFERRED: state 0 is the slot holding nothing (Jordan's frames 180 to 182 show the empty
+ * equipment slot dark and under the grenade slot's edge).
+ */
+export const SLOT_EMPTY_STATE = { tint: [0.255, 0.29, 0.333] as [number, number, number], opacity: 0.7, countOpacity: 0.4 } as const
+
+/**
+ * slotBackdropLayers: the backdrop's quads read from the slot screen, in draw order; null when the
+ * screen lacks one. With `root`, the slot's root takes that tint and opacity (a state's values).
+ */
+export function slotBackdropLayers(part: SpecPart, root?: { tint: readonly [number, number, number]; opacity: number }): SlotLayer[] | null {
   const byId = new Map<string, SpecNode>()
   for (const n of part.nodes) byId.set(n.id, n)
   const out: SlotLayer[] = []
@@ -109,9 +124,10 @@ export function slotBackdropLayers(part: SpecPart): SlotLayer[] | null {
     let blend = 0
     for (const n of path) {
       const real = (prop: string) => n.r?.[prop] ?? defaultReal(prop)
-      opacity *= Math.max(0, real('prop_opacity'))
+      const state = root && n.name === SLOT_ROOT ? root : null
+      opacity *= Math.max(0, state ? state.opacity : real('prop_opacity'))
       if (n.r && 'prop_alpha_blend_mode' in n.r) blend = n.r.prop_alpha_blend_mode
-      const own = n.c?.prop_tint_color
+      const own: Argb | undefined = state ? [1, state.tint[0], state.tint[1], state.tint[2]] : n.c?.prop_tint_color
       if (!own) continue
       const ownRgb: [number, number, number] = [clamp01(own[1]), clamp01(own[2]), clamp01(own[3])]
       const mode = real('prop_tint_blend_mode')

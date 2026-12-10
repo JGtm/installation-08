@@ -3,12 +3,13 @@
  * stagedSound.ts — THE FIRST-PERSON SOUNDS OF A STAGED RELOAD (the Heatwave, Cindershot and Hydra),
  * WITH THE FIRST-PERSON RIG'S OWN TIMING.
  *
- * THE SOURCE: the sounds the weapon's first-person reload clips post that no other clip of its graph
- * posts (`reloads.json` `staged`, `internal/reloadsounds`): on the Heatwave two at frames 17 and 19
- * of `reload_enter` (the fins opening), one at frame 4 of each round, one at `chamber_1`. They come
+ * THE SOURCE: every sound the weapon's first-person reload clips post (`reloads.json` `staged`,
+ * `internal/reloadsounds`; before manifest v12 only the ones no other clip of its graph posts): on
+ * the Heatwave two at frames 17 and 19 of `reload_enter` (the fins opening), one at frame 4 of each
+ * round, one at `chamber_1`, plus the armor and hand foley the clips share with the graph. They come
  * from each sound's first-person event, what the camera's own player hears, so they play for the
- * followed player only, without a place (INFERRED: the game posts a first-person clip's sounds for its
- * own player; the others hear the third-person reload, `reloadSound.ts`).
+ * followed player only, without a place, and his third-person reload is silent (`reloadSound.ts`);
+ * the others hear the third-person reload.
  *
  * THE TIMING IS THE RIG'S (`phaseRechargement`, `firstPersonReload3d.ts`): the film's reload
  * messages are grouped into episodes; the enter clip plays from the episode's first message until the

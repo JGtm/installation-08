@@ -105,6 +105,8 @@ export interface Scene3dText {
   lookReticleOutlineThickness: string
   lookReticleOutlineThicknessHint: string
   lookReticleOutlineOpacity: string
+  lookNavpointOpacity: string
+  lookNavpointOpacityHint: string
   lookReticleOutlineOpacityHint: string
   lookScreenEffects: string
   lookScreenEffectsHint: string
@@ -244,6 +246,8 @@ export const SCENE3D_TEXT: Record<ReplayLocale, Scene3dText> = {
     lookReticleOutlineThickness: 'Reticle outline',
     lookReticleOutlineThicknessHint: 'The game’s Reticle Outline Thickness setting (0 to 200, the game’s default 100): the width of the dark outline under the game reticle and its hit marks.',
     lookReticleOutlineOpacity: 'Reticle outline opacity',
+    lookNavpointOpacity: 'HUD marker opacity',
+    lookNavpointOpacityHint: 'The game’s HUD Marker Opacity setting (0 to 1.0, the game’s default 1.0, this viewer’s 0.7): the opacity of the navpoint markers over the world (weapon and power-up pads, objectives, pings). Player name tags and the HUD keep theirs.',
     lookReticleOutlineOpacityHint: 'The game’s Reticle Outline Opacity setting (0 to 100, the game’s default 60): the opacity of the dark outline under the game reticle.',
   lookScreenEffects: 'Full screen effects',
   lookScreenEffectsHint: 'The game’s Full Screen Effects setting (0 to 100, default 100): the strength of a screen effect’s own shader layer, such as the Quantum Translocator’s screen. The shield break’s color flood is not affected.',

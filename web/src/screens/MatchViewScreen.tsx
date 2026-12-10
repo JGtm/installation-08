@@ -9,6 +9,7 @@ import { Replay3DView } from '../features/match-replay/ui/Replay3DView'
 import type { LoadState } from '../features/match-replay/model/loading3d_logic'
 import type { PageAction3dInputs } from '../features/match-replay/scene3d/action3dInputs'
 import { useReplayInks } from '../features/match-replay/layers/useReplayInks'
+import { usePublishTeamColors } from '../features/match-replay/settings/teamColorRule'
 import { normalizeMapObjectives } from '../features/match-replay/layers/objectivesLayer'
 import { buildShotFx } from '../features/match-replay/model/shotFx'
 import { atPlaybackStart, firstSpawnFrame } from '../features/match-replay/model/playbackStart'
@@ -65,7 +66,7 @@ import { PlayerTransport } from './PlayerTransport'
 import { useFilmExport } from './useFilmFiles'
 import { createFrameStore, useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { usePlayerChromeVisibility } from './usePlayerChromeVisibility'
-import { cleanMapName, playerTopMeta } from './matchSelectModel'
+import { cleanMapName, playerTopParts } from './matchSelectModel'
 
 /** The arrow/J/L seek step, in seconds. */
 const SKIP_SECONDS = 10
@@ -184,6 +185,16 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     () => buildDocumentTeamIdentity(doc, viewpoint, inks.teamColorOf, inks.neutral),
     [doc, viewpoint, inks],
   )
+  // One fixed color per team (`teamColorRule.ts`): the user's own team in his Friendly color when
+  // he played in the match and a player is followed, else the Observer Team pair. The allegiance
+  // above stays relative to the followed player; only the color each slot carries moves.
+  const ownXuid = replayContext.ownXuid ?? null
+  usePublishTeamColors({
+    camps: identity.allegiance.camps.map((c) => c.team),
+    ownTeam: ownXuid ? identity.allegiance.teamOfXuid(ownXuid) : null,
+    freeCamera: camera.followed === null,
+    allyTeam: identity.allegiance.allyTeam,
+  })
   const endMatch = useMemo(() => endMatchSoundSpec(identity.allegiance, replayContext.context?.scoreboard ?? [], replayContext.context?.header.outcome_code, 'en'), [identity.allegiance, replayContext.context])
   // Memoized on the match: the ambience seam compares its urls by reference, a fresh object per
   // render would dispose and rebuild the beds at every re-render of this screen.
@@ -236,10 +247,10 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const seekBy = useCallback((seconds: number) => stepFrames(seconds * fps), [stepFrames, fps])
   const togglePlay = useCallback(() => {
     if (held) return
-    // Pressing play again with a script at its end restarts the script from 0 before playing.
+    // Pressing play again with a script at its end restarts the script from its first key.
     if (!playing) {
       const script = scriptPlayback()
-      if (script !== null && script.sMs >= script.clock.lengthMs) setScriptPlaybackTime(0)
+      if (script !== null && script.sMs >= script.clock.lengthMs) setScriptPlaybackTime(script.clock.startMs)
     }
     sound.wake(); if (!playing && atPlaybackStart(frameRef.current, startFrame)) sound.intro(); setPlaying((p) => !p)
   }, [held, playing, startFrame, sound.wake, sound.intro])
@@ -317,7 +328,9 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // kinds), and Finder mode: while on, an event reached (a mark's click, `[` or `]`) is framed
   // with the orbit camera riding its object (a grenade from the thrower's hand to the blast).
   const timeline = useTimelineMarks({
-    matchId, doc, player: camera.player, kills, medals: replayContext.medals, nameOfXuid: action.nameOfXuid,
+    // The followed player (null in free camera: the whole match), not the reference player the
+    // free camera keeps for its start pose.
+    matchId, doc, player: camera.followed, kills, medals: replayContext.medals, nameOfXuid: action.nameOfXuid,
   })
   const finder = useFinderMode(camera)
   // The camera choices made by the user: while Finder is on they win, and Finder turns off
@@ -456,10 +469,10 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const chrome = usePlayerChromeVisibility({ overlay: fullscreen.active, menuOpen, scrubbing })
   const chromeClass = `bc-chrome ${chrome.visible ? '' : 'bc-hidden'}`
 
-  // The top strip content. `playerTopMeta` formats the match date with `toLocaleDateString`;
+  // The top strip content. `playerTopParts` formats the match date with `toLocaleDateString`;
   // memoize it on its inputs, not per render of this screen.
   const mapName = summary ? cleanMapName(summary.mapName || summary.mapModule || '') : remote?.map ? cleanMapName(remote.map) : null
-  const meta = useMemo(() => playerTopMeta(summary, remote), [summary, remote])
+  const meta = useMemo(() => playerTopParts(summary, remote), [summary, remote])
 
   return (
     <div
@@ -473,10 +486,18 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         onPointerEnter={chrome.onScopeEnter}
         onPointerLeave={chrome.onScopeLeave}
       >
-        <button type="button" className="bc-player-back" onClick={onBack}>← Matches</button>
-        {mapName && <span className="bc-player-map">{mapName}</span>}
-        {meta && <span className="bc-player-meta">{meta}</span>}
+        <button type="button" className="bc-player-backlink" onClick={onBack} aria-label="Back to matches" title="Back to matches">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6"><path d="M20 12H5M11 5l-7 7 7 7" /></svg>
+        </button>
+        <span className="bc-player-title">
+          {mapName && <span className="bc-player-map">{mapName}</span>}
+          {meta.mode && <span className="bc-player-mode">{meta.mode}</span>}
+        </span>
+        {/* The wordmark, centered on the window (not on the gap); hidden when the strip is too
+            narrow for it to clear the left and right content. */}
+        <span className="bc-player-wordmark" aria-hidden="true"><img src="/hindsight-wordmark.svg" alt="" draggable={false} /></span>
         <span className="bc-spacer" />
+        {meta.played && <span className="bc-player-meta">{meta.played}</span>}
         {filmExport.note && (
           <span data-testid="film-export-note" title="Clear" className="bc-player-notice" onClick={filmExport.dismiss}>
             {filmExport.note}
@@ -562,6 +583,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                   onClose={() => closePanel('export')}
                   threeDOnly
                   cameraScript={editor.script}
+                  playheadFrame={() => frameRef.current}
                 />
               )}
             </div>
@@ -586,6 +608,10 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           onStepEvent={marks.stepEvent}
           onPickEvent={marks.reach}
           timeline={timeline}
+          kills={kills}
+          medals={replayContext.medals}
+          teamColorOfXuid={identity.colorOfXuid}
+          sheet={scoreboardSheet}
           finderOn={finder.on}
           onToggleFinder={finder.toggle}
           sound={sound}

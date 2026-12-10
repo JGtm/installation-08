@@ -33,6 +33,7 @@ import { chargeHeldAt, heldCharges, type HeldCharge } from '../model/batteryGaug
 import { weaponInHand } from '../model/weaponInHand'
 import { reloadEpisodesBySlot } from './filmActions3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
+import { billHalfOf, effectDebugArmed, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { heldWeaponAt, HeldWeapons3d, type HeldWeapon3d } from './heldWeapon3d'
 import { flagBannerInk } from './flagBanner3d'
@@ -40,11 +41,11 @@ import { IndexField, type FetchJson } from './indexField3d'
 import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objectiveEffects3dModel'
 import type { PlacedObjective } from './objectives3d'
 import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonReload3d'
-import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
+import { emitterFrame, emitterTurn, haloEulerQuaternion, type EmitterTurn } from './levelEffects3d'
 import { equipFxAt, type EquipFx } from './equip3d'
 import { equipmentUseEffectsOn } from './equipmentFx3d'
 import { EffectFiles, meshAxisRule, ParticlePools } from './particleDraw3d'
-import { GeneratorPools, genSeed } from './particleGenerators3d'
+import { GeneratorPools, genSeed, type GeneratorEntry } from './particleGenerators3d'
 import { LevelLensFlares3d, particleCastOccluded } from './levelLensFlares3d'
 import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
 import { lightAge, lightAt, lightSeed } from './shotLights3d'
@@ -169,10 +170,34 @@ const ROOT_INV = new THREE.Matrix4()
 const MARKER = new THREE.Matrix4()
 const MARKER_Q = new THREE.Quaternion()
 const AT = new THREE.Vector3()
-const MARKER_SCALE = new THREE.Vector3()
-const UP_X = new THREE.Vector3(1, 0, 0)
-const UP_Y = new THREE.Vector3(0, 1, 0)
+const CAM_AT = new THREE.Vector3()
+const PART = new THREE.Matrix4()
 const EMITTER = new THREE.Matrix4()
+
+/** Per part orientation triple, its rotation (`partFrame`), made once. */
+const PART_TURNS = new WeakMap<readonly number[], THREE.Matrix4>()
+
+/**
+ * partFrame moves and turns `anchor` (a generator's location frame) by its part's relative offset
+ * and orientation (`GeneratorEntry.partOffset`, `partOrientation`): location x T(offset) x
+ * R(orientation), the orientation in Halo's object convention (`haloEulerQuaternion`). The compose
+ * order is INFERRED as for an emitter's relative direction (`emitterFrame`); the part-to-location
+ * compose in the effect creation 0x1404e0128 is not decoded. Returns `anchor`.
+ */
+export function partFrame(gen: GeneratorEntry, anchor: THREE.Matrix4): THREE.Matrix4 {
+  const off = gen.partOffset
+  const rot = gen.partOrientation
+  if (!off && !rot) return anchor
+  if (rot) {
+    let turn = PART_TURNS.get(rot)
+    if (!turn) PART_TURNS.set(rot, (turn = new THREE.Matrix4().makeRotationFromQuaternion(haloEulerQuaternion(rot[0], rot[1], rot[2]))))
+    PART.copy(turn)
+  } else {
+    PART.identity()
+  }
+  if (off) PART.setPosition(off[0], off[1], off[2])
+  return anchor.multiply(PART)
+}
 const LIGHT_POS = new THREE.Vector3()
 const LIGHT_COLOR = new THREE.Color()
 /** Per system, its emitter's turn against its marker (`emitterTurn`), read once. */
@@ -260,6 +285,9 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   private slotSeed: Map<number, number> | null = null
   private readonly fetchJson?: FetchJson
   private readonly debugRows: IdleEffectDebugRow[] = []
+  /** The effect instrument's rows of this frame (`__it3dEffectDebug`, recorded only once it is armed), with each system's billboard half sides and anchor scale. */
+  private readonly fadeRows: EffectDebugSystem[] = []
+  private readonly unregisterFadeRows: () => void
   /** The held weapons, read through the scene's per-frame cache (`HeldWeapons3d`, shared with the avatars). */
   private readonly held: HeldReader
   /** The objectives layer, updated before this one: the ball and flags it placed on the ground; absent: none drawn. */
@@ -278,6 +306,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     this.fetchJson = fetchJson
     this.held = held ?? new HeldWeapons3d(ctx.doc, () => ctx.inputs().locale)
     this.objectives = objectives ?? null
+    this.unregisterFadeRows = registerEffectDebug(() => this.fadeRows)
     // Its plays loop (every held weapon's idle effect emits for as long as it is shown): loop pools on the GPU too.
     this.generators = new GeneratorPools(ctx.root, 'weapon-idle-generator', null, true)
     this.trails = new Trails(ctx.root, null)
@@ -414,6 +443,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     this.generators.begin()
     this.trails.begin()
     this.debugRows.length = 0
+    this.fadeRows.length = 0
     const inputs = this.ctx.inputs()
     if (inputs.show.shots) this.draw(frame, inputs.framesPerSecond)
     this.pools.end()
@@ -537,6 +567,18 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
    * (`flagBanner3d`): the data's particle tints are white constants and the attachments' `change
    * color` is 0, the team color is set by the game at run time and is not in the tags.
    */
+  /**
+   * pastLodCutoff: the camera is at or past effect `e`'s `lodCutoff` from its attachment marker, so
+   * the effect's level there is non-rendering and it draws nothing (the game picks the highest level
+   * whose lod distance the nearest view's distance reaches, `0x1404f6ba0`; infinite-library
+   * oddball-effect-chain.md 12.3). False without a camera.
+   */
+  private pastLodCutoff(e: IdleEffect, marker: string, at: readonly number[], anchor: (location: string, m: number, at: readonly number[], q: readonly number[] | undefined, out: THREE.Matrix4) => boolean): boolean {
+    const camera = this.ctx.cameraPosition?.(CAM) ?? null
+    if (!camera || !anchor(marker, 0, at, e.markerRotations?.[marker]?.[0], ANCHOR)) return false
+    return AT.setFromMatrixPosition(ANCHOR).distanceTo(camera) >= (e.lodCutoff ?? Infinity)
+  }
+
   private drawEffects(o: {
     key: string
     effects: readonly IdleEffect[]
@@ -556,8 +598,9 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       if (!idleEffectShown(e, o.variant)) return
       const scales = o.scales(e)
       if (scales.scaleA <= 0) return
-      this.trails.setFiles(this.assets!)
       const markerAt = (loc: string, m: number) => e.markers[loc]?.[m] ?? [0, 0, 0]
+      if (!firstPerson && e.lodCutoff && e.marker && this.pastLodCutoff(e, e.marker, markerAt(e.marker, 0), o.anchor)) return
+      this.trails.setFiles(this.assets!)
       e.generators?.forEach((gen, gi) => {
         if (!cameraModeShown(gen.camera, firstPerson)) return
         // INFERRED (Library): an unavailable part marker falls back to the effect attachment.
@@ -568,13 +611,11 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
         marker.forEach((at, m) => {
           const q = e.markerRotations?.[location]?.[m]
           if (!o.anchor(location, m, at, q, ANCHOR)) return
-          // INFERRED: location 54b94882 uses a world-up frame only for a weapon idle effect
-          // whose attachment marker is at the unrotated model origin (Library 06f5784).
-          if (gen.location === '54b94882' && location === e.marker && at.every(v => Math.abs(v) < 1e-4) && q?.[0] === 0 && q[1] === 0 && q[2] === 0 && q[3] === 1) {
-            ANCHOR.decompose(AT, MARKER_Q, MARKER_SCALE)
-            MARKER_Q.setFromUnitVectors(UP_X, UP_Y)
-            ANCHOR.compose(AT, MARKER_Q, MARKER_SCALE)
-          }
+          // The part's own offset and orientation turn the generator's frame (the Oddball sparks
+          // 6182862e rise because their part is pitched pi/2; infinite-library
+          // oddball-effect-chain.md 3.2, 14 item F). This replaces the world-up stand-in the
+          // location 54b94882 took before (Library 06f5784, INFERRED there).
+          partFrame(gen, ANCHOR)
           const playKey = `${o.slot}:${key}:${ei}:${gi}:${m}:${firstPerson}`
           const seedValue = genSeed(seed, gi, m)
           if (gen.kind === 'particles') this.generators.play(playKey, gen, this.assets!, ANCHOR, t, seedValue, true, scales.scaleA, scales.scaleB)
@@ -606,7 +647,17 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           let turn = TURNS.get(s)
           if (turn === undefined) TURNS.set(s, (turn = emitterTurn(s)))
           const frame = turn ? emitterFrame(ANCHOR, turn, EMITTER) : ANCHOR
+          const from = pool.n
           for (const p of this.particles) this.pools.write(pool, p, frame, ROOT_INV)
+          if (effectDebugArmed()) {
+            const cam = this.ctx.levelEffectsCamera?.() ?? null
+            const camAt = cam ? CAM_AT.setFromMatrixPosition(cam.matrixWorld) : null
+            const dist = camAt ? camAt.distanceTo(AT.setFromMatrixPosition(ANCHOR)) : NaN
+            const row = systemRow(e.effect, si, firstPerson ? 'idle-fp' : 'idle-3p', this.particles, frame, camAt, dist, 0, pool.ready, pool.mesh.material as THREE.ShaderMaterial)
+            row.billHalf = billHalfOf(pool.bill, from, pool.n)
+            row.anchorScale = ANCHOR.getMaxScaleOnAxis()
+            this.fadeRows.push(row)
+          }
           AT.setFromMatrixPosition(ANCHOR)
           this.debugRows.push({ key: debugKey, slot: o.slot, xuid: o.xuid, location: s.location, instance: m, firstPerson, particles: this.particles.length, marker: [AT.x, AT.y, AT.z] })
         }
@@ -738,6 +789,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   }
 
   dispose(): void {
+    this.unregisterFadeRows()
     this.pools.dispose()
     this.generators.dispose()
     this.trails.dispose()

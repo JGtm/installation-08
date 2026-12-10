@@ -160,6 +160,20 @@ func spawnPositionsOf(variant *mapvar.Variant) []mapvar.Vec3 {
 	return out
 }
 
+// filmGrenadePositions returns where the film creates each dispenser grenade (`grenadeItems`, its
+// position at creation, the tracks' axes as the equipment pad rows), for attachEquipmentPads to
+// confirm a row's InFilm by: the film creating grenades on a dispenser is the match spawning
+// something there. The variant's spawn points (spawnPositionsOf) alone missed one: matchmaking
+// Recharge 205e48d5 creates 22 plasma grenades at (3.10, 5.20, 2.20), a Grenade row the variant's
+// grenade spawn points do not reach, so its blue glow drew nowhere.
+func filmGrenadePositions(items []replay.GrenadeItem) []mapvar.Vec3 {
+	out := make([]mapvar.Vec3, 0, len(items))
+	for _, g := range items {
+		out = append(out, mapvar.Vec3{X: float64(g.X), Y: float64(g.Y), Z: float64(g.Z)})
+	}
+	return out
+}
+
 // gameVariantClient is the Halo API client the game variant backfill fetches with; an error
 // (signed out, offline) skips it. Tests replace it.
 var gameVariantClient = func(ctx context.Context, root *store.Root) (*haloapi.Client, error) {
