@@ -92,6 +92,9 @@ type ModeleAnime struct {
 	// mais ne code pas laquelle sur quelle prise ; la vue assigne les types par un arrangement
 	// documente.
 	PrisesGrenade []MarqueurProp
+	// VitessePosition (LOCAL-CHANGE (infinite-theater-3d)) : la vitesse de position cuite de la
+	// machine (positions par seconde, props_position.go), 0 hors de la sorte SortePosition.
+	VitessePosition float64
 	// influences : celles de chaque maillage du modele qui a des sommets (a.Mesh non nil).
 	influences map[int][]Influences
 }
@@ -125,7 +128,9 @@ func (ma *ModeleAnime) influencesDe(a *RuntimeGeoAsset, maillages []int) ([]Infl
 func modeleAnimeDe(ctx context.Context, idx *ModuleIndex, mach uint32, machTag []byte, modele uint32, a *RuntimeGeoAsset, maillages []int) *ModeleAnime {
 	sorte, ok := sortesProps[mach]
 	if !ok {
-		return nil
+		// LOCAL-CHANGE (infinite-theater-3d): any other device machine posed by its device
+		// position (props_position.go), nil when its model names no position action.
+		return modeleDispositifDe(ctx, idx, mach, machTag, modele, a, maillages)
 	}
 	ma, err := litModeleAnime(idx, sorte, mach, machTag, modele, a, maillages)
 	if err != nil {
@@ -140,21 +145,31 @@ func modeleAnimeDe(ctx context.Context, idx *ModuleIndex, mach uint32, machTag [
 // litModeleAnime lit le squelette, le graphe, les clips, les influences et le marqueur d'un
 // dispositif.
 func litModeleAnime(idx *ModuleIndex, sorte sorteProp, mach uint32, machTag []byte, modele uint32, a *RuntimeGeoAsset, maillages []int) (*ModeleAnime, error) {
+	graphe := func(noeuds []Noeud) (*GrapheAnimation, error) { return grapheDuDispositif(idx, machTag, noeuds) }
+	return litModeleAnimeAvec(idx, graphe, func(*GrapheAnimation) sorteProp { return sorte }, mach, machTag, modele, a, maillages)
+}
+
+// litModeleAnimeAvec (LOCAL-CHANGE (infinite-theater-3d)) is litModeleAnime with the graph found by
+// `graphe` and the sorte (its clips) given by `sorteDe` once the graph is known (props_position.go).
+func litModeleAnimeAvec(idx *ModuleIndex, graphe func([]Noeud) (*GrapheAnimation, error), sorteDe func(*GrapheAnimation) sorteProp,
+	mach uint32, machTag []byte, modele uint32, a *RuntimeGeoAsset, maillages []int) (*ModeleAnime, error) {
 	noeuds, err := ModeNodes(a.info.tag)
 	if err != nil {
 		return nil, err
 	}
-	ma := &ModeleAnime{Sorte: sorte.sorte, Mach: mach, Modele: modele, Noeuds: noeuds, influences: map[int][]Influences{}}
+	ma := &ModeleAnime{Mach: mach, Modele: modele, Noeuds: noeuds, influences: map[int][]Influences{}}
 	for _, n := range noeuds {
 		ma.Noms = append(ma.Noms, NomDuNoeud(n.Name))
 	}
 	if _, err := ajouteOs(&gltfDoc{}, &ModeleAPeau{Noeuds: noeuds, Noms: ma.Noms}); err != nil {
 		return nil, err
 	}
-	g, err := grapheDuDispositif(idx, machTag, noeuds)
+	g, err := graphe(noeuds)
 	if err != nil {
 		return nil, err
 	}
+	sorte := sorteDe(g)
+	ma.Sorte = sorte.sorte
 	ma.Graphe = g.ID
 	if ma.Clips, err = clipsDuDispositif(g, sorte, noeuds); err != nil {
 		return nil, err
