@@ -112,7 +112,10 @@ func forgeVersionKey(asset, version string) string {
 // fix/dwsg-bloom), the bloom every map draws (Library livefire-look-audit.md "Sun glare and bloom").
 // "fcrep1" carries "fbloom1" and the canvas fogg's crepuscular block (levelupLightShafts, feat/god-rays),
 // the god-ray pass's settings (Library livefire-look-audit.md "God-ray pass").
-const forgeMeshRevision = "fcrep1"
+// "fgate1" carries "fcrep1" and exports the function-gated object attachments with their `gate`
+// and their object's `labels` (weapons ForgeObjectEffect), so the view plays the CTF flag spawn's
+// home effect (8e0fadad) while that flag is home.
+const forgeMeshRevision = "fgate1"
 
 // forgeMeshKey keys a Forge map version's world mesh.
 func forgeMeshKey(asset, version string) string {

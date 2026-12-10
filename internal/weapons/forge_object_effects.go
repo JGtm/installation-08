@@ -74,6 +74,15 @@ type ForgeObjectEffect struct {
 	// index, or not resolvable). Absent when neither applies. Which systems take which slot is the
 	// data's: each emitter's tint override mode (the export's `tintOverrideMode`).
 	ColorOverrides []*[3]float64 `json:"colorOverrides,omitempty"`
+	// Gate is the object function (StringID, 8 hex) that turns a function-gated attachment on
+	// (attachmentAlwaysOn false: its primary scale); empty for an attachment that is always on.
+	// The view plays a gated placement only while a match state it knows drives that object (the
+	// CTF flag spawn, levelEffects3d flagSpawnGates); every other gated placement stays off.
+	Gate string `json:"gate,omitempty"`
+	// Labels are the placed object's mode labels (mapvar.Object.Labels, 8 hex), published on gated
+	// placements only: they name the object's role for the mode script (`flag_spawn` 590852e1, the
+	// object the CTF parcel spawns its flag on).
+	Labels []string `json:"labels,omitempty"`
 }
 
 // EffectFrame is an effect's world frame: its origin and its three axes (the images of the local
@@ -133,7 +142,8 @@ func attachmentApplies(v library.ForgeModelVariant, a library.EffectAttachment) 
 // object's whole life when its primary scale (+0xc8) names no function or its flags (+0xc5) set bit 0
 // "always create". Otherwise it is on only while that object function is active, and each time the
 // function turns back on a new effect starts. The view evaluates no object function for placed
-// objects, so a function-gated attachment is not exported (docs/TODO.md lists them). On Solitude
+// objects, so a function-gated attachment is exported with its Gate and its object's labels, and
+// the view plays it only from a match state it knows (the CTF flag spawn); the rest stay off. On Solitude
 // that is every mode device, all flags 0 (`libtool tag`): the Zone Capture Plate (mach 92ae1098:
 // f13253a7 by a056d077, 68594f53 by plate_active 48cdbd43, fa5b5a2d by f0e3904c), the Flag
 // Delivery Plate (mach 61dc4fdc: 53467df6 by 35c56392), the Flag Spawn's 8e0fadad (bd8059b5) and
@@ -222,6 +232,19 @@ func effectLoopOf(pe *library.ParticleEffect) EffectLoop {
 	return l
 }
 
+// labelsHex is a placed object's labels as 8 hex each (the hashes mapvar.LabelHash makes); nil
+// for none.
+func labelsHex(ls []int32) []string {
+	if len(ls) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ls))
+	for _, l := range ls {
+		out = append(out, fmt.Sprintf("%08x", uint32(l)))
+	}
+	return out
+}
+
 func objHex(v uint32) string {
 	if v == 0 {
 		return ""
@@ -307,8 +330,14 @@ func ForgeObjectAttachments(gm *library.Game, objs []mapvar.Object, fns map[stri
 		}
 		inst := himap.InstanceForge(o)
 		for _, a := range fx.Attachments {
-			if !attachmentApplies(r.variant, a) || !attachmentAlwaysOn(a) {
+			if !attachmentApplies(r.variant, a) {
 				continue
+			}
+			var gate string
+			var labels []string
+			if !attachmentAlwaysOn(a) {
+				gate = objHex(a.PrimaryScale)
+				labels = labelsHex(o.Labels)
 			}
 			m, found := himap.TransformeIdentite(), false
 			if marker != nil && a.Marker != 0 {
@@ -319,7 +348,8 @@ func ForgeObjectAttachments(gm *library.Game, objs []mapvar.Object, fns map[stri
 			out = append(out, ForgeObjectEffect{Object: i, Tag: objHex(r.tag), Variant: objHex(r.variant.Name), Effect: objHex(a.Effect), Marker: objHex(a.Marker),
 				PrimaryScale: objHex(a.PrimaryScale), SecondScale: objHex(a.SecondScale),
 				Position: inst.Position, Forward: inst.Forward, Up: inst.Up, Scale: inst.Scale,
-				Frame: frameOf(inst, m, a.Flags&library.AttachmentScaleFromObject != 0), MarkerFound: found, FX: o.FX, MPType: info.mpType})
+				Frame: frameOf(inst, m, a.Flags&library.AttachmentScaleFromObject != 0), MarkerFound: found, FX: o.FX, MPType: info.mpType,
+				Gate: gate, Labels: labels})
 			if fns != nil {
 				if _, ok := fns[objHex(r.tag)]; !ok {
 					fns[objHex(r.tag)] = fx.Functions
