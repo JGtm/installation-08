@@ -8,7 +8,7 @@ package ooz
 /*
 #cgo CXXFLAGS: -O2 -msse4.1 -std=c++14 -w
 #cgo LDFLAGS: -static-libstdc++ -static-libgcc
-extern int ooz_decompress(const unsigned char* src, long src_len, unsigned char* dst, long dst_len);
+extern int it3d_ooz_decompress(const unsigned char* src, long src_len, unsigned char* dst, long dst_len);
 */
 import "C"
 
@@ -33,7 +33,7 @@ func Decompress(comp []byte, rawLen int) ([]byte, error) {
 		return nil, fmt.Errorf("ooz: invalid input (comp=%d rawLen=%d)", len(comp), rawLen)
 	}
 	dst := make([]byte, rawLen+safeSpace)
-	n := C.ooz_decompress(
+	n := C.it3d_ooz_decompress(
 		(*C.uchar)(unsafe.Pointer(&comp[0])), C.long(len(comp)),
 		(*C.uchar)(unsafe.Pointer(&dst[0])), C.long(rawLen),
 	)

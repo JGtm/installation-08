@@ -18,6 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "ooz_compat.h"
 
+namespace it3d_ooz {
+
 // Header in front of each 256k block
 typedef struct KrakenHeader {
   // Type of decoder used, 6 means kraken
@@ -4285,3 +4287,5 @@ bool Verify(const char *filename, uint8 *output, int outbytes, const char *curfi
   return true;
 }
 
+
+}  // namespace it3d_ooz

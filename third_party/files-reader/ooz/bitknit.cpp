@@ -1,5 +1,7 @@
 #include "ooz_compat.h"
 
+namespace it3d_ooz {
+
 struct BitknitLiteral {
   uint16 lookup[512 + 4];
   uint16 a[300 + 1];
@@ -407,3 +409,5 @@ size_t Bitknit_Decode(const byte *src, const byte *src_end, byte *dst, byte *dst
   return src - src_in;
 }
 
+
+}  // namespace it3d_ooz

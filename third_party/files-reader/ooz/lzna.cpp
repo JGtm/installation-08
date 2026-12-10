@@ -1,5 +1,7 @@
 #include "ooz_compat.h"
 
+namespace it3d_ooz {
+
 
 typedef uint16 LznaBitModel;
 
@@ -596,3 +598,5 @@ int LZNA_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
 
   return (byte*)tab.src - src_in;
 }
+
+}  // namespace it3d_ooz
