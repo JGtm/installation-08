@@ -165,6 +165,11 @@ func (b *builder) readForgeFX(cat *ForgeAmbience) error {
 	for _, food := range gm.Tags("food") {
 		atts := weapons.ForgeObjectAttachments(gm, []mapvar.Object{{TypeID: int32(food)}}, nil, nil)
 		for _, a := range atts {
+			if a.Gate != "" {
+				// A function-gated attachment plays only while its object's state turns it on
+				// (weapons ForgeObjectEffect.Gate): its sound is not an ambient loop.
+				continue
+			}
 			loop, seen := effects[a.Effect]
 			if !seen {
 				var id uint32

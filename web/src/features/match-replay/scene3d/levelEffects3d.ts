@@ -18,7 +18,9 @@ import type { MotionTrigger } from './mapMotion3d'
 import { lightAge, lightAt, lightSeed } from './shotLights3d'
 import { toThree } from './tracks3d'
 import { Trails } from './trailGenerators3d'
-import type { ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
+import type { ReplayFlagCarryReady, ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
+import { flagSpanAt, homeAnchorOf } from '../layers/flagCarriesLayer'
+import { flagBannerInk } from './flagBanner3d'
 import { padIncomingEffectAt } from './forgeProps3d'
 import type { PadSpot } from './pickups3d'
 import {
@@ -54,7 +56,57 @@ interface EffectFrame { origin: Vec; x: Vec; y: Vec; z: Vec }
  * flags: the scenario placement's flags (absent when 0; PLACEMENT_NOT_AUTOMATIC). frame: a Forge
  * object attachment's frame (`parseForgeObjectEffects`), used instead of position and orientation.
  */
-interface Placement { effect: string; position: Vec; orientation: Vec; flags?: number; frame?: EffectFrame; colorOverrides?: ObjectColorOverrides; mpType?: number; pad?: ReplayWeaponPadReady }
+interface Placement {
+  effect: string; position: Vec; orientation: Vec; flags?: number; frame?: EffectFrame; colorOverrides?: ObjectColorOverrides; mpType?: number; pad?: ReplayWeaponPadReady
+  /** A function-gated Forge attachment's gate function and its object's labels (ForgeObjectEffect Gate, Labels). */
+  gate?: string
+  labels?: string[]
+  /** The flag whose home state turns this gated placement on (`flagSpawnGates`). */
+  flag?: ReplayFlagCarryReady
+}
+
+/**
+ * FLAG_SPAWN_LABEL: the mode label `flag_spawn` (mapvar.LabelHash, 590852e1), the object the CTF
+ * parcel spawns its team's flag on. The flag parcel (`hsc*` d5752b8c) sets that object's device
+ * position to 0 when the flag spawns on it and to 1 when a player takes the flag from it
+ * (Device_SetPosition, CONFIRMED in its bytecode: functions 0x7609 and 0x7c7c). The Flag Spawn
+ * (`mach` f075ae6a) carries one attachment, the effect 8e0fadad at marker b26cbdd4, gated by its
+ * function bd8059b5 (CONFIRMED, `libtool tag f075ae6a`). INFERRED from the game footage: the
+ * effect is on while the flag is home, off while it is away.
+ */
+export const FLAG_SPAWN_LABEL = '590852e1'
+
+/**
+ * flagSpawnGates keeps the gated placements a match state drives and drops the rest (they stay off,
+ * as before they were exported): a gated placement on a `flag_spawn` object (FLAG_SPAWN_LABEL)
+ * takes the flag whose home (`homeAnchorOf`) is nearest its origin in the plane; one with no flag
+ * that came home is dropped. Ungated placements pass unchanged.
+ */
+export function flagSpawnGates(placements: readonly Placement[], carries: readonly ReplayFlagCarryReady[]): Placement[] {
+  const homes = carries.flatMap((c) => { const h = homeAnchorOf(c); return h ? [{ c, h }] : [] })
+  const out: Placement[] = []
+  for (const p of placements) {
+    if (!p.gate) { out.push(p); continue }
+    if (!p.labels?.includes(FLAG_SPAWN_LABEL) || homes.length === 0) continue
+    let best = homes[0]
+    let bestD = Infinity
+    for (const home of homes) {
+      const d = Math.hypot(home.h.x - p.position[0], home.h.y - p.position[1])
+      if (d < bestD) { bestD = d; best = home }
+    }
+    out.push({ ...p, flag: best.c })
+  }
+  return out
+}
+
+/**
+ * flagHomeSince: the frame the placement's flag came home and sits there at `frame` (its `home`
+ * span's first frame), null while it is away or the film says nothing.
+ */
+export function flagHomeSince(flag: ReplayFlagCarryReady, frame: number): number | null {
+  const now = flagSpanAt(flag, frame)
+  return now && now.state === 'home' ? now.t0 : null
+}
 
 /**
  * The weapon pad's incoming effects (`forge_object_effects.json` padIncoming, internal/weapons
@@ -174,14 +226,20 @@ export function parseForgeObjectEffects(raw: unknown, withFx = true): LevelEffec
   const v = raw as { effects?: unknown; placements?: unknown; loops?: unknown; padIncoming?: unknown }
   if (!Array.isArray(v.placements)) return null
   const vec = (x: unknown): x is Vec => Array.isArray(x) && x.length === 3 && x.every(n => typeof n === 'number' && Number.isFinite(n))
-  const frames = v.placements.flatMap((p: { effect?: unknown; frame?: Partial<EffectFrame>; colorOverrides?: unknown; mpType?: unknown }) => {
+  const frames = v.placements.flatMap((p: { effect?: unknown; frame?: Partial<EffectFrame>; colorOverrides?: unknown; mpType?: unknown; gate?: unknown; labels?: unknown }) => {
     const f = p?.frame
     if (typeof p?.effect !== 'string' || !f || !vec(f.origin) || !vec(f.x) || !vec(f.y) || !vec(f.z)) return []
     const mpType = typeof p.mpType === 'number' ? p.mpType : undefined
     if (!withFx && mpType === MP_TYPE_FX) return []
     const frame: EffectFrame = { origin: f.origin, x: f.x, y: f.y, z: f.z }
     const colorOverrides = parseColorOverrides(p.colorOverrides)
-    return [{ effect: p.effect, position: frame.origin, orientation: [0, 0, 0] as Vec, frame, ...(colorOverrides ? { colorOverrides } : {}), ...(mpType !== undefined ? { mpType } : {}) }]
+    const gate = typeof p.gate === 'string' && p.gate ? p.gate : undefined
+    const labels = Array.isArray(p.labels) ? p.labels.filter((l): l is string => typeof l === 'string') : undefined
+    return [{
+      effect: p.effect, position: frame.origin, orientation: [0, 0, 0] as Vec, frame,
+      ...(colorOverrides ? { colorOverrides } : {}), ...(mpType !== undefined ? { mpType } : {}),
+      ...(gate ? { gate, ...(labels ? { labels } : {}) } : {}),
+    }]
   })
   const index = parseLevelEffects({ effects: v.effects, placements: frames })
   if (!index) return null
@@ -812,6 +870,11 @@ export class LevelEffects3dLayer implements ActionLayer3d {
       index.placements.push(...padIncomingPlacements(index.padIncoming, this.pads.spots, index.effects))
       index.padIncoming = undefined
     }
+    // The gated attachments a match state drives (a flag spawn's home effect, `flagSpawnGates`) keep
+    // their placement and take their flag; the rest are dropped here, before any pool is made.
+    if (!this.anchors && index.placements.some((p) => p.gate && !p.flag)) {
+      index.placements = flagSpawnGates(index.placements, this.ctx.doc.flagCarries ?? [])
+    }
     const made: Promise<unknown>[] = []
     // Per effect, its placements and how many play once from a moving node (`triggerOf`). Unknown
     // triggers (no map motion yet) count both ways, so the pool covers both and nothing links after ready.
@@ -893,7 +956,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
       if (DROPPED_LEVEL_EFFECTS.has(p.effect)) return
       let n = out.get(p.effect)
       if (!n) out.set(p.effect, (n = { loop: 0, once: 0 }))
-      if (!triggered) { n.loop++; n.once++ } else if (triggered[i] && !p.pad) n.once++
+      if (!triggered) { n.loop++; n.once++ } else if (triggered[i] && !p.pad && !p.flag) n.once++
       else n.loop++
     })
     return out
@@ -1083,7 +1146,16 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           if (since === null) continue
           pAge = since
         }
-        const trigger = p.pad ? null : (this.triggers?.[i] ?? null)
+        // A gated attachment plays only from the state that drives it: a flag spawn's home effect
+        // while its flag is home, looping from the frame it came home (`flagSpawnGates`).
+        let ink: THREE.Color | null = null
+        if (p.gate) {
+          const home = p.flag ? flagHomeSince(p.flag, frame) : null
+          if (home === null) continue
+          pAge = Math.max(0, (frame - home) / fps)
+          ink = flagBannerInk(this.ctx.inputs(), p.flag!.team, this.ctx.ink)
+        }
+        const trigger = p.pad || p.gate ? null : (this.triggers?.[i] ?? null)
         if (!placementPlays(p, trigger)) continue
         const once = trigger && motion ? lastMoveStart(trigger, motion.clipAt(trigger.info, age), age) : null
         if (trigger && once === null) continue
@@ -1170,6 +1242,9 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           const local = turn ? emitterFrame(anchors[i], turn, this.emitterLocal) : null
           const toFrame = local ? worldToEmitter(local, this.toFrame) : toEmitter[i]
           simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides }, this.particles, sysOnce)
+          // A flag spawn's home effect takes its flag's team ink, the rule the flag's own idle
+          // effects use (`weaponIdleEffects3d`: particle color times the cloth's ink).
+          if (ink) for (const q of this.particles) { q.r *= ink.r; q.g *= ink.g; q.b *= ink.b }
           const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : anchor
           const from = pool.n
           for (const particle of this.particles) this.pools.write(pool, particle, frame, inverse)

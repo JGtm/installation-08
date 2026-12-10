@@ -62,8 +62,8 @@ func TestForgeAttachmentApplies(t *testing.T) {
 
 // TestForgeAttachmentAlwaysOn pins the game's gate (exe 0x1405fbbc4): primary scale 0 (the FX
 // objects, flags 0x08) or flags bit 0 is always on; a primary scale with flags 0 (the Zone Capture
-// Plate's plate_active 48cdbd43) is gated by its function and not exported; the secondary scale
-// gates nothing.
+// Plate's plate_active 48cdbd43) is gated by its function (exported with its Gate); the secondary
+// scale gates nothing.
 func TestForgeAttachmentAlwaysOn(t *testing.T) {
 	if !attachmentAlwaysOn(library.EffectAttachment{Effect: 0xbe3a4833, Flags: 0x08}) {
 		t.Fatal("primary scale 0 is always on")
@@ -72,7 +72,19 @@ func TestForgeAttachmentAlwaysOn(t *testing.T) {
 		t.Fatal("always create is always on")
 	}
 	if attachmentAlwaysOn(library.EffectAttachment{Effect: 0x68594f53, PrimaryScale: 0x48cdbd43}) {
-		t.Fatal("function-gated attachment exported")
+		t.Fatal("function-gated attachment read as always on")
+	}
+}
+
+// TestLabelsHex: the object's labels as 8 hex (flag_spawn 590852e1, ctf_include 8396dcf2).
+func TestLabelsHex(t *testing.T) {
+	ctf := uint32(0x8396dcf2)
+	got := labelsHex([]int32{int32(ctf), 0x590852e1})
+	if len(got) != 2 || got[0] != "8396dcf2" || got[1] != "590852e1" {
+		t.Fatalf("labelsHex = %v", got)
+	}
+	if labelsHex(nil) != nil {
+		t.Fatal("no labels must be nil")
 	}
 }
 
