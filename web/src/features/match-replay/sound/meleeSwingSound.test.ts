@@ -35,6 +35,17 @@ describe('withMeleeSwings', () => {
     expect(withMeleeSwings(track, swing())).toEqual(track)
   })
 
+  it("plays the followed player's own swing (no place) from its first-person takes, everyone else's from the world ones", () => {
+    const lib = new Map([['4ff3937e', {
+      strike1: { durationMs: 1000, sounds: [{ atMs: 0, stems: ['w1'], gainDb: -5 }] },
+      firstPerson: { strike1: { durationMs: 1000, sounds: [{ atMs: 0, stems: ['p1'], gainDb: -16 }, { atMs: 667, stems: ['p2'], gainDb: -13 }] } },
+    }]]) as MeleeLibrary
+    const own = withMeleeSwings([{ ms: 100, stem: 'hinf_energy_sword' }], lib)
+    expect(own.map((e) => [e.ms, e.stem, e.gainDb])).toEqual([[100, 'p1', -16], [767, 'p2', -13]])
+    const other = withMeleeSwings([{ ms: 100, stem: 'hinf_energy_sword', at: { x: 1, y: 2 }, gainDb: -3 }], lib)
+    expect(other.map((e) => [e.stem, e.gainDb, e.at])).toEqual([['w1', -8, { x: 1, y: 2 }]])
+  })
+
   it('without a library at all, returns the track unchanged', () => {
     const track: ReplaySoundEvent[] = [{ ms: 0, stem: 'hinf_energy_sword' }]
     expect(withMeleeSwings(track, undefined)).toEqual(track)

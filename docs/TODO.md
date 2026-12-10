@@ -173,6 +173,12 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 - Footstep live scheduling (latency, seek, rate change in the page's sound player) not audited.
 - Step world-layer gates (manifest 27) read team_allegiance at its default 1 and Occlusion at 0: who
   sets team_allegiance per object is unknown (no exe akids name), and the viewer computes no occlusion.
+- First-person reload (fix/fp-reload-melee, reloads.json v12): the followed player's plain reload,
+  staged reload and sword/hammer swing play the first-person rig's clips from the player events;
+  not heard yet. Open: six weapons with a reload have no `reload_full`/`reload_empty` in their FP
+  rig and keep the 3P reload (0bf807fe, 1e180a74, 61ecbf82, 7ef26779, 851a37ac, 91e5dd74); the heat
+  weapons' vents still play the 3P world events for him; the swings' FP clips still exclude
+  8042fd3c and 42c713a2, which the rig posts for the player (8042fd3c -8 dB, player-only).
 
 ## After migration (owner's queue, in this order)
 

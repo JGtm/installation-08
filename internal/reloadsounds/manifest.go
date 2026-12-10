@@ -33,8 +33,10 @@ const ManifestName = "reloads.json"
 // the Energy Sword's and Gravity Hammer's swing (Melee), 8 every take's output bus id (bus), 9
 // every take's zone reverb send (reverbDb) when its chain uses the game-defined aux sends, 10 the
 // scope-in and scope-out sounds of every weapon's sight (Zoom, zoom.go), 11 every take's gainDb
-// includes the game's loudness normalization (normalizeDb).
-const ManifestVersion = 11
+// includes the game's loudness normalization (normalizeDb), 12 the first-person reload clips
+// (FirstPerson), the swings' first-person takes (MeleeFirstPerson), and Staged keeps every sound
+// its clips post.
+const ManifestVersion = 12
 
 // takeFile is the name of every take file a manifest lists: reload_<media id, 8 hex digits>.ogg.
 // A rebuild removes the ones its manifest no longer lists, and no other file.
@@ -56,6 +58,11 @@ type Manifest struct {
 	// stage, chamber_1: the Heatwave, Cindershot, Hydra) to the sounds its first-person reload clips
 	// post that no other clip of its graph posts, each from the sound's first-person event.
 	Staged map[string]Staged `json:"staged,omitempty"`
+	// FirstPerson maps a weapon whose first-person rig has a plain reload to its clips
+	// ("reload_full", "reload_empty"), every sound each posts from its first-person event, at the
+	// rig's frames (version 12): what the followed player hears in place of Weapons' third-person
+	// reload. A staged weapon has none (Staged is its first-person reload).
+	FirstPerson map[string]map[string]Reload `json:"firstPerson,omitempty"`
 	// Hits maps a weapon tag to the shooter's hit tick, kill confirm and headshot kill sounds its
 	// damage names (hits.go).
 	Hits map[string]Hits `json:"hits,omitempty"`
@@ -64,6 +71,9 @@ type Manifest struct {
 	// their frame offsets (version 7, melee.go). The generic hit and the shared armor foley are
 	// excluded there, never written here.
 	Melee map[string]map[string]Reload `json:"melee,omitempty"`
+	// MeleeFirstPerson is Melee from each sound's first-person event, for the swinging player
+	// himself (version 12).
+	MeleeFirstPerson map[string]map[string]Reload `json:"meleeFirstPerson,omitempty"`
 	// Zoom maps a weapon tag whose sight names zoom sounds to them, per zoom level (version 10,
 	// zoom.go).
 	Zoom map[string]Zoom `json:"zoom,omitempty"`
@@ -230,11 +240,13 @@ func removeStaleTakes(dir string, m *Manifest) (int, error) {
 			}
 		}
 	}
-	for _, strikes := range m.Melee {
-		for _, r := range strikes {
-			for _, s := range r.Sounds {
-				for _, t := range s.Takes {
-					keep[t.File] = true
+	for _, clips := range []map[string]map[string]Reload{m.Melee, m.MeleeFirstPerson, m.FirstPerson} {
+		for _, byName := range clips {
+			for _, r := range byName {
+				for _, s := range r.Sounds {
+					for _, t := range s.Takes {
+						keep[t.File] = true
+					}
 				}
 			}
 		}
