@@ -113,6 +113,10 @@ type Status struct {
 // StateFailed with Status.Err set to it.
 var ErrMapUnknown = hostserver.ErrMapUnknown
 
+// ErrGameNotFound is LibrariesStatus's Err, with State StateFailed, once PrepareLibraries ran
+// with a Config.GameRoot that is not a folder: no library can be built. Error names the folder.
+var ErrGameNotFound = hostserver.ErrGameNotFound
+
 // ErrAlreadyOpen is Open's error while another Host of this process is open.
 var ErrAlreadyOpen = errors.New("theater: a host is already open in this process")
 
@@ -208,7 +212,8 @@ func (h *Host) PrepareLibraries() { h.s.PrepareLibraries() }
 // LibrariesStatus is the state of the libraries' first build, as the states of Status: absent
 // until PrepareLibraries has queued them, building or queued while they build (Progress is the
 // mean of the libraries), failed with the error of one that failed, ready when each is built,
-// unavailable without a game.
+// unavailable without a game. A GameRoot that is not a folder reads failed with ErrGameNotFound
+// after PrepareLibraries.
 func (h *Host) LibrariesStatus() Status { return status(h.s.LibrariesStatus()) }
 
 // Close stops the build queue, giving a running build grace to stop, and lets another Host be

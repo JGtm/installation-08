@@ -33,6 +33,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
@@ -86,6 +87,9 @@ type Credentials struct {
 
 // ErrNoNetwork is the failure of a read of the Halo API when the host lent no HTTP client or no
 // credentials.
+// ErrGameNotFound is the failure of the libraries' preparation when Options.Game is not a folder.
+var ErrGameNotFound = errors.New("host: game install not found")
+
 var ErrNoNetwork = errors.New("host: no HTTP client or credentials for the Halo API")
 
 // Match is a match to register.
@@ -121,6 +125,8 @@ type Host struct {
 	closed  atomic.Bool
 	// unbind puts back the backfill clients open() replaced.
 	unbind func()
+	// gameMissing is set by PrepareLibraries when Options.Game is not a folder.
+	gameMissing atomic.Pointer[error]
 	// refused holds, by match id, the map-unknown refusal of the match's last Register.
 	refused sync.Map
 }
@@ -440,6 +446,10 @@ func (x *Host) PrepareLibraries() {
 		slog.Info("host: no game root, libraries not prepared")
 		return
 	}
+	if !weaponicons.GameRootFound(x.game) {
+		err := fmt.Errorf("%w: %s", ErrGameNotFound, x.game)
+		x.gameMissing.Store(&err)
+	}
 	root := x.h.root
 	runServeStartup(x.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, x.game, func() { x.h.startCoatingsSetup() })
 }
@@ -485,6 +495,9 @@ var libraryJobs = []string{
 // mean progress of the libraries. The coatings setup, which queues three of them when it ends,
 // reads as building while it runs.
 func (x *Host) LibrariesStatus() Status {
+	if p := x.gameMissing.Load(); p != nil {
+		return Status{State: StateFailed, Error: (*p).Error(), Err: *p}
+	}
 	snaps := make([]meshjobs.Snapshot, 0, len(libraryJobs))
 	for _, key := range libraryJobs {
 		if x.jobs != nil {
