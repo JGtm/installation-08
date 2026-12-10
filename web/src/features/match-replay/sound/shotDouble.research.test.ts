@@ -78,6 +78,17 @@ describe.skipIf(!DOC || !MANIFEST)('doubled shot posts on a real film', () => {
       const g = (gaps.get(key) ?? []).sort((a, b) => a - b)
       process.stderr.write(`records ${key}: group sizes ${[...hist].sort((a, b) => a[0] - b[0]).map(([n, c]) => `${n}x${c}`).join(' ')}; in-group gaps ms ${g.length ? `${g[0].toFixed(0)}..${g[g.length - 1].toFixed(0)} median ${g[Math.floor(g.length / 2)].toFixed(0)}` : '-'}\n`)
     }
+    // IT3D_SHOT_DUMP=<ms>: every weapon post within 100 ms of that moment, as it will play.
+    const dumpAt = Number(process.env.IT3D_SHOT_DUMP ?? NaN)
+    if (Number.isFinite(dumpAt)) {
+      for (const e of shotPosts) {
+        if (Math.abs(e.ms - dumpAt) > 100) continue
+        const s = e.__shot !== undefined ? doc.shots[e.__shot] : undefined
+        process.stderr.write(
+          `post ${e.ms.toFixed(0)} ${e.__path}#${e.__shot ?? ''} ${s ? nameOf(slotXuid.get(s.slot)) : ''} stem=${e.stem} takes=${(e.variants ?? [e.stem]).length} gain=${e.gainDb?.toFixed(1)} bus=${e.bus ?? ''} own=${!e.at} stai=${e.stai?.join(',') ?? ''} cut=${e.cutMs ?? ''}\n`,
+        )
+      }
+    }
     const takes = (e: ReplaySoundEvent) => new Set(e.variants ?? [e.stem])
     const pairs: string[] = []
     const counts = new Map<string, number>()
