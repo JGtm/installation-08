@@ -201,12 +201,14 @@ export interface Replay3DViewProps {
   players?: PlayerFilter3d
   /** False hides the scene's own corner minimap (the host draws its own 2D view); true by default. */
   minimap?: boolean
+  /** False hides the scene's own kill feed (the host draws its own); true by default. */
+  killFeed?: boolean
   /** True marks the players who carry a power weapon or a power-up (`carriers3d`); false by default. */
   carriers?: boolean
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, carriers = false,
+  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -900,7 +902,7 @@ export const Replay3DView = memo(function Replay3DView({
       >
         <div ref={hostRef} className="absolute inset-0" onClick={surface.onClick} />
         {/* How much of the HUD each view draws: `hudLevelOf` (first person all, third person no aim, free view score and feed, 2D score). */}
-        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={hudKills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} followedShown={xuidShown(players, pov)} />}
+        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={hudKills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} followedShown={xuidShown(players, pov)} killFeed={killFeed} />}
         {surface.probe && (
           <button
             type="button"
