@@ -59,7 +59,10 @@ const ManifestName = "footsteps.json"
 // 24: every falloff's game aux send curve (gameAux) and a non-dB scaling (volumeScaling,
 // gameAuxScaling); a scaling-0 dry curve is no longer dropped (soundtags.FalloffOf).
 // 25: every take's positioning (Take.Pos, Manifest.Positionings: 3D spatialization, panner, 2D pan).
-const ManifestVersion = 25
+// 26: the steps' and landings' first-person events (FeetFirstPerson walk/run/sprint/shuffle/land/
+// landhard, MovementFirstPerson land/landhard/jumpup), which the followed player hears instead of
+// the world's three layers.
+const ManifestVersion = 26
 
 // rtpcNames labels the RTPC ids a first-person layer is known to carry (FNV-1 of the name).
 var rtpcNames = map[uint32]string{wwise.NameID("weapon_clipcount"): "weapon_clipcount"}

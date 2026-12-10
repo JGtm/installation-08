@@ -100,8 +100,9 @@ const LAND_HARD = 1.8
 
 // -- THE LEVEL OF A TAKE WITHOUT ITS OWN (a manifest older than version 3, which did not carry the
 //    game's authored volumes). A placement choice, not a measurement. Version 3 takes play at the
-//    volume the game's mix hierarchy authors for them (walk -29 dB, run -11 and -20 dB, sprint
-//    -9.5 and -14 dB, slides -7 dB). --
+//    volume the game's mix hierarchy authors for them, loudness normalization included (version
+//    23): the default run's three world layers near -12.6, -6 and -3.6 dB, its one first-person
+//    layer near -15.7 dB, each plus the -5 dB bus path. --
 export const FOOTSTEP_GAIN_DB = -3
 
 /**
@@ -252,8 +253,9 @@ export function footstepTimedEvents(input: FootstepInput): FootstepTimedEvent[] 
 
 /**
  * firstPersonEntryFor — the first-person entry of a timed event (the followed player's own, as
- * `shotsFirstPerson` is for his shots): the slide scrape and slide_into so far; `undefined` where
- * the manifest has none, and the third-person entry plays instead.
+ * `shotsFirstPerson` is for his shots): the sound tag's player event, the steps and landings
+ * (manifest version 26) and the slide scrape and slide_into; `undefined` where the manifest has
+ * none, and the third-person entry plays instead.
  */
 function firstPersonEntryFor(manifest: FootstepManifest, surface: string, kind: FootstepTimedEvent['kind'], action: string): FootstepEntry | undefined {
   switch (kind) {

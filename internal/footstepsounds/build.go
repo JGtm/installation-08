@@ -159,9 +159,16 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 // the followed player: the slide's scrape (each surface's slide tag, event "SFX Player Event Name",
 // 1cbdecf2 on the default surface), its slide_into (e4d8c41c), and the grenade throw's four armor
 // foley sounds (version 21: each tag's "SFX Player Event Name" is authored 8 to 24 dB under its
-// world event, `libtool sound 272a6f97`: f0b +16 dB at the node against -8 dB). Others keep their
-// third-person takes for now; adding an action here is all a later one needs.
+// world event, `libtool sound 272a6f97`: f0b +16 dB at the node against -8 dB), and (version 26)
+// the steps and landings. A step tag's player event is its own sound, not a quieter copy: the
+// default run `a25b3e34` has 3P event 2ae5030d (three layers, 13ffa253 10 takes chain -20 dB,
+// 31f5c330 and 283ac05e 30 takes each chain -11 dB, bus -5 dB) and 1P event 57e1965e (bank
+// 683589c4, ONE layer 19a28648, 11 other takes, chain -23 dB, normalized +3.9 to +10.7 dB, bus
+// -5 dB; `libtool sound a25b3e34 -tree`, `sound -who-plays -props 19a28648`), so the followed
+// player's run step is one take near -21 dB where the three world layers summed near -6 dB.
+// Only actions whose tag has a player event get an entry; the others keep their third-person takes.
 var firstPersonActions = map[string]bool{slide: true, slideInto: true,
+	walk: true, run: true, sprint: true, shuffle: true, land: true, landhard: true, jumpUp: true,
 	throwFoley0A: true, throwFoley0B: true, throwFoley3: true, throwFoley18: true}
 
 // firstPersonMovement reads the first-person events of firstPersonActions into

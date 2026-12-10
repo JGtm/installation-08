@@ -7,6 +7,16 @@ import (
 	"testing"
 )
 
+func TestStepsAndLandingsReadTheirPlayerEvent(t *testing.T) {
+	// The followed player hears a step tag's "SFX Player Event Name" (run a25b3e34: 57e1965e, one
+	// layer), not its world event's three layers.
+	for _, action := range []string{walk, run, sprint, shuffle, slide, land, landhard, slideInto, jumpUp} {
+		if !firstPersonActions[action] {
+			t.Errorf("%s does not read its first-person event", action)
+		}
+	}
+}
+
 func TestTheTableListsEverySpartanFootAndMovementSound(t *testing.T) {
 	// 15 surfaces x 7 actions minus the two the game has not (grasstall and rock slides).
 	if got := len(feetIDs); got != 15 {

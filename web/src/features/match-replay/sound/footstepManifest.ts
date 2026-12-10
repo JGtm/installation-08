@@ -130,8 +130,8 @@ export interface FootstepManifest {
   movement: Readonly<Record<string, FootstepEntry>>
   /**
    * `feet` and `movement` as the camera's own player hears them: the sound tag's first-person
-   * event, heard in 2D (no falloff), keyed the same way. Only the slide has them so far (each
-   * surface's slide scrape, and slide_into); an absent entry plays the third-person one (version 13).
+   * event, heard in 2D (no falloff), keyed the same way: the slide scrape and slide_into (version
+   * 13), the steps and landings (version 26); an absent entry plays the third-person one.
    */
   feetFirstPerson?: Readonly<Record<string, Readonly<Partial<Record<string, FootstepEntry>>>>>
   movementFirstPerson?: Readonly<Record<string, FootstepEntry>>

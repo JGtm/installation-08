@@ -348,6 +348,22 @@ describe('footstepReplayEvents — the take and the place', () => {
     expect(other.every((e) => e.at !== undefined)).toBe(true)
   })
 
+  it("the followed player's own run step plays its one first-person layer, never the world's three", () => {
+    // The game's run tag a25b3e34: 3P event 2ae5030d has three layers, 1P event 57e1965e has one.
+    const take = (file: string, media: number, gainDb: number) => ({ file, media, durationMs: 1, gainDb, busDb: -5 })
+    const manifest: FootstepManifest = {
+      version: 26,
+      feet: { default: { run: { takes: [take('foot_a.ogg', 1, -12.6), take('foot_b.ogg', 2, -6), take('foot_c.ogg', 3, -3.6)], layers: [[0], [1], [2]] } } },
+      movement: {},
+      feetFirstPerson: { default: { run: { takes: [take('foot_p.ogg', 4, -15.7)], layers: [[0]] } } },
+    }
+    const timed: FootstepTimedEvent[] = [{ timeMs: 500, kind: 'step', action: 'run', xuid: 'P', position: { x: 0, y: 0, z: 0 } }]
+    const own = footstepReplayEvents(manifest, 'default', timed, 'P')
+    expect(own.map((e) => [e.stem, e.at])).toEqual([['foot_p', undefined]])
+    const other = footstepReplayEvents(manifest, 'default', timed, 'Q')
+    expect(other.map((e) => e.stem)).toEqual(['foot_a', 'foot_b', 'foot_c'])
+  })
+
   it('with nobody followed, every step is placed', () => {
     const timed = footstepTimedEvents(horizontal(1, 120))
     const events = footstepReplayEvents(MANIFEST, 'default', timed, null)
