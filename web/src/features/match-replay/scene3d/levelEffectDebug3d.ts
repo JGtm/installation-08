@@ -68,6 +68,8 @@ export interface LevelMeshFacts {
   renderOrder: number
   /** Instances drawn (an InstancedMesh's `count`, the last frame's); null for a plain mesh. */
   count: number | null
+  /** The drawn geometry's own bounds (mesh file axes turned back to Halo: x, -z, y), [min, max]: which axis a mesh particle is long on. */
+  bounds: [V3, V3] | null
 }
 
 export interface LevelSystemDebug {
@@ -128,7 +130,13 @@ export function materialFacts(m: THREE.Material): LevelMaterialFacts {
 /** meshFacts: the mesh's draw flags as plain values. */
 export function meshFacts(mesh: THREE.Mesh): LevelMeshFacts {
   const count = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : null
-  return { name: mesh.name, visible: mesh.visible, frustumCulled: mesh.frustumCulled, renderOrder: mesh.renderOrder, count }
+  const g = mesh.geometry
+  // Once per geometry (three.js keeps it); a particle mesh is small.
+  if (g && !g.boundingBox && g.getAttribute('position')) g.computeBoundingBox()
+  const b = g?.boundingBox ?? null
+  // Halo y is -GLB z, so the GLB max z gives the Halo min y.
+  const bounds: [V3, V3] | null = b ? [haloOf(b.min.x, b.min.y, b.max.z), haloOf(b.max.x, b.max.y, b.min.z)] : null
+  return { name: mesh.name, visible: mesh.visible, frustumCulled: mesh.frustumCulled, renderOrder: mesh.renderOrder, count, bounds }
 }
 
 /**
