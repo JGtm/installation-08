@@ -28,10 +28,15 @@ func forgeWeapon(tag []byte) uint32 {
 	return found
 }
 
-func openForgeWeapons() (*himap.ModuleIndex, error) {
-	root, err := himap.DeployRoot()
-	if err != nil {
-		return nil, err
+// openForgeWeapons opens the Forge object definitions of the game folder the host chose (game);
+// empty detects the installed game.
+func openForgeWeapons(game string) (*himap.ModuleIndex, error) {
+	root := game
+	if root == "" {
+		var err error
+		if root, err = himap.DeployRoot(); err != nil {
+			return nil, err
+		}
 	}
 	paths := []string{filepath.Join(root, "any", "globals", "forge", "forge_objects-rtx-new.module")}
 	pc := filepath.Join(root, "pc", "globals", "forge", "forge_objects-rtx-new.module")
