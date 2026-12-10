@@ -769,20 +769,55 @@ export interface HudGrenade {
   rank: number
   name: string
   count: number
+  /**
+   * The slot markers under the grenade box (`GRENADE_MARKER`): one per grenade type carried, in
+   * rank order, the shown type's marker `selected` (bright), the others dim.
+   */
+  markers: GrenadeMarker[]
 }
+
+/** One slot marker under the grenade box. */
+export interface GrenadeMarker { rank: number; selected: boolean }
+
+/**
+ * grenadeMarkersFrom: the slot markers for the counters `counts` with `shown` the rank the box
+ * draws. INFERRED: the marker list's item source (bd9fbb75 #3cae036e @d2ecc0, `prop_item_source`
+ * from the slot's #c29ca41e, at most 4 items, one per grenade type) lists the types carried; the
+ * game's frames show one marker with frags alone and two once plasmas are picked up. The item's
+ * selected state (#68fcfe62) is read as the type the box shows (from the film's selector `gs`,
+ * else `grenadeHudFrom`'s choice when the selection is indeterminate).
+ */
+export function grenadeMarkersFrom(counts: readonly number[], shown: number): GrenadeMarker[] {
+  const out: GrenadeMarker[] = []
+  counts.forEach((c, rank) => { if (c > 0) out.push({ rank, selected: rank === shown }) })
+  return out
+}
+
+/**
+ * The grenade slot markers' look, in the slot's own Res4k units (before the slot's 0.9), CONFIRMED
+ * from bd9fbb75 (`libtool cui 26dfe4da`): the list @d2ecc0 sits at the bottom of the slot's
+ * content (v-align 1, height 5, `prop_margin_bottom` -15), centered under the 150 x 94 box; each
+ * item @badfb6 is 30 x 5 with a 30 x 4 white rounded bar #83a45267 (roundness 2, stroke 2) at its
+ * top over a black outline #6e2476d8 (stroke 6, opacity 0.55, no fill). The item's selected state
+ * @ab15a3 takes the bar to opacity 1.5, tint white; the other state @7b86fd to opacity 0.5, tint
+ * 0.631 grey (333 ms). The slot's tint (#835c0245 hud_wires) multiplies both. `top` is the bar's
+ * top below the box's bottom edge (94 + 15 - 5 - 94 = 10). INFERRED: the items' pitch (the list's
+ * spacing is not read; taken as the item width, no gutter) and the outline drawn outside the bar.
+ */
+export const GRENADE_MARKER = { width: 30, height: 4, pitch: 30, top: 10, outline: 3, outlineOpacity: 0.55, selected: { opacity: 1, tint: 1 }, other: { opacity: 0.5, tint: 0.631 } } as const
 
 /** grenadeHudFrom: the one grenade box the game draws, from the box's counters and selector
  * (`selectedGrenadeFrom`). */
 export function grenadeHudFrom(box: GrenadeBox | null, labels: CatalogLabel[] | undefined, locale: ReplayLocale): HudGrenade {
   const generic = REPLAY_TEXT[locale].soundCategory.grenade
-  if (!box) return { rank: 0, name: catalogText(labels?.[0], locale) ?? generic, count: 0 }
+  if (!box) return { rank: 0, name: catalogText(labels?.[0], locale) ?? generic, count: 0, markers: [] }
   const sel = selectedGrenadeFrom(box.g, box.gs)
   if (sel === 'indeterminate') {
     const rank = (box.g[0] ?? 0) > 0 ? 0 : box.g.findIndex((c) => c > 0)
-    return { rank, name: catalogText(labels?.[rank], locale) ?? `rank ${rank}`, count: box.g[rank] }
+    return { rank, name: catalogText(labels?.[rank], locale) ?? `rank ${rank}`, count: box.g[rank], markers: grenadeMarkersFrom(box.g, rank) }
   }
   const rank = sel ? sel.rank : 0
-  return { rank, name: catalogText(labels?.[rank], locale) ?? (sel ? `rank ${rank}` : generic), count: sel ? box.g[rank] : box.g[0] ?? 0 }
+  return { rank, name: catalogText(labels?.[rank], locale) ?? (sel ? `rank ${rank}` : generic), count: sel ? box.g[rank] : box.g[0] ?? 0, markers: grenadeMarkersFrom(box.g, rank) }
 }
 
 /** Life window of an elimination of the followed player in the 3D HUD popup, in seconds. */

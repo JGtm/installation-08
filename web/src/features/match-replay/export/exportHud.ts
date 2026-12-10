@@ -11,7 +11,7 @@ import { paintWarpedCpu } from '../ui/hudWarpPaint'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { ReplayLocale } from '../i18n/i18n'
 import { paintMedalFeed } from './exportMedalFeed'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx } from '../model/hud3d_logic'
+import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { glyphFillUrl } from '../model/glyphFill'
 import { FEED_PLATE_GRAY_LINEAR, feedPlateAlpha, feedPlateShown } from '../model/feedBackground'
@@ -468,9 +468,29 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       // slot stays empty (no icon, no 0). It overlaps the equipment slot by the abilities row's
       // gutter (-20 units, `HUD_CORNER.slotGutter`), as the live HUD's row does.
       const grenadeLabel = doc.grenadeLabels?.[ath.grenade.rank]
+      const grenadeRight = left - size * HUD_CORNER.slotGutter
       left = ath.grenade.count > 0
-        ? box(left - size * HUD_CORNER.slotGutter, slotY, ath.grenade.name, grenadeLabel?.img, !!grenadeLabel?.tinted, ath.grenade.count, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
-        : box(left - size * HUD_CORNER.slotGutter, slotY, '', undefined, false, null, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
+        ? box(grenadeRight, slotY, ath.grenade.name, grenadeLabel?.img, !!grenadeLabel?.tinted, ath.grenade.count, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
+        : box(grenadeRight, slotY, '', undefined, false, null, 1, HUD_CORNER.grenadeSlotWidth, HUD_CORNER.grenadeIcon)
+      // The slot markers under the grenade box (`GRENADE_MARKER`), as the live HUD's
+      // `GrenadeMarkers3d`: one bar per type carried, the shown type's bright, over a dark outline.
+      const markers = ath.grenade.markers ?? []
+      if (markers.length > 0) {
+        const m = GRENADE_MARKER, k = ABILITY_SLOT.scale, em = (u: number) => size * cornerEm(u * k)
+        const mw = em(m.width), mh = em(m.height), pitch = em(m.pitch), o = em(m.outline)
+        const top = slotY + slotHeight / 2 + em(m.top), x0 = (left + grenadeRight) / 2 - (pitch * markers.length) / 2
+        ctx.save(); ctx.shadowColor = 'transparent'
+        markers.forEach((mk, i) => {
+          const x = x0 + i * pitch + (pitch - mw) / 2
+          ctx.globalAlpha = m.outlineOpacity; ctx.strokeStyle = '#000'; ctx.lineWidth = o
+          ctx.beginPath(); ctx.roundRect(x - o / 2, top - o / 2, mw + o, mh + o, mh / 2 + o / 2); ctx.stroke()
+          const look = mk.selected ? m.selected : m.other
+          ctx.globalAlpha = look.opacity; ctx.fillStyle = weaponInk; ctx.filter = look.tint < 1 ? `brightness(${look.tint})` : 'none'
+          ctx.beginPath(); ctx.roundRect(x, top, mw, mh, mh / 2); ctx.fill()
+          ctx.filter = 'none'
+        })
+        ctx.restore()
+      }
       // Each slot's frame is its screen's (#a41cfe10), drawn with its backdrop in `box`.
       // The away weapon: dimmed, its solid silhouette (the game's away slot draws the filled shape,
       // not the in-hand icon's line art: Halopedia HINF-OSHUD.png and HINF-LaunchSiteMangler.png),

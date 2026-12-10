@@ -8,7 +8,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { catalogText } from '../i18n/catalogLabel'
 import type { ReplayKill } from '../model/killFeedLogic'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx } from '../model/hud3d_logic'
+import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER, type GrenadeMarker } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { glyphFillUrl } from '../model/glyphFill'
 import { magsForWeapon } from '../model/scopeLogic'
@@ -395,7 +395,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
         <div ref={slotsRef} style={SLOTS_STYLE}>
           {/* The grenade slot. No grenade carried, the slot stays empty: the game writes no 0 and
               draws no icon. */}
-          <span data-hud-grenade={ath.grenade.count > 0 ? ath.grenade.rank : 'none'} style={{ ...SLOT_STYLE, minWidth: `${HUD_CORNER.grenadeSlotWidth}em`, marginRight: `${HUD_CORNER.slotGutter}em` }}>{ath.grenade.count > 0 && <>{grenadeLabel?.img ? <SlotGlyph url={grenadeLabel.img} tinted={grenadeLabel.tinted} label={ath.grenade.name} size={HUD_CORNER.grenadeIcon} /> : <span style={NAME_STYLE}>{ath.grenade.name}</span>}<span style={COUNT_STYLE}>{ath.grenade.count}</span></>}</span>
+          <span data-hud-grenade={ath.grenade.count > 0 ? ath.grenade.rank : 'none'} style={{ ...SLOT_STYLE, position: 'relative', minWidth: `${HUD_CORNER.grenadeSlotWidth}em`, marginRight: `${HUD_CORNER.slotGutter}em` }}>{ath.grenade.count > 0 && <>{grenadeLabel?.img ? <SlotGlyph url={grenadeLabel.img} tinted={grenadeLabel.tinted} label={ath.grenade.name} size={HUD_CORNER.grenadeIcon} /> : <span style={NAME_STYLE}>{ath.grenade.name}</span>}<span style={COUNT_STYLE}>{ath.grenade.count}</span></>}<GrenadeMarkers3d markers={ath.grenade.markers ?? []} /></span>
           {ath.equipment
             ? <EquipmentHud3d doc={doc} rank={ath.equipment.rank} uses={ath.equipment.uses} locale={locale} />
             : <span aria-hidden="true" data-hud-equipment="none" style={{ ...SLOT_STYLE, width: `${HUD_CORNER.equipmentSlotWidth}em` }} />}
@@ -468,6 +468,26 @@ function useIconPx(url: string | null): IconPx | null {
   return px && px.url === url ? px.size : null
 }
 
+/**
+ * The grenade slot markers (`GRENADE_MARKER`, bd9fbb75's marker list): one bar per grenade type
+ * carried, centered under the slot's box, the shown type's bright and the others dim, each over its
+ * dark outline, in the slot's ink. Sizes are the slot's units at its 0.9 scale, in corner ems.
+ */
+function GrenadeMarkers3d({ markers }: { markers: readonly GrenadeMarker[] }) {
+  if (markers.length === 0) return null
+  const m = GRENADE_MARKER, k = ABILITY_SLOT.scale
+  const w = cornerEm(m.width * k), h = cornerEm(m.height * k), pitch = cornerEm(m.pitch * k), o = cornerEm(m.outline * k)
+  return <span aria-hidden="true" data-hud-grenade-markers={markers.length} style={{ position: 'absolute', top: `calc(100% + ${cornerEm(m.top * k)}em)`, left: '50%', width: `${pitch * markers.length}em`, height: `${h}em`, transform: 'translateX(-50%)', pointerEvents: 'none' }}>
+    {markers.map((mk, i) => {
+      const look = mk.selected ? m.selected : m.other
+      const left = i * pitch + (pitch - w) / 2
+      return <span key={mk.rank}>
+        <span style={{ position: 'absolute', left: `${left - o}em`, top: `${-o}em`, width: `${w + 2 * o}em`, height: `${h + 2 * o}em`, boxSizing: 'border-box', border: `${o}em solid #000`, borderRadius: `${o + h / 2}em`, opacity: m.outlineOpacity }} />
+        <span style={{ position: 'absolute', left: `${left}em`, top: 0, width: `${w}em`, height: `${h}em`, borderRadius: `${h / 2}em`, background: 'currentColor', filter: look.tint < 1 ? `brightness(${look.tint})` : undefined, opacity: look.opacity }} />
+      </span>
+    })}
+  </span>
+}
 /**
  * A grenade or equipment glyph in its slot: its body (`glyphFill`, the inside of its outline) in the
  * ink at `HUD_CORNER.slotIconFill`, under the glyph, both in one box of `size` ems. Until the body
