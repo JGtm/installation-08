@@ -15,7 +15,10 @@
  * Model space, glTF axes of the weapon GLB (up = +Y). Pure functions; `flagBanner3d` builds the meshes.
  */
 
+import * as THREE from 'three'
+import { emitterFrame, emitterTurn } from './levelEffects3d'
 import { bannerDrawsSystem } from './objectiveEffects3dModel'
+import type { IdleSystem } from './weaponIdleEffects3dModel'
 
 export type Vec3 = readonly [number, number, number]
 
@@ -54,11 +57,56 @@ export function parseBanners(doc: unknown): BannerTable | null {
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     const b = value as { marker?: unknown; cloth?: unknown; emblem?: unknown } | null
     const marker = bannerSystemMarker(idle, key) ?? vec3(b?.marker)
-    const cloth = layerOf(b?.cloth)
+    const frame = bannerSystemFrame(idle, key)
+    const cloth = turnLayer(layerOf(b?.cloth), frame)
     if (!marker || !cloth || cloth.files.length !== 1) continue
-    out[key] = { marker, cloth, emblem: layerOf(b?.emblem) }
+    out[key] = { marker, cloth, emblem: turnLayer(layerOf(b?.emblem), frame) }
   }
   return out
+}
+
+/**
+ * bannerSystemFrame — the rotation of the cloth system's emitter frame in the model (GLB axes): its
+ * location marker's rotation times the emitter's own turn (`emitterTurn`, the relative yaw), the
+ * chain the particle pools draw every other flag system with (`weaponIdleEffects3d`, `emitterFrame`).
+ * The server's `across` (Halo +Y) and `offset` are in that frame: style 10's quad side is the
+ * emitter's Y (particleDraw3d `localFacingOf`), and the emblem's offset (0.175 along Halo +Y) puts it
+ * at the cloth's middle only on that axis (INFERRED: the emblem system shares the cloth's frame).
+ * On the flag (weap 2a392328): marker 6bcc95e3 (0, 1, 0, 0) times yaw -pi/2 is +90 degrees about up,
+ * which carries the across from GLB -Z to -X. null when the index lacks the system or its rotation.
+ */
+export function bannerSystemFrame(idle: unknown, key: string): THREE.Quaternion | null {
+  const effects = (idle as Record<string, unknown> | null | undefined)?.[key]
+  if (!Array.isArray(effects)) return null
+  for (const e of effects as { systems?: unknown; markerRotations?: Record<string, unknown> }[]) {
+    if (!Array.isArray(e?.systems)) continue
+    for (const s of e.systems as IdleSystem[]) {
+      if (typeof s?.particle !== 'string' || typeof s.location !== 'string' || !bannerDrawsSystem(key, s.particle)) continue
+      const rots = e.markerRotations?.[s.location]
+      const r = Array.isArray(rots) ? rots[0] : null
+      if (!Array.isArray(r) || r.length !== 4 || !r.every((x) => typeof x === 'number')) return null
+      const q = new THREE.Quaternion(r[0], r[1], r[2], r[3]).normalize()
+      const turn = s.emitter ? emitterTurn(s) : null
+      if (!turn) return q
+      const m = emitterFrame(new THREE.Matrix4().makeRotationFromQuaternion(q), turn, new THREE.Matrix4())
+      return new THREE.Quaternion().setFromRotationMatrix(m)
+    }
+  }
+  return null
+}
+
+/** turnLayer — a layer with its across and offset carried from the emitter frame into the model by `q`. */
+export function turnLayer(layer: BannerLayer | null, q: THREE.Quaternion | null): BannerLayer | null {
+  if (!layer || !q) return layer
+  const turn = (v: Vec3): Vec3 => {
+    const t = new THREE.Vector3(...v).applyQuaternion(q)
+    return [round6(t.x), round6(t.y), round6(t.z)]
+  }
+  return { ...layer, across: turn(layer.across), offset: turn(layer.offset) }
+}
+
+function round6(v: number): number {
+  return Math.round(v * 1e6) / 1e6 + 0
 }
 
 /**

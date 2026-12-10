@@ -1012,9 +1012,18 @@ export function modeOf(s: IdleSystem): Pool['mode'] | null {
  * emitter's local X/Z plane after the phi. The Energy Sword's plasma 85a397f3 takes it too.
  */
 export function localFacingOf(s: IdleSystem, styleTenYZ: boolean): 3 | 4 | 5 {
-  if (noMeshStyleTenQuad(s)) return 4
-  if (styleTenYZ) return 5
-  return spriteStyleTenQuad(s) ? 4 : 3
+  // 2026-12-10 (flag yaw): every style-10 quad, on the mesh or the sprite program, takes the
+  // emitter's Y (side) and Z (up), uFacing 5. The style-10 branch of both programs loads
+  // emitterToWorldMatrix registers 1 and 2 only, a column_major float3x4, so the emitter's local Y
+  // and Z (CONFIRMED, infinite-library style10-basis-reconcile.md section 1; sprite c8113ced lines
+  // 1064-1076). The X/Z reading above (uFacing 4) was fitted to the banner's haloAcross, which drew
+  // the flag's whole yawed group 90 degrees about the pole from the bracket. The relative yaw
+  // composes as before (marker x turn, both about the marker's up, so the order cannot matter for
+  // the flag). INFERRED for the mesh program's no-mesh quad: its bound quad lies in local x/y, as
+  // the sprite program's corner does, which is what keeps the flag's yawed sprite glow 4864c20f on
+  // the yawed cloth. uFacing 4 stays in the shader for older callers.
+  if (noMeshStyleTenQuad(s) || spriteStyleTenQuad(s)) return 5
+  return styleTenYZ ? 5 : 3
 }
 
 /**
