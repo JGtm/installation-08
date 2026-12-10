@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// hindsight.mjs: the `npx halo-hindsight` launcher. It holds no binary. On first run it
+// hindsight.mjs: the `npx hindsight-app` launcher. It holds no binary. On first run it
 // downloads hindsight.exe from the latest GitHub release of llampwall/hindsight, checks its
 // SHA-256 against the digest GitHub publishes for the asset, and starts it. Later runs start
 // the exe already installed: the app updates itself in place, so the launcher never downloads
@@ -19,9 +19,9 @@ import { fileURLToPath } from 'node:url';
 const REPO = 'llampwall/hindsight';
 const ASSET = 'hindsight.exe';
 const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
-const USER_AGENT = 'halo-hindsight-launcher';
+const USER_AGENT = 'hindsight-app-launcher';
 
-const HELP = `Usage: npx halo-hindsight [options]
+const HELP = `Usage: npx hindsight-app [options]
 
 Starts Hindsight. The first run downloads hindsight.exe from the latest release of
 github.com/${REPO}, checks its SHA-256 and installs it for this user; later runs start
@@ -157,7 +157,7 @@ async function install(dir, exe) {
 function launch(exe, dir) {
   const child = spawn(exe, [], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: false });
   child.on('error', (err) => {
-    console.error(`halo-hindsight: could not start ${exe}: ${err.message}`);
+    console.error(`hindsight-app: could not start ${exe}: ${err.message}`);
     process.exitCode = 1;
   });
   child.unref();
@@ -168,7 +168,7 @@ async function main(argv) {
   const known = new Set(['--no-launch', '--reinstall', '--version', '--help', '-h', '-v']);
   const unknown = argv.filter((a) => !known.has(a));
   if (unknown.length) {
-    console.error(`halo-hindsight: unknown option ${unknown[0]}\n\n${HELP}`);
+    console.error(`hindsight-app: unknown option ${unknown[0]}\n\n${HELP}`);
     return 2;
   }
   if (argv.includes('--help') || argv.includes('-h')) {
@@ -203,7 +203,7 @@ main(process.argv.slice(2)).then(
     if (code) process.exitCode = code;
   },
   (err) => {
-    console.error(`halo-hindsight: ${err.message}`);
+    console.error(`hindsight-app: ${err.message}`);
     process.exitCode = 1;
   },
 );

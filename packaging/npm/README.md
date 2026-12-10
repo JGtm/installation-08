@@ -1,9 +1,9 @@
-# halo-hindsight
+# hindsight-app
 
 Starts [Hindsight](https://github.com/llampwall/hindsight) from a terminal:
 
 ```
-npx halo-hindsight
+npx hindsight-app
 ```
 
 Hindsight runs on Windows x64 only. The package holds no program of its own. On the first run
