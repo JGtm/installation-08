@@ -100,6 +100,7 @@ import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './play
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
+import { xuidHighlighted, xuidShown } from './playerVisibility3d'
 import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
 import type { EventShot } from './cameraScriptStore'
@@ -3283,10 +3284,19 @@ export class ReplayScene3d implements Replay3DExportSource {
     const holds = this.currentHolds() // the holds active at the current script time (empty when not scripted)
     const sMs = holds.size > 0 ? this.cameraPlacement.scriptTime() : 0
     let index = 0
+    const players = this.action?.players()
     for (const p of tracks.players) {
       const a = this.avatars.get(p.xuid)
       index++
       if (!a) continue
+      if (!xuidShown(players, p.xuid)) {
+        // The host hides this player (solo, hide): no body, tag, outline, marker or weapon of their own.
+        a.group.visible = false
+        a.tag.visible = false
+        a.tagOpacity = 0
+        continue
+      }
+      const highlighted = xuidHighlighted(players, p.xuid)
       const s = tracks.sample(p.xuid, f)
       const rider = this.action?.riderAt(p.xuid, f) ?? null // aboard, the biped stops replicating: it follows its vehicle
       const firstPerson = !rider && p.xuid === this.povXuid && this.mode === 'fp' && this.view === '3d'
@@ -3349,7 +3359,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
         showBodyFx(a, fx)
         this.showCarried(p.xuid, a, held.slot, atFrame, firstPerson, fx?.equip.camo ?? 0)
-        if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
+        if (fx && !firstPerson) this.post.outline.add(a.group, fx, highlighted) // team outline: every visible player, self excepted in first person
         a.group.visible = true
         a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key
         this.markTeam(a, p.xuid, firstPerson, this.action?.engaged(held.slot, atFrame) ? 'engaged' : 'none')
@@ -3417,7 +3427,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       showBodyFx(a, fx)
       this.showCarried(p.xuid, a, s?.slot ?? null, f, firstPerson, fx?.equip.camo ?? 0)
       if (drawRecorder.on && s) this.recordBodyDraws(s.slot, f, held && (weaponModel || rigVisible) ? held.key : null, fx, firstPerson)
-      if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
+      if (fx && !firstPerson) this.post.outline.add(a.group, fx, highlighted) // team outline: every visible player, self excepted in first person
       if (firstPerson) this.inView = held?.key ? { key: held.key, name: held.name, rig: rigVisible } : null
       a.group.visible = !(firstPerson && rider) // aboard in first person: no weapon shown
       a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key

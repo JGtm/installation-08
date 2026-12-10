@@ -38,6 +38,7 @@ import type { NavMark3d, NavMarkPart } from './navMarks3d'
 import { navpointScaleAt } from './objectiveNavpoints3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, navpointDistanceText } from './padNavpointMarkers3d'
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
+import { xuidShownIn } from './playerVisibility3d'
 import { toThree } from './tracks3d'
 
 /** The served folder of the HUD set (sprites, the presentation file), under the server base. */
@@ -194,7 +195,8 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     if (!styles) return
     const ms = frameToMs(frame, this.ctx.doc)
     const seen = seenPings(this.pings, this.ctx.inputs().allegiance.ofXuid)
-    const active = activePingMarkers(seen, ms)
+    // A ping is its pinger's: it follows the host's lists with them.
+    const active = activePingMarkers(seen, ms).filter((a) => xuidShownIn(this.ctx, a.ping.xuid))
     state.seen = seen.length
     state.active = active.length
     const live = new Set<ReplayPingEvent>()
