@@ -424,7 +424,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
         const side = mark.team === null ? null : inputs.allegiance.ofTeam(mark.team)
         const holds = side !== null && marks.some((o) => o !== mark && o.kind === 'flag' && o.carrier !== null && ofXuid(o.carrier) === side)
         this.setLabel(m, flagLabelFor(mark.flagState, own, holds))
-        const progress = mark.flagState === 'dropped' ? flagReturnFraction(mark.returnProgress ?? null, mark.spanT0 ?? null, frame, this.ctx.doc.frameIntervalMs) : null
+        const progress = mark.flagState === 'dropped' ? flagReturnFraction(mark.returnProgress ?? null, mark.spanT0 ?? null, frame, this.ctx.doc.frameIntervalMs ?? 0) : null
         this.paintMeter(m, style, own, progress, own)
       }
       const anchor = this.objectAnchor(mark, style, _at)

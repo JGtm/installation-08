@@ -837,7 +837,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
             // the loading screen's first poses (`primeFirstFrame`) update the layer before
             // `prepareEffects`, so pairing later left them unpaired (and never played).
             const index = parseForgeObjectEffects(v, this.fxBuilt)
-            if (index) index.placements = flagSpawnGates(index.placements, this.ctx.doc.flagCarries ?? [])
+            if (index) index.placements = flagSpawnGates(index.placements, this.ctx.doc?.flagCarries ?? [])
             this.index = index
             return
           }
