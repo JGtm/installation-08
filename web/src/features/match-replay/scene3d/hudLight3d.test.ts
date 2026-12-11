@@ -23,7 +23,7 @@ describe('containedBox', () => {
 describe('HudLightPass', () => {
   it('has one sampler per source in one program', () => {
     for (let i = 0; i < HUD_LIGHT_SOURCES.length; i++) expect(HUD_LIGHT_FRAGMENT).toContain(`uniform sampler2D tLight${i};`)
-    expect(HUD_LIGHT_SOURCES).toEqual(['reticle', 'scope', 'killBand', 'shield', 'corner'])
+    expect(HUD_LIGHT_SOURCES).toEqual(['reticle', 'scope', 'killBand', 'shield', 'corner', 'wires'])
   })
   it("lays each source's covering layer on the scene before adding its light (the game's UI surface order)", () => {
     for (let i = 0; i < HUD_LIGHT_SOURCES.length; i++) {

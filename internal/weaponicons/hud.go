@@ -203,7 +203,7 @@ func HudSetReady(dataDir string) bool {
 	if !DecoderStampCurrent(dir) || !reticleScreensCurrent(dir) || !padNavpointCurrent(dir) || !hudIndexHasCrop(dir) {
 		return false
 	}
-	for _, name := range []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, flagBoundaryIndexFile, hudFontRequired} {
+	for _, name := range []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, hudWiresFile, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, flagBoundaryIndexFile, hudFontRequired} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			return false
 		}
@@ -262,6 +262,15 @@ func decodeBitmapTag(m *himodule.Module, f himodule.File) (*image.NRGBA, error) 
 	if err != nil || len(res) == 0 {
 		return nil, fmt.Errorf("entry owns no resource")
 	}
+	// A single resource with no data of its own is a container: the levels are its own
+	// resources, smallest first (the HUD wires' 11a040bc and 707fe9a9, whose one resource is
+	// 316 bytes; himap niveauxBitmap's rule, Library docs/research/hud-wires.md "Where the
+	// pixels were").
+	if len(res) == 1 && resourceIsContainer(res[0]) {
+		if sub, err := m.Ressources(res[0]); err == nil && len(sub) > 0 {
+			res = sub
+		}
+	}
 	var best himodule.File
 	for _, r := range res {
 		if best.UncompSize == 0 || r.UncompSize > best.UncompSize {
@@ -274,6 +283,12 @@ func decodeBitmapTag(m *himodule.Module, f himodule.File) (*image.NRGBA, error) 
 	}
 	px := best.Donnees(octets)
 	return fm.Decode(px, e.w, e.h, fm.ResourceLayout(len(px), e.w, e.h))
+}
+
+// resourceIsContainer says whether a resource entry holds only its header and tag data (no
+// pixels of its own): himap's sansDonneePropre.
+func resourceIsContainer(r himodule.File) bool {
+	return r.HeaderSize > 0 && r.UncompSize <= r.HeaderSize+r.TagDataSize
 }
 
 // decodeBitmapLayer decodes layer `layer` of the FIRST image of a `bitm` tag — a texture
@@ -450,7 +465,7 @@ func BuildHud(ctx context.Context, gameRoot, dataDir string) (files, named, byte
 	}
 	written += meterFiles
 	total += meterBytes
-	for _, build := range []func(context.Context, *tagIndex, string) (int, int, error){buildShieldGlow, buildShieldBurst, buildHealthBar, buildScopeVignettes, buildZoneWall, buildReticleKillBurst, buildReticleScreens} {
+	for _, build := range []func(context.Context, *tagIndex, string) (int, int, error){buildShieldGlow, buildShieldBurst, buildHealthBar, buildScopeVignettes, buildZoneWall, buildReticleKillBurst, buildReticleScreens, buildHudWires} {
 		n, b, err := build(ctx, ix, out)
 		if err != nil {
 			return 0, 0, 0, err
