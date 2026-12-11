@@ -110,11 +110,12 @@ describe('objective waypoint model', () => {
   })
 
   it('hides the ball waypoint only for its carrier seen in first person', () => {
-    expect(ballHiddenForViewer('ball', 3, 3)).toBe(true)
-    expect(ballHiddenForViewer('ball', 3, 5)).toBe(false)
-    expect(ballHiddenForViewer('ball', null, 3)).toBe(false)
-    expect(ballHiddenForViewer('ball', 3, null)).toBe(false)
-    expect(ballHiddenForViewer('flag', 3, 3)).toBe(false)
+    // By player: a carrier in a later life rides another biped slot than his first track's.
+    expect(ballHiddenForViewer('ball', 'carrier', 'carrier')).toBe(true)
+    expect(ballHiddenForViewer('ball', 'viewer', 'carrier')).toBe(false)
+    expect(ballHiddenForViewer('ball', null, 'carrier')).toBe(false)
+    expect(ballHiddenForViewer('ball', 'carrier', null)).toBe(false)
+    expect(ballHiddenForViewer('flag', 'carrier', 'carrier')).toBe(false)
   })
 
   it('keeps an anchor within the clamp above the head', () => {
