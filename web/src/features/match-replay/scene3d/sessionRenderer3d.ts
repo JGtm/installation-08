@@ -19,6 +19,7 @@ import * as THREE from 'three'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { installEmissionMarks } from './emissionMark3d'
 import { installFirstDrawWatch } from './firstDraws3d'
+import { installFirstPersonSquish } from './fpDepth3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
 import { installGpuRecovery } from './gpuRecovery3d'
 import { createKtx2Loader } from './ktx2Textures3d'
@@ -41,6 +42,8 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
   if (!renderer) {
     // Before any program is compiled: three caches built-in programs by parameters, not source.
     installEmissionMarks()
+    // The first-person rig's depth squish, behind its define (`fpDepth3d`).
+    installFirstPersonSquish()
     installTextureUnitGuard()
     // A stencil, for the pickup outline drawn outside its item's pixels (`itemOutline3d`), when the
     // scene draws straight to the screen.

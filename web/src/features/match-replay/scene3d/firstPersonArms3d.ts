@@ -16,6 +16,7 @@ import { CHARM_MARKER, CHARM_NAME, type WeaponCharm } from './weaponCharm3d'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 import { swingCharm } from './charmSwing3d'
 import { filterAnisotropically } from './specularAA3d'
+import { FP_SQUISH_MARK } from './fpDepth3d'
 
 /**
  * firstPersonCharmCopy: a copy of charm model `source` with its own materials (the rig's camo fades
@@ -293,6 +294,8 @@ export class FirstPersonArms3d {
     this.baked = baked
     this.probeAt = probeAt
     this.ktx2 = ktx2
+    // Everything under the holder is the first-person view: drawn with the game's depth squish (`fpDepth3d`).
+    this.holder.userData[FP_SQUISH_MARK] = true
     scene.add(this.holder)
     this.holder.add(this.support)
     this.pieceIndex = (async () => {
@@ -1238,6 +1241,8 @@ export class FirstPersonArms3d {
         }
         const actionList = [...actions.values()]
         gltf.scene.visible = false
+        // The rig (and everything hung on it) draws with the game's first-person depth squish (`fpDepth3d`).
+        gltf.scene.userData[FP_SQUISH_MARK] = true
         this.support.add(gltf.scene)
         // The translocator's shell on the arms, hidden, in the scene before the warm-up (showTranslocator).
         if (this.translocInMatch?.()) {
