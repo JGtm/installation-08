@@ -34,13 +34,9 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
-<<<<<<< HEAD
 - Sticky blast height (fix/blast-height-never-floor): a Plasma or Spike whose projectile has fewer than two grid points AND no published height (no `fullRate.z`, no `z`) still takes the floor cast from the map's ceiling in `flights3d.ts` `buildBlasts`; 0 of 156 in a 7-match arena sample, so unproven it ever happens. The other kinds keep the cast when no flight ends within 1.5 u (0 of 900 frags in the same sample).
-=======
 - Event follow (fix/timeline-grenade-follow): checkbox, "Following" chip and "Back to my view" NOT SEEN; check the chip's place over the scene and that Marks plus Event follow fit the tools row in a narrow transport (760 px container).
 - Event follow: "Back to my view" after a click made from Orbit leaves the orbit riding the event (the mode is already Orbit); the scene host has no call to drop `orbitObject`, add one if Jordan wants the orbit back where it was.
-
->>>>>>> fix/timeline-grenade-follow
 - Flag waypoint (feat/flag-nav): the Contested and ContestedRefilling states (label CONTESTED, the gauge refilling backward at flagContestRefillRate 1.0) are not read from the film; settle the inner return radius and the enemy-presence rule in `hsc*` d5752b8c, then switch the label.
 - Flag waypoint (feat/flag-nav): the carrier navpoint label (ESCORT CARRIER c8c8e5ac for friendly, KILL f3da8575 for hostile, CONFIRMED words) is not drawn; read the carrier template (nvpt 6ec0695c) label group offset first.
 - Flag waypoint (feat/flag-nav): whether the game hides the flag object waypoint while the flag is carried is unsettled; it draws the default word (DEFEND or CAPTURE) meanwhile.
