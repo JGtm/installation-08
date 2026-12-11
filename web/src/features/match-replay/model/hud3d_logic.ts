@@ -391,11 +391,12 @@ function heldAmmo(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady,
  * batteryAmmo: a battery weapon's ammo as the HUD shows it, its remaining battery in percent
  * (`pct`, from the film's consumed gauge) in place of the magazine and reserve (the film's `res: 0`
  * on a battery slot is no count the game shows). A battery weapon the film has written no gauge
- * for since it came into the hand is full: 100. Any other weapon is returned unchanged.
+ * for since it came into the hand is full: 100. Any other weapon is returned unchanged: a stray
+ * gauge on a magazine weapon (`gaugeWeapons`) never turns its count into a percent.
  */
 export function batteryAmmo(ammo: HudAmmo | undefined, battery: boolean): HudAmmo | undefined {
   const gauge = ammo?.gauge
-  if (gauge == null && !battery) return ammo
+  if (!battery) return ammo
   if (ammo?.mag != null && gauge == null) return ammo
   return { gauge, pct: batteryPercent(gauge ?? 0) }
 }
