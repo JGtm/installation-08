@@ -393,11 +393,13 @@ the program at the end. A running installed copy is closed through the Restart M
 install and uninstall (`CloseApplications`). The install also removes the old npx launcher's
 exe copies from `%LOCALAPPDATA%\infinite-theater-3d\bin`, and that folder when it ends up
 empty. Uninstalling removes the installed files plus the named items of the app's per-user
-root `%LOCALAPPDATA%\infinite-theater-3d`: the children of its `data\` (except `matches` when
-the user keeps them — asked once, kept by default, a silent uninstall keeps them without
-asking), `webview2\`, `bin\` and `window.json`; `data\` and the root themselves go only while
-empty. Signing keys and other private files in the root are never touched, and a locked file
-never aborts the uninstall. The script finds `ISCC.exe` on `PATH`
+root `%LOCALAPPDATA%\infinite-theater-3d`. A form asks two things first, both kept by
+default and both kept without asking by a silent uninstall: keep the downloaded films
+(`data\matches`) and keep the Xbox sign-in and app settings (`data\auth`, `webview2\`,
+`window.json`). Every other child of `data\`, `webview2\` and `window.json` when their
+keeping was declined, and `bin\`, go; `data\` and the root themselves are removed only
+while empty. Signing keys and other private files in the root are never touched, and a
+locked file never aborts the uninstall. The script finds `ISCC.exe` on `PATH`
 or in the usual Inno Setup 6 install locations and fails with a clear message when it is not
 there.
 

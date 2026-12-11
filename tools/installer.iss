@@ -22,14 +22,16 @@
 ;
 ; On uninstall, besides the installed files, the app's per-user root
 ; %LOCALAPPDATA%\infinite-theater-3d is cleaned: the same folder the Go app reads with
-; os.Getenv("LOCALAPPDATA") (cmd/infinite-theater-3d/datadir.go). The root is never
-; deleted recursively. [Code] CurUninstallStepChanged deletes only the named items — the
-; children of data\ (minus `matches` when the user keeps it: asked once, kept by default;
-; a silent uninstall keeps it without asking), webview2\, bin\ and window.json — then
-; removes data\ and the root themselves only while they are empty. Signing keys and other
-; private files a developer machine keeps in the root are never touched, and a locked file
-; never aborts the uninstall. The self-update's leftover copies inside {app}
-; (hindsight.exe~, hindsight.exe.new) go with [UninstallDelete].
+; os.Getenv("LOCALAPPDATA") (cmd/infinite-theater-3d/datadir.go). Before anything is
+; removed, one form asks the two things worth asking: keep the downloaded films
+; (data\matches), and keep the Xbox sign-in and app settings (data\auth, webview2\,
+; window.json). Both are kept by default; a silent uninstall keeps both without asking.
+; The root is never deleted recursively: [Code] deletes only the named items — every
+; child of data\ except the kept ones, webview2\ and window.json when the settings are
+; not kept, and bin\ — then removes data\ and the root themselves only while they are
+; empty. Signing keys and other private files a developer machine keeps in the root are
+; never touched, and a locked file never aborts the uninstall. The self-update's leftover
+; copies inside {app} (hindsight.exe~, hindsight.exe.new) go with [UninstallDelete].
 
 #define MyAppName "Hindsight"
 #define MyAppPublisher "llampwall"
@@ -100,6 +102,12 @@ Type: files; Name: "{app}\hindsight.exe.new"
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// The two answers the uninstall form collects. Both start out kept; a silent uninstall
+// keeps both without showing the form.
+var
+  KeepFilms: Boolean;
+  KeepSignIn: Boolean;
+
 // The app's per-user root: the same folder the Go app reads
 // (os.Getenv("LOCALAPPDATA"), cmd/infinite-theater-3d/datadir.go). Read from the
 // environment rather than {localappdata} so it matches the app even when LOCALAPPDATA
@@ -129,28 +137,80 @@ begin
     DeleteFile(path);
 end;
 
+// The uninstall form: one label, the two keep-choices (both checked), an OK button.
+// Shown at usUninstall, before any file is removed; the answers land in KeepFilms and
+// KeepSignIn, which CleanAppDataRoot acts on at usPostUninstall. A silent uninstall
+// shows nothing and keeps both. Closing the form without pressing OK keeps both too.
+procedure AskUninstallChoices;
+var
+  Form: TSetupForm;
+  InfoLabel: TNewStaticText;
+  FilmsCheck, SignInCheck: TNewCheckBox;
+  OKButton: TNewButton;
+begin
+  KeepFilms := True;
+  KeepSignIn := True;
+  if UninstallSilent then
+    Exit;
+  Form := CreateCustomForm(ScaleX(400), ScaleY(190), False, True);
+  try
+    Form.Caption := 'Uninstall Hindsight';
+    InfoLabel := TNewStaticText.Create(Form);
+    InfoLabel.AutoSize := False;
+    InfoLabel.Left := ScaleX(14);
+    InfoLabel.Top := ScaleY(14);
+    InfoLabel.WordWrap := True;
+    InfoLabel.Caption := 'Hindsight is being removed. Maps, weapons and sounds built from your game are always deleted; your exports in Documents\Hindsight are never touched.';
+    InfoLabel.Width := ScaleX(372);
+    InfoLabel.Parent := Form;
+    InfoLabel.AdjustHeight;
+    FilmsCheck := TNewCheckBox.Create(Form);
+    FilmsCheck.Top := InfoLabel.Top + InfoLabel.Height + ScaleY(14);
+    FilmsCheck.Width := ScaleX(372);
+    FilmsCheck.Height := ScaleY(17);
+    FilmsCheck.Caption := 'Keep my downloaded films';
+    FilmsCheck.Checked := True;
+    FilmsCheck.Parent := Form;
+    SignInCheck := TNewCheckBox.Create(Form);
+    SignInCheck.Top := FilmsCheck.Top + FilmsCheck.Height + ScaleY(9);
+    SignInCheck.Width := ScaleX(372);
+    SignInCheck.Height := ScaleY(17);
+    SignInCheck.Caption := 'Keep my Xbox sign-in and app settings';
+    SignInCheck.Checked := True;
+    SignInCheck.Parent := Form;
+    OKButton := TNewButton.Create(Form);
+    OKButton.Parent := Form;
+    OKButton.Caption := 'OK';
+    OKButton.Width := ScaleX(75);
+    OKButton.Height := ScaleY(23);
+    OKButton.Left := Form.ClientWidth - ScaleX(75 + 10);
+    OKButton.Top := Form.ClientHeight - ScaleY(23 + 10);
+    OKButton.ModalResult := mrOk;
+    OKButton.Default := True;
+    if Form.ShowModal() = mrOk then begin
+      KeepFilms := FilmsCheck.Checked;
+      KeepSignIn := SignInCheck.Checked;
+    end;
+  finally
+    Form.Free();
+  end;
+end;
+
 // On uninstall: clean the app's per-user root (see the header comment). Never recursive
 // on the root itself: only the named items go, then data\ and the root are removed while
-// empty. Asks once whether to keep the downloaded matches (kept by default); a silent
-// uninstall keeps them without asking. Best effort: a locked file never aborts the
-// uninstall, it just stays.
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+// empty. What the form kept stays: data\matches with KeepFilms; data\auth, webview2\ and
+// window.json with KeepSignIn. Best effort: a locked file never aborts the uninstall, it
+// just stays.
+procedure CleanAppDataRoot;
 var
   root, dataDir: string;
   findRec: TFindRec;
   entry: string;
-  keepMatches: Boolean;
 begin
-  if CurUninstallStep <> usPostUninstall then
-    Exit;
   if GetEnv('LOCALAPPDATA') = '' then
     Exit;
   root := AppDataRoot;
   dataDir := root + '\data';
-  if UninstallSilent then
-    keepMatches := True
-  else
-    keepMatches := MsgBox('Keep your downloaded matches?', mbInformation, MB_YESNO) = IDYES;
   try
     if DirExists(dataDir) then begin
       if FindFirst(dataDir + '\*', findRec) then begin
@@ -158,7 +218,9 @@ begin
           repeat
             entry := findRec.Name;
             if (entry <> '.') and (entry <> '..') then begin
-              if (not keepMatches) or (entry <> 'matches') then
+              { Everything goes except what the user kept: the films (data\matches) and
+                the sign-in and settings (data\auth). }
+              if not ((KeepFilms and (entry = 'matches')) or (KeepSignIn and (entry = 'auth'))) then
                 DeleteDataChild(dataDir, entry);
             end;
           until not FindNext(findRec);
@@ -166,16 +228,26 @@ begin
           FindClose(findRec);
         end;
       end;
-      if not keepMatches then
-        DelTree(dataDir + '\matches', True, True, True);
     end;
-    DelTree(root + '\webview2', True, True, True);
+    if not KeepSignIn then begin
+      DelTree(root + '\webview2', True, True, True);
+      DeleteFile(root + '\window.json');
+    end;
     DelTree(root + '\bin', True, True, True);
-    DeleteFile(root + '\window.json');
     RemoveDir(dataDir);
     RemoveDir(root);
   except
     { A locked file or folder must not abort the uninstall; whatever could not go stays. }
     Log('Hindsight uninstall: the data cleanup stopped early; some files may remain.');
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then begin
+    AskUninstallChoices;
+  end
+  else if CurUninstallStep = usPostUninstall then begin
+    CleanAppDataRoot;
   end;
 end;
