@@ -73,6 +73,12 @@ type Emissif struct {
 	// border_edge_map and its floor terms (shaderEnseigneHolo, bordureEnseigne); nil for every
 	// other shader, or when the material binds no border texture.
 	Bordure *BordureEmissive
+	// ImageRGB (LOCAL-CHANGE (infinite-theater-3d)): the shader samples the picture's RGB and
+	// never weights the light by its alpha (shaderEnseigneHolo with enable_stereoscopic 0: the
+	// alpha is read on the stereoscopic branch only, 06434015:707-793). The GLB then writes the
+	// picture's RGB as it is (imageEmissionEcran), not folded by its alpha (imageEmissionAlpha):
+	// Streets' GAUSS ad 8767c413 (picture 96380e41, alpha p50 0.11 under a yellow RGB) drew dark.
+	ImageRGB bool
 	// Ecran (LOCAL-CHANGE (infinite-theater-3d, onyx)): the screens and lit panels family
 	// (shader 170fd0e8): its picture is sampled on the mesh's third UV set (UV2) and masked by
 	// its control map's blue channel squared, and its light is BLENDED in by Montant, not
@@ -154,6 +160,9 @@ const (
 	// nomBorderEdgeIntensity: border_edge_intensity (the decoder's $Globals name; its byte is not
 	// given there, so it is read by name).
 	nomBorderEdgeIntensity = 0x59076bd8
+	// enseigneOctetStereo: enable_stereoscopic, a bool at $Globals +148 (libtool shader 6eb5a1b6
+	// -head, every pixel program). Only its branch reads the picture's alpha.
+	enseigneOctetStereo = 148
 )
 
 // ecranEmplacementScanline (LOCAL-CHANGE (infinite-theater-3d, onyx)): the screens family's
@@ -241,6 +250,9 @@ func bordureEnseigne(shader uint32, e *Emissif, params ParametresShader, pp post
 			return nil
 		}
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): the picture's alpha weighs nothing unless the
+	// stereoscopic branch is on (a constant block too short to hold the flag reads as off).
+	e.ImageRGB = enseigneOctetStereo+4 > len(pp.constantes) || binary.LittleEndian.Uint32(pp.constantes[enseigneOctetStereo:]) == 0
 	id, lie := pp.textures[enseigneEmplacementBord]
 	if !lie {
 		return e
