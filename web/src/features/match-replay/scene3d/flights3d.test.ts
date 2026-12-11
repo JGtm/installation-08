@@ -17,7 +17,7 @@ import type { ReplayDocument } from '@/lib/api/types'
 
 import type { Action3dInputs } from './action3dInputs'
 import type { Ground, InkCache } from './actionKit'
-import { carriedOf, Flights3dLayer, flightPointAt, lastHeading, publishedPoints } from './flights3d'
+import { carriedBlastY, carriedOf, Flights3dLayer, flightPointAt, lastHeading, publishedPoints } from './flights3d'
 import { FlashLights } from './flash3d'
 import type { ActionContext } from './actionScene3d'
 import type { AttachBone } from './avatar3d'
@@ -589,5 +589,14 @@ describe('lastHeading: the way a grenade was going when its flight ended', () =>
     expect(h?.toArray().map((x) => +x.toFixed(6))).toEqual([1, 0, 0])
     expect(lastHeading([v(0, 0, 0), v(0, 0, 0)])).toBeNull()
     expect(lastHeading([])).toBeNull()
+  })
+})
+describe('carriedBlastY: a stuck grenade blows up where its host carried it', () => {
+  it('moves the stuck point by the host track from the stick to the blast, and is null without that track', () => {
+    // e5228a42 (Interference) projectile 9: stuck at about z 138 on a host who then jumped.
+    expect(carriedBlastY(138.1, 137.33, 138.22)).toBeCloseTo(138.99)
+    expect(carriedBlastY(2.5, 2.22, 2.22)).toBeCloseTo(2.5)
+    expect(carriedBlastY(138.1, null, 138.22)).toBeNull()
+    expect(carriedBlastY(138.1, 137.33, undefined)).toBeNull()
   })
 })
