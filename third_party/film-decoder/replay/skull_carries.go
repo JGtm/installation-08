@@ -161,6 +161,11 @@ type SkullCarryScan struct {
 	// dates the pickup exactly; the first possession tick only bounds it (see skullTakeBefore).
 	// Nil: every carry keeps the tick estimate.
 	Takes map[string][]int
+	// LOCAL-CHANGE (infinite-theater-3d, carry-end): Drops are the ball weapon's drops on the
+	// held-weapon channel (family skullHeldFamily, a transition FROM it), match-clock ms per
+	// carrier xuid, sorted. A drop dates the end exactly; the last possession tick only bounds it
+	// (see skullDropAfter). Nil: every carry keeps the tick estimate.
+	Drops map[string][]int
 }
 
 // LOCAL-CHANGE (infinite-theater-3d, card-count): the skull's family on the held-weapon channel
@@ -183,6 +188,35 @@ func skullTakeBefore(takes []int, firstTickMS, afterMS int) (int, bool) {
 		}
 		if !ok || t > best {
 			best, ok = t, true
+		}
+	}
+	return best, ok
+}
+
+// skullDropAfter (LOCAL-CHANGE, infinite-theater-3d, carry-end) is the end of a carry whose train
+// runs from firstTickMS to lastTickMS and whose carrier's next carry starts at nextStartMS (the
+// far sentinel when he has none): the EARLIEST drop of the ball weapon by the same carrier in the
+// window [max(firstTickMS, lastTickMS - skullTickGapMS), nextStartMS). The window cannot borrow a
+// drop from another carry: one before the train's start closed an earlier period, not this one;
+// one more than one closing gap before the last tick cannot be this train's end either, because by
+// this module's own rule the carrier scored ticks through the gap after it and still held the
+// ball, so that drop belongs to another period; one at or after the next start opens the next
+// carry, which claims it as its own (earliest drop wins). The estimate (last tick plus a half
+// tick) trails the drop by 66 to 231 ms on 512155b9 (Recharge Oddball: drops 448305, 457842 ms
+// against ballDrop 448536, 457908 ms), so the drop, a dated event, is the end; where the film
+// records none, the estimate stays.
+func skullDropAfter(drops []int, firstTickMS, lastTickMS, nextStartMS int) (int, bool) {
+	lo := firstTickMS
+	if g := lastTickMS - skullTickGapMS; g > lo {
+		lo = g
+	}
+	best, ok := 0, false
+	for _, d := range drops {
+		if d < lo || d >= nextStartMS {
+			continue
+		}
+		if !ok || d < best {
+			best, ok = d, true
 		}
 	}
 	return best, ok
@@ -228,7 +262,24 @@ func buildSkullCarries(scan SkullCarryScan, ctx matchClock, presence carrierPres
 	// LOCAL-CHANGE (infinite-theater-3d, card-count): the end of each carrier's previous train,
 	// so a take is never borrowed from an earlier carry (raws are in instant order).
 	prevEnd := map[string]int{}
-	for _, r := range raws {
+	// LOCAL-CHANGE (infinite-theater-3d, carry-end): each raw carry's bound from above, the start
+	// of the carrier's next carry, so a drop is never borrowed from a later carry. One pass back
+	// over the same instant order names it; an unnamed carry and a carrier's last one get the far
+	// sentinel, which no match-clock ms of a match reaches.
+	const noNext = 1 << 30
+	nextStart := make([]int, len(raws))
+	nextOf := map[string]int{}
+	for i := len(raws) - 1; i >= 0; i-- {
+		nextStart[i] = noNext
+		if raws[i].xuid == "" {
+			continue
+		}
+		if n, ok := nextOf[raws[i].xuid]; ok {
+			nextStart[i] = n
+		}
+		nextOf[raws[i].xuid] = raws[i].t0MS
+	}
+	for i, r := range raws {
 		if r.xuid == "" {
 			cov.NoBridge++
 			continue
@@ -256,7 +307,14 @@ func buildSkullCarries(scan SkullCarryScan, ctx matchClock, presence carrierPres
 		} else if f0 -= demi; f0 < 0 {
 			f0 = 0
 		}
-		f1 = clampFrame(f1+demi, ctx.frames)
+		// LOCAL-CHANGE (infinite-theater-3d, carry-end): the high bound is the ball weapon's drop
+		// when the film records one for this carry (skullDropAfter); the half tick only where it
+		// records none.
+		if drop, ok := skullDropAfter(scan.Drops[r.xuid], r.t0MS, r.t1MS, nextStart[i]); ok {
+			f1 = clampFrame(max(ctx.frameOfMatchMS(int64(drop)), f0), ctx.frames)
+		} else {
+			f1 = clampFrame(f1+demi, ctx.frames)
+		}
 		// Gate de PRESENCE : le porteur doit etre sur la carte pendant le portage.
 		var ok bool
 		if f0, f1, ok = presence.gate(r.xuid, f0, f1); !ok {
@@ -350,6 +408,7 @@ func attachSkullCarries(ctx context.Context, doc *ReplayDocument, opt Options, r
 		Identity:      skullIdentityOf(in, opt),
 		Consultations: opt.consultations(),
 		Takes:         skullTakesOf(opt.WeaponChanges, occupantParMatchMS(reg), reg.DeathOffsetMS()),
+		Drops:         skullDropsOf(opt.WeaponChanges, occupantParMatchMS(reg), reg.DeathOffsetMS()),
 	}
 	carries, cov := buildSkullCarries(scan, matchClock{
 		origin: clock.origin, step: clock.step, frames: clock.frames,
@@ -371,6 +430,37 @@ func skullTakesOf(changes []types.HeldWeaponChange, occupant func(slot uint32, m
 	var out map[string][]int
 	for _, ch := range changes {
 		if ch.Family != skullHeldFamily || ch.Previous == skullHeldFamily {
+			continue
+		}
+		matchMS := int(int64(ch.TimestampUS)/1000 - deathOffsetMS)
+		id := occupant(ch.Slot, matchMS)
+		if id == 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string][]int{}
+		}
+		xuid := strconv.FormatUint(id, 10)
+		out[xuid] = append(out[xuid], matchMS)
+	}
+	for _, list := range out {
+		sort.Ints(list)
+	}
+	return out
+}
+
+// skullDropsOf (LOCAL-CHANGE, infinite-theater-3d, carry-end) is skullTakesOf read the other way
+// round: it filters the held-weapon channel already scanned (opt.WeaponChanges) on the skull's
+// family and dates each DROP on the MATCH clock, per carrier xuid named by the slot -> player
+// bridge at that instant; a drop no bridge names is left out. A drop is a transition FROM the
+// family (bombHeldEventsOf's rule): the change names the ball by its Previous family and the
+// weapon it moves to by its Family, where a take names the ball by its Family; a restatement of
+// the ball (Previous and Family both the skull's) is no drop.
+func skullDropsOf(changes []types.HeldWeaponChange, occupant func(slot uint32, matchMS int) uint64,
+	deathOffsetMS int64) map[string][]int {
+	var out map[string][]int
+	for _, ch := range changes {
+		if ch.Previous != skullHeldFamily || ch.Family == skullHeldFamily {
 			continue
 		}
 		matchMS := int(int64(ch.TimestampUS)/1000 - deathOffsetMS)

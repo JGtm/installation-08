@@ -4642,3 +4642,17 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 152 -> 153.
 //
 //	LE PARC         un artefact 152 : verdict `a republier` (Oddball pickups dated late).
+//
+// v154 (2026-12-11, LOCAL-CHANGE infinite-theater-3d) : an Oddball carry ends at the ball weapon's drop.
+//
+//	`skullCarries[].t1`  now the frame of the carrier's drop of the ball weapon (family 0x0017592c
+//	                 on the held-weapon channel, skull_carries.go skullDropAfter) when the film
+//	                 records one at or after the train's start and last tick minus a closing gap,
+//	                 and before his next carry; the last tick plus a half tick only when it records
+//	                 none. On 512155b9 (Recharge) the estimate trailed the drops by 66 to 231 ms
+//	                 (448305, 457842 ms against ballDrop 448536, 457908 ms), so the ball lay on the
+//	                 ground while the carry still ran. `t0` is unchanged.
+//
+//	CE QUI MONTE    `SchemaVersion` 153 -> 154.
+//
+//	LE PARC         un artefact 153 : verdict `a republier` (Oddball carries dated late).
