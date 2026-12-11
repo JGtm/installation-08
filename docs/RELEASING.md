@@ -49,6 +49,8 @@ file, key or manifest. Never add one.
 6. **Check.** `gh api repos/llampwall/hindsight/releases/latest` names the new tag and its
    `hindsight.exe` digest equals the local exe's SHA-256; open an older install and confirm it
    offers the update and installs it.
+7. **Private build.** Every public release is followed, the same day, by the private build: merge
+   `main` into the private branch and cut and publish its build by that branch's own release doc.
 
 ## Rules
 
