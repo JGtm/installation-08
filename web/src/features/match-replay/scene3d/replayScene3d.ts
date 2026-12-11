@@ -2194,6 +2194,10 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (free >= reach) break
     }
     const distance = Math.max(FRAME_CAST_START, Math.min(reach, open - FRAME_WALL_GAP))
+    // Taking the orbit from 1st person must repose the players at once: the first-person rig is
+    // hidden only by the next tick's `placeAvatars`, and a paused film framed on an event
+    // (`frameEvent`) would otherwise keep the arms and the weapon in the orbit's view.
+    if (this.mode !== 'orbit') filmTickForce(this.filmTick)
     this.mode = 'orbit'
     this.orbit.enabled = true
     this.orbit.enablePan = false
@@ -3162,6 +3166,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.orbit.enabled = mode === 'free' || mode === 'orbit'
     this.orbit.enablePan = mode !== 'orbit'
     if (mode === 'orbit') {
+      // Its early returns skip the tick at the end: the players must be reposed for the new mode.
+      if (previous !== 'orbit') filmTickForce(this.filmTick)
       // The page's switch right after a framing keeps the framed view; chosen by hand, the orbit
       // turns around what was in view (`orbitFocus`).
       if (this.orbitPoint && (previous === 'orbit' || performance.now() - this.framedAt < FRAME_HOLD_MS)) return

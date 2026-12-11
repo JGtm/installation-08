@@ -153,6 +153,16 @@ export function navpointLift(style: ObjectiveNavpointStyle, kind: 'flag' | 'ball
   return o.navpointOffset * (style.navpointOffsetScale ?? 0) + (o.scriptOffset ?? 0)
 }
 
+/**
+ * ballHiddenForViewer: whether the ball's waypoint is hidden because the camera is the carrier's
+ * own first-person view (the game shows the carrier no waypoint on the skull in his hand; Jordan's
+ * first-person Oddball captures, TODO "Oddball skull port"). `fpSlot` is the slot the camera rides
+ * in first person (null in any other view), `carrierSlot` the ball carrier's slot (null when loose).
+ */
+export function ballHiddenForViewer(kind: 'flag' | 'ball', fpSlot: number | null, carrierSlot: number | null): boolean {
+  return kind === 'ball' && fpSlot !== null && carrierSlot !== null && fpSlot === carrierSlot
+}
+
 /** headClamped: an anchor height no more than `clamp` above the head marker's height (the exe's rule). */
 export function headClamped(anchorY: number, headY: number | null, clamp: number): number {
   return headY === null ? anchorY : Math.min(anchorY, headY + clamp)

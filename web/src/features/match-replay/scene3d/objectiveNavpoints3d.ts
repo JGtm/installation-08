@@ -58,6 +58,7 @@ import { Label } from './labelRenderer3d'
 import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
 import type { NavMark3d, NavMarkPart } from './navMarks3d'
 import {
+  ballHiddenForViewer,
   carrierAffiliationOf,
   carrierImages,
   headClamped,
@@ -412,8 +413,12 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     const shown = objectivesShown(inputs.show.objectives, { flags, vipCrown, bombCarrier })
     const marks = this.objectives.objectiveMarks(frame)
     state.marks = marks.length
+    const fpSlot = this.ctx.firstPersonSlot(frame)
     for (const mark of marks) {
       if (mark.kind === 'flag' ? !shown.flags : !shown.skullFree) continue
+      // The carrier in first person sees no waypoint on the ball in his own hand.
+      const carrierSlot = mark.carrier ? (this.ctx.doc.tracks.find((t) => t.xuid === mark.carrier)?.slot ?? null) : null
+      if (ballHiddenForViewer(mark.kind, fpSlot, carrierSlot)) continue
       const key = markKey(mark)
       if (mark.carrier && style.carrier) this.drawCarrier(`carrier:${key}`, mark, style, state)
       const m = this.markerOf(key, style)
