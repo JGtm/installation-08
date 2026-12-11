@@ -340,7 +340,9 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       if (retry) { clearTimeout(retry); retry = null }
       const el = hudRootRef.current
       if (!cornerShown || !el || gone) { sceneRef?.current?.hudLight('wires', null, null, 0); return }
-      const canvas = hudWiresCanvas()
+      // Warped as the shield bar is (`hudWiresPaint`), over the HUD's box.
+      const box = el.getBoundingClientRect()
+      const canvas = hudWiresCanvas(box.width, box.height, window.devicePixelRatio || 1)
       // Not served yet (a HUD set before format 9, or its meshes and bitmaps still loading): look again shortly.
       if (!canvas) { sceneRef?.current?.hudLight('wires', null, null, 0); retry = setTimeout(() => wiresPaint.current(), 1000); return }
       sceneRef?.current?.hudLight('wires', canvas, el, hudAlpha)

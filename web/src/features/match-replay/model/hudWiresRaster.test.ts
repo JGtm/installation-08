@@ -12,7 +12,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { deflateSync, inflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { rasterizeWires, type HudWireMesh } from './hudWires'
+import { HUD_WIRES_REGION, rasterizeWires, type HudWireMesh } from './hudWires'
+import { HUD_WARP_SHIELD, warpCanvasToView } from './hudWarp'
+import { resampleWarped, warpLookup } from '../ui/hudWarpPaint'
+import { lightToRgba } from '../ui/hudWiresPaint'
 import { cuiVertexColor, type Argb } from './reticleScreens'
 import type { ShieldLightQuad } from './shieldScreen'
 
@@ -76,34 +79,70 @@ function encodePng(w: number, h: number, rgb: Uint8Array): Buffer {
 const HUD_WIRES: [number, number, number] = [0.553, 0.784, 1]
 const vertex = (c: Argb, ink: readonly number[]): Argb => cuiVertexColor([c[0] * ink[0], c[1] * ink[1], c[2] * ink[2], c[3]] as Argb)
 
-/** The top group's eight quads, as the screen lays them out (see the header). */
-function topQuads(): ShieldLightQuad[] {
+/** A group's eight quads, as the screen lays them out (see the header); `y` the stacks' top, `ghosts` their opacity and ink. */
+function groupQuads(geo: string, y: number, mainOpacity: number, ghosts: { opacity: number; ink: readonly number[] }[]): ShieldLightQuad[] {
   const mainInk = HUD_WIRES.map((v) => v * v)
   const layers = [
-    { opacity: 0.15, ink: HUD_WIRES, left: [1, 1, 1, 1], right: [1, 1, 1, 1], edge: 0 },
-    { opacity: 0.1, ink: HUD_WIRES, left: [1, 1, 1, 1], right: [1, 1, 1, 1], edge: 0 },
-    { opacity: 0.015, ink: HUD_WIRES, left: [1, 1, 1, 1], right: [1, 1, 1, 1], edge: 0 },
-    { opacity: 0.7, ink: mainInk, left: [1, 1, 1, 1], right: [1, 1, 1, 0], edge: 0.03 },
+    ...ghosts.map((g) => ({ ...g, right: [1, 1, 1, 1], edge: 0 })),
+    { opacity: mainOpacity, ink: mainInk, right: [1, 1, 1, 0], edge: 0.03 },
   ]
   return layers.flatMap((l) => [false, true].map((flipX) => ({
-    bitmap: 'top', geo: 'top', w: 2048, h: 512, flipX, flipY: false, tint: [1, 1, 1] as [number, number, number], opacity: l.opacity,
-    m: [1, 0, 0, 1, flipX ? 1920 : -128, -276] as ShieldLightQuad['m'],
-    twoTone: { cur: 0.5, min: 0, max: 1, edge: l.edge, minEdge: 0, maxEdge: 0, left: vertex(l.left as Argb, l.ink), right: vertex(l.right as Argb, l.ink) },
+    bitmap: geo, geo, w: 2048, h: 512, flipX, flipY: false, tint: [1, 1, 1] as [number, number, number], opacity: l.opacity,
+    m: [1, 0, 0, 1, flipX ? 1920 : -128, y] as ShieldLightQuad['m'],
+    twoTone: { cur: 0.5, min: 0, max: 1, edge: l.edge, minEdge: 0, maxEdge: 0, left: vertex([1, 1, 1, 1], l.ink), right: vertex(l.right as Argb, l.ink) },
   })))
 }
+// The bottom's second ghost lerps (mode 1, weight 0.2) toward its own tint (0.918, 0.871, 0.871).
+const lerped = HUD_WIRES.map((v, i) => v + ([0.918, 0.871, 0.871][i] - v) * 0.2)
+const GROUPS = {
+  top: { obj: 'rtgo-3b3aa610-top.obj', png: 'bitm-11a040bc-top.png', quads: () => groupQuads('top', -276, 0.7, [{ opacity: 0.15, ink: HUD_WIRES }, { opacity: 0.1, ink: HUD_WIRES }, { opacity: 0.015, ink: HUD_WIRES }]) },
+  bottom: { obj: 'rtgo-35ced0e7-bottom.obj', png: 'bitm-707fe9a9-bottom.png', quads: () => groupQuads('bottom', 1890, 0.4, [{ opacity: 0.09, ink: HUD_WIRES }, { opacity: 0.03, ink: lerped }, { opacity: 0.015, ink: HUD_WIRES }]) },
+}
 
-describe.skipIf(!refDir || !existsSync(join(refDir ?? '', 'rtgo-3b3aa610-top.obj')))('the top wire group, rastered offline', () => {
-  it('writes hud-wires-top.png (Res4k canvas space, 1920 x 1080)', () => {
-    const mesh = readObj(readFileSync(join(refDir!, 'rtgo-3b3aa610-top.obj'), 'utf8'))
-    const tex = decodePng(readFileSync(join(refDir!, 'bitm-11a040bc-top.png')))
+function writeRgba(name: string, w: number, h: number, rgba: Uint8ClampedArray | Uint8Array) {
+  // Over black: the light canvas's straight color times its alpha.
+  const rgb = new Uint8Array(w * h * 3)
+  for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round((rgba[i * 4 + c] * rgba[i * 4 + 3]) / 255)
+  mkdirSync(outDir, { recursive: true })
+  writeFileSync(join(outDir, name), encodePng(w, h, rgb))
+}
+
+describe.skipIf(!refDir || !existsSync(join(refDir ?? '', 'rtgo-3b3aa610-top.obj')))('the wire groups, rastered offline', () => {
+  it('writes hud-wires-top.png (Res4k canvas space, 1920 x 1080, flat)', () => {
+    const g = GROUPS.top
+    const mesh = readObj(readFileSync(join(refDir!, g.obj), 'utf8'))
+    const tex = decodePng(readFileSync(join(refDir!, g.png)))
     const k = 0.5, w = 1920, h = 1080
     const light = new Float32Array(w * h * 3)
-    const drawn = rasterizeWires(topQuads(), { top: mesh }, () => tex, light, w, h, k)
-    expect(drawn).toBeGreaterThan(0)
-    const srgb = (v: number) => { const c = Math.min(1, Math.max(0, v)); return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055 }
-    const rgb = new Uint8Array(w * h * 3)
-    for (let i = 0; i < w * h * 3; i++) rgb[i] = Math.round(255 * srgb(light[i]))
-    mkdirSync(outDir, { recursive: true })
-    writeFileSync(join(outDir, 'hud-wires-top.png'), encodePng(w, h, rgb))
+    expect(rasterizeWires(g.quads(), { top: mesh }, () => tex, light, w, h, k)).toBeGreaterThan(0)
+    const rgba = new Uint8ClampedArray(w * h * 4)
+    lightToRgba(light, w * h, rgba)
+    writeRgba('hud-wires-top.png', w, h, rgba)
+  })
+  it('writes hud-wires-warped.png (both groups through the shield warp, a 1280 x 720 view) and puts the bar slot under the double line', () => {
+    const R = HUD_WIRES_REGION, k = 0.5
+    const fw = Math.ceil(R.w * k), fh = Math.ceil(R.h * k)
+    const light = new Float32Array(fw * fh * 3)
+    for (const [key, g] of Object.entries(GROUPS)) {
+      const mesh = readObj(readFileSync(join(refDir!, g.obj), 'utf8'))
+      const tex = decodePng(readFileSync(join(refDir!, g.png)))
+      rasterizeWires(g.quads(), { [key]: mesh }, () => tex, light, fw, fh, k, R.x, R.y)
+    }
+    const flat = new Uint8ClampedArray(fw * fh * 4)
+    lightToRgba(light, fw * fh, flat)
+    const vw = 1280, vh = 720
+    const lk = warpLookup(R, fw, fh, HUD_WARP_SHIELD, vw, vh, 1)!
+    const out = resampleWarped(flat, fw, fh, lk)
+    const view = new Uint8ClampedArray(vw * vh * 4)
+    // The output box is resampled at density q (WARP_MAX_PIXELS): each view pixel reads its nearest.
+    for (let vy = 0; vy < vh; vy++) for (let vx = 0; vx < vw; vx++) {
+      const x = Math.floor((vx - lk.x0) * lk.q), y = Math.floor((vy - lk.y0) * lk.q)
+      if (x < 0 || y < 0 || x >= lk.w || y >= lk.h) continue
+      for (let c = 0; c < 4; c++) view[(vy * vw + vx) * 4 + c] = out[(y * lk.w + x) * 4 + c]
+    }
+    writeRgba('hud-wires-warped.png', vw, vh, view)
+    // The shield bar group's box (1480, 80, 880 x 64, shieldGroupBox) through the same warp.
+    const barTop = warpCanvasToView(HUD_WARP_SHIELD, 1920, 80, vw, vh)[1], barBottom = warpCanvasToView(HUD_WARP_SHIELD, 1920, 144, vw, vh)[1]
+    console.log(`bar slot at view y ${barTop.toFixed(1)}..${barBottom.toFixed(1)} of ${vh}`)
   })
 })
