@@ -38,6 +38,13 @@ param(
 
     [switch]$Installer,
 
+    # The installer's identity: a GUID without braces (default: the default build's). The
+    # installer's AppId and the exe's Installed-apps entry key (cmd\infinite-theater-3d\
+    # installed_app.go) both come from it, so a variant build's installer takes its own and
+    # the two builds keep their own entries. Passed to ISCC (-DAppId) and baked into the
+    # exe (-X main.InstallerAppID).
+    [string]$AppId = '9B6C1F2E-4D7A-4E3B-9C58-2A0D6E7F4C11',
+
     # Skip the load check (step 4b), for a machine with no stored match to load.
     [switch]$SkipLoadCheck,
 
@@ -162,7 +169,7 @@ try {
     elseif ($env:IT3D_UPDATE_MANIFEST_URL -or $env:IT3D_UPDATE_PUBLIC_KEY) {
         throw 'Set both IT3D_UPDATE_MANIFEST_URL and IT3D_UPDATE_PUBLIC_KEY, or neither.'
     }
-    & go build -tags embedweb -trimpath -buildvcs=false -ldflags "-s -w -H=windowsgui -X main.Version=$Version -X main.Commit=$commit$updateFlags$variantFlags -extldflags=-static" -o $exe ./cmd/infinite-theater-3d
+    & go build -tags embedweb -trimpath -buildvcs=false -ldflags "-s -w -H=windowsgui -X main.Version=$Version -X main.Commit=$commit -X main.InstallerAppID=$AppId$updateFlags$variantFlags -extldflags=-static" -o $exe ./cmd/infinite-theater-3d
     if ($LASTEXITCODE -ne 0) { throw "go build failed (exit $LASTEXITCODE)" }
 }
 finally {
@@ -231,11 +238,15 @@ Compress-Archive -Path $pkgDir -DestinationPath $zip
 
 # --- 6. The installer (only with -Installer): compile tools\installer.iss with Inno
 # Setup 6 (ISCC.exe), found on PATH first, then the usual per-user and system install
-# locations. The script takes the version and the release folder as /D defines; the
-# output lands in the output folder (/O, dist\ by default) as hindsight-setup.exe — a
-# fixed name, so the release's
+# locations. The script takes the version, the release folder and the build's identity —
+# the installer's AppId (-AppId), the displayed name (-DAppName, the -Title when given),
+# the exe's file name (-DExeName), the output's base name (-DSetupName, the exe's base
+# name plus "-setup") and the variant suffix (-DVariantSuffix) — as /D defines; the
+# output lands in the output folder (/O, dist\ by default) as <setup name>.exe. For the
+# default build that is hindsight-setup.exe, a fixed name, so the release's
 # https://github.com/llampwall/hindsight/releases/latest/download/hindsight-setup.exe
-# is a stable link for every version.
+# is a stable link for every version; a variant build's installer takes its own -AppId
+# and output name, so it installs, updates and uninstalls beside the default build.
 if ($Installer) {
     $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
     if (-not $iscc) {
@@ -251,9 +262,12 @@ if ($Installer) {
         throw "ISCC.exe (Inno Setup 6) not found on PATH or in: $($candidates -join ', ')"
     }
     Write-Host "Compiling installer with $iscc ..."
-    & $iscc "/DVersion=$Version" "/DPackageDir=$pkgDir" "/O$outDir" (Join-Path $scriptDir 'installer.iss')
+    $appName = if ($Title) { $Title } else { 'Hindsight' }
+    $setupName = [IO.Path]::GetFileNameWithoutExtension($exeName) + '-setup'
+    $suffix = if ($Variant) { "-$Variant" } else { '' }
+    & $iscc "/DVersion=$Version" "/DPackageDir=$pkgDir" "/DAppId=$AppId" "/DAppName=$appName" "/DExeName=$exeName" "/DSetupName=$setupName" "/DVariantSuffix=$suffix" "/O$outDir" (Join-Path $scriptDir 'installer.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
-    $setup = Join-Path $outDir "hindsight-setup.exe"
+    $setup = Join-Path $outDir "$setupName.exe"
     if (-not (Test-Path $setup)) { throw "installer was not produced: $setup" }
 }
 

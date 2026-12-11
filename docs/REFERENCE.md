@@ -383,23 +383,41 @@ no viewer error. With no stored match it only warns; `-SkipLoadCheck` skips it. 
 with `node scripts/release-check.mjs --exe <exe> [--match <id>] [--data <dir>]` from `web\`.
 
 With `-Installer` the script also compiles a Windows installer (Inno Setup 6) from
-`tools\installer.iss` and writes `dist\hindsight-setup.exe` — a fixed name, so the release's
-`releases/latest/download/hindsight-setup.exe` link serves every version. The installer is
-per-user only (no administrator prompt, no elevation choice: an all-users install into Program
-Files would break the self-update) and installs the release folder to
-`%LOCALAPPDATA%\Programs\Hindsight`: it shows the license, offers a Start menu
-shortcut (always) and a desktop shortcut (optional, off by default), and asks whether to launch
-the program at the end. A running installed copy is closed through the Restart Manager on
-install and uninstall (`CloseApplications`). The install also removes the old npx launcher's
-exe copies from `%LOCALAPPDATA%\infinite-theater-3d\bin`, and that folder when it ends up
-empty. Uninstalling removes the installed files plus the named items of the app's per-user
-root `%LOCALAPPDATA%\infinite-theater-3d`. A form asks two things first, both kept by
-default and both kept without asking by a silent uninstall: keep the downloaded films
-(`data\matches`) and keep the Xbox sign-in and app settings (`data\auth`, `webview2\`,
-`window.json`). Every other child of `data\`, `webview2\` and `window.json` when their
-keeping was declined, and `bin\`, go; `data\` and the root themselves are removed only
-while empty. Signing keys and other private files in the root are never touched, and a
-locked file never aborts the uninstall. The script finds `ISCC.exe` on `PATH`
+`tools\installer.iss` and writes `dist\<exe base name>-setup.exe` — for the default build
+that is `hindsight-setup.exe`, a fixed name, so the release's
+`releases/latest/download/hindsight-setup.exe` link serves every version. The script passes
+the build's identity to the installer as defines: `-AppId` (the installer's identity, a
+GUID without braces; default the default build's), the displayed name (the `-Title` when
+given, else Hindsight), the exe's file name, the output's base name, and the variant
+suffix (`-<id>` for a variant build). A variant build's installer takes its own `-AppId`,
+so it installs, updates and uninstalls beside the default build, each keeping its own
+Installed-apps entry (`cmd\infinite-theater-3d\installed_app.go`).
+
+The installer is per-user only (no administrator prompt, no elevation choice: an all-users
+install into Program Files would break the self-update) and installs the release folder to
+`%LOCALAPPDATA%\Programs\<name>`: it shows the license, offers a Start menu shortcut
+(always) and a desktop shortcut (optional, off by default), and asks whether to launch the
+program at the end. A running installed copy is closed through the Restart Manager on
+install and uninstall (`CloseApplications`). The default build's install also removes the
+old npx launcher's exe copies from `%LOCALAPPDATA%\infinite-theater-3d\bin`, and that
+folder when it ends up empty; a variant build leaves that folder alone.
+
+Uninstalling removes the installed files plus the named items of the app's per-user root
+`%LOCALAPPDATA%\infinite-theater-3d`. What goes depends on whether another build of the
+app is on the PC: every build keeps its logs in `data\logs<suffix>` (its own suffix), and
+every uninstall removes its own logs folder, so a logs folder that is not this build's
+names a build that is still installed. When another build is present nothing shared goes —
+the films, the sign-in and the app settings stay, since the other build still uses them —
+and this build removes only its own items (`data\logs<suffix>`, `data\server.lock<suffix>`,
+`data\server.addr<suffix>`, and its browser profile `webview2<suffix>\` unless the sign-in
+is kept); one message says the shared items stay. With no other build, a form asks two
+things first, both kept by default and both kept without asking by a silent uninstall:
+keep the downloaded films (`data\matches`) and keep the Xbox sign-in and app settings
+(`data\auth`, `webview2<suffix>\`, `window.json`). Every other child of `data\`,
+`webview2<suffix>\` and `window.json` when their keeping was declined, and `bin\` (default
+build only), go; `data\` and the root themselves are removed only while empty. Signing keys
+and other private files in the root are never touched, and a locked file never aborts the
+uninstall. The script finds `ISCC.exe` on `PATH`
 or in the usual Inno Setup 6 install locations and fails with a clear message when it is not
 there.
 
