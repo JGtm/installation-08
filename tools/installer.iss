@@ -112,17 +112,27 @@ var
 // (os.Getenv("LOCALAPPDATA"), cmd/infinite-theater-3d/datadir.go). Read from the
 // environment rather than {localappdata} so it matches the app even when LOCALAPPDATA
 // points somewhere else.
+// A test compile (/DTestDataRoot=<scratch folder>) fixes the root there instead, so an
+// install and uninstall can be walked through without touching the real app data; release
+// builds never define it.
 function AppDataRoot: string;
 begin
-  Result := GetEnv('LOCALAPPDATA') + '\infinite-theater-3d';
+#ifdef TestDataRoot
+  Result := '{#TestDataRoot}';
+#else
+  if GetEnv('LOCALAPPDATA') = '' then
+    Result := ''
+  else
+    Result := GetEnv('LOCALAPPDATA') + '\infinite-theater-3d';
+#endif
 end;
 
 // On install: [InstallDelete] removed the old npx launcher's exe copies from the bin
 // folder; remove the folder itself, and only when it ended up empty.
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
-    RemoveDir(GetEnv('LOCALAPPDATA') + '\infinite-theater-3d\bin');
+  if (CurStep = ssPostInstall) and (AppDataRoot <> '') then
+    RemoveDir(AppDataRoot + '\bin');
 end;
 
 // Deletes one child of dataDir: a directory as a tree, anything else as a file.
@@ -207,9 +217,9 @@ var
   findRec: TFindRec;
   entry: string;
 begin
-  if GetEnv('LOCALAPPDATA') = '' then
-    Exit;
   root := AppDataRoot;
+  if root = '' then
+    Exit;
   dataDir := root + '\data';
   try
     if DirExists(dataDir) then begin
