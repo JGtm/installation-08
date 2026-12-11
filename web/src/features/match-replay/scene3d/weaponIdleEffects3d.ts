@@ -33,7 +33,8 @@ import { chargeHeldAt, heldCharges, type HeldCharge } from '../model/batteryGaug
 import { weaponInHand } from '../model/weaponInHand'
 import { reloadEpisodesBySlot } from './filmActions3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
-import { billHalfOf, effectDebugArmed, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { billHalfOf, effectDebugArmed, effectDebugTarget, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { idleSkipped, idleSystemDebug } from './idleEffectDebug3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { heldWeaponAt, HeldWeapons3d, type HeldWeapon3d } from './heldWeapon3d'
 import { flagBannerInk } from './flagBanner3d'
@@ -44,7 +45,7 @@ import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonR
 import { emitterFrame, emitterTurn, haloEulerQuaternion, type EmitterTurn } from './levelEffects3d'
 import { equipFxAt, type EquipFx } from './equip3d'
 import { equipmentUseEffectsOn } from './equipmentFx3d'
-import { EffectFiles, meshAxisRule, ParticlePools } from './particleDraw3d'
+import { EffectFiles, meshAxisRule, ParticlePools, type Pool } from './particleDraw3d'
 import { GeneratorPools, genSeed, type GeneratorEntry } from './particleGenerators3d'
 import { LevelLensFlares3d, particleCastOccluded } from './levelLensFlares3d'
 import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
@@ -579,6 +580,11 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     return AT.setFromMatrixPosition(ANCHOR).distanceTo(camera) >= (e.lodCutoff ?? Infinity)
   }
 
+  /** skippedRow: an effect instrument row for a system that wrote nothing this frame (its `idle` block says why). */
+  private skippedRow(effect: string, system: number, firstPerson: boolean): EffectDebugSystem {
+    return { effect, system, role: firstPerson ? 'idle-fp' : 'idle-3p', particles: 0, ready: false, distance: NaN, cameraInput: 0, nearFade: null, farFade: null, alpha: null, uNearFar: [0, 0, 0, 0], cameraOffset: 0, softDepth: 1 }
+  }
+
   private drawEffects(o: {
     key: string
     effects: readonly IdleEffect[]
@@ -622,13 +628,19 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           else if (gen.kind === 'trail') this.trails.play(playKey, gen, ANCHOR, t, scales, seedValue)
         })
       })
+      // The effect instrument's named id (`__it3dEffectDebug`): this effect's or one of its systems' particle.
+      const target = effectDebugTarget()
       e.systems.forEach((s, si) => {
-        if (!systemShown(s, firstPerson, scoped)) return
+        const named = target !== null && (target === e.effect || target === s.particle)
+        const skip = (why: string, pool: Pool | null = null): void => {
+          if (named) this.fadeRows.push({ ...this.skippedRow(e.effect, si, firstPerson), particle: s.particle, idle: idleSkipped(s, firstPerson, why, pool, ANCHOR.getMaxScaleOnAxis(), scales) })
+        }
+        if (!systemShown(s, firstPerson, scoped)) return skip(`not shown: camera mode ${s.cameraMode} in ${firstPerson ? 'fp' : '3p'}${scoped ? ', scoped' : ''}`)
         const debugKey = `${key}:${e.effect}:${si}`
-        if (HELD_UNDRAWN_EFFECTS.has(e.effect) || UNDECODED_SYSTEMS.has(debugKey) || bannerDrawsSystem(key, s.particle)) return
-        if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return
+        if (HELD_UNDRAWN_EFFECTS.has(e.effect) || UNDECODED_SYSTEMS.has(debugKey) || bannerDrawsSystem(key, s.particle)) return skip('undrawn, undecoded or banner system')
+        if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return skip('hidden by __it3dIdleEffectsHide')
         const pool = this.pools.poolOf(`${key}:${ei}:${si}`, s, this.assets)
-        if (!pool) return
+        if (!pool) return skip('no pool (refused or mesh loading)')
         // Every instance of the marker (the Heatwave's vent marker is on both fins), in both views.
         const anchors = e.markers[s.location]?.length ?? 0
         for (let m = 0; m < anchors; m++) {
@@ -637,6 +649,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           if (!o.anchor(s.location, m, e.markers[s.location][m], e.markerRotations?.[s.location]?.[m], ANCHOR)) {
             // Listed, with no particles: the rig shown is not this weapon's, or lacks the marker or its bone.
             if (firstPerson) this.debugRows.push({ key: debugKey, slot: o.slot, xuid: o.xuid, location: s.location, instance: m, firstPerson, particles: -1, marker: [0, 0, 0], miss: this.ctx.firstPersonAnchorMiss?.() ?? 'unknown' })
+            skip(`marker ${s.location} instance ${m} not anchored${firstPerson ? `: ${this.ctx.firstPersonAnchorMiss?.() ?? 'unknown'}` : ''}`, pool)
             return
           }
           simulateSystem(s, t, seed * 64 + m, ei * 32 + si, { ...scales, cameraDistance: 0 }, this.particles)
@@ -656,6 +669,8 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
             const row = systemRow(e.effect, si, firstPerson ? 'idle-fp' : 'idle-3p', this.particles, frame, camAt, dist, 0, pool.ready, pool.mesh.material as THREE.ShaderMaterial)
             row.billHalf = billHalfOf(pool.bill, from, pool.n)
             row.anchorScale = ANCHOR.getMaxScaleOnAxis()
+            row.particle = s.particle
+            if (named) row.idle = idleSystemDebug(s, firstPerson, pool, from, this.particles, frame, ANCHOR, this.ctx.root.matrixWorld, camAt, scales)
             this.fadeRows.push(row)
           }
           AT.setFromMatrixPosition(ANCHOR)

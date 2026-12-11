@@ -72,7 +72,9 @@
 //                                                       skip reasons: eval `__it3dEffectDebug('<effect id>')` once
 //                                                       (arms it), let a frame draw, then eval
 //                                                       "JSON.stringify(window.__it3dEffectDebug('<effect id>').systems)"
-//                                                       (each row's `level`, levelEffectDebug3d.ts)
+//                                                       (each row's `level`, levelEffectDebug3d.ts); a held weapon's
+//                                                       idle effect or one particle id ('029c944c') gives `idle` rows
+//                                                       (idleEffectDebug3d.ts) the same way
 //                                                       screen (each one froze the view); --all adds the load's
 //   node tools/theater.mjs readycheck <matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup]
 //                                                       on demand, not per change: reopens the match fresh, plays
