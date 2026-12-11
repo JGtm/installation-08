@@ -34,6 +34,13 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
+- HUD wires (feat hud-wires, `hudWires.ts`): NOT SEEN; needs a HUD set rebuild (reticle-screens v9, hud-wires.json) and a look against a real top/bottom visor frame (Library `docs/research/img/hud-visor-frame-ref/visor-lines-190.png`). Check the main stacks' tint (hud_wires x hud_wires by the multiply rule) and the bottom group's place (containers 512 tall from y 1890).
+- HUD wires: the ghosts' `prop_offset_z` 90 and 180 under scale_z 0.5 are drawn at offset 0 (no CUI depth projection in our code); add the parallax once the CUI's offset_z projection is traced.
+- HUD wires: the wires are laid over the HUD's flat box, not through the HUD warp (`hudWarpPaint`) the shield bar takes.
+- HUD wires: the boot wipe animation #972ac2f6 is not played.
+- HUD wires: the zoom push (#bc144244, weaponzoomdc, offset_z 0 -> -50) is not played.
+- HUD wires: the glitch loop #5772fef9 (the main quads' opacity 1 -> 0 loop) is not played.
+- shieldBarPixels.test.ts fails at collection without RETICLE_SCREENS_JSON (line 66 calls shieldBarQuads on a null part inside a skipped describe); seen while testing the HUD wires, not caused by them (INFERRED).
 - Sticky blast height (fix/blast-height-never-floor): a Plasma or Spike whose projectile has fewer than two grid points AND no published height (no `fullRate.z`, no `z`) still takes the floor cast from the map's ceiling in `flights3d.ts` `buildBlasts`; 0 of 156 in a 7-match arena sample, so unproven it ever happens. The other kinds keep the cast when no flight ends within 1.5 u (0 of 900 frags in the same sample).
 - Event follow (fix/timeline-grenade-follow): checkbox, "Following" chip and "Back to my view" NOT SEEN; check the chip's place over the scene and that Marks plus Event follow fit the tools row in a narrow transport (760 px container).
 - Event follow: "Back to my view" after a click made from Orbit leaves the orbit riding the event (the mode is already Orbit); the scene host has no call to drop `orbitObject`, add one if Jordan wants the orbit back where it was.
