@@ -397,7 +397,7 @@ begin
       if UninstallSilent then
         ApplySilentKeepSeams;
       if not UninstallSilent then
-        MsgBox('Another ' + AppNameS + ' build on this PC uses the same films, maps and sign-in, so they stay. Only this build''s own files are removed.', mbInformation, MB_OK);
+        MsgBox('Another Hindsight build on this PC uses the same films, maps and sign-in, so they stay. Only this build''s own files are removed.', mbInformation, MB_OK);
     end
     else begin
       AskUninstallChoices;
