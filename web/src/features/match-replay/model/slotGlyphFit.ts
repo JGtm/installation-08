@@ -19,19 +19,25 @@
 /** One glyph's crop in its source atlas image, pixels. */
 export interface GlyphCrop { sourceW: number; sourceH: number; cropX: number; cropY: number; cropW: number; cropH: number }
 
-/** The glyph's drawn size and its center's offset from the box's center, in the box's units. */
+/** The served glyph image's drawn size and its center's offset from the box's center, in the box's units. */
 export interface GlyphPlace { w: number; h: number; dx: number; dy: number }
 
 /**
- * slotGlyphFit: the crop's place when its whole source image is fitted (preserving its aspect,
- * centered) to a `box` (width, height); null for a crop that is not usable.
+ * slotGlyphFit: where the served glyph image draws when its whole source image is fitted
+ * (preserving its aspect, centered) to a `box` (width, height); null for a crop that is not usable.
+ *
+ * The served PNG is square (`hudIconSize`, 96): the crop scaled until its longer side fills it,
+ * centered, so a tall glyph (the Frag, 71 x 114) has empty columns either side. The place is that
+ * square, the crop's longer side on each axis: a place the crop's own shape had the square image
+ * fitted into it a second time (CSS mask `contain`), drawing the Frag at 71/114 (62%) of its size.
  */
 export function slotGlyphFit(c: GlyphCrop, box: readonly [number, number]): GlyphPlace | null {
   if (!(c.sourceW > 0 && c.sourceH > 0 && c.cropW > 0 && c.cropH > 0)) return null
   const s = Math.min(box[0] / c.sourceW, box[1] / c.sourceH)
+  const side = Math.max(c.cropW, c.cropH) * s
   return {
-    w: c.cropW * s,
-    h: c.cropH * s,
+    w: side,
+    h: side,
     dx: (c.cropX + c.cropW / 2 - c.sourceW / 2) * s,
     dy: (c.cropY + c.cropH / 2 - c.sourceH / 2) * s,
   }

@@ -4,10 +4,11 @@ import { hudGlyphFile, parseHudIndex, slotGlyphFit } from './slotGlyphFit'
 
 describe('slotGlyphFit (the whole atlas image fitted to the slot icon box)', () => {
   it('draws the crop at its share of the image, not stretched to the box', () => {
-    // An 84 px tall glyph in a 128 x 128 image, in a 75 x 75 box: 84 / 128 of the box tall.
+    // An 84 px tall glyph in a 128 x 128 image, in a 75 x 75 box: 84 / 128 of the box tall. The
+    // served image is the crop centered in a square, so the place is that square (84 on each side).
     const p = slotGlyphFit({ sourceW: 128, sourceH: 128, cropX: 32, cropY: 22, cropW: 64, cropH: 84 }, [75, 75])!
     expect(p.h).toBeCloseTo(75 * 84 / 128)
-    expect(p.w).toBeCloseTo(75 * 64 / 128)
+    expect(p.w).toBeCloseTo(75 * 84 / 128)
     // Centered in the image: no offset. Lower in the image: below the box's center.
     expect(p.dx).toBeCloseTo(0)
     expect(p.dy).toBeCloseTo((22 + 42 - 64) * 75 / 128)
@@ -15,6 +16,10 @@ describe('slotGlyphFit (the whole atlas image fitted to the slot icon box)', () 
   it('keeps the image aspect in a non-square box and refuses an empty crop', () => {
     const p = slotGlyphFit({ sourceW: 100, sourceH: 100, cropX: 0, cropY: 11, cropW: 100, cropH: 89 }, [90, 60])!
     expect(p.w).toBeCloseTo(60)
+    expect(p.h).toBeCloseTo(60)
+    // The Frag's crop (index.json): a 71 x 114 glyph keeps its 114 / 128 of the box in height.
+    const frag = slotGlyphFit({ sourceW: 128, sourceH: 128, cropX: 29, cropY: 8, cropW: 71, cropH: 114 }, [67.5, 67.5])!
+    expect(frag.h).toBeCloseTo(67.5 * 114 / 128)
     expect(slotGlyphFit({ sourceW: 100, sourceH: 100, cropX: 0, cropY: 0, cropW: 0, cropH: 10 }, [90, 90])).toBeNull()
   })
 })
