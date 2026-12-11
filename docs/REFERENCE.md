@@ -383,12 +383,21 @@ no viewer error. With no stored match it only warns; `-SkipLoadCheck` skips it. 
 with `node scripts/release-check.mjs --exe <exe> [--match <id>] [--data <dir>]` from `web\`.
 
 With `-Installer` the script also compiles a Windows installer (Inno Setup 6) from
-`tools\installer.iss` and writes `dist\installation-08-<version>-setup.exe`. The installer
-is per-user (no administrator prompt) and installs the release folder to
-`%LOCALAPPDATA%\Programs\Installation 08`: it shows the license, offers a Start menu
+`tools\installer.iss` and writes `dist\hindsight-setup.exe` — a fixed name, so the release's
+`releases/latest/download/hindsight-setup.exe` link serves every version. The installer is
+per-user only (no administrator prompt, no elevation choice: an all-users install into Program
+Files would break the self-update) and installs the release folder to
+`%LOCALAPPDATA%\Programs\Hindsight`: it shows the license, offers a Start menu
 shortcut (always) and a desktop shortcut (optional, off by default), and asks whether to launch
-the program at the end. Uninstalling removes the installed files only; the data folder
-(`%LOCALAPPDATA%\infinite-theater-3d`) is never touched. The script finds `ISCC.exe` on `PATH`
+the program at the end. A running installed copy is closed through the Restart Manager on
+install and uninstall (`CloseApplications`). The install also removes the old npx launcher's
+exe copies from `%LOCALAPPDATA%\infinite-theater-3d\bin`, and that folder when it ends up
+empty. Uninstalling removes the installed files plus the named items of the app's per-user
+root `%LOCALAPPDATA%\infinite-theater-3d`: the children of its `data\` (except `matches` when
+the user keeps them — asked once, kept by default, a silent uninstall keeps them without
+asking), `webview2\`, `bin\` and `window.json`; `data\` and the root themselves go only while
+empty. Signing keys and other private files in the root are never touched, and a locked file
+never aborts the uninstall. The script finds `ISCC.exe` on `PATH`
 or in the usual Inno Setup 6 install locations and fails with a clear message when it is not
 there.
 
