@@ -33,6 +33,11 @@ import type { BitmapPixels } from './slotBackdrop'
 export const HUD_WIRES_SCREEN = '7f222033'
 /** The two groups, top then bottom. */
 export const HUD_WIRES_GROUPS = ['#a45f24bd', '#11a7c534'] as const
+/**
+ * The HUD canvas region the wires' quads cover (units): the pairs span x -128..3968 (2 x 2048 centered),
+ * the top stacks start at y -276 and the bottom ones end at 1890 + 512.
+ */
+export const HUD_WIRES_REGION = { x: -128, y: -276, w: 4096, h: 2402 + 276 } as const
 /** The served meshes' file in the HUD set (`internal/weaponicons/hud_wires.go`). */
 export const HUD_WIRES_URL = '/static/weapons-assets/halo_infinite/hud/hud-wires.json'
 
@@ -76,9 +81,15 @@ function smoothRatio(num: number, den: number): number {
  * a = mask A color.a op, rgb = mask R color.rgb a), written to `out`; returns false when nothing adds.
  */
 export function twoToneLight(tt: TwoToneProgram, opacity: number, R: number, B: number, A: number, out: number[]): boolean {
-  const mask = smoothRatio(tt.max + tt.maxEdge - B, 2 * tt.maxEdge) * (1 - smoothRatio(tt.min + tt.minEdge - B, 2 * tt.minEdge))
+  // CONFIRMED (Library hud-wires.md "How the game draws a custom-geometry quad", pixel 631fd86e):
+  // m = min(1 - hi, lo); w = sat(0.999 s(...)); CurMeter clamped to [min, max]; an edge of 0 is a step
+  // whose 0/0 at the band edge is NaN, which sat makes 0 (smoothRatio's num > 0 test).
+  const lo = smoothRatio(tt.max + tt.maxEdge - B, 2 * tt.maxEdge)
+  const hi = smoothRatio(tt.min + tt.minEdge - B, 2 * tt.minEdge)
+  const mask = Math.min(1 - hi, lo)
   if (mask <= 0) return false
-  const c = smoothRatio(tt.cur + tt.edge - B, 2 * tt.edge)
+  const cur = Math.min(tt.max, Math.max(tt.min, tt.cur))
+  const c = clamp01(0.999 * smoothRatio(cur + tt.edge - B, 2 * tt.edge))
   const a = mask * A * (tt.right[3] + c * (tt.left[3] - tt.right[3])) * opacity
   if (a <= 0) return false
   const k = mask * R * a
@@ -102,11 +113,11 @@ function sampleRBA(p: BitmapPixels, u: number, v: number, out: number[]): void {
 
 /**
  * rasterizeWires: every wire quad's mesh drawn into `light` (linear RGB, `w` x `h` pixels, row major,
- * added to), the HUD canvas scaled by `k` pixels per unit. Each pixel center inside a triangle takes
+ * added to), the HUD canvas from (`ox`, `oy`) scaled by `k` pixels per unit. Each pixel center inside a triangle takes
  * the triangle's interpolated uv0, the bitmap there and the quad's two-tone program. A quad without
  * a mesh, a program or its bitmap's pixels is skipped. Returns how many triangles were drawn.
  */
-export function rasterizeWires(quads: readonly ShieldLightQuad[], meshes: Record<string, HudWireMesh>, pixels: (bitmap: string) => BitmapPixels | null, light: Float32Array, w: number, h: number, k: number): number {
+export function rasterizeWires(quads: readonly ShieldLightQuad[], meshes: Record<string, HudWireMesh>, pixels: (bitmap: string) => BitmapPixels | null, light: Float32Array, w: number, h: number, k: number, ox = 0, oy = 0): number {
   const s = [0, 0, 0], add = [0, 0, 0]
   let drawn = 0
   for (const q of quads) {
@@ -115,7 +126,7 @@ export function rasterizeWires(quads: readonly ShieldLightQuad[], meshes: Record
     if (!mesh || !px || !q.twoTone) continue
     const n = mesh.positions.length / 3
     const xy = new Float64Array(2 * n)
-    for (let i = 0; i < n; i++) { const [x, y] = wireVertex(mesh, i, q); xy[2 * i] = x * k; xy[2 * i + 1] = y * k }
+    for (let i = 0; i < n; i++) { const [x, y] = wireVertex(mesh, i, q); xy[2 * i] = (x - ox) * k; xy[2 * i + 1] = (y - oy) * k }
     for (let t = 0; t + 2 < mesh.indices.length; t += 3) {
       const i0 = mesh.indices[t], i1 = mesh.indices[t + 1], i2 = mesh.indices[t + 2]
       const x0 = xy[2 * i0], y0 = xy[2 * i0 + 1], x1 = xy[2 * i1], y1 = xy[2 * i1 + 1], x2 = xy[2 * i2], y2 = xy[2 * i2 + 1]
