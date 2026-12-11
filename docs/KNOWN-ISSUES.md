@@ -197,5 +197,7 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 ## Packaging
 
-- The packaged installer (`tools\package.ps1 -Installer`) builds, but the installed-app path
-  has not been walked through end to end on a clean machine yet.
+- The installer (`tools\package.ps1 -Installer` → `hindsight-setup.exe`) removes the app's data
+  on uninstall (`%LOCALAPPDATA%\infinite-theater-3d`, named items only; the downloaded matches
+  are kept when the user says so, which is the default and what a silent uninstall does), but
+  the installed-app path has not been walked through end to end on a clean machine yet.
