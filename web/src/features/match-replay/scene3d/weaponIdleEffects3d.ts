@@ -313,7 +313,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     this.pools = new ParticlePools(ctx.root, 'weapon-idle-effect', {
       sun: () => ctx.sunLight?.() ?? null,
       envAt: (p) => ctx.probeAt?.(p) ?? null,
-    }, false, meshAxisRule('idle'))
+    }, false, meshAxisRule('idle'), true)
     if (typeof window !== 'undefined') {
       Object.defineProperty(window, DEBUG_HOOK, { configurable: true, enumerable: false, get: () => this.debugRows.slice() })
     }

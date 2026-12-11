@@ -35,6 +35,7 @@ import * as THREE from 'three'
 import { api } from '@/lib/api/client'
 
 import { linkThenShow, warmDrawn } from './compileReady3d'
+import { FP_DEPTH_SCALE, squishMaterial } from './fpDepth3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { markLive } from './liveUpload3d'
 import { shieldExposure } from './shieldGenerator3d'
@@ -42,6 +43,7 @@ import { makeWaterProbe, sharedWaterSnapshot } from './water3d'
 import {
   APPEARANCE_DOUBLE_SIDED,
   APPEARANCE_EDGE_FADE,
+  CAMERA_FIRST_PERSON,
   RENDER_APPEARANCE_DOUBLE_SIDED,
   type IdleSystem,
   type LiveParticle,
@@ -451,10 +453,24 @@ float plasmaViewDepth(float z) {
   float n = uWaterCam.x, f = uWaterCam.y;
   return uWaterCam.z > 0.5 ? n + z * (f - n) : (n * f) / (f - z * (f - n));
 }
+// particleWindowDepth: the particle's own depth for the fade is its true view depth, never squished
+// (the game's vertex writes TEXCOORD0.z = dot(pvCameraBack, pvCameraPosition - vertex); infinite-
+// library oddball-fp-depth.md 1.5, CONFIRMED). A first-person pool draws squished (FIRST_PERSON_SQUISH,
+// fpDepth3d: window depth s' = 0.85 s) for the depth test, so its fragment depth is unsquished here.
+// The scene texel is linearized as stored, with this camera's unsquished near and far, as the game's
+// slot 3 does: a squished rig texel reads under near / 0.15 (0.133 wu at near 0.02), nearer than any
+// flame, so the fade over the first-person rig is 0 by the rule itself.
+float particleWindowDepth() {
+#ifdef FIRST_PERSON_SQUISH
+  return gl_FragCoord.z / ${FP_DEPTH_SCALE.toFixed(2)};
+#else
+  return gl_FragCoord.z;
+#endif
+}
 float plasmaDepthFade() {
   if (uWaterSnap < 0.5) return 1.0;
   float scene = plasmaViewDepth(texelFetch(uWaterDepth, ivec2(gl_FragCoord.xy), 0).r);
-  float t = (scene - plasmaViewDepth(gl_FragCoord.z)) / max(uPlasmaFade.x, 1e-6);
+  float t = (scene - plasmaViewDepth(particleWindowDepth())) / max(uPlasmaFade.x, 1e-6);
   if (uPlasmaFade.y > 0.5) t = 1.0 - t;
   return pow(clamp(t, 0.0, 1.0), max(uPlasmaFade.z, 1e-4));
 }
@@ -1700,6 +1716,21 @@ export function meshAxisRule(kind: 'level' | 'shot' | 'idle', aspect: 'pending' 
   return aspect
 }
 
+/**
+ * firstPersonPool: system `s`'s pool draws in the game's First-person Transparents Pass, with the
+ * squished first-person camera (infinite-library oddball-fp-depth.md 1.2-1.4, CONFIRMED: a system of
+ * camera mode 1 draws only when the instance is first person for the viewer, and every such draw goes
+ * to that pass and binds per-view slot 3, the squished camera). `layerSquishes`: the pools' layer
+ * draws camera mode 1 only on the viewer's own first-person rig (the held weapons' idle effects,
+ * `systemShown`). It is depth-tested in the same squished space as the rig (fpDepth3d) and fades by
+ * its unsquished depth (FRAGMENT particleWindowDepth). A system of another camera mode on a
+ * first-person instance also goes to that pass in the game; its pool is shared with third person here
+ * and stays unsquished (docs/TODO.md).
+ */
+export function firstPersonPool(s: IdleSystem, layerSquishes: boolean): boolean {
+  return layerSquishes && s.cameraMode === CAMERA_FIRST_PERSON
+}
+
 export class ParticlePools {
   private readonly pools = new Map<string, Pool | null>()
   private readonly quad = spriteQuad()
@@ -1708,6 +1739,7 @@ export class ParticlePools {
   private readonly light: ParticleLight | null
   private readonly styleTenYZ: boolean
   private readonly meshAxisScale: MeshAxisRule
+  private readonly firstPersonSquish: boolean
   /** The scene snapshot's probe, made with the first depth-faded plasma pool (`plasmaDepthFades`). */
   private snapshotProbe: THREE.Mesh | null = null
 
@@ -1716,13 +1748,17 @@ export class ParticlePools {
    * sun). `styleTenYZ`: billboard style 10 (quads and meshes) on the emitter's Y and Z (STYLE_TEN_YZ).
    * `meshAxisScale`: a mesh particle's per-axis scale (MESH_AXIS_SCALE), by rule `'yz'` or `'x'`
    * (true is `'yz'`); false: a mesh takes its size alone. Callers take it from `meshAxisRule`.
+   * `firstPersonSquish`: this layer draws a first-person-only system (camera mode 1) only on the
+   * viewer's own first-person rig, so its pool is that system's first-person pool and draws with the
+   * rig's squished depth (`firstPersonPool`).
    */
-  constructor(root: THREE.Object3D, prefix: string, light: ParticleLight | null = null, styleTenYZ = false, meshAxisScale: boolean | MeshAxisRule = false) {
+  constructor(root: THREE.Object3D, prefix: string, light: ParticleLight | null = null, styleTenYZ = false, meshAxisScale: boolean | MeshAxisRule = false, firstPersonSquish = false) {
     this.root = root
     this.prefix = prefix
     this.light = light
     this.styleTenYZ = styleTenYZ
     this.meshAxisScale = meshAxisScale === true ? 'yz' : meshAxisScale
+    this.firstPersonSquish = firstPersonSquish
   }
 
   begin(): void {
@@ -1791,6 +1827,8 @@ export class ParticlePools {
       this.pools.set(id, null)
       return null
     }
+    // Before the pool exists, so the warm-up (warmDrawn) and the link below build the squished program.
+    if (firstPersonPool(s, this.firstPersonSquish)) squishMaterial(material)
     const g = new THREE.BufferGeometry()
     for (const name of ['position', 'uv', 'normal']) g.setAttribute(name, geometry.getAttribute(name))
     if (geometry.index) g.setIndex(geometry.index)
