@@ -770,6 +770,24 @@ export function lastHeading(pts: readonly THREE.Vector3[]): THREE.Vector3 | null
 /** The smallest move (u) `lastHeading` takes as a heading. */
 const LAST_MOVE_MIN = 1e-3
 
+/**
+ * carriedBlastY: the height (three y) of the detonation of a grenade stuck to a player, which the
+ * film publishes without a height: the point it stuck at (`stuckY`, three y), carried by its host's
+ * track from the stick (`hostZAtStick`, Halo z) to the blast (`hostZAtBlast`). Null without the
+ * host's track at both frames. A stuck host keeps moving (e5228a42 on Interference, projectile 9:
+ * the victim ran 2.3 u and jumped before the blast), so the flight's end is not where it blows up.
+ */
+export function carriedBlastY(stuckY: number, hostZAtStick: number | null | undefined, hostZAtBlast: number | null | undefined): number | null {
+  if (hostZAtStick == null || hostZAtBlast == null) return null
+  return stuckY + (hostZAtBlast - hostZAtStick)
+}
+
+/** projectileIndexOf: the projectile a rest's ledger id names (`detonation/projectile/<i>`), null otherwise. */
+function projectileIndexOf(id: string | undefined): number | null {
+  const m = id ? /^detonation\/projectile\/(\d+)$/.exec(id) : null
+  return m ? Number(m[1]) : null
+}
+
 function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
   const doc = ctx.doc
   const holdBlast = Math.max(1, msToFrames(GRENADE_REST_HOLD_MS, doc))
@@ -778,15 +796,31 @@ function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
   // ends, and its scorch looks along the flight's last heading.
   const endsByFrame = new Map<number, { end: THREE.Vector3; into: THREE.Vector3 | null }[]>()
   for (const f of flights) endsByFrame.set(f.detoT, [...(endsByFrame.get(f.detoT) ?? []), { end: f.pts[f.pts.length - 1], into: lastHeading(f.pts) }])
+  const byIndex = new Map(flights.map((f) => [f.index, f]))
+  const stuckPoint = new THREE.Vector3()
   return buildRestFx(doc).map((rest) => {
     const kind = rest.tint ? 'explosion' : restKindOf(rest.rank)
     const [x, publishedY, z] = toThree(rest.x, rest.y, rest.z ?? 0)
     const ended = (endsByFrame.get(rest.frame) ?? []).find((e) => Math.hypot(e.end.x - x, e.end.z - z) < 1.5)
     const near = ended?.end
+    // A grenade stuck to a player blows up where its host carried it: the stuck point, moved by the
+    // host's track since the stick. Its flight ends at the stick, so once the host has moved more
+    // than the match radius the flight's end no longer finds it, and the floor cast from the map's
+    // ceiling put the blast on a roof or at height 0 (Interference sits near z 138: nothing drawn).
+    const own = byIndex.get(projectileIndexOf(rest.id) ?? -1)
+    const carried =
+      rest.z === undefined && own?.attach && own.pts.length > 0
+        ? carriedBlastY(
+            flightPointAt(own.at, own.pts, own.attach.from, stuckPoint).y,
+            ctx.slotState(own.attach.slot, own.attach.from)?.z,
+            ctx.slotState(own.attach.slot, rest.frame)?.z,
+          )
+        : null
     // The published height first (a throw's own detonation, schema 129: on the body it stuck to).
-    const y = rest.z !== undefined ? publishedY : near?.y ?? (ctx.ground.floorY(rest.x, rest.y, null) ?? 0) + REST_LIFT
-    // A detonation published with its height (on the body it stuck to) is in the air: it keeps its point.
-    const lift = rest.z !== undefined ? blastLiftOver(y, ctx.ground.floorY(rest.x, rest.y, y)) : BLAST_LIFT
+    const y = rest.z !== undefined ? publishedY : carried ?? near?.y ?? (ctx.ground.floorY(rest.x, rest.y, null) ?? 0) + REST_LIFT
+    // A detonation published with its height (on the body it stuck to) is in the air: it keeps its
+    // point; so does one carried by its host.
+    const lift = rest.z !== undefined || carried !== null ? blastLiftOver(y, ctx.ground.floorY(rest.x, rest.y, y)) : BLAST_LIFT
     return {
       rest,
       lift,
