@@ -538,7 +538,10 @@ const (
 	// 155 (fix/aquarius-parity): shader 377bfad9 is glass (himap shadersVitres), so Aquarius's
 	// seven 377bfad9 materials (the Blue Courtyard floor panel 8c5613ad over the cyan pipes and
 	// its siblings) go out see-through instead of opaque; every native map rebuilds once.
-	BuildFormat                = 155
+	// 156 (fix/streets-signs): a holo sign (shader 6eb5a1b6) with enable_stereoscopic off goes
+	// out as its picture's RGB, not RGB times alpha, so Streets' GAUSS ad 8767c413 lights; every
+	// native map rebuilds once.
+	BuildFormat                = 156
 	BuildFormatKey             = "buildFormat"
 	BreakerMaterialRevisionKey = "breakerMaterialRevision"
 	// ForgeProbesKey (onyx): true in a Forge map's asset.extras when its light probes are the map's
