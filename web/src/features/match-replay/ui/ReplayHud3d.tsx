@@ -53,11 +53,18 @@ import { FollowedNameplate3d } from './FollowedNameplate3d'
 // a set built before them, the fallback face draws. `fontsIn` repaints the reticle and scope
 // canvases (which skip unchanged paints) once the faces are in, as their texts draw in them.
 let fontsIn = false
-void ensureHudFonts().then(() => { fontsIn = true })
-// The game's HUD inks (its CUI color tables), set on the document's tokens once served.
-void ensureHudColors()
-// The game's reticle screens (`reticleScreens`) and their bitmaps, fetched once from the HUD set.
-void ensureReticleImages()
+/**
+ * warmHudSet starts the HUD set's loads, each fetched once: the faces, the game's HUD inks (its CUI
+ * color tables, set on the document's tokens once served) and the reticle screens (`reticleScreens`)
+ * with their bitmaps. Called when a HUD mounts, never at import: a host page sets the server base
+ * (`setServerBase`) when it mounts the scene, after importing it, and a load started before that
+ * asks the page's own root, fails, and is never asked again (no reticle, no game inks or faces).
+ */
+function warmHudSet(): void {
+  void ensureHudFonts().then(() => { fontsIn = true })
+  void ensureHudColors()
+  void ensureReticleImages()
+}
 /** The hand-made shield bar's place (before the game's quad loads), clear of the player's top strip. */
 const SHIELD_LEGACY_STYLE: CSSProperties = { position: 'absolute', top: 'max(8%, calc(var(--bc-chrome-top, 0px) + 6px))', left: '50%', width: 'min(39cqh, 90%)', minWidth: 160, transform: 'translateX(-50%)' }
 const HUD_STYLE = { color: tokenCssVar('replay-hud-on-dark'), fontFamily: HUD_FONT_FAMILY, fontSize: HUD_EM_CSS, textShadow: '0 1px 2px var(--replay-hud-shadow)' }
@@ -137,6 +144,7 @@ function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rig
  * and the kill feed are. `killFeed` false (the host draws its own feed) drops the feed and nothing else.
  */
 export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean }) {
+  useEffect(warmHudSet, [])
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
   // The game's HUD Opacity setting (`hudOpacity`): every HUD screen binds it to its root's opacity,
