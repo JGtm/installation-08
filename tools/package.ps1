@@ -232,7 +232,10 @@ Compress-Archive -Path $pkgDir -DestinationPath $zip
 # --- 6. The installer (only with -Installer): compile tools\installer.iss with Inno
 # Setup 6 (ISCC.exe), found on PATH first, then the usual per-user and system install
 # locations. The script takes the version and the release folder as /D defines; the
-# output lands in the output folder (/O, dist\ by default) as hindsight-<version>-setup.exe.
+# output lands in the output folder (/O, dist\ by default) as hindsight-setup.exe — a
+# fixed name, so the release's
+# https://github.com/llampwall/hindsight/releases/latest/download/hindsight-setup.exe
+# is a stable link for every version.
 if ($Installer) {
     $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
     if (-not $iscc) {
@@ -250,7 +253,7 @@ if ($Installer) {
     Write-Host "Compiling installer with $iscc ..."
     & $iscc "/DVersion=$Version" "/DPackageDir=$pkgDir" "/O$outDir" (Join-Path $scriptDir 'installer.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
-    $setup = Join-Path $outDir "hindsight-$Version-setup.exe"
+    $setup = Join-Path $outDir "hindsight-setup.exe"
     if (-not (Test-Path $setup)) { throw "installer was not produced: $setup" }
 }
 

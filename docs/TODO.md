@@ -8,7 +8,10 @@ are in [PARITY.md](PARITY.md).
 ## Migration (still open)
 
 - Film export: not checked since the UI redesign (the transport bar itself is done).
-- Installer: the release package builds (`tools\package.ps1`); the installer path is unchecked.
+- Installer: built (`tools\package.ps1 -Installer` → `hindsight-setup.exe`, per-user install,
+  uninstall cleans the app's data root except what its form keeps — films, sign-in/settings);
+  the end-to-end walk of the installed-app path is pending by the lead.
+- README: the download link moves to `hindsight-setup.exe` with the first release that ships it.
 
 ## Oddball skull port (Jordan, 2026-12-08)
 
