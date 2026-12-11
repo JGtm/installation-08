@@ -139,8 +139,8 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - The shroud screen has no ground band, no deploy/retract animation, and an opaque view from
   inside it.
 - The capture-the-flag banner shows the flag's cloth and team emblem, but statically: it does
-  not flutter, does not yet appear on the first-person carrying rig, and a dropped flag does
-  not show its correct tilt (the match recording does not carry that data).
+  not flutter, and a dropped flag stays upright as it falls (the match recording carries its
+  path but not its tilt).
 
 ## Viewer
 

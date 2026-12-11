@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.2.9
+
+Signs and glows:
+
+- Signs, screens and glowing panels that draw on their own show again on every map. A change in
+  0.2.8 stopped their shaders from compiling, so they drew nothing; on Streets the GAUSS
+  billboard, the FREE sign and the ramen panel were among them.
+- Streets' holo sign pictures draw their whole picture instead of being cut by an alpha channel
+  their shader never reads.
+- Each map rebuilds once, the first time it opens after the update.
+
+Capture the flag:
+
+- The flag spawn plays its home effect while its flag is home, and the stand's clamps hold the
+  flag.
+- Near a flag you can take, the HUD shows PICK UP FLAG with the flag's own icon. The flag's
+  waypoint has its label, and a dropped flag's return ring starts full and drains as the flag
+  nears its return, as in the game.
+- A dropped flag falls along the path the film records instead of jumping to where it lands,
+  and the boundary the game draws around a dropped flag is drawn. A dropped Oddball falls through
+  the air too.
+- The banner cloth hangs from its own marker, with its glows on the cloth.
+- When the followed player takes the flag, first person plays the flag's draw.
+
+Viewer and library:
+
+- Finder mode is now an **Event follow** checkbox, on by default. With it on, clicking an
+  event's mark frames that event and "Back to my view" returns you; with it off, the camera stays
+  in whatever view you were in.
+- The library's tabs are All, Downloaded and Favorites. The star adds a match to Favorites (key
+  F). Existing stars carry over.
+- The match history pages back through older seasons; it stopped about eight months back.
+- An empty match library shows the home screen's ring scene behind it.
+- Team plates on light team colors (yellow) use dark text.
+
+Maps:
+
+- Aquarius: the Blue Courtyard's floor glass is see-through, with the cyan pipes under it.
+- Recharge: the bottom-mid rotor turns.
+- Forge effect systems play at their own markers.
+
+HUD and grenades:
+
+- The grenade slot draws the game's own silhouette.
+- A magazine weapon's ammo count no longer shows as a percent.
+- A grenade stuck to a moving player explodes where the player carried it.
+
+Rendered videos:
+
+- A clean render draws no analysis aids unless its camera script asks for them, and the watched
+  player's name is not painted twice when the nameplate sits at the top.
+
 ## 0.2.8
 
 First person sounds and feels like the game's own:
