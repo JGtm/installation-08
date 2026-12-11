@@ -2,39 +2,47 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
 // hindsight.mjs: the `npx hindsight-app` launcher. It holds no binary. On first run it
-// downloads hindsight.exe from the latest GitHub release of llampwall/hindsight, checks its
-// SHA-256 against the digest GitHub publishes for the asset, and starts it. Later runs start
-// the exe already installed: the app updates itself in place, so the launcher never downloads
-// over an existing exe unless asked to with --reinstall. Plain Node 18+, no dependencies.
+// installs Hindsight for the current user: it downloads the latest GitHub release's
+// hindsight-setup.exe (the Inno Setup installer from tools\installer.iss), checks its
+// SHA-256 against the digest GitHub publishes for the asset, and runs it silently
+// (/VERYSILENT /CURRENTUSER), which puts the app in %LOCALAPPDATA%\Programs\Hindsight and
+// registers it under Installed apps. A release without a setup asset (the older ones)
+// falls back to downloading hindsight.exe into the install folder directly. Later runs
+// start the installed copy: the app updates itself in place, so the launcher never
+// downloads over an existing install unless asked to with --reinstall. Plain Node 18+,
+// no dependencies.
 
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 const REPO = 'llampwall/hindsight';
-const ASSET = 'hindsight.exe';
+const SETUP_ASSET = 'hindsight-setup.exe';
+const EXE_ASSET = 'hindsight.exe';
 const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const USER_AGENT = 'hindsight-app-launcher';
 
 const HELP = `Usage: npx hindsight-app [options]
 
-Starts Hindsight. The first run downloads hindsight.exe from the latest release of
-github.com/${REPO}, checks its SHA-256 and installs it for this user; later runs start
-the installed copy, which keeps itself up to date.
+Starts Hindsight. The first run installs it for this user: it downloads the latest
+release's ${SETUP_ASSET} from github.com/${REPO}, checks its SHA-256 and runs the
+installer silently, which puts the app in %LOCALAPPDATA%\\Programs\\Hindsight. Later
+runs start the installed copy, which keeps itself up to date. A release without a
+setup asset falls back to downloading ${EXE_ASSET} into the install folder.
 
 Options:
-  --no-launch   download and verify only, then print the exe's path
-  --reinstall   download the latest release again over the installed exe
+  --no-launch   install and verify only, then print the exe's path
+  --reinstall   install the latest release again over the installed copy
   --version     print the launcher's version
   --help        print this help
 
 Environment:
-  HINDSIGHT_HOME  install folder (default %LOCALAPPDATA%\\infinite-theater-3d\\bin)`;
+  HINDSIGHT_HOME  install folder (default %LOCALAPPDATA%\\Programs\\Hindsight)`;
 
 function launcherVersion() {
   const pkg = join(dirname(fileURLToPath(import.meta.url)), 'package.json');
@@ -45,24 +53,24 @@ function launcherVersion() {
   }
 }
 
-// installDir is HINDSIGHT_HOME, else a bin folder beside the app's own data folder
-// (%LOCALAPPDATA%\infinite-theater-3d\data): per user, so the app's self-update can replace
-// the exe in place without admin rights.
+// installDir is HINDSIGHT_HOME, else the per-user folder the Inno Setup installer
+// (tools\installer.iss) installs to, so the launcher and the installer never disagree
+// about where the app lives.
 function installDir() {
   if (process.env.HINDSIGHT_HOME) return process.env.HINDSIGHT_HOME;
   const local = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
-  return join(local, 'infinite-theater-3d', 'bin');
+  return join(local, 'Programs', 'Hindsight');
 }
 
-async function latestAsset() {
+// latestRelease reads the latest release and finds the two assets the launcher knows.
+async function latestRelease() {
   const res = await fetch(RELEASE_API, {
     headers: { 'User-Agent': USER_AGENT, Accept: 'application/vnd.github+json' },
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for the latest release`);
   const release = await res.json();
-  const asset = (release.assets || []).find((a) => a.name === ASSET);
-  if (!asset) throw new Error(`release ${release.tag_name} has no ${ASSET} asset`);
-  return { tag: release.tag_name, url: asset.browser_download_url, size: asset.size, digest: asset.digest };
+  const find = (name) => (release.assets || []).find((a) => a.name === name);
+  return { tag: release.tag_name, setup: find(SETUP_ASSET), exe: find(EXE_ASSET) };
 }
 
 // expectedSha256 reads the hex digest from the asset's `sha256:<hex>` digest field, or null.
@@ -113,15 +121,9 @@ function removeQuietly(file) {
   }
 }
 
-async function install(dir, exe) {
-  mkdirSync(dir, { recursive: true });
-  const asset = await latestAsset();
-  const want = expectedSha256(asset.digest);
-  if (!want) {
-    throw new Error(`release ${asset.tag} publishes no SHA-256 digest for ${ASSET}; refusing to install it`);
-  }
-  console.log(`Downloading Hindsight ${asset.tag} from github.com/${REPO}`);
-  const tmp = `${exe}.download-${process.pid}`;
+// downloadVerified downloads the asset to tmp while hashing it, and keeps the file only
+// when its SHA-256 is want; on a mismatch or a failed download the temp file is deleted.
+async function downloadVerified(asset, want, tmp) {
   let got;
   try {
     got = await download(asset, tmp);
@@ -134,6 +136,69 @@ async function install(dir, exe) {
     throw new Error(`SHA-256 mismatch: got ${got}, the release lists ${want}; the download was deleted and not run`);
   }
   console.log(`SHA-256 verified: ${got}`);
+}
+
+// runAndWait spawns file with args and resolves with its exit code. windowsHide and not
+// detached: the child must not open a console window of its own, and it stays in this
+// process's job so nothing it leaves behind outlives the launcher.
+function runAndWait(file, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { windowsHide: true, stdio: 'ignore' });
+    child.on('error', reject);
+    child.on('close', (code, signal) => {
+      if (signal) reject(new Error(`${file} did not finish (killed by ${signal})`));
+      else resolve(code);
+    });
+  });
+}
+
+// install gets the latest release into dir. A release carrying the setup asset is
+// installed the way a user installs Hindsight by hand: download it, verify it, run it
+// silently for the current user. Older releases carry no setup asset; those fall back to
+// downloading the exe into dir directly.
+async function install(dir, exe) {
+  const release = await latestRelease();
+  console.log(`Installing Hindsight ${release.tag} from github.com/${REPO}`);
+  if (release.setup) {
+    await installViaSetup(release.setup, release.tag, dir);
+  } else if (release.exe) {
+    await installExe(release.exe, release.tag, dir, exe);
+  } else {
+    throw new Error(`release ${release.tag} has no ${SETUP_ASSET} or ${EXE_ASSET} asset`);
+  }
+}
+
+async function installViaSetup(asset, tag, dir) {
+  const want = expectedSha256(asset.digest);
+  if (!want) {
+    throw new Error(`release ${tag} publishes no SHA-256 digest for ${SETUP_ASSET}; refusing to install it`);
+  }
+  const tmp = join(tmpdir(), `hindsight-setup-${process.pid}.exe`);
+  await downloadVerified(asset, want, tmp);
+  try {
+    // The silent per-user install. /DIR only when HINDSIGHT_HOME overrides the folder;
+    // otherwise the installer's own default is the same folder.
+    const args = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER'];
+    if (process.env.HINDSIGHT_HOME) args.push(`/DIR=${dir}`);
+    console.log('Running the installer...');
+    const code = await runAndWait(tmp, args);
+    if (code !== 0) {
+      throw new Error(`the installer exited with code ${code}; Hindsight was not installed`);
+    }
+  } finally {
+    removeQuietly(tmp);
+  }
+}
+
+// installExe is the fallback for releases without a setup asset: the exe itself, into dir.
+async function installExe(asset, tag, dir, exe) {
+  const want = expectedSha256(asset.digest);
+  if (!want) {
+    throw new Error(`release ${tag} publishes no SHA-256 digest for ${EXE_ASSET}; refusing to install it`);
+  }
+  mkdirSync(dir, { recursive: true });
+  const tmp = `${exe}.download-${process.pid}`;
+  await downloadVerified(asset, want, tmp);
   try {
     renameSync(tmp, exe);
   } catch (err) {
@@ -184,7 +249,7 @@ async function main(argv) {
     return 1;
   }
   const dir = installDir();
-  const exe = join(dir, ASSET);
+  const exe = join(dir, EXE_ASSET);
   if (argv.includes('--reinstall') || !existsSync(exe)) {
     await install(dir, exe);
   } else {
