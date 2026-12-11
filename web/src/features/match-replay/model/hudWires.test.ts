@@ -38,8 +38,9 @@ describe('twoToneLight', () => {
     const out = [0, 0, 0]
     // B 0.2: c = 1 (Left); mask 1; a = 1 x 1 x 1 x 0.7; rgb = R a Left.
     expect(twoToneLight(main, 0.7, 0.5, 0.2, 1, out)).toBe(true)
-    expect(out[0]).toBeCloseTo(0.5 * 0.7 * 0.3, 9)
-    expect(out[2]).toBeCloseTo(0.35, 9)
+    // w = 0.999 at full Left (the program's sat(0.999 s(...))): a = 0.7 x 0.999.
+    expect(out[0]).toBeCloseTo(0.5 * 0.7 * 0.999 * 0.3, 9)
+    expect(out[2]).toBeCloseTo(0.5 * 0.7 * 0.999, 9)
   })
   it('adds nothing where blue is past Cur + edge (Right is clear)', () => {
     expect(twoToneLight(main, 0.7, 1, 0.6, 1, [0, 0, 0])).toBe(false)
@@ -83,7 +84,7 @@ describe('rasterizeWires', () => {
     const w = 40, h = 20, light = new Float32Array(w * h * 3)
     const quad: ShieldLightQuad = { bitmap: 'b', m: [1, 0, 0, 1, 0, 0], w: 40, h: 20, flipX: false, flipY: false, tint: [1, 1, 1], opacity: 1, twoTone: main, geo: 'g' }
     expect(rasterizeWires([quad, { ...quad, geo: 'none' }], { g: mesh }, () => tex, light, w, h, 1)).toBe(2)
-    expect(light[(10 * w + 20) * 3 + 2]).toBeCloseTo(1, 6)
+    expect(light[(10 * w + 20) * 3 + 2]).toBeCloseTo(0.999, 6)
   })
 })
 

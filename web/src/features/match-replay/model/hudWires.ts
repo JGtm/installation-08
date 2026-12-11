@@ -76,9 +76,15 @@ function smoothRatio(num: number, den: number): number {
  * a = mask A color.a op, rgb = mask R color.rgb a), written to `out`; returns false when nothing adds.
  */
 export function twoToneLight(tt: TwoToneProgram, opacity: number, R: number, B: number, A: number, out: number[]): boolean {
-  const mask = smoothRatio(tt.max + tt.maxEdge - B, 2 * tt.maxEdge) * (1 - smoothRatio(tt.min + tt.minEdge - B, 2 * tt.minEdge))
+  // CONFIRMED (Library hud-wires.md "How the game draws a custom-geometry quad", pixel 631fd86e):
+  // m = min(1 - hi, lo); w = sat(0.999 s(...)); CurMeter clamped to [min, max]; an edge of 0 is a step
+  // whose 0/0 at the band edge is NaN, which sat makes 0 (smoothRatio's num > 0 test).
+  const lo = smoothRatio(tt.max + tt.maxEdge - B, 2 * tt.maxEdge)
+  const hi = smoothRatio(tt.min + tt.minEdge - B, 2 * tt.minEdge)
+  const mask = Math.min(1 - hi, lo)
   if (mask <= 0) return false
-  const c = smoothRatio(tt.cur + tt.edge - B, 2 * tt.edge)
+  const cur = Math.min(tt.max, Math.max(tt.min, tt.cur))
+  const c = clamp01(0.999 * smoothRatio(cur + tt.edge - B, 2 * tt.edge))
   const a = mask * A * (tt.right[3] + c * (tt.left[3] - tt.right[3])) * opacity
   if (a <= 0) return false
   const k = mask * R * a
