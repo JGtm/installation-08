@@ -83,4 +83,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, flag-fall): 151 -> 152, a `dropped` flag span carries its fall
 // (`path`: the free life's samples with height, flag_carries_lives.go flagFallPath) and every
 // `objectiveObjects` point its height `z`; a 151 artifact has neither, and its flag jumps to its rest.
-const SchemaVersion = 152
+// LOCAL-CHANGE (infinite-theater-3d, card-count): 152 -> 153, a skull carry starts at the ball
+// weapon's take on the held-weapon channel when the film records one (skull_carries.go,
+// skullTakeBefore); a 152 artifact dates every pickup by the tick estimate, 429 ms late on 512155b9.
+const SchemaVersion = 153

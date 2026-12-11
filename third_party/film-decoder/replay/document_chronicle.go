@@ -4628,3 +4628,17 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 151 -> 152.
 //
 //	LE PARC         un artefact 151 : verdict `a republier` (flags jump to their rest, skulls slide on the floor).
+//
+// v153 (2026-12-11, LOCAL-CHANGE infinite-theater-3d) : an Oddball pickup is dated by the ball weapon's take.
+//
+//	`skullCarries[].t0`  now the frame of the carrier's take of the ball weapon (family 0x0017592c
+//	                 on the held-weapon channel, skull_carries.go skullTakeBefore) when the film
+//	                 records one within one closing gap before the train's first tick and after
+//	                 his previous train; the first tick minus a half tick only when it records
+//	                 none. On 512155b9 (Recharge) the estimate lagged each take by 429 ms
+//	                 (446127, 456489, 460746 ms against 446556, 456918, 461175 ms), so first person
+//	                 held an empty hand between the take and the carry. `t1` is unchanged.
+//
+//	CE QUI MONTE    `SchemaVersion` 152 -> 153.
+//
+//	LE PARC         un artefact 152 : verdict `a republier` (Oddball pickups dated late).

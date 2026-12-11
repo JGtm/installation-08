@@ -37,6 +37,8 @@ import type { TeamNamingText } from '../lib/halo/teamLabel'
 import { campLabel } from '../lib/replay/replayCamps'
 import { buildPlayers, groupByTeam, rosterEntryKey } from '../lib/replay/rosterLogic'
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
+import { assistsRecorded, playerCountersOf } from '../features/match-replay/model/replayScoreboardLogic'
+import { scoreTimelineOf } from '../lib/replay/scoreTimeline'
 import { SPEED_MULTIPLIERS } from '../features/match-replay/settings/useReplaySettings'
 import type { SceneView3d } from '../features/match-replay/scene3d/topDownLogic'
 import type { CameraMode3d } from '../features/match-replay/scene3d/replayScene3d'
@@ -382,17 +384,29 @@ export function PlayerTransport(props: PlayerTransportProps) {
     }
     return { kill: k, death: d }
   }, [kills, viewpoint])
-  // The plate's K / D / A, as Halo writes it: the match sheet's row for him (the scoreboard's own
-  // numbers), else the kill feed's kills and deaths with no assists.
+  // The plate's K / D / A, as Halo writes it, AT THE PLAYHEAD: the film's counters for him read
+  // by the scoreboard's own rule (`playerCountersOf`, assists only when the film records any,
+  // `assistsRecorded`), so the plate and the scoreboard always agree; when the film publishes no
+  // counters for him, the kill feed's kills and deaths up to the playhead with no assists. The
+  // plate re-renders with the clock (`useFrame`), so this is one series lookup per frame.
+  const scoreTimeline = useMemo(() => scoreTimelineOf(doc), [doc])
+  const hasAssists = useMemo(() => assistsRecorded(scoreTimeline), [scoreTimeline])
+  const followedPlayer = useMemo(() => (viewpoint ? players.find((p) => p.xuid === viewpoint) : undefined), [players, viewpoint])
   const kda = useMemo(() => {
     if (!viewpoint) return null
-    const row = sheet?.find((r) => r.xuid === viewpoint)
-    const k = row?.kills ?? counts?.kill
-    const d = row?.deaths ?? counts?.death
-    if (k == null || d == null) return null
-    const a = row?.assists
-    return a != null ? `${k} / ${d} / ${a}` : `${k} / ${d}`
-  }, [viewpoint, sheet, counts])
+    const live = playerCountersOf(scoreTimeline, followedPlayer ?? { xuid: viewpoint }, frame)
+    if (live) return hasAssists ? `${live.kills} / ${live.deaths} / ${live.assists}` : `${live.kills} / ${live.deaths}`
+    if (!kills) return null
+    const nowMs = frameToMs(frame, doc)
+    let k = 0
+    let d = 0
+    for (const kill of kills) {
+      if (kill.replayMs > nowMs) continue
+      if (kill.victimXuid === viewpoint) d++
+      else if (kill.xuid === viewpoint) k++
+    }
+    return `${k} / ${d}`
+  }, [viewpoint, scoreTimeline, followedPlayer, frame, hasAssists, kills, doc])
   const menuCounts = useMemo(() => {
     if (!viewpoint) return kills ? matchCounts(kills, medals ?? []) : undefined
     const medal = medals ? medals.filter((m) => m.xuid === viewpoint).length : undefined

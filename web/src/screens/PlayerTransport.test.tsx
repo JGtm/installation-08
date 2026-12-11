@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { dispositionEntry, observerTeamEntry } from '../features/match-replay/settings/dispositionPalette'
 import { observerPair } from '../features/match-replay/settings/observerColors'
@@ -393,12 +393,48 @@ it("the Marks menu counts the followed player's kills, deaths and medals", () =>
   expect(rows.map((r) => r.textContent)).toEqual(['Kills1', 'Deaths1', 'Medals1'])
 })
 
-it("the plate reads the followed player's K / D / A from the match sheet, else the feed's K / D", () => {
-  const withSheet = renderTransport({ timeline: stubTimeline(), viewpoint: 'A', kills: markKills, sheet: [{ xuid: 'A', gamertag: 'A', team_side: null, kills: 8, deaths: 12, assists: 3 }] })
-  expect(withSheet.utils.container.querySelector('.bc-tl-plate-kd')?.textContent).toBe('8 / 12 / 3')
-  withSheet.utils.unmount()
-  const noSheet = renderTransport({ timeline: stubTimeline(), viewpoint: 'A', kills: markKills })
-  expect(noSheet.utils.container.querySelector('.bc-tl-plate-kd')?.textContent).toBe('1 / 1')
+it("the plate counts the followed player's K / D / A up to the playhead, never the match totals", () => {
+  const feedDoc = testReplayDoc({ frameCount: 3000 })
+  const fps = framesPerSecond(feedDoc)
+  const series = (total: { t: number; v: number }[]) => ({ rounds: [], total })
+  // The film's counters for A: a kill at frame 100, a death at 200, an assist at 300.
+  const doc = testReplayDoc({
+    frameCount: 3000,
+    roster: [{ filmIndex: 0, xuid: 'A', name: 'A', team: 0 }],
+    scoreTimeline: {
+      teams: [{ teamId: 0, rounds: [], total: [] }],
+      players: [{
+        xuid: 'A',
+        score: series([]),
+        kills: series([{ t: 100, v: 1 }]),
+        deaths: series([{ t: 200, v: 1 }]),
+        assists: series([{ t: 300, v: 1 }]),
+      }],
+    },
+  })
+  // The match sheet's whole-match totals are never what the plate shows.
+  const sheet = [{ xuid: 'A', gamertag: 'A', team_side: null, kills: 8, deaths: 12, assists: 3 }]
+  const frameStore = createFrameStore(0)
+  const live = renderTransport({ doc, frameStore, timeline: stubTimeline(), viewpoint: 'A', kills: markKills, sheet })
+  const plate = () => live.utils.container.querySelector('.bc-tl-plate-kd')?.textContent
+  expect(plate()).toBe('0 / 0 / 0')
+  act(() => frameStore.set(250))
+  expect(plate()).toBe('1 / 1 / 0')
+  act(() => frameStore.set(300))
+  expect(plate()).toBe('1 / 1 / 1')
+  act(() => frameStore.set(50)) // a seek back counts back down
+  expect(plate()).toBe('0 / 0 / 0')
+  live.utils.unmount()
+
+  // A film with no counters for him: the kill feed's kills and deaths up to the playhead.
+  const feedStore = createFrameStore(0)
+  const feed = renderTransport({ doc: feedDoc, frameStore: feedStore, timeline: stubTimeline(), viewpoint: 'A', kills: markKills })
+  const feedPlate = () => feed.utils.container.querySelector('.bc-tl-plate-kd')?.textContent
+  expect(feedPlate()).toBe('0 / 0')
+  act(() => feedStore.set(Math.ceil(30 * fps)))
+  expect(feedPlate()).toBe('1 / 0')
+  act(() => feedStore.set(Math.ceil(45 * fps)))
+  expect(feedPlate()).toBe('1 / 1')
 })
 
 it('a checked kind with several types offers a type select, and toggling a row calls the timeline', () => {
