@@ -123,6 +123,25 @@ describe('Tracks3d players — bots included', () => {
   })
 })
 
+describe('Tracks3d.life — the biped slot is per life', () => {
+  // A player respawns into another biped slot: a reader of his slot at a frame (the objective
+  // carrier navpoint, `objectiveNavpoints3d.carrierAnchor`) takes it from the life live then.
+  const doc = testReplayDoc({
+    frameIntervalMs: 100,
+    tracks: [
+      { slot: 2, team: 0, xuid: 'A', startFrame: 0, endFrame: 4, points: [{ t: 0, x: 0, y: 0, z: 0 }, { t: 4, x: 1, y: 0, z: 0 }] },
+      { slot: 7, team: 0, xuid: 'A', startFrame: 10, endFrame: 14, points: [{ t: 10, x: 5, y: 0, z: 0 }, { t: 14, x: 6, y: 0, z: 0 }] },
+    ],
+  })
+  const tracks = buildTracks3d(doc)
+
+  it('answers the later life slot in a later life, not the first track slot', () => {
+    expect(tracks.life('A', 2)?.slot).toBe(2)
+    expect(tracks.life('A', 12)?.slot).toBe(7)
+    expect(doc.tracks.find((t) => t.xuid === 'A')?.slot).toBe(2)
+  })
+})
+
 describe('Tracks3d.sample — on the C1 curve', () => {
   const doc = testReplayDoc({
     frameIntervalMs: 100,
