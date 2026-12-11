@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 
 import { noteLateObject } from './lateLinks3d'
+import { squishFirstPersonIn } from './fpDepth3d'
 import { applySinglePass } from './singlePass3d'
 
 /** The longest a load waits on a parallel compile before drawing anyway (the draw then links what is left). */
@@ -107,6 +108,8 @@ export function clearCachedCompiler(compiler: CachedCompiler): void { if (cached
  */
 export function compileIfCached(object: THREE.Object3D): boolean {
   if (!cachedCompiler) return false
+  // A first-person rig's new copies get its depth squish before their programs are built (`fpDepth3d`).
+  squishFirstPersonIn(object)
   try { return cachedCompiler(object) } catch { return false }
 }
 
@@ -119,6 +122,7 @@ export function compileIfCached(object: THREE.Object3D): boolean {
  */
 export function compileLate(object: THREE.Object3D, alone = false): Promise<void> | null {
   if (!lateCompiler) return null
+  squishFirstPersonIn(object)
   try { return lateCompiler(object, alone).catch(() => undefined) } catch { return null }
 }
 

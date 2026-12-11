@@ -5,6 +5,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { cloak, type Avatar } from './avatar3d'
 import { cloakedBy } from './spartan3d'
 import { compileLate, compileReady, warmDrawn } from './compileReady3d'
+import { squishFirstPersonIn } from './fpDepth3d'
 import { timed, timedSync } from './perf3d'
 import type { Outline3d } from './outline3d'
 import { onAtlas, standardMaterials, withReflection } from './playerProbe3d'
@@ -84,6 +85,9 @@ async function compileAndLoad(
     for (const p of parts) if (p) { d += p[0]; t += p[1] }
     objects.onProgress?.(d, t)
   }
+  // The first-person rig's materials compile with its depth squish (`fpDepth3d`), never switched on later.
+  squishFirstPersonIn(scene)
+  for (const source of detaches) squishFirstPersonIn(source)
   const compilations = timedSync('warmup-compile-start', () => {
     try {
       renderer.setRenderTarget(composer.readBuffer)
