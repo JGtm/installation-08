@@ -98,8 +98,6 @@ export interface ShieldLightQuad {
   tile?: [number, number]
   /** The cmask quads (the container's explicit_shader `prop_cmask`): the quad's output times their alpha. */
   clip?: ShieldLightQuad[]
-  /** The quad's custom geometry (`prop_custom_geo`, an rtgo id), drawn instead of the box (`hudWires.ts`). */
-  geo?: string
 }
 
 const mul = (m: Mat, n: Mat): Mat => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]]
@@ -254,15 +252,6 @@ export function shieldBarQuads(part: SpecPart, inputs: ShieldScreenInputs, bitma
  */
 export function shieldHealthQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bitmap: string) => [number, number] | null): { quads: ShieldLightQuad[]; w: number; h: number } | null {
   return screenQuads(part, inputs, bitmapSize, SHIELD_HEALTH_GROUP, true, true)
-}
-
-/**
- * screenLightQuads: the additive quads of any group `groupName` of a served HUD screen, laid out from
- * the canvas root down with the tint and opacity chains above (the alert's walk, `shieldLightQuads`),
- * at rest; empty when the screen has no such group.
- */
-export function screenLightQuads(part: SpecPart, groupName: string, bitmapSize: (bitmap: string) => [number, number] | null): ShieldLightQuad[] {
-  return screenQuads(part, { shield: 1, brokenAgeMs: null }, bitmapSize, groupName, false)?.quads ?? []
 }
 
 /** A box on the HUD canvas (units, y down). */
@@ -466,7 +455,6 @@ function screenQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bi
           ...(all ? { additive: myBlend === ADDITIVE } : {}),
           ...(all && (tu > 0 || tv > 0) ? { tile: [tu || 1, tv || 1] as [number, number] } : {}),
           ...(clip ? { clip } : {}),
-          ...(n.t?.prop_custom_geo ? { geo: n.t.prop_custom_geo.replace(/^rtgo:/, '') } : {}),
         })
       }
     }

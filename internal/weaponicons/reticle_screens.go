@@ -425,22 +425,19 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // weapon's Scope and Mags), 3 the sprite sets' further frames (Bitmaps `<id>#<frame>`) and each weapon's Magazine, 4 the text
 // widgets' Strings, 5 each bitmap's own size (BitmapSizes), 6 the HUD's own screens (Hud: the shield
 // bar screen and its bitmaps), 7 the grenade slot screen in Hud (the weapon corner's slot backdrop
-// and its bitmaps), 8 each weapon's live error fields (ErrorDecel, FiringPenalty, CrouchedPenalty),
-// 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9);
+// and its bitmaps), 8 each weapon's live error fields (ErrorDecel, FiringPenalty, CrouchedPenalty);
 // an older file (a file without it reads 0)
 // is rebuilt once. The viewer's RETICLE_SCREENS_VERSION (web reticleScreens.ts) must equal it: a page
 // that receives an older file fetches it again until the rebuilt one arrives.
-const ReticleScreensVersion = 9
+const ReticleScreensVersion = 8
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
 // weapon corner's grenade slot `cusc af8a25b4` (`ecab1ddc` -> abilities `26dfe4da`) over the ability
 // slot template `bd9fbb75`, which the equipment slot `0b461a5f` instantiates too. The slot's
 // backdrop (fill, dark center, bottom light) is the template's, the same in both (`libtool cui
-// af8a25b4`, `cui 0b461a5f`), drawn from its bitmaps dd5dbc0a and 09904c52. And the HUD wires
-// `cusc 7f222033` (the shield holder 1a714eb8's subscreen #4a8fbfac, template da5b721e), whose
-// meshes are hud-wires.json (hud_wires.go).
-var hudScreens = []uint32{0x9299c419, 0xaf8a25b4, 0x7f222033}
+// af8a25b4`, `cui 0b461a5f`), drawn from its bitmaps dd5dbc0a and 09904c52.
+var hudScreens = []uint32{0x9299c419, 0xaf8a25b4}
 
 // wholeSpecPart reads screen `id` with its templates into one spec part, everything kept (its
 // expressions named by an element only, as the scopes').

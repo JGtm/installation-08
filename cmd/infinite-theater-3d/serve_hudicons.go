@@ -47,7 +47,7 @@ func hudIconFile(name string) bool {
 // walls' indexes (zone-wall.json, stronghold-wall.json, flag-boundary.json).
 func hudJSONFile(name string) bool {
 	switch name {
-	case "index.json", "pad-navpoint.json", "ping-navpoint.json", "objective-navpoint.json", "hud-colors.json", "zone-wall.json", "stronghold-wall.json", "flag-boundary.json", "hud-wires.json", weaponicons.ReticleScreensName:
+	case "index.json", "pad-navpoint.json", "ping-navpoint.json", "objective-navpoint.json", "hud-colors.json", "zone-wall.json", "stronghold-wall.json", "flag-boundary.json", weaponicons.ReticleScreensName:
 		return true
 	}
 	return false
