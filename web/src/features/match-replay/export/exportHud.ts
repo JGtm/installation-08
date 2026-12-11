@@ -13,7 +13,6 @@ import type { ReplayLocale } from '../i18n/i18n'
 import { paintMedalFeed } from './exportMedalFeed'
 import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
-import { glyphFillUrl } from '../model/glyphFill'
 import { FEED_PLATE_GRAY_LINEAR, feedPlateAlpha, feedPlateShown } from '../model/feedBackground'
 import { hudOpacityContext, quadBoostFilter } from '../model/hudOpacity'
 import { readFeedBackground } from '../settings/useReplay3dFeedBackground'
@@ -26,7 +25,7 @@ import { SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER } from '../ui/shieldBarGeomet
 import type { ReplayKill } from '../model/killFeedLogic'
 import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, weaponFullIcon, weaponLineIcon } from '../model/weaponFullIcon'
-import { hudGlyphCrops, hudGlyphFile, slotGlyphFit, type GlyphCrop } from '../model/slotGlyphFit'
+import { hudGlyphCrops, hudGlyphFile, slotAltFit, slotGlyphFit, type GlyphCrop } from '../model/slotGlyphFit'
 import { compositeSlotBackdrop } from '../ui/slotBackdropPaint'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
 import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex } from '../model/damageTypeGlyph'
@@ -158,14 +157,6 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   // The pickup prompt's damage-type glyph (damageTypeGlyph.ts): every frame preloaded so the
   // first exported frame to show a prompt already has its glyph, whichever damage type it is.
   for (let frame = 1; frame <= 6; frame++) { urls.add(damageGlyphUrl(frame)); urls.add(damageGlyphCornerUrl(frame)) }
-  // The grenade and equipment glyphs' bodies (`glyphFill`), built before the first frame; a glyph
-  // whose body cannot be built (an unreadable canvas) draws alone.
-  const fills = new Map<string, string>()
-  const slotGlyphs = [...Object.values(doc.grenadeLabels ?? {}), ...Object.values(doc.abilityLabels ?? {})].filter((label) => label.img && label.tinted).map((label) => label.img as string)
-  await Promise.all([...new Set(slotGlyphs)].map(async (url) => {
-    const fill = await glyphFillUrl(url)
-    if (fill) { fills.set(url, fill); urls.add(fill) }
-  }))
   // The built icon set's own per-weapon damage type (same fetch PickupPrompt3d uses), awaited
   // here so the synchronous per-frame draw below can read it without a round trip.
   const damageTypeByIndex = await fetchDamageTypeIndex()
@@ -185,18 +176,35 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     const at = label.img ? hudGlyphFile(label.img) : null
     if (at) glyphDirs.add(at.dir)
   }
-  const cropsReady = Promise.all([...glyphDirs].map((dir) => hudGlyphCrops(dir).then((m) => { for (const [file, c] of m) glyphCrops.set(`${dir}${file}`, c) })))
-  const glyphPlace = (url: string | undefined, box: readonly [number, number]) => {
-    const at = url ? hudGlyphFile(url) : null
-    const c = at ? glyphCrops.get(`${at.dir}${at.file}`) : undefined
-    return c ? slotGlyphFit(c, box) : null
-  }
-  const [, scoreObjectives] = await Promise.all([fontsReady, objectivesReady, cropsReady, ...[...urls].map((url) => new Promise<void>((resolve) => {
+  const loadImage = (url: string) => new Promise<void>((resolve) => {
     const img = new Image()
     img.onload = () => { images.set(url, img); resolve() }
     img.onerror = () => resolve()
     img.src = url
-  }))])
+  })
+  // With each set's crops, its slots' alt sprites (the grenades' silhouettes, `slotAltFit`) are
+  // loaded before the first frame too; a set built before them names none.
+  const cropsReady = Promise.all([...glyphDirs].map((dir) => hudGlyphCrops(dir).then((m) => {
+    const alts: Promise<void>[] = []
+    for (const [file, c] of m) {
+      glyphCrops.set(`${dir}${file}`, c)
+      if (c.alt) alts.push(loadImage(`${dir}${c.alt.file}`))
+    }
+    return Promise.all(alts)
+  })))
+  const glyphCropOf = (url: string | undefined) => {
+    const at = url ? hudGlyphFile(url) : null
+    return at ? { dir: at.dir, crop: glyphCrops.get(`${at.dir}${at.file}`) } : null
+  }
+  const glyphPlace = (url: string | undefined, box: readonly [number, number]) => {
+    const c = glyphCropOf(url)?.crop
+    return c ? slotGlyphFit(c, box) : null
+  }
+  const altPlace = (url: string | undefined, box: readonly [number, number]) => {
+    const at = glyphCropOf(url)
+    return at ? slotAltFit(at.dir, at.crop, box) : null
+  }
+  const [, scoreObjectives] = await Promise.all([fontsReady, objectivesReady, cropsReady, ...[...urls].map(loadImage)])
   // The alert's bitmaps recolored once (the shield screen's drawn alert art).
   let alertArt: ShieldAlertArt | null = null
   const alertArtNow = () => (alertArt ??= alertArtOf(images.get(SHIELD_GLOW_URL), images.get(SHIELD_BURST_URL), images.get(HEALTH_BAR_URL)))
@@ -462,13 +470,20 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         ctx.save(); ctx.globalAlpha = alpha; ctx.textAlign = 'left'; ctx.shadowColor = 'transparent'
         const contentX = right - boxWidth / 2 - (labelWidth + gap + countWidth) / 2
         ctx.fillStyle = weaponInk
-        // The glyph's body (`glyphFill`) under it, in the ink at `HUD_CORNER.slotIconFill`.
-        const fill = img && hasIcon ? fills.get(img) : undefined
         // The glyph where the game's fitted atlas image puts it (`slotGlyphFit`), else the whole box.
         const place = glyphPlace(img, [width, iconHeight])
         const gx = place ? contentX + width / 2 + place.dx - place.w / 2 : contentX, gy = place ? cy + place.dy - place.h / 2 : cy - iconHeight / 2
         const gw = place ? place.w : width, gh = place ? place.h : iconHeight
-        if (fill) { ctx.globalAlpha = alpha * HUD_CORNER.slotIconFill; icon(ctx, fill, weaponInk, true, false, gx, gy, gw, gh); ctx.globalAlpha = alpha }
+        // The slot's alt sprite (the grenades' silhouette, quad #d6043e15) under it, placed by its own
+        // crop, at `HUD_CORNER.slotAlt`: opacity 0.4, the ink times the quad's `prop_tint_color` 0.639
+        // grey. The tint multiplies the packed 8-bit color the screen shows as is (`cuiInk`), so the
+        // canvas filter `brightness()` on the inked silhouette is that product. None without one.
+        const alt = hasIcon ? altPlace(img, [width, iconHeight]) : null
+        if (alt && images.has(alt.url)) {
+          ctx.globalAlpha = alpha * HUD_CORNER.slotAlt.opacity; ctx.filter = `brightness(${HUD_CORNER.slotAlt.tint})`
+          icon(ctx, alt.url, weaponInk, true, false, contentX + width / 2 + alt.place.dx - alt.place.w / 2, cy + alt.place.dy - alt.place.h / 2, alt.place.w, alt.place.h)
+          ctx.globalAlpha = alpha; ctx.filter = 'none'
+        }
         if (!icon(ctx, img, weaponInk, tinted, false, gx, gy, gw, gh) && text) ctx.fillText(text, contentX, cy)
         // The count sits above the slot's middle (`HUD_CORNER.countLift`).
         ctx.fillText(count, contentX + labelWidth + gap, cy - size * HUD_CORNER.countLift)

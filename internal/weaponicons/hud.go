@@ -50,6 +50,28 @@ var hudSources = map[string]hudSource{
 	"Thruster":            {0xc6b7ad41, 0},
 }
 
+// grenadeAltSprite is the grenades' alt sprite bitmap: the solid silhouette the grenade slot draws
+// under the line art. CONFIRMED: grenade globals gggl 00000057 grenades[i]/UI display info[0]
+// names sprite a2dcd69e and alt sprite baf9c258 at the same index (0 Frag, 1 Plasma, 2 Spike, 3
+// Dynamo; both 5 records of 128x128 BC7), and the slot template af8a25b4 (cusc 26dfe4da) draws the
+// alt quad #d6043e15 (altspritebitmap #3cfa08e7, frame spriteframeindex #1358e45c, opacity 0.4,
+// tint 0.639 gray) behind the line art #e6a7160c, both 75x75, whole record fitted to the box.
+const grenadeAltSprite = 0xbaf9c258
+
+// hudAltSources names the stems whose slot draws an alt sprite, and that sprite's atlas; the
+// record is the stem's own `hudSources` index. Equipment is not here: its alt sprite is its line
+// art's own atlas and frame (eqip 10bea582 UI display info[0]: sprite and alt sprite both c6b7ad41,
+// index 15), so there is no separate silhouette to export.
+var hudAltSources = map[string]uint32{
+	"Dynamo": grenadeAltSprite,
+	"Frag":   grenadeAltSprite,
+	"Plasma": grenadeAltSprite,
+	"Spike":  grenadeAltSprite,
+}
+
+// hudAltFile is the file name of a stem's alt sprite (Frag-alt.png).
+func hudAltFile(stem string) string { return stem + "-alt.png" }
+
 const hudIconSize = 96
 
 // damageArcTag is the `bitm` tag id of the HUD's directional damage indicator: the arc
@@ -153,6 +175,9 @@ func HudFileNames() []string {
 	for stem := range hudSources {
 		out = append(out, stem)
 	}
+	for stem := range hudAltSources {
+		out = append(out, strings.TrimSuffix(hudAltFile(stem), ".png"))
+	}
 	out = append(out, "DamageArc", "ShieldChase", "ShieldQuad", "ScoreMeter", "ShieldGlow", "ShieldBurst", "HealthBar", "ScopeVignette-shock", "ReticleKillBurst",
 		"NavpointFill", "NavpointOutline", "NavpointArrow", "NavpointGlyph-weapon", "NavpointGlyph-equipment")
 	out = append(out, pingFileStems()...)
@@ -186,11 +211,20 @@ func HudSetReady(dataDir string) bool {
 	return true
 }
 
-// hudIndexHasCrop says whether the set's index.json carries each glyph's crop box (crop_w): a set
-// written before it is rebuilt once, so the slots can draw the glyphs at the game's size.
+// hudIndexHasCrop says whether the set's index.json carries each glyph's crop box (crop_w) and the
+// grenades' alt sprites ("alt") with their files: a set written before either is rebuilt once, so
+// the slots can draw the glyphs at the game's size over the game's silhouette.
 func hudIndexHasCrop(dir string) bool {
 	blob, err := os.ReadFile(filepath.Join(dir, "index.json"))
-	return err == nil && strings.Contains(string(blob), `"crop_w"`)
+	if err != nil || !strings.Contains(string(blob), `"crop_w"`) || !strings.Contains(string(blob), `"alt":`) {
+		return false
+	}
+	for stem := range hudAltSources {
+		if _, err := os.Stat(filepath.Join(dir, hudAltFile(stem))); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // decodeBitmapTag decodes a `bitm` tag's first image, mip 0, through the shared bitmap
@@ -972,9 +1006,29 @@ func writeHudAtlas(ctx context.Context, ix *tagIndex, entries []hudName, out str
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		decoded[e.File] = hudDecoded{im: im, crop: box}
+		d := hudDecoded{im: im, crop: box}
 		total += int(fi.Size())
 		written++
+		// The slot's alt sprite (the silhouette), the same record of its own atlas, through the
+		// same decode, crop and scale as the line art.
+		if altAtlas, ok := hudAltSources[e.Game]; ok {
+			altCropped, altIm, altBox, err := decodeAlphaGlyphBox(ix, altAtlas, e.Index)
+			if err != nil {
+				return 0, 0, nil, fmt.Errorf("hud alt sprite %s (index %d): %w", e.File, e.Index, err)
+			}
+			if altCropped.Bounds().Dx() < 2 || altCropped.Bounds().Dy() < 2 {
+				return 0, 0, nil, fmt.Errorf("hud alt sprite %s: empty source", e.File)
+			}
+			altFile := hudAltFile(e.Game)
+			n, b, err := writeHudFile(out, altFile, scaleToFit(altCropped, hudIconSize))
+			if err != nil {
+				return 0, 0, nil, err
+			}
+			total += b
+			written += n
+			d.alt = &hudDecodedAlt{file: altFile, atlas: altAtlas, im: altIm, crop: altBox}
+		}
+		decoded[e.File] = d
 	}
 	return total, written, decoded, nil
 }
@@ -1029,6 +1083,15 @@ func fitDown(src *image.NRGBA, size int) *image.NRGBA {
 type hudDecoded struct {
 	im   bitmImg
 	crop image.Rectangle
+	alt  *hudDecodedAlt // the slot's alt sprite (grenades), nil when it draws none
+}
+
+// hudDecodedAlt is one decoded alt sprite: its file, atlas, source image and crop box.
+type hudDecodedAlt struct {
+	file  string
+	atlas uint32
+	im    bitmImg
+	crop  image.Rectangle
 }
 
 // hudIndexEntry is one index.json line of the HUD set. The crop is the glyph's box in the source
@@ -1046,6 +1109,21 @@ type hudIndexEntry struct {
 	CropY    int    `json:"crop_y"`
 	CropW    int    `json:"crop_w"`
 	CropH    int    `json:"crop_h"`
+	// The slot's alt sprite (the grenades' solid silhouette, drawn under the line art), the same
+	// record of its own atlas, with its own crop in that record; absent when the slot draws none.
+	Alt *hudIndexAlt `json:"alt,omitempty"`
+}
+
+// hudIndexAlt is an index entry's alt sprite: its file and its crop in its own source image.
+type hudIndexAlt struct {
+	File    string `json:"file"`
+	Source  string `json:"source_tag"`
+	SourceW int    `json:"source_w"`
+	SourceH int    `json:"source_h"`
+	CropX   int    `json:"crop_x"`
+	CropY   int    `json:"crop_y"`
+	CropW   int    `json:"crop_w"`
+	CropH   int    `json:"crop_h"`
 }
 
 // writeHudIndex writes the HUD set's index.json.
@@ -1056,12 +1134,19 @@ func writeHudIndex(out string, entries []hudName, decoded map[string]hudDecoded)
 		if !ok {
 			continue
 		}
-		outs = append(outs, hudIndexEntry{
+		ie := hudIndexEntry{
 			Index: e.Index, File: e.File, GameName: e.Game,
 			Source:  fmt.Sprintf("%08x", e.Atlas),
 			SourceW: d.im.W, SourceH: d.im.H,
 			CropX: d.crop.Min.X, CropY: d.crop.Min.Y, CropW: d.crop.Dx(), CropH: d.crop.Dy(),
-		})
+		}
+		if a := d.alt; a != nil {
+			ie.Alt = &hudIndexAlt{
+				File: a.file, Source: fmt.Sprintf("%08x", a.atlas), SourceW: a.im.W, SourceH: a.im.H,
+				CropX: a.crop.Min.X, CropY: a.crop.Min.Y, CropW: a.crop.Dx(), CropH: a.crop.Dy(),
+			}
+		}
+		outs = append(outs, ie)
 	}
 	blob, err := json.MarshalIndent(outs, "", " ")
 	if err != nil {

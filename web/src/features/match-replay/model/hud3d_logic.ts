@@ -655,12 +655,14 @@ export const HUD_CORNER = {
   // linear light; the strengths measured on a capture (black 0.2, ink 0.2 at the bottom, the rules
   // at 0.75 with the top at 7% and the bottom at 20% of it) are gone with it.
   /**
-   * The grenade and equipment glyph's own body: the inside of its outline filled in the ink at
-   * this opacity, under the glyph (Jordan, 2026-11-30: "a background of like 50% transparency";
-   * the in-hand weapon's body is drawn at the game's 0.5, `HUD_ICON_BODY_OPACITY`). The fill is
-   * the glyph's enclosed interior (`glyphFill`), not a game bitmap.
+   * The grenade slot's alt sprite (the game's solid silhouette, `<Name>-alt.png`, from bitm
+   * baf9c258, internal/weaponicons/hud.go), drawn under the line art. CONFIRMED (`libtool cui
+   * af8a25b4`): quad #d6043e15, bitmap altspritebitmap #3cfa08e7, frame spriteframeindex #1358e45c,
+   * opacity 0.4, `prop_tint_color` argb(1, 0.639, 0.639, 0.639) multiplying the slot's ink. The
+   * tint multiplies the packed 8-bit color, which the screen shows as is (`cuiInk`), so it is CSS
+   * `brightness(0.639)` on the ink (or the ink's channels times 0.639 on a canvas).
    */
-  slotIconFill: 0.5,
+  slotAlt: { opacity: 0.4, tint: 0.639 },
   /**
    * The slot icons, as square boxes: the HUD bitmaps are 96x96 with the glyph inside its own
    * margins, and the game draws the whole bitmap square, fitted (`prop_scale_to_bounds` 1,
