@@ -10,7 +10,6 @@ import { catalogText } from '../i18n/catalogLabel'
 import type { ReplayKill } from '../model/killFeedLogic'
 import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER, type GrenadeMarker } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
-import { glyphFillUrl } from '../model/glyphFill'
 import { magsForWeapon } from '../model/scopeLogic'
 import { gameReticleScale, inkArgb, memoGameReticle, memoGameScope } from '../model/aimHud'
 import { paintReticleScreen } from '../model/reticleScreens'
@@ -30,7 +29,7 @@ import { shieldFlash } from '../model/shieldHud'
 import { frameToMs, formatClock, msToFrames } from '@/lib/replay/replayLogic'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, MIRROR_STYLE, weaponFullIcon, weaponLineIcon, type FullWeaponIcon, type HudWeaponIcon } from '../model/weaponFullIcon'
-import { hudGlyphCrops, hudGlyphFile, slotGlyphFit, type GlyphCrop } from '../model/slotGlyphFit'
+import { hudGlyphCrops, hudGlyphFile, slotAltFit, slotGlyphFit, type GlyphCrop, type GlyphPlace } from '../model/slotGlyphFit'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
 import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex, fetchWeapIconUrls, promptIconOf } from '../model/damageTypeGlyph'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
@@ -494,34 +493,33 @@ function GrenadeMarkers3d({ markers }: { markers: readonly GrenadeMarker[] }) {
   </span>
 }
 /**
- * A grenade or equipment glyph in its slot: its body (`glyphFill`, the inside of its outline) in the
- * ink at `HUD_CORNER.slotIconFill`, under the glyph, both in one box of `size` ems. Until the body
- * is built (or where it cannot be), the glyph draws alone.
+ * A grenade or equipment glyph in its slot, in one box of `size` ems: the slot's alt sprite (the
+ * grenades' solid silhouette, `slotAltFit`) under the line art, each placed by its own crop. A slot
+ * whose set names no alt sprite (equipment, or a set built before them) draws the glyph alone.
  */
 function SlotGlyph({ url, tinted, label, size }: { url: string; tinted?: boolean; label: string; size: readonly [number, number] }) {
-  const [fill, setFill] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    setFill(null)
-    if (tinted) void glyphFillUrl(url).then((found) => { if (live) setFill(found) })
-    return () => { live = false }
-  }, [url, tinted])
   // The game fits the glyph's whole atlas image (margins included) to the box (`slotGlyphFit`):
   // the served crop draws where it sits in that image; until the set's crops are known, it fills the box.
-  const [crop, setCrop] = useState<{ url: string; crop: GlyphCrop } | null>(null)
+  const [crop, setCrop] = useState<{ url: string; dir: string; crop: GlyphCrop } | null>(null)
   useEffect(() => {
     let live = true
     const at = hudGlyphFile(url)
-    if (at) void hudGlyphCrops(at.dir).then((m) => { const c = m.get(at.file); if (live && c) setCrop({ url, crop: c }) })
+    if (at) void hudGlyphCrops(at.dir).then((m) => { const c = m.get(at.file); if (live && c) setCrop({ url, dir: at.dir, crop: c }) })
     return () => { live = false }
   }, [url])
-  const place = crop && crop.url === url ? slotGlyphFit(crop.crop, size) : null
-  const layer: CSSProperties = place
-    ? { position: 'absolute', left: `${size[0] / 2 + place.dx - place.w / 2}em`, top: `${size[1] / 2 + place.dy - place.h / 2}em`, width: `${place.w}em`, height: `${place.h}em` }
+  const known = crop && crop.url === url ? crop : null
+  const place = known ? slotGlyphFit(known.crop, size) : null
+  const alt = known ? slotAltFit(known.dir, known.crop, size) : null
+  const layerAt = (p: GlyphPlace | null): CSSProperties => p
+    ? { position: 'absolute', left: `${size[0] / 2 + p.dx - p.w / 2}em`, top: `${size[1] / 2 + p.dy - p.h / 2}em`, width: `${p.w}em`, height: `${p.h}em` }
     : { position: 'absolute', inset: 0 }
+  // The silhouette quad (#d6043e15) draws in the slot's ink times its `prop_tint_color` 0.639 grey
+  // at opacity 0.4 (`HUD_CORNER.slotAlt`). The tint multiplies the packed 8-bit color, which the
+  // screen shows as is (`cuiInk`), so CSS `brightness()` on the ink is that product, the way the
+  // grenade markers apply their 0.631 tint above.
   return <span style={{ position: 'relative', display: 'inline-block', flex: 'none', ...em(size) }}>
-    {fill && <WeaponIcon imageUrl={fill} tinted label="" width="100%" height="100%" style={{ ...layer, opacity: HUD_CORNER.slotIconFill }} />}
-    <WeaponIcon imageUrl={url} tinted={tinted} label={label} width="100%" height="100%" style={layer} />
+    {alt && <WeaponIcon imageUrl={alt.url} tinted label="" width="100%" height="100%" style={{ ...layerAt(alt.place), opacity: HUD_CORNER.slotAlt.opacity, filter: `brightness(${HUD_CORNER.slotAlt.tint})` }} />}
+    <WeaponIcon imageUrl={url} tinted={tinted} label={label} width="100%" height="100%" style={layerAt(place)} />
   </span>
 }
 
