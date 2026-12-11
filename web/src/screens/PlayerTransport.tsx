@@ -78,7 +78,8 @@ export interface PlayerTransportProps {
   events: readonly PlayerEvent[]
   /** Seeks to the previous (-1) or next (1) event. */
   onStepEvent: (direction: -1 | 1) => void
-  /** A mark's click with its event (seek, and frame only while Finder mode is on). */
+  /** A mark's click with its event (seek, then frame: a match event tied to a film object always,
+   *  anything else only while Finder mode is on; `frameEventSpec`). */
   onPickEvent?: (event: PlayerEvent) => void
   /** The marks filter: which kinds the timeline draws (`useTimelineMarks`). */
   timeline?: TimelineMarks
@@ -515,7 +516,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
               </button>
               <button type="button" className="bc-ol" aria-label="Finder" aria-pressed={props.finderOn} disabled={!canFinder}
                 title={canFinder
-                  ? 'Finder: reaching an event (a mark, [ or ]) puts the orbit camera on it'
+                  ? 'Finder: reaching any event (a mark, [ or ]) puts the orbit camera on it. Grenades, shots, kills and pickups ride their object even when off'
                   : 'Finder: camera modes apply to the 3D view'}
                 onClick={props.onToggleFinder}>
                 Finder<span className="bc-ol-val">{props.finderOn ? 'On' : 'Off'}</span>

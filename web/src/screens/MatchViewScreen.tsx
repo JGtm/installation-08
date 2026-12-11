@@ -326,7 +326,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
 
   // The marks filter: which kinds the timeline draws (the player's own, plus the match's ledger
   // kinds), and Finder mode: while on, an event reached (a mark's click, `[` or `]`) is framed
-  // with the orbit camera riding its object (a grenade from the thrower's hand to the blast).
+  // with the orbit camera riding its object (a grenade from the thrower's hand to the blast). A
+  // match event tied to a film object is framed that way with Finder off too (`frameEventSpec`).
   const timeline = useTimelineMarks({
     // The followed player (null in free camera: the whole match), not the reference player the
     // free camera keeps for its start pose.

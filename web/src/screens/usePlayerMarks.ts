@@ -5,7 +5,8 @@
  * (`useTimelineMarks.events`), the selected player's kills, deaths and medals plus every checked
  * match kind. A step or a mark's click seeks to `MARK_LEAD_SECONDS` before the event and then
  * calls `onReach` with it; whether the reach also frames it with the camera is the caller's
- * (`useFinderMode`), so reaching with Finder off never touches the camera.
+ * (`useFinderMode.frameEventSpec`): with Finder off, only a match event tied to a film object
+ * (a grenade's flight, a kill's victim) moves the camera.
  */
 import { useCallback, type RefObject } from 'react'
 

@@ -82,11 +82,29 @@ describe('frameEventSpec', () => {
   const playerKill: PlayerEvent = { kind: 'kill', ms: 7000, label: 'Kill: Bravo (BR75)' }
   const det: PlayerEvent = { kind: 'event', ledgerKind: 'detonation', ms: 5000, label: 'Detonation (frag): Bravo', pos: { x: 4, y: 5, z: 6 }, object: { kind: 'player', xuid: 'b' } }
 
-  it('frames the event the camera reaches, only while on and in 3D', () => {
+  const zone: PlayerEvent = { kind: 'event', ledgerKind: 'zoneCapture', ms: 6000, label: 'Zone captured', pos: { x: 7, y: 8, z: 9 } }
+
+  it('frames the event the camera reaches in 3D, never in 2D', () => {
     expect(frameEventSpec({ on: true, view: '3d', player: 'a', ledger, fps: 30 }, det))
       .toEqual({ pos: { x: 4, y: 5, z: 6 }, object: { kind: 'player', xuid: 'b' } })
-    expect(frameEventSpec({ on: false, view: '3d', player: 'a', ledger, fps: 30 }, det)).toBeNull()
     expect(frameEventSpec({ on: true, view: 'top', player: 'a', ledger, fps: 30 }, det)).toBeNull()
+    expect(frameEventSpec({ on: false, view: 'top', player: 'a', ledger, fps: 30 }, det)).toBeNull()
+  })
+
+  it('with Finder off, a match event tied to a film object still rides it (a grenade mark\'s click follows the grenade)', () => {
+    const grenade: PlayerEvent = {
+      kind: 'event', ledgerKind: 'grenade', ms: 4000, label: 'Grenade (frag): Alpha', pos: { x: 1, y: 1, z: 1 },
+      object: { kind: 'projectile', index: 12, by: 'a' },
+    }
+    expect(frameEventSpec({ on: false, view: '3d', player: 'b', ledger, fps: 30 }, grenade))
+      .toEqual({ pos: { x: 1, y: 1, z: 1 }, object: { kind: 'projectile', index: 12, by: 'a' } })
+    expect(frameEventSpec({ on: false, view: '3d', player: null, ledger, fps: 30 }, det))
+      .toEqual({ pos: { x: 4, y: 5, z: 6 }, object: { kind: 'player', xuid: 'b' } })
+    // No object: a place only, seek-only until Finder is on.
+    expect(frameEventSpec({ on: false, view: '3d', player: 'a', ledger, fps: 30 }, zone)).toBeNull()
+    expect(frameEventSpec({ on: true, view: '3d', player: 'a', ledger, fps: 30 }, zone)).toEqual({ pos: { x: 7, y: 8, z: 9 } })
+    // The player's own kill mark never moves the camera with Finder off (the first-person scrubber).
+    expect(frameEventSpec({ on: false, view: '3d', player: 'a', ledger, fps: 30 }, playerKill)).toBeNull()
   })
 
   it("gets a player's own kill its place from the ledger's match, and stays seek-only without one", () => {

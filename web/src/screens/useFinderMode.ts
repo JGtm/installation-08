@@ -2,8 +2,9 @@
 /**
  * useFinderMode — the event finder's MODE: an explicit toggle, OFF in every new session and not
  * remembered. While on, reaching an event (a mark's click, `[` or `]`) frames it with the orbit
- * camera riding its object; while off, a reach only seeks, so a first-person scrubber is never
- * yanked into orbit. Turning it on remembers the camera's mode and viewpoint; turning it off
+ * camera riding its object; while off, a reach frames only a match event tied to a film object
+ * (a grenade's flight, a kill's victim: `frameEventSpec`) and otherwise only seeks, so a
+ * first-person scrubber stepping through his own marks is never yanked into orbit. Turning it on remembers the camera's mode and viewpoint; turning it off
  * puts both back. A camera choice of the user's own while it is on wins: the mode turns off and
  * does not restore.
  */
@@ -17,16 +18,22 @@ import { matchPos } from './eventFinder'
 import type { PlayerEvent } from './scrubMarks'
 
 /**
- * frameEventSpec: what an event reached is framed with, while Finder is on and the 3D view is
- * up; null means seek only. A match event carries its place; a player's own kill, death or medal
- * gets its place from the ledger's match (`matchPos`); an event with no place anywhere (or in
- * the 2D view, or with Finder off) is seek-only.
+ * frameEventSpec: what an event reached is framed with in the 3D view; null means seek only.
+ * A match event the ledger ties to a film object (a grenade throw or a detonation rides its
+ * flight from the thrower's hand to the blast, a kill its victim, a pickup its player:
+ * `eventFinder.objectOf`) is framed whether Finder is on or not: clicking it, or stepping or
+ * jumping to it, is asking to watch that object (Jordan, 2026-12-10, after choosing another
+ * viewpoint had turned Finder off and a grenade mark's click only seeked). Everything else is
+ * framed only while Finder is on: a match event at its place, a player's own kill, death or
+ * medal at the place the ledger's match gives it (`matchPos`), so a first-person scrubber
+ * stepping through his own marks is never yanked into orbit. No place anywhere is seek-only.
  */
 export function frameEventSpec(
   p: { on: boolean; view: SceneView3d; player: string | null; ledger: readonly LedgerEvent[]; fps: number },
   event: PlayerEvent,
 ): { pos: { x: number; y: number; z: number }; object?: SceneObject } | null {
-  if (!p.on || p.view !== '3d') return null
+  if (p.view !== '3d') return null
+  if (!p.on) return event.kind === 'event' && event.pos && event.object ? { pos: event.pos, object: event.object } : null
   if (event.pos) return { pos: event.pos, ...(event.object ? { object: event.object } : {}) }
   if (p.player && event.kind !== 'event') {
     const m = matchPos(p.ledger, event.kind, event.ms, p.player)

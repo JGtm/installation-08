@@ -279,8 +279,10 @@ Routes (all under `/api` unless noted; state-changing routes accept loopback ori
   `suicide` for their own weapon, `explosive`), and a credited kill whose fatal damage came from the
   world is a knock-off, typed `environment` with its victim's death. The viewer's event finder (the
   picker beside the speed buttons, `web/src/screens/eventFinder.ts`) marks a chosen kind or type on
-  the scrub bar, steps through it with `[` and `]`, and with Frame on puts the orbit camera (key 4)
-  on each event's `pos`: it turns around that point and stays in front of walls, decor and glass. And
+  the scrub bar, steps through it with `[` and `]`, and with Finder on puts the orbit camera (key 4)
+  on each event's `pos`: it turns around that point and stays in front of walls, decor and glass. An
+  event tied to a film object (a grenade or projectile's flight, a kill's victim, a pickup's player,
+  `objectOf`) is framed riding that object even with Finder off (`useFinderMode.frameEventSpec`). And
   every event carries a `type` (lowercase grenade type, pickup family, medal, objective stat, vehicle family)
   and a `pos` (`x`, `y`, `z` in document units, Halo axes, z up; `from` is `event`, `event-xy` or `track`,
   the subject's track point at `pos.frame`). Filters: `kind` and `type` (comma lists, a type also matches
