@@ -197,8 +197,10 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 ## Packaging
 
-- The installer (`tools\package.ps1 -Installer` → `hindsight-setup.exe`) removes the app's data
-  on uninstall (`%LOCALAPPDATA%\infinite-theater-3d`, named items only); a form asks whether to
-  keep the downloaded films and the Xbox sign-in and app settings — both kept by default, and a
-  silent uninstall keeps both — but the installed-app path has not been walked through end to
-  on a clean machine yet.
+- The installer (`hindsight-setup.exe`, from 0.2.10) removes the app's data on uninstall
+  (`%LOCALAPPDATA%\infinite-theater-3d`, named items only); a form asks whether to keep the
+  downloaded films and the Xbox sign-in and app settings, both kept by default. Install,
+  update and uninstall were walked silently on scratch folders, including both unchecked
+  answers; the form itself has not been clicked through on a clean machine yet.
+- A `hindsight.exe` downloaded before 0.2.10 keeps running from wherever it was saved; installing
+  adds the installed copy beside it (same matches and sign-in). The old file can be deleted.

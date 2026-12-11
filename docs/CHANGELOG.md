@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.10
+
+Install and uninstall:
+
+- Hindsight now comes as an installer, `hindsight-setup.exe`. It installs for your Windows user
+  only (no administrator needed) into `%LOCALAPPDATA%\Programs\Hindsight`, with a Start menu
+  entry and an entry under Installed apps. Updates still install from inside the app.
+- Uninstalling removes the app and the maps, weapons and sounds it built from your game. One
+  window asks whether to keep your downloaded films and your Xbox sign-in; both are kept unless
+  you uncheck them. Your exports in `Documents\Hindsight` are never touched.
+- `npx hindsight-app` installs through the same installer.
+- If you already run a downloaded `hindsight.exe`, the installed app uses the same matches and
+  sign-in; the old file can be deleted.
+
+HUD:
+
+- The visor's structure lines above and around the shield bar draw, bent with the shield bar's
+  curve as in the game.
+
 ## 0.2.9
 
 Signs and glows:
