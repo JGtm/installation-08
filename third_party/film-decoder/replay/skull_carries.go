@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"sort"
+	"strconv"
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/objectives"
 	"github.com/JGtm/halo-infinite-film-decoder/types"
@@ -155,6 +156,36 @@ type SkullCarryScan struct {
 	// Consultations : l enregistreur des replis a la consultation du document (lot J8.7-bis), que
 	// les series du crane lues ici recoivent. Nil : rien n est note.
 	Consultations *objectives.ReplisALaConsultation
+	// LOCAL-CHANGE (infinite-theater-3d, card-count): Takes are the ball weapon's takes on the
+	// held-weapon channel (family skullHeldFamily), match-clock ms per carrier xuid, sorted. A take
+	// dates the pickup exactly; the first possession tick only bounds it (see skullTakeBefore).
+	// Nil: every carry keeps the tick estimate.
+	Takes map[string][]int
+}
+
+// LOCAL-CHANGE (infinite-theater-3d, card-count): the skull's family on the held-weapon channel
+// (high half of the 64-bit id), as bomb_carries.go names the bomb's: the Oddball `weap`
+// 0x0017592c, the object the carrier holds (replay_labels.toml [[objective_objects]]).
+const skullHeldFamily = uint32(0x0017592c)
+
+// skullTakeBefore (LOCAL-CHANGE, infinite-theater-3d, card-count) is the pickup of a carry whose
+// first possession tick is at firstTickMS: the LATEST take of the ball weapon by the same carrier
+// at or before that tick, after the end of his previous carry (afterMS, exclusive) and less than
+// one closing gap (skullTickGapMS) before the tick: by this module's own rule a take farther back
+// belongs to another period. The tick estimate (first tick minus a half tick) lags the take by a
+// constant 429 ms on 512155b9 (Recharge Oddball: takes 446127, 456489, 460746 ms against
+// ballPickup 446556, 456918, 461175 ms), so the take, a dated event, is the pickup.
+func skullTakeBefore(takes []int, firstTickMS, afterMS int) (int, bool) {
+	best, ok := 0, false
+	for _, t := range takes {
+		if t <= afterMS || t > firstTickMS || firstTickMS-t > skullTickGapMS {
+			continue
+		}
+		if !ok || t > best {
+			best, ok = t, true
+		}
+	}
+	return best, ok
 }
 
 // L'AXE DE TEMPS est le `matchClock` partagé (match_clock.go) : la conversion match -> frames
@@ -194,11 +225,19 @@ func buildSkullCarries(scan SkullCarryScan, ctx matchClock, presence carrierPres
 	// La demi-fenetre se mesure UNE FOIS par film (cf. l'en-tete de [skullTickWidthFrames]).
 	demi := skullHalfTickFrames(scan.Records, ctx, scan.Consultations)
 	out := make([]SkullCarry, 0, len(raws))
+	// LOCAL-CHANGE (infinite-theater-3d, card-count): the end of each carrier's previous train,
+	// so a take is never borrowed from an earlier carry (raws are in instant order).
+	prevEnd := map[string]int{}
 	for _, r := range raws {
 		if r.xuid == "" {
 			cov.NoBridge++
 			continue
 		}
+		after, seen := prevEnd[r.xuid]
+		if !seen {
+			after = -1 << 31
+		}
+		prevEnd[r.xuid] = r.t1MS
 		f0 := ctx.frameOfMatchMS(int64(r.t0MS))
 		if f0 < 0 || f0 >= ctx.frames {
 			cov.OutOfWindow++
@@ -209,7 +248,12 @@ func buildSkullCarries(scan SkullCarryScan, ctx matchClock, presence carrierPres
 		// train qui commence avant l'axe reste hors fenetre : ce n'est pas la demi-fenetre qui
 		// doit l'y ramener) et AVANT le gate de presence (une seconde d'amorce hors de toute
 		// vie du porteur ne doit pas etre publiee).
-		if f0 -= demi; f0 < 0 {
+		// LOCAL-CHANGE (infinite-theater-3d, card-count): the low bound is the ball weapon's take
+		// when the film records one for this carry (skullTakeBefore); the half tick only where it
+		// records none.
+		if take, ok := skullTakeBefore(scan.Takes[r.xuid], r.t0MS, after); ok {
+			f0 = max(ctx.frameOfMatchMS(int64(take)), 0)
+		} else if f0 -= demi; f0 < 0 {
 			f0 = 0
 		}
 		f1 = clampFrame(f1+demi, ctx.frames)
@@ -305,6 +349,7 @@ func attachSkullCarries(ctx context.Context, doc *ReplayDocument, opt Options, r
 		Records:       in.Records,
 		Identity:      skullIdentityOf(in, opt),
 		Consultations: opt.consultations(),
+		Takes:         skullTakesOf(opt.WeaponChanges, occupantParMatchMS(reg), reg.DeathOffsetMS()),
 	}
 	carries, cov := buildSkullCarries(scan, matchClock{
 		origin: clock.origin, step: clock.step, frames: clock.frames,
@@ -315,6 +360,34 @@ func attachSkullCarries(ctx context.Context, doc *ReplayDocument, opt Options, r
 		doc.Coverage.SkullCarries = cov
 	}
 	logSkullCarriesCoverage(ctx, cov)
+}
+
+// skullTakesOf (LOCAL-CHANGE, infinite-theater-3d, card-count) filters the held-weapon channel
+// already scanned (opt.WeaponChanges) on the skull's family and dates each take (a transition TO
+// the family, bombHeldEventsOf's rule) on the MATCH clock, per carrier xuid named by the
+// slot -> player bridge at that instant; a take no bridge names is left out.
+func skullTakesOf(changes []types.HeldWeaponChange, occupant func(slot uint32, matchMS int) uint64,
+	deathOffsetMS int64) map[string][]int {
+	var out map[string][]int
+	for _, ch := range changes {
+		if ch.Family != skullHeldFamily || ch.Previous == skullHeldFamily {
+			continue
+		}
+		matchMS := int(int64(ch.TimestampUS)/1000 - deathOffsetMS)
+		id := occupant(ch.Slot, matchMS)
+		if id == 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string][]int{}
+		}
+		xuid := strconv.FormatUint(id, 10)
+		out[xuid] = append(out[xuid], matchMS)
+	}
+	for _, list := range out {
+		sort.Ints(list)
+	}
+	return out
 }
 
 // skullIdentityOf rend le pont d'identite du calque : celui de l'appelant s'il en a fourni un,
