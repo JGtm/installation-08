@@ -48,10 +48,13 @@ anywhere.
 
 ### Run it
 
-1. **[Download `hindsight.exe`](https://github.com/llampwall/hindsight/releases/latest/download/hindsight.exe)**
-   (always the latest version; that one file is the whole app), put it in a folder of its own and
-   double-click it. It starts a small local server and opens the viewer in its own window. New
-   versions install from inside the app, so this is the only download.
+1. **[Download `hindsight-setup.exe`](https://github.com/llampwall/hindsight/releases/latest/download/hindsight-setup.exe)**
+   (always the latest version) and run it. It installs Hindsight for your Windows user only (no
+   administrator needed) into `%LOCALAPPDATA%\Programs\Hindsight`, with a Start menu entry, and
+   it shows under **Installed apps**, where you can uninstall it. The app starts a small local
+   server and opens the viewer in its own window. New versions install from inside the app, so
+   this is the only download. If you ran a downloaded `hindsight.exe` before 0.2.10, the
+   installed app uses the same matches and sign-in, and the old file can be deleted.
 
    The app is not code-signed, so the first time Windows shows **"Windows protected your PC"**.
    Click **More info**, then **Run anyway**. That is the normal prompt for unsigned software.
@@ -59,9 +62,13 @@ anywhere.
    please report it rather than work around it.)
 
    Or from a terminal, if you have Node 18 or later: `npx hindsight-app`. It downloads the same
-   `hindsight.exe` from the latest release, checks its SHA-256 against the release's, keeps it in
-   `%LOCALAPPDATA%\infinite-theater-3d\bin` and starts it. The script is in
+   `hindsight-setup.exe` from the latest release, checks its SHA-256 against the release's,
+   installs it silently to the same place and starts the app. The script is in
    [`packaging/npm`](packaging/npm).
+
+   Uninstalling asks whether to keep your downloaded films and your Xbox sign-in; both are kept
+   unless you uncheck them. Maps, weapons and sounds built from your game are always removed,
+   and your exports in `Documents\Hindsight` are never touched.
 
 2. **Sign in** from the home screen. You get a short code and a Microsoft link; open the link,
    sign in with your Xbox account, and enter the code. The app never sees your password, and
@@ -90,10 +97,11 @@ Each file on the [release page](https://github.com/llampwall/hindsight/releases/
 SHA-256. To confirm your copy is the one that was published, hash it and compare:
 
 ```powershell
-Get-FileHash .\hindsight.exe -Algorithm SHA256
+Get-FileHash .\hindsight-setup.exe -Algorithm SHA256
 ```
 
-The release also has a zip with the same exe plus the license files of the code it includes.
+The release also has the app's `hindsight.exe` on its own (installed copies update from it) and
+a zip with that exe plus the license files of the code it includes.
 
 ## Watching a replay
 
