@@ -33,6 +33,27 @@ const PACKAGE_NAME = '@jgtm/infinite-theater-3d-scene'
 /** The files of the build output the package ships, relative to `dist-embed/` and to `package/`. */
 export const PACKAGE_FILES = ['scene3d.js', 'scene3d.css', DECLARATION_FILE, 'assets/basis_transcoder.js', 'assets/basis_transcoder.wasm']
 
+/** A worker the module starts, as the build writes its address: relative to the module, under `assets/`. */
+const WORKER_URL = /new URL\("(assets\/[\w.-]+\.js)", import\.meta\.url\)/g
+
+/** A worker address the build made absolute (`"/assets/..."`): a host serves the module elsewhere, so it fails. */
+const ABSOLUTE_WORKER_URL = /"\/assets\/[\w.-]+Worker[\w.-]*\.js"/
+
+/**
+ * workerFiles lists the worker scripts the module (the text of `scene3d.js`) starts, relative to the build output.
+ * Each one ships beside the module under `assets/`, like the transcoder. Without them no worker starts and its work
+ * runs on the page's thread (ragdoll bakes, surface caster builds), which drops the frame rate.
+ */
+export function workerFiles(moduleText: string): string[] {
+  return [...new Set([...moduleText.matchAll(WORKER_URL)].map((m) => m[1]))].sort()
+}
+
+/** shippedFiles lists every file the package ships from the build output `dir`: the fixed files, then the workers. */
+export function shippedFiles(dir: string): string[] {
+  const module = join(dir, 'scene3d.js')
+  return existsSync(module) ? [...PACKAGE_FILES, ...workerFiles(readFileSync(module, 'utf8'))] : [...PACKAGE_FILES]
+}
+
 /** versionOf: the version the archive of a commit carries. */
 export function versionOf(commit: string): string {
   return `0.0.0-integration.${commit.slice(0, 8)}`
@@ -58,7 +79,7 @@ export function packageManifest(commit: string) {
       './package.json': './package.json',
     },
     sideEffects: ['./scene3d.js', '*.css'],
-    files: [...PACKAGE_FILES, 'README.md', 'LICENSE'],
+    files: [...PACKAGE_FILES.filter((f) => !f.startsWith('assets/')), 'assets/', 'README.md', 'LICENSE'],
     license: 'AGPL-3.0-only',
     sourceCommit: commit,
     repository: { type: 'git', url: 'git+https://github.com/JGtm/installation-08.git' },
@@ -81,8 +102,9 @@ No game asset is part of this package.
 
 Files: \`scene3d.js\` (ES module, its own React inside), \`scene3d.css\` (no global reset),
 \`scene3d.d.ts\` (the types: ONE file with no import, everything the entry exports and the types
-those reference), \`assets/basis_transcoder.js\` and \`assets/basis_transcoder.wasm\` (loaded at run
-time from \`assets/\` beside the module; the host must serve them from the same folder).
+those reference), \`assets/basis_transcoder.js\`, \`assets/basis_transcoder.wasm\` and the worker scripts
+\`assets/*Worker3d-*.js\` (all loaded at run time from \`assets/\` beside the module; the host must serve them
+from the same folder).
 
 Use: \`import('${PACKAGE_NAME}')\` then \`mountScene(el, host)\`. \`host.document\` is the replay
 document exactly as the server serves it (\`ServedReplayDocument\`): the scene prepares it itself.
@@ -98,10 +120,13 @@ context, decoding workers), for a host page that leaves the scene for good.
  */
 export function checkBuildOutput(dir: string, names: readonly string[]): string[] {
   const problems: string[] = []
-  for (const file of PACKAGE_FILES) {
+  for (const file of shippedFiles(dir)) {
     if (!existsSync(join(dir, file))) problems.push(`${file} is missing: run \`npm run build:embed\` first`)
   }
   if (problems.length > 0) return problems
+  if (ABSOLUTE_WORKER_URL.test(readFileSync(join(dir, 'scene3d.js'), 'utf8'))) {
+    return ["scene3d.js starts a worker at an absolute address (/assets/...): the build keeps `base: './'`"]
+  }
   return checkDeclaration(readFileSync(join(dir, DECLARATION_FILE), 'utf8'), names)
 }
 
@@ -137,7 +162,7 @@ function main() {
   const stage = mkdtempSync(join(tmpdir(), 'it3d-scene-pack-'))
   try {
     const pkg = join(stage, 'package')
-    for (const file of PACKAGE_FILES) {
+    for (const file of shippedFiles(dist)) {
       mkdirSync(dirname(join(pkg, file)), { recursive: true })
       copyFileSync(join(dist, file), join(pkg, file))
     }

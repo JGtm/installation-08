@@ -34,6 +34,8 @@ export default defineConfig({
   },
   // No public/ folder: the app's icons and wordmark are not part of the library.
   publicDir: false,
+  // Relative addresses: the module finds its workers next to itself (assets/), wherever the host serves it.
+  base: './',
   build: {
     outDir: 'dist-embed',
     emptyOutDir: true,

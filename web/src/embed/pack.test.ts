@@ -11,7 +11,7 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { PACKAGE_FILES, checkBuildOutput, packageManifest, versionOf } from '../../scripts/pack-embed.ts'
+import { PACKAGE_FILES, checkBuildOutput, packageManifest, shippedFiles, versionOf, workerFiles } from '../../scripts/pack-embed.ts'
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567'
 
@@ -34,7 +34,7 @@ describe('packageManifest', () => {
   it('keeps the stylesheet and the transcoder files reachable, and ships the declaration', () => {
     expect(manifest.exports['./scene3d.css']).toBe('./scene3d.css')
     expect(manifest.exports['./assets/*']).toBe('./assets/*')
-    expect(manifest.files).toEqual(expect.arrayContaining(['scene3d.js', 'scene3d.css', 'scene3d.d.ts', 'assets/basis_transcoder.js', 'assets/basis_transcoder.wasm']))
+    expect(manifest.files).toEqual(expect.arrayContaining(['scene3d.js', 'scene3d.css', 'scene3d.d.ts', 'assets/']))
   })
 
   it('refuses a commit that is not a full hash', () => {
@@ -73,6 +73,25 @@ describe('checkBuildOutput', () => {
 
   it('accepts a whole output', () => {
     expect(checkBuildOutput(output(WHOLE), ['SceneHost', 'mountScene'])).toEqual([])
+  })
+
+  const WORKER_MODULE = 'new Worker(new URL("assets/ragdollWorker3d-ab12.js", import.meta.url).href, { type: "module" })\nexport {}'
+
+  it('ships every worker the module starts, beside it under assets/', () => {
+    const dir = output({ ...WHOLE, 'scene3d.js': WORKER_MODULE, 'assets/ragdollWorker3d-ab12.js': '' })
+    expect(workerFiles(WORKER_MODULE)).toEqual(['assets/ragdollWorker3d-ab12.js'])
+    expect(shippedFiles(dir)).toEqual([...PACKAGE_FILES, 'assets/ragdollWorker3d-ab12.js'])
+    expect(checkBuildOutput(dir, ['SceneHost', 'mountScene'])).toEqual([])
+  })
+
+  it('refuses an output whose module starts a worker the output lacks', () => {
+    const dir = output({ ...WHOLE, 'scene3d.js': WORKER_MODULE })
+    expect(checkBuildOutput(dir, ['mountScene'])).toEqual(['assets/ragdollWorker3d-ab12.js is missing: run `npm run build:embed` first'])
+  })
+
+  it('refuses a module that starts a worker at an absolute address', () => {
+    const dir = output({ ...WHOLE, 'scene3d.js': 'new Worker(new URL("/assets/surfaceCasterWorker3d-x.js", "" + import.meta.url))' })
+    expect(checkBuildOutput(dir, ['mountScene'])[0]).toMatch(/absolute address/)
   })
 
   it('refuses an output that lacks the declaration', () => {
