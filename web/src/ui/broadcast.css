@@ -566,7 +566,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   background: linear-gradient(90deg, var(--air) 0, color-mix(in srgb, var(--air) 25%, transparent) 22%, rgba(255,255,255,0.1) 100%); }
 
 /* The timeline (`PlayerTransport` + `ScrubBar`): a grid of the player plate, the rows' key column
- * and the slider (ruler over lane). The tools (Marks, Finder) sit above the plate, in the
+ * and the slider (ruler over lane). The tools (Marks, Event follow) sit above the plate, in the
  * ruler's row. The lane takes the followed player's team color (`--bc-team`). */
 .bc-tl { position: relative; display: grid; grid-template-columns: 232px 30px minmax(0, 1fr); grid-template-rows: 30px auto; column-gap: 4px; }
 @container (max-width: 760px) { .bc-tl { grid-template-columns: 150px 26px minmax(0, 1fr); } }
@@ -583,6 +583,20 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   --bc-ol-edge: var(--air); background-color: color-mix(in srgb, var(--air) 10%, transparent); outline: none; }
 .bc-ol:disabled { opacity: 0.4; cursor: default; }
 .bc-ol-val { color: var(--air); }
+/* The Event follow checkbox, in the same angled outline; checked, the edge takes the gold. */
+.bc-ol-check input { margin: 0; width: 13px; height: 13px; accent-color: var(--air); cursor: inherit; }
+.bc-ol-check:has(input:checked), .bc-ol-check:focus-within { --bc-ol-edge: var(--air); }
+.bc-ol-check.bc-ol-off { opacity: 0.4; cursor: default; }
+/* The "Following: <what>" chip over the transport's top left, while the camera rides an event. */
+.bc-follow-chip { position: absolute; left: 16px; bottom: calc(100% + 8px); z-index: 1; display: inline-flex; align-items: center; gap: 10px;
+  box-sizing: border-box; max-width: calc(100% - 32px); padding: 4px 4px 4px 12px; border: 1px solid var(--air);
+  background: color-mix(in srgb, #0c0a11 85%, transparent); font-family: var(--display); font-size: 12px; letter-spacing: 0.08em;
+  color: var(--ink); white-space: nowrap; }
+.bc-follow-chip-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bc-follow-chip-what b { color: var(--air); font-weight: 700; }
+.bc-follow-chip-back { flex: none; height: 22px; padding: 0 10px; border: 1px solid #3a3046; background: none; cursor: pointer;
+  font: inherit; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); transition: background-color 120ms; }
+.bc-follow-chip-back:hover, .bc-follow-chip-back:focus-visible { border-color: var(--air); background-color: color-mix(in srgb, var(--air) 10%, transparent); outline: none; }
 @container (max-width: 760px) { .bc-ol { padding: 1px 14px 0 8px; letter-spacing: 0.1em; gap: 5px; } }
 /* The player plate: his team's color, name, team and kills - deaths; it opens the follow picker. */
 .bc-tl-plate { grid-column: 1; grid-row: 2; min-width: 0; box-sizing: border-box; padding: 10px 12px 8px; border: 0; cursor: pointer;

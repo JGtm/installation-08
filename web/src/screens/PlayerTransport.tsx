@@ -16,8 +16,10 @@
  * team's color (name, team, kills and deaths) opens the follow picker (the teams in columns, plus
  * Free camera); in free camera it reads the match instead. Above the plate, the two angled
  * buttons: "Marks" opens the kinds the lane draws (its rows carry each kind's glyph, so it
- * doubles as the legend, and its search box), "Finder" switches the mode in which reaching an
- * event frames it with the orbit camera. Beside the plate, a narrow column names each row.
+ * doubles as the legend, and its search box), and the "Event follow" checkbox: checked, a mark's
+ * click puts the orbit camera on its event's object (`useEventFollow`). Beside the plate, a
+ * narrow column names each row. While the camera follows an event, a chip over the transport
+ * names it ("Following: plasma grenade") with "Back to my view".
  *
  * There are no seek buttons: Left and Right seek from anywhere through the viewer's shortcuts.
  * It owns no playback state: every control calls back into the viewer. Left and Right are not
@@ -78,7 +80,8 @@ export interface PlayerTransportProps {
   events: readonly PlayerEvent[]
   /** Seeks to the previous (-1) or next (1) event. */
   onStepEvent: (direction: -1 | 1) => void
-  /** A mark's click with its event (seek, and frame only while Finder mode is on). */
+  /** A mark's click with its event (seek, then frame it while Event follow is checked;
+   *  `useEventFollow.frameEventSpec`). */
   onPickEvent?: (event: PlayerEvent) => void
   /** The marks filter: which kinds the timeline draws (`useTimelineMarks`). */
   timeline?: TimelineMarks
@@ -91,9 +94,14 @@ export interface PlayerTransportProps {
   teamColorOfXuid?: (xuid: string) => string | null
   /** The match sheet: it only names the teams (`campLabel`). */
   sheet?: readonly MatchScoreboardRow[]
-  /** Finder mode: reaching an event frames it with the orbit camera (`useFinderMode`). */
-  finderOn: boolean
-  onToggleFinder: () => void
+  /** The Event follow checkbox: a mark's click frames its event with the orbit camera
+   *  (`useEventFollow`, persisted, on by default). */
+  eventFollow: boolean
+  onSetEventFollow: (on: boolean) => void
+  /** What the camera follows since a reach framed it ("plasma grenade"): the chip; null hides it. */
+  following?: string | null
+  /** The chip's "Back to my view": the camera mode and followed player from before. */
+  onBackToMyView?: () => void
   sound: ReplaySound
   onTogglePlay: () => void
   onRestart: () => void
@@ -429,10 +437,18 @@ export function PlayerTransport(props: PlayerTransportProps) {
     return team ? `Kills: ${team.name}` : kindLabel(kind, timeline)
   }
   const marksOn = timeline ? (timeline.searchActive ? 'Search' : String(enabledKinds.length)) : ''
-  const canFinder = props.view === '3d'
+  const canFollow = props.view === '3d'
 
   return (
     <div ref={props.rootRef} className="bc-player-transport">
+      {props.following && (
+        <div className="bc-follow-chip" role="status">
+          <span className="bc-follow-chip-what">Following: <b>{props.following}</b></span>
+          {props.onBackToMyView && (
+            <button type="button" className="bc-follow-chip-back" onClick={props.onBackToMyView}>Back to my view</button>
+          )}
+        </div>
+      )}
       <div className="bc-ctl">
         <div className="bc-ctl-side bc-ctl-left">
           <CameraGroup
@@ -513,13 +529,14 @@ export function PlayerTransport(props: PlayerTransportProps) {
                 title="Marks: which events the timeline shows; the glyphs are the legend" onClick={() => toggleMenu('marks')}>
                 Marks<span className="bc-ol-val">{marksOn}</span>
               </button>
-              <button type="button" className="bc-ol" aria-label="Finder" aria-pressed={props.finderOn} disabled={!canFinder}
-                title={canFinder
-                  ? 'Finder: reaching an event (a mark, [ or ]) puts the orbit camera on it'
-                  : 'Finder: camera modes apply to the 3D view'}
-                onClick={props.onToggleFinder}>
-                Finder<span className="bc-ol-val">{props.finderOn ? 'On' : 'Off'}</span>
-              </button>
+              <label className={`bc-ol bc-ol-check${canFollow ? '' : ' bc-ol-off'}`}
+                title={canFollow
+                  ? 'Event follow: clicking a mark puts the orbit camera on its event (a grenade from the throw to the blast, a kill\'s victim). [ and ] only seek'
+                  : 'Event follow: camera modes apply to the 3D view'}>
+                <input type="checkbox" checked={props.eventFollow} disabled={!canFollow}
+                  onChange={(e) => props.onSetEventFollow(e.currentTarget.checked)} />
+                Event follow
+              </label>
             </>
           )}
         </div>

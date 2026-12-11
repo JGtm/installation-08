@@ -58,8 +58,8 @@ export interface It3dPlayer {
   ) => { position: [number, number, number]; target: [number, number, number] } | { error: string }
   /**
    * Frames one of the match's ledger events: the lead seek (2 s before it) and, in the 3D view,
-   * the orbit camera on its object (Finder mode turns on for the session). Says what it reached,
-   * or why not.
+   * the orbit camera on its object (always, whatever the Event follow checkbox says, which it
+   * leaves alone). Says what it reached, or why not.
    */
   frameLedgerEvent: (event: LedgerEventRef) => string
 }

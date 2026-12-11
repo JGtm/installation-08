@@ -41,7 +41,7 @@ import { useCameraChoice } from './useCameraChoice'
 import { usePlayerChromeInsets } from './usePlayerChromeInsets'
 import { usePlayerMarks } from './usePlayerMarks'
 import { useTimelineMarks } from './useTimelineMarks'
-import { frameEventSpec, useFinderMode } from './useFinderMode'
+import { followingLabel, frameEventSpec, useEventFollow, type ReachVia } from './useEventFollow'
 import { labelOf, objectOf } from './eventFinder'
 import type { LedgerEvent } from '../features/match-replay/export/renderCoverage'
 import type { PlayerEvent } from './scrubMarks'
@@ -325,18 +325,20 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   }, [doc, shotFx, kills, mapObjectives, identity, inks, show])
 
   // The marks filter: which kinds the timeline draws (the player's own, plus the match's ledger
-  // kinds), and Finder mode: while on, an event reached (a mark's click, `[` or `]`) is framed
-  // with the orbit camera riding its object (a grenade from the thrower's hand to the blast).
+  // kinds), and Event follow: checked (the default, persisted), a mark's click frames its event
+  // with the orbit camera riding its object (a grenade from the thrower's hand to the blast);
+  // `[` and `]` only seek (`frameEventSpec`). A framed event shows the "Following" chip.
   const timeline = useTimelineMarks({
     // The followed player (null in free camera: the whole match), not the reference player the
     // free camera keeps for its start pose.
     matchId, doc, player: camera.followed, kills, medals: replayContext.medals, nameOfXuid: action.nameOfXuid,
   })
-  const finder = useFinderMode(camera)
-  // The camera choices made by the user: while Finder is on they win, and Finder turns off
-  // without restoring (its restore is only for its own off switch).
-  const userSetCameraMode = useCallback((mode: CameraMode3d) => finder.userSetMode(mode), [finder])
-  const userSetViewpoint = useCallback((xuid: string | null) => finder.userSetPov(xuid), [finder])
+  const follow = useEventFollow(camera)
+  // The camera choices made by the user: they take over from a followed event (the chip goes);
+  // the Event follow setting never changes with them.
+  const { userSetMode: followUserSetMode, userSetPov: followUserSetPov } = follow
+  const userSetCameraMode = useCallback((mode: CameraMode3d) => followUserSetMode(mode), [followUserSetMode])
+  const userSetViewpoint = useCallback((xuid: string | null) => followUserSetPov(xuid), [followUserSetPov])
   // The camera-script editor lives in the page, not the panel, so closing the panel keeps the
   // edits. It is always mounted; the panel is a view over it (rendered only in the 3D view).
   const editor = useCameraScriptEditor({
@@ -398,15 +400,19 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     sound.seek(next * 1000 / fps)
     setFrame(next)
   }, [frameRef, sound.seek, fps])
-  const frameReached = useCallback((event: PlayerEvent) => {
-    const spec = frameEventSpec({ on: finder.onRef.current, view, player: camera.player, ledger: timeline.ledger, fps }, event)
+  const { enabled: followEnabled, began: followBegan } = follow
+  const frameReached = useCallback((event: PlayerEvent, via: ReachVia) => {
+    const spec = frameEventSpec({ follow: followEnabled, via, view, player: camera.player, ledger: timeline.ledger }, event)
     if (!spec) return
     const host = cameraScriptHost()
     if (!host?.frameEvent) return
+    // The chip first: it remembers the camera from before this reach switches it. A tool's reach
+    // (`frameLedgerEvent`, a clip being recorded) shows none.
+    if (via !== 'tool') followBegan(followingLabel(event, spec.object, action.nameOfXuid))
     host.frameEvent(spec.pos.x, spec.pos.y, spec.pos.z, { ms: event.ms, object: spec.object })
-    // Finder's own camera act: the raw setter (a user's choice would turn Finder off).
+    // The page's own camera act: the raw setter (a user's choice would clear the chip).
     if (camera.mode !== 'orbit') camera.setMode('orbit')
-  }, [finder.onRef, view, camera, timeline.ledger, fps])
+  }, [followEnabled, followBegan, view, camera, timeline.ledger, action])
   const marks = usePlayerMarks({
     doc, events: timeline.events, frameRef, onSeek: onScrub, onReach: frameReached,
   })
@@ -442,13 +448,13 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         const nameOf = (xuid: string, fallback?: string) => displayPlayerName((xuid ? action.nameOfXuid(xuid) : null) ?? fallback, xuid)
         const object = objectOf(e)
         const target: PlayerEvent = { kind: 'event', ledgerKind: e.kind, ms: e.ms, label: labelOf(e, nameOf), pos: e.pos, ...(object ? { object } : {}) }
-        finder.enable()
-        marks.reach(target)
+        // Always framed, whatever the Event follow checkbox says, and the setting is left alone.
+        marks.reach(target, 'tool')
         return `reached ${target.label}${object ? ` (orbit on ${object.kind})` : ''}`
       },
     }
     return () => { delete window.__it3dPlayer }
-  }, [stepFrames, togglePlay, playing, speed, fps, view, finder, marks, action, userSetViewpoint])
+  }, [stepFrames, togglePlay, playing, speed, fps, view, marks, action, userSetViewpoint])
   useReplayShortcuts({
     togglePlay,
     seekBy,
@@ -612,8 +618,10 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           medals={replayContext.medals}
           teamColorOfXuid={identity.colorOfXuid}
           sheet={scoreboardSheet}
-          finderOn={finder.on}
-          onToggleFinder={finder.toggle}
+          eventFollow={follow.enabled}
+          onSetEventFollow={follow.setEnabled}
+          following={view === '3d' ? follow.following : null}
+          onBackToMyView={follow.backToMyView}
           sound={sound}
           onTogglePlay={togglePlay}
           onRestart={restart}
