@@ -120,6 +120,8 @@ if (Test-Path $srcAssets) {
 # --- 4. The packaged binary: embed tag, version, no debug info, static MinGW link.
 $outDir = if ($OutDir) { $OutDir } else { Join-Path $repo 'dist' }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+# A full path: the load check (4b) runs from web\, where a relative -OutDir names nothing.
+$outDir = (Resolve-Path -LiteralPath $outDir).Path
 # The exe takes the app's name (installation-08.exe before the Hindsight rename); the Go package folder (cmd\infinite-theater-3d), the module
 # path and the data folder (%LOCALAPPDATA%\infinite-theater-3d) keep the old one.
 $exeName = $ExeName
