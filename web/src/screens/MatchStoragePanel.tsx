@@ -121,13 +121,13 @@ export function MatchStoragePanel(props: MatchStoragePanelProps) {
               <div className="bc-facts bc-storage-facts">
                 {contents !== null && (
                   <div className="bc-fact">
-                    <span>Stored</span>
+                    <span>Downloaded</span>
                     <b>{contents}</b>
                   </div>
                 )}
                 {props.savedCount !== undefined && props.savedCount > 0 && (
-                  <div className="bc-fact" title="Saved matches are kept: removing originals never deletes one">
-                    <span>Saved</span>
+                  <div className="bc-fact" title="Favorites are kept: removing originals never deletes one">
+                    <span>Favorites</span>
                     <b className="bc-storage-saved">
                       <StarIcon filled />
                       {props.savedCount} protected
@@ -178,7 +178,7 @@ export function MatchStoragePanel(props: MatchStoragePanelProps) {
                 <div className="bc-storage-move">
                   <p className="bc-signin-text">{originalsHeldLine(state.originalsHeld)}</p>
                   {props.savedCount ? (
-                    <p className="bc-signin-text">A saved match the new folder does not hold is kept.</p>
+                    <p className="bc-signin-text">A favorite the new folder does not hold is kept.</p>
                   ) : null}
                   <div className="bc-storage-actions">
                     <button type="button" className="bc-signin-btn" disabled={busy} onClick={props.onRemoveOriginals}>

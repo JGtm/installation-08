@@ -220,19 +220,19 @@ describe('homeMode', () => {
 
 describe('tickerItems', () => {
   it('counts matches with the right plural', () => {
-    expect(tickerItems(0, null, false)).toEqual(['0 matches stored'])
-    expect(tickerItems(1, null, false)).toEqual(['1 match stored'])
-    expect(tickerItems(3, null, false)).toEqual(['3 matches stored'])
+    expect(tickerItems(0, null, false)).toEqual(['0 matches downloaded'])
+    expect(tickerItems(1, null, false)).toEqual(['1 match downloaded'])
+    expect(tickerItems(3, null, false)).toEqual(['3 matches downloaded'])
   })
 
   it('adds the coatings notice when there is one and no setup control shows it', () => {
     expect(tickerItems(2, 'Coatings off: no Ekur export found', false)).toEqual([
-      '2 matches stored',
+      '2 matches downloaded',
       'Coatings off: no Ekur export found',
     ])
   })
 
   it('omits the coatings notice when the setup control shows it', () => {
-    expect(tickerItems(2, 'Coatings off: no Ekur export found', true)).toEqual(['2 matches stored'])
+    expect(tickerItems(2, 'Coatings off: no Ekur export found', true)).toEqual(['2 matches downloaded'])
   })
 })

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * Ticker — the status line along the bottom of every broadcast page: free-form status
- * items in the center (server state, "N matches stored", the coatings notice) and the
+ * items in the center (server state, "N matches downloaded", the coatings notice) and the
  * key hints for the current page on the right (e.g. ["Up/Down", "Move"], ["Enter", "Select"]).
  * The left third stays empty: the loading screens' author corner sits there.
  */

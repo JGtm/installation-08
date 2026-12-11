@@ -166,7 +166,7 @@ export function homeMode(phase: 'loading' | 'signed_out' | 'pending' | 'signed_i
  *  carries the same text next to its button, so the ticker would repeat it). The server-state
  *  item (dot + text) is the page's to render. */
 export function tickerItems(matchCount: number, coatingsNotice: string | null, canSetUp: boolean): string[] {
-  const items: string[] = [`${matchCount} match${matchCount === 1 ? '' : 'es'} stored`]
+  const items: string[] = [`${matchCount} match${matchCount === 1 ? '' : 'es'} downloaded`]
   if (coatingsNotice && !canSetUp) items.push(coatingsNotice)
   return items
 }

@@ -369,7 +369,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
       stepLabel = 'Loading the map'
       break
     case 'missing':
-      stepLabel = 'Match not stored here'
+      stepLabel = 'Match not downloaded here'
       break
     case 'error':
       stepLabel = 'Failed to load the match'
