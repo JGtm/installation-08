@@ -24,6 +24,7 @@ import { ScoreBar3d, scoreBarSides, type ScoreBarSide } from './ScoreBar3d'
 import { scoreBarObjectivesAt, type ScoreBarObjective } from '../model/scoreBarObjectives'
 import { AMMO_SHADOW_INK, ensureHudColors, WEAPON_BODY_INK, WEAPON_FILL_INK, WEAPON_LINE_INK } from './hudColors'
 import { paintSlotBackdrops, servedSlotLayers } from './slotBackdropPaint'
+import { ensureHudWireMeshes, hudWiresCanvas } from './hudWiresPaint'
 import { ensureHudFonts, GAME_TEXT, gameTextCss, HUD_FONT_FAMILY } from './hudFonts'
 import { shieldFlash } from '../model/shieldHud'
 import { frameToMs, formatClock, msToFrames } from '@/lib/replay/replayLogic'
@@ -327,6 +328,27 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     return () => { if (retry) clearTimeout(retry) }
   }, [cornerShown, hudAlpha, sceneRef])
   useEffect(() => () => sceneRef?.current?.hudLight('corner', null, null, 0), [sceneRef])
+  // The visor wires (`hudWires.ts`, screen 7f222033 under the shield holder): static light painted
+  // once, laid over the HUD's whole box at the HUD Opacity while the player's own HUD shows.
+  const wiresPaint = useRef<() => void>(() => {})
+  useRepaintOnResize(hudRootRef, wiresPaint, cornerShown)
+  useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | null = null
+    let gone = false
+    wiresPaint.current = () => {
+      if (retry) { clearTimeout(retry); retry = null }
+      const el = hudRootRef.current
+      if (!cornerShown || !el || gone) { sceneRef?.current?.hudLight('wires', null, null, 0); return }
+      const canvas = hudWiresCanvas()
+      // Not served yet (a HUD set before format 9, or its meshes and bitmaps still loading): look again shortly.
+      if (!canvas) { sceneRef?.current?.hudLight('wires', null, null, 0); retry = setTimeout(() => wiresPaint.current(), 1000); return }
+      sceneRef?.current?.hudLight('wires', canvas, el, hudAlpha)
+    }
+    void ensureHudWireMeshes().then(() => wiresPaint.current())
+    wiresPaint.current()
+    return () => { gone = true; if (retry) clearTimeout(retry) }
+  }, [cornerShown, hudAlpha, sceneRef])
+  useEffect(() => () => sceneRef?.current?.hudLight('wires', null, null, 0), [sceneRef])
   // Repaint the damage-arc ring when the frame moves (the arcs derive from it). The canvas is
   // only mounted under the shield bar's condition, so the ref is null otherwise and this no-ops.
   const damageArcs = ath?.damageArcs ?? []

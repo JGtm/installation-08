@@ -21,7 +21,9 @@ import * as THREE from 'three'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
 
 /** The HUD's light sources, one slot each. */
-export const HUD_LIGHT_SOURCES = ['reticle', 'scope', 'killBand', 'shield', 'corner'] as const
+// 'wires' (the visor wires, `hudWiresPaint`): pure added light, so its place among the sources does
+// not change the sum; last, so the other slots keep their uniforms' numbers.
+export const HUD_LIGHT_SOURCES = ['reticle', 'scope', 'killBand', 'shield', 'corner', 'wires'] as const
 export type HudLightSource = (typeof HUD_LIGHT_SOURCES)[number]
 
 /** A box of the view in the pass's UV (0..1, y up): x0, y0, x1, y1. */
