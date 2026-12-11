@@ -54,7 +54,7 @@ import { msToFrames } from '@/lib/replay/replayLogic'
 import type { ReplayProjectileReady } from '@/lib/replay/replayReadyTypes'
 
 import { fxTintOf, type FxTint } from '../layers/fxInk'
-import { DYNAMO_REST_HOLD_MS, GRENADE_REST_HOLD_MS, restKindOf, type GrenadeRestFx } from '../model/grenadeFx'
+import { DYNAMO_REST_HOLD_MS, GRENADE_REST_HOLD_MS, restKindOf, sticksOnImpact, type GrenadeRestFx } from '../model/grenadeFx'
 import { buildRestFx } from '../model/shotImpactFx'
 import { dispenserGrenadesOf } from '../model/dispenserGrenades'
 import { flightSegmentAt } from '../model/flightSegment'
@@ -782,6 +782,30 @@ export function carriedBlastY(stuckY: number, hostZAtStick: number | null | unde
   return stuckY + (hostZAtBlast - hostZAtStick)
 }
 
+/**
+ * stuckBlastY: the height (three y) of a sticky grenade's blast (Plasma, Spike: `sticksOnImpact`)
+ * from its own flight when its host does not carry it (`carriedBlastY` null): the point it stuck at
+ * when the film says it stuck to a body (`attach`), else its flight's last point (stuck to a surface
+ * or an object, where it stops replicating). Whatever the distance or the frame of the flight's end:
+ * the grenade cannot be anywhere else.
+ */
+export function stuckBlastY(f: Pick<Flight, 'at' | 'pts' | 'attach'>): number {
+  if (f.attach) return flightPointAt(f.at, f.pts, f.attach.from, new THREE.Vector3()).y
+  return f.pts[f.pts.length - 1].y
+}
+
+/**
+ * unflownBlastY: the height (three y) of a sticky grenade's blast whose projectile has no drawn
+ * flight (fewer than two grid points, so `buildFlights` skips it): the projectile's last published
+ * height, from its film-rate flight (`fullRate.z`, schema 127) else its grid heights (`z`, schema
+ * 126). Null when the document publishes no height for it.
+ */
+export function unflownBlastY(pr: { fullRate?: { z: readonly number[] }; z?: readonly number[] | null } | undefined): number | null {
+  const fz = pr?.fullRate?.z
+  const z = fz && fz.length > 0 ? fz[fz.length - 1] : pr?.z && pr.z.length > 0 ? pr.z[pr.z.length - 1] : undefined
+  return z === undefined ? null : toThree(0, 0, z)[1]
+}
+
 /** projectileIndexOf: the projectile a rest's ledger id names (`detonation/projectile/<i>`), null otherwise. */
 function projectileIndexOf(id: string | undefined): number | null {
   const m = id ? /^detonation\/projectile\/(\d+)$/.exec(id) : null
@@ -807,7 +831,8 @@ function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
     // host's track since the stick. Its flight ends at the stick, so once the host has moved more
     // than the match radius the flight's end no longer finds it, and the floor cast from the map's
     // ceiling put the blast on a roof or at height 0 (Interference sits near z 138: nothing drawn).
-    const own = byIndex.get(projectileIndexOf(rest.id) ?? -1)
+    const ownIndex = projectileIndexOf(rest.id)
+    const own = byIndex.get(ownIndex ?? -1)
     const carried =
       rest.z === undefined && own?.attach && own.pts.length > 0
         ? carriedBlastY(
@@ -816,15 +841,22 @@ function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
             ctx.slotState(own.attach.slot, rest.frame)?.z,
           )
         : null
+    // A Plasma or a Spike blows up where it is stuck, so its height is its own flight's (Jordan,
+    // 2026-12-10: the cast from the map's ceiling must never place one): the stuck point when the
+    // host's track does not carry it, else the flight's last point, whatever the 1.5 u match radius
+    // says; without a drawn flight, the projectile's last published height.
+    const sticky = rest.z === undefined && carried === null && rest.tint === undefined && sticksOnImpact(rest.rank)
+    const stuck = sticky ? (own && own.pts.length > 0 ? stuckBlastY(own) : unflownBlastY(ownIndex !== null ? doc.projectiles[ownIndex] : undefined)) : null
     // The published height first (a throw's own detonation, schema 129: on the body it stuck to).
-    const y = rest.z !== undefined ? publishedY : carried ?? near?.y ?? (ctx.ground.floorY(rest.x, rest.y, null) ?? 0) + REST_LIFT
+    const y = rest.z !== undefined ? publishedY : carried ?? stuck ?? near?.y ?? (ctx.ground.floorY(rest.x, rest.y, null) ?? 0) + REST_LIFT
     // A detonation published with its height (on the body it stuck to) is in the air: it keeps its
-    // point; so does one carried by its host.
-    const lift = rest.z !== undefined || carried !== null ? blastLiftOver(y, ctx.ground.floorY(rest.x, rest.y, y)) : BLAST_LIFT
+    // point; so does one carried by its host, or stuck to a body its host's track does not carry.
+    const onBody = rest.z !== undefined || carried !== null || (stuck !== null && !!own?.attach)
+    const lift = onBody ? blastLiftOver(y, ctx.ground.floorY(rest.x, rest.y, y)) : BLAST_LIFT
     return {
       rest,
       lift,
-      into: ended?.into ?? null,
+      into: (stuck !== null && own ? lastHeading(own.pts) : null) ?? ended?.into ?? null,
       at: new THREE.Vector3(x, y, z),
       hold: kind === 'nappe' ? holdNappe : holdBlast,
       kind,
