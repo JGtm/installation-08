@@ -13,7 +13,7 @@ import (
 // exists and its InstallLocation is exe's folder. No entry, or an entry for another folder, is
 // not an error: the copy was not installed by the installer.
 func markInstalledVersion(exe, version string) error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, installerUninstallKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	k, err := registry.OpenKey(registry.CURRENT_USER, installerUninstallKey(), registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		if errors.Is(err, registry.ErrNotExist) {
 			return nil

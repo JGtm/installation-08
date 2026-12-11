@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestInstallerUninstallKey(t *testing.T) {
+	// The default build's key, as it was before the id became a packaging-set variable.
+	saved := InstallerAppID
+	InstallerAppID = "9B6C1F2E-4D7A-4E3B-9C58-2A0D6E7F4C11"
+	if got, want := installerUninstallKey(), `Software\Microsoft\Windows\CurrentVersion\Uninstall\{9B6C1F2E-4D7A-4E3B-9C58-2A0D6E7F4C11}_is1`; got != want {
+		t.Errorf("installerUninstallKey() = %q, want %q", got, want)
+	}
+	// A variant build's package sets its own id; the key follows it.
+	InstallerAppID = "11111111-2222-3333-4444-555555555555"
+	if got, want := installerUninstallKey(), `Software\Microsoft\Windows\CurrentVersion\Uninstall\{11111111-2222-3333-4444-555555555555}_is1`; got != want {
+		t.Errorf("installerUninstallKey() = %q, want %q", got, want)
+	}
+	InstallerAppID = saved
+}
+
 func TestSameInstallDir(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows paths")
