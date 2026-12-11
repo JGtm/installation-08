@@ -390,9 +390,11 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
    * Spartan's own navpoint vertical offset is 0, bipd ce809021). False when his body is not drawn
    * (no such player, out of life, first person on him) or the library has no body markers.
    */
-  private carrierAnchor(xuid: string, clamp: number, zOffset: number, out: THREE.Vector3): boolean {
+  private carrierAnchor(xuid: string, frame: number, clamp: number, zOffset: number, out: THREE.Vector3): boolean {
     const a = this.anchorField?.get()
-    const slot = this.ctx.doc.tracks.find((t) => t.xuid === xuid)?.slot
+    // The biped slot of his life at this frame: a slot is per life (`tracks3d`), so his first
+    // track's slot misses his body after his first life.
+    const slot = this.ctx.tracks.life(xuid, frame)?.slot
     if (!a?.chud || slot === undefined || !this.ctx.attachBoneNamed) return false
     if (!markerWorld(this.ctx.attachBoneNamed, slot, a.chud, out)) return false
     const headY = a.head && markerWorld(this.ctx.attachBoneNamed, slot, a.head, _head) ? _head.y : null
@@ -420,7 +422,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
       // The carrier in first person sees no waypoint on the ball in his own hand.
       if (ballHiddenForViewer(mark.kind, fpXuid, mark.carrier)) continue
       const key = markKey(mark)
-      if (mark.carrier && style.carrier) this.drawCarrier(`carrier:${key}`, mark, style, state)
+      if (mark.carrier && style.carrier) this.drawCarrier(`carrier:${key}`, mark, frame, style, state)
       const m = this.markerOf(key, style)
       const own = objectiveOwnershipOf(mark, inputs.allegiance.ofTeam)
       this.paint(m, style, own, objectiveImages(style, own, mark.kind), style.states[own].distanceColor)
@@ -587,9 +589,9 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
   }
 
   /** drawCarrier: the carrier navpoint over the carrier of `mark`, when his body is drawn and it is on screen. */
-  private drawCarrier(key: string, mark: ObjectiveMark, style: ObjectiveNavpointStyle, state: ObjectiveNavpointState): void {
+  private drawCarrier(key: string, mark: ObjectiveMark, frame: number, style: ObjectiveNavpointStyle, state: ObjectiveNavpointState): void {
     const c = style.carrier
-    if (!c || !mark.carrier || !this.carrierAnchor(mark.carrier, c.headClamp, c.zOffset, _at)) return
+    if (!c || !mark.carrier || !this.carrierAnchor(mark.carrier, frame, c.headClamp, c.zOffset, _at)) return
     const screen = this.ctx.projectToScreen?.([_at.x, _at.y, _at.z]) ?? null
     if (this.ctx.projectToScreen && (!screen || screen[0] < 0 || screen[0] > 1 || screen[1] < 0 || screen[1] > 1)) return
     const m = this.markerOf(key, style, true)
