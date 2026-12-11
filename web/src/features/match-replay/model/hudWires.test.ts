@@ -51,6 +51,32 @@ describe('twoToneLight', () => {
   })
 })
 
+// Real texels of bitm 11a040bc (`libtool bitmap 11a040bc -at u,v`, stored R, B; A 1), one per strip of
+// the top mesh rtgo 3b3aa610 (its uv0 bands, `libtool rtgo 3b3aa610 -dump`). The main stacks' program
+// (Cur 0.5, edge 0.03, Right clear) lights a texel only where R > 0 and B < 0.53: the strips whose R is 0
+// (uv0 v 0.64..0.79, the bracket ticks) or whose B stays above 0.5 (v 0.34..0.44) add nothing, as drawn
+// on 2026-12-10 (round 2 look: no brackets, no double line). Kept as the record of what the traced
+// program does with these texels; the custom-geometry draw path (CUI batch type 15, own draw path) is
+// not traced (TODO.md).
+const TOP_TEXELS: { band: string; R: number; B: number; lit: boolean }[] = [
+  { band: 'arc (v 0.04..0.14) at u 0.9, its line row', R: 0.188, B: 0.008, lit: true },
+  { band: 'arc at u 0.5, its line row', R: 0.082, B: 0.357, lit: true },
+  { band: 'arc at u 0.1 (blue 0.702 past Cur)', R: 0, B: 0.702, lit: false },
+  { band: 'strip v 0.19..0.29, its line row', R: 0.243, B: 0.082, lit: true },
+  { band: 'strip v 0.34..0.44 at u 0.5', R: 0.055, B: 0.745, lit: false },
+  { band: 'bracket v 0.49..0.59 at u 0.9', R: 0.671, B: 0.431, lit: true },
+  { band: 'bracket at u 0.5 (blue 0.698 past Cur)', R: 0.137, B: 0.698, lit: false },
+  { band: 'ticks v 0.64..0.79 (no red at all)', R: 0, B: 0.859, lit: false },
+]
+
+describe('the traced program on the top wire texture', () => {
+  it.each(TOP_TEXELS)('$band', ({ R, B, lit }) => {
+    const out = [0, 0, 0]
+    const on = twoToneLight(main, 0.7, R, B, 1, out) && out.some((v) => v > 0)
+    expect(on).toBe(lit)
+  })
+})
+
 describe('rasterizeWires', () => {
   it('draws a mesh at its uv0 into the light buffer, and skips a quad without its mesh', () => {
     const tex = { w: 1, h: 1, data: [255, 0, 51, 255] } // R 1, B 0.2, A 1

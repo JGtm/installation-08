@@ -35,6 +35,9 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 ## Other open work
 
 - HUD wires (feat hud-wires, `hudWires.ts`): NOT SEEN; needs a HUD set rebuild (reticle-screens v9, hud-wires.json) and a look against a real top/bottom visor frame (Library `docs/research/img/hud-visor-frame-ref/visor-lines-190.png`). Check the main stacks' tint (hud_wires x hud_wires by the multiply rule) and the bottom group's place (containers 512 tall from y 1890).
+- HUD wires round 2 (reverted on main 440dc271): brackets, ticks and the double line do not draw because the traced two-tone program needs R > 0 and B < Cur + Edge, and those strips' texels have R 0 (uv0 v 0.64..0.79) or B 0.5..0.9 (`hudWires.test.ts` TOP_TEXELS, from `libtool bitmap 11a040bc -at`). The custom-geometry draw path is CUI batch type 15 ("own draw path", `libtool cuibatch`), not shbc 631fd86e: trace its program (exe draw 0x1414803a0 for type 15) before changing any input.
+- HUD wires: bottom group box lands at canvas y 1890..2402 (v-align 1, height 350, margin_bottom -80, stacks 512 tall at the unset v-align 0), so its strips (quad y 77..435) sit at 1967..2325, mostly below 2160; confirm the CUI's unset v-align default in the base widget constructor 0x14151fd80.
+- HUD wires: the top arc reads about 0.08 bar widths too high against the 190 frame; the wires go over the flat HUD box while the bar takes the HUD warp and its own placement, so compare both in the same space (warp the wires) before touching the layout.
 - HUD wires: the ghosts' `prop_offset_z` 90 and 180 under scale_z 0.5 are drawn at offset 0 (no CUI depth projection in our code); add the parallax once the CUI's offset_z projection is traced.
 - HUD wires: the wires are laid over the HUD's flat box, not through the HUD warp (`hudWarpPaint`) the shield bar takes.
 - HUD wires: the boot wipe animation #972ac2f6 is not played.
