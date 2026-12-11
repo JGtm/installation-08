@@ -24,7 +24,7 @@ import type { PlacedLight } from './placedLights'
 import { AO_APPLY, AO_HEAD, AO_TAKE, DIRECT_AO_HEAD, IndirectAo } from './indirectAo3d'
 import { METER_GLOW_UNIFORM, METER_LUMA_GLSL, meterGlowUniform } from './emitterMeter3d'
 import { LIGHT_TERM_FILL_PARS, LIGHT_TERM_UNIFORMS } from './lightTerms3d'
-import { LAYER_VIEW_APPLY, LAYER_VIEW_BEFORE_LIGHTS, LAYER_VIEW_PARS, LAYER_VIEW_UNIFORMS } from './layerView3d'
+import { LAYER_VIEW_BEFORE_LIGHTS, LAYER_VIEW_PARS, LAYER_VIEW_UNIFORMS, layerViewApply } from './layerView3d'
 import { isLayersMerged, LAYERED_PROBE_SLOT } from './layeredArrays3d'
 import { ATLAS_ENVMAP_STATEMENTS, ATLAS_FRESNEL_STATEMENT, ATLAS_MAIN_STATEMENT, atlasCacheKey, atlasReflectionChunk, liveProbeAtlas, probeSlotOf, probeTables, probeTableSlots } from './probeAtlas3d'
 
@@ -1229,6 +1229,7 @@ export class BakedLight {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>${VERTEX_HEAD}`)
         .replace('#include <project_vertex>', `#include <project_vertex>\n${BAKED_WORLD}`)
+      const layerApply = layerViewApply(shader.fragmentShader)
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>${FRAGMENT_HEAD}${AO_HEAD}\nuniform float uLightingOnly;\nuniform float uMeterBare;${METER_GLOW_UNIFORM}${LAYER_VIEW_PARS}`)
         // The pixel's ao (`gAoMin`) for the direct lights' AO weights and the indirect light.
@@ -1236,7 +1237,7 @@ export class BakedLight {
         .replace('#include <lights_fragment_begin>', `${METER_BARE_ALBEDO}${LAYER_VIEW_BEFORE_LIGHTS}${AO_TAKE}#include <lights_fragment_begin>`)
         .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>${FRAGMENT_APPLY}${AO_APPLY}`)
         // The layer view diagnostic (layerView3d): before the level fog and tone mapping.
-        .replace('#include <opaque_fragment>', `#include <opaque_fragment>${LAYER_VIEW_APPLY}`)
+        .replace('#include <opaque_fragment>', `#include <opaque_fragment>${layerApply}`)
         .replace('#include <dithering_fragment>', `${FRAGMENT_LIGHTING_ONLY}#include <dithering_fragment>`)
       if (hasLamps) {
         shader.fragmentShader = shader.fragmentShader.replace('#include <lights_pars_begin>', `#include <lights_pars_begin>${LAMP_HEAD}`).replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>${LAMP_APPLY}`)
