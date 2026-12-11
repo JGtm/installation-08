@@ -3,6 +3,8 @@
 package himap
 
 import (
+	"encoding/json"
+	"math"
 	"reflect"
 	"testing"
 )
@@ -63,5 +65,33 @@ func TestAjoutePlantesNiveaux(t *testing.T) {
 	lm := ex["levelMeshes"].([]int)
 	if len(lm) != 1 || lm[0] == *doc.Nodes[0].Mesh || !reflect.DeepEqual(ex["levelGeometry"], []int{0, 1, -1}) {
 		t.Fatalf("levelMeshes %v (node mesh %d), levelGeometry %v", lm, *doc.Nodes[0].Mesh, ex["levelGeometry"])
+	}
+}
+
+// TestAjoutePlantesDebutsNonFinis: the game stores +Inf for a level an instance never reaches; the
+// node's `starts` must stay serializable (JSON has no infinity) and keep the same pick, so the
+// non-finite tail is cut: a level past the last finite start is never chosen either way.
+func TestAjoutePlantesDebutsNonFinis(t *testing.T) {
+	const plante = 0x5ce3f978
+	inf := float32(math.Inf(1))
+	tab := TablePlantes{Instances: map[ClePlante][]InstancePlante{{RTGO: plante, Mesh: 1}: nil}}
+	m := &MaillageMonde{}
+	for i, debuts := range [][]float32{{0, inf, inf, inf, inf}, {0, 20, inf}, {0, 20, 60}} {
+		in := posePlanteTest(plante, i, false)
+		in.LODOverrides = debuts
+		m.routePlante(tab, meshPlanteTest(), in, false, false, 7)
+	}
+	doc := &gltfDoc{}
+	ajoutePlantes(doc, &tamponGLB{}, m.Plantes, nil, func(uint32, int) int { return 0 })
+	if _, err := json.Marshal(doc); err != nil {
+		t.Fatalf("document does not serialize: %v", err)
+	}
+	var got [][]float32
+	for _, n := range doc.Nodes {
+		got = append(got, n.Extras["levelupPlant"].(map[string]any)["starts"].([][]float32)...)
+	}
+	want := [][]float32{{0}, {0, 20}, {0, 20, 60}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("starts %v, want %v", got, want)
 	}
 }

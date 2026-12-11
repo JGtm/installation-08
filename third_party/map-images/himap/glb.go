@@ -339,6 +339,13 @@ func termineGLB(w io.Writer, doc *gltfDoc, bin *tamponGLB, racines []int) error 
 	doc.Buffers = []gltfBuffer{{ByteLength: bin.Len()}}
 	js, err := json.Marshal(doc)
 	if err != nil {
+		// LOCAL-CHANGE (infinite-theater-3d): name the first node that carries a non-finite value
+		// (JSON has none), so a failed build points at its source.
+		for i, n := range doc.Nodes {
+			if _, e := json.Marshal(n); e != nil {
+				return fmt.Errorf("glTF json: node %d %q: %w", i, n.Name, e)
+			}
+		}
 		return fmt.Errorf("glTF json: %w", err)
 	}
 	return ecritConteneurGLB(w, js, bin)

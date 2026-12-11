@@ -15,7 +15,9 @@
 // the plants out of the merge changes no material's probe.
 package himap
 
-import "math"
+import (
+	"math"
+)
 
 // NoeudPlantePrefixe and NoeudPlanteDecorPrefixe name the plant nodes; the decor one starts with
 // "decor" as the viewer's family rule reads it.
@@ -155,10 +157,7 @@ func ajoutePlantes(doc *gltfDoc, bin *tamponGLB, plantes []GroupePlante, sondes 
 		index := make([]int, n)
 		for k, in := range p.Instances {
 			translations[k], rotations[k], echelles[k] = trsPlante(in.Matrice)
-			debuts[k] = in.Debuts
-			if debuts[k] == nil {
-				debuts[k] = []float32{}
-			}
+			debuts[k] = debutsFinis(in.Debuts)
 			sbsp[k], index[k] = in.SBSP, in.SBSPIndex
 		}
 		// The coarser levels (plantes_niveaux.go): one node-less mesh per record set, same probe per
@@ -192,6 +191,20 @@ func ajoutePlantes(doc *gltfDoc, bin *tamponGLB, plantes []GroupePlante, sondes 
 	if ajoute && !contient(doc.ExtUsed, extInstancing) {
 		doc.ExtUsed = append(doc.ExtUsed, extInstancing)
 	}
+}
+
+// debutsFinis (LOCAL-CHANGE (infinite-theater-3d)) rend les distances de debut de niveau d'une
+// instance sans leur queue non finie, jamais nil. Le jeu range +Inf pour un niveau que l'instance
+// n'atteint jamais, et JSON ne sait pas ecrire l'infini (la construction de Chasm et de Breaker
+// echouait). Les debuts sont croissants et le lecteur s'arrete au premier debut au-dela de la
+// distance : couper a la premiere valeur non finie ne change aucun choix de niveau.
+func debutsFinis(debuts []float32) []float32 {
+	for k, d := range debuts {
+		if math.IsNaN(float64(d)) || math.IsInf(float64(d), 0) {
+			return append([]float32{}, debuts[:k]...)
+		}
+	}
+	return append([]float32{}, debuts...) // jamais nil : JSON ecrirait null au lieu d'une liste vide
 }
 
 func contient(l []string, s string) bool {
