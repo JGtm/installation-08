@@ -55,6 +55,32 @@ describe('useVariantLayer', () => {
     }
   })
 
+  it('shares one layer between two matches that name the same shared file, without a second decode', async () => {
+    const textureLoader = { name: 'ktx2' }
+    const scene = { mapLight: null, textureLoader, beginLayer: vi.fn(() => true), finishLayer: vi.fn(), compileForCapture: vi.fn(async () => undefined), detachLayer: vi.fn() } as unknown as ReplayScene3d
+    // One progress per mount: a new one at each render would restart the load.
+    const shared = new LoadProgress3d()
+    const progress = () => shared
+    const first = renderHook(() => useVariantLayer(scene, '/api/matches/aaa/variant.glb', false, progress(), 'mvar-1'))
+    await waitFor(() => expect(first.result.current).toBe(true))
+    first.unmount()
+
+    loadLayerModel.mockClear()
+    const second = renderHook(() => useVariantLayer(scene, '/api/matches/bbb/variant.glb', false, progress(), 'mvar-1'))
+    await waitFor(() => expect(second.result.current).toBe(true))
+    expect(loadLayerModel).not.toHaveBeenCalled()
+    second.unmount()
+
+    // Another shared file, or none (the address is the key): a layer of its own.
+    const other = renderHook(() => useVariantLayer(scene, '/api/matches/ccc/variant.glb', false, progress(), 'mvar-2'))
+    await waitFor(() => expect(other.result.current).toBe(true))
+    expect(loadLayerModel).toHaveBeenCalledTimes(1)
+    other.unmount()
+    const bare = renderHook(() => useVariantLayer(scene, '/api/matches/aaa/variant.glb', false, progress()))
+    await waitFor(() => expect(bare.result.current).toBe(true))
+    expect(loadLayerModel).toHaveBeenCalledTimes(2)
+  })
+
   it('reuses the session-cached layer on a second mount, without reloading its GLB', async () => {
     const textureLoader = { name: 'ktx2' }
     const scene = { mapLight: null, textureLoader, beginLayer: vi.fn(() => true), finishLayer: vi.fn(), compileForCapture: vi.fn(async () => undefined), detachLayer: vi.fn() } as unknown as ReplayScene3d

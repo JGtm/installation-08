@@ -200,6 +200,7 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
       meshPath={meshUrl(host.matchId, host.quality)}
       mapCacheKey={host.mapKey ? mapIdentityOf(host.mapKey, host.quality) : undefined}
       variantPath={variant.path}
+      layerKey={variant.identity}
       variantPending={variant.pending}
       variantProgress={variant.progress}
       weaponsPath={serverUrl('/api/weapons')}

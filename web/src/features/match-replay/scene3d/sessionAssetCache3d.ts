@@ -36,7 +36,14 @@ export const mapModelKey = (identity: string): string => {
  * It never equals a served path, so the two kinds of identity cannot meet in one entry.
  */
 export const mapIdentityOf = (mapKey: string, quality: string): string => `id:${mapKey}|${quality}`
-export const layerModelKey = (variantPath: string): string => `layer:${variantPath}`
+/**
+ * layerIdentityOf: the cache identity of a variant layer a host names by the shared file the server holds it in
+ * (the variant state's `identity`). Two matches whose layers are the same file give the same identity, so the second finds
+ * the first's decoded layer. It never equals a served path, so the two kinds of identity cannot meet in one entry.
+ */
+export const layerIdentityOf = (sharedName: string): string => `shared:${sharedName}`
+/** The layer's key for an `identity`: a served path, or a `layerIdentityOf`. */
+export const layerModelKey = (identity: string): string => `layer:${identity}`
 export const armorLibraryKey = (base: string): string => `armor-lib:${base}`
 export const weaponModelsKey = (base: string): string => `weapon-lib:${base}`
 /** The weapon-coating library (`ArmorLibrary` pointed at the weapons folder, `armory3d.ts`'s
@@ -56,9 +63,9 @@ export function evictOtherMaps(identity: string): string[] {
   return sessionAssetCache.evictUnpinned(['map:'], new Set([mapModelKey(identity)]))
 }
 
-/** evictOtherLayers: the same for the variant layers, at a layer's load (`useVariantLayer`). */
-export function evictOtherLayers(variantPath: string): string[] {
-  return sessionAssetCache.evictUnpinned(['layer:'], new Set([layerModelKey(variantPath)]))
+/** evictOtherLayers: the same for the variant layers, at a layer's load (`useVariantLayer`); `identity` as for `layerModelKey`. */
+export function evictOtherLayers(identity: string): string[] {
+  return sessionAssetCache.evictUnpinned(['layer:'], new Set([layerModelKey(identity)]))
 }
 
 /** cachedMapModel: the cached map for `identity`, undefined on a miss (the caller must load and `set` it). */
@@ -87,13 +94,13 @@ export function mapModelBytes(model: Pick<MapModel, 'root' | 'baked' | 'ciel'>):
   return bytes
 }
 
-/** cachedLayerModel / storeLayerModel: the variant layer, keyed by its own served path. */
-export function cachedLayerModel(variantPath: string): SurfaceModel | undefined {
-  return sessionAssetCache.get<SurfaceModel>(layerModelKey(variantPath))
+/** cachedLayerModel / storeLayerModel: the variant layer, keyed by its `identity` (its served path, or a `layerIdentityOf`). */
+export function cachedLayerModel(identity: string): SurfaceModel | undefined {
+  return sessionAssetCache.get<SurfaceModel>(layerModelKey(identity))
 }
 
-export function storeLayerModel(variantPath: string, layer: SurfaceModel): void {
-  sessionAssetCache.set(layerModelKey(variantPath), {
+export function storeLayerModel(identity: string, layer: SurfaceModel): void {
+  sessionAssetCache.set(layerModelKey(identity), {
     value: layer,
     bytes: surfaceModelBytes(layer.root),
     dispose: (l) => l.dispose(),

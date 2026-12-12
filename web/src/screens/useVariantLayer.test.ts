@@ -41,6 +41,18 @@ it('asks for a build once: a build answering outdated settles without the layer'
   expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
+it('reads the shared file identity the server gives for a ready layer, and none when it gives none', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ state: 'ready', identity: 'mvar-abc' }) }))
+  const given = renderHook(() => useVariantSource('abc'))
+  await waitFor(() => expect(given.result.current.identity).toBe('mvar-abc'))
+  expect(given.result.current.path).toBe('/api/matches/abc/variant.glb')
+
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ state: 'ready' }) }))
+  const absent = renderHook(() => useVariantSource('def'))
+  await waitFor(() => expect(absent.result.current.path).toBe('/api/matches/def/variant.glb'))
+  expect(absent.result.current).not.toHaveProperty('identity')
+})
+
 it('serves the High layer from the quality URL', async () => {
   const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ state: 'ready' }) })
   vi.stubGlobal('fetch', fetchMock)

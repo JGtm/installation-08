@@ -8,8 +8,9 @@
  * failed build), nothing; on failure, a warning and the map stays alone. Either way the hook
  * returns true once the layer is settled, so the load does not finish before it. The layer is
  * removed when the scene or the path changes, and with the scene; a layer arriving after that is
- * never attached. The layer itself is session-cached by its served path (`sessionAssetCache3d`): a
- * reopened match with the same variant finds it already decoded, and nothing here disposes it
+ * never attached. The layer itself is session-cached (`sessionAssetCache3d`) by the shared file's name when the
+ * host gives it (`layerKey`), else by its served path: a reopened match, or another match, with the same layer
+ * finds it already decoded, and nothing here disposes it
  * directly — the cache does, only when evicted.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -20,7 +21,7 @@ import type { LoadProgress3d } from '../model/loading3d_logic'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import { loadLayerModel } from '../scene3d/mapModel'
 import { mark, runWhenIdle, timed, timedSync } from '../scene3d/perf3d'
-import { cachedLayerModel, evictOtherLayers, layerModelKey, sessionAssetCache, storeLayerModel } from '../scene3d/sessionAssetCache3d'
+import { cachedLayerModel, evictOtherLayers, layerIdentityOf, layerModelKey, sessionAssetCache, storeLayerModel } from '../scene3d/sessionAssetCache3d'
 import { fetchVariantBuffer } from '../scene3d/variantLayer'
 
 type Prefetch = {
@@ -34,21 +35,25 @@ type Prefetch = {
 
 /**
  * `variantPath`: the layer's URL once the server has it; `pending`: true while the server still
- * resolves or builds it (the load waits). Returns true once the layer is settled for `progress`.
+ * resolves or builds it (the load waits). `layerKey`: the name of the shared file the server holds the layer in;
+ * absent, the layer is cached under its path. The download stays at `variantPath`. Returns true once the layer
+ * is settled for `progress`.
  */
 export function useVariantLayer(
   scene: ReplayScene3d | null,
   variantPath: string | null,
   pending: boolean,
   progress: LoadProgress3d,
+  layerKey?: string | null,
 ): boolean {
+  const identity = variantPath ? (layerKey ? layerIdentityOf(layerKey) : variantPath) : null
   const [settledFor, setSettledFor] = useState<LoadProgress3d | null>(null)
   const prefetch = useRef<Prefetch | null>(null)
 
   // The download, before the map is posed. Skipped when the layer is already session-cached: a
   // reopened match on the same variant has nothing to prefetch.
   useEffect(() => {
-    if (!variantPath || cachedLayerModel(variantPath)) return
+    if (!variantPath || !identity || cachedLayerModel(identity)) return
     const abort = new AbortController()
     const buffer = fetchVariantBuffer(variantPath, abort.signal, (loaded, total) => progress.variantBytes(loaded, total))
     buffer.catch(() => {})
@@ -59,7 +64,7 @@ export function useVariantLayer(
       abort.abort()
       if (prefetch.current === entry) prefetch.current = null
     }
-  }, [variantPath, progress])
+  }, [variantPath, identity, progress])
 
   // The preparation and the pose, once the map is posed.
   useEffect(() => {
@@ -71,10 +76,10 @@ export function useVariantLayer(
       }
       return
     }
-    if (!scene) return
+    if (!scene || !identity) return
     const abort = new AbortController()
     let alive = true
-    const key = layerModelKey(variantPath)
+    const key = layerModelKey(identity)
     // The layer is pinned as soon as this mount holds it (cache hit or fresh store), not once it
     // is attached: between the two come the compiles (seconds), and any other entry stored
     // meanwhile (a library growing, the map) evicts what is unpinned when the cache is over its
@@ -88,8 +93,8 @@ export function useVariantLayer(
     }
     void (async () => {
       try {
-        evictOtherLayers(variantPath)
-        let layer = cachedLayerModel(variantPath)
+        evictOtherLayers(identity)
+        let layer = cachedLayerModel(identity)
         // Packs the freshly built ray index to store server-side, once the layer is posed; stays
         // null on a cache hit and when a used sidecar already matched (see the map's own `attach` effect).
         let packBvhUpload: (() => ArrayBuffer) | null = null
@@ -113,7 +118,7 @@ export function useVariantLayer(
           else {
             layer = await loadLayerModel(buffer, scene.mapLight, (step, done = 0, total = 0) =>
               progress.step(step === 'materials' ? 'variant-decode' : 'variant-index', done, total), scene.textureLoader, bvhCache)
-            storeLayerModel(variantPath, layer)
+            storeLayerModel(identity, layer)
             pin()
             packBvhUpload = layer.bvhUpload
           }
@@ -176,7 +181,7 @@ export function useVariantLayer(
       if (pinned) sessionAssetCache.release(key)
       pinned = false
     }
-  }, [scene, variantPath, pending, progress])
+  }, [scene, variantPath, identity, pending, progress])
 
   return settledFor === progress
 }

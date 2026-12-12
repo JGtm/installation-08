@@ -188,6 +188,12 @@ export interface Replay3DViewProps {
   mapCacheKey?: string
   /** The variant's object layer, placed on the map once loaded; null with no layer. */
   variantPath: string | null
+  /**
+   * What names the variant layer in the session cache: the shared file the server holds it in, equal for two matches
+   * whose layers are the same file (`layerIdentityOf`). Absent, the cache keeps the layer under `variantPath`, one
+   * entry per match. The download always uses `variantPath`.
+   */
+  layerKey?: string | null
   /** True while the server still checks or builds the variant layer: the load waits for it. */
   variantPending?: boolean
   variantProgress?: number
@@ -244,7 +250,7 @@ export interface Replay3DViewProps {
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, mapCacheKey, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
+  meshPath, mapCacheKey, variantPath, layerKey, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -512,7 +518,7 @@ export const Replay3DView = memo(function Replay3DView({
       pinned = false
     }
   }, [meshPath, mapIdentity, loadDoc, progress])
-  const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress)
+  const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress, layerKey)
   const spartansQuery = useReplaySpartans(armor)
   const spartans = spartansQuery.data
   const piecesPath = armor?.piecesPath ?? null

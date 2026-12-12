@@ -10,10 +10,11 @@ import { qualityQuery, type MeshQuality } from '../lib/api/standalone'
  * layer, or one built by an older version, is built on the spot). Not pending without a URL: the match has no layer, or it could not
  * be checked or built. The variant route takes the same `?quality=` as the mesh route, so a
  * `high` layer is a separate file the server builds on first request; standard sends no
- * parameter (the URL stays the pre-quality one).
+ * parameter (the URL stays the pre-quality one). `identity`: the name of the shared file the server holds a ready
+ * layer in, when it says so (equal for two matches whose layers are the same file); never set for a fallback layer.
  */
-export function useVariantSource(matchId: string, quality?: MeshQuality): { path: string | null; pending: boolean; progress?: number; stage?: string } {
-  const [result, setResult] = useState<{ id: string; url: string | null; pending: boolean; progress?: number; stage?: string } | null>(null)
+export function useVariantSource(matchId: string, quality?: MeshQuality): { path: string | null; pending: boolean; progress?: number; stage?: string; identity?: string } {
+  const [result, setResult] = useState<{ id: string; url: string | null; pending: boolean; progress?: number; stage?: string; identity?: string } | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     // The quality query goes after the route's last segment (`variant/state?quality=high`,
@@ -25,7 +26,7 @@ export function useVariantSource(matchId: string, quality?: MeshQuality): { path
     const key = `${matchId}:${quality ?? 'standard'}`
     let timer: ReturnType<typeof setTimeout> | undefined
     let fallback: string | null = null
-    const settle = (url: string | null) => setResult({ id: key, url, pending: false })
+    const settle = (url: string | null, identity?: string) => setResult({ id: key, url, pending: false, ...(identity ? { identity } : {}) })
     const check = async (build = false) => {
       try {
         const response = await fetch(`${base}/${build ? 'build' : 'state'}${q}`, {
@@ -33,9 +34,9 @@ export function useVariantSource(matchId: string, quality?: MeshQuality): { path
         })
         if (controller.signal.aborted) return
         if (!response.ok) return settle(fallback)
-        const body = await response.json() as { state: string; progress?: number; stage?: string }
+        const body = await response.json() as { state: string; progress?: number; stage?: string; identity?: string }
         if (controller.signal.aborted) return
-        if (body.state === 'ready') settle(`${base}.glb${q}`)
+        if (body.state === 'ready') settle(`${base}.glb${q}`, typeof body.identity === 'string' ? body.identity : undefined)
         // An outdated layer (built by an older version, `meshjobs.StateOutdated`) is rebuilt like an
         // absent one: skipping it dropped the match's Forge objects. Asked once; a build request
         // that still answers absent or outdated settles without the layer instead of looping.
@@ -62,7 +63,7 @@ export function useVariantSource(matchId: string, quality?: MeshQuality): { path
     return () => { controller.abort(); if (timer) clearTimeout(timer) }
   }, [matchId, quality])
   if (result?.id !== `${matchId}:${quality ?? 'standard'}`) return { path: null, pending: true }
-  return { path: result.url, pending: result.pending, progress: result.progress, stage: result.stage }
+  return { path: result.url, pending: result.pending, progress: result.progress, stage: result.stage, ...(result.identity ? { identity: result.identity } : {}) }
 }
 
 export function useVariantLayer(matchId: string): string | null {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The scene keeps a match's variant layer in its session cache under the shared file the server holds it in, not under the match: the variant state route now answers an `identity` (the shared file's name) once that file exists, and two matches whose layers are the same file share one decoded layer instead of downloading and decoding it twice. Without an identity (no shared file yet, or a standalone server) the layer is kept per match, as before. Hosts change nothing.
 - A host can name the map of a match (`host.mapKey`): the scene then keeps the loaded map in its session cache under that key and the texture quality, not under the match, so opening a second match on the same map finds it already decoded and does not download it again. A host that gives no key keeps one map per match, as before. The cache cap does not change: a map heavier than the cap is still let go when its scene closes and loaded again at the next opening.
 - A match you fetch from the app starts building its map and its Forge object layer as soon as the first part of its film and its map variant are stored, while the rest of the film downloads, so opening it waits less. A build that fails this early is not remembered as a failure: opening the match builds it as before.
 

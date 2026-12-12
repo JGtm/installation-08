@@ -9,11 +9,16 @@ import {
   cachedArmorLibrary,
   cachedMapModel,
   cachedWeaponCoatLibrary,
+  cachedLayerModel,
+  evictOtherLayers,
   evictOtherMaps,
+  layerIdentityOf,
+  layerModelKey,
   mapIdentityOf,
   mapModelKey,
   sessionAssetCache,
   storeArmorLibrary,
+  storeLayerModel,
   storeMapModel,
   storeWeaponCoatLibrary,
   weaponCoatLibraryKey,
@@ -48,6 +53,28 @@ function fakeMapModel(meshBytes: number): MapModel {
 
 afterEach(() => {
   sessionAssetCache.clear()
+})
+
+describe('sessionAssetCache3d layer identity', () => {
+  const layer = () => fakeMapModel(1_000) as unknown as Parameters<typeof storeLayerModel>[1]
+
+  it('is told apart from a served path and from another file', () => {
+    expect(layerIdentityOf('mvar-a')).toBe(layerIdentityOf('mvar-a'))
+    expect(layerIdentityOf('mvar-a')).not.toBe(layerIdentityOf('mvar-b'))
+    expect(layerModelKey(layerIdentityOf('/api/matches/aaa/variant.glb'))).not.toBe(layerModelKey('/api/matches/aaa/variant.glb'))
+  })
+
+  it('lets a second match with the same identity find the layer, and not one with another identity', () => {
+    silence()
+    const stored = layer()
+    storeLayerModel(layerIdentityOf('mvar-a'), stored)
+    expect(cachedLayerModel(layerIdentityOf('mvar-a'))).toBe(stored)
+    expect(cachedLayerModel(layerIdentityOf('mvar-b'))).toBeUndefined()
+    // Without an identity the key is the address: another match's address is a miss.
+    expect(cachedLayerModel('/api/matches/bbb/variant.glb')).toBeUndefined()
+    expect(evictOtherLayers(layerIdentityOf('mvar-a'))).toEqual([]) // the kept one stays
+    expect(evictOtherLayers(layerIdentityOf('mvar-b'))).toEqual([layerModelKey(layerIdentityOf('mvar-a'))])
+  })
 })
 
 describe('sessionAssetCache3d warm path', () => {
