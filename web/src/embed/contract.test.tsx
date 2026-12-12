@@ -16,6 +16,8 @@ import { registerReplay3DExport, type Replay3DExportSource } from '@/features/ma
 import type { Replay3DViewProps } from '@/features/match-replay/ui/Replay3DView'
 import { NO_PLAYER_FILTER, xuidHighlighted, xuidShown } from '@/features/match-replay/scene3d/playerVisibility3d'
 import { dispositionEntry } from '@/features/match-replay/settings/dispositionPalette'
+import { sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
+import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { getServerBase, serverUrl, setServerBase } from '@/lib/api/client'
 
 import { mountScene, type Export3dSetup, type PageAction3dInputs, type SceneHandle, type SceneHost, type ServedReplayDocument } from './index'
@@ -250,6 +252,15 @@ describe('mountScene', () => {
     expect(lastProps().minimap).toBe(true)
     expect(lastProps().killFeed).toBe(true)
     expect(lastProps().carriers).toBe(false)
+  })
+
+  it('caps the session cache at the host page cap, or at the cap the host gives', async () => {
+    serve('ready')
+    await act(async () => { handle = mountScene(el, host()) })
+    expect(sessionAssetCache.cap).toBe(HOST_PAGE_CACHE_CAP_BYTES)
+    act(() => handle!.unmount())
+    await act(async () => { handle = mountScene(el, host({ cacheCapBytes: 1536 * 1024 ** 2 })) })
+    expect(sessionAssetCache.cap).toBe(1536 * 1024 ** 2)
   })
 
   it('hides the scene kill feed when the host draws its own, and applies a later change', async () => {

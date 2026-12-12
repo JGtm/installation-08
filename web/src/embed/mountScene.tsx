@@ -105,6 +105,14 @@ export interface SceneHost {
    * (camouflage, overshield) running. False by default.
    */
   carriers?: boolean
+  /**
+   * The byte cap of the page's session cache (maps, libraries), set at `mountScene`. Defaults to
+   * `HOST_PAGE_CACHE_CAP_BYTES`, under which a heavy map (a Forge map at high quality) is let go once
+   * its scene closes. A host that keeps one map at a time and frees the session when it leaves the
+   * scene (`releaseSceneSession`) can raise it so that map stays cached between two openings.
+   * Read at `mountScene` only.
+   */
+  cacheCapBytes?: number
   /** Each load state of the view (download, decoding, assets, warm-up, ready, error). */
   onLoadState?: (state: LoadState) => void
   /**
@@ -217,7 +225,7 @@ export function mountScene(el: HTMLElement, host: SceneHost): SceneHandle {
   if (mounted) throw new Error('mountScene: one scene per page; unmount the mounted scene first')
   mounted = true
   setServerBase(host.serverBase)
-  sessionAssetCache.setCap(HOST_PAGE_CACHE_CAP_BYTES)
+  sessionAssetCache.setCap(host.cacheCapBytes ?? HOST_PAGE_CACHE_CAP_BYTES)
   let current = host
   let root: Root | null = createRoot(el)
   const render = () => root?.render(<Scene el={el} host={current} />)
