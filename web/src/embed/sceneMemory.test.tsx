@@ -31,10 +31,10 @@ import { serverUrl } from '@/lib/api/client'
 import { installFakeWebgl } from '@/test/fakeWebgl'
 import { collected, hostOf, serve, servedDocument, untilReady } from '@/test/sceneHarness'
 
-import { mountScene, releaseSceneSession, type ServedReplayDocument } from './index'
+import { mountScene, releaseSceneSession, type SceneHost, type ServedReplayDocument } from './index'
 
 /** The maps the mocked loader made, each with what the tests read of it. */
-const maps = vi.hoisted(() => ({ made: [] as { unbatched: number; disposed: number; glow: { size: number } }[] }))
+const maps = vi.hoisted(() => ({ made: [] as { unbatched: number; disposed: number; glow: { size: number } }[], downloads: [] as string[] }))
 
 /** A small map: four boxes, a glow animator with no entry of its own (its baseline is empty). */
 function smallMap(): MapModel {
@@ -68,7 +68,10 @@ vi.mock('@/features/match-replay/scene3d/mapModel', async (original) => ({
 }))
 vi.mock('@/features/match-replay/scene3d/meshFetch', async (original) => ({
   ...(await original<typeof import('@/features/match-replay/scene3d/meshFetch')>()),
-  fetchMesh: async () => new ArrayBuffer(8),
+  fetchMesh: async (path: string) => {
+    if (path.includes('/mesh.glb')) maps.downloads.push(path)
+    return new ArrayBuffer(8)
+  },
 }))
 
 /** Frames asked of the browser and not yet run or cancelled. */
@@ -148,9 +151,9 @@ function newContainer(): HTMLElement {
  * openAndClose mounts the scene on `served`, waits for it to load, and unmounts it. Its own
  * function, so that nothing of the scene stays on the test's stack: only the weak reference leaves.
  */
-async function openAndClose(served: ServedReplayDocument = servedDocument()): Promise<{ load: string | undefined; scene: WeakRef<object> | null; graph: WeakRef<object> | null; match: WeakRef<object>; control: WeakRef<object> }> {
+async function openAndClose(served: ServedReplayDocument = servedDocument(), host: Partial<SceneHost> = {}): Promise<{ load: string | undefined; scene: WeakRef<object> | null; graph: WeakRef<object> | null; match: WeakRef<object>; control: WeakRef<object> }> {
   const el = newContainer()
-  const handle = mountScene(el, hostOf(served))
+  const handle = mountScene(el, { ...hostOf(served), ...host })
   const load = await untilReady()
   const source = replay3DExportEntry()?.source
   const scene = source ? new WeakRef<object>(source) : null
@@ -176,6 +179,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.stubGlobal('fetch', serve)
   maps.made.length = 0
+  maps.downloads.length = 0
   sessionAssetCache.clear()
 })
 
@@ -212,6 +216,32 @@ describe('a closed scene in a host page', () => {
     // Each closing let go of that scene's batch and of the glow entries of its probe copies.
     expect(maps.made[0].unbatched).toBe(2)
     expect(maps.made[0].glow.size).toBe(0)
+  }, 30_000)
+
+  it('reuses the map for a second match on the same map and quality when the host names the map', async () => {
+    await openAndClose(servedDocument(), { matchId: 'm1', mapKey: 'map-a' })
+    await openAndClose(servedDocument(), { matchId: 'm2', mapKey: 'map-a' })
+    // One download and one decode for two matches: the second opening is a hit, not evicted at its open.
+    expect(maps.made).toHaveLength(1)
+    expect(maps.downloads).toEqual([serverUrl('/s/api/matches/m1/mesh.glb')])
+    expect(maps.made[0].disposed).toBe(0)
+    const mapEntries = sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:'))
+    expect(mapEntries).toEqual([{ key: 'map:id:map-a|standard', bytes: expect.any(Number), refCount: 0 }])
+  }, 30_000)
+
+  it('does not reuse the map for another quality or another map', async () => {
+    await openAndClose(servedDocument(), { matchId: 'm1', mapKey: 'map-a', quality: 'standard' })
+    await openAndClose(servedDocument(), { matchId: 'm2', mapKey: 'map-a', quality: 'high' })
+    await openAndClose(servedDocument(), { matchId: 'm3', mapKey: 'map-b', quality: 'standard' })
+    expect(maps.made).toHaveLength(3)
+    expect(maps.downloads).toHaveLength(3)
+  }, 30_000)
+
+  it('keeps one map per match when the host names no map', async () => {
+    await openAndClose(servedDocument(), { matchId: 'm1' })
+    await openAndClose(servedDocument(), { matchId: 'm2' })
+    expect(maps.made).toHaveLength(2)
+    expect(maps.downloads).toHaveLength(2)
   }, 30_000)
 
   it('stops its frame loop and takes its page-wide listeners and load signal with it', async () => {

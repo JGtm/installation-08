@@ -9,6 +9,8 @@ import {
   cachedArmorLibrary,
   cachedMapModel,
   cachedWeaponCoatLibrary,
+  evictOtherMaps,
+  mapIdentityOf,
   mapModelKey,
   sessionAssetCache,
   storeArmorLibrary,
@@ -62,6 +64,43 @@ describe('sessionAssetCache3d warm path', () => {
     // Still cached after release: nothing else competed for the cap, so nothing evicted it.
     expect(cachedMapModel(outlookPath)).toBe(model)
     expect(model.dispose).not.toHaveBeenCalled()
+  })
+
+  it('names a map by its key and quality, not by the match that served it', () => {
+    expect(mapIdentityOf('map-a', 'standard')).toBe(mapIdentityOf('map-a', 'standard'))
+    expect(mapIdentityOf('map-a', 'standard')).not.toBe(mapIdentityOf('map-a', 'high'))
+    expect(mapIdentityOf('map-a', 'standard')).not.toBe(mapIdentityOf('map-b', 'standard'))
+    // Never the same entry as a served path.
+    expect(mapModelKey(mapIdentityOf('map-a', 'standard'))).not.toBe(mapModelKey('/api/matches/aaa/mesh.glb'))
+  })
+
+  it('a map named by the host is found again by the next match, kept by evictOtherMaps, and not found under another quality', () => {
+    silence()
+    const identity = mapIdentityOf('map-a', 'standard')
+    const model = fakeMapModel(1_000)
+    storeMapModel(identity, model)
+    sessionAssetCache.release(mapModelKey(identity))
+    expect(evictOtherMaps(identity)).toEqual([]) // the next match opens on the same identity: nothing to let go
+    expect(cachedMapModel(identity)).toBe(model)
+    expect(cachedMapModel(mapIdentityOf('map-a', 'high'))).toBeUndefined()
+    expect(evictOtherMaps(mapIdentityOf('map-a', 'high'))).toEqual([mapModelKey(identity)]) // another quality lets it go
+    expect(model.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('a map over the cap is let go once its scene closes, whatever the key', () => {
+    silence()
+    const identity = mapIdentityOf('map-heavy', 'standard')
+    const heavy = fakeMapModel(1_000)
+    sessionAssetCache.set(mapModelKey(identity), {
+      value: heavy,
+      bytes: sessionAssetCache.cap + 1,
+      dispose: (m: MapModel) => m.dispose(),
+    })
+    sessionAssetCache.acquire(mapModelKey(identity)) // the open scene pins it
+    expect(cachedMapModel(identity)).toBe(heavy)
+    sessionAssetCache.release(mapModelKey(identity)) // closing: nothing pins it, it is over the cap
+    expect(cachedMapModel(identity)).toBeUndefined()
+    expect(heavy.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('reproduces the live bug: a second map whose counted bytes alone exceed the cap evicts the first map as collateral', () => {

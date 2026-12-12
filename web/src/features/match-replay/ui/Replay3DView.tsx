@@ -179,6 +179,13 @@ function newWeaponCoatLibrary(base: string): ArmorLibrary {
 
 export interface Replay3DViewProps {
   meshPath: string
+  /**
+   * What identifies the map in the session cache, apart from where it is downloaded from: the served path is
+   * per match, so a host that knows the map (and its quality) gives an identity shared by every match on it
+   * (`mapIdentityOf`). Absent, the cache keeps the map under `meshPath`, one entry per match. The download,
+   * the ray-index sidecar and the load report always use `meshPath`.
+   */
+  mapCacheKey?: string
   /** The variant's object layer, placed on the map once loaded; null with no layer. */
   variantPath: string | null
   /** True while the server still checks or builds the variant layer: the load waits for it. */
@@ -237,7 +244,7 @@ export interface Replay3DViewProps {
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
+  meshPath, mapCacheKey, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -256,6 +263,7 @@ export const Replay3DView = memo(function Replay3DView({
   // key on `loadDoc`; what follows the film as it grows (the HUD, the film's rate) reads `doc`.
   const [heldLoadDoc, setHeldLoadDoc] = useState(doc)
   const loadDoc = loadDocumentFor(heldLoadDoc, doc)
+  const mapIdentity = mapCacheKey ?? meshPath
   if (loadDoc !== heldLoadDoc) setHeldLoadDoc(loadDoc)
   // One progress per map and loaded document: the loaders report into it, the view shows its snapshot.
   const progress = useMemo(() => new LoadProgress3d(undefined, readLoadTimes(meshPath)), [meshPath, loadDoc])
@@ -387,7 +395,7 @@ export const Replay3DView = memo(function Replay3DView({
     const onStep = (step: 'materials' | 'index', done = 0, total = 0) => {
       if (alive) progress.step(step === 'materials' ? 'decode' : 'index', done, total)
     }
-    const mapKey = mapModelKey(meshPath)
+    const mapKey = mapModelKey(mapIdentity)
     // The map is pinned as soon as this scene holds it (cache hit or fresh store), not once it is
     // attached: between the two come the overrides and the compile, and any other entry stored
     // meanwhile (a library growing, the variant layer) evicts what is unpinned when the cache is
@@ -403,8 +411,8 @@ export const Replay3DView = memo(function Replay3DView({
     void (async () => {
       try {
         // The previous match's map (released by its cleanup) is disposed now, not kept: see evictOtherMaps.
-        evictOtherMaps(meshPath)
-        let model = cachedMapModel(meshPath)
+        evictOtherMaps(mapIdentity)
+        let model = cachedMapModel(mapIdentity)
         // Packs the freshly built ray index to store server-side, once the map is shown; stays
         // null on a cache hit (the cached model's own index was already good) and when a used
         // sidecar matched (`loadMapModel`'s `bvhUpload` is then null too).
@@ -441,7 +449,7 @@ export const Replay3DView = memo(function Replay3DView({
           }
           progress.finish('decode')
           progress.finish('index')
-          storeMapModel(meshPath, model)
+          storeMapModel(mapIdentity, model)
           pin()
           packBvhUpload = model.bvhUpload
         }
@@ -503,7 +511,7 @@ export const Replay3DView = memo(function Replay3DView({
       if (pinned) sessionAssetCache.release(mapKey)
       pinned = false
     }
-  }, [meshPath, loadDoc, progress])
+  }, [meshPath, mapIdentity, loadDoc, progress])
   const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress)
   const spartansQuery = useReplaySpartans(armor)
   const spartans = spartansQuery.data
