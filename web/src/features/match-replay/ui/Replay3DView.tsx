@@ -50,17 +50,18 @@ import { SpartanArmory } from '../scene3d/armory3d'
 import { COMPILE_WAIT_MAX_MS } from '../scene3d/compileReady3d'
 import { mark, runWhenIdle, timed, timedSync } from '../scene3d/perf3d'
 import { cssColor } from '../scene3d/cssColor'
-import { loadMapModel } from '../scene3d/mapModel'
+import { loadMapModel, type MapModel } from '../scene3d/mapModel'
 import { LoadGate } from '../scene3d/loadGate3d'
 import { applyMapOverrides } from '../scene3d/mapOverrides3d'
 import { preloadAssets3d } from '../scene3d/preloadAssets3d'
-import { fetchMesh } from '../scene3d/meshFetch'
+import { downloadMapModel, mapPreloadKey } from '../scene3d/mapDownload3d'
+import { takePreload } from '../scene3d/preload3d'
 import {
   armorLibraryKey, cachedArmorLibrary, cachedMapModel, cachedWeaponCoatLibrary, cachedWeaponModels, evictOtherMaps, mapModelKey,
   sessionAssetCache, storeArmorLibrary, storeMapModel, storeWeaponCoatLibrary, storeWeaponModels,
   weaponCoatLibraryKey, weaponModelsKey,
 } from '../scene3d/sessionAssetCache3d'
-import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
+import { uploadBVHCache } from '@/lib/api/standalone'
 import { killsShown, xuidShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
 import { ReplayScene3d, type CameraMode3d, type PovStatus } from '../scene3d/replayScene3d'
 import type { SceneView3d } from '../scene3d/topDownLogic'
@@ -126,26 +127,6 @@ const MINIMAP_DRAG_PX = 4
  */
 export function loadDocumentFor(loaded: ReplayDocumentReady, latest: ReplayDocumentReady): ReplayDocumentReady {
   return loaded.matchId === latest.matchId ? loaded : latest
-}
-
-/**
- * downloadMapModel fetches the map's GLB with its ray-index sidecar and decodes them. A function of
- * its own so the downloaded GLB (hundreds of MB) is named only here: in the scene effect, an inner
- * closure that outlives the load (the scene's color callback, the idle upload) keeps that
- * function's whole closure context, and with it every variable an inner closure uses (V8), alive
- * for the scene's lifetime.
- */
-async function downloadMapModel(
-  meshPath: string,
-  onProgress: (loaded: number, total: number) => void,
-  onStep: Parameters<typeof loadMapModel>[1],
-  ktx2: Parameters<typeof loadMapModel>[2],
-  signal: AbortSignal,
-  onDownloaded: () => void,
-): ReturnType<typeof loadMapModel> {
-  const [buffer, bvhCache] = await Promise.all([fetchMesh(meshPath, onProgress, signal), fetchBVHCache(meshPath, signal)])
-  onDownloaded()
-  return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache))
 }
 
 /*
@@ -438,9 +419,28 @@ export const Replay3DView = memo(function Replay3DView({
         } else {
           // The sidecar is small next to the GLB: fetched alongside it, never after, so a cache
           // hit never adds a round trip to the critical path.
-          model = await downloadMapModel(meshPath, onProgress, onStep, scene.textureLoader, abort.signal, () => {
-            if (alive) progress.mapDownloaded()
-          })
+          // A host that mounted the scene before the document already started this download and
+          // decoding (`preload3d`): the view takes that task over, whatever it has reached, instead
+          // of starting another. Its progress is replayed into this load's.
+          const preloaded = takePreload<MapModel>(mapPreloadKey(mapIdentity))
+          if (preloaded) {
+            const unwatch = preloaded.watch((event, a, b) => {
+              if (!alive) return
+              if (event === 'bytes') onProgress(a, b)
+              else if (event === 'downloaded') progress.mapDownloaded()
+              else if (event === 'materials' || event === 'index') onStep(event, a, b)
+            })
+            abort.signal.addEventListener('abort', () => preloaded.abort(), { once: true })
+            try {
+              model = await preloaded.promise
+            } finally {
+              unwatch()
+            }
+          } else {
+            model = await downloadMapModel(meshPath, onProgress, onStep, scene.textureLoader, abort.signal, () => {
+              if (alive) progress.mapDownloaded()
+            })
+          }
           if (!alive) {
             model.dispose()
             return

@@ -24,6 +24,7 @@ import { replay3DExportEntry } from '@/features/match-replay/export/replay3dExpo
 import { GlowAnimator } from '@/features/match-replay/scene3d/glowAnimation3d'
 import type { MapModel } from '@/features/match-replay/scene3d/mapModel'
 import { cachedWeaponModels, sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
+import { preloadKeys } from '@/features/match-replay/scene3d/preload3d'
 import { RESUME_KEY, setGpuResumeSource } from '@/features/match-replay/scene3d/gpuRecovery3d'
 import { getSessionKtx2Loader, getSessionRenderer } from '@/features/match-replay/scene3d/sessionRenderer3d'
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
@@ -267,6 +268,95 @@ describe('a closed scene in a host page', () => {
   it('caps the session cache at the host page cap', async () => {
     await openAndClose()
     expect(sessionAssetCache.cap).toBe(HOST_PAGE_CACHE_CAP_BYTES)
+  }, 30_000)
+})
+
+/** The host of the test match before it holds the document. */
+function hostWithoutDocument(extra: Partial<SceneHost> = {}): SceneHost {
+  const { document: _document, ...rest } = hostOf(servedDocument())
+  return { ...rest, ...extra }
+}
+
+/** Lets the map's preload run to its end (the mocked download and decode are immediate). */
+async function untilMapMade(): Promise<void> {
+  const end = Date.now() + 5000
+  while (Date.now() < end && maps.made.length === 0) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+}
+
+describe('a scene mounted before its document', () => {
+  it('downloads the map at once and takes it over, without a second download, when the document arrives', async () => {
+    const el = newContainer()
+    const handle = mountScene(el, hostWithoutDocument())
+    await untilMapMade()
+    expect(maps.downloads).toEqual([serverUrl('/s/api/matches/m1/mesh.glb')])
+    expect(maps.made).toHaveLength(1)
+    expect(replay3DExportEntry()).toBeFalsy() // no view yet: nothing is drawn, nothing registered
+    expect(document.documentElement.dataset.it3dSceneLoad).toBeUndefined()
+
+    act(() => handle.update({ document: servedDocument() }))
+    expect(await untilReady()).toBe('ready')
+    expect(maps.downloads).toHaveLength(1)
+    expect(maps.made).toHaveLength(1)
+    expect(maps.made[0].disposed).toBe(0)
+    expect(preloadKeys()).toEqual([])
+    expect(sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:'))).toHaveLength(1)
+    act(() => handle.unmount())
+    el.remove()
+  }, 30_000)
+
+  it('takes over the map on the name a host gives, for a match on a map already named', async () => {
+    const el = newContainer()
+    const handle = mountScene(el, hostWithoutDocument({ matchId: 'm7', mapKey: 'map-a' }))
+    await untilMapMade()
+    act(() => handle.update({ document: servedDocument() }))
+    expect(await untilReady()).toBe('ready')
+    expect(maps.downloads).toEqual([serverUrl('/s/api/matches/m7/mesh.glb')])
+    expect(sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:'))).toEqual([{ key: 'map:id:map-a|standard', bytes: expect.any(Number), refCount: 1 }])
+    act(() => handle.unmount())
+    el.remove()
+  }, 30_000)
+
+  it('starts nothing for a map the session already holds', async () => {
+    await openAndClose(servedDocument(), { matchId: 'm1', mapKey: 'map-a' })
+    maps.downloads.length = 0
+    const el = newContainer()
+    const handle = mountScene(el, hostWithoutDocument({ matchId: 'm2', mapKey: 'map-a' }))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)) })
+    expect(maps.downloads).toEqual([])
+    expect(preloadKeys()).toEqual([])
+    act(() => handle.unmount())
+    el.remove()
+  }, 30_000)
+
+  it('keeps nothing when it closes before the document: the decoded map is disposed, no task or frame stays', async () => {
+    const el = newContainer()
+    const handle = mountScene(el, hostWithoutDocument())
+    await untilMapMade()
+    act(() => handle.unmount())
+    forgetDevRoot()
+    el.remove()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(maps.made).toHaveLength(1)
+    expect(maps.made[0].disposed).toBe(1)
+    expect(preloadKeys()).toEqual([])
+    expect(sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:'))).toEqual([])
+    expect(frames.size).toBe(0)
+    expect(document.documentElement.dataset.it3dSceneLoad).toBeUndefined()
+  }, 30_000)
+
+  it('drops the preload of the map it leaves when the match changes before the document', async () => {
+    const el = newContainer()
+    const handle = mountScene(el, hostWithoutDocument())
+    await untilMapMade()
+    act(() => handle.update({ matchId: 'm2' }))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)) })
+    expect(maps.made[0].disposed).toBe(1)
+    expect(maps.made).toHaveLength(2)
+    expect(preloadKeys()).toEqual([serverUrl('/s/api/matches/m2/mesh.glb')].map((p) => `map:${p}`))
+    act(() => handle.unmount())
+    el.remove()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(maps.made[1].disposed).toBe(1)
   }, 30_000)
 })
 

@@ -22,6 +22,8 @@ import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import { loadLayerModel } from '../scene3d/mapModel'
 import { mark, runWhenIdle, timed, timedSync } from '../scene3d/perf3d'
 import { cachedLayerModel, evictOtherLayers, layerIdentityOf, layerModelKey, sessionAssetCache, storeLayerModel } from '../scene3d/sessionAssetCache3d'
+import { variantPreloadKey, type VariantDownload } from '../scene3d/mapDownload3d'
+import { takePreload } from '../scene3d/preload3d'
 import { fetchVariantBuffer } from '../scene3d/variantLayer'
 
 type Prefetch = {
@@ -55,9 +57,21 @@ export function useVariantLayer(
   useEffect(() => {
     if (!variantPath || !identity || cachedLayerModel(identity)) return
     const abort = new AbortController()
-    const buffer = fetchVariantBuffer(variantPath, abort.signal, (loaded, total) => progress.variantBytes(loaded, total))
+    // A host that mounted the scene before the document already started this download
+    // (`preload3d`): take it over, its bytes so far replayed into this load's progress.
+    const preloaded = takePreload<VariantDownload>(variantPreloadKey(variantPath))
+    let buffer: Promise<ArrayBuffer | null>
+    let bvhCache: Promise<ArrayBuffer | null>
+    if (preloaded) {
+      preloaded.watch((event, a, b) => { if (event === 'bytes') progress.variantBytes(a, b) })
+      abort.signal.addEventListener('abort', () => preloaded.abort(), { once: true })
+      buffer = preloaded.promise.then((d) => d.buffer)
+      bvhCache = preloaded.promise.then((d) => d.bvhCache, () => null)
+    } else {
+      buffer = fetchVariantBuffer(variantPath, abort.signal, (loaded, total) => progress.variantBytes(loaded, total))
+      bvhCache = fetchBVHCache(variantPath, abort.signal)
+    }
     buffer.catch(() => {})
-    const bvhCache = fetchBVHCache(variantPath, abort.signal)
     const entry = { path: variantPath, progress, buffer, bvhCache }
     prefetch.current = entry
     return () => {
