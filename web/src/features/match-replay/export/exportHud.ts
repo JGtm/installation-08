@@ -115,6 +115,8 @@ export interface ExportHudOptions {
   own?: boolean
   /** False leaves the kill feed out (the host draws its own). True by default. */
   killFeed?: boolean
+  /** False leaves the score bar out, with its clock and objective icons (the host hides it). True by default. */
+  scoreBar?: boolean
 }
 
 export async function createExportHud(doc: ReplayDocumentReady, xuid: string, kills: readonly ReplayKill[], playWindow: ReplayWindowBounds | null, timeLimitMs: number | null, locale: ReplayLocale, options: ExportHudOptions = {}) {
@@ -132,6 +134,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   if (aimOn) await ensureReticleImages()
   const ownOn = options.own !== false
   const feedOn = options.killFeed !== false
+  const scoreBarOn = options.scoreBar !== false
   const urls = new Set<string>()
   for (const label of Object.values(doc.weaponLabels ?? {})) if (label.img) { urls.add(weaponFullIcon(label.img).url); const line = weaponLineIcon(label.img); urls.add(line.url); if (line.body) urls.add(line.body); if (line.fill) urls.add(line.fill) }
   for (const label of Object.values(doc.grenadeLabels ?? {})) if (label.img) urls.add(label.img)
@@ -275,7 +278,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // export follows them as the live HUD does.
     const scoreBarShown = readStoredFlag(SCORE_BAR_KEY, true)
     const killFeedShown = readStoredFlag(KILL_FEED_KEY, true)
-    if (scoreBarShown && (score || !source.score)) {
+    if (scoreBarShown && scoreBarOn && (score || !source.score)) {
       // THE GAME'S SCORE BAR SCREEN, the live HUD's own paint (`ScoreBar3d`: `scoreBarSides`,
       // `scoreSideOf`, `paintScoreBarScreen`): meters, scores, emblems and the clock painted flat
       // and bent through the mode warp, here on the CPU reference path. Its objective icons

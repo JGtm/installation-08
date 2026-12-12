@@ -493,7 +493,7 @@ describe('ReplayExportScene3d', () => {
       })
       Object.assign(d.scene, {
         drawMinimap: () => d.calls.push('minimap'),
-        hudSource: () => ({ doc: { matchId: 'm' }, kills: KILLS, players: NO_PLAYER_FILTER, locale: 'fr', playWindow: null, timeLimitMs: 600_000, callouts: null, killFeed: true, viewHeight: 500, ...source }),
+        hudSource: () => ({ doc: { matchId: 'm' }, kills: KILLS, players: NO_PLAYER_FILTER, locale: 'fr', playWindow: null, timeLimitMs: 600_000, callouts: null, killFeed: true, scoreBar: true, viewHeight: 500, ...source }),
         redReticle: () => false,
       })
       // A subframe average that only counts its adds, and a scene without players to tag.
@@ -611,6 +611,13 @@ describe('ReplayExportScene3d', () => {
       await exported.exportHudPending(1000)
       expect(built[0][2]).toEqual([KILLS[0], KILLS[1]]) // B is killer or victim; the C-D line leaves
       expect(built[0][6]).toMatchObject({ killFeed: false })
+    })
+
+    it('passes the host\'s score bar setting', async () => {
+      const { exported, built } = overlayDouble({ scoreBar: false })
+      exported.beginExport({ ...SETUP, overlays: { hud: true } })
+      await exported.exportHudPending(1000)
+      expect(built[0][6]).toMatchObject({ scoreBar: false })
     })
 
     it('takes what the host gives in place of what the scene holds, and the host\'s lists still apply to its kills', async () => {

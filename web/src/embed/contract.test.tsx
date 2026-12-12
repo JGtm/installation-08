@@ -244,13 +244,14 @@ describe('mountScene', () => {
     expect(calls.some((c) => c.url === '/s/api/matches/m1/mesh/build' && c.method === 'POST')).toBe(true)
   })
 
-  it('gives the standalone defaults when the host sets no list, no minimap choice, no kill feed choice and no carriers', async () => {
+  it('gives the standalone defaults when the host sets no list, no minimap choice, no kill feed or score bar choice and no carriers', async () => {
     serve('ready')
     await act(async () => { handle = mountScene(el, host()) })
     await settle()
     expect(lastProps().players).toBe(NO_PLAYER_FILTER)
     expect(lastProps().minimap).toBe(true)
     expect(lastProps().killFeed).toBe(true)
+    expect(lastProps().scoreBar).toBe(true)
     expect(lastProps().carriers).toBe(false)
   })
 
@@ -272,6 +273,35 @@ describe('mountScene', () => {
     expect(lastProps().killFeed).toBe(true)
     await act(async () => handle!.update({ killFeed: false }))
     expect(lastProps().killFeed).toBe(false)
+  })
+
+  it('hides the scene score bar when the host asks it, and applies a later change', async () => {
+    serve('ready')
+    await act(async () => { handle = mountScene(el, host({ scoreBar: false })) })
+    await settle()
+    expect(lastProps().scoreBar).toBe(false)
+    await act(async () => handle!.update({ scoreBar: true }))
+    expect(lastProps().scoreBar).toBe(true)
+  })
+
+  it('gives the HUD the team colors of the host inks, follows a change, and leaves the page root clean on unmount', async () => {
+    const root = document.documentElement.style
+    const inksOf = (ally: string, enemy: string): PageAction3dInputs['inks'] => ({
+      ...INKS,
+      teamOf: (isAlly) => ({ ...dispositionEntry(isAlly ? 'friendly' : 'enemy', ''), killFeed: isAlly ? ally : enemy }),
+    })
+    serve('ready')
+    await act(async () => { handle = mountScene(el, host({ action: { ...ACTION, inks: inksOf('#0072b2', '#d55e00') } })) })
+    await settle()
+    expect(root.getPropertyValue('--team-ally')).toBe('#0072b2')
+    expect(root.getPropertyValue('--team-enemy')).toBe('#d55e00')
+    await act(async () => handle!.update({ action: { ...ACTION, inks: inksOf('#4477aa', '#ee6677') } }))
+    expect(root.getPropertyValue('--team-ally')).toBe('#4477aa')
+    expect(root.getPropertyValue('--team-enemy')).toBe('#ee6677')
+    act(() => handle!.unmount())
+    handle = null
+    expect(root.getPropertyValue('--team-ally')).toBe('')
+    expect(root.getPropertyValue('--team-enemy')).toBe('')
   })
 
   it('passes the solo, hide and highlight lists, the minimap and the carriers, and applies a later change', async () => {

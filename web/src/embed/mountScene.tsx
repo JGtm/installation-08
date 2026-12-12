@@ -33,6 +33,7 @@ import { cachedLayerModel, cachedMapModel, layerIdentityOf, mapIdentityOf, sessi
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { disposeSessionRenderer } from '@/features/match-replay/scene3d/sessionRenderer3d'
 import { releaseSharedResources } from '@/features/match-replay/scene3d/sharedResources3d'
+import { setHostTeamColors } from '@/features/match-replay/settings/hostTeamColors'
 import { Replay3DView } from '@/features/match-replay/ui/Replay3DView'
 import { setServerBase, serverUrl } from '@/lib/api/client'
 import { meshUrl, type MeshQuality } from '@/lib/api/standalone'
@@ -81,7 +82,11 @@ export interface SceneHost {
   mapKey?: string
   /** A locale code of the host; one the scene does not ship falls back to its default. */
   locale: string
-  /** What the host has computed to draw the action: colors, shown layers, kills, names (`colorOfXuid` colors the players). */
+  /**
+   * What the host has computed to draw the action: colors, shown layers, kills, names (`colorOfXuid` colors the players).
+   * The HUD's two team colors (score bar, enemy reticle, objective markers, exported HUD) are the host's too:
+   * `inks.teamOf(isAlly).killFeed`, read at each `update`, in place of the viewer's stored team colors.
+   */
   action: PageAction3dInputs
   /** The gameplay window that realigns the HUD clock with the match; null (default) for the whole film. */
   playWindow?: ReplayWindowBounds | null
@@ -115,6 +120,11 @@ export interface SceneHost {
   minimap?: boolean
   /** False hides the scene's own kill feed, for a host that draws its own. True by default. Read at each `update`. */
   killFeed?: boolean
+  /**
+   * False hides the scene's score bar (both team scores, the clock and the objective icons, bottom center). True by
+   * default. Read at each `update`. The viewer's own preference to hide the bar still applies on top.
+   */
+  scoreBar?: boolean
   /**
    * True marks, with a diamond over the name tag, each player who carries a power weapon or has a power-up
    * (camouflage, overshield) running. False by default.
@@ -276,6 +286,7 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
       players={players}
       minimap={host.minimap ?? true}
       killFeed={host.killFeed ?? true}
+      scoreBar={host.scoreBar ?? true}
       carriers={host.carriers ?? false}
     />
   )
@@ -292,7 +303,12 @@ export function mountScene(el: HTMLElement, host: SceneHost): SceneHandle {
   sessionAssetCache.setCap(host.cacheCapBytes ?? HOST_PAGE_CACHE_CAP_BYTES)
   let current = host
   let root: Root | null = createRoot(el)
-  const render = () => root?.render(<Scene el={el} host={current} />)
+  // The host's team colors go on the document root before the view renders, so the HUD's first paint has them.
+  const render = () => {
+    if (!root) return
+    setHostTeamColors(hostTeamColorsOf(current.action))
+    root.render(<Scene el={el} host={current} />)
+  }
   render()
   return {
     update(next) {
@@ -313,10 +329,16 @@ export function mountScene(el: HTMLElement, host: SceneHost): SceneHandle {
       root.unmount()
       root = null
       mounted = false
+      setHostTeamColors(null)
       drainStaleUpdates()
       if (releaseOnUnmount) releaseSession()
     },
   }
+}
+
+/** The HUD's two team colors from the host's inks: the color `useTeamColors` writes for a viewer's own pick. */
+function hostTeamColorsOf(action: PageAction3dInputs): { ally: string; enemy: string } {
+  return { ally: action.inks.teamOf(true).killFeed, enemy: action.inks.teamOf(false).killFeed }
 }
 
 /** A release asked while a scene was mounted: done when that scene unmounts (`releaseSceneSession`). */

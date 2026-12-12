@@ -141,9 +141,10 @@ function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rig
 /**
  * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to their
  * life (shield, damage arcs, reticle, weapon corner, kill popups, place name) is not drawn; the score, the clock
- * and the kill feed are. `killFeed` false (the host draws its own feed) drops the feed and nothing else.
+ * and the kill feed are. `killFeed` false (the host draws its own feed) drops the feed and nothing else; `scoreBar` false (the
+ * host asks it) drops the score bar, its clock and objective icons, and nothing else.
  */
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean }) {
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true, scoreBar = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean; scoreBar?: boolean }) {
   useEffect(warmHudSet, [])
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
@@ -389,7 +390,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const away = ath?.away ?? null
   const awayIcon = away?.label?.img ? weaponFullIcon(away.label.img) : null
   const grenadeLabel = ath ? doc.grenadeLabels?.[ath.grenade.rank] : undefined
-  const banner = scoreBarShown && ((score && leftSide && rightSide) || !source.score) ? <ScoreBanner locale={locale} frame={frame} doc={doc} playWindow={playWindow} timeLimitMs={timeLimitMs} leftSide={leftSide} rightSide={rightSide} objectives={objectives} /> : null
+  const banner = scoreBarShown && scoreBar && ((score && leftSide && rightSide) || !source.score) ? <ScoreBanner locale={locale} frame={frame} doc={doc} playWindow={playWindow} timeLimitMs={timeLimitMs} leftSide={leftSide} rightSide={rightSide} objectives={objectives} /> : null
   // The levels (`hudLevel`): 2D keeps the score strip, free view adds the kill feed, third person
   // is the full HUD without the aim (reticle, scope masks, Bandit frame), first person is all of it.
   if (hud === 'score') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{banner}</div></div>

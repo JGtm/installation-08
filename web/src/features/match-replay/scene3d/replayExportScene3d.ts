@@ -285,6 +285,7 @@ export class ReplayExportScene3d {
         aim: setup.camera === 'fp',
         own: setup.camera !== 'free' && xuidShown(scene.players, pov),
         killFeed: scene.killFeed,
+        scoreBar: scene.scoreBar,
         callouts: scene.callouts,
         redReticle: this.scene.redReticle ? (frame, allegiance, held) => this.scene.redReticle?.(frame, allegiance, held) ?? false : undefined,
         liveViewHeight: scene.viewHeight,

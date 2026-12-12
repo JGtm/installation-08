@@ -226,12 +226,14 @@ export interface Replay3DViewProps {
   minimap?: boolean
   /** False hides the scene's own kill feed (the host draws its own); true by default. */
   killFeed?: boolean
+  /** False hides the scene's score bar (scores, clock, objective icons) for a host that asks it; true by default. */
+  scoreBar?: boolean
   /** True marks the players who carry a power weapon or a power-up (`carriers3d`); false by default. */
   carriers?: boolean
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, mapCacheKey, variantPath, layerKey, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
+  meshPath, mapCacheKey, variantPath, layerKey, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, scoreBar = true, carriers = false,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -365,7 +367,7 @@ export const Replay3DView = memo(function Replay3DView({
     actionRef.current = inputs
   }, [inputs])
   // What the scene needs of the view to paint the HUD into an exported frame (`Export3dOverlays.hud`), read at `beginExport`.
-  const hudViewRef = useRef<ExportHudView>({ locale, playWindow, timeLimitMs, callouts: null, killFeed, viewHeight: 0 })
+  const hudViewRef = useRef<ExportHudView>({ locale, playWindow, timeLimitMs, callouts: null, killFeed, scoreBar, viewHeight: 0 })
 
   // THE SCENE, one per mesh and per document: download, decode, then attach.
   useEffect(() => {
@@ -840,8 +842,8 @@ export const Replay3DView = memo(function Replay3DView({
   const viewHeightRef = useRef(box.height)
   viewHeightRef.current = box.height
   useEffect(() => {
-    hudViewRef.current = { locale, playWindow, timeLimitMs, callouts, killFeed, viewHeight: box.height }
-  }, [locale, playWindow, timeLimitMs, callouts, killFeed, box.height])
+    hudViewRef.current = { locale, playWindow, timeLimitMs, callouts, killFeed, scoreBar, viewHeight: box.height }
+  }, [locale, playWindow, timeLimitMs, callouts, killFeed, scoreBar, box.height])
   // The loaded scene can be used for video export; screen state serves as its dialog's default.
   useEffect(() => {
     const scene = sceneRef.current
@@ -955,7 +957,7 @@ export const Replay3DView = memo(function Replay3DView({
       >
         <div ref={hostRef} className="absolute inset-0" onClick={surface.onClick} />
         {/* How much of the HUD each view draws: `hudLevelOf` (first person all, third person no aim, free view score and feed, 2D score). */}
-        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={hudKills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} followedShown={xuidShown(players, pov)} killFeed={killFeed} />}
+        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={hudKills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} followedShown={xuidShown(players, pov)} killFeed={killFeed} scoreBar={scoreBar} />}
         {surface.probe && (
           <button
             type="button"

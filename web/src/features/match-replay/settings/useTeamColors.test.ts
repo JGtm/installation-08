@@ -8,6 +8,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { setHostTeamColors } from './hostTeamColors'
 import { applyHaloDefaults, clearHaloDefaults } from './replayPreferences'
 import { teamChoiceOf, useTeamColors } from './useTeamColors'
 
@@ -19,6 +20,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setHostTeamColors(null)
   document.documentElement.style.removeProperty('--team-ally')
   document.documentElement.style.removeProperty('--team-enemy')
 })
@@ -130,5 +132,19 @@ describe('shared key', () => {
     localStorage.setItem(ALLY_KEY, 'purple')
     const { result } = renderHook(() => useTeamColors())
     expect(result.current.ally.name).toBe('purple')
+  })
+})
+
+describe('host colors', () => {
+  it('leaves the CSS variables to a host that has set its colors, and writes the stored pick again once it clears them', () => {
+    const root = document.documentElement.style
+    act(() => setHostTeamColors({ ally: '#0072b2', enemy: '#d55e00' }))
+    const { result } = renderHook(() => useTeamColors())
+    act(() => result.current.setAlly('purple'))
+    expect(root.getPropertyValue('--team-ally')).toBe('#0072b2')
+    expect(root.getPropertyValue('--team-enemy')).toBe('#d55e00')
+    act(() => setHostTeamColors(null))
+    expect(root.getPropertyValue('--team-ally')).toBe(result.current.shown.ally.killFeed)
+    expect(root.getPropertyValue('--team-enemy')).toBe('#fe3939')
   })
 })

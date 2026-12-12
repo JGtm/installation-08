@@ -32,9 +32,9 @@ function hudDoc(frags = 2) {
 
 const callouts = prepareCallouts({ version: 1, source: 'level', zones: [{ en: 'Overhang', polygon: [[-1, -1], [1, -1], [1, 1], [-1, 1]], zBottom: -1, zTop: 2 }] })
 
-function renderHud(hud?: HudLevel, withCallouts = false, frags = 2, followedShown = true, killFeed?: boolean) {
+function renderHud(hud?: HudLevel, withCallouts = false, frags = 2, followedShown = true, killFeed?: boolean, scoreBar?: boolean) {
   return render(
-    <ReplayHud3d doc={hudDoc(frags)} xuid="A" frameRef={frameRef} locale="en" kills={[]} playWindow={null} timeLimitMs={null} hud={hud} callouts={withCallouts ? callouts : null} followedShown={followedShown} killFeed={killFeed} />,
+    <ReplayHud3d doc={hudDoc(frags)} xuid="A" frameRef={frameRef} locale="en" kills={[]} playWindow={null} timeLimitMs={null} hud={hud} callouts={withCallouts ? callouts : null} followedShown={followedShown} killFeed={killFeed} scoreBar={scoreBar} />,
   ).container
 }
 
@@ -105,6 +105,15 @@ describe('ReplayHud3d at each HUD level', () => {
       expect(container.querySelector('[data-map-inset="bottom"]')).not.toBeNull()
     }
     expect(renderHud('full', false, 2, true, false).textContent).toContain('13')
+  })
+
+  it('the host hides the score bar: scoreBar false drops it at every level, the kill feed stays', () => {
+    for (const hud of ['full', 'noReticle', 'spectator'] as const) {
+      expect(renderHud(hud, false, 2, true, true, true).querySelector('[data-map-inset="bottom"]')).not.toBeNull()
+      const container = renderHud(hud, false, 2, true, true, false)
+      expect(container.querySelector('[data-map-inset="bottom"]')).toBeNull()
+      expect(container.querySelector('[role="list"]')).not.toBeNull()
+    }
   })
 
   it("the host hides the followed player: nothing of his life is drawn (weapon corner, reticle, place), the score and the feed stay", () => {

@@ -72,7 +72,7 @@ export interface Export3dOverlays {
    * window, the time limit and the locale of the host's last `update`; an object overrides some of it.
    * The HUD follows `Export3dSetup.pov` and the camera as the screen does (first person adds the aim, free
    * camera keeps the clock, score and feed only), and respects the host's `solo` and `hidden` lists and
-   * `killFeed`. With no followed player (`pov` null) there is no HUD, as on screen. It loads its fonts
+   * `killFeed` and `scoreBar`. With no followed player (`pov` null) there is no HUD, as on screen. It loads its fonts
    * and images when the export begins: `exportPendingLoads` reports that load, and a frame drawn before
    * it settles has no HUD (the export renders it again once the promise resolves, as for any pending load).
    */
@@ -100,6 +100,8 @@ export interface ExportHudView {
   callouts: PreparedCallouts | null
   /** False when the host draws its own kill feed. */
   killFeed: boolean
+  /** False when the host hides the score bar. */
+  scoreBar: boolean
   /** The view's height in CSS pixels: the HUD's size takes the same share of the file's height as of the view (`exportHudEm`). */
   viewHeight: number
 }

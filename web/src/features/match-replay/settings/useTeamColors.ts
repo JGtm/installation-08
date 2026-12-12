@@ -16,7 +16,9 @@
  * APPLYING THE PREFERENCE: the hook sets `--team-ally` / `--team-enemy` on
  * `document.documentElement` to the entries' HUD color (kill feed, text, tracker and bitmap are
  * the same color on every entry), so every CSS consumer (SVG HUD, Tailwind `tokenCssVar`, export)
- * follows a change at once, without a reload.
+ * follows a change at once, without a reload. While a host page has set its own colors
+ * (`hostTeamColors.ts`, from the inks it passes to `mountScene`), the host owns both variables
+ * and this hook does not write them.
  *
  * ONE COLOR PER TEAM (2026-12-09): the entries above are the user's Friendly/Enemy choice; what
  * every consumer draws is `shown`, the color of each slot's team under `teamColorRule.ts` (the
@@ -33,6 +35,7 @@ import {
   type Disposition,
   type DispositionEntry,
 } from './dispositionPalette'
+import { useHostTeamColors } from './hostTeamColors'
 import { observerPair, useObserverState } from './observerColors'
 import { persistPreference, readStoredString, resetPreference, subscribePreference, subscribeReset } from './replayPreferences'
 
@@ -122,10 +125,13 @@ export function useTeamColors(): TeamColors {
   const shown = useMemo(() => observerPair(allyEntry, enemyEntry, observer), [allyEntry, enemyEntry, observer])
 
   // The CSS variables are the single source of truth for every CSS consumer; setting them on
-  // the root makes all of them follow, live. Every instance applies the same shown pair.
+  // the root makes all of them follow, live. Every instance applies the same shown pair, unless a
+  // host has set its own colors: the host's store writes them then, and a reader of this hook
+  // still re-renders when they change.
+  const host = useHostTeamColors()
   useEffect(() => {
-    applyTeamColors(shown.ally, shown.enemy)
-  }, [shown])
+    if (host === null) applyTeamColors(shown.ally, shown.enemy)
+  }, [shown, host])
 
   const setAlly = useCallback((name: string) => {
     if (!isDispositionName(name)) return

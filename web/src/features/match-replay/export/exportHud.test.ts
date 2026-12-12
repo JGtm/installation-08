@@ -641,5 +641,16 @@ describe('createExportHud', () => {
       hud(callRecorder().ctx, VIEW, 100)
       expect(paintScoreBarScreen).not.toHaveBeenCalled()
     })
+
+    it('scoreBar: false leaves the bar out while the viewer\'s switch is on', async () => {
+      const painted = async (scoreBar?: boolean) => {
+        vi.mocked(paintScoreBarScreen).mockClear()
+        const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en', scoreBar === undefined ? {} : { scoreBar })
+        hud(callRecorder().ctx, VIEW, 100)
+        return vi.mocked(paintScoreBarScreen).mock.calls.length > 0
+      }
+      expect(await painted()).toBe(true)
+      expect(await painted(false)).toBe(false)
+    })
   })
 })
