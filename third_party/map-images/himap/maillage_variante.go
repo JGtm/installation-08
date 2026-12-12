@@ -328,6 +328,13 @@ func modelesDesTypes(ctx context.Context, objets []mapvar.Object,
 			mv.materiaux, mv.stylePalette, mv.sansPalette = paletteDuType(ctx, idx, forge, foodParID[uint32(ty)], ref.id)
 			mv.origine = origineDuRtgo(a, mv.maillages, modesDuType(ctx, idx, forge, foodParID[uint32(ty)], assets))
 		}
+		// LOCAL-CHANGE (infinite-theater-3d): a device machine posed by its position
+		// (props_position.go); a telescoping type keeps its static bake.
+		if ref.groupe == GroupeMode && !telescopiques[ty] {
+			if tag, err := forge.Extract(foodParID[uint32(ty)]); err == nil {
+				mv.anime = dispositifDuFood(ctx, idx, tag, ref.id, a, mv.maillages)
+			}
+		}
 		// LOCAL-CHANGE (infinite-theater-3d): how a telescoping type sizes its model.
 		mv.telescopage.rapport = [3]float64{1, 1, 1}
 		if telescopiques[ty] {
@@ -442,7 +449,14 @@ func (m *MaillageMonde) poseObjet(i int, o mapvar.Object, mv *modeleVariante, te
 	}
 	debut := len(m.Poses.Poses)
 	origine := [3]float64{mv.origine[0] + decalage[0], mv.origine[1] + decalage[1], mv.origine[2] + decalage[2]}
-	m.Poses.pose(i, mv, instanceVariante(o, mv.materiaux, origine), nil, mv.materiaux, teinte)
+	// LOCAL-CHANGE (infinite-theater-3d): a device posed by its position (props_position.go) goes
+	// out as a prop, which hangs under its object at a local pose: the identity, so it draws where
+	// the static model did.
+	var locale *Instance
+	if mv.anime != nil {
+		locale = &Instance{Forward: [3]float64{1, 0, 0}, Left: [3]float64{0, 1, 0}, Up: [3]float64{0, 0, 1}, Scale: [3]float64{1, 1, 1}}
+	}
+	m.Poses.pose(i, mv, instanceVariante(o, mv.materiaux, origine), locale, mv.materiaux, teinte)
 	// LOCAL-CHANGE (infinite-theater-3d): the kit's objects, each placed by its own pivot.
 	for _, p := range mv.pieces {
 		local := p.pose.decale(p.mv.origine)

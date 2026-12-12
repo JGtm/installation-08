@@ -17,7 +17,9 @@ import type { ReplayDocument } from '@/lib/api/types'
 
 import type { Action3dInputs } from './action3dInputs'
 import type { Ground, InkCache } from './actionKit'
-import { carriedOf, Flights3dLayer, flightPointAt, lastHeading, publishedPoints } from './flights3d'
+import { carriedBlastY, carriedOf, Flights3dLayer, flightPointAt, lastHeading, publishedPoints, stuckBlastY, unflownBlastY } from './flights3d'
+import { sticksOnImpact } from '../model/grenadeFx'
+import { toThree } from './tracks3d'
 import { FlashLights } from './flash3d'
 import type { ActionContext } from './actionScene3d'
 import type { AttachBone } from './avatar3d'
@@ -588,5 +590,37 @@ describe('lastHeading: the way a grenade was going when its flight ended', () =>
     expect(h?.toArray().map((x) => +x.toFixed(6))).toEqual([1, 0, 0])
     expect(lastHeading([v(0, 0, 0), v(0, 0, 0)])).toBeNull()
     expect(lastHeading([])).toBeNull()
+  })
+})
+describe('carriedBlastY: a stuck grenade blows up where its host carried it', () => {
+  it('moves the stuck point by the host track from the stick to the blast, and is null without that track', () => {
+    // e5228a42 (Interference) projectile 9: stuck at about z 138 on a host who then jumped.
+    expect(carriedBlastY(138.1, 137.33, 138.22)).toBeCloseTo(138.99)
+    expect(carriedBlastY(2.5, 2.22, 2.22)).toBeCloseTo(2.5)
+    expect(carriedBlastY(138.1, null, 138.22)).toBeNull()
+    expect(carriedBlastY(138.1, 137.33, undefined)).toBeNull()
+  })
+})
+describe('a sticky grenade (Plasma, Spike) blows up at its own flight, never at a cast from the ceiling', () => {
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+  it('only Plasma (1) and Spike (3) stick', () => {
+    expect([0, 1, 2, 3, -1].map(sticksOnImpact)).toEqual([false, true, false, true, false])
+  })
+  it('stuck to a body its host track does not carry: the stuck point, not the end of the flight', () => {
+    const f = { at: [100, 110, 120], pts: [v(0, 140, 0), v(1, 139, 0), v(2, 138.5, 0)], attach: { from: 110, slot: 1, node: 10, pose: v(0, 0, 0) } }
+    expect(stuckBlastY(f)).toBeCloseTo(139)
+  })
+  it('stuck to a surface: the last point of its flight, whatever its distance from the detonation', () => {
+    // The flight's end may sit more than the 1.5 u match radius from the published detonation: the
+    // grenade is still where its flight stopped, never on a roof found from the map's ceiling.
+    const f = { at: [100, 110], pts: [v(0, 140, 0), v(9, 137.3, 0)], attach: null }
+    expect(stuckBlastY(f)).toBeCloseTo(137.3)
+  })
+  it('without a drawn flight: the last published height, film-rate first, else the grid, else nothing', () => {
+    const full = { fullRate: { z: [138.2, 138.4] }, z: [137] }
+    expect(unflownBlastY(full)).toBeCloseTo(toThree(0, 0, 138.4)[1])
+    expect(unflownBlastY({ z: [137, 137.5] })).toBeCloseTo(toThree(0, 0, 137.5)[1])
+    expect(unflownBlastY({})).toBeNull()
+    expect(unflownBlastY(undefined)).toBeNull()
   })
 })

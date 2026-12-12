@@ -68,6 +68,11 @@
 //   node tools/theater.mjs diag [on | off | default]    the Diagnostics switch that loads and freezes need (off ships)
 //   node tools/theater.mjs links [--all]              shader programs a draw linked while the match was on
 //   node tools/theater.mjs effects [n] [--reset]      the act step's CPU ms by layer and effect (effectCost3d)
+//                                                       A placed level effect's systems, particles, blending and
+//                                                       skip reasons: eval `__it3dEffectDebug('<effect id>')` once
+//                                                       (arms it), let a frame draw, then eval
+//                                                       "JSON.stringify(window.__it3dEffectDebug('<effect id>').systems)"
+//                                                       (each row's `level`, levelEffectDebug3d.ts)
 //                                                       screen (each one froze the view); --all adds the load's
 //   node tools/theater.mjs readycheck <matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup]
 //                                                       on demand, not per change: reopens the match fresh, plays
@@ -859,8 +864,8 @@ if (cmd === 'open') {
 await connect()
 switch (cmd) {
   case 'event': {
-    // The finder's own step: the 3D view, then the ledger event framed (Finder mode on for the
-    // session, the 2 s lead seek, the orbit camera riding the event's object).
+    // The finder's own step: the 3D view, then the ledger event framed (the 2 s lead seek, the
+    // orbit camera riding the event's object, whatever the viewer's Event follow checkbox says).
     const [matchId, eventId] = rest
     if (!matchId || !eventId) fail(1, 'event <matchId> <eventId>  (ids from: events <matchId> ...)')
     let body

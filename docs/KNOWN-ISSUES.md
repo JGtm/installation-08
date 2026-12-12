@@ -139,8 +139,8 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - The shroud screen has no ground band, no deploy/retract animation, and an opaque view from
   inside it.
 - The capture-the-flag banner shows the flag's cloth and team emblem, but statically: it does
-  not flutter, does not yet appear on the first-person carrying rig, and a dropped flag does
-  not show its correct tilt (the match recording does not carry that data).
+  not flutter, and a dropped flag stays upright as it falls (the match recording carries its
+  path but not its tilt).
 
 ## Viewer
 
@@ -197,5 +197,10 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 ## Packaging
 
-- The packaged installer (`tools\package.ps1 -Installer`) builds, but the installed-app path
-  has not been walked through end to end on a clean machine yet.
+- The installer (`hindsight-setup.exe`, from 0.2.10) removes the app's data on uninstall
+  (`%LOCALAPPDATA%\infinite-theater-3d`, named items only); a form asks whether to keep the
+  downloaded films and the Xbox sign-in and app settings, both kept by default. Install,
+  update and uninstall were walked silently on scratch folders, including both unchecked
+  answers; the form itself has not been clicked through on a clean machine yet.
+- A `hindsight.exe` downloaded before 0.2.10 keeps running from wherever it was saved; installing
+  adds the installed copy beside it (same matches and sign-in). The old file can be deleted.

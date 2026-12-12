@@ -3,8 +3,9 @@
  * MatchSelectScreen: the match library (Jordan's approved layout, 2026-12-08). The top bar
  * carries the texture-quality toggle (the one place quality is chosen), the gamertag and Sign
  * out. The left column holds the title, one search field (a gamertag lists that player's
- * matches, a match ID opens that match), the All / Stored tabs, the map and mode filters and
- * the list; the right column previews the selected row with one Open button and a line saying
+ * matches, a match ID opens that match), the All / Downloaded / Favorites tabs, the map and mode
+ * filters and the list (a star on each row makes it a favorite; starring a match that is not stored downloads its
+ * film, so it outlives Halo's match history; S toggles the selected row); the right column previews the selected row with one Open button and a line saying
  * what Open will do and roughly how long it takes. The bottom bar holds Import film, the stored
  * count and the key hints.
  *
@@ -15,6 +16,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 
+import { fetchSaved, saveMatch, unsaveMatch, type SavedMatch } from '../lib/api/saved'
 import { fetchMatches, type IndexingProgress, type MatchSummary, type MeshQuality, type MapBuildState, type RemoteScore } from '../lib/api/standalone'
 import { indexingFraction, indexingLabel } from './matchIndexModel'
 import { ProgressLine } from './ProgressLine'
@@ -23,6 +25,7 @@ import { buildMap, cancelMap, fetchFilm } from './mapBuilds'
 import { FocusList } from '../ui/FocusList'
 import { modalOpen } from '../ui/useFocusList'
 import { Plate } from '../ui/Plate'
+import { backdropSrc } from '../ui/RingBackdrop'
 import { Screen } from '../ui/Screen'
 import { TickerDot } from '../ui/Ticker'
 import {
@@ -40,7 +43,10 @@ import {
   openLine,
   previewOf,
   remoteAside,
+  savedIdSet,
+  savedSummaryOf,
   storedAside,
+  toggleSavedList,
   tabAfterKey,
   visibleTabs,
   type MatchRow,
@@ -48,6 +54,7 @@ import {
 } from './matchSelectModel'
 import { QUALITY_BUILD_COST } from './preGameModel'
 import { listCaption, saveGamertag, searchIntent, searchedRows } from './gamertagSearch'
+import { SaveStar } from './SaveStar'
 import { SignInPlate } from './SignInPlate'
 import { TextureQualityToggle } from './TextureQualityToggle'
 import { useAuthState } from './useAuthState'
@@ -223,6 +230,22 @@ export function MatchSelectScreen() {
   const [searchHint, setSearchHint] = useState<string | null>(null)
   // The map and mode filter ('' for any).
   const [mapMode, setMapMode] = useState<MapModeFilter>({ map: '', mode: '' })
+  // The saved (starred) matches, from the server; the ids whose film a save is downloading; the
+  // last save error.
+  const [saved, setSaved] = useState<SavedMatch[]>([])
+  const [saving, setSaving] = useState<Record<string, boolean>>({})
+  const [saveError, setSaveError] = useState<string | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchSaved(controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setSaved(list)
+      })
+      .catch((e: unknown) => {
+        if (!controller.signal.aborted) console.warn('saved matches:', e instanceof Error ? e.message : String(e))
+      })
+    return () => controller.abort()
+  }, [])
 
   const remote = useRemoteMatches(signedIn, searched, list => setMatches({ phase: 'ready', matches: list }))
 
@@ -297,7 +320,10 @@ export function MatchSelectScreen() {
   const rows = searched
     ? searchedRows(stored, remoteMatches, remote.localIds)
     : mergeMatchRows(stored, remoteMatches, remote.localIds)
-  const tabRows = filterByTab(rows, tab)
+  const tabRows = filterByTab(rows, tab, saved)
+  const savedIds = savedIdSet(saved)
+  // Every row the page knows: the list's, plus the Saved tab's rows built from saved summaries.
+  const knownRows = tab === 'Favorites' ? [...rows, ...tabRows.filter((r) => !rows.some((x) => x.id === r.id))] : rows
   const choices = filterChoices(tabRows, mapMode)
   const filtered = filterByMapMode(tabRows, mapMode)
   const filterKey = filterActive(mapMode) ? `${mapMode.map}/${mapMode.mode}` : ''
@@ -382,11 +408,11 @@ export function MatchSelectScreen() {
     const done = Object.keys(pending).filter(key => {
       if (!pending[key] || starting.current.has(key)) return false
       const [id, q] = key.split(':') as [string, MeshQuality]
-      const s = rows.find(row => row.id === id)?.match.mapBuild?.[q]?.state
+      const s = knownRows.find(row => row.id === id)?.match.mapBuild?.[q]?.state
       return s !== undefined && s !== 'missing-or-stale'
     })
     if (done.length) setPending(p => { const next = { ...p }; for (const key of done) next[key] = false; return next })
-  }, [rows, pending])
+  }, [knownRows, pending])
 
   const anyBuilding = rows.some(row => Object.values(row.match.mapBuild ?? {}).some(s => s.state === 'queued' || s.state === 'building')) || Object.values(pending).some(Boolean)
   useEffect(() => {
@@ -407,7 +433,42 @@ export function MatchSelectScreen() {
   }
   const mapReady = (row: MatchRow) => stateOf(row, quality).state === 'ready'
   const isReady = (row: MatchRow) => row.kind === 'stored' && mapReady(row)
-  const busyOf = (row: MatchRow): string | null => buildProgress(stateOf(row, quality), !!pending[`${row.id}:${quality}`])
+  const busyOf = (row: MatchRow): string | null =>
+    buildProgress(stateOf(row, quality), !!pending[`${row.id}:${quality}`]) ??
+    (saving[row.id] && row.kind === 'remote' ? 'Downloading…' : null)
+
+  // The star: saving keeps the match in the Saved list and, when it is not stored, downloads its
+  // film with the library's own fetch so it outlives Halo's match history. Unsaving deletes nothing.
+  const toggleSave = useCallback(
+    async (row: MatchRow) => {
+      const wasSaved = saved.some((s) => s.matchId === row.id)
+      const summary = savedSummaryOf(row, remote.scores[row.id])
+      setSaveError(null)
+      setSaved((list) => toggleSavedList(list, row.id, summary, new Date()))
+      try {
+        if (wasSaved) {
+          await unsaveMatch(row.id)
+          return
+        }
+        const entry = await saveMatch(row.id, summary)
+        setSaved((list) => [entry, ...list.filter((s) => s.matchId !== row.id)])
+        if (row.kind === 'remote') {
+          setSaving((p) => ({ ...p, [row.id]: true }))
+          try {
+            await fetchFilm(row.id)
+            await refreshRows()
+          } finally {
+            setSaving((p) => ({ ...p, [row.id]: false }))
+          }
+        }
+      } catch (e) {
+        setSaveError(e instanceof Error ? e.message : String(e))
+        // Put the list back as the server has it.
+        fetchSaved().then(setSaved, () => undefined)
+      }
+    },
+    [saved, remote.scores, refreshRows],
+  )
 
   const openMatch = useCallback((id: string) => {
     // From another player's list, the match opens following that player.
@@ -425,7 +486,7 @@ export function MatchSelectScreen() {
   }
 
   // A row Open was pressed on opens as soon as its film is stored and its map built.
-  const waitingRow = openWhenReady ? rows.find((r) => r.id === openWhenReady) : undefined
+  const waitingRow = openWhenReady ? knownRows.find((r) => r.id === openWhenReady) : undefined
   const waitingReady = waitingRow ? isReady(waitingRow) : false
   useEffect(() => {
     if (openWhenReady && waitingReady) {
@@ -442,7 +503,9 @@ export function MatchSelectScreen() {
     },
     [filtered],
   )
-  const backdropUrl = focused ? previewOf(focused, gamertag).imageUrl : null
+  // No selected match, or one without a map image (an empty library, a local film): the home
+  // screen's ring scene, so the page never stands on the bare base.
+  const backdropUrl = (focused ? previewOf(focused, gamertag).imageUrl : null) ?? backdropSrc()
 
   const onMenuSelect = (index: number) => {
     if (olderRow && index === filtered.length) {
@@ -457,6 +520,14 @@ export function MatchSelectScreen() {
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (typingTarget(event.target)) return
+      // F adds the selected row to favorites or removes it (the star does the same).
+      if ((event.key === 'f' || event.key === 'F') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (focused && focusId !== OLDER_ROW) {
+          event.preventDefault()
+          void toggleSave(focused)
+        }
+        return
+      }
       const next = tabAfterKey(tab, event.key)
       if (next) {
         event.preventDefault()
@@ -466,7 +537,7 @@ export function MatchSelectScreen() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [tab])
+  }, [tab, focused, focusId, toggleSave])
 
   const onSignIn = useCallback(() => {
     auth.login()
@@ -484,7 +555,7 @@ export function MatchSelectScreen() {
         ? matches.indexing ? 'Reading the match store' : 'Connecting to server'
         : matches.phase === 'unreachable'
           ? 'Server not reachable'
-          : `${stored.length} match${stored.length === 1 ? '' : 'es'} stored`}
+          : `${stored.length} match${stored.length === 1 ? '' : 'es'} downloaded`}
     </span>,
     <span key="ready-legend">
       <span className="bc-ready-badge">Ready</span> opens at once
@@ -515,8 +586,9 @@ export function MatchSelectScreen() {
 
   const keys: [string, string][] = [
     ['Up/Down', 'Move'],
-    ['Left/Right', 'All / Stored'],
+    ['Left/Right', 'All / Downloaded / Favorites'],
     ['Enter', 'Open'],
+    ['F', 'Favorite'],
     ['Esc', 'Back'],
   ]
 
@@ -684,7 +756,9 @@ export function MatchSelectScreen() {
                       ? scanning || remote.loadingMore
                         ? `Looking for ${filterText}…`
                         : `No ${filterText} matches.`
-                      : 'No matches in this list.'}
+                      : tab === 'Favorites'
+                        ? 'No favorites yet. Star a match to keep it.'
+                        : 'No matches in this list.'}
                   </div>
                 ) : (
                   <div>
@@ -713,6 +787,12 @@ export function MatchSelectScreen() {
                         <div className="bc-row-aside">
                           {progress ? <span className="bc-fetch-state">{progress}</span> : null}
                           {aside ? <ResultAside {...aside} /> : null}
+                          <SaveStar
+                            saved={savedIds.has(r.id)}
+                            stored={r.kind === 'stored'}
+                            tipEnd
+                            onToggle={() => void toggleSave(r)}
+                          />
                         </div>
                       ),
                     }
@@ -758,6 +838,9 @@ export function MatchSelectScreen() {
             onCancel={() => void cancelBuild(focused, quality)}
             exportNote={filmExport.note}
             onExport={focused.kind === 'stored' ? () => filmExport.start(focused.id) : undefined}
+            saved={savedIds.has(focused.id)}
+            saveError={saveError}
+            onToggleSave={() => void toggleSave(focused)}
           />
         ) : null}
       </div>
@@ -784,6 +867,9 @@ function Preview({
   onCancel,
   exportNote,
   onExport,
+  saved,
+  saveError,
+  onToggleSave,
 }: {
   row: MatchRow
   gamertag: string | null
@@ -797,6 +883,9 @@ function Preview({
   onCancel: () => void
   exportNote: string | null
   onExport?: () => void
+  saved: boolean
+  saveError: string | null
+  onToggleSave: () => void
 }) {
   const preview = previewOf(row, gamertag, remoteScore)
   const cost = QUALITY_BUILD_COST[quality]
@@ -824,6 +913,7 @@ function Preview({
           ))}
         </div>
         <div className="bc-open-row">
+          <SaveStar saved={saved} stored={stored} onToggle={onToggleSave} className="bc-star-preview" />
           {progress ? (
             <>
               <button type="button" className="bc-cta bc-open" disabled>
@@ -848,6 +938,11 @@ function Preview({
             </>
           )}
         </div>
+        {saveError ? (
+          <p className="bc-open-note">
+            <span className="bc-open-error" role="alert">{saveError}</span>
+          </p>
+        ) : null}
         {onExport ? (
           <div className="bc-filter-status">
             <button

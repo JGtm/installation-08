@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
 // zonewall.go — the zone walls' bitmaps, for the 3D viewer's walls: the King of the Hill wall's
-// four and the Strongholds wall's three.
+// four, the Strongholds wall's three and the dropped CTF flag's boundary's one.
 //
 // Source: infinite-library docs/research/zone-walls-and-objectives.md (CONFIRMED there):
 //   - "The King of the Hill wall": the KOTH Capture Zone object (bloc 01a46de6) draws its boundary
@@ -83,8 +83,25 @@ var strongholdWallSet = zoneWallSet{
 	},
 }
 
+// flagBoundaryIndexFile is the dropped CTF flag's boundary index, written after its bitmap.
+const flagBoundaryIndexFile = "flag-boundary.json"
+
+// flagBoundarySet: the dropped CTF flag's boundary. parcel_deliver_object.lua (hsc* 748242e3)
+// draws it with an InvisibleCrate (bloc 9a4998e1) whose `boundary standard shader` is
+// `mat a7e56b0f` (shader 5be1a3b3); its color pass reads pTex = bitm f7f4407e (the G channel,
+// pixel program 7389a5e2; `libtool material -shader a7e56b0f`). bb8c77a7 (reflection_map) is
+// unused by the color pass. The viewer's port is web scene3d/flagBoundary3d.ts.
+var flagBoundarySet = zoneWallSet{
+	Name:      "flag boundary",
+	IndexFile: flagBoundaryIndexFile,
+	Materials: map[string]string{"cylinder": "a7e56b0f"},
+	Textures: []zoneWallTexture{
+		{Role: "pTex", Stem: "FlagBoundary-pattern", Tag: 0xf7f4407e},
+	},
+}
+
 // zoneWallSets are the walls the HUD build writes.
-var zoneWallSets = []zoneWallSet{hillWallSet, strongholdWallSet}
+var zoneWallSets = []zoneWallSet{hillWallSet, strongholdWallSet, flagBoundarySet}
 
 // zoneWallStems are the PNG stems the walls write (HudFileNames serves them).
 func zoneWallStems() []string {

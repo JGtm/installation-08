@@ -63,6 +63,11 @@ export function normalizeGroundWeaponElement({ flight, ...g }: ReplayGroundWeapo
   return path ? { ...g, path } : g
 }
 
+/**
+ * A flag's spans, gauge filled in. A `dropped` span's fall (`path`, schema 152: one x/y/z sample
+ * per frame from the drop to its rest or re-grab) rides through as served; absent or null on an
+ * older document, where the 3D lays the flag at its rest (`objectives3dModel.looseObjectAt`).
+ */
 export function normalizeFlagCarryElement(f: RawEl<'flagCarries'>): ReadyEl<'flagCarries'> {
   return { ...f, spans: (f.spans ?? []).map((sp) => ({ ...sp, returnProgress: sp.returnProgress ?? [] })) }
 }
@@ -75,6 +80,7 @@ export function normalizeCarriedEquipmentElement(c: RawEl<'carriedEquipment'>): 
   return { ...c, energy: c.energy ?? [], uses: c.uses ?? [], tracked: c.tracked ?? [] }
 }
 
+/** A free objective-object life, `pts` filled in; each point's height (`z`, schema 152) rides through as served. */
 export function normalizeObjectiveObjectElement(o: RawEl<'objectiveObjects'>): ReadyEl<'objectiveObjects'> {
   return { ...o, pts: o.pts ?? [] }
 }

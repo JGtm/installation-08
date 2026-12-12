@@ -19,12 +19,19 @@ import { paintWarpedCpu } from '../ui/hudWarpPaint'
 import { createExportHud, WATCHED_NAME_TOP_SHARE } from './exportHud'
 import { exportShieldScreen } from './exportShieldScreen'
 import { persistPreference } from '../settings/replayPreferences'
-import { KILL_FEED_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
+import { KILL_FEED_KEY, NAMEPLATE_TOP_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
+import { EMPTY_NAMEPLATES, indexNameplates, loadNameplates } from '../model/nameplates'
 
 // The shield screen's own paint is the live HUD's (exportShieldScreen): here only its call is checked.
 vi.mock('./exportShieldScreen', () => ({ exportShieldScreen: vi.fn(), compositeCoverLight: vi.fn() }))
 // The score bar's own paint is the live HUD's (ScoreBar3d, tested there): here only its call is checked.
 vi.mock('../ui/ScoreBar3d', async (importOriginal) => ({ ...(await importOriginal<typeof import('../ui/ScoreBar3d')>()), paintScoreBarScreen: vi.fn() }))
+// The nameplates' fetch is the live overlay's (model/nameplates.test.ts): here only the index the
+// export HUD gets is chosen per test, so a test can give it a followed player's nameplate.
+vi.mock('../model/nameplates', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../model/nameplates')>()
+  return { ...actual, loadNameplates: vi.fn(() => Promise.resolve(actual.EMPTY_NAMEPLATES)) }
+})
 
 it('draws the requested player HUD without inventing an unknown player state', async () => {
   const doc = testReplayDoc()
@@ -365,6 +372,12 @@ describe('createExportHud', () => {
   })
 
   describe('the watched player name, top left', () => {
+    // The nameplate's index is the mocked fetch's (its default: none); each test that needs a
+    // nameplate chooses one, and the reset below keeps the choice out of the next test.
+    afterEach(() => {
+      vi.mocked(loadNameplates).mockResolvedValue(EMPTY_NAMEPLATES)
+    })
+
     it('paints the gamertag top left when the name is on, and not when it is off', async () => {
       const on = await createExportHud(doc(), 'A', [], null, null, 'en', { watchedName: true })
       const recOn = callRecorder()
@@ -381,6 +394,24 @@ describe('createExportHud', () => {
       const recPlain = callRecorder()
       plain(recPlain.ctx, VIEW, 100, true)
       expect(recPlain.named('fillText').some((c) => c.args[0] === 'ALPHA' && c.args[1] === VIEW.width * 0.03)).toBe(false)
+    })
+
+    // The nameplate's card image never decodes in jsdom, so the card itself paints nothing; the
+    // branch that decides its place is what the plain name stands down for.
+    it('the nameplate at the top stands in for the plain watched name, not beside it', async () => {
+      vi.mocked(loadNameplates).mockResolvedValue(indexNameplates([{ gamertag: 'Alpha', xuid: 'A', image: 'card.png' }]))
+      persistPreference(NAMEPLATE_TOP_KEY, 'true')
+      const hud = await createExportHud(doc(), 'A', [], null, null, 'en', { watchedName: true })
+      const plainPainted = (rec: ReturnType<typeof callRecorder>) =>
+        rec.named('fillText').some((c) => c.args[0] === 'ALPHA' && c.args[1] === VIEW.width * 0.03 && c.args[2] === VIEW.height * WATCHED_NAME_TOP_SHARE)
+      const top = callRecorder()
+      hud(top.ctx, VIEW, 100, true)
+      expect(plainPainted(top)).toBe(false)
+      // With the switch off the nameplate sits bottom left: the plain name paints as before.
+      persistPreference(NAMEPLATE_TOP_KEY, 'false')
+      const bottom = callRecorder()
+      hud(bottom.ctx, VIEW, 100, true)
+      expect(plainPainted(bottom)).toBe(true)
     })
   })
 

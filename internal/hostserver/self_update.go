@@ -404,6 +404,11 @@ func (u *selfUpdater) apply(ctx context.Context, m updateManifest) error {
 		_ = os.Remove(newPath)
 		return err
 	}
+	// The swap stands: the installer's Installed-apps entry (installed_app.go) now names this
+	// version. Best effort; a failure only leaves the entry's version stale.
+	if err := markInstalledVersion(exe, m.Version); err != nil {
+		slog.Warn("self-update: could not set the installed version", "err", err)
+	}
 	return nil
 }
 

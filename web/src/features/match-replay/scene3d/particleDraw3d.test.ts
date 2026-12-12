@@ -12,6 +12,7 @@ import {
   type EffectFiles,
   litEnv,
   litSun,
+  localFacingOf,
   materialOf,
   type MeshAxisRule,
   meshAxisRule,
@@ -28,6 +29,7 @@ import {
   SYSTEM_DISABLE_NEAR_FADE,
   smoothNormals,
   spriteRectOf,
+  spriteStyleTenQuad,
   verticalQuadHalf,
 } from './particleDraw3d'
 import {
@@ -107,6 +109,22 @@ describe('materialOf: sprite opacity without an alpha map', () => {
   it('keeps the base alpha channel for a base that has one', () => {
     expect(monoUniform(sprite(tex('baseTexture', false), tex('paletteTexture')))).toBe(0)
     expect(monoUniform(sprite(tex('baseTexture'), tex('paletteTexture')))).toBe(0)
+  })
+})
+
+describe('materialOf: base and alpha maps with their mip chains (the Flag Spawn dots, effe 8e0fadad)', () => {
+  it('asks for the mipped base and alpha maps and the plain palette', () => {
+    const asked: Array<[string, boolean]> = []
+    const files = { texture: (file: string, _srgb: boolean, mips = false) => { asked.push([file, mips]); return new THREE.Texture() } } as unknown as EffectFiles
+    const s = system('e49f1516', 'sprite', 1)
+    const tex = (name: string, file: string): IdleTexture => ({ name, file, layers: 1, srgb: true, signed: false })
+    // System 4 of the Flag Spawn effect: base 3ef499ba repeated 45x50 across a 0.17 m quad.
+    s.render.textures = [tex('baseTexture', 'fx-3ef499ba.png'), tex('alphaMap', 'fx-78da190e.png'), tex('paletteTexture', 'fx-pal.png')]
+    s.render.constants = { baseTexture_texture_transform: [45, 50, 0, 0] }
+    expect(materialOf(s, files, 'facing')).not.toBeNull()
+    expect(asked).toContainEqual(['fx-3ef499ba.png', true])
+    expect(asked).toContainEqual(['fx-78da190e.png', true])
+    expect(asked).toContainEqual(['fx-pal.png', false])
   })
 })
 
@@ -770,6 +788,73 @@ describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root
     expect(pool.styleTenMesh).toBe(false)
   })
 })
+describe('localFacingOf: every no-mesh style-10 quad lies on the emitter Y/Z plane (emitterToWorldMatrix registers 1 and 2)', () => {
+  it('puts the Energy Sword plasma and the flag cloth glows (no model, mesh program, style 10) on uFacing 5 in any pool', () => {
+    const s = system('1b9b5020', 'mesh', 10)
+    expect(localFacingOf(s, false)).toBe(5)
+    expect(localFacingOf(s, true)).toBe(5)
+    const files = { texture: () => new THREE.Texture(), mesh: () => null } as unknown as EffectFiles
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-baseTexture.png', layers: 1, srgb: false, signed: false },
+      { name: 'uvDistortionMap', file: 'fx-uvDistortionMap.png', layers: 1, srgb: false, signed: true },
+    ]
+    const pool = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect').poolOf('p', s, files)!
+    expect(pool.mode).toBe('local')
+    expect((pool.mesh.material as THREE.ShaderMaterial).uniforms.uFacing.value).toBe(5)
+  })
+
+  it('lays a flag cloth glow on the cloth: same plane, same side, same extent (weapon index idle_effects 2a392328)', () => {
+    // cb2f5c51: location 6bcc95e3 (marker rotation (0, 1, 0, 0), GLB), relative yaw -pi/2, center offset (-0.475, -0.05).
+    const s = system('e2ec040c', 'mesh', 10)
+    s.emitter.relativeAngles = [[-Math.PI / 2, 0, 0], [0, 0, 0]]
+    s.emitter.particleCenterOffset = [-0.475, -0.05]
+    const frame = emitterFrame(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion(0, 1, 0, 0)), emitterTurn(s)!, new THREE.Matrix4())
+    // uFacing 5: side = frame (0, 0, -1) (Halo Y), up = frame (0, 1, 0) (Halo Z), the shader's 'local' branch.
+    const side = new THREE.Vector3(0, 0, -1).applyMatrix4(frame)
+    const up = new THREE.Vector3(0, 1, 0).applyMatrix4(frame)
+    expect(localFacingOf(s, false)).toBe(5)
+    // The cloth's across, from the same chain (flagBanner3dModel bannerSystemFrame): model GLB -X; and up.
+    expect(side.toArray().map((v) => +v.toFixed(6) + 0)).toEqual([-1, 0, 0])
+    expect(up.toArray().map((v) => +v.toFixed(6) + 0)).toEqual([0, 1, 0])
+    // A no-yaw system at the same marker (the pole strips d723563f, 2378843f, 7eb309ad) lies across
+    // it: side GLB +Z, a quarter turn from the cloth (same program and shader as the cloth for d723563f).
+    const strip = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(0, 1, 0, 0))
+    expect(strip.toArray().map((v) => +v.toFixed(6) + 0)).toEqual([0, 0, 1])
+    // One-sided along +side by 0.475 of the width, 0.05 of the height down: the cloth's quadCenter.
+    const [hx, hy, sx, sy] = spriteRectOf(s, 'local')
+    expect([hx, hy, +sx.toFixed(6), +sy.toFixed(6)]).toEqual([1, 1, 0.95, -0.1])
+    // A system with no offset stays centered.
+    expect(spriteRectOf(system('e2ec040c', 'mesh', 10), 'local')).toEqual([1, 1, 0, 0])
+  })
+
+  it('keeps uFacing 3 for style 6 on the mesh program and style 10 on another program, outside a Y/Z pool (5 inside)', () => {
+    expect(localFacingOf(system('1b9b5020', 'mesh', 6), false)).toBe(3)
+    expect(localFacingOf(system('eba5df59', 'selfpalette', 10), false)).toBe(3)
+    expect(localFacingOf(system('4391da18', 'sprite', 10), true)).toBe(5)
+  })
+
+  it('stands a style-10 sprite-program quad upright on the cloth basis in a weapon pool (flag 4864c20f, 2378843f, 7eb309ad)', () => {
+    const s = system('e478aa64', 'sprite', 10)
+    expect(spriteStyleTenQuad(s)).toBe(true)
+    expect(localFacingOf(s, false)).toBe(5)
+    // A sprite-program mesh particle is not a quad.
+    expect(spriteStyleTenQuad(system('4391da18', 'sprite', 10, 'fx-sword.bin'))).toBe(false)
+  })
+
+  it('moves the flag glow 4864c20f along the cloth from the pole: square rect rebuilt from its offset (0, -0.45)', () => {
+    const s = system('e478aa64', 'sprite', 10)
+    s.emitter.particleCenterOffset = [0, -0.45]
+    expect(uploadedSpriteRect(s)!.map((v) => +v.toFixed(6))).toEqual([-1, -1.9, 2, 2])
+    // Centered 0.9 of its half side along cy; its quarter roll (cy onto -side) puts that center
+    // 0.9 along +side, the side the cloth's own rect (center +0.95) extends to.
+    expect(spriteRectOf(s, 'local').map((v) => +v.toFixed(6) + 0)).toEqual([1, 1, 0, -0.9])
+    const turn = 0.25 * 2 * Math.PI
+    const cy = -0.9
+    expect(+(-Math.sin(turn) * cy).toFixed(6)).toBe(0.9)
+    // No offset, no exported rect: no rect, as before.
+    expect(uploadedSpriteRect(system('e478aa64', 'sprite', 10))).toBeUndefined()
+  })
+})
 describe('uploadedSpriteRect and quadCenterOffsetOf: the quad comes from the emitter center offset only', () => {
   const flame = () => {
     const s = system('c8fefad4', 'sprite', 1)
@@ -798,5 +883,51 @@ describe('uploadedSpriteRect and quadCenterOffsetOf: the quad comes from the emi
   it('shifts no sprite quad by the prt3 center offset, a mesh still', () => {
     expect(quadCenterOffsetOf(flame(), 'facing')).toBeNull()
     expect(quadCenterOffsetOf(flame(), 'meshLocal')).toEqual([0, 0.5])
+  })
+})
+describe('a no-model camera-facing particle on the mesh program (Flag Spawn effe 8e0fadad system 3, prt3 52510171)', () => {
+  // The effect debug's CONFIRMED state: shader e2ec040c (the particle-model program), billboard 1,
+  // no model, its emitter frame X = Halo (-1, 0, 0), Y = Halo (0, 0, -1) at the stand origin, and the
+  // particle 0.45 along the frame's -Y (Halo up). The pool draws it centered on the instance
+  // translation (PARTICLE_VERTEX facing branch), with no sprite shift and no center offset.
+  const stand = new THREE.Vector3(-19.025, 140.4063, 41.9133) // Halo (-19.025, -41.9133, 140.4063)
+  const frame = new THREE.Matrix4().makeBasis(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1)).setPosition(stand)
+  const glow = (): IdleSystem => {
+    const s = system('e2ec040c', 'mesh', 1)
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false },
+      { name: 'uvDistortionMap', file: 'fx-dist.png', layers: 1, srgb: false, signed: false },
+    ]
+    return s
+  }
+  it('is a facing pool with the square quad and no shift', () => {
+    const s = glow()
+    expect(programOf(s)).toBe('mesh')
+    expect(modeOf(s)).toBe('facing')
+    expect(spriteRectOf(s, 'facing')).toEqual([1, 1, 0, 0])
+    expect(quadCenterOffsetOf(s, 'facing')).toBeNull()
+  })
+  it('writes its instance 0.45 up the pole, the translation the facing vertex centers on', () => {
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    const pools = new ParticlePools(new THREE.Object3D(), 'test', null, true)
+    const pool = pools.poolOf('p', glow(), files)!
+    expect(pool.mode).toBe('facing')
+    const particle: LiveParticle = {
+      x: 0, y: -0.45, z: 0, dir: [1, 0, 0], size: 0.075, scaleX: 2, scaleY: 1.35, angle: 0,
+      r: 1, g: 1, b: 1, alpha: 1, alphaRaw: 1, alphaBlack: 0, alphaWhite: 1, palette: 0, frame: 0, age: 0, rand0: 0, rand1: 0, mirror: 0,
+    }
+    pools.write(pool, particle, frame, new THREE.Matrix4())
+    const m = new THREE.Matrix4()
+    pool.mesh.getMatrixAt(0, m)
+    const at = new THREE.Vector3().setFromMatrixPosition(m)
+    expect(at.x).toBeCloseTo(stand.x, 3)
+    expect(at.y).toBeCloseTo(stand.y + 0.45, 3)
+    expect(at.z).toBeCloseTo(stand.z, 3)
+    expect(pool.bill.getX(0)).toBeCloseTo(0.15, 5)
+    expect(pool.bill.getY(0)).toBeCloseTo(0.10125, 5)
+    // The vertex program has no MODEL_SHADER branch: the mesh program's facing quad is placed as a
+    // sprite program's is, around the instance translation.
+    expect(PARTICLE_VERTEX).toContain('vec3 center = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;')
+    expect(PARTICLE_VERTEX).not.toContain('MODEL_SHADER')
   })
 })

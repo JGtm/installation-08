@@ -7,6 +7,77 @@
 - The scene package a host installs now carries its own types and prepares its own document. `scene3d.d.ts` is one file with no import, everything `mountScene` exports and the types those reference, so a host no longer describes the surface by hand (a hand-written copy had missed an ink the scene reads on its first image); the build fails when that file is missing or reaches into the sources. `host.document` takes the replay document exactly as the server serves it, and the scene runs it through its own boundary once per document (the full rate of the lives and of the projectiles, the partial grenade detonation, the lists read by life): the host no longer copies that boundary. `host.doc`, the document prepared by the host, is gone. `npm run pack:embed` builds the archive (a `.tgz`) whose `package.json` points at the types.
 - The scene speaks French. A host that passes a French locale (`fr`, `fr-FR`...) gets every text of the 3D view and of the replay in French, with the game's own French names for equipment; any other language still gets English. The announcer voices stay the English recordings, the only ones delivered. Weapon-spot names over the 3D map now follow the host's language instead of staying in English.
 
+## 0.2.10
+
+Install and uninstall:
+
+- Hindsight now comes as an installer, `hindsight-setup.exe`. It installs for your Windows user
+  only (no administrator needed) into `%LOCALAPPDATA%\Programs\Hindsight`, with a Start menu
+  entry and an entry under Installed apps. Updates still install from inside the app.
+- Uninstalling removes the app and the maps, weapons and sounds it built from your game. One
+  window asks whether to keep your downloaded films and your Xbox sign-in; both are kept unless
+  you uncheck them. Your exports in `Documents\Hindsight` are never touched.
+- `npx hindsight-app` installs through the same installer.
+- If you already run a downloaded `hindsight.exe`, the installed app uses the same matches and
+  sign-in; the old file can be deleted.
+
+HUD:
+
+- The visor's structure lines above and around the shield bar draw, bent with the shield bar's
+  curve as in the game.
+
+## 0.2.9
+
+Signs and glows:
+
+- Signs, screens and glowing panels that draw on their own show again on every map. A change in
+  0.2.8 stopped their shaders from compiling, so they drew nothing; on Streets the GAUSS
+  billboard, the FREE sign and the ramen panel were among them.
+- Streets' holo sign pictures draw their whole picture instead of being cut by an alpha channel
+  their shader never reads.
+- Each map rebuilds once, the first time it opens after the update.
+
+Capture the flag:
+
+- The flag spawn plays its home effect while its flag is home, and the stand's clamps hold the
+  flag.
+- Near a flag you can take, the HUD shows PICK UP FLAG with the flag's own icon. The flag's
+  waypoint has its label, and a dropped flag's return ring starts full and drains as the flag
+  nears its return, as in the game.
+- A dropped flag falls along the path the film records instead of jumping to where it lands,
+  and the boundary the game draws around a dropped flag is drawn. A dropped Oddball falls through
+  the air too.
+- The banner cloth hangs from its own marker, with its glows on the cloth.
+- When the followed player takes the flag, first person plays the flag's draw.
+
+Viewer and library:
+
+- Finder mode is now an **Event follow** checkbox, on by default. With it on, clicking an
+  event's mark frames that event and "Back to my view" returns you; with it off, the camera stays
+  in whatever view you were in.
+- The library's tabs are All, Downloaded and Favorites. The star adds a match to Favorites (key
+  F). Existing stars carry over.
+- The match history pages back through older seasons; it stopped about eight months back.
+- An empty match library shows the home screen's ring scene behind it.
+- Team plates on light team colors (yellow) use dark text.
+
+Maps:
+
+- Aquarius: the Blue Courtyard's floor glass is see-through, with the cyan pipes under it.
+- Recharge: the bottom-mid rotor turns.
+- Forge effect systems play at their own markers.
+
+HUD and grenades:
+
+- The grenade slot draws the game's own silhouette.
+- A magazine weapon's ammo count no longer shows as a percent.
+- A grenade stuck to a moving player explodes where the player carried it.
+
+Rendered videos:
+
+- A clean render draws no analysis aids unless its camera script asks for them, and the watched
+  player's name is not painted twice when the nameplate sits at the top.
+
 ## 0.2.8
 
 First person sounds and feels like the game's own:

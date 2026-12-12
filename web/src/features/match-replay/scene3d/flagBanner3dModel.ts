@@ -15,6 +15,11 @@
  * Model space, glTF axes of the weapon GLB (up = +Y). Pure functions; `flagBanner3d` builds the meshes.
  */
 
+import * as THREE from 'three'
+import { emitterFrame, emitterTurn } from './levelEffects3d'
+import { bannerDrawsSystem } from './objectiveEffects3dModel'
+import type { IdleSystem } from './weaponIdleEffects3dModel'
+
 export type Vec3 = readonly [number, number, number]
 
 /** One quad of a banner (see `internal/weapons.BannerLayer`). */
@@ -47,15 +52,87 @@ export const BANNER_UP: Vec3 = [0, 1, 0]
 export function parseBanners(doc: unknown): BannerTable | null {
   const raw = (doc as { banners?: unknown } | null)?.banners
   if (!raw || typeof raw !== 'object') return null
+  const idle = (doc as { idle_effects?: unknown }).idle_effects
   const out: Record<string, FlagBanner> = {}
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     const b = value as { marker?: unknown; cloth?: unknown; emblem?: unknown } | null
-    const marker = vec3(b?.marker)
-    const cloth = layerOf(b?.cloth)
+    const marker = bannerSystemMarker(idle, key) ?? vec3(b?.marker)
+    const frame = bannerSystemFrame(idle, key)
+    const cloth = turnLayer(layerOf(b?.cloth), frame)
     if (!marker || !cloth || cloth.files.length !== 1) continue
-    out[key] = { marker, cloth, emblem: layerOf(b?.emblem) }
+    out[key] = { marker, cloth, emblem: turnLayer(layerOf(b?.emblem), frame) }
   }
   return out
+}
+
+/**
+ * bannerSystemFrame — the rotation of the cloth system's emitter frame in the model (GLB axes): its
+ * location marker's rotation times the emitter's own turn (`emitterTurn`, the relative yaw), the
+ * chain the particle pools draw every other flag system with (`weaponIdleEffects3d`, `emitterFrame`).
+ * The server's `across` (Halo +Y) and `offset` are in that frame: style 10's quad side is the
+ * emitter's Y (particleDraw3d `localFacingOf`), and the emblem's offset (0.175 along Halo +Y) puts it
+ * at the cloth's middle only on that axis (INFERRED: the emblem system shares the cloth's frame).
+ * On the flag (weap 2a392328): marker 6bcc95e3 (0, 1, 0, 0) times yaw -pi/2 is +90 degrees about up,
+ * which carries the across from GLB -Z to -X. null when the index lacks the system or its rotation.
+ */
+export function bannerSystemFrame(idle: unknown, key: string): THREE.Quaternion | null {
+  const effects = (idle as Record<string, unknown> | null | undefined)?.[key]
+  if (!Array.isArray(effects)) return null
+  for (const e of effects as { systems?: unknown; markerRotations?: Record<string, unknown> }[]) {
+    if (!Array.isArray(e?.systems)) continue
+    for (const s of e.systems as IdleSystem[]) {
+      if (typeof s?.particle !== 'string' || typeof s.location !== 'string' || !bannerDrawsSystem(key, s.particle)) continue
+      const rots = e.markerRotations?.[s.location]
+      const r = Array.isArray(rots) ? rots[0] : null
+      if (!Array.isArray(r) || r.length !== 4 || !r.every((x) => typeof x === 'number')) return null
+      const q = new THREE.Quaternion(r[0], r[1], r[2], r[3]).normalize()
+      const turn = s.emitter ? emitterTurn(s) : null
+      if (!turn) return q
+      const m = emitterFrame(new THREE.Matrix4().makeRotationFromQuaternion(q), turn, new THREE.Matrix4())
+      return new THREE.Quaternion().setFromRotationMatrix(m)
+    }
+  }
+  return null
+}
+
+/** turnLayer — a layer with its across and offset carried from the emitter frame into the model by `q`. */
+export function turnLayer(layer: BannerLayer | null, q: THREE.Quaternion | null): BannerLayer | null {
+  if (!layer || !q) return layer
+  const turn = (v: Vec3): Vec3 => {
+    const t = new THREE.Vector3(...v).applyQuaternion(q)
+    return [round6(t.x), round6(t.y), round6(t.z)]
+  }
+  return { ...layer, across: turn(layer.across), offset: turn(layer.offset) }
+}
+
+function round6(v: number): number {
+  return Math.round(v * 1e6) / 1e6 + 0
+}
+
+/**
+ * bannerSystemMarker — where the banner's particles are emitted on weapon `key`: the marker of the
+ * LOCATION of the cloth's own system (`bannerDrawsSystem`) in the index's `idle_effects`, GLB axes.
+ * The server's `marker` field is the effect's ATTACHMENT marker (`internal/weapons/banners.go`), but
+ * an effect's systems are emitted at their own location: on the flag (weap 2a392328) every system,
+ * the cloth 89299b6f included, sits at location 6bcc95e3 (y 0.4068), not at the attachment f6738069
+ * (y 0.554, near the pole's top 0.582). At the attachment, the cloth (0.28 tall, anchored 0.05 below
+ * its middle) stood with its middle at the pole's top; at its location it spans y 0.28 to 0.56, hung
+ * from below the top. CONFIRMED from the index (`idle_effects['2a392328']`). null when the index
+ * carries no such system (older data): the caller keeps the attachment marker.
+ */
+export function bannerSystemMarker(idle: unknown, key: string): Vec3 | null {
+  const effects = (idle as Record<string, unknown> | null | undefined)?.[key]
+  if (!Array.isArray(effects)) return null
+  for (const e of effects as { systems?: unknown; markers?: Record<string, unknown> }[]) {
+    if (!Array.isArray(e?.systems)) continue
+    for (const s of e.systems as { particle?: unknown; location?: unknown }[]) {
+      if (typeof s?.particle !== 'string' || typeof s.location !== 'string' || !bannerDrawsSystem(key, s.particle)) continue
+      const at = e.markers?.[s.location]
+      const first = Array.isArray(at) ? vec3(at[0]) : null
+      if (first) return first
+    }
+  }
+  return null
 }
 
 function vec3(v: unknown): Vec3 | null {
@@ -84,13 +161,18 @@ function layerOf(v: unknown): BannerLayer | null {
 }
 
 /**
- * quadCenter — the center of a layer's quad: its anchor (marker plus offset) moved by minus the
- * pivot along the width and the height.
+ * quadCenter — the center of a layer's quad: its anchor (marker plus offset) moved by -pivot.x of
+ * the width along `across` and +pivot.y of the height up. The pivot is the system's emitter center
+ * offset (cx, cy), and this is the rect the engine rebuilds from it, x = -(cx + 0.5) w,
+ * y = 2 cy - 1 on a quad 2 high (exe 0x14082ffe8, CONFIRMED; particleDraw3d `uploadedSpriteRect`),
+ * which also places the cloth's glow systems (same offset): the cloth (-0.475, -0.05) extends 0.475 of
+ * its width out along `across` and sits 0.05 of its height BELOW its anchor (it sat as far above until
+ * 2026-12-10, a sign the glows did not share).
  */
 export function quadCenter(marker: Vec3, layer: BannerLayer): Vec3 {
   const out = [0, 0, 0] as [number, number, number]
   for (let i = 0; i < 3; i++) {
-    out[i] = marker[i] + layer.offset[i] - layer.pivot[0] * layer.width * layer.across[i] - layer.pivot[1] * layer.height * BANNER_UP[i]
+    out[i] = marker[i] + layer.offset[i] - layer.pivot[0] * layer.width * layer.across[i] + layer.pivot[1] * layer.height * BANNER_UP[i]
   }
   return out
 }

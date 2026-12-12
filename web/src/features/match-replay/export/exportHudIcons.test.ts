@@ -38,7 +38,7 @@ vi.mock('../model/hud3d_logic', async (importOriginal) => ({
   ABILITY_SLOT: (await importOriginal<typeof import('../model/hud3d_logic')>()).ABILITY_SLOT,
   cornerEm: (await importOriginal<typeof import('../model/hud3d_logic')>()).cornerEm,
   GRENADE_MARKER: (await importOriginal<typeof import('../model/hud3d_logic')>()).GRENADE_MARKER,
-  HUD_CORNER: { magEm: 0.7, magWeight: 500, reserveEm: 0.42, countEm: 0.42, slotHeight: 1.06, grenadeSlotWidth: 1.6917, equipmentSlotWidth: 1.6917, slotGutter: -0.2506, slotIconFill: 0.5, grenadeIcon: [0.8458, 0.8458], equipmentIcon: [1.0149, 1.0149], countLift: 0.19, awayIcon: [2.16, 0.87], awayRight: 3.76, weaponIcon: [3.6, 0.95], weaponGap: 0.6 },
+  HUD_CORNER: { magEm: 0.7, magWeight: 500, reserveEm: 0.42, countEm: 0.42, slotHeight: 1.06, grenadeSlotWidth: 1.6917, equipmentSlotWidth: 1.6917, slotGutter: -0.2506, slotAlt: { opacity: 0.4, tint: 0.639 }, grenadeIcon: [0.8458, 0.8458], equipmentIcon: [1.0149, 1.0149], countLift: 0.19, awayIcon: [2.16, 0.87], awayRight: 3.76, weaponIcon: [3.6, 0.95], weaponGap: 0.6 },
   prepareHud: () => ({}),
   readScoreHud: () => null,
   readKillPopups: () => [],

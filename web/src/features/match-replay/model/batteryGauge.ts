@@ -49,28 +49,46 @@ export function weaponFamilyKey(w: string): string {
  * of an emplacement, placed on the loadout its life carried at that frame). A weapon of this set
  * that has no gauge read since it came into the hand is full: the film writes nothing for a full
  * battery.
+ *
+ * A family the film gives a magazine count anywhere in the document is a magazine weapon, whatever
+ * gauge it also carries: match 1af6fa99 has 1885 magazine reads of the Bandit Evo and 4 stray gauge
+ * reads on its emplacements (one on slot 560 at its kill frame, 259 146 ms, 0.160), which turned the
+ * HUD's "14" into "84%" until the next read; the Plasma Pistol there has gauge reads and no magazine.
  */
 export function gaugeWeapons(doc: ReplayDocumentReady): Set<string> {
-  const out = new Set<string>()
   const loadouts = new Map<number, ReplayDocumentReady['loadouts']>()
   for (const l of doc.loadouts ?? []) {
     let list = loadouts.get(l.slot)
     if (!list) loadouts.set(l.slot, (list = []))
     list.push(l)
   }
-  const keyframeGauge = (doc.inventory ?? []).flatMap((inv) => (inv.am ?? []).map((a, w) => (a?.gauge != null ? { slot: inv.slot, t: inv.t, w } : null)).filter((x) => x != null))
-  const reads = [...doc.ammoReads.filter((r) => r.gauge != null).map((r) => ({ slot: r.slot, t: r.t, w: r.w })), ...keyframeGauge]
-  for (const r of reads) {
+  const familyOf = (r: { slot: number; t: number; w: number }): string | undefined => {
     const list = loadouts.get(r.slot)
-    if (!list) continue
+    if (!list) return undefined
     let id: string | undefined
     for (const l of list) {
       if (l.t > r.t) break
       id = l.w?.[r.w] ?? id
     }
-    if (id) out.add(weaponFamilyKey(id))
+    return id ? weaponFamilyKey(id) : undefined
   }
-  return out
+  const gauged = new Set<string>()
+  const magazine = new Set<string>()
+  const note = (set: Set<string>, r: { slot: number; t: number; w: number }) => {
+    const family = familyOf(r)
+    if (family) set.add(family)
+  }
+  for (const r of doc.ammoReads) {
+    if (r.gauge != null) note(gauged, r)
+    if (r.mag != null) note(magazine, r)
+  }
+  for (const inv of doc.inventory ?? []) {
+    ;(inv.am ?? []).forEach((a, w) => {
+      if (a?.gauge != null) note(gauged, { slot: inv.slot, t: inv.t, w })
+      if (a?.mag != null) note(magazine, { slot: inv.slot, t: inv.t, w })
+    })
+  }
+  return new Set([...gauged].filter((family) => !magazine.has(family)))
 }
 
 /**

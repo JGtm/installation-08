@@ -38,6 +38,13 @@ param(
 
     [switch]$Installer,
 
+    # The installer's identity: a GUID without braces (default: the default build's). The
+    # installer's AppId and the exe's Installed-apps entry key (cmd\infinite-theater-3d\
+    # installed_app.go) both come from it, so a variant build's installer takes its own and
+    # the two builds keep their own entries. Passed to ISCC (-DAppId) and baked into the
+    # exe (-X main.InstallerAppID).
+    [string]$AppId = '9B6C1F2E-4D7A-4E3B-9C58-2A0D6E7F4C11',
+
     # Skip the load check (step 4b), for a machine with no stored match to load.
     [switch]$SkipLoadCheck,
 
@@ -113,6 +120,8 @@ if (Test-Path $srcAssets) {
 # --- 4. The packaged binary: embed tag, version, no debug info, static MinGW link.
 $outDir = if ($OutDir) { $OutDir } else { Join-Path $repo 'dist' }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+# A full path: the load check (4b) runs from web\, where a relative -OutDir names nothing.
+$outDir = (Resolve-Path -LiteralPath $outDir).Path
 # The exe takes the app's name (installation-08.exe before the Hindsight rename); the Go package folder (cmd\infinite-theater-3d), the module
 # path and the data folder (%LOCALAPPDATA%\infinite-theater-3d) keep the old one.
 $exeName = $ExeName
@@ -123,6 +132,14 @@ if ($Title) { $variantFlags += " -X 'main.VariantTitle=$Title'" }
 if ($Port) { $variantFlags += " -X main.VariantPort=$Port" }
 if ($DevToolsPort) { $variantFlags += " -X main.VariantDevToolsPort=$DevToolsPort" }
 if ($variantFlags) { Write-Host "Variant:$variantFlags" }
+# The commit the exe is built from, for the server log's start line and every report's
+# build identity (cmd\infinite-theater-3d\build_identity.go): `git -C` honors a worktree's
+# .git file. Go's own VCS stamp is turned off (-buildvcs=false): in a package worktree it named
+# the main checkout's HEAD instead (pkg93 said main's 3ea7b3e4). Read before the variant
+# resources below rewrite two tracked files, which made every variant build read -dirty.
+$commit = (& git -C $repo rev-parse HEAD 2>$null | Select-Object -First 1)
+if ($LASTEXITCODE -ne 0 -or -not $commit) { $commit = '' }
+elseif (& git -C $repo status --porcelain --untracked-files=no 2>$null) { $commit = "$commit-dirty" }
 # A variant icon or title: regenerate the PE resources for this build only, and put the
 # tracked default ones back afterwards (in the finally below).
 $rsrcDir = Join-Path (Join-Path $repo 'cmd') 'infinite-theater-3d'
@@ -143,13 +160,6 @@ try {
     # -H=windowsgui: the packaged exe is a GUI-subsystem program, so a double-click opens
     # no console window; launched from a terminal it takes that terminal's console over
     # (cmd\infinite-theater-3d\console_windows.go).
-    # The commit the exe is built from, for the server log's start line and every report's
-    # build identity (cmd\infinite-theater-3d\build_identity.go): `git -C` honors a worktree's
-    # .git file. Go's own VCS stamp is turned off (-buildvcs=false): in a package worktree it named
-    # the main checkout's HEAD instead (pkg93 said main's 3ea7b3e4).
-    $commit = (& git -C $repo rev-parse HEAD 2>$null | Select-Object -First 1)
-    if ($LASTEXITCODE -ne 0 -or -not $commit) { $commit = '' }
-    elseif (& git -C $repo status --porcelain --untracked-files=no 2>$null) { $commit = "$commit-dirty" }
     # The private update channel (cmd\infinite-theater-3d\self_update.go): baked in only when both
     # variables are set in the packaging shell, never committed. Unset, the build has no self-update.
     # A build without them updates in place from the latest GitHub release's hindsight.exe.
@@ -161,7 +171,7 @@ try {
     elseif ($env:IT3D_UPDATE_MANIFEST_URL -or $env:IT3D_UPDATE_PUBLIC_KEY) {
         throw 'Set both IT3D_UPDATE_MANIFEST_URL and IT3D_UPDATE_PUBLIC_KEY, or neither.'
     }
-    & go build -tags embedweb -trimpath -buildvcs=false -ldflags "-s -w -H=windowsgui -X main.Version=$Version -X main.Commit=$commit$updateFlags$variantFlags -extldflags=-static" -o $exe ./cmd/infinite-theater-3d
+    & go build -tags embedweb -trimpath -buildvcs=false -ldflags "-s -w -H=windowsgui -X main.Version=$Version -X main.Commit=$commit -X main.InstallerAppID=$AppId$updateFlags$variantFlags -extldflags=-static" -o $exe ./cmd/infinite-theater-3d
     if ($LASTEXITCODE -ne 0) { throw "go build failed (exit $LASTEXITCODE)" }
 }
 finally {
@@ -230,8 +240,15 @@ Compress-Archive -Path $pkgDir -DestinationPath $zip
 
 # --- 6. The installer (only with -Installer): compile tools\installer.iss with Inno
 # Setup 6 (ISCC.exe), found on PATH first, then the usual per-user and system install
-# locations. The script takes the version and the release folder as /D defines; the
-# output lands in the output folder (/O, dist\ by default) as hindsight-<version>-setup.exe.
+# locations. The script takes the version, the release folder and the build's identity —
+# the installer's AppId (-AppId), the displayed name (-DAppName, the -Title when given),
+# the exe's file name (-DExeName), the output's base name (-DSetupName, the exe's base
+# name plus "-setup") and the variant suffix (-DVariantSuffix) — as /D defines; the
+# output lands in the output folder (/O, dist\ by default) as <setup name>.exe. For the
+# default build that is hindsight-setup.exe, a fixed name, so the release's
+# https://github.com/llampwall/hindsight/releases/latest/download/hindsight-setup.exe
+# is a stable link for every version; a variant build's installer takes its own -AppId
+# and output name, so it installs, updates and uninstalls beside the default build.
 if ($Installer) {
     $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
     if (-not $iscc) {
@@ -247,9 +264,12 @@ if ($Installer) {
         throw "ISCC.exe (Inno Setup 6) not found on PATH or in: $($candidates -join ', ')"
     }
     Write-Host "Compiling installer with $iscc ..."
-    & $iscc "/DVersion=$Version" "/DPackageDir=$pkgDir" "/O$outDir" (Join-Path $scriptDir 'installer.iss')
+    $appName = if ($Title) { $Title } else { 'Hindsight' }
+    $setupName = [IO.Path]::GetFileNameWithoutExtension($exeName) + '-setup'
+    $suffix = if ($Variant) { "-$Variant" } else { '' }
+    & $iscc "/DVersion=$Version" "/DPackageDir=$pkgDir" "/DAppId=$AppId" "/DAppName=$appName" "/DExeName=$exeName" "/DSetupName=$setupName" "/DVariantSuffix=$suffix" "/O$outDir" (Join-Path $scriptDir 'installer.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
-    $setup = Join-Path $outDir "hindsight-$Version-setup.exe"
+    $setup = Join-Path $outDir "$setupName.exe"
     if (-not (Test-Path $setup)) { throw "installer was not produced: $setup" }
 }
 

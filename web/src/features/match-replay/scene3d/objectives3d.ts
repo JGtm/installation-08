@@ -34,6 +34,8 @@ import { frameToMs, msToFrames, type XY } from '@/lib/replay/replayLogic'
 import type { ObjectiveElementReady } from '../layers/objectivesLayer'
 import type { ReplayInks } from '../layers/useReplayInks'
 import { vipActiveAt } from '../layers/vipCrownLayer'
+import { flagSpanAt } from '../layers/flagCarriesLayer'
+import type { FlagNavState } from './objectiveNavpointModel3d'
 import { flagObjectIdOf, skullObjectIdOf } from '../model/weaponInHand'
 import type { CarrierPosAt } from '../model/carriedGlyphPlace'
 import { buildCarrierPosAt } from '../model/carrierPosition'
@@ -41,14 +43,18 @@ import { skullSocle } from '../model/skullPresence'
 import type { Action3dInputs } from './action3dInputs'
 import { InstancePool } from './actionKit'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
+import { applyWeaponCoating } from './avatar3d'
 import { BODY_CENTER, HEAD_TOP } from './body3d'
+import { linkThenShow } from './compileReady3d'
 import type { SceneObject } from './cameraScript3d'
 import { flagBannerInk } from './flagBanner3d'
+import { FlagBoundaries } from './flagBoundary3d'
 import { standingWeaponPose } from './groundWeaponPose3d'
 import { flagVariantOf } from './objectiveEffects3dModel'
 import {
   bombExplosionsOf,
   bombPlaceAt,
+  flagDroppedAt3d,
   flagPlaceAt3d,
   markersToDraw,
   objectivesShown,
@@ -63,6 +69,7 @@ import {
   zoneSpanAt,
   zoneWallKind,
   type FeetZAt,
+  type LooseFall,
   type Objectives3dFamilies,
   type Objectives3dShown,
   type ObjectPlace,
@@ -80,6 +87,8 @@ import { ZoneWalls } from './zoneWall3d'
 import { StrongholdWalls, type StrongholdWallInputs } from './strongholdWall3d'
 import { gaugeRampAt, ZONE_GAUGE_HOLD_MS, zoneGaugeAt } from '../layers/zoneStatesLayer'
 
+/** The longest the load waits for an objective's model and paint (prepareModels), as `pickups3d` does its items. */
+const PREPARE_WAIT_MS = 15_000
 /** Minimum radius of a zone cylinder (u): a degenerate zone stays visible. */
 const ZONE_MIN_RADIUS = 0.2
 /** A marker's pole (u). */
@@ -165,6 +174,11 @@ export interface ObjectiveMark {
   model: THREE.Object3D | null
   /** Its library model key (the weapon index's `navpoint_markers` key), null when unknown. */
   modelKey: string | null
+  /** A flag's span state now (home, dropped, carried); null for the ball. */
+  flagState?: FlagNavState | null
+  /** A dropped flag's span start frame and the film's return gauge now (`flagSpanAt`). */
+  spanT0?: number
+  returnProgress?: number | null
 }
 
 /** The batches of a zone's opacity: circular and rectangular outlines, and their walls. */
@@ -261,6 +275,8 @@ function poleGeometry(radius: number, height: number): THREE.BufferGeometry {
 /** The mode's objectives layer. */
 export class Objectives3dLayer implements ActionLayer3d {
   private readonly volumes: ZoneVolumes
+  /** The dropped flags' boundaries (`flagBoundary3d`), made at load for a film with flags; null otherwise. */
+  private readonly boundaries: FlagBoundaries | null
   private readonly markers: InstancePool
   /** Flags and the ball placed on the ground: copies of the game's models. */
   private readonly objectModels: WeaponModelPool
@@ -269,6 +285,19 @@ export class Objectives3dLayer implements ActionLayer3d {
   /** This film's Oddball `weap`, null with no carry naming one; and its library key. */
   private readonly skullId: string | null
   private readonly skullKey: string | null
+  /**
+   * The painted form of each source model out of hand (its default-style coat, `armory.objectCoat`,
+   * the rule `pickups3d.paintedObject` draws pad and ground weapons by): the flag pole and the
+   * ball are painted materials (`extras.surfaceBrute`, the flag's list `45ba2635`), and drawn
+   * bare they showed the raw model, a flat pale surface with no texture.
+   */
+  private readonly painted = new Map<THREE.Object3D, THREE.Object3D>()
+  /** The painted materials, disposed with the layer (a painted copy's pool clones share them). */
+  private readonly paintedMaterials: THREE.Material[] = []
+  /** The painted copies whose programs are linked (`linkThenShow`); until then the bare model draws. */
+  private readonly linkedCopies = new WeakSet<THREE.Object3D>()
+  /** The model keys whose paint this layer has asked for (once per key). */
+  private readonly paintRequested = new Set<string>()
   /** Each loaded model's standing pose, measured once on the bare model. */
   private readonly poses = new WeakMap<THREE.Object3D, ReturnType<typeof standingWeaponPose>>()
   /** The game models of objects placed this frame (`placedObjects`). */
@@ -307,6 +336,8 @@ export class Objectives3dLayer implements ActionLayer3d {
     this.skullSources = { lives: doc.objectiveObjects, carries: doc.skullCarries, socle: skullSocle(doc.objectiveObjects) }
     this.explosions = bombExplosionsOf(doc)
     this.volumes = new ZoneVolumes(ctx.root)
+    // Made at load, hidden (no instance) until a flag lies dropped: the warm-up links and draws it.
+    this.boundaries = this.flags.length > 0 ? new FlagBoundaries(ctx.root) : null
     this.markers = new InstancePool(ctx.root, poleGeometry(MARKER_RADIUS, MARKER_HEIGHT), new THREE.MeshLambertMaterial(), MARKER_CAP)
     this.objectModels = new WeaponModelPool(ctx.root)
     this.skull =new InstancePool(ctx.root, new THREE.SphereGeometry(SKULL_RADIUS, 16, 12), new THREE.MeshLambertMaterial(), 1)
@@ -340,18 +371,67 @@ export class Objectives3dLayer implements ActionLayer3d {
     const loads: Promise<void>[] = []
     if (kinds.has('hill')) loads.push(this.volumes.hillWalls.prepare())
     if (kinds.has('stronghold')) loads.push(this.volumes.strongholdWalls.prepare())
+    if (this.boundaries) loads.push(this.boundaries.prepare())
     await Promise.all(loads)
   }
 
   /**
-   * prepareModels: the ball's model, loaded and copied now (hidden, in the pool), so the warm-up
-   * compiles the copy the ground ball is first drawn with (CLAUDE.md, "made at load").
+   * prepareModels: the ball's and the flag's models, loaded and painted now, each copied (hidden, in
+   * the pool) in the form its first draw takes, so the warm-up compiles it (CLAUDE.md, "made at
+   * load"). Bounded at PREPARE_WAIT_MS: a model or paint that is later is left to its first draw
+   * (the bare model until the painted copy is linked). The flag dressed with its banner is a later
+   * source (`flagBanner3d`): its painted copy is made at its first draw, hidden until linked.
    */
   async prepareModels(): Promise<THREE.Object3D[]> {
-    if (!this.skullId || !this.ctx.weaponModelLoaded) return []
-    const model = await this.ctx.weaponModelLoaded(this.skullId)
-    const copy = model ? this.objectModels.prepare(model) : null
-    return copy ? [copy] : []
+    const loaded = this.ctx.weaponModelLoaded
+    if (!loaded) return []
+    const armory = this.ctx.armory?.() ?? null
+    // Cleared once the copies are made: a pending timer keeps this scene alive until it fires.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PREPARE_WAIT_MS) })
+    const copies = await Promise.all([this.skullId, this.flagId].map(async (id) => {
+      if (!id) return null
+      const model = await Promise.race([loaded.call(this.ctx, id), deadline])
+      if (!model) return null
+      const key = weaponModelKey(id)
+      if (armory && key) {
+        this.paintRequested.add(key)
+        await Promise.race([armory.paintObject(key, model), deadline])
+      }
+      this.paintedObject(key, model)
+      return this.objectModels.prepare(this.painted.get(model) ?? model)
+    }))
+    clearTimeout(timer)
+    return copies.filter((c): c is THREE.Object3D => c !== null)
+  }
+
+  /**
+   * paintedObject: the painted form of `model` (library key `key`), its default-style coat
+   * (`armory.objectCoat`), as `pickups3d.paintedObject` paints pad and ground weapons; the bare
+   * model while the coat is pending, its copy's programs are linking, or with no weapon library.
+   */
+  private paintedObject(key: string | null, model: THREE.Object3D): THREE.Object3D {
+    const armory = this.ctx.armory?.() ?? null
+    if (!armory || !key) return model
+    if (!this.paintRequested.has(key)) {
+      this.paintRequested.add(key)
+      void armory.paintObject(key, model)
+    }
+    const coat = armory.objectCoat(key, model)
+    if (!coat) return model
+    let copy = this.painted.get(model)
+    if (!copy) {
+      copy = model.clone()
+      for (const m of applyWeaponCoating(copy, coat).values()) {
+        // The map's baked light, as on a pad's painted item (`pickups3d.paintedObject`).
+        this.ctx.baked?.apply(m)
+        this.paintedMaterials.push(m)
+      }
+      this.painted.set(model, copy)
+      const made = copy
+      if (linkThenShow(made, () => this.linkedCopies.add(made), false, 'objective-copy')) this.linkedCopies.add(made)
+    }
+    return this.linkedCopies.has(copy) ? copy : model
   }
 
   /**
@@ -364,6 +444,7 @@ export class Objectives3dLayer implements ActionLayer3d {
 
   private begin(): void {
     this.volumes.begin()
+    this.boundaries?.begin()
     for (const p of this.instancePools()) p.begin()
     this.objectModels.begin()
     this.placed.length = 0
@@ -379,13 +460,15 @@ export class Objectives3dLayer implements ActionLayer3d {
 
   /** placeObject: a copy of `model` (library key `key`) placed and listed for its effects; the copy. */
   private placeObject(key: string | null, model: THREE.Object3D, at: THREE.Vector3, rotation: THREE.Quaternion, variant: string | null, ink: THREE.Color | null): THREE.Object3D {
-    const object = this.objectModels.add(model, at, rotation)
+    const object = this.objectModels.add(this.paintedObject(key, model), at, rotation)
     if (key) this.placed.push({ key, object, variant, ink })
     return object
   }
 
   private end(frame: number): void {
-    this.volumes.end(frameToMs(frame, this.ctx.doc) / 1000)
+    const seconds = frameToMs(frame, this.ctx.doc) / 1000
+    this.volumes.end(seconds)
+    this.boundaries?.end(seconds)
     for (const p of this.instancePools()) p.end()
   }
 
@@ -467,8 +550,17 @@ export class Objectives3dLayer implements ActionLayer3d {
       const place = flagPlaceAt3d(f, frame, this.posOf, this.zOf)
       if (!place || (place.on === 'carrier' && this.ctx.playerFeet(place.xuid, frame))) continue
       if (place.on === 'carrier' && !xuidShownIn(this.ctx, place.xuid)) continue // carried: it is its carrier's
-      const at = place.on === 'floor' ? this.floorAt(place.at, place.hint) : this.floorUnderCarrier(place.xuid, frame)
+      const at = place.on === 'floor' ? this.floorAt(place.at, place.hint, place.fall) : this.floorUnderCarrier(place.xuid, frame)
       if (!at) continue
+      // A flag lying where it fell: the game's boundary around it (`flagBoundary3d`), its origin on
+      // the floor, in its team's in-world ink as an owned hill wall takes its owner's. It is keyed
+      // on the flag's drawn origin, so during the fall (`looseObjectAt`) it rides the falling flag
+      // and settles with it at rest. The flag keeps its upright standing pose while it falls: the
+      // film records no rotation for a loose flag.
+      if (this.boundaries && place.on === 'floor' && flagDroppedAt3d(f, frame)) {
+        const css = sideInkOf(this.page.allegiance, inputs.inks.teamWorldOf)(f.carry.team)
+        if (css !== null) this.boundaries.add(at, this.ctx.ink.of(css))
+      }
       at.y += pose.lift
       const ink = flagBannerInk(inputs, f.carry.team, this.ctx.ink)
       // Its effects are its team's variant's, tinted by the cloth's ink (`weaponIdleEffects3d`).
@@ -491,6 +583,8 @@ export class Objectives3dLayer implements ActionLayer3d {
    * The bomb and the crowns: above the carrier, or on the ground. The skull: on the ground only,
    * once carried it is in its carrier's hand (held weapon, `heldWeapon3d`). On the ground it is the
    * game's model standing on its lowest point, as a flag is; the sphere stands in until it loads.
+   * Thrown or dropped, it flies along its recorded samples (`skullPlaceAt`, `looseObjectAt`) in the
+   * same standing pose: the film records no rotation for the ball.
    */
   private paintCarriedObjects(frame: number, inks: ReplayInks, shown: Objectives3dShown): void {
     const objectInk = this.ctx.ink.of(inks.neutral)
@@ -533,7 +627,7 @@ export class Objectives3dLayer implements ActionLayer3d {
    * on the ground. The returned vector is shared: consume it before the next call.
    */
   private placeOf(place: ObjectPlace, frame: number): THREE.Vector3 | null {
-    if (place.on === 'floor') return this.floorAt(place.at, place.hint)
+    if (place.on === 'floor') return this.floorAt(place.at, place.hint, place.fall)
     const feet = this.ctx.playerFeet(place.xuid, frame)
     const base = feet ? this.v.copy(feet) : this.floorUnderCarrier(place.xuid, frame)
     if (!base) return null
@@ -565,7 +659,7 @@ export class Objectives3dLayer implements ActionLayer3d {
       const base = feet ? feet.clone() : this.floorUnderCarrier(place.xuid, frame)?.clone() ?? null
       return base ? base.setY(base.y + BODY_CENTER) : null
     }
-    const at = this.floorAt(place.at, place.hint)
+    const at = this.floorAt(place.at, place.hint, place.fall)
     return at ? at.clone().setY(at.y + lift) : null
   }
 
@@ -586,7 +680,9 @@ export class Objectives3dLayer implements ActionLayer3d {
       const at = place ? this.objectAt({ kind: 'flag', team: f.carry.team }, frame) : null
       if (!place || !at) continue
       const carrier = place.on === 'carrier' ? place.xuid : null
-      out.push({ kind: 'flag', team: f.carry.team, carrier, at, model: modelOf(`flag:${f.carry.team}`, carrier), modelKey: flagKey })
+      const now = flagSpanAt(f.carry, frame)
+      const flagState: FlagNavState = carrier ? 'carried' : now?.state === 'dropped' ? 'dropped' : 'home'
+      out.push({ kind: 'flag', team: f.carry.team, carrier, at, model: modelOf(`flag:${f.carry.team}`, carrier), modelKey: flagKey, flagState, spanT0: now?.t0, returnProgress: now?.returnProgress ?? null })
     }
     const ball = skullPlaceAt(this.skullSources, frame, this.posOf, this.zOf)
     const at = ball ? this.objectAt({ kind: 'ball' }, frame) : null
@@ -643,17 +739,29 @@ export class Objectives3dLayer implements ActionLayer3d {
     return at ? this.floorAt(at, this.zOf(xuid, frame)) : null
   }
 
-  private floorAt(at: XY, hint: number | null): THREE.Vector3 | null {
-    const y = this.ctx.ground.floorY(at.x, at.y, hint) ?? hint
-    if (y === null) return null
+  /**
+   * floorAt: the three.js point under an object on the ground at `at`. A loose object with its
+   * recorded height (`fall`, `looseObjectAt`) stands `z - zRest` above the floor under its REST
+   * point, so its fall ends exactly where it lies at rest; its orientation stays the caller's
+   * standing pose (the film records no rotation for it).
+   */
+  private floorAt(at: XY, hint: number | null, fall?: LooseFall): THREE.Vector3 | null {
+    const ground = fall ? fall.rest : at
+    const floor = this.ctx.ground.floorY(ground.x, ground.y, hint) ?? hint
+    if (floor === null) return null
+    const y = fall ? floor + (fall.z - fall.zRest) : floor
     const [x, , z] = toThree(at.x, at.y, 0)
     return this.v.set(x, y, z)
   }
 
   dispose(): void {
     this.volumes.dispose()
+    this.boundaries?.dispose()
     for (const p of this.instancePools()) p.dispose()
     this.objectModels.dispose()
+    for (const m of this.paintedMaterials) m.dispose()
+    this.paintedMaterials.length = 0
+    this.painted.clear()
     this.placed.length = 0
   }
 }

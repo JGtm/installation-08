@@ -837,7 +837,9 @@ export class Pickups3dLayer implements ActionLayer3d {
     const ids = new Set<string>()
     for (const spot of this.pads) ids.add(spot.pad.weapon)
     for (const spot of this.groundSpots.values()) ids.add(spot.item.w)
-    const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), PREPARE_WAIT_MS))
+    // Cleared once the copies are made: a pending timer keeps this scene alive until it fires.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PREPARE_WAIT_MS) })
     const copies = await Promise.all([...ids].map(async (id) => {
       const key = this.modelKeyOf(id)
       if (!key) return null
@@ -849,6 +851,7 @@ export class Pickups3dLayer implements ActionLayer3d {
       this.paintedObject(id, model)
       return this.painted.get(model) ?? null
     }))
+    clearTimeout(timer)
     const holder = new THREE.Group()
     holder.name = 'pickups-warm'
     holder.visible = false

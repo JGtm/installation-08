@@ -26,6 +26,15 @@ import { dispenserGrenadesOf } from './dispenserGrenades'
 export const DYNAMO_RANK = 2
 
 /**
+ * sticksOnImpact: a Plasma (rank 1) or a Spike (rank 3) sticks to what it hits (a player, a surface,
+ * a vehicle or another object) and blows up where it is stuck, so its blast is always placed from its
+ * own flight and its host, never from a cast down onto the map (flights3d `buildBlasts`).
+ */
+export function sticksOnImpact(rank: number): boolean {
+  return rank === 1 || rank === 3
+}
+
+/**
  * restKindOf — WHAT A GRENADE DOES AT THE END OF ITS FLIGHT, by type.
  *
  * THE ORDER OF THE RANKS IS THE DATA (0 Frag, 1 Plasma, 2 Dynamo, 3 Spike), established by two

@@ -249,3 +249,71 @@ export function objectiveImageFiles(style: ObjectiveNavpointStyle): string[] {
   }
   return [...files].sort()
 }
+
+/**
+ * THE FLAG WAYPOINT'S LABEL. The CTF flag parcel (`hsc*` d5752b8c, disassembled from `libtool tag
+ * -raw`) keys its words by the flag's state, one table per viewer side (CONFIRMED, its CONFIG):
+ * friendlyObjectNavpointStringsForState = { OnStandDefend: ctf_flag_defend, OnStandDeliver:
+ * ctf_flag_deliver, Resetting and Returning: ctf_flag_return, Contested and ContestedRefilling:
+ * ctf_flag_contested }; hostileObjectNavpointStringsForState = { OnStandDefend: ctf_flag_capture,
+ * Contested, ContestedRefilling: ctf_flag_contested, Resetting, Returning: ctf_flag_return }. A
+ * state not in a table resets the text to the side's default (friendlyObjectNavpointDefaultText
+ * ctf_flag_defend, hostileObjectNavpointDefaultText ctf_flag_capture). The words are the string
+ * tables' (`libtool text`, CONFIRMED): DEFEND 08b682c3, DELIVER 51354af2, RETURN e872f673,
+ * CONTESTED 2bc58b8b, CAPTURE 5a4b295a. A flag on its stand is OnStandDeliver while its own team
+ * holds the enemy flag (`owningTeamHasEnemyFlag`), else OnStandDefend. A flag on the ground is
+ * Resetting or Returning (RETURN either way); the Contested states (an enemy in its return radius)
+ * are not read from the film, so a dropped flag shows RETURN.
+ */
+export type FlagNavState = 'home' | 'dropped' | 'carried'
+
+export const FLAG_LABEL_TEXT = { defend: 'DEFEND', deliver: 'DELIVER', ret: 'RETURN', capture: 'CAPTURE' } as const
+
+/**
+ * flagLabelFor: the word over a flag's waypoint for the viewpoint: `own` its ownership,
+ * `ownTeamHasEnemyFlag` whether the flag's team carries the other flag now. A neutral viewpoint (no
+ * side) shows none; a carried flag (InHand, in no table) shows the side's default.
+ */
+export function flagLabelFor(state: FlagNavState, own: ObjectiveOwnership, ownTeamHasEnemyFlag: boolean): string {
+  if (own === 'neutral') return ''
+  const friendly = own === 'friendly'
+  if (state === 'dropped') return FLAG_LABEL_TEXT.ret
+  if (state === 'home' && friendly && ownTeamHasEnemyFlag) return FLAG_LABEL_TEXT.deliver
+  return friendly ? FLAG_LABEL_TEXT.defend : FLAG_LABEL_TEXT.capture
+}
+
+/**
+ * THE RETURN GAUGE (CONFIRMED, d5752b8c's FlagReturnTimerMonitorThread): while the flag is
+ * Resetting or Returning, flagReturnTimer += flagReturnTimerRate x dt; the waypoint's center bar
+ * shows max(timer / flagResetSeconds, 0) (`SetObjectNavpointCenterBarProgress`), a share that grows;
+ * the drawn meter is the remaining share (`flagReturnRemaining`), and the flag resets when timer >= flagResetSeconds. The rate is CalculateReturnRateHarmonic(n) =
+ * 1 + captureRateAcceleration x (1 + 1/2 + ... + 1/n), n the owning team's bipeds in the inner
+ * radius (captureRateAcceleration 1.0); a Contested flag refills backward at flagContestRefillRate
+ * 1.0. CONFIG flagResetSeconds is 15, which the mode's init args may override.
+ */
+export const FLAG_RESET_SECONDS = 15
+
+/**
+ * flagReturnFraction: the ring's fill at `frame` for a dropped flag: the film's own return gauge
+ * when it publishes one (schema 63, the game's harmonic rate included); without it, the rule with
+ * nobody returning (rate 1): the seconds since the span began over FLAG_RESET_SECONDS, clamped.
+ */
+export function flagReturnFraction(gauge: number | null, spanT0: number | null, frame: number, frameIntervalMs: number): number | null {
+  if (gauge !== null) return Math.min(Math.max(gauge, 0), 1)
+  if (spanT0 === null || !(frameIntervalMs > 0)) return null
+  const seconds = ((frame - spanT0) * frameIntervalMs) / 1000
+  return Math.min(Math.max(seconds / FLAG_RESET_SECONDS, 0), 1)
+}
+
+/**
+ * flagReturnRemaining: the share of the return still to run, which is what the dropped flag's
+ * border meter draws: FULL at the drop, draining to empty as the flag nears its return (the
+ * owner's real-game footage, 2026-12-10). The script's timer counts up (flagReturnFraction); the
+ * template's Radial Meter elements (727fd251, 47e1f701 in mp_control_area, shared with zones) carry
+ * only `fill` and `progress` and no direction or inverted field (`libtool navpoint
+ * mp_control_area`), so the flip is not in the data and is stated here. Zones keep their own fill.
+ */
+export function flagReturnRemaining(gauge: number | null, spanT0: number | null, frame: number, frameIntervalMs: number): number | null {
+  const progress = flagReturnFraction(gauge, spanT0, frame, frameIntervalMs)
+  return progress === null ? null : 1 - progress
+}

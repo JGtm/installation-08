@@ -11,7 +11,6 @@ import { catalogText } from '../i18n/catalogLabel'
 import type { ReplayKill } from '../model/killFeedLogic'
 import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER, type GrenadeMarker } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
-import { glyphFillUrl } from '../model/glyphFill'
 import { magsForWeapon } from '../model/scopeLogic'
 import { gameReticleScale, inkArgb, memoGameReticle, memoGameScope } from '../model/aimHud'
 import { paintReticleScreen } from '../model/reticleScreens'
@@ -26,14 +25,15 @@ import { ScoreBar3d, scoreBarSides, type ScoreBarSide } from './ScoreBar3d'
 import { scoreBarObjectivesAt, type ScoreBarObjective } from '../model/scoreBarObjectives'
 import { AMMO_SHADOW_INK, ensureHudColors, WEAPON_BODY_INK, WEAPON_FILL_INK, WEAPON_LINE_INK } from './hudColors'
 import { paintSlotBackdrops, servedSlotLayers } from './slotBackdropPaint'
+import { ensureHudWireMeshes, hudWiresCanvas } from './hudWiresPaint'
 import { ensureHudFonts, GAME_TEXT, gameTextCss, HUD_FONT_FAMILY } from './hudFonts'
 import { shieldFlash } from '../model/shieldHud'
 import { frameToMs, formatClock, msToFrames } from '@/lib/replay/replayLogic'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, MIRROR_STYLE, weaponFullIcon, weaponLineIcon, type FullWeaponIcon, type HudWeaponIcon } from '../model/weaponFullIcon'
-import { hudGlyphCrops, hudGlyphFile, slotGlyphFit, type GlyphCrop } from '../model/slotGlyphFit'
+import { hudGlyphCrops, hudGlyphFile, slotAltFit, slotGlyphFit, type GlyphCrop, type GlyphPlace } from '../model/slotGlyphFit'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
-import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex } from '../model/damageTypeGlyph'
+import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex, fetchWeapIconUrls, promptIconOf } from '../model/damageTypeGlyph'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import type { HeldWeapon } from '../scene3d/redReticle3d'
 import type { HudLevel } from '../model/hudLevel'
@@ -341,6 +341,29 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     return () => { if (retry) clearTimeout(retry) }
   }, [cornerShown, hudAlpha, sceneRef])
   useEffect(() => () => sceneRef?.current?.hudLight('corner', null, null, 0), [sceneRef])
+  // The visor wires (`hudWires.ts`, screen 7f222033 under the shield holder): static light painted
+  // once, laid over the HUD's whole box at the HUD Opacity while the player's own HUD shows.
+  const wiresPaint = useRef<() => void>(() => {})
+  useRepaintOnResize(hudRootRef, wiresPaint, cornerShown)
+  useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | null = null
+    let gone = false
+    wiresPaint.current = () => {
+      if (retry) { clearTimeout(retry); retry = null }
+      const el = hudRootRef.current
+      if (!cornerShown || !el || gone) { sceneRef?.current?.hudLight('wires', null, null, 0); return }
+      // Warped as the shield bar is (`hudWiresPaint`), over the HUD's box.
+      const box = el.getBoundingClientRect()
+      const canvas = hudWiresCanvas(box.width, box.height, window.devicePixelRatio || 1)
+      // Not served yet (a HUD set before format 9, or its meshes and bitmaps still loading): look again shortly.
+      if (!canvas) { sceneRef?.current?.hudLight('wires', null, null, 0); retry = setTimeout(() => wiresPaint.current(), 1000); return }
+      sceneRef?.current?.hudLight('wires', canvas, el, hudAlpha)
+    }
+    void ensureHudWireMeshes().then(() => wiresPaint.current())
+    wiresPaint.current()
+    return () => { gone = true; if (retry) clearTimeout(retry) }
+  }, [cornerShown, hudAlpha, sceneRef])
+  useEffect(() => () => sceneRef?.current?.hudLight('wires', null, null, 0), [sceneRef])
   // Repaint the damage-arc ring when the frame moves (the arcs derive from it). The canvas is
   // only mounted under the shield bar's condition, so the ref is null otherwise and this no-ops.
   const damageArcs = ath?.damageArcs ?? []
@@ -507,34 +530,33 @@ function GrenadeMarkers3d({ markers }: { markers: readonly GrenadeMarker[] }) {
   </span>
 }
 /**
- * A grenade or equipment glyph in its slot: its body (`glyphFill`, the inside of its outline) in the
- * ink at `HUD_CORNER.slotIconFill`, under the glyph, both in one box of `size` ems. Until the body
- * is built (or where it cannot be), the glyph draws alone.
+ * A grenade or equipment glyph in its slot, in one box of `size` ems: the slot's alt sprite (the
+ * grenades' solid silhouette, `slotAltFit`) under the line art, each placed by its own crop. A slot
+ * whose set names no alt sprite (equipment, or a set built before them) draws the glyph alone.
  */
 function SlotGlyph({ url, tinted, label, size }: { url: string; tinted?: boolean; label: string; size: readonly [number, number] }) {
-  const [fill, setFill] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    setFill(null)
-    if (tinted) void glyphFillUrl(url).then((found) => { if (live) setFill(found) })
-    return () => { live = false }
-  }, [url, tinted])
   // The game fits the glyph's whole atlas image (margins included) to the box (`slotGlyphFit`):
   // the served crop draws where it sits in that image; until the set's crops are known, it fills the box.
-  const [crop, setCrop] = useState<{ url: string; crop: GlyphCrop } | null>(null)
+  const [crop, setCrop] = useState<{ url: string; dir: string; crop: GlyphCrop } | null>(null)
   useEffect(() => {
     let live = true
     const at = hudGlyphFile(url)
-    if (at) void hudGlyphCrops(at.dir).then((m) => { const c = m.get(at.file); if (live && c) setCrop({ url, crop: c }) })
+    if (at) void hudGlyphCrops(at.dir).then((m) => { const c = m.get(at.file); if (live && c) setCrop({ url, dir: at.dir, crop: c }) })
     return () => { live = false }
   }, [url])
-  const place = crop && crop.url === url ? slotGlyphFit(crop.crop, size) : null
-  const layer: CSSProperties = place
-    ? { position: 'absolute', left: `${size[0] / 2 + place.dx - place.w / 2}em`, top: `${size[1] / 2 + place.dy - place.h / 2}em`, width: `${place.w}em`, height: `${place.h}em` }
+  const known = crop && crop.url === url ? crop : null
+  const place = known ? slotGlyphFit(known.crop, size) : null
+  const alt = known ? slotAltFit(known.dir, known.crop, size) : null
+  const layerAt = (p: GlyphPlace | null): CSSProperties => p
+    ? { position: 'absolute', left: `${size[0] / 2 + p.dx - p.w / 2}em`, top: `${size[1] / 2 + p.dy - p.h / 2}em`, width: `${p.w}em`, height: `${p.h}em` }
     : { position: 'absolute', inset: 0 }
+  // The silhouette quad (#d6043e15) draws in the slot's ink times its `prop_tint_color` 0.639 grey
+  // at opacity 0.4 (`HUD_CORNER.slotAlt`). The tint multiplies the packed 8-bit color, which the
+  // screen shows as is (`cuiInk`), so CSS `brightness()` on the ink is that product, the way the
+  // grenade markers apply their 0.631 tint above.
   return <span style={{ position: 'relative', display: 'inline-block', flex: 'none', ...em(size) }}>
-    {fill && <WeaponIcon imageUrl={fill} tinted label="" width="100%" height="100%" style={{ ...layer, opacity: HUD_CORNER.slotIconFill }} />}
-    <WeaponIcon imageUrl={url} tinted={tinted} label={label} width="100%" height="100%" style={layer} />
+    {alt && <WeaponIcon imageUrl={alt.url} tinted label="" width="100%" height="100%" style={{ ...layerAt(alt.place), opacity: HUD_CORNER.slotAlt.opacity, filter: `brightness(${HUD_CORNER.slotAlt.tint})` }} />}
+    <WeaponIcon imageUrl={url} tinted={tinted} label={label} width="100%" height="100%" style={layerAt(place)} />
   </span>
 }
 
@@ -577,13 +599,16 @@ const PICKUP_PROMPT = PICKUP_PROMPT_LAYOUT
  * icon set's own per-weapon `damage_type` (damageTypeGlyph.ts).
  */
 function PickupPrompt3d({ prompt, verb }: { prompt: NonNullable<ReturnType<typeof readHud>>['prompt'] & object; verb: string }) {
-  const icon = prompt.label.img ? weaponLineIcon(prompt.label.img) : null
   const [byIndex, setByIndex] = useState<ReadonlyMap<number, number>>(() => new Map())
-  useEffect(() => { fetchDamageTypeIndex().then(setByIndex) }, [])
-  const damageType = damageTypeForIconUrl(prompt.label.img, byIndex)
+  const [byWeap, setByWeap] = useState<ReadonlyMap<string, string>>(() => new Map())
+  useEffect(() => { fetchDamageTypeIndex().then(setByIndex); fetchWeapIconUrls().then(setByWeap) }, [])
+  // The label's icon, or (the CTF flag, unlabeled) its weap tag's own icon from the built set.
+  const art = promptIconOf(prompt.label, prompt.weaponId, byWeap)
+  const icon = art ? weaponLineIcon(art.img) : null
+  const damageType = damageTypeForIconUrl(art?.img, byIndex)
   const damageColor = damageType === null ? null : DAMAGE_TYPE_COLOR[damageType]
   return <div data-hud-pickup={prompt.weaponId} style={{ position: 'absolute', left: '50%', top: `${PICKUP_PROMPT.top * 100}%`, transform: 'translate(-50%, -50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35em', lineHeight: 1, whiteSpace: 'nowrap' }}>
-    {icon && <HudWeaponArt icon={icon} tinted={prompt.label.tinted} label={prompt.name} size={PICKUP_PROMPT.iconEm} style={{ color: tokenCssVar('replay-hud-weapon'), opacity: 0.85 }} />}
+    {icon && <HudWeaponArt icon={icon} tinted={art?.tinted} label={prompt.name} size={PICKUP_PROMPT.iconEm} style={{ color: tokenCssVar(prompt.kind === 'flag' ? 'team-enemy' : 'replay-hud-weapon'), opacity: 0.85 }} />}
     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45em', fontSize: `${PICKUP_PROMPT.em}em`, letterSpacing: `${PICKUP_PROMPT.trackingEm}em`, textTransform: 'uppercase', fontWeight: 600 }}>
       <svg viewBox="0 0 24 24" aria-hidden="true" style={{ width: '1.6em', height: '1.6em', overflow: 'visible' }}>
         <circle cx="12" cy="12" r="11" fill="none" stroke={PICKUP_PROMPT.tint} strokeWidth="1.5" opacity="0.9" />

@@ -60,6 +60,10 @@ deny GET /api/matches/{id}/ambience.ogg
 deny GET /static/ranks/halo_infinite/{file}
 # only ui/RingBackdrop.tsx:16, the app's home screen
 deny GET /api/backdrop/home
+# only the library screens (screens/MatchSelectScreen.tsx, MatchStoragePanel.tsx, through lib/api/saved.ts)
+deny GET /api/saved
+deny PUT /api/saved/{id}
+deny DELETE /api/saved/{id}
 
 # The app's own screens and services: the host has its own.
 deny GET /api/auth/state

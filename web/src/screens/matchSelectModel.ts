@@ -7,12 +7,14 @@
  * the hooks (`useAuthState`, `useRemoteMatches`, `useMatchFetchQueue`), whose data flow is
  * unchanged by the redesign.
  */
+import type { SavedMatch, SavedSummary } from '../lib/api/saved'
 import type { MatchSummary, RemoteMatch, RemoteScore } from '../lib/api/standalone'
 import { fetchFailureText } from './matchNotFetchedModel'
 import type { FetchRowPhase } from './useMatchFetchQueue'
 
-/** The tabs above the list: every row, or the stored matches only. */
-export const MATCH_TABS = ['All', 'Stored'] as const
+/** The tabs above the list: every row, the stored matches only (shown as Downloaded), or the
+ *  saved (starred) ones (shown as Favorites). */
+export const MATCH_TABS = ['All', 'Downloaded', 'Favorites'] as const
 export type MatchTab = (typeof MATCH_TABS)[number]
 
 /** One row of the one list: a stored match, or a recent match not stored yet. */
@@ -49,14 +51,84 @@ export function mergeMatchRows(
   return rows.sort((a, b) => playTimeOf(b).localeCompare(playTimeOf(a)))
 }
 
-/** The tabs the page shows (the same two signed in or out). */
+/** The tabs the page shows (the same three signed in or out). */
 export function visibleTabs(): MatchTab[] {
   return [...MATCH_TABS]
 }
 
-/** Filters the one list by a tab. */
-export function filterByTab(rows: MatchRow[], tab: MatchTab): MatchRow[] {
-  return tab === 'Stored' ? rows.filter((r) => r.kind === 'stored') : rows
+/** Filters the one list by a tab. The Favorites tab lists `saved` (newest saved first), each as
+ *  its row in `rows` when the list holds it, else as a not-stored row built from its saved
+ *  summary (a saved match off the online history page and not stored yet). */
+export function filterByTab(rows: MatchRow[], tab: MatchTab, saved: SavedMatch[] = []): MatchRow[] {
+  if (tab === 'Downloaded') return rows.filter((r) => r.kind === 'stored')
+  if (tab === 'Favorites') return savedRows(rows, saved)
+  return rows
+}
+
+/** The Favorites tab's rows: `saved` in its order (newest saved first), each matched to its row. */
+export function savedRows(rows: MatchRow[], saved: SavedMatch[]): MatchRow[] {
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const sorted = [...saved].sort((a, b) => b.savedAt.localeCompare(a.savedAt))
+  return sorted.map((s) => byId.get(s.matchId) ?? { kind: 'remote', id: s.matchId, match: remoteOfSaved(s) })
+}
+
+/** A saved entry as a not-stored row's match. */
+export function remoteOfSaved(s: SavedMatch): RemoteMatch {
+  return {
+    id: s.matchId,
+    map: s.map ?? '',
+    mode: s.mode ?? s.modeName ?? '',
+    time: s.time ?? '',
+    mapImageUrl: s.mapImageUrl,
+    mapAssetId: s.mapAssetId,
+    modeName: s.modeName,
+    modeCategory: s.modeCategory,
+  }
+}
+
+/** The set of saved match ids. */
+export function savedIdSet(saved: SavedMatch[]): Set<string> {
+  return new Set(saved.map((s) => s.matchId))
+}
+
+/** The summary a save sends for a row: what the Saved tab needs to list it later without the
+ *  online history (map, mode, play time, map image, score and result when known). */
+export function savedSummaryOf(row: MatchRow, remoteScore?: RemoteScore): SavedSummary {
+  if (row.kind === 'stored') {
+    const m = row.match
+    const aside = storedAside(m)
+    return {
+      map: m.mapName || m.mapModule || undefined,
+      mode: m.modeName,
+      modeName: m.modeName,
+      modeCategory: m.modeCategory,
+      time: m.startTime ?? m.importedAt,
+      mapImageUrl: m.mapImageUrl,
+      mapAssetId: m.mapAssetId,
+      score: aside?.score,
+      result: aside?.result || undefined,
+    }
+  }
+  const m = row.match
+  const aside = remoteScore ? remoteAside(remoteScore) : null
+  return {
+    map: m.map || undefined,
+    mode: m.mode || undefined,
+    modeName: m.modeName,
+    modeCategory: m.modeCategory,
+    time: m.time || undefined,
+    mapImageUrl: m.mapImageUrl,
+    mapAssetId: m.mapAssetId,
+    score: aside?.score,
+    result: aside?.result || undefined,
+  }
+}
+
+/** The saved list after a star toggle on `id`: unsaved when it was saved, else saved now with
+ *  `summary` (first, as the newest saved). The server's answer replaces it once it arrives. */
+export function toggleSavedList(saved: SavedMatch[], id: string, summary: SavedSummary, now: Date): SavedMatch[] {
+  if (saved.some((s) => s.matchId === id)) return saved.filter((s) => s.matchId !== id)
+  return [{ ...summary, matchId: id, savedAt: now.toISOString() }, ...saved]
 }
 
 /** The tab Left/Right moves to from `tab` (clamped, no wrap). */

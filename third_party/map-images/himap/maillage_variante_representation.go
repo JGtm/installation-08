@@ -195,10 +195,14 @@ func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx 
 			ref := refModele{id: id, groupe: groupe}
 			var variante VarianteModele // LOCAL-CHANGE (infinite-theater-3d)
 			repli := false              // LOCAL-CHANGE (onyx, fix/default-variant)
+			var machine []byte          // LOCAL-CHANGE (infinite-theater-3d): props_position.go
 			if groupe != GroupeRtgo && groupe != GroupeMode {
 				objet, err := idx.Extract(id)
 				if err != nil {
 					continue
+				}
+				if groupe == GroupeMachine {
+					machine = objet
 				}
 				ref, ok = modeleDuHlmt(ctx, idx, objet)
 				if !ok {
@@ -235,6 +239,12 @@ func modelesDesRepresentations(ctx context.Context, objets []mapvar.Object, idx 
 				// LOCAL-CHANGE (infinite-theater-3d): placed by the type's own pivot, the `mode`
 				// permutation of the same representation, of the `rtgo`'s size (origine_forge.go).
 				mv.origine = origineDuRtgo(a, mv.maillages, modesDuFood(ctx, idx, tag, assets, uint32(nom)))
+			}
+			// LOCAL-CHANGE (infinite-theater-3d): a device machine posed by its position.
+			if machine != nil && ref.groupe == GroupeMode {
+				if _, kit := sortesProps[id]; !kit {
+					mv.anime = modeleDispositifDe(ctx, idx, id, machine, ref.id, a, mv.maillages)
+				}
 			}
 			out.modeles[cleRepresentation{ty, nom}] = mv
 		}

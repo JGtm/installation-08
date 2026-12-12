@@ -284,8 +284,13 @@ Routes (all under `/api` unless noted; state-changing routes accept loopback ori
   `suicide` for their own weapon, `explosive`), and a credited kill whose fatal damage came from the
   world is a knock-off, typed `environment` with its victim's death. The viewer's event finder (the
   picker beside the speed buttons, `web/src/screens/eventFinder.ts`) marks a chosen kind or type on
-  the scrub bar, steps through it with `[` and `]`, and with Frame on puts the orbit camera (key 4)
-  on each event's `pos`: it turns around that point and stays in front of walls, decor and glass. And
+  the scrub bar and steps through it with `[` and `]` (a step only seeks, 2 s before the event). With
+  the transport's Event follow checkbox checked (the default, a persisted preference), a mark's click
+  puts the orbit camera (key 4) on the event: it rides the event's film object (a grenade or
+  projectile's flight, a kill's victim, a pickup's player, `objectOf`), else turns around its `pos`,
+  and stays in front of walls, decor and glass; unchecked, the click only seeks. A "Following" chip
+  names what the camera follows, with "Back to my view" to the camera mode and player from before
+  (`useEventFollow`). A tool's `frameLedgerEvent` always frames, whatever the checkbox says. And
   every event carries a `type` (lowercase grenade type, pickup family, medal, objective stat, vehicle family)
   and a `pos` (`x`, `y`, `z` in document units, Halo axes, z up; `from` is `event`, `event-xy` or `track`,
   the subject's track point at `pos.frame`). Filters: `kind` and `type` (comma lists, a type also matches
@@ -383,12 +388,41 @@ no viewer error. With no stored match it only warns; `-SkipLoadCheck` skips it. 
 with `node scripts/release-check.mjs --exe <exe> [--match <id>] [--data <dir>]` from `web\`.
 
 With `-Installer` the script also compiles a Windows installer (Inno Setup 6) from
-`tools\installer.iss` and writes `dist\installation-08-<version>-setup.exe`. The installer
-is per-user (no administrator prompt) and installs the release folder to
-`%LOCALAPPDATA%\Programs\Installation 08`: it shows the license, offers a Start menu
-shortcut (always) and a desktop shortcut (optional, off by default), and asks whether to launch
-the program at the end. Uninstalling removes the installed files only; the data folder
-(`%LOCALAPPDATA%\infinite-theater-3d`) is never touched. The script finds `ISCC.exe` on `PATH`
+`tools\installer.iss` and writes `dist\<exe base name>-setup.exe` — for the default build
+that is `hindsight-setup.exe`, a fixed name, so the release's
+`releases/latest/download/hindsight-setup.exe` link serves every version. The script passes
+the build's identity to the installer as defines: `-AppId` (the installer's identity, a
+GUID without braces; default the default build's), the displayed name (the `-Title` when
+given, else Hindsight), the exe's file name, the output's base name, and the variant
+suffix (`-<id>` for a variant build). A variant build's installer takes its own `-AppId`,
+so it installs, updates and uninstalls beside the default build, each keeping its own
+Installed-apps entry (`cmd\infinite-theater-3d\installed_app.go`).
+
+The installer is per-user only (no administrator prompt, no elevation choice: an all-users
+install into Program Files would break the self-update) and installs the release folder to
+`%LOCALAPPDATA%\Programs\<name>`: it shows the license, offers a Start menu shortcut
+(always) and a desktop shortcut (optional, off by default), and asks whether to launch the
+program at the end. A running installed copy is closed through the Restart Manager on
+install and uninstall (`CloseApplications`). The default build's install also removes the
+old npx launcher's exe copies from `%LOCALAPPDATA%\infinite-theater-3d\bin`, and that
+folder when it ends up empty; a variant build leaves that folder alone.
+
+Uninstalling removes the installed files plus the named items of the app's per-user root
+`%LOCALAPPDATA%\infinite-theater-3d`. What goes depends on whether another build of the
+app is on the PC: every build keeps its logs in `data\logs<suffix>` (its own suffix), and
+every uninstall removes its own logs folder, so a logs folder that is not this build's
+names a build that is still installed. When another build is present nothing shared goes —
+the films, the sign-in and the app settings stay, since the other build still uses them —
+and this build removes only its own items (`data\logs<suffix>`, `data\server.lock<suffix>`,
+`data\server.addr<suffix>`, and its browser profile `webview2<suffix>\` unless the sign-in
+is kept); one message says the shared items stay. With no other build, a form asks two
+things first, both kept by default and both kept without asking by a silent uninstall:
+keep the downloaded films (`data\matches`) and keep the Xbox sign-in and app settings
+(`data\auth`, `webview2<suffix>\`, `window.json`). Every other child of `data\`,
+`webview2<suffix>\` and `window.json` when their keeping was declined, and `bin\` (default
+build only), go; `data\` and the root themselves are removed only while empty. Signing keys
+and other private files in the root are never touched, and a locked file never aborts the
+uninstall. The script finds `ISCC.exe` on `PATH`
 or in the usual Inno Setup 6 install locations and fails with a clear message when it is not
 there.
 

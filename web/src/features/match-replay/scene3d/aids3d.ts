@@ -51,3 +51,18 @@ export const AIDS3D_DEFAULT: Aids3d = {
   placementShapes: false,
   allNameTags: false,
 }
+
+/**
+ * resolveExportAids — the aids a running export draws (`framePainter` of `useReplayExport`),
+ * resolved from the viewer's stored aids, the clean-frame option and the camera script's own
+ * `aids` field. A clean export (a frame with no HUD, meant for cinema) draws no analysis aid at
+ * all whatever the stored toggles say, unless the script itself names aids in its `aids` field:
+ * the script's explicit choice wins, every aid it does not name staying off. A not-clean export
+ * draws the stored aids unchanged. The stored settings are never touched: this only resolves the
+ * value the scene is given during the export.
+ */
+export function resolveExportAids(stored: Aids3d, clean: boolean, scriptAids?: Partial<Aids3d> | null): Aids3d {
+  if (!clean) return stored
+  if (!scriptAids) return { ...AIDS3D_DEFAULT }
+  return { ...AIDS3D_DEFAULT, ...scriptAids }
+}

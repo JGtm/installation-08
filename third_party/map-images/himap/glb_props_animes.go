@@ -179,6 +179,11 @@ func extrasProp(ma *ModeleAnime, objet int, animations map[string]string, grenad
 	if grenadeRang != nil {
 		out["grenadeRank"] = *grenadeRang
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): a device posed by its position (props_position.go)
+	// carries its cooked position speed (positions per second).
+	if ma.Sorte == SortePosition && ma.VitessePosition > 0 {
+		out["positionSpeed"] = ma.VitessePosition
+	}
 	if m := ma.Marqueur; m != nil {
 		_, q, _ := trsGLTF(Noeud{Quat: m.Rotation, Scale: 1})
 		out["weaponMarker"] = map[string]any{

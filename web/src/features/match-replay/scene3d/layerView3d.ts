@@ -48,6 +48,23 @@ if (uLayerView > 0.5) {
 }
 `
 
+/**
+ * The same writes for a shader that declares no `normal` (three's basic shader: the unlit glows and
+ * signs): the normals view is left out. With `LAYER_VIEW_APPLY` there the fragment did not compile
+ * and the surface drew nothing (Streets' GAUSS billboard, FREE and the ramen panel, 2026-12-10).
+ */
+export const LAYER_VIEW_APPLY_UNLIT = /* glsl */ `
+if (uLayerView > 0.5) {
+  if (uLayerView < 1.5) gl_FragColor.rgb = diffuseColor.rgb;
+  else if (uLayerView > 2.5 && uLayerView < 3.5) gl_FragColor.rgb = vec3(0.0);
+}
+`
+
+/** layerViewApply: the writes for a fragment shader, by whether it declares `normal` (three's `normal_fragment_begin`). */
+export function layerViewApply(fragmentShader: string): string {
+  return fragmentShader.includes('#include <normal_fragment_begin>') ? LAYER_VIEW_APPLY : LAYER_VIEW_APPLY_UNLIT
+}
+
 declare global {
   interface Window {
     __it3dLayerView?: LayerView | null

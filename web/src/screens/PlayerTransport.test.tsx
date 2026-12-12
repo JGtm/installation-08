@@ -28,8 +28,8 @@ function baseProps(): Record<string, unknown> {
     onSetCameraMode: noop,
     events: [],
     onStepEvent: noop,
-    finderOn: false,
-    onToggleFinder: noop,
+    eventFollow: true,
+    onSetEventFollow: noop,
     sound,
     onTogglePlay: noop,
     onRestart: noop,
@@ -365,7 +365,7 @@ const stubTimeline = (overrides: Partial<TimelineMarks> = {}): TimelineMarks => 
 it('shows no marks controls without a timeline', () => {
   renderTransport()
   expect(screen.queryByRole('button', { name: 'Marks' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Finder' })).toBeNull()
+  expect(screen.queryByRole('checkbox', { name: 'Event follow' })).toBeNull()
 })
 
 it('the Marks menu lists the player kinds and the ledger kinds, each row carrying its glyph', () => {
@@ -412,13 +412,24 @@ it('a checked kind with several types offers a type select, and toggling a row c
   expect(toggleLedger).toHaveBeenCalledWith('detonation')
 })
 
-it('the Finder switch reports its state, calls onToggleFinder, and is disabled in 2D', () => {
-  const onToggleFinder = vi.fn()
-  const { utils } = renderTransport({ timeline: stubTimeline(), finderOn: true, onToggleFinder })
-  const finder = screen.getByRole('button', { name: 'Finder' })
-  expect(finder).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(finder)
-  expect(onToggleFinder).toHaveBeenCalledOnce()
+it('the Event follow checkbox reports its state, calls onSetEventFollow, and is disabled in 2D', () => {
+  const onSetEventFollow = vi.fn()
+  const { utils } = renderTransport({ timeline: stubTimeline(), eventFollow: true, onSetEventFollow })
+  const box = screen.getByRole('checkbox', { name: 'Event follow' })
+  expect(box).toBeChecked()
+  fireEvent.click(box)
+  expect(onSetEventFollow).toHaveBeenCalledWith(false)
+  expect(screen.queryByRole('button', { name: 'Finder' })).toBeNull()
   utils.rerender(<PlayerTransport {...({ ...baseProps(), timeline: stubTimeline(), view: 'top' } as any)} />)
-  expect(screen.getByRole('button', { name: 'Finder' })).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: 'Event follow' })).toBeDisabled()
+})
+
+it('the Following chip names what the camera follows, and its button goes back to the view before', () => {
+  const onBackToMyView = vi.fn()
+  const { utils } = renderTransport({ timeline: stubTimeline() })
+  expect(utils.container.querySelector('.bc-follow-chip')).toBeNull()
+  utils.rerender(<PlayerTransport {...({ ...baseProps(), timeline: stubTimeline(), following: 'plasma grenade', onBackToMyView } as any)} />)
+  expect(utils.container.querySelector('.bc-follow-chip')?.textContent).toContain('Following: plasma grenade')
+  fireEvent.click(screen.getByRole('button', { name: 'Back to my view' }))
+  expect(onBackToMyView).toHaveBeenCalledOnce()
 })

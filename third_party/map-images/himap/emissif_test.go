@@ -225,6 +225,15 @@ func TestBordureEnseigne(t *testing.T) {
 	if b == nil || *b != want {
 		t.Fatalf("border: %+v", b)
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): enable_stereoscopic (+148) off, so the picture goes out as
+	// its RGB; on, its alpha is read and the RGB-only write does not apply.
+	if !e.ImageRGB {
+		t.Fatal("stereoscopic off: want ImageRGB")
+	}
+	stereo := postprocessLu{textures: pp.textures, constantes: constantesAvec(176, map[int]float32{32: 1, 44: 1000, 48: 1, enseigneOctetStereo: 1})}
+	if o := bordureEnseigne(shaderEnseigneHolo, emissifParNoms(params, stereo), params, stereo); o == nil || o.ImageRGB {
+		t.Fatalf("stereoscopic on: %+v", o)
+	}
 	// Another shader of the same form: unclamped, no border.
 	if o := bordureEnseigne(0x67a9c589, emissifParNoms(params, pp), params, pp); o == nil || o.Force != 3000 || o.Bordure != nil {
 		t.Fatalf("other shader: %+v", o)
@@ -264,6 +273,25 @@ func TestEcritGLBEmissifBordure(t *testing.T) {
 	e.appliqueImages(&g, Materiau{Emissif: &Emissif{Couleur: [3]float32{1, 1, 0}, Force: 5, Bordure: bord}}, false)
 	if _, ok := g.Extras["emissionBordure"]; ok {
 		t.Fatalf("unread border: %+v", g.Extras)
+	}
+}
+
+// TestEcritGLBEnseigneImageRGB (LOCAL-CHANGE (infinite-theater-3d)): an additive sign whose shader
+// never weighs its light by the picture's alpha (Emissif.ImageRGB) writes the picture's RGB as it is
+// (imageEmissionEcran); any other additive emitter keeps its alpha folded in (imageEmissionAlpha).
+func TestEcritGLBEnseigneImageRGB(t *testing.T) {
+	const pic = 0x96380e41
+	for _, c := range []struct {
+		rgb  bool
+		want roleImage
+	}{{true, imageEmissionEcran}, {false, imageEmissionAlpha}} {
+		img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+		e := ecrivainMateriaux{doc: &gltfDoc{}, bin: &tamponGLB{}, m: &MaillageMonde{TexturesCouches: map[uint32]Texture{pic: {Image: img, SRGB: true}}}}
+		g := gltfMaterial{Extras: map[string]any{}}
+		e.appliqueImages(&g, Materiau{Melange: MelangeAdditif, Emissif: &Emissif{Couleur: [3]float32{1, 0.64, 0.53}, Force: 5, Bitmap: pic, Image: true, ImageRGB: c.rgb}}, false)
+		if _, ok := e.couches.images[cleImage{pic, c.want}]; !ok || len(e.couches.images) != 1 {
+			t.Fatalf("ImageRGB %v: images %+v, want role %d", c.rgb, e.couches.images, c.want)
+		}
 	}
 }
 

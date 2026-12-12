@@ -6,7 +6,9 @@ import { cameraInput, type ShotEffect } from './gameShotEffects3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
 import { indexReads } from './indexField3d'
 import { type LevelLensFlareData, LevelLensFlares3d, parseLevelLensFlares, particleCastOccluded } from './levelLensFlares3d'
-import { EffectFiles, meshAxisRule, ParticlePools, type Pool } from './particleDraw3d'
+import { EffectFiles, meshAxisRule, modeOf, ParticlePools, type Pool } from './particleDraw3d'
+import { billHalfOf, effectDebugArmed, effectDebugTarget, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { haloOf, materialFacts, meshFacts, particleRows, r4, type LevelDrawPath } from './levelEffectDebug3d'
 import { prt3GpuCount, prt3GpuOff, prt3GpuReasons } from './prt3Gpu3d'
 import { Prt3GpuPools, type Prt3GpuPool } from './prt3GpuPool3d'
 import { GeneratorPools, genSeed } from './particleGenerators3d'
@@ -16,8 +18,10 @@ import type { MotionTrigger } from './mapMotion3d'
 import { lightAge, lightAt, lightSeed } from './shotLights3d'
 import { toThree } from './tracks3d'
 import { Trails } from './trailGenerators3d'
-import type { ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
-import { padIncomingEffectAt } from './forgeProps3d'
+import type { ReplayFlagCarryReady, ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
+import { flagSpanAt, homeAnchorOf } from '../layers/flagCarriesLayer'
+import { flagBannerInk } from './flagBanner3d'
+import { padIncomingEffectAt, type DeviceTargetSpan } from './forgeProps3d'
 import type { PadSpot } from './pickups3d'
 import {
   FN_CONSTANT,
@@ -52,7 +56,120 @@ interface EffectFrame { origin: Vec; x: Vec; y: Vec; z: Vec }
  * flags: the scenario placement's flags (absent when 0; PLACEMENT_NOT_AUTOMATIC). frame: a Forge
  * object attachment's frame (`parseForgeObjectEffects`), used instead of position and orientation.
  */
-interface Placement { effect: string; position: Vec; orientation: Vec; flags?: number; frame?: EffectFrame; colorOverrides?: ObjectColorOverrides; mpType?: number; pad?: ReplayWeaponPadReady }
+interface Placement {
+  effect: string; position: Vec; orientation: Vec; flags?: number; frame?: EffectFrame; colorOverrides?: ObjectColorOverrides; mpType?: number; pad?: ReplayWeaponPadReady
+  /** A function-gated Forge attachment's gate function and its object's labels (ForgeObjectEffect Gate, Labels). */
+  gate?: string
+  labels?: string[]
+  /** The flag whose home state turns this gated placement on (`flagSpawnGates`). */
+  flag?: ReplayFlagCarryReady
+  /** A gated Forge attachment's object (its mvar index, ForgeObjectEffect Object). */
+  object?: number
+  /**
+   * A Forge attachment's marker frames (ForgeObjectEffect MarkerFrames): every instance of each model
+   * marker a system of its effect names as its own location, by marker id (`systemFrames`).
+   */
+  markerFrames?: Record<string, EffectFrame[]>
+}
+
+/**
+ * systemFrames: the frames a placement's system with location `location` plays at. A system that
+ * names a marker the placement carries (`markerFrames`, the exporter's frames of every instance of
+ * it on the object's model) plays at each instance, as a weapon's idle system plays at every
+ * instance of its marker (`weaponIdleEffects3d`); the Flag Spawn's 8e0fadad system 1 at e5627476.
+ * Null for a system at `replace`, at no location, or at a marker the model lacks: it plays at the
+ * placement's own frame, as before.
+ */
+export function systemFrames(p: Pick<Placement, 'markerFrames'>, location: string | undefined): EffectFrame[] | null {
+  const fs = location ? p.markerFrames?.[location] : undefined
+  return fs && fs.length > 0 ? fs : null
+}
+
+/**
+ * systemPlayCount: the most frames system `location` plays at on any of `placements` (`systemFrames`;
+ * 1 at the placement's own frame), so a pool sized per placement holds each instance's play.
+ */
+export function systemPlayCount(placements: readonly Pick<Placement, 'markerFrames'>[], location: string | undefined): number {
+  let n = 1
+  for (const p of placements) n = Math.max(n, systemFrames(p, location)?.length ?? 1)
+  return n
+}
+
+/** parseMarkerFrames reads a placement's `markerFrames`; malformed frames are left out, undefined when none is left. */
+function parseMarkerFrames(raw: unknown): Record<string, EffectFrame[]> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const vec = (x: unknown): x is Vec => Array.isArray(x) && x.length === 3 && x.every(n => typeof n === 'number' && Number.isFinite(n))
+  let out: Record<string, EffectFrame[]> | undefined
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(v)) continue
+    const fs = v.flatMap((f: Partial<EffectFrame> | null) => (f && vec(f.origin) && vec(f.x) && vec(f.y) && vec(f.z) ? [{ origin: f.origin, x: f.x, y: f.y, z: f.z }] : []))
+    if (fs.length > 0) (out ??= {})[k] = fs
+  }
+  return out
+}
+
+/**
+ * FLAG_SPAWN_LABEL: the mode label `flag_spawn` (mapvar.LabelHash, 590852e1), the object the CTF
+ * parcel spawns its team's flag on. The flag parcel (`hsc*` d5752b8c) sets that object's device
+ * position to 0 when the flag spawns on it and to 1 when a player takes the flag from it
+ * (Device_SetPosition, CONFIRMED in its bytecode: functions 0x7609 and 0x7c7c). The Flag Spawn
+ * (`mach` f075ae6a) carries one attachment, the effect 8e0fadad at marker b26cbdd4, gated by its
+ * function bd8059b5 (CONFIRMED, `libtool tag f075ae6a`). INFERRED from the game footage: the
+ * effect is on while the flag is home, off while it is away.
+ */
+export const FLAG_SPAWN_LABEL = '590852e1'
+
+/**
+ * flagSpawnGates keeps the gated placements a match state drives and drops the rest (they stay off,
+ * as before they were exported): a gated placement on a `flag_spawn` object (FLAG_SPAWN_LABEL)
+ * takes the flag whose home (`homeAnchorOf`) is nearest its origin in the plane; one with no flag
+ * that came home is dropped. Ungated placements pass unchanged.
+ */
+export function flagSpawnGates(placements: readonly Placement[], carries: readonly ReplayFlagCarryReady[]): Placement[] {
+  const homes = carries.flatMap((c) => { const h = homeAnchorOf(c); return h ? [{ c, h }] : [] })
+  const out: Placement[] = []
+  for (const p of placements) {
+    if (!p.gate) { out.push(p); continue }
+    if (!p.labels?.includes(FLAG_SPAWN_LABEL) || homes.length === 0) continue
+    let best = homes[0]
+    let bestD = Infinity
+    for (const home of homes) {
+      const d = Math.hypot(home.h.x - p.position[0], home.h.y - p.position[1])
+      if (d < bestD) { bestD = d; best = home }
+    }
+    out.push({ ...p, flag: best.c })
+  }
+  return out
+}
+
+/**
+ * flagSpawnTargets: the device position targets of each `flag_spawn` object (by its mvar index)
+ * that `flagSpawnGates` paired with a flag: 0 while the flag is home, 1 while it is away (the flag
+ * parcel's Device_SetPosition, FLAG_SPAWN_LABEL), one span per span of the flag. The stand's
+ * device prop (forgeProps3d `bindDeviceTargets`) is posed from them.
+ */
+export function flagSpawnTargets(placements: readonly Placement[]): Map<number, DeviceTargetSpan[]> {
+  const out = new Map<number, DeviceTargetSpan[]>()
+  for (const p of placements) {
+    if (!p.flag || p.object === undefined || !p.labels?.includes(FLAG_SPAWN_LABEL) || out.has(p.object)) continue
+    out.set(p.object, p.flag.spans.map((sp) => ({ t0: sp.t0, t1: sp.t1, target: sp.state === 'home' ? 0 : 1 })))
+  }
+  return out
+}
+
+/**
+ * flagHomeSince: the frame the placement's flag came home and sits there at `frame` (its `home`
+ * span's first frame), null while it is away or the film says nothing.
+ */
+/** gatedFlagEffectPlays: off until the state the flag spawn's gate function reads is decoded. */
+export function gatedFlagEffectPlays(): boolean {
+  return false
+}
+
+export function flagHomeSince(flag: ReplayFlagCarryReady, frame: number): number | null {
+  const now = flagSpanAt(flag, frame)
+  return now && now.state === 'home' ? now.t0 : null
+}
 
 /**
  * The weapon pad's incoming effects (`forge_object_effects.json` padIncoming, internal/weapons
@@ -172,14 +289,22 @@ export function parseForgeObjectEffects(raw: unknown, withFx = true): LevelEffec
   const v = raw as { effects?: unknown; placements?: unknown; loops?: unknown; padIncoming?: unknown }
   if (!Array.isArray(v.placements)) return null
   const vec = (x: unknown): x is Vec => Array.isArray(x) && x.length === 3 && x.every(n => typeof n === 'number' && Number.isFinite(n))
-  const frames = v.placements.flatMap((p: { effect?: unknown; frame?: Partial<EffectFrame>; colorOverrides?: unknown; mpType?: unknown }) => {
+  const frames = v.placements.flatMap((p: { effect?: unknown; frame?: Partial<EffectFrame>; colorOverrides?: unknown; mpType?: unknown; gate?: unknown; labels?: unknown; object?: unknown; markerFrames?: unknown }) => {
     const f = p?.frame
     if (typeof p?.effect !== 'string' || !f || !vec(f.origin) || !vec(f.x) || !vec(f.y) || !vec(f.z)) return []
     const mpType = typeof p.mpType === 'number' ? p.mpType : undefined
     if (!withFx && mpType === MP_TYPE_FX) return []
     const frame: EffectFrame = { origin: f.origin, x: f.x, y: f.y, z: f.z }
     const colorOverrides = parseColorOverrides(p.colorOverrides)
-    return [{ effect: p.effect, position: frame.origin, orientation: [0, 0, 0] as Vec, frame, ...(colorOverrides ? { colorOverrides } : {}), ...(mpType !== undefined ? { mpType } : {}) }]
+    const gate = typeof p.gate === 'string' && p.gate ? p.gate : undefined
+    const labels = Array.isArray(p.labels) ? p.labels.filter((l): l is string => typeof l === 'string') : undefined
+    const markerFrames = parseMarkerFrames(p.markerFrames)
+    return [{
+      ...(markerFrames ? { markerFrames } : {}),
+      effect: p.effect, position: frame.origin, orientation: [0, 0, 0] as Vec, frame,
+      ...(colorOverrides ? { colorOverrides } : {}), ...(mpType !== undefined ? { mpType } : {}),
+      ...(gate ? { gate, ...(labels ? { labels } : {}), ...(typeof p.object === 'number' ? { object: p.object } : {}) } : {}),
+    }]
   })
   const index = parseLevelEffects({ effects: v.effects, placements: frames })
   if (!index) return null
@@ -671,11 +796,19 @@ export class LevelEffects3dLayer implements ActionLayer3d {
   private readonly clocks = new Map<number, EventClock>()
   /** Per drawn pool, the radius that holds its system's particles (`systemReach`), measured once. */
   private readonly reach = new WeakMap<Pool | Prt3GpuPool, number>()
+  /** Per placement's marker frames (`systemFrames`), their matrices in the root's space (`frameAnchor`), built once. */
+  private readonly markerAnchors = new WeakMap<EffectFrame[], THREE.Matrix4[]>()
+  private readonly markerWorld = new THREE.Matrix4()
+  private readonly markerAt = new THREE.Vector3()
+  private readonly markerToFrame: number[] = []
   /** Per system, its emitter's turn against its location (`emitterTurn`), read once. */
   private readonly turns = new WeakMap<IdleSystem, EmitterTurn | null>()
   /** Per effect id, its CPU cost row (`costOf`). */
   private readonly costs = new Map<string, CostRow>()
   readonly stats: LevelEffectsStats = { culling: false, placements: 0, placementsSimulated: 0, placementsCulled: 0, systemsSimulated: 0, systemsCulled: 0, particles: 0 }
+  /** The effect instrument's rows of this frame (`__it3dEffectDebug`, levelEffectDebug3d): only for the effect it names, only while armed. */
+  private readonly debugRows: EffectDebugSystem[] = []
+  private readonly unregisterDebug: () => void
   // The frame's scratch objects: nothing is allocated per frame or per placement.
   private readonly inverse = new THREE.Matrix4()
   private readonly anchor = new THREE.Matrix4()
@@ -737,9 +870,21 @@ export class LevelEffects3dLayer implements ActionLayer3d {
    */
   /** The match's weapon pads, for the Forge index's pad incoming effects (`padIncomingPlacements`). */
   private readonly pads: PadIncomingSource | null
+  /** The sidecar this layer reads (the constructor's `source`). */
+  private readonly source: 'level' | 'forge-objects'
+
+  /**
+   * deviceTargets: the Flag Spawns' device targets (`flagSpawnTargets`) once the Forge objects'
+   * effects are read; null before, and for the scenario's level effects.
+   */
+  deviceTargets(): ReadonlyMap<number, readonly DeviceTargetSpan[]> | null {
+    if (!this.index || this.source !== 'forge-objects') return null
+    return flagSpawnTargets(flagSpawnGates(this.index.placements.filter((p) => p.gate), this.ctx.doc.flagCarries ?? []))
+  }
 
   constructor(ctx: ActionContext, source: 'level' | 'forge-objects' = 'level', pads: PadIncomingSource | null = null) {
     this.ctx = ctx
+    this.source = source
     this.pads = pads
     const forge = source === 'forge-objects'
     this.alwaysOn = forge
@@ -750,6 +895,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     this.enabled = this.built
     // The console stats are the scenario layer's (`window.__it3dLevelEffects`).
     if (!forge && typeof window !== 'undefined') window.__it3dLevelEffects = this.stats
+    this.unregisterDebug = registerEffectDebug(() => this.debugRows)
     const prefix = forge ? 'forge-object-' : 'level-'
     // Empty holders: pools and generators are made at load (`prepareEffects`), not at a first play.
     this.pools = new ParticlePools(ctx.root, `${prefix}effect`, { sun: () => ctx.sunLight?.() ?? null, envAt: p => ctx.probeAt?.(p) ?? null }, true, meshAxisRule('level'))
@@ -769,7 +915,12 @@ export class LevelEffects3dLayer implements ActionLayer3d {
       const read = fetch(serverUrl(`${match[1]}/mesh/fx/${file}${match[2] ?? ''}`), { signal: this.abort.signal })
         .then(r => r.ok ? r.json() : null).then(v => {
           if (forge) {
-            this.index = parseForgeObjectEffects(v, this.fxBuilt)
+            // The gated attachments a match state drives take their flag here, as the index is read:
+            // the loading screen's first poses (`primeFirstFrame`) update the layer before
+            // `prepareEffects`, so pairing later left them unpaired (and never played).
+            const index = parseForgeObjectEffects(v, this.fxBuilt)
+            if (index) index.placements = flagSpawnGates(index.placements, this.ctx.doc?.flagCarries ?? [])
+            this.index = index
             return
           }
           if (this.noticedOnly) {
@@ -802,9 +953,16 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     if (!index || !files) return
     // The weapon pads' incoming effects join the placements here, at load, before any anchor is
     // measured, so their pools are made with the rest (shown only in their window, `update`).
-    if (index.padIncoming && this.pads && !this.anchors) {
+    // The loading screen's first poses may have updated the layer already (`primeFirstFrame`, before
+    // the warm-up calls this): the per-placement caches they measured are dropped so the new
+    // placements get theirs.
+    if (index.padIncoming && this.pads) {
       index.placements.push(...padIncomingPlacements(index.padIncoming, this.pads.spots, index.effects))
       index.padIncoming = undefined
+      this.anchors = null
+      this.toEmitter = null
+      this.triggers = null
+      this.clocks.clear()
     }
     const made: Promise<unknown>[] = []
     // Per effect, its placements and how many play once from a moving node (`triggerOf`). Unknown
@@ -816,9 +974,12 @@ export class LevelEffects3dLayer implements ActionLayer3d {
       // every system's play is a one-shot from its event's latest start.
       const scheduled = this.alwaysOn && sequentialEvents(index.loops?.[effect])
       for (const g of fx.generators ?? []) if (g.kind === 'particles' && g.camera !== 1) this.gens.prepare(g, files)
+      const atEffect = index.placements.filter((p) => p.effect === effect)
       fx.systems.forEach((s, j) => {
         if (!systemShown(s, false, false) || DROPPED_LEVEL_PARTICLES.has(s.particle)) return
         const id = `${effect}:${j}`
+        // A system at its own marker plays once per instance (`systemFrames`): its plays scale with them.
+        const per = systemPlayCount(atEffect, s.location)
         // The GPU path (prt3GpuPool3d, window.__it3dPrt3Gpu) for every play of an eligible system,
         // looping or one-shot (a scheduled event, a trigger): an eligible system has no CPU pool.
         // A system whose one-shot the port does not cover (its age-rate grid) still loops on the GPU,
@@ -826,7 +987,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         const once = scheduled || n.once > 0
         const eligible = prt3GpuCount(s, once)
         const loopOnly = !eligible && once && !scheduled && n.loop > 0 && !prt3GpuOff() && prt3GpuReasons(s, false).length === 0
-        const gpu = eligible || loopOnly ? this.gpu.prepare(id, s, j, files, eligible ? n.loop + n.once : n.loop, eligible && once) : null
+        const gpu = eligible || loopOnly ? this.gpu.prepare(id, s, j, files, (eligible ? n.loop + n.once : n.loop) * per, eligible && once) : null
         if (gpu && eligible) return
         made.push(Promise.resolve(s.render.model ? files.meshRead(s.render.model) : null).then(() => this.pools.poolOf(id, s, files)))
       })
@@ -887,7 +1048,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
       if (DROPPED_LEVEL_EFFECTS.has(p.effect)) return
       let n = out.get(p.effect)
       if (!n) out.set(p.effect, (n = { loop: 0, once: 0 }))
-      if (!triggered) { n.loop++; n.once++ } else if (triggered[i] && !p.pad) n.once++
+      if (!triggered) { n.loop++; n.once++ } else if (triggered[i] && !p.pad && !p.flag) n.once++
       else n.loop++
     })
     return out
@@ -929,6 +1090,51 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     return row
   }
 
+  /** poolMissing: why `poolOf` gave system `s` no pool (`ParticlePools.poolOf`'s three refusals). */
+  private poolMissing(s: IdleSystem, files: EffectFiles): string {
+    if (!modeOf(s)) return `unsupported program or billboard (shader ${s.render.shader}, program ${s.render.program ?? 'none'}, billboard ${s.emitter.billboard})`
+    if (s.render.model && !files.mesh(s.render.model)) return `mesh ${s.render.model} still loading`
+    return `textures its program needs are missing (${s.render.textures.map((t) => t.name).join(',')})`
+  }
+
+  /**
+   * noteDebug records system `j` of placement `i` for the effect instrument (`levelEffectDebug3d`):
+   * called only for the effect it names while armed. `frame` the frame drawn in (world), `from` the
+   * pool's first instance written this frame.
+   */
+  private noteDebug(i: number, effect: string, j: number, s: IdleSystem, path: LevelDrawPath, skipped: string | null, pool: Pool | null, gpu: Prt3GpuPool | null,
+    frame: THREE.Matrix4, camera: THREE.Vector3 | null, distance: number, fx: Parameters<typeof cameraInput>[0], from = 0): void {
+    const camIn = cameraInput(fx, distance, s)
+    const drawn = pool && skipped === null ? this.particles : []
+    const material = (pool?.mesh.material ?? gpu?.mesh.material ?? null) as THREE.ShaderMaterial | null
+    const row: EffectDebugSystem = material && material.uniforms
+      ? systemRow(effect, j, 'level', drawn, frame, camera, distance, camIn, pool?.ready ?? true, material)
+      : { effect, system: j, role: 'level', particles: 0, ready: false, distance, cameraInput: camIn, nearFade: null, farFade: null, alpha: null, uNearFar: [0, 0, 0, 0], cameraOffset: 0, softDepth: 1 }
+    if (pool && skipped === null) row.billHalf = billHalfOf(pool.bill, from, pool.n)
+    const o = this.anchors?.[i].elements
+    row.level = {
+      placement: i,
+      origin: o ? haloOf(o[12], o[13], o[14]) : [0, 0, 0],
+      particle: s.particle,
+      shader: s.render.shader,
+      program: s.render.program ?? null,
+      billboard: s.emitter.billboard,
+      model: s.render.model ?? null,
+      path,
+      skipped,
+      mode: pool?.mode ?? null,
+      centerOffset: pool ? pool.centerOffset : (gpu?.centerOffset ?? null),
+      rectHalf: pool ? pool.rectHalf : null,
+      ready: pool ? pool.ready : null,
+      material: material ? materialFacts(material) : null,
+      mesh: pool ? meshFacts(pool.mesh) : gpu ? meshFacts(gpu.mesh) : null,
+      gpuPlays: gpu ? gpu.n : null,
+      gpuCapacity: gpu ? gpu.capacity : null,
+      list: pool && skipped === null ? particleRows(drawn, pool.mesh.instanceMatrix.array, pool.bill.array, from) : [],
+    }
+    this.debugRows.push(row)
+  }
+
   /** setEnabled is the look flag's live hand into the layer (`Look3d.levelEffects`, read by `replayScene3d.setLook`). */
   setEnabled(enabled: boolean): void {
     // The Forge object effects are not the Map effects switch's: `ActionScene3d.setLevelEffectsEnabled`
@@ -959,12 +1165,14 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     // Switch off (at match open, or turned off mid-match on a built layer): only the noticed effects
     // draw (`NOTICED_LEVEL_EFFECTS`). Everything else drawn is hidden once; with no noticed effect
     // placed, no work at all, every frame.
+    this.debugRows.length = 0
     const noticedOnly = !this.enabled
     if (noticedOnly) {
       if (!this.hidden) { this.hide(); this.hidden = true }
       if (!this.hasNoticed) return
     } else this.hidden = false
     this.pools.begin(); this.gpu.begin(); this.gens.begin(); this.trails.begin()
+    const debugEffect = effectDebugArmed() ? effectDebugTarget() : null
     // Each frame shows only the volumes its placements update (LightVolumeMesh.updateAt).
     for (const v of this.volumes) v.mesh.mesh.visible = false
     const stats = this.stats
@@ -1030,7 +1238,19 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           if (since === null) continue
           pAge = since
         }
-        const trigger = p.pad ? null : (this.triggers?.[i] ?? null)
+        // A gated attachment plays only from the state that drives it: a flag spawn's home effect
+        // while its flag is home, looping from the frame it came home (`flagSpawnGates`).
+        // The flag spawn's gated effect (8e0fadad) is a hazard band and a warning triangle: it is
+        // not what a home flag shows in the game, and the state its gate function reads is not
+        // decoded, so it stays off (Jordan, 2026-12-10). The pairing still drives the stand's clamps.
+        let ink: THREE.Color | null = null
+        if (p.gate) {
+          const home = p.flag && gatedFlagEffectPlays() ? flagHomeSince(p.flag, frame) : null
+          if (home === null) continue
+          pAge = Math.max(0, (frame - home) / fps)
+          ink = flagBannerInk(this.ctx.inputs(), p.flag!.team, this.ctx.ink)
+        }
+        const trigger = p.pad || p.gate ? null : (this.triggers?.[i] ?? null)
         if (!placementPlays(p, trigger)) continue
         const once = trigger && motion ? lastMoveStart(trigger, motion.clipAt(trigger.info, age), age) : null
         if (trigger && once === null) continue
@@ -1056,13 +1276,35 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         const k = view ? anchor.getMaxScaleOnAxis() : 1
         let simulated = 0
         let culled = 0
+        const debug = debugEffect === p.effect
         for (let j = 0; j < fx.systems.length; j++) {
           const s = fx.systems[j]
-          if (!systemShown(s, false, false) || DROPPED_LEVEL_PARTICLES.has(s.particle)) continue
+          if (!systemShown(s, false, false) || DROPPED_LEVEL_PARTICLES.has(s.particle)) {
+            if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', DROPPED_LEVEL_PARTICLES.has(s.particle) ? 'particle dropped (DROPPED_LEVEL_PARTICLES)' : 'not shown (systemShown: its flags hide it)', null, null, anchor, camera, distance, fx)
+            continue
+          }
           const sysOnce = starts ? (starts[s.event] ?? -Infinity) : once
-          if (sysOnce === -Infinity) continue
+          if (sysOnce === -Infinity) {
+            if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', 'its event has not started', null, null, anchor, camera, distance, fx)
+            continue
+          }
           // The play's seed: a one-shot's carries its start, so a repeat pass draws fresh randoms.
-          const sysSeed = starts && sysOnce !== null ? i + 4096 * Math.round(sysOnce * 10) : seed
+          const playSeed = starts && sysOnce !== null ? i + 4096 * Math.round(sysOnce * 10) : seed
+          // Where the system plays (`systemFrames`): at each instance of its own marker, or at the
+          // placement's frame. The emitter math below is the same either way, from that location.
+          const own = systemFrames(p, s.location)
+          let ownAnchors: THREE.Matrix4[] | null = null
+          if (own) {
+            ownAnchors = this.markerAnchors.get(own) ?? null
+            if (!ownAnchors) this.markerAnchors.set(own, (ownAnchors = own.map(frameAnchor)))
+          }
+          const plays = ownAnchors ? ownAnchors.length : 1
+          for (let m = 0; m < plays; m++) {
+          const base = ownAnchors ? ownAnchors[m] : anchors[i]
+          const baseWorld = ownAnchors ? this.markerWorld.multiplyMatrices(rootMatrix, base) : anchor
+          const baseAt = ownAnchors ? this.markerAt.setFromMatrixPosition(baseWorld) : at
+          // Each instance draws its own randoms; the first keeps the placement's seed.
+          const sysSeed = playSeed + m * 65536
           // A play of a GPU-drawn system (prt3GpuPool3d): no CPU simulation, one play row. A loop, or
           // a one-shot from `sysOnce` (a scheduled event's latest start, a trigger's move).
           const pooled = this.gpu.get(`${p.effect}:${j}`)
@@ -1071,22 +1313,34 @@ export class LevelEffects3dLayer implements ActionLayer3d {
             if (view) {
               let r = this.reach.get(gpu)
               if (r === undefined) this.reach.set(gpu, (r = systemReach(s, gpu.quadRadius, gpu.centerOffset)))
-              this.sphere.set(at, r * k)
-              if (!this.frustum.intersectsSphere(this.sphere)) { culled++; continue }
+              this.sphere.set(baseAt, r * k)
+              if (!this.frustum.intersectsSphere(this.sphere)) {
+                culled++
+                if (debug) this.noteDebug(i, p.effect, j, s, 'gpu', `culled (reach ${r4(r * k)} u outside the view)`, null, gpu, baseWorld, camera, distance, fx)
+                continue
+              }
             }
             simulated++
             let turn = this.turns.get(s)
             if (turn === undefined) this.turns.set(s, (turn = emitterTurn(s)))
-            const local = turn ? emitterFrame(anchors[i], turn, this.emitterLocal) : null
-            const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : anchor
+            const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
+            const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
             this.gpu.play(gpu, frame, inverse, pAge, sysSeed, cameraInput(fx, distance, s), sysOnce)
+            if (debug) this.noteDebug(i, p.effect, j, s, 'gpu', null, null, gpu, frame, camera, distance, fx)
             continue
           }
           const pool = this.pools.poolOf(`${p.effect}:${j}`, s, files)
-          if (!pool) continue
+          if (!pool) {
+            if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', this.poolMissing(s, files), null, null, baseWorld, camera, distance, fx)
+            continue
+          }
           if (view && !(pool.at && pool.n === 0)) {
-            this.sphere.set(at, this.systemRadius(pool, s, k))
-            if (!this.frustum.intersectsSphere(this.sphere)) { culled++; continue }
+            this.sphere.set(baseAt, this.systemRadius(pool, s, k))
+            if (!this.frustum.intersectsSphere(this.sphere)) {
+              culled++
+              if (debug) this.noteDebug(i, p.effect, j, s, 'cpu', `culled (reach ${r4(this.sphere.radius)} u outside the view)`, pool, null, baseWorld, camera, distance, fx)
+              continue
+            }
           }
           simulated++
           // The emitter's own frame (`emitterTurn`): a pure rotation about the location's origin, so the
@@ -1095,12 +1349,18 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           // the relative direction or bit 10.
           let turn = this.turns.get(s)
           if (turn === undefined) this.turns.set(s, (turn = emitterTurn(s)))
-          const local = turn ? emitterFrame(anchors[i], turn, this.emitterLocal) : null
-          const toFrame = local ? worldToEmitter(local, this.toFrame) : toEmitter[i]
+          const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
+          const toFrame = local ? worldToEmitter(local, this.toFrame) : ownAnchors ? worldToEmitter(base, this.markerToFrame) : toEmitter[i]
           simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides }, this.particles, sysOnce)
-          const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : anchor
+          // A flag spawn's home effect takes its flag's team ink, the rule the flag's own idle
+          // effects use (`weaponIdleEffects3d`: particle color times the cloth's ink).
+          if (ink) for (const q of this.particles) { q.r *= ink.r; q.g *= ink.g; q.b *= ink.b }
+          const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
+          const from = pool.n
           for (const particle of this.particles) this.pools.write(pool, particle, frame, inverse)
           stats.particles += this.particles.length
+          if (debug) this.noteDebug(i, p.effect, j, s, 'cpu', null, pool, null, frame, camera, distance, fx, from)
+          }
         }
         stats.systemsSimulated += simulated
         stats.systemsCulled += culled
@@ -1149,6 +1409,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     this.abort.abort(); this.pools.dispose(); this.gpu.dispose(); this.gens.dispose(); this.trails.dispose(); this.files?.dispose(); this.lensFlares?.dispose()
     for (const v of this.volumes) { v.mesh.mesh.removeFromParent(); v.mesh.dispose() }
     this.volumes = []
+    this.unregisterDebug()
     if (typeof window !== 'undefined' && window.__it3dLevelEffects === this.stats) delete window.__it3dLevelEffects
   }
 }

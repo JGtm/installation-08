@@ -12,7 +12,7 @@ import { shieldHudAt, shieldHudTrackOf, type ShieldHudTrack } from './shieldHud'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { catalogText, type CatalogLabel } from '../i18n/catalogLabel'
 import type { ReplayKill } from './killFeedLogic'
-import { changesInto, handChangeAt, stateFrame, weaponAway, weaponInHand } from './weaponInHand'
+import { changesInto, flagObjectIdOf, handChangeAt, stateFrame, weaponAway, weaponInHand } from './weaponInHand'
 import { equipmentSlotAt } from './equipmentSlotHud'
 import { grenadeBoxAt, inventoryAt, selectedGrenadeFrom, type GrenadeBox } from './inventoryReading'
 import { spawnAmmoAt, spawnAmmoIndex } from './spawnAmmo'
@@ -102,6 +102,8 @@ export type HudSource = {
   /** The battery weapons of the document (gaugeWeapons): their ammo shows as a percent. */
   gaugeWeapons: Set<string>
   shields: Map<ReplayTrackReady, ShieldHudTrack>
+  /** The film's CTF flag `weap` id (`flagObjectIdOf`), for the flag's pickup prompt; null without one. */
+  flagId?: string | null
 }
 
 /**
@@ -204,7 +206,7 @@ export function prepareHudLive(
   // the map, dated by the native pickup, the doubt refined), for the pickup prompt.
   const crossed = applyGrapplePadTakes(applyPadPickupDating(crossedWeaponPads(doc.weaponPads, doc.mapWeaponPads), doc.padPickups), doc.grappleLines)
   const pads = refiner ? refiner.refine(crossed, doc.tracks) : refinePadPresence(crossed, doc.tracks)
-  const source: HudSource = { doc, xuid, pads, allegiance, feed, score: scoreTimelineOf(doc), player: players.find((p) => p.xuid === xuid), presence: vitalityPresence(doc), impacts, hitTicks, eliminations, ammo, spawnAmmo, pickupAmmo: pickupAmmoIndex(doc, spawnAmmo), gaugeWeapons: gaugeWeapons(doc), shields: new Map<ReplayTrackReady, ShieldHudTrack>() }
+  const source: HudSource = { doc, xuid, pads, allegiance, feed, score: scoreTimelineOf(doc), player: players.find((p) => p.xuid === xuid), presence: vitalityPresence(doc), impacts, hitTicks, eliminations, ammo, spawnAmmo, pickupAmmo: pickupAmmoIndex(doc, spawnAmmo), gaugeWeapons: gaugeWeapons(doc), shields: new Map<ReplayTrackReady, ShieldHudTrack>(), flagId: doc.flagCarries.length > 0 ? flagObjectIdOf(doc) : null }
   return { source, kills, hits, hitKey }
 }
 
@@ -389,11 +391,12 @@ function heldAmmo(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady,
  * batteryAmmo: a battery weapon's ammo as the HUD shows it, its remaining battery in percent
  * (`pct`, from the film's consumed gauge) in place of the magazine and reserve (the film's `res: 0`
  * on a battery slot is no count the game shows). A battery weapon the film has written no gauge
- * for since it came into the hand is full: 100. Any other weapon is returned unchanged.
+ * for since it came into the hand is full: 100. Any other weapon is returned unchanged: a stray
+ * gauge on a magazine weapon (`gaugeWeapons`) never turns its count into a percent.
  */
 export function batteryAmmo(ammo: HudAmmo | undefined, battery: boolean): HudAmmo | undefined {
   const gauge = ammo?.gauge
-  if (gauge == null && !battery) return ammo
+  if (!battery) return ammo
   if (ammo?.mag != null && gauge == null) return ammo
   return { gauge, pct: batteryPercent(gauge ?? 0) }
 }
@@ -457,7 +460,7 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   // the Repulsor pad (frames 2512-2525, 0.33 u) holding a spent Translocator and did not take it,
   // then took it at once at 3030, the Translocator gone since 2698.
   const slotFamily = equipment ? doc.abilityLabels?.[String(equipment.rank)]?.family ?? null : null
-  const reach = pickupPromptAt(doc, state.life, f, [weapon?.id, awayWeapon?.id], source.pads, slotFamily)
+  const reach = pickupPromptAt(doc, state.life, f, [weapon?.id, awayWeapon?.id], source.pads, slotFamily, source.flagId ?? null)
   const promptLabel = reach ? promptLabelOf(doc, reach) : undefined
   const prompt = reach && promptLabel ? { ...reach, label: promptLabel, name: (catalogText(promptLabel, locale) ?? '').toLocaleUpperCase(locale) } : null
   return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
@@ -467,9 +470,16 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
  * promptLabelOf: the label a pickup prompt names. A weapon's is its `weaponLabels` entry; an
  * equipment's, its `abilityLabels` name without the icon: the game's equipment prompt (screen
  * 29ba554a) is the single line "(X) PICK UP REPULSOR" (hud-pickup-prompt.md, video cross-check).
+ * The CTF flag's is its label when the document has one, else the game's own name for the flag
+ * `weap` 2a392328: its UI display name StringID 0dec588c reads "Flag" (`libtool text`); the
+ * document labels weapons only, so the flag has none (match 491c8ccc). Its icon is the flag weap's
+ * own contour icon from the built set (`damageTypeGlyph.promptIconOf`, contour index 26).
  */
+const FLAG_PROMPT_LABEL = { key: 'flag', en: 'Flag', fr: 'Flag' }
+
 function promptLabelOf(doc: ReplayDocumentReady, reach: PickupPrompt): NonNullable<ReplayDocumentReady['weaponLabels']>[string] | undefined {
   if (reach.kind === 'weapon') return doc.weaponLabels?.[reach.weaponId]
+  if (reach.kind === 'flag') return doc.weaponLabels?.[reach.weaponId] ?? FLAG_PROMPT_LABEL
   const label = Object.values(doc.abilityLabels ?? {}).find((l) => l?.family === reach.weaponId)
   return label ? { en: label.en, fr: label.fr, key: reach.weaponId } : undefined
 }
@@ -645,12 +655,14 @@ export const HUD_CORNER = {
   // linear light; the strengths measured on a capture (black 0.2, ink 0.2 at the bottom, the rules
   // at 0.75 with the top at 7% and the bottom at 20% of it) are gone with it.
   /**
-   * The grenade and equipment glyph's own body: the inside of its outline filled in the ink at
-   * this opacity, under the glyph (Jordan, 2026-11-30: "a background of like 50% transparency";
-   * the in-hand weapon's body is drawn at the game's 0.5, `HUD_ICON_BODY_OPACITY`). The fill is
-   * the glyph's enclosed interior (`glyphFill`), not a game bitmap.
+   * The grenade slot's alt sprite (the game's solid silhouette, `<Name>-alt.png`, from bitm
+   * baf9c258, internal/weaponicons/hud.go), drawn under the line art. CONFIRMED (`libtool cui
+   * af8a25b4`): quad #d6043e15, bitmap altspritebitmap #3cfa08e7, frame spriteframeindex #1358e45c,
+   * opacity 0.4, `prop_tint_color` argb(1, 0.639, 0.639, 0.639) multiplying the slot's ink. The
+   * tint multiplies the packed 8-bit color, which the screen shows as is (`cuiInk`), so it is CSS
+   * `brightness(0.639)` on the ink (or the ink's channels times 0.639 on a canvas).
    */
-  slotIconFill: 0.5,
+  slotAlt: { opacity: 0.4, tint: 0.639 },
   /**
    * The slot icons, as square boxes: the HUD bitmaps are 96x96 with the glyph inside its own
    * margins, and the game draws the whole bitmap square, fitted (`prop_scale_to_bounds` 1,

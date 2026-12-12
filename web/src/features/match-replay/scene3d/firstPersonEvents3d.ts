@@ -33,6 +33,15 @@ export function prepareFirstPersonEvents(doc: ReplayDocumentReady, held: (slot: 
   }
   for (const list of [doc.loadouts, doc.inventory, doc.weaponChanges, doc.drawnWeapons]) for (const r of list) candidate(r.slot, r.t)
   for (const l of doc.ammoReads) if (l.src === 'delta') { candidate(l.slot, l.t); candidate(l.slot, l.t + 1) }
+  // A flag carry puts the flag in hand from its span's start (`handObject` dates the carry by the
+  // flag spans, its pickup event can trail them by a few frames): that start is a candidate too,
+  // so the take is a weapon change and the flag's first-person draw plays from it.
+  const slotsOf = new Map<string, number[]>()
+  for (const t of doc.tracks ?? []) if (t.xuid) slotsOf.set(t.xuid, [...(slotsOf.get(t.xuid) ?? []), t.slot])
+  for (const f of doc.flagCarries ?? []) for (const sp of f.spans) {
+    if (!sp.xuid || (sp.state !== 'carried' && sp.state !== 'carried_open')) continue
+    for (const slot of slotsOf.get(sp.xuid) ?? []) candidate(slot, sp.t0)
+  }
   for (const [slot, times] of candidates) {
     const list: WeaponSwitch[] = []
     for (const t of [...times].sort((a, b) => a - b)) {

@@ -107,9 +107,18 @@ export class EffectFiles {
     this.query = query
   }
 
-  /** texture is the library file `file`, its texels read as the shader reads them (sRGB or not). */
-  texture(file: string, srgb: boolean): THREE.Texture {
-    let t = this.textures.get(file)
+  /**
+   * texture is the library file `file`, its texels read as the shader reads them (sRGB or not).
+   * `mips`: with a mip chain, minified by it (trilinear), as the game's particle pixel programs
+   * read their base and alpha maps (an implicit-gradient `sample`, never `sampleLevel`: e49f1516
+   * pixel 08495562, 0c6d98c9 pixels 384753e7/6dc2046e/e68996cc). Without one, a texture tiled
+   * many times across a small particle (the CTF Flag Spawn's 3ef499ba at 80x8, 35x50 and 45x50
+   * repeats, effect 8e0fadad) aliases into a regular grid of dots instead of averaging to a haze.
+   * Palettes and lookup maps stay on the plain texture (one level, read exactly).
+   */
+  texture(file: string, srgb: boolean, mips = false): THREE.Texture {
+    const key = mips ? `${file}\nmips` : file
+    let t = this.textures.get(key)
     if (!t) {
       t = libraryTexture(`${this.base}/${file}${this.query}`, (err) => {
         console.warn('replay 3D: weapon effect texture unavailable', file, err)
@@ -118,9 +127,9 @@ export class EffectFiles {
       t.flipY = false
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
       t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping
-      t.generateMipmaps = false
-      t.minFilter = THREE.LinearFilter
-      this.textures.set(file, t)
+      t.generateMipmaps = mips
+      t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
+      this.textures.set(key, t)
     }
     return t
   }
@@ -306,10 +315,11 @@ void main() {
     // Y (style 6) or Z (style 10); it does not face the camera.
     // uFacing 5: style 10 on the emitter's Y and Z (Halo axes; GLB -z and y), the reading of
     // emitterToWorldMatrix registers 1 and 2 as its column_major columns (STYLE_TEN_YZ, below).
-    // uFacing 3 (the weapon and shot pools' style 10): side on the marker's Z, up on its X, so the
-    // particle's baked quarter turn puts its wide scale across the Energy Sword's prong gap and the
-    // narrow one along the blade (infinite-library edb769d, style10-basis-reconcile.md section 8;
-    // checked there against Jordan's in-game stills). The quad's plane and normal are unchanged.
+    // uFacing 3 (a 'local' pool localFacingOf does not put on uFacing 4 or 5: style 6 on the mesh
+    // program, style 10 on a program other than mesh and sprite): side on the marker's Z, up on its X.
+    // The no-mesh style-10 mesh-program quads (the Energy Sword's plasma, the CTF flag's cloth glows)
+    // and the style-10 sprite-program quads (the flag's glow and pole lines) take uFacing 4, the
+    // emitter's X/Z basis the flag's cloth stands on (localFacingOf, spriteStyleTenQuad).
     vec3 at = center + camShift;
     vec3 side = normalize(mat3(m) * (uFacing > 4.5 ? vec3(0.0, 0.0, -1.0) : uFacing > 3.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
     vec3 up = normalize(mat3(m) * (uFacing > 3.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
@@ -600,9 +610,14 @@ varying vec3 vViewW;
 varying vec4 vClipPos;
 varying float vNearFar;
 
+// layerAt reads layer 'layer' of a sheet of 'layers' stacked rows at the wrapped coordinates 'uv'.
+// The mip level comes from the gradients of the unwrapped coordinates (on the sheet's own scale), as
+// the game's implicit-gradient sample picks it: the wrap seam of fract would otherwise pick the
+// smallest level along a line. On a texture without mips the gradients change nothing.
 vec4 layerAt(sampler2D t, float layers, vec2 uv, float layer) {
   vec2 f = fract(uv);
-  return texture2D(t, vec2(f.x, (clamp(layer, 0.0, layers - 1.0) + f.y) / layers));
+  vec2 sheet = vec2(1.0, 1.0 / layers);
+  return textureGrad(t, vec2(f.x, (clamp(layer, 0.0, layers - 1.0) + f.y) / layers), dFdx(uv) * sheet, dFdy(uv) * sheet);
 }
 
 // paletteAt reads a palette (index, row) on one layer of its sheet, clamped rather than wrapped: an
@@ -977,11 +992,9 @@ export function modeOf(s: IdleSystem): Pool['mode'] | null {
   if (!programOf(s)) return null
   // A mesh of billboard style 10 lies on the style-10 quad's basis (Pools.write 'meshLocal').
   if (s.render.model) return s.emitter.billboard === BILLBOARD_LOCAL ? 'meshLocal' : 'mesh'
-  // A mesh-program sprite (no mesh, billboard style 6 or 10) lies on the style-10 quad's basis, the
-  // marker's XZ plane: the mesh program's vertex (4391da18/422b6e85) places a particle on the basis its
-  // style picks for a quad corner, so the Energy Sword's idle plasma 85a397f3 spans the gap between the
-  // blades instead of running along them (infinite-library 1190a1a, SOLVED "Held props' effects"; 12
-  // idle systems on 6 weapons). INFERRED there: every no-mesh billboard on the mesh program does.
+  // A mesh-program sprite (no mesh, billboard style 6 or 10) lies on its style's quad basis: the mesh
+  // program's vertex places a quad corner on the basis its style picks, as it does a mesh's vertex
+  // (style 10: `localFacingOf`, the emitter's Y/Z plane).
   if (programOf(s) === 'mesh' && (s.emitter.billboard === BILLBOARD_LOCAL_VERTICAL || s.emitter.billboard === BILLBOARD_LOCAL)) return 'local'
   if (s.emitter.billboard === BILLBOARD_PERPENDICULAR) return 'perpendicular'
   if (s.emitter.billboard === BILLBOARD_PARALLEL) return 'parallel'
@@ -990,6 +1003,65 @@ export function modeOf(s: IdleSystem): Pool['mode'] | null {
   if (s.emitter.billboard === BILLBOARD_LOCAL) return 'local'
   if (s.emitter.billboard === BILLBOARD_VERTICAL) return 'vertical'
   return null
+}
+
+/**
+ * localFacingOf is the uFacing of a 'local' pool for system `s`: 4 (the emitter's X and Z, side on X,
+ * up on Z) for every no-mesh style-10 sprite on the mesh program (`noMeshStyleTenQuad`) in any pool;
+ * 5 (STYLE_TEN_YZ, the emitter's Y and Z) on a pool whose owner reads style 10 that way
+ * (`styleTenYZ`: the level pools); 3 otherwise.
+ *
+ * The mesh program's vertex (e2ec040c/71bb3008) takes a no-mesh quad's corner from the bound vertex
+ * buffer (lines 694, 763-769, 897-901) through the same style-10 phi as a mesh (lines 1228-1248),
+ * CONFIRMED; which plane of its local frame the bound quad lies in is not read. The CTF flag settles
+ * it: its cloth 89299b6f is such a system (mesh program, no model, style 10, location 6bcc95e3 turned
+ * 180 degrees about up, relative yaw -pi/2, center offset (-0.475, -0.05)), and so are its four cloth
+ * glows cb2f5c51, c4546903, a4cf0716, a1c9add8, with the same location, turn and offset (CONFIRMED,
+ * weapon index `idle_effects['2a392328']`). The cloth stands in the model's Halo Y/Z plane extending
+ * along +Y (the owner's look, 2026-12-10). Through the chain (marker x turn, a net +90 degrees about
+ * up) the emitter's +X lands on the model's Halo +Y and its Z on up: this basis, with the center
+ * offset's one-sided shift along +X (`uploadedSpriteRect`), puts each glow on the cloth. Uncovered in
+ * the owner's top-down shot: uFacing 5 drew them upright on the model's X/Z plane (emitter Y), and
+ * uFacing 3 flat (side on emitter Z, up on X). INFERRED from the cloth: the bound quad lies in the
+ * emitter's local X/Z plane after the phi. The Energy Sword's plasma 85a397f3 takes it too.
+ */
+export function localFacingOf(s: IdleSystem, styleTenYZ: boolean): 3 | 4 | 5 {
+  // 2026-12-10 (flag yaw): every style-10 quad, on the mesh or the sprite program, takes the
+  // emitter's Y (side) and Z (up), uFacing 5. The style-10 branch of both programs loads
+  // emitterToWorldMatrix registers 1 and 2 only, a column_major float3x4, so the emitter's local Y
+  // and Z (CONFIRMED, infinite-library style10-basis-reconcile.md section 1; sprite c8113ced lines
+  // 1064-1076). The X/Z reading above (uFacing 4) was fitted to the banner's haloAcross, which drew
+  // the flag's whole yawed group 90 degrees about the pole from the bracket. The relative yaw
+  // composes as before (marker x turn, both about the marker's up, so the order cannot matter for
+  // the flag). INFERRED for the mesh program's no-mesh quad: its bound quad lies in local x/y, as
+  // the sprite program's corner does, which is what keeps the flag's yawed sprite glow 4864c20f on
+  // the yawed cloth. uFacing 4 stays in the shader for older callers.
+  if (noMeshStyleTenQuad(s) || spriteStyleTenQuad(s)) return 5
+  return styleTenYZ ? 5 : 3
+}
+
+/**
+ * spriteStyleTenQuad: system `s` is a style-10 quad on the sprite program (no mesh). The sprite
+ * vertex programs build its corner on the same basis as the mesh program's style 10: the branch
+ * `billboardType == 10` loads cbParticleRenderConstants.emitterToWorldMatrix registers 1 and 2
+ * as Right and Up (shdv e478aa64 sprite permutations c8113ced and 271e9916 lines 1064-1076, mesh
+ * permutation 8b9fc04d lines 1138-1150, the same registers the mesh program reads), then turns
+ * them in their own plane by rotation x 2 pi (c8113ced lines 765-768, 1094-1105) and places
+ * corner = center + S (cx R Right' + cy Up') (lines 1194-1205). CONFIRMED: the quad stands upright
+ * on the emitter's up, never flat. A weapon pool therefore draws it on the basis it gives the
+ * mesh program's no-mesh quads (uFacing 4, the flag cloth's): INFERRED that the two programs'
+ * quads share a plane, as the data says for the CTF flag's glow 4864c20f (sprite program, the
+ * cloth's own location and relative yaw -pi/2, a quarter roll, center offset (0, -0.45) that moves
+ * it along the cloth from the pole) and its pole lines 2378843f and 7eb309ad (scaleX 0.035 and
+ * 0.1 by scaleY 1: thin and upright along the pole, where uFacing 3 laid them flat across it).
+ */
+export function spriteStyleTenQuad(s: IdleSystem): boolean {
+  return !s.render.model && programOf(s) === 'sprite' && s.emitter.billboard === BILLBOARD_LOCAL
+}
+
+/** noMeshStyleTenQuad: system `s` is a style-10 quad drawn by the mesh program without a mesh (`localFacingOf`). */
+export function noMeshStyleTenQuad(s: IdleSystem): boolean {
+  return !s.render.model && programOf(s) === 'mesh' && s.emitter.billboard === BILLBOARD_LOCAL
 }
 
 /**
@@ -1033,9 +1105,20 @@ export function spriteRectOf(s: IdleSystem, mode: Pool['mode']): [number, number
  * CONFIRMED). The Oddball flames' (-0.7, 0, 1.4, 2) with (0, 0.3) becomes (-0.7, -0.4, 1.4, 2);
  * a (0, 0) offset gives (-z/2, -1), the square rect and the pad line's as tagged. Data without the
  * offset (a library before weapons schema 118, the level export) keeps the tag's rect.
+ * A no-mesh style-10 quad on the mesh program (`noMeshStyleTenQuad`) exports no rect; it takes the
+ * square one, so its emitter offset still moves it: the flag's cloth glows (-0.475, -0.05) extend
+ * from the pole to the cloth's side as the cloth does (`flagBanner3dModel` `quadCenter`), not
+ * centered on it. INFERRED: the rect the engine rebuilds reaches that program's bound quad.
+ * A sprite-program quad with no exported rect has the square one (`IdleRender.spriteRect` is
+ * absent for the square), so its emitter offset moves it too: the flag's glow 4864c20f (0, -0.45).
  */
+/** squareWhenAbsent: system `s` is a quad whose missing exported rect is the square one (`uploadedSpriteRect`). */
+function squareWhenAbsent(s: IdleSystem): boolean {
+  return !s.render.model && (programOf(s) !== 'mesh' || noMeshStyleTenQuad(s))
+}
+
 export function uploadedSpriteRect(s: IdleSystem): [number, number, number, number] | undefined {
-  const r = s.render.spriteRect
+  const r = s.render.spriteRect ?? (squareWhenAbsent(s) && s.emitter.particleCenterOffset ? [...SPRITE_RECT_SQUARE] as [number, number, number, number] : undefined)
   const c = s.emitter.particleCenterOffset
   if (!r || !c) return r
   return [-(c[0] + 0.5) * r[2], 2 * c[1] - 1, r[2], r[3]]
@@ -1213,8 +1296,9 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   const uniforms: Record<string, THREE.IUniform> = {
     uFacing: { value: mode === 'facing' ? 1 : mode === 'parallel' ? 2 : mode === 'local' ? 3 : mode === 'localVertical' ? 4 : mode === 'vertical' ? 6 : 0 },
     uSpriteShift: { value: new THREE.Vector2(...spriteRectOf(s, mode).slice(2, 4)) },
-    uBase: { value: files.texture(base.file, base.srgb) },
-    uAlpha: { value: files.texture(alphaTex.file, alphaTex.srgb) },
+    // The base and alpha maps with their mip chains (EffectFiles.texture `mips`, read by layerAt).
+    uBase: { value: files.texture(base.file, base.srgb, true) },
+    uAlpha: { value: files.texture(alphaTex.file, alphaTex.srgb, true) },
     uPalette: { value: files.texture(paletteTex.file, paletteTex.srgb) },
     uHasTex: { value: new THREE.Vector2(alpha ? 1 : 0, palette ? 1 : 0) },
     uBaseMono: { value: base.mono ? 1 : 0 },
@@ -1711,7 +1795,7 @@ export class ParticlePools {
     for (const name of ['position', 'uv', 'normal']) g.setAttribute(name, geometry.getAttribute(name))
     if (geometry.index) g.setIndex(geometry.index)
     const attr = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(POOL_CAPACITY * n), n).setUsage(THREE.DynamicDrawUsage)
-    if (this.styleTenYZ && mode === 'local') material.uniforms.uFacing.value = 5
+    if (mode === 'local') material.uniforms.uFacing.value = localFacingOf(s, this.styleTenYZ)
     const at = material.defines.LIT_SHADER === '' ? new THREE.Vector3() : null
     const centerOffset = quadCenterOffsetOf(s, mode)
     const rect = spriteRectOf(s, mode)

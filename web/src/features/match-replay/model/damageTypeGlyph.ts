@@ -72,13 +72,60 @@ export function iconIndexFromUrl(url: string | null | undefined): number | null 
 }
 
 /** One entry of the built icon set's `index.json`, the fields this module reads. */
-interface IconIndexEntry {
+export interface IconIndexEntry {
   index: number
   style: string
+  file?: string
   damage_type?: number
+  /** The `weap` tags whose `UI display info` sprite index names this icon (8 lowercase hex). */
+  tags_weap?: string[]
+}
+
+let entriesCached: Promise<IconIndexEntry[]> | null = null
+
+/** fetchIconIndex: the built icon set's `index.json`, fetched once per session; [] on failure. */
+function fetchIconIndex(): Promise<IconIndexEntry[]> {
+  if (!entriesCached) {
+    entriesCached = fetch(`${jeuBase()}index.json`)
+      .then((res) => (res.ok ? (res.json() as Promise<IconIndexEntry[]>) : []))
+      .catch(() => [])
+  }
+  return entriesCached
 }
 
 let cached: Promise<Map<number, number>> | null = null
+let weapCached: Promise<Map<string, string>> | null = null
+
+/**
+ * weapIconUrls: (`weap` tag id, 8 lowercase hex) -> its contour icon URL, from the index's
+ * `contour` entries and their `tags_weap` (internal/weaponicons/weaptags.go: the tag's own
+ * `UI display info` sprite index into the contour atlas bc17adf1). This names the icon of a
+ * carried object the document gives no weapon label, by the same rule the label catalog's icons
+ * follow (internal/refdata/data/weapon_icons_tags.json): the CTF flag `weap` 2a392328 is
+ * contour index 26.
+ */
+export function weapIconUrls(entries: readonly IconIndexEntry[]): Map<string, string> {
+  const m = new Map<string, string>()
+  for (const e of entries) {
+    if (e.style !== 'contour' || !e.file) continue
+    for (const id of e.tags_weap ?? []) if (!m.has(id.toLowerCase())) m.set(id.toLowerCase(), `${jeuBase()}${e.file}`)
+  }
+  return m
+}
+
+/** fetchWeapIconUrls: `weapIconUrls` of the built set, once per session; empty on failure. */
+export function fetchWeapIconUrls(): Promise<Map<string, string>> {
+  if (!weapCached) weapCached = fetchIconIndex().then(weapIconUrls)
+  return weapCached
+}
+
+/** iconUrlForWeapId: the contour icon URL of a weapon id ("0x2A392328", any case, family first)
+ *  in `byWeap` (from `fetchWeapIconUrls`), or null. */
+export function iconUrlForWeapId(id: string, byWeap: ReadonlyMap<string, string>): string | null {
+  const hex = id.startsWith('0x') || id.startsWith('0X') ? id.slice(2) : id
+  if (!/^[0-9a-fA-F]{8}/.test(hex)) return null
+  return byWeap.get(hex.slice(0, 8).toLowerCase()) ?? null
+}
 
 /**
  * fetchDamageTypeIndex fetches the built icon set's `index.json` once per session and caches
@@ -89,8 +136,7 @@ let cached: Promise<Map<number, number>> | null = null
  */
 export function fetchDamageTypeIndex(): Promise<Map<number, number>> {
   if (!cached) {
-    cached = fetch(`${jeuBase()}index.json`)
-      .then((res) => (res.ok ? (res.json() as Promise<IconIndexEntry[]>) : []))
+    cached = fetchIconIndex()
       .then((entries) => {
         const m = new Map<number, number>()
         for (const e of entries) if (e.style === 'contour' && e.damage_type !== undefined) m.set(e.index, e.damage_type)
@@ -99,6 +145,19 @@ export function fetchDamageTypeIndex(): Promise<Map<number, number>> {
       .catch(() => new Map<number, number>())
   }
   return cached
+}
+
+/**
+ * promptIconOf: the pickup prompt's icon. A label's own `img` (with its `tinted`) wins; a label
+ * without one (the CTF flag, which the document does not label) takes its `weap` tag's contour
+ * icon from the built set (`iconUrlForWeapId`). Every built contour icon is a white mask on
+ * transparent (internal/weaponicons/doc.go, point 4), tinted as the label catalog tints every
+ * built icon (internal/refdata/labels.go `buildIcons`: Tinted true).
+ */
+export function promptIconOf(label: { img?: string | null; tinted?: boolean | null }, weaponId: string, byWeap: ReadonlyMap<string, string>): { img: string; tinted: boolean } | null {
+  if (label.img) return { img: label.img, tinted: !!label.tinted }
+  const img = iconUrlForWeapId(weaponId, byWeap)
+  return img ? { img, tinted: true } : null
 }
 
 /** damageTypeForIconUrl: the damage type (0-6) a weapon icon URL's own atlas index maps to in

@@ -35,6 +35,7 @@ import { firstPersonFolder } from './firstPersonRig3d'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportHudScene, ExportHudView, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d, Replay3DExportSource } from '../export/replay3dExportStore'
 import type { Action3dInputs } from './action3dInputs'
+import { resolveExportAids, type Aids3d } from './aids3d'
 import { Ground, InkCache, TAG_CLASS } from './actionKit'
 import { buildActionScene } from './actionLayers3d'
 import type { ActionScene3d } from './actionScene3d'
@@ -505,6 +506,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private colorOf: ((xuid: string) => THREE.Color) | null = null
   /** The inputs and map path given to `enableAction`: a later document's action layers (`extendDocument`) are built with them. */
   private actionArgs: { inputs: () => Action3dInputs; meshPath?: string } | null = null
+  /** The aids choice of the export under way (`exportAids`), set before its first frame; null when no export runs. */
+  private exportAidChoice: { clean: boolean; scriptAids: Partial<Aids3d> | null } | null = null
   private mode: CameraMode3d = 'fp'
   /** When `frameEvent` last placed the free camera (performance.now ms). */
   private framedAt = -Infinity
@@ -547,6 +550,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private readonly exportScene: ReplayExportScene3d
   private readonly cameraPlacement: ReplayCamera3d
   private action: ActionScene3d | null = null
+  /** The layer's device props are joined to their targets (poseForgeProps, ForgeProps3d `bindDeviceTargets`). */
+  private forgeDevicesBound = false
   private arms: FirstPersonArms3d | null = null
   /** The translocator's screen effect over the followed player's view (`translocatorScreen3d`), made at load when the match has one. */
   private translocScreen: TranslocatorScreenPass | null = null
@@ -1718,6 +1723,16 @@ export class ReplayScene3d implements Replay3DExportSource {
       props.bind(prepareWeaponPads(this.doc))
       props.bindGrenadeItems(dispenserGrenadesOf(this.doc))
       this.forgePropsDoc = this.doc
+      this.forgeDevicesBound = false
+    }
+    // The Forge devices a match state drives (a Flag Spawn's clamps, by its flag) join once the
+    // Forge objects' effects are read (`ActionScene3d.deviceTargets`).
+    if (!this.forgeDevicesBound) {
+      const targets = this.action?.deviceTargets() ?? null
+      if (targets) {
+        props.bindDeviceTargets(targets)
+        this.forgeDevicesBound = true
+      }
     }
     props.update(frame, this.msPerFrame)
     // The props at rest are drawn into the kept shadow map's resting tier, not at every frame (`shadowSplit3d`).
@@ -2916,6 +2931,26 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The navpoint markers (pads, objectives, pings) of the last exported frame, projected. */
   exportNavMarks(): readonly ExportNavMark3d[] { return this.exportScene.exportNavMarks() }
   exportPicture(picture: ExportPicture3d): void { this.exportScene.exportPicture(picture) }
+  /**
+   * exportAids: the aids choice of the export under way, set before its first frame (`framePainter`
+   * of `useReplayExport`). A clean export draws no analysis aid unless its camera script names aids
+   * in its `aids` field; the stored settings are never touched, the choice only changes the value
+   * `exportAidsNow` hands the inputs getter during the export. `endExport` ends the choice.
+   */
+  exportAids(clean: boolean, scriptAids: Partial<Aids3d> | null): void {
+    this.exportAidChoice = clean ? { clean, scriptAids } : null
+  }
+  /**
+   * exportAidsNow: the aids the inputs getter gives the layers right now; null when no export runs
+   * (the getter then passes the stored aids through unchanged). Never reads the action context's own
+   * inputs: the getter calls this from inside `ctx.inputs()`, and the stored aids come in as the
+   * argument.
+   */
+  exportAidsNow(stored: Aids3d): Aids3d | null {
+    const choice = this.exportAidChoice
+    if (!choice) return null
+    return resolveExportAids(stored, choice.clean, choice.scriptAids)
+  }
   /** Every image the navpoint markers may paint (preloaded before an export's first frame). */
   exportNavMarkFiles(): string[] { return this.action?.navMarkFiles() ?? [] }
   /** The camera the last exported frame was taken from (a motion-blurred frame's: its center subframe's). */
@@ -3139,6 +3174,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     return gateWait ? Promise.all([gateWait, poseWait]).then(([a, b]) => a || b) : poseWait
   }
   endExport(): void {
+    // The export's aids choice ends with it: the on-screen view is back to the stored aids, which
+    // were never touched (the choice only ever changed the value the getter handed the layers).
+    this.exportAidChoice = null
     if (this.exportScene.held) {
       this.povRestore = null
       this.cameraPlacement.povSegment = null

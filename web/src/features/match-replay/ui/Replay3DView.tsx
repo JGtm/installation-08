@@ -457,7 +457,15 @@ export const Replay3DView = memo(function Replay3DView({
         const posedModel = model
         const tracks = buildTracks3d(loadDoc)
         timedSync('map:attach', () => scene.attach(posedModel, tracks, (xuid) => cssColor(colorRef.current(xuid), NEUTRAL)))
-        scene.enableAction(loadDoc, () => actionRef.current, meshPath, mapEffectsRef.current)
+        // The layers re-read these inputs every frame. During an export the scene's aids choice
+        // (`exportAids`, set by the export before its first frame) stands in for the stored aids
+        // for the export's duration only; otherwise the inputs pass through unchanged. The same
+        // getter serves a later document's layers (`extendDocument` rebuilds them with it).
+        scene.enableAction(loadDoc, () => {
+          const base = actionRef.current
+          const exportAids = scene.exportAidsNow(base.aids)
+          return exportAids === null ? base : { ...base, aids: exportAids }
+        }, meshPath, mapEffectsRef.current)
         scene.setHudView(() => hudViewRef.current)
         sceneRef.current = scene
         setMapScene(scene)

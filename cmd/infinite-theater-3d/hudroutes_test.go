@@ -227,7 +227,7 @@ func TestHudStartupSkipsReady(t *testing.T) {
 func TestHudRouteServesZoneWallIndex(t *testing.T) {
 	root := newFakeStore(t)
 	hudFixtureSet(t, root.Dir())
-	for _, name := range []string{"zone-wall.json", "stronghold-wall.json"} {
+	for _, name := range []string{"zone-wall.json", "stronghold-wall.json", "flag-boundary.json"} {
 		if err := os.WriteFile(filepath.Join(weaponicons.HudOutDir(root.Dir()), name), []byte(`{"textures":{}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}

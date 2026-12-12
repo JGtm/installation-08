@@ -282,6 +282,19 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-row.bc-focus .bc-fetch-state { color: var(--air-ink); }
 /* A row that is not ready yet: its score (when known) beside its fetch or build state. */
 .bc-row-aside { display: flex; align-items: center; gap: 18px; }
+/* The Saved star (SaveStar): on each library row and in the preview; lit gold when saved. */
+.bc-icon-btn.bc-star { position: relative; flex: none; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; border: 0; background: transparent; color: var(--ink-faint); cursor: pointer; border-radius: 2px; transition: color 120ms, background-color 120ms; }
+.bc-icon-btn.bc-star svg { width: 18px; height: 18px; }
+.bc-icon-btn.bc-star:hover, .bc-icon-btn.bc-star:focus-visible { color: var(--ink); background-color: color-mix(in srgb, var(--air) 12%, transparent); }
+.bc-icon-btn.bc-star:focus-visible { outline: 1px solid var(--air); outline-offset: 0; }
+.bc-icon-btn.bc-star.on { color: var(--air); }
+.bc-row.bc-focus .bc-icon-btn.bc-star { color: color-mix(in srgb, var(--air-ink) 55%, transparent); }
+.bc-row.bc-focus .bc-icon-btn.bc-star.on { color: var(--air-ink); }
+.bc-icon-btn.bc-star.bc-star-preview { width: 44px; height: 44px; border: 1px solid var(--studio-700); }
+.bc-icon-btn.bc-star.bc-star-preview svg { width: 22px; height: 22px; }
+/* The Storage panel's saved line: the star before the count. */
+.bc-storage-saved { display: inline-flex; align-items: center; gap: 6px; color: var(--air); }
 /* The map-ready marks after a stored match's name (ReadyMarks): STD and HQ, lit when the map is
  * built at that quality, a dim outline when opening it there starts a build. */
 .bc-ready-marks { display: inline-flex; gap: 6px; margin-left: 12px; vertical-align: 3px; }
@@ -553,7 +566,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   background: linear-gradient(90deg, var(--air) 0, color-mix(in srgb, var(--air) 25%, transparent) 22%, rgba(255,255,255,0.1) 100%); }
 
 /* The timeline (`PlayerTransport` + `ScrubBar`): a grid of the player plate, the rows' key column
- * and the slider (ruler over lane). The tools (Marks, Finder) sit above the plate, in the
+ * and the slider (ruler over lane). The tools (Marks, Event follow) sit above the plate, in the
  * ruler's row. The lane takes the followed player's team color (`--bc-team`). */
 .bc-tl { position: relative; display: grid; grid-template-columns: 232px 30px minmax(0, 1fr); grid-template-rows: 30px auto; column-gap: 4px; }
 @container (max-width: 760px) { .bc-tl { grid-template-columns: 150px 26px minmax(0, 1fr); } }
@@ -570,12 +583,26 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   --bc-ol-edge: var(--air); background-color: color-mix(in srgb, var(--air) 10%, transparent); outline: none; }
 .bc-ol:disabled { opacity: 0.4; cursor: default; }
 .bc-ol-val { color: var(--air); }
+/* The Event follow checkbox, in the same angled outline; checked, the edge takes the gold. */
+.bc-ol-check input { margin: 0; width: 13px; height: 13px; accent-color: var(--air); cursor: inherit; }
+.bc-ol-check:has(input:checked), .bc-ol-check:focus-within { --bc-ol-edge: var(--air); }
+.bc-ol-check.bc-ol-off { opacity: 0.4; cursor: default; }
+/* The "Following: <what>" chip over the transport's top left, while the camera rides an event. */
+.bc-follow-chip { position: absolute; left: 16px; bottom: calc(100% + 8px); z-index: 1; display: inline-flex; align-items: center; gap: 10px;
+  box-sizing: border-box; max-width: calc(100% - 32px); padding: 4px 4px 4px 12px; border: 1px solid var(--air);
+  background: color-mix(in srgb, #0c0a11 85%, transparent); font-family: var(--display); font-size: 12px; letter-spacing: 0.08em;
+  color: var(--ink); white-space: nowrap; }
+.bc-follow-chip-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bc-follow-chip-what b { color: var(--air); font-weight: 700; }
+.bc-follow-chip-back { flex: none; height: 22px; padding: 0 10px; border: 1px solid #3a3046; background: none; cursor: pointer;
+  font: inherit; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); transition: background-color 120ms; }
+.bc-follow-chip-back:hover, .bc-follow-chip-back:focus-visible { border-color: var(--air); background-color: color-mix(in srgb, var(--air) 10%, transparent); outline: none; }
 @container (max-width: 760px) { .bc-ol { padding: 1px 14px 0 8px; letter-spacing: 0.1em; gap: 5px; } }
 /* The player plate: his team's color, name, team and kills - deaths; it opens the follow picker. */
 .bc-tl-plate { grid-column: 1; grid-row: 2; min-width: 0; box-sizing: border-box; padding: 10px 12px 8px; border: 0; cursor: pointer;
   display: flex; flex-direction: column; justify-content: space-between; gap: 4px; text-align: left;
-  background: var(--bc-team); color: #fff; font-family: var(--display); font-stretch: 75%; }
-.bc-tl-plate:hover, .bc-tl-plate:focus-visible, .bc-tl-plate[aria-expanded="true"] { box-shadow: inset 0 0 0 2px rgba(255,255,255,0.8); outline: none; }
+  background: var(--bc-team); color: var(--bc-team-ink, #fff); font-family: var(--display); font-stretch: 75%; }
+.bc-tl-plate:hover, .bc-tl-plate:focus-visible, .bc-tl-plate[aria-expanded="true"] { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bc-team-ink, #fff) 80%, transparent); outline: none; }
 .bc-tl-plate-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .bc-tl-plate-name { min-width: 0; font-size: 23px; font-weight: 700; letter-spacing: 0.03em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bc-tl-plate-top svg { flex: none; }
@@ -595,7 +622,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   background: var(--studio-950); border: 1px solid #3a3046; box-shadow: 0 8px 24px rgba(0,0,0,0.6); }
 .bc-pov-teams { display: grid; gap: 8px; margin-top: 6px; }
 .bc-pov-team-name { padding: 5px 10px 4px; font-stretch: 75%; font-size: 13px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;
-  background: var(--bc-team); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  background: var(--bc-team); color: var(--bc-team-ink, #fff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bc-pov-item { display: block; width: 100%; box-sizing: border-box; min-height: 32px; padding: 0 10px; border: 0; background: none; cursor: pointer;
   text-align: left; color: var(--ink); font-family: var(--display); font-size: 15px; letter-spacing: 0.04em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -213,7 +213,7 @@ func TestRemoteMatchesByGamertag(t *testing.T) {
 	if r := get("/api/remote/matches?gamertag=Other%20Player&start=25&count=25"); r.Code != 200 || !strings.Contains(r.Body.String(), "theirs") {
 		t.Fatal(r.Code, r.Body.String())
 	}
-	for _, bad := range []string{"-1", "x", "2001"} {
+	for _, bad := range []string{"-1", "x", "100001"} {
 		if r := get("/api/remote/matches?start=" + bad); r.Code != 400 {
 			t.Fatalf("start %q: %d", bad, r.Code)
 		}

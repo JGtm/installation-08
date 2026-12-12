@@ -369,7 +369,8 @@ func (h serverHandlers) handleMatchStoreRemoveOriginals(w http.ResponseWriter, r
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "No original copies are held."})
 		return
 	}
-	res, err := store.RemoveHeldOriginals(rec.Dir)
+	// A saved match whose only copy is held here is kept (serve_saved.go).
+	res, err := store.RemoveHeldOriginalsKeeping(rec.Dir, h.savedProtects())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

@@ -37,8 +37,8 @@ export interface ScrubBarProps {
   rowInk?: Readonly<Record<string, string>>
   onScrub: (frame: number) => void
   onScrubbingChange?: (scrubbing: boolean) => void
-  /** A mark's click, with its first event (the page seeks, and frames it only while Finder mode
-   *  is on); absent: the mark seeks. */
+  /** A mark's click, with its first event (the page seeks, and frames it while Event follow is
+   *  checked); absent: the mark seeks. */
   onPickEvent?: (event: PlayerEvent) => void
 }
 

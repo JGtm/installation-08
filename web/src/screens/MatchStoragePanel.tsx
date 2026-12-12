@@ -28,7 +28,9 @@ import {
   type MatchStoreState,
   type PickedFolder,
 } from '../lib/api/matchStore'
+import { fetchSaved } from '../lib/api/saved'
 import { Plate } from '../ui/Plate'
+import { StarIcon } from './PlayerTransportIcons'
 import { indexingFraction, indexingLabel } from './matchIndexModel'
 import {
   contentsLine,
@@ -60,6 +62,9 @@ export interface MatchStoragePanelProps {
   /** Deletes the originals an earlier move held in the old store's .moved folder. */
   onRemoveOriginals?: () => void
   onClose: () => void
+  /** How many matches are saved (starred in the library); undefined until known. Saved matches
+   *  are protected: Remove originals keeps the held copy of a saved match the store lacks. */
+  savedCount?: number
 }
 
 export function MatchStoragePanel(props: MatchStoragePanelProps) {
@@ -116,8 +121,17 @@ export function MatchStoragePanel(props: MatchStoragePanelProps) {
               <div className="bc-facts bc-storage-facts">
                 {contents !== null && (
                   <div className="bc-fact">
-                    <span>Stored</span>
+                    <span>Downloaded</span>
                     <b>{contents}</b>
+                  </div>
+                )}
+                {props.savedCount !== undefined && props.savedCount > 0 && (
+                  <div className="bc-fact" title="Favorites are kept: removing originals never deletes one">
+                    <span>Favorites</span>
+                    <b className="bc-storage-saved">
+                      <StarIcon filled />
+                      {props.savedCount} protected
+                    </b>
                   </div>
                 )}
                 {state.freeBytes !== undefined && (
@@ -163,6 +177,9 @@ export function MatchStoragePanel(props: MatchStoragePanelProps) {
               {state.originalsHeld && !running && !restarting && (
                 <div className="bc-storage-move">
                   <p className="bc-signin-text">{originalsHeldLine(state.originalsHeld)}</p>
+                  {props.savedCount ? (
+                    <p className="bc-signin-text">A favorite the new folder does not hold is kept.</p>
+                  ) : null}
                   <div className="bc-storage-actions">
                     <button type="button" className="bc-signin-btn" disabled={busy} onClick={props.onRemoveOriginals}>
                       Remove originals
@@ -267,6 +284,15 @@ export function MatchStorageDialog({
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
   const sawRestart = useRef(false)
+  const [savedCount, setSavedCount] = useState<number | undefined>(undefined)
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchSaved(controller.signal).then(
+      (list) => !controller.signal.aborted && setSavedCount(list.length),
+      () => undefined,
+    )
+    return () => controller.abort()
+  }, [])
 
   const refresh = useCallback(() => setTick((t) => t + 1), [])
 
@@ -370,6 +396,7 @@ export function MatchStorageDialog({
         })
       }
       onClose={onClose}
+      savedCount={savedCount}
     />,
     document.body,
   )

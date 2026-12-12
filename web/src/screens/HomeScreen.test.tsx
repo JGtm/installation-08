@@ -50,7 +50,7 @@ describe('HomeScreen', () => {
     // The control carries the notice's text; the ticker must not repeat it.
     const ticker = document.querySelector('.bc-ticker')
     expect(ticker?.textContent).not.toContain(NOTICE)
-    expect(ticker?.textContent).toContain('1 match stored')
+    expect(ticker?.textContent).toContain('1 match downloaded')
   })
 
   it('keeps the notice in the ticker, without the button, when setup cannot fix it', async () => {

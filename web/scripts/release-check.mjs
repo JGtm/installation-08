@@ -168,7 +168,8 @@ async function loadMatch(base, matchId, quality, timeoutS) {
     headless: true,
     executablePath,
     viewport: { width: 1600, height: 900 },
-    args: ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],
+    // WebGL on the GPU or not at all: a SwiftShader (CPU) fallback draws the scene on every core.
+    args: ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist', '--disable-software-rasterizer'],
   })
   const viewerErrors = []
   const pageErrors = []

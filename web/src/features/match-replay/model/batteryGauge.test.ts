@@ -83,6 +83,17 @@ describe('gaugeWeapons', () => {
     } as unknown as ReplayDocumentReady
     expect([...gaugeWeapons(doc)]).toEqual(['0xC3542946'])
   })
+  it('leaves out a magazine weapon with a stray gauge read (1af6fa99 slot 560, the Bandit Evo at its kill frame)', () => {
+    const doc = {
+      ammoReads: [
+        { t: 7841, ms: 258760, slot: 560, w: 0, mag: 14, src: 'delta' },
+        { t: 7852, ms: 259146, slot: 560, w: 0, gauge: 0.16019537, src: 'delta' },
+      ],
+      loadouts: [{ t: 7173, slot: 560, w: ['0x6ACDC44D'] }],
+      inventory: [],
+    } as unknown as ReplayDocumentReady
+    expect([...gaugeWeapons(doc)]).toEqual([])
+  })
 })
 
 describe('battery HUD text', () => {
@@ -96,6 +107,7 @@ describe('battery HUD text', () => {
   })
   it('leaves a magazine weapon as its count', () => {
     expect(batteryAmmo({ mag: 14, res: 60 }, false)).toEqual({ mag: 14, res: 60 })
+    expect(ammoText(batteryAmmo({ mag: 14, res: 56, gauge: 0.16019537 }, false))).toBe('14')
     expect(ammoText({ mag: 14 })).toBe('14')
     expect(ammoText(undefined)).toBeUndefined()
   })

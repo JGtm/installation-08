@@ -297,6 +297,8 @@ type serverHandlers struct {
 	matchStore *matchStoreState
 	// nameplates serves the players' nameplates (serve_nameplates.go).
 	nameplates *nameplateSource
+	// saved is the Saved matches list (serve_saved.go).
+	saved *savedList
 }
 
 // readOnlyHandler is the one middleware the read-only mode wraps the top-level handler in:

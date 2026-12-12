@@ -4,6 +4,10 @@ import { describe, expect, it } from 'vitest'
 import {
   carrierAffiliationOf,
   carrierImages,
+  flagLabelFor,
+  flagReturnFraction,
+  flagReturnRemaining,
+  FLAG_RESET_SECONDS,
   headClamped,
   navpointLift,
   objectiveImageFiles,
@@ -141,5 +145,44 @@ describe('zone waypoint', () => {
     expect(zoneGlyphSprite(STYLE, 'koth')).toBeNull()
     expect(zoneImages(zoned, 'enemy', g!).map((s) => s.file)).toEqual(['ObjectiveFill-enemy.png', 'ObjectiveOutline-enemy.png', 'ObjectiveZoneGlyph-a.png'])
     expect(objectiveImageFiles(zoned)).toContain('ObjectiveZoneGlyph-koth.png')
+  })
+})
+
+describe('flag waypoint label and return gauge', () => {
+  it('shows the parcel word for each state and side', () => {
+    expect(flagLabelFor('home', 'friendly', false)).toBe('DEFEND')
+    expect(flagLabelFor('home', 'friendly', true)).toBe('DELIVER')
+    expect(flagLabelFor('home', 'enemy', false)).toBe('CAPTURE')
+    expect(flagLabelFor('home', 'enemy', true)).toBe('CAPTURE')
+    expect(flagLabelFor('dropped', 'friendly', false)).toBe('RETURN')
+    expect(flagLabelFor('dropped', 'enemy', false)).toBe('RETURN')
+    expect(flagLabelFor('carried', 'friendly', false)).toBe('DEFEND')
+    expect(flagLabelFor('carried', 'enemy', false)).toBe('CAPTURE')
+    expect(flagLabelFor('home', 'neutral', false)).toBe('')
+  })
+
+  it('uses the film gauge when published, clamped', () => {
+    expect(flagReturnFraction(0.4, 0, 999, 1000 / 60)).toBe(0.4)
+    expect(flagReturnFraction(1.3, 0, 0, 1000 / 60)).toBe(1)
+    expect(flagReturnFraction(-0.1, 0, 0, 1000 / 60)).toBe(0)
+  })
+
+  it('without a gauge, fills over the reset seconds at rate 1', () => {
+    const fi = 1000 / 30
+    expect(flagReturnFraction(null, 100, 100, fi)).toBe(0)
+    expect(flagReturnFraction(null, 100, 100 + 30 * (FLAG_RESET_SECONDS / 2), fi)).toBeCloseTo(0.5, 6)
+    expect(flagReturnFraction(null, 100, 100 + 30 * FLAG_RESET_SECONDS * 2, fi)).toBe(1)
+    expect(flagReturnFraction(null, null, 100, fi)).toBeNull()
+    expect(flagReturnFraction(null, 100, 50, fi)).toBe(0)
+  })
+
+  it('the drawn return meter is the remaining share: full at the drop, empty at the return', () => {
+    const fi = 1000 / 30
+    expect(flagReturnRemaining(null, 100, 100, fi)).toBe(1)
+    expect(flagReturnRemaining(null, 100, 100 + 30 * (FLAG_RESET_SECONDS / 2), fi)).toBeCloseTo(0.5, 6)
+    expect(flagReturnRemaining(null, 100, 100 + 30 * FLAG_RESET_SECONDS * 2, fi)).toBe(0)
+    expect(flagReturnRemaining(0.25, 0, 0, fi)).toBe(0.75)
+    expect(flagReturnRemaining(1.3, 0, 0, fi)).toBe(0)
+    expect(flagReturnRemaining(null, null, 100, fi)).toBeNull()
   })
 })

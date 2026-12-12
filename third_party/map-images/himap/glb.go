@@ -465,6 +465,11 @@ func (e *ecrivainMateriaux) appliqueImages(g *gltfMaterial, mat Materiau, brute 
 		// (mapModel.ts seeThroughBlending; infinite-library sweep-blend.md, mismatch B).
 		case !mat.Opaque() && !mat.Vitre() && alphaLight:
 			role = imageCouleurAlpha
+		// LOCAL-CHANGE (infinite-theater-3d): a sign whose shader never weighs its light by the
+		// picture's alpha (Emissif.ImageRGB, the holographic sign with its stereoscopic branch off)
+		// adds its RGB as it is; folding the alpha in darkened Streets' GAUSS ad (8767c413).
+		case mat.Emissif.ImageRGB:
+			role = imageEmissionEcran
 		case !mat.Opaque() && !mat.Vitre():
 			// A see-through additive emitter adds its picture where its alpha covers:
 			// the alpha is folded into the color (glb_couches.go, imageEmissionAlpha).

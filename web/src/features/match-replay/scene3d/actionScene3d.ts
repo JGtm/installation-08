@@ -34,7 +34,7 @@ import type { PadSpot } from './pickups3d'
 import type { SceneObject, ShockLook } from './cameraScript3d'
 import type { ClipMix } from './clipSample3d'
 import type { FlashLights } from './flash3d'
-import type { RestingGrenade } from './forgeProps3d'
+import type { DeviceTargetSpan, RestingGrenade } from './forgeProps3d'
 import type { ArmorChoice } from './heldEquipment3d'
 import type { HeldWeapon3d } from './heldWeapon3d'
 import type { MotionInfo, MotionTrigger } from './mapMotion3d'
@@ -283,6 +283,11 @@ export interface ActionLayer3d {
   navMarks?(out: NavMark3d[]): void
   /** Every image URL `navMarks` may name. */
   navMarkFiles?(): string[]
+  /**
+   * deviceTargets: the device position targets of the placed Forge devices a match state drives,
+   * by object (the Flag Spawns, levelEffects3d `flagSpawnTargets`); null while not known yet.
+   */
+  deviceTargets?(): ReadonlyMap<number, readonly DeviceTargetSpan[]> | null
   /** An embarked player: his feet (three axes) on his vehicle, or null. */
   riderAt?(xuid: string, frame: number): THREE.Vector3 | null
   riderClipAt?(xuid: string, frame: number): string | null
@@ -615,6 +620,15 @@ export class ActionScene3d {
     const out: NavMark3d[] = []
     for (const l of this.layers) l.navMarks?.(out)
     return out
+  }
+
+  /** deviceTargets: the first layer's known device targets (`ActionLayer3d.deviceTargets`), null while none knows them. */
+  deviceTargets(): ReadonlyMap<number, readonly DeviceTargetSpan[]> | null {
+    for (const l of this.layers) {
+      const m = l.deviceTargets?.()
+      if (m) return m
+    }
+    return null
   }
 
   /** navMarkFiles: every image the layers' navpoint markers may paint. */

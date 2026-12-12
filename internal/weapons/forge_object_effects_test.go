@@ -62,8 +62,8 @@ func TestForgeAttachmentApplies(t *testing.T) {
 
 // TestForgeAttachmentAlwaysOn pins the game's gate (exe 0x1405fbbc4): primary scale 0 (the FX
 // objects, flags 0x08) or flags bit 0 is always on; a primary scale with flags 0 (the Zone Capture
-// Plate's plate_active 48cdbd43) is gated by its function and not exported; the secondary scale
-// gates nothing.
+// Plate's plate_active 48cdbd43) is gated by its function (exported with its Gate); the secondary
+// scale gates nothing.
 func TestForgeAttachmentAlwaysOn(t *testing.T) {
 	if !attachmentAlwaysOn(library.EffectAttachment{Effect: 0xbe3a4833, Flags: 0x08}) {
 		t.Fatal("primary scale 0 is always on")
@@ -72,7 +72,19 @@ func TestForgeAttachmentAlwaysOn(t *testing.T) {
 		t.Fatal("always create is always on")
 	}
 	if attachmentAlwaysOn(library.EffectAttachment{Effect: 0x68594f53, PrimaryScale: 0x48cdbd43}) {
-		t.Fatal("function-gated attachment exported")
+		t.Fatal("function-gated attachment read as always on")
+	}
+}
+
+// TestLabelsHex: the object's labels as 8 hex (flag_spawn 590852e1, ctf_include 8396dcf2).
+func TestLabelsHex(t *testing.T) {
+	ctf := uint32(0x8396dcf2)
+	got := labelsHex([]int32{int32(ctf), 0x590852e1})
+	if len(got) != 2 || got[0] != "8396dcf2" || got[1] != "590852e1" {
+		t.Fatalf("labelsHex = %v", got)
+	}
+	if labelsHex(nil) != nil {
+		t.Fatal("no labels must be nil")
 	}
 }
 
@@ -89,5 +101,35 @@ func TestEffectLoopOfEvents(t *testing.T) {
 	pe.LodFlags = library.LodEventsParallel
 	if !effectLoopOf(pe).Parallel {
 		t.Fatal("parallel flag lost")
+	}
+}
+
+// TestForgeMarkerFrames: a system's own marker (not `replace`) gets one frame per instance on the
+// placed object, by frameOf; `replace`, none, a repeat and a marker the model lacks get none.
+func TestForgeMarkerFrames(t *testing.T) {
+	e := ShotEffect{Systems: []IdleSystem{{Location: "54b94882"}, {Location: "e5627476"}, {Location: "e5627476"}, {Location: "00000000"}, {Location: "0000abcd"}}}
+	names := systemMarkers(e)
+	if len(names) != 2 || names[0] != 0xe5627476 || names[1] != 0xabcd {
+		t.Fatalf("names %x", names)
+	}
+	in := himap.InstanceForge(mapvar.Object{Pos: mapvar.Vec3{X: 10, Y: 20, Z: 30}, Forward: mapvar.Vec3{Y: 1}, Up: mapvar.Vec3{Z: 1}})
+	a, b := himap.TransformeIdentite(), himap.TransformeIdentite()
+	a.Trans = [3]float64{0, 0.06, 0}
+	b.Trans = [3]float64{1, 0, 0}
+	got := markerFramesOf(in, false, names, func(n uint32) []himap.Transforme {
+		if n == 0xe5627476 {
+			return []himap.Transforme{a, b}
+		}
+		return nil
+	})
+	fs, ok := got["e5627476"]
+	if len(got) != 1 || !ok || len(fs) != 2 {
+		t.Fatalf("frames %+v", got)
+	}
+	if fs[0] != frameOf(in, a, false) || fs[1] != frameOf(in, b, false) {
+		t.Fatalf("instances %+v", fs)
+	}
+	if markerFramesOf(in, false, nil, nil) != nil {
+		t.Fatal("no names gives frames")
 	}
 }

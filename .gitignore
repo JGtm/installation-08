@@ -21,3 +21,6 @@ docs/sys/lookup.json
 
 # Agent tooling stays local
 .claude/
+
+# Offline raster tests' output (hudWiresRaster.test.ts).
+web/test-output/

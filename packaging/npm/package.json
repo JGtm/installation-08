@@ -1,0 +1,32 @@
+{
+  "name": "hindsight-app",
+  "version": "0.1.0",
+  "description": "Start Hindsight, the Halo Infinite theater viewer, with npx: downloads the release exe from GitHub, checks its SHA-256 and runs it.",
+  "type": "module",
+  "bin": {
+    "hindsight-app": "hindsight.mjs"
+  },
+  "files": [
+    "hindsight.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/llampwall/hindsight.git",
+    "directory": "packaging/npm"
+  },
+  "homepage": "https://github.com/llampwall/hindsight",
+  "bugs": {
+    "url": "https://github.com/llampwall/hindsight/issues"
+  },
+  "keywords": [
+    "halo",
+    "halo-infinite",
+    "theater",
+    "replay"
+  ]
+}

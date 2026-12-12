@@ -31,6 +31,7 @@ import { toThree, type Vec3 } from './tracks3d'
 import { verticalFovOf } from '../model/fovLogic'
 import { BODY_CENTER } from './body3d'
 import { parseHolds, type Hold } from './hold3d'
+import { AIDS3D_ORDER, type Aids3d } from './aids3d'
 import { parseFilmLook, type FilmLook } from './filmLook3d'
 import { parseHeroLights, type HeroLight } from './heroLights3d'
 import {
@@ -165,6 +166,12 @@ export interface CameraScript {
    * own `t` (a script written before `pace` keeps its timing).
    */
   pace?: CameraPace
+  /**
+   * The analysis aids this script's own export draws (`aids3d`): each named aid true or false. A
+   * clean export draws no aid at all unless this field names some; the script's explicit choice
+   * wins over the viewer's stored toggles for that export only. Absent: the stored toggles.
+   */
+  aids?: Partial<Aids3d>
 }
 
 /** The run timings (`CameraScript.pace`). */
@@ -475,6 +482,13 @@ export function parseCameraScript(raw: unknown, expectedMatchId?: string): Parse
     lights = parsed.lights
   }
 
+  let aids: Partial<Aids3d> | undefined
+  if (r.aids !== undefined) {
+    const parsed = parseScriptAids(r.aids)
+    if ('error' in parsed) return { ok: false, error: parsed.error }
+    aids = parsed.aids
+  }
+
   const script: CameraScript = { version: r.version, matchId: r.matchId, name: r.name, keys }
   if (povs !== undefined) script.povs = povs
   if (clock !== undefined) script.clock = clock
@@ -482,6 +496,7 @@ export function parseCameraScript(raw: unknown, expectedMatchId?: string): Parse
   if (shakes !== undefined) script.shakes = shakes
   if (look !== undefined) script.look = look
   if (lights !== undefined) script.lights = lights
+  if (aids !== undefined) script.aids = aids
   if (r.deathHoldMs !== undefined) {
     const v = r.deathHoldMs
     if (!isFiniteNumber(v) || v < 0 || v > CAMERA_SCRIPT_DEATH_HOLD_MAX_MS) {
@@ -502,6 +517,21 @@ export function parseCameraScript(raw: unknown, expectedMatchId?: string): Parse
     script.shockLook = r.shockLook as ShockLook
   }
   return { ok: true, script }
+}
+
+/** Validates a raw `aids` object; returns a clean partial copy of only the known boolean fields, or a short reason. */
+function parseScriptAids(raw: unknown): { aids: Partial<Aids3d> } | { error: string } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { error: 'aids must be an object' }
+  const r = raw as Record<string, unknown>
+  const aids: Partial<Aids3d> = {}
+  for (const key of Object.keys(r)) {
+    const k = key as keyof Aids3d
+    if (!AIDS3D_ORDER.includes(k)) return { error: `aids.${key} is not a known aid (one of ${AIDS3D_ORDER.join(', ')})` }
+    const v = r[key]
+    if (typeof v !== 'boolean') return { error: `aids.${key} must be true or false` }
+    aids[k] = v
+  }
+  return { aids }
 }
 
 /** Validates a raw `shakes` array; returns a clean copy with only the known fields, or a short reason. */
