@@ -162,6 +162,8 @@ func open(o Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The old variant texture store is dead weight the scene never reads: removed once, here.
+	_, _ = store.RetireLegacyVariantTextures(root.Dir()) // logs its own failure; the next open retries
 	weaponKeys := weaponCatalogFor(root, "")
 	var jobs *meshjobs.Runner
 	if o.Game != "" {

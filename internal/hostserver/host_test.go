@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -221,5 +223,24 @@ func TestHostCloseStopsTheCoatingsSetup(t *testing.T) {
 	x.Close(time.Second)
 	if !finished.Load() {
 		t.Fatal("Close returned while the coatings setup was still running")
+	}
+}
+
+// Opening the host removes the old variant texture store of the data folder, once.
+func TestHostOpenRetiresTheLegacyVariantTextures(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "variant-textures", "ab", "one.bin")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	openWith(t, Options{DataDir: dir})
+	if _, err := os.Stat(filepath.Join(dir, "variant-textures")); !os.IsNotExist(err) {
+		t.Fatalf("variant-textures is still there after Open (err=%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "maps")); err != nil {
+		t.Fatalf("the data folder lost its maps folder: %v", err)
 	}
 }
