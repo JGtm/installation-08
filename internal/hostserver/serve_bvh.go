@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
@@ -31,6 +33,48 @@ import (
 // the map/variant build, so a legitimate sidecar never approaches this. A var, not a const, so a
 // test can shrink it rather than building a real 256 MB body.
 var maxBVHSidecarBytes int64 = 256 << 20 // 256 MB
+
+// bvhUploadBudget is the bytes of ray-index uploads the server holds in memory at once, over
+// every request: each upload reads its whole body before it writes it, so without a shared cap
+// a few simultaneous uploads of the per-sidecar cap exhaust the memory. A var, like the cap,
+// so a test can shrink it.
+var bvhUploadBudget int64 = 512 << 20 // 512 MB, two uploads of the cap
+
+// bvhRetryAfterSeconds is the Retry-After of a refused upload: the client rebuilds and
+// uploads again later, the sidecar is only a cache.
+const bvhRetryAfterSeconds = 5
+
+// bvhUploads is the budget bvhUploadBudget measures.
+var bvhUploads byteBudget
+
+// byteBudget counts the bytes reserved against bvhUploadBudget.
+type byteBudget struct {
+	mu   sync.Mutex
+	used int64
+}
+
+// reserve takes n bytes of the budget; false (nothing taken) when they do not fit.
+func (b *byteBudget) reserve(n int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.used+n > bvhUploadBudget {
+		return false
+	}
+	b.used += n
+	return true
+}
+
+func (b *byteBudget) release(n int64) {
+	b.mu.Lock()
+	b.used -= n
+	b.mu.Unlock()
+}
+
+func (b *byteBudget) inUse() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used
+}
 
 // serveBVHSidecar answers a GET for the sidecar at sidecarPath, built from the file at sourcePath:
 // a JSON 404 when the source itself does not exist (nothing to have indexed), when the sidecar is
@@ -68,7 +112,23 @@ func storeBVHSidecar(w http.ResponseWriter, r *http.Request, root *store.Root, s
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "source_not_built"})
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBVHSidecarBytes)
+	// The upload reserves what it announces (the whole cap when it announces nothing) before it
+	// reads a byte, and gives it back when it ends.
+	size := maxBVHSidecarBytes
+	if r.ContentLength > maxBVHSidecarBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large"})
+		return
+	}
+	if r.ContentLength >= 0 {
+		size = r.ContentLength
+	}
+	if !bvhUploads.reserve(size) {
+		w.Header().Set("Retry-After", strconv.Itoa(bvhRetryAfterSeconds))
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "bvh_uploads_busy"})
+		return
+	}
+	defer bvhUploads.release(size)
+	r.Body = http.MaxBytesReader(w, r.Body, size)
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large"})
