@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/JGtm/halo-infinite-film-decoder/filmcache"
 	"github.com/JGtm/halo-infinite-film-decoder/finalise"
@@ -531,9 +532,40 @@ func saveCustomization(ctx context.Context, root *store.Root, api *haloapi.Clien
 // gamecmsPath is the shared cache location of one GameCMS inventory file:
 // <data>\gamecms\<lowercase inventory path>. A file's content does not change,
 // so a saved file is served to every match without an expiry.
+//
+// The path often comes from JSON the service sent, so a path that could leave the cache is
+// not resolved: gamecmsPath answers the refused-path name (a file nothing writes, so a read
+// fails), and a caller that would fetch or write calls gamecmsPathChecked first.
 func gamecmsPath(root *store.Root, inventoryPath string) string {
+	if p, ok := gamecmsPathChecked(root, inventoryPath); ok {
+		return p
+	}
+	return filepath.Join(root.Dir(), "gamecms", gamecmsRefused)
+}
+
+// gamecmsRefused is the name under the cache that stands for a refused path. Every inventory
+// path lives in a folder (Inventory/..., Waypoint/...), so no real file has this name.
+const gamecmsRefused = "_refused"
+
+// gamecmsPathChecked is gamecmsPath for a path that is plain: segments without "..", ".",
+// an empty one, a backslash, a drive colon or a control character, and a result that stays
+// under <data>\gamecms once cleaned. false for any other path.
+func gamecmsPathChecked(root *store.Root, inventoryPath string) (string, bool) {
 	rel := strings.ToLower(strings.Trim(inventoryPath, "/"))
-	return filepath.Join(root.Dir(), "gamecms", filepath.FromSlash(rel))
+	if rel == "" || strings.ContainsAny(rel, "\\:") || strings.ContainsFunc(rel, unicode.IsControl) {
+		return "", false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+	}
+	cache := filepath.Join(root.Dir(), "gamecms")
+	p := filepath.Join(cache, filepath.FromSlash(rel))
+	if r, err := filepath.Rel(cache, p); err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return p, true
 }
 
 // fetchArmorDefinitions saves each definition the player's equipped armor reads
@@ -574,7 +606,11 @@ func cacheDefinition(ctx context.Context, root *store.Root, api *haloapi.Client,
 	if inventoryPath == "" {
 		return
 	}
-	target := gamecmsPath(root, inventoryPath)
+	target, ok := gamecmsPathChecked(root, inventoryPath)
+	if !ok {
+		slog.Warn(kind+" definition path refused", "path", inventoryPath)
+		return
+	}
 	if _, err := os.Stat(target); err == nil {
 		return
 	} else if !os.IsNotExist(err) {
