@@ -52,6 +52,11 @@ type Config struct {
 	// AllowOrigin decides whether a state-changing request may come from the Origin it carries.
 	// Nil keeps the rule of the standalone app: no Origin, or a loopback one.
 	AllowOrigin func(*http.Request) bool
+	// DressesRealArmor says whether a player (decimal xuid) wears their real armor and weapon
+	// coatings in the replay; every other player wears a basic armor, stable per xuid, with the
+	// default weapon coating, which opens faster. Nil: everyone wears their real armor. It is
+	// read at each request, so a change shows at the next opening.
+	DressesRealArmor func(xuid string) bool
 }
 
 // Match is a match to register.
@@ -151,11 +156,12 @@ type Host struct {
 // in a process: Open returns ErrAlreadyOpen while another is, until it is closed.
 func Open(cfg Config) (*Host, error) {
 	s, err := hostserver.Open(hostserver.Options{
-		DataDir:     cfg.DataDir,
-		Game:        cfg.GameRoot,
-		HTTPClient:  cfg.HTTPClient,
-		Credentials: cfg.Credentials,
-		AllowOrigin: cfg.AllowOrigin,
+		DataDir:          cfg.DataDir,
+		Game:             cfg.GameRoot,
+		HTTPClient:       cfg.HTTPClient,
+		Credentials:      cfg.Credentials,
+		AllowOrigin:      cfg.AllowOrigin,
+		DressesRealArmor: cfg.DressesRealArmor,
 	})
 	if errors.Is(err, hostserver.ErrOpen) {
 		return nil, ErrAlreadyOpen

@@ -256,6 +256,26 @@ describe('SpartanArmory', () => {
     expect(console.warn).toHaveBeenCalledTimes(2)
   })
 
+  it('a basic armor seen in a second match, through the session library: no file is fetched or decoded again', async () => {
+    const { io, loadGlb, fetchJson } = fakeIO()
+    const library = new ArmorLibrary('/b', io)
+    const basic = (xuid: string): ReplaySpartan => ({ xuid, status: 'armor', manifest: manifest('basic-1') })
+    const first = new SpartanArmory(library, [basic('1'), basic('2')], undefined, null, undefined, false)
+    first.dress('1')
+    first.dress('2')
+    await settle()
+    expect(first.dress('1')?.outfit).toBe(first.dress('2')?.outfit)
+    const loaded = loadGlb.mock.calls.length
+    const documents = fetchJson.mock.calls.length
+    first.dispose()
+    const second = new SpartanArmory(library, [basic('3')], undefined, null, undefined, false)
+    second.dress('3')
+    await settle()
+    expect(second.dress('3')?.outfit.skinned).toHaveLength(2)
+    expect(loadGlb).toHaveBeenCalledTimes(loaded)
+    expect(fetchJson).toHaveBeenCalledTimes(documents)
+  })
+
   it("paints the outfit's painted materials with its coating, loaded with its gradients", async () => {
     const { io, loadSwatch } = fakeIO(new Set(), { 'piece-aaaaaaaa-11111111.glb': paintedPiece })
     const m = { ...manifest('h2'), coating: { path: 'c', style_id: 743592380, style_key: '2c5251bc' } }

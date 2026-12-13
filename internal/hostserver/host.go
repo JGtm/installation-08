@@ -75,6 +75,12 @@ type Options struct {
 	// AllowOrigin decides whether a state-changing request may come from its Origin. Nil keeps
 	// the standalone app's rule (no Origin, or a loopback one).
 	AllowOrigin func(*http.Request) bool
+	// DressesRealArmor says whether a player (decimal xuid) wears their real armor and real weapon
+	// coatings in the replay. Every other player wears one of a small set of basic armors, the same
+	// for the same xuid, with the default weapon coating: their own pieces and paints are neither
+	// fetched nor decoded. Nil means everyone wears their real armor. It is called at each request
+	// for a match's players, so a change in who is dressed shows at the next opening.
+	DressesRealArmor func(xuid string) bool
 }
 
 // Credentials are the two tokens the Halo services read from a signed-in player.
@@ -177,7 +183,7 @@ func open(o Options) (*Host, error) {
 	x.h.nameplates = x.nameplateSource()
 	x.unbind = x.bindBackfills()
 	h = x.h
-	x.handler = x.originGuard(h.withVariantIdentity(h.buildHostMux()))
+	x.handler = x.originGuard(h.withVariantIdentity(withBasicArmor(spartanPiecesDir(root), o.DressesRealArmor, h.buildHostMux())))
 	return x, nil
 }
 
