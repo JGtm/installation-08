@@ -162,6 +162,8 @@ func open(o Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The old variant texture store is dead weight the scene never reads: removed once, here.
+	_, _ = store.RetireLegacyVariantTextures(root.Dir()) // logs its own failure; the next open retries
 	weaponKeys := weaponCatalogFor(root, "")
 	var jobs *meshjobs.Runner
 	if o.Game != "" {
@@ -459,12 +461,14 @@ func (x *Host) PrepareLibraries() {
 	runServeStartup(x.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, x.game, func() { x.h.startCoatingsSetup() })
 }
 
-// Close stops the build queue, giving a running build grace to stop, and lets another Host be
-// opened. A second Close of the same Host does nothing.
+// Close stops the coatings setup (cancelling its run and waiting for it to end), then the
+// build queue, giving a running build grace to stop, and lets another Host be opened. A
+// second Close of the same Host does nothing.
 func (x *Host) Close(grace time.Duration) {
 	if !x.closed.CompareAndSwap(false, true) {
 		return
 	}
+	x.h.coatingsSetup.stop()
 	if x.jobs != nil {
 		x.jobs.Stop(grace)
 	}

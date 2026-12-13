@@ -162,6 +162,8 @@ func runServe(args []string) error {
 			"matches", root.MatchesDir(), "holderPid", holder.PID, "holderData", holder.DataDir, "since", holder.Since)
 	}
 	defer root.ReleaseStore()
+	// The old variant texture store is dead weight the scene never reads: removed once, here.
+	_, _ = store.RetireLegacyVariantTextures(root.Dir()) // logs its own failure; the next start retries
 	weaponKeys := weaponCatalogFor(root, f.mapKey)
 	jobs, err := meshJobsFor(root, f.game, weaponKeys)
 	if err != nil {

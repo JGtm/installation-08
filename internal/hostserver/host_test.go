@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/llampwall/infinite-theater-3d/internal/ekursetup"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 )
 
@@ -192,5 +196,51 @@ func TestMapUnknownRefusalIsRemembered(t *testing.T) {
 	x.noteRefusal(testMatchID, errors.New("film unreadable"))
 	if st := x.Status(testMatchID, meshjobs.QualityHigh); st.State != StateAbsent {
 		t.Fatalf("a refusal that is not about the map was remembered: %+v", st)
+	}
+}
+
+// Close stops the coatings setup the host started: the run's context is cancelled and Close
+// returns only once the run has ended, so nothing writes to the data folder or queues a build
+// after it.
+func TestHostCloseStopsTheCoatingsSetup(t *testing.T) {
+	x, err := Open(Options{DataDir: t.TempDir(), Game: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	started := make(chan struct{})
+	var finished atomic.Bool
+	x.h.coatingsSetup.run = func(ctx context.Context, _ func(ekursetup.Stage)) error {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		finished.Store(true)
+		return ctx.Err()
+	}
+	if _, ok := x.h.startCoatingsSetup(); !ok {
+		t.Fatal("setup not started")
+	}
+	<-started
+	x.Close(time.Second)
+	if !finished.Load() {
+		t.Fatal("Close returned while the coatings setup was still running")
+	}
+}
+
+// Opening the host removes the old variant texture store of the data folder, once.
+func TestHostOpenRetiresTheLegacyVariantTextures(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "variant-textures", "ab", "one.bin")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	openWith(t, Options{DataDir: dir})
+	if _, err := os.Stat(filepath.Join(dir, "variant-textures")); !os.IsNotExist(err) {
+		t.Fatalf("variant-textures is still there after Open (err=%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "maps")); err != nil {
+		t.Fatalf("the data folder lost its maps folder: %v", err)
 	}
 }

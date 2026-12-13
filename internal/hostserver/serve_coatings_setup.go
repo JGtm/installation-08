@@ -55,6 +55,26 @@ type coatingsSetupJob struct {
 	// requeuePoll is how often a coating library build that was running when the export
 	// changed is checked for completion (0: two seconds).
 	requeuePoll time.Duration
+	// ctx is the job's own context, made at the first run and cancelled by stop: the run and
+	// the rebuild waits it leaves behind all end on it. closed is set by stop, after which no
+	// run starts; wg counts the run and those waits, which stop waits for.
+	ctx    context.Context
+	cancel context.CancelFunc
+	closed bool
+	wg     sync.WaitGroup
+}
+
+// stop cancels the run in progress and the rebuild waits it started, refuses any later run,
+// and returns once they have all ended: nothing of the job writes to the data folder or
+// queues a build after it returns. The host calls it before it stops the build queue.
+func (j *coatingsSetupJob) stop() {
+	j.mu.Lock()
+	j.closed = true
+	if j.cancel != nil {
+		j.cancel()
+	}
+	j.mu.Unlock()
+	j.wg.Wait()
 }
 
 // handleCoatingsSetup answers POST /api/coatings/setup: it starts the setup job and answers
@@ -86,12 +106,19 @@ func (h serverHandlers) startCoatingsSetup() (coatingsSetupState, bool) {
 	j := h.coatingsSetup
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.active {
+	if j.active || j.closed {
 		return j.state, false
 	}
 	j.active = true
 	j.state = coatingsSetupState{State: string(ekursetup.StageExtracting)}
-	go h.runCoatingsSetup()
+	if j.ctx == nil {
+		j.ctx, j.cancel = context.WithCancel(context.Background())
+	}
+	j.wg.Add(1)
+	go func(ctx context.Context) {
+		defer j.wg.Done()
+		h.runCoatingsSetup(ctx)
+	}(j.ctx)
 	return j.state, true
 }
 
@@ -114,7 +141,7 @@ func (h serverHandlers) handleCoatingsSetupState(w http.ResponseWriter, r *http.
 // runCoatingsSetup is the job body: the setup, then (on success) the coating library
 // rebuilds, then the final state. One log line per stage and one for the outcome; the
 // export's own output goes to the run log in <data>/tools/ekur.
-func (h serverHandlers) runCoatingsSetup() {
+func (h serverHandlers) runCoatingsSetup(ctx context.Context) {
 	j := h.coatingsSetup
 	progress := func(s ekursetup.Stage) {
 		slog.Info("coatings setup", "stage", s)
@@ -126,14 +153,17 @@ func (h serverHandlers) runCoatingsSetup() {
 	if run == nil {
 		run = h.defaultCoatingsSetup
 	}
-	err := run(context.Background(), progress)
+	err := run(ctx, progress)
 	if err == nil {
 		progress(ekursetup.StageQueuing)
 	}
 	// Queue the coating libraries either way: after a success they rebuild with coatings;
 	// after a failure they still build (without coatings), because the startup leaves them
-	// to this step whenever it started the setup.
-	h.queueCoatingRebuilds()
+	// to this step whenever it started the setup. A stopped job queues nothing: its build
+	// queue is stopping too.
+	if ctx.Err() == nil {
+		h.queueCoatingRebuilds(ctx)
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err != nil {
@@ -167,12 +197,16 @@ func (h serverHandlers) defaultCoatingsSetup(ctx context.Context, progress func(
 // and joins one already queued). A library whose build is running right now started on the
 // old export: it is left to finish and rebuilt right after (requeueAfterBuild), never moved
 // aside under a running build.
-func (h serverHandlers) queueCoatingRebuilds() {
+func (h serverHandlers) queueCoatingRebuilds(ctx context.Context) {
 	forgetEkurStamps()
 	dataDir := h.root.Dir()
 	for _, module := range coatingLibraryModules {
 		if h.jobs.Snapshot(module).State == meshjobs.StateBuilding {
-			go h.requeueAfterBuild(module)
+			h.coatingsSetup.wg.Add(1)
+			go func() {
+				defer h.coatingsSetup.wg.Done()
+				h.requeueAfterBuild(ctx, module)
+			}()
 			continue
 		}
 		moveCoatingLibraryAsideIfStale(dataDir, module)
@@ -182,7 +216,7 @@ func (h serverHandlers) queueCoatingRebuilds() {
 
 // requeueAfterBuild waits for module's running build to end (bounded), then moves the
 // library aside if it is stale and enqueues its rebuild.
-func (h serverHandlers) requeueAfterBuild(module string) {
+func (h serverHandlers) requeueAfterBuild(ctx context.Context, module string) {
 	poll := h.coatingsSetup.requeuePoll
 	if poll <= 0 {
 		poll = 2 * time.Second
@@ -193,7 +227,14 @@ func (h serverHandlers) requeueAfterBuild(module string) {
 			slog.Warn("coatings setup: library build still running, rebuild not queued", "library", module)
 			return
 		}
-		time.Sleep(poll)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(poll):
+		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	moveCoatingLibraryAsideIfStale(h.root.Dir(), module)
 	h.jobs.Enqueue(module)

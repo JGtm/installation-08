@@ -149,7 +149,10 @@ func readAppearance(root *store.Root, id, xuid string) appearance {
 // shared GameCMS cache, fetching and caching it when missing; false when it cannot be read.
 func (s *nameplateSource) emblemThemeName(ctx context.Context, root *store.Root, stem string) (uint32, bool) {
 	inv := "Inventory/Spartan/Emblems/" + stem + ".json"
-	path := gamecmsPath(root, inv)
+	path, ok := gamecmsPathChecked(root, inv)
+	if !ok || strings.Contains(stem, "/") {
+		return 0, false
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil && s.gamecms != nil {
 		if raw, err = s.gamecms(ctx, "progression/file/"+inv); err == nil {
@@ -379,7 +382,10 @@ func (s *nameplateSource) waypointImage(ctx context.Context, root *store.Root, c
 		return nil, false
 	}
 	rel := "Waypoint/file/" + cmsPath
-	path := gamecmsPath(root, rel)
+	path, ok := gamecmsPathChecked(root, rel)
+	if !ok {
+		return nil, false
+	}
 	if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
 		return raw, true
 	}
