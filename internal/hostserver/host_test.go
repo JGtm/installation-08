@@ -10,9 +10,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/llampwall/infinite-theater-3d/internal/ekursetup"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 )
 
@@ -192,5 +194,32 @@ func TestMapUnknownRefusalIsRemembered(t *testing.T) {
 	x.noteRefusal(testMatchID, errors.New("film unreadable"))
 	if st := x.Status(testMatchID, meshjobs.QualityHigh); st.State != StateAbsent {
 		t.Fatalf("a refusal that is not about the map was remembered: %+v", st)
+	}
+}
+
+// Close stops the coatings setup the host started: the run's context is cancelled and Close
+// returns only once the run has ended, so nothing writes to the data folder or queues a build
+// after it.
+func TestHostCloseStopsTheCoatingsSetup(t *testing.T) {
+	x, err := Open(Options{DataDir: t.TempDir(), Game: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	started := make(chan struct{})
+	var finished atomic.Bool
+	x.h.coatingsSetup.run = func(ctx context.Context, _ func(ekursetup.Stage)) error {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		finished.Store(true)
+		return ctx.Err()
+	}
+	if _, ok := x.h.startCoatingsSetup(); !ok {
+		t.Fatal("setup not started")
+	}
+	<-started
+	x.Close(time.Second)
+	if !finished.Load() {
+		t.Fatal("Close returned while the coatings setup was still running")
 	}
 }
