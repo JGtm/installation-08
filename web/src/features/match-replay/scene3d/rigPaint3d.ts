@@ -84,16 +84,19 @@ export class RigPaint3d {
   private readonly copies = new Map<THREE.Material, THREE.Material>()
   private readonly source: SourcePaint
   /**
-   * Rig roots whose translucent (cloaked) program has already linked once, kept across
-   * `changePlayer`: a rig FILE stays the same object across a player switch (`FirstPersonArms3d`
-   * caches it by file, not by player), so a program it already linked is still good. Without this,
-   * `changePlayer` + the next `refresh` re-ran `compileCloaked` from scratch on every player switch
-   * (same as a fresh rig), and a switch onto a player already in active camo showed the rig's own
-   * arms and weapon in their stale, still-opaque program for as long as the relink took (the held
-   * gadget never had this problem: its own cloak compile, heldEquipment3d.ts `HeldGadget.replace`,
-   * runs once per model and is never reset by a player switch).
+   * Materials whose translucent (cloaked) program was asked for, each once, kept across
+   * `changePlayer`: a player's kept copies go back on at every follow (`coatCopies`), and their
+   * programs are still good. Without this, `changePlayer` + the next `refresh` re-ran
+   * `compileCloaked` from scratch on every player switch (same as a fresh rig), and a switch onto a
+   * player already in active camo showed the rig's own arms and weapon in their stale, still-opaque
+   * program for as long as the relink took (the held gadget never had this problem: its own cloak
+   * compile, heldEquipment3d.ts `HeldGadget.replace`, runs once per model and is never reset by a
+   * player switch). By material and not by rig: the followed player's paint can land before the
+   * warm-up makes the other players' copies (`holdPrograms`). With the rig counted as done, theirs
+   * had no translucent program, and the first camo in first person froze the view for its link
+   * (`mat_185562f4`, 1.0 s, a first open of Live Fire, 2026-12-26).
    */
-  private readonly cloakCompiled = new WeakSet<THREE.Object3D>()
+  private readonly cloakCompiled = new WeakSet<THREE.Material>()
   /**
    * One baked-only copy per rig original (`bakedRigCopy`: the same for every player), made and
    * linked when the rig loads (`prepareBaked`), kept for the session. A player switch puts these on
@@ -406,16 +409,24 @@ export class RigPaint3d {
 
   /**
    * compileCloakedOnce links `root`'s translucent (cloaked) variant through `compileCloaked`, but
-   * only the first time EVER for this root (`cloakCompiled`, never cleared by `changePlayer`): a
-   * program already linked for a rig file stays good across a player switch, so repeating the link
-   * only risks catching an already-cloaked viewer mid-relink (the known race, see `cloakCompiled`'s
-   * own comment). False `cloakable` never marks the root compiled, so camo coming into the match
-   * later still gets its first, real compile.
+   * only while it wears a material never linked so (`cloakCompiled`, never cleared by
+   * `changePlayer`): a program already linked stays good across a player switch, so repeating the
+   * link only risks catching an already-cloaked viewer mid-relink (the known race, see
+   * `cloakCompiled`'s own comment). False `cloakable` never marks a material compiled, so camo
+   * coming into the match later still gets its first, real compile.
    */
   private compileCloakedOnce(root: THREE.Object3D, cloakable: boolean): Promise<void> | null {
-    if (!cloakable || this.cloakCompiled.has(root)) return null
-    this.cloakCompiled.add(root)
-    return compileCloaked(root)
+    if (!cloakable) return null
+    let fresh = false
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return
+      for (const m of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (this.cloakCompiled.has(m)) continue
+        this.cloakCompiled.add(m)
+        fresh = true
+      }
+    })
+    return fresh ? compileCloaked(root) : null
   }
 
   /** remove restores a rig's original materials and disposes of its painted copies. */
