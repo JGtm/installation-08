@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
@@ -161,9 +162,43 @@ const (
 	healthBarStoreW = 640
 )
 
-// HudOutDir is the HUD icon set's folder below the data directory.
-func HudOutDir(dataDir string) string {
+// hudRoot holds the HUD icon sets, a folder for each (HudOutDir), and beside them the files of the one set every
+// build shared until 2026-12-26.
+func hudRoot(dataDir string) string {
 	return filepath.Join(dataDir, "assets", "weapons-icons", "halo_infinite", "hud")
+}
+
+// HudOutDir is the folder this build's HUD icon set is written to, named by the numbers its ready check asks for.
+// Builds that differ in one of them run on the same data folder: with one folder for all, each found the other's
+// set out of date and made its 400 files again at every start (36 s, 5 minutes on a PC Windows had put on its
+// slow cores, 2026-12-26).
+func HudOutDir(dataDir string) string {
+	return filepath.Join(hudRoot(dataDir), fmt.Sprintf("r%d-%d-%.8s", DecoderRevision, ReticleScreensVersion, himap.CuiLayoutSolverRevision))
+}
+
+// HudDir is the folder the HUD icon set is read from: this build's own once it is whole (its stamp is written
+// last), else the newest other set there is, which draws until then.
+func HudDir(dataDir string) string {
+	own := HudOutDir(dataDir)
+	if DecoderStampCurrent(own) {
+		return own
+	}
+	root := hudRoot(dataDir)
+	dirs := []string{root}
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, e := range entries {
+			if dir := filepath.Join(root, e.Name()); e.IsDir() && dir != own {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	newest, at := own, time.Time{}
+	for _, dir := range dirs {
+		if fi, err := os.Stat(filepath.Join(dir, "index.json")); err == nil && fi.ModTime().After(at) {
+			newest, at = dir, fi.ModTime()
+		}
+	}
+	return newest
 }
 
 // HudFileNames returns the sorted stems of the HUD icon files the build writes (one per
@@ -190,6 +225,9 @@ func HudFileNames() []string {
 	return out
 }
 
+// hudSetFiles are the files a whole set has besides its glyphs (HudSetReady).
+var hudSetFiles = []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, hudWiresFile, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, flagBoundaryIndexFile, hudFontRequired}
+
 // HudSetReady says whether the HUD icon set is built: index.json, DamageArc.png,
 // ShieldChase.png, ShieldQuad.png, ScoreMeter.png, ShieldGlow.png, ShieldBurst.png,
 // HealthBar.png, the objective waypoint (objective-navpoint.json, written after its images; its
@@ -199,11 +237,11 @@ func HudFileNames() []string {
 // so it is not ready and gets rebuilt once; so is a set decoded by an older decoder
 // (DecoderStampCurrent) or holding an older reticle-screens.json (reticleScreensCurrent).
 func HudSetReady(dataDir string) bool {
-	dir := HudOutDir(dataDir)
+	dir := HudDir(dataDir)
 	if !DecoderStampCurrent(dir) || !reticleScreensCurrent(dir) || !padNavpointCurrent(dir) || !hudIndexHasCrop(dir) {
 		return false
 	}
-	for _, name := range []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, hudWiresFile, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, flagBoundaryIndexFile, hudFontRequired} {
+	for _, name := range hudSetFiles {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			return false
 		}

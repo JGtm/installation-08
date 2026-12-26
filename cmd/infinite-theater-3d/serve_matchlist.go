@@ -10,6 +10,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -263,6 +264,17 @@ type matchlistDisk struct {
 
 // matchlistCacheVersion is the on-disk format; another version is ignored (re-derived).
 const matchlistCacheVersion = 1
+
+// matchlistCacheFile is the on-disk copy of one format. Builds with different formats run on the same data
+// folder: with one file for all, each threw the other's away and read every match again at its next start.
+// Format 1 keeps the name it always had.
+func matchlistCacheFile(dataDir string, version int) string {
+	name := "matchlist.json"
+	if version > 1 {
+		name = fmt.Sprintf("matchlist-v%d.json", version)
+	}
+	return filepath.Join(dataDir, "cache", name)
+}
 
 // load reads the on-disk copy once. Caller holds c.mu.
 func (c *matchlistCache) load() {

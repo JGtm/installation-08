@@ -183,6 +183,19 @@ test('findGatedInput: the first data root holding the file; the variable when se
   assert.match(findGatedInput(RS, roots, { env: { RETICLE_SCREENS_JSON: named }, exists: () => false }).missing, /names .* which does not exist/)
 })
 
+test('findGatedInput: the folder of a build at the code\'s own version before the shared one', () => {
+  const roots = [{ dir: path.join(CO, 'data'), how: 'x' }]
+  const shared = rsUnder(path.join(CO, 'data')), hud = path.dirname(shared), at = (n) => path.join(hud, n, 'reticle-screens.json')
+  const all = new Set([shared, at('r2-22-36287f68'), at('r2-25-36287f68')])
+  const find = (version, have = all) => findGatedInput(RS, roots, { env: {}, exists: (p) => have.has(p), list: (d) => d === hud ? ['Frag.png', 'r2-22-36287f68', 'r2-25-36287f68', 'reticle-screens.json'] : [], version }).path
+  assert.equal(find(22), at('r2-22-36287f68'))
+  assert.equal(find(25), at('r2-25-36287f68'))
+  assert.equal(find(2), shared) // r2-22 is not version 2
+  assert.equal(find(23), shared)
+  assert.equal(find(null), shared)
+  assert.equal(find(22, new Set([shared])), shared) // its folder is there, the file not yet
+})
+
 test('versions: the leading "version" of the file, the Go constant from its source', () => {
   assert.equal(leadingVersion('{"version":9,"template":{"nodes":['), 9)
   assert.equal(leadingVersion('﻿{ "version" : 12 }'), 12)

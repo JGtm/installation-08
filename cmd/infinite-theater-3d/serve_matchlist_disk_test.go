@@ -52,6 +52,16 @@ func TestMatchesListCacheOnDisk(t *testing.T) {
 	}
 }
 
+// TestMatchlistCacheFilePerFormat — two formats of the cache lie side by side, the first under its old name.
+func TestMatchlistCacheFilePerFormat(t *testing.T) {
+	if got, want := matchlistCacheFile("d", 1), filepath.Join("d", "cache", "matchlist.json"); got != want {
+		t.Fatalf("format 1 = %s, want %s", got, want)
+	}
+	if got, want := matchlistCacheFile("d", 3), filepath.Join("d", "cache", "matchlist-v3.json"); got != want {
+		t.Fatalf("format 3 = %s, want %s", got, want)
+	}
+}
+
 // TestMatchlistOlderCacheAccountChange — an entry from a cache written before the outcomes were
 // kept is derived again when the account changes, never answered without its outcome.
 func TestMatchlistOlderCacheAccountChange(t *testing.T) {
