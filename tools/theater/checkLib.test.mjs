@@ -87,6 +87,58 @@ test('classing: web sources and tests apart, deleted files kept for the trigger 
   assert.deepEqual(vitestFiles(c), ['src/a.ts', 'src/a.test.ts', 'src/b.spec.tsx'])
 })
 
+test('Go deletion alone still builds and vets the package', () => {
+  const git = fakeGit({ 'diff --name-only --no-renames B HEAD': 'internal/paint/old.go\n' })
+  const c = classify(changedFiles(git, 'B', { committedOnly: true }).files, () => false)
+  const goMods = goPackages(c.goFiles, () => false, () => true, () => false)
+  assert.equal(skipReason('go', { c, goMods, skip: new Set() }), null)
+  assert.deepEqual(commandsFor('go', { c, goMods }).map((cmd) => cmd.args), [
+    ['build', './internal/paint'],
+    ['vet', './internal/paint'],
+  ])
+})
+
+test('Go deletion of a whole package checks imports once per module, without running vet or tests on a missing path', () => {
+  const c = classify(['internal/gone/a.go', 'internal/gone/b.go', 'internal/also-gone/a_test.go', 'third_party/x/lib/x.go'], () => false)
+  const goMods = goPackages(c.goFiles, (d) => d === 'third_party/x', () => null)
+  assert.equal(skipReason('go', { c, goMods, skip: new Set() }), null)
+  assert.deepEqual(goMods[0].removed, ['./internal/also-gone', './internal/gone'])
+  assert.deepEqual(commandsFor('go', { c, goMods, goRun: 'TestX' }).map((cmd) => [cmd.cwd, ...cmd.args]), [
+    ['', 'list', '-deps', '-test', './...'],
+    ['third_party/x', 'list', '-deps', '-test', './...'],
+  ])
+})
+
+test('Go deletion on the old side of a move keeps build, vet and named tests on the new package', () => {
+  const c = classify(['internal/old/lib.go', 'internal/new/lib.go'], (f) => f.includes('/new/'))
+  const goMods = goPackages(c.goFiles, () => false, (d) => d === 'internal/old' ? null : true, () => false)
+  assert.deepEqual(commandsFor('go', { c, goMods, goRun: 'TestMoved' }).map((cmd) => cmd.args), [
+    ['list', '-deps', '-test', './...'],
+    ['build', './internal/new'],
+    ['vet', './internal/new'],
+    ['test', './internal/new', '-run', 'TestMoved', '-count=1'],
+  ])
+})
+
+test('Go deletions select the package once without reading a removed test or checking excluded paths', () => {
+  const c = classify([
+    'third_party/x/lib/old.go', 'third_party/x/lib/old_test.go', 'third_party/x/lib/new_test.go',
+    'internal/gone_test.go', 'vendor/a.go', 'x/testdata/b.go', 'node_modules/c.go',
+  ], (f) => f.endsWith('/new_test.go'))
+  const goMods = goPackages(c.goFiles, (d) => d === 'third_party/x', (d) => d === 'internal', () => false)
+  const own = goTestsOf(c.goTestFiles, goMods, (f) => {
+    assert.equal(f, 'third_party/x/lib/new_test.go')
+    return 'func TestNew(t *testing.T) {}'
+  })
+  const cmds = commandsFor('go', { c, goMods, goTests: own.tests })
+  assert.deepEqual(cmds.map((cmd) => [cmd.cwd, ...cmd.args]), [
+    ['', 'build', './internal'],
+    ['', 'vet', './internal'],
+    ['third_party/x', 'vet', './lib'],
+    ['third_party/x', 'test', './lib', '-run', '^(TestNew)$', '-count=1'],
+  ])
+})
+
 test('go packages: grouped by module (third_party modules apart), test-only packages vetted not built, decoding named', () => {
   const mods = new Set(['third_party/map-images'])
   const mods2 = goPackages(
@@ -96,8 +148,8 @@ test('go packages: grouped by module (third_party modules apart), test-only pack
     (d) => d === '' || d === 'cmd/infinite-theater-3d',
   )
   assert.deepEqual(mods2, [
-    { module: '', pkgs: ['.', './cmd/infinite-theater-3d', './internal/onlytests', './internal/weapons'], build: ['.', './cmd/infinite-theater-3d', './internal/weapons'], mains: ['.', './cmd/infinite-theater-3d'], decoding: ['internal/weapons'] },
-    { module: 'third_party/map-images', pkgs: ['./pkg/a'], build: ['./pkg/a'], mains: [], decoding: ['third_party/map-images/pkg/a'] },
+    { module: '', pkgs: ['.', './cmd/infinite-theater-3d', './internal/onlytests', './internal/weapons'], build: ['.', './cmd/infinite-theater-3d', './internal/weapons'], mains: ['.', './cmd/infinite-theater-3d'], removed: [], decoding: ['internal/weapons'] },
+    { module: 'third_party/map-images', pkgs: ['./pkg/a'], build: ['./pkg/a'], mains: [], removed: [], decoding: ['third_party/map-images/pkg/a'] },
   ])
 })
 

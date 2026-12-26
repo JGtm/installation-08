@@ -119,10 +119,10 @@ export function changedFiles(git, base, { committedOnly = false } = {}) {
  * The changed files by class. <exists>(rel) says whether a file is still there.
  * { web: every web/ file (outside node_modules), webCode: existing web source files (not tests),
  *   webTests: existing web test files, tools: every tools/ file, toolsMjs: existing tools .mjs,
- *   goFiles: existing .go files, registry: the registry files among them }
+ *   goFiles: all touched .go paths, goTestFiles: existing Go tests, registry: the registry files among them }
  */
 export function classify(files, exists = () => true) {
-  const c = { web: [], webCode: [], webTests: [], tools: [], toolsMjs: [], goFiles: [], registry: [] }
+  const c = { web: [], webCode: [], webTests: [], tools: [], toolsMjs: [], goFiles: [], goTestFiles: [], registry: [] }
   for (const raw of files) {
     const f = slash(raw)
     if (f.startsWith('web/') && !f.includes('/node_modules/')) {
@@ -134,7 +134,11 @@ export function classify(files, exists = () => true) {
       if (f.endsWith('.mjs') && exists(f)) c.toolsMjs.push(f)
     }
     if (REGISTRY_RE.test(f) && !f.endsWith('.test.mjs')) c.registry.push(f)
-    if (f.endsWith('.go') && exists(f) && !/(^|\/)(testdata|vendor|node_modules)\//.test(f)) c.goFiles.push(f)
+    if (f.endsWith('.go') && !/(^|\/)(testdata|vendor|node_modules)\//.test(f)) {
+      // A deletion still changes its package. Only test discovery reads individual files.
+      c.goFiles.push(f)
+      if (f.endsWith('_test.go') && exists(f)) c.goTestFiles.push(f)
+    }
   }
   return c
 }
@@ -142,32 +146,32 @@ export function classify(files, exists = () => true) {
 /**
  * The touched Go packages, grouped by the Go module each lives in (third_party/* are modules of
  * their own: the root module cannot build them). <isModule>(dirRel) says whether dirRel ('' is
- * the checkout root) holds a go.mod; <hasBuildable>(dirRel) whether the package has a non-test
- * .go file (`go build` refuses a test-only package; vet still checks it); <isMain>(dirRel) whether it is
+ * the checkout root) holds a go.mod. <hasBuildable>(dirRel) returns true for a non-test source,
+ * false for tests only (vet still checks them), null for no Go files left. <isMain>(dirRel) says whether it is
  * `package main` (only a main package is built with -o: `go build -o <dir>` fails on a library).
- * Returns [{ module, pkgs: ['./x/y'], build: ['./x/y'], mains: ['./x/y'], decoding: ['x/y'] }], modules sorted.
+ * Returns [{ module, pkgs: ['./x/y'], build: ['./x/y'], mains: ['./x/y'], removed: ['./z'], decoding: ['x/y'] }], modules sorted.
  */
 export function goPackages(goFiles, isModule, hasBuildable = () => true, isMain = () => true) {
   const byModule = new Map()
-  for (const f of goFiles) {
-    const dir = path.posix.dirname(slash(f))
+  const dirs = new Set(goFiles.map((f) => path.posix.dirname(slash(f))))
+  for (const dir of [...dirs].sort()) {
     const pkgDir = dir === '.' ? '' : dir
     let mod = pkgDir
     while (mod !== '' && !isModule(mod)) mod = path.posix.dirname(mod) === '.' ? '' : path.posix.dirname(mod)
     const rel = mod === '' ? pkgDir : pkgDir.slice(mod.length + 1)
     const pkg = rel === '' ? '.' : `./${rel}`
-    if (!byModule.has(mod)) byModule.set(mod, { module: mod, pkgs: new Set(), build: new Set(), mains: new Set(), decoding: new Set() })
+    if (!byModule.has(mod)) byModule.set(mod, { module: mod, pkgs: [], build: [], mains: [], removed: [], decoding: [] })
     const m = byModule.get(mod)
-    m.pkgs.add(pkg)
-    if (hasBuildable(pkgDir)) {
-      m.build.add(pkg)
-      if (isMain(pkgDir)) m.mains.add(pkg)
+    const buildable = hasBuildable(pkgDir)
+    if (buildable === null) m.removed.push(pkg)
+    else m.pkgs.push(pkg)
+    if (buildable) {
+      m.build.push(pkg)
+      if (isMain(pkgDir)) m.mains.push(pkg)
     }
-    if (DECODING_PREFIXES.some((p) => `${pkgDir}/`.startsWith(p))) m.decoding.add(pkgDir)
+    if (DECODING_PREFIXES.some((p) => `${pkgDir}/`.startsWith(p))) m.decoding.push(pkgDir)
   }
-  return [...byModule.values()]
-    .sort((a, b) => a.module.localeCompare(b.module))
-    .map((m) => ({ module: m.module, pkgs: [...m.pkgs].sort(), build: [...m.build].sort(), mains: [...(m.mains ?? [])].sort(), decoding: [...m.decoding].sort() }))
+  return [...byModule.values()].sort((a, b) => a.module.localeCompare(b.module))
 }
 
 /** Every *.test.mjs node --test runs: the ones in tools/, tools/theater/ and tools/theater/moves/ (repo-relative, sorted). <list>(dirRel) -> file names. */
@@ -341,6 +345,10 @@ export function commandsFor(step, { c, goMods = [], goRun = null, goTests = [], 
     const out = []
     for (const m of goMods) {
       const at = m.module || '.'
+      // A removed package has no build target. Resolve imports, including those in tests,
+      // once per affected module without running its test suite.
+      if (m.removed?.length) out.push({ label: `go list (${at})`, cwd: m.module, file: 'go', args: ['list', '-deps', '-test', './...'], env })
+      if (!m.pkgs.length) continue
       // A main package is linked into the temp dir; a library is compiled with no output (`go build`
       // discards a non-main package's result, and `-o <dir>` refuses one).
       const mains = m.mains ?? m.build

@@ -4,7 +4,7 @@
 // the changed files from a base, and runs exactly the steps those files call for, each the one
 // right way (checkLib.mjs has the rules and why): tsc and vitest related from web\'s own install,
 // moves --md when the registry changed, node --check and node --test with every tools test file
-// named, go build (into a temp folder), go vet, and go test only with --go-run.
+// named, go build (into a temp folder), go vet, and named Go tests from --go-run or changed test files.
 //
 // Every child runs hidden (windowsHide, never detached) at BelowNormal: this process lowers
 // itself before it spawns anything, and Windows hands a BelowNormal class down to each child.
@@ -102,8 +102,10 @@ export default [
       '      node (node --check each touched tools .mjs, node --test every *.test.mjs in tools\\, tools\\theater\\',
       '      and tools\\theater\\moves\\ named one by one, when anything under tools/ changed), go (go build -o <temp>,',
       '      go vet, and go test -count=1 for --go-run <names>, else for each test in a changed _test.go file (not those',
-      '      behind a build tag, which are named), per Go module, GOMAXPROCS=4; BUILT when no test ran;',
-      '      a reminder when the package is game-decoding code: its commit needs a Library-Finding: trailer).',
+      '      behind a build tag, which are named), per Go module, GOMAXPROCS=4). Deleting a Go file checks',
+      '      its package. If the whole package is gone, go list -deps -test ./... checks the module for',
+      '      broken imports without running tests. BUILT means the package checks passed without tests.',
+      '      For game-decoding code, a reminder says the commit needs a Library-Finding: trailer.',
       '      The tree is read before and after: an empty file a step left is removed (a tree row names it),',
       '      any other path changed during the run FAILs the check, named.',
       '      Everything runs hidden at BelowNormal priority. No app.',
@@ -138,7 +140,13 @@ export default [
       const exists = (rel) => fs.existsSync(path.join(root, rel))
       const c = classify(changed.files, exists)
       const goMods = goPackages(c.goFiles, (dir) => exists(path.posix.join(dir, 'go.mod')), (dir) => {
-        try { return fs.readdirSync(path.join(root, dir)).some((n) => n.endsWith('.go') && !n.endsWith('_test.go')) } catch { return false }
+        try {
+          const files = fs.readdirSync(path.join(root, dir)).filter((n) => n.endsWith('.go'))
+          return files.length ? files.some((n) => !n.endsWith('_test.go')) : null
+        } catch (e) {
+          if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null
+          throw e
+        }
       }, (dir) => {
         // The package clause of its first non-test .go file.
         try {
@@ -148,7 +156,9 @@ export default [
       })
       console.log(`checkout ${root}`)
       console.log(`base ${base.sha.slice(0, 12)} (${base.how})${committedOnly ? ', committed changes only' : ', plus uncommitted changes'}`)
-      console.log(`changed: ${changed.files.length} files (web ${c.web.length}, tools ${c.tools.length}, go packages ${goMods.reduce((n, m) => n + m.pkgs.length, 0)}, registry ${c.registry.length})`)
+      const pkgs = goMods.flatMap((m) => m.pkgs.map((p) => (m.module ? `${m.module}:${p}` : p)))
+      const removed = goMods.flatMap((m) => m.removed.map((p) => (m.module ? `${m.module}:${p}` : p)))
+      console.log(`changed: ${changed.files.length} files (web ${c.web.length}, tools ${c.tools.length}, go packages ${pkgs.length + removed.length}, registry ${c.registry.length})`)
 
       const runs = Object.fromEntries(STEPS.map((s) => [s, skipReason(s, { c, goMods, skip })]))
       // A machine with no Go toolchain (a build rig for the web side) skips the go step, named.
@@ -169,7 +179,7 @@ export default [
       const gatedNotes = gated.map((g) => ({ step: 'vitest', note: g.line }))
 
       // With no --go-run: the tests in the Go test files that changed.
-      const own = goTestsOf(goRun ? [] : c.goFiles, goMods, (rel) => fs.readFileSync(path.join(root, rel), 'utf8'))
+      const own = goTestsOf(goRun ? [] : c.goTestFiles, goMods, (rel) => fs.readFileSync(path.join(root, rel), 'utf8'))
       const treeBefore = porcelain(root)
       const rows = []
       for (const step of STEPS) {
@@ -228,8 +238,8 @@ export default [
           why = `related to ${c.webCode.length} source(s), ${c.webTests.length} test(s)${extra ? `, plus ${extra} gated test file(s)` : ''}`
         }
         if (step === 'go') {
-          const pkgs = goMods.flatMap((m) => m.pkgs.map((p) => (m.module ? `${m.module}:${p}` : p)))
-          if (!failed) why = `${!tested ? `built and vetted, NO TESTS RUN (${goRun ? `none is named ${goRun}` : 'name them: --go-run <names>'})` : goRun ? `tests -run ${goRun}` : own.tests.length ? `${own.tests.reduce((n, t) => n + t.names.length, 0)} test(s) from the changed test files` : ''}; ${pkgs.join(' ')}`
+          if (!failed && pkgs.length) why = `${!tested ? `built and vetted, NO TESTS RUN (${goRun ? `none is named ${goRun}` : 'name them: --go-run <names>'})` : goRun ? `tests -run ${goRun}` : own.tests.length ? `${own.tests.reduce((n, t) => n + t.names.length, 0)} test(s) from the changed test files` : ''}; ${pkgs.join(' ')}`
+          if (!failed && removed.length) why += `${pkgs.length ? '; ' : 'NO TESTS RUN; '}checked imports after removing ${removed.join(' ')}`
           if (!failed && own.left.length) why += `; not run, they need a build tag: ${own.left.join(', ')}`
           const decoding = goMods.flatMap((m) => m.decoding)
           // On a merge the commits it brings in carry their own trailers: only those without one count.
@@ -245,7 +255,7 @@ export default [
             why += merged ? `; ${missing.length} merged commit(s) lack a Library-Finding: trailer` : '; needs a Library-Finding: trailer'
           }
         }
-        rows.push({ step, result: failed ? 'FAIL' : step === 'go' && !tested ? 'BUILT' : 'PASS', ms: Date.now() - t0, why })
+        rows.push({ step, result: failed ? 'FAIL' : step === 'go' && pkgs.length && !tested ? 'BUILT' : 'PASS', ms: Date.now() - t0, why })
         if (step === 'vitest') rows.push(...gatedNotes)
       }
       // The tree as the check found it: a zero-byte file a step left is removed, anything else FAILs.

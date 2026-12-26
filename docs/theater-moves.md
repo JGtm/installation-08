@@ -884,8 +884,10 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
       node (node --check each touched tools .mjs, node --test every *.test.mjs in tools\, tools\theater\
       and tools\theater\moves\ named one by one, when anything under tools/ changed), go (go build -o <temp>,
       go vet, and go test -count=1 for --go-run <names>, else for each test in a changed _test.go file (not those
-      behind a build tag, which are named), per Go module, GOMAXPROCS=4; BUILT when no test ran;
-      a reminder when the package is game-decoding code: its commit needs a Library-Finding: trailer).
+      behind a build tag, which are named), per Go module, GOMAXPROCS=4). Deleting a Go file checks
+      its package. If the whole package is gone, go list -deps -test ./... checks the module for
+      broken imports without running tests. BUILT means the package checks passed without tests.
+      For game-decoding code, a reminder says the commit needs a Library-Finding: trailer.
       The tree is read before and after: an empty file a step left is removed (a tree row names it),
       any other path changed during the run FAILs the check, named.
       Everything runs hidden at BelowNormal priority. No app.
