@@ -364,11 +364,11 @@ export class Outline3d {
       if (window.__it3dPerfToggles?.compileDrawnOnly === true) {
         const masks = new Set<unknown>()
         eachVariant(m, (x) => masks.add(x))
+        // Meshes alone, as `dress`: a sprite or a point cloud draws in the mask as it is.
         for (const root of roots) root.traverse((o) => {
-          const mesh = o as THREE.Mesh
-          if (!mesh.material || masks.has(mesh.material)) return
-          bare.push({ mesh, material: mesh.material })
-          ;(mesh as { material: THREE.Material | null }).material = null
+          if (!(o instanceof THREE.Mesh) || !o.material || masks.has(o.material)) return
+          bare.push({ mesh: o, material: o.material })
+          ;(o as { material: THREE.Material | null }).material = null
         })
       }
       for (const root of roots) all.push(compile(root))

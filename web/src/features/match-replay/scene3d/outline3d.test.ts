@@ -553,12 +553,17 @@ it('compiles the masks alone: what the mask leaves out wears no material meanwhi
   const hidden = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
   hidden.visible = false
   p.player.add(hidden)
+  // Drawn in the mask as it is: its program is still needed.
+  const points = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial())
+  const pointsMaterial = points.material
+  p.player.add(points)
   const own = new Map<THREE.Object3D, unknown>()
   p.player.traverse((x) => { if (x instanceof THREE.Mesh) own.set(x, x.material) })
   const kinds = (fails = false) => {
     const seen = { masks: 0, own: 0, none: 0 }
     const run = () => o.compileMasks([p.player], (root) => {
       if (root !== p.player) return Promise.resolve()
+      expect(points.material).toBe(pointsMaterial)
       root.traverse((x) => {
         if (!(x instanceof THREE.Mesh)) return
         const m = x.material as THREE.Material | null
