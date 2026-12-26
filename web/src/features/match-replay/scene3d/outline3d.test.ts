@@ -579,10 +579,10 @@ it('compiles the masks alone: what the mask leaves out wears no material meanwhi
   }
   try {
     window.__it3dPerfToggles = {}
-    // Before: the two merged pieces, the shell, the nest and the mesh under it, and the hidden mesh in their own.
+    // Before: the two merged pieces, the shell, the nest and the hidden mesh in their own.
     const before = kinds()
     expect(before.none).toBe(0)
-    expect(before.own).toBeGreaterThanOrEqual(6)
+    expect(before.own).toBe(5)
     window.__it3dPerfToggles = { compileDrawnOnly: true }
     expect(kinds()).toEqual({ masks: before.masks, own: 0, none: before.own })
     expect(before.masks).toBeGreaterThan(0)
