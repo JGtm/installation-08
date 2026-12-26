@@ -402,7 +402,7 @@ func newServerHandlers(root *store.Root, web string, jobs *meshjobs.Runner, weap
 		authMu.Lock()
 		defer authMu.Unlock()
 		return apiClient(ctx, root.Dir())
-	}, fetch: fetchMatch}, scoreCache: &remoteScoreCache{}, listCache: newMatchlistCacheAt(filepath.Join(root.Dir(), "cache", "matchlist.json")), coatingsSetup: &coatingsSetupJob{}, callouts: newCalloutsSource(root.Dir()), poses: newPoseStore(root, &gamePoseSource{})}
+	}, fetch: fetchMatch}, scoreCache: &remoteScoreCache{}, listCache: newMatchlistCacheAt(matchlistCacheFile(root.Dir(), matchlistCacheVersion)), coatingsSetup: &coatingsSetupJob{}, callouts: newCalloutsSource(root.Dir()), poses: newPoseStore(root, &gamePoseSource{})}
 	h.setup = newSetupTracker(root.Dir())
 	h.labelRev = labelCatalogRevision(labelCat)
 	h.weaponModels = newWeaponModelBatcher(root.Dir())

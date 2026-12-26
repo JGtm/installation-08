@@ -68,9 +68,9 @@ function gatedPlans(root, vitestRuns) {
   const roots = vitestRuns ? dataRoots({ env: process.env, repoRoot: root, declaresModule: declaresModuleOf(root) }) : []
   return GATED_GROUPS.map((g) => {
     if (!vitestRuns) return gatedPlan(g, { vitestRuns })
-    const found = findGatedInput(g, roots, { env: process.env, exists: (p) => fs.existsSync(p) })
     let codeVersion = null
     try { codeVersion = goConstInt(fs.readFileSync(path.join(root, ...g.version.go.split('/')), 'utf8'), g.version.name) } catch {}
+    const found = findGatedInput(g, roots, { env: process.env, exists: (p) => fs.existsSync(p), list: (d) => { try { return fs.readdirSync(d) } catch { return [] } }, version: codeVersion })
     const fileVersion = found.path ? leadingVersion(headOf(found.path)) : null
     const tests = g.tests.filter((t) => fs.existsSync(path.join(root, ...t.split('/'))))
     return gatedPlan(g, { found, fileVersion, codeVersion, tests })

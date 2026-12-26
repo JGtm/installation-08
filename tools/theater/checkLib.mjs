@@ -194,13 +194,15 @@ export function vitestFiles(c, extra = []) {
 
 /**
  * The groups. <file> is relative to the app's data root; <version> names the Go constant the writer
- * stamps into the file's leading "version" field, and the file that declares it.
+ * stamps into the file's leading "version" field, and the file that declares it; <folder> says which
+ * folder beside the file holds the set of a build at that version (weaponicons.HudOutDir).
  */
 export const GATED_GROUPS = [
   {
     name: 'reticle screens',
     env: 'RETICLE_SCREENS_JSON',
     file: 'assets/weapons-icons/halo_infinite/hud/reticle-screens.json',
+    folder: (version) => new RegExp(`^r\\d+-${version}-`),
     version: { go: 'internal/weaponicons/reticle_screens.go', name: 'ReticleScreensVersion' },
     tests: [
       'web/src/features/match-replay/model/reticleScreens.test.ts',
@@ -236,14 +238,16 @@ export function dataRoots({ env = {}, repoRoot, declaresModule = () => true }) {
 
 /**
  * Where a group's file is: the path its variable already names when set (it must exist), else the
- * first data root that holds it. <exists>(absPath). Returns { path, how } or { missing: reason }.
+ * first data root that holds it, in the folder of a build at <version> before the shared one.
+ * <exists>(absPath), <list>(absDir) its names. Returns { path, how } or { missing: reason }.
  */
-export function findGatedInput(group, roots, { env = {}, exists }) {
+export function findGatedInput(group, roots, { env = {}, exists, list = () => [], version = null }) {
   const base = path.basename(group.file)
   if (env[group.env]) return exists(env[group.env]) ? { path: env[group.env], how: group.env } : { missing: `${group.env} names ${env[group.env]}, which does not exist` }
   for (const r of roots) {
-    const p = path.join(r.dir, ...group.file.split('/'))
-    if (exists(p)) return { path: p, how: r.how }
+    const p = path.join(r.dir, ...group.file.split('/')), dir = path.dirname(p)
+    const own = group.folder && version != null ? list(dir).filter((n) => group.folder(version).test(n)).sort().reverse() : []
+    for (const q of [...own.map((n) => path.join(dir, n, base)), p]) if (exists(q)) return { path: q, how: r.how }
   }
   return { missing: `no ${base} under ${roots.length ? roots.map((r) => r.dir).join(' or ') : 'any data root (no IT3D_DATA_DIR, checkout or LOCALAPPDATA)'}` }
 }
