@@ -249,8 +249,8 @@ func TestOpenOnListen(t *testing.T) {
 	openOnListen(ctx, "127.0.0.1:"+port)
 	waitFor(t, 2*time.Second, func() bool { return len(*urls) >= 1 })
 	got := readUrls(urls)
-	if len(got) != 1 || got[0] != "http://127.0.0.1:"+port {
-		t.Fatalf("opened on %v, want one open on http://127.0.0.1:%s", got, port)
+	if len(got) != 1 || got[0] != "http://127.0.0.1:"+port+"/" {
+		t.Fatalf("opened on %v, want one open on http://127.0.0.1:%s/", got, port)
 	}
 }
 
