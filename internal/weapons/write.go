@@ -7,7 +7,9 @@ package weapons
 // expects (the axes mapping, matching the single-weapon build).
 
 import (
+	"bytes"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -32,6 +34,19 @@ func withAxes(extras map[string]any) map[string]any {
 
 // tempCount numbers this process's temporary files.
 var tempCount atomic.Int64
+
+// writeImage writes img as the PNG dir/name, atomically.
+func writeImage(dir, name string, img image.Image) error {
+	var buf bytes.Buffer
+	if err := encoder.Encode(&buf, img); err != nil {
+		return err
+	}
+	_, err := writeFile(filepath.Join(dir, name), func(w ioWriter) error {
+		_, err := w.Write(buf.Bytes())
+		return err
+	})
+	return err
+}
 
 // writeFile writes what `write` produces under a temporary name then renames it, and returns its
 // size. A crash mid-write never leaves a torn file.

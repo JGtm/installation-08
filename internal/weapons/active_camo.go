@@ -45,18 +45,12 @@ type ActiveCamo struct {
 // properties, his level's look curves and the weapons' dings; nil when the game holds no readable
 // texture (the view then draws the camo undistorted).
 func readActiveCamo(ctx context.Context, a *himap.Arsenal, dir string, weapKeys []string) *ActiveCamo {
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
-	file, layers, mono, err := w.texture(activeCamoDistortion)
+	s, err := newEffectWriter(ctx, a, dir).sheet(activeCamoDistortion)
 	if err != nil {
 		slog.WarnContext(ctx, "active camo distortion texture unreadable", "err", err)
 		return nil
 	}
-	srgb, signed, err := a.EspaceBitmap(activeCamoDistortion)
-	if err != nil {
-		slog.WarnContext(ctx, "active camo distortion color space unreadable", "err", err)
-		return nil
-	}
-	c := &ActiveCamo{Distortion: IdleTexture{Name: "distortion", File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono}}
+	c := &ActiveCamo{Distortion: s.texture("distortion")}
 	readCamoLook(ctx, a, c)
 	c.Dings = readCamoDings(ctx, a, weapKeys)
 	return c

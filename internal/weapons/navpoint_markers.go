@@ -30,7 +30,7 @@ var markerChudNavPoint = uint32(mapvar.LabelHash("chud_nav_point"))
 // marker is left out (its waypoint then stands at the object's center).
 func readNavpointMarkers(ctx context.Context, a *himap.Arsenal, keys []string) map[string][][3]float64 {
 	out := map[string][][3]float64{}
-	w := effectWriter{a: a, written: map[string]bool{}}
+	w := effectWriter{a: a}
 	name := fmt.Sprintf("%08x", markerChudNavPoint)
 	for typ, id := range weaponicons.ObjectiveObjectIDs() {
 		key := fmt.Sprintf("%08x", id)

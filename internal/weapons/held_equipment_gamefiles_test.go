@@ -31,11 +31,11 @@ func heldModule(t *testing.T) (root, module string) {
 func TestHeldGrappleFromSofaGame(t *testing.T) {
 	ctx := context.Background()
 	root, module := heldModule(t)
-	ix, err := moduleIndex(ctx, root, module)
+	ix, done, err := moduleIndex(ctx, root, module)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeModuleIndex(ctx, ix)
+	defer done()
 
 	want := map[uint32]HeldEquipment{
 		0x273fe0eb: {Carried: "l_lower_arm", Use: "l_lower_arm"},
@@ -81,16 +81,16 @@ func TestHeldGrappleFromSofaGame(t *testing.T) {
 func TestHeldSensorHiddenUntilUseGame(t *testing.T) {
 	ctx := context.Background()
 	root, module := heldModule(t)
-	ix, err := moduleIndex(ctx, root, module)
+	ix, done, err := moduleIndex(ctx, root, module)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer done()
 	raw, err := ix.Extract(0xa0ed8dfc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s, err := readSofaAttach(raw)
-	closeModuleIndex(ctx, ix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,15 +116,14 @@ func TestHeldSensorHiddenUntilUseGame(t *testing.T) {
 func TestHeldGrappleModelsGame(t *testing.T) {
 	ctx := context.Background()
 	root, module := heldModule(t)
-	ix, gm, err := openEffectModules(ctx, true, root, module)
+	ix, gm, done, err := openEffectModules(ctx, true, root, module)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeModuleIndex(ctx, ix)
+	defer done()
 	if gm == nil {
 		t.Skip("library readers unavailable")
 	}
-	defer func() { _ = gm.Close() }()
 	modes := map[string]uint32{}
 	for _, o := range []struct {
 		id    uint32

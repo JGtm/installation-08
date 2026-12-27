@@ -241,15 +241,11 @@ func (w effectWriter) libRender(gm *library.Game, l *library.ParticleLook) (Idle
 	out := IdleRender{Appearance: l.Appearance, BlendMode: l.Blend, Shader: fmt.Sprintf("%08x", l.Shader),
 		Program: string(l.Program), Constants: l.Constants, CenterOffset: l.CenterOffset, SpriteRect: spriteRectOf(l.SpriteRect)}
 	for _, t := range l.Textures {
-		file, layers, mono, err := w.texture(t.Bitmap)
+		s, err := w.sheet(t.Bitmap)
 		if err != nil {
 			return IdleRender{}, err
 		}
-		srgb, signed, err := w.a.EspaceBitmap(t.Bitmap)
-		if err != nil {
-			return IdleRender{}, err
-		}
-		out.Textures = append(out.Textures, IdleTexture{Name: t.Name, File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono})
+		out.Textures = append(out.Textures, s.texture(t.Name))
 	}
 	if l.Model != 0 {
 		file, err := w.libModel(gm, l.Model)
@@ -264,27 +260,22 @@ func (w effectWriter) libRender(gm *library.Game, l *library.ParticleLook) (Idle
 // libModel writes the Library's particle mesh `id` as fx-<id>.bin, in the records model() writes
 // (x, y, z, u, v little-endian float32, GLB axes, three per triangle).
 func (w effectWriter) libModel(gm *library.Game, id uint32) (string, error) {
-	file := effectModelFile(id)
-	if w.written[file] {
-		return file, nil
-	}
-	m, err := gm.ParticleMesh(id)
-	if err != nil {
-		return "", err
-	}
-	buf := make([]byte, 0, len(m.Positions)*5*4)
-	put := func(v float32) { buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v)) }
-	for k, p := range m.Positions {
-		put(float32(p[0]))
-		put(float32(p[2]))
-		put(float32(-p[1]) + 0)
-		put(m.UV[k][0])
-		put(m.UV[k][1])
-	}
-	if err := w.write(file, buf); err != nil {
-		return "", err
-	}
-	return file, nil
+	return w.files.mesh(id, func() ([]byte, error) {
+		m, err := gm.ParticleMesh(id)
+		if err != nil {
+			return nil, err
+		}
+		buf := make([]byte, 0, len(m.Positions)*5*4)
+		put := func(v float32) { buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v)) }
+		for k, p := range m.Positions {
+			put(float32(p[0]))
+			put(float32(p[2]))
+			put(float32(-p[1]) + 0)
+			put(m.UV[k][0])
+			put(m.UV[k][1])
+		}
+		return buf, nil
+	})
 }
 
 // particleFunctions turns the Library's mapping functions into himap's, the type the entries carry,

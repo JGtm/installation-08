@@ -33,7 +33,7 @@ func TestParticleFunctionsCarriesColors(t *testing.T) {
 // TestLibRenderCarriesCenterOffset: libRender copies a particle look's CenterOffset through to
 // IdleRender (port list item 10, library particle_look.go ParticleLook.CenterOffset).
 func TestLibRenderCarriesCenterOffset(t *testing.T) {
-	w := effectWriter{written: map[string]bool{}}
+	w := effectWriter{}
 	look := &library.ParticleLook{CenterOffset: [2]float32{-0.4, 0.25}}
 	r, err := w.libRender(nil, look)
 	if err != nil {
@@ -47,7 +47,7 @@ func TestLibRenderCarriesCenterOffset(t *testing.T) {
 // TestLibRenderSpriteRect: libRender exports a particle's sprite rect when it is not the square
 // (-1, -1, 2, 2) (the pad line dd5be119's (-0.125, -1, 0.25, 2)) and leaves it out otherwise.
 func TestLibRenderSpriteRect(t *testing.T) {
-	w := effectWriter{written: map[string]bool{}}
+	w := effectWriter{}
 	line := [4]float32{-0.125, -1, 0.25, 2}
 	r, err := w.libRender(nil, &library.ParticleLook{SpriteRect: line})
 	if err != nil {
@@ -141,7 +141,7 @@ func TestAngleFadeEntry(t *testing.T) {
 // particle_look.go's header) round-trips as the zero value, so IdleRender's omitempty JSON tag
 // drops it as the Library's own server_effects.go does.
 func TestLibRenderCenterOffsetZeroOmitted(t *testing.T) {
-	w := effectWriter{written: map[string]bool{}}
+	w := effectWriter{}
 	r, err := w.libRender(nil, &library.ParticleLook{})
 	if err != nil {
 		t.Fatal(err)

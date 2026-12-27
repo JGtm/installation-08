@@ -11,17 +11,12 @@
 package weapons
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"image"
-	"image/draw"
-	"image/png"
 	"log/slog"
 	"math"
-	"path/filepath"
 	"regexp"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
@@ -327,7 +322,7 @@ type IdleTexture struct {
 // only what effectFilePattern matches: a new form goes in both, and in TestEffectFile.
 func effectTextureFile(id uint32) string { return fmt.Sprintf("fx-%08x.png", id) }
 
-// effectAlphaTextureFile: an a8_unorm bitmap written as the GPU samples it (alphaOnlyTexture).
+// effectAlphaTextureFile: an a8_unorm bitmap written as the GPU samples it (effectFiles.alphaSheet).
 func effectAlphaTextureFile(id uint32) string { return fmt.Sprintf("fx-%08x-a8.png", id) }
 
 // effectModelFile: a particle mesh (pmdf).
@@ -383,42 +378,40 @@ func functionName(v uint32) string {
 
 // openEffectModules opens the module index the effect passes read tags from and, when
 // wantLibrary, the Library's readers they need (the Library reads particle systems and object
-// chains himap cannot): the map's module plus the game's globals. gm is nil when the Library
-// cannot open (a caller that needs it then reports the failure; a weapon pass falls back to himap).
-func openEffectModules(ctx context.Context, wantLibrary bool, gameRoot, module string) (ix *himap.ModuleIndex, gm *library.Game, err error) {
+// chains himap cannot): the map's module plus the game's globals; done releases both. gm is nil when
+// the Library cannot open (a caller that needs it then reports the failure; a weapon pass falls back
+// to himap).
+func openEffectModules(ctx context.Context, wantLibrary bool, gameRoot, module string) (ix *himap.ModuleIndex, gm *library.Game, done func(), err error) {
 	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	ix, err = himap.NewModuleIndex(paths...)
+	ix, closeIndex, err := openIndex(ctx, paths...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("module index: %w", err)
+		return nil, nil, nil, fmt.Errorf("module index: %w", err)
 	}
 	if !wantLibrary {
-		return ix, nil, nil
+		return ix, nil, closeIndex, nil
 	}
-	if gm, err = library.OpenModules(paths...); err != nil {
+	gm, closeLibrary, err := openLibrary(ctx, paths...)
+	if err != nil {
 		slog.WarnContext(ctx, "library readers unavailable", "err", err)
-		gm = nil
+		return ix, nil, closeIndex, nil
 	}
-	return ix, gm, nil
+	return ix, gm, func() { closeLibrary(); closeIndex() }, nil
 }
 
 // readIdleEffects reads the idle effects of every weapon key and writes their files into dir. The
 // map is never nil; a weapon without one is left out.
 func readIdleEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, keys []string) (map[string][]IdleEffect, error) {
-	ix, gm, err := openEffectModules(ctx, libIdleEffects, gameRoot, module)
+	ix, gm, done, err := openEffectModules(ctx, libIdleEffects, gameRoot, module)
 	if err != nil {
 		return nil, err
 	}
-	defer closeModuleIndex(ctx, ix)
+	defer done()
 	out := map[string][]IdleEffect{}
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
-	// The Library reads idle particle systems himap cannot decode.
-	if gm != nil {
-		w.gm = gm
-		defer func() { _ = gm.Close() }()
-	}
+	w := newEffectWriter(ctx, a, dir)
+	w.gm = gm // the Library reads idle particle systems himap cannot decode
 	for _, key := range keys {
 		id, err := parseKey(key)
 		if err != nil {
@@ -447,11 +440,10 @@ func readIdleEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 	return out, nil
 }
 
-// effectWriter writes the effect files of one build (each file once).
+// effectWriter reads effects and writes the files they name (newEffectWriter).
 type effectWriter struct {
-	a       *himap.Arsenal
-	dir     string
-	written map[string]bool
+	a     *himap.Arsenal
+	files *effectFiles
 	// gm: the Library's readers for the idle effects himap does not read (nil: himap only).
 	gm *library.Game
 	// withFlares: idle effects also read their lens flare parts (IdleEffect.Flares); the gadget
@@ -1022,15 +1014,11 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 	out := IdleRender{Appearance: r.Appearance, BlendMode: r.BlendMode, Shader: fmt.Sprintf("%08x", r.Shader), Constants: r.Constants}
 	for _, t := range r.Textures {
-		file, layers, mono, err := w.texture(t.Bitmap)
+		s, err := w.sheet(t.Bitmap)
 		if err != nil {
 			return IdleRender{}, err
 		}
-		srgb, signed, err := w.a.EspaceBitmap(t.Bitmap)
-		if err != nil {
-			return IdleRender{}, err
-		}
-		out.Textures = append(out.Textures, IdleTexture{Name: t.Name, File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono})
+		out.Textures = append(out.Textures, s.texture(t.Name))
 	}
 	if r.Model != 0 {
 		file, err := w.model(r.Model)
@@ -1042,80 +1030,31 @@ func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 	return out, nil
 }
 
-// texture writes the bitmap `id` as fx-<id>.png, its layers stacked top to bottom; mono says its
-// format has one channel (IdleTexture.Mono).
-func (w effectWriter) texture(id uint32) (file string, layers int, mono bool, err error) {
-	file = effectTextureFile(id)
-	first, layers, err := w.a.BitmapParticule(id, 0, effectTextureSide)
-	if err != nil {
-		return "", 0, false, fmt.Errorf("bitmap %08x: %w", id, err)
-	}
-	mono = first.Monocanal
-	if w.written[file] {
-		return file, layers, mono, nil
-	}
-	b := first.Image.Bounds()
-	sheet := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()*layers))
-	draw.Draw(sheet, b, first.Image, b.Min, draw.Src)
-	for k := 1; k < layers; k++ {
-		t, _, err := w.a.BitmapParticule(id, k, effectTextureSide)
-		if err != nil {
-			return "", 0, false, fmt.Errorf("bitmap %08x: %w", id, err)
-		}
-		if t.Image.Bounds().Dx() != b.Dx() || t.Image.Bounds().Dy() != b.Dy() {
-			return "", 0, false, fmt.Errorf("bitmap %08x: layer %d of another size", id, k)
-		}
-		draw.Draw(sheet, image.Rect(0, k*b.Dy(), b.Dx(), (k+1)*b.Dy()), t.Image, t.Image.Bounds().Min, draw.Src)
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, sheet); err != nil {
-		return "", 0, false, err
-	}
-	if err := w.write(file, buf.Bytes()); err != nil {
-		return "", 0, false, err
-	}
-	return file, layers, mono, nil
-}
+// sheet writes the bitmap `id` as fx-<id>.png, its layers stacked top to bottom.
+func (w effectWriter) sheet(id uint32) (effectSheet, error) { return w.files.sheet(w.a, id) }
 
 // model writes the particle mesh `id` as fx-<id>.bin: little-endian float32 records of
 // (x, y, z, u, v), GLB axes, three per triangle.
 func (w effectWriter) model(id uint32) (string, error) {
-	file := effectModelFile(id)
-	if w.written[file] {
-		return file, nil
-	}
-	m, err := w.a.ModeleDeParticule(context.Background(), id)
-	if err != nil {
-		return "", err
-	}
-	buf := make([]byte, 0, len(m.Triangles)*3*5*4)
-	put := func(v float32) { buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v)) }
-	for _, t := range m.Triangles {
-		for _, k := range t {
-			p := m.Sommets[k]
-			put(float32(p[0]))
-			put(float32(p[2]))
-			put(float32(-p[1]) + 0)
-			put(m.UV[k][0])
-			put(m.UV[k][1])
+	return w.files.mesh(id, func() ([]byte, error) {
+		m, err := w.a.ModeleDeParticule(context.Background(), id)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if err := w.write(file, buf); err != nil {
-		return "", err
-	}
-	return file, nil
-}
-
-// write writes one effect file atomically, once per build.
-func (w effectWriter) write(file string, data []byte) error {
-	if _, err := writeFile(filepath.Join(w.dir, file), func(out ioWriter) error {
-		_, err := out.Write(data)
-		return err
-	}); err != nil {
-		return err
-	}
-	w.written[file] = true
-	return nil
+		buf := make([]byte, 0, len(m.Triangles)*3*5*4)
+		put := func(v float32) { buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v)) }
+		for _, t := range m.Triangles {
+			for _, k := range t {
+				p := m.Sommets[k]
+				put(float32(p[0]))
+				put(float32(p[2]))
+				put(float32(-p[1]) + 0)
+				put(m.UV[k][0])
+				put(m.UV[k][1])
+			}
+		}
+		return buf, nil
+	})
 }
 
 // gltf32 turns a Halo-axes vector into the GLB's axes.

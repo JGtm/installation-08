@@ -131,12 +131,12 @@ func readShieldEvents(ctx context.Context, a *himap.Arsenal, gameRoot, module, d
 	if err != nil {
 		return nil, err
 	}
-	gm, err := library.OpenModules(paths...)
+	gm, done, err := openLibrary(ctx, paths...)
 	if err != nil {
 		slog.WarnContext(ctx, "library readers unavailable: no shield events", "err", err)
 		return nil, nil
 	}
-	defer func() { _ = gm.Close() }()
+	defer done()
 	events, sections, skipped, err := gm.ShieldEvents(spartanBiped, spartanModel)
 	if err != nil {
 		slog.WarnContext(ctx, "shield events unreadable", "err", err)
@@ -146,7 +146,8 @@ func readShieldEvents(ctx context.Context, a *himap.Arsenal, gameRoot, module, d
 		slog.WarnContext(ctx, "shield events: part left out", "why", s)
 	}
 	out := &ShieldEvents{Events: map[string]*ShieldEvent{}}
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}, gm: gm}
+	w := newEffectWriter(ctx, a, dir)
+	w.gm = gm
 	shaders := generatorShaders{}
 	if s := library.ShieldDamageSection(sections); s != nil {
 		out.StunTime, out.StunDuration, out.RechargeTime = s.StunTime, s.StunDuration.Base, s.RechargeTime

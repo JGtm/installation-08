@@ -74,7 +74,8 @@ func WriteLevelEffects(ctx context.Context, gameRoot, mapModule, dir string, pla
 		return nil, err
 	}
 	defer func() { _ = a.Close() }()
-	w := effectWriter{a: a, gm: gm, dir: dir, written: map[string]bool{}}
+	w := newEffectWriter(ctx, a, dir)
+	w.gm = gm
 	out := &LevelEffects{Effects: map[string]ShotEffect{}, Placements: []LevelPlacement{}}
 	seen := map[uint32]bool{}
 	shaders := generatorShaders{}
@@ -173,17 +174,12 @@ func levelLensFlareEntry(ctx context.Context, a *himap.Arsenal, w effectWriter, 
 		if r.Flags&himap.LensReflectionNoRender != 0 {
 			continue
 		}
-		file, _, _, err := w.texture(r.Bitmap)
+		s, err := w.sheet(r.Bitmap)
 		if err != nil {
 			slog.WarnContext(ctx, "level lens flare texture unreadable", "lens", fmt.Sprintf("%08x", id), "bitm", fmt.Sprintf("%08x", r.Bitmap), "err", err)
 			continue
 		}
-		srgb, _, err := a.EspaceBitmap(r.Bitmap)
-		if err != nil {
-			slog.WarnContext(ctx, "level lens flare texture space unreadable", "lens", fmt.Sprintf("%08x", id), "bitm", fmt.Sprintf("%08x", r.Bitmap), "err", err)
-			continue
-		}
-		out.Reflections = append(out.Reflections, PadReflection{LensReflection: r, Texture: file, SRGB: srgb})
+		out.Reflections = append(out.Reflections, PadReflection{LensReflection: r, Texture: s.file, SRGB: s.srgb})
 	}
 	return out, true
 }

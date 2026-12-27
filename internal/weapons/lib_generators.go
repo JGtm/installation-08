@@ -341,15 +341,11 @@ func (w effectWriter) generatorTextures(in map[string]uint32) (map[string]IdleTe
 		if t == 0 {
 			continue
 		}
-		file, layers, mono, err := w.texture(t)
+		s, err := w.sheet(t)
 		if err != nil {
 			return nil, err
 		}
-		srgb, signed, err := w.a.EspaceBitmap(t)
-		if err != nil {
-			return nil, err
-		}
-		textures[role] = IdleTexture{Name: role, File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono}
+		textures[role] = s.texture(role)
 	}
 	return textures, nil
 }

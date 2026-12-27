@@ -35,7 +35,7 @@ func TestDropWallFromGame(t *testing.T) {
 	defer func() { _ = a.Close() }()
 	dir := t.TempDir()
 
-	dw, err := readDropWall(context.Background(), a, root, module, dir, nil)
+	dw, err := readDropWall(context.Background(), a, root, module, dir, &Result{})
 	if err != nil || dw == nil {
 		t.Fatalf("drop wall: %+v, %v", dw, err)
 	}

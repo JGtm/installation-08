@@ -237,18 +237,13 @@ func (r shotReader) decal(ctx context.Context, id uint32) (ShotDecal, bool) {
 		if d.albedo == 0 {
 			continue
 		}
-		file, layers, mono, err := r.w.texture(d.albedo)
+		s, err := r.w.sheet(d.albedo)
 		if err != nil {
 			slog.WarnContext(ctx, "decal albedo unreadable", "decs", key, "bitmap", fmt.Sprintf("%08x", d.albedo), "err", err)
 			continue
 		}
-		srgb, signed, err := r.w.a.EspaceBitmap(d.albedo)
-		if err != nil {
-			slog.WarnContext(ctx, "decal albedo space unreadable", "decs", key, "bitmap", fmt.Sprintf("%08x", d.albedo), "err", err)
-			continue
-		}
 		out.Decals = append(out.Decals, DecalEntry{
-			Albedo: IdleTexture{Name: "albedo", File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono},
+			Albedo: s.texture("albedo"),
 			Blend:  d.blend, Radius: d.radius, ClampAngle: d.clamp, CullAngle: d.cull, DepthBias: d.bias, Aspect: d.aspect,
 			Tint: d.tint, AlphaMultiplier: d.alphaMult,
 		})

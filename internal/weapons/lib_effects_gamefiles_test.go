@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -41,7 +42,7 @@ func TestLibEffectMatchesHimap(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = gm.Close() }()
-	w := effectWriter{a: a, dir: t.TempDir(), written: map[string]bool{}}
+	w := effectWriter{a: a, files: newEffectFiles(t.TempDir(), 0)}
 	for _, id := range []uint32{0x2ed0110d, 0x1e471031} {
 		hfx, err := a.EffetDeParticules(id)
 		if err != nil {
@@ -132,7 +133,7 @@ func TestFragDetonationFlare(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = a.Close() }()
-	w := effectWriter{a: a, dir: t.TempDir(), written: map[string]bool{}}
+	w := effectWriter{a: a, files: newEffectFiles(t.TempDir(), 0)}
 	flares := shotFlares(t.Context(), w, 0x5251a763)
 	b, _ := json.Marshal(flares)
 	t.Logf("%s", b)
@@ -141,8 +142,6 @@ func TestFragDetonationFlare(t *testing.T) {
 	}
 }
 
-// TestLibMeshMatchesHimap: the Library's particle mesh writes the same fx-<id>.bin bytes as himap's
-// (the Shock Rifle's three particle models).
 // TestFragDetonationMono: the Frag's detonation streak f146d2f5 is a one-channel bitmap (its
 // alpha is the channel, IdleTexture.Mono) and the starburst fc3c65ec is not.
 func TestFragDetonationMono(t *testing.T) {
@@ -159,18 +158,19 @@ func TestFragDetonationMono(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = a.Close() }()
-	w := effectWriter{a: a, dir: t.TempDir(), written: map[string]bool{}}
+	w := effectWriter{a: a, files: newEffectFiles(t.TempDir(), 0)}
 	for id, want := range map[uint32]bool{0xf146d2f5: true, 0xfc3c65ec: false} {
-		_, _, mono, err := w.texture(id)
+		s, err := w.sheet(id)
 		if err != nil {
 			t.Fatalf("%08x: %v", id, err)
 		}
-		if mono != want {
-			t.Errorf("%08x: mono %v, want %v", id, mono, want)
+		if s.mono != want {
+			t.Errorf("%08x: mono %v, want %v", id, s.mono, want)
 		}
 	}
 }
 
+// TestLibMeshMatchesHimap: the Library's particle mesh writes the same fx-<id>.bin bytes as himap's.
 func TestLibMeshMatchesHimap(t *testing.T) {
 	root, err := resolveGameRoot("")
 	if err != nil {
@@ -195,24 +195,44 @@ func TestLibMeshMatchesHimap(t *testing.T) {
 	}
 	defer func() { _ = gm.Close() }()
 	hd, ld := t.TempDir(), t.TempDir()
-	hw := effectWriter{a: a, dir: hd, written: map[string]bool{}}
-	lw := effectWriter{a: a, dir: ld, written: map[string]bool{}}
-	for _, id := range []uint32{0x3c8e80bc, 0x1338bc59, 0x1ed87b61} {
-		hf, err := hw.model(id)
+	hw := effectWriter{a: a, files: newEffectFiles(hd, 0)}
+	lw := effectWriter{a: a, files: newEffectFiles(ld, 0)}
+	both := 0
+	for _, key := range strings.Fields(libraryMeshes) {
+		id, err := parseKey(key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		lf, err := lw.libModel(gm, id)
-		if err != nil {
-			t.Fatal(err)
+		hf, herr := hw.model(id)
+		lf, lerr := lw.libModel(gm, id)
+		if herr != nil || lerr != nil {
+			t.Logf("%s: himap %v, library %v", key, herr, lerr)
+			continue
 		}
+		both++
 		hb, _ := os.ReadFile(filepath.Join(hd, hf))
 		lb, _ := os.ReadFile(filepath.Join(ld, lf))
 		if !bytes.Equal(hb, lb) {
-			t.Errorf("%08x: himap %d bytes, library %d bytes, not equal", id, len(hb), len(lb))
+			t.Errorf("%s: himap %d bytes, library %d bytes, not equal", key, len(hb), len(lb))
 		}
 	}
+	t.Logf("%d meshes read by both", both)
+	if both < 3 {
+		t.Errorf("only %d meshes read by both readers", both)
+	}
 }
+
+// libraryMeshes are the particle meshes the weapon library's effects name (the fx-<id>.bin files of a
+// full build, 2026-12-26). A build writes each once, by the reader of the pass that asks first
+// (effectFiles.mesh), so the two readers have to agree on every one.
+const libraryMeshes = `00005ca5 00007609 000108e8 0005a9e6 0005a9ec 0005a9ef 0005a9f0 0005a9f6 003a37fe 004066dc
+0040861b 0040861d 0040861f 00408621 00408625 00408a91 00408a94 00408aac 00408af7 00408b1c 0088d5e1 033e6700
+05ea4196 079d1d08 0a823160 1338bc59 138b6fa5 1523c9fa 1d72ba6e 1ecf36dc 1ed87b61 1fbec6b4 21c22528 2272b4a8
+25f01786 29acade0 2b233574 2b6a1a75 2ccdb782 2fa0d8ad 3c8e80bc 3f1a6760 3f348fff 45649fa5 482707a5 4b6b5474
+50a28025 528a46f8 53835be5 5408bc45 570249c4 577febc5 63ea5fd0 6beb24ac 6e979e1a 71466ed8 737c8a63 7664e8d9
+779804d7 82081f79 86fb3637 8d92ddd5 9567cf2a 966b4782 9a3a3946 9e1ab8ca a16ed9b7 ae0d2e10 ae7821d1 ba33e67f
+bd14c438 bd4bd8d5 bf3fba6d c1ef825b c3ddca2a ca44af5e cc35fdf4 daa82620 daea8420 dc250d38 de638384 dec178b9
+e313ff24 e76fd88c e832033f eeb817ea ef0b5895 efb24e0b f5d50288 f7aae9c1 f96c31a3 fbdbd483 fbf57d6a feeddddb`
 
 // TestSwordIdlePlasmaFromLibrary: the Energy Sword (4ff3937e) attaches its plasma 1dc92177 and
 // 308e2e2d, none of whose systems himap reads (shaders 1b9b5020, 226542e6); the idle reader takes

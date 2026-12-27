@@ -739,25 +739,19 @@ func openShotReader(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir
 	if err != nil {
 		return shotReader{}, nil, err
 	}
-	ix, err := himap.NewModuleIndex(paths...)
+	ix, closeIndex, err := openIndex(ctx, paths...)
 	if err != nil {
 		return shotReader{}, nil, fmt.Errorf("shot tag index: %w", err)
 	}
-	r = shotReader{w: effectWriter{a: a, dir: dir, written: map[string]bool{}}, ix: ix, shaders: generatorShaders{}, gameRoot: gameRoot, module: module,
+	r = shotReader{w: newEffectWriter(ctx, a, dir), ix: ix, shaders: generatorShaders{}, gameRoot: gameRoot, module: module,
 		libDone: map[libDetonationKey]libDetonationRead{}}
-	if gm, err := library.OpenModules(paths...); err != nil {
+	gm, closeLibrary, err := openLibrary(ctx, paths...)
+	if err != nil {
 		slog.WarnContext(ctx, "library readers unavailable: grenade detonations read by himap", "err", err)
-	} else {
-		r.gm = gm
+		return r, closeIndex, nil
 	}
-	return r, func() {
-		if r.gm != nil {
-			_ = r.gm.Close()
-		}
-		if err := ix.Close(); err != nil {
-			slog.WarnContext(ctx, "closing shot tag index", "err", err)
-		}
-	}, nil
+	r.gm = gm
+	return r, func() { closeLibrary(); closeIndex() }, nil
 }
 
 // weapon reads one weapon's shot, adding the effects it plays to `effects`. `barrels` is every
