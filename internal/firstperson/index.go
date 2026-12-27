@@ -69,9 +69,9 @@ import (
 // 23 (fix/fp-fire-variants, 2026-12-25): each action variant carries its stored weight
 // (Action.Weight: clip record +0x14, himap AnimationGraphe.Poids), so the viewer picks among an
 // action's variants by the game's rule on every shot instead of always playing variant 0.
-// 34 (24 to 33 are other lines' builds): the images are the game's own blocks where it stores BC7,
+// 25 (24 and 30 up are other lines' builds): the images are the game's own blocks where it stores BC7,
 // BC1 or BC5, else KTX2 (internal/texdepot), the arm pieces' names the whole digest too.
-const SchemaFirstPerson = 34
+const SchemaFirstPerson = 25
 
 // LibraryName is the first-person library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "first-person"
