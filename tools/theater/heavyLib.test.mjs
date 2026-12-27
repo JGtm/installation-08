@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { appMemory, extendLock, giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, PLAIN_FREE_MEM_GB, readLock, stopScript, takeLock, testProblem, under, waitsStill } from './heavyLib.mjs'
+import { appMemory, extendLock, giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, PLAIN_CPU_PCT, PLAIN_FREE_MEM_GB, readLock, stopScript, takeLock, testProblem, under, waitsStill } from './heavyLib.mjs'
 import { cmdLine, drawsNothing, parseRun, takeTwice } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
@@ -31,6 +31,9 @@ test('a job that draws nothing has a lower memory floor, never one above the PC\
   assert.deepEqual(overLimits({ ...calm, memFreeGB: 13 }, undefined, { gpu: false }), [])
   assert.match(overLimits({ ...calm, memFreeGB: 13 })[0], /under 16 GB/)
   assert.match(overLimits({ ...calm, memFreeGB: PLAIN_FREE_MEM_GB - 1 }, undefined, { gpu: false })[0], /11\.0 GB memory free is under 12 GB/)
+  assert.deepEqual(overLimits({ ...calm, cpuPct: PLAIN_CPU_PCT }, undefined, { gpu: false }), [])
+  assert.match(overLimits({ ...calm, cpuPct: PLAIN_CPU_PCT + 1 }, undefined, { gpu: false })[0], /CPU 76% is over 75%/)
+  assert.match(overLimits({ ...calm, cpuPct: PLAIN_CPU_PCT })[0], /CPU 75% is over 50%/)
   assert.deepEqual(overLimits({ ...calm, memFreeGB: 6, memTotalGB: 16 }, undefined, { gpu: false }), [])
 })
 
