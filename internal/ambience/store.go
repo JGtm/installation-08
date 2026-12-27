@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 )
@@ -19,8 +20,8 @@ type store struct {
 	out     string
 	streams *streams
 	scans   *soundtags.BankScans
-	written kept[Take]   // by media id
-	reverbs kept[Reverb] // by sound environment tag id
+	written parallel.Memo[uint32, Take]   // by media id
+	reverbs parallel.Memo[uint32, Reverb] // by sound environment tag id
 
 	mu sync.Mutex
 	// akd holds each written media's `akd ` gains (wwise.AKDs.NormalizeDB folds them into the
@@ -55,43 +56,4 @@ func (s *store) normalizeDB(mix wwise.MediaMix, id uint32) float64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.akd.NormalizeDB(mix, id)
-}
-
-// kept makes one value an id and keeps it: two maps asking for the same one at once make it once,
-// and an attempt that yields none leaves the next map to try from its own banks.
-type kept[T any] struct {
-	mu    sync.Mutex
-	slots map[uint32]*keptSlot[T]
-}
-
-type keptSlot[T any] struct {
-	mu   sync.Mutex
-	v    T
-	have bool
-}
-
-// get returns the value of id, made by mk the first time; false when mk has none.
-func (k *kept[T]) get(id uint32, mk func() (T, bool, error)) (T, bool, error) {
-	k.mu.Lock()
-	if k.slots == nil {
-		k.slots = map[uint32]*keptSlot[T]{}
-	}
-	s := k.slots[id]
-	if s == nil {
-		s = &keptSlot[T]{}
-		k.slots[id] = s
-	}
-	k.mu.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.have {
-		return s.v, true, nil
-	}
-	v, ok, err := mk()
-	if err != nil || !ok {
-		var none T
-		return none, false, err
-	}
-	s.v, s.have = v, true
-	return v, true, nil
 }

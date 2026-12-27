@@ -366,7 +366,7 @@ func (b *builder) mapBed(key string) (Bed, string, error) {
 
 // reverb synthesizes and writes one sound environment's impulse response, once per build.
 func (b *builder) reverb(tags tagSource, env uint32) (Reverb, error) {
-	r, _, err := b.reverbs.get(env, func() (Reverb, bool, error) {
+	r, _, err := b.reverbs.Get(env, func() (Reverb, bool, error) {
 		er, err := readEnvReverb(tags, env, b.buses)
 		if err != nil {
 			return Reverb{}, false, err
@@ -455,7 +455,7 @@ func (b *builder) loopTakes(tags tagSource, loop uint32) ([]Take, string, error)
 
 // extract writes one media as an Ogg take, once per build; false when it is not Wwise Vorbis.
 func (b *builder) extract(bank *wwise.Bank, id uint32) (Take, bool, error) {
-	return b.written.get(id, func() (Take, bool, error) {
+	return b.written.Get(id, func() (Take, bool, error) {
 		raw, err := b.streams.mediaBytes(bank, id)
 		if err != nil {
 			return Take{}, false, err
