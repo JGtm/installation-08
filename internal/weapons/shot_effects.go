@@ -12,15 +12,16 @@
 //	proj 96555d72 root         object/attachments: effe 9f69be2d (the flight effect, at the
 //	                           projectile's `root`), lsnd 7bab12d7 (its sound, not read here);
 //	                           object/material effects foot 6bb1cc8c; maximum range 500;
-//	                           initial and final velocity 5000 world units a second; impact effect
-//	                           and detonation effects none
+//	                           initial and final velocity 5000 world units a second; detonation
+//	                           effects none
 //	foot 6bb1cc8c              per material, the effect a hit plays: `default_material` names effe
 //	                           3b3d55b3 (in both of its slots that name that material)
 //
 // The projectile's other references are left out and named here: its submunitions (proj 232cea71,
-// spawned on a hit on a valid target toward the nearest enemy within 3.5 units, draws effe b76936d8
-// between the two through its `chaining attach effect`; c489908c, 1fb5f098, cb508a1a on charged or
-// super-combine hits), whose targets a film does not give.
+// spawned on a hit on a unit, crate, device or weapon toward the nearest enemy or neutral one of them
+// within 3.5 units, draws effe b76936d8 between the two through its `chaining attach effect`; c489908c,
+// between enemies within 5 units on a charged hit, draws the same; 1fb5f098, cb508a1a on super-combine
+// hits), whose targets a film does not give.
 //
 // THE LAYOUTS: the proj, foot and effe offsets below are the live tags' (the proj root is 3256
 // bytes, 40 more than the reference layout: fields were added since). They were measured by
@@ -37,6 +38,11 @@
 // is the `default_material` row: no weapon projectile's table names an effect on a material 0
 // row (the Library's "impact.default"), 89 of 105 name one on `default_material` (probe,
 // 2026-11-22). Per-material impacts are not read: a film does not say what a shot hit.
+//
+// THE PROJECTILE'S OWN IMPACT (infinite-library projectile-fields.md section 5): a hit plays the
+// projectile's object impact effect (+0x9e4) when it names one and the shot hit an object, else its
+// impact effect (+0x9c8), on top of the material effects' one; the flag projNoImpactBit turns both
+// off. They are roles (`WeaponShot.Roles`), never `WeaponShot.Impact`, which stays the surface's.
 package weapons
 
 import (
@@ -70,6 +76,8 @@ const (
 	attachStride           = 208
 	attachOffType          = 4
 	projOffParent          = 0x6d0 // parent (`proj`)
+	projOffFlags           = 0x6ec // bit 15: plays no impact effect of its own
+	projNoImpactBit        = 1 << 15
 	projOffSecondaryFlags  = 0x6f0 // bit 7: "is considered a grenade"
 	projIsGrenadeBit       = 1 << 7
 	projOffMaxRange        = 1832  // maximum range (world units)
@@ -77,9 +85,9 @@ const (
 	projOffDetonationStart = 0x750 // detonation started effect
 	projOffDetonationA     = 0x76c // detonation effect (airborne)
 	projOffDetonationG     = 0x788 // detonation effect (ground)
-	projOffAttachedCont    = 0x7ec // attached continuous effect (a stuck projectile's)
-	projOffImpactEffect    = 0x9cc // impact effect
-	projOffObjectImpact    = 0x9e8 // object impact effect
+	projOffAttachedCont    = 0x7e4 // attached continuous effect (a stuck projectile's)
+	projOffImpactEffect    = 0x9c8 // impact effect
+	projOffObjectImpact    = 0x9e4 // object impact effect
 	projOffInitialSpeed    = 2784  // initial velocity (world units a second)
 	projOffFinalSpeed      = 2788  // final velocity
 	projOffAccelRange      = 0xb18 // acceleration range: two distances flown (world units)
@@ -258,8 +266,9 @@ type WeaponShot struct {
 	// FlightScales: those attachments with the projectile's functions scaling them
 	// (attached_scales.go); nil without one or unreadable (the view feeds 1).
 	FlightScales *AttachedScales `json:"flightScales,omitempty"`
-	// Impact: the effect a hit plays ("" without one), and where it was read: "impact effect" or
-	// "detonation effect" (the projectile's own), or "material effects" (its `default_material`).
+	// Impact: the effect a hit plays ("" without one), and where it was read: "detonation effect"
+	// (the projectile's own), or "material effects" (its `default_material`). The projectile's own
+	// impact effects play on top of it: roles "impact" and "objectImpact" (see the header).
 	Impact     string `json:"impact,omitempty"`
 	ImpactFrom string `json:"impactFrom,omitempty"`
 	// Roles: the projectile's effect roles the view can draw (`projRoles`, and "impact.default",
@@ -409,7 +418,7 @@ type projectileShot struct {
 	accelRange               [2]float32
 	materialFxRadius         float32 // material effect radius (`GrenadeShot.MaterialEffectRadius`)
 	flight                   []uint32
-	impact                   uint32 // the projectile's own impact or detonation effect
+	impact                   uint32 // the projectile's own detonation effect
 	impactFrom               string
 	materialFx               uint32
 	model, parent            uint32
@@ -502,9 +511,15 @@ func readProjectile(raw []byte) (projectileShot, error) {
 		}
 	}
 	p.roles = map[string]uint32{}
-	// A role reference naming another group is dropped, not refused (The Library's refOfGroup): 7
-	// barrel projectiles of this build hold filler bytes (bc bc bc bc) as their impact effect's group.
+	flags1, err := root.U32(projOffFlags)
+	if err != nil {
+		return projectileShot{}, err
+	}
+	// A role reference naming another group is dropped, not refused (The Library's refOfGroup).
 	for _, r := range projRoles {
+		if flags1&projNoImpactBit != 0 && (r.off == projOffImpactEffect || r.off == projOffObjectImpact) {
+			continue
+		}
 		if id, g, ok := root.TagRef(r.off); ok && g == groupEffect && id != 0 {
 			p.roles[r.name] = uint32(id)
 		}
@@ -512,7 +527,7 @@ func readProjectile(raw []byte) (projectileShot, error) {
 	for _, src := range []struct {
 		role string
 		from string
-	}{{"impact", "impact effect"}, {"detonationGround", "detonation effect"}, {"detonationAirborne", "detonation effect"}} {
+	}{{"detonationGround", "detonation effect"}, {"detonationAirborne", "detonation effect"}} {
 		if id := p.roles[src.role]; id != 0 {
 			p.impact, p.impactFrom = id, src.from
 			break
