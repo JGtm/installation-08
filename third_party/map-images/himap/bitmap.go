@@ -111,11 +111,18 @@ func LitBitmap(idx *ModuleIndex, id uint32, cote int) (Texture, error) {
 	if err != nil {
 		return Texture{}, err
 	}
+	return litPremier(m, f, brut, e, cote)
+}
+
+// litPremier decode le premier bitmap du tag deja extrait `brut`, d'en-tete `e`.
+// LOCAL-CHANGE (infinite-theater-3d): split out of LitBitmap for LitFeuille (bitmap_couches.go).
+func litPremier(m *himodule.Module, f himodule.File, brut []byte, e enteteBitmap, cote int) (Texture, error) {
 	fm, ok := bitmapdecode.Lookup(e.format)
 	if !ok {
 		return Texture{}, fmt.Errorf("%w : %d", ErrFormatBitmap, e.format)
 	}
 	var t Texture
+	var err error
 	if f.ActualResourceSize > 0 {
 		t, err = decodeNiveau(f.Donnees(brut), e.larg, e.haut, fm, bitmapdecode.Tight, cote)
 	} else {
