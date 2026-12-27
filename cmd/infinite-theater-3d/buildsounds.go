@@ -197,11 +197,16 @@ func buildUISounds(ctx context.Context, gameRoot, dataDir string) (*uisounds.Res
 // buildAmbienceSounds is the ambience extraction both build-sounds and the server's sound job
 // run: every multiplayer map's main ambient bed, into the data directory's sound folder.
 func buildAmbienceSounds(ctx context.Context, gameRoot, dataDir string) (*ambience.Result, error) {
+	return ambienceSounds(ctx, gameRoot, dataDir, nil)
+}
+
+// ambienceSounds is buildAmbienceSounds telling progress, when set, how many of its items are done.
+func ambienceSounds(ctx context.Context, gameRoot, dataDir string, progress func(done, total int)) (*ambience.Result, error) {
 	root, err := deployRootFor(gameRoot)
 	if err != nil {
 		return nil, err
 	}
-	res, err := ambience.Build(ctx, ambience.Options{GameRoot: root, OutDir: soundsBuildDir(dataDir)})
+	res, err := ambience.Build(ctx, ambience.Options{GameRoot: root, OutDir: soundsBuildDir(dataDir), Progress: progress})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}

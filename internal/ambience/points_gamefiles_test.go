@@ -8,13 +8,11 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
-	"github.com/llampwall/infinite-theater-3d/internal/announcer"
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 )
 
@@ -29,9 +27,7 @@ func TestScenarioPointEmitters(t *testing.T) {
 		t.Skipf("no installed game: %v", err)
 	}
 	dir := t.TempDir()
-	res := &Result{Manifest: &Manifest{Version: ManifestVersion, Maps: map[string]Bed{}}, Skipped: map[string][]string{}}
-	b := &builder{root: root, out: dir, res: res,
-		streams: &streams{dir: filepath.Join(announcer.SoundRoot(root), "SFX")}, written: map[uint32]Take{}, reverbs: map[uint32]Reverb{}}
+	b := &builder{store: newStore(root, dir)}
 	beds := map[string]Bed{}
 	for _, key := range []string{"sgh_interlock", "fo08_wetland"} {
 		bed, reason, err := b.mapBed(key)
