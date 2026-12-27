@@ -18,6 +18,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
@@ -84,23 +85,18 @@ func (h serverHandlers) handleFirstPersonFile(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "first_person_file_not_available", "file": name})
 		return
 	}
-	info, err := os.Stat(full)
-	if err != nil || info.IsDir() {
+	f, err := texdepot.Open(full)
+	if errors.Is(err, os.ErrNotExist) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "first_person_file_not_available", "file": name})
 		return
 	}
-	f, err := os.Open(full)
 	if err != nil {
-		if os.IsNotExist(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "first_person_file_not_available", "file": name})
-			return
-		}
 		slog.Error("open first-person file", "err", err, "file", name)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	defer f.Close()
-	serveLibraryContent(w, r, name, info, f)
+	serveLibraryContent(w, r, name, f)
 }
 
 // handleFirstPersonBuild answers POST /api/first-person/build: it starts or joins the
@@ -163,16 +159,15 @@ func (h serverHandlers) serveFirstPersonWeaponModel(w http.ResponseWriter, r *ht
 		return
 	}
 	full, ok := resolveFirstPersonFile(h.root, file)
-	info, serr := os.Stat(full)
-	if !ok || serr != nil {
+	if !ok {
 		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))
 		return
 	}
-	f, err := os.Open(full)
+	f, err := texdepot.Open(full)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))
 		return
 	}
 	defer f.Close()
-	serveLibraryContent(w, r, file, info, f)
+	serveLibraryContent(w, r, file, f)
 }

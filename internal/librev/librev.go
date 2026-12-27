@@ -42,9 +42,10 @@ func Dir(dataDir, name string, rev int) string {
 
 // File is where file is read from, for a library whose file names name their content: the revision's
 // own folder when it is there (files are added to it before, and beside, a full build), else Dir's.
-func File(dataDir, name string, rev int, file string) string {
+// there says whether a file is at a path (texdepot.Exists: the disk may hold an image packed).
+func File(dataDir, name string, rev int, file string, there func(path string) bool) string {
 	own := filepath.Join(BuildDir(dataDir, name, rev), file)
-	if _, err := os.Stat(own); err == nil {
+	if there(own) {
 		return own
 	}
 	return filepath.Join(Dir(dataDir, name, rev), file)

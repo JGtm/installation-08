@@ -2,7 +2,8 @@
 
 // Package texdepot keeps the images of a library's GLBs in files beside them, once each, named by the
 // digest of their content: every model that shows an image names the same file (a URI relative to the
-// GLB), so the disk holds it once and the viewer fetches it once.
+// GLB), so the disk holds it once and the viewer fetches it once. The game's own texture blocks lie on
+// the disk packed, and whoever reads a library file through Open gets them as they were stored.
 package texdepot
 
 import (
@@ -49,7 +50,7 @@ type image struct {
 	done bool
 }
 
-// Counts are the files a depot stored, their bytes, and the images given to Store (a painted surface's
+// Counts are the files a depot stored, their bytes on the disk, and the images given to Store (a painted surface's
 // image is given once however many materials name it: himap.SurfaceImageStats.Uses counts those).
 type Counts struct {
 	Files      int
@@ -90,13 +91,14 @@ func (d *Depot) put(data []byte, mime string) (string, error) {
 	if im.done {
 		return name, nil
 	}
-	if err := write(filepath.Join(d.dir, name), data); err != nil {
+	size, err := write(filepath.Join(d.dir, name), data)
+	if err != nil {
 		return "", fmt.Errorf("image %s: %w", name, err)
 	}
 	im.done = true
 	d.mu.Lock()
 	d.counts.Files++
-	d.counts.Bytes += int64(len(data))
+	d.counts.Bytes += size
 	d.mu.Unlock()
 	return name, nil
 }
@@ -132,38 +134,42 @@ func LogSurfaces(ctx context.Context, library string, s himap.SurfaceImageStats)
 // temps numbers this process's temporary files.
 var temps atomic.Int64
 
-// write puts data at path under a temporary name first, so that a reader never sees half a file. The
-// name is the content's digest: a whole file of that name is this image already, from an earlier build
-// or another depot, and replacing it fails while a viewer reads it.
-func write(path string, data []byte) error {
-	if whole(path, len(data)) {
-		return nil
+// write puts data at path, or packed beside it (pack), under a temporary name first, so that a reader never
+// sees half a file. The name is the content's digest: a whole file of that name is this image already, from
+// an earlier build or another depot, and replacing it fails while a viewer reads it. It returns the file's
+// size on the disk.
+func write(path string, data []byte) (int64, error) {
+	if size, ok := stored(path, len(data)); ok {
+		return size, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return 0, err
 	}
+	content, ending := pack(data)
 	// Its own name for each write: two writers of one temporary file break each other's rename.
 	tmp := fmt.Sprintf("%s.%d-%d.tmp", path, os.Getpid(), temps.Add(1))
-	err := os.WriteFile(tmp, data, 0o644) //nolint:gosec // library folder, set by the caller
+	err := os.WriteFile(tmp, content, 0o644) //nolint:gosec // library folder, set by the caller
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = os.Rename(tmp, path+ending)
 	}
 	if err == nil {
-		return nil
+		return int64(len(content)), nil
 	}
 	_ = os.Remove(tmp)
 	// Windows refuses one of two renames onto the same name while the other is under way.
 	for range 10 {
-		if whole(path, len(data)) {
-			return nil
+		if size, ok := stored(path, len(data)); ok {
+			return size, nil
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return err
+	return 0, err
 }
 
-// whole says whether the file is there at its full size.
-func whole(path string, size int) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Size() == int64(size)
+// stored says whether an image of size bytes is there whole, plain or packed, and its size on the disk.
+func stored(path string, size int) (int64, bool) {
+	if info, err := os.Stat(path); err == nil && info.Size() == int64(size) {
+		return info.Size(), true
+	}
+	return packedWhole(path+packed, size)
 }

@@ -88,7 +88,7 @@ func LibraryBuildDir(dataDir string) string {
 // LibraryFile is where the library file `name` is read from: a rig built on request is in this
 // revision's folder while the library may still be the old folder's.
 func LibraryFile(dataDir, name string) string {
-	return librev.File(dataDir, LibraryName, SchemaFirstPerson, name)
+	return librev.File(dataDir, LibraryName, SchemaFirstPerson, name, texdepot.Exists)
 }
 
 // EffectMarker is a marker an idle effect emits at, on the rig: its name (StringID, hex), the bone

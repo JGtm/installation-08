@@ -9,7 +9,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -106,10 +105,8 @@ func resolveWeaponFile(root *store.Root, file string) (string, bool) {
 	}
 	if texdepot.IsFile(file) {
 		// A painted model's image. The weapon models built on request keep theirs beside them.
-		if model, ok := joinInside(weapons.WeaponModelDir(root.Dir()), file); ok {
-			if info, err := os.Stat(model); err == nil && !info.IsDir() {
-				return model, true
-			}
+		if model, ok := joinInside(weapons.WeaponModelDir(root.Dir()), file); ok && texdepot.Exists(model) {
+			return model, true
 		}
 		return joinInside(dir, file)
 	}
@@ -234,24 +231,19 @@ func weaponModelKeyOf(file string) (string, bool) {
 // serveWeaponFile serves one resolved library file (range-capable); a missing file or a
 // directory is the JSON 404 notFound.
 func (h serverHandlers) serveWeaponFile(w http.ResponseWriter, r *http.Request, file, full string, notFound map[string]string) {
-	info, err := os.Stat(full)
-	if err != nil || info.IsDir() {
+	f, err := texdepot.Open(full)
+	if errors.Is(err, os.ErrNotExist) {
 		writeJSON(w, http.StatusNotFound, notFound)
 		return
 	}
-	f, err := os.Open(full)
 	if err != nil {
-		if os.IsNotExist(err) {
-			writeJSON(w, http.StatusNotFound, notFound)
-			return
-		}
 		slog.Error("open weapon library file", "err", err, "file", file)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", spartanpieces.FileType(file))
-	serveLibraryContent(w, r, file, info, f)
+	serveLibraryContent(w, r, file, f)
 }
 
 // serveLibraryContent answers a weapon, first-person or Spartan piece library file so the page's
@@ -260,14 +252,14 @@ func (h serverHandlers) serveWeaponFile(w http.ResponseWriter, r *http.Request, 
 // file again. Without them every use downloaded the file in full: pkg95's repeat open of Solitude
 // fetched six weapon effect images and two first-person textures twice each (2026-12-04), one of
 // them 4.3 MB in 0.2 s, because two loaders asked for it.
-func serveLibraryContent(w http.ResponseWriter, r *http.Request, name string, info os.FileInfo, f io.ReadSeeker) {
+func serveLibraryContent(w http.ResponseWriter, r *http.Request, name string, f *texdepot.File) {
 	if texdepot.IsFile(name) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
-	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, info.Size(), info.ModTime().UnixNano()))
-	http.ServeContent(w, r, name, info.ModTime(), f)
+	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, f.Size, f.ModTime.UnixNano()))
+	http.ServeContent(w, r, name, f.ModTime, f.ReadSeeker)
 }
 
 // handleWeaponBuild answers POST /api/weapons/build: it starts or joins the weapon library
