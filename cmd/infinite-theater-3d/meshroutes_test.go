@@ -40,7 +40,7 @@ func TestMeshEffectRoute(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "fx-1234abcd.png"), []byte("texture"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "forge_object_effects.json"), []byte("forge-"+string(quality)), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "forge_object_effects.json"), []byte(`{"from":"`+string(quality)+`","placements":[]}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,7 +52,7 @@ func TestMeshEffectRoute(t *testing.T) {
 		{"/api/matches/abc/mesh/fx/level_effects.json", 200, "standard"},
 		{"/api/matches/abc/mesh/fx/level_effects.json?quality=high", 200, "high"},
 		{"/api/matches/abc/mesh/fx/fx-1234abcd.png", 200, "texture"},
-		{"/api/matches/abc/mesh/fx/forge_object_effects.json", 200, "forge-standard"},
+		{"/api/matches/abc/mesh/fx/forge_object_effects.json", 200, `{"from":"standard","placements":[]}`},
 		{"/api/matches/abc/mesh/fx/fx-00000000.png", 404, ""},
 		{"/api/matches/abc/mesh/fx/secret.json", 404, ""},
 	} {
