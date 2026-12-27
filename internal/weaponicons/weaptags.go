@@ -24,10 +24,16 @@
 package weaponicons
 
 import (
+	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
+	"sync"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
 // maxAtlasIndex bounds the kept indices: beyond it, the value read is not an atlas index
@@ -44,25 +50,36 @@ const maxAtlasIndex = 128
 
 // weapTagsByIndex returns, per contour/silhouette index, the tags that claim it, and per kill feed
 // index the tags whose UI display `name` is that sprite's cracked name (kfNames) — both sorted,
-// deduplicated. A kill feed sprite whose name is not cracked gets no tags.
-func weapTagsByIndex(ix *tagIndex, kfNames map[int]string) (bySheet, byKillfeed map[int][]string, err error) {
+// deduplicated. A kill feed sprite whose name is not cracked gets no tags. Every tag of the install
+// that is not a bitmap is unpacked for it, on all cores.
+func weapTagsByIndex(ctx context.Context, ix *tagIndex, kfNames map[int]string) (bySheet, byKillfeed map[int][]string, err error) {
 	offSprite, offIndex, offName := uiBlockOffsets()
 	kfByHash := make(map[uint32]int, len(kfNames))
 	for idx, name := range kfNames {
 		kfByHash[uint32(mapvar.LabelHash(name))] = idx
 	}
 	seen := map[uint32]bool{}
-	byIndex := map[int]map[string]bool{}
-	byKF := map[int]map[string]bool{}
-	for group, refs := range ix.byGroup {
+	var refs []tagRef
+	for _, group := range slices.Sorted(maps.Keys(ix.byGroup)) {
 		if group == "bitm" {
 			continue // bitmaps carry no interface block
 		}
-		for _, r := range refs {
-			if seen[r.ID] {
-				continue
+		for _, r := range ix.byGroup[group] {
+			if !seen[r.ID] {
+				seen[r.ID] = true
+				refs = append(refs, r)
 			}
-			seen[r.ID] = true
+		}
+	}
+	var mu sync.Mutex
+	byIndex := map[int]map[string]bool{}
+	byKF := map[int]map[string]bool{}
+	// A block of tags an item: most are a few hundred bytes. extract only reads the index, whose
+	// archives buildIndex left open.
+	const block = 256
+	blocks := (len(refs) + block - 1) / block
+	err = parallel.Run(ctx, parallel.Sequence(blocks), parallel.WorkersFor(ctx), nil, func(ctx context.Context, i int) error {
+		for _, r := range refs[i*block : min((i+1)*block, len(refs))] {
 			data, err := ix.extract(r)
 			if err != nil {
 				continue
@@ -76,15 +93,21 @@ func weapTagsByIndex(ix *tagIndex, kfNames map[int]string) (bySheet, byKillfeed 
 				continue
 			}
 			tag := fmt.Sprintf("%08x", r.ID)
-			if kf, named := kfByHash[readU32LE(data, abs+offName)]; named {
+			kf, named := kfByHash[readU32LE(data, abs+offName)]
+			idx := int(readU32LE(data, abs+offIndex))
+			mu.Lock()
+			if named {
 				addTag(byKF, kf, tag)
 			}
-			idx := int(readU32LE(data, abs+offIndex))
-			if idx < 0 || idx >= maxAtlasIndex {
-				continue
+			if idx >= 0 && idx < maxAtlasIndex {
+				addTag(byIndex, idx, tag)
 			}
-			addTag(byIndex, idx, tag)
+			mu.Unlock()
 		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 	return sortedTags(byIndex), sortedTags(byKF), nil
 }

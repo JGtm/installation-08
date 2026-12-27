@@ -258,15 +258,15 @@ func decodeAlphaGlyphBox(ix *tagIndex, id uint32, idx int) (*image.NRGBA, bitmIm
 	return crop, im, image.Rect(minX, minY, maxX+1, maxY+1), nil
 }
 
-// writePNG writes img as a best-compressed PNG.
+// writePNG writes img as a PNG. Not at the best compression: over the HUD set it took ten times
+// the default's time (34 s against 3 s on one core) for files 7% smaller.
 func writePNG(path string, img image.Image) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
-	return enc.Encode(f, img)
+	return png.Encode(f, img)
 }
 
 // alphaNoise measures the density of OPACITY TRANSITIONS per pixel, line by line.
