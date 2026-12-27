@@ -28,7 +28,6 @@
 package himap
 
 import (
-	"bytes"
 	"image"
 	"image/png"
 )
@@ -130,11 +129,7 @@ func extrasReflexions(doc *gltfDoc, bin *tamponGLB, probes []ProbeReflexion) []a
 		if stacked == nil {
 			continue // UsableReflectionProbes already excluded this case; defensive only.
 		}
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, stacked); err != nil {
-			continue
-		}
-		tex := ajouteImage(doc, bin, buf.Bytes(), mimePNG)
+		tex := doc.ajoutePNG(&png.Encoder{}, stacked) // LOCAL-CHANGE (infinite-theater-3d): beside the others
 		entry := map[string]any{"position": r.Position, "texture": tex}
 		if r.Volume.Valid {
 			entry["volume"] = volumeExtra(r.Volume)

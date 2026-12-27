@@ -35,7 +35,7 @@ func TestBusyIdleTransitions(t *testing.T) {
 }
 
 // While the whole machine is theirs, builds have every core: from their start, or from the moment it is
-// given and until it is taken back.
+// given and until it is taken back, by both when both gave it.
 func TestWholeMachine(t *testing.T) {
 	all := max(runtime.NumCPU(), HalfCores()+1)
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(all))
@@ -48,16 +48,19 @@ func TestWholeMachine(t *testing.T) {
 	}
 	end := c.begin()
 	limit("a build", HalfCores())
-	c.wholeMachine(true)
+	c.give(&c.whole, true)
 	limit("given while it builds", runtime.NumCPU())
-	c.wholeMachine(false)
+	c.give(&c.waited, true)
+	c.give(&c.whole, false)
+	limit("a player still waits", runtime.NumCPU())
+	c.give(&c.waited, false)
 	limit("taken back", HalfCores())
-	c.wholeMachine(true)
+	c.give(&c.waited, true)
 	end()
 	limit("no build", all)
 	end = c.begin()
 	limit("given before it builds", runtime.NumCPU())
-	c.wholeMachine(false)
+	c.give(&c.waited, false)
 	end()
 	limit("ended", all)
 }

@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
 type LevelPlacement struct {
@@ -76,27 +78,27 @@ func WriteLevelEffects(ctx context.Context, gameRoot, mapModule, dir string, pla
 	defer func() { _ = a.Close() }()
 	w := newEffectWriter(ctx, a, dir)
 	w.gm = gm
-	out := &LevelEffects{Effects: map[string]ShotEffect{}, Placements: []LevelPlacement{}}
-	seen := map[uint32]bool{}
-	shaders := generatorShaders{}
+	// The effects a placement starts, a second one that repeats the first left out.
+	var starts []LevelPlacement
+	var ids []uint32
 	for _, p := range placements {
 		for i, id := range p.Effets {
-			if id == 0 || (i == 1 && id == p.Effets[0]) {
-				continue
+			if id != 0 && (i != 1 || id != p.Effets[0]) {
+				starts = append(starts, LevelPlacement{fmt.Sprintf("%08x", id), p.Position, p.Orientation, p.Drapeaux})
+				ids = append(ids, id)
 			}
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			key := fmt.Sprintf("%08x", id)
-			if !seen[id] {
-				seen[id] = true
-				if e, ok := w.levelEffect(ctx, gm, shaders, id); ok {
-					out.Effects[key] = e
-				}
-			}
-			if _, ok := out.Effects[key]; ok {
-				out.Placements = append(out.Placements, LevelPlacement{key, p.Position, p.Orientation, p.Drapeaux})
-			}
+		}
+	}
+	out := &LevelEffects{Placements: []LevelPlacement{}}
+	out.Effects, err = eachOnce(ctx, ids, func(ctx context.Context, id uint32) (ShotEffect, bool) {
+		return w.levelEffect(ctx, gm, generatorShaders{}, id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range starts {
+		if _, ok := out.Effects[p.Effect]; ok {
+			out.Placements = append(out.Placements, p)
 		}
 	}
 	lenses, err := himap.LitLensFlaresScenario(mapModule)
@@ -104,23 +106,42 @@ func WriteLevelEffects(ctx context.Context, gameRoot, mapModule, dir string, pla
 		slog.WarnContext(ctx, "placed lens flares unreadable, sidecar written without them", "err", err)
 		return out, nil
 	}
-	lensSeen := map[uint32]bool{}
+	ids = ids[:0]
 	for _, lp := range lenses {
-		if lp.Lens == 0 {
-			continue
+		if lp.Lens != 0 {
+			ids = append(ids, lp.Lens)
 		}
+	}
+	out.LensFlares, err = eachOnce(ctx, ids, func(ctx context.Context, id uint32) (LevelLensFlare, bool) {
+		return levelLensFlareEntry(ctx, a, w, id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, lp := range lenses {
 		key := fmt.Sprintf("%08x", lp.Lens)
-		if !lensSeen[lp.Lens] {
-			lensSeen[lp.Lens] = true
-			if lf, ok := levelLensFlareEntry(ctx, a, w, lp.Lens); ok {
-				if out.LensFlares == nil {
-					out.LensFlares = map[string]LevelLensFlare{}
-				}
-				out.LensFlares[key] = lf
-			}
-		}
 		if _, ok := out.LensFlares[key]; ok {
 			out.LensPlacements = append(out.LensPlacements, LevelLensPlacement{Lens: key, Position: lp.Position, Orientation: lp.Orientation})
+		}
+	}
+	return out, nil
+}
+
+// eachOnce reads each distinct tag of ids beside the others, and keeps by name (%08x) those that read.
+func eachOnce[T any](ctx context.Context, ids []uint32, read func(context.Context, uint32) (T, bool)) (map[string]T, error) {
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+	entries, kept := make([]T, len(ids)), make([]bool, len(ids))
+	err := parallel.Run(ctx, parallel.Sequence(len(ids)), parallel.WorkersFor(ctx), nil, func(ctx context.Context, k int) error {
+		entries[k], kept[k] = read(ctx, ids[k])
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]T{}
+	for k, id := range ids {
+		if kept[k] {
+			out[fmt.Sprintf("%08x", id)] = entries[k]
 		}
 	}
 	return out, nil

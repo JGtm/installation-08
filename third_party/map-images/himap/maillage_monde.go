@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"maps"
+	"slices"
 )
 
 // MaillageMonde est la geometrie d'une carte en repere monde, en deux groupes : la STRUCTURE
@@ -48,6 +50,10 @@ type MaillageMonde struct {
 	textureCaps TextureCaps
 	// passeBC (LOCAL-CHANGE (infinite-theater-3d, onyx)): OptionsCuisson.PasseBC.
 	passeBC bool
+	// ImagesRecodees (LOCAL-CHANGE (infinite-theater-3d)) : the GLB's pictures are decoded and encoded
+	// again by the caller's next pass, so the writer leaves their PNG uncompressed; the ones that stay PNG
+	// in the finished file (reflections, gobos, light cones, the color table) are compressed all the same.
+	ImagesRecodees bool
 	// surfaceCote (LOCAL-CHANGE (infinite-theater-3d)): la cote de lecture des surfaces dures
 	// (armes, rig). Zero = coteSurface (256, comme avant). Pose par Arsenal.SurfaceCote avant
 	// la collecte de l'arme ou du rig.
@@ -237,6 +243,9 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 		return nil, b, err
 	}
 	defer func() { _ = idx.Close() }()
+	if opts.StructureJouee != nil { // LOCAL-CHANGE (infinite-theater-3d)
+		opts.StructureJouee(bsp.GlobalID)
+	}
 	// LOCAL-CHANGE (infinite-theater-3d, onyx): the dominant loops of the collection are the
 	// per-instance structure pass and the per-tile terrain pass; the material and texture
 	// resolutions follow. Each gets a share of one whole (one item each, so the count is known
@@ -257,78 +266,19 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 	// (geometry_normales.go) so the view shades it smoothly, not per face.
 	out := &MaillageMonde{BSP: bsp.GlobalID, textureCaps: textureCapsOf(opts.TextureCaps), passeBC: opts.PasseBC, SansStructure: opts.AccepteSansStructure, avecNormales: true}
 	bsp, out.HorsCadre = bsp.dansCadre(opts.CadreMaillage)
-	// LOCAL-CHANGE (infinite-theater-3d, onyx): every mesh placed 16+ times (plantes_instanciees.go)
-	// leaves the merge and goes instanced. The category (plants or not) reads each rtgo once.
-	categories := map[uint32]uint32{}
-	categorie := func(id uint32) uint32 {
-		if c, ok := categories[id]; ok {
-			return c
-		}
-		var c uint32
-		if g, _, ok := idx.Lookup(id); ok && g == GroupeRtgo {
-			if a := ouvreAsset(ctx, idx, id, GroupeRtgo); a != nil {
-				c = a.CategorieAsset()
-			}
-		}
-		categories[id] = c
-		return c
+	// LOCAL-CHANGE (infinite-theater-3d): the structures' pieces are placed on every core
+	// (placement_monde.go); every mesh placed 16+ times leaves the merge and goes instanced
+	// (plantes_instanciees.go).
+	assets := nouveauxAssets(ctx, idx)
+	out.niveauxPlante = assets.niveaux
+	var fondues piecesFondues
+	place := func(bsp BSPInstances) {
+		assets.ouvre(bsp)
+		plantes := ChoisitPlantes(bsp, assets.categorie, assets.resume)
+		pieces := out.preparePieces(ctx, bsp, plantes, assets.maille, progresTick)
+		out.rangePieces(&b, pieces, plantes, bsp.GlobalID, assets.maille, &fondues)
 	}
-	out.niveauxPlante = func(c ClePlante) ([]int, [][]*Mesh, bool) {
-		if g, _, ok := idx.Lookup(c.RTGO); !ok || g != GroupeRtgo {
-			return nil, nil, false
-		}
-		a := ouvreAsset(ctx, idx, c.RTGO, GroupeRtgo)
-		if a == nil {
-			return nil, nil, false
-		}
-		return a.NiveauxPlante(c.Mesh)
-	}
-	// The heavy-mesh rule (estLourde) sums up each mesh placed fewer than 16 times; ChoisitPlantes
-	// asks in rtgo order, so one open asset serves all of an rtgo's meshes.
-	var resumeID uint32
-	var resumeAsset *RuntimeGeoAsset
-	resume := func(c ClePlante) (int, bool, bool) {
-		if c.RTGO != resumeID {
-			resumeID, resumeAsset = c.RTGO, nil
-			if g, _, ok := idx.Lookup(c.RTGO); ok && g == GroupeRtgo {
-				resumeAsset = ouvreAsset(ctx, idx, c.RTGO, GroupeRtgo)
-			}
-		}
-		if resumeAsset == nil {
-			return 0, false, false
-		}
-		return resumeAsset.ResumeNiveauxPlante(c.Mesh)
-	}
-	var plantes TablePlantes
-	var sbspCourant uint32
-	ajoute := func(m *Mesh, in Instance, estDecor, horsPasse bool) {
-		if out.routePlante(plantes, m, in, estDecor, horsPasse, sbspCourant) {
-			if estDecor {
-				b.EcarteesDecor++
-			} else {
-				b.Dessinees++
-			}
-			progresTick()
-			return
-		}
-		g := &out.Structure
-		if horsPasse {
-			g = &out.Ombre
-		} else if estDecor {
-			g = &out.Decor
-			b.EcarteesDecor++
-		} else {
-			b.Dessinees++
-		}
-		if !horsPasse {
-			in = out.assombrit(in) // LOCAL-CHANGE (infinite-theater-3d)
-		}
-		g.Instances++
-		out.HorsBoite += g.ajoute(m, in, MargeBornageInstance)
-		progresTick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
-	}
-	plantes, sbspCourant = ChoisitPlantes(bsp, categorie, resume), bsp.GlobalID // LOCAL-CHANGE (onyx)
-	ParcourtInstances(ctx, idx, bsp, out.avecNormales, ajoute)                  // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+	place(bsp)
 	// Collecter les autres structures nommees par le scenario.
 	nommes, err := structuresNommees(ctx, opts)
 	if err != nil {
@@ -343,10 +293,16 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 			continue
 		}
 		autre, _ = autre.dansCadre(opts.CadreMaillage)
-		plantes, sbspCourant = ChoisitPlantes(autre, categorie, resume), autre.GlobalID // LOCAL-CHANGE (onyx)
-		ParcourtInstances(ctx, idx, autre, out.avecNormales, ajoute)                    // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
-		progresTick()                                                                   // LOCAL-CHANGE (infinite-theater-3d, onyx)
+		place(autre)
+		progresTick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): the tags' bytes are let go with `assets`, and a cancelled build
+	// stops here.
+	out.niveauxPlante, assets = nil, nil
+	if err := ctx.Err(); err != nil {
+		return nil, b, err
+	}
+	out.fond(fondues)
 	out.posePlacements(ctx, idx, opts)
 	// LOCAL-CHANGE (infinite-theater-3d, onyx): the scenario's sky dome, ciel_objet.go.
 	out.CielObjet = collecteCielObjet(ctx, idx, opts, out.capsFor())
@@ -455,7 +411,18 @@ func (m *MaillageMonde) lisMateriaux(idxMat, idxGeo *ModuleIndex) {
 			}
 		}
 	}
+	slices.Sort(ids) // LOCAL-CHANGE (infinite-theater-3d): the same order in every build
 	m.Materiaux, m.MateriauxIllisibles = LitMateriaux(idxMat, idxGeo, ids)
+}
+
+// materiauxTries (LOCAL-CHANGE (infinite-theater-3d)) gives the materials read by GlobalID, in its
+// order: every build asks for its bitmaps in the same one.
+func (m *MaillageMonde) materiauxTries() []Materiau {
+	out := make([]Materiau, 0, len(m.Materiaux))
+	for _, id := range slices.Sorted(maps.Keys(m.Materiaux)) {
+		out = append(out, m.Materiaux[id])
+	}
+	return out
 }
 
 // ajoute place un maillage par son instance et rend le nombre de triangles ecartes hors de la

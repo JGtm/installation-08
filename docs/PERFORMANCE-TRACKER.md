@@ -1,6 +1,6 @@
 # Hindsight performance tracker
 
-Updated 2026-12-27. Reviewed through `aab55ad97` on main. All dates below are in 2026. Tests used several builds.
+Updated 2026-12-27. Reviewed through `e161f472d` on main. All dates below are in 2026. Tests used several builds.
 Check the executable before applying a result to an installation.
 
 **The goal is 120 real pictures per second at 1920×1080 with the same image quality.** That allows 8.33 ms between
@@ -40,7 +40,7 @@ The uncapped RTX 5090 experiment has its own row.
 
 | Date · ID | Test | Result | Conditions and source |
 |---|---|---|---|
-| Dec 26 · S2 | First map and match layer, old → candidate | Aquarius **31.4 → 11.6 s**. Solitude (Forge) **39.5 → 19.7 s** | Standard, 12 threads. One build per condition. Candidate report `546554b87` §21, separate from the reviewed main revision |
+| Dec 26 · S2 | First map and match layer, old → new build | Aquarius **31.4 → 11.6 s**. Solitude (Forge) **39.5 → 19.7 s** | Standard, 12 threads. One build per condition. `e161f472d`, [map build §21](PERFORMANCE.md#21-a-maps-build-at-its-first-open-aquarius-in-12-seconds-31-before-2026-12-26) |
 | Dec 26 · S1 | Empty data folder, old → new setup | **415 → 48.6 s** (−88%). Background work finished at 109 s on the new build | 12 CPU threads, low priority, other work active. `aab55ad97`, [setup §20](PERFORMANCE.md#20-the-first-start-15-minutes-to-under-one-2026-12-26) |
 | Dec 26 · S3 | Whole-card memory, earlier → updated libraries | 6,811 → 6,421 MiB at open. 6,842 → 6,593 MiB after first person | One match on each build, High, 1080p setting, 1904×1021 viewport. `library-2` |
 | Dec 26 · S4 | Live Fire open, stored shaders | 54 s to ready | Single High run, `four-1` control M. Experimental compile variants excluded |
