@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * optimizeBannerModel — the top-of-page "Optimizing assets" banner: reads `GET /api/builds`
+ * optimizeBannerModel — the top-of-page build banner: reads `GET /api/builds`
  * (the same endpoint BuildActivity.tsx's header indicator reads) and reduces it to the
  * fraction and step text the banner shows. The reduction is pure (`optimizeBannerView`);
  * `useOptimizeBanner` polls every 2 s while something builds and every 10 s when idle (so a

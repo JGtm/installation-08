@@ -22,8 +22,8 @@
     linear-gradient(90deg, color-mix(in srgb, var(--studio-950) 70%, transparent), color-mix(in srgb, var(--studio-950) 10%, transparent) 45%),
     linear-gradient(180deg, color-mix(in srgb, var(--studio-900) 50%, transparent), color-mix(in srgb, var(--studio-950) 5%, transparent) 25%, color-mix(in srgb, var(--studio-950) 80%, transparent)); }
 
-/* Optimize banner (OptimizeBanner.tsx): a thin bar fixed
- * above everything while the server's startup builds run. `.bc-has-optimize-bar` on <body>
+/* Build banner (OptimizeBanner.tsx): a thin bar fixed
+ * above everything while the server builds something. `.bc-has-optimize-bar` on <body>
  * (toggled by the component) pushes every page's own fixed frame down by its height, so it
  * never covers the replay viewer's minimap/camera-view corner or any top-bar control — those
  * stay inside their own frame and move down with it. */

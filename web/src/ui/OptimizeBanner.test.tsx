@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * OptimizeBanner.test.tsx — the top-of-page "Optimizing assets" banner: the view reduced from
+ * OptimizeBanner.test.tsx — the top-of-page build banner: the view reduced from
  * GET /api/builds (hidden while idle, the fraction and step while a build runs), the banner's
  * own rendering (the fill width, the fixed text, the step), the body class it toggles so
  * broadcast.css pushes every page's frame down, and the polling back to hidden when the queue
@@ -55,8 +55,7 @@ describe('OptimizeBanner', () => {
     vi.stubGlobal('fetch', sequence([BUSY, IDLE]))
     render(<OptimizeBanner pollMs={{ active: 40, idle: 1000 }} />)
     const el = await screen.findByTestId('optimize-banner')
-    expect(el.textContent).toContain('Optimizing assets. Playback may be less smooth until this finishes.')
-    expect(el.textContent).toContain('Weapons 84/190')
+    expect(el.textContent).toBe('BuildingWeapons 84/190')
     expect(document.body.classList.contains('bc-has-optimize-bar')).toBe(true)
     await waitFor(() => expect(screen.queryByTestId('optimize-banner')).toBeNull())
     await waitFor(() => expect(document.body.classList.contains('bc-has-optimize-bar')).toBe(false))

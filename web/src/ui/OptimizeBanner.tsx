@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * OptimizeBanner — a thin bar fixed to the very top of every page while the server's startup
- * builds (weapons, first-person, Spartan pieces, map meshes) are still running: a progress
- * fill (the overall fraction across every job), the line "Optimizing assets. Playback may be
- * less smooth until this finishes." and the current step in plain words ("Weapons 84/190").
- * It disappears the instant the queue empties.
+ * OptimizeBanner — a thin bar fixed to the very top of every page while the server builds
+ * something behind it (a map a fetched match needs, a match decoded again; the app's own
+ * libraries are built on the setup screen): a progress fill (the overall fraction across every
+ * job), the word "Building" and the current step in plain words ("Pieces 84/190"). It disappears
+ * the instant the queue empties.
  *
  * It never overlaps anything: it is `position: fixed` at the top with its own height, and
  * while it shows it adds `bc-has-optimize-bar` to `<body>`, which broadcast.css reads to push
@@ -36,7 +36,7 @@ export function OptimizeBanner({ pollMs }: { pollMs?: { active: number; idle: nu
     <div className="bc-optimize-bar" role="status" data-testid="optimize-banner">
       <div className="bc-optimize-fill" style={{ width: `${percent}%` }} />
       <div className="bc-optimize-text">
-        <span>Optimizing assets. Playback may be less smooth until this finishes.</span>
+        <span>Building</span>
         <span className="bc-optimize-step">{view.step}</span>
       </div>
     </div>
