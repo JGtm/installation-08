@@ -26,7 +26,11 @@ func Begin() func() { return processPriority.begin() }
 // WholeMachine lets the builds use every core while on, and HalfCores again once off: on while the
 // Getting ready screen is up, when the app shows nothing a build could slow down. They stay below normal
 // priority, so another program still gets the cores it asks for.
-func WholeMachine(on bool) { processPriority.wholeMachine(on) }
+func WholeMachine(on bool) { processPriority.give(&processPriority.whole, on) }
+
+// Waited lets the builds use every core while on, as WholeMachine does: on while a player waits for one,
+// a map before its match can open.
+func Waited(on bool) { processPriority.give(&processPriority.waited, on) }
 
 // buildClass is the class a build runs at in a process of class current: below normal, never
 // higher than the process already was.

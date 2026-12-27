@@ -79,8 +79,8 @@ var ErrNotGLB = errors.New("texcompress: not a readable GLB")
 
 // Options tune a pass.
 type Options struct {
-	// Workers is the number of images encoded at once; 0 is half the logical CPUs (a build runs
-	// on the user's own machine, beside the game and the browser).
+	// Workers is the number of images encoded at once; 0 is the processor limit the build runs under
+	// (GOMAXPROCS, internal/jobpriority: half the machine, all of it while a player waits).
 	Workers int
 	// Preset returns the encoder settings of a class; nil is Preset.
 	Preset func(Class) basisu.Options
@@ -618,7 +618,7 @@ func compress(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, o Opt
 func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, jobs []job, preset func(Class) basisu.Options, o Options, store blobs) ([]result, error) {
 	workers := o.Workers
 	if workers <= 0 {
-		workers = max(1, runtime.NumCPU()/2)
+		workers = runtime.GOMAXPROCS(0)
 	}
 	cache := encodeCacheFrom(ctx)
 	ctx, cancel := context.WithCancel(ctx)

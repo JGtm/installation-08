@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
 )
 
 // fakeStore is a Builder + ready callback pair backed by a real temp folder: a build writes
@@ -206,6 +209,62 @@ func TestRunnerEnqueueFirst(t *testing.T) {
 	if done, total := r.Progress(); done != total || total != 7 {
 		t.Fatalf("progress = %d/%d, want 7/7", done, total)
 	}
+}
+
+// TestRunnerWaitedBuilds: a build the viewer waits for has every core, and so has the background build it
+// waits behind; the others have half.
+func TestRunnerWaitedBuilds(t *testing.T) {
+	all := max(runtime.NumCPU(), jobpriority.HalfCores()+1)
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(all))
+	const half, whole = "half", "whole"
+	cores := func() string {
+		switch runtime.GOMAXPROCS(0) {
+		case jobpriority.HalfCores():
+			return half
+		case min(runtime.NumCPU(), all):
+			return whole
+		}
+		return fmt.Sprint(runtime.GOMAXPROCS(0))
+	}
+	reached, goOn := make(chan string), make(chan struct{})
+	r, err := New(func(_ context.Context, module, _, _ string) (BuildResult, error) {
+		reached <- module
+		<-goOn
+		return BuildResult{}, nil
+	}, "", func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Start()
+	defer r.Stop(2 * time.Second)
+	at := func(module, want string) {
+		t.Helper()
+		if got := <-reached; got != module || cores() != want {
+			t.Fatalf("%s builds on %s of the cores, want %s on %s", got, cores(), module, want)
+		}
+	}
+	now := func(what, want string) {
+		t.Helper()
+		if got := cores(); got != want {
+			t.Fatalf("%s: %s of the cores, want %s", what, got, want)
+		}
+	}
+
+	r.Enqueue("background")
+	at("background", half)
+	r.EnqueueFirst("map")
+	now("a map waits behind it", whole)
+	r.Cancel("map")
+	now("the map was cancelled", half)
+	r.EnqueueFirst("map")
+	r.Enqueue("later")
+	goOn <- struct{}{}
+	at("map", whole)
+	goOn <- struct{}{}
+	at("later", half)
+	r.EnqueueFirst("later")
+	now("the viewer asks for the running build", whole)
+	goOn <- struct{}{}
 }
 
 func TestRunnerCancelQueuedAndRunning(t *testing.T) {

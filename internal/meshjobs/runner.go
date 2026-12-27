@@ -316,6 +316,7 @@ type Runner struct {
 	// them, in the order they were asked for.
 	urgent      int
 	active      string // the module being built, or ""
+	waited      bool   // the viewer asked for the active build (EnqueueFirst)
 	failed      map[string]string
 	cancelled   map[string]bool
 	cancelling  bool
@@ -459,10 +460,13 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ready(module) || r.active == module {
-		if r.active != module {
-			delete(r.cancelled, module)
-		}
+	if r.active == module {
+		r.waited = true
+		r.shareLocked()
+		return r.snapshotLocked(module)
+	}
+	if r.ready(module) {
+		delete(r.cancelled, module)
 		return r.snapshotLocked(module)
 	}
 	at := -1
@@ -484,9 +488,14 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 	}
 	r.queue = append(r.queue[:r.urgent], append([]string{module}, r.queue[r.urgent:]...)...)
 	r.urgent++
+	r.shareLocked()
 	r.kickPumpLocked()
 	return r.snapshotLocked(module)
 }
+
+// shareLocked gives the builds the whole machine while the viewer waits for one, under way or queued
+// behind it. The lock must be held.
+func (r *Runner) shareLocked() { jobpriority.Waited(r.waited || r.urgent > 0) }
 
 // Prioritize records that item (an item key inside module's library — a weapon or rig key the
 // viewer just asked for and could not get because the library has not built it yet) should be
@@ -552,7 +561,7 @@ func (r *Runner) pump() {
 			}
 			module := r.queue[0]
 			r.queue = r.queue[1:]
-			if r.urgent > 0 {
+			if r.waited = r.urgent > 0; r.waited {
 				r.urgent--
 			}
 			r.active = module
@@ -629,6 +638,8 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 		r.failed[module] = err.Error()
 	}
 	r.active = ""
+	r.waited = false
+	r.shareLocked()
 	r.cancel = nil
 	r.completedTotal++
 	r.mu.Unlock()
@@ -643,6 +654,7 @@ func (r *Runner) Cancel(module string) bool {
 			r.queue = append(r.queue[:i], r.queue[i+1:]...)
 			if i < r.urgent {
 				r.urgent--
+				r.shareLocked()
 			}
 			r.cancelled[module] = true
 			r.completedTotal++
