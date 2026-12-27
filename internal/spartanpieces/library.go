@@ -79,8 +79,8 @@ type library struct {
 // The parts of the library build's progress the pieces and the attachments take, by their share of
 // the time (the coatings after them take the rest).
 const (
-	progressPieces      = 0.45
-	progressAttachments = 0.75
+	progressPieces      = 0.41
+	progressAttachments = 0.94
 )
 
 // Build builds the whole library into LibraryBuildDir(DataDir) and writes

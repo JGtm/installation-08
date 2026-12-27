@@ -69,10 +69,10 @@ func setupSteps() []setupStep {
 		share           float64
 	}{
 		{"coatings", "Coatings", "", 0},
-		{"icons", "Icons", meshjobs.JobWeaponIcons, 3.8}, {"hud", "HUD", meshjobs.JobHudIcons, 3.2},
+		{"icons", "Icons", meshjobs.JobWeaponIcons, 3}, {"hud", "HUD", meshjobs.JobHudIcons, 2},
 		{"ranks", "Ranks", meshjobs.JobRanks, 0.5}, {"backdrop", "Backdrop", meshjobs.JobBackdrop, 0.2},
-		{"announcer", "Announcer", meshjobs.JobAnnouncer, 7}, {"weapons", "Weapons", meshjobs.JobWeapons, 10},
-		{"arms", "Arms", meshjobs.JobFirstPerson, 6}, {"armor", "Armor", meshjobs.JobSpartanPieces, 20},
+		{"announcer", "Announcer", meshjobs.JobAnnouncer, 7}, {"weapons", "Weapons", meshjobs.JobWeapons, 9.5},
+		{"arms", "Arms", meshjobs.JobFirstPerson, 5.5}, {"armor", "Armor", meshjobs.JobSpartanPieces, 21.5},
 		{"warmup", "Warmup", "", 1},
 	}
 	steps := make([]setupStep, 0, len(defs))

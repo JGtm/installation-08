@@ -34,8 +34,8 @@ import (
 )
 
 // progressRigs is the part of the library build's progress the rigs take, by their share of the
-// time; the arm pieces take the rest.
-const progressRigs = 0.6
+// time in a first start; the arm pieces take the rest.
+const progressRigs = 0.35
 
 // Options names a library build's inputs.
 type Options struct {

@@ -24,10 +24,11 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 )
 
-// The bar's shares: the weapon models end at progressWeapons, the first round at progressFirst.
+// The bar's shares, by their time in a first start: the weapon models end at progressWeapons, the first
+// round at progressFirst.
 const (
-	progressWeapons = 0.5
-	progressFirst   = 0.9
+	progressWeapons = 0.3
+	progressFirst   = 0.8
 )
 
 // pass is one of the build's jobs: run fills its own fields of the index and counts the models it
