@@ -32,6 +32,11 @@
 // they are two near-transparent gray layered films over a gray floor, not this water template.
 package himap
 
+import (
+	"maps"
+	"slices"
+)
+
 // shadersEau: the water shaders whose $Globals is the forward water layout below (eauChamps).
 // Their materials are water (Materiau.Eau), never glass (Materiau.Vitre).
 //
@@ -237,7 +242,8 @@ func (e *ecrivainMateriaux) eauExtras(w *Eau) (map[string]any, error) {
 	tex := map[string]int{}
 	srgb := map[string]bool{}
 	transforms := map[string][4]float32{}
-	for nom, id := range w.Textures {
+	for _, nom := range slices.Sorted(maps.Keys(w.Textures)) { // in order: the same water gives the same file
+		id := w.Textures[nom]
 		t, err := e.couches.texture(e.doc, e.bin, cleImage{id, imageHologram}, e.m.TexturesCouches)
 		if err != nil {
 			return nil, err

@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"slices"
 )
@@ -766,7 +767,8 @@ func (e *ecrivainMateriaux) verreCartes(s *VerreSurface) (map[string]any, error)
 func (e *ecrivainMateriaux) hologramExtras(h *Hologramme) (map[string]any, error) {
 	tex := map[string]int{}
 	srgb := map[string]bool{}
-	for role, id := range h.Textures {
+	for _, role := range slices.Sorted(maps.Keys(h.Textures)) { // in order: the same blade gives the same file
+		id := h.Textures[role]
 		t, err := e.couches.texture(e.doc, e.bin, cleImage{id, imageHologram}, e.m.TexturesCouches)
 		if err != nil {
 			return nil, err
