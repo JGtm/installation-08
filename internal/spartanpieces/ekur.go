@@ -15,18 +15,29 @@
 package spartanpieces
 
 import (
+	"archive/zip"
+	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// EkurEntries are the entries of a valid Ekur folder: the first three are
+// EkurArchive is the zip file a reference folder carries its entries in: the
+// app's own export is one (ekurport.WriteExport). An export made by Ekur has
+// them as loose files.
+const EkurArchive = "export.zip"
+
+// EkurEntries are the entries of a valid Ekur reference: the first three are
 // directories, the last two files. A candidate that does not carry all five,
 // of the expected kinds, is not a reference.
 var EkurEntries = []struct {
@@ -37,10 +48,32 @@ var EkurEntries = []struct {
 	{"globals.json", false}, {"visor_data.json", false},
 }
 
-// EkurValid says whether folder carries the five entries of the Ekur contract,
-// of the expected kinds.
+// EkurValid says whether folder carries a reference: an archive (not opened: the
+// builds' readiness asks this on every poll), or the five entries of the Ekur
+// contract, of the expected kinds.
 func EkurValid(folder string) bool {
+	if info, err := os.Stat(filepath.Join(folder, EkurArchive)); err == nil && !info.IsDir() {
+		return true
+	}
 	return len(EkurMissing(folder)) == 0
+}
+
+// openEkur opens the reference in folder: its archive when it has one, read
+// whole (no handle stays open, so a new export can take its place under a
+// build), else the folder itself.
+func openEkur(folder string) (fs.FS, error) {
+	raw, err := os.ReadFile(filepath.Join(folder, EkurArchive))
+	if errors.Is(err, fs.ErrNotExist) {
+		return os.DirFS(folder), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return nil, fmt.Errorf("ekur reference %s: %w", EkurArchive, err)
+	}
+	return z, nil
 }
 
 // DataEkurDir is the app's own Ekur export folder in the data directory: where
@@ -72,30 +105,45 @@ func EkurDir(dataDir string) string {
 }
 
 // EkurMissing names the contract entries folder lacks (or carries as the wrong
-// kind), in contract order; empty when EkurValid(folder).
+// kind), in contract order: all of them for an archive that does not open.
 func EkurMissing(folder string) []string {
 	var missing []string
+	ref, opened := openEkur(folder)
 	for _, e := range EkurEntries {
-		info, err := os.Stat(filepath.Join(folder, e.Name))
-		if err != nil || info.IsDir() != e.IsDir {
-			missing = append(missing, e.Name)
+		if opened == nil {
+			if info, err := fs.Stat(ref, e.Name); err == nil && info.IsDir() == e.IsDir {
+				continue
+			}
 		}
+		missing = append(missing, e.Name)
 	}
 	return missing
 }
 
 // EkurStamp is a short hex digest of an Ekur reference folder: it changes when
-// the export changes (a file added to or removed from one of the three
-// directories, or the size or mod time of globals.json or visor_data.json) and
-// stays the same otherwise. It reads file names and the two stat pairs only —
-// never file contents — so it is fast on a full export (tens of thousands of
-// material files). Empty string for an empty folder argument, and an error
-// (with no stamp) when a directory cannot be read.
+// the export changes and stays the same otherwise. An archive's is its
+// contents' (every file's name and checksum, which the archive lists). Loose
+// files are not read, there are tens of thousands of them: theirs changes with
+// a file added to or removed from one of the three directories, or with the
+// size or mod time of globals.json or visor_data.json. Empty string for an
+// empty folder argument, and an error (with no stamp) when the archive or a
+// directory cannot be read.
 func EkurStamp(folder string) (string, error) {
 	if folder == "" {
 		return "", nil
 	}
+	ref, err := openEkur(folder)
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.New()
+	if z, ok := ref.(*zip.Reader); ok {
+		files := slices.SortedFunc(slices.Values(z.File), func(a, b *zip.File) int { return cmp.Compare(a.Name, b.Name) })
+		for _, f := range files {
+			fmt.Fprintf(sum, "%s|%08x\n", f.Name, f.CRC32)
+		}
+		return hex.EncodeToString(sum.Sum(nil)[:8]), nil
+	}
 	for _, name := range []string{"materials", "stylelists", "styles"} {
 		// The entry must be a directory: a file where one is expected is a broken export.
 		info, err := os.Stat(filepath.Join(folder, name))
@@ -216,15 +264,15 @@ type ekurVisors struct {
 	} `json:"colors"`
 }
 
-// ekurRef is one opened Ekur reference folder.
+// ekurRef is one opened Ekur reference (openEkur).
 type ekurRef struct {
-	folder string
+	files fs.FS
 }
 
-// readJSON reads rel under the reference folder into v; os.ErrNotExist
-// (wrapped) when it is missing.
+// readJSON reads the reference's file rel into v; fs.ErrNotExist (wrapped) when
+// it is missing.
 func (r ekurRef) readJSON(rel string, v any) error {
-	raw, err := os.ReadFile(filepath.Join(r.folder, rel))
+	raw, err := fs.ReadFile(r.files, rel)
 	if err != nil {
 		return err
 	}
@@ -237,7 +285,7 @@ func (r ekurRef) readJSON(rel string, v any) error {
 // material reads the material id (GlobalID, unsigned).
 func (r ekurRef) material(id uint32) (ekurMaterial, error) {
 	var m ekurMaterial
-	err := r.readJSON(filepath.Join("materials", strconv.Itoa(int(int32(id)))+".json"), &m)
+	err := r.readJSON("materials/"+strconv.Itoa(int(int32(id)))+".json", &m)
 	return m, err
 }
 
@@ -248,7 +296,7 @@ func (r ekurRef) list(key string) (ekurList, error) {
 	if err != nil {
 		return l, err
 	}
-	err = r.readJSON(filepath.Join("stylelists", strconv.Itoa(int(n))+".json"), &l)
+	err = r.readJSON("stylelists/"+strconv.Itoa(int(n))+".json", &l)
 	return l, err
 }
 
@@ -258,7 +306,7 @@ func (r ekurRef) style(ref string) (ekurStyle, error) {
 	if strings.ContainsAny(ref, `/\.`) {
 		return s, fmt.Errorf("style reference %q invalid", ref)
 	}
-	err := r.readJSON(filepath.Join("styles", ref+".json"), &s)
+	err := r.readJSON("styles/"+ref+".json", &s)
 	return s, err
 }
 

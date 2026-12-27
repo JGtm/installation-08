@@ -3,9 +3,11 @@
 package ekurport
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,8 +19,8 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 )
 
-// TestWriteExportMatchesEkur writes a full export to a fresh folder and checks it against
-// the oracle: the five contract entries are present, the file counts per part match, and
+// TestWriteExportMatchesEkur writes a full export and checks it against the oracle, a folder
+// Ekur wrote: the five contract entries are present, the file counts per part match, and
 // the builder-read fields of a 200-file sample per folder (and both singletons) match.
 // Skips cleanly when the game or IT3D_EKUR_ORACLE is absent.
 func TestWriteExportMatchesEkur(t *testing.T) {
@@ -31,19 +33,22 @@ func TestWriteExportMatchesEkur(t *testing.T) {
 		t.Skipf("no installed game to index: %v", err)
 	}
 
-	debug := os.Getenv("IT3D_WRITE_DEBUG")
-	var dir string
-	if debug != "" {
-		dir = debug
-	} else {
-		dir = filepath.Join(t.TempDir(), "ekur")
+	dir := os.Getenv("IT3D_WRITE_DEBUG")
+	if dir == "" {
+		dir = t.TempDir()
 	}
+	archive := filepath.Join(dir, spartanpieces.EkurArchive)
 	start := time.Now()
-	stats, err := WriteExport(context.Background(), deploy, dir)
+	stats, err := WriteExport(context.Background(), deploy, archive)
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("WriteExport: %v", err)
 	}
+	export, err := zip.OpenReader(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer export.Close()
 	if missing := spartanpieces.EkurMissing(dir); len(missing) > 0 {
 		t.Errorf("EkurMissing: %v", missing)
 	}
@@ -51,14 +56,9 @@ func TestWriteExportMatchesEkur(t *testing.T) {
 		t.Error("EkurValid is false")
 	}
 
-	counts := [][3]any{
-		{"materials", countJSON(t, filepath.Join(dir, "materials")), countJSON(t, filepath.Join(oracle, "materials"))},
-		{"stylelists", countJSON(t, filepath.Join(dir, "stylelists")), countJSON(t, filepath.Join(oracle, "stylelists"))},
-		{"styles", countJSON(t, filepath.Join(dir, "styles")), countJSON(t, filepath.Join(oracle, "styles"))},
-	}
-	for _, c := range counts {
-		if c[1] != c[2] {
-			t.Errorf("%s: %d files, oracle has %d", c[0], c[1], c[2])
+	for _, part := range []string{"materials", "stylelists", "styles"} {
+		if got, want := countJSON(t, export, part), countJSON(t, os.DirFS(oracle), part); got != want {
+			t.Errorf("%s: %d files, oracle has %d", part, got, want)
 		}
 	}
 	if stats.Globals != 1 || stats.Visor != 1 {
@@ -66,7 +66,7 @@ func TestWriteExportMatchesEkur(t *testing.T) {
 	}
 
 	// Sampled-field comparisons: 200 per folder plus both singletons.
-	diffs := compareExportSample(t, dir, oracle)
+	diffs := compareExportSample(t, export, oracle)
 	if len(diffs) > 0 {
 		t.Errorf("%d sampled fields differ from the oracle", len(diffs))
 		for _, d := range diffSummary(diffs) {
@@ -78,10 +78,10 @@ func TestWriteExportMatchesEkur(t *testing.T) {
 		stats.Materials, stats.StyleLists, stats.Styles, stats.Globals, stats.Visor, stats.Bytes, elapsed)
 }
 
-// countJSON counts the .json files directly under a directory.
-func countJSON(t *testing.T, dir string) int {
+// countJSON counts the .json files directly under a directory of files.
+func countJSON(t *testing.T, files fs.FS, dir string) int {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
+	entries, err := fs.ReadDir(files, dir)
 	if err != nil {
 		t.Fatalf("count %s: %v", dir, err)
 	}
@@ -96,7 +96,7 @@ func countJSON(t *testing.T, dir string) int {
 
 // compareExportSample samples up to 200 files from each of the three folders (and checks
 // both singletons) and reports the builder-read fields that differ from the oracle.
-func compareExportSample(t *testing.T, dir, oracle string) []string {
+func compareExportSample(t *testing.T, export fs.FS, oracle string) []string {
 	t.Helper()
 	acc := []string{}
 	add := func(file string, diff string) {
@@ -107,7 +107,7 @@ func compareExportSample(t *testing.T, dir, oracle string) []string {
 
 	// Singletons: compare the full parsed JSON.
 	for _, name := range []string{"globals.json", "visor_data.json"} {
-		got := readExportAny(t, dir, name)
+		got := readExportAny(t, export, name)
 		want := readOracleAny(t, oracle, name)
 		for _, d := range deepDiffs(got, want) {
 			add(name, d)
@@ -116,7 +116,7 @@ func compareExportSample(t *testing.T, dir, oracle string) []string {
 
 	// materials: the builder-read fields (style_info and the Asg/Mask0/Mask1 textures).
 	for _, id := range sampleNames(t, filepath.Join(oracle, "materials"), 200) {
-		got := readExportAny(t, dir, "materials/"+id)
+		got := readExportAny(t, export, "materials/"+id)
 		want := readOracleAny(t, oracle, "materials/"+id)
 		for _, d := range materialDiffs(got, want) {
 			add("materials/"+id, d)
@@ -126,7 +126,7 @@ func compareExportSample(t *testing.T, dir, oracle string) []string {
 	// stylelists: the reference the builders read (default reference, keys, per-style
 	// reference). The display name is not one of them (no game string table).
 	for _, id := range sampleNames(t, filepath.Join(oracle, "stylelists"), 200) {
-		got := readExportAny(t, dir, "stylelists/"+id)
+		got := readExportAny(t, export, "stylelists/"+id)
 		want := readOracleAny(t, oracle, "stylelists/"+id)
 		for _, d := range styleListDiffs(got, want) {
 			add("stylelists/"+id, d)
@@ -135,7 +135,7 @@ func compareExportSample(t *testing.T, dir, oracle string) []string {
 
 	// styles: compare the full parsed JSON.
 	for _, name := range sampleNames(t, filepath.Join(oracle, "styles"), 200) {
-		got := readExportAny(t, dir, "styles/"+name)
+		got := readExportAny(t, export, "styles/"+name)
 		want := readOracleAny(t, oracle, "styles/"+name)
 		for _, d := range deepDiffs(got, want) {
 			add("styles/"+name, d)
@@ -165,11 +165,11 @@ func sampleNames(t *testing.T, dir string, n int) []string {
 	return names
 }
 
-// readExportAny parses one file under the export dir into any.
-func readExportAny(t *testing.T, dir, name string) any {
+// readExportAny parses one file of the export into any.
+func readExportAny(t *testing.T, export fs.FS, name string) any {
 	t.Helper()
 	var out any
-	data, err := os.ReadFile(filepath.Join(dir, name))
+	data, err := fs.ReadFile(export, name)
 	if err != nil {
 		t.Fatalf("export %s: %v", name, err)
 	}

@@ -7,12 +7,14 @@
 package spartanpieces
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,6 +133,80 @@ func ekurFixture(t *testing.T, folder string) {
 	mustWrite("styles/-177284589.json", `{"grime_amount":0.5,"scratch_amount":0.25,"grime_swatch":{"index":0,"gradient_transform":[1,1],"roughness":4,"roughness_white":1,"roughness_black":3,"metallic":0.1,"emissive_amount":0,"top_color":[1,1,1],"mid_color":[0.5,0.5,0.5],"bot_color":[0,0,0],"scratch_roughness":1,"scratch_metallic":0,"scratch_color":[1,1,1]},"regions":{"789":{"layers":{"1":{"index":0,"gradient_transform":[2,2],"gradient_bitmap":99,"roughness":4,"top_color":[1,0,0],"mid_color":[0,1,0],"bot_color":[0,0,1]}}}}}`)
 	mustWrite("globals.json", `{"entries":{"2":{"fallback":0,"layer":{"index":1,"roughness":4}}}}`)
 	mustWrite("visor_data.json", `{"patterns":{"-5":{"color_and_roughness_transform":[1,1],"color_gradient_map":7,"roughness_white":1,"metallic":0.2,"scratch_color":[0.9,0.9,0.9]}},"colors":{"-9":{"top_color":[1,0,0],"mid_color":[0,1,0],"bot_color":[0,0,1]}}}`)
+}
+
+// ekurArchiveOf packs the reference in folder into the archive of a new folder,
+// files only, as the app's own export is written.
+func ekurArchiveOf(t *testing.T, folder string) string {
+	t.Helper()
+	dir := t.TempDir()
+	out, err := os.Create(filepath.Join(dir, EkurArchive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(out)
+	files := os.DirFS(folder)
+	err = fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := fs.ReadFile(files, name)
+		if err != nil {
+			return err
+		}
+		w, err := z.Create(name)
+		if err == nil {
+			_, err = w.Write(body)
+		}
+		return err
+	})
+	if err := errors.Join(err, z.Close(), out.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestEkurArchive — a reference that is one archive: valid, and stamped by its
+// contents (packed again later the same stamp, a changed material another). An
+// archive that does not open lacks every entry and has no stamp.
+func TestEkurArchive(t *testing.T) {
+	folder := t.TempDir()
+	ekurFixture(t, folder)
+	dir := ekurArchiveOf(t, folder)
+	if m := EkurMissing(dir); !EkurValid(dir) || len(m) != 0 {
+		t.Fatalf("archive: valid %v, missing %v", EkurValid(dir), m)
+	}
+	base, err := EkurStamp(dir)
+	if err != nil || len(base) != 16 {
+		t.Fatalf("EkurStamp = %q, %v; want a 16-hex digest", base, err)
+	}
+	if got, err := EkurStamp(ekurArchiveOf(t, folder)); err != nil || got != base {
+		t.Fatalf("the same files packed again: stamp %q, %v; want %q", got, err, base)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "materials", "123.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := EkurStamp(ekurArchiveOf(t, folder)); err != nil || got == base {
+		t.Fatalf("a changed material: stamp %q, %v; want another", got, err)
+	}
+	if err := os.Remove(filepath.Join(folder, "globals.json")); err != nil {
+		t.Fatal(err)
+	}
+	if m := EkurMissing(ekurArchiveOf(t, folder)); !slices.Equal(m, []string{"globals.json"}) {
+		t.Fatalf("an archive without globals.json: missing %v", m)
+	}
+	if err := os.WriteFile(filepath.Join(dir, EkurArchive), []byte("not an archive"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if m := EkurMissing(dir); len(m) != len(EkurEntries) {
+		t.Fatalf("a damaged archive: missing %v, want every entry", m)
+	}
+	if stamp, err := EkurStamp(dir); err == nil {
+		t.Fatalf("a damaged archive has the stamp %q", stamp)
+	}
+	if _, err := OpenCoatingWork(dir); err == nil {
+		t.Fatal("a damaged archive opened")
+	}
 }
 
 // TestEkurValid — the contract: the five entries, directories and files of
@@ -323,13 +399,28 @@ func removeDirTree(t *testing.T, dir string) error {
 	return nil
 }
 
-// TestEkurShapesRoundTrip — the Ekur shapes read from the fixture distill to
-// the index shapes the viewer reads.
+// TestEkurShapesRoundTrip — the Ekur shapes read from the fixture, loose files
+// or one archive, distill to the index shapes the viewer reads.
 func TestEkurShapesRoundTrip(t *testing.T) {
 	folder := t.TempDir()
 	ekurFixture(t, folder)
-	ref := ekurRef{folder: folder}
+	for name, dir := range map[string]string{"folder": folder, "archive": ekurArchiveOf(t, folder)} {
+		t.Run(name, func(t *testing.T) {
+			files, err := openEkur(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkEkurShapes(t, ekurRef{files})
+		})
+	}
+}
+
+func checkEkurShapes(t *testing.T, ref ekurRef) {
+	t.Helper()
 	gradients := map[uint32]bool{}
+	if _, err := ref.material(124); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a material the reference lacks: %v", err)
+	}
 
 	m, err := ref.material(123)
 	if err != nil {

@@ -58,7 +58,11 @@ func OpenCoatingWork(folder string) (*CoatingWork, error) {
 	if !EkurValid(folder) {
 		return nil, fmt.Errorf("ekur reference %s: missing one of the contract entries", folder)
 	}
-	return &CoatingWork{ref: ekurRef{folder: folder},
+	files, err := openEkur(folder)
+	if err != nil {
+		return nil, err
+	}
+	return &CoatingWork{ref: ekurRef{files},
 		index:  CoatingsIndex{Source: filepath.Base(folder)},
 		loaded: map[uint32]*ekurMaterial{}, compared: map[uint32]bool{}, lists: map[string]bool{},
 		gradients: map[uint32]bool{}}, nil

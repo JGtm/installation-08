@@ -124,7 +124,7 @@ func runServeStartup(jobs interface {
 	skipCoatingLibs := false
 	if startCoatingsSetup != nil {
 		_, override := spartanpieces.EkurCandidate(root.Dir())
-		if !override && !spartanpieces.EkurValid(spartanpieces.DataEkurDir(root.Dir())) {
+		if !override && len(spartanpieces.EkurMissing(spartanpieces.DataEkurDir(root.Dir()))) > 0 {
 			slog.Info("serve startup: no valid Ekur export, starting the coatings setup (it queues the coating libraries)")
 			startCoatingsSetup()
 			skipCoatingLibs = true

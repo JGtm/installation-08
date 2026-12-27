@@ -197,6 +197,24 @@ func TestStartupValidExportSkipsSetup(t *testing.T) {
 	}
 }
 
+// TestStartupDamagedExportStartsSetup — an export archive that does not open is written anew.
+func TestStartupDamagedExportStartsSetup(t *testing.T) {
+	root := startupTestStore(t)
+	dir := spartanpieces.DataEkurDir(root.Dir())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, spartanpieces.EkurArchive), []byte("not an archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rr := newRecordingRunner(t, func(string) bool { return false })
+	started := false
+	runServeStartup(rr, rr.ready, root, t.TempDir(), func() { started = true })
+	if !started {
+		t.Fatal("the coatings setup was not started over a damaged archive")
+	}
+}
+
 // TestStartupOverrideSkipsSetup — with the override variable set the startup never runs
 // the setup and enqueues the three coating libraries as today.
 func TestStartupOverrideSkipsSetup(t *testing.T) {
