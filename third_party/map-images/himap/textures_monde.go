@@ -97,6 +97,7 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 		}()
 	}
 	caps := m.capsFor()
+	m.surfacesPeintes = m.SurfacesBrutes // LOCAL-CHANGE (infinite-theater-3d): surface_images.go
 	m.Masques = map[uint32]Texture{}
 	m.TexturesCouches = map[uint32]Texture{}
 	m.ImagesEmissives = map[uint32]int{} // LOCAL-CHANGE (infinite-theater-3d)
@@ -146,7 +147,9 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 		if mat.Decoupe != nil {
 			charge(m.Masques, &m.MasquesIllisibles, mat.Decoupe.Bitmap, caps.Masque, "decoupe")
 		}
-		if mat.Surface != nil {
+		// LOCAL-CHANGE (infinite-theater-3d): a library build that stores its painted surfaces' images
+		// reads none of them as pixels here (surface_images.go: SurfaceImages, texturesSurface).
+		if mat.Surface != nil && m.surfaceImages == nil {
 			for _, id := range mat.Surface.bitmaps() {
 				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, m.coteSurfaceDure(), "surface dure")
 			}

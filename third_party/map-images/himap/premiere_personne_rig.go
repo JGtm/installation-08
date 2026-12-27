@@ -260,7 +260,7 @@ func (r *RigPremierePersonne) assemble(ctx context.Context, a *Arsenal, g *Graph
 		return fmt.Errorf("no visible triangle")
 	}
 	// LOCAL-CHANGE (infinite-theater-3d): the arsenal's surface cap for hard-surface textures.
-	m.Maillage.surfaceCote = a.surfaceCote
+	m.Maillage.surfaceCote, m.Maillage.surfaceImages = a.surfaceCote, a.surfaceImages
 	m.Maillage.lisMateriaux(a.mats, a.geo)
 	m.Maillage.resoutTextures(ctx, a.geo)
 	return nil

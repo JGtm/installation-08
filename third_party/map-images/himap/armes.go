@@ -38,6 +38,9 @@ type Arsenal struct {
 	// surfaceCote (LOCAL-CHANGE (infinite-theater-3d)): la cote de lecture des surfaces dures
 	// des armes et des rigs, posee par SurfaceCote. Zero = coteSurface (256).
 	surfaceCote int
+	// surfaceImages (LOCAL-CHANGE (infinite-theater-3d)): the build's stored images of the painted
+	// hard surfaces (SurfaceImages, surface_images.go), nil: each GLB carries its own.
+	surfaceImages *SurfaceImages
 	// assetCache (LOCAL-CHANGE (infinite-theater-3d, onyx)): les assets de geometrie decodes,
 	// memoises par id de modele rendu pour le chemin des vehicules (poseModeleMonte). Un build qui
 	// pose le meme modele plusieurs fois (un chassis et ses variantes, un chassis et le tourneau
@@ -130,7 +133,7 @@ func (a *Arsenal) objetVarianteForce(ctx context.Context, id uint32, groupe stri
 		return nil, fmt.Errorf("%w: %08x without a visible triangle", ErrSansModele, id)
 	}
 	// LOCAL-CHANGE (infinite-theater-3d): the arsenal's surface cap for hard-surface textures.
-	m.surfaceCote = a.surfaceCote
+	m.surfaceCote, m.surfaceImages = a.surfaceCote, a.surfaceImages
 	m.lisMateriaux(a.mats, a.geo)
 	m.resoutTextures(ctx, a.geo)
 	slog.InfoContext(ctx, "object read", "group", groupe, "id", fmt.Sprintf("%08x", id), "triangles", m.Structure.Triangles(),

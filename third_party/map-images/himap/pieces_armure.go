@@ -159,7 +159,7 @@ func (r *Armurerie) modele(ctx context.Context, mp modelePose, permutations int)
 	// LOCAL-CHANGE (infinite-theater-3d): the pieces read their hard surfaces at the arsenal's
 	// side (SurfaceCote, 1024 for the first-person build), as weapons and rigs do; without it every
 	// first-person arm piece stayed at coteSurface (256) while its bitmaps are 1024 in the game.
-	out.Maillage.surfaceCote = r.arsenal.surfaceCote
+	out.Maillage.surfaceCote, out.Maillage.surfaceImages = r.arsenal.surfaceCote, r.arsenal.surfaceImages
 	out.collecte(ctx, r.asset, &mp)
 	if out.Maillage.Structure.Triangles() == 0 {
 		return nil, fmt.Errorf("%w: %d sections, no readable triangle", ErrPieceSansGeometrie, len(mp.maillages))

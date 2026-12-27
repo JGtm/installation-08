@@ -355,7 +355,10 @@ type ecrivainMateriaux struct {
 	couches  couchesGLB
 	surfaces surfacesGLB
 	brutes   surfacesBrutesGLB
-	err      error
+	// surfacesLues (LOCAL-CHANGE (infinite-theater-3d)): the images of the baked hard surfaces of a
+	// model whose painted ones are stored (surface_images.go texturesSurface), nil: unreadable.
+	surfacesLues map[surfaceImageKey]*Texture
+	err          error
 }
 
 // matKey is a material variant: the game material's GlobalID, and the reflection probe index
@@ -625,10 +628,14 @@ func (e *ecrivainMateriaux) appliqueImages(g *gltfMaterial, mat Materiau, brute 
 		}
 	}
 	switch {
+	// LOCAL-CHANGE (infinite-theater-3d): a library build stores the painted surfaces' images beside
+	// its GLBs, and reads a baked one's on demand (surface_images.go).
+	case mat.Surface != nil && mat.Opaque() && brute && e.m.surfaceImages != nil:
+		garde(e.brutes.appliqueStockees(e.doc, g, mat.Surface, e.m.surfaceImages, e.m.coteSurfaceDure()))
 	case mat.Surface != nil && mat.Opaque() && brute:
 		garde(e.brutes.applique(e.doc, e.bin, g, mat.Surface, e.m.TexturesCouches))
 	case mat.Surface != nil && mat.Opaque():
-		garde(e.surfaces.applique(e.doc, e.bin, g, mat.Surface, e.m.TexturesCouches))
+		garde(e.surfaces.applique(e.doc, e.bin, g, mat.Surface, e.texturesSurface(mat.Surface)))
 	}
 	if aDecoupe && masque != nil && mat.Couches == nil {
 		garde(e.masques.applique(e.doc, e.bin, g, mat.Decoupe, *masque))
