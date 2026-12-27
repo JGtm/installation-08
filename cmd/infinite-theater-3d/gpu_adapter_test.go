@@ -9,13 +9,26 @@ import (
 	"testing"
 )
 
-// fakeAdapters is a lister over a fixed list (no hardware is enumerated in tests).
+// fakeAdapters is a lister over a fixed list (no hardware is enumerated in tests); its fastest card is
+// the one at first.
 type fakeAdapters struct {
-	list []gpuAdapter
-	err  error
+	list    []gpuAdapter
+	err     error
+	first   int
+	rankErr error
 }
 
 func (f fakeAdapters) adapters() ([]gpuAdapter, error) { return f.list, f.err }
+
+func (f fakeAdapters) fastest() (gpuAdapter, error) {
+	if f.rankErr != nil {
+		return gpuAdapter{}, f.rankErr
+	}
+	return f.list[f.first], nil
+}
+
+// What the app chooses at start does not depend on the cards of the machine the tests run on.
+func init() { systemAdapters = fakeAdapters{} }
 
 // A two-card rig: the 5090 and the 3090, and an integrated AMD card driving the monitor.
 var rigAdapters = []gpuAdapter{
@@ -79,13 +92,34 @@ func TestChromiumLUID(t *testing.T) {
 	}
 }
 
-// TestResolveGPUAdapter — no value is no choice (today's behavior); a resolved value gives the
-// argument; a failed listing or match gives no argument and says why.
+// TestResolveGPUAdapterUnset — with no value the app draws on the fastest of several cards: on a
+// laptop the processor's own graphics come first, because they drive the screen. A machine with one
+// card is left as it is, and so is one whose ranking fails, which says why.
+func TestResolveGPUAdapterUnset(t *testing.T) {
+	laptop := []gpuAdapter{
+		{Description: "Intel(R) UHD Graphics", VendorID: 0x8086, DeviceID: 0x9BC4, LUIDLow: 63739},
+		{Description: "NVIDIA GeForce RTX 2060", VendorID: 0x10DE, DeviceID: 0x1F15, LUIDLow: 145802845},
+	}
+	c := resolveGPUAdapter("", fakeAdapters{list: laptop, first: 1})
+	if got := useAdapterLuidArg(c); got != "--use-adapter-luid=0,145802845" {
+		t.Errorf("laptop: arg %q, %+v", got, c)
+	}
+	if got := c.summary(); got != "NVIDIA GeForce RTX 2060 (10DE:1F15, luid 0,145802845)" {
+		t.Errorf("laptop: summary %q", got)
+	}
+	if c := resolveGPUAdapter("", fakeAdapters{list: laptop[:1]}); c.Adapter != nil || c.summary() != "" || useAdapterLuidArg(c) != "" {
+		t.Errorf("one card: %+v", c)
+	}
+	c = resolveGPUAdapter(" ", fakeAdapters{list: laptop, rankErr: errors.New("old Windows")})
+	if c.Adapter != nil || useAdapterLuidArg(c) != "" || !strings.Contains(c.summary(), "old Windows") {
+		t.Errorf("no ranking: %+v, summary %q", c, c.summary())
+	}
+}
+
+// TestResolveGPUAdapter — a resolved value gives the argument, whatever is fastest; a failed listing
+// or match gives no argument and says why.
 func TestResolveGPUAdapter(t *testing.T) {
 	lister := fakeAdapters{list: rigAdapters}
-	if c := resolveGPUAdapter("", lister); c.Adapter != nil || c.summary() != "" || useAdapterLuidArg(c) != "" {
-		t.Errorf("unset: %+v", c)
-	}
 	c := resolveGPUAdapter("3090", lister)
 	if c.Adapter == nil || useAdapterLuidArg(c) != "--use-adapter-luid=0,90044" {
 		t.Fatalf("3090: %+v arg %q", c, useAdapterLuidArg(c))

@@ -2,11 +2,14 @@
 
 package main
 
-// gpu_adapter.go — WHICH GPU THE APP WINDOW DRAWS ON. On a machine with more than one graphics
-// card the WebView2 GPU process takes the one Windows picks (the global "high performance"
-// choice), and a per-app preference keyed by hindsight.exe does not reach msedgewebview2.exe.
-// --gpu-adapter or IT3D_GPU_ADAPTER names a card stably, and the app turns it into that boot's
-// adapter LUID (LUIDs change between boots) and passes Chromium's --use-adapter-luid with it.
+// gpu_adapter.go — WHICH GPU THE APP WINDOW DRAWS ON. Left to itself the WebView2 GPU process takes
+// the card that drives the main screen, whatever the page asks for (Chromium's kEGLDualGPURendering
+// is off on Windows). On a laptop that is the processor's own graphics: a match drew 3 pictures a
+// second there, beside an idle RTX 2060 (2026-12-27). So on a machine with more than one card the app
+// takes the one Windows ranks first for performance.
+// --gpu-adapter or IT3D_GPU_ADAPTER names another card stably. Either way the app turns the card into
+// that boot's adapter LUID (LUIDs change between boots) and passes Chromium's --use-adapter-luid with
+// it; a per-app preference keyed by hindsight.exe does not reach msedgewebview2.exe.
 //
 // Chromium: the browser process copies --use-adapter-luid from its own command line to the GPU
 // process's unchanged (content/browser/gpu/gpu_data_manager_impl_private.cc,
@@ -60,6 +63,8 @@ func (a gpuAdapter) String() string {
 // adapterLister lists the machine's hardware adapters (DXGI on Windows; gpu_adapter_windows.go).
 type adapterLister interface {
 	adapters() ([]gpuAdapter, error)
+	// fastest is the adapter Windows ranks first for performance.
+	fastest() (gpuAdapter, error)
 }
 
 var pciIDPattern = regexp.MustCompile(`^([0-9A-Fa-f]{4}):([0-9A-Fa-f]{4})$`)
@@ -110,35 +115,45 @@ func adapterNames(list []gpuAdapter) string {
 	return strings.Join(names, "; ")
 }
 
-// gpuAdapterChoice is what the option resolved to.
+// gpuAdapterChoice is the card the app draws on.
 type gpuAdapterChoice struct {
-	Asked   string      // the value given ("" no option: the app draws where Windows puts it)
-	Adapter *gpuAdapter // the one adapter it names, nil when unset or unresolved
-	Err     string      // why it did not resolve ("" when it did or was not asked)
+	Asked   string      // the value given ("" none: the fastest of several cards)
+	Adapter *gpuAdapter // the card, nil when the machine has only one or none could be chosen
+	Err     string      // why none could be chosen ("" when one was, or there is only one)
 }
 
-// summary is the choice as one log field: "" unset, the adapter, or "unresolved: <why>".
+// summary is the choice as one log field: "" for the only card there is, the card, or
+// "unresolved: <why>".
 func (c gpuAdapterChoice) summary() string {
 	switch {
-	case c.Asked == "":
-		return ""
 	case c.Adapter != nil:
 		return c.Adapter.String()
-	default:
+	case c.Err != "":
 		return "unresolved (" + c.Err + "); Windows chooses"
+	default:
+		return ""
 	}
 }
 
-// resolveGPUAdapter turns the asked value into a choice over the lister's adapters (pure but for
-// the lister).
+// resolveGPUAdapter turns the asked value into a choice over the lister's adapters, or with none
+// asked takes the fastest of several (pure but for the lister).
 func resolveGPUAdapter(asked string, lister adapterLister) gpuAdapterChoice {
 	c := gpuAdapterChoice{Asked: strings.TrimSpace(asked)}
-	if c.Asked == "" {
-		return c
-	}
 	list, err := lister.adapters()
 	if err != nil {
 		c.Err = "listing adapters: " + err.Error()
+		return c
+	}
+	if c.Asked == "" {
+		if len(list) < 2 {
+			return c
+		}
+		a, err := lister.fastest()
+		if err != nil {
+			c.Err = "asking for the fastest adapter: " + err.Error()
+			return c
+		}
+		c.Adapter = &a
 		return c
 	}
 	a, err := matchGPUAdapter(c.Asked, list)
@@ -158,10 +173,9 @@ var systemAdapters adapterLister = dxgiAdapters{}
 var appGPUAdapter = sync.OnceValue(func() gpuAdapterChoice {
 	c := resolveGPUAdapter(os.Getenv(gpuAdapterEnv), systemAdapters)
 	switch {
-	case c.Asked == "":
 	case c.Adapter != nil:
 		slog.Info("GPU adapter chosen", "asked", c.Asked, "adapter", c.Adapter.String())
-	default:
+	case c.Err != "":
 		slog.Warn("GPU adapter not chosen: the app draws on the adapter Windows picks", "asked", c.Asked, "reason", c.Err)
 	}
 	return c

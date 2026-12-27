@@ -63,7 +63,7 @@ type serveFlags struct {
 	// priority: --priority, the process's own startup priority class ("" unchanged: no call).
 	priority string
 	// gpuAdapter: --gpu-adapter, wins over IT3D_GPU_ADAPTER ("" unset: the variable alone, else the
-	// adapter Windows picks; gpu_adapter.go).
+	// fastest card).
 	gpuAdapter string
 }
 
@@ -84,7 +84,7 @@ func parseServeFlags(args []string) (serveFlags, error) {
 	fs.BoolVar(&f.restart, "restart", false, "internal: the app's own restart; wait for the previous copy to close")
 	fs.StringVar(&f.devtoolsPort, "devtools-port", "", "DevTools protocol port to open in the app window (wins over IT3D_DEVTOOLS_PORT; default: unset, no port opened)")
 	fs.StringVar(&f.priority, "priority", "", "set this process's own priority class at startup: idle, below, normal or above (default: unchanged)")
-	fs.StringVar(&f.gpuAdapter, "gpu-adapter", "", "the GPU the app window draws on: a PCI vendor:device id (10DE:2204) or part of the adapter's name (3090); wins over IT3D_GPU_ADAPTER (default: the one Windows picks)")
+	fs.StringVar(&f.gpuAdapter, "gpu-adapter", "", "the GPU the app window draws on: a PCI vendor:device id (10DE:2204) or part of the adapter's name (3090); wins over IT3D_GPU_ADAPTER (default: the fastest there is)")
 	err := fs.Parse(args)
 	if err != nil {
 		return f, err

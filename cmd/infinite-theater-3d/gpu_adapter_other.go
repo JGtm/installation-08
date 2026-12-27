@@ -10,6 +10,8 @@ import "errors"
 // process's adapter, and the app window is a Windows one (window_other.go).
 type dxgiAdapters struct{}
 
-func (dxgiAdapters) adapters() ([]gpuAdapter, error) {
-	return nil, errors.New("choosing a GPU adapter needs Windows (DXGI and the WebView2 window)")
-}
+var errNoDXGI = errors.New("choosing a GPU adapter needs Windows (DXGI and the WebView2 window)")
+
+func (dxgiAdapters) adapters() ([]gpuAdapter, error) { return nil, errNoDXGI }
+
+func (dxgiAdapters) fastest() (gpuAdapter, error) { return gpuAdapter{}, errNoDXGI }

@@ -118,9 +118,8 @@ func applyWebViewEnvDefaults() {
 }
 
 // webviewBrowserArgs is the app's WebView2 browser arguments: the defaults with shader stores of
-// storeKB, the DevTools port when portText is one, and --use-adapter-luid when --gpu-adapter or
-// IT3D_GPU_ADAPTER resolved to one adapter (gpu_adapter.go). Nothing is added for an unset or
-// unresolved adapter.
+// storeKB, the DevTools port when portText is one, and --use-adapter-luid when the app chose a card
+// (gpu_adapter.go). Nothing is added for the only card there is, or when none could be chosen.
 func webviewBrowserArgs(portText string, gpu gpuAdapterChoice, storeKB int) string {
 	args := webviewDefaultArguments(storeKB)
 	if port, err := strconv.Atoi(portText); err == nil && port > 0 && port < 65536 {
