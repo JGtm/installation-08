@@ -15,10 +15,12 @@ type controller struct {
 	mu          sync.Mutex
 	active      int
 	previous    int
+	whole       bool
 	setPriority func(bool) error
 }
 
-// HalfCores returns the CPU limit used by build processes.
+// HalfCores returns the CPU limit used by build processes, unless they have the whole machine
+// (WholeMachine).
 func HalfCores() int {
 	n := runtime.NumCPU() / 2
 	if n < 2 {
@@ -31,12 +33,8 @@ func (c *controller) begin() func() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active == 0 {
-		// Lowers the limit, never raises it: a build child started with a lower
-		// limit keeps it.
 		c.previous = runtime.GOMAXPROCS(0)
-		if half := HalfCores(); half < c.previous {
-			runtime.GOMAXPROCS(half)
-		}
+		c.limit()
 		if err := c.setPriority(true); err != nil {
 			slog.Warn("lower build process priority", "error", err)
 		}
@@ -45,6 +43,30 @@ func (c *controller) begin() func() {
 	c.active++
 	var once sync.Once
 	return func() { once.Do(c.end) }
+}
+
+// limit sets the CPU limit of the builds that run: every core with the whole machine, else HalfCores. It
+// never passes the limit the process had: a build child started with a lower one keeps it.
+func (c *controller) limit() {
+	n := HalfCores()
+	if c.whole {
+		n = runtime.NumCPU()
+	}
+	runtime.GOMAXPROCS(min(n, c.previous))
+}
+
+// wholeMachine gives the builds the whole machine, or half of it again.
+func (c *controller) wholeMachine(on bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.whole == on {
+		return
+	}
+	c.whole = on
+	if c.active > 0 {
+		c.limit()
+		slog.Info("build processor limit", "whole_machine", on, "gomaxprocs", runtime.GOMAXPROCS(0))
+	}
 }
 
 func (c *controller) end() {

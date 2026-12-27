@@ -121,12 +121,15 @@ func TestBuildsRoute(t *testing.T) {
 	}
 }
 
-// TestStepLabel — a stage that looks like "<n>/<m>" is appended to the label; anything else
-// (including no stage at all) leaves the label alone.
+// TestStepLabel — a stage that ends in "<n>/<m>" is appended to the label, with what it counts;
+// anything else (including no stage at all) leaves the label alone.
 func TestStepLabel(t *testing.T) {
 	for _, tc := range []struct{ label, stage, want string }{
 		{"Weapons", "84/190", "Weapons 84/190"},
 		{"First-person arms", "12/204", "First-person arms 12/204"},
+		{"First-person arms", "Pieces 318/452", "First-person arms · Pieces 318/452"},
+		{"Weapons", "Effects and gear 3/41", "Weapons · Effects and gear 3/41"},
+		{"Weapons", "Effects and gear", "Weapons"},
 		{"Weapons", "", "Weapons"},
 		{"Weapons", "textures", "Weapons"},
 		{"Weapons", "84/", "Weapons"},

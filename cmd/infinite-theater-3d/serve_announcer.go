@@ -159,7 +159,7 @@ func soundProgress(to meshjobs.ProgressReporter) soundCounts {
 	}
 	return soundCounts{
 		maps: func(done, total int) {
-			report(&maps, float64(done)/float64(total), fmt.Sprintf("Map sounds %d / %d", done, total))
+			report(&maps, float64(done)/float64(total), fmt.Sprintf("Map sounds %d/%d", done, total))
 		},
 		steps: func(done, total int) { report(&steps, float64(done)/float64(total), "") },
 	}

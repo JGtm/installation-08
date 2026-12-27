@@ -152,7 +152,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	order := parallel.PriorityOrder(total, keyOf, meshjobs.PriorityFromContext(ctx))
 	buildErr := parallel.Run(ctx, order, rigPoolSize(ctx), func(done int) {
 		if rep != nil {
-			rep.Report(float64(done)/float64(total), fmt.Sprintf("Weapons in hand %d / %d", done, total))
+			rep.Report(float64(done)/float64(total), fmt.Sprintf("Weapons in hand %d/%d", done, total))
 		}
 	}, func(ctx context.Context, i int) error {
 		s := weapons[i]

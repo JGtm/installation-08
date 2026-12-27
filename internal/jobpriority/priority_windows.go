@@ -23,6 +23,11 @@ var processPriority = controller{setPriority: setPriority}
 // Begin lowers the process priority until the returned function is called.
 func Begin() func() { return processPriority.begin() }
 
+// WholeMachine lets the builds use every core while on, and HalfCores again once off: on while the
+// Getting ready screen is up, when the app shows nothing a build could slow down. They stay below normal
+// priority, so another program still gets the cores it asks for.
+func WholeMachine(on bool) { processPriority.wholeMachine(on) }
+
 // buildClass is the class a build runs at in a process of class current: below normal, never
 // higher than the process already was.
 func buildClass(current uintptr) uintptr {

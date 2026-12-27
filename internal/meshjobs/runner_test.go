@@ -500,7 +500,7 @@ func TestCounted(t *testing.T) {
 	r.mu.Lock()
 	got := r.progress["moda"]
 	r.mu.Unlock()
-	if want := (progressInfo{0.75, "Pieces 4 / 8"}); got != want {
+	if want := (progressInfo{0.75, "Pieces 4/8"}); got != want {
 		t.Fatalf("after 4 of 8: %+v, want %+v", got, want)
 	}
 	if Counted(WithoutProgress(ctx), "Coatings", 3) != nil {
