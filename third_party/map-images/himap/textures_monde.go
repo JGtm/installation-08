@@ -4,9 +4,12 @@ package himap
 // LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 )
 
@@ -114,6 +117,9 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 				"addedGPUMiB", fmt.Sprintf("%.1f", float64(ajout)*4/3/(1<<20)))
 		}
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): the bitmaps are asked for here and read at the end, side by
+	// side (lectures_textures.go).
+	lectures := lecturesTextures{}
 	charge := func(table map[uint32]Texture, illisibles *int, id uint32, cote int, role string) {
 		if _, deja := table[id]; deja || id == 0 {
 			return
@@ -121,22 +127,14 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 		if natives[id] {
 			cote = coteNative
 		}
-		lit := LitBitmap
 		// LOCAL-CHANGE (infinite-theater-3d, onyx): a KTX2 map build keeps the game's blocks of its
 		// layer color and normal maps (blocs_bc.go); the writer decides per use.
-		if m.passeBC && (role == "couche" || role == "normale" || role == "controle" || role == "controle uv2" || role == "detail" ||
-			role == "couche de palette" || role == "normale de palette") {
-			lit = LitBitmapBC
-		}
-		t, err := lit(idx, id, cote)
-		if err != nil {
-			slog.WarnContext(ctx, "unreadable texture", "role", role, "bitmap", fmt.Sprintf("%08x", id), "err", err)
-			*illisibles++
-			return
-		}
-		table[id] = t
+		blocs := m.passeBC && (role == "couche" || role == "normale" || role == "controle" || role == "controle uv2" || role == "detail" ||
+			role == "couche de palette" || role == "normale de palette")
+		lectures.demande(lectureTexture{table: table, illisibles: illisibles, id: id, cote: cote, blocs: blocs, role: role})
 	}
-	for _, mat := range m.Materiaux {
+	for _, mat := range m.materiauxTries() {
+		lectures.suivant()
 		if z := mat.Zones; z != nil && m.stylesForge != nil {
 			// LOCAL-CHANGE (infinite-theater-3d): what a Forge style may light on the material.
 			for _, id := range []uint32{z.params.asg, z.params.masque0, z.params.masque1} {
@@ -274,8 +272,14 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 	}
 	// LOCAL-CHANGE (infinite-theater-3d): the layered materials in their palette's style draw their
 	// zones as the material's own layers (PosesVariante.zonesPalette): their masks and swatches.
+	lectures.passeSuivante()
 	if m.Poses != nil {
-		for _, zs := range m.Poses.zonesPalette {
+		cles := slices.SortedFunc(maps.Keys(m.Poses.zonesPalette), func(a, b cleZonesPalette) int {
+			return cmp.Or(cmp.Compare(a.source, b.source), cmp.Compare(a.style, b.style))
+		})
+		for _, cle := range cles {
+			lectures.suivant()
+			zs := m.Poses.zonesPalette[cle]
 			for _, id := range []uint32{zs.params.asg, zs.params.masque0, zs.params.masque1} {
 				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, caps.MasqueMacro, "masque de style")
 			}
@@ -292,30 +296,32 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 			}
 		}
 	}
-	m.calculeCouverturesFilms() // LOCAL-CHANGE (infinite-theater-3d, onyx): film_alpha.go, every map
 	// LOCAL-CHANGE (infinite-theater-3d): the swatches only a Forge style draws (the material's
 	// other zones, the objects' own styles), after the layers above so a swatch those also draw
 	// keeps their size.
-	if m.stylesForge == nil {
-		return
-	}
-	echantillons := func(k *Couche) {
-		if k != nil {
-			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Bitmap, caps.Echantillon, "style forge")
-			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Normale, caps.Echantillon, "style forge normale")
-		}
-	}
-	for _, mat := range m.Materiaux {
-		if mat.Zones != nil {
-			for _, zn := range mat.Zones.zones {
-				echantillons(zn.k)
+	if m.stylesForge != nil {
+		lectures.passeSuivante()
+		echantillons := func(k *Couche) {
+			if k != nil {
+				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Bitmap, caps.Echantillon, "style forge")
+				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Normale, caps.Echantillon, "style forge normale")
 			}
-			echantillons(mat.Zones.salete)
+		}
+		for _, mat := range m.materiauxTries() {
+			if mat.Zones != nil {
+				for _, zn := range mat.Zones.zones {
+					echantillons(zn.k)
+				}
+				echantillons(mat.Zones.salete)
+			}
+		}
+		for _, id := range slices.Sorted(maps.Keys(m.stylesForge)) {
+			s := m.stylesForge[id]
+			for _, k := range append(s.Zones[:], s.Salete) {
+				echantillons(k)
+			}
 		}
 	}
-	for _, s := range m.stylesForge {
-		for _, k := range append(s.Zones[:], s.Salete) {
-			echantillons(k)
-		}
-	}
+	lectures.lit(ctx, idx)
+	m.calculeCouverturesFilms() // LOCAL-CHANGE (infinite-theater-3d, onyx): film_alpha.go, every map
 }

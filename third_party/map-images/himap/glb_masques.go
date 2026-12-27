@@ -85,11 +85,13 @@ func (mg *masquesGLB) applique(doc *gltfDoc, bin *tamponGLB, g *gltfMaterial, d 
 	cle := cleMasque{d.Bitmap, d.Puissance, d.Ajout}
 	tex, ok := mg.images[cle]
 	if !ok {
-		var png bytes.Buffer
-		if err := encodeMasque(&png, t, d); err != nil {
-			return err
-		}
-		tex = ajouteImage(doc, bin, png.Bytes(), mimePNG)
+		// LOCAL-CHANGE (infinite-theater-3d): made and encoded beside the other pictures.
+		enc := doc.encodeurPNG()
+		tex = doc.ajouteImageDifferee(func() ([]byte, error) {
+			var b bytes.Buffer
+			err := encodeMasque(&b, enc, t, d)
+			return b.Bytes(), err
+		}, mimePNG)
 		mg.images[cle] = tex
 	}
 	seuil := d.Seuil
@@ -115,7 +117,7 @@ func canalOctet(canal int) int {
 // encodeMasque ecrit le masque en PNG : gris uniforme, alpha = valeur reglee du masque. La
 // valeur est le canal explicite de `d` (decoupeGenerique) s'il y en a un, sinon R pour un format
 // a un canal ou une texture sans alpha, A sinon.
-func encodeMasque(w *bytes.Buffer, t Texture, d *Decoupe) error {
+func encodeMasque(w *bytes.Buffer, enc *png.Encoder, t Texture, d *Decoupe) error {
 	src := t.Image
 	canal := canalOctet(d.Canal)
 	if canal < 0 {
@@ -131,7 +133,7 @@ func encodeMasque(w *bytes.Buffer, t Texture, d *Decoupe) error {
 		dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2] = grisMasque, grisMasque, grisMasque
 		dst.Pix[i+3] = uint8(math.Round(255 * min(max(a, 0), 1)))
 	}
-	return png.Encode(w, dst)
+	return enc.Encode(w, dst)
 }
 
 // alphaTranche (LOCAL-CHANGE (infinite-theater-3d)) : img's alpha crosses the cut threshold

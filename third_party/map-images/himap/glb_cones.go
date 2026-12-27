@@ -17,7 +17,6 @@
 package himap
 
 import (
-	"bytes"
 	"fmt"
 	"image"
 	"image/png"
@@ -41,13 +40,9 @@ func extrasCones(doc *gltfDoc, bin *tamponGLB, cs []ConeLumiere, dec ConesDecode
 		if img == nil {
 			return 0, false
 		}
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, img); err != nil {
-			return 0, false
-		}
-		t := ajouteImage(doc, bin, buf.Bytes(), mimePNG)
+		t := doc.ajoutePNG(&png.Encoder{}, img)
 		textures[id] = t
-		return t, true
+		return t, t >= 0
 	}
 	// Kinds in GlobalID order, so a build writes the same GLB twice.
 	ids := make([]uint32, 0, len(dec.Definitions))

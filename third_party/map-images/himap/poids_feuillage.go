@@ -134,7 +134,7 @@ func ajoutePoidsGLB(doc *gltfDoc, bin *tamponGLB, g *GroupeMaillage, attrs map[s
 		return
 	}
 	debut := bin.Len()
-	_ = binary.Write(bin, binary.LittleEndian, g.PoidsFeuillage)
+	bin.ajouteF32(g.PoidsFeuillage)
 	doc.BufferViews = append(doc.BufferViews, gltfBufferView{ByteOffset: debut, ByteLength: bin.Len() - debut, Target: glArrayBuffer})
 	attrs["_POIDS"] = len(doc.Accessors)
 	doc.Accessors = append(doc.Accessors, gltfAccessor{BufferView: len(doc.BufferViews) - 1, ComponentType: glComponentF32, Count: n, Type: "SCALAR"})

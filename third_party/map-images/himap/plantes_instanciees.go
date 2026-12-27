@@ -215,31 +215,40 @@ func toutDansBoite(m *Mesh, in Instance, marge float64) bool {
 	return true
 }
 
-// ajoutePlante adds one placement of an instanced mesh (sbsp: the placing structure's GlobalID).
-func (m *MaillageMonde) ajoutePlante(mesh *Mesh, in Instance, estDecor, feuillage bool, sbsp uint32) {
-	cle := ClePlante{RTGO: in.RuntimeGeoID(), Mesh: in.MeshIndex}
-	miroir := in.miroir()
-	k := fmt.Sprintf("%08x/%d/%t/%t/%v", cle.RTGO, cle.Mesh, estDecor, miroir, in.Materiaux)
+// clePlante names a placement's instanced group (GroupePlante): its mesh, family, mirror and material list.
+func clePlante(in Instance, decor bool) string {
+	return fmt.Sprintf("%08x/%d/%t/%t/%v", in.RuntimeGeoID(), in.MeshIndex, decor, in.miroir(), in.Materiaux)
+}
+
+// placePlante gives the placement `in` of the structure `sbsp` (a GlobalID) to the instanced group `cle`
+// (clePlante) and returns the group's index; a new group waits for its geometry (geometriePlante).
+func (m *MaillageMonde) placePlante(cle string, in Instance, estDecor, feuillage bool, sbsp uint32) (i int, nouveau bool) {
 	if m.indexPlantes == nil {
 		m.indexPlantes = map[string]int{}
 	}
-	i, ok := m.indexPlantes[k]
-	if !ok {
-		g := GroupePlante{Cle: cle, Decor: estDecor, Miroir: miroir, Feuillage: feuillage}
-		g.Maillage.ajoute(mesh, posePlanteObjet(in), 0)
-		if miroir {
-			inverseEnroulement(&g.Maillage)
-		}
-		m.ajouteNiveauxPlante(&g, in)
+	i, vu := m.indexPlantes[cle]
+	if !vu {
 		i = len(m.Plantes)
-		m.indexPlantes[k] = i
-		m.Plantes = append(m.Plantes, g)
+		m.indexPlantes[cle] = i
+		m.Plantes = append(m.Plantes, GroupePlante{Cle: ClePlante{RTGO: in.RuntimeGeoID(), Mesh: in.MeshIndex},
+			Decor: estDecor, Miroir: in.miroir(), Feuillage: feuillage})
 	}
 	g := &m.Plantes[i]
 	g.Maillage.Instances++
 	g.poses = append(g.poses, in)
 	g.Instances = append(g.Instances, InstancePlante{Matrice: *matriceGLTF(in), Debuts: in.LODOverrides,
-		SBSP: sbsp, SBSPIndex: in.Index, Miroir: miroir})
+		SBSP: sbsp, SBSPIndex: in.Index, Miroir: g.Miroir})
+	return i, !vu
+}
+
+// geometriePlante gives an instanced group its mesh, wound for its mirror, and its coarser levels; `in` is
+// one of its placements (they share their material list).
+func (m *MaillageMonde) geometriePlante(g *GroupePlante, mesh *Mesh, in Instance) {
+	g.Maillage.ajoute(mesh, posePlanteObjet(in), 0)
+	if g.Miroir {
+		inverseEnroulement(&g.Maillage)
+	}
+	m.ajouteNiveauxPlante(g, in)
 }
 
 // TrianglesPlantes is the number of triangles the instanced placements draw (what left the merge).
@@ -251,18 +260,10 @@ func (m *MaillageMonde) TrianglesPlantes() int {
 	return n
 }
 
-// routePlante takes a placement of the table out of the merge (true) when the game draws it on
-// screen and every vertex stays inside its world box; otherwise the caller bakes it as before.
-func (m *MaillageMonde) routePlante(t TablePlantes, mesh *Mesh, in Instance, estDecor, horsPasse bool, sbsp uint32) bool {
-	if horsPasse || !t.Contient(in) {
-		return false
-	}
-	pi := m.assombrit(in)
-	if !toutDansBoite(mesh, pi, MargeBornageInstance) {
-		return false
-	}
-	m.ajoutePlante(mesh, pi, estDecor, t.Feuillage[ClePlante{RTGO: in.RuntimeGeoID(), Mesh: in.MeshIndex}], sbsp)
-	return true
+// prend says whether a placement of the table leaves the merge: the game draws it on screen and every
+// vertex stays inside its world box. The others are merged.
+func (t TablePlantes) prend(mesh *Mesh, in Instance, horsPasse bool) bool {
+	return !horsPasse && t.Contient(in) && toutDansBoite(mesh, in, MargeBornageInstance)
 }
 
 // groupesPlantes returns every geometry the instanced groups write (each finest mesh and its coarser

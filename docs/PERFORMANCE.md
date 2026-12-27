@@ -1098,3 +1098,51 @@ busy on average. What would save more is in [TODO.md](TODO.md) under "App, insta
 The bars of the setup screen take their lengths from this log (`setupSteps` in `setup_state.go`, `progress...` in the libraries);
 measure again after a change that moves the time from one step to another. `IT3D_CPUPROFILE=<folder>` writes one processor profile
 for each build job.
+
+## 21. A map's build at its first open: Aquarius in 12 seconds, 31 before (2026-12-26)
+
+What an open waits for the first time a match is played on a map: the map's file, then the match's own layer of objects. Seconds,
+Standard textures, each from the app's own log on the second PC held to 12 threads (a laptop took 59.5 and 14.4 s for Aquarius
+with the old code).
+
+| | Aquarius, before | Aquarius, now | Solitude (Forge), before | Solitude, now |
+|---|---|---|---|---|
+| Geometry | 5.7 | 1.6 | 0.3 | 0.2 |
+| Lighting | 2.8 | beside the geometry | 0.7 | 0 |
+| Writing | 4.9 | 1.5 | 0.2 | 0.1 |
+| Textures | 8.2 | 4.8 | 0.4 | 0.3 |
+| Compressing the geometry | 1.4 | 0.9 | 0 | 0 |
+| Level effects | 3.3 | beside the geometry | 4.2 | 3.3 |
+| **The map** | **26.1** | **8.8** | **5.9** | **3.9** |
+| **The match's layer** | **5.2** | **2.7** | **33.3** | **15.5** |
+| **Both** | **31.4** | **11.6** | **39.5** | **19.7** |
+
+A Forge map is almost all layer: its canvas is empty and every object belongs to the match's variant. Memory goes up to 4 to 5 GB
+during the build of Aquarius (4 before).
+
+What went:
+
+- **One core at a time.** Placing the pieces, their vertex data, the reflection each piece picks, reading the lighting, the effects
+  and the bitmaps, unpacking the archives: each ran on one core. They now run on all of them, and the lighting and the effects are
+  read while the geometry is placed.
+- **Pictures packed twice.** The writer packed every picture as PNG and the texture pass unpacked it again to encode it. It now
+  hands them over unpacked.
+- **The biggest pictures last.** The texture pass starts with them, so no core is left alone with one at the end.
+- **Half the cores for a build a player waits for.** It now gets all of them; a build in the background keeps to half
+  (`jobpriority.Waited`).
+
+**Two builds of a map are now the same, byte for byte.** Before, a bitmap that several materials share was read the way the first
+of them asked for it, in the order of a Go map: at 256 or 512 texels, with or without the game's own blocks. On Streets 19 bitmaps
+are wanted in more than one way, and five builds with the old code differed from each other in 21 pictures. Now the game's blocks
+go first, then the larger size (`lectures_textures.go`).
+
+Compared with the old code's files by content, every texture number followed to its picture: Live Fire, Catalyst, Solitude with its
+layer, Aquarius's layer and Recharge at High are the same in every picture, material and vertex. Aquarius and Recharge at Standard
+have one shared picture that now keeps the game's own blocks. Streets has 13: four keep the game's blocks, and nine, heights that
+are also a macro control map, are read at the 512 texels that map asks for instead of 256. Each is a reading the old order could
+give. Go's race detector found nothing on Aquarius and Solitude.
+
+What is left is mostly pictures: on Aquarius 774 of 1,144 are still encoded, on Solitude's layer all 798. What would save more is in
+[TODO.md](TODO.md) under "App, installer, tools and release".
+
+The bar of a map's build takes its shares from this log (`internal/mapmesh/progress.go`).

@@ -267,6 +267,9 @@ func TestImagesHauteurConserventCanaux(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := doc.ecritImagesDifferees(bin); err != nil {
+			t.Fatal(err)
+		}
 		v := doc.BufferViews[doc.Images[doc.Textures[index].Source].BufferView]
 		im, err := png.Decode(bytes.NewReader(bytes.Join(bin.blocs, nil)[v.ByteOffset : v.ByteOffset+v.ByteLength]))
 		if err != nil {

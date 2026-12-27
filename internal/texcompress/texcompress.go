@@ -18,6 +18,7 @@ package texcompress
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -32,11 +33,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/basisu"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
 const (
@@ -79,8 +82,8 @@ var ErrNotGLB = errors.New("texcompress: not a readable GLB")
 
 // Options tune a pass.
 type Options struct {
-	// Workers is the number of images encoded at once; 0 is half the logical CPUs (a build runs
-	// on the user's own machine, beside the game and the browser).
+	// Workers is the number of images encoded at once; 0 is the processor limit the build runs under
+	// (GOMAXPROCS, internal/jobpriority: half the machine, all of it while a player waits).
 	Workers int
 	// Preset returns the encoder settings of a class; nil is Preset.
 	Preset func(Class) basisu.Options
@@ -618,7 +621,7 @@ func compress(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, o Opt
 func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, jobs []job, preset func(Class) basisu.Options, o Options, store blobs) ([]result, error) {
 	workers := o.Workers
 	if workers <= 0 {
-		workers = max(1, runtime.NumCPU()/2)
+		workers = runtime.GOMAXPROCS(0)
 	}
 	cache := encodeCacheFrom(ctx)
 	ctx, cancel := context.WithCancel(ctx)
@@ -663,8 +666,12 @@ func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, j
 			}
 		}()
 	}
+	order := parallel.Sequence(len(jobs))
+	if workers > 1 {
+		order = biggestFirst(r, binOff, views, jobs)
+	}
 feed:
-	for k := range jobs {
+	for _, k := range order {
 		select {
 		case next <- k:
 		case <-ctx.Done():
@@ -680,6 +687,21 @@ feed:
 		return nil, err
 	}
 	return results, nil
+}
+
+// biggestFirst is the order the jobs start in: an image that keeps a core busy for seconds must not be
+// the last one started, with every other worker waiting for it. One whose size cannot be read goes last.
+func biggestFirst(r io.ReaderAt, binOff int64, views []view, jobs []job) []int {
+	texels := make([]int, len(jobs))
+	for k, jb := range jobs {
+		v := views[jb.view]
+		if c, _, err := image.DecodeConfig(io.NewSectionReader(r, binOff+v.off, v.n)); err == nil {
+			texels[k] = c.Width * c.Height
+		}
+	}
+	order := parallel.Sequence(len(jobs))
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(texels[b], texels[a]) })
+	return order
 }
 
 // decodeAndEncode decodes the job's source image bytes (a PNG or JPEG, or the base level of a

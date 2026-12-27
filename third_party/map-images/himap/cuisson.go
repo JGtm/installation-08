@@ -196,6 +196,10 @@ type OptionsCuisson struct {
 	// report sub-progress inside its geometry step. Throttled inside (at most every ~1% or
 	// 200 ms). Nil = no calls (the common path is unchanged).
 	Progres func(fait, total int)
+	// StructureJouee (LOCAL-CHANGE (infinite-theater-3d)) : called with the GlobalID of the structure
+	// CollecteMaillageMonde takes for the played one (MaillageMonde.BSP) as soon as it is chosen, so what
+	// depends on it alone (the map's lighting) can be read beside the geometry. Nil = not called.
+	StructureJouee func(bsp uint32)
 }
 
 // BilanCuisson chiffre ce que la cuisson a fait. Il est publie avec l'asset : un fond de carte

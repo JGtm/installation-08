@@ -69,6 +69,8 @@ type gltfDoc struct {
 	// pending order; each bufferView is a placeholder (offset 0, length 0) until ecritImagesDifferees
 	// appends its bytes to the binary buffer and fills it in.
 	imagesDifferees []imageDiffere
+	// recodees (LOCAL-CHANGE (infinite-theater-3d)): MaillageMonde.ImagesRecodees.
+	recodees bool
 }
 
 // imageDiffere (LOCAL-CHANGE (infinite-theater-3d, onyx)): a pending image whose encoding runs in
@@ -223,6 +225,7 @@ func documentGLB(m *MaillageMonde, generateur string, extras map[string]any) (*g
 	doc := &gltfDoc{
 		Asset: gltfAsset{Version: "2.0", Generator: generateur, Extras: extras},
 	}
+	doc.recodees = m.ImagesRecodees // LOCAL-CHANGE (infinite-theater-3d)
 	groupes := []struct {
 		nom string
 		g   *GroupeMaillage
@@ -244,13 +247,8 @@ func documentGLB(m *MaillageMonde, generateur string, extras map[string]any) (*g
 		if gr.nom == "structure" || gr.nom == "decor" {
 			s = sondesPlantes[gr.nom == "decor"]
 		}
-		g := gr.g
-		ajouteGroupeSondes(doc, bin, gr.nom, g, func(id uint32) int {
-			if p, ok := s[id]; ok {
-				return p
-			}
-			return probeForIndices(g, g.Indices[id], probes)
-		}, mats.rangSonde)
+		s = probesOfGroup(gr.g, s, probes) // LOCAL-CHANGE (infinite-theater-3d): on every core
+		ajouteGroupeSondes(doc, bin, gr.nom, gr.g, func(id uint32) int { return s[id] }, mats.rangSonde)
 	}
 	ajoutePlantes(doc, bin, m.Plantes, sondesPlantes, mats.rangSonde)
 	// LOCAL-CHANGE (infinite-theater-3d): infinite-library 48a4c9b — the measured mobiles, one
@@ -885,14 +883,13 @@ func meshGroupeSondes(doc *gltfDoc, bin *tamponGLB, nom string, g *GroupeMaillag
 func ecritSommetsGroupe(doc *gltfDoc, bin *tamponGLB, g *GroupeMaillage) map[string]int {
 	lo := []float32{float32(math.Inf(1)), float32(math.Inf(1)), float32(math.Inf(1))}
 	hi := []float32{float32(math.Inf(-1)), float32(math.Inf(-1)), float32(math.Inf(-1))}
-	offSommets := bin.Len()
 	for i := 0; i+2 < len(g.Sommets); i += 3 {
-		v := [3]float32{g.Sommets[i], g.Sommets[i+2], -g.Sommets[i+1]}
-		for k := 0; k < 3; k++ {
-			lo[k], hi[k] = min(lo[k], v[k]), max(hi[k], v[k])
-		}
-		_ = binary.Write(bin, binary.LittleEndian, v)
+		x, y, z := g.Sommets[i], g.Sommets[i+2], -g.Sommets[i+1]
+		lo[0], lo[1], lo[2] = min(lo[0], x), min(lo[1], y), min(lo[2], z)
+		hi[0], hi[1], hi[2] = max(hi[0], x), max(hi[1], y), max(hi[2], z)
 	}
+	offSommets := bin.Len()
+	bin.ajouteAxes(g.Sommets) // LOCAL-CHANGE (infinite-theater-3d)
 	doc.BufferViews = append(doc.BufferViews,
 		gltfBufferView{ByteOffset: offSommets, ByteLength: bin.Len() - offSommets, Target: glArrayBuffer})
 	position := len(doc.Accessors)
@@ -906,7 +903,7 @@ func ecritSommetsGroupe(doc *gltfDoc, bin *tamponGLB, g *GroupeMaillage) map[str
 			continue
 		}
 		offUV := bin.Len()
-		_ = binary.Write(bin, binary.LittleEndian, uv)
+		bin.ajouteF32(uv) // LOCAL-CHANGE (infinite-theater-3d)
 		doc.BufferViews = append(doc.BufferViews,
 			gltfBufferView{ByteOffset: offUV, ByteLength: bin.Len() - offUV, Target: glArrayBuffer})
 		attributs[fmt.Sprintf("TEXCOORD_%d", j)] = len(doc.Accessors)
@@ -929,7 +926,7 @@ func ecritIndicesGroupe(doc *gltfDoc, bin *tamponGLB, g *GroupeMaillage) ([]uint
 	accesseurs := make([]int, 0, len(ids))
 	for _, id := range ids {
 		offIndices := bin.Len()
-		_ = binary.Write(bin, binary.LittleEndian, g.Indices[id])
+		bin.ajouteU32(g.Indices[id]) // LOCAL-CHANGE (infinite-theater-3d)
 		doc.BufferViews = append(doc.BufferViews,
 			gltfBufferView{ByteOffset: offIndices, ByteLength: bin.Len() - offIndices, Target: glIndexBuffer})
 		doc.Accessors = append(doc.Accessors, gltfAccessor{BufferView: len(doc.BufferViews) - 1,
