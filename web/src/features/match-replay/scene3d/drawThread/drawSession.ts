@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * drawSession.ts — THE PAGE'S ONE DRAW THREAD, kept from match to match.
+ * drawSession.ts — ONE DRAW THREAD FOR ONE MATCH, ended with it.
  *
- * The thread holds the renderer, its compiled programs and the map and models kept for the next match
- * (`sessionRenderer3d`, the session's asset caches), so it outlives a view: a closing view takes its
- * canvas and labels off the page, the next one puts them back. A canvas is handed to a worker once,
- * so the two live and end together.
+ * The thread holds everything a match loads: the renderer, its programs, the map, the models. It used
+ * to be kept for the next match, and with it whatever still pointed at an earlier one (a callback, a
+ * list, a cache): each one found was let go of, and the next one kept a whole match again. Ended with
+ * its match, a thread leaves nothing behind, whoever held it. The canvas goes with it: one is handed to
+ * a worker once.
+ *
+ * A thread started before any match (`handOver` for something else) is the first match's.
  */
 import { noteWarmed } from '../../ui/hudPaintKinds'
 import { MirrorPage, type MirrorOp } from './mirrorDom'
@@ -15,7 +18,7 @@ import { drawLockName, earlierThreadGone } from './threadLock'
 export interface DrawSession {
   readonly canvas: HTMLCanvasElement
   readonly labels: HTMLDivElement
-  /** The next match's number: what the thread says of an earlier one is not the shown one's. */
+  /** The match's number, 0 before it opens: what the thread says carries it. */
   match: number
   /** The shown match's listener, null while none is open. */
   hear: ((m: FromWorker) => void) | null
@@ -24,26 +27,24 @@ export interface DrawSession {
   /** Whether the thread ever spoke (its script loaded). */
   spoke: boolean
   post(m: ToWorker, transfer?: Transferable[]): void
-  /** The view of match `number` is gone: the thread closes it `CLOSE_AFTER_MS` later, unless another match closes it first. */
-  leave(number: number): void
+  /**
+   * The match is over: the thread is ended with the match still open. Never told to close it first: a
+   * thread that was ending its own workers as it was ended itself never went away, and kept the match's
+   * memory (6 GB) for the life of the app.
+   */
+  end(): void
   /** The canvas for the thread, once; null when it already has it. */
   handOver(): OffscreenCanvas | null
 }
-
-/**
- * A thread told to close its match and then ended by a reload in the same moment never went away: it was
- * ending its own workers as it was ended itself, and kept the match's memory (6 GB) for the life of the
- * app. A reload with the match still open ends it cleanly, so a closed view's match waits this long.
- */
-export const CLOSE_AFTER_MS = 1000
 
 let current: DrawSession | null = null
 
 const newWorker = () => new Worker(new URL('./drawWorker.ts', import.meta.url), { type: 'module', name: 'draw' })
 
-/** drawSession: the page's draw thread, started at its first use. */
+/** drawSession: the draw thread for the next match: the one already started while no match is on it, else a new one. */
 export function drawSession(start: () => Worker = newWorker): DrawSession {
-  if (current) return current
+  if (current?.match === 0) return current
+  // The thread before this one, of this page or the page before: a match waits for its memory to be gone.
   // Asked before this thread takes the lock itself; what is said to it until then waits, in order.
   const lock = drawLockName()
   const gone = earlierThreadGone(lock)
@@ -66,18 +67,22 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
   document.body.appendChild(stage)
   const mirror = new MirrorPage(labels, stage)
   let handed = false
-  let closing: ReturnType<typeof setTimeout> | undefined
+  // A page that goes away (a reload after a lost graphics context, a map tried again) ends the thread
+  // itself: left to the browser, a match open at that moment was still in memory half a minute later.
+  // The next page waits for it to be gone (`threadLock`).
+  const leaving = (e: PageTransitionEvent) => { if (!e.persisted) worker.terminate() }
   const session: DrawSession = {
     canvas, labels, match: 0, hear: null, failed: null, spoke: false,
-    post: (m, transfer = []) => {
-      // A match opening closes the one before it, on the thread.
-      if (m.type === 'open') clearTimeout(closing)
-      if (held) held.push([m, transfer]); else worker.postMessage(m, transfer)
-    },
-    leave: (number) => {
-      if (number !== session.match) return
-      clearTimeout(closing)
-      closing = setTimeout(() => session.post({ type: 'close' }), CLOSE_AFTER_MS)
+    post: (m, transfer = []) => { if (held) held.push([m, transfer]); else worker.postMessage(m, transfer) },
+    end: () => {
+      // Nothing of the page's points at the thread or its canvas afterwards.
+      worker.onmessage = worker.onerror = null
+      worker.terminate()
+      window.removeEventListener('pagehide', leaving)
+      session.hear = session.failed = null
+      held = null
+      for (const el of [canvas, labels, stage]) el.remove()
+      if (current === session) current = null
     },
     handOver: () => {
       if (handed) return null
@@ -87,7 +92,6 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
   }
   worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
     session.spoke = true
-    // Every label change is played, an earlier match's last ones too: elements are kept by number.
     const play = (ops: readonly MirrorOp[]) => {
       const sizes = mirror.play(ops)
       if (sizes.length > 0) session.post({ type: 'sizes', sizes })
@@ -103,16 +107,9 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
     console.error('draw thread:', e.message, e.filename, e.lineno)
     session.failed?.(e.message)
     // Never started (its script did not load): the next view tries a new one.
-    if (!session.spoke) {
-      worker.terminate()
-      stage.remove()
-      current = null
-    }
+    if (!session.spoke) session.end()
   }
-  // A page that goes away (a reload after a lost graphics context, a map tried again) ends the thread
-  // itself: left to the browser, a match open at that moment was still in memory half a minute later.
-  // The next page waits for it to be gone (`threadLock`).
-  window.addEventListener('pagehide', (e) => { if (!e.persisted) worker.terminate() })
+  window.addEventListener('pagehide', leaving)
   current = session
   return session
 }

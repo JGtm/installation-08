@@ -107,7 +107,7 @@ export class DrawClient {
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []): void {
-    // A view that is closed says nothing more: the thread may be another match's.
+    // A view that is closed says nothing more: its thread is gone.
     if (!this.closed) this.session.post(m, transfer)
   }
 
@@ -291,11 +291,6 @@ export class DrawClient {
     this.calls.clear()
     for (const f of this.nextFrame.splice(0)) f()
     this.closed = true
-    this.session.leave(this.number)
-    // Another view may have taken the thread already.
-    if (this.session.hear !== this.heard) return
-    this.session.hear = this.session.failed = null
-    this.canvas.remove()
-    this.session.labels.remove()
+    this.session.end()
   }
 }

@@ -2,85 +2,103 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { DrawClient } from './drawClient'
-import { CLOSE_AFTER_MS, drawSession, dropDrawSession } from './drawSession'
+import { drawSession, dropDrawSession } from './drawSession'
 import type { FromWorker, ToWorker } from './protocol'
 
-const sent: ToWorker[] = []
-const worker = { onmessage: null as ((e: { data: FromWorker }) => void) | null, onerror: null, terminate: vi.fn(), postMessage: (m: ToWorker) => sent.push(m) }
-const say = (m: unknown) => worker.onmessage!({ data: m as FromWorker })
+const newThread = () => {
+  const sent: ToWorker[] = []
+  return { sent, onmessage: null as ((e: { data: FromWorker }) => void) | null, onerror: null as ((e: ErrorEvent) => void) | null, terminate: vi.fn(), postMessage: (m: ToWorker) => { sent.push(m) } }
+}
+let threads: ReturnType<typeof newThread>[] = []
+const start = () => { const t = newThread(); threads.push(t); return t as unknown as Worker }
+const say = (t: ReturnType<typeof newThread>, m: unknown) => t.onmessage?.({ data: m as FromWorker })
+const opened = (t: ReturnType<typeof newThread>) => t.sent.filter((m) => m.type === 'open')
 const match = { match: {}, view: {}, inputs: {}, film: 0 } as never
 
 beforeEach(() => {
-  sent.length = 0
+  threads = []
   dropDrawSession()
+  document.body.replaceChildren()
   HTMLCanvasElement.prototype.transferControlToOffscreen = function () { return {} as OffscreenCanvas }
 })
 
-it('keeps one thread and one canvas from match to match, and hears only the shown match', () => {
-  const session = drawSession(() => worker as unknown as Worker)
+it('ends the thread with its match, and gives the next match a new one with a canvas of its own', () => {
   const host = document.createElement('div')
-  const first = { onReady: vi.fn() }
-  const a = new DrawClient(host, first, session)
+  const first = drawSession(start)
+  const a = new DrawClient(host, {}, first)
   a.open(match)
   a.close()
+  // Ended with its match open: a thread closing its own workers as it is ended may never go away.
+  expect(threads[0]!.terminate).toHaveBeenCalledTimes(1)
+  expect(threads[0]!.sent.some((m) => m.type === 'close')).toBe(false)
   expect(host.childElementCount).toBe(0)
-  const second = { onReady: vi.fn() }
-  const b = new DrawClient(host, second, session)
+  expect(document.body.childElementCount).toBe(0)
+
+  const onReady = vi.fn()
+  const second = drawSession(start)
+  const b = new DrawClient(host, { onReady }, second)
   b.open(match)
-  // Handed over once: the second match draws to the canvas the thread has.
-  const opens = sent.filter((m) => m.type === 'open')
-  expect(opens.map((m) => [m.number, m.canvas !== null])).toEqual([[1, true], [2, false]])
-  expect(host.firstElementChild).toBe(session.canvas)
-  say({ type: 'ready', match: 1 })
-  expect(second.onReady).not.toHaveBeenCalled()
-  say({ type: 'ready', match: 2 })
-  expect(second.onReady).toHaveBeenCalledTimes(1)
-  expect(first.onReady).not.toHaveBeenCalled()
-  // A view closed late neither speaks nor takes the new one's picture off the page.
+  expect(threads).toHaveLength(2)
+  expect(second.canvas).not.toBe(first.canvas)
+  expect(opened(threads[1]!).map((m) => m.canvas !== null)).toEqual([true])
+  // A view closed twice, or late, neither speaks nor touches the next match's thread and picture.
+  a.close()
   a.film(5)
-  expect(sent.some((m) => m.type === 'film')).toBe(false)
-  expect(host.contains(session.canvas)).toBe(true)
+  expect(threads[0]!.sent.some((m) => m.type === 'film')).toBe(false)
+  expect(threads[1]!.terminate).not.toHaveBeenCalled()
+  expect(host.contains(second.canvas)).toBe(true)
+  say(threads[1]!, { type: 'ready', match: 1 })
+  expect(onReady).toHaveBeenCalledTimes(1)
 })
 
-it('closes a left match a moment later, never the one opened after it, and not at all when the page goes first', () => {
-  vi.useFakeTimers()
-  try {
-    const session = drawSession(() => worker as unknown as Worker)
-    const host = document.createElement('div')
-    const closes = () => sent.filter((m) => m.type === 'close').length
-    const a = new DrawClient(host, {}, session)
-    a.open(match)
-    a.close()
-    expect(closes()).toBe(0) // a reload now ends the thread with its match open
-    vi.advanceTimersByTime(CLOSE_AFTER_MS)
-    expect(closes()).toBe(1)
-    const b = new DrawClient(host, {}, session)
-    b.open(match)
-    b.close()
-    const c = new DrawClient(host, {}, session)
-    c.open(match)
-    b.close() // late: the thread already has the next match
-    vi.advanceTimersByTime(CLOSE_AFTER_MS * 2)
-    expect(closes()).toBe(1)
-  } finally { vi.useRealTimers() }
+it('leaves nothing on the page that points at an ended thread', () => {
+  const removed = vi.spyOn(window, 'removeEventListener')
+  const session = drawSession(start)
+  const a = new DrawClient(document.createElement('div'), {}, session)
+  a.open(match)
+  a.close()
+  expect([threads[0]!.onmessage, threads[0]!.onerror, session.hear, session.failed]).toEqual([null, null, null, null])
+  expect(removed.mock.calls.some(([type]) => type === 'pagehide')).toBe(true)
+  removed.mockRestore()
+  threads[0]!.terminate.mockClear()
+  window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }))
+  expect(threads[0]!.terminate).not.toHaveBeenCalled()
 })
 
-it('plays the labels a closed match took down', () => {
-  const session = drawSession(() => worker as unknown as Worker)
+it('gives the first match the thread started before it, and a match beside an open one its own', () => {
+  const ahead = drawSession(start)
+  expect(drawSession(start)).toBe(ahead)
+  new DrawClient(document.createElement('div'), {}, ahead).open(match)
+  expect(drawSession(start)).not.toBe(ahead)
+  expect(threads).toHaveLength(2)
+})
+
+it('starts anew after a thread whose script did not load', () => {
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const onLoad = vi.fn()
+  const session = drawSession(start)
+  new DrawClient(document.createElement('div'), { onLoad }, session)
+  threads[0]!.onerror!({ message: 'no script' } as ErrorEvent)
+  expect(onLoad).toHaveBeenCalledWith({ kind: 'error' })
+  expect(threads[0]!.terminate).toHaveBeenCalled()
+  expect(drawSession(start)).not.toBe(session)
+  quiet.mockRestore()
+})
+
+it('plays the labels the thread asks for', () => {
+  const session = drawSession(start)
   new DrawClient(document.createElement('div'), {}, session)
-  say({ type: 'labels', match: 1, dom: [['new', 5, 'div', null], ['text', 5, 'Ann'], ['kids', 0, [5]]] })
+  say(threads[0]!, { type: 'labels', match: 1, dom: [['new', 5, 'div', null], ['text', 5, 'Ann'], ['kids', 0, [5]]] })
   expect(session.labels.textContent).toBe('Ann')
-  session.match++
-  say({ type: 'labels', match: 1, dom: [['kids', 0, []]] })
+  say(threads[0]!, { type: 'labels', match: 1, dom: [['kids', 0, []]] })
   expect(session.labels.textContent).toBe('')
 })
 
 it('ends the thread when the page goes away, not when the page is only set aside', () => {
-  worker.terminate.mockClear()
-  drawSession(() => worker as unknown as Worker)
+  drawSession(start)
   const hide = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }))
   hide(true)
-  expect(worker.terminate).not.toHaveBeenCalled()
+  expect(threads[0]!.terminate).not.toHaveBeenCalled()
   hide(false)
-  expect(worker.terminate).toHaveBeenCalled()
+  expect(threads[0]!.terminate).toHaveBeenCalled()
 })
