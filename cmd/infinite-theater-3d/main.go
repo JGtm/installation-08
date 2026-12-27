@@ -107,6 +107,11 @@ func run(args []string) error {
 	}
 	if strings.HasPrefix(args[0], "build-") {
 		defer jobpriority.Begin()()
+		stopProfile, err := startCPUProfile()
+		if err != nil {
+			return err
+		}
+		defer stopProfile()
 	}
 	return command(args[1:])
 }

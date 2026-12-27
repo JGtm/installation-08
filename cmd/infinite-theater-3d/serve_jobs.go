@@ -413,6 +413,7 @@ func meshJobDest(root *store.Root) func(string) string {
 // standard texture sizes into its .high file (Live Fire's High file: no image over 512).
 func meshJobBuild(root *store.Root, weaponKeys weapons.Catalog, dest func(string) string) meshjobs.Builder {
 	return func(ctx context.Context, key, game, out string) (meshjobs.BuildResult, error) {
+		defer profileJob(key)()
 		module, quality := meshjobs.SplitQuality(key)
 		if id, ok := recodeJobID(module); ok {
 			// A match's document re-decode: the stored film is decoded again by the current
