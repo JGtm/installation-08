@@ -1,6 +1,6 @@
 # Hindsight performance tracker
 
-Updated 2026-12-27. Reviewed through `42c3f3fa1` on main. All dates below are in 2026. Tests used several builds.
+Updated 2026-12-27. Reviewed through `8b5b858dc` on main. All dates below are in 2026. Tests used several builds.
 Check the executable before applying a result to an installation.
 
 **The goal is 120 real pictures per second at 1920×1080 with the same image quality.** That allows 8.33 ms between
@@ -46,6 +46,7 @@ The uncapped RTX 5090 experiment has its own row.
 | Dec 26 · S1 | Empty data folder, original → faster split setup | **415 → 48.6 s** (−88%). Background work finished at 109 s on the faster build | 12 CPU threads, low priority, other work active. `aab55ad97`, [setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27) |
 | Dec 26 · S3 | Whole-card memory, earlier → updated libraries | 6,811 → 6,421 MiB at open. 6,842 → 6,593 MiB after first person | One match on each build, High, 1080p setting, 1904×1021 viewport. `library-2` |
 | Dec 26 · S4 | Live Fire open, stored shaders | 54 s to ready | Single High run, `four-1` control M. Experimental compile variants excluded |
+| Dec 26 · S10 | Live Fire, High, empty shader cache, skip unused programs | **123 → 99 s** to open. Programs 364 → 322. Graphics-process CPU 996 → 757 s | One run per build, outer timer. Same control as S5. Merged Dec 27, `be78a6707`. [Frame rate §20](FRAME-RATE.md#20-shaders-kept-between-starts-2026-12-25-night) |
 | Dec 26 · S5 | Live Fire open by cache state | **123 s** empty shaders, **60 s** after app restart with shaders, **2 s** reopening in the same session | High, one observation per state on one test build. `fixes-1` |
 | Dec 26 · S6 | Reuse draw lists, off → on | Mean **10.64 → 10.07 ms** (−5.4%). Mean of lap p90s 14.00 → 13.13 ms | RTX 3090, faster in 4/4 laps. `74925b17b`, [frame rate §23](FRAME-RATE.md#23-what-draws-and-how-is-kept-from-one-picture-to-the-next-2026-12-26-morning) |
 | Dec 25 · S7 | HTML labels → labels in the picture | **94.8 → 108.9 drawn FPS** (+14.1) | RTX **5090**, quiet, uncapped, four laps each. `08f96d578`, [§21](FRAME-RATE.md#21-the-name-tags-drawn-in-the-picture-2026-12-25-night) |
