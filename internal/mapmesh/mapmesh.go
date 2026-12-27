@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/geocompress"
@@ -629,6 +630,8 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 		note(s)
 	}
 	noteStep(StepGeometry)
+	light := lightingBeside(ctx, t)
+	defer light.wait()
 	m, _, err := himap.CollecteMaillageMonde(ctx, himap.OptionsCuisson{
 		RacineDeploy:         gameRoot,
 		CheminModule:         t.Module,
@@ -639,6 +642,7 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 		PasseBC:              t.Textures == texcompress.FormatKTX2, // the layer maps' own BC blocks (himap blocs_bc.go)
 		AccepteSansStructure: t.MayBeEmpty,
 		Progres:              prog.geometryDone, // LOCAL-CHANGE (onyx): sub-progress inside the geometry step
+		StructureJouee:       light.structure,
 	})
 	if err != nil {
 		return Summary{}, err
@@ -647,7 +651,7 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 		return Summary{}, err
 	}
 	noteStep(StepLighting)
-	readLighting(ctx, t, m)
+	light.set(m)
 	if err := ctx.Err(); err != nil {
 		return Summary{}, err
 	}
@@ -852,48 +856,94 @@ func writeFile(path string, write func(io.Writer) error) (int64, error) {
 	return info.Size(), nil
 }
 
-// readLighting sets the sun, probes and placed lights of the collected structure (`m.BSP`) on
-// the mesh, as named by the map's scenario. An unreadable scenario leaves the mesh without the
+// lighting is a map's own lighting, read beside its geometry: the reflection probes from the start, all
+// else once the geometry step tells the structure the map is played in (himap StructureJouee).
+type lighting struct {
+	ctx  context.Context
+	t    Target
+	wg   sync.WaitGroup
+	read himap.MaillageMonde // of it, the lighting alone
+	ok   bool                // the scenario read
+}
+
+func lightingBeside(ctx context.Context, t Target) *lighting {
+	l := &lighting{ctx: ctx, t: t}
+	l.wg.Go(func() { l.read.Reflexions = reflectionOf(ctx, t) })
+	return l
+}
+
+// wait returns once nothing reads the game any more.
+func (l *lighting) wait() { l.wg.Wait() }
+
+// structure starts the reads that depend on the played structure: the sun, probes and placed lights the
+// map's scenario names, each beside the others. An unreadable scenario leaves the mesh without the
 // game's own lighting; each unreadable part is logged and dropped on its own.
-func readLighting(ctx context.Context, t Target, m *himap.MaillageMonde) {
-	src, err := himap.SourcesLumiereDe(t.MapModule, t.Module, m.BSP)
-	if err != nil {
-		slog.ErrorContext(ctx, "scenario unreadable, mesh written without the game's lighting", "map", t.Key, "err", err)
+func (l *lighting) structure(bsp uint32) {
+	ctx, t, m := l.ctx, l.t, &l.read
+	l.wg.Go(func() {
+		src, err := himap.SourcesLumiereDe(t.MapModule, t.Module, bsp)
+		if err != nil {
+			slog.ErrorContext(ctx, "scenario unreadable, mesh written without the game's lighting", "map", t.Key, "err", err)
+			return
+		}
+		l.ok = true
+		l.wg.Go(func() { m.Soleil = sunOf(ctx, t, src) })
+		l.wg.Go(func() { m.Exposition = exposureOf(ctx, t.Key, src) })
+		l.wg.Go(func() { m.Grade = gradeOf(ctx, t.Key, src) })
+		l.wg.Go(func() { m.CameraFX = cameraFXOf(ctx, t.Key, src) })
+		l.wg.Go(func() { m.Brouillard = fogOf(ctx, t, src) })
+		l.wg.Go(func() { m.CielDwsg = cielDwsgOf(ctx, t.Key, src) })
+		l.wg.Go(func() {
+			if m.Sondes = t.Probes; m.Sondes == nil {
+				m.Sondes = probesOf(ctx, t.Key, src)
+			}
+		})
+		l.wg.Go(func() {
+			lights, err := himap.LitLumieres(src)
+			if err != nil {
+				slog.ErrorContext(ctx, "placed lights unreadable, mesh written without them", "map", t.Key, "err", err)
+				lights = nil
+			}
+			// The lights the map's own variant places (a Forge map's lights, with their god-ray cones)
+			// join the scenario's lights in the published `levelupLights`.
+			lights = append(lights, t.ForgeLights...)
+			m.Lumieres = lights
+			l.wg.Go(func() { m.Cones, m.ConesDecodes = conesOf(ctx, t, lights) })
+			l.wg.Go(func() { m.Gobos = gobosOf(ctx, t, lights) })
+		})
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): the scenario's placed lens flares and flocks
+		// (himap.LitLensFlaresScenario, himap.LitFlocksScenario), ported from infinite-library. A map
+		// with none, or an unreadable scenario, comes out without them (each logged on its own).
+		l.wg.Go(func() {
+			flares, err := himap.LitLensFlaresScenario(t.MapModule)
+			if err != nil {
+				slog.ErrorContext(ctx, "placed lens flares unreadable, mesh written without them", "map", t.Key, "err", err)
+				return
+			}
+			m.LensFlares = flares
+		})
+		l.wg.Go(func() {
+			flocks, err := himap.LitFlocksScenario(t.MapModule)
+			if err != nil {
+				slog.ErrorContext(ctx, "placed flocks unreadable, mesh written without them", "map", t.Key, "err", err)
+				return
+			}
+			m.Flocks = flocks
+		})
+	})
+}
+
+// set gives the mesh the lighting, once all of it is read.
+func (l *lighting) set(m *himap.MaillageMonde) {
+	l.wait()
+	if !l.ok {
 		return
 	}
-	m.Soleil = sunOf(ctx, t, src)
-	m.Exposition = exposureOf(ctx, t.Key, src)
-	m.Grade = gradeOf(ctx, t.Key, src)
-	m.CameraFX = cameraFXOf(ctx, t.Key, src)
-	m.Brouillard = fogOf(ctx, t, src)
-	m.CielDwsg = cielDwsgOf(ctx, t.Key, src)
-	m.Sondes = t.Probes
-	if m.Sondes == nil {
-		m.Sondes = probesOf(ctx, t.Key, src)
-	}
-	m.Reflexions = reflectionOf(ctx, t)
-	if m.Lumieres, err = himap.LitLumieres(src); err != nil {
-		slog.ErrorContext(ctx, "placed lights unreadable, mesh written without them", "map", t.Key, "err", err)
-		m.Lumieres = nil
-	}
-	// The lights the map's own variant places (a Forge map's lights, with their god-ray cones)
-	// join the scenario's lights in the published `levelupLights`.
-	if len(t.ForgeLights) > 0 {
-		m.Lumieres = append(m.Lumieres, t.ForgeLights...)
-	}
-	m.Cones, m.ConesDecodes = conesOf(ctx, t, m.Lumieres)
-	m.Gobos = gobosOf(ctx, t, m.Lumieres)
-	// LOCAL-CHANGE (infinite-theater-3d, onyx): the scenario's placed lens flares and flocks
-	// (himap.LitLensFlaresScenario, himap.LitFlocksScenario), ported from infinite-library. A map
-	// with none, or an unreadable scenario, comes out without them (each logged on its own).
-	if m.LensFlares, err = himap.LitLensFlaresScenario(t.MapModule); err != nil {
-		slog.ErrorContext(ctx, "placed lens flares unreadable, mesh written without them", "map", t.Key, "err", err)
-		m.LensFlares = nil
-	}
-	if m.Flocks, err = himap.LitFlocksScenario(t.MapModule); err != nil {
-		slog.ErrorContext(ctx, "placed flocks unreadable, mesh written without them", "map", t.Key, "err", err)
-		m.Flocks = nil
-	}
+	r := &l.read
+	m.Soleil, m.Exposition, m.Grade, m.CameraFX = r.Soleil, r.Exposition, r.Grade, r.CameraFX
+	m.Brouillard, m.CielDwsg, m.Sondes, m.Reflexions = r.Brouillard, r.CielDwsg, r.Sondes, r.Reflexions
+	m.Lumieres, m.Cones, m.ConesDecodes, m.Gobos = r.Lumieres, r.Cones, r.ConesDecodes, r.Gobos
+	m.LensFlares, m.Flocks = r.LensFlares, r.Flocks
 }
 
 // goboMaxSide bounds each published gobo image (a spot light's projected texture, himap gobo.go):
