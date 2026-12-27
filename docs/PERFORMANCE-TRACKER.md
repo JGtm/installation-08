@@ -46,6 +46,7 @@ The uncapped RTX 5090 experiment has its own row.
 
 | Date · ID | Test | Result | Conditions and source |
 |---|---|---|---|
+| Dec 27 · S13 | Ranked Arena shader list, 428 → 432 programs | Setup shader step **62.7 s** from an empty cache, **skipped** on restart, **62.6 s** after cache removal. No reported compilation failures | RTX 3090 test build. Other libraries already built. All 12 ranked maps covered in 22 recordings, plus two other maps |
 | Dec 27 · S12 | Live Fire, High, labels in picture, 1920×1080 | **53.4 presented FPS** across two fight traces (52.79, 53.98). p95 gaps 34.61 and 34.56 ms | RTX 3090 on `da266139d`, 59 Hz. One 60 s pass drew 56.74 FPS. Normal display pacing |
 | Dec 27 · S11 | Live Fire at original window size, 1399×787 | **54.15 presented FPS**, p95 gap 34.39 ms. Warm draw average 56.34 FPS | Same build and settings as S12. First minute 56.37 drawn, then 56.23, 56.33, 56.47. The resolution menu said 1080p |
 | Dec 27 · S8 | Empty data folder, all libraries in setup | **75.0 s** to both setup completion and last library built | 12 threads, low priority, concurrent download. `42c3f3fa1`, [setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27) |
@@ -58,6 +59,12 @@ The uncapped RTX 5090 experiment has its own row.
 | Dec 26 · S5 | Live Fire open by cache state | **123 s** empty shaders, **60 s** after app restart with shaders, **2 s** reopening in the same session | High, one observation per state on one test build. `fixes-1` |
 | Dec 26 · S6 | Reuse draw lists, off → on | Mean **10.64 → 10.07 ms** (−5.4%). Mean of lap p90s 14.00 → 13.13 ms | RTX 3090, faster in 4/4 laps. `74925b17b`, [frame rate §23](FRAME-RATE.md#23-what-draws-and-how-is-kept-from-one-picture-to-the-next-2026-12-26-morning) |
 | Dec 25 · S7 | HTML labels → labels in the picture | **94.8 → 108.9 drawn FPS** (+14.1) | RTX **5090**, quiet, uncapped, four laps each. `08f96d578`, [§21](FRAME-RATE.md#21-the-name-tags-drawn-in-the-picture-2026-12-25-night) |
+
+**S13 playback check.** With the new list, the application reported ready in 39 s on Vacancy, 26 s on Argyle
+and 30 s on Catalyst. One Standard open each, in that order, after restarting with the prepared cache. The
+three recordings used only programs in the package. These observations do not isolate a load-time saving
+or measure playback FPS. For future lists, check the latest playlist rotation and compare shader source and
+attribute bindings from each recorded match against the list embedded in the executable.
 
 **Setup changed in S8.** The app keeps the setup screen open 26.4 s longer than S1's faster build and
 finishes all library work 34 s earlier. No playback FPS was measured during either setup.
