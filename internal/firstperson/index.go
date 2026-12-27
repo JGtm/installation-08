@@ -22,6 +22,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/librev"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 )
 
 // SchemaFirstPerson is the version of the index.json and the GLBs it names, as the view
@@ -68,7 +69,9 @@ import (
 // 23 (fix/fp-fire-variants, 2026-12-25): each action variant carries its stored weight
 // (Action.Weight: clip record +0x14, himap AnimationGraphe.Poids), so the viewer picks among an
 // action's variants by the game's rule on every shot instead of always playing variant 0.
-const SchemaFirstPerson = 23
+// 34 (24 to 33 are other lines' builds): the images are the game's own blocks where it stores BC7,
+// BC1 or BC5, else KTX2 (internal/texdepot), the arm pieces' names the whole digest too.
+const SchemaFirstPerson = 34
 
 // LibraryName is the first-person library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "first-person"
@@ -117,20 +120,14 @@ func RigFile(glb []byte) string {
 	return prefixeRig + hex.EncodeToString(e[:])[:LongueurEmpreinteRig] + ".glb"
 }
 
-// textureFile returns the depot file name of a shared image: texture-<32 hex>.<ext>, the
-// content digest.
-func textureFile(data []byte, ext string) string {
-	e := sha256.Sum256(data)
-	return "texture-" + hex.EncodeToString(e[:]) + "." + ext
-}
-
-// libraryFileNamePattern is the only file names the library folder holds: the index, the
-// arm catalog, a rig, and a depot texture.
-// LOCAL-CHANGE (infinite-theater-3d): depot textures may also be KTX2 (the KTX2 pass output).
-var libraryFileNamePattern = regexp.MustCompile(`^(index\.json|bras\.json|rig-[0-9a-f]{16}\.glb|piece-[0-9a-f]{8}-[0-9a-f]{8}\.glb|texture-([0-9a-f]{16}|[0-9a-f]{64})\.(png|jpg|ktx2))$`)
+// libraryFileNamePattern is the only file names the library folder holds beside its shared images
+// (texdepot.IsFile): the index, the arm catalog, a rig and an arm piece.
+var libraryFileNamePattern = regexp.MustCompile(`^(index\.json|bras\.json|rig-[0-9a-f]{16}\.glb|piece-[0-9a-f]{8}-[0-9a-f]{8}\.glb)$`)
 
 // IsLibraryFileName says whether `name` is a file the rigs route serves.
-func IsLibraryFileName(name string) bool { return libraryFileNamePattern.MatchString(name) }
+func IsLibraryFileName(name string) bool {
+	return libraryFileNamePattern.MatchString(name) || texdepot.IsFile(name)
+}
 
 // Index is the first-person/index.json the view reads: the schema marker, the generator tag,
 // the per-weapon rig entries, the per-file rig entries, the failures, and the texture depot

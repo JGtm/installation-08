@@ -62,7 +62,8 @@ func WorkersFor(ctx context.Context) int {
 //
 // fn's own error is fatal: the first one cancels ctx (so other workers notice and should stop
 // promptly) and is returned once every worker has exited; Run still waits for every launched
-// fn to return. progress, when non-nil, is called once per completed item (success or error),
+// fn to return. When ctx ends before every item was run, Run returns ctx's error: the results are
+// not whole. progress, when non-nil, is called once per completed item (success or error),
 // with the number done so far (always increasing, 1-based) — a caller after a go/no-go signal
 // for individual items (a skip that isn't a Run-level error) should fold that into progress
 // itself, not into fn's return.
@@ -115,13 +116,16 @@ func Run(ctx context.Context, order []int, workers int, progress func(done int),
 				if err := fn(ctx, i); err != nil {
 					fail(err)
 				}
-				if progress != nil {
-					progress(int(done.Add(1)))
+				if d := int(done.Add(1)); progress != nil {
+					progress(d)
 				}
 			}
 		}()
 	}
 	wg.Wait()
+	if firstErr == nil && int(done.Load()) < n {
+		return ctx.Err() // the caller's: nothing else stops the dispatch without an error
+	}
 	return firstErr
 }
 

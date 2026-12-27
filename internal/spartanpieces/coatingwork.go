@@ -18,6 +18,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -30,9 +31,12 @@ import (
 // the end (Finish). The Spartan piece library owns its own work; the weapon
 // library reuses it to paint the weapon models it writes.
 type CoatingWork struct {
-	ref       ekurRef
-	index     CoatingsIndex
-	loaded    map[uint32]*ekurMaterial
+	ref    ekurRef
+	index  CoatingsIndex
+	loaded map[uint32]*ekurMaterial
+	// compared: the materials whose masks were held against the reference's. A material is looked
+	// up before its GLB is written, and its masks are read from the GLB.
+	compared  map[uint32]bool
 	lists     map[string]bool
 	gradients map[uint32]bool
 	// mu (LOCAL-CHANGE (infinite-theater-3d)): one CoatingWork is shared by every piece/weapon/
@@ -54,7 +58,8 @@ func OpenCoatingWork(folder string) (*CoatingWork, error) {
 	}
 	return &CoatingWork{ref: ekurRef{folder: folder},
 		index:  CoatingsIndex{Source: filepath.Base(folder)},
-		loaded: map[uint32]*ekurMaterial{}, lists: map[string]bool{}, gradients: map[uint32]bool{}}, nil
+		loaded: map[uint32]*ekurMaterial{}, compared: map[uint32]bool{}, lists: map[string]bool{},
+		gradients: map[uint32]bool{}}, nil
 }
 
 // Annotate puts extras.style on a painted material (himap.AnnotateMateriauxGLB).
@@ -92,60 +97,32 @@ func (a *CoatingWork) PaintableGLB(ctx context.Context, m *himap.MaillageMonde, 
 			keep[id] = true
 		}
 	}
-	setRaw := func(styled map[uint32]bool) {
-		m.SurfacesBrutes = false
-		m.SurfacesBrutesDe = map[uint32]bool{}
-		for id := range keep {
-			m.SurfacesBrutesDe[id] = true
-		}
-		for id := range styled {
-			m.SurfacesBrutesDe[id] = true
-		}
-	}
+	raw := maps.Clone(keep)
+	m.SurfacesBrutes, m.SurfacesBrutesDe = false, raw
 	if a == nil {
-		setRaw(nil)
 		return write()
 	}
-	// Pass 1: every hard surface raw, to learn which ones the reference styles.
-	m.SurfacesBrutes = true
+	styled, unstyled := 0, 0
+	for _, id := range m.HardSurfaceMaterials() {
+		if keep[id] {
+			continue
+		}
+		if em := a.material(ctx, id, nil); em != nil && em.StyleInfo != nil {
+			raw[id] = true
+			styled++
+		} else {
+			unstyled++
+		}
+	}
+	if unstyled > 0 {
+		slog.InfoContext(ctx, "hard surfaces without style baked (neutral render)", "materials", unstyled, "styled", styled)
+	}
 	glb, err := write()
+	m.SurfacesBrutesDe = keep // a second call must not take the styled ones for kept ones
 	if err != nil {
 		return nil, err
 	}
 	annotate := a.Annotate(ctx)
-	styled, unstyled := map[uint32]bool{}, map[uint32]bool{}
-	note := func(extras map[string]any) bool {
-		_, raw := extras[himap.CleSurfaceBrute].(map[string]any)
-		id, ok := himap.NombreJSON(extras["id"])
-		if !ok || keep[id] {
-			return false
-		}
-		changed := annotate(extras)
-		if raw {
-			if changed {
-				styled[id] = true
-				if mark != nil {
-					mark(extras)
-				}
-			} else {
-				unstyled[id] = true
-			}
-		}
-		return changed
-	}
-	if glb, err = himap.AnnoteMateriauxGLB(glb, note); err != nil {
-		return nil, err
-	}
-	if len(unstyled) == 0 {
-		m.SurfacesBrutes = false
-		return glb, nil
-	}
-	// Pass 2: the unstyled surfaces baked, the styled ones raw again.
-	slog.InfoContext(ctx, "hard surfaces without style baked (neutral render)", "materials", len(unstyled), "styled", len(styled))
-	setRaw(styled)
-	if glb, err = write(); err != nil {
-		return nil, err
-	}
 	return himap.AnnoteMateriauxGLB(glb, func(extras map[string]any) bool {
 		if id, ok := himap.NombreJSON(extras["id"]); !ok || keep[id] {
 			return false
@@ -158,29 +135,20 @@ func (a *CoatingWork) PaintableGLB(ctx context.Context, m *himap.MaillageMonde, 
 	})
 }
 
-// material returns the reference's material id (read once, counted once); nil
-// when it is missing.
+// material returns the reference's material id (read once, counted once); nil when it is missing. raw,
+// when not nil, is the material's surfaceBrute: its masks are held against the reference's, once.
 func (a *CoatingWork) material(ctx context.Context, id uint32, raw map[string]any) *ekurMaterial {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if m, seen := a.loaded[id]; seen {
+	m, seen := a.loaded[id]
+	if !seen {
+		m = a.load(ctx, id)
+		a.loaded[id] = m
+	}
+	if m == nil || m.StyleInfo == nil || raw == nil || a.compared[id] {
 		return m
 	}
-	m, err := a.ref.material(id)
-	if err != nil {
-		a.loaded[id] = nil
-		a.index.Missing++
-		slog.WarnContext(ctx, "material unknown to the ekur reference: neutral render", "material", Identifier(id), "err", err)
-		return nil
-	}
-	a.loaded[id] = &m
-	if m.StyleInfo == nil {
-		a.index.WithoutStyle++
-		slog.WarnContext(ctx, "material without style in the ekur reference: neutral render", "material", Identifier(id))
-		return &m
-	}
-	a.index.Materials++
-	a.lists[idFrom(m.StyleInfo.Stylelist)] = true
+	a.compared[id] = true
 	if sameMasks(raw, m.Textures) {
 		a.index.MasksAgree++
 	} else {
@@ -188,6 +156,24 @@ func (a *CoatingWork) material(ctx context.Context, id uint32, raw map[string]an
 		slog.WarnContext(ctx, "material masks differ from the ekur reference", "material", Identifier(id),
 			"read", raw["bitmaps"], "reference", m.Textures)
 	}
+	return m
+}
+
+// load reads material id from the reference and counts it (the lock is held); nil when it is missing.
+func (a *CoatingWork) load(ctx context.Context, id uint32) *ekurMaterial {
+	m, err := a.ref.material(id)
+	if err != nil {
+		a.index.Missing++
+		slog.WarnContext(ctx, "material unknown to the ekur reference: neutral render", "material", Identifier(id), "err", err)
+		return nil
+	}
+	if m.StyleInfo == nil {
+		a.index.WithoutStyle++
+		slog.WarnContext(ctx, "material without style in the ekur reference: neutral render", "material", Identifier(id))
+		return &m
+	}
+	a.index.Materials++
+	a.lists[idFrom(m.StyleInfo.Stylelist)] = true
 	return &m
 }
 

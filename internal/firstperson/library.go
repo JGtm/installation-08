@@ -29,8 +29,13 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
+
+// progressRigs is the part of the library build's progress the rigs take, by their share of the
+// time; the arm pieces take the rest.
+const progressRigs = 0.6
 
 // Options names a library build's inputs.
 type Options struct {
@@ -87,7 +92,8 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 		}
 	}()
 
-	dep := &depot{dir: dir, seen: map[string]bool{}}
+	dep := texdepot.New(dir)
+	images := dep.Surfaces(ctx, a)
 	var res Result
 	idx := Index{
 		Schema:    SchemaFirstPerson,
@@ -125,9 +131,9 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 		ids = append(ids, w.Arme)
 	}
 	weaponicons.ForceSightRegions(ctx, a, ids)
-	// The rigs are the bulk of the library build; report them per unit through the runner's
-	// reporter (nil out of band), leaving the tail (arms, index) to the runner's own 1 on success.
-	rep := meshjobs.ProgressFromContext(ctx)
+	// The rigs, then the arm pieces, are reported per unit through the runner's reporter (nil out of
+	// band), each in its part of the bar.
+	rep := meshjobs.ProgressFromContext(meshjobs.WithProgressRange(ctx, 0, progressRigs))
 	total := len(weapons)
 	// LOCAL-CHANGE (infinite-theater-3d): the rigs build on a bounded worker pool
 	// (internal/parallel), not one at a time — see docs/CHANGELOG.md "Unreleased" for the
@@ -146,7 +152,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	order := parallel.PriorityOrder(total, keyOf, meshjobs.PriorityFromContext(ctx))
 	buildErr := parallel.Run(ctx, order, rigPoolSize(ctx), func(done int) {
 		if rep != nil {
-			rep.Report(0.85*float64(done)/float64(total), fmt.Sprintf("%d/%d", done, total))
+			rep.Report(float64(done)/float64(total), fmt.Sprintf("Weapons in hand %d / %d", done, total))
 		}
 	}, func(ctx context.Context, i int) error {
 		s := weapons[i]
@@ -188,14 +194,15 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	slog.InfoContext(ctx, "first-person roster scanned", "weapons", len(weapons), "without_first_person_block", withoutFP)
 
 	sort.Slice(idx.Rigs, func(i, j int) bool { return idx.Rigs[i].File < idx.Rigs[j].File })
-	idx.Textures = Textures{Files: dep.files, Bytes: dep.bytes, References: dep.references}
 	idx.EkurStamp = stamp
-	res.Bytes += dep.bytes
-	armBytes, err := spartanpieces.BuildFirstPersonArms(ctx, a, opts.DataDir, dir, announce)
+	armBytes, err := spartanpieces.BuildFirstPersonArms(meshjobs.WithProgressRange(ctx, progressRigs, 1), a, opts.DataDir, dir, dep, announce)
 	if err != nil {
 		return res, err
 	}
-	res.Bytes += armBytes
+	textures := dep.Counts()
+	idx.Textures = Textures{Files: textures.Files, Bytes: textures.Bytes, References: textures.References + images.Stats().Uses}
+	texdepot.LogSurfaces(ctx, LibraryName, images.Stats())
+	res.Bytes += textures.Bytes + armBytes
 	if err := writeIndex(dir, idx); err != nil {
 		return res, err
 	}
@@ -307,7 +314,7 @@ func rigPoolSize(ctx context.Context) int {
 // entry. The file name is the content digest of the written rig, so the same index is
 // rebuilt over the same files on a resume. memo carries the rigs already read in this run:
 // a weapon on a rig another weapon read takes it from there.
-func buildRig(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme, key, dir string, dep *depot,
+func buildRig(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme, key, dir string, dep *texdepot.Depot,
 	coats *spartanpieces.CoatingWork, memo *rigMemo) (string, Rig, error) {
 	// The rig key must name what the rig read actually draws: the weapon's resolved model,
 	// not just its mode (two weapons on the same mode and graph can carry different models).
@@ -339,15 +346,16 @@ func buildRig(ctx context.Context, a *himap.Arsenal, s himap.SourcesArme, key, d
 	if err != nil {
 		return "", Rig{}, err
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): compress the rig's textures to KTX2 before externalising
-	// the images, so the depot stores KTX2 (not PNG) and the GLB references KHR_texture_basisu.
+	// LOCAL-CHANGE (infinite-theater-3d): compress the images the rig still carries (the baked and
+	// other materials'; the painted surfaces' are in the depot already) to KTX2 before externalising
+	// them, so the depot stores KTX2 (not PNG) and the GLB references KHR_texture_basisu.
 	// Workers: 1 — the Build loop above already runs many rigs at once on its own worker pool;
 	// texcompress's own internal pool would otherwise oversubscribe the same cores underneath it.
 	painted, _, err = texcompress.CompressGLB(ctx, painted, texcompress.Options{Workers: 1})
 	if err != nil {
 		return "", Rig{}, fmt.Errorf("ktx2: %w", err)
 	}
-	glb, _, err := himap.ExterniseImagesGLB(painted, dep.store)
+	glb, _, err := himap.ExterniseImagesGLB(painted, dep.Store)
 	if err != nil {
 		return "", Rig{}, err
 	}

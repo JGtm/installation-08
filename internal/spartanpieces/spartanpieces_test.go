@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -27,8 +28,8 @@ func TestLibraryFileWhitelist(t *testing.T) {
 		"piece-0b7e328b-13d24f1f.glb",
 		"attachment-1a2b3c4d.glb",
 		"attachment-1a2b3c4d-2.glb",
-		"texture-0123456789abcdef.png",
-		"texture-0123456789abcdef.jpg",
+		"texture-" + strings.Repeat("0123456789abcdef", 4) + ".png",
+		"texture-" + strings.Repeat("0123456789abcdef", 4) + ".ktx2",
 		"coating-f56ee213.json",
 		"swatch-0b000001.png",
 	}
@@ -44,8 +45,8 @@ func TestLibraryFileWhitelist(t *testing.T) {
 		"piece-0b7e328b-13d24f1f.json", // wrong extension
 		"piece-0b7e328g-13d24f1f.glb",  // not hex
 		"attachment-1a2b3c4d-glb",
-		"texture-0123456789abcde.png",  // 15 hex digits
-		"texture-0123456789abcdef.gif", // not png/jpg
+		"texture-0123456789abcdef.png", // 16 hex digits: a library before 6
+		"texture-" + strings.Repeat("0123456789abcdef", 4) + ".gif", // not an image type of the depot
 		"coating-f56ee21.png",
 		"swatch-f56ee213.jpg", // swatches are png
 		"secret.txt",
@@ -63,14 +64,15 @@ func TestLibraryFileWhitelist(t *testing.T) {
 // TestFileTypes — the served content type of each file kind.
 func TestFileTypes(t *testing.T) {
 	cases := map[string]string{
-		"piece-0b7e328b-13d24f1f.glb":  "model/gltf-binary",
-		"attachment-1a2b3c4d.glb":      "model/gltf-binary",
-		"index.json":                   "application/json",
-		"coatings.json":                "application/json",
-		"coating-f56ee213.json":        "application/json",
-		"texture-0123456789abcdef.png": "image/png",
-		"swatch-0b000001.png":          "image/png",
-		"texture-0123456789abcdef.jpg": "image/jpeg",
+		"piece-0b7e328b-13d24f1f.glb":   "model/gltf-binary",
+		"attachment-1a2b3c4d.glb":       "model/gltf-binary",
+		"index.json":                    "application/json",
+		"coatings.json":                 "application/json",
+		"coating-f56ee213.json":         "application/json",
+		"texture-0123456789abcdef.png":  "image/png",
+		"swatch-0b000001.png":           "image/png",
+		"texture-0123456789abcdef.jpg":  "image/jpeg",
+		"texture-0123456789abcdef.ktx2": "image/ktx2",
 	}
 	for name, want := range cases {
 		if got := FileType(name); got != want {

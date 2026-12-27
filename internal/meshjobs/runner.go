@@ -205,6 +205,25 @@ func ProgressFromContext(ctx context.Context) ProgressReporter {
 	return rep
 }
 
+// WithProgressRange returns ctx with its reporter (none: ctx as it is) moved into the part from..to of
+// the build: a step that reports its own 0..1 under the returned context moves the bar over that part.
+func WithProgressRange(ctx context.Context, from, to float64) context.Context {
+	rep := ProgressFromContext(ctx)
+	if rep == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, progressKey{}, progressRange{rep, from, to})
+}
+
+type progressRange struct {
+	rep      ProgressReporter
+	from, to float64
+}
+
+func (p progressRange) Report(frac float64, stage string) {
+	p.rep.Report(p.from+(p.to-p.from)*min(max(frac, 0), 1), stage)
+}
+
 // priorityKey is the context key the runner uses to carry a build's priority item keys.
 type priorityKey struct{}
 

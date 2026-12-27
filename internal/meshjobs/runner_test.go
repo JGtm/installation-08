@@ -461,6 +461,34 @@ func TestProgressReporterMovesOnlyForward(t *testing.T) {
 	}
 }
 
+// TestWithProgressRange: a step under a range moves the bar over its own part, a range inside a range
+// too, and a context without a reporter stays one.
+func TestWithProgressRange(t *testing.T) {
+	r, err := New(func(context.Context, string, string, string) (BuildResult, error) { return BuildResult{}, nil }, "", func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(context.Background(), progressKey{}, &progressReporter{r: r, module: "moda"})
+	frac := func() float64 {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.progress["moda"].frac
+	}
+	first, second := WithProgressRange(ctx, 0, 0.5), WithProgressRange(ctx, 0.5, 1)
+	for _, step := range []struct {
+		ctx        context.Context
+		frac, want float64
+	}{{first, 0.5, 0.25}, {first, 1.5, 0.5}, {second, 0, 0.5}, {WithProgressRange(second, 0.5, 1), 0.5, 0.875}} {
+		ProgressFromContext(step.ctx).Report(step.frac, "step")
+		if got := frac(); got != step.want {
+			t.Fatalf("after %v: %v, want %v", step.frac, got, step.want)
+		}
+	}
+	if ProgressFromContext(WithProgressRange(context.Background(), 0, 1)) != nil {
+		t.Fatal("a range made a reporter out of none")
+	}
+}
+
 // TestRunnerProgress — an active build reports through its context; the snapshot carries the
 // fraction and stage, the fraction reaches 1 only when the build is ready, and a failed build
 // never reads 1.

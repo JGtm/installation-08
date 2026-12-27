@@ -14,12 +14,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
@@ -86,7 +86,7 @@ func (h serverHandlers) handleWeaponIndex(w http.ResponseWriter, r *http.Request
 // the spartanpieces contract beside the Spartan piece routes) or a team banner image
 // (banner-<key>-cloth.png, banner-<key>-emblem<rank>.png). A missing file is a JSON 404.
 // resolveWeaponFile resolves file to the full path of one weapon-library file (a coating, banner
-// or effect file, or a model GLB), saying whether it is a well-formed library name that stays
+// or effect file, a painted model's image, or a model GLB), saying whether it is a well-formed library name that stays
 // inside the weapons folder. The GET route and the bundle route both resolve a name through it.
 func resolveWeaponFile(root *store.Root, file string) (string, bool) {
 	dir := weapons.LibraryDir(root.Dir())
@@ -103,6 +103,15 @@ func resolveWeaponFile(root *store.Root, file string) (string, bool) {
 				return vehicle, true
 			}
 		}
+	}
+	if texdepot.IsFile(file) {
+		// A painted model's image. The weapon models built on request keep theirs beside them.
+		if model, ok := joinInside(weapons.WeaponModelDir(root.Dir()), file); ok {
+			if info, err := os.Stat(model); err == nil && !info.IsDir() {
+				return model, true
+			}
+		}
+		return joinInside(dir, file)
 	}
 	if weapons.CoatingFile(file) || weapons.BannerFile(file) || weapons.EffectFile(file) {
 		return joinInside(dir, file)
@@ -123,10 +132,10 @@ func resolveWeaponFile(root *store.Root, file string) (string, bool) {
 	return joinInside(dir, weapons.FileOf(key))
 }
 
-// weaponNotFound is the JSON 404 a weapon file answer with: a coating, banner or effect file
-// names the coating, a model file names the key.
+// weaponNotFound is the JSON 404 a weapon file answer with: a coating, banner or effect file or a
+// painted model's image names the coating, a model file names the key.
 func weaponNotFound(file string) map[string]string {
-	if weapons.CoatingFile(file) || weapons.BannerFile(file) || weapons.EffectFile(file) {
+	if weapons.CoatingFile(file) || weapons.BannerFile(file) || weapons.EffectFile(file) || texdepot.IsFile(file) {
 		return map[string]string{"error": "coating_not_available", "file": file}
 	}
 	return map[string]string{"error": "weapon_model_not_available", "key": strings.TrimSuffix(file, ".glb")}
@@ -245,18 +254,14 @@ func (h serverHandlers) serveWeaponFile(w http.ResponseWriter, r *http.Request, 
 	serveLibraryContent(w, r, file, info, f)
 }
 
-// contentAddressed: a library file named by the SHA-256 of its bytes (texture-<64 hex>.<ext>,
-// firstperson.textureFile), whose name changes whenever its bytes do.
-var contentAddressed = regexp.MustCompile(`^texture-[0-9a-f]{64}\.[a-z0-9]+$`)
-
 // serveLibraryContent answers a weapon, first-person or Spartan piece library file so the page's
-// HTTP cache can keep it: a content-addressed name is immutable; any other is revalidated on each
+// HTTP cache can keep it: a content-addressed name (texdepot.IsFile) is immutable; any other is revalidated on each
 // use (no-cache) against its ETag (size and write time) and Last-Modified, a 304 instead of the
 // file again. Without them every use downloaded the file in full: pkg95's repeat open of Solitude
 // fetched six weapon effect images and two first-person textures twice each (2026-12-04), one of
 // them 4.3 MB in 0.2 s, because two loaders asked for it.
 func serveLibraryContent(w http.ResponseWriter, r *http.Request, name string, info os.FileInfo, f io.ReadSeeker) {
-	if contentAddressed.MatchString(name) {
+	if texdepot.IsFile(name) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")

@@ -28,6 +28,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -104,6 +105,8 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	// LOCAL-CHANGE (infinite-theater-3d): weapon models read hard-surface textures at 512
 	// (the weapon is small on screen; the KTX2 pass keeps GPU memory in check).
 	a.SurfaceCote(512)
+	textures := texdepot.New(dir)
+	images := textures.Surfaces(ctx, a)
 	defer func() {
 		if err := a.Close(); err != nil {
 			slog.WarnContext(ctx, "closing arsenal", "err", err)
@@ -189,6 +192,8 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if err := writeIndex(dir, idx); err != nil {
 		return res, err
 	}
+	texdepot.LogSurfaces(ctx, LibraryName, images.Stats())
+	res.Bytes += textures.Counts().Bytes
 	res.Seconds = time.Since(start).Seconds()
 	return res, nil
 }

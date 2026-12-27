@@ -655,7 +655,9 @@ const EquipmentRuleCurrent = 2
 // firing effect names one carries its object functions and magnification levels
 // (WeaponShot.Functions, ZoomLevels; effect_scales.go); a 175 library fires the BR75's and MA40's
 // first-person flash at scale B 1, which draws it at alpha 0.
-const SchemaCurrent = 176
+// 177: a painted hard surface's images lie beside the GLBs that name them (internal/texdepot), the
+// game's own blocks where it stores BC7, BC1 or BC5; a 176 library's GLBs carry them, encoded again.
+const SchemaCurrent = 177
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"
