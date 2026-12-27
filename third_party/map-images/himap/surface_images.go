@@ -10,7 +10,8 @@
 //   - stored by the game as BC7, or as BC1 (converted block for block, bc1_bc7.go): BC7, linear;
 //   - a normal map stored as signed BC5: signed BC5, its green turned for glTF inside the blocks
 //     (retourneVertBC5S). Two channels: the reader rebuilds Z, which the game does as well;
-//   - anything else: decoded as before (PNGBrut, normaleGLTF) and encoded once.
+//   - anything else (another format, or a side that is no power of two): decoded as before (PNGBrut,
+//     normaleGLTF) and encoded once.
 //
 // The mip levels are then the game's own down to 128, where an encoder halved the level read.
 //
@@ -132,7 +133,7 @@ func (s *SurfaceImages) image(id uint32, side int, normal bool) (*surfaceImage, 
 
 // read is the bytes to store for k and their MIME type; nil for a bitmap published as absent.
 func (s *SurfaceImages) read(k surfaceImageKey) ([]byte, string, error) {
-	b, _, err := litBlocsBC(s.idx, k.id, k.side)
+	b, _, err := litBlocsBC(s.idx, k.id, k.side, true)
 	if err == nil && b != nil && (b.Format == formatBC5S) == k.normal {
 		data, err := surfaceBlocks(b, k.normal)
 		if err != nil {
@@ -172,14 +173,14 @@ func (s *SurfaceImages) read(k surfaceImageKey) ([]byte, string, error) {
 	return s.encoded(k, t)
 }
 
-// encoded is the stored form of a bitmap whose blocks do not pass: a normal map of a power-of-two
-// square as signed BC5, like the game's own, so that the pieces of one draw share a texture array;
-// any other image through encode.
+// encoded is the stored form of a bitmap whose blocks do not pass: a normal map whose sides are
+// powers of two as signed BC5, like the game's own, so that the pieces of one draw share a texture
+// array; any other image through encode.
 func (s *SurfaceImages) encoded(k surfaceImageKey, t Texture) ([]byte, string, error) {
 	var data []byte
 	if k.normal {
 		img := normaleGLTF(t.Image)
-		if side := img.Rect.Dx(); side == img.Rect.Dy() && side >= 4 && side&(side-1) == 0 {
+		if puissanceDe2(img.Rect.Dx()) && puissanceDe2(img.Rect.Dy()) {
 			b, err := blocksOfImage(img, formatBC5S)
 			if err != nil {
 				return nil, "", fmt.Errorf("normal %08x: %w", k.id, err)
@@ -224,7 +225,7 @@ func surfaceBlocks(b *BlocsBC, normal bool) ([]byte, error) {
 	return ktx2BC(out, vkBC5SNorm), nil
 }
 
-// blocksOfImage encodes img and its halves down to 1 x 1 (img: a square of a power of two).
+// blocksOfImage encodes img and its halves down to 1 x 1 (img: both sides a power of two).
 func blocksOfImage(img *image.NRGBA, format int) (*BlocsBC, error) {
 	b := &BlocsBC{Format: format}
 	for {
@@ -233,7 +234,7 @@ func blocksOfImage(img *image.NRGBA, format int) (*BlocsBC, error) {
 			return nil, err
 		}
 		b.Niveaux = append(b.Niveaux, NiveauBC{L: img.Rect.Dx(), H: img.Rect.Dy(), Octets: octets})
-		if img.Rect.Dx() <= 1 {
+		if max(img.Rect.Dx(), img.Rect.Dy()) <= 1 {
 			return b, nil
 		}
 		img = demiImage(img)

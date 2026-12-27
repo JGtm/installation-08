@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"math/rand"
+	"slices"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
@@ -112,10 +113,51 @@ func TestSurfaceBlocks(t *testing.T) {
 	if img.Pix[0] < 250 || img.Pix[1] > 5 || img.Pix[2] > 5 {
 		t.Errorf("BC1 red as BC7: %v", img.Pix[:4])
 	}
+	// A bitmap half as high as it is wide: 16 x 8, 8 x 4, 4 x 2, 2 x 1, 1 x 1.
+	top, err := encodeBC(formatBC7, uni(16, 8, 200, 100, 50).Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, err = surfaceBlocks(&BlocsBC{Format: formatBC7, Niveaux: []NiveauBC{{L: 16, H: 8, Octets: top}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	vk, side, levels = ktx2Lu(t, f)
+	var sizes []int
+	for _, l := range levels {
+		sizes = append(sizes, len(l))
+	}
+	if h := binary.LittleEndian.Uint32(f[24:]); vk != vkBC7UNorm || side != 16 || h != 8 || !slices.Equal(sizes, []int{128, 32, 16, 16, 16}) {
+		t.Fatalf("oblong: vk %d, %d x %d, levels of %v bytes", vk, side, h, sizes)
+	}
+	if img, err = fm.Decode(levels[4], 1, 1, bitmapdecode.Tight); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{200, 100, 50} {
+		if d := int(img.Pix[i]) - want; d < -2 || d > 2 {
+			t.Errorf("oblong: last level %v, want 200 100 50", img.Pix[:4])
+		}
+	}
 }
 
-// TestSurfaceImagesEncoded: a bitmap whose blocks do not pass is encoded once: a square normal map to
-// signed BC5 here, any other image by the caller's encoder, from its PNG, or stored as that PNG.
+// TestDemiImage: an image halves by squares of 2 x 2, one a single pixel wide or high by pairs.
+func TestDemiImage(t *testing.T) {
+	for _, c := range []struct{ l, h, dl, dh int }{{4, 2, 2, 1}, {2, 1, 1, 1}, {1, 2, 1, 1}, {1, 1, 1, 1}} {
+		img := uni(c.l, c.h, 10, 20, 30).Image
+		img.Pix[0] = 50 // one pixel of four, or of two
+		out := demiImage(img)
+		if out.Rect.Dx() != c.dl || out.Rect.Dy() != c.dh {
+			t.Fatalf("%d x %d halves to %v", c.l, c.h, out.Rect)
+		}
+		want := map[int]uint8{8: 20, 2: 30, 1: 50}[c.l*c.h]
+		if out.Pix[0] != want || out.Pix[1] != 20 {
+			t.Errorf("%d x %d: %v, want red %d", c.l, c.h, out.Pix[:4], want)
+		}
+	}
+}
+
+// TestSurfaceImagesEncoded: a bitmap whose blocks do not pass is encoded once: a normal map of
+// powers of two to signed BC5 here, any other image by the caller's encoder, from its PNG, or stored
+// as that PNG.
 func TestSurfaceImagesEncoded(t *testing.T) {
 	var asked []bool
 	s := &SurfaceImages{encode: func(data []byte, normal bool) ([]byte, string, error) {
@@ -141,8 +183,14 @@ func TestSurfaceImagesEncoded(t *testing.T) {
 	if img.Pix[1] > 1 { // green 255 in the game's frame is -1 in glTF's
 		t.Errorf("green not turned: %v", img.Pix[:4])
 	}
-	if data, mime, err = s.encoded(surfaceImageKey{id: 2, normal: true}, *uni(8, 4, 128, 128, 0)); err != nil || mime != mimeKTX2 || string(data) != "encoded" {
-		t.Errorf("oblong normal: %q %s %v", data, mime, err)
+	if data, mime, err = s.encoded(surfaceImageKey{id: 2, normal: true}, *uni(8, 4, 128, 128, 0)); err != nil || mime != mimeKTX2 {
+		t.Fatalf("oblong normal: %s %v", mime, err)
+	}
+	if vk, side, levels = ktx2Lu(t, data); vk != vkBC5SNorm || side != 8 || len(levels) != 4 || len(asked) != 0 {
+		t.Errorf("oblong normal: vk %d, side %d, %d levels, encoder asked %v", vk, side, len(levels), asked)
+	}
+	if data, mime, err = s.encoded(surfaceImageKey{id: 2, normal: true}, *uni(12, 8, 128, 128, 0)); err != nil || mime != mimeKTX2 || string(data) != "encoded" {
+		t.Errorf("normal 12 wide: %q %s %v", data, mime, err)
 	}
 	if data, mime, err = s.encoded(surfaceImageKey{id: 3}, *uni(8, 8, 1, 2, 3)); err != nil || mime != mimeKTX2 || string(data) != "encoded" {
 		t.Errorf("mask: %q %s %v", data, mime, err)
