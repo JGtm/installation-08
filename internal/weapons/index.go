@@ -653,7 +653,10 @@ const EquipmentRuleCurrent = 2
 // 180 (177 to 179 are other branches' builds): a painted hard surface's images lie beside the GLBs
 // that name them (internal/texdepot), the game's own blocks where it stores BC7, BC1 or BC5; an
 // older library's GLBs carry them, encoded again.
-const SchemaCurrent = 180
+// 181 (feat/shock-arcs): the shot table carries the bolts a shot sends on from what it hit, by the
+// damage they deal (ShotTable.Chains, chain_arcs.go), and a projectile's own impact effects as roles
+// (shot_effects.go); a 180 library has neither, so the Shock Rifle's arcs are not drawn.
+const SchemaCurrent = 181
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

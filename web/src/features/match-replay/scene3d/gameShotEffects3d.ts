@@ -36,8 +36,8 @@
  * NOT DRAWN (the view lacks their readers): the firing effect's distortion particle (shader
  * 7e36462d), the impact effect's particle 31ad75ac (shader ece67da0), lens
  * flares, beam generators whose shader is not traced (`BEAM_TRACED`; the Shock Rifle's and the Sentinel
- * Beam's firing beams draw, `firingBeams`, as does the translocator tether, drawTranslocatorTether), shield generators and decals, the projectile's sound, and the chain lightning
- * the projectile's submunition draws to a nearby enemy (b76936d8: its target is not in the film).
+ * Beam's firing beams draw, `firingBeams`, as do the translocator tether, drawTranslocatorTether, and
+ * the arcs a shot sends on, drawChainArc), shield generators and decals, and the projectile's sound.
  *
  * GPU PARTICLE GENERATORS (`particleGenerators3d`, the effects' `generators`) play with their
  * effect, from their event's delay, each once a shot (a grenade's flight ones for as long as it
@@ -267,11 +267,35 @@ export interface TranslocatorShot {
   roles: Readonly<Record<string, string>>
 }
 
+/** A bolt a shot sends on from what it hit (`weapons.ChainArc`, `chainArcs3d`). */
+export interface ChainArc {
+  projectile: string
+  /** The effect drawn from the object the bolt leaves to the one it sticks to. */
+  effect: string
+  /** How far from the object it leaves its target may be (world units). */
+  range: number
+  /** The projectiles that spawn it (itself when it chains on), with the damages (`jpt!`) each deals. */
+  from: readonly { projectile: string; damages: readonly string[] }[]
+}
+
+/** parseChains: the table's bolts whose effect was read; an entry of another shape is left out. */
+function parseChains(raw: unknown, effects: Readonly<Record<string, ShotEffect>>): Record<string, ChainArc> {
+  const out: Record<string, ChainArc> = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const [damage, c] of Object.entries(raw as Record<string, ChainArc | null>)) {
+    if (!c || !effects[c.effect] || typeof c.range !== 'number' || !Array.isArray(c.from)) continue
+    if (c.from.every((p) => p && typeof p.projectile === 'string' && Array.isArray(p.damages))) out[damage] = c
+  }
+  return out
+}
+
 export interface ShotTable {
   weapons: Readonly<Record<string, WeaponShot>>
   effects: Readonly<Record<string, ShotEffect>>
   /** Per grenade rank (`"1"` the plasma grenade), its projectile's effects; empty in an older library. */
   grenades: Readonly<Record<string, GrenadeShot>>
+  /** Per damage (`jpt!`), the bolt a shot sends on that deals it; absent in a library before schema 181. */
+  chains?: Readonly<Record<string, ChainArc>>
   /** The Quantum Translocator's effects; absent in an older library. */
   translocator?: TranslocatorShot
   /** The Spartan's body markers (the index's `body_markers`, `heldEquipment3d`); absent in an older library. */
@@ -693,7 +717,9 @@ export function parseShotEffects(doc: unknown): ShotTable | null {
     const e = parseShieldBody(v)
     if (e && effects[e.effect]) killEffects[e.effect] = e
   }
+  const chains = parseChains((raw as { chains?: unknown }).chains, effects)
   return {
+    ...(Object.keys(chains).length > 0 ? { chains } : {}),
     ...(Object.keys(killEffects).length > 0 ? { killEffects } : {}),
     ...(Object.keys(equipmentClipEffects).length > 0 ? { equipmentClipEffects } : {}),
     ...(thrusterEvade && effects[thrusterEvade.effect] ? { thrusterEvade } : {}),
@@ -1337,6 +1363,8 @@ export function markerTurn(q: readonly number[] | undefined, headingDeg: number,
 }
 /** A beam's goal frame (world space). */
 const GOAL = new THREE.Matrix4()
+/** The end an arc leaves (`drawChainArc`): ANCHOR moves to each of its systems' end. */
+const CHAIN_FROM = new THREE.Matrix4()
 /** Where a shot ends (its hit or its range), the goal of its firing beams. */
 const END = new THREE.Vector3()
 
@@ -1720,6 +1748,26 @@ export class GameShotEffects {
       if (id) ids.add(id)
     }
     await Promise.all([...ids].filter((id) => t.effects[id]).map((id) => this.prepareEffect(t.effects[id], false)))
+  }
+
+  /** chains: the bolts shots send on, by the damage they deal; null before the table is read or without any. */
+  chains(): Readonly<Record<string, ChainArc>> | null {
+    return this.shotTable()?.chains ?? null
+  }
+
+  /** prepareChains makes, at load, the pools of the arcs dealing one of `damages` (`chains`' keys). */
+  async prepareChains(damages: Iterable<string>): Promise<void> {
+    const t = await this.readTable()
+    if (!t?.chains) return
+    const ids = new Set<string>()
+    for (const k of damages) if (t.chains[k]) ids.add(t.chains[k].effect)
+    await Promise.all([...ids].map((id) => this.prepareEffect(t.effects[id], false)))
+  }
+
+  /** chainSeconds: how long an arc's effect `id` lasts; 0 when the library has none. */
+  chainSeconds(id: string): number {
+    const fx = this.shotTable()?.effects[id]
+    return fx ? effectSeconds(fx) + fx.deathDelay : 0
   }
 
   /** translocator: the library's translocator entry, null before the table is read or without one. */
@@ -2207,6 +2255,40 @@ export class GameShotEffects {
         { ...UNIT_SCALES, cameraDistance: cameraInput(fx, distance) }, genSeed(seed | 0, gi, 800))
       if (drawn && this.debugWatched) this.debugRows.push({ effect: fx.effect, system: -1, generator: gi, role: 'impact', particles: 0 })
     })
+    return true
+  }
+
+  /**
+   * drawChainArc draws effect `id` (the Shock Rifle's b76936d8: one 0.115 s beam and a particle system
+   * at each end) once from `from` to `to` (the action root's space), `age` seconds after the bolt
+   * landed: each beam from the one to the other, each system at the end its own location names (a
+   * beam's secondary location is `to`, any other `from`). FILL, as `drawTranslocatorTether`: both ends'
+   * frames are the fixed world-up frame. False when the library has no such effect.
+   */
+  drawChainArc(id: string, from: THREE.Vector3, to: THREE.Vector3, age: number, seed: number): boolean {
+    const fx = this.shotTable()?.effects[id]
+    if (!fx) return false
+    if (age < 0 || age > effectSeconds(fx) + fx.deathDelay) return true
+    const files = this.effectFiles()
+    if (!files) return true
+    const root = this.ctx.root
+    root.updateWorldMatrix(true, false)
+    ROOT_INV.copy(root.matrixWorld).invert()
+    const camera = this.ctx.cameraPosition?.(CAM) ?? null
+    CHAIN_FROM.multiplyMatrices(root.matrixWorld, frameAlong(from, UP, MARKER))
+    GOAL.multiplyMatrices(root.matrixWorld, frameAlong(to, UP, MARKER))
+    ANCHOR.copy(CHAIN_FROM)
+    const ends = new Set<string>()
+    const distance = camera ? camera.distanceTo(AT.setFromMatrixPosition(ANCHOR)) : 0
+    fx.generators?.forEach((gen, gi) => {
+      if (gen.kind !== 'beam' || !BEAM_TRACED.has(gen.shader)) return
+      const beam = gen as unknown as BeamEntry
+      if (beam.secondaryLocation) ends.add(beam.secondaryLocation)
+      const drawn = this.beams.play(`chain:${id}:${gi}:${seed}`, beam, files, ANCHOR, GOAL, age - Math.max(0, gen.delay?.[0] ?? 0),
+        { ...UNIT_SCALES, cameraDistance: cameraInput(fx, distance) }, genSeed(seed | 0, gi, 820))
+      if (drawn && this.debugWatched) this.debugRows.push({ effect: id, system: -1, generator: gi, role: 'impact', particles: 0 })
+    })
+    this.effect(fx, 'impact', age, Infinity, seed | 0, 820, camera, false, false, (s) => ANCHOR.copy(ends.has(s.location ?? '') ? GOAL : CHAIN_FROM))
     return true
   }
 

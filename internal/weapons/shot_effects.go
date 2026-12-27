@@ -151,6 +151,9 @@ type ShotTable struct {
 	// Grenades: per grenade rank (the film's and `GrenadeKey`'s, "1" the plasma grenade), the
 	// effects its thrown projectile carries (its attachments), drawn on it in flight and stuck.
 	Grenades map[string]GrenadeShot `json:"grenades"`
+	// Chains: per damage (`jpt!`, 8 hex digits), the bolt a shot sends on from what it hit that deals it
+	// (chain_arcs.go: the Shock Rifle's arcs). Absent in a library before schema 181.
+	Chains map[string]ChainArc `json:"chains,omitempty"`
 	// Translocator: what the Quantum Translocator plays (translocator_effects.go): its anchor's
 	// effects and its teleport's; nil when not read.
 	Translocator *TranslocatorShot `json:"translocator,omitempty"`
@@ -688,6 +691,7 @@ func readShotEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 	out := &ShotTable{Weapons: map[string]WeaponShot{}, Effects: map[string]ShotEffect{}, Grenades: map[string]GrenadeShot{}}
 	// The vehicle weapons' shots are read too (schema 81): the films name them as a shot's weapon.
 	keys = append(append([]string{}, keys...), vehicleWeaponKeys...)
+	var fired []weaponicons.BarrelShot
 	for _, key := range keys {
 		if _, read := out.Weapons[key]; read {
 			continue
@@ -720,6 +724,10 @@ func readShotEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 			continue
 		}
 		out.Weapons[key] = ws
+		fired = append(append(fired, shot), barrels...)
+	}
+	if err := r.chains(ctx, fired, out); err != nil {
+		slog.WarnContext(ctx, "chain arcs unreadable", "err", err)
 	}
 	if err := r.grenades(ctx, out); err != nil {
 		slog.WarnContext(ctx, "grenade flight effects unreadable", "err", err)
