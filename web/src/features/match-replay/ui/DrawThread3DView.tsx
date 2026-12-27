@@ -58,6 +58,8 @@ import { useMinimap3d } from './useMinimap3d'
 import { useMinimapClick } from './useMinimapClick'
 import { useSurfaceProbe } from './useSurfaceProbe'
 
+/** Where a view starts, and starts over when its drawing thread goes (another match, quality or file). */
+const LOAD_START = { kind: 'loading', phase: 'download', fraction: 0, done: 0, total: 0 } as LoadState
 /** Ready does not wait longer than this for the HUD's first paints (`Replay3DView`'s own limit). */
 const HUD_WARM_MAX_MS = 15_000
 
@@ -111,7 +113,7 @@ export const DrawThread3DView = memo(function DrawThread3DView({
   const clientRef = useRef<DrawClient | null>(null)
   const meterRef = useRef(newPlaybackMeter())
   const sceneRef = useRef<ReplayScene3d | null>(null)
-  const [load, setLoad] = useState<LoadState>({ kind: 'loading', phase: 'download', fraction: 0, done: 0, total: 0 } as LoadState)
+  const [load, setLoad] = useState<LoadState>(LOAD_START)
   const [povStatus, setPovStatus] = useState<PovStatus>('none')
   const ready = load.kind === 'ready'
 
@@ -190,6 +192,8 @@ export const DrawThread3DView = memo(function DrawThread3DView({
       if (window.__it3dDraw === client) delete window.__it3dDraw
       if (window.__it3dWake === wake) delete window.__it3dWake
       client.close()
+      // The next thread has drawn nothing yet: the loading bar, not the last picture's "ready" over an empty view.
+      setLoad(LOAD_START)
     }
   }, [open, matchId, meshPath, variantPath, weaponsPath]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { clientRef.current?.view(shown) }, [shown])
