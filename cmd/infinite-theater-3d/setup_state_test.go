@@ -10,10 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -178,73 +176,24 @@ func TestSetupOnlyOutdatedRuns(t *testing.T) {
 	close(release)
 }
 
-func TestSetupQueuesVehiclesOnReady(t *testing.T) {
-	for _, tc := range []struct {
-		name                                                               string
-		fullReady, armsFullReady, vehicleReady, readOnly, found, immediate bool
-		wantFull, wantArmsFull, wantVehicle                                bool
-	}{
-		{"transition", false, false, false, false, true, false, true, true, true},
-		{"immediate", false, false, false, false, true, true, true, true, true},
-		{"full already built", true, false, false, false, true, true, false, true, true},
-		{"arms full already built", false, true, false, false, true, true, true, false, true},
-		{"vehicles already built", false, false, true, false, true, true, true, true, false},
-		{"both already built", true, true, true, false, true, true, false, false, false},
-		{"read only", false, false, false, true, true, false, false, false, false},
-		{"no install", false, false, false, false, false, true, false, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := meshTestStore(t)
-			var setupReady atomic.Bool
-			setupReady.Store(tc.immediate)
-			ready := func(k string) bool {
-				switch k {
-				case meshjobs.JobWeaponIcons:
-					return setupReady.Load()
-				case meshjobs.JobWeaponsFull:
-					return tc.fullReady
-				case meshjobs.JobFirstPersonFull:
-					return tc.armsFullReady
-				case meshjobs.JobVehicles:
-					return tc.vehicleReady
-				}
-				return true
-			}
-			jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
-				return meshjobs.BuildResult{}, nil
-			}, "", ready)
-			if err != nil {
-				t.Fatal(err)
-			}
-			h := serverHandlers{root: root, jobs: jobs, readOnly: tc.readOnly, coatingsSetup: &coatingsSetupJob{}}
-			tracker := newSetupTracker(root.Dir())
-			tracker.startWith(h, "", tc.found, ready)
-			if !tc.immediate && tc.found {
-				if _, queue := jobs.Activity(); len(queue) != 0 {
-					t.Fatalf("queued before ready: %v", queue)
-				}
-				setupReady.Store(true)
-				// Simulate the client finishing warmup after setup's other work.
-				tracker.mu.Lock()
-				tracker.steps[len(tracker.steps)-1].State = "done"
-				tracker.mu.Unlock()
-			}
-			tracker.update(h)
-			tracker.update(h)
-			_, queue := jobs.Activity()
-			var want []string
-			if tc.wantFull {
-				want = append(want, meshjobs.JobWeaponsFull)
-			}
-			if tc.wantArmsFull {
-				want = append(want, meshjobs.JobFirstPersonFull)
-			}
-			if tc.wantVehicle {
-				want = append(want, meshjobs.JobVehicles)
-			}
-			if !reflect.DeepEqual(queue, want) {
-				t.Fatalf("queue: %v, want %v", queue, want)
-			}
-		})
+// TestSetupLeavesNoBuildBehind — once every step has ended, no build is queued: nothing runs behind the
+// open app.
+func TestSetupLeavesNoBuildBehind(t *testing.T) {
+	root := meshTestStore(t)
+	ready := func(string) bool { return true }
+	jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
+		return meshjobs.BuildResult{}, nil
+	}, "", ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := serverHandlers{root: root, jobs: jobs, coatingsSetup: &coatingsSetupJob{}}
+	tracker := newSetupTracker(root.Dir())
+	tracker.startWith(h, "", true, ready)
+	if state := tracker.update(h); state.Phase != "ready" {
+		t.Fatalf("phase %s", state.Phase)
+	}
+	if active, queue := jobs.Activity(); active != nil || len(queue) != 0 {
+		t.Fatalf("building %v, queued %v", active, queue)
 	}
 }

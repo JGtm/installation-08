@@ -1055,25 +1055,28 @@ From sections 17 and 18, Jordan chose plan A: our own retained draw lists on Web
 programs, with three drawing whatever is not moved yet; WebGPU (plan B) to follow. The design, the pieces, their
 measurements and the next steps are in [RETAINED-RENDERER.md](RETAINED-RENDERER.md).
 
-## 20. The first start: 15 minutes to under one (2026-12-26)
+## 20. The first start: everything built in a little over a minute, 25 before (2026-12-26 and 27)
 
 What the app prepares from the game files before the first match, on an empty data folder. Seconds, each from the app's own
-setup log. The laptop has 6 cores; the second PC was held to 12 threads and ran beside other work.
+setup log. The laptop has 6 cores; the second PC was held to 12 threads and ran beside other work. Until 2026-12-27 setup
+built the ranked weapons and their arms only (marked *), and the rest behind the open app at half the cores.
 
-| Step | Laptop, before | Second PC, before | Second PC, now |
-|---|---|---|---|
-| Coatings table (beside the first steps) | 50 | 6.5 | 1 |
-| Icons | 47 | 14.3 | 3.2 |
-| HUD | 49.8 | 27.5 | 2.0 |
-| Ranks | 20 | 12.1 | 0.5 |
-| Announcer and map sounds | 104.5 | 70.3 | 6.9 |
-| Weapons | 179.6 | 93.3 | 9.7 |
-| Arms | 376.1 | 123.4 | 6.0 |
-| Armor | 153 | 73.8 | 19.7 |
-| **Setup, all of it** | **931** | **415** | **48.6** |
-| The rest in the background (every weapon, every arm, vehicles), through after | 1,490 | not run | 109 |
+| Step | Laptop, before | Laptop, faster builds | Second PC, before | Second PC, faster builds | Second PC, all of it in setup |
+|---|---|---|---|---|---|
+| Coatings table (beside the first steps) | 50 | 3.0 | 6.5 | 1 | 1.7 |
+| Icons | 47 | 7.4 | 14.3 | 3.2 | 3.5 |
+| HUD | 49.8 | 3.8 | 27.5 | 2.0 | 2.5 |
+| Ranks | 20 | 0.6 | 12.1 | 0.5 | 0.5 |
+| Announcer and map sounds | 104.5 | 31.4 | 70.3 | 6.9 | 10.9 |
+| Vehicles | behind the app | behind the app, 98.4 | behind the app | behind the app, 34.1 | 16.6 |
+| Weapons | 179.6 * | 25.8 * | 93.3 * | 9.7 * | 12.1 |
+| Arms | 376.1 * | 14.1 * | 123.4 * | 6.0 * | 8.1 |
+| Armor | 153 | 57.8 | 73.8 | 19.7 | 20.7 |
+| **Setup** | **931** | **141** | **415** | **48.6** | **75** |
+| **The last build through after** | **1,490** | **317** | not run | **109** | **75** |
 
-Not measured on the laptop yet with the new code. From the ratio of the first two columns, a bit under 2 minutes (INFERRED).
+Setup builds everything now because the rest behind the open app took the processor from the picture for three minutes on the
+laptop. Its time there is not measured yet; from the ratio of its steps to the second PC's, about 3 and a half minutes (INFERRED).
 
 Where the time was, and what went:
 
@@ -1085,15 +1088,19 @@ Where the time was, and what went:
 - **The same image once for every model that uses it.** A library stores an image once, named by its content
   (`internal/texdepot`), and the models name it.
 - **One thing at a time.** The sounds, the HUD's parts, the passes behind the weapon models and the coatings table each used one or
-  two cores. While the setup screen is up a build takes every core; afterwards half of them.
+  two cores. While the setup screen is up, or a player waits for a map, a build takes every core; otherwise half of them.
+- **One vehicle's pictures one after another.** The two largest vehicles kept one core busy long after the others were done. All
+  vehicles' pictures now pass one gate (`texcompress.WithGate`), so any of them fills a free core; the files are the same byte for
+  byte.
 - **PNG at the highest compression** for icons, badges and effect sheets: now the fast setting, for a few percent more disk.
 - **52,435 small files** of the coatings table: one archive of 18 MB.
 
-On the disk after everything: 3.2 GB in 29,274 files. The texture blocks lie packed (Zstandard) and are unpacked as they are served.
+On the disk after everything: 3.0 GB in 29,275 files. The texture blocks lie packed (Zstandard) and are unpacked as they are served.
 
-Where the 48.6 s go now (processor seconds, second PC): armor 248 (attachments 97, pieces 76; 66 of it on surface images, of which
-the levels under 4 x 4 blocks 18), weapons 75 (32 of it writing effect sheets as PNG), arms 52. Three quarters of the processor is
-busy on average. What would save more is in [TODO.md](TODO.md) under "App, installer, tools and release".
+Where the time goes now (processor seconds, second PC): armor 248 (attachments 97, pieces 76; 66 of it on surface images, of which
+the levels under 4 x 4 blocks 18), vehicles 147 (121 of it encoding pictures), weapons 75 for the ranked part (32 of it writing
+effect sheets as PNG), arms 52 for the ranked part, sounds 40. Of the 12 threads the sounds keep 4 busy, the weapons 8, the
+vehicles, arms and armor 10. What would save more is in [TODO.md](TODO.md) under "App, installer, tools and release".
 
 The bars of the setup screen take their lengths from this log (`setupSteps` in `setup_state.go`, `progress...` in the libraries);
 measure again after a change that moves the time from one step to another. `IT3D_CPUPROFILE=<folder>` writes one processor profile

@@ -80,9 +80,9 @@ anywhere.
    map from your game files, once per texture quality, and your graphics driver prepares its
    shaders. After that it opens much faster.
 
-The very first start prepares what every match shares: weapons, armor, first-person arms,
-coatings and the announcer. The **Getting ready** screen names each step and the time left. It
-takes a minute or two.
+The very first start prepares what every match shares: weapons, vehicles, armor, first-person
+arms, coatings and the game's sounds. The **Getting ready** screen names each step and the time
+left. It takes one to four minutes, depending on your processor.
 
 Your matches and builds live in `%LOCALAPPDATA%\infinite-theater-3d\data`.
 

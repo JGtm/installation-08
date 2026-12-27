@@ -98,17 +98,38 @@ func newRecordingRunner(t *testing.T, ready func(string) bool) *recordingRunner 
 	return rec
 }
 
-// TestStartupBuildsLibrariesInOrder — the startup step enqueues the eight libraries in the fixed
+// startupBuilds are the one-time builds in the order the startup step enqueues them.
+var startupBuilds = []string{
+	meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer,
+	meshjobs.JobVehicles, meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces,
+}
+
+// startupBuildsBut is startupBuilds without the ones named.
+func startupBuildsBut(ready ...string) []string {
+	return slices.DeleteFunc(slices.Clone(startupBuilds), func(m string) bool { return slices.Contains(ready, m) })
+}
+
+// TestStartupBuildsLibrariesInOrder — the startup step enqueues the one-time builds in the fixed
 // order and nothing else.
 func TestStartupBuildsLibrariesInOrder(t *testing.T) {
 	rr := newRecordingRunner(t, func(string) bool { return false })
 	enqueueStartupBuilds(rr, rr.ready, false)
-	want := []string{
-		meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer,
-		meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces,
+	if got := rr.modules(); !reflect.DeepEqual(got, startupBuilds) {
+		t.Fatalf("queued = %v, want %v", got, startupBuilds)
 	}
-	if got := rr.modules(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("queued = %v, want %v", got, want)
+}
+
+// TestStartupBuildsAreSetupSteps — every one-time build is a step of the setup screen, whose rows stand
+// in the queue's order: none is left to run behind the open app.
+func TestStartupBuildsAreSetupSteps(t *testing.T) {
+	var steps []string
+	for _, s := range setupSteps() {
+		if s.job != "" {
+			steps = append(steps, s.job)
+		}
+	}
+	if !reflect.DeepEqual(steps, startupBuilds) {
+		t.Fatalf("setup's builds = %v, want %v", steps, startupBuilds)
 	}
 }
 
@@ -117,8 +138,7 @@ func TestStartupBuildsSkipsReady(t *testing.T) {
 	ready := map[string]bool{meshjobs.JobWeaponIcons: true, meshjobs.JobFirstPerson: true}
 	rr := newRecordingRunner(t, func(m string) bool { return ready[m] })
 	enqueueStartupBuilds(rr, rr.ready, false)
-	want := []string{meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer, meshjobs.JobWeapons,
-		meshjobs.JobSpartanPieces}
+	want := startupBuildsBut(meshjobs.JobWeaponIcons, meshjobs.JobFirstPerson)
 	if got := rr.modules(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("queued = %v, want %v", got, want)
 	}
@@ -136,20 +156,16 @@ func TestStartupBuildsNoInstall(t *testing.T) {
 	}
 }
 
-// TestStartupBuildsFoundInstall — when the install is found the startup step enqueues the eight
-// libraries, in order, and no map mesh or variant layer for the store's matches (those build
+// TestStartupBuildsFoundInstall — when the install is found the startup step enqueues the one-time
+// builds, in order, and no map mesh or variant layer for the store's matches (those build
 // when a match is opened).
 func TestStartupBuildsFoundInstall(t *testing.T) {
 	root := startupTestStore(t)
 	rr := newRecordingRunner(t, func(string) bool { return false })
 	t.Setenv("LEVELUP_HALO_DEPLOY", t.TempDir())
 	runServeStartup(rr, rr.ready, root, "", nil)
-	want := []string{
-		meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer,
-		meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces,
-	}
-	if got := rr.modules(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("queued = %v, want only the libraries %v", got, want)
+	if got := rr.modules(); !reflect.DeepEqual(got, startupBuilds) {
+		t.Fatalf("queued = %v, want only the one-time builds %v", got, startupBuilds)
 	}
 }
 
@@ -171,7 +187,7 @@ func TestStartupStartsCoatingsSetup(t *testing.T) {
 		}
 	}
 	// The other one-time builds are still enqueued.
-	for _, module := range []string{meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer} {
+	for _, module := range startupBuildsBut(coatingLibraryModules...) {
 		if !slices.Contains(rr.modules(), module) {
 			t.Fatalf("queued = %v, want %s enqueued", rr.modules(), module)
 		}

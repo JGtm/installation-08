@@ -568,7 +568,7 @@ func (h serverHandlers) handleReplay(w http.ResponseWriter, r *http.Request) {
 // waitForRecode re-codes a match whose stored document is behind the decoder, in place of
 // the old document, before the document is served. It follows the map build's own flow:
 // the open does not get an old document and a "reopen later" promise; it waits on the job
-// (the viewer's Optimizing assets banner shows it in the meantime, through GET
+// (the viewer's build banner shows it in the meantime, through GET
 // /api/builds) and the answer is the new document, or, when the re-code cannot run or
 // fails, the stored document as-is (never a half-written one: the write is a temp file
 // and a rename). It honors the request's cancellation: a client that leaves stops waiting

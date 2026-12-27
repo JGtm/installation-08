@@ -129,7 +129,7 @@ func buildReplayArgs(root *store.Root, id string, recode bool) []string {
 // recodeInChild re-decodes a stored match's film in a child process: the decode runs on the
 // current decoder, the match summary's ImportedAt is preserved (the child's --recode flag), and
 // the child's `progress=<frac>` lines are forwarded to report (the runner's reporter, so the
-// viewer's Optimizing assets banner shows the re-decode, like a map build). The memory guard
+// viewer's build banner shows the re-decode, like a map build). The memory guard
 // stops the child, never the server (the file comment). After the child succeeds, the parent
 // re-derives the summary's players from the new document (refreshMatchSummaryAfterRecode keeps
 // every other field, including the preserved ImportedAt).

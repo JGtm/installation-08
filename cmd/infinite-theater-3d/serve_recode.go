@@ -3,7 +3,7 @@
 // serve_recode.go — auto re-decode of stored matches whose replay document is behind the
 // current decoder. When a match is opened and its stored replay.json.gz records a schema
 // version older than replay.SchemaVersion, the server re-decodes the film from the stored
-// chunks as a job on the mesh build runner (the viewer sees it in the Optimizing assets
+// chunks as a job on the mesh build runner (the viewer sees it in the build
 // banner), and the open waits on that job (the map build's own behavior: the old document is
 // not served while the new one is still missing). The decode runs in a child process
 // (decodechild.go): the decoder's memory guard stops the child, never the server. A match
@@ -124,7 +124,7 @@ var recodeAttempted sync.Map
 // recodeInProcess is the runner's build for a recode:<id> job: it re-decodes the match's
 // film in a child process (recodeInChild), so the decoder's memory guard stops the child,
 // not the server, and the child's progress lines are forwarded to the runner's reporter
-// (the viewer's Optimizing assets banner reads them via GET /api/builds). A failure
+// (the viewer's build banner reads them via GET /api/builds). A failure
 // (missing film, an unreadable chunk, a decoder error) leaves the stored document in place:
 // the child writes to a temp file and renames only on success.
 func recodeInProcess(ctx context.Context, root *store.Root, id string) (meshjobs.BuildResult, error) {

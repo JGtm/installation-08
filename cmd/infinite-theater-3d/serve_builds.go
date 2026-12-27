@@ -16,17 +16,15 @@ import (
 
 // libraryLabels names the library jobs.
 var libraryLabels = map[string]string{
-	meshjobs.JobWeapons:         "Weapons",
-	meshjobs.JobWeaponsFull:     "Weapons (all)",
-	meshjobs.JobVehicles:        "Vehicles",
-	meshjobs.JobSpartanPieces:   "Armor",
-	meshjobs.JobFirstPerson:     "First-person arms",
-	meshjobs.JobFirstPersonFull: "First-person arms (all)",
-	meshjobs.JobAnnouncer:       "Announcer sounds",
-	meshjobs.JobWeaponIcons:     "Weapon icons",
-	meshjobs.JobHudIcons:        "HUD icons",
-	meshjobs.JobRanks:           "Rank badges",
-	meshjobs.JobBackdrop:        "Home backdrop",
+	meshjobs.JobWeapons:       "Weapons",
+	meshjobs.JobVehicles:      "Vehicles",
+	meshjobs.JobSpartanPieces: "Armor",
+	meshjobs.JobFirstPerson:   "First-person arms",
+	meshjobs.JobAnnouncer:     "Announcer sounds",
+	meshjobs.JobWeaponIcons:   "Weapon icons",
+	meshjobs.JobHudIcons:      "HUD icons",
+	meshjobs.JobRanks:         "Rank badges",
+	meshjobs.JobBackdrop:      "Home backdrop",
 }
 
 // buildLabeler names build keys, reading the stored matches at most once per request.
@@ -120,7 +118,7 @@ func (l *buildLabeler) baseJob(key string) (name, matchID string) {
 // handleBuilds answers GET /api/builds with {"active": {key, label, matchId?, elapsedMs, step} | null,
 // "queued": [{key, label, matchId?}...], "overall": {done, total, fraction}}; with no build runner,
 // nothing is active and nothing queued, and overall is zero. "overall" (LOCAL-CHANGE
-// (infinite-theater-3d)) is what the top-of-page "Optimizing assets" banner reads
+// (infinite-theater-3d)) is what the top-of-page build banner reads
 // (web/src/ui/OptimizeBanner.tsx): fraction folds in the active job's own progress (Runner.
 // Progress for the completed job count, active.Progress for the one in flight), so it moves
 // smoothly within a single big library build, not just between jobs. step is the active job's

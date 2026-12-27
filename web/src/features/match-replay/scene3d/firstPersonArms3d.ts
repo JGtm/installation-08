@@ -141,7 +141,7 @@ const VIEWMODEL_FOV_BASE_DEG = 64
 const VIEWMODEL_FOV_FRACTION = 0.6908
 /** 44.2 deg, fixed: exported only so tests can check against the exact built value. */
 export const VIEWMODEL_FOV = VIEWMODEL_FOV_BASE_DEG * VIEWMODEL_FOV_FRACTION
-/** The index is re-read at most this often when the held weapon has no rig entry in it (the full build may have written one since). */
+/** The index is re-read at most this often when the held weapon has no rig entry in it (a build may have written one since). */
 const INDEX_REFRESH_MIN_MS = 30_000
 const FORWARD_AXIS = new THREE.Vector3(0, 0, -1)
 // Shared scratch values: `place` runs every rendered frame, no per-frame allocation.
@@ -442,10 +442,9 @@ export class FirstPersonArms3d {
   }
 
   /**
-   * maybeRefreshIndex: the held weapon has no rig entry in the index (the ranked-only setup
-   * build has not written it yet, or the library predates it) — re-read the index at most
-   * once every `INDEX_REFRESH_MIN_MS`, so a rig the full build writes is picked up without a
-   * page reload.
+   * maybeRefreshIndex: the held weapon has no rig entry in the index (no library yet: its build
+   * failed, or runs again after a new coatings export) — re-read the index at most once every
+   * `INDEX_REFRESH_MIN_MS`, so a rig written since is picked up without a page reload.
    */
   private maybeRefreshIndex(): void {
     if (!this.indexReady || this.refreshingIndex) return

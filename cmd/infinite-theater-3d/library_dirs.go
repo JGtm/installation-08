@@ -59,14 +59,13 @@ func coatingLibraryPainted(dataDir, module string) []string {
 }
 
 // buildLockKey is the cross-process lock a job takes: its own key, or for a library built under a
-// revision the library and that number, which the setup build and the full build share (they write
-// the same folder) and another revision's build does not wait for.
+// revision the library and that number, which another revision's build does not wait for.
 func buildLockKey(key string) string {
 	module, _ := meshjobs.SplitQuality(key)
 	switch module {
-	case meshjobs.JobWeapons, meshjobs.JobWeaponsFull:
+	case meshjobs.JobWeapons:
 		return fmt.Sprintf("%s-r%d", weapons.LibraryName, weapons.SchemaCurrent)
-	case meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull:
+	case meshjobs.JobFirstPerson:
 		return fmt.Sprintf("%s-r%d", firstperson.LibraryName, firstperson.SchemaFirstPerson)
 	case meshjobs.JobSpartanPieces:
 		return fmt.Sprintf("%s-r%d", spartanpieces.LibraryName, spartanpieces.SchemaPieces)
@@ -76,24 +75,12 @@ func buildLockKey(key string) string {
 	return key
 }
 
-// setupModule is the setup job of a library's full build, and any other job itself.
-func setupModule(module string) string {
-	switch module {
-	case meshjobs.JobWeaponsFull:
-		return meshjobs.JobWeapons
-	case meshjobs.JobFirstPersonFull:
-		return meshjobs.JobFirstPerson
-	}
-	return module
-}
-
 // libraryBuildReason says why a library kept under a revision has to be built: its coatings export
 // changed (it was set aside, or is the old folder's, which stays), only its ranked weapons are
-// there, or this revision was never built. Empty for every other job.
+// there (coatingLibraryIndexCurrent), or this revision was never built. Empty for every other job.
 func libraryBuildReason(dataDir, module string) string {
 	key := buildLockKey(module)
-	setup := setupModule(module)
-	own, ok := coatingLibraryBuildDir(dataDir, setup)
+	own, ok := coatingLibraryBuildDir(dataDir, module)
 	if !ok {
 		if module == meshjobs.JobAnnouncer {
 			return "no complete " + key + " in this data folder"
@@ -101,12 +88,12 @@ func libraryBuildReason(dataDir, module string) string {
 		return ""
 	}
 	_, err := os.Lstat(own + staleSuffix)
-	stamp, built := recordedEkurStamp(dataDir, setup)
+	index, built := readCoatingIndex(dataDir, module)
 	cur, read := currentEkurStamp(dataDir)
-	if err == nil || (built && read && cur != "" && stamp != cur) {
+	if err == nil || (built && read && cur != "" && index.EkurStamp != cur) {
 		return key + " was built from another coatings export"
 	}
-	if built && setup != module {
+	if built && index.Partial {
 		return key + " holds the ranked weapons only"
 	}
 	return "no complete " + key + " in this data folder"

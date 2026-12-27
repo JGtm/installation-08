@@ -8,7 +8,7 @@ package main
 // ledger and the open do, through waitForRecode, serve.go).
 //
 // The answer is the re-code job's own snapshot (recode:<id> on the build runner, the same one
-// the viewer's Optimizing assets banner reads through GET /api/builds) plus the stored
+// the viewer's build banner reads through GET /api/builds) plus the stored
 // document's revision against the decoder's:
 //
 //	{ matchId, state, docRevision, revision, pct, step, startedAt, elapsedMs, queuePosition, error }

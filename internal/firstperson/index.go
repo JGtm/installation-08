@@ -15,9 +15,6 @@ package firstperson
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"regexp"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -144,27 +141,6 @@ type Index struct {
 	Rigs      []Rig         `json:"rigs"`
 	Failures  []Failure     `json:"failures"`
 	Textures  Textures      `json:"textures"`
-	// Partial: true when the build wrote rigs for a subset of the game's roster (Options.Only,
-	// the ranked-only setup build): the rest of the roster's rigs are still due from the full
-	// build (the server's JobFirstPersonFull). A library that predates the flag (no field)
-	// is not partial.
-	Partial bool `json:"partial,omitempty"`
-}
-
-// FirstPersonLibraryPartial reports whether the first-person library's index.json is a
-// partial build (the "partial" flag the ranked-only setup build sets): the rest of the
-// roster's rigs are still due from the full build (the server's JobFirstPersonFull). A
-// library whose index is absent or unreadable, or that predates the flag (no field), is
-// not partial.
-func FirstPersonLibraryPartial(dataDir string) bool {
-	raw, err := os.ReadFile(filepath.Join(LibraryDir(dataDir), IndexFile))
-	if err != nil {
-		return false
-	}
-	var idx struct {
-		Partial bool `json:"partial"`
-	}
-	return json.Unmarshal(raw, &idx) == nil && idx.Partial
 }
 
 // WeaponEntry is one weapon and the file of its rig.

@@ -180,12 +180,7 @@ type Index struct {
 	// draws it at while it lies in the world or floats on a pad, `weaponicons.ReadGroundScale`); a
 	// key whose tag does not read is absent. Always written, empty included.
 	GroundScales map[string]float64 `json:"ground_scales"`
-	// Partial: true when the build wrote weapon models for a subset of the catalog (Options.Only
-	// set: the ranked set, built by the first load) — the rest of the catalog's models are due
-	// from the full build (the server's JobWeaponsFull). The key list (WeapKeys) is always the
-	// full catalog. An index without the field (every library built before the flag existed)
-	// is complete.
-	Partial bool `json:"partial,omitempty"`
+
 	// BodyMarkers: per Spartan body marker name, the frames the game hangs held equipment on
 	// (held_equipment.go): each instance's position and rotation in its bone's local frame (GLB
 	// axes), with the region and permutation the instance is bound to ("" when bound to none).

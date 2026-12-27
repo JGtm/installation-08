@@ -5,9 +5,9 @@ package main
 // serve_startup.go — the serve startup step: when a game install is found, every one-time
 // library the viewer needs is enqueued in the mesh jobs runner right away, in a fixed order.
 //
-// A one-time build is built once, in the background, when `serve` starts, and kept in the
-// data folder: the weapon icon set, the weapon model library, the first-person library,
-// the announcer sounds. The readiness of a build is the runner's own ready callback, so a build
+// A one-time build is built once, when `serve` starts, behind the setup screen (setup_state.go), and
+// kept in the data folder: the icon sets, the sounds, the vehicle, weapon, first-person and armor
+// libraries. The readiness of a build is the runner's own ready callback, so a build
 // whose output is already on disk is never queued. The step never blocks startup: it only
 // appends to the runner's queue and logs one line saying what it queued. When no install
 // can be found it logs once and queues nothing.
@@ -41,7 +41,8 @@ func hasMatchMvar(root *store.Root, id string) bool {
 
 // enqueueStartupBuilds enqueues every one-time library build that is not ready yet, in this
 // order: the weapon icon set, the HUD icon set, the rank badge set, the home backdrop, the
-// announcer sounds, the weapon library, the first-person library, the Spartan piece library. No
+// announcer sounds, the vehicles, the weapon library, the first-person library, the Spartan piece
+// library (setupSteps' own order). No
 // map mesh or variant layer: those build when their match is opened. ready is the runner's own
 // readiness check, so an output that is already on disk is skipped. skipCoatingLibs leaves the
 // three coating libraries unqueued: the coatings setup being run this startup queues them (with
@@ -73,6 +74,9 @@ func enqueueStartupBuilds(jobs interface {
 	}
 	if !ready(meshjobs.JobAnnouncer) {
 		enqueue(meshjobs.JobAnnouncer)
+	}
+	if !ready(meshjobs.JobVehicles) {
+		enqueue(meshjobs.JobVehicles)
 	}
 	// The three coating libraries read the Ekur export. When the coatings setup is being
 	// run this startup, its own completion step queues them (with coatings), so the
@@ -133,6 +137,10 @@ func runServeStartup(jobs interface {
 	renameStaleCoatingLibraries(root.Dir())
 	if !skipCoatingLibs {
 		realignLibraries(root.Dir(), ready)
+	}
+	if !ready(meshjobs.JobWeapons) {
+		// The weapon library's charm files, asked for while the builds before it run.
+		inBackground(func() { backfillCharms(context.Background(), root) })
 	}
 	enqueueStartupBuilds(jobs, ready, skipCoatingLibs)
 }

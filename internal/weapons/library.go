@@ -42,11 +42,6 @@ type Options struct {
 	GameRoot string
 	// DataDir is the data directory; the library lands in <DataDir>/weapons.
 	DataDir string
-	// Only, when non-empty, limits the weapon models this build writes to the catalog keys it
-	// names (the ranked set, built by the first load; the rest of the catalog is the full
-	// build's). Everything else runs as a full build, and the index's key list stays the full
-	// catalog; the index is then marked partial (Index.Partial).
-	Only []string
 }
 
 // Result summarizes a library build.
@@ -113,14 +108,10 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 		}
 	}()
 
-	// The weapon models this build writes: all the catalog's, or the keys opts.Only names, in
-	// catalog order (the ranked set, when set). The tail and the index's key list are the full
-	// catalog's in both cases; only the index's partial flag records the subset.
-	buildKeys, partial := buildKeysFor(opts.Catalog.Keys, opts.Only)
 	// The region each weapon's sight draws on its model (the Bandit Evo's Holopoint), before any
 	// weapon is built (weaponicons/sight_regions.go).
-	ids := make([]uint32, 0, len(buildKeys))
-	for _, k := range buildKeys {
+	ids := make([]uint32, 0, len(opts.Catalog.Keys))
+	for _, k := range opts.Catalog.Keys {
 		if id, err := parseKey(k); err == nil {
 			ids = append(ids, id)
 		}
@@ -144,13 +135,13 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 
 	var res Result
 	w := modelWriter{a: a, dir: dir, coats: coats}
-	if err := buildWeapons(meshjobs.WithProgressRange(ctx, 0, progressWeapons), w, buildKeys, &res, announce); err != nil {
+	if err := buildWeapons(meshjobs.WithProgressRange(ctx, 0, progressWeapons), w, opts.Catalog.Keys, &res, announce); err != nil {
 		return res, err
 	}
-	// The vehicle models are their own job (BuildVehicles), queued after setup: ranked matches
-	// draw none, so the first load no longer waits for them.
+	// The vehicle models are their own job (BuildVehicles): they carry no coatings, so a new coatings
+	// export leaves them as they are.
 	idx := NewIndex(opts.Catalog.Keys, generatorLibrary)
-	idx.EkurStamp, idx.Partial = stamp, partial
+	idx.EkurStamp = stamp
 	b := &libraryBuild{modelWriter: w, gameRoot: gameRoot, module: module, dataDir: opts.DataDir, paths: paths, gm: gm, announce: announce, idx: &idx}
 	if err := b.run(ctx, shared.files, &res); err != nil {
 		return res, err
@@ -162,26 +153,6 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	res.Bytes += textures.Counts().Bytes
 	res.Seconds = time.Since(start).Seconds()
 	return res, nil
-}
-
-// buildKeysFor selects the catalog keys a build writes weapon models for: all of them when
-// only is empty, the ones it names (in catalog order) otherwise, and reports whether only
-// filtered the catalog down to a subset (the index's partial flag).
-func buildKeysFor(catalog, only []string) (keys []string, partial bool) {
-	if len(only) == 0 {
-		return catalog, false
-	}
-	set := make(map[string]bool, len(only))
-	for _, k := range only {
-		set[k] = true
-	}
-	keys = make([]string, 0, len(only))
-	for _, k := range catalog {
-		if set[k] {
-			keys = append(keys, k)
-		}
-	}
-	return keys, len(keys) < len(catalog)
 }
 
 // vehicleModelKeys are the game chassis used by the replay's vehicle families: Warthog,
@@ -444,7 +415,7 @@ func buildVehicleModels(ctx context.Context, a *himap.Arsenal, gameRoot, module,
 	}
 	defer b.shields.close(ctx)
 	outcomes := make([]vehicleOutcome, len(vehicleModelKeys))
-	err = parallel.Run(ctx, parallel.Sequence(len(vehicleModelKeys)), parallel.WorkersFor(ctx), nil,
+	err = parallel.Run(ctx, parallel.Sequence(len(vehicleModelKeys)), parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Vehicles", len(vehicleModelKeys)),
 		func(ctx context.Context, i int) error {
 			o, berr := b.buildOne(ctx, vehicleModelKeys[i])
 			outcomes[i] = o
@@ -701,7 +672,8 @@ func writeModelGLB(ctx context.Context, dir, key string, m *himap.MaillageMonde,
 	}
 	// LOCAL-CHANGE (infinite-theater-3d): Workers: 1 — buildWeapons already runs many weapons
 	// at once on its own worker pool; texcompress's own internal pool (its default, half the
-	// logical CPUs) would otherwise oversubscribe the same cores underneath it.
+	// logical CPUs) would otherwise oversubscribe the same cores underneath it. The vehicle build
+	// shares the cores between its models through a gate instead (texcompress.WithGate).
 	glb, _, err = texcompress.CompressGLB(ctx, glb, texcompress.Options{Workers: 1})
 	if err != nil {
 		return 0, fmt.Errorf("ktx2: %w", err)

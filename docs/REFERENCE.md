@@ -149,12 +149,13 @@ A map's module key is its folder name under `<deploy>/pc/levels/multi` (for exam
 calibration come from reference data shipped inside the binary (`internal/mapref`), not from
 the game install: see [NOTICE.md](../NOTICE.md).
 
-When `serve` finds a game installation it queues every one-time build in the background: the
-weapon icon set, the HUD icon set, the rank badge set, the announcer's voice lines and the
-weapons' reload sounds, the weapon model library, the first-person library, the Spartan piece
-library, and, for every stored match, its map mesh and variant layer. A build whose output is
-already on disk is skipped, so a restart only builds what is still missing. The builds run one
-at a time and never block the server from listening.
+When `serve` finds a game installation it queues every one-time build: the weapon icon set, the
+HUD icon set, the rank badge set, the home screen's backdrop, the game's sounds, the vehicle
+models, the weapon model library, the first-person library and the Spartan piece library. The
+**Getting ready** screen holds the app until they are through, so none runs behind an open match.
+A build whose output is already on disk is skipped, so a restart only builds what is still
+missing. A match's map mesh and variant layer are built when the match is opened. The builds run
+one at a time and never block the server from listening.
 
 ## Coatings
 

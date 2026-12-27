@@ -25,11 +25,6 @@ import (
 // the runner's queue with the map builds, so it never runs beside one: the library is one job.
 const JobWeapons = "weapons"
 
-// JobWeaponsFull builds the complete weapon model library on the shared queue, after the
-// ranked-only setup build (JobWeapons): it rewrites the ranked models and adds the rest of the
-// catalog. It is ready when the weapons index is complete (not partial) as well as current.
-const JobWeaponsFull = "weapons-full"
-
 // JobVehicles builds the vehicle model library on the shared queue.
 const JobVehicles = "vehicles"
 
@@ -37,12 +32,6 @@ const JobVehicles = "vehicles"
 // Like JobWeapons it shares the runner's queue with the map builds, so at most one heavy
 // build (map, weapons, or first person) runs at a time.
 const JobFirstPerson = "first-person"
-
-// JobFirstPersonFull builds the complete first-person library on the shared queue, after the
-// ranked-only setup build (JobFirstPerson): it rewrites the ranked rigs and adds the rest of
-// the game's roster. It is ready when the first-person library is ready as well as complete
-// (not partial).
-const JobFirstPersonFull = "first-person-full"
 
 // JobWeaponIcons is the module key the runner uses for the single weapon-icon build (the
 // PNG set and its index.json). Like the other library jobs it shares the runner's queue
@@ -333,7 +322,7 @@ type Runner struct {
 	// enqueuedTotal and completedTotal (LOCAL-CHANGE (infinite-theater-3d)) count every job
 	// this runner has ever accepted new work for (Enqueue appending to the queue) and ever
 	// finished (runJob, whatever the outcome), across the runner's whole life: Progress()
-	// divides one by the other for the overall fraction the "Optimizing assets" banner shows.
+	// divides one by the other for the overall fraction the build banner shows.
 	// They never reset, so a job enqueued after some have finished (a match fetched mid-run)
 	// only ever grows the total, which is the right direction for an honest fraction.
 	enqueuedTotal  int

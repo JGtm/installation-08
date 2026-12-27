@@ -30,9 +30,7 @@ type workerCapKey struct{}
 // WithWorkerCap returns ctx with a cap on the pool's worker count: WorkersFor, which a build
 // running under the returned context passes to Run, starts at most n workers (a cap, not a
 // request: a smaller pool from the item count still wins). A cap of 0 or below is treated as
-// not set. The background full builds (weapons-full, first-person-full) and the vehicles run
-// it with half the cores: they run after setup, while the viewer may be watching a replay,
-// and smooth playback outranks finishing them fast.
+// not set.
 func WithWorkerCap(ctx context.Context, n int) context.Context {
 	if n <= 0 {
 		return ctx

@@ -20,7 +20,7 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - Map files are large: up to about 850 MB per map at Standard and 1.6 GB at High (Streets),
   mostly texture data. The first build of a large map takes minutes (Streets: about 2 minutes
   Standard, 8 minutes High), and the first start after an update that changes the weapons,
-  arms or armor makes them again: a minute or two on the Getting ready screen, which shows
+  arms or armor makes them again: up to a few minutes on the Getting ready screen, which shows
   each step and the time left.
 - Origin: its surrounding hills draw snowy where the game shows brown rock and green hills.
 - Signs, screens and neon animate with the game's own rates, but their scanline, noise and

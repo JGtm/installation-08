@@ -14,14 +14,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 
 	"github.com/llampwall/infinite-theater-3d/internal/backdrop"
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
-	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/rankicons"
 	"github.com/llampwall/infinite-theater-3d/internal/safefs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
@@ -53,16 +51,6 @@ func jobModuleReady(root *store.Root, module string) bool {
 	switch module {
 	case meshjobs.JobVehicles:
 		return weapons.VehiclesReady(root.Dir())
-	case meshjobs.JobWeaponsFull:
-		// The full library is due while the weapons index is not complete (the ranked-only
-		// setup build left it partial); a complete index (no "partial" field, as every
-		// pre-change library has) is ready.
-		return coatingLibraryReady(root.Dir(), meshjobs.JobWeapons) && !weapons.WeaponsLibraryPartial(root.Dir())
-	case meshjobs.JobFirstPersonFull:
-		// The full library is due while the first-person index is not complete (the
-		// ranked-only setup build left it partial); a complete index (no "partial" field,
-		// as every pre-change library has) is ready.
-		return coatingLibraryReady(root.Dir(), meshjobs.JobFirstPerson) && !firstperson.FirstPersonLibraryPartial(root.Dir())
 	case meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces:
 		return coatingLibraryReady(root.Dir(), module)
 	case meshjobs.JobWeaponIcons:
@@ -257,31 +245,39 @@ func currentEkurStamp(dataDir string) (string, bool) {
 	return e.stamp, e.ok
 }
 
+// coatingIndex is what the server asks a coating library's index.json about its build.
+type coatingIndex struct {
+	Schema    int    `json:"schema"`
+	EkurStamp string `json:"ekur_stamp"`
+	// Partial: only the ranked weapons are in it. Until 2026-12-27 setup built those alone and left the
+	// rest to a build behind the open app; a library that build never finished is completed at setup.
+	Partial bool `json:"partial"`
+}
+
+// readCoatingIndex reads a coating library's index.json; false when it is absent or unreadable.
+func readCoatingIndex(dataDir, module string) (coatingIndex, bool) {
+	var idx coatingIndex
+	dir, ok := coatingLibraryDir(dataDir, module)
+	if !ok {
+		return idx, false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
+	return idx, err == nil && json.Unmarshal(raw, &idx) == nil
+}
+
 // recordedEkurStamp reads the "ekur_stamp" field of a coating library's index.json; false
 // when the index is absent or unreadable.
 func recordedEkurStamp(dataDir, module string) (string, bool) {
-	dir, ok := coatingLibraryDir(dataDir, module)
-	if !ok {
-		return "", false
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
-	if err != nil {
-		return "", false
-	}
-	var idx struct {
-		EkurStamp string `json:"ekur_stamp"`
-	}
-	if err := json.Unmarshal(raw, &idx); err != nil {
-		return "", false
-	}
-	return idx.EkurStamp, true
+	idx, ok := readCoatingIndex(dataDir, module)
+	return idx.EkurStamp, ok
 }
 
 // libraryIndexCurrent says whether a coating library's index is in the current build
 // format: its schema is exactly the library's current one (bumped when the build output changes;
 // a higher number is a newer build's output, as wrong for this one as an older one's) and it
 // carries every field the view reads from it (for the weapon library, weapons.IndexCurrent). An
-// index without a schema (built before schema versioning) is not current.
+// index without a schema (built before schema versioning) is not current, nor is a partial one
+// (coatingIndex).
 func libraryIndexCurrent(dataDir, module string) bool {
 	dir, ok := coatingLibraryDir(dataDir, module)
 	if !ok {
@@ -296,13 +292,11 @@ func libraryIndexCurrent(dataDir, module string) bool {
 
 // coatingLibraryIndexCurrent is libraryIndexCurrent over an index already read.
 func coatingLibraryIndexCurrent(raw []byte, module string) bool {
-	var idx struct {
-		Schema int `json:"schema"`
-	}
+	var idx coatingIndex
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return false
 	}
-	if idx.Schema != coatingLibrarySchema(module) {
+	if idx.Schema != coatingLibrarySchema(module) || idx.Partial {
 		return false
 	}
 	switch module {
@@ -336,7 +330,7 @@ func glbModule(key string) bool {
 		return true
 	}
 	switch module {
-	case meshjobs.JobVehicles, meshjobs.JobWeapons, meshjobs.JobWeaponsFull, meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull, meshjobs.JobSpartanPieces,
+	case meshjobs.JobVehicles, meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces,
 		meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer:
 		return false
 	}
@@ -382,9 +376,9 @@ func meshJobDest(root *store.Root) func(string) string {
 		switch module {
 		case meshjobs.JobVehicles:
 			return filepath.Join(root.Dir(), "vehicles")
-		case meshjobs.JobWeapons, meshjobs.JobWeaponsFull:
+		case meshjobs.JobWeapons:
 			return weapons.LibraryBuildDir(root.Dir())
-		case meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull:
+		case meshjobs.JobFirstPerson:
 			return firstperson.LibraryBuildDir(root.Dir())
 		case meshjobs.JobSpartanPieces:
 			return spartanpieces.LibraryBuildDir(root.Dir())
@@ -452,16 +446,12 @@ func meshJobBuild(root *store.Root, weaponKeys weapons.Catalog, dest func(string
 		}
 		switch module {
 		case meshjobs.JobVehicles:
-			result, err := weapons.BuildVehicles(backgroundWorkersCtx(ctx), game, root.Dir(), weaponKeys.Map)
+			result, err := weapons.BuildVehicles(ctx, game, root.Dir(), weaponKeys.Map)
 			return meshjobs.BuildResult{Bytes: result.Bytes}, err
 		case meshjobs.JobWeapons:
 			return buildWeaponLibrary(ctx, root, game, weaponKeys)
-		case meshjobs.JobWeaponsFull:
-			return buildWeaponLibraryFull(backgroundWorkersCtx(ctx), root, game, weaponKeys)
 		case meshjobs.JobFirstPerson:
 			return buildFirstPersonLibrary(ctx, root, game)
-		case meshjobs.JobFirstPersonFull:
-			return buildFirstPersonLibraryFull(backgroundWorkersCtx(ctx), root, game)
 		case meshjobs.JobSpartanPieces:
 			return buildSpartanPieceLibrary(ctx, root, game)
 		case meshjobs.JobWeaponIcons:
@@ -479,37 +469,11 @@ func meshJobBuild(root *store.Root, weaponKeys weapons.Catalog, dest func(string
 	}
 }
 
-// backgroundWorkersCtx caps a background job's pools at half the cores: weapons-full,
-// first-person-full and the vehicles run after setup, while the viewer may be watching a
-// film, so smooth playback outranks finishing them fast (parallel.WorkersFor reads the cap).
-// The setup jobs keep every core.
-func backgroundWorkersCtx(ctx context.Context) context.Context {
-	n := runtime.NumCPU() / 2
-	if n < 1 {
-		n = 1
-	}
-	return parallel.WithWorkerCap(ctx, n)
-}
-
-// buildWeaponLibrary runs the setup weapons build into the store's weapons folder: it writes
-// only the ranked weapons' models (the setup screen waits for this job), leaving the rest of
-// the catalog to JobWeaponsFull. It is the weapons job's body in the mesh build runner.
+// buildWeaponLibrary runs the weapon library build into the store's weapons folder, the weapons
+// job's body in the mesh build runner. It first caches the charm files stored matches name but
+// never fetched (backfillCharms), so its charm scan builds them.
 func buildWeaponLibrary(ctx context.Context, root *store.Root, gameRoot string, keys weapons.Catalog) (meshjobs.BuildResult, error) {
-	return buildWeaponLibraryWith(ctx, root, gameRoot, keys, true)
-}
-
-// buildWeaponLibraryFull runs the complete weapon library build (JobWeaponsFull, queued after
-// setup) into the same weapons folder: no Only, so it rewrites the ranked models and adds the
-// rest of the catalog, and recomputes the coatings table over every model. That is why it is a
-// full build, not a build of the missing keys only. It first caches the charm files stored
-// matches name but never fetched (backfillCharms), so its charm scan builds them; it runs in
-// the background after setup, so that network wait holds no match open.
-func buildWeaponLibraryFull(ctx context.Context, root *store.Root, gameRoot string, keys weapons.Catalog) (meshjobs.BuildResult, error) {
 	backfillCharms(ctx, root)
-	return buildWeaponLibraryWith(ctx, root, gameRoot, keys, false)
-}
-
-func buildWeaponLibraryWith(ctx context.Context, root *store.Root, gameRoot string, keys weapons.Catalog, rankedOnly bool) (meshjobs.BuildResult, error) {
 	// The startup catalog names only the map: discover the game's weapon roster from it, as
 	// build-weapons does. Without this the build wrote only the extras (body, grenades).
 	if len(keys.Keys) == 0 {
@@ -520,21 +484,12 @@ func buildWeaponLibraryWith(ctx context.Context, root *store.Root, gameRoot stri
 		}
 		keys = cat
 	}
-	// The setup build writes only the ranked weapons' models (a ranked key the catalog does
-	// not carry is logged and not built); the full build writes the whole catalog.
-	var only []string
-	if rankedOnly {
-		only = weapons.RankedForCatalog(ctx, keys.Keys)
-	}
-	result, err := weapons.Build(ctx, weapons.Options{Catalog: keys, GameRoot: gameRoot, DataDir: root.Dir(), Only: only}, nil)
+	result, err := weapons.Build(ctx, weapons.Options{Catalog: keys, GameRoot: gameRoot, DataDir: root.Dir()}, nil)
 	if err == nil && result.Built == 0 {
 		err = errors.New("weapon library build wrote no weapon model")
 	}
 	if err != nil {
-		// Shared with the setup build on purpose: by the time the full build runs the
-		// .stale folder is gone (the setup build removed or restored it), so these are no-ops
-		// today, but they keep the failure trade-off (a stale library still renders; a
-		// missing one renders nothing) if the queue order ever changes.
+		// A stale library still renders; a missing one renders nothing.
 		restoreStaleCoatingLibrary(root.Dir(), meshjobs.JobWeapons)
 		return meshjobs.BuildResult{}, err
 	}
@@ -542,24 +497,10 @@ func buildWeaponLibraryWith(ctx context.Context, root *store.Root, gameRoot stri
 	return meshjobs.BuildResult{Bytes: result.Bytes, Triangles: 0}, nil
 }
 
-// buildFirstPersonLibrary runs the setup first-person build into the store's first-person
-// folder: it writes only the ranked weapons' rigs (the setup screen waits for this job),
-// leaving the rest of the game's roster to JobFirstPersonFull. It is the first-person
-// job's body in the mesh build runner.
+// buildFirstPersonLibrary runs the first-person library build into the store's first-person
+// folder. It is the first-person job's body in the mesh build runner.
 func buildFirstPersonLibrary(ctx context.Context, root *store.Root, gameRoot string) (meshjobs.BuildResult, error) {
-	return buildFirstPersonLibraryWith(ctx, root, gameRoot, weapons.RankedKeys)
-}
-
-// buildFirstPersonLibraryFull runs the complete first-person library build
-// (JobFirstPersonFull, queued after setup) into the same first-person folder: no Only, so
-// it rewrites the ranked rigs and adds the rest of the roster, and leaves the index
-// complete.
-func buildFirstPersonLibraryFull(ctx context.Context, root *store.Root, gameRoot string) (meshjobs.BuildResult, error) {
-	return buildFirstPersonLibraryWith(ctx, root, gameRoot, nil)
-}
-
-func buildFirstPersonLibraryWith(ctx context.Context, root *store.Root, gameRoot string, only []string) (meshjobs.BuildResult, error) {
-	result, err := firstperson.Build(ctx, firstperson.Options{Map: firstMapModule(root), GameRoot: gameRoot, DataDir: root.Dir(), Only: only}, nil)
+	result, err := firstperson.Build(ctx, firstperson.Options{Map: firstMapModule(root), GameRoot: gameRoot, DataDir: root.Dir()}, nil)
 	if err != nil {
 		restoreStaleCoatingLibrary(root.Dir(), meshjobs.JobFirstPerson)
 		return meshjobs.BuildResult{}, err

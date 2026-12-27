@@ -45,34 +45,34 @@ type setupResponse struct {
 	Left    float64 `json:"left"`
 }
 type setupTracker struct {
-	mu             sync.Mutex
-	dir            string
-	started        time.Time
-	clock          setupClock
-	steps          []setupStep
-	totalLogged    bool
-	game           string
-	installError   bool
-	vehiclesQueued bool
-	ready          func(string) bool
+	mu           sync.Mutex
+	dir          string
+	started      time.Time
+	clock        setupClock
+	steps        []setupStep
+	totalLogged  bool
+	game         string
+	installError bool
 }
 
 func newSetupTracker(dir string) *setupTracker { return &setupTracker{dir: dir, started: time.Now()} }
 
-// setupSteps are setup's steps, each with the seconds it took in a first start on the reference PC (12
-// threads of a desktop processor of 2024, 2026-12-26). Only how they compare matters: the screen's bars and
-// its time to go are shares of them, scaled by this PC's own pace (setupClock). The coatings step
-// counts nothing: it starts beside the first build and is through before it.
+// setupSteps are setup's steps: every build the app does once, so that none runs behind the open app and
+// takes the processor from the picture. Each has the seconds it took in a first start on the reference PC
+// (12 threads of a desktop processor of 2024, 2026-12-27). Only how they compare matters: the screen's bars
+// and its time to go are shares of them, scaled by this PC's own pace (setupClock). The coatings step counts
+// nothing: it starts beside the first build and is through before it.
 func setupSteps() []setupStep {
 	defs := []struct {
 		key, label, job string
 		share           float64
 	}{
 		{"coatings", "Coatings", "", 0},
-		{"icons", "Icons", meshjobs.JobWeaponIcons, 3}, {"hud", "HUD", meshjobs.JobHudIcons, 2},
-		{"ranks", "Ranks", meshjobs.JobRanks, 0.5}, {"backdrop", "Backdrop", meshjobs.JobBackdrop, 0.2},
-		{"announcer", "Announcer", meshjobs.JobAnnouncer, 7}, {"weapons", "Weapons", meshjobs.JobWeapons, 9.5},
-		{"arms", "Arms", meshjobs.JobFirstPerson, 5.5}, {"armor", "Armor", meshjobs.JobSpartanPieces, 21.5},
+		{"icons", "Icons", meshjobs.JobWeaponIcons, 3.5}, {"hud", "HUD", meshjobs.JobHudIcons, 2.5},
+		{"ranks", "Ranks", meshjobs.JobRanks, 0.5}, {"backdrop", "Backdrop", meshjobs.JobBackdrop, 0.1},
+		{"announcer", "Announcer", meshjobs.JobAnnouncer, 11}, {"vehicles", "Vehicles", meshjobs.JobVehicles, 16.5},
+		{"weapons", "Weapons", meshjobs.JobWeapons, 12}, {"arms", "Arms", meshjobs.JobFirstPerson, 8},
+		{"armor", "Armor", meshjobs.JobSpartanPieces, 20.5},
 		{"warmup", "Warmup", "", 1},
 	}
 	steps := make([]setupStep, 0, len(defs))
@@ -148,8 +148,6 @@ func (t *setupTracker) start(h serverHandlers, game string) {
 func (t *setupTracker) startWith(h serverHandlers, game string, found bool, ready func(string) bool) {
 	t.mu.Lock()
 	t.game = game
-	t.ready = ready
-	t.vehiclesQueued = false
 	t.steps = setupSteps()
 	t.installError = !found
 	h.coatingsSetup.mu.Lock()
@@ -299,21 +297,6 @@ func (t *setupTracker) update(h serverHandlers) setupResponse {
 			result = "failed"
 		}
 		t.log("total", t.started, 0, result)
-	}
-	if phase == "ready" && !t.vehiclesQueued && !t.installError && !h.readOnly && h.jobs != nil {
-		t.vehiclesQueued = true
-		// The full weapon and first-person libraries go ahead of the vehicles in the queue:
-		// the rest of the weapon catalog and the rest of the first-person roster are more
-		// likely to be wanted next than the vehicle models.
-		if !t.ready(meshjobs.JobWeaponsFull) {
-			h.jobs.Enqueue(meshjobs.JobWeaponsFull)
-		}
-		if !t.ready(meshjobs.JobFirstPersonFull) {
-			h.jobs.Enqueue(meshjobs.JobFirstPersonFull)
-		}
-		if !t.ready(meshjobs.JobVehicles) {
-			h.jobs.Enqueue(meshjobs.JobVehicles)
-		}
 	}
 	steps := append([]setupStep(nil), t.steps...)
 	return setupResponse{Phase: phase, Steps: steps, Overall: overall, Left: left}

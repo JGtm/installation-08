@@ -23,10 +23,10 @@ import (
 )
 
 // revisionLibraries are the libraries kept under a revision, with their old folder.
-var revisionLibraries = []struct{ module, full, old string }{
-	{meshjobs.JobWeapons, meshjobs.JobWeaponsFull, weapons.LibraryName},
-	{meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull, firstperson.LibraryName},
-	{meshjobs.JobSpartanPieces, meshjobs.JobSpartanPieces, spartanpieces.LibraryName},
+var revisionLibraries = []struct{ module, old string }{
+	{meshjobs.JobWeapons, weapons.LibraryName},
+	{meshjobs.JobFirstPerson, firstperson.LibraryName},
+	{meshjobs.JobSpartanPieces, spartanpieces.LibraryName},
 }
 
 // oldLibrary writes a complete index at schema into the old folder.
@@ -54,10 +54,8 @@ func TestOldLibraryServesOnlyAtTheEqualRevision(t *testing.T) {
 			ready  bool
 		}{{cur, true}, {cur - 1, false}, {cur + 2, false}} {
 			oldLibrary(t, root.Dir(), l.old, "", c.schema)
-			for _, module := range []string{l.module, l.full} {
-				if got := jobModuleReady(root, module); got != c.ready {
-					t.Errorf("%s, old folder at %d (this build's %d): ready %v", module, c.schema, cur, got)
-				}
+			if got := jobModuleReady(root, l.module); got != c.ready {
+				t.Errorf("%s, old folder at %d (this build's %d): ready %v", l.module, c.schema, cur, got)
 			}
 			if jobModuleOutdated(root, l.module) {
 				t.Errorf("%s, old folder at %d: outdated, want absent", l.module, c.schema)
@@ -187,17 +185,15 @@ func TestRigNotesOfTheOldFolder(t *testing.T) {
 	}
 }
 
-// TestBuildLockKeyCarriesTheRevision — the setup and the full build of a library take one lock, and
-// another revision's build of it does not wait for them.
+// TestBuildLockKeyCarriesTheRevision — a library's build takes the lock of its own revision, and another
+// revision's build of it does not wait for that.
 func TestBuildLockKeyCarriesTheRevision(t *testing.T) {
 	for _, l := range revisionLibraries {
 		key := buildLockKey(l.module)
 		if want := l.old + "-r" + itoa(coatingLibrarySchema(l.module)); key != want {
 			t.Errorf("%s locks %q, want %q", l.module, key, want)
 		}
-		if full := buildLockKey(l.full); full != key {
-			t.Errorf("%s locks %q, its setup build %q", l.full, full, key)
-		}
+
 		dir := t.TempDir()
 		release, _, err := buildlock.Acquire(context.Background(), dir, l.old+"-r1")
 		if err != nil {
@@ -294,6 +290,19 @@ func TestImportedSoundWins(t *testing.T) {
 	}
 }
 
+// partialLibrary writes a library's index as a setup that built the ranked weapons only left it.
+func partialLibrary(t *testing.T, dataDir, module string) {
+	t.Helper()
+	path := filepath.Join(libraryIndex(t, dataDir, module, itoa(coatingLibrarySchema(module)), true), "index.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(raw[:len(raw)-1], `,"partial":true}`...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestLibraryBuildReason — the work-redone list names the real reason: never built at this revision,
 // the coatings export changed (set aside, or the old folder's), or only the ranked weapons built.
 func TestLibraryBuildReason(t *testing.T) {
@@ -311,11 +320,8 @@ func TestLibraryBuildReason(t *testing.T) {
 		check(root, l.module, absent)
 		oldLibrary(t, root.Dir(), l.old, "", cur+2)
 		check(root, l.module, absent)
-		check(root, l.full, absent)
-		if l.full != l.module {
-			libraryIndex(t, root.Dir(), l.module, itoa(cur), true)
-			check(root, l.full, ranked)
-		}
+		partialLibrary(t, root.Dir(), l.module)
+		check(root, l.module, ranked)
 
 		root = libraryRoot(t)
 		ekurFixtureCmd(t, filepath.Join(root.Dir(), "ekur"))

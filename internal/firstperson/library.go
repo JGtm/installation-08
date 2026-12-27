@@ -46,10 +46,6 @@ type Options struct {
 	GameRoot string
 	// DataDir is the data directory; the library lands in <DataDir>/first-person.
 	DataDir string
-	// Only: when non-empty, only the weapons whose key is in it get a rig (the ranked-only
-	// setup build); everything else in Build (arms, textures, index) runs as now, and the
-	// index is marked partial.
-	Only []string
 }
 
 // Result summarizes a library build.
@@ -119,11 +115,6 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 		slog.WarnContext(ctx, "ekur stamp could not be read", "err", err)
 	}
 	weapons, withoutFP := a.ArmesPremierePersonne()
-	if len(opts.Only) > 0 {
-		var partial bool
-		weapons, partial = filterRoster(weapons, opts.Only)
-		idx.Partial = partial
-	}
 	// The region each weapon's sight draws on its model (the Bandit Evo's Holopoint), before any rig
 	// is built; it is part of the rig's identity, so the Evo and the M392 get their own rigs.
 	ids := make([]uint32, 0, len(weapons))
@@ -237,24 +228,6 @@ func ResolveModule(ctx context.Context, opts Options) (string, string, error) {
 		return "", "", fmt.Errorf("map %q is not installed", mapKey)
 	}
 	return gameRoot, module, nil
-}
-
-// filterRoster keeps the weapons of the game's roster whose key is in only (in roster
-// order); an only key with no roster weapon is ignored. partial is true when only filtered
-// the roster down (the build's index is then marked partial: the rest of the roster's rigs
-// are due from the full build).
-func filterRoster(roster []himap.SourcesArme, only []string) (kept []himap.SourcesArme, partial bool) {
-	set := make(map[string]bool, len(only))
-	for _, k := range only {
-		set[k] = true
-	}
-	kept = make([]himap.SourcesArme, 0, len(only))
-	for _, w := range roster {
-		if set[fmt.Sprintf("%08x", w.Arme)] {
-			kept = append(kept, w)
-		}
-	}
-	return kept, len(kept) < len(roster)
 }
 
 // rigOutcome is one weapon's result from the parallel build pool: either a written rig

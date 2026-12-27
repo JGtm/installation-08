@@ -103,9 +103,8 @@ func TestWeaponModelKeyOf(t *testing.T) {
 }
 
 // TestWeaponModelRoute_PrioritizesMissingKey — a GET for a weapon model the library has not
-// built yet moves that key to the front of the weapons jobs' dispatch order (Runner.
-// Prioritize), on JobWeapons (the ranked setup build) and JobWeaponsFull (the rest of the
-// catalog) alike, read back here through PriorityFromContext at each job's own start.
+// built yet moves that key to the front of the weapons job's dispatch order (Runner.
+// Prioritize), read back here through PriorityFromContext at the job's own start.
 func TestWeaponModelRoute_PrioritizesMissingKey(t *testing.T) {
 	root, err := store.New(t.TempDir())
 	if err != nil {
@@ -132,17 +131,14 @@ func TestWeaponModelRoute_PrioritizesMissingKey(t *testing.T) {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
 	jobs.Enqueue(meshjobs.JobWeapons)
-	jobs.Enqueue(meshjobs.JobWeaponsFull)
 	deadline := time.Now().Add(2 * time.Second)
-	for func() bool { mu.Lock(); defer mu.Unlock(); return len(seenPriority) != 2 }() && time.Now().Before(deadline) {
+	for func() bool { mu.Lock(); defer mu.Unlock(); return len(seenPriority) != 1 }() && time.Now().Before(deadline) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, module := range []string{meshjobs.JobWeapons, meshjobs.JobWeaponsFull} {
-		if p := seenPriority[module]; len(p) != 1 || p[0] != "2b1824d5" {
-			t.Fatalf("priority seen by %s = %v, want [2b1824d5]", module, p)
-		}
+	if p := seenPriority[meshjobs.JobWeapons]; len(p) != 1 || p[0] != "2b1824d5" {
+		t.Fatalf("priority seen by the weapons job = %v, want [2b1824d5]", p)
 	}
 }
 
