@@ -39,7 +39,7 @@ import (
 // pairs as having no weapon model.
 // 3: the surface-color glow (shader c1505561, the Inferno Bandit's lava 42b09267) exports its light
 // (himap formesEmissives); revision 2 baked it with no emission.
-// 4: a painted hard surface's images lie beside the GLBs (weapons library 177).
+// 4: a painted hard surface's images lie beside the GLBs (weapons library 180).
 const WeaponModelRevision = 4
 
 // generatorWeaponModelGLB names the chain that produced a weapon model GLB, in its extras.
