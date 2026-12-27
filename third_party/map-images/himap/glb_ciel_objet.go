@@ -44,10 +44,8 @@
 package himap
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
-	"image/png"
 	"math"
 	"slices"
 )
@@ -160,15 +158,11 @@ func ajouteTextureCiel(doc *gltfDoc, bin *tamponGLB, t *TextureCiel) map[string]
 			"levels": t.Niveaux, "format": "rgb9e5", "max": t.Max,
 		}
 	}
-	if t.Image == nil {
-		return nil
-	}
-	var b bytes.Buffer
-	if err := png.Encode(&b, t.Image); err != nil {
+	if t.Image == nil || t.Image.Rect.Empty() {
 		return nil
 	}
 	return map[string]any{
-		"texture": ajouteImage(doc, bin, b.Bytes(), mimePNG),
+		"texture": doc.ajoutePNG(doc.encodeurPNG(), t.Image),
 		"width":   t.Largeur, "height": t.Hauteur, "srgb": t.SRGB,
 	}
 }

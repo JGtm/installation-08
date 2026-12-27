@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"testing"
 	"time"
 )
@@ -120,6 +122,47 @@ func TestImagesDiffereesErreur(t *testing.T) {
 	doc.ajouteImageDifferee(func() ([]byte, error) { return nil, boom }, mimePNG)
 	if err := doc.ecritImagesDifferees(bin); !errors.Is(err, boom) {
 		t.Fatalf("error %v, want the encode error", err)
+	}
+}
+
+// TestImagesRecodees (LOCAL-CHANGE (infinite-theater-3d)): a picture that the next pass encodes again is
+// written uncompressed with the same pixels; one that stays PNG is compressed as ever.
+func TestImagesRecodees(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64)) // a flat color packs to almost nothing
+	for i := range img.Pix {
+		img.Pix[i] = 200
+	}
+	var packed bytes.Buffer
+	if err := png.Encode(&packed, img); err != nil {
+		t.Fatal(err)
+	}
+	for _, recodees := range []bool{false, true} {
+		doc, bin := &gltfDoc{recodees: recodees}, &tamponGLB{}
+		doc.ajoutePNG(doc.encodeurPNG(), img)
+		doc.ajoutePNG(&png.Encoder{}, img)
+		if err := doc.ecritImagesDifferees(bin); err != nil {
+			t.Fatal(err)
+		}
+		data := func(k int) []byte {
+			v := doc.BufferViews[doc.Images[k].BufferView]
+			return bin.aLecture(v.ByteOffset, v.ByteLength)
+		}
+		if !bytes.Equal(data(1), packed.Bytes()) {
+			t.Errorf("encoded again %t: a kept picture is not the PNG it was", recodees)
+		}
+		if temp := data(0); recodees != (len(temp) > len(img.Pix)) || !recodees && !bytes.Equal(temp, packed.Bytes()) {
+			t.Errorf("encoded again %t: the picture takes %d bytes, compressed %d", recodees, len(temp), packed.Len())
+		}
+		got, err := png.Decode(bytes.NewReader(data(0)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if px, ok := got.(*image.NRGBA); !ok || !bytes.Equal(px.Pix, img.Pix) {
+			t.Errorf("encoded again %t: other pixels", recodees)
+		}
+	}
+	if i := (&gltfDoc{}).ajoutePNG(&png.Encoder{}, image.NewNRGBA(image.Rectangle{})); i != pasDeTexture {
+		t.Errorf("a picture without a pixel got texture %d", i)
 	}
 }
 

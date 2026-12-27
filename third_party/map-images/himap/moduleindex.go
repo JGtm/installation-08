@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
@@ -38,17 +39,33 @@ type refEntree struct {
 //
 // Un module illisible est une ERREUR, jamais un silence : un index partiel rendrait une
 // carte trouee sans que rien ne le dise.
+//
+// LOCAL-CHANGE (infinite-theater-3d): the modules are opened and their entries read side by side; the
+// index is filled in their order, so the first one still wins.
 func NewModuleIndex(chemins ...string) (*ModuleIndex, error) {
-	idx := &ModuleIndex{parID: map[uint32]refEntree{}}
-	for _, p := range chemins {
-		m, err := himodule.Open(p)
-		if err != nil {
+	modules := make([]*himodule.Module, len(chemins))
+	fichiers := make([][]himodule.File, len(chemins))
+	erreurs := make([]error, len(chemins))
+	enParallele(len(chemins), func(i int) {
+		if modules[i], erreurs[i] = himodule.Open(chemins[i]); erreurs[i] == nil {
+			fichiers[i] = modules[i].Files("")
+		}
+	})
+	total := 0
+	for i, p := range chemins {
+		if err := erreurs[i]; err != nil {
+			for _, m := range modules {
+				if m != nil {
+					_ = m.Close()
+				}
+			}
 			return nil, fmt.Errorf("himap: open %s: %w", p, err)
 		}
-		i := len(idx.modules)
-		idx.modules = append(idx.modules, m)
-		idx.chemins = append(idx.chemins, p)
-		for _, f := range m.Files("") {
+		total += len(fichiers[i])
+	}
+	idx := &ModuleIndex{modules: modules, chemins: slices.Clone(chemins), parID: make(map[uint32]refEntree, total)}
+	for i := range chemins {
+		for _, f := range fichiers[i] {
 			// Premier arrive, premier servi : le module de la carte est passe en tete, il
 			// doit primer sur un homonyme global.
 			if _, deja := idx.parID[f.GlobalID]; !deja {

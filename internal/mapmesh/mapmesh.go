@@ -672,6 +672,7 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 	sky := skyOf(ctx, gameRoot, t, m)
 	m.AtmosphereForge = t.AtmosphereForge
 	m.ReflexionsForge = t.ForgeReflections
+	m.ImagesRecodees = t.Textures == texcompress.FormatKTX2 // writeGLB's texture pass
 	// The summary is read before writing: the texture pass that follows the writer must not keep
 	// the collected mesh (and its decoded textures) alive.
 	s := Summary{

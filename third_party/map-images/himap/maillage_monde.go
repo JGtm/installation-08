@@ -50,6 +50,10 @@ type MaillageMonde struct {
 	textureCaps TextureCaps
 	// passeBC (LOCAL-CHANGE (infinite-theater-3d, onyx)): OptionsCuisson.PasseBC.
 	passeBC bool
+	// ImagesRecodees (LOCAL-CHANGE (infinite-theater-3d)) : the GLB's pictures are decoded and encoded
+	// again by the caller's next pass, so the writer leaves their PNG uncompressed; the ones that stay PNG
+	// in the finished file (reflections, gobos, light cones, the color table) are compressed all the same.
+	ImagesRecodees bool
 	// surfaceCote (LOCAL-CHANGE (infinite-theater-3d)): la cote de lecture des surfaces dures
 	// (armes, rig). Zero = coteSurface (256, comme avant). Pose par Arsenal.SurfaceCote avant
 	// la collecte de l'arme ou du rig.

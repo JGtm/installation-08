@@ -69,6 +69,8 @@ type gltfDoc struct {
 	// pending order; each bufferView is a placeholder (offset 0, length 0) until ecritImagesDifferees
 	// appends its bytes to the binary buffer and fills it in.
 	imagesDifferees []imageDiffere
+	// recodees (LOCAL-CHANGE (infinite-theater-3d)): MaillageMonde.ImagesRecodees.
+	recodees bool
 }
 
 // imageDiffere (LOCAL-CHANGE (infinite-theater-3d, onyx)): a pending image whose encoding runs in
@@ -223,6 +225,7 @@ func documentGLB(m *MaillageMonde, generateur string, extras map[string]any) (*g
 	doc := &gltfDoc{
 		Asset: gltfAsset{Version: "2.0", Generator: generateur, Extras: extras},
 	}
+	doc.recodees = m.ImagesRecodees // LOCAL-CHANGE (infinite-theater-3d)
 	groupes := []struct {
 		nom string
 		g   *GroupeMaillage
