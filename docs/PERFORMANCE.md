@@ -1,5 +1,8 @@
 # Performance
 
+> **[Current performance tracker](PERFORMANCE-TRACKER.md)** · Start here for results by PC and the run template.
+> Add each new measurement to the tracker. Keep the supporting experiment notes in this history.
+
 > Snapshot from 2026-12-04. Kept as a record: it is not current guidance. At least five more
 > performance commits have landed since (pickup hulls, pad glow, HUD/marker caching, bodyfx
 > indexing), not reflected in section 1 or the change log.
@@ -8,8 +11,7 @@ The record of every performance measurement on onyx: where the app stands now, h
 what was tried, and what is left. Jordan, 2026-12-04: "do you have an overall performance tracking
 document? because we obviously need one at this point."
 
-Owner: fable-fps. cache-master adds its own rows. Rule (also in TODO.md): a performance
-measurement is not done until its row is here.
+Original owners of the December 4 record were fable-fps and cache-master.
 
 How to read a row: every number names its build, its source (a TODO commit, a load report id, a
 profile file, a script) and is CONFIRMED (measured, source named) or INFERRED (reasoned, with what

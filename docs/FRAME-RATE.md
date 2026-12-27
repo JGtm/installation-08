@@ -1,5 +1,7 @@
 # Frame rate: where Hindsight stands, what was tried, what is next
 
+> [Performance tracker](PERFORMANCE-TRACKER.md) · Current results by PC, measurement definitions and a template for new runs.
+
 One document for anyone picking up the frame-rate work (a session, a reviewer). Written 2026-12-19 by
 hindsight-opus from the measurement record in [PERFORMANCE.md](PERFORMANCE.md) (sections 1 to 19) and the
 retained-draw work in [RETAINED-RENDERER.md](RETAINED-RENDERER.md); revised the same day after a review with Codex
