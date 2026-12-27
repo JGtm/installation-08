@@ -47,7 +47,7 @@ import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
 import { AFTER_AO_LAYER } from './afterAoLayer3d'
 import { BODY_CENTER } from './body3d'
 import { maskMergeOf, type MaskMerge } from './bodyShadow3d'
-import { disposeVariants, kindVariant } from './kindVariant3d'
+import { disposeVariants, eachVariant, kindVariant } from './kindVariant3d'
 import { drawStamp } from './matrixWalk3d'
 import type { BodyFxState } from './bodyShell3d'
 import { LINE_FRAGMENT, MASK_TILE, QUAD_VERTEX, SUBJECT_FRAGMENT, SUBJECT_VERTEX, TILE_FRAGMENT } from './outlineShaders3d'
@@ -349,14 +349,31 @@ export class Outline3d {
    * shadow mesh: skinned), and the distant players' stick figure (instanced). The mask's draws in
    * the warm-up linked them on the main thread, one of them behind the GPU's whole compile queue
    * (Recharge, 2026-12-02: the stick figure's instanced program, 10.9 s). The roots must be visible.
+   *
+   * `compile` walks a whole tree. A piece the mask leaves alone (one its merge draws, a hidden one, one
+   * without an outline) still wears its own material there, and got another program of it, for a scene
+   * without lights, that nothing ever drew (18 of Live Fire's 144 large programs, 2026-12-26). It wears
+   * none while the masks compile.
    */
   compileMasks(roots: readonly THREE.Object3D[], compile: (root: THREE.Object3D) => Promise<unknown>): Promise<unknown> {
     const m = this.materials[0] ?? (this.materials[0] = subjectMaterial())
     const all: Promise<unknown>[] = []
+    const bare: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = []
     try {
       for (const root of roots) this.wear(root, m)
+      if (window.__it3dPerfToggles?.compileDrawnOnly === true) {
+        const masks = new Set<unknown>()
+        eachVariant(m, (x) => masks.add(x))
+        // Meshes alone, as `dress`: a sprite or a point cloud draws in the mask as it is.
+        for (const root of roots) root.traverse((o) => {
+          if (!(o instanceof THREE.Mesh) || !o.material || masks.has(o.material)) return
+          bare.push({ mesh: o, material: o.material })
+          ;(o as { material: THREE.Material | null }).material = null
+        })
+      }
       for (const root of roots) all.push(compile(root))
     } finally {
+      for (const b of bare) b.mesh.material = b.material
       this.undress()
     }
     let figure = this.figures[0]

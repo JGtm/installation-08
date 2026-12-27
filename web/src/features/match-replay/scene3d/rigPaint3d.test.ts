@@ -666,6 +666,28 @@ describe('RigPaint3d', () => {
     } finally { clearLateCompiler(compiler) }
   })
 
+  it("links every player's held copy see-through at load, also when the followed player's paint came first", async () => {
+    const { root, material } = armRig()
+    const coats = [coatFor(material), coatFor(material)]
+    const linked = new Set<THREE.Material>()
+    const compiler = (object: THREE.Object3D) => {
+      object.traverse((o) => { if (o instanceof THREE.Mesh && (o.material as THREE.Material).transparent) linked.add(o.material as THREE.Material) })
+      return Promise.resolve()
+    }
+    setLateCompiler(compiler)
+    try {
+      const paint = new RigPaint3d({ xuid: () => '1', armory: () => armoryFor({} as Dress).armory, preparation: preparationFor(coats[0]), weaponKeyFor: () => null, cloakable: () => true } as unknown as ConstructorParameters<typeof RigPaint3d>[0])
+      paint.refresh('rig1', root)
+      await tick()
+      expect(linked.size).toBe(1)
+      await paint.holdPrograms('rig1', root, coats.map((coat) => ({ coat, pieces: [] })))
+      const held = paint.heldCopies('rig1')
+      expect(held).toHaveLength(2)
+      expect(held.filter((m) => !linked.has(m))).toEqual([])
+      expect(held.every((m) => !m.transparent)).toBe(true)
+    } finally { clearLateCompiler(compiler) }
+  })
+
   it('paints a part the camo holds see-through in its own blend state, so the copy drops the camo with it', async () => {
     // Jordan, Solitude de4e1bc4 2026-12-04: a player's BR stayed see-through after his camo, every life.
     const { root, material } = armRig()
