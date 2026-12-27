@@ -4,9 +4,12 @@ package himap
 // LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 )
 
@@ -123,9 +126,10 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 		}
 		lit := LitBitmap
 		// LOCAL-CHANGE (infinite-theater-3d, onyx): a KTX2 map build keeps the game's blocks of its
-		// layer color and normal maps (blocs_bc.go); the writer decides per use.
-		if m.passeBC && (role == "couche" || role == "normale" || role == "controle" || role == "controle uv2" || role == "detail" ||
-			role == "couche de palette" || role == "normale de palette") {
+		// layer color and normal maps (blocs_bc.go); the writer decides per use. Every bitmap is read
+		// with them: one that a layer and another role share would lose them, or not, with the order
+		// the two ask in.
+		if m.passeBC {
 			lit = LitBitmapBC
 		}
 		t, err := lit(idx, id, cote)
@@ -136,7 +140,7 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 		}
 		table[id] = t
 	}
-	for _, mat := range m.Materiaux {
+	for _, mat := range m.materiauxTries() {
 		if z := mat.Zones; z != nil && m.stylesForge != nil {
 			// LOCAL-CHANGE (infinite-theater-3d): what a Forge style may light on the material.
 			for _, id := range []uint32{z.params.asg, z.params.masque0, z.params.masque1} {
@@ -275,7 +279,11 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 	// LOCAL-CHANGE (infinite-theater-3d): the layered materials in their palette's style draw their
 	// zones as the material's own layers (PosesVariante.zonesPalette): their masks and swatches.
 	if m.Poses != nil {
-		for _, zs := range m.Poses.zonesPalette {
+		cles := slices.SortedFunc(maps.Keys(m.Poses.zonesPalette), func(a, b cleZonesPalette) int {
+			return cmp.Or(cmp.Compare(a.source, b.source), cmp.Compare(a.style, b.style))
+		})
+		for _, cle := range cles {
+			zs := m.Poses.zonesPalette[cle]
 			for _, id := range []uint32{zs.params.asg, zs.params.masque0, zs.params.masque1} {
 				charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, id, caps.MasqueMacro, "masque de style")
 			}
@@ -305,7 +313,7 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 			charge(m.TexturesCouches, &m.TexturesCouchesIllisibles, k.Normale, caps.Echantillon, "style forge normale")
 		}
 	}
-	for _, mat := range m.Materiaux {
+	for _, mat := range m.materiauxTries() {
 		if mat.Zones != nil {
 			for _, zn := range mat.Zones.zones {
 				echantillons(zn.k)
@@ -313,7 +321,8 @@ func (m *MaillageMonde) resoutTextures(ctx context.Context, idx *ModuleIndex) {
 			echantillons(mat.Zones.salete)
 		}
 	}
-	for _, s := range m.stylesForge {
+	for _, id := range slices.Sorted(maps.Keys(m.stylesForge)) {
+		s := m.stylesForge[id]
 		for _, k := range append(s.Zones[:], s.Salete) {
 			echantillons(k)
 		}
