@@ -414,6 +414,41 @@ describe('GameShotEffects', () => {
     }
   })
 
+  it('draws an arc from what its bolt left to what it hit, with a particle system at each end', async () => {
+    const beam = { kind: 'beam', name: 'f6057435', shader: 'b3afcad4', blend: 9, maxLifetime: 0.115, camera: 0, event: 0, delay: [0, 0], duration: [0.115, 0.115], location: '54b94882', secondaryLocation: 'ee77d118', beam: { ints: {}, floats: {}, properties: {}, functions: [], colors: [], textures: {} } }
+    const arc = { effect: 'b76936d8', cameraRange: [0, 0], deathDelay: 0.1, systems: [system('near', '54b94882', 0.115, 0.1), system('far', 'ee77d118', 0.115, 0.1)], generators: [beam] }
+    const chain = { projectile: '232cea71', effect: 'b76936d8', range: 3.5, from: [{ projectile: '96555d72', damages: ['7ff0849c'] }] }
+    const table = INDEX.shot_effects as unknown as { chains?: unknown }
+    EFFECTS.b76936d8 = arc as unknown as ShotEffect
+    table.chains = { '1ae38096': chain, '00000001': { ...chain, effect: 'ffffffff' }, '00000002': { effect: 'b76936d8' } }
+    const ends: THREE.Vector3[][] = []
+    const play = vi.spyOn(Beams.prototype, 'play').mockImplementation((_k, _g, _f, anchor, goal) => {
+      ends.push([new THREE.Vector3().setFromMatrixPosition(anchor), new THREE.Vector3().setFromMatrixPosition(goal)]); return true
+    })
+    try {
+      const s = await setup()
+      // An entry whose effect was not read, or of another shape, is left out.
+      expect(Object.keys(s.fx.chains() ?? {})).toEqual(['1ae38096'])
+      expect(s.fx.chainSeconds('b76936d8')).toBeGreaterThan(0.2)
+      await s.fx.prepareChains(['1ae38096', '7ff0849c'])
+      s.fx.begin()
+      expect(s.fx.drawChainArc('b76936d8', new THREE.Vector3(1, 2, 3), new THREE.Vector3(4, 2, 3), 0.05, 7)).toBe(true)
+      s.fx.end()
+      expect(play).toHaveBeenCalledTimes(1)
+      expect(ends[0].map((v) => v.toArray())).toEqual([[1, 2, 3], [4, 2, 3]])
+      expect([s.position('near').x, s.position('far').x]).toEqual([1, 4])
+      // Over: nothing more is played. An effect the library lacks: false.
+      expect(s.fx.drawChainArc('b76936d8', new THREE.Vector3(), new THREE.Vector3(1, 0, 0), 5, 7)).toBe(true)
+      expect(s.fx.drawChainArc('ffffffff', new THREE.Vector3(), new THREE.Vector3(1, 0, 0), 0, 7)).toBe(false)
+      expect(play).toHaveBeenCalledTimes(1)
+      s.fx.dispose()
+    } finally {
+      play.mockRestore()
+      delete EFFECTS.b76936d8
+      delete table.chains
+    }
+  })
+
   it('plays the firing effect at every marker instance of the drawn weapon, the flight at the projectile', async () => {
     const s = await setup()
     expect(s.at(0.1)).toBe(true)

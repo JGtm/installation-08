@@ -45,6 +45,9 @@
  * puff, for the same reason (no invented direction). The film does not say what a bullet hit:
  * the impact point is the scenery's own, never a player.
  *
+ * The bolts a shot sends on from what it hit (the Shock Rifle's arcs) are drawn where the film's
+ * damages say they landed (`chainArcs3d`, `drawChainArcs`).
+ *
  * The entire shot line (from muzzle to wall, held for the 2D's persistence) is an analysis aid
  * (`aids3d.shotLines`), off by default: the game does not show it.
  */
@@ -59,7 +62,8 @@ import { zoomAt } from '../model/scopeLogic'
 import { InstancePool, SegmentPool, firstFrom } from './actionKit'
 import { drawRecorder, ledgerId } from './drawRecorder3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
-import { EYE_HEIGHT, MUZZLE_HEIGHT } from './body3d'
+import { BODY_CENTER, BODY_RADIUS, EYE_HEIGHT, MUZZLE_HEIGHT } from './body3d'
+import { damageKey, filmArcs, shotStart, type FilmArc } from './chainArcs3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import { petalGeometry } from './flash3d'
 import { heldWeaponAt } from './heldWeapon3d'
@@ -329,6 +333,10 @@ export class Shots3dLayer implements ActionLayer3d {
   private slotXuid: Map<number, string | null> | null = null
   /** The game look's pulls by shot record (`burstOf`), built once per shot list. */
   private bursts: Map<ShotFxEntry, BurstShots> | null = null
+  /** The film's arcs (`filmArcs`), for the damage list they were read from. */
+  private chainArcs: { damages: ActionContext['doc']['damages']; count: number; list: FilmArc[] } | null = null
+  /** Where each arc without a player to leave starts (`shotStart`), traced once. */
+  private readonly chainStarts = new Map<FilmArc, THREE.Vector3 | null>()
   private fps = 1
   private readonly a = new THREE.Vector3()
   private readonly b = new THREE.Vector3()
@@ -421,8 +429,75 @@ export class Shots3dLayer implements ActionLayer3d {
         this.draw(path, (frame - e.time) / fps, tint, core, { e, fam: e.fam, hold, view: fp })
         if (drawRecorder.on && e.index !== undefined && drawRecorder.adds > before) drawRecorder.mark(ledgerId.shot(e.index), `shots3d/${flightForm(e.fam)}`)
       }
+      this.drawChainArcs(frame, fps)
     }
     for (const pool of this.pools) pool.end()
+  }
+
+  /**
+   * drawChainArcs draws each bolt that landed on a player within its effect's life before `frame`,
+   * from what it left to him (`chainArcs3d`), both ends following their players; one with nothing to
+   * start from is not drawn.
+   */
+  private drawChainArcs(frame: number, fps: number): void {
+    const game = this.gameEffects()
+    const chains = game.chains()
+    if (!chains) return
+    const damages = this.ctx.doc.damages
+    if (!this.chainArcs || this.chainArcs.damages !== damages || this.chainArcs.count !== damages.length) {
+      this.chainArcs = { damages, count: damages.length, list: filmArcs(damages, chains, (slot, f) => this.bodyMark(slot, f, f), fps, BODY_RADIUS) }
+      this.chainStarts.clear()
+    }
+    const list = this.chainArcs.list
+    if (list.length === 0) return
+    const longest = Math.max(...Object.values(chains).map((c) => game.chainSeconds(c.effect)))
+    for (let i = firstFrom(list, (x) => x.t, frame - longest * fps); i < list.length && list[i].t <= frame; i++) {
+      const arc = list[i]
+      const to = this.bodyMark(arc.victim, frame, arc.t)
+      if (!to) continue
+      const from = arc.from !== null ? this.bodyMark(arc.from, frame, arc.t) : this.chainStart(arc, fps)
+      if (from) game.drawChainArc(arc.chain.effect, from, to, (frame - arc.t) / fps, arc.seed)
+    }
+  }
+
+  /** chainStart: where the author's shot landed near the arc's victim, null when none did (`shotStart`). */
+  private chainStart(arc: FilmArc, fps: number): THREE.Vector3 | null {
+    const known = this.chainStarts.get(arc)
+    if (known !== undefined) return known
+    const victim = this.bodyMark(arc.victim, arc.t, arc.t)
+    const game = this.gameEffects()
+    const at = victim && shotStart(
+      arc,
+      this.sorted,
+      (e, projectiles) => {
+        const w = game.shotOf(this.modelKeyOf(this.weaponOf(e)))
+        return !!w && (projectiles.includes(w.projectile) || (w.barrels ?? []).some((b) => projectiles.includes(b.projectile)))
+      },
+      (e) => {
+        const path = this.pathOf(e, false)
+        return path?.hit ? path.to : null
+      },
+      victim,
+      fps,
+      BODY_RADIUS,
+    )
+    const start = at ? new THREE.Vector3(at.x, at.y, at.z) : null
+    this.chainStarts.set(arc, start)
+    return start
+  }
+
+  /**
+   * bodyMark: the Spartan's fx_root of slot `slot` at `frame`, else where he last stood by `held`
+   * (killed by the arc): the marker's height over his feet from the weapon library
+   * (`TranslocatorShot.ownerMarkerOffset`), its 1.35 cm off his axis left out; the body's center
+   * without one.
+   */
+  private bodyMark(slot: number, frame: number, held: number): THREE.Vector3 | null {
+    let s = this.ctx.slotState(slot, frame)
+    for (let f = held; !s && f >= held - 2; f--) s = this.ctx.slotState(slot, f)
+    if (!s) return null
+    const [x, , z] = toThree(s.x, s.y, 0)
+    return new THREE.Vector3(x, s.z - this.ctx.originAboveFloor + (this.gameEffects().translocator()?.ownerMarkerOffset?.[1] ?? BODY_CENTER), z)
   }
 
   /**
@@ -915,6 +990,9 @@ export class Shots3dLayer implements ActionLayer3d {
       if (!into) continue
       if (key) into.add(key)
     }
+    const dealt = new Set<string>()
+    for (const d of this.ctx.doc.damages) if (d.src != null) dealt.add(damageKey(d.src))
+    if (dealt.size > 0) await this.gameEffects().prepareChains(dealt)
     if (fired.size === 0) return
     const game = this.gameEffects()
     const t = await game.readTable()
