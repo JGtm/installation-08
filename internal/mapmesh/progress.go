@@ -5,9 +5,9 @@
 // (meshjobs.ProgressFromContext); a build that runs out of band (the standalone CLI) gets
 // nil and reports nothing.
 //
-// The stage fractions are bounds, set from measured build times (KTX2 builds spend most of
-// their time in geometry and in the texture compression that follows the writer, PNG builds
-// in geometry alone): the bar jumps to a stage's lower bound when the stage starts, and the
+// The stage fractions are bounds, set from measured build times (KTX2 builds spend half of
+// their time in the texture compression that follows the writer, PNG builds most of it in
+// geometry): the bar jumps to a stage's lower bound when the stage starts, and the
 // texture stage fills its span as images are compressed (texcompress counts them). The
 // runner sets the fraction to 1 only when the file is written and the build succeeded, so
 // the reported fraction here never reaches 1 on its own and never goes backwards (the
@@ -26,22 +26,20 @@ import (
 
 // The stage bounds. geometry starts at 0; each name is the fraction reported when that
 // stage starts, and the stage fills the span up to the next one (textures up to its upper
-// bound, through the compressed-image count). Measured on the smallest installed Forge
-// canvas (a Blank-canvas map, 730 triangles, 5 textures: geometry 271 ms, lighting 1 ms,
-// GLB write ~300 ms, KTX2 compression 734 ms of a 1.3 s build) — on small maps the KTX2
-// pass is most of the build and geometry a fifth of it; larger maps spend more in geometry
-// than this sample, so the KTX2 writing span is left wide enough for that.
+// bound, through the compressed-image count). Measured on Aquarius at Standard, on 12 threads
+// (2026-12-26, 8.8 s): geometry 1.6 s, lighting beside it, GLB write 1.5 s, KTX2 compression
+// 4.8 s, geometry compression 0.9 s.
 const (
-	ktx2Lighting    = 0.20 // geometry is done, lighting starts (KTX2 build)
-	ktx2Writing     = 0.22 // the GLB (PNG/JPEG) is written, the KTX2 pass starts at ktx2Textures
-	ktx2Textures    = 0.30
-	ktx2TexturesEnd = 0.96 // all images compressed; the runner sets 1 on success
+	ktx2Lighting    = 0.18 // geometry is done, lighting starts (KTX2 build)
+	ktx2Writing     = 0.19 // the GLB (PNG/JPEG) is written, the KTX2 pass starts at ktx2Textures
+	ktx2Textures    = 0.36
+	ktx2TexturesEnd = 0.90 // all images compressed; the runner sets 1 on success
 
 	pngLighting = 0.45
 	pngWriting  = 0.48 // the file is being written; the runner sets 1 on success
 
 	// The geometry pass (geocompress) follows the writer and the KTX2 pass: about a second for
-	// Streets' 600 MB of geometry, a sliver of either build.
+	// 600 MB of geometry, a tenth of a KTX2 build.
 	ktx2Compress = ktx2TexturesEnd
 	pngCompress  = 0.9
 )
