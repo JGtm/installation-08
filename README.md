@@ -80,9 +80,9 @@ anywhere.
    files, once per texture quality. This takes a few minutes per map (longer at High); after
    that it opens right away.
 
-On the very first start the app also prepares, in the background, the things every match
-shares: weapons, armor, first-person arms, coatings and the announcer. The home screen's
-**Getting ready** panel shows their progress. You can sign in and fetch matches meanwhile.
+The very first start prepares what every match shares: weapons, armor, first-person arms,
+coatings and the announcer. The **Getting ready** screen names each step and the time left. It
+takes a minute or two.
 
 Your matches and builds live in `%LOCALAPPDATA%\infinite-theater-3d\data`.
 
