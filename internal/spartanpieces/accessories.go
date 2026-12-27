@@ -10,6 +10,7 @@ import (
 	"log/slog"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
@@ -46,7 +47,7 @@ func (b *library) writeAttachments(ctx context.Context, a *himap.Arsenal, r *him
 	}
 	total := len(entries)
 	outcomes := make([]attachmentOutcome, total)
-	err := parallel.Run(ctx, parallel.Sequence(total), parallel.WorkersFor(ctx), counted(ctx, "Attachments", total), func(_ context.Context, i int) error {
+	err := parallel.Run(ctx, parallel.Sequence(total), parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Attachments", total), func(_ context.Context, i int) error {
 		en := entries[i]
 		outcomes[i].attachment, outcomes[i].err = b.writeAttachment(a, en.tag, en.rank, en.e, en.key)
 		return nil

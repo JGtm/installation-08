@@ -215,6 +215,24 @@ func WithProgressRange(ctx context.Context, from, to float64) context.Context {
 	return context.WithValue(ctx, progressKey{}, progressRange{rep, from, to})
 }
 
+// WithoutProgress returns ctx without its reporter: for the steps of a pool that is counted as a whole
+// (Counted), whose own reports would talk over the count.
+func WithoutProgress(ctx context.Context) context.Context {
+	return context.WithValue(ctx, progressKey{}, nil)
+}
+
+// Counted is a worker pool's progress callback that reports "what done / total" to ctx's reporter (nil
+// without one).
+func Counted(ctx context.Context, what string, total int) func(done int) {
+	rep := ProgressFromContext(ctx)
+	if rep == nil {
+		return nil
+	}
+	return func(done int) {
+		rep.Report(float64(done)/float64(total), fmt.Sprintf("%s %d / %d", what, done, total))
+	}
+}
+
 type progressRange struct {
 	rep      ProgressReporter
 	from, to float64

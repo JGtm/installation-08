@@ -143,7 +143,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	b.index.Markers = markersOf(r)
 	b.index.Themes = themesOf(ctx, a)
 	if coatings != nil {
-		if b.index.Coatings, err = coatings.Finish(ctx, a, dir); err != nil {
+		if b.index.Coatings, err = coatings.Finish(meshjobs.WithProgressRange(ctx, progressAttachments, 1), a, dir); err != nil {
 			return b.result(), err
 		}
 		b.bytes += b.index.Coatings.Bytes
@@ -193,7 +193,7 @@ func (b *library) writePieces(ctx context.Context, r *himap.Armurerie, announce 
 	outcomes := make([]pieceOutcome, total)
 	keyOf := func(i int) string { return PieceKey(Identifier(pieces[i].Region), Identifier(pieces[i].Permutation)) }
 	order := parallel.PriorityOrder(total, keyOf, meshjobs.PriorityFromContext(ctx))
-	err := parallel.Run(ctx, order, parallel.WorkersFor(ctx), counted(ctx, "Pieces", total), func(_ context.Context, i int) error {
+	err := parallel.Run(ctx, order, parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Pieces", total), func(_ context.Context, i int) error {
 		key := keyOf(i)
 		announce("building piece " + key)
 		p, err := b.writePiece(r, pieces[i], key)
@@ -215,18 +215,6 @@ func (b *library) writePieces(ctx context.Context, r *himap.Armurerie, announce 
 		b.index.Pieces = append(b.index.Pieces, o.piece)
 	}
 	return nil
-}
-
-// counted is a pool's progress callback that reports "what done / total" to ctx's reporter (nil
-// without one).
-func counted(ctx context.Context, what string, total int) func(done int) {
-	rep := meshjobs.ProgressFromContext(ctx)
-	if rep == nil {
-		return nil
-	}
-	return func(done int) {
-		rep.Report(float64(done)/float64(total), fmt.Sprintf("%s %d / %d", what, done, total))
-	}
 }
 
 // writePiece writes the piece c and returns its index entry.

@@ -489,6 +489,25 @@ func TestWithProgressRange(t *testing.T) {
 	}
 }
 
+// TestCounted: a pool's count moves the bar over its range, and a step of that pool reports nothing.
+func TestCounted(t *testing.T) {
+	r, err := New(func(context.Context, string, string, string) (BuildResult, error) { return BuildResult{}, nil }, "", func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithProgressRange(context.WithValue(context.Background(), progressKey{}, &progressReporter{r: r, module: "moda"}), 0.5, 1)
+	Counted(ctx, "Pieces", 8)(4)
+	r.mu.Lock()
+	got := r.progress["moda"]
+	r.mu.Unlock()
+	if want := (progressInfo{0.75, "Pieces 4 / 8"}); got != want {
+		t.Fatalf("after 4 of 8: %+v, want %+v", got, want)
+	}
+	if Counted(WithoutProgress(ctx), "Coatings", 3) != nil {
+		t.Fatal("a step of a counted pool still reports")
+	}
+}
+
 // TestRunnerProgress — an active build reports through its context; the snapshot carries the
 // fraction and stage, the fraction reaches 1 only when the build is ready, and a failed build
 // never reads 1.
