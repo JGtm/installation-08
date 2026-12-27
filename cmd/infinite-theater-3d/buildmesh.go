@@ -46,7 +46,10 @@ func runBuildMesh(args []string) error {
 	announce := func(step mapmesh.Step) {
 		slog.InfoContext(ctx, "build step", "map", *mapKey, "step", step)
 	}
-	var summary mapmesh.Summary
+	var (
+		summary mapmesh.Summary
+		err     error
+	)
 	if *mvar != "" {
 		var names []string
 		if *name != "" {
