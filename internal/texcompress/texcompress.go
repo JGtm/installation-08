@@ -18,6 +18,7 @@ package texcompress
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -32,11 +33,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/basisu"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
 const (
@@ -663,8 +666,12 @@ func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, j
 			}
 		}()
 	}
+	order := parallel.Sequence(len(jobs))
+	if workers > 1 {
+		order = biggestFirst(r, binOff, views, jobs)
+	}
 feed:
-	for k := range jobs {
+	for _, k := range order {
 		select {
 		case next <- k:
 		case <-ctx.Done():
@@ -680,6 +687,21 @@ feed:
 		return nil, err
 	}
 	return results, nil
+}
+
+// biggestFirst is the order the jobs start in: an image that keeps a core busy for seconds must not be
+// the last one started, with every other worker waiting for it. One whose size cannot be read goes last.
+func biggestFirst(r io.ReaderAt, binOff int64, views []view, jobs []job) []int {
+	texels := make([]int, len(jobs))
+	for k, jb := range jobs {
+		v := views[jb.view]
+		if c, _, err := image.DecodeConfig(io.NewSectionReader(r, binOff+v.off, v.n)); err == nil {
+			texels[k] = c.Width * c.Height
+		}
+	}
+	order := parallel.Sequence(len(jobs))
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(texels[b], texels[a]) })
+	return order
 }
 
 // decodeAndEncode decodes the job's source image bytes (a PNG or JPEG, or the base level of a
