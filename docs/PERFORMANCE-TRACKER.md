@@ -1,6 +1,6 @@
 # Hindsight performance tracker
 
-Updated 2026-12-27. Reviewed through `e161f472d` on main. All dates below are in 2026. Tests used several builds.
+Updated 2026-12-27. Reviewed through `42c3f3fa1` on main. All dates below are in 2026. Tests used several builds.
 Check the executable before applying a result to an installation.
 
 **The goal is 120 real pictures per second at 1920×1080 with the same image quality.** That allows 8.33 ms between
@@ -10,7 +10,7 @@ pictures. We aim for 8.00 ms on the drawing thread. The browser graphics thread 
 |---|---|---|---|
 | [Desktop · RTX 4080](#desktop) | Unmeasured | Live Fire draw time **10.64 ms**, 2.64 ms over the draw target | Quiet, labels on, count presented frames and long gaps at 120 Hz |
 | [Second PC · RTX 3090](#second-pc) | Unmeasured | Same test **10.07 ms**, 2.07 ms over target | Repeat on the 3090 and record the display cap. Use it for paired draw timings at 59 Hz |
-| [Laptop · RTX 2060 mobile](#laptop) | Unmeasured on any build | GPU at **100% in 78 of 84 samples** during Aquarius on Standard | Time setup and first play on the updated build. Measure playback on AC power |
+| [Laptop · RTX 2060 mobile](#laptop) | Unmeasured on any build | Setup fell from **15:31 to 2:21** with background work. Earlier Aquarius run hit 100% GPU in 78 of 84 samples | Time the new all-in-setup build, first play and steady playback on AC power |
 
 [Record a run](#record-a-run) · [Frame-rate experiments](FRAME-RATE.md) · [Setup and load history](PERFORMANCE.md) · [Open work](TODO.md)
 
@@ -40,29 +40,39 @@ The uncapped RTX 5090 experiment has its own row.
 
 | Date · ID | Test | Result | Conditions and source |
 |---|---|---|---|
+| Dec 27 · S8 | Empty data folder, all libraries in setup | **75.0 s** to both setup completion and last library built | 12 threads, low priority, concurrent download. `42c3f3fa1`, [setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27) |
+| Dec 27 · S9 | Live Fire shader preparation experiment | **99 s** cold, **39 s** to precompile 339 programs then **60 s** to ready, **59 s** with usual cache | RTX 3090, Standard, 1080p setting, 1399×787 view. One sample each, app ready timer. `ahead-1` |
 | Dec 26 · S2 | First map and match layer, old → new build | Aquarius **31.4 → 11.6 s**. Solitude (Forge) **39.5 → 19.7 s** | Standard, 12 threads. One build per condition. `e161f472d`, [map build §21](PERFORMANCE.md#21-a-maps-build-at-its-first-open-aquarius-in-12-seconds-31-before-2026-12-26) |
-| Dec 26 · S1 | Empty data folder, old → new setup | **415 → 48.6 s** (−88%). Background work finished at 109 s on the new build | 12 CPU threads, low priority, other work active. `aab55ad97`, [setup §20](PERFORMANCE.md#20-the-first-start-15-minutes-to-under-one-2026-12-26) |
+| Dec 26 · S1 | Empty data folder, original → faster split setup | **415 → 48.6 s** (−88%). Background work finished at 109 s on the faster build | 12 CPU threads, low priority, other work active. `aab55ad97`, [setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27) |
 | Dec 26 · S3 | Whole-card memory, earlier → updated libraries | 6,811 → 6,421 MiB at open. 6,842 → 6,593 MiB after first person | One match on each build, High, 1080p setting, 1904×1021 viewport. `library-2` |
 | Dec 26 · S4 | Live Fire open, stored shaders | 54 s to ready | Single High run, `four-1` control M. Experimental compile variants excluded |
 | Dec 26 · S5 | Live Fire open by cache state | **123 s** empty shaders, **60 s** after app restart with shaders, **2 s** reopening in the same session | High, one observation per state on one test build. `fixes-1` |
 | Dec 26 · S6 | Reuse draw lists, off → on | Mean **10.64 → 10.07 ms** (−5.4%). Mean of lap p90s 14.00 → 13.13 ms | RTX 3090, faster in 4/4 laps. `74925b17b`, [frame rate §23](FRAME-RATE.md#23-what-draws-and-how-is-kept-from-one-picture-to-the-next-2026-12-26-morning) |
 | Dec 25 · S7 | HTML labels → labels in the picture | **94.8 → 108.9 drawn FPS** (+14.1) | RTX **5090**, quiet, uncapped, four laps each. `08f96d578`, [§21](FRAME-RATE.md#21-the-name-tags-drawn-in-the-picture-2026-12-25-night) |
 
-S1 measures how long setup blocks the user. The background time starts at the same origin. S2 is one part of opening
-a match. Its totals include overhead. The Aquarius map and layer went from 26.1 + 5.2 s to 8.8 + 2.7 s.
+**Setup changed in S8.** The app keeps the setup screen open 26.4 s longer than S1's faster build and
+finishes all library work 34 s earlier. No playback FPS was measured during either setup.
+
+**Precompilation experiment S9.** The 39 s preparation plus 60 s to ready equals the 99 s cold open before
+any restart overhead. If preparation runs during another task, measure the combined time to first play and
+any slowdown of that task. This experiment used one known match and a separate restart.
+
+S2 covers one part of opening a match. Its totals include overhead. The Aquarius map and layer went from 26.1 + 5.2 s to 8.8 + 2.7 s.
 Solitude went from 5.9 + 33.3 s to 3.9 + 15.5 s. The biggest remaining part on Solitude is the layer.
 
 ## Laptop
 
 Core i7-10750H, 6 cores / 12 threads, 32 GB RAM, RTX 2060 mobile 6 GB, 1920×1080 panel, driver 621.47.
-These results come from the original build. Charger state, power mode and actual canvas size are unknown.
+L5 used the faster split setup. L1–L4 used the original build with unknown power settings and canvas size.
+The laptop has no measured result for the newer setup that finishes every library before opening the app.
 
 | Date · ID | Test | Result | Conditions and source |
 |---|---|---|---|
+| Dec 27 · L5 | Empty data folder and browser profile, faster split setup | **141 s (2:21)** from first build to setup complete (−85% vs L4). Last background job finished at **317 s (5:17)** from first build | AC power, High performance, WebView2 159.0.4402.78. One setup, no match opened. [Setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27) |
 | Dec 26 · L1 | Aquarius, Standard, match on screen | **78/84** samples at 100% GPU, six at zero. Busy samples averaged 41.7 W at 960 MHz and ranged from 79.4 to 85.9 °C | `record-2`, 20:08:40 up to but excluding 20:15:20. No frame counter |
 | Dec 26 · L2 | Same interval, dedicated video memory | Busy samples averaged **3,185 MiB** for the app, **3,645 MiB** on the whole card | App still held 1,622 MiB at 20:40:04, about 25 min after leaving. One observation cannot establish a leak |
 | Dec 26 · L3 | First Aquarius open, Standard, empty shaders | **About 6 min** from initial map activity to apparent playback, including 59.5 s map + 14.4 s layer | Approximate from `record-2`. No precise ready event. Catalyst's map alone took 76 s (relayed) |
-| Dec 26 · L4 | First setup, empty data folder | **931 s (15:31)** to finish setup. Background work finished at 1,490 s (24:50) from start | [Setup §20](PERFORMANCE.md#20-the-first-start-15-minutes-to-under-one-2026-12-26). No run of the faster setup on this laptop in this sample |
+| Dec 26 · L4 | First setup, empty data folder | **931 s (15:31)** to finish setup. Background work finished at 1,490 s (24:50) from start | [Setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27). Compare with L5 |
 
 **Inferred.** GPU saturation may limit laptop playback. Check GPU time and presented frames together at fixed power
 and temperature. The graphics process used roughly 2,000 CPU-seconds during L3. Shader compilation could explain
