@@ -35,7 +35,7 @@ import { GLOBAL_TEXEL, HAS_TEXEL, LAYER_TEXEL, OFFSET_TEXEL } from './paintTable
 /** The per-vertex row attribute. */
 export const ROW_ATTRIBUTE = 'armorRow'
 /** The merged program's key (before the caller's grafts). */
-export const MERGED_PROGRAM_KEY = 'armure-revetement-fusion-v1'
+export const MERGED_PROGRAM_KEY = 'armure-revetement-fusion-v2'
 /** The `userData` flag of a merged material. */
 export const MERGED_FLAG = 'armorMerged'
 
@@ -98,10 +98,11 @@ export function mergedFragmentHead(): string | null {
   return cachedHead
 }
 
-/** three's tangent-space normal map (r170 `normal_fragment_maps`), sampled from the row's layer. */
+/** three's tangent-space normal map (r170 `normal_fragment_maps`), sampled from the row's layer and
+ *  read as the painted material reads it (`signedNormals3d.tangentNormal`, in the derived head). */
 const NORMAL_MAPS = /* glsl */ `
 #if defined( USE_NORMALMAP_TANGENTSPACE )
-	vec3 mapN = texture( uArmorNormals, vec3( vNormalMapUv, ARMOR_TEXEL(${LAYER_TEXEL}).w ) ).xyz * 2.0 - 1.0;
+	vec3 mapN = tangentNormal( texture( uArmorNormals, vec3( vNormalMapUv, ARMOR_TEXEL(${LAYER_TEXEL}).w ) ).xyz );
 	mapN.xy *= ARMOR_TEXEL(${OFFSET_TEXEL}).zw;
 	normal = normalize( tbn * mapN );
 #endif

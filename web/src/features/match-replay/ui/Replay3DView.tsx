@@ -52,7 +52,7 @@ import { hudLevelOf } from '../model/hudLevel'
 import type { ReplayLocale } from '../i18n/i18n'
 import { SCENE3D_TEXT } from '../i18n/scene3dText'
 import type { Action3dInputs, PageAction3dInputs } from '../scene3d/action3dInputs'
-import { ArmorLibrary } from '../scene3d/armorLibrary3d'
+import { ArmorLibrary, armorLibraryIO } from '../scene3d/armorLibrary3d'
 import { SpartanArmory } from '../scene3d/armory3d'
 import { COMPILE_WAIT_MAX_MS, waitWhileLinking } from '../scene3d/compileReady3d'
 import { mark, runWhenIdle, timed, timedSync } from '../scene3d/perf3d'
@@ -528,7 +528,7 @@ export const Replay3DView = memo(function Replay3DView({
     let library = cachedArmorLibrary(piecesPath)
     if (library) mark('cache-hit:armor-library')
     else {
-      library = new ArmorLibrary(piecesPath, undefined, () => storeArmorLibrary(piecesPath, library!))
+      library = new ArmorLibrary(piecesPath, armorLibraryIO(mapScene.textureLoader), () => storeArmorLibrary(piecesPath, library!))
       storeArmorLibrary(piecesPath, library)
     }
     sessionAssetCache.acquire(key)
@@ -544,7 +544,7 @@ export const Replay3DView = memo(function Replay3DView({
       libraryArme = cachedWeaponCoatLibrary(weaponsPath)
       if (libraryArme) mark('cache-hit:weapon-coat-library')
       else {
-        libraryArme = new ArmorLibrary(weaponsPath, undefined, () => storeWeaponCoatLibrary(weaponsPath, libraryArme!))
+        libraryArme = new ArmorLibrary(weaponsPath, armorLibraryIO(mapScene.textureLoader), () => storeWeaponCoatLibrary(weaponsPath, libraryArme!))
         storeWeaponCoatLibrary(weaponsPath, libraryArme)
       }
       sessionAssetCache.acquire(weaponKey)
