@@ -416,7 +416,7 @@ func (m *MaillageMonde) lisMateriaux(idxMat, idxGeo *ModuleIndex) {
 }
 
 // materiauxTries (LOCAL-CHANGE (infinite-theater-3d)) gives the materials read by GlobalID, in its
-// order: two materials that ask for one bitmap at two sizes then ask in the same order in every build.
+// order: every build asks for its bitmaps in the same one.
 func (m *MaillageMonde) materiauxTries() []Materiau {
 	out := make([]Materiau, 0, len(m.Materiaux))
 	for _, id := range slices.Sorted(maps.Keys(m.Materiaux)) {
