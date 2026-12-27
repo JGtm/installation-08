@@ -965,14 +965,31 @@ button.bc-update-link { background: none; border: 0; padding: 0; font: inherit; 
 /* The bottom padding clears the author's corner (LoadingCredit) when the steps run tall. */
 .bc-setup { min-height: 100vh; display: grid; place-items: center; padding: 2rem 2rem 4.5rem; overflow: auto; }
 .bc-setup > * { width: min(48rem, 100%); }
-/* Every row shares the list's columns (rows are display: contents), so the bars line up and the
-   status column fits its longest word; padding keeps the words clear of the plate's slant clip. */
-.bc-setup-steps { display: grid; grid-template-columns: 7rem minmax(0, 1fr) max-content; gap: .55rem 1rem; align-items: center; margin: 1.5rem 0; padding-right: 1.5rem; }
-.bc-setup-row { display: contents; }
-/* The standalone bar rule (.bc-progress, 560px) would overflow the row's middle column. */
+/* What setup is at, and the time to go, over its bar. */
+.bc-setup-now { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-top: 1.1rem; padding-right: 1.5rem;
+  font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.bc-setup-detail { color: var(--ink-dim); }
+.bc-setup-left { flex: none; color: var(--air); }
+/* The standalone bar rule (.bc-progress, 560px) would overflow the plate. */
 .bc-setup .bc-progress { width: 100%; }
-.bc-setup-row .bc-progress { margin-top: 0; }
-.bc-setup-row .bc-firstrun-error { grid-column: 1 / -1; }
+.bc-setup-now + .bc-progress { margin-top: .5rem; }
+/* The steps as one timeline: every row shares the list's columns (rows are display: contents), and
+   its bar stands at the step's own place in setup's time (SetupSteps sets left and width). The time
+   column's width is fixed, so nothing moves while a time counts; padding keeps it clear of the
+   plate's slant clip. */
+.bc-setup-steps { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 3.2rem; gap: .5rem 1rem; align-items: center; margin: 1.5rem 0; padding-right: 1.5rem;
+  font-size: 14px; }
+.bc-setup-row { display: contents; }
+.bc-setup-track { position: relative; height: 8px; background: linear-gradient(var(--studio-700), var(--studio-700)) center / 100% 1px no-repeat; }
+.bc-setup-span { position: absolute; top: 0; bottom: 0; min-width: 9px; }
+.bc-setup-row .bc-progress { margin-top: 0; clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
+.bc-setup-time { text-align: right; font-variant-numeric: tabular-nums; }
+.bc-setup-row.is-done > span { color: var(--ink-dim); }
+.bc-setup-row.is-done .bc-progress-fill { opacity: .6; }
+.bc-setup-row.is-pending > span { color: var(--ink-faint); }
+.bc-setup-row.is-running > .bc-setup-time { color: var(--air); }
+.bc-setup-row.is-failed > .bc-setup-time { color: var(--loss); }
+.bc-setup-row .bc-firstrun-error { grid-column: 1 / -1; margin-top: 0; }
 .bc-setup-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
 /* The author's corner on the loading screens (LoadingCredit): the bottom left corner (36px in,
  * 10px up), down in the ticker's empty left third, so it never meets the centered progress line,

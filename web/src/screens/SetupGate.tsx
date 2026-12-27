@@ -5,8 +5,29 @@ import { LoadingCredit } from './LoadingCredit'
 import { publishAppState } from '../lib/appState'
 import { getSessionRenderer } from '../features/match-replay/scene3d/sessionRenderer3d'
 
-type Step = { key: string; label: string; state: 'pending' | 'running' | 'done' | 'failed'; progress: number; error?: string }
-type Setup = { phase: 'running' | 'ready' | 'failed'; steps: Step[]; overall: number }
+type Step = {
+  key: string
+  label: string
+  state: 'pending' | 'running' | 'done' | 'failed'
+  progress: number
+  /** How long it took, or has run, in seconds. */
+  seconds?: number
+  /** How long it takes on this PC, in seconds, as far as the steps behind it tell. */
+  expected?: number
+  /** What the running step is at ("Pieces 318/452"). */
+  detail?: string
+  /** Its files were there before this setup: it takes no time and no row. */
+  skipped?: boolean
+  error?: string
+}
+type Setup = {
+  phase: 'running' | 'ready' | 'failed'
+  steps: Step[]
+  /** The part of setup's time that is behind it, 0 to 1. */
+  overall: number
+  /** The seconds to go. */
+  left?: number
+}
 /** How long a setup poll may stay unanswered before the next tick starts another beside it. */
 const POLL_HUNG_MS = 10_000
 let warming: Promise<void> | undefined
@@ -35,6 +56,49 @@ export function shouldWarm(state: Setup): boolean {
 function Bar({ value, label }: { value: number; label: string }) {
   const percent = Math.round(Math.max(0, Math.min(1, value)) * 100)
   return <div className="bc-progress" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><div className="bc-progress-fill" style={{ width: `${percent}%` }} /></div>
+}
+/** clockText is a time in the timeline's form, m:ss. */
+export function clockText(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+/** leftText is the time to go: whole minutes, the last one in seconds by fives. */
+export function leftText(seconds: number): string {
+  return seconds > 55 ? `${Math.max(1, Math.round(seconds / 60))} min left` : `${Math.max(5, Math.ceil(seconds / 5) * 5)} s left`
+}
+/** stepTime is a row's time: what the step took or has run, or about what it will take. */
+function stepTime(step: Step): string {
+  if (step.state === 'failed') return 'failed'
+  if (step.state === 'pending') return step.expected ? `~${clockText(Math.max(1, step.expected))}` : ''
+  return clockText(Math.max(step.state === 'done' ? 1 : 0, step.seconds ?? 0))
+}
+/** currentStep is the step to name: the longest that runs, or the next one in line between two. */
+export function currentStep(steps: Step[]): Step | undefined {
+  const running = steps.filter((s) => s.state === 'running').sort((a, b) => (b.expected ?? 0) - (a.expected ?? 0))
+  return running[0] ?? steps.find((s) => s.state === 'pending')
+}
+/**
+ * SetupSteps: one row a step, its bar standing where the step falls in setup's time and as long as its
+ * part of it, so the rows read as one timeline from the top left to the bottom right.
+ */
+function SetupSteps({ steps }: { steps: Step[] }) {
+  const shown = steps.filter((s) => !s.skipped)
+  const all = shown.reduce((sum, s) => sum + (s.expected ?? 0), 0) || 1
+  let before = 0
+  return <div className="bc-setup-steps">{shown.map((step) => {
+    const left = before / all
+    before += step.expected ?? 0
+    return <div className={`bc-setup-row is-${step.state}`} key={step.key}>
+      <span className="bc-setup-label">{step.label}</span>
+      <div className="bc-setup-track">
+        <div className="bc-setup-span" style={{ left: `${left * 100}%`, width: `${((step.expected ?? 0) / all) * 100}%` }}>
+          <Bar value={step.progress} label={`${step.label} progress`} />
+        </div>
+      </div>
+      <span className="bc-setup-time">{stepTime(step)}</span>
+      {step.error && <div className="bc-firstrun-error" role="alert">{step.error}</div>}
+    </div>
+  })}</div>
 }
 export function SetupGate({ children }: { children: ReactNode }) {
   const [setup, setSetup] = useState<Setup | null>(null)
@@ -86,12 +150,14 @@ export function SetupGate({ children }: { children: ReactNode }) {
     if (response.ok) setSetup(await response.json() as Setup)
     else setConnectionError(`Retry failed (${response.status})`)
   }
+  const now = setup?.phase === 'running' ? currentStep(setup.steps) : undefined
   return <main className="bc-setup"><Plate eyebrow="Hindsight" title={setup?.phase === 'failed' ? 'Setup incomplete' : 'Getting ready'} as="h1">
+    {now && <div className="bc-setup-now" data-testid="setup-now">
+      <span>{now.label}{now.detail && <span className="bc-setup-detail"> · {now.detail}</span>}</span>
+      {setup?.left !== undefined && <span className="bc-setup-left">{leftText(setup.left)}</span>}
+    </div>}
     <Bar value={setup?.overall ?? 0} label="Overall setup" />
-    <div className="bc-setup-steps">{setup?.steps.map((step) => <div className="bc-setup-row" key={step.key}>
-      <span>{step.label}</span><Bar value={step.progress} label={`${step.label} progress`} /><span>{step.state}</span>
-      {step.error && <div className="bc-firstrun-error" role="alert">{step.error}</div>}
-    </div>)}</div>
+    {setup && <SetupSteps steps={setup.steps} />}
     {connectionError && <div role="alert">{connectionError}</div>}
     {setup?.phase === 'failed' && <div className="bc-setup-actions">
       <button type="button" className="bc-signin-btn" onClick={() => void retry()}>Retry</button>

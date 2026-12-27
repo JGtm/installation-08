@@ -18,6 +18,16 @@ import (
 	"time"
 )
 
+// setupStepOf is a state's step of a key.
+func setupStepOf(state setupResponse, key string) setupStep {
+	for _, s := range state.Steps {
+		if s.Key == key {
+			return s
+		}
+	}
+	return setupStep{}
+}
+
 func TestSetupHasNoMapGate(t *testing.T) {
 	for _, step := range setupSteps() {
 		if strings.HasPrefix(step.Key, "map-") {
@@ -95,13 +105,13 @@ func TestSetupStatesAndRetry(t *testing.T) {
 				deadline = time.Now().Add(3 * time.Second)
 				for time.Now().Before(deadline) {
 					state = h.setup.update(h)
-					if state.Steps[0].State == "done" {
+					if setupStepOf(state, "icons").State == "done" {
 						break
 					}
 					time.Sleep(time.Millisecond)
 				}
-				if state.Steps[0].State != "done" {
-					t.Fatalf("retry: %+v", state.Steps[0])
+				if s := setupStepOf(state, "icons"); s.State != "done" {
+					t.Fatalf("retry: %+v", s)
 				}
 				mu.Lock()
 				if calls[meshjobs.JobWeaponIcons] != 2 || len(calls) != 1 {
