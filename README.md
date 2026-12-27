@@ -43,8 +43,8 @@ anywhere.
   drive. If yours lives somewhere unusual, set `LEVELUP_HALO_DEPLOY` to its `deploy` folder.
 - A capable GPU: it is developed on an RTX 4080 with 64 GB of RAM. On a weaker card, use
   Standard textures rather than High.
-- Disk space: each map you watch is built once per texture quality, at roughly 600 MB to
-  1.5 GB per map per quality.
+- Disk space: about 3.5 GB for the app and the weapons, armor and sounds it builds from your game
+  on the first start, then roughly 500 MB to 1.6 GB for each map you watch, per texture quality.
 
 ### Run it
 

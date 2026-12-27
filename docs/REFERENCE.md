@@ -161,10 +161,10 @@ at a time and never block the server from listening.
 Armor, weapon and first-person paint coatings need a coating reference: the JSON tables
 [TheHaloArchive/ekur](https://github.com/TheHaloArchive/ekur) extracts from the game, used
 only as a lookup table. The app builds it itself; nothing is downloaded and no Ekur is run. It
-reads the coating data straight from the installed game and writes the export to `<data>/ekur`
-(the same five parts an Ekur export has: `materials/`, `stylelists/`, `styles/`,
-`globals.json`, `visor_data.json`; about 52,000 small files, 109 MB, about 20 to 25 seconds on
-a Steam install).
+reads the coating data straight from the installed game and writes the export to
+`<data>/ekur/export.zip` (the same five parts an Ekur export has: `materials/`, `stylelists/`,
+`styles/`, `globals.json`, `visor_data.json`; about 52,000 small files in one of 18 MB, a second or
+two). An export that lies there as loose files, from an earlier version or from Ekur, is read too.
 
 When `serve` starts with no valid `<data>/ekur` (and `IT3D_EKUR_DIR` unset), it builds the
 export first, then the three coating libraries; no click needed. `setup-coatings` does the
