@@ -83,12 +83,23 @@ var ErrNotGLB = errors.New("texcompress: not a readable GLB")
 // Options tune a pass.
 type Options struct {
 	// Workers is the number of images encoded at once; 0 is the processor limit the build runs under
-	// (GOMAXPROCS, internal/jobpriority: half the machine, all of it while a player waits).
+	// (GOMAXPROCS, internal/jobpriority: half the machine, all of it while a player waits). Under a gate
+	// (WithGate) it is the gate's number, whatever is set here.
 	Workers int
 	// Preset returns the encoder settings of a class; nil is Preset.
 	Preset func(Class) basisu.Options
 	// Progress, if set, is called after each image with the count done and the total.
 	Progress func(done, total int)
+}
+
+type gateKey struct{}
+
+// WithGate returns ctx with one gate for all the passes that run under it: together they encode at most n
+// images at once. A build that writes several models side by side sets it, so that every core goes to
+// whatever is left to encode: with a fixed share for each model, the last big one encodes its images one
+// after another on one core while the others stand idle.
+func WithGate(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, gateKey{}, make(chan struct{}, max(1, n)))
 }
 
 // ClassStats sums one class of images.
@@ -614,12 +625,16 @@ func compress(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, o Opt
 	return st, nil
 }
 
-// encodeAll encodes the jobs on `o.Workers` goroutines and returns their results in order. An
+// encodeAll encodes the jobs, `o.Workers` or the gate's number at once, and returns their results in order. An
 // image that fails to decode or encode fails the pass: a build must not publish a GLB whose
 // texture silently went missing. With an encode cache in the context, an image the cache
 // holds is not decoded or encoded: its KTX2 bytes and size come from the entry.
 func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, jobs []job, preset func(Class) basisu.Options, o Options, store blobs) ([]result, error) {
 	workers := o.Workers
+	gate, _ := ctx.Value(gateKey{}).(chan struct{})
+	if gate != nil {
+		workers = cap(gate)
+	}
 	if workers <= 0 {
 		workers = runtime.GOMAXPROCS(0)
 	}
@@ -635,33 +650,44 @@ func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, j
 	fail := func(err error) {
 		errOnce.Do(func() { firstErr = err; cancel() })
 	}
+	encode := func(k int) error {
+		if gate != nil {
+			select {
+			case gate <- struct{}{}:
+				defer func() { <-gate }()
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		jb := jobs[k]
+		v := views[jb.view]
+		src := make([]byte, v.n)
+		if _, err := r.ReadAt(src, binOff+v.off); err != nil {
+			return fmt.Errorf("texcompress: image %d: %w", jb.image, err)
+		}
+		t0 := time.Now()
+		enc, err := cache.encode(ctx, src, jb, preset)
+		if err != nil {
+			return err
+		}
+		off, err := store.put(enc.data)
+		if err != nil {
+			return fmt.Errorf("texcompress: image %d: %w", jb.image, err)
+		}
+		results[k] = result{off: off, n: int64(len(enc.data)), w: enc.w, h: enc.h, inSize: v.n, dur: time.Since(t0), aligned: enc.aligned}
+		n := done.Add(1)
+		if o.Progress != nil {
+			o.Progress(int(n), len(jobs))
+		}
+		return nil
+	}
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for k := range next {
-				jb := jobs[k]
-				v := views[jb.view]
-				src := make([]byte, v.n)
-				if _, err := r.ReadAt(src, binOff+v.off); err != nil {
-					fail(fmt.Errorf("texcompress: image %d: %w", jb.image, err))
-					continue
-				}
-				t0 := time.Now()
-				enc, err := cache.encode(ctx, src, jb, preset)
-				if err != nil {
+				if err := encode(k); err != nil {
 					fail(err)
-					continue
-				}
-				off, err := store.put(enc.data)
-				if err != nil {
-					fail(fmt.Errorf("texcompress: image %d: %w", jb.image, err))
-					continue
-				}
-				results[k] = result{off: off, n: int64(len(enc.data)), w: enc.w, h: enc.h, inSize: v.n, dur: time.Since(t0), aligned: enc.aligned}
-				n := done.Add(1)
-				if o.Progress != nil {
-					o.Progress(int(n), len(jobs))
 				}
 			}
 		}()
