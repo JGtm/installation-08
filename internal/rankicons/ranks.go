@@ -100,13 +100,16 @@ func Build(ctx context.Context, gameRoot, dataDir string) (int, int, error) {
 	}
 	slog.InfoContext(ctx, "rank badge build", "archives", gameRoot, "out", out)
 	names := Names()
+	badges, err := weaponicons.AtlasImages(gameRoot, RankAtlasTag, len(names))
+	if err != nil {
+		return 0, 0, fmt.Errorf("decode the badges: %w", err)
+	}
 	total := 0
 	for i, name := range names {
-		img, err := weaponicons.AtlasImage(gameRoot, RankAtlasTag, i)
-		if err != nil {
-			return 0, 0, fmt.Errorf("decode %s: %w", name, err)
+		if err := ctx.Err(); err != nil {
+			return 0, 0, err
 		}
-		if err := writePNG(filepath.Join(out, name), img); err != nil {
+		if err := writePNG(filepath.Join(out, name), badges[i]); err != nil {
 			return 0, 0, fmt.Errorf("write %s: %w", name, err)
 		}
 		if fi, err := os.Stat(filepath.Join(out, name)); err == nil {
@@ -120,13 +123,12 @@ func Build(ctx context.Context, gameRoot, dataDir string) (int, int, error) {
 	return len(names), total, nil
 }
 
-// writePNG writes img as a best-compressed PNG.
+// writePNG writes img as a PNG.
 func writePNG(path string, img image.Image) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
-	return enc.Encode(f, img)
+	return png.Encode(f, img)
 }

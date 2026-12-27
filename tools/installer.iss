@@ -120,9 +120,17 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#ExeName}
 CloseApplications=yes
+; What the first start builds from the game under %LOCALAPPDATA%\infinite-theater-3d\data, on top of the
+; files installed here: weapons, first-person arms, armor, vehicles, sounds and icons. Measured on a
+; first start of 2026-12-26 with every background build through: 3.29 GB in 29,274 files. Measure it
+; again when a library's format changes its size.
+ExtraDiskSpaceRequired=3300000000
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+DiskSpaceGBLabel=At least [gb] GB of free disk space is required, plus about 1 GB for each map you watch.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

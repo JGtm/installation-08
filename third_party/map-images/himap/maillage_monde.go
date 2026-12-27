@@ -52,6 +52,12 @@ type MaillageMonde struct {
 	// (armes, rig). Zero = coteSurface (256, comme avant). Pose par Arsenal.SurfaceCote avant
 	// la collecte de l'arme ou du rig.
 	surfaceCote int
+	// surfaceImages (LOCAL-CHANGE (infinite-theater-3d)): where the images of the painted hard
+	// surfaces are stored (Arsenal.SurfaceImages, surface_images.go), nil: the GLB carries them.
+	// surfacesPeintes: every hard surface was read to be painted, so the gradients only a baked one
+	// uses were not read (resoutTextures).
+	surfaceImages   *SurfaceImages
+	surfacesPeintes bool
 	// avecNormales (LOCAL-CHANGE (infinite-theater-3d)): the meshes placed carry the game's vertex
 	// normals (geometry_normales.go). Set for a map (CollecteMaillageMonde) and for an object or
 	// attachment model; the structure, scenario placements and their mobiles then all read theirs.

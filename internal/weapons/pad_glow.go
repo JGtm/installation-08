@@ -179,15 +179,12 @@ type PadReflection struct {
 func readPadGlows(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string) []PadGlow {
 	var gm *library.Game
 	if gameRoot != "" {
-		ix, g, err := openEffectModules(ctx, true, gameRoot, module)
+		_, g, done, err := openEffectModules(ctx, true, gameRoot, module)
 		if err != nil {
 			slog.WarnContext(ctx, "pad glow cheap lights unavailable", "err", err)
 		} else {
-			defer closeModuleIndex(ctx, ix)
-			if g != nil {
-				gm = g
-				defer func() { _ = gm.Close() }()
-			}
+			defer done()
+			gm = g
 		}
 	}
 	out := []PadGlow{}
@@ -236,7 +233,7 @@ func readPadGlow(ctx context.Context, a *himap.Arsenal, dir string, k padKind) *
 	if k.forgeType != 0 {
 		out.ForgeType = fmt.Sprintf("%08x", k.forgeType)
 	}
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
+	w := newEffectWriter(ctx, a, dir)
 	for _, ev := range events {
 		pe := PadEvent{Delay: ev.Delay, Duration: ev.Duration}
 		for _, part := range ev.Lights {
@@ -283,17 +280,12 @@ func padFlare(ctx context.Context, a *himap.Arsenal, w effectWriter, part himap.
 		if r.Flags&himap.LensReflectionNoRender != 0 {
 			continue
 		}
-		file, _, _, err := w.texture(r.Bitmap)
+		s, err := w.sheet(r.Bitmap)
 		if err != nil {
 			slog.WarnContext(ctx, "pad flare texture unreadable", "bitm", fmt.Sprintf("%08x", r.Bitmap), "err", err)
 			continue
 		}
-		srgb, _, err := a.EspaceBitmap(r.Bitmap)
-		if err != nil {
-			slog.WarnContext(ctx, "pad flare texture space unreadable", "bitm", fmt.Sprintf("%08x", r.Bitmap), "err", err)
-			continue
-		}
-		f.Reflections = append(f.Reflections, PadReflection{LensReflection: r, Texture: file, SRGB: srgb})
+		f.Reflections = append(f.Reflections, PadReflection{LensReflection: r, Texture: s.file, SRGB: s.srgb})
 	}
 	return f, true
 }

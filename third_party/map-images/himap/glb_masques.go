@@ -8,6 +8,7 @@ package himap
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/png"
 	"math"
@@ -32,6 +33,23 @@ type gltfTexture struct {
 type gltfImage struct {
 	BufferView int    `json:"bufferView"`
 	MimeType   string `json:"mimeType"`
+	// URI (LOCAL-CHANGE (infinite-theater-3d)): the file beside the GLB that holds the image
+	// (surface_images.go), in place of a buffer view.
+	URI string `json:"-"`
+}
+
+// MarshalJSON writes an image as its buffer view, or as its URI when it has one.
+func (im gltfImage) MarshalJSON() ([]byte, error) {
+	if im.URI != "" {
+		return json.Marshal(struct {
+			URI      string `json:"uri"`
+			MimeType string `json:"mimeType"`
+		}{im.URI, im.MimeType})
+	}
+	return json.Marshal(struct {
+		BufferView int    `json:"bufferView"`
+		MimeType   string `json:"mimeType"`
+	}{im.BufferView, im.MimeType})
 }
 
 type gltfSampler struct {

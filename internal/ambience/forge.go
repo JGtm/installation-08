@@ -205,9 +205,7 @@ func (b *builder) readForgeCatalog() (*ForgeAmbience, error) {
 	if g, _, ok := ix.Lookup(forgeGlobalsID); !ok || g != "forg" {
 		return nil, nil
 	}
-	prev := b.buses
-	b.buses = soundtags.NewMedia(ix, b.root).BusObject
-	defer func() { b.buses = prev }()
+	b.buses = soundtags.NewMedia(ix, b.root).ShareScans(b.scans).BusObject
 	cat, err := b.forgeCatalog(ix)
 	if err != nil || cat == nil {
 		return cat, err

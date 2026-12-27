@@ -85,11 +85,11 @@ var useMarkerNames = map[uint32]string{
 // extra adds markers spartanBodyMarkers does not name (key -> StringID: the shield's depleted loop,
 // depletedMarkers), exported under their key.
 func readBodyMarkers(ctx context.Context, gameRoot, module string, extra map[string]uint32) (map[string][]BodyMarker, error) {
-	ix, err := moduleIndex(ctx, gameRoot, module)
+	ix, done, err := moduleIndex(ctx, gameRoot, module)
 	if err != nil {
 		return nil, fmt.Errorf("body markers: %w", err)
 	}
-	defer closeModuleIndex(ctx, ix)
+	defer done()
 	raw, err := ix.Extract(himap.ModeSpartan)
 	if err != nil {
 		return nil, fmt.Errorf("spartan mode: %w", err)
@@ -165,11 +165,11 @@ func bodyMarker(in himap.InstanceMarqueur, nodes []himap.Noeud, regions []himap.
 // least one marker read is written; a field no entry reads stays empty. When several entries of
 // a family read one field, the first is kept; a disagreeing later one is logged and dropped.
 func readHeldEquipment(ctx context.Context, gameRoot, module string, equipment map[string]string) (map[string]HeldEquipment, error) {
-	ix, err := moduleIndex(ctx, gameRoot, module)
+	ix, done, err := moduleIndex(ctx, gameRoot, module)
 	if err != nil {
 		return nil, fmt.Errorf("held equipment: %w", err)
 	}
-	defer closeModuleIndex(ctx, ix)
+	defer done()
 	families := refdata.Labels().EquipmentFamilies
 	out := map[string]HeldEquipment{}
 	warned := map[string]bool{}
@@ -514,17 +514,16 @@ func scanMarkerNames(data []byte, wanted map[uint32]string) []string {
 }
 
 // moduleIndex opens the module index the equipment marker reads use: the map's module plus the
-// game's globals (the Spartan render model and the equipment tags live there).
-func moduleIndex(ctx context.Context, gameRoot, module string) (*himap.ModuleIndex, error) {
+// game's globals (the Spartan render model and the equipment tags live there); done releases it.
+func moduleIndex(ctx context.Context, gameRoot, module string) (ix *himap.ModuleIndex, done func(), err error) {
 	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ix, err := himap.NewModuleIndex(paths...)
-	if err != nil {
-		return nil, fmt.Errorf("module index: %w", err)
+	if ix, done, err = openIndex(ctx, paths...); err != nil {
+		return nil, nil, fmt.Errorf("module index: %w", err)
 	}
-	return ix, nil
+	return ix, done, nil
 }
 
 // closeModuleIndex closes the index, logging a failure.

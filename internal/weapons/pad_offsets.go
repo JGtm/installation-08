@@ -29,15 +29,11 @@ func readGroundScales(ctx context.Context, gameRoot, module string, keys []strin
 	if err != nil {
 		return nil, err
 	}
-	ix, err := himap.NewModuleIndex(paths...)
+	ix, done, err := openIndex(ctx, paths...)
 	if err != nil {
 		return nil, fmt.Errorf("item tag index: %w", err)
 	}
-	defer func() {
-		if err := ix.Close(); err != nil {
-			slog.WarnContext(ctx, "closing item tag index", "err", err)
-		}
-	}()
+	defer done()
 	out := make(map[string]float64, len(keys))
 	for _, key := range keys {
 		id, err := parseKey(key)

@@ -12,33 +12,32 @@ import (
 	"testing"
 )
 
-// The weapon build makes no vehicle (they are their own job, BuildVehicles), and tailSteps counts
-// every step it announces after the weapon models.
+// The weapon build makes no vehicle: they are their own job (BuildVehicles).
 func TestWeaponsBuildExcludesVehicles(t *testing.T) {
-	f, err := parser.ParseFile(token.NewFileSet(), "library.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found, steps := false, 0
-	for _, d := range f.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if !ok || (fn.Name.Name != "Build" && fn.Name.Name != "readTagFields") {
-			continue
+	read := 0
+	for _, name := range []string{"library.go", "passes.go"} {
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		found = found || fn.Name.Name == "Build"
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok {
-				if id, ok := c.Fun.(*ast.Ident); ok && (id.Name == "buildVehicleModels" || id.Name == "BuildVehicles") {
-					t.Error("weapon build still builds vehicles")
-				} else if ok && id.Name == "announce" {
-					steps++
-				}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || (name == "library.go" && fn.Name.Name != "Build") {
+				continue
 			}
-			return true
-		})
+			read++
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					if id, ok := c.Fun.(*ast.Ident); ok && (id.Name == "buildVehicleModels" || id.Name == "BuildVehicles") {
+						t.Errorf("the weapon build still builds vehicles (%s)", fn.Name.Name)
+					}
+				}
+				return true
+			})
+		}
 	}
-	if !found || tailSteps != steps {
-		t.Fatalf("Build found=%v, tailSteps=%d, steps announced=%d", found, tailSteps, steps)
+	if read < 2 {
+		t.Fatalf("read %d functions of the build", read)
 	}
 }
 

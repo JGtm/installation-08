@@ -126,7 +126,7 @@ func (l *buildLabeler) baseJob(key string) (name, matchID string) {
 // smoothly within a single big library build, not just between jobs. step is the active job's
 // label plus its own unit count when the build reports one ("Weapons 84/190"), read from
 // active.Stage (set by a library's own progress reporter, e.g. weapons.buildWeapons) when it
-// looks like "<done>/<total>"; otherwise step is just the label.
+// ends in "<done>/<total>"; otherwise step is just the label.
 func (h serverHandlers) handleBuilds(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"active": nil, "queued": []map[string]any{}, "overall": overallProgressJSON(0, 0, nil)}
 	if h.jobs == nil {
@@ -151,13 +151,21 @@ func (h serverHandlers) handleBuilds(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// stepLabel is label, with active's own unit count appended when stage looks like "<n>/<m>"
-// (set by a library build's progress reporter): "Weapons" + "84/190" -> "Weapons 84/190".
-// Any other stage (or none) leaves label unchanged.
+// stepLabel is label, with active's own unit count appended when stage ends in "<n>/<m>" (set by a
+// library build's progress reporter): "Weapons" + "84/190" -> "Weapons 84/190", and what is counted
+// when the stage names it: "Arms" + "Pieces 318/452" -> "Arms · Pieces 318/452". Any other stage (or
+// none) leaves label unchanged.
 func stepLabel(label, stage string) string {
-	a, b, ok := strings.Cut(stage, "/")
+	what, count := "", stage
+	if i := strings.LastIndex(stage, " "); i >= 0 {
+		what, count = stage[:i], stage[i+1:]
+	}
+	a, b, ok := strings.Cut(count, "/")
 	if !ok || a == "" || b == "" || strings.ContainsFunc(a, notDigit) || strings.ContainsFunc(b, notDigit) {
 		return label
+	}
+	if what != "" {
+		return label + " · " + stage
 	}
 	return label + " " + stage
 }

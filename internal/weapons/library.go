@@ -25,9 +25,9 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
-	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -61,7 +61,8 @@ type Result struct {
 // Build builds the whole library described by opts.Catalog into <DataDir>/weapons and writes
 // index.json. A weapon whose model cannot be read is marked with an empty <key>.none file (the
 // view falls back to a placeholder) and the build continues. The grenade projectiles and the
-// Spartan are always attempted. announce (nil accepted) receives a one-line log at each step.
+// Spartan are always attempted. announce (nil accepted) receives a one-line log at each step, from
+// the build's workers.
 func Build(ctx context.Context, opts Options, announce func(string)) (Result, error) {
 	if announce == nil {
 		announce = func(string) {}
@@ -104,6 +105,8 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	// LOCAL-CHANGE (infinite-theater-3d): weapon models read hard-surface textures at 512
 	// (the weapon is small on screen; the KTX2 pass keeps GPU memory in check).
 	a.SurfaceCote(512)
+	textures := texdepot.New(dir)
+	images := textures.Surfaces(ctx, a)
 	defer func() {
 		if err := a.Close(); err != nil {
 			slog.WarnContext(ctx, "closing arsenal", "err", err)
@@ -124,71 +127,39 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	}
 	weaponicons.ForceSightRegions(ctx, a, ids)
 
+	// What the passes share: the opened modules and the effect files, whose pictures are compressed
+	// beside the passes that read them.
+	shared := &buildShared{files: newEffectFiles(dir, max(1, parallel.WorkersFor(ctx)/2))}
+	ctx = withShared(ctx, shared)
+	defer shared.close(ctx)
+	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
+	if err != nil {
+		return Result{}, fmt.Errorf("model chains: %w", err)
+	}
+	gm, done, err := openLibrary(ctx, paths...)
+	if err != nil {
+		return Result{}, fmt.Errorf("model chains: %w", err)
+	}
+	defer done()
+
 	var res Result
 	w := modelWriter{a: a, dir: dir, coats: coats}
-	// The weapon models are the bulk of the library build; report them per unit through the
-	// runner's reporter (nil out of band), leaving the tail (grenades, equipment, Spartan,
-	// index) to the runner's own 1 on success.
-	rep := meshjobs.ProgressFromContext(ctx)
-	if err := buildWeapons(ctx, w, buildKeys, &res, announce, rep); err != nil {
-		return res, err
-	}
-	// The tail (other models, the tag passes, the coatings, the index) reports each step to the
-	// runner over the last fifth of the bar, named, and logs how long each step took.
-	tail := &tailProgress{ctx: ctx, rep: rep, next: announce, total: tailSteps}
-	defer tail.finish()
-	announce = tail.step
-	announce("building grenade projectiles")
-	if err := buildGrenades(ctx, a, gameRoot, module, dir, &res); err != nil {
-		return res, err
-	}
-	announce("building equipment objects")
-	labels := refdata.Labels()
-	equipment, err := buildEquipment(ctx, w, planEquipment(labels.EquipmentFamilies, labels.DeployedEquipment), &res)
-	if err != nil {
+	if err := buildWeapons(meshjobs.WithProgressRange(ctx, 0, progressWeapons), w, buildKeys, &res, announce); err != nil {
 		return res, err
 	}
 	// The vehicle models are their own job (BuildVehicles), queued after setup: ranked matches
 	// draw none, so the first load no longer waits for them.
-	announce("building spartan body")
-	if n, err := buildSpartanModel(ctx, gameRoot, module, dir); err != nil {
-		return res, fmt.Errorf("spartan: %w", err)
-	} else {
-		res.Built++
-		res.Bytes += n
-	}
-
 	idx := NewIndex(opts.Catalog.Keys, generatorLibrary)
-	idx.EkurStamp = stamp
-	idx.Equipment = equipment
-	idx.Partial = partial
-	if err := readTagFields(ctx, a, tagSource{gameRoot, module, dir}, &idx, announce); err != nil {
+	idx.EkurStamp, idx.Partial = stamp, partial
+	b := &libraryBuild{modelWriter: w, gameRoot: gameRoot, module: module, dataDir: opts.DataDir, paths: paths, gm: gm, announce: announce, idx: &idx}
+	if err := b.run(ctx, shared.files, &res); err != nil {
 		return res, err
 	}
-	if idx.ShotEffects != nil {
-		if err := buildProjectiles(ctx, a, gameRoot, module, dir, idx.ShotEffects, &res); err != nil {
-			return res, err
-		}
-	}
-	announce("building the stored matches' weapon charms")
-	idx.Charms = readCharms(ctx, a, gameRoot, module, dir, opts.DataDir, idx.WeapKeys, &res)
-	announce("building deployed equipment models")
-	if idx.DeployedModels, err = buildDeployedModels(ctx, a, gameRoot, module, dir, &res); err != nil {
-		return res, err
-	}
-	if coats != nil {
-		announce("finishing the coatings")
-		idx.Coatings, err = coats.Finish(ctx, a, dir)
-		if err != nil {
-			return res, err
-		}
-		res.Coatings = idx.Coatings.Coatings
-		res.Bytes += idx.Coatings.Bytes
-	}
-	announce("writing the index")
 	if err := writeIndex(dir, idx); err != nil {
 		return res, err
 	}
+	texdepot.LogSurfaces(ctx, LibraryName, images.Stats())
+	res.Bytes += textures.Counts().Bytes
 	res.Seconds = time.Since(start).Seconds()
 	return res, nil
 }
@@ -211,44 +182,6 @@ func buildKeysFor(catalog, only []string) (keys []string, partial bool) {
 		}
 	}
 	return keys, len(keys) < len(catalog)
-}
-
-// tailSteps is the number of steps the library build announces after the weapon models (the
-// other models, the tag passes, the coatings, the index); a build that skips some (no coatings)
-// ends before its last share, and the runner sets 1 on success.
-const tailSteps = 26
-
-// tailProgress reports the steps after the weapon models, which used to run under a bar frozen at
-// the last weapon ("192/192"): each step takes the next share of 0.8..1, under its own name, and
-// the time the previous step took is logged.
-type tailProgress struct {
-	ctx   context.Context
-	rep   meshjobs.ProgressReporter
-	next  func(string)
-	total int
-	done  int
-	stage string
-	at    time.Time
-}
-
-func (t *tailProgress) step(stage string) {
-	t.finish()
-	t.stage, t.at = stage, time.Now()
-	if t.rep != nil {
-		frac := 0.8 + 0.2*float64(t.done)/float64(t.total)
-		t.rep.Report(min(frac, 0.99), stage)
-	}
-	t.done++
-	t.next(stage)
-}
-
-// finish logs the running step's duration (nothing before the first step).
-func (t *tailProgress) finish() {
-	if t.stage == "" {
-		return
-	}
-	slog.InfoContext(t.ctx, "weapons library step", "step", t.stage, "seconds", time.Since(t.at).Seconds())
-	t.stage = ""
 }
 
 // vehicleModelKeys are the game chassis used by the replay's vehicle families: Warthog,
@@ -635,95 +568,6 @@ func (b *vehicleBuild) writeVariant(ctx context.Context, key string, c *library.
 	return n, nil
 }
 
-// tagSource names where the index's tag-read fields come from and where their files go.
-type tagSource struct{ gameRoot, module, dir string }
-
-// readTagFields fills the index fields read from the weapons' tags: the red-reticle ranges and
-// the team banners (whose images land in src.dir).
-func readTagFields(ctx context.Context, a *himap.Arsenal, src tagSource, idx *Index, announce func(string)) error {
-	var err error
-	announce("reading red reticle ranges")
-	if idx.ReticleRanges, err = readReticleRanges(ctx, src.gameRoot, src.module, idx.WeapKeys); err != nil {
-		return fmt.Errorf("red reticle ranges: %w", err)
-	}
-	announce("reading team banners")
-	if idx.Banners, err = readBanners(ctx, a, src.gameRoot, src.module, src.dir, idx.WeapKeys); err != nil {
-		return fmt.Errorf("team banners: %w", err)
-	}
-	announce("reading weapon idle effects")
-	if idx.IdleEffects, err = readIdleEffects(ctx, a, src.gameRoot, src.module, src.dir, idx.WeapKeys); err != nil {
-		return fmt.Errorf("idle effects: %w", err)
-	}
-	announce("reading weapon shot effects")
-	if idx.ShotEffects, err = readShotEffects(ctx, a, src.gameRoot, src.module, src.dir, idx.WeapKeys); err != nil {
-		return fmt.Errorf("shot effects: %w", err)
-	}
-	announce("reading the shield impact effect")
-	if idx.ShieldHit, err = readShieldHit(ctx, a, src.gameRoot, src.module, src.dir); err != nil {
-		return fmt.Errorf("shield impact: %w", err)
-	}
-	announce("reading the S7 scope lens")
-	if idx.ScopeLens, err = readScopeLens(ctx, a, src.dir); err != nil {
-		return fmt.Errorf("scope lens: %w", err)
-	}
-	announce("reading the shield events")
-	if idx.ShieldEvents, err = readShieldEvents(ctx, a, src.gameRoot, src.module, src.dir); err != nil {
-		return fmt.Errorf("shield events: %w", err)
-	}
-	announce("reading the shroud screen material")
-	if idx.Shroud, err = readShroud(ctx, a, src.gameRoot, src.module, src.dir); err != nil {
-		return fmt.Errorf("shroud material: %w", err)
-	}
-	announce("reading the drop wall")
-	if idx.DropWall, err = readDropWall(ctx, a, src.gameRoot, src.module, src.dir, nil); err != nil {
-		return fmt.Errorf("drop wall: %w", err)
-	}
-	announce("reading the pad glows")
-	idx.PadGlows = readPadGlows(ctx, a, src.gameRoot, src.module, src.dir)
-	announce("reading the active camo distortion")
-	idx.ActiveCamo = readActiveCamo(ctx, a, src.dir, idx.WeapKeys)
-	announce("reading the outline patterns")
-	idx.OutlinePatterns = readOutlinePatterns(ctx, a, src.dir)
-	announce("reading pad offsets")
-	keys := append([]string{}, idx.WeapKeys...)
-	for _, k := range idx.Equipment {
-		keys = append(keys, k)
-	}
-	idx.PadOffsets = readPadOffsets(ctx, a, keys)
-	announce("reading the left hand's IK")
-	idx.HandIK = readHandIK(ctx, a, idx.WeapKeys)
-	announce("reading ground scales")
-	if idx.GroundScales, err = readGroundScales(ctx, src.gameRoot, src.module, keys); err != nil {
-		return fmt.Errorf("ground scales: %w", err)
-	}
-	announce("reading the objective navpoint markers")
-	idx.NavpointMarkers = readNavpointMarkers(ctx, a, idx.WeapKeys)
-	announce("reading the Spartan's body markers")
-	if idx.BodyMarkers, err = readBodyMarkers(ctx, src.gameRoot, src.module, shieldBodyMarkers(idx.ShotEffects)); err != nil {
-		return fmt.Errorf("body markers: %w", err)
-	}
-	announce("reading the held equipment")
-	if idx.HeldEquipment, err = readHeldEquipment(ctx, src.gameRoot, src.module, idx.Equipment); err != nil {
-		return fmt.Errorf("held equipment: %w", err)
-	}
-	equipKeys := make([]string, 0, len(idx.Equipment))
-	for _, k := range idx.Equipment {
-		equipKeys = append(equipKeys, k)
-	}
-	idx.HeldAttach = readModelMarker(ctx, a, equipKeys, markerGadgetAttach)
-	announce("reading the pad item effects")
-	if idx.ShotEffects != nil {
-		if err := readPadItems(ctx, a, src.gameRoot, src.module, src.dir, equipKeys, idx.ShotEffects); err != nil {
-			return fmt.Errorf("pad item effects: %w", err)
-		}
-	}
-	announce("reading the gadget effects")
-	if idx.GadgetEffects, err = readGadgetEffects(ctx, a, src.gameRoot, src.module, src.dir, idx.Equipment); err != nil {
-		return fmt.Errorf("gadget effects: %w", err)
-	}
-	return nil
-}
-
 // modelWriter names where a build reads its models (the arsenal) and how it writes their GLBs
 // (the library folder, the coating work, nil accepted).
 type modelWriter struct {
@@ -744,19 +588,15 @@ type weaponOutcome struct {
 // buildWeapons writes the GLB of each weapon of keys on a bounded worker pool
 // (internal/parallel), counting them into res (a weapon whose model cannot be read is marked
 // with an empty <key>.none file, not an error; any other error is fatal and stops the whole
-// build, as it did sequentially). rep (nil accepted) reports progress; a weapon key recorded
-// through Runner.Prioritize (meshjobs.PriorityFromContext) is dispatched first, so a match the
-// viewer just opened gets its own weapons sooner — the library's index is unaffected, since it
-// is built from keys in its own given order (NewIndex), never from build order.
-func buildWeapons(ctx context.Context, w modelWriter, keys []string, res *Result, announce func(string), rep meshjobs.ProgressReporter) error {
+// build, as it did sequentially). A weapon key recorded through Runner.Prioritize
+// (meshjobs.PriorityFromContext) is dispatched first, so a match the viewer just opened gets its
+// own weapons sooner — the library's index is unaffected, since it is built from keys in its own
+// given order (NewIndex), never from build order.
+func buildWeapons(ctx context.Context, w modelWriter, keys []string, res *Result, announce func(string)) error {
 	total := len(keys)
 	outcomes := make([]weaponOutcome, total)
 	order := parallel.PriorityOrder(total, func(i int) string { return keys[i] }, meshjobs.PriorityFromContext(ctx))
-	err := parallel.Run(ctx, order, parallel.WorkersFor(ctx), func(done int) {
-		if rep != nil {
-			rep.Report(0.8*float64(done)/float64(total), fmt.Sprintf("%d/%d", done, total))
-		}
-	}, func(ctx context.Context, i int) error {
+	err := parallel.Run(ctx, order, parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Models", total), func(ctx context.Context, i int) error {
 		key := keys[i]
 		announce("building weapon " + key)
 		n, err := buildWeaponModel(ctx, w.a, key, w.dir, w.coats)
@@ -802,42 +642,6 @@ func buildWeaponModel(ctx context.Context, a *himap.Arsenal, key, dir string, co
 	return writeModelGLB(ctx, dir, key, m, coats, generatorWeapon, map[string]any{"weap": key})
 }
 
-// buildGrenades writes every grenade projectile's GLB, counting them into res (a projectile
-// without a model is skipped, not an error). Each projectile's model is the one The Library's
-// chain names (library.ObjectChain: root hlmt, its render model, the drawn variant), drawn by
-// himap.ObjetMonte, not the byte scan Arsenal.Grenade makes.
-func buildGrenades(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, res *Result) error {
-	projs, err := a.ProjectilesDeGrenade()
-	if err != nil {
-		if errors.Is(err, himap.ErrSansModele) {
-			return nil
-		}
-		return fmt.Errorf("grenades: %w", err)
-	}
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
-	if err != nil {
-		return fmt.Errorf("grenade chain: %w", err)
-	}
-	gm, err := library.OpenModules(paths...)
-	if err != nil {
-		return fmt.Errorf("grenade chain: %w", err)
-	}
-	defer func() { _ = gm.Close() }()
-	for rank, proj := range projs {
-		n, err := buildGrenadeModel(ctx, a, gm, rank, proj, dir)
-		if err != nil {
-			if errors.Is(err, himap.ErrSansModele) {
-				res.Skipped++
-				continue
-			}
-			return fmt.Errorf("grenade %d: %w", rank, err)
-		}
-		res.Built++
-		res.Bytes += n
-	}
-	return nil
-}
-
 // buildGrenadeModel writes one grenade projectile's GLB and returns its byte size.
 func buildGrenadeModel(ctx context.Context, a *himap.Arsenal, gm *library.Game, rank int, proj uint32, dir string) (int64, error) {
 	c, err := gm.ObjectChain(proj, library.GroupProjectile)
@@ -849,51 +653,6 @@ func buildGrenadeModel(ctx context.Context, a *himap.Arsenal, gm *library.Game, 
 		return 0, err
 	}
 	return writeModelGLB(ctx, dir, GrenadeKey(rank), m, nil, generatorGrenade, map[string]any{"grenade": rank})
-}
-
-// buildProjectiles writes the render model of every weapon's barrel projectile the shot table
-// names (`WeaponShot.Projectile`), as a grenade's (`buildGrenadeModel`: The Library's chain from the
-// `proj` tag, its hlmt, render model and drawn variant, drawn by himap.ObjetMonte), under
-// `ProjectileKey`, and sets each weapon's `Model` to that key. A projectile without a model chain
-// (a bullet) is skipped and keeps no key: it draws nothing in flight but its effects.
-func buildProjectiles(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, t *ShotTable, res *Result) error {
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
-	if err != nil {
-		return fmt.Errorf("projectile chain: %w", err)
-	}
-	gm, err := library.OpenModules(paths...)
-	if err != nil {
-		return fmt.Errorf("projectile chain: %w", err)
-	}
-	defer func() { _ = gm.Close() }()
-	built := map[string]bool{}
-	for key, w := range t.Weapons {
-		id, err := parseKey(w.Projectile)
-		if err != nil {
-			continue
-		}
-		mk := ProjectileKey(id)
-		ok, seen := built[mk]
-		if !seen {
-			n, err := buildProjectileModel(ctx, a, gm, id, dir)
-			switch {
-			case errors.Is(err, himap.ErrSansModele):
-				res.Skipped++
-			case err != nil:
-				slog.WarnContext(ctx, "projectile model unreadable", "proj", w.Projectile, "err", err)
-			default:
-				res.Built++
-				res.Bytes += n
-				ok = true
-			}
-			built[mk] = ok
-		}
-		if ok {
-			w.Model = mk
-			t.Weapons[key] = w
-		}
-	}
-	return nil
 }
 
 // buildProjectileModel writes one barrel projectile's GLB and returns its byte size.

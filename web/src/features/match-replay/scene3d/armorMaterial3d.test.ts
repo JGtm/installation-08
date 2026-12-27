@@ -81,6 +81,8 @@ describe('armorMaterial', () => {
     expect(shader.fragmentShader).toContain('roughnessFactor = clamp(armor.rough')
     expect(shader.fragmentShader).toContain('totalEmissiveRadiance += armor.col * armor.emis;')
     expect(shader.fragmentShader).not.toContain('uRim')
+    // The normal map as the game's blocks or a full tangent map, whichever the library carries.
+    expect(shader.fragmentShader).toContain('vec3 mapN = tangentNormal( texture2D( normalMap, vNormalMapUv ).xyz );')
     expect(shader.vertexShader).toContain('vArmorUv = armorUv;')
     expect(Object.keys(shader.uniforms)).toContain('uPaint')
   })

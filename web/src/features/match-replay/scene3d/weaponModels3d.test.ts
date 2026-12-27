@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LoadGate } from './loadGate3d'
 import { fetchMesh } from './meshFetch'
 import { armorMaterial } from './armorMaterial3d'
+import { bcFile, rawSurfaceGlb, VK_BC5_SNORM, VK_BC7_UNORM } from './libraryFiles.fixture'
 import { FINITE_NORMAL, shadesFaceted } from './lighting'
 import { applyDecalDraw, prepareModel, WeaponModelPool, WeaponModels } from './weaponModels3d'
 import { BakedLight, bakedLightOf } from './bakedLightShader'
@@ -220,6 +221,28 @@ describe('WeaponModels KTX2', () => {
     const decor = model!.getObjectByName('decor')!.children[0] as THREE.Mesh
     expect((decor.material as THREE.MeshStandardMaterial).map).toBeInstanceOf(THREE.CompressedTexture)
     models.dispose()
+  })
+
+  it('takes a painted surface\'s images from the files beside its GLB', async () => {
+    const { urls, loader } = fakeKtx2()
+    const files: Record<string, ArrayBuffer> = {
+      '/weapons/2b1824d5.glb': rawSurfaceGlb({ asg: 'texture-a.ktx2', mask0: 'texture-b.ktx2', normal: 'texture-c.ktx2' }),
+      '/weapons/texture-a.ktx2': bcFile(VK_BC7_UNORM, 8),
+      '/weapons/texture-b.ktx2': bcFile(VK_BC7_UNORM, 8),
+      '/weapons/texture-c.ktx2': bcFile(VK_BC5_SNORM, 8),
+    }
+    vi.mocked(fetchMesh).mockImplementation(async (path) => files[path])
+    const gate = new LoadGate()
+    const models = new WeaponModels('/weapons', gate, undefined, undefined, undefined, loader)
+    models.model('2b1824d5')
+    await gate.idle(2000)
+    const material = (models.model('2b1824d5')!.getObjectByName('piece') as THREE.Mesh).material as THREE.MeshStandardMaterial
+    expect(vi.mocked(fetchMesh).mock.calls.map((c) => c[0]).sort()).toEqual(Object.keys(files).sort())
+    expect(material.normalMap?.format).toBe(THREE.SIGNED_RED_GREEN_RGTC2_Format)
+    expect(material.userData.armorMaps.asg).toBeInstanceOf(THREE.CompressedTexture)
+    expect(urls).toEqual([])
+    models.dispose()
+    vi.mocked(fetchMesh).mockReset()
   })
 
   it('keeps a KTX2 weapon GLB absent without a KTX2 loader (the PNG-only cache of before)', async () => {

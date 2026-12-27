@@ -18,6 +18,7 @@ import (
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
 // GameRootFound says whether a game install is resolvable for gameRoot (an explicit path
@@ -66,7 +67,7 @@ type tagIndex struct {
 	// record (its header fields, its resource index) and himodule does not expose it by
 	// index.
 	byEntry map[string]map[int]himodule.File
-	atlases map[uint32]*atlas
+	atlases parallel.Memo[uint32, *atlas] // atlasOf
 }
 
 // listModules walks the deploy root and lists the .module archives, optionally filtered by
@@ -102,7 +103,6 @@ func buildIndex(only string) *tagIndex {
 		byGroup: map[string][]tagRef{},
 		opened:  map[string]*himodule.Module{},
 		byEntry: map[string]map[int]himodule.File{},
-		atlases: map[uint32]*atlas{},
 	}
 	root := moduleRoot("")
 	for _, mp := range listModules(root, only) {
@@ -258,15 +258,15 @@ func decodeAlphaGlyphBox(ix *tagIndex, id uint32, idx int) (*image.NRGBA, bitmIm
 	return crop, im, image.Rect(minX, minY, maxX+1, maxY+1), nil
 }
 
-// writePNG writes img as a best-compressed PNG.
+// writePNG writes img as a PNG. Not at the best compression: over the HUD set it took ten times
+// the default's time (34 s against 3 s on one core) for files 7% smaller.
 func writePNG(path string, img image.Image) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
-	return enc.Encode(f, img)
+	return png.Encode(f, img)
 }
 
 // alphaNoise measures the density of OPACITY TRANSITIONS per pixel, line by line.

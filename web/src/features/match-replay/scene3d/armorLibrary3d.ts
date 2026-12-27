@@ -7,7 +7,7 @@
  *
  * A GLB's images are neighboring files (relative URI, named by hash) that several pieces
  * name: a loader plugin (`SharedTextures`) downloads and decodes each one only once for the
- * whole library.
+ * whole library. They are GPU textures (KTX2, `ktx2Textures3d`), PNG in a library before 6.
  *
  * A material painted by the view (`extras.surfaceBrute`) receives its raw masks in
  * `userData.armorMaps` (`armorMaterial3d.ArmorMaps`) and its geometry the attribute the
@@ -20,6 +20,7 @@
  */
 import * as THREE from 'three'
 import { GLTFLoader, type GLTFLoaderPlugin, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
+import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
 import { API_BASE_URL, api } from '@/lib/api/client'
 
@@ -27,17 +28,16 @@ import type { CoatingFile, CoatingTable } from './armorCoating3d'
 import { GradientAtlas, SWATCH_SIZE, redBlue } from './armorGradients3d'
 import { prepareArmorUVs, type ArmorMaps } from './armorMaterial3d'
 import { ARMOR_INDEX_SCHEMAS, type ArmorIndex } from './armorPlan3d'
+import { withKtx2 } from './ktx2Textures3d'
 import { fetchMesh } from './meshFetch'
-import { withMeshopt } from './meshoptGeometry3d'
 import { surfaceModelBytes } from './sessionResourceBytes3d'
+import { RAW_SURFACE } from './signedNormals3d'
 import { prepareModel } from './weaponModels3d'
 
 /** Simultaneous GLB downloads, at most. */
 const MAX_LOADS = 6
 const INDEX_FILE = 'index.json'
 const COATINGS_FILE = 'coatings.json'
-/** The extras key of a painted material (`himap.CleSurfaceBrute`). */
-const RAW_SURFACE = 'surfaceBrute'
 
 /** What the library asks of the network (replaced in tests). */
 export interface ArmorLibraryIO {
@@ -52,7 +52,7 @@ export interface ArmorLibraryIO {
   loadGlb(url: string, base: string, textures: TextureShare, signal: AbortSignal): Promise<THREE.Object3D>
 }
 
-/** A session's shared images, by URI and sampler. */
+/** A session's shared images, by URI and sampler (as the parser gives them: null when one failed to load). */
 export type TextureShare = Map<string, Promise<THREE.Texture>>
 
 export class ArmorLibrary {
@@ -75,8 +75,9 @@ export class ArmorLibrary {
    *  stale. The caller re-stores it with a fresh count; never called on dispose or a failed load. */
   private readonly onGrowth?: () => void
 
-  /** `base`: the library's served folder (`…/replay/spartan-pieces`). */
-  constructor(base: string, io: ArmorLibraryIO = defaultIO, onGrowth?: () => void) {
+  /** `base`: the library's served folder (`…/replay/spartan-pieces`). `io`: `armorLibraryIO` with the
+   *  renderer's KTX2 loader; without it, only a library's documents and PNG images are read. */
+  constructor(base: string, io: ArmorLibraryIO = armorLibraryIO(null), onGrowth?: () => void) {
     this.base = base
     this.io = io
     this.onGrowth = onGrowth
@@ -233,7 +234,8 @@ export function disposeScene(root: THREE.Object3D): void {
 /**
  * SharedTextures: a GLTFLoader plugin that returns, for an image already requested by
  * another GLB in the session (same URI, same sampler), the same texture. Embedded images go
- * through the normal loader.
+ * through the normal loader. It wraps the parser's `loadTextureImage`, the step every texture goes
+ * through: GLTFLoader's own KTX2 plugin answers `loadTexture` before any registered here is asked.
  */
 class SharedTextures implements GLTFLoaderPlugin {
   readonly name = 'LEVELUP_shared_textures'
@@ -245,22 +247,27 @@ class SharedTextures implements GLTFLoaderPlugin {
     this.shared = shared
   }
 
-  loadTexture(index: number): Promise<THREE.Texture> | null {
-    const json = this.parser.json as {
-      textures?: { source?: number; sampler?: number }[]
+  beforeRoot(): null {
+    const { parser, shared } = this
+    const json = parser.json as {
+      textures?: { sampler?: number }[]
       images?: { uri?: string }[]
       samplers?: unknown[]
     }
-    const def = json.textures?.[index]
-    const uri = def?.source !== undefined ? json.images?.[def.source]?.uri : undefined
-    if (!def || !uri || uri.startsWith('data:')) return null
-    const key = `${uri}|${JSON.stringify(def.sampler !== undefined ? json.samplers?.[def.sampler] ?? null : null)}`
-    let p = this.shared.get(key)
-    if (!p) {
-      p = this.parser.loadTexture(index)
-      this.shared.set(key, p)
+    const load = parser.loadTextureImage.bind(parser)
+    parser.loadTextureImage = (textureIndex, sourceIndex, loader) => {
+      const uri = json.images?.[sourceIndex]?.uri
+      if (!uri || uri.startsWith('data:')) return load(textureIndex, sourceIndex, loader)
+      const sampler = json.textures?.[textureIndex]?.sampler
+      const key = `${uri}|${JSON.stringify(sampler !== undefined ? json.samplers?.[sampler] ?? null : null)}`
+      let p = shared.get(key)
+      if (!p) {
+        p = load(textureIndex, sourceIndex, loader)
+        shared.set(key, p)
+      }
+      return p
     }
-    return p
+    return null
   }
 }
 
@@ -291,29 +298,33 @@ export async function rawMaps(scene: THREE.Object3D, parser: GLTFParser, filter:
   await Promise.all(done.values())
 }
 
-const defaultIO: ArmorLibraryIO = {
-  fetchJson: (url, signal) => api.get<unknown>(url, undefined, { signal }),
-  async loadSwatch(url, signal) {
-    const res = await fetch(apiUrl(url), { credentials: 'include', signal })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    // Data, not a color: no color-space conversion and no premultiplication.
-    const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
-    const canvas = new OffscreenCanvas(SWATCH_SIZE, SWATCH_SIZE)
-    const ctx = canvas.getContext('2d', { willReadFrequently: true }) // read back below
-    if (!ctx) throw new Error('2D canvas unavailable')
-    ctx.drawImage(bitmap, 0, 0, SWATCH_SIZE, SWATCH_SIZE)
-    bitmap.close()
-    return redBlue(ctx.getImageData(0, 0, SWATCH_SIZE, SWATCH_SIZE).data)
-  },
-  async loadGlb(url, base, textures, signal) {
-    const buffer = await fetchMesh(url, noProgress, signal)
-    const loader = withMeshopt(new GLTFLoader()).register((parser) => new SharedTextures(parser, textures))
-    const gltf = await loader.parseAsync(buffer, apiUrl(base))
-    prepareModel(gltf.scene)
-    await rawMaps(gltf.scene, gltf.parser)
-    gltf.scene.updateMatrixWorld(true)
-    return gltf.scene
-  },
+/** armorLibraryIO: a library's files over the network, its GPU images read through `ktx2` (the
+ *  renderer's loader, `ReplayScene3d.textureLoader`); null reads documents and PNG images only. */
+export function armorLibraryIO(ktx2: KTX2Loader | null): ArmorLibraryIO {
+  return {
+    fetchJson: (url, signal) => api.get<unknown>(url, undefined, { signal }),
+    async loadSwatch(url, signal) {
+      const res = await fetch(apiUrl(url), { credentials: 'include', signal })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      // Data, not a color: no color-space conversion and no premultiplication.
+      const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
+      const canvas = new OffscreenCanvas(SWATCH_SIZE, SWATCH_SIZE)
+      const ctx = canvas.getContext('2d', { willReadFrequently: true }) // read back below
+      if (!ctx) throw new Error('2D canvas unavailable')
+      ctx.drawImage(bitmap, 0, 0, SWATCH_SIZE, SWATCH_SIZE)
+      bitmap.close()
+      return redBlue(ctx.getImageData(0, 0, SWATCH_SIZE, SWATCH_SIZE).data)
+    },
+    async loadGlb(url, base, textures, signal) {
+      const buffer = await fetchMesh(url, noProgress, signal)
+      const loader = withKtx2(new GLTFLoader(), ktx2).register((parser) => new SharedTextures(parser, textures))
+      const gltf = await loader.parseAsync(buffer, apiUrl(base))
+      prepareModel(gltf.scene)
+      await rawMaps(gltf.scene, gltf.parser)
+      gltf.scene.updateMatrixWorld(true)
+      return gltf.scene
+    },
+  }
 }
 
 function noProgress(): void {}

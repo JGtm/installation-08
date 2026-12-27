@@ -10,7 +10,7 @@ import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
 
 import type { LoadProgress3d } from '../../model/loading3d_logic'
 import type { Action3dInputs } from '../action3dInputs'
-import { ArmorLibrary } from '../armorLibrary3d'
+import { ArmorLibrary, armorLibraryIO } from '../armorLibrary3d'
 import { SpartanArmory } from '../armory3d'
 import { COMPILE_WAIT_MAX_MS, waitWhileLinking } from '../compileReady3d'
 import { cssColor } from '../cssColor'
@@ -121,10 +121,10 @@ function weaponLibrary({ scene, onClose }: SceneLoad, path: string, gate: LoadGa
 }
 
 /** armorLibrary: the same for the armor pieces and for the weapon coatings. */
-function armorLibrary({ onClose }: SceneLoad, path: string, keyOf: (path: string) => string, cached: (path: string) => ArmorLibrary | undefined, store: (path: string, library: ArmorLibrary) => void): ArmorLibrary {
+function armorLibrary({ scene, onClose }: SceneLoad, path: string, keyOf: (path: string) => string, cached: (path: string) => ArmorLibrary | undefined, store: (path: string, library: ArmorLibrary) => void): ArmorLibrary {
   const key = keyOf(path)
   const kept = cached(path)
-  const library = kept ?? new ArmorLibrary(path, undefined, () => store(path, library))
+  const library = kept ?? new ArmorLibrary(path, armorLibraryIO(scene.textureLoader), () => store(path, library))
   if (kept) mark('cache-hit:armor-library')
   else store(path, library)
   sessionAssetCache.acquire(key)

@@ -52,7 +52,20 @@ func TestCharmsFromGame(t *testing.T) {
 	write("gamecms/inventory/weapon/charms/201-201-382c5bbe.json", `{"TagId":1120775360,"CommonData":{"Type":"WeaponCharm"}}`)
 
 	dir := t.TempDir()
-	ci := readCharms(context.Background(), a, root, module, dir, data, []string{"2b1824d5"}, nil)
+	paths, err := himap.GeometrySearchPathMonde(root, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gm, err := library.OpenModules(paths...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = gm.Close() }()
+	b := &libraryBuild{modelWriter: modelWriter{a: a, dir: dir}, dataDir: data, paths: paths, gm: gm, announce: func(string) {}, idx: &Index{WeapKeys: []string{"2b1824d5"}}}
+	if err := b.round(t.Context(), "Charms", b.charmPasses(t.Context()), &Result{}); err != nil {
+		t.Fatal(err)
+	}
+	ci := b.idx.Charms
 	model := ci.Models["42cdacc0"]
 	if model == "" {
 		t.Fatalf("War Hero not built: %+v", ci)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Piece 5a-1 of the Ekur port: write the five parts the coating builders read to a
-// folder, in the exact layout Ekur uses. Open the tag index on a deploy root, reproduce
+// Piece 5a-1 of the Ekur port: write the five parts the coating builders read to a zip
+// file, in the exact layout Ekur uses. Open the tag index on a deploy root, reproduce
 // globals.json, visor_data.json, stylelists/, styles/, and materials/ from the installed
 // game, and write them to disk.
 //
@@ -12,18 +12,25 @@
 package ekurport
 
 import (
+	"archive/zip"
+	"bytes"
+	"compress/flate"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"maps"
 	"os"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
+
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
 // ExportStats reports the parts WriteExport produced: one file per entry for the three
-// directories, and 1 each for the two singletons; Bytes is the total written.
+// directories, and 1 each for the two singletons; Bytes is their total before compression.
 type ExportStats struct {
 	Globals    int   `json:"globals"`
 	Visor      int   `json:"visor"`
@@ -55,24 +62,21 @@ type writeJob struct {
 	files func() ([]exportFile, error)
 }
 
-// exportFile is one file a job writes: its path relative to the export dir and its bytes.
+// exportFile is one file a job writes: its path in the export and its bytes.
 type exportFile struct {
 	rel  string
 	data []byte
 }
 
 // WriteExport opens the tag index on deployRoot, reproduces the five Ekur export parts,
-// and writes them under dir in the layout the builders read: globals.json,
-// visor_data.json, stylelists/<id>.json, styles/<ref>.json, materials/<id>.json. The
-// material files carry only textures and style_info, the two fields the builders read.
+// and writes them into the new zip file archive in the layout the builders read:
+// globals.json, visor_data.json, stylelists/<id>.json, styles/<ref>.json,
+// materials/<id>.json. The material files carry only textures and style_info, the two
+// fields the builders read.
 //
-// dir must be empty or absent; it is created otherwise refused. The ~52,000 small files
-// are written by a small worker pool so the run is fast without saturating the machine.
-// ctx is honored between files: a cancelled ctx stops the write and returns ctx.Err().
-func WriteExport(ctx context.Context, deployRoot, dir string) (ExportStats, error) {
-	if err := prepareExportDir(dir); err != nil {
-		return ExportStats{}, err
-	}
+// One archive, never loose files: they are ~52,000 of about 2 KB each, and creating them took
+// most of the export's time (50 s in all on a six-core laptop).
+func WriteExport(ctx context.Context, deployRoot, archive string) (ExportStats, error) {
 	idx, err := OpenTagIndex(deployRoot)
 	if err != nil {
 		return ExportStats{}, err
@@ -189,12 +193,12 @@ func WriteExport(ctx context.Context, deployRoot, dir string) (ExportStats, erro
 				return nil, err
 			}
 			out := make([]exportFile, 0, len(styles))
-			for ref, co := range styles {
-				data, err := json.Marshal(co)
+			for _, ref := range slices.Sorted(maps.Keys(styles)) {
+				file, err := oneFile("styles/"+ref+".json", styles[ref])
 				if err != nil {
 					return nil, err
 				}
-				out = append(out, exportFile{rel: "styles/" + ref + ".json", data: data})
+				out = append(out, file...)
 			}
 			return out, nil
 		}})
@@ -218,7 +222,7 @@ func WriteExport(ctx context.Context, deployRoot, dir string) (ExportStats, erro
 		}})
 	}
 
-	counts, bytes, err := runWriterPool(ctx, dir, jobs, 4)
+	counts, size, err := writeArchive(ctx, archive, jobs)
 	if err != nil {
 		return ExportStats{}, err
 	}
@@ -228,31 +232,8 @@ func WriteExport(ctx context.Context, deployRoot, dir string) (ExportStats, erro
 		StyleLists: counts[partStyleLists],
 		Styles:     counts[partStyles],
 		Materials:  counts[partMaterials],
-		Bytes:      bytes,
+		Bytes:      size,
 	}, nil
-}
-
-// prepareExportDir creates dir (and its parents) when absent, or refuses it when it
-// exists and is not an empty directory.
-func prepareExportDir(dir string) error {
-	info, err := os.Stat(dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return os.MkdirAll(dir, 0o755)
-		}
-		return fmt.Errorf("ekurport: stat %s: %w", dir, err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("ekurport: %s is not a directory", dir)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return fmt.Errorf("ekurport: read %s: %w", dir, err)
-	}
-	if len(entries) > 0 {
-		return fmt.Errorf("ekurport: export dir %s must be empty", dir)
-	}
-	return nil
 }
 
 // decodeCoatingSwatches decodes every "cmsw" tag in the index.
@@ -334,71 +315,71 @@ func oneFile(rel string, v any) ([]exportFile, error) {
 	return []exportFile{{rel: rel, data: data}}, nil
 }
 
-// runWriterPool writes every job's files from at most workers concurrent goroutines. It
-// honors ctx between files, and returns the per-part file counts and total bytes written.
-func runWriterPool(ctx context.Context, dir string, jobs []writeJob, workers int) ([numParts]int, int64, error) {
-	var mu sync.Mutex
-	var counts [numParts]int
-	var bytes int64
-	var firstErr error
-	setErr := func(e error) {
-		mu.Lock()
-		if firstErr == nil {
-			firstErr = e
-		}
-		mu.Unlock()
-	}
+// packedFile is one file of the archive, compressed.
+type packedFile struct {
+	header *zip.FileHeader
+	data   []byte
+}
 
-	jobCh := make(chan writeJob, len(jobs))
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for job := range jobCh {
-				files, err := job.files()
-				if err != nil {
-					setErr(err)
-					return
-				}
-				for _, f := range files {
-					if ctx.Err() != nil {
-						return
-					}
-					p := filepath.Join(dir, f.rel)
-					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-						setErr(err)
-						return
-					}
-					if err := os.WriteFile(p, f.data, 0o644); err != nil {
-						setErr(err)
-						return
-					}
-					mu.Lock()
-					counts[job.part]++
-					bytes += int64(len(f.data))
-					mu.Unlock()
-				}
+// deflaters are the workers' compressors: a new one per file would cost more than the file. The
+// fastest level is the one whose reset between two small files is free.
+var deflaters = sync.Pool{New: func() any {
+	d, _ := flate.NewWriter(nil, flate.BestSpeed) // fails on an unknown level only
+	return d
+}}
+
+// pack compresses one file.
+func pack(f exportFile) (packedFile, error) {
+	d := deflaters.Get().(*flate.Writer)
+	defer deflaters.Put(d)
+	var out bytes.Buffer
+	d.Reset(&out)
+	_, err := d.Write(f.data)
+	if err = errors.Join(err, d.Close()); err != nil {
+		return packedFile{}, fmt.Errorf("ekurport: compress %s: %w", f.rel, err)
+	}
+	return packedFile{data: out.Bytes(), header: &zip.FileHeader{Name: f.rel, Method: zip.Deflate, CRC32: crc32.ChecksumIEEE(f.data),
+		CompressedSize64: uint64(out.Len()), UncompressedSize64: uint64(len(f.data))}}, nil
+}
+
+// writeArchive makes every job's files on the build's workers, then writes them into the new zip file
+// path (one that exists is refused) in the jobs' order: the same game gives the same bytes. It returns
+// each part's file count and the bytes before compression.
+func writeArchive(ctx context.Context, path string, jobs []writeJob) (counts [numParts]int, size int64, err error) {
+	packed := make([][]packedFile, len(jobs))
+	err = parallel.Run(ctx, parallel.Sequence(len(jobs)), parallel.WorkersFor(ctx), nil, func(_ context.Context, i int) error {
+		files, err := jobs[i].files()
+		if err != nil {
+			return err
+		}
+		packed[i] = make([]packedFile, len(files))
+		for k, f := range files {
+			if packed[i][k], err = pack(f); err != nil {
+				return err
 			}
-		}()
-	}
-
-	var feedErr error
-	for _, j := range jobs {
-		select {
-		case jobCh <- j:
-		case <-ctx.Done():
-			feedErr = ctx.Err()
 		}
-		if feedErr != nil {
-			break
+		return nil
+	})
+	if err != nil {
+		return counts, 0, err
+	}
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return counts, 0, err
+	}
+	z := zip.NewWriter(out)
+	for i, files := range packed {
+		for _, f := range files {
+			w, err := z.CreateRaw(f.header)
+			if err == nil {
+				_, err = w.Write(f.data)
+			}
+			if err != nil {
+				return counts, 0, errors.Join(err, out.Close())
+			}
+			counts[jobs[i].part]++
+			size += int64(f.header.UncompressedSize64)
 		}
 	}
-	close(jobCh)
-	wg.Wait()
-
-	if feedErr != nil {
-		return counts, bytes, feedErr
-	}
-	return counts, bytes, firstErr
+	return counts, size, errors.Join(z.Close(), out.Close())
 }

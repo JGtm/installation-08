@@ -194,6 +194,13 @@ func CompressGLB(ctx context.Context, glb []byte, o Options) ([]byte, Stats, err
 	return buf.Bytes(), st, nil
 }
 
+// EncodeImage is the pass over one PNG or JPEG image that is in no GLB: its KTX2 file at the settings
+// of class c, through the context's encode cache when it carries one (WithEncodeCache).
+func EncodeImage(ctx context.Context, data []byte, c Class) ([]byte, error) {
+	enc, err := encodeCacheFrom(ctx).encode(ctx, data, job{class: c}, Preset)
+	return enc.data, err
+}
+
 // glbFile is an opened GLB: its document and where its binary chunk lies in the source.
 type glbFile struct {
 	doc            map[string]any
@@ -638,47 +645,10 @@ func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, j
 					continue
 				}
 				t0 := time.Now()
-				var enc encodedImage
-				var err error
-				if cache == nil {
-					enc, err = decodeAndEncode(src, jb, preset)
-					if err != nil {
-						fail(err)
-						continue
-					}
-				} else {
-					key := encodeCacheKey(src, jb.class, preset(jb.class))
-					if e, ok := cache.lookup(key); ok {
-						cache.hits.Add(1)
-						enc = e
-					} else {
-						enc, err = cache.runOnce(ctx, key, func() (encodedImage, error) {
-							cache.misses.Add(1)
-							return decodeAndEncode(src, jb, preset)
-						})
-						if err != nil {
-							fail(err)
-							continue
-						}
-						if enc.data == nil {
-							// A concurrent request finished this key's encode while the file
-							// lookup ran; its entry is on disk, so read it back. If that write
-							// failed (logged once), the entry is missing and this is a plain
-							// miss: encode it here.
-							if e, ok := cache.lookup(key); ok {
-								cache.hits.Add(1)
-								enc = e
-							} else {
-								cache.misses.Add(1)
-								enc, err = decodeAndEncode(src, jb, preset)
-								if err != nil {
-									fail(err)
-									continue
-								}
-								cache.store(ctx, key, enc)
-							}
-						}
-					}
+				enc, err := cache.encode(ctx, src, jb, preset)
+				if err != nil {
+					fail(err)
+					continue
 				}
 				off, err := store.put(enc.data)
 				if err != nil {

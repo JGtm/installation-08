@@ -81,7 +81,7 @@ func TestTracerLookReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = gm.Close() }()
-	w := effectWriter{a: a, gm: gm, dir: t.TempDir(), written: map[string]bool{}}
+	w := effectWriter{a: a, gm: gm, files: newEffectFiles(t.TempDir(), 0)}
 	for tag, want := range libTracers {
 		var id uint32
 		if _, err := fmt.Sscanf(tag, "%x", &id); err != nil {

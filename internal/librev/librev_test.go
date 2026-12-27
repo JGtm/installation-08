@@ -59,10 +59,11 @@ func TestFileLooksInTheOwnFolderFirst(t *testing.T) {
 	write(t, filepath.Join(old, IndexFile), `{"schema":21}`)
 	write(t, filepath.Join(old, "a.glb"), "a")
 	write(t, filepath.Join(own, "b.glb"), "b")
-	if got := File(data, "first-person", 21, "a.glb"); got != filepath.Join(old, "a.glb") {
+	there := func(path string) bool { _, err := os.Stat(path); return err == nil }
+	if got := File(data, "first-person", 21, "a.glb", there); got != filepath.Join(old, "a.glb") {
 		t.Errorf("a.glb from %s", got)
 	}
-	if got := File(data, "first-person", 21, "b.glb"); got != filepath.Join(own, "b.glb") {
+	if got := File(data, "first-person", 21, "b.glb", there); got != filepath.Join(own, "b.glb") {
 		t.Errorf("b.glb from %s", got)
 	}
 }

@@ -30,18 +30,18 @@ var gadgetGroups = map[string]bool{"bloc": true, "scen": true}
 // object attaches and writes their files into dir. The map is never nil; a family whose gadget
 // reads no effect is left out. First entry per model key wins.
 func readGadgetEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, equipment map[string]string) (map[string][]IdleEffect, error) {
-	ix, gm, err := openEffectModules(ctx, true, gameRoot, module)
+	ix, gm, done, err := openEffectModules(ctx, true, gameRoot, module)
 	if err != nil {
 		return nil, err
 	}
-	defer closeModuleIndex(ctx, ix)
+	defer done()
 	if gm == nil {
 		return nil, fmt.Errorf("gadget effects: library readers unavailable")
 	}
-	defer func() { _ = gm.Close() }()
 	families := refdata.Labels().EquipmentFamilies
 	// A gadget's glow also carries its lens flares (the translocator's five on the forearm).
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}, gm: gm, withFlares: true}
+	w := newEffectWriter(ctx, a, dir)
+	w.gm, w.withFlares = gm, true
 	out := map[string][]IdleEffect{}
 	for _, e := range refdata.EquipmentEnergy().Entries {
 		pickup, ok := e.PickupID()

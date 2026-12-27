@@ -20,18 +20,19 @@ func newBitReader(b []byte) *bitReader { return &bitReader{b: b} }
 
 // read returns the next n bits (n <= 32) as an unsigned value.
 func (r *bitReader) read(n uint) uint32 {
-	var v uint32
-	for i := uint(0); i < n; i++ {
-		if r.pos>>3 >= uint64(len(r.b)) {
-			r.err = errOutOfBits
-			return 0
-		}
-		if r.b[r.pos>>3]&(1<<(r.pos&7)) != 0 {
-			v |= 1 << i
-		}
-		r.pos++
+	if end := uint64(len(r.b)) * 8; r.pos+uint64(n) > end {
+		r.pos, r.err = end, errOutOfBits
+		return 0
 	}
-	return v
+	var v uint64
+	for got := uint(0); got < n; {
+		at := uint(r.pos & 7)
+		took := min(8-at, n-got)
+		v |= uint64(r.b[r.pos>>3]>>at&(1<<took-1)) << got
+		got += took
+		r.pos += uint64(took)
+	}
+	return uint32(v)
 }
 
 // bitsRead is the number of bits consumed so far.
@@ -45,26 +46,35 @@ type bitWriter struct {
 
 // write appends the low n bits (n <= 32) of v.
 func (w *bitWriter) write(v uint32, n uint) {
-	for i := uint(0); i < n; i++ {
+	bits := uint64(v) & (1<<n - 1)
+	for n > 0 {
 		if w.used == 0 {
 			w.b = append(w.b, 0)
 		}
-		if v&(1<<i) != 0 {
-			w.b[len(w.b)-1] |= 1 << w.used
-		}
-		w.used = (w.used + 1) & 7
+		took := min(8-w.used, n)
+		w.b[len(w.b)-1] |= byte(bits << w.used)
+		bits >>= took
+		n -= took
+		w.used = (w.used + took) & 7
 	}
 }
 
-// writeBytes appends whole bytes at the current bit position.
+// writeBytes appends whole bytes at the current bit position: each byte's low bits fill the last
+// byte, its high bits open the next one. Every audio packet passes here one bit past a byte
+// boundary, so this is most of a repack's time.
 func (w *bitWriter) writeBytes(p []byte) {
 	if w.used == 0 {
 		w.b = append(w.b, p...)
 		return
 	}
-	for _, c := range p {
-		w.write(uint32(c), 8)
+	at := len(w.b) - 1
+	w.b = append(w.b, p...)
+	carry := w.b[at]
+	for i, c := range p {
+		w.b[at+i] = carry | c<<w.used
+		carry = c >> (8 - w.used)
 	}
+	w.b[len(w.b)-1] = carry
 }
 
 // bytes returns the stream, its last byte padded with zero bits.

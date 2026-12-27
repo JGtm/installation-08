@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
+import { cloneShared } from './ktx2Textures3d'
 import { TextureArrayStore, arrayKeyOf, roomAfterSettle, settledDepth } from './textureArrayStore3d'
 
 /** A decoded map: RGBA bytes, as a DataTexture holds them. */
@@ -78,6 +79,21 @@ describe('TextureArrayStore', () => {
     expect(store.place(a)).toBe(pa)
     expect(store.place(new THREE.Texture())).toBeNull()
     expect([store.arrayCount, store.layerCount]).toEqual([2, 3])
+  })
+
+  it('gives a picture several textures show one layer, and another where they sample it differently', () => {
+    const store = new TextureArrayStore()
+    const picture = compressed(4, 4, 3)
+    const first = store.place(cloneShared(picture))
+    expect(store.place(cloneShared(picture))).toBe(first)
+    const tiled = () => { const t = cloneShared(picture); t.wrapS = THREE.RepeatWrapping; return t }
+    const other = store.place(tiled())
+    expect(other?.group).not.toBe(first?.group)
+    expect(store.place(tiled())).toBe(other)
+    expect(store.place(cloneShared(picture))).toBe(first)
+    // Another image of the same kind takes the next layer.
+    expect(store.place(compressed(4, 4, 3))?.layer).toBe(1)
+    expect(store.layerCount).toBe(3)
   })
 
   it('the array carries its sources\' settings and is allocated with nothing transferred', () => {

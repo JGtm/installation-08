@@ -43,8 +43,8 @@ anywhere.
   drive. If yours lives somewhere unusual, set `LEVELUP_HALO_DEPLOY` to its `deploy` folder.
 - A capable GPU: it is developed on an RTX 4080 with 64 GB of RAM. On a weaker card, use
   Standard textures rather than High.
-- Disk space: each map you watch is built once per texture quality, at roughly 600 MB to
-  1.5 GB per map per quality.
+- Disk space: about 3.5 GB for the app and the weapons, armor and sounds it builds from your game
+  on the first start, then roughly 500 MB to 1.6 GB for each map you watch, per texture quality.
 
 ### Run it
 
@@ -80,9 +80,9 @@ anywhere.
    files, once per texture quality. This takes a few minutes per map (longer at High); after
    that it opens right away.
 
-On the very first start the app also prepares, in the background, the things every match
-shares: weapons, armor, first-person arms, coatings and the announcer. The home screen's
-**Getting ready** panel shows their progress. You can sign in and fetch matches meanwhile.
+The very first start prepares what every match shares: weapons, armor, first-person arms,
+coatings and the announcer. The **Getting ready** screen names each step and the time left. It
+takes a minute or two.
 
 Your matches and builds live in `%LOCALAPPDATA%\infinite-theater-3d\data`.
 

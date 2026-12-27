@@ -26,6 +26,7 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 )
 
 // fpArsenal opens the arsenal on the first installed map (any installed map's index covers
@@ -155,7 +156,7 @@ func TestFPComponentTiming(t *testing.T) {
 
 	// Serial rig builds (read once per distinct rig through the memo, encode per weapon).
 	dir := t.TempDir()
-	dep := &depot{dir: dir, seen: map[string]bool{}}
+	dep := texdepot.New(dir)
 	memo := &rigMemo{entry: map[cleFull]*rigInFlight{}}
 	t0 = time.Now()
 	var serialOK int
@@ -171,7 +172,7 @@ func TestFPComponentTiming(t *testing.T) {
 
 	// Parallel rig builds on the worker pool.
 	parDir := t.TempDir()
-	dep2 := &depot{dir: parDir, seen: map[string]bool{}}
+	dep2 := texdepot.New(parDir)
 	memo2 := &rigMemo{entry: map[cleFull]*rigInFlight{}}
 	order := parallel.Sequence(len(weapons))
 	t0 = time.Now()

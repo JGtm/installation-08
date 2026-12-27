@@ -10,34 +10,62 @@ import (
 	"log/slog"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
+// attachmentOutcome is one entry's result from the pool, by its position in the entries' own order.
+type attachmentOutcome struct {
+	attachment AttachmentIndex
+	err        error
+}
+
 // writeAttachments writes each `ocad` entry that poses on one of the
-// Spartan's markers.
-func (b *library) writeAttachments(a *himap.Arsenal, r *himap.Armurerie) {
+// Spartan's markers, on the pool the pieces use (writePieces); an entry that
+// cannot be written is recorded in index.Failures. The error is ctx's end.
+func (b *library) writeAttachments(ctx context.Context, a *himap.Arsenal, r *himap.Armurerie) error {
 	names := map[uint32]bool{}
 	for _, g := range r.Marqueurs {
 		names[g.Nom] = true
 	}
 	accs, others, unreadable := a.AccessoiresDuModele(b.ctx, names)
-	b.index.Attachments = []AttachmentIndex{}
+	type entry struct {
+		tag  uint32
+		rank int
+		e    himap.EntreeAccessoire
+		key  string
+	}
+	var entries []entry
 	multi := 0
 	for _, acc := range accs {
 		for k, e := range acc.Entrees {
-			key := AttachmentKey(Identifier(acc.ID), k)
+			entries = append(entries, entry{acc.ID, k, e, AttachmentKey(Identifier(acc.ID), k)})
 			if len(e.Marqueurs) > 1 {
 				multi++
 			}
-			ai, err := b.writeAttachment(a, acc.ID, k, e, key)
-			if err != nil {
-				b.failure(key, err)
-				continue
-			}
-			b.index.Attachments = append(b.index.Attachments, ai)
 		}
+	}
+	total := len(entries)
+	outcomes := make([]attachmentOutcome, total)
+	err := parallel.Run(ctx, parallel.Sequence(total), parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Attachments", total), func(_ context.Context, i int) error {
+		en := entries[i]
+		outcomes[i].attachment, outcomes[i].err = b.writeAttachment(a, en.tag, en.rank, en.e, en.key)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	b.index.Attachments = []AttachmentIndex{}
+	for i, o := range outcomes {
+		if o.err != nil {
+			b.failure(entries[i].key, o.err)
+			continue
+		}
+		b.index.Attachments = append(b.index.Attachments, o.attachment)
 	}
 	slog.InfoContext(b.ctx, "spartan attachments", "attachments", len(accs), "otherModels", others,
 		"unreadable", unreadable, "entriesWithSeveralMarkers", multi)
+	return nil
 }
 
 // writeAttachment writes the entry k of the accessory id and returns its index

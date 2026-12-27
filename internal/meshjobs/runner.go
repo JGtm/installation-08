@@ -170,9 +170,12 @@ type Snapshot struct {
 	// not started, and a build whose chain reports no progress all read 0), and it reaches 1
 	// only when the file is written and the build has succeeded (the runner sets it on success).
 	Progress float64
-	// Stage is the build step the build is in ("geometry", "lighting", "writing", "textures"),
-	// as named by the build; empty when none is reported.
+	// Stage is the build step the build is in ("geometry", "lighting", "writing", "textures",
+	// "Pieces 318/452"), as named by the build; empty when none is reported.
 	Stage string
+	// Took is how long the build of this process took, for a module it made ready; zero for one that was
+	// there before.
+	Took time.Duration
 }
 
 // Ready reports whether the state is one in which the mesh file is present and servable.
@@ -203,6 +206,43 @@ type progressKey struct{}
 func ProgressFromContext(ctx context.Context) ProgressReporter {
 	rep, _ := ctx.Value(progressKey{}).(ProgressReporter)
 	return rep
+}
+
+// WithProgressRange returns ctx with its reporter (none: ctx as it is) moved into the part from..to of
+// the build: a step that reports its own 0..1 under the returned context moves the bar over that part.
+func WithProgressRange(ctx context.Context, from, to float64) context.Context {
+	rep := ProgressFromContext(ctx)
+	if rep == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, progressKey{}, progressRange{rep, from, to})
+}
+
+// WithoutProgress returns ctx without its reporter: for the steps of a pool that is counted as a whole
+// (Counted), whose own reports would talk over the count.
+func WithoutProgress(ctx context.Context) context.Context {
+	return context.WithValue(ctx, progressKey{}, nil)
+}
+
+// Counted is a worker pool's progress callback that reports "what done/total" to ctx's reporter (nil
+// without one).
+func Counted(ctx context.Context, what string, total int) func(done int) {
+	rep := ProgressFromContext(ctx)
+	if rep == nil {
+		return nil
+	}
+	return func(done int) {
+		rep.Report(float64(done)/float64(total), fmt.Sprintf("%s %d/%d", what, done, total))
+	}
+}
+
+type progressRange struct {
+	rep      ProgressReporter
+	from, to float64
+}
+
+func (p progressRange) Report(frac float64, stage string) {
+	p.rep.Report(p.from+(p.to-p.from)*min(max(frac, 0), 1), stage)
 }
 
 // priorityKey is the context key the runner uses to carry a build's priority item keys.
@@ -281,9 +321,10 @@ type Runner struct {
 	cancelling  bool
 	started     map[string]time.Time
 	result      map[string]BuildResult
-	progress    map[string]progressInfo // module -> build progress (fraction + stage)
-	priority    map[string][]string     // module -> item keys to build first, most recent first
-	cancel      context.CancelFunc      // the active build's cancel, or nil
+	took        map[string]time.Duration // how long the builds that ended well took
+	progress    map[string]progressInfo  // module -> build progress (fraction + stage)
+	priority    map[string][]string      // module -> item keys to build first, most recent first
+	cancel      context.CancelFunc       // the active build's cancel, or nil
 	pumpStarted bool
 	done        chan struct{}
 	kick        chan struct{} // signals the pump that work may be waiting
@@ -315,6 +356,7 @@ func New(build Builder, gameRoot string, ready func(string) bool) (*Runner, erro
 		cancelled: make(map[string]bool),
 		started:   make(map[string]time.Time),
 		result:    make(map[string]BuildResult),
+		took:      make(map[string]time.Duration),
 		progress:  make(map[string]progressInfo),
 		done:      make(chan struct{}),
 		kick:      make(chan struct{}, 1),
@@ -565,7 +607,8 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 	slog.Info("build started", "job", module)
 	t0 := time.Now()
 	res, err := r.build(ctx, module, r.gameRoot, out)
-	took := time.Since(t0).Round(100 * time.Millisecond).String()
+	elapsed := time.Since(t0)
+	took := elapsed.Round(100 * time.Millisecond).String()
 	r.mu.Lock()
 	switch {
 	case r.cancelling:
@@ -579,6 +622,7 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 		r.cancelled[module] = true
 	} else if err == nil {
 		r.result[module] = res
+		r.took[module] = elapsed
 		// Progress reaches 1 only now: the file is written and the build succeeded.
 		r.progress[module] = progressInfo{frac: 1}
 	} else {
@@ -675,6 +719,7 @@ func (r *Runner) snapshotLocked(module string) Snapshot {
 		if res, ok := r.result[module]; ok {
 			s.Bytes = res.Bytes
 			s.Triangles = res.Triangles
+			s.Took = r.took[module]
 		}
 		// A build that just finished in this process reports its completed fraction (1); a
 		// module ready from disk without a build here has no progress to report.

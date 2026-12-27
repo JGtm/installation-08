@@ -2,16 +2,14 @@
 
 package firstperson
 
-// write.go holds the small shared helpers the library build uses: an atomic file write
-// (temp name then rename, so a reader never sees a half-written GLB or a torn index) and
-// the shared texture depot, where every rig's images are stored once, named by the content
-// digest.
+// write.go holds the atomic file write the library build uses (temp name then rename, so a
+// reader never sees a half-written GLB or a torn index). The images the rigs and the arm pieces
+// share are in a depot (internal/texdepot).
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -100,52 +98,4 @@ func becomesWhole(path string, size int64) bool {
 		time.Sleep(10 * time.Millisecond)
 	}
 	return false
-}
-
-// depot covers each rig image once, named by the digest of its content: two rigs that
-// share an image (the arm masks, the weapon's textures) share the file.
-type depot struct {
-	dir        string
-	seen       map[string]bool
-	files      int
-	bytes      int64
-	references int
-	// mu (LOCAL-CHANGE (infinite-theater-3d)): the parallel rig build pool calls store from
-	// several goroutines at once; it guards seen/files/bytes/references and the dedup
-	// write below, so the depot's counts (and index.Textures, read from them) are exact
-	// however many rigs run at once.
-	mu sync.Mutex
-}
-
-// store writes the image (if not already written) and returns its name, a URI relative to
-// the GLB that names it: the view resolves it against the rig's URL, on the same route.
-func (d *depot) store(data []byte, mime string) (string, error) {
-	// LOCAL-CHANGE (infinite-theater-3d): KTX2 images from the KTX2 pass.
-	extension := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/ktx2": "ktx2"}[mime]
-	if extension == "" {
-		return "", fmt.Errorf("image of type %q: neither PNG, JPEG nor KTX2", mime)
-	}
-	name := textureFile(data, extension)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.references++
-	if d.seen[name] {
-		return name, nil
-	}
-	// The name is the content's digest, so a whole file of that name is this image: another rig's
-	// depot wrote it, and replacing it fails while a viewer reads it.
-	file := filepath.Join(d.dir, name)
-	written := int64(len(data))
-	if !isWhole(file, written) {
-		if _, err := writeFile(file, func(w ioWriter) error {
-			_, werr := w.Write(data)
-			return werr
-		}); err != nil && !becomesWhole(file, written) {
-			return "", fmt.Errorf("image %s: %w", name, err)
-		}
-	}
-	d.seen[name] = true
-	d.files++
-	d.bytes += written
-	return name, nil
 }

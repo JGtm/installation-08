@@ -28,6 +28,7 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
@@ -118,8 +119,8 @@ type weaponModelRigPlan struct {
 
 // BuildWeaponModelRigs builds the first-person rig of each pair not already cached with ONE
 // arsenal open, the first-person weapon list and the weapon records read once. Each pair's rig is
-// the one BuildWeaponModelRig always wrote (the same forced regions, a fresh depot and rig memo
-// per pair, so the same content-digest file). Pairs on distinct weapons build in parallel
+// the one BuildWeaponModelRig always wrote (the same forced regions, a fresh rig memo per pair, the
+// images named by their content, so the same content-digest file). Pairs on distinct weapons build in parallel
 // (rigPoolSize); pairs on the same weapon go in successive rounds, since the forced regions are
 // per weapon on the arsenal (himap ForceRegions, not safe alongside a running build). The error
 // is the batch's own (the game files, the folder); a pair's own failure is in its result.
@@ -153,6 +154,8 @@ func BuildWeaponModelRigs(ctx context.Context, opts Options, pairs []WeaponModel
 	}
 	defer func() { _ = a.Close() }()
 	a.SurfaceCote(1024) // the library's own cap (Build)
+	dep := texdepot.New(dir)
+	dep.Surfaces(ctx, a)
 	tOpen := time.Now()
 	none := func(i int, why error) error {
 		key := pairs[i].Key
@@ -249,6 +252,7 @@ func BuildWeaponModelRigs(ctx context.Context, opts Options, pairs []WeaponModel
 				return out, err
 			}
 			x.SurfaceCote(1024)
+			dep.Surfaces(ctx, x)
 			arsenals = append(arsenals, x)
 		}
 		for _, pl := range round {
@@ -264,7 +268,6 @@ func BuildWeaponModelRigs(ctx context.Context, opts Options, pairs []WeaponModel
 		jb := jobs[k]
 		pl := jb.pl
 		p := pairs[pl.i]
-		dep := &depot{dir: dir, seen: map[string]bool{}}
 		memo := &rigMemo{entry: map[cleFull]*rigInFlight{}}
 		tr := time.Now()
 		file, _, err := buildRig(ctx, jb.a, pl.src, fmt.Sprintf("%08x", p.Weapon), dir, dep, coats, memo)

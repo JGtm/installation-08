@@ -24,6 +24,7 @@ import type { LoadGate } from './loadGate3d'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
+import { API_BASE_URL } from '@/lib/api/client'
 import { isNotFound } from '@/lib/replay/queries'
 
 import { disposeScene, rawMaps } from './armorLibrary3d'
@@ -379,7 +380,8 @@ export class WeaponModels {
     const loading = (async () => {
       try {
         const buffer = await fetchMesh(`${this.base}/${key}.glb`, noProgress, this.abort.signal)
-        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, '')
+        // Its painted surfaces' images are files beside it (`texture-<digest>.ktx2`).
+        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${API_BASE_URL}${this.base}/`)
         const extras = gltf.parser.json.asset?.extras as {
           vehicleSeats?: Record<string, [number, number, number]>
           vehicleMuzzles?: Record<string, [number, number, number][]>

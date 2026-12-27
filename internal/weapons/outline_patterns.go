@@ -33,30 +33,19 @@ type OutlinePatterns struct {
 // readOutlinePatterns writes the pattern bitmaps into dir; nil when any is unreadable (the view
 // then draws the fill without its patterns).
 func readOutlinePatterns(ctx context.Context, a *himap.Arsenal, dir string) *OutlinePatterns {
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
+	w := newEffectWriter(ctx, a, dir)
 	out := &OutlinePatterns{}
 	for _, id := range outlinePatternBitmaps {
-		file, layers, mono, err := w.texture(id)
+		s, err := w.sheet(id)
 		if err != nil {
 			slog.WarnContext(ctx, "outline pattern texture unreadable", "bitmap", id, "err", err)
 			return nil
 		}
-		first, _, err := a.BitmapParticule(id, 0, effectTextureSide)
-		if err != nil {
-			slog.WarnContext(ctx, "outline pattern texture unreadable", "bitmap", id, "err", err)
-			return nil
-		}
-		srgb, signed, err := a.EspaceBitmap(id)
-		if err != nil {
-			slog.WarnContext(ctx, "outline pattern color space unreadable", "bitmap", id, "err", err)
-			return nil
-		}
-		b := first.Image.Bounds()
 		out.Textures = append(out.Textures, OutlinePattern{
-			IdleTexture: IdleTexture{Name: "pattern", File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono},
+			IdleTexture: s.texture("pattern"),
 			ID:          fmt.Sprintf("%08x", id),
-			Width:       b.Dx(),
-			Height:      b.Dy(),
+			Width:       s.width,
+			Height:      s.height,
 		})
 	}
 	return out

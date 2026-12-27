@@ -27,6 +27,7 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -38,7 +39,8 @@ import (
 // pairs as having no weapon model.
 // 3: the surface-color glow (shader c1505561, the Inferno Bandit's lava 42b09267) exports its light
 // (himap formesEmissives); revision 2 baked it with no emission.
-const WeaponModelRevision = 3
+// 4: a painted hard surface's images lie beside the GLBs (weapons library 180).
+const WeaponModelRevision = 4
 
 // generatorWeaponModelGLB names the chain that produced a weapon model GLB, in its extras.
 const generatorWeaponModelGLB = "cmd/infinite-theater-3d build-weapons (halo-infinite-map-images, weapon model)"
@@ -169,6 +171,7 @@ func BuildWeaponModels(ctx context.Context, opts WeaponModelOptions, pairs []Wea
 	}
 	defer func() { _ = a.Close() }()
 	a.SurfaceCote(512) // the weapon library's own cap (Build)
+	texdepot.New(dir).Surfaces(ctx, a)
 	tOpen := time.Now()
 	ids := make([]uint32, 0, len(todo))
 	for _, i := range todo {

@@ -84,6 +84,29 @@ func TestRun_CancellationStopsWorkers(t *testing.T) {
 	}
 }
 
+// A pool whose context ends before every item ran says so: its results are not whole.
+func TestRun_StoppedReturnsContextError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var ran atomic.Int64
+	err := Run(ctx, Sequence(200), 4, nil, func(_ context.Context, i int) error {
+		if ran.Add(1) == 8 {
+			cancel()
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v after %d of 200 items, want context.Canceled", err, ran.Load())
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	if err := Run(ctx, Sequence(3), 1, func(done int) {
+		if done == 3 {
+			cancel() // every item ran: the results are whole
+		}
+	}, func(context.Context, int) error { return nil }); err != nil {
+		t.Fatalf("Run = %v after every item ran", err)
+	}
+}
+
 func TestRun_ProgressCountsEveryItem(t *testing.T) {
 	const n = 30
 	var last atomic.Int64

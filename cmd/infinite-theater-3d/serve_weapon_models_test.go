@@ -55,6 +55,22 @@ func TestWeaponModelRoute(t *testing.T) {
 	if w := get("/api/weapons/0a1992bc@model-8b762ab0.glb"); w.Code != http.StatusConflict {
 		t.Fatalf("uncached without a map: %d %s", w.Code, w.Body.String())
 	}
+	// A painted model's image is served from the folder of the GLB that names it, for good.
+	library, model := "texture-"+strings.Repeat("a1", 32)+".ktx2", "texture-"+strings.Repeat("b2", 32)+".ktx2"
+	for file, body := range map[string]string{filepath.Join(weapons.LibraryBuildDir(root.Dir()), library): "library image", filepath.Join(dir, model): "model image"} {
+		if err := os.WriteFile(file, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{library: "library image", model: "model image"} {
+		w := get("/api/weapons/" + name)
+		if w.Code != 200 || w.Body.String() != want || w.Header().Get("Content-Type") != "image/ktx2" || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
+			t.Fatalf("%s: %d %q %v", name, w.Code, w.Body.String(), w.Header())
+		}
+	}
+	if w := get("/api/weapons/texture-" + strings.Repeat("c3", 32) + ".ktx2"); w.Code != 404 {
+		t.Fatalf("absent image: %d", w.Code)
+	}
 }
 
 // TestFirstPersonWeaponModelRoute — GET /api/first-person/<weap>@model-<hex>.glb serves the cached

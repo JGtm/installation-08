@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
@@ -19,22 +20,35 @@ type setupStep struct {
 	Label    string  `json:"label"`
 	State    string  `json:"state"`
 	Progress float64 `json:"progress"`
-	Seconds  float64 `json:"seconds"`
-	Bytes    int64   `json:"bytes"`
-	Error    string  `json:"error,omitempty"`
-	job      string
-	start    time.Time
-	logged   bool
+	// Seconds is how long the step took, or has run.
+	Seconds float64 `json:"seconds"`
+	// Expected is how long it takes on this PC, in seconds, as far as the steps behind it tell
+	// (setupClock).
+	Expected float64 `json:"expected"`
+	// Detail is what the running step is at ("Pieces 318/452"), empty when its build does not say.
+	Detail string `json:"detail,omitempty"`
+	// Skipped: its files were there before this setup, so it takes no time.
+	Skipped bool   `json:"skipped,omitempty"`
+	Bytes   int64  `json:"bytes"`
+	Error   string `json:"error,omitempty"`
+	job     string
+	// share is the seconds the step took on the reference PC (setupSteps).
+	share  float64
+	start  time.Time
+	logged bool
 }
 type setupResponse struct {
-	Phase   string      `json:"phase"`
-	Steps   []setupStep `json:"steps"`
-	Overall float64     `json:"overall"`
+	Phase string      `json:"phase"`
+	Steps []setupStep `json:"steps"`
+	// Overall is the part of setup's time that is behind it, 0 to 1, and Left the seconds to go.
+	Overall float64 `json:"overall"`
+	Left    float64 `json:"left"`
 }
 type setupTracker struct {
 	mu             sync.Mutex
 	dir            string
 	started        time.Time
+	clock          setupClock
 	steps          []setupStep
 	totalLogged    bool
 	game           string
@@ -44,19 +58,38 @@ type setupTracker struct {
 }
 
 func newSetupTracker(dir string) *setupTracker { return &setupTracker{dir: dir, started: time.Now()} }
+
+// setupSteps are setup's steps, each with the seconds it took in a first start on the reference PC (12
+// threads of a desktop processor of 2024, 2026-12-26). Only how they compare matters: the screen's bars and
+// its time to go are shares of them, scaled by this PC's own pace (setupClock). The coatings step
+// counts nothing: it starts beside the first build and is through before it.
 func setupSteps() []setupStep {
-	defs := []struct{ key, label, job string }{
-		{"icons", "Icons", meshjobs.JobWeaponIcons}, {"hud", "HUD", meshjobs.JobHudIcons},
-		{"ranks", "Ranks", meshjobs.JobRanks}, {"backdrop", "Backdrop", meshjobs.JobBackdrop},
-		{"announcer", "Announcer", meshjobs.JobAnnouncer}, {"coatings", "Coatings", ""},
-		{"weapons", "Weapons", meshjobs.JobWeapons}, {"arms", "Arms", meshjobs.JobFirstPerson},
-		{"armor", "Armor", meshjobs.JobSpartanPieces},
+	defs := []struct {
+		key, label, job string
+		share           float64
+	}{
+		{"coatings", "Coatings", "", 0},
+		{"icons", "Icons", meshjobs.JobWeaponIcons, 3}, {"hud", "HUD", meshjobs.JobHudIcons, 2},
+		{"ranks", "Ranks", meshjobs.JobRanks, 0.5}, {"backdrop", "Backdrop", meshjobs.JobBackdrop, 0.2},
+		{"announcer", "Announcer", meshjobs.JobAnnouncer, 7}, {"weapons", "Weapons", meshjobs.JobWeapons, 9.5},
+		{"arms", "Arms", meshjobs.JobFirstPerson, 5.5}, {"armor", "Armor", meshjobs.JobSpartanPieces, 21.5},
+		{"warmup", "Warmup", "", 1},
 	}
-	steps := make([]setupStep, 0, len(defs)+1)
+	steps := make([]setupStep, 0, len(defs))
 	for _, d := range defs {
-		steps = append(steps, setupStep{Key: d.key, Label: d.label, job: d.job, State: "pending"})
+		steps = append(steps, setupStep{Key: d.key, Label: d.label, job: d.job, share: d.share, State: "pending"})
 	}
-	return append(steps, setupStep{Key: "warmup", Label: "Warmup", State: "pending"})
+	return steps
+}
+
+// step is the step of a key.
+func (t *setupTracker) step(key string) *setupStep {
+	for i := range t.steps {
+		if t.steps[i].Key == key {
+			return &t.steps[i]
+		}
+	}
+	return &setupStep{}
 }
 
 type setupLogLine struct {
@@ -88,6 +121,16 @@ func (t *setupTracker) log(step string, start time.Time, bytes int64, result str
 	defer f.Close()
 	_, _ = f.Write(append(line, '\n'))
 }
+
+// skip marks a step whose files are there already.
+func (s *setupStep) skip() { s.State, s.Progress, s.Skipped = "done", 1, true }
+
+// again puts a step back in line.
+func (s *setupStep) again() {
+	s.State, s.Progress, s.Seconds, s.Skipped, s.Error = "pending", 0, 0, false, ""
+	s.logged, s.start = false, time.Now()
+}
+
 func (t *setupTracker) finish(s *setupStep, result string) {
 	if s.logged {
 		return
@@ -121,28 +164,25 @@ func (t *setupTracker) startWith(h serverHandlers, game string, found bool, read
 		}
 		if s.Key == "coatings" {
 			if !coatingActive {
-				s.State = "done"
-				s.Progress = 1
+				s.skip()
 				t.finish(s, "skipped-ready")
 			}
 			continue
 		}
 		if !t.installError && ready(s.job) && !(coatingActive && (s.Key == "weapons" || s.Key == "arms" || s.Key == "armor")) {
-			s.State = "done"
-			s.Progress = 1
+			s.skip()
 			t.finish(s, "skipped-ready")
 			continue
 		}
 		anyWork = true
 	}
 	if !anyWork && !t.installError {
-		s := &t.steps[len(t.steps)-1]
-		s.State = "done"
-		s.Progress = 1
+		s := t.step("warmup")
+		s.skip()
 		t.finish(s, "skipped-ready")
 	}
 	if t.installError {
-		s := &t.steps[0]
+		s := t.step("icons")
 		s.State = "failed"
 		s.Error = "Halo Infinite was not found on this PC, so maps, weapons and coatings cannot be built."
 		t.finish(s, "failed")
@@ -180,6 +220,7 @@ func (t *setupTracker) update(h serverHandlers) setupResponse {
 		if s.Key == "coatings" {
 			if active {
 				s.State = "running"
+				s.Seconds = time.Since(s.start).Seconds()
 			} else if cs.State == setupFailed {
 				s.State = "failed"
 				s.Error = cs.Error
@@ -199,6 +240,7 @@ func (t *setupTracker) update(h serverHandlers) setupResponse {
 		case meshjobs.StateBuilding:
 			s.State = "running"
 			s.Progress = snap.Progress
+			s.Detail = snap.Stage
 			if !snap.StartedAt.IsZero() {
 				s.start = snap.StartedAt
 			}
@@ -206,9 +248,19 @@ func (t *setupTracker) update(h serverHandlers) setupResponse {
 		case meshjobs.StateQueued:
 			s.State = "pending"
 		case meshjobs.StateReady:
+			s.Bytes = snap.Bytes
+			if snap.Took == 0 && s.State == "pending" {
+				// Nothing was built for it: its files were there.
+				s.skip()
+				t.finish(s, "skipped-ready")
+				continue
+			}
 			s.State = "done"
 			s.Progress = 1
-			s.Bytes = snap.Bytes
+			// The build's own time: one that began and ended between two looks never showed its start.
+			if snap.Took > 0 {
+				s.start = time.Now().Add(-snap.Took)
+			}
 			t.finish(s, "done")
 		case meshjobs.StateFailed, meshjobs.StateCancelled:
 			s.State = "failed"
@@ -220,16 +272,20 @@ func (t *setupTracker) update(h serverHandlers) setupResponse {
 		}
 	}
 	phase := "ready"
-	overall := 0.0
-	for _, s := range t.steps {
-		overall += s.Progress
+	for i := range t.steps {
+		s := &t.steps[i]
+		if s.State != "running" {
+			s.Detail = ""
+		}
 		if s.State == "failed" {
 			phase = "failed"
 		} else if s.State != "done" && phase != "failed" {
 			phase = "running"
 		}
 	}
-	overall /= float64(len(t.steps))
+	// Nothing of the app is up behind the screen: its builds have the whole PC.
+	jobpriority.WholeMachine(phase == "running")
+	overall, left := t.clock.look(time.Now(), phase == "running", t.steps)
 	terminal := true
 	for _, step := range t.steps {
 		if step.Key != "warmup" && step.State != "done" && step.State != "failed" {
@@ -260,7 +316,7 @@ func (t *setupTracker) update(h serverHandlers) setupResponse {
 		}
 	}
 	steps := append([]setupStep(nil), t.steps...)
-	return setupResponse{phase, steps, overall}
+	return setupResponse{Phase: phase, Steps: steps, Overall: overall, Left: left}
 }
 func (h serverHandlers) handleSetupState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, h.setup.update(h))
@@ -279,13 +335,7 @@ func (h serverHandlers) handleSetupRetry(w http.ResponseWriter, r *http.Request)
 		coatingActive := h.coatingsSetup.active
 		h.coatingsSetup.mu.Unlock()
 		if coatingActive {
-			for i := range t.steps {
-				if t.steps[i].Key == "coatings" {
-					t.steps[i].State = "pending"
-					t.steps[i].logged = false
-					t.steps[i].start = time.Now()
-				}
-			}
+			t.step("coatings").again()
 		}
 	}
 	t.totalLogged = false
@@ -297,10 +347,7 @@ func (h serverHandlers) handleSetupRetry(w http.ResponseWriter, r *http.Request)
 		if t.installError {
 			continue
 		}
-		s.State = "pending"
-		s.Error = ""
-		s.logged = false
-		s.start = time.Now()
+		s.again()
 		if s.Key == "coatings" {
 			h.startCoatingsSetup()
 		} else if s.job != "" {

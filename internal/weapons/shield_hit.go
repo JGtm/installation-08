@@ -32,13 +32,11 @@
 package weapons
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
-	"image/png"
 	"log/slog"
 	"math"
 
@@ -192,27 +190,6 @@ func readCurve(props []byte, f int) *GeneratorCurve {
 // bitmapFormatA8 is the bitm format code of a8_unorm (bitmapdecode's table, libtool `bitmap`).
 const bitmapFormatA8 = 0
 
-// alphaOnlyTexture writes the a8_unorm bitmap `id` as the GPU samples it, (0, 0, 0, a), as
-// fx-<id>-a8.png. The shield generator's pixel program (shbc f863791a) reads component 0 of each
-// noise; an a8_unorm view answers 0 there, where the decoder's single-channel image (himap
-// Texture.Monocanal) copies the value into R, G and B. efge cae7b355's second noise is bitm
-// 00003b45, 1x1 a8_unorm at 1.0: read as white it made the plasma term p1^(4..8), about 0.
-func (w effectWriter) alphaOnlyTexture(id uint32) (string, error) {
-	file := effectAlphaTextureFile(id)
-	t, _, err := w.a.BitmapParticule(id, 0, effectTextureSide)
-	if err != nil {
-		return "", fmt.Errorf("bitmap %08x: %w", id, err)
-	}
-	if w.written[file] {
-		return file, nil
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, alphaOnly(t.Image)); err != nil {
-		return "", err
-	}
-	return file, w.write(file, buf.Bytes())
-}
-
 // alphaOnly is a single-channel image `img` (its value in R) as an a8 view samples it: rgb 0, alpha the value.
 func alphaOnly(img *image.NRGBA) *image.NRGBA {
 	out := image.NewNRGBA(img.Bounds())
@@ -309,9 +286,9 @@ type generatorTag struct {
 	additive    bool
 	alphaMode   uint8 // the generator material's alpha blend mode (1 additive, 8 add_src_times_dstalpha, ...)
 	doubleSided bool  // the generator's "Double sided" flag
-	constants  []byte
-	properties []byte         // cbPropertiesConstants, raw registers (empty when the tag has none)
-	textures   map[int]uint32 // $Globals register offset -> bitm id
+	constants   []byte
+	properties  []byte         // cbPropertiesConstants, raw registers (empty when the tag has none)
+	textures    map[int]uint32 // $Globals register offset -> bitm id
 }
 
 // readGeneratorTag walks an `efge` tag down to its first generator's material, whose constant
@@ -537,15 +514,11 @@ func readShieldGenerator(ctx context.Context, a *himap.Arsenal, gameRoot, module
 	if err != nil {
 		return nil, err
 	}
-	ix, err := himap.NewModuleIndex(paths...)
+	ix, done, err := openIndex(ctx, paths...)
 	if err != nil {
 		return nil, fmt.Errorf("shield tag index: %w", err)
 	}
-	defer func() {
-		if err := ix.Close(); err != nil {
-			slog.WarnContext(ctx, "closing shield tag index", "err", err)
-		}
-	}()
+	defer done()
 	raw, err := ix.Extract(id)
 	if err != nil {
 		slog.WarnContext(ctx, "shield generator absent", "efge", fmt.Sprintf("%08x", id), "err", err)
@@ -564,28 +537,23 @@ func readShieldGenerator(ctx context.Context, a *himap.Arsenal, gameRoot, module
 	g.Additive = gt.additive
 	g.AlphaBlendMode = int(gt.alphaMode)
 	g.DoubleSided = gt.doubleSided
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
+	files := newEffectWriter(ctx, a, dir).files
 	for reg, slot := range map[int]*GeneratorTexture{regNoise1: &g.Noise1, regNoise2: &g.Noise2, regHitBlob: &g.HitBlob} {
 		tid, ok := gt.textures[reg]
 		if !ok {
 			slog.WarnContext(ctx, "shield generator texture missing", "efge", fmt.Sprintf("%08x", id), "register", reg)
 			return nil, nil
 		}
-		var file string
+		read := files.sheet
 		if format, ok := a.FormatBitmap(tid); ok && format == bitmapFormatA8 {
-			file, err = w.alphaOnlyTexture(tid)
-		} else {
-			file, _, _, err = w.texture(tid)
+			read = files.alphaSheet
 		}
+		s, err := read(a, tid)
 		if err != nil {
 			slog.WarnContext(ctx, "shield generator texture unreadable", "bitm", fmt.Sprintf("%08x", tid), "err", err)
 			return nil, nil
 		}
-		srgb, _, err := a.EspaceBitmap(tid)
-		if err != nil {
-			return nil, err
-		}
-		*slot = GeneratorTexture{File: file, SRGB: srgb}
+		*slot = GeneratorTexture{File: s.file, SRGB: s.srgb}
 	}
 	return &g, nil
 }

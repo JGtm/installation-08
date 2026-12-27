@@ -83,7 +83,7 @@ func writeSpartanPiecesFixtures(dir string) error {
 	files := map[string]string{
 		spartanpieces.FileIndex:                       `{"schema":2,"mode":"3db5318c","generator":"test","skeleton":{"bones":[],"root":-1},"pieces":[{"key":"0b7e328b-13d24f1f","region":"0b7e328b","permutation":"13d24f1f","file":"piece-0b7e328b-13d24f1f.glb","triangles":1,"bbox":{"min":[0,0,0],"max":[1,1,1]},"bytes":1}],"attachments":[],"markers":[],"themes":[],"textures":{"files":1,"bytes":12,"references":1},"failures":[]}`,
 		"piece-0b7e328b-13d24f1f.glb":                 glbFixture,
-		"texture-" + strings.Repeat("0", 16) + ".png": "texture-bytes",
+		"texture-" + strings.Repeat("0", 64) + ".png": "texture-bytes",
 		spartanpieces.FileCoatings:                    `{"schema":2,"globals":{},"default_styles":{},"styles":{},"visors":{"patterns":{},"colors":{}}}`,
 		"coating-f56eda13.json":                       `{"style":"f56eda13","lists":{},"styles":{}}`,
 	}

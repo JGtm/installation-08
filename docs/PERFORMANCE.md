@@ -1052,3 +1052,47 @@ render bundles record the static draws once and replay them with no per-draw scr
 From sections 17 and 18, Jordan chose plan A: our own retained draw lists on WebGL, reusing three's compiled
 programs, with three drawing whatever is not moved yet; WebGPU (plan B) to follow. The design, the pieces, their
 measurements and the next steps are in [RETAINED-RENDERER.md](RETAINED-RENDERER.md).
+
+## 20. The first start: 15 minutes to under one (2026-12-26)
+
+What the app prepares from the game files before the first match, on an empty data folder. Seconds, each from the app's own
+setup log. The laptop has 6 cores; the second PC was held to 12 threads and ran beside other work.
+
+| Step | Laptop, before | Second PC, before | Second PC, now |
+|---|---|---|---|
+| Coatings table (beside the first steps) | 50 | 6.5 | 1 |
+| Icons | 47 | 14.3 | 3.2 |
+| HUD | 49.8 | 27.5 | 2.0 |
+| Ranks | 20 | 12.1 | 0.5 |
+| Announcer and map sounds | 104.5 | 70.3 | 6.9 |
+| Weapons | 179.6 | 93.3 | 9.7 |
+| Arms | 376.1 | 123.4 | 6.0 |
+| Armor | 153 | 73.8 | 19.7 |
+| **Setup, all of it** | **931** | **415** | **48.6** |
+| The rest in the background (every weapon, every arm, vehicles), through after | 1,490 | not run | 109 |
+
+Not measured on the laptop yet with the new code. From the ratio of the first two columns, a bit under 2 minutes (INFERRED).
+
+Where the time was, and what went:
+
+- **Encoding the game's textures again.** Every painted surface was unpacked to PNG, then encoded to a compressed texture of our own
+  (most of the arms' 6 minutes). The game stores nearly all of them as BC7, BC1 or BC5 blocks the card reads as they are, so the
+  blocks pass through: BC7 and BC5 untouched (a normal map's green turned inside the blocks), BC1 rewritten as BC7 block for block.
+  Of the armor's 6,259 different surface images 99 are still encoded. Compared pixel for pixel on 40 weapons with what the game's
+  own blocks decode to: 97% of the texels within 1 of 255, all within 3. The game's own smaller levels replace the ones we computed.
+- **The same image once for every model that uses it.** A library stores an image once, named by its content
+  (`internal/texdepot`), and the models name it.
+- **One thing at a time.** The sounds, the HUD's parts, the passes behind the weapon models and the coatings table each used one or
+  two cores. While the setup screen is up a build takes every core; afterwards half of them.
+- **PNG at the highest compression** for icons, badges and effect sheets: now the fast setting, for a few percent more disk.
+- **52,435 small files** of the coatings table: one archive of 18 MB.
+
+On the disk after everything: 3.2 GB in 29,274 files. The texture blocks lie packed (Zstandard) and are unpacked as they are served.
+
+Where the 48.6 s go now (processor seconds, second PC): armor 248 (attachments 97, pieces 76; 66 of it on surface images, of which
+the levels under 4 x 4 blocks 18), weapons 75 (32 of it writing effect sheets as PNG), arms 52. Three quarters of the processor is
+busy on average. What would save more is in [TODO.md](TODO.md) under "App, installer, tools and release".
+
+The bars of the setup screen take their lengths from this log (`setupSteps` in `setup_state.go`, `progress...` in the libraries);
+measure again after a change that moves the time from one step to another. `IT3D_CPUPROFILE=<folder>` writes one processor profile
+for each build job.

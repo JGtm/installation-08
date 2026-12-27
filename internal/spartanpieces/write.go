@@ -2,19 +2,16 @@
 
 // write.go holds the small shared helpers of the library build: the atomic
 // file write (temp name then rename, so a reader never sees a half-written
-// GLB or a torn index), the JSON write, and the shared texture depot, where
-// every GLB's images are stored once, named by the content digest.
+// GLB or a torn index) and the JSON write. The images the GLBs share are in a
+// depot (internal/texdepot).
 package spartanpieces
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sync"
 )
 
 // axesGLB is the axis mapping published in every GLB's extras, under the
@@ -62,52 +59,4 @@ func writeJSON(path string, v any) (int64, error) {
 		_, err := w.Write(raw)
 		return err
 	})
-}
-
-// fileTexture is the depot file name of a shared image: the first 16 hex
-// digits of its content digest, and its extension (png, jpg).
-func fileTexture(digest [32]byte, extension string) string {
-	return filePrefixTexture + hex.EncodeToString(digest[:])[:digestLength] + "." + extension
-}
-
-// textureDepot stores each image once, named by the digest of its content.
-type textureDepot struct {
-	dir        string
-	seen       map[string]bool
-	files      int
-	bytes      int64
-	references int
-	// mu (LOCAL-CHANGE (infinite-theater-3d)): the parallel piece build pool calls store from
-	// several goroutines at once; it guards seen/files/bytes/references and the dedup
-	// write below.
-	mu sync.Mutex
-}
-
-// store stores the image (when this build has not stored it yet) and returns
-// its name, a URI relative to the GLB that names it.
-func (d *textureDepot) store(data []byte, mime string) (string, error) {
-	// LOCAL-CHANGE (infinite-theater-3d): KTX2 images from the KTX2 pass.
-	extension := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/ktx2": "ktx2"}[mime]
-	if extension == "" {
-		return "", fmt.Errorf("image of type %q: neither PNG, JPEG nor KTX2", mime)
-	}
-	digest := sha256.Sum256(data)
-	name := fileTexture(digest, extension)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.references++
-	if d.seen[name] {
-		return name, nil
-	}
-	n, err := writeFile(filepath.Join(d.dir, name), func(w io.Writer) error {
-		_, err := w.Write(data)
-		return err
-	})
-	if err != nil {
-		return "", fmt.Errorf("image %s: %w", name, err)
-	}
-	d.seen[name] = true
-	d.files++
-	d.bytes += n
-	return name, nil
 }

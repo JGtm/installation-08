@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
@@ -63,9 +64,10 @@ func parseBank(tags tagSource, tag uint32) (*wwise.Bank, error) {
 }
 
 // streams indexes the media of the game's SFX file packages, opened the first time a media is
-// not embedded in its bank, and kept across maps.
+// not embedded in its bank, and kept across maps. It is safe for concurrent use.
 type streams struct {
 	dir     string
+	mu      sync.Mutex // guards the opening of entries
 	entries map[uint64]streamRef
 }
 
@@ -79,36 +81,42 @@ func (s *streams) mediaBytes(b *wwise.Bank, id uint32) ([]byte, error) {
 	if raw, ok := b.Embedded[id]; ok {
 		return raw, nil
 	}
-	if s.entries == nil {
-		if err := s.open(); err != nil {
-			return nil, err
-		}
+	entries, err := s.open()
+	if err != nil {
+		return nil, err
 	}
-	if r, ok := s.entries[uint64(id)]; ok {
+	if r, ok := entries[uint64(id)]; ok {
 		return r.pack.ReadEntry(r.entry)
 	}
 	return nil, fmt.Errorf("media %d is in no bank and no package", id)
 }
 
-func (s *streams) open() error {
+// open returns the packages' media, indexed the first time it is asked.
+func (s *streams) open() (map[uint64]streamRef, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.entries != nil {
+		return s.entries, nil
+	}
 	list, err := os.ReadDir(s.dir)
 	if err != nil {
-		return fmt.Errorf("ambience: %w", err)
+		return nil, fmt.Errorf("ambience: %w", err)
 	}
-	s.entries = map[uint64]streamRef{}
+	entries := map[uint64]streamRef{}
 	for _, e := range list {
 		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".pck") {
 			continue
 		}
 		p, err := wwise.ReadPackageFile(filepath.Join(s.dir, e.Name()))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, pe := range p.Entries {
-			if _, dup := s.entries[pe.ID]; !dup && pe.Table != wwise.TableBanks {
-				s.entries[pe.ID] = streamRef{p, pe}
+			if _, dup := entries[pe.ID]; !dup && pe.Table != wwise.TableBanks {
+				entries[pe.ID] = streamRef{p, pe}
 			}
 		}
 	}
-	return nil
+	s.entries = entries
+	return entries, nil
 }

@@ -479,7 +479,8 @@ func WriteForgeObjectEffects(ctx context.Context, gameRoot, mapModule, dir strin
 	instances := objectMarkerInstances(ctx, a)
 	markers := objectMarkers(instances)
 	all := ForgeObjectAttachments(gm, objs, fns, markers)
-	w := effectWriter{a: a, gm: gm, dir: dir, written: map[string]bool{}}
+	w := newEffectWriter(ctx, a, dir)
+	w.gm = gm
 	out := &ForgeObjectEffects{Effects: map[string]ShotEffect{}, Functions: fns, Placements: []ForgeObjectEffect{}, Loops: map[string]EffectLoop{}}
 	seen := map[string]bool{}
 	shaders := generatorShaders{}

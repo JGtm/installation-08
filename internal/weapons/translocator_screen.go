@@ -141,11 +141,11 @@ func (r shotReader) screenMaterial(ctx context.Context) (*himap.MaterialRaw, err
 	if err != nil {
 		return nil, fmt.Errorf("translocator screen material paths: %w", err)
 	}
-	ix, err := himap.NewModuleIndex(paths...)
+	ix, done, err := openIndex(ctx, paths...)
 	if err != nil {
 		return nil, fmt.Errorf("translocator screen material index: %w", err)
 	}
-	defer closeModuleIndex(ctx, ix)
+	defer done()
 	tag, err := ix.Extract(translocatorScreenMaterial)
 	if err != nil {
 		slog.WarnContext(ctx, "translocator screen material absent", "mat", fmt.Sprintf("%08x", translocatorScreenMaterial), "err", err)
