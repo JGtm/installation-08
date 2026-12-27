@@ -76,9 +76,9 @@ anywhere.
 3. **Pick a match** under Recent matches and click **Fetch**. The app downloads that match's
    film and stats.
 
-4. **Watch.** The first time you open a match on a map, the app builds that map from your game
-   files, once per texture quality. This takes a few minutes per map (longer at High); after
-   that it opens right away.
+4. **Watch.** The first time you open a match on a map takes a few minutes: the app builds the
+   map from your game files, once per texture quality, and your graphics driver prepares its
+   shaders. After that it opens much faster.
 
 The very first start prepares what every match shares: weapons, armor, first-person arms,
 coatings and the announcer. The **Getting ready** screen names each step and the time left. It
