@@ -1,16 +1,16 @@
 # Hindsight performance tracker
 
-Updated 2026-12-27. Reviewed through `8b5b858dc` on main. All dates below are in 2026. Tests used several builds.
-Check the executable before applying a result to an installation.
+Updated 2026-12-27. All dates below are in 2026. Each result belongs to the build in its row.
+The three PCs ran different builds. These runs describe playback on each PC. Hardware comparisons need a common build and scene.
 
 **The goal is 120 real pictures per second at 1920×1080 with the same image quality.** That allows 8.33 ms between
 pictures. We aim for 8.00 ms on the drawing thread. The browser graphics thread and GPU also have to keep up.
 
-| Test PC | Presented FPS on the reviewed revision | Latest useful evidence | Next measurement |
+| Test PC | Presented FPS in a short clip | Longer playback or comparison | Next measurement |
 |---|---|---|---|
-| [Desktop · RTX 4080](#desktop) | Unmeasured | Live Fire draw time **10.64 ms**, 2.64 ms over the draw target | Quiet, labels on, count presented frames and long gaps at 120 Hz |
-| [Second PC · RTX 3090](#second-pc) | Unmeasured | Same test **10.07 ms**, 2.07 ms over target | Repeat on the 3090 and record the display cap. Use it for paired draw timings at 59 Hz |
-| [Laptop · RTX 2060 mobile](#laptop) | Unmeasured on any build | Setup fell from **15:31 to 2:21** with background work. Earlier Aquarius run hit 100% GPU in 78 of 84 samples | Time the new all-in-setup build, first play and steady playback on AC power |
+| [Desktop · RTX 4080](#desktop) | **57.2** · Live Fire, High, 1920×1080 | 66.0 drawn FPS over three warm minutes, with other work active | Repeat D5 on a quiet PC with the same build as the second PC |
+| [Second PC · RTX 3090](#second-pc) | **53.4** · Live Fire, High, 1920×1080 | 56.74 drawn FPS over one minute, 59 Hz display | Separate the 59 Hz display limit from uncapped draw throughput |
+| [Laptop · RTX 2060 mobile](#laptop) | **22.2** · Aquarius, Standard, 1061×596 | 3.2 presented on Intel UHD in the same scene | Verify automatic GPU selection on a fresh launch and measure GPU time per frame |
 
 [Record a run](#record-a-run) · [Frame-rate experiments](FRAME-RATE.md) · [Setup and load history](PERFORMANCE.md) · [Open work](TODO.md)
 
@@ -24,12 +24,18 @@ Core i5-13500, 64 GB RAM, RTX 4080 16 GB, 120 Hz. Live Fire, High for all rows. 
 
 | Date · ID | Test | Result | Conditions and source |
 |---|---|---|---|
+| Dec 27 · D5 | Live Fire, labels in picture, 1920×1080 | **57.17 presented FPS** in the fight, p95 gap 25.11 ms. **65.99 drawn FPS** over three warm 60 s passes | Combined private build 56, `51836c51f`. Desktop under load. First minute 62.70 drawn, then 66.44, 66.41, 65.13. Warm draw mean 13.69 ms |
 | Dec 26 · D1 | Reuse draw lists, off → on | Mean **11.74 → 10.64 ms** (−9.4%). Mean of lap p90s 15.83 → 14.30 ms | Faster in 4/4 laps. `74925b17b`, [frame rate §23](FRAME-RATE.md#23-what-draws-and-how-is-kept-from-one-picture-to-the-next-2026-12-26-morning) |
 | Dec 26 · D2 | Open with shaders stored | 65 s to ready | One start. A separate run took 236 s while Windows favored slower cores. See `0ab4420d1` and [§24](FRAME-RATE.md#24-with-nobody-at-the-pc-windows-uses-only-the-slow-cores-2026-12-26) |
 | Dec 25–26 · D3 | HTML labels → labels in the picture | **53.5 → 54.7 drawn FPS** over all four laps (+1.2) | Other apps used 32–64% of CPU. The new method's first lap ran at 43.0 FPS. Dropping it gives 58.6. `08f96d578`, [§21](FRAME-RATE.md#21-the-name-tags-drawn-in-the-picture-2026-12-25-night) |
 | Dec 25–26 · D4 | Same label change, browser trace | **54.1 → 61.9 presented FPS** (+7.8) | One separate 3 s trace per condition. Too short for a sustained rate. [§21](FRAME-RATE.md#21-the-name-tags-drawn-in-the-picture-2026-12-25-night) |
 
-D3 and D4 predate the draw-list change. There is no measured combined FPS gain yet.
+D5 counted 514 distinct presentations from 516 canvas submissions over 8.99 s. The same interval drew
+57.35 FPS. At the window's original 1810×1018 size a separate 13 s trace showed 55.24 FPS. The desktop
+had substantial background CPU load. A 15 s trace timed out and contributed no data.
+
+D3 and D4 predate the draw-list change. D5 measures playback on one build. A paired test is still needed
+to attribute a combined gain.
 For D1 and S6 the project reports 55.4 million comparisons of reused lists, buffers and entries against
 fresh ones across Live Fire and Outlook, with no differences. See [the accuracy checks](FRAME-RATE.md#23-what-draws-and-how-is-kept-from-one-picture-to-the-next-2026-12-26-morning).
 
@@ -40,6 +46,8 @@ The uncapped RTX 5090 experiment has its own row.
 
 | Date · ID | Test | Result | Conditions and source |
 |---|---|---|---|
+| Dec 27 · S12 | Live Fire, High, labels in picture, 1920×1080 | **53.4 presented FPS** across two fight traces (52.79, 53.98). p95 gaps 34.61 and 34.56 ms | RTX 3090 on `da266139d`, 59 Hz. One 60 s pass drew 56.74 FPS. Normal display pacing |
+| Dec 27 · S11 | Live Fire at original window size, 1399×787 | **54.15 presented FPS**, p95 gap 34.39 ms. Warm draw average 56.34 FPS | Same build and settings as S12. First minute 56.37 drawn, then 56.23, 56.33, 56.47. The resolution menu said 1080p |
 | Dec 27 · S8 | Empty data folder, all libraries in setup | **75.0 s** to both setup completion and last library built | 12 threads, low priority, concurrent download. `42c3f3fa1`, [setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27) |
 | Dec 27 · S9 | Live Fire shader preparation experiment | **99 s** cold, **39 s** to precompile 339 programs then **60 s** to ready, **59 s** with usual cache | RTX 3090, Standard, 1080p setting, 1399×787 view. One sample each, app ready timer. `ahead-1` |
 | Dec 26 · S2 | First map and match layer, old → new build | Aquarius **31.4 → 11.6 s**. Solitude (Forge) **39.5 → 19.7 s** | Standard, 12 threads. One build per condition. `e161f472d`, [map build §21](PERFORMANCE.md#21-a-maps-build-at-its-first-open-aquarius-in-12-seconds-31-before-2026-12-26) |
@@ -69,13 +77,21 @@ The laptop has no measured result for the newer setup that finishes every librar
 
 | Date · ID | Test | Result | Conditions and source |
 |---|---|---|---|
+| Dec 27 · L7 | Aquarius stairs, RTX 2060 selected at launch | **22.19 presented FPS** across three short traces (22.23, 22.72, 21.62). Mean 30.50 drawn FPS in those traces. Each p95 gap was about 76 ms | Private laptop build, AC, High performance power plan. 590 distinct presentations from 818 canvas submissions. GPU samples reached 100% at 960 MHz |
+| Dec 27 · L6 | Same clip, default start, Intel UHD | **3.22 presented FPS**, p95 gap 611 ms in one 8.08 s trace. Drew 3.22 and 3.33 FPS | Same binary as L7, before any GPU override. Worker reported Intel UHD. Separate launches and cache states |
+| Dec 27 · L8 | Same clip on the RTX 2060, comparison closed | **20.94 and 20.78 presented FPS**. Drew 30.87 and 30.00 FPS in those traces | Same session after L7, two 9 s samples. Flag path visible. No clear recovery from closing the comparison |
 | Dec 27 · L5 | Empty data folder and browser profile, faster split setup | **141 s (2:21)** from first build to setup complete (−85% vs L4). Last background job finished at **317 s (5:17)** from first build | AC power, High performance, WebView2 159.0.4402.78. One setup, no match opened. [Setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27) |
 | Dec 26 · L1 | Aquarius, Standard, match on screen | **78/84** samples at 100% GPU, six at zero. Busy samples averaged 41.7 W at 960 MHz and ranged from 79.4 to 85.9 °C | `record-2`, 20:08:40 up to but excluding 20:15:20. No frame counter |
 | Dec 26 · L2 | Same interval, dedicated video memory | Busy samples averaged **3,185 MiB** for the app, **3,645 MiB** on the whole card | App still held 1,622 MiB at 20:40:04, about 25 min after leaving. One observation cannot establish a leak |
 | Dec 26 · L3 | First Aquarius open, Standard, empty shaders | **About 6 min** from initial map activity to apparent playback, including 59.5 s map + 14.4 s layer | Approximate from `record-2`. No precise ready event. Catalyst's map alone took 76 s (relayed) |
 | Dec 26 · L4 | First setup, empty data folder | **931 s (15:31)** to finish setup. Background work finished at 1,490 s (24:50) from start | [Setup §20](PERFORMANCE.md#20-the-first-start-everything-built-in-a-little-over-a-minute-25-before-2026-12-26-and-27). Compare with L5 |
 
-**Inferred.** GPU saturation may limit laptop playback. Check GPU time and presented frames together at fixed power
+L6–L8 used the featured Aquarius clip on Standard at 1×, first person, labels in the picture, 1061×596.
+L6 and L7 kept the comparison open with match context visible. The worker identified the active GPU on each
+launch. The RTX 2060 showed about 6.9 times as many new pictures per second as Intel in this scene.
+An app setting now requests the RTX 2060 on launch. These runs do not test a build with automatic card selection.
+
+**Inferred.** The RTX 2060 may be limiting playback. Measure GPU time and presentation together at fixed power
 and temperature. The graphics process used roughly 2,000 CPU-seconds during L3. Shader compilation could explain
 much of the wait. A repeat with the map already built and empty versus populated shader caches would test that.
 
@@ -86,6 +102,11 @@ much of the wait. A repeat with the map already built and empty versus populated
   same picture. Record the 95th percentile gap between presentations in ms so stutter stays visible.
 - **Drawn FPS** counts rendered pictures over elapsed playback time. **Draw ms** times the render call.
   GPU execution and browser work overlap it. Never convert the latter to FPS or add the three durations.
+- **D5, S11 and S12** use the same film, player and first-person camera on High with labels in the picture.
+  Seek to 28 s at 1×. Counting starts around 29.2 s, so a 9 s trace covers the fight through 38.2 s and
+  a 60 s draw pass runs through 89.2 s. Average equal-length passes. Check the physical drawing buffer
+  even at the 1080p setting. Verify the canvas surface against the draw counter each launch. The numeric
+  surface ID can change after reopening a map.
 - **D1 and S6** use Live Fire, High, first person, 1080p target, render width 1920. Three laps start at film
   28 s and one at 60 s. After 1 s, alternate methods every 12 pictures for 12 s and skip the first three of
   each window. Weight laps equally. The reported p90 is the mean of four lap percentiles.
