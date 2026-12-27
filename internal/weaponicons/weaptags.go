@@ -33,6 +33,7 @@ import (
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
@@ -78,7 +79,7 @@ func weapTagsByIndex(ctx context.Context, ix *tagIndex, kfNames map[int]string) 
 	// archives buildIndex left open.
 	const block = 256
 	blocks := (len(refs) + block - 1) / block
-	err = parallel.Run(ctx, parallel.Sequence(blocks), parallel.WorkersFor(ctx), nil, func(ctx context.Context, i int) error {
+	err = parallel.Run(ctx, parallel.Sequence(blocks), parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Game files", blocks), func(ctx context.Context, i int) error {
 		for _, r := range refs[i*block : min((i+1)*block, len(refs))] {
 			data, err := ix.extract(r)
 			if err != nil {

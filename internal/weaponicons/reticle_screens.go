@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -36,6 +37,8 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
 	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
 // ReticleScreensName is the HUD set's file of the reticle screens.
@@ -432,46 +435,11 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 	// And the atlases the corner's sprite quads bind at run time (weapon contour, grenade and
 	// equipment glyphs), which no spec node names.
 	drawn = append(drawn, cornerItemBitmaps()...)
-	for _, hexID := range drawn {
-		if r.Bitmaps[hexID] != "" {
-			continue
-		}
-		id, err := strconv.ParseUint(hexID, 16, 32)
-		if err != nil || id == 0 {
-			continue
-		}
-		name := ReticleBitmapFile(uint32(id))
-		if uint32(id) != reticleKillBurstTag {
-			n, b, err := writeScreenBitmap(ctx, ix, uint32(id), out, name)
-			if err != nil {
-				return 0, 0, fmt.Errorf("reticle bitmap: %w", err)
-			}
-			written += n
-			bytes += b
-			frames, sizes, fn, fb, err := writeBitmapFramesSized(ctx, ix, uint32(id), out)
-			if err != nil {
-				return 0, 0, fmt.Errorf("reticle bitmap frames: %w", err)
-			}
-			for k, v := range frames {
-				r.Bitmaps[k] = v
-			}
-			for k, v := range sizes {
-				if r.BitmapSizes == nil {
-					r.BitmapSizes = map[string][2]int{}
-				}
-				r.BitmapSizes[k] = v
-			}
-			written += fn
-			bytes += fb
-		}
-		r.Bitmaps[hexID] = name
-		if w, h, err := bitmapSizeOf(ix, uint32(id)); err == nil {
-			if r.BitmapSizes == nil {
-				r.BitmapSizes = map[string][2]int{}
-			}
-			r.BitmapSizes[hexID] = [2]int{w, h}
-		}
+	n, b, err := r.writeBitmaps(ctx, ix, drawn, out)
+	if err != nil {
+		return 0, 0, err
 	}
+	written, bytes = written+n, bytes+b
 	if err := r.readReticleStrings(ctx, ix, parts); err != nil {
 		return 0, 0, err
 	}
@@ -493,6 +461,65 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 		return 0, 0, err
 	}
 	return written + 1, bytes + len(blob), nil
+}
+
+// writeBitmaps writes the bitmaps the screens draw, once each, on every core, and records their files
+// and sizes. It returns the files written and their bytes.
+func (r *ReticleScreens) writeBitmaps(ctx context.Context, ix *tagIndex, drawn []string, out string) (written, bytes int, err error) {
+	type bitmap struct {
+		hexID          string
+		id             uint32
+		files          map[string]string
+		sizes          map[string][2]int
+		written, bytes int
+	}
+	var all []*bitmap
+	seen := map[string]bool{}
+	for _, hexID := range drawn {
+		if id, err := strconv.ParseUint(hexID, 16, 32); err == nil && id != 0 && !seen[hexID] {
+			seen[hexID] = true
+			all = append(all, &bitmap{hexID: hexID, id: uint32(id)})
+		}
+	}
+	// The index is only read here: buildIndex left its archives open.
+	err = parallel.Run(ctx, parallel.Sequence(len(all)), parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Reticles", len(all)), func(ctx context.Context, i int) error {
+		b := all[i]
+		name := ReticleBitmapFile(b.id)
+		if b.id != reticleKillBurstTag {
+			var err error
+			if b.written, b.bytes, err = writeScreenBitmap(ctx, ix, b.id, out, name); err != nil {
+				return fmt.Errorf("reticle bitmap: %w", err)
+			}
+			files, sizes, fn, fb, err := writeBitmapFramesSized(ctx, ix, b.id, out)
+			if err != nil {
+				return fmt.Errorf("reticle bitmap frames: %w", err)
+			}
+			b.files, b.sizes = files, sizes
+			b.written += fn
+			b.bytes += fb
+		}
+		if b.files == nil {
+			b.files, b.sizes = map[string]string{}, map[string][2]int{}
+		}
+		b.files[b.hexID] = name
+		if w, h, err := bitmapSizeOf(ix, b.id); err == nil {
+			b.sizes[b.hexID] = [2]int{w, h}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, b := range all {
+		maps.Copy(r.Bitmaps, b.files)
+		if len(b.sizes) > 0 && r.BitmapSizes == nil {
+			r.BitmapSizes = map[string][2]int{}
+		}
+		maps.Copy(r.BitmapSizes, b.sizes)
+		written += b.written
+		bytes += b.bytes
+	}
+	return written, bytes, nil
 }
 
 // ReticleScreensVersion is reticle-screens.json's format: 2 adds the sights' screens (Scopes, and each

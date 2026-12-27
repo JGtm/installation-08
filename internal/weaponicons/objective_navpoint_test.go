@@ -17,8 +17,8 @@ func TestObjectiveNavColorName(t *testing.T) {
 
 func TestObjectiveFileStemsServed(t *testing.T) {
 	stems := objectiveFileStems()
-	if len(stems) != 24 {
-		t.Fatalf("%d stems, want 24 (fill and outline per ownership for the waypoint and the carrier, two glyphs each, seven zone glyphs, the arrow): %v", len(stems), stems)
+	if len(stems) != 26 {
+		t.Fatalf("%d stems, want 26 (fill and outline per ownership for the waypoint and the carrier, two glyphs each, seven zone glyphs, two zone meters, the arrow): %v", len(stems), stems)
 	}
 	all := HudFileNames()
 	for _, s := range stems {
