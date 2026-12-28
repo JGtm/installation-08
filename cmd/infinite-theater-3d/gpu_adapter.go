@@ -44,6 +44,8 @@ type gpuAdapter struct {
 	// LUIDHigh and LUIDLow: the adapter's LUID this boot (Windows LUID: LONG HighPart, DWORD LowPart).
 	LUIDHigh int32
 	LUIDLow  uint32
+	// VideoMemory: the card's own memory in bytes (a processor's graphics have next to none).
+	VideoMemory uint64
 }
 
 // pciID is "VVVV:DDDD", upper-case hex.
@@ -180,6 +182,25 @@ var appGPUAdapter = sync.OnceValue(func() gpuAdapterChoice {
 	}
 	return c
 })
+
+// videoMemoryOf is the video memory in bytes of the card a choice draws on, 0 with no graphics card
+// at all (Windows then draws on the processor). ok is false when it is not known which card that is.
+func videoMemoryOf(c gpuAdapterChoice, lister adapterLister) (bytes uint64, ok bool) {
+	if c.Adapter != nil {
+		return c.Adapter.VideoMemory, true
+	}
+	list, err := lister.adapters()
+	switch {
+	case err != nil || len(list) > 1:
+		return 0, false
+	case len(list) == 0:
+		return 0, true
+	}
+	return list[0].VideoMemory, true
+}
+
+// appVideoMemory is videoMemoryOf the app's own choice, read once.
+var appVideoMemory = sync.OnceValues(func() (uint64, bool) { return videoMemoryOf(appGPUAdapter(), systemAdapters) })
 
 // applyGPUAdapterFlag makes --gpu-adapter win over IT3D_GPU_ADAPTER (a rig panel passes a literal
 // argument list and cannot set variables). An empty value leaves the environment as it is.

@@ -39,13 +39,13 @@ import { useAuthState } from './useAuthState'
 import { cleanMapName } from './matchSelectModel'
 import type { LoadState } from '../features/match-replay/model/loading3d_logic'
 import {
-  HIGH_VIDEO_MEMORY_NOTE,
   QUALITY_BUILD_COST,
   READY_HOLD_MS,
   buildLineOf,
   offersQualityChoice,
   preGameStepOfDocument,
   sceneStepOf,
+  videoMemoryNote,
   overallLoad,
   splitRosters,
   usePreGameCountdown,
@@ -55,6 +55,7 @@ import { ReplayViewer } from './MatchViewScreen'
 import { MatchNotFetched } from './MatchNotFetched'
 import { ProgressLine } from './ProgressLine'
 import { DriverNote } from './DriverNote'
+import { useHostDriver } from '../lib/hostSystem'
 import { LoadingCredit } from './LoadingCredit'
 import { matchStageOf, publishAppState } from '../lib/appState'
 import { Screen } from '../ui/Screen'
@@ -174,6 +175,7 @@ function QualityChoice({
   onPick: (quality: TextureQuality) => void
 }) {
   const anyBuilt = TEXTURE_QUALITIES.some((q) => built[q])
+  const videoMemoryGB = useHostDriver()?.videoMemoryGB
   const intro = cancelled
     ? 'Build cancelled · pick a texture quality'
     : anyBuilt
@@ -203,7 +205,7 @@ function QualityChoice({
           )
         })}
       </div>
-      <p className="bc-quality-note">{HIGH_VIDEO_MEMORY_NOTE}</p>
+      <p className="bc-quality-note">{videoMemoryNote(videoMemoryGB)}</p>
       <p className="bc-quality-note">
         Each map only needs to be built once per quality. Matches on this map will skip this step after that.
       </p>

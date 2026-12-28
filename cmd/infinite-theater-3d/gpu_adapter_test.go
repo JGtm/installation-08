@@ -157,3 +157,26 @@ func TestParseServeFlagsGPUAdapter(t *testing.T) {
 		t.Fatalf("parseServeFlags: %+v, %v", f, err)
 	}
 }
+
+// TestVideoMemoryOf — the memory is that of the card the app draws on; no card at all is 0, and a
+// machine whose choice could not be made is not known.
+func TestVideoMemoryOf(t *testing.T) {
+	big := gpuAdapter{Description: "big", VideoMemory: 16 << 30}
+	own := gpuAdapter{Description: "own", VideoMemory: 128 << 20}
+	for _, c := range []struct {
+		name   string
+		lister fakeAdapters
+		want   uint64
+		ok     bool
+	}{
+		{"the faster of two", fakeAdapters{list: []gpuAdapter{own, big}, first: 1}, 16 << 30, true},
+		{"the only one", fakeAdapters{list: []gpuAdapter{own}}, 128 << 20, true},
+		{"none", fakeAdapters{}, 0, true},
+		{"no choice", fakeAdapters{list: []gpuAdapter{own, big}, rankErr: errors.New("x")}, 0, false},
+		{"no list", fakeAdapters{err: errors.New("x")}, 0, false},
+	} {
+		if got, ok := videoMemoryOf(resolveGPUAdapter("", c.lister), c.lister); got != c.want || ok != c.ok {
+			t.Errorf("%s: %d, %v, want %d, %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}

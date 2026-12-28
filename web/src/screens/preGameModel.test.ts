@@ -5,8 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BUILD_SHARE,
   COUNTDOWN_SKIP_GUARD_MS,
+  HIGH_VIDEO_MEMORY_NOTE,
+  NO_3D_TEXT,
   overallLoad,
   sceneStepOf,
+  videoMemoryNote,
   buildLineOf,
   COUNTDOWN_STEPS,
   preGameStepOfDocument,
@@ -310,13 +313,22 @@ describe('usePreGameCountdown', () => {
   })
 })
 
+describe('videoMemoryNote', () => {
+  it('names a card of 8 GB or less, and keeps the general line for the rest', () => {
+    expect(videoMemoryNote(5.8)).toBe('This PC has 6 GB of video memory: pick Standard (High uses about 6 GB)')
+    expect(videoMemoryNote(7.8)).toContain('8 GB')
+    for (const other of [null, undefined, 0.1, 15.6]) expect(videoMemoryNote(other)).toBe(HIGH_VIDEO_MEMORY_NOTE)
+  })
+})
+
 describe('sceneStepOf', () => {
   it('names the step a stalled load stopped in, and claims no progress', () => {
     const step = sceneStepOf({ kind: 'error', stalled: 'decode' })
     expect(step.fraction).toBeNull()
     expect(step.label).toContain('decoding textures')
     expect(step.label).toContain('Ctrl+R')
-    expect(sceneStepOf({ kind: 'error' }).label).toBe('The map could not be loaded')
+    expect(sceneStepOf({ kind: 'error' }, () => true).label).toBe('The map could not be loaded')
+    expect(sceneStepOf({ kind: 'error' }, () => false).label).toBe(NO_3D_TEXT)
   })
 
   const MB = 1024 * 1024

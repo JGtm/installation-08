@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { resetHostDriverForTests } from '../lib/hostSystem'
-import { DRIVER_NOTE, DriverNote, DriverNoteLine } from './DriverNote'
+import { DRIVER_NOTE, DriverNote, DriverNoteLine, weakGraphicsText } from './DriverNote'
 
 describe('DriverNote', () => {
   afterEach(() => resetHostDriverForTests())
@@ -21,6 +21,14 @@ describe('DriverNote', () => {
     resetHostDriverForTests({ nvidiaDriver: '610.88', nvidiaDriverOld: true })
     render(<DriverNote />)
     expect(screen.getByTestId('driver-note')).toBeTruthy()
+  })
+
+  it('names a PC without a graphics card of its own, and only that', () => {
+    expect(weakGraphicsText(0)).toBe('No graphics card in this PC: 3D will be slow')
+    expect(weakGraphicsText(0.1)).not.toBeNull()
+    expect(weakGraphicsText(6)).toBeNull()
+    expect(weakGraphicsText(null)).toBeNull()
+    expect(weakGraphicsText(undefined)).toBeNull()
   })
 
   it('stays quiet on a current driver', () => {

@@ -10,6 +10,7 @@ package main
 // name, user name or path.
 
 import (
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -119,6 +120,9 @@ const fakeNvidiaDriverEnv = "IT3D_FAKE_NVIDIA_DRIVER"
 type driverNotice struct {
 	NvidiaDriver    string `json:"nvidiaDriver,omitempty"`
 	NvidiaDriverOld *bool  `json:"nvidiaDriverOld"`
+	// VideoMemoryGB: the memory of the card the app draws on, 0 with no graphics card, left out when
+	// it is not known (gpu_adapter.go).
+	VideoMemoryGB *float64 `json:"videoMemoryGB,omitempty"`
 	// Build: the running build (build_identity.go), as the server log's start line and every load
 	// report name it, so `theater.mjs state` and `who` read the live build, not the last report's.
 	Build *buildIdentity `json:"build,omitempty"`
@@ -173,6 +177,10 @@ func (h serverHandlers) handleSystem(w http.ResponseWriter, r *http.Request) {
 	id := appBuildIdentity()
 	n.Build = &id
 	n.Pid = os.Getpid()
+	if bytes, ok := appVideoMemory(); ok {
+		gb := math.Round(float64(bytes)/(1<<30)*10) / 10
+		n.VideoMemoryGB = &gb
+	}
 	writeJSON(w, http.StatusOK, n)
 }
 
