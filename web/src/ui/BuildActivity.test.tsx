@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * BuildActivity.test.tsx — the header's build indicator: the view reduced from GET /api/builds,
- * hidden while idle, the label and queue count while a build runs, the tooltip listing the
- * queue, and the polling back to hidden when the build ends. `fetch` is mocked.
+ * hidden while idle, the label (with the build's own count when it has one) and queue count while
+ * a build runs, the tooltip listing the queue, and the polling back to hidden when the build ends.
+ * `fetch` is mocked.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -45,6 +46,11 @@ describe('buildActivityView', () => {
     })
     expect(buildActivityView({ ...BUSY, queued: [] })).toEqual({ label: 'Vacancy Forge layer', queued: 0, title: 'Building: Vacancy Forge layer', jobs: [BUSY.active] })
   })
+
+  it('counts the items of a build that reports them, and keeps the plain name in the list', () => {
+    const active = { key: 'weapons', label: 'Weapons', step: 'Weapons 84/190' }
+    expect(buildActivityView({ active, queued: [] })).toEqual({ label: 'Weapons 84/190', queued: 0, title: 'Building: Weapons 84/190', jobs: [active] })
+  })
 })
 
 describe('BuildActivity', () => {
@@ -72,6 +78,22 @@ describe('BuildActivity', () => {
     expect(el.textContent).toContain('· 2 queued')
     expect(el.getAttribute('title')).toContain('1. Weapons')
     await waitFor(() => expect(screen.queryByTestId('build-activity')).toBeNull())
+  })
+
+  it('follows the count while the build runs, and the next build does not open the list by itself', async () => {
+    const counting = (step: string) => ({ active: { key: 'weapons', label: 'Weapons', step }, queued: [] })
+    let body: unknown = counting('Weapons 84/190')
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => body }) as Response))
+    render(<BuildActivity pollMs={{ active: 20, idle: 20 }} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Building: Weapons 84\/190/ }))
+    expect(screen.getByRole('button', { name: /Building/ }).getAttribute('aria-expanded')).toBe('true')
+    body = counting('Weapons 120/190')
+    await waitFor(() => expect(screen.getByTestId('build-activity').textContent).toContain('Weapons 120/190'))
+    expect(screen.getByRole('button', { name: /Building/ }).getAttribute('aria-expanded')).toBe('true')
+    body = IDLE
+    await waitFor(() => expect(screen.queryByTestId('build-activity')).toBeNull())
+    body = counting('Weapons 1/190')
+    expect((await screen.findByRole('button', { name: /Building/ })).getAttribute('aria-expanded')).toBe('false')
   })
 
   it('renders nothing while idle, and nothing for a server without the route', async () => {

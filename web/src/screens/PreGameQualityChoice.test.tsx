@@ -124,6 +124,22 @@ describe('the pre-game quality choice', () => {
     expect(calls.filter((c) => c === `GET /api/matches/${ID}/replay`)).toHaveLength(1)
   })
 
+  it('announces the build on its own progress line only, never in the header', async () => {
+    const calls = serve([])
+    const { container } = render(<PreGameScreen matchId={ID} onBack={vi.fn()} />)
+    await flush()
+    await flush()
+    fireEvent.click(screen.getByTestId('build-quality-standard'))
+    await flush()
+    await flush()
+
+    expect(builds(calls)).toHaveLength(1)
+    expect(container.querySelectorAll('.bc-progress')).toHaveLength(1)
+    expect(screen.queryByTestId('build-activity')).toBeNull()
+    // The header does not even ask what is building.
+    expect(calls).not.toContain('GET /api/builds')
+  })
+
   it('a quality in the address is built and published, and the saved one stays', async () => {
     const calls = serve(['high'])
     localStorage.setItem(QUALITY_KEY, 'high')

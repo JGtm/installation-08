@@ -22,22 +22,6 @@
     linear-gradient(90deg, color-mix(in srgb, var(--studio-950) 70%, transparent), color-mix(in srgb, var(--studio-950) 10%, transparent) 45%),
     linear-gradient(180deg, color-mix(in srgb, var(--studio-900) 50%, transparent), color-mix(in srgb, var(--studio-950) 5%, transparent) 25%, color-mix(in srgb, var(--studio-950) 80%, transparent)); }
 
-/* Build banner (OptimizeBanner.tsx): a thin bar fixed
- * above everything while the server builds something. `.bc-has-optimize-bar` on <body>
- * (toggled by the component) pushes every page's own fixed frame down by its height, so it
- * never covers the replay viewer's minimap/camera-view corner or any top-bar control — those
- * stay inside their own frame and move down with it. */
-.bc-optimize-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; height: var(--optimize-bar-height);
-  background: color-mix(in srgb, var(--studio-950) 92%, transparent); border-bottom: 1px solid var(--air-deep); overflow: hidden; }
-.bc-optimize-fill { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, var(--air-deep), var(--air));
-  transition: width 400ms ease; opacity: 0.55; }
-.bc-optimize-text { position: relative; height: 100%; display: flex; align-items: center; gap: 14px; padding: 0 16px;
-  font-family: var(--display); font-stretch: 75%; font-weight: 600; font-size: 14px; letter-spacing: 0.06em; color: var(--ink); white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; }
-.bc-optimize-step { flex: none; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.14em; }
-:root { --optimize-bar-height: 26px; }
-body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: var(--optimize-bar-height); }
-
 /* Page frame. */
 .bc-stage { position: fixed; inset: 0; z-index: 1; display: grid; grid-template-rows: auto 1fr auto; }
 .bc-view { display: grid; min-height: 0; padding: 28px 36px 8px; animation: bc-wipe 260ms ease-out; }
@@ -55,14 +39,16 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
  * height, so the bar keeps the line box the text mark had. */
 .bc-mark img { display: inline-block; height: 14px; width: auto; vertical-align: baseline; }
 .bc-crumb { font-family: var(--display); font-stretch: 75%; letter-spacing: 0.2em; text-transform: uppercase; font-size: 13px; color: var(--ink-dim); }
-.bc-topbar .bc-spacer { flex: 1; }
+/* The free room between the two sides holds the build indicator. The room's width comes from the
+ * sides alone (basis 0, min-width 0), so the indicator never moves what is beside it. */
+.bc-topbar .bc-spacer { flex: 1; min-width: 0; display: flex; justify-content: flex-end; }
 .bc-who { font-family: var(--display); letter-spacing: 0.12em; font-size: 13px; color: var(--ink-dim); text-transform: uppercase; }
 .bc-who b { color: var(--ink); font-weight: 600; }
-/* The header's build indicator (BuildActivity): it shrinks before the title or the account
- * control would move; narrower, the queue count goes, then the label shortens. */
+/* The header's build indicator (BuildActivity): it shrinks inside its room, cut off rather than
+ * laid over a neighbor; narrower, the queue count goes, then the label shortens. */
 .bc-builds { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; font-family: var(--display); font-size: 12px;
-  position: relative; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-dim); white-space: nowrap; }
-.bc-builds-trigger { display: flex; align-items: center; gap: 8px; min-width: 0; color: inherit; }
+  position: relative; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bc-builds-trigger { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; color: inherit; }
 .bc-builds-menu { position: absolute; top: 100%; right: 0; z-index: 10; background: var(--studio-800); padding: 12px; min-width: 220px; }
 .bc-builds-menu > div { display: flex; justify-content: space-between; gap: 16px; padding: 5px; }
 .bc-topbar > .bc-mark, .bc-topbar > .bc-signin, .bc-topbar > .bc-who { flex: none; }

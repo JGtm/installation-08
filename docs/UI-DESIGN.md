@@ -83,7 +83,9 @@ No font is downloaded or bundled in phase 1.
 The broadcast desk. There is no home page today.
 
 - Backdrop: a map still, rotating among the maps of stored matches.
-- Top bar: the app mark on the left; on the right the signed-in gamertag, or "Sign in".
+- Top bar: the app mark on the left; on the right the signed-in gamertag, or "Sign in". A running
+  build shows as a small label in the free room between them, so nothing moves when it comes or
+  goes. The loading screen shows only its own progress line, and an open match shows no builds.
 - Feature plate: the most recent stored match as "the featured game": map, mode, score,
   result, date, and a primary **Watch** action.
 - Main menu, as rows: **Watch** (stored matches), **Recent matches** (from the account,

@@ -10,7 +10,6 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { HomeScreen } from './screens/HomeScreen'
 import { MatchSelectScreen } from './screens/MatchSelectScreen'
 import { MatchViewScreen } from './screens/MatchViewScreen'
-import { OptimizeBanner } from './ui/OptimizeBanner'
 import { SetupGate } from './screens/SetupGate'
 import { publishAppState } from './lib/appState'
 
@@ -57,7 +56,6 @@ export function App() {
 
   return (
     <SetupGate>
-      <OptimizeBanner />
       {route.name === 'lab' ? (
         <Suspense fallback={null}><WebGpuLabScreen query={route.query} /></Suspense>
       ) : route.name === 'match' ? (

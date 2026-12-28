@@ -407,6 +407,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
       id="pregame"
       gamertag={gamertag}
       crumb="Pre-game"
+      builds={false}
       backdropUrl={backdropUrl}
       sharp
       items={[
