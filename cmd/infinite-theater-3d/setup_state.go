@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -207,6 +208,7 @@ func (t *setupTracker) update(h serverHandlers) setupResponse {
 	h.coatingsSetup.mu.Lock()
 	cs := h.coatingsSetup.state
 	active := h.coatingsSetup.active
+	rebuild := maps.Clone(h.coatingsSetup.rebuild)
 	h.coatingsSetup.mu.Unlock()
 	for i := range t.steps {
 		s := &t.steps[i]
@@ -235,6 +237,9 @@ func (t *setupTracker) update(h serverHandlers) setupResponse {
 			continue
 		}
 		snap := h.jobs.Snapshot(s.job)
+		if rebuild[s.job] && snap.State != meshjobs.StateBuilding {
+			continue // the build that ended read the old export; the next is about to be queued
+		}
 		switch snap.State {
 		case meshjobs.StateBuilding:
 			s.State = "running"

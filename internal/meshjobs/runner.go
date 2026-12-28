@@ -543,13 +543,15 @@ func (r *Runner) pump() {
 		}
 	}()
 	for {
-		// Stopped: what is still queued is not begun.
+		r.mu.Lock()
+		// Stopped: what is still queued is not begun. Looked at under the lock, so that either this sees the
+		// stop or Stop sees the build begun here and cancels it.
 		select {
 		case <-r.done:
+			r.mu.Unlock()
 			return
 		default:
 		}
-		r.mu.Lock()
 		if len(r.queue) > 0 && r.active == "" {
 			if restore == nil {
 				restore = jobpriority.Begin()

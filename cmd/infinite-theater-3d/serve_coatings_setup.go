@@ -54,6 +54,9 @@ type coatingsSetupJob struct {
 	// requeuePoll is how often a coating library build that was running when the export
 	// changed is checked for completion (0: two seconds).
 	requeuePoll time.Duration
+	// rebuild holds the libraries whose build was running when the export changed, until their rebuild is
+	// queued (requeueAfterBuild): that build's end is not theirs, and setup waits for them.
+	rebuild map[string]bool
 }
 
 // handleCoatingsSetup answers POST /api/coatings/setup: it starts the setup job and answers
@@ -171,6 +174,7 @@ func (h serverHandlers) queueCoatingRebuilds() {
 	dataDir := h.root.Dir()
 	for _, module := range coatingLibraryModules {
 		if h.jobs.Snapshot(module).State == meshjobs.StateBuilding {
+			h.coatingsSetup.markRebuild(module, true)
 			go h.requeueAfterBuild(module)
 			continue
 		}
@@ -179,9 +183,24 @@ func (h serverHandlers) queueCoatingRebuilds() {
 	}
 }
 
+// markRebuild notes that module's rebuild is still to be queued, or that it no longer is.
+func (j *coatingsSetupJob) markRebuild(module string, waits bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !waits {
+		delete(j.rebuild, module)
+		return
+	}
+	if j.rebuild == nil {
+		j.rebuild = map[string]bool{}
+	}
+	j.rebuild[module] = true
+}
+
 // requeueAfterBuild waits for module's running build to end (bounded), then moves the
 // library aside if it is stale and enqueues its rebuild.
 func (h serverHandlers) requeueAfterBuild(module string) {
+	defer h.coatingsSetup.markRebuild(module, false)
 	poll := h.coatingsSetup.requeuePoll
 	if poll <= 0 {
 		poll = 2 * time.Second

@@ -273,3 +273,58 @@ func TestSetupRetryOfCoatingsWaitsForItsLibraries(t *testing.T) {
 		}
 	}
 }
+
+// TestSetupWaitsForALibraryBuildingAtTheRetry — the coatings are retried while a library still builds
+// without them. That build's end is not the library's: its step stays open until the rebuild is queued.
+func TestSetupWaitsForALibraryBuildingAtTheRetry(t *testing.T) {
+	root := meshTestStore(t)
+	var mu sync.Mutex
+	stale, runs := true, 0
+	building, release := make(chan struct{}), make(chan struct{})
+	ready := func(k string) bool { mu.Lock(); defer mu.Unlock(); return k != meshjobs.JobWeapons || !stale }
+	jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
+		close(building)
+		<-release
+		mu.Lock()
+		stale = false
+		mu.Unlock()
+		return meshjobs.BuildResult{Bytes: 1}, nil
+	}, "", ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.SetOutdated(func(k string) bool { return !ready(k) })
+	jobs.Start()
+	defer jobs.Stop(time.Second)
+	h := serverHandlers{root: root, jobs: jobs, coatingsSetup: &coatingsSetupJob{requeuePoll: 400 * time.Millisecond, run: func(context.Context, func(ekursetup.Stage)) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if runs++; runs == 1 {
+			return errors.New("broken")
+		}
+		return nil
+	}}}
+	h.setup = newSetupTracker(root.Dir())
+	h.startCoatingsSetup()
+	h.setup.startWith(h, "", true, ready)
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("%s never came: %+v", what, h.setup.update(h).Steps)
+	}
+	step := func(key string) string { return setupStepOf(h.setup.update(h), key).State }
+	<-building
+	until("the failure", func() bool { return step("coatings") == "failed" && step("weapons") == "running" })
+	h.handleSetupRetry(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/setup/retry", nil))
+	until("the coatings", func() bool { return step("coatings") == "done" })
+	close(release)
+	until("the end of the old build", func() bool { return jobs.Snapshot(meshjobs.JobWeapons).State == meshjobs.StateReady })
+	if s := step("weapons"); s == "done" {
+		t.Fatal("weapons is done before its rebuild is queued")
+	}
+	until("weapons", func() bool { return step("weapons") == "done" })
+}
