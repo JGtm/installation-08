@@ -40,9 +40,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
-	"runtime" // LOCAL-CHANGE (infinite-theater-3d, onyx): worker pool size of ecritImagesDifferees
-	"slices"  // LOCAL-CHANGE (infinite-theater-3d, onyx): blocs_bc.go's extension, once
-	"sync"
+	"slices" // LOCAL-CHANGE (infinite-theater-3d, onyx): blocs_bc.go's extension, once
 )
 
 const (
@@ -1148,7 +1146,7 @@ func (doc *gltfDoc) ajouteImageDifferee(encode func() ([]byte, error), mime stri
 }
 
 // ecritImagesDifferees (LOCAL-CHANGE (infinite-theater-3d, onyx)) : fait tourner tous les
-// encodes en attente sur une bornee de workers (GOMAXPROCS), puis, EN ORDRE D'ATTENTE, ajoute
+// encodes en attente sur une bornee de workers (enParallele), puis, EN ORDRE D'ATTENTE, ajoute
 // chaque resultat au tampon (comme ajouteImage) et remplit la vue tampon d'emetteur. Rend la
 // premiere erreur d'encode ; vide la liste d'attente.
 func (doc *gltfDoc) ecritImagesDifferees(bin *tamponGLB) error {
@@ -1161,27 +1159,7 @@ func (doc *gltfDoc) ecritImagesDifferees(bin *tamponGLB) error {
 	}
 	octets := make([][]byte, n)
 	erreurs := make([]error, n)
-	var wg sync.WaitGroup
-	jobs := make(chan int, n)
-	for i := range doc.imagesDifferees {
-		jobs <- i
-	}
-	close(jobs)
-	for w := 0; w < runtime.GOMAXPROCS(0); w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range jobs {
-				data, err := doc.imagesDifferees[i].encode()
-				if err != nil {
-					erreurs[i] = err
-					continue
-				}
-				octets[i] = data
-			}
-		}()
-	}
-	wg.Wait()
+	enParallele(n, func(i int) { octets[i], erreurs[i] = doc.imagesDifferees[i].encode() })
 	for i := 0; i < n; i++ {
 		if erreurs[i] != nil {
 			doc.imagesDifferees = nil

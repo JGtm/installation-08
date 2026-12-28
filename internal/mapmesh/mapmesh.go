@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/geocompress"
+	"github.com/llampwall/infinite-theater-3d/internal/panicguard"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
@@ -869,8 +870,18 @@ type lighting struct {
 
 func lightingBeside(ctx context.Context, t Target) *lighting {
 	l := &lighting{ctx: ctx, t: t}
-	l.wg.Go(func() { l.read.Reflexions = reflectionOf(ctx, t) })
+	l.part(func() { l.read.Reflexions = reflectionOf(ctx, t) })
 	return l
+}
+
+// part starts one read of the lighting. One that panics (a damaged game file) is logged and dropped like
+// an unreadable one: on its own goroutine it would end the process.
+func (l *lighting) part(read func()) {
+	l.wg.Go(func() {
+		var err error // Catch logs it
+		defer panicguard.Catch("lighting of "+l.t.Key, &err)
+		read()
+	})
 }
 
 // wait returns once nothing reads the game any more.
@@ -881,25 +892,25 @@ func (l *lighting) wait() { l.wg.Wait() }
 // game's own lighting; each unreadable part is logged and dropped on its own.
 func (l *lighting) structure(bsp uint32) {
 	ctx, t, m := l.ctx, l.t, &l.read
-	l.wg.Go(func() {
+	l.part(func() {
 		src, err := himap.SourcesLumiereDe(t.MapModule, t.Module, bsp)
 		if err != nil {
 			slog.ErrorContext(ctx, "scenario unreadable, mesh written without the game's lighting", "map", t.Key, "err", err)
 			return
 		}
 		l.ok = true
-		l.wg.Go(func() { m.Soleil = sunOf(ctx, t, src) })
-		l.wg.Go(func() { m.Exposition = exposureOf(ctx, t.Key, src) })
-		l.wg.Go(func() { m.Grade = gradeOf(ctx, t.Key, src) })
-		l.wg.Go(func() { m.CameraFX = cameraFXOf(ctx, t.Key, src) })
-		l.wg.Go(func() { m.Brouillard = fogOf(ctx, t, src) })
-		l.wg.Go(func() { m.CielDwsg = cielDwsgOf(ctx, t.Key, src) })
-		l.wg.Go(func() {
+		l.part(func() { m.Soleil = sunOf(ctx, t, src) })
+		l.part(func() { m.Exposition = exposureOf(ctx, t.Key, src) })
+		l.part(func() { m.Grade = gradeOf(ctx, t.Key, src) })
+		l.part(func() { m.CameraFX = cameraFXOf(ctx, t.Key, src) })
+		l.part(func() { m.Brouillard = fogOf(ctx, t, src) })
+		l.part(func() { m.CielDwsg = cielDwsgOf(ctx, t.Key, src) })
+		l.part(func() {
 			if m.Sondes = t.Probes; m.Sondes == nil {
 				m.Sondes = probesOf(ctx, t.Key, src)
 			}
 		})
-		l.wg.Go(func() {
+		l.part(func() {
 			lights, err := himap.LitLumieres(src)
 			if err != nil {
 				slog.ErrorContext(ctx, "placed lights unreadable, mesh written without them", "map", t.Key, "err", err)
@@ -909,13 +920,13 @@ func (l *lighting) structure(bsp uint32) {
 			// join the scenario's lights in the published `levelupLights`.
 			lights = append(lights, t.ForgeLights...)
 			m.Lumieres = lights
-			l.wg.Go(func() { m.Cones, m.ConesDecodes = conesOf(ctx, t, lights) })
-			l.wg.Go(func() { m.Gobos = gobosOf(ctx, t, lights) })
+			l.part(func() { m.Cones, m.ConesDecodes = conesOf(ctx, t, lights) })
+			l.part(func() { m.Gobos = gobosOf(ctx, t, lights) })
 		})
 		// LOCAL-CHANGE (infinite-theater-3d, onyx): the scenario's placed lens flares and flocks
 		// (himap.LitLensFlaresScenario, himap.LitFlocksScenario), ported from infinite-library. A map
 		// with none, or an unreadable scenario, comes out without them (each logged on its own).
-		l.wg.Go(func() {
+		l.part(func() {
 			flares, err := himap.LitLensFlaresScenario(t.MapModule)
 			if err != nil {
 				slog.ErrorContext(ctx, "placed lens flares unreadable, mesh written without them", "map", t.Key, "err", err)
@@ -923,7 +934,7 @@ func (l *lighting) structure(bsp uint32) {
 			}
 			m.LensFlares = flares
 		})
-		l.wg.Go(func() {
+		l.part(func() {
 			flocks, err := himap.LitFlocksScenario(t.MapModule)
 			if err != nil {
 				slog.ErrorContext(ctx, "placed flocks unreadable, mesh written without them", "map", t.Key, "err", err)

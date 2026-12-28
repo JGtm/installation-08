@@ -13,6 +13,7 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/panicguard"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 
@@ -64,8 +65,9 @@ func BuildMap(ctx context.Context, module string, quality meshjobs.Quality, text
 	effects := make(chan error, 1)
 	go func() {
 		var err error
+		defer func() { effects <- err }()
+		defer panicguard.Catch("map effects", &err)
 		index, err = writeLevelEffects(effectsCtx, gameRoot, target.MapModule, effectsDir)
-		effects <- err
 	}()
 	summary, err := mapmesh.Build(ctx, gameRoot, target, out, generatorTag, announce)
 	if err != nil {
