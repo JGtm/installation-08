@@ -22,7 +22,8 @@ import (
 	"time"
 )
 
-// The limits, the same as LIMITS in tools/theater/heavyLib.mjs (a test compares them).
+// The limits: the memory ones are LIMITS in tools/theater/heavyLib.mjs (a test compares them). The CPU one is only
+// where an alert starts: a busy CPU refuses no job that draws.
 const (
 	limitCPUPct    = 50
 	limitFreeMemGB = 16

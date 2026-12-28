@@ -15,7 +15,7 @@ const wv = (pid, ppid, start, more = {}) => ({ pid, ppid, start, name: 'msedgewe
 
 test('overLimits: each limit refuses with its number, and a calm PC passes', () => {
   assert.deepEqual(overLimits(calm), [])
-  assert.match(overLimits({ ...calm, cpuPct: 94 })[0], /CPU 94% is over 50%/)
+  assert.deepEqual(overLimits({ ...calm, cpuPct: 100 }), [], 'a busy CPU never refuses a job that draws')
   assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 16 GB$/)
   assert.match(overLimits({ ...calm, memFreeGB: 15.1, appMemGB: 10.1 })[0], /15\.1 GB memory free is under 16 GB, and the open app holds about 10\.1 GB$/)
   assert.match(overLimits({ ...calm, videoFreeGB: 3 })[0], /3\.0 GB video memory free is under 8 GB/)
@@ -33,14 +33,14 @@ test('a job that draws nothing has a lower memory floor, never one above the PC\
   assert.match(overLimits({ ...calm, memFreeGB: PLAIN_FREE_MEM_GB - 1 }, undefined, { gpu: false })[0], /11\.0 GB memory free is under 12 GB/)
   assert.deepEqual(overLimits({ ...calm, cpuPct: PLAIN_CPU_PCT }, undefined, { gpu: false }), [])
   assert.match(overLimits({ ...calm, cpuPct: PLAIN_CPU_PCT + 1 }, undefined, { gpu: false })[0], /CPU 76% is over 75%/)
-  assert.match(overLimits({ ...calm, cpuPct: PLAIN_CPU_PCT })[0], /CPU 75% is over 50%/)
   assert.deepEqual(overLimits({ ...calm, memFreeGB: 6, memTotalGB: 16 }, undefined, { gpu: false }), [])
 })
 
 test('waitsStill: a waiting job asks for the full read only when the lock looks free and CPU and memory pass', () => {
   const seen = { cpuPct: 10, memFreeGB: 40, memTotalGB: 64 }, gone = { isAlive: () => false }, there = { isAlive: (pid) => pid === 8 }
   assert.equal(waitsStill(seen, null, gone), false)
-  assert.equal(waitsStill({ ...seen, cpuPct: 60 }, null, gone), true)
+  assert.equal(waitsStill({ ...seen, cpuPct: 99 }, null, gone), false)
+  assert.equal(waitsStill({ ...seen, cpuPct: 99 }, null, { ...gone, gpu: false }), true)
   assert.equal(waitsStill({ ...seen, memFreeGB: 15 }, null, gone), true)
   assert.equal(waitsStill({ ...seen, memFreeGB: 15 }, null, { ...gone, gpu: false }), false)
   assert.equal(waitsStill(seen, { token: 't', pid: 7 }, gone), false)
@@ -98,7 +98,7 @@ test('takeLock: one holder; the next is refused by name; many at once give one w
     assert.equal(giveLock(file, 'another token'), false)
     assert.equal(giveLock(file, won[0].lock.token), true)
     assert.equal(readLock(file), null)
-    assert.match((await takeLock(file, me('a'), { ...calm, cpuPct: 99 })).refused, /too busy: CPU 99%/)
+    assert.match((await takeLock(file, me('a'), { ...calm, memFreeGB: 3 })).refused, /too busy: 3\.0 GB memory free/)
     assert.equal(readLock(file), null)
     // A holder whose process is gone is taken over, and named.
     await takeLock(file, me('a'), calm)

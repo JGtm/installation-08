@@ -16,9 +16,10 @@
 // - An open app sent to a page with no match on it (QUIET_PAGES) loads nothing heavy: it takes no lock
 //   and has no floor, and is refused only while a job is using the app, which it would cut off.
 // - A job that draws nothing (`gpu: false`: a test run, a check, `heavy run --no-gpu`) skips the
-//   video memory limit, has a lower memory floor and a higher CPU limit, and nothing that draws may start under it.
+//   video memory limit, has a lower memory floor and a CPU limit, and nothing that draws may start under it.
 // - A job that waits its turn reads only what costs nothing (`waitsStill`) until that passes: the full
 //   read starts a shell that lists every process, and two waiting jobs held the CPU over the limit with it.
+// - A busy CPU never refuses a job that draws (an opened match): somebody waits for it, and at 50% it could wait for good.
 // - A job inside a job does not take it twice: children inherit THEATER_HEAVY (the token), and a
 //   lock taken by hand belongs to the session (CLAUDE_PID), so that session's moves run under it.
 // - A test never takes this lock or reads this PC: THEATER_HEAVY_TEST=<temp file> is its lock, on a
@@ -45,7 +46,7 @@ import { descendantPids, findHostPid } from '../priorityLib.mjs'
  * Over any of these no heavy job starts. The only settings there are. Memory: a map opened at High and playing (Live Fire,
  * 2026-12-26) never held more than 11.2 GB, the sum of its processes' own peaks; 5 GB stay for everybody else.
  */
-export const LIMITS = { cpuPct: 50, freeMemGB: 16, freeVideoGB: 8 }
+export const LIMITS = { freeMemGB: 16, freeVideoGB: 8 }
 /** The memory floor of a job that draws nothing: a compile or a test run takes about 4 GB at most. */
 export const PLAIN_FREE_MEM_GB = 12
 /**
@@ -72,7 +73,6 @@ export const heavyFile = (env = process.env) => env.THEATER_HEAVY_TEST || path.j
 /** LIMITS on a PC too small for them: at most a third of its memory, half of its video memory. */
 export function limitsFor({ memTotalGB, videoTotalGB }, limits = LIMITS) {
   return {
-    cpuPct: limits.cpuPct,
     freeMemGB: Math.min(limits.freeMemGB, memTotalGB / 3),
     freeVideoGB: videoTotalGB ? Math.min(limits.freeVideoGB, videoTotalGB / 2) : null,
   }
@@ -88,8 +88,7 @@ export function readingPhrase(r) {
 export function overLimits(r, limits = limitsFor(r), { gpu = true } = {}) {
   const why = []
   const memFloor = gpu ? limits.freeMemGB : Math.min(limits.freeMemGB, PLAIN_FREE_MEM_GB)
-  const cpuMost = gpu ? limits.cpuPct : Math.max(limits.cpuPct, PLAIN_CPU_PCT)
-  if (r.cpuPct > cpuMost) why.push(`CPU ${Math.round(r.cpuPct)}% is over ${cpuMost}%`)
+  if (!gpu && r.cpuPct > PLAIN_CPU_PCT) why.push(`CPU ${Math.round(r.cpuPct)}% is over ${PLAIN_CPU_PCT}%`)
   if (r.memFreeGB < memFloor) why.push(`${r.memFreeGB.toFixed(1)} GB memory free is under ${memFloor.toFixed(0)} GB${r.appMemGB ? `, and the open app holds about ${r.appMemGB.toFixed(1)} GB` : ''}`)
   if (limits.freeVideoGB != null) {
     if (r.videoFreeGB == null) why.push('the video memory did not answer: the graphics driver may be stuck')
