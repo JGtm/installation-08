@@ -91,13 +91,18 @@ func buildScopedLookup(
 // periodesDuSlot closes each scope-in of one slot by the first cause that ends it.
 //
 // LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): the loop of buildScopedLookup, one slot at a time, so
-// that a span sees the message after it; the hit joins the causes, and its echo is dropped.
+// that a span sees the message after it; the hit joins the causes, and its echo is dropped. A scope-in the
+// film writes twice on one tick is one scope-in: the first copy, with no later message to end it, ran to the
+// hold cap through the exit the second one reads.
 func periodesDuSlot(es []grammar.ZoomEvent, fins []uint64, hits descopeHits, holdUS uint64) []zoomPeriode {
 	var out []zoomPeriode
 	var pris uint64 // the last hit that took the scope, 0 for none
 	for i, e := range es {
 		if !e.Scoped() {
 			continue
+		}
+		if i+1 < len(es) && es[i+1].TimestampUS == e.TimestampUS {
+			continue // the last message of a tick stands: some films write one scope-in twice
 		}
 		var suivant uint64
 		sortie, monte := false, false // a read exit; a higher level, which may be a step up or a new scope-in

@@ -45,13 +45,15 @@ type vitalesDUnSlot struct {
 type vitalesSeules struct {
 	parSlot   map[uint32]*vitalesDUnSlot
 	nonPlaces int
+	// scoped is the scope level at an instant (Options.Scoped), nil when nobody asks for it.
+	scoped func(slot uint32, tsUS uint64) int
 	// seulementAuPleinDebit: records of a biped that moved without i0 (seated): no held point, but
 	// published in the life's full-rate vitality columns.
 	seulementAuPleinDebit int
 }
 
-func nouvellesVitalesSeules(vs []grammar.BipedVital) *vitalesSeules {
-	out := &vitalesSeules{parSlot: map[uint32]*vitalesDUnSlot{}}
+func nouvellesVitalesSeules(vs []grammar.BipedVital, scoped func(uint32, uint64) int) *vitalesSeules {
+	out := &vitalesSeules{parSlot: map[uint32]*vitalesDUnSlot{}, scoped: scoped}
 	for _, v := range vs {
 		if !v.HasBody && !v.HasShield {
 			continue // its other components travel in the facts file only (velocity, forward, aim tail)
@@ -97,6 +99,9 @@ func (vs *vitalesSeules) avant(p *grammar.BipedPosition, slot uint32, a *accDeSl
 		case frame > a.lastFrame && immobile:
 			pt := a.pts[len(a.pts)-1] // the life's last position, aim and shield, held
 			pt.us, pt.T, pt.G = v.TimestampUS, frame, 0
+			if vs.scoped != nil {
+				pt.S = vs.scoped(slot, v.TimestampUS) // not held: a player standing still scopes in and out
+			}
 			vitaliteDuDernierRecord(&pt, v)
 			a.pts = append(a.pts, pt)
 			a.lastFrame, s.tenuUS = frame, v.TimestampUS

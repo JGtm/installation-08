@@ -60,6 +60,34 @@ func TestVitalesSansPositionTenuesEntreDeuxPositions(t *testing.T) {
 	}
 }
 
+// TestAHeldPointReadsTheScopeAtItsOwnInstant: a player who stands still leaves the scope, and scopes in
+// again, between two position records; the points held in between say so.
+func TestAHeldPointReadsTheScopeAtItsOwnInstant(t *testing.T) {
+	const origin, step = 1_000_000, 33_333
+	at := func(frame uint64) grammar.BipedPosition {
+		return grammar.BipedPosition{Slot: 512, TimestampUS: origin + frame*step, X: 5, Y: 6, Z: 7, HasWorld: true}
+	}
+	tracks, _ := decimateTracks([]grammar.BipedPosition{at(0), at(10)}, decoupeDesTraces{
+		origin: origin, step: step, minPoints: 1,
+		vitales: []grammar.BipedVital{vitale(origin+2*step, 60), vitale(origin+5*step, 62), vitale(origin+8*step, 64)},
+		vies:    []lifeSpan{{slot: 512, from: origin, to: origin + 100*step, xuid: 1}},
+		fb:      fallback.NouveauCompteur(),
+		scoped: func(_ uint32, ts uint64) int { // out from frame 4 to frame 7
+			if ts >= origin+4*step && ts < origin+7*step {
+				return 0
+			}
+			return 1
+		},
+	})
+	var got []int
+	for _, p := range tracks[0].Points {
+		got = append(got, p.S)
+	}
+	if want := []int{1, 1, 0, 1, 1}; !reflect.DeepEqual(got, want) { // frames 0, 2, 5, 8, 10
+		t.Errorf("scope levels %v, want %v", got, want)
+	}
+}
+
 // TestVitalesSansPositionNInventePasDePositionSiLeBipedeABouge: a biped whose next position differs
 // moved without sending i0 (a parented biped): no point is invented in the hole.
 func TestVitalesSansPositionNInventePasDePositionSiLeBipedeABouge(t *testing.T) {

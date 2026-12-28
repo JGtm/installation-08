@@ -133,4 +133,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, damage amounts): 169 -> 172 (170 and 171 are taken), a damage says what it took
 // off (`damages[].amt`), the scope messages are published raw (`zoomReads`), and a hit that took nothing off no
 // longer ends a scope; an older artifact holds scopes a gravity lift or the player's own melee ended.
-const SchemaVersion = 172
+// LOCAL-CHANGE (infinite-theater-3d, scope ends): 172 -> 173, a point held while the player stands still reads the
+// scope at its own instant, and a scope-in written twice on one tick is one; a 172 artifact has scopes that stay up
+// past the exit the film writes.
+const SchemaVersion = 173

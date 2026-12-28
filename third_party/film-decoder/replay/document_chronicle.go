@@ -4814,3 +4814,14 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 169 -> 172 (170 and 171 are taken).
 //
 //	LE PARC         an older artifact is to be decoded again, its film facts too (facts schema 33).
+//
+// v173 (2026-12-27, LOCAL-CHANGE infinite-theater-3d, scope ends) : a scope leaves at the exit the film writes.
+//
+//	`tracks[].points[].s`  a point held while the player stands still (v147) kept the level of the point before
+//	                it and missed an exit or a scope-in until the next position; it now reads its own instant. A
+//	                scope-in written twice on one tick opened a span to the hold cap; the tick's last message
+//	                stands.
+//
+//	CE QUI MONTE    `SchemaVersion` 172 -> 173.
+//
+//	LE PARC         a 172 artifact is to be decoded again; its film facts stay good.

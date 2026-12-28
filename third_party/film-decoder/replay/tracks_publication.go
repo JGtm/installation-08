@@ -109,7 +109,7 @@ func decimateTracks(sorted []grammar.BipedPosition, in decoupeDesTraces) ([]Trac
 	accs := map[uint32]*accDeSlot{}
 	var order []uint32
 	cov := TrackCoverage{MinPoints: in.minPoints}
-	vs := nouvellesVitalesSeules(in.vitales) // LOCAL-CHANGE (infinite-theater-3d)
+	vs := nouvellesVitalesSeules(in.vitales, in.scoped) // LOCAL-CHANGE (infinite-theater-3d)
 	for _, p := range sorted {
 		if !p.HasWorld { // quantum sans bornes de carte : pas une coordonnée, on ne publie pas
 			cov.NoWorld++
