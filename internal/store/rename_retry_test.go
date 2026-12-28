@@ -86,3 +86,55 @@ func TestDerivedDocumentsPerRevision(t *testing.T) {
 		t.Fatalf("plain file overwritten: %q", got)
 	}
 }
+
+// TestAnotherRevisionsDocumentsAreReadLast — a match with neither this revision's replay nor the
+// plain one reads the newest set another decoder revision left, whole; writes still go to this
+// revision's names, and once its own replay is there nothing of the other's is read.
+func TestAnotherRevisionsDocumentsAreReadLast(t *testing.T) {
+	root, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { DocumentRevision = "" })
+	const older, newer, own = "aaaaaaaaaa", "bbbbbbbbbb", "cccccccccc"
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i, rev := range []string{newer, older} { // the older set is the later one by name order only
+		DocumentRevision = rev
+		for _, name := range []string{ReplayDocName, "events.json"} {
+			p, _ := root.MatchDocWritePath("abcd", name)
+			if err := root.WriteFile(p, []byte(rev)); err != nil {
+				t.Fatal(err)
+			}
+			when := at.Add(-time.Duration(i) * time.Hour)
+			if err := os.Chtimes(p, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	DocumentRevision = own
+	for _, name := range []string{ReplayDocName, "events.json"} {
+		p, _ := root.MatchDocPath("abcd", name)
+		if got, _ := os.ReadFile(p); string(got) != newer || !OtherRevision(p) {
+			t.Fatalf("%s reads %q from %s, want the newest other revision's", name, got, p)
+		}
+	}
+	if raw, err := root.LoadReplay("abcd"); err != nil || string(raw) != newer {
+		t.Fatalf("LoadReplay %q %v", raw, err)
+	}
+	if p, _ := root.MatchDocPath("abcd", "kill-details.json"); filepath.Base(p) != "kill-details.json" {
+		t.Fatalf("a document nobody wrote is %s", p)
+	}
+	w, _ := root.MatchReplayWritePath("abcd")
+	if filepath.Base(w) != "replay."+own+".json.gz" {
+		t.Fatalf("writes %s", w)
+	}
+	if err := root.WriteFile(w, []byte(own)); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := root.MatchReplayPath("abcd"); p != w || OtherRevision(p) {
+		t.Fatalf("own document written, reads %s", p)
+	}
+	if p, _ := root.MatchDocPath("abcd", "events.json"); filepath.Base(p) != "events.json" {
+		t.Fatalf("own replay with another revision's events: %s", p)
+	}
+}

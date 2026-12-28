@@ -21,8 +21,8 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 )
 
-// spartanPiecesDir is the folder this build reads the library from.
-func spartanPiecesDir(root *store.Root) string { return spartanpieces.LibraryDir(root.Dir()) }
+// spartanPiecesDir is the folder the library is served from.
+func spartanPiecesDir(root *store.Root) string { return spartanpieces.ServedDir(root.Dir()) }
 
 // resolveSpartanPiecesFile resolves name to the full path of one library file, saying whether
 // it is one of the library's own file names (LevelUp's whitelist) that stays inside the library

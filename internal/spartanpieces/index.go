@@ -46,6 +46,10 @@ const LibraryName = "spartan-pieces"
 // LibraryDir is the folder this build reads the piece library from.
 func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaPieces) }
 
+// ServedDir is the folder the piece library is served from: LibraryDir's, or the last version's
+// while this one has none (librev.ServedDir).
+func ServedDir(dataDir string) string { return librev.ServedDir(dataDir, LibraryName, SchemaPieces) }
+
 // LibraryBuildDir is the folder this build writes the piece library into.
 func LibraryBuildDir(dataDir string) string {
 	return librev.BuildDir(dataDir, LibraryName, SchemaPieces)

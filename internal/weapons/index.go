@@ -664,6 +664,10 @@ const LibraryName = "weapons"
 // LibraryDir is the folder this build reads the weapon library from.
 func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaCurrent) }
 
+// ServedDir is the folder the weapon library is served from: LibraryDir's, or the last version's
+// while this one has none (librev.ServedDir).
+func ServedDir(dataDir string) string { return librev.ServedDir(dataDir, LibraryName, SchemaCurrent) }
+
 // LibraryBuildDir is the folder this build writes the weapon library into.
 func LibraryBuildDir(dataDir string) string {
 	return librev.BuildDir(dataDir, LibraryName, SchemaCurrent)

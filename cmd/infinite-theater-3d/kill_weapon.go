@@ -3,8 +3,11 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -231,7 +234,13 @@ type killWeaponsEntry struct {
 // matchKillWeapons is the match's resolver from its document: doc when the caller has it decoded, else the
 // stored one; nil when that cannot be read (kills then keep their keys).
 func matchKillWeapons(root *store.Root, id string, doc *replay.ReplayDocument) *killWeapons {
+	// The document is named too: a match can be read from the last version's before its own is decoded.
 	stamp := servedDocInputsStamp(root, id)
+	if path := variantPath(root, id, store.ReplayDocName); path != "" {
+		if info, err := os.Stat(path); err == nil {
+			stamp += fmt.Sprintf("%s:%d:%d;", filepath.Base(path), info.Size(), info.ModTime().UnixNano())
+		}
+	}
 	killWeaponsCache.Lock()
 	// Keyed by the store too: the stamp is sizes and times, which two stores can share.
 	cacheKey := root.Dir() + "|" + id

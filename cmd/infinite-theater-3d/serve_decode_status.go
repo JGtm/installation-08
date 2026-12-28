@@ -74,7 +74,7 @@ func decodeStatusOf(root *store.Root, jobs *meshjobs.Runner, id string) decodeSt
 		s.State, s.Error = "failed", v.(string)
 		return s
 	}
-	if hasDoc && sv >= replay.SchemaVersion {
+	if recodeReady(root, id) {
 		s.State, s.Pct = "current", 1
 		return s
 	}

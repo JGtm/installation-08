@@ -76,6 +76,12 @@ const LibraryName = "first-person"
 // LibraryDir is the folder this build reads the first-person library from.
 func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaFirstPerson) }
 
+// ServedDir is the folder the first-person library is served from: LibraryDir's, or the last
+// version's while this one has none (librev.ServedDir).
+func ServedDir(dataDir string) string {
+	return librev.ServedDir(dataDir, LibraryName, SchemaFirstPerson)
+}
+
 // LibraryBuildDir is the folder this build writes the first-person library into, and every rig built
 // on request (weapon_models.go).
 func LibraryBuildDir(dataDir string) string {

@@ -22,8 +22,8 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
-// firstPersonDir is the folder this build reads the library from.
-func firstPersonDir(root *store.Root) string { return firstperson.LibraryDir(root.Dir()) }
+// firstPersonDir is the folder the library is served from.
+func firstPersonDir(root *store.Root) string { return firstperson.ServedDir(root.Dir()) }
 
 // handleFirstPersonIndex answers GET /api/first-person/index.json with the library's
 // index.json. Before the library is built it is a JSON 404 naming first_person_not_built.

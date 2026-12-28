@@ -67,3 +67,32 @@ func TestFileLooksInTheOwnFolderFirst(t *testing.T) {
 		t.Errorf("b.glb from %s", got)
 	}
 }
+
+// TestServedDirIsTheNewestOlderLibraryUntilThisOneIsBuilt — what is served while a revision has no
+// library: the newest finished older one, in a revision folder or in the old folder, never a newer
+// one and never one whose build did not finish. Dir, which says what to build, does not move.
+func TestServedDirIsTheNewestOlderLibraryUntilThisOneIsBuilt(t *testing.T) {
+	data := t.TempDir()
+	old, own := filepath.Join(data, "weapons"), BuildDir(data, "weapons", 181)
+	served := func(want string) {
+		t.Helper()
+		if got := ServedDir(data, "weapons", 181); got != want {
+			t.Fatalf("served from %s, want %s", got, want)
+		}
+	}
+	served(own)
+	write(t, filepath.Join(old, IndexFile), `{"schema":120}`)
+	served(old)
+	write(t, filepath.Join(BuildDir(data, "weapons", 200), IndexFile), `{"schema":200}`)
+	write(t, filepath.Join(BuildDir(data, "weapons", 180), "part.glb"), "x")
+	write(t, filepath.Join(old, "models", "a.glb"), "x")
+	served(old)
+	write(t, filepath.Join(BuildDir(data, "weapons", 176), IndexFile), `{"schema":176}`)
+	write(t, filepath.Join(BuildDir(data, "weapons", 99), IndexFile), `{"schema":99}`)
+	served(BuildDir(data, "weapons", 176))
+	if got := Dir(data, "weapons", 181); got != own {
+		t.Fatalf("Dir %s, want %s", got, own)
+	}
+	write(t, filepath.Join(own, IndexFile), `{"schema":181}`)
+	served(own)
+}

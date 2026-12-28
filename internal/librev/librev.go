@@ -7,6 +7,10 @@
 // Libraries built before this lie in <data>\<name> itself, their number in index.json. That old
 // folder is read while its number equals the build's own, until the build has made its own; it is
 // never written.
+//
+// Which library has to be built is Dir's answer. What the page is given is ServedDir's: until the
+// build has made its own, the newest older library left, so an update whose build fails (no game on
+// the PC, a full disk) draws the last version's weapons, arms and armor and not none.
 package librev
 
 import (
@@ -14,6 +18,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -30,7 +36,7 @@ func BuildDir(dataDir, name string, rev int) string {
 // folder when its number is rev exactly, else its own (nothing built yet).
 func Dir(dataDir, name string, rev int) string {
 	own := BuildDir(dataDir, name, rev)
-	if _, err := os.Stat(filepath.Join(own, IndexFile)); err == nil {
+	if built(own) {
 		return own
 	}
 	old := filepath.Join(dataDir, name)
@@ -40,15 +46,53 @@ func Dir(dataDir, name string, rev int) string {
 	return own
 }
 
+// ServedDir is the folder library name is served from to revision rev: Dir's once a library is
+// there, else the newest older one left. A library's number goes up when its build adds or corrects
+// something, so an older one draws what the build that made it drew. A newer build's library is not
+// read. With none left it is Dir's folder.
+func ServedDir(dataDir, name string, rev int) string {
+	dir := Dir(dataDir, name, rev)
+	if built(dir) {
+		return dir
+	}
+
+	best, found := 0, ""
+	old := filepath.Join(dataDir, name)
+	if n, ok := Number(filepath.Join(old, IndexFile), "schema"); ok && n < rev {
+		best, found = n, old
+	}
+	entries, _ := os.ReadDir(old)
+	for _, e := range entries {
+		digits, isRev := strings.CutPrefix(e.Name(), "r")
+		n, err := strconv.Atoi(digits)
+		if !isRev || err != nil || n >= rev || n <= best {
+			continue
+		}
+		if d := filepath.Join(old, e.Name()); built(d) {
+			best, found = n, d
+		}
+	}
+	if found == "" {
+		return dir
+	}
+	return found
+}
+
+// built says whether dir holds a finished library.
+func built(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, IndexFile))
+	return err == nil
+}
+
 // File is where file is read from, for a library whose file names name their content: the revision's
-// own folder when it is there (files are added to it before, and beside, a full build), else Dir's.
+// own folder when it is there (files are added to it before, and beside, a full build), else ServedDir's.
 // there says whether a file is at a path (texdepot.Exists: the disk may hold an image packed).
 func File(dataDir, name string, rev int, file string, there func(path string) bool) string {
 	own := filepath.Join(BuildDir(dataDir, name, rev), file)
 	if there(own) {
 		return own
 	}
-	return filepath.Join(Dir(dataDir, name, rev), file)
+	return filepath.Join(ServedDir(dataDir, name, rev), file)
 }
 
 type numberRead struct {

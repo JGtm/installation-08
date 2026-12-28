@@ -29,7 +29,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/meshbuild"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
@@ -578,7 +577,7 @@ func (h serverHandlers) waitForRecode(ctx context.Context, id string) {
 		return
 	}
 	// A current document (or one this process already re-coded) is served without a job.
-	if sv, ok := storedReplaySchemaVersion(h.root, id); ok && sv >= replay.SchemaVersion {
+	if recodeReady(h.root, id) {
 		return
 	}
 	// A re-code this process already failed: serving it again would only fail the same way;
@@ -761,7 +760,7 @@ func (h serverHandlers) handleMeshState(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, meshStateJSON(h.jobs.Snapshot(meshjobs.JobKey(meshKeyOf(meta), quality))))
+	writeJSON(w, http.StatusOK, meshStateJSON(openableBuild(h.root, h.jobs.Snapshot(meshjobs.JobKey(meshKeyOf(meta), quality)))))
 }
 
 // meshQualityFromRequest reads the ?quality= query parameter of a mesh or variant route:
