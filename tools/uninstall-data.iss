@@ -6,7 +6,7 @@
 // when the uninstall form's boxes are cleared, and anything this script does not know stays. It
 // stays because it may be the player's: up to 0.2.11 everything but the films and the sign-in went,
 // the favorites included. So a new folder the app can make again is added to IsRebuilt, and a new
-// file of the player's to IsSetting. Only when both boxes are cleared does all of data\ go.
+// file of the player's to IsFilms or IsSetting. Only when both boxes are cleared does all of data\ go.
 //
 // The including script defines VariantSuffix, and in a test TestDataRoot, TestKeepFilms and
 // TestKeepSignIn (installer.iss, "Test seams").
@@ -59,11 +59,17 @@ end;
 function IsRebuilt(const name: string): Boolean;
 begin
   Result :=
-    InList('assets cache ekur ekur.previous first-person first-person.stale gamecms locks maps medals poses', name) or
-    InList('spartan-pieces spartan-pieces.stale static tools variant-cache vehicles weapons weapons.stale', name) or
+    InList('assets cache ekur ekur.previous first-person first-person-high first-person.stale gamecms locks maps medals poses', name) or
+    InList('spartan-pieces spartan-pieces.stale static tools variant-cache vehicles weapons weapons-high weapons.stale', name) or
     StartsWith(name, 'ekur.setup-') or
     InList('logs server.lock server.addr', name) or StartsWith(name, 'logs-') or
     StartsWith(name, 'server.lock-') or StartsWith(name, 'server.addr-');
+end;
+
+// The downloaded films, with the clips and camera scripts in the match folders.
+function IsFilms(const name: string): Boolean;
+begin
+  Result := InList('matches', name);
 end;
 
 // The sign-in and what the player chose: the favorites, the match folder, the record of the
@@ -188,7 +194,7 @@ begin
     repeat
       if (findRec.Name = '.') or (findRec.Name = '..') then
         Continue;
-      if CompareText(findRec.Name, 'matches') = 0 then
+      if IsFilms(findRec.Name) then
         goes := not KeepFilms
       else if IsSetting(findRec.Name) then
         goes := not KeepSignIn

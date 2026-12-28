@@ -30,7 +30,7 @@ $built = 'data\assets\sounds\halo_infinite\r12\one.ogg', 'data\assets\sounds\hal
     'data\first-person.stale\one.glb', 'data\gamecms\one.json', 'data\locks\one', 'data\logs\server.log', 'data\maps\one.glb', 'data\medals\one.png',
     'data\poses\one.json', 'data\server.addr', 'data\server.lock', 'data\spartan-pieces\r1\one.glb', 'data\spartan-pieces.stale\one.glb',
     'data\static\one.png', 'data\tools\ekur\one', 'data\variant-cache\one\one.glb', 'data\vehicles\one.glb', 'data\weapons\r1\one.glb',
-    'data\weapons.stale\one.glb', 'bin\hindsight.exe'
+    'data\weapons.stale\one.glb', 'data\weapons-high\one.glb', 'data\first-person-high\one.glb', 'bin\hindsight.exe'
 $all = $films + $settings + $unknown + $private + $built
 
 $cases = @(
