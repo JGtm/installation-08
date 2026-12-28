@@ -58,7 +58,7 @@ async function status() {
   const lim = limitsFor(r)
   console.log(holder ? `HELD by ${holderPhrase(holder)}` : `free${lock?.token ? `; the last job ${lock.until && Date.now() > Date.parse(lock.until) ? 'ran out of its time' : 'CRASHED or was killed'} without giving the lock back: ${holderPhrase(lock)}. Nothing to do: the next job takes it` : ''}`)
   console.log(readingPhrase(r))
-  console.log(`limits: CPU at most ${lim.cpuPct}% (${PLAIN_CPU_PCT}% for a job that draws nothing), at least ${lim.freeMemGB.toFixed(0)} GB memory free${lim.freeVideoGB ? ` and ${lim.freeVideoGB.toFixed(0)} GB video memory free` : ''}`)
+  console.log(`limits: CPU at most ${PLAIN_CPU_PCT}% for a job that draws nothing (none for one that draws), at least ${lim.freeMemGB.toFixed(0)} GB memory free${lim.freeVideoGB ? ` and ${lim.freeVideoGB.toFixed(0)} GB video memory free` : ''}`)
   const why = overLimits(r)
   const plain = !holder && why.length > 0 && !overLimits(r, lim, { gpu: false }).length
   if (why.length) console.log(`OVER: ${why.join('; ')}`)
@@ -103,8 +103,8 @@ export default [
       '                                                      taken again by the session that holds it, it ends',
       '                                                      that long from now instead, never earlier',
       '  node tools/theater.mjs heavy give                   gives back the one this session took',
-      `      Limits: CPU at most ${LIMITS.cpuPct}%, at least ${LIMITS.freeMemGB} GB memory and ${LIMITS.freeVideoGB} GB video memory free (the app a move`,
-      `      drives does not count against the video memory; ${PLAIN_FREE_MEM_GB} GB memory and a CPU at ${PLAIN_CPU_PCT}% are enough`,
+      `      Limits: at least ${LIMITS.freeMemGB} GB memory and ${LIMITS.freeVideoGB} GB video memory free (the app a move`,
+      `      drives does not count against the video memory; ${PLAIN_FREE_MEM_GB} GB memory and a CPU at most ${PLAIN_CPU_PCT}%`,
       '      for a job that draws nothing; a smaller PC gets smaller limits).',
       `      These moves take it themselves: ${HEAVY_MOVES.join(', ')}, defaults on, an eval that`,
       '      loads the page, tools/open-match.mjs, and every other move whose help says heavy.',

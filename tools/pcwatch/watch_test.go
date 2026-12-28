@@ -64,17 +64,17 @@ func TestJobIsNamedByItsDriver(t *testing.T) {
 	}
 }
 
-// The limits are written once for the lock and once here; they are the same numbers.
+// The memory limits are written once for the lock and once here; they are the same numbers.
 func TestLimitsMatchTheLock(t *testing.T) {
 	b, err := os.ReadFile("../theater/heavyLib.mjs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`LIMITS = \{ cpuPct: (\d+), freeMemGB: (\d+), freeVideoGB: (\d+) \}`).FindStringSubmatch(string(b))
+	m := regexp.MustCompile(`LIMITS = \{ freeMemGB: (\d+), freeVideoGB: (\d+) \}`).FindStringSubmatch(string(b))
 	if m == nil {
 		t.Fatal("LIMITS not found in heavyLib.mjs")
 	}
-	if got := []string{strconv.Itoa(limitCPUPct), strconv.Itoa(limitFreeMemGB), strconv.Itoa(limitVideoGB)}; strings.Join(got, " ") != strings.Join(m[1:], " ") {
+	if got := []string{strconv.Itoa(limitFreeMemGB), strconv.Itoa(limitVideoGB)}; strings.Join(got, " ") != strings.Join(m[1:], " ") {
 		t.Fatalf("limits %v, heavyLib.mjs %v", got, m[1:])
 	}
 }
