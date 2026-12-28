@@ -139,4 +139,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, scope lives): 173 -> 174, a scope no longer ends at the life's last position
 // record (zoom_lives.go) and ends when the player changes guns (zoom_descope.go); a 173 artifact drops it while a
 // player stands still before they die, and keeps it up through a change of gun.
-const SchemaVersion = 174
+// LOCAL-CHANGE (infinite-theater-3d, sprint-ms): 174 -> 175, a sprint or clamber span carries `ms0` and `ms1`,
+// the packet time of the movement state read that opened or closed it (document_stances.go, stanceMsAtPacket);
+// a 174 artifact times those spans to the frame only.
+const SchemaVersion = 175

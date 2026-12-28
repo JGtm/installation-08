@@ -1591,8 +1591,11 @@ func TestStructureIsOptionalInDocument(t *testing.T) {
 	// - 141 (2026-12-01, LOCAL-CHANGE) : `scoreTimeline.targetScore` is the film variant's declared score to
 	//   win, not a name table : a v140 lacks it on seven cached matches and gives One Flag 3 for 1, so it reads
 	//   « a republier ». Detail : chronique.
-	if SchemaVersion != 141 {
-		t.Fatalf("SchemaVersion = %d, attendu 141 : incrémenter exige une raison écrite ci-dessus "+
+	// - 142 to 174 : not entered here when they were made. Detail : chronique.
+	// - 175 (2026-12-28, LOCAL-CHANGE, sprint-ms) : sprint and clamber spans carry `ms0` / `ms1`, the packet time
+	//   of the read that changed the state : a v174 times them to the frame only. Detail : chronique.
+	if SchemaVersion != 175 {
+		t.Fatalf("SchemaVersion = %d, attendu 175 : incrémenter exige une raison écrite ci-dessus "+
 			"(un champ optionnel de plus n'en est pas une)", SchemaVersion)
 	}
 }

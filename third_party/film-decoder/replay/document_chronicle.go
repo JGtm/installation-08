@@ -4838,3 +4838,15 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 173 -> 174.
 //
 //	LE PARC         a 173 artifact is to be decoded again; its film facts stay good.
+//
+// v175 (2026-12-28, LOCAL-CHANGE infinite-theater-3d, sprint-ms) : sprint and clamber timed to the ms.
+//
+//	`stances[].ms0, ms1`  a `sprint` (i57) or `clamber` (i54) span carries the packet time of the movement
+//	                state read that opened it and of the read that closed it, in ms from the grid's origin
+//	                (the axis of `fullRate.t`, like crouch and slide from the control view). A bound no read
+//	                dates (closed by the life's end, or clamped to the published life) stays absent. No
+//	                shape change: the fields already existed for crouch and slide. T0 and T1 are unchanged.
+//
+//	CE QUI MONTE    `SchemaVersion` 174 -> 175.
+//
+//	LE PARC         a 174 artifact is to be decoded again; its film facts stay good.

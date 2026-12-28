@@ -53,6 +53,9 @@ type Stance struct {
 	// Ms0 / Ms1 bornent l intervalle a la MILLISECONDE, sur l axe des colonnes `fullRate.t` (ms depuis
 	// l origine de la grille) : seules les postures lues dans la commande (`crouch` et `slide` de la
 	// vue de controle, schema 111) les portent. Absents : l intervalle n est connu qu a la frame.
+	// LOCAL-CHANGE (infinite-theater-3d, sprint-ms, schema 175): `sprint` and `clamber` carry them
+	// too, at the packet time of the read that changed the state (stanceMsAtPacket); a bound the read
+	// does not date (the life's end, or a bound clamped to the published life) stays absent.
 	Ms0 *int64 `json:"ms0,omitempty"`
 	Ms1 *int64 `json:"ms1,omitempty"`
 }
@@ -193,15 +196,65 @@ func stancesDesCles(parCle map[stanceKey][]types.MovementStateRead,
 		// le genre le temps du pliage, et la conversion le remet dans `Kind`.
 		var episodes []EquipmentEpisode
 		acc := episodeAccum{slot: k.slot, fam: k.kind, windows: windows[k.slot], out: &episodes}
+		// LOCAL-CHANGE (infinite-theater-3d, sprint-ms): the packet times of the reads that opened
+		// and closed each emitted episode, in emission order (close emits at most one per read).
+		var bounds []stancePacketBounds
+		var openedAt uint64
 		for _, r := range list {
+			wasOpen, n := acc.open, len(episodes)
 			acc.sample(frameOf(r.TimestampUS, origin, step), r.On)
+			if !wasOpen && acc.open {
+				openedAt = r.TimestampUS
+			}
+			if len(episodes) > n {
+				bounds = append(bounds, stancePacketBounds{from: openedAt, to: r.TimestampUS, toRead: true})
+			}
 		}
+		n := len(episodes)
 		acc.finish()
-		for _, e := range episodes {
-			out = append(out, Stance{Slot: e.Slot, Kind: e.Fam, T0: e.T0, T1: e.T1})
+		if len(episodes) > n {
+			bounds = append(bounds, stancePacketBounds{from: openedAt}) // closed by the life's end
+		}
+		for i, e := range episodes {
+			s := Stance{Slot: e.Slot, Kind: e.Fam, T0: e.T0, T1: e.T1}
+			if stanceDatedAtPacket(k.kind) && i < len(bounds) {
+				b := bounds[i]
+				s.Ms0 = stanceMsAtPacket(b.from, origin, step, e.T0)
+				if b.toRead {
+					s.Ms1 = stanceMsAtPacket(b.to, origin, step, e.T1)
+				}
+			}
+			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// stancePacketBounds (LOCAL-CHANGE, infinite-theater-3d, sprint-ms) holds the packet times of the
+// reads that opened and closed one episode; toRead is false when the life's end closed it.
+type stancePacketBounds struct {
+	from, to uint64
+	toRead   bool
+}
+
+// stanceDatedAtPacket (LOCAL-CHANGE, infinite-theater-3d, sprint-ms) names the kinds whose spans
+// take their millisecond bounds from the movement state packet: sprint (i57) and clamber (i54). Crouch
+// and slide take theirs from the control view (build_postures.go), whose test of `Ms0 != nil` tells a
+// command posture from a read one, so they are left alone here.
+func stanceDatedAtPacket(kind string) bool {
+	return kind == types.MovementSprint || kind == types.MovementClamber
+}
+
+// stanceMsAtPacket (LOCAL-CHANGE, infinite-theater-3d, sprint-ms) is the packet time `ts` in ms
+// since the grid's origin (the axis of `fullRate.t`), when the published bound `frame` is the frame
+// that holds it; nil when the bound was clamped to the published life (the change it measured lies
+// outside the span) or the packet is before the origin.
+func stanceMsAtPacket(ts, origin, step uint64, frame int) *int64 {
+	if ts < origin || frameOf(ts, origin, step) != frame {
+		return nil
+	}
+	ms := int64((ts - origin) / fullRateTimeUnitUS) //nolint:gosec // horloge du film
+	return &ms
 }
 
 // sortStances ordonne les intervalles sur (t0, slot, genre) — un ordre TOTAL, comme tous les
