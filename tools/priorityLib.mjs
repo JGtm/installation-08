@@ -147,3 +147,26 @@ export function isBusy(state) {
   if (state.route !== 'match') return false
   return (state.match?.stage ?? null) !== 'ready'
 }
+
+/**
+ * What the app's build queue (`GET /api/builds`) is doing, as one line, or '' when it is idle or did
+ * not answer. A match can say "ready" while its High layer still builds behind it (the page shows the
+ * Standard one meanwhile), so `close` asks this too: closing then throws the build away.
+ */
+export function buildsLine(body) {
+  if (!body) return ''
+  const queued = Array.isArray(body.queued) ? body.queued : []
+  const o = body.overall ?? {}
+  return body.active
+    ? `building ${body.active.label ?? body.active.kind ?? JSON.stringify(body.active).slice(0, 80)}${queued.length ? `, ${queued.length} queued` : ''} (${o.done ?? '?'}/${o.total ?? '?'})`
+    : queued.length ? `${queued.length} queued` : ''
+}
+
+/** The build queue's answer from the app at `server`, or null when it does not answer in time. */
+export async function readBuilds(server, timeoutMs = 3000) {
+  try {
+    return await (await fetch(`${server}/api/builds`, { signal: AbortSignal.timeout(timeoutMs) })).json()
+  } catch {
+    return null
+  }
+}

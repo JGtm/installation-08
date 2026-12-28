@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 // priorityLib.test.mjs — node --test tools/priorityLib.test.mjs
+import http from 'node:http'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
@@ -15,6 +16,8 @@ import {
   parsePidPpidNameRows,
   findHostPid,
   isBusy,
+  buildsLine,
+  readBuilds,
 } from './priorityLib.mjs'
 
 test('validatePriority accepts the four names case-insensitively', () => {
@@ -132,4 +135,24 @@ test('isBusy: a match not yet ready is busy, ready is not, CDP not answering is 
   assert.equal(isBusy({ route: 'matchList' }), false)
   assert.equal(isBusy(null), true)
   assert.equal(isBusy(undefined), true)
+})
+
+test('buildsLine: a running or waiting build is named, an idle or silent queue is not', () => {
+  assert.equal(buildsLine({ active: { label: 'Map layer', kind: 'variant' }, queued: [], overall: { done: 1, total: 2 } }), 'building Map layer (1/2)')
+  assert.equal(buildsLine({ active: { kind: 'variant' }, queued: [{}, {}], overall: {} }), 'building variant, 2 queued (?/?)')
+  assert.equal(buildsLine({ active: null, queued: [{}] }), '1 queued')
+  assert.equal(buildsLine({ active: null, queued: [] }), '')
+  assert.equal(buildsLine(null), '')
+})
+
+test('readBuilds: the queue as the app answers it, null when nothing answers', async () => {
+  const srv = http.createServer((req, res) => res.end(req.url === '/api/builds' ? '{"active":{"kind":"map"},"queued":[]}' : ''))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const at = `http://127.0.0.1:${srv.address().port}`
+  try {
+    assert.equal(buildsLine(await readBuilds(at)), 'building map (?/?)')
+  } finally {
+    await new Promise((r) => srv.close(r))
+  }
+  assert.equal(await readBuilds(at, 500), null)
 })
