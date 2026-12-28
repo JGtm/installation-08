@@ -29,7 +29,6 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
-	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
 // hasMatchMvar says whether the match's map variant file is in the store (the variant

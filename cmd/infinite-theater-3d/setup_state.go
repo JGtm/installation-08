@@ -14,7 +14,6 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
-	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
 type setupStep struct {
