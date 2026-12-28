@@ -20,7 +20,7 @@ import path from 'node:path'
 import { peekPage } from './cdp.mjs'
 import { systemOf } from './appInfo.mjs'
 import { dataRoot } from './gaps.mjs'
-import { isBusy } from '../priorityLib.mjs'
+import { buildsLine, isBusy, readBuilds } from '../priorityLib.mjs'
 import { buildArgv, controlVerb, listRigs, openTunnel, PORTS_ENV, rigState, stateLine, waitState } from './rigLib.mjs'
 import { EMPTY_SLOT, holderOf, holderPhrase, readSlot, slotFile, writeSlot } from './slotLib.mjs'
 
@@ -96,6 +96,11 @@ export async function rigClose(o) {
     const state = t.error ? undefined : await peekPage(t.dev, 'window.__it3dState ?? null', 3000)
     if (isBusy(state)) {
       console.log(`FAIL ${state === undefined ? 'the rig app did not answer over the tunnel while checking whether it is busy' : `the rig app looks busy (route ${state?.route ?? '-'}${state?.match ? `, match stage ${state.match.stage}` : ''})`}; pass --force to stop it anyway`)
+      return 3
+    }
+    const building = buildsLine(await readBuilds(`http://127.0.0.1:${t.server}`))
+    if (building) {
+      console.log(`FAIL the rig app is still ${building}, and stopping it throws that away; pass --force to stop it anyway`)
       return 3
     }
   }

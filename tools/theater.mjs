@@ -38,7 +38,7 @@ import { eventOwnMs } from './lookLib.mjs'
 import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, linksKnown, NOT_CHECKED_LINE, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
-import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
+import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy, buildsLine, readBuilds } from './priorityLib.mjs'
 
 // `heavy run` wraps another command: none of that command's words are this tool's flags.
 const argv = process.argv[2] === 'heavy' && process.argv[3] === 'run' ? ['heavy', 'run'] : process.argv.slice(2)
@@ -669,18 +669,11 @@ async function waitBuilds(pid) {
         fail(2, `the app (PID ${pid}) exited while its builds ran`)
       }
     }
-    let body = null
-    try {
-      body = await (await fetch(`${server}/api/builds`, { signal: AbortSignal.timeout(3000) })).json()
-    } catch {
-      // The server is still starting: keep polling.
-    }
+    // No answer: the server is still starting, keep polling.
+    const body = await readBuilds(server)
     if (body) {
-      const queued = Array.isArray(body.queued) ? body.queued : []
       const o = body.overall ?? {}
-      const line = body.active
-        ? `building ${body.active.label ?? body.active.kind ?? JSON.stringify(body.active).slice(0, 80)}${queued.length ? `, ${queued.length} queued` : ''} (${o.done ?? '?'}/${o.total ?? '?'})`
-        : queued.length ? `${queued.length} queued` : ''
+      const line = buildsLine(body)
       if (!line) {
         console.log(`builds idle after ${((Date.now() - t0) / 1000).toFixed(0)} s${o.total ? ` (${o.done}/${o.total} done)` : ''}`)
         return
@@ -827,7 +820,7 @@ if (cmd === 'close') {
   // Standalone: close the app's whole tree, found from the HOST process (never the WebView2
   // process that owns the dev port's CDP listener itself - see hostPidOnPort). This is what an
   // agent closes a check's app with (never Stop-Process on the main PID alone: see closeTree).
-  // --force skips the busy check (refuses by default while the page is mid-load); --pid <n> names
+  // --force skips the busy check (refuses by default while the page is mid-load or a build runs); --pid <n> names
   // the host directly instead of discovering it from the CDP port.
   const forceOpt = argv.includes('--force') ? (argv.splice(argv.indexOf('--force'), 1), true) : false
   const pidArg = flag('pid', null)
@@ -835,6 +828,9 @@ if (cmd === 'close') {
   if (!forceOpt) {
     const state = await readAppState(port)
     if (isBusy(state)) fail(3, `${busyLine(state)}; pass --force to close anyway`)
+    // The match says ready before its High layer is built: closing now would throw that work away.
+    const building = buildsLine(await readBuilds(server))
+    if (building) fail(3, `the app is still ${building}, and closing it throws that away; wait with \`builds\`, or pass --force to close anyway`)
   }
   const { pids, survivors } = await closeTree(rootPid)
   // Read from the process table: a process that ended but will not go is `gone` to every other test.
