@@ -543,6 +543,12 @@ func (r *Runner) pump() {
 		}
 	}()
 	for {
+		// Stopped: what is still queued is not begun.
+		select {
+		case <-r.done:
+			return
+		default:
+		}
 		r.mu.Lock()
 		if len(r.queue) > 0 && r.active == "" {
 			if restore == nil {

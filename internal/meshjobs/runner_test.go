@@ -372,6 +372,25 @@ func TestRunnerStopCancelsCooperativeBuild(t *testing.T) {
 	}
 }
 
+// TestRunnerStopBeginsNothingQueued — a build still queued when the runner stops never begins: closing
+// the app during setup ends it.
+func TestRunnerStopBeginsNothingQueued(t *testing.T) {
+	f := newFakeStore(t)
+	f.delay = time.Second
+	r := runnerOf(t, f)
+	r.Start()
+	r.Enqueue("moda")
+	r.Enqueue("modb")
+	waitState(t, r, "moda", StateBuilding)
+	r.Stop(3 * time.Second)
+	time.Sleep(20 * time.Millisecond) // the pump's next turn
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.builds["moda"] != 1 || f.builds["modb"] != 0 {
+		t.Fatalf("builds begun: %v, want moda alone", f.builds)
+	}
+}
+
 // TestRunnerAbsentAndReady — a module with no file and no build reports absent; a module
 // whose file already exists reports ready without queuing a build.
 func TestRunnerAbsentAndReady(t *testing.T) {

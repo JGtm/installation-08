@@ -53,7 +53,10 @@ const (
 // appWindowHandle is the app window (0 when the app runs in a browser): the picker's owner.
 var appWindowHandle uintptr
 
-// comCall calls method index i of the COM object obj with args.
+// comCall calls method index i of the COM object obj with args. A pointer among args is kept on the
+// heap and alive until the call returns (the directive): the caller's stack may move before it.
+//
+//go:uintptrescapes
 func comCall(obj unsafe.Pointer, i int, args ...uintptr) uintptr {
 	vtbl := *(*unsafe.Pointer)(obj)
 	fn := *(*uintptr)(unsafe.Add(vtbl, uintptr(i)*unsafe.Sizeof(uintptr(0))))

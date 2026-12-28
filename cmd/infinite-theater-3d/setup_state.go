@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -333,6 +334,12 @@ func (h serverHandlers) handleSetupRetry(w http.ResponseWriter, r *http.Request)
 		s.again()
 		if s.Key == "coatings" {
 			h.startCoatingsSetup()
+			// Its libraries were built without coatings and are built again with them: they are waited for.
+			for j := range t.steps {
+				if l := &t.steps[j]; l.State == "done" && slices.Contains(coatingLibraryModules, l.job) {
+					l.again()
+				}
+			}
 		} else if s.job != "" {
 			h.jobs.Enqueue(s.job)
 		}

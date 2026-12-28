@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/llampwall/infinite-theater-3d/internal/ekursetup"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"net/http/httptest"
@@ -195,5 +196,80 @@ func TestSetupLeavesNoBuildBehind(t *testing.T) {
 	}
 	if active, queue := jobs.Activity(); active != nil || len(queue) != 0 {
 		t.Fatalf("building %v, queued %v", active, queue)
+	}
+}
+
+// TestSetupRetryOfCoatingsWaitsForItsLibraries — the coatings failed, so their three libraries were built
+// without them. A retry that works builds the three again, and setup is not over before they are.
+func TestSetupRetryOfCoatingsWaitsForItsLibraries(t *testing.T) {
+	root := meshTestStore(t)
+	var mu sync.Mutex
+	stale := map[string]bool{}
+	for _, m := range coatingLibraryModules {
+		stale[m] = true
+	}
+	built, runs := map[string]int{}, 0
+	release := make(chan struct{})
+	ready := func(k string) bool { mu.Lock(); defer mu.Unlock(); return !stale[k] }
+	jobs, err := meshjobs.New(func(_ context.Context, k, _, _ string) (meshjobs.BuildResult, error) {
+		mu.Lock()
+		built[k]++
+		again := built[k] > 1
+		mu.Unlock()
+		if again {
+			<-release
+		}
+		mu.Lock()
+		stale[k] = false
+		mu.Unlock()
+		return meshjobs.BuildResult{Bytes: 1}, nil
+	}, "", ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.SetOutdated(func(k string) bool { return !ready(k) })
+	jobs.Start()
+	defer jobs.Stop(time.Second)
+	h := serverHandlers{root: root, jobs: jobs, coatingsSetup: &coatingsSetupJob{run: func(context.Context, func(ekursetup.Stage)) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if runs++; runs == 1 {
+			return errors.New("broken")
+		}
+		for _, m := range coatingLibraryModules {
+			stale[m] = true // the new export
+		}
+		return nil
+	}}}
+	h.setup = newSetupTracker(root.Dir())
+	h.startCoatingsSetup()
+	h.setup.startWith(h, "", true, ready)
+	until := func(what string, ok func(setupResponse) bool) setupResponse {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			if s := h.setup.update(h); ok(s) {
+				return s
+			}
+		}
+		t.Fatalf("%s never came: %+v", what, h.setup.update(h).Steps)
+		return setupResponse{}
+	}
+	done := func(s setupResponse) bool {
+		return setupStepOf(s, "weapons").State == "done" && setupStepOf(s, "arms").State == "done" && setupStepOf(s, "armor").State == "done"
+	}
+	until("the failure and the three libraries", func(s setupResponse) bool { return setupStepOf(s, "coatings").State == "failed" && done(s) })
+	h.handleSetupRetry(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/setup/retry", nil))
+	s := until("the coatings", func(s setupResponse) bool { return setupStepOf(s, "coatings").State == "done" })
+	if done(s) || s.Phase == "ready" {
+		t.Fatalf("setup is over with the libraries still to build: %+v", s.Steps)
+	}
+	close(release)
+	until("the libraries again", done)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, m := range coatingLibraryModules {
+		if built[m] != 2 {
+			t.Errorf("%s built %d times, want 2", m, built[m])
+		}
 	}
 }
