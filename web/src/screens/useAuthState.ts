@@ -25,7 +25,9 @@ export type AuthPhase =
   | { phase: 'signed_out' }
   | { phase: 'pending'; verificationUri: string; userCode: string; expiresAt: string }
   | { phase: 'signed_in'; gamertag: string; xuid?: string }
-  | { phase: 'failed'; error: string }
+  /** `reason` is the server's code for a sign-in that failed; absent when the server itself did
+   *  not answer. */
+  | { phase: 'failed'; error: string; reason?: string }
 
 /** Default polling interval while sign-in is pending. */
 export const AUTH_STATE_POLL_MS = 2000
@@ -46,7 +48,27 @@ export function phaseOfAuthState(body: AuthStateBody): AuthPhase {
     case 'signed_in':
       return { phase: 'signed_in', gamertag: body.gamertag ?? '', xuid: body.xuid }
     case 'failed':
-      return { phase: 'failed', error: body.error ?? 'sign-in failed' }
+      return { phase: 'failed', error: body.error ?? 'sign-in failed', reason: body.reason }
+  }
+}
+
+/** The words for a failed sign-in's reason. */
+export function signInFailureText(reason: string): string {
+  switch (reason) {
+    case 'offline':
+      return 'No connection to Microsoft or Xbox'
+    case 'service':
+      return 'Microsoft or Xbox not answering right now'
+    case 'declined':
+      return "Refused on Microsoft's page"
+    case 'expired':
+      return 'The code expired'
+    case 'account':
+      return 'Xbox refused this account'
+    case 'storage':
+      return 'Could not be saved on this PC'
+    default:
+      return 'Unexpected answer from Microsoft or Xbox'
   }
 }
 
@@ -67,7 +89,9 @@ function errorMessage(err: unknown): string {
 
 export interface UseAuthStateResult {
   phase: AuthPhase
-  /** Starts (or joins) sign-in. No-op while a sign-in is already pending. */
+  /** A sign-in was asked for and the server has not answered yet (it is getting the code). */
+  starting: boolean
+  /** Starts (or joins) sign-in. No-op while a sign-in is already pending or starting. */
   login: () => void
   /** Cancels a pending sign-in, or signs out an already-signed-in account. */
   logout: () => void
@@ -78,6 +102,8 @@ export interface UseAuthStateResult {
 export function useAuthState(pollMs: number = AUTH_STATE_POLL_MS): UseAuthStateResult {
   const [phase, setPhase] = useState<AuthPhase>({ phase: 'loading' })
   const [readOnly, setReadOnly] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const startingRef = useRef(false)
   // Read inside the login/logout callbacks without making `phase` their dependency.
   const phaseRef = useRef(phase)
   phaseRef.current = phase
@@ -130,8 +156,10 @@ export function useAuthState(pollMs: number = AUTH_STATE_POLL_MS): UseAuthStateR
   }, [phase.phase, pollMs])
 
   const login = useCallback(() => {
-    if (isAuthPending(phaseRef.current)) return
+    if (isAuthPending(phaseRef.current) || startingRef.current) return
     const controller = new AbortController()
+    startingRef.current = true
+    setStarting(true)
     setPhase({ phase: 'loading' })
     void (async () => {
       try {
@@ -139,6 +167,9 @@ export function useAuthState(pollMs: number = AUTH_STATE_POLL_MS): UseAuthStateR
         setPhase(phaseOfAuthState(body))
       } catch (err) {
         setPhase({ phase: 'failed', error: errorMessage(err) })
+      } finally {
+        startingRef.current = false
+        setStarting(false)
       }
     })()
   }, [])
@@ -156,5 +187,5 @@ export function useAuthState(pollMs: number = AUTH_STATE_POLL_MS): UseAuthStateR
     })()
   }, [])
 
-  return { phase, login, logout, readOnly }
+  return { phase, starting, login, logout, readOnly }
 }

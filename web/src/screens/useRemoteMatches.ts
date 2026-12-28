@@ -40,10 +40,19 @@ export type RemoteMatchesState =
 
 /** The message shown when a searched gamertag names no player. */
 export const GAMERTAG_NOT_FOUND = 'Gamertag not found'
+/** The account's sign-in no longer works: only a new one helps. */
+export const SIGN_IN_EXPIRED = 'Xbox sign-in expired: sign out, then sign in'
+/** The server reached neither Xbox nor Halo. The account is still signed in. */
+export const NO_CONNECTION = 'No connection to Xbox'
+/** Halo answered, but not with a list (busy, down). */
+export const SERVICE_DOWN = 'Halo service not answering right now'
 
 function errorMessage(err: unknown, gamertag: string | null): string {
-  if (gamertag && err instanceof ApiError && err.status === 404) return GAMERTAG_NOT_FOUND
-  return err instanceof ApiError ? err.message : String(err)
+  if (!(err instanceof ApiError)) return String(err)
+  if (gamertag && err.status === 404) return GAMERTAG_NOT_FOUND
+  if (err.status === 401) return SIGN_IN_EXPIRED
+  if (err.status === 502) return (err.body as { error?: string } | null)?.error === 'no connection' ? NO_CONNECTION : SERVICE_DOWN
+  return err.message
 }
 
 // The server downloads a missing map picture in the background after the first list

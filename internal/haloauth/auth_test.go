@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -76,6 +77,41 @@ func TestLoginAndRefresh(t *testing.T) {
 	}
 	if len(requests) != 13 {
 		t.Fatal(requests)
+	}
+}
+
+// TestStepErrorsNameTheirCause: a caller can tell no connection, a busy service, a refusal on
+// Microsoft's page and a refused account apart.
+func TestStepErrorsNameTheirCause(t *testing.T) {
+	status, body := 200, ""
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		fmt.Fprint(w, body)
+	}))
+	c := New(t.TempDir(), s.Client(), Endpoints{Token: s.URL, User: s.URL})
+	d := &DeviceCode{Wait: context.Background(), Device: "device-secret"}
+	poll := func() error { _, _, err := c.Poll(d, "client"); return err }
+	exchange := func() error { _, err := c.exchange(context.Background(), "access-secret"); return err }
+	for _, k := range []struct {
+		status int
+		body   string
+		call   func() error
+		want   error
+	}{
+		{400, `{"error":"authorization_declined"}`, poll, ErrDeclined},
+		{400, `{"error":"expired_token"}`, poll, ErrCodeExpired},
+		{503, `<html>`, poll, ErrService},
+		{429, `{}`, exchange, ErrService},
+		{401, `{"XErr":2148916233}`, exchange, ErrAccountRefused},
+	} {
+		status, body = k.status, k.body
+		if err := k.call(); !errors.Is(err, k.want) {
+			t.Errorf("HTTP %d %s: %v, want %v", k.status, k.body, err, k.want)
+		}
+	}
+	s.Close()
+	if err := poll(); !errors.Is(err, ErrUnreachable) || !Transient(err) {
+		t.Errorf("no server: %v", err)
 	}
 }
 

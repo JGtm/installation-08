@@ -57,7 +57,7 @@ import {
 import { QUALITY_BUILD_COST } from './preGameModel'
 import { listCaption, saveGamertag, searchIntent, searchedRows } from './gamertagSearch'
 import { SaveStar } from './SaveStar'
-import { SignInPlate } from './SignInPlate'
+import { SignInOverlay } from './SignInPlate'
 import { TextureQualityToggle } from './TextureQualityToggle'
 import { useAuthState } from './useAuthState'
 import { useRemoteMatches } from './useRemoteMatches'
@@ -229,11 +229,13 @@ export function MatchSelectScreen() {
   const authPhase = auth.phase
   const signedIn = authPhase.phase === 'signed_in'
   const gamertag = signedIn ? authPhase.gamertag : null
-  // Home's "Sign in" row and top bar button land here with ?signin=1: open the plate. The
-  // hook's `login` is a no-op while a sign-in is already pending, so firing it again once
-  // the state settles covers a state that had answered before this page mounted.
+  // Home's "Sign in" row and top bar button land here with ?signin=1: start the sign-in once,
+  // when the first answer has come, and take the mark out of the address so that no later change
+  // of the sign-in state (a failure, Cancel, signing in itself) starts another.
   useEffect(() => {
-    if (window.location.hash.includes('signin=1')) auth.login()
+    if (authPhase.phase === 'loading' || !window.location.hash.includes('signin=1')) return
+    window.history.replaceState(null, '', '#/matches')
+    if (authPhase.phase === 'signed_out' || authPhase.phase === 'failed') auth.login()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authPhase.phase])
 
@@ -776,7 +778,14 @@ export function MatchSelectScreen() {
             {matches.phase === 'ready' && searchStatus}
             {matches.phase === 'ready' && searched === null && filtered.length === 0 && (
               <div className="bc-empty">
-                {signedIn ? (
+                {signedIn && remoteState.phase === 'error' && !filterKey && tab === 'All' ? (
+                  <div>
+                    <div className="bc-empty-bad">{remoteState.message}</div>
+                    <button type="button" className="bc-signin-btn" onClick={() => void remote.refresh()}>
+                      Try again
+                    </button>
+                  </div>
+                ) : signedIn ? (
                   <div>
                     {filterKey
                       ? scanning || remote.loadingMore
@@ -871,9 +880,7 @@ export function MatchSelectScreen() {
         ) : null}
       </div>
 
-      {authPhase.phase === 'pending' ? (
-        <SignInPlate phase={authPhase} onCancel={auth.logout} />
-      ) : null}
+      <SignInOverlay auth={auth} />
     </Screen>
   )
 }

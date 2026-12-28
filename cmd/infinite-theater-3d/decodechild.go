@@ -303,6 +303,9 @@ func (o *childOutput) failure(code int) error {
 	if len(o.last) > 0 {
 		last = o.last[len(o.last)-1]
 	}
+	if code == 1 && last == diskFullText {
+		return errChildDiskFull
+	}
 	if code == 1 && last != "" {
 		return errors.New(last)
 	}
@@ -312,6 +315,13 @@ func (o *childOutput) failure(code int) error {
 	}
 	return errors.New(msg)
 }
+
+// diskFullText is the last line of a decode child whose disk is full, and what the fetch state
+// route answers then: Windows' own text for it is in the user's language.
+const diskFullText = "disk full"
+
+// errChildDiskFull: the decode child stopped on a full disk.
+var errChildDiskFull = errors.New(diskFullText)
 
 // gigabytes formats a byte count for a person.
 func gigabytes(b uint64) string { return fmt.Sprintf("%.2f GB", float64(b)/1e9) }

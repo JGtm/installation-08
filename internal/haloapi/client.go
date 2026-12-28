@@ -52,6 +52,9 @@ type FilmUnavailableError struct{}
 
 func (*FilmUnavailableError) Error() string { return "film is not available" }
 
+// ErrUnreachable: a request got no answer after its tries (no internet connection, a timeout).
+var ErrUnreachable = errors.New("service request failed")
+
 type httpError struct{ status int }
 
 func (e *httpError) Error() string { return fmt.Sprintf("Halo service returned HTTP %d", e.status) }
@@ -123,7 +126,7 @@ func (c *Client) get(ctx context.Context, endpoint string, auth bool) ([]byte, e
 			if e, ok := err.(*httpError); ok {
 				return nil, e
 			}
-			return nil, errors.New("service request failed")
+			return nil, ErrUnreachable
 		}
 		timer := time.NewTimer(time.Duration(1<<attempt) * 250 * time.Millisecond)
 		select {
@@ -133,7 +136,7 @@ func (c *Client) get(ctx context.Context, endpoint string, auth bool) ([]byte, e
 		case <-timer.C:
 		}
 	}
-	return nil, errors.New("service request failed")
+	return nil, ErrUnreachable
 }
 func (c *Client) json(ctx context.Context, endpoint string, out any) ([]byte, error) {
 	b, err := c.get(ctx, endpoint, true)
