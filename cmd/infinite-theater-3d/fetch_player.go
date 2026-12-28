@@ -235,6 +235,9 @@ feed:
 	close(work)
 	wg.Wait()
 	say("done %s (%d jobs): %v", *gamertag, *jobs, tally)
+	if stopped {
+		return errors.New("the run stopped before the player's last match (see the log)")
+	}
 	return nil
 }
 
@@ -312,12 +315,22 @@ func statusNote(status int) string {
 }
 
 // matchStored says whether a match's film and match data are already in the store: the stats
-// file is written after every chunk is saved (fetchPipeline's order).
+// file is written after every chunk is saved (fetchPipeline's order), and the map file after it, so a
+// match that names a map and has no map file was cut off between the two and is fetched again.
 func matchStored(root *store.Root, id string) bool {
 	p, err := root.MatchStatsPath(id)
 	if err != nil {
 		return false
 	}
-	_, err = os.Stat(p)
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	var facts struct {
+		Map string `json:"mapAssetId"`
+	}
+	if json.Unmarshal(raw, &facts) == nil && facts.Map != "" {
+		_, err = os.Stat(filepath.Join(filepath.Dir(p), "map.mvar"))
+	}
 	return err == nil
 }

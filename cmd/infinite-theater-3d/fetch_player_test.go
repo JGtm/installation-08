@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -54,5 +55,37 @@ func TestFetchPlayerPauses(t *testing.T) {
 
 	if !throttled(429) || !throttled(503) || throttled(403) || throttled(0) {
 		t.Fatal("throttled")
+	}
+}
+
+// A match whose map file never came is not stored: the next run fetches it again. One that names no map
+// needs none.
+func TestMatchStoredNeedsItsMapFile(t *testing.T) {
+	root := meshTestStore(t)
+	const id = "00000000-0000-4000-8000-000000000001"
+	p, err := root.MatchStatsPath(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matchStored(root, id) {
+		t.Fatal("stored with no files")
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := root.WriteFile(filepath.Join(filepath.Dir(p), name), []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Base(p), `{"mapAssetId":"11111111-1111-4111-8111-111111111111"}`)
+	if matchStored(root, id) {
+		t.Error("stored without its map file")
+	}
+	write("map.mvar", "x")
+	if !matchStored(root, id) {
+		t.Error("not stored with its map file")
+	}
+	write(filepath.Base(p), `{}`)
+	if !matchStored(root, id) {
+		t.Error("a match that names no map is not stored")
 	}
 }
