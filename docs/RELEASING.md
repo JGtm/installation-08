@@ -53,7 +53,9 @@ manifest. Never add one.
    Marking it the latest release is what publishes the update.
 6. **Check.** `gh api repos/llampwall/hindsight/releases/latest` names the new tag and its
    `hindsight.exe` digest equals the local exe's SHA-256; open an older install and confirm it
-   offers the update and installs it.
+   offers the update and installs it. Download `hindsight.exe` and `hindsight-setup.exe` from the
+   release page and run `tools\sign.ps1 -VerifyOnly -Exe <file>` on each: both must name the signer
+   of the release before ([If the signer changes](#if-the-signer-changes)).
 7. **Private build.** Every public release is followed, the same day, by the private build: merge
    `main` into the private branch and follow that branch's release doc. Omit `-Sign`.
 
@@ -82,7 +84,22 @@ On a release machine, set up the following once.
 
 Each signed build requests a SHA-256 timestamp and checks the Windows Authenticode
 signature with `signtool verify /pa /tw`. A missing timestamp or failed verification stops
-packaging. `SHA256SUMS.txt` covers the final signed files and zip.
+packaging. The last line names the signer and the certificate profile.
+`SHA256SUMS.txt` covers the final signed files and zip.
+
+### If the signer changes
+
+A signed copy installs only an update by its own signer: the same validated name, or the same
+certificate profile (`cmd/infinite-theater-3d/update_signer.go`). So:
+
+- Never publish an unsigned release after a signed one. Signed copies refuse it.
+- Do not delete and recreate the certificate profile: the new one has another id. If it must
+  happen, keep the validated name exactly the same, and updates go on.
+- A new validated name keeps updating while the profile stays the same.
+- When both must change, first publish a release signed the old way whose check also accepts the
+  new signer, and leave it as the latest long enough to be installed. A copy that skipped that
+  release refuses later updates and has to be installed once by hand from the release page. Say so
+  in the notes.
 
 ## Rules
 
