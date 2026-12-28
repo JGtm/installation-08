@@ -10,7 +10,10 @@ Last full audit: 2026-12-16, against main at 0a04345d (0.2.11).
 
 ## Who is on what
 
-Nobody is assigned as of 2026-12-16. Add a line here when you take an item, remove it when you finish.
+As of 2026-12-27, one line for each lead, by role. Add a line here when you take an item, remove it when you finish.
+
+- Launch features, merges to main, and the film decoder's scope and damage reading: the launch lead.
+- Performance (first start, load times, frame rate, freezes, memory, the drawing thread): the performance lead. Ask before changing what a load prepares or how a picture is scheduled.
 
 ## Timeline glide
 
