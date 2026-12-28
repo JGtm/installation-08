@@ -563,6 +563,11 @@ Test match: 491c8ccc (Forge CTF).
 - `theater.mjs --rig <name>` (branch `feat/rig-station`, `tools/theater/rigLib.mjs`, `rigMoves.mjs`): `launch`, `who`, `open`, `state`, `roster`, `events`, `look`, `shot`, `clip` and `close` ran live on a look station rig on an arena match on 2026-12-24 (the app on the card `--gpu-adapter` named); `compare` through the tunnel is not run yet. `clip` there wrote its frames, sheet and mp4 and then exited 6 on its closing `links` step, which cannot read a match drawn on its own thread (gap G65).
 - `theater.mjs install --rig <name> <ref>` (the rig entry's build command, then stage, stop, swap and launch) is not run yet.
 - `tools/theater/moves/state.test.mjs` has a wall-clock bound that fails on a busy PC (2026-12-24): its first test asserts `state --json` answers in under 500 ms, and it failed once inside `theater.mjs check` while other jobs ran, then passed alone and on a rerun with nothing changed. A time bound in a test that shares the PC with other agents reports load, not a defect: assert that no process read happened, and leave the time as a diagnostic.
+- "No such weapon model" outlives a game update: the marker beside the models names no game version (`internal/weapons/weapon_models.go` `noWeaponModelFile`, `internal/firstperson/weapon_models.go`), so a model the game gains later stays the default one until a new coatings export. Put the game files' size and time in the marker. Found by reading, 2026-12-28.
+- `fetch-player` skips a match whose players' armor failed to download: `matchStored` asks for the match data and the map file only.
+- Setup can wait with no Retry when a build ends without an error and its files are still missing (`setup_state.go` `update` has no case for it). INFERRED: no build is known to do so.
+- A draw thread that dies after its first message is not reported (`drawClient.ts` `session.failed` answers only before it): the bar or the picture would stop with no error. INFERRED: not seen to happen; ending the worker from inside during a load and during play would show it.
+- The texture quality can still be changed while a video export runs. Since 2026-12-28 the export then fails and says so (it used to hang); closing the choice during an export is open.
 
 ## Unmerged branches
 
