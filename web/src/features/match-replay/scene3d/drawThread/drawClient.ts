@@ -180,8 +180,9 @@ export class DrawClient {
   /** global sets a console switch (`__it3dPerfOn`, `__it3dPerfToggles`) on the draw thread. */
   global(name: string, value: unknown): void { this.post({ type: 'global', name, value }) }
 
-  /** call runs a scene method on the draw thread and gives its answer. */
+  /** call runs a scene method on the draw thread and gives its answer; one asked after the close fails as one waiting at it does. */
   call<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
+    if (this.closed) return Promise.reject(new Error('the draw thread closed'))
     const id = this.nextCall++
     return new Promise<T>((resolve, reject) => {
       this.calls.set(id, { resolve: resolve as (v: unknown) => void, reject })
@@ -196,6 +197,7 @@ export class DrawClient {
   /** tell: an order to the scene; earlier answers no longer hold. */
   tell(method: string, ...args: unknown[]): void {
     if (this.recording) { this.recording.push([method, args]); return }
+    if (this.closed) return
     this.orders++
     this.memory.forget()
     this.call(method, ...args).catch((e: unknown) => console.warn(`draw thread: ${method}:`, e))
@@ -220,7 +222,7 @@ export class DrawClient {
     await this.call('framePlayers').catch(() => undefined)
     this.memory.forget()
     const until = this.drawn + frames
-    while (this.drawn < until) await new Promise((resolve) => { this.nextFrame.push(resolve as () => void) })
+    while (this.drawn < until && !this.closed) await new Promise((resolve) => { this.nextFrame.push(resolve as () => void) })
   }
 
   /** evaluate: a console expression over the live `scene` (tools). */

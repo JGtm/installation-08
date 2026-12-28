@@ -102,3 +102,15 @@ it('ends the thread when the page goes away, not when the page is only set aside
   hide(false)
   expect(threads[0]!.terminate).toHaveBeenCalled()
 })
+
+it('a question asked after its view closed fails, as one waiting at the close does, and settle ends', async () => {
+  const client = new DrawClient(document.createElement('div'), {}, drawSession(start))
+  client.open(match)
+  const waiting = expect(client.call('exportFrame')).rejects.toThrow('the draw thread closed')
+  client.close()
+  await waiting
+  await expect(client.call('exportFrame')).rejects.toThrow('the draw thread closed')
+  client.tell('setFilm', 1)
+  expect(client.orders).toBe(0)
+  await client.settle(2)
+})
