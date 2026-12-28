@@ -12,6 +12,8 @@ import { fetchMatchDetails, waitFor, type IndexingProgress } from '../lib/api/st
 /** How often the progress is asked for, and how often the list is fetched again meanwhile. */
 export const DETAILS_POLL_MS = 1000
 export const DETAILS_REFRESH_MS = 15000
+/** Questions in a row that fail before it stops asking. */
+export const DETAILS_FAILS = 10
 
 /** `listed`: the page has its list. `refresh` fetches the list again, keeping the one on screen
  *  until the new one is there. Returns the progress while the server reads, else null. */
@@ -25,8 +27,18 @@ export function useMatchDetails(listed: boolean, refresh: () => void): IndexingP
     const { signal } = controller
     void (async () => {
       let since = Date.now()
+      let fails = 0
       for (let read = false; ; read = true) {
-        const p = await fetchMatchDetails(signal)
+        let p: IndexingProgress
+        try {
+          p = await fetchMatchDetails(signal)
+          fails = 0
+        } catch (e) {
+          // One question that fails leaves the progress up and is asked again.
+          if (signal.aborted || ++fails >= DETAILS_FAILS) throw e
+          await waitFor(DETAILS_POLL_MS, signal)
+          continue
+        }
         if (!p.running) {
           setProgress(null)
           if (read) latest.current()

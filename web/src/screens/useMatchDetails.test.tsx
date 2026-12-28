@@ -8,7 +8,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { detailsLabel } from './matchIndexModel'
-import { DETAILS_REFRESH_MS, useMatchDetails } from './useMatchDetails'
+import { DETAILS_FAILS, DETAILS_POLL_MS, DETAILS_REFRESH_MS, useMatchDetails } from './useMatchDetails'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -58,6 +58,26 @@ it('asks once when there is nothing to read, and nothing before the list is ther
   expect(fetched).toHaveBeenCalledTimes(1)
   expect(result.current).toBeNull()
   expect(refresh).not.toHaveBeenCalled()
+})
+
+it('asks again after a question that fails, and gives up after ten in a row', async () => {
+  const { answer, fetched } = server({ running: true, done: 1, total: 2 })
+  const refresh = vi.fn()
+  const { result } = renderHook(() => useMatchDetails(true, refresh))
+  await settle()
+  fetched.mockRejectedValueOnce(new Error('no answer'))
+  await act(async () => { await vi.advanceTimersByTimeAsync(DETAILS_POLL_MS) })
+  expect(result.current?.done).toBe(1)
+  Object.assign(answer, { running: false, done: 2 })
+  await act(async () => { await vi.advanceTimersByTimeAsync(DETAILS_POLL_MS) })
+  expect(result.current).toBeNull()
+  expect(refresh).toHaveBeenCalledTimes(1)
+
+  const dead = vi.fn(async () => { throw new Error('no answer') })
+  vi.stubGlobal('fetch', dead)
+  renderHook(() => useMatchDetails(true, refresh))
+  await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+  expect(dead).toHaveBeenCalledTimes(DETAILS_FAILS)
 })
 
 it('stops asking when the page goes away', async () => {
