@@ -54,7 +54,8 @@ func pitchForJSON(v float32) float32 {
 // plafond, la premiere periode s'etendrait jusqu'a la seconde entree, et une entree jamais
 // refermee tiendrait jusqu'a la fin du match. Le plafond transforme une lacune de mesure en
 // ABSENCE D'AFFIRMATION, ce qui est le bon defaut : on cesse de dire « il est a la lunette »
-// plutot que de le dire a tort.
+// plutot que de le dire a tort. LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): every message of the list
+// is read now, and the exits a hit causes, which the film never writes, are implied (zoom_descope.go).
 //
 // LA VALEUR EST CALIBREE SUR LA DONNEE, PAS SUR LA VERITE TERRAIN — la distinction est
 // importante : se caler sur la chronologie relevee a la main reviendrait a s'ajuster a la

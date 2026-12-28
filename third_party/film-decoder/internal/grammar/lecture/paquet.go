@@ -241,6 +241,10 @@ type VueA struct {
 	// ([MessageDeTranslocateurListe]), in order. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): the
 	// head is already published by the separate head-of-tick scan (filmdec/transloc_events.go).
 	Translocations []MessageDeTranslocateurListe
+	// Zooms are the `unit_zoom` messages (genre 21) read at a rank other than the head of the tick,
+	// below [VueA.PremierPresume] ([MessageDeZoomListe]), in order. LOCAL-CHANGE
+	// (infinite-theater-3d, 2026-12-27): the head is already published by the head-of-tick scan.
+	Zooms []MessageDeZoomListe
 }
 
 // MessageDePoussee est un message de poussée d'équipement de la vue A, avec ses deux premières

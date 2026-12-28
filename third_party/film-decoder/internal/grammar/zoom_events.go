@@ -46,6 +46,12 @@ package grammar
 // liste entière exige de connaître la longueur de charge de chaque type d'événement ; c'est le
 // prochain palier, et il est suivi au plan `PLAN_PERCER_TRAME_FILM_2026-08-30.md`.
 
+//
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): the messages after the head ARE read now (the list
+// reader's [lecture.VueA.Zooms], published by [canalDeLaLunette]); they add about 3 % of the switches. The
+// missing exits were not among them: a hit takes the scope and the film writes no exit for it. The replay
+// layer implies that exit (replay/zoom_descope.go).
+
 import (
 	"cmp"
 	"slices"
@@ -115,17 +121,22 @@ func ScanZoomEvents(fc *FilmContext) []ZoomEvent {
 	return c.out
 }
 
-// canalDeLaLunette lit l'événement de lunette de tête des trames de la famille.
+// canalDeLaLunette lit l'événement de lunette de tête des trames de la famille, et ceux que la lecture
+// de la liste a recueillis après la tête (LOCAL-CHANGE infinite-theater-3d, 2026-12-27).
 type canalDeLaLunette struct{ out []ZoomEvent }
 
 func (*canalDeLaLunette) Interets() []Interet { return nil }
 
 func (c *canalDeLaLunette) Tete(p *lecture.Paquet) {
-	if len(p.Payload) < 2 || p.Payload[0] != zoomFamilyByte {
-		return
+	if len(p.Payload) >= 2 && p.Payload[0] == zoomFamilyByte {
+		if ev, ok := decodeZoomHead(p.Payload, p.TS, teteDe(p)); ok {
+			c.out = append(c.out, ev)
+		}
 	}
-	if ev, ok := decodeZoomHead(p.Payload, p.TS, teteDe(p)); ok {
-		c.out = append(c.out, ev)
+	for _, z := range p.VueA.Zooms { // after the head, in the film's order
+		if z.Ref0Presente { // no unit named: no slot, no event (the head's own rule)
+			c.out = append(c.out, ZoomEvent{TimestampUS: p.TS, Slot: uint32(z.Ref0) + zoomSlotBase, Level: int(z.Niveau)})
+		}
 	}
 }
 

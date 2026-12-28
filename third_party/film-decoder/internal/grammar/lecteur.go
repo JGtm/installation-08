@@ -95,6 +95,9 @@ type Lecteur struct {
 	// translocListeLu: the payload of the last genre 117 message the list reader read
 	// ([chargeTeleportationDuTranslocateur]). LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
 	translocListeLu lecture.MessageDeTranslocateurListe
+	// zoomLu: the level of the last `unit_zoom` read (genre 21, [chargeZoom]). LOCAL-CHANGE
+	// (infinite-theater-3d, 2026-12-27).
+	zoomLu uint8
 	// evenementLu: the last `PlayerGameEventSmall` read whole (genre 82), and proprietesLues the
 	// property bag the last game event header read. LOCAL-CHANGE (infinite-theater-3d).
 	evenementLu    lecture.EvenementCourt

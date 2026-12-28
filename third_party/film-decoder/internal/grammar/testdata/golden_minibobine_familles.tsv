@@ -23,7 +23,7 @@ navpointRadial	0	ebac416024f8c10876dc39e7c9941f98a40431ece0bc38257ae3d468dee4f63
 fireEvents	45	d5cbcd1142654acf900cc4f5e45228fd541f0ca84d02cf487207c1aecb73b4af	{Chunk:2 PacketIndex:1666 TimestampUS:4551737292 FilmIndex:4 HasShooter:true FireNumber:0 Unit:{Present:true Slot:516 Gen:1 Probe:true} Shor...
 grenadeThrows	10	40158cec7a4d35b9b031b87cf766bfd6d9ebd26cdd1d2c0a5562953bbb29cc96	{TimestampUS:4554940701 Chunk:2 PacketIndex:2050 BitPos:195 FilmIndex:4 TypeID:3236121668}
 bipedPickups	21	47cccac009159d6193ee2fff1a12cb6782e877f4021fdbb91cbe76141ed2957e	{TimestampUS:4521524430 Chunk:1 Slot:512 CatalogID:31913 Class:0}
-zoomEvents	37	d2686333cb17a0d976c69cbaf1650eb000c84924a23c9562321c23d08e2dbf51	{TimestampUS:4551203771 Slot:517 Level:1}
+zoomEvents	38	a469a8f53c62855568608dd4c8fd4b0e08bb88e883d55a7c78fa8a8756f60aa2	{TimestampUS:4551203771 Slot:517 Level:1}
 translocatorTeleports	0	4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945	(population vide)
 vehicleEvents	0	4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945	(population vide)
 carrierMarks	0	61efe5c8574b3c55271bf4ef5cfb14c44c66160b62e140d5d76a4fbf8f45552d	(population vide)

@@ -107,6 +107,16 @@ type FluxVueA struct {
 	// head is published by the separate head-of-tick scan, transloc_events.go), in order. LOCAL-CHANGE
 	// (infinite-theater-3d, 2026-12-18).
 	Translocations []lecture.MessageDeTranslocateurListe
+	// Zooms: the `unit_zoom` messages (genre 21) read after the head, with their rank in Genres.
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): see [lecture.VueA.Zooms].
+	Zooms []messageDeZoomLu
+}
+
+// messageDeZoomLu is a `unit_zoom` read by [lireLaVueA] after the head, and its rank in
+// [FluxVueA.Genres]. LOCAL-CHANGE (infinite-theater-3d, 2026-12-27).
+type messageDeZoomLu struct {
+	rang int
+	m    lecture.MessageDeZoomListe
 }
 
 // messageDeTirLu is a fire message (genre 36) read in full by [lireLaVueA] after the head: its rank
@@ -188,6 +198,15 @@ func recueillirLeMessage(br *Lecteur, out *FluxVueA, genre, debut int) {
 			m.Ref0, m.Ref0Gen, m.Ref0Presente = uint16(r.index), uint8(r.gen), true //nolint:gosec // index 13 bits at most; generation 2 bits
 		}
 		out.Translocations = append(out.Translocations, m)
+	}
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): a `unit_zoom` after the head is not published by
+	// the head-of-tick scan (zoom_events.go), so it is collected here.
+	if genre == zoomEventType && len(out.Genres) > 1 {
+		m := lecture.MessageDeZoomListe{Debut: uint32(debut), Niveau: br.zoomLu} //nolint:gosec // position dans un payload
+		if r := br.refsDuMessage[0]; r.presente {
+			m.Ref0, m.Ref0Presente = uint16(r.index), true //nolint:gosec // index 13 bits at most
+		}
+		out.Zooms = append(out.Zooms, messageDeZoomLu{rang: len(out.Genres) - 1, m: m})
 	}
 	switch {
 	case genre == GenreJoueurTue:

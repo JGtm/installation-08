@@ -27,6 +27,10 @@ package replay
 //     la periode precedente est donc close, meme si on n'a pas lu quand.
 //  4. LE PLAFOND DE MAINTIEN, en dernier recours. Il ne ferme rien : il fait CESSER D'AFFIRMER.
 //
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): A FIFTH CAUSE, THE HIT. The two thirds of the missing
+// exits that death does not explain are not elsewhere in the stream: the film never writes the exit of a
+// scope a hit takes. zoom_descope.go implies it at the hit, by the game's own rule.
+//
 // Aucune de ces causes n'invente d'etat. Les trois premieres sont des faits ; la quatrieme est
 // un aveu d'ignorance borne dans le temps, ce qui est le bon defaut quand la donnee manque.
 //
@@ -57,38 +61,20 @@ type zoomPeriode struct {
 //
 // `lives` fournit la cause de fermeture n°2 (la fin de vie). Il peut etre vide : le modele
 // degrade alors proprement sur les trois autres causes.
+//
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): `hits` are the hits that take the scope (nil: none
+// known), the cause the film never writes (zoom_descope.go).
 func buildScopedLookup(
-	evts []grammar.ZoomEvent, lives []lifeSpan, holdUS uint64,
+	evts []grammar.ZoomEvent, lives []lifeSpan, hits descopeHits, holdUS uint64,
 ) func(uint32, uint64) int {
 	fins := finsDeVieParSlot(lives)
-	parSlot := map[uint32][]zoomPeriode{}
-	ouvertes := map[uint32]zoomPeriode{}
-
-	clore := func(slot uint32, p zoomPeriode, fin uint64) {
-		if fin > p.debut {
-			p.fin = fin
-			parSlot[slot] = append(parSlot[slot], p)
-		}
-	}
+	lues := map[uint32][]grammar.ZoomEvent{}
 	for _, e := range evts {
-		encours, ouverte := ouvertes[e.Slot]
-		if e.Scoped() {
-			if ouverte { // cause 3 : une nouvelle entree clot la precedente
-				fin := borneFin(encours.debut, e.TimestampUS, finApres(fins[e.Slot], encours.debut), holdUS)
-				clore(e.Slot, encours, fin)
-			}
-			ouvertes[e.Slot] = zoomPeriode{debut: e.TimestampUS, niveau: e.Level}
-			continue
-		}
-		if ouverte { // cause 1 : l'evenement de sortie, l'instant exact
-			clore(e.Slot, encours, e.TimestampUS)
-			delete(ouvertes, e.Slot)
-		}
+		lues[e.Slot] = append(lues[e.Slot], e)
 	}
-	for slot, p := range ouvertes { // causes 2 et 4 pour ce qui reste ouvert
-		clore(slot, p, borneFin(p.debut, 0, finApres(fins[slot], p.debut), holdUS))
-	}
-	for slot, ps := range parSlot {
+	parSlot := map[uint32][]zoomPeriode{}
+	for slot, es := range lues {
+		ps := periodesDuSlot(es, fins[slot], hits, holdUS)
 		trierPeriodesDeLunette(ps)
 		parSlot[slot] = ps
 	}
@@ -100,6 +86,43 @@ func buildScopedLookup(
 		}
 		return 0
 	}
+}
+
+// periodesDuSlot closes each scope-in of one slot by the first cause that ends it.
+//
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): the loop of buildScopedLookup, one slot at a time, so
+// that a span sees the message after it; the hit joins the causes, and its echo is dropped.
+func periodesDuSlot(es []grammar.ZoomEvent, fins []uint64, hits descopeHits, holdUS uint64) []zoomPeriode {
+	var out []zoomPeriode
+	var pris uint64 // the last hit that took the scope, 0 for none
+	for i, e := range es {
+		if !e.Scoped() {
+			continue
+		}
+		var suivant uint64
+		sortie, monte := false, false // a read exit; a higher level, which may be a step up or a new scope-in
+		if i+1 < len(es) {
+			n := es[i+1]
+			suivant, sortie, monte = n.TimestampUS, !n.Scoped(), n.Level > e.Level
+		}
+		finDeVie := finApres(fins, e.TimestampUS)
+		fin := suivant // cause 1 : l'evenement de sortie, l'instant exact
+		if !sortie {   // causes 2, 3 et 4
+			fin = borneFin(e.TimestampUS, suivant, finDeVie, holdUS)
+		}
+		touche := pris
+		if !sortie { // the hit: a read exit says the scope was still up
+			quittee := suivant != 0 && !monte && (finDeVie == 0 || suivant <= finDeVie)
+			if ts, ok := hits.first(e.Slot, e.TimestampUS, suivant, quittee); ok && ts <= fin {
+				fin, pris = ts-1, ts // out on the hit's own tick
+			}
+		}
+		echo := touche != 0 && e.TimestampUS-touche <= scopeEchoUS && fin <= e.TimestampUS+scopeEchoUS
+		if fin > e.TimestampUS && !echo {
+			out = append(out, zoomPeriode{debut: e.TimestampUS, fin: fin, niveau: e.Level})
+		}
+	}
+	return out
 }
 
 // borneFin choisit la fin d'une periode restee ouverte : la plus PROCHE des bornes disponibles —

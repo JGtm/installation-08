@@ -55,6 +55,13 @@ func rangerLaVueA(p *lecture.Paquet, a *FluxVueA) {
 	}
 	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
 	p.VueA.Translocations = append(p.VueA.Translocations[:0], a.Translocations...)
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): as the fire messages, never at a presumed rank.
+	p.VueA.Zooms = p.VueA.Zooms[:0]
+	for _, z := range a.Zooms {
+		if z.rang < a.PremierPresume {
+			p.VueA.Zooms = append(p.VueA.Zooms, z.m)
+		}
+	}
 }
 
 // listeAnnoncee dit que la continuation de la vue A annonce une liste de messages — un paquet a

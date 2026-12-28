@@ -396,3 +396,10 @@ package grammar
 // (event type 400, sub-type 1 the pinger, sub-type 3 the place, CONFIRMED on f5454b2a), is accepted as a
 // location ping, refused before. The no-place variants (`8c756e20`, `52c8978a`) stay refused. No bit is
 // read differently.
+
+// ENTREE `grammar-2026-12-27` (2026-12-27, LOCAL-CHANGE infinite-theater-3d, fix/descope-on-hit). THE
+// OUTPUT CHANGES: a `unit_zoom` (type 21) after the head of a tick's message list is published too
+// ([lecture.VueA.Zooms], [canalDeLaLunette]); its level was skipped before. The layers keyed to this
+// revision change with it: a track point's scope level ends at a hit that takes the scope, an exit the
+// film never writes (replay/zoom_descope.go), so every stored document is decoded again. No bit is read
+// differently.

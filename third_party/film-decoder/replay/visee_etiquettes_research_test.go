@@ -205,7 +205,7 @@ func vgBatGrille(dir string) (*vgGrille, error) {
 	if len(pos) == 0 {
 		return nil, fmt.Errorf("aucune position bipede : la grille n'a pas de bornes")
 	}
-	look := buildScopedLookup(evts, buildLifeSpans(indexBySlot(pos)), zoomHoldUS)
+	look := buildScopedLookup(evts, buildLifeSpans(indexBySlot(pos)), nil, zoomHoldUS)
 	g := vgBornes(pos)
 	g.evts = len(evts)
 	for _, e := range evts {

@@ -159,6 +159,7 @@ type Point struct {
 	// RESERVE PUBLIEE : seuls les evenements portes EN TETE d'un paquet sont lus aujourd'hui.
 	// Les sorties de lunette sont donc sous-comptees, ce que le maintien borne compense en
 	// refusant d'affirmer au-dela d'un delai. Une absence de `s` se lit « pas a la lunette »,
-	// jamais « inconnu » — meme contrat que `P`.
+	// jamais « inconnu » — meme contrat que `P`. LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): the
+	// whole list is read now, and a hit that takes the scope ends `s` at the hit (zoom_descope.go).
 	S int `json:"s,omitempty"`
 }

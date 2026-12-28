@@ -221,9 +221,10 @@ func chargeRamassage(br *Lecteur) bool {
 	return true
 }
 
-// chargeZoom porte `FUN_141168b28` (`unit_zoom`) -> `FUN_14080cb98` : R(2).
+// chargeZoom porte `FUN_141168b28` (`unit_zoom`) -> `FUN_14080cb98` : R(2). LOCAL-CHANGE
+// (infinite-theater-3d, 2026-12-27) : le palier est garde (`br.zoomLu`) au lieu d etre saute.
 func chargeZoom(br *Lecteur) bool {
-	br.Skip(2)
+	br.zoomLu = uint8(br.ReadBits(2)) //nolint:gosec // 2 bits
 	return true
 }
 

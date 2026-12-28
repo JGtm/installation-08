@@ -1,0 +1,120 @@
+package replay
+
+import (
+	"testing"
+
+	"github.com/JGtm/halo-infinite-film-decoder/internal/grammar"
+	"github.com/JGtm/halo-infinite-film-decoder/types"
+)
+
+const (
+	testEvo      uint32 = 0x6acdc44d // Bandit Evo: a hit takes its scope
+	testSidekick uint32 = 0xf408190f // Mk50 Sidekick: it does not
+	testMs       uint64 = 1000
+	testSlot     uint32 = 512
+)
+
+func zoomAtMs(ms uint64, level int) grammar.ZoomEvent {
+	return grammar.ZoomEvent{TimestampUS: ms * testMs, Slot: testSlot, Level: level}
+}
+
+func hitAtMs(ms uint64, src uint32) types.FilmActionMessage {
+	return types.FilmActionMessage{TimestampUS: ms * testMs, Genre: types.FilmActionDamage,
+		Actor: types.LifeKey{Slot: testSlot}, HasActor: true, Source: src, HasSource: true}
+}
+
+// scopeInputs is one life, born at 1 ms with `weap` in place 0 (0: the film does not say).
+func scopeInputs(weap uint32, zooms []grammar.ZoomEvent, hits ...types.FilmActionMessage) FilmInputs {
+	in := FilmInputs{ZoomEvents: zooms, Actions: hits}
+	if weap != 0 {
+		in.BirthLoadouts = []types.BirthLoadout{{TimestampUS: testMs, Slot: testSlot,
+			Weapons: []types.BirthWeapon{{Emplacement: 0, Family: weap}, {Emplacement: 1, Family: testSidekick}}}}
+	}
+	return in
+}
+
+func TestAHitTakesTheScope(t *testing.T) {
+	const bullet uint32 = 0x1234
+	lives := []lifeSpan{{slot: testSlot, from: int64(testMs), to: int64(60_000 * testMs)}}
+	cases := []struct {
+		name string
+		in   FilmInputs
+		// scoped and out are instants (ms) the lookup must read at a level, and at none.
+		scoped, out []uint64
+	}{
+		{"a rescope for each shot: out from the hit to the next scope-in",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 1), zoomAtMs(2600, 0)}, hitAtMs(1300, bullet)),
+			[]uint64{1000, 1299, 2000, 2500}, []uint64{1300, 1999, 2700}},
+		{"no message after the hit: out at the hit, not at the hold cap",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1)}, hitAtMs(1300, bullet)),
+			[]uint64{1200}, []uint64{1300, 2000}},
+		{"a weapon without the switch keeps its scope",
+			scopeInputs(testSidekick, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 1), zoomAtMs(2600, 0)}, hitAtMs(1300, bullet)),
+			[]uint64{1299, 1300, 1900}, nil},
+		{"the shock over time leaves the scope up",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 1), zoomAtMs(2600, 0)}, hitAtMs(1300, shockOverTime)),
+			[]uint64{1300, 1900}, nil},
+		{"an exit read after the hit says the scope was still up",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 0)}, hitAtMs(1300, bullet)),
+			[]uint64{1300, 1900}, []uint64{2100}},
+		{"a scope-in straight to the second level is a scope-in",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 2), zoomAtMs(2600, 0)}, hitAtMs(1300, bullet)),
+			[]uint64{1200, 2000}, []uint64{1300, 1900}},
+		{"the echo of a held scope is no scope-in",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(1366, 1), zoomAtMs(1383, 0), zoomAtMs(2000, 1), zoomAtMs(2600, 0)}, hitAtMs(1300, bullet)),
+			[]uint64{1200, 2000}, []uint64{1300, 1366, 1375, 1900}},
+		{"a scope-in that lasts is kept however soon it comes",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(1366, 1), zoomAtMs(1900, 0)}, hitAtMs(1300, bullet)),
+			[]uint64{1366, 1800}, []uint64{1310, 2000}},
+		{"a short scope-in with no hit before it is kept",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(1033, 0)}),
+			[]uint64{1010}, []uint64{1100}},
+		{"an unnamed weapon: the second scope-in proves the scope was left",
+			scopeInputs(0, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 1), zoomAtMs(2600, 0)}, hitAtMs(1300, bullet)),
+			[]uint64{1200, 2000}, []uint64{1300, 1900}},
+		{"an unnamed weapon with nothing after the hit keeps the old bound",
+			scopeInputs(0, []grammar.ZoomEvent{zoomAtMs(1000, 1)}, hitAtMs(1300, bullet)),
+			[]uint64{1300, 4000}, []uint64{5000}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			at := buildScopedLookup(c.in.ZoomEvents, lives, descopeHitsOf(c.in, lives), zoomHoldUS)
+			for _, ms := range c.scoped {
+				if at(testSlot, ms*testMs) == 0 {
+					t.Errorf("at %d ms: out, want scoped", ms)
+				}
+			}
+			for _, ms := range c.out {
+				if l := at(testSlot, ms*testMs); l != 0 {
+					t.Errorf("at %d ms: level %d, want out", ms, l)
+				}
+			}
+		})
+	}
+}
+
+func TestTheWeaponInHandAtAHit(t *testing.T) {
+	const slot = testSlot
+	in := scopeInputs(testEvo, nil)
+	in.DrawnWeapons = []types.DrawnWeaponRead{{TimestampUS: 2000 * testMs, Slot: slot, Principal: 1, Second: -1},
+		{TimestampUS: 4000 * testMs, Slot: slot, Principal: 0, Second: -1}}
+	in.WeaponChanges = []types.HeldWeaponChange{{TimestampUS: 5000 * testMs, Slot: slot, Emplacement: 0, Family: 0x2b1824d5}}
+	in.Fire = []grammar.FireEvent{{TimestampUS: 9500 * testMs, Unit: grammar.UnitRef{Present: true, Slot: slot}, WeaponID: 0x0a1992bc << 32}}
+	ends := []uint64{8000 * testMs, 60_000 * testMs}
+	hands := handReadsOf(in)
+	for _, c := range []struct {
+		ms    uint64
+		want  uint32
+		named bool
+	}{
+		{1000, testEvo, true}, {3000, testSidekick, true}, {4500, testEvo, true}, {6000, 0x2b1824d5, true},
+		{9000, 0x0a1992bc, true}, // the next life: no loadout read, its first shot names the hand
+	} {
+		if got, named := hands.at(slot, c.ms*testMs, ends); got != c.want || named != c.named {
+			t.Errorf("at %d ms: %08x (named %v), want %08x", c.ms, got, named, c.want)
+		}
+	}
+	if _, named := hands.at(slot+1, 1000*testMs, nil); named {
+		t.Error("a slot the film says nothing of has a named weapon")
+	}
+}
