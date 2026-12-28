@@ -60,8 +60,10 @@ A new WebView2 runtime compiles every shader cold on its first load (610.88 + 15
 Ported verbatim on 2026-12-05 from the unmerged branch onyx/perf/first-draw (cache-master, tip
 e4bbce68), whose TODO entries never reached broadcast. The branch's code is not merged: the GPU-quiet
 hold (`gpuSettle3d.ts`, `GET /api/gpu-process`, `gpuproc_windows.go`) was refuted three times and
-reverted; the first-draw watch fix 3a9b11e2 is a TODO item. The outcome: NVIDIA 621.47 removed the
-freezes (the 621.47 row above). Read it as history and evidence, not as open work.
+reverted; the first-draw watch fix 3a9b11e2 is done another way on main (`sessionRenderer3d.ts`
+switches the watch on when the renderer is made, and it then follows the Diagnostics switch). The
+outcome: NVIDIA 621.47 removed the freezes (the 621.47 row above). Read it as history and evidence,
+not as open work.
   - pkg50 (first session on a new exe, Solitude de4e1bc4, 12-04 1:39 AM): freezes 12.3 s at 0:21,
     5.7 s at 0:45, 3.5 s at 0:59, and every first draw in a new GL state after ready took under 1 ms.
     CONFIRMED: not WebGL first draws. The 5.7 s one is a frame never begun (LoAF blocking 0, render
