@@ -263,7 +263,8 @@ func (in FilmInputs) applyTo(opt *Options) {
 	opt.ContinuousFire, opt.ContinuousFireStats = in.ContinuousFire, in.ContinuousFireStats
 	opt.DrawnWeapons, opt.DrawnWeaponStats = in.DrawnWeapons, in.DrawnWeaponStats
 	opt.ControlInputs, opt.ControlInputStats = in.ControlInputs, in.ControlInputStats
-	vies := buildLifeSpans(indexBySlot(in.Positions)) // LOCAL-CHANGE (infinite-theater-3d): the hits close a scope too
+	// LOCAL-CHANGE (infinite-theater-3d): the hits close a scope too, and a life runs to the slot's next birth
+	vies := scopeLives(buildLifeSpans(indexBySlot(in.Positions)), in.BirthLoadouts)
 	opt.Scoped = buildScopedLookup(in.ZoomEvents, vies, descopeHitsOf(in, vies), zoomHoldUS)
 	opt.ZoomEvents = in.ZoomEvents // LOCAL-CHANGE (infinite-theater-3d)
 	opt.Placements, opt.PlacementStats = in.Placements, in.PlacementStats
