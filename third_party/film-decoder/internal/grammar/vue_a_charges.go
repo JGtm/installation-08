@@ -136,9 +136,14 @@ func chargeDegatsApres(br *Lecteur) bool {
 	if dernier { // le quinzieme (bit 28) garde un R(32)
 		br.Skip(32)
 	}
-	br.Skip(1 + 3)        // R(1) bit 19 de [+0x44], R(3) de [+0x5c]
-	br.Skip(5 + 5)        // FUN_1424cd17c, FUN_1424cd150 : FUN_1406d84b4 a cinq bits
-	br.Skip(1) // R(1) d echelle
+	br.Skip(1 + 3) // R(1) bit 19 de [+0x44], R(3) de [+0x5c]
+	// The two amounts the hit function tests before it takes the scope (0x140a1b5d3), kept instead of skipped.
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): FUN_1424cd17c, five bits over 0 to 16, to [+0x4c];
+	// FUN_1424cd150, five bits over 0 to 3, to [+0x48]; then R(1), which multiplies both by -1 (0x142326113).
+	// The handler (0x14080993c) copies them to +0x68 and +0x6c of the hit record; +0x70, the third the test
+	// reads, is never sent and stays 0. Code 0 is exactly 0 (FUN_1406d84b4 with exact end points).
+	premier, second := uint8(br.ReadBits(5)), uint8(br.ReadBits(5)) //nolint:gosec // 5 bits
+	br.actionLue.PoserMontants(premier, second, br.ReadBit())
 	// FUN_1407f1f24 R(4) : la partie touchee, partie de degat du noeud touche + 1 (0 aucune). LOCAL-CHANGE
 	// (infinite-theater-3d, 2026-12-12) : gardee au lieu d etre sautee. Sur 512155b9 et 7d798138 (425 degats),
 	// elle est une fonction du noeud touche lu en FUN_1407f1e4c (noeud 61 -> 3, 19 -> 2, 5 -> 7, 6 -> 11,

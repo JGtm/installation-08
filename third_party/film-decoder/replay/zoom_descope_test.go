@@ -23,6 +23,18 @@ func hitAtMs(ms uint64, src uint32) types.FilmActionMessage {
 		Actor: types.LifeKey{Slot: testSlot}, HasActor: true, Source: src, HasSource: true}
 }
 
+// amounts gives a hit its two amounts, as the film's codes.
+func amounts(m types.FilmActionMessage, a, b uint8, negative bool) types.FilmActionMessage {
+	m.Amounts, m.NegativeAmounts, m.HasAmounts = [2]uint8{a, b}, negative, true
+	return m
+}
+
+// beforeZoom marks a hit written before the scope message of its own tick.
+func beforeZoom(m types.FilmActionMessage) types.FilmActionMessage {
+	m.BeforeZoom = true
+	return m
+}
+
 // scopeInputs is one life, born at 1 ms with `weap` in place 0 (0: the film does not say).
 func scopeInputs(weap uint32, zooms []grammar.ZoomEvent, hits ...types.FilmActionMessage) FilmInputs {
 	in := FilmInputs{ZoomEvents: zooms, Actions: hits}
@@ -34,7 +46,12 @@ func scopeInputs(weap uint32, zooms []grammar.ZoomEvent, hits ...types.FilmActio
 }
 
 func TestAHitTakesTheScope(t *testing.T) {
-	const bullet uint32 = 0x1234
+	const (
+		bullet   uint32 = 0x1234
+		lift     uint32 = 0xd9dbf765 // a gravity lift's push
+		ownMelee uint32 = 0x000027cd // the record a player's own melee writes on them
+	)
+	rescope := []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 1), zoomAtMs(2600, 0)}
 	lives := []lifeSpan{{slot: testSlot, from: int64(testMs), to: int64(60_000 * testMs)}}
 	cases := []struct {
 		name string
@@ -57,6 +74,43 @@ func TestAHitTakesTheScope(t *testing.T) {
 		{"an exit read after the hit says the scope was still up",
 			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 0)}, hitAtMs(1300, bullet)),
 			[]uint64{1300, 1900}, []uint64{2100}},
+		{"a hit that took something off, by either amount, takes the scope",
+			scopeInputs(testEvo, rescope, amounts(hitAtMs(1300, bullet), 0, 1, false)),
+			[]uint64{1200, 2000}, []uint64{1300, 1900}},
+		{"a lift contact that took nothing off leaves the scope up",
+			scopeInputs(testEvo, rescope, amounts(hitAtMs(1300, lift), 0, 0, false)),
+			[]uint64{1300, 1900, 2000}, []uint64{2700}},
+		{"a lift contact that did take something off takes it: the amounts decide, not the source",
+			scopeInputs(testEvo, rescope, amounts(hitAtMs(1300, lift), 1, 0, false)),
+			[]uint64{1200, 2000}, []uint64{1300, 1900}},
+		{"the player's own melee record at 0 leaves the scope up",
+			scopeInputs(testEvo, rescope, amounts(hitAtMs(1300, ownMelee), 0, 0, false)),
+			[]uint64{1300, 1900, 2000}, []uint64{2700}},
+		{"negative amounts leave the scope up",
+			scopeInputs(testEvo, rescope, amounts(hitAtMs(1300, bullet), 4, 4, true)),
+			[]uint64{1300, 1900, 2000}, []uint64{2700}},
+		{"a real hit after an empty record takes the scope at the real hit",
+			scopeInputs(testEvo, rescope, amounts(hitAtMs(1100, lift), 0, 0, false), amounts(hitAtMs(1500, bullet), 3, 0, false)),
+			[]uint64{1100, 1499, 2000}, []uint64{1500, 1900}},
+		{"the shock over time leaves the scope up, whatever it took off",
+			scopeInputs(testEvo, rescope, amounts(hitAtMs(1300, shockOverTime), 2, 0, false)),
+			[]uint64{1300, 1900}, nil},
+		{"an empty record is no hit before an echo: the short scope-in after it is kept",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1366, 1), zoomAtMs(1383, 0)}, amounts(hitAtMs(1300, lift), 0, 0, false)),
+			[]uint64{1370}, []uint64{1400}},
+		{"a hit written after the scope-in of its own tick takes it at once",
+			scopeInputs(testEvo, rescope, amounts(hitAtMs(1000, bullet), 0, 3, false)),
+			[]uint64{2000}, []uint64{1000, 1100, 1900}},
+		{"a hit written before the scope-in of its own tick leaves it",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(1600, 0)}, beforeZoom(amounts(hitAtMs(1000, bullet), 0, 3, false))),
+			[]uint64{1000, 1500}, []uint64{1700}},
+		{"a hit written before the next scope-in of its tick ends the span before it",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(1500, 1), zoomAtMs(1900, 0)}, beforeZoom(hitAtMs(1500, bullet))),
+			[]uint64{1000, 1499, 1500, 1800}, []uint64{2000}},
+		{"a step to the second level on a real hit's tick is lost, and a lift after it changes nothing",
+			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(1200, 2), zoomAtMs(2150, 1)},
+				amounts(hitAtMs(1200, bullet), 1, 0, false), amounts(hitAtMs(1249, lift), 0, 0, false)),
+			[]uint64{1100, 2200}, []uint64{1200, 1300, 2000}},
 		{"a scope-in straight to the second level is a scope-in",
 			scopeInputs(testEvo, []grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(2000, 2), zoomAtMs(2600, 0)}, hitAtMs(1300, bullet)),
 			[]uint64{1200, 2000}, []uint64{1300, 1900}},

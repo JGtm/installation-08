@@ -22,6 +22,12 @@ const (
 	// faHasHitPart : la partie touchee suit le modificateur (schema des faits 30, LOCAL-CHANGE
 	// infinite-theater-3d, 2026-12-12).
 	faHasHitPart
+	// faHasAmounts: the two amounts follow the hit part, one byte each; faNegativeAmounts: they are negative
+	// (facts schema 33, LOCAL-CHANGE infinite-theater-3d, 2026-12-27).
+	faHasAmounts
+	faNegativeAmounts
+	// faBeforeZoom: a scope message of the same life follows in the same packet.
+	faBeforeZoom
 )
 
 // encodeActionsDuJoueur ecrit les lectures du jeu d armes (triees par instant, d ou le delta), leurs
@@ -62,6 +68,15 @@ func encodeActionsDuJoueur(w *gwriter, drawn []types.DrawnWeaponRead, st types.D
 		if a.HasHitPart {
 			fl |= faHasHitPart
 		}
+		if a.HasAmounts {
+			fl |= faHasAmounts
+			if a.NegativeAmounts {
+				fl |= faNegativeAmounts
+			}
+		}
+		if a.BeforeZoom {
+			fl |= faBeforeZoom
+		}
 		w.byte8(fl)
 		w.u(uint64(a.Actor.Slot))
 		w.u(uint64(a.Actor.Gen))
@@ -73,6 +88,10 @@ func encodeActionsDuJoueur(w *gwriter, drawn []types.DrawnWeaponRead, st types.D
 		}
 		if a.HasHitPart {
 			w.byte8(a.HitPart)
+		}
+		if a.HasAmounts {
+			w.byte8(a.Amounts[0])
+			w.byte8(a.Amounts[1])
 		}
 	}
 }
@@ -109,6 +128,11 @@ func decodeActionsDuJoueur(r *greader) ([]types.DrawnWeaponRead, types.DrawnWeap
 		if fl&faHasHitPart != 0 {
 			a.HitPart, a.HasHitPart = r.byte8(), true
 		}
+		if fl&faHasAmounts != 0 {
+			a.Amounts[0], a.Amounts[1] = r.byte8(), r.byte8()
+			a.NegativeAmounts, a.HasAmounts = fl&faNegativeAmounts != 0, true
+		}
+		a.BeforeZoom = fl&faBeforeZoom != 0
 		actions = append(actions, a)
 	}
 	if len(drawn) == 0 {

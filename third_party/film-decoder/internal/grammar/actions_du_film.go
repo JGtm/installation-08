@@ -30,8 +30,22 @@ func (*canalDesActions) Interets() []Interet { return nil }
 
 func (c *canalDesActions) Tete(p *lecture.Paquet) {
 	for _, m := range p.VueA.Actions {
-		c.out = append(c.out, actionDuMessage(p.TS, m))
+		a := actionDuMessage(p.TS, m)
+		a.BeforeZoom = zoomFollows(p.VueA.Zooms, m.Debut, a) // LOCAL-CHANGE (infinite-theater-3d, 2026-12-27)
+		c.out = append(c.out, a)
 	}
+}
+
+// zoomFollows says that one of the packet's scope messages, of the life the damage `a` hits, comes after
+// it. A scope message at the head of the packet comes before every other. LOCAL-CHANGE
+// (infinite-theater-3d, 2026-12-27).
+func zoomFollows(zooms []lecture.MessageDeZoomListe, debut uint32, a types.FilmActionMessage) bool {
+	if a.Genre != types.FilmActionDamage || !a.HasActor {
+		return false
+	}
+	return slices.ContainsFunc(zooms, func(z lecture.MessageDeZoomListe) bool {
+		return z.Ref0Presente && z.Debut > debut && uint32(z.Ref0)+zoomSlotBase == a.Actor.Slot
+	})
 }
 
 func (c *canalDesActions) Clore(BilanDeMarche) {
@@ -55,6 +69,7 @@ func actionDuMessage(ts uint64, m lecture.MessageDAction) types.FilmActionMessag
 		out.Source, out.HasSource = m.Source, m.ADrapeau(lecture.ActionSourceLue)
 		out.Modifier, out.HasModifier = m.Modificateur()  // LOCAL-CHANGE (infinite-theater-3d)
 		out.HitPart, out.HasHitPart = m.PartieTouchee() // LOCAL-CHANGE (infinite-theater-3d, 2026-12-12)
+		out.Amounts, out.NegativeAmounts, out.HasAmounts = m.Montants() // LOCAL-CHANGE (infinite-theater-3d, 2026-12-27)
 	}
 	return out
 }

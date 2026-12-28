@@ -351,4 +351,8 @@ package objectives
 // output of this layer changes (flag_team_counter.go: a player's flag counter no team counter was written with
 // is not read, so a record found where none was written no longer gives a flag event, nor hides a real one
 // after it). Stored matches are re-decoded.
+//
+// A REVISION CONSTANTE (2026-12-27, LOCAL-CHANGE infinite-theater-3d, fix/descope-needs-damage) : `grammar.Rev`
+// monte a `grammar-2026-12-27.2` (`damage_aftermath` keeps its two amounts). No source of this layer changes and
+// none of its reads consumes them. Golden regenerated at constant revision.
 const Rev = "objectives-2026-12-24.2"

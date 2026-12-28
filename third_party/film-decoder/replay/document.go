@@ -226,6 +226,8 @@ type ReplayDocument struct {
 	// LOCAL-CHANGE (infinite-theater-3d): EntityDamages, the damage events on an entity without a
 	// published life track (vehicle, object), which `damages` does not carry (document_actions_joueur.go).
 	EntityDamages []EntityDamage `json:"entityDamages,omitempty"`
+	// ZoomReads: the scope messages as the film writes them (zoom_reads.go). LOCAL-CHANGE (infinite-theater-3d).
+	ZoomReads []ZoomRead `json:"zoomReads,omitempty"`
 	// Actions : les GESTES du joueur, rechargement, lancer amorce, coup (schema 108, document_gestes.go).
 	Actions []PlayerAction `json:"actions,omitempty"`
 	// CarriedEquipment et RiftPoses : l'ÉQUIPEMENT PORTÉ (énergie, usages restants, activations) et les

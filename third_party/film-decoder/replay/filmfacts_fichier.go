@@ -283,7 +283,10 @@ const VersionCodecFaits = 2
 // flag bit 3 and the held trigger (filmfacts_boutons.go, fbGachette); a 30 file has neither, and reading it
 // would say that nobody ever held them. A fire event carries its second barrel flag (ftSecondCanon,
 // filmfacts_encode.go); a 30 file has none.
-const SchemaDesFaits = 31
+// SCHEMA 33 (LOCAL-CHANGE infinite-theater-3d, 2026-12-27, damage amounts): a damage carries its two amounts
+// and their sign (`faHasAmounts` then two bytes, filmfacts_actions.go). An older file has none, and reading it
+// would leave every hit that took nothing off able to take the scope.
+const SchemaDesFaits = 33
 
 // Identifiants de section. Ils ne se reutilisent JAMAIS : un identifiant retire reste retire, sinon
 // un vieux fichier se relit comme une section qui n est pas la sienne.

@@ -76,4 +76,20 @@ type FilmActionMessage struct {
 	// 2026-12-12).
 	HitPart    uint8
 	HasHitPart bool
+	// Amounts: the raw five-bit codes of genre 0's two amounts, in the order the message holds them: the
+	// first spans 0 to 16, the second 0 to 3, and code 0 is exactly 0. NegativeAmounts: the message makes both
+	// negative. Valid only with HasAmounts. LOCAL-CHANGE (infinite-theater-3d, 2026-12-27).
+	Amounts         [2]uint8
+	NegativeAmounts bool
+	HasAmounts      bool
+	// BeforeZoom: a `unit_zoom` of the life Actor names follows this damage in the SAME packet. The game
+	// queues a packet's messages as it reads them and applies them in that order (0x14080abe4, then
+	// 0x141fd11d0), so the scope message has the last word; false is the usual order, scope first.
+	BeforeZoom bool
+}
+
+// TookNothingOff says that the film records a damage whose amounts are read and neither is above 0. False for
+// a message whose amounts were not read: nothing is known of it. LOCAL-CHANGE (infinite-theater-3d, 2026-12-27).
+func (m FilmActionMessage) TookNothingOff() bool {
+	return m.HasAmounts && (m.NegativeAmounts || m.Amounts == [2]uint8{})
 }

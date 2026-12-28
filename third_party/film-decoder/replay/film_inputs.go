@@ -265,6 +265,7 @@ func (in FilmInputs) applyTo(opt *Options) {
 	opt.ControlInputs, opt.ControlInputStats = in.ControlInputs, in.ControlInputStats
 	vies := buildLifeSpans(indexBySlot(in.Positions)) // LOCAL-CHANGE (infinite-theater-3d): the hits close a scope too
 	opt.Scoped = buildScopedLookup(in.ZoomEvents, vies, descopeHitsOf(in, vies), zoomHoldUS)
+	opt.ZoomEvents = in.ZoomEvents // LOCAL-CHANGE (infinite-theater-3d)
 	opt.Placements, opt.PlacementStats = in.Placements, in.PlacementStats
 	opt.SpawnEvents, opt.SpawnStats = in.SpawnEvents, in.SpawnStats
 	opt.Pads = in.Pads

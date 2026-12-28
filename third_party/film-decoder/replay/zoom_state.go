@@ -115,6 +115,9 @@ func periodesDuSlot(es []grammar.ZoomEvent, fins []uint64, hits descopeHits, hol
 			quittee := suivant != 0 && !monte && (finDeVie == 0 || suivant <= finDeVie)
 			if ts, ok := hits.first(e.Slot, e.TimestampUS, suivant, quittee); ok && ts <= fin {
 				fin, pris = ts-1, ts // out on the hit's own tick
+				if n := len(out); n > 0 && ts == e.TimestampUS && out[n-1].fin >= ts {
+					out[n-1].fin = ts - 1 // the scope-in is lost at once: the span before it ends there too
+				}
 			}
 		}
 		echo := touche != 0 && e.TimestampUS-touche <= scopeEchoUS && fin <= e.TimestampUS+scopeEchoUS

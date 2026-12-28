@@ -8,7 +8,8 @@ package lecture
 // Les références sont les index BRUTS de leur domaine (`FUN_1406d3140`), sans base : la base
 // appartient au domaine, et c'est le canal qui la pose.
 //
-// Seize octets : sa taille est gelée par `tailles_test.go`.
+// Vingt octets : sa taille est gelée par `tailles_test.go` (seize avant les montants, LOCAL-CHANGE
+// infinite-theater-3d, 2026-12-27).
 type MessageDAction struct {
 	// Debut est le premier bit du message : le bit de continuation qui l'annonce.
 	Debut uint32
@@ -25,6 +26,9 @@ type MessageDAction struct {
 	// ([MessageDAction.Modificateur]). LOCAL-CHANGE (infinite-theater-3d) : le modificateur y loge pour
 	// que la taille reste gelee.
 	Drapeaux uint8
+	// montants: the two amounts of genre 0 and their sign ([MessageDAction.Montants]). LOCAL-CHANGE
+	// (infinite-theater-3d, 2026-12-27).
+	montants uint16
 }
 
 // Les drapeaux d'un [MessageDAction].
@@ -74,6 +78,30 @@ func (m *MessageDAction) PoserPartieTouchee(v uint8) {
 // LOCAL-CHANGE (infinite-theater-3d).
 func (m *MessageDAction) PoserModificateur(v uint8) {
 	m.Drapeaux = m.Drapeaux&(1<<decalageDuModificateur-1) | v<<decalageDuModificateur | ActionModificateurLu
+}
+
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): the two amounts of `damage_aftermath`, five bits each,
+// then the bit that makes both negative, then the bit that says they were read.
+const (
+	masqueDuMontant  = 0x1F
+	decalageDuSecond = 5
+	montantsNegatifs = 1 << 10
+	montantsLus      = 1 << 15
+)
+
+// Montants returns the raw codes of the two amounts of genre 0, whether the message makes them negative, and
+// whether they were read.
+func (m MessageDAction) Montants() (codes [2]uint8, negatifs, lus bool) {
+	codes = [2]uint8{uint8(m.montants & masqueDuMontant), uint8(m.montants >> decalageDuSecond & masqueDuMontant)}
+	return codes, m.montants&montantsNegatifs != 0, m.montants&montantsLus != 0
+}
+
+// PoserMontants keeps the raw codes `a` and `b` (< 32) and their sign.
+func (m *MessageDAction) PoserMontants(a, b uint8, negatifs bool) {
+	m.montants = uint16(a&masqueDuMontant) | uint16(b&masqueDuMontant)<<decalageDuSecond | montantsLus
+	if negatifs {
+		m.montants |= montantsNegatifs
+	}
 }
 
 // ADrapeau dit que le drapeau `d` est posé sur le message.

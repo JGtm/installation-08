@@ -54,6 +54,24 @@ type Damage struct {
 	// of the hit node (hitRegionNames); `part<n>` for a part the Spartan does not have; absent when the
 	// hit names no node (an explosion) or it is not read (schema 155). LOCAL-CHANGE (infinite-theater-3d).
 	Region string `json:"region,omitempty"`
+	// Amt is what the hit took off: the message's two amounts as signed codes, -31 to 31. The first spans 0 to
+	// 16, the second 0 to 3 (|code| 0 is exactly 0, 31 exactly the maximum, else (|code|-0.5)/30 of it). The hit
+	// took something off when either is above 0. [0,0] is read and nothing; absent is NOT READ, never 0. A
+	// contact that took nothing off (a gravity lift, the player's own melee) keeps its row (schema 172).
+	// LOCAL-CHANGE (infinite-theater-3d).
+	Amt *[2]int `json:"amt,omitempty"`
+}
+
+// damageAmounts gives a damage's two amounts as signed codes, nil when they were not read.
+func damageAmounts(m types.FilmActionMessage) *[2]int {
+	if !m.HasAmounts {
+		return nil
+	}
+	a := [2]int{int(m.Amounts[0]), int(m.Amounts[1])}
+	if m.NegativeAmounts {
+		a[0], a[1] = -a[0], -a[1]
+	}
+	return &a
 }
 
 // hitRegionNames names the film's hit part (the victim's runtime damage part + 1) on the Spartan
@@ -222,6 +240,7 @@ func buildDamages(msgs []types.FilmActionMessage, published map[uint32]bool, ori
 				d.Category = killsource.Category(m.Modifier).Name()
 			}
 			d.Region = hitRegion(m.HitPart, m.HasHitPart) // LOCAL-CHANGE (infinite-theater-3d)
+			d.Amt = damageAmounts(m)                      // LOCAL-CHANGE (infinite-theater-3d)
 			out = append(out, d)
 			cov.DamagesPublished++
 		}

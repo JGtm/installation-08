@@ -4800,3 +4800,17 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 166 -> 169 (167 and 168 are taken).
 //
 //	LE PARC         un artefact 166 : a republier, its facts are current (they carry i1 since facts 29).
+//
+// v172 (2026-12-27, LOCAL-CHANGE infinite-theater-3d, damage amounts) : what a hit took off.
+//
+//	`damages[].amt`  the two amounts of `damage_aftermath` as signed codes. [0,0] is read and nothing taken
+//	                off; absent is not read. No row is dropped: a contact that took nothing off keeps its row.
+//	`zoomReads`      the scope messages as the film writes them (instant, life, level), beside the scope level
+//	                of a track point, which is the outcome of a rule.
+//	`tracks[].points[].s`  a hit takes the scope only when it took something off, as in the game: a gravity
+//	                lift's contact and the player's own melee record ended scopes before. A hit written after a
+//	                scope-in of its own tick takes it at once; only later ticks were looked at before.
+//
+//	CE QUI MONTE    `SchemaVersion` 169 -> 172 (170 and 171 are taken).
+//
+//	LE PARC         an older artifact is to be decoded again, its film facts too (facts schema 33).

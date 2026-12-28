@@ -399,3 +399,7 @@ package killsource
 // A REVISION CONSTANTE (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/ping-feed-lines) : `grammar.Rev`
 // monte a `grammar-2026-12-24.2` (the ping feed lines are named by the game's string table). No source of this layer changes and none of its reads consumes the pings. Golden
 // regenerated at constant revision.
+//
+// A REVISION CONSTANTE (2026-12-27, LOCAL-CHANGE infinite-theater-3d, fix/descope-needs-damage) : `grammar.Rev`
+// monte a `grammar-2026-12-27.2` (`damage_aftermath` keeps its two amounts). No source of this layer changes and
+// none of its reads consumes them. Golden regenerated at constant revision.

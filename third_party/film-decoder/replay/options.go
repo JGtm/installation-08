@@ -27,6 +27,8 @@ import (
 type Options struct {
 	// Scoped (facultatif) rend le PALIER DE LUNETTE d'un slot a un instant. Cf. zoom_state.go.
 	Scoped func(slot uint32, tsUS uint64) int
+	// ZoomEvents: the scope messages Scoped is made from, published raw (zoom_reads.go). LOCAL-CHANGE (infinite-theater-3d).
+	ZoomEvents []grammar.ZoomEvent
 	// FrameIntervalMS : pas de temps de la grille ; 0 -> DefaultFrameIntervalMS.
 	FrameIntervalMS int
 	// MinPoints : seuil de publication d'une track ; 0 -> DefaultMinPoints.

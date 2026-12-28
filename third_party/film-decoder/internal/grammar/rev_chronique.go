@@ -403,3 +403,10 @@ package grammar
 // revision change with it: a track point's scope level ends at a hit that takes the scope, an exit the
 // film never writes (replay/zoom_descope.go), so every stored document is decoded again. No bit is read
 // differently.
+//
+// ENTREE `grammar-2026-12-27.2` (2026-12-27, LOCAL-CHANGE infinite-theater-3d, fix/descope-needs-damage). THE
+// OUTPUT CHANGES: `damage_aftermath` keeps its two amounts and their sign ([lecture.MessageDAction.Montants],
+// `FilmActionMessage.Amounts`), and a hit that took nothing off no longer takes the scope
+// (replay/zoom_descope.go). `FilmActionMessage.BeforeZoom` says that a scope message of the same life follows
+// the damage in its packet, which the game applies in the order written. No bit read changes: the same
+// widths were read and skipped.

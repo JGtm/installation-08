@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
-schema 169
-empreinte-stockee 290f05aa0f6124ca
-empreinte-servie 290f05aa0f6124ca
-empreinte-cuite d1177f20f70dae8b
+schema 172
+empreinte-stockee 12501b1952105711
+empreinte-servie 12501b1952105711
+empreinte-cuite d6fee4c3f82d587e
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -383,6 +383,7 @@ Coverage
   WeaponChanges json:"weaponChanges,omitempty" *WeaponChangeCoverage
   Zones json:"zones,omitempty" *ZonesCoverage
 Damage
+  Amt json:"amt,omitempty" *[2]int
   By json:"by,omitempty" *uint32
   Category json:"category,omitempty" string
   Region json:"region,omitempty" string
@@ -1220,6 +1221,7 @@ ReplayDocument
   WeaponPads json:"weaponPads,omitempty" []WeaponPad
   WeaponTiers json:"weaponTiers,omitempty" *WeaponTiersInfo
   ZoneStates json:"zoneStates,omitempty" []ZoneState
+  ZoomReads json:"zoomReads,omitempty" []ZoomRead
 RiftPose
   A json:"a,omitempty" *int
   Slot json:"slot" uint32
@@ -1732,3 +1734,8 @@ ZonesCoverage
   Spans json:"spans" int
   UnknownOwner json:"unknownOwner" int
   Unpaired json:"unpaired" int
+ZoomRead
+  L json:"l" int
+  Ms json:"ms" int64
+  Slot json:"slot" uint32
+  T json:"t" int

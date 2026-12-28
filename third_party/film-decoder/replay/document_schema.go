@@ -130,4 +130,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, body-velocity): 166 -> 169 (167 and 168 are taken), `tracks[].fullRate`
 // carries the velocity each position record holds (i1; velT, vx, vy, vz, tracks_plein_debit.go); an older
 // artifact has positions only, cells of the map's grid, and a running body drawn from them shakes.
-const SchemaVersion = 169
+// LOCAL-CHANGE (infinite-theater-3d, damage amounts): 169 -> 172 (170 and 171 are taken), a damage says what it took
+// off (`damages[].amt`), the scope messages are published raw (`zoomReads`), and a hit that took nothing off no
+// longer ends a scope; an older artifact holds scopes a gravity lift or the player's own melee ended.
+const SchemaVersion = 172

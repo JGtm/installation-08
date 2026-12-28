@@ -11,20 +11,27 @@ package replay
 // zoom on every machine that receives it. So the exit is implied here, at the hit, by the game's own rule
 // (Library docs/research/damage-fields.md section 14, read in the executable's hit function 0x140a1b0ec):
 //
-//  1. the damage does not carry bit 15 of jpt! +0x4c: one installed damage does ([shockOverTime]);
-//  2. the weapon in hand carries bit 5 of weap +0x8a8 ([hitTakesScope]).
+//  1. the hit took something off: one of the record's amounts is above 0
+//     ([types.FilmActionMessage.TookNothingOff]). A gravity lift and the player's own melee write records too;
+//  2. the damage does not carry bit 15 of jpt! +0x4c: one installed damage does ([shockOverTime]);
+//  3. the weapon in hand carries bit 5 of weap +0x8a8 ([hitTakesScope]).
 //
 // Without it the span ran on to the next scope-in, or to the hold cap: a player who rescopes for every
 // shot of a long fight read as scoped throughout.
 //
 // # WHAT THE FILM STILL DECIDES
 //
-//   - An exit read after the hit, with no scope-in between, says the hit left the scope up (a hit that took
-//     nothing off, a mode that turns the rule off): the read exit wins.
+//   - An exit read after the hit, with no scope-in between, says the hit left the scope up (a mode that turns
+//     the rule off): the read exit wins.
 //   - A weapon the film does not name is settled by the next message: a second scope-in proves that the
 //     scope was left, and the hit is the one cause the film does not write. A higher level proves nothing
-//     either way: a scope-in can go straight to the second level (one of the 2,092 read does). A higher level proves nothing
 //     either way: a scope-in can go straight to the second level (one of the 2,092 read does).
+//
+// # A HIT ON A SCOPE MESSAGE'S OWN TICK
+//
+// The game applies a packet's messages in the order they are written, so a hit written after a scope-in
+// takes that scope at once: no span. All 43 such pairs of 12 films are written in that order, and none is
+// followed by an exit. A hit written before the scope message of its tick ends the span before it.
 //
 // # THE ECHO
 //
@@ -93,17 +100,23 @@ type descopeHit struct {
 	ts uint64
 	// unnamed: the film does not say which weapon is in hand.
 	unnamed bool
+	// beforeZoom: a scope message of the same tick is written after it.
+	beforeZoom bool
 }
 
 // descopeHits holds, by slot, the hits that can take the scope, sorted by instant. Nil takes none.
 type descopeHits map[uint32][]descopeHit
 
-// first is the first hit of the slot after `after` and before `before` (0: no bound). `left` says that the
-// film proves the scope was left before the next message, which settles a weapon the film does not name.
+// first is the first hit of the slot written after the scope message at `after` and before the one at
+// `before` (0: no bound). `left` says that the film proves the scope was left before the next message, which
+// settles a weapon the film does not name.
 func (h descopeHits) first(slot uint32, after, before uint64, left bool) (uint64, bool) {
 	hs := h[slot]
-	for i := sort.Search(len(hs), func(i int) bool { return hs[i].ts > after }); i < len(hs); i++ {
-		if before != 0 && hs[i].ts >= before {
+	for i := sort.Search(len(hs), func(i int) bool { return hs[i].ts >= after }); i < len(hs); i++ {
+		if hs[i].ts == after && hs[i].beforeZoom {
+			continue
+		}
+		if before != 0 && (hs[i].ts > before || hs[i].ts == before && !hs[i].beforeZoom) {
 			break
 		}
 		if !hs[i].unnamed || left {
@@ -119,14 +132,15 @@ func descopeHitsOf(in FilmInputs, lives []lifeSpan) descopeHits {
 	ends := finsDeVieParSlot(lives)
 	out := descopeHits{}
 	for _, m := range in.Actions {
-		if m.Genre != types.FilmActionDamage || !m.HasActor || m.HasSource && m.Source == shockOverTime {
+		if m.Genre != types.FilmActionDamage || !m.HasActor || m.TookNothingOff() ||
+			m.HasSource && m.Source == shockOverTime {
 			continue
 		}
 		weap, named := hands.at(m.Actor.Slot, m.TimestampUS, ends[m.Actor.Slot])
 		if named && !HitTakesScope(weap) {
 			continue
 		}
-		out[m.Actor.Slot] = append(out[m.Actor.Slot], descopeHit{ts: m.TimestampUS, unnamed: !named})
+		out[m.Actor.Slot] = append(out[m.Actor.Slot], descopeHit{ts: m.TimestampUS, unnamed: !named, beforeZoom: m.BeforeZoom})
 	}
 	for _, hs := range out {
 		slices.SortStableFunc(hs, func(a, b descopeHit) int { return cmp.Compare(a.ts, b.ts) })

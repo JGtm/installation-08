@@ -210,6 +210,7 @@ func (a *assemblage) poserActionsDuJoueur() {
 	a.doc.DrawnWeapons = buildDrawnWeapons(a.opt.DrawnWeapons, a.opt.DrawnWeaponStats, slots, a.origin, a.step, &cov)
 	a.doc.Damages = buildDamages(a.opt.Actions, slots, a.origin, a.step, &cov)
 	a.doc.EntityDamages = buildEntityDamages(a.opt.Actions, slots, a.origin, a.step, &cov) // LOCAL-CHANGE (infinite-theater-3d)
+	a.doc.ZoomReads = buildZoomReads(a.opt.ZoomEvents, slots, a.origin, a.step)            // LOCAL-CHANGE (infinite-theater-3d)
 	a.doc.Actions = buildPlayerActions(a.opt.Actions, slots, a.origin, a.step, &cov)
 	a.doc.KillCauses = keepKillCausesOfPublishedTracks(a.opt.KillCauses, publishedXUIDs(a.doc.Tracks, a.reg.PontEpure()))
 	cov.KillCauses = len(a.doc.KillCauses)
