@@ -93,11 +93,11 @@ if ($Run) {
         # the PC before it runs a file from a folder like this one.
         & "$Scratch\$($c.Name)-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART | Out-Null
         if ($LASTEXITCODE) { throw "$($c.Name): the test installer ended with $LASTEXITCODE" }
-        # The uninstaller hands over to a copy of itself; it is done when its own file is gone.
-        $un = "$root-app\unins000.exe"
+        # The uninstaller hands over to a copy of itself and returns, so its last step leaves a file.
+        $un = "$root-app\unins000.exe"; $done = "$root-done.txt"
         & $un /VERYSILENT /SUPPRESSMSGBOXES /NORESTART | Out-Null
-        for ($i = 0; $i -lt 100 -and (Test-Path -LiteralPath $un); $i++) { Start-Sleep -Milliseconds 100 }
-        if (Test-Path -LiteralPath $un) { throw "$($c.Name): the uninstaller did not finish" }
+        for ($i = 0; $i -lt 200 -and -not (Test-Path -LiteralPath $done); $i++) { Start-Sleep -Milliseconds 100 }
+        if (-not (Test-Path -LiteralPath $done)) { throw "$($c.Name): the uninstaller did not finish" }
 
         $want = @($c.Stays | Where-Object { -not (Test-Behind $_ $links) } | Sort-Object -Unique)
         # Get-ChildItem -Recurse does not go through links, so this lists the folder's own files only.

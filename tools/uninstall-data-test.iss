@@ -34,5 +34,7 @@ begin
     ApplySilentKeepSeams;
   end
   else if CurUninstallStep = usPostUninstall then
-    CleanAppDataRoot;
+    CleanAppDataRoot
+  else if CurUninstallStep = usDone then
+    SaveStringToFile('{#TestDataRoot}-done.txt', 'done', False); // the test waits for this
 end;
