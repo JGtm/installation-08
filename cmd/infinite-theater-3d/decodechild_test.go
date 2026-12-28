@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
@@ -52,6 +53,11 @@ func fakeDecodeChild(mode string) {
 		fmt.Fprintln(os.Stderr, "write x: Es steht nicht genug Speicherplatz auf dem Datenträger zur Verfügung.")
 		fmt.Fprintln(os.Stderr, diskFullText)
 		os.Exit(1)
+	case "spin": // a loop that never ends
+		for {
+		}
+	case "wait": // a child still at work when the app ends
+		time.Sleep(time.Minute)
 	case "access-violation": // the OS stops the process: no output at all
 		os.Exit(int(uint32(0xC0000005)))
 	}

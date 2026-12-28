@@ -249,7 +249,10 @@ func decodeWithTrailer(data []byte) (Film, bool, error) {
 	}
 	f := Film{EndMarker: true, Extras: extras}
 	off := 0
-	for _, e := range table.Chunks {
+	for i, e := range table.Chunks {
+		if e.Index != i {
+			return Film{}, true, fmt.Errorf("filmfile: chunk %d listed where %d belongs", e.Index, i)
+		}
 		if e.SizeBytes < 0 || int64(off)+e.SizeBytes > int64(m) {
 			return Film{}, true, fmt.Errorf("filmfile: chunk %d overruns the film", e.Index)
 		}

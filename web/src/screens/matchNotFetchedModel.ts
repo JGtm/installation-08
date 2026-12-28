@@ -8,6 +8,7 @@
  * The app has no string table: page copy is English, written in the model files beside the
  * screens (same as `matchSelectModel.ts` and `preGameModel.ts`).
  */
+import { filmFailureText } from './filmFailureText'
 import type { AuthPhase } from './useAuthState'
 import type { FetchRowPhase } from './useMatchFetchQueue'
 
@@ -39,7 +40,7 @@ export const FETCH_SIGNED_OUT_MESSAGE = 'Your Xbox sign-in has expired. Sign in 
 export const FETCH_SERVICE_MESSAGE = 'The Halo service is busy or not answering right now. Try again in a few minutes.'
 export const FETCH_NETWORK_MESSAGE = 'Could not reach the Halo service. Check your internet connection and try again.'
 export const FETCH_FAILED_MESSAGE = 'The match could not be fetched. Try again.'
-export const FETCH_NO_SPACE_MESSAGE = 'The disk your matches are on is full. Free some space, then try again.'
+
 export const FETCH_NOT_READY_MESSAGE = 'The film of this match is not ready yet. Try again in a few minutes.'
 export const FETCH_UNREADABLE_MESSAGE = 'The film was downloaded but could not be read. Please report it with the match ID.'
 
@@ -60,7 +61,8 @@ function isSignInFailure(error: string): boolean {
  */
 export function fetchFailureText(error: string): string {
   if (error === 'film not available') return FILM_GONE_MESSAGE
-  if (/disk full/.test(error)) return FETCH_NO_SPACE_MESSAGE
+  const film = filmFailureText(error)
+  if (film) return film
   if (/film is not finalized/.test(error)) return FETCH_NOT_READY_MESSAGE
   const status = /HTTP (\d{3})/.exec(error)?.[1]
   if (isSignInFailure(error) || status === '401' || status === '403') return FETCH_SIGNED_OUT_MESSAGE

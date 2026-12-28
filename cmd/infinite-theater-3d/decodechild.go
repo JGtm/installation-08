@@ -17,12 +17,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
@@ -39,6 +41,11 @@ const (
 	// childMaxLine bounds one kept line, so output with no newline cannot grow without limit.
 	childMaxLine = 4 << 10
 )
+
+// decodeTimeLimit is the processor time a decode child may use before it is stopped as stuck. The
+// longest film measured, 23 minutes with 24 players, used 24 seconds on a Ryzen 9 9950X
+// (2026-12-28).
+const decodeTimeLimit = 20 * time.Minute
 
 // peakBytesRE reads the peak footprint from the memory guard's stop line.
 var peakBytesRE = regexp.MustCompile(`peak_bytes=(\d+)`)
@@ -166,8 +173,14 @@ func runDecodeChildWithOut(ctx context.Context, exe string, args, extraEnv []str
 	lowerChildPriority(cmd)
 	cmd.Stdout = out
 	cmd.Stderr = out
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start the film decoder: %w", err)
+	}
+	tieDecodeChild(cmd)
+	err := cmd.Wait()
 	out.flush()
+	slog.Info("decode child ended", "pid", cmd.Process.Pid, "exit", cmd.ProcessState.ExitCode(),
+		"processor_time", cmd.ProcessState.UserTime().Round(time.Second).String())
 	if err == nil {
 		return nil
 	}
@@ -176,7 +189,7 @@ func runDecodeChildWithOut(ctx context.Context, exe string, args, extraEnv []str
 	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
-		return fmt.Errorf("start the film decoder: %w", err)
+		return fmt.Errorf("wait for the film decoder: %w", err)
 	}
 	return out.failure(exit.ExitCode())
 }
@@ -298,6 +311,9 @@ func (o *childOutput) failure(code int) error {
 	}
 	if o.crash != "" {
 		return fmt.Errorf("the film decoder crashed: %s", o.crash)
+	}
+	if code == outOfTimeExit {
+		return errors.New("the film decoder took too long and was stopped")
 	}
 	last := ""
 	if len(o.last) > 0 {

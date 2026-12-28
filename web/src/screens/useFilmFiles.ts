@@ -11,6 +11,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { filmFailureText } from './filmFailureText'
+
 export type FilmImportState =
   | { phase: 'idle' }
   | { phase: 'picking' }
@@ -142,7 +144,7 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
           onReadyRef.current(workingId)
         } else if (s.state === 'failed') {
           if (s.error) console.warn('film import failed:', s.error)
-          setState({ phase: 'error', message: FALLBACK_TEXT.import })
+          setState({ phase: 'error', message: filmFailureText(s.error ?? '') ?? FALLBACK_TEXT.import })
         } else if (s.state === 'copying' || s.state === 'building') {
           setState({ phase: 'working', matchId: workingId, step: s.state, done: s.done ?? 0, total: s.total ?? 0 })
         }
