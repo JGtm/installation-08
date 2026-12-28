@@ -101,6 +101,8 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
   setPlayingRef.current = setPlaying
   // Once per open: set when the fetch starts, or when a skip comes first.
   const done = useRef(false)
+  // A skip came while nothing played: an intro still being fetched does not start.
+  const skipped = useRef(false)
   const mounted = useRef(true)
   const intro = useRef<{ script: CameraScript; mode: CameraMode3d; frame: number; wasPlaying: boolean } | null>(null)
 
@@ -110,7 +112,10 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
   const finish = useCallback((how: 'end' | 'skip' | 'outside' | 'tool') => {
     done.current = true
     const run = intro.current
-    if (run === null) return
+    if (run === null) {
+      skipped.current = true
+      return
+    }
     intro.current = null
     if (scriptPlayback()?.script === run.script) stopScript()
     cameraRef.current.setMode(run.mode)
@@ -152,11 +157,13 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
   }, [frameRef])
 
   useEffect(() => {
-    if (held || !enabled || host === null || done.current) return
+    if (held || host === null || done.current) return
+    // The open is used up whether or not it plays: the setting turned on mid-match is for the next one.
     done.current = true
+    if (!enabled) return
     load()
       .then((script) => {
-        if (!mounted.current || intro.current !== null) return
+        if (!mounted.current || intro.current !== null || skipped.current) return
         // Nothing to play, or something else already drives the camera.
         if (script === null || scriptPlayback() !== null) return
         begin(script)
