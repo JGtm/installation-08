@@ -118,13 +118,14 @@ func (l *buildLabeler) baseJob(key string) (name, matchID string) {
 // handleBuilds answers GET /api/builds with {"active": {key, label, matchId?, elapsedMs, step} | null,
 // "queued": [{key, label, matchId?}...], "overall": {done, total, fraction}}; with no build runner,
 // nothing is active and nothing queued, and overall is zero. "overall" (LOCAL-CHANGE
-// (infinite-theater-3d)) is what the top-of-page build banner reads
-// (web/src/ui/OptimizeBanner.tsx): fraction folds in the active job's own progress (Runner.
+// (infinite-theater-3d)) is what the tools read to say how far the builds are
+// (tools/priorityLib.mjs): fraction folds in the active job's own progress (Runner.
 // Progress for the completed job count, active.Progress for the one in flight), so it moves
-// smoothly within a single big library build, not just between jobs. step is the active job's
-// label plus its own unit count when the build reports one ("Weapons 84/190"), read from
-// active.Stage (set by a library's own progress reporter, e.g. weapons.buildWeapons) when it
-// ends in "<done>/<total>"; otherwise step is just the label.
+// smoothly within a single big library build, not just between jobs. step is what the header's
+// build indicator shows (web/src/ui/BuildActivity.tsx): the active job's label plus its own unit
+// count when the build reports one ("Weapons 84/190"), read from active.Stage (set by a library's
+// own progress reporter, e.g. weapons.buildWeapons) when it ends in "<done>/<total>"; otherwise
+// step is just the label.
 func (h serverHandlers) handleBuilds(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"active": nil, "queued": []map[string]any{}, "overall": overallProgressJSON(0, 0, nil)}
 	if h.jobs == nil {

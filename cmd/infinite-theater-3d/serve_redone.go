@@ -86,7 +86,7 @@ func (l *redoLog) since(origin, from time.Time) []redoLine {
 	return out
 }
 
-// repeatFetchMinBytes: answers smaller than this are polls (the build banner, the setup state)
+// repeatFetchMinBytes: answers smaller than this are polls (the build indicator, the setup state)
 // or tiny files whose refetch costs nothing worth listing.
 const repeatFetchMinBytes = 64 << 10
 

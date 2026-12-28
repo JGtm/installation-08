@@ -322,7 +322,7 @@ type Runner struct {
 	// enqueuedTotal and completedTotal (LOCAL-CHANGE (infinite-theater-3d)) count every job
 	// this runner has ever accepted new work for (Enqueue appending to the queue) and ever
 	// finished (runJob, whatever the outcome), across the runner's whole life: Progress()
-	// divides one by the other for the overall fraction the build banner shows.
+	// divides one by the other for the overall fraction GET /api/builds reports.
 	// They never reset, so a job enqueued after some have finished (a match fetched mid-run)
 	// only ever grows the total, which is the right direction for an honest fraction.
 	enqueuedTotal  int

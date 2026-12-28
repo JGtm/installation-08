@@ -124,7 +124,7 @@ var recodeAttempted sync.Map
 // recodeInProcess is the runner's build for a recode:<id> job: it re-decodes the match's
 // film in a child process (recodeInChild), so the decoder's memory guard stops the child,
 // not the server, and the child's progress lines are forwarded to the runner's reporter
-// (the viewer's build banner reads them via GET /api/builds). A failure
+// (the menus' build indicator reads them via GET /api/builds). A failure
 // (missing film, an unreadable chunk, a decoder error) leaves the stored document in place:
 // the child writes to a temp file and renames only on success.
 func recodeInProcess(ctx context.Context, root *store.Root, id string) (meshjobs.BuildResult, error) {
