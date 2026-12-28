@@ -203,8 +203,11 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 - The installer (`hindsight-setup.exe`, from 0.2.10) removes the app's data on uninstall
   (`%LOCALAPPDATA%\infinite-theater-3d`, named items only); a form asks whether to keep the
-  downloaded films and the Xbox sign-in and app settings, both kept by default. Install,
-  update and uninstall were walked silently on scratch folders, including both unchecked
-  answers; the form itself has not been clicked through on a clean machine yet.
+  downloaded films, clips and camera scripts, and the Xbox sign-in, favorites, settings and
+  imported sounds, both kept by default. Up to 0.2.11 the favorites, the chosen match folder and
+  the imported sounds are deleted whatever the answer, and an update inside the app does not
+  replace the uninstaller: run the newest `hindsight-setup.exe` before uninstalling to keep them.
+  Every answer is tested on made-up folders (`tools\uninstall-data-test.ps1`); the form itself has
+  not been clicked through on a clean machine yet.
 - A `hindsight.exe` downloaded before 0.2.10 keeps running from wherever it was saved; installing
   adds the installed copy beside it (same matches and sign-in). The old file can be deleted.
