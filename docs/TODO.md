@@ -20,6 +20,7 @@ Nobody is assigned as of 2026-12-16. Add a line here when you take an item, remo
 
 ## First person
 
+- A scope a hit takes leaves over the sight's normal zoom-out time (`scopeLogic.ts` `zoomAt`, about 0.1 s). In the game a hit takes it in 0.05 s (`west` +0x244 of -0.9, held to the sight's shortest time +0x158; Library damage-fields.md section 14). The hit is the `damages` row on the slot at the frame the level drops.
 - First-person rig of a player in the default armor (a bot, a private profile, no sign-in, an unread GameCMS file) drew raw: flat pale, no coating, while third person painted the same gun. Fixed on `fix/fp-rig-paint` (`rigPaint3d.refresh` waited for a dress that never comes; now painted with each list's default style, `armory3d.paintArms`); unseen in the app. Still open: other default-armor players' rig coats are not prepared at load (`rigPreparation3d.players` plans armored players only; the followed one is), so following one later computes and links his paint then.
 - Firing a Hydra tracking rocket fills about half the first-person screen with flame. Whether the game does is not known: ask Jordan or find first-person Hydra footage before calling it a defect.
 - Ammo counter digits on the gun (BR75): ours are a deeper blue than the game's cyan and the numerals have another shape (2026-12-21, seen beside the game still of `reticle.br75-hip`). Cause not looked for.
@@ -380,6 +381,7 @@ Test match: 491c8ccc (Forge CTF).
 
 ## Sound
 
+- A destroyed vehicle plays the wrong effect's sound: `internal/vehiclesounds/vehiclesounds.go` reads `vehi` +0xd68, which the game runs while an EMP keeps a vehicle switched off, never at its destruction (Library vehi-fields.md section 6). The real explosion is not traced; the vehicle's `hlmt` should name it.
 - Sound audibility, PARTIAL from the Library 2026-12-18 (`libtool audibility <snd id>`): a one-shot sound in a category with "Cull By Max Radius" never starts beyond its Max Radius. Walk steps 5 wu, run 18, sprint and slide 25, clamber 10 and 20, melee swing 20, BR75 fire 90, Shock Rifle reload 15. Check whether the viewer starts sounds beyond these distances from the listener.
 - Other players' shots and grenades "sound close" (outside feedback 2026-12-12). Audited on branch `fix/shot-distance` (6241a334): every distance curve matches the game's attenuation; the by-ear parts are the peak anchoring of third-person shot layers and `OTHER_SHOOTER_GAIN_DB` -4 (`fireBurstSound.ts`), which 8d71ad47 (on main since 2026-12-16) drops for other players' shots (not heard; it makes them louder, so it does not explain "close"). The game's obstruction and occlusion curves (init bank ENVS) are applied to nothing.
 - Reload sounds are not heard in a match yet (the level target is a guess); shell loaders (Cindershot, Heatwave, Hydra) play one step per reload whatever the shell count, and battery weapons' vent is silent.
