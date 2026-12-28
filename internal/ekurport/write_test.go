@@ -5,11 +5,13 @@ package ekurport
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -67,5 +69,18 @@ func TestWriteArchive(t *testing.T) {
 	jobs = append(jobs, writeJob{partStyles, func() ([]exportFile, error) { return nil, broken }})
 	if _, _, err := writeArchive(t.Context(), filepath.Join(dir, "3.zip"), jobs); !errors.Is(err, broken) {
 		t.Errorf("a failed job answered %v", err)
+	}
+}
+
+// A job that panics fails the export with an error instead of ending the process.
+func TestWriteArchivePanicBecomesError(t *testing.T) {
+	jobs := []writeJob{{part: 0, files: func() ([]exportFile, error) {
+		var s []int
+		_ = s[0]
+		return nil, nil
+	}}}
+	_, _, err := writeArchive(context.Background(), filepath.Join(t.TempDir(), "export.zip"), jobs)
+	if err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("writeArchive did not report the panic as an error: %v", err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/internal/panicguard"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
@@ -138,7 +139,11 @@ func (f *effectFiles) picture(name string, img *image.NRGBA) error {
 	f.writing.Add(1)
 	go func() {
 		defer func() { <-f.encoders; f.writing.Done() }()
-		if err := writeImage(f.dir, name, img); err != nil {
+		err := func() (err error) {
+			defer panicguard.Catch("effect picture", &err)
+			return writeImage(f.dir, name, img)
+		}()
+		if err != nil {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.failed == nil {
