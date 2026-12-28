@@ -29,7 +29,8 @@ package replay
 //
 // LOCAL-CHANGE (infinite-theater-3d, 2026-12-27): A FIFTH CAUSE, THE HIT. The two thirds of the missing
 // exits that death does not explain are not elsewhere in the stream: the film never writes the exit of a
-// scope a hit takes. zoom_descope.go implies it at the hit, by the game's own rule.
+// scope a hit takes. zoom_descope.go implies it at the hit, by the game's own rule. A SIXTH, THE CHANGE OF
+// GUN (2026-12-28): it clears the zoom without a message too, and is implied the same way.
 //
 // Aucune de ces causes n'invente d'etat. Les trois premieres sont des faits ; la quatrieme est
 // un aveu d'ignorance borne dans le temps, ce qui est le bon defaut quand la donnee manque.
@@ -118,8 +119,12 @@ func periodesDuSlot(es []grammar.ZoomEvent, fins []uint64, hits descopeHits, hol
 		touche := pris
 		if !sortie { // the hit: a read exit says the scope was still up
 			quittee := suivant != 0 && !monte && (finDeVie == 0 || suivant <= finDeVie)
-			if ts, ok := hits.first(e.Slot, e.TimestampUS, suivant, quittee); ok && ts <= fin {
-				fin, pris = ts-1, ts // out on the hit's own tick
+			if h, ok := hits.first(e.Slot, e.TimestampUS, suivant, quittee); ok && h.ts <= fin {
+				ts := h.ts
+				fin = ts - 1 // out on the hit's own tick
+				if !h.change {
+					pris = ts
+				}
 				if n := len(out); n > 0 && ts == e.TimestampUS && out[n-1].fin >= ts {
 					out[n-1].fin = ts - 1 // the scope-in is lost at once: the span before it ends there too
 				}

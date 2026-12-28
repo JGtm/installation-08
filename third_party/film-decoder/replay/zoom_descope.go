@@ -41,6 +41,14 @@ package replay
 // that span is not a scope the player saw: it is dropped ([scopeEchoUS]). The 9 that last longer are kept
 // as read.
 //
+// # A CHANGE OF GUN TAKES THE SCOPE TOO (2026-12-28, schema 174)
+//
+// The function that puts the gun in hand away (0x1407e5548: the unit's weapon in hand, +0x38c into +0x764)
+// clears the zoom before anything else and asks for no message (0x1407e5632 to 0x1407e563b, r8 = 0). The
+// film agrees: over 151 films a player changes guns 1,713 times with the scope up and no hit before it, and
+// 2 of them carry an exit; the next message of 1,423 is a scope-in. So the exit is implied at the change,
+// for every gun ([handReads.changes]). No echo follows a change.
+//
 // After the hit only a scope-in read in the film puts the player back in the scope, however soon it comes:
 // the films hold hundreds of lasting Bandit Evo scope-ins sooner than its sight's 0.8 s wait (west +0x248).
 // What that wait changes in play is not known, and nothing here depends on it.
@@ -95,9 +103,11 @@ var hitTakesScope = map[uint32]bool{
 // HitTakesScope says whether a hit throws a player holding the weapon `weap` out of the scope.
 func HitTakesScope(weap uint32) bool { return hitTakesScope[weap] }
 
-// descopeHit is a hit that takes the scope of the weapon in hand.
+// descopeHit is a hit, or a change of gun, that takes the scope of the weapon in hand.
 type descopeHit struct {
 	ts uint64
+	// change: the player changed guns; not a hit.
+	change bool
 	// unnamed: the film does not say which weapon is in hand.
 	unnamed bool
 	// beforeZoom: a scope message of the same tick is written after it.
@@ -110,7 +120,7 @@ type descopeHits map[uint32][]descopeHit
 // first is the first hit of the slot written after the scope message at `after` and before the one at
 // `before` (0: no bound). `left` says that the film proves the scope was left before the next message, which
 // settles a weapon the film does not name.
-func (h descopeHits) first(slot uint32, after, before uint64, left bool) (uint64, bool) {
+func (h descopeHits) first(slot uint32, after, before uint64, left bool) (descopeHit, bool) {
 	hs := h[slot]
 	for i := sort.Search(len(hs), func(i int) bool { return hs[i].ts >= after }); i < len(hs); i++ {
 		if hs[i].ts == after && hs[i].beforeZoom {
@@ -120,13 +130,13 @@ func (h descopeHits) first(slot uint32, after, before uint64, left bool) (uint64
 			break
 		}
 		if !hs[i].unnamed || left {
-			return hs[i].ts, true
+			return hs[i], true
 		}
 	}
-	return 0, false
+	return descopeHit{}, false
 }
 
-// descopeHitsOf keeps the hits on a life whose weapon in hand loses its scope to them.
+// descopeHitsOf keeps the hits on a life whose weapon in hand loses its scope to them, and its changes of gun.
 func descopeHitsOf(in FilmInputs, lives []lifeSpan) descopeHits {
 	hands := handReadsOf(in)
 	ends := finsDeVieParSlot(lives)
@@ -141,6 +151,12 @@ func descopeHitsOf(in FilmInputs, lives []lifeSpan) descopeHits {
 			continue
 		}
 		out[m.Actor.Slot] = append(out[m.Actor.Slot], descopeHit{ts: m.TimestampUS, unnamed: !named, beforeZoom: m.BeforeZoom})
+	}
+	for slot := range hands {
+		for _, ts := range hands.changes(slot, ends[slot]) {
+			// a scope-in on the change's own tick is the new gun's
+			out[slot] = append(out[slot], descopeHit{ts: ts, change: true, beforeZoom: true})
+		}
 	}
 	for _, hs := range out {
 		slices.SortStableFunc(hs, func(a, b descopeHit) int { return cmp.Compare(a.ts, b.ts) })
@@ -229,6 +245,34 @@ func (h handReads) at(slot uint32, ts uint64, ends []uint64) (uint32, bool) {
 		return rs[i].weap, true
 	}
 	return 0, false
+}
+
+// changes lists the instants at which the slot's hand gets another gun: the place in hand changes, or the
+// place in hand holds another weapon. Each life of `ends` starts with place 0 in hand.
+func (h handReads) changes(slot uint32, ends []uint64) []uint64 {
+	var out []uint64
+	places := map[int]uint32{}
+	place, life := 0, 0
+	for _, r := range h[slot] {
+		for life < len(ends) && r.ts > ends[life] {
+			life++
+			clear(places)
+			place = 0
+		}
+		switch r.kind {
+		case handSets:
+			if had := places[r.place]; r.place == place && had != 0 && had != r.weap {
+				out = append(out, r.ts)
+			}
+			places[r.place] = r.weap
+		case handDraws:
+			if r.place >= 0 && r.place != place { // -1: the film names none
+				out = append(out, r.ts)
+				place = r.place
+			}
+		}
+	}
+	return out
 }
 
 // emptyWeaponPlace is the weapon id of an empty place.

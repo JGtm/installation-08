@@ -4826,11 +4826,14 @@ package replay
 //
 //	LE PARC         a 172 artifact is to be decoded again; its film facts stay good.
 //
-// v174 (2026-12-28, LOCAL-CHANGE infinite-theater-3d, scope lives) : a scope outlives the last position record.
+// v174 (2026-12-28, LOCAL-CHANGE infinite-theater-3d, scope lives) : a scope outlives the last position record,
+// and ends when the player changes guns.
 //
 //	`tracks[].points[].s`  the scope rules ended a life at its last position. A player who stands still sends
 //	                none, so v173 dropped the scope there, and a hit after it found no weapon in hand. A life
-//	                now runs to the slot's next birth record (zoom_lives.go).
+//	                now runs to the slot's next birth record (zoom_lives.go). The game clears the zoom when it puts
+//	                the gun in hand away and writes no exit, so v173 kept the scope up to 3.5 s past it: the exit is
+//	                now implied at the change (zoom_descope.go).
 //
 //	CE QUI MONTE    `SchemaVersion` 173 -> 174.
 //

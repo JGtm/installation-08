@@ -137,5 +137,6 @@ package replay
 // scope at its own instant, and a scope-in written twice on one tick is one; a 172 artifact has scopes that stay up
 // past the exit the film writes.
 // LOCAL-CHANGE (infinite-theater-3d, scope lives): 173 -> 174, a scope no longer ends at the life's last position
-// record (zoom_lives.go); a 173 artifact drops it while a player stands still before they die.
+// record (zoom_lives.go) and ends when the player changes guns (zoom_descope.go); a 173 artifact drops it while a
+// player stands still before they die, and keeps it up through a change of gun.
 const SchemaVersion = 174

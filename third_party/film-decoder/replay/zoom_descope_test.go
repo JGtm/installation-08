@@ -45,6 +45,61 @@ func scopeInputs(weap uint32, zooms []grammar.ZoomEvent, hits ...types.FilmActio
 	return in
 }
 
+// TestAChangeOfGunTakesTheScope: the game clears the zoom when it puts the gun in hand away, and the film
+// writes no exit (LOCAL-CHANGE infinite-theater-3d, schema 174).
+func TestAChangeOfGunTakesTheScope(t *testing.T) {
+	draw := func(ms uint64, place int8) types.DrawnWeaponRead {
+		return types.DrawnWeaponRead{TimestampUS: ms * testMs, Slot: testSlot, Principal: place, Second: -1}
+	}
+	lives := []lifeSpan{{slot: testSlot, from: int64(testMs), to: int64(60_000 * testMs)}}
+	for _, c := range []struct {
+		name        string
+		weap        uint32
+		zooms       []grammar.ZoomEvent
+		draws       []types.DrawnWeaponRead
+		scoped, out []uint64
+	}{
+		{"out at the change, for a gun a hit does not descope too", testSidekick,
+			[]grammar.ZoomEvent{zoomAtMs(1000, 1)}, []types.DrawnWeaponRead{draw(1300, 1)},
+			[]uint64{1000, 1299}, []uint64{1300, 2000, 4000}},
+		{"the new gun's own scope-in is kept, however short", testEvo,
+			[]grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(1350, 1), zoomAtMs(1400, 0)}, []types.DrawnWeaponRead{draw(1300, 1)},
+			[]uint64{1200, 1350, 1390}, []uint64{1300, 1340, 1500}},
+		{"a scope-in on the change's own tick is the new gun's", testEvo,
+			[]grammar.ZoomEvent{zoomAtMs(1300, 1), zoomAtMs(1900, 0)}, []types.DrawnWeaponRead{draw(1300, 1)},
+			[]uint64{1300, 1800}, []uint64{2000}},
+		{"the same place again is no change", testEvo,
+			[]grammar.ZoomEvent{zoomAtMs(1000, 1)}, []types.DrawnWeaponRead{draw(1300, 0), draw(1400, -1)},
+			[]uint64{1300, 1400, 2000}, nil},
+		{"an exit read after the change says the scope was still up", testEvo,
+			[]grammar.ZoomEvent{zoomAtMs(1000, 1), zoomAtMs(1500, 0)}, []types.DrawnWeaponRead{draw(1300, 1)},
+			[]uint64{1300, 1400}, []uint64{1600}},
+	} {
+		in := scopeInputs(c.weap, c.zooms)
+		in.DrawnWeapons = c.draws
+		at := buildScopedLookup(in.ZoomEvents, lives, descopeHitsOf(in, lives), zoomHoldUS)
+		for _, ms := range c.scoped {
+			if at(testSlot, ms*testMs) == 0 {
+				t.Errorf("%s: at %d ms out, want scoped", c.name, ms)
+			}
+		}
+		for _, ms := range c.out {
+			if at(testSlot, ms*testMs) != 0 {
+				t.Errorf("%s: at %d ms scoped, want out", c.name, ms)
+			}
+		}
+	}
+
+	// A gun picked up into the place in hand is another gun; one into the other place is not.
+	in := scopeInputs(testEvo, nil)
+	in.WeaponChanges = append(in.WeaponChanges,
+		types.HeldWeaponChange{TimestampUS: 2000 * testMs, Slot: testSlot, Emplacement: 1, Family: testEvo},
+		types.HeldWeaponChange{TimestampUS: 3000 * testMs, Slot: testSlot, Emplacement: 0, Family: testSidekick})
+	if got := handReadsOf(in).changes(testSlot, []uint64{60_000 * testMs}); len(got) != 1 || got[0] != 3000*testMs {
+		t.Errorf("changes of gun: %v, want one at 3000 ms", got)
+	}
+}
+
 func TestAHitTakesTheScope(t *testing.T) {
 	const (
 		bullet   uint32 = 0x1234
