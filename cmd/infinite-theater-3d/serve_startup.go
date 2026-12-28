@@ -111,14 +111,13 @@ func runServeStartup(jobs interface {
 		matchesDir = "" // another install holds the store: its temps are its own to sweep
 	}
 	inBackground(func() { removeStaleBuildTemps(dataDir, matchesDir, time.Now()) })
-	if !weaponicons.GameRootFound(gameRoot) {
-		slog.Warn("game install not found, one-time builds not started", "game", gameRoot, "env", himap.DeployRootEnv)
-		// The console is the one place a double-click user reads: say it plainly, with the way out.
-		fmt.Fprintf(os.Stderr, "\nHalo Infinite was not found on this PC, so maps, weapons and coatings cannot be built.\n"+
-			"Searched: every Steam library, and <drive>:\\XboxGames\\Halo Infinite\\Content\\deploy on each drive.\n"+
+	if problem := gameProblem(gameRoot); problem != "" {
+		slog.Warn("game install not usable, one-time builds not started", "problem", problem, "game", gameRoot, "env", himap.DeployRootEnv)
+		fmt.Fprintf(os.Stderr, "\n%s.\n"+
+			"Searched: every Steam library, and the Xbox app's folder on each drive.\n"+
 			"If the game is installed elsewhere, close this window and start the app from a command prompt with\n"+
 			"  hindsight.exe serve --open --game \"<the game's deploy folder>\"\n"+
-			"or set %s to that folder.\n\n", himap.DeployRootEnv)
+			"or set %s to that folder.\n\n", problem, himap.DeployRootEnv)
 		return
 	}
 	// Start the coatings setup when the override is unset and the app's own export is not

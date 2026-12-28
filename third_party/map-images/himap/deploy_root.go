@@ -74,7 +74,8 @@ const (
 //
 // Aucun resultat n'est suppose : `ErrNoDeployRoot` si rien n'existe.
 func DeployRoot() (string, error) {
-	return chercheDeployRoot(os.Getenv, cheminExiste, os.ReadFile, lecteursExistants)
+	// LOCAL-CHANGE: Steam's own folder from the registry (deploy_root_local.go).
+	return chercheDeployRoot(os.Getenv, cheminExiste, os.ReadFile, lecteursExistants, steamRegistryRoots()...)
 }
 
 // chercheDeployRoot est la recherche testee sans disque : les quatre entrees sont des coutures
@@ -83,7 +84,7 @@ func DeployRoot() (string, error) {
 // Contrat : meme ordre que [DeployRoot] ; un chemin absent du disque est ignore sans erreur,
 // sauf la variable d'environnement qui reste une erreur (elle declare une installation).
 func chercheDeployRoot(env func(string) string, existe func(string) bool,
-	lecture func(string) ([]byte, error), lecteurs func() []string) (string, error) {
+	lecture func(string) ([]byte, error), lecteurs func() []string, steamRoots ...string) (string, error) {
 	if r := strings.TrimSpace(env(DeployRootEnv)); r != "" {
 		if !existe(r) {
 			return "", fmt.Errorf("himap: %s points to %q, unreadable", DeployRootEnv, r)
@@ -97,11 +98,27 @@ func chercheDeployRoot(env func(string) string, existe func(string) bool,
 			candidats = append(candidats, filepath.Join(r, deploySuffixSteam))
 		}
 	}
+	// LOCAL-CHANGE: the same two files under each Steam folder the registry names, and that folder
+	// itself: Steam may be installed outside Program Files.
+	for _, racine := range steamRoots {
+		for _, rel := range []string{vdfRelDepot, vdfRelConfig} {
+			octets, _ := lecture(filepath.Join(racine, rel))
+			for _, r := range racinesBibliothequeSteam(octets) {
+				candidats = append(candidats, filepath.Join(r, deploySuffixSteam))
+			}
+		}
+		candidats = append(candidats, filepath.Join(racine, deploySuffixSteam))
+	}
 	for _, lecteur := range lecteurs() {
 		candidats = append(candidats,
 			filepath.Join(lecteur, nomDepotSteam, deploySuffixSteam),
 			filepath.Join(lecteur, deploySuffixXbox),
 		)
+		// LOCAL-CHANGE: the Xbox app's install folder on this drive, when it is not XboxGames.
+		octets, _ := lecture(filepath.Join(lecteur, gamingRootName))
+		if dir := gamingRootFolder(octets); dir != "" && dir != nomDepotXbox {
+			candidats = append(candidats, filepath.Join(lecteur, dir, deployUnderXbox))
+		}
 	}
 	candidats = append(candidats, filepath.Join(racinesSteamParDefaut[0], deploySuffixSteam))
 	for _, c := range candidats {

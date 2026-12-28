@@ -55,6 +55,8 @@ type setupTracker struct {
 	totalLogged  bool
 	game         string
 	installError bool
+	// gameProblem: why nothing can be built from the game, shown when installError is set.
+	gameProblem string
 }
 
 func newSetupTracker(dir string) *setupTracker { return &setupTracker{dir: dir, started: time.Now()} }
@@ -145,7 +147,8 @@ func (t *setupTracker) finish(s *setupStep, result string) {
 	t.log(s.Key, s.start, s.Bytes, result)
 }
 func (t *setupTracker) start(h serverHandlers, game string) {
-	t.startWith(h, game, weaponicons.GameRootFound(game), func(key string) bool { return jobModuleReady(h.root, key) })
+	t.gameProblem = gameProblem(game)
+	t.startWith(h, game, t.gameProblem == "", func(key string) bool { return jobModuleReady(h.root, key) })
 }
 func (t *setupTracker) startWith(h serverHandlers, game string, found bool, ready func(string) bool) {
 	t.mu.Lock()
@@ -184,7 +187,7 @@ func (t *setupTracker) startWith(h serverHandlers, game string, found bool, read
 	if t.installError {
 		s := t.step("icons")
 		s.State = "failed"
-		s.Error = "Halo Infinite was not found on this PC, so maps, weapons and coatings cannot be built."
+		s.Error = t.gameProblem
 		t.finish(s, "failed")
 	}
 	t.mu.Unlock()
@@ -317,7 +320,10 @@ func (h serverHandlers) handleSetupRetry(w http.ResponseWriter, r *http.Request)
 	}
 	t := h.setup
 	t.mu.Lock()
-	if t.installError && weaponicons.GameRootFound(t.game) {
+	if t.installError {
+		t.gameProblem = gameProblem(t.game)
+	}
+	if t.installError && t.gameProblem == "" {
 		t.installError = false
 		runServeStartup(h.jobs, func(key string) bool { return jobModuleReady(h.root, key) }, h.root, t.game, func() { h.startCoatingsSetup() })
 		h.coatingsSetup.mu.Lock()
@@ -334,6 +340,7 @@ func (h serverHandlers) handleSetupRetry(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 		if t.installError {
+			s.Error = t.gameProblem
 			continue
 		}
 		s.again()
