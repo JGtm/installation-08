@@ -8,6 +8,7 @@
  * The app has no string table: page copy is English, written in the model files beside the
  * screens (same as `matchSelectModel.ts` and `preGameModel.ts`).
  */
+import { filmFailureText } from './filmFailureText'
 import type { AuthPhase } from './useAuthState'
 import type { FetchRowPhase } from './useMatchFetchQueue'
 
@@ -40,10 +41,14 @@ export const FETCH_SERVICE_MESSAGE = 'The Halo service is busy or not answering 
 export const FETCH_NETWORK_MESSAGE = 'Could not reach the Halo service. Check your internet connection and try again.'
 export const FETCH_FAILED_MESSAGE = 'The match could not be fetched. Try again.'
 
+export const FETCH_NOT_READY_MESSAGE = 'The film of this match is not ready yet. Try again in a few minutes.'
+export const FETCH_UNREADABLE_MESSAGE = 'The film was downloaded but could not be read. Please report it with the match ID.'
+
 /** The server words a fetch that failed at its sign-in step `sign-in failed: <cause>`
- *  (`fetchStepSignIn` in `cmd/infinite-theater-3d/fetch.go`). */
+ *  (`fetchStepSignIn` in `cmd/infinite-theater-3d/fetch.go`). When the cause is the connection or
+ *  a busy service (`Transient` in `internal/haloauth/auth.go`), the account is still signed in. */
 function isSignInFailure(error: string): boolean {
-  return error.startsWith('sign-in failed')
+  return error.startsWith('sign-in failed') && !/authentication request failed|authentication service unavailable/.test(error)
 }
 
 /**
@@ -51,17 +56,22 @@ function isSignInFailure(error: string): boolean {
  * raw cause (`fetchFailureReason` in `remote_routes.go`, which also writes it to the server
  * log); the page never shows that text. The Halo client words a refused request
  * `Halo service returned HTTP <status>` and a request that never got an answer `service request
- * failed`; anything not recognized gets a generic sentence.
+ * failed`; a full disk is `disk full`, and a film the decoder could not read fails the step
+ * `replay build`. Anything not recognized gets a generic sentence.
  */
 export function fetchFailureText(error: string): string {
   if (error === 'film not available') return FILM_GONE_MESSAGE
+  const film = filmFailureText(error)
+  if (film) return film
+  if (/film is not finalized/.test(error)) return FETCH_NOT_READY_MESSAGE
   const status = /HTTP (\d{3})/.exec(error)?.[1]
   if (isSignInFailure(error) || status === '401' || status === '403') return FETCH_SIGNED_OUT_MESSAGE
   if (status === '404' || /not found/i.test(error)) return FETCH_NOT_FOUND_MESSAGE
   if (status === '429' || status?.startsWith('5') || /unavailable|too many requests/i.test(error)) return FETCH_SERVICE_MESSAGE
-  if (/service request failed|timeout|timed out|connection|no such host|dial|network|failed to fetch/i.test(error)) {
+  if (/service request failed|authentication request failed|timeout|timed out|connection|no such host|dial|network|failed to fetch/i.test(error)) {
     return FETCH_NETWORK_MESSAGE
   }
+  if (error.startsWith('replay build failed')) return FETCH_UNREADABLE_MESSAGE
   return FETCH_FAILED_MESSAGE
 }
 
@@ -128,8 +138,7 @@ export function matchNotFetchedView(
     case 'signed_in':
       return view(NOT_FETCHED_MESSAGE, 'fetch')
     case 'signed_out':
+    case 'failed': // the sign-in plate says why (`SignInOverlay`)
       return view(SIGN_IN_MESSAGE, 'signin')
-    case 'failed':
-      return view(`${SIGN_IN_MESSAGE} (${auth.error})`, 'signin', null, true)
   }
 }

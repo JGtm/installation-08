@@ -141,8 +141,19 @@ func runServe(args []string) error {
 	// Launch order (serve_launch.go): claim the data folder, then an address, and only then
 	// touch the data. A launch that cannot claim either exits before writing anything.
 	claim, err := claimDataDir(dataDir)
-	// A restart (Match storage) waits for the copy that started it to close and let go.
-	for waited := time.Duration(0); f.restart && errors.Is(err, errDataDirBusy) && waited < restartClaimWait; waited += 200 * time.Millisecond {
+	// A restart (Match storage) waits for the copy that started it to close and let go. A launch
+	// that opens the window waits for the holder to answer: a second double-click comes while the
+	// first copy is still starting (or closing, and then this one takes over).
+	claimWait := time.Duration(0)
+	if f.restart {
+		claimWait = restartClaimWait
+	} else if f.open {
+		claimWait = openClaimWait
+	}
+	for deadline := time.Now().Add(claimWait); errors.Is(err, errDataDirBusy) && time.Now().Before(deadline); {
+		if !f.restart && holderAnswers(dataDir) {
+			break
+		}
 		time.Sleep(200 * time.Millisecond)
 		claim, err = claimDataDir(dataDir)
 	}
@@ -246,7 +257,7 @@ func runServe(args []string) error {
 		coreErr := make(chan error, 1)
 		go func() { coreErr <- serveCore(ctx, srv, ln, addr, dataDir, root.MatchesDir(), f.devtoolsPort, f.priority) }()
 		closed := openWindowUI(f.ui, addr)
-		if closed {
+		if closed || holdForBrowser() {
 			stop()
 		}
 		return <-coreErr
@@ -261,6 +272,9 @@ func runServe(args []string) error {
 // restartClaimWait is how long a restarted copy waits for the previous one to let go of the
 // data folder.
 const restartClaimWait = 30 * time.Second
+
+// openClaimWait is how long a launch waits for the copy that holds the data folder to answer.
+const openClaimWait = 20 * time.Second
 
 // restartStoreWait is how long a restarted copy waits for the match store's lock. The previous
 // copy has let go of the data folder by then, so its store lock is normally free already.

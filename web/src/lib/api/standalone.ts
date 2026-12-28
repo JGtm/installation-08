@@ -355,6 +355,8 @@ export interface AuthStateBody {
   userCode?: string
   expiresAt?: string
   error?: string
+  /** Why the sign-in failed, as a code (`failed*` in `authroutes.go`). */
+  reason?: string
   /** True from a `--read-only` server, which never signs in. */
   readOnly?: boolean
 }

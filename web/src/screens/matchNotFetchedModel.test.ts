@@ -6,8 +6,10 @@ import {
   FETCH_FAILED_MESSAGE,
   FETCH_NETWORK_MESSAGE,
   FETCH_NOT_FOUND_MESSAGE,
+  FETCH_NOT_READY_MESSAGE,
   FETCH_SERVICE_MESSAGE,
   FETCH_SIGNED_OUT_MESSAGE,
+  FETCH_UNREADABLE_MESSAGE,
   fetchFailureText,
   FILM_GONE_MESSAGE,
   matchNotFetchedView,
@@ -75,6 +77,17 @@ describe('fetchFailureText', () => {
     expect(fetchFailureText('film: service request failed')).toBe(FETCH_NETWORK_MESSAGE)
     expect(fetchFailureText('dial tcp: lookup example.invalid: no such host')).toBe(FETCH_NETWORK_MESSAGE)
     expect(fetchFailureText('invalid compressed film chunk')).toBe(FETCH_FAILED_MESSAGE)
+    expect(fetchFailureText('disk full')).toContain('disk')
+    expect(fetchFailureText('film download failed: film is not finalized')).toBe(FETCH_NOT_READY_MESSAGE)
+    expect(fetchFailureText('replay build failed: the film decoder crashed: panic: x')).toContain('report it')
+    expect(fetchFailureText('replay build failed: film chunks unreadable: x')).toBe(FETCH_UNREADABLE_MESSAGE)
+  })
+
+  it('does not call a lost connection an expired sign-in', () => {
+    const offline = 'sign-in failed: authentication request failed'
+    expect(fetchFailureText(offline)).toBe(FETCH_NETWORK_MESSAGE)
+    expect(fetchFailureText('sign-in failed: authentication service returned HTTP 503: authentication service unavailable')).toBe(FETCH_SERVICE_MESSAGE)
+    expect(matchNotFetchedView(signedOut, false, { phase: 'failed', error: offline }, false)).toMatchObject({ message: FETCH_NETWORK_MESSAGE, action: 'retry' })
   })
 
   it('never shows the raw server text', () => {

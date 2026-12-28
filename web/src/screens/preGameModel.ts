@@ -165,6 +165,12 @@ export const QUALITY_BUILD_COST: Record<TextureQuality, { name: string; time: st
  */
 export const HIGH_VIDEO_MEMORY_NOTE = 'High uses about 6 GB of video memory; on an 8 GB card, pick Standard.'
 
+/** The same line for a card whose memory is known: 8 GB or less is named, with what to pick. */
+export function videoMemoryNote(videoMemoryGB: number | null | undefined): string {
+  if (videoMemoryGB == null || videoMemoryGB < 1 || videoMemoryGB > 8.5) return HIGH_VIDEO_MEMORY_NOTE
+  return `This PC has ${Math.round(videoMemoryGB)} GB of video memory: pick Standard (High uses about 6 GB)`
+}
+
 /** Whether the pre-game offers the texture-quality choice before a build: only when the map
  *  is not built at the current quality and nothing is building (a first build, or a build the
  *  user cancelled). An outdated map is an update of a file already built at this quality, a
@@ -243,10 +249,29 @@ const STALLED_STEP: Record<LoadPhase3d, string> = {
   'first-frame': 'drawing the first frame',
 }
 
+export const NO_3D_TEXT = '3D graphics not available on this PC: update the graphics driver'
+
+let drawable: boolean | undefined
+
+/** Whether this PC can draw 3D at all, tried once on a canvas that is thrown away. Asked only after
+ *  a scene failed to load. */
+export function canDraw3d(): boolean {
+  if (drawable === undefined) {
+    try {
+      const gl = document.createElement('canvas').getContext('webgl2')
+      gl?.getExtension('WEBGL_lose_context')?.loseContext()
+      drawable = gl !== null
+    } catch {
+      drawable = false
+    }
+  }
+  return drawable
+}
+
 /** The progress line for the 3D scene's own load: the phase in plain words (with its count when
  *  the phase has one) and the scene's real overall fraction (null when the scene failed, so no
  *  bar claims progress). */
-export function sceneStepOf(load: LoadState): { label: string; fraction: number | null } {
+export function sceneStepOf(load: LoadState, can3d: () => boolean = canDraw3d): { label: string; fraction: number | null } {
   if (load.kind === 'ready') return { label: 'Ready', fraction: 1 }
   if (load.kind === 'error') {
     if (load.stalled) {
@@ -255,7 +280,7 @@ export function sceneStepOf(load: LoadState): { label: string; fraction: number 
         fraction: null,
       }
     }
-    return { label: 'The map could not be loaded', fraction: null }
+    return { label: can3d() ? 'The map could not be loaded' : NO_3D_TEXT, fraction: null }
   }
   const { fraction, done, total } = load
   switch (load.phase) {

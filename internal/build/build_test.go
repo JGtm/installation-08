@@ -4,6 +4,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,5 +79,19 @@ func mustWrite(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// TestBuildRefusesAMissingChunk — a film with a hole is refused by name, not cut at the hole.
+func TestBuildRefusesAMissingChunk(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"chunk_00.bin", "chunk_01.bin", "chunk_03.bin"} {
+		mustWrite(t, filepath.Join(dir, name), "x")
+	}
+	manifest := filepath.Join(dir, "manifest.json")
+	mustWrite(t, manifest, `{"chunks":[{"index":0},{"index":1},{"index":2},{"index":3}]}`)
+	_, _, err := Build(context.Background(), Input{ChunkDir: dir, ManifestPath: manifest, MapName: "Live Fire"})
+	if !errors.Is(err, ErrChunkMissing) || !strings.Contains(err.Error(), "chunk 2 of 4") {
+		t.Fatalf("a missing chunk: %v", err)
 	}
 }

@@ -122,6 +122,7 @@ func eachDXGIAdapter(iid *windows.GUID, enum func(factory unsafe.Pointer, i uint
 			DeviceID:    d.DeviceID,
 			LUIDHigh:    d.LUIDHigh,
 			LUIDLow:     d.LUIDLow,
+			VideoMemory: uint64(d.DedicatedVideoMemory),
 		}) {
 			break
 		}

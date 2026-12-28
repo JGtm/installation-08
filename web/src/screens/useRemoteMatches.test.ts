@@ -7,7 +7,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { GAMERTAG_NOT_FOUND, useRemoteMatches } from './useRemoteMatches'
+import { GAMERTAG_NOT_FOUND, NO_CONNECTION, SERVICE_DOWN, SIGN_IN_EXPIRED, useRemoteMatches } from './useRemoteMatches'
 
 function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 500): Response {
   return {
@@ -79,8 +79,26 @@ describe('useRemoteMatches', () => {
     })
     expect(result.current.state.phase).toBe('error')
     if (result.current.state.phase === 'error') {
-      expect(result.current.state.message).toContain('sign in required')
+      expect(result.current.state.message).toBe(SIGN_IN_EXPIRED)
     }
+  })
+
+  it.each([
+    ['no connection', NO_CONNECTION],
+    ['service unavailable', SERVICE_DOWN],
+  ])('words a 502 "%s" without the request or a sign-in', async (error, text) => {
+    vi.stubGlobal(
+      'fetch',
+      routedFetch({
+        '/api/remote/matches': () => jsonResponse({ error }, false, 502),
+        '/api/matches': () => jsonResponse([]),
+      }),
+    )
+    const { result } = renderHook(() => useRemoteMatches(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(result.current.state).toEqual({ phase: 'error', message: text })
   })
 
   it('clears the list when signed out again', async () => {
