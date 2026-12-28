@@ -43,7 +43,7 @@ import { useReplay3dFov } from '../settings/useReplay3dFov'
 import { useReplay3dLook } from '../settings/useReplay3dLook'
 import { useReplay3dNavpointOpacity } from '../settings/useReplay3dNavpointOpacity'
 import { useReplay3dResolution } from '../settings/useReplay3dResolution'
-import { notePageLoad, retryOnFreshPage } from './freshPageRetry3d'
+import { freshRetryOf, notePageLoad } from './freshPageRetry3d'
 import { guardHudScene, hudWarmFrame, warmHudFor } from './hudMountWarm'
 import { registerOverviewSource, useOverviewShown } from './overviewSource'
 import { installLayersHook } from './layersHook'
@@ -155,12 +155,13 @@ export const DrawThread3DView = memo(function DrawThread3DView({
     if (!host || !open) return
     const now = latest.current
     const status: { shown: PovStatus } = { shown: 'none' }
+    const retry = freshRetryOf(meshPath)
     const client = new DrawClient(host, {
       // After earlier matches on this page, a map that fails is tried once on a fresh one.
-      onLoad: (state) => { if (state.kind !== 'error' || !retryOnFreshPage(meshPath, 'the map did not load')) setLoad(state) },
-      onMissing: (textures) => { retryOnFreshPage(meshPath, `${textures} map texture(s) did not load`) },
+      onLoad: (state) => { if (state.kind !== 'error' || !retry.failed('the map did not load')) setLoad(state) },
+      onMissing: (textures) => { retry.failed(`${textures} map texture(s) did not load`) },
       // Ready once the HUD's own first paints are done too (`hudMountWarm`).
-      onReady: () => { void pageWarm.then(() => { if (clientRef.current === client) setLoad({ kind: 'ready' } as LoadState) }) },
+      onReady: () => { retry.ready(); void pageWarm.then(() => { if (clientRef.current === client) setLoad({ kind: 'ready' } as LoadState) }) },
       onFrame: (f) => {
         recordFrame(meterRef.current, performance.now(), f.film)
         recordScript(meterRef.current, f.cost.script)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { clearFreshRetry, notePageLoad, resetPageLoadsForTests, retryOnFreshPage } from './freshPageRetry3d'
+import { clearFreshRetry, freshRetryOf, notePageLoad, resetPageLoadsForTests, retryOnFreshPage } from './freshPageRetry3d'
 
 describe('retryOnFreshPage', () => {
   beforeEach(() => {
@@ -37,6 +37,20 @@ describe('retryOnFreshPage', () => {
     expect(retryOnFreshPage('m', 'failed', reload)).toBe(true)
     clearFreshRetry('m')
     expect(retryOnFreshPage('m', 'failed', reload)).toBe(true)
+    expect(reload).toHaveBeenCalledTimes(2)
+  })
+
+  it('freshRetryOf gives the retry back after a whole load, not after one with textures missing', () => {
+    notePageLoad()
+    notePageLoad()
+    const reload = vi.fn()
+    expect(freshRetryOf('m', reload).failed('failed')).toBe(true)
+    const partial = freshRetryOf('m', reload)
+    expect(partial.failed('2 textures')).toBe(false)
+    partial.ready()
+    expect(freshRetryOf('m', reload).failed('failed')).toBe(false)
+    freshRetryOf('m', reload).ready()
+    expect(freshRetryOf('m', reload).failed('failed')).toBe(true)
     expect(reload).toHaveBeenCalledTimes(2)
   })
 })
