@@ -434,17 +434,23 @@ Uninstalling removes the installed files plus the named items of the app's per-u
 app is on the PC: every build keeps its logs in `data\logs<suffix>` (its own suffix), and
 every uninstall removes its own logs folder, so a logs folder that is not this build's
 names a build that is still installed. When another build is present nothing shared goes —
-the films, the sign-in and the app settings stay, since the other build still uses them —
+the films, the sign-in and the settings stay, since the other build still uses them —
 and this build removes only its own items (`data\logs<suffix>`, `data\server.lock<suffix>`,
 `data\server.addr<suffix>`, and its browser profile `webview2<suffix>\` unless the sign-in
 is kept); one message says the shared items stay. With no other build, a form asks two
 things first, both kept by default and both kept without asking by a silent uninstall:
-keep the downloaded films (`data\matches`) and keep the Xbox sign-in and app settings
-(`data\auth`, `webview2<suffix>\`, `window.json`). Every other child of `data\`,
-`webview2<suffix>\` and `window.json` when their keeping was declined, and `bin\` (default
-build only), go; `data\` and the root themselves are removed only while empty. Signing keys
-and other private files in the root are never touched, and a locked file never aborts the
-uninstall. The script finds `ISCC.exe` on `PATH`
+keep the downloaded films with the clips and camera scripts made from them (`data\matches`),
+and keep the Xbox sign-in, favorites, settings and imported sounds (`data\auth`,
+`data\saved.json`, `data\settings.json`, `data\held-originals.json`, `data\diagnostics.json`,
+`data\assets\sounds\halo_infinite\imported`, `webview2<suffix>\`, `window.json`). What the app
+builds or downloads again by itself always goes, and so does `bin\` (default build only).
+Anything else in `data\` stays, as it may be the player's, unless both are declined: then all of
+`data\` goes. A folder that is a link loses the link, never what it leads to. `data\` and the root
+themselves are removed only while empty. Signing keys and other private files in the root are
+never touched, and a locked file never aborts the uninstall. The lists are in
+`tools\uninstall-data.iss`: a new folder the app can make again, or a new file of the player's, is
+added there. `tools\uninstall-data-test.ps1` runs that script for real on a made-up folder. The
+package script finds `ISCC.exe` on `PATH`
 or in the usual Inno Setup 6 install locations and fails with a clear message when it is not
 there.
 
@@ -479,9 +485,16 @@ build does not. Its source is one of two:
 
 An update is offered only when its version orders after the running build's (`versionNewer`).
 
+A copy that carries a Windows signature installs only an update signed by the same signer
+(`update_signer.go`): a valid signature, with the same validated name or the same Artifact Signing
+certificate profile (its certificates change every day). The SHA-256 cannot tell this, as it comes
+from the same place as the file. A refused download is deleted, the running copy stays, the dialog
+shows why, and its download link goes. An unsigned copy has no signer to compare and updates as
+before, so the check protects from the first signed release on.
+
 `GET /api/update/self` reports the state (checked, available, version, notes, phase, bytes
 done/total, error, download link); `POST /api/update/self/apply`, sent only by the update dialog's
-"Update now", downloads to `<exe>.new`, checks the SHA-256, renames the running exe to `<exe>~`,
+"Update now", downloads to `<exe>.new`, checks the SHA-256 and the signer, renames the running exe to `<exe>~`,
 puts the new one in its place, starts it with `--restart` and closes this copy. Any failure undoes
 the renames and leaves this copy running; the dialog and the update line show the error, "Try
 again" and the download link. A folder that cannot be written fails before the download.

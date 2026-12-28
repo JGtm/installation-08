@@ -65,9 +65,9 @@ anywhere.
    installs it silently to the same place and starts the app. The script is in
    [`packaging/npm`](packaging/npm).
 
-   Uninstalling asks whether to keep your downloaded films and your Xbox sign-in; both are kept
-   unless you uncheck them. Maps, weapons and sounds built from your game are always removed,
-   and your exports in `Documents\Hindsight` are never touched.
+   Uninstalling asks whether to keep your films, clips and camera scripts, and your Xbox sign-in,
+   favorites, settings and imported sounds; both are kept unless you uncheck them. Maps, weapons
+   and sounds built from your game are always removed.
 
 2. **Sign in** from the home screen. You get a short code and a Microsoft link; open the link,
    sign in with your Xbox account, and enter the code. The app never sees your password, and

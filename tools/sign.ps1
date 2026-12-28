@@ -55,3 +55,11 @@ if (-not $VerifyOnly) {
 # Treat warnings (exit 2) as failures too, including when called by ISCC.
 & $tool verify /pa /tw $Exe
 if ($LASTEXITCODE -ne 0) { throw "SignTool verify failed (exit $LASTEXITCODE): $Exe" }
+
+# Name the signer: an installed signed copy takes updates from its own signer only
+# (update_signer.go), so this line must match the release before it.
+$cert = (Get-AuthenticodeSignature -LiteralPath $Exe).SignerCertificate
+$usages = $cert.Extensions | Where-Object { $_ -is [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] } |
+    ForEach-Object { $_.EnhancedKeyUsages } | ForEach-Object { $_.Value }
+$certProfile = $usages | Where-Object { $_ -like '1.3.6.1.4.1.311.97.*' -and $_ -ne '1.3.6.1.4.1.311.97.1.0' } | Select-Object -First 1
+Write-Host "Signed by $($cert.Subject); certificate profile $($certProfile ?? 'none')"
