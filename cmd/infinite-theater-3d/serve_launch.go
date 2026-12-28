@@ -45,7 +45,7 @@ type dataDirClaim struct {
 // when another running server holds it.
 func claimDataDir(dir string) (*dataDirClaim, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("data folder: %w", err)
+		return nil, fmt.Errorf("%w: %w", errDataDirUnusable, err)
 	}
 	lock, err := lockFile(filepath.Join(dir, serverLockName+variantSuffix()))
 	if err != nil {
@@ -75,6 +75,12 @@ func recordedAddr(dir string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// holderAnswers reports whether the copy holding the data folder serves already.
+func holderAnswers(dir string) bool {
+	addr := recordedAddr(dir)
+	return addr != "" && isRunningCopy(addr).running
 }
 
 // onDataDirBusy handles a launch whose data folder another server holds. With open (a

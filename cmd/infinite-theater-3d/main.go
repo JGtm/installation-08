@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
+	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
 const usage = `usage: hindsight <command> [flags]
@@ -144,6 +145,15 @@ func main() {
 	loadEnvFile(envFilePath())
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if os.Getenv(decodeChildEnv) != "" {
+			if store.DiskFull(err) {
+				fmt.Fprintln(os.Stderr, diskFullText) // decodechild.go reads the last line
+			}
+			os.Exit(1)
+		}
+		if !hasConsole && openedByHand(os.Args[1:]) {
+			tellStartupFailure(err)
+		}
 		if len(os.Args) == 1 && hasConsole {
 			// A double-click launch owns its console window, which closes as soon as the
 			// process exits: keep the reason on screen until the user has read it. With no
