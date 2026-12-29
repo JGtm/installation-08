@@ -172,8 +172,10 @@ func open(o Options) (*Host, error) {
 		}
 		jobs.Start()
 	}
+	// weaponModels stays nil: the app's per-match batch would build the weapon models of players a
+	// host does not dress; weapon-model-builds then answers that there is nothing to wait for.
 	h := serverHandlers{
-		root: root, jobs: jobs, weapKeys: weaponKeys, labelCat: labelCat,
+		root: root, jobs: jobs, weapKeys: weaponKeys, labelCat: labelCat, labelRev: labelCatalogRevision(labelCat),
 		coatingsSetup: &coatingsSetupJob{game: o.Game}, game: o.Game,
 		poses: newPoseStore(root, hostPoseSource(o.Game)),
 	}

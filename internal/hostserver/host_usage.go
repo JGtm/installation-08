@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/llampwall/infinite-theater-3d/internal/meshbuild"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
@@ -78,6 +79,19 @@ func mapFileKey(name string) (key string, ok bool) {
 	return "", false
 }
 
+// olderMeshKeys are the keys older builds named a match's world mesh by (Forge maps only): such a
+// file is served while this build has not made its own (servedMeshKey), so it belongs to the map.
+func olderMeshKeys(meta store.Match) []string {
+	if !meshbuild.IsForgeCanvas(meta.MapModule) {
+		return nil
+	}
+	var keys []string
+	for _, rev := range forgeRevisionsBefore {
+		keys = append(keys, meshKeyAt(meta, rev))
+	}
+	return keys
+}
+
 // registeredMatches is the matches the host knows (those with a summary), by id.
 func (x *Host) registeredMatches() (map[string]store.Match, error) {
 	ms, err := x.h.root.ListMatches()
@@ -121,6 +135,7 @@ func (x *Host) Usage() (Usage, error) {
 		return byKey[key]
 	}
 	cacheOwner := map[string]string{}
+	current := map[string]string{} // an older build's mesh key -> the map's key
 	for id, meta := range matches {
 		key := meshKeyOf(meta)
 		if key == "" {
@@ -128,6 +143,9 @@ func (x *Host) Usage() (Usage, error) {
 		}
 		m := mapOf(key)
 		m.MatchIDs = append(m.MatchIDs, id)
+		for _, old := range olderMeshKeys(meta) {
+			current[old] = key
+		}
 		for _, file := range x.sharedLayerFiles(id) {
 			cacheOwner[filepath.Clean(file)] = key
 		}
@@ -144,6 +162,9 @@ func (x *Host) Usage() (Usage, error) {
 		case name == "maps":
 			err = forEachFile(path, func(file string, size int64) {
 				if key, ok := mapFileKey(filepath.Base(file)); ok {
+					if now, older := current[key]; older {
+						key = now
+					}
 					m := mapOf(key)
 					m.MapBytes += size
 					m.Bytes += size

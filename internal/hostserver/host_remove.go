@@ -222,7 +222,7 @@ func (x *Host) removeMatchFiles(id string, siblings []string) (int64, error) {
 	return freed, errors.Join(errs...)
 }
 
-// RemoveMap removes a map's built files, every quality, and the layers built for its registered
+// RemoveMap removes a map's built files, every quality and those an older build left, and the layers built for its registered
 // matches (the shared cache files and the copies in the match folders). The matches stay
 // registered, so the map builds again when asked. A map that is not there frees 0 and is no
 // error. ErrBuilding when a build of the map or of one of its matches' layers is running.
@@ -235,9 +235,11 @@ func (x *Host) RemoveMap(key string) (int64, error) {
 		return 0, err
 	}
 	var ids []string
+	files := []string{key}
 	jobs := mapJobKeys(key)
 	for id, meta := range all {
 		if meshKeyOf(meta) == key {
+			files = append(files, olderMeshKeys(meta)...)
 			ids = append(ids, id)
 			jobs = append(jobs, variantJobKeys(id)...)
 		}
@@ -245,26 +247,29 @@ func (x *Host) RemoveMap(key string) (int64, error) {
 	var freed int64
 	var removeErr error
 	set := keySet(jobs)
-	if err := x.exclusive(set, set, func() { freed, removeErr = x.removeMapFiles(key, ids) }); err != nil {
+	if err := x.exclusive(set, set, func() { freed, removeErr = x.removeMapFiles(files, ids) }); err != nil {
 		return 0, err
 	}
 	return freed, removeErr
 }
 
-func (x *Host) removeMapFiles(key string, ids []string) (int64, error) {
+// removeMapFiles deletes the meshes and ray indexes filed under keys and the layers of matches ids.
+func (x *Host) removeMapFiles(keys, ids []string) (int64, error) {
 	root := x.h.root
 	c := confined{dir: root.Dir()}
 	var paths []string
-	for _, q := range qualities {
-		mesh, err := root.MeshPath(key, q)
-		if err != nil {
-			return 0, err
+	for _, key := range keys {
+		for _, q := range qualities {
+			mesh, err := root.MeshPath(key, q)
+			if err != nil {
+				return 0, err
+			}
+			bvh, err := root.BVHPath(key, q)
+			if err != nil {
+				return 0, err
+			}
+			paths = append(paths, mesh, bvh)
 		}
-		bvh, err := root.BVHPath(key, q)
-		if err != nil {
-			return 0, err
-		}
-		paths = append(paths, mesh, bvh)
 	}
 	for _, id := range ids {
 		for _, name := range legacyLayerNames() {
