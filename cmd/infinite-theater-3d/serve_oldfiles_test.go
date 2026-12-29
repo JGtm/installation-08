@@ -101,8 +101,11 @@ func TestMapOpensAsItWasWhenItsRebuildFails(t *testing.T) {
 func TestForgeMapOfAnOlderNameOpens(t *testing.T) {
 	root := meshTestStore(t)
 	const id, asset = "aaaa0000-0000-4000-8000-000000000071", "aaaa0000-0000-4000-8000-0000000000f1"
-	meta := store.Match{MatchID: id, MapModule: "fo11_blank", MapAssetID: asset, MapAssetVersion: "v2"}
-	if err := root.SaveMatchMeta(id, meta); err != nil {
+	if err := root.SaveMatchMeta(id, store.Match{MatchID: id, MapModule: "fo11_blank", MapAssetID: asset}); err != nil {
+		t.Fatal(err)
+	}
+	stats := `{"MatchInfo":{"MapVariant":{"AssetId":"` + asset + `","VersionId":"v2"}}}`
+	if err := root.WriteFile(variantPath(root, id, "stats-full.json"), []byte(stats)); err != nil {
 		t.Fatal(err)
 	}
 	built := func(rev, version, body string) {
