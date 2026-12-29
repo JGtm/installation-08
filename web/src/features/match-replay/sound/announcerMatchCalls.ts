@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * announcerMatchCalls.ts — THE CALLS ABOUT THE MATCH ITSELF: the mode's name at kickoff, the
- * remaining-time warnings, overtime, and the lost lead. Pure; `announcerCalls` merges them with
- * the medal, objective and round calls.
+ * remaining-time warnings, overtime, and what the mode's own script calls (`announcerModeCalls.ts`:
+ * the lead, halfway and nearing victory, the ball, the hill, the rounds). Pure; `announcerCalls`
+ * merges them with the medal, objective and round-end calls.
  *
  * THE CLOCK IS THE HUD'S. The remaining time is the regulation time minus the time since the
  * kickoff (`hudClock` over `displayClockMs`): a warning "N left" falls at kickoff + limit - N,
@@ -11,20 +12,25 @@
  *
  * ROUND MODES HAVE NO TIME WARNING HERE. The regulation time the match context gives is the
  * variant's; a round mode's clock restarts each round, and the film does not say each round's
- * limit. Warning on the whole-match clock would call "one minute" at the wrong moment.
+ * limit. Warning on the whole-match clock would call "one minute" at the wrong moment. A bonus round
+ * (Capture the Flag's overtime) is no such round: the regulation before it is warned as usual, and
+ * "overtime" is said where the bonus round's clock is set.
  *
  * THE WARNINGS ARE EXACTLY THE GAME'S: five minutes, two minutes, one minute, 30 seconds and
  * 10 seconds (the announcer's lines `5minutes` ... `10seconds`), each only when the limit is
  * longer than it.
  *
- * THE LOST LEAD is the only lead call played here (`lostlead`; the dialogue also has "Gained the Lead"
- * and "Tied the Lead", whose use in a match is not checked: docs/TODO.md): it plays when the lead passes from the followed player's team to
- * another, through ties included (`leaderStates`, the repository's one "who leads" reading).
+ * THE LEAD is the mode script's business: Slayer, Oddball and Strongholds call it, each by its own rule,
+ * and Capture the Flag and King of the Hill never do. A mode whose script was not read keeps the plain
+ * rule here (`lostLeadCalls`): the lead passes from the followed player's team to another, through ties
+ * included (`leaderStates`, the repository's one "who leads" reading).
  */
 import { campCountOf, leaderStates, scoreTimelineOf } from '@/lib/replay/scoreTimeline'
 import { frameToMs } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import type { AnnouncerCall } from './announcerSound'
+import { roundOpenings } from '../model/roundsLogic'
+import { modeCalls } from './announcerModeCalls'
 import { roundOverTimes } from './roundOverSound'
 
 /** The remaining-time warnings the game's announcer has, in seconds. */
@@ -38,6 +44,8 @@ export interface AnnouncerMatch {
   /** The gameplay window on the replay axis (`replayWindow`); `null` = not established. */
   playWindow: { startMs: number; endMs: number } | null
   overtime: boolean
+  /** The score that wins the match (a round, in a round mode), as the variant declares it. */
+  scoreToWin?: number | null
 }
 
 /**
@@ -64,14 +72,16 @@ function modeCall(match: AnnouncerMatch): AnnouncerCall[] {
 /** The remaining-time warnings and the overtime call (rules in the header). */
 function clockCalls(doc: ReplayDocumentReady, match: AnnouncerMatch): AnnouncerCall[] {
   const { timeLimitMs, playWindow } = match
-  if (timeLimitMs == null || timeLimitMs <= 0 || !playWindow || roundOverTimes(doc).length > 0) return []
+  const bonus = roundOpenings(doc.roundClock).filter((o) => o.bonus)
+  if (timeLimitMs == null || timeLimitMs <= 0 || !playWindow || roundOverTimes(doc).length > bonus.length) return []
   const out: AnnouncerCall[] = []
   for (const s of TIME_WARNINGS_S) {
     const ms = playWindow.startMs + timeLimitMs - s * 1000
     if (timeLimitMs > s * 1000 && ms <= playWindow.endMs) out.push({ ms, key: `time.${s}`, cls: 'match' })
   }
   const regulationEnd = playWindow.startMs + timeLimitMs
-  if (match.overtime && regulationEnd <= playWindow.endMs) out.push({ ms: regulationEnd, key: 'overtime', cls: 'match' })
+  if (bonus.length > 0) out.push({ ms: frameToMs(bonus[0].frame, doc), key: 'overtime', cls: 'match' })
+  else if (match.overtime && regulationEnd <= playWindow.endMs) out.push({ ms: regulationEnd, key: 'overtime', cls: 'match' })
   return out
 }
 
@@ -88,9 +98,16 @@ export function lostLeadCalls(doc: ReplayDocumentReady, allyTeam: number | null)
   return out
 }
 
-/** announcerMatchCalls — every call about the match itself. */
-export function announcerMatchCalls(doc: ReplayDocumentReady, match: AnnouncerMatch | undefined, allyTeam: number | null): AnnouncerCall[] {
-  const lead = lostLeadCalls(doc, allyTeam)
-  if (!match) return lead
-  return [...modeCall(match), ...clockCalls(doc, match), ...lead]
+/** announcerMatchCalls — every call about the match itself, for the followed player on `allyTeam`. */
+export function announcerMatchCalls(
+  doc: ReplayDocumentReady,
+  match: AnnouncerMatch | undefined,
+  allyTeam: number | null,
+  followed: string | null = null,
+): AnnouncerCall[] {
+  const mode = match?.mode ? modeCallKey(match.mode) : null
+  const script = modeCalls({ doc, mode, scoreToWin: match?.scoreToWin ?? scoreTimelineOf(doc)?.targetScore ?? null, allyTeam, followed })
+  const own = script ?? lostLeadCalls(doc, allyTeam)
+  if (!match) return own
+  return [...modeCall(match), ...clockCalls(doc, match), ...own]
 }

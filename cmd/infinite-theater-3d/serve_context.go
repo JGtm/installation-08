@@ -120,6 +120,11 @@ func buildContextFrom(film *contextFilm, xuid string) (contextJSON, error) {
 		// the display label.
 		result["declared_mode"] = declared.Mode.Mode
 	}
+	if score, ok := declared.ScoreToWin(); ok {
+		// The variant's score to win (a round's, in a round mode): the announcer's halfway, nearing
+		// victory and lead calls read it.
+		result["score_to_win"] = score
+	}
 	if seconds, ok := contextRegulationSeconds(declared, payload); ok {
 		result["regulation_seconds"] = seconds
 	}

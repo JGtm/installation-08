@@ -35,8 +35,10 @@ const ManifestName = "announcer.json"
 // now reads from GameLanguage. Version 7: each line's output bus id (ManifestLine.Bus), where the
 // viewer starts the Audio settings' bus walk (the Dialog slider, internal/audiomix). Version 8 keeps
 // the version 7 format and changes the name set: the enemy flag capture is the main bank's own line
-// ("enemycapturedyourflag"), and the stacker's flag lines are gone.
-const ManifestVersion = 8
+// ("enemycapturedyourflag"), and the stacker's flag lines are gone. Version 9 widens the name set
+// again: the calls the mode scripts make (ScriptNames: the lead, halfway and nearing victory, the
+// ball, the hill, the rounds, Oddball's name).
+const ManifestVersion = 9
 
 // TakeExt is the file extension of an extracted take.
 const TakeExt = ".ogg"

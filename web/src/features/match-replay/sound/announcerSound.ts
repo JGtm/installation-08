@@ -6,8 +6,9 @@
  *  1. `announcerCalls` reads the match's events and keeps the calls the followed player would
  *     hear: their OWN medals (never another player's), the objective actions of either side
  *     with the variant that side has from where the followed player stands ("ours" or
- *     "theirs"), each round transition (heard by everyone), and the calls about the match itself
- *     (`announcerMatchCalls.ts`: mode name, time warnings, overtime, lost lead).
+ *     "theirs"), each round's end ("won", "lost" or "tie", and "round over" with nobody followed),
+ *     and the calls about the match itself (`announcerMatchCalls.ts`: mode name, time warnings,
+ *     overtime, and everything the mode's own script calls, `announcerModeCalls.ts`).
  *  2. `scheduleAnnouncer` makes the calls take turns on ONE line (rule below).
  *  3. `announcerSoundEvents` turns the cues into ordinary track events flagged `announcer`: the
  *     player plays them flat (no position, no voice ceiling), and the cursor, the pause, the
@@ -36,9 +37,10 @@ import type { ReplayLocale } from '../i18n/i18n'
 import type { ReplayFeedEntry } from '../model/killFeedLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { objectiveActionClock, type ObjectiveSide } from './objectiveSound'
-import { ROUND_OVER_SOUND_STEMS, roundOverTimes } from './roundOverSound'
+import { ROUND_OVER_CALL, ROUND_OVER_SOUND_STEMS } from './roundOverSound'
 import { soundEvent, type ReplaySoundEvent } from './replaySoundVariants'
 import { announcerMatchCalls, type AnnouncerMatch } from './announcerMatchCalls'
+import { roundEndCalls } from './announcerModeCalls'
 import { combineVoices, tableVoice, type AnnouncerLines, type AnnouncerTake, type AnnouncerVoice } from './announcerVoice'
 
 /** The call classes, HIGHEST PRIORITY FIRST (see the header). */
@@ -61,8 +63,10 @@ export interface AnnouncerCue {
   call: AnnouncerCall
 }
 
-/** The call key of a round end. */
-export const ROUND_OVER_CALL = 'round_over'
+export { ROUND_OVER_CALL }
+
+/** The round ends of a followed player that say "Round Over" where their own line was not extracted. */
+const ROUND_END_KEYS: ReadonlySet<string> = new Set(['round.won', 'round.lost', 'round.tie'])
 
 /**
  * ANNOUNCER_LINES — the lines the bundled sound set carries, by call key then language.
@@ -150,8 +154,8 @@ export interface AnnouncerInput {
  */
 export function announcerCalls(input: AnnouncerInput): AnnouncerCall[] {
   const { doc, followed, medals, sideOfXuid, match } = input
-  const out: AnnouncerCall[] = roundOverTimes(doc).map((ms) => ({ ms, key: ROUND_OVER_CALL, cls: 'round' }))
-  out.push(...announcerMatchCalls(doc, match, input.allyTeam ?? null))
+  const out: AnnouncerCall[] = roundEndCalls(doc, input.allyTeam ?? null, followed)
+  out.push(...announcerMatchCalls(doc, match, input.allyTeam ?? null, followed))
   if (sideOfXuid) {
     const msOf = objectiveActionClock(doc)
     const seen = new Set<string>()
@@ -223,7 +227,8 @@ export function announcerSoundEvents(input: AnnouncerInput, locale: ReplayLocale
   if (!locale) return []
   const voice = announcerVoiceOf(input.voice)
   const takeOf = (c: AnnouncerCall): AnnouncerTake | undefined => {
-    const takes = voice.takes(c.key, locale)
+    let takes = voice.takes(c.key, locale)
+    if (takes.length === 0 && ROUND_END_KEYS.has(c.key)) takes = voice.takes(ROUND_OVER_CALL, locale)
     return takes[takeIndex(c.ms, takes.length)]
   }
   const out: ReplaySoundEvent[] = []

@@ -21,6 +21,8 @@ export interface ReplayContext {
   regulation_seconds?: number
   /** The mode the match declares (`decfilm.DeclaredMode.Mode`: "ctf", "koth", ...). */
   declared_mode?: string
+  /** The score that wins (a round, in a round mode), as the film's variant declares it. */
+  score_to_win?: number
 }
 
 /** The least time between two context reads a live match's updates trigger. */
@@ -139,7 +141,7 @@ export function useMatchReplayContext(matchId: string, doc: ReplayDocumentReady)
       playWindow,
       timeLimitMs,
       // What the announcer reads of the match: its mode's name, its clock, whether it went to overtime.
-      announcerMatch: { mode: spokenModeName(context?.declared_mode), timeLimitMs, playWindow, overtime: context?.header.is_overtime === true },
+      announcerMatch: { mode: spokenModeName(context?.declared_mode), timeLimitMs, playWindow, overtime: context?.header.is_overtime === true, scoreToWin: context?.score_to_win ?? null },
     }
   }, [context, xuid, kills, medals, playWindow])
 }

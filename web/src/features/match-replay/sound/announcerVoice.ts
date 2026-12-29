@@ -73,16 +73,50 @@ const OBJECTIVE_VOICE: Readonly<Record<string, readonly string[]>> = {
   'objective.vip_selected.ours': ['newvip'],
 }
 
-/** The match calls onto the game's lines: the time warnings the game has, the lead, overtime. */
+/**
+ * The match and mode calls onto the game's lines: the time warnings, the lead, overtime, and what the
+ * mode's script calls (`announcerModeCalls.ts`). Each name is the script's own call in lower case, whose
+ * hash is the dialogue's id; an older name follows where a manifest from before version 9 has it.
+ */
 const MATCH_VOICE: Readonly<Record<string, readonly string[]>> = {
   'time.300': ['5minutes'],
   'time.120': ['2minutes'],
   'time.60': ['1minutes'],
   'time.30': ['30seconds'],
   'time.10': ['10seconds'],
-  'score.lost_lead': ['lostlead'],
   overtime: ['overtime'],
+  sudden_death: ['suddendeathannouncer'],
+  'score.gained_lead': ['gainedtheleadannouncer'],
+  'score.lost_lead': ['losttheleadannouncer', 'lostlead'],
+  'score.halfway.ours': ['halfwaytovictoryannouncer'],
+  'score.halfway.theirs': ['scorehalfwayenemy'],
+  'score.nearing.ours': ['nearingvictoryannouncer'],
+  'score.nearing.theirs': ['scorenearingvictoryenemy'],
+  'scoring.ours': ['yourteamscoring'],
+  'scoring.theirs': ['enemyteamscoring'],
+  'ball.incoming': ['ballincomingannouncer'],
+  'ball.ours': ['wehavetheball'],
+  'ball.theirs': ['enemyhastheball'],
+  'ball.dropped': ['balldropped'],
+  'ball.out_of_bounds': ['outofbounds'],
+  'ball.reset': ['ballresetannouncer'],
+  'hill.incoming': ['hillincomingannouncer'],
+  'hill.ready': ['hillreadyannouncer'],
+  'hill.moved': ['hillmovedcy21q4'],
+  'hill.almost.ours': ['teamhillalmost'],
+  'hill.almost.theirs': ['enemyhillalmost'],
+  'hill.scored.ours': ['yourteamscoredstockpile'],
+  'hill.scored.theirs': ['enemyteamscoredstockpile'],
+  'round.won': ['roundwon'],
+  'round.lost': ['roundoverroundlost'],
+  'round.tie': ['tieannouncer'],
+  'round.final': ['roundstartfinalround'],
+  'round.enemy_elimination': ['roundstartenemyfacingelimination'],
+  'round.elimination': ['roundstartfacingelimination'],
 }
+
+/** The key of a round's number: `round.start.2` is said by `round02announcer`. */
+const ROUND_START = /^round\.start\.(\d{1,2})$/
 
 /** Medals and modes whose line spells them differently from the display name. */
 const VOICE_ALIASES: Readonly<Record<string, string>> = {
@@ -100,7 +134,7 @@ function voiceBase(part: string): string {
 /**
  * voiceNamesOfCall — the vocalization names that can say a call, best first. A medal is said by
  * its name, or its name then "medal" (the game has one shape or both); a mode by its name, or
- * its name then "intro" or "start" ("ctfstart", "kingofthehillintro").
+ * its name then "intro", "start" or "mode" ("ctfstart", "kingofthehillintro", "oddballmode").
  */
 export function voiceNamesOfCall(key: string): readonly string[] {
   if (key.startsWith('medal.')) {
@@ -109,16 +143,18 @@ export function voiceNamesOfCall(key: string): readonly string[] {
   }
   if (key.startsWith('mode.')) {
     const base = voiceBase(key.slice('mode.'.length))
-    return base ? [base, `${base}intro`, `${base}start`] : []
+    return base ? [base, `${base}intro`, `${base}start`, `${base}mode`] : []
   }
+  const round = ROUND_START.exec(key)
+  if (round) return [`round${round[1].padStart(2, '0')}announcer`]
   return OBJECTIVE_VOICE[key] ?? MATCH_VOICE[key] ?? []
 }
 
 /** The manifest version this viewer reads: `ManifestVersion` in `internal/announcer/extract.go`.
  *  An older manifest is refused (silent) until the server's announcer job rebuilds it. */
-const MANIFEST_VERSION = 8
+const MANIFEST_VERSION = 9
 
-/** The oldest manifest version of the same take format (5, 6 and 8 differ only in the lines read; 7
+/** The oldest manifest version of the same take format (5, 6, 8 and 9 differ only in the lines read; 7
  *  adds each line's optional `bus`). */
 const MANIFEST_MIN_VERSION = 5
 
