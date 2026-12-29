@@ -47,6 +47,9 @@ func libraryWith(t *testing.T, cores ...string) string {
 	return dir
 }
 
+// fixedDir is a pieces folder that does not move.
+func fixedDir(dir string) func() string { return func() string { return dir } }
+
 // allBasicCores is every core the basics are drawn from.
 func allBasicCores() []string {
 	out := make([]string, len(basicCores))
@@ -82,7 +85,7 @@ func spartansOf(t *testing.T, h http.Handler) armor.Spartans {
 
 func TestBasicArmorDressedPlayerKeepsRealArmor(t *testing.T) {
 	inner := spartansHandler(realArmorOf("1"))
-	h := withBasicArmor(libraryWith(t, allBasicCores()...), func(x string) bool { return x == "1" }, inner)
+	h := withBasicArmor(fixedDir(libraryWith(t, allBasicCores()...)), func(x string) bool { return x == "1" }, inner)
 	got := spartansOf(t, h).Players[0]
 	if got.Manifest == nil || got.Manifest.CoreID != "real-1" || len(got.WeaponCoatings) != 1 {
 		t.Fatalf("a dressed player lost their armor: %+v", got)
@@ -90,7 +93,7 @@ func TestBasicArmorDressedPlayerKeepsRealArmor(t *testing.T) {
 }
 
 func TestBasicArmorStrangerGetsABasicWithoutWeaponCoatings(t *testing.T) {
-	h := withBasicArmor(libraryWith(t, allBasicCores()...), func(string) bool { return false }, spartansHandler(realArmorOf("42")))
+	h := withBasicArmor(fixedDir(libraryWith(t, allBasicCores()...)), func(string) bool { return false }, spartansHandler(realArmorOf("42")))
 	got := spartansOf(t, h).Players[0]
 	if got.Status != armor.StatusArmor || got.Manifest == nil || got.XUID != "42" {
 		t.Fatalf("a stranger got no basic: %+v", got)
@@ -115,8 +118,8 @@ func TestBasicArmorIsStablePerXuidAndSpreadOverTheSet(t *testing.T) {
 		players = append(players, realArmorOf(fmt.Sprintf("%d", 2000000000000000+i*7919)))
 	}
 	none := func(string) bool { return false }
-	first := spartansOf(t, withBasicArmor(dir, none, spartansHandler(players...)))
-	again := spartansOf(t, withBasicArmor(dir, none, spartansHandler(players...)))
+	first := spartansOf(t, withBasicArmor(fixedDir(dir), none, spartansHandler(players...)))
+	again := spartansOf(t, withBasicArmor(fixedDir(dir), none, spartansHandler(players...)))
 	seen := map[string]int{}
 	for i, p := range first.Players {
 		if p.Manifest.ConfigHash != again.Players[i].Manifest.ConfigHash {
@@ -139,7 +142,7 @@ func TestBasicArmorIsStablePerXuidAndSpreadOverTheSet(t *testing.T) {
 
 func TestBasicArmorNilFunctionChangesNothing(t *testing.T) {
 	inner := spartansHandler(realArmorOf("9"))
-	h := withBasicArmor(libraryWith(t, allBasicCores()...), nil, inner)
+	h := withBasicArmor(fixedDir(libraryWith(t, allBasicCores()...)), nil, inner)
 	got := spartansOf(t, h).Players[0]
 	if got.Manifest == nil || got.Manifest.CoreID != "real-9" || len(got.WeaponCoatings) != 1 {
 		t.Fatalf("a nil function must leave the armor alone: %+v", got)
@@ -149,7 +152,7 @@ func TestBasicArmorNilFunctionChangesNothing(t *testing.T) {
 func TestBasicArmorBotsAndExistingFallbackStayDefault(t *testing.T) {
 	bot := armor.Spartan{Status: armor.StatusDefault, Reason: armor.ReasonBot}
 	failed := armor.Spartan{XUID: "5", Status: armor.StatusDefault, Reason: armor.ReasonAPIError}
-	h := withBasicArmor(libraryWith(t, allBasicCores()...), func(string) bool { return false }, spartansHandler(bot, failed))
+	h := withBasicArmor(fixedDir(libraryWith(t, allBasicCores()...)), func(string) bool { return false }, spartansHandler(bot, failed))
 	got := spartansOf(t, h)
 	if got.Players[0].Status != armor.StatusDefault || got.Players[0].Reason != armor.ReasonBot || got.Players[0].Manifest != nil {
 		t.Errorf("bot changed: %+v", got.Players[0])
@@ -160,7 +163,7 @@ func TestBasicArmorBotsAndExistingFallbackStayDefault(t *testing.T) {
 }
 
 func TestBasicArmorWithoutLibraryStrangerWearsTheDefaultArmor(t *testing.T) {
-	h := withBasicArmor(t.TempDir(), func(string) bool { return false }, spartansHandler(realArmorOf("7")))
+	h := withBasicArmor(fixedDir(t.TempDir()), func(string) bool { return false }, spartansHandler(realArmorOf("7")))
 	got := spartansOf(t, h).Players[0]
 	if got.Status != armor.StatusDefault || got.Manifest != nil || len(got.WeaponCoatings) != 0 || got.Reason == "" {
 		t.Fatalf("a stranger must wear the default armor when no basic exists: %+v", got)
@@ -170,7 +173,7 @@ func TestBasicArmorWithoutLibraryStrangerWearsTheDefaultArmor(t *testing.T) {
 func TestBasicArmorFollowsTheLibraryWhenItChanges(t *testing.T) {
 	dir := libraryWith(t, basicCores[0])
 	none := func(string) bool { return false }
-	h := withBasicArmor(dir, none, spartansHandler(realArmorOf("8")))
+	h := withBasicArmor(fixedDir(dir), none, spartansHandler(realArmorOf("8")))
 	if got := spartansOf(t, h).Players[0]; got.Manifest == nil || got.Manifest.CoreID != "basic-"+basicCores[0] {
 		t.Fatalf("one-basic library: %+v", got)
 	}
@@ -184,7 +187,7 @@ func TestBasicArmorFollowsTheLibraryWhenItChanges(t *testing.T) {
 
 func TestBasicArmorOtherRoutesPassUntouched(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusTeapot, map[string]string{"p": r.URL.Path}) })
-	h := withBasicArmor(libraryWith(t), func(string) bool { return false }, inner)
+	h := withBasicArmor(fixedDir(libraryWith(t)), func(string) bool { return false }, inner)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/matches/m/other", nil))
 	if rec.Code != http.StatusTeapot {
@@ -196,10 +199,25 @@ func TestBasicArmorErrorAnswerIsForwarded(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "match_not_found"})
 	})
-	h := withBasicArmor(libraryWith(t, allBasicCores()...), func(string) bool { return false }, inner)
+	h := withBasicArmor(fixedDir(libraryWith(t, allBasicCores()...)), func(string) bool { return false }, inner)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/matches/m/spartans", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// The pieces folder is resolved at each read: a library built after the server opened, in another
+// folder, is the one read.
+func TestBasicArmorFollowsTheFolderTheLibraryMovesTo(t *testing.T) {
+	old, built := libraryWith(t, basicCores[0]), libraryWith(t, basicCores[1])
+	dir := old
+	h := withBasicArmor(func() string { return dir }, func(string) bool { return false }, spartansHandler(realArmorOf("8")))
+	if got := spartansOf(t, h).Players[0]; got.Manifest == nil || got.Manifest.CoreID != "basic-"+basicCores[0] {
+		t.Fatalf("old folder: %+v", got)
+	}
+	dir = built
+	if got := spartansOf(t, h).Players[0]; got.Manifest == nil || got.Manifest.CoreID != "basic-"+basicCores[1] {
+		t.Fatalf("after the library moved: %+v", got)
 	}
 }

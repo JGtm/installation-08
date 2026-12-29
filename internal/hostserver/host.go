@@ -187,7 +187,7 @@ func open(o Options) (*Host, error) {
 	x.h.nameplates = x.nameplateSource()
 	x.unbind = x.bindBackfills()
 	h = x.h
-	x.handler = x.originGuard(h.withVariantIdentity(withBasicArmor(spartanPiecesDir(root), o.DressesRealArmor, h.buildHostMux())))
+	x.handler = x.originGuard(h.withVariantIdentity(withBasicArmor(func() string { return spartanPiecesDir(root) }, o.DressesRealArmor, h.buildHostMux())))
 	return x, nil
 }
 

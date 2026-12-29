@@ -39,11 +39,11 @@ var basicCores = []string{
 // basics, the same for the same xuid, and no weapon coatings (the weapons keep the default
 // coating). When the library holds no basic, a stranger wears the default armor. Every other
 // request goes to `next` untouched.
-func withBasicArmor(piecesDir string, dresses func(xuid string) bool, next http.Handler) http.Handler {
+func withBasicArmor(piecesDir func() string, dresses func(xuid string) bool, next http.Handler) http.Handler {
 	if dresses == nil {
 		return next
 	}
-	basics := &basicLibrary{index: filepath.Join(piecesDir, "index.json")}
+	basics := &basicLibrary{dir: piecesDir}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/matches/{id}/spartans", func(w http.ResponseWriter, r *http.Request) {
 		rec := &bufferedResponse{header: http.Header{}, status: http.StatusOK}
@@ -88,9 +88,10 @@ func basicOf(p armor.Spartan, dresses func(string) bool, basics []armor.Manifest
 }
 
 // basicLibrary reads the basic manifests from the piece library's index, again whenever the
-// index file changes (the library is rebuilt) and not otherwise.
+// index file changes (the library is rebuilt) or the folder that serves it moves, and not otherwise.
 type basicLibrary struct {
-	index string
+	// dir is the pieces folder served now, resolved at each read.
+	dir func() string
 
 	mu    sync.Mutex
 	stamp libraryStamp
@@ -98,6 +99,7 @@ type basicLibrary struct {
 }
 
 type libraryStamp struct {
+	path string
 	mod  time.Time
 	size int64
 }
@@ -105,18 +107,19 @@ type libraryStamp struct {
 // manifests returns the basics the library holds, in the order of basicCores; empty when the
 // index is missing or unreadable.
 func (b *basicLibrary) manifests() []armor.Manifest {
-	info, err := os.Stat(b.index)
+	index := filepath.Join(b.dir(), "index.json")
+	info, err := os.Stat(index)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err != nil {
 		b.stamp, b.set = libraryStamp{}, nil
 		return nil
 	}
-	stamp := libraryStamp{mod: info.ModTime(), size: info.Size()}
+	stamp := libraryStamp{path: index, mod: info.ModTime(), size: info.Size()}
 	if stamp == b.stamp {
 		return b.set
 	}
-	b.stamp, b.set = stamp, basicsOf(b.index)
+	b.stamp, b.set = stamp, basicsOf(index)
 	return b.set
 }
 
