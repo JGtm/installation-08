@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 )
@@ -51,6 +52,8 @@ func TestLibrariesStatusGameDownloading(t *testing.T) {
 	if st.State != StateFailed || !errors.Is(st.Err, ErrGameDownloading) || !strings.Contains(st.Error, game) {
 		t.Fatalf("while downloading: %+v (%v), want failed with ErrGameDownloading naming the game", st, st.Err)
 	}
+	// The queue is stopped first: the second preparation must build nothing from this empty game.
+	x.jobs.Stop(time.Second)
 	manifest("4")
 	x.PrepareLibraries()
 	if st := x.LibrariesStatus(); errors.Is(st.Err, ErrGameDownloading) {

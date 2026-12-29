@@ -498,11 +498,12 @@ func (x *Host) Close(grace time.Duration) {
 	if !x.closed.CompareAndSwap(false, true) {
 		return
 	}
-	deadline := time.Now().Add(grace)
 	if x.tasks != nil {
 		x.tasks.close()
 	}
 	x.h.coatingsSetup.stop()
+	// Counted from here: stopping the setup takes nothing from the running build's grace.
+	deadline := time.Now().Add(grace)
 	if x.jobs != nil {
 		x.jobs.Stop(time.Until(deadline))
 	}

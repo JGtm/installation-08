@@ -67,7 +67,9 @@ type weaponModelBatcher struct {
 }
 
 // newWeaponModelBatcher builds through the game builders over data directory dataDir.
-func newWeaponModelBatcher(dataDir string) *weaponModelBatcher { return newWeaponModelBatcherAt(dataDir, "") }
+func newWeaponModelBatcher(dataDir string) *weaponModelBatcher {
+	return newWeaponModelBatcherAt(dataDir, "")
+}
 
 // newWeaponModelBatcherAt is newWeaponModelBatcher reading the game at gameRoot; empty finds the
 // install.

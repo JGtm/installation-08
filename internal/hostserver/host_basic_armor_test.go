@@ -186,7 +186,9 @@ func TestBasicArmorFollowsTheLibraryWhenItChanges(t *testing.T) {
 }
 
 func TestBasicArmorOtherRoutesPassUntouched(t *testing.T) {
-	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusTeapot, map[string]string{"p": r.URL.Path}) })
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusTeapot, map[string]string{"p": r.URL.Path})
+	})
 	h := withBasicArmor(fixedDir(libraryWith(t)), func(string) bool { return false }, inner)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/matches/m/other", nil))
