@@ -50,17 +50,18 @@ export const ANNOUNCER_MANIFEST_URL = '/static/sounds/halo_infinite/announcer.js
  * The objective calls, by statistic and side, onto the game's lines. A key absent is silent.
  *
  * THE CTF AND ASSAULT LINES SPLIT ACROSS THE TWO BANKS. The main bank has the "ours" capture
- * (`flagcaptured`) and the two flag returns; it has no line for the enemy capture, the flag taken
- * (a steal), or the bomb. Those live in the stacker bank, named `<subject><verb>ally`/
- * `<subject><verb>enemy` where "ally"/"enemy" is the side from the followed player's point of
- * view, so "ours" maps to the "ally" line and "theirs" to the "enemy" one. A grab (picking up a
- * flag) is not announced in either bank, so `flag_grabs` stays silent.
+ * (`flagcaptured`), the enemy one (`enemycapturedyourflag`) and the two flag returns; the bomb
+ * lines live in the stacker bank, named `<subject><verb>ally`/`<subject><verb>enemy` where
+ * "ally"/"enemy" is the side from the followed player's point of view, so "ours" maps to the
+ * "ally" line and "theirs" to the "enemy" one.
+ *
+ * A STOLEN OR PICKED UP FLAG IS SILENT: the game's scripts give the announcer's "Flag Taken" and
+ * "Flag Grabbed" to spectators only, and a player hears it from their personal AI (the Library's
+ * `medal-rules.md`, "The announcer").
  */
 const OBJECTIVE_VOICE: Readonly<Record<string, readonly string[]>> = {
   'objective.flag_captures.ours': ['flagcaptured'],
-  'objective.flag_captures.theirs': ['flagcapturedenemy'],
-  'objective.flag_steals.ours': ['flagtakenally'],
-  'objective.flag_steals.theirs': ['flagtakenenemy'],
+  'objective.flag_captures.theirs': ['enemycapturedyourflag'],
   'objective.flag_returns.ours': ['teamflagreturned'],
   'objective.flag_returns.theirs': ['enemyflagreturned'],
   'objective.bomb_detonations.ours': ['bombdetonatedally'],
@@ -115,10 +116,10 @@ export function voiceNamesOfCall(key: string): readonly string[] {
 
 /** The manifest version this viewer reads: `ManifestVersion` in `internal/announcer/extract.go`.
  *  An older manifest is refused (silent) until the server's announcer job rebuilds it. */
-const MANIFEST_VERSION = 7
+const MANIFEST_VERSION = 8
 
-/** The oldest manifest version of the same take format (5 and 6 differ only in the lines read; 7 adds
- *  each line's optional `bus`). */
+/** The oldest manifest version of the same take format (5, 6 and 8 differ only in the lines read; 7
+ *  adds each line's optional `bus`). */
 const MANIFEST_MIN_VERSION = 5
 
 /** A take's file: the game's Vorbis stream in an Ogg file, named after its line. */

@@ -678,9 +678,9 @@ var Sounds = []Sound{
 
 	// The CTF flag family (objective_flag_*): every shipped file ran LONGER than any single
 	// announcer line because each premixes the mode's own interface sound with a voice line the
-	// announcer track ALREADY schedules separately (OBJECTIVE_VOICE in announcerVoice.ts:
-	// flagcaptured/flagcapturedenemy for captures, flagtakenally/flagtakenenemy for steals,
-	// teamflagreturned/enemyflagreturned for returns) -- so only the mode's own SFX is extracted
+	// announcer track schedules separately (OBJECTIVE_VOICE in announcerVoice.ts:
+	// flagcaptured/enemycapturedyourflag for captures, teamflagreturned/enemyflagreturned for
+	// returns; a steal has no announcer line) -- so only the mode's own SFX is extracted
 	// here; the voice is never duplicated. Bank `sb_004_mod_mp_ctf` (found by name, same mechanism
 	// as `sb_004_mod_mp_assault`), confirmed on the installed game (libtool/own hashing, same
 	// convention this package's header documents, verified against the already-known
