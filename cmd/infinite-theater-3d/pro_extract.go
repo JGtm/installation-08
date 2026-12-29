@@ -240,7 +240,7 @@ func proExtractMatch(ctx context.Context, root *store.Root, cat weaponsCatalog, 
 	if err != nil {
 		return nil, err
 	}
-	doc, err := enrichedDocument(ctx, root, id, cat, raw)
+	doc, err := enrichedDocument(ctx, root, id, cat, raw, "")
 	if err != nil {
 		return nil, err
 	}

@@ -49,15 +49,15 @@ func filmClockTrusted(doc *replay.ReplayDocument) bool {
 	return !(doc.Coverage != nil && !doc.Coverage.OriginResolved && doc.OriginMs == nil)
 }
 
-// clockRanOutAt is the web's: the last frame in ]from, to[ where the main round clock stopped at
-// zero, or `from` when it did not.
-func clockRanOutAt(clock *replay.RoundClock, from, to int) int {
+// clockStopped is the published round clock's state code of a stopped timer.
+const clockStopped = 1
+
+// clockRanOutAt is the web's: the last frame in ]from, to[ where the round clock stopped at zero
+// (to the whole second, as the HUD shows it), or `from` when it did not.
+func clockRanOutAt(clock []replay.ClockSample, from, to int) int {
 	out := from
-	if clock == nil {
-		return out
-	}
-	for _, p := range clock.Points {
-		if p.T > from && p.T < to && p.RemainingS == 0 && p.Rate == 1 {
+	for _, p := range clock {
+		if p.T > from && p.T < to && math.Round(p.Left) == 0 && p.State == clockStopped {
 			out = p.T
 		}
 	}

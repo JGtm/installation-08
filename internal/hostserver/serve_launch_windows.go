@@ -30,7 +30,7 @@ func lockFile(path string) (io.Closer, error) {
 		if errors.Is(err, errorSharingViolation) {
 			return nil, errDataDirBusy
 		}
-		return nil, fmt.Errorf("lock the data folder: %w", err)
+		return nil, fmt.Errorf("%w: lock: %w", errDataDirUnusable, err)
 	}
 	return os.NewFile(uintptr(h), path), nil
 }

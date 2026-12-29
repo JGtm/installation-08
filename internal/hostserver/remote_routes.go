@@ -78,6 +78,11 @@ func (h serverHandlers) remoteMatches(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	api, t, err := h.remote.client(r.Context())
+	if haloauth.Transient(err) {
+		// The account is still signed in: its token could not be renewed just now.
+		writeJSON(w, 502, map[string]string{"error": remoteDown(err)})
+		return
+	}
 	if err != nil {
 		writeJSON(w, 401, map[string]string{"error": "sign in required"})
 		return
@@ -93,13 +98,13 @@ func (h serverHandlers) remoteMatches(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writeJSON(w, 502, map[string]string{"error": "player lookup unavailable"})
+			writeJSON(w, 502, map[string]string{"error": remoteDown(err)})
 			return
 		}
 	}
 	matches, err := api.Matches(r.Context(), xuid, start, count)
 	if err != nil {
-		writeJSON(w, 502, map[string]string{"error": "match history unavailable"})
+		writeJSON(w, 502, map[string]string{"error": remoteDown(err)})
 		return
 	}
 	writeJSON(w, 200, h.remoteMatchesWithBuilds(remoteMatchesWithImages(h.root, matches)))
@@ -107,6 +112,15 @@ func (h serverHandlers) remoteMatches(w http.ResponseWriter, r *http.Request) {
 	// next list request (the page follows up when a row came back without its image)
 	// finds them stored.
 	h.startMapImageDownloads(api, matches)
+}
+
+// remoteDown is the reason of a 502: this PC has no connection to the service, or the service did
+// not answer with a list. The page has the words for each (web/src/screens/useRemoteMatches.ts).
+func remoteDown(err error) string {
+	if errors.Is(err, haloauth.ErrUnreachable) || errors.Is(err, haloapi.ErrUnreachable) {
+		return "no connection"
+	}
+	return "service unavailable"
 }
 
 // remoteHistoryDepth is the furthest back the history route pages (the start offset's
@@ -362,7 +376,7 @@ func (h serverHandlers) runRemoteFetch(id string) {
 
 // fetchFailureReason logs a failed fetch (match id, failing step, cause) and returns the
 // reason the fetch state route reports: "film not available" for a film the service no
-// longer serves (the viewer words that one itself), the step and its cause otherwise.
+// longer serves, "disk full" (the viewer words both itself), the step and its cause otherwise.
 func fetchFailureReason(id string, err error) string {
 	step := "fetch"
 	var stepErr *fetchStepError
@@ -373,6 +387,9 @@ func fetchFailureReason(id string, err error) string {
 	var gone *haloapi.FilmUnavailableError
 	if errors.As(err, &gone) {
 		return "film not available"
+	}
+	if store.DiskFull(err) || errors.Is(err, errChildDiskFull) {
+		return diskFullText
 	}
 	return err.Error()
 }
@@ -407,8 +424,10 @@ func newServerHandlers(root *store.Root, web string, jobs *meshjobs.Runner, weap
 		authMu.Lock()
 		defer authMu.Unlock()
 		return apiClient(ctx, root.Dir())
-	}, fetch: fetchMatch}, scoreCache: &remoteScoreCache{}, listCache: newMatchlistCacheAt(filepath.Join(root.Dir(), "cache", "matchlist.json")), coatingsSetup: &coatingsSetupJob{}, callouts: newCalloutsSource(root.Dir()), poses: newPoseStore(root, &gamePoseSource{})}
+	}, fetch: fetchMatch}, scoreCache: &remoteScoreCache{}, listCache: newMatchlistCacheAt(matchlistCacheFile(root.Dir(), matchlistCacheVersion)), coatingsSetup: &coatingsSetupJob{}, callouts: newCalloutsSource(root.Dir()), poses: newPoseStore(root, &gamePoseSource{})}
 	h.setup = newSetupTracker(root.Dir())
+	h.labelRev = labelCatalogRevision(labelCat)
+	h.weaponModels = newWeaponModelBatcher(root.Dir())
 	remote := h.remote
 	h.nameplates = newNameplateSource(func(ctx context.Context, rel string) ([]byte, error) {
 		api, _, err := remote.client(ctx)
@@ -473,6 +492,8 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/coatings/setup/state", h.handleCoatingsSetupState)
 	mux.HandleFunc("POST /api/coatings/setup", h.handleCoatingsSetup)
 	mux.HandleFunc("GET /api/matches", h.handleMatches)
+	mux.HandleFunc("GET /api/matches/details", h.handleMatchDetails)
+	mux.HandleFunc("GET /api/find", h.handleFind)
 	mux.HandleFunc("GET /api/match-store", h.handleMatchStore)
 	mux.HandleFunc("POST /api/match-store/retry", h.handleMatchStoreRetry)
 	mux.HandleFunc("POST /api/match-store/pick", h.handleMatchStorePick)
@@ -486,17 +507,22 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/saved/{id}", h.handleSavedDelete)
 	mux.HandleFunc("GET /api/matches/{id}/replay", h.handleReplay)
 	mux.HandleFunc("GET /api/matches/{id}/spartans", h.handleMatchSpartans)
+	mux.HandleFunc("GET /api/matches/{id}/weapon-model-builds", h.handleMatchWeaponModelBuilds)
 	mux.HandleFunc("GET /api/matches/{id}/nameplates", h.handleMatchNameplates)
 	mux.HandleFunc("GET /api/nameplates/{theme}/{palette}/card", h.handleNameplateCard)
 	mux.HandleFunc("GET /api/nameplates/{theme}/{palette}/emblem", h.handleNameplateEmblem)
 	mux.HandleFunc("GET /api/matches/{id}/context", h.handleContext)
 	mux.HandleFunc("GET /api/matches/{id}/ledger", h.handleLedger)
+	mux.HandleFunc("GET /api/matches/{id}/decode", h.handleDecodeStatus)
+	mux.HandleFunc("GET /api/matches/{id}/intro-cameras", h.handleIntroCameras)
 	mux.HandleFunc("GET /api/matches/{id}/mesh.glb", h.handleMesh)
 	mux.HandleFunc("GET /api/matches/{id}/mesh/fx/{file}", h.handleMeshEffect)
 	mux.HandleFunc("GET /api/matches/{id}/ambience.ogg", h.handleAmbience)
 	mux.HandleFunc("GET /api/matches/{id}/ambience.json", h.ambienceLayout)
 	mux.HandleFunc("GET /api/matches/{id}/ambience/{file}", h.ambienceTake)
 	mux.HandleFunc("GET /api/matches/{id}/callouts", h.handleCallouts)
+	mux.HandleFunc("GET /api/matches/{id}/mesh/file", h.handleMeshFile)
+	mux.HandleFunc("GET /api/maps/{key}/mesh.glb", h.handleMapFile)
 	mux.HandleFunc("GET /api/matches/{id}/mesh/state", h.handleMeshState)
 	mux.HandleFunc("POST /api/matches/{id}/mesh/build", h.handleMeshBuild)
 	mux.HandleFunc("POST /api/matches/{id}/mesh/cancel", h.handleMeshCancel)

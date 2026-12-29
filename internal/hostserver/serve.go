@@ -25,11 +25,11 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/meshbuild"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
@@ -57,6 +57,14 @@ type serveFlags struct {
 	// restart: started by the app's own restart (Match storage): wait for the copy that started
 	// it to let go of the data folder instead of opening on it.
 	restart bool
+	// devtoolsPort: --devtools-port, wins over IT3D_DEVTOOLS_PORT ("" unset: neither flag nor
+	// variable, no DevTools port; the variable alone still applies).
+	devtoolsPort string
+	// priority: --priority, the process's own startup priority class ("" unchanged: no call).
+	priority string
+	// gpuAdapter: --gpu-adapter, wins over IT3D_GPU_ADAPTER ("" unset: the variable alone, else the
+	// fastest card).
+	gpuAdapter string
 }
 
 // parseServeFlags turns `serve` arguments into serveFlags.
@@ -74,12 +82,23 @@ func parseServeFlags(args []string) (serveFlags, error) {
 	fs.StringVar(&f.mapKey, "map", "", "installed map whose module index weapon builds open (default: first map in the data store)")
 	fs.StringVar(&f.match, "match", "", "with --open: start the UI on this stored match (its id) instead of the home screen")
 	fs.BoolVar(&f.restart, "restart", false, "internal: the app's own restart; wait for the previous copy to close")
+	fs.StringVar(&f.devtoolsPort, "devtools-port", "", "DevTools protocol port to open in the app window (wins over IT3D_DEVTOOLS_PORT; default: unset, no port opened)")
+	fs.StringVar(&f.priority, "priority", "", "set this process's own priority class at startup: idle, below, normal or above (default: unchanged)")
+	fs.StringVar(&f.gpuAdapter, "gpu-adapter", "", "the GPU the app window draws on: a PCI vendor:device id (10DE:2204) or part of the adapter's name (3090); wins over IT3D_GPU_ADAPTER (default: the fastest there is)")
 	err := fs.Parse(args)
 	if err != nil {
 		return f, err
 	}
 	if f.ui != uiWindow && f.ui != uiBrowser {
 		return f, fmt.Errorf("unknown --ui value %q (window or browser)", f.ui)
+	}
+	if f.devtoolsPort != "" {
+		if port, convErr := strconv.Atoi(f.devtoolsPort); convErr != nil || port <= 0 || port >= 65536 {
+			return f, fmt.Errorf("--devtools-port %q is not a port number (1-65535)", f.devtoolsPort)
+		}
+	}
+	if err := validatePriorityLevel(f.priority); err != nil {
+		return f, err
 	}
 	if f.match != "" && !store.MatchIDValid(f.match) {
 		return f, fmt.Errorf("match id %q is not valid (hex and dashes only)", f.match)
@@ -99,6 +118,17 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	// --priority and --devtools-port apply before anything else: the priority class before the
+	// WebView2 window or any child exists (so a child inherits it), and the DevTools port before
+	// the window reads its environment (applyWebViewEnvDefaults, window_windows.go).
+	if err := applyStartupPriority(f.priority); err != nil {
+		return err
+	}
+	applyDevToolsPortFlag(f.devtoolsPort)
+	// The GPU adapter, resolved (and logged) before the build identity reads the environment and
+	// before the window builds its arguments.
+	applyGPUAdapterFlag(f.gpuAdapter)
+	appGPUAdapter()
 	dataDir, err := dataDirFor(f.dataDir)
 	if err != nil {
 		return err
@@ -112,8 +142,19 @@ func runServe(args []string) error {
 	// Launch order (serve_launch.go): claim the data folder, then an address, and only then
 	// touch the data. A launch that cannot claim either exits before writing anything.
 	claim, err := claimDataDir(dataDir)
-	// A restart (Match storage) waits for the copy that started it to close and let go.
-	for waited := time.Duration(0); f.restart && errors.Is(err, errDataDirBusy) && waited < restartClaimWait; waited += 200 * time.Millisecond {
+	// A restart (Match storage) waits for the copy that started it to close and let go. A launch
+	// that opens the window waits for the holder to answer: a second double-click comes while the
+	// first copy is still starting (or closing, and then this one takes over).
+	claimWait := time.Duration(0)
+	if f.restart {
+		claimWait = restartClaimWait
+	} else if f.open {
+		claimWait = openClaimWait
+	}
+	for deadline := time.Now().Add(claimWait); errors.Is(err, errDataDirBusy) && time.Now().Before(deadline); {
+		if !f.restart && holderAnswers(dataDir) {
+			break
+		}
 		time.Sleep(200 * time.Millisecond)
 		claim, err = claimDataDir(dataDir)
 	}
@@ -205,6 +246,7 @@ func runServe(args []string) error {
 	defer stop()
 	// The Match storage restart closes a server without a window this way (serve_matchstore.go).
 	appQuit = stop
+	go keepSpeedWhileAway(ctx)
 
 	// A pending device-code login dies with the server (its wait fires, the session ends
 	// failed; no goroutine is left polling Microsoft).
@@ -219,9 +261,9 @@ func runServe(args []string) error {
 		// window cannot be created, openWindowUI falls back to the default browser and the
 		// process stays running on the signal path, exactly as the browser mode does.
 		coreErr := make(chan error, 1)
-		go func() { coreErr <- serveCore(ctx, srv, ln, addr, dataDir, root.MatchesDir()) }()
+		go func() { coreErr <- serveCore(ctx, srv, ln, addr, dataDir, root.MatchesDir(), f.devtoolsPort, f.priority) }()
 		closed := openWindowUI(f.ui, addr)
-		if closed {
+		if closed || holdForBrowser() {
 			stop()
 		}
 		return <-coreErr
@@ -230,21 +272,28 @@ func runServe(args []string) error {
 		fmt.Printf("\n%s is running at %s\nKeep this window open while you use the viewer. Close it to stop.\n\n", appDisplayName, urlForAddr(addr))
 		openOnListen(ctx, addr)
 	}
-	return serveCore(ctx, srv, ln, addr, dataDir, root.MatchesDir())
+	return serveCore(ctx, srv, ln, addr, dataDir, root.MatchesDir(), f.devtoolsPort, f.priority)
 }
 
 // restartClaimWait is how long a restarted copy waits for the previous one to let go of the
 // data folder.
 const restartClaimWait = 30 * time.Second
 
+// openClaimWait is how long a launch waits for the copy that holds the data folder to answer.
+const openClaimWait = 20 * time.Second
+
 // restartStoreWait is how long a restarted copy waits for the match store's lock. The previous
 // copy has let go of the data folder by then, so its store lock is normally free already.
 const restartStoreWait = 10 * time.Second
 
 // serveCore serves the server and blocks until a cancellation signal or a serve failure,
-// then shuts it down cleanly.
-func serveCore(ctx context.Context, srv *http.Server, ln net.Listener, addr, dataDir, matchesDir string) error {
-	slog.Info("Hindsight serving", append([]any{"addr", addr, "data", dataDir, "matches", matchesDir}, appBuildIdentity().logAttrs()...)...)
+// then shuts it down cleanly. devtoolsPort and priority are --devtools-port and --priority as
+// given ("" when not given), printed on the start line so a remote launch can be checked from
+// the log alone.
+func serveCore(ctx context.Context, srv *http.Server, ln net.Listener, addr, dataDir, matchesDir, devtoolsPort, priority string) error {
+	attrs := append([]any{"addr", addr, "data", dataDir, "matches", matchesDir}, appBuildIdentity().logAttrs()...)
+	attrs = append(attrs, "devtoolsPort", devtoolsPort, "priority", priority)
+	slog.Info("Hindsight serving", attrs...)
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- srv.Serve(ln)
@@ -273,6 +322,9 @@ type serverHandlers struct {
 	jobs     *meshjobs.Runner
 	weapKeys weapons.Catalog
 	labelCat weapons.LabelCatalog
+	// labelRev is labelCat's revision for the ledger cache's key (labelCatalogRevision), computed
+	// once when the handlers are made; "" computes it at request.
+	labelRev string
 	mux      *http.ServeMux
 	remote   *remoteJobs
 	// scoreCache keeps the scores of not-stored matches already read (remote_scores.go).
@@ -301,6 +353,9 @@ type serverHandlers struct {
 	nameplates *nameplateSource
 	// saved is the Saved matches list (serve_saved.go).
 	saved *savedList
+	// weaponModels builds a match's weapon models together from its first spartans read
+	// (serve_weapon_model_batch.go); nil builds each pair on its own request.
+	weaponModels *weaponModelBatcher
 }
 
 // readOnlyHandler is the one middleware the read-only mode wraps the top-level handler in:
@@ -339,6 +394,12 @@ func (h serverHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.servesStatic(r) {
+		// With Diagnostics on, the page may run the JS Self-Profiling API (the freeze watch's stack
+		// sampler, jsSampler3d): a document needs this policy from its server to construct a Profiler.
+		// Off, nothing samples. A switch flipped while the page is open applies at its next load.
+		if h.diag != nil && h.diag.enabled() {
+			w.Header().Set("Document-Policy", "js-profiling")
+		}
 		if h.web != "" {
 			h.serveStaticDir(w, r)
 			return
@@ -445,33 +506,38 @@ func (h serverHandlers) handleMatches(w http.ResponseWriter, r *http.Request) {
 	if ms == nil {
 		ms = []store.Match{}
 	}
-	rows := matchlistEnriched(h.root, ms, h.matchlistAccountName(), h.listCache)
+	rows := matchlistEnriched(h.root, ms, h.matchlistAccount(), h.listCache)
 	h.mapBuildStates(rows)
 	writeJSON(w, http.StatusOK, rows)
 }
 
-// matchlistAccountName is the signed-in account's gamertag ("" when none is known): the
-// session's in-memory value when a login completed in this process, else the stored
+// handleMatchDetails answers /api/matches/details with how far the list fields of a large match
+// store are read, {"running","done","total"}. While running is true, /api/matches leaves the new
+// fields of the matches not read yet out, and a client that asks for it again gets more of them.
+func (h serverHandlers) handleMatchDetails(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, h.listCache.details())
+}
+
+// matchlistAccount is the signed-in account's gamertag and xuid (empty when none is known):
+// the session's in-memory values when a login completed in this process, else the stored
 // credentials (the same code path the auth state route uses). The roster match is on the
-// name, not the xuid: the stored summary may predate a sign-in that has no gamertag here,
-// and the name is what the web already matches on.
-func (h serverHandlers) matchlistAccountName() string {
+// xuid when it is known: the stored payload's PlayerId is always there, while its Gamertag
+// usually is not, so a match on the name alone misses the account's own games.
+func (h serverHandlers) matchlistAccount() matchlistAccount {
 	if h.auth == nil {
-		return ""
+		return matchlistAccount{}
 	}
 	s := h.auth
 	s.mu.Lock()
-	gamer := s.gamer
+	gamer, xuid := s.gamer, s.xuid
 	s.mu.Unlock()
 	if gamer != "" {
-		return gamer
+		return matchlistAccount{Name: gamer, XUID: xuid}
 	}
-	if st := storedAuthState(h.root.Dir()); st["gamertag"] != nil {
-		if tag, ok := st["gamertag"].(string); ok {
-			return tag
-		}
+	if c, ok := storedAuthCredentials(h.root.Dir()); ok {
+		return matchlistAccount{Name: c.Gamertag, XUID: c.XUID}
 	}
-	return ""
+	return matchlistAccount{}
 }
 
 // handleReplay answers /api/matches/{id}/replay with the document: gzip-encoded as stored
@@ -523,7 +589,7 @@ func (h serverHandlers) handleReplay(w http.ResponseWriter, r *http.Request) {
 // waitForRecode re-codes a match whose stored document is behind the decoder, in place of
 // the old document, before the document is served. It follows the map build's own flow:
 // the open does not get an old document and a "reopen later" promise; it waits on the job
-// (the viewer's Optimizing assets banner shows it in the meantime, through GET
+// (the menus' build indicator shows it in the meantime, through GET
 // /api/builds) and the answer is the new document, or, when the re-code cannot run or
 // fails, the stored document as-is (never a half-written one: the write is a temp file
 // and a rename). It honors the request's cancellation: a client that leaves stops waiting
@@ -533,7 +599,7 @@ func (h serverHandlers) waitForRecode(ctx context.Context, id string) {
 		return
 	}
 	// A current document (or one this process already re-coded) is served without a job.
-	if sv, ok := storedReplaySchemaVersion(h.root, id); ok && sv >= replay.SchemaVersion {
+	if recodeReady(h.root, id) {
 		return
 	}
 	// A re-code this process already failed: serving it again would only fail the same way;
@@ -716,7 +782,7 @@ func (h serverHandlers) handleMeshState(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, meshStateJSON(h.jobs.Snapshot(meshjobs.JobKey(meshKeyOf(meta), quality))))
+	writeJSON(w, http.StatusOK, meshStateJSON(openableMap(h.root, meta, quality, h.jobs.Snapshot(meshjobs.JobKey(meshKeyOf(meta), quality)))))
 }
 
 // meshQualityFromRequest reads the ?quality= query parameter of a mesh or variant route:
@@ -790,7 +856,7 @@ func (h serverHandlers) handleMesh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := meshjobs.JobKey(meshKeyOf(meta), quality)
-	path, err := h.root.MeshPath(meshKeyOf(meta), quality)
+	path, err := h.root.MeshPath(servedMeshKey(h.root, meta, quality), quality)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "mesh_not_built", "moduleKey": key})
 		return
@@ -817,7 +883,7 @@ func serveRevalidated(w http.ResponseWriter, r *http.Request, name string, f *os
 	var mod time.Time
 	if st, err := f.Stat(); err == nil {
 		mod = st.ModTime()
-		w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, st.Size(), mod.UnixNano()))
+		w.Header().Set("ETag", `"`+fileTag(st)+`"`)
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, name, mod, f)

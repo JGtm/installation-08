@@ -14,9 +14,9 @@
 // The server checks at start and every few hours in the background, and offers the update when
 // its version is newer than this build's (an older or equal one is never offered, so a local test
 // build is not "updated" back to the last published one). The update is applied only on an
-// explicit POST from the update window: download beside the exe, verify its SHA-256, swap the
-// files, start the new copy and close this one. Any failure rolls the swap back and leaves this
-// copy running.
+// explicit POST from the update window: download beside the exe, verify its SHA-256 and, in a
+// signed copy, that the same signer signed it (update_signer.go), swap the files, start the new
+// copy and close this one. Any failure rolls the swap back and leaves this copy running.
 //
 //	GET  /api/update/self        the channel's state: available, version, notes, apply progress
 //	POST /api/update/self/apply  download and apply the available update
@@ -203,6 +203,8 @@ type selfUpdater struct {
 	// fetch, when set, answers the update instead of the signed manifest at manifestURL (the
 	// public release source, fetchReleaseUpdate).
 	fetch func(ctx context.Context) (updateManifest, error)
+	// signer reads a program file's Windows signer (fileSigner when nil).
+	signer func(path string, revoked bool) (codeSigner, error)
 
 	// now is the clock the re-check throttle reads (time.Now when nil).
 	now func() time.Time
@@ -212,6 +214,7 @@ type selfUpdater struct {
 	st        selfUpdateStatus
 	checking  bool      // a check is under way: another one waits for the next turn
 	checkedAt time.Time // when the last check finished
+	refused   bool      // the last apply refused the downloaded file (refusedUpdate)
 }
 
 // clock is u.now, or time.Now.
@@ -329,6 +332,9 @@ func (u *selfUpdater) status() selfUpdateStatus {
 	defer u.mu.Unlock()
 	s := u.st
 	s.Current = Version
+	if u.refused && s.Phase == "failed" {
+		s.Download = "" // never a link to a file this copy just refused
+	}
 	return s
 }
 
@@ -341,6 +347,7 @@ func (u *selfUpdater) setPhase(phase string, err error) {
 	if err != nil {
 		u.st.Err = err.Error()
 	}
+	u.refused = errors.As(err, new(refusedUpdate))
 }
 
 // beginApply starts an apply in the background; an error when nothing is available or one is
@@ -389,6 +396,14 @@ func (u *selfUpdater) apply(ctx context.Context, m updateManifest) error {
 		u.mu.Unlock()
 	}
 	if err := downloadVerified(ctx, u.client, m.URL, m.SHA256, newPath, progress); err != nil {
+		return err
+	}
+	signer := u.signer
+	if signer == nil {
+		signer = fileSigner
+	}
+	if err := checkUpdateSigner(signer, exe, newPath); err != nil {
+		_ = os.Remove(newPath)
 		return err
 	}
 	u.setPhase("installing", nil)

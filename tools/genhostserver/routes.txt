@@ -51,6 +51,14 @@ allow GET /api/display-lut/hdr-output
 # read: settings/haloSettings.ts:136 (defaults of the replay's sound and preferences)
 allow GET /api/halo-settings
 
+# New with the shared map file and the per-match weapon models.
+# read: scene3d/mapFileAddress3d.ts (the address of the match's map file, ui/Replay3DView.tsx)
+allow GET /api/matches/{id}/mesh/file
+# read: ui/Replay3DView.tsx, the address mesh/file answers (one file for every match of the map)
+allow GET /api/maps/{key}/mesh.glb
+# read: scene3d/weaponModelBuilds3d.ts (ui/Replay3DView.tsx); the host builds no per-match weapon models
+allow GET /api/matches/{id}/weapon-model-builds
+
 # Not read by the replay view: no line of web/src asks for them from it.
 # only screens/mapBuilds.ts:50 (pre-game screen) builds "<layer>/cancel"; the host's cancel is its own
 deny POST /api/matches/{id}/variant/cancel
@@ -64,6 +72,13 @@ deny GET /api/backdrop/home
 deny GET /api/saved
 deny PUT /api/saved/{id}
 deny DELETE /api/saved/{id}
+
+# only screens/MatchViewScreen.tsx (the app's map introduction before a match)
+deny GET /api/matches/{id}/intro-cameras
+# the app's own tools and match list and search
+deny GET /api/matches/{id}/decode
+deny GET /api/matches/details
+deny GET /api/find
 
 # The app's own screens and services: the host has its own.
 deny GET /api/auth/state

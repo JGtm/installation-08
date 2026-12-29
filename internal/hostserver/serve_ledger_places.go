@@ -132,7 +132,7 @@ func (b *ledgerBuilder) place() {
 				e.Type = name
 			}
 		}
-		if e.Pos != nil || e.Kind == "score" {
+		if e.Pos != nil || e.Kind == "score" || e.Kind == "round" {
 			continue
 		}
 		subject := e.Actor
@@ -289,8 +289,12 @@ func playerIs(p *ledgerPlayer, who string) bool {
 func (l *ledgerResponse) filter(f ledgerFilter) {
 	l.Types = map[string]int{}
 	for _, e := range l.Events {
-		if e.Type != "" {
+		switch {
+		case e.Type != "":
 			l.Types[e.Kind+"/"+e.Type]++
+		case e.Kind == "shot" && e.Weapon != "":
+			// A shot's type is its weapon (`type=hinf_br75` keeps them: keeps matches the weapon).
+			l.Types["shot/"+e.Weapon]++
 		}
 	}
 	kept := l.Events[:0]
@@ -307,7 +311,8 @@ func (l *ledgerResponse) filter(f ledgerFilter) {
 }
 
 // pings lists the match's pings (schema 133, read from their game events): the pinger, the type
-// "enemy" or "location", the location's string id, and the pinged spot when the film wrote one.
+// "enemy" or "location", the location's string id, and
+// the pinged spot when the film wrote one.
 func (b *ledgerBuilder) pings() {
 	byIndex := map[int]*replay.RosterEntry{}
 	for i := range b.doc.Roster {

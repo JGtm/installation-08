@@ -8,10 +8,10 @@ package hostserver
 // A match fetched since the charms landed caches its players' charm files with the match
 // (fetchWeaponDefinitions). A match stored before that names a WeaponCharmPath in its
 // customization with no file under <data>\gamecms, so the spartans route serves no charm_key
-// and the weapons build (storedCharms) builds no charm GLB for it. The full weapons build
-// (JobWeaponsFull, queued in the background once setup is ready, so no match open waits on it)
-// fetches those files first through the same GameCMS call as the fetch, then builds: its scan
-// sees them, and the spartans route serves their charm_key from then on.
+// and the weapons build (storedCharms) builds no charm GLB for it. The start of an app whose weapon
+// library is due fetches those files through the same GameCMS call as the fetch, beside the builds that
+// come before it, and the weapons build waits for the rest of them: its scan sees them, and the spartans
+// route serves their charm_key from then on.
 
 import (
 	"context"
@@ -32,9 +32,12 @@ var charmsBackfillClient = func(ctx context.Context, root *store.Root) (*haloapi
 	return api, err
 }
 
-// charmsBackfillTimeout bounds one backfill, so a slow service delays the background build by
+// charmsBackfillTimeout bounds one backfill, so a slow service delays the weapons build by
 // at most that.
 const charmsBackfillTimeout = 30 * time.Second
+
+// charmsBackfillRun is held by the one backfill under way: the weapons build waits for the startup's.
+var charmsBackfillRun sync.Mutex
 
 // charmsBackfillTried holds the charm files the backfill asked for in this process (fetched,
 // absent or failed): each is asked at most once per run.
@@ -47,6 +50,8 @@ var charmsBackfillTried = struct {
 // and returns how many it wrote. Nothing is asked when none is missing; a failure logs and
 // leaves that charm out, as before.
 func backfillCharms(ctx context.Context, root *store.Root) int {
+	charmsBackfillRun.Lock()
+	defer charmsBackfillRun.Unlock()
 	var missing []string
 	charmsBackfillTried.Lock()
 	for _, p := range weapons.StoredCharmPaths(root.Dir()) {

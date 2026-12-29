@@ -9,14 +9,12 @@ import (
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 )
 
-// TestLedgerJumpsAndShotsByWeapon — the document's jump actions are ledger events of kind jump
-// (a reload is now a ledger kind of its own, never a jump), and the shots' weapons are listed in
-// `types` as shot/<weapon> and filter with type=<weapon>.
-func TestLedgerJumpsAndShotsByWeapon(t *testing.T) {
+// TestLedgerSpawnsAndShotsByWeapon — each life is a `spawn` event, and the shots' weapons are
+// listed in `types` as shot/<weapon> and filter with type=<weapon>.
+func TestLedgerSpawnsAndShotsByWeapon(t *testing.T) {
 	doc := &replay.ReplayDocument{
 		FrameIntervalMS: 33,
 		Tracks:          []replay.Track{{Slot: 1, XUID: "1000", Points: []replay.Point{{T: 0}, {T: 100}}}},
-		Actions:         []replay.PlayerAction{{T: 10, Slot: 1, Kind: "jump"}, {T: 11, Slot: 1, Kind: "reload"}, {T: 12, Slot: 1, Kind: "jump"}},
 		Shots:           []replay.Shot{{T: 20, Slot: 1, Weapon: "0xAA"}, {T: 21, Slot: 1, Weapon: "0xBB"}, {T: 22, Slot: 1, Weapon: "0xAA"}},
 		WeaponLabels:    map[string]replay.WeaponLabel{"0xAA": {Key: "hinf_br75"}, "0xBB": {Key: "hinf_bandit"}},
 	}
@@ -25,12 +23,6 @@ func TestLedgerJumpsAndShotsByWeapon(t *testing.T) {
 		out.window(nil, nil)
 		out.filter(ledgerFilterOf(httptest.NewRequest("GET", "/api/matches/x/ledger"+q, nil)))
 		return out
-	}
-	if out := query("?kind=jump"); len(out.Events) != 2 || out.Events[0].ID != "action/0" || out.Events[1].ID != "action/2" || out.Counts["reload"] != 0 {
-		t.Fatalf("jumps = %+v", out.Events)
-	}
-	if out := query("?kind=reload"); len(out.Events) != 1 || out.Events[0].ID != "action/1" {
-		t.Fatalf("reload is now a ledger kind: %+v", out.Events)
 	}
 	if out := query("?kind=spawn"); len(out.Events) != 1 || out.Events[0].Frame != 0 || out.Events[0].Facts["endFrame"] != 100 {
 		t.Fatalf("spawns = %+v", out.Events)
@@ -54,7 +46,8 @@ func TestLedgerStancesAndReloads(t *testing.T) {
 			{Slot: 1, Kind: "crouch", T0: 5, T1: 15},
 			{Slot: 1, Kind: "slide", T0: 10, T1: 20, Ms0: &ms0, Ms1: &ms1},
 		},
-		Actions:      []replay.PlayerAction{{T: 30, Ms: 990, Slot: 1, Kind: "reload"}},
+		Roster:       []replay.RosterEntry{{XUID: "1000", Name: "P1", FilmIndex: 1}},
+		Reloads:      []replay.Reload{{T: 30, Ms: 990, Place: 1}},
 		Shots:        []replay.Shot{{T: 25, Slot: 1, Weapon: "0xAA"}},
 		WeaponLabels: map[string]replay.WeaponLabel{"0xAA": {Key: "hinf_br75"}},
 	}
@@ -81,7 +74,7 @@ func TestLedgerStancesAndReloads(t *testing.T) {
 		t.Fatalf("reloads = %+v", out.Events)
 	}
 	r := out.Events[0]
-	if r.ID != "action/0" || r.Ms != 990 || r.Type != "hinf_br75" || r.Weapon != "hinf_br75" || r.Facts["weaponFrom"] != "held" || r.Facts["typeInferred"] != nil || r.Actor == nil || r.Actor.XUID != "1000" {
+	if r.ID != "reload/0" || r.Ms != 990 || r.Type != "hinf_br75" || r.Weapon != "hinf_br75" || r.Facts["weaponFrom"] != "held" || r.Facts["typeInferred"] != nil || r.Actor == nil || r.Actor.XUID != "1000" {
 		t.Fatalf("reload = %+v", r)
 	}
 	if out := query("?kind=reload&type=hinf_br75"); len(out.Events) != 1 {
@@ -95,9 +88,9 @@ func TestLedgerReloadShotRuleWhenHandUnknown(t *testing.T) {
 	doc := &replay.ReplayDocument{
 		FrameIntervalMS: 33,
 		Tracks:          []replay.Track{{Slot: 10, XUID: "10", StartFrame: 0, EndFrame: 1000, Points: []replay.Point{{T: 0}, {T: 1000}}}},
-		Roster:          []replay.RosterEntry{{XUID: "10", Name: "P10"}},
+		Roster:          []replay.RosterEntry{{XUID: "10", Name: "P10", FilmIndex: 1}},
 		WeaponChanges:   []replay.WeaponChange{{T: 50, Slot: 10, Kind: replay.WeaponTaken, W: "11111111"}},
-		Actions:         []replay.PlayerAction{{T: 200, Ms: 6600, Slot: 10, Kind: "reload"}},
+		Reloads:         []replay.Reload{{T: 200, Ms: 6600, Place: 1}},
 		Shots:           []replay.Shot{{T: 100, Slot: 10, Weapon: "0x1111111100000000"}},
 		WeaponLabels:    map[string]replay.WeaponLabel{"0x1111111100000000": {Key: "hinf_vk78_commando"}},
 	}

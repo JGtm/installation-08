@@ -86,13 +86,7 @@ func objectiveCatalog(raw []byte, mode string) (*replay.MapObjectives, buildObje
 }
 
 // objectiveCatalogFromVariant is objectiveCatalog over an already parsed variant.
-<<<<<<< HEAD
-func objectiveCatalogFromVariant(variant *filesmapvar.Variant, mode string, specs []replay.ObjectiveRoleSpec) (*replay.MapObjectives, replay.ZoneInput, error) {
-||||||| 0a04345d
-func objectiveCatalogFromVariant(variant *mapvar.Variant, mode string, specs []replay.ObjectiveRoleSpec) (*replay.MapObjectives, replay.ZoneInput, error) {
-=======
-func objectiveCatalogFromVariant(variant *mapvar.Variant, mode string, specs []replay.ObjectiveRoleSpec) (*replay.MapObjectives, buildObjectives, error) {
->>>>>>> 4a2f260e
+func objectiveCatalogFromVariant(variant *filesmapvar.Variant, mode string, specs []replay.ObjectiveRoleSpec) (*replay.MapObjectives, buildObjectives, error) {
 	entry := replay.MapObjectivesEntry{Objectives: variant.Objectives()}
 	objectives := replay.BuildMapObjectives(entry, specs)
 	var zone buildObjectives
@@ -158,20 +152,14 @@ var servedReplays = struct {
 // applied: mapObjectives, then the weapon steps (pads, tiers, labels, pad-join check), in
 // LevelUp's GetReplay order. The document is decoded once and re-encoded once. A failure to
 // decode it is logged and serves the stored document raw unchanged.
-<<<<<<< HEAD
 func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte, game string) []byte {
-||||||| 0a04345d
-func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) []byte {
-=======
-func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) []byte {
-	gz, _ := replayEnriched(ctx, root, id, cat, raw)
+	gz, _ := replayEnriched(ctx, root, id, cat, raw, game)
 	return gz
 }
 
 // replayEnriched is replayWithEnrichments, and the document itself when this call decoded it (nil when the
 // answer is a kept one or the stored bytes: decode it from them).
-func replayEnriched(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) ([]byte, *replay.ReplayDocument) {
->>>>>>> 4a2f260e
+func replayEnriched(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte, game string) ([]byte, *replay.ReplayDocument) {
 	key := variantPath(root, id, "replay.json.gz")
 	// A match stored before game variants were fetched gets its own now (warning on failure).
 	backfillGameVariant(ctx, root, id)
@@ -187,13 +175,7 @@ func replayEnriched(ctx context.Context, root *store.Root, id string, cat weapon
 	if ok && cached.stamp == stamp {
 		return cached.gz, nil
 	}
-<<<<<<< HEAD
-	enriched, err := enrichReplayDocument(ctx, root, id, cat, raw, game)
-||||||| 0a04345d
-	enriched, err := enrichReplayDocument(ctx, root, id, cat, raw)
-=======
-	doc, err := enrichedDocument(ctx, root, id, cat, raw)
->>>>>>> 4a2f260e
+	doc, err := enrichedDocument(ctx, root, id, cat, raw, game)
 	if err != nil {
 		slog.WarnContext(ctx, "enrich replay document", "id", id, "err", err)
 		return raw, nil
@@ -246,25 +228,11 @@ func servedDocInputsStamp(root *store.Root, id string) string {
 	return b.String()
 }
 
-<<<<<<< HEAD
-// enrichReplayDocument is the single decode-enrich-encode pass: the document is read once,
-// every enrichment is applied to the struct, then it is written back once. Each enrichment
-// is best-effort on its own inputs (an absent field is logged, never an error); the one
-// hard failure is a document that does not decode at all.
-func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte, game string) ([]byte, error) {
-||||||| 0a04345d
-// enrichReplayDocument is the single decode-enrich-encode pass: the document is read once,
-// every enrichment is applied to the struct, then it is written back once. Each enrichment
-// is best-effort on its own inputs (an absent field is logged, never an error); the one
-// hard failure is a document that does not decode at all.
-func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) ([]byte, error) {
-=======
 // enrichedDocument is the stored document decoded once with every enrichment applied. A reader that wants the
 // document, not the served bytes, takes it here: writing it out and reading it back costs more than all the
 // rest. Each enrichment is best-effort on its own inputs (an absent field is logged, never an error); the
 // one hard failure is a document that does not decode at all.
-func enrichedDocument(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) (*replay.ReplayDocument, error) {
->>>>>>> 4a2f260e
+func enrichedDocument(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte, game string) (*replay.ReplayDocument, error) {
 	doc, err := decodeReplayDocument(raw)
 	if err != nil {
 		return nil, err

@@ -268,7 +268,7 @@ func playerHistory(ctx context.Context, api *haloapi.Client, xuid string, skip, 
 // when build is set.
 func fetchPlayerMatch(ctx context.Context, root *store.Root, api *haloapi.Client, id string, build bool, line *playerFetchLine, say func(string, ...any)) error {
 	return withPauses(ctx, say, id, func() error {
-		if _, err := fetchChunks(ctx, root, api, id, func(string, int, int) {}); err != nil {
+		if _, err := fetchChunks(ctx, root, api, id, func(string, int, int) {}, nil); err != nil {
 			return err
 		}
 		if err := fetchArtifacts(ctx, root, api, id); err != nil {

@@ -4,6 +4,7 @@
 package hostserver
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
+	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
@@ -26,7 +28,8 @@ type contextKillKey struct {
 
 // decorateContextKills stamps the per-kill facts that only the film decode knows
 // (weapon, assist, damage shares) onto the kill events built from the death feed.
-func decorateContextKills(root *store.Root, id string, events, rows []contextJSON, t0 int64) error {
+func decorateContextKills(film *contextFilm, events, rows []contextJSON, t0 int64) error {
+	root, id := film.root, film.id
 	var details []build.KillDetail
 	if details = readKillDetails(root, id); details == nil {
 		// No kill-details file at all. The match was stored before the build learned to
@@ -68,7 +71,7 @@ func decorateContextKills(root *store.Root, id string, events, rows []contextJSO
 		weapon, sprite, candidates := killSource(detail)
 		if candidates != nil {
 			if kw == nil {
-				kw = matchKillWeapons(root, id)
+				kw = matchKillWeapons(root, id, film.full)
 			}
 			resolved, shared := kw.resolveContextAmong(weapon, candidates, textValue(event["actor_xuid"]), event["event_time_ms"].(int64), t0)
 			if shared != nil {
@@ -92,8 +95,15 @@ func decorateContextKills(root *store.Root, id string, events, rows []contextJSO
 			event["weapon_image_url"] = url
 			event["weapon_image_tinted"] = true
 		}
-		if detail.WeaponLabel != "" {
-			event["weapon_label"] = detail.WeaponLabel
+		// The weapon's one name (refdata.WeaponName). The damage table's own label
+		// can name two weapons ("Bandit Evo / M392 Bandit"); it stays only where the film does not
+		// settle which one it was, and for a source with no weapon key.
+		label := detail.WeaponLabel
+		if event["weapon_shared"] == nil {
+			label = cmp.Or(refdata.WeaponName(weapon), label)
+		}
+		if label != "" {
+			event["weapon_label"] = label
 		}
 		if detail.AssistState != "" {
 			event["assist_state"] = detail.AssistState

@@ -18,9 +18,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/armor"
+	"github.com/llampwall/infinite-theater-3d/internal/filmlook"
 	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
@@ -43,17 +46,85 @@ func (h serverHandlers) handleMatchSpartans(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, matchSpartans(h.root, id, h.labelCat, meta.Players, time.Now()))
+	s := matchSpartans(h.root, id, h.labelCat, meta.Players, time.Now())
+	h.startMatchWeaponModels(s)
+	writeJSON(w, http.StatusOK, s)
 }
 
 // matchSpartans reads each roster player's armor; a player that fails gets the
 // default armor with their reason, the rest are served.
 func matchSpartans(root *store.Root, id string, labelCat weapons.LabelCatalog, players []store.Player, now time.Time) armor.Spartans {
 	out := armor.Spartans{MatchID: id, Players: make([]armor.Spartan, 0, len(players))}
+	looks := map[string]*filmlook.Look{}
+	for _, l := range filmLooks(root, id) {
+		looks[strings.ToLower(l.Gamertag)] = &l
+	}
 	for _, p := range players {
-		out.Players = append(out.Players, spartanOf(root, id, labelCat, p, now))
+		s := withFilmWeapons(spartanOf(root, id, labelCat, p, now), looks[strings.ToLower(p.Name)])
+		for i := range s.WeaponCoatings {
+			s.WeaponCoatings[i].WeaponKey = labelCat.FamilyToKey[s.WeaponCoatings[i].ModelKey]
+		}
+		out.Players = append(out.Players, s)
 	}
 	return out
+}
+
+// weaponModelRecordFor is the weapon whose film weapon table record weapon weap wears
+// (weapons.WeaponModelRecordFor: the ranked Bandit Evo wears the M392's, CONFIRMED by Jordan).
+func weaponModelRecordFor(weap uint32) uint32 { return weapons.WeaponModelRecordFor(weap) }
+
+// filmHex is a film id as 8 lowercase hex digits, "" for none (zero or ffffffff).
+func filmHex(v uint32) string {
+	if v == 0 || v == filmlook.NoWeaponModel {
+		return ""
+	}
+	return fmt.Sprintf("%08x", v)
+}
+
+// withFilmWeapons sets each weapon's weapon model and kill effect from the player's film weapon
+// table (look; nil without a customization block, and the entries stay as they are). The film is
+// the source, never the API's current loadout. A weapon the film names that the API's cores did
+// not resolve gets an entry of its own, and the Bandit Evo one from the M392's record
+// (weaponModelRecordFor), since the replay may hold either.
+func withFilmWeapons(s armor.Spartan, look *filmlook.Look) armor.Spartan {
+	if look == nil || len(look.Weapons) == 0 {
+		return s
+	}
+	records := map[uint32]filmlook.Weapon{}
+	for _, w := range look.Weapons {
+		records[w.Weap] = w
+	}
+	covered := map[string]bool{}
+	apply := func(e *armor.WeaponCoating, weap uint32) {
+		if w, ok := records[weaponModelRecordFor(weap)]; ok {
+			e.WeaponModel, e.KillEffect = filmHex(w.WeaponModel), filmHex(w.KillEffect)
+		}
+	}
+	for i := range s.WeaponCoatings {
+		e := &s.WeaponCoatings[i]
+		covered[e.ModelKey] = true
+		if weap, ok := parseHex8(e.ModelKey); ok {
+			apply(e, weap)
+		}
+	}
+	add := func(weap uint32) {
+		key := fmt.Sprintf("%08x", weap)
+		if covered[key] {
+			return
+		}
+		e := armor.WeaponCoating{ModelKey: key}
+		apply(&e, weap)
+		if e.WeaponModel == "" && e.KillEffect == "" {
+			return
+		}
+		covered[key] = true
+		s.WeaponCoatings = append(s.WeaponCoatings, e)
+	}
+	for _, w := range look.Weapons {
+		add(w.Weap)
+	}
+	add(weapons.WeapBanditEvo)
+	return s
 }
 
 // spartanOf resolves one player's armor from the fetched customization and the
@@ -156,16 +227,17 @@ func withReason(e armor.Spartan, reason armor.Reason) armor.Spartan {
 
 // weaponCoatMissLogged records the reason a core's coating was left out, so the same
 // reason is logged at most once per serve (a roster of 24 unknown names is one line, not
-// twenty-four).
-var weaponCoatMissLogged = map[string]bool{}
+// twenty-four). A match open asks for its Spartans and its weapon models side by side, so
+// several requests can meet the same reason at once: a plain map here ended the whole app
+// ("concurrent map writes").
+var weaponCoatMissLogged sync.Map
 
 // logWeaponCoatMiss logs one reason a core's weapon model key could not be resolved, once
 // per reason per process.
 func logWeaponCoatMiss(coreID, reason, detail string) {
-	if weaponCoatMissLogged[reason] {
+	if _, logged := weaponCoatMissLogged.LoadOrStore(reason, true); logged {
 		return
 	}
-	weaponCoatMissLogged[reason] = true
 	slog.WarnContext(context.Background(), "weapon coating left out", "reason", reason, "core", coreID, "detail", detail)
 }
 

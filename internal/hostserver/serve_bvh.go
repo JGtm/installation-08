@@ -169,7 +169,7 @@ func (h serverHandlers) handleMeshBVH(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	key := meshKeyOf(meta)
+	key := servedMeshKey(h.root, meta, quality)
 	meshPath, err := h.root.MeshPath(key, quality)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "bvh_not_built"})
@@ -213,7 +213,7 @@ func (h serverHandlers) handleMeshBVHPut(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	key := meshKeyOf(meta)
+	key := servedMeshKey(h.root, meta, quality)
 	meshPath, err := h.root.MeshPath(key, quality)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_module_key"})

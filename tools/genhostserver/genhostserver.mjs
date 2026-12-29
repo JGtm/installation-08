@@ -31,6 +31,10 @@ const EXCLUDED = [
   [/^window_.*\.go$/, 'the app window (webview_go is cgo and its init locks the main thread); shims.go holds openWindow'],
   [/^console_.*\.go$/, 'console attach and the log redirect of a double-click launch'],
   [/^buildguard_(windows|other)\.go$/, 'a message box at startup; shims.go holds startupMessageBox'],
+  [/^pro_.*\.go$/, 'the professional film archive commands; they run the sqlite3 command line'],
+  [/^fetch_player\.go$/, 'the fetch-player command'],
+  [/^gamecms_file\.go$/, 'a developer command'],
+  [/^env_file\.go$/, 'the settings file main() reads into the process environment'],
 ]
 const excluded = (name) => EXCLUDED.find(([re]) => re.test(name))
 

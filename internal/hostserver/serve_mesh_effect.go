@@ -54,7 +54,7 @@ func (h serverHandlers) handleMeshEffect(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	path, err := h.root.MeshPath(meshKeyOf(meta), quality)
+	path, err := h.root.MeshPath(servedMeshKey(h.root, meta, quality), quality)
 	if err != nil {
 		http.NotFound(w, r)
 		return

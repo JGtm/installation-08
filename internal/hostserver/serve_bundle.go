@@ -11,6 +11,7 @@ package hostserver
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 )
 
 // maxBundleFiles caps the number of files one bundle request may name.
@@ -77,33 +79,32 @@ func (h serverHandlers) handleBundle(w http.ResponseWriter, r *http.Request) {
 	for _, entry := range req.Files {
 		full, ok := resolveBundleEntry(h.root, entry)
 		if !ok {
-			h.writeBundleEntry(w, entry, http.StatusNotFound, 0, nil)
+			h.writeBundleEntry(w, entry, nil)
 			continue
 		}
-		info, err := os.Stat(full)
-		if err != nil || info.IsDir() {
-			h.writeBundleEntry(w, entry, http.StatusNotFound, 0, nil)
-			continue
-		}
-		f, err := os.Open(full)
+		f, err := texdepot.Open(full)
 		if err != nil {
 			// A path that resolved but cannot be opened is a server-side problem: answer it as a
 			// 404 entry so the stream stays aligned, and log it.
-			slog.Error("open bundle file", "err", err, "file", entry)
-			h.writeBundleEntry(w, entry, http.StatusNotFound, 0, nil)
+			if !errors.Is(err, os.ErrNotExist) {
+				slog.Error("open bundle file", "err", err, "file", entry)
+			}
+			h.writeBundleEntry(w, entry, nil)
 			continue
 		}
-		h.writeBundleEntry(w, entry, http.StatusOK, info.Size(), f)
+		h.writeBundleEntry(w, entry, f)
 	}
 }
 
 // writeBundleEntry streams one bundle entry: the 4-byte little-endian header length, the JSON
-// header, then exactly size bytes of the file. f is nil for a 404 entry (zero bytes follow).
-func (h serverHandlers) writeBundleEntry(w http.ResponseWriter, entry string, status int, size int64, f *os.File) {
+// header, then the file's bytes. f is nil for a 404 entry (zero bytes follow).
+func (h serverHandlers) writeBundleEntry(w http.ResponseWriter, entry string, f *texdepot.File) {
+	header := bundleHeader{File: entry, Status: http.StatusNotFound}
 	if f != nil {
 		defer f.Close()
+		header.Status, header.Size = http.StatusOK, f.Size
 	}
-	hdr, _ := json.Marshal(bundleHeader{File: entry, Status: status, Size: size})
+	hdr, _ := json.Marshal(header)
 	var lenBuf [4]byte
 	binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(hdr)))
 	if _, err := w.Write(lenBuf[:]); err != nil {
@@ -113,6 +114,6 @@ func (h serverHandlers) writeBundleEntry(w http.ResponseWriter, entry string, st
 		return
 	}
 	if f != nil {
-		_, _ = io.Copy(w, f)
+		_, _ = io.Copy(w, f.ReadSeeker)
 	}
 }

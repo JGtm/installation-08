@@ -471,18 +471,7 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-<<<<<<< HEAD
 	delete(r.speculative, module) // someone asks for it: a failure is recorded
-	if r.ready(module) || r.active == module {
-		if r.active != module {
-			delete(r.cancelled, module)
-		}
-||||||| 0a04345d
-	if r.ready(module) || r.active == module {
-		if r.active != module {
-			delete(r.cancelled, module)
-		}
-=======
 	if r.active == module {
 		r.waited = true
 		r.shareLocked()
@@ -490,7 +479,6 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 	}
 	if r.ready(module) {
 		delete(r.cancelled, module)
->>>>>>> 4a2f260e
 		return r.snapshotLocked(module)
 	}
 	at := -1

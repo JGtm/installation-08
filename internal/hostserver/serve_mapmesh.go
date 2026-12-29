@@ -26,16 +26,19 @@ import (
 )
 
 // meshKeyOf keys a Forge world by asset and version, or by match when the version is unknown.
-func meshKeyOf(meta store.Match) string {
+func meshKeyOf(meta store.Match) string { return meshKeyAt(meta, forgeMeshRevision) }
+
+// meshKeyAt is meshKeyOf under Forge mesh revision `rev`.
+func meshKeyAt(meta store.Match, rev string) string {
 	if meshbuild.IsForgeCanvas(meta.MapModule) {
 		if store.ModuleKeyValid(meta.MapAssetID) && meta.MapAssetVersion != "" && meta.MapAssetVersion != "latest" {
-			return forgeMeshKey(meta.MapAssetID, meta.MapAssetVersion)
+			return forgeMeshKeyAt(rev, meta.MapAssetID, meta.MapAssetVersion)
 		}
 		if store.MatchIDValid(meta.MatchID) {
-			return "forge_" + forgeMeshRevision + "_match_" + meta.MatchID
+			return "forge_" + rev + "_match_" + meta.MatchID
 		}
 		if store.ModuleKeyValid(meta.MapAssetID) {
-			return forgeMeshKey(meta.MapAssetID, "")
+			return forgeMeshKeyAt(rev, meta.MapAssetID, "")
 		}
 	}
 	return meta.MapModule
@@ -119,11 +122,46 @@ func forgeVersionKey(asset, version string) string {
 // "fgate2" carries "fgate1" and each placement's markerFrames (weapons ForgeObjectEffect): the
 // frames of every instance of a marker a system names as its own location (the Flag Spawn's
 // 8e0fadad system 1 at e5627476), drawn there instead of at the attachment marker.
-const forgeMeshRevision = "fgate2"
+// "fgrav1" carries "fgate2" with each object effect emitter's gravity, drag and rotational drag
+// from its own inline movement block only (weapons emitterMovement), never its pmov template's.
+//
+// The revision a new one replaces goes first in forgeRevisionsBefore.
+const forgeMeshRevision = "fgrav1"
+
+// forgeRevisionsBefore are the revisions older builds named a Forge world mesh by, newest first ("fgate2" is
+// release 0.2.11's).
+var forgeRevisionsBefore = []string{"fgate2", "fgate1", "fcrep1"}
+
+// servedMeshKey is the key a match's world mesh is served under: meshKeyOf's, or for a Forge map with no file
+// there the newest older revision's that has one, so its last build opens when this one cannot make its own.
+func servedMeshKey(root *store.Root, meta store.Match, q meshjobs.Quality) string {
+	key := meshKeyOf(meta)
+	there := func(k string) bool {
+		p, err := root.MeshPath(k, q)
+		if err == nil {
+			_, err = os.Stat(p)
+		}
+		return err == nil
+	}
+	if !meshbuild.IsForgeCanvas(meta.MapModule) || there(key) {
+		return key
+	}
+	for _, rev := range forgeRevisionsBefore {
+		if k := meshKeyAt(meta, rev); there(k) {
+			return k
+		}
+	}
+	return key
+}
 
 // forgeMeshKey keys a Forge map version's world mesh.
 func forgeMeshKey(asset, version string) string {
-	h := sha256.Sum256([]byte(fmt.Sprintf("%s:%q:%q", forgeMeshRevision, asset, version)))
+	return forgeMeshKeyAt(forgeMeshRevision, asset, version)
+}
+
+// forgeMeshKeyAt is forgeMeshKey under revision `rev`.
+func forgeMeshKeyAt(rev, asset, version string) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s:%q:%q", rev, asset, version)))
 	return fmt.Sprintf("forge_%x", h)
 }
 

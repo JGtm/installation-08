@@ -55,7 +55,7 @@ const ledgerMedalAttachMs = 500
 // ledgerKindRank orders the events of one frame: cause before effect (a throw before its
 // grenade, a detonation before the death it causes, a death before its kill line and the score).
 var ledgerKindRank = map[string]int{
-	"throwStart": 0, "melee": 1, "jump": 1, "reload": 1, "stance": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
+	"throwStart": 0, "melee": 1, "reload": 1, "stance": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
 	"detonation": 6, "death": 7, "lifeEnd": 7, "kill": 8, "medal": 9, "modeEvent": 9, "score": 10, "weaponChange": 11, "pickup": 12,
 }
 
@@ -208,19 +208,13 @@ func (h serverHandlers) buildLedgerFromStore(ctx context.Context, id string, han
 		slog.Error("load replay for ledger", "err", err, "id", id)
 		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-<<<<<<< HEAD
-	doc, err := decodeReplayDocument(replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw, h.game))
-||||||| 0a04345d
-	doc, err := decodeReplayDocument(replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw))
-=======
 	step("loadMs")
-	enriched, doc := replayEnriched(ctx, h.root, id, h.labelCat, raw)
+	enriched, doc := replayEnriched(ctx, h.root, id, h.labelCat, raw, h.game)
 	step("enrichMs")
 	if doc == nil {
 		doc, err = decodeReplayDocument(enriched)
 	}
 	step("decodeMs")
->>>>>>> 4a2f260e
 	if err != nil {
 		slog.Error("decode replay for ledger", "err", err, "id", id)
 		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -556,9 +550,6 @@ func (b *ledgerBuilder) shots() {
 		if s.Vehicle != nil {
 			facts["vehicle"] = *s.Vehicle
 		}
-		if s.SecondBarrel { // the weapon's other firing mode (schema 160)
-			facts["secondBarrel"] = true
-		}
 		e := b.add(fmt.Sprintf("shot/%d", i), "shot", s.T, b.player(s.Slot, s.T), nil, b.weaponKey(s.Weapon), facts)
 		e.Pos = b.ground(s.X, s.Y, b.slotTracks[s.Slot], s.T)
 	}
@@ -622,85 +613,71 @@ func (b *ledgerBuilder) vehicleOfSlot(slot uint32, frame int) int {
 	return -1
 }
 
-<<<<<<< HEAD
-// actions lists the melee strikes and throw starts. The published gesture names its author by the
-// film's player index (`place`, the roster's `filmIndex`), not by a track slot: the life that
-// player holds at the gesture's frame is the actor, and a gesture with no such life is not listed
-// (the old action list dropped those too).
-func (b *ledgerBuilder) actions() {
-	tracksOfPlace := map[int][]*replay.Track{}
-	for i := range b.doc.Roster {
-		r := &b.doc.Roster[i]
-		if r.XUID != "" {
-			tracksOfPlace[r.FilmIndex] = b.xuidTracks[r.XUID]
-||||||| 0a04345d
-func (b *ledgerBuilder) actions() {
-	for i, a := range b.doc.Actions {
-		if a.Kind != "melee" && a.Kind != "throwStart" {
-=======
 // spawns lists each published life's start (the life window's first frame, trackWindow) as a
 // `spawn` event, with the window's end in facts.endFrame and facts.endMs: who is alive when.
 func (b *ledgerBuilder) spawns() {
 	for i := range b.doc.Tracks {
 		t := &b.doc.Tracks[i]
 		if len(t.Points) == 0 {
->>>>>>> 4a2f260e
 			continue
 		}
-<<<<<<< HEAD
-		for j := range b.doc.Tracks {
-			if t := &b.doc.Tracks[j]; r.Bot && t.Bot == r.Name && len(t.Points) > 0 {
-				tracksOfPlace[r.FilmIndex] = append(tracksOfPlace[r.FilmIndex], t)
-			}
-		}
-	}
-	for i, g := range b.doc.Gestures {
-		if g.Kind != replay.GestureKindMelee && g.Kind != replay.GestureKindThrowStart {
-			continue
-		}
-		t := trackAt(tracksOfPlace[g.Place], g.T)
-		if t == nil {
-			continue
-		}
-		b.add(fmt.Sprintf("action/%d", i), g.Kind, g.T, b.player(t.Slot, g.T), nil, "", map[string]any{"eventMs": g.Ms})
-||||||| 0a04345d
-		b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, "", map[string]any{"eventMs": a.Ms})
-=======
 		start, end := trackWindow(t)
 		b.add(fmt.Sprintf("spawn/%d", i), "spawn", start, b.player(t.Slot, start), nil, "", map[string]any{"endFrame": end, "endMs": b.frameMs(end)})
 	}
 }
 
-func (b *ledgerBuilder) actions() {
-	for i, a := range b.doc.Actions {
-		// A jump is the jump button's impulse the film's control view records (schema 111,
-		// replay.PlayerAction kind `jump`). A reload is listed too (it used to stay out; the
-		// screen-edge sweeps need to find reload moments): its type is the weapon in hand at that
-		// frame, named the way a zoom span's is (zoomWeapon: the HUD corner's hand rule,
-		// `weaponFrom: "held"`; only when the film cannot place the hand, the life's shots at or
-		// around that frame, marked `typeInferred`), and none when neither names it.
-		if a.Kind != "melee" && a.Kind != "throwStart" && a.Kind != "jump" && a.Kind != "reload" {
-			continue
+// tracksOfPlaces maps each roster film index to the published lives its player holds.
+func (b *ledgerBuilder) tracksOfPlaces() map[int][]*replay.Track {
+	out := map[int][]*replay.Track{}
+	for i := range b.doc.Roster {
+		r := &b.doc.Roster[i]
+		if r.XUID != "" {
+			out[r.FilmIndex] = b.xuidTracks[r.XUID]
 		}
-		facts := map[string]any{"eventMs": a.Ms}
-		weapon := ""
-		if a.Kind == "reload" {
-			if t := trackAt(b.slotTracks[a.Slot], a.T); t != nil {
-				start, end := trackWindow(t)
-				key, from, _ := b.zoomWeapon(b.handReader(), t, start, end, float64(a.T), float64(a.T))
-				if from != "" {
-					weapon = key
-					facts["weaponFrom"] = from
-					if from != "held" {
-						facts["typeInferred"] = true
-					}
-				}
+		for j := range b.doc.Tracks {
+			if t := &b.doc.Tracks[j]; r.Bot && t.Bot == r.Name && len(t.Points) > 0 {
+				out[r.FilmIndex] = append(out[r.FilmIndex], t)
 			}
 		}
-		e := b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, weapon, facts)
-		if a.Kind == "reload" {
-			e.Type = weapon
+	}
+	return out
+}
+
+// actions lists the melee strikes, the throw starts and the reloads. The published gestures and
+// reloads name their author by the film's player index (`place`, the roster's `filmIndex`), not by
+// a track slot: the life that player holds at that frame is the actor, and a line with no such life
+// is not listed. A reload's type is the weapon in hand at its frame, named the way a zoom span's is
+// (zoomWeapon: the HUD corner's hand rule, `weaponFrom: "held"`; only when the film cannot place
+// the hand, the life's shots at or around that frame, marked `typeInferred`), and none when
+// neither names it.
+func (b *ledgerBuilder) actions() {
+	places := b.tracksOfPlaces()
+	for i, g := range b.doc.Gestures {
+		if g.Kind != replay.GestureKindMelee && g.Kind != replay.GestureKindThrowStart {
+			continue
 		}
+		t := trackAt(places[g.Place], g.T)
+		if t == nil {
+			continue
+		}
+		b.add(fmt.Sprintf("action/%d", i), g.Kind, g.T, b.player(t.Slot, g.T), nil, "", map[string]any{"eventMs": g.Ms})
+	}
+	for i, r := range b.doc.Reloads {
+		t := trackAt(places[r.Place], r.T)
+		if t == nil {
+			continue
+		}
+		facts := map[string]any{"eventMs": r.Ms}
+		weapon := ""
+		start, end := trackWindow(t)
+		if key, from, _ := b.zoomWeapon(b.handReader(), t, start, end, float64(r.T), float64(r.T)); from != "" {
+			weapon = key
+			facts["weaponFrom"] = from
+			if from != "held" {
+				facts["typeInferred"] = true
+			}
+		}
+		b.add(fmt.Sprintf("reload/%d", i), "reload", r.T, b.player(t.Slot, r.T), nil, weapon, facts).Type = weapon
 	}
 }
 
@@ -718,7 +695,6 @@ func (b *ledgerBuilder) stances() {
 			facts["ms1"] = *s.Ms1
 		}
 		b.add(fmt.Sprintf("stance/%d", i), "stance", s.T0, b.player(s.Slot, s.T0), nil, "", facts).Type = s.Kind
->>>>>>> 4a2f260e
 	}
 }
 

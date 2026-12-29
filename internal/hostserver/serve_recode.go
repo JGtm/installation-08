@@ -4,7 +4,7 @@
 // serve_recode.go — auto re-decode of stored matches whose replay document is behind the
 // current decoder. When a match is opened and its stored replay.json.gz records a schema
 // version older than replay.SchemaVersion, the server re-decodes the film from the stored
-// chunks as a job on the mesh build runner (the viewer sees it in the Optimizing assets
+// chunks as a job on the mesh build runner (the viewer sees it in the build
 // banner), and the open waits on that job (the map build's own behavior: the old document is
 // not served while the new one is still missing). The decode runs in a child process
 // (decodechild.go): the decoder's memory guard stops the child, never the server. A match
@@ -48,8 +48,14 @@ func recodeJobID(key string) (string, bool) {
 // recodeReady says whether the match's stored document is current: replay.json.gz is on
 // disk and records the decoder's current schema version. A document whose schemaVersion
 // the decoder no longer emits is not ready, so the build flow re-decodes it (the same
-// mechanism that rebuilds a map GLB in an older build format, jobModuleOutdated).
+// mechanism that rebuilds a map GLB in an older build format, jobModuleOutdated). Nor is one
+// another decoder revision wrote, whatever its number (store.OtherRevision): it is served only
+// when this build's own cannot be made.
 func recodeReady(root *store.Root, id string) bool {
+	path, err := root.MatchReplayPath(id)
+	if err != nil || store.OtherRevision(path) {
+		return false
+	}
 	sv, ok := storedReplaySchemaVersion(root, id)
 	return ok && sv >= replay.SchemaVersion
 }
@@ -125,7 +131,7 @@ var recodeAttempted sync.Map
 // recodeInProcess is the runner's build for a recode:<id> job: it re-decodes the match's
 // film in a child process (recodeInChild), so the decoder's memory guard stops the child,
 // not the server, and the child's progress lines are forwarded to the runner's reporter
-// (the viewer's Optimizing assets banner reads them via GET /api/builds). A failure
+// (the menus' build indicator reads them via GET /api/builds). A failure
 // (missing film, an unreadable chunk, a decoder error) leaves the stored document in place:
 // the child writes to a temp file and renames only on success.
 func recodeInProcess(ctx context.Context, root *store.Root, id string) (meshjobs.BuildResult, error) {
@@ -142,8 +148,7 @@ func recodeInProcess(ctx context.Context, root *store.Root, id string) (meshjobs
 	rep(1.0, "done")
 	// Confirm the document landed at the current schema before the job reports success: a
 	// decode that wrote an older one (a regression in the decoder) is not ready.
-	sv, ok := storedReplaySchemaVersion(root, id)
-	if !ok || sv < replay.SchemaVersion {
+	if !recodeReady(root, id) {
 		return meshjobs.BuildResult{}, os.ErrNotExist
 	}
 	return meshjobs.BuildResult{Bytes: int64(storedReplayBytes(root, id))}, nil
@@ -259,7 +264,7 @@ func runRecodeAll(args []string) error {
 		id := meta.MatchID
 		// Only matches with a stored document behind the decoder are re-coded; a current
 		// document is left exactly as it is.
-		if sv, ok := storedReplaySchemaVersion(root, id); ok && sv >= replay.SchemaVersion {
+		if recodeReady(root, id) {
 			continue
 		}
 		chunks, err := root.MatchChunksDir(id)

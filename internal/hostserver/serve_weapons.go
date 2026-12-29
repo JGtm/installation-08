@@ -10,17 +10,16 @@ package hostserver
 import (
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
@@ -67,7 +66,7 @@ func anyStoredMapModule(root *store.Root) string {
 // handleWeaponIndex answers GET /api/weapons with the weapon library's index.json. Before the
 // library is built it is a JSON 404 naming weapons_not_built.
 func (h serverHandlers) handleWeaponIndex(w http.ResponseWriter, r *http.Request) {
-	path := filepath.Join(h.root.Dir(), "weapons", "index.json")
+	path := filepath.Join(weapons.ServedDir(h.root.Dir()), "index.json")
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "weapons_not_built"})
@@ -87,10 +86,10 @@ func (h serverHandlers) handleWeaponIndex(w http.ResponseWriter, r *http.Request
 // the spartanpieces contract beside the Spartan piece routes) or a team banner image
 // (banner-<key>-cloth.png, banner-<key>-emblem<rank>.png). A missing file is a JSON 404.
 // resolveWeaponFile resolves file to the full path of one weapon-library file (a coating, banner
-// or effect file, or a model GLB), saying whether it is a well-formed library name that stays
+// or effect file, a painted model's image, or a model GLB), saying whether it is a well-formed library name that stays
 // inside the weapons folder. The GET route and the bundle route both resolve a name through it.
 func resolveWeaponFile(root *store.Root, file string) (string, bool) {
-	dir := filepath.Join(root.Dir(), "weapons")
+	dir := weapons.ServedDir(root.Dir())
 	if weapons.EffectFile(file) {
 		// A vehicle model's shield textures (weapons/vehicle_shields.go) are written beside it in
 		// <data>\vehicles: served from there when the weapons folder holds no such file.
@@ -104,6 +103,13 @@ func resolveWeaponFile(root *store.Root, file string) (string, bool) {
 				return vehicle, true
 			}
 		}
+	}
+	if texdepot.IsFile(file) {
+		// A painted model's image. The weapon models built on request keep theirs beside them.
+		if model, ok := joinInside(weapons.WeaponModelDir(root.Dir()), file); ok && texdepot.Exists(model) {
+			return model, true
+		}
+		return joinInside(dir, file)
 	}
 	if weapons.CoatingFile(file) || weapons.BannerFile(file) || weapons.EffectFile(file) {
 		return joinInside(dir, file)
@@ -124,10 +130,10 @@ func resolveWeaponFile(root *store.Root, file string) (string, bool) {
 	return joinInside(dir, weapons.FileOf(key))
 }
 
-// weaponNotFound is the JSON 404 a weapon file answer with: a coating, banner or effect file
-// names the coating, a model file names the key.
+// weaponNotFound is the JSON 404 a weapon file answer with: a coating, banner or effect file or a
+// painted model's image names the coating, a model file names the key.
 func weaponNotFound(file string) map[string]string {
-	if weapons.CoatingFile(file) || weapons.BannerFile(file) || weapons.EffectFile(file) {
+	if weapons.CoatingFile(file) || weapons.BannerFile(file) || weapons.EffectFile(file) || texdepot.IsFile(file) {
 		return map[string]string{"error": "coating_not_available", "file": file}
 	}
 	return map[string]string{"error": "weapon_model_not_available", "key": strings.TrimSuffix(file, ".glb")}
@@ -135,6 +141,10 @@ func weaponNotFound(file string) map[string]string {
 
 func (h serverHandlers) handleWeaponModel(w http.ResponseWriter, r *http.Request) {
 	file := r.PathValue("file")
+	if pair, ok := weaponModelPairOf(file); ok {
+		h.serveWeaponModelPair(w, r, file, pair)
+		return
+	}
 	full, ok := resolveWeaponFile(h.root, file)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, weaponNotFound(file))
@@ -143,16 +153,64 @@ func (h serverHandlers) handleWeaponModel(w http.ResponseWriter, r *http.Request
 	// LOCAL-CHANGE (infinite-theater-3d): a model the viewer wants but the library has not
 	// built yet moves to the front of the weapons job's dispatch order (Runner.Prioritize),
 	// so the match the viewer actually opened gets its own weapons first. Harmless when the
-	// job is not running, not queued, or already past this key. Both weapons jobs take the
-	// key (whichever is queued or running takes it): the setup build (JobWeapons) builds the
-	// ranked models, JobWeaponsFull the rest of the catalog.
+	// job is not running, not queued, or already past this key.
 	if key, isModel := weaponModelKeyOf(file); isModel && h.jobs != nil {
 		if _, err := os.Stat(full); err != nil {
 			h.jobs.Prioritize(meshjobs.JobWeapons, key)
-			h.jobs.Prioritize(meshjobs.JobWeaponsFull, key)
 		}
 	}
 	h.serveWeaponFile(w, r, file, full, weaponNotFound(file))
+}
+
+// weaponModelPairOf is the (weapon, weapon model) pair of a weapon model file name
+// ("<weapon key>@model-<hex>.glb", internal/weapons/weapon_models.go), and whether file is one.
+func weaponModelPairOf(file string) (weapons.WeaponModelPair, bool) {
+	if !strings.HasSuffix(file, ".glb") {
+		return weapons.WeaponModelPair{}, false
+	}
+	return weapons.ParseWeaponModelKey(strings.TrimSuffix(file, ".glb"))
+}
+
+// weaponModelNotFound is the JSON 404 for a weapon model the game does not have for that weapon.
+func weaponModelNotFound(pair weapons.WeaponModelPair) map[string]string {
+	return map[string]string{"error": "weapon_model_not_found", "weapon": fmt.Sprintf("%08x", pair.Weapon),
+		"weapon_model": fmt.Sprintf("%08x", pair.WeaponModel)}
+}
+
+// serveWeaponModelPair answers GET /api/weapons/<weapon key>@model-<hex>.glb: the weapon drawn in
+// that weapon model, built on the first request and cached (weapons.BuildWeaponModels). A weapon
+// model the weapon does not have is a clear 404 (weapon_model_not_found), never the default model.
+func (h serverHandlers) serveWeaponModelPair(w http.ResponseWriter, r *http.Request, file string, pair weapons.WeaponModelPair) {
+	path, cached, err := weapons.WeaponModelFile(h.root.Dir(), pair)
+	if !cached {
+		if h.weapKeys.Map == "" {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "no_map_module"})
+			return
+		}
+		if h.weaponModels != nil {
+			// The match's batch may be building it (serve_weapon_model_batch.go): wait for that.
+			path, err = h.weaponModels.wait(r.Context(), weaponModelThirdPerson, h.weapKeys.Map, pair)
+		} else {
+			res, berr := weapons.BuildWeaponModels(r.Context(), weapons.WeaponModelOptions{DataDir: h.root.Dir(), Map: h.weapKeys.Map},
+				[]weapons.WeaponModelPair{pair})
+			if berr != nil {
+				slog.Error("build weapon model", "key", pair.Key(), "err", berr)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": berr.Error()})
+				return
+			}
+			path, err = res[0].Path, res[0].Err
+		}
+	}
+	if errors.Is(err, weapons.ErrNoWeaponModel) {
+		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))
+		return
+	}
+	if err != nil {
+		slog.Error("build weapon model", "key", pair.Key(), "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	h.serveWeaponFile(w, r, file, path, weaponModelNotFound(pair))
 }
 
 // weaponModelKeyOf is the weapon key of a model file name (a bare "<key>.glb", not a coating,
@@ -171,44 +229,35 @@ func weaponModelKeyOf(file string) (string, bool) {
 // serveWeaponFile serves one resolved library file (range-capable); a missing file or a
 // directory is the JSON 404 notFound.
 func (h serverHandlers) serveWeaponFile(w http.ResponseWriter, r *http.Request, file, full string, notFound map[string]string) {
-	info, err := os.Stat(full)
-	if err != nil || info.IsDir() {
+	f, err := texdepot.Open(full)
+	if errors.Is(err, os.ErrNotExist) {
 		writeJSON(w, http.StatusNotFound, notFound)
 		return
 	}
-	f, err := os.Open(full)
 	if err != nil {
-		if os.IsNotExist(err) {
-			writeJSON(w, http.StatusNotFound, notFound)
-			return
-		}
 		slog.Error("open weapon library file", "err", err, "file", file)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", spartanpieces.FileType(file))
-	serveLibraryContent(w, r, file, info, f)
+	serveLibraryContent(w, r, file, f)
 }
 
-// contentAddressed: a library file named by the SHA-256 of its bytes (texture-<64 hex>.<ext>,
-// firstperson.textureFile), whose name changes whenever its bytes do.
-var contentAddressed = regexp.MustCompile(`^texture-[0-9a-f]{64}\.[a-z0-9]+$`)
-
 // serveLibraryContent answers a weapon, first-person or Spartan piece library file so the page's
-// HTTP cache can keep it: a content-addressed name is immutable; any other is revalidated on each
+// HTTP cache can keep it: a content-addressed name (texdepot.IsFile) is immutable; any other is revalidated on each
 // use (no-cache) against its ETag (size and write time) and Last-Modified, a 304 instead of the
 // file again. Without them every use downloaded the file in full: pkg95's repeat open of Solitude
 // fetched six weapon effect images and two first-person textures twice each (2026-12-04), one of
 // them 4.3 MB in 0.2 s, because two loaders asked for it.
-func serveLibraryContent(w http.ResponseWriter, r *http.Request, name string, info os.FileInfo, f io.ReadSeeker) {
-	if contentAddressed.MatchString(name) {
+func serveLibraryContent(w http.ResponseWriter, r *http.Request, name string, f *texdepot.File) {
+	if texdepot.IsFile(name) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
-	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, info.Size(), info.ModTime().UnixNano()))
-	http.ServeContent(w, r, name, info.ModTime(), f)
+	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, f.Size, f.ModTime.UnixNano()))
+	http.ServeContent(w, r, name, f.ModTime, f.ReadSeeker)
 }
 
 // handleWeaponBuild answers POST /api/weapons/build: it starts or joins the weapon library

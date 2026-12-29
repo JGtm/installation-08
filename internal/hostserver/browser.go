@@ -170,7 +170,7 @@ func openOnExisting(addr string, listenErr error, ui string) error {
 	if own := ownCommit(); differentBuild(running, own) {
 		text := buildMismatchText(running, Version, own)
 		showBuildMismatch(text)
-		return fmt.Errorf("another build is already running on %s: %s", addr, strings.ReplaceAll(text, "\n\n", " "))
+		return toldError{fmt.Errorf("another build is already running on %s: %s", addr, strings.ReplaceAll(text, "\n\n", " "))}
 	}
 	slog.Info("already running, opening the UI on the existing server", "addr", addr)
 	openWindowUI(ui, addr)

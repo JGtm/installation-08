@@ -35,13 +35,7 @@ func ledgerGameWinner() (*replay.ReplayDocument, []contextJSON, int64) {
 			{Slot: 590, Team: 1, XUID: ledgerPlorg, StartFrame: 11000, EndFrame: 11500, Points: []replay.Point{{T: 11000}, {T: 11500}}},
 			{Slot: 604, Team: 1, XUID: ledgerPlorg, StartFrame: 11875, EndFrame: 13439, Points: []replay.Point{{T: 11875}, {T: 13439}}},
 		},
-<<<<<<< HEAD
-		Roster: []replay.RosterEntry{{XUID: ledgerKamUz, Name: "KamUz 7w7", FilmIndex: 1}, {XUID: ledgerBC0R, Name: "BC0R", FilmIndex: 2}, {XUID: ledgerShawn, Name: "Shawn8", FilmIndex: 3}},
-||||||| 0a04345d
-		Roster: []replay.RosterEntry{{XUID: ledgerKamUz, Name: "KamUz 7w7"}, {XUID: ledgerBC0R, Name: "BC0R"}, {XUID: ledgerShawn, Name: "Shawn8"}},
-=======
-		Roster: []replay.RosterEntry{{XUID: ledgerLomEx, Name: "LomEx 4k4"}, {XUID: ledgerDT3N, Name: "DT3N"}, {XUID: ledgerPlorg, Name: "Plorg5"}},
->>>>>>> 4a2f260e
+		Roster: []replay.RosterEntry{{XUID: ledgerLomEx, Name: "LomEx 4k4", FilmIndex: 1}, {XUID: ledgerDT3N, Name: "DT3N", FilmIndex: 2}, {XUID: ledgerPlorg, Name: "Plorg5", FilmIndex: 3}},
 		Shots:  []replay.Shot{{T: 13189, Slot: 606, X: 10.19, Y: 5.91, Weapon: "0x6ACDC44D42C9679F"}, {T: 13230, Slot: 604, Weapon: "0xAAAA0000BBBB0000"}},
 		Damage: []replay.Damage{
 			{T: 13193, Slot: 606, By: 613, Effect: "677d514a"},
@@ -206,21 +200,8 @@ func TestLedgerFacts(t *testing.T) {
 	if m := ledgerByID(t, out, "action/1"); m.Kind != "melee" || m.Ms != 13191*33 || m.Facts["eventMs"] != 435332 {
 		t.Fatalf("melee = %+v", m)
 	}
-<<<<<<< HEAD
-	for _, e := range out.Events {
-		if e.Kind == "reload" {
-			t.Fatalf("a reload is not a ledger kind: %+v", e)
-		}
-||||||| 0a04345d
-	for _, e := range out.Events {
-		if e.ID == "action/0" {
-			t.Fatalf("a reload is not a ledger kind: %+v", e)
-		}
-=======
-	// A reload is now a ledger kind of its own (it used to stay out).
-	if rl := ledgerByID(t, out, "action/0"); rl.Kind != "reload" {
+	if rl := ledgerByID(t, out, "reload/0"); rl.Kind != "reload" || rl.Actor == nil || rl.Actor.Gamertag != "DT3N" {
 		t.Fatalf("reload = %+v", rl)
->>>>>>> 4a2f260e
 	}
 	if dm := ledgerByID(t, out, "damage/0"); dm.Actor.Gamertag != "LomEx 4k4" || dm.Target.Gamertag != "DT3N" {
 		t.Fatalf("damage = %+v", dm)
@@ -464,26 +445,6 @@ func TestLedgerEquipmentUses(t *testing.T) {
 	}
 	if e := ledgerByID(t, out, "ability/use/0/0"); e.Frame != 13040 || e.Actor.Gamertag != "Plorg5" {
 		t.Fatalf("translocator use = %+v", e)
-	}
-}
-
-// TestLedgerEquipmentActivations: every genre 30 message is an equipmentActivation at its own frame,
-// typed by its mode, on reference 0 read as a slot; one with no reference is still listed.
-func TestLedgerEquipmentActivations(t *testing.T) {
-	doc, events, t0 := ledgerPlaces()
-	doc.EquipmentActivations = []replay.EquipmentActivation{
-		{T: 13040, Refs: [3]*replay.PingRef{{Index: 604}}, Variant: 0x734ac9f4, Mode: 0},
-		{T: 13060, Mode: 1},
-	}
-	out := buildLedger(doc, events, t0)
-	out.window(nil, nil)
-	e := ledgerByID(t, out, "activation/0")
-	if e.Kind != "equipmentActivation" || e.Type != "activation" || e.Frame != 13040 || e.Actor == nil ||
-		e.Actor.Gamertag != "Plorg5" || e.Facts["variant"] != "734ac9f4" {
-		t.Fatalf("activation/0 = %+v", e)
-	}
-	if e := ledgerByID(t, out, "activation/1"); e.Type != "translocator" || e.Actor != nil {
-		t.Fatalf("activation/1 = %+v", e)
 	}
 }
 

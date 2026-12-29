@@ -200,7 +200,7 @@ func rosterOf(doc replay.ReplayDocument, statsPath string) []store.Player {
 		if e.Team != nil {
 			pl.TeamID = *e.Team
 		} else if t, ok := teamByXUID[e.XUID]; ok && e.XUID != "" {
-			// The film did not name this player's team (27de812c: Mikeyy AB): Halo's own match
+			// The film did not name this player's team (27de812c, one player): Halo's own match
 			// stats do. Without this the player defaulted to team 0 and a 4v4 listed as 5v3.
 			pl.TeamID = t
 		}
@@ -212,13 +212,14 @@ func rosterOf(doc replay.ReplayDocument, statsPath string) []store.Player {
 // storedDecodeInput is the input of the decode of a stored match.
 func storedDecodeInput(root *store.Root, matchID string, f importFlags) build.Input {
 	chunkDir, _ := root.MatchChunksDir(matchID)
-	_, zone, err := matchObjectiveCatalog(root, matchID)
+	_, objectives, err := matchObjectiveCatalog(root, matchID)
 	if err != nil {
 		slog.Warn("derive build objectives", "id", matchID, "err", err)
 	}
 	in := mapIdentityInput(root, matchID, f.mapName, f.catalog)
 	in.ChunkDir = chunkDir
-	in.Zone = zone
+	in.Zone = objectives.ZoneInput
+	in.FlagSpawns = objectives.flagSpawns
 	in.ManifestPath = optionalPath(root.MatchManifestPath(matchID))
 	in.StatsPath = optionalPath(root.MatchStatsPath(matchID))
 	in.MatchID = matchID

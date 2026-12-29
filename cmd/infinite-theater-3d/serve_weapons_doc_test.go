@@ -81,7 +81,7 @@ func TestEnrichWeaponLabelsNamesPickedWeapons(t *testing.T) {
 // had no reticle screen (label key) and its shots no bolts (label fx), in the hand and on the shot.
 func TestRankedHeatwaveIsNamed(t *testing.T) {
 	doc := &replay.ReplayDocument{
-		Shots:         []replay.Shot{{T: 5, Slot: 1, Weapon: "0x5AC6CFB242C9679F", SecondBarrel: true}, {T: 6, Slot: 1, Weapon: "0x5AC6CFB242C9679F"}},
+		Shots:         []replay.Shot{{T: 5, Slot: 1, Weapon: "0x5AC6CFB242C9679F"}, {T: 6, Slot: 1, Weapon: "0x5AC6CFB242C9679F"}},
 		WeaponChanges: []replay.WeaponChange{{T: 2, Slot: 1, Kind: replay.WeaponTaken, W: "5ac6cfb2"}},
 	}
 	enrichWeaponLabels(context.Background(), testLabelCatalog, doc)
@@ -90,14 +90,11 @@ func TestRankedHeatwaveIsNamed(t *testing.T) {
 			t.Errorf("%s: label %+v, want the Heatwave with its spread", id, l)
 		}
 	}
-	// The ledger names both shots and says which left the second barrel.
+	// The ledger names both shots.
 	out := buildLedger(doc, nil, 0)
 	first, second := ledgerByID(t, out, "shot/0"), ledgerByID(t, out, "shot/1")
-	if first.Weapon != "hinf_heatwave" || first.Facts["secondBarrel"] != true {
-		t.Errorf("second barrel shot: weapon %q facts %v", first.Weapon, first.Facts)
-	}
-	if _, ok := second.Facts["secondBarrel"]; ok || second.Weapon != "hinf_heatwave" {
-		t.Errorf("first barrel shot: weapon %q facts %v", second.Weapon, second.Facts)
+	if first.Weapon != "hinf_heatwave" || second.Weapon != "hinf_heatwave" {
+		t.Errorf("shot weapons: %q and %q, want the Heatwave", first.Weapon, second.Weapon)
 	}
 }
 
@@ -603,21 +600,7 @@ func TestServedPromotedPadPickupsMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-<<<<<<< HEAD
-	out, err := enrichReplayDocument(context.Background(), root, id, weaponsCatalog{}, raw, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	served, err := decodeReplayDocument(out)
-||||||| 0a04345d
-	out, err := enrichReplayDocument(context.Background(), root, id, weaponsCatalog{}, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	served, err := decodeReplayDocument(out)
-=======
-	served, err := enrichedDocument(context.Background(), root, id, weaponsCatalog{}, raw)
->>>>>>> 4a2f260e
+	served, err := enrichedDocument(context.Background(), root, id, weaponsCatalog{}, raw, "")
 	if err != nil {
 		t.Fatal(err)
 	}

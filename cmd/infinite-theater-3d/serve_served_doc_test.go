@@ -46,7 +46,7 @@ func TestServedDocKeyedByItsOwnBytes(t *testing.T) {
 	if err = root.WriteFile(variantPath(root, "abc", "replay.json.gz"), old); err != nil {
 		t.Fatal(err)
 	}
-	first := replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, old)
+	first := replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, old, "")
 	newer := testWeaponDoc()
 	newer.MatchID = "abc-rewritten"
 	fresh, err := encodeReplayDocument(newer)
@@ -56,7 +56,7 @@ func TestServedDocKeyedByItsOwnBytes(t *testing.T) {
 	if err = root.WriteFile(variantPath(root, "abc", "replay.json.gz"), fresh); err != nil {
 		t.Fatal(err)
 	}
-	second := replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, fresh)
+	second := replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, fresh, "")
 	if bytes.Equal(first, second) {
 		t.Fatal("the rewritten document was served from the old one's cache entry")
 	}
@@ -64,7 +64,7 @@ func TestServedDocKeyedByItsOwnBytes(t *testing.T) {
 		t.Fatal("the served document is not made from the rewritten bytes")
 	}
 	// The old bytes again (a caller that loaded before the rewrite) are enriched from themselves.
-	if !bytes.Equal(replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, old), first) {
+	if !bytes.Equal(replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, old, ""), first) {
 		t.Fatal("old bytes did not give the old served document")
 	}
 }
