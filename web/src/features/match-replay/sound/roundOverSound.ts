@@ -51,6 +51,9 @@ export const ROUND_OVER_SOUND_STEMS: Readonly<Record<ReplayLocale, string>> = {
   en: 'round_over_en',
 }
 
+/** The call key of a round end said to nobody in particular. */
+export const ROUND_OVER_CALL = 'round_over'
+
 /**
  * roundOverTimes — the replay moment of each round transition, in ms.
  *
@@ -59,5 +62,5 @@ export const ROUND_OVER_SOUND_STEMS: Readonly<Record<ReplayLocale, string>> = {
  * The last round has no transition: its end is the match end, which the end-of-match voice says.
  */
 export function roundOverTimes(doc: ReplayDocumentReady): number[] {
-  return roundTransitions(scoreTimelineOf(doc)).map((tr) => frameToMs(tr.frame, doc))
+  return roundTransitions(scoreTimelineOf(doc), doc.roundClock).map((tr) => frameToMs(tr.frame, doc))
 }

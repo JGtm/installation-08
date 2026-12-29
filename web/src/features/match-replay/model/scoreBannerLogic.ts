@@ -172,7 +172,7 @@ export function readScoreBanner(
     ally: { teamId: allyId, score: allyScore, fill: hold ? hillHoldFill(timeline, allyId, frame) : fillOf(allyScore, target) },
     enemy: { teamId: enemyId, score: enemyScore, fill: hold ? hillHoldFill(timeline, enemyId, frame) : fillOf(enemyScore, target) },
     round: roundOf(cur),
-    dots: roundDots(timeline, allyId, enemyId, frame),
+    dots: roundDots(timeline, allyId, enemyId, frame, roundClock),
   }
 }
 

@@ -11,9 +11,10 @@ package main
 // coverage.originResolved === false with no originMs). `orderedRounds` gathers, per round number
 // of every team's `rounds[]`, the first and last point frame (rounds with no points do not exist);
 // `roundTransitions` gives one break per round after the first, at the previous round's LAST
-// point, with `endedIndex` the 1-based rank of the round that ended. The last round gives none:
-// its end is the match end. No computation beyond that min/max: the round end IS the frame where
-// the film's per-round score series stops (see roundsLogic.ts's header for the measurement).
+// point, or where the main round clock stopped at zero after it and before the next round's first
+// point (a round that ran out of time: `clockRanOutAt`), with `endedIndex` the 1-based rank of the
+// round that ended. The last round gives none: its end is the match end (see roundsLogic.ts's
+// header for the measurements).
 //
 // MATCH END (type `match`): the end screen shows at `playWindow.endFrame` (web
 // `export/exportOverlayPanels.ts`, `useReplayPlayback`'s end bound), from `replayWindow` (web
@@ -37,7 +38,7 @@ import (
 func init() { ledgerKindRank["round"] = 50 }
 
 // ledgerRoundEnd is one round break: the round that ended (1-based, the HUD's `endedIndex`),
-// the film's round number, and the ended round's first and last point frames.
+// the film's round number, and the ended round's first point and end frames.
 type ledgerRoundEnd struct {
 	Index, Round, Start, End int
 }
@@ -48,7 +49,23 @@ func filmClockTrusted(doc *replay.ReplayDocument) bool {
 	return !(doc.Coverage != nil && !doc.Coverage.OriginResolved && doc.OriginMs == nil)
 }
 
-// roundEnds is the web's roundTransitions(scoreTimelineOf(doc)), with each ended round's start.
+// clockRanOutAt is the web's: the last frame in ]from, to[ where the main round clock stopped at
+// zero, or `from` when it did not.
+func clockRanOutAt(clock *replay.RoundClock, from, to int) int {
+	out := from
+	if clock == nil {
+		return out
+	}
+	for _, p := range clock.Points {
+		if p.T > from && p.T < to && p.RemainingS == 0 && p.Rate == 1 {
+			out = p.T
+		}
+	}
+	return out
+}
+
+// roundEnds is the web's roundTransitions(scoreTimelineOf(doc), doc.roundClock), with each ended
+// round's start.
 func roundEnds(doc *replay.ReplayDocument) []ledgerRoundEnd {
 	if !filmClockTrusted(doc) || doc.ScoreTimeline == nil {
 		return nil
@@ -77,7 +94,8 @@ func roundEnds(doc *replay.ReplayDocument) []ledgerRoundEnd {
 	var out []ledgerRoundEnd
 	for i := 1; i < len(nums); i++ {
 		prev := byRound[nums[i-1]]
-		out = append(out, ledgerRoundEnd{Index: i, Round: nums[i-1], Start: prev.start, End: prev.last})
+		end := clockRanOutAt(doc.RoundClock, prev.last, byRound[nums[i]].start)
+		out = append(out, ledgerRoundEnd{Index: i, Round: nums[i-1], Start: prev.start, End: end})
 	}
 	return out
 }

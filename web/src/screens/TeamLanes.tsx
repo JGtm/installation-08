@@ -77,7 +77,7 @@ export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills
   const shownKills = useMemo(() => (hitKeys ? laneKills.filter((k) => hitKeys.has(k.key)) : laneKills), [laneKills, hitKeys])
   const score = useMemo(() => scoreTimelineOf(doc), [doc])
   const lifeStarts = useMemo(() => lifeStartsOf(doc.tracks), [doc.tracks])
-  const roundEnds = useMemo(() => roundTransitions(score).map((t) => t.frame), [score])
+  const roundEnds = useMemo(() => roundTransitions(score, doc.roundClock).map((t) => t.frame), [score, doc.roundClock])
   const deadUntil = useCallback(
     (k: LaneKill) => deathEndMs(k.ms, k.victim ? lifeStarts.get(k.victim.xuid) : undefined, roundEnds, fps, endMs),
     [lifeStarts, roundEnds, fps, endMs],

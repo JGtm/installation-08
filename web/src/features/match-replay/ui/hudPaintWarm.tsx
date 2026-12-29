@@ -106,7 +106,7 @@ const SCORE_SIDES = { left: { team: 'team-ally', teamId: 0, score: 12, part: 0.2
 /** The film's first round end, at its own frame, for the round break overlay; null when the film has none. */
 const firstRoundBreak = (s: HudPaintSources) => {
   if (!s.doc) return null
-  const t = roundTransitions(scoreTimelineOf(s.doc))[0]
+  const t = roundTransitions(scoreTimelineOf(s.doc), s.doc.roundClock)[0]
   return t ? { doc: s.doc, frame: t.frame } : null
 }
 
