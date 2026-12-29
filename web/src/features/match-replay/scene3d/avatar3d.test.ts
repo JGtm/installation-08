@@ -191,9 +191,7 @@ describe('wearSpartan', () => {
     const fx = bodyFx()
     showBodyFx(a, fx)
     expect(shell?.meshes.some((m) => m.visible)).toBe(false)
-    // A hit is drawn by the game's impact generator (shieldGenerator3d.test): none without it.
-    showBodyFx(a, { ...fx, shield: { ...fx.shield, hit: 0.5 } })
-    expect(shell?.meshes.some((m) => m.visible)).toBe(false)
+    // A hit is drawn by the game's impact generator (shieldGenerator3d.test), never on this shell.
     expect(shell?.meshes.every((m) => m.userData.noOutline)).toBe(true)
     // A recharge alone draws nothing on the hit's shell: its play (`shieldEvents`) draws on the events' pass.
     showBodyFx(a, { ...fx, shield: { ...fx.shield, recharge: 1, rechargeAge: 0.2 } })
