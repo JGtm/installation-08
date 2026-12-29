@@ -72,7 +72,7 @@ type tagIndex struct {
 
 // listModules walks the deploy root and lists the .module archives, optionally filtered by
 // a token of the path.
-func listModules(root, only string) []string {
+var listModules = func(root, only string) []string {
 	if root == "" {
 		return nil
 	}

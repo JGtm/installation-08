@@ -411,7 +411,7 @@ func BuildHud(ctx context.Context, gameRoot, dataDir string) (files, named, byte
 	}
 	slog.InfoContext(ctx, "hud icon build", "archives", root, "out", out)
 
-	ix := buildIndex("")
+	ix := buildIndexAt(root, "")
 	slog.InfoContext(ctx, "module index built", "archives", ix.nMods, "entries", ix.nEntry)
 	// The parts of the set, the longest first. None reads what another writes, so they run side by side.
 	parts := []func(context.Context, *tagIndex, string) (files, bytes int, err error){

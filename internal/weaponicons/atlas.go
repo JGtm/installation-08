@@ -20,10 +20,11 @@ import (
 // ships them (the icon builds' white-mass simplification is not applied). One index of the
 // install serves them all: the rank badges once made it again for each of their 31 images.
 func AtlasImages(gameRoot string, id uint32, n int) ([]*image.NRGBA, error) {
-	if moduleRoot(gameRoot) == "" {
+	root := moduleRoot(gameRoot)
+	if root == "" {
 		return nil, fmt.Errorf("game install not found: pass --game or set %s", himap.DeployRootEnv)
 	}
-	ix := buildIndex("")
+	ix := buildIndexAt(root, "")
 	if _, ok := pickRef(ix.byID[id]); !ok {
 		return nil, fmt.Errorf("tag %08x not found in the install", id)
 	}

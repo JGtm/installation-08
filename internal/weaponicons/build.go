@@ -90,7 +90,7 @@ func Build(ctx context.Context, gameRoot, dataDir string) (entries, bytes int, e
 	}
 	slog.InfoContext(ctx, "weapon icon build", "archives", root, "out", out)
 
-	ix := buildIndex("")
+	ix := buildIndexAt(root, "")
 	slog.InfoContext(ctx, "module index built", "archives", ix.nMods, "entries", ix.nEntry)
 
 	icons, err := resolveWeaponIcons(ix)
