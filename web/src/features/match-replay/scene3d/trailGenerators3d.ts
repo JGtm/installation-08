@@ -726,7 +726,11 @@ export class Trails {
   }
 
   dispose() {
-    this.keeper.geometry.dispose(); this.keeper.material.dispose();
+    for (const keeper of [this.keeper, this.litKeeper]) {
+      if (!keeper) continue;
+      warmKeepers.delete(keeper);
+      keeper.geometry.dispose(); keeper.material.dispose();
+    }
     for (const p of this.plays.values()) { p.mesh.removeFromParent(); p.mesh.geometry.dispose(); p.mesh.material.dispose(); }
     this.plays.clear();
   }

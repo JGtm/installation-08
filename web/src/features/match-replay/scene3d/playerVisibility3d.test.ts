@@ -512,6 +512,38 @@ describe('Shots3dLayer: the tracers and flashes of each shooter', () => {
   })
 })
 
+describe("Shots3dLayer: the bolts a shot sends on are their author's", () => {
+  // B, hit by A, passes A's bolt on; A, hit by B, passes B's: each bolt lands on its author's victim.
+  const SOURCE = 0xabcd1234
+  const doc = testReplayDoc(FILM)
+  const damages = [{ t: 100, slot: 4, by: 3, src: SOURCE }, { t: 101, slot: 3, by: 4, src: SOURCE }] as typeof doc.damages
+
+  /** How many bolts are drawn at frame 102. */
+  function bolts(lists: Parameters<typeof playerFilterOf>[0]): number {
+    const game = GameShotEffects.prototype
+    const drawn = vi.spyOn(game, 'drawChainArc').mockImplementation(() => undefined as never)
+    const spies = [
+      drawn,
+      vi.spyOn(game, 'chains').mockReturnValue({ abcd1234: { effect: 'e', range: 50, from: [] } } as never),
+      vi.spyOn(game, 'chainSeconds').mockReturnValue(1),
+    ]
+    const inputs = { show: { shots: true }, shotFx: [], framesPerSecond: 10, shotHoldFrames: 100, locale: 'en', aids: AIDS3D_DEFAULT, inks: { fx: { core: 'core', tint: {} } }, players: playerFilterOf(lists) }
+    const layer = new Shots3dLayer(baseCtx({ ...doc, damages }, new THREE.Group(), inputs, { ground: { floorY: () => 0, hit: () => null } } as unknown as Partial<ActionContext>))
+    // Where the bolt starts: its author's shot, landed beside the victim.
+    vi.spyOn(layer as unknown as { chainStart(): THREE.Vector3 }, 'chainStart').mockReturnValue(new THREE.Vector3())
+    layer.update(102)
+    const n = drawn.mock.calls.length
+    layer.dispose()
+    for (const spy of spies) spy.mockRestore()
+    return n
+  }
+
+  it('draws only the bolts of the authors the lists show', () => {
+    expect(bolts({})).toBe(2)
+    for (const c of CASES) expect(bolts(c.lists), c.name).toBe(Number(c.shows.A) + Number(c.shows.B))
+  })
+})
+
 describe('Deaths3dLayer: the kill markers and the bodies', () => {
   const doc = testReplayDoc(FILM)
   const kill = (killer: string, victim: string, replayMs: number) =>

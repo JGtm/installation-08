@@ -63,13 +63,6 @@ const LOAD_START = { kind: 'loading', phase: 'download', fraction: 0, done: 0, t
 /** Ready does not wait longer than this for the HUD's first paints (`Replay3DView`'s own limit). */
 const HUD_WARM_MAX_MS = 15_000
 
-declare global {
-  interface Window {
-    /** The shown draw thread's page end (`DrawClient`), for the console and the tools. */
-    __it3dDraw?: DrawClient
-  }
-}
-
 /**
  * hudSceneOf: the scene as the HUD calls it. Lights go across; an answer the HUD needs at once is the
  * last one the draw thread gave (the red reticle, a weapon's zoom steps), asked again at each call.

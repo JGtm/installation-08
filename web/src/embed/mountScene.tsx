@@ -29,7 +29,8 @@ import type { TopDownImageRequest } from '@/features/match-replay/scene3d/topDow
 import type { SceneView3d } from '@/features/match-replay/scene3d/topDownLogic'
 import { playerFilterOf } from '@/features/match-replay/scene3d/playerVisibility3d'
 import { startMapPreload, startVariantPreload } from '@/features/match-replay/scene3d/mapDownload3d'
-import { cachedLayerModel, cachedMapModel, layerIdentityOf, mapIdentityOf, sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
+import { mapFileAddress } from '@/features/match-replay/scene3d/mapFileAddress3d'
+import { cachedLayerModel, cachedMapModel, layerIdentityOf, sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { disposeSessionRenderer } from '@/features/match-replay/scene3d/sessionRenderer3d'
 import { releaseSharedResources } from '@/features/match-replay/scene3d/sharedResources3d'
@@ -60,7 +61,7 @@ export interface SceneHost {
    * Absent (the host is still fetching it): the scene draws nothing yet, but starts what does not depend on it
    * once the map is built: the map's download and decoding, and the variant layer's state and download, under the
    * keys the view uses, so that `update({ document })` takes that work over instead of starting it again. Give
-   * `matchId`, `quality` and `mapKey` from the start, since they name that work. A scene mounted with its document
+   * `matchId` and `quality` from the start, since they name that work. A scene mounted with its document
    * behaves as before. No load state is announced before the document arrives; the first one reflects what has
    * already been downloaded.
    */
@@ -73,13 +74,6 @@ export interface SceneHost {
   view: SceneView3d
   /** The texture quality of the map and the variant layer the server serves. */
   quality: MeshQuality
-  /**
-   * What names the map the match is played on (any string the host holds for it; the same map must give the
-   * same string in every match). The session cache keeps the loaded map under this key and `quality`, so the
-   * next match on that map finds it already decoded instead of downloading it again. Absent: the cache keeps
-   * one map per match, as the served path carries the match id. Read at each `update`.
-   */
-  mapKey?: string
   /** A locale code of the host; one the scene does not ship falls back to its default. */
   locale: string
   /**
@@ -194,21 +188,30 @@ function useElementSize(el: HTMLElement): { width: number; height: number } {
  * document arrives, and what it did not take (a cache hit) is cancelled then.
  */
 function usePreloadBeforeDocument(p: {
-  hasDocument: boolean; meshReady: boolean; meshPath: string; mapIdentity: string; variantPath: string | null; layerKey: string | undefined
+  hasDocument: boolean; meshReady: boolean; meshPath: string; variantPath: string | null; layerKey: string | undefined
 }): void {
   const hasDocumentRef = useRef(p.hasDocument)
   hasDocumentRef.current = p.hasDocument
   // The cancel functions of the tasks this scene started, by task: each is a no-op once the view took its task.
   const cancels = useRef(new Map<'map' | 'layer', () => void>())
   useEffect(() => {
-    if (hasDocumentRef.current || !p.meshReady || cachedMapModel(p.mapIdentity)) return
-    const cancel = startMapPreload(p.meshPath, p.mapIdentity)
+    if (hasDocumentRef.current || !p.meshReady) return
+    // The map's own file first: the session may hold it from another match on the same map.
+    const asked = new AbortController()
+    let cancelTask: (() => void) | undefined
+    void mapFileAddress(p.meshPath, asked.signal).then((mapFile) => {
+      if (!asked.signal.aborted && !cachedMapModel(mapFile)) cancelTask = startMapPreload(p.meshPath, mapFile)
+    })
+    const cancel = () => {
+      asked.abort()
+      cancelTask?.()
+    }
     cancels.current.set('map', cancel)
     return () => {
       cancel()
       cancels.current.delete('map')
     }
-  }, [p.meshReady, p.meshPath, p.mapIdentity])
+  }, [p.meshReady, p.meshPath])
   // Apart from the map's: the layer's path arrives after the map's start and must not restart it.
   useEffect(() => {
     if (hasDocumentRef.current || !p.variantPath || cachedLayerModel(p.layerKey ? layerIdentityOf(p.layerKey) : p.variantPath)) return
@@ -252,10 +255,9 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
   }, [buildKey])
 
   const meshPath = meshUrl(host.matchId, host.quality)
-  const mapCacheKey = host.mapKey ? mapIdentityOf(host.mapKey, host.quality) : undefined
   const variantPath = variant.path
   const layerKey = variant.identity
-  usePreloadBeforeDocument({ hasDocument: host.document !== undefined, meshReady, meshPath, mapIdentity: mapCacheKey ?? meshPath, variantPath, layerKey })
+  usePreloadBeforeDocument({ hasDocument: host.document !== undefined, meshReady, meshPath, variantPath, layerKey })
 
   if (!meshReady || !host.document) return null
   // The scene's own boundary, once per served document (memoized on its identity, across mounts too).
@@ -263,7 +265,6 @@ function Scene({ el, host }: { el: HTMLElement; host: SceneHost }) {
   return (
     <Replay3DView
       meshPath={meshPath}
-      mapCacheKey={mapCacheKey}
       variantPath={variantPath}
       layerKey={layerKey}
       variantPending={variant.pending}

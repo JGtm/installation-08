@@ -301,6 +301,24 @@ function after<T = void>(ms: number, value?: T): Promise<T> {
   return new Promise<T>((resolve) => { setTimeout(() => resolve(value as T), ms) })
 }
 
+/**
+ * texelReparse decodes a map image again with `loader`. Made here, not in a method: the cached map's textures
+ * keep it from one match to the next (`texelRelease3d`), and a method's closure would keep its scene with it.
+ */
+function texelReparse(loader: KTX2Loader): (bytes: ArrayBuffer) => ReturnType<typeof parseKtx2Bytes> {
+  return (bytes) => parseKtx2Bytes(loader, bytes)
+}
+
+/** What `installMapCensus` puts on `window` over a scene. */
+const MAP_CENSUS_HOOKS = ['__it3dCellCensus', '__it3dBackCensus', '__it3dCensusHide']
+
+/** windowHooks: the values `names` have on `window` now. */
+function windowHooks(names: readonly string[]): [string, unknown][] {
+  if (typeof window === 'undefined') return []
+  const w = window as unknown as Record<string, unknown>
+  return names.map((name) => [name, w[name]])
+}
+
 /** What a disposed scene's methods answer: nothing (falsy for a boolean answer such as `beginLayer`;
  *  its callers only `await` the async ones, never chain `.then` on them). */
 const DISPOSED_ANSWER = undefined
@@ -510,14 +528,14 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (painter) {
         const painted = timed('label-tiles', () => this.prepareLabels(painter))
         void this.weaponModels?.gate?.track(painted)
-        await Promise.race([painted, new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+        await Promise.race([painted, after(EFFECT_POOLS_WAIT_MS)])
       }
-      const samples = painter ? [] : await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
+      const samples = painter ? [] : await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), after<HTMLElement[]>(EFFECT_POOLS_WAIT_MS, [])]))
       // Every kind of HUD element the film can add (kill feed rows, medal feed, lane marks...), painted
       // on the same stage (`hudPaintWarm`): a new kind's first raster built its GPU pipelines mid-film.
       const paint = timed('hud-paint-warm', async () => onDrawThread() ? [] : hudPaintSamples(this.hudPaintSources ?? undefined)) // the page's own drawing, not the draw thread's
       void this.weaponModels?.gate?.track(paint)
-      const painted = await Promise.race([paint, new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])
+      const painted = await Promise.race([paint, after<HTMLElement[]>(EFFECT_POOLS_WAIT_MS, [])])
       // The visor wires' light canvas for the view's box (`prepareHudWires`, rastered in slices): made
       // at the first first-person frame, its CPU raster froze it 1.8 s (Live Fire, film 0:21). The HUD
       // root lies over the same box as the renderer's host. The weapon corner's slot backdrop layers
@@ -534,7 +552,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // The markers' looks are label roots: shown in the real label layer as a label is (`warmLabels`),
       // so their raster is a first show's; their images decoded first (bounded).
       // (On the draw thread the page loads them, as it shows the samples it is sent below.)
-      if (!onDrawThread()) await Promise.race([decodeImages(sampleImageUrls(samples)).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+      if (!onDrawThread()) await Promise.race([decodeImages(sampleImageUrls(samples)).catch(() => undefined), after(EFFECT_POOLS_WAIT_MS)])
       this.releaseHudWarm()
       const unwarmLabels = warmLabels(this.labels, samples)
       if (onDrawThread()) sendWarmLabels()
@@ -572,14 +590,8 @@ export class ReplayScene3d implements Replay3DExportSource {
       // inside the 0:08 freeze on Aquarius (wmxaeg9fe45ks-3).
       const shellLoad = this.action?.prepareBodyFx() ?? Promise.resolve(null)
       void this.weaponModels?.gate?.track(shellLoad)
-<<<<<<< HEAD
       setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, after<null>(EFFECT_POOLS_WAIT_MS, null)])))
-||||||| 0a04345d
-      setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
-=======
-      setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
-      await Promise.race([hudCanvases, new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
->>>>>>> 4a2f260e
+      await Promise.race([hudCanvases, after(EFFECT_POOLS_WAIT_MS)])
       try {
         await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compilePaintStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLens: (render) => this.withWarmLens(render), meterWarm: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel), withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {
@@ -750,6 +762,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private slowPrevFilm = 0
   /** Takes this scene's census hooks off `window` (they hold the scene): called at `dispose`. */
   private uninstallSceneCensus: (() => void) | null = null
+  /** The map census's hooks as this scene put them on `window` (they hold the scene and the renderer): taken off at `dispose`. */
+  private mapCensusHooks: [string, unknown][] = []
   /** The draw census published as `window.__it3dDrawCensus` (it holds the renderer): taken off at `dispose`. */
   private drawCensus: ReturnType<typeof installDrawCensus> | null = null
   /** The slow-frame window published on `window.__it3dSlowFrames` (its counters read the ring). */
@@ -976,6 +990,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     installPerfToggles()
     this.uninstallSceneCensus = installSceneCensus(this.scene)
     installMapCensus(this.renderer, this.scene, this.camera)
+    this.mapCensusHooks = windowHooks(MAP_CENSUS_HOOKS)
     this.drawCensus = installDrawCensus(this.renderer, this.post.gpu)
     installReplayScreenHook() // `window.__it3dReplayScreen.run`, the step 6 screen (loaded on first run)
     // The knobs as read at the frame's start (bodyCull: the perf switch).
@@ -1533,7 +1548,7 @@ export class ReplayScene3d implements Replay3DExportSource {
             const model = models.model(f)
             return key && model ? armory.paintObject(key, model) : null
           })),
-          new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS)),
+          after(EFFECT_POOLS_WAIT_MS),
         ])
       }
       if (this.arms === arms && !this.disposed) arms.prepareGadgets(families)
@@ -1676,12 +1691,16 @@ export class ReplayScene3d implements Replay3DExportSource {
   releaseMapTexels(): void {
     const run = () => {
       if (this.disposed || !this.model) return
-      const { images, bytes, kept } = releaseUploadedTexels(this.model.root, this.renderer, (b) => parseKtx2Bytes(this.textureLoader, b))
+      const { images, bytes, kept } = releaseUploadedTexels(this.model.root, this.renderer, texelReparse(this.textureLoader))
       if (images > 0) console.info(`3D replay: ${images} map texture images left the CPU (${Math.round(bytes / 1048576)} MB), ${kept.images} stay for the batches (${Math.round(kept.bytes / 1048576)} MB)`)
     }
     run()
-    setTimeout(run, 30_000)
+    clearTimeout(this.texelTimer)
+    this.texelTimer = setTimeout(run, 30_000)
   }
+
+  /** `releaseMapTexels`' second pass, cleared at `dispose`: pending, it holds this scene. */
+  private texelTimer: ReturnType<typeof setTimeout> | undefined
 
   /**
    * feedArms hands the first-person arms the match's players (with their teams) and the armory, so
@@ -4061,6 +4080,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     frameRecorder.stop()
     frameRecorder.setMetaSource(null) // the source holds this scene: a closed match must not stay reachable through it
     this.releaseHudWarm()
+    clearTimeout(this.texelTimer)
     this.disposeParts() // before the flag: it calls the setters below with null itself
     this.disposed = true
     // A disposed scene object outlives its match: the view's React hooks (state queues, effect
@@ -4083,7 +4103,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (typeof window === 'undefined') return
     const w = window as unknown as Record<string, unknown>
     const own = (name: string, value: unknown) => { if (w[name] === value) delete w[name] }
-    for (const name of ['__it3dPadGlowDebug', '__it3dHeldGadgetDebug']) delete w[name]
+    for (const name of ['__it3dPadGlowDebug', '__it3dHeldGadgetDebug', '__it3dMeterCompare']) delete w[name]
     const view = w.__it3dView as { scene?: unknown } | undefined
     if (view?.scene === this.scene) delete w.__it3dView
     own('__it3dPoseSkips', this.poseSkips)
@@ -4092,6 +4112,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     own('__it3dCasterStats', this.caster?.caster.stats)
     own('__it3dScreenFamily', screenFamilyHook)
     own('__it3dDrawCensus', this.drawCensus)
+    for (const [name, value] of this.mapCensusHooks) own(name, value)
     this.uninstallSceneCensus?.()
   }
 
@@ -4147,26 +4168,15 @@ export class ReplayScene3d implements Replay3DExportSource {
     // this match. Its batches call this scene's lighting each frame (`batchDraws`' facts): released
     // with the scene, or the next match's first render of the cached model fails on the emptied scene.
     if (this.model?.lightCones) this.scene.remove(this.model.lightCones.root)
-<<<<<<< HEAD
+    // The map's own draws in the depth test come back before its batches go.
+    this.mapPieces?.()
+    this.mapPieces = null
     if (this.model) {
       this.model.unbatchDraws()
       this.lighting.releaseLayer(this.model.surfaces)
       this.model.glowAnimation.resetCopies()
       this.scene.remove(this.model.root)
     }
-||||||| 0a04345d
-    // Its batches call this scene's lighting each frame (`batchDraws`' facts): released with the
-    // scene, or the next match's first render of the cached model fails on the emptied scene.
-    this.model?.unbatchDraws()
-    if (this.model) this.scene.remove(this.model.root)
-=======
-    // Its batches call this scene's lighting each frame (`batchDraws`' facts): released with the
-    // scene, or the next match's first render of the cached model fails on the emptied scene.
-    this.mapPieces?.()
-    this.mapPieces = null
-    this.model?.unbatchDraws()
-    if (this.model) this.scene.remove(this.model.root)
->>>>>>> 4a2f260e
     this.model = null // no map: a layer arriving after release is refused (`attachLayer`)
     this.motion?.restore()
     this.motion = null

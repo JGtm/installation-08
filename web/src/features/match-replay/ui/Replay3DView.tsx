@@ -64,7 +64,7 @@ import { waitWeaponModelBuilds } from '../scene3d/weaponModelBuilds3d'
 import { applyMapOverrides } from '../scene3d/mapOverrides3d'
 import { preloadAssets3d } from '../scene3d/preloadAssets3d'
 import { downloadMapModel, mapPreloadKey } from '../scene3d/mapDownload3d'
-import { takePreload } from '../scene3d/preload3d'
+import { preloadedFile, takePreload } from '../scene3d/preload3d'
 import {
   armorLibraryKey, cachedArmorLibrary, cachedMapModel, cachedWeaponCoatLibrary, cachedWeaponModels, evictOtherMaps, mapModelKey,
   sessionAssetCache, storeArmorLibrary, storeMapModel, storeWeaponCoatLibrary, storeWeaponModels,
@@ -153,7 +153,6 @@ export function loadDocumentFor(loaded: ReplayDocumentReady, latest: ReplayDocum
  * between its inner closures), and with it the first match's scene, document and players, for the
  * whole session. These functions name only the served folder and the library.
  */
-<<<<<<< HEAD
 
 /** newWeaponModels: a weapon model library for `base`, stored in the session cache and re-sized there as its models load. */
 function newWeaponModels(base: string, ktx2: Parameters<typeof loadMapModel>[2]): WeaponModels {
@@ -163,55 +162,21 @@ function newWeaponModels(base: string, ktx2: Parameters<typeof loadMapModel>[2])
 }
 
 /** newArmorLibrary: an armor library for `base`, stored and re-sized like `newWeaponModels`. */
-function newArmorLibrary(base: string): ArmorLibrary {
-  const library: ArmorLibrary = new ArmorLibrary(base, undefined, () => storeArmorLibrary(base, library))
+function newArmorLibrary(base: string, ktx2: Parameters<typeof armorLibraryIO>[0]): ArmorLibrary {
+  const library: ArmorLibrary = new ArmorLibrary(base, armorLibraryIO(ktx2), () => storeArmorLibrary(base, library))
   storeArmorLibrary(base, library)
   return library
 }
 
 /** newWeaponCoatLibrary: the weapon-coating library for `base`, stored and re-sized like `newWeaponModels`. */
-function newWeaponCoatLibrary(base: string): ArmorLibrary {
-  const library: ArmorLibrary = new ArmorLibrary(base, undefined, () => storeWeaponCoatLibrary(base, library))
+function newWeaponCoatLibrary(base: string, ktx2: Parameters<typeof armorLibraryIO>[0]): ArmorLibrary {
+  const library: ArmorLibrary = new ArmorLibrary(base, armorLibraryIO(ktx2), () => storeWeaponCoatLibrary(base, library))
   storeWeaponCoatLibrary(base, library)
   return library
-||||||| 0a04345d
-async function downloadMapModel(
-  meshPath: string,
-  onProgress: (loaded: number, total: number) => void,
-  onStep: Parameters<typeof loadMapModel>[1],
-  ktx2: Parameters<typeof loadMapModel>[2],
-  signal: AbortSignal,
-  onDownloaded: () => void,
-): ReturnType<typeof loadMapModel> {
-  const [buffer, bvhCache] = await Promise.all([fetchMesh(meshPath, onProgress, signal), fetchBVHCache(meshPath, signal)])
-  onDownloaded()
-  return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache))
-=======
-async function downloadMapModel(
-  meshPath: string,
-  /** The map file's own address (`mapFileAddress`): the GLB comes from it, the index from the match's. */
-  mapFile: string,
-  onProgress: (loaded: number, total: number) => void,
-  onStep: Parameters<typeof loadMapModel>[1],
-  ktx2: Parameters<typeof loadMapModel>[2],
-  signal: AbortSignal,
-  onDownloaded: () => void,
-): ReturnType<typeof loadMapModel> {
-  const [buffer, bvhCache] = await Promise.all([fetchMesh(mapFile, onProgress, signal), fetchBVHCache(meshPath, signal)])
-  onDownloaded()
-  return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache, mapFile))
->>>>>>> 4a2f260e
 }
 
 export interface Replay3DViewProps {
   meshPath: string
-  /**
-   * What identifies the map in the session cache, apart from where it is downloaded from: the served path is
-   * per match, so a host that knows the map (and its quality) gives an identity shared by every match on it
-   * (`mapIdentityOf`). Absent, the cache keeps the map under `meshPath`, one entry per match. The download,
-   * the ray-index sidecar and the load report always use `meshPath`.
-   */
-  mapCacheKey?: string
   /** The variant's object layer, placed on the map once loaded; null with no layer. */
   variantPath: string | null
   /**
@@ -282,7 +247,7 @@ export interface Replay3DViewProps {
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, mapCacheKey, variantPath, layerKey, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, scoreBar = true, carriers = false, hideHud = false, scoreboardSheet,
+  meshPath, variantPath, layerKey, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, scoreBar = true, carriers = false, hideHud = false, scoreboardSheet,
 }: Replay3DViewProps) {
   // The latest sheet and colors, read when the warm-up starts (the sheet can arrive after the mount).
   const scoreboardRef = useRef({ sheet: scoreboardSheet ?? [], colorOfXuid })
@@ -306,7 +271,6 @@ export const Replay3DView = memo(function Replay3DView({
   // key on `loadDoc`; what follows the film as it grows (the HUD, the film's rate) reads `doc`.
   const [heldLoadDoc, setHeldLoadDoc] = useState(doc)
   const loadDoc = loadDocumentFor(heldLoadDoc, doc)
-  const mapIdentity = mapCacheKey ?? meshPath
   if (loadDoc !== heldLoadDoc) setHeldLoadDoc(loadDoc)
   // One progress per map and loaded document: the loaders report into it, the view shows its snapshot.
   const progress = useMemo(() => new LoadProgress3d(undefined, readLoadTimes(meshPath)), [meshPath, loadDoc])
@@ -444,51 +408,37 @@ export const Replay3DView = memo(function Replay3DView({
     const onStep = (step: 'materials' | 'index', done = 0, total = 0) => {
       if (alive) progress.step(step === 'materials' ? 'decode' : 'index', done, total)
     }
-<<<<<<< HEAD
-    const mapKey = mapModelKey(mapIdentity)
+    /** The cache key this scene holds its map by, once it holds it. */
+    let mapPinned: string | null = null
     // The map is pinned as soon as this scene holds it (cache hit or fresh store), not once it is
     // attached: between the two come the overrides and the compile, and any other entry stored
     // meanwhile (a library growing, the variant layer) evicts what is unpinned when the cache is
     // over its cap, disposing the map about to be shown.
-    let pinned = false
-    const pin = () => {
-      if (!alive || pinned) return
-      sessionAssetCache.acquire(mapKey)
-      pinned = true
+    const pin = (key: string) => {
+      if (!alive || mapPinned) return
+      sessionAssetCache.acquire(key)
+      mapPinned = key
     }
-||||||| 0a04345d
-    const mapKey = mapModelKey(meshPath)
-=======
-    /** The cache key this scene holds its map by, once it holds it. */
-    let mapPinned: string | null = null
->>>>>>> 4a2f260e
     notePageLoad()
     const loadStart = performance.now()
     void (async () => {
       try {
-<<<<<<< HEAD
-        // The previous match's map (released by its cleanup) is disposed now, not kept: see evictOtherMaps.
-        evictOtherMaps(mapIdentity)
-        let model = cachedMapModel(mapIdentity)
-||||||| 0a04345d
-        // The previous match's map (released by its cleanup) is disposed now, not kept: see evictOtherMaps.
-        evictOtherMaps(meshPath)
-        let model = cachedMapModel(meshPath)
-=======
-        // The map is filed under its file's own address, so another match on it finds it too.
-        const mapFile = await mapFileAddress(meshPath, abort.signal)
+        // The map is filed under its file's own address, so another match on it finds it too. A host that
+        // mounted the scene before the document already asked for it and started the load: the address
+        // is then read without waiting, in the same turn as the take below (the host cancels, right
+        // after this effect, what the view did not take).
+        const mapFile = preloadedFile(mapPreloadKey(meshPath)) ?? await mapFileAddress(meshPath, abort.signal)
         if (!alive) return
         // The previous match's map (released by its cleanup) is disposed now, not kept, unless it is
         // this one: see evictOtherMaps.
         evictOtherMaps(mapFile)
         let model = cachedMapModel(mapFile)
->>>>>>> 4a2f260e
         // Packs the freshly built ray index to store server-side, once the map is shown; stays
         // null on a cache hit (the cached model's own index was already good) and when a used
         // sidecar matched (`loadMapModel`'s `bvhUpload` is then null too).
         let packBvhUpload: (() => ArrayBuffer) | null = null
         if (model) {
-          pin()
+          pin(mapModelKey(mapFile))
           // Warm load: the map is already decoded and indexed, from an earlier match on it this
           // session. Nothing to download, decode, or fetch a ray-index sidecar for: the progress
           // jumps straight to done, and nothing new needs to be uploaded.
@@ -502,11 +452,10 @@ export const Replay3DView = memo(function Replay3DView({
         } else {
           // The sidecar is small next to the GLB: fetched alongside it, never after, so a cache
           // hit never adds a round trip to the critical path.
-<<<<<<< HEAD
           // A host that mounted the scene before the document already started this download and
           // decoding (`preload3d`): the view takes that task over, whatever it has reached, instead
           // of starting another. Its progress is replayed into this load's.
-          const preloaded = takePreload<MapModel>(mapPreloadKey(mapIdentity))
+          const preloaded = takePreload<MapModel>(mapPreloadKey(meshPath))
           if (preloaded) {
             const unwatch = preloaded.watch((event, a, b) => {
               if (!alive) return
@@ -521,19 +470,10 @@ export const Replay3DView = memo(function Replay3DView({
               unwatch()
             }
           } else {
-            model = await downloadMapModel(meshPath, onProgress, onStep, scene.textureLoader, abort.signal, () => {
+            model = await downloadMapModel(meshPath, mapFile, onProgress, onStep, scene.textureLoader, abort.signal, () => {
               if (alive) progress.mapDownloaded()
             })
           }
-||||||| 0a04345d
-          model = await downloadMapModel(meshPath, onProgress, onStep, scene.textureLoader, abort.signal, () => {
-            if (alive) progress.mapDownloaded()
-          })
-=======
-          model = await downloadMapModel(meshPath, mapFile, onProgress, onStep, scene.textureLoader, abort.signal, () => {
-            if (alive) progress.mapDownloaded()
-          })
->>>>>>> 4a2f260e
           if (!alive) {
             model.dispose()
             return
@@ -548,39 +488,17 @@ export const Replay3DView = memo(function Replay3DView({
           }
           progress.finish('decode')
           progress.finish('index')
-<<<<<<< HEAD
-          storeMapModel(mapIdentity, model)
-          pin()
-||||||| 0a04345d
-          storeMapModel(meshPath, model)
-=======
           storeMapModel(mapFile, model)
->>>>>>> 4a2f260e
+          pin(mapModelKey(mapFile))
           packBvhUpload = model.bvhUpload
         }
-        // Pinned from here: the waits below must not let the cap evict the map this match is about to draw.
-        mapPinned = mapModelKey(mapFile)
-        sessionAssetCache.acquire(mapPinned)
         // Jordan's texture overrides (`mapOverrides3d`): on every load, cache hit included (the
         // previous load's are put back first), before the compile and the warm-up see the map.
         const overriding = applyMapOverrides(model.root, abort.signal)
         await (gateRef.current?.track(overriding) ?? overriding)
         if (!alive) return
         // The probe captures inside `attach` draw the map for the first time: its programs are
-<<<<<<< HEAD
-        // compiled off the main thread first. The cache holds the model meanwhile (stored above).
-        await timed('map:capture-compile', () => scene.compileForCapture(model.root))
-        if (!alive) return
-        const posedModel = model
-||||||| 0a04345d
-        // compiled off the main thread first. The cache holds the model meanwhile (stored above).
-        await timed('map:capture-compile', () => scene.compileForCapture(model.root))
-        if (!alive) return
-        sessionAssetCache.acquire(mapKey)
-        const posedModel = model
-=======
         // compiled off the main thread first.
->>>>>>> 4a2f260e
         const tracks = buildTracks3d(loadDoc)
         await scene.compileAndAttachMap(model, tracks, (xuid) => cssColor(colorRef.current(xuid), NEUTRAL), reflectionsRef.current, abort.signal)
         if (!alive) return
@@ -592,14 +510,8 @@ export const Replay3DView = memo(function Replay3DView({
           const base = actionRef.current
           const exportAids = scene.exportAidsNow(base.aids)
           return exportAids === null ? base : { ...base, aids: exportAids }
-<<<<<<< HEAD
-        }, meshPath, mapEffectsRef.current)
-        scene.setHudView(() => hudViewRef.current)
-||||||| 0a04345d
-        }, meshPath, mapEffectsRef.current)
-=======
         }, meshPath, mapEffectsRef.current, killEffectsRef.current)
->>>>>>> 4a2f260e
+        scene.setHudView(() => hudViewRef.current)
         sceneRef.current = scene
         setMapScene(scene)
         setFallbackPov(tracks.players[0]?.xuid ?? null)
@@ -633,16 +545,10 @@ export const Replay3DView = memo(function Replay3DView({
       sceneRef.current = null
       setMapScene(null)
       scene.dispose()
-<<<<<<< HEAD
-      if (pinned) sessionAssetCache.release(mapKey)
-      pinned = false
-||||||| 0a04345d
-      sessionAssetCache.release(mapKey)
-=======
       if (mapPinned) sessionAssetCache.release(mapPinned)
->>>>>>> 4a2f260e
+      mapPinned = null
     }
-  }, [meshPath, mapIdentity, loadDoc, progress])
+  }, [meshPath, loadDoc, progress])
   const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress, layerKey)
   const spartansQuery = useReplaySpartans(armor)
   const spartans = spartansQuery.data
@@ -680,19 +586,7 @@ export const Replay3DView = memo(function Replay3DView({
     const key = armorLibraryKey(piecesPath)
     let library = cachedArmorLibrary(piecesPath)
     if (library) mark('cache-hit:armor-library')
-<<<<<<< HEAD
-    else library = newArmorLibrary(piecesPath)
-||||||| 0a04345d
-    else {
-      library = new ArmorLibrary(piecesPath, undefined, () => storeArmorLibrary(piecesPath, library!))
-      storeArmorLibrary(piecesPath, library)
-    }
-=======
-    else {
-      library = new ArmorLibrary(piecesPath, armorLibraryIO(mapScene.textureLoader), () => storeArmorLibrary(piecesPath, library!))
-      storeArmorLibrary(piecesPath, library)
-    }
->>>>>>> 4a2f260e
+    else library = newArmorLibrary(piecesPath, mapScene.textureLoader)
     sessionAssetCache.acquire(key)
     // The weapon-coating library (swatches, coating tables, weapon-piece GLBs): the same session
     // cache as armor-lib/weapon-lib, so a later match whose players share a weapon's coating or
@@ -705,19 +599,7 @@ export const Replay3DView = memo(function Replay3DView({
       weaponKey = weaponCoatLibraryKey(weaponsPath)
       libraryArme = cachedWeaponCoatLibrary(weaponsPath)
       if (libraryArme) mark('cache-hit:weapon-coat-library')
-<<<<<<< HEAD
-      else libraryArme = newWeaponCoatLibrary(weaponsPath)
-||||||| 0a04345d
-      else {
-        libraryArme = new ArmorLibrary(weaponsPath, undefined, () => storeWeaponCoatLibrary(weaponsPath, libraryArme!))
-        storeWeaponCoatLibrary(weaponsPath, libraryArme)
-      }
-=======
-      else {
-        libraryArme = new ArmorLibrary(weaponsPath, armorLibraryIO(mapScene.textureLoader), () => storeWeaponCoatLibrary(weaponsPath, libraryArme!))
-        storeWeaponCoatLibrary(weaponsPath, libraryArme)
-      }
->>>>>>> 4a2f260e
+      else libraryArme = newWeaponCoatLibrary(weaponsPath, mapScene.textureLoader)
       sessionAssetCache.acquire(weaponKey)
     }
     // The library (geometries, textures, coatings) is session-cached and NOT owned by this armory:
@@ -1118,15 +1000,9 @@ export const Replay3DView = memo(function Replay3DView({
       >
         <div ref={hostRef} className="absolute inset-0" onClick={surface.onClick} />
         {/* How much of the HUD each view draws: `hudLevelOf` (first person all, third person no aim, free view score and feed, 2D score). */}
-<<<<<<< HEAD
-        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={hudKills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} followedShown={xuidShown(players, pov)} killFeed={killFeed} scoreBar={scoreBar} />}
-||||||| 0a04345d
-        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} />}
-=======
         {/* `hideHud` hides it with CSS and keeps it mounted: nothing it draws is made again after. */}
         {/* Mounted from the warm-up on (`hudMounted`), under the pre-game page, at the first-person level until ready. */}
-        {hudMounted && active && pov && <div style={{ display: hideHud ? 'none' : 'contents' }}><ReplayHud3d doc={doc} xuid={pov} frameRef={hudFrameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={hudGuard.ref} hud={ready ? hudLevelOf(view, mode) : 'full'} callouts={callouts} warmShield={!ready} /></div>}
->>>>>>> 4a2f260e
+        {hudMounted && active && pov && <div style={{ display: hideHud ? 'none' : 'contents' }}><ReplayHud3d doc={doc} xuid={pov} frameRef={hudFrameRef} locale={locale} kills={hudKills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={hudGuard.ref} hud={ready ? hudLevelOf(view, mode) : 'full'} callouts={callouts} followedShown={xuidShown(players, pov)} killFeed={killFeed} scoreBar={scoreBar} warmShield={!ready} /></div>}
         {surface.probe && (
           <button
             type="button"

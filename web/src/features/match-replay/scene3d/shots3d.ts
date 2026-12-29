@@ -455,6 +455,7 @@ export class Shots3dLayer implements ActionLayer3d {
     const longest = Math.max(...Object.values(chains).map((c) => game.chainSeconds(c.effect)))
     for (let i = firstFrom(list, (x) => x.t, frame - longest * fps); i < list.length && list[i].t <= frame; i++) {
       const arc = list[i]
+      if (!slotShown(this.ctx, arc.by, arc.t)) continue // the author's, as his shots are
       const to = this.bodyMark(arc.victim, frame, arc.t)
       if (!to) continue
       const from = arc.from !== null ? this.bodyMark(arc.from, frame, arc.t) : this.chainStart(arc, fps)
