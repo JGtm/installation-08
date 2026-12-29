@@ -3,12 +3,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 )
 
 func TestOpenedByHand(t *testing.T) {
@@ -79,5 +83,26 @@ func TestGameProblem(t *testing.T) {
 	}
 	if got := gameProblem(deploy); !strings.Contains(got, "still downloading") {
 		t.Errorf("downloading: %q", got)
+	}
+}
+
+// TestNamedDiskFull — a build stopped by a full disk says so in the page's words, whatever the
+// language of Windows, and any other failure keeps its text.
+func TestNamedDiskFull(t *testing.T) {
+	fail := func(err error) error {
+		_, got := namedDiskFull(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
+			return meshjobs.BuildResult{}, err
+		})(context.Background(), "sgh_streets", "", "")
+		return got
+	}
+	if err := fail(&os.PathError{Op: "write", Path: "x", Err: syscall.Errno(112)}); err == nil || !strings.HasPrefix(err.Error(), diskFullText+": ") {
+		t.Errorf("full disk: %v", err)
+	}
+	other := errors.New("variant without objects")
+	if err := fail(other); err != other {
+		t.Errorf("another failure: %v", err)
+	}
+	if err := fail(nil); err != nil {
+		t.Errorf("no failure: %v", err)
 	}
 }

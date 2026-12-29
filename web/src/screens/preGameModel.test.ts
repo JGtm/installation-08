@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   BUILD_SHARE,
+  buildFailureText,
   COUNTDOWN_SKIP_GUARD_MS,
   HIGH_VIDEO_MEMORY_NOTE,
   NO_3D_TEXT,
@@ -194,7 +195,15 @@ describe('buildLineOf', () => {
     const line = buildLineOf({ phase: 'failed', error: 'disk full' }, false)
     expect(line.action).toBe('retry')
     expect(line.actionLabel).toBe('Retry')
-    expect(line.text).toBe('Build failed: disk full')
+    expect(line.text).toBe('Disk full: free some space, then Retry')
+  })
+
+  it('names the failures a player can act on, and passes the rest through', () => {
+    expect(buildFailureText('game install: himap: LEVELUP_HALO_DEPLOY points to "x", unreadable')).toContain('Halo Infinite not found')
+    expect(buildFailureText('open x: himodule: missing mohd magic (0)')).toContain('verify Halo Infinite')
+    expect(buildFailureText('module not installed: sgh_streets')).toContain('verify Halo Infinite')
+    expect(buildFailureText('variant without objects')).toBe('Build failed: variant without objects')
+    expect(buildFailureText(undefined)).toBe('Build failed')
   })
 
   it('offers the build again after a cancelled build', () => {

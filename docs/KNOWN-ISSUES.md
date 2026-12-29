@@ -209,5 +209,11 @@ engineering backlog; this page keeps only the user-visible parts of it.
   replace the uninstaller: run the newest `hindsight-setup.exe` before uninstalling to keep them.
   Every answer is tested on made-up folders (`tools\uninstall-data-test.ps1`); the form itself has
   not been clicked through on a clean machine yet.
+- If the PC loses power in the moment an update inside the app puts the new file in place,
+  `hindsight.exe` can be missing: rename `hindsight.exe~` beside it to `hindsight.exe`, or run the
+  installer again. Matches and settings are not touched.
+- An update keeps the weapon, arm and armor files of the version before it, up to 1.5 GB from
+  0.2.11. The numbered folders and loose files of older versions under `weapons`, `first-person` and
+  `spartan-pieces` in the data folder can be deleted once Getting ready has finished.
 - A `hindsight.exe` downloaded before 0.2.10 keeps running from wherever it was saved; installing
   adds the installed copy beside it (same matches and sign-in). The old file can be deleted.
