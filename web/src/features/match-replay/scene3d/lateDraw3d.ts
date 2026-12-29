@@ -40,7 +40,11 @@ export function makeLateDrawer(t: LateDrawTargets): (objects: readonly THREE.Obj
       if (!root.visible) { shown.push(root); root.visible = true }
       root.traverseAncestors((o) => { if (!o.visible) { shown.push(o); o.visible = true } })
     }
-    scene.traverse((o) => {
+    // Only what is visible can draw, and only what is drawn needs its place: the renderer's own walk of
+    // every matrix in the scene, twice a call, was 4 of the 37 s of an open (Solitude, 40 calls, 2026-12-28).
+    for (const root of objects) root.updateWorldMatrix(true, true)
+    const autoMatrices = scene.matrixWorldAutoUpdate
+    scene.traverseVisible((o) => {
       if (keep.has(o) || !o.visible || (o as THREE.Light).isLight) return
       if ((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine || (o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite) { hidden.push(o); o.visible = false }
     })
@@ -52,6 +56,7 @@ export function makeLateDrawer(t: LateDrawTargets): (objects: readonly THREE.Obj
     const needsUpdate = renderer.shadowMap.needsUpdate
     const culled = objects.map((o) => o.frustumCulled)
     try {
+      scene.matrixWorldAutoUpdate = false
       for (const o of objects) o.frustumCulled = false
       renderer.shadowMap.autoUpdate = false
       renderer.shadowMap.needsUpdate = false
@@ -63,6 +68,7 @@ export function makeLateDrawer(t: LateDrawTargets): (objects: readonly THREE.Obj
       buffer.scissorTest = scissorTest
       t.meter?.()
     } finally {
+      scene.matrixWorldAutoUpdate = autoMatrices
       buffer.scissor.copy(scissor)
       buffer.scissorTest = scissorTest
       renderer.shadowMap.autoUpdate = autoUpdate

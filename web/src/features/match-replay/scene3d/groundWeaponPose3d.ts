@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import * as THREE from 'three'
 
+import { exactBounds } from './exactBounds3d'
+
 /** The grip is raised until the model, lying on its side, touches the ground. */
 export function groundWeaponPose(model: THREE.Object3D, yaw: number): { rotation: THREE.Quaternion; lift: number } {
   const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
@@ -32,7 +34,7 @@ export function standingItemCorrection(model: THREE.Object3D): { rotation: THREE
   copy.position.set(0, 0, 0)
   copy.quaternion.identity()
   copy.updateMatrixWorld(true)
-  const bounds = new THREE.Box3().setFromObject(copy, true)
+  const bounds = exactBounds(copy)
   if (bounds.isEmpty()) return { rotation: new THREE.Quaternion(), center: new THREE.Vector3() }
   const s = [bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z]
   const a = s[0] <= s[1] && s[0] <= s[2] ? 0 : s[1] <= s[2] ? 1 : 2
@@ -61,7 +63,7 @@ export function faceMountOffset(model: THREE.Object3D, rotation: THREE.Quaternio
   copy.position.set(0, 0, 0)
   copy.quaternion.identity()
   copy.updateMatrixWorld(true)
-  const bounds = new THREE.Box3().setFromObject(copy, true)
+  const bounds = exactBounds(copy)
   if (bounds.isEmpty()) return new THREE.Vector3(0, 0, face).applyQuaternion(rotation)
   const center = bounds.getCenter(new THREE.Vector3())
   return new THREE.Vector3(-center.x, -center.y, face - bounds.min.z).applyQuaternion(rotation)
@@ -77,7 +79,7 @@ export function centerOffset(model: THREE.Object3D): THREE.Vector3 {
   copy.position.set(0, 0, 0)
   copy.quaternion.identity()
   copy.updateMatrixWorld(true)
-  const bounds = new THREE.Box3().setFromObject(copy, true)
+  const bounds = exactBounds(copy)
   return bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3()).negate()
 }
 
@@ -87,6 +89,6 @@ function liftToFloor(model: THREE.Object3D, rotation: THREE.Quaternion): number 
   copy.position.set(0, 0, 0)
   copy.quaternion.copy(rotation)
   copy.updateMatrixWorld(true)
-  const bounds = new THREE.Box3().setFromObject(copy, true)
+  const bounds = exactBounds(copy)
   return bounds.isEmpty() ? 0 : -bounds.min.y
 }

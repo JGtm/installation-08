@@ -67,4 +67,28 @@ describe('makeLateDrawer', () => {
     expect(buffer.scissorTest).toBe(false)
     expect(renderer.getRenderTarget()).toBe(null)
   })
+  it('places what it draws, and walks no other matrix of the scene', () => {
+    const { renderer } = fakeRenderer()
+    const scene = new THREE.Scene()
+    const map = new THREE.Group()
+    map.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()))
+    scene.add(map)
+    const holder = new THREE.Group()
+    holder.position.set(3, 0, 0)
+    const late = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+    late.position.set(0, 2, 0)
+    holder.add(late)
+    scene.add(holder)
+    map.position.set(5, 5, 5) // moved since the last frame: the next frame's walk places it, not this draw
+    const walks: boolean[] = []
+    const render = renderer.render.bind(renderer)
+    renderer.render = (s, c) => { walks.push(scene.matrixWorldAutoUpdate); render(s, c) }
+    const camera = new THREE.PerspectiveCamera()
+    const buffer = new THREE.WebGLRenderTarget(4, 4)
+    makeLateDrawer({ renderer, scene, camera, buffer: () => buffer, meter: () => renderer.render(scene, camera) })([late])
+    expect(walks).toEqual([false, false])
+    expect(new THREE.Vector3().setFromMatrixPosition(late.matrixWorld).toArray()).toEqual([3, 2, 0])
+    expect(new THREE.Vector3().setFromMatrixPosition(map.matrixWorld).toArray()).toEqual([0, 0, 0])
+    expect(scene.matrixWorldAutoUpdate).toBe(true)
+  })
 })
