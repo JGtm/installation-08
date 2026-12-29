@@ -80,6 +80,45 @@ func soundsDir(dataDir string) string {
 	return own
 }
 
+// soundsServedDir is the folder the page's sounds come from: soundsDir's once its set is complete,
+// else the newest older set left, as librev.ServedDir does for the weapons. The page leaves out an
+// extraction whose format it no longer reads (reloads and foot steps); the others play.
+func soundsServedDir(dataDir string) string {
+	dir := soundsDir(dataDir)
+	if soundSetComplete(dir) {
+		return dir
+	}
+	root := soundsRoot(dataDir)
+	folders := []string{root}
+	entries, _ := os.ReadDir(root)
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "r") {
+			folders = append(folders, filepath.Join(root, e.Name()))
+		}
+	}
+	best := 0
+	for _, f := range folders {
+		// The versions only go up, so of two sets the newer one's have the greater sum.
+		if sum, ok := olderSoundSet(f); ok && sum > best {
+			best, dir = sum, f
+		}
+	}
+	return dir
+}
+
+// olderSoundSet is the sum of a whole set's versions, false for a folder that lacks a manifest or
+// holds a newer one than this build's.
+func olderSoundSet(dir string) (sum int, ok bool) {
+	for _, m := range soundManifests {
+		n, there := librev.Number(filepath.Join(dir, m.name), "version")
+		if !there || n > m.version {
+			return 0, false
+		}
+		sum += n
+	}
+	return sum, true
+}
+
 func soundSetComplete(dir string) bool {
 	for _, m := range soundManifests {
 		if n, ok := librev.Number(filepath.Join(dir, m.name), "version"); !ok || n != m.version {
@@ -104,7 +143,7 @@ func soundPath(dataDir, name string) (string, bool) {
 			}
 		}
 	}
-	return joinInside(soundsDir(dataDir), name)
+	return joinInside(soundsServedDir(dataDir), name)
 }
 
 // soundFile is a file name the sound route may serve: an .ogg file (the sound

@@ -97,7 +97,7 @@ const keySeparator = "-"
 const idFormat = "%08x"
 
 // libraryFileNames are the only file names the library folder holds beside its
-// shared images (texdepot.IsFile), the ones the library route serves: LevelUp's
+// shared images (texdepot.IsImage), the ones the library route serves: LevelUp's
 // whitelist.
 var libraryFileNames = regexp.MustCompile(`^(index\.json|coatings\.json|piece-[0-9a-f]{8}-[0-9a-f]{8}\.glb|attachment-[0-9a-f]{8}(-[0-9]+)?\.glb|` +
 	`coating-[0-9a-f]{8}\.json|swatch-[0-9a-f]{8}\.png)$`)
@@ -105,7 +105,7 @@ var libraryFileNames = regexp.MustCompile(`^(index\.json|coatings\.json|piece-[0
 // LibraryFile says whether name is one of the library's own file names (index,
 // coating table, piece, attachment, shared image, coating file, swatch).
 func LibraryFile(name string) bool {
-	return libraryFileNames.MatchString(name) || texdepot.IsFile(name)
+	return libraryFileNames.MatchString(name) || texdepot.IsImage(name)
 }
 
 // FileType is the content type served for a library file name.

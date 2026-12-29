@@ -271,6 +271,37 @@ func TestSoundSetReadsOnlyItsOwnRevision(t *testing.T) {
 	}
 }
 
+// TestLastVersionsSoundsAreServed — until this build's own set is whole, the newest older whole set
+// plays, and counts as not extracted; a newer build's set does not.
+func TestLastVersionsSoundsAreServed(t *testing.T) {
+	data := t.TempDir()
+	old, own := soundsRoot(data), soundsBuildDir(data)
+	if soundsServedDir(data) != own {
+		t.Fatalf("nothing extracted: serves %s", soundsServedDir(data))
+	}
+	writeSoundSet(t, old, "old", 1)
+	if soundsServedDir(data) != own {
+		t.Fatal("a newer build's set is served")
+	}
+	writeSoundSet(t, old, "old", -1)
+	if soundsServedDir(data) != old || announcerReady(data) {
+		t.Fatalf("last version's set: serves %s, ready %v", soundsServedDir(data), announcerReady(data))
+	}
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(own, soundManifests[0].name), []byte(`{"version":`+itoa(soundManifests[0].version)+`}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if soundsServedDir(data) != old {
+		t.Fatal("a half extracted set is served over a whole one")
+	}
+	writeSoundSet(t, own, "own", 0)
+	if soundsServedDir(data) != own {
+		t.Fatalf("own set: serves %s", soundsServedDir(data))
+	}
+}
+
 // TestImportedSoundWins — a user's own file is served over the extracted one of the same name.
 func TestImportedSoundWins(t *testing.T) {
 	root := newFakeStore(t)

@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
+	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
@@ -129,5 +131,37 @@ func TestLastVersionsWeaponsAreServedUntilThisOnesAreBuilt(t *testing.T) {
 	write(filepath.Join(own, "spartan.glb"), "new body")
 	if rec := get(t, h, "/api/weapons/spartan.glb", nil); rec.Body.String() != "new body" {
 		t.Fatalf("after its own build: %s", rec.Body.String())
+	}
+}
+
+// TestLastVersionsImagesAreServed — the arms and the armor of release 0.2.11 name their images by 16
+// digits; a model whose image is refused is drawn plain gray.
+func TestLastVersionsImagesAreServed(t *testing.T) {
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandlers(root, nil)
+	for _, c := range []struct{ library, image string }{
+		{firstperson.LibraryName, "texture-0fd2b2563e714d6c.ktx2"},
+		{spartanpieces.LibraryName, "texture-0fd2b2563e714d6c.png"},
+		{spartanpieces.LibraryName, "texture-0fd2b2563e714d6c.jpg"},
+	} {
+		dir := filepath.Join(root.Dir(), c.library)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{"index.json": `{"schema":1}`, c.image: "pixels"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rec := get(t, h, "/api/"+c.library+"/"+c.image, nil)
+		if rec.Code != http.StatusOK || rec.Body.String() != "pixels" {
+			t.Errorf("%s/%s = %d %s", c.library, c.image, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("%s/%s kept for good (%q): its name does not name its bytes", c.library, c.image, got)
+		}
 	}
 }

@@ -106,7 +106,7 @@ type numberRead struct {
 // on every file request, and an index is megabytes of JSON.
 var numbers sync.Map
 
-// Number is the top-level whole number ield of the JSON file at path, false when the file or the
+// Number is the top-level whole number field of the JSON file at path, false when the file or the
 // field is not there.
 func Number(path, field string) (int, bool) {
 	info, err := os.Stat(path)

@@ -124,12 +124,12 @@ func RigFile(glb []byte) string {
 }
 
 // libraryFileNamePattern is the only file names the library folder holds beside its shared images
-// (texdepot.IsFile): the index, the arm catalog, a rig and an arm piece.
+// (texdepot.IsImage): the index, the arm catalog, a rig and an arm piece.
 var libraryFileNamePattern = regexp.MustCompile(`^(index\.json|bras\.json|rig-[0-9a-f]{16}\.glb|piece-[0-9a-f]{8}-[0-9a-f]{8}\.glb)$`)
 
 // IsLibraryFileName says whether `name` is a file the rigs route serves.
 func IsLibraryFileName(name string) bool {
-	return libraryFileNamePattern.MatchString(name) || texdepot.IsFile(name)
+	return libraryFileNamePattern.MatchString(name) || texdepot.IsImage(name)
 }
 
 // Index is the first-person/index.json the view reads: the schema marker, the generator tag,

@@ -131,6 +131,7 @@ func TestIsLibraryFileName(t *testing.T) {
 		"texture-" + strings.Repeat("0", 64) + ".png",
 		"texture-" + strings.Repeat("a", 64) + ".jpg",
 		"texture-" + strings.Repeat("b", 64) + ".ktx2",
+		"texture-0123456789abcdef.ktx2", // release 0.2.11
 	}
 	for _, name := range ok {
 		if !IsLibraryFileName(name) {
@@ -144,7 +145,7 @@ func TestIsLibraryFileName(t *testing.T) {
 		"rig-0123456789abcdefg.glb",                   // 17 hex
 		"rig-0123456789abcdef",                        // no extension
 		"rig_0123456789abcdef.glb",                    // wrong separator
-		"texture-" + strings.Repeat("0", 16) + ".png", // 16 hex: another library's name before 34
+		"texture-" + strings.Repeat("0", 15) + ".png", // 15 hex
 		"texture-" + strings.Repeat("0", 63) + ".png", // 63 hex
 		"texture-" + strings.Repeat("0", 64) + ".gif", // wrong extension
 		"piece-62059329-16a12ddg.glb",

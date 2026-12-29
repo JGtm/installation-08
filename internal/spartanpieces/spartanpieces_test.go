@@ -32,6 +32,7 @@ func TestLibraryFileWhitelist(t *testing.T) {
 		"attachment-1a2b3c4d-2.glb",
 		"texture-" + strings.Repeat("0123456789abcdef", 4) + ".png",
 		"texture-" + strings.Repeat("0123456789abcdef", 4) + ".ktx2",
+		"texture-0123456789abcdef.png", // release 0.2.11
 		"coating-f56ee213.json",
 		"swatch-0b000001.png",
 	}
@@ -47,7 +48,7 @@ func TestLibraryFileWhitelist(t *testing.T) {
 		"piece-0b7e328b-13d24f1f.json", // wrong extension
 		"piece-0b7e328g-13d24f1f.glb",  // not hex
 		"attachment-1a2b3c4d-glb",
-		"texture-0123456789abcdef.png", // 16 hex digits: a library before 6
+		"texture-0123456789abcde.png", // 15 hex digits
 		"texture-" + strings.Repeat("0123456789abcdef", 4) + ".gif", // not an image type of the depot
 		"coating-f56ee21.png",
 		"swatch-f56ee213.jpg", // swatches are png

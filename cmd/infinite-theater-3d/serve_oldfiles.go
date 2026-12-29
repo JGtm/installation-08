@@ -6,7 +6,7 @@ package main
 // A new version builds its own maps, layers, libraries and match documents. Where that fails (Halo
 // is no longer on the PC, the disk is full, the film's pieces are gone) the old file is still there,
 // and it is served: maps and layers here, the weapon, arm and armor libraries by librev.ServedDir,
-// match documents by store.MatchDocPath.
+// the sounds by soundsServedDir, match documents by store.MatchDocPath.
 
 import (
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"

@@ -33,6 +33,14 @@ var fileName = regexp.MustCompile(`^texture-[0-9a-f]{64}\.(png|jpg|ktx2)$`)
 // a reader may keep them for good.
 func IsFile(name string) bool { return fileName.MatchString(name) }
 
+// oldFileName is the name an image had in the libraries up to release 0.2.11: 16 digits of a digest.
+var oldFileName = regexp.MustCompile(`^texture-[0-9a-f]{16}\.(png|jpg|ktx2)$`)
+
+// IsImage says whether name is the name of a library's image: a depot's file, or one of an older
+// library, which is still drawn until this version's own is built. The bytes under an old name may
+// change: the image was encoded again after it was named.
+func IsImage(name string) bool { return IsFile(name) || oldFileName.MatchString(name) }
+
 // Depot is one build's image files in one folder. It is safe for concurrent use, and so are two depots
 // of one folder that store the same image at once.
 type Depot struct {
