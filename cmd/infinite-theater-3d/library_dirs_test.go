@@ -29,7 +29,11 @@ var revisionLibraries = []struct{ module, old string }{
 	{meshjobs.JobSpartanPieces, spartanpieces.LibraryName},
 }
 
-// oldLibrary writes a complete index at schema into the old folder.
+// oldLibraries counts the indexes oldLibrary wrote.
+var oldLibraries int
+
+// oldLibrary writes a complete index at schema into the old folder, each with a write time of its own: the
+// number of an index is kept by its size and time (librev.Number), and two written in a row can share both.
 func oldLibrary(t *testing.T, dataDir, folder, stamp string, schema int) string {
 	t.Helper()
 	dir := filepath.Join(dataDir, folder)
@@ -37,7 +41,13 @@ func oldLibrary(t *testing.T, dataDir, folder, stamp string, schema int) string 
 		t.Fatal(err)
 	}
 	body := `{"ekur_stamp":"` + stamp + `","schema":` + itoa(schema) + `,"reticle_ranges":{},"banners":{},"idle_effects":{},"equipment":{},"equipment_rule":` + itoa(weapons.EquipmentRuleCurrent) + `}`
-	if err := os.WriteFile(filepath.Join(dir, "index.json"), []byte(body), 0o644); err != nil {
+	index := filepath.Join(dir, "index.json")
+	if err := os.WriteFile(index, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldLibraries++
+	at := time.Now().Add(time.Duration(oldLibraries) * time.Millisecond)
+	if err := os.Chtimes(index, at, at); err != nil {
 		t.Fatal(err)
 	}
 	return dir
