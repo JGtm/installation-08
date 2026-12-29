@@ -18,17 +18,24 @@
  * WHICH RISE: the files do not say which switch state the game sets. The rise picked is the one
  * whose length best matches the refill the bar shows (empty to full is 2 s, `SHIELD_RECHARGE_FULL_MS`),
  * so the rise ends with the bar. A design choice, not read from the game.
+ *
+ * WHEN IT BREAKS: once, on the hit that empties the shield. The game raises the alarm in the tick the
+ * shield's value drops to zero (exe 0x141508de4), so a hit on a shield already gone replays nothing.
+ *
+ * The health's own return plays beside these (`healthSound.ts`).
  */
 import { shieldFractionAt, shieldHudAt, shieldHudTrackOf, SHIELD_RECHARGE_FULL_MS, type ShieldHudState, type ShieldHudTrack } from '../model/shieldHud'
 import { buildPlayers, playerStateAt, vitalityPresence } from '../../../lib/replay/rosterLogic'
 import { frameToMs } from '../../../lib/replay/replayLogic'
 import { vitalsOfLife } from '../../../lib/replay/replayFullRate'
+import { HEALTH_SOUND_STEMS, healthRisesOf, type HealthRise } from './healthSound'
 import type { ReplayDocumentReady, ReplayTrackReady } from '../../../lib/replay/replayNormalize'
 
-/** The followed player's shield at a frame: the life it belongs to and that life's bar. */
+/** The followed player's shield at a frame: the life it belongs to, that life's bar and its health's returns. */
 export interface ShieldSoundReading {
   life: ReplayTrackReady
   track: ShieldHudTrack
+  health: readonly HealthRise[]
 }
 
 /**
@@ -42,15 +49,19 @@ export function followedShieldReader(doc: ReplayDocumentReady, xuid: string | nu
   const player = xuid ? buildPlayers(doc, []).find((p) => p.xuid === xuid) : undefined
   const presence = vitalityPresence(doc)
   if (!player || !presence.shield) return null
-  const tracks = new Map<ReplayTrackReady, ShieldHudTrack>()
+  const readings = new Map<ReplayTrackReady, ShieldSoundReading>()
   const frameMs = frameToMs(1, doc)
   return (frame) => {
     const state = playerStateAt(player, frame, presence)
     if (!state.alive || !state.life || !state.shield) return null
     const life = state.life
-    let track = tracks.get(life)
-    if (!track) tracks.set(life, (track = shieldHudTrackOf(vitalsOfLife(life), frameMs, life.points[0]?.t, life.points)))
-    return { life, track }
+    let reading = readings.get(life)
+    if (!reading) {
+      const vitals = vitalsOfLife(life)
+      reading = { life, track: shieldHudTrackOf(vitals, frameMs, life.points[0]?.t, life.points), health: healthRisesOf(vitals, frameMs) }
+      readings.set(life, reading)
+    }
+    return reading
   }
 }
 
@@ -66,10 +77,10 @@ export const SHIELD_SOUND = {
   fullLayer: 'shield_full_layer',
 } as const
 
-/** Every shield stem, for the preload: a sound requested at its transition would sound late. */
+/** Every shield and health stem, for the preload: a sound requested at its transition would sound late. */
 export const SHIELD_SOUND_STEMS: readonly string[] = [
   SHIELD_SOUND.lowLoop, SHIELD_SOUND.brokenLoop, SHIELD_SOUND.break, SHIELD_SOUND.rechargeStart,
-  SHIELD_SOUND.rechargeLayer, ...SHIELD_SOUND.rises, SHIELD_SOUND.full, SHIELD_SOUND.fullLayer,
+  SHIELD_SOUND.rechargeLayer, ...SHIELD_SOUND.rises, SHIELD_SOUND.full, SHIELD_SOUND.fullLayer, ...HEALTH_SOUND_STEMS,
 ]
 
 export type ShieldLoop = 'low' | 'broken'

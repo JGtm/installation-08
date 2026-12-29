@@ -17,11 +17,15 @@
  *    refill length, and a cut cue (rechargeEnd, full, a death) stops the in-flight rise with the
  *    page's own stop action (`SHIELD_RISE_CUT_S` linear fade).
  *
- * THE GAIN IS THE PAGE'S: each source at 1 under the shield bus (`SHIELD_BUS_GAIN`, the page's
- * own level). Like the engines, the shield is a SOUND EFFECT and counts in no voice ceiling.
+ * THE HEALTH'S RETURN (`healthSound.ts`) is placed the same way: its attack and tails at its cues,
+ * its layer over the whole return with the pitch scheduled from the health's own samples.
+ *
+ * THE GAIN IS THE PAGE'S: the shield's sources at 1 and the health's at their own levels, under the
+ * shield bus (`SHIELD_BUS_GAIN`). Like the engines, these are SOUND EFFECTS and count in no voice ceiling.
  */
 import { SHIELD_BUS_GAIN, SHIELD_RISE_CUT_S } from './shieldSoundPlayer'
 import { VOLUME_RAMP_S } from './replayAudio'
+import { HEALTH_SOUND, healthAt, healthCuesBetween, healthCueStems, healthLoopRate, healthSoundGain, type HealthRise } from './healthSound'
 import {
   loopOffsetS,
   pickRechargeRise,
@@ -47,6 +51,10 @@ export interface ShieldSegment {
   stopS?: number
   /** Output fade to zero ending at `stopS`, LINEAR as in the page (its fades are linear ramps). */
   fadeOutS?: number
+  /** The source's own linear level; absent = 1. */
+  level?: number
+  /** The playback rate over time (the health's layer), from `atS` on; absent = 1 throughout. */
+  rates?: readonly { atS: number; rate: number }[]
 }
 
 /** The followed player's shield at the export: the page's reader and the film's frame time. */
@@ -91,19 +99,19 @@ export function planShieldSegments(
       if (!next || next.life !== r.life) break
       j += 1
     }
-    out.push(...spanSegments(r.track, i, j, rel, frameMs, durOf))
+    out.push(...spanSegments(r, i, j, rel, frameMs, durOf))
     i = j
   }
   return out.sort((a, b) => a.atS - b.atS)
 }
 
 /**
- * The segments of one life's span of frames [i, j): the loops of its state intervals, the
- * one-shots of its cues in order, and the in-flight rise cut at the span's end — the page's
+ * The segments of one life's span of frames [i, j): the loops of its state intervals and of its
+ * health's returns, the one-shots of its cues in order, and the in-flight rise cut at the span's end — the page's
  * `stopAll` of a death or of the bound, with its ramp.
  */
 function spanSegments(
-  track: ShieldHudTrack,
+  { track, health }: ShieldSoundReading,
   i: number,
   j: number,
   rel: (ms: number) => number,
@@ -144,6 +152,14 @@ function spanSegments(
     if (cueRise) {
       out.push(cueRise)
       rise = [cueRise]
+    }
+  }
+  for (const r of health) out.push(...healthLoop(r, i, j, rel, frameMs, durOf))
+  for (const cue of healthCuesBetween(health, i, j - 1)) {
+    for (const stem of healthCueStems(cue)) {
+      const s: ShieldSegment = { stem, atS: rel(cue.frame * frameMs), loop: false, level: healthSoundGain(stem) }
+      out.push(s)
+      shots.push(s)
     }
   }
   // THE SPAN'S END cuts what is still in flight with the page's stopAll ramp: a death, the
@@ -206,6 +222,34 @@ function loopInterval(
       offsetS: loopOffsetS((s - want.since) * frameMs, durS),
       stopS: rel(e * frameMs),
       fadeOutS: VOLUME_RAMP_S,
+    },
+  ]
+}
+
+/** The layer of a health's return within [i, j) of frames, its pitch scheduled from the return's samples. */
+function healthLoop(
+  rise: HealthRise,
+  i: number,
+  j: number,
+  rel: (ms: number) => number,
+  frameMs: number,
+  durOf: (stem: string) => number | null,
+): ShieldSegment[] {
+  const s = Math.max(rise.from, i)
+  const e = Math.min(rise.to, j)
+  const durS = durOf(HEALTH_SOUND.loop)
+  if (e <= s || durS === null) return []
+  const at = (frame: number) => ({ atS: rel(frame * frameMs), rate: healthLoopRate(healthAt(rise, frame)) })
+  return [
+    {
+      stem: HEALTH_SOUND.loop,
+      atS: rel(s * frameMs),
+      loop: true,
+      offsetS: loopOffsetS((s - rise.from) * frameMs, durS),
+      stopS: rel(e * frameMs),
+      fadeOutS: VOLUME_RAMP_S,
+      level: healthSoundGain(HEALTH_SOUND.loop),
+      rates: [at(s), ...rise.t.filter((t) => t > s && t < e).map(at)],
     },
   ]
 }
@@ -293,14 +337,19 @@ function placeShieldSegment(
   const shift = (t: number) => shiftedTime(t, originS, ctx.sampleRate)
   const at = Math.max(s.atS, 0)
   const gain = ctx.createGain()
-  gain.gain.setValueAtTime(1, shift(at))
+  const level = s.level ?? 1
+  gain.gain.setValueAtTime(level, shift(at))
   if (s.stopS !== undefined && s.fadeOutS) {
-    gain.gain.setValueAtTime(1, shift(Math.max(s.stopS - s.fadeOutS, at)))
+    gain.gain.setValueAtTime(level, shift(Math.max(s.stopS - s.fadeOutS, at)))
     gain.gain.linearRampToValueAtTime(0, shift(Math.max(s.stopS, at)))
   }
   const src = ctx.createBufferSource()
   src.buffer = buf
   src.loop = s.loop
+  s.rates?.forEach((r, k) => {
+    if (k === 0) src.playbackRate.setValueAtTime(r.rate, shift(at))
+    else src.playbackRate.linearRampToValueAtTime(r.rate, shift(Math.max(r.atS, at)))
+  })
   src.connect(gain)
   gain.connect(bus)
   if (s.offsetS !== undefined && s.offsetS > 0 && buf.duration > 0) src.start(shift(at), s.offsetS % buf.duration)

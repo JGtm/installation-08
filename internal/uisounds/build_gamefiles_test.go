@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+
+	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 )
 
 // TestBuildFromTheInstalledGame extracts the interface sounds of the installed game: every sound
@@ -51,4 +53,36 @@ func TestBuildFromTheInstalledGame(t *testing.T) {
 	within("shield_depleted_loop", 2250, 2350) // 12 beeps
 	within("shield_break", 3200, 3300)
 	within("shield_full", 1000, 1100)
+	within("health_recharge_start", 150, 175)
+	within("health_recharge_loop", 650, 680)
+	within("health_recharge_tail", 860, 885)
+	within("health_recharge_tail_layer", 650, 675)
+}
+
+// TestHealthRechargeLevels reads the levels of the health's recharge from the installed bank: the
+// viewer's constants (web: healthSound.ts, HEALTH_SOUND_DB) are these.
+func TestHealthRechargeLevels(t *testing.T) {
+	root, err := himap.DeployRoot()
+	if err != nil {
+		t.Skipf("no installed game: %v", err)
+	}
+	id := wwise.ID(SpartanBank)
+	banks, err := findBanks(filepath.Join(root, "pc", "globals"), map[uint32]bool{id: true})
+	if err != nil || banks[id] == nil {
+		t.Fatalf("bank %08x: %v", id, err)
+	}
+	want := map[string]float64{"health_recharge_start": -19, "health_recharge_loop": -34, "health_recharge_tail": -17, "health_recharge_tail_layer": -18}
+	for _, s := range Sounds {
+		db, ok := want[s.Stem]
+		if !ok {
+			continue
+		}
+		delete(want, s.Stem)
+		if got := banks[id].EventMediaMix(wwise.ID(s.Event))[s.Media].Path.NodeDB; got != db {
+			t.Errorf("%s: %.2f dB, want %.2f", s.Stem, got, db)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("no sound for %v", want)
+	}
 }

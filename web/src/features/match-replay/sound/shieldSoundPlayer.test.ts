@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { shieldHudTrackOf } from '../model/shieldHud'
+import { HEALTH_SOUND, healthLoopRate, healthRisesOf, healthSoundGain, type HealthRise } from './healthSound'
 import { SHIELD_SOUND, SHIELD_SOUND_STEMS, type ShieldSoundReading } from './shieldSound'
 import { ShieldSoundPlayer, type ShieldBus } from './shieldSoundPlayer'
 
@@ -29,28 +30,32 @@ function fakeBus() {
     buffers.set(stem, buf)
     stemOf.set(buf, stem)
   }
-  const started: { stem: string; offsetS: number; loop: boolean; stopped: boolean }[] = []
-  const param = () => ({ value: 1, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} })
+  const started: { stem: string; offsetS: number; loop: boolean; stopped: boolean; rate: { value: number } }[] = []
+  const levels: number[] = []
+  const param = (onSet?: (v: number) => void) => {
+    const p = { value: 1, setValueAtTime(v: number) { p.value = v; onSet?.(v) }, cancelScheduledValues() {}, linearRampToValueAtTime() {} }
+    return p
+  }
   const ctx = {
     currentTime: 0,
-    createGain: () => ({ gain: param(), connect() {}, disconnect() {} }),
+    createGain: () => ({ gain: param((v) => levels.push(v)), connect() {}, disconnect() {} }),
     createBufferSource: () => {
       const src = {
-        buffer: null as AudioBuffer | null, loop: false, onended: null, connect() {}, disconnect() {},
+        buffer: null as AudioBuffer | null, loop: false, onended: null, playbackRate: param(), connect() {}, disconnect() {},
         rec: null as null | (typeof started)[number],
-        start(_t: number, offsetS: number) { src.rec = { stem: stemOf.get(src.buffer!)!, offsetS, loop: src.loop, stopped: false }; started.push(src.rec) },
+        start(_t: number, offsetS: number) { src.rec = { stem: stemOf.get(src.buffer!)!, offsetS, loop: src.loop, stopped: false, rate: src.playbackRate }; started.push(src.rec) },
         stop() { if (src.rec) src.rec.stopped = true },
       }
       return src
     },
   }
   const bus = { ctx, out: {}, bufferOf: (stem: string) => buffers.get(stem) } as unknown as ShieldBus
-  return { bus, started, live: () => started.filter((s) => !s.stopped).map((s) => s.stem) }
+  return { bus, started, levels, live: () => started.filter((s) => !s.stopped).map((s) => s.stem) }
 }
 
 const life = { id: 'life-1' }
 const track = shieldHudTrackOf(brokenLife(), MS, 0)
-const reading = (l: object = life): ShieldSoundReading => ({ life: l, track } as unknown as ShieldSoundReading)
+const reading = (l: object = life, health: readonly HealthRise[] = []): ShieldSoundReading => ({ life: l, track, health } as unknown as ShieldSoundReading)
 
 /** Plays frames [from, to) one by one, as a 30 fps playback would. */
 function play(p: ShieldSoundPlayer, from: number, to: number, r = reading(), continuous = true) {
@@ -88,6 +93,35 @@ describe('ShieldSoundPlayer', () => {
     p.sync(reading(), 260, 260 * MS, MS, true)
     expect(live()).toEqual([])
     expect(started).toHaveLength(1)
+  })
+
+  it('plays the health coming back: the attack, the layer pitched by the health, then the tails', () => {
+    const { bus, started, levels, live } = fakeBus()
+    const p = new ShieldSoundPlayer(bus)
+    const health = healthRisesOf([{ t: 2, hp: 0.4 }, { t: 40, hp: 0.5 }, { t: 45, hp: 0.75 }, { t: 50, hp: 1 }], MS)
+    const r = reading(life, health)
+    play(p, 30, 43, r)
+    const own = () => started.filter((s) => s.stem.startsWith('health_'))
+    expect(own().map((s) => s.stem)).toEqual([HEALTH_SOUND.start, HEALTH_SOUND.loop])
+    expect(own()[1].loop).toBe(true)
+    expect(own()[1].rate.value).toBeCloseTo(healthLoopRate(0.6), 9)
+    expect(levels).toContain(healthSoundGain(HEALTH_SOUND.loop))
+    play(p, 43, 60, r)
+    expect(own().map((s) => s.stem)).toEqual([HEALTH_SOUND.start, HEALTH_SOUND.loop, HEALTH_SOUND.tail, HEALTH_SOUND.tailLayer])
+    expect(live()).not.toContain(HEALTH_SOUND.loop)
+    // A seek into the return sounds the layer alone, at the health of the moment.
+    p.sync(r, 45, 45 * MS, MS, false)
+    expect(live().filter((s) => s.startsWith('health_'))).toEqual([HEALTH_SOUND.loop])
+    expect(own()[4].rate.value).toBeCloseTo(healthLoopRate(0.75), 9)
+    p.stopAll()
+    expect(live()).toEqual([])
+  })
+
+  it('a hit on a shield already gone replays no break', () => {
+    const { bus, started } = fakeBus()
+    const p = new ShieldSoundPlayer(bus)
+    play(p, 0, 170)
+    expect(started.filter((s) => s.stem === SHIELD_SOUND.break)).toHaveLength(1)
   })
 
   it('stops everything on death (no reading), on another life, and on stopAll; the next step crosses nothing', () => {

@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 
 import { shieldHudTrackOf, type ShieldHudTrack } from '../model/shieldHud'
 import { FakeContext, type FakeSource } from '../test/fakeAudio'
+import { HEALTH_SOUND, healthLoopRate, healthRisesOf, healthSoundGain, type HealthRise } from './healthSound'
 import { VOLUME_RAMP_S } from './replayAudio'
 import { planShieldSegments, shieldSegmentPlacements, shieldTailSeconds } from './shieldMix'
 import { SHIELD_BUS_GAIN, SHIELD_RISE_CUT_S } from './shieldSoundPlayer'
@@ -52,13 +53,17 @@ const DUR: Record<string, number> = {
   [SHIELD_SOUND.rechargeLayer]: 0.3,
   [SHIELD_SOUND.full]: 0.7,
   [SHIELD_SOUND.fullLayer]: 0.7,
+  [HEALTH_SOUND.start]: 0.162,
+  [HEALTH_SOUND.loop]: 0.664,
+  [HEALTH_SOUND.tail]: 0.873,
+  [HEALTH_SOUND.tailLayer]: 0.662,
   ...Object.fromEntries(SHIELD_SOUND.rises.map((s, i) => [s, RISES_MS[i] / 1000])),
 }
 const durOf = (stem: string) => DUR[stem] ?? null
 
 const LIFE = {} as never // a stand-in life: only its identity matters to the planner
-const source = (track: ShieldHudTrack, aliveUntil = Number.POSITIVE_INFINITY) => ({
-  reader: (frame: number): ShieldSoundReading | null => (frame < aliveUntil ? { life: LIFE, track } : null),
+const source = (track: ShieldHudTrack, aliveUntil = Number.POSITIVE_INFINITY, health: readonly HealthRise[] = []) => ({
+  reader: (frame: number): ShieldSoundReading | null => (frame < aliveUntil ? { life: LIFE, track, health } : null),
   frameMs: MS,
 })
 
@@ -166,6 +171,40 @@ describe('planShieldSegments — a death cuts the in-flight rise on the stop ram
   })
 })
 
+describe('planShieldSegments — the health coming back', () => {
+  // Back from 0.4 at 174 to full at 194, one step a frame.
+  const health = healthRisesOf([{ t: 24, hp: 0.4 }, ...Array.from({ length: 21 }, (_, i) => ({ t: 174 + i, hp: 0.4 + 0.03 * (i || 0.5) }))], MS)
+  const at = (frame: number) => (frame * MS) / 1000
+
+  it('places the attack, the layer over the whole return and the tails, at their own levels', () => {
+    const segs = planShieldSegments(source(brokenLife(), undefined, health), { startMs: 0, endMs: 400 * MS }, durOf)
+    expect(find(segs, HEALTH_SOUND.start).atS).toBeCloseTo(at(174), 6)
+    const loop = find(segs, HEALTH_SOUND.loop)
+    expect(loop.loop).toBe(true)
+    expect(loop.atS).toBeCloseTo(at(174), 6)
+    expect(loop.stopS).toBeCloseTo(at(194), 6)
+    expect(loop.level).toBe(healthSoundGain(HEALTH_SOUND.loop))
+    expect(find(segs, HEALTH_SOUND.tail).atS).toBeCloseTo(at(194), 6)
+    expect(find(segs, HEALTH_SOUND.tailLayer).atS).toBeCloseTo(at(194), 6)
+  })
+
+  it('schedules the pitch from the samples, and starts it at the health of a bound inside the return', () => {
+    const segs = planShieldSegments(source(brokenLife(), undefined, health), { startMs: 184 * MS, endMs: 400 * MS }, durOf)
+    const loop = find(segs, HEALTH_SOUND.loop)
+    expect(loop.atS).toBe(0)
+    expect(loop.rates![0]).toEqual({ atS: 0, rate: healthLoopRate(health[0].v[10]) })
+    expect(loop.rates!.map((r) => r.atS)).toEqual([...loop.rates!.map((r) => r.atS)].sort((a, b) => a - b))
+    expect(loop.rates).toHaveLength(10)
+    expect(segs.some((s) => s.stem === HEALTH_SOUND.start)).toBe(false)
+  })
+
+  it('a death during the return stops the layer there and plays no tail', () => {
+    const segs = planShieldSegments(source(brokenLife(), 180, health), { startMs: 0, endMs: 400 * MS }, durOf)
+    expect(find(segs, HEALTH_SOUND.loop).stopS).toBeCloseTo(at(180), 6)
+    expect(segs.some((s) => s.stem === HEALTH_SOUND.tail)).toBe(false)
+  })
+})
+
 describe('shieldSegmentPlacements — the same wiring as the page bus', () => {
   const BUFFERS = new Map<string, AudioBuffer | null>([
     [SHIELD_SOUND.brokenLoop, { duration: 0.5 } as AudioBuffer],
@@ -198,6 +237,15 @@ describe('shieldSegmentPlacements — the same wiring as the page bus', () => {
     expect(ctx.gains[1].gain.calls).toContainEqual(['ramp', 0, 1.2])
     expect(ctx.gains[1].connections).toEqual([ctx.gains[0]])
     expect(placements[1].endS).toBeCloseTo(0.792 + 0.6, 6)
+  })
+
+  it('a source with its own level and rates carries both', () => {
+    const ctx = new FakeContext()
+    const segments = [{ stem: SHIELD_SOUND.brokenLoop, atS: 1, loop: true, stopS: 2, fadeOutS: 0.1, level: 0.02, rates: [{ atS: 1, rate: 1.2 }, { atS: 1.5, rate: 1.6 }] }]
+    for (const p of shieldSegmentPlacements(ctx as unknown as BaseAudioContext, ctx.destination as AudioNode, segments, BUFFERS)) p.place()
+    expect(ctx.gains[1].gain.calls[0]).toEqual(['set', 0.02, 1])
+    expect(ctx.gains[1].gain.calls).toContainEqual(['set', 0.02, 1.9])
+    expect(ctx.sources[0].playbackRate.calls).toEqual([['set', 1.2, 1], ['ramp', 1.6, 1.5]])
   })
 
   it('an absent asset is a silence, and an empty plan places no bus', () => {
