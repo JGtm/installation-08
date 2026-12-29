@@ -26,24 +26,6 @@
       "transitions": [ { "endedIndex": 1, "frame": 200, "start": 50 }, { "endedIndex": 2, "frame": 450, "start": 380 } ]
     },
     {
-      "name": "a round that ran out of time ends at its clock's zero; one won before it, at its last point",
-      "doc": {
-        "frameIntervalMs": 100, "frameCount": 1300, "originMs": 5000,
-        "coverage": { "originResolved": true },
-        "roundClock": { "points": [
-          { "t": 20, "remainingS": 30, "limitS": 30, "rate": 6 }, { "t": 90, "remainingS": 23, "limitS": 30, "rate": 1 }, { "t": 110, "remainingS": 23, "limitS": 30, "rate": 6 },
-          { "t": 335, "remainingS": 0, "limitS": 30, "rate": 6 }, { "t": 340, "remainingS": 0, "limitS": 30, "rate": 1 },
-          { "t": 420, "remainingS": 30, "limitS": 30, "rate": 1 }, { "t": 451, "remainingS": 30, "limitS": 30, "rate": 6 }, { "t": 600, "remainingS": 15, "limitS": 30, "rate": 1 },
-          { "t": 680, "remainingS": 30, "limitS": 30, "rate": 1 }, { "t": 711, "remainingS": 30, "limitS": 30, "rate": 6 }
-        ] },
-        "scoreTimeline": { "teams": [
-          { "teamId": 0, "rounds": [ { "round": 0, "points": [ { "t": 60, "v": 10 }, { "t": 150, "v": 41 } ] }, { "round": 1, "points": [ { "t": 600, "v": 100 } ] }, { "round": 2, "points": [ { "t": 900, "v": 3 } ] } ], "total": [] },
-          { "teamId": 1, "rounds": [ { "round": 0, "points": [ { "t": 200, "v": 66 } ] } ], "total": [] }
-        ] }
-      },
-      "transitions": [ { "endedIndex": 1, "frame": 340, "start": 60 }, { "endedIndex": 2, "frame": 600, "start": 600 } ]
-    },
-    {
       "name": "one round: no break",
       "doc": {
         "frameIntervalMs": 100, "frameCount": 400, "originMs": 5000,
@@ -64,6 +46,24 @@
         ] }
       },
       "transitions": []
+    },
+    {
+      "name": "a round that ran out of time ends at its clock's zero; one won before it, at its last point",
+      "doc": {
+        "frameIntervalMs": 100, "frameCount": 1300, "originMs": 5000,
+        "coverage": { "originResolved": true },
+        "roundClock": { "points": [
+          { "t": 20, "remainingS": 30, "limitS": 30, "rate": 6 }, { "t": 90, "remainingS": 23, "limitS": 30, "rate": 1 }, { "t": 110, "remainingS": 23, "limitS": 30, "rate": 6 },
+          { "t": 335, "remainingS": 0, "limitS": 30, "rate": 6 }, { "t": 340, "remainingS": 0, "limitS": 30, "rate": 1 },
+          { "t": 420, "remainingS": 30, "limitS": 30, "rate": 1 }, { "t": 451, "remainingS": 30, "limitS": 30, "rate": 6 }, { "t": 600, "remainingS": 15, "limitS": 30, "rate": 1 },
+          { "t": 680, "remainingS": 30, "limitS": 30, "rate": 1 }, { "t": 711, "remainingS": 30, "limitS": 30, "rate": 6 }
+        ] },
+        "scoreTimeline": { "teams": [
+          { "teamId": 0, "rounds": [ { "round": 0, "points": [ { "t": 60, "v": 10 }, { "t": 150, "v": 41 } ] }, { "round": 1, "points": [ { "t": 600, "v": 100 } ] }, { "round": 2, "points": [ { "t": 900, "v": 3 } ] } ], "total": [] },
+          { "teamId": 1, "rounds": [ { "round": 0, "points": [ { "t": 200, "v": 66 } ] } ], "total": [] }
+        ] }
+      },
+      "transitions": [ { "endedIndex": 1, "frame": 340, "start": 60 }, { "endedIndex": 2, "frame": 600, "start": 600 } ]
     }
   ]
 }

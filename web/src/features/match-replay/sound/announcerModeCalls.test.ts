@@ -117,7 +117,7 @@ describe('Oddball', () => {
     objectiveObjects: [rest(50), rest(241 + 300), rest(760), rest(800, 30)],
     skullCarries: [carry(MATE, 100, 120), carry(FOE, 130, 150), carry(FOE, 155, 200), carry(ME, 600, 700), carry(MATE, 850, 870)],
     roundClock: clock([20, 300]),
-    scoreTimeline: rounds([[...pts([110, 10])]], [[...pts([140, 5])]]),
+    scoreTimeline: rounds([pts([110, 10], [2_000, 20])], [pts([140, 5])]),
   }
   const ballCallsOf = (over: Partial<ModeCallInput> = {}) => callsOf('mode.oddball', ball, over).filter(([, k]) => String(k).startsWith('ball.'))
 
@@ -139,10 +139,10 @@ describe('Oddball', () => {
   })
 
   it('says a drop at most every 3 s, and none once the round is over', () => {
-    const drops = ballCallsOf().filter(([, k]) => k === 'ball.dropped').map(([ms]) => ms)
-    expect(drops).toEqual([]) // the round's last point is at 140: every later drop is the ball being taken away
-    const played = { ...ball, scoreTimeline: rounds([[...pts([110, 10], [2_000, 20])]], [[...pts([140, 5])]]) }
-    expect(callsOf('mode.oddball', played).filter(([, k]) => k === 'ball.dropped').map(([ms]) => ms)).toEqual([12_000, 15_000, 20_000, 70_000, 87_000])
+    const drops = (doc: DocInput) => callsOf('mode.oddball', doc).filter(([, k]) => k === 'ball.dropped').map(([ms]) => ms)
+    expect(drops(ball)).toEqual([12_000, 15_000, 20_000, 70_000, 87_000])
+    // The round's last point at 140: every later drop is the ball being taken away.
+    expect(drops({ ...ball, scoreTimeline: rounds([pts([110, 10])], [pts([140, 5])]) })).toEqual([12_000])
   })
 
   it('numbers the rounds, then says who faces elimination, and the final round at one each', () => {
@@ -202,10 +202,9 @@ describe('round ends', () => {
 
   it('says Round Over where the voice has no line of its own for it', () => {
     const input = { doc, followed: ME, allyTeam: 0, medals: [] }
-    const over = { round_over: { en: { stem: 'over', durationMs: 500 } } }
-    expect(announcerSoundEvents({ ...input, voice: tableVoice(over) }, 'en').map((e) => e.stem)).toEqual(['over', 'over'])
-    const both = { ...over, 'round.won': { en: { stem: 'won', durationMs: 500 } } }
-    expect(announcerSoundEvents({ ...input, voice: tableVoice(both) }, 'en').map((e) => e.stem)).toEqual(['won', 'over'])
+    expect(announcerSoundEvents(input, 'en').map((e) => e.stem)).toEqual(['round_over_en', 'round_over_en'])
+    const voice = tableVoice({ 'round.won': { en: { stem: 'won', durationMs: 500 } } })
+    expect(announcerSoundEvents({ ...input, voice }, 'en').map((e) => e.stem)).toEqual(['won', 'round_over_en'])
   })
 })
 
