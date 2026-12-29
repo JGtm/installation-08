@@ -12,6 +12,9 @@ import { releaseSceneSession } from '@/embed/index'
 import { installFakeWebgl } from '@/test/fakeWebgl'
 import { collected } from '@/test/sceneHarness'
 
+import type { Prepared } from '../ui/shieldLightPaint'
+import { drawShieldQuadsThree } from '../ui/shieldSurfaceGpu'
+
 import { addPickupOutline } from './itemOutline3d'
 import { StandFigure } from './outlineStand3d'
 import { getSessionRenderer } from './sessionRenderer3d'
@@ -62,5 +65,16 @@ describe('the resources shared between scenes', () => {
     expect(disposeListeners(drawn.sphere)).toBe(0)
     expect(heldSharedResources()).toBe(0)
     expect(await collected(drawn.renderer)).toBe(true)
+  })
+
+  it('release the textures of the shield pictures, whose pixels the page keeps', () => {
+    const L = { w: 2, h: 2, px: new Float32Array(16).fill(1) }
+    const p: Prepared = { q: { bitmap: 'b', m: [1, 0, 0, 1, 0, 0], w: 4, h: 4, flipX: false, flipY: false, tint: [1, 1, 1], opacity: 1 }, L, ia: 1, ib: 0, ic: 0, id: 1, op: 1 }
+    drawShieldQuadsThree(getSessionRenderer(), { x: 0, y: 0, w: 4, h: 4 }, 1, 4, 4, [{ p, clips: [p], xs: 0, xe: 4, ys: 0, ye: 4, cover: true }])
+    const dispose = vi.spyOn(THREE.Texture.prototype, 'dispose')
+    releaseSceneSession()
+    const released = dispose.mock.contexts.filter((t) => ((t as THREE.Texture).image as { data?: unknown } | null)?.data === L.px)
+    dispose.mockRestore()
+    expect(released).toHaveLength(1)
   })
 })

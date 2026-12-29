@@ -202,10 +202,22 @@ function makeExtraMaterial(): THREE.RawShaderMaterial & { uniforms: ExtraUniform
   })) as THREE.RawShaderMaterial & { uniforms: ExtraUniforms }
 }
 
-/** One `Level`'s raw channels as a float texture, cached per `Level.px` (as `shieldLightGpu.levelTexture` caches per context). */
-const levelTextureCache = new WeakMap<Float32Array, THREE.DataTexture>()
+/**
+ * One `Level`'s raw channels as a float texture, cached per `Level.px` (as `shieldLightGpu.levelTexture` caches
+ * per context). The page keeps the pixels past the session: their textures are released with it, by weak
+ * references so that a picture the page drops still takes its texture along.
+ */
+const levelTextures = sharedResource(() => {
+  const made: WeakRef<THREE.DataTexture>[] = []
+  return {
+    byPixels: new WeakMap<Float32Array, THREE.DataTexture>(),
+    made,
+    dispose(): void { for (const ref of made) ref.deref()?.dispose() },
+  }
+})
 function levelTextureThree(L: Level): THREE.DataTexture {
-  let t = levelTextureCache.get(L.px)
+  const cache = levelTextures()
+  let t = cache.byPixels.get(L.px)
   if (!t) {
     t = new THREE.DataTexture(L.px as unknown as Float32Array<ArrayBuffer>, L.w, L.h, THREE.RGBAFormat, THREE.FloatType)
     t.minFilter = THREE.NearestFilter
@@ -215,7 +227,8 @@ function levelTextureThree(L: Level): THREE.DataTexture {
     t.generateMipmaps = false
     t.flipY = false
     t.needsUpdate = true
-    levelTextureCache.set(L.px, t)
+    cache.byPixels.set(L.px, t)
+    cache.made.push(new WeakRef(t))
   }
   return t
 }
