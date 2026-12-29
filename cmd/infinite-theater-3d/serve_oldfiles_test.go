@@ -96,6 +96,71 @@ func TestMapOpensAsItWasWhenItsRebuildFails(t *testing.T) {
 	}
 }
 
+// TestForgeMapOfAnOlderNameOpens — a Forge map's file is named by its own revision too: the one release
+// 0.2.11 named opens, by the address the page asks for, when this build cannot make its own.
+func TestForgeMapOfAnOlderNameOpens(t *testing.T) {
+	root := meshTestStore(t)
+	const id, asset = "aaaa0000-0000-4000-8000-000000000071", "aaaa0000-0000-4000-8000-0000000000f1"
+	meta := store.Match{MatchID: id, MapModule: "fo11_blank", MapAssetID: asset, MapAssetVersion: "v2"}
+	if err := root.SaveMatchMeta(id, meta); err != nil {
+		t.Fatal(err)
+	}
+	built := func(rev, version, body string) {
+		t.Helper()
+		p, err := root.MeshPath(forgeMeshKeyAt(rev, asset, version), meshjobs.QualityStandard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.WriteFile(p, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
+		return meshjobs.BuildResult{}, errors.New("game not found")
+	}, "", func(module string) bool { return jobModuleReady(root, module) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.SetOutdated(func(module string) bool { return jobModuleOutdated(root, module) })
+	jobs.Start()
+	t.Cleanup(func() { jobs.Stop(2 * time.Second) })
+	h := newTestHandlers(root, jobs)
+	at := "/api/matches/" + id + "/mesh"
+	built("fgate2", "v1", "another version of the map")
+	postMesh(t, h, at+"/build", nil)
+	body := ""
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && !strings.Contains(body, `"failed"`); time.Sleep(5 * time.Millisecond) {
+		body = get(t, h, at+"/state", nil).Body.String()
+	}
+	if !strings.Contains(body, `"failed"`) {
+		t.Fatalf("with no build of this version: %s", body)
+	}
+	built("fgate1", "v2", "older")
+	built("fgate2", "v2", "last")
+	if body = get(t, h, at+"/state", nil).Body.String(); !strings.Contains(body, `"ready"`) {
+		t.Fatalf("with the last release's map: %s", body)
+	}
+	var file struct{ Path string }
+	if err := json.Unmarshal(get(t, h, at+"/file", nil).Body.Bytes(), &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{at + ".glb", file.Path} {
+		if rec := get(t, h, route, nil); rec.Code != http.StatusOK || rec.Body.String() != "last" {
+			t.Fatalf("%s = %d %.80s", route, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := put(t, h, at+"/bvh", []byte("rays")); rec.Code != http.StatusOK {
+		t.Fatalf("store the old map's ray index = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := get(t, h, at+"/bvh", nil); rec.Code != http.StatusOK || rec.Body.String() != "rays" {
+		t.Fatalf("the old map's ray index = %d %.80s", rec.Code, rec.Body.String())
+	}
+	built(forgeMeshRevision, "v2", "own")
+	if rec := get(t, h, at+".glb", nil); rec.Body.String() != "own" {
+		t.Fatalf("once this version's map is there: %.80s", rec.Body.String())
+	}
+}
+
 // TestLastVersionsWeaponsAreServedUntilThisOnesAreBuilt — the index and the models come from the old
 // library, which still counts as not built.
 func TestLastVersionsWeaponsAreServedUntilThisOnesAreBuilt(t *testing.T) {

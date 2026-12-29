@@ -40,7 +40,7 @@ func (h serverHandlers) handleMeshFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	key := meshKeyOf(meta)
+	key := servedMeshKey(h.root, meta, quality)
 	st, err := h.statMap(key, quality)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "mesh_not_built", "moduleKey": meshjobs.JobKey(key, quality)})

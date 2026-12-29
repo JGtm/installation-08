@@ -22,3 +22,11 @@ func openableBuild(root *store.Root, s meshjobs.Snapshot) meshjobs.Snapshot {
 	}
 	return meshjobs.Snapshot{State: meshjobs.StateReady, ModuleKey: s.ModuleKey}
 }
+
+// openableMap is openableBuild for a match's world mesh, whose older file can have another name (servedMeshKey).
+func openableMap(root *store.Root, meta store.Match, q meshjobs.Quality, s meshjobs.Snapshot) meshjobs.Snapshot {
+	if s.State == meshjobs.StateFailed && servedMeshKey(root, meta, q) != meshKeyOf(meta) {
+		return meshjobs.Snapshot{State: meshjobs.StateReady, ModuleKey: s.ModuleKey}
+	}
+	return openableBuild(root, s)
+}

@@ -774,7 +774,7 @@ func (h serverHandlers) handleMeshState(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, meshStateJSON(openableBuild(h.root, h.jobs.Snapshot(meshjobs.JobKey(meshKeyOf(meta), quality)))))
+	writeJSON(w, http.StatusOK, meshStateJSON(openableMap(h.root, meta, quality, h.jobs.Snapshot(meshjobs.JobKey(meshKeyOf(meta), quality)))))
 }
 
 // meshQualityFromRequest reads the ?quality= query parameter of a mesh or variant route:
@@ -848,7 +848,7 @@ func (h serverHandlers) handleMesh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := meshjobs.JobKey(meshKeyOf(meta), quality)
-	path, err := h.root.MeshPath(meshKeyOf(meta), quality)
+	path, err := h.root.MeshPath(servedMeshKey(h.root, meta, quality), quality)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "mesh_not_built", "moduleKey": key})
 		return
