@@ -226,6 +226,8 @@ func (x *Host) removeMatchFiles(id string, siblings []string) (int64, error) {
 // matches (the shared cache files and the copies in the match folders). The matches stay
 // registered, so the map builds again when asked. A map that is not there frees 0 and is no
 // error. ErrBuilding when a build of the map or of one of its matches' layers is running.
+// An older build's mesh is the current one of a server of that build sharing the folder: it goes
+// only under its own build lock, and stays while another holds it.
 func (x *Host) RemoveMap(key string) (int64, error) {
 	if !store.ModuleKeyValid(key) {
 		return 0, fmt.Errorf("remove map: invalid map key %q", key)
@@ -234,12 +236,11 @@ func (x *Host) RemoveMap(key string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	var ids []string
-	files := []string{key}
+	var ids, older []string
 	jobs := mapJobKeys(key)
 	for id, meta := range all {
 		if meshKeyOf(meta) == key {
-			files = append(files, olderMeshKeys(meta)...)
+			older = append(older, olderMeshKeys(meta)...)
 			ids = append(ids, id)
 			jobs = append(jobs, variantJobKeys(id)...)
 		}
@@ -247,29 +248,67 @@ func (x *Host) RemoveMap(key string) (int64, error) {
 	var freed int64
 	var removeErr error
 	set := keySet(jobs)
-	if err := x.exclusive(set, set, func() { freed, removeErr = x.removeMapFiles(files, ids) }); err != nil {
+	if err := x.exclusive(set, set, func() { freed, removeErr = x.removeMapFiles(key, ids) }); err != nil {
 		return 0, err
 	}
-	return freed, removeErr
+	n, err := x.removeOlderMeshes(older)
+	return freed + n, errors.Join(removeErr, err)
 }
 
-// removeMapFiles deletes the meshes and ray indexes filed under keys and the layers of matches ids.
-func (x *Host) removeMapFiles(keys, ids []string) (int64, error) {
+// meshFiles are the mesh and the ray index filed under key at quality q.
+func (x *Host) meshFiles(key string, q meshjobs.Quality) ([]string, error) {
+	mesh, err := x.h.root.MeshPath(key, q)
+	if err != nil {
+		return nil, err
+	}
+	bvh, err := x.h.root.BVHPath(key, q)
+	if err != nil {
+		return nil, err
+	}
+	return []string{mesh, bvh}, nil
+}
+
+// removeOlderMeshes deletes the files of older builds' mesh keys, each quality under its build
+// lock; a quality whose lock is held is left.
+func (x *Host) removeOlderMeshes(keys []string) (int64, error) {
+	c := confined{dir: x.h.root.Dir()}
+	var freed int64
+	var errs []error
+	for _, key := range keys {
+		for _, q := range qualities {
+			paths, err := x.meshFiles(key, q)
+			if err != nil {
+				return freed, err
+			}
+			release, ok, err := x.holdKeys(map[string]bool{meshjobs.JobKey(key, q): true})
+			if err != nil {
+				return freed, err
+			}
+			if !ok {
+				continue
+			}
+			for _, p := range paths {
+				n, err := c.file(p)
+				freed += n
+				errs = append(errs, err)
+			}
+			release()
+		}
+	}
+	return freed, errors.Join(errs...)
+}
+
+// removeMapFiles deletes the meshes and ray indexes filed under key and the layers of matches ids.
+func (x *Host) removeMapFiles(key string, ids []string) (int64, error) {
 	root := x.h.root
 	c := confined{dir: root.Dir()}
 	var paths []string
-	for _, key := range keys {
-		for _, q := range qualities {
-			mesh, err := root.MeshPath(key, q)
-			if err != nil {
-				return 0, err
-			}
-			bvh, err := root.BVHPath(key, q)
-			if err != nil {
-				return 0, err
-			}
-			paths = append(paths, mesh, bvh)
+	for _, q := range qualities {
+		files, err := x.meshFiles(key, q)
+		if err != nil {
+			return 0, err
 		}
+		paths = append(paths, files...)
 	}
 	for _, id := range ids {
 		for _, name := range legacyLayerNames() {
