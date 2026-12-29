@@ -307,6 +307,8 @@ type Runner struct {
 	urgent int
 	active string // the module being built, or ""
 	waited bool   // the viewer asked for the active build (EnqueueFirst)
+	// share (LOCAL-CHANGE (infinite-theater-3d)) is jobpriority.Waited; a variable so a test can read it.
+	share  func(bool)
 	failed map[string]string
 	// speculative (LOCAL-CHANGE (infinite-theater-3d)) holds the queued or running modules that
 	// EnqueueSpeculative added and no request has joined: their failure is not recorded.
@@ -344,6 +346,7 @@ func New(build Builder, gameRoot string, ready func(string) bool) (*Runner, erro
 	}
 	return &Runner{
 		build:       build,
+		share:       jobpriority.Waited,
 		gameRoot:    gameRoot,
 		ready:       ready,
 		failed:      make(map[string]string),
@@ -507,7 +510,7 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 
 // shareLocked gives the builds the whole machine while the viewer waits for one, under way or queued
 // behind it. The lock must be held.
-func (r *Runner) shareLocked() { jobpriority.Waited(r.waited || r.urgent > 0) }
+func (r *Runner) shareLocked() { r.share(r.waited || r.urgent > 0) }
 
 // Prioritize records that item (an item key inside module's library — a weapon or rig key the
 // viewer just asked for and could not get because the library has not built it yet) should be
@@ -705,6 +708,7 @@ func (r *Runner) dropQueuedLocked(module string) bool {
 			r.urgent--
 		}
 		r.enqueuedTotal--
+		r.shareLocked()
 		return true
 	}
 	return false
