@@ -17,8 +17,8 @@
  * 10 seconds (the announcer's lines `5minutes` ... `10seconds`), each only when the limit is
  * longer than it.
  *
- * THE LOST LEAD is the game's only lead call (`lostlead`; no "gained the lead" line exists in the
- * announcer's dialogue): it plays when the lead passes from the followed player's team to
+ * THE LOST LEAD is the only lead call played here (`lostlead`; the dialogue also has "Gained the Lead"
+ * and "Tied the Lead", whose use in a match is not checked: docs/TODO.md): it plays when the lead passes from the followed player's team to
  * another, through ties included (`leaderStates`, the repository's one "who leads" reading).
  */
 import { campCountOf, leaderStates, scoreTimelineOf } from '@/lib/replay/scoreTimeline'
