@@ -3,11 +3,16 @@
   "derived": ["damages", "actions"],
   "documentKeys": ["frameIntervalMs"],
   "channels": {
-    "damage": ["t", "slot", "by", "effect", "category"],
+    "damage": ["t", "slot", "by", "effect", "category", "zone", "amt"],
+    "roundClock": ["t", "left", "limit", "state"],
+    "overtimeClock": ["t", "left", "limit", "state"],
+    "grenadeSwaps": ["t", "ms", "slot", "gs"],
+    "controlSpans": ["kind", "slot", "t0", "t1", "ms0", "ms1"],
+    "shots": ["secondBarrel"],
     "gestures": ["t", "ms", "place", "kind"],
     "reloads": ["t", "ms", "place"],
     "vitals": ["t", "ms", "slot", "sh", "hp"],
-    "stances": ["kind", "t0", "ms0", "slot"],
+    "stances": ["kind", "t0", "t1", "ms0", "ms1", "slot"],
     "roster": ["filmIndex", "xuid", "bot", "name"],
     "tracks": ["slot", "xuid", "bot", "startFrame", "endFrame"]
   }

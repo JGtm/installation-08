@@ -15,6 +15,8 @@ function fieldsOf(typeName: string): string[] {
 describe('publishedReads.json', () => {
   const typed: Record<string, string> = {
     damage: 'PublishedDamage',
+    roundClock: 'PublishedClockSample',
+    overtimeClock: 'PublishedClockSample',
     gestures: 'PublishedGesture',
     reloads: 'PublishedReload',
     vitals: 'PublishedVital',

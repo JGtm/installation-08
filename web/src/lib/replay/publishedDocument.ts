@@ -3,13 +3,19 @@
  * publishedDocument.ts — THE PUBLISHED DECODER'S DOCUMENT, READ INTO THE SHAPE THE SCENE KNOWS.
  *
  * The server serves the replay document exactly as the published film decoder
- * (`github.com/JGtm/halo-infinite-film-decoder`) writes it. Four of its layers have another name or
+ * (`github.com/JGtm/halo-infinite-film-decoder`) writes it. Some of its layers have another name or
  * another form than the ones the scene was written against. This module is the ONLY place that knows
  * both: `fetchReplayDocument` runs it on the parsed JSON, and everything after it (`normalizeReplayDocument`,
  * the contract types, the layers) keeps reading the shape it always read.
  *
  *  - `damage[]` -> `damages`. `by` is a plain number there (0 = no responsible life), the damage source is
- *    `effect` (eight hex digits, the damage-effect tag) where the scene read a number `src`.
+ *    `effect` (eight hex digits, the damage-effect tag) where the scene read a number `src`, and the body part
+ *    hit is `zone` (`leftArm`, `pelvis`, ...) where the scene names it `region` (`left_arm`, `gut`, ...).
+ *  - `roundClock[]` is a list of readings `{t, left, limit, state}`, `overtimeClock[]` the same for the
+ *    sudden-death clock; the scene reads one object `roundClock {points, overtime}` of
+ *    `{t, remainingS, limitS, rate}`. `left` is the timer value and `limit` its limit, both in seconds (the scene
+ *    holds whole seconds), `state` is the same 5-bit code as `rate` (1 stopped, 6 counting down, 19 counting up).
+ *    A `roundClock` that is already an object is left as is.
  *  - `gestures[]` (melee, throwStart) and `reloads[]` -> `actions`. A published gesture names its author by the
  *    roster's film index (`place`), not by a track slot: the life that player holds at the gesture's frame is
  *    the actor (a gesture without such a life is dropped, as the old list dropped it). The `jump` actions are the
@@ -24,6 +30,8 @@
  *    The slide is published nowhere on those builds (the game does not tell it from the crouch) and none is
  *    estimated; a slide component read on an older film passes through untouched.
  *  - `damage[].by` may name a life that has ended (a posthumous damage); it is read as the slot, as before.
+ *  - `grenadeSwaps[]`, `controlSpans[]` and `shots[].secondBarrel` have the scene's names and pass through;
+ *    the scene falls back where a decoder version does not publish them.
  *  - `projectiles[].attach.pose` is raw 16-bit integers of unproven range: it is not read here (see
  *    `replayNormalizeElements.attachOf`), a stuck projectile sits on its node.
  *  - `offUnitDamage[]` replaces `entityDamages`: the web reads neither.
@@ -39,6 +47,16 @@ export interface PublishedDamage {
   by?: number
   effect?: string
   category?: string
+  zone?: string
+  amt?: [number, number]
+}
+
+/** One `roundClock[]` or `overtimeClock[]` reading. */
+interface PublishedClockSample {
+  t: number
+  left: number
+  limit: number
+  state: number
 }
 
 /** One `gestures[]` element. */
@@ -66,7 +84,9 @@ interface PublishedVital {
 }
 
 /** The document as served: the old names stay optional so a stored artifact still reads. */
-export type PublishedReplayDocument = Omit<ReplayDocument, 'damages' | 'actions'> & {
+export type PublishedReplayDocument = Omit<ReplayDocument, 'damages' | 'actions' | 'roundClock'> & {
+  roundClock?: PublishedClockSample[] | ReplayDocument['roundClock']
+  overtimeClock?: PublishedClockSample[] | null
   damages?: ReplayDocument['damages']
   actions?: ReplayDocument['actions']
   damage?: PublishedDamage[] | null
@@ -85,15 +105,59 @@ export function effectTag(effect: string | undefined): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
+/** The published body zone under the scene's region name. */
+const REGION_OF_ZONE: Record<string, string> = {
+  pelvis: 'gut',
+  chest: 'chest',
+  head: 'head',
+  leftArm: 'left_arm',
+  rightArm: 'right_arm',
+  leftLeg: 'left_leg',
+  rightLeg: 'right_leg',
+}
+
+/** What a hit took off, as the scene names it. The one place to change if the published amounts take another form. */
+function amountsOf(d: PublishedDamage): { amt?: [number, number] } {
+  return d.amt ? { amt: d.amt } : {}
+}
+
+type ClockPoint = NonNullable<NonNullable<ReplayDocument['roundClock']>['points']>[number]
+
+/**
+ * The scene's clock points from the published readings. Rounding to whole seconds can make two readings equal:
+ * only a change is kept. Readings before frame 0 fold into one at frame 0, the value in force when the match opens.
+ */
+function clockPoints(samples: readonly PublishedClockSample[]): ClockPoint[] {
+  const out: ClockPoint[] = []
+  const first = samples.findIndex((s) => s.t >= 0)
+  const early = first < 0 ? samples.length : first
+  const opening = early > 0 && samples[early]?.t !== 0 ? [{ ...samples[early - 1], t: 0 }] : []
+  for (const s of [...opening, ...samples.slice(early)]) {
+    const point = { t: s.t, remainingS: Math.round(s.left), limitS: Math.round(s.limit), rate: s.state }
+    const last = out.at(-1)
+    if (!last || last.remainingS !== point.remainingS || last.limitS !== point.limitS || last.rate !== point.rate) out.push(point)
+  }
+  return out
+}
+
+/** The scene's round clock; none without a main reading, as a film without the timer has none. */
+function roundClockOf(main: readonly PublishedClockSample[], overtime: readonly PublishedClockSample[]): ReplayDocument['roundClock'] {
+  if (main.length === 0) return undefined
+  return { points: clockPoints(main), overtime: clockPoints(overtime) }
+}
+
 function damagesOf(published: readonly PublishedDamage[]): NonNullable<ReplayDocument['damages']> {
   return published.map((d) => {
     const src = effectTag(d.effect)
+    const region = d.zone ? REGION_OF_ZONE[d.zone] : undefined
     return {
       t: d.t,
       slot: d.slot ?? 0,
       ...(d.by ? { by: d.by } : {}),
       ...(src !== undefined ? { src } : {}),
       ...(d.category ? { category: d.category } : {}),
+      ...(region ? { region } : {}),
+      ...amountsOf(d),
     }
   })
 }
@@ -199,12 +263,13 @@ function stancesOf(stances: Stances): Stances {
  */
 export function fromPublishedDocument(raw: PublishedReplayDocument): ReplayDocument {
   const crouchCommand = raw.stances?.some((s) => s.kind === 'crouchCommand') ?? false
-  if (!raw.damage && !raw.gestures && !raw.reloads && !crouchCommand) return raw as ReplayDocument
+  const layers = !!(raw.damage || raw.gestures || raw.reloads || crouchCommand)
+  const clock = Array.isArray(raw.roundClock) ? raw.roundClock : undefined
+  if (!layers && !clock) return raw as ReplayDocument
   return {
     ...raw,
+    ...(clock ? { roundClock: roundClockOf(clock, raw.overtimeClock ?? []) } : {}),
     ...(crouchCommand ? { stances: stancesOf(raw.stances ?? []) } : {}),
-    damages: damagesOf(raw.damage ?? []),
-    actions: actionsOf(raw),
-    tracks: tracksWithVitals(raw),
-  }
+    ...(layers ? { damages: damagesOf(raw.damage ?? []), actions: actionsOf(raw), tracks: tracksWithVitals(raw) } : {}),
+  } as ReplayDocument
 }

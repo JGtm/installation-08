@@ -73,14 +73,23 @@ export function chargeFractionAt(doc: ReplayDocumentReady, slot: number, weaponS
   return chargeMomentAt(doc, slot, weaponSlot, ms, seconds).fraction
 }
 
+const triggerDocs = new WeakMap<ReplayDocumentReady, boolean>()
+
+/** Whether the document records the trigger holds at all: other control spans say nothing of a charge. */
+function hasTriggerSpans(doc: ReplayDocumentReady): boolean {
+  let has = triggerDocs.get(doc)
+  if (has === undefined) triggerDocs.set(doc, (has = (doc.controlSpans ?? []).some((s) => s.kind === 'trigger')))
+  return has
+}
+
 /**
  * chargeMomentAt: how charged the weapon in emplacement `weaponSlot` of life `slot` is at `ms`,
- * `seconds` being its tag's charging time (0 or absent: it does not charge). A document without control
- * spans (an older one) only shows a full charge, from the battery's drain (`heldCharges`).
+ * `seconds` being its tag's charging time (0 or absent: it does not charge). A document without trigger
+ * spans (an older one, or one that publishes the alternate mode only) only shows a full charge, from the battery's drain (`heldCharges`).
  */
 export function chargeMomentAt(doc: ReplayDocumentReady, slot: number, weaponSlot: number, ms: number, seconds: number | undefined): ChargeMoment {
   if (!seconds || seconds <= 0) return NO_CHARGE
-  if (!doc.controlSpans) {
+  if (!hasTriggerSpans(doc)) {
     let gauge = gaugeHoldsOfDoc.get(doc)
     if (!gauge) gaugeHoldsOfDoc.set(doc, (gauge = heldCharges(doc)))
     const held = gaugeChargeAt(gauge, slot, weaponSlot, ms)
