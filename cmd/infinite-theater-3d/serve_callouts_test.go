@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/llampwall/infinite-theater-3d/internal/callouts"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
@@ -28,7 +30,7 @@ func TestServeCallouts(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cached := `{"version":1,"source":"level","zones":[{"en":"Overhang","polygon":[[0,0],[1,0],[1,1]],"zBottom":4.31,"zTop":6.31}]}`
+	cached := `{"version":` + strconv.Itoa(callouts.Version) + `,"source":"level","zones":[{"en":"Overhang","polygon":[[0,0],[1,0],[1,1]],"zBottom":4.31,"zTop":6.31}]}`
 	if err := os.WriteFile(filepath.Join(dir, "sgh_blueprint.json"), []byte(cached), 0o644); err != nil {
 		t.Fatal(err)
 	}

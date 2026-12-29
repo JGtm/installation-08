@@ -110,12 +110,22 @@ export function buildLineOf(
     case 'ready':
       return { text: 'Map built, loading…', action: null, actionLabel: null, fraction: null }
     case 'failed':
-      return { text: `Build failed: ${phase.error ?? 'unknown error'}`, action: 'retry', actionLabel: 'Retry', fraction: null }
+      return { text: buildFailureText(phase.error), action: 'retry', actionLabel: 'Retry', fraction: null }
     case 'cancelled':
       return { text: 'Build cancelled.', action: 'build', actionLabel: 'Build map', fraction: null }
     default:
       return { text: 'Checking build status…', action: null, actionLabel: null, fraction: null }
   }
+}
+
+/** A failed build in words. The server sends the build's raw error (`internal/meshjobs/runner.go`);
+ *  the ones a player can do something about are named, the rest pass through. */
+export function buildFailureText(error: string | undefined): string {
+  if (!error) return 'Build failed'
+  if (/disk full/.test(error)) return 'Disk full: free some space, then Retry'
+  if (/game install/.test(error)) return 'Halo Infinite not found: install it, then Retry'
+  if (/himodule: |module not installed/.test(error)) return 'Game files missing or damaged: verify Halo Infinite, then Retry'
+  return `Build failed: ${error}`
 }
 
 // buildLineBuilding is the `building` arm of buildLineOf: the elapsed count while the server

@@ -345,7 +345,7 @@ func glbModule(key string) bool {
 func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) (*meshjobs.Runner, error) {
 	ready := func(module string) bool { return jobModuleReady(root, module) }
 	dest := meshJobDest(root)
-	r, err := meshjobs.New(crossProcessBuild(root, meshJobBuild(root, weaponKeys, dest)), gameRoot, ready)
+	r, err := meshjobs.New(namedDiskFull(crossProcessBuild(root, meshJobBuild(root, weaponKeys, dest))), gameRoot, ready)
 	if err != nil {
 		return nil, err
 	}
@@ -353,6 +353,18 @@ func meshJobsFor(root *store.Root, gameRoot string, weaponKeys weapons.Catalog) 
 	r.SetOutdated(func(module string) bool { return jobModuleOutdated(root, module) })
 	r.SetOnQueue(noteQueuedBuild(root))
 	return r, nil
+}
+
+// namedDiskFull words a build that stopped on a full disk as one: the error's own text is in the
+// language of the user's Windows, and the page tells the player what to do by this wording.
+func namedDiskFull(build meshjobs.Builder) meshjobs.Builder {
+	return func(ctx context.Context, key, game, out string) (meshjobs.BuildResult, error) {
+		res, err := build(ctx, key, game, out)
+		if store.DiskFull(err) {
+			err = fmt.Errorf("%s: %w", diskFullText, err)
+		}
+		return res, err
+	}
 }
 
 // mapMeshBuild and variantBuild are the map and match-variant builders a job reaches with its

@@ -23,9 +23,9 @@ func lowerChildPriority(cmd *exec.Cmd) {
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW | 0x00004000
 }
 
-// outOfTimeExit is the exit code Windows ends a process with at its job's processor time limit
-// (ERROR_NOT_ENOUGH_QUOTA).
-const outOfTimeExit = int(windows.ERROR_NOT_ENOUGH_QUOTA)
+// outOfTimeExit is the exit code Windows ends a process with at its job's processor time limit:
+// STATUS_QUOTA_EXCEEDED (seen on Windows 11; the documentation names ERROR_NOT_ENOUGH_QUOTA).
+const outOfTimeExit = int(windows.STATUS_QUOTA_EXCEEDED)
 
 // newDecodeJob makes a job whose processes end with this one, however it ends, and are ended once
 // one has used limit of processor time. Processor time and not the clock: a slow or sleeping PC
