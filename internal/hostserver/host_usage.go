@@ -18,6 +18,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/meshbuild"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 )
 
 // Usage is the room the host's data folder takes, in bytes.
@@ -30,6 +31,9 @@ type Usage struct {
 	// Other is everything else under the folder: shared definitions the registrations fetched,
 	// files no registered match or built map owns, temporary files, the lock files.
 	Other int64
+	// EncodeCache is the texture encode cache's share of Other: shared by every map and match,
+	// capped (texcompress.EncodeCacheMaxBytes) and never removed with one of them.
+	EncodeCache int64
 }
 
 // MapUsage is one map's share.
@@ -187,7 +191,13 @@ func (x *Host) Usage() (Usage, error) {
 		case libraryFolders[strings.TrimSuffix(name, staleSuffix)]:
 			err = forEachFile(path, func(_ string, size int64) { u.Libraries += size })
 		default:
-			err = forEachFile(path, func(_ string, size int64) { u.Other += size })
+			cache := texcompress.EncodeCacheDir(root.Dir()) + string(filepath.Separator)
+			err = forEachFile(path, func(file string, size int64) {
+				u.Other += size
+				if strings.HasPrefix(file, cache) {
+					u.EncodeCache += size
+				}
+			})
 		}
 		if err != nil {
 			return Usage{}, err

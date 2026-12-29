@@ -43,7 +43,8 @@ func runBuildMesh(args []string) error {
 		return fmt.Errorf("build-mesh: --map and --out are required")
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	ctx := context.Background()
+	ctx, done := commandEncodeCache(context.Background())
+	defer done()
 	announce := func(step mapmesh.Step) {
 		slog.InfoContext(ctx, "build step", "map", *mapKey, "step", step)
 	}

@@ -15,7 +15,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
@@ -72,14 +71,15 @@ func newWeaponModelBatcher(dataDir string) *weaponModelBatcher {
 	// The builds share the KTX2 encode cache every library job uses (serve_jobs.go): a rig's arm
 	// textures and a weapon's own textures are already there from the libraries, so only the
 	// weapon model's own images encode. The cache is content-addressed: the same bytes come back.
-	encodeCache := func(ctx context.Context) context.Context {
-		return texcompress.WithEncodeCache(ctx, filepath.Join(dataDir, "cache", "ktx2"))
+	encodeCache := func(ctx context.Context) (context.Context, func()) {
+		return texcompress.UseEncodeCache(ctx, dataDir)
 	}
 	return &weaponModelBatcher{
 		inFlight: map[weaponModelKind]map[string]*weaponModelBuild{},
 		build: map[weaponModelKind]weaponModelBuildFunc{
 			weaponModelFirstPerson: func(ctx context.Context, mapKey string, pairs []weapons.WeaponModelPair) ([]string, []error, error) {
-				ctx = encodeCache(ctx)
+				ctx, done := encodeCache(ctx)
+				defer done()
 				in := make([]firstperson.WeaponModelRigPair, len(pairs))
 				for i, p := range pairs {
 					in[i] = firstperson.WeaponModelRigPair{Weapon: p.Weapon, Record: weapons.WeaponModelRecordFor(p.Weapon), Model: p.WeaponModel, Key: p.Key()}
@@ -92,7 +92,8 @@ func newWeaponModelBatcher(dataDir string) *weaponModelBatcher {
 				return files, errs, err
 			},
 			weaponModelThirdPerson: func(ctx context.Context, mapKey string, pairs []weapons.WeaponModelPair) ([]string, []error, error) {
-				ctx = encodeCache(ctx)
+				ctx, done := encodeCache(ctx)
+				defer done()
 				res, err := weapons.BuildWeaponModels(ctx, weapons.WeaponModelOptions{DataDir: dataDir, Map: mapKey}, pairs)
 				files, errs := make([]string, len(res)), make([]error, len(res))
 				for i, r := range res {

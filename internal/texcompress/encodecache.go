@@ -8,12 +8,16 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/basisu"
 )
@@ -59,9 +63,13 @@ type encodeCache struct {
 	hits   atomic.Int64
 	misses atomic.Int64
 
-	// writeLogged keeps a failed entry write to one log line: a cache that cannot be
-	// written must not fail the build, and must not flood the log.
-	writeLogged atomic.Bool
+	// writesOff stops the writes after the first that failed (or on a nearly full disk): a cache
+	// that cannot be written must not fail the build, and must not flood the log.
+	writesOff atomic.Bool
+	room      sync.Once
+
+	// badLogged keeps the unusable entries to one log line.
+	badLogged atomic.Bool
 }
 
 // inflightEncode is one key being encoded: the concurrent requests for it wait on done and
@@ -127,13 +135,38 @@ func (c *encodeCache) entryPath(key string) string {
 	return filepath.Join(c.dir, key[:2], key[2:]+".bin")
 }
 
-// lookup reads the cache entry of key; ok is false when it is absent, short, corrupt or
-// not a KTX2 file (a miss: encodeAll re-encodes and overwrites the entry).
-func (c *encodeCache) lookup(key string) (encodedImage, bool) {
-	b, err := os.ReadFile(c.entryPath(key)) //nolint:gosec // cache path, derived from the key
+// lookup reads the cache entry of key and marks it used; ok is false when it is absent,
+// unreadable, short, corrupt or not a KTX2 file (a miss: encodeAll re-encodes and overwrites
+// the entry). Every miss but an absent entry is logged.
+func (c *encodeCache) lookup(ctx context.Context, key string) (encodedImage, bool) {
+	path := c.entryPath(key)
+	b, err := os.ReadFile(path) //nolint:gosec // cache path, derived from the key
 	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			c.logBad(ctx, path, err)
+		}
 		return encodedImage{}, false
 	}
+	enc, ok := parseEntry(b)
+	if !ok {
+		c.logBad(ctx, path, errors.New("truncated or corrupt"))
+		return encodedImage{}, false
+	}
+	// The time of the last use orders the trim; a folder that refuses it keeps the write time.
+	now := time.Now()
+	if err := os.Chtimes(path, now, now); err != nil {
+		slog.DebugContext(ctx, "ktx2 encode cache: mark used", "file", path, "err", err)
+	}
+	return enc, true
+}
+
+func (c *encodeCache) logBad(ctx context.Context, path string, err error) {
+	if c.badLogged.CompareAndSwap(false, true) {
+		slog.WarnContext(ctx, "ktx2 encode cache: unusable entry, encoding again", "file", path, "err", err)
+	}
+}
+
+func parseEntry(b []byte) (encodedImage, bool) {
 	if len(b) < entryHeaderLen+len(ktx2Magic) || !bytes.Equal(b[:len(entryHeader)], entryHeader) {
 		return encodedImage{}, false
 	}
@@ -154,7 +187,7 @@ func (c *encodeCache) encode(ctx context.Context, src []byte, jb job, preset fun
 		return decodeAndEncode(src, jb, preset)
 	}
 	key := encodeCacheKey(src, jb.class, preset(jb.class))
-	if e, ok := c.lookup(key); ok {
+	if e, ok := c.lookup(ctx, key); ok {
 		c.hits.Add(1)
 		return e, nil
 	}
@@ -168,7 +201,7 @@ func (c *encodeCache) encode(ctx context.Context, src []byte, jb job, preset fun
 	// A concurrent request finished this key's encode while the file lookup ran; its entry is on disk,
 	// so read it back. If that write failed (logged once), the entry is missing and this is a plain
 	// miss: encode it here.
-	if e, ok := c.lookup(key); ok {
+	if e, ok := c.lookup(ctx, key); ok {
 		c.hits.Add(1)
 		return e, nil
 	}
@@ -185,9 +218,20 @@ func (c *encodeCache) encode(ctx context.Context, src []byte, jb job, preset fun
 // entry being rewritten) replaces it. A failure is logged once and dropped: the entry is
 // simply missing, and the build goes on.
 func (c *encodeCache) store(ctx context.Context, key string, enc encodedImage) {
+	if c.writesOff.Load() {
+		return
+	}
 	path := c.entryPath(key)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		c.logWrite(ctx, "ktx2 encode cache: make folder", err)
+		return
+	}
+	c.room.Do(func() {
+		if free, ok := volumeFree(c.dir); ok && free < encodeCacheMinFree {
+			c.logWrite(ctx, "ktx2 encode cache: disk nearly full, not writing", fmt.Errorf("%d bytes free", free))
+		}
+	})
+	if c.writesOff.Load() {
 		return
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), "."+key[:2]+".*.tmp") //nolint:gosec // cache path, derived from the key
@@ -220,9 +264,9 @@ func (c *encodeCache) store(ctx context.Context, key string, enc encodedImage) {
 	}
 }
 
-// logWrite logs a cache write failure once per cache (per build) and never more.
+// logWrite ends the writes of this cache (of this build) and logs why.
 func (c *encodeCache) logWrite(ctx context.Context, what string, err error) {
-	if c.writeLogged.CompareAndSwap(false, true) {
+	if c.writesOff.CompareAndSwap(false, true) {
 		slog.WarnContext(ctx, what, "err", err)
 	}
 }

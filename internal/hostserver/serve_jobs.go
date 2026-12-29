@@ -448,8 +448,10 @@ func meshJobBuild(root *store.Root, weaponKeys weapons.Catalog, dest func(string
 		// libraries), and a map or variant rebuild (a BuildFormat bump, a changed export) gets its
 		// unchanged images back instead of encoding all of them again. Maps were kept off it until
 		// 2026-11-29 to save disk (about the size of their textures once more); Streets' rebuild
-		// then spent 91 s re-encoding 1,839 images when 66 materials had changed.
-		ctx = texcompress.WithEncodeCache(ctx, filepath.Join(root.Dir(), "cache", "ktx2"))
+		// then spent 91 s re-encoding 1,839 images when 66 materials had changed. The folder is capped
+		// (texcompress.EncodeCacheMaxBytes) and trimmed once no build uses it.
+		ctx, done := texcompress.UseEncodeCache(ctx, root.Dir())
+		defer done()
 		if id, ok := variantJobID(module); ok {
 			result, err := variantBuild(ctx, root, id, game, out, quality)
 			if err != nil {

@@ -45,7 +45,8 @@ func runBuildVariant(args []string) error {
 		return fmt.Errorf("build-variant: --map, --mvar and --out are required")
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	ctx := context.Background()
+	ctx, done := commandEncodeCache(context.Background())
+	defer done()
 	opts := meshbuild.BuildVariantOptions{
 		Map: *mapKey, Mvar: *mvar, GameRoot: *gameRoot,
 		ForgeMaterials: *forgeMaterials, ForgeObjects: *forgeObjects, ForgeCategories: *forgeCategories,
