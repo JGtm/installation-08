@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/armor"
@@ -225,16 +226,17 @@ func withReason(e armor.Spartan, reason armor.Reason) armor.Spartan {
 
 // weaponCoatMissLogged records the reason a core's coating was left out, so the same
 // reason is logged at most once per serve (a roster of 24 unknown names is one line, not
-// twenty-four).
-var weaponCoatMissLogged = map[string]bool{}
+// twenty-four). A match open asks for its Spartans and its weapon models side by side, so
+// several requests can meet the same reason at once: a plain map here ended the whole app
+// ("concurrent map writes").
+var weaponCoatMissLogged sync.Map
 
 // logWeaponCoatMiss logs one reason a core's weapon model key could not be resolved, once
 // per reason per process.
 func logWeaponCoatMiss(coreID, reason, detail string) {
-	if weaponCoatMissLogged[reason] {
+	if _, logged := weaponCoatMissLogged.LoadOrStore(reason, true); logged {
 		return
 	}
-	weaponCoatMissLogged[reason] = true
 	slog.WarnContext(context.Background(), "weapon coating left out", "reason", reason, "core", coreID, "detail", detail)
 }
 
