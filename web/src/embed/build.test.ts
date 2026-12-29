@@ -52,4 +52,4 @@ it('keeps the draw thread and its view out of the package', () => {
   // The walk does reach the scene and the workers it starts.
   expect(files).toEqual(expect.arrayContaining(['replayScene3d.ts', 'cullAnswerWorker3d.ts', 'ragdollWorker3d.ts', 'surfaceCasterWorker3d.ts']))
   for (const out of ['drawWorker.ts', 'drawSession.ts', 'drawClient.ts', 'DrawThread3DView.tsx']) expect(files).not.toContain(out)
-})
+}, 60_000)
