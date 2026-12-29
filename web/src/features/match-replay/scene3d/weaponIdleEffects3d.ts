@@ -33,7 +33,8 @@ import { chargeHeldAt, heldCharges, type HeldCharge } from '../model/batteryGaug
 import { weaponInHand } from '../model/weaponInHand'
 import { reloadEpisodesBySlot } from './filmActions3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
-import { billHalfOf, effectDebugArmed, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { billHalfOf, effectDebugArmed, effectDebugTarget, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { idleSkipped, idleSystemDebug } from './idleEffectDebug3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { heldWeaponAt, HeldWeapons3d, type HeldWeapon3d } from './heldWeapon3d'
 import { flagBannerInk } from './flagBanner3d'
@@ -44,7 +45,7 @@ import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonR
 import { emitterFrame, emitterTurn, haloEulerQuaternion, type EmitterTurn } from './levelEffects3d'
 import { equipFxAt, type EquipFx } from './equip3d'
 import { equipmentUseEffectsOn } from './equipmentFx3d'
-import { EffectFiles, meshAxisRule, ParticlePools } from './particleDraw3d'
+import { EffectFiles, meshAxisRule, ParticlePools, type Pool } from './particleDraw3d'
 import { GeneratorPools, genSeed, type GeneratorEntry } from './particleGenerators3d'
 import { LevelLensFlares3d, particleCastOccluded } from './levelLensFlares3d'
 import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
@@ -54,17 +55,20 @@ import {
   effectScales,
   idleEffectShown,
   magazineFraction,
+  needsMagazine,
   parseIdleEffects,
   reloadingAt,
   simulateSystem,
   systemShown,
   cameraModeShown,
+  type EffectInputs,
   type IdleEffect,
   type IdleEffectTable,
   type IdleFlareEntry,
   type LiveParticle,
   type MagazineEvent,
   type ReloadSpan,
+  type WeaponFxState,
 } from './weaponIdleEffects3dModel'
 import { xuidShownIn } from './playerVisibility3d'
 import { weaponModelKey } from './weaponModels3d'
@@ -168,6 +172,12 @@ interface SlotTimeline {
 
 const ANCHOR = new THREE.Matrix4()
 const ROOT_INV = new THREE.Matrix4()
+/**
+ * SIM_INPUTS: the scales one system simulates at, reused per marker instance. `simulateSystem`
+ * reads its inputs within the call (the particles are the numbers it computes then), so one object
+ * serves every play: the per-marker spread it replaces allocated one a play a frame.
+ */
+const SIM_INPUTS: EffectInputs = { scaleA: 0, scaleB: 0, cameraDistance: 0 }
 const MARKER = new THREE.Matrix4()
 const MARKER_Q = new THREE.Quaternion()
 const AT = new THREE.Vector3()
@@ -286,6 +296,13 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   private slotSeed: Map<number, number> | null = null
   private readonly fetchJson?: FetchJson
   private readonly debugRows: IdleEffectDebugRow[] = []
+  /**
+   * observed: the debug hook (`window.__it3dIdleEffects`) has been read at least once. The rows
+   * are this frame's only (cleared at each `update`), so a reader sees them from the frame after
+   * their first read; until anyone reads, the per-play row objects are never made (a CDP tool,
+   * not normal play, reads the hook).
+   */
+  private observed = false
   /** The effect instrument's rows of this frame (`__it3dEffectDebug`, recorded only once it is armed), with each system's billboard half sides and anchor scale. */
   private readonly fadeRows: EffectDebugSystem[] = []
   private readonly unregisterFadeRows: () => void
@@ -314,9 +331,9 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     this.pools = new ParticlePools(ctx.root, 'weapon-idle-effect', {
       sun: () => ctx.sunLight?.() ?? null,
       envAt: (p) => ctx.probeAt?.(p) ?? null,
-    }, false, meshAxisRule('idle'))
+    }, false, meshAxisRule('idle'), true)
     if (typeof window !== 'undefined') {
-      Object.defineProperty(window, DEBUG_HOOK, { configurable: true, enumerable: false, get: () => this.debugRows.slice() })
+      Object.defineProperty(window, DEBUG_HOOK, { configurable: true, enumerable: false, get: () => { this.observed = true; return this.debugRows.slice() } })
     }
   }
 
@@ -484,23 +501,33 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       const reloading = !!line && reloadingAt(line.reloads, f, fps, clipS('reload_full'), line.shots)
       const seed = this.slotSeed.get(track.slot) ?? 0
       // The magazine of the weapon in hand: full at spawn, then the film's readings, shots and reloads.
+      // Read lazily, and only when an effect of this weapon reads it (`needsMagazine`):
+      // `magazineFraction` returns 1 without its events when the effect has no magazine size, so for
+      // a weapon whose effects carry none, replaying them was an allocation, a filter and a sort a
+      // frame per holder for nothing.
       const hand = weaponInHand(this.ctx.doc, track.slot, f)
       const atMs = frameToMs(f, this.ctx.doc)
-      const magazine = hand && line ? this.magazineEvents(line, hand.weaponSlot, clipS, atMs, fps) : []
+      let magazine: MagazineEvent[] | null = null
+      const magazineOf = (): readonly MagazineEvent[] => {
+        magazine ??= (needsMagazine(effects) && hand && line) ? this.magazineEvents(line, hand.weaponSlot, clipS, atMs, fps) : []
+        return magazine
+      }
       if (drawn) drawn.model.updateWorldMatrix(true, false)
       // The holder's camo (ctive_camouflage, per instance): his weapon's camo-gated glows go dark.
       const camo = equipFxAt(this.ctx.doc.equipmentEpisodes, track.slot, f, fps, CAMO_SCRATCH).camo
       // A held charge of the weapon in hand (the Plasma Pistol's): its charging effects are on, from
       // the drain's start to the release frame (`chargeHeldAt`; the charge-up before it is not in the film).
       const charging = !!hand && chargeHeldAt(this.chargesOf(), track.slot, hand.weaponSlot, atMs)
-      const scaleIn = { ready, reloading, camo, charging }
+      // The weapon state the effect's functions import, the magazine filled per effect (`effectScales`
+      // reads it within the call, so one object serves every effect of the holder).
+      const fxState: WeaponFxState = { ready, reloading, camo, charging, ammo: 1 }
       // A held flag shows its team's effects, tinted by its cloth's ink (as on the ground, `drawObjectives`).
       const flag = held!.flagTeam
       this.drawEffects({
         key, effects, firstPerson, scoped, t, seed, slot: track.slot, xuid: track.xuid,
         variant: flag === undefined ? undefined : flagVariantOf(flag),
         tint: flag === undefined ? null : flagBannerInk(this.ctx.inputs(), flag, this.ctx.ink),
-        scales: (e) => effectScales(e, { ...scaleIn, ammo: magazineFraction(magazine, atMs, e.magazine) }),
+        scales: (e) => { fxState.ammo = magazineFraction(magazineOf(), atMs, e.magazine); return effectScales(e, fxState) },
         anchor: (location, m, at, q, out) => {
           if (firstPerson) return this.ctx.firstPersonEffectAnchor?.(key, location, out, m) ?? false
           return markerFrame(drawn!.model, at, q, out)
@@ -580,6 +607,11 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     return AT.setFromMatrixPosition(ANCHOR).distanceTo(camera) >= (e.lodCutoff ?? Infinity)
   }
 
+  /** skippedRow: an effect instrument row for a system that wrote nothing this frame (its `idle` block says why). */
+  private skippedRow(effect: string, system: number, firstPerson: boolean): EffectDebugSystem {
+    return { effect, system, role: firstPerson ? 'idle-fp' : 'idle-3p', particles: 0, ready: false, distance: NaN, cameraInput: 0, nearFade: null, farFade: null, alpha: null, uNearFar: [0, 0, 0, 0], cameraOffset: 0, softDepth: 1 }
+  }
+
   private drawEffects(o: {
     key: string
     effects: readonly IdleEffect[]
@@ -623,13 +655,19 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           else if (gen.kind === 'trail') this.trails.play(playKey, gen, ANCHOR, t, scales, seedValue)
         })
       })
+      // The effect instrument's named id (`__it3dEffectDebug`): this effect's or one of its systems' particle.
+      const target = effectDebugTarget()
       e.systems.forEach((s, si) => {
-        if (!systemShown(s, firstPerson, scoped)) return
+        const named = target !== null && (target === e.effect || target === s.particle)
+        const skip = (why: string, pool: Pool | null = null): void => {
+          if (named) this.fadeRows.push({ ...this.skippedRow(e.effect, si, firstPerson), particle: s.particle, idle: idleSkipped(s, firstPerson, why, pool, ANCHOR.getMaxScaleOnAxis(), scales) })
+        }
+        if (!systemShown(s, firstPerson, scoped)) return skip(`not shown: camera mode ${s.cameraMode} in ${firstPerson ? 'fp' : '3p'}${scoped ? ', scoped' : ''}`)
         const debugKey = `${key}:${e.effect}:${si}`
-        if (HELD_UNDRAWN_EFFECTS.has(e.effect) || UNDECODED_SYSTEMS.has(debugKey) || bannerDrawsSystem(key, s.particle)) return
-        if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return
+        if (HELD_UNDRAWN_EFFECTS.has(e.effect) || UNDECODED_SYSTEMS.has(debugKey) || bannerDrawsSystem(key, s.particle)) return skip('undrawn, undecoded or banner system')
+        if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return skip('hidden by __it3dIdleEffectsHide')
         const pool = this.pools.poolOf(`${key}:${ei}:${si}`, s, this.assets)
-        if (!pool) return
+        if (!pool) return skip('no pool (refused or mesh loading)')
         // Every instance of the marker (the Heatwave's vent marker is on both fins), in both views.
         const anchors = e.markers[s.location]?.length ?? 0
         for (let m = 0; m < anchors; m++) {
@@ -637,10 +675,16 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           // their marker a quarter about up, so the vent points out of them).
           if (!o.anchor(s.location, m, e.markers[s.location][m], e.markerRotations?.[s.location]?.[m], ANCHOR)) {
             // Listed, with no particles: the rig shown is not this weapon's, or lacks the marker or its bone.
+            // Not gated on `observed`: a miss is rare (a rig without the weapon's marker), and the
+            // hook's listing of one is how a missing marker is found.
             if (firstPerson) this.debugRows.push({ key: debugKey, slot: o.slot, xuid: o.xuid, location: s.location, instance: m, firstPerson, particles: -1, marker: [0, 0, 0], miss: this.ctx.firstPersonAnchorMiss?.() ?? 'unknown' })
+            skip(`marker ${s.location} instance ${m} not anchored${firstPerson ? `: ${this.ctx.firstPersonAnchorMiss?.() ?? 'unknown'}` : ''}`, pool)
             return
           }
-          simulateSystem(s, t, seed * 64 + m, ei * 32 + si, { ...scales, cameraDistance: 0 }, this.particles)
+          SIM_INPUTS.scaleA = scales.scaleA
+          SIM_INPUTS.scaleB = scales.scaleB
+          SIM_INPUTS.cameraDistance = 0
+          simulateSystem(s, t, seed * 64 + m, ei * 32 + si, SIM_INPUTS, this.particles)
           const tint = o.tint
           if (tint) for (const p of this.particles) { p.r *= tint.r; p.g *= tint.g; p.b *= tint.b }
           // The emitter's own frame (`emitterTurn`, as a placed effect's): the Shock Rifle's three arc
@@ -657,10 +701,12 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
             const row = systemRow(e.effect, si, firstPerson ? 'idle-fp' : 'idle-3p', this.particles, frame, camAt, dist, 0, pool.ready, pool.mesh.material as THREE.ShaderMaterial)
             row.billHalf = billHalfOf(pool.bill, from, pool.n)
             row.anchorScale = ANCHOR.getMaxScaleOnAxis()
+            row.particle = s.particle
+            if (named) row.idle = idleSystemDebug(s, firstPerson, pool, from, this.particles, frame, ANCHOR, this.ctx.root.matrixWorld, camAt, scales)
             this.fadeRows.push(row)
           }
           AT.setFromMatrixPosition(ANCHOR)
-          this.debugRows.push({ key: debugKey, slot: o.slot, xuid: o.xuid, location: s.location, instance: m, firstPerson, particles: this.particles.length, marker: [AT.x, AT.y, AT.z] })
+          if (this.observed) this.debugRows.push({ key: debugKey, slot: o.slot, xuid: o.xuid, location: s.location, instance: m, firstPerson, particles: this.particles.length, marker: [AT.x, AT.y, AT.z] })
         }
       })
       this.drawLights(e, ei, o, scales)
@@ -701,7 +747,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       LIGHT_POS.set(l.offset[0], l.offset[2], -l.offset[1]).applyMatrix4(ANCHOR)
       LIGHT_COLOR.setRGB(...v.color, THREE.LinearSRGBColorSpace)
       this.ctx.flashes.add(LIGHT_POS, LIGHT_COLOR, Math.PI * k * k * v.intensity, v.radius * k)
-      this.debugRows.push({ key: `${o.key}:${e.effect}:light:${l.light}`, slot: o.slot, xuid: o.xuid, location, instance: 0, firstPerson: o.firstPerson, particles: 1, marker: [LIGHT_POS.x, LIGHT_POS.y, LIGHT_POS.z] })
+      if (this.observed) this.debugRows.push({ key: `${o.key}:${e.effect}:light:${l.light}`, slot: o.slot, xuid: o.xuid, location, instance: 0, firstPerson: o.firstPerson, particles: 1, marker: [LIGHT_POS.x, LIGHT_POS.y, LIGHT_POS.z] })
     })
   }
 

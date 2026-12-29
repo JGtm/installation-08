@@ -79,8 +79,9 @@ import { levelReflectionValue, type BakedLight } from './bakedLightShader'
 import type { MapModel, SurfaceModel } from './mapModel'
 import { screenFamilyState, setScreenFamily } from './screenFamily3d'
 import { buildPostFx, PASS_NAMES, type PostFx3d } from './postFx3d'
-import { installDrawCensus } from './drawCensus3d'
+import { armDrawCensusFrame, installDrawCensus } from './drawCensus3d'
 import { currentPerfToggles, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
+import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
 import { perfMeasurementWanted } from './perfMeasure3d'
 import { coverArrayUniforms } from './arrayUniformCache3d'
 import { PlayerHide } from './playerHide3d'
@@ -144,6 +145,7 @@ import { readRedReticle, type HeldWeapon } from './redReticle3d'
 import { containedBox, uvRectOf, type HudLightSource } from './hudLight3d'
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { ExposureStep } from '../ui/idleDraw'
+import { landShieldReadbacks } from '../ui/shieldLightGpu'
 declare global {
   interface Window {
     /**
@@ -640,6 +642,13 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The single-pass sweep's last setting and frames since it ran (`singlePass3d`). */
   private singlePassOn = false
   private singlePassFrames = SINGLE_PASS_SWEEP_FRAMES
+  /**
+   * The opaque order grouped by program (the `programSort` knob's on state, `opaqueSort3d`), and the
+   * state last applied to the renderer: the knob is read each frame, so the lead can A/B the
+   * program switches against three's own painter order without a reload.
+   */
+  private readonly programSortOrder: (a: OpaqueSortItem, b: OpaqueSortItem) => number
+  private programSortApplied = true
   /** The console's outline knob as last read (with post-processing on); a script can only turn the outline off on top of it. */
   private knobOutline = true
   /** The look's glow animation (`Look3d.glowAnimation`): off, the self-lit surfaces stay still and nothing runs per frame. */
@@ -708,18 +717,23 @@ export class ReplayScene3d implements Replay3DExportSource {
   private depthPrepass: THREE.Object3D[] = []
   private depthPrepassShown = true
   /**
-   * The canvas's CSS height, read once per box change (a ResizeObserver) instead of every frame:
-   * `clientHeight` in applyKnobs forced a layout each frame after the page's DOM writes. -1 until
-   * the observer's first answer (applyKnobs then reads it directly).
+   * The canvas's CSS size, read once per box change (a ResizeObserver) instead of every frame:
+   * `clientHeight` in applyKnobs and `viewSize` in the action context forced a layout each frame
+   * after the page's DOM writes. -1 until the observer's first answer (the readers then read it
+   * directly).
    */
-  private cssHeight = -1
+  private cssW = -1
+  private cssH = -1
   private readonly cssBox: ResizeObserver | null
   constructor(host: HTMLElement) {
     // One WebGLRenderer for the whole session (`sessionRenderer3d`): its compiled shader programs
     // and uploaded GPU buffers and textures survive this scene's own teardown, for the next match.
     this.renderer = attachRenderer(host)
+    // The grouped opaque order (the `programSort` knob's on state); the renderer already draws with
+    // it (`sessionRenderer3d`), this is the comparator the knob's off/on switch installs.
+    this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties))
     const canvas = this.renderer.domElement
-    this.cssBox = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { this.cssHeight = canvas.clientHeight })
+    this.cssBox = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { this.cssW = canvas.clientWidth; this.cssH = canvas.clientHeight })
     this.cssBox?.observe(canvas)
     // During an export, the canvas renders at the file's format without changing box (full image on screen).
     this.renderer.domElement.style.objectFit = 'contain'
@@ -1143,7 +1157,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       },
       // The file's aspect while a video export holds the view (`ReplayExportScene3d.held`), else none.
       exportAspect: () => (this.exportScene?.held ? this.camera.aspect : null),
-      viewSize: () => [this.renderer.domElement.clientWidth || this.renderer.domElement.width, this.renderer.domElement.clientHeight || this.renderer.domElement.height],
+      // The box from the observer's cache (`cssW`/`cssH`): the navpoints' `viewAspect` read it every
+      // frame, a forced layout after the DOM writes.
+      viewSize: () => [this.cssW >= 0 ? this.cssW : this.renderer.domElement.clientWidth || this.renderer.domElement.width, this.cssH >= 0 ? this.cssH : this.renderer.domElement.clientHeight || this.renderer.domElement.height],
       screenToWorld: (sx, sy, distance, out) => {
         // Convert normalised screen to NDC.
         const ndcX = sx * 2 - 1
@@ -2222,6 +2238,10 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (free >= reach) break
     }
     const distance = Math.max(FRAME_CAST_START, Math.min(reach, open - FRAME_WALL_GAP))
+    // Taking the orbit from 1st person must repose the players at once: the first-person rig is
+    // hidden only by the next tick's `placeAvatars`, and a paused film framed on an event
+    // (`frameEvent`) would otherwise keep the arms and the weapon in the orbit's view.
+    if (this.mode !== 'orbit') filmTickForce(this.filmTick)
     this.mode = 'orbit'
     this.orbit.enabled = true
     this.orbit.enablePan = false
@@ -2515,6 +2535,12 @@ export class ReplayScene3d implements Replay3DExportSource {
    * everything else (placement, cameras, tags, census, the draw) stays at display rate.
    */
   render(frame: number): PovStatus {
+    // The shield readbacks land here, at the frame's start, before any draw of this frame is queued:
+    // `getBufferSubData` (on the HUD's own WebGL context) is a synchronous round trip that answers
+    // only after every command queued before it, so a read inside the HUD's paint, after this
+    // scene's draws, waits on the whole frame's GPU work; a read here waits only on the previous
+    // frame's, already run.
+    landShieldReadbacks()
     if (this.exportScene.held) return this.lastStatus
     // The slow-frame log (`slowFrames3d`): the whole call is timed below (at every return), against
     // the previous call's start. The screen's frames only — the export's `render` returns above.
@@ -2595,6 +2621,13 @@ export class ReplayScene3d implements Replay3DExportSource {
     const top = this.view === 'top' ? this.top : null
     this.lighting.updateHazeLight(this.camera.position, performance.now())
     this.orbit.enabled = ((this.mode === 'free' && !this.cameraPlacement.scripted()) || this.mode === 'orbit' || this.deathOrbiting) && !top // the top-down view has its own gestures on the canvas
+    // The one-frame draw census (`window.__it3dDrawCensus = true`, read by `theater.mjs draws`): off,
+    // the single check below is the only cost and nothing is wrapped; on, this frame's draws are
+    // recorded per (pass, group) and the result written to `window.__it3dDrawCensusResult`. The pass a
+    // draw belongs to is the pass `post.gpu`'s enter/leave has open — the same boundary the meter uses.
+    const finishDrawCensus = typeof window !== 'undefined' && window.__it3dDrawCensus === true
+      ? armDrawCensusFrame(this.renderer, this.post.gpu, this.scene)
+      : null
     if (filmTick && !top) this.lighting.updateShadows(frame) // the dynamic shadow pass redraws on ticks only (it already no-ops on a repeated frame)
     this.placePadGlow(top !== null, (frame * this.msPerFrame) / 1000, frame)
     const conesVisible = !top && knobs.lightCones
@@ -2664,6 +2697,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     this.gpu.end()
     passGpu.endFrame()
+    finishDrawCensus?.() // the census frame is over: restore renderBufferDirect, write the result, reset the flag
     t = markStep(p, 4, t)
     this.labels.domElement.style.display = knobs.labels ? '' : 'none'
     if (knobs.labels) this.labels.render(this.scene, top ? top.camera : this.camera)
@@ -2762,6 +2796,12 @@ export class ReplayScene3d implements Replay3DExportSource {
    */
   private applyKnobs(): PerfToggles {
     const k = currentPerfToggles(this.knobs)
+    // The opaque draws grouped by program (`opaqueSort3d`): off, three's own painter order, so the
+    // lead can A/B the program switches per frame (the draw census counts them).
+    if (k.programSort !== this.programSortApplied) {
+      this.programSortApplied = k.programSort
+      this.renderer.setOpaqueSort(k.programSort ? this.programSortOrder : painterSortStable)
+    }
     // The level's Cubemap Volumes per pixel and the game's Fresnel (a uniform switch, probeAtlas3d).
     this.lighting.setProbeVolumes(k.probeVolumes)
     // Transparent double-sided materials drawn in one pass (`singlePass3d`), swept at a slow cadence.
@@ -2805,7 +2845,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // drawer's Resolution setting then caps the result to its height, composing with the knob
     // rather than overriding it (`resolutionPixelRatio`, never raises the ratio).
     const screenRatio = screenPixelRatio(k.pixelRatio, window.devicePixelRatio)
-    const cssHeight = (this.cssHeight >= 0 ? this.cssHeight : this.renderer.domElement.clientHeight) || this.renderer.domElement.height
+    const cssHeight = (this.cssH >= 0 ? this.cssH : this.renderer.domElement.clientHeight) || this.renderer.domElement.height
     const ratio = resolutionPixelRatio(cssHeight, screenRatio, this.resolutionCapHeight)
     if (ratio !== this.renderer.getPixelRatio()) {
       this.renderer.setPixelRatio(ratio)
@@ -3216,6 +3256,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.orbit.enabled = mode === 'free' || mode === 'orbit'
     this.orbit.enablePan = mode !== 'orbit'
     if (mode === 'orbit') {
+      // Its early returns skip the tick at the end: the players must be reposed for the new mode.
+      if (previous !== 'orbit') filmTickForce(this.filmTick)
       // The page's switch right after a framing keeps the framed view; chosen by hand, the orbit
       // turns around what was in view (`orbitFocus`).
       if (this.orbitPoint && (previous === 'orbit' || performance.now() - this.framedAt < FRAME_HOLD_MS)) return

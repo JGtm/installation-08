@@ -31,8 +31,13 @@
  * Placed level effects (`LevelEffects3dLayer`) record rows only for the effect named in a call
  * (`effectDebugTarget`), each with a `level` block (levelEffectDebug3d): name it, let a frame draw,
  * then ask again.
+ *
+ * The held weapons' idle effects (`WeaponIdleEffects3dLayer`, the held Oddball's flames) add an `idle`
+ * block (idleEffectDebug3d) to the rows of the effect or particle id named in a call: the id matches a
+ * row's `effect` or its system's `particle` (`__it3dEffectDebug('029c944c')` lists only that system).
  */
 import type * as THREE from 'three'
+import type { IdleSystemDebug } from './idleEffectDebug3d'
 import type { LevelSystemDebug } from './levelEffectDebug3d'
 
 /** One system's row (plain numbers only). */
@@ -63,6 +68,10 @@ export interface EffectDebugSystem {
   anchorScale?: number
   /** A placed level effect's system (`levelEffectDebug3d`): its path, skip reason, draw state and live particles. */
   level?: LevelSystemDebug
+  /** The system's particle id, where the row's source names it (a call naming it matches the row). */
+  particle?: string
+  /** A held-weapon idle system's draw facts (`idleEffectDebug3d`), for the effect or particle named. */
+  idle?: IdleSystemDebug
 }
 
 /** billHalfOf: the [min x, max x, min y, max y] of `bill`'s x and y over instances [from, to); null when empty. */
@@ -231,7 +240,7 @@ export function effectDebug(effectId?: string, resetTotals = false): EffectDebug
   if (effectId) target = effectId
   const effect = effectId ?? lastOnce
   const systems: EffectDebugSystem[] = []
-  for (const source of sources) for (const r of source()) if (!effect || r.effect === effect) systems.push({ ...r })
+  for (const source of sources) for (const r of source()) if (!effect || r.effect === effect || r.particle === effect) systems.push({ ...r })
   const sums: EffectDebugTotals[] = []
   for (const t of totals.values()) if (!effect || t.effect === effect) sums.push({ ...t })
   if (resetTotals) totals.clear()

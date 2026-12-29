@@ -166,6 +166,24 @@ export function assistsRecorded(timeline: ReplayScoreTimelineReady | undefined):
   return false
 }
 
+/**
+ * playerCountersOf — one player's four counters at `frame`, the scoreboard's rule: his own
+ * published series, else (a bot) the series published under its `bid(N.0)`; `null` when the film
+ * publishes neither. The followed player's plate on the timeline reads through this too, so the
+ * plate and the scoreboard can never disagree.
+ */
+export function playerCountersOf(
+  timeline: ReplayScoreTimelineReady | undefined,
+  player: Pick<ReplayPlayer, 'xuid' | 'bid'>,
+  frame: number,
+): PlayerCounters | null {
+  // A bot's counters are published under its `bid(N.0)`, not under its film key.
+  return (
+    playerCountersAt(timeline, player.xuid, frame) ??
+    (player.bid ? playerCountersAt(timeline, player.bid, frame) : null)
+  )
+}
+
 /** rowOf — one player's row at `frame`: name, the film's counters and the mode's stat. */
 function rowOf(
   timeline: ReplayScoreTimelineReady,
@@ -176,10 +194,7 @@ function rowOf(
   return {
     xuid: player.xuid,
     name: playerName(player) ?? '',
-    // A bot's counters are published under its `bid(N.0)`, not under its film key.
-    counters:
-      playerCountersAt(timeline, player.xuid, frame) ??
-      (player.bid ? playerCountersAt(timeline, player.bid, frame) : null),
+    counters: playerCountersOf(timeline, player, frame),
     modeValue: modeValueOf ? modeValueOf(player.xuid) : null,
   }
 }

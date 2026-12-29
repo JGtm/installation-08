@@ -19,10 +19,12 @@ import * as THREE from 'three'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { installEmissionMarks } from './emissionMark3d'
 import { installFirstDrawWatch } from './firstDraws3d'
+import { installFirstPersonSquish } from './fpDepth3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
 import { installGpuRecovery } from './gpuRecovery3d'
 import { createKtx2Loader } from './ktx2Textures3d'
 import { installLateLinkWatch } from './lateLinks3d'
+import { programGroupSort, rendererProgramKey } from './opaqueSort3d'
 import { disposeSessionPmrem, prewarmSessionPrograms } from './sessionPmrem3d'
 import { installTextureUnitGuard } from './textureUnitGuard3d'
 
@@ -43,6 +45,8 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
   if (!renderer) {
     // Before any program is compiled: three caches built-in programs by parameters, not source.
     installEmissionMarks()
+    // The first-person rig's depth squish, behind its define (`fpDepth3d`).
+    installFirstPersonSquish()
     installTextureUnitGuard()
     // A stencil, for the pickup outline drawn outside its item's pixels (`itemOutline3d`), when the
     // scene draws straight to the screen.
@@ -57,6 +61,11 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     removeGpuRecovery = installGpuRecovery(renderer)
     installGpuHeartbeat()
     renderer.info.autoReset = false
+    // Opaque draws grouped by the program three last used for their material (`opaqueSort3d`, the
+    // `programSort` knob): one draw run per program instead of one per material, so a frame switches
+    // programs once per run. The view's `applyKnobs` swaps in three's own painter order when the
+    // knob goes off; a renderer made here starts on the grouped order again.
+    renderer.setOpaqueSort(programGroupSort(rendererProgramKey(renderer.properties)))
     // three's shader error check reads each new program's link status and info log on first use,
     // a synchronous wait on the compile (3% of the main thread in the 2026-11-29 cold Streets
     // profile). On in dev, or live while `window.__it3dShaderChecks === true` (read at each compile);

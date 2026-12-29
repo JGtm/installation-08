@@ -10,6 +10,43 @@
 - The scene package a host installs now carries its own types and prepares its own document. `scene3d.d.ts` is one file with no import, everything `mountScene` exports and the types those reference, so a host no longer describes the surface by hand (a hand-written copy had missed an ink the scene reads on its first image); the build fails when that file is missing or reaches into the sources. `host.document` takes the replay document exactly as the server serves it, and the scene runs it through its own boundary once per document (the full rate of the lives and of the projectiles, the partial grenade detonation, the lists read by life): the host no longer copies that boundary. `host.doc`, the document prepared by the host, is gone. `npm run pack:embed` builds the archive (a `.tgz`) whose `package.json` points at the types.
 - The scene speaks French. A host that passes a French locale (`fr`, `fr-FR`...) gets every text of the 3D view and of the replay in French, with the game's own French names for equipment; any other language still gets English. The announcer voices stay the English recordings, the only ones delivered. Weapon-spot names over the 3D map now follow the host's language instead of staying in English.
 
+## 0.2.11
+
+Frame rate:
+
+- Busy fights draw faster. Pickup outlines draw once per item instead of once per piece, the
+  pad glows draw once per state, empty effects and empty shells are no longer drawn, and
+  opaque surfaces are grouped by shader. On Recharge's busiest 4v4 fight the scene went from
+  about 450 draws a frame to about 310.
+- The shield bar and health strip no longer stall the frame waiting on the graphics card,
+  and their paint is skipped while nothing on them changes.
+- Less per-frame work in the HUD, the markers, the sound, the shot effects and the pad
+  timers.
+
+First person:
+
+- Your own arms and weapon draw with the game's first-person depth, so they no longer cut
+  into walls you stand against. Effects on the held weapon (the Oddball's flames) draw the
+  same way.
+- The held Oddball shows from the moment it is picked up until it is dropped, with no empty
+  hand in between, and its carrier no longer sees the ball's marker over it.
+- Opening an event in orbit from first person no longer leaves your arms and weapon floating
+  in view.
+
+Viewer:
+
+- The timeline's K / D / A plate counts up to the playhead, matching the scoreboard, instead
+  of showing the whole match's totals.
+- Every armor piece (kneepads, belts, shoulder pads) carries the shield shell; some showed
+  their armor through it.
+- The Oddball carrier's marker follows the carrier after their first life.
+- Weapons rebuild once, the first time the app starts after the update.
+
+Diagnostics:
+
+- With **Record diagnostics** on, closing the app by force no longer leaves a GPU monitor
+  running in the background.
+
 ## 0.2.10
 
 Install and uninstall:

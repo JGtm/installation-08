@@ -756,10 +756,13 @@ func (w effectWriter) addIdleFlares(ctx context.Context, e *IdleEffect, at weapo
 }
 
 // emitterFlagsMatcher hands each system himap reads the emitter flags (+0x78, IdleEmitter.EmitterFlags)
-// the Library's reader reads for the same emitter: himap does not read them, and without them the view
-// takes a ring, line or cylinder's own direction where the emitter may override it. Each Library
-// emitter answers once, matched on its event, location, particle, shape, axis scale and relative
-// angles, in tag order (the Shock Rifle's three arc systems differ only by their relative angles).
+// and the system's own camera offset (+0x40, IdleSystem.CameraOffset) that the Library's reader reads
+// for the same system: himap does not read either, and without the camera offset a system the data
+// pulls toward the camera (the Oddball's `029c944c` system 1, -0.025, confirmed in
+// infinite-library docs/research/oddball-fp-depth.md section 4, "camera offset (system +0x40)") stays
+// at its emitted point instead. Each Library system/emitter answers once, matched on its event,
+// location, particle, shape, axis scale and relative angles, in tag order (the Shock Rifle's three
+// arc systems differ only by their relative angles).
 type emitterFlagsMatcher struct {
 	entries []libEmitterEntry
 }
@@ -788,10 +791,11 @@ func (w effectWriter) emitterFlagsOf(id uint32) *emitterFlagsMatcher {
 	return m
 }
 
-// flags is the emitter flags of himap's system `s`, false when no unused Library emitter matches it.
-func (m *emitterFlagsMatcher) flags(s himap.SystemeParticules) (int, bool) {
+// flags is the emitter flags and the system's camera offset of himap's system `s`, false when no
+// unused Library system/emitter matches it.
+func (m *emitterFlagsMatcher) flags(s himap.SystemeParticules) (int, float32, bool) {
 	if m == nil {
-		return 0, false
+		return 0, 0, false
 	}
 	for i := range m.entries {
 		c := &m.entries[i]
@@ -800,9 +804,9 @@ func (m *emitterFlagsMatcher) flags(s himap.SystemeParticules) (int, bool) {
 			continue
 		}
 		c.used = true
-		return c.em.EmitterFlags, true
+		return c.em.EmitterFlags, c.sys.CameraOffset, true
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 // setIdleVariants records StringIDs in the same hexadecimal form as model variants.
@@ -836,7 +840,7 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 		flags = w.emitterFlagsOf(at.Effect)
 	}
 	for _, s := range fx.Systems {
-		f, matched := flags.flags(s) // matched in tag order, before a system is left out below
+		f, co, matched := flags.flags(s) // matched in tag order, before a system is left out below
 		s.Location = attachmentLocation(s.Location, at.Marker)
 		if len(e.Markers[fmt.Sprintf("%08x", s.Location)]) == 0 {
 			continue // the model has no such marker: nowhere to emit
@@ -847,6 +851,7 @@ func (w effectWriter) effect(at weaponicons.EffectAttachment, fns []weaponicons.
 		}
 		if matched {
 			sys.Emitter.EmitterFlags = f
+			sys.CameraOffset = co
 		} else if flags != nil {
 			slog.Warn("idle effect system without its Library emitter: emitter flags unread", "effect", e.Effect,
 				"particle", fmt.Sprintf("%08x", s.Render.Particle), "event", s.Event)

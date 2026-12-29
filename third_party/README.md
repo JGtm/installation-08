@@ -441,6 +441,21 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   `replay/document_actions_joueur_test.go`. `grammar.Rev` -> `grammar-2026-12-01.2` (its output gains the
   value); source, killsource and objectives keep their revisions (none reads the action messages), their
   goldens regenerated with notes; the chronicle's size cap rises to its schema-142 size.
+- Hit region (schema 155, facts schema 30, LOCAL-CHANGE, infinite-theater-3d, 2026-12-12): `damage_aftermath`
+  keeps the R(4) `FUN_1407f1f24` that `chargeDegatsApres` skipped, the hit part: the victim model's runtime
+  damage part of the hit node (the gated R(10) `FUN_1407f1e4c` before it) plus one, 0 for no node. On
+  512155b9 and 7d798138 (425 damages) it is a function of that node equal to `hlmt 09ab2219` damage
+  info/nodes[n] runtime damage part + 1, and all 11 Headshot hits are 3 (head). `internal/grammar/lecture/actions.go`
+  (`PartieTouchee`, `PoserPartieTouchee`, `Generation`: the value in Gen[1]'s free high bits, the size
+  stays 16), `internal/grammar/vue_a_charges.go`, `internal/grammar/vue_a_actions.go`,
+  `internal/grammar/actions_du_film.go`, `types/grammar_actions.go` (`FilmActionMessage.HitPart`,
+  `HasHitPart`), `replay/filmfacts_actions.go` (`faHasHitPart`), `replay/filmfacts_fichier.go`
+  (`SchemaDesFaits` 30), `replay/document_actions_joueur.go` (`Damage.Region`, `hitRegionNames`: gut,
+  chest, head, left_arm, left_leg, right_arm, right_leg on the Spartan), `replay/document_schema.go`
+  (155), `replay/document_chronicle.go` (v155), `grammar.Rev` -> `grammar-2026-12-12`, killsource and
+  objectives at constant revision with their goldens regenerated, goldens `types/testdata/shapes.golden`
+  and `replay/testdata/document_shape.golden`; tests `internal/grammar/vue_a_partie_touchee_test.go`
+  (new), `replay/document_actions_joueur_test.go`; research `internal/grammar/hit_region_research_test.go`.
 - A pad weapon rests on its pad until it first moves (LOCAL-CHANGE, onyx, 2026-12-05): a `spawned` world
   object whose life track starts after its creation lay at its creation position until that track's first
   sample (`gwRestUntil`, `ground_weapon_bounds.go`; field `gwPickupObject.RestUntilUS`). The pad chain counts
@@ -1442,3 +1457,5 @@ because its game-derived fixtures are not shipped here.
 - `files-reader/himodule/module.go` (`checkTables`, `Extract`), `resources.go` (`Ressources`), `truncated_test.go` (new) (LOCAL-CHANGE, audit 2026-12-10): a header whose entry, block or resource counts exceed the file, a block range outside the table, or a resource range larger than the declared resources returns an error instead of panicking on a truncated or hostile `.module`.
 - `files-reader/mapvar/cb2.go` (`MaxDepth`, `decoder.enter`/`leave`, read in `readValue` and `readStruct`), `cb2_profondeur_test.go` (new) (LOCAL-CHANGE, audit 2026-12-10): nesting deeper than 64 returns `ErrCompteHorsBornes` instead of recursing until the Go stack overflows (a fatal error no recover catches); the deepest real `map.mvar` measured reaches 15.
 - Dropped flag fall and loose objective height (LOCAL-CHANGE, flag-fall, 2026-12-10): `film-decoder/replay/flag_objects.go` keeps each free-life sample's Z and `repositionFlagDrops` keeps the matched free life on the carry; `flag_carries_lives.go` `flagFallPath` publishes it as `FlagSpan.Path` on a `dropped` span; `build_objective_objects.go` / `document_objective_objects.go` publish `ObjectiveObjectPoint.Z`; SchemaVersion 151 -> 152.
+- Oddball pickup dated by the ball weapon's take (LOCAL-CHANGE, card-count, 2026-12-11): `film-decoder/replay/skull_carries.go` `SkullCarryScan.Takes` (`skullTakesOf`: the held-weapon channel's takes of family 0x0017592c per carrier) and `skullTakeBefore` start a carry at the take when the film records one within one closing gap before the first tick and after the carrier's previous train, the half-tick estimate otherwise; test `skull_carries_take_test.go` (new); chronicle v153; SchemaVersion 152 -> 153.
+- Oddball carry end dated by the ball weapon's drop (LOCAL-CHANGE, carry-end, 2026-12-11): `film-decoder/replay/skull_carries.go` `SkullCarryScan.Drops` (`skullDropsOf`: the held-weapon channel's drops of family 0x0017592c per carrier, a transition FROM the family) and `skullDropAfter` end a carry at the carrier's earliest drop at or after the train's start and last tick minus a closing gap and before his next carry, the half-tick estimate otherwise; tests in `skull_carries_take_test.go`; chronicle v154; SchemaVersion 153 -> 154.

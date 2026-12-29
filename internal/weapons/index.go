@@ -533,7 +533,10 @@ const EquipmentRuleCurrent = 2
 // 119 (fix/held-sensor-sentinel): held_equipment honors the sofa attached object's visibility
 // behavior (+0xa9): the Threat Sensor (sofa a0ed8dfc, 1 = shown by its animation) is no longer
 // carried on left_grip; a 118 library draws it in the left hand the whole match.
-const SchemaCurrent = 119
+// 120 (fix/skull-flames): an idle effect's system carries its camera offset (system +0x40), which
+// the idle export dropped while shot effects kept it; a 119 library draws the Oddball's first-person
+// flames (029c944c system 1, -0.025) at their emitted point, behind the skull.
+const SchemaCurrent = 120
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

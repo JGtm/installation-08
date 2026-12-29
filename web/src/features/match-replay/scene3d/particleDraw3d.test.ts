@@ -10,6 +10,7 @@ import {
   cameraOffsetOf,
   cameraOffsetShift,
   type EffectFiles,
+  firstPersonPool,
   litEnv,
   litSun,
   localFacingOf,
@@ -35,6 +36,7 @@ import {
 import {
   APPEARANCE_DOUBLE_SIDED,
   APPEARANCE_EDGE_FADE,
+  CAMERA_FIRST_PERSON,
   RENDER_APPEARANCE_DOUBLE_SIDED,
   type IdleSystem,
   type IdleTexture,
@@ -214,6 +216,31 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
     flame.render.constants = {}
     expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+  })
+
+  it('draws a first-person-only system squished on the idle layer, fading by its unsquished depth (oddball-fp-depth.md 1.4-1.5)', () => {
+    const flame = system('c8fefad4', 'sprite', 1)
+    flame.render.textures = [tex('baseTexture', 16), tex('alphaMap', 16), tex('paletteTexture')]
+    flame.render.constants = { DepthFadeRange: [1], DepthFadeExponent: [1] }
+    flame.render.appearance = 0x85
+    flame.cameraMode = CAMERA_FIRST_PERSON
+    expect(firstPersonPool(flame, true)).toBe(true)
+    expect(firstPersonPool(flame, false)).toBe(false)
+    expect(firstPersonPool({ ...flame, cameraMode: 0 }, true)).toBe(false)
+    expect(firstPersonPool({ ...flame, cameraMode: 2 }, true)).toBe(false)
+    const idle = new ParticlePools(new THREE.Object3D(), 'weapon-idle-effect', null, false, false, true)
+    const m = idle.poolOf('fp', flame, files)!.mesh.material as THREE.ShaderMaterial
+    expect(m.defines.FIRST_PERSON_SQUISH).toBe('')
+    expect(m.defines.COLOR_DEPTH_FADE).toBe('')
+    // Drawn with the rig's squish (fpDepth3d), its fade's own depth unsquished (s = s' / 0.85).
+    expect(m.vertexShader).toContain('gl_Position.z = 0.85 * gl_Position.z - 0.15 * gl_Position.w;')
+    expect(m.fragmentShader).toContain('return gl_FragCoord.z / 0.85;')
+    expect(m.fragmentShader).toContain('plasmaViewDepth(particleWindowDepth())')
+    // A system shared with third person, and a layer that does not squish, keep the world's depth.
+    const shared = idle.poolOf('shared', { ...flame, cameraMode: 0 }, files)!.mesh.material as THREE.ShaderMaterial
+    expect(shared.defines.FIRST_PERSON_SQUISH).toBeUndefined()
+    const shot = new ParticlePools(new THREE.Object3D(), 'game-shot-effect').poolOf('fp', flame, files)!.mesh.material as THREE.ShaderMaterial
+    expect(shot.defines.FIRST_PERSON_SQUISH).toBeUndefined()
   })
 })
 

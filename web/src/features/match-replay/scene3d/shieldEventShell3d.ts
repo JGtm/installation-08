@@ -6,7 +6,8 @@
  * overlay", the trigger table); the generators come from the weapon library's `shield_events`
  * (Go `weapons.ShieldEvents`).
  *
- * The pass doubles the body's skinned meshes, as the hit's shell does (`bodyShell3d`), with the
+ * The pass doubles the body's meshes, as the hit's shell does (`bodyShell3d`, `shellSources3d`:
+ * skinned pieces and rigid accessories alike), with the
  * generator's traced programs: the vertex program (66fd2829) pushes each vertex along its world
  * normal by the extrusion, then by the oscillation (two noise reads at the extruded point's Halo
  * coordinates); the pixel program (f863791a) is the hit's (`shieldGenerator3d`), with one hit
@@ -35,6 +36,7 @@ import {
   type ShieldGenerator,
   type ShieldHealthLook,
 } from './shieldGenerator3d'
+import { shellDouble, shellSources } from './shellSources3d'
 
 /** One event playing on a body: its look and its age (s) since the event began. */
 export interface ShieldEventPlay {
@@ -43,7 +45,8 @@ export interface ShieldEventPlay {
 }
 
 export interface ShieldEventShell {
-  meshes: THREE.SkinnedMesh[]
+  /** The doubles, index-aligned with the copy's shell sources (`shellSources3d`): skinned and rigid. */
+  meshes: THREE.Mesh[]
   material: THREE.ShaderMaterial
   root: THREE.Object3D
   /** The body's center in the root's frame (its rest bounds): fx_root's stand-in. */
@@ -175,31 +178,16 @@ function passMaterial(): THREE.ShaderMaterial {
   return material
 }
 
-/** makeEventShell doubles `root`'s skinned meshes (a Spartan copy) with the events' pass, hidden. */
+/** makeEventShell doubles `root`'s meshes (a Spartan copy, `shellSources3d`) with the events' pass, hidden. */
 export function makeEventShell(root: THREE.Object3D): ShieldEventShell {
   const material = passMaterial()
-  const sources: THREE.SkinnedMesh[] = []
-  root.traverse((o) => {
-    if (o instanceof THREE.SkinnedMesh && !o.userData.noOutline) sources.push(o)
-  })
+  const sources = shellSources(root)
   const bounds = new THREE.Box3()
   for (const src of sources) {
     src.geometry.computeBoundingBox()
     if (src.geometry.boundingBox) bounds.union(src.geometry.boundingBox)
   }
-  const meshes = sources.map((src) => {
-    const m = new THREE.SkinnedMesh(src.geometry, material)
-    m.position.copy(src.position)
-    m.quaternion.copy(src.quaternion)
-    m.scale.copy(src.scale)
-    m.castShadow = false
-    m.receiveShadow = false
-    m.visible = false
-    m.userData.noOutline = true
-    src.parent?.add(m)
-    m.bind(src.skeleton, src.bindMatrix)
-    return m
-  })
+  const meshes = sources.map((src) => shellDouble(src, material))
   return { meshes, material, root, center: bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3()) }
 }
 
@@ -255,6 +243,22 @@ const OWN = new THREE.Color()
 const FLAT = new THREE.Color()
 const POINT = new THREE.Vector3()
 
+const PASS_COLOR_TERMS = ['uEdgeCol', 'uFlatCol', 'uCenterCol', 'uPlasmaEdgeCol', 'uHitCol'] as const
+
+/**
+ * passDark: every color term the pass's fragment writes (edge, flat, plasma center, plasma edge,
+ * hit) is zero, so its output is zero whatever the plasma and bands compute — an additive draw of
+ * nothing. A pass in that state is not shown (a pure skip, no look change).
+ */
+function passDark(material: THREE.ShaderMaterial): boolean {
+  const u = material.uniforms
+  for (const name of PASS_COLOR_TERMS) {
+    const c = u[name].value as THREE.Color
+    if (c.r !== 0 || c.g !== 0 || c.b !== 0) return false
+  }
+  return true
+}
+
 /**
  * showEventShell draws `play` on the body (hidden for null or a play past its time): its
  * properties at its age, its hit centered on its point, `team` in the team color's slot.
@@ -274,6 +278,7 @@ export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | 
   else POINT.set(0, 0, 0)
   POINT.applyMatrix4(shell.root.matrixWorld)
   ;(u.uHitPos.value as THREE.Vector3).copy(POINT)
+  if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
 }
 
 /**
@@ -330,37 +335,20 @@ export interface HealthPlay {
 
 /** A pass of the health generator over a body's or a rig's meshes. */
 export interface HealthShell {
-  meshes: THREE.SkinnedMesh[]
+  /** The doubles, index-aligned with the sources (`shellSources3d`): skinned and rigid. */
+  meshes: THREE.Mesh[]
   material: THREE.ShaderMaterial
 }
 
 /**
- * makeHealthShell doubles `root`'s skinned meshes that `keep` accepts (the other passes' doubles,
- * which carry noOutline, excepted) with the health pass, hidden: made with the body or the rig, so
- * the warm-up links its program (CLAUDE.md, "Anything new that draws"). `rig`: a first-person rig,
- * whose doubles keep their source's culling.
+ * makeHealthShell doubles `root`'s meshes that `keep` accepts (`shellSources3d`: skinned pieces and
+ * rigid accessories, the other passes' doubles, which carry noOutline, excepted) with the health
+ * pass, hidden: made with the body or the rig, so the warm-up links its program (CLAUDE.md,
+ * "Anything new that draws").
  */
-export function makeHealthShell(root: THREE.Object3D, keep: (m: THREE.SkinnedMesh) => boolean = () => true, rig = false): HealthShell {
+export function makeHealthShell(root: THREE.Object3D, keep: (m: THREE.Mesh) => boolean = () => true): HealthShell {
   const material = passMaterial()
-  const meshes: THREE.SkinnedMesh[] = []
-  const sources: THREE.SkinnedMesh[] = []
-  root.traverse((o) => {
-    if (o instanceof THREE.SkinnedMesh && !o.userData.noOutline && keep(o)) sources.push(o)
-  })
-  for (const src of sources) {
-    const m = new THREE.SkinnedMesh(src.geometry, material)
-    m.position.copy(src.position)
-    m.quaternion.copy(src.quaternion)
-    m.scale.copy(src.scale)
-    m.castShadow = false
-    m.receiveShadow = false
-    m.visible = false
-    m.userData.noOutline = true
-    if (rig) m.frustumCulled = src.frustumCulled
-    src.parent?.add(m)
-    m.bind(src.skeleton, src.bindMatrix)
-    meshes.push(m)
-  }
+  const meshes = shellSources(root, keep).map((src) => shellDouble(src, material))
   return { meshes, material }
 }
 
@@ -382,4 +370,6 @@ export function showHealthShell(shell: HealthShell, play: HealthPlay | null, tea
   if (!on || !play) return
   const at = (p: GeneratorProperty) => propertyAt(p, healthInput(p.input, play), p.combineInput !== undefined ? healthInput(p.combineInput, play) : undefined) ?? 0
   setPass(shell.material, play.look.gen, play.look, at, (c) => healthInput(c.input, play), team, gameTime)
+  // Camo (B = 0) colors every term black: the pass outputs nothing and is not shown (a pure skip).
+  if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
 }

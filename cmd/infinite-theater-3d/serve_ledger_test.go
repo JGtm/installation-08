@@ -693,3 +693,18 @@ func TestKillWeaponNamesTheBanditThatFired(t *testing.T) {
 	}
 	t.Fatal("no kill by BC0R")
 }
+// TestLedgerDamageCarriesRegion: a hit's body region (published zone, schema 156) is a fact of its damage event, and a
+// hit without one carries none.
+func TestLedgerDamageCarriesRegion(t *testing.T) {
+	doc, events, t0 := ledgerGameWinner()
+	doc.Damage = append(doc.Damage, replay.Damage{T: 13194, Slot: 606, By: 613, Zone: "head"})
+	var regions []any
+	for _, e := range buildLedger(doc, events, t0).Events {
+		if e.Kind == "damage" {
+			regions = append(regions, e.Facts["region"])
+		}
+	}
+	if len(regions) != 2 || regions[0] != nil || regions[1] != "head" {
+		t.Errorf("damage regions %v, want [<nil> head]", regions)
+	}
+}
