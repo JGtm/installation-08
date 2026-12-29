@@ -22,8 +22,10 @@ import { lifePhases, motionStancesBySlot, NO_STANCES } from './lifePhase3d'
 import { spartanClipsOf, type SpartanClips } from './clips3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import {
+  FLAG_THROW_CLIP,
   IDLE_BELOW,
   MOVE_FULL,
+  flagThrowAt,
   selectClips,
   smoothstep,
   type MotionActionKind,
@@ -35,8 +37,9 @@ import {
   type WeaponSwap,
 } from './clipSelect3d'
 import { drawRecorder, killIdsOf, ledgerId } from './drawRecorder3d'
-import { dodgeShots, firstPersonUses, type DodgeShot, type UseShot } from './equipmentUse3d_logic'
+import { activationShots, dodgeShots, firstPersonUses, type ActivationShot, type DodgeShot, type UseShot } from './equipmentUse3d_logic'
 import { fallKindOf } from './fall3d'
+import { flagThrowsBySlot } from './flagThrows3d'
 import { bracketAt, gaitAt, headingAt, smoothAt, type Bracket, type Gait } from './gait3d'
 import { heldWeaponAt, type HeldWeapon3d } from './heldWeapon3d'
 import { thrusterBursts } from './thruster3d_logic'
@@ -47,6 +50,7 @@ import { weaponModelKey } from './weaponModels3d'
 const NO_FRAMES: readonly number[] = []
 const NO_SWAPS: readonly WeaponSwap[] = []
 const NO_DODGES: readonly DodgeShot[] = []
+const NO_ACTIVATIONS: readonly ActivationShot[] = []
 const NO_USES: readonly UseShot[] = []
 
 export class Motion3d {
@@ -61,6 +65,8 @@ export class Motion3d {
   private readonly coups: Map<number, number[]>
   private readonly grenades = new Map<number, number[]>()
   private readonly swaps = new Map<number, readonly WeaponSwap[]>()
+  /** Each slot's flag throws (drop frames, `flagThrows3d`: the rule the first-person rig reads too). */
+  private readonly throws: Map<number, number[]>
   private readonly phases = new WeakMap<LifeView, Float64Array>()
   private killSource: readonly ReplayKill[] | null = null
   private melee = new Map<string, number[]>()
@@ -74,6 +80,8 @@ export class Motion3d {
   }
   private readonly scratch = newClipMix()
   private uses: { fps: number; dodges: Map<number, DodgeShot[]>; fp: Map<number, UseShot[]> } | null = null
+  /** The carried equipment uses by slot (`activationShots`), read on first use. */
+  private activations: Map<number, ActivationShot[]> | null = null
 
   /** `held`: the weapon held by a slot at a frame (the one the scene shows). */
   constructor(ctx: ActionContext, held: (slot: number, frame: number) => HeldWeapon3d | null) {
@@ -87,6 +95,7 @@ export class Motion3d {
     this.coups = actionsBySlot(ctx.doc, 'melee')
     for (const g of ctx.doc.grenades) this.grenades.set(g.slot, [...(this.grenades.get(g.slot) ?? []), g.t])
     for (const list of this.grenades.values()) list.sort((a, b) => a - b)
+    this.throws = flagThrowsBySlot(ctx.doc)
   }
 
   /**
@@ -108,7 +117,11 @@ export class Motion3d {
     const q = this.input
     q.frame = frame
     q.fps = Math.max(1, this.ctx.inputs().framesPerSecond)
+    this.events.throws = this.throws.get(life.slot) ?? NO_FRAMES
     q.weapon = this.weaponClass(xuid, life.slot, frame)
+    // Through a flag throw the body keeps the carry's class until the throw hands over (`flagThrowAt`).
+    const thrown = flagThrowAt(this.events.throws, frame, q.fps, clips.get(FLAG_THROW_CLIP) ?? null)
+    if (thrown && frame < thrown.handover) q.weapon = CARRIED_OBJECT_CLASS.flag
     q.stances = this.stances.get(life.slot) ?? NO_STANCES
     q.gait = aboard ? null : this.gaitOf(life, frame, q.fps, clips)
     this.events.meleeStart = this.meleeOf(xuid, life.slot)
@@ -117,6 +130,8 @@ export class Motion3d {
     this.events.swaps = this.swapsOf(life.slot)
     this.events.reload = this.reloadAt(xuid, life, frame)
     this.events.dodges = this.usesAt(q.fps).dodges.get(life.slot) ?? NO_DODGES
+    this.activations ??= activationShots(this.ctx.doc)
+    this.events.activations = this.activations.get(life.slot) ?? NO_ACTIVATIONS
     q.reloadClip = this.reloadClip(clips, life.slot, frame, q.weapon)
     q.played = drawRecorder.on ? (kind, t) => this.recordPlayed(xuid, life.slot, kind, t) : undefined
     return selectClips(q, clips, out)

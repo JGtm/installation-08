@@ -78,14 +78,19 @@ export function gaugeWeapons(doc: ReplayDocumentReady): Set<string> {
     const family = familyOf(r)
     if (family) set.add(family)
   }
+  // A magazine of 0 says nothing of the kind: the game stores 0 in the magazine of an empty
+  // magazine weapon and of every battery weapon (the reader FUN_140ea1018 with the gate closed), so
+  // only a count above 0 makes a magazine weapon. This set is the FALLBACK for a weapon its tag does
+  // not name (`weaponMagazine.isBatteryWeapon`): the tag decides every weapon it names, so an unfired
+  // battery weapon, which the film never gauges, still reads full.
   for (const r of doc.ammoReads) {
     if (r.gauge != null) note(gauged, r)
-    if (r.mag != null) note(magazine, r)
+    if (r.mag != null && r.mag > 0) note(magazine, r)
   }
   for (const inv of doc.inventory ?? []) {
     ;(inv.am ?? []).forEach((a, w) => {
       if (a?.gauge != null) note(gauged, { slot: inv.slot, t: inv.t, w })
-      if (a?.mag != null) note(magazine, { slot: inv.slot, t: inv.t, w })
+      if (a?.mag != null && a.mag > 0) note(magazine, { slot: inv.slot, t: inv.t, w })
     })
   }
   return new Set([...gauged].filter((family) => !magazine.has(family)))
@@ -158,17 +163,22 @@ export function heldCharges(doc: Pick<ReplayDocumentReady, 'ammoReads'>): HeldCh
   return out.sort((a, b) => a.startMs - b.startMs)
 }
 
+/** chargeHeldAt: `gaugeChargeAt` finds one. */
+export function chargeHeldAt(charges: readonly HeldCharge[], slot: number, w: number, ms: number): boolean {
+  return gaugeChargeAt(charges, slot, w, ms) !== null
+}
+
 /**
- * chargeHeldAt says whether life `slot` holds a charge of emplacement `w` at `ms`: from the hold's
+ * gaugeChargeAt is the hold in which life `slot` holds a charge of emplacement `w` at `ms`, or null: from the hold's
  * start (the drain's first read) up to its release (the shot's jump; without one, the last drain read),
  * the release frame included. The charge-up before the drain is not in the film, so it is not covered.
  */
-export function chargeHeldAt(charges: readonly HeldCharge[], slot: number, w: number, ms: number): boolean {
+export function gaugeChargeAt(charges: readonly HeldCharge[], slot: number, w: number, ms: number): HeldCharge | null {
   for (const c of charges) {
     if (c.startMs > ms) break
-    if (c.slot === slot && c.w === w && ms <= (c.releaseMs ?? c.endMs)) return true
+    if (c.slot === slot && c.w === w && ms <= (c.releaseMs ?? c.endMs)) return c
   }
-  return false
+  return null
 }
 
 /** heldChargeAt: the held charge of life `slot` that covers `ms`, or null. */

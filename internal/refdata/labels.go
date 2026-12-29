@@ -92,6 +92,9 @@ var (
 	weaponIconsTags = parseWeaponIconsTags()
 )
 
+// WeaponName is a weapon key's name as the app shows it ("Bandit Evo"), "" for a key it does not know.
+func WeaponName(key string) string { return weaponNames[key].En }
+
 func parseWeaponNames() weaponNamesTable {
 	var t weaponNamesTable
 	if err := json.Unmarshal(weaponNamesJSON, &t); err != nil {
@@ -128,6 +131,8 @@ func WeaponKeys() map[uint32]string {
 
 // familyToKey is the weapon family (high-32 of the 64-bit weapon id) to weapon_key
 // join, extracted from LevelUp's weapon registry (FilmshellWeaponKeysByFamily).
+// A stored match document names its picked-up weapons from this table, so a family added here needs a
+// new replay.SchemaVersion.
 var familyToKey = map[uint32]string{
 	0x2b1824d5: "hinf_br75",
 	0x2fb21c87: "hinf_bandit",
@@ -137,6 +142,7 @@ var familyToKey = map[uint32]string{
 	0xfd98554c: "hinf_vk78_commando",
 	0x0a1992bc: "hinf_s7_sniper",
 	0xb619d84a: "hinf_cqs48_bulldog",
+	0xcc7fe33f: "hinf_cqs48_bulldog", // a second CQS48 Bulldog tag (libtool about: name CQS48 Bulldog)
 	0x767db96d: "hinf_hydra",
 	0x71ab0a2c: "hinf_m41_spnkr",
 	0x9d6aaed2: "hinf_fuel_rod_spnkr",
@@ -149,6 +155,7 @@ var familyToKey = map[uint32]string{
 	0x0d20c469: "hinf_skewer",
 	0x230447b1: "hinf_cindershot",
 	0x2ac9c2ff: "hinf_heatwave",
+	0x5ac6cfb2: "hinf_heatwave", // the ranked Heatwave, the tag ranked films record
 	0xc30d87c7: "hinf_ravager",
 	0x9387a8b9: "hinf_shock_rifle",
 	0x1a22fee6: "hinf_shock_rifle",
@@ -165,6 +172,41 @@ var familyToKey = map[uint32]string{
 	0x00007ca9: "hinf_unarmed",
 	0xe9e7ff79: "hinf_coil_kinetic",
 	0x1d63a8cd: "hinf_coil_kinetic",
+}
+
+// LOCAL-CHANGE: initial barrel velocities in world units per second, keyed
+// by weapon_key. From the weapon library's WeaponShot.InitialVelocity and
+// Barrels[0] for the alternate barrel (proj tag, not a velocity inferred
+// from linked shots). Shared identifiers have the same barrel speeds.
+// Missing or unverified barrels stay unknown. The decoder runs without
+// a local game install, including on the archive machines.
+var launchSpeeds = map[string][2]float32{
+	"hinf_br75":            {480},
+	"hinf_bandit":          {480},
+	"hinf_bandit_evo":      {480},
+	"hinf_ma40_ar":         {360},
+	"hinf_ma5k_avenger":    {360},
+	"hinf_vk78_commando":   {450},
+	"hinf_s7_sniper":       {600},
+	"hinf_cqs48_bulldog":   {3000},
+	"hinf_hydra":           {50, 13},
+	"hinf_m41_spnkr":       {12},
+	"hinf_fuel_rod_spnkr":  {17},
+	"hinf_sidekick":        {240},
+	"hinf_plasma_pistol":   {65, 20},
+	"hinf_needler":         {9.5},
+	"hinf_sentinel_beam":   {1000},
+	"hinf_skewer":          {120},
+	"hinf_cindershot":      {20},
+	"hinf_heatwave":        {40, 40},
+	"hinf_ravager":         {45, 45},
+	"hinf_shock_rifle":     {5000},
+	"hinf_disruptor":       {150},
+	"hinf_mangler":         {75},
+	"hinf_mutilator":       {3000, 3000},
+	"hinf_pulse_carbine":   {15},
+	"hinf_stalker_rifle":   {310, 4000},
+	"hinf_vestige_carbine": {450},
 }
 
 // rolesByKey is the weapon_key to combat role join, from LevelUp's weapon registry.
@@ -216,6 +258,7 @@ func Labels() replay.LabelCatalog {
 
 	cat.Icons = buildIcons()
 	cat.Tints = replayLabels.ShotTints
+	cat.LaunchSpeeds = launchSpeeds
 	cat.Impacts = replayLabels.ShotImpact
 	cat.Roles = rolesByKey
 	cat.EquipmentFamilies = buildEquipmentFamilies()

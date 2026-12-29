@@ -18,6 +18,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 import type { CoatPaint } from './armorCoat3d'
 import { ARMURE_NEUTRE, RUGOSITE_ARMURE_NEUTRE, armorMaterial } from './armorMaterial3d'
 import type { Dress } from './armory3d'
+import { hideBareBones } from './bareBones3d'
 import { playerCvwFlags, setCvwFlags, type BakedLight } from './bakedLightShader'
 import { cullBody, refreshBody, releaseBody } from './bodyCull3d'
 import { buildBodyShadow, releaseMergedShadow } from './bodyShadow3d'
@@ -29,6 +30,7 @@ import { dressSpartan } from './spartanArmor3d'
 import { SpartanMerge, spartanMergeOn } from './spartanMerge3d'
 import { cloneMaterial } from './cloneMaterial3d'
 import { guardLevelFog } from './lighting'
+import { markProbeRecipient } from './playerProbe3d'
 
 export interface SpartanCopy {
   source: THREE.Object3D
@@ -68,7 +70,10 @@ export function copySpartan(source: THREE.Object3D, tint: THREE.Color, dress: Dr
     return null
   }
   const materials = dressed ? copyMaterials(root, (m) => paintMaterial(m, dress.coat.get(m))) : copyMaterials(root, (m) => tinted(m, tint))
-  for (const m of materials) guardLevelFog(m)
+  for (const m of materials) {
+    markProbeRecipient(m, 'world')
+    guardLevelFog(m)
+  }
   if (baked) for (const m of materials) baked.apply(m)
   // A third-person player takes the level's CVW character light (bit 0, `playerCvwFlags`); under a
   // team override its team is not known yet (`syncSpartanCvw` sets it on its first frame).
@@ -84,6 +89,8 @@ export function copySpartan(source: THREE.Object3D, tint: THREE.Color, dress: Dr
   // on the final materials, culled like the pieces (`refreshBody` registers them). Switch off: nothing.
   const merge = spartanMergeOn() && skeletons.length === 1 ? SpartanMerge.build(root, skeletons[0], materials) : undefined
   refreshBody(root)
+  // Last, on what hangs from the bones by now: the rest of the skeleton leaves the draw's walks.
+  hideBareBones(root)
   return { source, rig, materials, skeletons, merge, cvwMode, cvwFlags }
 }
 

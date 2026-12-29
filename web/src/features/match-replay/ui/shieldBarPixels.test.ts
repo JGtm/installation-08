@@ -63,9 +63,10 @@ describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('the full-shield bar, pixel for p
     keys.set(b, key)
     return key as unknown as CanvasImageSource & { width: number; height: number }
   }
-  const quads = barQuadsOnQuad(shieldBarQuads(part, { shield: 1, brokenAgeMs: null, chase: 1 }, size)!)
+  // A skipped suite's body still runs when the tests are collected: with no served set, build nothing.
+  const quads = part ? barQuadsOnQuad(shieldBarQuads(part, { shield: 1, brokenAgeMs: null, chase: 1 }, size)!) : []
   // One pixel a unit over the 940 x 80 quad.
-  const r = rasterizeQuads(quads, images, { x: 0, y: 0, w: 940, h: 80 }, 1)
+  const r = part ? rasterizeQuads(quads, images, { x: 0, y: 0, w: 940, h: 80 }, 1) : (null as never)
 
   /** A native-size quad's program output at the quad's pixel (px, py), texel-exact: premultiplied rgb and a. */
   const programAt = (q: ShieldLightQuad, px: number, py: number): [number, number, number, number] => {
@@ -76,15 +77,18 @@ describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('the full-shield bar, pixel for p
     if (q.flipX) tx = p.w - 1 - tx
     if (q.flipY) ty = p.h - 1 - ty
     const i = (ty * p.w + tx) * 4, R = p.data[i] / 255, G = p.data[i + 1] / 255, B = p.data[i + 2] / 255, A = p.data[i + 3] / 255
-    const op = Math.min(1, Math.max(0, q.opacity))
+    // The running opacity (the HUD Opacity factor included) reaches col.a unclamped, and the program
+    // saturates each output channel only at its end (`quadAlpha`, shieldLightPaint `quadOpacity`).
+    const op = Math.max(0, q.opacity)
+    const sat = (v: number) => Math.min(1, Math.max(0, v))
     const t = q.twoTone
-    if (!t) { const a = A * op; return [R * a, G * a, B * a, a] }
+    if (!t) { const a = A * op; return [sat(R * a), sat(G * a), sat(B * a), sat(a)] }
     // shbc 631fd86e (model/shieldScreen's header): mask, c, color, a = mask A color.a, rgb = mask R color.rgb a.
     const mask = edgeOf(t.max + t.maxEdge - B, t.maxEdge) * (1 - edgeOf(t.min + t.minEdge - B, t.minEdge))
     const c = edgeOf(t.cur + t.edge - B, t.edge)
     const col = [0, 1, 2, 3].map((k) => t.right[k] + c * (t.left[k] - t.right[k]))
     const a = mask * A * col[3] * op
-    return [mask * R * col[0] * a, mask * R * col[1] * a, mask * R * col[2] * a, a]
+    return [sat(mask * R * col[0] * a), sat(mask * R * col[1] * a), sat(mask * R * col[2] * a), sat(a)]
   }
 
   it('composites the layers of the middle column as their programs and blends give, in linear light', () => {

@@ -21,8 +21,8 @@ func TestMasqueDecalDuShader(t *testing.T) {
 	if masque != 0xcfb94e0f || opacite == nil || *opacite != 0.75 {
 		t.Fatalf("25144b6b: mask %08x opacity %v, want cfb94e0f 0.75", masque, opacite)
 	}
-	if masque, _ := masqueDecalDuShader(0x6c9041ff, params, pp); masque != 0 {
-		t.Errorf("untraced shader 6c9041ff: mask %08x, want none", masque)
+	if masque, _ := masqueDecalDuShader(0x00000001, params, pp); masque != 0 {
+		t.Errorf("untraced shader: mask %08x, want none", masque)
 	}
 	sans := ParametresShader{0x82303557: 64}
 	if masque, opacite := masqueDecalDuShader(0x25144b6b, sans, pp); masque != 0 || opacite != nil {

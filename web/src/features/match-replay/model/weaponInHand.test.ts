@@ -61,6 +61,20 @@ describe('carriedObjectAt', () => {
   })
 })
 
+describe('weaponInHand asked again', () => {
+  it('keeps one answer per player and document for the film frame, and reads a new frame anew', () => {
+    const doc = ctfDoc()
+    const other = ctfDoc({ loadouts: [{ t: 10, slot: 512, w: ['0xCCCC', '0xBBBB'] }] })
+    const first = weaponInHand(doc, 512, 15)
+    expect(first?.id).toBe('0xAAAA')
+    expect(weaponInHand(doc, 513, 15)).toBeNull()
+    expect(weaponInHand(doc, 512, 15.7)).toBe(first)
+    expect(weaponInHand(other, 512, 15)?.id).toBe('0xCCCC')
+    expect(weaponInHand(doc, 512, 30)).toBeNull()
+    expect(weaponInHand(doc, 512, 15)?.id).toBe('0xAAAA')
+  })
+})
+
 describe('the flag in hand', () => {
   it('replaces the weapon while it is carried, and gives it back after', () => {
     const doc = ctfDoc()
@@ -71,8 +85,9 @@ describe('the flag in hand', () => {
     expect(handObject(doc, 512, 50)).toBeNull()
   })
 
-  it('takes the identifier of any object pickup of the match when the carrier has none of his own', () => {
-    const doc = ctfDoc({ weaponChanges: [{ t: 90, slot: 513, kind: 'taken', w: FLAG, k: 2 }] })
+  it('takes the identifier of any carry of the match when his own has no pickup', () => {
+    const flagCarries = [...ctfDoc().flagCarries, { team: 0, spans: [{ state: 'carried', t0: 88, t1: 95, x: 1, y: 1, xuid: 'B' }] }] as ReplayDocument['flagCarries']
+    const doc = ctfDoc({ flagCarries, weaponChanges: [{ t: 90, slot: 513, kind: 'taken', w: FLAG, k: 2 }] })
     expect(handObject(doc, 512, 30)?.id).toBe('0x2A392328')
   })
 
@@ -378,6 +393,15 @@ describe('a life without any loadout reading', () => {
 })
 
 describe('flagObjectIdOf', () => {
+  it('is what a carrier takes during his carry, whatever emplacement it lands in', () => {
+    const taken = { t: 22, slot: 512, kind: 'taken' as const, w: FLAG }
+    expect(flagObjectIdOf(ctfDoc({ weaponChanges: [{ ...taken, k: 1 }] }))).toBe('0x2A392328')
+  })
+
+  it('is never another weapon that landed in the object emplacement', () => {
+    const taken = { t: 22, slot: 512, kind: 'taken' as const, w: FLAG }
+    expect(flagObjectIdOf(ctfDoc({ weaponChanges: [{ t: 0, slot: 513, kind: 'taken', w: 'e9e7ff79', k: 2 }, { ...taken, k: 2 }] }))).toBe('0x2A392328')
+  })
   it('is the object the first located carrier holds', () => {
     expect(flagObjectIdOf(ctfDoc())).toBe('0x2A392328')
   })

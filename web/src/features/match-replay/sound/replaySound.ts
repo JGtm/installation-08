@@ -185,7 +185,7 @@ import { worldTwinOf } from './equipmentWorldTwin'
 import { announcerSoundEvents, type AnnouncerTrackInput } from './announcerSound'
 import { skullSoundEvents } from './skullSound'
 import { zoneSoundEvents } from './zoneSound'
-import { fireBurstSoundEvents, OTHER_SHOOTER_GAIN_DB } from './fireBurstSound'
+import { fireBurstSoundEvents } from './fireBurstSound'
 import { frameToMs, msToFrames } from '../../../lib/replay/replayLogic'
 import { magazineAtReload } from '../model/reloadMagazine'
 import { reloadReadings, type ReloadReading } from '../model/reloadStarts'
@@ -194,6 +194,7 @@ import { soundEvent, type ReplaySoundEvent } from './replaySoundVariants'
 import { vehicleDestructionSound } from './vehicleDestructionSound'
 import { vehiclePositionAt } from '../model/vehiclesLayer'
 import { vehicleShotSoundStem } from '../model/vehicleWeaponRegistry'
+import { releasesCharge } from '../model/weaponCharge'
 import { buildLivesBySlot, lifeOfSlotAt, soundPositionOfSlot, type PlayerPosAt } from '../model/livesPosition'
 import { buildCarrierPosAt } from '../model/carrierPosition'
 
@@ -610,8 +611,8 @@ export function buildSoundTimeline(
   let sortedShots: readonly ReplaySoundEvent[] | null = null
   // THE FOLLOWED PLAYER (from the announcer's own input, the only part of the track that already
   // carries it): his own shots stay WITHOUT A PLACE — full, centered, the audio perspective
-  // follows the life, not the camera (`soundPositionOfSlot`) — and every other shooter's carries
-  // `OTHER_SHOOTER_GAIN_DB` on top of the distance fall-off (`fireBurstSound.ts`).
+  // follows the life, not the camera (`soundPositionOfSlot`) — and every other shooter's has its
+  // place, at the game's own level (`withGameShots`), with no stand-in offset (`fireBurstSound.ts`).
   const followed = announcer?.followed ?? null
   const shotLives = buildLivesBySlot(doc.tracks)
   if (categories.weapon) {
@@ -804,13 +805,13 @@ export function shotSoundEventOf(
   // At the shot's own millisecond: its frame PLUS its offset inside the frame (`Shot.O`, the film's
   // sub-frame time). The frame alone put the MA5K's 50 ms rounds (1200 RPM) 33 and 66 ms apart.
   const ev = soundEvent(frameToMs(s.t, doc) + (s.o ?? 0), stem, own ? undefined : { x: s.x, y: s.y })
-  // The film marks this shot a held charge's release (`Shot.charged`, shot_charge.go):
+  // This shot is a held charge's release (`weaponCharge.releasesCharge`):
   // `withGameShots` (gameShotSound.ts) then picks the weapon's charged shot sound over its
   // normal one. LOCAL-CHANGE (infinite-theater-3d, fix/charged-shot): the single place this flag
-  // is set, from `s.charged` -- `fix/pp-sound-wire`'s `charged` field existed with nothing to set it.
-  const chargedEv = s.charged ? { ...ev, charged: true as const } : ev
+  // is set.
+  const chargedEv = releasesCharge(doc, s) ? { ...ev, charged: true as const } : ev
   // The own shot has no place but still plays in the shooter's acoustic space (`acousticSpace.ts`).
-  if (!own) return { ...chargedEv, gainDb: OTHER_SHOOTER_GAIN_DB }
+  if (!own) return chargedEv
   // Its first-person low-ammo layer follows the rounds left after it (`gameShotSound.ts`'s
   // clipcountGain), from the same reading the reload's empty clip uses (`magazineAtReload`).
   let readings = reloadsOfDoc.get(doc)

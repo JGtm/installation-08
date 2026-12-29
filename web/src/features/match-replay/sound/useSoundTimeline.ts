@@ -17,6 +17,7 @@ import { spaceLookupOf } from './acousticSpace'
 import type { AmbienceLayout } from './ambienceZones'
 import type { AnnouncerTrackInput } from './announcerSound'
 import type { ObjectiveSide } from './objectiveSound'
+import { chargeSoundEvents } from './chargeSound'
 import { footTakeStem } from './footstepManifest'
 import { flybySoundEventsLive, type FlybyLiveState } from './flybySound'
 import { footstepSoundEventsLive, type FootstepLiveState } from './footstepSound'
@@ -98,6 +99,12 @@ export function useSoundTimeline(
   // Each event's layers hold for one manifest and one space lookup: either new drops them.
   const gameShotCache = useMemo(() => (footsteps ? new WeakMap<ReplaySoundEvent, readonly ReplaySoundEvent[]>() : undefined), [footsteps, space])
   const vehicleGunCache = useMemo(() => (vehicleGuns ? new WeakMap<ReplaySoundEvent, readonly ReplaySoundEvent[]>() : undefined), [vehicleGuns])
+  // THE WORK NO FOLLOWED PLAYER CHANGES stays out of the track's memo, so a follow change (a
+  // player to the free camera, or to another player) redoes only what differs for the followed
+  // player: the throws (read from every life of the match) here, and every track's timed steps
+  // in the footsteps' live state (`footstepSoundEventsLive` plays only the old and the new
+  // followed player's tracks again). The rest of the track takes `followed` in its own reading.
+  const throws = useMemo(() => (categories.grenade ? grenadeThrows(doc) : null), [doc, categories.grenade])
   const timeline = useMemo(() => {
     // A live update reads again only the shots it appended (and, with a followed player, those in a
     // touched life's window); equal to the whole shot loop. An ordinary match is built whole.
@@ -124,6 +131,8 @@ export function useSoundTimeline(
       footstepState.current = steps
       extras.push(steps.events)
     }
+    // The charge-up of the weapons that charge, over the film's own trigger holds.
+    if (categories.weapon && footsteps?.charges) extras.push(chargeSoundEvents(doc, footsteps, followed))
     // The rounds passing the followed player, where the extraction found the weapon's flyby. A live
     // update reads again only the shots it can move (equal to the whole `flybySoundEvents`).
     if (categories.weapon && footsteps?.flybys) {
@@ -162,13 +171,12 @@ export function useSoundTimeline(
     // The throw is the universal rig clip's own sound events, never a premixed per-type file: the
     // voice line (where the install gave the grunts, `grenadeGruntSound.ts`) and the armor foley
     // that comes with it, at its animation frames. Without the extraction a throw is silent.
-    if (categories.grenade) {
-      const throws = grenadeThrows(doc)
+    if (categories.grenade && throws) {
       if (grunts) extras.push(throwGruntEvents(doc, grunts, followed, throws))
       if (footsteps) extras.push(throwFoleyEvents(doc, footsteps, followed, throws))
     }
     return mergeExtras(shots, extras)
-  }, [doc, kills, categories, sideOfXuid, allyTeam, announcer, weaponSounds, footsteps, followed, grunts, gameShotCache, space, vehicleGuns, vehicleGunCache])
+  }, [doc, kills, categories, sideOfXuid, allyTeam, announcer, weaponSounds, footsteps, followed, grunts, throws, gameShotCache, space, vehicleGuns, vehicleGunCache])
   // The whole theme the intro plays the rise of, when the install gave it (`introSound.ts`).
   const introTheme = footsteps?.intro ? footTakeStem(footsteps.intro.file) : undefined
   return { timeline, announcer, introTheme }

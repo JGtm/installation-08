@@ -8,10 +8,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
 )
 
 // fakeStore is a Builder + ready callback pair backed by a real temp folder: a build writes
@@ -208,6 +212,62 @@ func TestRunnerEnqueueFirst(t *testing.T) {
 	}
 }
 
+// TestRunnerWaitedBuilds: a build the viewer waits for has every core, and so has the background build it
+// waits behind; the others have half.
+func TestRunnerWaitedBuilds(t *testing.T) {
+	all := max(runtime.NumCPU(), jobpriority.HalfCores()+1)
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(all))
+	const half, whole = "half", "whole"
+	cores := func() string {
+		switch runtime.GOMAXPROCS(0) {
+		case jobpriority.HalfCores():
+			return half
+		case min(runtime.NumCPU(), all):
+			return whole
+		}
+		return fmt.Sprint(runtime.GOMAXPROCS(0))
+	}
+	reached, goOn := make(chan string), make(chan struct{})
+	r, err := New(func(_ context.Context, module, _, _ string) (BuildResult, error) {
+		reached <- module
+		<-goOn
+		return BuildResult{}, nil
+	}, "", func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Start()
+	defer r.Stop(2 * time.Second)
+	at := func(module, want string) {
+		t.Helper()
+		if got := <-reached; got != module || cores() != want {
+			t.Fatalf("%s builds on %s of the cores, want %s on %s", got, cores(), module, want)
+		}
+	}
+	now := func(what, want string) {
+		t.Helper()
+		if got := cores(); got != want {
+			t.Fatalf("%s: %s of the cores, want %s", what, got, want)
+		}
+	}
+
+	r.Enqueue("background")
+	at("background", half)
+	r.EnqueueFirst("map")
+	now("a map waits behind it", whole)
+	r.Cancel("map")
+	now("the map was cancelled", half)
+	r.EnqueueFirst("map")
+	r.Enqueue("later")
+	goOn <- struct{}{}
+	at("map", whole)
+	goOn <- struct{}{}
+	at("later", half)
+	r.EnqueueFirst("later")
+	now("the viewer asks for the running build", whole)
+	goOn <- struct{}{}
+}
+
 func TestRunnerCancelQueuedAndRunning(t *testing.T) {
 	f := newFakeStore(t)
 	f.delay = 100 * time.Millisecond
@@ -313,6 +373,25 @@ func TestRunnerStopCancelsCooperativeBuild(t *testing.T) {
 	}
 }
 
+// TestRunnerStopBeginsNothingQueued — a build still queued when the runner stops never begins: closing
+// the app during setup ends it.
+func TestRunnerStopBeginsNothingQueued(t *testing.T) {
+	f := newFakeStore(t)
+	f.delay = time.Second
+	r := runnerOf(t, f)
+	r.Start()
+	r.Enqueue("moda")
+	r.Enqueue("modb")
+	waitState(t, r, "moda", StateBuilding)
+	r.Stop(3 * time.Second)
+	time.Sleep(20 * time.Millisecond) // the pump's next turn
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.builds["moda"] != 1 || f.builds["modb"] != 0 {
+		t.Fatalf("builds begun: %v, want moda alone", f.builds)
+	}
+}
+
 // TestRunnerAbsentAndReady — a module with no file and no build reports absent; a module
 // whose file already exists reports ready without queuing a build.
 func TestRunnerAbsentAndReady(t *testing.T) {
@@ -341,6 +420,37 @@ func TestRunnerAbsentAndReady(t *testing.T) {
 	f.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("prebuilt builds = %d, want 0 (already on disk)", n)
+	}
+}
+
+// TestRunnerUnderway — the runner answers for a module it is building or has queued without
+// looking at any file, and says so when it holds no state of its own for one.
+func TestRunnerUnderway(t *testing.T) {
+	f := newFakeStore(t)
+	f.delay = 300 * time.Millisecond
+	var looked atomic.Int32
+	r, err := New(f.build, "", func(module string) bool { looked.Add(1); return f.ready(module) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetDest(f.path)
+	r.Start()
+	defer r.Stop(2 * time.Second)
+	r.Enqueue("one")
+	waitBuilding(t, r, "one")
+	r.Enqueue("two")
+	before := looked.Load()
+	if s, ok := r.Underway("one"); !ok || s.State != StateBuilding {
+		t.Fatalf("one: %v %s, want building", ok, s.State)
+	}
+	if s, ok := r.Underway("two"); !ok || s.State != StateQueued || s.QueuePosition != 1 {
+		t.Fatalf("two: %v %s at %d, want queued at 1", ok, s.State, s.QueuePosition)
+	}
+	if s, ok := r.Underway("ghost"); ok {
+		t.Fatalf("ghost: %s, want no state", s.State)
+	}
+	if n := looked.Load(); n != before {
+		t.Fatalf("asking looked at %d files, want none", n-before)
 	}
 }
 
@@ -427,6 +537,53 @@ func TestProgressReporterMovesOnlyForward(t *testing.T) {
 	}
 	if v.stage != "textures" {
 		t.Fatalf("stage = %q, want textures", v.stage)
+	}
+}
+
+// TestWithProgressRange: a step under a range moves the bar over its own part, a range inside a range
+// too, and a context without a reporter stays one.
+func TestWithProgressRange(t *testing.T) {
+	r, err := New(func(context.Context, string, string, string) (BuildResult, error) { return BuildResult{}, nil }, "", func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(context.Background(), progressKey{}, &progressReporter{r: r, module: "moda"})
+	frac := func() float64 {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.progress["moda"].frac
+	}
+	first, second := WithProgressRange(ctx, 0, 0.5), WithProgressRange(ctx, 0.5, 1)
+	for _, step := range []struct {
+		ctx        context.Context
+		frac, want float64
+	}{{first, 0.5, 0.25}, {first, 1.5, 0.5}, {second, 0, 0.5}, {WithProgressRange(second, 0.5, 1), 0.5, 0.875}} {
+		ProgressFromContext(step.ctx).Report(step.frac, "step")
+		if got := frac(); got != step.want {
+			t.Fatalf("after %v: %v, want %v", step.frac, got, step.want)
+		}
+	}
+	if ProgressFromContext(WithProgressRange(context.Background(), 0, 1)) != nil {
+		t.Fatal("a range made a reporter out of none")
+	}
+}
+
+// TestCounted: a pool's count moves the bar over its range, and a step of that pool reports nothing.
+func TestCounted(t *testing.T) {
+	r, err := New(func(context.Context, string, string, string) (BuildResult, error) { return BuildResult{}, nil }, "", func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithProgressRange(context.WithValue(context.Background(), progressKey{}, &progressReporter{r: r, module: "moda"}), 0.5, 1)
+	Counted(ctx, "Pieces", 8)(4)
+	r.mu.Lock()
+	got := r.progress["moda"]
+	r.mu.Unlock()
+	if want := (progressInfo{0.75, "Pieces 4/8"}); got != want {
+		t.Fatalf("after 4 of 8: %+v, want %+v", got, want)
+	}
+	if Counted(WithoutProgress(ctx), "Coatings", 3) != nil {
+		t.Fatal("a step of a counted pool still reports")
 	}
 }
 

@@ -4,10 +4,12 @@ package weapons
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // equipmentPadEffect is the equipment pad's glow effect. The pad's Forge kit (`foki e444bcc9`,
@@ -85,6 +87,19 @@ type PadGlow struct {
 	Looping  bool       `json:"looping"`
 	Parallel bool       `json:"parallel"`
 	Events   []PadEvent `json:"events"`
+	// ShotLights: the effect's cheap lights (`gldf` parts) as the weapon idle and shot effects serve
+	// theirs (ShotLight: the part's event, timing, location, camera mode and offset, and the light's
+	// color, intensity and radius functions), read by the Library (readShotLights). The view draws
+	// them through the light pool as the idle path does. Empty when the Library cannot open.
+	ShotLights []PadLight `json:"shotLights,omitempty"`
+}
+
+// PadLight is one cheap light of a pad glow: the light as a shot effect serves it (readShotLights:
+// the part's event, location, camera mode and offset) and its camera distance fade (start, end;
+// gldf +0x94, +0x98).
+type PadLight struct {
+	CameraFade [2]float32 `json:"cameraFade"`
+	ShotLight
 }
 
 // PadEvent is one event of the pad effect: its delay and duration bounds (seconds) and its parts.
@@ -124,14 +139,27 @@ type FlareOcclusion struct {
 	Pixels           [2]float32 `json:"pixels"`
 	Offset           float32    `json:"offset"`
 	Direction        uint16     `json:"direction"`
+	// ReflectionIntensity and ReflectionScale: that same reflection's intensity curve max and its
+	// scale X / Y curve maxima. The exe (infinite-library coverage-lens.md "Visibility rule") drops
+	// the whole flare when the occlusion reflection's intensity or radius is <= 0 (0x14048c945),
+	// estimates the box's pixels as r * 0.5 * (H * scaleX + W * scaleY) / w and spans the box
+	// (+-r * scaleX, +-r * scaleY). Both 0 when the index is out of range.
+	ReflectionIntensity float32    `json:"reflectionIntensity"`
+	ReflectionScale     [2]float32 `json:"reflectionScale"`
+	// FalloffFunction: the lens root's falloff function (+0x7c enum), the curve the smoothed
+	// visible fraction goes through before it multiplies every reflection's intensity.
+	FalloffFunction uint16 `json:"falloffFunction"`
 }
 
 // flareOcclusionOf is `l`'s occlusion box as served.
 func flareOcclusionOf(l *himap.LensFlare) FlareOcclusion {
 	o := FlareOcclusion{Reflection: l.OcclusionReflection, InnerRadius: l.OcclusionInnerRadius, Pixels: l.OcclusionPixels,
-		Offset: l.OcclusionOffset, Direction: l.OcclusionDirection}
+		Offset: l.OcclusionOffset, Direction: l.OcclusionDirection, FalloffFunction: l.FalloffFunction}
 	if i := int(l.OcclusionReflection); i < len(l.Reflections) {
-		o.ReflectionRadius = l.Reflections[i].Radius.Max
+		r := l.Reflections[i]
+		o.ReflectionRadius = r.Radius.Max
+		o.ReflectionIntensity = r.Intensity.Max
+		o.ReflectionScale = [2]float32{r.ScaleX.Max, r.ScaleY.Max}
 	}
 	return o
 }
@@ -145,13 +173,51 @@ type PadReflection struct {
 }
 
 // readPadGlows reads every pad kind's glow and writes their textures into dir; a kind whose effect
-// the game holds no readable one of is left out (the view draws none for it).
-func readPadGlows(ctx context.Context, a *himap.Arsenal, dir string) []PadGlow {
+// the game holds no readable one of is left out (the view draws none for it). Each glow's cheap
+// lights come from the Library's readers over the game's modules (gameRoot, module); without them
+// a glow keeps its other parts.
+func readPadGlows(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string) []PadGlow {
+	var gm *library.Game
+	if gameRoot != "" {
+		_, g, done, err := openEffectModules(ctx, true, gameRoot, module)
+		if err != nil {
+			slog.WarnContext(ctx, "pad glow cheap lights unavailable", "err", err)
+		} else {
+			defer done()
+			gm = g
+		}
+	}
 	out := []PadGlow{}
 	for _, k := range padKinds {
 		if g := readPadGlow(ctx, a, dir, k); g != nil {
+			g.ShotLights = padShotLights(ctx, gm, k.effect)
 			out = append(out, *g)
 		}
+	}
+	return out
+}
+
+// padShotLights reads effect `id`'s cheap lights through the Library (nil without it), as the shot
+// effects read theirs (shotReader.lights).
+func padShotLights(ctx context.Context, gm *library.Game, id uint32) []PadLight {
+	if gm == nil {
+		return nil
+	}
+	pe, err := gm.ParticleEffect(id)
+	if pe == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil
+	}
+	fades := map[string][2]float32{}
+	read := func(lid uint32) (*library.CheapLight, error) {
+		l, err := gm.CheapLight(lid)
+		if err == nil && l != nil {
+			fades[fmt.Sprintf("%08x", lid)] = l.CameraFade
+		}
+		return l, err
+	}
+	var out []PadLight
+	for _, l := range readShotLights(ctx, pe, read) {
+		out = append(out, PadLight{CameraFade: fades[l.Light], ShotLight: l})
 	}
 	return out
 }
@@ -167,7 +233,7 @@ func readPadGlow(ctx context.Context, a *himap.Arsenal, dir string, k padKind) *
 	if k.forgeType != 0 {
 		out.ForgeType = fmt.Sprintf("%08x", k.forgeType)
 	}
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
+	w := newEffectWriter(ctx, a, dir)
 	for _, ev := range events {
 		pe := PadEvent{Delay: ev.Delay, Duration: ev.Duration}
 		for _, part := range ev.Lights {
@@ -214,17 +280,12 @@ func padFlare(ctx context.Context, a *himap.Arsenal, w effectWriter, part himap.
 		if r.Flags&himap.LensReflectionNoRender != 0 {
 			continue
 		}
-		file, _, _, err := w.texture(r.Bitmap)
+		s, err := w.sheet(r.Bitmap)
 		if err != nil {
 			slog.WarnContext(ctx, "pad flare texture unreadable", "bitm", fmt.Sprintf("%08x", r.Bitmap), "err", err)
 			continue
 		}
-		srgb, _, err := a.EspaceBitmap(r.Bitmap)
-		if err != nil {
-			slog.WarnContext(ctx, "pad flare texture space unreadable", "bitm", fmt.Sprintf("%08x", r.Bitmap), "err", err)
-			continue
-		}
-		f.Reflections = append(f.Reflections, PadReflection{LensReflection: r, Texture: file, SRGB: srgb})
+		f.Reflections = append(f.Reflections, PadReflection{LensReflection: r, Texture: s.file, SRGB: s.srgb})
 	}
 	return f, true
 }

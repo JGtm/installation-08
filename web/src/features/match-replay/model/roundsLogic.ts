@@ -74,16 +74,136 @@
  *    **7.6 to 9.1 s AFTER**: it is the end-of-round screen of the game, not its end. Aligning there
  *    would put back an offset of eight seconds where one just removed thirty.
  *
- * THE LIMIT THAT REMAINS, NAMED: a round closed ON THE CLOCK where no one scores NOr
- * dies in the last seconds would freeze its series a little before its real end. The corpus
- * contains none of it (the 5 flips end at the round ceiling — 80 or 100 according to the
- * variant), and the error would be AHEAD by a few seconds, not by thirty. One does not correct
- * what one has not measured: the day a film shows it, it is here that one will have to come back.
+ * A ROUND CLOSED ON THE CLOCK ENDS WHEN THE CLOCK DOES (2026-12-28). Nobody scores in its last
+ * seconds, so its series froze up to 43 s before its real end: two of twelve measured Oddball
+ * breaks (last steps at 374.8 and 901.0 s, clocks out at 417.4 and 941.9 s). When the main round
+ * clock stops at zero after the last step and before the next round scores, that stop is the end
+ * (`clockRanOutAt`): the next round's clock is parked 8.0 to 8.3 s after it, exactly as after a
+ * round won at the ceiling. A round won in the last chance time without a step in it would still
+ * be dated at the clock's zero: no stored film shows one.
  */
+import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import {
   teamRoundScoreAtFrame,
   type ReplayScoreTimelineReady,
 } from '@/lib/replay/scoreTimeline'
+
+/**
+ * Per-document cache of the round clock's reset frames (`resetFramesOf`): the main clock's own
+ * `t` of each point whose `remainingS` is greater than the PREVIOUS point's — the instant the
+ * game parks the previous round's clock and starts the new one's (defect 2026-12-18: the
+ * scoreTimeline's `ScoreRound` carries no start-frame field of its own, generated.ts, so without
+ * this the round only "opens" once someone scores in it). Memoized on the `roundClock` object
+ * (one per document), computed once, never per frame.
+ */
+const resetFramesCache = new WeakMap<ReplayRoundClockReady, readonly number[]>()
+
+function resetFramesOf(roundClock: ReplayRoundClockReady): readonly number[] {
+  let frames = resetFramesCache.get(roundClock)
+  if (frames) return frames
+  const out: number[] = []
+  const points = roundClock.points
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].remainingS > points[i - 1].remainingS) out.push(points[i].t)
+  }
+  frames = out
+  resetFramesCache.set(roundClock, frames)
+  return frames
+}
+
+/**
+ * mainClockRoundAt: the round index (0-based) the main round clock is in at `frame` — the count
+ * of resets (`resetFramesOf`) at or before `frame`. Binary search over the memoized list, no
+ * per-frame allocation. Null without a usable round clock (absent, or no points at all).
+ * INFERRED: the clock's reset count lines up 1:1 with the scoreTimeline's own `round` numbering
+ * (round 0 before the first reset, round 1 from the first reset, and so on).
+ */
+export function mainClockRoundAt(roundClock: ReplayRoundClockReady | undefined, frame: number): number | null {
+  if (!roundClock || roundClock.points.length === 0) return null
+  const resets = resetFramesOf(roundClock)
+  let lo = 0
+  let hi = resets.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (resets[mid] <= frame) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/**
+ * resetClassOf classifies each reset (`resetFramesOf`) as opening a genuine new scoring round or
+ * a BONUS round (defect 2026-12-18, the CTF-with-overtime witness): a reset opens a new scoring
+ * round when the main clock RUNS again before the next reset (some point in that span has
+ * `rate !== 1`); a reset after which the main clock stays parked — rate 1 throughout, while only
+ * the overtime clock runs — never opens a round of its own. It is the previous scoring round's
+ * bonus round instead. `bonus[i]` describes the round opened by `resets[i]` (segment `i + 1`).
+ * Memoized per document, computed once.
+ */
+interface ResetClassification {
+  readonly bonus: readonly boolean[]
+}
+
+const resetClassCache = new WeakMap<ReplayRoundClockReady, ResetClassification>()
+
+function resetClassOf(roundClock: ReplayRoundClockReady): ResetClassification {
+  let cls = resetClassCache.get(roundClock)
+  if (cls) return cls
+  const resets = resetFramesOf(roundClock)
+  const points = roundClock.points
+  const bonus: boolean[] = []
+  for (let i = 0; i < resets.length; i++) {
+    const start = resets[i]
+    const end = i + 1 < resets.length ? resets[i + 1] : Infinity
+    let runsAgain = false
+    for (const p of points) {
+      if (p.t <= start) continue
+      if (p.t >= end) break
+      if (p.rate !== 1) {
+        runsAgain = true
+        break
+      }
+    }
+    bonus.push(!runsAgain)
+  }
+  cls = { bonus }
+  resetClassCache.set(roundClock, cls)
+  return cls
+}
+
+/**
+ * chainStartOf: for each clock segment (0-based reset count, cf. `mainClockRoundAt`), the
+ * earliest segment of its bonus chain — itself on a genuine scoring round (segment 0, or any
+ * segment whose opening reset is classified `runsAgain`), or the previous segment's own chain
+ * start when the segment is a bonus round (chained resets, e.g. two parked resets in a row, all
+ * fold back to the same chain start). Memoized per document alongside the classification.
+ */
+const chainStartCache = new WeakMap<ReplayRoundClockReady, readonly number[]>()
+
+function chainStartOf(roundClock: ReplayRoundClockReady): readonly number[] {
+  let starts = chainStartCache.get(roundClock)
+  if (starts) return starts
+  const { bonus } = resetClassOf(roundClock)
+  const out: number[] = [0]
+  for (let s = 1; s <= bonus.length; s++) {
+    out.push(bonus[s - 1] ? out[s - 1] : s)
+  }
+  starts = out
+  chainStartCache.set(roundClock, starts)
+  return starts
+}
+
+/**
+ * roundChainAt returns the clock segments (0-based reset counts, cf. `mainClockRoundAt`) from the
+ * chain start through `segment`, inclusive — `[segment]` alone on a genuine scoring round, or
+ * several when `segment` is a bonus round chained onto the scoring round(s) before it.
+ */
+function roundChainAt(roundClock: ReplayRoundClockReady, segment: number): number[] {
+  const start = chainStartOf(roundClock)[segment] ?? segment
+  const out: number[] = []
+  for (let s = start; s <= segment; s++) out.push(s)
+  return out
+}
 
 /** The winning camp of a round, from the point of view of the player of the page. */
 export type RoundWinner = 'ally' | 'enemy'
@@ -104,8 +224,8 @@ export interface RoundTransition {
   /** Display rank (1-based) of the round that just ended. */
   endedIndex: number
   /**
-   * Frame of the film where the round ended — its LAST SCORE STEP, the same bound
-   * as the full dot of the banner (cf. the header). It is no longer the beginning of the round
+   * Frame of the film where the round ended — its LAST SCORE STEP, or its clock's zero after it,
+   * the same bound as the full dot of the banner (cf. the header). It is no longer the beginning of the round
    * next: that one falls 19 to 34 s later on the measured witnesses.
    */
   frame: number
@@ -116,8 +236,21 @@ interface OrderedRound {
   round: number
   /** Frame of the first step of the round (all teams combined). */
   start: number
-  /** Frame of the LAST step of the round: from it on, the round is decided (won). */
+  /** Frame where the round is decided: its LAST step, or the clock's stop at zero after it. */
   end: number
+}
+
+/**
+ * clockRanOutAt returns the last frame in ]from, to[ where the main round clock stopped at zero,
+ * or null (no clock, or a round that ended before its clock).
+ */
+function clockRanOutAt(roundClock: ReplayRoundClockReady | undefined, from: number, to: number): number | null {
+  let out: number | null = null
+  for (const p of roundClock?.points ?? []) {
+    if (p.t >= to) break
+    if (p.t > from && p.remainingS === 0 && p.rate === 1) out = p.t
+  }
+  return out
 }
 
 /**
@@ -125,9 +258,10 @@ interface OrderedRound {
  *
  * A « played » round carries at least one step at one of the two camps. A round that the
  * film informs nowhere does not exist here — no dot for a ghost round.
- * The order is that of the NUMBERS of round (0-based, increasing with time).
+ * The order is that of the NUMBERS of round (0-based, increasing with time). With the document's
+ * `roundClock`, a round that ran out of time ends at the clock's zero (cf. the header).
  */
-function orderedRounds(timeline: ReplayScoreTimelineReady): OrderedRound[] {
+function orderedRounds(timeline: ReplayScoreTimelineReady, roundClock?: ReplayRoundClockReady): OrderedRound[] {
   const byRound = new Map<number, { start: number; last: number }>()
   for (const team of timeline.teams) {
     for (const r of team.rounds) {
@@ -143,10 +277,47 @@ function orderedRounds(timeline: ReplayScoreTimelineReady): OrderedRound[] {
     }
   }
   const nums = [...byRound.keys()].sort((a, b) => a - b)
-  return nums.map((round) => {
+  return nums.map((round, i) => {
     const cur = byRound.get(round)!
-    return { round, start: cur.start, end: cur.last }
+    const next = i + 1 < nums.length ? byRound.get(nums[i + 1])!.start : Infinity
+    return { round, start: cur.start, end: clockRanOutAt(roundClock, cur.last, next) ?? cur.last }
   })
+}
+
+/** What a played round gave: its number, the frame that decided it, and the team that won it. */
+export interface RoundResult {
+  round: number
+  end: number
+  /** The team alone in front at the end of the round; `null` = a tie, or a side without a number. */
+  winnerTeam: number | null
+  tied: boolean
+}
+
+/** roundResults returns every played round's end and winner, the last round included. */
+export function roundResults(
+  timeline: ReplayScoreTimelineReady | undefined,
+  roundClock?: ReplayRoundClockReady,
+): RoundResult[] {
+  if (!timeline) return []
+  return orderedRounds(timeline, roundClock).map(({ round, end }) => {
+    const scores = timeline.teams.map((team) => team.rounds.find((r) => r.round === round)?.points.at(-1)?.v ?? 0)
+    const best = Math.max(...scores)
+    const tied = scores.filter((v) => v === best).length > 1
+    return { round, end, winnerTeam: tied ? null : (timeline.teams[scores.indexOf(best)].teamId ?? null), tied }
+  })
+}
+
+/** A stretch of the main clock: the frame it opens at, and whether it is a bonus (overtime) round. */
+export interface RoundOpening {
+  frame: number
+  bonus: boolean
+}
+
+/** roundOpenings returns where each round's clock opens: the first point, then every reset. */
+export function roundOpenings(roundClock: ReplayRoundClockReady | undefined): RoundOpening[] {
+  if (!roundClock || roundClock.points.length === 0) return []
+  const { bonus } = resetClassOf(roundClock)
+  return [{ frame: roundClock.points[0].t, bonus: false }, ...resetFramesOf(roundClock).map((frame, i) => ({ frame, bonus: bonus[i] }))]
 }
 
 /** roundCount returns the number of PLAYED rounds — 0 or 1 when the mode is not multi-round. */
@@ -162,6 +333,14 @@ export interface CurrentRound {
   index: number
   /** Number of PLAYED rounds. */
   count: number
+  /**
+   * The scoreTimeline round numbers to SUM for the banner's score, in order from the chain's
+   * scoring round through the round in progress (INFERRED HUD presentation, decision
+   * 2026-12-18: a bonus round shows the previous scoring round's final points plus its own
+   * points so far — see `roundsLogic.ts` header and `roundChainAt`). `[round]` alone except on
+   * a bonus round, where it also lists the scoring round(s) chained before it.
+   */
+  chainRounds: readonly number[]
 }
 
 /**
@@ -175,19 +354,39 @@ export interface CurrentRound {
  * counter). In the inter-round window — between the end of a round and the beginning of the
  * next — it is still the PREVIOUS round: its counter holds until the resume.
  * A single-round mode returns `{index: 1, count: 1}`.
+ *
+ * `roundClock` (optional), WHEN the document has one, takes over: the round the frame is in is
+ * `mainClockRoundAt`'s reset count, not the round of the last started step. This opens a new
+ * round the instant the game parks the previous clock and starts the next one, instead of
+ * waiting for either side's first score in it; otherwise (no `roundClock`, or no per-round data
+ * in `timeline`, both covered by `rounds.length === 0` above) behavior is exactly the prior,
+ * score-step-based reading. The scoreTimeline carries no round start-frame field of its own
+ * (`ScoreRound`, generated.ts) to prefer instead.
  */
 export function currentRoundAtFrame(
   timeline: ReplayScoreTimelineReady | undefined,
   frame: number,
+  roundClock?: ReplayRoundClockReady,
 ): CurrentRound | null {
   if (!timeline) return null
   const rounds = orderedRounds(timeline)
   if (rounds.length === 0) return null
+  const clockRound = mainClockRoundAt(roundClock, frame)
+  if (clockRound !== null) {
+    const count = Math.max(clockRound + 1, rounds.length)
+    if (count <= 1) return null
+    // The round's own number, from the played round at that index when it has started scoring
+    // yet (rounds[].round may differ from its position if a round is skipped in the published
+    // list); else the clock's own index, for a round with no points at all so far.
+    const round = rounds[clockRound]?.round ?? clockRound
+    const chainRounds = roundChainAt(roundClock!, clockRound).map((s) => rounds[s]?.round ?? s)
+    return { round, index: clockRound + 1, count, chainRounds }
+  }
   let idx = 0
   for (let i = 0; i < rounds.length; i++) {
     if (rounds[i].start <= frame) idx = i
   }
-  return { round: rounds[idx].round, index: idx + 1, count: rounds.length }
+  return { round: rounds[idx].round, index: idx + 1, count: rounds.length, chainRounds: [rounds[idx].round] }
 }
 
 /**
@@ -200,9 +399,10 @@ export function roundDots(
   allyId: number,
   enemyId: number,
   frame: number,
+  roundClock?: ReplayRoundClockReady,
 ): RoundDot[] {
   if (!timeline) return []
-  const rounds = orderedRounds(timeline)
+  const rounds = orderedRounds(timeline, roundClock)
   if (rounds.length <= 1) return []
   return rounds.map((r) => ({
     round: r.round,
@@ -213,7 +413,7 @@ export function roundDots(
 /**
  * roundTransitions returns the round flips: one per passage from one round to the next.
  * No flip on a single-round mode. The flip is dated at the END of the round that
- * ends (its last step), not at the beginning of the next one — cf. the header and the measurement.
+ * ends (its last step, or its clock's zero), not at the beginning of the next one — cf. the header.
  *
  * THE LAST ROUND PRODUCES NONE OF IT, and it is unchanged: its end is the end of the MATCH, that
  * the end screen and the voice of conclusion already announce (`ReplayVictoryOverlay`,
@@ -221,9 +421,10 @@ export function roundDots(
  */
 export function roundTransitions(
   timeline: ReplayScoreTimelineReady | undefined,
+  roundClock?: ReplayRoundClockReady,
 ): RoundTransition[] {
   if (!timeline) return []
-  const rounds = orderedRounds(timeline)
+  const rounds = orderedRounds(timeline, roundClock)
   const out: RoundTransition[] = []
   for (let i = 1; i < rounds.length; i++) {
     out.push({ endedIndex: i, frame: rounds[i - 1].end })

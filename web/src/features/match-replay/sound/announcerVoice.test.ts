@@ -35,21 +35,23 @@ describe('voiceNamesOfCall', () => {
     expect(voiceNamesOfCall('medal.fire_and_forget')).toEqual(['fireandforget', 'fireandforgetmedal'])
   })
 
-  it('a mode by its name, then with "intro" or "start"', () => {
-    expect(voiceNamesOfCall('mode.ctf')).toEqual(['ctf', 'ctfintro', 'ctfstart'])
-    expect(voiceNamesOfCall('mode.capture_the_flag')).toEqual(['ctf', 'ctfintro', 'ctfstart'])
+  it('a mode by its name, then with "intro", "start" or "mode"', () => {
+    expect(voiceNamesOfCall('mode.ctf')).toEqual(['ctf', 'ctfintro', 'ctfstart', 'ctfmode'])
+    expect(voiceNamesOfCall('mode.capture_the_flag')).toEqual(['ctf', 'ctfintro', 'ctfstart', 'ctfmode'])
+    expect(voiceNamesOfCall('mode.oddball')).toContain('oddballmode')
   })
 
   it('objective and match calls through their tables; anything else is silent', () => {
     expect(voiceNamesOfCall('objective.flag_returns.theirs')).toEqual(['enemyflagreturned'])
     expect(voiceNamesOfCall('time.60')).toEqual(['1minutes'])
-    expect(voiceNamesOfCall('score.lost_lead')).toEqual(['lostlead'])
+    expect(voiceNamesOfCall('score.lost_lead')).toEqual(['losttheleadannouncer', 'lostlead'])
     // The "ours" capture stays on the main bank; the enemy capture, the flag taken and the bomb
     // come from the stacker bank, named ally/enemy by side.
     expect(voiceNamesOfCall('objective.flag_captures.ours')).toEqual(['flagcaptured'])
-    expect(voiceNamesOfCall('objective.flag_captures.theirs')).toEqual(['flagcapturedenemy'])
-    expect(voiceNamesOfCall('objective.flag_steals.ours')).toEqual(['flagtakenally'])
-    expect(voiceNamesOfCall('objective.flag_steals.theirs')).toEqual(['flagtakenenemy'])
+    expect(voiceNamesOfCall('objective.flag_captures.theirs')).toEqual(['enemycapturedyourflag'])
+    // A player hears a stolen flag from their personal AI, not from the announcer.
+    expect(voiceNamesOfCall('objective.flag_steals.ours')).toEqual([])
+    expect(voiceNamesOfCall('objective.flag_steals.theirs')).toEqual([])
     expect(voiceNamesOfCall('objective.bomb_detonations.theirs')).toEqual(['bombdetonatedenemy'])
     // A grab is not announced in either bank: silent.
     expect(voiceNamesOfCall('objective.flag_grabs.ours')).toEqual([])

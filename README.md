@@ -43,8 +43,8 @@ anywhere.
   drive. If yours lives somewhere unusual, set `LEVELUP_HALO_DEPLOY` to its `deploy` folder.
 - A capable GPU: it is developed on an RTX 4080 with 64 GB of RAM. On a weaker card, use
   Standard textures rather than High.
-- Disk space: each map you watch is built once per texture quality, at roughly 600 MB to
-  1.5 GB per map per quality.
+- Disk space: about 3.5 GB for the app and the weapons, armor and sounds it builds from your game
+  on the first start, then roughly 500 MB to 1.6 GB for each map you watch, per texture quality.
 
 ### Run it
 
@@ -56,19 +56,18 @@ anywhere.
    this is the only download. If you ran a downloaded `hindsight.exe` before 0.2.10, the
    installed app uses the same matches and sign-in, and the old file can be deleted.
 
-   The app is not code-signed, so the first time Windows shows **"Windows protected your PC"**.
-   Click **More info**, then **Run anyway**. That is the normal prompt for unsigned software.
-   (If Windows instead says it found a threat and removed the file, that is a different problem:
-   please report it rather than work around it.)
+   Windows SmartScreen may still show **"Windows protected your PC"** for a new download.
+   [Check the download](#checking-a-download) before running it. If Windows reports a threat,
+   keep the file blocked and please report it.
 
    Or from a terminal, if you have Node 18 or later: `npx hindsight-app`. It downloads the same
    `hindsight-setup.exe` from the latest release, checks its SHA-256 against the release's,
    installs it silently to the same place and starts the app. The script is in
    [`packaging/npm`](packaging/npm).
 
-   Uninstalling asks whether to keep your downloaded films and your Xbox sign-in; both are kept
-   unless you uncheck them. Maps, weapons and sounds built from your game are always removed,
-   and your exports in `Documents\Hindsight` are never touched.
+   Uninstalling asks whether to keep your films, clips and camera scripts, and your Xbox sign-in,
+   favorites, settings and imported sounds; both are kept unless you uncheck them. Maps, weapons
+   and sounds built from your game are always removed.
 
 2. **Sign in** from the home screen. You get a short code and a Microsoft link; open the link,
    sign in with your Xbox account, and enter the code. The app never sees your password, and
@@ -77,13 +76,13 @@ anywhere.
 3. **Pick a match** under Recent matches and click **Fetch**. The app downloads that match's
    film and stats.
 
-4. **Watch.** The first time you open a match on a map, the app builds that map from your game
-   files, once per texture quality. This takes a few minutes per map (longer at High); after
-   that it opens right away.
+4. **Watch.** The first time you open a match on a map takes a few minutes: the app builds the
+   map from your game files, once per texture quality, and your graphics driver prepares its
+   shaders. After that it opens much faster.
 
-On the very first start the app also prepares, in the background, the things every match
-shares: weapons, armor, first-person arms, coatings and the announcer. The home screen's
-**Getting ready** panel shows their progress. You can sign in and fetch matches meanwhile.
+The very first start prepares what every match shares: weapons, vehicles, armor, first-person
+arms, coatings and the game's sounds. The **Getting ready** screen names each step and the time
+left. It takes one to four minutes, depending on your processor.
 
 Your matches and builds live in `%LOCALAPPDATA%\infinite-theater-3d\data`.
 
@@ -92,6 +91,10 @@ When a new version is out, the app shows **Update available** at the top; click 
 the app's menu.
 
 ### Checking a download
+
+For a signed release, right-click `hindsight-setup.exe`, open **Properties > Digital Signatures**,
+select the signature and click **Details**. Windows should say the digital signature is OK.
+Older unsigned builds have no Digital Signatures tab.
 
 Each file on the [release page](https://github.com/llampwall/hindsight/releases/latest) shows its
 SHA-256. To confirm your copy is the one that was published, hash it and compare:
@@ -110,8 +113,10 @@ same list is under **Keyboard shortcuts** at the bottom of the viewer's settings
 
 | Key | Does |
 |---|---|
-| Space or K | Play / pause |
-| Left / Right, or J / L | Back / forward 10 seconds |
+| Space | Play / pause |
+| J / L | Rewind / fast-forward: each press goes faster, 1x, 2x, 4x, 8x, 16x; the other key slows it down |
+| K | Stop, or play when stopped |
+| Left / Right | Back / forward 10 seconds |
 | `,` / `.` | Previous / next frame |
 | `[` / `]` | Previous / next kill, death or medal of the selected player |
 | 1 / 2 / 3 / 4 | First person / third person / free / orbit camera |

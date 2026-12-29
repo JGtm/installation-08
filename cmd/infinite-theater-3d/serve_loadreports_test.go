@@ -24,7 +24,13 @@ func testSampler() *diagSampler {
 		k := n.Add(1)
 		return procTotals{cpuTicks: k * 2_500_000, sysTotal: k * 10_000_000, sysBusy: k * 5_000_000, readBytes: k * 2 << 20, workingSet: 300 << 20, processes: 5}, nil
 	}
-	d.startGPU = func(context.Context) gpuReader { return func() (float64, float64, bool) { return 40, 2048, true } }
+	d.startGPU = func(context.Context) gpuReader {
+		var k atomic.Uint64
+		return func() (gpuReading, bool) {
+			used := float64(min(1024*k.Add(1), 2048)) // 1 GiB, then 2
+			return gpuReading{util: 40, memMiB: used, appMiB: used / 2, totalMiB: 16384}, true
+		}
+	}
 	return d
 }
 
@@ -54,7 +60,7 @@ func TestLoadReportsWindowSamplesRequestsAndWritesTheReport(t *testing.T) {
 	l.sampler.record("GET", "/api/matches/m/mesh.glb", 200, 3<<20, 1500*time.Millisecond)
 	l.sampler.record("GET", "/api/load-reports", 200, 10, 0) // the diagnostics' own routes are never listed
 	time.Sleep(40 * time.Millisecond)
-	line, err := l.finish([]byte(`{"id":"load1","outcome":"ready","matchId":"m","mapName":"Live Fire","totalMs":61000,"sessionLoad":1,"late":{"loading":24,"loadingMs":141},"longTasks":{"count":3,"totalMs":900,"maxMs":500}}`))
+	line, err := l.finish([]byte(`{"id":"load1","outcome":"ready","matchId":"m","mapName":"Live Fire","view":{"resolution":"1080p","fov":104,"appDefaults":true,"width":1920,"height":1080},"totalMs":61000,"sessionLoad":1,"late":{"loading":24,"loadingMs":141},"longTasks":{"count":3,"totalMs":900,"maxMs":500}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,11 +71,17 @@ func TestLoadReportsWindowSamplesRequestsAndWritesTheReport(t *testing.T) {
 	if s.CPUAvg < 24 || s.CPUAvg > 26 || s.SysCPUAvg < 49 || s.SysCPUAvg > 51 || s.GPUMax != 40 || s.GPUMemPeakMB != 2048 || s.WorkingSetPeakMB != 300 {
 		t.Fatalf("summary %+v", s)
 	}
+	if s.GPUMemFreeStartMB != 15360 || s.GPUMemAddedMB != 1024 || s.GPUMemAppPeakMB != 1024 {
+		t.Fatalf("video memory %+v", s)
+	}
 	if s.Requests != 1 || s.SlowestRequest != "/api/matches/m/mesh.glb" || s.SlowestRequestMs != 1500 || s.RequestMB != 3 {
 		t.Fatalf("requests %+v", s)
 	}
 	if line.LateLoading != 141 || line.LongTaskMax != 500 || line.TotalS != 61 {
 		t.Fatalf("client figures %+v", line)
+	}
+	if index := l.readIndex(); len(index) != 1 || !strings.Contains(string(index[0].View), `"resolution":"1080p"`) {
+		t.Fatalf("the index line lost the view settings: %+v", index)
 	}
 	raw, err := os.ReadFile(filepath.Join(l.dir, line.File))
 	if err != nil {
@@ -183,12 +195,19 @@ func TestLoadReportsLabelARepeatOpenAndARebuild(t *testing.T) {
 	if err := os.WriteFile(l.setup, []byte(steps), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	line, err := l.finish([]byte(`{"id":"b","outcome":"stalled:variant-prepare","mapName":"Recharge","totalMs":1000,"sessionLoad":2,"mapSeenInSession":true}`))
+	line, err := l.finish([]byte(`{"id":"b","outcome":"stalled:variant-prepare","mapName":"Recharge","totalMs":1000,"sessionLoad":2,"mapSeenInSession":true,"mapReused":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if line.Label != "Recharge · after rebuild: weapons · map in the session's cache · stalled:variant-prepare" {
 		t.Fatalf("label %q", line.Label)
+	}
+	line, err = l.finish([]byte(`{"id":"c","outcome":"ready","mapName":"Recharge","totalMs":1000,"sessionLoad":3,"mapSeenInSession":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(line.Label, "map loaded again") {
+		t.Fatalf("label %q, want the map loaded again", line.Label)
 	}
 }
 

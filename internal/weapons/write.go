@@ -7,9 +7,12 @@ package weapons
 // expects (the axes mapping, matching the single-weapon build).
 
 import (
+	"bytes"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 )
 
 // ioWriter is the slice of the write target writeFile needs.
@@ -29,13 +32,31 @@ func withAxes(extras map[string]any) map[string]any {
 	return out
 }
 
-// writeFile writes what `write` produces under path+".tmp" then renames it, and returns its
+// tempCount numbers this process's temporary files.
+var tempCount atomic.Int64
+
+// writeImage writes img as the PNG dir/name, atomically.
+func writeImage(dir, name string, img image.Image) error {
+	var buf bytes.Buffer
+	if err := encoder.Encode(&buf, img); err != nil {
+		return err
+	}
+	_, err := writeFile(filepath.Join(dir, name), func(w ioWriter) error {
+		_, err := w.Write(buf.Bytes())
+		return err
+	})
+	return err
+}
+
+// writeFile writes what `write` produces under a temporary name then renames it, and returns its
 // size. A crash mid-write never leaves a torn file.
 func writeFile(path string, write func(ioWriter) error) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return 0, fmt.Errorf("directory: %w", err)
 	}
-	tmp := path + ".tmp"
+	// Its own name for each write: models built side by side share images, and two writers of one
+	// temporary file broke each other's rename.
+	tmp := fmt.Sprintf("%s.%d-%d.tmp", path, os.Getpid(), tempCount.Add(1))
 	f, err := os.Create(tmp) //nolint:gosec // cache path, set by the caller
 	if err != nil {
 		return 0, fmt.Errorf("create: %w", err)

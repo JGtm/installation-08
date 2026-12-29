@@ -32,14 +32,16 @@ import { frameToMs } from '@/lib/replay/replayLogic'
 import { activePingMarkers, pingsOf, seenPings, type ReplayPingEvent } from '../model/replayPings'
 import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
+import { decodeImages } from './hudWarmStage3d'
 import { Label } from './labelRenderer3d'
 import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
-import type { NavMark3d, NavMarkPart } from './navMarks3d'
+import { DISTANCE_LETTERS, type NavMark3d, type NavMarkPart } from './navMarks3d'
 import { navpointScaleAt } from './objectiveNavpoints3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, navpointDistanceText } from './padNavpointMarkers3d'
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
 import { xuidShownIn } from './playerVisibility3d'
 import { toThree } from './tracks3d'
+import { markLabelKind } from '../ui/hudPaintKinds'
 
 /** The served folder of the HUD set (sprites, the presentation file), under the server base. */
 const hudSet = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/')
@@ -130,11 +132,31 @@ export class PingMarkers3dLayer implements ActionLayer3d {
   private readonly pings: ReplayPingEvent[]
   private styles: PingStyles | null = null
   private readonly markers = new Map<ReplayPingEvent, Marker>()
+  /** The style's load (`load`), settled; null without pings. */
+  private readonly loading: Promise<void> | null
 
   constructor(ctx: ActionContext) {
     this.ctx = ctx
     this.pings = pingsOf(ctx.doc)
-    if (this.pings.length > 0) void this.load()
+    this.loading = this.pings.length > 0 ? this.load() : null
+  }
+
+  /**
+   * hudWarmSamples: an enemy ping and a ping without an enemy (the same diamond in white), each with
+   * its distance and docking arrow, unplaced, for the load's `hudWarmStage3d`, their images decoded.
+   * The first pings drew their first look mid-film otherwise (0:32, 1.5 s, Recharge 2026-12-09).
+   */
+  async hudWarmSamples(): Promise<HTMLElement[]> {
+    await this.loading
+    const styles = this.styles
+    if (!styles) return []
+    await decodeImages([...styles.enemy.layers.map((l) => `${HUD_SET}${l.file}`), ...(styles.enemy.arrow?.file ? [`${HUD_SET}${styles.enemy.arrow.file}`] : [])])
+    return [true, false].map((enemy) => {
+      const { point, distance, arrow } = this.markerEls(enemy, styles)
+      distance.textContent = navpointDistanceText(12.3)
+      if (arrow) arrow.style.display = 'block'
+      return point
+    })
   }
 
   private async load(): Promise<void> {
@@ -149,12 +171,21 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     }
   }
 
-  /** build makes one marker's DOM: the diamond's images in z-order, and the distance. */
+  /** build makes one marker's DOM (`markerEls`) and its label, hidden. */
   private build(ping: ReplayPingEvent, styles: PingStyles): Marker {
+    const { point, box, scale, distance, arrow } = this.markerEls(!!ping.enemy, styles)
+    const obj = new Label(point)
+    obj.visible = false
+    this.ctx.root.add(obj)
+    return { ping, obj, distance, distanceText: '', arrow, docked: false, dockDir: 0, box, scale }
+  }
+
+  /** markerEls: a marker's elements: the diamond's images in z-order inside the scaled box, the distance, the docking arrow (hidden). */
+  private markerEls(enemy: boolean, styles: PingStyles): { point: HTMLDivElement; box: HTMLDivElement; scale: number; distance: HTMLDivElement; arrow: HTMLDivElement | null } {
     const style = styles.enemy
     // A ping without an enemy draws the same diamond in white (Jordan's note on shot 23).
-    const tint = (c: string | undefined) => (c === 'enemy' && !ping.enemy ? 'white' : c)
-    const point = document.createElement('div')
+    const tint = (c: string | undefined) => (c === 'enemy' && !enemy ? 'white' : c)
+    const point = markLabelKind(document.createElement('div'), 'ping')
     // The HUD Marker Opacity setting (`navpointOpacity`), live through its document token.
     point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
     const scale0 = navpointScaleAt(null)
@@ -182,10 +213,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
       arrow.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(tint('enemy'), styles.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
       box.appendChild(arrow)
     }
-    const obj = new Label(point)
-    obj.visible = false
-    this.ctx.root.add(obj)
-    return { ping, obj, distance, distanceText: '', arrow, docked: false, dockDir: 0, box, scale: scale0 }
+    return { point, box, scale: scale0, distance, arrow }
   }
 
   update(frame: number): void {
@@ -286,7 +314,21 @@ export class PingMarkers3dLayer implements ActionLayer3d {
   navMarks(out: NavMark3d[]): void {
     const styles = this.styles
     if (!styles) return
+    for (const m of this.markers.values()) if (m.obj.visible) out.push(this.markOf(m, !!m.ping.enemy, styles))
+  }
+
+  /** navMarkLooks: an enemy ping and a ping without an enemy, docked with their arrow. */
+  async navMarkLooks(): Promise<NavMark3d[]> {
+    await this.loading
+    const styles = this.styles
+    if (!styles) return []
+    return [true, false].map((enemy) => this.markOf({ obj: this.ctx.root, scale: 1, distanceText: DISTANCE_LETTERS, docked: true, dockDir: 0 }, enemy, styles))
+  }
+
+  /** markOf: a marker as it shows. */
+  private markOf(m: Pick<Marker, 'scale' | 'distanceText' | 'docked' | 'dockDir'> & { obj: THREE.Object3D }, enemy: boolean, styles: PingStyles): NavMark3d {
     const style = styles.enemy
+<<<<<<< HEAD
     for (const m of this.markers.values()) {
       if (!m.obj.visible) continue
       const tint = (c: string | undefined) => (c === 'enemy' && !m.ping.enemy ? 'white' : c)
@@ -306,7 +348,45 @@ export class PingMarkers3dLayer implements ActionLayer3d {
         parts.push({ kind: 'image', url: `${hudSet()}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
       }
       out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
+||||||| 0a04345d
+    for (const m of this.markers.values()) {
+      if (!m.obj.visible) continue
+      const tint = (c: string | undefined) => (c === 'enemy' && !m.ping.enemy ? 'white' : c)
+      const parts: NavMarkPart[] = []
+      for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
+        if (!(l.alpha > 0)) continue
+        const scale = l.scale > 0 ? l.scale : 1
+        parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
+      }
+      const ink = inkOf(tint('enemy'), styles.colors)
+      if (m.distanceText) {
+        const weight = /medium/i.test(style.distanceFont) ? 500 : 400
+        parts.push({ kind: 'text', text: m.distanceText, font: `italic ${weight} 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: ink, dx: 0, dy: style.distanceOffsetY, alpha: 1 })
+      }
+      if (m.arrow && m.docked && style.arrow) {
+        const r = style.arrowOffset ?? 0
+        parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+      }
+      out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
+=======
+    const tint = (c: string | undefined) => (c === 'enemy' && !enemy ? 'white' : c)
+    const parts: NavMarkPart[] = []
+    for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
+      if (!(l.alpha > 0)) continue
+      const scale = l.scale > 0 ? l.scale : 1
+      parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
+>>>>>>> 4a2f260e
     }
+    const ink = inkOf(tint('enemy'), styles.colors)
+    if (m.distanceText) {
+      const weight = /medium/i.test(style.distanceFont) ? 500 : 400
+      parts.push({ kind: 'text', text: m.distanceText, font: `italic ${weight} 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: ink, dx: 0, dy: style.distanceOffsetY, alpha: 1 })
+    }
+    if (m.docked && style.arrow?.file) {
+      const r = style.arrowOffset ?? 0
+      parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+    }
+    return { obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts }
   }
 
   /** navMarkFiles: the diamond's layers and the arrow. */

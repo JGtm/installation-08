@@ -9,31 +9,37 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { catalogText } from '../i18n/catalogLabel'
 import type { ReplayKill } from '../model/killFeedLogic'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER, type GrenadeMarker } from '../model/hud3d_logic'
+import { hudClock, roundClockMsAt, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER, type GrenadeMarker } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { magsForWeapon } from '../model/scopeLogic'
 import { gameReticleScale, inkArgb, memoGameReticle, memoGameScope } from '../model/aimHud'
-import { paintReticleScreen } from '../model/reticleScreens'
+import { linearLight, paintReticleScreen, reticleScreenOf, type LightStats, type LinearLight } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage, reticleImagesGen } from './reticleImages'
 import { aimHudAt, heldModelKey } from '../model/aimHud'
 import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { ReplayHudFeed3d } from './ReplayHudFeed3d'
 import { ReplayKillPopup3d } from './ReplayKillPopup3d'
 import { ShieldHud3d } from './ShieldBar3d'
+<<<<<<< HEAD
 import { damageArcUrl, paintDamageArcs } from './damageArcPaint'
+||||||| 0a04345d
+import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
+=======
+import { arcLayerStale, DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
+>>>>>>> 4a2f260e
 import { ScoreBar3d, scoreBarSides, type ScoreBarSide } from './ScoreBar3d'
 import { scoreBarObjectivesAt, type ScoreBarObjective } from '../model/scoreBarObjectives'
 import { AMMO_SHADOW_INK, ensureHudColors, WEAPON_BODY_INK, WEAPON_FILL_INK, WEAPON_LINE_INK } from './hudColors'
 import { paintSlotBackdrops, servedSlotLayers } from './slotBackdropPaint'
-import { ensureHudWireMeshes, hudWiresCanvas } from './hudWiresPaint'
+import { hudWiresCanvas, prepareHudWires } from './hudWiresPaint'
 import { ensureHudFonts, GAME_TEXT, gameTextCss, HUD_FONT_FAMILY } from './hudFonts'
 import { shieldFlash } from '../model/shieldHud'
 import { frameToMs, formatClock, msToFrames } from '@/lib/replay/replayLogic'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, MIRROR_STYLE, weaponFullIcon, weaponLineIcon, type FullWeaponIcon, type HudWeaponIcon } from '../model/weaponFullIcon'
-import { hudGlyphCrops, hudGlyphFile, slotAltFit, slotGlyphFit, type GlyphCrop, type GlyphPlace } from '../model/slotGlyphFit'
+import { hudGlyphCrops, hudGlyphFile, hudGlyphFrame, slotAltFit, slotGlyphFit, type GlyphCrop, type GlyphPlace } from '../model/slotGlyphFit'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
-import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex, fetchWeapIconUrls, promptIconOf } from '../model/damageTypeGlyph'
+import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex, fetchWeapIconUrls, iconIndexFromUrl, promptIconOf } from '../model/damageTypeGlyph'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import type { HeldWeapon } from '../scene3d/redReticle3d'
 import type { HudLevel } from '../model/hudLevel'
@@ -44,9 +50,22 @@ import { pingsOf, readPingFeed, seenPings } from '../model/replayPings'
 import { hudOpacityAlpha } from '../model/hudOpacity'
 import { reticleOutlineValues } from '../model/reticleOutline'
 import { useReplay3dReticleOutline } from '../settings/useReplay3dReticleOutline'
+import { useReplay3dFov } from '../settings/useReplay3dFov'
+import { useObserverState } from '../settings/observerColors'
 import { useReplay3dHudOpacity } from '../settings/useReplay3dHudOpacity'
 import { useKillFeedShown, useScoreBarShown } from '../settings/useReplayOverlays'
 import { FollowedNameplate3d } from './FollowedNameplate3d'
+import { frameColumn, frameRecorder, hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
+import { hudHoldOn, scopeHoldOn, scopeLinearOn } from '../scene3d/perfToggles3d'
+import { EQUIPMENT_SPRITE_BITMAP, type CornerHudReading, type CornerStateInputs } from '../model/weaponCornerState'
+import { WeaponCorner3d, weaponCornerV2On } from './WeaponCorner3d'
+
+// The scope paint's light layer steps in the frame record (docs/FRAME-RATE.md, Round 5), summed per frame.
+const RECORD_SCOPE_READ = frameColumn('scopeReadMs')
+const RECORD_SCOPE_ENCODE = frameColumn('scopeEncodeMs')
+const RECORD_SCOPE_PUT = frameColumn('scopePutMs')
+const RECORD_SCOPE_DRAW = frameColumn('scopeDrawMs')
+const RECORD_SCOPE_BOX = frameColumn('scopeBoxPx')
 
 
 // The game's HUD faces (Normative Pro by default), registered once; until they load, and on
@@ -161,9 +180,13 @@ function sizeBox(el: HTMLElement): { w: number; h: number } {
 
 function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rightSide, objectives }: { locale: ReplayLocale; frame: number; doc: ReplayDocumentReady; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; leftSide: ScoreBarSide | null; rightSide: ScoreBarSide | null; objectives: readonly ScoreBarObjective[] }) {
   // The game's score bar screen, warped (`ScoreBar3d`); its box carries `data-map-inset` (the 2D view's map fits over it).
-  return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow)))} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
+  // The film's own round clock (`roundClock`, schema 159) wins when the document has it; older
+  // documents and films without the component keep the computed clock unchanged.
+  const clockMs = roundClockMsAt(doc.roundClock, frame) ?? hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow))
+  return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(clockMs)} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
 }
 
+<<<<<<< HEAD
 /**
  * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to their
  * life (shield, damage arcs, reticle, weapon corner, kill popups, place name) is not drawn; the score, the clock
@@ -172,12 +195,21 @@ function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rig
  */
 export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true, scoreBar = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean; scoreBar?: boolean }) {
   useEffect(warmHudSet, [])
+||||||| 0a04345d
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null }) {
+=======
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, warmShield = false }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; warmShield?: boolean }) {
+>>>>>>> 4a2f260e
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
   // The game's HUD Opacity setting (`hudOpacity`): every HUD screen binds it to its root's opacity,
   // the weapon sight screens excepted. The covered layers sit in one group at that opacity; the
   // medal feed takes it on each leaf (its additive band must blend with the scene, not the group).
-  const hudAlpha = hudOpacityAlpha(useReplay3dHudOpacity().hudOpacity)
+  const hudOpacity = useReplay3dHudOpacity().hudOpacity
+  const hudAlpha = hudOpacityAlpha(hudOpacity)
+  // The weapon corner drawn from the game's layout record (`WeaponCorner3d`) in place of the DOM
+  // corner: `localStorage['it3d.weaponCornerV2'] = '1'`, read once at mount. Never both.
+  const [cornerV2] = useState(weaponCornerV2On)
   // The drawer's overlay switches (`useReplayOverlays`): a broadcast turns off what its own graphics cover.
   const scoreBarShown = useScoreBarShown()
   const killFeedShown = useKillFeedShown()
@@ -227,7 +259,9 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const pingFeed = readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc))
   const popups = followedShown ? readKillPopups(source, frame) : []
   const combo = readComboScore(source, frame)
-  const score = readScoreHud(source, frame)
+  // The bar's sides come from the rule that picks the team colors.
+  const { leftTeam } = useObserverState()
+  const score = readScoreHud(source, frame, leftTeam)
   // Dead or not yet spawned (`ath` null), the player keeps the score, clock and feed: only
   // the shield, reticle and weapon corner belong to a life.
   // The bar's sides (`scoreBarSides`, shared with the video export).
@@ -238,13 +272,15 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The aim (reticle, scope masks, the red reticle's range) is drawn only at the 'full' level: below
   // it the zoom is not read at all, every frame of a third-person or free view.
   const aimShown = hud === 'full'
+  // The reticle's cones project through the field the camera draws (the drawer's setting).
+  const { fov: gameFov } = useReplay3dFov()
   // The magnification per level and the zoom timing come from the weapon index (the weapon's sight,
   // `west`); the hand table gives only the kind and the style. A weapon the index has no zoom for
   // does not zoom.
   const mags = aimShown ? magsForWeapon(weaponKey, sceneRef?.current?.magnifications(weaponKey ?? '') ?? null) : null
   // The zoom and the weapon's own sight screen, the only ADS overlay (`aimHud`, shared with the video
   // export).
-  const aimState = aimShown ? aimHudAt(doc, xuid, frame, ath?.label?.key, mags, sceneRef?.current?.scopeTiming(weaponKey ?? '') ?? null, ath?.weaponId) : null
+  const aimState = aimShown ? aimHudAt(doc, xuid, frame, ath?.label?.key, mags, sceneRef?.current?.scopeTiming(weaponKey ?? '') ?? null, ath?.weaponId, gameFov) : null
   const zoomLevel = aimState?.zoom.level ?? 0
   const weaponId = ath?.weaponId ?? null
   useEffect(() => {
@@ -262,14 +298,17 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const hudAssets = `${reticleImagesGen()}|${fontsIn}`
   const scene = sceneRef?.current ?? null
   const gameReticle = hud === 'full' && ath && aimState?.reticleShown
-    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom)
+    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom, aimState.alt, aimState.vfovRad, aimState.coneZoom, { canShoot: aimState.canShoot, drawn: aimState.drawn, charge: aimState.charge })
     : null
   const reticleCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const reticleLightRef = useRef<HTMLCanvasElement | null>(null)
   const reticlePaint = useRef<() => void>(() => {})
   useRepaintOnResize(reticleCanvasRef, reticlePaint, !!gameReticle)
+  // The frame record times each paint (`frameRecord3d`, outside the frame loop's script time); the
+  // `hudHold` diagnostic keeps the last paint and skips new ones (FRAME-RATE.md, Round 1).
+  const reticleHeld = useRef(false)
   useEffect(() => {
-    reticlePaint.current = () => {
+    const paintReticle = () => {
     const canvas = reticleCanvasRef.current
     if (!canvas) { sceneRef?.current?.hudLight('reticle', null, null, 0); return }
     const dpr = window.devicePixelRatio || 1
@@ -288,6 +327,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     const lit = gameReticle ? paintReticleScreen(ctx, gameReticle.prims, w / 2, h / 2, gameReticleScale(h), reticleImage, light) : false
     // The reticle's added light goes to the 3D view (`hudLight3d`), at the HUD Opacity.
     sceneRef?.current?.hudLight('reticle', lit ? reticleLightRef.current : null, canvas, hudAlpha)
+    reticleHeld.current = true
+    }
+    reticlePaint.current = () => {
+      if (reticleHeld.current && hudHoldOn()) return
+      const t0 = hudPaintStart()
+      try { paintReticle() } finally { hudPaintEnd('reticle', t0) }
     }
     reticlePaint.current()
   }, [gameReticle, hudAlpha, sceneRef, hudAssets, scene])
@@ -296,10 +341,16 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const gameScope = aimState?.gameScope && ath ? gameScopeAt(ath.label?.key, aimState.zoom, ath.ammo?.mag) : null
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const scopeLightRef = useRef<HTMLCanvasElement | null>(null)
+  // The scope's own float16 light layer (the `scopeLinear` knob), made at its first use.
+  const scopeLinearRef = useRef<LinearLight | null>(null)
   const scopePaint = useRef<() => void>(() => {})
   useRepaintOnResize(scopeCanvasRef, scopePaint, !!gameScope)
+  const scopeHeld = useRef(false)
+  // Whether the last completed scope paint drew a sight screen (the `scopeHold` diagnostic, Round 5:
+  // a screen coming up paints once, one going away clears at once, one staying up is not repainted).
+  const scopeShownRef = useRef(false)
   useEffect(() => {
-    scopePaint.current = () => {
+    const paintScope = () => {
     const canvas = scopeCanvasRef.current
     if (!canvas) { sceneRef?.current?.hudLight('scope', null, null, 0); return }
     const dpr = window.devicePixelRatio || 1
@@ -315,11 +366,33 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
     const light = prepareLight(scopeLightRef, bw, bh, dpr)
-    if (gameScope) paintReticleScreen(ctx, gameScope, w / 2, h / 2, gameReticleScale(h), reticleImage, light, true)
+    // The frame record times the light layer's steps (`LightStats`) only while it records.
+    const stats: LightStats | undefined = frameRecorder.active ? { readMs: 0, encodeMs: 0, putMs: 0, drawMs: 0, boxPx: 0 } : undefined
+    // The `scopeLinear` knob (Round 5 step 1 prototype): the light stays in the scope's own float16
+    // layer and reaches the 3D pass as a half-float texture, with no readback.
+    const linear = gameScope && scopeLinearOn() ? (scopeLinearRef.current ??= linearLight()) : undefined
+    if (gameScope) paintReticleScreen(ctx, gameScope, w / 2, h / 2, gameReticleScale(h), reticleImage, light, true, stats, linear)
+    if (stats) {
+      frameRecorder.add(RECORD_SCOPE_READ, stats.readMs)
+      frameRecorder.add(RECORD_SCOPE_ENCODE, stats.encodeMs)
+      frameRecorder.add(RECORD_SCOPE_PUT, stats.putMs)
+      frameRecorder.add(RECORD_SCOPE_DRAW, stats.drawMs)
+      frameRecorder.add(RECORD_SCOPE_BOX, stats.boxPx)
+    }
     // The whole screen is composited in the 3D pass as the game's UI surface, in its draw order: this
     // canvas (hidden) is its covering layer, laid under the light there, so it never paints over light
     // already added. The scope screen keeps its full opacity under the HUD Opacity setting, as in the game.
-    sceneRef?.current?.hudLight('scope', gameScope ? scopeLightRef.current : null, canvas, 1, gameScope ? canvas : null)
+    const own = linear?.box && linear.layer ? linear.layer.c : null
+    if (own && linear?.box) sceneRef?.current?.hudLight('scope', own, canvas, 1, canvas, { x: linear.box.x, y: linear.box.y, viewW: canvas.width, viewH: canvas.height })
+    else sceneRef?.current?.hudLight('scope', gameScope ? scopeLightRef.current : null, canvas, 1, gameScope ? canvas : null)
+    scopeHeld.current = true
+    scopeShownRef.current = !!gameScope
+    }
+    scopePaint.current = () => {
+      if (scopeHeld.current && hudHoldOn()) return
+      if (scopeShownRef.current && gameScope && scopeHoldOn()) return
+      const t0 = hudPaintStart()
+      try { paintScope() } finally { hudPaintEnd('scope', t0) }
     }
     scopePaint.current()
   }, [gameScope, sceneRef, hudAssets, scene])
@@ -346,6 +419,8 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     let retry: ReturnType<typeof setTimeout> | null = null
     slotPaint.current = () => {
       if (retry) { clearTimeout(retry); retry = null }
+      // The record's corner lays its own backdrop in this slot (`WeaponCorner3d`).
+      if (cornerV2) return
       const el = slotsRef.current
       if (!el || typeof document === 'undefined') { sceneRef?.current?.hudLight('corner', null, null, 0); return }
       const layers = servedSlotLayers()
@@ -366,7 +441,25 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     }
     slotPaint.current()
     return () => { if (retry) clearTimeout(retry) }
-  }, [cornerShown, hudAlpha, sceneRef])
+  }, [cornerShown, cornerV2, hudAlpha, sceneRef])
+  // The record's corner's inputs: the equipment glyph's frame on its atlas from the HUD set's index
+  // (hud.go `hudSources`, `index` and `source_tag`), fetched once.
+  const [glyphCrops, setGlyphCrops] = useState<ReadonlyMap<string, GlyphCrop> | null>(null)
+  useEffect(() => {
+    if (!cornerV2) return
+    const url = Object.values(doc.abilityLabels ?? {}).map((l) => l?.img).find((u): u is string => !!u && !!hudGlyphFile(u))
+    const dir = url ? hudGlyphFile(url)?.dir : undefined
+    if (!dir) return
+    let gone = false
+    void hudGlyphCrops(dir).then((m) => { if (!gone) setGlyphCrops(m) })
+    return () => { gone = true }
+  }, [cornerV2, doc])
+  const cornerInputs = useMemo((): CornerStateInputs => ({
+    spriteOf: (id) => iconIndexFromUrl(doc.weaponLabels?.[id]?.img),
+    magazineSize: null,
+    hudOpacity,
+    equipmentSprite: (rank) => (glyphCrops ? hudGlyphFrame(glyphCrops, doc.abilityLabels?.[String(rank)]?.img, EQUIPMENT_SPRITE_BITMAP) : null),
+  }), [doc, hudOpacity, glyphCrops])
   useEffect(() => () => sceneRef?.current?.hudLight('corner', null, null, 0), [sceneRef])
   // The visor wires (`hudWires.ts`, screen 7f222033 under the shield holder): static light painted
   // once, laid over the HUD's whole box at the HUD Opacity while the player's own HUD shows.
@@ -379,22 +472,32 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       if (retry) { clearTimeout(retry); retry = null }
       const el = hudRootRef.current
       if (!cornerShown || !el || gone) { sceneRef?.current?.hudLight('wires', null, null, 0); return }
-      // Warped as the shield bar is (`hudWiresPaint`), over the HUD's box.
+      // Warped as the shield bar is (`hudWiresPaint`), over the HUD's box: built at load for the
+      // view's box (`prepareHudWires`, the load's `hud-wires` step), so the first show takes it.
       const box = el.getBoundingClientRect()
-      const canvas = hudWiresCanvas(box.width, box.height, window.devicePixelRatio || 1)
-      // Not served yet (a HUD set before format 9, or its meshes and bitmaps still loading): look again shortly.
-      if (!canvas) { sceneRef?.current?.hudLight('wires', null, null, 0); retry = setTimeout(() => wiresPaint.current(), 1000); return }
-      sceneRef?.current?.hudLight('wires', canvas, el, hudAlpha)
+      const dpr = window.devicePixelRatio || 1
+      const canvas = hudWiresCanvas(box.width, box.height, dpr)
+      if (canvas) { sceneRef?.current?.hudLight('wires', canvas, el, hudAlpha); return }
+      // A size the load did not build (a resize, or the load's wait ran out): built off the frame in
+      // slices, the canvas already laid staying until it is in. Not served (a HUD set before format 9,
+      // or its meshes and bitmaps still loading): look again shortly.
+      void prepareHudWires(box.width, box.height, dpr).then((built) => {
+        if (gone) return
+        if (built) { wiresPaint.current(); return }
+        sceneRef?.current?.hudLight('wires', null, null, 0)
+        retry = setTimeout(() => wiresPaint.current(), 1000)
+      })
     }
-    void ensureHudWireMeshes().then(() => wiresPaint.current())
     wiresPaint.current()
     return () => { gone = true; if (retry) clearTimeout(retry) }
   }, [cornerShown, hudAlpha, sceneRef])
   useEffect(() => () => sceneRef?.current?.hudLight('wires', null, null, 0), [sceneRef])
-  // Repaint the damage-arc ring when the frame moves (the arcs derive from it). The canvas is
-  // only mounted under the shield bar's condition, so the ref is null otherwise and this no-ops.
+  // Repaint the damage-arc ring when the frame moves (the arcs derive from it), and leave the layer alone while it
+  // is empty and stays empty (`arcLayerStale`). The canvas is only mounted under the shield bar's condition, so the
+  // ref is null otherwise and this no-ops.
   const damageArcs = ath?.damageArcs ?? []
   const damageArcPaint = useRef<() => void>(() => {})
+  const damageArcShown = useRef(false)
   useRepaintOnResize(damageArcCanvasRef, damageArcPaint, !!ath?.shieldState)
   useEffect(() => {
     damageArcPaint.current = () => {
@@ -406,10 +509,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       if (w === 0 || h === 0) return
       const bw = Math.round(w * dpr)
       const bh = Math.round(h * dpr)
+      if (!arcLayerStale(damageArcs.length, damageArcShown.current, canvas.width !== bw || canvas.height !== bh)) return
       if (canvas.width !== bw) canvas.width = bw
       if (canvas.height !== bh) canvas.height = bh
       const ctx = canvas.getContext('2d')
       if (!ctx) return
+      damageArcShown.current = damageArcs.length > 0
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, w, h)
       paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage() : null)
@@ -425,10 +530,24 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The levels (`hudLevel`): 2D keeps the score strip, free view adds the kill feed, third person
   // is the full HUD without the aim (reticle, scope masks, Bandit frame), first person is all of it.
   if (hud === 'score') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{banner}</div></div>
+<<<<<<< HEAD
   const feed = killFeedShown && killFeed ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
+||||||| 0a04345d
+  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
+=======
+  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} followedXuid={xuid} /> : null
+>>>>>>> 4a2f260e
   if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{feed}{banner}</div></div>
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
+<<<<<<< HEAD
   const place = followedShown ? calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale) : null
+||||||| 0a04345d
+  const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)
+=======
+  const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)
+  // What the record's corner reads of the HUD reading (the DOM corner's own fields).
+  const cornerReading: CornerHudReading | null = ath ? { weaponId: ath.weaponId, ammo: ath.ammo, grenade: ath.grenade, equipment: ath.equipment, away: ath.away, heldSlot: ath.heldSlot, nameTag: ath.nameTag } : null
+>>>>>>> 4a2f260e
   // The shield-break flood is drawn by the 3D renderer (`replayScene3d` showShieldFlood, `shieldFlood`).
   return <div ref={hudRootRef} className="pointer-events-none absolute inset-0" style={HUD_STYLE}>
     {/* The HUD screens, at the HUD Opacity setting (`hudGroup`). Paint order is kept: the sight
@@ -437,7 +556,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       {feed}
       {banner}
       {/* The shield never sits under the player's top strip (its safe inset, `usePlayerChromeInsets`). */}
-      {ath?.shieldState && <ShieldHud3d legacyStyle={SHIELD_LEGACY_STYLE} fraction={ath.shieldState.fraction} state={ath.shieldState.state} flash={shieldFlash(frameToMs(ath.shieldState.since, doc), frameToMs(frame, doc))} chase={ath.shieldState.chase} label={REPLAY_TEXT[locale].shieldLabel} health={ath.health} stateAgeMs={frameToMs(frame, doc) - frameToMs(ath.shieldState.since, doc)} sceneRef={sceneRef} hudAlpha={hudAlpha} />}
+      {ath?.shieldState && <ShieldHud3d legacyStyle={SHIELD_LEGACY_STYLE} fraction={ath.shieldState.fraction} state={ath.shieldState.state} flash={shieldFlash(frameToMs(ath.shieldState.since, doc), frameToMs(frame, doc))} chase={ath.shieldState.chase} label={REPLAY_TEXT[locale].shieldLabel} health={ath.health} stateAgeMs={frameToMs(frame, doc) - frameToMs(ath.shieldState.since, doc)} sceneRef={sceneRef} hudAlpha={hudAlpha} warm={warmShield} />}
     </div>
     {gameScope && <canvas ref={scopeCanvasRef} data-hud-scope="game" aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', visibility: 'hidden' }} />}
     <div style={hudGroup}>
@@ -458,7 +577,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
         weapon's name under it, only right after a swap, fading as the game fades it. The name tag
         hangs out of the column's flow (absolute, below the box) so the corner never shifts when
         the tag appears or fades away. */}
-    {ath && <div ref={cornerRef} style={{ position: 'absolute', right: `${HUD_CORNER_BOX.right * 100}%`, bottom: `${HUD_CORNER_BOX.bottom * 100}%`, display: 'flex', flexDirection: 'column', alignItems: 'end', gap: `${HUD_CORNER_BOX.rowGap}em`, lineHeight: 1, color: tokenCssVar('replay-hud-weapon') }}>
+    {ath && !cornerV2 && <div ref={cornerRef} style={{ position: 'absolute', right: `${HUD_CORNER_BOX.right * 100}%`, bottom: `${HUD_CORNER_BOX.bottom * 100}%`, display: 'flex', flexDirection: 'column', alignItems: 'end', gap: `${HUD_CORNER_BOX.rowGap}em`, lineHeight: 1, color: tokenCssVar('replay-hud-weapon') }}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
         {/* The away weapon hangs out of the row's flow: its right edge is the weapon slot's offset
             from the corner's right edge (`awayWeaponLayout`), centered on the slot row. */}
@@ -487,6 +606,8 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       {ath.nameTag && <NameTag3d text={ath.nameTag.text} opacity={ath.nameTag.opacity} iconUrl={ath.label?.img} />}
     </div>}
     </div>
+    {/* The record's corner, outside the opacity group: the HUD Opacity is its painter's alpha. */}
+    {cornerV2 && <WeaponCorner3d reading={cornerReading} inputs={{ ...cornerInputs, magazineSize: reticleScreenOf(ath?.label?.key)?.weapon.magazine ?? null }} hudAlpha={hudAlpha} sceneRef={sceneRef} />}
   </div>
 }
 

@@ -354,6 +354,18 @@ describe('SpartanArmory weapons', () => {
     expect(armory.weaponCoat('1', '11111111', scene)).toBe(coat)
   })
 
+  it('paintWeapon: a weapon model painted after the default model of the same weapon gets its own coat', async () => {
+    const { io } = fakeIO(new Set(), {}, { 'coatings.json': tableArmes, 'coating-2c5251bc.json': coatingArmes })
+    const armory = new SpartanArmory(new ArmorLibrary('/b', io), weaponPlayers, undefined, '/armes', io)
+    const defaultModel = weaponScene()
+    const weaponModel = weaponScene()
+    const first = await armory.paintWeapon('1', '11111111', defaultModel)
+    const own = await armory.paintWeapon('1', '11111111', weaponModel)
+    expect(own).not.toBe(first)
+    expect(armory.weaponCoat('1', '11111111', weaponModel)).toBe(own)
+    expect(armory.weaponCoat('1', '11111111', defaultModel)).toBe(first)
+  })
+
   it('paintWeapon: without a weapon library, null', async () => {
     const { io } = fakeIO()
     const armory = new SpartanArmory(new ArmorLibrary('/b', io), weaponPlayers)
@@ -501,6 +513,23 @@ describe('SpartanArmory weapons', () => {
     const paint = await armory.paintArms('1', dress, [arm, weapon], '99999999')
     expect(paint).not.toBeNull()
     expect(Array.from(paint!.get(weapon)!.paint.data.slice(0, 2))).toEqual([1, -1])
+  })
+
+  it('paintArms: a player in the default armor (no manifest) is painted with no outfit; a player still dressing is not', async () => {
+    const { io } = fakeIO(new Set(), { 'piece-aaaaaaaa-11111111.glb': paintedPiece }, { 'coatings.json': tableArmes })
+    const armory = new SpartanArmory(new ArmorLibrary('/b', io), [
+      { xuid: '1', status: 'default' },
+      { xuid: '2', status: 'armor', manifest: manifest('h6') },
+    ] as ReplaySpartan[], undefined, '/armes', io)
+    expect(armory.defaultArmor('1')).toBe(true)
+    expect(armory.defaultArmor('2')).toBe(false)
+    const weapon = (weaponScene().children[0] as THREE.Mesh).material as THREE.Material
+    const paint = await armory.paintArms('1', null, [weapon], '22222222')
+    expect(paint).not.toBeNull()
+    // No coating entry: each list's default style, as his third-person weapon (`paintWeapon`).
+    expect(Array.from(paint!.get(weapon)!.paint.data.slice(0, 2))).toEqual([1, -1])
+    // A served manifest whose dress is not ready yet waits for it.
+    expect(await armory.paintArms('2', null, [weapon], '22222222')).toBeNull()
   })
 
   it('a libraryArme given at construction is used (no own one built) and survives dispose', async () => {

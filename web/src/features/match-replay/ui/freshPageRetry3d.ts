@@ -51,6 +51,21 @@ export function clearFreshRetry(key: string): void {
   }
 }
 
+/**
+ * freshRetryOf follows one load of map `key`: `failed` tries it on a fresh page (`retryOnFreshPage`),
+ * and `ready` after a load with nothing failed gives the map its retry back (`clearFreshRetry`).
+ */
+export function freshRetryOf(key: string, reload?: () => void): { failed: (why: string) => boolean; ready: () => void } {
+  let whole = true
+  return {
+    failed: (why) => {
+      whole = false
+      return retryOnFreshPage(key, why, reload)
+    },
+    ready: () => { if (whole) clearFreshRetry(key) },
+  }
+}
+
 /** Test seam: forget this page's loads. */
 export function resetPageLoadsForTests(): void {
   loadsThisPage = 0

@@ -17,11 +17,15 @@
  *
  * The victim's body (`corpses3d`) falls at the end of their life into a ragdoll pushed by whatever
  * killed them (baked on death, `ragdollBakery3d`; by the game's death clips, `fall3d`, until it is
- * ready), and stays where it settled for as long as the cross; it belongs to the world, not the
- * drawer: hiding deaths only clears the cross, the line and the label.
+ * ready), and stays where it settled until the victim's next life starts (`bodyShown`): the game's
+ * death camera orbits the corpse until the respawn (`deathCamera3d`). It
+ * belongs to the world, not the drawer: hiding deaths only clears the cross, the line and the label.
+ * One body per player at most: a player's body goes when they respawn (a victim with no later life
+ * keeps theirs to the film's end).
  *
- * How long a death lingers is the page's `deathHoldFrames`, unless a playing camera script sets
- * `deathHoldMs` (`deathHoldFramesOf`): a shot can keep two bodies on the floor together.
+ * How long the cross and label linger is the page's `deathHoldFrames`, unless a playing camera
+ * script sets `deathHoldMs` (`deathHoldFramesOf`); a body stays at least that long too, so a shot
+ * can keep two bodies on the floor together.
  */
 import * as THREE from 'three'
 
@@ -34,9 +38,10 @@ import type { ReplayKill } from '../model/killFeedLogic'
 import { InstancePool, LabelPool, SegmentPool, firstFrom } from './actionKit'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { BODY_CENTER, TAG_HEIGHT } from './body3d'
+import { bodyShown } from './corpseLife3d'
 import { Corpses3d, type Corpse } from './corpses3d'
 import { drawRecorder, killIdsOf, ledgerId } from './drawRecorder3d'
-import { bodyPosition, DEATH_CAM } from './deathCamera3d'
+import { bodyPosition, type DeathCause } from './deathCamera3d'
 import { fallKindOf, type FallKind } from './fall3d'
 import { FRAME_BUDGET_MS, RagdollBakery, type BakeryStats } from './ragdollBakery3d'
 import { xuidShownIn, xuidsShownIn } from './playerVisibility3d'
@@ -61,8 +66,9 @@ export interface Death3d {
   /**
    * The body: the frame where the victim is no longer alive (start of the fall) and its fall; null
    * when the life that ends is not re-read near the kill (never a body next to a live player).
+   * `respawn`: the frame the victim's next life starts, when the body goes; null with no later life.
    */
-  body: { start: number; fall: Corpse; slot?: number } | null
+  body: { start: number; fall: Corpse; slot?: number; respawn: number | null } | null
   /** The kill's ledger id (`drawRecorder3d.killIdsOf`), for the export's draw records. */
   killId?: string
 }
@@ -81,8 +87,6 @@ export class Deaths3dLayer implements ActionLayer3d {
   private readonly corpses: Corpses3d
   private readonly bakery: RagdollBakery
   private readonly center = new THREE.Vector3()
-  /** The victim whose newest body hides its head (`hideCorpseHead`), null for none. */
-  private hiddenHead: string | null = null
   private source: readonly ReplayKill[] | null = null
   private deaths: Death3d[] = []
   private readonly a = new THREE.Vector3()
@@ -108,20 +112,47 @@ export class Deaths3dLayer implements ActionLayer3d {
     const hold = this.holdFrames()
     const fps = Math.max(1, inputs.framesPerSecond)
     const [from, to] = lingeringRange(this.deaths, frame, hold)
+<<<<<<< HEAD
     for (let i = from; i < to; i++) {
       const d = this.deaths[i]
       // The victim's body is the victim's alone; the marker names the killer too: it shows when either is.
       const victimShown = xuidShownIn(this.ctx, d.victim)
       if (inputs.show.kills && xuidsShownIn(this.ctx, [d.killer, d.victim])) {
+||||||| 0a04345d
+    for (let i = from; i < to; i++) {
+      const d = this.deaths[i]
+      if (inputs.show.kills) {
+=======
+    if (inputs.show.kills) {
+      for (let i = from; i < to; i++) {
+        const d = this.deaths[i]
+>>>>>>> 4a2f260e
         const before = drawRecorder.adds
         this.draw(d, frame - d.frame, inputs.shotHoldFrames)
         if (drawRecorder.on && d.killId && drawRecorder.adds > before) drawRecorder.mark(d.killId, 'deaths3d/marker')
       }
+<<<<<<< HEAD
       if (d.body && d.body.start <= frame && victimShown) {
         const before = drawRecorder.adds
         this.drawBody(d, d.body, (frame - d.body.start) / fps)
         if (drawRecorder.on && d.body.slot !== undefined && drawRecorder.adds > before) drawRecorder.mark(ledgerId.death(d.body.slot), 'corpses3d/body')
       }
+||||||| 0a04345d
+      if (d.body && d.body.start <= frame) {
+        const before = drawRecorder.adds
+        this.drawBody(d, d.body, (frame - d.body.start) / fps)
+        if (drawRecorder.on && d.body.slot !== undefined && drawRecorder.adds > before) drawRecorder.mark(ledgerId.death(d.body.slot), 'corpses3d/body')
+      }
+=======
+    }
+    // The bodies outlive the cross (until the respawn): every death up to the frame is checked.
+    for (let i = 0; i < to; i++) {
+      const d = this.deaths[i]
+      if (!d.body || !bodyShown(d, frame, hold)) continue
+      const before = drawRecorder.adds
+      this.drawBody(d, d.body, (frame - d.body.start) / fps)
+      if (drawRecorder.on && d.body.slot !== undefined && drawRecorder.adds > before) drawRecorder.mark(ledgerId.death(d.body.slot), 'corpses3d/body')
+>>>>>>> 4a2f260e
     }
     this.labels.end()
     this.crosses.end()
@@ -184,15 +215,27 @@ export class Deaths3dLayer implements ActionLayer3d {
     // The center follows the body, and stays where the body was last drawn once it is removed
     // (Jordan, 2026-12-01: "the center stays at the head position after we remove the corpse").
     // Held at the death spot instead (658817df), the ragdoll carried the body out of the shot
-    // (pkg-nit16, Trippy at 62.4 s on d2d08aa2).
+    // (pkg-nit16, the followed player at 62.4 s on d2d08aa2).
     const center = this.corpses.centerOf(this.corpseStyle(xuid).key, d.body.fall, this.center)
     if (center) out.set(center.x, out.y, center.z)
     return out
   }
 
-  /** hideCorpseHead: the head of `xuid`'s newest body is hidden (the death camera starts inside it); null: none. */
-  hideCorpseHead(xuid: string | null): void {
-    this.hiddenHead = xuid
+  /**
+   * corpseBone: the world matrix of bone `bone` of victim `xuid`'s body as drawn at `frame` (the
+   * ragdoll or the death clips' fall), written into `out`; false without a drawn body or that bone.
+   * Read after this layer's update of the frame (the kill effects layer).
+   */
+  corpseBone(xuid: string, frame: number, bone: string, out: THREE.Matrix4): boolean {
+    const d = this.currentBody(xuid, frame)
+    if (!d || !d.body) return false
+    return this.corpses.boneOf(this.corpseStyle(xuid).key, d.body.fall, bone, out)
+  }
+
+  /** corpseDeath: what the death camera asks about the death of `xuid`'s body at `frame` (`deathCamera3d`), null without a body. */
+  corpseDeath(xuid: string, frame: number): DeathCause | null {
+    const d = this.currentBody(xuid, frame)
+    return d && deathCauseOf(d, (x) => this.ctx.tracks.players.find((p) => p.xuid === x)?.team ?? -1)
   }
 
   /**
@@ -219,9 +262,7 @@ export class Deaths3dLayer implements ActionLayer3d {
 
   private drawBody(d: Death3d, body: NonNullable<Death3d['body']>, t: number): void {
     const { key, tint } = this.corpseStyle(d.victim)
-    // Only a body younger than the camera's transition can hold the camera in its head.
-    const hideHead = d.victim === this.hiddenHead && t < DEATH_CAM.transitionSeconds
-    this.corpses.add(body.fall, t, tint, key, this.ctx.dressOf(d.victim), this.bakery.get(d), hideHead)
+    this.corpses.add(body.fall, t, tint, key, this.ctx.dressOf(d.victim), this.bakery.get(d))
   }
 
   private draw(d: Death3d, age: number, linkFrames: number): void {
@@ -249,8 +290,20 @@ export function deathText(killer: string | null, victim: string | null, weapon: 
   return weapon ? `${who} · ${weapon}` : who
 }
 
+/** deathCauseOf: death `d` as the death camera asks about it; `teamOf` a player's film team, -1 without one. */
+export function deathCauseOf(d: Pick<Death3d, 'killer' | 'victim' | 'at' | 'from' | 'body'>, teamOf: (xuid: string) => number): DeathCause {
+  const suicide = d.killer === d.victim
+  const team = teamOf(d.victim)
+  return {
+    toKiller: d.from && !suicide ? d.from.clone().sub(d.at) : null,
+    splattered: d.body?.fall.kind === 'splatter',
+    own: suicide || (team >= 0 && teamOf(d.killer) === team),
+  }
+}
+
 /**
- * deathHoldFramesOf: how long a death (cross, label, body) lingers, in frames: the playing camera
+ * deathHoldFramesOf: how long a death's cross and label linger (its body at least as long,
+ * `bodyShown`), in frames: the playing camera
  * script's `deathHoldMs` (document ms) when it sets one, else the page's `defaultFrames`; at least
  * one frame. A body past its ragdoll bake's end keeps the last baked pose (`poseBake` clamps).
  */
@@ -333,7 +386,8 @@ function bodyOf(
   }
   const life = ctx.tracks.life(victim, start - DEATH_LAG_STEP)
   start = life?.t1 ?? start
-  return { start, fall: { at, dir: dir.normalize(), h: last.h, kind }, ...(life ? { slot: life.slot } : {}) }
+  const respawn = ctx.tracks.lifeStartAfter(victim, start)
+  return { start, fall: { at, dir: dir.normalize(), h: last.h, kind }, respawn, ...(life ? { slot: life.slot } : {}) }
 }
 
 /** feetAt: a replay point (x, y) placed at the player's feet height, or on the ground otherwise. */

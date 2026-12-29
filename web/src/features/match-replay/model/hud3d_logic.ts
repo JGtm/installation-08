@@ -6,7 +6,7 @@ import { readScoreBanner, type ScoreBannerReading } from './scoreBannerLogic'
 import { frameToMs } from '@/lib/replay/replayLogic'
 import { changedIndexes } from '@/lib/replay/docChange'
 import { vitalsOfLife } from '@/lib/replay/replayFullRate'
-import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
+import type { ReplayDocumentReady, ReplayRoundClockPointReady, ReplayRoundClockReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
 import { damageArcsAt } from './damageArcs'
 import { shieldHudAt, shieldHudTrackOf, type ShieldHudTrack } from './shieldHud'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
@@ -18,6 +18,7 @@ import { grenadeBoxAt, inventoryAt, selectedGrenadeFrom, type GrenadeBox } from 
 import { spawnAmmoAt, spawnAmmoIndex } from './spawnAmmo'
 import { pickupAmmoAt, pickupAmmoIndex } from './pickupAmmo'
 import { batteryPercent, gaugeWeapons, weaponFamilyKey } from './batteryGauge'
+import { isBatteryWeapon } from './weaponMagazine'
 import { pickupPromptAt, type PickupPrompt } from './pickupPrompt'
 import { applyGrapplePadTakes } from './padGrappleTake'
 import { applyPadPickupDating } from './padPickupDating'
@@ -34,6 +35,63 @@ export function impactMark(ageMs: number, durationMs: number): number {
  * like the timeline. */
 export function hudClock(limitMs: number | null, elapsedMs: number): number {
   return limitMs == null ? elapsedMs : Math.max(0, limitMs - elapsedMs)
+}
+
+/**
+ * roundClockPointAt: the last of the sorted `points` (`ReplayRoundClockReady.points` or
+ * `.overtime`) at or before document frame `frame`; before the first point, the first point
+ * itself (the game shows the limit, not nothing, before the clock starts). Null on an empty
+ * list. A binary search, no per-frame allocation.
+ */
+function roundClockPointAt(points: readonly ReplayRoundClockPointReady[], frame: number): ReplayRoundClockPointReady | null {
+  if (points.length === 0) return null
+  let start = 0
+  let end = points.length
+  while (start < end) {
+    const mid = (start + end) >> 1
+    if (points[mid].t <= frame) start = mid + 1
+    else end = mid
+  }
+  return start > 0 ? points[start - 1] : points[0]
+}
+
+/**
+ * roundClockMsAt: the HUD round clock to display at document frame `frame`, read from the
+ * film's own `roundClock` layer (schema 159) rather than computed from the time limit and
+ * elapsed time. The main clock's `remainingS` of the last point at or before `frame`, in
+ * milliseconds (the first point's, before it starts).
+ *
+ * The overtime clock (CONFIRMED on the one stored CTF-3-Captures film that goes to overtime,
+ * id prefix `4cfc34a9`, ending regulation 2-2) is shown instead of the main clock when BOTH:
+ * an overtime point exists at or before `frame`, AND the main clock is not running at `frame`
+ * (its last point at or before `frame` has `rate` 1, stopped). On that film the main clock runs
+ * 720 down to 0 at frame 22504, stops (`rem 0, rate 1`) at 22519, then at frame 23725 jumps back
+ * to `rem 720, limit 720, rate 1` and stays there, PARKED, for the rest of the film, while the
+ * overtime clock's first point lands at the same frame 23725 (`rem 300, rate 1`) and starts
+ * running (`rate` 6) at 23819. Showing the main clock's `rem 0` through the whole bonus round
+ * (the old rule: overtime only once the main clock reads exactly 0) would freeze the HUD at
+ * 0:00 from 23725 on. Between 22519 and 23725 this still reads 0:00 (no overtime point yet); a
+ * later round whose main clock runs again (`rate` 6) reads the main clock again, not overtime.
+ * INFERRED: that the game's own HUD presents overtime this way (main clock parked while the
+ * overtime clock runs) is not itself read from the data, only that the document carries a
+ * separate overtime clock for the HUD to show while the main one is parked.
+ *
+ * Films without overtime carry no overtime points at all (confirmed on two films), and
+ * `roundClock.overtime` may be null, absent, or an empty array: all three are handled the same
+ * (no overtime point before `frame`, so the main clock shows). Null when `roundClock` carries no
+ * main points (caller falls back to the computed clock).
+ */
+export function roundClockMsAt(roundClock: ReplayRoundClockReady | undefined, frame: number): number | null {
+  if (!roundClock) return null
+  const main = roundClockPointAt(roundClock.points, frame)
+  if (!main) return null
+  const otPoints = roundClock.overtime ?? []
+  // `roundClockPointAt` returns the FIRST point even before `frame` reaches it (the "before the
+  // first point, the first point's value" rule); here that would make overtime show before it
+  // actually opens, so its presence is checked explicitly against its own first point's frame.
+  const overtimeOpen = otPoints.length > 0 && frame >= otPoints[0].t
+  if (overtimeOpen && main.rate === 1) return roundClockPointAt(otPoints, frame)!.remainingS * 1000
+  return main.remainingS * 1000
 }
 
 /**
@@ -384,20 +442,24 @@ function heldAmmo(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady,
   const counted = fine
     ? { ...keyframe, mag: fine.mag ?? spawn?.mag ?? keyframe?.mag, res: fine.res ?? spawn?.res ?? keyframe?.res, gauge: fine.gauge ?? keyframe?.gauge }
     : spawn ? { ...keyframe, mag: spawn.mag ?? keyframe?.mag, res: spawn.res ?? keyframe?.res } : keyframe
-  return { inventory, now, held, ammo: batteryAmmo(counted, held ? source.gaugeWeapons.has(weaponFamilyKey(held.id)) : false) }
+  // Battery or magazine: the weapon's tag decides (`isBatteryWeapon`); the film's rule only for a weapon it does not name.
+  const battery = held ? isBatteryWeapon(doc, held.id, (id) => source.gaugeWeapons.has(weaponFamilyKey(id))) : false
+  return { inventory, now, held, ammo: batteryAmmo(counted, battery) }
 }
 
 /**
  * batteryAmmo: a battery weapon's ammo as the HUD shows it, its remaining battery in percent
  * (`pct`, from the film's consumed gauge) in place of the magazine and reserve (the film's `res: 0`
  * on a battery slot is no count the game shows). A battery weapon the film has written no gauge
- * for since it came into the hand is full: 100. Any other weapon is returned unchanged: a stray
- * gauge on a magazine weapon (`gaugeWeapons`) never turns its count into a percent.
+ * for since it came into the hand is full: 100, with no magazine count (the film's 0 there is no
+ * count). Any other weapon is returned unchanged: a stray gauge on a magazine weapon never turns its
+ * count into a percent, and its last round reads 0. `battery` is `isBatteryWeapon` (the weap tag).
  */
 export function batteryAmmo(ammo: HudAmmo | undefined, battery: boolean): HudAmmo | undefined {
   const gauge = ammo?.gauge
   if (!battery) return ammo
-  if (ammo?.mag != null && gauge == null) return ammo
+  // A battery weapon's magazine of 0 is no count (the game stores 0 there): without a gauge it is full.
+  if (ammo?.mag != null && ammo.mag > 0 && gauge == null) return ammo
   return { gauge, pct: batteryPercent(gauge ?? 0) }
 }
 
@@ -439,7 +501,7 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   const grenade = grenadeHudFrom(box, doc.grenadeLabels, locale)
   // The other emplacement of the in-hand weapon: the small dimmed icon of the upper row.
   const awayWeapon = weaponAway(doc, slot, f)
-  const away = awayWeapon ? { id: awayWeapon.id, label: doc.weaponLabels?.[awayWeapon.id] } : null
+  const away = awayWeapon ? { id: awayWeapon.id, label: doc.weaponLabels?.[awayWeapon.id], weaponSlot: awayWeapon.weaponSlot } : null
   // The in-hand weapon's name tag, dated by the latest change within the life (a life's spawn
   // shows none): full opacity for the first NAME_TAG_HOLD_MS, then a linear fade.
   const changeFrame = handChangeAt(doc, slot, f)
@@ -463,7 +525,9 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   const reach = pickupPromptAt(doc, state.life, f, [weapon?.id, awayWeapon?.id], source.pads, slotFamily, source.flagId ?? null)
   const promptLabel = reach ? promptLabelOf(doc, reach) : undefined
   const prompt = reach && promptLabel ? { ...reach, label: promptLabel, name: (catalogText(promptLabel, locale) ?? '').toLocaleUpperCase(locale) } : null
-  return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
+  // The in-hand weapon's emplacement (the weapon corner's slot case, `cornerSlotOf`).
+  const heldSlot = weapon?.weaponSlot
+  return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, heldSlot, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
 }
 
 /**
@@ -942,16 +1006,22 @@ export function readKillFeed(source: ReturnType<typeof prepareHud>, frame: numbe
       killer: source.allegiance.ofXuid(kill.xuid), victim: source.allegiance.ofXuid(kill.victimXuid) }))
 }
 
-/** The LEFT team of the 3D banner: the game sorts by team identifier, the smallest on
- * the left. Unknown or equal: the ally team stays on the left. */
-export function allyOnLeft(allyId: number | null | undefined, enemyId: number | null | undefined): boolean {
-  if (allyId == null || enemyId == null) return true
-  return allyId <= enemyId
-}
-
-/** The reading of the 3D HUD score banner: the two camps, and which camp sits on the left. */
-export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
-  const reading = readScoreBanner(source.score, source.allegiance, frame)
+/**
+ * The reading of the 3D HUD score banner: the watched player's team (`ally`), the other one, and
+ * which of them sits on the left. `leftTeam` comes from the rule that picks the team colors
+ * (`leftTeamOf`, `settings/teamColorRule.ts`), whoever is watched:
+ *
+ * - Friend and enemy colors (the user's own match): the user's own team. CONFIRMED for live play:
+ *   the game's score bar screen (cusc 7342a592) binds its left bar to the property `LocalTeam` and
+ *   its right bar to `OpposingTeam01`, and live first-person footage shows Cobra (team 1) on the
+ *   left for a Cobra player.
+ * - Observer colors (someone else's match): the lower team id (Eagle), the order seen in the game's
+ *   Theater.
+ *
+ * Null (no team colors published): the watched player's team.
+ */
+export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number, leftTeam: number | null): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
+  const reading = readScoreBanner(source.score, source.allegiance, frame, source.doc.roundClock)
   if (!reading) return null
-  return { ...reading, allyOnLeft: allyOnLeft(reading.ally.teamId, reading.enemy.teamId) }
+  return { ...reading, allyOnLeft: leftTeam === null || reading.ally.teamId === leftTeam }
 }

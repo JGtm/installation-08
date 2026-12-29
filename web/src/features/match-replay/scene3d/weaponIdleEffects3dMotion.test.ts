@@ -11,6 +11,7 @@ import {
   FN_MULTI_SPLINE,
   FN_PERIODIC,
   IN_PARTICLE_AGE,
+  GRAVITY_SCALE,
   MAX_LIVE_PER_SYSTEM,
   SHAPE_CUBE,
   SYSTEM_NO_VELOCITY,
@@ -19,8 +20,10 @@ import {
   curveIntegrals,
   curveTables,
   dragKernels,
+  gravityOffset,
   motionOffset,
   movementDrag,
+  movementRotationalDrag,
   propertyAt,
   simulateSystem,
   spawnOffset,
@@ -99,6 +102,8 @@ describe('cubeSpawn', () => {
   it('places a cube emitter\'s particle by the emitter flags', () => {
     const s = birds()
     s.emitter.properties.velocity = constant(0)
+    // A screen-facing style: under billboard 2 a velocity of 0 spawns at 0.001 (`launchSpeed`) and the particle drifts off the cube.
+    s.emitter.billboard = 0
     s.emitter.accelerationStart = s.emitter.accelerationEnd = undefined
     s.emitter.endingInterpolant = undefined
     s.emitter.properties.emissionRadius = constant(2)
@@ -251,6 +256,8 @@ describe('translational offset', () => {
   it('keeps a live particle where it spawned while the emitter sweeps on', () => {
     const s = birds()
     s.emitter.properties.velocity = constant(0)
+    // A screen-facing style: under billboard 2 a velocity of 0 spawns at 0.001 (`launchSpeed`) and the particle drifts off the cube.
+    s.emitter.billboard = 0
     s.emitter.accelerationStart = s.emitter.accelerationEnd = undefined
     s.emitter.properties.emissionRadius = constant(0)
     s.emitter.properties.translationalOffset = { input: 1, rangeInput: 0, type: 0, min: 0, max: 1 }
@@ -326,6 +333,73 @@ describe('movement drag', () => {
     expect(movementDrag(s)).toBe(2)
     s.emitter.movementDrag = ranged(1, 3, 21)
     expect(movementDrag(s)).toBe(0)
+  })
+
+  // The emitter's own movement block (infinite-library effects-gaps.md "Particle gravity": each step
+  // v.z -= dt p0 4.1712594, v *= 1 - dt p1, rotation rate *= 1 - dt p2).
+  function blast(velocity: number): IdleSystem {
+    const s = birds()
+    s.coordinateSystem = 1
+    s.emitter.shape = 0
+    s.emitter.emitterFlags = 0
+    s.emitter.startingInterpolant = [0, 0, 0]
+    s.emitter.endingInterpolant = undefined
+    s.emitter.accelerationStart = s.emitter.accelerationEnd = undefined
+    s.emitter.properties = {
+      emissionRadius: constant(0), velocity: constant(velocity), lifespan: constant(5), startingCount: constant(3), size: constant(1),
+    }
+    return s
+  }
+  const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+
+  it('Frag 61b3e97b system 5 (velocity 2, drag 4, gravity 0) is 0.47 wu from the blast at +0.73 s', () => {
+    const s = blast(2)
+    s.emitter.movementDrag = constant(4)
+    expect(2 * dragKernels(movementDrag(s), 0.73)[0]).toBeCloseTo(0.5 * (1 - Math.exp(-4 * 0.73)), 9)
+    const ps = simulateSystem(s, 0.73, 1, 0, on, [], 0)
+    expect(ps.length).toBeGreaterThan(0)
+    for (const p of ps) {
+      expect(p.age).toBeCloseTo(0.73, 9)
+      expect(Math.hypot(p.x, p.y, p.z)).toBeCloseTo(0.5 * (1 - Math.exp(-4 * 0.73)), 9)
+    }
+  })
+
+  it('gravity (Spike ab351e9c system 5: 0.8, drag 2) falls as the stepped integrator does', () => {
+    const s = blast(0)
+    s.emitter.movementDrag = constant(2)
+    s.emitter.movementGravity = constant(0.8)
+    const age = 0.9
+    const vel: [number, number, number] = [0, 0, 0]
+    const d = gravityOffset(s, () => 0, age, 5, 0, null, undefined, vel)!
+    let v = 0
+    let p = 0
+    const dt = 1e-5
+    for (let t = 0; t < age - dt / 2; t += dt) {
+      v -= dt * 0.8 * GRAVITY_SCALE
+      v *= 1 - dt * 2
+      p += dt * v
+    }
+    expect(vel[1]).toBeCloseTo(v, 3)
+    expect(d[1]).toBeCloseTo(p, 3)
+    expect(d[0]).toBe(0)
+    expect(d[2]).toBe(0)
+    // In the sim: a resting particle moves down by the same amount (GLB -y).
+    const ps = simulateSystem(s, age, 1, 0, on, [], 0)
+    expect(ps.length).toBeGreaterThan(0)
+    for (const q of ps) expect(q.y).toBeCloseTo(p, 3)
+    // A negative gravity (Frag system 3: -0.2..-0.5) rises.
+    s.emitter.movementGravity = constant(-0.3)
+    expect(gravityOffset(s, () => 0, age, 5, 0, null)![1]).toBeGreaterThan(0)
+  })
+
+  it('rotational drag (Frag system 5: 3) damps the rotation rate', () => {
+    const s = blast(0)
+    s.emitter.properties.rotationRate = constant(0.5)
+    s.emitter.movementRotationalDrag = constant(3)
+    expect(movementRotationalDrag(s)).toBe(3)
+    const ps = simulateSystem(s, 0.6, 1, 0, on, [], 0)
+    expect(ps.length).toBeGreaterThan(0)
+    for (const q of ps) expect(q.angle).toBeCloseTo(2 * Math.PI * 0.5 * (1 - Math.exp(-3 * 0.6)) / 3, 9)
   })
 
   it('kernels: launch speed 1 under drag 2 travels at most 0.5', () => {

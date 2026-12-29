@@ -10,7 +10,7 @@ import { BakedLight } from './bakedLightShader'
 import { BODY_CENTER } from './body3d'
 import { probeSlotOf } from './probeAtlas3d'
 import { registerSpartanClips } from './clips3d'
-import { Corpses3d, type Corpse } from './corpses3d'
+import { Corpses3d, holdAboveGround, type Corpse } from './corpses3d'
 import { fallSeconds } from './fall3d'
 import type { RagdollBake } from './ragdollBake3d'
 
@@ -62,12 +62,44 @@ describe('Corpses3d', () => {
     expect(Math.abs(flat.x - corpse.at.x)).toBeLessThan(0.1)
   })
 
-  it('reports the drawn body pelvis for its own fall only, kept once the body is not drawn, and hides its head on request', () => {
+  it('an unbaked body never has a bone below the death spot, through the fall and long after it', () => {
+    const parent = new THREE.Group()
+    const pool = new Corpses3d(parent)
+    const source = animatedSource()
+    for (const kind of ['shot', 'headshot', 'melee', 'blast', 'splatter'] as const) {
+      for (const t of [0, 0.3, fallSeconds(kind), fallSeconds(kind) + 0.5, 1.2, 5]) {
+        pool.begin(source)
+        pool.add({ ...corpse, kind }, t, RED, 'red')
+        pool.end()
+        parent.updateMatrixWorld(true)
+        let min = Infinity
+        parent.traverse((o) => { if ((o as THREE.Bone).isBone) min = Math.min(min, o.getWorldPosition(new THREE.Vector3()).y) })
+        expect(min).toBeGreaterThanOrEqual(corpse.at.y - 1e-6)
+      }
+    }
+  })
+
+  it('holdAboveGround lifts a body whose lowest bone is under the ground, and leaves one above it', () => {
+    const holder = new THREE.Group()
+    const hip = new THREE.Bone()
+    const foot = new THREE.Bone()
+    foot.position.set(0, -0.5, 0)
+    hip.add(foot)
+    holder.add(hip)
+    holder.position.set(1, 2, 3)
+    holdAboveGround(holder, [hip, foot], 2)
+    expect(holder.position.y).toBeCloseTo(2.5)
+    expect(foot.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(2)
+    holdAboveGround(holder, [hip, foot], 1)
+    expect(holder.position.y).toBeCloseTo(2.5)
+  })
+
+  it('reports the drawn body pelvis for its own fall only, kept once the body is not drawn', () => {
     const parent = new THREE.Group()
     const pool = new Corpses3d(parent)
     const source = animatedSource()
     pool.begin(source)
-    pool.add(corpse, fallSeconds('shot') + 1, RED, 'red', null, null, true)
+    pool.add(corpse, fallSeconds('shot') + 1, RED, 'red')
     pool.end()
     const center = pool.centerOf('red', corpse, new THREE.Vector3())
     expect(center).not.toBeNull()
@@ -77,13 +109,6 @@ describe('Corpses3d', () => {
     pool.begin(source)
     pool.end()
     expect(pool.centerOf('red', corpse, new THREE.Vector3())?.toArray()).toEqual(center!.toArray())
-    let head: THREE.Object3D | undefined
-    parent.traverse((o) => { if (o.name === 'b_head') head = o })
-    if (head) expect(head.scale.x).toBeLessThan(0.01)
-    pool.begin(source)
-    pool.add(corpse, fallSeconds('shot') + 1, RED, 'red')
-    pool.end()
-    if (head) expect(head.scale.x).toBe(1)
   })
 
   it('reuses its copies, hides the ones no death claims, releases everything with a new source', () => {
@@ -105,6 +130,60 @@ describe('Corpses3d', () => {
     pool.begin(null)
     pool.add(corpse, 0.2, RED, 'red')
     expect(parent.children).toHaveLength(0)
+    pool.dispose()
+  })
+
+  it('a body settled past its bake end is not re-posed, and a moved frame re-poses it', async () => {
+    const { source } = skinnedSource()
+    const parent = new THREE.Group()
+    const pool = new Corpses3d(parent)
+    const settle = (t: number) => {
+      pool.begin(source)
+      pool.add(corpse, t, RED, 'red', null, idleBake())
+      pool.end()
+    }
+    settle(1)
+    await new Promise((r) => setTimeout(r, 0)) // the copy's programs link (`take`)
+    settle(2)
+    settle(3)
+    const holder = parent.children[0]
+    expect(holder.matrixWorldAutoUpdate).toBe(false) // frozen: the frame's walk and skeleton updates skip it
+    expect(holder.visible).toBe(true)
+    // A frame that would move the picture (an earlier instant) re-poses it.
+    pool.begin(source)
+    pool.add(corpse, 0.5, RED, 'red', null, idleBake())
+    pool.end()
+    pool.dispose()
+  })
+
+  it('a frozen corpse belongs to its death: the victim\'s next death re-poses the reused copy', async () => {
+    const { source } = skinnedSource()
+    const parent = new THREE.Group()
+    const pool = new Corpses3d(parent)
+    // First death: settle the copy at its place.
+    const first: Corpse = { at: new THREE.Vector3(2, 1, 3), dir: new THREE.Vector3(0, 0, -1), h: 0, kind: 'shot' }
+    pool.begin(source)
+    pool.add(first, 2, RED, 'red', null, bakeAt(new THREE.Vector3(2, 1, 3)))
+    pool.end()
+    await new Promise((r) => setTimeout(r, 0)) // the copy's programs link (`take`)
+    pool.begin(source)
+    pool.add(first, 3, RED, 'red', null, bakeAt(new THREE.Vector3(2, 1, 3)))
+    pool.end()
+    const holder = parent.children[0]
+    expect(holder.matrixWorldAutoUpdate).toBe(false)
+    // A frame no death claims (after a seek): the copy is hidden and its settled state cleared.
+    pool.begin(source)
+    pool.end()
+    expect(holder.visible).toBe(false)
+    expect(holder.matrixWorldAutoUpdate).toBe(true)
+    // The victim's next death at another spot: the same copy, re-posed at the new place.
+    const second: Corpse = { at: new THREE.Vector3(8, 1, -4), dir: new THREE.Vector3(0, 0, -1), h: 0, kind: 'shot' }
+    pool.begin(source)
+    pool.add(second, 2, RED, 'red', null, bakeAt(new THREE.Vector3(8, 1, -4)))
+    pool.end()
+    expect(holder.visible).toBe(true)
+    expect(holder.position.toArray()).toEqual([8, 1, -4]) // posed at the second death's place
+    expect(holder.matrixWorldAutoUpdate).toBe(false) // frozen for its own death now
     pool.dispose()
   })
 
@@ -218,11 +297,20 @@ function dressFor(source: THREE.Object3D): Dress {
   return { outfit: { bones, skinned: [piece], rigid: [], issues: [] }, coat: new Map() }
 }
 
-/** idleBake: a bake that drives no bone (only its spot and yaw matter here). */
+/** idleBake: a bake that drives no bone (only its spot and yaw matter here); count 30 so t=1 is past its end. */
 function idleBake(): RagdollBake {
   return {
-    names: [], base: new Float32Array(0), index: new Int16Array(64).fill(-1), count: 1, rot: new Int16Array(0),
+    names: [], base: new Float32Array(0), index: new Int16Array(64).fill(-1), count: 30, rot: new Int16Array(0),
     pelvis: new Float32Array(3), feet: new THREE.Vector3(2, 1, 3), yaw: 0.5, seconds: 1, rested: true,
+    stats: { ms: 0, patches: 0, triangles: 0 },
+  }
+}
+
+/** bakeAt: an idle bake resting at `feet` (the death's spot); past its end any t settles. */
+function bakeAt(feet: THREE.Vector3): RagdollBake {
+  return {
+    names: [], base: new Float32Array(0), index: new Int16Array(64).fill(-1), count: 30, rot: new Int16Array(0),
+    pelvis: new Float32Array(3), feet, yaw: 0.5, seconds: 1, rested: true,
     stats: { ms: 0, patches: 0, triangles: 0 },
   }
 }

@@ -5,9 +5,9 @@ package main
 // serve_startup.go — the serve startup step: when a game install is found, every one-time
 // library the viewer needs is enqueued in the mesh jobs runner right away, in a fixed order.
 //
-// A one-time build is built once, in the background, when `serve` starts, and kept in the
-// data folder: the weapon icon set, the weapon model library, the first-person library,
-// the announcer sounds. The readiness of a build is the runner's own ready callback, so a build
+// A one-time build is built once, when `serve` starts, behind the setup screen (setup_state.go), and
+// kept in the data folder: the icon sets, the sounds, the vehicle, weapon, first-person and armor
+// libraries. The readiness of a build is the runner's own ready callback, so a build
 // whose output is already on disk is never queued. The step never blocks startup: it only
 // appends to the runner's queue and logs one line saying what it queued. When no install
 // can be found it logs once and queues nothing.
@@ -23,14 +23,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
-	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
@@ -43,7 +41,8 @@ func hasMatchMvar(root *store.Root, id string) bool {
 
 // enqueueStartupBuilds enqueues every one-time library build that is not ready yet, in this
 // order: the weapon icon set, the HUD icon set, the rank badge set, the home backdrop, the
-// announcer sounds, the weapon library, the first-person library, the Spartan piece library. No
+// announcer sounds, the vehicles, the weapon library, the first-person library, the Spartan piece
+// library (setupSteps' own order). No
 // map mesh or variant layer: those build when their match is opened. ready is the runner's own
 // readiness check, so an output that is already on disk is skipped. skipCoatingLibs leaves the
 // three coating libraries unqueued: the coatings setup being run this startup queues them (with
@@ -75,6 +74,9 @@ func enqueueStartupBuilds(jobs interface {
 	}
 	if !ready(meshjobs.JobAnnouncer) {
 		enqueue(meshjobs.JobAnnouncer)
+	}
+	if !ready(meshjobs.JobVehicles) {
+		enqueue(meshjobs.JobVehicles)
 	}
 	// The three coating libraries read the Ekur export. When the coatings setup is being
 	// run this startup, its own completion step queues them (with coatings), so the
@@ -109,14 +111,13 @@ func runServeStartup(jobs interface {
 		matchesDir = "" // another install holds the store: its temps are its own to sweep
 	}
 	inBackground(func() { removeStaleBuildTemps(dataDir, matchesDir, time.Now()) })
-	if !weaponicons.GameRootFound(gameRoot) {
-		slog.Warn("game install not found, one-time builds not started", "game", gameRoot, "env", himap.DeployRootEnv)
-		// The console is the one place a double-click user reads: say it plainly, with the way out.
-		fmt.Fprintf(os.Stderr, "\nHalo Infinite was not found on this PC, so maps, weapons and coatings cannot be built.\n"+
-			"Searched: every Steam library, and <drive>:\\XboxGames\\Halo Infinite\\Content\\deploy on each drive.\n"+
+	if problem := gameProblem(gameRoot); problem != "" {
+		slog.Warn("game install not usable, one-time builds not started", "problem", problem, "game", gameRoot, "env", himap.DeployRootEnv)
+		fmt.Fprintf(os.Stderr, "\n%s.\n"+
+			"Searched: every Steam library, and the Xbox app's folder on each drive.\n"+
 			"If the game is installed elsewhere, close this window and start the app from a command prompt with\n"+
 			"  hindsight.exe serve --open --game \"<the game's deploy folder>\"\n"+
-			"or set %s to that folder.\n\n", himap.DeployRootEnv)
+			"or set %s to that folder.\n\n", problem, himap.DeployRootEnv)
 		return
 	}
 	// Start the coatings setup when the override is unset and the app's own export is not
@@ -126,7 +127,7 @@ func runServeStartup(jobs interface {
 	skipCoatingLibs := false
 	if startCoatingsSetup != nil {
 		_, override := spartanpieces.EkurCandidate(root.Dir())
-		if !override && !spartanpieces.EkurValid(spartanpieces.DataEkurDir(root.Dir())) {
+		if !override && len(spartanpieces.EkurMissing(spartanpieces.DataEkurDir(root.Dir()))) > 0 {
 			slog.Info("serve startup: no valid Ekur export, starting the coatings setup (it queues the coating libraries)")
 			startCoatingsSetup()
 			skipCoatingLibs = true
@@ -135,6 +136,10 @@ func runServeStartup(jobs interface {
 	renameStaleCoatingLibraries(root.Dir())
 	if !skipCoatingLibs {
 		realignLibraries(root.Dir(), ready)
+	}
+	if !ready(meshjobs.JobWeapons) {
+		// The weapon library's charm files, asked for while the builds before it run.
+		inBackground(func() { backfillCharms(context.Background(), root) })
 	}
 	enqueueStartupBuilds(jobs, ready, skipCoatingLibs)
 }
@@ -149,24 +154,21 @@ func renameStaleCoatingLibraries(dataDir string) {
 	}
 }
 
-// coatingLibraryDirs are the data folders of the three coating libraries.
-var coatingLibraryDirs = map[string]string{
-	meshjobs.JobWeapons:       "weapons",
-	meshjobs.JobFirstPerson:   "first-person",
-	meshjobs.JobSpartanPieces: "spartan-pieces",
-}
-
 // realignLibraries upgrades, in the background, each coating library that is ready (built,
 // not stale, so no build of it is queued to race the walk) and was written before the encoder
 // block-aligned its KTX2 images: texcompress.RealignDir rewrites only the misaligned files (the
 // first-person library built on 2026-11-17 held a 256x126 map and 1x1 placeholders, which
 // Direct3D 11 refuses to upload) and leaves a marker so later startups skip the folder. A stale
-// library is moved aside and rebuilt by today's encoder, aligned already.
+// library is moved aside and rebuilt by today's encoder, aligned already. A library read from the
+// old folder is left as it is: that folder is not written.
 func realignLibraries(dataDir string, ready func(string) bool) {
 	var dirs []string
 	for _, module := range coatingLibraryModules {
 		if ready(module) {
-			dirs = append(dirs, filepath.Join(dataDir, coatingLibraryDirs[module]))
+			read, _ := coatingLibraryDir(dataDir, module)
+			if own, ok := coatingLibraryBuildDir(dataDir, module); ok && read == own {
+				dirs = append(dirs, own)
+			}
 		}
 	}
 	if len(dirs) == 0 {

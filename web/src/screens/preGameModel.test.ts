@@ -4,9 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   BUILD_SHARE,
+  buildFailureText,
   COUNTDOWN_SKIP_GUARD_MS,
+  HIGH_VIDEO_MEMORY_NOTE,
+  NO_3D_TEXT,
   overallLoad,
   sceneStepOf,
+  videoMemoryNote,
   buildLineOf,
   COUNTDOWN_STEPS,
   preGameStepOfDocument,
@@ -132,14 +136,14 @@ describe('buildLineOf', () => {
     const line = buildLineOf({ phase: 'absent' }, false)
     expect(line.action).toBe('build')
     expect(line.actionLabel).toBe('Build map')
-    expect(line.text).toBe('This map has not been built yet. A first build takes minutes.')
+    expect(line.text).toBe('Map not built yet · a first build takes minutes')
   })
 
   it('offers an update, not a first build, when the map is outdated', () => {
     const line = buildLineOf({ phase: 'outdated' }, false)
     expect(line.action).toBe('build')
     expect(line.actionLabel).toBe('Update map')
-    expect(line.text).toBe('This map was built by an older version. Update it to get the new textures.')
+    expect(line.text).toBe('Built by an older version · update for the new textures')
   })
 
   it('shows the queue position when the server carries it', () => {
@@ -191,7 +195,15 @@ describe('buildLineOf', () => {
     const line = buildLineOf({ phase: 'failed', error: 'disk full' }, false)
     expect(line.action).toBe('retry')
     expect(line.actionLabel).toBe('Retry')
-    expect(line.text).toBe('Build failed: disk full')
+    expect(line.text).toBe('Disk full: free some space, then Retry')
+  })
+
+  it('names the failures a player can act on, and passes the rest through', () => {
+    expect(buildFailureText('game install: himap: LEVELUP_HALO_DEPLOY points to "x", unreadable')).toContain('Halo Infinite not found')
+    expect(buildFailureText('open x: himodule: missing mohd magic (0)')).toContain('verify Halo Infinite')
+    expect(buildFailureText('module not installed: sgh_streets')).toContain('verify Halo Infinite')
+    expect(buildFailureText('variant without objects')).toBe('Build failed: variant without objects')
+    expect(buildFailureText(undefined)).toBe('Build failed')
   })
 
   it('offers the build again after a cancelled build', () => {
@@ -310,13 +322,22 @@ describe('usePreGameCountdown', () => {
   })
 })
 
+describe('videoMemoryNote', () => {
+  it('names a card of 8 GB or less, and keeps the general line for the rest', () => {
+    expect(videoMemoryNote(5.8)).toBe('This PC has 6 GB of video memory: pick Standard (High uses about 6 GB)')
+    expect(videoMemoryNote(7.8)).toContain('8 GB')
+    for (const other of [null, undefined, 0.1, 15.6]) expect(videoMemoryNote(other)).toBe(HIGH_VIDEO_MEMORY_NOTE)
+  })
+})
+
 describe('sceneStepOf', () => {
   it('names the step a stalled load stopped in, and claims no progress', () => {
     const step = sceneStepOf({ kind: 'error', stalled: 'decode' })
     expect(step.fraction).toBeNull()
     expect(step.label).toContain('decoding textures')
     expect(step.label).toContain('Ctrl+R')
-    expect(sceneStepOf({ kind: 'error' }).label).toBe('The map could not be loaded')
+    expect(sceneStepOf({ kind: 'error' }, () => true).label).toBe('The map could not be loaded')
+    expect(sceneStepOf({ kind: 'error' }, () => false).label).toBe(NO_3D_TEXT)
   })
 
   const MB = 1024 * 1024

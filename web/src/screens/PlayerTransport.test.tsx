@@ -9,7 +9,7 @@ import { buildDocumentTeamIdentity } from '../lib/replay/teamIdentityFromDocumen
 import { PlayerTransport } from './PlayerTransport'
 import { createFrameStore } from './playbackFrameStore'
 import { frameAt } from './scrubMath'
-import { leadFrame, playerEvents } from './scrubMarks'
+import { leadFrame, matchEvents, playerEvents } from './scrubMarks'
 import type { TimelineMarks } from './useTimelineMarks'
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import { framesPerSecond } from '../lib/replay/replayLogic'
@@ -195,10 +195,10 @@ it('lays the row out as left side, centered clock, right side', () => {
   expect(row.querySelector('.bc-ctl-left button')).toHaveTextContent('3D')
 })
 
-it('draws scoreboard, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
+it('draws scoreboard, kill feed, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
   const { utils } = renderTransport({ exportDisabled: false })
   const tools = [...utils.container.querySelectorAll('.bc-ctl-tools .bc-icon-btn')]
-  expect(tools.map((b) => b.getAttribute('aria-label'))).toEqual(['Scoreboard', 'Settings', 'Render video', 'Export film', 'Fullscreen'])
+  expect(tools.map((b) => b.getAttribute('aria-label'))).toEqual(['Scoreboard', 'Kill feed', 'Settings', 'Render video', 'Export film', 'Fullscreen'])
   for (const button of tools) {
     expect(button.textContent).toBe('')
     expect(button.querySelector('svg')).toBeTruthy()
@@ -226,7 +226,7 @@ it('shows the camera-script button only when onToggleCamera is given, and calls 
 it('sits between settings and render video and is pressed while the panel is open', () => {
   const { utils } = renderTransport({ onToggleCamera: noop, cameraOpen: true })
   const tools = [...utils.container.querySelectorAll('.bc-ctl-tools .bc-icon-btn')].map((b) => b.getAttribute('aria-label'))
-  expect(tools).toEqual(['Scoreboard', 'Settings', 'Camera script', 'Render video', 'Export film', 'Fullscreen'])
+  expect(tools).toEqual(['Scoreboard', 'Kill feed', 'Settings', 'Camera script', 'Render video', 'Export film', 'Fullscreen'])
   expect(screen.getByRole('button', { name: 'Camera script' })).toHaveAttribute('aria-pressed', 'true')
 })
 
@@ -237,7 +237,7 @@ it('fires the handler of every icon button', () => {
   }
   const settingsRef = { current: null as HTMLButtonElement | null }
   renderTransport({ ...handlers, settingsRef, exportDisabled: false })
-  for (const name of ['Scoreboard', 'Settings', 'Render video', 'Export film', 'Fullscreen', 'Restart', 'Play']) {
+  for (const name of ['Scoreboard', 'Kill feed', 'Settings', 'Render video', 'Export film', 'Fullscreen', 'Restart', 'Play']) {
     fireEvent.click(screen.getByRole('button', { name }))
   }
   for (const handler of Object.values(handlers)) expect(handler).toHaveBeenCalledOnce()
@@ -319,10 +319,82 @@ it('seeks to the lead frame of a clicked mark without a track seek', () => {
   expect(onScrub).toHaveBeenCalledWith(leadFrame(20_000, framesPerSecond(doc), doc.frameCount))
 })
 
+const glideStub = () => ({ target: createFrameStore(-1), rate: createFrameStore(0), to: vi.fn(), seek: vi.fn() })
+const barAt200 = (bar: Element) => vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+  left: 0, top: 0, width: 200, height: 18, right: 200, bottom: 18, x: 0, y: 0, toJSON: () => ({}),
+} as DOMRect)
+
+it('a click on the scrub bar seeks by hand and a drag glides', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  ;(bar as HTMLElement).setPointerCapture = vi.fn()
+  fireEvent.pointerDown(bar, { clientX: 100 })
+  fireEvent.pointerMove(bar, { clientX: 150 })
+  expect(glide.seek.mock.calls).toEqual([[frameAt(0.5, doc.frameCount)]])
+  expect(glide.to.mock.calls).toEqual([[frameAt(0.75, doc.frameCount)]])
+  expect(onScrub).not.toHaveBeenCalled()
+})
+
+it('a right-click on the scrub bar cuts there and never starts a glide', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  fireEvent.pointerDown(bar, { clientX: 50, button: 2 })
+  const menu = fireEvent.contextMenu(bar, { clientX: 50 })
+  expect(menu).toBe(false) // the browser's menu is suppressed
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+  expect(onScrub).toHaveBeenCalledWith(frameAt(0.25, doc.frameCount))
+})
+
+it('a double-click or a Shift+click on the scrub bar cuts there', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  fireEvent.doubleClick(bar, { clientX: 150 })
+  expect(onScrub).toHaveBeenLastCalledWith(frameAt(0.75, doc.frameCount))
+  fireEvent.pointerDown(bar, { clientX: 50, shiftKey: true })
+  expect(onScrub).toHaveBeenLastCalledWith(frameAt(0.25, doc.frameCount))
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+})
+
+it("a click, a right-click and a Shift+click on a mark all cut to the mark's lead frame", () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const doc = testReplayDoc()
+  renderTransport({ onScrub, glide, events: playerEvents('A', markKills, markMedals, markName) })
+  const kill = screen.getByRole('button', { name: /^Kill: Bravo \(BR75\)/ })
+  fireEvent.click(kill)
+  fireEvent.contextMenu(kill)
+  fireEvent.click(kill, { shiftKey: true })
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+  expect(onScrub.mock.calls).toEqual(Array(3).fill([leadFrame(20_000, framesPerSecond(doc), doc.frameCount)]))
+})
+
+it('a glide shows its ghost head and its speed, and both go when it ends', () => {
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ glide })
+  expect(utils.container.querySelector('.bc-scrub-ghost, .bc-scrub-rate')).toBeNull()
+  act(() => { glide.target.set(doc.frameCount - 1); glide.rate.set(16) })
+  expect(utils.container.querySelector<HTMLElement>('.bc-scrub-ghost')!.style.left).toBe('100%')
+  expect(utils.container.querySelector('.bc-scrub-rate')!.textContent).toBe('16x ▶▶')
+  act(() => { glide.target.set(-1); glide.rate.set(0) })
+  expect(utils.container.querySelector('.bc-scrub-ghost, .bc-scrub-rate')).toBeNull()
+})
+
 it("draws the selected player's kill, death and medal marks, and changes them with the viewpoint", () => {
   const { utils } = renderTransport({ events: playerEvents('A', markKills, markMedals, markName) })
   // Each mark carries its kind's glyph (markStyles), which is the legend.
-  const kinds = () => [...utils.container.querySelectorAll('.bc-scrub-mark i')].map((i) => i.className.match(/bc-mark-glyph-(kill|death|medal)/)?.[1]).sort()
+  const kinds = () => [...utils.container.querySelectorAll('.bc-scrub-mark i.bc-mark-glyph')].map((i) => i.className.match(/bc-mark-glyph-(kill|death|medal)/)?.[1]).sort()
   expect(kinds()).toEqual(['death', 'kill', 'medal'])
   expect(screen.getByRole('button', { name: /^Double Kill 0:20/ })).toBeInTheDocument()
   utils.rerender(<PlayerTransport {...({ ...baseProps(), events: playerEvents('B', markKills, markMedals, markName) } as any)} />)
@@ -330,6 +402,77 @@ it("draws the selected player's kill, death and medal marks, and changes them wi
   expect(screen.getByRole('button', { name: /^Kill: Alpha/ })).toBeInTheDocument()
 })
 
+it('a lane switch (another player, the free camera) reuses every node of the lane and adds none', () => {
+  // A medal with art (its own background), so a slot's art switches between a medal and a glyph.
+  const medals = [{ ms: 20_000, xuid: 'A', name: 'Double Kill', imageUrl: 'double.png' }]
+  // A and B each die once (B at 0:20, A at 0:40) and come back: one dead stretch in each lane.
+  const life = (slot: number, xuid: string, from: number, to: number) => ({ slot, team: -1, xuid, startFrame: from, endFrame: to, points: [{ t: from, x: 0, y: 0 }, { t: to, x: 1, y: 0 }] })
+  const doc = testReplayDoc({ frameIntervalMs: 1000, tracks: [life(1, 'A', 0, 40), life(1, 'A', 45, 199), life(2, 'B', 0, 20), life(2, 'B', 25, 199)] })
+  const props = (events: unknown, viewpoint: string | null) => ({ ...baseProps(), doc, kills: markKills, medals, viewpoint, events }) as any
+  const { utils } = renderTransport(props(playerEvents('A', markKills, medals, markName), 'A'))
+  const lane = utils.container.querySelector('.bc-tl-lane')!
+  const visible = (selector: string) => [...lane.querySelectorAll(selector)].filter((n) => (n as HTMLElement).style.display !== 'none')
+  const everything = () => [...lane.querySelectorAll('*')]
+  const first = everything()
+  expect(visible('.bc-scrub-mark').length).toBeGreaterThan(1)
+  expect(visible('.bc-lane-art')).toHaveLength(1)
+  // A died once: his dead stretch shows.
+  expect(visible('.bc-tl-dead')).toHaveLength(1)
+  const added: Node[] = []
+  const record = (records: MutationRecord[]) => { for (const r of records) added.push(...r.addedNodes) }
+  const observer = new MutationObserver(record)
+  observer.observe(lane, { childList: true, subtree: true })
+  utils.rerender(<PlayerTransport {...props(matchEvents(markKills, medals, markName), null)} />)
+  expect(screen.getByRole('button', { name: /^Kill: A > Bravo/ })).toBeInTheDocument()
+  expect(visible('.bc-lane-art')).toHaveLength(1)
+  // The free camera has no dead stretches.
+  expect(visible('.bc-tl-dead')).toHaveLength(0)
+  utils.rerender(<PlayerTransport {...props(playerEvents('B', markKills, medals, markName), 'B')} />)
+  expect(screen.getByRole('button', { name: /^Kill: Alpha/ })).toBeInTheDocument()
+  expect(visible('.bc-lane-art')).toHaveLength(0)
+  expect(visible('.bc-tl-dead')).toHaveLength(1)
+  utils.rerender(<PlayerTransport {...props(playerEvents('A', markKills, medals, markName), 'A')} />)
+  expect(visible('.bc-lane-art')).toHaveLength(1)
+  record(observer.takeRecords())
+  observer.disconnect()
+  expect(added).toEqual([])
+  expect(everything()).toEqual(first)
+})
+it('the pools are sized from every lane at mount: the first switch to the biggest lane adds no node', () => {
+  // C dies three times and comes back each time, and earns three medals at one moment (one mark
+  // with three art children); A, followed at mount, has one kill, one death and no medal art.
+  const kills = [
+    ...markKills,
+    { xuid: 'A', victimXuid: 'C', victimGamertag: 'Charlie', replayMs: 60_000, weaponLabel: '', medals: [] },
+    { xuid: 'B', victimXuid: 'C', victimGamertag: 'Charlie', replayMs: 100_000, weaponLabel: '', medals: [] },
+    { xuid: 'C', victimXuid: 'B', victimGamertag: 'Bravo', replayMs: 120_000, weaponLabel: '', medals: [] },
+    { xuid: 'A', victimXuid: 'C', victimGamertag: 'Charlie', replayMs: 140_000, weaponLabel: '', medals: [] },
+  ] as unknown as ReplayKill[]
+  const medals = ['Double Kill', 'Triple Kill', 'Overkill'].map((name) => ({ ms: 150_000, xuid: 'C', name, imageUrl: `${name}.png` }))
+  const life = (slot: number, xuid: string, from: number, to: number) => ({ slot, team: -1, xuid, startFrame: from, endFrame: to, points: [{ t: from, x: 0, y: 0 }, { t: to, x: 1, y: 0 }] })
+  const doc = testReplayDoc({
+    frameIntervalMs: 1000,
+    tracks: [life(1, 'A', 0, 40), life(1, 'A', 45, 199), life(2, 'B', 0, 199), life(3, 'C', 0, 60), life(3, 'C', 65, 100), life(3, 'C', 105, 140), life(3, 'C', 145, 199)],
+  })
+  const props = (events: unknown, viewpoint: string | null) => ({ ...baseProps(), doc, kills, medals, viewpoint, events }) as any
+  const { utils } = renderTransport(props(playerEvents('A', kills, medals, markName), 'A'))
+  const lane = utils.container.querySelector('.bc-tl-lane')!
+  const visible = (selector: string) => [...lane.querySelectorAll(selector)].filter((n) => (n as HTMLElement).style.display !== 'none')
+  expect(visible('.bc-lane-art')).toHaveLength(0)
+  expect(visible('.bc-tl-dead')).toHaveLength(1)
+  const added: Node[] = []
+  const observer = new MutationObserver((records) => { for (const r of records) added.push(...r.addedNodes) })
+  observer.observe(lane, { childList: true, subtree: true })
+  // Straight to the player with the most deaths and medal art, then to the whole match.
+  utils.rerender(<PlayerTransport {...props(playerEvents('C', kills, medals, markName), 'C')} />)
+  expect(visible('.bc-tl-dead')).toHaveLength(3)
+  expect(visible('.bc-lane-art')).toHaveLength(3)
+  utils.rerender(<PlayerTransport {...props(matchEvents(kills, medals, markName), null)} />)
+  expect(visible('.bc-lane-art')).toHaveLength(3)
+  for (const r of observer.takeRecords()) added.push(...r.addedNodes)
+  observer.disconnect()
+  expect(added).toEqual([])
+})
 it('steps to the previous and next event from the bar buttons', () => {
   const onStepEvent = vi.fn()
   renderTransport({ onStepEvent, events: playerEvents('A', markKills, markMedals, markName) })

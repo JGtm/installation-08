@@ -15,15 +15,16 @@ import { usePersistedFlag } from './useReplaySettings'
 
 const SHADOWS_KEY = 'replay-3d-shadows'
 const REFLECTIONS_KEY = 'replay-3d-reflections'
-const OCCLUSION_KEY = 'replay-3d-occlusion'
+// The post passes' keys are exported for the tools' layer registry (`ui/layersHook.ts`).
+export const OCCLUSION_KEY = 'replay-3d-occlusion'
 const GAME_LIGHT_KEY = 'replay-3d-game-light'
 export const BLOOM_KEY = 'replay-3d-bloom'
 export const GLOW_ANIMATION_KEY = 'replay-3d-glow-animation'
-const LEVEL_EXPOSURE_KEY = 'replay-3d-level-exposure'
-const LEVEL_GRADE_KEY = 'replay-3d-level-grade'
-const LEVEL_BLOOM_KEY = 'replay-3d-level-bloom'
-const VOLUMETRIC_KEY = 'replay-3d-volumetric-light'
-const LEVEL_HAZE_KEY = 'replay-3d-level-haze'
+export const LEVEL_EXPOSURE_KEY = 'replay-3d-level-exposure'
+export const LEVEL_GRADE_KEY = 'replay-3d-level-grade'
+export const LEVEL_BLOOM_KEY = 'replay-3d-level-bloom'
+export const VOLUMETRIC_KEY = 'replay-3d-volumetric-light'
+export const LEVEL_HAZE_KEY = 'replay-3d-level-haze'
 const LEVEL_SKY_LIGHT_KEY = 'replay-3d-level-sky-light'
 /**
  * The "Map effects" switch (`Look3d.levelEffects`, off by default since 2026-12-04). A new key,
@@ -31,6 +32,8 @@ const LEVEL_SKY_LIGHT_KEY = 'replay-3d-level-sky-light'
  * the new default from applying.
  */
 export const LEVEL_EFFECTS_KEY = 'replay-3d-map-effects'
+/** The "Kill effects" switch (`Look3d.killEffects`, on by default). */
+export const KILL_EFFECTS_KEY = 'replay-3d-kill-effects'
 
 export interface Replay3dLook {
   look: Look3d
@@ -47,6 +50,7 @@ export interface Replay3dLook {
   toggleLevelHaze: () => void
   toggleLevelSkyLight: () => void
   toggleLevelEffects: () => void
+  toggleKillEffects: () => void
 }
 
 export function useReplay3dLook(): Replay3dLook {
@@ -63,9 +67,10 @@ export function useReplay3dLook(): Replay3dLook {
   const [levelHaze, toggleLevelHaze] = usePersistedFlag(LEVEL_HAZE_KEY, LOOK3D_DEFAULT.levelHaze ?? false)
   const [levelSkyLight, toggleLevelSkyLight] = usePersistedFlag(LEVEL_SKY_LIGHT_KEY, LOOK3D_DEFAULT.levelSkyLight ?? false)
   const [levelEffects, toggleLevelEffects] = usePersistedFlag(LEVEL_EFFECTS_KEY, LOOK3D_DEFAULT.levelEffects ?? false)
+  const [killEffects, toggleKillEffects] = usePersistedFlag(KILL_EFFECTS_KEY, LOOK3D_DEFAULT.killEffects ?? true)
   const look = useMemo(
-    () => ({ shadows, reflections, ambientOcclusion, gameLight, bloom, glowAnimation, levelExposure, levelGrade, levelBloom, levelHaze, volumetricLight, levelSkyLight, levelEffects }),
-    [shadows, reflections, ambientOcclusion, gameLight, bloom, glowAnimation, levelExposure, levelGrade, levelBloom, levelHaze, volumetricLight, levelSkyLight, levelEffects],
+    () => ({ shadows, reflections, ambientOcclusion, gameLight, bloom, glowAnimation, levelExposure, levelGrade, levelBloom, levelHaze, volumetricLight, levelSkyLight, levelEffects, killEffects }),
+    [shadows, reflections, ambientOcclusion, gameLight, bloom, glowAnimation, levelExposure, levelGrade, levelBloom, levelHaze, volumetricLight, levelSkyLight, levelEffects, killEffects],
   )
-  return { look, toggleShadows, toggleReflections, toggleOcclusion, toggleGameLight, toggleBloom, toggleGlowAnimation, toggleLevelExposure, toggleLevelGrade, toggleLevelBloom, toggleLevelHaze, toggleVolumetricLight, toggleLevelSkyLight, toggleLevelEffects }
+  return { look, toggleShadows, toggleReflections, toggleOcclusion, toggleGameLight, toggleBloom, toggleGlowAnimation, toggleLevelExposure, toggleLevelGrade, toggleLevelBloom, toggleLevelHaze, toggleVolumetricLight, toggleLevelSkyLight, toggleLevelEffects, toggleKillEffects }
 }

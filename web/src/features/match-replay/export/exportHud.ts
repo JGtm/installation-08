@@ -3,7 +3,13 @@ import { resolveToken } from '@/lib/accessibility/resolveToken'
 import { formatClock, frameToMs, msToFrames } from '@/lib/replay/replayLogic'
 import { scoreBarObjectivesAt } from '../model/scoreBarObjectives'
 import { locationNameOf, pingFeedText, pingsOf, readPingFeed, seenPings } from '../model/replayPings'
+<<<<<<< HEAD
 import { pingGlyphUrl } from '../ui/ReplayHudFeed3d'
+||||||| 0a04345d
+import { PING_GLYPH_URL } from '../ui/ReplayHudFeed3d'
+=======
+import { FEED_EDGE_MARK, ensurePingGlyph, pingLineLook, pingPlateInk } from '../model/pingFeedLine'
+>>>>>>> 4a2f260e
 import { displayPlayerName } from '@/lib/players/displayName'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { paintScoreBarScreen, paintScoreObjectivesScreen, prepareScoreObjectives, scoreBarSides, scoreObjectivePaints, scoreSideOf } from '../ui/ScoreBar3d'
@@ -11,12 +17,14 @@ import { paintWarpedCpu } from '../ui/hudWarpPaint'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { ReplayLocale } from '../i18n/i18n'
 import { paintMedalFeed } from './exportMedalFeed'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER } from '../model/hud3d_logic'
+import { hudClock, roundClockMsAt, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { FEED_PLATE_GRAY_LINEAR, feedPlateAlpha, feedPlateShown } from '../model/feedBackground'
 import { hudOpacityContext, quadBoostFilter } from '../model/hudOpacity'
 import { readFeedBackground } from '../settings/useReplay3dFeedBackground'
+import { currentGameFov } from '../settings/useReplay3dFov'
 import { readUiBloom } from '../settings/useReplay3dUiBloom'
+import { getObserverState } from '../settings/observerColors'
 import { AMMO_SHADOW_INK, cuiInk, WEAPON_BODY_INK, WEAPON_FILL_INK } from '../ui/hudColors'
 import { SHIELD_CHASE_INK, shieldChaseUrl, shieldQuadUrl, shieldFlash } from '../model/shieldHud'
 import { shieldBloomIntensity } from '../model/shieldBloom'
@@ -34,7 +42,7 @@ import { REPLAY_TEXT } from '../i18n/i18n'
 import { catalogText } from '../i18n/catalogLabel'
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { gameReticleAt, gameReticleScale, gameScopeAt, inkArgb } from '../model/aimHud'
-import { paintReticleScreen } from '../model/reticleScreens'
+import { paintReticleScreen, reticleScreenOf } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage } from '../ui/reticleImages'
 import { aimHudAt } from '../model/aimHud'
 import { buildLivesByXuid } from '../model/livesPosition'
@@ -140,7 +148,14 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   for (const label of Object.values(doc.grenadeLabels ?? {})) if (label.img) urls.add(label.img)
   // The ping lines' glyph (`ReplayHudFeed3d`), for a film with pings.
   const pings = pingsOf(doc)
+<<<<<<< HEAD
   if (pings.length > 0) urls.add(pingGlyphUrl())
+||||||| 0a04345d
+  if (pings.length > 0) urls.add(PING_GLYPH_URL)
+=======
+  const pingGlyph = pings.length > 0 ? await ensurePingGlyph().catch(() => null) : null
+  if (pingGlyph) urls.add(pingGlyph)
+>>>>>>> 4a2f260e
   for (const label of Object.values(doc.abilityLabels ?? {})) if (label.img) urls.add(label.img)
   for (const kill of kills) if (kill.weaponImageUrl) urls.add(weaponFullIcon(kill.weaponImageUrl).url)
   // The personal feed's medal icons (`exportMedalFeed`), loaded before the first frame.
@@ -246,8 +261,16 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // takes of the live view: the export's own `7.7 + h * 0.0287` on the frame's height drew the
     // corner about 15% larger than a view taller than 1090 CSS px, where the live em stops at 39 px.
     const size = exportHudEm(h, options.liveViewHeight)
+<<<<<<< HEAD
     const ath = ownOn ? readHud(source, frame, locale) : null
     const score = readScoreHud(source, frame)
+||||||| 0a04345d
+    const ath = readHud(source, frame, locale)
+    const score = readScoreHud(source, frame)
+=======
+    const ath = readHud(source, frame, locale)
+    const score = readScoreHud(source, frame, getObserverState().leftTeam)
+>>>>>>> 4a2f260e
     // The shield-break flood is in the 3D frame already (the scene's post chain, `shieldFlood`).
     ctx.save()
     ctx.fillStyle = white
@@ -263,7 +286,9 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // score bar, clock and feeds are page layers over that image. So the scope's shade darkens the
     // 3D view only, never the shield, the clock or the feeds (the export painted it after them and
     // dimmed them nearly out while scoped: t67 frames 57.6 to 59.5).
-    const aim = aimOn && ath ? aimHudAt(doc, xuid, frame, ath.label?.key, null, null, ath.weaponId) : null
+    // The magnifications are the weapon's sight's own (the HUD set), the ones the 3D view zooms by, so
+    // the scope's readout and the reticle's cones read the zoomed field as the live HUD's do.
+    const aim = aimOn && ath ? aimHudAt(doc, xuid, frame, ath.label?.key, reticleScreenOf(ath.label?.key)?.weapon.mags ?? null, null, ath.weaponId, currentGameFov()) : null
     const scope = aim?.gameScope && ath ? gameScopeAt(ath.label?.key, aim.zoom, ath.ammo?.mag) : null
     if (scope) {
       ctx.save()
@@ -290,7 +315,10 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       ctx.shadowColor = 'transparent'
       ctx.globalAlpha = 1
       const image = (url: string) => images.get(url) ?? null
-      paintScoreBarScreen(ctx, scoreSideOf(sides.left, image), scoreSideOf(sides.right, image), formatClock(hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow))), w, h, dpr, paintWarpedCpu)
+      // The film's own round clock (`roundClock`, schema 159) wins when the document has it; older
+      // documents and films without the component keep the computed clock unchanged.
+      const clockMs = roundClockMsAt(doc.roundClock, frame) ?? hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow))
+      paintScoreBarScreen(ctx, scoreSideOf(sides.left, image), scoreSideOf(sides.right, image), formatClock(clockMs), w, h, dpr, paintWarpedCpu)
       if (drawRecorder.on) for (const side of [sides.left, sides.right]) if (side) drawRecorder.mark(ledgerId.score(side.teamId, side.score), 'exportHud/score')
       if (score && scoreObjectives) {
         const objectives = scoreBarObjectivesAt(doc, Math.floor(frame), source.allegiance.ofTeam, score.allyOnLeft, msToFrames(ZONE_GAUGE_HOLD_MS, doc))
@@ -318,7 +346,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         const quadBitmap = images.get(shieldQuadUrl())
         if (quadBitmap) {
           // THE GAME'S SHIELD SCREEN, the same paint as the live HUD's `ShieldScreen3d`
-          // (`paintShieldScreen`, bent by `HUD_WARP_SHIELD`, its light by `paintShieldLight`),
+          // (`paintShieldScreen`, bent by its served warp, its light by `paintShieldLight`),
           // composited into the frame as the 3D view's HUD pass composites it (`exportShieldScreen`).
           const stateAgeMs = frameToMs(frame, doc) - frameToMs(ath.shieldState.since, doc)
           exportShieldScreen(ctx, { w, h }, {
@@ -419,7 +447,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // The hip reticle, over the rest (the ADS overlay was painted first, under everything).
     if (aim && ath) {
       const onEnemy = !!ath.weaponId && !!options.redReticle?.(frame, source.allegiance, { weaponId: ath.weaponId, zoomLevel: aim.zoom.level })
-      const game = aim.reticleShown ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, exportReticleOutline(), aim.sprint, aim.bloom) : null
+      const game = aim.reticleShown ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, exportReticleOutline(), aim.sprint, aim.bloom, aim.alt, aim.vfovRad, aim.coneZoom, { canShoot: aim.canShoot, drawn: aim.drawn, charge: aim.charge }) : null
       // The weapon's own hip screen is the only hip reticle (a weapon whose data names none: the
       // template's hit tick and kill marker alone).
       if (game) paintReticleScreen(ctx, game.prims, w / 2, h / 2, gameReticleScale(h), reticleImage)
@@ -764,12 +792,31 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
           // enemy color and the place in white (`pingFeedText`).
           const { ping, opacity } = r.ping
           ctx.globalAlpha = opacity
-          const text = pingFeedText(ping.enemy, locationNameOf(options.callouts ?? null, ping.location))
+          const text = pingFeedText(ping.enemies, locationNameOf(options.callouts ?? null, ping.location))
           const pinger = displayPlayerName(ping.xuid ? names.get(ping.xuid) ?? null : null, ping.xuid ?? '')
-          let x = textLeft
-          ctx.fillStyle = ally; say(pinger, x, y); x += ctx.measureText(pinger).width + gap
+          // The followed player's own line (`pingLineLook`): the blue plate, the white edge mark, the
+          // name and glyph in white, as the live feed draws it.
+          const look = pingLineLook(ping.xuid, xuid, ally)
           const glyph = row.pingGlyph * em
+<<<<<<< HEAD
           if (icon(ctx, pingGlyphUrl(), ally, true, false, x, y - glyph / 2, glyph, glyph)) x += glyph + gap
+||||||| 0a04345d
+          if (icon(ctx, PING_GLYPH_URL, ally, true, false, x, y - glyph / 2, glyph, glyph)) x += glyph + gap
+=======
+          const glyphShown = !!pingGlyph && images.has(pingGlyph)
+          if (feedPlateShown(background.mode, look.own) || look.edge) {
+            const restText = `${text.enemy ?? ''}${text.enemy && text.rest ? ' ' : ''}${text.rest}`
+            const contentWidth = ctx.measureText(pinger).width + (glyphShown ? gap + glyph : 0) + gap + ctx.measureText(restText).width
+            if (feedPlateShown(background.mode, look.own)) {
+              ctx.save(); ctx.globalAlpha = opacity * feedPlateAlpha(background.opacity, hudOpacityContext()); ctx.fillStyle = pingPlateInk(look)
+              ctx.fillRect(left, y - rowHeight / 2, contentWidth + 2 * row.padX * em, rowHeight); ctx.restore()
+            }
+            if (look.edge) { ctx.save(); ctx.fillStyle = '#ffffff'; ctx.fillRect(left + FEED_EDGE_MARK.left * em, y - rowHeight / 2, FEED_EDGE_MARK.width * em, rowHeight); ctx.restore() }
+          }
+          let x = textLeft
+          ctx.fillStyle = look.nameColor; say(pinger, x, y); x += ctx.measureText(pinger).width + gap
+          if (glyphShown && pingGlyph && icon(ctx, pingGlyph, look.nameColor, true, false, x, y - glyph / 2, glyph, glyph)) x += glyph + gap
+>>>>>>> 4a2f260e
           if (text.enemy) { ctx.fillStyle = enemy; say(text.enemy, x, y); x += ctx.measureText(`${text.enemy}${text.rest ? ' ' : ''}`).width }
           if (text.rest) { ctx.fillStyle = white; say(text.rest, x, y) }
           return

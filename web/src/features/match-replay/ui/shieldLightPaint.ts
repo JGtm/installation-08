@@ -11,12 +11,12 @@
  * (`model/shieldScreen` has it), the bitmap's rgb x alpha for a textured one, times the tint and the
  * running opacity, summed over the quads in linear light.
  */
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
+import { HUD_WARP_SHIELD_NAME, servedHudWarp, type HudWarp } from '../model/hudWarp'
 import type { ShieldLightQuad } from '../model/shieldScreen'
 import { quadAlpha } from '../model/reticleScreens'
 import { hudWarpGpuReady } from './hudWarpGpu'
 import { CPU_2D, paintWarped, type CanvasRegion } from './hudWarpPaint'
-import { GPU_MAX_CLIPS, rasterizeLightGpu, rasterizeQuadsGpu, shieldLightGpuReady, type GpuLightQuad } from './shieldLightGpu'
+import { extraRgbGpu, GPU_MAX_CLIPS, rasterizeLightGpu, rasterizeQuadsGpu, shieldLightGpuReady, type GpuLightQuad } from './shieldLightGpu'
 
 /** One mip level of a bitmap's raw channels (RGBA 0..1, row-major). */
 export interface Level { w: number; h: number; px: Float32Array }
@@ -275,8 +275,23 @@ let flat: HTMLCanvasElement | null = null
 const lightScratch: RasterScratch = { rgb: new Float32Array(0), cover: new Float32Array(0) }
 let lightPixels: ImageData | null = null
 
-/** Linear light (RGB, row-major, `w` x `h` pixels) laid over `at` of the HUD canvas: the bar's light past its coverage. */
-export interface ShieldExtraLight { at: CanvasRegion; w: number; h: number; rgb: Float32Array }
+/**
+ * Linear light (RGB, row-major, `w` x `h` pixels) laid over `at` of the HUD canvas: the bar's light
+ * past its coverage, or its bloom. With `tex`, the light is that float texture on the shield GPU
+ * context (`shieldLightGpu.bloomLightGpu`) and `rgb` may be empty (read back for a CPU raster).
+ */
+export interface ShieldExtraLight { at: CanvasRegion; w: number; h: number; rgb: Float32Array; tex?: WebGLTexture }
+
+/** The extras as the CPU raster takes them: a GPU-only one read back (`extraRgbGpu`), else dropped. */
+function cpuExtras(extra: readonly ShieldExtraLight[]): ShieldExtraLight[] {
+  const out: ShieldExtraLight[] = []
+  for (const e of extra) {
+    if (!e.tex || e.rgb.length >= e.w * e.h * 3) { out.push(e); continue }
+    const rgb = extraRgbGpu(e)
+    if (rgb) out.push({ at: e.at, w: e.w, h: e.h, rgb })
+  }
+  return out
+}
 
 const unionRegion = (a: CanvasRegion, b: CanvasRegion): CanvasRegion => {
   const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), x1 = Math.max(a.x + a.w, b.x + b.w), y1 = Math.max(a.y + a.h, b.y + b.h)
@@ -316,6 +331,9 @@ export function paintShieldLight(light: HTMLCanvasElement, quads: readonly Shiel
   if (!ctx) return false
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, W, H)
+  // The shield screen's served warp; none yet (the HUD set's file has not arrived): no light drawn.
+  const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, viewW, viewH)
+  if (!warp) return false
   const own = quads.length ? lightRegionOf(quads) : null
   const at = (extra ?? []).reduce<CanvasRegion | null>((u, e) => (u ? unionRegion(u, e.at) : e.at), own)
   if (!at) return false
@@ -323,15 +341,15 @@ export function paintShieldLight(light: HTMLCanvasElement, quads: readonly Shiel
   // The GPU twin of the raster (shieldLightGpu); the warp then takes its canvas as it takes the flat one.
   const onGpu = gpuLight(quads, images, at, k, extra ?? [])
   if (onGpu) {
-    paintWarped(ctx, onGpu, at, HUD_WARP_SHIELD, viewW, viewH, dpr)
-    if (gateOn()) gateCompare(light, ctx, quads, images, viewW, viewH, dpr, at, k, extra ?? [])
+    paintWarped(ctx, onGpu, at, warp, viewW, viewH, dpr)
+    if (gateOn()) gateCompare(light, ctx, quads, images, viewW, viewH, dpr, at, k, cpuExtras(extra ?? []), warp)
     return true
   }
-  return paintLightCpu(ctx, quads, images, at, k, extra ?? [], viewW, viewH, dpr)
+  return paintLightCpu(ctx, quads, images, at, k, cpuExtras(extra ?? []), viewW, viewH, dpr, warp)
 }
 
 /** The CPU path: raster, extras, encode into the flat canvas, warp onto `ctx`. Whether any light was painted. */
-function paintLightCpu(ctx: CanvasRenderingContext2D, quads: readonly ShieldLightQuad[], images: Images, at: CanvasRegion, k: number, extra: readonly ShieldExtraLight[], viewW: number, viewH: number, dpr: number): boolean {
+function paintLightCpu(ctx: CanvasRenderingContext2D, quads: readonly ShieldLightQuad[], images: Images, at: CanvasRegion, k: number, extra: readonly ShieldExtraLight[], viewW: number, viewH: number, dpr: number, warp: HudWarp): boolean {
   const r = rasterizeLight(quads, images, at, k, lightScratch)
   for (const e of extra) addExtraLight(r.light, r.w, r.h, at, k, e)
   if (!flat) flat = document.createElement('canvas')
@@ -343,7 +361,7 @@ function paintLightCpu(ctx: CanvasRenderingContext2D, quads: readonly ShieldLigh
   const img = lightPixels && lightPixels.width === r.w && lightPixels.height === r.h ? lightPixels : (lightPixels = g.createImageData(r.w, r.h))
   if (!encodeLightRgb(r.light, img.data)) return false
   g.putImageData(img, 0, 0)
-  paintWarped(ctx, flat, at, HUD_WARP_SHIELD, viewW, viewH, dpr)
+  paintWarped(ctx, flat, at, warp, viewW, viewH, dpr)
   return true
 }
 
@@ -357,7 +375,7 @@ function gpuLight(quads: readonly ShieldLightQuad[], images: Images, at: CanvasR
 }
 
 /** gpuItems: the quads as `rasterizeQuads` walks them (prepared, cmasks, pixel bounds, covering or not); null with a quad past GPU_MAX_CLIPS. */
-function gpuItems(quads: readonly ShieldLightQuad[], images: Images, at: CanvasRegion, k: number, W: number, H: number): GpuLightQuad[] | null {
+export function gpuItems(quads: readonly ShieldLightQuad[], images: Images, at: CanvasRegion, k: number, W: number, H: number): GpuLightQuad[] | null {
   const items: GpuLightQuad[] = []
   const clipsOf = new Map<readonly ShieldLightQuad[], Prepared[]>()
   for (const q of quads) {
@@ -387,7 +405,7 @@ function gpuItems(quads: readonly ShieldLightQuad[], images: Images, at: CanvasR
  * recorded in `__it3dShieldRasterDiffs`.
  */
 export function rasterizeQuadsBest(quads: readonly ShieldLightQuad[], images: Images, at: CanvasRegion, k: number, slot = 'quads'): { w: number; h: number; rgb: Float32Array; alpha: Float32Array; behind?: boolean } {
-  if (shieldLightGpuReady()) {
+  if (!exact && shieldLightGpuReady()) {
     const { W, H } = rasterSize(at, k)
     const items = gpuItems(quads, images, at, k, W, H)
     // The inputs' identity: the region, the scale, the quads and which of them could draw (loaded).
@@ -400,6 +418,15 @@ export function rasterizeQuadsBest(quads: readonly ShieldLightQuad[], images: Im
     }
   }
   return rasterizeQuads(quads, images, at, k)
+}
+
+let exact = false
+
+/** paintExact: `paint` with every raster on the CPU, its own state's: a video frame cannot repaint later (`rasterizeQuadsBest`, `behind`). */
+export function paintExact(paint: () => void): void {
+  const was = exact
+  exact = true
+  try { paint() } finally { exact = was }
 }
 
 // Set when a GPU composite answered an older raster than the one asked for (`rasterizeQuadsGpu`).
@@ -442,14 +469,14 @@ const gateOn = () => typeof window !== 'undefined' && window.__it3dShieldLightGa
 let gateCanvas: HTMLCanvasElement | null = null
 
 /** gateCompare: paints the same light on the CPU into a scratch canvas and records how the GPU paint differs. */
-function gateCompare(light: HTMLCanvasElement, ctx: CanvasRenderingContext2D, quads: readonly ShieldLightQuad[], images: Images, viewW: number, viewH: number, dpr: number, at: CanvasRegion, k: number, extra: readonly ShieldExtraLight[]): void {
+function gateCompare(light: HTMLCanvasElement, ctx: CanvasRenderingContext2D, quads: readonly ShieldLightQuad[], images: Images, viewW: number, viewH: number, dpr: number, at: CanvasRegion, k: number, extra: readonly ShieldExtraLight[], warp: HudWarp): void {
   const W = light.width, H = light.height
   if (!gateCanvas) gateCanvas = document.createElement('canvas')
   gateCanvas.width = W; gateCanvas.height = H
   // The same kind of 2D canvas as `light` (no read-frequently hint), so only the raster differs.
   const c = gateCanvas.getContext('2d')
   if (!c) return
-  paintLightCpu(c, quads, images, at, k, extra, viewW, viewH, dpr)
+  paintLightCpu(c, quads, images, at, k, extra, viewW, viewH, dpr, warp)
   const a = ctx.getImageData(0, 0, W, H).data, b = c.getImageData(0, 0, W, H).data
   let differ = 0, maxDiff = 0, lit = 0
   const samples: ShieldLightGateRecord['samples'] = []

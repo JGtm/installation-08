@@ -124,8 +124,9 @@ func TestHologramExtras(t *testing.T) {
 	if hx == nil {
 		t.Fatal("hologramExtras: nil for a blade with both its shape and its palette bound")
 	}
+	// In the order of their names, so the same blade always gives the same file.
 	tex, ok := hx["textures"].(map[string]int)
-	if !ok || tex["texAlpha"] == tex["palette"] {
+	if !ok || tex["palette"] != 0 || tex["texAlpha"] != 1 {
 		t.Fatalf("hologramExtras: textures = %+v", hx["textures"])
 	}
 	srgb, ok := hx["srgb"].(map[string]bool)

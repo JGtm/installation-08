@@ -3,11 +3,13 @@
  * teamColorRule: which color each film team draws in (Jordan, 2026-12-09), fed to the observer
  * store (`observerColors.ts`) so a team keeps its color whoever is followed.
  *
- * 1. The user played in the match (the signed-in gamertag is on one of the film's teams) and a
- *    player is followed: his own team draws in his Friendly UI color and every other team in his
- *    Enemy UI color, in every point of view, as he saw the match in game.
- * 2. Free camera, or the user is on no team of the match (or not signed in): the two teams draw in
- *    his Observer Team colors, Team 1 and Team 2, fixed per team.
+ * 1. The user played in the match (the signed-in gamertag is on one of the film's teams): his own
+ *    team draws in his Friendly UI color and every other team in his Enemy UI color, in every point
+ *    of view and in the free camera, as the game's Theater draws his own film (seen 2026-12-16 on
+ *    his Live Fire and Recharge clips: free camera, his outline in his Friendly color, Sky, while
+ *    his Observer Team 1 color is Aubergine).
+ * 2. The user is on no team of the match (or not signed in): the two teams draw in his Observer
+ *    Team colors, Team 1 and Team 2, fixed per team.
  *
  * The colors come from his Halo settings only (`haloSettings.ts`): Friendly/Enemy UI Color through
  * the existing team color preferences, the two Observer Team colors through the keys below, which
@@ -67,16 +69,40 @@ export interface TeamColorInput {
   observer: readonly [DispositionEntry, DispositionEntry]
 }
 
+/** The match's camps as the rule reads them: designators >= 0, each once, ascending. */
+const campsOf = (camps: readonly number[]) => [...new Set(camps.filter((t) => t >= 0))].sort((a, b) => a - b)
+
+/**
+ * usesObserverColors: which of the two rules above a match draws under, the one place it is decided:
+ * true for the Observer Team colors (the user is on no team of a match with two camps or more),
+ * false for friend and enemy colors.
+ */
+export function usesObserverColors(match: Pick<TeamColorInput, 'camps' | 'ownTeam'>): boolean {
+  const camps = campsOf(match.camps)
+  return camps.length >= 2 && (match.ownTeam === null || !camps.includes(match.ownTeam))
+}
+
+/**
+ * leftTeamOf: the team on the left of the score bar, whoever is followed, so the side and the colors
+ * never disagree (Jordan's rule, 2026-12-24): the user's own team in friend and enemy colors, the
+ * lower team id (Eagle) in observer colors. Null for a match without two camps.
+ */
+export function leftTeamOf(match: Pick<TeamColorInput, 'camps' | 'ownTeam'>): number | null {
+  const camps = campsOf(match.camps)
+  if (camps.length < 2) return null
+  return usesObserverColors(match) ? camps[0] : match.ownTeam
+}
+
 /**
  * teamColorsByTeam: each film team's color under the rule above, or null when the match has fewer
  * than two camps (a free-for-all keeps the personal pair, relative to the followed player).
  * Under rule 2, a third camp or more gets no color here, so its slot keeps the personal one.
  */
 export function teamColorsByTeam(input: TeamColorInput): Map<number, DispositionEntry> | null {
-  const camps = [...new Set(input.camps.filter((t) => t >= 0))].sort((a, b) => a - b)
+  const camps = campsOf(input.camps)
   if (camps.length < 2) return null
   const out = new Map<number, DispositionEntry>()
-  if (!input.freeCamera && input.ownTeam !== null && camps.includes(input.ownTeam)) {
+  if (!usesObserverColors(input)) {
     for (const team of camps) out.set(team, team === input.ownTeam ? input.friendly : input.enemy)
     return out
   }
@@ -97,8 +123,8 @@ export interface TeamColorMatch {
 }
 
 /**
- * usePublishTeamColors: the match screen's writer. Publishes each team's color under the rule and
- * the picture's ally team to the observer store while mounted, and clears both on unmount, so a
+ * usePublishTeamColors: the match screen's writer. Publishes each team's color under the rule,
+ * the score bar's left team and the picture's ally team to the observer store while mounted, and clears both on unmount, so a
  * screen without a match is back to the personal pair.
  */
 export function usePublishTeamColors(match: TeamColorMatch): void {
@@ -109,7 +135,8 @@ export function usePublishTeamColors(match: TeamColorMatch): void {
     () => teamColorsByTeam({ camps: campsKey ? campsKey.split(',').map(Number) : [], ownTeam: match.ownTeam, freeCamera: match.freeCamera, friendly, enemy, observer }),
     [campsKey, match.ownTeam, match.freeCamera, friendly, enemy, observer],
   )
-  useEffect(() => { setObserverTeams(byTeam) }, [byTeam])
+  const leftTeam = leftTeamOf(match)
+  useEffect(() => { setObserverTeams(byTeam, leftTeam) }, [byTeam, leftTeam])
   useEffect(() => { setObserverAllyTeam(match.allyTeam) }, [match.allyTeam])
   useEffect(() => () => {
     setObserverTeams(null)

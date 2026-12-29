@@ -1771,7 +1771,12 @@ export interface MediaUploadResponse {
 // Match View (Slice 4B)
 // ---------------------------------------------------------------------------
 
-export type MatchViewHeader = components['schemas']['MatchViewHeader']
+export type MatchViewHeader = components['schemas']['MatchViewHeader'] & {
+  /** Each team's MMR, keyed by the team id as a string ("0", "1"): the skill answer's own
+   *  `Result.TeamMmrs` (`contextTeamMmrs`, serve_context_cached.go). Absent when the match's
+   *  skill answer has none (unranked or old matches). */
+  team_mmrs?: Record<string, number> | null
+}
 
 export type MatchViewRank = components['schemas']['MatchViewRank']
 
@@ -2973,6 +2978,8 @@ export type ReplayEquipmentPlacement = components['schemas']['EquipmentPlacement
 export type ReplayWeaponPad = components['schemas']['WeaponPad']
 export type ReplayPadPresence = components['schemas']['PadPresence']
 export type ReplayPadCycle = components['schemas']['PadCycle']
+// previews?: { t0: number; t1: number }[] — the item's hologram preview spans (schema 158), not yet drawn
+export type ReplayPadPreview = components['schemas']['PadPreview']
 // A COMPLETED pad occupancy (schema 11): the pad emptied somewhere within
 // [tLow, tHigh]. Since schema 30 (2026-08-31), `t` carries the EXACT instant and `xuid` the
 // picker when the native `biped_pickup` event dates the occupancy; otherwise the interval stands

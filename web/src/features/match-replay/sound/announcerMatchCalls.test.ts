@@ -64,6 +64,29 @@ describe('announcerMatchCalls', () => {
     expect(announcerMatchCalls(rounds, match(), null).map((c) => c.key)).toEqual(['mode.slayer'])
   })
 
+  it('a bonus round is no round mode: the regulation is warned as usual, and overtime is said at its clock', () => {
+    const point = (t: number, remainingS: number, rate = 6) => ({ t, remainingS, limitS: 90, rate })
+    const doc = testReplayDoc({
+      frameIntervalMs: 100,
+      roundClock: { points: [point(100, 90), point(1_000, 0), point(1_005, 0, 1), point(1_400, 90, 1)], overtime: [] },
+      scoreTimeline: {
+        teams: [
+          { teamId: 0, rounds: [{ round: 0, points: [{ t: 200, v: 1 }] }, { round: 1, points: [{ t: 1_600, v: 1 }] }], total: [] },
+          { teamId: 1, rounds: [{ round: 0, points: [{ t: 1_200, v: 1 }] }], total: [] },
+        ],
+      },
+    })
+    const calls = announcerMatchCalls(doc, match({ mode: 'ctf', timeLimitMs: 90_000 }), null)
+    expect(calls.map((c) => [c.ms, c.key])).toEqual([
+      [10_000, 'mode.ctf'],
+      [40_000, 'time.60'],
+      [70_000, 'time.30'],
+      [90_000, 'time.10'],
+      [140_000, 'overtime'],
+      [100_500, 'sudden_death'],
+    ])
+  })
+
   it('the mode key is the spoken name in words', () => {
     expect(modeCallKey('King of the Hill')).toBe('mode.king_of_the_hill')
     expect(modeCallKey('CTF')).toBe('mode.ctf')

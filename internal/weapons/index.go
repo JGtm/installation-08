@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/llampwall/infinite-theater-3d/internal/librev"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 )
 
@@ -152,9 +153,13 @@ type Index struct {
 	// as proj<id>.glb); a family whose model does not read is absent. Always written, empty included.
 	DeployedModels map[string]string `json:"deployed_models"`
 	PadGlows       []PadGlow         `json:"pad_glows"`
-	// ActiveCamo: the camo level's distortion texture (active_camo.go, glgo 003ef767 level 2, bitm
+	// ActiveCamo: the camo level's distortion texture, the Spartan's camo rule, his level's look
+	// curves and the weapons' dings (active_camo.go, glgo 003ef767 level 2, bitm
 	// 2178e580); nil when unreadable (the view draws the camo undistorted).
 	ActiveCamo *ActiveCamo `json:"active_camo"`
+	// OutlinePatterns: the Outline Service Globals' pattern bitmaps (outline_patterns.go, osgd 023bc98e)
+	// with their sizes, for the player outline fill; nil when unreadable (the fill draws unpatterned).
+	OutlinePatterns *OutlinePatterns `json:"outline_patterns"`
 	// Equipment: per equipment family of the title's manifest whose pad items share one model, the
 	// model key of that model (equipment.go), for the items a power-up or equipment pad publishes
 	// by family. Always written, empty included: an index without the field predates it and is
@@ -167,16 +172,15 @@ type Index struct {
 	// (pad_offsets.go), the frame a pad holds the item by; a key without a readable marker is
 	// absent. Always written, empty included.
 	PadOffsets map[string]PadOffset `json:"pad_offsets"`
+	// HandIK: per weapon model key, its `left_hand_spartan` marker and the modes whose IK set pulls
+	// the third-person Spartan's left hand onto it (hand_ik.go); a weapon without the marker or the
+	// set is absent. Always written, empty included.
+	HandIK map[string]HandIK `json:"hand_ik"`
 	// GroundScales: per weapon and equipment model key, the item's ground scale (the scale the game
 	// draws it at while it lies in the world or floats on a pad, `weaponicons.ReadGroundScale`); a
 	// key whose tag does not read is absent. Always written, empty included.
 	GroundScales map[string]float64 `json:"ground_scales"`
-	// Partial: true when the build wrote weapon models for a subset of the catalog (Options.Only
-	// set: the ranked set, built by the first load) — the rest of the catalog's models are due
-	// from the full build (the server's JobWeaponsFull). The key list (WeapKeys) is always the
-	// full catalog. An index without the field (every library built before the flag existed)
-	// is complete.
-	Partial bool `json:"partial,omitempty"`
+
 	// BodyMarkers: per Spartan body marker name, the frames the game hangs held equipment on
 	// (held_equipment.go): each instance's position and rotation in its bone's local frame (GLB
 	// axes), with the region and permutation the instance is bound to ("" when bound to none).
@@ -536,14 +540,145 @@ const EquipmentRuleCurrent = 2
 // 120 (fix/skull-flames): an idle effect's system carries its camera offset (system +0x40), which
 // the idle export dropped while shot effects kept it; a 119 library draws the Oddball's first-person
 // flames (029c944c system 1, -0.025) at their emitted point, behind the skull.
-const SchemaCurrent = 120
+// 121 (fix/shot-distance): a weapon's shot markers include the locations of the firing systems the
+// Library's read filled in; a 120 library has no marker for the BR75's and MA40's third-person
+// muzzle systems at 4372ce4c and 7da24021, nor for any of the Sidekick's, so they never draw.
+// 122 (fix/camo-activation): shield_events.events.camo, the Active Camo activate effect's (effe
+// b6c254ee) shield generator efge cae7b355 at its event 3 (delay 1.1 s, 1.5 s); a 121 library has
+// no camo event, so the white shield flood on activation never draws.
+// 123 (fix/camo-activation): the camo event carries its generator part's location (efge cae7b355 at
+// c510bc96 fx_root); a 122 library centers its hit on the biped's origin, at the feet.
+// 124 (fix/camo-activation): a shield generator's a8_unorm texture is written as the GPU samples it,
+// (0, 0, 0, a), as fx-<id>-a8.png; a 123 library has efge cae7b355's second noise (bitm 00003b45,
+// 1x1 a8 at 1.0) white, so its plasma term is about 0 and the camo flood draws nothing.
+// 125 (fix/shield-fill): shield_events.fill, the biped's always-on shield generator attachment (bipd
+// ce809021 attachment 2, effe 661d5f3e, efge 29e3893e, scale A function 32: no import, default 1),
+// and every shield generator's alphaBlendMode and doubleSided; a 124 library has no fill, so no
+// Spartan draws its scanlines.
+// 126 (feat/equipment-overlays): the Spartan body carries every carried equipment's third-person
+// activation animation (eqip abilities[0] +0x328, baked as `<mode>:<class>:<action>`) and the asset
+// extras' equipmentActivation (family -> action); a 125 library plays no third-person activation.
+// 127 (fix/shield-fill): outline_patterns, the osgd 023bc98e pattern bitmaps (10e083fe, e97972df,
+// 50724b27) with their sizes; a 126 library has none, so the player outline fill draws unpatterned.
+// 128 (feat/equipment-overlays): the activation clips are read from the sets' overlay tables (set
+// record +0x1c); a 127 library baked none (it looked for them among the actions).
+// 129 (fix/firing-effects): a Library-read system whose texture has a pixel format the writer does
+// not convert is left out alone (lib_effects.go libSystems); a 128 library dropped every system of
+// that effect, so the S7's firing effect cf6e9c21 and four others drew their lights alone.
+// 130 (fix/br75-heat-flash): heat particle looks (881b405d, d6b89d52, 16d89a79) carry
+// useExposureOverride/exposureAmount and the heat black/white point; a 129 library drew the BR75's
+// heat flash (prt3 18ee4639, exposureAmount 0.5) at the full view exposure.
+// 131 (fix/camo-look-curves): active_camo carries the Spartan's camo rule (bipd ce809021 level,
+// interpolation time, minimum dinged amount), his glgo 003ef767 row's three look curves and every
+// weapon's "active camo ding"; a 130 library has none, so the camo amount keeps the episode's goal
+// with no ramp or ding and the overlay draws the amount as its alpha.
+// 132 (fix/particle-edge-fade): every emitter carries its angle fade range and cutoff (emitter
+// +0xdc, +0xe0, degrees) when non-zero; the view's edge-on fade is the game's 8b9fc04d rule from
+// them, so a 131 library fades an emitter whose angles are set as if both were 0.
+// 133 (fix/particle-hdr-blend): a texture of a float or BC6H format (written tone mapped to sRGB
+// codes by bitmapdecode) is flagged sRGB whatever its curve (himap EspaceBitmap); a 132 library
+// read the BR75 heat palette f7a6e819's codes as linear, its orange drawn as a pale tan.
+// 134 (fix/camo-hold-cmoe): an equipment activate effect carries its camo effect (cmoe) parts,
+// camoParts, which the view adds to the wearer's own camo amount (cmoe fa9b5489 on the Active Camo).
+// 135 (feat/emitter-child-effects): every emitter carries its child effect list (+0xe4,
+// IdleEmitter.Effects), a "don't render system" carrier keeps its entry with an empty render, and
+// the shot table holds each child effect (read recursively, shotReader.childEffects); a 134 library
+// has no children, so the view drops carriers as before.
+// 136 (fix/particle-near-fade): an emitter's movement gravity, drag and rotational drag come from
+// its own inline movement struct (emitter +0x3cc, movements +0x400), the template pmov only as
+// fallback; a 135 library gave every Frag and Spike blast system pmov 7b6b8e9a's gravity 1, drag 2.
+// Bumped once more on merging the two branches, which had both claimed 135.
+// 137 (fix/near-fade-effect-scale): every system read with the Library carries its effect's instance
+// scale (effectScale, the effe root's global size scale +0x3c), which the view divides the near-fade
+// depth by; a 136 library has none, so the Spike's ab351e9c (0.5) faded out at twice the distance.
+// 138 (fix/streak-trails): the lit trail shader 8e501074 is read (length U, lit), so the Frag and
+// Spike blast carriers' child effe 187ef3ed carries its smoke trail efge d0470cae; a 137 library
+// left it out ("shader 8e501074's forward program is not traced").
+// 139 (fix/s7-tracer): a shot tracer's alphaBlend is the trac record's alpha blend mode +0x1bc (3,
+// alpha_blend, on the S7's 5bd7f9a7); a 138 library wrote the runtime byte 0 and the view added the
+// smoke trail as light.
+// 140 (fix/s7-tracer): a shot tracer carries its uv tiling and scrolling (record +0x1c8, +0x1d0).
+// 141 (fix/s7-tracer): and its appearance flags (+0x160), which switch the origin and edge fades.
+// 142 (fix/s7-streak): a shot tracer's bitmaps by their material shader's texture slots, and its
+// palette ramp (372f7b60's palette_textureIndex): the S7's second tracer of 5bd7f9a7 carries
+// palette 82482d69 beside its base 5828aa9d; a 141 library drew that base as the color.
+// 143 (feat/weapon-models-wire): shot_effects.killEffects, every weapon kill effect of the
+// customization globals (ocgd root +0x88, kill_effects.go), played on a kill's victim.
+// 146 (feat/heatwave-mode; 144 and 145 were taken by builds of other branches): every barrel of a shot
+// carries its projectile's velocities, range, bounce range and acceleration range and its direction
+// offsets (WeaponShot, WeaponBarrel); a 143 library has none, so the Heatwave draws no spread.
+// 148 (feat/weapon-charge; 147 was taken by a build of another branch): a further barrel carries its own
+// projectile's detonation (WeaponBarrel.Roles, Surface); a 146 library has none, so the Ravager's
+// charged shot blew up as its normal one, without the burning ground it leaves.
+// 147 (fix/lens-visibility): every served lens flare's occlusion box carries its occlusion
+// reflection's intensity and scale X / Y and the lens's falloff function (+0x7c), for the exe's
+// visibility rule (weapons.FlareOcclusion); a 146 library has none, so the viewer cannot apply the
+// drop rule or the game's pixel estimate.
+// 148 (fix/tracer-exposure): a shot tracer carries its material's manualExposure and exposureAmount
+// and each texture its format's swizzle (tracer_look.go); a 146 library has none, so the view
+// exposes every tracer plainly and reads its textures as before.
+// 149 (147 and 148 were each taken by builds of more than one branch): the lens flare fields of 147
+// and the tracer fields of 148 together, so a library any of those builds wrote rebuilds.
+// 150 (fix/particle-gravity): an emitter's movementGravity, movementDrag and
+// movementRotationalDrag come from its own inline movement block only, never from the pmov its
+// template names (the GPU update's slots 17-19); a 149 library gave the Oddball starburst
+// c18204c9 and every Shock Rifle idle system (1e471031) their templates' gravity, so they fell.
+// 151 (fix/flag-hands): the Spartan body's BodyAnimations (spartan.glb) gains the hammer class's
+// two-handed stances and directions for the flag, airborne and crouch included; a 150 library
+// blends rifle hands into the flag carrier's grip.
+// 157 (merge of feat/weapon-charge into main; 151 to 156 are held by other branches): the further
+// barrels' own projectile detonations of feat/weapon-charge's 148 (WeaponBarrel.Roles, Surface) on
+// top of main's 150, so a library any of those builds wrote rebuilds.
+// 158 (fix/dim-glows): each pad glow carries its effect's cheap lights (PadGlow.ShotLights, the
+// weapon pad's b24d2ea2 and fd507a55 two each); a 157 library has none, so its pads draw no light.
+// 159 (fix/ground-fire; 158 is held by another branch): a grenade carries its projectile's material
+// effect radius (GrenadeShot.MaterialEffectRadius, proj +0x958), the length of the downward ray that
+// picks its ground or airborne detonation; a 157 library has none, so the view keeps its own rule.
+// 160 (land/shield-ring; 158 and 159 are held by other branches): a particle on shader c047d2b0
+// (the shield break's ring a5580db0) carries its fresnel constants (third_party particle_look.go
+// fresnelCores); a 157 library draws the ring's sphere without its fresnel opacity.
+// 173 (feat/left-hand-ik; 161 to 172 are held by other lines): the index carries hand_ik, each
+// weapon's left_hand_spartan marker and the modes whose IK set pulls the Spartan's left hand onto
+// it (hand_ik.go), and spartan.glb's body clips that set animation_event_function_left_hand_ik carry
+// its curve (mapmesh spartan_hand_ik.go); a 160 library has neither, so every left hand plays its
+// clip as baked.
+// 175 (fix/flag-sprint-fp; 174 is held): spartan.glb bakes combat:hammer:ctf:throw_ball (graph
+// 000033ce clip 356), the flag carrier's throw; a 173 library has no third-person flag throw, so
+// the body snaps from the carry to the next weapon's pose.
+// 176 (fix/particle-decodes): every shot effect carries its effe root's scale A and B override
+// function names (ShotEffect.ScaleAOverride/ScaleBOverride, root +0x40/+0x44), and a weapon whose
+// firing effect names one carries its object functions and magnification levels
+// (WeaponShot.Functions, ZoomLevels; effect_scales.go); a 175 library fires the BR75's and MA40's
+// first-person flash at scale B 1, which draws it at alpha 0.
+// 180 (177 to 179 are other branches' builds): a painted hard surface's images lie beside the GLBs
+// that name them (internal/texdepot), the game's own blocks where it stores BC7, BC1 or BC5; an
+// older library's GLBs carry them, encoded again.
+// 181 (feat/shock-arcs): the shot table carries the bolts a shot sends on from what it hit, by the
+// damage they deal (ShotTable.Chains, chain_arcs.go), and a projectile's own impact effects as roles
+// (shot_effects.go); a 180 library has neither, so the Shock Rifle's arcs are not drawn.
+const SchemaCurrent = 181
+
+// LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
+const LibraryName = "weapons"
+
+// LibraryDir is the folder this build reads the weapon library from.
+func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaCurrent) }
+
+// ServedDir is the folder the weapon library is served from: LibraryDir's, or the last version's
+// while this one has none (librev.ServedDir).
+func ServedDir(dataDir string) string { return librev.ServedDir(dataDir, LibraryName, SchemaCurrent) }
+
+// LibraryBuildDir is the folder this build writes the weapon library into.
+func LibraryBuildDir(dataDir string) string {
+	return librev.BuildDir(dataDir, LibraryName, SchemaCurrent)
+}
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
 func NewIndex(weaponKeys []string, generator string) Index {
 	return Index{Schema: SchemaCurrent, Generator: generator, WeapKeys: weaponKeys, SpartanKey: KeySpartan,
 		ReticleRanges: map[string]ReticleRange{}, Banners: map[string]Banner{}, Equipment: map[string]string{},
-		IdleEffects: map[string][]IdleEffect{}, EquipmentRule: EquipmentRuleCurrent, PadOffsets: map[string]PadOffset{},
+		IdleEffects: map[string][]IdleEffect{}, EquipmentRule: EquipmentRuleCurrent, PadOffsets: map[string]PadOffset{}, HandIK: map[string]HandIK{},
 		GroundScales: map[string]float64{}, BodyMarkers: map[string][]BodyMarker{}, HeldEquipment: map[string]HeldEquipment{}, HeldAttach: map[string]PadOffset{},
 		GadgetEffects: map[string][]IdleEffect{}, DeployedModels: map[string]string{}}
 }
@@ -568,8 +703,8 @@ func IndexCurrent(raw []byte) bool {
 		idx.IdleEffects == nil {
 		return false // a field was never written (a library older than it)
 	}
-	if idx.Schema < SchemaCurrent {
-		return false // built by an older version (or before schemas existed)
+	if idx.Schema != SchemaCurrent {
+		return false // built by another version, older or newer (or before schemas existed)
 	}
 	if idx.EquipmentRule < EquipmentRuleCurrent {
 		return false // the equipment table was derived by an older rule

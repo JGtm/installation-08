@@ -16,7 +16,6 @@
 package himap
 
 import (
-	"bytes"
 	"fmt"
 	"image"
 	"image/png"
@@ -151,14 +150,9 @@ func texturesGobos(doc *gltfDoc, bin *tamponGLB, gobos map[uint32]*image.NRGBA) 
 			faites[id] = -1
 			return 0, false
 		}
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, img); err != nil {
-			faites[id] = -1
-			return 0, false
-		}
-		t := ajouteImage(doc, bin, buf.Bytes(), mimePNG)
+		t := doc.ajoutePNG(&png.Encoder{}, img)
 		faites[id] = t
-		return t, true
+		return t, t >= 0
 	}
 }
 

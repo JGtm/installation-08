@@ -131,7 +131,7 @@ describe('followedShieldReader', () => {
 describe('SHIELD_SOUND_STEMS', () => {
   it('lists every extracted shield file once', () => {
     expect(new Set(SHIELD_SOUND_STEMS).size).toBe(SHIELD_SOUND_STEMS.length)
-    expect(SHIELD_SOUND_STEMS).toHaveLength(17)
+    expect(SHIELD_SOUND_STEMS).toHaveLength(21)
     expect(SHIELD_SOUND_STEMS).toContain(SHIELD_SOUND.rises[9])
   })
 })

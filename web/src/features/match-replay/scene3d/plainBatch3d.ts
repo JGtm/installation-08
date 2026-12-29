@@ -13,9 +13,10 @@
  */
 import * as THREE from 'three'
 
-import { LayeredAtlas } from './layeredArrays3d'
+import { markPure } from './flatDraw3d'
+import { batchAtlas, type LayeredAtlas } from './layeredArrays3d'
 import { textureFacts } from './layeredMerge3d'
-import { ROW_TEXELS, WEBGL2_LIMITS, type PlannedArray } from './layeredPlan3d'
+import { WEBGL2_LIMITS } from './layeredPlan3d'
 import { SCREEN_KEY, SCREEN_OUTGOING, injectScreenFamily, registerScreenMaterial, screenKeyOf, type ScreenInfo } from './screenFamily3d'
 import { markDrawnBy, clearDrawnBy } from './surfaceProbe3d'
 import { bucketOf, plainPicture, standIn } from './glowBatch3d'
@@ -62,19 +63,46 @@ export interface PlainFacts {
  * may merge.
  */
 export function plainCandidate(o: THREE.Object3D): o is PlainMesh {
+  return plainRejection(o) === null
+}
+
+/**
+ * plainRejection: why `o` is not a `plainCandidate`, the first test it fails (null when it is one). The
+ * residual-material census (`drawCensus3d`, FRAME-RATE.md Round 1) reads it for the draws left alone.
+ */
+export function plainRejection(o: THREE.Object3D): string | null {
   const mesh = o as THREE.Mesh
-  if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.BatchedMesh).isBatchedMesh) return false
-  if (!mesh.visible || mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) return false
+  if (!mesh.isMesh) return 'not a mesh'
+  if ((mesh as THREE.InstancedMesh).isInstancedMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.BatchedMesh).isBatchedMesh) return 'instanced, skinned or batched'
+  if (!mesh.visible) return 'hidden'
+  if (mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) return 'own onBeforeRender'
   const m = mesh.material
-  if (Array.isArray(m) || !(m instanceof THREE.MeshStandardMaterial) || m instanceof THREE.MeshPhysicalMaterial || !m.visible) return false
-  if (m.transparent || m.alphaTest !== 0 || m.alphaHash || m.stencilWrite) return false
-  if (!m.map || !plainPicture(m.map) || !m.emissiveMap || !plainPicture(m.emissiveMap)) return false
-  if (m.normalMap || m.bumpMap || m.displacementMap || m.roughnessMap || m.metalnessMap || m.aoMap || m.lightMap || m.alphaMap) return false
-  if (m.vertexColors || m.wireframe || m.userData.armorUniforms) return false
+  if (Array.isArray(m)) return 'material array'
+  if (!(m instanceof THREE.MeshStandardMaterial)) return 'not MeshStandardMaterial'
+  if (m instanceof THREE.MeshPhysicalMaterial) return 'physical'
+  if (!m.visible) return 'material hidden'
+  if (m.transparent) return 'transparent'
+  if (m.alphaTest !== 0 || m.alphaHash) return 'alpha cut'
+  if (m.stencilWrite) return 'stencil'
+  if (!m.map) return 'no color map'
+  if (!plainPicture(m.map)) return 'color map not plain'
+  if (!m.emissiveMap) return 'no emissive map'
+  if (!plainPicture(m.emissiveMap)) return 'emissive map not plain'
+  if (m.normalMap) return 'normal map'
+  if (m.bumpMap || m.displacementMap) return 'bump or displacement map'
+  if (m.roughnessMap || m.metalnessMap) return 'roughness or metalness map'
+  if (m.aoMap || m.lightMap || m.alphaMap) return 'ao, light or alpha map'
+  if (m.vertexColors) return 'vertex colors'
+  if (m.wireframe) return 'wireframe'
+  if (m.userData.armorUniforms) return 'armor uniforms'
   const g = mesh.geometry
-  if (!g.index || g.groups.length > 0 || g.drawRange.start !== 0 || g.drawRange.count !== Infinity) return false
-  if (Object.keys(g.morphAttributes).length > 0) return false
-  return g.hasAttribute('position') && !g.hasAttribute('cMacro')
+  if (!g.index) return 'not indexed'
+  if (g.groups.length > 0) return 'geometry groups'
+  if (g.drawRange.start !== 0 || g.drawRange.count !== Infinity) return 'draw range'
+  if (Object.keys(g.morphAttributes).length > 0) return 'morph attributes'
+  if (!g.hasAttribute('position')) return 'no position'
+  if (g.hasAttribute('cMacro')) return 'cMacro attribute'
+  return null
 }
 
 /** attributeSignature: an attribute's layout (size, normalization, array type), null when absent. */
@@ -547,6 +575,7 @@ export class PlainBatches {
       bucket.frame = frame
       if (writePlainRows(bucket, this.facts)) bucket.rows.needsUpdate = true
     }
+    markPure(mesh.onBeforeRender)
     first.parent?.add(mesh)
     // The map root is frozen (`freezeStatic`): the mesh gets its world matrix here, once.
     mesh.updateMatrixWorld(true)
@@ -623,11 +652,8 @@ function makeBucket(members: PlainMesh[]): Bucket {
   const colorFacts = textureFacts(colorPictures[0])
   const emissiveFacts = textureFacts(emissivePictures[0])
   if (!colorFacts || !emissiveFacts) throw new Error('3D replay: a plain surface picture became unreadable between plan and batch')
-  const colorPlan: PlannedArray<THREE.Texture> = { width: colorFacts.width, height: colorFacts.height, settings: colorFacts.settings, members: colorPictures }
-  const emissivePlan: PlannedArray<THREE.Texture> = { width: emissiveFacts.width, height: emissiveFacts.height, settings: emissiveFacts.settings, members: emissivePictures }
-  // The layered merge's arrays and upload; its one-row parameter texture is unused (never bound).
-  const colorAtlas = new LayeredAtlas([colorPlan], new Float32Array(ROW_TEXELS * 4), 1)
-  const emissiveAtlas = new LayeredAtlas([emissivePlan], new Float32Array(ROW_TEXELS * 4), 1)
+  const colorAtlas = batchAtlas(colorPictures, colorFacts)
+  const emissiveAtlas = batchAtlas(emissivePictures, emissiveFacts)
   const data = new Float32Array(members.length * ROW_WIDTH * 4)
   const rows = new THREE.DataTexture(data, ROW_WIDTH, members.length, THREE.RGBAFormat, THREE.FloatType)
   rows.needsUpdate = true

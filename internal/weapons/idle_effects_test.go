@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
@@ -29,9 +30,19 @@ func TestIdleGeneratorsInIndex(t *testing.T) {
 	}
 }
 
+// TestEffectFile: every name the library writes an effect file under is one the routes serve, and
+// nothing else is.
 func TestEffectFile(t *testing.T) {
+	for _, id := range []uint32{0xa119e9dd, 0x00003b45, 0} {
+		for _, name := range []string{effectTextureFile(id), effectAlphaTextureFile(id), effectModelFile(id)} {
+			if !EffectFile(name) {
+				t.Errorf("the library writes %s, and EffectFile refuses it", name)
+			}
+		}
+	}
 	for name, want := range map[string]bool{
-		"fx-a119e9dd.png": true, "fx-3c8e80bc.bin": true,
+		"fx-a119e9dd.png": true, "fx-3c8e80bc.bin": true, "fx-00003b45-a8.png": true,
+		"fx-00003b45-a8.bin": false, "fx-00003b45-a9.png": false, "fx-00003b45-a8-a8.png": false,
 		"fx-a119e9dd.glb": false, "fx-A119E9DD.png": false, "fx-a119e9d.png": false,
 		"banner-a119e9dd-cloth.png": false, "../fx-a119e9dd.png": false,
 	} {
@@ -142,6 +153,30 @@ func TestAttachmentLocationReplace(t *testing.T) {
 	if attachmentMarkers(0) != nil || len(attachmentMarkers(0xc510bc96)) != 1 {
 		t.Fatal("attachmentMarkers")
 	}
+}
+
+// The Spike detonation ab351e9c's global size scale 0.5 (effe root +0x3c) reaches every exported
+// system as effectScale; the Frag 61b3e97b's 1 (and an unread 0) is left out, read as 1.
+func TestWithEffectScaleExport(t *testing.T) {
+	systems := []IdleSystem{{Event: 1}, {Event: 2}}
+	withEffectScale(systems, &library.ParticleEffect{GlobalSizeScale: 0.5})
+	for i, s := range systems {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `"effectScale":0.5`) {
+			t.Fatalf("system %d: %s lacks effectScale 0.5", i, b)
+		}
+	}
+	for _, scale := range []float32{1, 0, -1} {
+		withEffectScale(systems, &library.ParticleEffect{GlobalSizeScale: scale})
+		b, _ := json.Marshal(systems[0])
+		if strings.Contains(string(b), "effectScale") {
+			t.Fatalf("scale %v: %s carries effectScale", scale, b)
+		}
+	}
+	withEffectScale(systems, nil) // no Library read: unchanged
 }
 
 // The Oddball effects' levels (bfcde6cd, 1bd5f740): 0 at 0, 1 at 15, 2 at 30 non-rendering, global

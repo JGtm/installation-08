@@ -2,13 +2,19 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 
-import type { EffectFiles } from './particleDraw3d'
+import type { EffectFiles, ParticleLight } from './particleDraw3d'
+import { particleBlendOf } from './particleDraw3d'
 import {
   advancePlay,
+  chainPosition,
+  drawAt,
+  GEN_DISPATCH,
+  genDrawsPerParticle,
   generatorSeconds,
   genCameraInput,
   genCastStats,
   genExposure,
+  genLit,
   genNoBloom,
   genProperty,
   GeneratorPools,
@@ -187,8 +193,9 @@ describe('update digest (allocation-free refactor guard)', () => {
   ]
   // Recorded by this test on the UNCHANGED code (2026-11-28), before the allocation-free
   // refactor, as [seed, [digest per age]] for the plays above. The refactored update must
-  // reproduce it bit for bit.
-  const EXPECTED: [number, number[]][] = [[7,[2667890092426183700,2667890092425383400,2667890092424584000,2667890092423784000,2667890092422983700,2667890092422184000,2667890092409384000,2667890092408184000,2667890092402183700,2667890092396184000]],[8,[1789530967520102000,1789530967520102000,1789530967520102000,1789530967520102000,1789530967520102000,1789530967520102000,1789530967520102000,1789530967520102000,1789530967520102000,1789530967520102000]],[9,[1863171850920769500,1863619064291878000,1864049766287087600,1864464860093093000,1864865183920927700,1865251516765199600,1869999554445224200,1870339953705137200,1871859242714580000,1873125725637097700]],[10,[1960812722321437700,1961212722120651000,1961606055256544300,1961992832840172500,1962373164130740500,1962747156566465500,1967950014293696500,1968369239652099000,1970316164510370000,1972032571341707300]],[11,[2058453593722105900,2058698065519876000,2058891449116269300,2059003972157308400,2059052093156242200,2059074636946614300,2056072988944253200,2055484286035778300,2055550810116420400,2055550810109694700]],[12,[2180094453114765300,2180094453114765300,2180094453114765300,2180094453114765300,2180094453114765300,2180094453114765300,2180094453114765300,2180094453114765300,2180094453114765300,2180094453114765300]],[13,[2253735336523440000,2253735336522640400,2253735336521840600,2253735336521040100,2253735336520240000,2253735336519440400,2289735330513640400,2289735330514240500,2289735330517240000,2289735330520240000]]]
+  // reproduce it bit for bit. Re-recorded once (perf/gpu-step0, 2026-12-04) for the game's
+  // random chain order (particleGenerators3d.ts GEN_SHAPE_DRAWS): a stated picture change.
+  const EXPECTED: [number, number[]][] = [[7,[2822918075566105000,2822918075565305000,2822918075564505600,2822918075563705000,2822918075562905600,2822918075562105300,2822918075549305300,2822918075548105000,2822918075542105000,2822918075536106000]],[8,[2395277227240048600,2395277227240048600,2395277227240048600,2395277227240048600,2395277227240048600,2395277227240048600,2395277227240048600,2395277227240048600,2395277227240048600,2395277227240048600]],[9,[1919636402913991200,1920083616285099000,1920514318280309200,1920929412086314500,1921329735914148900,1921716068758421000,1926464106438445600,1926804505698358300,1928323794707801000,1929590277630319000]],[10,[1467995566587933700,1468395566387147300,1468788899523040300,1469175677106668500,1469556008397236200,1469930000832961300,1475132858560192300,1475552083918595000,1477499008776865800,1479215415608203000]],[11,[2016354714568626200,2016599186366396700,2016792569962790100,2016905093003828700,2016953214002762500,2016975757793134600,2013974109790773800,2013385406882299100,2013451930962940700,2013451930956215000]],[12,[2588713850541310000,2588713850541310000,2588713850541310000,2588713850541310000,2588713850541310000,2588713850541310000,2588713850541310000,2588713850541310000,2588713850541310000,2588713850541310000]],[13,[2113073026223259600,2113073026222460000,2113073026221660200,2113073026220859600,2113073026220059600,2113073026219260000,2149073020213460000,2149073020214060000,2149073020217059600,2149073020220059600]]]
   it('matches the digest recorded on the unchanged code, exactly', () => {
     setGenCastEvery(1) // the literal was recorded on the exact, every-step cast
     const got: [number, number[]][] = []
@@ -446,6 +453,78 @@ describe('GeneratorPools', () => {
     pools.end()
     expect(pools.count).toBe(0)
   })
+
+  // Forge FX colors (Color Override 1 and 2): fed as the owner object's own colors from
+  // GenPlayOptions.colorOverrides into override slots 1 and 2 (aColor), the same place the team
+  // slot (3) is fed. Absent or null: white, as before (a Spartan or weapon owner with no FX
+  // component). GPU disabled so the CPU writer (write()) runs.
+  describe('owner Color Override 1 and 2 (Forge FX colors) in aColor', () => {
+    afterEach(() => { delete (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff })
+    // particleTint: [1, 1, 1] is the authored tint a real generator always carries (white, no
+    // tint); the synthetic `gen()` fixture has none, and the write() tint multiply (particleTint x
+    // its slots) would zero the color without it, masking the override slots under test.
+    const mode = (particleColorOverrideMode: number) => gen({
+      ints: { max_count: 16, initialParticleCount: 1, emitterShape: 6, particleColorOverrideMode },
+      floats: { lifetime: [2], initialSize: [0.1], initialVelocity: [0, 0, 0], globalVelocityScale: [1], particleOpacity: [1], particleTint: [1, 1, 1] },
+    })
+    it('replaces slot 1 with the owner\'s first FX color when the generator reads it', () => {
+      (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff = true
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.begin()
+      pools.play('owner1', mode(1), files, new THREE.Matrix4(), 0, 1, false, 1, 1, { colorOverrides: [[0.2, 0.4, 0.6], null] })
+      pools.end()
+      const mesh = root.children[0] as THREE.Mesh
+      const c = mesh.geometry.getAttribute('aColor') as THREE.InstancedBufferAttribute
+      expect(c.getX(0)).toBeCloseTo(0.2)
+      expect(c.getY(0)).toBeCloseTo(0.4)
+      expect(c.getZ(0)).toBeCloseTo(0.6)
+      pools.dispose()
+    })
+    it('replaces slot 2 with the owner\'s second FX color', () => {
+      (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff = true
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.begin()
+      pools.play('owner2', mode(2), files, new THREE.Matrix4(), 0, 1, false, 1, 1, { colorOverrides: [null, [0.9, 0.1, 0.5]] })
+      pools.end()
+      const mesh = root.children[0] as THREE.Mesh
+      const c = mesh.geometry.getAttribute('aColor') as THREE.InstancedBufferAttribute
+      expect(c.getX(0)).toBeCloseTo(0.9)
+      expect(c.getY(0)).toBeCloseTo(0.1)
+      expect(c.getZ(0)).toBeCloseTo(0.5)
+      pools.dispose()
+    })
+    it('keeps white for slot 1 or 2 when the play has no owner colors', () => {
+      (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff = true
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.begin()
+      pools.play('noOwner', mode(1), files, new THREE.Matrix4(), 0, 1, false)
+      pools.end()
+      const mesh = root.children[0] as THREE.Mesh
+      const c = mesh.geometry.getAttribute('aColor') as THREE.InstancedBufferAttribute
+      expect(c.getX(0)).toBeCloseTo(1)
+      expect(c.getY(0)).toBeCloseTo(1)
+      expect(c.getZ(0)).toBeCloseTo(1)
+      pools.dispose()
+    })
+    it('leaves the team slot (3) unchanged by colorOverrides', () => {
+      (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff = true
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.begin()
+      pools.play('team', mode(3), files, new THREE.Matrix4(), 0, 1, false, 1, 1,
+        { team: new THREE.Color(0.3, 0.7, 0.9), colorOverrides: [[0.2, 0.4, 0.6], null] })
+      pools.end()
+      const mesh = root.children[0] as THREE.Mesh
+      const c = mesh.geometry.getAttribute('aColor') as THREE.InstancedBufferAttribute
+      expect(c.getX(0)).toBeCloseTo(0.3)
+      expect(c.getY(0)).toBeCloseTo(0.7)
+      expect(c.getZ(0)).toBeCloseTo(0.9)
+      pools.dispose()
+    })
+  })
 })
 
 describe('genCameraInput (input 6, INFERRED normalization)', () => {
@@ -483,5 +562,165 @@ describe('genExposure (40495cc7 useExposureOverride)', () => {
 
   it('reads a missing view exposure as 1', () => {
     expect(genExposure(0, 0)).toBe(1)
+  })
+})
+
+describe('the game\'s random chain (e5af2dbb, 410cd8eb)', () => {
+  // Each particle's draws, computed alone from (seed, its dispatch, its index, j), equal the ones the
+  // sequential CPU emission gave it: lifetime (j 0), its random (j 1), size and rotation rate (j D-1).
+  for (const shape of [0, 1, 2, 3, 4, 5, 6]) {
+    for (const inside of [0, 1]) {
+      it(`shape ${shape}, emitInsideShape ${inside}: drawAt(chainPosition) is the sequential draw`, () => {
+        const g = gen({
+          ints: { max_count: 512, initialParticleCount: 8, emitterShape: shape, emitInsideShape: inside },
+          floats: { lifetime: [3], lifetimeVariance: [1], initialSize: [0.1], initialSizeVariance: [0.3], initialVelocityVariance: [1, 1, 1], globalVelocityScale: [1] },
+          properties: { emissionRate: { constant: 1500 }, emissionRadius: one, emissionVelocityScaleProperty: one, instanceScaleX: one,
+            instanceScaleY: one, overallInstanceScale: one, overallInstanceScale2: one, alphaProperty: one, particleIntensity: one },
+        })
+        const seed = 4242 + shape
+        const D = genDrawsPerParticle(g.particles)
+        const st = newPlay(new THREE.Vector3(), 1, seed)
+        const seen = new Map<number, GenParticle>()
+        for (const t of [0, 0.01, 0.05, 0.11, 0.2, 0.31, 0.45]) {
+          advancePlay(g, st, t, 1, 1, false)
+          for (const p of st.particles) if (!seen.has(p.index)) seen.set(p.index, p)
+        }
+        expect(seen.size).toBeGreaterThan(500)
+        for (const p of seen.values()) {
+          const life = drawAt(seed, chainPosition(p.dispatch, p.index, 0, D))
+          expect(p.inv).toBe(1 / (3 - 1 * (life * 2.3283064e-10)))
+          expect(p.rand).toBe(drawAt(seed, chainPosition(p.dispatch, p.index, 1, D)) * 2.3283064e-10)
+          const r = drawAt(seed, chainPosition(p.dispatch, p.index, D - 1, D)) * 4.656613e-10 - 1
+          expect(p.size).toBe(r * 0.3 + 0.1)
+        }
+        // The dispatch is the age grid's: a particle's dispatch is the burst (0) or tick + 1.
+        for (const p of seen.values()) expect(p.dispatch).toBeLessThanOrEqual(Math.floor(0.45 / GEN_DISPATCH + 1e-6) + 1)
+        // Particle 500 alone: nothing of the 499 before it is needed beyond its dispatch.
+        const p500 = seen.get(500)!
+        expect(p500.rand).toBe(drawAt(seed, chainPosition(p500.dispatch, 500, 1, D)) * 2.3283064e-10)
+      })
+    }
+  }
+
+  it('gives every particle the same spawn draws stepped at 1/144, 1/60, 1/30, unevenly, or in one seek', () => {
+    const g = gen({
+      ints: { max_count: 512, initialParticleCount: 5, emitterShape: 3, emitInsideShape: 1 },
+      floats: { lifetime: [3], lifetimeVariance: [1], initialSize: [0.1], initialSizeVariance: [0.3], initialVelocityVariance: [1, 1, 1], globalVelocityScale: [1] },
+      properties: { emissionRate: { constant: 230 }, emissionRadius: one, emissionVelocityScaleProperty: one, instanceScaleX: one,
+        instanceScaleY: one, overallInstanceScale: one, overallInstanceScale2: one, alphaProperty: one, particleIntensity: one },
+    })
+    const end = 0.5
+    const spawns = (ages: number[]) => {
+      const st = newPlay(new THREE.Vector3(), 1, 77)
+      const seen = new Map<number, string>()
+      for (const t of ages) {
+        advancePlay(g, st, t, 1, 1, false)
+        for (const p of st.particles) {
+          if (!seen.has(p.index)) seen.set(p.index, JSON.stringify([p.dispatch, p.inv, p.rand, p.size, p.rate, p.local.toArray()]))
+        }
+      }
+      return [...seen.entries()].sort((a, b) => a[0] - b[0])
+    }
+    const grid = (h: number) => Array.from({ length: Math.round(end / h) + 1 }, (_, k) => Math.min(end, k * h))
+    const at60 = spawns(grid(1 / 60))
+    expect(at60.length).toBeGreaterThan(80) // 5 + floor(230 / 60) = 3 a tick (the game's int per dispatch)
+    expect(spawns(grid(1 / 144))).toEqual(at60)
+    expect(spawns(grid(1 / 30))).toEqual(at60)
+    expect(spawns([0, 0.013, 0.071, 0.072, 0.2, 0.33, end])).toEqual(at60)
+    expect(spawns([end])).toEqual(at60)
+  })
+})
+
+describe('materialOf: the generator\'s COLOR blend by rank (particleBlendTable), not the old two-case rule', () => {
+  // materialOf is private; drive it through GeneratorPools.prepare and read the pool it makes.
+  function materialFor(blend: number): THREE.ShaderMaterial {
+    const pools = new GeneratorPools(new THREE.Object3D(), 'test')
+    const g = gen({}, 1, 1)
+    g.blend = blend
+    pools.prepare(g, files)
+    const pool = (pools as unknown as {
+      pools: Map<GeneratorEntry, { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> } | null>
+    }).pools.get(g)
+    if (!pool) throw new Error('pool not built')
+    return pool.mesh.material
+  }
+
+  it('rank 1 additive: color One/One, Add (not the old SrcAlpha/One)', () => {
+    const m = materialFor(1)
+    const want = particleBlendOf(1)
+    expect(m.blendEquation).toBe(want.equation)
+    expect(m.blendSrc).toBe(want.src)
+    expect(m.blendDst).toBe(want.dst)
+  })
+
+  it('rank 9 add_src_times_srcalpha: color SrcAlpha/One (the old additive path)', () => {
+    const m = materialFor(9)
+    const want = particleBlendOf(9)
+    expect(m.blendEquation).toBe(want.equation)
+    expect(m.blendSrc).toBe(want.src)
+    expect(m.blendDst).toBe(want.dst)
+  })
+
+  it('rank 2 multiply: color DestColor/Zero (the old two-case rule drew this as plain alpha_blend)', () => {
+    const m = materialFor(2)
+    expect(m.blendEquation).toBe(THREE.AddEquation)
+    expect(m.blendSrc).toBe(THREE.DstColorFactor)
+    expect(m.blendDst).toBe(THREE.ZeroFactor)
+  })
+
+  it('rank 6 maximum: the Max equation, color One/One', () => {
+    const m = materialFor(6)
+    expect(m.blendEquation).toBe(THREE.MaxEquation)
+    expect(m.blendSrc).toBe(THREE.OneFactor)
+    expect(m.blendDst).toBe(THREE.OneFactor)
+  })
+
+  it('rank 3 alpha_blend (and rank 0 opaque, which falls back to it): color SrcAlpha/InvSrcAlpha', () => {
+    const m3 = materialFor(3)
+    expect(m3.blendSrc).toBe(THREE.SrcAlphaFactor)
+    expect(m3.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
+    const m0 = materialFor(0)
+    expect(m0.blendSrc).toBe(THREE.SrcAlphaFactor)
+    expect(m0.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
+  })
+
+  it('the canvas ALPHA channel factors stay fixed at Zero/One whatever the rank', () => {
+    for (const blend of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+      const m = materialFor(blend)
+      expect(m.blendSrcAlpha).toBe(THREE.ZeroFactor)
+      expect(m.blendDstAlpha).toBe(THREE.OneFactor)
+    }
+  })
+})
+
+describe('lit particle generators (GEN_LIT_SHADERS): the Frag debris 62830502 drawn lit, not at its texture\'s own white', () => {
+  function materialOf(shader: string, light: ParticleLight | null): THREE.ShaderMaterial {
+    const pools = new GeneratorPools(new THREE.Object3D(), 'test', null, false, false, light)
+    const g = gen({}, 1, 1)
+    g.shader = shader
+    g.blend = 3
+    pools.prepare(g, files)
+    const pool = (pools as unknown as { pools: Map<GeneratorEntry, { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> } | null> }).pools.get(g)
+    if (!pool) throw new Error('pool not built')
+    return pool.mesh.material
+  }
+  const sun = new THREE.DirectionalLight(0xffffff, 3)
+  const light: ParticleLight = { sun: () => sun, envAt: () => null }
+
+  it('names the two debris shaders and no other', () => {
+    expect(genLit({ shader: '325f9a65' })).toBe(true)
+    expect(genLit({ shader: '41d7388d' })).toBe(true)
+    expect(genLit({ shader: '5e257145' })).toBe(false)
+  })
+  it('compiles the lit branch at load with the sun bound, for the rock chunks 325f9a65', () => {
+    const m = materialOf('325f9a65', light)
+    expect(m.defines.GEN_LIT).toBe('')
+    expect(m.defines.LIT_NO_ENV).toBe('')
+    expect((m.uniforms.uSun.value as THREE.Vector3).x).toBeCloseTo(3)
+    expect(m.fragmentShader).toContain('#ifdef GEN_LIT')
+  })
+  it('leaves an unlit shader, and a layer given no light, on the unlit program', () => {
+    expect(materialOf('5e257145', light).defines.GEN_LIT).toBeUndefined()
+    expect(materialOf('325f9a65', null).defines.GEN_LIT).toBeUndefined()
   })
 })

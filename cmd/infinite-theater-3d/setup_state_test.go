@@ -5,18 +5,27 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/llampwall/infinite-theater-3d/internal/ekursetup"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// setupStepOf is a state's step of a key.
+func setupStepOf(state setupResponse, key string) setupStep {
+	for _, s := range state.Steps {
+		if s.Key == key {
+			return s
+		}
+	}
+	return setupStep{}
+}
 
 func TestSetupHasNoMapGate(t *testing.T) {
 	for _, step := range setupSteps() {
@@ -95,13 +104,13 @@ func TestSetupStatesAndRetry(t *testing.T) {
 				deadline = time.Now().Add(3 * time.Second)
 				for time.Now().Before(deadline) {
 					state = h.setup.update(h)
-					if state.Steps[0].State == "done" {
+					if setupStepOf(state, "icons").State == "done" {
 						break
 					}
 					time.Sleep(time.Millisecond)
 				}
-				if state.Steps[0].State != "done" {
-					t.Fatalf("retry: %+v", state.Steps[0])
+				if s := setupStepOf(state, "icons"); s.State != "done" {
+					t.Fatalf("retry: %+v", s)
 				}
 				mu.Lock()
 				if calls[meshjobs.JobWeaponIcons] != 2 || len(calls) != 1 {
@@ -168,73 +177,154 @@ func TestSetupOnlyOutdatedRuns(t *testing.T) {
 	close(release)
 }
 
-func TestSetupQueuesVehiclesOnReady(t *testing.T) {
-	for _, tc := range []struct {
-		name                                                               string
-		fullReady, armsFullReady, vehicleReady, readOnly, found, immediate bool
-		wantFull, wantArmsFull, wantVehicle                                bool
-	}{
-		{"transition", false, false, false, false, true, false, true, true, true},
-		{"immediate", false, false, false, false, true, true, true, true, true},
-		{"full already built", true, false, false, false, true, true, false, true, true},
-		{"arms full already built", false, true, false, false, true, true, true, false, true},
-		{"vehicles already built", false, false, true, false, true, true, true, true, false},
-		{"both already built", true, true, true, false, true, true, false, false, false},
-		{"read only", false, false, false, true, true, false, false, false, false},
-		{"no install", false, false, false, false, false, true, false, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := meshTestStore(t)
-			var setupReady atomic.Bool
-			setupReady.Store(tc.immediate)
-			ready := func(k string) bool {
-				switch k {
-				case meshjobs.JobWeaponIcons:
-					return setupReady.Load()
-				case meshjobs.JobWeaponsFull:
-					return tc.fullReady
-				case meshjobs.JobFirstPersonFull:
-					return tc.armsFullReady
-				case meshjobs.JobVehicles:
-					return tc.vehicleReady
-				}
-				return true
-			}
-			jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
-				return meshjobs.BuildResult{}, nil
-			}, "", ready)
-			if err != nil {
-				t.Fatal(err)
-			}
-			h := serverHandlers{root: root, jobs: jobs, readOnly: tc.readOnly, coatingsSetup: &coatingsSetupJob{}}
-			tracker := newSetupTracker(root.Dir())
-			tracker.startWith(h, "", tc.found, ready)
-			if !tc.immediate && tc.found {
-				if _, queue := jobs.Activity(); len(queue) != 0 {
-					t.Fatalf("queued before ready: %v", queue)
-				}
-				setupReady.Store(true)
-				// Simulate the client finishing warmup after setup's other work.
-				tracker.mu.Lock()
-				tracker.steps[len(tracker.steps)-1].State = "done"
-				tracker.mu.Unlock()
-			}
-			tracker.update(h)
-			tracker.update(h)
-			_, queue := jobs.Activity()
-			var want []string
-			if tc.wantFull {
-				want = append(want, meshjobs.JobWeaponsFull)
-			}
-			if tc.wantArmsFull {
-				want = append(want, meshjobs.JobFirstPersonFull)
-			}
-			if tc.wantVehicle {
-				want = append(want, meshjobs.JobVehicles)
-			}
-			if !reflect.DeepEqual(queue, want) {
-				t.Fatalf("queue: %v, want %v", queue, want)
-			}
-		})
+// TestSetupLeavesNoBuildBehind — once every step has ended, no build is queued: nothing runs behind the
+// open app.
+func TestSetupLeavesNoBuildBehind(t *testing.T) {
+	root := meshTestStore(t)
+	ready := func(string) bool { return true }
+	jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
+		return meshjobs.BuildResult{}, nil
+	}, "", ready)
+	if err != nil {
+		t.Fatal(err)
 	}
+	h := serverHandlers{root: root, jobs: jobs, coatingsSetup: &coatingsSetupJob{}}
+	tracker := newSetupTracker(root.Dir())
+	tracker.startWith(h, "", true, ready)
+	if state := tracker.update(h); state.Phase != "ready" {
+		t.Fatalf("phase %s", state.Phase)
+	}
+	if active, queue := jobs.Activity(); active != nil || len(queue) != 0 {
+		t.Fatalf("building %v, queued %v", active, queue)
+	}
+}
+
+// TestSetupRetryOfCoatingsWaitsForItsLibraries — the coatings failed, so their three libraries were built
+// without them. A retry that works builds the three again, and setup is not over before they are.
+func TestSetupRetryOfCoatingsWaitsForItsLibraries(t *testing.T) {
+	root := meshTestStore(t)
+	var mu sync.Mutex
+	stale := map[string]bool{}
+	for _, m := range coatingLibraryModules {
+		stale[m] = true
+	}
+	built, runs := map[string]int{}, 0
+	release := make(chan struct{})
+	ready := func(k string) bool { mu.Lock(); defer mu.Unlock(); return !stale[k] }
+	jobs, err := meshjobs.New(func(_ context.Context, k, _, _ string) (meshjobs.BuildResult, error) {
+		mu.Lock()
+		built[k]++
+		again := built[k] > 1
+		mu.Unlock()
+		if again {
+			<-release
+		}
+		mu.Lock()
+		stale[k] = false
+		mu.Unlock()
+		return meshjobs.BuildResult{Bytes: 1}, nil
+	}, "", ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.SetOutdated(func(k string) bool { return !ready(k) })
+	jobs.Start()
+	defer jobs.Stop(time.Second)
+	h := serverHandlers{root: root, jobs: jobs, coatingsSetup: &coatingsSetupJob{run: func(context.Context, func(ekursetup.Stage)) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if runs++; runs == 1 {
+			return errors.New("broken")
+		}
+		for _, m := range coatingLibraryModules {
+			stale[m] = true // the new export
+		}
+		return nil
+	}}}
+	h.setup = newSetupTracker(root.Dir())
+	h.startCoatingsSetup()
+	h.setup.startWith(h, "", true, ready)
+	until := func(what string, ok func(setupResponse) bool) setupResponse {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			if s := h.setup.update(h); ok(s) {
+				return s
+			}
+		}
+		t.Fatalf("%s never came: %+v", what, h.setup.update(h).Steps)
+		return setupResponse{}
+	}
+	done := func(s setupResponse) bool {
+		return setupStepOf(s, "weapons").State == "done" && setupStepOf(s, "arms").State == "done" && setupStepOf(s, "armor").State == "done"
+	}
+	until("the failure and the three libraries", func(s setupResponse) bool { return setupStepOf(s, "coatings").State == "failed" && done(s) })
+	h.handleSetupRetry(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/setup/retry", nil))
+	s := until("the coatings", func(s setupResponse) bool { return setupStepOf(s, "coatings").State == "done" })
+	if done(s) || s.Phase == "ready" {
+		t.Fatalf("setup is over with the libraries still to build: %+v", s.Steps)
+	}
+	close(release)
+	until("the libraries again", done)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, m := range coatingLibraryModules {
+		if built[m] != 2 {
+			t.Errorf("%s built %d times, want 2", m, built[m])
+		}
+	}
+}
+
+// TestSetupWaitsForALibraryBuildingAtTheRetry — the coatings are retried while a library still builds
+// without them. That build's end is not the library's: its step stays open until the rebuild is queued.
+func TestSetupWaitsForALibraryBuildingAtTheRetry(t *testing.T) {
+	root := meshTestStore(t)
+	var mu sync.Mutex
+	stale, runs := true, 0
+	building, release := make(chan struct{}), make(chan struct{})
+	ready := func(k string) bool { mu.Lock(); defer mu.Unlock(); return k != meshjobs.JobWeapons || !stale }
+	jobs, err := meshjobs.New(func(context.Context, string, string, string) (meshjobs.BuildResult, error) {
+		close(building)
+		<-release
+		mu.Lock()
+		stale = false
+		mu.Unlock()
+		return meshjobs.BuildResult{Bytes: 1}, nil
+	}, "", ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.SetOutdated(func(k string) bool { return !ready(k) })
+	jobs.Start()
+	defer jobs.Stop(time.Second)
+	h := serverHandlers{root: root, jobs: jobs, coatingsSetup: &coatingsSetupJob{requeuePoll: 400 * time.Millisecond, run: func(context.Context, func(ekursetup.Stage)) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if runs++; runs == 1 {
+			return errors.New("broken")
+		}
+		return nil
+	}}}
+	h.setup = newSetupTracker(root.Dir())
+	h.startCoatingsSetup()
+	h.setup.startWith(h, "", true, ready)
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("%s never came: %+v", what, h.setup.update(h).Steps)
+	}
+	step := func(key string) string { return setupStepOf(h.setup.update(h), key).State }
+	<-building
+	until("the failure", func() bool { return step("coatings") == "failed" && step("weapons") == "running" })
+	h.handleSetupRetry(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/setup/retry", nil))
+	until("the coatings", func() bool { return step("coatings") == "done" })
+	close(release)
+	until("the end of the old build", func() bool { return jobs.Snapshot(meshjobs.JobWeapons).State == meshjobs.StateReady })
+	if s := step("weapons"); s == "done" {
+		t.Fatal("weapons is done before its rebuild is queued")
+	}
+	until("weapons", func() bool { return step("weapons") == "done" })
 }

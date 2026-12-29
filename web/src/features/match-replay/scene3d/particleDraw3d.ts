@@ -14,12 +14,10 @@
  *
  * BILLBOARDS (the emitter's `particle billboard style`, plugin enum): screen and camera facing (0, 1)
  * face the view; perpendicular to direction (3) lies across the particle's direction; parallel to
- * direction (2) keeps its up (the texture's top) along the direction and turns about it to face the
- * camera (the Shock Rifle projectile's electric sprite, whose texture is a plume rising from a bright
- * base: its rotation of half a turn trails the plume behind the projectile); vertical (4) stands up
+ * direction (2) lays its side (the texture's x) along the direction and turns about it to face the
+ * camera (`parallelQuadAxes`, read from the sprite vertex program); vertical (4) stands up
  * along world up and turns about it to face the camera (the equipment pad item's line, prt3
- * dd5be119; `verticalQuadHalf`). A mesh particle draws its mesh. INFERRED, not read: which of the quad's axes "parallel" aligns (the plume's trailing under
- * the tag's half-turn rotation is the evidence).
+ * dd5be119; `verticalQuadHalf`). A mesh particle draws its mesh.
  *
  * INFERRED, not read: a mesh's normals (smooth, by position: the exported meshes carry none).
  *
@@ -39,6 +37,7 @@ import { setInstanceCount } from './instanceCount3d'
 import { FP_DEPTH_SCALE, squishMaterial } from './fpDepth3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { markLive } from './liveUpload3d'
+import { PARTICLE_FADE_DEPTH } from './nearFadeDepth3d'
 import { shieldExposure } from './shieldGenerator3d'
 import { makeWaterProbe, sharedWaterSnapshot } from './water3d'
 import {
@@ -56,16 +55,85 @@ export const BLEND_ADD_SRC_ALPHA = 9
  * Blend mode 1 of a particle, `additive` (CONFIRMED name: the postprocess blend byte is an
  * `efgeAlphaBlendModes` rank, opaque(0) additive(1) multiply(2) alpha_blend(3); infinite-library
  * sweep-blend.md, coverage-prt3.md `postprocess.blend`). Live Fire's Grad Board (effe 45fbed43)
- * draws its two rings (prt3 bf83469f, f1797844: white rings on opaque black BC1, alpha 1) this way;
- * alpha-blended, their black squares covered the helmet and the header. Drawn as dst + src x src
- * alpha like mode 9 (INFERRED: the source factor; the Library viewer's generator pools do the same
- * for 1, effects.js `additive`); at alpha 1 it is the plain dst + src.
+ * draws its two rings (prt3 bf83469f, f1797844: white rings on opaque black BC1, alpha 1) this way.
+ * CONFIRMED (`libtool blendstate`, exe 0x140bb7db0): the game's own color blend for rank 1 is
+ * dst + src, One / One, not dst + src x src alpha like mode 9 — `particleBlendTable` below draws it
+ * that way. No commit found (git log -L on the material's blend factors and on `blendIsAdditive`)
+ * states a reason for the SrcAlpha / One this file used for rank 1 before this table; it was the
+ * same factors as mode 9, applied to both members of `blendIsAdditive` with no rank-1-specific note.
  */
 export const BLEND_ADDITIVE = 1
 
 /** blendIsAdditive: whether a particle's blend mode adds to what is behind it (modes 1 and 9). */
 export function blendIsAdditive(blendMode: number): boolean {
   return blendMode === BLEND_ADD_SRC_ALPHA || blendMode === BLEND_ADDITIVE
+}
+
+/** One particle blend rank's COLOR blend (three.js equation and the two color factors). */
+export interface ParticleBlendEntry {
+  equation: THREE.BlendingEquation
+  src: THREE.BlendingDstFactor
+  dst: THREE.BlendingDstFactor
+}
+
+/**
+ * particleBlendTable: the game's per-rank COLOR blend state (CONFIRMED, infinite-library
+ * sweep-blend.md, `efgeAlphaBlendModes`, exe 0x140bb7db0), carried over to three.js factors.
+ * The viewer's canvas ALPHA channel is a separate concern (blendSrcAlpha/blendDstAlpha, always
+ * Zero/One below) and is not part of this table: the game writes alpha = saturate(a x lerp(1,
+ * premultiplied_alpha_scale, ecEnablePreMultipliedAlpha)) per particle pixel program and never
+ * multiplies color by alpha itself, so only rank 5 (pre_multiplied_alpha) changes what alpha a
+ * program writes; every other rank's alpha math is identical. Keeping the viewer's alpha factors
+ * fixed at Zero/One (rather than switching them per rank to the game's own alpha blend) keeps the
+ * render target's own alpha channel untouched regardless of which particle drew last; the viewer
+ * composites to an opaque canvas and never reads that alpha back. Rank 0 (opaque) is not a row
+ * here: `particleBlendState` below draws it with blending off instead (so the table's fallback to
+ * rank 3's factors, used for any rank not listed, never actually applies to rank 0).
+ */
+export const particleBlendTable: Record<number, ParticleBlendEntry> = {
+  // 1 additive: color One / One, Add.
+  1: { equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneFactor },
+  // 2 multiply: color DestColor / Zero.
+  2: { equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.ZeroFactor },
+  // 3 alpha_blend: color SrcAlpha / InvSrcAlpha.
+  3: { equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneMinusSrcAlphaFactor },
+  // 4 double_multiply: color DestColor / SrcColor.
+  4: { equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.SrcColorFactor },
+  // 5 pre_multiplied_alpha: color One / InvSrcAlpha.
+  5: { equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor },
+  // 6 maximum: color One / One with the Max equation.
+  6: { equation: THREE.MaxEquation, src: THREE.OneFactor, dst: THREE.OneFactor },
+  // 7 multiply_add: color One / InvSrcAlpha.
+  7: { equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor },
+  // 8 add_src_times_dstalpha: color DestAlpha / One.
+  8: { equation: THREE.AddEquation, src: THREE.DstAlphaFactor, dst: THREE.OneFactor },
+  // 9 add_src_times_srcalpha: color SrcAlpha / One.
+  9: { equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneFactor },
+  // 10 inv_alpha_blend: color InvSrcAlpha / SrcAlpha.
+  10: { equation: THREE.AddEquation, src: THREE.OneMinusSrcAlphaFactor, dst: THREE.SrcAlphaFactor },
+}
+
+/**
+ * particleBlendOf: the three.js COLOR blend for a particle's game blend-mode rank, falling back to
+ * the alpha_blend row (rank 3's factors) for rank 0 (opaque, never disabled here; see
+ * particleBlendTable) and for any rank the table does not carry.
+ */
+export function particleBlendOf(blendMode: number): ParticleBlendEntry {
+  return particleBlendTable[blendMode] ?? particleBlendTable[3]
+}
+
+/**
+ * particleBlendState: the three.js transparency/depth/blend-function state for a blend rank.
+ * Rank 0 (opaque) draws with blending off, depth written, in the ordinary (non-transparent) pass,
+ * exactly like any other opaque scene mesh — census-confirmed on 81 particle looks and 30
+ * generators (25 of them beams). Every other rank keeps the prior state: blended, depth-tested but
+ * not depth-written, drawn in the transparent pass (its own color factors come from
+ * `particleBlendOf`; the canvas alpha channel stays fixed at Zero/One regardless, see
+ * `particleBlendTable`'s header).
+ */
+export function particleBlendState(blendMode: number): { transparent: boolean; depthWrite: boolean; blending: THREE.Blending } {
+  const opaque = blendMode === 0
+  return { transparent: !opaque, depthWrite: opaque, blending: opaque ? THREE.NoBlending : THREE.CustomBlending }
 }
 /** The two particle shaders the view draws. */
 export const SHADER_SPRITE = '9b1c511e'
@@ -238,7 +306,8 @@ export function spriteQuad(): THREE.BufferGeometry {
 
 /**
  * uFacing: 0 the instance's own frame (perpendicular sprite, mesh), 1 facing the view, 2 parallel
- * to the instance's direction (its frame's Z) and turned about it toward the camera.
+ * to the instance's direction (its frame's Z) and turned about it toward the camera. 7 and 8 a mesh
+ * on the camera's axes (billboard styles 0 and 1, `facingMeshPoint`).
  */
 const VERTEX = /* glsl */ `
 attribute vec4 aColor;
@@ -253,19 +322,36 @@ uniform float uFacing;
 uniform vec2 uSpriteShift;
 // uNearFar: the system's near fade (x cutoff, y range) and far fade (z cutoff, w range), world
 // units; a range of 0 leaves that fade off (nearFadeOf). The particle vertex programs fade each
-// vertex by its view depth d (e49f1516 vertex 422b6e85 lines 1435-1458, cbParticleCachedConstants
+// vertex by the view depth d of its particle's shifted center (e49f1516 vertex 422b6e85 lines 1435-1458, cbParticleCachedConstants
 // nearFadeCutoff +36, nearFadeRange +32, farFadeCutoff +28, farFadeRange +24):
 // near = sat((d - cutoff) / range), skipped when cbParticleRenderConstants.disableNearFade is set;
 // far = sat((cutoff - d) / range). The listing scales d by fadeDepthMultiplier,
 // effectSizeScaleInverse and pvFovScale (near) or lodScale (far), engine values the tags do not
-// carry; they are taken as 1 here (INFERRED).
+// carry. HaloInfinite.exe 0x14057ee40 fills them (CONFIRMED): effectSizeScaleInverse = 1 / the
+// effect instance's scale (+0x34, m_effectSizeScale, default 1 at 0x140144e74), fadeDepthMultiplier = 1 / max(view
+// +0x17a20, 0.0001), where view +0x17a20 = 1 / max(0.001, verticalAngle / 0.86) (0x1405571e0):
+// uFadeDepth (nearFadeDepth3d). pvFovScale 1 unzoomed; taken as 1 here. effectSizeScaleInverse is
+// folded into uNearFar.xy (nearFarOf): sat((d x k / s - c) / r) = sat((d x k - c s) / (r s)), s
+// the effect scale (effectScaleOf; Spike ab351e9c 0.5), so no uniform or program variant is added.
 uniform vec4 uNearFar;
+// uFadeDepth: fadeDepthMultiplier, the drawing camera's vertical angle (radians) / 0.86, one shared
+// uniform set at each render of the scene (nearFadeDepth3d.PARTICLE_FADE_DEPTH). Near fade only.
+uniform float uFadeDepth;
 // uCameraOffset: the system's camera offset times its size scale (cameraOffsetOf). The particle vertex
 // programs move each particle's world center P to P - normalize(cameraPos - P) * cameraOffset *
 // sizeScale before the billboard or mesh is built around it (cbParticleCachedConstants.cameraOffset
 // +20, cbParticleRenderConstants.sizeScale +104; sprite e49f1516/9b1c511e vertex 8b9fc04d lines
 // 875-899, mesh 96db07b6 vertex 8807794a lines 971-996): a negative offset moves it toward the camera.
 uniform float uCameraOffset;
+// uEdgeFade (edgeFadeOf): the edge-on fade of sprite vertex program 8b9fc04d L1461-L1484 (infinite-
+// library camera-distance-curve.md, 2026-12-16, CONFIRMED): x on (emitter appearance bit 5, "fade
+// when viewed edge-on"), y edgeFadeCutoff (radians), z invEdgeFadeRange = 1 / max(range, 1e-4)
+// (radians), w 1 for billboard style 0 (screen), whose quad normal is the camera's back axis.
+// fade = saturate((pi/2 - cutoff - acos(|dot(normalize(P' - eye), N)|)) x invRange), P' the particle
+// center after the camera offset, N the quad's normal for its billboard style (vNormalW: the
+// particle's in-plane rotation leaves it unchanged). It multiplies the alpha only, with the near and
+// far fades (vNearFar), per vertex as the game's COLOR0.w.
+uniform vec4 uEdgeFade;
 varying float vNearFar;
 varying vec2 vUv;
 varying vec4 vColor;
@@ -298,7 +384,29 @@ void main() {
   vec2 q = position.xy + uSpriteShift;
   vec2 p = vec2(q.x * aBill.x, q.y * aBill.y);
   vec2 r = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
-  if (uFacing > 5.5) {
+  if (uFacing > 6.5) {
+    // A mesh particle of billboard style 0 (uFacing 7, the camera's right and up) or 1 (uFacing 8,
+    // right and up about the view ray): the vertex program places a mesh vertex on the same basis as
+    // a quad's corner, Halo x on R, y on U and z on R x U, back at the camera (8b9fc04d: the style 0
+    // case reads pvCameraRight and pvCameraUp, the mesh vertex is x R + y U + z N; facingMeshPoint
+    // is this math). The instance matrix carries only the mesh's scale (Pools.write 'meshFacing').
+    vec3 at = center + camShift;
+    vec3 back = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+    vec3 side = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    if (uFacing > 7.5) {
+      back = normalize(cameraPosition - at);
+      side = normalize(cross(abs(back.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), back));
+    }
+    vec3 up = cross(back, side);
+    vec3 k = vec3(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
+    // The mesh file's axes (x, y, z) are Halo's (x, z, -y).
+    vec3 v = position * k;
+    vec3 n = normal / max(k, vec3(1e-6));
+    vec3 w = at + side * (c * v.x + s * v.z) + up * (s * v.x - c * v.z) + back * v.y;
+    vNormalW = normalize(side * (c * n.x + s * n.z) + up * (s * n.x - c * n.z) + back * n.y);
+    vViewW = cameraPosition - w;
+    gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+  } else if (uFacing > 5.5) {
     // Billboard style 4 "vertical" (uFacing 6, BILLBOARD_VERTICAL): up is world up, the side
     // horizontal and facing the camera (Halo A = normalize(cross((0, 0, 1), cam - at)), B = (0, 0, 1);
     // the axis change to three's is a rotation, so the cross product keeps its form).
@@ -331,13 +439,18 @@ void main() {
     vViewW = cameraPosition - w;
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
   } else if (uFacing > 1.5) {
+    // Billboard style 2 "parallel to direction" (uFacing 2), parallelQuadAxes: the side (the quad's
+    // x) is the particle's direction v, the up (its y) is normalize(cross(cameraPos - at, v)). Sprite
+    // vertex 8b9fc04d (e478aa64) case billboardType == 2, lines 989-1011: Right = normalize(v),
+    // Up = normalize(cross(v, at - cameraPos)); Right is the basis slot the vertex x scales
+    // (lines 1339-1347), the slot style 10 fills with emitterToWorldMatrix register 1.
     vec3 at = center + camShift;
-    vec3 d = normalize(mat3(m) * vec3(0.0, 0.0, 1.0));
-    vec3 side = cross(d, cameraPosition - at);
-    float l = length(side);
-    side = l > 1e-6 ? side / l : normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-    vec3 w = at + side * r.x + d * r.y;
-    vNormalW = normalize(cross(side, d));
+    vec3 v = normalize(mat3(m) * vec3(0.0, 0.0, 1.0));
+    vec3 up = cross(cameraPosition - at, v);
+    float l = length(up);
+    up = l > 1e-6 ? up / l : normalize(cross(abs(v.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), v));
+    vec3 w = at + v * r.x + up * r.y;
+    vNormalW = normalize(cross(v, up));
     vViewW = cameraPosition - w;
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
   } else if (uFacing > 0.5) {
@@ -363,11 +476,23 @@ void main() {
   // viewport-size uniform needed (the Library's effects.js reads gl_FragCoord.xy / the drawing
   // buffer size instead; both compute the same normalized screen position).
   vClipPos = gl_Position;
-  // gl_Position.w is the vertex's view depth under the perspective camera (uNearFar).
-  float depth = gl_Position.w;
+  // The fades' depth is the view depth of the particle's shifted center P' = center + camShift, the
+  // same for every vertex of the particle: e49f1516 vertex 422b6e85 lines 1423-1434,
+  // depth = |dot(pvCameraBack, eye - P')| (infinite-library effect-placement-flags.md 7b). Not the
+  // vertex's own depth (gl_Position.w): a mesh or a quad that does not face the camera reaches
+  // toward it by its size, which faded a grown smoke cloud early.
+  float depth = abs((viewMatrix * vec4(center + camShift, 1.0)).z);
   vNearFar = 1.0;
-  if (uNearFar.y > 0.0) vNearFar *= clamp((depth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
+  if (uNearFar.y > 0.0) vNearFar *= clamp((depth * uFadeDepth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
   if (uNearFar.w > 0.0) vNearFar *= clamp((uNearFar.z - depth) / uNearFar.w, 0.0, 1.0);
+  if (uEdgeFade.x > 0.5) {
+    vec3 eyeToP = center + camShift - cameraPosition;
+    vec3 edgeN = uEdgeFade.w > 0.5 ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : vNormalW;
+    if (dot(eyeToP, eyeToP) > 1e-12 && dot(edgeN, edgeN) > 1e-12) {
+      float edgeA = acos(clamp(abs(dot(normalize(eyeToP), normalize(edgeN))), 0.0, 1.0));
+      vNearFar *= clamp((1.5707963 - uEdgeFade.y - edgeA) * uEdgeFade.z, 0.0, 1.0);
+    }
+  }
 }`
 
 const FRAGMENT = /* glsl */ `
@@ -403,11 +528,6 @@ uniform vec2 uHasTex;
 // base's alpha is its channel. The library writes mono formats as R=G=B=value, A=255, so the value
 // is read from base4.r here; a base with a real alpha channel keeps base4.a.
 uniform float uBaseMono;
-// uEdgeFade: emitter.appearance bit 5, "fade when viewed edge-on" (set per pool, not per particle,
-// from EmitterInfo.FadeEdgeOn / APPEARANCE_EDGE_FADE): fades the billboard's alpha toward 0 as the
-// view angle approaches edge-on, the same vNormalW/vViewW dot product MESH_FRESNEL already reads
-// for a mesh's own fresnel, but unconditional (every program draws a billboard, not just mesh).
-uniform float uEdgeFade;
 // RECIPES traced by the Library's pixel program tracer (docs/SOLVED.md "Pixel program tracer";
 // effects.js at infinite-library 0facd51), all refuting what this shader drew before:
 // - the palette index is the base's red, inverted only (listing d1b154e1 line 818); the black and
@@ -425,12 +545,24 @@ uniform float uSingleChannel;
 // The exposure override's factor on the final color (particleExposureShare, set per draw by the
 // material's onBeforeRender): 1 for a particle the scene exposes as every other light.
 uniform float uExposure;
+// uAlphaScale: a_out = saturate(a x lerp(1, premultiplied_alpha_scale, ecEnablePreMultipliedAlpha))
+// (CONFIRMED, pixel program tail, see the header's rank-5 note): 1 for every rank but 5
+// (pre_multiplied_alpha), where it is the particle look's own premultiplied_alpha_scale (set per
+// draw from the game-exported constant, not a new program).
+uniform float uAlphaScale;
 // PLASMA_SHADER (7094f70e, told apart by its plasmaNoiseTextureB): the palette index is
 // |noiseA.r - noiseB.r| (listing 84848ca3 lines 862, 879); noise B reuses noise A's transform.
 #ifdef PLASMA_SHADER
 uniform sampler2D uPlasmaNoiseB;
 uniform float uPlasmaNoiseBLayers;
 uniform float uPlasmaNoiseBFrames;
+// The noises crawl and start apart (172bcccb %176-%213): noiseA is read at uv x transform + slideA x
+// game time + the particle's randoms xy, noiseB with slideB and zw, the randoms only under
+// plasmaDistortRandomOffset (vertex 8baa852e %1400). uPlasmaSlide: A in xy, B in zw. uPlasmaMode:
+// x plasmaDepthFadeAsPaletteV, y plasmaDistortRandomOffset. uPlasmaTime: PARTICLE_GAME_TIME.
+uniform vec4 uPlasmaSlide;
+uniform vec2 uPlasmaMode;
+uniform float uPlasmaTime;
 // The plasma threshold (7094f70e 172bcccb L760-800, L860-885; infinite-library
 // oddball-effect-chain.md 13.1): value = sat((1 - fade x COLOR0.a x alphaMap) x plasmaValueMultiplier
 // + |noiseA - noiseB|), the palette read at U = value. fade = sat((sceneDepth - particleDepth) /
@@ -438,11 +570,15 @@ uniform float uPlasmaNoiseBFrames;
 // the material's depth fade is off. uPlasmaFade: x DepthFadeRange, y DepthFadeInvert, z
 // DepthFadeExponent, w plasmaValueMultiplier. The scene depth is the snapshot water3d takes after the
 // opaque pass (uWaterDepth, uWaterSnap, uWaterCam: near, far, ortho); without one this render, fade
-// is 1 (no surface known behind: the crackle as drawn away from geometry).
+// is that of a surface far behind (plasmaDepthFade). Under plasmaDepthFadeAsPaletteV (%252, %256: all 61
+// 7094f70e particles) there is no threshold: the palette is read at
+// U = |noiseA - noiseB| and V = fade, so the arc's place in the palette is its height off the surface.
 #endif
-// COLOR_DEPTH_FADE (c8fefad4, the flame flipbook: 98683624 pixel L459-L512): the color is multiplied
-// by the same fade (%171 into %477-%483, with ecInscatterScale 0, INFERRED for a game view); the
-// Oddball's first-person flames 029c944c fade over 1.0 wu, the third-person b6946b1f over 0.125.
+// COLOR_DEPTH_FADE (c8fefad4, the flame flipbook: 98683624 pixel L459-L512; e478aa64, the sprite
+// program: 1e0b2286 L684-735, L913-926; colorDepthFades): the same fade multiplies the color, the
+// alpha or a mix of the two by the draw's ecInscatterScale (uPlasmaFade.w, depthFadeInscatterOf):
+// the additive ranks 1 and 9 fade their color, every other rank its alpha. The Oddball's
+// first-person flames 029c944c fade over 1.0 wu, the third-person b6946b1f over 0.125.
 #if defined(PLASMA_SHADER) || defined(COLOR_DEPTH_FADE)
 uniform vec4 uPlasmaFade;
 #endif
@@ -469,7 +605,8 @@ float particleWindowDepth() {
 #endif
 }
 float plasmaDepthFade() {
-  if (uWaterSnap < 0.5) return 1.0;
+  // No scene copy this render: nothing known behind, which is a surface out of range (t = 1).
+  if (uWaterSnap < 0.5) return uPlasmaFade.y > 0.5 ? 0.0 : 1.0;
   float scene = plasmaViewDepth(texelFetch(uWaterDepth, ivec2(gl_FragCoord.xy), 0).r);
   float t = (scene - plasmaViewDepth(particleWindowDepth())) / max(uPlasmaFade.x, 1e-6);
   if (uPlasmaFade.y > 0.5) t = 1.0 - t;
@@ -614,6 +751,7 @@ uniform sampler2D uHeat;
 uniform sampler2D uHeatPalette;
 uniform vec4 uHeatXf;
 uniform vec4 uHeatParams;
+uniform vec4 uHeatBW; // x HEAT_BLACK_WHITE_POINT, y heatTextureBlackPoint, z WhitePoint, w MidPoint
 uniform float uHeatLayers;
 uniform float uHeatFrames;
 #endif
@@ -733,7 +871,9 @@ void main() {
   // The palette index: the base's red, inverted only (RECIPES).
   float paletteIndex = uFlags.x > 0.5 ? 1.0 - base4.r : base4.r;
 #ifdef PLASMA_SHADER
-  vec4 noiseB4 = layerAt(uPlasmaNoiseB, uPlasmaNoiseBLayers, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uPlasmaNoiseBFrames));
+  vec4 plasmaShift = uPlasmaSlide * uPlasmaTime + (uPlasmaMode.y > 0.5 ? vRand : vec4(0.0));
+  base4 = layerAt(uBase, uLayers.x, baseUV * uBaseXf.xy + uBaseXf.zw + plasmaShift.xy, floor(fract(frame) * uFrames.x));
+  vec4 noiseB4 = layerAt(uPlasmaNoiseB, uPlasmaNoiseBLayers, baseUV * uBaseXf.xy + uBaseXf.zw + plasmaShift.zw, floor(fract(frame) * uPlasmaNoiseBFrames));
   float plasmaDiff = abs(base4.r - noiseB4.r);
 #endif
   float alpha;
@@ -772,7 +912,11 @@ void main() {
 #else
   float plasmaFade = 0.0;
 #endif
-  paletteIndex = clamp((1.0 - plasmaFade * vColor.a * alpha) * uPlasmaFade.w + plasmaDiff, 0.0, 1.0);
+  bool plasmaFadeV = uPlasmaMode.x > 0.5;
+  paletteIndex = plasmaFadeV ? plasmaDiff : clamp((1.0 - plasmaFade * vColor.a * alpha) * uPlasmaFade.w + plasmaDiff, 0.0, 1.0);
+  float paletteV = plasmaFadeV ? plasmaFade : vParams.x;
+#else
+  float paletteV = vParams.x;
 #endif
 #ifdef HEAT_SHADER
   // The heat map is read on ONE layer of its sheet, floor(fract(frame) * heatMap_texture_frameCount),
@@ -782,13 +926,17 @@ void main() {
   float heatRaw = layerAt(uHeat, uHeatLayers, fract(baseUV) * uHeatXf.xy + uHeatXf.zw, floor(fract(frame) * uHeatFrames)).r;
   float heatPow = pow(max(heatRaw, 0.0), max(uHeatParams.x, 1e-4));
   vec3 heatColor = texture2D(uHeatPalette, vec2(heatPow, vParams.x)).rgb * heatPow;
+  // HEAT_BLACK_WHITE_POINT: the heat color scaled by its luminance's black/white/mid remap, before
+  // the heatIntensity scale and the alpha term (881b405d pixel bf4bc711 lines 1061-1105).
+  float heatLuma = dot(heatColor, vec3(0.2125, 0.7154, 0.0721));
+  if (uHeatBW.x > 0.5 && heatLuma > 0.0) heatColor *= blackWhite(heatLuma, uHeatBW) / heatLuma;
   if (uHeatParams.z > 0.5) alpha += uHeatParams.y * dot(heatColor, vec3(0.2126, 0.7152, 0.0722));
 #endif
   vec3 color;
   if (uHasTex.y > 0.5) {
     // The palette on its own layer, its luminance remapped by the black and white points, then
     // desaturated, all before the vertex color (RECIPES).
-    vec3 pal = paletteAt(uPalette, max(1.0, uPaletteDepth), vec2(paletteIndex, vParams.x), floor(fract(frame) * uPaletteFrames)).rgb;
+    vec3 pal = paletteAt(uPalette, max(1.0, uPaletteDepth), vec2(paletteIndex, paletteV), floor(fract(frame) * uPaletteFrames)).rgb;
     float palLuma = dot(pal, vec3(0.2126, 0.7152, 0.0722));
     vec3 bwp = pal * (palLuma > 0.0 ? blackWhite(palLuma, uBaseBW) / palLuma : 1.0);
     color = mix(bwp, vec3(dot(bwp, vec3(0.2126, 0.7152, 0.0722))), clamp(uDesaturation, 0.0, 1.0)) * vColor.rgb;
@@ -799,13 +947,16 @@ void main() {
   color += heatColor * uHeatParams.y;
 #endif
 #ifdef COLOR_DEPTH_FADE
-  color *= plasmaDepthFade();
+  // The listings' lerp pair (depthFadeInscatterOf, uPlasmaFade.w = ecInscatterScale k):
+  // rgb x lerp(1, fade, 1 - k), a x lerp(1, fade, k).
+  float depthFade = plasmaDepthFade();
+  color *= mix(1.0, depthFade, 1.0 - uPlasmaFade.w);
 #endif
   float o = alpha * vColor.a;
+#ifdef COLOR_DEPTH_FADE
+  o *= mix(1.0, depthFade, uPlasmaFade.w);
+#endif
   bool bwDone = false;
-  if (uEdgeFade > 0.5) {
-    o *= clamp(abs(dot(normalize(vViewW), normalize(vNormalW))), 0.0, 1.0);
-  }
 #ifdef LIT_SHADER
   vec3 N = normalize(vNormalW);
   vec3 V = normalize(vViewW);
@@ -944,6 +1095,7 @@ void main() {
   // fresnel (9c8f6a88 189b6342 L1146-1163) never pushes the alpha past 1. A float render target
   // would not clamp it.
   o = min(o, 1.0);
+  o = min(o * uAlphaScale, 1.0);
   if (o <= 0.0) discard;
   gl_FragColor = vec4(color * uExposure, o);
 }`
@@ -965,7 +1117,7 @@ export interface Pool {
   rand: THREE.InstancedBufferAttribute
   /** x the particle's raw (pre-remap) alpha, y/z its alphaBlackPoint/alphaWhitePoint (4bddb93). */
   alphaBW: THREE.InstancedBufferAttribute
-  mode: 'perpendicular' | 'facing' | 'parallel' | 'mesh' | 'meshLocal' | 'local' | 'localVertical' | 'vertical'
+  mode: 'perpendicular' | 'facing' | 'parallel' | 'mesh' | 'meshLocal' | 'meshFacing' | 'local' | 'localVertical' | 'vertical'
   /** A 'meshLocal' pool on the CONFIRMED style-10 mesh basis (STYLE_TEN_YZ) whatever its owner's rule (`styleTenMeshOf`). */
   styleTenMesh: boolean
   n: number
@@ -985,6 +1137,16 @@ const num = (c: Record<string, number[]>, name: string, i = 0, d = 0) => c[name]
 const vec4Of = (c: Record<string, number[]>, name: string) => new THREE.Vector4(num(c, name, 0, 1), num(c, name, 1, 1), num(c, name, 2, 0), num(c, name, 3, 0))
 
 /** The program families the view draws (the Library's `ParticleProgram`, `particle_look.go`). */
+// LIT_LIGHT_MULTIPLY_ONLY: lit shaders with a normal map whose forward pixel program applies the
+// light as ONE multiply on the albedo, with nothing added that the albedo does not scale. ece67da0
+// (the Frag and Spike blast smoke and streaks, prt3 9abe1a85), forward pixel 4a37d315 lines
+// 1190-1215: rgb = base x COLOR0 (tint x intensity) x (1 - overrideMetallic) x the particle's
+// lighting sample (sampleLevel at line 1202), + heatIntensity x heatColor; then the inscatter
+// (COLOR1) and exposure. No specular and no probe term outside the albedo multiply, so 3bdf674a's
+// added sun specular and probe specular (uLitFlags.z) and (1 - F) ambient (w) stay off: with them,
+// overrideRoughness 1 added the whole probe radiance unscaled by the tint, drawing a dark tint white.
+const LIT_LIGHT_MULTIPLY_ONLY: ReadonlySet<string> = new Set(['ece67da0'])
+
 export type ParticleProgram = 'sprite' | 'flow' | 'mesh' | 'heat' | 'selfpalette' | 'tint' | 'lit' | 'radial'
 const DRAWN_PROGRAMS: ReadonlySet<string> = new Set(['sprite', 'flow', 'mesh', 'heat', 'selfpalette', 'tint', 'lit', 'radial'])
 /** The program of the three shaders himap lays out, for its entries (which name none). */
@@ -1004,11 +1166,36 @@ export function programOf(s: IdleSystem): ParticleProgram | null {
   return p && DRAWN_PROGRAMS.has(p) ? (p as ParticleProgram) : null
 }
 
+/** isMeshMode: the pool draws a particle model's mesh, not a quad. */
+export function isMeshMode(mode: Pool['mode']): boolean {
+  return mode === 'mesh' || mode === 'meshLocal' || mode === 'meshFacing'
+}
+
+/**
+ * facingMeshPoint is VERTEX's uFacing 7 (its math, for tests): the offset from the particle's center
+ * of mesh vertex `v` (the mesh file's axes, scaled), rolled by `angle`, on the camera's `right` and
+ * `up`. The mesh file's (x, y, z) are Halo's (x, z, -y): Halo x on right, y on up, z back at the camera.
+ */
+export function facingMeshPoint(v: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, angle: number): THREE.Vector3 {
+  const c = Math.cos(angle), s = Math.sin(angle)
+  const back = new THREE.Vector3().crossVectors(right, up)
+  return new THREE.Vector3()
+    .addScaledVector(right, c * v.x + s * v.z)
+    .addScaledVector(up, s * v.x - c * v.z)
+    .addScaledVector(back, v.y)
+}
+
 /** The pool's mode for system `s`, null when the view does not draw it (a program or billboard it lacks). */
 export function modeOf(s: IdleSystem): Pool['mode'] | null {
   if (!programOf(s)) return null
   // A mesh of billboard style 10 lies on the style-10 quad's basis (Pools.write 'meshLocal').
-  if (s.render.model) return s.emitter.billboard === BILLBOARD_LOCAL ? 'meshLocal' : 'mesh'
+  if (s.render.model) {
+    if (s.emitter.billboard === BILLBOARD_LOCAL) return 'meshLocal'
+    // Styles 0 and 1 stand a mesh on the camera's axes, as a quad (the shield break's pop, a5580db0,
+    // a sphere whose texture is a band around its middle: a full ring from every side). The exe copies
+    // the emitter's style to the program as it is (0x140830074).
+    return s.emitter.billboard === BILLBOARD_SCREEN || s.emitter.billboard === BILLBOARD_CAMERA ? 'meshFacing' : 'mesh'
+  }
   // A mesh-program sprite (no mesh, billboard style 6 or 10) lies on its style's quad basis: the mesh
   // program's vertex places a quad corner on the basis its style picks, as it does a mesh's vertex
   // (style 10: `localFacingOf`, the emitter's Y/Z plane).
@@ -1108,7 +1295,7 @@ export const SPRITE_RECT_SQUARE: readonly [number, number, number, number] = [-1
  */
 export function spriteRectOf(s: IdleSystem, mode: Pool['mode']): [number, number, number, number] {
   const r = uploadedSpriteRect(s)
-  if (!r || mode === 'mesh' || mode === 'meshLocal' || !(r[2] > 0) || !(r[3] > 0)) return [1, 1, 0, 0]
+  if (!r || isMeshMode(mode) || !(r[2] > 0) || !(r[3] > 0)) return [1, 1, 0, 0]
   const hx = r[2] / 2
   const hy = r[3] / 2
   return [hx, hy, (r[0] + hx) / hx, (r[1] + hy) / hy]
@@ -1142,6 +1329,26 @@ export function uploadedSpriteRect(s: IdleSystem): [number, number, number, numb
 }
 
 /**
+ * parallelQuadAxes: a billboard style 2 ("parallel to direction") quad's side (the quad's x) and up
+ * (its y), world axes, for the particle's direction `v` and the vector from the particle to the
+ * camera `toCamera`; the VERTEX shader's uFacing 2 branch computes the same. Sprite vertex program
+ * 8b9fc04d (shdv e478aa64), case billboardType == 2 (lines 989-1011), CONFIRMED: Right =
+ * normalize(v), Up = normalize(cross(v, at - cameraPos)), and Right is the basis slot the vertex x
+ * scales (lines 1339-1347; style 10 fills the same slot with emitterToWorldMatrix register 1, the
+ * side). v is the record's +16 vector through emitterRenderMatrix: the particle's direction
+ * (`LiveParticle.dir`, its velocity when it moves). The degenerate case (camera on the direction
+ * line) has no answer in the program; it takes any up across v.
+ */
+export function parallelQuadAxes(v: THREE.Vector3, toCamera: THREE.Vector3, side = new THREE.Vector3(), up = new THREE.Vector3()): { side: THREE.Vector3; up: THREE.Vector3 } {
+  side.copy(v).normalize()
+  up.crossVectors(toCamera, side)
+  const l = up.length()
+  if (l > 1e-6) up.divideScalar(l)
+  else up.crossVectors(Math.abs(side.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0), side).normalize()
+  return { side, up }
+}
+
+/**
  * quadCenterOffsetOf is the prt3 center offset (`IdleRender.centerOffset`, +0x18) a pool shifts its
  * particles by: none for a sprite quad, which the vertex template builds only from
  * spriteOffsetAndScale (the prt3's offset has no effect on it, infinite-library
@@ -1149,7 +1356,7 @@ export function uploadedSpriteRect(s: IdleSystem): [number, number, number, numb
  * particle's programs are not that template and keep it.
  */
 export function quadCenterOffsetOf(s: IdleSystem, mode: Pool['mode']): [number, number] | null {
-  if (mode !== 'mesh' && mode !== 'meshLocal') return null
+  if (!isMeshMode(mode)) return null
   const co = s.render.centerOffset
   return co && (co[0] || co[1]) ? [co[0], co[1]] : null
 }
@@ -1194,7 +1401,19 @@ export const SYSTEM_DISABLE_NEAR_FADE = 1 << 21
 export function nearFarOf(s: IdleSystem): THREE.Vector4 {
   const near = s.nearFade && !(s.flags & SYSTEM_DISABLE_NEAR_FADE) ? s.nearFade : [0, 0]
   const far = s.farFade ?? [0, 0]
-  return new THREE.Vector4(near[0], near[1], far[0], far[1])
+  // The near-fade depth is divided by the effect scale (effectSizeScaleInverse, CONFIRMED 0x14057f1aa,
+  // Library effect-placement-flags.md 7b/7c): the same fade with its cutoff and range times the scale.
+  const k = effectScaleOf(s)
+  return new THREE.Vector4(near[0] * k, near[1] * k, far[0], far[1])
+}
+
+/**
+ * effectScaleOf is system `s`'s effect instance scale (effect +0x34: the effe root's global size scale
+ * x the creation scale, IdleSystem.effectScale); 1 when absent, zero, negative or not finite.
+ */
+export function effectScaleOf(s: Pick<IdleSystem, 'effectScale'>): number {
+  const k = s.effectScale
+  return typeof k === 'number' && Number.isFinite(k) && k > 0 ? k : 1
 }
 
 /**
@@ -1212,7 +1431,10 @@ export function nearFarOf(s: IdleSystem): THREE.Vector4 {
  */
 export function cameraOffsetOf(s: IdleSystem): number {
   const o = s.cameraOffset
-  return typeof o === 'number' && Number.isFinite(o) ? o * (s.sizeScale || 1) : 0
+  // cbParticleRenderConstants.sizeScale = effect +0x34 x system +0x3c (CONFIRMED 0x14057f196, Library
+  // effect-placement-flags.md 7b line "sizeScale"; libtool nearfade's rule), so the effect scale
+  // enters the shift too.
+  return typeof o === 'number' && Number.isFinite(o) ? o * (s.sizeScale || 1) * effectScaleOf(s) : 0
 }
 
 /** particleSwitch: a live A/B switch on window (`window.<name> = false` turns it off); on by default. */
@@ -1264,6 +1486,37 @@ export function cameraOffsetShift(center: THREE.Vector3, camera: THREE.Vector3, 
   return out.normalize().multiplyScalar(-offset)
 }
 
+/**
+ * edgeFadeOf is system `s`'s uEdgeFade (VERTEX): x 1 when its emitter sets appearance bit 5 ("fade
+ * when viewed edge-on"), y edgeFadeCutoff and z invEdgeFadeRange in radians from the emitter's
+ * "angle fade cutoff" (+0xe0) and "angle fade range" (+0xdc), stored in degrees:
+ * invEdgeFadeRange = 1 / max(range x pi/180, 1e-4), edgeFadeCutoff = cutoff x pi/180 (fill
+ * 0x1408300b8..0x1408300f4; infinite-library camera-distance-curve.md, 2026-12-16, CONFIRMED); w 1
+ * for a billboard style 0 sprite, whose quad normal is the camera's back axis. Absent angles are 0
+ * (range 0, cutoff 0: no fade but within about 0.006 degrees of exactly edge-on).
+ */
+export function edgeFadeOf(s: IdleSystem): THREE.Vector4 {
+  const em = s.emitter
+  if (!(em.appearance & APPEARANCE_EDGE_FADE)) return new THREE.Vector4(0, 0, 0, 0)
+  const deg = Math.PI / 180
+  const range = Number.isFinite(em.angleFadeRange) ? em.angleFadeRange! * deg : 0
+  const cutoff = Number.isFinite(em.angleFadeCutoff) ? em.angleFadeCutoff! * deg : 0
+  return new THREE.Vector4(1, cutoff, 1 / Math.max(range, 1e-4), em.billboard === BILLBOARD_SCREEN && !s.render.model ? 1 : 0)
+}
+
+/**
+ * edgeFadeAt is VERTEX's edge-on fade (its math, for tests): the factor on the alpha for a particle
+ * whose center after the camera offset is `center`, seen from `eye`, its quad normal `normal`, under
+ * uEdgeFade `u` (edgeFadeOf).
+ */
+export function edgeFadeAt(center: THREE.Vector3, eye: THREE.Vector3, normal: THREE.Vector3, u: THREE.Vector4): number {
+  if (u.x <= 0.5) return 1
+  const d = new THREE.Vector3().subVectors(center, eye)
+  if (d.lengthSq() <= 1e-12 || normal.lengthSq() <= 1e-12) return 1
+  const a = Math.acos(Math.min(1, Math.abs(d.normalize().dot(normal.clone().normalize()))))
+  return Math.min(1, Math.max(0, (Math.PI / 2 - u.y - a) * u.z))
+}
+
 /** materialOf builds the shader material of system `s` (null while a texture is missing from it). */
 export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']): THREE.ShaderMaterial | null {
   const r = s.render
@@ -1311,7 +1564,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   const alphaName = flow ? 'baseTexture' : 'alphaMap'
   const c = r.constants
   const uniforms: Record<string, THREE.IUniform> = {
-    uFacing: { value: mode === 'facing' ? 1 : mode === 'parallel' ? 2 : mode === 'local' ? 3 : mode === 'localVertical' ? 4 : mode === 'vertical' ? 6 : 0 },
+    uFacing: { value: mode === 'facing' ? 1 : mode === 'parallel' ? 2 : mode === 'local' ? 3 : mode === 'localVertical' ? 4 : mode === 'vertical' ? 6 : mode === 'meshFacing' ? (s.emitter.billboard === BILLBOARD_CAMERA ? 8 : 7) : 0 },
     uSpriteShift: { value: new THREE.Vector2(...spriteRectOf(s, mode).slice(2, 4)) },
     // The base and alpha maps with their mip chains (EffectFiles.texture `mips`, read by layerAt).
     uBase: { value: files.texture(base.file, base.srgb, true) },
@@ -1319,7 +1572,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uPalette: { value: files.texture(paletteTex.file, paletteTex.srgb) },
     uHasTex: { value: new THREE.Vector2(alpha ? 1 : 0, palette ? 1 : 0) },
     uBaseMono: { value: base.mono ? 1 : 0 },
-    uEdgeFade: { value: s.emitter.appearance & APPEARANCE_EDGE_FADE ? 1 : 0 },
+    uEdgeFade: { value: edgeFadeOf(s) },
     uLayers: { value: new THREE.Vector2(Math.max(1, base.layers), Math.max(1, alphaTex.layers)) },
     uFrames: { value: new THREE.Vector2(Math.max(1, num(c, 'baseTexture_texture_frameCount', 0, 1)), Math.max(1, num(c, `${alphaName}_texture_frameCount`, 0, 1))) },
     uBaseXf: { value: vec4Of(c, 'baseTexture_texture_transform') },
@@ -1333,8 +1586,10 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uPaletteDepth: { value: Math.max(1, paletteTex.layers) },
     uSingleChannel: { value: num(c, 'singleChannelColor') },
     uNearFar: nearFarUniform(s),
+    uFadeDepth: PARTICLE_FADE_DEPTH,
     uCameraOffset: cameraOffsetUniform(s),
     uExposure: { value: 1 },
+    uAlphaScale: { value: r.blendMode === 5 ? num(c, 'premultiplied_alpha_scale', 0, 1) : 1 },
   }
   if (selfPalette) uniforms.uSelfPaletteXf = { value: vec4Of(c, 'paletteTexture_texture_transform') }
   if (radial && base) {
@@ -1401,7 +1656,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   }
   const colorFade = !plasmaNoiseB && colorDepthFades(r.shader, c, r.appearance)
   if (colorFade) {
-    uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), 1) }
+    uniforms.uPlasmaFade = { value: new THREE.Vector4(depthFadeRangeOf(r.shader, c, s), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), depthFadeInscatterOf(r.blendMode)) }
     const snap = sharedWaterSnapshot().uniforms
     uniforms.uWaterDepth = snap.uWaterDepth
     uniforms.uWaterSnap = snap.uWaterSnap
@@ -1412,6 +1667,11 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uPlasmaNoiseBLayers = { value: Math.max(1, plasmaNoiseB.layers) }
     uniforms.uPlasmaNoiseBFrames = { value: Math.max(1, num(c, 'plasmaNoiseTextureB_texture_frameCount', 0, 1)) }
     uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), num(c, 'plasmaValueMultiplier', 0, 1)) }
+    uniforms.uPlasmaSlide = { value: new THREE.Vector4(num(c, 'plasmaNoiseASlideU'), num(c, 'plasmaNoiseASlideV'), num(c, 'plasmaNoiseBSlideU'), num(c, 'plasmaNoiseBSlideV')) }
+    // An export from before the two flags were read has neither: every particle of the shader sets
+    // the first (61 of 61 prt3 tags) and 57 set the second, so absent is on.
+    uniforms.uPlasmaMode = { value: new THREE.Vector2(num(c, 'plasmaDepthFadeAsPaletteV', 0, 1), num(c, 'plasmaDistortRandomOffset', 0, 1)) }
+    uniforms.uPlasmaTime = PARTICLE_GAME_TIME
     if (plasmaDepthFades(c, r.appearance)) {
       // The shared scene snapshot's uniform objects: every reader sees this render's copy.
       const snap = sharedWaterSnapshot().uniforms
@@ -1434,8 +1694,10 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     const normalMap = tex('normalMap')
     const n = normalMap ?? base
     uniforms.uLitMat = { value: new THREE.Vector4(num(c, 'overrideMetallic'), num(c, 'overrideRoughness', 0, 1), num(c, 'nonMetalIor', 0, 1.45), 0) }
-    // z and w on with a normal map: 3bdf674a's listing (the sun's specular, the (1 - F) ambient).
-    uniforms.uLitFlags = { value: new THREE.Vector4(normalMap ? 1 : 0, num(c, 'flipNormalMapY'), normalMap ? 1 : 0, normalMap ? 1 : 0) }
+    // z and w on with a normal map: 3bdf674a's listing (the sun's specular, the (1 - F) ambient),
+    // except on a shader whose forward listing has no added term (LIT_LIGHT_MULTIPLY_ONLY).
+    const addTerms = normalMap && !LIT_LIGHT_MULTIPLY_ONLY.has(r.shader) ? 1 : 0
+    uniforms.uLitFlags = { value: new THREE.Vector4(normalMap ? 1 : 0, num(c, 'flipNormalMapY'), addTerms, addTerms) }
     // Kept current by ParticlePools.end from the scene's sun and the effect's nearest probe.
     uniforms.uSunDir = { value: new THREE.Vector3(0, 1, 0) }
     uniforms.uSun = { value: new THREE.Vector3(1, 1, 1) }
@@ -1455,8 +1717,16 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uHeatLayers = { value: Math.max(1, heatMap.layers) }
     uniforms.uHeatFrames = { value: Math.max(1, num(c, 'heatMap_texture_frameCount', 0, 1)) }
     uniforms.uHeatParams = { value: new THREE.Vector4(num(c, 'heatFalloff', 0, 1) || 1, num(c, 'heatIntensity'), num(c, 'heatAffectsAlpha'), 0) }
+    uniforms.uHeatBW = {
+      value: new THREE.Vector4(
+        num(c, 'HEAT_BLACK_WHITE_POINT'),
+        num(c, 'heatTextureBlackPoint'),
+        num(c, 'heatTextureWhitePoint', 0, 1),
+        num(c, 'heatTextureMidPoint', 0, 0.5),
+      ),
+    }
   }
-  const additive = blendIsAdditive(r.blendMode)
+  const blendEntry = particleBlendOf(r.blendMode)
   // doubleSided: either the emitter's own appearance bit 6, or the particle look's (prt3,
   // render.appearance) OWN bit 0 of its OWN bitfield, OR'd together (infinite-library effects.js
   // materialOf: many single-walled mesh domes and sprite emitters set double-sided on the prt3
@@ -1485,34 +1755,43 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   if (plasmaNoiseB && plasmaDepthFades(c, r.appearance)) defines.PLASMA_DEPTH_FADE = ''
   if (colorFade) defines.COLOR_DEPTH_FADE = ''
   // The flow warp and frame blend: a sprite-core shader that carries flowStrength and its flow map
-  // (particle_look.go flowCores, schema 117: c8fefad4, 9c8f6a88). The flow program keeps its own path.
-  const flowMap = !flow && !model && c.flowStrength !== undefined ? tex('oflowmap') : undefined
+  // (particle_look.go flowCores, schema 117: c8fefad4, 9c8f6a88), and the flow program itself
+  // (0461c4a7: "the base read twice at offsets from two oflowmap layers and blended, then the
+  // palette", pixel lines 807-867, infinite-library SOLVED.md "Pixel program tracer"; all 70 of its
+  // prt3 carry a flowStrength of 0.005 to 0.125). The flow program has no alpha map: its alpha is the
+  // blended base's own (INFERRED: one base read gives both), so it takes the flow-pushed alpha reads.
+  const flowMap = !model && c.flowStrength !== undefined ? tex('oflowmap') : undefined
   if (flowMap) {
     defines.FLOW_BLEND = ''
     uniforms.uFlowMap = { value: files.texture(flowMap.file, flowMap.srgb) }
     uniforms.uFlowLayers = { value: Math.max(1, flowMap.layers) }
-    uniforms.uFlow = { value: new THREE.Vector4(Math.max(1, num(c, 'oflowmap_texture_frameCount', 0, 1)), num(c, 'flowStrength'), num(c, 'oflowLooped'), num(c, 'flowAffectsAlpha')) }
+    uniforms.uFlow = { value: new THREE.Vector4(Math.max(1, num(c, 'oflowmap_texture_frameCount', 0, 1)), num(c, 'flowStrength'), num(c, 'oflowLooped'), flow ? 1 : num(c, 'flowAffectsAlpha')) }
     uniforms.uFlowXf = { value: vec4Of(c, 'oflowmap_texture_transform') }
     uniforms.uFlowSigned = { value: flowMap.signed ? 1 : 0 }
   }
+  const blendState = particleBlendState(r.blendMode)
   const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     defines,
     uniforms,
-    transparent: true,
-    depthWrite: false,
+    transparent: blendState.transparent,
+    depthWrite: blendState.depthWrite,
     side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-    blending: THREE.CustomBlending,
-    blendEquation: THREE.AddEquation,
-    blendSrc: THREE.SrcAlphaFactor,
-    blendDst: additive ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
+    blending: blendState.blending,
+    blendEquation: blendEntry.equation,
+    blendSrc: blendEntry.src,
+    blendDst: blendEntry.dst,
+    // Canvas alpha stays untouched by every rank (particleBlendTable's comment).
     blendSrcAlpha: THREE.ZeroFactor,
     blendDstAlpha: THREE.OneFactor,
   }))
   // The material's exposure override: a uniform of the one program, its value from the view's
-  // exposure at each draw (no new program per effect).
-  const share = particleExposureShare(c)
+  // exposure at each draw (no new program per effect). disableExposure ranks (2 multiply, 4
+  // double_multiply, 7 multiply_add; CONFIRMED, infinite-library sweep-blend.md postprocess byte)
+  // skip the auto-exposure multiply outright regardless of the look's own useExposureOverride tag:
+  // a multiply blend must darken the same amount at any view exposure.
+  const share = DISABLE_EXPOSURE_RANKS.has(r.blendMode) ? 0 : particleExposureShare(c)
   if (share !== 1) {
     material.onBeforeRender = (renderer) => {
       material.uniforms.uExposure.value = shieldExposure(share, renderer.toneMappingExposure)
@@ -1549,14 +1828,83 @@ export function depthFadeEnabled(appearance: number | undefined): boolean {
 /** The flame flipbook shader (flipbook read through a 2D palette, flow map). */
 export const FLAME_SHADER = 'c8fefad4'
 
+/** The particle-model shader, quads and meshes (the broken shield's crackle b7ebbb87). */
+export const PARTICLE_MODEL_SHADER = 'e2ec040c'
+
 /**
- * colorDepthFades: a flame flipbook material (c8fefad4) multiplies its color by the scene-depth fade
- * (COLOR_DEPTH_FADE; pixel 98683624 L459-L512, the fade %171 lerped in by 1 - ecInscatterScale, 0 in
- * a game view, INFERRED) when its DepthFadeRange is above 0: the Oddball's flames 029c944c (1.0 wu)
- * and b6946b1f (0.125 wu).
+ * PARTICLE_GAME_TIME: the film's time in seconds, one shared uniform object for the programs that
+ * scroll on the engine's clock (cbPerView TimeRepeatEvery4Hours) and not on a particle's age. Set
+ * once a frame by the action scene (`ActionScene3d.update`), so a pause or a seek shows its own moment.
+ */
+export const PARTICLE_GAME_TIME: { value: number } = { value: 0 }
+
+/** The common sprite shader (base, alpha map and palette; the Spike's red glow c862e267, the Oddball starburst c18204c9). */
+export const SPRITE_SHADER = 'e478aa64'
+
+/**
+ * The derived sprite shader (base and palette, particle_look.go derivedLayout): the Frag ground
+ * blast's flash sprite 38fb540b (DepthFadeRange 0.2) and its expanding sphere c9316f79 (pmdf
+ * a16ed9b7, 0.5), both with appearance bit 2 set; 253 prt3 bind it. Its forward pixel program 41a9bb4d
+ * (entry 0) ends with the same depth-fade lerp pair (L693-L744 the fade, L925-L937 the lerps), with
+ * the range times cbParticleRenderConstants.sizeScale (reg 6 .z, L696-L697, L724-L726:
+ * t = (sceneDepth - TEXCOORD3.z) / (DepthFadeRange x sizeScale)) and DepthFadeAsVCoord forcing the
+ * fade to 1 (L736-L740), CONFIRMED from the listing (libtool shader 4391da18 -stage pixel).
+ */
+export const DERIVED_SPRITE_SHADER = '4391da18'
+
+/**
+ * The shaders whose pixel programs end with the same depth-fade lerp pair: rgb = lerp(rgb, rgb x
+ * fade, 1 - ecInscatterScale), a = lerp(a, a x fade, ecInscatterScale), fade = sat((sceneDepth -
+ * particleDepth) / DepthFadeRange) (inverted by DepthFadeInvert) ^ DepthFadeExponent, 1 while the
+ * prt3's depth fade is off (infinite-library oddball-effect-chain.md 13.1). c8fefad4: pixel 98683624
+ * L459-L512. e478aa64: pixel 1e0b2286 L684-735 (the fade; cbEngineConstants.ecInscatterScale is
+ * reg 0 .y) and L913-926 (the lerps), CONFIRMED from the listing. e2ec040c: pixel f3b6d27e %116-%165
+ * (the fade) and %396-%411 (the lerps), CONFIRMED; 173 of its 202 particles fade, six inverted: the
+ * broken shield's crackle b7ebbb87 (0.1 wu, inverted) shows only where the quad meets the armor and
+ * is gone 0.1 wu in front of it. Which channel fades follows the
+ * draw's engine-constants entry (depthFadeInscatterOf), not the shader family.
+ */
+const COLOR_DEPTH_FADE_SHADERS: ReadonlySet<string> = new Set([FLAME_SHADER, SPRITE_SHADER, PARTICLE_MODEL_SHADER, DERIVED_SPRITE_SHADER])
+
+/**
+ * depthFadeRangeOf: the depth fade's range (uPlasmaFade.x) for system `s`: DepthFadeRange times the
+ * system's sizeScale (effect scale x system +0x3c, cameraOffsetOf's product), as every
+ * COLOR_DEPTH_FADE_SHADERS listing divides by it (cbParticleRenderConstants.sizeScale x
+ * DepthFadeRange, CONFIRMED with libtool dxslice -from cb:DepthFadeRange: e478aa64 1e0b2286 L716,
+ * c8fefad4 98683624 L777, e2ec040c f3b6d27e L781, 4391da18 41a9bb4d L725). Other shaders (the plasma
+ * program, not read for it) keep the bare range.
+ */
+export function depthFadeRangeOf(shader: string | undefined, c: Record<string, number[]>, s: Pick<IdleSystem, 'sizeScale' | 'effectScale'>): number {
+  const range = num(c, 'DepthFadeRange')
+  if (shader === undefined || !COLOR_DEPTH_FADE_SHADERS.has(shader)) return range
+  const k = s.sizeScale
+  return range * (typeof k === 'number' && Number.isFinite(k) && k > 0 ? k : 1) * effectScaleOf(s)
+}
+
+/**
+ * depthFadeInscatterOf: the draw's cbEngineConstants.ecInscatterScale for blend rank `rank`, the k
+ * of the depth-fade lerp pair (COLOR_DEPTH_FADE_SHADERS): 0 on entries 2 and 3, which ranks 1
+ * (additive) and 9 (add_src_times_srcalpha) bind, so their COLOR fades; 1 on every other entry the
+ * exe sets (ranks 0, 2-8, 10; +1 for the noFog bit keeps the scale), so their ALPHA fades
+ * (infinite-library sweep-blend.md section 4 table and "What each engine-constant flag does",
+ * CONFIRMED for ranks 0-10; ranks 11 and up are not read, INFERRED 1). The Spike's glow c862e267
+ * (rank 3, material flags 0x4, entry 1 = (0, 1, 0, 0)) fades its alpha (grenade-theater.md 625).
+ */
+export function depthFadeInscatterOf(rank: number): number {
+  return rank === BLEND_ADDITIVE || rank === BLEND_ADD_SRC_ALPHA ? 0 : 1
+}
+
+/**
+ * colorDepthFades: a material of a COLOR_DEPTH_FADE_SHADERS shader fades against the scene depth
+ * (COLOR_DEPTH_FADE; its color or its alpha, depthFadeInscatterOf) when its prt3 turns the fade on
+ * and its DepthFadeRange is above 0, the range read from the tag's own constant: the Oddball's flames
+ * 029c944c (1.0 wu) and b6946b1f (0.125 wu), the Spike's red glow c862e267 (0.8 wu). e478aa64's
+ * DepthFadeAsVCoord ($Globals byte 16, 1e0b2286 L728-731) forces the fade to 1.
  */
 export function colorDepthFades(shader: string | undefined, c: Record<string, number[]>, appearance?: number): boolean {
-  return shader === FLAME_SHADER && depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
+  if (shader === undefined || !COLOR_DEPTH_FADE_SHADERS.has(shader)) return false
+  if ((shader === SPRITE_SHADER || shader === DERIVED_SPRITE_SHADER) && num(c, 'DepthFadeAsVCoord') !== 0) return false
+  return depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
 }
 
 /**
@@ -1571,6 +1919,14 @@ export function colorDepthFades(shader: string | undefined, c: Record<string, nu
 export function particleExposureShare(c: Record<string, number[]>): number {
   return num(c, 'useExposureOverride') !== 0 ? num(c, 'exposureAmount') : 1
 }
+
+/**
+ * DISABLE_EXPOSURE_RANKS: the blend ranks whose color skips the view's auto-exposure multiply
+ * (CONFIRMED, infinite-library sweep-blend.md, the postprocess disableExposure bit): multiply (2),
+ * double_multiply (4) and multiply_add (7). `materialOf` forces their exposure share to 0
+ * (shieldExposure's raw-color case) regardless of the look's own useExposureOverride tag.
+ */
+const DISABLE_EXPOSURE_RANKS: ReadonlySet<number> = new Set([2, 4, 7])
 
 /** The scene's light a lit particle program reads (LIT_SHADER): its sun and its probe at a point. */
 export interface ParticleLight {
@@ -1905,6 +2261,10 @@ export class ParticlePools {
     } else if (pool.mode === 'mesh') {
       // The mesh in the marker's frame, rolled about the direction by its rotation, scaled by its size.
       LOCAL.makeRotationAxis(Z, p.angle).scale(this.meshScale(p))
+    } else if (pool.mode === 'meshFacing') {
+      // The shader stands the mesh on the camera's axes and rolls it (uFacing 7 and 8): its scale only.
+      const k = this.meshScale(p)
+      LOCAL.makeScale(k.x, k.y, k.z)
     } else if (pool.mode === 'meshLocal') {
       // The particle-model vertex program places a mesh vertex on the basis a sprite's quad corner
       // takes for the system's billboard style (4391da18 vertex 422b6e85 lines 1138-1158 and

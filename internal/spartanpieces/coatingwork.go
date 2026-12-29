@@ -18,10 +18,13 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
 
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
@@ -30,16 +33,19 @@ import (
 // the end (Finish). The Spartan piece library owns its own work; the weapon
 // library reuses it to paint the weapon models it writes.
 type CoatingWork struct {
-	ref       ekurRef
-	index     CoatingsIndex
-	loaded    map[uint32]*ekurMaterial
+	ref    ekurRef
+	index  CoatingsIndex
+	loaded map[uint32]*ekurMaterial
+	// compared: the materials whose masks were held against the reference's. A material is looked
+	// up before its GLB is written, and its masks are read from the GLB.
+	compared  map[uint32]bool
 	lists     map[string]bool
 	gradients map[uint32]bool
 	// mu (LOCAL-CHANGE (infinite-theater-3d)): one CoatingWork is shared by every piece/weapon/
 	// rig of a library build, and the parallel build pool calls PaintableGLB (so material,
 	// below) from several goroutines at once. Everything that reads or mutates loaded, lists,
-	// gradients or index.* in this file holds mu; Finish and writeSwatches run after the pool
-	// has drained (no concurrent caller left), so they do not need it.
+	// gradients or index.* in this file holds mu; Finish runs after the pool has drained (no
+	// concurrent caller left) and its own workers write none of them, so it does not need it.
 	mu sync.Mutex
 }
 
@@ -52,9 +58,14 @@ func OpenCoatingWork(folder string) (*CoatingWork, error) {
 	if !EkurValid(folder) {
 		return nil, fmt.Errorf("ekur reference %s: missing one of the contract entries", folder)
 	}
-	return &CoatingWork{ref: ekurRef{folder: folder},
+	files, err := openEkur(folder)
+	if err != nil {
+		return nil, err
+	}
+	return &CoatingWork{ref: ekurRef{files},
 		index:  CoatingsIndex{Source: filepath.Base(folder)},
-		loaded: map[uint32]*ekurMaterial{}, lists: map[string]bool{}, gradients: map[uint32]bool{}}, nil
+		loaded: map[uint32]*ekurMaterial{}, compared: map[uint32]bool{}, lists: map[string]bool{},
+		gradients: map[uint32]bool{}}, nil
 }
 
 // Annotate puts extras.style on a painted material (himap.AnnotateMateriauxGLB).
@@ -92,60 +103,32 @@ func (a *CoatingWork) PaintableGLB(ctx context.Context, m *himap.MaillageMonde, 
 			keep[id] = true
 		}
 	}
-	setRaw := func(styled map[uint32]bool) {
-		m.SurfacesBrutes = false
-		m.SurfacesBrutesDe = map[uint32]bool{}
-		for id := range keep {
-			m.SurfacesBrutesDe[id] = true
-		}
-		for id := range styled {
-			m.SurfacesBrutesDe[id] = true
-		}
-	}
+	raw := maps.Clone(keep)
+	m.SurfacesBrutes, m.SurfacesBrutesDe = false, raw
 	if a == nil {
-		setRaw(nil)
 		return write()
 	}
-	// Pass 1: every hard surface raw, to learn which ones the reference styles.
-	m.SurfacesBrutes = true
+	styled, unstyled := 0, 0
+	for _, id := range m.HardSurfaceMaterials() {
+		if keep[id] {
+			continue
+		}
+		if em := a.material(ctx, id, nil); em != nil && em.StyleInfo != nil {
+			raw[id] = true
+			styled++
+		} else {
+			unstyled++
+		}
+	}
+	if unstyled > 0 {
+		slog.InfoContext(ctx, "hard surfaces without style baked (neutral render)", "materials", unstyled, "styled", styled)
+	}
 	glb, err := write()
+	m.SurfacesBrutesDe = keep // a second call must not take the styled ones for kept ones
 	if err != nil {
 		return nil, err
 	}
 	annotate := a.Annotate(ctx)
-	styled, unstyled := map[uint32]bool{}, map[uint32]bool{}
-	note := func(extras map[string]any) bool {
-		_, raw := extras[himap.CleSurfaceBrute].(map[string]any)
-		id, ok := himap.NombreJSON(extras["id"])
-		if !ok || keep[id] {
-			return false
-		}
-		changed := annotate(extras)
-		if raw {
-			if changed {
-				styled[id] = true
-				if mark != nil {
-					mark(extras)
-				}
-			} else {
-				unstyled[id] = true
-			}
-		}
-		return changed
-	}
-	if glb, err = himap.AnnoteMateriauxGLB(glb, note); err != nil {
-		return nil, err
-	}
-	if len(unstyled) == 0 {
-		m.SurfacesBrutes = false
-		return glb, nil
-	}
-	// Pass 2: the unstyled surfaces baked, the styled ones raw again.
-	slog.InfoContext(ctx, "hard surfaces without style baked (neutral render)", "materials", len(unstyled), "styled", len(styled))
-	setRaw(styled)
-	if glb, err = write(); err != nil {
-		return nil, err
-	}
 	return himap.AnnoteMateriauxGLB(glb, func(extras map[string]any) bool {
 		if id, ok := himap.NombreJSON(extras["id"]); !ok || keep[id] {
 			return false
@@ -158,29 +141,20 @@ func (a *CoatingWork) PaintableGLB(ctx context.Context, m *himap.MaillageMonde, 
 	})
 }
 
-// material returns the reference's material id (read once, counted once); nil
-// when it is missing.
+// material returns the reference's material id (read once, counted once); nil when it is missing. raw,
+// when not nil, is the material's surfaceBrute: its masks are held against the reference's, once.
 func (a *CoatingWork) material(ctx context.Context, id uint32, raw map[string]any) *ekurMaterial {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if m, seen := a.loaded[id]; seen {
+	m, seen := a.loaded[id]
+	if !seen {
+		m = a.load(ctx, id)
+		a.loaded[id] = m
+	}
+	if m == nil || m.StyleInfo == nil || raw == nil || a.compared[id] {
 		return m
 	}
-	m, err := a.ref.material(id)
-	if err != nil {
-		a.loaded[id] = nil
-		a.index.Missing++
-		slog.WarnContext(ctx, "material unknown to the ekur reference: neutral render", "material", Identifier(id), "err", err)
-		return nil
-	}
-	a.loaded[id] = &m
-	if m.StyleInfo == nil {
-		a.index.WithoutStyle++
-		slog.WarnContext(ctx, "material without style in the ekur reference: neutral render", "material", Identifier(id))
-		return &m
-	}
-	a.index.Materials++
-	a.lists[idFrom(m.StyleInfo.Stylelist)] = true
+	a.compared[id] = true
 	if sameMasks(raw, m.Textures) {
 		a.index.MasksAgree++
 	} else {
@@ -188,6 +162,24 @@ func (a *CoatingWork) material(ctx context.Context, id uint32, raw map[string]an
 		slog.WarnContext(ctx, "material masks differ from the ekur reference", "material", Identifier(id),
 			"read", raw["bitmaps"], "reference", m.Textures)
 	}
+	return m
+}
+
+// load reads material id from the reference and counts it (the lock is held); nil when it is missing.
+func (a *CoatingWork) load(ctx context.Context, id uint32) *ekurMaterial {
+	m, err := a.ref.material(id)
+	if err != nil {
+		a.index.Missing++
+		slog.WarnContext(ctx, "material unknown to the ekur reference: neutral render", "material", Identifier(id), "err", err)
+		return nil
+	}
+	if m.StyleInfo == nil {
+		a.index.WithoutStyle++
+		slog.WarnContext(ctx, "material without style in the ekur reference: neutral render", "material", Identifier(id))
+		return &m
+	}
+	a.index.Materials++
+	a.lists[idFrom(m.StyleInfo.Stylelist)] = true
 	return &m
 }
 
@@ -214,11 +206,10 @@ func sameMasks(raw map[string]any, textures map[string]int32) bool {
 	return true
 }
 
-// Finish writes the common table, one file per coating and the gradient
-// images in folder; it returns the index section.
+// Finish writes the common table, one file per coating and the gradient images in folder, on the
+// build's workers; it returns the index section.
 func (a *CoatingWork) Finish(ctx context.Context, arsenal *himap.Arsenal, folder string) (*CoatingsIndex, error) {
-	d := distill{ref: a.ref, styles: map[string]CoatingStyle{}, gradients: a.gradients}
-	table, perStyle, err := d.table(ctx, a.lists)
+	table, perStyle, styles, err := a.distill(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -227,134 +218,137 @@ func (a *CoatingWork) Finish(ctx context.Context, arsenal *himap.Arsenal, folder
 		return nil, err
 	}
 	a.index.Bytes += n
-	for _, key := range sortedKeys(perStyle) {
-		c := Coating{Style: key, Lists: perStyle[key], Styles: map[string]CoatingStyle{}}
-		for _, ref := range c.Lists {
-			c.Styles[ref] = d.styles[ref]
-		}
-		n, err = writeJSON(filepath.Join(folder, FileCoating(key)), c)
-		if err != nil {
-			return nil, err
-		}
-		a.index.Bytes += n
-		a.index.Coatings++
-	}
-	a.index.Lists, a.index.Styles = len(a.lists), len(d.styles)
-	if err := a.writeSwatches(ctx, arsenal, folder); err != nil {
+	coatings, gradients := sortedKeys(perStyle), slices.Sorted(maps.Keys(a.gradients))
+	sizes := make([]int64, len(coatings)+len(gradients)) // each file's: the coatings', then the gradients'
+	err = parallel.Run(ctx, parallel.Sequence(len(sizes)), parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Coatings", len(sizes)),
+		func(ctx context.Context, i int) (err error) {
+			if i < len(coatings) {
+				sizes[i], err = writeCoating(folder, coatings[i], perStyle[coatings[i]], styles)
+			} else {
+				sizes[i], err = writeSwatch(ctx, arsenal, folder, gradients[i-len(coatings)])
+			}
+			return err
+		})
+	if err != nil {
 		return nil, err
 	}
+	for i, n := range sizes {
+		a.index.Bytes += n
+		switch {
+		case i < len(coatings):
+			a.index.Coatings++
+		case n > 0:
+			a.index.Swatches++
+		default:
+			a.index.SwatchesMissing++
+		}
+	}
+	a.index.Lists, a.index.Styles = len(a.lists), len(styles)
 	slog.InfoContext(ctx, "library coatings written", "materials", a.index.Materials, "withoutStyle", a.index.WithoutStyle,
 		"missing", a.index.Missing, "masksDisagree", a.index.MasksDisagree, "lists", a.index.Lists, "styles", a.index.Styles,
 		"coatings", a.index.Coatings, "swatches", a.index.Swatches, "swatchesMissing", a.index.SwatchesMissing, "bytes", a.index.Bytes)
 	return &a.index, nil
 }
 
-// writeSwatches writes, read from the game, the image of each gradient named
-// by the kept styles.
-func (a *CoatingWork) writeSwatches(ctx context.Context, arsenal *himap.Arsenal, folder string) error {
-	ids := make([]uint32, 0, len(a.gradients))
-	for id := range a.gradients {
-		ids = append(ids, id)
+// writeCoating writes the file of the coating style `key`, its reference per list in lists, and
+// returns its size.
+func writeCoating(folder, key string, lists map[string]string, styles map[string]CoatingStyle) (int64, error) {
+	c := Coating{Style: key, Lists: lists, Styles: map[string]CoatingStyle{}}
+	for _, ref := range lists {
+		c.Styles[ref] = styles[ref]
 	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		png, err := arsenal.Nuancier(id)
-		if err != nil {
-			a.index.SwatchesMissing++
-			slog.WarnContext(ctx, "swatch gradient unreadable: neutral gradient", "bitmap", Identifier(id), "err", err)
-			continue
-		}
-		n, err := writeFile(filepath.Join(folder, FileSwatch(Identifier(id))), func(w io.Writer) error {
-			_, err := w.Write(png)
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		a.index.Swatches++
-		a.index.Bytes += n
-	}
-	return nil
+	return writeJSON(filepath.Join(folder, FileCoating(key)), c)
 }
 
-// distill is the styles distilled once each, by key (referenceStyle).
-type distill struct {
-	ref       ekurRef
-	styles    map[string]CoatingStyle
-	gradients map[uint32]bool
+// writeSwatch writes the image of the gradient bitmap id, read from the game, and returns its size (0
+// for one that does not read, logged).
+func writeSwatch(ctx context.Context, arsenal *himap.Arsenal, folder string, id uint32) (int64, error) {
+	png, err := arsenal.Nuancier(id)
+	if err != nil {
+		slog.WarnContext(ctx, "swatch gradient unreadable: neutral gradient", "bitmap", Identifier(id), "err", err)
+		return 0, nil
+	}
+	return writeFile(filepath.Join(folder, FileSwatch(Identifier(id))), func(w io.Writer) error {
+		_, err := w.Write(png)
+		return err
+	})
 }
 
-// table is the common table and, per style name (a coating's StyleId), its
-// reference per list.
-func (d *distill) table(ctx context.Context, lists map[string]bool) (CoatingTable, map[string]map[string]string, error) {
-	t := CoatingTable{Schema: SchemaPieces, Defaults: map[string]string{}, Styles: map[string]CoatingStyle{}}
+// distill reads what the materials' style lists name in the reference: the common table, each style
+// name's (a coating's StyleId) reference per list, and the styles by key (referenceStyle), each read
+// once, on the build's workers. The gradients they name are added to a.gradients.
+func (a *CoatingWork) distill(ctx context.Context) (t CoatingTable, perStyle map[string]map[string]string, styles map[string]CoatingStyle, err error) {
+	t = CoatingTable{Schema: SchemaPieces, Defaults: map[string]string{}, Styles: map[string]CoatingStyle{}}
 	var g ekurGlobals
 	var v ekurVisors
-	err := errors.Join(d.ref.readJSON("globals.json", &g), d.ref.readJSON("visor_data.json", &v))
+	err = errors.Join(a.ref.readJSON("globals.json", &g), a.ref.readJSON("visor_data.json", &v))
 	if err == nil {
-		t.Globals, err = globalsOf(g, d.gradients)
+		t.Globals, err = globalsOf(g, a.gradients)
 	}
 	if err == nil {
-		t.Visors, err = visorsOf(v, d.gradients)
+		t.Visors, err = visorsOf(v, a.gradients)
 	}
 	if err != nil {
-		return t, nil, err
+		return t, nil, nil, err
 	}
-	perStyle := map[string]map[string]string{}
-	for _, key := range sortedKeys(lists) {
-		l, err := d.ref.list(key)
+	refs := map[string]string{} // the reference of each style key
+	named := func(ref string) (string, error) {
+		key, _, err := referenceStyle(ref)
+		refs[key] = ref
+		return key, err
+	}
+	perStyle = map[string]map[string]string{}
+	for _, list := range sortedKeys(a.lists) {
+		l, err := a.ref.list(list)
 		if errors.Is(err, fs.ErrNotExist) {
-			slog.WarnContext(ctx, "style list absent from the ekur reference: materials in neutral render", "list", key)
+			slog.WarnContext(ctx, "style list absent from the ekur reference: materials in neutral render", "list", list)
 			continue
 		}
 		if err != nil {
-			return t, nil, err
+			return t, nil, nil, err
 		}
-		if t.Defaults[key], err = d.style(l.DefaultStyle.Reference); err != nil {
-			return t, nil, err
+		if t.Defaults[list], err = named(l.DefaultStyle.Reference); err != nil {
+			return t, nil, nil, err
 		}
-		t.Styles[t.Defaults[key]] = d.styles[t.Defaults[key]]
 		for name, e := range l.Styles {
 			s, err := idFromText(name)
-			if err == nil {
-				err = d.add(perStyle, s, key, e.Reference)
-			}
 			if err != nil {
-				return t, nil, err
+				return t, nil, nil, err
+			}
+			if perStyle[s] == nil {
+				perStyle[s] = map[string]string{}
+			}
+			if perStyle[s][list], err = named(e.Reference); err != nil {
+				return t, nil, nil, err
 			}
 		}
 	}
-	return t, perStyle, nil
-}
-
-// add stores the reference ref of the style s for the list list.
-func (d *distill) add(perStyle map[string]map[string]string, s, list, ref string) error {
-	key, err := d.style(ref)
-	if err != nil {
+	keys := sortedKeys(refs)
+	read := make([]CoatingStyle, len(keys))
+	gradients := make([]map[uint32]bool, len(keys))
+	err = parallel.Run(ctx, parallel.Sequence(len(keys)), parallel.WorkersFor(ctx), nil, func(_ context.Context, i int) error {
+		_, old, err := referenceStyle(refs[keys[i]])
+		if err != nil {
+			return err
+		}
+		s, err := a.ref.style(refs[keys[i]])
+		if err != nil {
+			return err
+		}
+		gradients[i] = map[uint32]bool{}
+		read[i], err = coatingStyleOf(s, old, gradients[i])
 		return err
-	}
-	if perStyle[s] == nil {
-		perStyle[s] = map[string]string{}
-	}
-	perStyle[s][list] = key
-	return nil
-}
-
-// style distills (once) the reference's style ref and returns its key.
-func (d *distill) style(ref string) (string, error) {
-	key, old, err := referenceStyle(ref)
+	})
 	if err != nil {
-		return "", err
+		return t, nil, nil, err
 	}
-	if _, seen := d.styles[key]; seen {
-		return key, nil
+	styles = make(map[string]CoatingStyle, len(keys))
+	for i, key := range keys {
+		styles[key] = read[i]
+		maps.Copy(a.gradients, gradients[i])
 	}
-	s, err := d.ref.style(ref)
-	if err != nil {
-		return "", err
+	for _, key := range t.Defaults {
+		t.Styles[key] = styles[key]
 	}
-	if d.styles[key], err = coatingStyleOf(s, old, d.gradients); err != nil {
-		return "", err
-	}
-	return key, nil
+	return t, perStyle, styles, nil
 }

@@ -49,7 +49,7 @@ func firstPersonTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 			return meshjobs.BuildResult{}, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
-		if err := writeFirstPersonFixtures(filepath.Join(root.Dir(), "first-person")); err != nil {
+		if err := writeFirstPersonFixtures(firstperson.LibraryBuildDir(root.Dir())); err != nil {
 			return meshjobs.BuildResult{}, err
 		}
 		mu.Lock()
@@ -61,7 +61,7 @@ func firstPersonTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetDest(func(module string) string { return filepath.Join(root.Dir(), "first-person") })
+	r.SetDest(func(module string) string { return firstperson.LibraryBuildDir(root.Dir()) })
 	r.Start()
 	t.Cleanup(func() { r.Stop(2 * time.Second) })
 	return r
@@ -78,7 +78,7 @@ func writeFirstPersonFixtures(dir string) error {
 		firstperson.ArmsFile:                          `{"schema":2,"skeleton":{"bones":["arm"]},"pieces":[{"key":"62059329-16a12dd4","region":"62059329","permutation":"16a12dd4","file":"piece-62059329-16a12dd4.glb"}],"default":{"62059329":"13d24f1f"},"failures":[]}`,
 		"rig-0123456789abcdef.glb":                    "glTF-rig-bytes",
 		"piece-62059329-16a12dd4.glb":                 "arm-piece",
-		"texture-" + strings.Repeat("a", 16) + ".png": "arm-texture",
+		"texture-" + strings.Repeat("a", 64) + ".png": "arm-texture",
 		"texture-" + strings.Repeat("0", 64) + ".png": "texture-bytes",
 	}
 	for nom, contenu := range files {
@@ -150,7 +150,7 @@ func TestFirstPersonBuildThenServe(t *testing.T) {
 	if tex.Code != http.StatusOK || !strings.Contains(tex.Body.String(), "texture-bytes") {
 		t.Fatalf("texture = %d %s, want 200 texture bytes", tex.Code, tex.Body.String())
 	}
-	for _, file := range []string{"piece-62059329-16a12dd4.glb", "texture-" + strings.Repeat("a", 16) + ".png"} {
+	for _, file := range []string{"piece-62059329-16a12dd4.glb", "texture-" + strings.Repeat("a", 64) + ".png"} {
 		asset := get(t, h, "/api/first-person/"+file, nil)
 		if asset.Code != http.StatusOK {
 			t.Fatalf("arm asset %s: %d", file, asset.Code)
@@ -203,12 +203,12 @@ func TestFirstPersonFileValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFirstPersonFixtures(filepath.Join(root.Dir(), "first-person")); err != nil {
+	if err := writeFirstPersonFixtures(firstperson.LibraryBuildDir(root.Dir())); err != nil {
 		t.Fatal(err)
 	}
 	// A foreign file written into the library folder is not named by the library.
 	secret := "secret.txt"
-	if err := os.WriteFile(filepath.Join(root.Dir(), "first-person", secret), []byte("do not serve"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(firstperson.LibraryBuildDir(root.Dir()), secret), []byte("do not serve"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h := firstPersonTestHandlers(t, root, nil)

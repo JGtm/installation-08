@@ -13,10 +13,10 @@ import (
 // time, score and the main mode names said what their name says). They are the lines the viewer
 // schedules (web:
 // announcerVoice.ts maps its calls onto them). The game ships a second, chattier announcer (bank
-// `sb_001_vo_ai_mp_announcerstacker`, names ending in "ally"/"enemy"): the owner hears it in the
-// announcer's voice during matches, so it is the game's CTF and Assault objective chatter. The
-// main bank has the "ours" capture and the flag returns; the stacker fills the rest (the enemy
-// capture, the flag taken, the bomb), named `<subject><verb>ally`/`<subject><verb>enemy` where
+// `sb_001_vo_ai_mp_announcerstacker`, names ending in "ally"/"enemy"). Nothing in the installed game
+// was found to use it (docs/TODO.md, Flag Taken), so its lines here are our stand-ins. The
+// main bank has both captures and the flag returns; the stacker fills the bomb, named
+// `<subject><verb>ally`/`<subject><verb>enemy` where
 // "ally"/"enemy" is the side from the listener's point of view.
 var (
 	// ModeNames are said when a match starts, one per game mode.
@@ -32,13 +32,29 @@ var (
 	TimeNames = []string{"5minutes", "2minutes", "1minutes", "30seconds", "10seconds"}
 	// ScoreNames are the lead and overtime calls.
 	ScoreNames = []string{"lostlead", "overtime"}
-	// ObjectiveNames are the objective calls. The main bank covers the "ours" capture and the two
-	// flag returns; the last five are the stacker bank's CTF and Assault lines it does not have
-	// (the enemy capture, the flag taken on both sides, the bomb on both sides).
+	// ScriptNames are the calls the mode scripts make, each spelled as the script spells it, in lower
+	// case (the dialogue's id is that name's hash, so nothing here is a guess). The viewer schedules
+	// them by the scripts' own rules (web: announcerModeCalls.ts).
+	ScriptNames = []string{
+		"oddballmode", "suddendeathannouncer",
+		"gainedtheleadannouncer", "losttheleadannouncer",
+		"halfwaytovictoryannouncer", "scorehalfwayenemy",
+		"nearingvictoryannouncer", "scorenearingvictoryenemy",
+		"yourteamscoring", "enemyteamscoring",
+		"ballincomingannouncer", "wehavetheball", "enemyhastheball", "balldropped", "outofbounds", "ballresetannouncer",
+		"hillincomingannouncer", "hillreadyannouncer", "hillmovedcy21q4", "teamhillalmost", "enemyhillalmost",
+		"yourteamscoredstockpile", "enemyteamscoredstockpile",
+		"roundwon", "roundoverroundlost", "tieannouncer",
+		"roundstartfinalround", "roundstartenemyfacingelimination", "roundstartfacingelimination",
+		"round01announcer", "round02announcer", "round03announcer", "round04announcer", "round05announcer",
+	}
+	// ObjectiveNames are the objective calls. The last two are the stacker bank's Assault lines (the
+	// bomb on both sides), which the main bank does not have. A stolen flag has none: the game's
+	// scripts give the announcer's line to spectators only.
 	ObjectiveNames = []string{
 		"flagcaptured", "teamflagreturned", "enemyflagreturned", "strongholdcaptured",
 		"strongholdlost", "hillcontrolled", "hillcontrolledenemy", "newvip",
-		"flagcapturedenemy", "flagtakenally", "flagtakenenemy", "bombdetonatedally", "bombdetonatedenemy",
+		"enemycapturedyourflag", "bombdetonatedally", "bombdetonatedenemy",
 	}
 )
 
@@ -65,7 +81,7 @@ func MedalVoiceNames(medal string) []string {
 // CallNames is every name the viewer can schedule, for the given medal names.
 func CallNames(medals []string) []string {
 	var out []string
-	for _, group := range [][]string{ModeNames, TimeNames, ScoreNames, ObjectiveNames} {
+	for _, group := range [][]string{ModeNames, TimeNames, ScoreNames, ScriptNames, ObjectiveNames} {
 		out = append(out, group...)
 	}
 	for _, m := range medals {

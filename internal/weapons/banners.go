@@ -10,9 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image/png"
 	"log/slog"
-	"path/filepath"
 	"regexp"
 
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
@@ -62,15 +60,11 @@ func readBanners(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir st
 	if err != nil {
 		return nil, err
 	}
-	ix, err := himap.NewModuleIndex(paths...)
+	ix, done, err := openIndex(ctx, paths...)
 	if err != nil {
 		return nil, fmt.Errorf("weapon tag index: %w", err)
 	}
-	defer func() {
-		if err := ix.Close(); err != nil {
-			slog.WarnContext(ctx, "closing weapon tag index", "err", err)
-		}
-	}()
+	defer done()
 	out := map[string]Banner{}
 	for _, key := range keys {
 		b, ok, err := bannerOfKey(a, ix, key, dir)
@@ -116,7 +110,7 @@ func bannerOfKey(a *himap.Arsenal, ix *himap.ModuleIndex, key, dir string) (Bann
 	}
 	b := Banner{Marker: gltfOf(hb.Marqueur)}
 	cloth := "banner-" + key + "-cloth.png"
-	if err := writePNG(dir, cloth, hb.ImageTissu); err != nil {
+	if err := writeImage(dir, cloth, hb.ImageTissu.Image); err != nil {
 		return Banner{}, false, err
 	}
 	b.Cloth = layerOf(hb.Tissu, []string{cloth})
@@ -124,7 +118,7 @@ func bannerOfKey(a *himap.Arsenal, ix *himap.ModuleIndex, key, dir string) (Bann
 		files := make([]string, 0, len(hb.Emblemes))
 		for k, img := range hb.Emblemes {
 			name := fmt.Sprintf("banner-%s-emblem%d.png", key, k)
-			if err := writePNG(dir, name, img); err != nil {
+			if err := writeImage(dir, name, img.Image); err != nil {
 				return Banner{}, false, err
 			}
 			files = append(files, name)
@@ -151,10 +145,4 @@ func layerOf(c himap.CoucheBanniere, files []string) BannerLayer {
 // values (adding 0 turns a negated zero into 0).
 func gltfOf(v [3]float64) [3]float64 {
 	return [3]float64{roundRange(v[0]), roundRange(v[2]), roundRange(-v[1]) + 0}
-}
-
-// writePNG writes a decoded texture as dir/name, atomically.
-func writePNG(dir, name string, t himap.Texture) error {
-	_, err := writeFile(filepath.Join(dir, name), func(w ioWriter) error { return png.Encode(w, t.Image) })
-	return err
 }

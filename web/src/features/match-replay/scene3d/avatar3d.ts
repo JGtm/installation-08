@@ -26,7 +26,7 @@ import { Label } from './labelRenderer3d'
 import { TAG_CLASS } from './actionKit'
 import type { Coat } from './armorCoat3d'
 import { armorMaterial } from './armorMaterial3d'
-import { buildCamo, buildHeldCamo, releaseCamo, releaseHeldCamo, showCamo, showHeldCamo, type CamoOverlay, type HeldCamo } from './activeCamo3d'
+import { buildCamo, buildHeldCamo, camoLook, releaseCamo, releaseHeldCamo, showCamo, showHeldCamo, type CamoOverlay, type HeldCamo } from './activeCamo3d'
 import { energyCopy, energyTintOf, isEnergized } from './energyField3d'
 import type { Dress } from './armory3d'
 import { bakedLightOf, type BakedLight } from './bakedLightShader'
@@ -36,9 +36,11 @@ import { costEnd, costRow, costStart } from './effectCost3d'
 import { buildRigidShadow, releaseMergedShadow } from './bodyShadow3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import { compileLate } from './compileReady3d'
+import type { BodyMarker } from './heldEquipment3d'
 import { graftHeroLights } from './heroLightShader3d'
+import { leftHandTarget, leftHandWeight, solveLeftArm, type HandIk } from './leftHandIk3d'
 import { poseSpartan, refreshSpartanMatrices, type SpartanPose } from './pose3d'
-import { assignPlayerProbes, onAtlas, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
+import { assignPlayerProbes, markProbeRecipient, onAtlas, playerCompileProbes, withHeldWorldProbes, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
 import { recoilActive, type Recoil } from './recoil3d'
 import { recoilArms, recoilModel } from './recoilPose3d'
 import { makeShellMergeDoubles, releaseShellMergeDoubles, syncShellMergeDoubles, type ShellMergeDoubles } from './shellMerge3d'
@@ -76,6 +78,15 @@ function gripToWeapon(barrel: THREE.Vector3, up: THREE.Vector3): THREE.Quaternio
   const z = barrel.clone().cross(y)
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(barrel, y, z))
 }
+// Flag 2a392328 has its pole along local +Y. In graph 000033ce, the direction
+// from b_l_grip to b_r_grip in the right grip's frame is (0.2513, 0.9321,
+// -0.2607) at combat:hammer:idle frame 0, also in sprint and airborne_arc.
+// Correct only the pole's axis, preserving the banner's twist. A rifle's up
+// axis misses the lower hand by 0.040 world units (pole radius 0.012).
+const FLAG_POLE = new THREE.Vector3(0.2513, 0.9321, -0.2607).normalize()
+const GRIP_TO_FLAG = new THREE.Quaternion()
+  .setFromUnitVectors(new THREE.Vector3(0, 1, 0).applyQuaternion(GRIP_TO_WEAPON), FLAG_POLE)
+  .multiply(GRIP_TO_WEAPON)
 // The first-person rig's and held equipment's camo fade (`cloak`, `camouflageRig3d`, `heldEquipment3d`)
 // still uses this; the third-person Spartan draws the game's camo (`activeCamo3d`).
 const CAMO_OPACITY = 0.08
@@ -146,6 +157,8 @@ export interface Avatar {
   mark: MarkLabel
   /** `tag`'s opacity as placed by `placeTag` for the last frame; the export paints it (0: hidden). */
   tagOpacity: number
+  /** How far (u) `tag` is down with his lowered head this frame (`nameTags3d.tagDropOf`). Unset counts as 0. */
+  tagDrop?: number
   name: string
   color: string
   /** The team tint, which multiplies the Spartan's colors. */
@@ -267,6 +280,11 @@ export function compilePlayerCopy(root: THREE.Object3D, cloaked: readonly THREE.
   }
   states()
   if (all[0] === null) return null
+  const probes = playerCompileProbes()
+  if (probes) {
+    withHeldWorldProbes(root, probes, states)
+    return Promise.all(all).then(() => undefined)
+  }
   // The level probe, and the probe atlas on the grafted armor (`Lighting.reflectionAt`).
   const atlas = playerAtlasVariant()
   for (const variant of [playerReflectionVariant(), atlas ? onAtlas(atlas) : null]) {
@@ -303,7 +321,8 @@ const SHELL_COST = costRow('BodyFx', 'shield shell', 'per player: shell uniforms
 export function showBodyFx(a: Avatar, fx: BodyFxState | null): void {
   if (a.shell) {
     const cost = costStart()
-    showShell(a.shell, fx)
+    // A hidden body (the first person's own, a copy still linking) shows no shell: nothing to work out for it.
+    showShell(a.shell, a.spartan && !a.spartan.rig.root.visible ? null : fx)
     // The shield shell's per-player uniforms (hit, event and translocator shells), timed in `av` (`effectCost3d`).
     if (cost) costEnd(SHELL_COST, cost, fx?.impacts.length ?? 0)
   }
@@ -355,9 +374,15 @@ export function cloak(materials: readonly THREE.Material[], camo: number): void 
   }
 }
 
-/** cloakOpacity: the armor's opacity under camo strength `camo` (0 visible, 1 full). */
+const CLOAK_LOOK = new THREE.Vector4()
+
+/**
+ * cloakOpacity: the armor's opacity under camo amount `camo` (0 visible, 1 full): it fades by the
+ * game's body replacement, activeCamoFactor.x (`camoLook`, the glgo row's ValueToTransparency), so
+ * the armor stays whole until the curve lifts.
+ */
 export function cloakOpacity(camo: number): number {
-  return 1 - (1 - CAMO_OPACITY) * camo
+  return 1 - (1 - CAMO_OPACITY) * camoLook(camo, CLOAK_LOOK).x
 }
 
 /**
@@ -427,15 +452,20 @@ export function placeBody(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { 
  * the switch and its first draw froze the view (3.2 s, Live Fire deb8c6b1 at 0:40, 2026-12-02).
  * `charm`: the player's charm on this weapon (`weaponCharm3d`), hung on the copy at its marker
  * before the camo, coat and merge below read the copy; null: none.
+ * `leftHand`: the weapon's left-hand IK (`leftHandIk3d`), with `mix` the frame's clip mix the pose
+ * was made from: on a fresh third-person pose, the left arm is pulled onto the weapon's marker by
+ * the weight the mix gives it. Null: the left hand plays its clip as baked.
  */
 export function showWeapon(
   a: Avatar,
-  held: { color: THREE.Color; recoil?: Recoil | null } | null,
+  held: { color: THREE.Color; key?: string | null; recoil?: Recoil | null } | null,
   model: THREE.Object3D | null,
   view: ViewGrip | null,
   coat: Coat | null = null,
   kept = false,
   charm: WeaponCharm | null = null,
+  leftHand: HandIk | null = null,
+  mix: ClipMix | null = null,
 ): void {
   const firstPerson = view !== null || kept
   const spartan = view !== null ? null : a.spartan
@@ -449,7 +479,7 @@ export function showWeapon(
     a.model.quaternion.setFromAxisAngle(BARREL, view.roll).multiply(MODEL_TURN)
   } else if (a.model && spartan) {
     a.model.position.set(0, 0, 0)
-    a.model.quaternion.copy(GRIP_TO_WEAPON)
+    a.model.quaternion.copy(held?.key === '2a392328' ? GRIP_TO_FLAG : GRIP_TO_WEAPON)
   } else if (a.model) {
     a.model.position.copy(MODEL_GRIP)
     a.model.quaternion.copy(MODEL_TURN)
@@ -469,6 +499,13 @@ export function showWeapon(
     const armed = spartan ? (fresh ? recoilArms(spartan.rig.arms, spartan.rig.rightGrip, GRIP_TO_WEAPON, recoil) : spartan.rig.arms.length > 0) : false
     if (!armed) recoilModel(a.model, recoil)
   }
+  // The left hand onto the weapon, after the recoil (the grip has moved with it), on a fresh pose
+  // only: a held pose keeps the arm it was solved with (its bones' local rotations).
+  const arm = spartan?.rig.leftArm
+  if (a.model && spartan && arm && leftHand && !kept && a.armsFresh !== false) {
+    const w = leftHandWeight(mix, leftHand.modes)
+    if (w > 0) solveLeftArm(arm, leftHandTarget(spartan.rig.rightGrip, a.model, leftHand.marker, IK_TARGET), w)
+  }
   if (spartan) a.armsFresh = false
   syncWeaponMerge(a)
   if (a.spartan) a.spartan.rig.root.visible = !firstPerson && a.spartanLinked !== false
@@ -479,6 +516,8 @@ export function showWeapon(
   ;(a.aim.material as THREE.Material).visible = a.model === null && !firstPerson && !a.spartan
   if (held) (a.gun.material as THREE.MeshLambertMaterial).color.copy(held.color)
 }
+
+const IK_TARGET = new THREE.Vector3()
 
 /**
  * dressHeld puts on the copy in hand what it wears: the charm, the Spartan's camo, the coat (with
@@ -505,6 +544,7 @@ function dressHeld(a: Avatar, coat: Coat | null, charm: WeaponCharm | null, firs
     // armor holding them and on a pad's coated item (`pickups3d.paintedObject`): without it the
     // weapon in hand had no lamp light at all (audit 2026-12-01 row 5). Once per copy (the copies
     // are kept for the match, `coatCopies`).
+    if (a.weaponCoat) for (const m of a.weaponCoat.values()) markProbeRecipient(m, 'held')
     if (a.weaponCoat && a.baked) {
       for (const m of a.weaponCoat.values()) if (!bakedLightOf(m)) a.baked.apply(m)
       if (!firstPerson) assignPlayerProbes([...a.weaponCoat.values()], a.reflection ?? null)
@@ -600,6 +640,18 @@ export function attachBoneNamedOf(
   bone.updateWorldMatrix(true, false)
   out.copy(bone.matrixWorld)
   return 'drawn'
+}
+
+/**
+ * markerHeightOf: body marker `marker`'s world height on player `a`'s Spartan as posed, read off the
+ * bone's world matrix `refreshPoseMatrices` left this frame (no recompute); null without a Spartan,
+ * the marker or its bone.
+ */
+export function markerHeightOf(a: Avatar, marker: BodyMarker | undefined): number | null {
+  const bone = marker && a.spartan?.skeletons[0]?.bones.find((b) => b.name === marker.bone)
+  if (!marker || !bone) return null
+  const e = bone.matrixWorld.elements
+  return e[1] * marker.p.x + e[5] * marker.p.y + e[9] * marker.p.z + e[13]
 }
 
 export interface DrawnWeapon {

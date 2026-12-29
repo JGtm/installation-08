@@ -63,7 +63,7 @@ func (h serverHandlers) handleHudIconFile(w http.ResponseWriter, r *http.Request
 		http.NotFound(w, r)
 		return
 	}
-	full, ok := joinInside(weaponicons.HudOutDir(h.root.Dir()), name)
+	full, ok := joinInside(weaponicons.HudDir(h.root.Dir()), name)
 	if !ok {
 		http.NotFound(w, r)
 		return

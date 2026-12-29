@@ -38,6 +38,8 @@ export interface SourcePreparation {
   xuid(): string | null
   /** The weapon model key for file `file`'s rig, null with no loaded model for it. */
   weaponKeyFor(file: string): string | null
+  /** Does player `xuid` draw rig file `file`? A weapon model's rig only its owners (absent: every rig, every player). */
+  draws?(xuid: string, file: string): boolean
   /** The match's players with their team (none: only the tracked player is prepared). */
   players?(): readonly { xuid: string; team: number }[]
   /** The load gate: every eager preparation is tracked by it. */
@@ -49,6 +51,9 @@ export interface SourcePreparation {
 }
 
 interface Item { xuid: string; file: string }
+
+/** A player's prepared paint of one rig: the coat and his arm pieces' scenes (`RigPreparation3d.prepared`). */
+export interface PreparedPaint { coat: Coat; pieces: readonly THREE.Object3D[] }
 
 /**
  * The live scene's preparation, read over CDP (`theater.mjs eval "JSON.stringify(window.__it3dRigPrep)"`):
@@ -71,7 +76,7 @@ const idle = (run: () => void): void => {
 export class RigPreparation3d {
   private readonly source: SourcePreparation
   /** By player, then rig file: the coat and the dress it was computed for. */
-  private readonly coats = new Map<string, Map<string, { coat: Coat; dress: Dress }>>()
+  private readonly coats = new Map<string, Map<string, { coat: Coat; dress: Dress | null; pieces: THREE.Object3D[] }>>()
   private queue: Item[] = []
   private running = false
   private current: Item | null = null
@@ -92,6 +97,22 @@ export class RigPreparation3d {
     const e = xuid ? this.coats.get(xuid)?.get(file) : undefined
     if (!e) return null
     return this.source.armory()?.dress(xuid!) === e.dress ? e.coat : null
+  }
+
+  /**
+   * prepared: every player's prepared paint of rig file `file` (still his current dress): his coat
+   * and the scenes of the arm pieces it covers. The paint is uniforms only, but each player's pieces
+   * are their own meshes and materials, and those decide the programs (`programSignature`):
+   * `RigPaint3d.holdPrograms` holds one copy per distinct one at load.
+   */
+  prepared(file: string): PreparedPaint[] {
+    const armory = this.source.armory()
+    const out: PreparedPaint[] = []
+    for (const [xuid, byFile] of this.coats) {
+      const e = byFile.get(file)
+      if (e && armory?.dress(xuid) === e.dress) out.push({ coat: e.coat, pieces: e.pieces })
+    }
+    return out
   }
 
   /**
@@ -146,7 +167,11 @@ export class RigPreparation3d {
   private plan(files: string[]): Item[] {
     const out: Item[] = []
     for (const xuid of this.players()) {
-      for (const file of files) if (!this.coats.get(xuid)?.has(file)) out.push({ xuid, file })
+      for (const file of files) {
+        if (this.coats.get(xuid)?.has(file)) continue
+        if (this.source.draws && !this.source.draws(xuid, file)) continue
+        out.push({ xuid, file })
+      }
     }
     return out
   }
@@ -194,13 +219,16 @@ export class RigPreparation3d {
       await armory.dressed(xuid)
       dress = armory.dress(xuid)
     }
-    if (!dress) return
+    // A player in the default armor has no dress to wait for: his rig paints without one (`paintArms`).
+    if (!dress && !armory.defaultArmor(xuid)) return
     const materials = [...this.source.materialsFor(file)]
+    const pieces: THREE.Object3D[] = []
     const index = await this.source.armIndex()
     if (index) {
       const scenes = await Promise.all(armPlan(index, armory.regions(xuid)).map((p) => this.source.piece(p.file)))
       for (const scene of scenes) {
         if (!scene) continue
+        pieces.push(scene)
         for (const m of this.source.pieceMaterials?.(scene) ?? []) if (!materials.includes(m)) materials.push(m)
       }
     }
@@ -208,7 +236,7 @@ export class RigPreparation3d {
     if (!coat || generation !== this.generation) return
     let byFile = this.coats.get(xuid)
     if (!byFile) { byFile = new Map(); this.coats.set(xuid, byFile) }
-    byFile.set(file, { coat, dress })
+    byFile.set(file, { coat, dress, pieces })
     rigPrepStats.prepared++
   }
 }

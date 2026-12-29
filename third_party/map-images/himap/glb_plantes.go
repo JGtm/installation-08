@@ -16,7 +16,10 @@
 package himap
 
 import (
+	"cmp"
+	"maps"
 	"math"
+	"slices"
 )
 
 // NoeudPlantePrefixe and NoeudPlanteDecorPrefixe name the plant nodes; the decor one starts with
@@ -32,54 +35,51 @@ func sondesAvecPlantes(m *MaillageMonde, probes []ProbeReflexion) map[bool]map[u
 	if len(m.Plantes) == 0 || len(probes) == 0 {
 		return nil
 	}
-	out := map[bool]map[uint32]int{}
-	for _, decor := range []bool{false, true} {
+	// A material of a family, and how many vertices its instanced triangles place.
+	type matiere struct {
+		decor bool
+		id    uint32
+	}
+	places := map[matiere]int{}
+	for i := range m.Plantes {
+		p := &m.Plantes[i]
+		for id, ix := range p.Maillage.Indices {
+			places[matiere{p.Decor, id}] += len(ix) * len(p.poses)
+		}
+	}
+	matieres := slices.SortedFunc(maps.Keys(places), func(a, b matiere) int { return cmp.Compare(places[b], places[a]) })
+	sondes := make([]int, len(matieres))
+	enParallele(len(matieres), func(k int) {
+		decor, id := matieres[k].decor, matieres[k].id
 		base := &m.Structure
 		if decor {
 			base = &m.Decor
 		}
-		ids := map[uint32]bool{}
+		var s drawnSum
+		for _, ix := range base.Indices[id] {
+			if o := int(ix) * 3; o+2 < len(base.Sommets) {
+				s.add(base.Sommets[o], base.Sommets[o+1], base.Sommets[o+2])
+			}
+		}
 		for i := range m.Plantes {
-			if m.Plantes[i].Decor == decor {
-				for id := range m.Plantes[i].Maillage.Indices {
-					ids[id] = true
+			p := &m.Plantes[i]
+			if p.Decor != decor {
+				continue
+			}
+			ix := p.Maillage.Indices[id]
+			for _, pose := range p.poses {
+				for _, v := range ix {
+					o := int(v) * 3
+					w := pose.LocalToWorld([3]float64{float64(p.Maillage.Sommets[o]), float64(p.Maillage.Sommets[o+1]), float64(p.Maillage.Sommets[o+2])})
+					s.add(float32(w[0]), float32(w[1]), float32(w[2]))
 				}
 			}
 		}
-		if len(ids) == 0 {
-			continue
-		}
-		s := map[uint32]int{}
-		for id := range ids {
-			tmp := &GroupeMaillage{}
-			for _, ix := range base.Indices[id] {
-				o := int(ix) * 3
-				if o+2 < len(base.Sommets) {
-					tmp.Sommets = append(tmp.Sommets, base.Sommets[o:o+3]...)
-				}
-			}
-			for i := range m.Plantes {
-				p := &m.Plantes[i]
-				if p.Decor != decor {
-					continue
-				}
-				ix := p.Maillage.Indices[id]
-				for _, pose := range p.poses {
-					for _, v := range ix {
-						o := int(v) * 3
-						w := pose.LocalToWorld([3]float64{float64(p.Maillage.Sommets[o]), float64(p.Maillage.Sommets[o+1]), float64(p.Maillage.Sommets[o+2])})
-						tmp.Sommets = append(tmp.Sommets, float32(w[0]), float32(w[1]), float32(w[2]))
-					}
-				}
-			}
-			n := len(tmp.Sommets) / 3
-			seq := make([]uint32, n)
-			for k := range seq {
-				seq[k] = uint32(k)
-			}
-			s[id] = probeForIndices(tmp, seq, probes)
-		}
-		out[decor] = s
+		sondes[k] = s.probe(probes)
+	})
+	out := map[bool]map[uint32]int{false: {}, true: {}}
+	for k, mt := range matieres {
+		out[mt.decor][mt.id] = sondes[k]
 	}
 	return out
 }

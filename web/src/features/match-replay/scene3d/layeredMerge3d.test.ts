@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fragmentHead, isMergedMaterial, MERGED_CUT_DEPTH_CACHE_KEY, MERGED_CUT_TEST } from './layeredArrays3d'
 import { batchLayered } from './layeredBatch3d'
 import { FRAGMENT_HEAD, layeredMaterial, prepareLayerUVs, type LayeredInfo } from './layeredMaterial'
-import { convertLayered } from './layeredMerge3d'
+import { convertLayered, convertLayeredRest } from './layeredMerge3d'
 import { guardMaterial, Lighting } from './lighting'
 import { CLIP_TEXEL, GLOW_TEXEL, KEEP_METAL_TEXEL, KEEP_ROUGH_TEXEL, METER_GLOW_TEXEL, ROW_TEXELS } from './layeredPlan3d'
 import { setMeterGlow } from './emitterMeter3d'
@@ -23,7 +23,7 @@ function textures(): THREE.Texture[] {
  * Two surfaces of a node on the same four-vertex buffer, which share vertices 1 and 2, and a
  * layer-less glass pane on the same buffer.
  */
-async function scene(layerSet = 2) {
+async function scene(layerSet = 2, more: Partial<LayeredInfo> = {}) {
   const maps = textures()
   const parser = { getDependency: async (_: string, i: number) => maps[i] } as unknown as GLTFParser
   const position = new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)
@@ -37,7 +37,7 @@ async function scene(layerSet = 2) {
     return g
   }
   const base = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, flatShading: true })
-  const infoA: LayeredInfo = { couches: [{ sorte: 'couleur', texture: 0, normale: 1 }], masque: 2, jeuMasque: 1, jeuCouches: layerSet }
+  const infoA: LayeredInfo = { couches: [{ sorte: 'couleur', texture: 0, normale: 1 }], masque: 2, jeuMasque: 1, jeuCouches: layerSet, ...more }
   const infoB: LayeredInfo = { couches: [{ sorte: 'degrade', texture: 3 }], masque: -1, jeuMasque: 0, jeuCouches: layerSet }
   const classicA = await layeredMaterial(base, infoA, parser)
   const classicB = await layeredMaterial(base, infoB, parser)
@@ -79,6 +79,27 @@ describe('convertLayered', () => {
     }
     lighting.setLevelHaze(false)
     for (const shader of programs) expect(shader.uniforms.levelFogEnabled.value).toBe(0)
+  })
+  it('merges what the first merge had no texture unit for, on arrays of its own', async () => {
+    const { a, b, glass, owned } = await scene()
+    // Two units: the first merge keeps a (4x4 maps, color and data), b's 8x8 map is left apart.
+    const units = { maxLayers: 256, maxArrays: 2, maxRows: 2048 }
+    const first = convertLayered([a, b], [a, b, glass], owned, units)!
+    expect([isMergedMaterial(a.material), isMergedMaterial(b.material), first.stats.rejected]).toEqual([true, false, 1])
+    const [aMaterial, aRows] = [a.material, a.geometry.getAttribute('cRow')]
+    const rest = convertLayeredRest([a, b], [a, b, glass], owned, units)
+    expect(rest).toHaveLength(1)
+    expect(rest[0].stats).toMatchObject({ rejected: 0, meshes: 1, arrays: ['8x8x1'] })
+    expect(isMergedMaterial(b.material)).toBe(true)
+    // The first merge's surface keeps its material, and its own rows for the vertices it draws.
+    expect(a.material).toBe(aMaterial)
+    expect(b.material).not.toBe(a.material)
+    const rowsOf = (m: THREE.Mesh) => Array.from((m.geometry.index as THREE.BufferAttribute).array, (v) => m.geometry.getAttribute('cRow').getX(v))
+    expect([rowsOf(a), rowsOf(b)]).toEqual([[0, 0, 0], [0, 0, 0]])
+    expect(a.geometry.getAttribute('cRow').array.slice(0, 3)).toEqual(aRows.array.slice(0, 3))
+    expect(owned).toContain(b.material)
+    // Nothing left: no more merges.
+    expect(convertLayeredRest([a, b], [a, b, glass], owned, units)).toHaveLength(0)
   })
   it('places a merged material, one row per composition, and duplicates shared vertices', async () => {
     const { maps, a, b, glass, owned } = await scene()
@@ -170,7 +191,8 @@ describe('convertLayered', () => {
       fragmentShader: '#include <common>\n#include <map_fragment>\n#include <emissivemap_fragment>',
     }
     ;(a.material as THREE.Material).onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
-    expect(Object.keys(shader.uniforms).sort()).toEqual(['uArr0', 'uArr1', 'uArr2', 'uParams'])
+    // uMapTermsA / B: the console's map shading knobs (mapTerms3d), one pair shared by every merged material.
+    expect(Object.keys(shader.uniforms).sort()).toEqual(['uArr0', 'uArr1', 'uArr2', 'uMapTermsA', 'uMapTermsB', 'uMapTermsC', 'uMapTermsD', 'uParams'])
     expect(shader.fragmentShader).toContain('uniform highp sampler2DArray uArr2;')
     expect(shader.fragmentShader).not.toContain('uLayer')
     // The merged shader reads the row's own roughness / metal switch texels (layeredPlan3d); a
@@ -223,6 +245,34 @@ describe('convertLayered', () => {
     expect(at).toBeLessThan(shadow.fragmentShader.indexOf('#include <alphatest_fragment>'))
     expect(shadow.vertexShader).toContain('vRow = cRow;')
     expect(Object.keys(shadow.uniforms)).toContain('uParams')
+  })
+
+  it('draws the rows with a rare feature with their own program, and leaves its code out of the others', async () => {
+    const { a, b, glass, owned } = await scene(2, { etirementObjet: true })
+    const merge = convertLayered([a, b], [a, b, glass], owned)!
+    const special = a.material as THREE.MeshStandardMaterial
+    const plain = b.material as THREE.MeshStandardMaterial
+    expect(special).not.toBe(plain)
+    expect(special.customProgramCacheKey()).toBe(`${plain.customProgramCacheKey()}-fforge`)
+    const defines = (m: THREE.MeshStandardMaterial) => {
+      const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }
+      m.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+      return shader.fragmentShader.match(/#define LAYER_(FORGE|WET|CROSS_CONTROL)\b/g) ?? []
+    }
+    expect(defines(special)).toEqual(['#define LAYER_FORGE'])
+    expect(defines(plain)).toEqual([])
+    expect(merge.stats).toMatchObject({ meshes: 2, rejected: 0 })
+  })
+
+  it('reads each control map once, and no map of a layer that does not show', () => {
+    const s = fragmentHead(1, [false], {}, [])
+    const body = s.slice(s.indexOf('Surface layered() {'))
+    // One sample per layer for the weights; layerControl takes it.
+    expect(body.match(/layerSampleK\(/g)).toHaveLength(4)
+    expect(body).toContain('if (!(w > 0.0)) continue;')
+    expect(body.indexOf('if (k < first) {')).toBeLessThan(body.indexOf('vec3 c = layerColor(k);'))
+    // A Forge style row stacks its own normal chain: no layer of it is skipped.
+    expect(s).toContain('return !gForge && w >= 1.0')
   })
 
   it('defines KEEP_ROUGH exactly once per shader (LAYER_COMPOSE only uses it)', () => {

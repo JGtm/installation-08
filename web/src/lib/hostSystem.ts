@@ -13,6 +13,8 @@ import { serverUrl } from '@/lib/api/client'
 export interface HostDriver {
   nvidiaDriver: string
   nvidiaDriverOld: boolean | null
+  /** The video memory of the card the app draws on, in GB; 0 with no graphics card, null unknown. */
+  videoMemoryGB?: number | null
 }
 
 const UNKNOWN: HostDriver = { nvidiaDriver: '', nvidiaDriverOld: null }
@@ -26,6 +28,7 @@ async function readJson(r: Response): Promise<HostDriver> {
   return {
     nvidiaDriver: typeof s.nvidiaDriver === 'string' ? s.nvidiaDriver : '',
     nvidiaDriverOld: typeof s.nvidiaDriverOld === 'boolean' ? s.nvidiaDriverOld : null,
+    videoMemoryGB: typeof s.videoMemoryGB === 'number' ? s.videoMemoryGB : null,
   }
 }
 

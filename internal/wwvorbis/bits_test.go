@@ -4,6 +4,7 @@ package wwvorbis
 
 import (
 	"bytes"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -50,6 +51,58 @@ func TestBitWriteBytes(t *testing.T) {
 	w.writeBytes([]byte{0x80, 0x01})
 	if !bytes.Equal(w.bytes(), []byte{0xAB, 0x01, 0x03, 0x00}) {
 		t.Fatalf("bytes % x", w.bytes())
+	}
+}
+
+// TestBitsMatchOneAtATime — values and byte runs of every width at every bit position read and
+// write the same stream as the plain one bit at a time form.
+func TestBitsMatchOneAtATime(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for round := range 200 {
+		var w bitWriter
+		var plain []bool
+		type field struct {
+			v uint32
+			n uint
+		}
+		var fields []field
+		bit := func(v uint32, n uint) {
+			for i := range n {
+				plain = append(plain, v>>i&1 == 1)
+			}
+		}
+		for range 40 {
+			if rnd.IntN(4) == 0 {
+				run := make([]byte, rnd.IntN(6))
+				for i := range run {
+					run[i] = byte(rnd.Uint32())
+					bit(uint32(run[i]), 8)
+					fields = append(fields, field{uint32(run[i]), 8})
+				}
+				w.writeBytes(run)
+				continue
+			}
+			f := field{rnd.Uint32(), uint(rnd.IntN(33))}
+			w.write(f.v, f.n) // the high bits past n must not reach the stream
+			bit(f.v, f.n)
+			f.v &= uint32(uint64(1)<<f.n - 1)
+			fields = append(fields, f)
+		}
+		want := make([]byte, (len(plain)+7)/8)
+		for i, on := range plain {
+			if on {
+				want[i>>3] |= 1 << (i & 7)
+			}
+		}
+		if !bytes.Equal(w.bytes(), want) {
+			t.Fatalf("round %d:\n got % x\nwant % x", round, w.bytes(), want)
+		}
+		r := newBitReader(w.bytes())
+		for i, f := range fields {
+			if got := r.read(f.n); got != f.v {
+				t.Fatalf("round %d field %d: read %d bits: got %#x want %#x", round, i, f.n, got, f.v)
+			}
+		}
 	}
 }
 

@@ -55,32 +55,40 @@ func planEquipment(families map[uint32]string, deployed map[uint32]bool) equipme
 	return plan
 }
 
-// buildEquipment writes the GLB of each planned equipment object, counting them into res (an
-// object without a readable model is marked like a weapon), and returns the index's family ->
-// key map, limited to the objects built.
-func buildEquipment(ctx context.Context, w modelWriter, plan equipmentPlan, res *Result) (map[string]string, error) {
-	prints := map[string][sha256.Size]byte{}
-	for _, key := range plan.Keys {
-		glb, err := equipmentGLB(ctx, w.a, key, w.coats)
-		if errors.Is(err, himap.ErrSansModele) {
-			if merr := writeMarker(w.dir, key); merr != nil {
-				return nil, fmt.Errorf("marker for %s: %w", key, merr)
+// equipmentPasses write the GLB of each planned equipment object (an object without a readable model
+// is marked like a weapon); once they have run, families answers the index's family -> key map,
+// limited to the objects built.
+func equipmentPasses(w modelWriter, plan equipmentPlan) (passes []pass, families func(ctx context.Context) map[string]string) {
+	built := make([]*[sha256.Size]byte, len(plan.Keys)) // each object's print, nil without a model
+	for i, key := range plan.Keys {
+		passes = append(passes, pass{"equipment " + key, func(ctx context.Context, res *Result) error {
+			glb, err := equipmentGLB(ctx, w.a, key, w.coats)
+			if errors.Is(err, himap.ErrSansModele) {
+				res.Skipped++
+				return writeMarker(w.dir, key)
 			}
-			res.Skipped++
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("equipment %s: %w", key, err)
-		}
-		n, err := writeGLB(w.dir, key, glb)
-		if err != nil {
-			return nil, fmt.Errorf("equipment %s: %w", key, err)
-		}
-		res.Built++
-		res.Bytes += n
-		prints[key] = equipmentPrint(key, glb)
+			if err != nil {
+				return err
+			}
+			n, err := writeGLB(w.dir, key, glb)
+			if err != nil {
+				return err
+			}
+			res.wrote(n)
+			p := equipmentPrint(key, glb)
+			built[i] = &p
+			return nil
+		}})
 	}
-	return equipmentFamilies(ctx, plan.Families, prints), nil
+	return passes, func(ctx context.Context) map[string]string {
+		prints := map[string][sha256.Size]byte{}
+		for i, p := range built {
+			if p != nil {
+				prints[plan.Keys[i]] = *p
+			}
+		}
+		return equipmentFamilies(ctx, plan.Families, prints)
+	}
 }
 
 // equipmentFamilies picks each family's model key: the lowest of its built keys when all of

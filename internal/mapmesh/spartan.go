@@ -60,10 +60,34 @@ var BodyAnimations = []string{
 	"combat:pistol:locomote_run_right",
 	"sprint:pistol:locomote", "crouch:pistol:idle",
 	"combat:pistol:melee_strike_1", "combat:pistol:throw_grenade", "combat:pistol:put_away", "combat:pistol:ready",
+	// Flag and hammer share this class (weap 2a392328, graph 000033ce).
+	// A missing direction or stance blends rifle hands into the two-handed grip.
+	"combat:hammer:idle", "combat:hammer:locomote_walk_front",
+	"combat:hammer:locomote_walk_frontleft", "combat:hammer:locomote_walk_left",
+	"combat:hammer:locomote_walk_backleft", "combat:hammer:locomote_walk_back",
+	"combat:hammer:locomote_walk_backright", "combat:hammer:locomote_walk_right",
+	"combat:hammer:locomote_walk_frontright", "combat:hammer:locomote_run_front",
+	"combat:hammer:locomote_run_frontleft", "combat:hammer:locomote_run_left",
+	"combat:hammer:locomote_run_backleft", "combat:hammer:locomote_run_back",
+	"combat:hammer:locomote_run_backright", "combat:hammer:locomote_run_right",
+	"combat:hammer:locomote_run_frontright", "crouch:hammer:locomote_walk_front",
+	"crouch:hammer:locomote_walk_frontleft", "crouch:hammer:locomote_walk_left",
+	"crouch:hammer:locomote_walk_backleft", "crouch:hammer:locomote_walk_back",
+	"crouch:hammer:locomote_walk_backright", "crouch:hammer:locomote_walk_right",
+	"crouch:hammer:locomote_walk_frontright", "crouch:hammer:idle",
+	"crouch:hammer:slide", "crouch:hammer:airborne_arc",
+	"sprint:hammer:locomote", "combat:hammer:airborne_arc",
+	"combat:hammer:land_hard", "combat:hammer:clamber_enter",
+	"combat:hammer:clamber_exit", "combat:hammer:dodge_back",
+	"combat:hammer:dodge_front", "combat:hammer:dodge_left",
+	"combat:hammer:dodge_right", "combat:hammer:put_away",
+	"combat:hammer:ready", "combat:hammer:throw_grenade",
+	// The flag's own throw (type ctf under the hammer class; graph 000033ce clip 356, 20 frames
+	// at 30, mode-tree slot overlay, animation type replacement, no frame event).
+	"combat:hammer:ctf:throw_ball",
 	// other classes: idle, walk and run forward
 	"combat:missile:idle", "combat:missile:locomote_walk_front", "combat:missile:locomote_run_front",
 	"combat:sword:idle", "combat:sword:locomote_walk_front", "combat:sword:locomote_run_front",
-	"combat:hammer:idle", "combat:hammer:locomote_walk_front", "combat:hammer:locomote_run_front",
 	"combat:ball:idle", "combat:ball:locomote_walk_front", "combat:ball:locomote_run_front",
 	"combat:turret:idle", "combat:turret:locomote_run_front",
 	// deaths: falling (front, back), landing (front, back)
@@ -99,9 +123,17 @@ func BuildSpartan(ctx context.Context, gameRoot string, t SpartanTarget, path, g
 	if err != nil {
 		return Summary{}, err
 	}
-	clips := bodyAnimationClips(ctx, a, m.Noeuds)
+	activations := equipmentActivations(ctx, a)
+	clips := bodyAnimationClips(ctx, a, m.Noeuds, activations)
 	announce(StepWriting)
 	extras := map[string]any{"model": "spartan-body", axesGLBKey: axesGLB}
+	if len(activations) > 0 {
+		byFamily := map[string]string{}
+		for family, id := range activations {
+			byFamily[family] = himap.NomEtiquette(id)
+		}
+		extras[equipmentActivationKey] = byFamily
+	}
 	n, err := writeFile(path, func(w io.Writer) error { return himap.EcritGLBPeauAnime(w, m, clips, generator, extras) })
 	if err != nil {
 		return Summary{}, err
@@ -114,7 +146,8 @@ func BuildSpartan(ctx context.Context, gameRoot string, t SpartanTarget, path, g
 // bodyAnimationClips decodes BodyAnimations from the Spartan's animation graph chain, on its
 // model's skeleton (nodes). A missing animation, or one from a graph whose skeleton does not
 // match (himap.GrapheAnimation.MemeSquelette), is logged and dropped; the model is still written.
-func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noeud) []himap.ClipGLB {
+// The equipment activation animations (`activations`, spartan_activation.go) are baked after them.
+func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noeud, activations map[string]uint32) []himap.ClipGLB {
 	gs, err := a.GraphesDuSpartan(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "spartan animation graphs unreadable: body written without animation", "err", err)
@@ -157,8 +190,21 @@ func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noe
 			missing++
 			continue
 		}
-		out = append(out, himap.ClipGLB{Nom: name, Clip: c, Chemin: name, Cadence: himap.CadenceAnimation(c.Animation)})
+		clip := himap.ClipGLB{Nom: name, Clip: c, Chemin: name, Cadence: himap.CadenceAnimation(c.Animation)}
+		if curve := leftHandIKCurve(gs, c); curve != nil {
+			clip.Extras = map[string]any{LeftHandIKKey: curve}
+		}
+		out = append(out, clip)
 	}
 	slog.InfoContext(ctx, "spartan body animations", "baked", len(out), "missing", missing)
+	actions := map[uint32]bool{}
+	for _, id := range activations {
+		actions[id] = true
+	}
+	if len(actions) > 0 {
+		act := activationClips(ctx, gs, skeletonMatch, actions)
+		slog.InfoContext(ctx, "spartan equipment activation animations", "actions", len(actions), "baked", len(act))
+		out = append(out, act...)
+	}
 	return out
 }

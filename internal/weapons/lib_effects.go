@@ -49,6 +49,7 @@ func (w effectWriter) libEffect(ctx context.Context, gm *library.Game, id uint32
 		}
 	}
 	withEventStarts(e.Systems, fx)
+	withEffectScale(e.Systems, fx)
 	return e, len(e.Systems) > 0, nil
 }
 
@@ -96,6 +97,7 @@ func (w effectWriter) libIdleEffect(ctx context.Context, gm *library.Game, at we
 			e.Systems = append(e.Systems, sys...)
 		}
 	}
+	withEffectScale(e.Systems, fx)
 	return e, len(e.Systems) > 0, nil
 }
 
@@ -108,6 +110,11 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 	if len(s.Emitters) == 0 {
 		return nil, false, nil
 	}
+	// A carrier (carrierSystem) draws nothing of its own, so its look is neither read nor written:
+	// its entry keeps an empty render and the view simulates it for its children alone.
+	if carrierSystem(s) {
+		return w.libEntries(s, IdleRender{}), true, nil
+	}
 	look, err := gm.ParticleLook(s.Particle)
 	if err != nil {
 		slog.WarnContext(ctx, "shot effect system left out (library look)", "effect", effect,
@@ -115,9 +122,52 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 		return nil, false, nil
 	}
 	r, err := w.libRender(gm, look)
+	if errors.Is(err, himap.ErrFormatBitmap) {
+		// One texture in a pixel format the writer does not convert leaves this system out, never the
+		// effect: returned, it dropped every system of the S7's firing effect cf6e9c21 (bitmap
+		// e3990ba9, format 2) and of 0000d526, 0000b0fc, f705ecc1 and f91d9f6a (00426056/00426057),
+		// which then drew their lights alone.
+		slog.WarnContext(ctx, "shot effect system left out (texture format)", "effect", effect,
+			"particle", fmt.Sprintf("%08x", s.Particle), "err", err)
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
+	return w.libEntries(s, r), true, nil
+}
+
+// systemDontRender is effect system flags bit 7, "don't render system": the game creates and
+// simulates the system and never draws its own particles (infinite-library
+// effect-system-flags.md, CONFIRMED from the per-frame draw collection).
+const systemDontRender = 1 << 7
+
+// carrierSystem: s is flagged "don't render system" and an emitter of it names child effects. Its
+// particles carry those effects; that the children still spawn under the flag is INFERRED (the
+// update job never reads the bit; the child-spawn code is not located).
+func carrierSystem(s library.ParticleSystem) bool {
+	if s.Flags&systemDontRender == 0 {
+		return false
+	}
+	for _, em := range s.Emitters {
+		if len(em.Effects) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// effectIDs writes effect ids as 8 hex digits (nil for none).
+func effectIDs(ids []uint32) []string {
+	var out []string
+	for _, id := range ids {
+		out = append(out, fmt.Sprintf("%08x", id))
+	}
+	return out
+}
+
+// libEntries builds a system's entries, one per emitter (libSystems), all with the render r.
+func (w effectWriter) libEntries(s library.ParticleSystem, r IdleRender) []IdleSystem {
 	out := make([]IdleSystem, 0, len(s.Emitters))
 	for _, em := range s.Emitters {
 		emitter := IdleEmitter{
@@ -127,16 +177,16 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 			StartingInterpolant: gltf32(em.Interpolant),
 			Billboard:           em.Billboard, Properties: particleFunctions(em.Properties),
 			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
+			AngleFadeRange: em.AngleFadeRange, AngleFadeCutoff: em.AngleFadeCutoff,
+			Effects: effectIDs(em.Effects),
 		}
 		emitterMotion(&emitter, em)
-		if em.Movement != 0 {
-			mt, err := gm.MovementTemplate(em.Movement)
-			if err != nil {
-				slog.WarnContext(ctx, "particle movement template unread", "effect", effect, "pmov", fmt.Sprintf("%08x", em.Movement), "err", err)
-			} else {
-				emitterMovement(&emitter, mt)
-			}
-		}
+		// Gravity, drag and rotational drag come from the emitter's own inline movement block
+		// only, never from the pmov its template field (+0x3dc) names: the GPU update fills
+		// slots 17-19 from the tag's gpu_property_block, which holds the emitter's own
+		// parameters 0-2, and an empty block gives 0 (infinite-library effects-gaps.md
+		// "Particle gravity" section 4; c18204c9 and 1e471031 have empty blocks).
+		emitterMovement(&emitter, em.Movements)
 		out = append(out, IdleSystem{
 			Location: fmt.Sprintf("%08x", s.Location), Event: s.Event, EventFlags: s.EventFlags, EventDuration: s.EventDuration,
 			CoordinateSystem: s.Coordinate, CameraMode: s.CameraMode, Flags: s.Flags, SizeScale: s.SizeScale,
@@ -149,7 +199,7 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 			NearFade: fadeOf(s.NearFade), FarFade: fadeOf(s.FarFade),
 		})
 	}
-	return out, true, nil
+	return out
 }
 
 // emitterMotion copies the Library emitter's motion fields into the entry, its vectors in GLB axes
@@ -168,21 +218,22 @@ func emitterMotion(out *IdleEmitter, em library.ParticleEmitter) {
 	}
 }
 
-// emitterMovement copies a movement template's physics gravity and drag into the entry
-// (IdleEmitter.MovementGravity, MovementDrag); a constant 0 is left out.
-func emitterMovement(out *IdleEmitter, mt *library.MovementTemplate) {
-	g, d, ok := mt.Physics()
-	if !ok {
-		return
-	}
+// emitterMovement copies the emitter's own physics movement's gravity, drag and rotational drag
+// (parameters 0, 1, 2 of its inline movement block, the GPU update's slots 17, 18, 19) into the
+// entry (IdleEmitter.MovementGravity, MovementDrag, MovementRotationalDrag). Each parameter stands
+// alone: a block holding gravity without drag still gives its gravity. An absent parameter, an
+// empty block and a constant 0 are left out (the game's slot is 0). The named pmov template is
+// never read for these.
+func emitterMovement(out *IdleEmitter, moves []library.Movement) {
+	g, d, r, _ := library.PhysicsTerms(moves)
 	pick := func(f *library.MappingFunction) *himap.FonctionParticule {
-		if f.Type == mappingConstant && f.Min == 0 && (!f.Ranged || f.Max == 0) && f.Modifier == 0 {
+		if f == nil || f.Type == mappingConstant && f.Min == 0 && (!f.Ranged || f.Max == 0) && f.Modifier == 0 {
 			return nil
 		}
 		v := particleFunctions(map[string]library.MappingFunction{"m": *f})["m"]
 		return &v
 	}
-	out.MovementGravity, out.MovementDrag = pick(g), pick(d)
+	out.MovementGravity, out.MovementDrag, out.MovementRotationalDrag = pick(g), pick(d), pick(r)
 }
 
 // libRender writes a look's textures and mesh and returns its entry.
@@ -190,15 +241,11 @@ func (w effectWriter) libRender(gm *library.Game, l *library.ParticleLook) (Idle
 	out := IdleRender{Appearance: l.Appearance, BlendMode: l.Blend, Shader: fmt.Sprintf("%08x", l.Shader),
 		Program: string(l.Program), Constants: l.Constants, CenterOffset: l.CenterOffset, SpriteRect: spriteRectOf(l.SpriteRect)}
 	for _, t := range l.Textures {
-		file, layers, mono, err := w.texture(t.Bitmap)
+		s, err := w.sheet(t.Bitmap)
 		if err != nil {
 			return IdleRender{}, err
 		}
-		srgb, signed, err := w.a.EspaceBitmap(t.Bitmap)
-		if err != nil {
-			return IdleRender{}, err
-		}
-		out.Textures = append(out.Textures, IdleTexture{Name: t.Name, File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono})
+		out.Textures = append(out.Textures, s.texture(t.Name))
 	}
 	if l.Model != 0 {
 		file, err := w.libModel(gm, l.Model)
@@ -213,27 +260,22 @@ func (w effectWriter) libRender(gm *library.Game, l *library.ParticleLook) (Idle
 // libModel writes the Library's particle mesh `id` as fx-<id>.bin, in the records model() writes
 // (x, y, z, u, v little-endian float32, GLB axes, three per triangle).
 func (w effectWriter) libModel(gm *library.Game, id uint32) (string, error) {
-	file := fmt.Sprintf("fx-%08x.bin", id)
-	if w.written[file] {
-		return file, nil
-	}
-	m, err := gm.ParticleMesh(id)
-	if err != nil {
-		return "", err
-	}
-	buf := make([]byte, 0, len(m.Positions)*5*4)
-	put := func(v float32) { buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v)) }
-	for k, p := range m.Positions {
-		put(float32(p[0]))
-		put(float32(p[2]))
-		put(float32(-p[1]) + 0)
-		put(m.UV[k][0])
-		put(m.UV[k][1])
-	}
-	if err := w.write(file, buf); err != nil {
-		return "", err
-	}
-	return file, nil
+	return w.files.mesh(id, func() ([]byte, error) {
+		m, err := gm.ParticleMesh(id)
+		if err != nil {
+			return nil, err
+		}
+		buf := make([]byte, 0, len(m.Positions)*5*4)
+		put := func(v float32) { buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v)) }
+		for k, p := range m.Positions {
+			put(float32(p[0]))
+			put(float32(p[2]))
+			put(float32(-p[1]) + 0)
+			put(m.UV[k][0])
+			put(m.UV[k][1])
+		}
+		return buf, nil
+	})
 }
 
 // particleFunctions turns the Library's mapping functions into himap's, the type the entries carry,

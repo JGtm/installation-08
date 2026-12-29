@@ -58,6 +58,9 @@ export interface Dress {
 
 const PENDING = 'pending' as const
 
+/** The default armor's paint: no coating and no visor read, so every list wears its default style. */
+const DEFAULT_ARMOR_PAINT: Pick<SpartanArmorManifest, 'coating' | 'visor'> = {}
+
 export class SpartanArmory {
   private readonly manifests = new Map<string, SpartanArmorManifest>()
   private readonly outfits = new Map<string, Promise<Outfit | null>>()
@@ -77,9 +80,12 @@ export class SpartanArmory {
    */
   private weaponLibrary: ArmorLibrary | null
   private readonly ownsWeaponLibrary: boolean
-  /** Weapon paint in progress, by player and model key. */
+  /**
+   * Weapon paint in progress, by player, model key and drawn model (`weaponPaintKey`): a weapon
+   * model (`<key>@model-<hex>`) has its own materials, so it never shares the default model's paint.
+   */
   private readonly weaponsPending = new Map<string, Promise<Coat | null>>()
-  /** Weapon paint, ready, by player and model key (null: no coating). */
+  /** Weapon paint, ready, by `weaponPaintKey` (null: no coating). */
   private readonly weaponsCache = new Map<string, Coat | null>()
   /** Map object paint (stands, racks, ground): each list's default style (no player wears a
    * coating on it), once per model key. */
@@ -128,6 +134,40 @@ export class SpartanArmory {
     return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.charm_key || null
   }
 
+  /** weaponModels: every (player, weapon, weapon model) the match's films name, so the load can fetch each one's model. */
+  weaponModels(): { xuid: string; modelKey: string; weaponModel: string }[] {
+    const out: { xuid: string; modelKey: string; weaponModel: string }[] = []
+    for (const [xuid, list] of this.weaponCoatings) {
+      for (const e of list) if (e.weapon_model && e.model_key) out.push({ xuid, modelKey: e.model_key, weaponModel: e.weapon_model })
+    }
+    return out
+  }
+
+  /** weaponModelOf: the weapon model (StringID hex) player `xuid`'s film names for weapon `modelKey`, null for the default model. */
+  weaponModelOf(xuid: string, modelKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.weapon_model || null
+  }
+
+  /** killEffectOf: the kill effect (`effe` hex) player `xuid`'s film names for weapon `modelKey`, null without one. */
+  killEffectOf(xuid: string, modelKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.kill_effect || null
+  }
+
+  /**
+   * killEffectForWeaponKey: the kill effect (`effe` hex) player `xuid` wears on the weapon a kill
+   * names by its title weapon_key (`weapon_coatings[].weapon_key`), null without one.
+   */
+  killEffectForWeaponKey(xuid: string, weaponKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.weapon_key === weaponKey && e.kill_effect)?.kill_effect || null
+  }
+
+  /** killEffects: every kill effect (`effe` hex) the match's players carry on a weapon, each once. */
+  killEffects(): string[] {
+    const out = new Set<string>()
+    for (const list of this.weaponCoatings.values()) for (const e of list) if (e.kill_effect) out.add(e.kill_effect)
+    return [...out]
+  }
+
   /** charmKeys: every charm (`ocad`) the match's players hang on a weapon, each once. */
   charmKeys(): string[] {
     const out = new Set<string>()
@@ -155,6 +195,13 @@ export class SpartanArmory {
 
   pending(xuid: string): boolean { return this.dresses.get(xuid) === PENDING }
 
+  /**
+   * defaultArmor: player `xuid` wears the default armor (no manifest served: a bot, a private
+   * profile, no sign-in, an unread GameCMS file), so no dress will ever come for them; their
+   * first-person rig is painted without one (`paintArms` with a null outfit).
+   */
+  defaultArmor(xuid: string): boolean { return !this.manifests.has(xuid) }
+
   /** dressed: settles when player `xuid`'s pending dress has (null when none is pending). */
   dressed(xuid: string): Promise<void> | null { return this.pending(xuid) ? this.dressing.get(xuid) ?? null : null }
 
@@ -165,13 +212,18 @@ export class SpartanArmory {
    * list's default style (`a7d83e8c_42c9679f`: warm gray and bronze metal, grime and scratches)
    * unless the player's coating names it, the game's rule for every list. `weaponKey`: the key
    * of the rig's weapon model, when the weapon is painted there with its own coating
-   * (`weaponCoat3d`, weapon library).
+   * (`weaponCoat3d`, weapon library). A player in the default armor (`defaultArmor`) is painted
+   * with a null outfit: no coating and no visor, so each list wears its default style, and the
+   * weapon its film's coating entry or each list's default style, as his third-person weapon is
+   * (`paintWeaponAsync`). Before, no outfit meant no paint at all: the rig showed its raw, unpainted
+   * materials, flat and pale, for every bot and every player whose armor was not served.
    */
-  async paintArms(xuid: string, outfit: Dress, materials: readonly THREE.Material[], weaponKey: string | null = null): Promise<Coat | null> {
-    const manifest = this.manifests.get(xuid)
-    if (!manifest || this.dress(xuid) !== outfit || this.disposed) return null
+  async paintArms(xuid: string, outfit: Dress | null, materials: readonly THREE.Material[], weaponKey: string | null = null): Promise<Coat | null> {
+    if (this.disposed) return null
+    const manifest = this.manifests.get(xuid) ?? null
+    if (manifest ? !outfit || this.dress(xuid) !== outfit : outfit !== null) return null
     const { armor, weapon } = await this.splitWeaponMaterials([...materials], weaponKey)
-    const { coat } = await buildMaterialsCoat(armor, manifest, this.library)
+    const { coat } = await buildMaterialsCoat(armor, manifest ?? DEFAULT_ARMOR_PAINT, this.library)
     if (this.disposed) return null
     const paint = new Map(coat)
     let weaponPainted = 0
@@ -222,7 +274,7 @@ export class SpartanArmory {
    * default style of each list; null without the weapon library (all neutral).
    */
   paintWeapon(xuid: string, modelKey: string, model: THREE.Object3D): Promise<Coat | null> {
-    const key = `${xuid}:${modelKey}`
+    const key = weaponPaintKey(xuid, modelKey, model)
     let p = this.weaponsPending.get(key)
     if (!p) {
       p = this.paintWeaponAsync(xuid, modelKey, model).catch((error: unknown) => {
@@ -237,11 +289,19 @@ export class SpartanArmory {
     return p
   }
 
+  /** Coats seen to cover their model (one coat a model), and the calls left before they are looked at again. */
+  private readonly covered = new WeakMap<Coat, number>()
+
   /** weaponCoat: weapon `modelKey`'s paint, ready and covering the model; null while pending. */
   weaponCoat(xuid: string, modelKey: string, model: THREE.Object3D): Coat | null {
-    const coat = this.weaponsCache.get(`${xuid}:${modelKey}`)
+    const coat = this.weaponsCache.get(weaponPaintKey(xuid, modelKey, model))
     if (coat == null) return null
-    return weaponMaterialsOf(model).every((m) => coat.has(m)) ? coat : null
+    // Asked for every player every picture: once it covers the model, the walk over its materials is made now and then.
+    const left = this.covered.get(coat) ?? 0
+    if (left > 0) { this.covered.set(coat, left - 1); return coat }
+    if (!weaponMaterialsOf(model).every((m) => coat.has(m))) return null
+    this.covered.set(coat, 64)
+    return coat
   }
 
   /**
@@ -293,7 +353,7 @@ export class SpartanArmory {
   }
 
   private async paintWeaponAsync(xuid: string, modelKey: string, model: THREE.Object3D): Promise<Coat | null> {
-    const key = `${xuid}:${modelKey}`
+    const key = weaponPaintKey(xuid, modelKey, model)
     const entry = this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey) ?? null
     const weaponLib = this.weaponLibrary ?? this.ownWeaponLibrary()
     if (!weaponLib) {
@@ -400,6 +460,17 @@ function skinnedOf(root: THREE.Object3D | null, index: ArmorIndex, key: string, 
 }
 
 /** weaponMaterialsOf: a weapon model's painted materials (loaded raw masks), each once. */
+/**
+ * weaponPaintKey: the weapon paint's cache key, by player, weapon key and the drawn model's object.
+ * A weapon model draws other materials than the default model: keyed by weapon key alone, the
+ * default model painted first (a frame drawn while the weapon model still loads,
+ * `ReplayScene3d.playerWeapon`'s fallback) kept its paint for the weapon model, which `weaponCoat`
+ * then never covers, and the weapon model drew unpainted.
+ */
+function weaponPaintKey(xuid: string, modelKey: string, model: THREE.Object3D): string {
+  return `${xuid}:${modelKey}:${model.uuid}`
+}
+
 function weaponMaterialsOf(model: THREE.Object3D): THREE.Material[] {
   const out = new Set<THREE.Material>()
   model.traverse((o) => {

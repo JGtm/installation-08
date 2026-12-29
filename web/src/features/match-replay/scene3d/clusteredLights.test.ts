@@ -107,7 +107,41 @@ describe('lamp grid', () => {
 })
 
 import { packAtlas } from './bakedLight'
-import { appendLampData, fitLampGrid, LAMP_CELL_SIZE, LAMP_RECORD_TEXELS } from './clusteredLights'
+import { appendLampData, fitLampGrid, LAMP_CELL_SIZE, LAMP_RECORD_TEXELS, lampAtlasCoord, lampGridStats } from './clusteredLights'
+import { LAMP_HEAD as LAMP_HEAD_TEXT } from './clusteredLightShader'
+
+describe('lampAtlasCoord (the shader lampTexelIn without an integer divide)', () => {
+  const exact = (o: number, w: number): [number, number] => [o % w, Math.floor(o / w)]
+  it('matches the integer row and column across the atlas, even with the quotient a row off', () => {
+    const widths = [7, 256, 1000, 1023, 1024, 2048, 4096, 8192]
+    for (const w of widths) {
+      const last = 16777216 - 1 // ATLAS_MAX_TEXELS - 1
+      const offsets = [0, 1, w - 1, w, w + 1, 2 * w - 1, last, last - w, Math.floor(last / w) * w, Math.floor(last / w) * w - 1]
+      for (let i = 0; i < 2000; i++) offsets.push(Math.floor(((i * 2654435761) % 4294967296) / 4294967296 * last))
+      for (const o of offsets) {
+        for (const err of [-1, 0, 1]) expect(lampAtlasCoord(o, w, err)).toEqual(exact(o, w))
+      }
+    }
+  })
+  it('the shader reads the atlas with no integer divide or modulo', () => {
+    const body = LAMP_HEAD_TEXT.slice(LAMP_HEAD_TEXT.indexOf('vec4 lampTexelIn'), LAMP_HEAD_TEXT.indexOf('vec4 lampTexel('))
+    expect(body).toContain('float(offset) / float(width)')
+    expect(body).not.toMatch(/offset\s*[%/]\s*width/)
+  })
+})
+
+describe('lampGridStats', () => {
+  it('counts the cells, their lists and the histogram', () => {
+    const grid = buildLampGrid([lamp(0, 3), { ...lamp(0, 3), position: new THREE.Vector3(1, 0, 0) }])
+    const s = lampGridStats(grid, 2, 0)
+    expect(s.lamps).toBe(2)
+    expect(s.cellSize).toBe(LAMP_CELL_SIZE)
+    expect(s.cells).toBe(grid.cells.length)
+    expect(s.nonEmpty).toBe(grid.cells.filter((c) => c.length).length)
+    expect(s.maxPerCell).toBe(2)
+    expect(s.histogram.reduce((a, b) => a + b, 0)).toBe(s.nonEmpty)
+  })
+})
 
 describe('fitLampGrid', () => {
   const at = (x: number, y: number, z: number): PlacedLight => ({ ...lamp(0, 15), position: new THREE.Vector3(x, y, z) })
@@ -228,6 +262,13 @@ describe('lampAttenuation (the game pass: spot^2 x begin^3 x far, d in game unit
     // No start: an inverse square, the viewer's guard at c^2 = 0.01.
     expect(lampFalloff(1, 4.6)).toBeCloseTo(1 - 1 / (4.6 * 4.6 * 4.6) - 1e-4 / 4.6 ** 2, 9)
     expect(lampFalloff(0, 4.6)).toBeCloseTo(100, 3)
+  })
+
+  it('bounds a light whose far start equals its end at its range (Serenity light cube, .19 = .20 = 0.2)', () => {
+    // The formula alone holds c at 0.2 and stays (1 - 0.0001) / 0.04 at every distance.
+    expect(lampFalloff(0.1, 0.2, 0.2)).toBeCloseTo((1 - 1e-4) / 0.04, 6)
+    expect(lampFalloff(0.2, 0.2, 0.2)).toBe(0)
+    expect(lampFalloff(1.5, 0.2, 0.2)).toBe(0)
   })
 
   it('squares the spot ramp as the game does, 0 at the outer half-angle', () => {

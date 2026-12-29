@@ -47,7 +47,7 @@ func weaponTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 			return meshjobs.BuildResult{}, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
-		dir := filepath.Join(root.Dir(), "weapons")
+		dir := weapons.LibraryBuildDir(root.Dir())
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return meshjobs.BuildResult{}, err
 		}
@@ -66,7 +66,7 @@ func weaponTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetDest(func(module string) string { return filepath.Join(root.Dir(), "weapons") })
+	r.SetDest(func(module string) string { return weapons.LibraryBuildDir(root.Dir()) })
 	r.Start()
 	t.Cleanup(func() { r.Stop(2 * time.Second) })
 	return r
@@ -103,9 +103,8 @@ func TestWeaponModelKeyOf(t *testing.T) {
 }
 
 // TestWeaponModelRoute_PrioritizesMissingKey — a GET for a weapon model the library has not
-// built yet moves that key to the front of the weapons jobs' dispatch order (Runner.
-// Prioritize), on JobWeapons (the ranked setup build) and JobWeaponsFull (the rest of the
-// catalog) alike, read back here through PriorityFromContext at each job's own start.
+// built yet moves that key to the front of the weapons job's dispatch order (Runner.
+// Prioritize), read back here through PriorityFromContext at the job's own start.
 func TestWeaponModelRoute_PrioritizesMissingKey(t *testing.T) {
 	root, err := store.New(t.TempDir())
 	if err != nil {
@@ -132,17 +131,14 @@ func TestWeaponModelRoute_PrioritizesMissingKey(t *testing.T) {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
 	jobs.Enqueue(meshjobs.JobWeapons)
-	jobs.Enqueue(meshjobs.JobWeaponsFull)
 	deadline := time.Now().Add(2 * time.Second)
-	for func() bool { mu.Lock(); defer mu.Unlock(); return len(seenPriority) != 2 }() && time.Now().Before(deadline) {
+	for func() bool { mu.Lock(); defer mu.Unlock(); return len(seenPriority) != 1 }() && time.Now().Before(deadline) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, module := range []string{meshjobs.JobWeapons, meshjobs.JobWeaponsFull} {
-		if p := seenPriority[module]; len(p) != 1 || p[0] != "2b1824d5" {
-			t.Fatalf("priority seen by %s = %v, want [2b1824d5]", module, p)
-		}
+	if p := seenPriority[meshjobs.JobWeapons]; len(p) != 1 || p[0] != "2b1824d5" {
+		t.Fatalf("priority seen by the weapons job = %v, want [2b1824d5]", p)
 	}
 }
 
@@ -252,7 +248,7 @@ func TestWeaponCoatingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := weaponTestHandlers(t, root, nil)
-	dir := filepath.Join(root.Dir(), "weapons")
+	dir := weapons.LibraryBuildDir(root.Dir())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +360,7 @@ func TestVehicleRouteFallback(t *testing.T) {
 	if w := get(); w.Code != 200 || w.Body.String() != "vehicle" {
 		t.Fatalf("fallback: %d %q", w.Code, w.Body.String())
 	}
-	dir = filepath.Join(root.Dir(), "weapons")
+	dir = weapons.LibraryBuildDir(root.Dir())
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}

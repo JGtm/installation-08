@@ -186,6 +186,12 @@ describe('flag waypoint label and return gauge', () => {
     expect(flagReturnFraction(null, 100, 50, fi)).toBe(0)
   })
 
+  it('before the first film reading the ring runs at the CTF mode\'s 24 s, so it does not jump at that reading', () => {
+    // Ranked films: the first reading is 0.021, about 1 s after the drop.
+    expect(flagReturnFraction(null, 0, 60, 1000 / 60)).toBeCloseTo(1 / 24, 6)
+    expect(Math.abs(flagReturnFraction(null, 0, 60, 1000 / 60)! - 0.021)).toBeLessThan(0.03)
+  })
+
   it('the drawn return meter is the remaining share: full at the drop, empty at the return', () => {
     const fi = 1000 / 30
     expect(flagReturnRemaining(null, 100, 100, fi)).toBe(1)

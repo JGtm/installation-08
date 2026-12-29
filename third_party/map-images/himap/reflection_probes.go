@@ -186,8 +186,10 @@ func ReflectionProbesOf(cheminModuleCarte string, maxFaceSize int) (probes []Pro
 	if idxErr == nil {
 		defer func() { _ = idx.Close() }()
 	}
-	out := make([]ProbeReflexion, 0, len(raw))
-	for _, p := range raw {
+	// LOCAL-CHANGE (infinite-theater-3d): the probes decode on every core, and keep the scenario's order.
+	decoded := make([]*ProbeReflexion, len(raw))
+	enParallele(len(raw), func(k int) {
+		p := raw[k]
 		var faces [CubeFaceCount]*image.NRGBA
 		var lin [CubeFaceCount]*FaceLineaire
 		var ferr error
@@ -197,8 +199,7 @@ func ReflectionProbesOf(cheminModuleCarte string, maxFaceSize int) (probes []Pro
 			faces, lin, ferr = LitFacesCubeLineaire(m, p.Bitmap)
 		}
 		if ferr != nil {
-			failed++
-			continue
+			return
 		}
 		if maxFaceSize > 0 {
 			for i, f := range faces {
@@ -213,9 +214,15 @@ func ReflectionProbesOf(cheminModuleCarte string, maxFaceSize int) (probes []Pro
 				}
 			}
 		}
-		out = append(out, ProbeReflexion{Position: p.Position, Faces: faces, Lineaire: lin, Volume: p.Volume})
+		decoded[k] = &ProbeReflexion{Position: p.Position, Faces: faces, Lineaire: lin, Volume: p.Volume}
+	})
+	out := make([]ProbeReflexion, 0, len(raw))
+	for _, p := range decoded {
+		if p != nil {
+			out = append(out, *p)
+		}
 	}
-	return out, len(raw), failed, true, nil
+	return out, len(raw), len(raw) - len(out), true, nil
 }
 
 // reflectionProbeIndex builds the cross-module search index a reflection probe's bitmap may live

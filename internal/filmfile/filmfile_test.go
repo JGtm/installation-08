@@ -107,6 +107,21 @@ func TestFilmfileRoundTrip(t *testing.T) {
 	}
 }
 
+// TestFilmfileRefusesAGap: a chunk table that skips or repeats a number is refused; the replay would
+// end at the gap and look finished.
+func TestFilmfileRefusesAGap(t *testing.T) {
+	c := cat(packet(1, 5, []byte("x")), packet(7, 6, nil))
+	for _, second := range []int{0, 2} {
+		path := filepath.Join(t.TempDir(), "gap.film")
+		if err := Write(path, []Chunk{{Index: 0, Type: ChunkTypeHeader, Data: c}, {Index: second, Type: ChunkTypeFinal, Data: c}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Read(path); err == nil {
+			t.Errorf("a film whose second chunk is numbered %d was read", second)
+		}
+	}
+}
+
 // TestFilmfileExportOfLANLayoutStaysLANReadable: a full-size header written by Write splits with
 // the plain plain reader into the same chunks (the trailer sits past the end marker).
 func TestFilmfileExportOfLANLayoutStaysLANReadable(t *testing.T) {

@@ -199,6 +199,27 @@ describe('prt3Gpu3d', () => {
     if (process.env.PRT3_GPU_NUMBERS) process.stdout.write(`${rows.join('\n')}\n`)
   })
 
+  it('starts a bitmap authored vertically (appearance bit 3) at 0.75 turn unless bit 2 draws a random one', () => {
+    const anglesOf = (appearance: number) => {
+      const s = starfield()
+      s.emitter.appearance = appearance
+      const pack = packPrt3(s, 1)
+      const f = prt3Frame(pack, 7.9, 7, 1, inputs)!
+      const out: number[] = []
+      for (let i = 0; i < prt3Instances(pack); i++) {
+        const o = blank()
+        if (prt3GpuMirror(pack, f, i, o)) out.push(o.angle)
+      }
+      expect(out.length).toBeGreaterThan(0)
+      return out
+    }
+    expect(anglesOf(0).every((a) => a === 0)).toBe(true)
+    expect(anglesOf(1 << 3).every((a) => Math.abs(a - 1.5 * Math.PI) < 1e-9)).toBe(true)
+    expect(anglesOf((1 << 3) | (1 << 2)).some((a) => Math.abs(a - 1.5 * Math.PI) > 1e-3)).toBe(true)
+    // The GLSL takes the same branch on the uniform every program already has (no new variant).
+    expect(PRT3_GPU_GLSL).toContain('(uP3Appearance & 8) != 0 ? 0.75 : 0.0')
+  })
+
   /**
    * oneShotTotals: every particle alive at `ages` seconds into a one-shot started at 5 s, over many
    * play seeds (a pass's seed, as levelEffects3d passes it), CPU (`simulateSystem` with `once`) and
@@ -313,6 +334,65 @@ describe('prt3Gpu3d', () => {
     expect(simulateSystem(open, 5 + 2.9, 3, 1, inputs, [], 5)).toEqual([])
     // A loop's frame is unchanged by the one-shot path.
     expect(prt3Frame(pack, 7, 3, 1, inputs)).toMatchObject({ once: false })
+  })
+
+  it('spawns shape 6 (debris) on the sphere of the emission radius, keeping the emission direction, as simulateSystem does', () => {
+    // The Ravager's charged blast 13afb919 event 1: shape 6 of radius 2.5, no velocity of note.
+    const s = starfield()
+    s.emitter.shape = 6
+    s.emitter.properties = { ...s.emitter.properties, emissionRadius: constant(2.5) }
+    expect(prt3GpuReasons(s, false)).toEqual([])
+    const check = (ps: LiveParticle[]) => {
+      expect(ps.length).toBeGreaterThan(20)
+      let off = 0
+      for (const p of ps) {
+        expect(Math.hypot(p.x, p.y, p.z)).toBeCloseTo(2.5, 5)
+        expect(p.dir[0]).toBeCloseTo(1, 6)
+        // Off the plane across the emission direction: a sphere, not a ring around it.
+        if (Math.abs(p.x) > 1) off++
+      }
+      expect(off).toBeGreaterThan(ps.length / 4)
+    }
+    check(simulateSystem(s, 3.3, 7, 1, inputs, []))
+    const pack = packPrt3(s, 1)
+    const f = prt3Frame(pack, 3.3, 7, 1, inputs)!
+    const gpu: LiveParticle[] = []
+    for (let i = 0; i < prt3Instances(pack); i++) {
+      const o = blank()
+      if (prt3GpuMirror(pack, f, i, o)) gpu.push(o)
+    }
+    check(gpu)
+  })
+
+  it('keeps shape 6 of a world-coordinate system on the CPU path, where its ground snap casts against the map', () => {
+    const s = starfield()
+    s.emitter.shape = 6
+    s.coordinateSystem = 0
+    expect(prt3GpuReasons(s, false)).toContain('debrisGround')
+    s.coordinateSystem = 1
+    expect(prt3GpuReasons(s, false)).not.toContain('debrisGround')
+  })
+
+  it('spawns a velocity of exactly 0 at 0.001 under billboard styles 2, 3 and 9, as simulateSystem does (exe 0x14099e60b)', () => {
+    // The Starfield's globe at velocity 0: outward at 0.001 wu/s under style 2, at rest under style 1.
+    for (const [billboard, speed] of [[2, 0.001], [3, 0.001], [9, 0.001], [1, 0]] as const) {
+      const s = starfield()
+      s.emitter.billboard = billboard
+      const check = (ps: LiveParticle[]) => {
+        expect(ps.length).toBeGreaterThan(20)
+        for (const p of ps) expect(Math.hypot(p.x, p.y, p.z) - 1.5, `billboard ${billboard}`).toBeCloseTo(speed * p.age, 6)
+      }
+      check(simulateSystem(s, 3.3, 7, 1, inputs, []))
+      const pack = packPrt3(s, 1)
+      const f = prt3Frame(pack, 3.3, 7, 1, inputs)!
+      const gpu: LiveParticle[] = []
+      for (let i = 0; i < prt3Instances(pack); i++) {
+        const o = blank()
+        if (prt3GpuMirror(pack, f, i, o)) gpu.push(o)
+      }
+      check(gpu)
+    }
+    expect(PRT3_GPU_GLSL).toContain('vel = 0.001;')
   })
 
   it('reads input 18 as 0.1 x the speed and lays the axis along the velocity, as simulateSystem does', () => {

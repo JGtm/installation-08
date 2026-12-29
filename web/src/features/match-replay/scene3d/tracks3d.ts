@@ -11,12 +11,12 @@
  * the point: the position holds, it is not interpolated across.
  */
 import { framesPerSecond } from '@/lib/replay/replayLogic'
-import { vitalsOfLife } from '@/lib/replay/replayFullRate'
+import { vitalsOfLife, type ReplayFullRateReady } from '@/lib/replay/replayFullRate'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { botKey, rosterEntryKey } from '@/lib/replay/rosterLogic'
 
 import { covers } from '../model/replaySpans'
-import { fineLifePoints } from './fineTracks3d'
+import { aimAt, fineLifePoints, lifeTick } from './fineTracks3d'
 import { axisAt, bracketAt, gaitAt, headingAt, lifeDistances, type Bracket, type Gait } from './gait3d'
 import { EYE_IN_DURATION, EYE_OUT_DURATION, eyeDrop, mergeIntervals, NO_INTERVALS, type EyeInterval } from './eye3d'
 import { filmPosture } from './posturesFilm3d'
@@ -70,6 +70,8 @@ interface Life extends LifeView {
   dist: number[]
   /** The life's shield measurements (`shields3d`). */
   shield: ShieldSamples
+  /** The life's full-rate aim axis and its tick (`fineTracks3d.aimAt`), null without a full-rate track or aim. */
+  aim: { fr: ReplayFullRateReady; tick: number } | null
 }
 
 /** A player's state at a (fractional) frame. */
@@ -98,6 +100,16 @@ export interface Tracks3d {
   sample(xuid: string, f: number): PlayerState3d | null
   /** The state of the biped at slot `slot` at frame `f` (a slot serves one life at a time). */
   sampleSlot(slot: number, f: number): PlayerState3d | null
+  /**
+   * The player's own aim (heading, pitch, degrees) at frame `f`, read on the film's full-rate aim
+   * axis (`fineTracks3d.aimAt`: linear between the two aim samples around `f`, nothing smoothed),
+   * null outside a life, for a life without a full-rate track, or before its first aim. The
+   * first-person camera reads this one: the per-shot view kick is in the recorded aim (the
+   * Library: the film's pitch rises a median 2.29 degrees 0.20 s after a rocket shot), and
+   * `sample`'s aim is resampled at the POSITIONS' instants and drawn on their curve, which can
+   * drop the aim samples that fall between two positions.
+   */
+  viewAim?(xuid: string, f: number): { h: number; p: number } | null
   /** The player's gait at frame `f` (speed, direction, distance of their life), null if not alive. */
   gait(xuid: string, f: number): Gait | null
   /** The player's life covering frame `f` (the same object on every call), null outside a life. */
@@ -110,8 +122,44 @@ export interface Tracks3d {
   lifeEndBefore(xuid: string, f: number): number | null
   /** The state at the start of the first life beginning after `f` (first spawn). */
   firstLifeAfter(xuid: string, f: number): PlayerState3d | null
+  /** The start frame of the first life beginning after `f` (the respawn), null if there is none. */
+  lifeStartAfter(xuid: string, f: number): number | null
   /** All of a player's published points. */
   allPoints(xuid: string): LifePoint[]
+  /**
+   * Whether the player is alive at frame `f` and, between lives, the bounding lives' end and start
+   * frames and the death position (`lifeStatusAt`, the end of the last life before `f`, raw track
+   * coordinates). `theater.mjs look` refuses a player who is dead at the asked time.
+   */
+  lifeAt(xuid: string, f: number): LifeAt3d
+}
+
+/**
+ * A player's life status at a frame: alive inside a life; between lives (or before the first, or
+ * after the last), the end frame of the life before (null before the first spawn), the start frame
+ * of the life after (null after the last), and where he fell (null before the first spawn).
+ */
+export type LifeAt3d =
+  | { alive: true }
+  | { alive: false; diedFrame: number | null; respawnFrame: number | null; deathPos: Vec3 | null }
+
+/**
+ * lifeStatusAt: the pure part of `Tracks3d.lifeAt` over a player's lives sorted by start: alive
+ * when a life covers `f` (`covers`, both ends inclusive), else the end of the last life finished
+ * before `f` and the start of the first life beginning after it.
+ */
+export function lifeStatusAt(
+  lives: readonly { t0: number; t1: number }[],
+  f: number,
+): { alive: true } | { alive: false; diedFrame: number | null; respawnFrame: number | null } {
+  let diedFrame: number | null = null
+  let respawnFrame: number | null = null
+  for (const life of lives) {
+    if (covers(life, f)) return { alive: true }
+    if (life.t1 < f) diedFrame = life.t1
+    else if (life.t0 > f && respawnFrame === null) respawnFrame = life.t0
+  }
+  return { alive: false, diedFrame, respawnFrame }
 }
 
 type Posture = ReturnType<typeof filmPosture>
@@ -208,6 +256,12 @@ export function buildTracks3d(doc: ReplayDocumentReady): Tracks3d {
       }
       return null
     },
+    viewAim(xuid, f) {
+      const life = (lives.get(xuid) ?? []).find((l) => covers(l, f))
+      if (!life?.aim) return null
+      const a = aimAt(life.aim.fr, f, life.aim.tick)
+      return a.known ? { h: a.h, p: a.p } : null
+    },
     gait(xuid, f) {
       const life = (lives.get(xuid) ?? []).find((l) => covers(l, f))
       return life ? gaitAt(life.pts, life.dist, f, fps) : null
@@ -233,8 +287,19 @@ export function buildTracks3d(doc: ReplayDocumentReady): Tracks3d {
       const next = (lives.get(xuid) ?? []).find((life) => life.t0 > f)
       return next ? sampleLife(next, next.t0, false, 0) : null
     },
+    lifeStartAfter(xuid, f) {
+      return (lives.get(xuid) ?? []).find((life) => life.t0 > f)?.t0 ?? null
+    },
     allPoints(xuid) {
       return (lives.get(xuid) ?? []).flatMap((l) => l.pts)
+    },
+    lifeAt(xuid, f) {
+      const list = lives.get(xuid) ?? []
+      const status = lifeStatusAt(list, f)
+      if (status.alive) return status
+      const died = status.diedFrame === null ? null : list.find((l) => l.t1 === status.diedFrame) ?? null
+      const end = died ? sampleLife(died, died.t1, false, 0) : null
+      return { ...status, deathPos: end ? [end.x, end.y, end.z] : null }
     },
   }
 }
@@ -262,7 +327,9 @@ function prepareLife(tr: ReplayDocumentReady['tracks'][number]): Life {
   if (tr.fullRate) pts = fineLifePoints(tr.fullRate)
   const t0 = tr.startFrame ?? pts[0].t
   const t1 = tr.endFrame ?? pts[pts.length - 1].t
-  return { slot: tr.slot, t0, t1, pts, dist: lifeDistances(pts), shield: shieldSamplesOf(vitalsOfLife(tr), tr.points) }
+  // The aim axis kept as is, with `fineLifePoints`' own tick, for the first-person camera (`viewAim`).
+  const aim = tr.fullRate && tr.fullRate.aimT.length > 0 ? { fr: tr.fullRate, tick: lifeTick(tr.fullRate.t) } : null
+  return { slot: tr.slot, t0, t1, pts, dist: lifeDistances(pts), shield: shieldSamplesOf(vitalsOfLife(tr), tr.points), aim }
 }
 
 // The bracket `sampleLife` reads, rewritten on every call.

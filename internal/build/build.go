@@ -29,6 +29,8 @@ type Input struct {
 	// ChunkDir is the folder holding chunk_00.bin, chunk_01.bin, ...
 	ChunkDir string
 	Zone     replay.ZoneInput
+	// FlagSpawns includes the team and neutral stands from the stored map variant, if any.
+	FlagSpawns []replay.FlagSpawn
 	// ManifestPath is the film manifest (chunk index, types, start_ms). Absent: the film
 	// still loads, but entity records and the bomb clock are not datable (no score curve).
 	ManifestPath string
@@ -146,6 +148,20 @@ type Report struct {
 // ErrUnreadable is a clear error (never a panic) for a chunk folder that cannot be loaded.
 var ErrUnreadable = errors.New("film chunks unreadable")
 
+// ErrChunkMissing: a chunk the film's manifest lists is not in its folder. The decoder stops at the
+// first gap, so the replay would end there and look finished.
+var ErrChunkMissing = errors.New("film chunk missing")
+
+// checkChunks reports the first listed chunk with no file.
+func checkChunks(dir string, listed []types.ChunkMeta) error {
+	for _, c := range listed {
+		if _, err := os.Stat(filmcache.CheminDuChunk(dir, c.Index)); errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: chunk %d of %d", ErrChunkMissing, c.Index, len(listed))
+		}
+	}
+	return nil
+}
+
 // MemoryExceededMessage is the line a decode logs just before its memory guard stops the
 // process. A parent that ran the decode in a child process reads it to name the failure.
 const MemoryExceededMessage = "memory limit exceeded, stopping decode"
@@ -175,6 +191,9 @@ func Build(ctx context.Context, in Input) (replay.ReplayDocument, Report, error)
 	film, hadManifest := loadFilm(ctx, in, matchID)
 	if film == nil {
 		return replay.ReplayDocument{}, Report{}, fmt.Errorf("%w: %s", ErrUnreadable, in.ChunkDir)
+	}
+	if err := checkChunks(in.ChunkDir, srcMeta(openManifest(ctx, in, matchID))); err != nil {
+		return replay.ReplayDocument{}, Report{}, err
 	}
 	report := newReport(matchID, in, entry.Module, hadManifest)
 	report.fillFromChunk0(in, film.Chunk(0))

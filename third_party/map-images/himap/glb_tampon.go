@@ -1,6 +1,10 @@
 package himap
 
-import "io"
+import (
+	"encoding/binary"
+	"io"
+	"math"
+)
 
 // tailleBlocGLB : la taille d'un bloc du tampon binaire du GLB.
 const tailleBlocGLB = 64 << 20
@@ -31,6 +35,65 @@ func (t *tamponGLB) ajoute(p []byte) {
 		*dernier = append(*dernier, p[:k]...)
 		p = p[k:]
 	}
+}
+
+// lotGLB is how many records of `remplit` one goroutine writes at a time.
+const lotGLB = 1 << 16
+
+// remplit (LOCAL-CHANGE (infinite-theater-3d)) appends n records of `taille` bytes on every core the
+// build may use: ecrit fills dst with the records from `debut` on.
+func (t *tamponGLB) remplit(n, taille int, ecrit func(dst []byte, debut int)) {
+	base := t.n
+	for t.n < base+n*taille {
+		if len(t.blocs) == 0 || len(t.blocs[len(t.blocs)-1]) == tailleBlocGLB {
+			t.blocs = append(t.blocs, make([]byte, 0, tailleBlocGLB))
+		}
+		dernier := &t.blocs[len(t.blocs)-1]
+		k := min(base+n*taille-t.n, tailleBlocGLB-len(*dernier))
+		*dernier = (*dernier)[:len(*dernier)+k]
+		t.n += k
+	}
+	enParallele((n+lotGLB-1)/lotGLB, func(k int) {
+		debut := k * lotGLB
+		off, octets := base+debut*taille, (min(debut+lotGLB, n)-debut)*taille
+		dst := t.blocs[off/tailleBlocGLB][off%tailleBlocGLB:]
+		if octets <= len(dst) {
+			ecrit(dst[:octets], debut)
+			return
+		}
+		lot := make([]byte, octets) // it goes on in the next block
+		ecrit(lot, debut)
+		copy(t.blocs[off/tailleBlocGLB+1], lot[copy(dst, lot):])
+	})
+}
+
+// ajouteF32 appends v's values.
+func (t *tamponGLB) ajouteF32(v []float32) {
+	t.remplit(len(v), 4, func(dst []byte, debut int) {
+		for i, x := range v[debut : debut+len(dst)/4] {
+			binary.LittleEndian.PutUint32(dst[4*i:], math.Float32bits(x))
+		}
+	})
+}
+
+// ajouteU32 appends v's values.
+func (t *tamponGLB) ajouteU32(v []uint32) {
+	t.remplit(len(v), 4, func(dst []byte, debut int) {
+		for i, x := range v[debut : debut+len(dst)/4] {
+			binary.LittleEndian.PutUint32(dst[4*i:], x)
+		}
+	})
+}
+
+// ajouteAxes appends v, vectors (x, y, z) in Halo axes, as glTF ones: (x, z, -y).
+func (t *tamponGLB) ajouteAxes(v []float32) {
+	t.remplit(len(v)/3, 12, func(dst []byte, debut int) {
+		for v := v[3*debut:]; len(dst) > 0; v, dst = v[3:], dst[12:] {
+			binary.LittleEndian.PutUint32(dst, math.Float32bits(v[0]))
+			binary.LittleEndian.PutUint32(dst[4:], math.Float32bits(v[2]))
+			binary.LittleEndian.PutUint32(dst[8:], math.Float32bits(-v[1]))
+		}
+	})
 }
 
 // aligne4 complete par des zeros jusqu'au prochain multiple de 4 octets (alignement des vues

@@ -1,6 +1,8 @@
 # Camera scripts
 
-Status: planned 2026-11-19. Owner: lead session; units 1 to 5 go to a Qwen worker.
+Status: built. Planned 2026-11-19; the panel, event-shot, export sidecar, lens/DOF, shake and
+film look described below have since shipped end to end. Owner: lead session; units 1 to 5 went
+to a Qwen worker.
 
 ## What it is
 
@@ -254,6 +256,11 @@ feature (a player leaving the film's motion to pose) is a separate plan that bui
   jolt starts; `amp` its starting size in degrees of rotation, in (0, 10]; `decay` its e-folding
   time in ms, in (0, 10000] (the size falls to 37% after `decay`, 5% after 3 x `decay`); `freq`
   its main frequency in Hz, in (0, 60], default 12. Overlapping entries add.
+- `noise` (optional, top level): `{ "yawDeg": 0.5, "pitchDeg": 0.5, "rollDeg": 0.25, "seed": 0 }`,
+  the game's steady camera rotation noise (`noiseAt`): each lane's peak offset in degrees, in
+  [0, 10], times Kurt Spencer's original 2D OpenSimplex (`scene3d/openSimplex2d.ts`, seeded by the
+  integer `seed`) read at (lane, script seconds). It adds to `shakes`. The map intro sets it to the
+  game's intro values.
 - `look` (optional): `{ "preset": "film", "tone": "aces", "exposure": 0, "contrast": 1.35,
   "saturation": 1.2, "vignette": 0.3, "grain": 0.2, "bloom": 0.5, "warmth": 0.15 }`, an opt-in
   film look for the shot, on screen and in the export alike (`scene3d/filmLook3d.ts`,
@@ -509,6 +516,10 @@ cursor, `editor.playheadMs()`), and Delete.
   the bounds to the first and last key's frames.
 - **Clean frame**: an export option that paints no HUD and no name tags, for footage that gets
   graphics composited over it later. It is off by default. It applies to any 3D export, not only scripted ones.
+- **Driving it from a shell**: `node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [out=<name>]`
+  uploads a `.json` script, sends the running app's page to that URL (via the match list, since the
+  request is read only when the match screen mounts, so the match loads again), polls the pill
+  every 3 s and prints the saved path.
 - **Camera track**: an export run by URL (`#/matches/<id>?autoexport=<script>...`) also uploads
   the camera of every encoded frame to `PUT /api/matches/{id}/exports/{name}/camera`, stored as
   `exports\<name>.camera.json` beside the clip (`GET` the same path to read it):
@@ -631,8 +642,8 @@ visual change in the viewer before reporting it done.
    `ReplayExportDialog.tsx`, `useReplayExport.ts`, `replayExportPlan.ts`, `export3dFrame.ts`;
    plus their tests.
 
-Units 1 and 2 are independent and done. 1b is next. Unit 3 needs 1b. Unit 4 needs 2 and 3 and
-waits on where the maneuver layer lives. Unit 5 needs 3.
+All five units are done: `CameraScriptPanel.tsx` (unit 4) and the export additions in
+`ReplayExportDialog.tsx`/`useReplayExport.ts` (unit 5) have since shipped.
 
 ## Acceptance
 

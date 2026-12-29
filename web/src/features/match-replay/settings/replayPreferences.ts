@@ -22,6 +22,83 @@ import { DEFAULT_EXPORT_FORMAT_ID, EXPORT_FORMAT_IDS, type ExportFormatId } from
  */
 const haloDefaults = new Map<string, string>()
 
+/**
+ * MEASURING ON THE APP'S OWN DEFAULTS (docs/FRAME-RATE.md; Jordan, 2026-12-19, after two rounds
+ * measured with his Halo files' UI Bloom off): `node tools/theater.mjs defaults on` sets the session
+ * flag below and reloads; for that page session the player's Halo settings are not applied, so every
+ * reader sees the app's own default where nothing is stored. A session flag: a restart of the app
+ * is always back on the player's settings. Nothing in the app sets it.
+ */
+export const APP_DEFAULTS_FLAG = 'it3d.appDefaults'
+const appDefaultsOnly = ((): boolean => {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(APP_DEFAULTS_FLAG) === '1'
+  } catch {
+    return false
+  }
+})()
+
+/**
+ * The player's stored settings while `defaults on` has them cleared (JSON of every `replay-` key).
+ * A page that starts without the session flag (the app restarted, `defaults off`) puts them back
+ * here, so a measurement never leaves the player on the app's defaults.
+ */
+export const PREFS_BACKUP_KEY = 'it3d.prefsBackup'
+if (!appDefaultsOnly) {
+  try {
+    const backup = typeof localStorage !== 'undefined' ? localStorage.getItem(PREFS_BACKUP_KEY) : null
+    if (backup !== null) {
+      const saved = JSON.parse(backup) as Record<string, string>
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith('replay-')) localStorage.removeItem(k)
+      }
+      for (const [k, v] of Object.entries(saved)) if (k.startsWith('replay-') && typeof v === 'string') localStorage.setItem(k, v)
+      localStorage.removeItem(PREFS_BACKUP_KEY)
+    }
+  } catch { /* storage refused or a bad backup: leave storage as it is */ }
+}
+
+/** How long after a tool's own click or key a change still counts as the tool's (the browser's user activation lasts about 5 s). */
+const TOOL_INPUT_MS = 6000
+
+/** Whether the change being made now comes from the person at the app: in one of their clicks or keys, or just after one, and not a tool's. */
+function madeByHand(): boolean {
+  if (typeof window === 'undefined') return false
+  const tool = window.__it3dToolInput
+  if (tool !== undefined && performance.now() - tool < TOOL_INPUT_MS) return false
+  return window.event?.isTrusted === true || navigator.userActivation?.isActive === true
+}
+
+/**
+ * While the player's settings are set aside (`PREFS_BACKUP_KEY`), a setting they change by hand goes
+ * into the backup too (null: a reset), so it survives the restore. A tool's change does not: a script
+ * that switches a layer off for a picture must not leave it off for the player.
+ */
+function keepInBackup(key: string, value: string | null): void {
+  if (!key.startsWith('replay-') || !madeByHand()) return
+  try {
+    const backup = localStorage.getItem(PREFS_BACKUP_KEY)
+    if (backup === null) return
+    const saved = JSON.parse(backup) as Record<string, string>
+    if (value === null) delete saved[key]
+    else saved[key] = value
+    localStorage.setItem(PREFS_BACKUP_KEY, JSON.stringify(saved))
+  } catch { /* storage refused or a bad backup: the change holds for the session */ }
+}
+
+/** Every stored `replay-` preference (the player's own settings), by key. */
+function storedPreferences(): Record<string, string> {
+  const out: Record<string, string> = {}
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith('replay-')) out[k] = localStorage.getItem(k) ?? ''
+    }
+  } catch { /* storage refused: nothing stored */ }
+  return out
+}
+
 /** The value the user stored for `key`, null when none (or storage unavailable). */
 function storedPreference(key: string): string | null {
   try {
@@ -132,9 +209,48 @@ export function persistPreference(key: string, value: string): void {
   } catch {
     /* storage refused (private browsing): the preference does not survive, the setting still works. */
   }
+  keepInBackup(key, value)
   // Subscribers are notified EVEN IF storage refused: the setting must work within the
   // session, it is its survival across reload that is lost, not its effect.
-  for (const fn of subscribers.get(key) ?? []) fn(value)
+  announcePreference(key, value)
+  for (const fn of writeListeners) fn({ key, value })
+}
+
+/**
+ * THE OTHER THREADS' COPY (2026-12-24). The 3D scene draws on a worker (the draw thread), whose
+ * storage is a copy of the page's and whose readers are this module's own copy. Every write here
+ * (a set, a reset, the player's Halo settings) is told to the write listeners, which the page's end
+ * of each open draw session forwards (`prefsWire`); that thread's readers then hear it through
+ * `announcePreference`, the same frame the page's own do.
+ */
+export type PreferenceWrite = { key: string; value: string | null } | { halo: Record<string, string> }
+const writeListeners = new Set<(write: PreferenceWrite) => void>()
+
+/** subscribePreferenceWrites — listens to every preference write; returns the unsubscribe. */
+export function subscribePreferenceWrites(fn: (write: PreferenceWrite) => void): () => void {
+  writeListeners.add(fn)
+  return () => writeListeners.delete(fn)
+}
+
+/** haloPreferences: the player's Halo settings now applied, by preference key. */
+export function haloPreferences(): Record<string, string> {
+  return Object.fromEntries(haloDefaults)
+}
+
+/**
+ * announcePreference tells this module's readers of `key` that its stored value is now `value`
+ * (null: removed), as `persistPreference` and `resetPreference` do, without writing it: the draw
+ * thread's storage copy already holds what the page wrote.
+ */
+export function announcePreference(key: string, value: string | null): void {
+  if (value !== null) {
+    for (const fn of subscribers.get(key) ?? []) fn(value)
+  } else {
+    for (const fn of resetters.get(key) ?? []) fn()
+    // The default a reset returns to is the player's Halo setting when there is one.
+    const halo = haloDefaults.get(key)
+    if (halo !== undefined) for (const fn of subscribers.get(key) ?? []) fn(halo)
+  }
   notifySources()
 }
 
@@ -156,11 +272,9 @@ export function resetPreference(key: string): void {
   } catch {
     /* storage refused: the readers still take their default. */
   }
-  for (const fn of resetters.get(key) ?? []) fn()
-  // The default a reset returns to is the player's Halo setting when there is one.
-  const halo = haloDefaults.get(key)
-  if (halo !== undefined) for (const fn of subscribers.get(key) ?? []) fn(halo)
-  notifySources()
+  keepInBackup(key, null)
+  announcePreference(key, null)
+  for (const fn of writeListeners) fn({ key, value: null })
 }
 
 /** The listeners of where values come from (`preferenceFromHalo`): the drawer's Halo marks. */
@@ -182,16 +296,31 @@ export function subscribePreferenceSource(fn: () => void): () => void {
  * being stored: the user's own choice stays the only thing written.
  */
 export function applyHaloDefaults(values: ReadonlyMap<string, string>): void {
+  if (appDefaultsOnly) return
   for (const [key, value] of values) {
     haloDefaults.set(key, value)
     if (storedPreference(key) === null) for (const fn of subscribers.get(key) ?? []) fn(value)
   }
   notifySources()
+  if (writeListeners.size > 0) {
+    const halo = haloPreferences()
+    for (const fn of writeListeners) fn({ halo })
+  }
 }
 
 /** preferenceFromHalo: whether `key`'s current value is the player's Halo setting (none stored). */
 export function preferenceFromHalo(key: string): boolean {
   return storedPreference(key) === null && haloDefaults.has(key)
+}
+
+/** haloPreference: the player's Halo setting for `key` (the default a reset falls back to), null when none. */
+export function haloPreference(key: string): string | null {
+  return haloDefaults.get(key) ?? null
+}
+
+/** storedPreferenceOf: the value the user stored for `key`, null when none (the tools' layer registry). */
+export function storedPreferenceOf(key: string): string | null {
+  return storedPreference(key)
 }
 
 /** clearHaloDefaults: tests only, back to no Halo settings. */
@@ -202,8 +331,21 @@ export function clearHaloDefaults(): void {
 
 declare global {
   interface Window {
-    /** Live tooling (footage-compare, theater.mjs): a preference set or reset as the drawer does, no reload. */
-    __it3dPrefs?: { set: (key: string, value: string) => void; reset: (key: string) => void; get: (key: string) => string | null }
+    /**
+     * Live tooling (footage-compare, theater.mjs): a preference set or reset as the drawer does, no
+     * reload; and what the readers see (`theater.mjs defaults` checks it before a measurement): the
+     * session's app-defaults flag, the Halo settings applied, the stored preferences.
+     */
+    /** When a tool last pressed a real button or key on the page (performance.now(), tools/theater/cdp.mjs). */
+    __it3dToolInput?: number
+    __it3dPrefs?: {
+      set: (key: string, value: string) => void
+      reset: (key: string) => void
+      get: (key: string) => string | null
+      appDefaultsOnly: boolean
+      halo: () => Record<string, string>
+      stored: () => Record<string, string>
+    }
   }
 }
 if (typeof window !== 'undefined') {
@@ -213,6 +355,9 @@ if (typeof window !== 'undefined') {
     get: (key) => {
       try { return localStorage.getItem(key) } catch { return null }
     },
+    appDefaultsOnly,
+    halo: () => Object.fromEntries(haloDefaults),
+    stored: storedPreferences,
   }
 }
 

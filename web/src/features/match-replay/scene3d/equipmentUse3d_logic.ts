@@ -15,6 +15,9 @@
  *     `first_person:grapple_hook_deploy` (in every FP graph).
  *   - third person, thruster: `combat:<class>:dodge_front|back|left|right`, already in the Spartan
  *     library (`internal/mapmesh/spartan.go` BodyAnimations).
+ *   - third person, carried equipment: the activation the eqip names (abilities +0x328), baked as
+ *     `<mode>:<class>:<action>` with the family's action in the GLB's `equipmentActivation`
+ *     (`internal/mapmesh/spartan_activation.go`), played by `clipSelect3d` from each use's frame.
  *
  * THE FRAMES are the document's: `carriedEquipment[].uses` (the activations of a carried object,
  * family from `abilityLabels[r].family`), `grappleLines[].t0` (the hook leaves the hand), and the
@@ -63,6 +66,27 @@ export interface UseShot {
 export interface DodgeShot {
   t: number
   dir: EvadeDir
+}
+
+/** One carried equipment use that plays its third-person activation: its frame and the equipment family. */
+export interface ActivationShot {
+  t: number
+  family: string
+}
+
+/**
+ * activationShots — every carried equipment use, by slot, sorted by frame, with its family
+ * (`abilityLabels[r].family`). Which clip plays is the Spartan library's (`equipmentActivation`,
+ * the eqip's own +0x328 field), so no family is singled out here.
+ */
+export function activationShots(doc: Pick<ReplayDocumentReady, 'carriedEquipment' | 'abilityLabels'>): Map<number, ActivationShot[]> {
+  const out = new Map<number, ActivationShot[]>()
+  for (const c of doc.carriedEquipment) {
+    const family = doc.abilityLabels?.[String(c.r)]?.family ?? ''
+    if (family) for (const t of c.uses) push(out, c.slot, { t, family })
+  }
+  for (const list of out.values()) list.sort((a, b) => a.t - b.t)
+  return out
 }
 
 /** The first-person clip of a thruster push in direction `dir`. */
@@ -120,6 +144,27 @@ export function firstPersonUses(
   for (const [slot, list] of dodges) for (const d of list) push(out, slot, { frame: d.t, action: fpEvadeAction(d.dir) })
   for (const list of out.values()) list.sort((a, b) => a.frame - b.frame)
   return out
+}
+
+/**
+ * firstPersonUseFamilies — the equipment families whose use plays a first-person clip in this match
+ * (`firstPersonUses`: carried equipment with a clip, and the grapple), deduplicated in first-seen
+ * order. Their gadget hangs in the first-person hand (`FirstPersonArms3d.showGadget`), so the load
+ * warms its first-person copy. Power-ups (`powerup_camo`) are here: they are carried equipment, not
+ * the `abilities` `carriedFamilies` reads.
+ */
+export function firstPersonUseFamilies(doc: {
+  readonly carriedEquipment?: readonly { readonly r: number; readonly uses: readonly number[] }[]
+  readonly abilityLabels?: Readonly<Record<string, { readonly family?: string } | undefined>>
+  readonly grappleLines?: readonly unknown[]
+}): string[] {
+  const out = new Set<string>()
+  for (const c of doc.carriedEquipment ?? []) {
+    const family = doc.abilityLabels?.[String(c.r)]?.family ?? ''
+    if (FP_USE_ACTION[family] && c.uses.length > 0) out.add(family)
+  }
+  if ((doc.grappleLines?.length ?? 0) > 0) out.add('grapple')
+  return [...out]
 }
 
 /** lastStartedAt — the index of the last entry of `list` (sorted by `key`) at or before `frame`, -1 when none. */

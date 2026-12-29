@@ -93,6 +93,7 @@ export function useVariantLayer(
     if (!scene || !identity) return
     const abort = new AbortController()
     let alive = true
+<<<<<<< HEAD
     const key = layerModelKey(identity)
     // The layer is pinned as soon as this mount holds it (cache hit or fresh store), not once it
     // is attached: between the two come the compiles (seconds), and any other entry stored
@@ -105,6 +106,12 @@ export function useVariantLayer(
       sessionAssetCache.acquire(key)
       pinned = true
     }
+||||||| 0a04345d
+    const key = layerModelKey(variantPath)
+=======
+    const key = layerModelKey(variantPath)
+    let pinned = false
+>>>>>>> 4a2f260e
     void (async () => {
       try {
         evictOtherLayers(identity)
@@ -137,14 +144,29 @@ export function useVariantLayer(
             packBvhUpload = layer.bvhUpload
           }
         }
+        // Pinned before the scene draws it. Unpinned through the compiles below, a model library
+        // growing past the cap evicted the layer on screen: three uploaded its textures again at the
+        // next draw, and nothing freed them after (about 267 MB an open on High, Streets, 2026-12-21).
+        if (layer && alive) {
+          sessionAssetCache.acquire(key)
+          pinned = true
+        }
         if (layer) {
           const resolvedLayer = layer
           // The recapture draws the layer for the first time: its programs are compiled off the
           // main thread first (21 s of synchronous compile on Aquarius), AFTER the layer is posed
           // and lit (`beginLayer`), whose probes set the keys the recapture draws with.
           // Not attached (unmounted meanwhile, or no map posed yet): the cache still holds the
+<<<<<<< HEAD
           // layer, unpinned by the cleanup, for a later try, instead of it being disposed here; an
           // unmount during the compile detaches it (the cleanup below), and `finishLayer` then does nothing.
+||||||| 0a04345d
+          // layer unpinned, for a later try, instead of it being disposed here; an unmount during
+          // the compile detaches it (the cleanup below), and `finishLayer` then does nothing.
+=======
+          // layer, for a later try, instead of it being disposed here; an unmount during
+          // the compile detaches it (the cleanup below), and `finishLayer` then does nothing.
+>>>>>>> 4a2f260e
           const begun = alive && timedSync('variant:attach:begin', () => scene.beginLayer(resolvedLayer))
           // The compile and the attach are most of this phase's time: the bar counts them (`variant-compile`).
           if (begun) {
@@ -192,8 +214,14 @@ export function useVariantLayer(
       alive = false
       abort.abort()
       scene.detachLayer()
+<<<<<<< HEAD
       if (pinned) sessionAssetCache.release(key)
       pinned = false
+||||||| 0a04345d
+      sessionAssetCache.release(key)
+=======
+      if (pinned) sessionAssetCache.release(key)
+>>>>>>> 4a2f260e
     }
   }, [scene, variantPath, identity, pending, progress])
 

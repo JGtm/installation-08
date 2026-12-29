@@ -9,16 +9,26 @@ import {
   blackWhiteOf,
   cameraOffsetOf,
   cameraOffsetShift,
+  depthFadeInscatterOf,
+  depthFadeRangeOf,
+  PARTICLE_GAME_TIME,
+  edgeFadeAt,
+  edgeFadeOf,
   type EffectFiles,
+  facingMeshPoint,
   firstPersonPool,
   litEnv,
   litSun,
   localFacingOf,
   materialOf,
+  particleBlendOf,
+  particleBlendState,
+  particleBlendTable,
   type MeshAxisRule,
   meshAxisRule,
   modeOf,
   nearFarOf,
+  parallelQuadAxes,
   PARTICLE_VERTEX,
   ParticlePools,
   quadCenterOffsetOf,
@@ -69,7 +79,10 @@ describe('programOf', () => {
 
   it('gives a Library sprite its billboard mode, a mesh particle its mesh', () => {
     expect(modeOf(system('4391da18', 'sprite', 1))).toBe('facing')
-    expect(modeOf(system('1b9b5020', 'mesh', 0, 'fx-12345678.bin'))).toBe('mesh')
+    expect(modeOf(system('1b9b5020', 'mesh', 3, 'fx-12345678.bin'))).toBe('mesh')
+    // Styles 0 and 1 stand a mesh on the camera's axes (vertex 8b9fc04d, billboardType 0 and 1).
+    expect(modeOf(system('c047d2b0', 'sprite', 0, 'fx-a16ed9b7.bin'))).toBe('meshFacing')
+    expect(modeOf(system('1b9b5020', 'mesh', 1, 'fx-12345678.bin'))).toBe('meshFacing')
     // A mesh of billboard style 10 lies on the style-10 quad's basis (infinite-library ede2f16).
     expect(modeOf(system('1b9b5020', 'mesh', 10, 'fx-12345678.bin'))).toBe('meshLocal')
     // A no-mesh billboard of style 6 or 10 on the mesh program lies on the marker's XZ plane (1190a1a);
@@ -160,6 +173,73 @@ describe('materialOf: the exposure override (useExposureOverride, exposureAmount
     expect(m?.uniforms.uExposure.value).toBe(1)
     expect(exposureAt(m, 4)).toBe(1)
   })
+
+  it('disableExposure ranks (2 multiply, 4 double_multiply, 7 multiply_add) skip the exposure multiply even without the look\'s own override', () => {
+    for (const rank of [2, 4, 7]) {
+      const s = crackle({})
+      s.render.blendMode = rank
+      // share 0 -> shieldExposure(0, view) = 1 / view, which the output pass's own x view cancels.
+      expect(exposureAt(materialOf(s, files, 'facing'), 4)).toBeCloseTo(0.25)
+    }
+  })
+
+  it('a non-disableExposure rank is unaffected by this override', () => {
+    const s = crackle({})
+    s.render.blendMode = 3
+    const m = materialOf(s, files, 'facing')
+    expect(m?.uniforms.uExposure.value).toBe(1)
+  })
+})
+
+describe('materialOf: rank 0 draws opaque (blending off, depth written, outside the transparent pass)', () => {
+  const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+
+  it('rank 0 disables blending and writes depth', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 0
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    const m = materialOf(s, files, 'facing')
+    expect(m?.transparent).toBe(false)
+    expect(m?.depthWrite).toBe(true)
+    expect(m?.blending).toBe(THREE.NoBlending)
+  })
+
+  it('every other rank keeps blending on, depth unwritten, in the transparent pass', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 9
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    const m = materialOf(s, files, 'facing')
+    expect(m?.transparent).toBe(true)
+    expect(m?.depthWrite).toBe(false)
+    expect(m?.blending).toBe(THREE.CustomBlending)
+  })
+})
+
+describe('materialOf: rank 5 (pre_multiplied_alpha) scales the written alpha by the look\'s own premultiplied_alpha_scale', () => {
+  const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+
+  it('rank 5 reads premultiplied_alpha_scale into uAlphaScale', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 5
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    s.render.constants = { premultiplied_alpha_scale: [0.4] }
+    expect(materialOf(s, files, 'facing')?.uniforms.uAlphaScale.value).toBe(0.4)
+  })
+
+  it('rank 5 without the constant defaults to 1 (identity)', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 5
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    expect(materialOf(s, files, 'facing')?.uniforms.uAlphaScale.value).toBe(1)
+  })
+
+  it('a non-rank-5 look ignores premultiplied_alpha_scale (uAlphaScale stays 1)', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 9
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    s.render.constants = { premultiplied_alpha_scale: [0.4] }
+    expect(materialOf(s, files, 'facing')?.uniforms.uAlphaScale.value).toBe(1)
+  })
 })
 
 describe('materialOf: the traced recipes (Library 0facd51)', () => {
@@ -201,6 +281,40 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(faded?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
   })
 
+  it('reads the plasma palette by noise difference and height off the surface, its noises crawling on the game clock (66607b16, 172bcccb)', () => {
+    const plasma = system('7094f70e', 'sprite', 1)
+    plasma.render.textures = [tex('baseTexture'), tex('paletteTexture'), tex('plasmaNoiseTextureB')]
+    plasma.render.appearance = 0x84
+    plasma.render.constants = { DepthFadeRange: [0.1], DepthFadeInvert: [1], DepthFadeExponent: [1], plasmaValueMultiplier: [1], plasmaNoiseASlideU: [0.55], plasmaNoiseASlideV: [0.55], plasmaNoiseBSlideU: [-0.55], plasmaNoiseBSlideV: [-0.55] }
+    const m = materialOf(plasma, files, 'facing')!
+    expect(m.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 6), 1, 1, 1])
+    expect(m.uniforms.uPlasmaSlide.value.toArray()).toEqual([0.55, 0.55, -0.55, -0.55])
+    // One shared clock, never a copy: the action scene writes it once a frame.
+    expect(m.uniforms.uPlasmaTime).toBe(PARTICLE_GAME_TIME)
+    // An export without the two flags has them on; an exported 0 turns each off.
+    expect(m.uniforms.uPlasmaMode.value.toArray()).toEqual([1, 1])
+    plasma.render.constants = { ...plasma.render.constants, plasmaDistortRandomOffset: [0], plasmaDepthFadeAsPaletteV: [0] }
+    expect(materialOf(plasma, files, 'facing')!.uniforms.uPlasmaMode.value.toArray()).toEqual([0, 0])
+    expect(m.fragmentShader).toContain('float paletteV = plasmaFadeV ? plasmaFade : vParams.x;')
+    // With nothing known behind it, a fade is that of a surface out of range: none when inverted.
+    expect(m.fragmentShader).toContain('if (uWaterSnap < 0.5) return uPlasmaFade.y > 0.5 ? 0.0 : 1.0;')
+  })
+
+  it('draws the broken shield crackle b7ebbb87 only against the surface behind it (e2ec040c f3b6d27e, inverted fade)', () => {
+    const crackle = system('e2ec040c', 'mesh', 1)
+    crackle.render.blendMode = 9
+    crackle.render.textures = [tex('baseTexture'), tex('uvDistortionMap'), tex('alphaMap', 4)]
+    crackle.render.constants = { DepthFadeRange: [0.1], DepthFadeInvert: [1], DepthFadeExponent: [1] }
+    crackle.render.appearance = 0x84
+    const m = materialOf(crackle, files, 'facing')!
+    expect(m.defines.COLOR_DEPTH_FADE).toBe('')
+    // Range 0.1 wu, inverted, exponent 1; blend 9 fades the color (ecInscatterScale 0).
+    expect(m.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 6), 1, 1, 0])
+    expect(m.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    crackle.render.appearance = 0x80
+    expect(materialOf(crackle, files, 'facing')!.defines.COLOR_DEPTH_FADE).toBeUndefined()
+  })
+
   it('fades the flame flipbook c8fefad4 color by its DepthFadeRange (Oddball flames 029c944c)', () => {
     const flame = system('c8fefad4', 'sprite', 9)
     flame.render.textures = [tex('baseTexture', 16), tex('alphaMap', 16), tex('paletteTexture')]
@@ -211,11 +325,70 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     flame.render.appearance = 0x85
     const m = materialOf(flame, files, 'facing')
     expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
-    expect(m?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
-    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([1, 0, 1, 1])
+    expect(m?.defines.PLASMA_DEPTH_FADE).toBe(undefined)
+    // Blend 9 binds engine-constants entry 2 (ecInscatterScale 0): the color fades (w 0).
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([1, 0, 1, 0])
     expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
     flame.render.constants = {}
     expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+  })
+
+  it('fades the derived sprite shader 4391da18 by DepthFadeRange x sizeScale (the Frag sphere c9316f79, 41a9bb4d L693-L744)', () => {
+    const sphere = system('4391da18', 'sprite', 1)
+    sphere.render.blendMode = 9
+    sphere.render.textures = [tex('baseTexture')]
+    sphere.render.constants = { DepthFadeRange: [0.5], DepthFadeExponent: [1] }
+    sphere.render.appearance = 0x90
+    expect(materialOf(sphere, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    sphere.render.appearance = 0x94
+    sphere.sizeScale = 2
+    const m = materialOf(sphere, files, 'facing')
+    expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
+    // The listing divides by DepthFadeRange x sizeScale; rank 9 binds ecInscatterScale 0: the color fades.
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(1, 6), 0, 1, 0])
+    expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    expect(depthFadeRangeOf('4391da18', { DepthFadeRange: [0.2] }, { sizeScale: 1, effectScale: 0.5 })).toBeCloseTo(0.1, 6)
+    // Every sprite-core listing divides by the same product (e478aa64 1e0b2286 L716); the plasma program keeps the bare range.
+    expect(depthFadeRangeOf('e478aa64', { DepthFadeRange: [0.8] }, { sizeScale: 2 })).toBeCloseTo(1.6, 6)
+    expect(depthFadeRangeOf('7094f70e', { DepthFadeRange: [0.8] }, { sizeScale: 2 })).toBeCloseTo(0.8, 6)
+    // DepthFadeAsVCoord forces its fade to 1, as e478aa64's.
+    sphere.render.constants = { DepthFadeRange: [0.5], DepthFadeAsVCoord: [1] }
+    expect(materialOf(sphere, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+  })
+
+  it('fades the sprite program e478aa64 color by its DepthFadeRange (the Spike glow c862e267, 1e0b2286 L684-735)', () => {
+    const glow = system('e478aa64', 'sprite', 1)
+    glow.render.blendMode = 3
+    glow.render.textures = [tex('baseTexture')]
+    glow.render.constants = { DepthFadeRange: [0.8], DepthFadeExponent: [1] }
+    glow.render.appearance = 0x80
+    expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    glow.render.appearance = 0x84
+    const m = materialOf(glow, files, 'facing')
+    expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
+    // The tag's own range (0.8 wu); blend 3 binds entry 1 (ecInscatterScale 1): the alpha fades (w 1).
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.8, 6), 0, 1, 1])
+    // The same shader drawn additive (rank 9) fades its color instead.
+    glow.render.blendMode = 9
+    expect(materialOf(glow, files, 'facing')?.uniforms.uPlasmaFade.value.w).toBe(0)
+    glow.render.blendMode = 3
+    expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    // DepthFadeAsVCoord forces e478aa64's fade to 1; a range of 0 (the starburst c18204c9) has none.
+    glow.render.constants = { DepthFadeRange: [0.1], DepthFadeAsVCoord: [1] }
+    expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    glow.render.constants = { DepthFadeRange: [0] }
+    expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    // The lerp pair of the listings: rgb x lerp(1, fade, 1 - k), a x lerp(1, fade, k).
+    expect(m?.fragmentShader).toContain('color *= mix(1.0, depthFade, 1.0 - uPlasmaFade.w);')
+    expect(m?.fragmentShader).toContain('o *= mix(1.0, depthFade, uPlasmaFade.w);')
+    // ecInscatterScale per rank (sweep-blend.md section 4): 0 on the additive ranks 1 and 9 only.
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(depthFadeInscatterOf)).toEqual([1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1])
+    // Another sprite-core shader keeps no fade.
+    const other = system('9b1c511e', 'sprite', 3)
+    other.render.textures = [tex('baseTexture')]
+    other.render.constants = { DepthFadeRange: [0.1] }
+    other.render.appearance = 0x84
+    expect(materialOf(other, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
   })
 
   it('draws a first-person-only system squished on the idle layer, fading by its unsquished depth (oddball-fp-depth.md 1.4-1.5)', () => {
@@ -277,8 +450,10 @@ describe('materialOf: Recharge skylight rain 41fb083d (fades, mid point, lit scr
     s.sizeScale = 2
     expect(cameraOffsetOf(s)).toBeCloseTo(-0.2)
     expect(materialOf(s, files, 'meshLocal')?.uniforms.uCameraOffset.value).toBeCloseTo(-0.2)
-    // Every branch builds from the shifted center (and the mesh branch shifts its vertex).
-    expect(PARTICLE_VERTEX.match(/vec3 at = center \+ camShift;/g)).toHaveLength(4)
+    // Every branch builds from the shifted center (and the mesh branch shifts its vertex): the
+    // camera-facing mesh (uFacing 7/8), vertical, local, parallel and facing branches.
+    expect(PARTICLE_VERTEX.match(/vec3 at = center \+ camShift;/g)).toHaveLength(5)
+    expect(PARTICLE_VERTEX).toMatch(/if \(uFacing > 6\.5\) \{[^}]*vec3 at = center \+ camShift;/)
     expect(PARTICLE_VERTEX).toContain('w.xyz += camShift;')
   })
 
@@ -382,6 +557,24 @@ describe('materialOf: the tint program (Library 7882650)', () => {
     expect(m.defines.CUBEUV_MAX_MIP).toBeUndefined()
   })
 
+  it('lights ece67da0 (blast smoke 9abe1a85) by one multiply on the tinted albedo, no added probe or specular', () => {
+    // Forward pixel 4a37d315: rgb = base x COLOR0 x (1 - overrideMetallic) x light + heat. With the
+    // added terms off, the Spike cloud's tint (0.198, 0.227, 0.202) scales all of its light: under
+    // a white probe of 1 and no sun its color is the tint, not the probe's white.
+    const s = system('ece67da0', 'lit', 1)
+    s.render.textures = [tex('baseTexture'), tex('normalMap'), tex('heatMap'), tex('heatPaletteTexture')]
+    s.render.constants = { overrideMetallic: [0], overrideRoughness: [1], nonMetalIor: [0.04], heatIntensity: [1000], heatFalloff: [6] }
+    const m = materialOf(s, files, 'facing') as THREE.ShaderMaterial
+    const f = (m.uniforms.uLitFlags.value as THREE.Vector4).toArray()
+    expect(f).toEqual([1, 0, 0, 0])
+    const tint = [0.198, 0.227, 0.202]
+    const amb = 1
+    // The shader's line with z = w = 0: color = 0 + (amb x 1 + sun x kernel x (1 - F)) x albedo.
+    const out = tint.map((t) => (f[2] > 0.5 ? amb : 0) + amb * t)
+    expect(out).toEqual(tint)
+    expect((m.uniforms.uHeatParams.value as THREE.Vector4).toArray()).toEqual([6, 1000, 0, 0])
+  })
+
   it('lights a lit material by the sun, from the surface toward the light', () => {
     const s = system('cd761c37', 'lit', 1)
     s.render.textures = [tex('baseTexture')]
@@ -441,6 +634,56 @@ describe('materialOf: the tint program (Library 7882650)', () => {
 
   it('draws nothing for a tint system without its texture', () => {
     expect(materialOf(system('2aed88e9', 'tint', 1), files, 'facing')).toBeNull()
+  })
+})
+
+describe('particleBlendTable: the game\'s per-rank COLOR blend (libtool blendstate, exe 0x140bb7db0)', () => {
+  it('rank 1 additive is One / One with the Add equation', () => {
+    expect(particleBlendOf(1)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneFactor })
+  })
+  it('rank 2 multiply is DestColor / Zero', () => {
+    expect(particleBlendOf(2)).toEqual({ equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.ZeroFactor })
+  })
+  it('rank 3 alpha_blend is SrcAlpha / InvSrcAlpha', () => {
+    expect(particleBlendOf(3)).toEqual({ equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 4 double_multiply is DestColor / SrcColor', () => {
+    expect(particleBlendOf(4)).toEqual({ equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.SrcColorFactor })
+  })
+  it('rank 5 pre_multiplied_alpha is One / InvSrcAlpha', () => {
+    expect(particleBlendOf(5)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 6 maximum is One / One with the Max equation', () => {
+    expect(particleBlendOf(6)).toEqual({ equation: THREE.MaxEquation, src: THREE.OneFactor, dst: THREE.OneFactor })
+  })
+  it('rank 7 multiply_add is One / InvSrcAlpha', () => {
+    expect(particleBlendOf(7)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 8 add_src_times_dstalpha is DestAlpha / One', () => {
+    expect(particleBlendOf(8)).toEqual({ equation: THREE.AddEquation, src: THREE.DstAlphaFactor, dst: THREE.OneFactor })
+  })
+  it('rank 9 add_src_times_srcalpha is SrcAlpha / One', () => {
+    expect(particleBlendOf(9)).toEqual({ equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneFactor })
+  })
+  it('rank 10 inv_alpha_blend is InvSrcAlpha / SrcAlpha', () => {
+    expect(particleBlendOf(10)).toEqual({ equation: THREE.AddEquation, src: THREE.OneMinusSrcAlphaFactor, dst: THREE.SrcAlphaFactor })
+  })
+  it('rank 0 (opaque) still falls back to the alpha_blend row in particleBlendOf; particleBlendState is what turns its blending off', () => {
+    expect(particleBlendOf(0)).toEqual(particleBlendTable[3])
+  })
+  it('an unknown rank falls back to the alpha_blend row', () => {
+    expect(particleBlendOf(99)).toEqual(particleBlendTable[3])
+  })
+})
+
+describe('particleBlendState: rank 0 (opaque) draws depth-written with blending off', () => {
+  it('rank 0 is opaque: depth written, not in the transparent pass, blending off', () => {
+    expect(particleBlendState(0)).toEqual({ transparent: false, depthWrite: true, blending: THREE.NoBlending })
+  })
+  it('every other rank keeps the prior blended, depth-tested-but-not-written state', () => {
+    for (const rank of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 99]) {
+      expect(particleBlendState(rank)).toEqual({ transparent: true, depthWrite: false, blending: THREE.CustomBlending })
+    }
   })
 })
 
@@ -509,12 +752,56 @@ describe('materialOf: appearance bits 5/6 and the prt3 look\'s own double-sided 
   const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
   const tex = (name: string): IdleTexture => ({ name, file: `fx-${name}.png`, layers: 1, srgb: false, signed: false })
 
-  it('uEdgeFade is 1 only when the emitter carries appearance bit 5', () => {
+  it('uEdgeFade is on only when the emitter carries appearance bit 5, its angles in radians', () => {
     const s = system('4391da18', 'sprite', 1)
     s.render.textures = [tex('baseTexture')]
-    expect(materialOf(s, files, 'facing')?.uniforms.uEdgeFade.value).toBe(0)
+    expect((materialOf(s, files, 'facing')?.uniforms.uEdgeFade.value as THREE.Vector4).x).toBe(0)
     s.emitter.appearance = APPEARANCE_EDGE_FADE
-    expect(materialOf(s, files, 'facing')?.uniforms.uEdgeFade.value).toBe(1)
+    // Absent angles are 0: cutoff 0, invRange 1 / 1e-4 (8b9fc04d's max(range, 1e-4)).
+    const u0 = materialOf(s, files, 'facing')?.uniforms.uEdgeFade.value as THREE.Vector4
+    expect([u0.x, u0.y, u0.z]).toEqual([1, 0, 1e4])
+    s.emitter.angleFadeRange = 30
+    s.emitter.angleFadeCutoff = 10
+    const u = edgeFadeOf(s)
+    expect(u.y).toBeCloseTo((10 * Math.PI) / 180, 6)
+    expect(u.z).toBeCloseTo(180 / (30 * Math.PI), 6)
+  })
+
+  it('edge fade: 8b9fc04d\'s saturate((pi/2 - cutoff - acos|dot(view, N)|) x invRange)', () => {
+    const s = system('4391da18', 'sprite', 2)
+    s.emitter.appearance = APPEARANCE_EDGE_FADE
+    const eye = new THREE.Vector3(0, 0, 0)
+    const n = new THREE.Vector3(0, 0, 1)
+    const at = (deg: number) => new THREE.Vector3(Math.sin((deg * Math.PI) / 180), 0, Math.cos((deg * Math.PI) / 180))
+    // The BR75's heat cards (54e44bf4, style 2): range 0, cutoff 0, so seen 45 or 89.9 degrees off
+    // the normal they are not faded; only within ~0.006 degrees of edge-on.
+    const u0 = edgeFadeOf(s)
+    expect(edgeFadeAt(at(45), eye, n, u0)).toBe(1)
+    expect(edgeFadeAt(at(89.9), eye, n, u0)).toBe(1)
+    expect(edgeFadeAt(at(90), eye, n, u0)).toBeLessThan(1e-3)
+    // Range 30, cutoff 10 degrees: full up to 50 degrees off the normal, 0 from 80, linear between.
+    s.emitter.angleFadeRange = 30
+    s.emitter.angleFadeCutoff = 10
+    const u = edgeFadeOf(s)
+    expect(edgeFadeAt(at(40), eye, n, u)).toBe(1)
+    expect(edgeFadeAt(at(65), eye, n, u)).toBeCloseTo(0.5, 5)
+    expect(edgeFadeAt(at(85), eye, n, u)).toBe(0)
+    // Off: no fade at all.
+    s.emitter.appearance = 0
+    expect(edgeFadeAt(at(90), eye, n, edgeFadeOf(s))).toBe(1)
+  })
+
+  it('the edge fade is a vertex term on the alpha only (vNearFar), never the fragment\'s view dot', () => {
+    expect(PARTICLE_VERTEX).toContain('vNearFar *= clamp((1.5707963 - uEdgeFade.y - edgeA) * uEdgeFade.z, 0.0, 1.0);')
+    expect(PARTICLE_VERTEX).toContain('vec3 eyeToP = center + camShift - cameraPosition;')
+  })
+
+  it('style 0 (screen) takes the camera back axis as its normal; style 1 does not', () => {
+    const s = system('4391da18', 'sprite', 0)
+    s.emitter.appearance = APPEARANCE_EDGE_FADE
+    expect(edgeFadeOf(s).w).toBe(1)
+    s.emitter.billboard = 1
+    expect(edgeFadeOf(s).w).toBe(0)
   })
 
   it('draws single-sided unless the emitter\'s bit 6 OR the prt3 look\'s own bit 0 says double-sided', () => {
@@ -568,6 +855,48 @@ describe('ParticlePools.write: the raw alpha and its black/white points travel t
     expect(pool.alphaBW.getY(0)).toBeCloseTo(0.6, 5)
     expect(pool.alphaBW.getZ(0)).toBeCloseTo(0, 5)
     expect(pool.color.getW(0)).toBe(0) // aColor.a: the already-remapped particle alpha, left alone.
+  })
+})
+
+describe('a camera-facing mesh particle (the shield break pop, a5580db0)', () => {
+  const files = { texture: () => new THREE.Texture(), mesh: () => new THREE.SphereGeometry(0.3) } as unknown as EffectFiles
+  const pop = (billboard: number) => {
+    const s = system('c047d2b0', 'sprite', billboard, 'fx-a16ed9b7.bin')
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-101be832.png', layers: 1, srgb: true, signed: false }]
+    return s
+  }
+
+  it('turns the band around the sphere\'s middle into a full ring square to the view', () => {
+    // A camera looking down at the player from the side: any pose gives the same ring.
+    const cam = new THREE.PerspectiveCamera()
+    cam.position.set(3, 4, 5)
+    cam.lookAt(0, 0, 0)
+    cam.updateMatrixWorld(true)
+    const right = new THREE.Vector3(), up = new THREE.Vector3(), back = new THREE.Vector3()
+    cam.matrixWorld.extractBasis(right, up, back)
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * 2 * Math.PI
+      // The band lies around the mesh's Halo z, the file's y.
+      const p = facingMeshPoint(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), right, up, 0.4)
+      expect(p.dot(back)).toBeCloseTo(0, 6)
+      expect(p.length()).toBeCloseTo(1, 6)
+    }
+    expect(facingMeshPoint(new THREE.Vector3(0, 1, 0), right, up, 0.4).dot(back)).toBeCloseTo(1, 6)
+  })
+
+  it('leaves the turn to the shader: the instance matrix holds the size and the place, not the direction', () => {
+    const pools = new ParticlePools(new THREE.Object3D(), 'shot-effect')
+    const pool = pools.poolOf('p', pop(0), files)!
+    pools.write(pool, {
+      x: 1, y: 2, z: 3, dir: [1, 0, 0], size: 2, scaleX: 1, scaleY: 1, angle: 0.7,
+      r: 1, g: 1, b: 1, alpha: 1, alphaRaw: 1, alphaBlack: 0, alphaWhite: 1, palette: 0, frame: 0, age: 0, rand0: 0, rand1: 0, mirror: 0,
+    }, new THREE.Matrix4(), new THREE.Matrix4())
+    const m = new THREE.Matrix4()
+    pool.mesh.getMatrixAt(0, m)
+    expect(m.elements.map((v) => +v.toFixed(6) + 0)).toEqual([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1])
+    const facing = (b: number) => materialOf(pop(b), files, 'meshFacing')!.uniforms.uFacing.value
+    expect([facing(0), facing(1)]).toEqual([7, 8])
+    expect(PARTICLE_VERTEX).toContain('uFacing > 7.5')
   })
 })
 
@@ -768,6 +1097,21 @@ describe('materialOf: the flow warp and frame blend (FLOW_BLEND, flowCores)', ()
     delete s.render.constants.flowStrength
     expect(materialOf(s, files, 'facing')!.defines.FLOW_BLEND).toBeUndefined()
   })
+
+  it('turns on for the flow program (0461c4a7), its alpha the blended base through the flow-pushed reads', () => {
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    // The charged Ravager burn's ground flames, f2a32055 (base fe7d996e, palette b9d0637a, flow 40f50de3).
+    const s = system('0461c4a7', 'flow', 0)
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-fe7d996e.png', layers: 15, srgb: true, signed: false },
+      { name: 'paletteTexture', file: 'fx-b9d0637a.png', layers: 1, srgb: true, signed: false },
+      { name: 'oflowmap', file: 'fx-40f50de3.png', layers: 15, srgb: false, signed: true },
+    ]
+    s.render.constants = { baseTexture_texture_frameCount: [15], oflowmap_texture_frameCount: [15], flowStrength: [0.1], oflowmap_texture_transform: [1, 1, 0, 0] }
+    const m = materialOf(s, files, 'facing')!
+    expect(m.defines.FLOW_BLEND).toBe('')
+    expect((m.uniforms.uFlow.value as THREE.Vector4).toArray().map((v) => +v.toFixed(4))).toEqual([15, 0.1, 0, 1])
+  })
 })
 
 describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root (STYLE_TEN_MESH_SHADERS)', () => {
@@ -956,5 +1300,38 @@ describe('a no-model camera-facing particle on the mesh program (Flag Spawn effe
     // sprite program's is, around the instance translation.
     expect(PARTICLE_VERTEX).toContain('vec3 center = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;')
     expect(PARTICLE_VERTEX).not.toContain('MODEL_SHADER')
+  })
+})
+describe('parallelQuadAxes: billboard style 2 lays the quad x along the particle direction (sprite vertex 8b9fc04d case 2)', () => {
+  const r6 = (v: THREE.Vector3) => v.toArray().map((c) => +c.toFixed(6) + 0)
+
+  it('stands the Flag Spawn cone (effe 8e0fadad system 2, prt3 bb6f97ba) along the pole, its center offset up the pole', () => {
+    // The app's record of the particle: its basis U Halo (0, 1, 0), W Halo (-1, 0, 0), so its direction
+    // U x W is Halo (0, 0, 1), up the pole (GLB (0, 1, 0)): the emitter's direction (1, 0, 0), velocity
+    // 0.025, through the attachment marker frame and the relative turn (0, pi/2, 0).
+    const halo = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0))
+    expect(r6(halo)).toEqual([0, 0, 1])
+    const v = new THREE.Vector3(halo.x, halo.z, -halo.y)
+    // A camera level with the stand, 3 m off along GLB x.
+    const { side, up } = parallelQuadAxes(v, new THREE.Vector3(3, 0, 0))
+    // The quad's x (the cone's long side, half 0.2) runs up the pole; its y lies across, facing the camera.
+    expect(r6(side)).toEqual([0, 1, 0])
+    expect(r6(up)).toEqual([0, 0, 1])
+    // The camera turns the quad about the pole and never lays it down.
+    const turned = parallelQuadAxes(v, new THREE.Vector3(0, 1, -3))
+    expect(r6(turned.side)).toEqual([0, 1, 0])
+    expect(r6(turned.up)).toEqual([1, 0, 0])
+    // The engine rebuilds the sprite rect from the center offset (-0.45, 0): (-0.1, -1, 2, 2), the quad's
+    // center 0.9 half sides along its x, which is now up the pole.
+    const s = system('e478aa64', 'sprite', 2)
+    s.emitter.particleCenterOffset = [-0.45, 0]
+    expect(modeOf(s)).toBe('parallel')
+    const [hx, hy, sx, sy] = spriteRectOf(s, 'parallel')
+    expect([hx, hy, +sx.toFixed(6), +sy.toFixed(6) + 0]).toEqual([1, 1, 0.9, 0])
+  })
+
+  it('puts the direction on the shader quad x and the camera cross on its y', () => {
+    expect(PARTICLE_VERTEX).toContain('vec3 up = cross(cameraPosition - at, v);')
+    expect(PARTICLE_VERTEX).toContain('vec3 w = at + v * r.x + up * r.y;')
   })
 })

@@ -15,10 +15,13 @@ package soundtags
 import (
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
@@ -47,6 +50,8 @@ const (
 	LoopStopEventOff        = 0x14
 	LoopFirstPersonEventOff = 0x18
 	LoopFirstPersonBankOff  = 0x44
+	// LoopFirstPersonStopEventOff is the shooter's stop event, in the first-person bank.
+	LoopFirstPersonStopEventOff = 0x1c
 	// MaxRadiusOff is the offset, in a one-shot sound tag's (`snd!`) data, of its maximum radius:
 	// the farthest a listener can be from the emitter and still hear it, in world units (0 = no
 	// cap). Do NOT read it on a looping sound tag (`lsnd`), which is laid out differently.
@@ -107,6 +112,12 @@ func LoopStopEvent(t *announcer.Tag) (event, bank uint32, ok bool) {
 	return eventAt(t, LoopStopEventOff, LoopBankOff)
 }
 
+// LoopFirstPersonStopEvent returns the first-person STOP event of a looping sound tag (`lsnd`) and
+// the tag of its bank (the same bank as LoopFirstPersonEvent); false when it has none.
+func LoopFirstPersonStopEvent(t *announcer.Tag) (event, bank uint32, ok bool) {
+	return eventAt(t, LoopFirstPersonStopEventOff, LoopFirstPersonBankOff)
+}
+
 // eventAt reads the event at evOff of the tag data and its bank tag at bankOff, the bank one of
 // the tag's dependencies.
 func eventAt(t *announcer.Tag, evOff, bankOff int) (event, bank uint32, ok bool) {
@@ -140,6 +151,25 @@ func MaxRadius(t *announcer.Tag) (float32, bool) {
 	return v, true
 }
 
+// LoopMaxRadiusOff is the offset, in a looping sound tag's (`lsnd`) data, of its own maximum radius
+// in world units. CONFIRMED by the Library (2026-12-25): 20 on the SPNKr rocket's two flight loops
+// (73d08a7c, 7fef284d), 15 on the Plasma Grenade's (f6b7cc8d), each the end of its falloff curve.
+const LoopMaxRadiusOff = 0x58
+
+// LoopMaxRadius reads a looping sound tag's maximum radius (LoopMaxRadiusOff); false when the data
+// is too short or the value is not a finite non-negative number.
+func LoopMaxRadius(t *announcer.Tag) (float32, bool) {
+	data := t.TagData()
+	if len(data) < LoopMaxRadiusOff+4 {
+		return 0, false
+	}
+	v := math.Float32frombits(binary.LittleEndian.Uint32(data[LoopMaxRadiusOff:]))
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
 // Media reads banks from the tags on demand and the streamed media from the game's SFX file
 // packages, opened the first time a media is not embedded in its bank.
 type Media struct {
@@ -153,6 +183,34 @@ type Media struct {
 	pool     map[uint32]uint32 // media id -> the tag of the bank that embeds it
 	objPool  map[uint32]uint32 // HIRC object id -> the tag of the bank that has it
 	attens   map[uint32]wwise.Attenuation
+	// scans, when set, holds the banks other Medias of the same build have already scanned.
+	scans *BankScans
+}
+
+// BankScans holds the ids each bank tag was found to hold, for the Medias of one build that read
+// several module indexes over the same shared modules (a map's index holds the map's own banks and
+// every global one): each bank is then unpacked and parsed for the pools once, not once an index.
+// It is safe for concurrent use.
+type BankScans struct {
+	mu    sync.Mutex
+	banks map[bankKey]*bankScan
+}
+
+// bankKey names a bank by the module it comes from: two modules can hold different tags of one id.
+type bankKey struct {
+	module string
+	tag    uint32
+}
+
+// bankScan is what the pools keep of a bank: its embedded media ids and its object ids.
+type bankScan struct {
+	once           sync.Once
+	media, objects []uint32
+}
+
+// moduleLookup is a TagSource that says which module a tag comes from; himap.ModuleIndex is one.
+type moduleLookup interface {
+	Lookup(id uint32) (group, module string, ok bool)
 }
 
 type streamRef struct {
@@ -168,6 +226,54 @@ func NewMedia(tags TagSource, deployRoot string) *Media {
 		m.lister = l
 	}
 	return m
+}
+
+// ShareScans makes m read the bank ids its pools need through s, and returns m.
+func (m *Media) ShareScans(s *BankScans) *Media {
+	m.scans = s
+	return m
+}
+
+// scan returns the ids bank tag holds, none when it cannot be read.
+func (m *Media) scan(tag uint32) *bankScan {
+	s := &bankScan{}
+	if at, ok := m.tags.(moduleLookup); ok && m.scans != nil {
+		if _, module, ok := at.Lookup(tag); ok {
+			s = m.scans.of(bankKey{module, tag})
+		}
+	}
+	s.once.Do(func() {
+		raw, err := m.tags.Extract(tag)
+		if err != nil {
+			return
+		}
+		at := wwise.IndexBKHD(raw)
+		if at < 0 {
+			return
+		}
+		b, err := wwise.ParseBank(raw[at:])
+		if err != nil {
+			return
+		}
+		s.media = slices.Collect(maps.Keys(b.Embedded))
+		s.objects = slices.Collect(maps.Keys(b.Objects))
+	})
+	return s
+}
+
+// of returns the scan of a bank, a new one the first time it is asked for.
+func (c *BankScans) of(k bankKey) *bankScan {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.banks == nil {
+		c.banks = map[bankKey]*bankScan{}
+	}
+	s := c.banks[k]
+	if s == nil {
+		s = &bankScan{}
+		c.banks[k] = s
+	}
+	return s
 }
 
 // Bank returns the parsed bank of a bank tag.
@@ -279,31 +385,24 @@ func prefetched(raw []byte) bool {
 
 // ensurePools indexes, the first time they are needed, the media id and the HIRC object id of
 // every bank tag of the game; a bank that fails to read is skipped (its ids are simply unowned).
+// An id several banks hold goes to the lowest bank tag: the index lists a group in no fixed order,
+// and two builds of one game must find the same owner.
 func (m *Media) ensurePools() {
 	if m.pool != nil || m.lister == nil {
 		return
 	}
 	m.pool = map[uint32]uint32{}
 	m.objPool = map[uint32]uint32{}
-	for _, tag := range m.lister.EntreesDuGroupe(announcer.GroupBank) {
-		raw, err := m.tags.Extract(tag)
-		if err != nil {
-			continue
-		}
-		at := wwise.IndexBKHD(raw)
-		if at < 0 {
-			continue
-		}
-		b, err := wwise.ParseBank(raw[at:])
-		if err != nil {
-			continue
-		}
-		for id := range b.Embedded {
+	tags := m.lister.EntreesDuGroupe(announcer.GroupBank)
+	slices.Sort(tags)
+	for _, tag := range tags {
+		s := m.scan(tag)
+		for _, id := range s.media {
 			if _, dup := m.pool[id]; !dup {
 				m.pool[id] = tag
 			}
 		}
-		for id := range b.Objects {
+		for _, id := range s.objects {
 			if _, dup := m.objPool[id]; !dup {
 				m.objPool[id] = tag
 			}

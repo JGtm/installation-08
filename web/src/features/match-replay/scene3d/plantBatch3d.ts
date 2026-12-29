@@ -34,6 +34,8 @@ import * as THREE from 'three'
 
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
+import { markPure } from './flatDraw3d'
+import { shadowOnlyBatches } from './compileReady3d'
 import { MESH_PROBE_KEY } from './gameReflections3d'
 import { isLayersMerged } from './layeredArrays3d'
 import { compactGeometry, kindOf } from './layerBatch3d'
@@ -44,6 +46,8 @@ import { activeLevelOverrides, levelOverrideFor, pinnedLevel, type LevelOverride
 import { tagInstances } from './surfaceProbe3d'
 import { surfaceFamily } from './surfaceProbe3d'
 import { LevelBatch, LevelCells, type LevelInstance } from './levelBatch3d'
+import { registerCullBatch, unregisterCullBatch, type BatchPlacements } from './mapCull3d'
+import { attachPieceStream } from './pieceStream3d'
 
 /** The side of a pick cell, in world units (meters): cells take the nearest point of their box. */
 export const PLANT_CELL_SIZE = 8
@@ -95,6 +99,14 @@ export interface PlantBatch {
   cells: LevelCells | null
   /** levelGeometry in batch geometry ids (-1 nothing). */
   levelIds: number[]
+  /** Per instance id: its placed object's key, finest triangles and world box (`mapCull3d`). */
+  placements: BatchPlacements
+}
+
+/** The key of placement `index` of `inst`'s node: the node group carrying the levels (all its primitives share it), else the mesh. */
+function placementKey(inst: THREE.InstancedMesh, index: number): string {
+  const node = inst.parent?.userData?.levelupPlant ? inst.parent : inst
+  return `${node.uuid}#${index}`
 }
 
 /**
@@ -173,6 +185,7 @@ export function buildLevelBatch(parts: readonly BatchPart[], pinFinest: boolean,
       placements.push({ id, part: p, index: i, world: world.clone() })
     }
   })
+  attachPieceStream(batch)
   // The inspector names the part an instance draws, not the batch's first (`tagInstances`).
   const sources: THREE.Object3D[] = []
   for (const { id, part } of placements) sources[id] = parts[part].inst
@@ -192,16 +205,25 @@ export function buildLevelBatch(parts: readonly BatchPart[], pinFinest: boolean,
   batch.userData = { ...first.userData }
   delete batch.userData.levelupPlant
   const levelIds = levelIdsOf[0]
-  if (pinFinest) return { batch, cells: null, levelIds }
-
-  // Cells by placement position, in world space (the camera's frame).
   const box = new THREE.Box3()
-  const center = new THREE.Vector3()
-  const cells = new Map<string, { box: THREE.Box3; instances: LevelInstance[] }>()
   const bounds = parts.map(({ inst }) => {
     if (!inst.geometry.boundingBox) inst.geometry.computeBoundingBox()
     return inst.geometry.boundingBox as THREE.Box3
   })
+  // Each instance's placed object, finest triangles and world box at the finest (the map cull's units and inventory).
+  const finestTris = parts.map(({ inst }) => Math.floor((inst.geometry.index?.count ?? 0) / 3))
+  const placed: BatchPlacements = { keys: [], triangles: new Uint32Array(count), boxes: new Float32Array(count * 6) }
+  for (const { id, part, index, world: m } of placements) {
+    placed.keys[id] = placementKey(parts[part].inst, index)
+    placed.triangles[id] = finestTris[part]
+    box.copy(bounds[part]).applyMatrix4(m)
+    placed.boxes.set([box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z], id * 6)
+  }
+  if (pinFinest) return { batch, cells: null, levelIds, placements: placed }
+
+  // Cells by placement position, in world space (the camera's frame).
+  const center = new THREE.Vector3()
+  const cells = new Map<string, { box: THREE.Box3; instances: LevelInstance[] }>()
   for (const { id, part, index, world: m } of placements) {
     if (pinnedIds[part] >= 0) continue
     box.copy(bounds[part]).applyMatrix4(m)
@@ -213,10 +235,10 @@ export function buildLevelBatch(parts: readonly BatchPart[], pinFinest: boolean,
     cell.instances.push({ instanceId: id, starts: parts[part].plant.starts[index] ?? [], levelGeometry: levelIdsOf[part] })
   }
   // Every part pinned: nothing to pick.
-  if (cells.size === 0) return { batch, cells: null, levelIds }
+  if (cells.size === 0) return { batch, cells: null, levelIds, placements: placed }
   const pick = new LevelCells()
   for (const c of cells.values()) pick.addCell(c.box, c.instances)
-  return { batch, cells: pick, levelIds }
+  return { batch, cells: pick, levelIds, placements: placed }
 }
 
 const objectIds = new WeakMap<object, number>()
@@ -296,6 +318,7 @@ export function attachLevelPick(batch: LevelBatch, cells: LevelCells): void {
     }
     base(renderer, scene, camera, geometry, material, group)
   }
+  markPure(batch.onBeforeRender)
   batch.onBeforeShadow = (renderer, _object, _camera, shadowCamera, geometry, depthMaterial, group) => {
     base(renderer, null as unknown as THREE.Scene, shadowCamera, geometry, depthMaterial, group)
   }
@@ -317,6 +340,7 @@ function freeWithGeometry(batch: LevelBatch): void {
   batch.geometry.addEventListener('dispose', () => {
     if (disposed) return
     disposed = true
+    unregisterCullBatch(batch)
     batch.dispose()
   })
 }
@@ -453,8 +477,15 @@ export async function batchPlants(plants: readonly PlantEntry[], parser: GltfPar
       continue
     }
     if (built.cells) attachLevelPick(built.batch, built.cells)
+    // The map cull's units (`mapCull3d`): its own counts for the main scene pass, all visible until told otherwise.
+    built.batch.cullUnitOf = registerCullBatch(built.batch, built.batch.name, built.placements)
     frame.add(built.batch)
-    for (const { entry } of group) entry.mesh.removeFromParent()
+    for (const { entry } of group) {
+      const node = entry.mesh.parent
+      entry.mesh.removeFromParent()
+      // Its glTF node, when nothing else is on it, leaves the draws' walks (Live Fire: 227 of them).
+      if (node && node !== frame && node.children.length === 0) node.visible = false
+    }
     freeWithGeometry(built.batch)
     for (const { entry, part } of group) draws.push({ entry, draw: built.batch, levels: part.plant })
     counts.batches++
@@ -497,17 +528,18 @@ export function shadowSibling(source: THREE.Mesh): THREE.Mesh | null {
     let shadow = false
     Object.defineProperty(batched, '_multiDrawCount', { get: () => (shadow ? read() : 0), set: () => {}, configurable: true })
     const build = batched.onBeforeRender
-    batched.onBeforeRender = () => { shadow = false }
+    batched.onBeforeRender = markPure(() => { shadow = false })
     batched.onBeforeShadow = (renderer, _scene, _camera, shadowCamera, geometry, depthMaterial, group) => {
       shadow = true
       build(renderer, null as unknown as THREE.Scene, shadowCamera, geometry, depthMaterial, group)
     }
     mesh = batched as unknown as THREE.Mesh
+    shadowOnlyBatches.add(mesh)
   } else {
     const inst = source as THREE.InstancedMesh
     const sibling = instancedSibling(inst, material)
-    sibling.onBeforeRender = () => { sibling.count = 0 }
-    sibling.onAfterRender = () => { sibling.count = inst.count }
+    sibling.onBeforeRender = markPure(() => { sibling.count = 0 })
+    sibling.onAfterRender = markPure(() => { sibling.count = inst.count })
     sibling.onBeforeShadow = () => { sibling.count = inst.count }
     mesh = sibling
   }

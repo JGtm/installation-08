@@ -125,7 +125,7 @@ func Build(ctx context.Context, gameRoot, dataDir string) (entries, bytes int, e
 	slog.InfoContext(ctx, "names cracked", "weapon atlas", len(names))
 	kfNames := resolveKillfeedNames(ix)
 	slog.InfoContext(ctx, "kill feed names", "named", len(kfNames))
-	tagsByIndex, kfTagsByIndex, err := weapTagsByIndex(ix, kfNames)
+	tagsByIndex, kfTagsByIndex, err := weapTagsByIndex(ctx, ix, kfNames)
 	if err != nil {
 		return 0, 0, fmt.Errorf("tags by index: %w", err)
 	}

@@ -8,14 +8,14 @@
  * `ready` it calls `onFetched`, and the pre-game page loads the replay in place.
  *
  * Signed out, it offers the app's existing sign-in (`useAuthState().login` and its
- * `SignInPlate`), so the page stays on this match while the user signs in. The words and the
+ * `SignInOverlay`), so the page stays on this match while the user signs in. The words and the
  * action per state are `matchNotFetchedModel.ts`, tested there.
  */
 import { useEffect, useState } from 'react'
 
 import { matchNotFetchedView, NOT_FETCHED_TITLE } from './matchNotFetchedModel'
 import { ProgressLine } from './ProgressLine'
-import { SignInPlate } from './SignInPlate'
+import { SignInOverlay } from './SignInPlate'
 import type { UseAuthStateResult } from './useAuthState'
 import { useMatchFetchQueue } from './useMatchFetchQueue'
 
@@ -64,7 +64,7 @@ export function MatchNotFetched({ matchId, auth, onFetched, onBack, pollMs }: Ma
           Back to matches
         </button>
       </div>
-      {auth.phase.phase === 'pending' ? <SignInPlate phase={auth.phase} onCancel={auth.logout} /> : null}
+      <SignInOverlay auth={auth} />
     </div>
   )
 }

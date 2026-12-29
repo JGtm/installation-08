@@ -17,9 +17,16 @@ import * as THREE from 'three'
 import type { GLTFLoader, GLTFLoaderPlugin, GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
+import { API_BASE_URL } from '@/lib/api/client'
+
+import { fetchMesh } from './meshFetch'
 import { withMeshopt } from './meshoptGeometry3d'
 import { measureSince, now } from './perf3d'
 import { sharedLoad } from './sharedLoads3d'
+import { RAW_SURFACE, RawSurfaceMaterial } from './signedNormals3d'
+import { TEXEL_SOURCE } from './texelRelease3d'
+
+export { isSignedNormal } from './signedNormals3d'
 
 /** The folder that serves the Basis transcoder: the build's own assets, at the app's base URL. */
 export const BASIS_TRANSCODER_PATH = `${import.meta.env.BASE_URL}assets/`
@@ -96,7 +103,7 @@ class CompressedMips implements GLTFLoaderPlugin {
   }
 }
 
-/** The KTX2 vkFormats of the game's own blocks a map GLB carries (himap blocs_bc.go). */
+/** The KTX2 vkFormats of the game's own blocks a map GLB or a library image carries (himap blocs_bc.go). */
 const VK_BC5_SNORM = 142
 const VK_BC7_UNORM = 145
 const VK_BC7_SRGB = 146
@@ -134,10 +141,25 @@ export function bcTexture(bytes: ArrayBuffer): THREE.CompressedTexture | null {
   return texture
 }
 
-/** isSignedNormal: the texture is a signed two-channel normal map (`bcTexture`'s BC5): its samples
- *  run -1..1, the layered shaders remap them to the 0..1 convention of the encoded maps. */
-export function isSignedNormal(texture: THREE.Texture | null | undefined): boolean {
-  return texture?.format === THREE.SIGNED_RED_GREEN_RGTC2_Format
+/**
+ * parseKtx2Bytes decodes one KTX2 image as the load does (`countedBy`'s `parseBytes`, uncounted):
+ * the game's own blocks read straight, a Basis file through `ktx2`. For a library's image file
+ * (`sharedKtx2Image`) and a released map texture that has to come back (`texelRelease3d`).
+ */
+export function parseKtx2Bytes(ktx2: KTX2Loader, bytes: ArrayBuffer): Promise<THREE.CompressedTexture> {
+  const bc = bcTexture(bytes)
+  if (bc) return Promise.resolve(bc)
+  return new Promise<THREE.CompressedTexture>((resolve, reject) => {
+    ktx2.parse(bytes, (texture) => resolve(texture as THREE.CompressedTexture), reject)
+  })
+}
+
+/** Where a GLB's bytes come from, for its images' `TEXEL_SOURCE` (`texelRelease3d`). */
+export interface GlbOrigin {
+  /** The served path the GLB was fetched from. */
+  path: string
+  /** Where its binary chunk data starts in the file (`glbBinStart`). */
+  binStart: number
 }
 
 /** The loader GLTFLoader is handed for KTX2 images: `load` for an image behind a URL (what
@@ -150,23 +172,29 @@ interface ImageLoader extends Pick<KTX2Loader, 'load'> {
  *  renderer: its formats are that GPU's), by URL (`sharedLoad`: its lifetime). */
 const sharedKtx2 = new WeakMap<KTX2Loader, Map<string, Promise<THREE.CompressedTexture>>>()
 
+/** A shared image's fetch: no caller may end it for the others. */
+const NEVER_ABORTED = new AbortController().signal
+
+/** apiPath: `url` (what GLTFLoader resolved an image's URI to) as the API client takes it. */
+function apiPath(url: string): string {
+  return API_BASE_URL !== '' && url.startsWith(API_BASE_URL) ? url.slice(API_BASE_URL.length) : url
+}
+
 /**
- * sharedKtx2Image: the transcoded image at `url`, fetched and transcoded once for every GLB parser
- * that asks for it (GLTFLoader's own `sourceCache` is per parser, so two loaders of the same
- * first-person texture transcoded it twice). The texture it resolves is never handed out: callers
- * take a `cloneShared` of it.
+ * sharedKtx2Image: the image at `url`, fetched and decoded once for every GLB parser that asks for
+ * it (GLTFLoader's own `sourceCache` is per parser, so two loaders of the same first-person texture
+ * transcoded it twice). It comes in the bundles its models come in (`fetchMesh`), not in a request of
+ * its own, and the game's own blocks are read as they are (`parseKtx2Bytes`). The texture it resolves
+ * is never handed out: callers take a `cloneShared` of it.
  */
 function sharedKtx2Image(ktx2: KTX2Loader, url: string): Promise<THREE.CompressedTexture> {
   let byUrl = sharedKtx2.get(ktx2)
   if (!byUrl) sharedKtx2.set(ktx2, byUrl = new Map())
-  return sharedLoad(byUrl, url, () => {
+  return sharedLoad(byUrl, url, async () => {
     const start = now()
-    return new Promise<THREE.CompressedTexture>((resolve, reject) => {
-      ktx2.load(url, (texture) => {
-        measureSince('ktx2', start)
-        resolve(texture as THREE.CompressedTexture)
-      }, undefined, reject)
-    })
+    const texture = await parseKtx2Bytes(ktx2, await fetchMesh(apiPath(url), () => {}, NEVER_ABORTED))
+    measureSince('ktx2', start)
+    return texture
   })
 }
 
@@ -247,14 +275,17 @@ class DirectKtx2Images implements GLTFLoaderPlugin {
   readonly name = 'IT3D_direct_ktx2_images'
   private readonly parser: GLTFParser
   private readonly images: ImageLoader
-  constructor(parser: GLTFParser, images: ImageLoader) {
+  private readonly origin: GlbOrigin | null
+  constructor(parser: GLTFParser, images: ImageLoader, origin: GlbOrigin | null) {
     this.parser = parser
     this.images = images
+    this.origin = origin
   }
 
   beforeRoot(): null {
     const parser = this.parser as GLTFParser & { sourceCache: Record<number, Promise<THREE.Texture>> }
     const images = this.images
+    const origin = this.origin
     const load = parser.loadImageSource.bind(parser)
     parser.loadImageSource = (sourceIndex, loader) => {
       const def = (parser.json.images as Array<{ bufferView?: number; mimeType?: string; extras?: unknown }> | undefined)?.[sourceIndex]
@@ -266,6 +297,11 @@ class DirectKtx2Images implements GLTFLoaderPlugin {
       const promise = parser.getDependency('bufferView', def.bufferView).then((bytes: ArrayBuffer) => images.parseBytes(bytes)).then((texture) => {
         if (def.extras && typeof def.extras === 'object') Object.assign(texture.userData, def.extras)
         texture.userData.mimeType = def.mimeType ?? 'image/ktx2'
+        // Where its bytes are in the served file, so its levels may leave the CPU once uploaded.
+        const view = (parser.json.bufferViews as Array<{ buffer?: number; byteOffset?: number; byteLength: number }> | undefined)?.[def.bufferView as number]
+        if (origin && view && (view.buffer ?? 0) === 0) {
+          texture.userData[TEXEL_SOURCE] = { path: origin.path, start: origin.binStart + (view.byteOffset ?? 0), length: view.byteLength }
+        }
         return texture as THREE.Texture
       })
       parser.sourceCache[sourceIndex] = promise
@@ -276,11 +312,28 @@ class DirectKtx2Images implements GLTFLoaderPlugin {
 }
 
 /**
+ * RawSurfaces: the GLTFLoader plugin that loads a raw surface's material (`extras.surfaceBrute`) as
+ * one that reads the game's signed normal maps (`signedNormals3d.RawSurfaceMaterial`).
+ */
+class RawSurfaces implements GLTFLoaderPlugin {
+  readonly name = 'IT3D_raw_surfaces'
+  private readonly parser: GLTFParser
+  constructor(parser: GLTFParser) {
+    this.parser = parser
+  }
+
+  getMaterialType(materialIndex: number): typeof THREE.Material | null {
+    const def = (this.parser.json.materials as Array<{ extras?: Record<string, unknown> }> | undefined)?.[materialIndex]
+    return def?.extras?.[RAW_SURFACE] ? RawSurfaceMaterial : null
+  }
+}
+
+/**
  * withKtx2 lets `loader` read compressed geometry (`withMeshopt`) and KTX2 images through `ktx2` (the renderer's loader, `createKtx2Loader`),
  * counted by `loader`'s manager. Without one, the GLB loads as before (an image that only exists as
  * KTX2 then has no texture). Returns `loader`.
  */
-export function withKtx2(loader: GLTFLoader, ktx2: KTX2Loader | null): GLTFLoader {
+export function withKtx2(loader: GLTFLoader, ktx2: KTX2Loader | null, origin: GlbOrigin | null = null): GLTFLoader {
   // The same GLBs carry compressed geometry (build format 3): every caller reads it.
   withMeshopt(loader)
   if (!ktx2) return loader
@@ -290,7 +343,8 @@ export function withKtx2(loader: GLTFLoader, ktx2: KTX2Loader | null): GLTFLoade
   return loader
     .setKTX2Loader(images as unknown as KTX2Loader)
     .register((parser) => new CompressedMips(parser))
-    .register((parser) => new DirectKtx2Images(parser, images))
+    .register((parser) => new DirectKtx2Images(parser, images, origin))
+    .register((parser) => new RawSurfaces(parser))
 }
 
 /**

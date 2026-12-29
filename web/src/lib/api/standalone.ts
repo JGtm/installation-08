@@ -142,7 +142,16 @@ export interface IndexingProgress {
 /** How long `fetchMatches` waits between asks while the server rebuilds its match index. */
 export const INDEXING_POLL_MS = 500
 
-function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
+/** `GET /api/matches/details` — how far the server has read the list details (mode, playlist, score)
+ *  of a large match store. While it runs, the list leaves out those of the matches not read yet. */
+export async function fetchMatchDetails(signal?: AbortSignal): Promise<IndexingProgress> {
+  const res = await fetch('/api/matches/details', { signal })
+  if (!res.ok) throw new ApiError(`GET /api/matches/details: HTTP ${res.status}`, res.status, await readErrorBody(res))
+  return (await res.json()) as IndexingProgress
+}
+
+/** waitFor resolves after `ms`, or rejects as soon as `signal` aborts. */
+export function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException('Aborted', 'AbortError'))
@@ -342,10 +351,14 @@ export type AuthStateValue = 'signed_out' | 'pending' | 'signed_in' | 'failed'
 export interface AuthStateBody {
   state: AuthStateValue
   gamertag?: string
+  /** The signed-in player's id, which a new gamertag does not change. */
+  xuid?: string
   verificationUri?: string
   userCode?: string
   expiresAt?: string
   error?: string
+  /** Why the sign-in failed, as a code (`failed*` in `authroutes.go`). */
+  reason?: string
   /** True from a `--read-only` server, which never signs in. */
   readOnly?: boolean
 }

@@ -25,7 +25,7 @@ interface Props {
 
 export function ReplayRoundBreakOverlay({ doc, frame, locale }: Props) {
   const t = REPLAY_TEXT[locale]
-  const transitions = useMemo(() => roundTransitions(scoreTimelineOf(doc)), [doc])
+  const transitions = useMemo(() => roundTransitions(scoreTimelineOf(doc), doc.roundClock), [doc])
   const windowFrames = useMemo(
     () => Math.max(1, Math.round(msToFrames(ROUND_BREAK_WINDOW_MS, doc))),
     [doc],

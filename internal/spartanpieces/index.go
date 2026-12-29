@@ -13,7 +13,7 @@
 // reference the library has no coatings section and the painted materials stay in
 // their neutral render (LevelUp's own documented behavior).
 //
-// The library lands in <data dir>/spartan-pieces; its files are written atomically
+// The library lands in <data dir>/spartan-pieces/r<schema> (LibraryBuildDir); its files are written atomically
 // (temp name then rename) and index.json is written last, so its presence says the
 // build is complete.
 package spartanpieces
@@ -22,6 +22,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/llampwall/infinite-theater-3d/internal/librev"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 )
 
 // SchemaPieces is the version of the index format (Index) and the files it names,
@@ -33,7 +36,24 @@ import (
 // view reads 2 and 3 alike (ARMOR_INDEX_SCHEMAS). 4 (onyx): the macro-layered object shaders
 // read their layer-1 color map by texture rank (infinite-library 33bd403), the index unchanged.
 // 5 (onyx): the shader's detail block (infinite-library ef1eda7), the index unchanged.
-const SchemaPieces = 5
+// 6: the images are the game's own blocks where it stores BC7, BC1 or BC5, else KTX2
+// (internal/texdepot), their names the whole digest; the index unchanged.
+const SchemaPieces = 6
+
+// LibraryName is the piece library's folder in the data folder (internal/librev has the layout).
+const LibraryName = "spartan-pieces"
+
+// LibraryDir is the folder this build reads the piece library from.
+func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaPieces) }
+
+// ServedDir is the folder the piece library is served from: LibraryDir's, or the last version's
+// while this one has none (librev.ServedDir).
+func ServedDir(dataDir string) string { return librev.ServedDir(dataDir, LibraryName, SchemaPieces) }
+
+// LibraryBuildDir is the folder this build writes the piece library into.
+func LibraryBuildDir(dataDir string) string {
+	return librev.BuildDir(dataDir, LibraryName, SchemaPieces)
+}
 
 // FileIndex is the library's index file; its presence says the build is complete.
 const FileIndex = "index.json"
@@ -61,9 +81,6 @@ const filePrefixPiece = "piece-"
 // filePrefixAttachment prefixes an attachment GLB file name with its key.
 const filePrefixAttachment = "attachment-"
 
-// filePrefixTexture prefixes a shared image file name with its content digest.
-const filePrefixTexture = "texture-"
-
 // filePrefixCoating prefixes a coating file name with its style key.
 const filePrefixCoating = "coating-"
 
@@ -73,24 +90,23 @@ const filePrefixSwatch = "swatch-"
 // fileExtensionGLB is the extension of every model file of the library.
 const fileExtensionGLB = ".glb"
 
-// digestLength is the hex digits of the content digest in a texture file name.
-const digestLength = 16
-
 // keySeparator joins the two halves of a piece key.
 const keySeparator = "-"
 
 // idFormat is the hex form of a game identifier (8 digits, unsigned 32 bits).
 const idFormat = "%08x"
 
-// libraryFileNames are the only file names the library folder holds, the ones the
-// library route serves: LevelUp's whitelist.
-// LOCAL-CHANGE (infinite-theater-3d): depot textures may also be KTX2 (the KTX2 pass output).
+// libraryFileNames are the only file names the library folder holds beside its
+// shared images (texdepot.IsImage), the ones the library route serves: LevelUp's
+// whitelist.
 var libraryFileNames = regexp.MustCompile(`^(index\.json|coatings\.json|piece-[0-9a-f]{8}-[0-9a-f]{8}\.glb|attachment-[0-9a-f]{8}(-[0-9]+)?\.glb|` +
-	`texture-[0-9a-f]{16}\.(png|jpg|ktx2)|coating-[0-9a-f]{8}\.json|swatch-[0-9a-f]{8}\.png)$`)
+	`coating-[0-9a-f]{8}\.json|swatch-[0-9a-f]{8}\.png)$`)
 
 // LibraryFile says whether name is one of the library's own file names (index,
 // coating table, piece, attachment, shared image, coating file, swatch).
-func LibraryFile(name string) bool { return libraryFileNames.MatchString(name) }
+func LibraryFile(name string) bool {
+	return libraryFileNames.MatchString(name) || texdepot.IsImage(name)
+}
 
 // FileType is the content type served for a library file name.
 func FileType(name string) string {

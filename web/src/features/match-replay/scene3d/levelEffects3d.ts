@@ -9,6 +9,7 @@ import { type LevelLensFlareData, LevelLensFlares3d, parseLevelLensFlares, parti
 import { EffectFiles, meshAxisRule, modeOf, ParticlePools, type Pool } from './particleDraw3d'
 import { billHalfOf, effectDebugArmed, effectDebugTarget, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { haloOf, materialFacts, meshFacts, particleRows, r4, type LevelDrawPath } from './levelEffectDebug3d'
+import { FrameGroundProbe } from './groundProbe3d'
 import { prt3GpuCount, prt3GpuOff, prt3GpuReasons } from './prt3Gpu3d'
 import { Prt3GpuPools, type Prt3GpuPool } from './prt3GpuPool3d'
 import { GeneratorPools, genSeed } from './particleGenerators3d'
@@ -17,9 +18,9 @@ import { warmDrawn } from './compileReady3d'
 import type { MotionTrigger } from './mapMotion3d'
 import { lightAge, lightAt, lightSeed } from './shotLights3d'
 import { toThree } from './tracks3d'
-import { Trails } from './trailGenerators3d'
+import { staticPath, Trails } from './trailGenerators3d'
 import type { ReplayFlagCarryReady, ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
-import { flagSpanAt, homeAnchorOf } from '../layers/flagCarriesLayer'
+import { homeAnchorOf } from '../layers/flagCarriesLayer'
 import { flagBannerInk } from './flagBanner3d'
 import { padIncomingEffectAt, type DeviceTargetSpan } from './forgeProps3d'
 import type { PadSpot } from './pickups3d'
@@ -33,6 +34,7 @@ import {
   IN_SCALE_A,
   IN_SCALE_B,
   SHAPE_CUBE,
+  SHAPE_DEBRIS,
   SYSTEM_WORLD_ORIENTATION,
   propertyAt,
   simulateSystem,
@@ -43,6 +45,7 @@ import {
   type LiveParticle,
   type ObjectColorOverrides,
   type ParticleFunction,
+  withRenderedSystems,
   type PeriodicPart,
 } from './weaponIdleEffects3dModel'
 
@@ -61,7 +64,11 @@ interface Placement {
   /** A function-gated Forge attachment's gate function and its object's labels (ForgeObjectEffect Gate, Labels). */
   gate?: string
   labels?: string[]
-  /** The flag whose home state turns this gated placement on (`flagSpawnGates`). */
+  /**
+   * The flag paired by `flagSpawnGates`: for a Flag Spawn, the flag whose away state turns the
+   * placement on; for a Flag Delivery Plate (FLAG_CAPTURED_GATE), the flag of the plate's own
+   * (capturing) team.
+   */
   flag?: ReplayFlagCarryReady
   /** A gated Forge attachment's object (its mvar index, ForgeObjectEffect Object). */
   object?: number
@@ -114,23 +121,92 @@ function parseMarkerFrames(raw: unknown): Record<string, EffectFrame[]> | undefi
  * position to 0 when the flag spawns on it and to 1 when a player takes the flag from it
  * (Device_SetPosition, CONFIRMED in its bytecode: functions 0x7609 and 0x7c7c). The Flag Spawn
  * (`mach` f075ae6a) carries one attachment, the effect 8e0fadad at marker b26cbdd4, gated by its
- * function bd8059b5 (CONFIRMED, `libtool tag f075ae6a`). INFERRED from the game footage: the
- * effect is on while the flag is home, off while it is away.
+ * function bd8059b5 (CONFIRMED, `libtool tag f075ae6a`), the StringID `flag_missing`. The CTF
+ * mode script sets it to 1.0 on CTF:OnFlagTaken and 0.0 on CTF:OnFlagReset with a 0.1 s
+ * transition (CONFIRMED, the mode script): the effect is an ABSENCE marker, on while the flag
+ * is away from its stand (carried or dropped anywhere), off while it sits home. INFERRED: the
+ * value before a round's first take is 0 (effect off at round start).
  */
 export const FLAG_SPAWN_LABEL = '590852e1'
 
 /**
+ * FLAG_CAPTURED_GATE: the Flag Delivery Plate's object function `35c56392`, the StringID
+ * `flag_captured` (CONFIRMED, infinite-library zone-walls-and-objectives.md "The flag stand's
+ * effects", SOLVED.md 2026-12-24). `CTF:OnScoringEvent` resolves the delivery plate that just
+ * fired the score (the carrier's OWN base, never the stand the flag was taken from) and runs
+ * `FlagCaptureEffectThread`, which sets the plate's team to the scoring team then sets this
+ * function 1.0 for `flagCaptureEffectLoopTime` 2.5 s (`FLAG_CAPTURE_EFFECT_SECONDS`). Unlike
+ * `flag_missing`, no away-span of a carried flag drives it: the plate plays once per capture, at
+ * the capturing team's own base, in the capturing team's color.
+ */
+export const FLAG_CAPTURED_GATE = '35c56392'
+
+/** FLAG_CAPTURE_EFFECT_SECONDS: `CONFIG.flagCaptureEffectLoopTime` (CONFIRMED, modectf.lua). */
+export const FLAG_CAPTURE_EFFECT_SECONDS = 2.5
+
+/**
+ * playsFromGateStart: whether a placement's systems run their loops from its gate's start (true for
+ * every function-gated attachment) instead of a seeded phase. Each time the gate's function turns
+ * on, the attachment update creates a new looping effect from event 0 (CONFIRMED in the exe,
+ * infinite-library forge-objects.md "Non-looping attachments", gate 0x1405fbbc4, creator
+ * 0x140898b9c with the loop request): the Delivery Plate's 53467df6 on `flag_captured` and the flag
+ * spawn's 8e0fadad on `flag_missing` alike, looping in their own tags or not.
+ */
+export function playsFromGateStart(p: Pick<Placement, 'gate'>): boolean {
+  return !!p.gate
+}
+
+/** The statistic name `doc.objectives` publishes for a flag capture (`match_objective_stats`). */
+export const FLAG_CAPTURE_STAT = 'flag_captures'
+
+/**
+ * flagCaptureFramesByTeam: the frame of every `flag_captures` objective action in `objectives`,
+ * grouped by the scoring player's own team (`roster`, by xuid) and sorted ascending. A capture
+ * whose player has no resolved team is left out: there is no team color to draw it in.
+ */
+export function flagCaptureFramesByTeam(
+  objectives: readonly { stat: string; t: number; xuid: string }[],
+  roster: readonly { xuid: string; team?: number }[],
+): Map<number, number[]> {
+  const teamOf = new Map(roster.map((r) => [r.xuid, r.team]))
+  const out = new Map<number, number[]>()
+  for (const a of objectives) {
+    if (a.stat !== FLAG_CAPTURE_STAT) continue
+    const team = teamOf.get(a.xuid)
+    if (team === undefined) continue
+    const list = out.get(team)
+    if (list) list.push(a.t); else out.set(team, [a.t])
+  }
+  for (const list of out.values()) list.sort((a, b) => a - b)
+  return out
+}
+
+/**
+ * flagCaptureSince: the frame since which `team`'s own delivery plate is still playing its
+ * `flag_captured` effect at `frame` — the latest capture frame in the sorted `frames` that is at
+ * or before `frame` and still within `durationFrames` (2.5 s) of it — or null when none is.
+ */
+export function flagCaptureSince(frames: readonly number[], frame: number, durationFrames: number): number | null {
+  let since: number | null = null
+  for (const f of frames) { if (f > frame) break; since = f }
+  return since !== null && frame < since + durationFrames ? since : null
+}
+
+/**
  * flagSpawnGates keeps the gated placements a match state drives and drops the rest (they stay off,
- * as before they were exported): a gated placement on a `flag_spawn` object (FLAG_SPAWN_LABEL)
- * takes the flag whose home (`homeAnchorOf`) is nearest its origin in the plane; one with no flag
- * that came home is dropped. Ungated placements pass unchanged.
+ * as before they were exported): a gated placement on a `flag_spawn` object (FLAG_SPAWN_LABEL), or
+ * a Flag Delivery Plate (FLAG_CAPTURED_GATE), takes the flag whose home (`homeAnchorOf`) is
+ * nearest its origin in the plane — the Delivery Plate sits at the same base as that team's own
+ * stand, so its flag's team is the plate's own (capturing) team. One with no flag that came home
+ * is dropped. Ungated placements pass unchanged.
  */
 export function flagSpawnGates(placements: readonly Placement[], carries: readonly ReplayFlagCarryReady[]): Placement[] {
   const homes = carries.flatMap((c) => { const h = homeAnchorOf(c); return h ? [{ c, h }] : [] })
   const out: Placement[] = []
   for (const p of placements) {
     if (!p.gate) { out.push(p); continue }
-    if (!p.labels?.includes(FLAG_SPAWN_LABEL) || homes.length === 0) continue
+    const paired = p.labels?.includes(FLAG_SPAWN_LABEL) || p.gate === FLAG_CAPTURED_GATE
+    if (!paired || homes.length === 0) continue
     let best = homes[0]
     let bestD = Infinity
     for (const home of homes) {
@@ -158,17 +234,23 @@ export function flagSpawnTargets(placements: readonly Placement[]): Map<number, 
 }
 
 /**
- * flagHomeSince: the frame the placement's flag came home and sits there at `frame` (its `home`
- * span's first frame), null while it is away or the film says nothing.
+ * flagAwaySince: the frame since which the placement's flag has been away from its stand
+ * (any state but `home`: carried, carried_open, or dropped) and still is at `frame`, walking
+ * back through any run of such away spans to the one it left home on. Null while the flag
+ * sits home at `frame`, or when the film says nothing for `frame` (including before the
+ * round's first take: `flagSpanAt`/`flag.spans` cover no interval there, matching the
+ * INFERRED "off at round start").
  */
-/** gatedFlagEffectPlays: off until the state the flag spawn's gate function reads is decoded. */
-export function gatedFlagEffectPlays(): boolean {
-  return false
-}
-
-export function flagHomeSince(flag: ReplayFlagCarryReady, frame: number): number | null {
-  const now = flagSpanAt(flag, frame)
-  return now && now.state === 'home' ? now.t0 : null
+export function flagAwaySince(flag: ReplayFlagCarryReady, frame: number): number | null {
+  const spans = flag.spans
+  let idx = -1
+  for (let i = 0; i < spans.length; i++) {
+    if (frame >= spans[i].t0 && frame <= spans[i].t1) { idx = i; break }
+  }
+  if (idx === -1 || spans[idx].state === 'home') return null
+  let since = spans[idx].t0
+  for (let i = idx - 1; i >= 0 && spans[i].state !== 'home'; i--) since = spans[i].t0
+  return since
 }
 
 /**
@@ -249,7 +331,7 @@ export function parseLevelEffects(raw: unknown): LevelEffects | null {
   const vec = (x: unknown): x is Vec => Array.isArray(x) && x.length === 3 && x.every(n => typeof n === 'number' && Number.isFinite(n))
   const effects: Record<string, ShotEffect> = {}
   for (const [key, e] of Object.entries(v.effects)) {
-    if (/^[0-9a-f]{8}$/.test(key) && e && Array.isArray(e.systems) && Array.isArray(e.cameraRange) && e.cameraRange.length === 2 && e.cameraRange.every(Number.isFinite)) effects[key] = e
+    if (/^[0-9a-f]{8}$/.test(key) && e && Array.isArray(e.systems) && Array.isArray(e.cameraRange) && e.cameraRange.length === 2 && e.cameraRange.every(Number.isFinite)) effects[key] = withRenderedSystems(e)
   }
   const placements = v.placements.filter(p => p && typeof p.effect === 'string' && effects[p.effect] && vec(p.position) && vec(p.orientation))
   return { effects, placements }
@@ -399,6 +481,63 @@ export function eventStartsAt(l: EffectLoop & { events: EffectEventTimes[] }, se
       clock.next = back
       clock.pass++
     }
+  }
+  return clock.starts
+}
+
+/** An event's length (seconds) from a duration value: 0 reads as 1 s, as `eventSeconds` reads a system's. */
+const eventLength = (v: number) => Math.max(1e-3, v || 1)
+
+/**
+ * parallelSetSpans: for a looping parallel effect `l` whose events do not all last the whole set,
+ * per event whether it spans the set (no delay, a fixed duration equal to the set's period, every
+ * bound fixed); null when the effect is not parallel or every event spans it. A parallel LOD starts
+ * every event together (each after its own delay); an event that ends waits, and only when the last
+ * one ends does a looping effect restart them all; the period is the longest event's delay plus
+ * duration, and the loop start event is not read (CONFIRMED in the exe, infinite-library
+ * oddball-effect-chain.md 12.2: start 0x1404e2bac, end of set 0x1404f3cb8, restart 0x140581934).
+ * So a spanning event loops on its own duration, and a shorter one plays once per set
+ * (`parallelStartsAt`), not every time its own duration runs out: the Delivery Plate's 53467df6,
+ * event 0 of 1 s and event 1 of 0.3 s, plays event 1 at 0, 1 and 2 s after a capture.
+ */
+export function parallelSetSpans(l: EffectLoop | undefined): boolean[] | null {
+  if (!l || l.parallel !== true || !l.events || l.events.length < 2) return null
+  const evs = l.events
+  const fixed = evs.every((e) => !(e.delay[1] > e.delay[0]) && !(e.duration[1] > e.duration[0]))
+  const period = Math.max(...evs.map((e) => Math.max(0, e.delay[0]) + eventLength(e.duration[0])))
+  const spans = evs.map((e) => fixed && Math.max(0, e.delay[0]) === 0 && eventLength(e.duration[0]) === period)
+  return spans.every(Boolean) ? null : spans
+}
+
+/**
+ * parallelStartsAt: for the looping parallel effect `l` (`parallelSetSpans`) of the placement seeded
+ * `seed`, started at age 0, the start (seconds) of each event's latest play at or before `age`
+ * (-Infinity: not played yet). Each pass starts every event at the pass's start plus its own delay
+ * (drawn in its bounds for each pass); the next pass starts when the last event of this one ends.
+ * `clock` carries the walk between frames, as `eventStartsAt`'s does (rewound when `age` goes back).
+ */
+export function parallelStartsAt(l: EffectLoop & { events: EffectEventTimes[] }, seed: number, age: number, clock: EventClock): number[] {
+  const n = l.events.length
+  if (age < clock.age || clock.starts.length !== n) {
+    clock.t = 0
+    clock.next = 0
+    clock.pass = 0
+    clock.starts.length = n
+    clock.starts.fill(-Infinity)
+  }
+  clock.age = age
+  for (let guard = 0; guard < 4096; guard++) {
+    let end = clock.t
+    for (let e = 0; e < n; e++) {
+      const ev = l.events[e]
+      const key = Math.imul(seed + 1, 0x9e3779b1) ^ Math.imul(clock.pass + 1, 0x85ebca6b) ^ Math.imul(e + 1, 0xc2b2ae35)
+      const start = clock.t + Math.max(0, pickIn(ev.delay, unitHash(key)))
+      if (start <= age) clock.starts[e] = start
+      end = Math.max(end, start + eventLength(pickIn(ev.duration, unitHash(key ^ 0x2545f491))))
+    }
+    if (end > age) break
+    clock.t = end
+    clock.pass++
   }
   return clock.starts
 }
@@ -784,6 +923,8 @@ export class LevelEffects3dLayer implements ActionLayer3d {
   private triggers: (MotionTrigger | null)[] | null = null
   /** Per placement, its frame in the root's space (`levelEffectAnchor`), built once with the index. */
   private anchors: THREE.Matrix4[] | null = null
+  /** The match's `flag_captures` frames by team (`flagCaptureFramesByTeam`), built once from the document. */
+  private captureFramesByTeam: Map<number, number[]> | null = null
   /**
    * Per placement, its light volumes (generator kind 'volume', shader e11fafc2: the beam drawn as
    * camera-facing profiles, lightVolume3d), made at load (prepareVolumes) with the generator's
@@ -792,6 +933,8 @@ export class LevelEffects3dLayer implements ActionLayer3d {
   private volumes: { placement: number; mesh: LightVolumeMesh; delay: number; duration: number }[] = []
   /** Per placement, the rotation from the map's axes into its frame (`worldToEmitter`), built with the anchors. */
   private toEmitter: number[][] | null = null
+  /** The map's ground under emission shape 6's particles (`FrameGroundProbe`), made at its first cast. */
+  private probe: FrameGroundProbe | null = null
   /** Per placement of a sequential effect (`sequentialEvents`), its walk through the events (`eventStartsAt`). */
   private readonly clocks = new Map<number, EventClock>()
   /** Per drawn pool, the radius that holds its system's particles (`systemReach`), measured once. */
@@ -975,18 +1118,22 @@ export class LevelEffects3dLayer implements ActionLayer3d {
       const scheduled = this.alwaysOn && sequentialEvents(index.loops?.[effect])
       for (const g of fx.generators ?? []) if (g.kind === 'particles' && g.camera !== 1) this.gens.prepare(g, files)
       const atEffect = index.placements.filter((p) => p.effect === effect)
+      // A gated placement of a parallel effect whose events differ in length (`parallelSetSpans`,
+      // update's `starts`): a system on an event shorter than the set plays once from each pass.
+      const spans = atEffect.some(playsFromGateStart) ? parallelSetSpans(index.loops?.[effect]) : null
       fx.systems.forEach((s, j) => {
         if (!systemShown(s, false, false) || DROPPED_LEVEL_PARTICLES.has(s.particle)) return
         const id = `${effect}:${j}`
+        const scheduledSys = scheduled || (spans !== null && spans[s.event] !== true)
         // A system at its own marker plays once per instance (`systemFrames`): its plays scale with them.
         const per = systemPlayCount(atEffect, s.location)
         // The GPU path (prt3GpuPool3d, window.__it3dPrt3Gpu) for every play of an eligible system,
         // looping or one-shot (a scheduled event, a trigger): an eligible system has no CPU pool.
         // A system whose one-shot the port does not cover (its age-rate grid) still loops on the GPU,
         // its one-shots on the CPU pool.
-        const once = scheduled || n.once > 0
+        const once = scheduledSys || n.once > 0
         const eligible = prt3GpuCount(s, once)
-        const loopOnly = !eligible && once && !scheduled && n.loop > 0 && !prt3GpuOff() && prt3GpuReasons(s, false).length === 0
+        const loopOnly = !eligible && once && !scheduledSys && n.loop > 0 && !prt3GpuOff() && prt3GpuReasons(s, false).length === 0
         const gpu = eligible || loopOnly ? this.gpu.prepare(id, s, j, files, (eligible ? n.loop + n.once : n.loop) * per, eligible && once) : null
         if (gpu && eligible) return
         made.push(Promise.resolve(s.render.model ? files.meshRead(s.render.model) : null).then(() => this.pools.poolOf(id, s, files)))
@@ -1238,18 +1385,36 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           if (since === null) continue
           pAge = since
         }
-        // A gated attachment plays only from the state that drives it: a flag spawn's home effect
-        // while its flag is home, looping from the frame it came home (`flagSpawnGates`).
-        // The flag spawn's gated effect (8e0fadad) is a hazard band and a warning triangle: it is
-        // not what a home flag shows in the game, and the state its gate function reads is not
-        // decoded, so it stays off (Jordan, 2026-12-10). The pairing still drives the stand's clamps.
+        // A gated attachment plays only from the state that drives it. The flag spawn's absence
+        // marker (`flag_missing`, CONFIRMED) plays while its flag is away from the stand, looping
+        // from the frame it left (`flagSpawnGates`, `flagAwaySince`); its gate function's 0.1 s
+        // take/reset transition has no scale input reachable through this path (`ink` only
+        // multiplies the particle color), so the effect starts and stops at the take and the
+        // reset rather than ramping; see docs/TODO.md. The Delivery Plate's `flag_captured`
+        // (FLAG_CAPTURED_GATE) instead plays once per capture, on the capturing team's own plate
+        // (`p.flag!.team`, paired by `flagSpawnGates`), for FLAG_CAPTURE_EFFECT_SECONDS from the
+        // capture's own frame (`flagCaptureFramesByTeam`, `flagCaptureSince`), in that team's color.
         let ink: THREE.Color | null = null
-        if (p.gate) {
-          const home = p.flag && gatedFlagEffectPlays() ? flagHomeSince(p.flag, frame) : null
-          if (home === null) continue
-          pAge = Math.max(0, (frame - home) / fps)
+        if (p.gate === FLAG_CAPTURED_GATE) {
+          const team = p.flag?.team
+          if (team === undefined) continue
+          this.captureFramesByTeam ??= flagCaptureFramesByTeam(this.ctx.doc.objectives, this.ctx.doc.roster)
+          const since = flagCaptureSince(this.captureFramesByTeam.get(team) ?? [], frame, Math.round(FLAG_CAPTURE_EFFECT_SECONDS * fps))
+          if (since === null) continue
+          pAge = Math.max(0, (frame - since) / fps)
+          ink = flagBannerInk(this.ctx.inputs(), team, this.ctx.ink)
+        } else if (p.gate) {
+          const away = p.flag ? flagAwaySince(p.flag, frame) : null
+          if (away === null) continue
+          pAge = Math.max(0, (frame - away) / fps)
           ink = flagBannerInk(this.ctx.inputs(), p.flag!.team, this.ctx.ink)
         }
+        // Each time a gate turns on, a new looping effect starts from event 0 (`playsFromGateStart`).
+        // So every system of a gated placement runs its loops from the gate's start, `pAge`
+        // (simulateSystem's and the GPU play's `fromStart`), not from a seeded phase as if it had
+        // always been on: at a capture's frame each column system of the plate is at age 0. A system
+        // on an event shorter than its parallel set plays once a pass instead (`parallelSetSpans`).
+        const gateStart = playsFromGateStart(p)
         const trigger = p.pad || p.gate ? null : (this.triggers?.[i] ?? null)
         if (!placementPlays(p, trigger)) continue
         const once = trigger && motion ? lastMoveStart(trigger, motion.clipAt(trigger.info, age), age) : null
@@ -1265,10 +1430,18 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         // volumes and lights keep the looping rule below (the sparks 0eda6192 draw none).
         const loopRule = index.loops?.[p.effect]
         let starts: number[] | null = null
+        // A gated placement of a parallel effect whose events differ in length (`parallelSetSpans`):
+        // a system on an event that spans the set loops from the gate's start (`gateStart`); one on
+        // a shorter event plays once from its event's latest start in the set's passes.
+        const spans = gateStart ? parallelSetSpans(loopRule) : null
         if (this.alwaysOn && !trigger && sequentialEvents(loopRule)) {
           let clock = this.clocks.get(i)
           if (!clock) this.clocks.set(i, (clock = newEventClock()))
           starts = eventStartsAt(loopRule, i, pAge, clock)
+        } else if (spans && loopRule?.events) {
+          let clock = this.clocks.get(i)
+          if (!clock) this.clocks.set(i, (clock = newEventClock()))
+          starts = parallelStartsAt(loopRule as EffectLoop & { events: EffectEventTimes[] }, i, pAge, clock)
         }
         const fxAge = once === null ? pAge : age - once
         const at = this.at.setFromMatrixPosition(anchor)
@@ -1283,7 +1456,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
             if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', DROPPED_LEVEL_PARTICLES.has(s.particle) ? 'particle dropped (DROPPED_LEVEL_PARTICLES)' : 'not shown (systemShown: its flags hide it)', null, null, anchor, camera, distance, fx)
             continue
           }
-          const sysOnce = starts ? (starts[s.event] ?? -Infinity) : once
+          const sysOnce = spans?.[s.event] === true ? once : starts ? (starts[s.event] ?? -Infinity) : once
           if (sysOnce === -Infinity) {
             if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', 'its event has not started', null, null, anchor, camera, distance, fx)
             continue
@@ -1325,7 +1498,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
             if (turn === undefined) this.turns.set(s, (turn = emitterTurn(s)))
             const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
             const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
-            this.gpu.play(gpu, frame, inverse, pAge, sysSeed, cameraInput(fx, distance, s), sysOnce)
+            this.gpu.play(gpu, frame, inverse, pAge, sysSeed, cameraInput(fx, distance, s), sysOnce, gateStart)
             if (debug) this.noteDebug(i, p.effect, j, s, 'gpu', null, null, gpu, frame, camera, distance, fx)
             continue
           }
@@ -1351,11 +1524,13 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           if (turn === undefined) this.turns.set(s, (turn = emitterTurn(s)))
           const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
           const toFrame = local ? worldToEmitter(local, this.toFrame) : ownAnchors ? worldToEmitter(base, this.markerToFrame) : toEmitter[i]
-          simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides }, this.particles, sysOnce)
-          // A flag spawn's home effect takes its flag's team ink, the rule the flag's own idle
+          const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
+          // Emission shape 6 in a world system drops onto the map under each particle (`groundSnap`, `FrameGroundProbe`).
+          const ground = s.emitter.shape === SHAPE_DEBRIS && s.coordinateSystem === 0 && this.ctx.ground ? (this.probe ??= new FrameGroundProbe(this.ctx.ground)).at(frame) : undefined
+          simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides, ground }, this.particles, sysOnce, gateStart)
+          // A flag spawn's absence effect takes its flag's team ink, the rule the flag's own idle
           // effects use (`weaponIdleEffects3d`: particle color times the cloth's ink).
           if (ink) for (const q of this.particles) { q.r *= ink.r; q.g *= ink.g; q.b *= ink.b }
-          const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
           const from = pool.n
           for (const particle of this.particles) this.pools.write(pool, particle, frame, inverse)
           stats.particles += this.particles.length
@@ -1377,8 +1552,8 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         const generators = fx.generators ?? []
         for (let j = 0; j < generators.length; j++) {
           const g = generators[j]
-          if (g.kind === 'particles' && g.camera !== 1) this.gens.play(`${i}:${j}`, g, files, anchor, fxAge - Math.max(0, g.delay?.[0] ?? 0), genSeed(seed, j, 0), once === null)
-          else if (g.kind === 'trail' && g.camera !== 1) this.trails.play(`${i}:${j}`, g, anchor, fxAge, { scaleA: 1, scaleB: 1 }, genSeed(seed, j, 0))
+          if (g.kind === 'particles' && g.camera !== 1) this.gens.play(`${i}:${j}`, g, files, anchor, fxAge - Math.max(0, g.delay?.[0] ?? 0), genSeed(seed, j, 0), once === null, 1, 1, { colorOverrides: p.colorOverrides })
+          else if (g.kind === 'trail' && g.camera !== 1) this.trails.play(`${i}:${j}`, g, anchor, fxAge, { scaleA: 1, scaleB: 1, colorOverrides: p.colorOverrides }, genSeed(seed, j, 0), staticPath(anchor)) // a placed effect does not move: a seek re-lays it from the time alone
         }
         // The effects' cheap lights are held back (`it3d.levelEffectLights` = '1' draws them): drawn as
         // inverse-square point lights, Recharge's battery light f84feaa1 (up to 20, 0.5 unit radius,
@@ -1389,7 +1564,10 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           for (let j = 0; j < fx.lights.length; j++) {
             const l = fx.lights[j]
             if (l.camera === 1) continue
-            const x = lightAge(l, fxAge, once === null)
+            // A light on a shorter event of a gated parallel set (`spans`) lives through its event once
+            // a pass, from that event's latest start, as its particle systems do.
+            const lightStart = spans && starts && spans[l.event] !== true ? (starts[l.event] ?? -Infinity) : null
+            const x = lightStart !== null ? lightAge(l, fxAge - lightStart, false) : lightAge(l, fxAge, once === null)
             if (x === null) continue
             const v = lightAt(l, x, 1, 1, {}, lightSeed(i, j, 0))
             if (v.radius <= 0) continue

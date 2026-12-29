@@ -12,7 +12,7 @@
  * `motion3d`), and an embarked player's position (`riderAt`): a biped aboard no longer replicates
  * his own position, he follows his vehicle.
  */
-import type { NavMark3d } from './navMarks3d'
+import type { LabelMark3d, NavMark3d } from './navMarks3d'
 import * as THREE from 'three'
 
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
@@ -46,15 +46,18 @@ import { indexShotTimes, type SlotShots } from './recoilShots3d'
 import type { PadOffset } from './padOffsets3d'
 import type { PlayerFilter3d } from './playerVisibility3d'
 import { prepareFirstPersonEvents } from './firstPersonEvents3d'
+import type { DeathCause } from './deathCamera3d'
 import type { WeaponSwitch, FirstPersonFrameEvents } from './firstPersonActions3d'
 import type { ReloadEpisode } from './firstPersonReload3d'
 import type { ShotFxEntry } from '../model/shotFx'
 import { magazineInHand, prepareHud } from '../model/hud3d_logic'
+import { zoomAt, type ScopeTiming } from '../model/scopeLogic'
 import { newRecoil, type Recoil } from './recoil3d'
 import { ShooterRecoil } from './recoilShots3d'
-import { ENGAGED_MS, engagedAt, engagementFrames } from './teamMarks3d'
+import { ENGAGED_MS, engagedAt, engagementFrames, markSample, TEAM_MARK_KINDS, teamMarkMark } from './teamMarks3d'
 import type { PlayerState3d, Tracks3d } from './tracks3d'
 import { weaponModelKey } from './weaponModels3d'
+import { PARTICLE_GAME_TIME } from './particleDraw3d'
 import { prt3GpuReset } from './prt3Gpu3d'
 
 /** What each layer receives at construction. */
@@ -66,6 +69,11 @@ export interface ActionContext {
    * at the next open). Absent: built (the layer's behavior before the switch).
    */
   readonly levelEffectsEnabled?: boolean
+  /**
+   * The "Kill effects" switch (`Look3d.killEffects`), read live: off when the match loads, the kill
+   * effects layer makes nothing; off later, it draws nothing. Absent: on.
+   */
+  killEffectsEnabled?: () => boolean
   /** The camera the level effects cull to (its frustum); null or absent: no culling. */
   levelEffectsCamera?: () => THREE.Camera | null
   /**
@@ -118,6 +126,8 @@ export interface ActionContext {
    * not known, null until the model is loaded (`weaponModels3d.flagModel`).
    */
   flagModel(id: string, team: number | null, ink: THREE.Color | null): THREE.Object3D | null
+  /** At load: `flagModel(id, team, ...)` once the model is loaded and its banner linked (`weaponModels3d.flagModelLoaded`). */
+  flagModelLoaded?(id: string, team: number | null): Promise<THREE.Object3D | null>
   /** The game's model of the grenade projectile of rank `rank` (to clone), null until it is loaded. */
   grenadeModel(rank: number): THREE.Object3D | null
   /** The game's model of a weapon's barrel projectile (library key `proj<id>`, to clone), null until it is loaded. */
@@ -246,6 +256,11 @@ export interface ActionContext {
   screenToWorld?: (sx: number, sy: number, distance: number, out: THREE.Vector3) => void
   /** The brief flash lights: the set opens and closes them around the layers. */
   readonly flashes: FlashLights
+  /**
+   * Lights a layer outside the action adds to the flash set this frame, after the action's layers
+   * and before the set picks its strongest (the weapon pads' cheap lights, `PadGlow3d.addLights`).
+   */
+  readonly moreFlashes?: (frame: number) => void
   /** The map's baked light (`lighting.takeGameLight`), grafted onto players' armor. */
   readonly baked?: BakedLight | null
   /** The environment probe nearest a point (reflections off: null); without one, players stand with no probe. */
@@ -270,6 +285,11 @@ export interface ActionLayer3d {
   /** Makes, at load, the effect pools the match will play, so the warm-up compiles and draws them. */
   prepareEffects?(): Promise<void>
   /**
+   * One unplaced element per look the layer's HTML markers can show, images decoded, for the load
+   * to draw once under the pre-game page (`hudWarmStage3d`); called after `prepareEffects`.
+   */
+  hudWarmSamples?(): Promise<HTMLElement[]>
+  /**
    * Makes, at load, one lit copy of each model the layer will draw with the map's light (the
    * vehicles, `WeaponModelPool.prepare`), hidden in the scene; returns them for the warm-up, which
    * compiles them under the reflections they will carry.
@@ -279,10 +299,12 @@ export interface ActionLayer3d {
   movers?(out: THREE.Object3D[]): void
   /** The layer's labels (repainted in the exported frame). */
   readonly labels?: LabelPool
-  /** The navpoint markers the layer shows as HTML labels, as paint lists for the video export (`navMarks3d`). */
-  navMarks?(out: NavMark3d[]): void
+  /** The navpoint markers the layer shows, as paint lists: for the picture (`live`) and the video export (`navMarks3d`). */
+  navMarks?(out: NavMark3d[], live?: boolean): void
   /** Every image URL `navMarks` may name. */
   navMarkFiles?(): string[]
+  /** A mark of every look `navMarks` can give on this film, for the load (after `prepareEffects`). */
+  navMarkLooks?(): Promise<NavMark3d[]>
   /**
    * deviceTargets: the device position targets of the placed Forge devices a match state drives,
    * by object (the Flag Spawns, levelEffects3d `flagSpawnTargets`); null while not known yet.
@@ -297,8 +319,10 @@ export interface ActionLayer3d {
   riderHeadingAt?(xuid: string, frame: number): number | null
   /** The feet of victim `xuid`'s inert body at frame `frame` (three axes), written in `out`; null without a body. */
   corpseFeet?(xuid: string, frame: number, out: THREE.Vector3): THREE.Vector3 | null
-  /** Hides the head of victim `xuid`'s body while the death camera is still near it (null: none). */
-  hideCorpseHead?(xuid: string | null): void
+  /** What the death camera asks about the death of `xuid`'s body at frame `frame`; null without a body. */
+  corpseDeath?(xuid: string, frame: number): DeathCause | null
+  /** The world matrix of bone `bone` of `xuid`'s body as last drawn, written in `out`; false without one. */
+  corpseBone?(xuid: string, frame: number, bone: string, out: THREE.Matrix4): boolean
   /**
    * Where the layer draws a film object (a projectile, the Oddball, a flag, the bomb, a vehicle) at
    * the frame: its center, three axes, a new vector; null when the layer does not draw it then.
@@ -351,6 +375,10 @@ export class ActionScene3d {
     reloadValid: (t, f) => this.moves.isReloadValid(this.firstPersonXuid, t, f),
   }
   private readonly kicks = new Map<number, Recoil>()
+  /** The first-person rig's offset (`firstPersonRecoil`), overwritten on each call: one followed player. */
+  private readonly fpKick = newRecoil()
+  /** How far the followed player's zoom had gone at a shot, the function `firstPersonRecoil` hands the shots, made once per player; `timing` the last sight timing given. */
+  private fpZoom: { xuid: string; timing: ScopeTiming | null; at: (shotFrame: number) => number } | null = null
   /** The HUD's readings of the followed player (`magazineInHand`), built for the last one asked. */
   private hud: ReturnType<typeof prepareHud> | null = null
   /** Each slot's damage frames and the engagement window in frames (`engaged`), built on first use. */
@@ -413,6 +441,7 @@ export class ActionScene3d {
   }
 
   update(frame: number): void {
+    PARTICLE_GAME_TIME.value = frameToMs(frame, this.ctx.doc) / 1000
     this.ctx.flashes.begin()
     const layers = this.layers
     for (let i = 0; i < layers.length; i++) {
@@ -420,6 +449,7 @@ export class ActionScene3d {
       layers[i].update(frame)
       if (c) costEnd(this.layerCosts[i], c)
     }
+    this.ctx.moreFlashes?.(frame)
     this.ctx.flashes.end()
   }
 
@@ -472,6 +502,28 @@ export class ActionScene3d {
     await Promise.all(this.layers.map((layer) => layer.prepareEffects?.().catch((error: unknown) => console.warn('3D replay: effect pools not prepared', error))))
   }
 
+  /** hudWarmSamples: every layer's marker looks (`ActionLayer3d.hudWarmSamples`); never rejects. */
+  async hudWarmSamples(): Promise<HTMLElement[]> {
+    const all = await Promise.all(this.layers.map((layer) => layer.hudWarmSamples?.().catch(() => [] as HTMLElement[]) ?? Promise.resolve([] as HTMLElement[])))
+    return [...all.flat(), ...this.teamMarkSamples()]
+  }
+
+  /**
+   * teamMarkSamples: the teammate markers (`teamMarks3d`), each kind in each team's navpoint ink
+   * (a mark takes its player's `teamInk`; a change of viewpoint swaps which team is the ally).
+   */
+  private teamMarkSamples(): HTMLElement[] {
+    return this.teamMarkInks().flatMap((c) => TEAM_MARK_KINDS.map((k) => markSample(k, c)))
+  }
+  private teamMarkInks(): string[] {
+    try {
+      const inks = this.ctx.inputs().inks
+      return [...new Set([inks.teamOf(true).navpoint, inks.teamOf(false).navpoint])]
+    } catch {
+      return []
+    }
+  }
+
   /**
    * carriedFamily: the equipment family life `slot` carries at `frame` (`abilityAt`, what the HUD's
    * equipment slot shows: from its pickup until it is spent), null when none. Its gadget hangs on
@@ -499,6 +551,29 @@ export class ActionScene3d {
       key: weaponModelKey(w.id),
       recoil: this.recoil.at(slot, frame, w.id, recoil),
     }
+  }
+
+  /**
+   * firstPersonRecoil: the FIRST-PERSON rig's offset for the followed player `xuid` (life `slot`)
+   * at `frame`, when the weapon in hand has a first-person row (`firstPersonKick3d`, read from its
+   * tag and the game's step); null without one, and the rig takes `heldWeapon`'s recoil as before.
+   * Third person never reads this. How far the zoom had gone at a shot: the first-person view's own
+   * zoom (`zoomAt`'s `amount` at the shot, with the sight timing `timing` the scope view is given,
+   * `ScopeView3d.apply`).
+   */
+  firstPersonRecoil(xuid: string, slot: number, frame: number, timing: ScopeTiming | null): Recoil | null {
+    const w = this.held.at(slot, frame)
+    if (!w) return null
+    let zoom = this.fpZoom
+    if (!zoom || zoom.xuid !== xuid) {
+      const doc = this.ctx.doc
+      const made: { xuid: string; timing: ScopeTiming | null; at: (shotFrame: number) => number } = {
+        xuid, timing, at: (shotFrame) => zoomAt(doc, xuid, shotFrame, null, made.timing).amount,
+      }
+      this.fpZoom = zoom = made
+    }
+    zoom.timing = timing
+    return this.recoil.firstPersonAt(slot, frame, w.id, zoom.at, this.fpKick)
   }
 
   /**
@@ -538,6 +613,18 @@ export class ActionScene3d {
     return null
   }
 
+  /**
+   * shotFlight: the drawn flight of the ledger's `shot/<index>` (its `doc.shots` index) at `frame`,
+   * from the muzzle to where it ends, as the shots layer draws it (`flightLine`), three axes; null
+   * when no shot has that index or the layer cannot place it (`theater.mjs look`).
+   */
+  shotFlight(index: number, frame: number): { from: THREE.Vector3; to: THREE.Vector3 } | null {
+    const flights = this.layers.find((l) => l.flightLine)
+    if (!flights) return null
+    const e = this.ctx.inputs().shotFx.find((s) => s.index === index)
+    return e ? flights.flightLine?.(e, frame) ?? null : null
+  }
+
   /** nearFadeReach: the largest any layer asks for `object` (`ActionLayer3d.nearFadeReach`), 0 for none. */
   nearFadeReach(object: SceneObject): number {
     return this.layers.reduce((m, l) => Math.max(m, l.nearFadeReach?.(object) ?? 0), 0)
@@ -564,9 +651,18 @@ export class ActionScene3d {
     return null
   }
 
-  /** hideCorpseHead: the death camera starts inside the head of `xuid`'s body: the deaths layer hides it (null: none). */
-  hideCorpseHead(xuid: string | null): void {
-    for (const l of this.layers) l.hideCorpseHead?.(xuid)
+  /** corpseDeath: what the death camera asks about the death of `xuid`'s body at frame `frame` (the deaths layer answers this). */
+  corpseDeath(xuid: string, frame: number): DeathCause | null {
+    for (const l of this.layers) {
+      const d = l.corpseDeath?.(xuid, frame)
+      if (d) return d
+    }
+    return null
+  }
+
+  /** corpseBone: bone `bone` of `xuid`'s body as last drawn, in world space (the deaths layer answers this). */
+  corpseBone(xuid: string, frame: number, bone: string, out: THREE.Matrix4): boolean {
+    return this.layers.some((l) => l.corpseBone?.(xuid, frame, bone, out) ?? false)
   }
 
   /** corpseFeet: the feet of `xuid`'s inert body at frame `frame` (the deaths layer answers this). */
@@ -615,11 +711,17 @@ export class ActionScene3d {
     return this.layers.flatMap((l) => (l.labels ? [l.labels] : []))
   }
 
-  /** navMarks: every navpoint marker shown at the last update, as paint lists (`navMarks3d`). */
-  navMarks(): NavMark3d[] {
+  /** navMarks: every navpoint marker shown at the last update, as paint lists (`NavMarkSource.navMarks`). */
+  navMarks(live = false): NavMark3d[] {
     const out: NavMark3d[] = []
-    for (const l of this.layers) l.navMarks?.(out)
+    for (const l of this.layers) l.navMarks?.(out, live)
     return out
+  }
+
+  /** labelLooks: a mark of every look the layers' navpoint markers and the teammates' marks can show; never rejects. */
+  async labelLooks(): Promise<LabelMark3d[]> {
+    const looks = await Promise.all(this.layers.map((l) => l.navMarkLooks?.().catch(() => []) ?? []))
+    return [...looks.flat(), ...this.teamMarkInks().flatMap((c) => TEAM_MARK_KINDS.map((k) => teamMarkMark(this.ctx.root, k, c)))]
   }
 
   /** deviceTargets: the first layer's known device targets (`ActionLayer3d.deviceTargets`), null while none knows them. */

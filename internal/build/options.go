@@ -52,10 +52,14 @@ func buildOptions(ctx context.Context, matchID string, film *decfilm.Film, death
 			in.ScoreTarget = int(*info.ScoreDeVictoire)
 		}
 	}
-	pont := replay.NouveauPontParManche(recs, deathInstants(deaths), lines, nil)
+	pont := replay.NouveauPontParManche(recs, deathInstants(deaths), lines, nil).WithSeats(filmSeats(ctx, matchID, film))
 	kills, matchKills, causes := killRefs(killsource, withFeedXUIDs(killsource, withFilmSeats(ctx, matchID, film, deaths)))
 	live := liveInputs{recs: recs, target: in.ScoreTarget, hill: mode.Family == decfilm.ObjectiveTypeHill, haveStats: haveStats}
+	objectives, unnamed := objectivesOf(ctx, matchID, recs, deaths, objectiveFamily(mode, gates), pont)
+	flag := replay.EntreeDuDrapeau(recs, bursts, pont, gates.Drapeau)
+	flag.Spawns = in.FlagSpawns
 	return replay.Options{
+<<<<<<< HEAD
 		MapQuant:         &entry,
 		Zone:             in.Zone,
 		Deaths:           deaths,
@@ -77,6 +81,52 @@ func buildOptions(ctx context.Context, matchID string, film *decfilm.Film, death
 		ProfilDeBalayage: profileOf(killsource),
 		Labels:           refdata.Labels(),
 		EquipmentEnergy:  refdata.EquipmentEnergy(),
+||||||| 0a04345d
+		MapQuant:         &entry,
+		Zone:             in.Zone,
+		Deaths:           deaths,
+		RosterXUIDs:      roster,
+		Participants:     participantsOf(stats),
+		Bots:             botsOf(killsource),
+		ScoreboardTeams:  teams,
+		Score:            scoreInput(recs, lines, teams, stats, in.ScoreTarget, mode.Family == decfilm.ObjectiveTypeHill),
+		Flag:             replay.EntreeDuDrapeau(recs, bursts, pont, gates.Drapeau),
+		Vip:              replay.EntreeDeLaCouronne(recs, gates.VIP),
+		Skull:            replay.EntreeDuCrane(recs, gates.Crane, pont),
+		Bomb:             replay.EntreeDeLaBombe(horloge, gates.Bombe),
+		StatborgIdentity: pont.Identite(),
+		Objectives:       objectivesOf(ctx, matchID, recs, deaths, objectiveFamily(mode, gates), pont),
+		NeutralDeaths:    neutralDeaths(ctx, matchID, killsource),
+		Kills:            kills,
+		MatchKills:       matchKills,
+		KillCauses:       causes,
+		ProfilDeBalayage: profileOf(killsource),
+		Labels:           refdata.Labels(),
+		EquipmentEnergy:  refdata.EquipmentEnergy(),
+=======
+		MapQuant:          &entry,
+		Zone:              in.Zone,
+		Deaths:            deaths,
+		RosterXUIDs:       roster,
+		Participants:      participantsOf(stats),
+		Bots:              botsOf(killsource),
+		ScoreboardTeams:   teams,
+		Score:             scoreInput(recs, lines, teams, stats, in.ScoreTarget, mode.Family == decfilm.ObjectiveTypeHill),
+		Flag:              flag,
+		Vip:               replay.EntreeDeLaCouronne(recs, gates.VIP),
+		Skull:             replay.EntreeDuCrane(recs, gates.Crane, pont),
+		Bomb:              replay.EntreeDeLaBombe(horloge, gates.Bombe),
+		StatborgIdentity:  pont.Identite(),
+		Objectives:        objectives,
+		ObjectivesUnnamed: unnamed,
+		NeutralDeaths:     neutralDeaths(ctx, matchID, killsource),
+		Kills:             kills,
+		MatchKills:        matchKills,
+		KillCauses:        causes,
+		ProfilDeBalayage:  profileOf(killsource),
+		Labels:            refdata.Labels(),
+		EquipmentEnergy:   refdata.EquipmentEnergy(),
+>>>>>>> 4a2f260e
 	}, live
 }
 
@@ -173,23 +223,45 @@ func chunkClock(meta []decfilm.ChunkMeta) map[int]int {
 	return out
 }
 
-// objectivesOf names the objective actions of the film and attributes them per round.
-// Without match lines the attribution is refused and logged, never invented: the layer
-// stays publishable offline but empty.
+// objectivesOf names the objective actions of the film and attributes them per round. The count is
+// the objective actions the film names whose slot no player was found for: they are not published,
+// and the document's coverage says so (coverage.objectives.noSlot).
 func objectivesOf(ctx context.Context, matchID string, recs []types.StatRecord,
 	deaths []types.Death, family string, pont *replay.PontParManche,
-) []decfilm.IdentifiedEvent {
+) ([]decfilm.IdentifiedEvent, int) {
 	named := decfilm.NamedEventsFrom(recs, family, nil)
 	if len(named) == 0 {
-		return nil
+		return nil, 0
 	}
 	if deaths == nil {
 		slog.WarnContext(ctx, "objective actions not identified: death feed unreadable", "match_id", matchID)
-		return nil
+		return nil, decfilm.CountObjectiveFamily(named)
 	}
 	out, _ := decfilm.IdentifyNamedEventsByRound(named, pont.Identite())
+	unnamed := decfilm.CountObjectiveFamily(named) - decfilm.CountObjectiveFamily(out)
 	slog.InfoContext(ctx, "objective actions identified per round",
-		"match_id", matchID, "named", len(named), "identified", len(out))
+		"match_id", matchID, "named", len(named), "identified", len(out), "objective_actions_without_player", unnamed)
+	return out, unnamed
+}
+
+// filmSeats is the players of the film's own table (chunk_00) in seat order; nil when it is unread or
+// a seat holds no player.
+func filmSeats(ctx context.Context, matchID string, film *decfilm.Film) []string {
+	if film == nil {
+		return nil
+	}
+	table, err := decfilm.ScanFilmPlayerTable(film)
+	if err != nil {
+		slog.InfoContext(ctx, "film player table unread: no stat slot named by its seat", "match_id", matchID, "err", err)
+		return nil
+	}
+	out := make([]string, 0, len(table.Seats))
+	for i, s := range table.Seats {
+		if s.XUID == 0 || s.FilmIndex != i {
+			return nil
+		}
+		out = append(out, formatXUID(s.XUID))
+	}
 	return out
 }
 
@@ -376,7 +448,7 @@ func withFilmTableXUIDs(ctx context.Context, matchID string, film *decfilm.Film,
 
 // withFeedXUIDs adds the kill feed's own gamertag -> xuid pairs (decfilm.Result.FeedXUIDs,
 // LOCAL-CHANGE) to the deaths. The feed names every killer, including one who joined in progress
-// and never died: neither the film's table nor the death feed carries him (96809be1, HWNKLR), and
+// and never died: neither the film's table nor the death feed carries him (96809be1, one such player), and
 // his kills had no killer xuid. A disagreement with a seat or a death makes the gamertag
 // ambiguous, as for the seats.
 func withFeedXUIDs(res *decfilm.Result, deaths []types.Death) []types.Death {

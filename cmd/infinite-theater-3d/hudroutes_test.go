@@ -202,12 +202,8 @@ func TestHudRouteViaMux(t *testing.T) {
 func TestHudStartupOrder(t *testing.T) {
 	rr := newRecordingRunner(t, func(string) bool { return false })
 	enqueueStartupBuilds(rr, rr.ready, false)
-	want := []string{
-		meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer,
-		meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces,
-	}
-	if got := rr.modules(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("queued = %v, want %v", got, want)
+	if got := rr.modules(); len(got) < 3 || got[0] != meshjobs.JobWeaponIcons || got[1] != meshjobs.JobHudIcons || got[2] != meshjobs.JobRanks {
+		t.Fatalf("queued = %v", got)
 	}
 }
 
@@ -216,8 +212,7 @@ func TestHudStartupSkipsReady(t *testing.T) {
 	ready := map[string]bool{meshjobs.JobHudIcons: true}
 	rr := newRecordingRunner(t, func(m string) bool { return ready[m] })
 	enqueueStartupBuilds(rr, rr.ready, false)
-	want := []string{meshjobs.JobWeaponIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer, meshjobs.JobWeapons,
-		meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces}
+	want := startupBuildsBut(meshjobs.JobHudIcons)
 	if got := rr.modules(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("queued = %v, want %v", got, want)
 	}

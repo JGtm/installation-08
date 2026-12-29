@@ -2,12 +2,14 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
+import { camoUsesBySlot, overshieldLoopAge } from './bodyFx3d'
 import { frontPoint, litImpacts, makeShell, showShell, type BodyFxState } from './bodyShell3d'
 import {
   bandMask, colorAt, constantOf, evalCurve, parseShieldEvents, parseShieldHit, plasmaExponent, propertyAt, shieldExposure, slotColor, termColor,
   type GeneratorColor, type GeneratorCurve, type ShieldEventLook, type ShieldGenerator, type ShieldHitLook,
 } from './shieldGenerator3d'
-import { eventInputs, eventLive, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell } from './shieldEventShell3d'
+import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
+import { BODY_EVENTS, eventInputs, eventLive, generatorBlend, inputOf, makeEventShell, makeEventShells, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
 import type { ShieldImpact } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
 
@@ -69,7 +71,7 @@ function fx(over: Partial<BodyFxState> = {}): BodyFxState {
     camoColor: new THREE.Color(),
     shieldHit: look(),
     impacts: [],
-    shieldEvent: null,
+    shieldEvents: [],
     ...over,
   }
 }
@@ -184,6 +186,10 @@ describe('the generator shader helpers', () => {
     termColor(hitEntry(), 0, 2, TEAM, out, own)
     expect([out.r, out.g, out.b]).toEqual([1, 2, 0.5])
     expect(termColor(hitEntry(), 3, 0, TEAM, out).getHex()).toBe(0)
+    // The evaluated desaturation, when given, wins over the property's constant.
+    termColor(hitEntry(), 3, 1, TEAM, out, own, 1)
+    const grey = +(0.2125 + 0.0721).toFixed(4)
+    expect([out.r, out.g, out.b].map((v) => +v.toFixed(4))).toEqual([grey, grey, grey])
   })
 
   it('shieldExposure: lerp(1, alt, amount) over the view exposure, 1 with the view standing in', () => {
@@ -231,7 +237,7 @@ describe('the shell draws the game impact generator around each hit', () => {
 
   it('a shield hit with no placed impact, or an unread curve, draws nothing (no whole-body flood)', () => {
     const shell = makeShell(spartan())
-    showShell(shell, fx({ shield: { ...NO_SHIELD_FX, hit: 0.6, broke: 1, breakAge: 0 } }))
+    showShell(shell, fx({ shield: { ...NO_SHIELD_FX, breakAge: 0 } }))
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
     const unread = { ...look(), gen: { ...hitEntry(), hitRadius: { input: 'impactTime' } } }
     showShell(shell, fx({ shieldHit: unread, impacts: [impact(0)] }))
@@ -272,14 +278,14 @@ describe('the shell draws the game impact generator around each hit', () => {
   it('while the pickup\'s own decoded overshield event plays, the invented continuous shimmer stands aside (no double stack)', () => {
     const shell = makeShell(spartan())
     const overshieldLook: ShieldEventLook = { ...look(), name: 'overshield', hitBlob: new THREE.Texture(), delay: 0, duration: 1, marker: '' }
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvent: { look: overshieldLook, age: 0.6 } }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvents: [{ look: overshieldLook, age: 0.6 }] }))
     expect(shell.material.uniforms.uOvershield.value).toBe(0)
     // Past the event's duration, the continuous shimmer is the only look left and resumes.
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: null }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvents: [] }))
     expect(shell.material.uniforms.uOvershield.value).toBe(1)
     // An unrelated live event (break) does not suppress the overshield shimmer.
     const breakLook: ShieldEventLook = { ...look(), name: 'break', hitBlob: new THREE.Texture(), delay: 0, duration: 0.75, marker: 'fx_root' }
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: { look: breakLook, age: 0.1 } }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvents: [{ look: breakLook, age: 0.1 }] }))
     expect(shell.material.uniforms.uOvershield.value).toBe(1)
   })
 
@@ -288,7 +294,7 @@ describe('the shell draws the game impact generator around each hit', () => {
     // The overshield lit while its own event plays: the shimmer stands aside (uOvershield 0), no
     // camo, no hits — the shell would draw black; it is hidden instead of drawn.
     const overshieldLook: ShieldEventLook = { ...look(), name: 'overshield', hitBlob: new THREE.Texture(), delay: 0, duration: 1, marker: '' }
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvent: { look: overshieldLook, age: 0.6 } }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvents: [{ look: overshieldLook, age: 0.6 }] }))
     expect(shell.material.uniforms.uOvershield.value).toBe(0)
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
     // A hit the curves still light whose ray meets no front of the body: uGen stays 0, nothing to draw.
@@ -297,7 +303,7 @@ describe('the shell draws the game impact generator around each hit', () => {
     expect(shell.material.uniforms.uGen.value).toBe(0)
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
     // Past the event, the continuous shimmer lights the shell again.
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: null }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvents: [] }))
     expect(shell.meshes.every((m) => m.visible)).toBe(true)
   })
 })
@@ -369,6 +375,64 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     expect(shell.meshes.some((m) => m.visible)).toBe(false)
   })
 
+  it('centers an fx_root event on the posed b_pelvis bone when the copy has one', () => {
+    const root = spartan()
+    const pelvis = new THREE.Bone()
+    pelvis.name = 'b_pelvis'
+    pelvis.position.set(0.1, 0.33, -0.2)
+    root.add(pelvis)
+    root.position.set(5, 0, 2)
+    const shell = makeEventShell(root)
+    expect(shell.pelvis).toBe(pelvis)
+    showEventShell(shell, { look: { ...eventLook(), marker: 'fx_root' }, age: 0.1 }, TEAM, 0)
+    const at = shell.material.uniforms.uHitPos.value as THREE.Vector3
+    expect(at.distanceTo(new THREE.Vector3(5.1, 0.33, 1.8))).toBeLessThan(1e-6)
+    // The pose moves the hit with it.
+    pelvis.position.y = 0.2
+    showEventShell(shell, { look: { ...eventLook(), marker: 'fx_root' }, age: 0.1 }, TEAM, 0)
+    expect(at.y).toBeCloseTo(0.2, 9)
+  })
+
+  it('the overshield holds for its whole episode, looping its 1 s part', () => {
+    const over = { delay: 0, duration: 1 }
+    expect(overshieldLoopAge(over, -1)).toBe(-1)
+    expect(overshieldLoopAge(over, 0.4)).toBeCloseTo(0.4)
+    expect(overshieldLoopAge(over, 7.25)).toBeCloseTo(0.25)
+    expect(eventLive({ look: { ...eventLook(), name: 'overshield', duration: 1 }, age: overshieldLoopAge(over, 12.5) })).toBe(true)
+    expect(overshieldLoopAge(null, 3)).toBe(3)
+  })
+
+  it('a break under a running camo activation draws both, each on its own pass', () => {
+    const shell = makeShell(spartan())
+    const camo: ShieldEventLook = { ...eventLook(), name: 'camo', delay: 1.1, duration: 1.5, marker: '' }
+    const passOf = (name: string) => shell.event.passes[BODY_EVENTS.indexOf(name as (typeof BODY_EVENTS)[number])]
+    showShell(shell, fx({ shieldEvents: [{ look: camo, age: 1.3 }, { look: eventLook(), age: 0.1 }] }))
+    expect(passOf('camo').meshes.every((m) => m.visible)).toBe(true)
+    expect(passOf('break').meshes.every((m) => m.visible)).toBe(true)
+    expect(passOf('recharge').meshes.some((m) => m.visible)).toBe(false)
+    // The break ends: the camo pass keeps drawing.
+    showShell(shell, fx({ shieldEvents: [{ look: camo, age: 1.3 }] }))
+    expect(passOf('camo').meshes.every((m) => m.visible)).toBe(true)
+    expect(passOf('break').meshes.some((m) => m.visible)).toBe(false)
+  })
+
+  it('draws both sides where the tag says so, fixed when the pass is made, in one pass', () => {
+    const shells = makeEventShells(spartan())
+    const sideOf = (name: (typeof BODY_EVENTS)[number]) => shells.passes[BODY_EVENTS.indexOf(name)].material.side
+    expect(['break', 'recharge', 'camo', 'overshield'].map((n) => sideOf(n as (typeof BODY_EVENTS)[number])))
+      .toEqual([THREE.DoubleSide, THREE.DoubleSide, THREE.DoubleSide, THREE.FrontSide])
+    expect(shells.passes[BODY_EVENTS.indexOf('break')].material.forceSinglePass).toBe(true)
+  })
+
+  it('holds the ripple noise still: the scroll is a fixed offset, not a speed', () => {
+    const shell = makeEventShell(spartan())
+    const look: ShieldEventLook = { ...eventLook(), gen: { ...eventLook().gen, oscillationScrollSpeed: 0.1 } }
+    for (const gameTime of [0, 75.5]) {
+      showEventShell(shell, { look, age: 0.1 }, TEAM, gameTime)
+      expect(shell.material.uniforms.uOscScroll.value).toBeCloseTo(0.1)
+    }
+  })
+
   it('the pass is not drawn when every color term is zero', () => {
     const shell = makeEventShell(spartan())
     // The hit's intensity carries the event (its curve at the event's impact time): drawn.
@@ -378,6 +442,32 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     const dark: ShieldEventLook = { ...eventLook(), gen: { ...hitEntry(), hitIntensity: { constant: 0 } } }
     showEventShell(shell, { look: dark, age: 0.1 }, TEAM, 0)
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
+  })
+  it('draws after a cloaking body\'s camo overlay, which would cover it', () => {
+    const shell = makeEventShell(spartan())
+    expect(shell.meshes.length).toBeGreaterThan(0)
+    expect(shell.meshes.every((m) => m.renderOrder > CAMO_OVERLAY_ORDER)).toBe(true)
+  })
+
+  it('plays the camo activate event from a powerup_camo ability use, lit inside its window', () => {
+    // b89a996c's shape: the carried object's label family is powerup_camo (the ledger's abilityUse type).
+    const doc = { carriedEquipment: [{ slot: 3, r: 8, uses: [2524] }], abilityLabels: { '8': { family: 'powerup_camo' } } }
+    const uses = camoUsesBySlot(doc as unknown as Parameters<typeof camoUsesBySlot>[0])
+    expect(uses.get(3)).toEqual([2524])
+    const fps = 30
+    const camo: ShieldEventLook = { ...eventLook(), name: 'camo', delay: 1.1, duration: 1.5, marker: '' }
+    const shell = makeEventShell(spartan())
+    const ageAt = (frame: number) => (frame - uses.get(3)![0]) / fps
+    // 1.2 s after the use: 0.1 s into effe b6c254ee event 3.
+    showEventShell(shell, { look: camo, age: ageAt(2524 + 36), slot: 3 }, TEAM, 0)
+    expect(shell.meshes.every((m) => m.visible)).toBe(true)
+    const row = (window as { __it3dCamoShield?: CamoShieldRow[] }).__it3dCamoShield?.find((r) => r.slot === 3)
+    expect(row?.visible).toBe(true)
+    expect(Math.max(row!.edge, row!.flat, row!.center, row!.plasmaEdge, row!.hit)).toBeGreaterThan(0)
+    // Before its 1.1 s delay: not drawn, and off the readout.
+    showEventShell(shell, { look: camo, age: ageAt(2524 + 15), slot: 3 }, TEAM, 0)
+    expect(shell.meshes.some((m) => m.visible)).toBe(false)
+    expect((window as { __it3dCamoShield?: CamoShieldRow[] }).__it3dCamoShield?.some((r) => r.slot === 3)).toBe(false)
   })
 })
 describe('the health pass (efge 89f05d91 on the biped health attachment)', () => {
@@ -434,5 +524,48 @@ describe('the health pass (efge 89f05d91 on the biped health attachment)', () =>
     const h = parseShieldEvents(doc)?.health
     expect(h?.effect).toBe('e38f201a')
     expect(h?.generators[0].edgeGlowIntensity.combine).toBe(2)
+  })
+})
+
+describe('generatorBlend: the game\'s per-rank table (particleBlendOf), not a hand-picked pair of ranks', () => {
+  const material = () => new THREE.ShaderMaterial()
+
+  it('rank 1 (additive, 63 of the census\'s shield generators): One / One, Add -- unchanged from before this table', () => {
+    const m = material()
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: 1 })
+    expect(m.blending).toBe(THREE.CustomBlending)
+    expect(m.blendEquation).toBe(THREE.AddEquation)
+    expect(m.blendSrc).toBe(THREE.OneFactor)
+    expect(m.blendDst).toBe(THREE.OneFactor)
+  })
+
+  it('rank 4 (the one census armor shield shell): DestColor / SrcColor, Add -- the real change (used to fall through to additive)', () => {
+    const m = material()
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: 4 })
+    expect(m.blending).toBe(THREE.CustomBlending)
+    expect(m.blendEquation).toBe(THREE.AddEquation)
+    expect(m.blendSrc).toBe(THREE.DstColorFactor)
+    expect(m.blendDst).toBe(THREE.SrcColorFactor)
+  })
+
+  it('rank 9 (add_src_times_srcalpha): SrcAlpha / One, same factors as before', () => {
+    const m = material()
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: 9 })
+    expect(m.blendSrc).toBe(THREE.SrcAlphaFactor)
+    expect(m.blendDst).toBe(THREE.OneFactor)
+  })
+
+  it('additive=true with no alphaBlendMode reads as rank 1, same as before', () => {
+    const m = material()
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: undefined, additive: true })
+    expect(m.blendSrc).toBe(THREE.OneFactor)
+    expect(m.blendDst).toBe(THREE.OneFactor)
+  })
+
+  it('no known mode (additive=false, no alphaBlendMode) leaves the material\'s existing blend untouched', () => {
+    const m = material()
+    m.blending = THREE.NormalBlending
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: undefined, additive: false })
+    expect(m.blending).toBe(THREE.NormalBlending)
   })
 })

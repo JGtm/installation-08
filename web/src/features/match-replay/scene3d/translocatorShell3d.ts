@@ -27,8 +27,10 @@ import * as THREE from 'three'
 
 import { parseTranslocator, type TranslocatorShot } from './gameShotEffects3d'
 import { IndexField, libraryTexture, type FetchJson } from './indexField3d'
+import { particleBlendOf } from './particleDraw3d'
 import { shieldExposure, type GeneratorProperty } from './shieldGenerator3d'
-import { shellDouble, shellSources } from './shellSources3d'
+import { lightShell, shellDouble, shellSources } from './shellSources3d'
+import type { ShellPieces } from './shellSources3d'
 import { parseTranslocatorScreen, SCREEN_TEXTURES, type ScreenTexture, type TranslocatorScreenEntry, type TranslocatorScreenLook } from './translocatorScreen3d'
 
 /** One texture of the shell (Go `weapons.IdleTexture`). */
@@ -226,10 +228,8 @@ void main() {
   gl_FragColor = vec4(rgb * uExposure, 1.0);
 }`
 
-/** The pass over one body: its meshes (doubles of the body's meshes, `shellSources3d`) and its material. */
-export interface TranslocatorShell {
-  /** The doubles, index-aligned with the sources (`shellSources3d`): skinned and rigid. */
-  meshes: THREE.Mesh[]
+/** The pass over one body: its meshes (doubles of the body's, index-aligned with the sources, `shellSources3d`) and its material. */
+export interface TranslocatorShell extends ShellPieces {
   material: THREE.ShaderMaterial
 }
 
@@ -252,7 +252,16 @@ export function makeTranslocatorShell(root: THREE.Object3D, keep: (m: THREE.Mesh
       uEffectsBrightness: { value: 0 }, uBaseColor: { value: new THREE.Color() }, uExposure: { value: 1 },
     },
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    // The Quantum Translocator carrier shell's own generator (efge e55a25f8, shader f8c345aa) is
+    // CONFIRMED rank 9 (add_src_times_srcalpha, SrcAlpha / One, Add; infinite-library SOLVED.md
+    // "Carrier shell beam e55a25f8 ... additive (blend 9)"), a fixed value for this one shell, not a
+    // per-draw look field, so it is set once here from the table rather than through a new export.
+    // Numerically identical to the material's prior AdditiveBlending (One / One): this shader's own
+    // fragment always writes alpha 1.0 (gl_FragColor above), so SrcAlpha == One here too.
+    blending: THREE.CustomBlending,
+    blendEquation: particleBlendOf(9).equation,
+    blendSrc: particleBlendOf(9).src,
+    blendDst: particleBlendOf(9).dst,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
     // Over the armor and the body's other shells (bodyShell3d, shieldEventShell3d carry the same).
@@ -278,9 +287,10 @@ const one = (v: readonly number[] | undefined, fallback = 0) => (v && Number.isF
 
 /** showTranslocatorShell draws `play` on the shell's body, or hides it (null). */
 export function showTranslocatorShell(shell: TranslocatorShell, play: TranslocatorShellPlay | null): void {
-  const on = play !== null
-  for (const m of shell.meshes) m.visible = on
-  if (!play) return
+  if (!play) {
+    lightShell(shell, false)
+    return
+  }
   const { entry: e } = play.look
   const f = e.floats
   const u = shell.material.uniforms
@@ -321,5 +331,5 @@ export function showTranslocatorShell(shell: TranslocatorShell, play: Translocat
   // look change). The strobe term is zero only with both its brightness and its base at 0.
   const dark = u.uGlitchBrightness.value === 0 || u.uEffectsBrightness.value === 0 ||
     (u.uStrobeBrightness.value === 0 && u.uStrobeBase.value === 0)
-  if (dark) for (const m of shell.meshes) m.visible = false
+  lightShell(shell, !dark)
 }

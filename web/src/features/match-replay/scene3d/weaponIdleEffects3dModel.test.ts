@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
+import { carrierSystem, PARTICLE_BW_POINT_SCALE, renderedSystems, SYSTEM_DONT_RENDER, withRenderedSystems } from './weaponIdleEffects3dModel'
 
 import {
   APPEARANCE_DOUBLE_SIDED,
@@ -11,6 +12,8 @@ import {
   APPEARANCE_RANDOM_MIRROR_U,
   APPEARANCE_RANDOM_MIRROR_V,
   APPEARANCE_RANDOM_ROTATION,
+  APPEARANCE_BITMAP_VERTICAL,
+  startingRotation,
   CAMERA_FIRST_PERSON,
   CAMERA_THIRD_PERSON,
   FN_CONSTANT,
@@ -37,6 +40,7 @@ import {
   parseIdleEffects,
   propertyAt,
   shapeSpawn,
+  sprayerCone,
   EMITTER_INSIDE_SHAPE,
   EMITTER_OVERRIDE_DIRECTION,
   EMITTER_OVERRIDE_AS_TINT,
@@ -49,6 +53,12 @@ import {
   simulateSystem,
   systemShown,
   cameraModeShown,
+  DEBRIS_LIFT,
+  DEBRIS_RAY_DOWN,
+  DEBRIS_RAY_UP,
+  launchSpeed,
+  VELOCITY_FLOOR,
+  type GroundProbe,
   type IdleEffect,
   type IdleFunction,
   type MagazineEvent,
@@ -175,14 +185,15 @@ describe('weapon idle effect functions', () => {
     expect(effectScales(sword, { ready: true, reloading: false }).scaleA).toBe(1)
   })
 
-  it('turns a charging effect on only over a held charge (the Plasma Pistol 3515e05a)', () => {
+  it('scales a charging effect by how charged the weapon is (the Plasma Pistol 3515e05a)', () => {
     const charge = { effect: '3515e05a', functions: [], scaleA: '', scaleB: '', charge: true, chargeTime: 1.2 } as unknown as IdleEffect
     expect(effectScales(charge, { ready: true, reloading: false })).toEqual({ scaleA: 0, scaleB: 0 })
-    expect(effectScales(charge, { ready: true, reloading: false, charging: false }).scaleA).toBe(0)
-    expect(effectScales(charge, { ready: true, reloading: false, charging: true })).toEqual({ scaleA: 1, scaleB: 1 })
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 0 }).scaleA).toBe(0)
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 0.5 })).toEqual({ scaleA: 0.5, scaleB: 0.5 })
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 1 })).toEqual({ scaleA: 1, scaleB: 1 })
     // An attachment effect ignores the hold.
     const e = { functions: SHOCK_FUNCTIONS, scaleA: 'fx_ready', scaleB: '#118a9c27' } as IdleEffect
-    expect(effectScales(e, { ready: true, reloading: false, charging: true })).toEqual({ scaleA: 1, scaleB: 1 })
+    expect(effectScales(e, { ready: true, reloading: false, charge: 1 })).toEqual({ scaleA: 1, scaleB: 1 })
   })
 })
 
@@ -354,6 +365,25 @@ describe('simulateSystem, a rate below one particle a loop', () => {
 describe('simulateSystem', () => {
   const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
 
+  it('fromStart: a loop made at 0 has nothing alive at 0, fills up, then runs on like any other', () => {
+    // The broken shield's hip plasma: 10 a second, lives of 0.4 to 0.7 s, a 2 s event.
+    const s = arcs()
+    s.eventDuration = [2, 2]
+    s.eventFlags = 8
+    s.flags = 0x00400002
+    s.emitter.properties = { ...s.emitter.properties, maxCount: { type: FN_CONSTANT, input: 1, rangeInput: 8, min: 0, max: 0 },
+      lifespan: { type: FN_CONSTANT, input: 1, rangeInput: 24, ranged: true, min: 0.7, max: 0.4 },
+      emissionRate: { type: FN_CONSTANT, input: 1, rangeInput: 1, min: 10, max: 10 } }
+    const live = (t: number, fromStart: boolean) => simulateSystem(s, t, 5, 3, on, [], null, fromStart)
+    expect(live(0, true)).toHaveLength(0)
+    expect(live(0, false).length).toBeGreaterThan(3)
+    // Every particle was born after the start: 0.05, 0.15 and 0.25 s are the births by 0.3 s.
+    for (let t = 0; t < 1; t += 0.05) for (const p of live(t, true)) expect(p.age).toBeLessThanOrEqual(t)
+    expect(live(0.3, true)).toHaveLength(3)
+    // It keeps going past its first event.
+    for (const t of [1.5, 2.1, 5]) expect(live(t, true).length).toBeGreaterThan(3)
+  })
+
   it('is deterministic in time and seed, and differs between holders', () => {
     const a = simulateSystem(arcs(), 12.34, 3, 0, on, []).map((p) => [p.x, p.size, p.alpha])
     const b = simulateSystem(arcs(), 12.34, 3, 0, on, []).map((p) => [p.x, p.size, p.alpha])
@@ -450,6 +480,13 @@ describe('gating', () => {
     expect(systemShown(fp, true, true)).toBe(false)
     expect(systemShown(tp, false, false)).toBe(true)
     expect(systemShown(tp, true, false)).toBe(false)
+  })
+
+  it('does not draw the Oddball forehead starburst c18204c9 in first person (switched off on the owner\'s order)', () => {
+    const starburst = { ...arcs(), particle: 'c18204c9', cameraMode: CAMERA_FIRST_PERSON, flags: 0 }
+    expect(systemShown(starburst, true, false)).toBe(false)
+    // The crackle beside it on the same marker still draws.
+    expect(systemShown({ ...starburst, particle: '00407324' }, true, false)).toBe(true)
   })
 
   it("keeps a gadget's third-person-only part (camera 2: every gadget light, trail and lens flare) off the followed player in first person", () => {
@@ -784,6 +821,20 @@ describe('appearance bits (emitter.appearance 0/1/2/4, render/prt3)', () => {
     expect(allOverASecond(s).map((p) => p.angle)).toEqual(set)
   })
 
+  it('bit 3, bitmap authored vertically: starts every particle at 0.75 turn unless bit 2 is set (exe 0x14099e368)', () => {
+    const s = arcs()
+    s.emitter.properties.rotation = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0, max: 0 }
+    s.emitter.appearance |= APPEARANCE_BITMAP_VERTICAL
+    const vertical = allOverASecond(s).map((p) => p.angle)
+    expect(vertical.length).toBeGreaterThan(0)
+    expect(vertical.every((a) => Math.abs(a - 1.5 * Math.PI) < 1e-9)).toBe(true)
+    s.emitter.appearance |= APPEARANCE_RANDOM_ROTATION
+    expect(allOverASecond(s).some((p) => Math.abs(p.angle - 1.5 * Math.PI) > 1e-3)).toBe(true)
+    expect(startingRotation(APPEARANCE_BITMAP_VERTICAL, () => 0.2)).toBe(0.75)
+    expect(startingRotation(APPEARANCE_BITMAP_VERTICAL | APPEARANCE_RANDOM_ROTATION, () => 0.2)).toBe(0.2)
+    expect(startingRotation(0, () => 0.2)).toBe(0)
+  })
+
   it('bits 0/1, randomMirrorU/V: packs a per-particle 0-3 mirror code only when their bits are set', () => {
     const s = arcs()
     const none = allOverASecond(s).map((p) => p.mirror)
@@ -817,7 +868,27 @@ describe('alphaBlackPoint/alphaWhitePoint (infinite-library effects-model.js par
     expect(p.alpha).toBeCloseTo(0.7, 9)
     expect(p.alphaRaw).toBeCloseTo(0.7, 9)
     expect(p.alphaBlack).toBe(0)
-    expect(p.alphaWhite).toBe(1)
+    // Stored as saturate x 0.99999, as the update compute 87d4e118 writes it (particleBWPoint).
+    expect(p.alphaWhite).toBe(PARTICLE_BW_POINT_SCALE)
+  })
+
+  it('clamps the points to [0, 1] as the update compute stores them (87d4e118 L3667-3682): a black point curve below 0 is 0, so alpha 0 stays 0 (kill effect 80fa893c)', () => {
+    const s = arcs()
+    // 80fa893c system 0 at mid life: its black point curve is -0.07, white 1.
+    s.emitter.properties.alphaBlackPoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: -0.07, max: -0.07 }
+    s.emitter.properties.alphaWhitePoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 1.4, max: 1.4 }
+    const [p] = simulateSystem(s, 0, 1, 0, on, [])
+    expect(p.alphaBlack).toBe(0)
+    expect(p.alphaWhite).toBe(PARTICLE_BW_POINT_SCALE)
+    // The pixel program's remap (particleBlackWhite, c8fefad4 pixel 98683624 L1142-1168) of a texel
+    // whose alpha is 0: 0 with the stored points, about 0.06 with the raw ones (the solid quads).
+    const remap = (o: number, black: number, white: number) => {
+      const mid = 0.5 * (black + white)
+      if (o > mid) return 1 - Math.min(1, Math.max(0, white - o))
+      return Math.min(1, Math.max(0, (o - black) / (mid - black))) * (1 - white + mid)
+    }
+    expect(remap(0, p.alphaBlack, p.alphaWhite)).toBe(0)
+    expect(remap(0, -0.07, 1)).toBeGreaterThan(0.05)
   })
 
   it('a declared black/white point travels with the particle and leaves its alpha unremapped (the pixel program remaps the final alpha, particleBlackWhite)', () => {
@@ -827,7 +898,7 @@ describe('alphaBlackPoint/alphaWhitePoint (infinite-library effects-model.js par
     s.emitter.properties.alphaWhitePoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0, max: 0 }
     const [p] = simulateSystem(s, 0, 1, 0, on, [])
     expect(p.alphaRaw).toBeCloseTo(1, 9)
-    expect(p.alphaBlack).toBeCloseTo(0.6, 9)
+    expect(p.alphaBlack).toBeCloseTo(0.6 * PARTICLE_BW_POINT_SCALE, 9)
     expect(p.alphaWhite).toBeCloseTo(0, 9)
     expect(p.alpha).toBeCloseTo(1, 9)
   })
@@ -858,6 +929,18 @@ describe('shapeSpawn (decoded shape routines, dispatcher 0x14099e27c)', () => {
     expect(Math.hypot(d[1], d[2])).toBeCloseTo(0)
   })
 
+  it('sprayer: a cone of the emission angle about the emission direction (0x14099eccc)', () => {
+    // phi = rand(222) x A: at rand 1 the direction sits on the cone's edge, 60 degrees off the axis.
+    const edge = sprayerCone([0, 1, 0], 60, fixed({ 222: 1, 220: 0.25 }), [0, 0, 0])
+    expect(Math.hypot(...edge)).toBeCloseTo(1)
+    expect(edge[1]).toBeCloseTo(Math.cos(Math.PI / 3))
+    // rand 0, or an angle of 0: the emission direction itself.
+    expect(sprayerCone([1, 0, 0], 60, fixed({ 222: 0 }), [0, 0, 0])[0]).toBeCloseTo(1)
+    // In place: the axis array may be the output.
+    const io: [number, number, number] = [0, 0, 1]
+    expect(sprayerCone(io, 30, fixed({ 222: 1 }), io)[2]).toBeCloseTo(Math.cos(Math.PI / 6))
+  })
+
   it('ring: a circle of radius r in local YZ, its direction tilted by the emission angle', () => {
     const s = shapeSpawn(2, 0.5, 90, 0, [1, 1, 1], fixed({ 220: 0 }))
     expect(Math.hypot(...s.pos)).toBeCloseTo(0.5)
@@ -883,6 +966,8 @@ describe('shapeSpawn (decoded shape routines, dispatcher 0x14099e27c)', () => {
       expect(s.dir[2]).toBeCloseTo(s.pos[2] / 0.015, 9)
     }
     // Inside the shape: a ball (r cbrt(u)).
+    // Shape 6 spawns where the globe does.
+    expect(shapeSpawn(6, 0.5, 0, 0, [1, 1, 1], fixed({ 220: 0.2, 221: 0.7 })).pos).toEqual(shapeSpawn(1, 0.5, 0, 0, [1, 1, 1], fixed({ 220: 0.2, 221: 0.7 })).pos)
     const ball = shapeSpawn(1, 0.5, 0, EMITTER_INSIDE_SHAPE, [1, 1, 1], fixed({ 223: 0.125 }))
     expect(Math.hypot(...ball.pos)).toBeCloseTo(0.25, 9)
   })
@@ -998,5 +1083,119 @@ describe('curve tables', () => {
     expect(prepareCurveTables(doc)).toEqual({ tabled: 1, exact: 1 })
     const segs = doc.systems[0].a!.curves[0]
     expect(curveTableError(segs, curveTable(segs)!)).toBeLessThan(CURVE_TABLE_TOLERANCE)
+  })
+})
+
+describe('renderedSystems', () => {
+  it('drops the systems flagged "don\'t render system" (bit 7) and keeps the array when none is', () => {
+    expect(SYSTEM_DONT_RENDER).toBe(0x80)
+    const kept = [{ flags: 0x00400000 }, { flags: 0 }]
+    expect(renderedSystems(kept)).toBe(kept)
+    // System 0 of the Spike's ab351e9c: flags 0x00400080 (use gpu, don't render), prt3 c862e267, a
+    // carrier of child effect 187ef3ed. The game simulates it and never draws it (the draw collection
+    // is the bit's one reader, CONFIRMED). Without an effect list it is dropped whole.
+    expect(renderedSystems([{ flags: 0x00400080, particle: 'c862e267' }, { flags: 0, particle: 'x' }]).map((s) => s.particle)).toEqual(['x'])
+    const fx = { effect: 'ab351e9c', systems: [{ flags: 0x80 }] }
+    expect(withRenderedSystems(fx).systems).toEqual([])
+    expect(fx.systems).toHaveLength(1)
+  })
+
+  it('keeps a flagged system with child effects apart as a carrier, never among the drawn systems', () => {
+    // The Spike's ab351e9c system 0 (weapons schema 135): its emitter names child effect 187ef3ed.
+    const carrier = { flags: 0x00400080, particle: 'c862e267', emitter: { effects: ['187ef3ed'] } }
+    const drawn = { flags: 0, particle: 'a3d0cb5c', emitter: {} }
+    expect(carrierSystem(carrier)).toBe(true)
+    expect(carrierSystem({ flags: 0x80, emitter: {} })).toBe(false)
+    expect(carrierSystem({ flags: 0, emitter: { effects: ['187ef3ed'] } })).toBe(false)
+    const fx = withRenderedSystems({ effect: 'ab351e9c', systems: [carrier, drawn] })
+    expect(fx.systems).toEqual([drawn])
+    expect(fx.carriers).toEqual([carrier])
+    // A flagged system without children is dropped, not carried.
+    const plain = withRenderedSystems({ effect: 'x', systems: [{ flags: 0x80, emitter: {} }, drawn] })
+    expect(plain.systems).toEqual([drawn])
+    expect(plain.carriers).toBeUndefined()
+  })
+})
+
+describe('emission shape 6 drops onto the ground (coverage-billboard-type.md section 8)', () => {
+  const k = (v: number) => ({ type: FN_CONSTANT, input: 1, rangeInput: 3, min: v, max: v })
+  /**
+   * The Ravager's charged burn (effe 13afb919 event 1, prt3 6f755fad) trimmed: shape 6, world
+   * coordinates, billboard 2, radius 2.5, 40 at the start living the 3.5 s event, speed `speed`
+   * (absent: the velocity property reads 0).
+   */
+  const burn = (speed: number | null, coordinateSystem = 0, emitterFlags = 0): IdleSystem => ({
+    ...arcs(), eventDuration: [3.5, 3.5], flags: 0, eventFlags: 0, coordinateSystem,
+    emitter: {
+      ...arcs().emitter, shape: 6, axisScale: [1, 1, 1], direction: [1, 0, 0], billboard: 2, emitterFlags,
+      properties: { startingCount: k(40), lifespan: k(3.5), size: k(0.5), emissionRadius: k(2.5), ...(speed === null ? {} : { velocity: k(speed) }) },
+    },
+  })
+  const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+  const FLOOR = -0.5
+  /** A flat floor at y = FLOOR (the frame's up is +y): hit when it lies within the ray's 1 unit above and below. */
+  const casts: number[][] = []
+  const floor: GroundProbe = {
+    down(x, y, z, out) {
+      casts.push([x, y, z])
+      if (FLOOR > y + DEBRIS_RAY_UP || FLOOR < y - DEBRIS_RAY_DOWN) return false
+      Object.assign(out, { x, y: FLOOR, z, nx: 0, ny: 1, nz: 0 })
+      return true
+    },
+  }
+  const nothing: GroundProbe = { down: () => false }
+  const axis = (d: readonly number[], e: readonly number[]) => d.forEach((v, i) => expect(v).toBeCloseTo(e[i], 9))
+
+  it('starts every particle 0.005 above the floor and moves it along the normal at its speed', () => {
+    casts.length = 0
+    const ps = simulateOnce(burn(0.1), 1.2, 7, 3, { ...on, ground: floor }, [])
+    // The starts within 1 unit of the floor hit (the sphere of radius 2.5 about the origin spans y -2.5 to 2.5).
+    const hits = casts.filter(([, y]) => Math.abs(y - FLOOR) <= 1).length
+    expect(casts).toHaveLength(40)
+    expect(hits).toBeGreaterThan(0)
+    expect(ps).toHaveLength(hits)
+    for (const p of ps) {
+      expect(p.y).toBeCloseTo(FLOOR + DEBRIS_LIFT + 0.1 * p.age, 9)
+      axis(p.dir, [0, 1, 0])
+    }
+    // The start's x and z are kept: the ray is straight down.
+    for (const p of ps) expect(casts.some(([x, , z]) => Math.abs(x - p.x) < 1e-12 && Math.abs(z - p.z) < 1e-12)).toBe(true)
+  })
+
+  it('draws nothing for a particle whose ray misses', () => {
+    expect(simulateOnce(burn(0.1), 1.2, 7, 3, { ...on, ground: nothing }, [])).toHaveLength(0)
+    expect(simulateSystem(burn(0.1), 1.2, 7, 3, { ...on, ground: nothing }, [], 0)).toHaveLength(0)
+  })
+
+  it('snaps only a world-coordinate system, and only with the map given', () => {
+    casts.length = 0
+    expect(simulateOnce(burn(0.1, 1), 1.2, 7, 3, { ...on, ground: floor }, [])).toHaveLength(40)
+    expect(casts).toHaveLength(0)
+    expect(simulateOnce(burn(0.1), 1.2, 7, 3, on, [])).toHaveLength(40)
+  })
+
+  it('keeps the emitter direction when the emitter overrides the particle direction (flag bit 3)', () => {
+    const ps = simulateOnce(burn(0.1, 0, EMITTER_OVERRIDE_DIRECTION), 1.2, 7, 3, { ...on, ground: floor }, [])
+    expect(ps.length).toBeGreaterThan(0)
+    for (const p of ps) {
+      axis(p.dir, [1, 0, 0])
+      expect(p.y).toBeCloseTo(FLOOR + DEBRIS_LIFT, 9)
+    }
+  })
+
+  it('spawns a velocity of exactly 0 at 0.001 under billboard styles 2, 3 and 9 (exe 0x14099e60b)', () => {
+    expect([2, 3, 9].map((b) => launchSpeed(0, b))).toEqual([VELOCITY_FLOOR, VELOCITY_FLOOR, VELOCITY_FLOOR])
+    expect(VELOCITY_FLOOR).toBe(0.001)
+    expect([0, 1, 4, 10].map((b) => launchSpeed(0, b))).toEqual([0, 0, 0, 0])
+    expect(launchSpeed(0.1, 2)).toBe(0.1)
+    // The burn's system 0 (speed 0): its quads stand along the normal, rising at 0.001 a second.
+    for (const s of [burn(0), burn(null)]) {
+      const ps = simulateOnce(s, 2, 7, 3, { ...on, ground: floor }, [])
+      expect(ps.length).toBeGreaterThan(0)
+      for (const p of ps) {
+        expect(p.y).toBeCloseTo(FLOOR + DEBRIS_LIFT + 0.001 * p.age, 9)
+        axis(p.dir, [0, 1, 0])
+      }
+    }
   })
 })

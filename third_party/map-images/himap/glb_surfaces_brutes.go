@@ -33,6 +33,7 @@ const CleSurfaceBrute = "surfaceBrute"
 type surfacesBrutesGLB struct {
 	images   map[uint32]int
 	normales map[uint32]int
+	stockees map[string]int // LOCAL-CHANGE (infinite-theater-3d): the stored images, by URI (surface_images.go)
 }
 
 // applique publie dans g les images brutes de la surface s, lues dans `textures` (absente : -1).

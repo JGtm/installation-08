@@ -7,7 +7,17 @@ import { RagdollJob, SAMPLE_RATE, particlesOf, poseBake, type RagdollBake } from
 import { P, PARTICLES, STICKS } from './ragdollBody3d'
 import { deathKey } from './ragdollBakery3d'
 import { bonesOf } from './ragdollBones3d'
-import { blastSpeed, INHERIT_UP_MAX, kickVelocities, type KickInput, type KickKind } from './ragdollKick3d'
+import {
+  BLAST_CURVE_A,
+  BLAST_CURVE_B,
+  BLAST_CURVE_BREAK,
+  blastCurve,
+  blastDirection,
+  INHERIT_UP_MAX,
+  kickVelocities,
+  type KickInput,
+  type KickKind,
+} from './ragdollKick3d'
 import { TrianglePatch, type TriangleSource } from './ragdollPatch3d'
 import { createRagdoll, kickRagdoll, stepRagdoll } from './ragdollSolver3d'
 
@@ -76,6 +86,14 @@ describe('ragdoll body bake', () => {
     expect(b.rested).toBe(true)
   })
 
+  it('a body that travels far still lands on the floor: the map is reread wherever it goes', () => {
+    // Dropped 14 u: about a dozen rereads of the 3 u chunk on the way down. A cap on the reads
+    // left the body with no surface past the last chunk read, and it fell through the floor.
+    const b = bake('none', floor(-14))
+    expect(b.stats.patches).toBeGreaterThan(12)
+    expect(b.pelvis[3 * (b.count - 1) + 1]).toBeGreaterThan(-14)
+  })
+
   it('replays forward and backward: same instant, same pose; beyond it, the last pose holds', () => {
     const b = bake('blast')
     const s = standing()
@@ -127,6 +145,35 @@ describe('ragdoll body solver', () => {
     }
   })
 
+  it('a ledge: the parts of a body that fall past a raised plate rest on the street below, not at the plate\'s height', () => {
+    // A curb-high plate (top 0.05 u) for x < 0.3, the street (0) past it; the body stands on the
+    // plate by its edge and is shoved off it (Streets, the trade by the LAUNDRY shutter).
+    const plate = 0.05
+    const edge = 0.3
+    const quad = (x0: number, x1: number, h: number) => [x0, h, -20, x1, h, 20, x1, h, -20, x0, h, -20, x0, h, 20, x1, h, 20]
+    const riser = [edge, 0, -20, edge, plate, 20, edge, plate, -20, edge, 0, -20, edge, 0, 20, edge, plate, 20]
+    const tris = Float32Array.from([...quad(-20, edge, plate), ...riser, ...quad(edge, 20, 0)])
+    const world: TriangleSource = { trianglesIn: () => tris }
+    const s = standing(new THREE.Vector3(edge - 0.1, plate, 0))
+    const x0 = particlesOf(s.bones) as Float64Array
+    const st = createRagdoll(x0)
+    kickRagdoll(st, kickVelocities({ ...NONE, kind: 'melee', from: [edge - 2, plate + 0.62, 0] }, x0))
+    const box = new THREE.Box3(new THREE.Vector3(-6, -3, -6), new THREE.Vector3(6, 3, 6))
+    const patch = new TrianglePatch(world.trianglesIn(box), box)
+    for (let k = 0; k < 4 * 120; k++) stepRagdoll(st, patch)
+    // Clear of the edge (more than its radius past it), the body's lowest particle touches the
+    // street (the others lie on top of it: a body has thickness), never the plate's height.
+    let past = 0
+    let lowest = Infinity
+    for (let i = 0; i < PARTICLES.length; i++) {
+      if (st.x[3 * i] <= edge + st.r[i] + 0.01) continue
+      past++
+      lowest = Math.min(lowest, st.x[3 * i + 1] - st.r[i])
+    }
+    expect(past).toBeGreaterThan(PARTICLES.length / 2)
+    expect(lowest).toBeLessThan(0.01)
+  })
+
   it('a step: the body stays above the floor and the step', () => {
     const { st } = run('melee', floor(0, 0.25))
     for (let i = 0; i < PARTICLES.length; i++) {
@@ -169,14 +216,58 @@ describe('kickVelocities', () => {
     expect(Math.abs(m.x)).toBeLessThan(0.5)
   })
 
-  it('explosion: radial from the detonation, lifted, stronger the closer', () => {
+  it('explosion: the game curve of bdpd 6ae4a160 group 2 fallback (1 to x = 0.7239, then 1.9589 - 1.3248 x)', () => {
+    expect(blastCurve(0)).toBe(1)
+    expect(blastCurve(0.7239)).toBe(1)
+    expect(blastCurve(1)).toBeCloseTo(0.6341, 4)
+    // The two parts meet at the break.
+    expect(BLAST_CURVE_A - BLAST_CURVE_B * BLAST_CURVE_BREAK).toBeCloseTo(1, 3)
+    // The hit direction keeps its length and leans up by adjust z 0.75: (1, 0.75, 0) / 1.25.
+    const d = blastDirection([1, 0, 0])
+    expect(d[0]).toBeCloseTo(0.8)
+    expect(d[1]).toBeCloseTo(0.6)
+    expect(Math.hypot(...d)).toBeCloseTo(1)
+  })
+
+  it('explosion: each particle gets the game formula, nearest full, farthest none, none past radius 3', () => {
+    const origin: [number, number, number] = [-0.5, 0.1, 0]
+    const b = v('blast', { blast: origin })
+    const n = PARTICLES.length
+    const dist = Array.from({ length: n }, (_, i) => Math.hypot(x[3 * i] - origin[0], x[3 * i + 1] - origin[1], x[3 * i + 2] - origin[2]))
+    const minD = Math.min(...dist)
+    const maxD = Math.max(...dist)
+    const d = new THREE.Vector3(0.8, 0.6, 0) // NONE.dir [1, 0, 0] with adjust z 0.75
+    for (let i = 0; i < n; i++) {
+      const out = new THREE.Vector3(x[3 * i] - origin[0], x[3 * i + 1] - origin[1], x[3 * i + 2] - origin[2]).normalize()
+      const speed = 5 * blastCurve(dist[i] / 3) * (1 - (dist[i] - minD) / (maxD - minD))
+      const want = out.add(d).normalize().multiplyScalar(speed)
+      expect(b[3 * i]).toBeCloseTo(want.x, 9)
+      expect(b[3 * i + 1]).toBeCloseTo(want.y, 9)
+      expect(b[3 * i + 2]).toBeCloseTo(want.z, 9)
+    }
+    const far = dist.indexOf(maxD)
+    expect(Math.hypot(b[3 * far], b[3 * far + 1], b[3 * far + 2])).toBeCloseTo(0, 9)
+    const near = dist.indexOf(minD)
+    expect(Math.hypot(b[3 * near], b[3 * near + 1], b[3 * near + 2])).toBeCloseTo(5, 9)
+    // A detonation 3 u away or more pushes nothing.
+    const out = v('blast', { blast: [-4, 0.1, 0] })
+    for (let i = 0; i < 3 * n; i++) expect(out[i]).toBeCloseTo(0, 9)
+  })
+
+  it('explosion: a grenade at the feet lifts the body\'s center of mass well under 1 u', () => {
+    // A detonation on the floor 0.5 u behind a standing victim, no running velocity.
     const b = v('blast', { blast: [-0.5, 0.1, 0] })
-    expect(at(b, 'pelvis').x).toBeGreaterThan(0)
-    expect(at(b, 'pelvis').y).toBeGreaterThan(0)
-    expect(at(b, 'lAnkle').length()).toBeGreaterThan(at(b, 'head').length() - 1e-9)
-    expect(blastSpeed(0.2)).toBeGreaterThan(blastSpeed(1.5))
-    expect(blastSpeed(1.5)).toBeGreaterThan(blastSpeed(10) - 1e-9)
-    expect(at(v('blast', { blast: [-0.5, 0.1, 0] }), 'chest').length()).toBeGreaterThan(at(v('melee'), 'chest').length())
+    let m = 0
+    const com = new THREE.Vector3()
+    PARTICLES.forEach((p, i) => {
+      m += p.mass
+      com.add(new THREE.Vector3(b[3 * i], b[3 * i + 1], b[3 * i + 2]).multiplyScalar(p.mass))
+    })
+    com.divideScalar(m)
+    const rise = (com.y * com.y) / (2 * 4.1712594) // the game's gravity, u/s^2
+    // Today: center of mass (2.47, 1.53, 0) u/s, a 0.28 u rise; the pelvis (2.94, 1.99, 0), 0.47 u.
+    expect(rise).toBeLessThan(1)
+    expect(com.x).toBeGreaterThan(0)
   })
 
   it('splatter: the vehicle\'s velocity, lifted; with no vehicle, along the impulse', () => {

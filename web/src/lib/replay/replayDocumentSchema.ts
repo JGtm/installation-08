@@ -126,6 +126,7 @@ export const replayDocumentSchema = z.strictObject({
   grappleLines: calque<Elem<'grappleLines'>>(),
   grenadeLabels: calque<Elem<'grenadeLabels'>>(),
   grenadeReads: calque<Elem<'grenadeReads'>>(),
+  grenadeSwaps: calque<Elem<'grenadeSwaps'>>(),
   grenades: calque<Elem<'grenades'>>(),
   groundWeapons: calque<Elem<'groundWeapons'>>(),
   identity: bloc<NonNullable<ReplayDocument['identity']>>(),

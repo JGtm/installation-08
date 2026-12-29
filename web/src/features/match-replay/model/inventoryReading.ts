@@ -223,36 +223,44 @@ export function grenadeReadingAt(
   const window = trackWindow(life)
   const read = nearestReading(doc.grenadeReads ?? [], slot, frame, window)
   if (!read) return null
+  const from = read.value.gs != null
+    ? { t: read.value.t, gs: read.value.gs }
+    : newestSelection(doc.grenadeReads ?? [], slot, read.value.t, window)
+  const swap = newestSelection(doc.grenadeSwaps ?? [], slot, frame, window)
   return {
     g: read.value.g,
-    gs: read.value.gs ?? heldSelector(doc.grenadeReads ?? [], slot, read.value.t, window),
+    gs: (swap && (!from || swap.t >= from.t) ? swap : from)?.gs,
     age: read.age,
     src: read.value.src,
   }
 }
 
 /**
- * heldSelector: the grenade selector last read at or before frame `t` in the same life, for a read
- * that carries counters without one (a delta read after a throw or a pickup). The selection is the
- * player's own choice and only changes when they swap, so it holds until a read says otherwise.
- * Observed on Live Fire 07157ce5, slot 596: the selector read frag (gs 0) at frame 12900 with
- * frags and a second type carried, then the frag throw at 13226 arrived as a delta [1,0,0,1] with
- * no selector, and the box fell back to the generic text although the player held frags.
+ * newestSelection: the grenade last selected at or before frame `t` in the same life, among the counter
+ * reads that name one or among the player's swaps (`grenadeSwaps`, schema 176). The selection only
+ * changes when the player swaps or the game moves on from an empty type, so it holds until the film says
+ * otherwise. The newer of the two is the grenade the next throw takes: over 4 ranked films, 68 of 68
+ * throws made with two types in hand, against 36 without the swaps.
+ *
+ * A read that carries counters and no selector (a delta after a throw or a pickup) keeps the held one:
+ * Live Fire 07157ce5, slot 596, frag read at frame 12900 with a second type carried, then the frag
+ * throw at 13226 arrived as [1,0,0,1] with no selector.
+ *
  * Validity against the counters stays `selectedGrenadeFrom`'s job (a held selector whose type is
  * no longer carried is not used).
  */
-function heldSelector(
+function newestSelection(
   reads: readonly { slot: number; t: number; gs?: number | null }[],
   slot: number,
   t: number,
   life: { start: number; end: number },
-): number | undefined {
+): { t: number; gs: number } | null {
   let best: { t: number; gs: number } | null = null
   for (const r of reads) {
     if (r.slot !== slot || r.gs == null || r.t > t || r.t < life.start || r.t > life.end) continue
     if (!best || r.t >= best.t) best = { t: r.t, gs: r.gs }
   }
-  return best?.gs
+  return best
 }
 
 /**

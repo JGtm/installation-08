@@ -301,9 +301,11 @@ export function flagLabelFor(state: FlagNavState, own: ObjectiveOwnership, ownTe
  * the drawn meter is the remaining share (`flagReturnRemaining`), and the flag resets when timer >= flagResetSeconds. The rate is CalculateReturnRateHarmonic(n) =
  * 1 + captureRateAcceleration x (1 + 1/2 + ... + 1/n), n the owning team's bipeds in the inner
  * radius (captureRateAcceleration 1.0); a Contested flag refills backward at flagContestRefillRate
- * 1.0. CONFIG flagResetSeconds is 15, which the mode's init args may override.
+ * 1.0. CONFIG flagResetSeconds is 15, but the CTF mode always passes its own flagReturnTime in the
+ * flag's init args (`CTF:MakeFlagInitArgs` slot 13): 24 s, and the ranked option is 24 too. The films
+ * agree: 24.02 s with nobody at the flag. Big Team CTF passes 40, which only its film gauge shows here.
  */
-export const FLAG_RESET_SECONDS = 15
+export const FLAG_RESET_SECONDS = 24
 
 /**
  * flagReturnFraction: the ring's fill at `frame` for a dropped flag: the film's own return gauge

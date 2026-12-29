@@ -32,9 +32,7 @@ type workerCapKey struct{}
 // WithWorkerCap returns ctx with a cap on the pool's worker count: WorkersFor, which a build
 // running under the returned context passes to Run, starts at most n workers (a cap, not a
 // request: a smaller pool from the item count still wins). A cap of 0 or below is treated as
-// not set. The background full builds (weapons-full, first-person-full) and the vehicles run
-// it with half the cores: they run after setup, while the viewer may be watching a replay,
-// and smooth playback outranks finishing them fast.
+// not set.
 func WithWorkerCap(ctx context.Context, n int) context.Context {
 	if n <= 0 {
 		return ctx
@@ -64,7 +62,8 @@ func WorkersFor(ctx context.Context) int {
 //
 // fn's own error is fatal: the first one cancels ctx (so other workers notice and should stop
 // promptly) and is returned once every worker has exited; Run still waits for every launched
-// fn to return. progress, when non-nil, is called once per completed item (success or error),
+// fn to return. When ctx ends before every item was run, Run returns ctx's error: the results are
+// not whole. progress, when non-nil, is called once per completed item (success or error),
 // with the number done so far (always increasing, 1-based) — a caller after a go/no-go signal
 // for individual items (a skip that isn't a Run-level error) should fold that into progress
 // itself, not into fn's return.
@@ -117,13 +116,16 @@ func Run(ctx context.Context, order []int, workers int, progress func(done int),
 				if err := guarded(ctx, i, fn); err != nil {
 					fail(err)
 				}
-				if progress != nil {
-					progress(int(done.Add(1)))
+				if d := int(done.Add(1)); progress != nil {
+					progress(d)
 				}
 			}
 		}()
 	}
 	wg.Wait()
+	if firstErr == nil && int(done.Load()) < n {
+		return ctx.Err() // the caller's: nothing else stops the dispatch without an error
+	}
 	return firstErr
 }
 

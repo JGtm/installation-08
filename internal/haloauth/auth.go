@@ -18,6 +18,25 @@ import (
 	"time"
 )
 
+// Why a sign-in step failed, as far as the caller acts on it or tells the user (errors.Is).
+var (
+	// ErrUnreachable: the request got no answer (no internet connection, a timeout).
+	ErrUnreachable = errors.New("authentication request failed")
+	// ErrService: the service answered that it cannot serve now (HTTP 429 or 5xx).
+	ErrService = errors.New("authentication service unavailable")
+	// ErrDeclined: the user refused the sign-in on Microsoft's page.
+	ErrDeclined = errors.New("sign-in declined")
+	// ErrCodeExpired: the device code's lifetime ended before the user entered it.
+	ErrCodeExpired = errors.New("sign-in code expired")
+	// ErrAccountRefused: Microsoft's sign-in worked and Xbox or Halo refused the account.
+	ErrAccountRefused = errors.New("account refused")
+	// ErrNotStored: the sign-in worked and could not be saved on this PC.
+	ErrNotStored = errors.New("sign-in not stored")
+)
+
+// Transient reports whether a step's failure can pass by itself, so asking again is worth it.
+func Transient(err error) bool { return errors.Is(err, ErrUnreachable) || errors.Is(err, ErrService) }
+
 type Endpoints struct{ Device, Token, User, XSTS, Spartan, Clearance string }
 
 var DefaultEndpoints = Endpoints{
@@ -123,6 +142,9 @@ func (c *Client) Login(ctx context.Context, id string, show func(string, string)
 			}
 		}
 		token, adjust, err := c.pollDeviceToken(d, id)
+		if Transient(err) {
+			continue // the code is still good: ask again at the next interval, until it expires
+		}
 		if err != nil {
 			return Credentials{}, err
 		}
@@ -169,6 +191,10 @@ func (c *Client) pollDeviceToken(d *DeviceCode, id string) (*OAuthToken, time.Du
 	case "slow_down":
 		return nil, 5 * time.Second, nil
 	case "":
+	case "authorization_declined", "access_denied":
+		return nil, 0, fmt.Errorf("device authorization failed: %w", ErrDeclined)
+	case "expired_token":
+		return nil, 0, fmt.Errorf("device authorization failed: %w", ErrCodeExpired)
 	default:
 		return nil, 0, errors.New("device authorization failed")
 	}
@@ -239,7 +265,7 @@ func (c *Client) persist(v Credentials) error {
 		return errors.New("encode credentials")
 	}
 	if err = Save(c.dir, b); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotStored, err)
 	}
 	c.tokens = v
 	return nil
@@ -281,9 +307,15 @@ func (c *Client) json(ctx context.Context, endpoint string, payload any, out any
 func (c *Client) do(req *http.Request, out any, allowError bool) (int, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, errors.New("authentication request failed")
+		return 0, ErrUnreachable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		return resp.StatusCode, fmt.Errorf("authentication service returned HTTP %d: %w", resp.StatusCode, ErrService)
+	}
+	if !allowError && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		return resp.StatusCode, fmt.Errorf("authentication service returned HTTP %d: %w", resp.StatusCode, ErrAccountRefused)
+	}
 	if !allowError && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 		return resp.StatusCode, fmt.Errorf("authentication service returned HTTP %d", resp.StatusCode)
 	}

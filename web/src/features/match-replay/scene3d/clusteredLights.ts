@@ -51,8 +51,18 @@ export function nearWindow(distance: number, near: readonly [number, number]): n
  * - scale x start; 0 where it falls to 0 or below (the pass skips the light). Flat at 1 / start^2
  * inside `start`. The guard c^2 >= 0.01 (start 0, a surface on the lamp) is the viewer's.
  * Mirrored in `LAMP_APPLY` (`lampFar`).
+ *
+ * 0 at and past `range`, the light's bounding sphere (the volume `intersects` lists it by). For
+ * F0 < F1 the formula is already 0 there (-0.0001 / F1^2 at c = F1), so this changes nothing. For
+ * F0 = F1 (the fill caps F0 at F1 and floors the span at 0.0001, Library forge-light-bag.md
+ * `0x1422d38d0`) the clamp holds c at F1 and the formula stays (1 - 0.0001) / F1^2 at every
+ * distance: such a light is bounded only by its cull volume, which the game tests per froxel and
+ * the lamp grid per cell (2 m or coarser). Without this test every surface in the cells around it
+ * took the full 1 / F1^2 (Serenity's light cube, objects 4655-4659: Brightness 1000, .19 = .20 =
+ * 0.2, a glowing square of the cells it touches).
  */
 export function lampFalloff(distance: number, range: number, farStart = 0): number {
+  if (!(distance < range)) return 0
   const start = Math.min(Math.max(farStart, 0), range)
   const c = THREE.MathUtils.clamp(distance, start, range)
   const end2 = range * range
@@ -306,6 +316,67 @@ export function fitLampGrid(lamps: readonly PlacedLight[], width: number, base: 
   return null
 }
 
+/**
+ * lampAtlasCoord: the CPU twin of the shader's `lampTexelIn` row and column, for its tests. The
+ * quotient goes through float32 as the GPU's does (`quotientError` adds the GPU's own rounding, up
+ * to one row either way), then one exact correction.
+ */
+export function lampAtlasCoord(offset: number, width: number, quotientError = 0): [number, number] {
+  let row = Math.trunc(Math.fround(Math.fround(offset) / Math.fround(width))) + quotientError
+  let col = offset - row * width
+  if (col < 0) { row -= 1; col += width } else if (col >= width) { row += 1; col -= width }
+  return [col, row]
+}
+
+/** What the lamp grid holds, for `window.__it3dLampGrid` (lamp loop cost work, PERFORMANCE.md). */
+export interface LampGridStats {
+  lamps: number
+  cellSize: number
+  dims: [number, number, number]
+  cells: number
+  nonEmpty: number
+  meanPerNonEmpty: number
+  maxPerCell: number
+  maxBeforeCap: number
+  overflow: number
+  shadowTiles: number
+  /** Cells by list length: [1-4, 5-8, 9-16, 17-32]. */
+  histogram: [number, number, number, number]
+}
+
+export function lampGridStats(grid: LampGrid, lamps: number, shadowTiles: number): LampGridStats {
+  const histogram: [number, number, number, number] = [0, 0, 0, 0]
+  let nonEmpty = 0, entries = 0, maxPerCell = 0
+  for (const cell of grid.cells) {
+    const n = cell.length
+    if (!n) continue
+    nonEmpty++
+    entries += n
+    maxPerCell = Math.max(maxPerCell, n)
+    histogram[n <= 4 ? 0 : n <= 8 ? 1 : n <= 16 ? 2 : 3]++
+  }
+  return {
+    lamps,
+    cellSize: grid.size,
+    dims: [grid.dims.x, grid.dims.y, grid.dims.z],
+    cells: grid.cells.length,
+    nonEmpty,
+    meanPerNonEmpty: nonEmpty ? Math.round((entries / nonEmpty) * 100) / 100 : 0,
+    maxPerCell,
+    maxBeforeCap: grid.maxBeforeCap,
+    overflow: grid.overflow,
+    shadowTiles,
+    histogram,
+  }
+}
+
+declare global {
+  interface Window {
+    /** The current map's lamp grid (`lampGridStats`), written when its light is built. */
+    __it3dLampGrid?: LampGridStats
+  }
+}
+
 /** Returns the indices of the cell containing a world point. */
 export function cellLamps(grid: LampGrid, point: THREE.Vector3): number[] {
   const p = point.clone().sub(grid.min).divideScalar(grid.size).floor()
@@ -460,7 +531,8 @@ export function appendLampData(atlas: import('./bakedLight').BakedAtlas, grid: L
     const [near, far] = shadowNearFar(lamps[tile.lamp])
     data.set([tile.offset, tile.side, near, far], (records + tile.lamp * LAMP_RECORD_TEXELS + 5) * 4)
     data[(records + tile.lamp * LAMP_RECORD_TEXELS) * 4 + 3] = -lamps[tile.lamp].range
-    for (let p = 0; p < tile.side * tile.side; p++) data[(tile.offset + p) * 4] = 1
+    // Lit (depth 1) in r and in the packed neighbours g, b, a (lampShadows3d packShadowNeighbors).
+    data.fill(1, tile.offset * 4, (tile.offset + tile.side * tile.side) * 4)
   }
   atlas.irradiance.dispose()
   const texture = new THREE.DataTexture(data, image.width, height, THREE.RGBAFormat, THREE.FloatType)

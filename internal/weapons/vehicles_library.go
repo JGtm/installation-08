@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
+	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
@@ -72,7 +74,9 @@ func BuildVehicles(ctx context.Context, gameRoot, dataDir, mapKey string) (Resul
 		}
 	}()
 	var result Result
-	if err := buildVehicleModels(ctx, a, gameRoot, module, dir, &result); err != nil {
+	// Encoding the pictures is most of the step, and two models hold most of them: they get every core once
+	// the others are through.
+	if err := buildVehicleModels(texcompress.WithGate(ctx, parallel.WorkersFor(ctx)), a, gameRoot, module, dir, &result); err != nil {
 		return result, err
 	}
 	if err := ctx.Err(); err != nil {

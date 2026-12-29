@@ -154,10 +154,8 @@ func (b *builder) readForgeFX(cat *ForgeAmbience) error {
 			slog.Warn("ambience: closing forge index", "err", err)
 		}
 	}()
-	media := soundtags.NewMedia(ix, b.root)
-	prev := b.buses
+	media := soundtags.NewMedia(ix, b.root).ShareScans(b.scans)
 	b.buses = media.BusObject
-	defer func() { b.buses = prev }()
 	cat.FXObjects = map[string]string{}
 	cat.FXFalloffs = map[string]soundtags.Falloff{}
 	effects := map[string]uint32{}
@@ -225,11 +223,10 @@ func (b *builder) loopFalloff(media *soundtags.Media, tags tagSource, loop uint3
 	if !ok {
 		return soundtags.Falloff{}, false
 	}
-	bank, err := parseBank(tags, bankTag)
+	bank, err := b.parseBank(tags, bankTag)
 	if err != nil {
 		return soundtags.Falloff{}, false
 	}
-	bank.SetBusLookup(b.buses)
 	mix := bank.EventMediaMix(event)
 	for _, id := range bank.EventMedia(event) {
 		if m, ok := mix[id]; ok && m.Attenuation != 0 {

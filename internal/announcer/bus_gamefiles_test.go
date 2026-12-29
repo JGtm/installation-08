@@ -12,7 +12,7 @@ import (
 )
 
 // TestLineBusesFromTheInstalledGame: the announcer's lines name the output bus of their event's
-// node chain (the Dialog slider's walk starts there).
+// node chain (the Dialog slider's walk starts there), and every call the mode scripts make has a line.
 func TestLineBusesFromTheInstalledGame(t *testing.T) {
 	ctx := context.Background()
 	root, err := himap.DeployRoot()
@@ -26,6 +26,11 @@ func TestLineBusesFromTheInstalledGame(t *testing.T) {
 	c, err := Discover(ctx, root, dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range ScriptNames {
+		if _, ok := c.Lookup(name); !ok {
+			t.Errorf("the installed announcer has no %q", name)
+		}
 	}
 	buses := map[uint32]int{}
 	without := 0

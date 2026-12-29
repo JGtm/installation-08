@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * exportShieldScreen — the game's shield screen in a video frame, from the live HUD's own paint
- * (`ShieldScreen3d`): `paintShieldScreen` flat, bent through `HUD_WARP_SHIELD`, its light quads by
+ * (`ShieldScreen3d`): `paintShieldScreen` flat, bent through its served warp (`HUD_WARP_SHIELD_NAME`), its light quads by
  * `paintShieldLight`. On screen the 3D view's HUD pass (`hudLight3d`, slot 'shield') lays the
  * screen canvas as a covering layer and adds the light, in linear light. The export renders with
  * that pass suspended (its slots hold the SCREEN's live HUD, b5a3e44f), so the same composite is
  * done here on the frame's pixels: scene x (1 - a) + color x a, then + light (`coverOf`, `lightOf`).
  *
- * The warp runs on the CPU (`paintWarpedCpu`, the reference of the GPU path): the GPU path's
- * readback can answer an older raster, and a video frame must carry its own.
+ * The bar's raster and the warp run on the CPU (`paintExact`, `paintWarpedCpu`, the references of the
+ * GPU paths): a GPU readback can answer an older raster, and a video frame must carry its own.
  */
 import { hudScreenPart, servedBitmapSize } from '../model/reticleScreens'
 import { SHIELD_SCREEN, shieldLightQuads } from '../model/shieldScreen'
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
+import { HUD_WARP_SHIELD_NAME, servedHudWarp } from '../model/hudWarp'
 import { canvasUnitPx, CPU_2D, paintWarpedCpu } from '../ui/hudWarpPaint'
 import { reticleImage } from '../ui/reticleImages'
-import { paintShieldLight, type ShieldExtraLight } from '../ui/shieldLightPaint'
+import { paintExact, paintShieldLight, type ShieldExtraLight } from '../ui/shieldLightPaint'
 import { paintShieldScreen, shieldInks, shieldScreenRegion, type ShieldScreenArt, type ShieldScreenFrame } from '../ui/shieldScreenPaint'
 
 const srgb = (v: number) => { const c = v > 1 ? 1 : v < 0 ? 0 : v; return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055 }
@@ -46,7 +46,8 @@ export function compositeCoverLight(frame: Uint8ClampedArray, cover: Uint8Clampe
 /**
  * exportShieldScreen paints the shield screen over `ctx` (its current transform: logical units
  * times the frame's density, `view` in logical units). A HUD set without the screen's data draws
- * the screen canvas as it is (the live HUD shows its canvas then, `ShieldScreen3d`).
+ * the screen canvas as it is (the live HUD shows its canvas then, `ShieldScreen3d`). Without the served
+ * warp nothing is drawn, as on screen.
  */
 export function exportShieldScreen(ctx: CanvasRenderingContext2D, view: { w: number; h: number }, f: ShieldScreenFrame, art: Pick<ShieldScreenArt, 'quad' | 'chase' | 'alert'>): void {
   const m = ctx.getTransform()
@@ -54,6 +55,8 @@ export function exportShieldScreen(ctx: CanvasRenderingContext2D, view: { w: num
   const vw = view.w, vh = view.h
   const W = Math.round(vw * dpr), H = Math.round(vh * dpr)
   if (W <= 0 || H <= 0) return
+  const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, vw, vh)
+  if (!warp) return
   const part = hudScreenPart(SHIELD_SCREEN)
   const region = shieldScreenRegion(f, !!part)
   const unit = canvasUnitPx(vh, dpr)
@@ -63,16 +66,16 @@ export function exportShieldScreen(ctx: CanvasRenderingContext2D, view: { w: num
   const fctx = flat.getContext('2d', CPU_2D)
   if (!fctx) return
   const barLight: ShieldExtraLight[] = []
-  paintShieldScreen(fctx, {
+  paintExact(() => paintShieldScreen(fctx, {
     quad: art.quad, chase: art.chase, alert: art.alert, dataAlert: !!part,
     bar: part ? { part, images: reticleImage, size: servedBitmapSize } : undefined,
     ...(part ? { lightOut: (l: ShieldExtraLight) => { barLight.push(l) } } : {}),
-  }, f, shieldInks(f.state), region, flat.width / region.w)
+  }, f, shieldInks(f.state), region, flat.width / region.w))
   const screen = document.createElement('canvas')
   screen.width = W; screen.height = H
   const sctx = screen.getContext('2d', CPU_2D)
   if (!sctx) return
-  paintWarpedCpu(sctx, flat, region, HUD_WARP_SHIELD, vw, vh, dpr)
+  paintWarpedCpu(sctx, flat, region, warp, vw, vh, dpr)
   ctx.save()
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   try {

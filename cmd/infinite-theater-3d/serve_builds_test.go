@@ -17,25 +17,46 @@ import (
 func TestBuildLabels(t *testing.T) {
 	l := &buildLabeler{root: newFakeStore(t)}
 	for key, want := range map[string]string{
-		"weapons":           "Weapons",
-		"weapons-full":      "Weapons (all)",
-		"spartan-pieces":    "Armor",
-		"first-person":      "First-person arms",
-		"first-person-full": "First-person arms (all)",
-		"announcer":         "Announcer sounds",
-		"variant:abc":       "Test Map Forge layer",
-		"variant:zzz":       "Forge layer",
-		"moda":              "Test Map map",
-		"modz":              "modz",
-		"recode:abc":        "Test Map match update",
-		"recode:zzz":        "Match update",
-		"abc":               "abc", // no build is keyed by a bare match ID since 919c7729
+		"weapons":        "Weapons",
+		"spartan-pieces": "Armor",
+		"first-person":   "First-person arms",
+		"announcer":      "Announcer sounds",
+		"variant:abc":    "Test Map Forge layer",
+		"variant:zzz":    "Forge layer",
+		"moda":           "Test Map map",
+		"modz":           "modz",
+		"recode:abc":     "Test Map match update",
+		"recode:zzz":     "Match update",
+		"abc":            "abc", // no build is keyed by a bare match ID since 919c7729
 		meshjobs.JobKey("moda", meshjobs.QualityHigh):        "Test Map map (HQ)",
 		meshjobs.JobKey("variant:abc", meshjobs.QualityHigh): "Test Map Forge layer (HQ)",
 		meshjobs.JobKey("weapons", meshjobs.QualityHigh):     "Weapons (HQ)",
 	} {
 		if got := l.label(key); got != want {
 			t.Errorf("label(%q) = %q, want %q", key, got, want)
+		}
+	}
+}
+
+// TestBuildMatch — a map and a Forge layer carry the stored match they are cancelled through, at
+// either quality; a library, a re-decoded document and a key no match has carry none.
+func TestBuildMatch(t *testing.T) {
+	l := &buildLabeler{root: newFakeStore(t)}
+	for key, want := range map[string]string{
+		"moda": "abc",
+		meshjobs.JobKey("moda", meshjobs.QualityHigh): "abc",
+		"variant:abc": "abc",
+		meshjobs.JobKey("variant:abc", meshjobs.QualityHigh): "abc",
+		"variant:zzz": "",
+		"recode:abc":  "",
+		"weapons":     "",
+		"modz":        "",
+	} {
+		if _, got := l.job(key); got != want {
+			t.Errorf("job(%q) match = %q, want %q", key, got, want)
+		}
+		if got, has := l.jobJSON(key)["matchId"]; has != (want != "") || has && got != want {
+			t.Errorf("jobJSON(%q) matchId = %v (%v), want %q", key, got, has, want)
 		}
 	}
 }
@@ -98,12 +119,15 @@ func TestBuildsRoute(t *testing.T) {
 	}
 }
 
-// TestStepLabel — a stage that looks like "<n>/<m>" is appended to the label; anything else
-// (including no stage at all) leaves the label alone.
+// TestStepLabel — a stage that ends in "<n>/<m>" is appended to the label, with what it counts;
+// anything else (including no stage at all) leaves the label alone.
 func TestStepLabel(t *testing.T) {
 	for _, tc := range []struct{ label, stage, want string }{
 		{"Weapons", "84/190", "Weapons 84/190"},
 		{"First-person arms", "12/204", "First-person arms 12/204"},
+		{"First-person arms", "Pieces 318/452", "First-person arms · Pieces 318/452"},
+		{"Weapons", "Effects and gear 3/41", "Weapons · Effects and gear 3/41"},
+		{"Weapons", "Effects and gear", "Weapons"},
 		{"Weapons", "", "Weapons"},
 		{"Weapons", "textures", "Weapons"},
 		{"Weapons", "84/", "Weapons"},

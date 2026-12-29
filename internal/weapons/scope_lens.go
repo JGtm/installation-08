@@ -31,19 +31,15 @@ type ScopeLens struct {
 // readScopeLens writes the lens's bitmaps into dir; nil (logged) when one is not readable (the view
 // then draws the lens without its overlays).
 func readScopeLens(ctx context.Context, a *himap.Arsenal, dir string) (*ScopeLens, error) {
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
+	w := newEffectWriter(ctx, a, dir)
 	var out ScopeLens
 	for id, slot := range map[uint32]*GeneratorTexture{scopeLensScanBitmap: &out.Scan, scopeLensHzBitmap: &out.HzBar, scopeLensUIBitmap: &out.UI} {
-		file, _, _, err := w.texture(id)
+		s, err := w.sheet(id)
 		if err != nil {
 			slog.WarnContext(ctx, "scope lens bitmap unreadable", "bitm", fmt.Sprintf("%08x", id), "err", err)
 			return nil, nil
 		}
-		srgb, _, err := a.EspaceBitmap(id)
-		if err != nil {
-			return nil, err
-		}
-		*slot = GeneratorTexture{File: file, SRGB: srgb}
+		*slot = GeneratorTexture{File: s.file, SRGB: s.srgb}
 	}
 	return &out, nil
 }

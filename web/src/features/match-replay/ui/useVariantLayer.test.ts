@@ -81,6 +81,26 @@ describe('useVariantLayer', () => {
     expect(loadLayerModel).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps the layer the scene is compiling when a library outgrows the cap, and frees it once released', async () => {
+    const dispose = vi.fn()
+    loadLayerModel.mockResolvedValueOnce({ root: { traverse: vi.fn() }, dispose })
+    const library = { value: {}, bytes: DEFAULT_CACHE_CAP_BYTES + 1, dispose: vi.fn() }
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    // A model library grows past the cap while the layer's programs compile (its entry pinned, as the view's is).
+    const compileForCapture = vi.fn(async () => {
+      sessionAssetCache.set('weapon-lib:x', library)
+      sessionAssetCache.acquire('weapon-lib:x')
+    })
+    const scene = { mapLight: null, textureLoader: {}, beginLayer: vi.fn(() => true), finishLayer: vi.fn(), compileForCapture, detachLayer: vi.fn() } as unknown as ReplayScene3d
+    const progress = new LoadProgress3d()
+    const { result, unmount } = renderHook(() => useVariantLayer(scene, '/api/variant.glb', false, progress))
+    await waitFor(() => expect(result.current).toBe(true))
+    expect(scene.finishLayer).toHaveBeenCalledTimes(1)
+    expect(dispose).not.toHaveBeenCalled()
+    unmount()
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
   it('reuses the session-cached layer on a second mount, without reloading its GLB', async () => {
     const textureLoader = { name: 'ktx2' }
     const scene = { mapLight: null, textureLoader, beginLayer: vi.fn(() => true), finishLayer: vi.fn(), compileForCapture: vi.fn(async () => undefined), detachLayer: vi.fn() } as unknown as ReplayScene3d

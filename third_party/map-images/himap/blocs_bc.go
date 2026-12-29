@@ -80,12 +80,13 @@ func (b *BlocsBC) Sortie() (*BlocsBC, error) {
 // format, pixels inline, a non-square base, or a level the cap would not keep as it is (the cap
 // below the smallest level in the files).
 func LitBlocsBC(idx *ModuleIndex, id uint32, cote int) (*BlocsBC, error) {
-	b, _, err := litBlocsBC(idx, id, cote)
+	b, _, err := litBlocsBC(idx, id, cote, false)
 	return b, err
 }
 
-// litBlocsBC is LitBlocsBC, with whether the bitmap's curve is sRGB.
-func litBlocsBC(idx *ModuleIndex, id uint32, cote int) (*BlocsBC, bool, error) {
+// litBlocsBC is LitBlocsBC, with whether the bitmap's curve is sRGB. oblong takes a base whose two
+// sides are different powers of two as well (a library's painted surfaces, SurfaceImages).
+func litBlocsBC(idx *ModuleIndex, id uint32, cote int, oblong bool) (*BlocsBC, bool, error) {
 	m, f, ok := idx.entree(id)
 	if !ok || f.Group != GroupeBitmap || f.ActualResourceSize > 0 {
 		return nil, false, nil
@@ -102,8 +103,11 @@ func litBlocsBC(idx *ModuleIndex, id uint32, cote int) (*BlocsBC, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	// One bitmap (not an array), square, of a passed-through format.
-	if (e.format != formatBC7 && e.format != formatBC5S && e.format != formatBC1) || e.larg != e.haut || e.larg < 4 || e.nombre > 1 || e.prof > 1 {
+	// One bitmap (not an array), of a passed-through format and shape.
+	if (e.format != formatBC7 && e.format != formatBC5S && e.format != formatBC1) || e.nombre > 1 || e.prof > 1 {
+		return nil, false, nil
+	}
+	if e.larg < 4 || e.larg != e.haut && !(oblong && puissanceDe2(e.larg) && puissanceDe2(e.haut)) {
 		return nil, false, nil
 	}
 	srgb := courbeEnSRGB(e.courbe)
@@ -118,7 +122,7 @@ func litBlocsBC(idx *ModuleIndex, id uint32, cote int) (*BlocsBC, bool, error) {
 	// The level LitBitmap keeps (lisNiveaux): the largest whose side fits the cap.
 	k0 := -1
 	for k := range niveaux {
-		if max(e.larg>>k, 1) <= cote {
+		if max(e.larg>>k, e.haut>>k, 1) <= cote {
 			k0 = k
 			break
 		}
@@ -126,32 +130,39 @@ func litBlocsBC(idx *ModuleIndex, id uint32, cote int) (*BlocsBC, bool, error) {
 	if k0 < 0 {
 		return nil, false, nil // the cap is under every level in the files: LitBitmap halves the smallest
 	}
+	if e.larg != e.haut && min(e.larg>>k0, e.haut>>k0) < 4 {
+		return nil, false, nil // a block texture's base has whole blocks
+	}
 	b := &BlocsBC{Format: e.format}
 	for k := k0; k < len(niveaux); k++ {
 		r := niveaux[len(niveaux)-1-k]
-		c := max(e.larg>>k, 1)
+		l, h := max(e.larg>>k, 1), max(e.haut>>k, 1)
 		octets, err := m.Extract(r)
 		if err != nil {
 			return nil, false, err
 		}
 		d := r.Donnees(octets)
-		t, err := fm.TightLevel(d, c, c, fm.ResourceLayout(len(d), c, c))
+		t, err := fm.TightLevel(d, l, h, fm.ResourceLayout(len(d), l, h))
 		if err != nil {
 			return nil, false, err
 		}
 		if b.DeBC1() {
 			b.Reencodes += bc1SansMode5(t)
 		}
-		b.Niveaux = append(b.Niveaux, NiveauBC{L: c, H: c, Octets: append([]byte(nil), t...)})
+		b.Niveaux = append(b.Niveaux, NiveauBC{L: l, H: h, Octets: append([]byte(nil), t...)})
 	}
 	return b, srgb, nil
 }
+
+// puissanceDe2 says whether n is a power of two of 4 or more: a side whose every level halves
+// exactly, down from whole blocks.
+func puissanceDe2(n int) bool { return n >= 4 && n&(n-1) == 0 }
 
 // LitBitmapBC is LitBitmap with the game's blocks kept (Texture.Blocs) when the bitmap passes
 // through (LitBlocsBC); the image is then the first kept level decoded, the level LitBitmap
 // decodes. Any other bitmap, or blocks that cannot be read, takes LitBitmap.
 func LitBitmapBC(idx *ModuleIndex, id uint32, cote int) (Texture, error) {
-	b, srgb, err := litBlocsBC(idx, id, cote)
+	b, srgb, err := litBlocsBC(idx, id, cote, false)
 	if err != nil || b == nil {
 		return LitBitmap(idx, id, cote)
 	}
@@ -169,14 +180,14 @@ func LitBitmapBC(idx *ModuleIndex, id uint32, cote int) (Texture, error) {
 // fastest BC7 setting (about 2 ms per tail against 115 ms at bcn's default, measured 2026-12-01).
 func (b *BlocsBC) completeQueue(fm bitmapdecode.Format) error {
 	last := b.Niveaux[len(b.Niveaux)-1]
-	if last.L <= 1 {
+	if max(last.L, last.H) <= 1 {
 		return nil
 	}
 	img, err := fm.Decode(last.Octets, last.L, last.H, bitmapdecode.Tight)
 	if err != nil {
 		return fmt.Errorf("himap: BC tail: %w", err)
 	}
-	for img.Rect.Dx() > 1 {
+	for max(img.Rect.Dx(), img.Rect.Dy()) > 1 {
 		img = demiImage(img)
 		octets, err := encodeBC(b.Format, img)
 		if err != nil {

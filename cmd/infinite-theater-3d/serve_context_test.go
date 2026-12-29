@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
@@ -318,6 +319,33 @@ func TestContextKillSourceFromTag(t *testing.T) {
 	}
 }
 
+// TestContextKillWeaponName: a kill names one weapon, by its name in the weapon table, whatever the
+// damage table's label says; a kill the film cannot settle between two weapons keeps both names.
+func TestContextKillWeaponName(t *testing.T) {
+	root := newFakeStore(t)
+	path, _ := root.MatchReplayPath("abc")
+	if err := root.WriteFile(path, gzipJSON(t, []byte(`{"killCauses":[{"feedMs":30000,"killer":"1","victim":"2"},{"feedMs":31000,"killer":"1","victim":"3"},{"feedMs":32000,"killer":"1","victim":"4"}]}`))); err != nil {
+		t.Fatal(err)
+	}
+	const both = "Bandit Evo / M392 Bandit"
+	if err := root.WriteFile(variantPath(root, "abc", "kill-details.json"), []byte(`[{"time_ms":30000,"killer":"1","weapon_key":"hinf_bandit_evo","weapon_label":"`+both+`"},{"time_ms":31000,"killer":"1","weapon_key":"hinf_bandit","weapon_label":"`+both+`"},{"time_ms":32000,"killer":"1","killfeed_sprite":"killfeed-65","weapon_label":"Melee"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := buildContext(root, "abc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := result["highlight_events"].([]contextJSON)
+	if len(events) != 3 {
+		t.Fatalf("events: %v", events)
+	}
+	for i, want := range []string{"Bandit Evo", both, "Melee"} {
+		if events[i]["weapon_label"] != want {
+			t.Errorf("kill %d: label %v, want %q", i, events[i]["weapon_label"], want)
+		}
+	}
+}
+
 // TestContextKillDetailsAbsent pins the d01ba030 regression: a match whose film decode
 // left no kill-details.json (stored before the build wrote it, or an unpublishable
 // killsource) must still serve 200 with its kills, minus the weapon fields, and not
@@ -464,6 +492,48 @@ func TestContextCachedMetadata(t *testing.T) {
 	rank, _ := row["skill_rank"].(map[string]any)
 	if got.Header["is_ranked"] != true || got.Header["mode_ui"] != "Oddball" || got.Header["mode_category"] != "Ranked" || got.Header["playlist_label"] != "Ranked Arena" || row["expected_kills"] != 3.5 || row["deaths_stddev"] != 0.8 || rank["rating_value"] != float64(1505) || len(medals) != 1 || medals[0].(map[string]any)["label"] != "Test Medal" || medals[0].(map[string]any)["difficulty"] != "Heroic" {
 		t.Fatalf("%s", rec.Body.String())
+	}
+}
+
+// The skill answer's Result.TeamMmrs (team id to the team's MMR, the same on every entry) is
+// carried to header.team_mmrs; a failed entry is skipped, and a skill answer without TeamMmrs
+// (unranked or old matches) leaves the field absent.
+func TestContextTeamMmrs(t *testing.T) {
+	stats := `{"MatchInfo":{},"Players":[{"PlayerId":"xuid(2533000000000001)","Gamertag":"A","PlayerTeamStats":[{"Stats":{"CoreStats":{"Kills":2}}}]},{"PlayerId":"xuid(2533000000000002)","Gamertag":"B","PlayerTeamStats":[{"Stats":{"CoreStats":{"Kills":1}}}]}]}`
+	for _, tc := range []struct {
+		name  string
+		skill string
+		want  map[string]any
+	}{
+		{"present", `{"Value":[{"Id":"xuid(2533000000000003)","ResultCode":1,"Result":{"TeamMmrs":{"0":1.0,"1":2.0}}},{"Id":"xuid(2533000000000001)","ResultCode":0,"Result":{"TeamId":0,"TeamMmr":1512.3,"TeamMmrs":{"0":1512.3,"1":1498.7,"2":"NaN"}}},{"Id":"xuid(2533000000000002)","ResultCode":0,"Result":{"TeamId":1,"TeamMmr":1498.7,"TeamMmrs":{"0":9.0,"1":9.0}}}]}`, map[string]any{"0": 1512.3, "1": 1498.7}},
+		{"absent", `{"Value":[{"Id":"xuid(2533000000000001)","ResultCode":0,"Result":{"StatPerformances":{"Kills":{"Expected":3.5}}}}]}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newFakeStore(t)
+			if err := root.WriteFile(variantPath(root, "abc", "stats-full.json"), []byte(stats)); err != nil {
+				t.Fatal(err)
+			}
+			if err := root.WriteFile(variantPath(root, "abc", "skill.json"), []byte(tc.skill)); err != nil {
+				t.Fatal(err)
+			}
+			rec := get(t, newTestHandlers(root, nil), "/api/matches/abc/context", nil)
+			var got struct {
+				Header map[string]any `json:"header"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			mmrs, has := got.Header["team_mmrs"]
+			if tc.want == nil {
+				if has {
+					t.Fatalf("team_mmrs must be absent: %s", rec.Body.String())
+				}
+				return
+			}
+			if !reflect.DeepEqual(mmrs, tc.want) {
+				t.Fatalf("team_mmrs = %v, want %v", mmrs, tc.want)
+			}
+		})
 	}
 }
 

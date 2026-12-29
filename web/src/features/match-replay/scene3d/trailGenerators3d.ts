@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-/** Trail replay compromise: a backward step or jump of 0.25 seconds or more restarts an empty trail at the emitter, since seeking does not preserve its path. This is not game behavior. */
+/** Trail replay: a backward step or jump of 0.25 seconds or more re-simulates the trail along its emitter's path when the play gives one (EmitterPath), else restarts an empty trail at the emitter. The restart is not game behavior. */
 import * as THREE from 'three'
 import { genProperty, GEN_STEP_MAX } from './particleGenerators3d'
-import { BLEND_ADD_SRC_ALPHA, litEnv, litSun, type ParticleLight } from './particleDraw3d'
-import { compileLate } from './compileReady3d'
+import { litEnv, litSun, particleBlendOf, type ParticleLight } from './particleDraw3d'
+import { compileLate, warmKeepers } from './compileReady3d'
 import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
@@ -15,6 +15,60 @@ const GEN_H = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().m
 const GEN_HINV = GEN_H.clone().invert()
 export function trailMustReset(previous: number | undefined, now: number): boolean {
   return previous === undefined || now < previous || now - previous >= 0.25
+}
+
+/**
+ * EmitterPath: a play's emitter frame (world) at effect age `age`, written into `out`; false when the
+ * emitter is not known then. Given to a trail or contrail play, a reset (a seek, a step back, the first
+ * frame of a play already under way) re-simulates the strip from the play's start (at most
+ * STRIP_RESIM_MAX seconds back) at STRIP_RESIM_STEP steps along the path, so a paused seek shows what
+ * playing through at 60 frames a second would. Without one, the strip restarts empty at the emitter.
+ */
+export type EmitterPath = (age: number, out: THREE.Matrix4) => boolean
+export const STRIP_RESIM_STEP = 1 / 60
+export const STRIP_RESIM_MAX = 4
+
+/** staticPath: an emitter that does not move (a level effect's): `anchor` at every age. */
+export function staticPath(anchor: THREE.Matrix4): EmitterPath {
+  const m = anchor.clone()
+  return (_age, out) => { out.copy(m); return true }
+}
+
+/**
+ * carriedPath: an emitter carried by something with a track (a player, a projectile): `anchor` (its
+ * world frame at age `now`) moved by how far the carrier's point (`at`, in the space of the world
+ * matrix `world`) is from where it is at `now`. The frame's turn is the one at `now` (INFERRED: a
+ * marker's own swing about the carrier is not re-posed). False where the carrier has no point.
+ */
+export function carriedPath(anchor: THREE.Matrix4, world: THREE.Matrix4, now: number, at: (age: number, out: THREE.Vector3) => boolean): EmitterPath {
+  const m = anchor.clone(), w = world.clone(), base = new THREE.Vector3(), p = new THREE.Vector3()
+  let known: boolean | null = null
+  return (age, out) => {
+    if (known === null) known = at(now, base) && (base.applyMatrix4(w), true)
+    if (!known || !at(age, p)) return false
+    p.applyMatrix4(w).sub(base)
+    out.copy(m)
+    out.elements[12] += p.x; out.elements[13] += p.y; out.elements[14] += p.z
+    return true
+  }
+}
+
+/**
+ * stripResim: the ages a strip play reset at `now` re-simulates (its start, then each step, `now`
+ * last), [now] alone when `now` is at or before the start. Bounded: at most STRIP_RESIM_MAX /
+ * STRIP_RESIM_STEP + 1 ages.
+ */
+export function stripResim(now: number): number[] {
+  if (!(now > 0)) return [now]
+  const t0 = Math.max(0, now - STRIP_RESIM_MAX)
+  const out = [t0]
+  for (let i = 1; ; i++) {
+    const t = t0 + i * STRIP_RESIM_STEP
+    if (t >= now - 1e-9) break
+    out.push(t)
+  }
+  out.push(now)
+  return out
 }
 const genColor = (m: any, ins: number[], p: any): number[] => {
   const colors = m.colors ?? []; const at = (n: number) => colors[n] ?? [1, 1, 1]
@@ -318,6 +372,14 @@ vec4 sheet(sampler2D t, float layers, vec2 uv, float layer) {
   float l = clamp(floor(layer + 0.5), 0.0, layers - 1.0);
   return texture2D(t, vec2(fract(uv.x), (l + fract(uv.y)) / layers));
 }
+// ramp is the palette lookup at (u, 0) on its layer (7b8f62af: sample(paletteMap, (S.r, 0), layer)).
+// The program never wraps u, so u = 1 (a base texel of 255, the core of 693b8073) reads the ramp's
+// white end; sheet's fract read it as u = 0, the ramp's black end. Clamped here: the palette
+// sampler's address mode is not read (INFERRED clamp; a wrap would give half white at u = 1).
+vec4 ramp(sampler2D t, float layers, float u, float layer) {
+  float l = clamp(floor(layer + 0.5), 0.0, layers - 1.0);
+  return texture2D(t, vec2(clamp(u, 0.0, 1.0), l / layers));
+}
 float bwp(float x, float b, float m, float w) {
   float wp = max(b, w);
   float mp = min(max(m, b), wp);
@@ -337,7 +399,7 @@ void main() {
   // RGB (RRR single channel). Without an alphaMap (279db7f5: b206f44e/138a1402; 7b8f62af) the
   // alpha is the base's: S.g single channel, else S.a.
   vec3 base = uMode.z > 0.5
-    ? sheet(uPalette, uPalParams.x, vec2(S.r, 0.0), layerOf(uPalParams.y, uPalParams.z, uPalParams.w)).rgb
+    ? ramp(uPalette, uPalParams.x, S.r, layerOf(uPalParams.y, uPalParams.z, uPalParams.w)).rgb
     : vec3(S.r, uFlags.z > 0.5 ? S.r : S.g, uFlags.z > 0.5 ? S.r : S.b);
   vec3 col = vColor.rgb * base;
   float k = 1.0;
@@ -395,6 +457,18 @@ function trailLitMaterial(m: THREE.ShaderMaterial, metallic: number, roughness: 
   m.uniforms.uEnv = { value: null };
 }
 
+/** stripGeometry: a strip of `cap` segments, two vertices each: centers, directions, segment data, uvs (and colors). */
+export function stripGeometry(cap: number, color: boolean): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry()
+  const attr = (name: string, size: number) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(cap * 2 * size), size).setUsage(THREE.DynamicDrawUsage))
+  attr('aCenter', 3); attr('aDir', 3); attr('aSeg', 4)
+  if (color) attr('aColor', 4)
+  attr('aUv', 4)
+  g.setAttribute('position', g.getAttribute('aCenter'))
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(cap * 6), 1).setUsage(THREE.DynamicDrawUsage))
+  return g
+}
+
 // trailKeeperMaterial: a strip material with the program key every play's material has (the same
 // shaders, no defines, transparent, double-sided in one pass); the uniforms' values are never read.
 function trailKeeperMaterial(): THREE.ShaderMaterial {
@@ -430,9 +504,13 @@ export class Trails {
     this.root = root;
     this.files = files;
     this.light = light;
-    this.keeper = new THREE.Mesh(new THREE.BufferGeometry(), trailKeeperMaterial());
+    // The strips' own attributes (`write`), two segments, so its draw has their vertex layout.
+    this.keeper = new THREE.Mesh(stripGeometry(2, true), trailKeeperMaterial());
     this.keeper.visible = false;
     this.keeper.name = 'trail-program-keeper';
+    // Drawn once by the warm-up, outside the scene otherwise (`warmKeepers`): compiled alone, its program
+    // was first drawn at the first play (Live Fire 0:27 to 0:32, 2026-12-20, the freeze records naming it).
+    warmKeepers.add(this.keeper);
     this.holdProgram();
   }
 
@@ -475,6 +553,9 @@ export class Trails {
     const palette = tex.paletteMap || tex.baseMap; // unbound: unused (uMode.z 0)
     const xf = (k: string) => (m.floats[k] ? new THREE.Vector4(F(k, 0), F(k, 1), F(k, 2), F(k, 3)) : new THREE.Vector4(1, 1, 0, 0));
     const override = genSat(I.tintInsteadOfReplace ? 0 : I.colorOverrideMode | 0); // 34aed96f L1179
+    // gen.blend is the same efgeAlphaBlendModes rank as a particle or beam generator's (same +0x64
+    // offset, same beamGenAlphaBlends-named rank order).
+    const blendEntry = particleBlendOf(gen.blend)
     const material = new THREE.ShaderMaterial({
       vertexShader: TRAIL_VERTEX, fragmentShader: TRAIL_FRAGMENT,
       uniforms: {
@@ -500,8 +581,8 @@ export class Trails {
         uBaseBwp: { value: new THREE.Vector4(m.floats.baseMapBlackPoint ? 1 : 0, F('baseMapBlackPoint'), F('baseMapMidPoint'), F('baseMapWhitePoint')) },
       },
       transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-      blendSrc: THREE.SrcAlphaFactor, blendDst: gen.blend === BLEND_ADD_SRC_ALPHA ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
+      blending: THREE.CustomBlending, blendEquation: blendEntry.equation,
+      blendSrc: blendEntry.src, blendDst: blendEntry.dst,
       blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     });
     if (m.lit) trailLitMaterial(material, F('inputMetallic'), F('inputRoughness'), F('inputNonMetalIor'), m.floats.constantSunShadow ? F('constantSunShadow') : 1);
@@ -519,6 +600,8 @@ export class Trails {
     this.litKeeper = new THREE.Mesh(new THREE.BufferGeometry(), m);
     this.litKeeper.visible = false;
     this.litKeeper.name = 'trail-lit-program-keeper';
+    this.litKeeper.geometry = stripGeometry(2, true);
+    warmKeepers.add(this.litKeeper);
     compileLate(this.litKeeper);
   }
 
@@ -526,7 +609,7 @@ export class Trails {
   // frame, its contents in Halo axes) at `now` (the viewer's clock): the initial state and an update
   // the first frame, then the emission and the update each frame (the header's dispatch order); false
   // when the trail cannot draw.
-  play(key: string, gen: any, anchor: THREE.Matrix4, now: number, inputs: any, seed: number) {
+  play(key: string, gen: any, anchor: THREE.Matrix4, now: number, inputs: any, seed: number, path: EmitterPath | null = null) {
     const m = gen.trail;
     if (!m) return false;
     let p = this.plays.get(key);
@@ -538,18 +621,40 @@ export class Trails {
       mesh.frustumCulled = false;
       mesh.renderOrder = 10;
       mesh.visible = false;
+      mesh.name = `trail ${key}`; // the play key names its effect (`pick` reports it)
       this.root.add(mesh);
       p = { st: null, mesh };
       this.plays.set(key, p);
     }
     p.seen = true;
     const pos = new THREE.Vector3(), rot = new THREE.Quaternion(), scale = new THREE.Vector3();
-    anchor.decompose(pos, rot, scale);
     let st = p.st;
-    if (trailMustReset(st?.time, now)) {
-      // The simulation's frame: world-aligned game axes (z up) at the play's first anchor, game units.
-      st = p.st = { world: pos.clone(), k: Math.max(scale.x, scale.y, scale.z) || 1, age: 0, time: now, seed: seed >>> 0 };
+    if (trailMustReset(st?.time, now) && path) {
+      // Re-simulated along the path from the play's start (EmitterPath), the anchor at `now` last.
+      const ages = stripResim(now), at = new THREE.Matrix4();
+      st = p.st = null;
+      for (let i = 0; i < ages.length; i++) {
+        const last = i === ages.length - 1;
+        if (!last && !path(ages[i], at)) continue;
+        (last ? anchor : at).decompose(pos, rot, scale);
+        st = p.st = this.advance(m, st, pos, scale, ages[i], inputs, seed);
+      }
+    } else {
+      anchor.decompose(pos, rot, scale);
+      st = p.st = this.advance(m, trailMustReset(st?.time, now) ? null : st, pos, scale, now, inputs, seed);
     }
+    const material = p.mesh.material;
+    if (!material.uniforms.uBase.value.image || (material.uniforms.uMode.value.z > 0.5 && !material.uniforms.uPalette.value.image)) { p.mesh.visible = false; return true; }
+    this.write(p, m, st);
+    this.lightPlay(p, st.world);
+    return true;
+  }
+
+  // advance steps state `st` (a new one when null) to `now` with its emitter at world `pos`: the
+  // initial state and an update the first time, then the emission and the update.
+  private advance(m: any, st: any, pos: THREE.Vector3, scale: THREE.Vector3, now: number, inputs: any, seed: number) {
+    // The simulation's frame: world-aligned game axes (z up) at the play's first anchor, game units.
+    if (!st) st = { world: pos.clone(), k: Math.max(scale.x, scale.y, scale.z) || 1, age: 0, time: now, seed: seed >>> 0 };
     const emitter = pos.clone().sub(st.world).divideScalar(st.k).applyQuaternion(GEN_HINV);
     if (!st.segs) {
       trailStart(m, st, emitter, inputs);
@@ -561,11 +666,7 @@ export class Trails {
       trailEmit(m, st, emitter, inputs);
       trailUpdate(m, st, dt, inputs);
     }
-    const material = p.mesh.material;
-    if (!material.uniforms.uBase.value.image || (material.uniforms.uMode.value.z > 0.5 && !material.uniforms.uPalette.value.image)) { p.mesh.visible = false; return true; }
-    this.write(p, m, st);
-    this.lightPlay(p, st.world);
-    return true;
+    return st;
   }
 
   // write fills play p's strip: two vertices a segment (sides 0 and 1), in index order, and the
@@ -577,11 +678,7 @@ export class Trails {
     const cap = Math.max(2, Math.min(m.ints.max_count | 0, TRAIL_SEGMENTS_MAX));
     if (!g.getAttribute('aCenter') || g.getAttribute('aCenter').count < cap * 2) {
       g.dispose();
-      g = new THREE.BufferGeometry();
-      const attr = (name: string, size: number) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(cap * 2 * size), size).setUsage(THREE.DynamicDrawUsage));
-      attr('aCenter', 3); attr('aDir', 3); attr('aSeg', 4); attr('aColor', 4); attr('aUv', 4);
-      g.setAttribute('position', g.getAttribute('aCenter'));
-      g.setIndex(new THREE.BufferAttribute(new Uint32Array(cap * 6), 1).setUsage(THREE.DynamicDrawUsage));
+      g = stripGeometry(cap, true);
       p.mesh.geometry = g;
     }
     const center = g.getAttribute('aCenter'), dir = g.getAttribute('aDir'), seg = g.getAttribute('aSeg');

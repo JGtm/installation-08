@@ -21,11 +21,20 @@ import { surfaceModelBytes, textureBytes } from './sessionResourceBytes3d'
 /** The one process-wide cache; a test that needs a clean slate calls `sessionAssetCache.clear()`. */
 export const sessionAssetCache = new SessionCache3d(DEFAULT_CACHE_CAP_BYTES, 'it3d:session-cache')
 
+<<<<<<< HEAD
 /**
  * The map's key for an `identity` (a served path, or a `mapIdentityOf`); with level trial rows set
  * (`levelOverrides3d`), tagged by them, so a changed trial rebuilds the map.
  */
 export const mapModelKey = (identity: string): string => {
+||||||| 0a04345d
+/** The map's key; with level trial rows set (`levelOverrides3d`), tagged by them, so a changed trial rebuilds the map. */
+export const mapModelKey = (meshPath: string): string => {
+=======
+/** The map's key; with level trial rows set (`levelOverrides3d`), tagged by them, so a changed trial rebuilds the map. */
+/** (`meshPath` here and below: the map file's own address, `mapFileAddress`, shared by every match on the map.) */
+export const mapModelKey = (meshPath: string): string => {
+>>>>>>> 4a2f260e
   const trial = levelTrialSignature()
   return trial ? `map:${identity}#trial-${trial}` : `map:${identity}`
 }

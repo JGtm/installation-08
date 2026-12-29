@@ -116,7 +116,44 @@ func buildStored(root *store.Root, matchID string, f importFlags) error {
 // buildStoredJSON is buildStored that also returns the stored document's JSON (live builds diff
 // it against the previous build).
 func buildStoredJSON(root *store.Root, matchID string, f importFlags) ([]byte, error) {
+<<<<<<< HEAD
 	doc, report, err := build.Build(context.Background(), storedDecodeInput(root, matchID, f))
+||||||| 0a04345d
+	chunkDir, _ := root.MatchChunksDir(matchID)
+	_, zone, err := matchObjectiveCatalog(root, matchID)
+	if err != nil {
+		slog.Warn("derive build objectives", "id", matchID, "err", err)
+	}
+	doc, report, err := build.Build(context.Background(), build.Input{
+		ChunkDir:     chunkDir,
+		Zone:         zone,
+		ManifestPath: optionalPath(root.MatchManifestPath(matchID)),
+		StatsPath:    optionalPath(root.MatchStatsPath(matchID)),
+		CatalogPath:  f.catalog,
+		MatchID:      matchID,
+		MapName:      f.mapName,
+		MatchMap:     storedMapLink(root, matchID),
+		ForgeMap:     storedForgeMap(root, matchID),
+	})
+=======
+	chunkDir, _ := root.MatchChunksDir(matchID)
+	_, objectives, err := matchObjectiveCatalog(root, matchID)
+	if err != nil {
+		slog.Warn("derive build objectives", "id", matchID, "err", err)
+	}
+	doc, report, err := build.Build(context.Background(), build.Input{
+		ChunkDir:     chunkDir,
+		Zone:         objectives.ZoneInput,
+		FlagSpawns:   objectives.flagSpawns,
+		ManifestPath: optionalPath(root.MatchManifestPath(matchID)),
+		StatsPath:    optionalPath(root.MatchStatsPath(matchID)),
+		CatalogPath:  f.catalog,
+		MatchID:      matchID,
+		MapName:      f.mapName,
+		MatchMap:     storedMapLink(root, matchID),
+		ForgeMap:     storedForgeMap(root, matchID),
+	})
+>>>>>>> 4a2f260e
 	if err != nil {
 		return nil, fmt.Errorf("build %s: %w", matchID, err)
 	}
@@ -199,7 +236,7 @@ func rosterOf(doc replay.ReplayDocument, statsPath string) []store.Player {
 		if e.Team != nil {
 			pl.TeamID = *e.Team
 		} else if t, ok := teamByXUID[e.XUID]; ok && e.XUID != "" {
-			// The film did not name this player's team (27de812c: Mikeyy AB): Halo's own match
+			// The film did not name this player's team (27de812c, one player): Halo's own match
 			// stats do. Without this the player defaulted to team 0 and a 4v4 listed as 5v3.
 			pl.TeamID = t
 		}

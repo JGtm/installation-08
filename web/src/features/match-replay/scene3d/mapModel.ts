@@ -25,6 +25,7 @@ import { buildBackFaces } from './backFaces3d'
 import { bvhCacheBytes, deserializeBVHCache, MAX_BVH_SIDECAR_BYTES, serializeBVHCache } from './bvhCache'
 import { forgeSkyColorOf, globalCubeOf, levelExposureStops, lireCiel, skyCubeOf, sunColorOf, sunIntensityOf } from './ciel3d'
 import { loadSkyDome, skyDomeDrawn, skyDomeOf, type SkyDomeData } from './skyDome3d'
+import { splitClumps } from './clumpPatches3d'
 import { isPlantNode } from './levelBatch3d'
 import { batchPlants, type GltfParserLike, type PlantDraw, type PlantEntry } from './plantBatch3d'
 import { buildInstancedRays } from './instancedRays3d'
@@ -39,14 +40,16 @@ import { batchGlows } from './glowBatch3d'
 import { batchPlainSurfaces, type PlainFacts } from './plainBatch3d'
 import { loadLightCones, type LightCones3d } from './lightCones3d'
 import { isForgeProbeBake, loadBakedLight, type BakedLight } from './bakedLightShader'
+import { neverDrawn } from './compileReady3d'
 import { batchLayered } from './layeredBatch3d'
 import { buildDepthPrepass } from './depthPrepass3d'
 import { collectMotionNodes } from './mapMotion3d'
 import { layeredCutDepth, layeredMaterial, prepareLayerUVs, type LayeredInfo } from './layeredMaterial'
-import { convertLayered, MERGE_LAYERED, type LayeredMerge } from './layeredMerge3d'
+import { convertLayered, convertLayeredRest, MERGE_LAYERED, type LayeredMerge } from './layeredMerge3d'
 import { BATCHED_LIMITS, WEBGL2_LIMITS, type ArrayLimits } from './layeredPlan3d'
 import { isPackable, packedNormal } from './normalPack3d'
-import { withKtx2 } from './ktx2Textures3d'
+import { type GlbOrigin, withKtx2 } from './ktx2Textures3d'
+import { glbBinStart } from './texelRelease3d'
 import { loadTextureOrSkip } from './missingTextures3d'
 import { measureDuration, measureSince, now, timed, timedSync } from './perf3d'
 import { BAKED_INTENSITY, emissionLevel, guardMaterial, levelFogOf, shadesFaceted, type LevelFog } from './lighting'
@@ -479,6 +482,8 @@ interface Prepared {
    * (`instancedRays3d`), back faces and depth prepass.
    */
   instanced: PlantDraw[]
+  /** The terrain's scattered clumps by patch (`clumpPatches3d`): their depth is drawn first too, with their holes. */
+  clumps: readonly THREE.InstancedMesh[]
   glowAnimation: GlowAnimator
   /**
    * The GLB's decoder (`GLTFParser`): the only reference keeping the pre-merge data alive (JSON,
@@ -681,8 +686,12 @@ export function glassTintOf(couches: LayeredInfo): [number, number, number] | nu
  * loadMapModel decodes the map's GLB and prepares its materials; `onStep` reports the current step.
  * `ktx2`: the renderer's KTX2 loader (`createKtx2Loader`), for a GLB with compressed textures.
  */
-export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, ktx2: KTX2Loader | null = null, bvhCache: ArrayBuffer | null = null): Promise<MapModel> {
-  const prepared = await prepareSurfaces(buffer, onStep, MERGE_LAYERED ? WEBGL2_LIMITS : null, ktx2, 'map')
+export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, ktx2: KTX2Loader | null = null, bvhCache: ArrayBuffer | null = null, meshPath: string | null = null): Promise<MapModel> {
+  // `meshPath`: the served file, so the map's textures may drop their levels once uploaded and
+  // fetch them back by range (`texelRelease3d`).
+  const binStart = meshPath ? glbBinStart(buffer) : null
+  const origin = meshPath && binStart !== null ? { path: meshPath, binStart } : null
+  const prepared = await prepareSurfaces(buffer, onStep, MERGE_LAYERED ? WEBGL2_LIMITS : null, ktx2, 'map', origin)
   const { scene, merge } = prepared
   // The decoder's last reads, in a function of its own (see `Prepared.parser`): after this the
   // pre-merge data it holds is collectable.
@@ -753,7 +762,7 @@ export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, kt
       // alone (`depthPrepass3d`). Last of the batches (a part the plain batch took over is hidden and
       // gets none), before the map cut's install and the warm-up, so both cover its materials. The
       // instanced draws get theirs too (a batch's sibling draws its picked levels from its storage).
-      const prepass = buildDepthPrepass([...layered.meshes, ...instancedDraws])
+      const prepass = buildDepthPrepass([...layered.meshes, ...instancedDraws], prepared.clumps)
       unbatch = () => {
         decals?.dispose()
         plains?.dispose()
@@ -1030,14 +1039,14 @@ export function packNormals(root: THREE.Object3D): void {
 }
 
 /** parseGlb decodes the GLB; the buffer is named here only, never in `prepareSurfaces`'s closures. */
-function parseGlb(buffer: ArrayBuffer, onStep: StepCallback, ktx2: KTX2Loader | null, label: string) {
+function parseGlb(buffer: ArrayBuffer, onStep: StepCallback, ktx2: KTX2Loader | null, label: string, origin: GlbOrigin | null) {
   onStep('materials', 0, 0)
-  const loader = withKtx2(new GLTFLoader(stepManager(onStep)), ktx2)
+  const loader = withKtx2(new GLTFLoader(stepManager(onStep)), ktx2, origin)
   return timed(`${label}:gltf-parse`, () => loader.parseAsync(buffer, ''))
 }
 
-async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeLimits: ArrayLimits | null, ktx2: KTX2Loader | null, label: string): Promise<Prepared> {
-  const gltf = await parseGlb(buffer, onStep, ktx2, label)
+async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeLimits: ArrayLimits | null, ktx2: KTX2Loader | null, label: string, origin: GlbOrigin | null = null): Promise<Prepared> {
+  const gltf = await parseGlb(buffer, onStep, ktx2, label, origin)
   const materialsStart = now()
   timedSync(`${label}:markers`, () => dropMarkerObjects(gltf.scene))
   timedSync(`${label}:normals`, () => packNormals(gltf.scene))
@@ -1264,6 +1273,7 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
     if (probe !== null) o.userData[MESH_PROBE_KEY] = probe
     if (isShadowOnlyNode(o) || (extras.shader !== undefined && SCREEN_EFFECT_SHADERS.has(extras.shader))) {
       o.visible = false
+      neverDrawn.add(o)
       return
     }
     if (!(o instanceof THREE.InstancedMesh) || isPlantNode(node)) o.geometry = geometryOf(o.geometry, source)
@@ -1337,6 +1347,8 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
   // alone (the composition names their cutout and gradient).
   const familyShared = new Set<THREE.Material>(Object.values(mats))
   for (const o of instanced) for (const m of [o.material].flat()) if (!familyShared.has(m)) m.side = THREE.DoubleSide
+  // By patch of ground from here on, so the ones out of view or behind a wall are not drawn (`clumpPatches3d`).
+  const clumps = instanced.flatMap((o) => splitClumps(o))
   for (const m of decalStencil.values()) owned.push(m)
   for (const m of decalPrints.values()) owned.push(m)
   // The motion nodes (`mapMotion3d`) keep their own surfaces: a static batch would freeze or drop
@@ -1366,9 +1378,17 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
   const instancedMeshes = plants.map((p) => p.mesh)
   const all = [...drawn, ...groups.seeThrough, ...skinned, ...motionMeshes, ...plantMeshes, ...instancedMeshes]
   const merge = mergeLimits ? timedSync(`${label}:merge`, () => convertLayered(drawn, all, owned, mergeLimits)) : null
-  if (mergeLimits && instancedMeshes.length > 0) {
-    const batched: ArrayLimits = { ...mergeLimits, maxArrays: Math.min(mergeLimits.maxArrays, BATCHED_LIMITS.maxArrays) }
+  const batched: ArrayLimits | null = mergeLimits && { ...mergeLimits, maxArrays: Math.min(mergeLimits.maxArrays, BATCHED_LIMITS.maxArrays) }
+  if (batched && instancedMeshes.length > 0) {
     timedSync(`${label}:merge-instanced`, () => convertLayered(instancedMeshes, all, owned, batched))
+  }
+  // What both left apart, together (they share compositions), at the batches' limits: any of these
+  // surfaces may be drawn as one.
+  if (batched) {
+    const rest = timedSync(`${label}:merge-rest`, () => convertLayeredRest([...drawn, ...instancedMeshes], all, owned, batched))
+    if (rest.length > 0) {
+      console.info(`3D replay: layers left apart, ${rest.length} more merges: ` + rest.map((r) => `${r.stats.materialsBefore} -> ${r.stats.materialsAfter} materials (${r.stats.meshes} surfaces, ${r.stats.arrays.length} arrays)`).join(', ') + `; ${rest[rest.length - 1].stats.rejected} still apart`)
+    }
   }
   // The instanced meshes at their game LOD (docs/PERFORMANCE.md 7.2): the instanced nodes of one
   // material, family and flags become one LevelBatch with every node's coarser levels (`plantBatch3d`),
@@ -1381,7 +1401,7 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
     instancedDraws = await timed(`${label}:plants`, () => batchPlants(plants, gltf.parser as unknown as GltfParserLike, undefined, typeof module === 'string' ? module : null))
   }
   for (const m of owned) guardMaterial(m)
-  const prepared: Prepared = { scene: gltf.scene, groups, skinned, glass, motion, animations: gltf.animations, owned, merge, instanced: instancedDraws, parser: gltf.parser, glowAnimation }
+  const prepared: Prepared = { scene: gltf.scene, groups, skinned, glass, motion, animations: gltf.animations, owned, merge, instanced: instancedDraws, clumps, parser: gltf.parser, glowAnimation }
   // This function's closures (the material copies `glowCopy`, `tintCopy`, `water`..., which the
   // model keeps) share one V8 context with `gltf` and `ctx`, and some of them name `gltf.parser`:
   // the decoder, and the whole GLB body with it, stayed alive for the session (rc.4 heap, Live Fire:

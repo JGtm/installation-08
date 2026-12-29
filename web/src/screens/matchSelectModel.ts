@@ -48,7 +48,13 @@ export function mergeMatchRows(
   for (const m of remote) {
     if (!localIds.has(m.id)) rows.push({ kind: 'remote', id: m.id, match: m })
   }
-  return rows.sort((a, b) => playTimeOf(b).localeCompare(playTimeOf(a)))
+  // The times are ISO instants in UTC, which a plain compare puts in the same order as a locale
+  // compare does, at a fraction of its cost on a store of thousands.
+  return rows.sort((a, b) => {
+    const at = playTimeOf(a)
+    const bt = playTimeOf(b)
+    return at < bt ? 1 : at > bt ? -1 : 0
+  })
 }
 
 /** The tabs the page shows (the same three signed in or out). */
@@ -70,6 +76,13 @@ export function savedRows(rows: MatchRow[], saved: SavedMatch[]): MatchRow[] {
   const byId = new Map(rows.map((r) => [r.id, r]))
   const sorted = [...saved].sort((a, b) => b.savedAt.localeCompare(a.savedAt))
   return sorted.map((s) => byId.get(s.matchId) ?? { kind: 'remote', id: s.matchId, match: remoteOfSaved(s) })
+}
+
+/** `rows`, then those of `more` that are not among them (the Favorites tab's rows built from saved
+ *  summaries). */
+export function withMissingRows(rows: MatchRow[], more: MatchRow[]): MatchRow[] {
+  const ids = new Set(rows.map((r) => r.id))
+  return [...rows, ...more.filter((r) => !ids.has(r.id))]
 }
 
 /** A saved entry as a not-stored row's match. */
@@ -247,36 +260,53 @@ export function cleanMapName(name: string): string {
   return name.replace(/\s*-\s*Ranked$/i, '')
 }
 
+/** Whether two scores are a pair a row may show: both zero or more. The service can give a
+ *  team a negative score (-1 on a ranked game with no result), which is never a real score. */
+export function scorePairReal(a: number | undefined, b: number | undefined): boolean {
+  return a !== undefined && b !== undefined && a >= 0 && b >= 0
+}
+
 /** The score line: "3 - 1" from `scoreMine`/`scoreTheirs` when present, else the team
- *  scores, else `null`. */
+ *  scores, else `null`. A pair with a negative score is no score. */
 export function scoreLabel(match: MatchSummary): string | null {
   if (match.scoreMine !== undefined && match.scoreTheirs !== undefined) {
-    return `${match.scoreMine} - ${match.scoreTheirs}`
+    return scorePairReal(match.scoreMine, match.scoreTheirs) ? `${match.scoreMine} - ${match.scoreTheirs}` : null
   }
-  if (match.teamScores) return `${match.teamScores[0]} - ${match.teamScores[1]}`
+  if (match.teamScores && scorePairReal(match.teamScores[0], match.teamScores[1])) {
+    return `${match.teamScores[0]} - ${match.teamScores[1]}`
+  }
   return null
 }
 
 /** A not-stored row's score and result mark, from its `GET /api/remote/scores` answer: from the
  *  listed player's side ("mine - theirs" and Victory or Defeat) when they played on team 0 or 1,
- *  else "team 1 - team 2" with no mark. */
-export function remoteAside(score: RemoteScore): { score: string; result: string; win: boolean } {
+ *  else "team 1 - team 2" with no mark. `null` when a team's score is negative (no score). */
+export function remoteAside(score: RemoteScore): { score: string; result: string; win: boolean } | null {
   const [a, b] = score.teamScores
+  if (!scorePairReal(a, b)) return null
   if (score.viewerTeam !== 0 && score.viewerTeam !== 1) return { score: `${a} - ${b}`, result: '', win: false }
   const mine = score.viewerTeam
   const outcome = score.outcomes[mine]
   return {
     score: `${score.teamScores[mine]} - ${score.teamScores[1 - mine]}`,
-    result: outcome === 'win' ? 'Victory' : outcome === 'loss' ? 'Defeat' : '',
+    result: outcomeLabel(outcome),
     win: outcome === 'win',
   }
 }
 
-/** "Victory" or "Defeat", and only for a win or loss outcome. */
-export function resultLabel(match: MatchSummary): string {
-  if (match.outcome === 'win') return 'Victory'
-  if (match.outcome === 'loss') return 'Defeat'
+/** The label for the game's own outcome value (the stats service's Outcome codes 1 to 4: tie,
+ *  win, loss, did not finish), '' for none or any other value. */
+export function outcomeLabel(outcome: string | undefined): string {
+  if (outcome === 'win') return 'Victory'
+  if (outcome === 'loss') return 'Defeat'
+  if (outcome === 'tie') return 'Tie'
+  if (outcome === 'dnf') return 'Did not finish'
   return ''
+}
+
+/** The row's result label: Victory, Defeat, Tie or Did not finish, as the game names it. */
+export function resultLabel(match: MatchSummary): string {
+  return outcomeLabel(match.outcome)
 }
 
 /** Formats a duration in ms as `M:SS`. */

@@ -150,7 +150,13 @@ func synthEffect() []byte {
 	putF32(em, emitterOffAccelStart+8, 1.25)
 	putF32(em, emitterOffAccelEnd+4, 1)
 	putF32(em, emitterOffAccelEnd+8, -0.5)
-	blocks := [][]byte{root, lod, locs, ev, sys, em, part}
+	// LOCAL-CHANGE (infinite-theater-3d feat/emitter-child-effects): the effect list, the Spike
+	// carrier's child 187ef3ed and a record of another group (none).
+	fx := make([]byte, 2*effeEffectRecordSize)
+	putTagRef(fx, effeEffectOffRef, 0x187ef3ed, groupEffect)
+	putTagRef(fx, effeEffectRecordSize+effeEffectOffRef, 0x5f5f5f5f, "jpt!")
+	putBlockCount(em, emitterOffEffects, 2)
+	blocks := [][]byte{root, lod, locs, ev, sys, em, part, fx}
 	var refs []synthRef
 	for k, p := range emitterProperties {
 		em[p.Offset+fnVariablesInput] = byte(k % 15)
@@ -167,7 +173,8 @@ func synthEffect() []byte {
 		synthStruct{typ: 1, target: 3, parent: 1, field: effeLodOffEvents},
 		synthStruct{typ: 1, target: 6, parent: 3, field: effeEventOffParts},
 		synthStruct{typ: 1, target: 4, parent: 3, field: effeEventOffSystems},
-		synthStruct{typ: 1, target: 5, parent: 4, field: effeSystemOffEmitters})
+		synthStruct{typ: 1, target: 5, parent: 4, field: effeSystemOffEmitters},
+		synthStruct{typ: 1, target: 7, parent: 5, field: emitterOffEffects})
 }
 
 func TestReadParticleEffect(t *testing.T) {
@@ -200,6 +207,9 @@ func TestReadParticleEffect(t *testing.T) {
 	if em.EmitterFlags != 0x08 || em.Interpolant != [3]float32{0, 10, 0} || em.InterpolantEnd != [3]float32{0, -10, 0} ||
 		em.AccelerationStart != [3]float32{1, -2, 1.25} || em.AccelerationEnd != [3]float32{0, 1, -0.5} {
 		t.Errorf("emitter motion fields %+v", em)
+	}
+	if len(em.Effects) != 1 || em.Effects[0] != 0x187ef3ed {
+		t.Errorf("emitter effects %08x", em.Effects)
 	}
 	for k, p := range emitterProperties {
 		f, ok := em.Properties[p.Name]
@@ -573,10 +583,24 @@ func TestReadParticleLookExposureOverride(t *testing.T) {
 	if v := l.Constants["exposureAmount"]; len(v) != 1 || v[0] != 0 {
 		t.Errorf("exposureAmount = %v, want [0]", v)
 	}
-	for _, shader := range []uint32{0x9b1c511e, 0x0461c4a7, 0x96db07b6} {
+	// LOCAL-CHANGE (fix/br75-heat-flash): the heat programs 881b405d, d6b89d52, 16d89a79 too.
+	for _, shader := range []uint32{0x9b1c511e, 0x0461c4a7, 0x96db07b6, 0x881b405d, 0xd6b89d52, 0x16d89a79} {
 		c, _ := ParticleShaderConstants(shader)
 		if c["useExposureOverride"] != 24 || c["exposureAmount"] != 28 {
 			t.Errorf("%08x: override at %d, amount at %d, want 24, 28", shader, c["useExposureOverride"], c["exposureAmount"])
+		}
+	}
+	// LOCAL-CHANGE (fix/shield-depleted-arcs): the plasma program's two flags.
+	if c, _ := ParticleShaderConstants(0x7094f70e); c["plasmaDepthFadeAsPaletteV"] != 196 || c["plasmaDistortRandomOffset"] != 200 {
+		t.Errorf("7094f70e: palette V flag at %d, random offset at %d, want 196, 200", c["plasmaDepthFadeAsPaletteV"], c["plasmaDistortRandomOffset"])
+	}
+	// The heat black/white point, each at its shader's own $Globals offset (libtool shader -head).
+	for shader, at := range map[uint32]int{0x881b405d: 232, 0xd6b89d52: 296, 0x16d89a79: 168} {
+		c, _ := ParticleShaderConstants(shader)
+		if c["HEAT_BLACK_WHITE_POINT"] != at || c["heatTextureBlackPoint"] != at+4 ||
+			c["heatTextureWhitePoint"] != at+8 || c["heatTextureMidPoint"] != at+12 {
+			t.Errorf("%08x: heat black/white point at %d %d %d %d, want from %d", shader, c["HEAT_BLACK_WHITE_POINT"],
+				c["heatTextureBlackPoint"], c["heatTextureWhitePoint"], c["heatTextureMidPoint"], at)
 		}
 	}
 }

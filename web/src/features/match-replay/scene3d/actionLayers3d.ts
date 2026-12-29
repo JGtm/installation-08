@@ -23,6 +23,7 @@ import { Shots3dLayer } from './shots3d'
 import { Vehicles3dLayer } from './vehicles3d'
 import { WeaponIdleEffects3dLayer } from './weaponIdleEffects3d'
 import { LevelEffects3dLayer } from './levelEffects3d'
+import { KillEffects3dLayer } from './killEffects3d'
 
 /** named gives layer layer its cost row's name (ActionLayer3d.costName): class names do not survive the minified build. */
 function named<T extends ActionLayer3d>(name: string, layer: T): T {
@@ -66,16 +67,20 @@ export function buildActionScene(ctx: ActionContext): ActionScene3d {
   // The shots layer reads a vehicle shot's muzzle on its chassis' markers.
   let vehicles = new Vehicles3dLayer(ctx)
   let objectives = makeObjectives()
+  // The kill effects attach to the victims' bodies as the deaths layer draws them.
+  const deaths = new Deaths3dLayer(ctx)
   // One per-frame cache of the held weapons, read by the avatars and the idle effects alike.
   const held = new HeldWeapons3d(ctx.doc, () => ctx.inputs().locale)
   // Build indexes of the layers others read (below): their live handles read the scene's layer there.
   const PICKUPS = 3
   const VEHICLES = 2
   const OBJECTIVES = 7
+  const DEATHS = 12
   const at = <T extends ActionLayer3d>(i: number, built: () => T) => live<T>(() => (scene ? (scene.layerAt(i) as T) : built()))
   const pickupsLive = at(PICKUPS, () => pickups)
   const vehiclesLive = at(VEHICLES, () => vehicles)
   const objectivesLive = at(OBJECTIVES, () => objectives)
+  const deathsLive = at(DEATHS, () => deaths)
 
   const entries: [string, ActionLayer3d][] = [
     // The drawer's "Map effects" switch (`Look3d.levelEffects`, off by default) as the match
@@ -106,7 +111,10 @@ export function buildActionScene(ctx: ActionContext): ActionScene3d {
     // those of the objects the objectives layer just placed on the ground (the Oddball, a flag).
     ['WeaponIdleEffects', new WeaponIdleEffects3dLayer(ctx, undefined, held, objectivesLive)],
     ['Flights', new Flights3dLayer(ctx)],
-    ['Deaths', new Deaths3dLayer(ctx)],
+    ['Deaths', deaths],
+    // Each killer's weapon kill effect on his victims (the drawer's "Kill effects", on by default),
+    // at its markers on their bodies as the deaths layer just drew them.
+    ['KillEffects', new KillEffects3dLayer(ctx, deathsLive)],
     // The host's marker over those who carry a power weapon or a power-up (off unless it asks).
     ['Carriers', new Carriers3dLayer(ctx, held)],
     // The shield break's sparks (ShieldSparks3dLayer) are off: drawn from efge 309c8665 they came
@@ -115,7 +123,7 @@ export function buildActionScene(ctx: ActionContext): ActionScene3d {
     // 2026-11-26: "gotta go". To be rebuilt against that catalog.
   ]
   // The handles' indexes above must match the build order.
-  if (entries[PICKUPS][1] !== pickups || entries[VEHICLES][1] !== vehicles || entries[OBJECTIVES][1] !== objectives) {
+  if (entries[PICKUPS][1] !== pickups || entries[VEHICLES][1] !== vehicles || entries[OBJECTIVES][1] !== objectives || entries[DEATHS][1] !== deaths) {
     throw new Error('actionLayers3d: live handle indexes out of build order')
   }
   scene = new ActionScene3d(

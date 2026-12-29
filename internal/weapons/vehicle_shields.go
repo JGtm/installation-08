@@ -24,7 +24,7 @@ import (
 const shieldBlendAdditive = 9
 
 // vehicleShields reads each shield material once across the parallel vehicle build. Every read
-// holds mu: the texture writer's written set and the material index are not shared safely.
+// holds mu, which guards the material index's opening and the materials read.
 type vehicleShields struct {
 	gameRoot, module, dir string
 	a                     *himap.Arsenal
@@ -38,7 +38,7 @@ type vehicleShields struct {
 
 func newVehicleShields(a *himap.Arsenal, gameRoot, module, dir string) *vehicleShields {
 	return &vehicleShields{gameRoot: gameRoot, module: module, dir: dir, a: a,
-		w: effectWriter{a: a, dir: dir, written: map[string]bool{}}, cache: map[uint32]*DropWall{}}
+		w: effectWriter{a: a, files: newEffectFiles(dir, 0)}, cache: map[uint32]*DropWall{}}
 }
 
 // close releases the material index, if one was opened.

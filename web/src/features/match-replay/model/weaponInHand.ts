@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { ofSlot } from '@/lib/replay/ofSlot'
 import { frameToMs, isAliveAt, trackWindow } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
 import { LOADOUT_SRC_BIRTH, currentLifeOf, loadoutAt, nearestReading, type LoadoutReading } from '@/lib/replay/rosterLogic'
@@ -55,7 +56,7 @@ export function trackHand(doc: ReplayDocumentReady): Map<number, HandTrack> {
  * 9220185c (Recharge, 99 kills): 23 flip-and-back pairs last 3 to 6 frames and none fires from
  * the other emplacement; the next shortest flip-and-back lasts 9 frames; the earliest shot after
  * a real swap comes 15 frames after its flip. Read literally, each one drew the other weapon for
- * 3 to 6 frames (demo-9: Rekkles' Shock Rifle became his Bandit for frames 7690-7692).
+ * 3 to 6 frames (demo-9: one player's Shock Rifle became his Bandit for frames 7690-7692).
  */
 export const CANCELLED_SWAP_MAX_FRAMES = 8
 
@@ -119,10 +120,28 @@ const handTracksCache = new WeakMap<ReplayDocumentReady, Map<number, HandTrack>>
  *
  * PICKUPS NO WEAPON CHANGE SAW: read as the weapon changes they are (`withPlacedPickups`), so the
  * hand holds a picked-up weapon from its pickup on.
+ *
+ * The ledger's Go port (cmd/infinite-theater-3d/serve_ledger_hand.go, the type of a `zoom` event)
+ * is pinned to this rule by the shared fixture testdata/hand_rule.json (weaponInHand.fixture.test.ts).
  */
-export function weaponInHand(doc: ReplayDocumentReady, slot: number, frame: number): { id: string; weaponSlot: number } | null {
-  return handOn(withPlacedPickups(doc), slot, stateFrame(frame))
+export function weaponInHand(doc: ReplayDocumentReady, slot: number, frame: number): Readonly<{ id: string; weaponSlot: number }> | null {
+  const at = stateFrame(frame)
+  let bySlot = lastHands.get(doc)
+  if (!bySlot) lastHands.set(doc, (bySlot = new Map()))
+  let last = bySlot.get(slot)
+  if (last?.frame === at) return last.hand
+  const hand = handOn(withPlacedPickups(doc), slot, at)
+  if (!last) bySlot.set(slot, (last = { frame: at, hand }))
+  last.frame = at
+  last.hand = hand
+  return hand
 }
+
+/**
+ * Each slot's last answer: several layers ask for the same hand in one drawn frame, and a film frame
+ * spans several drawn ones above the film's own rate (1.8% of the draw thread, 2026-12-24).
+ */
+const lastHands = new WeakMap<ReplayDocumentReady, Map<number, { frame: number; hand: { id: string; weaponSlot: number } | null }>>()
 
 /**
  * weaponAway: the OTHER emplacement of the in-hand weapon of the life of `slot` at `frame` —
@@ -256,8 +275,8 @@ export function changesInto(doc: ReplayDocumentReady, slot: number, emplacement:
   let last = -Infinity, next = Infinity
   if (!life) return { last, next }
   const { start, end } = trackWindow(life)
-  for (const c of withPlacedPickups(doc).weaponChanges) {
-    if (c.slot !== slot || c.t < start || c.t > end || (c.k != null && c.k !== emplacement)) continue
+  for (const c of ofSlot(withPlacedPickups(doc).weaponChanges, slot)) {
+    if (c.t < start || c.t > end || (c.k != null && c.k !== emplacement)) continue
     if (c.t <= frame) { if (c.t > last) last = c.t }
     else if (c.t < next) next = c.t
   }
@@ -442,13 +461,13 @@ function weaponOfShot(
   events: HandTrack | undefined,
 ): string | null {
   let best: { id: string; gap: number } | null = null
-  for (const s of doc.shots) {
-    if (s.slot !== life.slot || s.v != null || !s.w || s.t < life.birth || s.t > end) continue
+  for (const s of ofSlot(doc.shots, life.slot)) {
+    if (s.v != null || !s.w || s.t < life.birth || s.t > end) continue
     const gap = Math.abs(s.t - life.frame)
     if (best && gap >= best.gap) continue
     if (handAt(doc, { ...life, frame: s.t }, events) !== d) continue
     const [from, to] = s.t <= life.frame ? [s.t, life.frame] : [life.frame, s.t]
-    if (doc.weaponChanges.some((c) => c.slot === life.slot && c.k === d && c.t > from && c.t <= to)) continue
+    if (ofSlot(doc.weaponChanges, life.slot).some((c) => c.k === d && c.t > from && c.t <= to)) continue
     best = { id: familyOf(s.w), gap }
   }
   return best?.id ?? null
@@ -473,7 +492,7 @@ function familyOf(w: string): string {
 function weaponOfEmplacement(doc: ReplayDocumentReady, slot: number, frame: number, lo: LoadoutReading, d: number, birth: number): string | undefined {
   const id = lo.weapons[d]
   if (id) return id
-  const changes = doc.weaponChanges.filter((c) => c.slot === slot && c.k === d && c.t >= birth && c.t <= frame).sort((a, b) => b.t - a.t)
+  const changes = ofSlot(doc.weaponChanges, slot).filter((c) => c.k === d && c.t >= birth && c.t <= frame).sort((a, b) => b.t - a.t)
   const w = changes[0]?.w
   if (!w) return undefined
   return /^[0-9a-f]{8}$/i.test(w) ? `0x${w.toUpperCase()}` : w
@@ -481,7 +500,7 @@ function weaponOfEmplacement(doc: ReplayDocumentReady, slot: number, frame: numb
 
 /** Is a weapon change of the slot dated between frame `from` and instant `toMs`, bounds included? */
 function changeBetween(doc: ReplayDocumentReady, slot: number, from: number, toMs: number): boolean {
-  return doc.weaponChanges.some((c) => c.slot === slot && c.t >= from && frameToMs(c.t, doc) <= toMs)
+  return ofSlot(doc.weaponChanges, slot).some((c) => c.t >= from && frameToMs(c.t, doc) <= toMs)
 }
 
 /**
@@ -537,14 +556,14 @@ function spawnWeaponEmplacement(
   const candidates = lo.weapons
     .map((id, k) => ({ id, k }))
     .filter((x) => (x.k === 0 || x.k === 1) && x.id)
-    .filter((x) => !doc.weaponChanges.some((c) =>
-      c.slot === life.slot && c.kind === 'taken' && c.k === x.k &&
+    .filter((x) => !ofSlot(doc.weaponChanges, life.slot).some((c) =>
+      c.kind === 'taken' && c.k === x.k &&
       frameToMs(c.t, doc) >= birthMs && frameToMs(c.t, doc) <= readMs))
   if (candidates.length !== 1) return undefined
   const k = candidates[0].k
   const frameMs = frameToMs(life.frame, doc)
-  return doc.weaponChanges.some((c) =>
-    c.slot === life.slot && c.k === k && c.kind !== 'taken' &&
+  return ofSlot(doc.weaponChanges, life.slot).some((c) =>
+    c.k === k && c.kind !== 'taken' &&
     frameToMs(c.t, doc) >= birthMs && frameToMs(c.t, doc) <= frameMs)
     ? undefined : k
 }
@@ -612,28 +631,37 @@ export function flagTeamInHand(doc: ReplayDocumentReady, slot: number, frame: nu
   return life?.xuid ? (carriedFlagOf(doc, life.xuid, frame)?.team ?? null) : null
 }
 
+/** Each document's carried objects, once known: every flag, and every ball, of a match is one `weap`. */
+const objectIds = new WeakMap<ReplayDocumentReady, Partial<Record<CarriedObject, string>>>()
+
+/**
+ * carriedObjectIdOf: the `weap` of this film's flag or ball: what a carrier takes in hand during his
+ * own carry. The emplacement is not read: the object lands in emplacement 2 or in an empty weapon
+ * emplacement, and other weapons land in 2 as well. Null while no carry holds a pickup.
+ */
+function carriedObjectIdOf(doc: ReplayDocumentReady, kind: CarriedObject): string | null {
+  let known = objectIds.get(doc)
+  if (!known) objectIds.set(doc, (known = {}))
+  if (known[kind]) return known[kind]
+  for (const c of doc.weaponChanges) {
+    if (c.kind !== 'taken' || !c.w) continue
+    if (carriedObjectAt(doc, currentLifeOf(doc, c.slot, c.t)?.xuid, c.t) === kind) return (known[kind] = c.w)
+  }
+  return null
+}
+
 /**
  * handObject: the objective object (skull, flag) that life `slot` carries at `frame`, under its
- * weapon identifier; null outside carrying. The identifier comes from the most recent pickup of
- * the object slot by this life, failing that any pickup of the match (the carrying is dated by
- * the score or the flag spans, its pickup can follow it by a few frames or be missing).
+ * weapon identifier (`carriedObjectIdOf`); null outside carrying.
  */
 export function handObject(doc: ReplayDocumentReady, slot: number, at: number): { id: string; weaponSlot: number } | null {
   const frame = stateFrame(at)
   const life = currentLifeOf(doc, slot, frame)
-  if (!life || !carriedObjectAt(doc, life.xuid, frame)) return null
-  let own: string | undefined, other: string | undefined
-  let latest = -Infinity
-  for (const c of doc.weaponChanges) {
-    if (c.k !== EMPLACEMENT_OBJECT || c.kind !== 'taken' || !c.w) continue
-    other ??= c.w
-    if (c.slot === slot && c.t <= frame && c.t > latest) { own = c.w; latest = c.t }
-  }
-  const w = own ?? other
+  const kind = life ? carriedObjectAt(doc, life.xuid, frame) : null
+  const w = kind ? carriedObjectIdOf(doc, kind) : null
   if (!w) return null
   return { id: /^[0-9a-f]{8}$/i.test(w) ? `0x${w.toUpperCase()}` : w, weaponSlot: EMPLACEMENT_OBJECT }
 }
-
 /**
  * flagObjectIdOf: the weapon identifier of the CTF flag of this film, the object its first
  * located carrier holds in hand (`handObject`); null without any carry the film can place. Every

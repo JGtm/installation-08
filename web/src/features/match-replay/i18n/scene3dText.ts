@@ -83,7 +83,7 @@ export interface Scene3dText {
   exportCameraScriptLengthFmt: (clock: string) => string
   /** Settings drawer: the 3D view section and its toggles. */
   lookTitle: string
-  /** The game's field-of-view setting (horizontal degrees at 16:9), a slider rather than a toggle. */
+  /** The game's field-of-view setting (degrees, the camera's horizontal angle at 4:3), a slider rather than a toggle. */
   lookFov: string
   lookFovHint: string
   /** The game's Sharpening setting (0 to 100), a slider: the sharpening after the TAA. */
@@ -139,6 +139,8 @@ export interface Scene3dText {
   lookVolumetricLightHint: string
   lookLevelEffects: string
   lookLevelEffectsHint: string
+  lookKillEffects: string
+  lookKillEffectsHint: string
   lookLevelHaze: string
   lookLevelHazeHint: string
   lookLevelSkyLight: string
@@ -278,6 +280,8 @@ export const SCENE3D_TEXT: Record<ReplayLocale, Scene3dText> = {
   lookVolumetricLightHint: 'Sun shafts and placed lights in level haze. Requires Level haze.',
   lookLevelEffects: 'Map effects',
   lookLevelEffectsHint: "The map's placed effects (bubbles, fans, smoke, steam) and their lens flares. Off by default for frame rate. Turning it on applies the next time a match opens; turning it off hides them at once.",
+    lookKillEffects: 'Kill effects',
+    lookKillEffectsHint: "Each player's weapon kill effect, played on the players he kills with that weapon. Turning it on applies the next time a match opens; turning it off hides them at once.",
   lookLevelHaze: 'Level haze',
   lookLevelHazeHint: "The map's own distance fog (its fog settings, tint and density) in place of the view's constant haze. Maps without their own fog keep the constant haze.",
   lookLevelSkyLight: 'Forge sky color',

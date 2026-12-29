@@ -29,15 +29,25 @@
  * their materials (probes, reflections, game light apply to the shared material). The batches answer
  * no ray. Every surface's vertices are copied compacted into its batch (the GLB's surfaces share large
  * vertex buffers), only the attributes its material reads.
+ *
+ * The batches join the hidden-map culling (`mapCull3d`): each is a `LevelBatch` (no level pick here,
+ * only its culled draw counts for the main scene pass) and registers every instance as a unit, keyed
+ * by its source surface, with its triangles and world box. The instanced meshes do not join yet (an
+ * InstancedMesh draws no multi-draw list the cull could zero; docs/TODO.md).
  */
 import * as THREE from 'three'
 
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
+import { pureAs } from './flatDraw3d'
 import { motionNodeOf } from './mapMotion3d'
-import { BACK_FACE_NAME } from './backFaces3d'
+import { BACK_FACE_NAME, backSourcesOf } from './backFaces3d'
+import { concatIndices } from './layeredPlan3d'
 import { shareShadowDepth } from './bodyShadow3d'
 import { isMergedMaterial } from './layeredArrays3d'
+import { LevelBatch } from './levelBatch3d'
+import { registerCullBatch, unregisterCullBatch, type BatchPlacements } from './mapCull3d'
+import { attachPieceStream } from './pieceStream3d'
 import { clearDrawnBy, drawnBy, markDrawnBy, surfaceFamily } from './surfaceProbe3d'
 
 /** The attributes a merged layered material reads (`layeredArrays3d`); `normal` too when it is smooth. */
@@ -154,15 +164,15 @@ function attributeSignature(g: THREE.BufferGeometry, names: readonly string[]): 
 
 /**
  * compactGeometry: a geometry holding only the vertices `g`'s index references, with the attributes
- * `names` (same item size, type and normalization), its index renumbered.
+ * `names` (same item size, type and normalization), its index renumbered. `indices`: the triangles
+ * to read, when the geometry's own index array has left the CPU (`readableIndices`).
  */
-export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[]): THREE.BufferGeometry {
-  const index = g.index as THREE.BufferAttribute
+export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[], indices: ArrayLike<number> = (g.index as THREE.BufferAttribute).array): THREE.BufferGeometry {
   const remap = new Map<number, number>()
   const order: number[] = []
-  const out = new Uint32Array(index.count)
-  for (let i = 0; i < index.count; i++) {
-    const v = index.getX(i)
+  const out = new Uint32Array(indices.length)
+  for (let i = 0; i < indices.length; i++) {
+    const v = indices[i]
     let n = remap.get(v)
     if (n === undefined) {
       n = order.length
@@ -186,9 +196,34 @@ export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[
   return compact
 }
 
+/**
+ * readableIndices: the indices a surface draws, as the CPU can still read them; null when it cannot.
+ * A back mesh's index is a draw-only one, emptied once uploaded (`releaseIndexAfterUpload`, keeping
+ * its count): the probe capture and the warm-up draw the layer before this pass, so by now it is
+ * usually gone. Its sources' own indices are intact, and concatenated they are the same triangles
+ * (`backGeometry`, in the cell order aside). Read through the emptied array instead, every entry is
+ * undefined: one vertex at NaN, a degenerate batch member and a NaN bounding box.
+ */
+export function readableIndices(mesh: THREE.Mesh): ArrayLike<number> | null {
+  const index = mesh.geometry.index
+  if (!index) return null
+  if (index.array.length >= index.count) return index.array
+  const sources = mesh.name === BACK_FACE_NAME ? backSourcesOf(mesh) : undefined
+  if (!sources || sources.length === 0) return null
+  const parts: ArrayLike<number>[] = []
+  for (const s of sources) {
+    const own = s.geometry.index
+    if (!own || own.array.length < own.count || s.geometry.getAttribute('position') !== mesh.geometry.getAttribute('position')) return null
+    parts.push(own.array)
+  }
+  const joined = concatIndices(parts, mesh.geometry.getAttribute('position').count)
+  return joined.length === index.count ? joined : null
+}
+
 interface Member {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>
   names: string[]
+  indices: ArrayLike<number>
 }
 
 /**
@@ -211,25 +246,31 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     const names = drawnAttributes(mesh, isBackFace)
     const signature = attributeSignature(mesh.geometry, names)
     if (signature === null) return
+    // A surface whose index cannot be read stays as it is: it draws its own uploaded index.
+    const indices = readableIndices(mesh)
+    if (indices === null) return
     // A batch draws many meshes of one material; an instanced mesh, one mesh's placements.
     const key = `${kind}|${mesh.material.uuid}|${kind === 'instance' ? mesh.geometry.uuid : signature}|${surfaceFamily(mesh)}|${mesh.castShadow}|${mesh.receiveShadow}|${isBackFace}`
     const group = groups.get(key) ?? groups.set(key, { kind, members: [] }).get(key)!
-    group.members.push({ mesh, names })
+    group.members.push({ mesh, names, indices })
   })
   const meshes: THREE.Mesh[] = []
   const hidden: THREE.Mesh[] = [] // every original surface this pass hides, so `dispose` can undo it
   const compacted = new Map<string, THREE.BufferGeometry>()
   const matrix = new THREE.Matrix4()
+  const box = new THREE.Box3()
+  const culled: LevelBatch[] = [] // the batches registered with the map cull, unregistered by `dispose`
   let batched = 0
   for (const { kind, members } of groups.values()) {
     const first = members[0].mesh
     let drawer: THREE.Mesh
+    let placements: BatchPlacements | null = null
     if (kind === 'batch') {
       const geometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
-      for (const { mesh, names } of members) {
+      for (const { mesh, names, indices } of members) {
         if (geometries.has(mesh.geometry)) continue
         const key = `${mesh.geometry.uuid}|${names.join(',')}`
-        const c = compacted.get(key) ?? compacted.set(key, compactGeometry(mesh.geometry, names)).get(key)!
+        const c = compacted.get(key) ?? compacted.set(key, compactGeometry(mesh.geometry, names, indices)).get(key)!
         geometries.set(mesh.geometry, c)
       }
       let vertices = 0
@@ -238,19 +279,32 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
         vertices += c.getAttribute('position').count
         indices += (c.index as THREE.BufferAttribute).count
       }
-      const batch = new THREE.BatchedMesh(members.length, vertices, indices, first.material)
+      const batch = new LevelBatch(members.length, vertices, indices, first.material)
       const ids = new Map<THREE.BufferGeometry, number>()
-      for (const [g, c] of geometries) ids.set(g, batch.addGeometry(c))
+      // Each geometry's own box, from its compacted vertices (the source's shared buffer would give the whole buffer's).
+      const bounds = new Map<THREE.BufferGeometry, THREE.Box3>()
+      for (const [g, c] of geometries) {
+        ids.set(g, batch.addGeometry(c))
+        if (!c.boundingBox) c.computeBoundingBox()
+        bounds.set(g, (c.boundingBox as THREE.Box3).clone())
+      }
+      // Each instance's unit (its source surface), finest triangles and world box: the map cull's units and inventory.
+      placements = { keys: [], triangles: new Uint32Array(members.length), boxes: new Float32Array(members.length * 6) }
       for (const { mesh } of members) {
         const id = batch.addInstance(ids.get(mesh.geometry) as number)
         batch.setMatrixAt(id, matrix.multiplyMatrices(toRoot, mesh.matrixWorld))
+        placements.keys[id] = mesh.uuid
+        placements.triangles[id] = Math.floor((mesh.geometry.index as THREE.BufferAttribute).count / 3)
+        box.copy(bounds.get(mesh.geometry) as THREE.Box3).applyMatrix4(mesh.matrixWorld)
+        placements.boxes.set([box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z], id * 6)
       }
+      attachPieceStream(batch)
       // Culled against the fog's distance as well as the view (the shadow pass passes no scene: unchanged).
       // An opaque batch draws its instances unsorted (the depth test orders them; three sorts every
       // render by default). A batch culls once per view: the passes that draw the scene again from the
       // same camera (occlusion, outline mask) reuse its draw list (`cullOnce`).
       if (!first.material.transparent) batch.sortObjects = false
-      cullOnce(batch, !first.material.transparent && members.length <= STATIC_BATCH_MAX)
+      cullOnce(batch as unknown as THREE.BatchedMesh, !first.material.transparent && members.length <= STATIC_BATCH_MAX)
       drawer = batch
     } else {
       const inst = new THREE.InstancedMesh(first.geometry, first.material, members.length)
@@ -268,6 +322,11 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     shareShadowDepth(drawer)
     drawer.raycast = () => {}
     if (first.userData.noOutline) drawer.userData.noOutline = true
+    if (placements && drawer instanceof LevelBatch) {
+      // The map cull's units (`mapCull3d`): its own counts for the main scene pass, all visible until told otherwise.
+      drawer.cullUnitOf = registerCullBatch(drawer, drawer.name, placements)
+      culled.push(drawer)
+    }
     root.add(drawer)
     meshes.push(drawer)
     for (const { mesh } of members) {
@@ -287,6 +346,8 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     before,
     after,
     dispose() {
+      for (const b of culled) unregisterCullBatch(b)
+      culled.length = 0
       for (const m of meshes) {
         m.removeFromParent()
         if ((m as THREE.BatchedMesh).isBatchedMesh) (m as THREE.BatchedMesh).dispose()
@@ -342,7 +403,8 @@ function cullOnce(batch: THREE.BatchedMesh, small = false): void {
   const view = new THREE.Matrix4()
   let valid = false
   let full = false
-  const cull = batch.onBeforeRender.bind(batch)
+  const before = batch.onBeforeRender
+  const cull = before.bind(batch)
   const flagged = batch as unknown as { _visibilityChanged: boolean }
   if (small) staticBatches++
   batch.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
@@ -381,6 +443,7 @@ function cullOnce(batch: THREE.BatchedMesh, small = false): void {
     view.copy(SEEN_VIEW)
     valid = true
   }
+  pureAs(batch.onBeforeRender, before)
   const shadow = batch.onBeforeShadow.bind(batch)
   batch.onBeforeShadow = (...args) => {
     valid = false

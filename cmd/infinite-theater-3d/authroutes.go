@@ -12,6 +12,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -54,7 +56,40 @@ type authSession struct {
 	code    string
 	expires time.Time
 	gamer   string
+	xuid    string // the signed-in account's xuid, next to gamer ("" when not known)
 	err     string
+	reason  string // why the login failed, next to err: one of the failed* codes
+}
+
+// Why a sign-in ended without an account, as the state route names it (`reason`); the page has
+// the words for each (web/src/screens/useAuthState.ts).
+const (
+	failedOffline  = "offline"  // Microsoft or Xbox could not be reached
+	failedService  = "service"  // they answered that they cannot serve now
+	failedDeclined = "declined" // refused on Microsoft's page
+	failedExpired  = "expired"  // the code ran out before it was entered
+	failedAccount  = "account"  // Xbox or Halo refused the account
+	failedStorage  = "storage"  // the sign-in could not be saved on this PC
+	failedOther    = "other"
+)
+
+// loginFailure is the code of a failed step.
+func loginFailure(err error) string {
+	switch {
+	case errors.Is(err, haloauth.ErrUnreachable):
+		return failedOffline
+	case errors.Is(err, haloauth.ErrService):
+		return failedService
+	case errors.Is(err, haloauth.ErrDeclined):
+		return failedDeclined
+	case errors.Is(err, haloauth.ErrCodeExpired):
+		return failedExpired
+	case errors.Is(err, haloauth.ErrAccountRefused):
+		return failedAccount
+	case errors.Is(err, haloauth.ErrNotStored):
+		return failedStorage
+	}
+	return failedOther
 }
 
 func (s *authSession) state() map[string]any {
@@ -73,12 +108,23 @@ func (s *authSession) stateLocked() map[string]any {
 		return out
 	}
 	if s.gamer != "" {
-		return map[string]any{"state": "signed_in", "gamertag": s.gamer}
+		return signedInState(s.gamer, s.xuid)
 	}
 	if s.err != "" {
-		return map[string]any{"state": "failed", "error": s.err}
+		return map[string]any{"state": "failed", "error": s.err, "reason": s.reason}
 	}
 	return map[string]any{"state": "signed_out"}
+}
+
+// signedInState names the signed-in player. The xuid is what a stored match knows them by, so a
+// screen can keep something per player across a gamertag change; it is left out when the sign-in
+// has none.
+func signedInState(gamertag, xuid string) map[string]any {
+	out := map[string]any{"state": "signed_in", "gamertag": gamertag}
+	if xuid != "" {
+		out["xuid"] = xuid
+	}
+	return out
 }
 
 // runLoginRoute starts or joins the one login session. Already signed in answers 200 with
@@ -104,7 +150,7 @@ func (h serverHandlers) runLoginRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, st)
 		return
 	}
-	s.err = ""
+	s.err, s.reason = "", ""
 	s.mu.Unlock()
 	go h.runLoginFlow()
 	// Wait until the flow has surfaced the code (or failed before it could), then answer
@@ -143,7 +189,7 @@ func (h serverHandlers) runLoginFlow() {
 
 	d, err := h.auth.steps.start(ctx, defaultClientID())
 	if err != nil {
-		h.loginFailed("sign in could not be started; try again")
+		h.loginFailed(nil, "sign in could not be started; try again", err)
 		return
 	}
 	s.mu.Lock()
@@ -155,42 +201,71 @@ func (h serverHandlers) runLoginFlow() {
 	s.mu.Unlock()
 
 	interval := d.Interval
+	// A dropped connection or a busy service does not end the sign-in: the code (and a token
+	// already given) stays good until it expires, so the same step runs again at the next interval.
+	var token *haloauth.OAuthToken
+	var lastErr error
 	for {
 		select {
 		case <-d.Wait.Done():
-			h.loginFailed("the sign-in code expired; try again")
+			if lastErr == nil {
+				lastErr = haloauth.ErrCodeExpired
+			}
+			h.loginFailed(d, "the sign-in code expired; try again", lastErr)
 			return
 		case <-time.After(interval):
 		}
-		token, adjust, err := h.auth.steps.poll(d, defaultClientID())
-		if err != nil {
-			h.loginFailed("the sign-in was refused; try again")
-			return
-		}
 		if token == nil {
-			interval += adjust
-			continue
+			var adjust time.Duration
+			token, adjust, err = h.auth.steps.poll(d, defaultClientID())
+			if haloauth.Transient(err) {
+				lastErr = err
+				continue
+			}
+			if err != nil {
+				h.loginFailed(d, "the sign-in was refused; try again", err)
+				return
+			}
+			lastErr = nil
+			if token == nil {
+				interval += adjust
+				continue
+			}
 		}
 		identity, err := h.auth.steps.done(d.Wait, defaultClientID(), token)
+		if haloauth.Transient(err) {
+			lastErr = err
+			continue
+		}
 		if err != nil {
-			h.loginFailed("sign in failed; try again")
+			h.loginFailed(d, "sign in failed; try again", err)
 			return
 		}
 		s.mu.Lock()
-		s.wait = nil
-		s.cancel = nil
-		s.flow = nil
-		s.gamer = identity.Gamertag
+		if s.flow == d {
+			s.wait = nil
+			s.cancel = nil
+			s.flow = nil
+			s.gamer = identity.Gamertag
+			s.xuid = identity.XUID
+		}
 		s.mu.Unlock()
 		return
 	}
 }
 
-// loginFailed ends the login session as failed; a subsequent POST starts a fresh flow.
-func (h serverHandlers) loginFailed(message string) {
+// loginFailed ends the login session as failed, with cause's code; a subsequent POST starts a
+// fresh flow. flow is the code the failed login ran on (nil when it got none): a login the user
+// cancelled, or a newer one replaced, is no longer the session's and ends without a word.
+// haloauth's errors carry no secret, so the cause goes to the log.
+func (h serverHandlers) loginFailed(flow *haloauth.DeviceCode, message string, cause error) {
 	s := h.auth
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.flow != flow {
+		return
+	}
+	slog.Warn("sign-in failed", "reason", loginFailure(cause), "err", cause)
 	if s.wait != nil {
 		s.cancel()
 		s.wait = nil
@@ -201,15 +276,15 @@ func (h serverHandlers) loginFailed(message string) {
 		s.expires = time.Time{}
 	}
 	if s.gamer == "" {
-		s.err = message
+		s.err, s.reason = message, loginFailure(cause)
 	}
 }
 
 // authStateRoute answers GET /api/auth/state with the one shape for all cases. While a
 // login is in flight, or one has just finished in this process, it reports that session;
 // otherwise it reads the stored credentials (a sign-in from an earlier run, or from the
-// CLI). It keeps the legacy signedIn key (web and tests read it) alongside state and
-// gamertag.
+// CLI). It keeps the legacy signedIn key (web and tests read it) alongside state, gamertag
+// and xuid.
 func (h serverHandlers) authStateRoute(w http.ResponseWriter, r *http.Request) {
 	if h.readOnly {
 		// A shared server never exposes the owner's account, even if the data folder holds a
@@ -235,15 +310,27 @@ func (h serverHandlers) authStateRoute(w http.ResponseWriter, r *http.Request) {
 // storedAuthState renders the stored credentials (no session in flight): signed_in with
 // the gamertag when valid tokens are on disk, signed_out otherwise.
 func storedAuthState(dir string) map[string]any {
+	c, ok := storedAuthCredentials(dir)
+	if !ok {
+		return map[string]any{"state": "signed_out", "signedIn": false}
+	}
+	st := signedInState(c.Gamertag, c.XUID)
+	st["signedIn"] = true
+	return st
+}
+
+// storedAuthCredentials reads the stored credentials; ok is false when none are valid (no
+// refresh token). Callers use only the identity fields; nothing here is logged.
+func storedAuthCredentials(dir string) (haloauth.Credentials, bool) {
 	raw, err := haloauth.Load(dir)
 	if err != nil {
-		return map[string]any{"state": "signed_out", "signedIn": false}
+		return haloauth.Credentials{}, false
 	}
 	var c haloauth.Credentials
 	if json.Unmarshal(raw, &c) != nil || c.Refresh == "" {
-		return map[string]any{"state": "signed_out", "signedIn": false}
+		return haloauth.Credentials{}, false
 	}
-	return map[string]any{"state": "signed_in", "gamertag": c.Gamertag, "signedIn": true}
+	return c, true
 }
 
 // authLogoutRoute cancels a pending login and removes the stored tokens, then answers the
@@ -260,6 +347,7 @@ func (h serverHandlers) authLogoutRoute(w http.ResponseWriter, r *http.Request) 
 	s := h.auth
 	s.mu.Lock()
 	s.gamer = ""
+	s.xuid = ""
 	s.err = ""
 	if s.wait != nil {
 		s.cancel()

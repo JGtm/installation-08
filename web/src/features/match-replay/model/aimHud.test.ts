@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
-import { aimHudAt, gameScopeAt, gameReticleAt, heldModelKey, memoGameReticle, memoGameScope, sprintAt } from './aimHud'
+import { aimHudAt, altModeAt, gameScopeAt, gameReticleAt, heldModelKey, memoGameReticle, memoGameScope, sprintAt } from './aimHud'
 import { setReticleScreens } from './reticleScreens'
 import { testReplayDoc } from '../test/testDoc'
 import { carriedObjectAt, weaponInHand } from './weaponInHand'
@@ -65,13 +65,20 @@ describe('heldModelKey', () => {
 
 /** A life of 'A' zoomed to `level` from frame 0 to 100, at the hip after (20 ms frames). */
 function zoomDoc(level: number): ReplayDocumentReady {
-  return {
+  // A normalized document: the reticle's inputs (reloads, hand changes) read its arrays.
+  return testReplayDoc({
     frameIntervalMs: 20,
-    tracks: [{ slot: 1, team: -1, xuid: 'A', startFrame: 0, endFrame: 1000, points: [{ t: 0, x: 0, y: 0, h: 0, s: level }, { t: 100, x: 0, y: 0, h: 0, s: 0 }] }],
-  } as ReplayDocumentReady
+    tracks: [{ slot: 1, team: -1, xuid: 'A', startFrame: 0, endFrame: 1000, points: [{ t: 0, x: 0, y: 0, z: 0, h: 0, s: level }, { t: 100, x: 0, y: 0, z: 0, h: 0, s: 0 }] }],
+  })
 }
 
 describe('aimHudAt', () => {
+  it('feeds neither can-shoot nor the intro from the film (2026-12-24: the game keeps the reticle whole through a reload, a swap and a spawn)', () => {
+    const doc = { ...zoomDoc(0), actions: [{ t: 40, ms: 800, slot: 1, kind: 'reload' }] } as ReplayDocumentReady
+    const aim = aimHudAt(doc, 'A', 50, 'hinf_br75', null)
+    expect(aim.canShoot).toBeUndefined()
+    expect(aim.drawn).toBeUndefined()
+  })
   it('without the HUD set: the zoom, no ADS overlay, the hip reticle at full size', () => {
     const aim = aimHudAt(zoomDoc(2), 'A', 50, 'hinf_s7_sniper', null)
     expect(aim.zoom.amount).toBe(1)
@@ -158,6 +165,102 @@ describe('memoGameScope and memoGameReticle (the live HUD repaints its canvases 
     expect(at('hinf_s7_sniper', { ageMs: 10, kind: 'other' as const }, null, undefined, undefined)).toBe(hit)
     expect(at('hinf_s7_sniper', { ageMs: 43, kind: 'other' as const }, null, undefined, undefined)).not.toBe(hit)
     expect(at('hinf_s7_sniper', null, { ageMs: 43 }, undefined, undefined)).not.toBe(hit)
+  })
+})
+// The alternate mode comes from the film's control spans, for a weapon whose own screen has the mode.
+describe('altModeAt', () => {
+  const part = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
+  const state = (conv?: number) => ({ group: '#3cde1626', trigger: { target: 'state', prop: 'prop_active', source: 'isinaltmode', screen: 'h', ...(conv ? { conv } : {}) }, anim: { name: 'a', input: 0, screen: 'h', tracks: [{ node: 'n', prop: 'length', keys: [[400, conv ? 1 : 2]] }] } })
+  const base = { weap: '0', screen: 'h', aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, spec: part }
+  const serve = () => setReticleScreens({ template: part, weapons: { hinf_heatwave: { ...base, spec: { ...part, states: [state(), state(1)] } }, hinf_br75: base } })
+  afterEach(() => setReticleScreens(null))
+  const doc = {
+    frameIntervalMs: 100,
+    tracks: [{ xuid: 'me', slot: 3, startFrame: 0, endFrame: 99, points: [] }, { xuid: 'me', slot: 9, startFrame: 120, endFrame: 200, points: [] }],
+    controlSpans: [
+      { kind: 'altMode', slot: 3, t0: 10, t1: 30, ms0: 1050, ms1: 3000 },
+      { kind: 'altMode', slot: 3, t0: 50, t1: 60, ms0: 5000, ms1: 6000 },
+      { kind: 'trigger', slot: 3, t0: 0, t1: 99, ms0: 0, ms1: 9900 },
+    ],
+  } as unknown as ReplayDocumentReady
+  const at = (frame: number, key = 'hinf_heatwave') => altModeAt(doc, 'me', frame, key)
+
+  it('is on inside a span and off after it, aged on the span\'s own milliseconds', () => {
+    serve()
+    expect(at(5)).toBeUndefined()
+    expect(at(20)).toEqual({ on: true, ageMs: 950, priorMs: Infinity })
+    expect(at(30)).toEqual({ on: false, ageMs: 0, priorMs: 1950 })
+    expect(at(55)).toEqual({ on: true, ageMs: 500, priorMs: 2000 })
+  })
+
+  it('is absent for a weapon without the mode, in the next life, and before the screens are served', () => {
+    serve()
+    expect(at(20, 'hinf_br75')).toBeUndefined()
+    expect(at(150)).toBeUndefined()
+    setReticleScreens(null)
+    expect(at(20)).toBeUndefined()
+  })
+
+  it('the reticle is painted anew while the switch plays, then once', () => {
+    serve()
+    const paint = memoGameReticle()
+    const draw = (ageMs: number) => paint('hinf_heatwave', null, null, undefined, undefined, undefined, 0, { on: true, ageMs, priorMs: Infinity })
+    const first = draw(100)
+    expect(draw(200)).not.toBe(first)
+    const settled = draw(400)
+    expect(draw(5000)).toBe(settled)
+  })
+})
+// The charge comes from the film's trigger holds, over the reticle's own charging time.
+describe('the reticle charge', () => {
+  const part = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
+  const weapon = { weap: '0', screen: 'h', aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, chargeSeconds: 2, spec: part }
+  afterEach(() => setReticleScreens(null))
+  const doc = testReplayDoc({
+    frameIntervalMs: 100, frameCount: 101,
+    tracks: [{ slot: 1, team: 0, xuid: 'A', startFrame: 0, endFrame: 100, points: [{ t: 0, x: 0, y: 0, z: 0, h: 0 }] }],
+    loadouts: [{ t: 0, slot: 1, w: ['0xC3542946'] }],
+    inventory: [{ t: 0, slot: 1, d: 0 }],
+    controlSpans: [{ slot: 1, kind: 'trigger', t0: 20, t1: 50, ms0: 2000, ms1: 5000 }],
+  } as unknown as Parameters<typeof testReplayDoc>[0])
+
+  it('climbs with the hold for a weapon that charges, and stays 0 for one that does not', () => {
+    setReticleScreens({ template: part, weapons: { hinf_a: weapon, hinf_b: { ...weapon, chargeSeconds: undefined } } })
+    expect(aimHudAt(doc, 'A', 30, 'hinf_a', null).charge).toEqual({ fraction: 0.5 })
+    expect(aimHudAt(doc, 'A', 45, 'hinf_a', null).charge).toEqual({ fraction: 1, fullMs: 500 })
+    expect(aimHudAt(doc, 'A', 60, 'hinf_a', null).charge).toEqual({ fraction: 0 })
+    expect(aimHudAt(doc, 'A', 30, 'hinf_b', null).charge).toEqual({ fraction: 0 })
+  })
+
+  it('drives the screen: an animation on `charge` plays at the fraction', () => {
+    const arc = { id: 'h:arc', order: 1, type: 'vectorarcwidget', name: 'arc', screen: 'h', r: { prop_width: 100, prop_height: 100, strokethickness: 3, endcompletion: 0 } }
+    const spec = {
+      ...part, nodes: [arc],
+      binds: [{ target: 'anim:fill', prop: 'prop_animation_input', source: 'charge', screen: 'h' }],
+      anims: [{ name: 'fill', input: 1, screen: 'h', tracks: [{ node: 'h:arc', prop: 'endcompletion', keys: [[0, 0], [1000, 1]] }] }],
+    }
+    setReticleScreens({ template: part, weapons: { hinf_a: { ...weapon, spec } } })
+    const at = memoGameReticle()
+    const draw = (fraction: number) => at('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, { charge: { fraction } })
+    expect(JSON.stringify(draw(0.5)?.prims)).not.toBe(JSON.stringify(draw(1)?.prims))
+    expect(draw(1)).toBe(draw(1))
+  })
+
+  // The template holds the trigger and an empty animation, the weapon's screen the tracks and no trigger.
+  it('pulses once full, by the template\'s state of the same group and animation, and repeats', () => {
+    const arc = { id: 'h:arc', order: 1, type: 'vectorarcwidget', name: 'arc', screen: 'h', r: { prop_width: 100, prop_height: 100, strokethickness: 6, endcompletion: 1 } }
+    const template = { ...part, states: [{ group: 'charge', trigger: { target: 't', prop: 'prop_active', source: 'charge', screen: 'tpl' }, anim: { name: 'pulse', input: 0, screen: 'tpl', tracks: [] } }] }
+    const own = { group: 'charge', trigger: { target: 't', prop: 'prop_active', source: '#00000000', screen: 'h' }, anim: { name: 'pulse', input: 0, screen: 'h', tracks: [{ node: 'h:arc', prop: 'strokethickness', ending: 1, iterations: -1, keys: [[0, 6], [200, 4], [400, 6]] }] } }
+    const draw = (state: typeof own, charge: { fraction: number; fullMs?: number }) => {
+      setReticleScreens({ template, weapons: { hinf_a: { ...weapon, spec: { ...part, nodes: [arc], states: [state] } } } })
+      return JSON.stringify(gameReticleAt('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, { charge })?.prims)
+    }
+    const rest = draw(own, { fraction: 0 })
+    expect(draw(own, { fraction: 0.9 })).toBe(rest)
+    expect(draw(own, { fraction: 1, fullMs: 200 })).not.toBe(rest)
+    expect(draw(own, { fraction: 1, fullMs: 600 })).toBe(draw(own, { fraction: 1, fullMs: 200 }))
+    // A state of another group has no such trigger in the template.
+    expect(draw({ ...own, group: 'other' }, { fraction: 1, fullMs: 200 })).toBe(rest)
   })
 })
 // The sprint state comes from the film's sprint stances (`doc.stances` kind `sprint`) of the player's lives.

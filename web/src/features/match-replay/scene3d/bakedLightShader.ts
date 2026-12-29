@@ -17,15 +17,17 @@
  */
 import * as THREE from 'three'
 import { trackArrayValue } from './arrayUniformCache3d'
-import { appendLampData, buildLampGrid, fitLampGrid, LAMP_CELL_MAX, LAMP_CELL_SIZE } from './clusteredLights'
+import { appendLampData, buildLampGrid, fitLampGrid, LAMP_CELL_MAX, LAMP_CELL_SIZE, lampGridStats } from './clusteredLights'
 import { renderLampShadows, shadowNearFar, type LampShadowTile } from './lampShadows3d'
 import { DIRECT_SPECULAR_STATEMENT, GAME_LOBE_HEAD, GAME_METAL_STATEMENT, LAMP_APPLY, LAMP_HEAD, LIGHTS_PHYSICAL_FRAGMENT } from './clusteredLightShader'
 import type { PlacedLight } from './placedLights'
 import { AO_APPLY, AO_HEAD, AO_TAKE, DIRECT_AO_HEAD, IndirectAo } from './indirectAo3d'
 import { METER_GLOW_UNIFORM, METER_LUMA_GLSL, meterGlowUniform } from './emitterMeter3d'
 import { LIGHT_TERM_FILL_PARS, LIGHT_TERM_UNIFORMS } from './lightTerms3d'
+import { BAKED_PROBE_FILTER } from './mapTerms3d'
 import { LAYER_VIEW_BEFORE_LIGHTS, LAYER_VIEW_PARS, LAYER_VIEW_UNIFORMS, layerViewApply } from './layerView3d'
 import { isLayersMerged, LAYERED_PROBE_SLOT } from './layeredArrays3d'
+import { mapTermGate } from './mapTerms3d'
 import { ATLAS_ENVMAP_STATEMENTS, ATLAS_FRESNEL_STATEMENT, ATLAS_MAIN_STATEMENT, atlasCacheKey, atlasReflectionChunk, liveProbeAtlas, probeSlotOf, probeTables, probeTableSlots } from './probeAtlas3d'
 
 import { appendMoments, MAX_REGIONS, MOMENTS_COLUMNS, MOMENTS_INNER, MOMENTS_TILE, packAtlas, readBakedRegions, readSkyLight, PROBE_INNER, PROBE_TILE, type BakedAtlas, type BakedRegion, type CvwControls, type CvwDirect, type DepthRamp, type SkyLight } from './bakedLight'
@@ -34,6 +36,8 @@ declare global {
   interface Window {
     /** The live sky-term uniforms (shared by every grafted material), for a same-frame look. */
     __it3dSkyLight?: { uSkyTint: THREE.IUniform<THREE.Vector3>; uStaticTint: THREE.IUniform<THREE.Vector3> }
+    /** The baked probe read's mode this frame (`resolveHwProbe`): asked, effective, the bound texture's filter and type. */
+    __it3dBakedHwProbe?: HwProbeMode
   }
 }
 
@@ -396,6 +400,44 @@ export function setGlobalCubeMask(on: boolean): void {
  * Uniform writes only: no program changes, nothing runs per frame.
  */
 let liveBakedLight: BakedLight | null = null
+
+/** What `bakedHwProbe` asked for and what the bound atlas lets it do (`window.__it3dBakedHwProbe`, logged by the A/B). */
+export interface HwProbeMode { asked: boolean; effective: boolean; filter: 'linear' | 'nearest' | 'none'; type: 'float' | 'half' | 'other' | 'none'; floatLinear: boolean }
+
+/**
+ * hwProbeUsable: one hardware bilinear fetch matches the shader's four only on a texture filtered linearly at both
+ * min and mag that the GPU can filter (a float texture needs OES_texture_float_linear: without it a linear float
+ * texture is incomplete and reads as nearest at best).
+ */
+export function hwProbeUsable(t: THREE.Texture | null | undefined, floatLinear: boolean): boolean {
+  if (!t) return false
+  if (t.minFilter !== THREE.LinearFilter || t.magFilter !== THREE.LinearFilter) return false
+  return t.type !== THREE.FloatType || floatLinear
+}
+
+/**
+ * resolveHwProbe: writes `BAKED_PROBE_FILTER` from the `bakedHwProbe` knob and the texture the live baked light's
+ * `uBakedIrr` holds now (the atlas, or the occlusion's store once written), each frame. The lamp atlas is a float
+ * texture made nearest (clusteredLights appendLampData), so asked with float-linear available the atlas is
+ * switched to linear (once, re-uploaded; every texelFetch reader ignores the filter); without it the knob stays
+ * on the manual path (Codex review, Round 6).
+ */
+export function resolveHwProbe(asked: boolean, floatLinear: boolean): HwProbeMode {
+  const t = liveBakedLight?.boundAtlas
+  if (asked && t && t.type === THREE.FloatType && floatLinear && t instanceof THREE.DataTexture && t.minFilter !== THREE.LinearFilter) {
+    t.minFilter = t.magFilter = THREE.LinearFilter
+    t.needsUpdate = true
+  }
+  const effective = asked && hwProbeUsable(t, floatLinear)
+  BAKED_PROBE_FILTER.uBakedHwProbe.value = effective ? 1 : 0
+  return {
+    asked,
+    effective,
+    filter: !t ? 'none' : t.minFilter === THREE.LinearFilter && t.magFilter === THREE.LinearFilter ? 'linear' : 'nearest',
+    type: !t ? 'none' : t.type === THREE.FloatType ? 'float' : t.type === THREE.HalfFloatType ? 'half' : 'other',
+    floatLinear,
+  }
+}
 const probeGainHook = { native: PROBE_GAIN_NATIVE, forge: PROBE_GAIN_FORGE }
 if (typeof window !== 'undefined') {
   Object.defineProperty(window, '__it3dProbeGain', {
@@ -568,6 +610,8 @@ uniform vec4 uBaked[BAKED_REGIONS * BAKED_ROWS];
 // The atlas's first row of moments tiles (bakedLight momentsSlot).
 uniform float uBakedMomentsRow;
 uniform float uBakedOn;
+// 1: a probe's irradiance in one hardware bilinear fetch (mapTerms3d BAKED_PROBE_FILTER, perfToggles3d bakedHwProbe).
+uniform float uBakedHwProbe;
 uniform float uLevelReflection;
 uniform float uBakedIntensity;
 // The probe factor k on the probe bounce (bakedLightShader PROBE_GAIN).
@@ -653,6 +697,10 @@ vec2 bakedOct(vec3 n) {
 vec4 bakedProbe(float k, vec2 oct) {
   vec2 tile = vec2(mod(k, uBakedColumns), floor(k / uBakedColumns));
   vec2 px = tile * ${PROBE_TILE}.0 + 1.0 + (oct * 0.5 + 0.5) * ${PROBE_INNER}.0;
+  // The atlas samples linearly (bakedLight's LinearFilter; every texelFetch reader is unaffected):
+  // the same four texels and weights, the weights in the hardware's fixed point.
+  // The bound texture's own size: the occlusion's store (indirectAo3d) is taller than the atlas.
+  if (uBakedHwProbe > 0.5) return textureLod(uBakedIrr, px / vec2(textureSize(uBakedIrr, 0)), 0.0);
   vec2 texel = px - 0.5;
   ivec2 p = ivec2(floor(texel));
   vec2 f = fract(texel);
@@ -862,7 +910,8 @@ vec3 bakedIrradiance(vec3 pThree, vec3 nThree, out float rest, out vec3 extra, o
 
 const FRAGMENT_APPLY = /* glsl */ `
 #if defined( RE_IndirectDiffuse )
-if (uBakedOn > 0.5) {
+${mapTermGate('MAP_BAKED_ON', 'uMapTermsA.y')}
+if (uBakedOn > 0.5 && MAP_BAKED_ON) {
   float bakedRest;
   vec3 bakedExtra;
   float bakedSkyVis;
@@ -1145,6 +1194,7 @@ export class BakedLight {
     this.hasLamps = offsets !== null
     this.lamps = lamps
     this.shadowTiles = offsets?.shadows ?? []
+    if (typeof window !== 'undefined') window.__it3dLampGrid = lampGridStats(grid, offsets ? lamps.length : 0, this.shadowTiles.length)
     // The moments go below the lamp data (its offsets and row budget unchanged); when they cannot,
     // every region keeps the plain path.
     const moments = appendMoments(atlas, regions)
@@ -1201,6 +1251,11 @@ export class BakedLight {
     probeGainHook.forge = PROBE_GAIN_FORGE
   }
 
+  /** The texture the grafted materials sample as `uBakedIrr` now: the atlas, or the occlusion's store once written. */
+  get boundAtlas(): THREE.Texture {
+    return this.uniforms.uBakedIrr.value
+  }
+
   /** setProbeGain writes the shared `uProbeGain` (every grafted material, players and rig included): the diagnostic hook's path. */
   setProbeGain(gain: number): void {
     this.uniforms.uProbeGain.value = gain
@@ -1225,7 +1280,7 @@ export class BakedLight {
     const hasLamps = this.hasLamps
     material.onBeforeCompile = function (shader, renderer) {
       previous.call(this, shader, renderer)
-      Object.assign(shader.uniforms, uniforms, LIGHT_TERM_UNIFORMS, LAYER_VIEW_UNIFORMS, { uLevelReflection: levelReflection(this), uMeterGlow: meterGlowUniform(this), uCvwFlags: cvwFlags(this), uGlobalCubeMask: globalCubeMaskUniform })
+      Object.assign(shader.uniforms, uniforms, LIGHT_TERM_UNIFORMS, LAYER_VIEW_UNIFORMS, BAKED_PROBE_FILTER, { uLevelReflection: levelReflection(this), uMeterGlow: meterGlowUniform(this), uCvwFlags: cvwFlags(this), uGlobalCubeMask: globalCubeMaskUniform })
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>${VERTEX_HEAD}`)
         .replace('#include <project_vertex>', `#include <project_vertex>\n${BAKED_WORLD}`)

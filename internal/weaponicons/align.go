@@ -31,15 +31,14 @@ type atlas struct {
 // atlasOf decodes the tag once and for all: it reads the `bitm` header (the record
 // array, the format), extracts the tag, and collects the pixels of every declared image.
 func atlasOf(ix *tagIndex, id uint32) (*atlas, error) {
-	if a, ok := ix.atlases[id]; ok {
-		if a == nil {
-			return nil, fmt.Errorf("tag %08x not usable", id)
+	a, _, err := ix.atlases.Get(id, func() (*atlas, bool, error) {
+		a := &atlas{}
+		if err := buildAtlas(a, ix, id); err != nil {
+			return nil, false, err
 		}
-		return a, nil
-	}
-	a := &atlas{}
-	ix.atlases[id] = a
-	return a, buildAtlas(a, ix, id)
+		return a, true, nil
+	})
+	return a, err
 }
 
 // buildAtlas fills a for tag id. The format is the one the tag's own bitmap header

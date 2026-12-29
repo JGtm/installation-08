@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
@@ -48,6 +49,15 @@ func fakeDecodeChild(mode string) {
 		log.Info("replay: movement states")
 		var records map[string]int
 		records["chunk_00"]++
+	case "disk-full": // main's last lines on a full disk, the first in the user's language
+		fmt.Fprintln(os.Stderr, "write x: Es steht nicht genug Speicherplatz auf dem Datenträger zur Verfügung.")
+		fmt.Fprintln(os.Stderr, diskFullText)
+		os.Exit(1)
+	case "spin": // a loop that never ends
+		for {
+		}
+	case "wait": // a child still at work when the app ends
+		time.Sleep(time.Minute)
 	case "access-violation": // the OS stops the process: no output at all
 		os.Exit(int(uint32(0xC0000005)))
 	}
@@ -74,6 +84,7 @@ func TestDecodeChildFailuresAreNamed(t *testing.T) {
 		{"oom", "the film decoder ran out of memory (4.05 GB used, the limit is 4.03 GB)", []string{id}},
 		{"panic", "the film decoder crashed: panic: assignment to entry in nil map", []string{id}},
 		{"access-violation", "the film decoder stopped unexpectedly (exit code 0xC0000005)", []string{id}},
+		{"disk-full", diskFullText, []string{id}},
 		// No fake failure: the real child refuses the id, and its own error is the reason.
 		{"", "build-replay requires a valid match id", []string{"not a match id"}},
 	}

@@ -20,7 +20,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
+	"time"
 
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
@@ -161,9 +165,43 @@ const (
 	healthBarStoreW = 640
 )
 
-// HudOutDir is the HUD icon set's folder below the data directory.
-func HudOutDir(dataDir string) string {
+// hudRoot holds the HUD icon sets, a folder for each (HudOutDir), and beside them the files of the one set every
+// build shared until 2026-12-26.
+func hudRoot(dataDir string) string {
 	return filepath.Join(dataDir, "assets", "weapons-icons", "halo_infinite", "hud")
+}
+
+// HudOutDir is the folder this build's HUD icon set is written to, named by the numbers its ready check asks for.
+// Builds that differ in one of them run on the same data folder: with one folder for all, each found the other's
+// set out of date and made its 400 files again at every start (36 s, 5 minutes on a PC Windows had put on its
+// slow cores, 2026-12-26).
+func HudOutDir(dataDir string) string {
+	return filepath.Join(hudRoot(dataDir), fmt.Sprintf("r%d-%d-%.8s", DecoderRevision, ReticleScreensVersion, himap.CuiLayoutSolverRevision))
+}
+
+// HudDir is the folder the HUD icon set is read from: this build's own once it is whole (its stamp is written
+// last), else the newest other set there is, which draws until then.
+func HudDir(dataDir string) string {
+	own := HudOutDir(dataDir)
+	if DecoderStampCurrent(own) {
+		return own
+	}
+	root := hudRoot(dataDir)
+	dirs := []string{root}
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, e := range entries {
+			if dir := filepath.Join(root, e.Name()); e.IsDir() && dir != own {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	newest, at := own, time.Time{}
+	for _, dir := range dirs {
+		if fi, err := os.Stat(filepath.Join(dir, "index.json")); err == nil && fi.ModTime().After(at) {
+			newest, at = dir, fi.ModTime()
+		}
+	}
+	return newest
 }
 
 // HudFileNames returns the sorted stems of the HUD icon files the build writes (one per
@@ -190,6 +228,9 @@ func HudFileNames() []string {
 	return out
 }
 
+// hudSetFiles are the files a whole set has besides its glyphs (HudSetReady).
+var hudSetFiles = []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, hudWiresFile, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, flagBoundaryIndexFile, hudFontRequired}
+
 // HudSetReady says whether the HUD icon set is built: index.json, DamageArc.png,
 // ShieldChase.png, ShieldQuad.png, ScoreMeter.png, ShieldGlow.png, ShieldBurst.png,
 // HealthBar.png, the objective waypoint (objective-navpoint.json, written after its images; its
@@ -199,11 +240,11 @@ func HudFileNames() []string {
 // so it is not ready and gets rebuilt once; so is a set decoded by an older decoder
 // (DecoderStampCurrent) or holding an older reticle-screens.json (reticleScreensCurrent).
 func HudSetReady(dataDir string) bool {
-	dir := HudOutDir(dataDir)
+	dir := HudDir(dataDir)
 	if !DecoderStampCurrent(dir) || !reticleScreensCurrent(dir) || !padNavpointCurrent(dir) || !hudIndexHasCrop(dir) {
 		return false
 	}
-	for _, name := range []string{"index.json", "pad-navpoint.json", "ping-navpoint.json", objectiveNavpointFile, "ObjectiveCarrierGlyph-ball.png", "ObjectiveZoneGlyph-koth.png", "ObjectiveZoneMeter-circle.png", "hud-colors.json", "NavpointFill.png", "PingEnemy-glyph.png", "NavpointGlyph-weapon.png", "DamageArc.png", "ShieldChase.png", "ShieldQuad.png", "ScoreMeter.png", "ShieldGlow.png", "ShieldBurst.png", "HealthBar.png", "ScopeVignette-shock.png", "ReticleKillBurst.png", ReticleScreensName, hudWiresFile, "TeamEmblem8.png", zoneWallIndexFile, strongholdWallIndexFile, flagBoundaryIndexFile, hudFontRequired} {
+	for _, name := range hudSetFiles {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			return false
 		}
@@ -372,25 +413,80 @@ func BuildHud(ctx context.Context, gameRoot, dataDir string) (files, named, byte
 
 	ix := buildIndex("")
 	slog.InfoContext(ctx, "module index built", "archives", ix.nMods, "entries", ix.nEntry)
+	// The parts of the set, the longest first. None reads what another writes, so they run side by side.
+	parts := []func(context.Context, *tagIndex, string) (files, bytes int, err error){
+		buildReticleScreens, buildHudFonts, buildHudGlyphs, buildPadNavpoint,
+		func(_ context.Context, ix *tagIndex, out string) (int, int, error) {
+			return buildPingNavpoints(ix, out)
+		},
+		func(_ context.Context, ix *tagIndex, out string) (int, int, error) {
+			return buildObjectiveNavpoint(ix, out)
+		},
+		func(_ context.Context, ix *tagIndex, out string) (int, int, error) { return buildHudColors(ix, out) },
+		buildDamageArc, buildShieldChase, buildShieldQuad, buildTeamEmblems, buildScoreMeter, buildShieldGlow, buildShieldBurst,
+		buildHealthBar, buildScopeVignettes, buildZoneWall, buildReticleKillBurst, buildHudWires,
+	}
+	var written, total atomic.Int64
+	err = parallel.Run(ctx, parallel.Sequence(len(parts)), parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Elements", len(parts)), func(ctx context.Context, i int) error {
+		n, b, err := parts[i](meshjobs.WithoutProgress(ctx), ix, out)
+		written.Add(int64(n))
+		total.Add(int64(b))
+		return err
+	})
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if err := WriteDecoderStamp(out); err != nil {
+		return 0, 0, 0, err
+	}
+	slog.InfoContext(ctx, "hud icon set built", "files", written.Load(), "named", len(hudSources),
+		"bytes", total.Load(), "out", out)
+	return int(written.Load()), len(hudSources), int(total.Load()), nil
+}
+
+// buildHudGlyphs writes the grenade and equipment glyphs of the HUD atlases (hudSources) and the set's
+// index.json.
+func buildHudGlyphs(ctx context.Context, ix *tagIndex, out string) (written, bytes int, err error) {
+	entries := make([]hudName, 0, len(hudSources))
+	for stem, source := range hudSources {
+		entries = append(entries, hudName{Index: source.index, Atlas: source.atlas, File: stem + ".png", Game: stem})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].File < entries[j].File })
+	bytes, written, decoded, err := writeHudAtlas(ctx, ix, entries, out)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := writeHudIndex(out, entries, decoded); err != nil {
+		return 0, 0, err
+	}
+	if fi, err := os.Stat(filepath.Join(out, "index.json")); err == nil {
+		bytes += int(fi.Size())
+	}
+	return written, bytes, nil
+}
+
+// buildPadNavpoint writes pad-navpoint.json, the marker of a weapon pad with its badge and the names of what lies
+// on one, and the badge's pictures.
+func buildPadNavpoint(ctx context.Context, ix *tagIndex, out string) (written, bytes int, err error) {
 	ref, ok := pickRef(ix.byID[0x259f5148])
 	if !ok {
-		return 0, 0, 0, fmt.Errorf("navpoint tag 259f5148 not found")
+		return 0, 0, fmt.Errorf("navpoint tag 259f5148 not found")
 	}
 	tag, err := ix.extract(ref)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
 	navpoint, err := ReadPadNavpoint(tag)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
 	badge, badgeFiles, badgeBytes, err := buildNavpointBadge(ix, tag, out)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
 	itemNames, err := readPadItemNames(ctx, ix)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
 	navJSON, err := json.Marshal(struct {
 		PadNavpoint
@@ -398,96 +494,12 @@ func BuildHud(ctx context.Context, gameRoot, dataDir string) (files, named, byte
 		ItemNames map[string]string `json:"itemNames"`
 	}{navpoint, badge, itemNames})
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
-
-	var entries []hudName
-	for stem, source := range hudSources {
-		entries = append(entries, hudName{Index: source.index, Atlas: source.atlas, File: stem + ".png", Game: stem})
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].File < entries[j].File })
-
-	total, written, decoded, err := writeHudAtlas(ctx, ix, entries, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	pingFiles, pingBytes, err := buildPingNavpoints(ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += pingFiles
-	total += pingBytes
-	objFiles, objBytes, err := buildObjectiveNavpoint(ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += objFiles
-	total += objBytes
-	colorFiles, colorBytes, err := buildHudColors(ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += 1 + badgeFiles + colorFiles
-	total += len(navJSON) + 1 + badgeBytes + colorBytes
-	if err := writeHudIndex(out, entries, decoded); err != nil {
-		return 0, 0, 0, err
-	}
-	if fi, err := os.Stat(filepath.Join(out, "index.json")); err == nil {
-		total += int(fi.Size())
-	}
-	arcFiles, arcBytes, err := buildDamageArc(ctx, ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += arcFiles
-	total += arcBytes
-	chaseFiles, chaseBytes, err := buildShieldChase(ctx, ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += chaseFiles
-	total += chaseBytes
-	quadFiles, quadBytes, err := buildShieldQuad(ctx, ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += quadFiles
-	total += quadBytes
-	emblemFiles, emblemBytes, err := buildTeamEmblems(ctx, ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += emblemFiles
-	total += emblemBytes
-	meterFiles, meterBytes, err := buildScoreMeter(ctx, ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += meterFiles
-	total += meterBytes
-	for _, build := range []func(context.Context, *tagIndex, string) (int, int, error){buildShieldGlow, buildShieldBurst, buildHealthBar, buildScopeVignettes, buildZoneWall, buildReticleKillBurst, buildReticleScreens, buildHudWires} {
-		n, b, err := build(ctx, ix, out)
-		if err != nil {
-			return 0, 0, 0, err
-		}
-		written += n
-		total += b
-	}
-	fontFiles, fontBytes, err := buildHudFonts(ctx, ix, out)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	written += fontFiles
-	total += fontBytes
 	if err := os.WriteFile(filepath.Join(out, "pad-navpoint.json"), append(navJSON, '\n'), 0o600); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, err
 	}
-	if err := WriteDecoderStamp(out); err != nil {
-		return 0, 0, 0, err
-	}
-	slog.InfoContext(ctx, "hud icon set built", "files", written, "named", len(entries),
-		"bytes", total, "out", out)
-	return written, len(entries), total, nil
+	return 1 + badgeFiles, len(navJSON) + 1 + badgeBytes, nil
 }
 
 // buildDamageArc writes DamageArc.png, the directional damage indicator bitmap, from its

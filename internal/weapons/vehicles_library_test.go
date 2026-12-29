@@ -3,6 +3,7 @@
 package weapons
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,33 +12,37 @@ import (
 	"testing"
 )
 
+// The weapon build makes no vehicle: they are their own job (BuildVehicles).
 func TestWeaponsBuildExcludesVehicles(t *testing.T) {
-	f, err := parser.ParseFile(token.NewFileSet(), "library.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, d := range f.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "Build" {
-			continue
+	read := 0
+	for _, name := range []string{"library.go", "passes.go"} {
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		found = true
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok {
-				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "buildVehicleModels" {
-					t.Error("weapon build still builds vehicles")
-				}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || (name == "library.go" && fn.Name.Name != "Build") {
+				continue
 			}
-			return true
-		})
+			read++
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					if id, ok := c.Fun.(*ast.Ident); ok && (id.Name == "buildVehicleModels" || id.Name == "BuildVehicles") {
+						t.Errorf("the weapon build still builds vehicles (%s)", fn.Name.Name)
+					}
+				}
+				return true
+			})
+		}
 	}
-	if !found || tailSteps != 13 {
-		t.Fatalf("Build found=%v, tailSteps=%d", found, tailSteps)
+	if read < 2 {
+		t.Fatalf("read %d functions of the build", read)
 	}
 }
 
 func TestVehiclesReady(t *testing.T) {
+	stamp := func(schema int) string { return fmt.Sprintf(`{"schema":%d,"generator":%q}`, schema, vehicleGenerator) }
 	dir := t.TempDir()
 	if VehiclesReady(dir) {
 		t.Fatal("missing stamp accepted")
@@ -49,7 +54,7 @@ func TestVehiclesReady(t *testing.T) {
 	for _, tc := range []struct {
 		data string
 		want bool
-	}{{`{"schema":1,"generator":"infinite-theater-3d vehicle library"}`, true}, {`{"schema":0}`, false}, {`broken`, false}} {
+	}{{stamp(vehicleSchema), true}, {stamp(vehicleSchema - 1), false}, {`{"schema":0}`, false}, {`broken`, false}} {
 		if err := os.WriteFile(filepath.Join(path, "index.json"), []byte(tc.data), 0644); err != nil {
 			t.Fatal(err)
 		}

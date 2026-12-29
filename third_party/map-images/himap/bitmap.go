@@ -111,11 +111,18 @@ func LitBitmap(idx *ModuleIndex, id uint32, cote int) (Texture, error) {
 	if err != nil {
 		return Texture{}, err
 	}
+	return litPremier(m, f, brut, e, cote)
+}
+
+// litPremier decode le premier bitmap du tag deja extrait `brut`, d'en-tete `e`.
+// LOCAL-CHANGE (infinite-theater-3d): split out of LitBitmap for LitFeuille (bitmap_couches.go).
+func litPremier(m *himodule.Module, f himodule.File, brut []byte, e enteteBitmap, cote int) (Texture, error) {
 	fm, ok := bitmapdecode.Lookup(e.format)
 	if !ok {
 		return Texture{}, fmt.Errorf("%w : %d", ErrFormatBitmap, e.format)
 	}
 	var t Texture
+	var err error
 	if f.ActualResourceSize > 0 {
 		t, err = decodeNiveau(f.Donnees(brut), e.larg, e.haut, fm, bitmapdecode.Tight, cote)
 	} else {
@@ -197,9 +204,12 @@ func decodeNiveau(octets []byte, l, h int, f bitmapdecode.Format, disp bitmapdec
 	return Texture{Image: img, Monocanal: f.Mono()}, nil
 }
 
-// demiImage moyenne les pixels par carres de 2 x 2.
+// demiImage moyenne les pixels par carres de 2 x 2 ; d'une image large ou haute d'un seul pixel, par
+// paires (LOCAL-CHANGE (infinite-theater-3d): it had no pixel left, the levels under 2 x 1 of an
+// oblong bitmap need one).
 func demiImage(src *image.NRGBA) *image.NRGBA {
-	l, h := src.Rect.Dx()/2, src.Rect.Dy()/2
+	l, h := max(src.Rect.Dx()/2, 1), max(src.Rect.Dy()/2, 1)
+	pasX, pasY := min(src.Rect.Dx()-1, 1), min(src.Rect.Dy()-1, 1)
 	dst := image.NewNRGBA(image.Rect(0, 0, l, h))
 	for y := 0; y < h; y++ {
 		for x := 0; x < l; x++ {
@@ -207,7 +217,7 @@ func demiImage(src *image.NRGBA) *image.NRGBA {
 				s := 0
 				for dy := 0; dy < 2; dy++ {
 					for dx := 0; dx < 2; dx++ {
-						s += int(src.Pix[(2*y+dy)*src.Stride+(2*x+dx)*4+c])
+						s += int(src.Pix[(2*y+dy*pasY)*src.Stride+(2*x+dx*pasX)*4+c])
 					}
 				}
 				dst.Pix[y*dst.Stride+x*4+c] = uint8(s / 4)

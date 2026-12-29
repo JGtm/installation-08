@@ -24,14 +24,17 @@ import type { LoadGate } from './loadGate3d'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
+import { API_BASE_URL } from '@/lib/api/client'
 import { isNotFound } from '@/lib/replay/queries'
 
-import { rawMaps } from './armorLibrary3d'
+import { disposeScene, rawMaps } from './armorLibrary3d'
 import { clipsOf, registerSpartanClips, type GltfAnimationJson, type WeaponClips } from './clips3d'
 import { measureSyncPhases } from './clipSample3d'
 import { EquipmentKeys } from './equipmentKeys3d'
 import { PadOffsets, type PadOffset } from './padOffsets3d'
 import { HeldEquipmentTables, type HeldTables } from './heldEquipment3d'
+import { IndexField } from './indexField3d'
+import { parseHandIk, type HandIk, type HandIkTable } from './leftHandIk3d'
 import { drawRecorder } from './drawRecorder3d'
 import { darkMetalFallback } from './fallbackMetal3d'
 import { drawHolograms, type HologramTextureLoader } from './energyField3d'
@@ -42,7 +45,7 @@ import { graftHeroLights } from './heroLightShader3d'
 import { releasePickupOutline } from './itemOutline3d'
 import { copyPerProbe, giveFiniteNormal, shadesFaceted } from './lighting'
 import type { BakedLight } from './bakedLightShader'
-import { assignPlayerProbes, type CarriedReflection } from './playerProbe3d'
+import { assignPlayerProbes, markProbeRecipient, type CarriedReflection } from './playerProbe3d'
 import { fetchMesh } from './meshFetch'
 import { ReticleRanges, type SightPart } from './reticleRanges3d'
 import { surfaceModelBytes } from './sessionResourceBytes3d'
@@ -61,6 +64,43 @@ export function weaponModelKey(id: string): string | null {
   // A bare hex string carries only the family.
   if (!/^0[xX]/.test(id) && m[2]) return null
   return m[1].toLowerCase()
+}
+
+/** The separator of a weapon model's library key, the server's `weapons.WeaponModelPair.Key`. */
+const WEAPON_MODEL_SEP = '@model-'
+
+/**
+ * weaponModelVariantKey — the library key of weapon `key` drawn as weapon model `weaponModel`
+ * (a player's cosmetic "Weapon Model", StringID hex): `<key>@model-<hex>`, served as
+ * `GET /api/weapons/<key>@model-<hex>.glb`. A weapon model id means something only in its own
+ * weapon's list, so the key is always the pair.
+ */
+export function weaponModelVariantKey(key: string, weaponModel: string): string {
+  return `${key}${WEAPON_MODEL_SEP}${weaponModel}`
+}
+
+/**
+ * One player's carried weapon as the load made its held copy (`ReplayScene3d.prepareCarriedCopies`),
+ * read as `window.__it3dHeldWeapons`: the weapon key, the weapon model his film names for it (null:
+ * the default), and the library key the copy was made from (null: no model loaded, the bar).
+ */
+export interface HeldWeaponRecord {
+  xuid: string
+  weapon: string
+  weaponModel: string | null
+  drawn: string | null
+}
+
+/** publishHeldWeapons sets `window.__it3dHeldWeapons` (plain records, no scene references). */
+export function publishHeldWeapons(records: readonly HeldWeaponRecord[]): void {
+  if (typeof window === 'undefined') return
+  ;(window as { __it3dHeldWeapons?: readonly HeldWeaponRecord[] }).__it3dHeldWeapons = Object.freeze(records.map((r) => Object.freeze({ ...r })))
+}
+
+/** baseKey: the weapon key of a library key (a weapon model's key loses its `@model-` part). */
+function baseKey(key: string): string {
+  const i = key.indexOf(WEAPON_MODEL_SEP)
+  return i < 0 ? key : key.slice(0, i)
 }
 
 function noProgress(): void {}
@@ -94,6 +134,8 @@ export class WeaponModels {
   private readonly pads: PadOffsets
   /** Where held equipment hangs on the Spartan (`body_markers`, `held_equipment`), from the library's index. */
   private readonly held: HeldEquipmentTables
+  /** Each weapon's left-hand IK (`hand_ik`: its `left_hand_spartan` marker and modes), from the library's index. */
+  private readonly handIk: IndexField<HandIkTable>
   /** The renderer's KTX2 loader (ktx2Textures3d); null = load PNG only (older cache). */
   private readonly ktx2: KTX2Loader | null
   /** Called after a weapon/Spartan/grenade GLB finishes loading: `loadedBytes()` just grew, so
@@ -124,6 +166,7 @@ export class WeaponModels {
     this.equipment = equipment
     this.pads = new PadOffsets(base)
     this.held = new HeldEquipmentTables(base)
+    this.handIk = new IndexField(base, parseHandIk)
     this.ktx2 = ktx2
     this.onGrowth = onGrowth
   }
@@ -156,10 +199,21 @@ export class WeaponModels {
     return this.held.get()
   }
 
+  /** heldTablesRead: `heldTables` once the index is read (null when absent). */
+  heldTablesRead(): Promise<HeldTables | null> {
+    return this.held.read()
+  }
+
   /** padOffset: how a pad holds the model of weapon or equipment family id, null when not known (yet). */
   padOffset(id: string): PadOffset | null {
     const key = this.modelKey(id)
     return key ? this.pads.of(key) : null
+  }
+
+  /** leftHandIk: the left-hand IK of weapon `id` (`leftHandIk3d`), null when it has none or the index is not read (yet). */
+  leftHandIk(id: string): HandIk | null {
+    const key = weaponModelKey(id)
+    return key ? this.handIk.get()?.get(key) ?? null : null
   }
 
   /** groundScale: the ground scale of weapon or equipment family `id`'s item (its size in the world and on a pad), null when not known (yet). */
@@ -182,6 +236,22 @@ export class WeaponModels {
     const key = weaponModelKey(id)
     const model = key ? this.byKey(key) : null
     return key && model ? this.banners.dress(model, key, team, ink) : null
+  }
+
+  updateFlags(seconds: number): void {
+    this.banners.update(seconds)
+  }
+
+  /**
+   * flagModelLoaded: at load, `flagModel(id, team, ...)` once the model is loaded and the banner
+   * is linked (`FlagBanners.prepare`): the source later `flagModel` calls hand out; null without a
+   * model.
+   */
+  async flagModelLoaded(id: string, team: number | null): Promise<THREE.Object3D | null> {
+    const key = weaponModelKey(id)
+    if (!key || !(await this.modelLoaded(id))) return null
+    const model = this.byKey(key)
+    return model ? this.banners.prepare(model, key, team) : null
   }
 
   /** spartan returns the skinned Spartan (to clone with `SkeletonUtils`, see `spartan3d`), null until it is there. */
@@ -256,6 +326,20 @@ export class WeaponModels {
     return out
   }
 
+  /**
+   * weaponModel: weapon `key` drawn as weapon model `weaponModel` (the player's film's choice),
+   * null while loading or when the server has none for that pair (404 `weapon_model_not_found`,
+   * logged once and never asked again): the caller then draws the default model.
+   */
+  weaponModel(key: string, weaponModel: string): THREE.Object3D | null {
+    return /^[0-9a-f]{8}$/.test(key) && /^[0-9a-f]{8}$/.test(weaponModel) ? this.byKey(weaponModelVariantKey(key, weaponModel)) : null
+  }
+
+  /** weaponModelLoaded: `grenadeLoaded` for `weaponModel(key, weaponModel)`. */
+  async weaponModelLoaded(key: string, weaponModel: string): Promise<THREE.Object3D | null> {
+    return /^[0-9a-f]{8}$/.test(key) && /^[0-9a-f]{8}$/.test(weaponModel) ? this.keyLoaded(weaponModelVariantKey(key, weaponModel)) : null
+  }
+
   /** keyLoaded: the model of library key `key` once its load settles (requested if it was not); null when absent. */
   private async keyLoaded(key: string): Promise<THREE.Object3D | null> {
     const model = this.byKey(key)
@@ -280,9 +364,11 @@ export class WeaponModels {
     this.banners.dispose()
     this.equipment.dispose()
     this.pads.dispose()
+    this.handIk.dispose()
     this.held.dispose()
     for (const t of this.shieldTextures) t.dispose()
     this.shieldTextures = []
+<<<<<<< HEAD
     for (const root of this.owned) {
       root.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return
@@ -292,6 +378,21 @@ export class WeaponModels {
         m.dispose()
       })
     }
+||||||| 0a04345d
+    for (const root of this.owned) {
+      root.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return
+        o.geometry.dispose()
+        const m = o.material as THREE.MeshStandardMaterial
+        for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
+        m.dispose()
+      })
+    }
+=======
+    // The painted materials' raw masks (`userData.armorMaps`) go too: left out, every eviction of
+    // this library from the session cache kept them on the GPU and the next load made them again.
+    for (const root of this.owned) disposeScene(root)
+>>>>>>> 4a2f260e
     this.entries.clear()
   }
 
@@ -302,7 +403,8 @@ export class WeaponModels {
     const loading = (async () => {
       try {
         const buffer = await fetchMesh(`${this.base}/${key}.glb`, noProgress, this.abort.signal)
-        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, '')
+        // Its painted surfaces' images are files beside it (`texture-<digest>.ktx2`).
+        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${API_BASE_URL}${this.base}/`)
         const extras = gltf.parser.json.asset?.extras as {
           vehicleSeats?: Record<string, [number, number, number]>
           vehicleMuzzles?: Record<string, [number, number, number][]>
@@ -326,12 +428,19 @@ export class WeaponModels {
         if (gltf.animations.length > 0) registerClips(gltf)
         // What the weapon's sight puts on it (the Bandit Evo's Holopoint), a child of the source at
         // its marker, so every copy carries it and the warm-up compiles it with the weapon.
-        for (const { object, part } of await this.sightParts(key)) gltf.scene.add(placedPart(object.clone(), part))
+        for (const { object, part } of await this.sightParts(baseKey(key))) gltf.scene.add(placedPart(object.clone(), part))
         this.owned.push(gltf.scene)
         this.entries.set(key, { model: gltf.scene })
         this.onGrowth?.()
       } catch (err) {
         if (this.abort.signal.aborted) return
+        if (baseKey(key) !== key) {
+          // A weapon model the server does not have (or could not build) is not asked again: the
+          // player's weapon draws its default model.
+          console.warn('3D replay: weapon model unavailable, default model drawn', key, isNotFound(err) ? 'weapon_model_not_found' : err)
+          this.entries.set(key, { absentUntil: Number.POSITIVE_INFINITY })
+          return
+        }
         if (!isNotFound(err)) console.warn('3D replay: weapon model failed to load', key, err)
         this.entries.set(key, { absentUntil: performance.now() + RETRY_MS })
       }
@@ -357,8 +466,12 @@ export function placedPart(object: THREE.Object3D, part: SightPart): THREE.Objec
  * from the animations and the GLB's JSON (`clips3d`), sync phases measured on a copy of the bones.
  */
 function registerClips(gltf: GLTF): void {
-  const json = gltf.parser.json as { animations?: GltfAnimationJson[]; asset?: { extras?: { weaponClips?: WeaponClips } } }
-  const clips = clipsOf(gltf.animations, json.animations ?? [], json.asset?.extras?.weaponClips)
+  const json = gltf.parser.json as {
+    animations?: GltfAnimationJson[]
+    asset?: { extras?: { weaponClips?: WeaponClips; equipmentActivation?: Record<string, string> } }
+  }
+  const extras = json.asset?.extras
+  const clips = clipsOf(gltf.animations, json.animations ?? [], extras?.weaponClips, extras?.equipmentActivation)
   measureSyncPhases(gltf.scene, clips)
   registerSpartanClips(gltf.scene, clips)
 }
@@ -527,6 +640,7 @@ export class WeaponModelPool {
     const baked = this.light?.baked() ?? null
     if (baked) {
       const materials = lightCopyMaterials(copy, baked)
+      if (this.light?.reflectionAt) for (const m of materials.values()) markProbeRecipient(m, 'world')
       const entry: LitCopy = { materials, linked: true }
       this.lit.set(copy, entry)
       if (!atLoad && materials.size > 0) {

@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { expect, it, vi } from 'vitest'
 
-import { clearLateCompiler, compileByClipping, compileReady, linkThenShow, setLateCompiler } from './compileReady3d'
+import { clearLateCompiler, compileByClipping, compileReady, linkThenShow, neverDrawn, setLateCompiler, waitWhileLinking } from './compileReady3d'
 
 type Program = { isReady: () => boolean | null; getUniforms?: () => unknown; name?: string; cacheKey?: string }
 
@@ -52,6 +52,36 @@ it('at the end, does the first use of every linked program the renderer holds, n
   expect(used).toEqual(['waited', 'other state'])
 })
 
+it('asks once a look about a program, however many waits and materials are on it', async () => {
+  let ready = false
+  let asks = 0
+  const shared = { isReady: () => { asks++; return ready } }
+  const wait = () => compileReady(fakeRenderer(new Map([[new THREE.MeshBasicMaterial(), shared], [new THREE.MeshBasicMaterial(), shared]])), new THREE.Scene(), new THREE.PerspectiveCamera())
+  const both = Promise.all([wait(), wait()])
+  expect(asks).toBe(1)
+  ready = true
+  await both
+  expect(asks).toBe(2)
+})
+
+it('asks in turn, and rests ten times as long as the answers took (a round trip to the graphics process each)', async () => {
+  const asks = Array.from({ length: 10 }, () => 0)
+  const start = performance.now()
+  const programs = asks.map((_, i) => ({
+    isReady: () => {
+      asks[i]++
+      for (const t = performance.now(); performance.now() - t < 1;) { /* the round trip */ }
+      return performance.now() - start > 200
+    },
+  }))
+  const total = () => asks.reduce((a, b) => a + b, 0)
+  const wait = compileReady(fakeRenderer(new Map(programs.map((p) => [new THREE.MeshBasicMaterial(), p]))), new THREE.Scene(), new THREE.PerspectiveCamera())
+  expect(total()).toBeLessThanOrEqual(3)
+  await wait
+  expect(Math.min(...asks)).toBeGreaterThanOrEqual(1)
+  expect(total()).toBeLessThan(50) // asked every 10 ms, all of them, it was 200
+})
+
 it('settles when a pending material is disposed mid-compile (three left the promise hanging)', async () => {
   const a = new THREE.MeshBasicMaterial()
   const programs = new Map<THREE.Material, Program | undefined>([[a, { isReady: () => false }]])
@@ -71,6 +101,24 @@ it('counts a deleted program (isReady null) as done, and gives up after maxMs', 
   // The programs that outlasted the wait are named, for the load's report.
   const timeouts = (globalThis as { __it3dCompileTimeouts?: { total: number; pending: { material: string; program: string }[] }[] }).__it3dCompileTimeouts
   expect(timeouts?.at(-1)).toMatchObject({ total: 1, pending: [{ material: 'MeshStandardMaterial:mat_slow', program: 'MeshStandardMaterial layers-arrays-v16-9' }] })
+  expect(warn).toHaveBeenCalledTimes(1)
+  warn.mockRestore()
+})
+
+it('keeps waiting past maxMs while programs finish, here or in another wait, and gives up once none does', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const start = performance.now(), after = (ms: number) => ({ isReady: () => performance.now() - start > ms })
+  const wait = (...programs: Program[]) => compileReady(fakeRenderer(new Map(programs.map((p) => [new THREE.MeshBasicMaterial(), p]))), new THREE.Scene(), new THREE.PerspectiveCamera(), null, 80)
+  const ended: Record<string, number> = {}
+  const other = wait(after(50), after(100), after(150), after(200))
+  const last = wait(after(240)).then(() => { ended.last = performance.now() - start })
+  const never = wait({ isReady: () => false }).then(() => { ended.never = performance.now() - start })
+  const outer = waitWhileLinking(new Promise(() => {}), 80).then(() => { ended.outer = performance.now() - start })
+  await Promise.all([other, last, never, outer])
+  expect(ended.last).toBeGreaterThan(200)
+  expect(ended.never).toBeGreaterThan(300)
+  expect(ended.outer).toBeGreaterThan(300)
+  // Only the wait with a program that never links gave up.
   expect(warn).toHaveBeenCalledTimes(1)
   warn.mockRestore()
 })
@@ -105,6 +153,33 @@ it('compileByClipping compiles each clip-plane group primed to its own plane cou
   expect(passes).toEqual([{ primed: 1, materials: [cut] }, { primed: 0, materials: [free] }])
   expect([...pending]).toEqual([cut, free])
   expect([map.material, player.material]).toEqual([cut, free])
+})
+
+it('builds no program for a mesh hidden for good, and leaves it its material', () => {
+  const old = window.__it3dPerfToggles
+  const root = new THREE.Scene()
+  const [drawn, later, never] = [0, 1, 2].map(() => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()))
+  later.visible = never.visible = false
+  neverDrawn.add(never)
+  root.add(drawn, later, never)
+  const materials = [drawn, later, never].map((m) => m.material)
+  const renderer = {
+    localClippingEnabled: false,
+    compile: (s: THREE.Object3D) => {
+      const out = new Set<THREE.Material>()
+      s.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | null; if (m) out.add(m) })
+      return out
+    },
+  } as unknown as THREE.WebGLRenderer
+  const compiled = () => [...compileByClipping(renderer, root, new THREE.PerspectiveCamera(), null)]
+  try {
+    window.__it3dPerfToggles = {}
+    expect(compiled()).toEqual(materials)
+    window.__it3dPerfToggles = { compileDrawnOnly: true }
+    // One only hidden now is still compiled: it may be shown later.
+    expect(compiled()).toEqual(materials.slice(0, 2))
+    expect([drawn, later, never].map((m) => m.material)).toEqual(materials)
+  } finally { window.__it3dPerfToggles = old }
 })
 
 it('linkThenShow hides a late object until its programs link, and draws at once with no scene', async () => {

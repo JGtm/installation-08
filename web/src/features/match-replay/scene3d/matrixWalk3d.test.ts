@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { drawStamp, skinning, updateVisibleMatrices, withMatricesOnce } from './matrixWalk3d'
+import { drawStamp, skinning, skinPlain, updateVisibleMatrices, withMatricesOnce } from './matrixWalk3d'
 import { refreshSpartanMatrices, type SpartanRig } from './pose3d'
 
 /**
@@ -104,6 +104,21 @@ describe('refreshed rigs (placeAvatars, then the walk)', () => {
     frame(() => { t.group.visible = false }, true)
     frame(() => { t.group.visible = true; t.hips.position.y = 1.1 }, true)
     expect(skipped).toBe(4)
+  })
+
+  it('the refresh brings up to date the bones alone: what hangs from them waits for the walk', () => {
+    const t = avatar()
+    const at = t.part.matrixWorld.clone()
+    t.group.position.set(5, 0, 0)
+    t.spine.rotation.x = 0.4
+    t.group.updateWorldMatrix(true, false)
+    refreshSpartanMatrices(t.rig)
+    const want = t.spine.matrixWorld.clone().multiply(new THREE.Matrix4().compose(t.grip.position, t.grip.quaternion, t.grip.scale))
+    expect(t.grip.matrixWorld.elements.every((v, i) => Math.abs(v - want.elements[i]) < 1e-12)).toBe(true)
+    expect(t.part.matrixWorld.equals(at)).toBe(true)
+    updateVisibleMatrices(t.scene, false)
+    expect(t.part.matrixWorld.equals(at)).toBe(false)
+    expectRecomposed(t.scene)
   })
 })
 
@@ -250,5 +265,51 @@ describe('withMatricesOnce', () => {
     withMatricesOnce(scene, () => skeleton.update())
     expect(ty()).toBe(5)
     expect(skinning.lastUpdates).toBe(1)
+  })
+})
+
+describe('skinPlain', () => {
+  const three = (THREE.Skeleton.prototype as unknown as Record<symbol, (this: THREE.Skeleton) => void>)[Symbol.for('it3dSkeletonUpdate')]
+  const made = (scaled = false) => {
+    const bones: THREE.Bone[] = []
+    for (let i = 0; i < 40; i++) {
+      const b = new THREE.Bone()
+      b.position.set(Math.sin(i), i / 9, Math.cos(i * 3))
+      b.rotation.set(i, i / 3, -i / 7)
+      if (scaled) b.scale.setScalar(1 + (i % 3) / 10)
+      if (i > 0) bones[i >> 1].add(b)
+      bones.push(b)
+    }
+    bones[0].updateMatrixWorld(true)
+    // Served inverses are 32-bit numbers with an exact last row.
+    const inverses = bones.map((b) => { const m = b.matrixWorld.clone().invert(); m.elements.forEach((x, i) => { m.elements[i] = i % 4 === 3 ? (i === 15 ? 1 : 0) : Math.fround(x) }); return m })
+    return new THREE.Skeleton(bones, inverses)
+  }
+  it('writes the numbers three writes, to the bit', () => {
+    for (const scaled of [false, true]) {
+      const s = made(scaled)
+      for (let f = 0; f < 5; f++) {
+        s.bones.forEach((b, i) => { b.rotation.x += 0.1 * i; b.position.y += 0.01 })
+        s.bones[0].updateMatrixWorld(true)
+        expect(skinPlain(s)).toBe(true)
+        const ours = Array.from(s.boneMatrices, (x) => x + 0)
+        three.call(s)
+        expect(ours).toEqual(Array.from(s.boneMatrices, (x) => x + 0))
+      }
+    }
+  })
+  it('leaves a skeleton whose inverses are not plain placements to three', () => {
+    const s = made()
+    s.boneInverses[7].elements[15] = 0.5
+    expect(skinPlain(s)).toBe(false)
+  })
+  it('follows a skeleton given other inverses', () => {
+    const s = made()
+    skinPlain(s)
+    s.boneInverses = s.boneInverses.map((m) => { const c = m.clone(); c.elements[12] += 1; return c })
+    skinPlain(s)
+    const ours = Array.from(s.boneMatrices, (x) => x + 0)
+    three.call(s)
+    expect(ours).toEqual(Array.from(s.boneMatrices, (x) => x + 0))
   })
 })

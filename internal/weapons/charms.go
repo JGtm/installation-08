@@ -17,8 +17,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -117,11 +119,81 @@ func StoredCharmPaths(dataDir string) []string {
 	return out
 }
 
-// readCharms writes the GLB of every charm the stored matches need and reads every weapon's
-// "charm" marker frame. Never nil; a charm or a weapon that does not read is logged and left out.
-func readCharms(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir, dataDir string, weapKeys []string, res *Result) *CharmIndex {
-	out := &CharmIndex{Models: map[string]string{}, Markers: map[string]CharmFrame{}, Collision: map[string]CharmCollision{}}
-	for _, key := range weapKeys {
+// charmPasses read every weapon's "charm" marker frame and write the GLB of every charm the stored
+// matches need, a pass an object. A charm or a weapon that does not read is logged and left out.
+func (b *libraryBuild) charmPasses(ctx context.Context) []pass {
+	b.idx.Charms = &CharmIndex{Models: map[string]string{}, Markers: map[string]CharmFrame{}, Collision: map[string]CharmCollision{}}
+	passes := []pass{{"charm markers", func(context.Context, *Result) error {
+		readCharmMarkers(b.a, b.idx.WeapKeys, b.idx.Charms.Markers)
+		return nil
+	}}}
+	stored := storedCharms(b.dataDir)
+	if len(stored) == 0 {
+		return passes
+	}
+	ix, done, err := openIndex(ctx, b.paths...)
+	if err != nil {
+		slog.WarnContext(ctx, "charms: no tag index", "err", err)
+		return passes
+	}
+	defer done()
+	charms := map[uint32][]storedCharm{} // by object
+	for _, ocad := range stored {
+		raw, err := ix.Extract(ocad)
+		if err != nil {
+			slog.WarnContext(ctx, "charm not in the modules", "ocad", fmt.Sprintf("%08x", ocad), "err", err)
+			continue
+		}
+		obj, err := weaponicons.ReadCharmObject(raw)
+		if err != nil {
+			slog.WarnContext(ctx, "charm unreadable", "ocad", fmt.Sprintf("%08x", ocad), "err", err)
+			continue
+		}
+		charms[obj.Bloc] = append(charms[obj.Bloc], storedCharm{ocad, obj})
+	}
+	slog.InfoContext(ctx, "charms read", "stored", len(stored), "objects", len(charms))
+	for _, bloc := range slices.Sorted(maps.Keys(charms)) {
+		passes = append(passes, pass{fmt.Sprintf("charm %08x", bloc), func(ctx context.Context, res *Result) error {
+			b.writeCharm(ctx, bloc, charms[bloc], res)
+			return nil
+		}})
+	}
+	return passes
+}
+
+// storedCharm is a charm the stored matches' players equip: its `ocad` id and the object it names.
+type storedCharm struct {
+	ocad uint32
+	obj  weaponicons.CharmObject
+}
+
+// writeCharm writes the GLB of the object `bloc` that charms name, once, with its collision.
+func (b *libraryBuild) writeCharm(ctx context.Context, bloc uint32, charms []storedCharm, res *Result) {
+	key, written := AttachmentKey(bloc), false
+	for _, c := range charms {
+		if !written {
+			n, err := buildCharmModel(ctx, b.a, b.gm, c.obj, b.dir)
+			if err != nil {
+				slog.WarnContext(ctx, "charm model not written", "ocad", fmt.Sprintf("%08x", c.ocad), "bloc", fmt.Sprintf("%08x", bloc), "err", err)
+				continue
+			}
+			written = true
+			res.wrote(n)
+			if cc, ok := charmCollision(ctx, b.gm, bloc); ok {
+				b.mu.Lock()
+				b.idx.Charms.Collision[key] = cc
+				b.mu.Unlock()
+			}
+		}
+		b.mu.Lock()
+		b.idx.Charms.Models[fmt.Sprintf("%08x", c.ocad)] = key
+		b.mu.Unlock()
+	}
+}
+
+// readCharmMarkers reads the "charm" marker frame of each weapon key into markers.
+func readCharmMarkers(a *himap.Arsenal, keys []string, markers map[string]CharmFrame) {
+	for _, key := range keys {
 		id, err := parseKey(key)
 		if err != nil {
 			continue
@@ -135,60 +207,8 @@ func readCharms(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir, da
 			continue
 		}
 		p, q := markerFrame(ms[0].Model)
-		out.Markers[key] = CharmFrame{P: p, Q: q}
+		markers[key] = CharmFrame{P: p, Q: q}
 	}
-	charms := storedCharms(dataDir)
-	if len(charms) == 0 {
-		return out
-	}
-	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
-	if err != nil {
-		slog.WarnContext(ctx, "charms: no search path", "err", err)
-		return out
-	}
-	ix, err := himap.NewModuleIndex(paths...)
-	if err != nil {
-		slog.WarnContext(ctx, "charms: no tag index", "err", err)
-		return out
-	}
-	defer func() { _ = ix.Close() }()
-	gm, err := library.OpenModules(paths...)
-	if err != nil {
-		slog.WarnContext(ctx, "charms: library readers unavailable", "err", err)
-		return out
-	}
-	defer func() { _ = gm.Close() }()
-	built := map[uint32]bool{}
-	for _, ocad := range charms {
-		raw, err := ix.Extract(ocad)
-		if err != nil {
-			slog.WarnContext(ctx, "charm not in the modules", "ocad", fmt.Sprintf("%08x", ocad), "err", err)
-			continue
-		}
-		obj, err := weaponicons.ReadCharmObject(raw)
-		if err != nil {
-			slog.WarnContext(ctx, "charm unreadable", "ocad", fmt.Sprintf("%08x", ocad), "err", err)
-			continue
-		}
-		if !built[obj.Bloc] {
-			n, err := buildCharmModel(ctx, a, gm, obj, dir)
-			if err != nil {
-				slog.WarnContext(ctx, "charm model not written", "ocad", fmt.Sprintf("%08x", ocad), "bloc", fmt.Sprintf("%08x", obj.Bloc), "err", err)
-				continue
-			}
-			built[obj.Bloc] = true
-			if cc, ok := charmCollision(ctx, gm, obj.Bloc); ok {
-				out.Collision[AttachmentKey(obj.Bloc)] = cc
-			}
-			if res != nil {
-				res.Built++
-				res.Bytes += n
-			}
-		}
-		out.Models[fmt.Sprintf("%08x", ocad)] = AttachmentKey(obj.Bloc)
-	}
-	slog.InfoContext(ctx, "charms read", "stored", len(charms), "models", len(out.Models), "weapons_with_marker", len(out.Markers))
-	return out
 }
 
 // buildCharmModel writes one charm object's GLB from its model chain (bloc -> hlmt -> mode, in

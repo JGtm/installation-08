@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
@@ -61,14 +62,23 @@ func formatGLB(t *testing.T, buildFormat int, basisu bool, extra ...map[string]a
 	return buf
 }
 
+// glbWrites counts the files writeGLBAt wrote.
+var glbWrites int
+
 // writeGLBAt writes a minimal GLB with the given buildFormat (0: absent) and KTX2 marker
-// at path.
+// at path, each with a write time of its own: a GLB's extras are kept by its size and time
+// (texcompress.AssetExtras), and two written in a row can share both.
 func writeGLBAt(t *testing.T, path string, buildFormat int, basisu bool) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, formatGLB(t, buildFormat, basisu), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	glbWrites++
+	at := time.Now().Add(time.Duration(glbWrites) * time.Microsecond)
+	if err := os.Chtimes(path, at, at); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -181,11 +191,10 @@ func TestJobModuleFormatVariant(t *testing.T) {
 // library's fields (empty tables are current).
 func libraryIndex(t *testing.T, dir, module, schema string, fields bool) string {
 	t.Helper()
-	folder, ok := coatingLibraryFolder(module)
+	dir, ok := coatingLibraryBuildDir(dir, module)
 	if !ok {
 		t.Fatalf("%s is not a coating library", module)
 	}
-	dir = filepath.Join(dir, folder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -239,59 +248,25 @@ func TestJobModuleFormatLibraries(t *testing.T) {
 		if !jobModuleOutdated(root, c.module) {
 			t.Errorf("%s: no schema not outdated", c.module)
 		}
+		libraryIndex(t, root.Dir(), c.module, itoa(c.cur+1), true)
+		if jobModuleReady(root, c.module) {
+			t.Errorf("%s: a newer build's schema ready", c.module)
+		}
 	}
 }
 
-// TestJobModuleReadyWeaponsFull — the full weapon library's readiness is the weapons index
-// being current and complete: a partial index (the ranked-only setup build) is not ready, a
-// complete index is, and an index without the "partial" field (every pre-change library)
-// counts as complete. A partial index never downgrades the setup build itself (JobWeapons).
-func TestJobModuleReadyWeaponsFull(t *testing.T) {
-	root := libraryRoot(t)
-	if jobModuleReady(root, meshjobs.JobWeaponsFull) {
-		t.Fatal("no index: full weapon library ready")
-	}
-	libraryIndex(t, root.Dir(), meshjobs.JobWeapons, itoa(weapons.SchemaCurrent), true)
-	if !jobModuleReady(root, meshjobs.JobWeaponsFull) {
-		t.Fatal("complete index (no partial field): full weapon library not ready")
-	}
-	p := filepath.Join(root.Dir(), "weapons", "index.json")
-	body := `{"ekur_stamp":"","schema":` + itoa(weapons.SchemaCurrent) + `,"reticle_ranges":{},"banners":{},"idle_effects":{},"equipment":{},"equipment_rule":2,"partial":true}`
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if jobModuleReady(root, meshjobs.JobWeaponsFull) {
-		t.Fatal("partial index: full weapon library ready")
-	}
-	if !jobModuleReady(root, meshjobs.JobWeapons) {
-		t.Fatal("partial index: setup weapons build not ready")
-	}
-}
-
-// TestJobModuleReadyFirstPersonFull — the full first-person library's readiness is the
-// first-person index being current and complete: a partial index (the ranked-only setup
-// build) is not ready, a complete index is, and an index without the "partial" field
-// (every pre-change library) counts as complete. A partial index never downgrades the setup
-// build itself (JobFirstPerson).
-func TestJobModuleReadyFirstPersonFull(t *testing.T) {
-	root := libraryRoot(t)
-	if jobModuleReady(root, meshjobs.JobFirstPersonFull) {
-		t.Fatal("no index: full first-person library ready")
-	}
-	libraryIndex(t, root.Dir(), meshjobs.JobFirstPerson, itoa(firstperson.SchemaFirstPerson), true)
-	if !jobModuleReady(root, meshjobs.JobFirstPersonFull) {
-		t.Fatal("complete index (no partial field): full first-person library not ready")
-	}
-	p := filepath.Join(root.Dir(), "first-person", "index.json")
-	body := `{"ekur_stamp":"","schema":` + itoa(firstperson.SchemaFirstPerson) + `,"partial":true}`
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if jobModuleReady(root, meshjobs.JobFirstPersonFull) {
-		t.Fatal("partial index: full first-person library ready")
-	}
-	if !jobModuleReady(root, meshjobs.JobFirstPerson) {
-		t.Fatal("partial index: setup arms build not ready")
+// TestJobModuleFormatPartialLibrary — a library that holds the ranked weapons only (an older build left the
+// rest to a build behind the open app, which never ended) is not ready: setup completes it.
+func TestJobModuleFormatPartialLibrary(t *testing.T) {
+	for _, l := range revisionLibraries {
+		root := libraryRoot(t)
+		partialLibrary(t, root.Dir(), l.module)
+		if jobModuleReady(root, l.module) {
+			t.Errorf("%s: a partial library is ready", l.module)
+		}
+		if !jobModuleOutdated(root, l.module) {
+			t.Errorf("%s: a partial library is not outdated", l.module)
+		}
 	}
 }
 
@@ -300,7 +275,7 @@ func TestJobModuleReadyFirstPersonFull(t *testing.T) {
 // ready, and outdated (its rebuild adds the field).
 func TestJobModuleFormatWeaponsFields(t *testing.T) {
 	root := libraryRoot(t)
-	libraryIndex(t, root.Dir(), meshjobs.JobWeapons, "2", false) // no reticle_ranges & co
+	libraryIndex(t, root.Dir(), meshjobs.JobWeapons, itoa(weapons.SchemaCurrent), false) // no reticle_ranges & co
 	if jobModuleReady(root, meshjobs.JobWeapons) {
 		t.Error("weapons index without the view's fields ready")
 	}
@@ -338,7 +313,7 @@ func TestGLBModule(t *testing.T) {
 			t.Errorf("%s: not a GLB module", key)
 		}
 	}
-	for _, key := range []string{meshjobs.JobVehicles, meshjobs.JobWeapons, meshjobs.JobWeaponsFull, meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull, meshjobs.JobSpartanPieces, meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer} {
+	for _, key := range []string{meshjobs.JobVehicles, meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces, meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop, meshjobs.JobAnnouncer} {
 		if glbModule(key) {
 			t.Errorf("%s: a GLB module", key)
 		}

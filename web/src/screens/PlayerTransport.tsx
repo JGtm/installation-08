@@ -8,7 +8,8 @@
  *    the clock, restart, previous event, play/pause (gold, wider) and next event;
  *  - center: the big clock "/ total";
  *  - right: the speed segments, then sound, a divider, and the icon buttons (scoreboard,
- *    settings, camera script, video render, film export, fullscreen) with hover tooltips.
+ *    kill feed, settings, camera script, video render, film export, pop out picture, fullscreen) with hover
+ *    tooltips.
  * In a narrow bar the clock takes a row of its own (still centered) and the two sides share the
  * row under it.
  *
@@ -20,6 +21,9 @@
  * click puts the orbit camera on its event's object (`useEventFollow`). Beside the plate, a
  * narrow column names each row. While the camera follows an event, a chip over the transport
  * names it ("Following: plasma grenade") with "Back to my view".
+ *
+ * In a match with exactly two teams, the "Player | Teams" switch leads the buttons: Player is the
+ * lane above, Teams puts `TeamLanes` (a lane per team, or per player) in its place.
  *
  * There are no seek buttons: Left and Right seek from anywhere through the viewer's shortcuts.
  * It owns no playback state: every control calls back into the viewer. Left and Right are not
@@ -33,9 +37,6 @@ import { inkOn } from '../ui/teamInk'
 import { formatClock, frameToMs, trackWindow } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 import type { MatchScoreboardRow } from '../lib/api/types'
-import type { TeamNamingText } from '../lib/halo/teamLabel'
-import { campLabel } from '../lib/replay/replayCamps'
-import { buildPlayers, groupByTeam, rosterEntryKey } from '../lib/replay/rosterLogic'
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import { assistsRecorded, playerCountersOf } from '../features/match-replay/model/replayScoreboardLogic'
 import { scoreTimelineOf } from '../lib/replay/scoreTimeline'
@@ -45,12 +46,18 @@ import type { CameraMode3d } from '../features/match-replay/scene3d/replayScene3
 import { SCENE3D_TEXT } from '../features/match-replay/i18n/scene3dText'
 import { ReplaySoundControls } from '../features/match-replay/sound/ReplaySoundControls'
 import type { ReplaySound } from '../features/match-replay/sound/useReplaySound'
-import { displayPlayerName } from '../lib/players/displayName'
-import { ScrubBar } from './ScrubBar'
+import { KillSearchChip } from './KillFeedPanel'
+import { setKillFeedOpen, useKillFeedState, useKillSearch } from './killFeedSearch'
+import { NEUTRAL_TEAM, useMatchTeams, type MatchTeam } from './matchTeams'
+import { ScrubBar, type ScrubGlide } from './ScrubBar'
+import { TeamLanes } from './TeamLanes'
+import { laneTeamsOf } from './teamLanesModel'
+import { useTimelineView, type TimelineView } from './useTimelineView'
 import { markGlyphClass } from './markStyles'
-import { MARK_LEAD_SECONDS, matchCounts, type PlayerEvent, type ScrubMedal } from './scrubMarks'
-import { deadSpans, laneKinds, rowBaseKind } from './timelineLane'
+import { MARK_LEAD_SECONDS, matchCounts, matchEvents, playerEvents, type PlayerEvent, type ScrubMedal } from './scrubMarks'
+import { deadSpans, laneKinds, rowBaseKind, type LaneSpan } from './timelineLane'
 import type { PlayerMarkKind, TimelineMarks } from './useTimelineMarks'
+import { timelineShown, usePageSwitch } from '../features/match-replay/model/pageSwitch'
 import {
   CameraScriptIcon,
   ExitFullscreenIcon,
@@ -58,9 +65,11 @@ import {
   ExportIcon,
   FullscreenIcon,
   IconButton,
+  KillFeedIcon,
   NextEventIcon,
   PauseIcon,
   PlayIcon,
+  PopOutIcon,
   PrevEventIcon,
   RestartIcon,
   ScoreboardIcon,
@@ -112,6 +121,8 @@ export interface PlayerTransportProps {
   view: SceneView3d
   onSetView: (view: SceneView3d) => void
   onScrub: (frame: number) => void
+  /** The page's glide, for a click or drag on the bar (`ScrubBar`). */
+  glide?: ScrubGlide
   onToggleScoreboard: () => void
   scoreboardOn: boolean
   onToggleSettings: () => void
@@ -129,6 +140,10 @@ export interface PlayerTransportProps {
    *  disabled while it runs and the result is reported to the screen. */
   onExportFilm: () => void
   exportFilmBusy: boolean
+  /** Puts the picture in a window of its own, or brings it back; the button shows only when given. */
+  onTogglePictureWindow?: () => void
+  /** The picture is in its own window (the button is pressed). */
+  pictureWindowOpen?: boolean
   onToggleFullscreen: () => void
   fullscreenActive: boolean
   onScrubbingChange?: (scrubbing: boolean) => void
@@ -144,15 +159,6 @@ const CAMERA_MODES: { mode: CameraMode3d; short: string; name: string; title: st
   { mode: 'free', short: CAMERA_TEXT.cameraFreeShort, name: CAMERA_TEXT.cameraFree, title: `${CAMERA_TEXT.cameraFree} (3). ${CAMERA_TEXT.cameraFreeHint}` },
   { mode: 'orbit', short: CAMERA_TEXT.cameraOrbitShort, name: CAMERA_TEXT.cameraOrbit, title: `${CAMERA_TEXT.cameraOrbit} (4). ${CAMERA_TEXT.cameraOrbitHint}` },
 ]
-
-/** Team names as the plate and the picker write them: the bare name (Cobra), else "Team N". */
-const TEAM_TEXT: TeamNamingText = {
-  teamLabelFmt: (name) => name,
-  teamNumberedFmt: (n) => `Team ${n}`,
-}
-
-/** The plate's ink when nobody is followed. */
-const NEUTRAL_TEAM = '#3a3046'
 
 type CameraGroupProps = Pick<PlayerTransportProps, 'cameraMode' | 'onSetCameraMode' | 'view' | 'onSetView'>
 
@@ -282,15 +288,8 @@ export function MarksPopup({ timeline, style, playerCounts, freeCamera }: {
   )
 }
 
-interface PickerTeam {
-  key: string
-  name: string
-  color: string
-  players: { key: string; name: string }[]
-}
-
 /** The follow picker: Free camera, then the teams side by side, each player a button. */
-function PovPicker({ teams, viewpoint, onPick }: { teams: PickerTeam[]; viewpoint: string | null; onPick: (xuid: string | null) => void }) {
+function PovPicker({ teams, viewpoint, onPick }: { teams: MatchTeam[]; viewpoint: string | null; onPick: (xuid: string | null) => void }) {
   return (
     <div className="bc-tl-pop bc-pov-pop" data-tl-menu="" role="group" aria-label="Follow a player">
       <button type="button" className="bc-pov-item bc-pov-free" aria-pressed={viewpoint === null} onClick={() => onPick(null)}>Free camera</button>
@@ -309,6 +308,24 @@ function PovPicker({ teams, viewpoint, onPick }: { teams: PickerTeam[]; viewpoin
     </div>
   )
 }
+
+const TIMELINE_VIEWS: { view: TimelineView; label: string; title: string }[] = [
+  { view: 'marks', label: 'Player', title: 'One lane: the followed player, or the whole match' },
+  { view: 'teams', label: 'Teams', title: 'A lane per team; expand one for a lane per player' },
+]
+
+/** The timeline's two views, "Player | Teams". */
+function TimelineViewSwitch({ view, onSet }: { view: TimelineView; onSet: (view: TimelineView) => void }) {
+  return (
+    <div className="bc-tl-views" role="group" aria-label="Timeline view">
+      {TIMELINE_VIEWS.map((v) => (
+        <button key={v.view} type="button" aria-label={`${v.label} timeline`} aria-pressed={v.view === view} title={v.title} onClick={() => onSet(v.view)}>{v.label}</button>
+      ))}
+    </div>
+  )
+}
+
+const NO_KILLS: readonly ReplayKill[] = []
 
 type Menu = 'marks' | 'pov' | null
 
@@ -348,25 +365,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
   const toggleMenu = (m: Exclude<Menu, null>) => setMenu(menu === m ? null : m)
 
   // The players by team (the film decides, the sheet names), for the plate and the picker.
-  const players = useMemo(() => buildPlayers(doc, [...(sheet ?? [])]), [doc, sheet])
-  const teams = useMemo<PickerTeam[]>(() => {
-    const groups = groupByTeam(players)
-    const nameOf = (key: string) => {
-      const entry = doc.roster.find((r) => rosterEntryKey(r) === key)
-      return entry ? displayPlayerName(entry.name, entry.xuid) : displayPlayerName(players.find((p) => p.xuid === key)?.filmName, key)
-    }
-    const out: PickerTeam[] = groups.map((g) => ({
-      key: `t${g.team}`,
-      name: campLabel({ team: g.team, side: g.side }, sheet ?? [], TEAM_TEXT),
-      color: (g.players[0] && teamColorOfXuid?.(g.players[0].xuid)) || NEUTRAL_TEAM,
-      players: g.players.map((p) => ({ key: p.xuid, name: nameOf(p.xuid) })),
-    }))
-    // A roster entry the film files under no team still gets followed (a mode without sides).
-    const filed = new Set(out.flatMap((t) => t.players.map((p) => p.key)))
-    const rest = doc.roster.map(rosterEntryKey).filter((key) => key && !filed.has(key))
-    if (rest.length > 0) out.push({ key: 'rest', name: 'Players', color: NEUTRAL_TEAM, players: rest.map((key) => ({ key, name: nameOf(key) })) })
-    return out
-  }, [players, doc.roster, sheet, teamColorOfXuid])
+  const { players, teams } = useMatchTeams(doc, sheet, teamColorOfXuid)
 
   const followedTeam = viewpoint ? teams.find((t) => t.players.some((p) => p.key === viewpoint)) : undefined
   const followedName = viewpoint ? followedTeam?.players.find((p) => p.key === viewpoint)?.name ?? viewpoint : null
@@ -446,12 +445,89 @@ export function PlayerTransport(props: PlayerTransportProps) {
     return [...own, ...timeline.groups.filter((g) => timeline.ledgerOn(g.kind)).map((g) => g.kind)]
   }, [timeline, viewpoint, split, sides])
   const rowKinds = useMemo(() => laneKinds(enabledKinds, laneEvents), [enabledKinds, laneEvents])
+  // The marks any lane can draw at most, whoever is followed: every kill (a player's kills and
+  // deaths are kills of the match), every medal and every checked ledger kind's events. The bar
+  // keeps that many mark nodes from its first draw (`ScrubBar` markPool), so switching who is
+  // followed, or the free camera, paints no new mark.
+  const ledger = timeline?.ledger
+  const ledgerOn = timeline?.ledgerOn
+  const markPool = useMemo(() => {
+    let n = (kills?.length ?? 0) + (medals?.length ?? 0)
+    if (ledger && ledgerOn) for (const e of ledger) if (ledgerOn(e.kind)) n++
+    return n
+  }, [kills, medals, ledger, ledgerOn])
+  // The dead stretches any player's lane draws at most: one per death of the player who died most.
+  const deadPool = useMemo(() => {
+    const deaths = new Map<string, number>()
+    let most = 0
+    for (const k of kills ?? []) {
+      if (!k.victimXuid) continue
+      const n = (deaths.get(k.victimXuid) ?? 0) + 1
+      deaths.set(k.victimXuid, n)
+      if (n > most) most = n
+    }
+    return most + 1
+  }, [kills])
+  // EVERY LANE the viewer can switch to, as the bar would draw it: the whole match's (free camera)
+  // and each player's, each with the checked ledger kinds' events (the same in every lane), and each
+  // player's dead stretches. The bar sizes its pools (mark slots, their art children, rows, dead
+  // stretches) from the most any of them draws at its width (`ScrubBar` lanes), so the first switch
+  // to the biggest lane paints no node either: counts alone left a slot's art and the lane's rows to
+  // grow at the first follow that drew more than any lane before.
+  const playerOn = timeline?.playerOn
+  const searching = timeline?.searchActive ?? false
+  const lanes = useMemo((): readonly (readonly PlayerEvent[])[] => {
+    if (searching || !kills) return []
+    const shared = props.events.filter((e) => e.ledgerKind)
+    // With no marks filter (no timeline), the lane draws the events it is given: every kind.
+    const on = (e: PlayerEvent) => (playerOn ? playerOn[e.kind as PlayerMarkKind] ?? false : true)
+    const noName = () => ''
+    const teamOf = new Map(teams.filter((t) => t.key !== 'rest').flatMap((t) => t.players.map((p) => [p.key, t.key] as const)))
+    const twoSides = teams.filter((t) => t.key !== 'rest').length === 2
+    const free = matchEvents(kills, medals ?? [], noName).filter(on).map((e) => {
+      const team = twoSides && e.kind === 'kill' && e.actor ? teamOf.get(e.actor) : undefined
+      return team ? { ...e, row: `kill:${team}` } : e
+    })
+    const sorted = (own: PlayerEvent[]) => [...own, ...shared].sort((a, b) => a.ms - b.ms)
+    return [sorted(free), ...players.map((p) => sorted(playerEvents(p.xuid, kills, medals ?? [], noName).filter(on)))]
+  }, [searching, kills, medals, props.events, playerOn, teams, players])
+  const laneKindLists = useMemo((): readonly (readonly string[])[] => {
+    if (!timeline || searching) return []
+    const extra = timeline.groups.filter((g) => timeline.ledgerOn(g.kind)).map((g) => g.kind)
+    const sideKinds = teams.filter((t) => t.key !== 'rest')
+    const rowsOf = (followed: boolean) => [
+      ...PLAYER_MARK_ROWS
+        .filter((r) => timeline.playerOn[r.kind] && (followed || r.kind !== 'death'))
+        .flatMap((r) => (r.kind === 'kill' && !followed && sideKinds.length === 2 ? sideKinds.map((t) => `kill:${t.key}`) : [r.kind as string])),
+      ...extra,
+    ]
+    return [rowsOf(false), ...players.map(() => rowsOf(true))]
+  }, [timeline, searching, teams, players])
+  const deadLanes = useMemo((): readonly (readonly LaneSpan[])[] => {
+    if (!kills) return []
+    const end = frameToMs(Math.max(0, doc.frameCount - 1), doc)
+    return players.map((p) => deadSpans(
+      kills.filter((k) => k.victimXuid === p.xuid).map((k) => k.replayMs),
+      (p.lives ?? []).map((life) => frameToMs(trackWindow(life).start, doc)),
+      end,
+    ))
+  }, [kills, players, doc])
   const rowLabel = (kind: string) => {
     const team = kind.startsWith('kill:') ? sides.find((t) => `kill:${t.key}` === kind) : undefined
     return team ? `Kills: ${team.name}` : kindLabel(kind, timeline)
   }
   const marksOn = timeline ? (timeline.searchActive ? 'Search' : String(enabledKinds.length)) : ''
   const canFollow = props.view === '3d'
+  // The timeline row's visibility (`model/pageSwitch`, the tools' `timeline` layer): hidden by
+  // visibility, so the bar keeps its height and the 3D view its size.
+  const tlShown = usePageSwitch(timelineShown)
+  // The Teams view, offered only when the match has exactly two teams.
+  const laneTeams = useMemo(() => laneTeamsOf(teams.flatMap((t) => (t.teamId === undefined ? [] : [{ ...t, teamId: t.teamId }]))), [teams])
+  const [timelineView, setTimelineView] = useTimelineView()
+  const teamLanes = timelineView === 'teams' ? laneTeams : null
+  // The kill feed panel's button, and its search: the team lanes show the kills it keeps.
+  const { open: feedOpen } = useKillFeedState()
+  const search = useKillSearch(kills, teams)
 
   return (
     <div ref={props.rootRef} className="bc-player-transport">
@@ -501,6 +577,9 @@ export function PlayerTransport(props: PlayerTransportProps) {
             <IconButton label="Scoreboard" tip="Scoreboard (hold Tab)" pressed={props.scoreboardOn} onClick={props.onToggleScoreboard}>
               <ScoreboardIcon />
             </IconButton>
+            <IconButton label="Kill feed" tip="Kill feed and search" pressed={feedOpen} onClick={() => setKillFeedOpen(!feedOpen)}>
+              <KillFeedIcon />
+            </IconButton>
             <IconButton label="Settings" tip="Settings" buttonRef={props.settingsRef} onClick={props.onToggleSettings}>
               <SettingsIcon />
             </IconButton>
@@ -528,6 +607,12 @@ export function PlayerTransport(props: PlayerTransportProps) {
             >
               <ExportFilmIcon />
             </IconButton>
+            {props.onTogglePictureWindow && (
+              <IconButton label="Pop out picture" tip={props.pictureWindowOpen ? 'Bring the picture back' : 'Pop out picture'} tipEnd
+                pressed={!!props.pictureWindowOpen} onClick={props.onTogglePictureWindow}>
+                <PopOutIcon />
+              </IconButton>
+            )}
             <IconButton label={fullscreenLabel} tip={`${fullscreenLabel} (F)`} tipEnd onClick={props.onToggleFullscreen}>
               {props.fullscreenActive ? <ExitFullscreenIcon /> : <FullscreenIcon />}
             </IconButton>
@@ -535,9 +620,11 @@ export function PlayerTransport(props: PlayerTransportProps) {
         </div>
       </div>
 
-      <div className="bc-tl" style={{ '--bc-team': teamColor, '--bc-team-ink': inkOn(teamColor) } as CSSProperties}>
+      <div className={`bc-tl${laneTeams ? ' bc-tl-switched' : ''}`} style={{ '--bc-team': teamColor, '--bc-team-ink': inkOn(teamColor), ...(tlShown ? {} : { visibility: 'hidden' }) } as CSSProperties}>
         <div className="bc-tl-tools" role="group" aria-label="Timeline marks">
-          {timeline && (
+          {laneTeams && <TimelineViewSwitch view={timelineView} onSet={(v) => { setMenu(null); setTimelineView(v) }} />}
+          {teamLanes && search.hitKeys && <KillSearchChip query={search.query} hits={search.hits.length} total={search.total} />}
+          {timeline && !teamLanes && (
             <>
               <button type="button" className="bc-ol" data-tl-menu="" aria-label="Marks" aria-expanded={menu === 'marks'}
                 title="Marks: which events the timeline shows; the glyphs are the legend" onClick={() => toggleMenu('marks')}>
@@ -554,6 +641,10 @@ export function PlayerTransport(props: PlayerTransportProps) {
             </>
           )}
         </div>
+        {teamLanes ? (
+          <TeamLanes doc={doc} frameStore={props.frameStore} teams={teamLanes} kills={kills ?? NO_KILLS} followed={viewpoint}
+            onFollow={props.onSetViewpoint} onScrub={props.onScrub} glide={props.glide} onScrubbingChange={props.onScrubbingChange} hitKeys={search.hitKeys} />
+        ) : (<>
         <button type="button" className="bc-tl-plate" data-tl-menu="" aria-label={viewpoint ? `Followed player: ${followedName}` : 'Followed player: free camera'}
           aria-expanded={menu === 'pov'} title="Follow a player" onClick={() => toggleMenu('pov')}>
           <span className="bc-tl-plate-top">
@@ -579,10 +670,17 @@ export function PlayerTransport(props: PlayerTransportProps) {
           rowInk={rowInk}
           kinds={enabledKinds}
           dead={dead}
+          markPool={markPool}
+          deadPool={deadPool}
+          lanes={lanes}
+          laneKindLists={laneKindLists}
+          deadLanes={deadLanes}
           onScrub={props.onScrub}
+          glide={props.glide}
           onScrubbingChange={props.onScrubbingChange}
           onPickEvent={props.onPickEvent}
         />
+        </>)}
         {menu === 'marks' && timeline && <MarksPopup timeline={timeline} playerCounts={menuCounts} freeCamera={!viewpoint} />}
         {menu === 'pov' && (
           <PovPicker teams={teams} viewpoint={viewpoint} onPick={(key) => { props.onSetViewpoint(key); setMenu(null) }} />

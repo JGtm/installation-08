@@ -64,12 +64,12 @@ export interface OverlayPanelSource {
 export function buildOverlayPanelSource(deps: OverlayPanelDeps): OverlayPanelSource {
   const t = REPLAY_TEXT[deps.locale]
   const timeline = scoreTimelineOf(deps.doc)
-  const transitions = roundTransitions(timeline)
+  const transitions = roundTransitions(timeline, deps.doc.roundClock)
   const breakFrames = Math.max(1, Math.round(msToFrames(ROUND_BREAK_WINDOW_MS, deps.doc)))
   const victory = readVictory(deps.allegiance, deps.outcome?.code, meXUIDOf(deps.scoreboard), deps.viewpoint)
   // Read the score at the match end rather than a potentially later playback frame.
   const finalScore = deps.playWindow
-    ? readScoreBanner(timeline, deps.allegiance, deps.playWindow.endFrame)
+    ? readScoreBanner(timeline, deps.allegiance, deps.playWindow.endFrame, deps.doc.roundClock)
     : null
   const neutral = neutralStatusStyle(deps.ink)
 

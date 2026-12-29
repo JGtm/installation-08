@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { billHalfOf, effectDebug, effectDebugArmed, effectDebugReset, farFadeAt, nearFadeAt, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow } from './effectDebug3d'
+import { billHalfOf, effectDebug, effectDebugArmed, effectDebugReset, effectSystemHidden, drawLine, generatorRow, farFadeAt, nearFadeAt, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow } from './effectDebug3d'
 import { ParticlePools, type EffectFiles } from './particleDraw3d'
 import { FN_CONSTANT, simulateOnce, type IdleSystem } from './weaponIdleEffects3dModel'
 
@@ -97,6 +97,24 @@ describe('window.__it3dEffectDebug', () => {
     }
   })
 
+  it('reports the first particle as the draw gets it: world position, size, flipbook layer, life fraction and path', () => {
+    const pools = new ParticlePools(new THREE.Object3D(), 'test')
+    const material = pools.poolOf('5251a763:3', fireball(), files)!.mesh.material as THREE.ShaderMaterial
+    const frames = (material.uniforms.uFrames.value as THREE.Vector2).x
+    const layers = (material.uniforms.uLayers.value as THREE.Vector2).x
+    const frame = new THREE.Matrix4().makeTranslation(1, 2, 3)
+    const ps = [{ x: 0, y: 1, z: 0, alpha: 0.75, size: 1.4, scaleX: 1, scaleY: 0.5, frame: 0.42, age: 0.5, life: 1.5 }]
+    const row = systemRow('61b3e97b', 5, 'impact', ps, frame, null, NaN, 1, true, material, 'cpu')
+    expect(row.path).toBe('cpu')
+    expect(row.first).toEqual({
+      pos: [1, 3, 3], size: 1.4, half: [1.4, 0.7], frame: 0.42, frames, layers,
+      layer: Math.min(layers - 1, Math.floor(0.42 * frames)), age: 0.5, life: 1.5, lifeFraction: 0.5 / 1.5, alpha: 0.75,
+    })
+    // Without a path the row keeps its old shape (sources that do not record it).
+    expect(systemRow('61b3e97b', 5, 'impact', ps, frame, null, NaN, 1, true, material).first).toBeUndefined()
+    expect(systemRow('61b3e97b', 5, 'impact', [], frame, null, NaN, 1, true, material, 'cpu').first).toBeNull()
+  })
+
   it('keeps per play totals over the armed window: spawned, peak alive, first spawn, last death', () => {
     noteSystemTotals('61b3e97b', 3, 'impact', 7, 0, 2, 2)
     expect(effectDebug().totals).toEqual([]) // not armed yet: the arming call clears and answers none
@@ -143,5 +161,48 @@ describe('billHalfOf', () => {
     const bill = new THREE.InstancedBufferAttribute(new Float32Array([9, 9, 0, 0, 0.02, 0.03, 0, 0, 0.05, 0.01, 0, 0]), 4)
     expect(billHalfOf(bill, 1, 3)).toEqual([expect.closeTo(0.02, 6), expect.closeTo(0.05, 6), expect.closeTo(0.01, 6), expect.closeTo(0.03, 6)])
     expect(billHalfOf(bill, 2, 2)).toBeNull()
+  })
+})
+describe('effectSystemHidden: the per-system hide switch window.__it3dEffectHide', () => {
+  const g = globalThis as { __it3dEffectHide?: unknown }
+  afterEach(() => {
+    delete g.__it3dEffectHide
+  })
+  it('hides nothing while unset', () => {
+    expect(effectSystemHidden('61b3e97b', 6)).toBe(false)
+  })
+  it('hides exactly the listed effect:system pairs, as an array or a Set', () => {
+    g.__it3dEffectHide = ['61b3e97b:6']
+    expect(effectSystemHidden('61b3e97b', 6)).toBe(true)
+    expect(effectSystemHidden('61b3e97b', 5)).toBe(false)
+    expect(effectSystemHidden('ab351e9c', 6)).toBe(false)
+    g.__it3dEffectHide = new Set(['61b3e97b:5'])
+    expect(effectSystemHidden('61b3e97b', 5)).toBe(true)
+    expect(effectSystemHidden('61b3e97b', 6)).toBe(false)
+  })
+  it('ignores a value that is neither an array nor a Set', () => {
+    g.__it3dEffectHide = '61b3e97b:6'
+    expect(effectSystemHidden('61b3e97b', 6)).toBe(false)
+  })
+})
+describe('the readout and hide keys for generators and carriers', () => {
+  const g = globalThis as { __it3dEffectHide?: unknown }
+  afterEach(() => {
+    delete g.__it3dEffectHide
+  })
+  it('hides a generator g<index> and a carrier c<index> apart from the system of the same number', () => {
+    g.__it3dEffectHide = ['187ef3ed:g1', '61b3e97b:c0']
+    expect(effectSystemHidden('187ef3ed', 'g1')).toBe(true)
+    expect(effectSystemHidden('187ef3ed', 1)).toBe(false)
+    expect(effectSystemHidden('187ef3ed', 'g0')).toBe(false)
+    expect(effectSystemHidden('61b3e97b', 'c0')).toBe(true)
+    expect(effectSystemHidden('61b3e97b', 0)).toBe(false)
+  })
+  it('writes one line per row, keyed as the hide switch takes it', () => {
+    const trail = generatorRow('187ef3ed', 1, 'impact', { kind: 'trail', shader: '8e501074', name: 'b37bf530' }, 1)
+    expect(trail.system).toBe(-1)
+    expect(drawLine(trail)).toBe('187ef3ed:g1 trail 8e501074 b37bf530 n=1')
+    const smoke = { ...generatorRow('61b3e97b', 0, 'impact', { kind: 'particles' }, 0), generator: undefined, system: 6, particle: '9abe1a85', particles: 10 }
+    expect(drawLine(smoke)).toBe('61b3e97b:6 9abe1a85 n=10')
   })
 })

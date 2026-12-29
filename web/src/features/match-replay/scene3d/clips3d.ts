@@ -52,6 +52,12 @@ export interface SpartanClip {
   /** The direction of a cycle's travel (x, z of the model frame, unit vector), [0, 0] in place. */
   dir: readonly [number, number]
   tracks: ClipTrack[]
+  /**
+   * The left hand's IK weight per frame, when the clip sets `animation_event_function_left_hand_ik`
+   * (the extras' `leftHandIk`, `internal/mapmesh/spartan_hand_ik.go`); absent: the default 1.0
+   * (`leftHandIk3d`).
+   */
+  leftHandIk?: Float32Array
 }
 
 export class SpartanClips {
@@ -59,8 +65,12 @@ export class SpartanClips {
 
   readonly weaponClips?: WeaponClips
 
-  constructor(clips: readonly SpartanClip[], weaponClips?: WeaponClips) {
+  /** Equipment family -> its third-person activation's action label (the GLB's `equipmentActivation`). */
+  readonly equipmentActivation?: Readonly<Record<string, string>>
+
+  constructor(clips: readonly SpartanClip[], weaponClips?: WeaponClips, equipmentActivation?: Readonly<Record<string, string>>) {
     this.weaponClips = weaponClips
+    this.equipmentActivation = equipmentActivation
     for (const c of clips) this.byName.set(c.name, c)
   }
 
@@ -99,7 +109,12 @@ export interface GltfAnimationJson {
  * order. A track that has neither one key nor one key per frame, or that carries neither
  * rotation nor translation, is dropped (logged): the sampler reads per frame.
  */
-export function clipsOf(animations: readonly THREE.AnimationClip[], json: readonly GltfAnimationJson[], weaponClips?: WeaponClips): SpartanClips {
+export function clipsOf(
+  animations: readonly THREE.AnimationClip[],
+  json: readonly GltfAnimationJson[],
+  weaponClips?: WeaponClips,
+  equipmentActivation?: Readonly<Record<string, string>>,
+): SpartanClips {
   const out: SpartanClip[] = []
   animations.forEach((a, i) => {
     const extras = json[i]?.name === a.name ? (json[i].extras?.[EXTRAS_KEY] as AnimationExtras | undefined) : undefined
@@ -110,7 +125,10 @@ export function clipsOf(animations: readonly THREE.AnimationClip[], json: readon
     }
     const frameRate = extras?.frameRate && extras.frameRate > 0 ? extras.frameRate : CLIP_FPS
     const travel = travelOf(extras?.rootMotion ?? [])
+    const ik = extras?.leftHandIk
+    const leftHandIk = Array.isArray(ik) && ik.length > 0 && ik.every((v) => typeof v === 'number' && Number.isFinite(v)) ? Float32Array.from(ik as number[]) : undefined
     out.push({
+      ...(leftHandIk ? { leftHandIk } : {}),
       name: a.name,
       frames,
       frameRate,
@@ -122,13 +140,14 @@ export function clipsOf(animations: readonly THREE.AnimationClip[], json: readon
       tracks: tracksOf(a, frames),
     })
   })
-  return new SpartanClips(out, weaponClips)
+  return new SpartanClips(out, weaponClips, equipmentActivation)
 }
 
 interface AnimationExtras {
   frameCount?: number
   frameRate?: number
   rootMotion?: readonly (readonly number[])[]
+  leftHandIk?: readonly unknown[]
 }
 
 /** Below this (u per cycle), a clip is in place: its steps don't scale to distance. */

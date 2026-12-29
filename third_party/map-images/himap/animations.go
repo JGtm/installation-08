@@ -58,11 +58,13 @@ const (
 
 // Grammaire de l'enregistrement d'animation et du membre de ressource.
 const (
-	animOffImages       = 4
-	animOffNoeuds       = 6
-	animOffType         = 8
-	animOffMouvement    = 9
-	animOffSuivante     = 16
+	animOffImages    = 4
+	animOffNoeuds    = 6
+	animOffType      = 8
+	animOffMouvement = 9
+	animOffSuivante  = 16
+	// LOCAL-CHANGE (infinite-theater-3d, clip-weights): the variant weight, an f32 (AnimationGraphe.Poids).
+	animOffPoids        = 20
 	animOffBoucle       = 24
 	animOffDrapeaux     = 72
 	animOffCap          = 76
@@ -120,11 +122,16 @@ type AnimationGraphe struct {
 	Type      TypeAnimation
 	Mouvement Mouvement
 	Suivante  int
-	Boucle    int
-	Drapeaux  uint16
-	Cap       [3]float64
-	Groupe    int
-	Membre    int
+	// Poids (LOCAL-CHANGE (infinite-theater-3d, clip-weights)): the variant weight at +0x14, stored
+	// as a running total over the chain Suivante links (0.4 then 1; 0.333, 0.667, 1). The game's
+	// pick (exe 0x140639c38) plays the first when its weight is >= 1, else draws rand01 times the
+	// SUM of the chain's weights and walks Suivante while the weight is below the draw.
+	Poids    float32
+	Boucle   int
+	Drapeaux uint16
+	Cap      [3]float64
+	Groupe   int
+	Membre   int
 }
 
 // CreeeA60Hz dit si l'animation porte le drapeau « creee a 60 Hz ».
@@ -141,6 +148,9 @@ type membreRessource struct {
 	// effects: the member's effect events (LOCAL-CHANGE (infinite-theater-3d),
 	// animation_effect_events.go), nil without any.
 	effects []memberEffectEvent
+	// keys: the member's frame (key) events (LOCAL-CHANGE (infinite-theater-3d),
+	// animation_key_events.go), nil without any.
+	keys []ClipKeyEvent
 }
 
 // GrapheAnimation : un graphe `jmad` lu.
@@ -153,6 +163,14 @@ type GrapheAnimation struct {
 	Animations []AnimationGraphe
 	// Entrees : l'arbre des modes aplati (animations_modes.go).
 	Entrees []EntreeMode
+	// LOCAL-CHANGE (infinite-theater-3d): Surcouches are the sets' overlays (set record +0x1c), level
+	// 4 being the overlay's label (animations_modes.go litSurcouches).
+	Surcouches []EntreeMode
+	// LOCAL-CHANGE (infinite-theater-3d): the mode tree's `ik set` per node, and the graph's IK
+	// points and sets (animations_ik.go).
+	NoeudsIK []NoeudIK
+	PointsIK []PointIK
+	JeuxIK   []JeuIK
 
 	rotationsPartagees    [][4]float64
 	translationsPartagees [][3]float64
@@ -174,7 +192,8 @@ func LitGrapheAnimation(id uint32, tag []byte) (*GrapheAnimation, error) {
 		return nil, fmt.Errorf("%w : %08x : %w", ErrGrapheIllisible, id, err)
 	}
 	g := &GrapheAnimation{ID: id}
-	etapes := []func(*navigateurTag, int) error{g.litHeritage, g.litOs, g.litAnimations, g.litPartagees, g.litMembres, g.litModes, g.litEffectRefs}
+	// LOCAL-CHANGE (infinite-theater-3d): litIK, the IK points and sets (animations_ik.go).
+	etapes := []func(*navigateurTag, int) error{g.litHeritage, g.litOs, g.litAnimations, g.litPartagees, g.litMembres, g.litModes, g.litEffectRefs, g.litIK}
 	for _, f := range etapes {
 		if err := f(n, r); err != nil {
 			return nil, fmt.Errorf("%w : %08x : %w", ErrGrapheIllisible, id, err)
@@ -223,6 +242,7 @@ func (g *GrapheAnimation) litAnimations(n *navigateurTag, r int) error {
 			Type: TypeAnimation(b[o+animOffType]), Mouvement: Mouvement(b[o+animOffMouvement]),
 			Suivante: int(int16(u16(b, o+animOffSuivante))), Boucle: int(u16(b, o+animOffBoucle)),
 			Drapeaux: u16(b, o+animOffDrapeaux),
+			Poids:    float32(f32(b, o+animOffPoids)), // LOCAL-CHANGE (infinite-theater-3d, clip-weights)
 			Groupe:   int(int16(u16(b, o+animOffGroupe))), Membre: int(int16(u16(b, o+animOffMembre))),
 		}
 		for c := 0; c < 3; c++ {
@@ -299,6 +319,7 @@ func (g *GrapheAnimation) litGroupe(n *navigateurTag, k, rac int) error {
 			}
 			mr.functions = memberFunctions(n, l.cible, o)
 			mr.effects = memberEffectEvents(n, l.cible, o)
+			mr.keys = memberKeyEvents(n, l.cible, o) // LOCAL-CHANGE (infinite-theater-3d)
 			if len(mr.blob) != somme {
 				return fmt.Errorf("member %d: blob of %d bytes for %d of sections", m, len(mr.blob), somme)
 			}

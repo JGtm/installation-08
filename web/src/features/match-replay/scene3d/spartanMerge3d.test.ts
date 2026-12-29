@@ -423,6 +423,12 @@ describe('SpartanMerge', () => {
     merge.update()
     expect(merge.merged).toBe(true)
     expect(r['non-uniform-scale'] ?? 0).toBe(scale0)
+    // A clip's float noise on a scale of 1 (Recharge 512155b9 640 s, a clavicle) still reads as one factor.
+    head.scale.set(1.0000004700236353, 1.0000159105527953, 1.0000157720300533)
+    merge.update()
+    expect(merge.merged).toBe(true)
+    expect(r['non-uniform-scale'] ?? 0).toBe(scale0)
+    head.scale.setScalar(1.2)
     // A piece bound again.
     b.chest.bind(b.skeleton, new THREE.Matrix4().makeTranslation(0, 0.1, 0))
     merge.update()
@@ -520,10 +526,10 @@ describe('the copy\'s paths', () => {
 
   function bodyFx(camo = 0): BodyFxState {
     return {
-      shield: { hit: 0, broke: 0, breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 },
+      shield: { breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 },
       equip: { camo, overshield: 0, overshieldAge: -1 },
       phase: 0, ally: true, teamColor: new THREE.Color(0, 1, 0.3), outlineColor: new THREE.Color(0, 1, 0.3), overshieldColor: new THREE.Color(0.6, 1, 0.6),
-      camoColor: new THREE.Color(1, 1, 1), shieldHit: null, impacts: [], shieldEvent: null,
+      camoColor: new THREE.Color(1, 1, 1), shieldHit: null, impacts: [], shieldEvents: [],
     }
   }
 

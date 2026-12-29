@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { beforeAll, describe, expect, it } from 'vitest'
-import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, scopeScreenOf, setReticleScreens, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, lineFadeAt, linePrims, modulateTexels, paintReticleScreen, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, ringFade, scopeScreenOf, setReticleScreens, sprintSettleMs, UI_FLAG_AIM_HELD, UI_FLAG_BLOOM_HELD, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
 import { hitTickAt, killMarkAt } from './hud3d_logic'
-import { verticalFovOf } from './fovLogic'
+import { verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
+import { hudOpacityContext } from './hudOpacity'
 
 // The screens are read from the user's install by the HUD build (reticle-screens.json, Go
 // weaponicons.ReticleScreens); nothing of them is in the repository. RETICLE_SCREENS_JSON names a built
@@ -23,6 +24,13 @@ const reach = (p: { pts: number[] }) => {
   }
   return { near, far }
 }
+// A line fill's centerline (`linePrims`: six points, start edge pair first and last, end pair in the
+// middle): the distance of its start and of its end from the center. The polygon's own nearest point
+// is off the start by the start taper's half width (the hit tick singles' 8, the kill lines' 6).
+const axis = (p: { pts: number[] }) => {
+  const q = p.pts
+  return { near: Math.hypot((q[0] + q[10]) / 2, (q[1] + q[11]) / 2), far: Math.hypot((q[4] + q[6]) / 2, (q[5] + q[7]) / 2) }
+}
 
 describe.skipIf(!served)('reticleScreens (the served screens)', () => {
   const br75 = served ? (setReticleScreens(served), reticleScreenOf('hinf_br75')!) : (null as never)
@@ -34,23 +42,43 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
   })
 
   it('sizes the cones with the exe projection under the field, held to the pixel bounds', () => {
-    // BR75 at a 78-degree field: 2160 x tan(0.0384 / 2) / tan(0.854 / 2) = 91, held to its 70 maximum
+    // The field is the drawn vertical (`verticalFovOf`: the setting a 4:3 horizontal angle, 0.785 of
+    // the camera's vertical drawn): 49.1 degrees at 78, 72.1 at 108.
+    // BR75 at a 78-degree field: 2160 x tan(0.0384 / 2) / tan(0.857 / 2) = 91, held to its 70 maximum
     // (the 4K capture).
     const v78 = (verticalFovOf(78) * Math.PI) / 180
     expect(reticleCones(br75.weapon, v78)).toEqual({ aim: 70, bloom: 20 })
-    // At Jordan's 108 the half-angle spans 54, inside the bounds.
-    expect(reticleCones(br75.weapon, DEFAULT_VFOV_RAD).aim).toBeCloseTo(53.6, 1)
+    // At Jordan's 108 the half-angle spans 57, inside the bounds.
+    expect(reticleCones(br75.weapon, DEFAULT_VFOV_RAD).aim).toBeCloseTo(57.0, 1)
     // The M41 sets Don't animate Aim Assist; its capture (mk-vi-hud.png) shows a cone of about 212
     // (bars a x 0.16 = 34 units wide), inside its 150..500 bounds.
     const m41 = reticleScreenOf('hinf_m41_spnkr')!.weapon
     expect(m41.uiFlags & 0x20).toBe(0x20)
-    expect(reticleCones(m41, v78).aim).toBeCloseTo(207.0, 0)
-    // The MA40 (no bounds): its full autoaim angle 0.0524 at 108 spans 73; its rest bloom, the error
-    // angle 0.00436 as a half-angle, 12.
+    expect(reticleCones(m41, v78).aim).toBeCloseTo(206.5, 0)
+    // The MA40 (no bounds): its full autoaim angle 0.0524 at 108 spans 77.7; its rest bloom, the error
+    // angle 0.00436 as a half-angle, 13.0.
     const ma40 = reticleScreenOf('hinf_ma40_ar')!.weapon
     const c = reticleCones(ma40, DEFAULT_VFOV_RAD)
-    expect(c.aim).toBeCloseTo(73.1, 1)
-    expect(c.bloom).toBeCloseTo(12.2, 1)
+    expect(c.aim).toBeCloseTo(77.7, 1)
+    expect(c.bloom).toBeCloseTo(12.95, 1)
+  })
+
+  it('keeps a cone whose ui flag is set at the unzoomed field while zoomed, and projects the others through the zoomed one', () => {
+    // A 1.6x sight at 108 on 16:9 (`zoomedVerticalFovOf`).
+    const zoomed = (zoomedVerticalFovOf(108, 1.6, 16 / 9) * Math.PI) / 180
+    // The BR75 sets Don't animate Aim Assist (0x20): its aim cone is 57 at the hip and zoomed.
+    expect(br75.weapon.uiFlags & UI_FLAG_AIM_HELD).toBe(UI_FLAG_AIM_HELD)
+    expect(reticleCones(br75.weapon, DEFAULT_VFOV_RAD, 0, zoomed).aim).toBeCloseTo(reticleCones(br75.weapon, DEFAULT_VFOV_RAD).aim, 6)
+    expect(reticleCones(br75.weapon, DEFAULT_VFOV_RAD, 0, zoomed).aim).toBeCloseTo(57.0, 1)
+    // The MA40 sets neither flag and has no bounds: zoomed, both its cones span more of the canvas.
+    const ma40 = reticleScreenOf('hinf_ma40_ar')!.weapon
+    expect(ma40.uiFlags & (UI_FLAG_AIM_HELD | UI_FLAG_BLOOM_HELD)).toBe(0)
+    const hip = reticleCones(ma40, DEFAULT_VFOV_RAD)
+    const z = reticleCones(ma40, DEFAULT_VFOV_RAD, 0, zoomed)
+    const ratio = Math.tan(DEFAULT_VFOV_RAD / 2) / Math.tan(zoomed / 2)
+    expect(z.aim).toBeCloseTo(hip.aim * ratio, 6)
+    expect(z.bloom).toBeCloseTo(hip.bloom * ratio, 6)
+    expect(z.aim).toBeGreaterThan(hip.aim)
   })
 
   it('draws the BR75 at rest as its 4K screenshot: four 32-unit ticks 12 units out, four arcs, no hit or kill', () => {
@@ -75,16 +103,18 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
     expect(ticks).toHaveLength(4)
     for (const t of ticks) {
       // Each line starts on the cone container's corner (its box's origin) and runs 40 out.
-      expect(reach(t).near).toBeCloseTo(Math.SQRT2 * 35, 0)
-      expect(reach(t).far).toBeCloseTo(Math.SQRT2 * 35 + 40, 0)
+      expect(axis(t).near).toBeCloseTo(Math.SQRT2 * 35, 0)
+      expect(axis(t).far).toBeCloseTo(Math.SQRT2 * 35 + 40, 0)
       // The other-hit state sets the container's tint (#59adba6e), replacing its own.
       expect(t.rgba[0]).toBeCloseTo(0.846, 2)
-      expect(t.rgba[3]).toBeCloseTo(1, 5)
+      // Opacity 1 times the root's `hudopacity` binding (the HUD Opacity setting's part above 1: 2 at
+      // the viewer's default 200, 1 at the game's 100), multiplied down unclamped.
+      expect(t.rgba[3]).toBeCloseTo(hudOpacityContext(), 5)
     }
     const later = fills(reticlePrims(br75, { aimCone: 70, bloomCone: 20, hit: { ageMs: 166.5, kind: 'other' } })).filter((p) => reach(p).near > 45)
     expect(later).toHaveLength(4)
-    expect(later[0].rgba[3]).toBeCloseTo(0.5, 2)
-    expect(reach(later[0]).far - reach(later[0]).near).toBeCloseTo(22.5, 0)
+    expect(later[0].rgba[3]).toBeCloseTo(0.5 * hudOpacityContext(), 2)
+    expect(axis(later[0]).far - axis(later[0]).near).toBeCloseTo(22.5, 0)
   })
 
   it('draws the headshot tick as doubled, longer lines in the container\'s own tint', () => {
@@ -108,7 +138,7 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
     const lines = fills(at0).filter((p) => p.additive)
     expect(lines).toHaveLength(4)
     for (const l of lines) {
-      expect(reach(l).near).toBeCloseTo(Math.SQRT2 * 125, 0)
+      expect(axis(l).near).toBeCloseTo(Math.SQRT2 * 125, 0)
       expect(l.rgba[0]).toBeCloseTo(1, 5)
       expect(l.rgba[1]).toBeCloseTo(0.427, 2)
       expect(l.fade).toBeDefined()
@@ -119,8 +149,8 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
     const at200 = fills(reticlePrims(br75, { aimCone: 70, bloomCone: 20, kill: { ageMs: 200 } })).filter((p) => p.additive)
     // Closed to the 6 box, each 20-unit line runs out from the box's corner, never across the center.
     for (const l of at200) {
-      expect(reach(l).near).toBeCloseTo(Math.SQRT2 * 3, 0)
-      expect(reach(l).far).toBeCloseTo(Math.SQRT2 * 3 + 20, 0)
+      expect(axis(l).near).toBeCloseTo(Math.SQRT2 * 3, 0)
+      expect(axis(l).far).toBeCloseTo(Math.SQRT2 * 3 + 20, 0)
     }
     expect(fills(reticlePrims(br75, { aimCone: 70, bloomCone: 20, kill: { ageMs: 950 } })).filter((p) => p.additive)).toHaveLength(0)
   })
@@ -140,7 +170,7 @@ describe.skipIf(!served)('every weapon screen', () => {
         const singles = tickFills(s, aim, cones.bloom, 'other')
         expect(singles, `${key} at ${aim}`).toHaveLength(4)
         for (const t of singles) {
-          const { near, far } = reach(t)
+          const { near, far } = axis(t)
           expect(near, `${key} at ${aim}`).toBeCloseTo((Math.SQRT2 * aim) / 2, 0)
           expect(far, `${key} at ${aim}`).toBeCloseTo((Math.SQRT2 * aim) / 2 + 40, 0)
         }
@@ -375,6 +405,88 @@ describe('hip screen state groups', () => {
     expect(lengths({ sight: { amount: 1, level: 1, mag: 1 } })[0]).toBe(200)
   })
 
+  it('the film\'s alternate mode at the hip plays the pair, whatever the sight says', () => {
+    expect(lengths({ alt: { on: true, ageMs: 1000, priorMs: Infinity } })[0]).toBe(200)
+    expect(lengths({ alt: { on: false, ageMs: 1000, priorMs: 500 }, sight: { amount: 1, level: 1, mag: 1 } })[0]).toBe(120)
+  })
+
+  it('the switch plays its transition, each way from where the other state had brought it', () => {
+    const turn = (l: number) => ({ node: bar.id, prop: 'length', keys: [[400, l]] })
+    const [on, off, ...rest] = spec.states
+    const turning = { ...weapon, spec: { ...spec, states: [{ ...on, anim: { ...on.anim, tracks: [turn(200)] } }, off, ...rest] } }
+    const at = (alt: ReticleMoment['alt']) => {
+      setReticleScreens({ template, weapons: { any: turning } })
+      return Math.round(reach(fills(reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0, alt }))[0]).far)
+    }
+    expect(at({ on: true, ageMs: 0, priorMs: Infinity })).toBe(120)
+    expect(at({ on: true, ageMs: 200, priorMs: Infinity })).toBe(160)
+    expect(at({ on: true, ageMs: 400, priorMs: Infinity })).toBe(200)
+    expect(at({ on: false, ageMs: 0, priorMs: 1000 })).toBe(120)
+  })
+
+  // The Heatwave's box (73a17690 @7a965e): its width 45 in the alt mode, else the aim cone's; its height
+  // the other way round, through the same source with `conv` 1.
+  it('a bind with conv 1 holds when its source does not: a level box at rest, an upright one in the alt mode', () => {
+    const root = { id: `${W}:root`, order: 0, type: 'layout_container_widget', name: 'root', screen: W, r: {} }
+    const side = (id: string, order: number, angle: number, end: Record<string, number>) => ({ ...bar, id: `${W}:${id}`, parent: root.id, order, r: { length: 1, strokethickness: 1, angle, ...end } })
+    const pick = (id: string) => ({ id: `${W}:${id}`, order: 1, type: 'decision_maker', name: id, screen: W, r: { prop_then: 45 } })
+    const bind = (target: string, prop: string, source: string, sourceNode: string, more = {}) => ({ target: `${W}:${target}`, prop, source, sourceNode, screen: W, ...more })
+    const dc = { sourceType: 'weaponreticledc', ctx: true }
+    const box: SpecPart = {
+      nodes: [{ ...root, r: { prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5 } }, pick('w'), pick('h'),
+        side('right', 0, 0, { prop_horizontal_alignment: 1, prop_vertical_alignment: 0.5 }), side('bottom', 1, 90, { prop_horizontal_alignment: 0.5, prop_vertical_alignment: 1 })],
+      binds: [
+        bind('w', 'prop_if', 'isinaltmode', `${T}:dc`, dc), bind('w', 'prop_else', 'fovadjustedaimassist_adjustedconeincanvasunitsx', `${T}:dc`, dc),
+        bind('h', 'prop_if', 'isinaltmode', `${T}:dc`, { ...dc, conv: 1 }), bind('h', 'prop_else', 'fovadjustedaimassist_adjustedconeincanvasunitsy', `${T}:dc`, dc),
+        bind('root', 'prop_width', '#4c6b7e16', `${W}:w`), bind('root', 'prop_height', '#4c6b7e16', `${W}:h`),
+      ],
+      exprs: [], anims: [], states: [],
+    }
+    const size = (on: boolean) => {
+      setReticleScreens({ template, weapons: { any: { ...weapon, spec: box } } })
+      const prims = fills(reticlePrims(reticleScreenOf('any')!, { aimCone: 150, bloomCone: 0, alt: { on, ageMs: 1000, priorMs: 1000 } }))
+      // Each line starts on its side of the box and runs 1 unit out.
+      return [Math.max(...prims[0].pts.filter((_, i) => i % 2 === 0)) - 1, Math.max(...prims[1].pts.filter((_, i) => i % 2 === 1)) - 1].map((v) => 2 * v)
+    }
+    expect(size(false)).toEqual([150, 45])
+    expect(size(true)).toEqual([45, 150])
+  })
+
+  // The twins of the Mangler's, the Ravager's and the Heatwave's screens: which side of its own box each draws.
+  it('a polygon\'s span starts at its base angle, and runs backwards when its end comes first', () => {
+    const side = (r: Record<string, number>) => {
+      const node = { id: `${W}:poly`, order: 0, type: 'vectorpolygonwidget', name: 'poly', screen: W, r: { prop_width: 20, prop_height: 20, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, expandtobounds: 1, strokethickness: 2, fillopacity: 0, ...r } }
+      setReticleScreens({ template, weapons: { any: { ...weapon, spec: { nodes: [node], binds: [], exprs: [], anims: [], states: [] } } } })
+      const [p] = reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0 }) as { pts: number[] }[]
+      const xs = p.pts.filter((_, i) => i % 2 === 0), ys = p.pts.filter((_, i) => i % 2 === 1)
+      return [Math.min(...xs) + Math.max(...xs), Math.min(...ys) + Math.max(...ys)].map((v) => Math.sign(Math.round(v)) + 0)
+    }
+    expect(side({ sidecount: 6, baseangle: 0, startingangle: 0, endingangle: 180 })).toEqual([1, 0])
+    expect(side({ sidecount: 6, baseangle: 180, startingangle: 0, endingangle: 180 })).toEqual([-1, 0])
+    expect(side({ sidecount: 6, baseangle: 0, startingangle: 120, endingangle: 60 })).toEqual([1, 0])
+    expect(side({ sidecount: 4, baseangle: 135, startingangle: 78, endingangle: 192 })).toEqual([-1, 0])
+    // The Hydra's top left corner.
+    expect(side({ sidecount: 4, baseangle: -135, startingangle: 0, endingangle: 180, startcompletion: 0.4, endcompletion: 0.6 })).toEqual([-1, -1])
+  })
+
+  // The polygon's `strokealignment` indexes the arc's table (exe 0x14384c208, polygon build
+  // 0x14158b0b1): 0 inside, 1 centered on the outline (the constructor's default), 2 outside.
+  it('a polygon\'s stroke lies on the side its alignment names, corners mitered', () => {
+    const extent = (strokealignment?: number) => {
+      const r: Record<string, number> = { prop_width: 20, prop_height: 40, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, expandtobounds: 1, sidecount: 4, baseangle: 135, strokethickness: 4, fillopacity: 0 }
+      if (strokealignment !== undefined) r.strokealignment = strokealignment
+      const node = { id: `${W}:poly`, order: 0, type: 'vectorpolygonwidget', name: 'poly', screen: W, r }
+      setReticleScreens({ template, weapons: { any: { ...weapon, spec: { nodes: [node], binds: [], exprs: [], anims: [], states: [] } } } })
+      const [p] = reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0 }) as { pts: number[] }[]
+      return [0, 1].map((o) => Math.max(...p.pts.filter((_, i) => i % 2 === o)))
+    }
+    for (const [align, x, y] of [[1, 10, 20], [undefined, 10, 20], [2, 12, 22], [0, 8, 18]] as const) {
+      const [ex, ey] = extent(align)
+      expect(ex).toBeCloseTo(x)
+      expect(ey).toBeCloseTo(y)
+    }
+  })
+
   it('a state pair on a property the viewer has no value for keeps the data values', () => {
     expect(lengths()[1]).toBe(80)
   })
@@ -603,6 +715,53 @@ describe('scope screens', () => {
     expect(box('20e6f96d')).toMatchObject({ w: 800, h: 800 })
   })
 
+  // The BR75 sight's shade #b47acae3: a 10-unit circle at scale 146 with an 1800-unit stroke outside it.
+  // Its opening is 730 units (365 px at 1080p), its edge fading over one WIDGET unit (146), as the exe's
+  // arc build lays it. Stroked along its 80 chords the opening came out 628 units with a hard edge.
+  it('draws a scaled ring with its exact edges and the arc build\'s one-unit fade', () => {
+    const node = (id: string, parent: string | undefined, type: string, r: Record<string, number>, c?: Record<string, Argb>) =>
+      ({ id, parent, order: 0, type, name: id, screen: 's', r, ...(c ? { c } : {}) })
+    const spec = {
+      nodes: [
+        node('s:root', undefined, 'layout_container_widget', { prop_width: 3840, prop_height: 2160 }),
+        node('s:shade', 's:root', 'vectorarcwidget', { prop_width: 10, prop_height: 10, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_pivot_x: 0.5, prop_pivot_y: 0.5, prop_scale_x: 146, prop_scale_y: 146, prop_opacity: 0.8, segmentcount: 80, strokealignment: 2, strokethickness: 1800 }, { strokecolor: [1, 0, 0, 0] }),
+      ],
+      binds: [], exprs: [], anims: [], states: [],
+    }
+    setReticleScreens({ template: empty, weapons: { br: { ...weapon, scope: 'sc', mags: [2.5] } }, scopes: { sc: spec } })
+    const prims = reticlePrims(scopeScreenOf('br')!, { aimCone: 0, bloomCone: 0, sight: { amount: 1, level: 1, mag: 2.5 } })
+    const shade = prims.find((p) => p.kind === 'stroke')
+    if (shade?.kind !== 'stroke' || !shade.ring) throw new Error('no ring')
+    const { m, x, y, inner, outer } = shade.ring
+    expect([m[0] * x + m[4], m[3] * y + m[5]].map((v) => Math.round(v))).toEqual([0, 0])
+    expect(ringFade(shade.ring)!.slice(0, 2).map((r) => r * m[0])).toEqual([657, 803])
+    expect([inner, outer]).toEqual([5, 1805])
+    // A stroke thinner than its two fades keeps the plain stroke.
+    expect(ringFade({ ...shade.ring, outer: inner + 1 })).toBeNull()
+
+    vi.stubGlobal('DOMMatrix', class {})
+    try {
+      const paint = (k: number) => {
+        const stops: [number, string][] = [], radii: number[][] = []
+        let strokes = 0
+        const g = {
+          canvas: { width: 1920, height: 1080 }, save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+          stroke() { strokes++ }, fill() {}, fillRect() {}, setTransform() {}, getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, multiply: (o: unknown) => o }),
+          createRadialGradient: (...a: number[]) => { radii.push(a); return { addColorStop: (at: number, c: string) => stops.push([at, c]) } },
+        }
+        paintReticleScreen(g as unknown as CanvasRenderingContext2D, prims, 960, 540, k, () => null)
+        return { stops, radii, strokes }
+      }
+      const at1080 = paint(0.5)
+      expect(at1080.strokes).toBe(0)
+      expect(at1080.radii).toEqual([[5, 5, 4.5, 5, 5, 1805.5]])
+      expect(at1080.stops.map(([at]) => at)).toEqual([0, 1 / 1801, 1800 / 1801, 1])
+      expect(at1080.stops[0][1]).not.toBe(at1080.stops[1][1])
+      // Where the fade is under a pixel the canvas's own antialiasing is the fade.
+      expect(paint(0.001).strokes).toBe(1)
+    } finally { vi.unstubAllGlobals() }
+  })
+
   // The Commando sight (0cebbdc9): its MAG label sets a height of 100 and no width, centered, 1320 of
   // right margin, its text right-aligned. The text widget is the base widget's 240 wide (exe), so the
   // text ends 540 left of center, not 660.
@@ -795,5 +954,150 @@ describe.skipIf(!served)('every sight screen, the only ADS overlay', () => {
       }
     }
     expect(rows.length).toBeGreaterThan(0)
+  })
+})
+
+// Two hip faults, fed the served widgets' own values (reticle-screens.json, `libtool cui`).
+describe('discs and repeated template instances', () => {
+  const empty: SpecPart = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
+  const weaponOf = (screen: string, spec: SpecPart) => ({ weap: '', screen, aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, spec })
+  const strokes = (prims: ReticlePrim[]) => prims.filter((p): p is Extract<ReticlePrim, { kind: 'stroke' }> => p.kind === 'stroke')
+
+  // The Shock Rifle's center dot (cusc 27000c0d, #536bab00): an arc 4 x 4, stroke 4 at alignment 1,
+  // which the exe centers on the edge (0x14384ba78: 0 inside, 1 centered, 2 outside), so the stroke
+  // runs from radius 0 to 4: a disc of radius 4.
+  it('a stroke lies inside, on or outside the edge by its alignment, and a dot\'s reaches the center', () => {
+    const dot = { id: '27000c0d:4d701f78a62570bd', order: 0, type: 'vectorarcwidget', name: '#536bab00', screen: '27000c0d', r: { prop_height: 4, prop_width: 4, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_margin_bottom: 0, prop_margin_left: 0, prop_margin_right: 0, prop_margin_top: 0, prop_visible: 1, segmentcount: 60, strokealignment: 1, strokethickness: 4 } }
+    setReticleScreens({ template: empty, weapons: { shock: weaponOf('27000c0d', { ...empty, nodes: [dot] }) } })
+    const [s] = strokes(reticlePrims(reticleScreenOf('shock')!, { aimCone: 40, bloomCone: 0 }))
+    expect(s.ring).toMatchObject({ inner: 0, outer: 4 })
+    expect(s.width).toBe(4)
+    const radii: number[] = []
+    for (let i = 0; i < s.pts.length; i += 2) radii.push(Math.hypot(s.pts[i], s.pts[i + 1]))
+    expect(Math.min(...radii)).toBeCloseTo(2)
+    expect(Math.max(...radii)).toBeCloseTo(2)
+    expect(ringFade(s.ring!)).toEqual([0, 0, 3.5, 4.5])
+    // A ring of 40 x 40, stroke 4: alignment 0 inside (16 to 20), 1 or none centered (18 to 22), 2 outside (20 to 24).
+    const ringAt = (strokealignment?: number) => {
+      const r: Record<string, number> = { ...dot.r, prop_width: 40, prop_height: 40 }
+      if (strokealignment === undefined) delete r.strokealignment
+      else r.strokealignment = strokealignment
+      setReticleScreens({ template: empty, weapons: { shock: weaponOf('27000c0d', { ...empty, nodes: [{ ...dot, r }] }) } })
+      const [ring] = strokes(reticlePrims(reticleScreenOf('shock')!, { aimCone: 40, bloomCone: 0 }))
+      expect(ring.width).toBe(4)
+      return [ring.ring!.inner, ring.ring!.outer]
+    }
+    expect(ringAt(0)).toEqual([16, 20])
+    expect(ringAt(1)).toEqual([18, 22])
+    expect(ringAt()).toEqual([18, 22])
+    expect(ringAt(2)).toEqual([20, 24])
+    expect(ringFade({ m: [1, 0, 0, 1, 0, 0], x: 20, y: 20, inner: 16, outer: 20 })).toEqual([15.5, 16.5, 19.5, 20.5])
+  })
+
+  // The Stalker Rifle's hip screen 98d726d4 places the chevron screen bf243f01 four times (format 11
+  // names the later instances "/2" to "/4"): each draws, at its own rotation (225, -45, 135, 45).
+  it('each instance of a template placed more than once draws its own chevron', () => {
+    const C = 'bf243f01:43a1a9e94abed340', L = 'bf243f01:4dfa93b4bd0cb519'
+    const nodes: SpecPart['nodes'] = []
+    const binds: SpecPart['binds'] = []
+    for (const [suffix, rot] of [['', 225], ['/2', -45], ['/3', 135], ['/4', 45]] as const) {
+      nodes.push({ id: C + suffix, order: 0, type: 'layout_container_widget', name: `#${rot}`, screen: 'bf243f01', r: { prop_resize_width_to_content: 1, prop_height: 120, prop_vertical_alignment: 0.5, prop_horizontal_alignment: 0.5, prop_pivot_x: 0.5, prop_pivot_y: 0.5, prop_rotation_z: rot } })
+      nodes.push({ id: L + suffix, parent: C + suffix, order: 0, type: 'vectorlinewidget', name: '#c4563dc4', screen: 'bf243f01', r: { prop_width: 0, prop_height: 24, prop_vertical_alignment: 1, prop_horizontal_alignment: 0.5, length: 16, angle: 90, endtaper: 1, starttaper: 8, strokethickness: 4, prop_margin_top: 4 } })
+      binds.push({ target: C + suffix, prop: 'prop_height', source: 'fovadjustedbloom_adjustedconeincanvasunitsx', sourceNode: 'b12b25bd:48cb882552693664', sourceType: 'weaponreticledc', ctx: true, screen: '98d726d4' })
+    }
+    setReticleScreens({ template: empty, weapons: { hinf_stalker_rifle: weaponOf('98d726d4', { ...empty, nodes, binds }) } })
+    const fills = reticlePrims(reticleScreenOf('hinf_stalker_rifle')!, { aimCone: 44, bloomCone: 60 }).filter((p) => p.kind === 'fill') as { pts: number[] }[]
+    expect(fills).toHaveLength(4)
+    const quadrant = (pts: number[]) => {
+      let x = 0, y = 0
+      for (let i = 0; i < pts.length; i += 2) { x += pts[i]; y += pts[i + 1] }
+      return `${Math.sign(x)},${Math.sign(y)}`
+    }
+    expect(new Set(fills.map((f) => quadrant(f.pts))).size).toBe(4)
+  })
+
+  // A container that resizes to its content measures padding + content, a negative padding shrinking
+  // it (exe 0x141572db0 / 0x1415730b0). The Stalker chevron (bf243f01, values from `libtool cui
+  // bf243f01`): the group #182b4df6 has `prop_padding_bottom` -10 and holds the wedge (a 24-tall box,
+  // margin_top 4, bottom-aligned) and the 5 x 6 block; the faint copy #8204d42d has -20 and
+  // margin_top -5. At a 10-unit cone each wedge runs from 21 to 5 units out, the faint ones from 26 to
+  // 10: four separate arrows, opposite tips 10 apart.
+  it('a content-sized group counts its padding, so the Stalker wedges stop 5 units from the center', () => {
+    const nodes: SpecPart['nodes'] = []
+    const binds: SpecPart['binds'] = []
+    for (const [suffix, rot] of [['', 225], ['/2', -45], ['/3', 135], ['/4', 45]] as const) {
+      const C = 'bf243f01:43a1a9e94abed340' + suffix
+      nodes.push({ id: C, order: 0, type: 'layout_container_widget', name: '#79c57078', screen: 'bf243f01', r: { prop_resize_width_to_content: 1, prop_height: 120, prop_vertical_alignment: 0.5, prop_horizontal_alignment: 0.5, prop_pivot_x: 0.5, prop_pivot_y: 0.5, prop_rotation_z: rot } })
+      binds.push({ target: C, prop: 'prop_height', source: 'fovadjustedbloom_adjustedconeincanvasunitsx', sourceNode: 'b12b25bd:48cb882552693664', sourceType: 'weaponreticledc', ctx: true, screen: '98d726d4' })
+      for (const [g, pad, top, opacity] of [['8b9473', -10, 0, 1], ['c06fbd', -20, -5, 0.1]] as const) {
+        const G = `bf243f01:0000000000${g}${suffix}`
+        nodes.push({ id: G, parent: C, order: g === '8b9473' ? 0 : 1, type: 'layout_container_widget', name: '#group', screen: 'bf243f01', r: { prop_resize_height_to_content: 1, prop_resize_width_to_content: 1, prop_vertical_alignment: 0, prop_horizontal_alignment: 0.5, prop_padding_bottom: pad, prop_pivot_x: 0.5, prop_pivot_y: 1, prop_width: 24, prop_height: 24, prop_margin_top: top, prop_opacity: opacity, prop_offset_y: -20 } })
+        nodes.push({ id: `${G}L`, parent: G, order: 0, type: 'vectorlinewidget', name: '#wedge', screen: 'bf243f01', r: { prop_width: 0, prop_height: 24, prop_vertical_alignment: 1, prop_horizontal_alignment: 0.5, length: 16, angle: 90, endtaper: 1, starttaper: 8, strokethickness: 4, prop_margin_top: 4 } })
+        nodes.push({ id: `${G}P`, parent: G, order: 1, type: 'vectorpolygonwidget', name: '#block', screen: 'bf243f01', r: { sidecount: 4, expandtobounds: 1, strokealignment: 2, prop_vertical_alignment: 0, prop_horizontal_alignment: 0.5, prop_width: 5, prop_height: 6, prop_pivot_x: 0.5 }, c: { fillcolor: [1, 1, 1, 1] } })
+      }
+    }
+    setReticleScreens({ template: empty, weapons: { hinf_stalker_rifle: weaponOf('98d726d4', { ...empty, nodes, binds }) } })
+    const fills = reticlePrims(reticleScreenOf('hinf_stalker_rifle')!, { aimCone: 44, bloomCone: 10 }).filter((p) => p.kind === 'fill') as Extract<ReticlePrim, { kind: 'fill' }>[]
+    const wedges = fills.filter((f) => f.pts.length === 12)
+    expect(wedges).toHaveLength(8)
+    const radii = (pts: number[]) => {
+      const r: number[] = []
+      for (let i = 0; i < pts.length; i += 2) r.push(Math.hypot(pts[i], pts[i + 1]))
+      return r
+    }
+    // The tip is 1 wide: its two corners sit sqrt(5^2 + 0.5^2) out; the wide end 8 wide at 21.
+    const solid = wedges.filter((f) => f.rgba[3] > 0.5), faint = wedges.filter((f) => f.rgba[3] < 0.5)
+    expect(solid).toHaveLength(4)
+    for (const f of solid) {
+      expect(Math.min(...radii(f.pts))).toBeCloseTo(Math.hypot(5, 0.5), 5)
+      expect(Math.max(...radii(f.pts))).toBeCloseTo(Math.hypot(21, 4), 5)
+    }
+    for (const f of faint) expect(Math.min(...radii(f.pts))).toBeCloseTo(Math.hypot(10, 0.5), 5)
+    // Four separate arrows: no wedge reaches the center, one in each diagonal quadrant.
+    const quadrant = (pts: number[]) => {
+      let x = 0, y = 0
+      for (let i = 0; i < pts.length; i += 2) { x += pts[i]; y += pts[i + 1] }
+      return `${Math.sign(x)},${Math.sign(y)}`
+    }
+    expect(new Set(solid.map((f) => quadrant(f.pts))).size).toBe(4)
+  })
+
+  // A positive padding grows the content-sized box: a bottom-aligned group with padding 10 / 6 over a
+  // 20-tall line is 36 tall, and the line starts 10 below its top (padding_top is the content origin).
+  it('a content-sized group with positive padding is padding + content tall', () => {
+    const R = 'aaaaaaaa:0000000000000001', G = 'aaaaaaaa:0000000000000002', L = 'aaaaaaaa:0000000000000003'
+    const nodes: SpecPart['nodes'] = [
+      { id: R, order: 0, type: 'layout_container_widget', name: '#root', screen: 'aaaaaaaa', r: { prop_width: 100, prop_height: 100, prop_vertical_alignment: 0.5, prop_horizontal_alignment: 0.5 } },
+      { id: G, parent: R, order: 0, type: 'layout_container_widget', name: '#group', screen: 'aaaaaaaa', r: { prop_resize_height_to_content: 1, prop_width: 0, prop_vertical_alignment: 1, prop_horizontal_alignment: 0.5, prop_padding_top: 10, prop_padding_bottom: 6 } },
+      { id: L, parent: G, order: 0, type: 'vectorlinewidget', name: '#line', screen: 'aaaaaaaa', r: { prop_width: 0, prop_height: 20, length: 20, angle: 90, strokethickness: 2 } },
+    ]
+    setReticleScreens({ template: empty, weapons: { hinf_test_rifle: weaponOf('aaaaaaaa', { ...empty, nodes }) } })
+    const fills = reticlePrims(reticleScreenOf('hinf_test_rifle')!, { aimCone: 44, bloomCone: 10 }).filter((p) => p.kind === 'fill') as Extract<ReticlePrim, { kind: 'fill' }>[]
+    expect(fills).toHaveLength(1)
+    const ys = fills[0].pts.filter((_, i) => i % 2 === 1)
+    // The root spans -50..50; the 36-tall group sits on its bottom (14..50), the line from 24 to 44.
+    expect(Math.min(...ys)).toBeCloseTo(24, 5)
+    expect(Math.max(...ys)).toBeCloseTo(44, 5)
+  })
+})
+
+describe('linePrims: end opacities and completions (vertex program a2593777, line build 0x1415873e3)', () => {
+  const run = (r: Record<string, number>) => {
+    const out: ReticlePrim[] = []
+    linePrims(out, (_id, prop, fb = prop === 'startcompletion' ? 0 : 1) => r[prop] ?? fb, () => undefined, 'l', [1, 0, 0, 1, 0, 0], 1, [1, 1, 1, 1], 0, false)
+    return out[0] as Extract<ReticlePrim, { kind: 'fill' }> | undefined
+  }
+  it('runs start -> stroke -> end, linear over each half, 0 a real 0 and below 0 the stroke opacity', () => {
+    expect([0, 0.25, 0.5, 0.75, 1].map((t) => lineFadeAt(0, 0, t))).toEqual([0, 0.5, 1, 0.5, 0])
+    expect(run({ length: 80, strokethickness: 3, angle: 90, startstrokeopacity: 0, endstrokeopacity: 0 })?.fade).toMatchObject({ a0: 0, a1: 0 })
+    expect(run({ length: 80, strokethickness: 3, startstrokeopacity: -1, endstrokeopacity: -1 })?.fade).toBeUndefined()
+  })
+  it('cuts the line at its completions and keeps the whole line\'s fade', () => {
+    const p = run({ length: 80, strokethickness: 4, startcompletion: 0, endcompletion: 0.25, startstrokeopacity: 0, endstrokeopacity: 0 })!
+    // Two points per side (no middle row inside the cut), ending at 20 units along the x axis.
+    expect(p.pts.length).toBe(8)
+    expect(Math.max(...p.pts.filter((_, i) => i % 2 === 0))).toBeCloseTo(20, 6)
+    expect(p.fade).toMatchObject({ x0: 0, x1: 80, a0: 0, a1: 0 })
+    expect(run({ length: 80, strokethickness: 4, startcompletion: 0.5, endcompletion: 0.5 })).toBeUndefined()
   })
 })

@@ -124,6 +124,11 @@ const (
 	emitterOffBillboard   = 0xd4
 	emitterOffInterpolant = 0x17c
 	emitterOffMovement    = 0x3dc
+	// LOCAL-CHANGE (infinite-theater-3d fix/particle-near-fade): the emitter's own "particle
+	// movement" struct starts at +0x3cc and is a pmov root inline (its "template" reference is the
+	// +0x3dc above = +0x10, flags +0x3f8 = +0x2c); its "movements" block is +0x400 = +0x34, laid out
+	// as a pmov's (pmov.go readMovements). It carries per-system values and filled runtime fields.
+	emitterOffMovements = 0x400
 	// LOCAL-CHANGE (infinite-theater-3d): the relative direction's two Euler triples (yaw, pitch,
 	// roll, radians, Halo's object convention), A at +0x11c and B at +0x128, inside the
 	// relativeDirection property struct (+0xf8); the engine blends A to B by that property's output
@@ -149,6 +154,16 @@ const (
 	// LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade): the "particle center offset"
 	// (2 x f32), which the engine turns into the sprite rect's x, y (ParticleEmitter.CenterOffset).
 	emitterOffCenterOffset = 0x194
+	// LOCAL-CHANGE (infinite-theater-3d fix/particle-edge-fade): the "angle fade range" (+0xdc) and
+	// "angle fade cutoff" (+0xe0), f32 degrees each, the edge-on fade's constants (sprite vertex
+	// program 8b9fc04d L1461-L1484; infinite-library camera-distance-curve.md, 2026-12-16).
+	emitterOffAngleFadeRange  = 0xdc
+	emitterOffAngleFadeCutoff = 0xe0
+	// LOCAL-CHANGE (infinite-theater-3d feat/emitter-child-effects): the emitter's effect list
+	// TagBlock (+0xe4, 0x24 records, the effe reference at +0x04; infinite-library particle_effects.go).
+	emitterOffEffects        = 0xe4
+	effeEffectRecordSize     = 0x24
+	effeEffectOffRef         = 0x04
 	emitterOffAccelStart     = 0x394
 	emitterOffAccelEnd       = 0x3a0
 	// LodEventsParallel: the level's flags bit for events that start together (else in turn).
@@ -221,8 +236,12 @@ type ParticleEmitter struct {
 	Billboard         int
 	// Movement is the emitter's particle movement template (`pmov`), 0 for none: read as a tag
 	// reference like every other in the package (GlobalID at the tag reference's +0x08, not the
-	// 8-byte header's word). Listed, not applied: the templates are physics force settings.
+	// 8-byte header's word). The fallback for Movements (the inline struct's own copy).
 	Movement uint32
+	// Movements: the movements of the emitter's own inline particle movement struct
+	// (emitterOffMovements), nil when it has none or it did not read. LOCAL-CHANGE
+	// (infinite-theater-3d fix/particle-near-fade).
+	Movements []Movement
 	// RelativeAngles: the relative direction's Euler triples A and B (yaw, pitch, roll, radians).
 	// LOCAL-CHANGE (infinite-theater-3d).
 	RelativeAngles [2][3]float32
@@ -231,8 +250,16 @@ type ParticleEmitter struct {
 	// prt3's sprite rect z, w and overwrites x = -(cx + 0.5) x z, y = 2 cy - 1 from it
 	// (0x140830105..0x140830185; infinite-library oddball-materials.md section 4, CONFIRMED).
 	CenterOffset   [2]float32
+	// AngleFadeRange and AngleFadeCutoff: the emitter's "angle fade range" (+0xdc) and "angle fade
+	// cutoff" (+0xe0), degrees, read when particle appearance bit 5 ("fade when viewed edge-on") is
+	// set. LOCAL-CHANGE (infinite-theater-3d fix/particle-edge-fade).
+	AngleFadeRange, AngleFadeCutoff float32
+	// Effects are the effects (`effe`) the emitter's list names, in record order: each particle
+	// carries them. LOCAL-CHANGE (infinite-theater-3d feat/emitter-child-effects), from
+	// infinite-library ParticleEmitter.Effects.
+	Effects        []uint32
 	Properties     map[string]MappingFunction
-	propertyErrors []string
+	propertyErrors                  []string
 }
 
 // ParticleSystem is one particle system of the effect's first level of detail.
@@ -464,6 +491,23 @@ func (out *ParticleEffect) readSystem(n *tagNavigator, sysBlock, s int, rec []by
 		if err != nil {
 			return sp, fmt.Errorf("emitter %d: %w", k, err)
 		}
+		// LOCAL-CHANGE (infinite-theater-3d fix/particle-near-fade): the inline movements; an
+		// unreadable block leaves them nil (the template stands in), never the emitter out.
+		if mv, err := readMovements(n, block, k*EmitterSize+emitterOffMovements); err == nil {
+			em.Movements = mv
+		}
+		// LOCAL-CHANGE (infinite-theater-3d feat/emitter-child-effects): the emitter's effect list,
+		// ported from infinite-library readEmitter (0x24 records at +0xe4, the effe reference at
+		// each record's +0x04; a record of another group is none).
+		fx, nfx, err := n.records(block, k*EmitterSize+emitterOffEffects, effeEffectRecordSize)
+		if err != nil {
+			return sp, fmt.Errorf("emitter %d: effect list: %w", k, err)
+		}
+		for j := 0; j < nfx; j++ {
+			if id, g := tagRef(fx, j*effeEffectRecordSize+effeEffectOffRef); id != 0 && g == groupEffect {
+				em.Effects = append(em.Effects, id)
+			}
+		}
 		sp.Emitters = append(sp.Emitters, em)
 	}
 	return sp, nil
@@ -484,7 +528,9 @@ func readEmitter(rec []byte, base int, data map[int][]byte) (ParticleEmitter, er
 		EmitterFlags: int(rec[emitterOffEmitterFlags]), InterpolantEnd: vec(emitterOffInterpolantEnd),
 		AccelerationStart: vec(emitterOffAccelStart), AccelerationEnd: vec(emitterOffAccelEnd),
 		TintOverrideMode: int(rec[emitterOffTintOverride]), Tint2OverrideMode: int(rec[emitterOffTint2Override]),
-		CenterOffset: [2]float32{finite(f32At(rec, emitterOffCenterOffset)), finite(f32At(rec, emitterOffCenterOffset+4))}}
+		CenterOffset: [2]float32{finite(f32At(rec, emitterOffCenterOffset)), finite(f32At(rec, emitterOffCenterOffset+4))},
+		// LOCAL-CHANGE (infinite-theater-3d fix/particle-edge-fade).
+		AngleFadeRange: finite(f32At(rec, emitterOffAngleFadeRange)), AngleFadeCutoff: finite(f32At(rec, emitterOffAngleFadeCutoff))}
 	// The movement template is a tag reference like any other in the package (objects.go tagRef):
 	// its GlobalID sits at the reference's +0x08, the header's first word (0xbcbcbcbc, a fill
 	// float) at +0x00. A reference of a group other than pmov is none, not an id.

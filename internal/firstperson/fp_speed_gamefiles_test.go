@@ -25,6 +25,7 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
@@ -155,7 +156,7 @@ func TestFPComponentTiming(t *testing.T) {
 
 	// Serial rig builds (read once per distinct rig through the memo, encode per weapon).
 	dir := t.TempDir()
-	dep := &depot{dir: dir, seen: map[string]bool{}}
+	dep := texdepot.New(dir)
 	memo := &rigMemo{entry: map[cleFull]*rigInFlight{}}
 	t0 = time.Now()
 	var serialOK int
@@ -171,7 +172,7 @@ func TestFPComponentTiming(t *testing.T) {
 
 	// Parallel rig builds on the worker pool.
 	parDir := t.TempDir()
-	dep2 := &depot{dir: parDir, seen: map[string]bool{}}
+	dep2 := texdepot.New(parDir)
 	memo2 := &rigMemo{entry: map[cleFull]*rigInFlight{}}
 	order := parallel.Sequence(len(weapons))
 	t0 = time.Now()

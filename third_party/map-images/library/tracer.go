@@ -131,6 +131,27 @@ const (
 	tracMatOffRT  = 0x58
 
 	tracRTSize = 0x40
+	// tracConstSize: one material constant register (LOCAL-CHANGE fix/tracer-exposure).
+	tracConstSize = 0x10
+	// tracOffShader: the record's material shader reference (LOCAL-CHANGE fix/s7-streak): a tagRef at
+	// +0x164 (GlobalID +0x16c, group "shdv" +0x178), the efge "actual material" layout (shader +0xc,
+	// blend +0x64) on the record's material at +0x158, whose blend byte is +0x1bc. 5bd7f9a7 reads
+	// f46f7843 (tracer 0) and 372f7b60 (tracer 1), the shaders whose $Globals match each material's
+	// constant registers and texture slots.
+	tracOffShader = 0x164
+	// tracTexRecSize, tracTexOffSlot: a texture record of the material's texture block (Z-15 trac.xml
+	// "postprocess definition/textures": bitmap tagRef +0x00, bindless parameter register offset u16
+	// +0x2a, sampler state view +0x30..+0x37); the slot is the byte offset in the shader's $Globals of
+	// the `<name>_textureIndex` the bitmap fills (LOCAL-CHANGE fix/s7-streak).
+	tracTexRecSize = 0x38
+	tracTexOffSlot = 0x2a
+	// tracOffBlendMode: the record's alpha blend mode byte (LOCAL-CHANGE fix/s7-tracer).
+	tracOffBlendMode = 0x1bc
+	// tracOffUVTiling, tracOffUVScroll: the record's uv tiling and scrolling pairs (LOCAL-CHANGE fix/s7-tracer).
+	tracOffUVTiling = 0x1c8
+	tracOffUVScroll = 0x1d0
+	// tracOffAppearance: the record's appearance flags (LOCAL-CHANGE fix/s7-tracer).
+	tracOffAppearance = 0x160
 )
 
 // The texture block's bitmap references. The block's first reference is a standard tagRef at
@@ -173,11 +194,28 @@ var tracFns = []struct {
 type TracerMaterial struct {
 	// Textures are the material's bitmap references (the `bitm` GlobalIDs its texture block
 	// names, in first-seen order over the proven offsets).
-	Textures   []uint32 `json:"textures,omitempty"`
-	SortOffset float32  `json:"sortOffset"`
-	AlphaBlend int      `json:"alphaBlend"`
-	SortLayer  int      `json:"sortLayer"`
-	Flags      int      `json:"flags"`
+	Textures []uint32 `json:"textures,omitempty"`
+	// Shader is the record's material shader (+0x164; LOCAL-CHANGE fix/s7-streak), 0 when unset.
+	Shader uint32 `json:"shader,omitempty"`
+	// Slots are every texture record's bitmap with the $Globals byte offset of the texture index it
+	// fills (+0x2a; LOCAL-CHANGE fix/s7-streak): 5bd7f9a7 tracer 1 binds 5828aa9d at 0
+	// (basemap_textureIndex) and 82482d69 at 12 (372f7b60's palette_textureIndex).
+	Slots []TracerTextureSlot `json:"slots,omitempty"`
+	// ConstantWords are the material constants' registers as 32-bit words, register by register
+	// (LOCAL-CHANGE fix/tracer-exposure): 5bd7f9a7 tracer 1's register 3 is (0, 1, u1, 0), so
+	// manualExposure (byte 48) 0, exposureAmount (52) 1.
+	ConstantWords []uint32 `json:"constantWords,omitempty"`
+	SortOffset    float32  `json:"sortOffset"`
+	AlphaBlend    int      `json:"alphaBlend"`
+	SortLayer     int      `json:"sortLayer"`
+	Flags         int      `json:"flags"`
+}
+
+// TracerTextureSlot is one texture record of a tracer material: its bitmap and the byte offset in
+// the shader's $Globals of the texture index it fills (LOCAL-CHANGE fix/s7-streak).
+type TracerTextureSlot struct {
+	Bitmap uint32 `json:"bitmap"`
+	Offset int    `json:"offset"`
 }
 
 // Tracer is one tracer of a tracer system: the streak a round leaves.
@@ -192,11 +230,20 @@ type Tracer struct {
 	Shape float32 `json:"shape"`
 	// Sides is the +0x0c u32 (UNPROVEN: 0 in every tracer of the installation; Z-15's "number of
 	// n-gon sides" does not fit a field that never leaves zero).
-	Sides int `json:"sides"`
+	Sides            int     `json:"sides"`
 	OriginFadeRange  float32 `json:"originFadeRange"`
 	OriginFadeCutoff float32 `json:"originFadeCutoff"`
 	EdgeFadeRange    float32 `json:"edgeFadeRange"`
 	EdgeFadeCutoff   float32 `json:"edgeFadeCutoff"`
+	// UVTiling and UVScroll are the record's +0x1c8 and +0x1d0 float pairs (Z-15 "uv tiling",
+	// "uv scrolling"; LOCAL-CHANGE fix/s7-tracer). The vertex program f46f7843/05aeb4fa writes
+	// u = tiling.x x profile record +0x50 + scroll.x x game time (+ uvOffset).
+	UVTiling [2]float32 `json:"uvTiling"`
+	UVScroll [2]float32 `json:"uvScroll"`
+	// AppearanceFlags is the record's u16 +0x160 (Z-15 "appearance flags"; LOCAL-CHANGE
+	// fix/s7-tracer). The vertex program applies the origin fade on bit 6 and the edge fade on bit
+	// 7; the spawn fill 0x1429a312c takes the spawn alpha from the effect on bit 2 (else 1).
+	AppearanceFlags uint16 `json:"appearanceFlags"`
 	// Properties are the tracer's mapping functions, by the Z-15 names (see tracFns): the
 	// shape and timing a renderer needs (length, profile size, profile lifespan, profile
 	// alpha, profile intensity, ...).
@@ -281,6 +328,25 @@ func readTracer(n *tagNavigator, tBlock, k int, t []byte, id uint32) (Tracer, er
 		}
 		tr.Material = m
 	}
+	// LOCAL-CHANGE (fix/s7-tracer): the material's alpha blend mode is the record's own byte +0x1bc
+	// (Z-15 trac.xml "actual material/alpha blend mode", the same value its postprocess definition
+	// carries at +0x54, the prt3 convention). trac 5bd7f9a7 reads 3 (alpha_blend) on both tracers;
+	// the runtime block's byte above reads 0.
+	if tr.Material != nil && len(t) > tracOffBlendMode {
+		tr.Material.AlphaBlend = int(t[tracOffBlendMode])
+	}
+	if tr.Material != nil && len(t) >= tracOffShader+0x18 {
+		if sh, g := tagRef(t, tracOffShader); g == "shdv" {
+			tr.Material.Shader = sh
+		}
+	}
+	if len(t) >= tracOffUVScroll+8 {
+		tr.UVTiling = [2]float32{finite(f32At(t, tracOffUVTiling)), finite(f32At(t, tracOffUVTiling+4))}
+		tr.UVScroll = [2]float32{finite(f32At(t, tracOffUVScroll)), finite(f32At(t, tracOffUVScroll+4))}
+	}
+	if len(t) >= tracOffAppearance+2 {
+		tr.AppearanceFlags = uint16(t[tracOffAppearance]) | uint16(t[tracOffAppearance+1])<<8
+	}
 	return tr, nil
 }
 
@@ -322,6 +388,14 @@ func readTracMaterial(n *tagNavigator, mat int, id uint32, k int) (*TracerMateri
 		if bitm, g := tagRef(tb, tracTexOffPrimary); g == groupBitmap && bitm != 0 && bitm != tagRefNone {
 			m.Textures = append(m.Textures, bitm)
 		}
+		// Every texture record with its slot (LOCAL-CHANGE fix/s7-streak), when the block is whole records.
+		if len(tb)%tracTexRecSize == 0 {
+			for o := 0; o+tracTexRecSize <= len(tb); o += tracTexRecSize {
+				if bitm, g := tagRef(tb, o); g == groupBitmap && bitm != 0 && bitm != tagRefNone {
+					m.Slots = append(m.Slots, TracerTextureSlot{Bitmap: bitm, Offset: int(u16(tb, o+tracTexOffSlot))})
+				}
+			}
+		}
 	}
 	if rt := n.tagBlock(mat, tracMatOffRT); rt >= 0 {
 		rb := n.bytes(rt)
@@ -332,7 +406,27 @@ func readTracMaterial(n *tagNavigator, mat int, id uint32, k int) (*TracerMateri
 			m.Flags = u32(rb, 0x38)
 		}
 	}
+	// LOCAL-CHANGE (fix/tracer-exposure): the same block read as the postprocess definition's material
+	// constants (16-byte registers, the material shader's $Globals in order; beam.go's postprocess
+	// layout, Z-15 "postprocess definition/material constants"), kept as raw words so a uint field
+	// (manualExposure, u32 1) keeps its bits. CONFIRMED by read-back: TestTracerLookReadBack
+	// (internal/weapons, gamefiles) matches `libtool tracer`'s registers word for word on 10 tracers
+	// of 5 tags and 7 shaders.
+	if cb, nc, err := n.records(mat, tracMatOffRT, tracConstSize); err == nil {
+		for w := 0; w < nc*4; w++ {
+			m.ConstantWords = append(m.ConstantWords, uint32(u32(cb, 4*w)))
+		}
+	}
 	return m, nil
+}
+
+// ConstantWord is the 32-bit word at $Globals byte `off` of the material constants (LOCAL-CHANGE
+// fix/tracer-exposure); false outside them or off a word boundary.
+func (m *TracerMaterial) ConstantWord(off int) (uint32, bool) {
+	if m == nil || off < 0 || off%4 != 0 || off/4 >= len(m.ConstantWords) {
+		return 0, false
+	}
+	return m.ConstantWords[off/4], true
 }
 
 // TracerSystem reads the tracer system `id`.

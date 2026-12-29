@@ -10,6 +10,6 @@ require (
 	golang.org/x/sys v0.50.0
 )
 
-require github.com/klauspost/compress v1.20.3 // indirect
+require github.com/klauspost/compress v1.20.3
 
 replace github.com/webview/webview_go => ./third_party/webview_go

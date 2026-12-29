@@ -28,9 +28,11 @@
 import * as THREE from 'three'
 
 import { compileReady } from './compileReady3d'
+import { showHidden } from './mapPieces3d'
 import type { PassGpuTimer } from './passGpuTimer3d'
 import { seeOccluded } from './playerHide3d'
 import { SHADOW_PROXY_LAYER } from './shadowProxy3d'
+import { forgetShown } from './shownChildren3d'
 
 type ShadowRender = (lights: THREE.Light[], scene: THREE.Object3D, camera: THREE.Camera) => void
 
@@ -61,6 +63,24 @@ export function stockShadowRender(renderer: THREE.WebGLRenderer): ShadowRender {
   const shadowMap = renderer.shadowMap as THREE.WebGLShadowMap & { render?: ShadowRender }
   const stock = originalRender.get(shadowMap) ?? shadowMap.render
   return stock ? stock.bind(shadowMap) : () => {}
+}
+
+/**
+ * freeDepth frees `target`'s depth buffer (64 MB at 4096) once its last caster is drawn: the static
+ * map is only sampled after that (its color holds the depth, packed), and a redone one is a new
+ * target. Detached first: an attached buffer outlives its delete. The render target is given back.
+ */
+export function freeDepth(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget): void {
+  const own = renderer.properties?.get(target) as { __webglDepthbuffer?: WebGLRenderbuffer } | undefined
+  if (!own?.__webglDepthbuffer || target.stencilBuffer || target.depthTexture) return
+  const gl = renderer.getContext()
+  const [bound, face, mip] = [renderer.getRenderTarget(), renderer.getActiveCubeFace(), renderer.getActiveMipmapLevel()]
+  renderer.setRenderTarget(target)
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, null)
+  gl.deleteRenderbuffer(own.__webglDepthbuffer)
+  own.__webglDepthbuffer = undefined
+  target.depthBuffer = false
+  renderer.setRenderTarget(bound, face, mip)
 }
 
 export class ShadowSplit {
@@ -199,6 +219,8 @@ export class ShadowSplit {
   private render(lights: THREE.Light[], scene: THREE.Object3D, camera: THREE.Camera): void {
     const shadowMap = this.renderer.shadowMap
     if (!shadowMap.enabled || (!shadowMap.autoUpdate && !shadowMap.needsUpdate)) return
+    // The scene is projected: the casters the scene pass left out as hidden still cast (`mapPieces3d`).
+    showHidden()
     const info = this.renderer.info?.render
     const calls = info?.calls ?? 0
     const triangles = info?.triangles ?? 0
@@ -230,9 +252,11 @@ export class ShadowSplit {
     const shadow = this.sun.shadow
     if (this.dirty || !this.kept) {
       this.staticPart.children = this.statics
+      forgetShown(this.staticPart)
       this.stock(lights, this.staticPart, camera)
       this.kept?.dispose()
       this.kept = shadow.map
+      if (this.kept) freeDepth(this.renderer, this.kept)
       // A fresh target for the moving part: three makes it at the next pass, at the same size.
       shadow.map = null
       this.dirty = false
@@ -250,6 +274,7 @@ export class ShadowSplit {
       if (this.restingSet.size === 0) moving.push(root)
       else for (const c of root.children) if (!this.restingSet.has(c)) moving.push(c)
     }
+    forgetShown(this.movingPart)
     this.stock(lights, this.movingPart, camera)
     // The resting tier's merge waits until every caster is drawn: a merge is a nested
     // `renderer.render`, whose end tells three's clipping the shadow pass is over, and the moving

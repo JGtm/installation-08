@@ -19,6 +19,7 @@
 import * as THREE from 'three'
 import type { GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 
+import { ownedTexture } from './ownedTexture3d'
 import { sessionPmrem } from './sessionPmrem3d'
 
 /** The scene extras key (himap glb_reflection.go CleReflexionGLB). */
@@ -314,18 +315,24 @@ export function planVolumeTexels(volumes: readonly (ReflectionVolume | null)[], 
  */
 export function volumeFade(v: ReflectionVolume, p: readonly [number, number, number]): number {
   if (!v.active) return 0
-  const q = [0, 1, 2].map((i) => (p[i] - v.center[i]) / v.extents[i])
+  // No array is made: it runs for every volume of the map, several times a picture (`strongestVolume`).
+  const { center, extents, blendDistance } = v
+  const x = Math.abs((p[0] - center[0]) / extents[0])
+  const y = Math.abs((p[1] - center[1]) / extents[1])
+  const z = Math.abs((p[2] - center[2]) / extents[2])
   let f: number
   if (v.shape === 'sphere') {
-    const len = Math.hypot(q[0], q[1], q[2])
+    const len = Math.hypot(x, y, z)
     if (len >= 1) return 0
-    const r = v.blendDistance / v.extents[2]
+    const r = blendDistance / extents[2]
     f = r === 0 ? 1 : Math.min((1 - len) / r, 1)
   } else {
-    if (q.some((x) => Math.abs(x) >= 1)) return 0
-    const r = v.extents.map((e) => v.blendDistance / e)
+    if (x >= 1 || y >= 1 || z >= 1) return 0
+    const rx = blendDistance / extents[0]
+    const ry = blendDistance / extents[1]
+    const rz = blendDistance / extents[2]
     f = 1
-    if (r.every((x) => x !== 0)) for (let i = 0; i < 3; i++) f *= Math.min((1 - Math.abs(q[i])) / r[i], 1)
+    if (rx !== 0 && ry !== 0 && rz !== 0) f = Math.min((1 - x) / rx, 1) * Math.min((1 - y) / ry, 1) * Math.min((1 - z) / rz, 1)
   }
   return f * f * (3 - 2 * f)
 }
@@ -337,33 +344,36 @@ export function volumeFade(v: ReflectionVolume, p: readonly [number, number, num
  * game's global cube then fills). One probe per object stands in for the game's per-pixel blend.
  */
 export function strongestVolume(volumes: readonly (ReflectionVolume | null)[], p: readonly [number, number, number], usable: (i: number) => boolean = () => true): { index: number; share: number } | null {
-  // `usable(i)` leaves out a probe that did not load (weight 0, as if absent).
-  const weights = volumes.map((v, i) => (v && usable(i) ? volumeFade(v, p) : 0))
-  const layered = (i: number) => (volumes[i]?.priority ?? 0) !== 0
-  // Priority-0 weights sum (C = sum w c, W = sum w).
-  const shares = weights.map((w, i) => (layered(i) ? 0 : w))
-  let total = shares.reduce((s, w) => s + w, 0)
-  // The last nonzero-priority volume with a weight wo is laid over: wo > 1 replaces everything,
-  // otherwise C = C + wo (co - C), W = W + wo (1 - W).
+  // One pass keeps what the combination needs: the priority-0 sum (W = sum w) and its heaviest volume,
+  // and the last nonzero-priority volume. Scaling every priority-0 share alike never changes which one leads.
+  let total = 0
+  let base = -1
+  let baseWeight = 0
   let over = -1
-  weights.forEach((w, i) => { if (w > 0 && layered(i)) over = i })
-  if (over >= 0) {
-    const wo = weights[over]
-    if (wo > 1) {
-      shares.fill(0)
-      shares[over] = 1
-      total = 1
-    } else {
-      for (let i = 0; i < shares.length; i++) shares[i] *= 1 - wo
-      shares[over] = wo
-      total += wo * (1 - total)
+  let wo = 0
+  for (let i = 0; i < volumes.length; i++) {
+    const v = volumes[i]
+    if (!v) continue
+    const w = volumeFade(v, p)
+    // `usable(i)` leaves out a probe that did not load (weight 0, as if absent).
+    if (!(w > 0) || !usable(i)) continue
+    if ((v.priority ?? 0) !== 0) { over = i; wo = w } else {
+      total += w
+      if (w > baseWeight) { base = i; baseWeight = w }
     }
   }
+  // The last nonzero-priority volume with a weight wo is laid over: wo > 1 replaces everything,
+  // otherwise C = C + wo (co - C), W = W + wo (1 - W).
+  if (over >= 0) {
+    if (wo > 1) return { index: over, share: 1 }
+    baseWeight *= 1 - wo
+    total += wo * (1 - total)
+  }
   // W > 1 normalizes.
-  if (total > 1) for (let i = 0; i < shares.length; i++) shares[i] /= total
-  let best: { index: number; share: number } | null = null
-  shares.forEach((share, index) => { if (share > 0 && (!best || share > best.share)) best = { index, share } })
-  return best
+  const scale = total > 1 ? total : 1
+  // Of two equal shares, the earlier volume.
+  if (over >= 0 && (wo > baseWeight || (wo === baseWeight && over < base))) return { index: over, share: wo / scale }
+  return baseWeight > 0 ? { index: base, share: baseWeight / scale } : null
 }
 
 /**
@@ -447,7 +457,8 @@ export function cubeFacesFromStrip(image: StripImage): HTMLCanvasElement[] | nul
 
 /**
  * buildReflectionCubes prefilters each strip into its own environment map (`PMREMGenerator`), in
- * order; a strip that is null or not a strip stays null in its slot. The caller owns the textures.
+ * order; a strip that is null or not a strip stays null in its slot. The caller owns the textures:
+ * disposing one frees it (`ownedTexture`).
  */
 export function buildReflectionCubes(strips: readonly (THREE.Texture | null)[], renderer: THREE.WebGLRenderer): (THREE.Texture | null)[] {
   if (strips.every((s) => s === null)) return strips.map(() => null)
@@ -459,7 +470,7 @@ export function buildReflectionCubes(strips: readonly (THREE.Texture | null)[], 
     if ((strip as THREE.CubeTexture | null)?.isCubeTexture) {
       const target = pmrem.fromCubemap(strip as THREE.CubeTexture)
       strip!.dispose()
-      return target.texture
+      return ownedTexture(target)
     }
     const image = strip?.image as StripImage | undefined
     const faces = image ? cubeFacesFromStrip(image) : null
@@ -469,7 +480,7 @@ export function buildReflectionCubes(strips: readonly (THREE.Texture | null)[], 
     cube.needsUpdate = true
     const target = pmrem.fromCubemap(cube)
     cube.dispose()
-    return target.texture
+    return ownedTexture(target)
   })
   return out
 }

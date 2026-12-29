@@ -18,13 +18,20 @@
 import * as THREE from 'three'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { installEmissionMarks } from './emissionMark3d'
+import { installDrawFamilies } from './drawFamilies3d'
+import { diagnostics, onDiagnostics } from '../settings/diagnostics3d'
 import { installFirstDrawWatch } from './firstDraws3d'
+import { installFlatDraw } from './flatDraw3d'
+import { installSkinnedBounds } from './skinnedBounds3d'
 import { installFirstPersonSquish } from './fpDepth3d'
+import { installGlBytes } from './glBytes3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
 import { installGpuRecovery } from './gpuRecovery3d'
+import { installKeptShaders } from './keptShaders3d'
 import { createKtx2Loader } from './ktx2Textures3d'
 import { installLateLinkWatch } from './lateLinks3d'
 import { programGroupSort, rendererProgramKey } from './opaqueSort3d'
+import { installPieceStream } from './pieceStream3d'
 import { disposeSessionPmrem, prewarmSessionPrograms } from './sessionPmrem3d'
 import { installTextureUnitGuard } from './textureUnitGuard3d'
 
@@ -39,6 +46,12 @@ let renderer: THREE.WebGLRenderer | null = null
 let ktx2: KTX2Loader | null = null
 /** Takes the recovery's canvas listeners (and its timer) off: the release's own context loss is no loss to recover from. */
 let removeGpuRecovery: (() => void) | null = null
+let givenCanvas: HTMLCanvasElement | null = null
+
+/** setSessionCanvas: the canvas the session's renderer is made on (the page's own, handed to the draw thread); before its first use. */
+export function setSessionCanvas(canvas: HTMLCanvasElement): void {
+  givenCanvas = canvas
+}
 
 /** getSessionRenderer: the session's one WebGLRenderer, created lazily on first use. */
 export function getSessionRenderer(): THREE.WebGLRenderer {
@@ -50,7 +63,14 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     installTextureUnitGuard()
     // A stencil, for the pickup outline drawn outside its item's pixels (`itemOutline3d`), when the
     // scene draws straight to the screen.
-    renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true })
+    renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, ...(givenCanvas ? { canvas: givenCanvas } : {}) })
+    // Before any program is compiled too: the map batches' pieces named by their draws, where the browser offers the call (`pieceStream3d`).
+    installPieceStream(renderer.getContext() as WebGL2RenderingContext)
+    // Every program linked from here on is one the browser writes to its shader store (`keptShaders3d`).
+    installKeptShaders(renderer.getContext() as WebGL2RenderingContext)
+    // Before anything is allocated: what the context holds by kind (the load report's gpuBytes).
+    const bytes = installGlBytes(renderer.getContext() as WebGL2RenderingContext)
+    renderer.domElement.addEventListener('webglcontextlost', () => bytes.clear())
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     // A lost context (the GPU process reset, or memory ran out) leaves the canvas empty and the page
     // behind it showed through as a white view (the "Origin whiteout", 2026-12-02). The canvas is
@@ -65,7 +85,8 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // `programSort` knob): one draw run per program instead of one per material, so a frame switches
     // programs once per run. The view's `applyKnobs` swaps in three's own painter order when the
     // knob goes off; a renderer made here starts on the grouped order again.
-    renderer.setOpaqueSort(programGroupSort(rendererProgramKey(renderer.properties)))
+    const made = renderer
+    renderer.setOpaqueSort(programGroupSort(rendererProgramKey(renderer.properties, () => made.info.programs)))
     // three's shader error check reads each new program's link status and info log on first use,
     // a synchronous wait on the compile (3% of the main thread in the 2026-11-29 cold Streets
     // profile). On in dev, or live while `window.__it3dShaderChecks === true` (read at each compile);
@@ -78,10 +99,29 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // Every program a draw links instead of a compile, recorded as `window.__it3dLateLinks` (a stall
     // the viewer sees once the match shows; `theater.mjs readycheck` fails on those).
     installLateLinkWatch(renderer)
-    // With diagnostics on, every draw in a state not drawn before is timed once the match shows
-    // (`window.__it3dFirstDraws`: the D3D executables ANGLE builds at a first draw). Off until the
-    // freeze watch switches it on.
-    installFirstDrawWatch(renderer)
+    // With diagnostics on, every draw in a state not drawn before is keyed from the session's start
+    // (`window.__it3dFirstDraws`: the D3D executables ANGLE builds at a first draw): the load's and
+    // the warm-up's states count as warmed, so a state first drawn once the match shows is a real
+    // miss. It used to switch on with the freeze watch, after the warm-up: every state then counted
+    // as late and no freeze record could name its own (2026-12-20). Off with diagnostics off.
+    // On from here until the switch's answer comes (a fetch): a scene made before it, and its draws at
+    // construction (the cull pyramid's `warm`), would otherwise go unseen and count as late after.
+    // Off, the answer clears what it recorded.
+    // Skinned meshes' bounding spheres: a bound for every pose, from the rig (skinnedBounds3d), not
+    // three's walk of each copy's posed vertices (about 26 s of every load's warm-up, 2026-12-21).
+    installSkinnedBounds()
+    const firstDraws = installFirstDrawWatch(renderer)
+    firstDraws.setOn(true)
+    const follow = (s: { enabled: boolean }) => { bytes.setOn(s.enabled); firstDraws.setOn(s.enabled); if (!s.enabled) firstDraws.reset() }
+    void diagnostics().then(follow)
+    onDiagnostics(follow)
+    // Each draw through a wrapper named for its family while the `drawFamilies` knob is on (a CPU
+    // profile's split of three's per-draw cost, docs/FRAME-RATE.md Round 5); off, the base at once.
+    installDrawFamilies(renderer)
+    // Our own draw path (`flatDraw3d`, the `flatDraw` knob): last, so the draws it takes pass none of the
+    // wrappers above; it names each for the first-draw watch itself.
+    installFlatDraw(renderer, (object, material) => firstDraws.drawing(object, material))
+
     // The one-time programs of every map's probe capture start linking now, while the map downloads.
     prewarmSessionPrograms(renderer)
   }

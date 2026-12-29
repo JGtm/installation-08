@@ -30,7 +30,7 @@ import {
 import { normalizeReplayDocument } from '../lib/replay/replayNormalize'
 import { useMatchSummary } from './useMatchSummary'
 import { MESH_BUILD_POLL_MS, useMeshBuild } from './useMeshBuild'
-import {
+import { askedQuality,
   TEXTURE_QUALITIES,
   useTextureQuality,
   type TextureQuality,
@@ -39,13 +39,13 @@ import { useAuthState } from './useAuthState'
 import { cleanMapName } from './matchSelectModel'
 import type { LoadState } from '../features/match-replay/model/loading3d_logic'
 import {
-  HIGH_VIDEO_MEMORY_NOTE,
   QUALITY_BUILD_COST,
   READY_HOLD_MS,
   buildLineOf,
   offersQualityChoice,
   preGameStepOfDocument,
   sceneStepOf,
+  videoMemoryNote,
   overallLoad,
   splitRosters,
   usePreGameCountdown,
@@ -55,6 +55,7 @@ import { ReplayViewer } from './MatchViewScreen'
 import { MatchNotFetched } from './MatchNotFetched'
 import { ProgressLine } from './ProgressLine'
 import { DriverNote } from './DriverNote'
+import { useHostDriver } from '../lib/hostSystem'
 import { LoadingCredit } from './LoadingCredit'
 import { matchStageOf, publishAppState } from '../lib/appState'
 import { Screen } from '../ui/Screen'
@@ -174,11 +175,12 @@ function QualityChoice({
   onPick: (quality: TextureQuality) => void
 }) {
   const anyBuilt = TEXTURE_QUALITIES.some((q) => built[q])
+  const videoMemoryGB = useHostDriver()?.videoMemoryGB
   const intro = cancelled
-    ? 'Build cancelled. Pick a texture quality.'
+    ? 'Build cancelled · pick a texture quality'
     : anyBuilt
-      ? `This map is not built at ${QUALITY_BUILD_COST[preferred].name} yet. Pick one.`
-      : 'This map has not been built yet. Pick a texture quality to build it.'
+      ? `Not built at ${QUALITY_BUILD_COST[preferred].name} yet · pick one`
+      : 'Map not built yet · pick a texture quality'
   return (
     <div className="bc-quality-choice" data-testid="quality-choice">
       <div className="bc-step">{intro}</div>
@@ -203,7 +205,7 @@ function QualityChoice({
           )
         })}
       </div>
-      <p className="bc-quality-note">{HIGH_VIDEO_MEMORY_NOTE}</p>
+      <p className="bc-quality-note">{videoMemoryNote(videoMemoryGB)}</p>
       <p className="bc-quality-note">
         Each map only needs to be built once per quality. Matches on this map will skip this step after that.
       </p>
@@ -250,7 +252,8 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
   // screen's quality (the mesh is checked again at it, and built there if it is not built).
   const onPickQuality = useCallback(
     (picked: TextureQuality) => {
-      setStoredQuality(picked)
+      // The quality a tool asked for in the address builds without becoming the saved setting.
+      if (picked !== askedQuality()) setStoredQuality(picked)
       if (picked === quality) {
         build()
         return
@@ -330,6 +333,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
     publishAppState({
       route: 'match',
       matchId,
+      quality: viewer ? liveQuality : quality,
       match: matchStageOf({
         doc: state.phase,
         docError,
@@ -341,7 +345,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
     })
     // sceneFraction is left out on purpose: a stage stamp per percent is enough at the phase level.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchId, state.phase, docError, buildPhase.phase, buildProgress, buildError, stageChoosing, !!viewer, sceneLoad?.kind, scenePhase, Math.round((sceneFraction ?? 0) * 20), viewerLive])
+  }, [matchId, state.phase, docError, buildPhase.phase, buildProgress, buildError, stageChoosing, !!viewer, sceneLoad?.kind, scenePhase, Math.round((sceneFraction ?? 0) * 20), viewerLive, quality, liveQuality])
   if (viewerLive) return viewer
 
   const roster = summary ? splitRosters(summary.players, gamertag) : null
@@ -405,6 +409,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
       id="pregame"
       gamertag={gamertag}
       crumb="Pre-game"
+      builds={false}
       backdropUrl={backdropUrl}
       sharp
       items={[

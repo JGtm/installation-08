@@ -55,7 +55,7 @@ func (a *Arsenal) ObjetMonte(ctx context.Context, modele ModeleMonte, montages [
 	if m.Structure.Triangles() == 0 {
 		return nil, 0, fmt.Errorf("%w: mode %08x without a visible triangle", ErrSansModele, modele.Mode)
 	}
-	m.surfaceCote = a.surfaceCote
+	m.surfaceCote, m.surfaceImages = a.surfaceCote, a.surfaceImages
 	m.lisMateriaux(a.mats, a.geo)
 	m.resoutTextures(ctx, a.geo)
 	slog.InfoContext(ctx, "vehicle read", "mode", fmt.Sprintf("%08x", modele.Mode), "variant", fmt.Sprintf("%08x", modele.Variante),

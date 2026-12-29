@@ -6,11 +6,12 @@ import type { Dress, SpartanArmory } from './armory3d'
 import type { Coat } from './armorCoat3d'
 import type { RigPreparation3d } from './rigPreparation3d'
 import { AWAITING_PAINT, bakedRigCopy, needsBakedCopy, RigPaint3d } from './rigPaint3d'
+import { attachPiece } from './armPieces3d'
 import { packAtlas } from './bakedLight'
 import { BakedLight, bakedLightOf, CVW_FIRST_PERSON, cvwFlagsOf } from './bakedLightShader'
 import { CamouflageRig3d } from './camouflageRig3d'
-import { clearLateCompiler, setLateCompiler } from './compileReady3d'
-import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
+import { clearCachedCompiler, clearLateCompiler, setCachedCompiler, setLateCompiler } from './compileReady3d'
+import { clearPlayerReflectionVariant, setPlayerCompileProbes, setPlayerReflectionVariant, standardMaterials, withPlayerCompileProbes } from './playerProbe3d'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
@@ -35,11 +36,15 @@ function coatFor(material: THREE.Material): Coat {
   return new Map([[material, paint]])
 }
 
-/** The player's armory: the outfit and the paint computation (one promise per call). */
-function armoryFor(outfit: Dress | null) {
+/**
+ * The player's armory: the outfit and the paint computation (one promise per call). `defaultArmor`:
+ * the player has no manifest (a bot, a private profile, no sign-in), so no outfit ever comes; by
+ * default his manifest is served and a null outfit is one still dressing.
+ */
+function armoryFor(outfit: Dress | null, defaultArmor = false) {
   let resolveInner: (coat: Coat | null) => void = () => {}
-  const paintArms = vi.fn(() => new Promise<Coat | null>((r) => { resolveInner = r }))
-  const armory = { dress: () => outfit, paintArms } as unknown as SpartanArmory
+  const paintArms = vi.fn((..._args: unknown[]) => new Promise<Coat | null>((r) => { resolveInner = r }))
+  const armory = { dress: () => outfit, defaultArmor: () => defaultArmor, paintArms } as unknown as SpartanArmory
   return {
     armory,
     paintArms,
@@ -138,12 +143,13 @@ describe('the rig parts the paint does not cover take the baked light', () => {
       expect(texturedMesh.material).toBe(texturedCopy)
       expect(loadDone).toBe(true)
       expect(paint.paintedMaterials()).toEqual(expect.arrayContaining([armCopy, texturedCopy]))
-      // The same (file, no outfit) pair is not redone; a player change restores the originals.
+      // The same (file, no outfit) pair is not redone; a player change keeps the shared baked
+      // copies on (the same for every player), never the raw originals.
       paint.refresh('rig1', root)
       expect(compiled).toHaveLength(1)
       paint.changePlayer()
-      expect(mesh.material).toBe(material)
-      expect(texturedMesh.material).toBe(textured)
+      expect(mesh.material).toBe(armCopy)
+      expect(texturedMesh.material).toBe(texturedCopy)
     } finally {
       clearLateCompiler(compiler)
       light.dispose()
@@ -195,9 +201,42 @@ describe('the rig parts the paint does not cover take the baked light', () => {
 })
 
 describe('RigPaint3d', () => {
+  it('warms only the first-person copies on the level texture, including kept arm and weapon paint', async () => {
+    const arm = armRig(), gun = armRig()
+    gun.material.userData.rigWeapon = true
+    arm.root.add(gun.root)
+    const light = bakedLight()
+    const paint = new RigPaint3d({ xuid: () => '1', armory: () => null, preparation: preparationFor(null), weaponKeyFor: () => null, baked: light })
+    const level = new THREE.Texture(), atlas = new THREE.Texture()
+    const read = () => level
+    const seen: (THREE.Texture | null)[][] = []
+    const compiler = (root: THREE.Object3D) => withPlayerCompileProbes([root], () => {
+      seen.push(standardMaterials([root]).map((m) => m.envMap))
+      return Promise.resolve()
+    })
+    setPlayerReflectionVariant(read, () => atlas)
+    setPlayerCompileProbes(read, { level, atlas })
+    setLateCompiler(compiler)
+    try {
+      await paint.prepareBaked(arm.root)
+      const coat = new Map([...coatFor(arm.material), ...coatFor(gun.material)])
+      await paint.holdPrograms('rig', arm.root, [{ coat, pieces: [] }])
+      expect(seen).toHaveLength(2)
+      expect(seen[0]).toEqual([level, level])
+      expect(seen[1].filter((v) => v === level)).toHaveLength(2)
+      expect(seen[1].filter((v) => v === null)).toHaveLength(2)
+      expect(standardMaterials([arm.root]).every((m) => m.envMap === null)).toBe(true)
+    } finally {
+      clearLateCompiler(compiler)
+      clearPlayerReflectionVariant(read)
+      paint.dispose()
+      light.dispose()
+    }
+  })
+
   afterEach(() => { vi.restoreAllMocks() })
 
-  it('keeps each copy, invalidates only one rig, and restores both on a player change', () => {
+  it("keeps each prepared player's copy for the session: an invalidated rig and a player change reuse it, never dispose it", () => {
     const a = armRig(), b = armRig()
     const armory = armoryFor({} as Dress)
     const coats = new Map([['a', coatFor(a.material)], ['b', coatFor(b.material)]])
@@ -216,17 +255,19 @@ describe('RigPaint3d', () => {
     expect(armory.paintArms).not.toHaveBeenCalled()
     paint.invalidate('a')
     paint.refresh('a', a.root)
-    expect(disposeA).toHaveBeenCalledOnce()
-    expect(disposeB).not.toHaveBeenCalled()
+    // The same prepared coat: the same copy back on.
+    expect((a.root.children[0] as THREE.Mesh).material).toBe(copyA)
     expect((b.root.children[0] as THREE.Mesh).material).toBe(copyB)
     paint.changePlayer()
-    // Off the rigs (no baked light here, so the originals), but kept until the next paint lands:
-    // the next player's copies reuse their programs.
+    // Off the rigs (no baked light here, so the originals), kept for the next follow.
     expect((a.root.children[0] as THREE.Mesh).material).toBe(a.material)
     expect((b.root.children[0] as THREE.Mesh).material).toBe(b.material)
-    expect(disposeB).not.toHaveBeenCalled()
     paint.refresh('b', b.root)
-    expect(disposeB).toHaveBeenCalledOnce()
+    expect((b.root.children[0] as THREE.Mesh).material).toBe(copyB)
+    expect(disposeA).not.toHaveBeenCalled()
+    expect(disposeB).not.toHaveBeenCalled()
+    paint.dispose()
+    expect(disposeA).toHaveBeenCalledOnce()
   })
 
   it('paints a piece waiting hidden for it, then says the paint landed', () => {
@@ -356,6 +397,180 @@ describe('RigPaint3d', () => {
     paint.changePlayer()
   })
 
+  describe('programs kept across follow switches', () => {
+    /**
+     * three's program cache as the paint meets it: one program per material name, built when a
+     * compile meets a name nobody uses, released when its last user is disposed.
+     */
+    function programCache() {
+      const users = new Map<string, Set<THREE.Material>>()
+      let built = 0
+      let lateCalls = 0
+      const use = (m: THREE.Material) => {
+        let set = users.get(m.name)
+        if (!set) { users.set(m.name, (set = new Set())); built++ }
+        if (set.has(m)) return
+        const own = set
+        own.add(m)
+        m.addEventListener('dispose', () => { own.delete(m); if (own.size === 0 && users.get(m.name) === own) users.delete(m.name) })
+      }
+      const materialsOf = (object: THREE.Object3D) => {
+        const out: THREE.Material[] = []
+        object.traverse((o) => { if (o instanceof THREE.Mesh) out.push(...(Array.isArray(o.material) ? o.material : [o.material])) })
+        return out
+      }
+      const cached = (object: THREE.Object3D) => {
+        let all = true
+        for (const m of materialsOf(object)) { if (!users.has(m.name)) all = false; use(m) }
+        return all
+      }
+      const late = (object: THREE.Object3D) => { lateCalls++; for (const m of materialsOf(object)) use(m); return Promise.resolve() }
+      return { cached, late, built: () => built, lateCalls: () => lateCalls, alive: (name: string) => users.has(name) }
+    }
+
+    function twoRigs() {
+      const a = armRig(), b = armRig()
+      a.material.name = 'A'
+      b.material.name = 'B'
+      const coats = new Map([['a', coatFor(a.material)], ['b', coatFor(b.material)]])
+      const paint = paintFor(a.root, armoryFor({} as Dress).armory, { coat: (f: string) => coats.get(f) } as unknown as RigPreparation3d)
+      return { a, b, coats, paint }
+    }
+
+    const shownOf = (root: THREE.Object3D) => (root.children[0] as THREE.Mesh).material as THREE.Material
+
+    it("two follow switches in a row put rig B's same kept copy back on, so nothing is built again", async () => {
+      const cache = programCache()
+      setCachedCompiler(cache.cached)
+      setLateCompiler(cache.late)
+      try {
+        const { a, b, paint } = twoRigs()
+        paint.refresh('a', a.root)
+        paint.refresh('b', b.root)
+        await tick()
+        expect(cache.built()).toBe(2)
+        for (let i = 0; i < 2; i++) {
+          const oldB = shownOf(b.root)
+          const disposeB = vi.spyOn(oldB, 'dispose')
+          paint.changePlayer()
+          paint.refresh('a', a.root)
+          // Rig A's paint is on; rig B is still unpainted: its old copy (and its program) stays.
+          expect(disposeB).not.toHaveBeenCalled()
+          expect(cache.alive('B')).toBe(true)
+          paint.refresh('b', b.root)
+          expect(shownOf(b.root)).toBe(oldB)
+          expect(disposeB).not.toHaveBeenCalled()
+          expect(paint.busy()).toBe(false)
+        }
+        expect(cache.built()).toBe(2)
+      } finally {
+        clearCachedCompiler(cache.cached)
+        clearLateCompiler(cache.late)
+      }
+    })
+
+    it('with the programs held at load, a first follow puts the paint on that frame with no compile wait', () => {
+      const cache = programCache()
+      setCachedCompiler(cache.cached)
+      setLateCompiler(cache.late)
+      try {
+        const { a, b, coats, paint } = twoRigs()
+        expect(paint.holdPrograms('a', a.root, [{ coat: coats.get('a')!, pieces: [] }])).not.toBeNull()
+        expect(paint.holdPrograms('b', b.root, [{ coat: coats.get('b')!, pieces: [] }])).not.toBeNull()
+        // Held off the rigs: the rigs keep their own materials, the copies are kept.
+        expect(shownOf(a.root)).toBe(a.material)
+        expect(paint.heldCopies('a')).toHaveLength(1)
+        expect(paint.holdPrograms('a', a.root, [{ coat: coats.get('a')!, pieces: [] }])).toBeNull()
+        paint.releaseStandIns()
+        const lateAtLoad = cache.lateCalls()
+        expect(cache.built()).toBe(2)
+        // The first follow: both rigs painted on the spot, nothing linked or built.
+        paint.refresh('a', a.root)
+        paint.refresh('b', b.root)
+        expect(paint.sourceMaterial(shownOf(a.root))).toBe(a.material)
+        expect(shownOf(a.root)).not.toBe(a.material)
+        expect(shownOf(b.root)).not.toBe(b.material)
+        expect(paint.busy()).toBe(false)
+        expect(cache.lateCalls()).toBe(lateAtLoad)
+        expect(cache.built()).toBe(2)
+        paint.dispose()
+        expect(paint.heldCopies('a')).toHaveLength(0)
+      } finally {
+        clearCachedCompiler(cache.cached)
+        clearLateCompiler(cache.late)
+      }
+    })
+
+    /** An arm piece's scene: one skinned mesh on bone `b0`, with its own paintable material. */
+    function pieceScene(name: string): { scene: THREE.Group; material: THREE.MeshStandardMaterial } {
+      const material = new THREE.MeshStandardMaterial({ name })
+      material.userData.surfaceBrute = {}
+      material.userData.style = {}
+      const bone = new THREE.Bone()
+      bone.name = 'b0'
+      const mesh = new THREE.SkinnedMesh(new THREE.BoxGeometry(), material)
+      mesh.add(bone)
+      mesh.bind(new THREE.Skeleton([bone]))
+      const scene = new THREE.Group()
+      scene.add(mesh)
+      return { scene, material }
+    }
+
+    it("every player's copies are made, linked and on stand-ins at load: entering any player makes no material and links nothing", () => {
+      const cache = programCache()
+      setCachedCompiler(cache.cached)
+      setLateCompiler(cache.late)
+      try {
+        const rig = armRig()
+        rig.material.name = 'R'
+        const bone = new THREE.Bone()
+        bone.name = 'b0'
+        rig.root.add(bone)
+        const first = pieceScene('P1')
+        const second = pieceScene('P2')
+        const coatOf = (piece: THREE.Material): Coat => new Map([...coatFor(rig.material), ...coatFor(piece)])
+        const players = [first, second].map((p) => ({ ...p, coat: coatOf(p.material) }))
+        let current: Coat | null = null
+        const paint = paintFor(rig.root, armoryFor({} as Dress).armory, { coat: () => current, abandon: () => {} } as unknown as RigPreparation3d)
+        const children = rig.root.children.length
+        expect(paint.holdPrograms('rig', rig.root, players.map((p) => ({ coat: p.coat, pieces: [p.scene] })))).not.toBeNull()
+        // Each player's rig part copy and piece copy: four copies, every one on a hidden stand-in.
+        const held = paint.heldCopies('rig')
+        expect(held).toHaveLength(4)
+        const drawn = new Set<THREE.Material>()
+        rig.root.traverse((o) => { if (o instanceof THREE.Mesh && o.material !== rig.material) { expect(o.visible).toBe(false); drawn.add(o.material as THREE.Material) } })
+        expect([...drawn].sort((a, b) => a.uuid.localeCompare(b.uuid))).toEqual([...held].sort((a, b) => a.uuid.localeCompare(b.uuid)))
+        expect(shownOf(rig.root)).toBe(rig.material)
+        paint.releaseStandIns()
+        expect(rig.root.children).toHaveLength(children)
+        const made = paint.madeCopies()
+        const lateAtLoad = cache.lateCalls()
+        const built = cache.built()
+        for (const player of [second, first, second].map((p) => players.find((q) => q.scene === p.scene)!)) {
+          paint.changePlayer()
+          const placed = attachPiece(player.scene, rig.root)
+          for (const mesh of placed) rig.root.add(mesh)
+          current = player.coat
+          paint.refresh('rig', rig.root)
+          // His own held copies are on: no material made, nothing linked or built.
+          expect(held).toContain(placed[0].material)
+          expect(held).toContain(shownOf(rig.root))
+          expect(paint.sourceMaterial(placed[0].material as THREE.Material)).toBe(player.material)
+          expect(paint.busy()).toBe(false)
+          expect(paint.madeCopies()).toBe(made)
+          expect(cache.lateCalls()).toBe(lateAtLoad)
+          expect(cache.built()).toBe(built)
+          for (const mesh of placed) mesh.removeFromParent()
+        }
+        // A switch never disposes a kept copy.
+        for (const copy of held) expect(cache.alive(copy.name)).toBe(true)
+      } finally {
+        clearCachedCompiler(cache.cached)
+        clearLateCompiler(cache.late)
+      }
+    })
+  })
+
   it('puts the painted copies on only once their programs are linked, the shown materials kept meanwhile', async () => {
     const { root, material } = armRig()
     let linked!: () => void
@@ -451,8 +666,30 @@ describe('RigPaint3d', () => {
     } finally { clearLateCompiler(compiler) }
   })
 
+  it("links every player's held copy see-through at load, also when the followed player's paint came first", async () => {
+    const { root, material } = armRig()
+    const coats = [coatFor(material), coatFor(material)]
+    const linked = new Set<THREE.Material>()
+    const compiler = (object: THREE.Object3D) => {
+      object.traverse((o) => { if (o instanceof THREE.Mesh && (o.material as THREE.Material).transparent) linked.add(o.material as THREE.Material) })
+      return Promise.resolve()
+    }
+    setLateCompiler(compiler)
+    try {
+      const paint = new RigPaint3d({ xuid: () => '1', armory: () => armoryFor({} as Dress).armory, preparation: preparationFor(coats[0]), weaponKeyFor: () => null, cloakable: () => true } as unknown as ConstructorParameters<typeof RigPaint3d>[0])
+      paint.refresh('rig1', root)
+      await tick()
+      expect(linked.size).toBe(1)
+      await paint.holdPrograms('rig1', root, coats.map((coat) => ({ coat, pieces: [] })))
+      const held = paint.heldCopies('rig1')
+      expect(held).toHaveLength(2)
+      expect(held.filter((m) => !linked.has(m))).toEqual([])
+      expect(held.every((m) => !m.transparent)).toBe(true)
+    } finally { clearLateCompiler(compiler) }
+  })
+
   it('paints a part the camo holds see-through in its own blend state, so the copy drops the camo with it', async () => {
-    // Jordan, Solitude de4e1bc4 2026-12-04: WyNoS's BR stayed see-through after his camo, every life.
+    // Jordan, Solitude de4e1bc4 2026-12-04: a player's BR stayed see-through after his camo, every life.
     const { root, material } = armRig()
     const camo = new CamouflageRig3d()
     camo.apply(root, 1)
@@ -546,6 +783,25 @@ describe('RigPaint3d', () => {
     paint.refresh('rig1', root)
     expect(paint.busy()).toBe(true)
     expect((root.children[0] as THREE.Mesh).material).toBe(material)
+    expect(armory.paintArms).toHaveBeenCalledTimes(1)
+  })
+
+  it('paints the rig of a player in the default armor (no outfit ever comes), never leaving it raw', async () => {
+    // A followed bot, a private profile or a signed-out install: no manifest, so no dress. The rig
+    // stayed in its raw materials (flat pale, no textures) while third person painted the same gun.
+    const { root, material } = armRig()
+    const armory = armoryFor(null, true)
+    const paint = paintFor(root, armory.armory, preparationFor(null), () => '3e070217')
+    paint.refresh('rig1', root)
+    expect(paint.busy()).toBe(true)
+    expect(armory.paintArms).toHaveBeenCalledTimes(1)
+    expect(armory.paintArms.mock.calls[0]).toEqual(['1', null, [material], '3e070217'])
+    armory.resolve(coatFor(material))
+    await tick()
+    expect(paint.busy()).toBe(false)
+    expect((root.children[0] as THREE.Mesh).material).not.toBe(material)
+    // The same (file, no outfit) pair is not computed again.
+    paint.refresh('rig1', root)
     expect(armory.paintArms).toHaveBeenCalledTimes(1)
   })
 

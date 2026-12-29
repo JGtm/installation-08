@@ -13,7 +13,7 @@ import { GameBloomPass } from './gameBloom3d'
 import { DofPass } from './dof3d'
 import { FILM_LOOK_DEFAULTS, filmSeed, seedOffset, warmthGain } from './filmLook3d'
 import { HighlightMeter3d } from './highlightMeter3d'
-import { buildPostFx, FILM_AGX_TONE_MAPPING, graftHighlightCeiling, graftRigExclusion, gtaoNoiseOffset, PASS_NAMES, type CeilingUniforms, type PostFx3d } from './postFx3d'
+import { buildPostFx, FILM_AGX_TONE_MAPPING, graftHighlightCeiling, graftEvery, graftRigExclusion, gtaoNoiseOffset, PASS_NAMES, type CeilingUniforms, type PostFx3d } from './postFx3d'
 import type { Outline3d } from './outline3d'
 import { AtmospherePass } from './atmosphere3d'
 
@@ -121,6 +121,31 @@ describe('buildPostFx — the bloom pass', () => {
     } finally {
       fx.dispose()
     }
+  })
+})
+
+describe('buildPostFx — dispose', () => {
+  it("frees every pass's view-size buffer: SMAA's, the atmosphere's and the no-bloom sparks'", () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    const scenePass = fx.composer.passes[0] as unknown as { noBloomTargets: Map<THREE.DepthTexture, THREE.WebGLRenderTarget> }
+    const sceneDepth = new THREE.DepthTexture(4, 4)
+    const depthFreed = vi.fn()
+    sceneDepth.addEventListener('dispose', depthFreed)
+    const noBloom = new THREE.WebGLRenderTarget(4, 4, { depthTexture: sceneDepth })
+    scenePass.noBloomTargets.set(sceneDepth, noBloom)
+    const smaa = fx.smaa
+    const atmosphere = fx.composer.passes.find((p) => p instanceof AtmospherePass) as unknown as { out: THREE.WebGLRenderTarget; material: THREE.Material }
+    const buffers = { noBloom, out: atmosphere.out, edges: smaa.edgesRT, weights: smaa.weightsRT }
+    const freed: string[] = []
+    for (const [name, t] of Object.entries(buffers)) t.addEventListener('dispose', () => freed.push(name))
+    // The programs stay for the next match: a material's dispose would drop them.
+    const dropped = vi.fn()
+    for (const m of [atmosphere.material, smaa.materialEdges, smaa.materialWeights, smaa.materialBlend]) m.addEventListener('dispose', dropped)
+    fx.dispose()
+    expect(freed.sort()).toEqual(['edges', 'noBloom', 'out', 'weights'])
+    expect(noBloom.depthTexture).toBeNull() // the scene's own depth is not freed with it
+    expect(depthFreed).not.toHaveBeenCalled()
+    expect(dropped).not.toHaveBeenCalled()
   })
 })
 
@@ -695,12 +720,30 @@ describe('buildPostFx — the occlusion noise moves per TAA frame (the game: 0x1
     try {
       for (const m of [fx.gtao.gtaoMaterial, fx.gtao.pdMaterial]) {
         expect(m.fragmentShader).toContain('uniform vec2 uNoiseOffset;')
-        expect(m.fragmentShader).toContain('(vUv * resolution + uNoiseOffset) / noiseResolution')
+        expect(m.fragmentShader).toMatch(/\((vUv|at) \* resolution \+ uNoiseOffset\) \/ noiseResolution/)
         expect(m.uniforms.uNoiseOffset).toBeDefined()
       }
     } finally {
       fx.dispose()
     }
+  })
+})
+
+describe('graftEvery: only the occlusion pixels the map store keeps are denoised', () => {
+  it('draws from the kept pixel place, never the smaller target place', () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    try {
+      const m = fx.gtao.pdMaterial
+      expect(m.uniforms.uEvery.value).toBe(1)
+      const main = m.fragmentShader.split('void main() {')[1]
+      expect(main).toContain('vec2 at = (floor(gl_FragCoord.xy) * uEvery + 0.5) / resolution;')
+      expect(main).not.toMatch(/\bvUv\b/)
+    } finally {
+      fx.dispose()
+    }
+  })
+  it('throws on a shader without one main', () => {
+    expect(() => graftEvery(new THREE.ShaderMaterial({ fragmentShader: 'void other() {}' }), { value: 1 })).toThrow(/denoise shader changed/)
   })
 })
 

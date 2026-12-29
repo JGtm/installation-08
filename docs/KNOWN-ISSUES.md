@@ -19,13 +19,9 @@ engineering backlog; this page keeps only the user-visible parts of it.
   match the game exactly.
 - Map files are large: up to about 850 MB per map at Standard and 1.6 GB at High (Streets),
   mostly texture data. The first build of a large map takes minutes (Streets: about 2 minutes
-  Standard, 8 minutes High), and the first start after an update rebuilds the weapon,
-  first-person and Spartan-piece libraries in the background, now on all of the machine's
-  cores at once (see docs/CHANGELOG.md "0.2.0" for the measurement) instead of one weapon
-  or rig at a time. A thin bar at the top of every page shows the overall progress and the
-  current step while this runs; a match opened mid-build plays right away, its own weapons
-  built first, with any weapon not yet ready shown as a plain placeholder until its file
-  appears.
+  Standard, 8 minutes High), and the first start after an update that changes the weapons,
+  arms or armor makes them again: up to a few minutes on the Getting ready screen, which shows
+  each step and the time left.
 - Origin: its surrounding hills draw snowy where the game shows brown rock and green hills.
 - Signs, screens and neon animate with the game's own rates, but their scanline, noise and
   parallax layers and the holograms' noise and edge glow are not drawn. One Streets sign
@@ -74,6 +70,9 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - The announcer's objective calls (flag, bomb, hill) have not yet been checked in an actual
   match recording.
 - Your own weapon's shots play a few dB louder than in the game.
+- Other players' shots play at the game's own level for their distance. Bullet flybys, held
+  beams and the tail of an automatic weapon's burst still use an estimated level, and walls do
+  not muffle any sound yet.
 - The game's mode mix (arena or Big Team) is not applied yet, and neither is its ducking:
   in the game your own fire and nearby explosions briefly lower the ambience.
 - Weapons that fire in a loop have no shot tail. Their first-person layer the game plays once
@@ -204,8 +203,17 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 - The installer (`hindsight-setup.exe`, from 0.2.10) removes the app's data on uninstall
   (`%LOCALAPPDATA%\infinite-theater-3d`, named items only); a form asks whether to keep the
-  downloaded films and the Xbox sign-in and app settings, both kept by default. Install,
-  update and uninstall were walked silently on scratch folders, including both unchecked
-  answers; the form itself has not been clicked through on a clean machine yet.
+  downloaded films, clips and camera scripts, and the Xbox sign-in, favorites, settings and
+  imported sounds, both kept by default. Up to 0.2.11 the favorites, the chosen match folder and
+  the imported sounds are deleted whatever the answer, and an update inside the app does not
+  replace the uninstaller: run the newest `hindsight-setup.exe` before uninstalling to keep them.
+  Every answer is tested on made-up folders (`tools\uninstall-data-test.ps1`); the form itself has
+  not been clicked through on a clean machine yet.
+- If the PC loses power in the moment an update inside the app puts the new file in place,
+  `hindsight.exe` can be missing: rename `hindsight.exe~` beside it to `hindsight.exe`, or run the
+  installer again. Matches and settings are not touched.
+- An update keeps the weapon, arm and armor files of the version before it, up to 1.5 GB from
+  0.2.11. The numbered folders and loose files of older versions under `weapons`, `first-person` and
+  `spartan-pieces` in the data folder can be deleted once Getting ready has finished.
 - A `hindsight.exe` downloaded before 0.2.10 keeps running from wherever it was saved; installing
   adds the installed copy beside it (same matches and sign-in). The old file can be deleted.

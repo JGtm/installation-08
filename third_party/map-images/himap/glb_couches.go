@@ -40,9 +40,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
-	"runtime" // LOCAL-CHANGE (infinite-theater-3d, onyx): worker pool size of ecritImagesDifferees
-	"slices"  // LOCAL-CHANGE (infinite-theater-3d, onyx): blocs_bc.go's extension, once
-	"sync"
+	"slices" // LOCAL-CHANGE (infinite-theater-3d, onyx): blocs_bc.go's extension, once
 )
 
 const (
@@ -233,13 +231,32 @@ type couchesGLB struct {
 // document and returns its index.
 func (cg *couchesGLB) ecritPNG(doc *gltfDoc, bin *tamponGLB, img image.Image) (int, error) {
 	// LOCAL-CHANGE (infinite-theater-3d, onyx): the encode is deferred to ecritImagesDifferees.
+	return doc.ajoutePNG(doc.encodeurPNG(), img), nil
+}
+
+// encodeurPNG (LOCAL-CHANGE (infinite-theater-3d)) packs a picture of the document, or leaves it
+// uncompressed when the next pass encodes it again (MaillageMonde.ImagesRecodees).
+func (doc *gltfDoc) encodeurPNG() *png.Encoder {
+	if doc.recodees {
+		return &png.Encoder{CompressionLevel: png.NoCompression}
+	}
+	return &png.Encoder{}
+}
+
+// ajoutePNG (LOCAL-CHANGE (infinite-theater-3d)) adds the picture img, encoded by enc beside the others
+// (ajouteImageDifferee), and returns its texture's index; pasDeTexture for one without a pixel, which
+// PNG cannot hold.
+func (doc *gltfDoc) ajoutePNG(enc *png.Encoder, img image.Image) int {
+	if img.Bounds().Empty() {
+		return pasDeTexture
+	}
 	return doc.ajouteImageDifferee(func() ([]byte, error) {
 		var buf bytes.Buffer
-		if err := png.Encode(&buf, img); err != nil {
+		if err := enc.Encode(&buf, img); err != nil {
 			return nil, err
 		}
 		return buf.Bytes(), nil
-	}, mimePNG), nil
+	}, mimePNG)
 }
 
 // cleDecoupee (LOCAL-CHANGE (infinite-theater-3d)): a layer's color bitmap and the cut laid on it.
@@ -702,6 +719,7 @@ func (cg *couchesGLB) texture(doc *gltfDoc, bin *tamponGLB, cle cleImage, textur
 	// The closures only read the decoded Texture (read-only during writing) and return freshly
 	// allocated images, so each encode is independent and its bytes are byte-identical to the
 	// serial encode it replaces.
+	enc := doc.encodeurPNG()
 	encode := func() ([]byte, error) {
 		var buf bytes.Buffer
 		var err error
@@ -711,56 +729,56 @@ func (cg *couchesGLB) texture(doc *gltfDoc, bin *tamponGLB, cle cleImage, textur
 		case imageEmissionEcran: // LOCAL-CHANGE (infinite-theater-3d, onyx)
 			err = jpeg.Encode(&buf, couleurOpaque(t.Image), &jpeg.Options{Quality: qualiteJPEG})
 		case imageControle:
-			err = png.Encode(&buf, canauxControle(t))
+			err = enc.Encode(&buf, canauxControle(t))
 		case imageControleHauteur:
 			img := canauxControle(t)
 			for i := 0; i+3 < len(img.Pix); i += 4 {
 				img.Pix[i+3] = t.Image.Pix[i+2]
 			}
-			err = png.Encode(&buf, img)
+			err = enc.Encode(&buf, img)
 		case imageControleRouge:
-			err = png.Encode(&buf, canauxControleRouge(t))
+			err = enc.Encode(&buf, canauxControleRouge(t))
 		case imageControleVert: // LOCAL-CHANGE (infinite-theater-3d, onyx)
-			err = png.Encode(&buf, canauxControleVert(t))
+			err = enc.Encode(&buf, canauxControleVert(t))
 		case imageControleTouffe: // LOCAL-CHANGE (infinite-theater-3d, onyx)
-			err = png.Encode(&buf, canauxControleTouffe(t))
+			err = enc.Encode(&buf, canauxControleTouffe(t))
 		case imageControleBleu: // LOCAL-CHANGE (infinite-theater-3d)
-			err = png.Encode(&buf, canauxControleBleu(t))
+			err = enc.Encode(&buf, canauxControleBleu(t))
 		case imageNormale:
-			err = png.Encode(&buf, canauxNormale(t.Image))
+			err = enc.Encode(&buf, canauxNormale(t.Image))
 		case imageNormaleAlpha: // LOCAL-CHANGE (infinite-theater-3d, onyx)
 			img := canauxNormale(t.Image)
 			for i := 3; i < len(img.Pix) && i < len(t.Image.Pix); i += 4 {
 				img.Pix[i] = t.Image.Pix[i]
 			}
-			err = png.Encode(&buf, img)
+			err = enc.Encode(&buf, img)
 		case imageMacroHauteur:
 			img := canauxMacro(t.Image)
 			for i := 0; i+3 < len(img.Pix); i += 4 {
 				img.Pix[i+3] = t.Image.Pix[i]
 			}
-			err = png.Encode(&buf, img)
+			err = enc.Encode(&buf, img)
 		case imageMacro:
-			err = png.Encode(&buf, canauxMacro(t.Image))
+			err = enc.Encode(&buf, canauxMacro(t.Image))
 		case imageCoh: // LOCAL-CHANGE (infinite-theater-3d, onyx): linear, all four channels kept
-			err = png.Encode(&buf, canauxCoh(t))
+			err = enc.Encode(&buf, canauxCoh(t))
 		case imageASG:
-			err = png.Encode(&buf, canauxASG(t))
+			err = enc.Encode(&buf, canauxASG(t))
 		case imageEmissionAlpha: // LOCAL-CHANGE (infinite-theater-3d)
 			err = jpeg.Encode(&buf, couleurFoisAlpha(t), &jpeg.Options{Quality: qualiteJPEG})
 		case imageHologram: // LOCAL-CHANGE (infinite-theater-3d, onyx)
-			err = png.Encode(&buf, canauxHologram(t))
+			err = enc.Encode(&buf, canauxHologram(t))
 		case imageCouleurAlpha: // LOCAL-CHANGE (infinite-theater-3d, onyx): decal.go decalCouches
-			err = png.Encode(&buf, t.Image)
+			err = enc.Encode(&buf, t.Image)
 		case imageEmissionMasqueVert: // LOCAL-CHANGE (infinite-theater-3d, onyx)
-			err = png.Encode(&buf, masqueVertAlpha(t))
+			err = enc.Encode(&buf, masqueVertAlpha(t))
 		case imageEmissionMasque: // LOCAL-CHANGE (infinite-theater-3d, onyx)
-			err = png.Encode(&buf, masqueEmissionAlpha(t))
+			err = enc.Encode(&buf, masqueEmissionAlpha(t))
 		case imageMasqueDecal: // LOCAL-CHANGE (infinite-theater-3d, onyx): decal.go
-			err = png.Encode(&buf, masqueDecal(t))
+			err = enc.Encode(&buf, masqueDecal(t))
 		default:
 			if cle.role >= imageEmissionCanalBase && cle.role <= imageEmissionCanalFin {
-				err = png.Encode(&buf, masqueCanalEmission(t, uint8(cle.role-imageEmissionCanalBase+1)))
+				err = enc.Encode(&buf, masqueCanalEmission(t, uint8(cle.role-imageEmissionCanalBase+1)))
 			}
 		}
 		if err != nil {
@@ -1055,27 +1073,34 @@ func couleurMasque(doc *gltfDoc, bin *tamponGLB, textures map[uint32]Texture, k 
 	if !ok || t.Image == nil {
 		return pasDeTexture
 	}
-	// Copie des canaux couleur : l'alpha est remplace par le masque, sans toucher l'image d'origine.
-	// LOCAL-CHANGE (infinite-theater-3d): a mask of another size is read at the same place.
-	nrgba := image.NewNRGBA(t.Image.Rect)
-	copy(nrgba.Pix, t.Image.Pix)
-	// LOCAL-CHANGE (infinite-theater-3d, onyx): a clump's gradient reads its index from the
-	// control's alpha, which the cut replaces: the copy is of the role's image (index in red).
-	if k.ControleTouffe && k.Sorte == CoucheDegrade {
-		copy(nrgba.Pix, canauxControleTouffe(t).Pix)
-	}
-	w, h := t.Image.Rect.Dx(), t.Image.Rect.Dy()
-	for i := 0; i+3 < len(nrgba.Pix); i += 4 {
-		p := i / 4
-		a := float64(pixelA(d.masque.Image, p%w, p/w, w, h)[can]) / 255
-		a = math.Pow(a, float64(d.decoupe.Puissance)) + float64(d.decoupe.Ajout)
-		nrgba.Pix[i+3] = uint8(math.Round(255 * min(max(a, 0), 1)))
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, nrgba); err != nil {
+	if t.Image.Rect.Empty() {
 		return pasDeTexture
 	}
-	return ajouteImage(doc, bin, buf.Bytes(), mimePNG)
+	enc := doc.encodeurPNG()
+	// LOCAL-CHANGE (infinite-theater-3d): made and encoded beside the other pictures (ajouteImageDifferee).
+	return doc.ajouteImageDifferee(func() ([]byte, error) {
+		// Copie des canaux couleur : l'alpha est remplace par le masque, sans toucher l'image d'origine.
+		// LOCAL-CHANGE (infinite-theater-3d): a mask of another size is read at the same place.
+		nrgba := image.NewNRGBA(t.Image.Rect)
+		copy(nrgba.Pix, t.Image.Pix)
+		// LOCAL-CHANGE (infinite-theater-3d, onyx): a clump's gradient reads its index from the
+		// control's alpha, which the cut replaces: the copy is of the role's image (index in red).
+		if k.ControleTouffe && k.Sorte == CoucheDegrade {
+			copy(nrgba.Pix, canauxControleTouffe(t).Pix)
+		}
+		w, h := t.Image.Rect.Dx(), t.Image.Rect.Dy()
+		for i := 0; i+3 < len(nrgba.Pix); i += 4 {
+			p := i / 4
+			a := float64(pixelA(d.masque.Image, p%w, p/w, w, h)[can]) / 255
+			a = math.Pow(a, float64(d.decoupe.Puissance)) + float64(d.decoupe.Ajout)
+			nrgba.Pix[i+3] = uint8(math.Round(255 * min(max(a, 0), 1)))
+		}
+		var buf bytes.Buffer
+		if err := enc.Encode(&buf, nrgba); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}, mimePNG)
 }
 
 // mimeDeRole rend le mime d'une image du role (JPEG pour les roles couleur, PNG sinon).
@@ -1121,7 +1146,7 @@ func (doc *gltfDoc) ajouteImageDifferee(encode func() ([]byte, error), mime stri
 }
 
 // ecritImagesDifferees (LOCAL-CHANGE (infinite-theater-3d, onyx)) : fait tourner tous les
-// encodes en attente sur une bornee de workers (GOMAXPROCS), puis, EN ORDRE D'ATTENTE, ajoute
+// encodes en attente sur une bornee de workers (enParallele), puis, EN ORDRE D'ATTENTE, ajoute
 // chaque resultat au tampon (comme ajouteImage) et remplit la vue tampon d'emetteur. Rend la
 // premiere erreur d'encode ; vide la liste d'attente.
 func (doc *gltfDoc) ecritImagesDifferees(bin *tamponGLB) error {
@@ -1134,27 +1159,7 @@ func (doc *gltfDoc) ecritImagesDifferees(bin *tamponGLB) error {
 	}
 	octets := make([][]byte, n)
 	erreurs := make([]error, n)
-	var wg sync.WaitGroup
-	jobs := make(chan int, n)
-	for i := range doc.imagesDifferees {
-		jobs <- i
-	}
-	close(jobs)
-	for w := 0; w < runtime.GOMAXPROCS(0); w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range jobs {
-				data, err := doc.imagesDifferees[i].encode()
-				if err != nil {
-					erreurs[i] = err
-					continue
-				}
-				octets[i] = data
-			}
-		}()
-	}
-	wg.Wait()
+	enParallele(n, func(i int) { octets[i], erreurs[i] = doc.imagesDifferees[i].encode() })
 	for i := 0; i < n; i++ {
 		if erreurs[i] != nil {
 			doc.imagesDifferees = nil
@@ -1221,11 +1226,7 @@ func (cg *couchesGLB) masqueStyle(doc *gltfDoc, bin *tamponGLB, ms MasqueStyle, 
 		cg.styles[ms] = pasDeTexture
 		return pasDeTexture, nil
 	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return 0, fmt.Errorf("style mask: %w", err)
-	}
-	tex := ajouteImage(doc, bin, buf.Bytes(), mimePNG)
+	tex := doc.ajoutePNG(doc.encodeurPNG(), img) // LOCAL-CHANGE (infinite-theater-3d)
 	cg.styles[ms] = tex
 	return tex, nil
 }

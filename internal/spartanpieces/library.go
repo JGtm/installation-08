@@ -31,6 +31,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
@@ -64,21 +65,25 @@ type library struct {
 	ctx       context.Context
 	folder    string
 	generator string
-	depot     *textureDepot
+	depot     *texdepot.Depot
 	coatings  *CoatingWork
 	index     Index
 	bytes     int64
 	// mu (LOCAL-CHANGE (infinite-theater-3d)): guards bytes, the one field writeGLB mutates
-	// that the parallel piece build pool (writePieces) can reach from several goroutines at
-	// once; index.Pieces/index.Failures are appended only in the single-threaded merge after
-	// the pool, so they need no lock.
+	// that the build pools (writePieces, writeAttachments) can reach from several goroutines at
+	// once; index's lists are appended only in the single-threaded merge after a pool, so they
+	// need no lock.
 	mu sync.Mutex
-	// ktx2 (LOCAL-CHANGE (infinite-theater-3d)): compress piece textures to KTX2 before
-	// externalising them; set for the first-person arm pieces build, not the 3P main build.
-	ktx2 bool
 }
 
-// Build builds the whole library into <DataDir>/spartan-pieces and writes
+// The parts of the library build's progress the pieces and the attachments take, by their share of
+// the time (the coatings after them take the rest).
+const (
+	progressPieces      = 0.41
+	progressAttachments = 0.94
+)
+
+// Build builds the whole library into LibraryBuildDir(DataDir) and writes
 // index.json last. A piece or an attachment entry that cannot be written is
 // recorded in the index (failures) and the build continues. announce (nil
 // accepted) receives a one-line log per piece.
@@ -105,7 +110,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if err != nil {
 		slog.WarnContext(ctx, "ekur stamp could not be read", "err", err)
 	}
-	dir := filepath.Join(opts.DataDir, "spartan-pieces")
+	dir := LibraryBuildDir(opts.DataDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("spartan-pieces directory: %w", err)
 	}
@@ -122,33 +127,39 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	b := &library{ctx: ctx, folder: dir, generator: generatorLibrary, coatings: coatings,
-		depot: &textureDepot{dir: dir, seen: map[string]bool{}},
+	b := &library{ctx: ctx, folder: dir, generator: generatorLibrary, coatings: coatings, depot: texdepot.New(dir),
 		index: Index{Schema: SchemaPieces, Mode: Identifier(himap.ModeSpartan), Generator: generatorLibrary,
 			Pieces: []PieceIndex{}, Attachments: []AttachmentIndex{}, Markers: []MarkerIndex{},
 			Themes: []ThemeIndex{}, Failures: []FailureIndex{}}}
+	images := b.depot.Surfaces(ctx, a)
 	b.index.Skeleton = skeletonOf(r)
-	b.writePieces(r, announce)
-	b.writeAttachments(a, r)
+	if err := b.writePieces(meshjobs.WithProgressRange(ctx, 0, progressPieces), r, announce); err != nil {
+		return b.result(), err
+	}
+	if err := b.writeAttachments(meshjobs.WithProgressRange(ctx, progressPieces, progressAttachments), a, r); err != nil {
+		return b.result(), err
+	}
+	texdepot.LogSurfaces(ctx, LibraryName, images.Stats())
 	b.index.Markers = markersOf(r)
 	b.index.Themes = themesOf(ctx, a)
 	if coatings != nil {
-		if b.index.Coatings, err = coatings.Finish(ctx, a, dir); err != nil {
+		if b.index.Coatings, err = coatings.Finish(meshjobs.WithProgressRange(ctx, progressAttachments, 1), a, dir); err != nil {
 			return b.result(), err
 		}
 		b.bytes += b.index.Coatings.Bytes
 	}
-	b.index.Textures = TexturesIndex{Files: b.depot.files, Bytes: b.depot.bytes, References: b.depot.references}
+	textures := b.depot.Counts()
+	b.index.Textures = TexturesIndex{Files: textures.Files, Bytes: textures.Bytes, References: textures.References + images.Stats().Uses}
 	b.index.EkurStamp = stamp
-	b.bytes += b.depot.bytes
+	b.bytes += textures.Bytes
 	if err := b.writeIndex(); err != nil {
 		return b.result(), err
 	}
 	res := b.result()
 	res.Seconds = time.Since(start).Seconds()
 	slog.InfoContext(ctx, "spartan piece library written", "pieces", len(b.index.Pieces), "attachments", len(b.index.Attachments),
-		"failures", len(b.index.Failures), "textures", b.depot.files, "textureBytes", b.depot.bytes,
-		"textureReferences", b.depot.references, "bytes", res.Bytes)
+		"failures", len(b.index.Failures), "textures", textures.Files, "textureBytes", textures.Bytes,
+		"textureReferences", b.index.Textures.References, "bytes", res.Bytes)
 	return res, nil
 }
 
@@ -159,7 +170,7 @@ func (b *library) result() Result {
 		coats = b.index.Coatings.Coatings
 	}
 	return Result{Pieces: len(b.index.Pieces), Attachments: len(b.index.Attachments), Failures: len(b.index.Failures),
-		Textures: b.depot.files, Coatings: coats, Bytes: b.bytes}
+		Textures: b.depot.Counts().Files, Coatings: coats, Bytes: b.bytes}
 }
 
 // pieceOutcome is one piece's result from the parallel build pool, keyed by its position in
@@ -174,19 +185,15 @@ type pieceOutcome struct {
 
 // writePieces writes every piece of the armory on a bounded worker pool (internal/parallel): a
 // piece that cannot be written is recorded in index.Failures (not a pool-level error) and the
-// build continues, as it did sequentially.
-func (b *library) writePieces(r *himap.Armurerie, announce func(string)) {
+// build continues, as it did sequentially. The error is ctx's end: the pieces are not whole. The
+// progress is reported to ctx's reporter, 0..1.
+func (b *library) writePieces(ctx context.Context, r *himap.Armurerie, announce func(string)) error {
 	pieces := r.Pieces()
 	total := len(pieces)
 	outcomes := make([]pieceOutcome, total)
-	rep := meshjobs.ProgressFromContext(b.ctx)
 	keyOf := func(i int) string { return PieceKey(Identifier(pieces[i].Region), Identifier(pieces[i].Permutation)) }
-	order := parallel.PriorityOrder(total, keyOf, meshjobs.PriorityFromContext(b.ctx))
-	_ = parallel.Run(b.ctx, order, parallel.Workers(), func(done int) {
-		if rep != nil {
-			rep.Report(0.7*float64(done)/float64(total), fmt.Sprintf("%d/%d", done, total))
-		}
-	}, func(ctx context.Context, i int) error {
+	order := parallel.PriorityOrder(total, keyOf, meshjobs.PriorityFromContext(ctx))
+	err := parallel.Run(ctx, order, parallel.WorkersFor(ctx), meshjobs.Counted(ctx, "Pieces", total), func(_ context.Context, i int) error {
 		key := keyOf(i)
 		announce("building piece " + key)
 		p, err := b.writePiece(r, pieces[i], key)
@@ -197,6 +204,9 @@ func (b *library) writePieces(r *himap.Armurerie, announce func(string)) {
 		outcomes[i] = pieceOutcome{key: key, piece: p}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
 	for _, o := range outcomes {
 		if o.failed {
 			b.failure(o.key, o.err)
@@ -204,6 +214,7 @@ func (b *library) writePieces(r *himap.Armurerie, announce func(string)) {
 		}
 		b.index.Pieces = append(b.index.Pieces, o.piece)
 	}
+	return nil
 }
 
 // writePiece writes the piece c and returns its index entry.
@@ -236,15 +247,13 @@ func (b *library) writeGLB(file string, glb []byte) (int64, error) {
 			return 0, err
 		}
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): first-person arm pieces get KTX2-compressed textures.
-	if b.ktx2 {
-		var err error
-		glb, _, err = texcompress.CompressGLB(b.ctx, glb, texcompress.Options{})
-		if err != nil {
-			return 0, fmt.Errorf("ktx2: %w", err)
-		}
+	// The images that are no painted surface's (those are in the depot already: texdepot Surfaces)
+	// go to KTX2. One worker: the pools above already run a piece on every core.
+	glb, _, err := texcompress.CompressGLB(b.ctx, glb, texcompress.Options{Workers: 1})
+	if err != nil {
+		return 0, fmt.Errorf("ktx2: %w", err)
 	}
-	stripped, _, err := himap.ExterniseImagesGLB(glb, b.depot.store)
+	stripped, _, err := himap.ExterniseImagesGLB(glb, b.depot.Store)
 	if err != nil {
 		return 0, err
 	}

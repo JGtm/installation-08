@@ -26,8 +26,10 @@ import { seenAfterAo } from './afterAoLayer3d'
 import { BAKED_ROWS, bakedLightOf, compositeRegions, packBakedRegions, probeAtlasGraftReady, regionEdgeWeight, setGlobalCubeMask, setLevelReflection, type BakedLight } from './bakedLightShader'
 import { isLayersMerged } from './layeredArrays3d'
 import { touchArrayValue } from './arrayUniformCache3d'
-import { NEAREST_SLOT, PROBE_SPOTS, ProbeAtlas, fillProbePlace, fillProbeSpots, fillProbeTables, fillProbeVolumes, liveProbeAtlas, probeTables, probeTablesSlots, setDeferredReflection, setLiveProbeAtlas, setProbeSlot, setProbeVolumesOn, setUncoveredFill } from './probeAtlas3d'
-import type { CarriedReflection } from './playerProbe3d'
+import { NEAREST_SLOT, PROBE_SPOTS, ProbeAtlas, fillProbePlace, fillProbeSpots, fillProbeTables, fillProbeVolumes, liveProbeAtlas, probeSlotOf, probeTables, probeTablesSlots, setDeferredReflection, setLiveProbeAtlas, setProbeSlot, setProbeVolumesOn, setUncoveredFill } from './probeAtlas3d'
+import { ownedTexture } from './ownedTexture3d'
+import type { MapModel } from './mapModel'
+import type { CarriedReflection, PlayerCompileProbes } from './playerProbe3d'
 import { MAX_REGIONS, PROBE_MEAN_WEIGHTS, type BakedAtlas, type BakedRegion } from './bakedLight'
 import { FlashLights } from './flash3d'
 import { setMeterPass } from './emitterMeter3d'
@@ -42,6 +44,7 @@ import { DEPTH_FOG_BEGIN, DEPTH_FOG_END, DEPTH_FOG_PARS, DEPTH_FOG_UNIFORMS, wit
 import { ATMO_UNIFORMS } from './atmosphere3d'
 import { LIGHT_TERM_FILL_APPLY, LIGHT_TERM_FILL_PARS, LIGHT_TERM_UNIFORMS, syncLightTerms } from './lightTerms3d'
 import { sessionBlankProbe, sessionPmrem } from './sessionPmrem3d'
+import { mapTermGate } from './mapTerms3d'
 
 const SHADOW_SIZE = 4096
 // Environment probes: at most PROBE_MAX, spaced at least PROBE_SPACING (u) apart.
@@ -692,6 +695,7 @@ function graftLevelFog(fragment: string): string {
     .replace(
       '#include <fog_pars_fragment>',
       `#include <fog_pars_fragment>
+${mapTermGate('MAP_FOG_ON', 'uMapTermsB.y')}
 uniform float levelFogDensity;
 uniform float levelFogNear;
 uniform float levelFogFar;
@@ -744,7 +748,7 @@ ${LEVEL_FOG_AIR}
 ${DEPTH_FOG_BEGIN}
   // The fog start plane (depthFogPast, DEPTH_FOG_BEGIN) cuts this fog too: the game's one plane
   // gates the height and the volumetric fog together (0x140ac03c7, 0x140ac03e1).
-  if (levelFogEnabled > 0.5 && depthFogParams.w > 0.5 && depthFogPast) {
+  if (MAP_FOG_ON && levelFogEnabled > 0.5 && depthFogParams.w > 0.5 && depthFogPast) {
     // The game's froxel slices are view-depth planes from near to far (262d576b:584-623), the
     // composite fades by view depth (54a97903:490-512), while the light ramps read the ray's own
     // distance (262d576b:667-672, 860-884) and the extinction its length (7c94a8b3:291-307). So
@@ -793,7 +797,7 @@ ${DEPTH_FOG_END}
     .replace(
       '#include <fog_fragment>',
       `#ifdef USE_FOG
-  if (levelFogEnabled <= 0.5 && depthFogParams.w > 0.5) {
+  if (MAP_FOG_ON && levelFogEnabled <= 0.5 && depthFogParams.w > 0.5) {
     #ifdef FOG_EXP2
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
     #else
@@ -1013,6 +1017,11 @@ export class Lighting {
    * them, and the tiles are re-copied in place on a recapture.
    */
   private probeAtlas: ProbeAtlas | null = null
+  private preparedMap: {
+    surfaces: readonly THREE.Mesh[]
+    reflections: readonly (THREE.Texture | null)[]
+    materials: Set<THREE.MeshStandardMaterial>
+  } | null = null
   /** Each probe texture's tile in the atlas (absent: the atlas is off or failed). */
   private readonly probeTileOf = new Map<THREE.Texture, number>()
   /**
@@ -1407,6 +1416,57 @@ export class Lighting {
   }
 
   /**
+   * For the first compile only, give native maps the same atlas height and table
+   * count as the final view. Keep the original meshes and material identities
+   * through capture. No placeholder is owned, disposed or used as a map key.
+   */
+  prepareMapProbes(eyes: readonly THREE.Vector3[], model: Pick<MapModel, 'surfaces' | 'reflections' | 'reflectionPlaces' | 'reflectionVolumes' | 'forgeProbeBake' | 'forgeReflectionVolumes'>): void {
+    if (!this.reflections || !eyes.length || model.forgeProbeBake || model.forgeReflectionVolumes.length ||
+        !model.reflections.some(Boolean) || this.probes.length || this.preparedMap ||
+        (typeof window !== 'undefined' && window.__it3dProbeAtlas === false) || !probeAtlasGraftReady()) return
+    const materials = new Set<THREE.MeshStandardMaterial>()
+    for (const { material } of model.surfaces) {
+      if (material instanceof THREE.MeshStandardMaterial && bakedLightOf(material)) materials.add(material)
+    }
+    if (!materials.size) return
+    this.spots = chooseProbes(eyes, Math.min(PROBE_MAX, PROBE_SPOTS), PROBE_SPACING)
+    if (!this.spots.length) return
+    this.preparedMap = { surfaces: model.surfaces, reflections: model.reflections, materials }
+    this.gameProbePlaces = model.reflectionPlaces
+    this.gameProbeVolumes = model.reflectionVolumes
+    this.gameProbes = buildReflectionCubes(model.reflections, this.renderer)
+    if (!this.gameProbes.some(Boolean)) return
+    this.buildProbeAtlas(this.blankProbe())
+  }
+
+  /** Release early allocations on a cancelled load. The blank belongs to the renderer. */
+  cancelPreparedMap(): void {
+    if (!this.preparedMap) return
+    this.preparedMap = null
+    if (this.probeAtlas && liveProbeAtlas() === this.probeAtlas) {
+      setLiveProbeAtlas(null)
+      fillProbeVolumes(null, null)
+    }
+    this.probeAtlas?.dispose()
+    this.probeAtlas = null
+    this.probeTileOf.clear()
+    this.probeLevelOf.clear()
+    for (const t of this.gameProbes) t?.dispose()
+    this.gameProbes = []
+    this.spots = []
+  }
+
+  /** Replace the repeated black tile by index, after every face has been captured. */
+  private finishPreparedAtlas(atlas: ProbeAtlas): void {
+    const first = this.gameProbes.length
+    this.probes.forEach((probe, i) => {
+      atlas.write(this.renderer, first + i, probe)
+      this.probeTileOf.set(probe, first + i)
+      this.probeLevelOf.set(probe, 0)
+    })
+  }
+
+  /**
    * captureProbes captures the map as a cube from played points (`eyes`, at eye height) and
    * gives each triangle of `meshes` the nearest probe. A material shared by surfaces with
    * different probes is copied per probe. `reflections`: the level's own cube map strips
@@ -1438,8 +1498,11 @@ export class Lighting {
     setUncoveredFill(globalCube !== null || globalCubeReferenced)
     this.probeNearestSwitch = typeof window === 'undefined' ? true : window.__it3dProbeNearest !== false
     this.probeLevelRowsSwitch = typeof window === 'undefined' ? true : window.__it3dProbeLevelRows !== false
-    for (const t of this.gameProbes) t?.dispose()
-    this.gameProbes = buildReflectionCubes(reflections, this.renderer)
+    if (this.preparedMap && (this.preparedMap.surfaces !== meshes || this.preparedMap.reflections !== reflections || !this.reflections)) this.cancelPreparedMap()
+    if (!this.preparedMap) {
+      for (const t of this.gameProbes) t?.dispose()
+      this.gameProbes = buildReflectionCubes(reflections, this.renderer)
+    }
     this.globalCubeOnly = globalCube !== null && reflections.length === 0 && this.forgeVolumes.length === 0
     setGlobalCubeMask(this.globalCubeOnly)
     if (this.globalCubeOnly) {
@@ -1450,12 +1513,17 @@ export class Lighting {
       this.probes = cube ? [cube] : []
     } else {
       // The shader's spots table is fixed at PROBE_SPOTS: the capture never places more.
-      this.spots = chooseProbes(eyes, Math.min(PROBE_MAX, PROBE_SPOTS), PROBE_SPACING)
+      if (!this.preparedMap) this.spots = chooseProbes(eyes, Math.min(PROBE_MAX, PROBE_SPOTS), PROBE_SPACING)
       this.probes = this.captureAll()
     }
     if (this.probes.length === 0) return 0
     if (this.forgeVolumes.length > 0) this.gameProbes = this.captureForge()
-    this.buildProbeAtlas()
+    if (this.preparedMap && this.probeAtlas && liveProbeAtlas() === this.probeAtlas) {
+      this.finishPreparedAtlas(this.probeAtlas)
+    } else {
+      this.buildProbeAtlas()
+    }
+    this.preparedMap = null
     this.assignProbes(meshes)
     this.applyReflections()
     return this.probes.length
@@ -1468,13 +1536,14 @@ export class Lighting {
    * `window.__it3dProbeAtlas === false`) keeps the originals. `recaptureProbes` re-copies the
    * captured probes into the same tiles (same count, same sizes: the layout does not move).
    */
-  private buildProbeAtlas(): void {
+  private buildProbeAtlas(blank?: THREE.Texture): void {
+    const captured = blank ? this.spots.map(() => blank) : this.probes
     this.probeTileOf.clear()
     this.probeLevelOf.clear()
     setLiveProbeAtlas(null)
     if (this.probeAtlas) { this.probeAtlas.dispose(); this.probeAtlas = null }
     const usable = (t: THREE.Texture | null): t is THREE.Texture => t !== null && t.mapping === THREE.CubeUVReflectionMapping && !!(t.image as { width?: number })?.width
-    if (!this.probes.every(usable) || !this.gameProbes.every((t) => t === null || usable(t))) return
+    if (!captured.every(usable) || !this.gameProbes.every((t) => t === null || usable(t))) return
     // Never bind the atlas without the full graft (a refused rewrite compiles three's CUBEUV
     // defines for a non-PMREM image: the program fails).
     if (!probeAtlasGraftReady()) { console.warn('[probe-atlas] a graft rewrite is unavailable; the map keeps its own probe textures'); return }
@@ -1483,20 +1552,21 @@ export class Lighting {
     // probe that did not load holds a stand-in tile whose entry redirects to the nearest captured
     // probe (`uProbeParams`.w); the stand-in is another level probe (the same tile size), else the
     // first captured one.
-    const standIn = this.gameProbes.find((t) => t !== null) ?? this.probes[0] ?? null
+    const standIn = this.gameProbes.find((t) => t !== null) ?? captured[0] ?? null
     if (!standIn) return
     const levelCount = this.gameProbes.length
-    const probes = [...this.gameProbes.map((t) => t ?? standIn), ...this.probes]
+    const probes = [...this.gameProbes.map((t) => t ?? standIn), ...captured]
     // The level's Cubemap Volumes, per pixel (`planVolumeTexels`, probeAtlas3d
     // ATLAS_VOLUME_FUNCTIONS): their records and grid ride in the atlas's data rows. A level probe
     // that did not load is left out (its slot holds a stand-in).
     fillProbeVolumes(null, null)
     const plan = planVolumeTexels(this.gameProbeVolumes.slice(0, levelCount), (i) => this.gameProbes[i] !== null)
-    this.probeAtlas = ProbeAtlas.build(this.renderer, probes, plan?.count ?? 0)
+    const slots = levelCount + PROBE_SPOTS
+    this.probeAtlas = ProbeAtlas.build(this.renderer, probes, plan?.count ?? 0, slots)
     if (!this.probeAtlas) return
     // The table length is the map's (its level probes plus the most captured ones a film can
     // have): the programs' PROBE_SLOTS, hence their keys, do not change with the film.
-    probeTablesSlots(levelCount + PROBE_SPOTS)
+    probeTablesSlots(slots, probes.length)
     probes.forEach((probe, i) => {
       const level = i < levelCount
       const missing = level && this.gameProbes[i] === null
@@ -1506,13 +1576,13 @@ export class Lighting {
       fillProbeTables(i, this.probeAtlas!.tiles[i], maxMip, level ? this.levelIntensity(i) : 1, level || this.globalCubeOnly, this.probeAtlas!.width, this.probeAtlas!.height, missing)
       // A level probe's place: a fragment it lies behind takes the nearest captured probe (`probeSlot`).
       fillProbePlace(i, level && !missing ? (this.gameProbePlaces[i] ?? null) : null)
-      if (missing) return
+      if (missing || (!level && blank)) return
       this.probeTileOf.set(probe, i)
       this.probeLevelOf.set(probe, level || this.globalCubeOnly ? 1 : 0)
     })
     // The shader's nearest pick walks the capture spots with each captured probe's tile; a
     // recapture keeps both, so the table stays valid.
-    fillProbeSpots(this.spots, (i) => this.probeTileOf.get(this.probes[i]) ?? 0)
+    fillProbeSpots(this.spots, (i) => levelCount + i)
     if (plan && this.probeAtlas.writeData(this.renderer, plan.texels)) {
       fillProbeVolumes(plan, this.probeAtlas)
       if (typeof window !== 'undefined' && window.__it3dProbeAtlasStats) {
@@ -1572,7 +1642,8 @@ export class Lighting {
       const next = swap.get(t)
       if (next) this.envOf.set(m, next)
     }
-    for (const t of old) t.dispose()
+    // Freed at the end: until `applyReflections`, the scene and its materials still hold the old ones.
+    const gone: (THREE.Texture | null)[] = [...old]
     // The captured probes' tiles keep their slots (same count, same sizes): the new captures are
     // copied in over the old ones and the new textures take the old tiles' addresses. The
     // materials keep the atlas texture as their envMap; only the tile contents move.
@@ -1608,9 +1679,10 @@ export class Lighting {
           if (level !== undefined) { this.probeLevelOf.delete(t); this.probeLevelOf.set(next, level) }
         })
       }
-      for (const t of oldForge) t?.dispose()
+      gone.push(...oldForge)
     }
     this.applyReflections()
+    for (const t of gone) t?.dispose()
   }
 
   /**
@@ -1640,6 +1712,39 @@ export class Lighting {
         .finally(() => target.dispose())
     } finally {
       this.renderer.setRenderTarget(previous)
+    }
+  }
+
+  /**
+   * Both the synchronous compile walk and the first real capture use the final
+   * atlas program. The per-volume read bypasses the zeroed slot intensities, so
+   * disable it here only. Later layer and sky recaptures keep their usual state.
+   */
+  private withPreparedMap<T>(run: () => T): T {
+    const atlas = this.probeAtlas
+    if (!this.preparedMap || !atlas || liveProbeAtlas() !== atlas) return run()
+    const rows = probeTables().rows
+    const previousRows = rows.value
+    const saved = Array.from(this.preparedMap.materials, (m) => ({
+      m, env: m.envMap, intensity: m.envMapIntensity, slot: probeSlotOf(m).value,
+    }))
+    try {
+      rows.value = 0
+      setProbeVolumesOn(false)
+      for (const { m } of saved) {
+        m.envMap = atlas.target.texture
+        m.envMapIntensity = 0
+        setProbeSlot(m, this.gameProbes.length)
+      }
+      return run()
+    } finally {
+      for (const { m, env, intensity, slot } of saved) {
+        m.envMap = env
+        m.envMapIntensity = intensity
+        setProbeSlot(m, slot)
+      }
+      rows.value = previousRows
+      setProbeVolumesOn(this.probeVolumesOn)
     }
   }
 
@@ -1675,7 +1780,7 @@ export class Lighting {
     }
     scene.fog = this.haze
     try {
-      return withoutHaze(scene, run)
+      return withoutHaze(scene, () => this.withPreparedMap(run))
     } finally {
       for (const held of this.captureHeld) probeTables().params.value[held.slot].y = held.intensity
       if (this.captureHeld.length > 0) touchArrayValue(probeTables().params.value)
@@ -1866,6 +1971,28 @@ export class Lighting {
     return level && height(level) !== height(this.probes[0]) ? level : null
   }
 
+  /**
+   * The nearest-place fallback in levelProbeAt guarantees a level probe even outside
+   * every volume if one usable probe has a finite place. Every probe that can win
+   * must also have a tile. Otherwise keep the full set of warm-up variants.
+   */
+  playerCompileProbes(): PlayerCompileProbes | null {
+    const level = this.playerReflectionVariant()
+    const atlas = this.playerAtlasVariant()
+    if (!level || !atlas || !this.probes.length || this.forgeVolumes.length || this.globalCubeOnly) return null
+    const height = (level.image as { height?: number } | undefined)?.height
+    if (!height) return null
+    let placed = false
+    for (let i = 0; i < this.gameProbes.length; i++) {
+      const t = this.gameProbes[i]
+      if (!t || (t.image as { height?: number } | undefined)?.height !== height) continue
+      if (!this.atlasSlotOf(t)) return null
+      const p = this.gameProbePlaces[i]
+      if (p && Number.isFinite(p.lengthSq())) placed = true
+    }
+    return placed ? { level, atlas } : null
+  }
+
   /** levelProbeAt: the loaded level probe `reflectionAt` takes at `position` (three.js frame), or null when none loaded. */
   private levelProbeAt(position: THREE.Vector3): number | null {
     const halo: [number, number, number] = [position.x, -position.z, position.y]
@@ -1932,6 +2059,7 @@ export class Lighting {
   dispose(): void {
     if (typeof window !== 'undefined' && this.hazeSkyGet && Object.getOwnPropertyDescriptor(window, '__it3dHazeSky')?.get === this.hazeSkyGet) delete window.__it3dHazeSky
     this.hazeSkyGet = null
+    this.cancelPreparedMap()
     if (typeof window !== 'undefined' && Object.getOwnPropertyDescriptor(window, '__it3dLevelFog')?.get === this.fogSnapshot) delete window.__it3dLevelFog
     if (typeof window !== 'undefined' && Object.getOwnPropertyDescriptor(window, '__it3dMapSpecular')?.get === this.specularSnapshot) delete window.__it3dMapSpecular
     // The map's materials outlive this lighting: the session cache (`sessionAssetCache3d`) hands the
@@ -1966,7 +2094,7 @@ export class Lighting {
     this.scene.add(cube)
     cube.update(this.renderer, this.scene)
     this.scene.remove(cube)
-    const texture = pmrem.fromCubemap(target.texture).texture
+    const texture = ownedTexture(pmrem.fromCubemap(target.texture))
     target.dispose()
     return texture
   }
@@ -1981,23 +2109,27 @@ export class Lighting {
    * between probes keeps its largest part's material and publishes its parts (`probeParts`),
    * which `batchLayered` draws each with its own. When the nearest path is on (the switch and
    * a healthy atlas), a grafted source is NOT split: one copy serves every captured probe with
-   * `NEAREST_SLOT` and the fragment picks the nearest from the atlas's spots table. Returns
-   * the assigned materials.
+   * `NEAREST_SLOT` and the fragment picks the nearest from the atlas's spots table. A batch or an
+   * instanced mesh never shares its material with a plain mesh (`drawKind`). Returns the assigned
+   * materials.
    */
   private assignProbes(meshes: readonly THREE.Mesh[]): Set<THREE.MeshStandardMaterial> {
-    const perProbe = new Map<THREE.MeshStandardMaterial, Map<number, THREE.MeshStandardMaterial>>()
-    const nearestOf = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>()
+    // One table per kind of draw (`drawKind`).
+    const perProbe = [0, 1, 2].map(() => new Map<THREE.MeshStandardMaterial, Map<number, THREE.MeshStandardMaterial>>())
+    const nearestOf = [0, 1, 2].map(() => new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>())
+    // The sources a surface keeps as its own material: another kind of draw takes a copy.
+    const kept = new Set<THREE.MeshStandardMaterial>()
     const assigned = new Set<THREE.MeshStandardMaterial>()
     const nearest = this.probeNearestSwitch && this.probes.length > 0 && this.probeAtlas !== null && !this.probeAtlas.failed
     // The merged layered surfaces read their probe slot from their row (the level's own probe, or
     // NEAREST_SLOT): every probe on one copy per source. `uProbeRows` tells their programs so.
     const levelRows = nearest && this.probeLevelRowsSwitch
     probeTables().rows.value = levelRows ? 1 : 0
-    const nearestCopy = (source: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => {
-      let m = nearestOf.get(source)
+    const nearestCopy = (source: THREE.MeshStandardMaterial, kind: number): THREE.MeshStandardMaterial => {
+      let m = nearestOf[kind].get(source)
       if (!m) {
         m = copyPerProbe(source)
-        nearestOf.set(source, m)
+        nearestOf[kind].set(source, m)
         this.copies.push(m)
         this.nearestMaterials.add(m)
       }
@@ -2012,15 +2144,22 @@ export class Lighting {
     for (const mesh of meshes) {
       const source = mesh.material
       if (!(source instanceof THREE.MeshStandardMaterial)) continue
+      const kind = drawKind(mesh)
       if (levelRows && isLayersMerged(source) && bakedLightOf(source)) {
-        mesh.material = nearestCopy(source)
+        mesh.material = nearestCopy(source, kind)
         probeParts.delete(mesh)
         continue
       }
-      let variants = perProbe.get(source)
+      let variants = perProbe[kind].get(source)
       // Key k >= 0: captured probe k; k < 0: the level's own probe -k - 1.
       const materialFor = (k: number): THREE.MeshStandardMaterial => {
-        if (!variants) perProbe.set(source, (variants = new Map([[k, source]])))
+        if (!variants) {
+          perProbe[kind].set(source, (variants = new Map()))
+          if (!kept.has(source)) {
+            kept.add(source)
+            variants.set(k, source)
+          }
+        }
         let m = variants.get(k)
         if (!m) {
           m = copyPerProbe(source)
@@ -2043,7 +2182,7 @@ export class Lighting {
       // The nearest path: the whole surface takes one copy for every captured probe; the
       // fragment picks the probe (no split, no parts).
       if (nearest && bakedLightOf(source)) {
-        mesh.material = nearestCopy(source)
+        mesh.material = nearestCopy(source, kind)
         probeParts.delete(mesh)
         continue
       }
@@ -2104,6 +2243,16 @@ export class Lighting {
     // The level fog's color scatters the hemisphere light: it follows its intensity.
     this.applyHaze()
   }
+}
+
+/**
+ * drawKind: a plain mesh (0), an instanced one (1) or a batch (2). three keeps one program at a time on
+ * a material and resolves it again (its parameters, its key, its uniform list) at every draw whose kind
+ * differs from the last one's: three map materials worn by both a plain piece and a batch cost Live
+ * Fire about 0.3 ms a frame (the draw thread, 2026-12-22).
+ */
+function drawKind(mesh: THREE.Mesh): number {
+  return (mesh as unknown as THREE.BatchedMesh).isBatchedMesh ? 2 : (mesh as THREE.InstancedMesh).isInstancedMesh ? 1 : 0
 }
 
 /**

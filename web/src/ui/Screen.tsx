@@ -29,6 +29,7 @@ export function Screen({
   topBarControl,
   leftControl,
   onSignOut,
+  builds,
   items,
   keys,
   lead,
@@ -41,7 +42,7 @@ export function Screen({
       <Backdrop imageUrl={backdropUrl} sharp={sharp} />
       <div className="bc-stage">
         <header>
-          <TopBar gamertag={gamertag} onSignIn={onSignIn} crumb={crumb} topBarControl={topBarControl} leftControl={leftControl} onSignOut={onSignOut} />
+          <TopBar gamertag={gamertag} onSignIn={onSignIn} crumb={crumb} topBarControl={topBarControl} leftControl={leftControl} onSignOut={onSignOut} builds={builds} />
         </header>
         <main className="bc-main">
           <section key={id} className="bc-view">

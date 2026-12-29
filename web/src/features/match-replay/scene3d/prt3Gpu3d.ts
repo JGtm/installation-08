@@ -38,11 +38,11 @@
  */
 import { genDraw, GEN_DRAW_GLSL } from './particleRandom3d'
 import {
-  APPEARANCE_INTENSITY_ALPHA, APPEARANCE_RANDOM_MIRROR_U, APPEARANCE_RANDOM_MIRROR_V, APPEARANCE_RANDOM_ROTATION,
-  CURVE_TABLE_STEPS, EMITTER_INSIDE_SHAPE, EMITTER_OVERRIDE_DIRECTION, FN_CONSTANT, FN_IDENTITY, FN_MULTI_SPLINE, IN_CAMERA_DISTANCE, IN_EMISSION_TIME,
+  APPEARANCE_BITMAP_VERTICAL, APPEARANCE_INTENSITY_ALPHA, APPEARANCE_RANDOM_MIRROR_U, APPEARANCE_RANDOM_MIRROR_V, APPEARANCE_RANDOM_ROTATION,
+  startingRotation, CURVE_TABLE_STEPS, EMITTER_INSIDE_SHAPE, EMITTER_OVERRIDE_DIRECTION, FN_CONSTANT, FN_IDENTITY, FN_MULTI_SPLINE, IN_CAMERA_DISTANCE, IN_EMISSION_TIME,
   IN_GAME_TIME, IN_PARTICLE_AGE, IN_PARTICLE_VELOCITY, IN_SCALE_A, IN_SCALE_B, IN_SYSTEM_AGE, IN_SYSTEM_RANDOM, MAX_LIVE_PER_SYSTEM, MAX_LOOKBACK_LOOPS,
-  MAX_PER_SYSTEM, OVERRIDE_TEAM, SHAPE_CUBE, SYSTEM_KILLED_WITH_EVENT, SYSTEM_LIVE_FOREVER, SYSTEM_NO_VELOCITY, curveAt, curveTable,
-  eventSeconds, movementDrag, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
+  MAX_PER_SYSTEM, OVERRIDE_TEAM, PARTICLE_BW_POINT_SCALE, SHAPE_CUBE, SYSTEM_KILLED_WITH_EVENT, SYSTEM_LIVE_FOREVER, SYSTEM_NO_VELOCITY, curveAt, curveTable,
+  VELOCITY_FLOOR, eventSeconds, launchSpeed, movementDrag, movementRotationalDrag, particleBWPoint, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
 } from './weaponIdleEffects3dModel'
 
 /** The property slots the port evaluates, in record order, with particleAt's fallback when absent. */
@@ -122,12 +122,25 @@ function gridOf(f: ParticleFunction, d: number): { c: number; n: number } | null
   return { c: Math.ceil(r * PRT3_RATE_STEP), n: Math.floor(d / PRT3_RATE_STEP) }
 }
 
-/** Emission shapes `particleAt` decodes that this port does not: line, cylinder (the ring, 2, and the globe, 1, are ported). */
+/** Emission shapes `particleAt` decodes that this port does not: line, cylinder (the tube, 2, the globe, 1, and debris, 6, are ported). */
 const SHAPES_NOT_PORTED = new Set([7, 10])
 const SHAPE_RING = 2
 const SHAPE_GLOBE = 1
-/** Pack bits past the first six: 64 ring, 128 the ring keeps the emitter's direction, 256 lives forever, 512 translational offset. */
-const BIT_RING = 64, BIT_OVERRIDE_DIR = 128, BIT_FOREVER = 256, BIT_OFFSET = 512, BIT_GLOBE = 1024
+/**
+ * Emission shape 6, Z-15's "debris": the globe's position and no direction of its own (`shapeSpawn`).
+ * The exe's spawn (dispatcher 0x14099e27c, shape byte at emitter +0x19) sends it to 0x14110d560, a
+ * point of the unit-vector table 0x143b5e6a0 times the radius (inside: times a random's root,
+ * 0x1424bb0e2); GPU systems spawn on that same CPU path (the spawn compute d0c4797a only copies the
+ * records). It packs as the globe with the emission direction kept. In a world-coordinate system the
+ * spawner then drops it onto the ground (particleAt's ground snap, a ray against the map): the vertex
+ * program has no map to cast against, so such a system keeps the CPU path (`debrisGround`).
+ */
+const SHAPE_DEBRIS = 6
+/**
+ * Pack bits past the first six: 64 ring, 128 the ring keeps the emitter's direction, 256 lives forever,
+ * 512 translational offset, 1024 globe, 2048 a velocity of exactly 0 spawns at VELOCITY_FLOOR (`launchSpeed`).
+ */
+const BIT_RING = 64, BIT_OVERRIDE_DIR = 128, BIT_FOREVER = 256, BIT_OFFSET = 512, BIT_GLOBE = 1024, BIT_SPEED_FLOOR = 2048
 /** A lifespan standing for "forever" on the GPU (finite, so float32 uniforms stay exact). */
 const FOREVER = 1e30
 /** System inputs that are the same in every loop (simulateSystem's `si`): a function of only these gives every loop the same count. */
@@ -233,7 +246,13 @@ export function prt3GpuReasons(s: IdleSystem, once: boolean): string[] {
   const mc = p.maxCount
   if (mc && !(mc.type === FN_CONSTANT && Math.max(mc.min, mc.ranged ? mc.max : mc.min) <= 0 && !mc.modifier)) out.push('maxCount')
   if (SHAPES_NOT_PORTED.has(e.shape)) out.push(`shape${e.shape}`)
+  // Shape 6 in a world-coordinate system snaps to the ground at spawn (a ray against the map, particleAt).
+  if (e.shape === SHAPE_DEBRIS && s.coordinateSystem === 0) out.push('debrisGround')
   if (e.accelerationStart && e.accelerationEnd && !(s.flags & SYSTEM_NO_VELOCITY)) out.push('selfAcceleration')
+  // The physics movement's gravity and rotational drag run in particleAt only (gravityOffset,
+  // movementRotationalDrag); the GPU step has the drag alone.
+  if (e.movementGravity && !(s.flags & SYSTEM_NO_VELOCITY)) out.push('movementGravity')
+  if (movementRotationalDrag(s) > 0) out.push('rotationalDrag')
   if (e.tintOverrideMode === OVERRIDE_TEAM || e.tint2OverrideMode === OVERRIDE_TEAM) out.push('teamTint')
   for (const [name] of PRT3_PROPS) {
     const f = p[name]
@@ -271,7 +290,7 @@ export interface Prt3Pack {
   /** The ending interpolant (the spawn point lerps start to end by translationalOffset; bit 512), else start. */
   end: [number, number, number]
   axisScale: [number, number, number]
-  /** The movement template's drag (1/s, `movementDrag`), 0 for none. */
+  /** The emitter's own movement block's drag (1/s, `movementDrag`), 0 for none. */
   drag: number
 }
 
@@ -344,8 +363,9 @@ export function packPrt3(s: IdleSystem, rank: number): Prt3Pack {
   const grid = ageRate ? gridOf(ageRate, d) : null
   const bits = (killed ? 1 : 0) | (s.flags & SYSTEM_NO_VELOCITY ? 2 : 0) | (e.shape === SHAPE_CUBE ? 4 : 0) | (e.shape === 0 ? 8 : 0) |
     ((e.emitterFlags ?? 0) & EMITTER_INSIDE_SHAPE ? 16 : 0) | (ageRate ? 32 : 0) | (e.shape === SHAPE_RING ? BIT_RING : 0) |
-    ((e.emitterFlags ?? 0) & EMITTER_OVERRIDE_DIRECTION ? BIT_OVERRIDE_DIR : 0) | (forever ? BIT_FOREVER : 0) | (offset ? BIT_OFFSET : 0) |
-    (e.shape === SHAPE_GLOBE ? BIT_GLOBE : 0)
+    ((e.emitterFlags ?? 0) & EMITTER_OVERRIDE_DIRECTION || e.shape === SHAPE_DEBRIS ? BIT_OVERRIDE_DIR : 0) | (forever ? BIT_FOREVER : 0) | (offset ? BIT_OFFSET : 0) |
+    (e.shape === SHAPE_GLOBE || e.shape === SHAPE_DEBRIS ? BIT_GLOBE : 0) |
+    (!(s.flags & SYSTEM_NO_VELOCITY) && launchSpeed(0, e.billboard) !== 0 ? BIT_SPEED_FLOOR : 0)
   const start = [...e.startingInterpolant] as [number, number, number]
   return {
     props, curves, rows: Math.max(1, rows.length), stops, d, loops, bits, longest: life,
@@ -357,21 +377,24 @@ export function packPrt3(s: IdleSystem, rank: number): Prt3Pack {
 }
 
 /** The frame's uniforms of one play of a system: the loop it is in and the time into that loop (CPU, float64). */
-export interface Prt3Frame { loop: number; tau0: number; seedRank: number; t: number; scaleA: number; scaleB: number; cam: number; once: boolean }
+export interface Prt3Frame { loop: number; tau0: number; seedRank: number; t: number; scaleA: number; scaleB: number; cam: number; once: boolean; fromStart?: boolean }
 
 /**
  * prt3Frame: simulateSystem's loop phase at time t for (seed, rank) (the same shift), null before the
  * start. `once` (seconds on t's clock, simulateSystem's `once`): a one-shot play from then, loop 0
  * unshifted; null too once nothing of it can be alive (past its event, or past the event and the
- * longest life).
+ * longest life). `fromStart` (simulateSystem's `fromStart`, a loop only): t is the seconds since the
+ * loop was made, so loop 0 starts at 0, unshifted, and no loop before it draws (the play row's
+ * uP3Once -1).
  */
-export function prt3Frame(pack: Prt3Pack, t: number, seed: number, rank: number, inputs: EffectInputs, once: number | null = null): Prt3Frame | null {
-  const shifted = once !== null ? t - once : t + unitHash(seedOf3(seed, rank, 1)) * pack.d
+export function prt3Frame(pack: Prt3Pack, t: number, seed: number, rank: number, inputs: EffectInputs, once: number | null = null, fromStart = false): Prt3Frame | null {
+  const begun = fromStart && once === null
+  const shifted = once !== null ? t - once : begun ? t : t + unitHash(seedOf3(seed, rank, 1)) * pack.d
   if (shifted < 0) return null
   if (once !== null && shifted >= ((pack.bits & 1) ? pack.d : pack.d + PRT3_RATE_STEP + pack.longest)) return null
   const loop = once !== null ? 0 : Math.floor(shifted / pack.d)
   return { loop, tau0: shifted - loop * pack.d, seedRank: Math.imul(Math.imul(0x811c9dc5 ^ (seed | 0), 0x01000193) ^ (rank | 0), 0x01000193), t,
-    scaleA: inputs.scaleA, scaleB: inputs.scaleB, cam: inputs.cameraDistance, once: once !== null }
+    scaleA: inputs.scaleA, scaleB: inputs.scaleB, cam: inputs.cameraDistance, once: once !== null, fromStart: begun }
 }
 
 /**
@@ -402,6 +425,7 @@ export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LivePa
   const b = once ? 0 : Math.floor(i / per), k = once ? i : i % per
   const d = pack.d
   const L = f.loop - b
+  if (f.fromStart && L < 0) return false
   const tau = f.tau0 + b * d
   const ps = Math.imul(f.seedRank ^ (L | 0), 0x01000193) >>> 0
   let ageNorm = 0, born = 0, rateTs = 0, speed = 0
@@ -560,7 +584,8 @@ export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LivePa
   // Input 18 is 0.1 x the live speed, and the draw axis lies along the velocity (particleAt). With no
   // self-acceleration here, the velocity is the launch speed along the direction, damped by the
   // movement template's drag (particleAt: v0 e^(-drag age), travel v0 (1 - e^(-drag age)) / drag).
-  const vel = pack.bits & 2 ? 0 : v('velocity')
+  const vel0 = pack.bits & 2 ? 0 : v('velocity')
+  const vel = vel0 === 0 && pack.bits & BIT_SPEED_FLOOR ? VELOCITY_FLOOR : vel0
   const dk = pack.drag
   const travel = dk > 0 ? vel * (-Math.expm1(-dk * age) / dk) : vel * age
   speed = 0.1 * Math.abs(dk > 0 ? vel * Math.exp(-dk * age) : vel)
@@ -596,14 +621,15 @@ export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LivePa
   o.scaleX = v('scaleX')
   o.aspect = v('aspectRatio')
   o.scaleY = v('scaleY') * o.aspect
-  o.angle = 2 * Math.PI * (v('rotation') + v('rotationRate') * age + (app & APPEARANCE_RANDOM_ROTATION ? rnd(302) : 0))
+  // The starting rotation: random (bit 2), else 0.75 turn for a bitmap authored vertically (bit 3).
+  o.angle = 2 * Math.PI * (v('rotation') + v('rotationRate') * age + startingRotation(app, () => rnd(302)))
   o.r = t1[0] * t2[0] * intensity
   o.g = t1[1] * t2[1] * intensity
   o.b = t1[2] * t2[2] * intensity
   o.alphaRaw = alphaRaw
   o.alpha = app & APPEARANCE_INTENSITY_ALPHA ? alphaRaw * Math.min(1, intensity) : alphaRaw
-  o.alphaBlack = v('alphaBlackPoint')
-  o.alphaWhite = v('alphaWhitePoint')
+  o.alphaBlack = particleBWPoint(v('alphaBlackPoint'))
+  o.alphaWhite = particleBWPoint(v('alphaWhitePoint'))
   o.palette = Math.min(1, Math.max(0, v('paletteAnimation')))
   o.frame = v('frameIndex') + v('animationRate') * age
   o.age = age
@@ -626,7 +652,7 @@ uniform vec3 uP3Stops[${PRT3_STOPS * 2}];
 uniform vec4 uP3Frame;   // loop, tau0, event seconds d, film time t
 uniform uint uP3Seed;    // seedOf2(seed, rank)
 uniform vec4 uP3In;      // scaleA, scaleB, camera distance input, 0
-uniform float uP3Once;   // 1: a one-shot play (loop 0, unshifted, no wraparound)
+uniform float uP3Once;   // 1: a one-shot play (loop 0, unshifted, no wraparound); -1: a loop from its start (no loop before 0)
 uniform int uP3Bits;     // 1 killed with event, 2 no velocity, 4 cube, 8 sprayer, 16 cube inside, 32 age-rate grid
 uniform float uP3Longest;
 uniform int uP3GridC;
@@ -739,6 +765,7 @@ bool prt3Particle(int i) {
   int k = once ? i : i - b * ${MAX_PER_SYSTEM};
   float d = uP3Frame.z;
   float L = uP3Frame.x - float(b);
+  if (uP3Once < -0.5 && L < 0.0) return false;
   p3Tau = uP3Frame.y + float(b) * d;
   p3Ps = (uP3Seed ^ uint(int(L))) * 16777619u;
   p3K = uint(k);
@@ -811,6 +838,7 @@ bool prt3Particle(int i) {
   }
   float ra = p3Rnd(201) * 6.283185307179586;
   float vel = (uP3Bits & 2) != 0 ? 0.0 : p3V(${PRT3_SLOT.velocity});
+  if (vel == 0.0 && (uP3Bits & ${BIT_SPEED_FLOOR}) != 0) vel = ${VELOCITY_FLOOR.toFixed(3)};
   float damp = uP3Drag > 0.0 ? exp(-uP3Drag * age) : 1.0;
   float travel = uP3Drag > 0.0 ? vel * (1.0 - damp) / uP3Drag : vel * age;
   p3Speed = 0.1 * abs(vel * damp);
@@ -838,10 +866,12 @@ bool prt3Particle(int i) {
   p3Aspect = p3V(${PRT3_SLOT.aspectRatio});
   p3ScaleY = p3V(${PRT3_SLOT.scaleY}) * p3Aspect;
   p3Angle = 6.283185307179586 * (p3V(${PRT3_SLOT.rotation}) + p3V(${PRT3_SLOT.rotationRate}) * age +
-    ((uP3Appearance & ${APPEARANCE_RANDOM_ROTATION}) != 0 ? p3Rnd(302) : 0.0));
+    ((uP3Appearance & ${APPEARANCE_RANDOM_ROTATION}) != 0 ? p3Rnd(302) :
+     (uP3Appearance & ${APPEARANCE_BITMAP_VERTICAL}) != 0 ? 0.75 : 0.0));
   p3Color = t1 * t2 * intensity;
-  p3Black = p3V(${PRT3_SLOT.alphaBlackPoint});
-  p3White = p3V(${PRT3_SLOT.alphaWhitePoint});
+  // saturate x 0.99999, as the update compute stores them (particleBWPoint).
+  p3Black = clamp(p3V(${PRT3_SLOT.alphaBlackPoint}), 0.0, 1.0) * ${PARTICLE_BW_POINT_SCALE};
+  p3White = clamp(p3V(${PRT3_SLOT.alphaWhitePoint}), 0.0, 1.0) * ${PARTICLE_BW_POINT_SCALE};
   p3Palette = clamp(p3V(${PRT3_SLOT.paletteAnimation}), 0.0, 1.0);
   p3Frame = p3V(${PRT3_SLOT.frameIndex}) + p3V(${PRT3_SLOT.animationRate}) * age;
   p3Age = age;

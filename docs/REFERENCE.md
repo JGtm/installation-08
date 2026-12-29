@@ -1,6 +1,6 @@
 # Reference
 
-How Installation 08 works underneath: its commands, the one-time builds, the local
+How Hindsight works underneath: its commands, the one-time builds, the local
 server's routes, where data lives, and how the sounds and coatings are extracted from the game.
 For installing and using the app, see the [README](../README.md).
 
@@ -20,7 +20,7 @@ rather than falling back to the default and splitting the store. A saved folder 
 (a drive not connected) is never created: the app opens with no matches and the home screen names
 the folder with Retry and Choose another folder, and the command-line commands stop with an error
 naming it. The server logs the resolved folder at start (`matches=` on the
-`Installation 08 serving` line).
+`Hindsight serving` line).
 
 File, Match storage (also a row on the home menu) shows the folder, its match count and size
 (from the match index), and the free space on its drive. Change opens the folder picker: an
@@ -51,9 +51,9 @@ into the cache in the background, so after one open the match folder's copy is n
 and can be deleted by hand. Nothing deletes it for you.
 
 `--game` is the game's `deploy` root. When omitted it is auto-detected: `LEVELUP_HALO_DEPLOY`
-first, then the default Steam install, any Steam library `libraryfolders.vdf` declares, and an
-Xbox app install (`<drive>:\XboxGames\Halo Infinite\Content\deploy`) on any drive letter. The
-exact search order is in `third_party/map-images/himap/deploy_root.go`. Without a detected
+first, then the default Steam install, Steam's own folder from the registry, any Steam library
+`libraryfolders.vdf` declares, and an Xbox app install on any drive letter (`XboxGames`, or the
+folder the drive's `.GamingRoot` names). The exact search order is in `third_party/map-images/himap/deploy_root.go`. Without a detected
 install, map, weapon, icon and sound builds cannot run, but sign-in and fetching still work.
 
 ## Sign-in
@@ -71,10 +71,10 @@ token.
 The same steps the viewer takes are available without it:
 
 ```powershell
-.\installation-08.exe login
-.\installation-08.exe matches --count 10
-.\installation-08.exe fetch --match <match-id>
-.\installation-08.exe fetch-game-variant --match <match-id>
+.\hindsight.exe login
+.\hindsight.exe matches --count 10
+.\hindsight.exe fetch --match <match-id>
+.\hindsight.exe fetch-game-variant --match <match-id>
 ```
 
 - `serve`: the local server and viewer (see [serve](#serve)). Running the exe with no
@@ -161,15 +161,23 @@ map variant are stored, its map mesh and variant layer are queued at Standard qu
 build while the rest of the film downloads and decodes (opening the match joins that build).
 The server log says `build prefetched` when it does.
 
+When `serve` finds a game installation it queues every one-time build: the weapon icon set, the
+HUD icon set, the rank badge set, the home screen's backdrop, the game's sounds, the vehicle
+models, the weapon model library, the first-person library and the Spartan piece library. The
+**Getting ready** screen holds the app until they are through, so none runs behind an open match.
+A build whose output is already on disk is skipped, so a restart only builds what is still
+missing. A match's map mesh and variant layer are built when the match is opened. The builds run
+one at a time and never block the server from listening.
+
 ## Coatings
 
 Armor, weapon and first-person paint coatings need a coating reference: the JSON tables
 [TheHaloArchive/ekur](https://github.com/TheHaloArchive/ekur) extracts from the game, used
 only as a lookup table. The app builds it itself; nothing is downloaded and no Ekur is run. It
-reads the coating data straight from the installed game and writes the export to `<data>/ekur`
-(the same five parts an Ekur export has: `materials/`, `stylelists/`, `styles/`,
-`globals.json`, `visor_data.json`; about 52,000 small files, 109 MB, about 20 to 25 seconds on
-a Steam install).
+reads the coating data straight from the installed game and writes the export to
+`<data>/ekur/export.zip` (the same five parts an Ekur export has: `materials/`, `stylelists/`,
+`styles/`, `globals.json`, `visor_data.json`; about 52,000 small files in one of 18 MB, a second or
+two). An export that lies there as loose files, from an earlier version or from Ekur, is read too.
 
 When `serve` starts with no valid `<data>/ekur` (and `IT3D_EKUR_DIR` unset), it builds the
 export first, then the three coating libraries; no click needed. `setup-coatings` does the
@@ -211,10 +219,16 @@ explosion, a melee swing) is extracted layer by layer and the layers are played 
 the game's own alternative takes picked at random per play.
 
 To replace individual files with your own versions, `import-sounds --from <sounds-dir>` copies
-every `.ogg` file into the data directory (subfolders kept), skips files already present and
-identical, and replaces a changed one. The route serves a file from
-`<data>/assets/sounds/halo_infinite/` when it exists there, otherwise from the built-in set; a
-name in neither set is a `404`.
+every `.ogg` file into `<data>/assets/sounds/halo_infinite/imported/` (subfolders kept), skips
+files already present and identical, and replaces a changed one. The route serves your file first,
+then the extracted one; a name in neither is a `404`.
+
+**One folder per revision.** The extracted sounds, the weapon, first-person and Spartan piece
+libraries are each kept under the revision of the build that made them
+(`<data>/weapons/r<schema>`, `<data>/first-person/r<schema>`, `<data>/spartan-pieces/r<schema>`,
+`<data>/assets/sounds/halo_infinite/r<versions>`), so two builds of the app can share a data
+folder. A library from before this lies in the folder itself, and is used, never changed, by a
+build of the same revision.
 
 **Announcer.** The announcer's calls (medals, objectives, mode name, time warnings) come from
 your own game install, extracted once at startup or by hand with
@@ -253,7 +267,7 @@ play.
 ## serve
 
 ```powershell
-.\installation-08.exe serve [--addr <host:port>] [--web <dir>] [--data <dir>] [--game <deploy-root>] [--map <module-key>] [--read-only]
+.\hindsight.exe serve [--addr <host:port>] [--web <dir>] [--data <dir>] [--game <deploy-root>] [--map <module-key>] [--read-only]
 ```
 
 - `--addr` is the listen address (loopback by default, `127.0.0.1:8177`).
@@ -261,10 +275,23 @@ play.
 - `--read-only` refuses every state-changing request (403): for a server shown to others
   through a tunnel, so a viewer cannot start a sign-in, a fetch or a build.
 - `--data`, `--game` and `--map` are as above.
+- `--gpu-adapter <value>` (or the `IT3D_GPU_ADAPTER` variable; the flag wins) chooses the graphics
+  card the app window draws on, on a machine with more than one. Without it the app takes the card
+  Windows ranks first for performance (`IDXGIFactory6::EnumAdapterByGpuPreference`), so a laptop
+  draws on its graphics card and not on the processor's own graphics. The value is a PCI vendor and
+  device id (`10DE:2204`, hex, any case) or a part of the adapter's name as Windows lists it
+  (`3090`, any case); software adapters are never candidates. At start the app lists the adapters
+  through DXGI, takes that one, and passes that boot's LUID to WebView2 as
+  Chromium's `--use-adapter-luid=<high>,<low>` (the browser hands it to the GPU process, which
+  gives it to ANGLE's D3D11 display: `ui/gl/gl_display.cc`). A value that names no adapter or
+  more than one is logged with the list of adapters, and the app draws on the card that drives the
+  main screen. The server log's start line and every load report's build record name the
+  result (`gpuAdapter=`). A `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` you set yourself replaces all
+  of the app's own WebView2 arguments, this one included.
 
 Routes (all under `/api` unless noted; state-changing routes accept loopback origins only):
 
-- `GET /api/health` (ok, version, commit, viewer; a second launch opens its UI on a running copy only when the commits match, else it names both builds and exits) and `GET /api/matches` (summaries, newest first).
+- `GET /api/health` (ok, version, commit, viewer; a second launch opens its UI on a running copy only when the commits match, else it names both builds and exits) and `GET /api/matches` (summaries, newest first). The list never waits for the matches' own files when more than 64 of them are unread: one background pass reads them, rows show without their details until it gets there, and `GET /api/matches/details` says how far it is (`running`, `done`, `total`).
 - `GET /api/matches/{id}/replay` (the built replay document, gzip as stored or decompressed)
   and `GET /api/matches/{id}/context` (header, scoreboard, regulation, kill and medal events,
   media; `?xuid=` for one player's perspective).
@@ -365,18 +392,25 @@ link (no `libwinpthread-1.dll` or other MinGW runtime DLLs on the target machine
 load check, and writes:
 
 ```
-dist\installation-08-<version>-windows-amd64\
-    installation-08.exe
+dist\hindsight.exe
+dist\hindsight-<version>-windows-amd64\
+    hindsight.exe
     LICENSE
     NOTICE.md
     README.md
     third_party\...
-dist\installation-08-<version>-windows-amd64.zip
+dist\hindsight-<version>-windows-amd64.zip
 dist\SHA256SUMS.txt
 ```
 
-`-OutDir <dir>` writes them somewhere other than `dist\`. `SHA256SUMS.txt` holds one SHA-256
-per release file in standard `sha256sum` format (`<lowercase hex>  <file name>`).
+`-OutDir <dir>` changes the output folder. `SHA256SUMS.txt` lists the zip and any installer
+in standard `sha256sum` format (`<lowercase hex>  <file name>`). With `-Sign` it also lists
+the standalone exe.
+
+`-Sign` uses [Azure Artifact Signing](RELEASING.md#windows-signing) after embedding the
+manifest and running the load check. The standalone exe, zip and installer carry the same
+signed app. With `-Installer -Sign`, Inno Setup also signs the uninstaller and the installer.
+Omitting `-Sign` skips Azure entirely.
 
 The load check (`web\scripts\release-check.mjs`) runs before the zip. It starts the new exe on
 this machine's app data folder (`%LOCALAPPDATA%\infinite-theater-3d\data`; when the app is open,
@@ -412,17 +446,23 @@ Uninstalling removes the installed files plus the named items of the app's per-u
 app is on the PC: every build keeps its logs in `data\logs<suffix>` (its own suffix), and
 every uninstall removes its own logs folder, so a logs folder that is not this build's
 names a build that is still installed. When another build is present nothing shared goes —
-the films, the sign-in and the app settings stay, since the other build still uses them —
+the films, the sign-in and the settings stay, since the other build still uses them —
 and this build removes only its own items (`data\logs<suffix>`, `data\server.lock<suffix>`,
 `data\server.addr<suffix>`, and its browser profile `webview2<suffix>\` unless the sign-in
 is kept); one message says the shared items stay. With no other build, a form asks two
 things first, both kept by default and both kept without asking by a silent uninstall:
-keep the downloaded films (`data\matches`) and keep the Xbox sign-in and app settings
-(`data\auth`, `webview2<suffix>\`, `window.json`). Every other child of `data\`,
-`webview2<suffix>\` and `window.json` when their keeping was declined, and `bin\` (default
-build only), go; `data\` and the root themselves are removed only while empty. Signing keys
-and other private files in the root are never touched, and a locked file never aborts the
-uninstall. The script finds `ISCC.exe` on `PATH`
+keep the downloaded films with the clips and camera scripts made from them (`data\matches`),
+and keep the Xbox sign-in, favorites, settings and imported sounds (`data\auth`,
+`data\saved.json`, `data\settings.json`, `data\held-originals.json`, `data\diagnostics.json`,
+`data\assets\sounds\halo_infinite\imported`, `webview2<suffix>\`, `window.json`). What the app
+builds or downloads again by itself always goes, and so does `bin\` (default build only).
+Anything else in `data\` stays, as it may be the player's, unless both are declined: then all of
+`data\` goes. A folder that is a link loses the link, never what it leads to. `data\` and the root
+themselves are removed only while empty. Signing keys and other private files in the root are
+never touched, and a locked file never aborts the uninstall. The lists are in
+`tools\uninstall-data.iss`: a new folder the app can make again, or a new file of the player's, is
+added there. `tools\uninstall-data-test.ps1` runs that script for real on a made-up folder. The
+package script finds `ISCC.exe` on `PATH`
 or in the usual Inno Setup 6 install locations and fails with a clear message when it is not
 there.
 
@@ -457,9 +497,16 @@ build does not. Its source is one of two:
 
 An update is offered only when its version orders after the running build's (`versionNewer`).
 
+A copy that carries a Windows signature installs only an update signed by the same signer
+(`update_signer.go`): a valid signature, with the same validated name or the same Artifact Signing
+certificate profile (its certificates change every day). The SHA-256 cannot tell this, as it comes
+from the same place as the file. A refused download is deleted, the running copy stays, the dialog
+shows why, and its download link goes. An unsigned copy has no signer to compare and updates as
+before, so the check protects from the first signed release on.
+
 `GET /api/update/self` reports the state (checked, available, version, notes, phase, bytes
 done/total, error, download link); `POST /api/update/self/apply`, sent only by the update dialog's
-"Update now", downloads to `<exe>.new`, checks the SHA-256, renames the running exe to `<exe>~`,
+"Update now", downloads to `<exe>.new`, checks the SHA-256 and the signer, renames the running exe to `<exe>~`,
 puts the new one in its place, starts it with `--restart` and closes this copy. Any failure undoes
 the renames and leaves this copy running; the dialog and the update line show the error, "Try
 again" and the download link. A folder that cannot be written fails before the download.

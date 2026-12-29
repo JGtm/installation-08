@@ -22,12 +22,15 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - map, variant: the map's and the variant layer's meshes (drawn and shadow casting)
  *  - backFaces: the dark back faces of the map's and layer's structure (`backFaces3d`)
  *  - depthPrepass: the map's merged surfaces draw their depth first, so hidden ones are not shaded (`depthPrepass3d`)
+ *  - depthOnce: a map surface whose depth the prepass drew does not write it again (`depthOnce3d`)
  *  - programSort: the opaque draws group by the program three last used for their material (`opaqueSort3d`);
  *    off, three's own painter order, for the program-switch A/B
  *  - liveUploads: effect pools and strips upload only what changed in their live front (`liveUpload3d`); off, the whole array every frame
  *  - shadows: the shadow map follows the replay (off: it keeps its last state)
  *  - shadowSplit: the static map is kept in the shadow map (`shadowSplit3d`; off: every caster each update)
- *  - labels: the HTML name tags
+ *  - labels: the name tags and markers
+ *  - labelsInPicture: on by default; the draw thread draws them in the picture (`labelPaint3d`); off, as HTML over it,
+ *    which is how the page draws them when the scene runs there (the A/B of docs/FRAME-RATE.md section 21)
  *  - fogCull: off by default; on, the variant's batches leave out what lies past the fog (`layerBatch3d`)
  *  - fastWalk: the frame's matrix walk skips hidden and frozen subtrees (`matrixWalk3d`); off, three's own walk
  *  - singlePass: transparent double-sided materials draw in one pass (`singlePass3d`); off, three's two
@@ -40,7 +43,74 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - casterVerify: off by default; on, every sight cast of the surface caster (surfaceCaster3d)
  *    also runs the old path (never lists a cube), returns that answer and records any difference on
  *    `window.__it3dCasterVerify` (`casterVerifyOn`, read at each sight cast)
+ *  - mapLamps, mapBaked, mapLayers, mapDetail, mapShadowSample, mapFog, mapFlat: one term each of the map's merged-surface
+ *    shading (mapTerms3d, uniforms the merged program branches on, never a new program): the clustered lamp loop,
+ *    the baked indirect light, the layer blend beyond the first layer, the normal maps and detail block (flat normals),
+ *    three's shadow map lookups, the material's level fog, and (mapFlat off) a constant color right after the alpha cut
+ *  - mapCut: with mapFlat off only, off skips that alpha cut too (mapTerms3d uMapTermsB.w), so the flat bound splits into
+ *    the cut and the raster under it; with mapFlat on it changes nothing
+ *  - mapLampShadows, mapLampGobos: the lamp loop's static shadow tile taps and gobo taps (mapTerms3d uMapTermsC.x, .y)
+ *  - lampRangeFirst: on by default; the lamp loop skips a lamp out of its bounding sphere before reading its terms
+ *    and near texels (mapTerms3d uMapTermsC.z), the same lamps skipped and the same picture; off reads them first,
+ *    as before (the A/B of docs/FRAME-RATE.md section 14)
+ *  - lampFacingFirst: on by default; the lamp loop skips a lamp the surface faces away from (N.L <= 0, so its diffuse
+ *    and specular are 0) before its color, gobo and shadow taps, foliage excepted (mapTerms3d uMapTermsC.w), the same
+ *    picture; off goes on as before (the A/B of docs/FRAME-RATE.md section 14)
+ *  - lampShadowPacked: on by default; a lamp shadow tap reads its four depths in one fetch, from a tile texel that
+ *    packs its +x, +y and +x+y neighbours in g, b, a (lampShadows3d packShadowNeighbors, mapTerms3d uMapTermsD.x),
+ *    the same depths and blend; off reads the four texels' r as before (the A/B of docs/FRAME-RATE.md section 14)
+ *  - pyramidBlitGate: on by default; the depth pyramid copies the prepass depth only on a frame that can start a test
+ *    (no answer in flight, `pyramidEvery` allowing), the only frames that use the copy (mapCullPyramid3d); off copies
+ *    it every armed frame as before
+ *  - bakedHwProbe: off by default; on, the baked light reads a probe's irradiance with one hardware bilinear fetch
+ *    instead of four texel fetches blended in the shader (mapTerms3d BAKED_PROBE_FILTER), on every grafted material;
+ *    the hardware's fixed-point weights make it a near match, not bit for bit (docs/FRAME-RATE.md section 14)
+ *  - mapCull: on by default; on, the instanced map batches and their prepass and back siblings draw the main scene
+ *    pass from their own list, the hidden placed objects' entries at 0 (`mapCull3d`); off, three's list
+ *  - meterCull: on by default since 2026-12-20 (docs/FRAME-RATE.md section 12: the meter pass's GPU
+ *    -40% Live Fire, -80% Aquarius, the metered answer identical; off is today's full list); on, the exposure meter's draw
+ *    (`autoExposure3d`'s 192 x 108 lighting-only image) reads the instanced batches' culled list for
+ *    this frame's camera (`mapCull3d` `withMeterPass`) instead of three's full one, so the metered
+ *    frame's ~200 extra calls and ~20M extra triangles drop to the main pass's culled ones
+ *  - hudHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 1's HUD ceiling); on, the
+ *    shield screen, the reticle and the scope sight screen keep their last completed paint and skip new
+ *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
+ *  - scopeHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 5 step 1); on, the weapon's sight
+ *    screen keeps its last paint while it stays up; showing and hiding it, the reticle, the shield and the rest of
+ *    the HUD stay live
+ *  - scopeLinear: off by default, a Round 5 step 1 prototype: the scope's additive light reaches the 3D
+ *    pass as a half-float texture of its own float16 layer, with no canvas readback; the cover is unchanged
+ *    (`reticleScreens`, `hudLight3d`, `ReplayHud3d`)
+ *  - drawFamilies: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 5 step 2): each draw goes
+ *    through a wrapper named for its family (`rbdEligible`, `rbdSkinned`, ...) so a CPU profile splits three's
+ *    per-draw cost by family; same draws, same order, same state (`drawFamilies3d`)
+ *  - flatDraw: on by default (off: three draws everything); meshes three has drawn once are drawn by our own path
+ *    (`flatDraw3d`, docs/RETAINED-RENDERER.md): the same draws, order and values, less script per draw
+ *  - flatDrawVerify: off by default, a diagnostic only: under `flatDraw` every material is taken as still and read in
+ *    full all the same; `window.__it3dFlatDraw.moved` names each value that changed, so what may be marked still
+ *  - exposureFreeze, exposureDiscard: off by default, diagnostics only (docs/FRAME-RATE.md, Round 4's
+ *    exposure meter cost); on, the picture's exposure is held at the value `auto.exposure` gave when the
+ *    knob turned on (`exposureHold`): freeze stops the meter entirely, discard keeps the meter running
+ *    and never lets its answer reach the screen
+ *  - shieldSurface: on by default (docs/FRAME-RATE.md section 10, Round 3: the Live Fire recharge 44 to
+ *    51 fps off, 65 to 72 on, the same picture); on, and when the renderer's context has the needed
+ *    extension, the shield screen is produced as one view-sized texture on the main renderer's own
+ *    context (`shieldSurfaceGpu`) and handed to `HudLightPass.setSurface`, instead of the
+ *    CPU-cover-into-canvas plus two side WebGL contexts plus canvas re-upload path
+ *    (`shieldScreenPaint`, `hudWarpGpu`), which stays for frames the surface cannot draw. Off (the
+ *    console) draws the canvas path on every frame.
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
+ *  - pyramidPace: unset ('off') by default, a diagnostic only (docs/FRAME-RATE.md, Round 6 step 2): 'record'
+ *    keeps each film frame's cull flags, 'read' and 'skip' replay them with the pyramid's answer read and
+ *    discarded or not read at all (`pyramidPace3d`, read there, not by `readPerfToggles`)
+ *  - meterLand: unset by default: another thread reads the exposure meter's image (`meterAnswer3d`); 'buffer' reads it here, as before.
+ *  - answerRead: unset by default: that thread, and the pyramid's, read behind a fence (`cardRead3d`); 'canvas' reads through a 2D canvas, as before.
+ *  - pyramidLand: unset ('thread') by default: how the pyramid's answer is read, 'thread' by another thread from a
+ *    picture of it, 'mid' inside the frame's step, 'start' at the frame's start, 'latch' at the start after the
+ *    fence was seen passed (also what 'thread' falls back to)
+ *    (`pyramidPace3d`, read there, not by `readPerfToggles`)
+ *  - pyramidEvery: unset (1) by default, a Round 6 candidate: a new pyramid test (and so its answer's read) at most
+ *    once every this many frames, 1 to 8, the boxes grown for the older answer (`pyramidPace3d`, read there)
  */
 
 export interface PerfToggles {
@@ -56,19 +126,56 @@ export interface PerfToggles {
   variant: boolean
   backFaces: boolean
   depthPrepass: boolean
+  depthOnce: boolean
   programSort: boolean
   liveUploads: boolean
   shadows: boolean
   shadowSplit: boolean
   labels: boolean
+  labelsInPicture: boolean
   fogCull: boolean
   fastWalk: boolean
   bodyCull: boolean
   batchOnce: boolean
   singlePass: boolean
   probeVolumes: boolean
+  /** Prepare the native map atlas before the first capture compile. Read once at map load. */
+  oneMapCompile: boolean
+  /** Warm player copies with the reflection they actually carry. Read at map load. */
+  onePlayerCompile: boolean
+  /** Omit the color program of a shadow-only batch outside the compiling camera's layers. */
+  skipShadowColorCompile: boolean
+  /** Compile only what can draw: no map node hidden for good, and no more than the masks for the outline. */
+  compileDrawnOnly: boolean
   rayVerify: boolean
   casterVerify: boolean
+  mapLamps: boolean
+  mapBaked: boolean
+  mapLayers: boolean
+  mapDetail: boolean
+  mapShadowSample: boolean
+  mapFog: boolean
+  mapFlat: boolean
+  mapCut: boolean
+  mapLampShadows: boolean
+  mapLampGobos: boolean
+  lampRangeFirst: boolean
+  lampFacingFirst: boolean
+  lampShadowPacked: boolean
+  pyramidBlitGate: boolean
+  bakedHwProbe: boolean
+  mapCull: boolean
+  meterCull: boolean
+  hudHold: boolean
+  scopeHold: boolean
+  scopeLinear: boolean
+  drawFamilies: boolean
+  flatDraw: boolean
+  flatDrawVerify: boolean
+  exposureFreeze: boolean
+  exposureDiscard: boolean
+  shieldSurface: boolean
+  poseAhead: boolean
   pixelRatio: number | null
 }
 
@@ -85,11 +192,13 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   variant: true,
   backFaces: true,
   depthPrepass: true,
+  depthOnce: true,
   programSort: true,
   liveUploads: true,
   shadows: true,
   shadowSplit: true,
   labels: true,
+  labelsInPicture: true,
   fogCull: false,
   fastWalk: true,
   bodyCull: true,
@@ -98,12 +207,45 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   batchOnce: false,
   singlePass: true,
   probeVolumes: true,
+  oneMapCompile: true,
+  onePlayerCompile: true,
+  skipShadowColorCompile: true,
+  compileDrawnOnly: true,
   rayVerify: false,
   casterVerify: false,
+  mapLamps: true,
+  mapBaked: true,
+  mapLayers: true,
+  mapDetail: true,
+  mapShadowSample: true,
+  mapFog: true,
+  mapFlat: true,
+  mapCut: true,
+  mapLampShadows: true,
+  mapLampGobos: true,
+  lampRangeFirst: true,
+  lampFacingFirst: true,
+  lampShadowPacked: true,
+  pyramidBlitGate: true,
+  bakedHwProbe: false,
+  // On by default from 2026-12-18 (Jordan): the instanced batches' own draw list (`mapCull3d`), every map's
+  // batches registered (plants, Forge layer batches); off draws three's list.
+  mapCull: true,
+  meterCull: true,
+  hudHold: false,
+  scopeHold: false,
+  scopeLinear: false,
+  drawFamilies: false,
+  flatDraw: true,
+  flatDrawVerify: false,
+  exposureFreeze: false,
+  exposureDiscard: false,
+  shieldSurface: true,
+  poseAhead: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'labelsInPicture', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'oneMapCompile', 'onePlayerCompile', 'skipShadowColorCompile', 'compileDrawnOnly', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -133,6 +275,60 @@ export function installPerfToggles(): void {
 /** rayVerifyOn: the console's `rayVerify` knob now (read at each map ray cast, without a full read of the knobs). */
 export function rayVerifyOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.rayVerify === true
+}
+
+/** poseAheadOn: the console's `poseAhead` knob now (read by the draw thread at each signal, without a full read of the knobs). */
+export function poseAheadOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.poseAhead === true
+}
+
+/** hudHoldOn: the console's `hudHold` knob now (read at each HUD paint, without a full read of the knobs). */
+export function hudHoldOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.hudHold === true
+}
+
+/** scopeHoldOn: the console's `scopeHold` knob now (read at each scope paint, without a full read of the knobs). */
+export function scopeHoldOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.scopeHold === true
+}
+
+/** scopeLinearOn: the console's `scopeLinear` knob now (read at each scope paint, without a full read of the knobs). */
+export function scopeLinearOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.scopeLinear === true
+}
+
+/** drawFamiliesOn: the console's `drawFamilies` knob now (read at each draw, without a full read of the knobs). */
+export function drawFamiliesOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.drawFamilies === true
+}
+
+/** exposureFreezeOn: the console's `exposureFreeze` knob now (read at the frame's start, before the
+ *  knobs are read in full, for the surface caster's build budget). */
+export function exposureFreezeOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.exposureFreeze === true
+}
+
+/**
+ * exposureHold: one frame of the exposure-hold rule (the `exposureFreeze` / `exposureDiscard`
+ * diagnostics). Both knobs off, today's path: the frame shows `current` (what `auto.exposure` gives)
+ * and the meter runs (`meter`: 'run'). Either knob on, the displayed exposure is held: `previous` is
+ * the value captured on the first held frame (`undefined`: not captured yet, so this frame captures
+ * `current` and holds it), shown from then on without calling `auto.exposure` again; the capture
+ * happens the first frame the knob is seen. `exposureFreeze` (which wins if both are on) also stops
+ * the meter (`meter`: 'skip'). `current` is asked only when the frame needs the live value (an unheld
+ * frame and the capture frame), so a held frame past the capture never calls it.
+ */
+export function exposureHold(freeze: boolean, discard: boolean, previous: number | null | undefined, current: () => number | null): { show: number | null; held: number | null | undefined; meter: 'run' | 'skip' } {
+  if (!freeze && !discard) return { show: current(), held: undefined, meter: 'run' }
+  const value = previous === undefined ? current() : previous
+  return { show: value, held: value, meter: freeze ? 'skip' : 'run' }
+}
+
+/** shieldSurfaceOn: the console's `shieldSurface` knob now (read at each shield paint, without a full read of
+ *  the knobs); on unless the console set it to false (a knob object the console made before the defaults
+ *  were installed may not hold the field). */
+export function shieldSurfaceOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldSurface !== false
 }
 
 /** casterVerifyOn: the console's `casterVerify` knob now (read at each sight cast, without a full read of the knobs). */

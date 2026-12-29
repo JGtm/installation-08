@@ -1,11 +1,17 @@
 # Performance
 
+> **[Current performance tracker](PERFORMANCE-TRACKER.md)** · Start here for results by PC and the run template.
+> Add each new measurement to the tracker. Keep the supporting experiment notes in this history.
+
+> Snapshot from 2026-12-04. Kept as a record: it is not current guidance. At least five more
+> performance commits have landed since (pickup hulls, pad glow, HUD/marker caching, bodyfx
+> indexing), not reflected in section 1 or the change log.
+
 The record of every performance measurement on onyx: where the app stands now, how it got there,
 what was tried, and what is left. Jordan, 2026-12-04: "do you have an overall performance tracking
 document? because we obviously need one at this point."
 
-Owner: fable-fps. cache-master adds its own rows. Rule (also in TODO.md): a performance
-measurement is not done until its row is here.
+Original owners of the December 4 record were fable-fps and cache-master.
 
 How to read a row: every number names its build, its source (a TODO commit, a load report id, a
 profile file, a script) and is CONFIRMED (measured, source named) or INFERRED (reasoned, with what
@@ -22,7 +28,7 @@ ratio 1, 120 Hz display.
 
 ### Frame rate at the audit moments
 
-Method: `audit.ps1` (fable-fps scratch, `C:\Users\Jordan\.claude\jobs\fcb1b8d9\tmp\audit.ps1`):
+Method: `audit.ps1` (a scratch script in the fable-fps session's own job folder, not kept in the repo):
 open, `warmpass` plus three play-throughs, app raised to AboveNormal, then 15 s of the page's own
 rAF timing at 1x in first person, starting 2 s after play. Moments: busiest fight (most kills,
 blasts and breaks in 15 s) and mid-match.
@@ -111,7 +117,7 @@ soak's profiler-off numbers); script `firstplay.ps1` in fable-fps's job folder.
 
 | View | Cold fps (0-5 / 5-10 / 10-15 s) | Warm fps | Scene pass GPU cold / warm | Main thread busy |
 |---|---|---|---|---|
-| First person, the most kills in 0-15 s (2535440401401284) | 41.5 (37.0 / 44.3 / 43.1) | 45.8 (44.1 / 43.9 / 49.2) | 14.9 / 14.2 ms, 15.2 M tris | 92% / 93% |
+| First person, the most kills in 0-15 s (red:2) | 41.5 (37.0 / 44.3 / 43.1) | 45.8 (44.1 / 43.9 / 49.2) | 14.9 / 14.2 ms, 15.2 M tris | 92% / 93% |
 | Free camera (landing view) | 52.1 (53.6 / 51.9 / 50.7) | 54.8 | 8.2 / 8.1 ms, 14.3 M tris | 91% / 92% |
 
 Cold and warm have the same GPU time per pass, the same triangles and draw calls, and the same top
@@ -163,6 +169,19 @@ open. CONFIRMED.
 | GPU-process kill, browser-process relaunch (d133f143) | 48.8 s | cache-master, TODO 78fc8a38, CONFIRMED |
 | GPU-process hang, page reload on the old browser (before d133f143) | 143-164 s; the watchdog first holds a frozen frame about 93 s | TODO "GPU-process hang during play", CONFIRMED |
 
+The watch and the recovery since 2026-12-21 (`window_gpu_heartbeat_windows.go`):
+
+- A silent page whose main thread is computing is only busy: the GPU process is left alone and the
+  30 s start again. Five context losses on 2026-12-21 each fell in one page task of 42 to 111 s
+  (CONFIRMED, load reports); that the watch ended a healthy GPU process each time is INFERRED (the
+  logs had rotated). A page stuck in a GL call waits, so its main thread uses about no CPU time:
+  tested on stand-in processes, not on a real hang.
+- Before a hung GPU process is ended, its dump goes to `<data>/logs/gpu-hangs` (the newest 5 stay).
+- A GPU process still there 10 s after its end is held by the display driver: no new window opens,
+  the app says to restart the PC and closes. On 2026-12-21 (Streets, 11 s after ready, 12.4 GB of
+  16 in use) the PC restarted by itself minutes after such an end.
+- The WebView2 processes end with the app when it is killed or crashes (a job object).
+
 ## 2. History
 
 ### Frame rate at the audit moments (fps, busiest / mid)
@@ -189,7 +208,7 @@ window size); they were not separated.
 | pkg85, 12-04 13:51-14:15 | 12 | 0 | 26-53 s | Aquarius 13.1, 14.9, 15.4 | On or Auto, unknown | TODO 9d7c9bc1, CONFIRMED |
 | pkg85 timed soak, 12-04 14:45-15:56 (soak5: frame rate, paused GPU) | 12 | 0 (7 false alarms of the script, below) | 43-63 s (load reports) | Aquarius 13.1, 14.9, 15.4 | On or Auto, unknown | leak\soak5-pkg85.txt, cache-master, CONFIRMED |
 | pkg93, 12-04 17:45-18:12 (tools/soak.ps1, AQ,RC,ST,SOL x3; first soak known on Threaded Auto) | 12 | 0 | 26-38 s to READY (open-match.mjs); load reports 36.0-47.9 s, Streets' first open on pkg93 65.3 s | Aquarius 13.41, 14.36, 14.55 (rise slowing: pkg85 13.1, 14.9, 15.4) | Auto (global) | scratchpad soak-auto-pkg93.txt, cache-master, CONFIRMED. Frame rate, fps, landing / busiest / mid, rounds 1-3: AQ 19.7-24.3 / 26.6-27.4 / 20.0-21.8; RC 18.7-25.2 / 36.4-48.3 / 38.6-46.1; ST 23.2-26.0 / 29.0-32.2 / 34.8-35.6; SOL 23.8-34.3 / 27.6-37.0 / 38.0-46.9. Round 1's opens 1-2 ran beside cache-master's tsc and vitest (17:48-17:51, 2 workers): their figures are low by an unknown amount. GPU paused and at film end 7-13% except two: AQ #5 at film end 81% / 157 W and SOL #12 paused 78% / 220 W, nobody else on the app (fable-fps): the paused view stayed awake twice, TODO. Solitude LATE LINKS shown every open: 2, 4, 6 (51 ms in all on #12), one material mat_185562f4 on structure_3 in two program variants |
-| pkg95, 12-04 18:58-19:27 (tools/soak.ps1, AQ,RC,ST,SOL x3, Threaded Auto) | 12 | 0 | 30-51 s to READY, Solitude's first 70 s | Aquarius 13.70, 14.45, 14.84 | Auto (global) | scratchpad soak-auto-pkg95.txt, cache-master, CONFIRMED. Frame rate, fps, landing / busiest / mid: AQ 16.3-19.3 / 17.1-21.8 / 12.2-13.0; RC 13.1-19.5 / 29.9-38.9 / 29.7-37.0; ST 14.4-19.6 / 18.8-27.0 / 28.3-34.3; SOL 19.7-29.7 / 20.5-28.7 / 26.8-40.3. NOT COMPARABLE (CONFIRMED by fable-fps): four package builds (Go and web) and vitest runs at about 18:58, 19:11, 19:16 and 19:25, a few minutes each at GOMAXPROCS 4 BelowNormal, ran beside the soak (and an Aquarius build-mesh 18:39-18:42, before it); a Sonnet builder edited files, no tests. Paused GPU 0-1% on 11 of 12; SOL #4 36% / 118 W, its idle state named the camera matrix creeping by 1e-15 a frame (fixed 991558ea). Exit 6: 8 repeat opens listed repeated fetches (library files with no cache validator, fixed 0fc91e66; /api/weapons twice on Solitude). Solitude LATE LINKS 4 and 6: the first-person BR under WyNoS's camo drawn in two passes (fixed 485dcf88) |
+| pkg95, 12-04 18:58-19:27 (tools/soak.ps1, AQ,RC,ST,SOL x3, Threaded Auto) | 12 | 0 | 30-51 s to READY, Solitude's first 70 s | Aquarius 13.70, 14.45, 14.84 | Auto (global) | scratchpad soak-auto-pkg95.txt, cache-master, CONFIRMED. Frame rate, fps, landing / busiest / mid: AQ 16.3-19.3 / 17.1-21.8 / 12.2-13.0; RC 13.1-19.5 / 29.9-38.9 / 29.7-37.0; ST 14.4-19.6 / 18.8-27.0 / 28.3-34.3; SOL 19.7-29.7 / 20.5-28.7 / 26.8-40.3. NOT COMPARABLE (CONFIRMED by fable-fps): four package builds (Go and web) and vitest runs at about 18:58, 19:11, 19:16 and 19:25, a few minutes each at GOMAXPROCS 4 BelowNormal, ran beside the soak (and an Aquarius build-mesh 18:39-18:42, before it); a Sonnet builder edited files, no tests. Paused GPU 0-1% on 11 of 12; SOL #4 36% / 118 W, its idle state named the camera matrix creeping by 1e-15 a frame (fixed 991558ea). Exit 6: 8 repeat opens listed repeated fetches (library files with no cache validator, fixed 0fc91e66; /api/weapons twice on Solitude). Solitude LATE LINKS 4 and 6: the first-person BR under the followed player's camo drawn in two passes (fixed 485dcf88) |
 
 Soak rule (fable-release-help, cache-master, fable-fps, 2026-12-04): while a soak runs, nobody packages,
 builds, runs tests or decodes on this PC; the soak is announced to the other sessions first. Two soaks broke it
@@ -295,6 +314,12 @@ effects 1,037 to 755-835 (TODO d6432a83).
   as a normal open, and check the load report before trusting an early READY.
 - Before any check, record the state: driver, WebView2, window size, pixel ratio, what else runs
   (FreeFileSync, other sessions).
+- A pass that trades work in one place for work in another (the depth prepass, back faces, culling,
+  chunking) is read at two views at least: the first-person view inside a room (sections 14-16) and the
+  open busiest fight it was built for (section 8). One view can read a net cost where the other reads a
+  net saving: section 14's "the prepass costs more than it saves" came from the room view alone, while
+  the prepass went in for the busiest fight (126808c4, 28 to 23 ms there).
+- Read why a pass was added (its commit) before calling it a cost.
 
 ## 6. Aquarius coarsest LOD (2026-12-04, fable-fps)
 
@@ -526,7 +551,7 @@ architecture cannot, and how the branch gives it back:
 ## 8. Where Aquarius's busiest frame goes, and what reaches 60 (fable-fps, 2026-12-04 6:12-6:24 PM)
 
 One app session, pkg93, Aquarius 139134df at 25 s (the audit's busiest window), first person
-following 2533274851996701, 1x, after a full warm pass, app tree at AboveNormal, 1920x1080, pixel ratio 1.
+following red:3, 1x, after a full warm pass, app tree at AboveNormal, 1920x1080, pixel ratio 1.
 Each row: 6 s of the page's rAF and `__it3dPerf` readings (medians) from 2 s after play, with one live
 switch off, then back on; base readings at the start, middle and end. Script `budget.ps1` in fable-fps's
 job folder. CONFIRMED as measured; run-to-run spread at base is GPU 26.8 / 27.2 / 29.4 ms and script
@@ -761,9 +786,370 @@ budget). Aquarius's busiest moment: the GPU must roughly halve (33 to 16 ms); LO
 Same reads as above (`perfread.ps1`, `theater.mjs effects`, CPU profiles), app tree AboveNormal. CONFIRMED unless marked.
 
 - **Uniform cache, built (G):** Live Fire uniform calls 1,144 a frame; the probe tables and `uBaked` no longer upload per draw.
-- **Shield bar during a recharge** (Live Fire 84057a7d, Dihil, 158 to 166 s): on G the bar's CPU rasterize was 41.8% of the main thread (16 fps); I (GPU raster, sync readback) 12.2% but recharge frames 42 to 47 ms from the readPixels stall; K (async readback) recharge frames 24 to 29 ms, the same as frames with no recharge (27 to 29 ms). The paint's canvas work is still 15% of the main thread in a recharge (later lever).
+- **Shield bar during a recharge** (Live Fire 84057a7d, the followed player, 158 to 166 s): on G the bar's CPU rasterize was 41.8% of the main thread (16 fps); I (GPU raster, sync readback) 12.2% but recharge frames 42 to 47 ms from the readPixels stall; K (async readback) recharge frames 24 to 29 ms, the same as frames with no recharge (27 to 29 ms). The paint's canvas work is still 15% of the main thread in a recharge (later lever).
 - **Flights layer** (Aquarius 139134df, 22 to 32 s): F 4.9 ms a frame; K 7.7 (world sized but never posted to the caster's worker); M 1.7 ms with the world in the worker (cube builds on the main thread 823 to 1).
 - **Instanced meshes:** H (first try) drew every instanced node and level alone, scene pass 1,385 draws, and put up the 16-texture-unit banner: reverted. J/L: 24 batches, 701 nodes, levels picked, scene pass about 313 to 384 draws, no banner. Playing at Aquarius 25 to 29 s the GPU and fps overlap G's within noise (G 28 to 34 ms / 28 to 34 fps; L 29.5 to 35.6 / 18 to 29). A "4 ms worse at 28.9 s paused" reading was wrong: G's paused reads were at about 35 s, not 28.9. N adds Jordan's Aquarius plant mark (9,082 placements at their coarsest).
 - **Lamp loop (L, Aquarius 28.9 s paused, two rounds):** uLampDims 0 takes the scene pass from 31.5 to 29.6 ms, about 2 ms, as in section 8: perf/lamp-loop did not shrink it.
 - **Where the GPU goes now (INFERRED, nearby frames):** the scene pass costs more per triangle than on pkg93: section 8 had about 52 M scene triangles at 18.6 to 20.3 ms; L at 28.9 s draws 35.2 M at 31.3 ms. Map off takes the scene pass to about 2.5 ms (from 19.5 at a 14 s frame), so the map's shading is the cost, not its geometry. Next: split the map shader's terms (probe volumes read about 2.7 ms, noisy; AO-on-indirect, placed-light terms, fog) on one paused frame with the same seek path.
 - **Measurement rule learned:** a paused comparison across builds needs the same seek path (seek to the time, then pause), and a frame with an effect in view (a grenade fire at 28.9 s after one seek path) is not comparable to one without.
+
+## 12. The map's shading split by term (hindsight-opus, 2026-12-16)
+
+Build: main 0d265bbe (the `mapTerms3d` knobs), Jordan's app, 1920x1080, pixel ratio 1, Aquarius
+139134df seeked to 28.9 s then paused (29.18 s, frame 884), `__it3dPerfOn`. Each row: one knob off,
+70 woken frames, the median of the last 45 of `__it3dPerf.passes.scene.gpuMs`, then the knob back on;
+two runs of the same script (scratchpad `terms.js`, not checked in). Flipping every knob linked nothing
+(`theater.mjs links`: 0 while shown). CONFIRMED as measured.
+
+| Knob off | Scene pass GPU ms, run 1 / run 2 | Against base (about 24.4) |
+|---|---|---|
+| none (base, four reads per run) | 25.1, 24.3, 25.1, 21.4 / 23.5, 24.3, 23.9, 21.8 | |
+| `map` (the whole map) | 5.1 / 5.3 | -19 |
+| `mapFlat` (constant color after the alpha cut) | 13.9 / 14.6 | -10 |
+| `mapLamps` (clustered lamp loop) | 18.9 / 19.5 | -5 |
+| `mapBaked` (baked indirect light) | 21.5 / 21.4 | -3 |
+| `mapLayers` (base layer only) | 22.3 / 21.8 | -2.3 |
+| `mapDetail` (flat normals, no detail) | 21.2 / 24.0 | -3 / 0, unsettled |
+| `probeVolumes` | 24.3 / 23.5 | within noise |
+| `mapShadowSample`, `mapFog` | 24.1 to 24.5 | within noise |
+
+What it says: of the map's about 19 ms, about 10 ms is shading and about 9.5 ms stays with no shading
+at all (the dense front surfaces' raster, partly empty 2x2 quads, the depth prepass and back faces,
+the alpha cut). The lamp loop is the largest shading term, 2.5 times section 11.1's 2 ms. Shadows, fog
+and probe volumes cost nothing measurable here. The last base of each run, read after `map` went off
+and on, is about 2.5 ms lower than the others, both times: not explained (TODO).
+
+For the API question (WebGPU or native D3D12): none of these terms gets cheaper by changing the API
+(INFERRED: the same fragment work on the same GPU). The 9.5 ms with flat shading is where a different
+architecture could matter (a visibility buffer, or GPU culling of the dense surfaces), which WebGL2
+limits and WebGPU or D3D12 would allow.
+
+## 13. WebGPU against WebGL in the app's WebView2: the lab (hindsight-opus, 2026-12-16)
+
+Build: main 19a1d659, Jordan's app, `theater.mjs lab <match> --renderer both --seconds 10`
+(`web/src/lab/webgpuLab.ts`). The lab loads the match's map through the viewer's own loader, converts
+every geometry to float32 position / normal / uv, rebuilds BatchedMesh draws as plain and instanced
+meshes (no viewer batching, so many more draws than the viewer's 300 to 430), and draws them unlit
+with no textures (three r170's WebGPU backend cannot upload BC7/BC5, and the merged surfaces carry no
+normal attribute), on a fixed orbit. Both renderers draw the same scene. CONFIRMED as measured, one run.
+
+WebGPU is exposed in WebView2 158 on Jordan's PC: backend WebGPU, adapter nvidia / lovelace.
+
+| Map | Renderer | Draws | Triangles | Compile | Frames in 10 s | `render` CPU ms median / p90 | Frame ms median / p90 |
+|---|---|---|---|---|---|---|---|
+| Recharge 9220185c | WebGL2 | 3,796 | 10.6 M | 1.6 s | 979 | 0.8 / 13.8 | 8.4 / 16.7 |
+| Recharge | WebGPU (three r170) | 3,842 | 10.8 M | 2.2 s | 791 | 1.3 / 25.3 | 8.4 / 25.0 |
+| Aquarius 139134df | WebGL2 | 7,991 | 32.2 M | 0.1 s | 316 | 31.3 / 34.5 | 33.3 / 33.5 |
+| Aquarius | WebGPU (three r170) | 8,121 | 38.6 M | 2.6 s | 1 | 63.1 (one frame) | none |
+
+WebGPU's `render` time is the synchronous part of `renderAsync`. Its GPU timestamps (0.4 ms median on
+Recharge against WebGL's own timer) are not trusted. On Aquarius the WebGPU run drew one frame in 10 s
+and no error was raised; why it stalled is not known.
+
+What it says: through three r170's WebGPURenderer, our scene's submission is slower than WebGL, not
+faster (Recharge 1.6x the median and 1.8x the p90), and at Aquarius's draw count it stalls. INFERRED:
+three's per-draw work in its WebGPU renderer (render objects, node materials, bind group bookkeeping)
+outweighs what the API saves, at this three version. The porting gaps met on the way, each a real
+port's work: 3-wide 8-bit vertex attributes (WebGPU needs 4-byte strides), 8-bit indices, BC7/BC5
+textures unsupported by r170's WebGPU backend, two copies of three when `three/webgpu` sits beside
+`three`. Not measured: a newer three (its WebGPU renderer has changed since r170), and a hand-written
+WebGPU renderer with render bundles.
+
+## 14. The map's flat bound is triangle count; the lamp loop's atlas reads (hindsight-opus, 2026-12-16)
+
+Build: main 6073d2d3 (the lamp atlas read without an integer divide, `mapCut` knob,
+`window.__it3dLampGrid`), the app on Jordan's PC at AboveNormal priority, 1920x1080, Aquarius 139134df
+paused at 29.54 s (frame 895), `__it3dPerfOn`. Each row: knobs set, 70 woken frames, the median of the
+last 45 `passes.scene.gpuMs`, knobs back. Second of two runs (the first drifted 21 to 18.6 ms); its
+base held 20.6 to 20.8 ms until a `map` off/on. CONFIRMED as measured.
+
+| Knobs off | Scene pass GPU ms | Against base 20.7 |
+|---|---|---|
+| `mapLamps` | 17.50 | -3.25 |
+| `mapFlat` | 13.02 | -7.7 (shading) |
+| `mapFlat` + `mapCut` | 12.06 | -1 more (the alpha cut) |
+| `mapFlat` + `depthPrepass` | 9.01 | -4 more |
+| `mapFlat` + `backFaces` | 8.89 | -4.1 more |
+| `mapFlat` + `mapCut` + `depthPrepass` + `backFaces` | 7.06 | |
+| `depthPrepass` (full shading) | 19.29 | -1.5: the prepass costs more than it saves |
+| `backFaces` (full shading) | 17.24 | -3.5 |
+| `map` | 3.60 | -17.1 |
+| pixel ratio 0.5 / 0.5 with `map` off | 11.92 / 3.71 | the map 8.2 ms at a quarter of the pixels |
+| pixel ratio 0.25 / 0.25 with `map` off | 10.23 / 3.84 | the map 6.4 ms at a sixteenth |
+
+Triangles (`passes.scene.triangles`): 34.6 M in 217 calls: the map's front faces 11.7 M, the depth
+prepass 10.8 M, the back faces 10.8 M, everything else 1.1 M. The map's 1,373 source meshes are merged
+into 7 meshes (`__it3dLayersMerge`), each with a bounding sphere over the whole map, so frustum culling
+drops none of them.
+
+The camera moved to one spot (Halo 1.25, 8.5, 6.4) and pointed three ways, the same reads:
+
+| View | base | `mapFlat` off | `map` off |
+|---|---|---|---|
+| Horizontal | 17.25 | 11.53 | 3.62 |
+| Up (sky, some structure overhead) | 11.49 | 7.85 | 1.00 |
+| Down at the floor | 15.18 | 8.46 | 1.74 |
+
+What it says: about 6.5 to 7 ms of the map's cost is vertex work on its 33 M triangles, paid whatever
+is on screen (down at a bare floor, the unshaded map still costs 6.7 ms). That is most of section 12's
+9.5 ms flat bound. The lever is culling: the merged meshes split into spatial chunks so the frustum
+drops the triangles behind the camera, in all three passes and the shadow passes (INFERRED gain:
+the share of the map outside a 70 to 90 degree frustum). Second: the back faces redraw the whole map
+to plug gaps (3.5 ms), and the prepass now costs more than it saves (1.5 ms).
+
+Lamp grid (`__it3dLampGrid`): 462 lamps, 2 m cells, 4,873 lit cells of 16,320, 4.05 lamps per lit cell,
+at most 25, none dropped; 66 lamps with a static shadow, read as 6 taps x 4 atlas texels each. The
+lamp term read -5 ms in section 12 (main 0d265bbe, frame 884) and -3.25 ms here (frame 895): INFERRED
+that the atlas read without an integer divide saved about 1.5 to 2 ms, not shown on one frame and one
+build.
+
+The scene pass reading 2.5 to 3 ms lower after `map` goes off and on (section 12) did not hold: the
+same base read 20.8 ms again a minute later with all 34.6 M triangles drawn. A transient, not a state
+the viewer can keep.
+
+## 15. Spatial chunks and the lamp taps, measured (hindsight-opus, 2026-12-17)
+
+Build: main b6c3163e plus branch `worktree-agent-aafcf75f492e23048` (32d01929: the 7 merged map meshes
+and the back-face meshes split into at most 24 spatial chunks each, `spatialChunks3d.ts`; 62 chunks on
+Aquarius), the app at AboveNormal, Aquarius 139134df paused at 29.49 s (frame 894, the first-person
+follow view of section 14, inside Blue Base). CONFIRMED as measured.
+
+Triangles in the scene pass, before (section 14) and with the chunks:
+
+| View | Before | Chunks | Scene GPU ms before / chunks |
+|---|---|---|---|
+| The paused first-person view | 34.55 M, 217 calls | 34.55 M, 322 calls | about 20.7 / 19.1 to 22.0 (noise) |
+| Free camera horizontal (Halo 1.25, 8.5, 6.4 toward +x) | 34.2 M | 25.8 M | 17.25, 15.48 / 14.56, 13.30 |
+| Free camera up | 33.7 M | 21.0 M | 11.49 / 9.82 |
+
+From inside a room the frustum still crosses most of the coarse chunks, so the view that matters drew
+every triangle while the chunks added about 100 draws (scene CPU 4.2 to about 5 ms). The branch is not
+merged. What would cut the first-person view's triangles is visibility: almost all of the map is behind
+the walls of the room the camera is in.
+
+Knobs in alternating pairs (base, knob off, knob back; four pairs each, median of the off minus on):
+
+| Knob | Deltas, ms | Median |
+|---|---|---|
+| `mapLamps` | -1.86 -1.48 -1.60 -0.66 | -1.5 |
+| `mapLampShadows` | -0.29 -0.71 0.34 -0.72 | -0.3 |
+| `mapLampGobos` | -0.32 0.07 -0.59 0.61 | 0.1 |
+| `depthPrepass` | -1.87 -1.16 -0.62 -0.43 | -0.6 |
+| `backFaces` | -1.03 -2.26 -0.56 -1.14 | -1.0 |
+
+The lamp loop is about 1.5 ms at this view on this build (section 12 read 5 ms on main 0d265bbe at frame
+884; the atlas read without an integer divide is the change between, INFERRED to be most of the
+difference). The lamp shadow and gobo taps cost little: replacing them is not worth it. Unpaired reads
+this session swung 19 to 22 ms on the same paused frame; paired reads are the ones to trust.
+
+## 16. Fewer map triangles from the game's own levels (hindsight-opus, 2026-12-17)
+
+Aquarius 139134df, the app at its defaults, paused at 28.9 s (the first-person view of sections 14-15).
+Triangles are exact; the scene GPU is three reads of 40 frames each and only good to about 1 ms
+across loads. `libtool lod ctf_aquarius -rank`: the bake is 18.3 M finest triangles (4.2 M at every
+mesh's coarsest): foliage 5.3 M (Jordan's coarsest mark), meshes placed 16+ times (instanced, the
+game's distance pick) 6.5 M, meshes placed fewer times (baked at the finest into the merged map) about
+6.5 M. CONFIRMED as measured.
+
+| Build / rows | Scene triangles | Scene GPU ms |
+|---|---|---|
+| main c726aedd | 34.56 M | 23.84, 23.71, 23.32 |
+| main + trial rows: 8 heaviest instanced meshes at coarsest (`bfc38c84`, `ad65ee7c`, `24353a02`, `6602cb8a`, `61d6d83d`, `962b2b4d`, `7d38b5ff`, `db7458a1`) | 30.35 M | 22.01, 23.09, 22.64 |
+| branch `worktree-agent-ac6a5421cacdc035f` (ead28f6d: a mesh under 16 placements with 4,000+ finest triangles and a coarser level goes instanced; BuildFormat 157) | 30.19 M | 21.62, 22.73, 23.18 |
+
+The export change moved 451 of the 1,373 merged source meshes out (922 left); 28 instanced nodes are
+kept at their finest because their layered material has its own texture list and a level batch needs
+two more texture units (`plantBatch3d.ts:402`, `layerBatch3d.ts:131-134`). The 8 pins cut 4.2 M and the
+export change 4.4 M: each about 1 ms. The export change was then seen against the Aquarius tour film (`theater.mjs compare --video aquarius_tour.mp4`, match
+43cbb810, video 15, 40, 65 and 90 s, the film 0.68 s earlier): every distant object drawn in place, no hole or gap;
+the differences are the lighting and material tone already open. Merged to main. The pins stay Jordan's call (the
+trial rows were cleared).
+
+## 17. With culling on, the main thread holds the frame: what the draw stage is made of (hindsight-opus, 2026-12-18)
+
+Build: main cf16f3ea9 (hidden-map culling on by default), dist package, launched fresh at AboveNormal (whole tree),
+look settings at their defaults, 1920x1080 view, pixel ratio 1. Live Fire Ranked Oddball 343ac86b, first open of
+that match on the build (ready in 222 s), first viewing, first person following the first fight's top killer, film 30 to 45 s (the first
+fight). Other load on the PC: about 25% of 20 cores from other sessions (two C++ compiles, node, eight Library
+decode agents at BelowNormal); the busy sessions were asked to hold builds and tests and did. CONFIRMED as measured.
+
+**The frame.** Playing, profiler off (`__it3dPerf`): 28 to 32 fps; script 27 to 31 ms, of it `draw` 20 to 21, `av`
+2 to 5, `act` 2 to 4; GPU 20 to 22 ms (scene 12.5, ao 2.4, shadow 2.3, autoExposure 1.7, bloom 0.9, outlineLine
+0.7, smaa 0.3). Both sides are over the 16.6 ms budget; the main thread is the larger. Per pass, main thread: scene
+10 to 11 ms (347 calls), afterAo 2.9 (92), autoExposure 2.0 (no draws; its readback), shadow 1.9 (35), outlineMask
+1.1 (21). `theater.mjs draws`: 452 draws over 13 passes. GL calls counted on the context prototype (60 frames):
+5,289 a frame, of them bindTexture 1,284, activeTexture 1,201, uniformMatrix4fv 557, uniform3f 469, uniform1f 254,
+uniform4fv 199; about 24,000 uniform floats a frame.
+
+**The profile** (`theater.mjs profile 10`, 23 fps under the profiler, main thread 85% busy; minified names read
+from the bundle text at each position, scratch `profname.mjs` and `profline.mjs`): three's WebGLRenderer
+(setProgram `nt` 25% inclusive and 7.7% self, `renderBufferDirect` 33% inclusive, `projectObject` 6.4%, the render
+lists) and three's core math (`updateMatrixWorld`, `multiplyMatrices`) and uniform setters together about 44% of
+the samples as self time; native time (GL calls into the command buffer, GC) 14 to 19%; our own code about 25%
+(effects `update` 10.6% inclusive, `placeAvatars` 6.3%, the after-AO walk 2.4% self, React 4%).
+
+**One plain material for every draw** (`scene.overrideMaterial` = one MeshBasicMaterial, alternating 3.5 s
+windows while playing, scratch `override.js`; the two settled pairs):
+
+| Materials | fps | script ms | draw ms | scene pass CPU ms, calls | GPU ms |
+|---|---|---|---|---|---|
+| normal | 31.6, 29.8 | 27.1, 27.0 | 20.5, 20.2 | 11.2, 11.3 (355, 362) | 21.4, 22.8 |
+| one plain material | 43.6 | 19.4 | 13.3 | 7.1 (352) | 17.1 |
+
+What it says:
+- About 7 ms of `draw` is our materials' state: their uniforms and texture binds on each material switch.
+- The other 13 ms remains with a trivial material, the same draws and the same 13 passes. A first reading
+  called that three's per-render structure (13 scene walks over 13,088 objects, 11,008 hidden, 3,104 bones,
+  `__it3dWalkCensus`). The profile's scene-pass subtree corrects it: projectObject is 14% of the pass, three's
+  `setProgram` 51% (its own checks 15%, uniform setValue loops about 20 to 25%, texture units and binds about
+  15%), VAO setup 7.6%, the shadow map render inside the pass 11%. A plain material still pays most of
+  setProgram's checks, texture and VAO work, so the per-draw path is the cost either way.
+- Per-draw timing (`renderBufferDirect` wrapped live for 60 frames, the same moment, scratch `drawtime.js`):
+  694 calls and 13.6 ms a frame, 19.5 us a call. No family dominates: plain map meshes with
+  MeshStandardMaterial 77 draws, 2.33 ms (30 us each); lit materials generally 20 to 37 us a draw, basic and
+  shader materials 5 to 14 us. The lever is a cheaper per-draw path for every draw, not one family.
+- WebGL is not the limit at this draw count. The lab (section 13) drew 3,796 plain draws through the same three
+  and WebView2 at a 0.8 ms median `render`; here about 450 draws cost 13 ms with a plain material. The per-draw
+  cost comes from how three's renderer is used, 13 times a frame over a 13,000-object scene.
+- On the GPU, the plain material took 4 to 5 ms off; the rest is geometry and the post chain, about 8 ms of fixed
+  passes at 1080p (AO, shadow, the exposure meter, bloom, outline).
+- The switch linked two programs inside draws (451 ms of freeze): that was the test's own new material, not a
+  product bug.
+
+**Correction to the reading in section 13.** That lab measured three r170's WebGPURenderer, which was slower than
+its WebGL renderer, and the API question was then set aside. It answered whether three's WebGPU renderer is
+faster. It did not test whether a renderer that keeps its draw lists between frames, which WebGPU's render bundles
+and uniform buffers allow, is faster.
+
+## 18. Trimming three's per-draw path, and the floor of a lean WebGL draw (hindsight-opus, 2026-12-18 to 12-19)
+
+Same match, moment and settings as section 17 (Live Fire 343ac86b, 30 s, first person, AboveNormal); per-draw
+times from `renderBufferDirect` wrapped live (scratch `drawtime.js`), which held to about 1 us across windows of
+one session and drifted 20 to 30% between sessions (warm-up, other load). CONFIRMED as measured.
+
+| Change (branch, local, not merged) | What it skips | Map draws (MeshStandardMaterial, plain Mesh), us a draw | Picture |
+|---|---|---|---|
+| `fastDraw` (perf/fast-draw 165f260a9): our own per-draw path for plain opaque MeshStandardMaterial draws, three's checks re-done, its VAO bound directly, the material upload through three's own `WebGLUniforms.upload` | setProgram's checks, VAO setup, camera and light walks | 32.1 / 31.8 off, 29.9 / 29.3 on (55 draws a frame taken); all draws 15.3 to 13.4 ms a frame (two pairs, order effect not excluded) | PSNR 99.6 dB on against off (two shots off: 75.6 dB) |
+| `frameUniforms` (perf/frame-uniforms dfa03b91d): 26 shared light terms in one std140 block, removed from three's lists (154 shaders rewritten) | 26 of 72 to 116 entries a lit material uploads | not separable from session spread (20 to 22 us off, 27 us on, with unaffected families 25% slower in that session too) | PSNR 54.4 dB across two loads (TAA history differs; not settled) |
+
+Three's material upload alone, in a tight loop on two real map materials that share a program
+(`uploadbench.js`): 4.1 to 9.6 us per upload for 72 to 93 entries (3 to 16 samplers); only the entries whose
+uniform object differs between the two materials (19 to 40): 2.3 to 7.5 us; samplers alone 0.3 to 1.9 us. So the
+upload is a quarter to a third of a lit draw's 20 to 30 us, and the checks and VAO about a tenth. The rest is
+spread: our diagnostic wrappers on `renderBufferDirect` and the GL calls (`firstDraws3d`, `lateLinks3d`, the
+array uniform cache) about 20% of the scene pass's CPU in section 17's profile, and three walking its object
+graph for each draw (property lookups per material, texture, geometry and program, cold in the CPU cache in a
+real frame, warm in the tight loop). No single part is large enough to cut.
+
+**The floor** (`leanfloor.js`, the app's own context, our GL wrappers still in place): a draw that switches
+program every 4th draw, binds a VAO, 8 textures and a uniform-buffer range, sets 3 mat4 uniforms and draws costs
+2.1 to 7.6 us of main thread (rising with the count: 700 draws 1.5 to 5 ms, 3,000 draws 22.8 ms). Against three's
+about 20 us average over 700 calls (13.6 ms), a renderer that resolves each draw's GL state at load and issues only
+the GL calls leaves about 8 to 12 ms of the draw stage on the table at this draw count (INFERRED from the floor;
+not built). WebGL's own cost per GL call (about 0.2 to 0.5 us through the command buffer) bounds it; WebGPU's
+render bundles record the static draws once and replay them with no per-draw script.
+
+## 19. The decision: a retained renderer of our own (2026-12-19)
+
+From sections 17 and 18, Jordan chose plan A: our own retained draw lists on WebGL, reusing three's compiled
+programs, with three drawing whatever is not moved yet; WebGPU (plan B) to follow. The design, the pieces, their
+measurements and the next steps are in [RETAINED-RENDERER.md](RETAINED-RENDERER.md).
+
+## 20. The first start: everything built in a little over a minute, 25 before (2026-12-26 and 27)
+
+What the app prepares from the game files before the first match, on an empty data folder. Seconds, each from the app's own
+setup log. The laptop has 6 cores; the second PC was held to 12 threads and ran beside other work. Until 2026-12-27 setup
+built the ranked weapons and their arms only (marked *), and the rest behind the open app at half the cores.
+
+| Step | Laptop, before | Laptop, faster builds | Second PC, before | Second PC, faster builds | Second PC, all of it in setup |
+|---|---|---|---|---|---|
+| Coatings table (beside the first steps) | 50 | 3.0 | 6.5 | 1 | 1.7 |
+| Icons | 47 | 7.4 | 14.3 | 3.2 | 3.5 |
+| HUD | 49.8 | 3.8 | 27.5 | 2.0 | 2.5 |
+| Ranks | 20 | 0.6 | 12.1 | 0.5 | 0.5 |
+| Announcer and map sounds | 104.5 | 31.4 | 70.3 | 6.9 | 10.9 |
+| Vehicles | behind the app | behind the app, 98.4 | behind the app | behind the app, 34.1 | 16.6 |
+| Weapons | 179.6 * | 25.8 * | 93.3 * | 9.7 * | 12.1 |
+| Arms | 376.1 * | 14.1 * | 123.4 * | 6.0 * | 8.1 |
+| Armor | 153 | 57.8 | 73.8 | 19.7 | 20.7 |
+| **Setup** | **931** | **141** | **415** | **48.6** | **75** |
+| **The last build through after** | **1,490** | **317** | not run | **109** | **75** |
+
+Setup builds everything now because the rest behind the open app took the processor from the picture for three minutes on the
+laptop. Its time there is not measured yet; from the ratio of its steps to the second PC's, about 3 and a half minutes (INFERRED).
+
+Where the time was, and what went:
+
+- **Encoding the game's textures again.** Every painted surface was unpacked to PNG, then encoded to a compressed texture of our own
+  (most of the arms' 6 minutes). The game stores nearly all of them as BC7, BC1 or BC5 blocks the card reads as they are, so the
+  blocks pass through: BC7 and BC5 untouched (a normal map's green turned inside the blocks), BC1 rewritten as BC7 block for block.
+  Of the armor's 6,259 different surface images 99 are still encoded. Compared pixel for pixel on 40 weapons with what the game's
+  own blocks decode to: 97% of the texels within 1 of 255, all within 3. The game's own smaller levels replace the ones we computed.
+- **The same image once for every model that uses it.** A library stores an image once, named by its content
+  (`internal/texdepot`), and the models name it.
+- **One thing at a time.** The sounds, the HUD's parts, the passes behind the weapon models and the coatings table each used one or
+  two cores. While the setup screen is up, or a player waits for a map, a build takes every core; otherwise half of them.
+- **One vehicle's pictures one after another.** The two largest vehicles kept one core busy long after the others were done. All
+  vehicles' pictures now pass one gate (`texcompress.WithGate`), so any of them fills a free core; the files are the same byte for
+  byte.
+- **PNG at the highest compression** for icons, badges and effect sheets: now the fast setting, for a few percent more disk.
+- **52,435 small files** of the coatings table: one archive of 18 MB.
+
+On the disk after everything: 3.0 GB in 29,275 files. The texture blocks lie packed (Zstandard) and are unpacked as they are served.
+
+Where the time goes now (processor seconds, second PC): armor 248 (attachments 97, pieces 76; 66 of it on surface images, of which
+the levels under 4 x 4 blocks 18), vehicles 147 (121 of it encoding pictures), weapons 75 for the ranked part (32 of it writing
+effect sheets as PNG), arms 52 for the ranked part, sounds 40. Of the 12 threads the sounds keep 4 busy, the weapons 8, the
+vehicles, arms and armor 10. What would save more is in [TODO.md](TODO.md) under "App, installer, tools and release".
+
+The bars of the setup screen take their lengths from this log (`setupSteps` in `setup_state.go`, `progress...` in the libraries);
+measure again after a change that moves the time from one step to another. `IT3D_CPUPROFILE=<folder>` writes one processor profile
+for each build job.
+
+## 21. A map's build at its first open: Aquarius in 12 seconds, 31 before (2026-12-26)
+
+What an open waits for the first time a match is played on a map: the map's file, then the match's own layer of objects. Seconds,
+Standard textures, each from the app's own log on the second PC held to 12 threads (a laptop took 59.5 and 14.4 s for Aquarius
+with the old code).
+
+| | Aquarius, before | Aquarius, now | Solitude (Forge), before | Solitude, now |
+|---|---|---|---|---|
+| Geometry | 5.7 | 1.6 | 0.3 | 0.2 |
+| Lighting | 2.8 | beside the geometry | 0.7 | 0 |
+| Writing | 4.9 | 1.5 | 0.2 | 0.1 |
+| Textures | 8.2 | 4.8 | 0.4 | 0.3 |
+| Compressing the geometry | 1.4 | 0.9 | 0 | 0 |
+| Level effects | 3.3 | beside the geometry | 4.2 | 3.3 |
+| **The map** | **26.1** | **8.8** | **5.9** | **3.9** |
+| **The match's layer** | **5.2** | **2.7** | **33.3** | **15.5** |
+| **Both** | **31.4** | **11.6** | **39.5** | **19.7** |
+
+A Forge map is almost all layer: its canvas is empty and every object belongs to the match's variant. Memory goes up to 4 to 5 GB
+during the build of Aquarius (4 before).
+
+What went:
+
+- **One core at a time.** Placing the pieces, their vertex data, the reflection each piece picks, reading the lighting, the effects
+  and the bitmaps, unpacking the archives: each ran on one core. They now run on all of them, and the lighting and the effects are
+  read while the geometry is placed.
+- **Pictures packed twice.** The writer packed every picture as PNG and the texture pass unpacked it again to encode it. It now
+  hands them over unpacked.
+- **The biggest pictures last.** The texture pass starts with them, so no core is left alone with one at the end.
+- **Half the cores for a build a player waits for.** It now gets all of them; a build in the background keeps to half
+  (`jobpriority.Waited`).
+
+**Two builds of a map are now the same, byte for byte.** Before, a bitmap that several materials share was read the way the first
+of them asked for it, in the order of a Go map: at 256 or 512 texels, with or without the game's own blocks. On Streets 19 bitmaps
+are wanted in more than one way, and five builds with the old code differed from each other in 21 pictures. Now the game's blocks
+go first, then the larger size (`lectures_textures.go`).
+
+Compared with the old code's files by content, every texture number followed to its picture: Live Fire, Catalyst, Solitude with its
+layer, Aquarius's layer and Recharge at High are the same in every picture, material and vertex. Aquarius and Recharge at Standard
+have one shared picture that now keeps the game's own blocks. Streets has 13: four keep the game's blocks, and nine, heights that
+are also a macro control map, are read at the 512 texels that map asks for instead of 256. Each is a reading the old order could
+give. Go's race detector found nothing on Aquarius and Solitude.
+
+What is left is mostly pictures: on Aquarius 774 of 1,144 are still encoded, on Solitude's layer all 798. What would save more is in
+[TODO.md](TODO.md) under "App, installer, tools and release".
+
+The bar of a map's build takes its shares from this log (`internal/mapmesh/progress.go`).

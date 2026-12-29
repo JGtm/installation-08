@@ -2,7 +2,7 @@
 /**
  * camouflageRig3d.ts — ACTIVE CAMO ON THE FIRST-PERSON ARMS AND WEAPON.
  *
- * The followed player's camo episode (`equipmentEpisodes`, strength by `equip3d.equipFxAt`) fades
+ * The followed player's camo amount (`equipmentEpisodes` and his shots, `equip3d.camoAmountAt`) fades
  * his own arms and weapon as it fades his Spartan seen from outside (`avatar3d.cloak`, same
  * opacity rule): the rig's materials turn translucent while the strength is above zero, and get
  * back their own state (transparency, depth writing, opacity) when it falls to zero or another rig
@@ -28,7 +28,7 @@ export class CamouflageRig3d {
    * ownState: `m`'s own state while this cloak holds it (undefined when it does not). A copy made
    * from a cloaked material (the rig's coating, painted during camo: `rigPaint3d`) takes this, not
    * the cloaked state it was cloned in; cloned as it was, the copy kept the camo for every life
-   * after (Jordan, Solitude de4e1bc4 2026-12-04: WyNoS's BR see-through after his camo, the arms opaque).
+   * after (Jordan, Solitude de4e1bc4 2026-12-04: a player's BR see-through after his camo, the arms opaque).
    */
   ownState(m: THREE.Material): Readonly<MaterialState> | undefined {
     return this.saved.get(m)

@@ -2,130 +2,46 @@
 // theater.mjs — drive Jordan's running Hindsight app over CDP (port 9333) from the command line.
 // Plain Node 22 (built-in fetch and WebSocket), no Playwright. Never closes or reloads the app.
 //
-//   node tools/theater.mjs events <matchId> [k=v ...]   the match ledger: kind=, type=, player=, fromMs=, toMs=
-//   node tools/theater.mjs clip <matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st|3rd|...>]
-//                                                       THE way to look at an event: opens the match if needed,
-//                                                       reaches the event, records <outDir>\c-NNNN.jpg, writes
-//                                                       <outDir>.mp4 and <outDir>-sheet.jpg; --follow/--view frame it from
-//                                                       a player's eyes instead (a ping from its pinger: --view 1st --follow <pinger>)
-//   node tools/theater.mjs install <exe> [--match <id>] close the installed app (its own close, else by PID after
-//                                                       10 s), wait for it to exit and its
-//                                                       ports to free, swap the exe in dist (old one to .exe~),
-//                                                       launch with the dev port, wait for its rebuilds to
-//                                                       finish (as `builds`), open the match
-//   node tools/theater.mjs builds                       wait until the app's build queue is idle, printing
-//                                                       each change (never hand-write a wait on /api/builds)
-//   node tools/theater.mjs state                        where the page is (window.__it3dState)
-//   node tools/theater.mjs event <matchId> <eventId>    the event finder reaches it: 2 s lead, paused, orbit riding its object
-//   node tools/theater.mjs open <matchId>               open the match and return when ready (tools/open-match.mjs)
-//   node tools/theater.mjs follow <gamertag|xuid>       the viewpoint ("free" for the free camera)
-//   node tools/theater.mjs view <1st|3rd|free|orbit|3d|2d>
-//   node tools/theater.mjs goto <x> <y> <z> [--look <x> <y> <z>] [--dist <units>]   switches to the
-//                                                       free camera and jumps it (Halo coordinates, z up):
-//                                                       with --look, AT <x y z> looking at the look point;
-//                                                       without, <x y z> is the TARGET framed from --dist
-//                                                       away (default 4), raised by half that, from the
-//                                                       free camera's current side
-//   node tools/theater.mjs warmpass [--offsets 0.05,0.5]  the open match's dry run: draw one moment of each kind of event, so
-//                                                       first program loads (D3D, page paint) happen before anyone watches
-//   node tools/theater.mjs seek <docSeconds>           exact; doc seconds = a ledger event's ms / 1000
-//   node tools/theater.mjs play | pause | speed <x>
-//   node tools/theater.mjs shot <out.jpg> [<w>x<h>]          with a size: laid out at that viewport for this picture only
-//   node tools/theater.mjs record <dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]
-//   node tools/theater.mjs sheet <dir> <out.jpg> [first] [step]   a 4x4 contact sheet of recorded frames
-//   node tools/theater.mjs eval "<js>"
-//   node tools/theater.mjs inspect <x> <y> [...]        the surface inspector (Alt+click) at fractions of the
-//                                                       3D view: game material, shader, family, position
-//   node tools/theater.mjs reload-with "<js>"           reload the page with <js> run before its first script
-//   node tools/theater.mjs logpoint <urlRegex> <line> <col> "<expr>" [seconds]   read-only: a breakpoint that never
-//                                                       pauses at <line>:<col> (1-based, as profiles print them) of the
-//                                                       script; each hit counts String(<expr>) (null/false: skipped),
-//                                                       evaluated in that frame, minified locals included; the counts
-//                                                       print after <seconds> (default 5, max 30). The hit runs slower
-//                                                       while it is set: a few seconds only
-//                                                       (build-time switches); the only reload, on request
-//   node tools/theater.mjs profile [seconds] [out.cpuprofile] [--under <substring>]   frame rate,
-//                                                       the top JS self time, then the top total (inclusive)
-//                                                       time: a function's total is the time of samples
-//                                                       whose stack contains it, counted once per sample
-//                                                       even when it recurses. --under counts only samples
-//                                                       whose stack contains a function whose key includes
-//                                                       <substring> (e.g. --under render: what is under the
-//                                                       renderer) (read-only)
-//   node tools/theater.mjs draws [n]                    the one-frame draw census (drawCensus3d): sets
-//                                                       window.__it3dDrawCensus, wakes the view so a paused
-//                                                       one renders the frame, and prints per pass its total
-//                                                       draws and program switches, then the top n (default
-//                                                       15) groups by draws (scene child / material type /
-//                                                       mesh kind) with draws, materials, programs, triangles,
-//                                                       and on a group with any, `N empty`: draws submitted
-//                                                       with nothing to draw (drawCensus3d's emptyDraw)
-//                                                       (read-only: the frame draws exactly what it would)
-//   node tools/theater.mjs draws --why [n]              the same census, then per pass the top n (default
-//                                                       12) programs used by 2+ materials by material count:
-//                                                       which properties differ between those materials
-//                                                       (uniform names, map/color/roughness/..., side,
-//                                                       transparent, blending, depthWrite, polygonOffset,
-//                                                       onBeforeRender, userData keys), with counts, and one
-//                                                       sample object name (read-only, census frame only)
-//   node tools/theater.mjs trace [seconds] [out.json]   frame rate and the main thread's script, style, layout,
-//                                                       paint and composite time (one timeline trace, read-only)
-//                                                       --deep adds Skia's program builds and shader sources and the
-//                                                       compositor's layers (which element owns a cc layer id)
-//   node tools/theater.mjs heap [seconds] [out.heapprofile]   the JS allocation over <seconds> by the function
-//                                                       that allocated it (sampled, read-only): name a garbage flood
-//   node tools/theater.mjs heap live [--diff <file>]    after a forced GC: heap and backing-store size, ArrayBuffer
-//                                                       bytes, three.js objects by kind (geometries in and outside
-//                                                       the shown scene, detached trees by name, render targets);
-//                                                       --diff records a baseline, then prints the growth
-//   node tools/theater.mjs heap who "<test of x>"      every live object the test accepts (who holds what)
-//   node tools/theater.mjs heap free                    lets go of anything earlier heap runs pinned
-//   node tools/theater.mjs heap snapshot <out>          a full heap snapshot after a GC (closure scopes included)
-//   node tools/theater.mjs nodes <id> [...]             the elements behind DOM node ids from a trace (Paint events'
-//                                                       nodeId, a layer's owner node): tag, class, size, paint effects
-//   node tools/theater.mjs console [seconds]            the page's exceptions and console errors over <seconds>
-//   node tools/theater.mjs loads [n | <id>]             the app's own report of every 3D load (no watching needed):
-//                                                       phases, steps, freezes, late links, CPU, disk, GPU, rebuilds
-//   node tools/theater.mjs freezes [n | <id>]           the app's own record of every freeze (>= 250 ms) in a film:
-//                                                       film time, causes (late links, pools, paint, scripts), CPU/GPU
-//   node tools/theater.mjs diag [on | off | default]    the Diagnostics switch that loads and freezes need (off ships)
-//   node tools/theater.mjs links [--all]              shader programs a draw linked while the match was on
-//   node tools/theater.mjs effects [n] [--reset]      the act step's CPU ms by layer and effect (effectCost3d)
-//                                                       A placed level effect's systems, particles, blending and
-//                                                       skip reasons: eval `__it3dEffectDebug('<effect id>')` once
-//                                                       (arms it), let a frame draw, then eval
-//                                                       "JSON.stringify(window.__it3dEffectDebug('<effect id>').systems)"
-//                                                       (each row's `level`, levelEffectDebug3d.ts); a held weapon's
-//                                                       idle effect or one particle id ('029c944c') gives `idle` rows
-//                                                       (idleEffectDebug3d.ts) the same way
-//                                                       screen (each one froze the view); --all adds the load's
-//   node tools/theater.mjs readycheck <matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup]
-//                                                       on demand, not per change: reopens the match fresh, plays
-//                                                       <watch> s and lists every late link and frame stall (exit 7
-//                                                       when the shown view stalled); --profile samples the main
-//                                                       thread from the countdown, --trace records the browser
-//                                                       (GPU process included) from the countdown and names the
-//                                                       GPU process's longest work (stalls with the main thread idle)
-//   node tools/theater.mjs compare <key> [outDir]      a visual change is "seen" only against real game footage:
-//                                                       looks up <key> in docs/references.json, reaches that moment
-//                                                       in our own viewer (open/follow/view/seek, never a hand wait),
-//                                                       pulls the reference frame with ffmpeg, shoots our own 3D
-//                                                       view (its own rect, read from the page) and writes one
-//                                                       labeled side-by-side jpg; prints its path
-//   node tools/theater.mjs compare --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir]
-//                                                       the same, ad hoc, without a references.json entry
-//   node tools/theater.mjs compare --list              lists the reference index's keys
-//
-// Options: --port <cdp port, 9333>, --server <app url, http://127.0.0.1:8177>, --page <main|output>
-// (which app window: the main one, or the broadcast output window).
+// Every move is one entry in the move registry (tools/theater/registry.mjs, moves in
+// tools/theater/moves/*.mjs): its usage, what it does, how it proves it and its drill case.
+// `node tools/theater.mjs help` lists them, `help <move>` prints one, `moves --md` writes
+// docs/theater-moves.md and `drill` runs every case. Legacy moves still run from the if-chain
+// and the switch below; a move with its own `run` is dispatched from the registry first.
+import './theater/exitSafe.mjs'
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import os from 'node:os'
 import { selfRows, totalRows } from './profileLib.mjs'
 import { censusLines, whyLines } from './drawCensusLib.mjs'
+import { awaitPicture, createCdp, fail, keyEventOf, PICTURE_JS, withLayers, writePicture } from './theater/cdp.mjs'
+import { clearShots } from './theater/markLib.mjs'
+import * as registry from './theater/registry.mjs'
+import { dataRoot } from './theater/gaps.mjs'
+import { activeAlerts, watchDir } from './theater/watchLib.mjs'
+import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
+import { slotGate } from './theater/slotLib.mjs'
+import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigInstallTarget, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
+import { rigClose, rigInstall, rigLaunch } from './theater/rigMoves.mjs'
+import { KEY_READ_JS, KEY_WATCH_JS, keyProblem } from './theater/clickLib.mjs'
+import { exportStall, RENDER_STALL_S } from './theater/exportStall.mjs'
+import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
+import { idLookupWait, idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
+import { appPhrase, appWords, argWord, launchArgs, launchData, makeHome, openAppsLine } from './theater/launchLib.mjs'
+import { appsOf, readProcesses } from './theater/procs.mjs'
+import { installRefusal } from './theater/installGuardLib.mjs'
+import { hooksCheckJs, missingHookLine, neededHooks, ON_THREAD_JS, onThreadLine, sceneJs } from './theater/hooksLib.mjs'
+import { clipPlan, eventAtOf, eventFrame, nowAtOf } from './theater/clipLib.mjs'
+import { eventOwnMs } from './lookLib.mjs'
+import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
+import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
+import { LINKS_EXPR, linksKnown, NOT_CHECKED_LINE, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
+import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy, buildsLine, readBuilds } from './priorityLib.mjs'
 
-const argv = process.argv.slice(2)
+// `heavy run` wraps another command: none of that command's words are this tool's flags.
+const argv = process.argv[2] === 'heavy' && process.argv[3] === 'run' ? ['heavy', 'run'] : process.argv.slice(2)
 const flag = (name, def) => {
   const i = argv.indexOf(`--${name}`)
   if (i < 0) return def
@@ -133,148 +49,215 @@ const flag = (name, def) => {
   argv.splice(i, 2)
   return v
 }
-const port = Number(flag('port', 9333))
-const server = flag('server', 'http://127.0.0.1:8177')
+// --port and --server name the app's ports; a rig target (--rig, rigLib.mjs) fills them from its tunnel.
+const portFlag = flag('port', null)
+const serverFlag = flag('server', null)
+const rigFlag = flag('rig', null)
 const from = flag('from', null)
 const speedOpt = flag('speed', null)
 const mp4 = flag('mp4', null)
 const secondsOpt = flag('seconds', '7')
+// record: stop once the film reaches this doc time (clip's film span), the seconds being the wall bound.
+const untilOpt = flag('until', null)
 const followOpt = flag('follow', null)
 const viewOpt = flag('view', null)
 const atOpt = flag('at', null)
-const matchOpt = flag('match', null)
+let matchOpt = flag('match', null)
 const distOpt = flag('dist', null)
+// The map quality of a match this command opens, for that open only (tools/theater/qualityLib.mjs).
+const qualityOpt = flag('quality', null)
+const preferOpt = flag('prefer', null)
+/** open-match.mjs's words for it; `prefer` is the move's own choice when none was given. */
+const qualityWords = (prefer = preferOpt) => (qualityOpt !== null ? ['--quality', qualityOpt] : prefer !== null ? ['--prefer', prefer] : [])
+const outOpt = flag('out', null)
+// install (and its own match open) launches the app at this Windows priority class by default, so a
+// match load (shader warm-up, document rebuild, asset rebuilds) never pegs Jordan's PC while he is
+// using it (Jordan, 2026-12-18). Frame-rate measurement work overrides it (never change a priority
+// raise already in this file for measuring).
+const priorityOpt = (() => {
+  const v = flag('priority', 'below')
+  try {
+    return validatePriority(v)
+  } catch (e) {
+    fail(1, e.message)
+  }
+})()
 const watchOpt = flag('watch', '60')
 const profileOpt = flag('profile', null)
 const traceOpt = flag('trace', null)
 // readycheck: start the trace and profile at this scene phase (warmup, assets, ...) instead of the countdown.
 const traceFromOpt = flag('trace-from', null)
+// readycheck --script firstplay: the scripted cold first-play gate (tools/theater/firstplay.mjs);
+// --warm-ok lets it run on a warm open (for work on the script itself) and says so.
+const scriptOpt = flag('script', null)
+const warmOkOpt = argv.includes('--warm-ok') ? (argv.splice(argv.indexOf('--warm-ok'), 1), true) : false
+// key --hold <seconds>: hold the key down that long before the keyup (Tab's scoreboard).
+const holdOpt = flag('hold', null)
 // profile's total table: count only samples whose stack contains a function whose key includes
 // this substring (e.g. --under render: what is under the renderer).
 const underOpt = flag('under', null)
 // compare's ad hoc mode: a reference frame with no docs/references.json entry.
 const videoOpt = flag('video', null)
 const tOpt = flag('t', null)
-// Which app window: the main one, or the broadcast output window (read here, before the command's
+// autoexport: give up after this many seconds with no change; where the app keeps its data (the clip's folder).
+const stallOpt = flag('stall', '300')
+// ... and close the app after this many with no new frame once it renders (exportStall.mjs).
+const renderStallOpt = flag('render-stall', String(RENDER_STALL_S))
+const dataOpt = flag('data', null)
+// A capture's layers for its run only (`--with name=on|off[,...]`, cdp.mjs withLayers): read here,
+// so the dispatch can wrap a move whose entry declares `with: true`.
+const withOpt = flag('with', null)
+// Which app window: the main one, or the picture window (read here, before the command's
 // own arguments are taken, so `--page output` works anywhere on the line).
 const pageOpt = flag('page', 'main')
+// lab: which renderer(s) draw the map (webgl, webgpu or both).
+const rendererOpt = flag('renderer', 'both')
+// lab: base color textures on or off (off: both renderers draw untextured, the same work).
+const texturesOpt = flag('textures', 'off')
 const allOpt = argv.includes('--all') ? (argv.splice(argv.indexOf('--all'), 1), true) : false
 // eval: wake the resting view even though the expression has no assignment (a call that changes the picture).
 const wakeFlag = argv.includes('--wake') ? (argv.splice(argv.indexOf('--wake'), 1), true) : false
 const briefOpt = argv.includes('--brief') ? (argv.splice(argv.indexOf('--brief'), 1), true) : false
 const listOpt = argv.includes('--list') ? (argv.splice(argv.indexOf('--list'), 1), true) : false
+// look player:<name> --dead-ok: frame a dead player's death spot on purpose (look refuses it otherwise).
+const deadOkOpt = argv.includes('--dead-ok') ? (argv.splice(argv.indexOf('--dead-ok'), 1), true) : false
+// a move that measures: on the app's settings as they are, not the measuring defaults (defaultsLib.mjs).
+const currentSettingsOpt = argv.includes('--current-settings') ? (argv.splice(argv.indexOf('--current-settings'), 1), true) : false
+// Any move that opens a match opens it on the measuring settings; --my-settings: on the player's own.
+const mySettingsOpt = argv.includes('--my-settings') ? (argv.splice(argv.indexOf('--my-settings'), 1), true) : false
+const openMode = openSettings(mySettingsOpt ? 'player' : currentSettingsOpt ? 'keep' : null)
 const [cmd, ...rest] = argv
 const here = path.dirname(fileURLToPath(import.meta.url))
-const fail = (code, line) => {
-  console.log(`FAIL ${line}`)
-  process.exit(code)
-}
-
-// ---- CDP ----
-let ws = null
-let nextId = 0
-const pending = new Map()
-const listeners = new Map()
-async function connect() {
-  let pages
-  try {
-    pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json()
-  } catch {
-    fail(5, `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port})`)
-  }
-  // The app's own page, not another tab it opened (a video export opens edge://downloads first).
-  // The main window by default; `--page output` the broadcast output window (an about:blank popup
-  // of the main page, titled by web/src/screens/broadcastOutput.ts).
-  const want = pageOpt
-  // Either product name: the app is being renamed Hindsight (2026-12-05), and older builds stay installed.
-  const isOutput = (p) => p.type === 'page' && /^(Installation 08|Hindsight) output$/.test(p.title)
-  const page = want === 'output'
-    ? pages.find(isOutput)
-    : (pages.find((p) => p.type === 'page' && /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(p.url)) ?? pages.find((p) => p.type === 'page' && !isOutput(p)))
-  if (!page) fail(5, `port ${port} has no page`)
-  ws = new WebSocket(page.webSocketDebuggerUrl)
-  await new Promise((r, j) => {
-    ws.addEventListener('open', r)
-    ws.addEventListener('error', j)
-  })
-  ws.addEventListener('message', (e) => {
-    const m = JSON.parse(e.data)
-    if (m.id != null && pending.has(m.id)) {
-      pending.get(m.id)(m)
-      pending.delete(m.id)
-    } else if (m.method && listeners.has(m.method)) listeners.get(m.method)(m.params)
-  })
-}
-// outputPage connects to the broadcast output window's page (a popup titled "Hindsight
-// output", or "Installation 08 output" on older builds, about:blank, holding the main page's picture), null when none is open. Its `evaluate`
-// awaits the expression there; `{ timeout: true }` when it does not answer in time.
-async function outputPage() {
-  let pages = []
-  try { pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json() } catch { return null }
-  const p = pages.find((x) => x.type === 'page' && /output/i.test(x.title ?? '') && !/^https?:/.test(x.url))
-  if (!p) return null
-  const sock = new WebSocket(p.webSocketDebuggerUrl)
-  try {
-    await new Promise((r, j) => { sock.addEventListener('open', r); sock.addEventListener('error', j) })
-  } catch { return null }
-  let id = 0
-  const waiting = new Map()
-  sock.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id != null && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id) } })
-  return {
-    evaluate: (expression, timeoutMs) => new Promise((resolve) => {
-      const n = ++id
-      const t = setTimeout(() => { waiting.delete(n); resolve({ timeout: true }) }, timeoutMs)
-      waiting.set(n, (m) => { clearTimeout(t); resolve(m) })
-      sock.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
-    }),
-  }
-}
-function send(method, params = {}, timeoutMs = 10000) {
-  return new Promise((resolve) => {
-    const id = ++nextId
-    const t = setTimeout(() => {
-      pending.delete(id)
-      resolve({ timeout: true })
-    }, timeoutMs)
-    pending.set(id, (m) => {
-      clearTimeout(t)
-      resolve(m)
-    })
-    ws.send(JSON.stringify({ id, method, params }))
-  })
-}
-// Commands that only read the page never wake the view: a poll of `state` every few seconds kept a
-// paused or ended film drawing at full GPU (cache-master, 2026-12-04: Jordan's fans at the film's
-// end during a soak whose recovery loop polled `state` every 3 s).
-const READ_ONLY = new Set(['state', 'links', 'loads', 'freezes', 'events', 'diag', 'console', 'nodes', 'pick', 'retained'])
-// `eval` wakes when its expression assigns (a toggle, a uniform) or with `--wake` (a call that
-// changes the picture without an assignment); a plain read does not.
-const writes = (js) => /(^|[^=!<>])=(?![=>])|\+\+|--/.test(js)
-function wakes(expression) {
-  if (READ_ONLY.has(cmd)) return false
-  if (cmd === 'eval') return wakeFlag || writes(expression)
-  return true
-}
-async function evaluate(expression) {
-  // What a tool changes (a seek, a toggle, a uniform) must reach the picture: a resting paused
-  // view (Replay3DView's IdleDraw) draws again. Reads leave it resting (`wakes`).
-  if (wakes(expression)) await send('Runtime.evaluate', { expression: 'window.__it3dWake?.()' }, 3000)
-  const m = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
-  if (m.timeout) fail(3, 'the page did not answer in 10 s (busy loading?)')
-  if (m.result?.exceptionDetails) fail(2, `page error: ${m.result.exceptionDetails.exception?.description ?? m.result.exceptionDetails.text}`)
-  return m.result?.result?.value
-}
-const done = (line) => {
-  if (line !== undefined) console.log(typeof line === 'string' ? line : JSON.stringify(line, null, 1))
-  ws?.close()
-  process.exit(0)
-}
+// The rig target (rigLib.mjs): a refused move exits 11 by name before anything is touched; a move
+// that reads the app gets this command's own ssh tunnel (or the one its parent command lent it).
+const rigT = await (async () => {
+  const name = rigNameOf(rigFlag)
+  if (!name) return null
+  const verb = !cmd || cmd === '--help' ? 'help' : cmd
+  if (verb === 'help' || rest.includes('--help')) return null
+  const plan = rigPlan(verb)
+  if (plan.refuse) fail(RIG_REFUSED, `RIG REFUSED ${verb} on rig ${name}: ${plan.refuse}`)
+  const loaded = loadRig(name, dataRoot({ start: here }))
+  if (loaded.error) fail(1, loaded.error)
+  // Children (clip's steps, compare's, open-match) and the libraries read the target from here.
+  process.env[RIG_ENV] = name
+  const t = { ...loaded.rig, plan, dev: null, srv: null }
+  if (!plan.tunnel || portFlag || serverFlag) return t
+  const lent = lentPorts()
+  if (lent) return { ...t, dev: lent.dev, srv: lent.server }
+  const tun = await openTunnel(loaded.rig)
+  if (tun.error) fail(5, tun.error)
+  process.env[PORTS_ENV] = `${tun.dev},${tun.server}`
+  console.error(`rig ${name}: tunnel pid ${tun.pid}, cdp 127.0.0.1:${tun.dev} -> ${loaded.rig.ssh}:${loaded.rig.devtoolsPort}, server 127.0.0.1:${tun.server} -> ${loaded.rig.serverPort} (ends with this command)`)
+  return { ...t, dev: tun.dev, srv: tun.server }
+})()
+const port = Number(portFlag ?? rigT?.dev ?? 9333)
+const server = serverFlag ?? (rigT?.srv ? `http://127.0.0.1:${rigT.srv}` : 'http://127.0.0.1:8177')
+// The CDP plumbing (connect, send, evaluate, heldShot, done, the wake rule) lives in
+// tools/theater/cdp.mjs, built here over this command line's own words (`cmd`, `rest`, --wake).
+const cdp = createCdp({ port, page: pageOpt, cmd, rest, wakeFlag, rig: !!rigT })
+const { connect, outputPage, send, evaluate, heldShot, done, listeners } = cdp
 async function needPlayer() {
   const ok = await evaluate('!!window.__it3dPlayer')
   if (!ok) {
     const s = await evaluate('window.__it3dState ?? null')
     if (s?.route === 'match' && s.match?.stage === 'ready') fail(6, 'the match is open but this build predates window.__it3dPlayer; package a current build')
     fail(2, s ? `no match player on the page (state: route ${s.route}${s.match ? `, ${s.match.stage}` : ''}); run: node tools/theater.mjs open <matchId>` : 'this build has no window.__it3dState either; package a current build')
+  }
+  // The map intro flythrough (useMapIntro) would fight a tool's camera and seeks: skip it.
+  await evaluate('(() => { window.__it3dIntro?.skip(); return true })()')
+}
+// recordFrames: the `record` capture. Screencasts the page into <dir>\c-NNNN.jpg for <secs>
+// seconds from `startMotion` (the call that sets the film going: play), then
+// pauses and writes frames.txt/frames.json (each frame's doc time) and, with --mp4, the mp4.
+// `dropBefore`: frames that arrive before `startMotion` resolves are not kept (a motion that moves
+// the camera and the frame at once: what came before it is the old view).
+async function recordFrames(dir, secs, startMotion, { dropBefore = false, keepFrom = null, untilFilm = null } = {}) {
+  fs.mkdirSync(dir, { recursive: true })
+  for (const f of fs.readdirSync(dir)) if (/^c-\d+\.jpg$/.test(f)) fs.unlinkSync(path.join(dir, f))
+  // The first frame is the moment the page is at (a seek before it, clip's event): a scene on its own
+  // thread that has not drawn it records nothing, rather than frames of the moment before.
+  const pic = await awaitPicture(send)
+  if (!pic.proven) fail(7, `record: no frame recorded: ${pic.why}`)
+  // The match view keeps its speed until the match is closed: a recording's speed is put back
+  // when it ends, or Jordan, sharing the app, goes on watching at the recording's speed.
+  const priorSpeed = await evaluate('window.__it3dPlayer.now()?.speed ?? 1')
+  if (speedOpt) await evaluate(`window.__it3dPlayer.speed(${Number(speedOpt)})`)
+  let start = await nowLine()
+  let n = 0
+  let armed = !dropBefore
+  const t0 = Date.now()
+  // Each frame's capture instant (epoch ms), and the player's clock sampled against the page's
+  // own wall clock every ~100 ms: a frame's game time is interpolated between the samples.
+  const wall = []
+  const clock = []
+  const sample = async () => {
+    const v = await evaluate('(() => { const n = window.__it3dPlayer.now(); return [Date.now(), n.seconds] })()')
+    if (Array.isArray(v)) clock.push(v)
+  }
+  listeners.set('Page.screencastFrame', (p) => {
+    if (armed) {
+      fs.writeFileSync(path.join(dir, `c-${String(n).padStart(4, '0')}.jpg`), Buffer.from(p.data, 'base64'))
+      wall.push(p.metadata?.timestamp ? p.metadata.timestamp * 1000 : Date.now())
+      n++
+    }
+    cdp.post('Page.screencastFrameAck', { sessionId: p.sessionId })
+  })
+  await send('Page.startScreencast', { format: 'jpeg', quality: 80, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 })
+  await sample()
+  await startMotion()
+  if (!armed) {
+    armed = true
+    start = await nowLine()
+  }
+  // `secs` may be a function, read once the motion has started (a length known only once the
+  // motion is under way).
+  const wallSecs = Number(typeof secs === 'function' ? secs() : secs)
+  const until = Date.now() + wallSecs * 1000
+  // `untilFilm`: the film time the recording ends at (clip's span); the wall seconds only bound it.
+  const reached = () => untilFilm !== null && clock.length && clock[clock.length - 1][1] >= untilFilm
+  while (Date.now() < until && !reached()) {
+    await sample()
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  if (untilFilm !== null && !reached()) console.log(`WARN the film did not reach ${untilFilm.toFixed(2)} s within ${wallSecs.toFixed(0)} wall s (it stalled or ran slow)`)
+  await evaluate('window.__it3dPlayer.play(false)')
+  await sample()
+  await send('Page.stopScreencast')
+  listeners.delete('Page.screencastFrame')
+  if (speedOpt) await evaluate(`window.__it3dPlayer.speed(${Number(priorSpeed) || 1})`)
+  const ms = Date.now() - t0
+  const timeAt = (w) => {
+    if (!clock.length) return NaN
+    if (w <= clock[0][0]) return clock[0][1]
+    for (let i = 1; i < clock.length; i++) {
+      const [w1, s1] = clock[i]
+      if (w <= w1) {
+        const [w0, s0] = clock[i - 1]
+        return w1 > w0 ? s0 + ((s1 - s0) * (w - w0)) / (w1 - w0) : s1
+      }
+    }
+    return clock[clock.length - 1][1]
+  }
+  let times = wall.slice(0, n).map(timeAt)
+  // `keepFrom`: the head of frames to drop (an old view before the new one shows), renumbered after.
+  const k = keepFrom ? Math.max(0, Math.min(n, keepFrom(wall.slice(0, n), times))) : 0
+  if (k > 0) {
+    const name = (i) => path.join(dir, `c-${String(i).padStart(4, '0')}.jpg`)
+    for (let i = 0; i < k; i++) fs.unlinkSync(name(i))
+    for (let i = k; i < n; i++) fs.renameSync(name(i), name(i - k))
+    times = times.slice(k)
+    n -= k
+    console.log(`dropped ${k} frame${k === 1 ? '' : 's'} from before the replay showed`)
+  }
+  fs.writeFileSync(path.join(dir, 'frames.txt'), ['# frame  game seconds (doc time, as the ledger and the timeline)', ...times.map((t, i) => `c-${String(i).padStart(4, '0')}.jpg  ${t.toFixed(3)}`)].join('\n'))
+  fs.writeFileSync(path.join(dir, 'frames.json'), JSON.stringify(times))
+  const fps = n / (ms / 1000)
+  console.log(`recorded ${n} frames in ${ms} ms (${fps.toFixed(1)} fps), from ${start.replace(/^at /, '')} to ${(await nowLine()).replace(/^at /, '')}`)
+  if (fps < 10) console.log('WARN under 10 fps: too few frames to judge motion')
+  if (mp4) {
+    const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', fps.toFixed(2), '-i', path.join(dir, 'c-%04d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', mp4], { windowsHide: true, stdio: 'inherit' })
+    console.log(r.status === 0 ? `mp4 ${mp4}` : `FAIL ffmpeg exit ${r.status}`)
   }
 }
 // ---- the GPU process in a trace ----
@@ -333,21 +316,6 @@ function printGpu(events, top = 15) {
     console.log(`${(e.dur / 1000).toFixed(0).padStart(8)} ms  at +${((e.ts - t0) / 1e6).toFixed(1)} s  ${threads.get(`${e.pid}:${e.tid}`) ?? e.tid}  ${e.name}${args}`)
   }
 }
-// ---- late links (web/src/features/match-replay/scene3d/lateLinks3d.ts) ----
-// Every shader program a draw linked instead of a compile froze the page for its link. The
-// commands that look at a shown match end with one line when any happened, so the check an agent
-// runs anyway flags a change that adds one; `links` lists them, `readycheck` hunts them.
-// Objects made after the warm-up while the match was shown (`linkThenShow`, lateLinks3d.ts
-// `LateObject`) link off the main thread but can still freeze at their first draw (ANGLE builds the
-// draw's D3D executable there). An effect pool among them is a miss (pools are made at load,
-// `prepareEffects`), and counts as a failure like a late link.
-// First draws (firstDraws3d.ts, with Diagnostics on): each draw in a state the session had not drawn
-// before, timed once the match showed; a slow one is ANGLE building a D3D executable for that state.
-const LINKS_EXPR = `(() => { const l = window.__it3dLateLinks; if (!l) return null; const m = window.__it3dState?.matchId ?? null; const f = window.__it3dFirstDraws; return { matchId: m, s: l.summary(), list: l.list.filter((x) => !m || x.matchId === m), objects: (l.objects ?? []).filter((x) => !m || x.matchId === m), firstDraws: f ? { on: f.on, warmed: f.warmed, late: f.late, list: f.list.filter((x) => !m || x.matchId === m) } : null } })()`
-const SLOW_FIRST_DRAW_MS = 100
-function firstDrawLine(d) {
-  return `${String(d.ms).padStart(8)} ms  film ${d.filmS ?? '-'} s  ${d.material}  at ${d.path}  into ${d.target}  ${d.mode}  layout ${d.layout || '(none)'}  (new ${d.newIn})`
-}
 function linkLine(l) {
   const kind = l.otherPrograms ? `variant (${l.keyDiff || 'key differs'})` : 'new material'
   return `${String(l.ms).padStart(8)} ms  ${(l.stage ?? '-').padEnd(9)} ${l.material}  at ${l.path}  into ${l.target}  ${kind}`
@@ -371,60 +339,8 @@ function printLinks(v, all) {
     for (const d of (all ? f.list.slice().sort((a, b) => b.ms - a.ms) : slow).slice(0, 40)) console.log(firstDrawLine(d))
   }
 }
-// GPU generator pools whose pass or draw program did not link (genGpuPool3d.ts checkLink,
-// window.__it3dGenGpu.linkFailures): the pool draws nothing. A bug to fix, never a CPU fallback.
-const GEN_LINK_EXPR = `(() => { const g = window.__it3dGenGpu; if (!g || !g.linkFailures) return null; const m = window.__it3dState?.matchId ?? null; return g.linkFailures.filter((x) => !m || !x.matchId || x.matchId === m) })()`
-/** The GPU GENERATOR LINK FAILED line for these records (null: none). */
-function genLinkLine(list) {
-  if (!list?.length) return null
-  const pools = new Set(list.map((x) => x.pool))
-  const first = list[0]
-  const line = (first.log || '(no info log)').split(/\r?\n/).find((s) => s.trim()) ?? '(no info log)'
-  return `GPU GENERATOR LINK FAILED ${pools.size} pools (${first.pool}: ${first.program}: ${line.trim()})`
-}
-// Every program the renderer holds whose link failed (any material, not only the generator pools):
-// three's shader check is off in shipped builds, so a program that does not compile draws nothing,
-// silently (Batch W: both it3d-game-glass2 programs on Aquarius). Only programs the driver says are
-// finished (isReady) are read, so this never waits on a compile. Bounded: names and one log line.
-const PROGRAM_LINK_EXPR = `(() => { const r = window.__it3dView?.renderer; if (!r || !r.info?.programs) return null; const gl = r.getContext(); const bad = []; for (const p of r.info.programs) { if (p.isReady && !p.isReady()) continue; if (gl.getProgramParameter(p.program, gl.LINK_STATUS)) continue; const log = (gl.getShaderInfoLog(p.fragmentShader) || gl.getShaderInfoLog(p.vertexShader) || gl.getProgramInfoLog(p.program) || '').split(/\\r?\\n/).find((s) => s.trim()) || '(no info log)'; bad.push({ name: p.name || '', key: String(p.cacheKey || '').slice(0, 60), log: log.trim().slice(0, 160) }) } return { total: r.info.programs.length, bad } })()`
-/** The PROGRAM LINK FAILED line (null: every finished program linked). */
-function programLinkLine(v) {
-  if (!v?.bad?.length) return null
-  const first = v.bad[0]
-  return `PROGRAM LINK FAILED ${v.bad.length} of ${v.total} programs draw nothing (${first.name || first.key}: ${first.log})`
-}
-/** One line when programs linked inside draws, or effect pools were made, while the match was shown; nothing otherwise. */
-async function lateNote() {
-  const g = await send('Runtime.evaluate', { expression: GEN_LINK_EXPR, returnByValue: true }, 3000)
-  const genLine = genLinkLine(g.result?.result?.value)
-  if (genLine) console.log(genLine)
-  const pl = await send('Runtime.evaluate', { expression: PROGRAM_LINK_EXPR, returnByValue: true }, 3000)
-  const progLine = programLinkLine(pl.result?.result?.value)
-  if (progLine) console.log(progLine)
-  const m = await send('Runtime.evaluate', { expression: LINKS_EXPR, returnByValue: true }, 3000)
-  const v = m.result?.result?.value
-  if (!v) return
-  const shown = v.list.filter((l) => l.shown)
-  if (shown.length) {
-    const worst = shown.reduce((a, b) => (b.ms > a.ms ? b : a))
-    console.log(`LATE LINKS ${shown.length} programs linked inside draws while the match was shown (${Math.round(shown.reduce((t, l) => t + l.ms, 0))} ms of freeze; worst ${worst.ms} ms ${worst.material}); list: node tools/theater.mjs links`)
-  }
-  const slow = (v.firstDraws?.list ?? []).filter((d) => d.ms >= SLOW_FIRST_DRAW_MS)
-  if (slow.length) {
-    const worst = slow.reduce((a, b) => (b.ms > a.ms ? b : a))
-    console.log(`SLOW FIRST DRAWS ${slow.length} draws in a state the warm-up never drew froze the view (${Math.round(slow.reduce((t, d) => t + d.ms, 0))} ms; worst ${worst.ms} ms ${worst.material} into ${worst.target}); list: node tools/theater.mjs links`)
-  }
-  const pools = (v.objects ?? []).filter((o) => o.pool)
-  if (pools.length) console.log(`LATE POOLS ${pools.length} effect pools made while the match was shown (each can freeze its first draw; first: ${pools[0].path}); list: node tools/theater.mjs links`)
-}
-const SOUND_EXPR = `(() => { const s = window.__it3dSound; if (!s) return null; return { own: { compressor: s.own.compressor, bypassed: s.own.bypassed, reductionDb: s.own.reductionDb, maxReductionDb: s.own.maxReductionDb }, world: { compressor: s.world.compressor, bypassed: s.world.bypassed, reductionDb: s.world.reductionDb, maxReductionDb: s.world.maxReductionDb }, mode: s.settings ? (s.settings.dynamicRange === 1 ? 'compressed' : 'dynamic') : null } })()`
-/** One line on the game's master compressors (own and world buses), or nothing without the hook. */
-async function soundNote() {
-  const s = await send('Runtime.evaluate', { expression: SOUND_EXPR, returnByValue: true }, 3000)
-  const v = s.result?.result?.value
-  if (!v) return
-  console.log(`SOUND compressor own=${v.own.compressor} world=${v.world.compressor} mode=${v.mode ?? '-'} reduction own=${v.own.reductionDb.toFixed(1)} world=${v.world.reductionDb.toFixed(1)} max own=${v.own.maxReductionDb.toFixed(1)} world=${v.world.maxReductionDb.toFixed(1)}`)
-}
+const lateNote = () => lateNoteOf(send)
+const soundNote = () => soundNoteOf(send)
 // clickButton clicks the first button whose text is one of `labels` (case and spaces ignored:
 // the broadcast operator's view buttons read "1ST PERSON" where the transport's read "1st").
 const clickButton = (...labels) =>
@@ -473,49 +389,120 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (r.status !== 0) fail(2, `ffmpeg exit ${r.status}`)
   console.log(`sheet ${out}: frames ${files.length}, first ${first}, step ${step}; each tile is labeled frame, game time${at !== null ? ', time from the event' : ''}`)
   if (at !== null && times) {
-    let best = 0
-    for (let i = 1; i < times.length; i++) if (Math.abs(times[i] - at) < Math.abs(times[best] - at)) best = i
-    console.log(`the event (${at.toFixed(2)} s) is frame ${files[best]} (${times[best].toFixed(2)} s)`)
+    // The frame nearest the event, or plainly outside the frames (exit 2: the recording missed it).
+    const ev = eventFrame(times, files, at)
+    console.log(ev.line)
+    if (!ev.inside) process.exit(2)
   }
 }
 
 // ---- commands ----
-if (!cmd || cmd === 'help' || cmd === '--help') {
-  console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1).filter((l, i, a) => a.slice(0, i + 1).every((x) => x.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
-  process.exit(0)
+// The move registry (tools/theater/registry.mjs): a move with its own `run` is dispatched here;
+// a legacy move falls through to the if-chain and the switch below; an unknown verb names the
+// closest moves and exits 1, before any connection.
+{
+  const verb = !cmd || cmd === '--help' ? 'help' : cmd
+  const entry = registry.findMove(verb)
+  if (!entry) fail(1, `unknown command "${cmd}"; closest: ${registry.closest(cmd).join(', ')} (node tools/theater.mjs help)`)
+  // Asking how a move works never runs it.
+  if (rest.includes('--help')) { console.log(registry.helpMove(entry).join('\n')); process.exit(0) }
+  // What the PC watcher found wrong (watchLib.mjs), said before anything else is started. A tool
+  // run by another (runTool) says nothing: the caller said it, and it reads this one's output.
+  if (!process.env.THEATER_NESTED && !['watch', 'heavy'].includes(entry.name)) for (const t of activeAlerts(watchDir())) console.error(`WATCHER ${t}`)
+  // A match (or other) id may be given by its start: the usage's leading id words and --match are
+  // looked up here once, for every move (idLib.mjs). None or several fail now, not at a timeout.
+  // A move that waits on a busy app (`--wait <s>` in its usage, roster) waits as long for the lookup.
+  const idWait = idLookupWait(entry.args, rest)
+  const wholeId = async (given, key) => {
+    const r = await resolveId(server, given, listsFor(key), idWait)
+    if (r.error) fail(2, r.error)
+    if (r.note) console.error(r.note)
+    return r.id
+  }
+  for (const [i, key] of idWordsOf(entry.args).entries()) if (rest[i] && !rest[i].startsWith('-')) rest[i] = await wholeId(rest[i], key)
+  if (matchOpt) matchOpt = await wholeId(matchOpt, 'matchId')
+  // A move that drives the app checks the app slot first (slotLib.mjs: exit 9 while another lane
+  // holds it, one WARN while nobody does) and writes its mark for `freezes --since mark`.
+  // Listing what a move knows (`compare --list`) reads a file, not the app.
+  if (entry.drives && !listOpt) {
+    const li = rest.indexOf('--lane')
+    const lane = li >= 0 ? rest.splice(li, 2)[1] : process.env.THEATER_LANE ?? null
+    // The slot is the port's, whichever data folder the app being started will use. A test has its own
+    // (THEATER_SLOT_TEST=<folder>): it never reads or marks this PC's.
+    const startsApp = ['install', 'launch'].includes(entry.name)
+    slotGate({ data: dataRoot({ flag: process.env.THEATER_SLOT_TEST || (startsApp ? null : dataOpt), start: here }), entry, lane, args: rest })
+  }
+  // A move that measures refuses to run off the measuring defaults (1080p), before it takes the lock.
+  // `links --brief` is the note other moves end with, never a measurement.
+  if (!briefOpt && (typeof entry.measures === 'function' ? entry.measures(rest) : entry.measures)) await settingsGate({ name: entry.name, port, current: currentSettingsOpt, needsApp: entry.name !== 'drill' })
+  // A move that loads, exports, records or tests holds the PC's heavy-job lock from here until this
+  // process exits (heavyLib.mjs: exit 10 naming the holder, or the numbers over their limits). It is
+  // taken before the move starts, so a refused one has changed nothing.
+  // On a rig target the load is the rig's: this PC's lock is not taken for it.
+  if (rigT && registry.isHeavy(entry, rest)) console.error(`rig ${rigT.name}: the load runs on the rig; this PC's heavy-job lock is not taken`)
+  else if (registry.isHeavy(entry, rest) && !(entry.name === 'compare' && listOpt)) {
+    const li = rest.indexOf('--lane')
+    await heavyGate({ name: entry.name, args: rest, lane: li >= 0 ? rest[li + 1] : null, port, dir: here })
+  }
+  // --with: the move runs as a child of this process (this same command line without --with), so
+  // a legacy body that exits the process still lets the layers be put back here, in a finally.
+  if (withOpt !== null) {
+    if (!entry.with) fail(1, `${entry.name} takes no --with (only the capture moves: ${registry.MOVES.filter((e) => e.with).map((e) => e.name).join(', ')})`)
+    const raw = process.argv.slice(2)
+    const wi = raw.indexOf('--with')
+    const childArgs = [...raw.slice(0, wi), ...raw.slice(wi + 2)]
+    process.exit(await withLayers({ port, page: pageOpt, spec: withOpt, repoRoot: path.resolve(here, '..'), run: () => new Promise((resolve) => {
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...childArgs], { windowsHide: true, stdio: 'inherit' })
+      child.on('close', (code) => resolve(code ?? 1))
+    }) }))
+  }
+  // compare changes the look for its picture (the comparison settings: the player's own at 1080p and
+  // the reference's fov): it runs as a child, and what it changed is put back here, in a finally
+  // (keepLook.mjs: the settings mode, the stored settings, every layer, read back in one line).
+  if (entry.name === 'compare' && !listOpt && !process.env[KEEP_ENV]) {
+    process.exit(await withLookKept({ name: entry.name, port, repoRoot: path.resolve(here, '..'), run: () => new Promise((resolve) => {
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], { windowsHide: true, stdio: 'inherit', env: { ...process.env, [KEEP_ENV]: '1' } })
+      child.on('close', (code) => resolve(code ?? 1))
+    }) }))
+  }
+  if (onThreadLine(entry.name, true)) {
+    const tc = createCdp({ port, page: pageOpt, cmd: 'state', rest: [] })
+    await tc.connect()
+    const line = onThreadLine(entry.name, await tc.evaluate(ON_THREAD_JS))
+    tc.close()
+    if (line) fail(6, line)
+  }
+  // The page hooks the move reads (its `needsHooks`, hooksLib.mjs): ONE evaluate tests them all,
+  // and a missing one exits 6 by name before the move runs, legacy or not.
+  // A form of the move that reads no hook (look ui:, a page crop on any route) skips the check.
+  const hooks = neededHooks(entry, rest)
+  if (hooks.length) {
+    const hc = createCdp({ port, page: pageOpt, cmd: 'state', rest: [] })
+    await hc.connect()
+    const line = missingHookLine(entry.name, await hc.evaluate(hooksCheckJs(hooks)))
+    hc.close()
+    if (line) fail(6, line)
+  }
+  if (entry.run) {
+    // `flags`: the shared flags this file takes off the line before any move runs (look reads them).
+    const flags = { at: atOpt, from, dist: distOpt, out: outOpt, deadOk: deadOkOpt }
+    const ctx = { port, server, page: pageOpt, match: matchOpt, data: dataOpt, flags, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), registry, rig: rigT }
+    process.exit(await entry.run(ctx, rest))
+  }
+  // The rig forms of the legacy app moves: start, stop and install run the rig's control commands (rigMoves.mjs).
+  if (rigT && ['close', 'launch', 'install'].includes(entry.name)) {
+    const forceOpt = rest.includes('--force')
+    const o = { rig: rigT, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), match: matchOpt, quality: qualityWords() }
+    // install <exe>, install --exe <exe> and install <ref> read the same whichever way the rig was
+    // named (--rig or $env:THEATER_RIG): a positional word that names a file is the exe (rigLib.mjs).
+    const target = entry.name === 'install' ? rigInstallTarget(rest) : {}
+    if (target.error) fail(1, target.error)
+    process.exit(entry.name === 'close' ? await rigClose({ ...o, force: forceOpt }) : entry.name === 'launch' ? await rigLaunch(o) : await rigInstall({ ...o, exe: target.exe, ref: target.ref }))
+  }
 }
 if (cmd === 'sheet') {
   sheet(rest[0], rest[1], Number(rest[2] ?? 0), Number(rest[3] ?? 0), atOpt === null ? null : Number(atOpt))
   process.exit(0)
-}
-if (cmd === 'events') {
-  const [matchId, ...kv] = rest
-  if (!matchId) fail(1, 'events <matchId> [kind=detonation type=frag player=<name> fromMs= toMs=]')
-  const q = new URLSearchParams(kv.map((p) => p.split('=')))
-  let body
-  try {
-    body = await (await fetch(`${server}/api/matches/${matchId}/ledger?${q}`, { signal: AbortSignal.timeout(10000) })).json()
-  } catch (e) {
-    fail(5, `no app server at ${server} (${e.message})`)
-  }
-  const evs = body.events ?? []
-  for (const e of evs) {
-    const who = [e.actor?.gamertag, e.target?.gamertag].filter(Boolean).join(' > ')
-    const pos = e.pos ? ` at (${e.pos.x}, ${e.pos.y}, ${e.pos.z ?? '?'})` : ''
-    console.log(`${(e.ms / 1000).toFixed(2).padStart(8)} s  ${e.kind}${e.type ? ` ${e.type}` : ''}  ${who}${pos}  [${e.id}]`)
-  }
-  console.log(`${evs.length} events (seconds are doc time: seek to them directly)`)
-  if (!evs.length && body.types) console.log(`askable kinds/types: ${JSON.stringify(body.types).slice(0, 600)}`)
-  process.exit(0)
-}
-// diagNote: why there may be no reports (the Diagnostics switch, serve_diagnostics.go), "" when on.
-async function diagNote() {
-  try {
-    const res = await fetch(`${server}/api/diagnostics`, { signal: AbortSignal.timeout(5000) })
-    if (res.status === 404) return ' (this build has no Diagnostics switch: it records every load)'
-    const s = await res.json()
-    return s.enabled ? '' : ` (Diagnostics is OFF, source ${s.source}: \`theater.mjs diag on\` or set ${s.env}=1)`
-  } catch { return '' }
 }
 if (cmd === 'diag') {
   // The Diagnostics switch (serve_diagnostics.go): load reports and freeze records only while on.
@@ -533,133 +520,32 @@ if (cmd === 'diag') {
   console.log(`diagnostics ${s.enabled ? 'ON' : 'OFF'} (source ${s.source}; the machine's default is the ${s.env} user variable)`)
   process.exit(0)
 }
-// systemLine: a record's machine (serve system_info.go): the renderer, the active adapter's driver,
-// WebView2 and Windows. Null for a record older than the stamp.
-const systemLine = (s) => {
-  if (!s) return null
-  const ads = s.adapters ?? []
-  const a = ads.find((x) => x.active) ?? ads.find((x) => x.nvidia) ?? ads[0]
-  const driver = a ? `driver ${a.driver}${a.nvidia ? ` (${a.nvidia})` : ''}` : 'driver -'
-  return `  system: ${s.renderer || a?.name || '-'} · ${driver} · WebView2 ${s.webview2 || '-'} · Windows ${s.windowsBuild || '-'}`
-}
-if (cmd === 'freezes') {
-  // The app's own freeze records (serve_freezes.go, freezeWatch3d.ts): with Diagnostics on, every
-  // frame of 250 ms or more while a film shows writes one, with nobody watching. `freezes [n]` lists
-  // the latest; `freezes <id>` details one. Server only.
-  const arg = rest[0]
-  const get = async (p) => {
-    let res
-    try { res = await fetch(`${server}${p}`, { signal: AbortSignal.timeout(10000) }) } catch (e) { fail(5, `no app answers at ${server}: ${e.message}`) }
-    if (res.status === 404) fail(2, p.startsWith('/api/freezes?') ? 'this build records no freezes (older than the freeze recorder)' : `no freeze ${arg}`)
-    if (!res.ok) fail(2, `${p}: HTTP ${res.status}`)
-    return res.json()
-  }
-  const s1 = (x) => (x == null ? '-' : Number(x).toFixed(1))
-  if (arg && !/^\d+$/.test(arg)) {
-    const r = await get(`/api/freezes/${arg}`)
-    const c = r.client ?? {}
-    console.log(`${new Date(r.started).toLocaleString()}  ${r.label}\n  build ${r.build}; match ${r.matchId ?? '-'} (${c.stage ?? '-'}); ${c.frames} long frame(s), worst ${s1(c.worstFrameMs)} ms; film frames ${JSON.stringify(c.filmFrames)}; programs ${JSON.stringify(c.programs)}`)
-    if (systemLine(r.system)) console.log(systemLine(r.system))
-    const sm = r.summary ?? {}
-    console.log(`  during it: app CPU max ${s1(sm.cpuMax)}% (machine ${s1(sm.sysCpuMax)}%); GPU max ${s1(sm.gpuMax)}%; disk read ${s1(sm.readMB)} MB write ${s1(sm.writeMB)} MB; ${sm.requests} requests`)
-    console.log('  seconds around it (t from its start): ' + (r.samples ?? []).map((x) => `${s1(x.t)}s cpu ${Math.round(x.cpu)}% gpu ${x.gpu ?? '-'}% rd ${s1(x.readMB)}`).join(' | '))
-    for (const l of c.lateLinks ?? []) console.log(`  late link +${s1(l.at)} ms: ${s1(l.ms)} ms ${l.material} into ${l.target}  (${l.path})`)
-    for (const o of c.lateObjects ?? []) console.log(`  made late +${s1(o.at)} ms: ${o.pool ? 'POOL ' : ''}${o.path}`)
-    for (const d of c.firstDraws ?? []) console.log(`  first draw +${s1(d.at)} ms: ${firstDrawLine(d)}`)
-    for (const f of c.longFrames ?? []) console.log(`  long animation frame +${s1(f.at)} ms: ${s1(f.ms)} ms (blocking ${s1(f.blockingMs)}, render at ${f.renderAt ?? '-'}, layout at ${f.layoutAt ?? '-'})`)
-    for (const s of c.scripts ?? []) console.log(`    script ${s1(s.ms)} ms ${s.fn || '?'} (${s.file}) via ${s.type} ${s.invoker}${s.layoutMs ? `, forced layout ${s1(s.layoutMs)} ms` : ''}`)
-    for (const t of c.longTasks ?? []) console.log(`  long task +${s1(t.at)} ms: ${s1(t.ms)} ms`)
-    if (c.added?.count) console.log(`  page elements added: ${c.added.count} ${JSON.stringify(c.added.kinds)}`)
-    for (const [k, v] of Object.entries(c.steps ?? {})) console.log(`  step ${k}: ${s1(v.totalMs)} ms x${v.n}`)
-    for (const q of (r.requests ?? []).slice(0, 10)) console.log(`  request +${s1(q.t)} s ${q.path} ${q.status} ${s1(q.bytes / 1048576)} MB ${s1(q.ms)} ms`)
-    console.log(`  full record: ${server}/api/freezes/${r.id}`)
-    process.exit(0)
-  }
-  const lines = await get(`/api/freezes?limit=${arg ?? 20}`)
-  if (!lines.length) { console.log(`no freezes recorded${await diagNote()}`); process.exit(0) }
-  for (const l of lines) console.log(`${l.id}  ${new Date(l.started).toLocaleString()}  ${l.label}  | CPU ${s1(l.summary?.cpuMax)}% GPU ${s1(l.summary?.gpuMax)}% read ${s1(l.summary?.readMB)} MB`)
-  process.exit(0)
-}
-if (cmd === 'loads') {
-  // The app's own load reports (serve_loadreports.go, loadProfile3d.ts): every 3D load writes one,
-  // with nobody watching. `loads [n]` lists the latest; `loads <id>` details one. Server only.
-  const arg = rest[0]
-  const get = async (p) => {
-    let res
-    try { res = await fetch(`${server}${p}`, { signal: AbortSignal.timeout(10000) }) } catch (e) { fail(5, `no app answers at ${server}: ${e.message}`) }
-    if (res.status === 404) fail(2, p === '/api/load-reports' || p.startsWith('/api/load-reports?') ? 'this build has no load reports (too old)' : `no load report ${arg}`)
-    if (!res.ok) fail(2, `${p}: HTTP ${res.status}`)
-    return res.json()
-  }
-  const s1 = (x) => (x == null ? '-' : Number(x).toFixed(1))
-  if (arg && !/^\d+$/.test(arg)) {
-    const r = await get(`/api/load-reports/${arg}`)
-    const c = r.client ?? {}
-    console.log(`${r.started}  ${r.label}\n  build ${r.build}; outcome ${r.outcome}; ${s1(r.totalS)} s (ready at ${s1((c.readyMs ?? 0) / 1000)} s)`)
-    if (systemLine(r.system)) console.log(systemLine(r.system))
-    if (r.error || r.contextLost) console.log(`  FAILED: ${r.error || '(no text)'}${r.contextLost ? '; WebGL context LOST' : ''}`)
-    console.log(`  phases (s): ${Object.entries(c.phases ?? {}).map(([k, v]) => `${k} ${s1(v)}`).join(', ')}`)
-    const sm = r.summary ?? {}
-    console.log(`  app CPU avg ${s1(sm.cpuAvg)}% max ${s1(sm.cpuMax)}% (machine ${s1(sm.sysCpuAvg)}%); disk read ${s1(sm.readMB)} MB, write ${s1(sm.writeMB)} MB; working set peak ${s1(sm.workingSetPeakMB)} MB`)
-    if (sm.gpuMax != null) console.log(`  GPU avg ${s1(sm.gpuAvg)}% max ${s1(sm.gpuMax)}%; GPU memory peak ${s1(sm.gpuMemPeakMB)} MB`)
-    console.log(`  ${sm.requests} requests, ${s1(sm.requestMB)} MB; slowest ${sm.slowestRequest ?? '-'} ${s1(sm.slowestRequestMs)} ms`)
-    console.log(`  main thread long tasks: ${c.longTasks?.count ?? 0}, ${s1(c.longTasks?.totalMs)} ms, max ${s1(c.longTasks?.maxMs)} ms`)
-    console.log(`  late links: loading ${c.late?.loading ?? 0} (${s1(c.late?.loadingMs)} ms), shown ${c.late?.shown ?? 0} (${s1(c.late?.shownMs)} ms); compile waits run out: ${(c.compileTimeouts ?? []).length}`)
-    for (const l of (c.late?.largest ?? []).slice(0, 8)) console.log(`    ${s1(l.ms).padStart(8)} ms ${l.shown ? 'SHOWN ' : 'load  '} ${l.material}  into ${l.target}  ${l.keyDiff ?? ''}`)
-    // The first-person coat (rigPaint3d's `fp-paint`, from the paint's start to the coat being on):
-    // started after ready, the followed player's arms and weapon showed plain while it ran.
-    const fp = c.steps?.['fp-paint']
-    if (fp && c.readyMs != null) {
-      const late = fp.firstAt > c.readyMs
-      console.log(`  first-person paint: ${fp.n} rig(s), first started at ${s1(fp.firstAt / 1000)} s, longest ${s1(fp.maxMs)} ms${late ? `  LATE: started ${s1((fp.firstAt - c.readyMs) / 1000)} s after ready, the rig showed plain meanwhile` : ' (inside the load)'}`)
-    } else if (c.readyMs != null) console.log('  first-person paint: none recorded (no first person, or a build older than fp-paint)')
-    console.log('  steps (total ms, count):')
-    for (const [k, v] of Object.entries(c.steps ?? {}).slice(0, 15)) console.log(`    ${s1(v.totalMs).padStart(9)}  x${String(v.n).padEnd(5)} ${k}`)
-    for (const st of r.setupSteps ?? []) console.log(`  rebuilt before it: ${st.step} ${s1(st.seconds)} s`)
-    // Work redone since the previous report (serve_redone.go): empty on a repeat open of an
-    // unchanged build. Absent in reports older than the list.
-    if (!Array.isArray(r.workRedone)) console.log('  work redone: not recorded (a build older than the list)')
-    else if (!r.workRedone.length) console.log('  work redone: none')
-    else {
-      console.log(`  WORK REDONE: ${r.workRedone.length}`)
-      for (const w of r.workRedone) console.log(`    ${s1(w.t).padStart(7)} s  ${w.what}  ${w.key ?? ''}  (${w.reason})`)
-    }
-    const b = r.system?.build
-    if (b) console.log(`  build id: ${b.version} commit ${b.commit || '-'}${b.commitFrom === 'vcs' ? ' (vcs stamp)' : ''} exe ${b.exe || '-'}; IT3D_: ${(b.env ?? []).join(' ') || 'none'}`)
-    console.log(`  full report: ${server}/api/load-reports/${r.id}`)
-    process.exit(0)
-  }
-  const lines = await get(`/api/load-reports?limit=${arg ?? 10}`)
-  if (!lines.length) { console.log(`no load reports yet${await diagNote()}`); process.exit(0) }
-  for (const l of lines) {
-    const p = l.phases ?? {}
-    const sm = l.summary ?? {}
-    console.log(`${l.id}  ${new Date(l.started).toLocaleString()}  ${l.label}`)
-    console.log(`    ${l.outcome} ${s1(l.totalS)} s | variant-prepare ${s1(p['variant-prepare'])} warmup ${s1(p.warmup)} | late load ${s1(l.lateLoadingMs)} ms shown ${s1(l.lateShownMs)} ms | long tasks ${s1(l.longTaskMs)} ms (max ${s1(l.longTaskMaxMs)}) | CPU ${s1(sm.cpuAvg)}% GPU ${s1(sm.gpuAvg)}% | read ${s1(sm.readMB)} MB | working set peak ${s1(sm.workingSetPeakMB)} MB`)
-    if (l.error || l.contextLost) console.log(`    FAILED: ${l.error || '(no text)'}${l.contextLost ? '; WebGL context LOST' : ''}`)
-    if (l.redone) console.log(`    WORK REDONE: ${l.redone} (loads ${l.id} lists them)`)
-  }
-  process.exit(0)
-}
 if (cmd === 'clip') {
   // open, event, record (with its mp4), sheet: each step this script's own command, stopping at the first failure.
   const [matchId, eventId, out] = rest
-  if (!matchId || !eventId || !out) fail(1, 'clip <matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5]')
+  if (!matchId || !eventId || !out) fail(1, 'clip <matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st|3rd|...>]; --seconds counts FILM seconds from the lead frame (about 2 s before the event)')
   const dir = path.resolve(out)
   const step = (...a) => {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...a, '--port', String(port), '--server', server], { windowsHide: true, encoding: 'utf8' })
     const text = (r.stdout ?? '').trim()
     if (r.status !== 0) fail(r.status ?? 1, `${a[0]}: ${text.split('\n').pop().replace(/^FAIL /, '')}`)
+    // An open says which settings it is on: shown here too, so a picture's transcript has it.
+    for (const l of text.split('\n').filter((l) => l.startsWith('SETTINGS')).slice(-1)) console.log(l)
     return text.split('\n').pop()
   }
-  console.log(step('open', matchId))
+  console.log(step('open', matchId, ...qualityWords('high')))
   const reached = step('event', matchId, eventId)
   console.log(reached)
   // A player's own view, after the finder's step (which keeps the instant): never a hand seek.
   if (followOpt) console.log(step('follow', followOpt))
   if (viewOpt) console.log(step('view', viewOpt))
   const at = /event at ([\d.]+) s/.exec(reached)?.[1]
-  console.log(step('record', dir, secondsOpt, '--speed', speedOpt ?? '0.5', '--mp4', `${dir}.mp4`))
+  // --seconds is film seconds from the lead frame (clipLib.mjs): the recording stops when the film
+  // reaches the span's end, with the wall time (film / speed) as its bound.
+  const plan = clipPlan({ seconds: secondsOpt, speed: speedOpt ?? '0.5', startAt: nowAtOf(reached), eventAt: eventAtOf(reached) })
+  if (plan.error) fail(1, `clip: ${plan.error}`)
+  console.log(plan.line)
+  console.log(step('record', dir, plan.bound.toFixed(1), '--until', plan.endAt.toFixed(3), '--speed', speedOpt ?? '0.5', '--mp4', `${dir}.mp4`))
   const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'sheet', dir, `${dir}-sheet.jpg`, ...(at ? ['--at', at] : [])], { windowsHide: true, encoding: 'utf8' })
   if (r.status !== 0) fail(r.status ?? 1, `sheet: ${(r.stdout ?? '').trim().split('\n').pop()}`)
   console.log((r.stdout ?? '').trim())
@@ -696,9 +582,21 @@ if (cmd === 'compare') {
   } catch (e) {
     fail(1, e.message)
   }
+  // A keyed reference's relative video or image is under the references root (compareLib.mjs
+  // readReferencesRoot: $env:IT3D_REFERENCES_ROOT, else <data>/logs/references-root.json); an
+  // absolute one, and every ad hoc --video, is used as given.
+  if (plan.key) {
+    const rootOf = () => lib.readReferencesRoot({ data: dataRoot({ flag: dataOpt, start: here }), readFile: (f) => fs.readFileSync(f, 'utf8') })
+    try {
+      plan = { ...plan, ref: lib.resolveReferenceMedia(plan.ref, rootOf, plan.key) }
+    } catch (e) {
+      fail(2, e.message)
+    }
+  }
   const { ref, outDir, key } = plan
   if (!ref.ours) fail(2, `${key ? `"${key}"` : 'this reference'} has no "ours" moment yet (add one to docs/references.json, or pass --match/--at)`)
   if (ref.unsure) console.log(`NOTE "${key}"'s ours moment is marked unsure — check it still lands on the right frame`)
+  console.log(lib.momentLine(plan))
   fs.mkdirSync(outDir, { recursive: true })
 
   // Reach the moment the way `clip` and `seek` do: open, then follow/view, then seek. Never a hand wait.
@@ -706,9 +604,16 @@ if (cmd === 'compare') {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...a, '--port', String(port), '--server', server], { windowsHide: true, encoding: 'utf8' })
     const text = (r.stdout ?? '').trim()
     if (r.status !== 0) fail(r.status ?? 1, `${a[0]}: ${text.split('\n').pop().replace(/^FAIL /, '')}`)
+    // An open says which settings it is on: shown here too, so a picture's transcript has it.
+    for (const l of text.split('\n').filter((l) => l.startsWith('SETTINGS')).slice(-1)) console.log(l)
     return text.split('\n').pop()
   }
-  console.log(step('open', ref.ours.match))
+  // Beside game footage: 1080p, the field of view the capture was made at, and the player's own look.
+  if (openMode === 'measured') {
+    console.log(ref.ours.fov != null ? `fov ${ref.ours.fov}, named by the reference` : `fov ${lib.APP_FOV}, the app's default: this reference names none (ours.fov in docs/references.json)`)
+    openSettings(`compare-${ref.ours.fov ?? lib.APP_FOV}`)
+  }
+  console.log(step('open', ref.ours.match, ...qualityWords('high')))
   if (ref.ours.follow) console.log(step('follow', ref.ours.follow))
   if (ref.ours.view) console.log(step('view', ref.ours.view))
   // Paused first: an opened match plays, and the reference frame's ffmpeg grab below takes seconds,
@@ -728,13 +633,16 @@ if (cmd === 'compare') {
 
   // Our own frame: the 3D view's own rect, read from the page (the largest canvas), never a fixed box.
   await connect()
-  await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
+  const pic = await awaitPicture(send)
   const rect = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } })()`)
   if (!rect || !rect.width || !rect.height) fail(2, 'no 3D canvas on the page to shoot (is a match open and the view 3D?)')
   const shotM = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } })
   if (!shotM.result?.data) fail(3, 'no screenshot (page busy?)')
   const oursFrame = path.join(outDir, 'ours-frame.jpg')
-  fs.writeFileSync(oursFrame, Buffer.from(shotM.result.data, 'base64'))
+  clearShots(oursFrame)
+  // Not drawn at the page's frame: our frame is saved marked, and no side-by-side is made of it.
+  const wroteOurs = writePicture(oursFrame, Buffer.from(shotM.result.data, 'base64'), pic)
+  if (wroteOurs.code !== 0) { cdp.close(); process.exit(wroteOurs.code) }
   const shotAt = await evaluate('window.__it3dPlayer?.now()?.seconds ?? null')
   if (typeof shotAt === 'number' && Math.abs(shotAt - Number(ref.ours.t)) > 0.1) fail(3, `our frame was shot at ${shotAt.toFixed(2)} s, not ${Number(ref.ours.t).toFixed(2)} s (did something play the film?)`)
 
@@ -761,18 +669,11 @@ async function waitBuilds(pid) {
         fail(2, `the app (PID ${pid}) exited while its builds ran`)
       }
     }
-    let body = null
-    try {
-      body = await (await fetch(`${server}/api/builds`, { signal: AbortSignal.timeout(3000) })).json()
-    } catch {
-      // The server is still starting: keep polling.
-    }
+    // No answer: the server is still starting, keep polling.
+    const body = await readBuilds(server)
     if (body) {
-      const queued = Array.isArray(body.queued) ? body.queued : []
       const o = body.overall ?? {}
-      const line = body.active
-        ? `building ${body.active.label ?? body.active.kind ?? JSON.stringify(body.active).slice(0, 80)}${queued.length ? `, ${queued.length} queued` : ''} (${o.done ?? '?'}/${o.total ?? '?'})`
-        : queued.length ? `${queued.length} queued` : ''
+      const line = buildsLine(body)
       if (!line) {
         console.log(`builds idle after ${((Date.now() - t0) / 1000).toFixed(0)} s${o.total ? ` (${o.done}/${o.total} done)` : ''}`)
         return
@@ -788,69 +689,202 @@ if (cmd === 'builds') {
   await waitBuilds(null)
   process.exit(0)
 }
-if (cmd === 'install') {
-  // Close the installed copy (its own close, else by PID with its WebView tree), wait until it is gone and its ports
-  // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
-  // watch that it stays up, and open the match.
-  const exe = rest[0] && path.resolve(rest[0])
-  if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>]')
-  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
-  const git = (...a) => spawnSync('git', a, { cwd: here, windowsHide: true, encoding: 'utf8' }).stdout.trim()
-  const dist = distOpt
-    ? path.resolve(distOpt)
-    : path.join(path.dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir')), 'dist', 'hindsight.exe')
-  const quoted = (s) => `'${s.replace(/'/g, "''")}'`
-  // The same build under the other product name in the same folder (installation-08.exe <->
-  // hindsight.exe, renamed 2026-12-05): a running older build is closed too, by its path.
-  const base = path.basename(dist)
-  const legacyBases = /^hindsight/i.test(base) ? [base.replace(/^hindsight/i, 'installation-08')]
-    : /^installation-08/i.test(base) ? [base.replace(/^installation-08/i, 'hindsight')]
-    : []
-  const paths = [dist, ...legacyBases.map((n) => path.join(path.dirname(dist), n))]
-  const pids = sh(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @(${paths.map(quoted).join(', ')}) } | ForEach-Object { $_.ProcessId }`).stdout.split(/\s+/).filter(Boolean).map(Number)
-  const alive = (pid) => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch {
-      return false
-    }
-  }
-  // First the app's own close (WM_CLOSE to its main window, found by its PID): it saves the window
-  // placement and closes WebView2 cleanly, so the page's last localStorage writes reach disk (a PID
-  // stop lost them, 2026-12-04). The PID stop is the fallback.
+// setTreePriority sets the Windows priority class of rootPid (the app's HOST process) and its
+// whole descendant tree (its msedgewebview2.exe children: a browser process, a GPU process,
+// per-renderer processes). One hidden `Get-CimInstance Win32_Process` call lists every process's
+// parent (and name, for the verbose per-PID line) so the tree can be walked (priorityLib.mjs's
+// descendantPids); os.setPriority() by PID does the actual setting (no console program spawned for
+// that part). A PID that already exited by the time this runs (os.setPriority throws ESRCH), or
+// that this session has no permission to touch (another account's process), is named as refused,
+// not fatal. `{ verbose: true }` (the `priority` command) also prints each PID, its name and its
+// class after the change; a plain launch pass just prints the one summary line.
+async function setTreePriority(rootPid, name, { verbose = false } = {}) {
+  const rows = processTableWithNames()
+  const pids = descendantPids(rows, rootPid)
+  const nameByPid = new Map(rows.map((r) => [r.pid, r.name]))
+  const constant = priorityConstant(name)
+  const refused = []
+  let n = 0
   for (const pid of pids) {
-    const posted = sh(`Add-Type -Namespace It3dInstall -Name W -MemberDefinition @'
-public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, System.IntPtr l);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
-[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassNameW(System.IntPtr h, System.Text.StringBuilder s, int n);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessageW(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
-'@
-$hits = [System.Collections.Generic.List[int]]::new()
-[It3dInstall.W]::EnumWindows({ param($h, $l) $p = 0; [void][It3dInstall.W]::GetWindowThreadProcessId($h, [ref]$p); if ($p -eq ${pid}) { $sb = New-Object System.Text.StringBuilder 64; [void][It3dInstall.W]::GetClassNameW($h, $sb, 64); if ($sb.ToString() -eq 'webview') { [void][It3dInstall.W]::PostMessageW($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); $hits.Add(1) } }; $true }, [IntPtr]::Zero) | Out-Null
-$hits.Count`).stdout.trim()
-    let how = 'closed'
-    if (Number(posted) > 0) {
-      const t0 = Date.now()
-      while (alive(pid) && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 250))
-    }
-    if (alive(pid)) {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true })
-      how = Number(posted) > 0 ? 'stopped by PID (it did not close within 10 s)' : 'stopped by PID (no app window to close)'
-    }
-    console.log(`${how}: ${dist} (PID ${pid})`)
-  }
-  if (!pids.length) console.log(`${dist} was not running`)
-  const answers = async (url) => {
     try {
-      await fetch(url, { signal: AbortSignal.timeout(1000) })
-      return true
+      os.setPriority(pid, constant)
+      n++
+      if (verbose) console.log(`  PID ${pid}  ${nameByPid.get(pid) ?? '(unknown)'}  -> ${priorityClassName(name)}`)
     } catch {
-      return false
+      // Exited between the listing and here, or no permission (not our process) - named below, not fatal.
+      refused.push(pid)
     }
   }
-  const cdpUrl = `http://127.0.0.1:${port}/json`
+  console.log(priorityReportLine(name, pids, rootPid) + (refused.length ? ` (refused: PID ${refused.join(', ')})` : ''))
+  return { pids, refused }
+}
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+// The live Win32_Process table with names, for findHostPid (walking up from the CDP port's owner,
+// a WebView2 process, to the app's own host: hindsight.exe / installation-08.exe, see
+// priorityLib.mjs's isHostProcessName). One hidden pwsh call, no console window.
+function processTableWithNames() {
+  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+  const out = sh(`Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId),$($_.Name)" }`).stdout
+  return parsePidPpidNameRows(out)
+}
+// hostPidOnPort finds the app's host PID from the process listening on the CDP port (never the
+// WebView2 process that happens to own the port itself): Jordan, 2026-12-18, `close` closed only a
+// WebView2 subtree and the host then started a brand new WebView2 tree.
+function hostPidOnPort(p) {
+  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+  const pidOut = sh(`(Get-NetTCPConnection -LocalPort ${p} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess)`).stdout.trim()
+  const cdpPid = Number(pidOut)
+  if (!cdpPid) fail(5, `no process is listening on CDP port ${p} (is the app running with IT3D_DEVTOOLS_PORT=${p} or --devtools-port ${p}?)`)
+  const rows = processTableWithNames()
+  const hostPid = findHostPid(rows, cdpPid)
+  if (!hostPid) fail(2, `could not find the app's host process (hindsight*.exe / installation-08*.exe) walking up from the CDP port's owner, PID ${cdpPid}; pass --pid <host> to name it directly`)
+  return hostPid
+}
+// readAppState reads window.__it3dState over CDP without going through the long-lived `connect()`
+// (used by `close`'s busy check, before anything else on the page is touched). undefined: CDP did
+// not answer at all (no page, no socket, no reply in time) - isBusy() treats that as busy too.
+async function readAppState(p) {
+  let pages
+  try {
+    pages = await (await fetch(`http://127.0.0.1:${p}/json`, { signal: AbortSignal.timeout(2000) })).json()
+  } catch { return undefined }
+  const page = pages.find((x) => x.type === 'page' && /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(x.url))
+  if (!page) return undefined
+  return new Promise((resolve) => {
+    let sock
+    const t = setTimeout(() => { try { sock?.close() } catch {} resolve(undefined) }, 3000)
+    try { sock = new WebSocket(wsUrlAt(page.webSocketDebuggerUrl, p)) } catch { clearTimeout(t); resolve(undefined); return }
+    sock.addEventListener('open', () => sock.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'window.__it3dState ?? null', returnByValue: true } })))
+    sock.addEventListener('message', (e) => {
+      clearTimeout(t)
+      try { resolve(JSON.parse(e.data).result?.result?.value ?? null) } catch { resolve(undefined) }
+      try { sock.close() } catch {}
+    })
+    sock.addEventListener('error', () => { clearTimeout(t); resolve(undefined) })
+  })
+}
+// busyLine: the clear refusal line for isBusy(state), naming what it saw.
+const busyLine = (state) => state === undefined
+  ? 'the app did not answer over CDP while checking whether it is busy (a load may be in progress)'
+  : `the app looks busy (route ${state?.route ?? '-'}${state?.match ? `, match stage ${state.match.stage}` : ''})`
+// closeTree closes rootPid's (the app's HOST process) whole descendant tree (collected by a
+// parent-PID walk BEFORE anything is killed, so the WebView2 browser/GPU/renderer children are in
+// the set even if the host exits first). First asks the host to close gracefully: `taskkill /PID
+// <host>` without /F posts WM_CLOSE to its main window, which saves window placement and flushes
+// the page's last localStorage writes (the same graceful step `install` already relied on). Waits
+// up to 30 s for the whole tree to exit, printing what remains every few seconds; whatever is still
+// alive after that (the host if WM_CLOSE failed or timed out, AND any child the host's own exit did
+// not take with it, such as a WebView2 GPU process left running) is forced one at a time, children
+// before parents, never by name.
+// Jordan, 2026-12-18: a hand-run Stop-Process on the main PID alone left the GPU process running,
+// 490 CPU-seconds of shader compiles, and froze the PC; this is the one path every command uses.
+async function closeTree(rootPid) {
+  const rows = processTableWithNames()
+  const pids = [...descendantPids(rows, rootPid)]
+  spawnSync('taskkill', ['/PID', String(rootPid)], { windowsHide: true })
+  const t0 = Date.now()
+  let lastPrint = 0
+  while (Date.now() - t0 < 30000) {
+    const left = pids.filter(alive)
+    if (!left.length) break
+    if (Date.now() - lastPrint >= 5000) {
+      console.log(`waiting for ${left.length} of ${pids.length} process(es) to exit: PID ${left.join(', ')}`)
+      lastPrint = Date.now()
+    }
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  // Children before parents: pids is root-first (BFS from descendantPids), so force in reverse.
+  // Another copy of the app may show its window through this one's browser: that browser stays.
+  const may = mayForce(pids, processTableWithNames())
+  const kept = pids.filter((p) => !may.includes(p) && alive(p))
+  if (kept.length) console.log(`left running, another copy of the app may use it: PID ${kept.join(', ')}`)
+  const stillLeft = may.filter(alive).reverse()
+  for (const pid of stillLeft) {
+    if (!alive(pid)) continue
+    console.log(`forcing PID ${pid}`)
+    spawnSync('taskkill', ['/F', '/PID', String(pid)], { windowsHide: true })
+    const t1 = Date.now()
+    while (alive(pid) && Date.now() - t1 < 10000) await new Promise((r) => setTimeout(r, 250))
+  }
+  const survivors = may.filter(alive)
+  return { pids: new Set(pids), survivors }
+}
+if (cmd === 'close') {
+  // Standalone: close the app's whole tree, found from the HOST process (never the WebView2
+  // process that owns the dev port's CDP listener itself - see hostPidOnPort). This is what an
+  // agent closes a check's app with (never Stop-Process on the main PID alone: see closeTree).
+  // --force skips the busy check (refuses by default while the page is mid-load or a build runs); --pid <n> names
+  // the host directly instead of discovering it from the CDP port.
+  const forceOpt = argv.includes('--force') ? (argv.splice(argv.indexOf('--force'), 1), true) : false
+  const pidArg = flag('pid', null)
+  const rootPid = pidArg ? Number(pidArg) : hostPidOnPort(port)
+  if (!forceOpt) {
+    const state = await readAppState(port)
+    if (isBusy(state)) fail(3, `${busyLine(state)}; pass --force to close anyway`)
+    // The match says ready before its High layer is built: closing now would throw that work away.
+    const building = buildsLine(await readBuilds(server))
+    if (building) fail(3, `the app is still ${building}, and closing it throws that away; wait with \`builds\`, or pass --force to close anyway`)
+  }
+  const { pids, survivors } = await closeTree(rootPid)
+  // Read from the process table: a process that ended but will not go is `gone` to every other test.
+  const swept = await sweepLeftovers()
+  if (survivors.length) fail(3, `after close, ${survivors.length} of ${pids.size} process(es) still running: PID ${survivors.join(', ')}`)
+  if (swept.stuck.length || swept.left.length) fail(3, `after close, PID ${[...swept.stuck, ...swept.left].map((p) => p.pid).join(', ')} will not go away (above)`)
+  console.log(`CLOSED pid ${rootPid} and ${pids.size - 1} children`)
+  process.exit(0)
+}
+if (cmd === 'priority') {
+  // Standalone: lower (or raise) an app already running, found from the HOST process the same way
+  // `close` does (hostPidOnPort), never by process name alone. Chromium can raise a renderer's
+  // priority again later (e.g. when the window gains focus): re-run this if that happens.
+  const name = (() => {
+    try {
+      return validatePriority(rest[0])
+    } catch (e) {
+      fail(1, `priority <idle|below|normal|above>  (${e.message})`)
+    }
+  })()
+  const rootPid = hostPidOnPort(port)
+  await setTreePriority(rootPid, name, { verbose: true })
+  process.exit(0)
+}
+// ---- starting the app (install and launch) ----
+/** Runs a script in one hidden pwsh. */
+const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+const quoted = (s) => `'${s.replace(/'/g, "''")}'`
+const cdpUrl = `http://127.0.0.1:${port}/json`
+/** The main checkout's dist\hindsight.exe, from any worktree. */
+function distExe() {
+  const git = (...a) => spawnSync('git', a, { cwd: here, windowsHide: true, encoding: 'utf8' }).stdout.trim()
+  return path.join(path.dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir')), 'dist', 'hindsight.exe')
+}
+/** Whether anything answers at <url>. */
+const answers = async (url) => {
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(1000) })
+    return true
+  } catch {
+    return false
+  }
+}
+/** The data folder <exe> will be started on, printed; fails before anything is closed or started when it is the user's own and nobody named it. */
+function dataFor(exe) {
+  const d = launchData({ exe, flag: dataOpt })
+  if (d.error) fail(1, d.error)
+  console.log(d.line)
+  return d.dir
+}
+/** Sweeps an ended app's leftovers and waits until the just closed <pids> are gone and the app's ports are free; fails otherwise. */
+async function clearToLaunch(pids) {
+  const swept = await sweepLeftovers()
+  if (swept.stuck.length || swept.left.length) fail(3, `no launch beside a process that will not go away: PID ${[...swept.stuck, ...swept.left].map((p) => p.pid).join(', ')} (above)`)
   for (const t0 = Date.now(); ; ) {
     const left = pids.filter(alive)
     const cdpBusy = await answers(cdpUrl)
@@ -861,38 +895,223 @@ $hits.Count`).stdout.trim()
     }
     await new Promise((r) => setTimeout(r, 500))
   }
+}
+/**
+ * Starts <exe> with the dev port, sets its tree's priority, watches that it stays up, waits for its
+ * rebuilds and opens --match when one was given. Ends the process: 0, or the reason. <before> is said
+ * in front of the PID line. <data> is dataFor's folder.
+ */
+async function launchApp(exe, data, before = '') {
+  const args = `-ArgumentList ${appWords(matchOpt, priorityOpt, data).map(argWord).map(quoted).join(', ')} `
+  const launched = sh(`$env:IT3D_DEVTOOLS_PORT = '${port}'; (Start-Process -FilePath ${quoted(exe)} ${args}-WorkingDirectory ${quoted(path.dirname(exe))} -PassThru).Id`)
+  const pid = Number(launched.stdout.trim())
+  if (!pid) fail(2, `launch failed: ${launched.stderr.trim()}`)
+  console.log(`${before}launched PID ${pid}`)
+  for (const t0 = Date.now(); !(await answers(cdpUrl)); ) {
+    if (!alive(pid)) fail(2, `the app (PID ${pid}) exited ${((Date.now() - t0) / 1000).toFixed(0)} s after launch, before opening port ${port} (a build from before 2026-12-18 refuses --priority and exits at once)`)
+    if (Date.now() - t0 > 60000) fail(4, `no port ${port} 60 s after launch (PID ${pid} still running)`)
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  console.log(`port ${port} up`)
+  // Chromium sets its own priority on the processes it spawns after this point (a GPU process,
+  // extra renderers), which can leave some of the tree at Normal/Above even though the host and its
+  // first child were set BelowNormal at launch (Jordan, 2026-12-18, first live run: the GPU process
+  // came up AboveNormal). So the walk runs once CDP answers, and once more ~10 s later to catch
+  // whatever Chromium started in between. --priority normal keeps the old behavior for frame-rate
+  // measurement work.
+  await setTreePriority(pid, priorityOpt)
+  await new Promise((r) => setTimeout(r, 10000))
+  await setTreePriority(pid, priorityOpt)
+  // The app rebuilds what the new build's schemas changed (weapons, sounds, maps) right after launch:
+  // wait for that here, so no caller writes its own wait on /api/builds (Jordan, 2026-12-08, after a
+  // hand-written loop read the wrong field and sat on an idle app).
+  await waitBuilds(pid)
+  // Set again once the builds are done and before any match open (a build restores the app's class,
+  // and more WebView2 processes may have started), and read back from the app itself.
+  await setTreePriority(pid, priorityOpt)
+  if (os.getPriority(pid) !== priorityConstant(priorityOpt)) console.log(`WARNING: PID ${pid} is not at ${priorityClassName(priorityOpt)}: run theater.mjs priority ${priorityOpt}`)
+  if (!matchOpt) process.exit(0)
+  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchOpt, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+  process.exit(r.status ?? 1)
+}
+if (cmd === 'install') {
+  // Close the installed copy (its own close, else by PID with its WebView tree), wait until it is gone and its ports
+  // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
+  // watch that it stays up, and open the match.
+  const dist = distOpt ? path.resolve(distOpt) : distExe()
+  // Before anything is stopped, moved or copied: a source that is the installed exe or its `~` backup
+  // would be moved aside and lost (installGuardLib.mjs).
+  const refusal = installRefusal(rest[0], dist, process.cwd())
+  if (refusal) fail(2, `install refused: ${refusal}`)
+  const exe = path.resolve(rest[0])
+  if (!fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>] [--data <folder>]')
+  // Before anything is closed: a build with nowhere to go leaves the open app alone.
+  const home = makeHome(dist)
+  if (home.error) fail(1, home.error)
+  if (home.line) console.log(home.line)
+  const data = dataFor(dist)
+  // The same build under the other product name in the same folder (installation-08.exe <->
+  // hindsight.exe, renamed 2026-12-05): a running older build is closed too, by its path.
+  const base = path.basename(dist)
+  const legacyBases = /^hindsight/i.test(base) ? [base.replace(/^hindsight/i, 'installation-08')]
+    : /^installation-08/i.test(base) ? [base.replace(/^installation-08/i, 'hindsight')]
+    : []
+  const paths = [dist, ...legacyBases.map((n) => path.join(path.dirname(dist), n))]
+  const pids = sh(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @(${paths.map(quoted).join(', ')}) } | ForEach-Object { $_.ProcessId }`).stdout.split(/\s+/).filter(Boolean).map(Number)
+  // Each matching root's whole descendant tree (its own close, else taskkill /F by PID): see
+  // closeTree. A survivor (e.g. a WebView2 GPU process the root's own exit did not take with it) is
+  // named, never silently left running.
+  for (const pid of pids) {
+    const { pids: treePids, survivors } = await closeTree(pid)
+    if (survivors.length) fail(3, `${dist} (PID ${pid}): ${survivors.length} of ${treePids.size} process(es) still running after close: PID ${survivors.join(', ')}`)
+    console.log(`closed: ${dist} (PID ${pid} and ${treePids.size - 1} children)`)
+  }
+  if (!pids.length) console.log(`${dist} was not running`)
+  await clearToLaunch(pids)
   if (fs.existsSync(dist)) {
     if (fs.existsSync(`${dist}~`)) fs.unlinkSync(`${dist}~`)
     fs.renameSync(dist, `${dist}~`)
   }
   fs.copyFileSync(exe, dist)
   if (fs.statSync(dist).size !== fs.statSync(exe).size) fail(2, `copy of ${exe} to ${dist} is incomplete`)
-  const args = matchOpt ? `-ArgumentList '--match', ${quoted(matchOpt)} ` : ''
-  const launched = sh(`$env:IT3D_DEVTOOLS_PORT = '${port}'; (Start-Process -FilePath ${quoted(dist)} ${args}-WorkingDirectory ${quoted(path.dirname(dist))} -PassThru).Id`)
-  const pid = Number(launched.stdout.trim())
-  if (!pid) fail(2, `launch failed: ${launched.stderr.trim()}`)
-  console.log(`installed ${dist} (old one at ${dist}~), launched PID ${pid}`)
-  for (const t0 = Date.now(); !(await answers(cdpUrl)); ) {
-    if (!alive(pid)) fail(2, `the app (PID ${pid}) exited ${((Date.now() - t0) / 1000).toFixed(0)} s after launch, before opening port ${port}`)
-    if (Date.now() - t0 > 60000) fail(4, `no port ${port} 60 s after launch (PID ${pid} still running)`)
-    await new Promise((r) => setTimeout(r, 500))
-  }
-  console.log(`port ${port} up`)
-  // The app rebuilds what the new build's schemas changed (weapons, sounds, maps) right after launch:
-  // wait for that here, so no caller writes its own wait on /api/builds (Jordan, 2026-12-08, after a
-  // hand-written loop read the wrong field and sat on an idle app).
-  await waitBuilds(pid)
-  if (!matchOpt) process.exit(0)
-  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchOpt, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
-  process.exit(r.status ?? 1)
+  await launchApp(dist, data, `installed ${dist} (old one at ${dist}~), `)
+}
+if (cmd === 'launch') {
+  // Starts an exe where it lies: nothing is closed, copied or replaced.
+  const a = launchArgs(rest)
+  if (a.error) fail(1, a.error)
+  const exe = a.exe ? path.resolve(a.exe) : distExe()
+  if (!fs.existsSync(exe)) fail(1, `no exe at ${exe}`)
+  const data = dataFor(exe)
+  const read = readProcesses()
+  if (read.error) fail(2, `${read.error}: not launching without knowing what runs`)
+  const apps = appsOf(read)
+  for (const app of apps) console.log(`running: ${appPhrase(app)}`)
+  const open = openAppsLine(apps, a.ignore)
+  if (open) fail(3, open)
+  await clearToLaunch([])
+  await launchApp(exe, data, `${exe}: `)
 }
 if (cmd === 'open') {
-  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, ...qualityWords(), '--port', String(port), '--server', server], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 
+// runAutoexport renders a camera script to <data>\matches\<id>\exports\<out>.mp4 (+ .camera.json)
+// through the page's own URL export (useAutoExport.ts), with no hand-written CDP; `autoexport` calls it. `script` is a saved script's name, a `.json` path or a script object;
+// the last two are uploaded first (PUT /api/matches/<id>/camera-scripts/<its name>). The page reads
+// the request once, when the match screen mounts, so the page leaves for the match list and comes
+// back with the query: the match loads again. Polls every 3 s, prints each change, stops (fail) on
+// a failure, a page that left the match, or no change for --stall s (default 300); a rendering with
+// no new frame for --render-stall s closes the app too (exportStall.mjs). Returns the
+// output's name, the seconds it took, the pill's last text and the path the pill says it saved.
+async function runAutoexport(matchId, script, kv) {
+  let name = script
+  let doc = null
+  if (typeof script === 'object') {
+    doc = script
+    name = doc.name
+  } else if (script.endsWith('.json')) {
+    doc = JSON.parse(fs.readFileSync(script, 'utf8'))
+    name = doc.name ?? path.basename(script, '.json')
+  }
+  if (doc) {
+    const r = await fetch(`${server}/api/matches/${matchId}/camera-scripts/${name}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) })
+    const body = await r.text()
+    if (!r.ok) fail(2, `script upload refused (${r.status}): ${body}`)
+    console.log(`uploaded script ${name}: ${body}`)
+  }
+  const params = new URLSearchParams({ autoexport: name })
+  const ask = qualityAsk({ quality: qualityOpt, prefer: preferOpt ?? 'high' })
+  if (ask.error) fail(1, ask.error)
+  if (ask.want !== 'saved') params.set('quality', ask.want)
+  for (const p of kv) {
+    const i = p.indexOf('=')
+    if (i < 1) fail(1, `option '${p}' is not k=v`)
+    params.set(p.slice(0, i), p.slice(i + 1))
+  }
+  const out = params.get('out') ?? name
+  const stallS = Number(stallOpt) || 300
+  const t0 = Date.now()
+  const secs = () => ((Date.now() - t0) / 1000).toFixed(0)
+  await evaluate(`location.hash = '#/matches'`)
+  for (let i = 0; i < 20 && (await evaluate('window.__it3dState?.route ?? null')) === 'match'; i++) await new Promise((r) => setTimeout(r, 250))
+  await evaluate(`location.hash = ${JSON.stringify(`#/matches/${matchId}?${params}`)}`)
+  console.log(`0 s  asked: #/matches/${matchId}?${params}`)
+  let last = ''
+  let lastChange = Date.now()
+  // The pill (useAutoExport.ts) lives for the whole run once the viewer has mounted: a pill seen
+  // and then gone means the page's React tree died, and no later poll will ever see it again.
+  let pillSeen = false
+  let status = null
+  // Found now: a lookup during a driver hang may not come back.
+  const hostPid = rigT ? null : hostPidOnPort(port)
+  const checkStall = async (now) => {
+    const stop = exportStall({ status, stillMs: Date.now() - lastChange, stallS, renderStallS: Number(renderStallOpt) || RENDER_STALL_S })
+    if (!stop) return
+    if (!stop.close) fail(3, `STALLED ${now} for ${stop.afterS} s`)
+    console.log(`no new frame for ${stop.afterS} s at ${now}: closing the app (exportStall.mjs)`)
+    if (rigT) {
+      const code = await rigClose({ rig: rigT, force: true })
+      fail(3, `${code === 0 ? 'the app is closed' : 'the app is NOT closed'}: the export stopped at ${now}`)
+    }
+    const { pids, survivors } = await closeTree(hostPid)
+    fail(3, survivors.length ? `the app is NOT closed, PID ${survivors.join(', ')} still running: the export stopped at ${now}` : `the app is closed (pid ${hostPid} and ${pids.size - 1} children): the export stopped at ${now}`)
+  }
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 3000))
+    const m = await send('Runtime.evaluate', { expression: `(() => { const s = window.__it3dState ?? null; const pill = document.querySelector('[data-autoexport-state]'); return { route: s?.route, matchId: s?.matchId, stage: s?.match?.stage, phase: s?.match?.phase ?? s?.match?.build, fraction: s?.match?.fraction ?? s?.match?.progress, quality: s?.quality ?? '', status: pill?.dataset.autoexportState ?? null, text: pill?.textContent ?? null, title: document.title } })()`, returnByValue: true }, 8000)
+    if (m.timeout) {
+      console.log(`${secs()} s  page busy (no answer in 8 s)`)
+      await checkStall('busy')
+      continue
+    }
+    const v = m.result?.result?.value ?? {}
+    if (v.route !== 'match' || v.matchId !== matchId) fail(2, `the page left the match (route ${v.route}, match ${v.matchId}) after ${secs()} s`)
+    if (v.stage === 'quality-choice') {
+      await evaluate(`(() => { const b = document.querySelector('[data-testid="build-quality-${v.quality}"]') ?? document.querySelector('.bc-quality-option.on') ?? document.querySelector('[data-testid^="build-quality-"]'); b?.click() })()`)
+    }
+    if (v.stage === 'error') fail(2, `the match failed to load after ${secs()} s`)
+    status = v.status ?? null
+    if (v.status) pillSeen = true
+    else if (pillSeen) fail(2, `the autoexport pill vanished (the page's React tree likely crashed) after ${secs()} s, stage ${v.stage ?? 'none'}`)
+    const now = v.status ? v.text : `${v.stage ?? 'no stage'}${v.phase ? ` ${v.phase} ${Math.round((v.fraction ?? 0) * 100)}%` : ''}`
+    if (now !== last) {
+      console.log(`${secs()} s  ${now}`)
+      last = now
+      lastChange = Date.now()
+    }
+    if (v.status === 'failed') fail(2, `${v.text} after ${secs()} s`)
+    if (v.status === 'done') {
+      // Drop the query from the address (no hashchange, the match stays as it is): a later reload
+      // of the page would otherwise render the clip again.
+      await evaluate(`history.replaceState(null, '', location.pathname + location.search + ${JSON.stringify(matchHash(matchId, ask.want))})`)
+      // The pill reads "<who>: saved <path>" (useAutoExport.ts).
+      const savedPath = /saved (.+)$/.exec(v.text ?? '')?.[1]?.trim() || null
+      return { out, secs: secs(), text: v.text, savedPath }
+    }
+    await checkStall(`at "${now}"`)
+  }
+}
+// sizeNote: with --data <app data folder>, the saved mp4's size (or NOT FOUND); nothing without it.
+function sizeNote(matchId, out) {
+  const file = dataOpt ? path.join(dataOpt, 'matches', matchId, 'exports', `${out}.mp4`) : null
+  return file ? (fs.existsSync(file) ? ` ${file} ${(fs.statSync(file).size / 1e6).toFixed(1)} MB` : ` NOT FOUND: ${file}`) : ''
+}
+
 await connect()
+// The memory verbs read the page's heap; with --draw the draw thread's, where a match and its map are.
+if (['heap', 'retained', 'retainers'].includes(cmd) && rest.includes('--draw')) {
+  rest.splice(rest.indexOf('--draw'), 1)
+  cdp.focusOn((await cdp.drawThreadSession()) ?? fail(2, 'this page has no draw thread'))
+}
 switch (cmd) {
+  case 'autoexport': {
+    const [matchId, scriptArg, ...kv] = rest
+    if (!matchId || !scriptArg) fail(1, 'autoexport <matchId> <script name | script.json> [blur=8] [shutter=180] [ss=1|2] [clean=1] [sound=1] [format=1080p] [out=<name>] [stills=<ms>,<ms>]')
+    const res = await runAutoexport(matchId, scriptArg, kv)
+    done(`DONE ${res.out} in ${res.secs} s: ${res.text}${sizeNote(matchId, res.out)}; camera track <data>\\matches\\${matchId}\\exports\\${res.out}.camera.json`)
+  }
   case 'event': {
     // The finder's own step: the 3D view, then the ledger event framed (the 2 s lead seek, the
     // orbit camera riding the event's object, whatever the viewer's Event follow checkbox says).
@@ -914,7 +1133,8 @@ switch (cmd) {
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => setTimeout(r, 150))
       said = await evaluate(`window.__it3dPlayer.frameLedgerEvent(${JSON.stringify(e)})`)
-      if (said.startsWith('reached')) done(`${said}; event at ${(e.ms / 1000).toFixed(2)} s; now at ${(await nowLine()).replace(/^at /, '')}. Play or record from here (record without --from).`)
+      // The event's own time (a shot's step ms plus its offset): clip reads it from this line.
+      if (said.startsWith('reached')) done(`${said}; event at ${(eventOwnMs(e) / 1000).toFixed(3)} s; now at ${(await nowLine()).replace(/^at /, '')}. Play or record from here (record without --from).`)
       if (said.startsWith('the view is 2D')) continue
       break
     }
@@ -925,26 +1145,32 @@ switch (cmd) {
     // self time and the most total (inclusive) time (the sampling profiler, read-only).
     // <out.cpuprofile> keeps the raw profile. Up to 180 s, so a whole match open fits (a long one
     // samples every 1 ms instead of 0.2 ms).
+    // --draw samples the draw thread (`drawWorker`) instead; the frame rate stays the page's.
     const secs = Math.min(180, Math.max(1, Number(rest[0] ?? 5)))
-    await send('Profiler.enable')
-    await send('Profiler.setSamplingInterval', { interval: secs > 30 ? 1000 : 200 })
-    await evaluate(`(() => { const w = window; w.__it3dFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
-    await send('Profiler.start')
+    const on = process.argv.includes('--draw') ? await cdp.drawThreadSession() : undefined
+    if (on === null) fail(2, 'the page has no draw thread')
+    await send('Profiler.enable', {}, 10000, on)
+    await send('Profiler.setSamplingInterval', { interval: secs > 30 ? 1000 : 200 }, 10000, on)
+    await evaluate(`(() => { const w = window; w.__it3dProfileFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dProfileFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
+    await send('Profiler.start', {}, 10000, on)
     await new Promise((r) => setTimeout(r, secs * 1000))
     // A page frozen in a long task answers the stop only when the task ends (a match open's
     // variant prepare held it for minutes), so the stop waits up to 5 minutes.
-    const m = await send('Profiler.stop', {}, 300000)
+    const m = await send('Profiler.stop', {}, 300000, on)
     const prof = m.result?.profile
     if (!prof) fail(3, 'no profile came back')
-    if (rest[1]) fs.writeFileSync(rest[1], JSON.stringify(prof))
-    const dts = ((await evaluate('window.__it3dFrames')) ?? []).slice().sort((a, b) => a - b)
+    // The first delta is the profiler's own start, not the first function's time (0.9 s on the draw thread).
+    prof.timeDeltas[0] = 0
+    if (rest[1] && !rest[1].startsWith('--')) fs.writeFileSync(rest[1], JSON.stringify(prof))
+    const dts = ((await evaluate('window.__it3dProfileFrames')) ?? []).slice().sort((a, b) => a - b)
     const q = (p) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(p * dts.length))].toFixed(1) : '-')
     const selfTable = selfRows(prof)
     let total = 0
     for (const [, ms] of selfTable) total += ms
     const selfOf = (key) => selfTable.find(([k]) => k === key)?.[1] ?? 0
     const idle = selfOf('(idle)') + selfOf('(program)')
-    console.log(`${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the main thread`)
+    // With --draw the 3D view's own rate is another number: 110 here was 40 pictures a second there (2026-12-24).
+    console.log(`${on ? "PAGE ONLY, not the 3D view: " : ""}${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the ${on ? 'draw' : 'main'} thread`)
     for (const [k, ms] of selfTable.slice(0, 30)) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
     // The total (inclusive) table: who OWNS the time, not just where samples landed. --under
     // narrows it to samples whose stack contains a function whose key includes the substring
@@ -1003,7 +1229,7 @@ switch (cmd) {
     const events = []
     listeners.set('Tracing.dataCollected', (p) => events.push(...p.value))
     const complete = new Promise((r) => listeners.set('Tracing.tracingComplete', r))
-    await evaluate(`(() => { const w = window; w.__it3dFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
+    await evaluate(`(() => { const w = window; w.__it3dProfileFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dProfileFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
     // The page's added elements with their time and paint effects (a transient element whose first
     // paint stalls the GPU process is gone by the trace's end), against a user-timing mark that
     // ties page time to trace time.
@@ -1047,7 +1273,7 @@ switch (cmd) {
       count.set(e.name, (count.get(e.name) ?? 0) + 1)
       if (k.startsWith('script')) end = Math.max(end, e.ts + (e.dur ?? 0))
     }
-    const dts = ((await evaluate('window.__it3dFrames')) ?? []).slice().sort((a, b) => a - b)
+    const dts = ((await evaluate('window.__it3dProfileFrames')) ?? []).slice().sort((a, b) => a - b)
     const q = (p) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(p * dts.length))].toFixed(1) : '-')
     const span = (t1 - t0) / 1000
     const busy = [...by.values()].reduce((a, b) => a + b, 0)
@@ -1080,22 +1306,39 @@ switch (cmd) {
     // A heap walk stops the page for seconds (its GC and object query): marked on the page, so the
     // freeze it causes is recorded as this walk (`freezeWatch3d`), not a GPU stall.
     await send('Runtime.evaluate', { expression: '((window.__it3dInspected ??= []).push(performance.now()), true)' })
+    if (rest[0] === 'threads') {
+      // Every thread the browser still has, one that outlived its page marked (it keeps that page's memory).
+      const { listThreads, outlived, threadRow } = await import('./theater/threadList.mjs')
+      const all = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json()
+      const began = await evaluate('performance.timeOrigin')
+      const list = await listThreads({ ids: all.filter((t) => t.type === 'worker').map((t) => t.id), send, listeners })
+      const left = list.filter((t) => outlived(t, began)).length
+      done([`${list.length} thread(s), ${left} left from an earlier page, ${list.filter((t) => t.reached && !t.said).length} without an answer; this page is ${Math.round((Date.now() - began) / 1000)} s old`, ...list.map((t) => `  ${threadRow(t, began, Date.now())}`)].join('\n'))
+    }
     if (rest[0] === 'free') {
       // Lets go of what earlier heap runs pinned: inspector object groups and the heap profiler
       // (a queryObjects result stayed alive while the profiler stayed enabled, pinning the heap).
-      for (const g of ['it3d-heap', 'console', '', 'default']) await send('Runtime.releaseObjectGroup', { objectGroup: g })
-      await send('Runtime.discardConsoleEntries')
-      await send('HeapProfiler.enable')
-      await send('HeapProfiler.collectGarbage', {}, 120000)
-      await send('HeapProfiler.disable')
-      done('released the inspector object groups and the heap profiler, collected')
+      // The page and, when the match has one, its draw thread: each has its own heap.
+      const threads = [undefined, (await cdp.drawThreadSession()) ?? undefined].filter((s, i) => i === 0 || s)
+      const mb = []
+      for (const on of threads) {
+        for (const g of ['it3d-heap', 'console', '', 'default']) await send('Runtime.releaseObjectGroup', { objectGroup: g }, 10000, on)
+        await send('Runtime.discardConsoleEntries', {}, 10000, on)
+        await send('HeapProfiler.enable', {}, 10000, on)
+        await send('HeapProfiler.collectGarbage', {}, 120000, on)
+        await send('HeapProfiler.disable', {}, 10000, on)
+        const u = (await send('Runtime.getHeapUsage', {}, 10000, on)).result ?? {}
+        mb.push(`${on ? 'draw thread' : 'page'} ${Math.round((u.usedSize ?? 0) / 1048576)} MB of objects, ${Math.round((u.backingStorageSize ?? 0) / 1048576)} MB of buffers`)
+      }
+      done(`released the inspector object groups and the heap profiler, collected; ${mb.join('; ')}`)
     }
-    if (rest[0] === 'snapshot') {
+    if (rest[0] === 'snapshot' || rest[0] === 'holders') {
+      // `holders` reads the snapshot it took: the buffers of 64 KB and up by the path that keeps them.
       // A full heap snapshot to <out.heapsnapshot> after a GC (the page stalls while it is taken):
       // the one view of closure scopes, which `heap who` cannot walk. Off-heap bytes (ArrayBuffer
       // backing stores) are sizes only, so the file is about the JS heap's size, not the process's.
       const out = rest[1]
-      if (!out) fail(1, 'heap snapshot <out.heapsnapshot>')
+      if (!out) fail(1, `heap ${rest[0]} <out.heapsnapshot>`)
       const fd = fs.openSync(out, 'w')
       let bytes = 0
       listeners.set('HeapProfiler.addHeapSnapshotChunk', (p) => { fs.writeSync(fd, p.chunk); bytes += p.chunk.length })
@@ -1106,7 +1349,13 @@ switch (cmd) {
       listeners.delete('HeapProfiler.addHeapSnapshotChunk')
       await send('HeapProfiler.disable')
       if (r.error) fail(3, `takeHeapSnapshot: ${r.error.message}`)
-      done(`wrote ${(bytes / 1048576).toFixed(0)} MB to ${out}`)
+      console.log(`wrote ${(bytes / 1048576).toFixed(0)} MB to ${out}`)
+      if (rest[0] === 'snapshot') done()
+      const { holders, readSnapshot } = await import('./theater/heapSnapshot.mjs')
+      const rows = holders(readSnapshot(out))
+      console.log(`  ${rows.reduce((n, r) => n + r.count, 0)} buffers, ${(rows.reduce((n, r) => n + r.bytes, 0) / 1048576).toFixed(0)} MB, by what keeps them:`)
+      for (const r of rows.slice(0, Number(rest[2] ?? 25))) console.log(`  ${String(r.count).padStart(6)}  ${(r.bytes / 1048576).toFixed(0).padStart(6)} MB  ${r.path}`)
+      done()
     }
     if (rest[0] === 'who') {
       // Which live objects hold a value: `heap who "<js test of x>"` walks every object on the heap
@@ -1456,6 +1705,7 @@ switch (cmd) {
     const secs = Math.min(30, Math.max(1, Number(rest[0] ?? 2)))
     const seen = new Map()
     const note = (k) => seen.set(k, (seen.get(k) ?? 0) + 1)
+    const logged = []
     listeners.set('Runtime.exceptionThrown', (p) => note(`exception: ${(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text ?? '').split('\n').slice(0, 6).join('\n    ')}`))
     listeners.set('Runtime.consoleAPICalled', (p) => {
       const text = p.args.map((a) => a.value ?? a.description ?? '').join(' ')
@@ -1463,23 +1713,39 @@ switch (cmd) {
       // maps drawn" or "lamp grid coarsened to ..."), which are logged at info.
       const own = (p.type === 'info' || p.type === 'log') && /^(3D replay|replay 3D):/.test(text)
       if (p.type !== 'error' && p.type !== 'warning' && !own) return
-      note(`${p.type}: ${text.slice(0, 400)}`)
+      // --stack: who logged an error (the page keeps each message's stack), so two callers count apart.
+      const stack = process.argv.includes('--stack') && p.type === 'error' ? (p.stackTrace?.callFrames ?? []).slice(0, 12).map((c) => `\n    at ${c.functionName || '(anonymous)'} ${c.url.split('/').pop()}:${c.lineNumber + 1}:${c.columnNumber + 1}`).join('') : ''
+      note(`${p.type}: ${text.slice(0, 400)}${stack}`)
+      // --objects: what each error's logged geometry is (the page's console keeps the object itself), read and never changed.
+      if (process.argv.includes('--objects') && p.type === 'error') for (const a of p.args) if (a.objectId && logged.length < 200) logged.push(a.objectId)
     })
     await send('Runtime.enable')
     await new Promise((r) => setTimeout(r, secs * 1000))
     if (!seen.size) done(`no exceptions or console errors in ${secs} s`)
     for (const [k, n] of [...seen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`${String(n).padStart(5)}x ${k}`)
+    const kinds = new Map()
+    for (const objectId of logged) {
+      const v = await send('Runtime.callFunctionOn', { objectId, returnByValue: true, functionDeclaration: `function () {
+        const at = this.attributes
+        if (!at) return Object.prototype.toString.call(this)
+        const p = at.position, bad = []
+        let n = 0
+        if (p) for (let i = 0; i < p.count; i++) if (![p.getX(i), p.getY(i), p.getZ(i)].every(Number.isFinite)) { n++; if (bad.length < 3) bad.push(i) }
+        return { type: this.type, name: this.name, id: this.id, attributes: Object.entries(at).map(([k, a]) => k + ':' + (a.array?.constructor?.name ?? a.data?.array?.constructor?.name) + 'x' + a.itemSize + ' count ' + a.count + ' length ' + (a.array ?? a.data?.array)?.length).join(', '), index: this.index?.count ?? null, notFinite: n, first: bad, userData: Object.keys(this.userData ?? {}), parameters: this.parameters }
+      }` })
+      const k = JSON.stringify(v.result?.result?.value ?? v.result?.exceptionDetails?.text ?? v.error ?? null)
+      kinds.set(k, (kinds.get(k) ?? 0) + 1)
+    }
+    for (const [k, n] of [...kinds.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  object ${n}x ${k}`)
     done()
   }
-  case 'state': {
-    const s = await evaluate('window.__it3dState ?? null')
-    console.log(s ? JSON.stringify(s, null, 1) : 'no state (this build does not publish window.__it3dState)')
-    await lateNote()
-    await soundNote()
-    done()
+  case 'eval': {
+    // --draw: on the match's draw thread (`drawWorker`) instead of the page.
+    if (!process.argv.includes('--draw')) done(await evaluate(rest.join(' ')))
+    const on = await cdp.drawThreadSession()
+    if (!on) fail(2, 'the shown match has no draw thread')
+    done(await evaluate(rest.filter((w) => w !== '--draw').join(' '), 30000, on))
   }
-  case 'eval':
-    done(await evaluate(rest.join(' ')))
   case 'retainers': {
     // Who holds objects of a class: one heap snapshot (after a forced GC), then for each node
     // named <name> (up to --max 4) its shortest path from the GC roots over strong edges.
@@ -1598,6 +1864,9 @@ switch (cmd) {
       const text = (p.args ?? []).map((a) => a.value ?? a.description ?? '').join(' ')
       if (text.includes('surface inspected')) lines.push(text.replace(/^.*surface inspected\s*/, ''))
     })
+    // The probe is opt-in (useSurfaceProbe: localStorage 'it3d-surface-probe' = '1'): opt it in
+    // first. Alt+click on a player is the player's, so aim at the map.
+    await evaluate(`(() => { try { localStorage.setItem('it3d-surface-probe', '1') } catch {} })()`)
     const box = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()`)
     for (let i = 0; i < rest.length; i += 2) {
       const x = box[0] + box[2] * Number(rest[i])
@@ -1651,26 +1920,30 @@ switch (cmd) {
     if (added.result?.identifier) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: added.result.identifier })
     done(`reloaded with: ${source}`)
   }
-  case 'follow': {
-    const who = rest.join(' ')
-    const r = await evaluate(`(() => { const sel = document.querySelector('select[aria-label=Viewpoint]'); if (!sel) return 'no viewpoint menu'; const want = ${JSON.stringify(who.toLowerCase())}; const o = [...sel.options].find((o) => o.value === want || o.textContent.trim().toLowerCase() === want || (want === 'free' && o.value === '')); if (!o) return 'no player ' + want + '; have: ' + [...sel.options].map((o) => o.textContent.trim()).join(', '); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, o.value); sel.dispatchEvent(new Event('change', { bubbles: true })); return 'following ' + o.textContent.trim() })()`)
-    if (r === 'no viewpoint menu') {
-      // No menu: the page's own follow, the player found in
-      // the ledger by gamertag or xuid.
-      if (!(await evaluate('typeof window.__it3dPlayer?.follow === "function"'))) fail(2, 'no viewpoint menu and no follow hook')
-      const want = who.toLowerCase()
-      if (want === 'free') { await evaluate('window.__it3dPlayer.follow(null)'); done('free camera') }
-      const matchId = await evaluate('window.__it3dState?.matchId ?? null')
-      const lr = matchId ? await fetch(`${server}/api/matches/${matchId}/ledger`) : null
-      const actors = new Map()
-      for (const e of lr?.ok ? (await lr.json()).events ?? [] : []) if (e.actor?.xuid) actors.set(e.actor.xuid, e.actor.gamertag ?? e.actor.xuid)
-      const hit = [...actors].find(([x, g]) => x === who || String(g).toLowerCase() === want)
-      if (!hit) fail(2, `no player ${want}; have: ${[...actors.values()].join(', ')}`)
-      await evaluate(`window.__it3dPlayer.follow(${JSON.stringify(hit[0])})`)
-      done(`following ${hit[1]}`)
+  case 'key': {
+    // One key press on the page, as the keyboard sends it (keydown, then keyup); with --out the page
+    // is shot between the two, so a hold-to-show key (Tab's scoreboard) is in the picture.
+    const name = rest[0]
+    if (!name) fail(1, 'key <key> [--hold <seconds>] [--out <file.jpg>]')
+    const holdS = holdOpt === null ? 0 : Number(holdOpt)
+    if (!(holdS >= 0 && holdS <= 30)) fail(1, `key --hold <seconds>: 0 to 30, not "${holdOpt}"`)
+    const k = keyEventOf(name)
+    // Sent as it is, not through evaluate: that would wake a resting view, which is the key's own to do.
+    await send('Runtime.evaluate', { expression: KEY_WATCH_JS })
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k })
+    let shotCode = 0
+    try {
+      if (holdS) await new Promise((r) => setTimeout(r, holdS * 1000))
+      if (outOpt) shotCode = await heldShot(outOpt)
+    } finally {
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
     }
-    if (r.startsWith('no ')) fail(2, r)
-    done(r)
+    // A picture the draw thread had not drawn the page's frame for: marked, its lines already said.
+    if (shotCode) { cdp.close(); process.exit(shotCode) }
+    const read = await send('Runtime.evaluate', { expression: KEY_READ_JS, returnByValue: true }, 3000)
+    const lost = keyProblem(read.result?.result?.value, k.code)
+    if (lost) fail(7, `key ${name}: ${lost}`)
+    done(`key ${name}: the page got it${holdS ? ` held ${holdS} s` : ''}${outOpt ? `, shot ${outOpt}` : ''}`)
   }
   case 'goto': {
     // `--look` takes 3 numbers right after it: pull them out before the positional x y z are read.
@@ -1680,21 +1953,26 @@ switch (cmd) {
       look = rest.slice(li + 1, li + 4).map(Number)
       rest.splice(li, 4)
     }
+    // `--subject <subject>`: the pose judged by look's own verdict for that subject (exit 7 when it fails).
+    const si = rest.indexOf('--subject')
+    const subject = si >= 0 ? rest.splice(si).slice(1) : null
     const pos = rest.slice(0, 3).map(Number)
-    if (pos.length !== 3 || pos.some(Number.isNaN)) fail(1, 'goto <x> <y> <z> [--look <x> <y> <z>] [--dist <units>] (Halo coordinates)')
+    if (pos.length !== 3 || pos.some(Number.isNaN)) fail(1, 'goto <x> <y> <z> [--look <x> <y> <z>] [--dist <units>] [--subject <subject>] (Halo coordinates)')
     if (look && (look.length !== 3 || look.some(Number.isNaN))) fail(1, 'goto <x> <y> <z> --look <x> <y> <z> needs 3 numbers after --look')
+    if (subject) {
+      if (!subject.length) fail(1, 'goto --subject takes a look subject (player:<name>, shot/<n>, point:x,y,z, ...)')
+      if (!look) fail(1, 'goto --subject judges a camera placed by hand: give its aim with --look <x> <y> <z>')
+      const { runLookMove } = await import('./theater/moves/lookMove.mjs')
+      process.exit(await runLookMove({ port, server, page: pageOpt, flags: { at: atOpt, out: outOpt, deadOk: deadOkOpt, pose: { position: pos, target: look } } }, subject))
+    }
+    if (outOpt) fail(1, 'goto --out needs --subject <subject>: a picture is taken of a subject the pose is proven to show (or: shot <out.jpg>, marked UNPROVEN)')
     await needPlayer()
     const opts = { ...(look ? { look } : {}), ...(distOpt !== null ? { dist: Number(distOpt) } : {}) }
     const r = await evaluate(`window.__it3dPlayer.goto(${JSON.stringify(pos)}, ${JSON.stringify(opts)})`)
     if (r?.error) fail(2, r.error)
     const fmt = (v) => v.map((n) => Number(n).toFixed(2)).join(', ')
+    console.log('no subject checked: a shot of this view is marked UNPROVEN (goto ... --subject <subject>, or look, proves one)')
     done(`camera at [${fmt(r.position)}] looking at [${fmt(r.target)}] (Halo coordinates)`)
-  }
-  case 'view': {
-    const name = { '1st': '1st', '3rd': '3rd', free: 'Free', orbit: 'Orbit', '3d': '3D', '2d': '2D' }[rest[0]?.toLowerCase()]
-    if (!name) fail(1, 'view <1st|3rd|free|orbit|3d|2d>')
-    if (!(await clickButton(name, `${name} person`))) fail(2, `no "${name}" button on the page (is a match open?)`)
-    done(`view ${name}`)
   }
   case 'warmpass': {
     // The open match's dry run: on Direct3D (ANGLE), the first draw of anything in a fresh app
@@ -1723,14 +2001,13 @@ switch (cmd) {
     // runs there and leaves the view there (INFERRED: third person adds only the followed body,
     // drawn with the same programs as the others').
     if (!(await clickButton('1st', '1st person'))) console.log('  WARNING: no 1st-person button: the first-person rig is not warmed')
-    const drawn ='new Promise((r) => { window.__it3dWake?.(); requestAnimationFrame(() => requestAnimationFrame(() => r(true))) })'
-    // While the broadcast output window holds the picture, the draw runs on ITS frames
+    // While the picture window holds the picture, the draw runs on ITS frames
     // (frameClock), not this window's: a step waits for two of them, or a seek could move on
     // before the picture drew the moment.
     const out = await outputPage()
-    if (out) console.log('  output window open: steps wait for its frames')
+    if (out) console.log('  picture window open: steps wait for its frames')
     const frames = async () => {
-      if (!out) return send('Runtime.evaluate', { expression: drawn, awaitPromise: true }, 90000)
+      if (!out) return send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, 90000)
       await send('Runtime.evaluate', { expression: 'window.__it3dWake?.()' }, 3000)
       return out.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))', 90000)
     }
@@ -1742,14 +2019,13 @@ switch (cmd) {
       const who = e.actor?.gamertag
       const xuid = e.actor?.xuid ?? null
       if ((who || xuid) && (xuid ?? who) !== followed) {
-        // The page's own follow first, the
-        // transport's menu otherwise.
-        const f = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => { const p = window.__it3dPlayer; const xuid = ${JSON.stringify(xuid)}; if (p?.follow && xuid) { p.follow(xuid); return true } const sel = document.querySelector('select[aria-label=Viewpoint]'); if (!sel) return false; const want = ${JSON.stringify((who ?? '').toLowerCase())}; const o = [...sel.options].find((o) => o.value === want || o.value === xuid || o.textContent.trim().toLowerCase() === want); if (!o) return false; if (sel.value !== o.value) { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, o.value); sel.dispatchEvent(new Event('change', { bubbles: true })) } return true })()` }, 5000)
+        // The page's own follow, by the ledger event's xuid (never a page control).
+        const f = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => { const p = window.__it3dPlayer; const xuid = ${JSON.stringify(xuid)}; if (p?.follow && xuid) { p.follow(xuid); return true } return false })()` }, 5000)
         if (f.result?.result?.value === true) followed = xuid ?? who
         else unfollowed++
       }
       for (const off of offsets) {
-        const at = Math.max(0, e.ms / 1000 + off)
+        const at = Math.max(0, eventOwnMs(e) / 1000 + off)
         const t = Date.now()
         await send('Runtime.evaluate', { expression: `window.__it3dPlayer.seek(${at})` }, 90000)
         const m = await frames()
@@ -1761,7 +2037,7 @@ switch (cmd) {
         }
       }
     }
-    if (unfollowed) console.log(`  WARNING: ${unfollowed} moments could not follow their player (no follow hook, no Viewpoint menu): their first-person draws are not warmed`)
+    if (unfollowed) console.log(`  WARNING: ${unfollowed} moments could not follow their player (no __it3dPlayer.follow, or no xuid on the event): their first-person draws are not warmed`)
     // Hover looks paint only under the pointer: a :hover rule with a filter or a shadow is a new
     // paint on the first hover, as cold as any other (the broadcast operator's kill marks). One
     // element per such rule is hovered by DevTools' forced state and drawn twice.
@@ -1839,7 +2115,13 @@ switch (cmd) {
   case 'seek': {
     await needPlayer()
     await evaluate(`window.__it3dPlayer.seek(${Number(rest[0])})`)
-    done(await nowLine())
+    // A scene on its own thread: the frame it drew read back with the page's (awaitPicture), and a
+    // paused seek it never drew exits 7 naming both. No draw thread: the line as it always was.
+    const pic = await awaitPicture(send)
+    const line = await nowLine()
+    if (!pic.thread) done(line)
+    if (!pic.proven && /\bpaused\b/.test(line)) fail(7, `seek ${rest[0]}: ${line}; ${pic.why}`)
+    done(`${line}; ${pic.line} (draw thread)`)
   }
   case 'play':
   case 'pause': {
@@ -1854,69 +2136,51 @@ switch (cmd) {
     await evaluate(`window.__it3dPlayer.speed(${Number(rest[0])})`)
     done(await nowLine())
   }
-  case 'shot': {
-    // `shot <file> [<w>x<h>]`: with a size, the page is laid out at that CSS viewport for this
-    // picture only (a device-metrics override on this session, cleared before it ends), so a
-    // narrow-window check never resizes Jordan's window.
-    const size = /^(\d+)x(\d+)$/.exec(rest[1] ?? '')
-    if (size) {
-      await send('Emulation.setDeviceMetricsOverride', { width: Number(size[1]), height: Number(size[2]), deviceScaleFactor: 0, mobile: false })
-      // The 3D view re-lays out its buffers and HUD only after the size settles
-      // (settledResize3d RESIZE_SETTLE_MS, 150 ms): wait past it, or the HUD is the old layout's.
-      await new Promise((r) => setTimeout(r, 750))
-    }
-    try {
-      // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken.
-      await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
-      const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 80 })
-      if (!m.result?.data) fail(3, 'no screenshot (page busy?)')
-      fs.writeFileSync(rest[0], Buffer.from(m.result.data, 'base64'))
-    } finally {
-      if (size) await send('Emulation.clearDeviceMetricsOverride', {})
-    }
-    done(`shot ${rest[0]}${size ? ` at ${size[1]}x${size[2]}` : ''}`)
-  }
   case 'record': {
     const [dir, secs = '4'] = rest
-    if (!dir) fail(1, 'record <dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]')
+    if (!dir) fail(1, 'record <dir> <seconds> [--from <docSeconds>] [--until <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]')
+    if (untilOpt !== null && !Number.isFinite(Number(untilOpt))) fail(1, '--until takes a doc time in seconds')
     await needPlayer()
+    await evaluate('window.__it3dPlayer.play(false)')
+    if (from !== null) await evaluate(`window.__it3dPlayer.seek(${Number(from)})`)
+    await recordFrames(dir, secs, async () => { await evaluate('window.__it3dPlayer.play(true)') }, { untilFilm: untilOpt === null ? null : Number(untilOpt) })
+    done()
+  }
+  case 'intro': {
+    // The map intro flythrough (useMapIntro), replayed from its first camera and recorded to its
+    // end; each frame is timed in intro seconds (the intro freezes the film, so game time is flat).
+    const [dir] = rest
+    if (!dir) fail(1, 'intro <dir> [--mp4 <out.mp4>]')
+    await needPlayer()
+    if (!(await evaluate('typeof window.__it3dIntro?.replay === "function"'))) fail(6, 'this build has no window.__it3dIntro.replay (older than the map intro replay); package a current build')
     fs.mkdirSync(dir, { recursive: true })
     for (const f of fs.readdirSync(dir)) if (/^c-\d+\.jpg$/.test(f)) fs.unlinkSync(path.join(dir, f))
-    await evaluate('window.__it3dPlayer.play(false)')
-    // The match view keeps its speed until the match is closed: a recording's speed is put back
-    // when it ends, or Jordan, sharing the app, goes on watching at the recording's speed.
-    const priorSpeed = await evaluate('window.__it3dPlayer.now()?.speed ?? 1')
-    if (speedOpt) await evaluate(`window.__it3dPlayer.speed(${Number(speedOpt)})`)
-    if (from !== null) await evaluate(`window.__it3dPlayer.seek(${Number(from)})`)
-    const start = await nowLine()
     let n = 0
-    const t0 = Date.now()
-    // Each frame's capture instant (epoch ms), and the player's clock sampled against the page's
-    // own wall clock every ~100 ms: a frame's game time is interpolated between the samples.
     const wall = []
     const clock = []
     const sample = async () => {
-      const v = await evaluate('(() => { const n = window.__it3dPlayer.now(); return [Date.now(), n.seconds] })()')
-      if (Array.isArray(v)) clock.push(v)
+      const v = await evaluate('[Date.now(), window.__it3dIntro?.time() ?? null]')
+      if (Array.isArray(v) && v[1] !== null) clock.push([v[0], v[1] / 1000])
+      return Array.isArray(v) ? v[1] : null
     }
     listeners.set('Page.screencastFrame', (p) => {
       fs.writeFileSync(path.join(dir, `c-${String(n).padStart(4, '0')}.jpg`), Buffer.from(p.data, 'base64'))
       wall.push(p.metadata?.timestamp ? p.metadata.timestamp * 1000 : Date.now())
       n++
-      ws.send(JSON.stringify({ id: ++nextId, method: 'Page.screencastFrameAck', params: { sessionId: p.sessionId } }))
+      cdp.post('Page.screencastFrameAck', { sessionId: p.sessionId })
     })
     await send('Page.startScreencast', { format: 'jpeg', quality: 80, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 })
-    await sample()
-    await evaluate('window.__it3dPlayer.play(true)')
-    const until = Date.now() + Number(secs) * 1000
-    while (Date.now() < until) {
-      await sample()
+    const t0 = Date.now()
+    if (!(await evaluate('window.__it3dIntro.replay()'))) {
+      await send('Page.stopScreencast')
+      fail(2, 'this map has no intro cameras (GET /api/matches/<id>/intro-cameras is empty)')
+    }
+    // Poll its clock until it ends (the page's 40 s ceiling bounds it; 60 s is the tool's own stop).
+    while (Date.now() - t0 < 60000) {
+      if ((await sample()) === null && clock.length) break
       await new Promise((r) => setTimeout(r, 100))
     }
-    await evaluate('window.__it3dPlayer.play(false)')
-    await sample()
     await send('Page.stopScreencast')
-    if (speedOpt) await evaluate(`window.__it3dPlayer.speed(${Number(priorSpeed) || 1})`)
     const ms = Date.now() - t0
     const timeAt = (w) => {
       if (!clock.length) return NaN
@@ -1931,41 +2195,139 @@ switch (cmd) {
       return clock[clock.length - 1][1]
     }
     const times = wall.slice(0, n).map(timeAt)
-    fs.writeFileSync(path.join(dir, 'frames.txt'), ['# frame  game seconds (doc time, as the ledger and the timeline)', ...times.map((t, i) => `c-${String(i).padStart(4, '0')}.jpg  ${t.toFixed(3)}`)].join('\n'))
+    fs.writeFileSync(path.join(dir, 'frames.txt'), ['# frame  intro seconds', ...times.map((t, i) => `c-${String(i).padStart(4, '0')}.jpg  ${t.toFixed(3)}`)].join('\n'))
     fs.writeFileSync(path.join(dir, 'frames.json'), JSON.stringify(times))
     const fps = n / (ms / 1000)
-    console.log(`recorded ${n} frames in ${ms} ms (${fps.toFixed(1)} fps), from ${start.replace(/^at /, '')} to ${(await nowLine()).replace(/^at /, '')}`)
+    console.log(`recorded the intro: ${n} frames in ${ms} ms (${fps.toFixed(1)} fps), intro clock ${clock.length ? clock[clock.length - 1][1].toFixed(2) : '?'} s at the last sample`)
     if (fps < 10) console.log('WARN under 10 fps: too few frames to judge motion')
+    sheet(dir, `${dir.replace(/[\\/]+$/, '')}-sheet.jpg`)
     if (mp4) {
       const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', fps.toFixed(2), '-i', path.join(dir, 'c-%04d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', mp4], { windowsHide: true, stdio: 'inherit' })
       console.log(r.status === 0 ? `mp4 ${mp4}` : `FAIL ffmpeg exit ${r.status}`)
     }
     done()
   }
+  case 'defaults': {
+    // Every measurement on the app's own defaults (docs/FRAME-RATE.md; Jordan, 2026-12-19, after
+    // rounds measured at native resolution and then with his Halo files' UI Bloom off). The page
+    // side is `replayPreferences` (window.__it3dPrefs, the session flag, the backup it restores).
+    const sub = rest[0] && !rest[0].startsWith('--') ? rest[0] : 'check'
+    const ri = rest.indexOf('--resolution')
+    const resolution = ri >= 0 ? rest[ri + 1] : '1080p'
+    if (!['native', '1440p', '1080p'].includes(resolution)) fail(1, 'defaults [on|off] [--resolution <native|1440p|1080p>] [--fov <deg>]')
+    // The measurement field of view: 104, the most common player setting (Jordan, 2026-12-19); the
+    // app's own default is 108 (the owner's setting, `fovLogic.GAME_FOV_DEFAULT`).
+    const fi = rest.indexOf('--fov')
+    const fov = fi >= 0 ? Number(rest[fi + 1]) : 104
+    if (!Number.isInteger(fov) || fov < 65 || fov > 120) fail(1, '--fov takes a whole number of degrees')
+    if (!(await evaluate("typeof window.__it3dPrefs?.stored === 'function'"))) fail(6, 'this build predates the defaults check (window.__it3dPrefs.stored); package a current build')
+    const reloadAndReopen = async (matchId) => {
+      openSettings('keep')
+      const quality = await evaluate('window.__it3dState?.quality ?? null')
+      await send('Page.enable')
+      const loaded = new Promise((r) => listeners.set('Page.loadEventFired', r))
+      await send('Page.reload', { ignoreCache: false })
+      await Promise.race([loaded, new Promise((r) => setTimeout(r, 30000))])
+      if (!matchId) return 0
+      // Bounded: open-match has its own exits, and this cap stops a reopen that never answers.
+      const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchId, '--quality', quality ?? 'saved', '--port', String(port)], { windowsHide: true, stdio: 'inherit', timeout: 300000 })
+      if (r.error?.code === 'ETIMEDOUT') { console.log('FAIL the reopen did not finish within 300 s; the settings are written, the match is not reopened'); return 4 }
+      return r.status ?? 1
+    }
+    if (sub === 'layers') {
+      // Every layer of the page's registry (`window.__it3dLayers`, layerRegistry.ts) back to its
+      // default through its own store, live: NO reload (unlike `on`/`off`), and the resolution, fov
+      // and Halo-files flag are left as they are. Read back: exit 7 naming any layer not on its default.
+      if (!(await evaluate('typeof window.__it3dLayers === "object"'))) fail(6, 'this page has no window.__it3dLayers (no 3D view open, or a build older than the layer registry)')
+      const changed = await evaluate('window.__it3dLayers.defaults()')
+      const off = (await evaluate('window.__it3dLayers.list()')).filter((l) => l.on !== l.default)
+      for (const c of changed) console.log(`  ${c.name}  ${c.from ? 'on' : 'off'} -> ${c.to ? 'on' : 'off'}`)
+      if (off.length) fail(7, `defaults layers: ${off.map((l) => `${l.name} is ${l.on ? 'on' : 'off'}, default ${l.default ? 'on' : 'off'}`).join('; ')}`)
+      done(`DEFAULTS layers: ${changed.length} changed, every layer reads its default (live, no reload; resolution, fov and the Halo files untouched)`)
+    }
+    if (sub === 'check') {
+      const s = await evaluate(SETTINGS_JS)
+      if (settingsProblems(s, { resolution, fov }).length) {
+        console.log(settingsLine(s, { resolution, fov }))
+        fail(7, `run: node tools/theater.mjs defaults on --resolution ${resolution}${fov === 104 ? '' : ` --fov ${fov}`}`)
+      }
+      done(settingsLine(s, { resolution, fov }))
+    }
+    if (sub === 'on') {
+      const matchId = await evaluate('window.__it3dState?.matchId ?? null')
+      const { backup: saved, fresh } = await evaluate(applyJs({ resolution, fov }))
+      const file = backupFile()
+      if (fresh) fs.writeFileSync(file, saved)
+      console.log(`DEFAULTS on: ${Object.keys(JSON.parse(saved)).length} stored settings backed up (page and ${file}), resolution ${resolution}, fov ${fov}, Halo files skipped; reloading`)
+      const status = await reloadAndReopen(matchId)
+      const s = await evaluate(SETTINGS_JS)
+      const line = settingsLine(s, { resolution, fov })
+      if (!s || settingsProblems(s, { resolution, fov }).length) fail(7, `defaults did not hold after the reload: ${line}`)
+      console.log(line)
+      cdp.close()
+      process.exit(status)
+    }
+    if (sub === 'off') {
+      // Write the backup back, read every stored setting back against it, and return: no reload
+      // (a reload into an open match is what hung), so the page picks them up at its next load
+      // (`--reload` asks for one, bounded). The backup (page and file) is removed only after a
+      // read-back matched it; a mismatch keeps both and exits 7 naming each setting.
+      const at = await evaluate(`({ pageBackup: localStorage.getItem('${BACKUP}'), stored: window.__it3dPrefs.stored(), only: window.__it3dPrefs.appDefaultsOnly })`)
+      const file = backupFile()
+      const src = restoreSource(at, () => { try { return fs.readFileSync(file, 'utf8') } catch { return null } })
+      if (!src) {
+        await evaluate("sessionStorage.removeItem('it3d.appDefaults')")
+        done("DEFAULTS off: the player's own settings are already in place; nothing was changed")
+      }
+      const { raw } = src
+      const pageBackup = src.from === 'page' ? raw : null
+      let backup
+      try { backup = JSON.parse(raw) } catch (e) { fail(2, `DEFAULTS off: the backup does not parse (${e.message}); nothing was changed`) }
+      const stored = await evaluate(restoreJs(backup))
+      const diff = restoreDiff(backup, stored)
+      const line = restoreLine(diff, Object.keys(backup).length)
+      if (diff.length) fail(7, `DEFAULTS off: ${line} (the backup is kept${pageBackup === null ? ', from the backup file' : ''})`)
+      await evaluate(`localStorage.removeItem('${BACKUP}')`)
+      try { fs.rmSync(file, { force: true }) } catch {}
+      console.log(`DEFAULTS off: ${line}${pageBackup === null ? ' (from the backup file)' : ''}`)
+      if (!rest.includes('--reload')) done('the page applies them at its next load (pass --reload to reload now)')
+      const matchId = await evaluate('window.__it3dState?.matchId ?? null')
+      console.log(`reloading${matchId ? ` into match ${matchId}` : ''} (bounded)`)
+      const status = await reloadAndReopen(matchId)
+      cdp.close()
+      process.exit(status)
+    }
+    fail(1, 'defaults [on|off [--reload]|layers] [--resolution <native|1440p|1080p>]')
+  }
   case 'links': {
     if (briefOpt) {
       await lateNote()
       done()
     }
-    const v = await evaluate(LINKS_EXPR)
+    const onThread = await evaluate(ON_THREAD_JS)
+    const v = await evaluate(sceneJs(LINKS_EXPR, onThread))
     if (!v) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
+    if (!linksKnown(v, onThread)) fail(6, NOT_CHECKED_LINE)
     printLinks(v, allOpt)
     done()
   }
   case 'effects': {
     // The `act` step's CPU by layer and effect (`effectCost3d`), measured while the perf meter is
     // shown or window.__it3dPerfOn is set: rows are mean ms a frame over the last 240 frames.
+    // The table and its switch are where the scene is: in the worker of a match on its draw thread.
+    const threaded = await evaluate(ON_THREAD_JS)
+    const there = (expr) => evaluate(sceneJs(expr, threaded))
     const reset = rest.includes('--reset')
     const n = Number(rest.find((a) => /^\d+$/.test(a)) ?? 40)
-    const has = await evaluate('typeof window.__it3dEffectCosts === "function"')
+    const has = await there('typeof window.__it3dEffectCosts === "function"')
     if (!has) fail(6, 'this build has no window.__it3dEffectCosts (older than the effect cost rows); package a current build')
     if (reset) {
-      await evaluate('window.__it3dPerfOn = true, window.__it3dEffectCostsReset(), true')
+      await there('window.__it3dPerfOn = true, window.__it3dEffectCostsReset(), true')
       console.log('effect costs reset; measuring on (window.__it3dPerfOn). Let it play a few seconds, then run `effects` again.')
       done()
     }
-    const on = await evaluate('window.__it3dPerfOn === true')
-    const rows = await evaluate(`window.__it3dEffectCosts(${n})`)
+    const on = await there('window.__it3dPerfOn === true')
+    const rows = await there(`window.__it3dEffectCosts(${n})`)
     if (!on) console.log('note: window.__it3dPerfOn is off; rows hold only frames measured while the perf meter was shown (`effects --reset` turns it on)')
     const f = (x, d = 2) => (x === null || x === undefined ? '-' : Number(x).toFixed(d))
     console.log(`${'ms'.padStart(7)} ${'smooth'.padStart(7)} ${'plays'.padStart(7)} ${'parts'.padStart(7)} ${'vis'.padStart(6)} ${'dist'.padStart(7)} ${'frames'.padStart(6)}  layer / effect (label)`)
@@ -1988,8 +2350,16 @@ switch (cmd) {
     const why = rest.includes('--why')
     const topArg = rest.find((a) => !a.startsWith('--'))
     const topN = Math.max(1, Number(topArg ?? (why ? 12 : 15)))
-    await evaluate(`window.__it3dDrawCensusResult = null, window.__it3dDrawCensus = true, window.__it3dDrawCensusWhy = ${why}, window.__it3dWake?.(), true`)
-    const peek = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, 4000)).result?.result?.value
+    const arm = `window.__it3dDrawCensusResult = null, window.__it3dDrawCensus = true, window.__it3dDrawCensusWhy = ${why}`
+    // A match on its draw thread has its scene, and so the census's flag and result, in the worker.
+    const threaded = await evaluate(ON_THREAD_JS)
+    if (threaded) await evaluate(`window.__it3dDraw.evaluate(${JSON.stringify(`(${arm}, 1)`)}).then(() => { window.__it3dWake?.(); return true })`)
+    else await evaluate(`${arm}, window.__it3dWake?.(), true`)
+    const peek = async (expr) => {
+      if (!threaded) return (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, 4000)).result?.result?.value
+      const text = await evaluate(`window.__it3dDraw.evaluate(${JSON.stringify(`JSON.stringify(${expr})`)})`)
+      return typeof text === 'string' ? JSON.parse(text) : text
+    }
     let result = null
     for (let i = 0; i < 20; i++) { // up to 5 s at 250 ms
       await new Promise((r) => setTimeout(r, 250))
@@ -2000,15 +2370,56 @@ switch (cmd) {
     for (const line of why ? whyLines(result, topN) : censusLines(result, topN)) console.log(line)
     done()
   }
+  case 'lab': {
+    // The WebGPU measurement lab (web/src/lab/webgpuLab.ts): the match's map drawn with one simple
+    // material per texture on a fixed orbit, by WebGLRenderer and/or WebGPURenderer, each in a fresh
+    // lab route; prints each renderer's window.__it3dLab, then puts the page back where it was.
+    const [matchId] = rest
+    if (!matchId) fail(1, 'lab <matchId> [--renderer webgl|webgpu|both] [--seconds 10] [--textures on|off]')
+    const which = rendererOpt === 'both' ? ['webgl', 'webgpu'] : [rendererOpt]
+    if (which.some((r) => r !== 'webgl' && r !== 'webgpu')) fail(1, `--renderer must be webgl, webgpu or both, not ${rendererOpt}`)
+    const seconds = process.argv.includes('--seconds') ? Math.max(1, Number(secondsOpt)) : 10
+    const peek = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true }, 4000)).result?.result?.value
+    const before = await evaluate('location.hash')
+    const results = {}
+    for (const r of which) {
+      await evaluate(`window.__it3dLab = undefined, location.hash = '#/lab/webgpu?match=${encodeURIComponent(matchId)}&renderer=${r}&seconds=${seconds}&textures=${texturesOpt === 'on' ? 'on' : 'off'}', true`)
+      console.log(`lab ${r}: ${matchId}, ${seconds} s orbit`)
+      // The map load is the long part (download, decode, ray index): 10 minutes, then give up.
+      let last = ''
+      let lab = null
+      for (let i = 0; ; i++) {
+        if (i > 600 + seconds && lab) console.log(JSON.stringify(lab, null, 1))
+        if (i > 600 + seconds) fail(4, `lab ${r}: no result in ${600 + seconds} s (last stage: ${last || 'none'})`)
+        await new Promise((res) => setTimeout(res, 1000))
+        lab = await peek('window.__it3dLab ?? null')
+        if (!lab) continue
+        const line = `${lab.stage}${lab.frames ? ` ${lab.frames} frames` : ''}`
+        if (line !== last) console.log(`  ${i + 1}s ${line}`)
+        last = line
+        if (lab.done) break
+      }
+      results[r] = lab
+      console.log(JSON.stringify(lab, null, 1))
+    }
+    await evaluate(`location.hash = ${JSON.stringify(before || '#/')}, true`)
+    console.log(`page back at ${before || '#/'}`)
+    const failed = Object.values(results).some((x) => x?.error)
+    if (failed) fail(2, `lab: ${Object.entries(results).filter(([, x]) => x?.error).map(([k, x]) => `${k}: ${x.error}`).join('; ')}`)
+    done()
+  }
   case 'readycheck': {
     // On demand (load-time work, a periodic sweep), never a gate on every change: it reopens the
     // match, which takes the match's whole load. The match is left first, so its scene and its
     // programs are torn down and the reopen loads it the way a viewer's open does.
     const [matchId] = rest
-    if (!matchId) fail(1, 'readycheck <matchId> [--watch 60]')
+    if (!matchId) fail(1, 'readycheck <matchId> [--watch 60] [--script firstplay [--warm-ok]]')
+    if (scriptOpt !== null && scriptOpt !== 'firstplay') fail(1, `readycheck --script: the only script is firstplay, not "${scriptOpt}"`)
+    if (warmOkOpt && scriptOpt === null) fail(1, 'readycheck --warm-ok goes with --script firstplay')
+    if (scriptOpt !== null && (profileOpt || traceFromOpt)) fail(1, 'readycheck --script takes --trace <out.json> (one trace a step), not --profile or --trace-from')
     const watch = Math.max(10, Number(watchOpt))
     // A long freeze can hold the page past evaluate's 10 s: these reads just come back empty.
-    const peek = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true }, 4000)).result?.result?.value
+    const peek = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 4000)).result?.result?.value
     // The log exists once the session's renderer does (the first match); a just-launched app has none yet.
     const hadLog = await evaluate('!!window.__it3dLateLinks')
     const s0 = await evaluate('window.__it3dState ?? null')
@@ -2021,17 +2432,20 @@ switch (cmd) {
       console.log('left the open match, so it reopens fresh')
     }
     if (hadLog) await evaluate('window.__it3dLateLinks.reset(); window.__it3dFirstDraws?.reset(); true')
+    // A draw thread outlives its match with its records: only this open's are counted (`linksNow`).
     await evaluate('(() => { const l = window.__it3dGenGpu?.linkFailures; if (l) l.length = 0; return true })()')
     const t0 = Date.now()
     // open-match runs beside this loop, so a profile can start at the countdown: the stall a viewer
     // sees between the countdown and the first frames is inside the window it samples.
-    const child = spawn(process.execPath, [path.join(here, 'open-match.mjs'), matchId, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+    const child = spawn(process.execPath, [path.join(here, 'open-match.mjs'), matchId, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
     const exited = new Promise((r) => child.on('exit', (code) => r({ code })))
     let profiling = false
     let tracing = false
     const traceEvents = []
     const traceDone = new Promise((r) => listeners.set('Tracing.tracingComplete', r))
-    if (traceOpt) listeners.set('Tracing.dataCollected', (p) => { for (const e of p.value) traceEvents.push(e) })
+    // With --script, each step has its own trace instead (stepTrace.mjs).
+    const traceLoad = traceOpt && scriptOpt === null
+    if (traceLoad) listeners.set('Tracing.dataCollected', (p) => { for (const e of p.value) traceEvents.push(e) })
     if (profileOpt) {
       await send('Profiler.enable')
       await send('Profiler.setSamplingInterval', { interval: 500 })
@@ -2039,7 +2453,7 @@ switch (cmd) {
     let openCode
     for (;;) {
       const r = await Promise.race([exited, new Promise((res) => setTimeout(() => res(null), 1000))])
-      if ((profileOpt && !profiling) || (traceOpt && !tracing)) {
+      if ((profileOpt && !profiling) || (traceLoad && !tracing)) {
         const m = await peek('window.__it3dState?.match ?? null')
         const stage = m?.stage === 'scene' && traceFromOpt && m.phase === traceFromOpt ? `scene ${m.phase}` : m?.stage ?? null
         if (stage === 'countdown' || stage === 'ready' || (traceFromOpt && stage === `scene ${traceFromOpt}`)) {
@@ -2048,7 +2462,7 @@ switch (cmd) {
             profiling = true
             console.log(`profiling the main thread from the ${stage}`)
           }
-          if (traceOpt && !tracing) {
+          if (traceLoad && !tracing) {
             // The whole browser's trace (the GPU process included), from the countdown: what a stall
             // with the main thread idle waits on.
             const started = await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: [...GPU_CATEGORIES, 'devtools.timeline'] } })
@@ -2064,23 +2478,69 @@ switch (cmd) {
     }
     if (openCode !== 0) fail(openCode ?? 1, 'the match did not open (see above)')
     const readyS = ((Date.now() - t0) / 1000).toFixed(0)
-    if (!(await evaluate('!!window.__it3dLateLinks'))) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
+    const onThread = await evaluate(ON_THREAD_JS)
+    const inScene = (expr) => sceneJs(expr, onThread)
+    /** The records of this open: `at` and `now` are the clock of the thread that draws. */
+    const linksNow = (v) => {
+      const from = v.now - (Date.now() - t0)
+      const mine = (list) => (list ?? []).filter((x) => x.at >= from)
+      return { ...v, list: mine(v.list), objects: mine(v.objects), firstDraws: v.firstDraws && { ...v.firstDraws, list: mine(v.firstDraws.list) } }
+    }
+    const first = await evaluate(inScene(LINKS_EXPR))
+    if (!first) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
+    if (!linksKnown(first, onThread)) fail(6, NOT_CHECKED_LINE)
+    if (onThread && scriptOpt === 'firstplay') fail(6, 'readycheck --script firstplay gates each step on the freezes the page records, and the page records none of a match that draws on its own thread; plain readycheck reads that thread')
     await needPlayer()
+    if (scriptOpt === 'firstplay') {
+      // The scripted cold first play (tools/theater/firstplay.mjs): its steps go through the moves
+      // themselves; the end check is plain readycheck's, as failure lines for its summary.
+      const { runFirstplay } = await import('./theater/firstplay.mjs')
+      const ctx = { port, server, page: pageOpt, toolPath: fileURLToPath(import.meta.url) }
+      const emulate = async (on) => {
+        const r = on
+          ? await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false })
+          : await send('Emulation.clearDeviceMetricsOverride')
+        if (r.error) throw new Error(`Emulation: ${r.error.message}`)
+        console.log(on ? '  emulated 1280x720 (the window is untouched)' : '  emulation cleared')
+      }
+      const endChecks = async () => {
+        const out = []
+        const v = linksNow(await evaluate(inScene(LINKS_EXPR)))
+        printLinks(v, true)
+        const shown = v.list.filter((l) => l.shown)
+        if (shown.length) out.push(`LATE LINKS: ${shown.length} programs linked inside draws while the match was shown (${Math.round(shown.reduce((t, l) => t + l.ms, 0))} ms)`)
+        const objects = v.objects ?? []
+        const latePools = objects.filter((o) => o.pool)
+        if (latePools.length) out.push(`LATE POOLS: ${latePools.length} effect pools made while the match was shown`)
+        if (objects.length > latePools.length) out.push(`${objects.length - latePools.length} objects made after load`)
+        const genLine = genLinkLine(await evaluate(inScene(GEN_LINK_EXPR)))
+        if (genLine) out.push(genLine)
+        const progLine = programLinkLine(await evaluate(inScene(PROGRAM_LINK_EXPR)))
+        if (progLine) out.push(progLine)
+        return out
+      }
+      const { stepTracer } = await import('./theater/stepTrace.mjs')
+      const tracer = traceOpt ? stepTracer({ send, listeners, categories: GPU_CATEGORIES, out: traceOpt, write: writeTrace, print: printGpu }) : null
+      const code = await runFirstplay({ ctx, matchId, warmOk: warmOkOpt, openedAt: t0, emulate, endChecks, tracer })
+      process.exit(code)
+    }
     const priorSpeed = await evaluate('window.__it3dPlayer.now()?.speed ?? 1')
     await evaluate('window.__it3dPlayer.speed(1)')
-    // Frame gaps from the page's own rAF: the stalls a viewer sees, whatever their cause.
-    await evaluate(`(() => { const s = window.__it3dReadyFrames = { n: 0, max: 0, over100: 0, over500: 0, last: performance.now(), on: true }; const tick = (t) => { if (!s.on) return; const d = t - s.last; s.last = t; s.n++; if (d > s.max) s.max = d; if (d > 100) s.over100++; if (d > 500) s.over500++; requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
+    // Frame gaps from the page's own rAF: the stalls a viewer sees, whatever their cause. With a draw
+    // thread, a page frame counts when a new picture has come from it.
+    await evaluate(`(() => { const s = window.__it3dReadyFrames = { n: 0, max: 0, over100: 0, over500: 0, last: performance.now(), on: true, drawn: window.__it3dDraw?.drawn }; s.count = (t) => { const d = t - s.last; s.last = t; s.n++; if (d > s.max) s.max = d; if (d > 100) s.over100++; if (d > 500) s.over500++ }; const tick = (t) => { if (!s.on) return; requestAnimationFrame(tick); const drawn = window.__it3dDraw?.drawn; if (drawn !== undefined && drawn === s.drawn) return; s.drawn = drawn; s.count(t) }; requestAnimationFrame(tick); return true })()`)
     await evaluate('window.__it3dPlayer.play(true)')
     console.log(`playing ${watch} s at 1x`)
     for (const until = Date.now() + watch * 1000; Date.now() < until; ) {
       await new Promise((r) => setTimeout(r, 5000))
-      const v = await peek(LINKS_EXPR)
+      const answer = await peek(inScene(LINKS_EXPR))
+      const v = answer ? linksNow(answer) : null
       const shown = v ? v.list.filter((l) => l.shown) : null
       console.log(`${((Date.now() - t0) / 1000).toFixed(0)} s  ${shown ? `${shown.length} late links shown so far, ${(v.objects ?? []).filter((o) => o.pool).length} late pools` : 'page busy'}`)
     }
     await evaluate('window.__it3dPlayer.play(false)')
     await evaluate(`window.__it3dPlayer.speed(${Number(priorSpeed) || 1})`)
-    const f = await evaluate('(() => { const s = window.__it3dReadyFrames; s.on = false; return { n: s.n, max: Math.round(s.max), over100: s.over100, over500: s.over500 } })()')
+    const f = await evaluate('(() => { const s = window.__it3dReadyFrames; s.on = false; if (performance.now() - s.last > 500) s.count(performance.now()); return { n: s.n, max: Math.round(s.max), over100: s.over100, over500: s.over500 } })()')
     console.log(`ready after ${readyS} s; then ${f.n} frames in ${watch} s, worst ${f.max} ms, ${f.over100} over 100 ms, ${f.over500} over 500 ms`)
     if (profiling) {
       const m = await send('Profiler.stop', {}, 300000)
@@ -2106,15 +2566,15 @@ switch (cmd) {
       printGpu(traceEvents)
       writeTrace(traceOpt, traceEvents)
     }
-    const v = await evaluate(LINKS_EXPR)
+    const v = linksNow(await evaluate(inScene(LINKS_EXPR)))
     printLinks(v, true)
     const shown = v.list.filter((l) => l.shown)
     if (shown.length) fail(7, `${shown.length} programs linked inside draws while the match was shown (${Math.round(shown.reduce((t, l) => t + l.ms, 0))} ms of freeze)`)
     const latePools = (v.objects ?? []).filter((o) => o.pool)
     if (latePools.length) fail(7, `${latePools.length} effect pools were made while the match was shown instead of at load (prepareEffects)`)
-    const genLine = genLinkLine(await evaluate(GEN_LINK_EXPR))
+    const genLine = genLinkLine(await evaluate(inScene(GEN_LINK_EXPR)))
     if (genLine) fail(7, `${genLine}; window.__it3dGenGpuPools() lists each pool's link state`)
-    const progLine = programLinkLine(await evaluate(PROGRAM_LINK_EXPR))
+    const progLine = programLinkLine(await evaluate(inScene(PROGRAM_LINK_EXPR)))
     if (progLine) fail(7, progLine)
     done(`OK nothing linked inside a draw after the match showed, no effect pool made late, every GPU generator and every program linked${f.over500 ? ` (but ${f.over500} frames over 500 ms had another cause: profile them)` : ''}`)
   }

@@ -4,7 +4,7 @@
  * game's own units: the empty-shield glow, the bar (track, frame flash, fill, hex pattern,
  * recharge edges, chase band, masked to the quad's shape), its bloom, the health strip and the
  * break burst. The live HUD (`ShieldScreen3d`) and the video export both draw it this way and then
- * bend it with the game's HUD warp (`hudWarpPaint.paintWarped`, `HUD_WARP_SHIELD`): the bar's bend
+ * bend it with the game's HUD warp (`hudWarpPaint.paintWarped`, the served `HUD_WARP_SHIELD_NAME`): the bar's bend
  * and the glow's curved contour are the warp's, not drawn here.
  *
  * Where it sits on the HUD canvas: the quad at its own 940 x 80 (`SHIELD_QUAD_W/H`, the bitmap's
@@ -23,7 +23,11 @@ import { CPU_2D, drawImageFiltered, type CanvasRegion } from './hudWarpPaint'
 import { shieldBarQuads, shieldHealthQuads, type ShieldLightQuad } from '../model/shieldScreen'
 import { hudOpacityContext } from '../model/hudOpacity'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
-import { srgb8 } from './srgb8'
+import { srgb8Steps } from './srgb8'
+import { bloomLightGpu } from './shieldLightGpu'
+
+/** The empty RGB of an extra that is only a GPU texture. */
+const NO_RGB = new Float32Array(0)
 import type { Mat, SpecPart } from '../model/reticleScreens'
 import { encodeLightRgb, rasterizeQuadsBest, type ShieldExtraLight } from './shieldLightPaint'
 
@@ -157,13 +161,43 @@ function linearLightOf(c: HTMLCanvasElement): Float32Array | null {
   if (!g || typeof g.getImageData !== 'function' || !c.width || !c.height) return null
   const d = g.getImageData(0, 0, c.width, c.height).data
   const out = new Float32Array(c.width * c.height * 3)
+  decodeLightPixels(d, out, true)
+  return out
+}
+
+/**
+ * decodeLightPixels: straight RGBA bytes of sRGB-encoded light (`getImageData`) as linear RGB into
+ * `out`: each channel's stored (premultiplied) value is the straight color times alpha, decoded
+ * with `toLinear`. With `table`, each (channel byte, alpha byte) pair is read from a table of the
+ * same expression (`lightPairTable`): the same values without a pow per channel (FRAME-RATE.md
+ * Round 2: the pow loop was 477 ms in 5 s of a recharge with UI Bloom on).
+ */
+export function decodeLightPixels(d: Uint8ClampedArray, out: Float32Array, table: boolean): void {
+  if (table) {
+    const t = lightPairTable()
+    for (let i = 0, o = 0; i < d.length; i += 4, o += 3) {
+      const a = d[i + 3]
+      if (a === 0) continue
+      out[o] = t[d[i] * 256 + a]; out[o + 1] = t[d[i + 1] * 256 + a]; out[o + 2] = t[d[i + 2] * 256 + a]
+    }
+    return
+  }
   for (let i = 0, o = 0; i < d.length; i += 4, o += 3) {
     const a = d[i + 3] / 255
     if (a <= 0) continue
     // getImageData answers straight color; the stored (premultiplied) value is it times alpha.
     out[o] = toLinear((d[i] / 255) * a); out[o + 1] = toLinear((d[i + 1] / 255) * a); out[o + 2] = toLinear((d[i + 2] / 255) * a)
   }
-  return out
+}
+
+/** toLinear((c / 255) * (a / 255)) for every channel byte c and alpha byte a, at index c * 256 + a; built at its first use. */
+let lightPairs: Float64Array | null = null
+function lightPairTable(): Float64Array {
+  if (lightPairs) return lightPairs
+  const t = new Float64Array(256 * 256)
+  for (let c = 0; c < 256; c++) for (let a = 0; a < 256; a++) t[c * 256 + a] = toLinear((c / 255) * (a / 255))
+  lightPairs = t
+  return t
 }
 
 /** The bloom's source curve on 8-bit sRGB values, run in linear light (`model/shieldBloom`). */
@@ -211,36 +245,58 @@ export function paintShieldScreen(ctx: CanvasRenderingContext2D, art: ShieldScre
   const bar = fromData?.cover ?? handBar(art, f, inks, pw, ph)
   // The bar's light past its coverage (sRGB-encoded light, `encodeLightRgb`), for the canvas add
   // and the bloom's source.
-  let lightCanvas: HTMLCanvasElement | null = null
-  if (fromData?.lit) {
-    const lc = document.createElement('canvas')
-    lc.width = fromData.w; lc.height = fromData.h
-    const lg = lc.getContext('2d', CPU_2D)
-    const img = lg && typeof lg.createImageData === 'function' ? lg.createImageData(fromData.w, fromData.h) : null
-    if (lg && img && encodeLightRgb(fromData.light, img.data)) { lg.putImageData(img, 0, 0); lightCanvas = lc }
+  // Made only when something reads it (the bloom's source, the canvas add without a HUD pass).
+  let lightCanvas: HTMLCanvasElement | null | undefined
+  const lightCanvasOf = (): HTMLCanvasElement | null => {
+    if (lightCanvas !== undefined) return lightCanvas
+    lightCanvas = null
+    if (fromData?.lit) {
+      const lc = document.createElement('canvas')
+      lc.width = fromData.w; lc.height = fromData.h
+      const lg = lc.getContext('2d', CPU_2D)
+      const img = lg && typeof lg.createImageData === 'function' ? lg.createImageData(fromData.w, fromData.h) : null
+      if (lg && img && encodeLightRgb(fromData.light, img.data)) { lg.putImageData(img, 0, 0); lightCanvas = lc }
+    }
+    return lightCanvas
   }
   // The bloom reads the bar before its saturation (the old filter's order: bloom, then saturate),
   // the whole bar: its covering layer with its light added, as the bar canvas held it before the
   // light went to the HUD pass.
-  let bloomSource = bar
-  if (lightCanvas) {
-    bloomSource = document.createElement('canvas')
-    bloomSource.width = bar.width; bloomSource.height = bar.height
-    const sg = bloomSource.getContext('2d', CPU_2D)
-    if (sg) { sg.drawImage(bar, 0, 0); sg.globalCompositeOperation = 'lighter'; sg.drawImage(lightCanvas, 0, 0, bar.width, bar.height) }
+  const bloomSourceOf = (): HTMLCanvasElement => {
+    const lc = lightCanvasOf()
+    if (!lc) return bar
+    const s = document.createElement('canvas')
+    s.width = bar.width; s.height = bar.height
+    const sg = s.getContext('2d', CPU_2D)
+    if (sg) { sg.drawImage(bar, 0, 0); sg.globalCompositeOperation = 'lighter'; sg.drawImage(lc, 0, 0, bar.width, bar.height) }
+    return s
   }
-  const glow = f.bloom > 0 ? bloomOf(bloomSource, k, f.bloom, !fromData) : null
+  // The bloom on the shield GPU context, handed to the light raster as a texture (the data's bar,
+  // whose light goes to the HUD pass; FRAME-RATE.md section 10: the default-settings recharge from
+  // about 28 to 47 fps). The CPU bloom below is the fallback where that context cannot run.
+  const bloomPad = Math.ceil(3 * SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1] * k)
+  const gpuBloom = f.bloom > 0 && fromData && art.lightOut
+    ? bloomLightGpu(bloomSourceOf, bloomPad, k, f.bloom, fromData, `${k}|${f.bloom}|${bloomPad}`)
+    : null
+  const glow = f.bloom > 0 && !gpuBloom ? bloomOf(bloomSourceOf(), k, f.bloom, !fromData) : null
   if (!fromData) saturate(bar, SHIELD_QUAD_SATURATION)
   ctx.drawImage(bar, ox, oy, SHIELD_QUAD_W * k, SHIELD_QUAD_H * k)
   // The bar's light and its bloom: to the HUD pass's linear light when there is one, else added on
   // the canvas ('lighter' on sRGB-encoded values, the live preview's approximation).
   if (fromData?.lit) {
     if (art.lightOut) art.lightOut({ at: { x: SHIELD_SCREEN_X, y: SHIELD_SCREEN_Y, w: SHIELD_QUAD_W, h: SHIELD_QUAD_H }, w: fromData.w, h: fromData.h, rgb: fromData.light })
-    else if (lightCanvas) {
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'
-      ctx.drawImage(lightCanvas, ox, oy, SHIELD_QUAD_W * k, SHIELD_QUAD_H * k)
-      ctx.restore()
+    else {
+      const lc = lightCanvasOf()
+      if (lc) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'
+        ctx.drawImage(lc, ox, oy, SHIELD_QUAD_W * k, SHIELD_QUAD_H * k)
+        ctx.restore()
+      }
     }
+  }
+  if (gpuBloom && art.lightOut) {
+    const u = pw / SHIELD_QUAD_W
+    art.lightOut({ at: { x: SHIELD_SCREEN_X - bloomPad / u, y: SHIELD_SCREEN_Y - bloomPad / u, w: gpuBloom.w / u, h: gpuBloom.h / u }, w: gpuBloom.w, h: gpuBloom.h, rgb: NO_RGB, tex: gpuBloom.tex })
   }
   if (glow) {
     const scale = (SHIELD_QUAD_W * k) / pw
@@ -309,18 +365,8 @@ function healthFromData(data: ShieldBarData, shield: number, health: number, k: 
   canvas.width = r.w; canvas.height = r.h
   const g = canvas.getContext('2d', CPU_2D)
   if (!g || typeof g.createImageData !== 'function') return null
-  const { color, light } = splitCoverLight(r.rgb, r.alpha)
   const covered = g.createImageData(r.w, r.h)
-  let any = false, lit = false
-  for (let i = 0; i < r.alpha.length; i++) {
-    const o = i * 4
-    for (let ch = 0; ch < 3; ch++) {
-      covered.data[o + ch] = srgb8(color[i * 3 + ch])
-      if (light[i * 3 + ch] > 0) lit = true
-    }
-    if (r.alpha[i] > 0 || r.rgb[i * 3] > 0) any = true
-    covered.data[o + 3] = Math.round(255 * Math.min(1, r.alpha[i]))
-  }
+  const { light, anyCover: any, lit } = coverPixels(r.rgb, r.alpha, covered.data)
   if (!any) return null
   g.putImageData(covered, 0, 0)
   const frame = { cover: canvas, light, w: r.w, h: r.h, gw: group.w, gh: group.h, lit }
@@ -439,6 +485,38 @@ export function splitCoverLight(rgb: Float32Array, alpha: Float32Array): { color
 }
 
 /**
+ * coverPixels: `splitCoverLight` and the covering layer's 8-bit encode in one pass (FRAME-RATE.md
+ * Round 2): the same values (the color rounded to float32 as `splitCoverLight` stores it, then
+ * `srgb8Steps`, the same byte as `srgb8`), without the color array, the second loop or a pow per
+ * channel, and a clear pixel (no coverage, no light) written at once. Before, the split and a pow
+ * per channel were 64% of the shield paint during a recharge. `out` takes the straight RGBA; `light` is the light past the cover (as `splitCoverLight`'s).
+ * `anyRgb`: some channel of `rgb` above 0 (the bar's test); `anyCover`: some pixel with coverage or
+ * red light (the health strip's); `lit`: some light past the cover.
+ */
+export function coverPixels(rgb: Float32Array, alpha: Float32Array, out: Uint8ClampedArray): { light: Float32Array; anyRgb: boolean; anyCover: boolean; lit: boolean } {
+  const light = new Float32Array(rgb.length)
+  let anyRgb = false, anyCover = false, lit = false
+  for (let i = 0; i < alpha.length; i++) {
+    const o = i * 4, j = i * 3
+    const a = alpha[i]
+    const P0 = rgb[j], P1 = rgb[j + 1], P2 = rgb[j + 2]
+    if (a > 0 || P0 > 0) anyCover = true
+    // A clear pixel (most of the raster): color 0 and alpha 0, the light P - min(P, A) = 0 (the array's own zero).
+    if (a === 0 && P0 === 0 && P1 === 0 && P2 === 0) { out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 0; continue }
+    const A = Math.min(1, a)
+    for (let ch = 0; ch < 3; ch++) {
+      const P = rgb[j + ch], n = Math.min(P, A)
+      light[j + ch] = P - n
+      out[o + ch] = srgb8Steps(A > 0 ? Math.fround(n / A) : 0)
+      if (P > 0) anyRgb = true
+      if (light[j + ch] > 0) lit = true
+    }
+    out[o + 3] = Math.round(255 * A)
+  }
+  return { light, anyRgb, anyCover, lit }
+}
+
+/**
  * The last hand-made bar (the screen's data is absent), kept while its inputs hold: every pixel is
  * a function only of the frame's drawn values, the inks and its size (the masks and the chase art
  * are the same objects every frame). A HUD set without the quad would otherwise repaint it at every
@@ -529,18 +607,8 @@ function barFromData(data: ShieldBarData, f: ShieldScreenFrame, pw: number, ph: 
   canvas.width = r.w; canvas.height = r.h
   const g = canvas.getContext('2d', CPU_2D)
   if (!g || typeof g.createImageData !== 'function') return null
-  const { color, light } = splitCoverLight(r.rgb, r.alpha)
   const covered = g.createImageData(r.w, r.h)
-  let any = false, lit = false
-  for (let i = 0; i < r.alpha.length; i++) {
-    const o = i * 4
-    for (let ch = 0; ch < 3; ch++) {
-      covered.data[o + ch] = srgb8(color[i * 3 + ch])
-      if (r.rgb[i * 3 + ch] > 0) any = true
-      if (light[i * 3 + ch] > 0) lit = true
-    }
-    covered.data[o + 3] = Math.round(255 * Math.min(1, r.alpha[i]))
-  }
+  const { light, anyRgb: any, lit } = coverPixels(r.rgb, r.alpha, covered.data)
   if (!any) return null
   g.putImageData(covered, 0, 0)
   const frame = { cover: canvas, light, w: r.w, h: r.h, lit }

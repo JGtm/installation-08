@@ -6,7 +6,9 @@
  * `place(texture)` returns the array and the layer holding `texture`'s pixels: an array per exact
  * group of the settings a sample depends on (`arrayKeyOf`: size, format and type, color space,
  * mip levels, wraps, filters, anisotropy, flip, premultiplication, alignment), so a layer samples
- * as the source texture does. The same texture is placed once.
+ * as the source texture does. The same picture is placed once: two textures over one `source` (a
+ * library image each model's loader hands on as its own clone, `ktx2Textures3d.cloneShared`) with
+ * the same settings share a layer.
  *
  * - A decoded image (a PNG map: an ImageBitmap, an image element, a canvas, or a DataTexture's
  *   bytes) goes to a `DataArrayTexture`: its pixels are copied with `texSubImage3D` under the
@@ -29,6 +31,8 @@
  * typed pixels with a flip or a premultiplication (WebGL refuses those for 3D uploads).
  */
 import * as THREE from 'three'
+
+import { noteTouched } from './flatDraw3d'
 
 export type ArrayTexture = THREE.DataArrayTexture | THREE.CompressedArrayTexture
 
@@ -235,7 +239,8 @@ export class TextureArrayStore {
   private readonly groups: ArrayGroup[] = []
   /** The array of each key that takes new layers (its newest). */
   private readonly open = new Map<string, ArrayGroup>()
-  private readonly places = new Map<THREE.Texture, ArrayPlace>()
+  /** Where each picture is, by the settings it was placed under. */
+  private readonly places = new Map<THREE.Source, Map<string, ArrayPlace>>()
   private pending = false
   /** Past the load (`settle`): a full array opens a new one instead of growing. */
   private settled = false
@@ -244,9 +249,10 @@ export class TextureArrayStore {
   place(t: THREE.Texture): ArrayPlace | null {
     const key = arrayKeyOf(t)
     if (key === null) return null
-    const known = this.places.get(t)
     // A texture whose settings changed since it was placed is placed again (its old layer stays).
-    if (known && known.group.key === key) return known
+    const placed = this.places.get(t.source)
+    const known = placed?.get(key)
+    if (known) return known
     let group = this.open.get(key)
     if (!group || (group.full && this.settled)) {
       group = new ArrayGroup(this.groups.length, key, t, group ? roomAfterSettle(group.depth) : FIRST_CAPACITY)
@@ -254,7 +260,8 @@ export class TextureArrayStore {
       this.open.set(key, group)
     }
     const place = { group, layer: group.add(t) }
-    this.places.set(t, place)
+    if (placed) placed.set(key, place)
+    else this.places.set(t.source, new Map([[key, place]]))
     this.pending = true
     return place
   }
@@ -303,6 +310,7 @@ export class TextureArrayStore {
   flush(renderer: THREE.WebGLRenderer): void {
     if (!this.pending) return
     this.pending = false
+    noteTouched()
     const gl = renderer.getContext() as WebGL2RenderingContext
     for (const g of this.groups) {
       if (g.broken || g.uploaded >= g.members.length) continue

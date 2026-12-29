@@ -27,6 +27,7 @@ import { sceneGrab } from './activeCamo3d'
 import { viewPvExposure } from './autoExposure3d'
 import { IndexField, libraryTexture } from './indexField3d'
 import { sharedResource } from './sharedResources3d'
+import { forgetShown } from './shownChildren3d'
 
 /** The lens material's glTF name (himap writes `mat_<tag id>`). */
 export const SCOPE_LENS_MATERIAL = 'mat_d070ed05'
@@ -402,10 +403,16 @@ function cvwWarmMaterial(): THREE.MeshBasicMaterial {
   m.visible = false
   return m
 }
-const cvwScene = new THREE.Scene()
-cvwScene.matrixWorldAutoUpdate = false
+/** A new scene for the mask: its children are this frame's players, their world matrices already current. */
+function maskScene(): THREE.Scene {
+  const scene = new THREE.Scene()
+  scene.matrixWorldAutoUpdate = false
+  return scene
+}
+let cvwScene = maskScene()
 const cvwCam = new THREE.PerspectiveCamera()
 cvwCam.matrixWorldAutoUpdate = false
+<<<<<<< HEAD
 /**
  * The mask's target (made on the first draw), the render frame it was last drawn in, and the roots
  * it draws (the scene's own closure: released with the session, so it keeps no scene).
@@ -421,10 +428,35 @@ const cvwMask = sharedResource(() => ({
     this.subjects = () => []
   },
 }))
+||||||| 0a04345d
+let cvwTarget: THREE.WebGLRenderTarget | null = null
+let cvwFrame = -1
+let cvwSubjects: () => readonly THREE.Object3D[] = () => []
+=======
+let cvwTarget: THREE.WebGLRenderTarget | null = null
+let cvwFrame = -1
+const nobody = (): readonly THREE.Object3D[] => []
+let cvwSubjects = nobody
+>>>>>>> 4a2f260e
 
+<<<<<<< HEAD
 /** setScopeLensSubjects names the roots the CVW mask draws (the players' Spartan copies). */
 export function setScopeLensSubjects(roots: () => readonly THREE.Object3D[]): void {
   cvwMask().subjects = roots
+||||||| 0a04345d
+/** setScopeLensSubjects names the roots the CVW mask draws (the players' Spartan copies). */
+export function setScopeLensSubjects(roots: () => readonly THREE.Object3D[]): void {
+  cvwSubjects = roots
+=======
+/**
+ * setScopeLensSubjects names the roots the CVW mask draws (the players' Spartan copies); null when the match is over.
+ * three keeps what a scene last drew with that scene, so the mask gets a new one: the old one held the earlier match's
+ * players, armor and all.
+ */
+export function setScopeLensSubjects(roots: (() => readonly THREE.Object3D[]) | null): void {
+  cvwSubjects = roots ?? nobody
+  cvwScene = maskScene()
+>>>>>>> 4a2f260e
 }
 
 function shown(o: THREE.Object3D): boolean {
@@ -461,7 +493,14 @@ function renderCvwMask(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveC
   // The players' roots as the mask scene's children, without reparenting them (their world
   // matrices are this frame's; the scene does not update them).
   cvwScene.children = roots as THREE.Object3D[]
+<<<<<<< HEAD
   cvwScene.overrideMaterial = cvwOverride()
+||||||| 0a04345d
+  cvwScene.overrideMaterial = cvwOverride
+=======
+  forgetShown(cvwScene)
+  cvwScene.overrideMaterial = cvwOverride
+>>>>>>> 4a2f260e
   try {
     renderer.setRenderTarget(mask.target)
     renderer.clear(true, true, false)

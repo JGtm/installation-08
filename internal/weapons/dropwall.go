@@ -153,21 +153,18 @@ func readDropWall(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir s
 	if err != nil {
 		return nil, fmt.Errorf("drop wall chain: %w", err)
 	}
-	gm, err := library.OpenModules(paths...)
+	gm, done, err := openLibrary(ctx, paths...)
 	if err != nil {
 		slog.WarnContext(ctx, "library readers unavailable: no drop wall model", "err", err)
 		return nil, nil
 	}
-	defer func() { _ = gm.Close() }()
+	defer done()
 	n, err := buildDropWallModel(ctx, a, gm, dir)
 	if err != nil {
 		slog.WarnContext(ctx, "drop wall model unreadable", "bloc", fmt.Sprintf("%08x", dropWallBloc), "err", err)
 		return nil, nil
 	}
-	if res != nil {
-		res.Built++
-		res.Bytes += n
-	}
+	res.wrote(n)
 	mat.Bloc = fmt.Sprintf("%08x", dropWallBloc)
 	mat.Model = AttachmentKey(dropWallBloc)
 	return mat, nil
@@ -201,11 +198,11 @@ func readDropWallMaterial(ctx context.Context, a *himap.Arsenal, gameRoot, modul
 	if err != nil {
 		return nil, fmt.Errorf("drop wall material paths: %w", err)
 	}
-	matIdx, err := himap.NewModuleIndex(matPaths...)
+	matIdx, done, err := openIndex(ctx, matPaths...)
 	if err != nil {
 		return nil, fmt.Errorf("drop wall material index: %w", err)
 	}
-	defer closeModuleIndex(ctx, matIdx)
+	defer done()
 	tag, err := matIdx.Extract(dropWallMaterial)
 	if err != nil {
 		slog.WarnContext(ctx, "drop wall material absent", "mat", fmt.Sprintf("%08x", dropWallMaterial), "err", err)
@@ -222,7 +219,7 @@ func readDropWallMaterial(ctx context.Context, a *himap.Arsenal, gameRoot, modul
 		return nil, nil
 	}
 	// blend 9 (libtool material 7f25ce10 -shader); LitMateriauBrut does not carry it.
-	return decodeShieldMaterial(ctx, a, effectWriter{a: a, dir: dir, written: map[string]bool{}}, dropWallMaterial, raw, true)
+	return decodeShieldMaterial(ctx, a, newEffectWriter(ctx, a, dir), dropWallMaterial, raw, true)
 }
 
 // shieldLayout is one energy-shield shader's $Globals layout, against the drop wall's ba125350
@@ -271,16 +268,12 @@ func decodeShieldMaterial(ctx context.Context, a *himap.Arsenal, w effectWriter,
 		if !ok || tid == 0 || tid == 0xffffffff {
 			continue
 		}
-		file, _, _, err := w.texture(tid)
+		s, err := w.sheet(tid)
 		if err != nil {
 			slog.WarnContext(ctx, "shield texture unreadable", "mat", fmt.Sprintf("%08x", id), "role", tx.role, "bitm", fmt.Sprintf("%08x", tid), "err", err)
 			continue
 		}
-		srgb, _, err := a.EspaceBitmap(tid)
-		if err != nil {
-			return nil, fmt.Errorf("shield texture color space %08x: %w", tid, err)
-		}
-		dw.Textures[tx.role] = DropWallTexture{File: file, SRGB: srgb, Transform: f32x4(raw.Constants, tx.xform+lay.shift), UV: tx.uv}
+		dw.Textures[tx.role] = DropWallTexture{File: s.file, SRGB: s.srgb, Transform: f32x4(raw.Constants, tx.xform+lay.shift), UV: tx.uv}
 	}
 	if _, ok := dw.Textures["base_pattern_texture"]; !ok {
 		if _, ok := dw.Textures["base_outline_texture"]; !ok {

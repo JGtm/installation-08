@@ -42,9 +42,10 @@
  */
 import * as THREE from 'three'
 
-import { LayeredAtlas } from './layeredArrays3d'
+import { markPure } from './flatDraw3d'
+import { batchAtlas, type LayeredAtlas } from './layeredArrays3d'
 import { textureFacts } from './layeredMerge3d'
-import { ROW_TEXELS, WEBGL2_LIMITS, type PlannedArray } from './layeredPlan3d'
+import { WEBGL2_LIMITS } from './layeredPlan3d'
 import { guardMaterial } from './lighting'
 import { injectGlowMeter, meterGlowOf, meterPass } from './emitterMeter3d'
 import { injectSignFloor, signFloorOf, signMaskKey } from './signMask3d'
@@ -536,6 +537,7 @@ export class GlowBatches {
       bucket.frame = frame
       if (writeRows(bucket)) bucket.rows.needsUpdate = true
     }
+    markPure(mesh.onBeforeRender)
     first.parent?.add(mesh)
     // The map root is frozen (`freezeStatic`): the mesh gets its world matrix here, once.
     mesh.updateMatrixWorld(true)
@@ -598,9 +600,7 @@ function makeBucket(members: GlowMesh[]): Bucket {
   }
   const facts = textureFacts(pictures[0])
   if (!facts) throw new Error('3D replay: a glow picture became unreadable between plan and batch')
-  const plan: PlannedArray<THREE.Texture> = { width: facts.width, height: facts.height, settings: facts.settings, members: pictures }
-  // The layered merge's arrays and upload; its one-row parameter texture is unused (never bound).
-  const atlas = new LayeredAtlas([plan], new Float32Array(ROW_TEXELS * 4), 1)
+  const atlas = batchAtlas(pictures, facts)
   const data = new Float32Array(members.length * ROW_WIDTH * 4)
   const rows = new THREE.DataTexture(data, ROW_WIDTH, members.length, THREE.RGBAFormat, THREE.FloatType)
   rows.needsUpdate = true

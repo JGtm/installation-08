@@ -16,17 +16,15 @@ import (
 
 // libraryLabels names the library jobs.
 var libraryLabels = map[string]string{
-	meshjobs.JobWeapons:         "Weapons",
-	meshjobs.JobWeaponsFull:     "Weapons (all)",
-	meshjobs.JobVehicles:        "Vehicles",
-	meshjobs.JobSpartanPieces:   "Armor",
-	meshjobs.JobFirstPerson:     "First-person arms",
-	meshjobs.JobFirstPersonFull: "First-person arms (all)",
-	meshjobs.JobAnnouncer:       "Announcer sounds",
-	meshjobs.JobWeaponIcons:     "Weapon icons",
-	meshjobs.JobHudIcons:        "HUD icons",
-	meshjobs.JobRanks:           "Rank badges",
-	meshjobs.JobBackdrop:        "Home backdrop",
+	meshjobs.JobWeapons:       "Weapons",
+	meshjobs.JobVehicles:      "Vehicles",
+	meshjobs.JobSpartanPieces: "Armor",
+	meshjobs.JobFirstPerson:   "First-person arms",
+	meshjobs.JobAnnouncer:     "Announcer sounds",
+	meshjobs.JobWeaponIcons:   "Weapon icons",
+	meshjobs.JobHudIcons:      "HUD icons",
+	meshjobs.JobRanks:         "Rank badges",
+	meshjobs.JobBackdrop:      "Home backdrop",
 }
 
 // buildLabeler names build keys, reading the stored matches at most once per request.
@@ -56,52 +54,78 @@ func (l *buildLabeler) stored() []store.Match {
 // Standard key with " (HQ)" after it, never shown raw. Bare match IDs are no build key since
 // 919c7729 (map builds key by meshKeyOf), so one is shown as itself.
 func (l *buildLabeler) label(key string) string {
-	base, q := meshjobs.SplitQuality(key)
-	name := l.baseLabel(base)
-	if q == meshjobs.QualityHigh {
-		name += " (HQ)"
-	}
+	name, _ := l.job(key)
 	return name
 }
 
-func (l *buildLabeler) baseLabel(key string) string {
+// job names one build key as label does, with the stored match the build can be cancelled
+// through: a map's or a Forge layer's ("" for a library, a re-decoded document, or a key no
+// stored match has). The header's build menu reads it, so it asks nothing per stored match.
+func (l *buildLabeler) job(key string) (name, matchID string) {
+	base, q := meshjobs.SplitQuality(key)
+	name, matchID = l.baseJob(base)
+	if q == meshjobs.QualityHigh {
+		name += " (HQ)"
+	}
+	return name, matchID
+}
+
+// jobJSON is one build of the GET /api/builds answer: its key, its name and, when it has one,
+// the match it is cancelled through.
+func (l *buildLabeler) jobJSON(key string) map[string]any {
+	name, matchID := l.job(key)
+	out := map[string]any{"key": key, "label": name}
+	if matchID != "" {
+		out["matchId"] = matchID
+	}
+	return out
+}
+
+func (l *buildLabeler) baseJob(key string) (name, matchID string) {
 	if s, ok := libraryLabels[key]; ok {
-		return s
+		return s, ""
 	}
 	if id, ok := strings.CutPrefix(key, variantPrefix); ok {
 		for _, m := range l.stored() {
-			if m.MatchID == id && m.MapName != "" {
-				return m.MapName + " Forge layer"
+			if m.MatchID == id {
+				if m.MapName == "" {
+					return "Forge layer", id
+				}
+				return m.MapName + " Forge layer", id
 			}
 		}
-		return "Forge layer"
+		return "Forge layer", ""
 	}
 	if id, ok := strings.CutPrefix(key, recodePrefix); ok {
 		for _, m := range l.stored() {
 			if m.MatchID == id && m.MapName != "" {
-				return m.MapName + " match update"
+				return m.MapName + " match update", ""
 			}
 		}
-		return "Match update"
+		return "Match update", ""
 	}
 	for _, m := range l.stored() {
-		if meshKeyOf(m) == key && m.MapName != "" {
-			return m.MapName + " map"
+		if meshKeyOf(m) == key {
+			if m.MapName != "" {
+				return m.MapName + " map", m.MatchID
+			}
+			matchID = m.MatchID
 		}
 	}
-	return key
+	return key, matchID
 }
 
-// handleBuilds answers GET /api/builds with {"active": {key, label, elapsedMs, step} | null,
-// "queued": [{key, label}...], "overall": {done, total, fraction}}; with no build runner,
+// handleBuilds answers GET /api/builds with {"active": {key, label, matchId?, elapsedMs, step} | null,
+// "queued": [{key, label, matchId?}...], "overall": {done, total, fraction}}; with no build runner,
 // nothing is active and nothing queued, and overall is zero. "overall" (LOCAL-CHANGE
-// (infinite-theater-3d)) is what the top-of-page "Optimizing assets" banner reads
-// (web/src/ui/OptimizeBanner.tsx): fraction folds in the active job's own progress (Runner.
+// (infinite-theater-3d)) is what the tools read to say how far the builds are
+// (tools/priorityLib.mjs): fraction folds in the active job's own progress (Runner.
 // Progress for the completed job count, active.Progress for the one in flight), so it moves
-// smoothly within a single big library build, not just between jobs. step is the active job's
-// label plus its own unit count when the build reports one ("Weapons 84/190"), read from
-// active.Stage (set by a library's own progress reporter, e.g. weapons.buildWeapons) when it
-// looks like "<done>/<total>"; otherwise step is just the label.
+// smoothly within a single big library build, not just between jobs. step is what the header's
+// build indicator shows (web/src/ui/BuildActivity.tsx): the active job's label plus its own unit
+// count when the build reports one ("Weapons 84/190"), read from active.Stage (set by a library's
+// own progress reporter, e.g. weapons.buildWeapons) when it ends in "<done>/<total>"; otherwise
+// step is just the label.
 func (h serverHandlers) handleBuilds(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"active": nil, "queued": []map[string]any{}, "overall": overallProgressJSON(0, 0, nil)}
 	if h.jobs == nil {
@@ -111,12 +135,14 @@ func (h serverHandlers) handleBuilds(w http.ResponseWriter, r *http.Request) {
 	active, queued := h.jobs.Activity()
 	l := &buildLabeler{root: h.root}
 	if active != nil {
-		label := l.label(active.ModuleKey)
-		out["active"] = map[string]any{"key": active.ModuleKey, "label": label, "elapsedMs": active.ElapsedMs, "step": stepLabel(label, active.Stage)}
+		job := l.jobJSON(active.ModuleKey)
+		job["elapsedMs"] = active.ElapsedMs
+		job["step"] = stepLabel(job["label"].(string), active.Stage)
+		out["active"] = job
 	}
 	list := make([]map[string]any, 0, len(queued))
 	for _, k := range queued {
-		list = append(list, map[string]any{"key": k, "label": l.label(k)})
+		list = append(list, l.jobJSON(k))
 	}
 	out["queued"] = list
 	done, total := h.jobs.Progress()
@@ -124,13 +150,21 @@ func (h serverHandlers) handleBuilds(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// stepLabel is label, with active's own unit count appended when stage looks like "<n>/<m>"
-// (set by a library build's progress reporter): "Weapons" + "84/190" -> "Weapons 84/190".
-// Any other stage (or none) leaves label unchanged.
+// stepLabel is label, with active's own unit count appended when stage ends in "<n>/<m>" (set by a
+// library build's progress reporter): "Weapons" + "84/190" -> "Weapons 84/190", and what is counted
+// when the stage names it: "Arms" + "Pieces 318/452" -> "Arms · Pieces 318/452". Any other stage (or
+// none) leaves label unchanged.
 func stepLabel(label, stage string) string {
-	a, b, ok := strings.Cut(stage, "/")
+	what, count := "", stage
+	if i := strings.LastIndex(stage, " "); i >= 0 {
+		what, count = stage[:i], stage[i+1:]
+	}
+	a, b, ok := strings.Cut(count, "/")
 	if !ok || a == "" || b == "" || strings.ContainsFunc(a, notDigit) || strings.ContainsFunc(b, notDigit) {
 		return label
+	}
+	if what != "" {
+		return label + " · " + stage
 	}
 	return label + " " + stage
 }

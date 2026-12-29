@@ -189,6 +189,7 @@ export const ELEMENT_NORMALIZERS: Readonly<Record<string, (el: never, ctx: Eleme
   grappleLines: asIs,
   grenadeLabels: asIs,
   grenadeReads: normalizeGrenadeReadElement,
+  grenadeSwaps: asIs,
   grenades: normalizeGrenadeElement,
   groundWeapons: normalizeGroundWeaponElement,
   inventory: normalizeInventoryElement,

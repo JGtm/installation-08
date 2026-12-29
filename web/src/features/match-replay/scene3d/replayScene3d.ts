@@ -30,7 +30,8 @@ import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
 import { loadScopeLensBitmaps, setScopeLensSubjects } from './scopeLens3d'
 import { FirstPersonArms3d, type GadgetInUse } from './firstPersonArms3d'
-import { boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
+import { firstPersonUseFamilies } from './equipmentUse3d_logic'
+import { activationPlaying, boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
 import { firstPersonFolder } from './firstPersonRig3d'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportHudScene, ExportHudView, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d, Replay3DExportSource } from '../export/replay3dExportStore'
@@ -39,21 +40,25 @@ import { resolveExportAids, type Aids3d } from './aids3d'
 import { Ground, InkCache, TAG_CLASS } from './actionKit'
 import { buildActionScene } from './actionLayers3d'
 import type { ActionScene3d } from './actionScene3d'
-import { AutoExposure3d, viewPvExposure } from './autoExposure3d'
-import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickState } from './filmTick3d'
+import { AutoExposure3d, METER_H, METER_W, viewPvExposure } from './autoExposure3d'
+import { meterRegionMeans } from './autoExposure3d_logic'
+import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickRest, filmTickState, poseHeldOn } from './filmTick3d'
 import type { SpartanArmory } from './armory3d'
-import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
+import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, markerHeightOf, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
 import { NO_IMPACTS, setShellWarmLook, withShellsLit, type BodyFxState, type BodyShell } from './bodyShell3d'
 import { drawRecorder, ledgerId, markHeldWeapon } from './drawRecorder3d'
 import { viewGripOf } from './viewGrip3d'
 import { BODY_CENTER, EYE_HEIGHT } from './body3d'
 import type { SoundListener } from '../sound/soundSpatial'
-import { LabelRenderer } from './labelRenderer3d'
+import { LabelPainter, type LabelView } from './labelPaint3d'
+import { LabelRenderer, warmLabels } from './labelRenderer3d'
 import { withMatricesOnce } from './matrixWalk3d'
 import { installBodyCull } from './bodyCull3d'
+import { installParticleFadeDepth } from './nearFadeDepth3d'
 import { SINGLE_PASS_SWEEP_FRAMES, sweepSinglePass } from './singlePass3d'
-import { ownTagHidden, placeTag } from './nameTags3d'
-import { gameTagLook, setMark, type TeamMark } from './teamMarks3d'
+import { ownTagHidden, placeTag, tagDropOf } from './nameTags3d'
+import type { LabelMark3d } from './navMarks3d'
+import { gameTagLook, setMark, tagMark, teamMarkMark, type TeamMark } from './teamMarks3d'
 import { FreeFly } from './freeFly3d'
 import { clipTime, MapMotion } from './mapMotion3d'
 import { SurfaceCaster, type SurfaceHit } from './surfaceCaster3d'
@@ -75,40 +80,66 @@ import { creerCiel, levelSkyLight, setCloudClock, skyBackgroundOf } from './ciel
 import { createSkyDome, disposeSkyDome, isSkyDome, setSkyDomeMeter } from './skyDome3d'
 import { readSkyLight } from './bakedLight'
 import { LOOK3D_DEFAULT, type Look3d } from './look3d'
-import { levelReflectionValue, type BakedLight } from './bakedLightShader'
+import { levelReflectionValue, resolveHwProbe, type BakedLight } from './bakedLightShader'
 import type { MapModel, SurfaceModel } from './mapModel'
 import { screenFamilyState, setScreenFamily } from './screenFamily3d'
 import { buildPostFx, PASS_NAMES, type PostFx3d } from './postFx3d'
 import { armDrawCensusFrame, installDrawCensus } from './drawCensus3d'
-import { currentPerfToggles, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
+import { installMapCensus } from './mapCensus3d'
+import { currentPerfToggles, exposureFreezeOn, exposureHold, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
+import { setMapTerms } from './mapTerms3d'
 import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
 import { perfMeasurementWanted } from './perfMeasure3d'
+import { frameColumn, frameRecorder, installFrameRecord } from './frameRecord3d'
+import { armMultiDrawCensus } from './multiDrawCensus3d'
+import { armDrawCaptureFrame, installReplayScreenHook } from './drawCapture3d'
 import { coverArrayUniforms } from './arrayUniformCache3d'
 import { PlayerHide } from './playerHide3d'
 import { FREE_CAMERA_SETTLE_FRAMES, glOcclusionOps, PlayerQueries } from './playerQuery3d'
 import { CAPSULE_POINT_COUNT, MAX_SAMPLE_POINTS, OcclusionTrack, resetCensusSums, samplePoints, weaponFarEnd, type OcclusionCensus, type OcclusionRayStats } from './playerOcclusion3d'
 import { AVATAR_RADIUS } from './outline3d'
-import { resolutionPixelRatio, screenPixelRatio, SettledResize } from './settledResize3d'
+import { loadOutlinePatterns } from './outlinePatterns3d'
+import { resolutionPixelRatio, screenPixelRatio, SettledResize, sizeComposerToBuffer } from './settledResize3d'
 import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
+import { withoutMaterials } from './hiddenMaterials3d'
+import { pickupHullMaterials } from './itemOutline3d'
+import { depthOnceState } from './depthOnce3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
+import { dropUnfinished, flatDrawState, markStillUnder } from './flatDraw3d'
+import { glowMoves } from './glowAnimation3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
+import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
+import { cullPieces, cullSpots, withoutHidden, type CullSpots } from './mapPieces3d'
+import { MapCullPyramid } from './mapCullPyramid3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
 import { volumetricWarmMaterials } from './volumetric3d'
+import { dofWarmMaterials } from './dof3d'
+import { makeLateDrawer } from './lateDraw3d'
 import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
-import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
+import { parseKtx2Bytes } from './ktx2Textures3d'
+import { releaseUploadedTexels } from './texelRelease3d'
+import { clearPlayerReflectionVariant, setPlayerCompileProbes, setPlayerReflectionVariant, withPlayerCompileProbes } from './playerProbe3d'
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
+import { decodeImages, mountHudWarmStage } from './hudWarmStage3d'
+import { onDrawThread, sendWarmLabels } from './drawThread/onDrawThread'
+import type { HudLightWire } from './drawThread/protocol'
+import { noteWarmed } from '../ui/hudPaintKinds'
+import { hudPaintSamples, sampleImageUrls, type HudPaintSources } from '../ui/hudPaintWarm'
+import { prepareHudWires } from '../ui/hudWiresPaint'
+import { servedSlotLayers } from '../ui/slotBackdropPaint'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
 import { NO_PLAYER_FILTER, xuidHighlighted, xuidShown } from './playerVisibility3d'
-import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
+import { aimDirThree, buildTracks3d, toThree, type LifeAt3d, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
 import type { EventShot } from './cameraScriptStore'
 import { povStep, type PovRestore } from './scriptPov3d'
-import { nearCoverOf, SIGHT_MIN_AXIS_COS, sightBlocked, sightBlockOf, type SightCast, type SightHit } from './cameraSight3d'
+import { castBelow, nearCoverOf, SIGHT_MIN_AXIS_COS, sightBlocked, sightBlockOf, type SightCast, type SightHit } from './cameraSight3d'
+import { LOOK_INSIDE_REACH, LOOK_MAX_DROP, LOOK_SHELL_DIRS, LOOK_SHELL_REACH, type LookProbe, type LookScreenPoint } from './cameraLook3d'
 import { activeHoldOf, activeHolds, holdStateAt, lerpHeading, type Hold, type HoldState } from './hold3d'
 import { heroRigOf, heroRimTint, resolveHeroLight, type Vec3 as HeroVec3 } from './heroLights3d'
 import { clearHeroRigs, setHeroRigs, type HeroRigUniform } from './heroLightShader3d'
@@ -137,15 +168,22 @@ import { clesRigsRejeu, playerRigKeys } from './riggedWeapons3d'
 import { EQUIP_FAMILY_CAMO } from '../model/equipmentFx'
 import { GAME_FOV_DEFAULT, verticalFovOf } from '../model/fovLogic'
 import { magsForWeapon, type ScopeTiming } from '../model/scopeLogic'
-import { weaponModelKey, type WeaponModels } from './weaponModels3d'
+import { publishHeldWeapons, weaponModelKey, weaponModelVariantKey, type HeldWeaponRecord, type WeaponModels } from './weaponModels3d'
 import { WeaponCharms } from './weaponCharm3d'
 import { indexReads } from './indexField3d'
 import { beginGenCatchUp, endGenCatchUp } from './particleGenerators3d'
 import { readRedReticle, type HeldWeapon } from './redReticle3d'
-import { containedBox, uvRectOf, type HudLightSource } from './hudLight3d'
+import { containedBox, lightRectOf, uvRectOf, type HudLightSource, type LinearPlacement } from './hudLight3d'
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { ExposureStep } from '../ui/idleDraw'
 import { landShieldReadbacks } from '../ui/shieldLightGpu'
+import { bloomShieldLightThree, composeShieldSurface, drawShieldExtrasThree, drawShieldQuadsThree, shieldSurfaceCapable, warmShieldSurfaceSource, warpShieldSurfaceThree, type ShieldSurfaceBloom, type ShieldSurfaceExtra, type ShieldSurfaceLayer } from '../ui/shieldSurfaceGpu'
+import type { CanvasRegion } from '../ui/hudWarpPaint'
+import type { Images } from '../ui/shieldLightPaint'
+import type { GpuLightQuad } from '../ui/shieldLightGpu'
+import type { Level, Prepared } from '../ui/shieldLightPaint'
+import { HUD_WARP_SHIELD_NAME, servedHudWarp, type HudWarp } from '../model/hudWarp'
+import type { ShieldLightQuad } from '../model/shieldScreen'
 declare global {
   interface Window {
     /**
@@ -191,6 +229,19 @@ export type PovStatus = 'alive' | 'dead' | 'unspawned' | 'none'
 // Free camera start: behind and above the followed player (u).
 /** Wall ms a screen frame gives the particle plays catching up after a seek (`beginGenCatchUp`). */
 const GEN_CATCH_UP_MS = 4
+/** Room (u, 1.2 m) round a rack's or pad's box as loaded, for the doors and rings its clips move and the grenades put on it (`propSpots`). */
+const PROP_REACH = 0.4
+/** The frame record's columns this scene writes (`frameRecord3d`). */
+const RECORD_READBACK = frameColumn('readback')
+const RECORD_RENDER = frameColumn('render')
+const RECORD_METERED = frameColumn('metered')
+const RECORD_TICK = frameColumn('tick')
+const RECORD_SEEKED = frameColumn('seeked')
+const RECORD_CALLS = frameColumn('calls')
+const RECORD_TRIS = frameColumn('tris')
+const RECORD_NEW_PROGRAMS = frameColumn('newPrograms')
+const RECORD_BUF_W = frameColumn('bufW')
+const RECORD_BUF_H = frameColumn('bufH')
 /** The free or orbit camera's step inside `act` (`effectCost3d`). */
 const CAMERA_COST = costRow('Camera', '*', 'free/orbit camera step')
 const FREE_BACK = 3
@@ -282,9 +333,21 @@ export function husk(target: object): void {
 /** The screens family's console switch: module-level, so it holds no scene (its closure reaches only the family's state). */
 const screenFamilyHook = { on: () => screenFamilyState.on, set: (on: boolean) => setScreenFamily(on) }
 
+/** finishPicture runs what is left of a `picture`, all of it when none of it ran yet, and gives the followed player's status. */
+export function finishPicture(picture: Generator<undefined, PovStatus>): PovStatus {
+  let at = picture.next()
+  while (!at.done) at = picture.next()
+  return at.value
+}
+
 export class ReplayScene3d implements Replay3DExportSource {
   private readonly renderer: THREE.WebGLRenderer
+  /** The GPU filters float textures linearly (the baked probe read's hardware path needs it, `resolveHwProbe`). */
+  private readonly floatLinear: boolean
   private readonly labels = new LabelRenderer()
+  /** Draws the labels in the picture (`drawLabels`); null on the page's own thread, where they are HTML. */
+  private readonly labelPainter: LabelPainter | null
+  private readonly labelMarks = new Map<THREE.Object3D, LabelMark3d>()
   private readonly scene = new THREE.Scene()
   readonly camera: THREE.PerspectiveCamera
   private readonly orbit: OrbitControls
@@ -301,6 +364,8 @@ export class ReplayScene3d implements Replay3DExportSource {
    * 3D view's composer render, at rest for every other draw.
    */
   private readonly mapCut = new MapCut3d()
+  /** The height (three's y) a tool's look hides the map over (`cutAbove`), null: none. */
+  private mapAbove: number | null = null
   private readonly avatars = new Map<string, Avatar>()
   /** The equipment gadget hanging on each player's Spartan while carried (`showCarried`), by xuid. */
   private readonly gadgets = new Map<string, HeldGadget>()
@@ -390,6 +455,17 @@ export class ReplayScene3d implements Replay3DExportSource {
   private lateDrawer: ((objects: readonly THREE.Object3D[]) => void) | null = null
   /** The compiler this scene registered for late objects (setLateCompiler), cleared at dispose. */
   private lateCompiler: ((object: THREE.Object3D, alone?: boolean) => Promise<void>) | null = null
+  /** Takes down the warm-up's stage of marker looks (`mountHudWarmStage`); null when none is up. */
+  private hudWarmRelease: (() => void) | null = null
+
+  /** What the film will show for the HUD paint warm-up's image kinds (`hudPaintWarm`): set by the view before `warmUp`. */
+  hudPaintSources: HudPaintSources | null = null
+
+  /** releaseHudWarm takes down the warm-up's stage of marker looks: at ready, before the pre-game page lifts. */
+  releaseHudWarm(): void {
+    this.hudWarmRelease?.()
+    this.hudWarmRelease = null
+  }
   private cachedCompiler: ((object: THREE.Object3D) => boolean) | null = null
   /** This scene's source of the level probe players carry (playerProbe3d.setPlayerReflectionVariant). */
   private reflectionVariant: (() => THREE.Texture | null) | null = null
@@ -427,6 +503,44 @@ export class ReplayScene3d implements Replay3DExportSource {
         await Promise.race([this.action?.prepareEffects(), after(EFFECT_POOLS_WAIT_MS)])
         await indexReads.idle(Math.max(0, deadline - performance.now()))
       })
+      // Every look the name tags and markers can show: painted and drawn once here when the picture holds
+      // them (`labelPaint3d`); as HTML, drawn once under the pre-game page from now until ready
+      // (`hudWarmStage3d`), so their first raster is not a mid-film freeze.
+      const painter = currentPerfToggles(this.knobs).labelsInPicture ? this.labelPainter : null
+      if (painter) {
+        const painted = timed('label-tiles', () => this.prepareLabels(painter))
+        void this.weaponModels?.gate?.track(painted)
+        await Promise.race([painted, new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+      }
+      const samples = painter ? [] : await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
+      // Every kind of HUD element the film can add (kill feed rows, medal feed, lane marks...), painted
+      // on the same stage (`hudPaintWarm`): a new kind's first raster built its GPU pipelines mid-film.
+      const paint = timed('hud-paint-warm', async () => onDrawThread() ? [] : hudPaintSamples(this.hudPaintSources ?? undefined)) // the page's own drawing, not the draw thread's
+      void this.weaponModels?.gate?.track(paint)
+      const painted = await Promise.race([paint, new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])
+      // The visor wires' light canvas for the view's box (`prepareHudWires`, rastered in slices): made
+      // at the first first-person frame, its CPU raster froze it 1.8 s (Live Fire, film 0:21). The HUD
+      // root lies over the same box as the renderer's host. The weapon corner's slot backdrop layers
+      // and their bitmap pixels are read in the same step (`servedSlotLayers`).
+      // Started here, waited for (bounded) before the compile below.
+      const hudBox = (this.renderer.domElement.parentElement ?? this.renderer.domElement).getBoundingClientRect()
+      const hudCanvases = timed('hud-wires', async () => {
+        if (onDrawThread()) return null // the page's HUD makes its own
+        const wires = await prepareHudWires(hudBox.width, hudBox.height, window.devicePixelRatio || 1)
+        servedSlotLayers()
+        return wires
+      })
+      void this.weaponModels?.gate?.track(hudCanvases)
+      // The markers' looks are label roots: shown in the real label layer as a label is (`warmLabels`),
+      // so their raster is a first show's; their images decoded first (bounded).
+      // (On the draw thread the page loads them, as it shows the samples it is sent below.)
+      if (!onDrawThread()) await Promise.race([decodeImages(sampleImageUrls(samples)).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+      this.releaseHudWarm()
+      const unwarmLabels = warmLabels(this.labels, samples)
+      if (onDrawThread()) sendWarmLabels()
+      else noteWarmed(samples)
+      const unstage = mountHudWarmStage(painted)
+      this.hudWarmRelease = () => { unwarmLabels(); unstage() }
       // The atmosphere's tables, drawn once their programs linked off the main thread (`setAtmosphere`).
       await timed('atmosphere', () => Promise.race([atmosphereReady(), after(EFFECT_POOLS_WAIT_MS)]))
       // The gadgets the players carry, as their carried copy draws them (`prepareGadgets`).
@@ -458,13 +572,22 @@ export class ReplayScene3d implements Replay3DExportSource {
       // inside the 0:08 freeze on Aquarius (wmxaeg9fe45ks-3).
       const shellLoad = this.action?.prepareBodyFx() ?? Promise.resolve(null)
       void this.weaponModels?.gate?.track(shellLoad)
+<<<<<<< HEAD
       setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, after<null>(EFFECT_POOLS_WAIT_MS, null)])))
+||||||| 0a04345d
+      setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
+=======
+      setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
+      await Promise.race([hudCanvases, new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+>>>>>>> 4a2f260e
       try {
-        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
+        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compilePaintStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLens: (render) => this.withWarmLens(render), meterWarm: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel), withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {
         // Off the scene, not disposed: a disposed material releases its program, which the carried
         // copies (other materials with the same program key) then link again.
         for (const holder of gadgets) holder.removeFromParent()
+        // The held first-person paint is drawn (the render above showed every rig's stand-ins).
+        this.arms?.releasePaintStandIns()
       }
       // The corner minimap draws to the screen after the first frame: its image and programs too.
       await this.top?.prepareMinimap()
@@ -494,6 +617,11 @@ export class ReplayScene3d implements Replay3DExportSource {
   private layerBatches: LayerBatches | null = null
   /** The layer batches' depth prepass (`depthPrepass3d`), released before the batches. */
   private layerPrepass: DepthPrepass | null = null
+  /** The map's and the layer's own draws in the depth test (`mapPieces3d`): their removal. */
+  private mapPieces: (() => void) | null = null
+  private layerPieces: (() => void) | null = null
+  /** The racks' and pads' places in the test. */
+  private propSpots: CullSpots | null = null
   /** The posed layer's animated racks and pads (`forgeProps3d`), null without a layer. */
   private forgeProps: ForgeProps3d | null = null
   /** Reused by the action context's `restingGrenades`. */
@@ -549,6 +677,9 @@ export class ReplayScene3d implements Replay3DExportSource {
    * frame loop (`Replay3DView`) to tag the playback meter's frame-time samples.
    */
   lastFrameMetered = false
+  /** The exposure the `exposureFreeze` / `exposureDiscard` diagnostics hold (`exposureHold`): the value
+   *  captured on the first held frame; `undefined` when neither knob is on (cleared when they turn off). */
+  private exposureHoldValue: number | null | undefined = undefined
   private readonly exportScene: ReplayExportScene3d
   private readonly cameraPlacement: ReplayCamera3d
   private action: ActionScene3d | null = null
@@ -635,6 +766,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private lookVolumetricLight = false
   /** The level effects' look flags (`setLook`), kept for a match whose layers are built later (`applyLevelEffects`). */
   private lookLevelEffects = LOOK3D_DEFAULT.levelEffects ?? false
+  /** The "Kill effects" switch (`Look3d.killEffects`), read by the kill effects layer at its load and each frame. */
+  private lookKillEffects = LOOK3D_DEFAULT.killEffects ?? true
   /** The drawer's Level sky light setting (`Look3d.levelSkyLight`). */
   private lookLevelSkyLight = false
   /** The drawer's Resolution setting: caps the drawing buffer's height (device px); null (Native) leaves it to the screen. */
@@ -677,12 +810,12 @@ export class ReplayScene3d implements Replay3DExportSource {
    * most 60 times a second of wall time, and not at all while the film frame does not move.
    * NOT behind it: `action.update` (effects read the camera: their camera-distance input, the
    * level effects' frustum cull, the pad navpoints docked in front of it, the 1st-person muzzle).
-   * BEHIND the tick (a non-tick frame keeps their previous results): `animateGlow`, the pose family (`placeAvatars`'s bone poses, `poseMotion`,
+   * BEHIND the tick (a non-tick frame keeps their previous results): `animateGlow`, the pose family (the bone poses of unseen players, `poseMotion`,
    * `poseForgeProps`), `lighting.updateShadows(frame)` (the dynamic shadow pass then redraws
    * only on ticks), and the half rate's stagger (the auto exposure meters on its own wall-clock
    * interval, `METER_MS`) (`renderCount` advances on ticks). AT DISPLAY RATE,
    * every frame: the place half of `placeAvatars` (positions, weapons, tags, the outline list,
-   * the top-view markers: every player placed at the film frame, held pose), `syncScriptPov`,
+   * the top-view markers: every player placed at the film frame) and the poses of the players in view, `syncScriptPov`,
    * `applyFilmLook`/`applyKnobs`, camera placement, hero lights, scope, arms, `retagTags`,
    * free/orbit camera, haze, pad glow, light cones, the occlusion census, and the whole draw.
    * A tick is FORCED by anything that must show new film content at once: a seek or a jump (the
@@ -713,9 +846,17 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The back-face meshes of the map and layer (the `backFaces` knob), found when a root is attached. */
   private backFaces: THREE.Object3D[] = []
   private backFacesShown = true
+  /** The materials of `backFaces`, each once: a few for the whole map (`meterDraw`). */
+  private backFaceMaterials: THREE.Material[] = []
   /** The map's depth prepass meshes (the `depthPrepass` knob, `depthPrepass3d`), found with the back faces. */
   private depthPrepass: THREE.Object3D[] = []
   private depthPrepassShown = true
+  /** The console's `mapCull` knob (`mapCull3d`), applied to the perspective view's scene pass only. */
+  private mapCullKnob = true
+  /** The console's `meterCull` knob: the exposure meter's draw reads the culled list too (`mapCull3d` `withMeterPass`, docs/FRAME-RATE.md section 0, Round 4). */
+  private meterCullKnob = true
+  /** The depth pyramid test (`mapCullPyramid3d`), the flags' only source; its hook and programs are made with the scene. */
+  private readonly mapCullPyramid: MapCullPyramid
   /**
    * The canvas's CSS size, read once per box change (a ResizeObserver) instead of every frame:
    * `clientHeight` in applyKnobs and `viewSize` in the action context forced a layout each frame
@@ -729,9 +870,10 @@ export class ReplayScene3d implements Replay3DExportSource {
     // One WebGLRenderer for the whole session (`sessionRenderer3d`): its compiled shader programs
     // and uploaded GPU buffers and textures survive this scene's own teardown, for the next match.
     this.renderer = attachRenderer(host)
+    this.floatLinear = this.renderer.extensions.has('OES_texture_float_linear')
     // The grouped opaque order (the `programSort` knob's on state); the renderer already draws with
     // it (`sessionRenderer3d`), this is the comparator the knob's off/on switch installs.
-    this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties))
+    this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties, () => this.renderer.info.programs))
     const canvas = this.renderer.domElement
     this.cssBox = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { this.cssW = canvas.clientWidth; this.cssH = canvas.clientHeight })
     this.cssBox?.observe(canvas)
@@ -741,6 +883,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.renderer.localClippingEnabled = true
     Object.assign(this.labels.domElement.style, { position: 'absolute', inset: '0', pointerEvents: 'none' })
     host.appendChild(this.labels.domElement)
+    this.labelPainter = onDrawThread() ? new LabelPainter(this.renderer) : null
+    if (this.labelPainter) (window as { __it3dLabels?: LabelPainter['stats'] }).__it3dLabels = this.labelPainter.stats
     this.scene.background = new THREE.Color(SKY_TINT)
     this.scene.fog = new THREE.Fog(SKY_TINT, FOG_NEAR, FOG_FAR)
     // The scene never moves: without its own update each frame, `freezeStatic` roots are skipped by the matrix walk.
@@ -761,7 +905,12 @@ export class ReplayScene3d implements Replay3DExportSource {
     ;(window as unknown as { __it3dPadGlowDebug?: unknown }).__it3dPadGlowDebug = () => this.padGlowDebug()
     ;(window as unknown as { __it3dHeldGadgetDebug?: unknown }).__it3dHeldGadgetDebug = () => this.arms?.heldGadgetDebug() ?? null
     ;(window as unknown as { __it3dView?: unknown }).__it3dView = { scene: this.scene, renderer: this.renderer, camera: this.camera, orbit: this.orbit, lighting: this.lighting, autoExposure: () => this.autoExposure, post: () => this.post, matchStart: () => this.matchStartSeconds, motion: () => this.motion }
+    // The `meterCull` keep gate's read (docs/FRAME-RATE.md section 0, Round 4): meters the current
+    // view twice, full list and culled list, and reports the difference (see `meterCompare`).
+    ;(window as unknown as { __it3dMeterCompare?: unknown }).__it3dMeterCompare = () => this.meterCompare()
     this.post = buildPostFx(this.renderer, this.scene, this.camera)
+    // The depth pyramid test: its hook in the scene and its three programs drawn once now, before any warm-up.
+    this.mapCullPyramid = new MapCullPyramid(this.renderer, this.scene)
     // The first-person rig stays out of the ambient occlusion (`graftRigExclusion`).
     this.post.gtao.rigReach = () => this.arms?.viewReach(this.camera) ?? 0
     // The TAA's moving objects (their own velocity, `taaMovers3d`): the players, the shown
@@ -785,9 +934,11 @@ export class ReplayScene3d implements Replay3DExportSource {
       try {
         this.renderer.setRenderTarget(this.post.composer.readBuffer)
         object.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true } })
-        const withScene = compileReady(this.renderer, object, this.camera, this.scene)
-        // Drawn on its own too (no lights: another program key), into a buffer of the same format.
-        return alone ? Promise.all([withScene, compileReady(this.renderer, object, this.camera, null)]).then(() => undefined) : withScene
+        return withPlayerCompileProbes([object], () => {
+          const withScene = compileReady(this.renderer, object, this.camera, this.scene)
+          // Drawn on its own too (no lights: another program key), into a buffer of the same format.
+          return alone ? Promise.all([withScene, compileReady(this.renderer, object, this.camera, null)]).then(() => undefined) : withScene
+        })
       } finally {
         for (const o of hidden) o.visible = false
         this.renderer.setRenderTarget(target)
@@ -803,69 +954,41 @@ export class ReplayScene3d implements Replay3DExportSource {
       try {
         this.renderer.setRenderTarget(this.post.composer.readBuffer)
         object.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true } })
-        this.renderer.compile(object, this.camera, this.scene)
+        withPlayerCompileProbes([object], () => this.renderer.compile(object, this.camera, this.scene))
       } finally {
         for (const o of hidden) o.visible = false
         this.renderer.setRenderTarget(target)
       }
       return programs.length === before
     })
-    // Objects made after the warm-up that draw nothing until a later moment (a remade shield
-    // shell): drawn once as the scene pass will draw them (the scene's lights, its next buffer),
-    // everything else hidden, one pixel, the shadows left as they are.
-    setLateDrawer(this.lateDrawer = (objects) => {
-      const keep = new Set<THREE.Object3D>()
-      for (const root of objects) {
-        root.traverse((o) => keep.add(o))
-        root.traverseAncestors((o) => keep.add(o))
-      }
-      const hidden: THREE.Object3D[] = []
-      // A hidden holder (a player not spawned yet) is shown for the draw.
-      const shown: THREE.Object3D[] = []
-      for (const root of objects) root.traverseAncestors((o) => { if (!o.visible) { shown.push(o); o.visible = true } })
-      this.scene.traverse((o) => {
-        if (keep.has(o) || !o.visible || (o as THREE.Light).isLight) return
-        if ((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine || (o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite) { hidden.push(o); o.visible = false }
-      })
-      const target = this.renderer.getRenderTarget()
-      const buffer = this.post.composer.readBuffer
-      const scissor = buffer.scissor.clone()
-      const scissorTest = buffer.scissorTest
-      const autoUpdate = this.renderer.shadowMap.autoUpdate
-      const needsUpdate = this.renderer.shadowMap.needsUpdate
-      const culled = objects.map((o) => o.frustumCulled)
-      try {
-        for (const o of objects) o.frustumCulled = false
-        this.renderer.shadowMap.autoUpdate = false
-        this.renderer.shadowMap.needsUpdate = false
-        buffer.scissor.set(0, 0, 1, 1)
-        buffer.scissorTest = true
-        this.renderer.setRenderTarget(buffer)
-        this.renderer.render(this.scene, this.camera)
-      } finally {
-        buffer.scissor.copy(scissor)
-        buffer.scissorTest = scissorTest
-        this.renderer.shadowMap.autoUpdate = autoUpdate
-        this.renderer.shadowMap.needsUpdate = needsUpdate
-        objects.forEach((o, i) => { o.frustumCulled = culled[i] })
-        for (const o of hidden) o.visible = true
-        for (const o of shown) o.visible = false
-        this.renderer.setRenderTarget(target)
-      }
+    // Objects made after the warm-up (a remade shield shell, anything through linkThenShow): drawn
+    // once while hidden into the scene pass's next buffer and the exposure meter's target (lateDraw3d).
+    const drawOnce = makeLateDrawer({
+      renderer: this.renderer,
+      scene: this.scene,
+      camera: this.camera,
+      buffer: () => this.post.composer.readBuffer,
+      meter: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel),
     })
+    setLateDrawer(this.lateDrawer = (objects) => withPlayerCompileProbes(objects, () => drawOnce(objects)))
     this.gpu = new GpuTimer(this.renderer)
     this.lighting.split.gpu = this.post.gpu // the shadow updates timed apart from the render they run in
     installPerfToggles()
     this.uninstallSceneCensus = installSceneCensus(this.scene)
+    installMapCensus(this.renderer, this.scene, this.camera)
     this.drawCensus = installDrawCensus(this.renderer, this.post.gpu)
+    installReplayScreenHook() // `window.__it3dReplayScreen.run`, the step 6 screen (loaded on first run)
     // The knobs as read at the frame's start (bodyCull: the perf switch).
     installBodyCull(this.scene, () => this.knobs.bodyCull)
+    // The particle near fade's fadeDepthMultiplier from each render's own camera (nearFadeDepth3d).
+    installParticleFadeDepth(this.scene)
     const self = this
     this.cameraPlacement = new ReplayCamera3d({
       get tracks() { return self.tracks }, get povXuid() { return self.povXuid }, get mode() { return self.mode },
       get action() { return self.action }, get originAboveFloor() { return self.originAboveFloor }, get framesPerSecond() { return self.fps },
       get subjects() { return self.scriptSubjects }, get gameFov() { return self.gameFovDeg },
       camera: this.camera, pickables: () => self.groundSurfaces(), raycaster: this.raycaster,
+      headMarker: () => self.weaponModels?.heldTables()?.markers.get('head')?.[0] ?? null,
       setLens: (lens) => self.post.setLens(lens), // a playing script's depth of field, screen and export alike
     })
     // The console's knobs (perfToggles3d) are read per frame; the pose half rate's ledger and the
@@ -893,6 +1016,9 @@ export class ReplayScene3d implements Replay3DExportSource {
         slow: { get: () => this.slowFrames.slow },
       })
       window.__it3dSlowFrames = this.slowWindow
+      // The raw frame record (`frameRecord3d`, `window.__it3dFrames`), off until started.
+      installFrameRecord()
+      frameRecorder.setMetaSource(() => this.frameRecordMeta())
     }
     this.exportScene = new ReplayExportScene3d({
       renderer: this.renderer, camera: this.camera, orbit: this.orbit, labels: this.labels,
@@ -932,7 +1058,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         const auto = this.lighting.autoExposureActive ? this.autoExposure : null
         if (!auto) return
         // The players hidden from the main camera leave the meter's draw too, as on the screen.
-        this.meterHide.draw(this.meterRoots(), () => auto.meterFrame(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel))
+        this.meterDraw(() => auto.meterFrame(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel))
       },
       autoExposureLand: () => { const auto = this.lighting.autoExposureActive ? this.autoExposure : null; auto?.landRead() },
       autoExposureStep: (frame, dtFrames) => {
@@ -946,8 +1072,35 @@ export class ReplayScene3d implements Replay3DExportSource {
       redReticle: (frame, allegiance, held) => this.redReticle(frame, allegiance, held),
     })
   }
+  private playPointsOf(tracks: Tracks3d): THREE.Vector3[] {
+    return tracks.players
+      .flatMap((p) => tracks.allPoints(p.xuid))
+      .map((p) => new THREE.Vector3(...toThree(p.x, p.y, p.z)))
+  }
+
+  private probeEyes(points: readonly THREE.Vector3[]): THREE.Vector3[] {
+    return points.map((p) => p.clone().setY(p.y + EYE_HEIGHT))
+  }
+
+  /** Shared by the page and draw thread. Never hold a temporary material change across the await. */
+  async compileAndAttachMap(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color, reflections: boolean, signal: AbortSignal): Promise<void> {
+    let points: THREE.Vector3[] | undefined
+    try {
+      if (reflections && currentPerfToggles(this.knobs).oneMapCompile) {
+        points = this.playPointsOf(tracks)
+        const eyes = this.probeEyes(points)
+        timedSync('map:prepare-probes', () => this.lighting.prepareMapProbes(eyes, model))
+      }
+      await timed('map:capture-compile', () => this.compileForCapture(model.root))
+      if (signal.aborted || this.disposed) return
+      timedSync('map:attach', () => this.attach(model, tracks, colorOf, points))
+    } finally {
+      this.lighting.cancelPreparedMap()
+    }
+  }
+
   /** attach poses the map and the players, lights the play area, and captures the environment. */
-  attach(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color): void {
+  attach(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color, preparedPoints?: THREE.Vector3[]): void {
     this.model = model
     this.tracks = tracks
     this.colorOf = colorOf
@@ -987,9 +1140,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.applyLevelGrade()
     })
     this.lighting.setMapSurfaces(model.surfaces)
-    const playPoints = tracks.players
-      .flatMap((p) => tracks.allPoints(p.xuid))
-      .map((p) => new THREE.Vector3(...toThree(p.x, p.y, p.z)))
+    const playPoints = preparedPoints ?? this.playPointsOf(tracks)
     if (playPoints.length > 0) {
       const playBox = new THREE.Box3().setFromPoints(playPoints).expandByScalar(PLAY_MARGIN)
       playBox.max.y += PLAY_HEADROOM
@@ -1005,7 +1156,11 @@ export class ReplayScene3d implements Replay3DExportSource {
         // A model reused from the session cache keeps its previous match's probe copies until
         // this reset: without it `adoptCopies` would pile new ones on top on every reattach.
         model.glowAnimation.resetCopies()
-        this.lighting.captureProbes(playPoints.map((p) => p.clone().setY(p.y + EYE_HEIGHT)), model.surfaces, model.reflections, model.reflectionPlaces, model.reflectionVolumes, model.deferredReflections, model.forgeReflectionVolumes, model.forgeProbeBake ? model.globalCube : null, model.globalCubeReferenced)
+        this.lighting.captureProbes(this.probeEyes(playPoints), model.surfaces, model.reflections, model.reflectionPlaces, model.reflectionVolumes, model.deferredReflections, model.forgeReflectionVolumes, model.forgeProbeBake ? model.globalCube : null, model.globalCubeReferenced)
+        if (this.reflectionVariant) {
+          const enabled = currentPerfToggles(this.knobs).onePlayerCompile && !model.forgeProbeBake && !model.forgeReflectionVolumes.length
+          setPlayerCompileProbes(this.reflectionVariant, enabled ? this.lighting.playerCompileProbes() : null)
+        }
         model.glowAnimation.adoptCopies(model.surfaces) // the probes copied shared materials
       })
       this.playTop = playBox.max.y
@@ -1039,6 +1194,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // After the probes are assigned: surfaces sharing a material are drawn together.
       model.batchDraws({ probeOf: (m) => this.lighting.probeOf(m), reflectionOf: levelReflectionValue, slotOf: (m) => this.lighting.probeSlotOf(m) })
       freezeStatic(model.root)
+      this.mapPieces = cullPieces(model.root, 'map-pieces') // after the batches and merges: what is still drawn on its own
       // The map's moving nodes: their world matrices are refreshed by `apply` each frame, since
       // the frozen map root the matrix walk skips them.
       this.motion = new MapMotion(model.root)
@@ -1049,6 +1205,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // matrices current since `freezeStatic`.
       this.mapFar = this.playCenter ? farPlaneFor(drawnBox([model.root]), this.playCenter, this.playReach) : CAMERA_FAR_MIN
       this.setFar(this.mapFar)
+      markStillUnder(model.root, glowMoves) // every material the map draws is made by now
     })
     seg('avatars', () => {
       for (const p of tracks.players) {
@@ -1070,12 +1227,14 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
 
   /** enableAction poses the action layers (shots, flights, deaths, objects, vehicles); `inputs` is re-read each frame. */
-  enableAction(doc: ReplayDocumentReady, inputs: () => Action3dInputs, meshPath?: string, mapEffects?: boolean): void {
+  enableAction(doc: ReplayDocumentReady, inputs: () => Action3dInputs, meshPath?: string, mapEffects?: boolean, killEffects?: boolean): void {
     const tracks = this.tracks
     if (!tracks || !this.model || this.action) return
     // The "Map effects" switch as the match opens (`setLook` arrives after this call): it decides
     // whether the level effects layer is built at all (`ActionContext.levelEffectsEnabled`).
     if (mapEffects !== undefined) this.lookLevelEffects = mapEffects
+    // The "Kill effects" switch as the match opens, for the same reason (the layer's pools are made at load).
+    if (killEffects !== undefined) this.lookKillEffects = killEffects
     this.actionArgs = { inputs, meshPath }
     this.doc = doc
     this.actionInputs = inputs
@@ -1087,6 +1246,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.action = buildActionScene({
       levelEffectsUrl: meshPath,
       levelEffectsEnabled: this.lookLevelEffects,
+      killEffectsEnabled: () => this.lookKillEffects,
       // `sight`: the lens flares' sight rays (levelLensFlares3d particleCastOccluded) list and build no cube.
       particleCast: (from: THREE.Vector3, dir: THREE.Vector3, length: number, sight?: boolean, triangle: THREE.Triangle | null = null) =>
         this.particleCast(from, dir, length, sight, triangle),
@@ -1112,6 +1272,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       weaponPadOffset: (id) => this.weaponModels?.padOffset(id) ?? null,
       weaponGroundScale: (id) => this.weaponModels?.groundScale(id) ?? null,
       flagModel: (id, team, ink) => this.weaponModels?.flagModel(id, team, ink) ?? null,
+      flagModelLoaded: (id, team) => this.weaponModels?.flagModelLoaded(id, team) ?? Promise.resolve(null),
       grenadeModel: (rank) => this.weaponModels?.grenade(rank) ?? null,
       projectileModel: (key) => this.weaponModels?.projectile(key) ?? null,
       projectileModelLoaded: (key) => this.weaponModels?.projectileLoaded(key) ?? Promise.resolve(null),
@@ -1171,7 +1332,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.camera.getWorldPosition(out)
         out.addScaledVector(dir, distance)
       },
-      flashes: this.lighting.flashes, baked: this.model?.baked ?? null, probeAt: (p) => this.lighting.probeAt(p), reflectionAt: (p) => this.lighting.reflectionAt(p),
+      flashes: this.lighting.flashes, moreFlashes: (frame) => this.addPadLights(frame), baked:this.model?.baked ?? null, probeAt: (p) => this.lighting.probeAt(p), reflectionAt: (p) => this.lighting.reflectionAt(p),
       sunLight: () => this.lighting.sun,
       restingGrenades: () => this.forgeProps?.restingGrenades(this.restingGrenadeList) ?? [],
     })
@@ -1297,7 +1458,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const target = this.renderer.getRenderTarget()
     try {
       this.renderer.setRenderTarget(this.post.composer.readBuffer)
-      void compileReady(this.renderer, this.scene, this.camera, null)
+      void withPlayerCompileProbes([this.scene], () => compileReady(this.renderer, this.scene, this.camera, null))
     } catch (error) {
       console.warn('3D replay: early compile unavailable', error)
     } finally { this.renderer.setRenderTarget(target) }
@@ -1330,10 +1491,73 @@ export class ReplayScene3d implements Replay3DExportSource {
   preparePlayerRigs(): void {
     const arms = this.arms
     if (!arms || !this.doc) return
+    // Before the rigs: their gadget families, so each rig's load hangs them as it arrives.
+    this.prepareHandGadgets()
     arms.preloadGated(clesRigsRejeu(this.doc))
     const xuid = this.povXuid
     if (xuid) arms.preparePlayer(xuid, this.armory)
     this.paintCarriedWeapons()
+  }
+
+  /**
+   * prepareHandGadgets: during the load, with the rigs (`preparePlayerRigs`), the equipment whose
+   * gadget the first-person hand shows (a use clip plays for it, `firstPersonUseFamilies`, or it
+   * stays on its use marker while carried): its model, the held tables and its paint are requested
+   * now and, once there, handed to the rigs (`FirstPersonArms3d.prepareGadgets`), which hang a
+   * hidden copy on every loaded rig and on each rig still loading before it joins. Tracked by the
+   * load gate, so the warm-up compiles them with `loadedRoots`. A copy made at its first show
+   * linked inside the draw (e67b8f52, 2026-12-18: the camo module's mat_28f4f7ce under b_l_grip).
+   */
+  private prepareHandGadgets(): void {
+    const arms = this.arms
+    const models = this.weaponModels
+    const doc = this.doc
+    if (!arms || !models || !doc) return
+    const used = firstPersonUseFamilies(doc)
+    const candidates = [...new Set([...used, ...carriedFamilies(doc)])]
+    if (candidates.length === 0) return
+    for (const family of candidates) models.model(family)
+    const ready = (async () => {
+      const tables = await models.heldTablesRead()
+      const families = candidates.filter((f) => {
+        const placement = placementOf(tables, f)
+        return !!placement?.use && (used.includes(f) || staysOnUseMarker(placement))
+      })
+      await Promise.all(families.map((f) => models.modelLoaded(f)))
+      // The paint the shown copy wears (`gadgetLook`'s coat): a copy made bare is made again at its show.
+      const armory = this.armory
+      if (armory) {
+        await Promise.race([
+          Promise.all(families.map((f) => {
+            const key = models.modelKey(f)
+            const model = models.model(f)
+            return key && model ? armory.paintObject(key, model) : null
+          })),
+          new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS)),
+        ])
+      }
+      if (this.arms === arms && !this.disposed) arms.prepareGadgets(families)
+    })().catch((error: unknown) => console.warn('3D replay: first-person gadgets not prepared', error))
+    void models.gate?.track(ready)
+  }
+
+  /**
+   * playerWeapon: the model player `xuid` holds weapon `key` in: his film's weapon model for it
+   * (`weapon_models`, loaded during the load and in the warm-up's sources), else `fallback` (the
+   * weapon's default model) when he has none, it is not loaded, or the server has none (404).
+   */
+  private playerWeapon(xuid: string, key: string, fallback: THREE.Object3D | null): THREE.Object3D | null {
+    const weaponModel = this.armory?.weaponModelOf(xuid, key) ?? null
+    return (weaponModel ? this.weaponModels?.weaponModel(key, weaponModel) : null) ?? fallback
+  }
+
+  /** playerWeaponLoaded: `playerWeapon` once its load settles (the default model's when the weapon model is absent). */
+  private async playerWeaponLoaded(xuid: string, key: string): Promise<THREE.Object3D | null> {
+    const models = this.weaponModels
+    if (!models) return null
+    const weaponModel = this.armory?.weaponModelOf(xuid, key) ?? null
+    const own = weaponModel ? await models.weaponModelLoaded(key, weaponModel) : null
+    return own ?? models.modelLoaded(key)
   }
 
   /**
@@ -1348,7 +1572,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (!models || !armory || !doc) return
     for (const xuid of this.avatars.keys()) {
       for (const key of playerRigKeys(doc, xuid)) {
-        const painted = models.modelLoaded(key).then((model) => (model ? armory.paintWeapon(xuid, key, model) : null)).catch(() => null)
+        const painted = this.playerWeaponLoaded(xuid, key).then((model) => (model ? armory.paintWeapon(xuid, key, model) : null)).catch(() => null)
         void (models.gate?.track(painted) ?? painted)
       }
     }
@@ -1366,14 +1590,19 @@ export class ReplayScene3d implements Replay3DExportSource {
     const doc = this.doc
     if (!models || !doc) return 0
     let made = 0
+    const held: HeldWeaponRecord[] = []
     for (const [xuid, a] of this.avatars) {
       for (const key of playerRigKeys(doc, xuid)) {
-        const model = models.model(key)
+        const model = this.playerWeapon(xuid, key, models.model(key))
+        const weaponModel = this.armory?.weaponModelOf(xuid, key) ?? null
+        const ownKey = weaponModel && model && models.weaponModel(key, weaponModel) === model ? weaponModelVariantKey(key, weaponModel) : null
+        held.push({ xuid, weapon: key, weaponModel, drawn: model ? ownKey ?? key : null })
         if (!model) continue
         const coat = this.armory?.weaponCoat(xuid, key, model) ?? null
         if (prepareHeldCopy(a, model, coat, this.charms?.charmFor(xuid, key) ?? null)) made++
       }
     }
+    publishHeldWeapons(held)
     return made
   }
 
@@ -1396,11 +1625,11 @@ export class ReplayScene3d implements Replay3DExportSource {
     // The S7 scope lens's bitmaps (scopeLens3d), counted by the index reads like the shield's.
     if (models) loadScopeLensBitmaps(models.base)
     // The lens's CVW mask draws the players' Spartan copies (bodies and armor).
-    setScopeLensSubjects(() => {
+    setScopeLensSubjects(models && (() => {
       const roots: THREE.Object3D[] = []
       for (const a of this.avatars.values()) if (a.spartan) roots.push(a.spartan.rig.root)
       return roots
-    })
+    }))
     // The weapons' animated lights follow the look's glow animation, as the map's (`animateGlow`).
     models?.glowAnimation.setEnabled(this.lookGlow)
     this.arms?.glowAnimation.setEnabled(this.lookGlow)
@@ -1441,6 +1670,20 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
 
   /**
+   * releaseMapTexels: the map's textures already on the GPU drop their CPU levels (`texelRelease3d`),
+   * at ready and once more 30 s later for those first drawn since.
+   */
+  releaseMapTexels(): void {
+    const run = () => {
+      if (this.disposed || !this.model) return
+      const { images, bytes, kept } = releaseUploadedTexels(this.model.root, this.renderer, (b) => parseKtx2Bytes(this.textureLoader, b))
+      if (images > 0) console.info(`3D replay: ${images} map texture images left the CPU (${Math.round(bytes / 1048576)} MB), ${kept.images} stay for the batches (${Math.round(kept.bytes / 1048576)} MB)`)
+    }
+    run()
+    setTimeout(run, 30_000)
+  }
+
+  /**
    * feedArms hands the first-person arms the match's players (with their teams) and the armory, so
    * every player's rig paint prepares (`RigPreparation3d`: at load in a small match), not only the
    * followed player's at the switch.
@@ -1464,8 +1707,10 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   /**
    * showCarried hangs the equipment life `slot` carries at frame `f` on player `xuid`'s Spartan, at
-   * its carried marker (`heldEquipment3d`), faded at camo `camo`; nothing in first person (the body
-   * is not drawn), without a Spartan, or without a known marker.
+   * its carried marker (`heldEquipment3d`), or at its use marker while the frame's mix plays the
+   * family's third-person activation (`activationPlaying`: the Active Camo from the belt to the left
+   * hand), faded at camo `camo`; nothing in first person (the body is not drawn), without a
+   * Spartan, or without a known marker.
    */
   private showCarried(xuid: string, a: Avatar, slot: number | null, f: number, firstPerson: boolean, camo: number): void {
     const family = slot !== null && !firstPerson && a.spartan ? this.action?.carriedFamily(slot, f) ?? null : null
@@ -1475,7 +1720,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       return
     }
     const tables = this.weaponModels?.heldTables() ?? null
-    const marker = markerFor(tables, placementOf(tables, family)?.carried ?? '', this.armorChoice(xuid))
+    const placement = placementOf(tables, family)
+    const using = !!placement?.use && activationPlaying(a.mix, a.spartan?.rig.clips?.clips.equipmentActivation?.[family])
+    const marker = markerFor(tables, (using ? placement?.use : placement?.carried) ?? '', this.armorChoice(xuid))
     const bone = marker && a.spartan ? boneNamed(a.spartan.rig.root, marker.bone, this.gadgetBones) : null
     if (!gadget) this.gadgets.set(xuid, (gadget = new HeldGadget(() => this.camoInMatch())))
     gadget.show(this.weaponModels?.model(family) ?? null, bone, marker, camo, this.gadgetLook(family, tables))
@@ -1547,6 +1794,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const doc = this.doc
     if (!models || !doc) return []
     try {
+      // The first-person hand's copies are the rigs' own (`prepareHandGadgets`); these are the carried ones.
       const families = carriedFamilies(doc)
       if (families.length === 0) return []
       const deadline = performance.now() + EFFECT_POOLS_WAIT_MS
@@ -1670,6 +1918,11 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.forgeProps.setGrenadeModels(wm ? (rank) => wm.grenade(rank) : null)
       this.forgeProps.attach(this.scene)
     })
+    const standing = this.forgeProps?.standing() ?? []
+    this.propSpots = cullSpots('layer-props', standing.map((o) => new THREE.Box3().setFromObject(o).expandByScalar(PROP_REACH)))
+    standing.forEach((o, i) => this.propSpots?.set(i, o))
+    // The props are out of the static tree: what is left never moves.
+    this.layerPieces = timedSync('variant:attach:pieces', () => cullPieces(layer.root, 'layer-pieces'))
     this.forgePropsDoc = null
     this.forgeRestVersion = -1
     if (layer.lightCones) this.scene.add(layer.lightCones.root)
@@ -1679,6 +1932,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     timedSync('variant:attach:floor', () => this.remeasureFloorDrop())
     timedSync('variant:attach:top', () => this.top?.sync(this.ciel, this.mapRoots()))
     timedSync('variant:attach:pad-glow', () => this.padGlow?.setObjects(layerObjects(layer.root)))
+    markStillUnder(layer.root, glowMoves)
   }
 
   /**
@@ -1691,6 +1945,10 @@ export class ReplayScene3d implements Replay3DExportSource {
     const layer = this.layer
     if (!layer) return
     this.layer = null
+    this.layerPieces?.()
+    this.layerPieces = null
+    this.propSpots?.dispose()
+    this.propSpots = null
     // Before the batches: the prepass shares their storage and restores their draw hooks.
     this.layerPrepass?.dispose()
     this.layerPrepass = null
@@ -1812,6 +2070,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.padGlow = new PadGlow3d(this.scene, base)
     // The active camo's distortion texture (`activeCamo3d`), from the same library.
     loadCamoDistortion(base)
+    // The outline fill's pattern textures (outlinePatterns3d), from the same library; counted by the index reads the load waits for.
+    loadOutlinePatterns(base)
     // Every equipment pad of the map, resolved from map.mvar and the game variant (Go internal/placed).
     this.padGlow.setEquipmentPads(this.doc?.mapWeaponPads?.equipmentPads ?? [])
     this.padGlow.setObjects(this.layer ? layerObjects(this.layer.root) : null)
@@ -1822,6 +2082,19 @@ export class ReplayScene3d implements Replay3DExportSource {
   private async preparePadGlow(): Promise<THREE.Object3D | null> {
     if (!this.ensurePadGlow()) return null
     return this.padGlow!.prepare()
+  }
+
+  /**
+   * addPadLights adds the weapon pads' cheap lights to the flash set (`PadGlow3d.addLights`), inside
+   * the action's begin/end window: each pad's shown state read for this very frame (the pickups
+   * layer's `full`, as `placePadGlow`), none in the top view.
+   */
+  private addPadLights(frame: number): void {
+    const glow = this.weaponPadGlow
+    if (!glow || this.view === 'top') return
+    this.weaponPadGlowSpots.forEach((s, i) => { this.weaponPadGlowShown[i] = padStateAt(s.pad, frame) === 'full' })
+    glow.setWeaponPadsShown(this.weaponPadGlowShown)
+    glow.addLights(this.lighting.flashes, this.camera.position, (frame * this.msPerFrame) / 1000)
   }
 
   /** placePadGlow sets the pads' lens flares for the camera as placed (made on the library's arrival). */
@@ -1931,6 +2204,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lookVolumetricLight = look.volumetricLight ?? false
     this.lookLevelEffects = look.levelEffects ?? LOOK3D_DEFAULT.levelEffects ?? false
     this.applyLevelEffects()
+    this.lookKillEffects = look.killEffects ?? LOOK3D_DEFAULT.killEffects ?? true
     this.lighting.setLevelHaze(this.lookLevelHaze)
     this.applyVolumetric()
     this.applyLevelGrade()
@@ -1952,6 +2226,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   private animateGlow(seconds: number): void {
     this.model?.lightCones?.update(seconds)
     this.layer?.lightCones?.update(seconds)
+    this.weaponModels?.updateFlags(seconds)
     if (!this.lookGlow) return
     this.model?.glowAnimation.update(seconds)
     this.layer?.glowAnimation.update(seconds)
@@ -1960,10 +2235,32 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.arms?.glowAnimation.update(seconds)
   }
 
-  /** setFovPreference applies the game's field-of-view setting (horizontal degrees at 16:9): the camera's base vertical field. */
+  /** setFovPreference applies the game's field-of-view setting (degrees, the camera's horizontal angle at 4:3): the camera's base vertical field. */
   setFovPreference(gameFovDeg: number): void {
     this.gameFovDeg = gameFovDeg
+    this.lensOverride = null
     this.scopeView.setBaseFov(this.camera, verticalFovOf(gameFovDeg))
+  }
+
+  /** A tool's lens (vertical degrees, `look --lens`) over the FOV setting's base field, null when none. */
+  private lensOverride: number | null = null
+
+  /**
+   * setLens: a tool's free-camera lens (`__it3dPlayer.setLens`, `look --lens`): the camera's base
+   * vertical field set through the FOV setting's own path (`scopeView.setBaseFov`); null restores
+   * the setting's field. Answers the field the camera now has (the read back). The setting moved
+   * while a lens is on drops the lens.
+   */
+  setLens(verticalDeg: number | null): number {
+    this.lensOverride = verticalDeg
+    this.scopeView.setBaseFov(this.camera, verticalDeg ?? verticalFovOf(this.gameFovDeg))
+    window.__it3dWake?.()
+    return this.camera.fov
+  }
+
+  /** The tool's lens now (vertical degrees), null when the FOV setting's field draws. */
+  lens(): number | null {
+    return this.lensOverride
   }
 
   /** setResolutionCap applies the drawer's Resolution setting (`RESOLUTION_3D_CAP`); the new ratio takes effect at the next frame (`applyKnobs`). */
@@ -2041,6 +2338,7 @@ export class ReplayScene3d implements Replay3DExportSource {
    * same as any other switch to free.
    */
   setFreePose(pos: ScriptVec3, target: ScriptVec3): void {
+    this.mapAbove = null // a look's height cut ends with its pose
     this.setMode('free')
     const [px, py, pz] = toThree(pos[0], pos[1], pos[2])
     const [tx, ty, tz] = toThree(target[0], target[1], target[2])
@@ -2051,8 +2349,123 @@ export class ReplayScene3d implements Replay3DExportSource {
     filmTickForce(this.filmTick) // a camera jump must show the new view's film at once
   }
 
+  /** cutAbove hides the map over height `z` (GAME) in the 3D view (`mapCut3d`), until null, the next pose or another camera: a tool's look from above under a roof. */
+  cutAbove(z: number | null): void { this.mapAbove = z }
+
   /**
-   * currentHolds: the holds active at the current script time, by xuid (`activeHolds`); empty when
+   * lookProbe: what a camera at `cam` looking at `target` would face (`cameraLook3d`, `theater.mjs look`),
+   * GAME coordinates: the sight to each of `points` (`sightBlockOf`, both ways, past the map's
+   * cut), the drop to the floor below it (`floorCast`, null past LOOK_MAX_DROP), whether a
+   * surface lies within LOOK_INSIDE_REACH in an axis direction, and the near cover of that frame
+   * (`nearCover`). The camera is posed for the measure and put back after. `above` (GAME z): measured
+   * with the map hidden over that height, as `cutAbove` draws it.
+   */
+  lookProbe(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[], vfovDeg?: number, above: number | null = null): LookProbe {
+    const savedPos = this.camera.position.clone()
+    const savedQuat = this.camera.quaternion.clone()
+    const savedFov = this.camera.fov
+    const c = new THREE.Vector3(...toThree(cam[0], cam[1], cam[2]))
+    const t = new THREE.Vector3(...toThree(target[0], target[1], target[2]))
+    try {
+      this.camera.position.copy(c)
+      this.camera.lookAt(t)
+      // A lens asked for (`vfovDeg`): the near cover is measured through it, and put back after.
+      if (vfovDeg !== undefined && vfovDeg !== savedFov) {
+        this.camera.fov = vfovDeg
+        this.camera.updateProjectionMatrix()
+      }
+      this.camera.updateMatrixWorld()
+      const forward = this.camera.getWorldDirection(new THREE.Vector3())
+      const near = this.sightNear()
+      const blocked = this.withSightCast((cast) => points.map((p) => {
+        const q = toThree(p[0], p[1], p[2])
+        return sightBlockOf([c.x, c.y, c.z], q, near, [forward.x, forward.y, forward.z], above === null ? cast : castBelow(cast, above))
+      })) ?? points.map(() => null)
+      const floor = this.floorCast()
+      // A camera over the cut has no map around it: its floor is the first one under the cut.
+      const over = above === null ? 0 : Math.max(0, c.y - above)
+      const y = floor && over < LOOK_MAX_DROP ? floor(over > 0 ? new THREE.Vector3(c.x, above!, c.z) : c, LOOK_MAX_DROP - over) : null
+      const caster = this.surfaceCaster()
+      const axes = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+      const inside = over === 0 && axes.some(([x, yy, z]) => caster.cast(c, new THREE.Vector3(x, yy, z), LOOK_INSIDE_REACH, true) !== null)
+      // The inside test (`shellInside`): the caster's first hit is double-sided and keeps the
+      // face's own normal, so a hit whose normal points along the ray is a back face.
+      const shell = LOOK_SHELL_DIRS.map((d) => {
+        const dir = new THREE.Vector3(...toThree(d[0], d[1], d[2])).normalize()
+        const hit = over > 0 ? null : caster.cast(c, dir, LOOK_SHELL_REACH)
+        return hit ? { dist: hit.point.distanceTo(c), back: hit.normal.dot(dir) > 0 } : null
+      })
+      return { blocked, floorDrop: y === null ? null : c.y - y, inside, nearCover: this.nearCover(t, forward, above), shell }
+    } finally {
+      this.camera.position.copy(savedPos)
+      this.camera.quaternion.copy(savedQuat)
+      if (this.camera.fov !== savedFov) {
+        this.camera.fov = savedFov
+        this.camera.updateProjectionMatrix()
+      }
+      this.camera.updateMatrixWorld()
+    }
+  }
+
+  /**
+   * lookProject: GAME points on the 3D view as drawn now: CSS px and whether each is in the
+   * frustum; with the view's size and the camera's vertical field of view and aspect (`cameraLook3d`).
+   */
+  lookProject(points: readonly ScriptVec3[]): { points: LookScreenPoint[]; width: number; height: number; vfov: number; aspect: number } {
+    const el = this.renderer.domElement
+    const width = this.cssW >= 0 ? this.cssW : el.clientWidth || el.width
+    const height = this.cssH >= 0 ? this.cssH : el.clientHeight || el.height
+    this.camera.updateMatrixWorld()
+    const out = points.map((p) => {
+      const v = new THREE.Vector3(...toThree(p[0], p[1], p[2])).project(this.camera)
+      const inFrustum = v.z >= -1 && v.z <= 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1
+      return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height, inFrustum }
+    })
+    return { points: out, width, height, vfov: this.camera.fov, aspect: this.camera.aspect }
+  }
+
+  /** lookShot: the drawn flight of the ledger's `shot/<index>` at the shown frame, GAME coordinates; null when it cannot be placed. */
+  lookShot(index: number): { from: ScriptVec3; to: ScriptVec3 } | null {
+    const f = this.action?.shotFlight(index, this.lastFrame)
+    if (!f) return null
+    const game = (v: THREE.Vector3): ScriptVec3 => [v.x, -v.z, v.y]
+    return { from: game(f.from), to: game(f.to) }
+  }
+
+  /**
+   * lookWeapon: the weapon drawn in a player's hand at the shown frame (`drawnWeapon`: the copy
+   * `showWeapon` holds on the Spartan's right grip), as its world box's two far corners, GAME
+   * coordinates; null when no weapon model draws in his hand (dead, hidden, none held, first person).
+   */
+  lookWeapon(xuid: string): ScriptVec3[] | null {
+    const drawn = drawnWeapon(this.avatars.get(xuid))
+    if (!drawn) return null
+    drawn.model.updateWorldMatrix(true, true)
+    const box = new THREE.Box3().setFromObject(drawn.model)
+    if (box.isEmpty()) return null
+    const game = (v: THREE.Vector3): ScriptVec3 => [v.x, -v.z, v.y]
+    return [game(box.min), game(box.max)]
+  }
+
+  /** lookPlateDrop: how far (u) a player's name tag is down with his lowered head at the shown frame (`tagDropNow`). */
+  lookPlateDrop(xuid: string): number {
+    return this.avatars.get(xuid)?.tagDrop ?? 0
+  }
+
+  /** tagDropNow: how far player `a`'s tag comes down with his head as posed this frame (`tagDropOf`, the library's body markers). */
+  private tagDropNow(a: Avatar): number {
+    const markers = this.weaponModels?.heldTables()?.markers
+    return markers ? tagDropOf(markerHeightOf(a, markers.get('chud_nav_point')?.[0]), markerHeightOf(a, markers.get('head')?.[0])) : 0
+  }
+
+  /** lookObject: a film object's center at the shown frame, GAME coordinates (`objectCenter`); null when the scene cannot place it. */
+  lookObject(object: SceneObject): ScriptVec3 | null {
+    const v = this.objectCenter(object, this.lastFrame)
+    return v ? [v.x, -v.z, v.y] : null
+  }
+
+  /**
+   * currentHolds:the holds active at the current script time, by xuid (`activeHolds`); empty when
    * the camera is not scripted. Cached on (script, time) so a frame's many reads resolve once.
    */
   private currentHolds(): Map<string, Hold> {
@@ -2127,6 +2540,18 @@ export class ReplayScene3d implements Replay3DExportSource {
     return this.scriptSubjects
   }
 
+  /**
+   * lifeAtFrame: whether the player is alive at a frame (`Tracks3d.lifeAt`); between lives, the
+   * bounding lives' frames and the death spot's feet in GAME coordinates, dropped as
+   * `scriptSubjectAt` drops them, so it names the place `look` would frame. Null without tracks.
+   */
+  lifeAtFrame(xuid: string, frame: number): LifeAt3d | null {
+    const life = this.tracks?.lifeAt(xuid, frame) ?? null
+    if (!life || life.alive || !life.deathPos) return life
+    const [x, y, z] = life.deathPos
+    return { ...life, deathPos: [x, y, z - this.originAboveFloor] }
+  }
+
   scriptSubjectAt(xuid: string, frame: number, sMs?: number): { x: number; y: number; z: number; h: number } | null {
     const held = this.holdOf(xuid, sMs)
     // The feet use the drop the bodies are drawn with (`placeAvatars`: `originAboveFloor`), so an
@@ -2158,6 +2583,9 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.povRestore = null
         this.cameraPlacement.povSegment = null
       }
+      // Already free: nothing to switch. Re-applying it would pull the camera behind the followed
+      // player and undo a direct pose (`setFreePose`) when the page's mode catches up with it.
+      if (mode === 'free' && this.mode === 'free') return
       this.applyMode(mode)
     }
   }
@@ -2379,6 +2807,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   setMinimap(on: boolean): void { this.top?.setMinimap(on) }
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
   minimapHit(x: number, y: number): boolean { return this.top?.minimapHit(x, y) ?? false }
+  /** The corner minimap's square while it is drawn (CSS px from the canvas's top left). */
+  get minimapRect(): { left: number; top: number; side: number } | null { return this.top?.minimapRect ?? null }
   /** The whole map image for the broadcast control window's overview; null before the top-down view exists. */
   overviewImage(): OverviewImage | null { return this.top?.overviewImage() ?? null }
   /** Changes whenever the overview's image must be read again (-1 with no top-down view). */
@@ -2400,6 +2830,14 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (!this.top) return Promise.reject(new Error('renderTopDownImage: the scene has no top-down view (map not loaded, or no walked point)'))
     return this.top.renderImage(req)
   }
+  /** framePlayers: every living player as the last frame placed him (feet, three axes). */
+  framePlayers(): readonly { xuid: string; feet: THREE.Vector3 }[] { return this.topPlayers }
+  /** cameraAim: the orbit's center, the view camera's own vertical field of view (degrees) and the feet's drop, for the page's copy of the camera. */
+  cameraAim(): { target: [number, number, number]; fov: number; feetDrop: number } {
+    return { target: this.orbit.target.toArray(), fov: this.camera.fov, feetDrop: this.originAboveFloor }
+  }
+  /** drawingCamera: the camera the shown view draws with. */
+  drawingCamera(): THREE.Camera { return this.view === 'top' && this.top ? this.top.camera : this.camera }
   /** The canvas the renderer draws to; the page lays its chrome over it. */
   get canvas(): HTMLCanvasElement { return this.renderer.domElement }
 
@@ -2432,10 +2870,12 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.refreshHudLight()
     },
   )
+  /** The renderer's CSS size, read when the pixel ratio changes (`sizeComposerToBuffer`). */
+  private readonly ratioCssSize = new THREE.Vector2()
   /** The last `hudLight` call of each source, so a settled resize can lay it again. */
-  private readonly hudLightArgs = new Map<HudLightSource, { canvas: HTMLCanvasElement; over: Element; gain: number; cover: HTMLCanvasElement | null }>()
+  private readonly hudLightArgs = new Map<HudLightSource, { canvas: HTMLCanvasElement; over: Element; gain: number; cover: HTMLCanvasElement | null; linear: LinearPlacement | null }>()
   private refreshHudLight(): void {
-    for (const [source, a] of this.hudLightArgs) this.hudLight(source, a.canvas, a.over, a.gain, a.cover)
+    for (const [source, a] of this.hudLightArgs) this.hudLight(source, a.canvas, a.over, a.gain, a.cover, a.linear)
   }
 
   /** holdSize: an on-screen size reported during an export, applied when the export ends. */
@@ -2518,6 +2958,17 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
 
   /**
+   * withWarmLens runs `render` (the warm-up's first draw) with the depth of field pass in the composer:
+   * a lens is set when none is, and taken off after. The pass's programs and targets are then drawn at
+   * load, not at a camera script's first lens (`WarmupObjects.withLens`).
+   */
+  private withWarmLens(render: () => void): void {
+    if (this.post.dof) { render(); return }
+    this.post.setLens({ focusDistance: 10, aperture: 2.8 })
+    try { render() } finally { this.post.setLens(null) }
+  }
+
+  /**
    * prepCorpses fronts the hidden corpse copies that `Corpses3d.take` would otherwise pay lazily at
    * each death. Called once, after the first frame is drawn, so the load is not slowed by copies no
    * early frame shows.
@@ -2535,22 +2986,41 @@ export class ReplayScene3d implements Replay3DExportSource {
    * everything else (placement, cameras, tags, census, the draw) stays at display rate.
    */
   render(frame: number): PovStatus {
+    return finishPicture(this.picture(frame))
+  }
+
+  /**
+   * picture is one `render` in two halves: it stops once, with everything placed (players, camera, effects,
+   * the sun's shadows) and nothing drawn to the canvas yet, so the draw thread can place the next picture
+   * while it waits for the browser's signal (`drawWorker.placeAhead`). One left after its first half draws nothing;
+   * the next picture places everything again.
+   */
+  *picture(frame: number): Generator<undefined, PovStatus> {
     // The shield readbacks land here, at the frame's start, before any draw of this frame is queued:
     // `getBufferSubData` (on the HUD's own WebGL context) is a synchronous round trip that answers
     // only after every command queued before it, so a read inside the HUD's paint, after this
     // scene's draws, waits on the whole frame's GPU work; a read here waits only on the previous
     // frame's, already run.
+    const recording = frameRecorder.active
+    let renderAt = recording ? performance.now() : 0
+    dropUnfinished(this.renderer) // what a picture that threw left on three's stacks
     landShieldReadbacks()
+    if (recording) frameRecorder.set(RECORD_READBACK, performance.now() - renderAt)
+    // The depth pyramid's answer, read here too when `pyramidLand` asks (its own frame columns; `mapCullPyramid3d.land`).
+    this.mapCullPyramid.land()
     if (this.exportScene.held) return this.lastStatus
     // The slow-frame log (`slowFrames3d`): the whole call is timed below (at every return), against
     // the previous call's start. The screen's frames only — the export's `render` returns above.
-    const slowAt = performance.now()
+    let slowAt = performance.now()
     const slowGap = this.slowPrevAt ? slowAt - this.slowPrevAt : 0
     this.slowPrevAt = slowAt
     // A seek or a jump: the frame moved more than `FILM_TICK_JUMP` from the last ticked frame
     // (either direction, the fractional film frame) and the next frame must show it at once.
     const filmJump = this.filmTick.lastFrame !== null && Math.abs(frame - this.filmTick.lastFrame) > FILM_TICK_JUMP
     if (filmJump) filmTickForce(this.filmTick)
+    const filmMoved = frame !== this.filmTick.seen
+    filmTickRest(this.filmTick, frame, slowAt) // a short step of a paused film, and the film coming to rest
+    const forcedTick = this.filmTick.forced
     const filmTick = filmTickDue(this.filmTick, frame, performance.now(), typeof window !== 'undefined' && window.__it3dFilmTick === false)
     const slowSeeked = Math.abs(frame - this.slowPrevFilm) > 2 // a jump of more than 2 film frames from the previous call's (the slow log's `seeked`)
     this.slowPrevFilm = frame
@@ -2564,7 +3034,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lastFrameMetered = false
     // The casters' build budget is per rendered frame; on a frame the exposure meter will draw,
     // the grenade warm-ups wait a frame (each costs ~5-6 ms; together they missed 60).
-    SurfaceCaster.beginFrame(this.lighting.autoExposureActive && this.autoExposure !== null && this.autoExposure.due(filmTick))
+    // `exposureFreeze` (perfToggles3d): the meter draws nothing, so no warm-up waits for it.
+    SurfaceCaster.beginFrame(this.lighting.autoExposureActive && this.autoExposure !== null && !exposureFreezeOn() && this.autoExposure.due(filmTick))
     this.syncScriptPov()
     if (filmTick) this.animateGlow((frame * this.msPerFrame) / 1000)
     let status: PovStatus = 'none'
@@ -2582,13 +3053,13 @@ export class ReplayScene3d implements Replay3DExportSource {
     const shadowCost = this.lighting.split.cost
     shadowCost.calls = shadowCost.triangles = 0
     if (this.tracks) {
-      // The screen's half rate on ticks; between ticks every pose is held (places at display rate).
-      this.placeAvatars(frame, true, !filmTick)
+      // Places, and the poses of the players in view, at display rate; an unseen player's pose on ticks, at the half rate.
+      this.placeAvatars(frame, true, { tick: filmTick, forced: forcedTick, moved: filmMoved })
       t = markStep(p, 0, t)
       this.syncScriptPov()
       status = this.cameraPlacement.placeCamera(frame)
-      // Dead in first person, after the death camera's transition: the viewer's orbit turns the camera
-      // about the death camera's center (`ReplayCamera3d.orbitDead` keeps the direction it leaves).
+      // Dead, once the death camera rests: the viewer's orbit turns it about its center
+      // (`ReplayCamera3d.placeDead` keeps the direction it leaves).
       const deathCenter = this.view === 'top' ? null : this.cameraPlacement.deathOrbitCenter()
       this.deathOrbiting = deathCenter !== null
       if (deathCenter) { this.orbit.target.copy(deathCenter); this.orbit.update() }
@@ -2628,6 +3099,17 @@ export class ReplayScene3d implements Replay3DExportSource {
     const finishDrawCensus = typeof window !== 'undefined' && window.__it3dDrawCensus === true
       ? armDrawCensusFrame(this.renderer, this.post.gpu, this.scene)
       : null
+    // The one-frame multi-draw census (`window.__it3dMultiDrawCensus = true`, `multiDrawCensus3d`): the
+    // batches' multi-draw entries per pass. Armed after the draw census and finished before it, so the
+    // two wrappers unwind in order when both run.
+    const finishMultiDrawCensus = typeof window !== 'undefined' && window.__it3dMultiDrawCensus === true
+      ? armMultiDrawCensus(this.renderer, this.post.gpu, () => this.lastFrameMetered)
+      : null
+    // The GL stream capture (`window.__it3dDrawCapture = { frames: n }`, `drawCapture3d`): off, this
+    // check is the only cost. Armed after the censuses and finished before them (wrappers unwind in order).
+    const finishDrawCapture = typeof window !== 'undefined' && window.__it3dDrawCapture
+      ? armDrawCaptureFrame(this.renderer, this.post.gpu)
+      : null
     if (filmTick && !top) this.lighting.updateShadows(frame) // the dynamic shadow pass redraws on ticks only (it already no-ops on a repeated frame)
     this.placePadGlow(top !== null, (frame * this.msPerFrame) / 1000, frame)
     const conesVisible = !top && knobs.lightCones
@@ -2641,6 +3123,11 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.playerQueries?.idle()
     }
     t = markStep(p, 3, t)
+    const placedAt = performance.now()
+    yield
+    // The wait between the halves belongs to neither: no step, slow picture or record counts it.
+    const waited = performance.now() - placedAt
+    t += waited; slowAt += waited; renderAt += waited
     // The fog start plane's view depth follows the camera's FOV and aspect (depthFog3d).
     setFogStartView(this.camera.projectionMatrix)
     // Every program's uniform arrays upload only when their content changed (`arrayUniformCache3d`).
@@ -2657,10 +3144,21 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (wantMeasure && !timePasses) this.gpu.begin()
     const minimap = this.minimapCost
     minimap.calls = minimap.triangles = 0
+    // The batches' own draw list (`mapCull3d`) serves the perspective view's scene pass, never the
+    // top-down view or the orbit (both see the whole map: the test would be pure cost). The depth
+    // pyramid test (`mapCullPyramid3d`) sets its flags for this frame's camera, before the draw.
+    // Off while the clip export renders (`mapCullState.capturing`, `beginExport` .. `endExport`).
+    mapCullState.enabled = mapCullWanted(this.mapCullKnob, !top && this.mode !== 'orbit')
+    this.mapCullPyramid.frame(this.camera, mapCullState.enabled, this.lastFrame)
     if (top) top.draw({ composer: this.post.composer, players: this.topPlayers, dead: this.topDead, followed: this.topFollowed })
     else {
       this.top?.idle()
       const auto = this.lighting.autoExposureActive ? this.autoExposure : null
+      // The exposure diagnostics (perfToggles3d's `exposureFreeze` / `exposureDiscard`): on, the
+      // displayed exposure is held at the value captured on the first held frame (`exposureHold`);
+      // freeze stops the meter, discard keeps it running and never shows its answer.
+      const expFreeze = knobs.exposureFreeze
+      const expDiscard = knobs.exposureDiscard
       // The players hidden from the main camera cost no draw in the main view's renders (the
       // exposure meter's and the composer's), their shadow and outline kept (`playerHide3d`).
       this.cutMap(() => withMatricesOnce(this.scene, () => this.playerHide.draw(this.hiddenRoots(), () => {
@@ -2670,14 +3168,32 @@ export class ReplayScene3d implements Replay3DExportSource {
         if (auto) {
           passGpu.enter('autoExposure')
           // The sky is left out of the meter's draw; every other light given off is metered (autoExposure3d).
-          this.meterHide.draw(this.meterRoots(), () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, performance.now(), this.ciel))
+          // `exposureFreeze`: the meter does nothing at all (its pass timer then times nothing), and
+          // `lastFrameMetered` stays false.
+          if (!expFreeze) {
+            const meterAt = performance.now()
+            const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
+            // Most frames only poll the last reading or wait for the next: hiding walks every player's
+            // pieces and the map's hidden ones, so it is done for the frames that draw one.
+            if (!auto.due(filmTick, meterAt)) draw()
+            // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
+            // batches' culled list, this frame's camera's answer (the flags the main pass draws
+            // from), instead of three's full one. The meter pass flag is up for this render alone
+            // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
+            else this.meterDraw(this.meterCullKnob && mapCullState.enabled ? () => withMeterPass(() => withoutHidden(draw)) : draw)
+            this.lastFrameMetered = auto.justMetered
+          }
           passGpu.leave('autoExposure')
-          this.lastFrameMetered = auto.justMetered
+          // Held: the captured value is shown and `auto.exposure` is not called again; both knobs
+          // off, today's path. The rule, its capture and its clear, live in `exposureHold`.
+          const rule = exposureHold(expFreeze, expDiscard, this.exposureHoldValue, () => auto.exposure(performance.now(), frame * this.msPerFrame))
+          this.exposureHoldValue = rule.held
+          this.lighting.setAutoExposure(rule.show)
         }
-        if (auto) this.lighting.setAutoExposure(auto.exposure(performance.now(), frame * this.msPerFrame))
         // After a seek the exposure waits for the new place's first meter: a paused view must not
-        // rest (`IdleDraw`) before it lands, or it keeps the old place's exposure.
-        if (auto?.awaitingMeter) window.__it3dWake?.()
+        // rest (`IdleDraw`) before it lands, or it keeps the old place's exposure. An exposure knob
+        // skips the wake too (a frozen view would otherwise never rest).
+        if (auto?.awaitingMeter && !expFreeze && !expDiscard) window.__it3dWake?.()
         // The game's pvExposure for the programs that read it as a value (the Strongholds wall).
         viewPvExposure.value = auto ? auto.pvExposure : Number.NaN
         // The layer view's flat views draw at a fixed exposure; it and the lighting view draw without haze.
@@ -2695,13 +3211,14 @@ export class ReplayScene3d implements Replay3DExportSource {
       minimap.calls = this.renderer.info.render.calls - calls
       minimap.triangles = this.renderer.info.render.triangles - triangles
     }
+    t = markStep(p, 4, t)
+    this.drawLabels(top ? top.camera : this.camera, knobs)
+    markStep(p, 5, t)
     this.gpu.end()
     passGpu.endFrame()
+    finishDrawCapture?.()
+    finishMultiDrawCensus?.()
     finishDrawCensus?.() // the census frame is over: restore renderBufferDirect, write the result, reset the flag
-    t = markStep(p, 4, t)
-    this.labels.domElement.style.display = knobs.labels ? '' : 'none'
-    if (knobs.labels) this.labels.render(this.scene, top ? top.camera : this.camera)
-    markStep(p, 5, t)
     this.notePassCosts(minimap, wantMeasure)
     // Unmeasured reads as unknown, not a stale last value: the smoothed timers keep ticking only
     // while queried, so a value from before the meter was hidden would otherwise linger.
@@ -2715,8 +3232,107 @@ export class ReplayScene3d implements Replay3DExportSource {
     p.width = this.renderer.domElement.width
     p.height = this.renderer.domElement.height
     this.lastStatus = status
+    if (recording) this.noteRecordedFrame(renderAt, filmTick, slowSeeked)
     this.noteSlowFrame(slowAt, slowGap, frame, filmTick, slowSeeked)
     return status
+  }
+
+  /**
+   * drawLabels places the name tags and markers for `camera` over the finished picture: drawn in it on the
+   * draw thread (`labelPaint3d`), as HTML on the page's own thread and for what has no mark (the overview's
+   * name plates, the analysis labels).
+   */
+  private drawLabels(camera: THREE.Camera, knobs: PerfToggles): void {
+    this.labels.domElement.style.display = knobs.labels ? '' : 'none'
+    if (!knobs.labels) return
+    const painter = knobs.labelsInPicture ? this.labelPainter : null
+    if (!painter) {
+      this.labels.render(this.scene, camera)
+      return
+    }
+    painter.begin(this.labelView())
+    this.labels.render(this.scene, camera, { marks: this.markLabels(), paint: painter.paint })
+    painter.end()
+  }
+
+  /** labelView: the drawing buffer and the label layer over it. */
+  private labelView(): LabelView {
+    const { width, height } = this.renderer.domElement
+    const css = this.labels.getSize()
+    return { width, height, cssWidth: css.width, cssHeight: css.height }
+  }
+
+  /** markLabels: every label the picture draws now, by its object. */
+  private markLabels(): ReadonlyMap<THREE.Object3D, LabelMark3d> {
+    const marks = this.labelMarks
+    marks.clear()
+    for (const m of this.action?.navMarks(true) ?? []) marks.set(m.obj, m)
+    for (const a of this.avatars.values()) {
+      const { look, ink } = a.tag.element.dataset
+      if (a.tag.visible && look === 'game') marks.set(a.tag, tagMark(a.tag, a.name, ink || a.color, a.tagOpacity))
+      const { obj, kind, color } = a.mark
+      if (obj.visible && kind !== 'none') marks.set(obj, teamMarkMark(obj, kind, color))
+    }
+    return marks
+  }
+
+  /** prepareLabels makes, at load, every tile the match's labels need (`LabelPainter.prepare`), at the size they will be drawn. */
+  private async prepareLabels(painter: LabelPainter): Promise<void> {
+    const looks = await this.action?.labelLooks() ?? []
+    for (const a of this.avatars.values()) looks.push(tagMark(a.tag, a.name, a.color, 1))
+    this.applyPixelRatio(currentPerfToggles(this.knobs).pixelRatio)
+    await painter.prepare(looks, this.labelView())
+  }
+
+  /**
+   * noteRecordedFrame writes this frame's own numbers into the frame record's current row
+   * (`frameRecord3d`): the whole `render` call from its first line (the readback landing included),
+   * the raw steps, the meter and the film tick, the draws, a shader link, the drawing buffer. Called
+   * only while the record runs; before `noteSlowFrame`, which moves the program count on.
+   */
+  private noteRecordedFrame(renderAt: number, filmTick: boolean, seeked: boolean): void {
+    const r = frameRecorder
+    const info = this.renderer.info
+    r.set(RECORD_RENDER, performance.now() - renderAt)
+    r.steps(this.profile.raw)
+    r.set(RECORD_METERED, this.lastFrameMetered ? 1 : 0)
+    r.set(RECORD_TICK, filmTick ? 1 : 0)
+    r.set(RECORD_SEEKED, seeked ? 1 : 0)
+    r.set(RECORD_CALLS, info.render.calls)
+    r.set(RECORD_TRIS, info.render.triangles)
+    r.set(RECORD_NEW_PROGRAMS, (info.programs?.length ?? 0) - this.slowPrevPrograms)
+    r.set(RECORD_BUF_W, this.renderer.domElement.width)
+    r.set(RECORD_BUF_H, this.renderer.domElement.height)
+  }
+
+  /** The facts the frame record keeps from its start (`frameRecord3d`): the drawing buffer, the composer's targets, the adapter. */
+  private frameRecordMeta(): Record<string, unknown> {
+    const gl = this.renderer.getContext()
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_RENDERER_WEBGL: number } | null
+    const target = (t: THREE.WebGLRenderTarget | null | undefined) => (t ? { w: t.width, h: t.height, samples: t.samples, type: t.texture.type } : null)
+    const composer = this.post.composer as unknown as { renderTarget1?: THREE.WebGLRenderTarget; renderTarget2?: THREE.WebGLRenderTarget }
+    const canvases = typeof document === 'undefined' ? [] : Array.from(document.querySelectorAll('canvas'), (c) => ({
+      w: c.width, h: c.height, cssW: c.clientWidth, cssH: c.clientHeight, label: c.getAttribute('aria-label') ?? c.dataset.shieldScreen ?? c.className ?? '',
+    }))
+    return {
+      adapter: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
+      multiDraw: this.renderer.extensions.has('WEBGL_multi_draw'),
+      timerQuery: this.renderer.extensions.has('EXT_disjoint_timer_query_webgl2'),
+      pixelRatio: this.renderer.getPixelRatio(),
+      devicePixelRatio: typeof window === 'undefined' ? null : window.devicePixelRatio,
+      drawingBuffer: { w: gl.drawingBufferWidth, h: gl.drawingBufferHeight },
+      canvas: { w: this.renderer.domElement.width, h: this.renderer.domElement.height, cssW: this.renderer.domElement.clientWidth, cssH: this.renderer.domElement.clientHeight },
+      composerTargets: [target(composer.renderTarget1), target(composer.renderTarget2)],
+      canvases,
+      view: this.view,
+      mode: this.mode,
+      // The followed player's xuid (null on the free camera): a window's draw load depends on whose
+      // view it is, and a control run is matched to its baseline only by the same follow.
+      follow: this.povXuid,
+      perfOn: perfMeasurementWanted(),
+      toggles: typeof window === 'undefined' ? null : { ...window.__it3dPerfToggles },
+      userAgent: typeof navigator === 'undefined' ? null : navigator.userAgent,
+    }
   }
 
   /** The view key's exposure step, held with hysteresis (`viewKey`). */
@@ -2804,9 +3420,14 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     // The level's Cubemap Volumes per pixel and the game's Fresnel (a uniform switch, probeAtlas3d).
     this.lighting.setProbeVolumes(k.probeVolumes)
+    // The map's shading terms (mapTerms3d): two shared uniforms written in place, no program change.
+    setMapTerms(k)
+    // The baked probe read's hardware filter, only where the bound atlas filters linearly (bakedLightShader).
+    const hwProbe = resolveHwProbe(k.bakedHwProbe, this.floatLinear)
+    if (typeof window !== 'undefined') window.__it3dBakedHwProbe = hwProbe
     // Transparent double-sided materials drawn in one pass (`singlePass3d`), swept at a slow cadence.
     if (k.singlePass !== this.singlePassOn || ++this.singlePassFrames >= SINGLE_PASS_SWEEP_FRAMES) {
-      sweepSinglePass(this.scene, k.singlePass)
+      sweepSinglePass(this.scene, k.singlePass, this.mapRoots())
       this.singlePassOn = k.singlePass
       this.singlePassFrames = 0
     }
@@ -2829,6 +3450,11 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.shadowUpdates = k.shadows
     this.lighting.split.split = k.shadowSplit
     batchCulling.fog = k.fogCull
+    this.mapCullKnob = k.mapCull
+    flatDrawState.on = k.flatDraw
+    depthOnceState.on = k.depthOnce
+    flatDrawState.verify = k.flatDrawVerify
+    this.meterCullKnob = k.meterCull
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
     if (this.layer && this.layer.root.visible !== k.variant) { this.layer.root.visible = k.variant; this.lighting.invalidateStaticShadows() }
     if (k.backFaces !== this.backFacesShown) {
@@ -2840,18 +3466,26 @@ export class ReplayScene3d implements Replay3DExportSource {
       for (const o of this.depthPrepass) o.visible = k.depthPrepass
     }
     setLiveUploads(k.liveUploads)
-    // Compared with the renderer's own ratio each frame: a move to a monitor of another display
-    // scale changes devicePixelRatio, and the view then draws at that monitor's density. The
-    // drawer's Resolution setting then caps the result to its height, composing with the knob
-    // rather than overriding it (`resolutionPixelRatio`, never raises the ratio).
-    const screenRatio = screenPixelRatio(k.pixelRatio, window.devicePixelRatio)
+    this.applyPixelRatio(k.pixelRatio)
+    return k
+  }
+
+  /**
+   * applyPixelRatio sets the drawing buffer's density. Compared with the renderer's own ratio each
+   * frame: a move to a monitor of another display scale changes devicePixelRatio, and the view then
+   * draws at that monitor's density. The drawer's Resolution setting then caps the result to its
+   * height, composing with the knob rather than overriding it (`resolutionPixelRatio`, never raises
+   * the ratio).
+   */
+  private applyPixelRatio(knob: number | null): void {
+    const screenRatio = screenPixelRatio(knob, window.devicePixelRatio)
     const cssHeight = (this.cssH >= 0 ? this.cssH : this.renderer.domElement.clientHeight) || this.renderer.domElement.height
     const ratio = resolutionPixelRatio(cssHeight, screenRatio, this.resolutionCapHeight)
-    if (ratio !== this.renderer.getPixelRatio()) {
-      this.renderer.setPixelRatio(ratio)
-      this.post.composer.setPixelRatio(ratio)
-    }
-    return k
+    if (ratio === this.renderer.getPixelRatio()) return
+    this.renderer.setPixelRatio(ratio)
+    // The composer follows the buffer's whole size, never CSS size x ratio (`sizeComposerToBuffer`).
+    const css = this.renderer.getSize(this.ratioCssSize)
+    sizeComposerToBuffer(this.post.composer, css.x, css.y, ratio)
   }
 
   /** findBackFaces lists the back-face and depth prepass meshes under the map and layer roots, shown as their knobs say. */
@@ -2864,8 +3498,19 @@ export class ReplayScene3d implements Replay3DExportSource {
         else if (o.name === DEPTH_PREPASS_NAME) this.depthPrepass.push(o)
       })
     }
+    this.backFaceMaterials = [...new Set(this.backFaces.flatMap((o) => (o as THREE.Mesh).material))]
     for (const o of this.backFaces) o.visible = this.backFacesShown
     for (const o of this.depthPrepass) o.visible = this.depthPrepassShown
+  }
+
+  /**
+   * meterDraw runs a draw of the exposure meter without what does not move its answer: the other players
+   * (`meterRoots`), the pickups' outline hulls and the backs of the map's surfaces (seen only through its
+   * gaps). The last two were 42 of 181 draws and 7.5 of 17 million triangles in a Live Fire fight, and left
+   * the metered target within 0.0002 stops at six moments of it (2026-12-22).
+   */
+  private meterDraw(draw: () => void): void {
+    this.meterHide.draw(this.meterRoots(), () => withoutMaterials(pickupHullMaterials(), () => withoutMaterials(this.backFaceMaterials, draw)))
   }
 
   /**
@@ -2880,6 +3525,55 @@ export class ReplayScene3d implements Replay3DExportSource {
     const self = this.mode === 'fp' ? this.povXuid : null
     for (const [xuid, a] of this.avatars) if (xuid !== self) out.push(a.group)
     return out
+  }
+
+  /**
+   * meterCompare — the `window.__it3dMeterCompare()` keep gate (docs/FRAME-RATE.md section 0, Round
+   * 4's `meterCull` knob): meters the current view twice, synchronously, with the meter's blocking
+   * read (`AutoExposure3d.debugMeter`): once from three's full draw list and once with the batches'
+   * culled list (`withMeterPass`, the cull enabled whatever the knob says, given back after). The
+   * meter's own state is untouched: no target pushed, `lastMeterMs` unmoved, any read in flight
+   * undisturbed. The answer: the two targets in stops, their difference, and the largest
+   * |log2(culled / full)| over the 11 x 7 regions' mean metered light (`meterRegionMeans`; a region
+   * with no metered light in either reading carries no ratio and is skipped). Null: no auto exposure.
+   */
+  private meterCompare(): { fullStops: number | null; culledStops: number | null; targetDiffStops: number | null; regionMaxDiffStops: number; regions: number } | null {
+    const auto = this.lighting.autoExposureActive ? this.autoExposure : null
+    if (!auto) return null
+    const meter = (): { stops: number | null; lum: Float32Array } | undefined => {
+      let out: { stops: number | null; lum: Float32Array } | undefined
+      // The players hidden from the meter leave the draw, as on the screen's frame.
+      this.meterDraw(() => { out = auto.debugMeter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel) })
+      return out
+    }
+    const full = meter()
+    const wasEnabled = mapCullState.enabled
+    mapCullState.enabled = true // the gate's question: what enabling the swap does to the meter's answer
+    let culled: { stops: number | null; lum: Float32Array } | undefined
+    try {
+      culled = withMeterPass(() => withoutHidden(meter))
+    } finally {
+      mapCullState.enabled = wasEnabled
+    }
+    let regionMaxDiffStops = 0
+    let regions = 0
+    if (full && culled) {
+      const a = meterRegionMeans(full.lum, METER_W, METER_H)
+      const b = meterRegionMeans(culled.lum, METER_W, METER_H)
+      regions = a.length
+      for (let r = 0; r < regions; r++) {
+        const litA = a[r] > 0
+        const litB = b[r] > 0
+        if (!litA && !litB) continue // no metered light in either: no ratio
+        // Light in one reading only (the cull dropped all a region meters, or added some): an
+        // unbounded difference, so the gate fails on it rather than skipping it.
+        const d = litA && litB ? Math.abs(Math.log2(b[r] / a[r])) : Number.POSITIVE_INFINITY
+        if (!Number.isNaN(d) && d > regionMaxDiffStops) regionMaxDiffStops = d
+      }
+    }
+    const fullStops = full?.stops ?? null
+    const culledStops = culled?.stops ?? null
+    return { fullStops, culledStops, targetDiffStops: fullStops !== null && culledStops !== null ? Math.abs(culledStops - fullStops) : null, regionMaxDiffStops, regions }
   }
 
   /**
@@ -2939,6 +3633,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.povRestore = null
       this.cameraPlacement.povSegment = null
     }
+    // The export's frames are recomputed at fixed times: the hidden-map culling's late answers are
+    // wrong there, so every placed object draws until `endExport` (the export's `finally`).
+    beginMapCullCapture()
   }
   /**
    * hudLight: the HUD's additive light for `source` (`hudLight3d`), added over the view in linear
@@ -2946,16 +3643,80 @@ export class ReplayScene3d implements Replay3DExportSource {
    * canvas it belongs to), at `gain` (the HUD Opacity); a null canvas clears it. `cover`: the source's
    * covering layer, laid on the scene under its light in the same pass (the sight screen composited as
    * the game's UI surface, `paintReticleScreen`'s `inOrder`); null: none. A resting view is woken to
-   * draw the change.
+   * draw the change. `linear`: `canvas` is a float16 layer of premultiplied linear light placed there
+   * in `over`'s device pixels (the `scopeLinear` knob, `HudLightPass.set`'s linear mode).
    */
-  hudLight(source: HudLightSource, canvas: HTMLCanvasElement | null, over: Element | null, gain: number, cover: HTMLCanvasElement | null = null): void {
+  hudLight(source: HudLightSource, canvas: HTMLCanvasElement | null, over: Element | null, gain: number, cover: HTMLCanvasElement | null = null, linear: LinearPlacement | null = null): void {
     const gl = this.renderer.domElement
     const rect = canvas && over ? uvRectOf(over.getBoundingClientRect(), containedBox(gl.getBoundingClientRect(), gl.width, gl.height)) : null
-    if (canvas && over) this.hudLightArgs.set(source, { canvas, over, gain, cover })
+    const lightRect = rect && canvas && linear ? lightRectOf(rect, linear.x, linear.y, linear.viewW, linear.viewH, canvas.width, canvas.height) : null
+    if (canvas && over) this.hudLightArgs.set(source, { canvas, over, gain, cover, linear })
     else this.hudLightArgs.delete(source)
     const was = this.post.hudLight.active
-    this.post.hudLight.set(source, canvas, rect, gain, cover)
+    this.post.hudLight.set(source, canvas, rect, gain, cover, lightRect)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
+  }
+  /** hudLightBitmap: `hudLight` on the draw thread, from the page's copies of the canvases, their box already read there. */
+  hudLightBitmap(light: HudLightWire): void {
+    this.post.hudLight.setBitmap(light.source, light.light, light.cover, light.rect, light.gain)
+  }
+  /**
+   * hudLightSurface: `source`'s whole UI surface as a GPU-made texture of this renderer's own
+   * context (`HudLightPass.setSurface`; shieldSurfaceGpu.ts), laid over the whole view at `gain`; a
+   * null texture clears the slot. Unlike `hudLight`, there is no canvas and no cover layer: the
+   * surface already carries its own coverage (alpha).
+   */
+  hudLightSurface(source: HudLightSource, texture: THREE.Texture | null, over: Element | null, gain: number): void {
+    const gl = this.renderer.domElement
+    const rect = texture && over ? uvRectOf(over.getBoundingClientRect(), containedBox(gl.getBoundingClientRect(), gl.width, gl.height)) : null
+    // A resize re-lays the canvas slots from their kept arguments: a surface slot has none.
+    this.hudLightArgs.delete(source)
+    const was = this.post.hudLight.active
+    this.post.hudLight.setSurface(source, texture, rect, gain)
+    if (was || this.post.hudLight.active) window.__it3dWake?.()
+  }
+  /**
+   * shieldSurface: the shield screen composed on this renderer's own context (`composeShieldSurface`)
+   * through `warp`, the screen's served warp the caller (`ShieldScreen3d`, on the page) passes with
+   * the layers; null when it cannot draw there.
+   */
+  shieldSurface(region: CanvasRegion, k: number, layers: readonly ShieldSurfaceLayer[], bloom: ShieldSurfaceBloom | null, images: Images, warp: HudWarp, viewW: number, viewH: number): THREE.Texture | null {
+    if (!shieldSurfaceCapable(this.renderer)) return null
+    return composeShieldSurface(this.renderer, region, k, layers, bloom, images, warp, viewW, viewH)
+  }
+  /**
+   * warmShieldSurface: the `shieldSurface` knob's GPU materials (`shieldSurfaceGpu.ts`'s quad,
+   * extra, warp and bloom RawShaderMaterials), compiled and drawn once into a tiny target before
+   * the match shows, whether or not the knob is on (CLAUDE.md "Anything new that draws"; the same
+   * rule `shieldLightGpu.warmShieldLightGpu` follows for the canvas path). Called from the HUD
+   * warm-up (`Replay3DView.tsx`, beside `warmSightScreens`).
+   */
+  warmShieldSurface(): void {
+    const L: Level = { w: 2, h: 2, px: new Float32Array(16).fill(1) }
+    const q: ShieldLightQuad = { bitmap: 'warm', m: [1, 0, 0, 1, 0, 0], w: 4, h: 4, flipX: false, flipY: false, tint: [1, 1, 1], opacity: 1 }
+    const p: Prepared = { q, L, ia: 1, ib: 0, ic: 0, id: 1, op: 1 }
+    const at = { x: 0, y: 0, w: 4, h: 4 }
+    const quads: GpuLightQuad[] = [{ p, clips: [p], xs: 0, xe: 4, ys: 0, ye: 4, cover: true }]
+    const accumulated = drawShieldQuadsThree(this.renderer, at, 1, 4, 4, quads)
+    if (!accumulated) return
+    const extras: ShieldSurfaceExtra[] = [{ at, w: 1, h: 1, rgb: new Float32Array(3) }]
+    if (typeof document !== 'undefined') {
+      const src = document.createElement('canvas')
+      src.width = 8; src.height = 4
+      const c = src.getContext('2d')
+      if (c) { c.fillStyle = '#4cf'; c.fillRect(0, 0, 8, 4) }
+      const bloom = bloomShieldLightThree(this.renderer, () => src, 2, 0.1, 0.8, src, 'warm')
+      if (bloom) extras.push({ at, w: bloom.w, h: bloom.h, texture: bloom.texture })
+    }
+    drawShieldExtrasThree(this.renderer, accumulated, at, 1, 4, 4, extras)
+    const gl = this.renderer.domElement
+    const viewW = Math.max(1, gl.clientWidth), viewH = Math.max(1, gl.clientHeight)
+    // The shield screen's served warp: on the page from the HUD set's file, on the draw thread from
+    // the page's `hudWarps` message (`DrawClient`). Before it arrives the warp step waits; the shield
+    // screen draws nothing without it either.
+    const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, viewW, viewH)
+    if (warp) warpShieldSurfaceThree(this.renderer, accumulated, at, 4, 4, warp, viewW, viewH)
+    warmShieldSurfaceSource(this.renderer)
   }
   redReticle(frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: HeldWeapon | null): boolean {
     if (this.mode !== 'fp') return false
@@ -3133,11 +3894,11 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   /**
    * cutMap runs `draw` (the 3D view's composer render, screen or export) with the map cut at the
-   * playing script pose's `near` (`mapCut3d`), from the camera as placed; the cut rests after it,
+   * playing script pose's `near`, or over a look's height (`cutAbove`; `mapCut3d`), from the camera as placed; the cut rests after it,
    * so no other draw (top-down view, minimap, probes) sees it.
    */
   private cutMap(draw: () => void): void {
-    this.mapCut.during(this.camera, this.cameraPlacement.mapCutNear(), draw)
+    this.mapCut.during(this.camera, this.cameraPlacement.mapCutNear(), draw, this.mapAbove)
   }
 
   /**
@@ -3166,17 +3927,18 @@ export class ReplayScene3d implements Replay3DExportSource {
    * The fraction of the frame covered by map geometry nearer than 35% of the camera-to-target
    * distance and beyond the map's cut (`sightNear`; `nearCoverOf`, a 12 x 7 grid of first-hit
    * rays through the frame); 0 without surfaces. `forward`: the camera's unit view direction
-   * (three axes).
+   * (three axes). `above` (three's y): the map over it is hidden and covers nothing.
    */
-  private nearCover(target: THREE.Vector3, forward: THREE.Vector3): number {
+  private nearCover(target: THREE.Vector3, forward: THREE.Vector3, above: number | null = null): number {
     const camera = this.camera
     camera.updateMatrixWorld()
     const lookDistance = camera.position.distanceTo(target)
     const ndc = new THREE.Vector2()
     const ray = new THREE.Raycaster()
     const near = this.sightNear()
-    return this.withSightCast((cast) =>
-      nearCoverOf(near, lookDistance, (x, y, minDepth, maxDepth) => {
+    return this.withSightCast((whole) => {
+      const cast = above === null ? whole : castBelow(whole, above)
+      return nearCoverOf(near, lookDistance, (x, y, minDepth, maxDepth) => {
         // The ray through the NDC point (a scratch raycaster: the shared one is the cast's), and
         // its cosine to the view axis to turn depths into distances along it.
         ray.setFromCamera(ndc.set(x, y), camera)
@@ -3185,8 +3947,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         const cos = Math.max(SIGHT_MIN_AXIS_COS, d.dot(forward))
         const hit = cast([o.x, o.y, o.z], [d.x, d.y, d.z], minDepth / cos, maxDepth / cos)
         return hit === null ? null : hit * cos
-      }),
-    ) ?? 0
+      })
+    }) ?? 0
   }
   /**
    * Loads still in flight: one gate counts the weapon models, armor and rigs (cf. `loadGate3d`),
@@ -3221,7 +3983,12 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.povRestore = null
       this.cameraPlacement.povSegment = null
     }
-    this.exportScene.endExport()
+    try {
+      this.exportScene.endExport()
+    } finally {
+      // Culling resumes fresh: everything drawn until the pyramid's first answer after the export.
+      endMapCullCapture()
+    }
   }
 
   /** The published origin's height above the floor for `xuid` (`measureOriginAboveFloor`), measured once per player. */
@@ -3253,6 +4020,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   private applyMode(mode: CameraMode3d): void {
     const previous = this.mode
     this.mode = mode
+    this.mapAbove = null
     this.orbit.enabled = mode === 'free' || mode === 'orbit'
     this.orbit.enablePan = mode !== 'orbit'
     if (mode === 'orbit') {
@@ -3290,6 +4058,9 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   dispose(): void {
     if (this.disposed) return
+    frameRecorder.stop()
+    frameRecorder.setMetaSource(null) // the source holds this scene: a closed match must not stay reachable through it
+    this.releaseHudWarm()
     this.disposeParts() // before the flag: it calls the setters below with null itself
     this.disposed = true
     // A disposed scene object outlives its match: the view's React hooks (state queues, effect
@@ -3376,12 +4147,26 @@ export class ReplayScene3d implements Replay3DExportSource {
     // this match. Its batches call this scene's lighting each frame (`batchDraws`' facts): released
     // with the scene, or the next match's first render of the cached model fails on the emptied scene.
     if (this.model?.lightCones) this.scene.remove(this.model.lightCones.root)
+<<<<<<< HEAD
     if (this.model) {
       this.model.unbatchDraws()
       this.lighting.releaseLayer(this.model.surfaces)
       this.model.glowAnimation.resetCopies()
       this.scene.remove(this.model.root)
     }
+||||||| 0a04345d
+    // Its batches call this scene's lighting each frame (`batchDraws`' facts): released with the
+    // scene, or the next match's first render of the cached model fails on the emptied scene.
+    this.model?.unbatchDraws()
+    if (this.model) this.scene.remove(this.model.root)
+=======
+    // Its batches call this scene's lighting each frame (`batchDraws`' facts): released with the
+    // scene, or the next match's first render of the cached model fails on the emptied scene.
+    this.mapPieces?.()
+    this.mapPieces = null
+    this.model?.unbatchDraws()
+    if (this.model) this.scene.remove(this.model.root)
+>>>>>>> 4a2f260e
     this.model = null // no map: a layer arriving after release is refused (`attachLayer`)
     this.motion?.restore()
     this.motion = null
@@ -3389,6 +4174,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.top = null
     this.doc = null
     this.dropPlayerQueries()
+    this.mapCullPyramid.dispose()
     this.lighting.dispose()
     this.post.dispose()
     this.gpu.dispose()
@@ -3397,6 +4183,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // compiled shader programs and uploaded GPU buffers.
     detachRenderer()
     this.labels.domElement.remove()
+    this.labelPainter?.dispose()
   }
 
   private buildAvatar(xuid: string, a: Avatar): void { wearSpartan(a, this.weaponModels?.spartan() ?? null, this.armory?.dress(xuid) ?? null, this.model?.baked ?? null) }
@@ -3419,24 +4206,25 @@ export class ReplayScene3d implements Replay3DExportSource {
    * `render`, so the "last two frames" memory is the occlusion code's decision for the previous
    * frame (the latest available when `placeAvatars` runs) and the frame before.
    * `halfRate` false (the export, `primeFirstFrame`): every pose, every frame, as before. On a
-   * NON-FILM-TICK screen frame (the two-rate frame, `filmTick3d`): the place half still runs for
-   * every player at the film frame (his group follows the film at display rate) but the pose is
-   * held for everyone (`placePlayer(..., posed=false)` + `refreshPoseMatrices`, the half rate's
-   * own held path): the limbs update on ticks, the place at display rate. `renderCount` (the
-   * stagger's counter) advances only on ticks.
+   * NON-FILM-TICK screen frame (the two-rate frame, `filmTick3d`): every player is placed at the film
+   * frame and a player in view is posed there too, so his limbs keep step with his body; an unseen one's
+   * pose is held (`placePlayer(..., posed=false)` + `refreshPoseMatrices`, the half rate's own held
+   * path). `renderCount` (the stagger's counter) advances only on ticks. `on.forced` (a seek, a view
+   * change): nobody is held (`poseHeldOn`).
    */
-  private placeAvatars(f: number, halfRate: boolean, holdAll = false): void {
+  private placeAvatars(f: number, halfRate: boolean, on = { tick: true, forced: false, moved: true }): void {
     const tracks = this.tracks as Tracks3d
     const renderFrame = this.renderCount
     // On by default (any value but 1, unset included); `__it3dAvatarPoseRate = 1` poses every frame.
     const rate = typeof window === 'undefined' ? 1 : (window.__it3dAvatarPoseRate ?? 0.5)
     const canSkip = halfRate && rate !== 1 && this.view !== 'top'
-    if (halfRate && !holdAll) this.renderCount++ // the stagger is in ticks: a hold frame (`holdAll`) does not count
+    if (halfRate && on.tick) this.renderCount++ // the stagger is in ticks
     this.inView = null
     this.arms?.hide()
     this.translocScreen?.show(null)
     this.post.setScreenFlood(null)
-    this.post.outline.begin()
+    // The outline fill's patterns scroll with game time (outlinePatterns3d): the film's.
+    this.post.outline.begin((f * this.msPerFrame) / 1000)
     this.topPlayers.length = 0
     this.topDead.length = 0
     this.drawnSlots.clear()
@@ -3493,7 +4281,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         if (!halfRate) {
           placeBody(a, feet, heldPose, firstPerson, heldProbe)
           this.poseSkips.posed++
-        } else if (!firstPerson && (holdAll || (canSkip && this.unseenTwoInARow(p.xuid, renderFrame) && (renderFrame + index) % 2 === 1))) {
+        } else if (!firstPerson && poseHeldOn(on, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
           // The half rate: the pose is held (his bones keep the previous frame's pose); the place
           // step still runs (group, capsule, aim, probe), so the shadow and outline stay current.
           // The bones' world matrices still follow this frame's group (the scene does not update
@@ -3512,16 +4300,17 @@ export class ReplayScene3d implements Replay3DExportSource {
         // Camo and overshield are the player's own state and are kept.
         const filmFx = this.action?.bodyFx(p.xuid, atFrame) ?? null
         const fx = filmFx ? { ...filmFx, shield: NO_SHIELD_FX, impacts: NO_IMPACTS } : null
-        const weaponModel = heldWeapon?.model ?? null
         const weaponKey = heldWeapon?.key ? weaponModelKey(heldWeapon.key) : null
+        const weaponModel = weaponKey ? this.playerWeapon(p.xuid, weaponKey, heldWeapon?.model ?? null) : null
         if (weaponModel && weaponKey && this.armory) void this.armory.paintWeapon(p.xuid, weaponKey, weaponModel)
         const weaponCoat = weaponModel && weaponKey ? (this.armory?.weaponCoat(p.xuid, weaponKey, weaponModel) ?? null) : null
-        showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
+        showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null, weaponKey ? this.weaponModels?.leftHandIk?.(weaponKey) ?? null : null, mix)
         showBodyFx(a, fx)
         this.showCarried(p.xuid, a, held.slot, atFrame, firstPerson, fx?.equip.camo ?? 0)
         if (fx && !firstPerson) this.post.outline.add(a.group, fx, highlighted) // team outline: every visible player, self excepted in first person
         a.group.visible = true
-        a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key
+        a.tagDrop = firstPerson ? 0 : this.tagDropNow(a)
+        a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags, a.tagDrop) // top: every tag, a map key
         this.markTeam(a, p.xuid, firstPerson, this.action?.engaged(held.slot, atFrame) ? 'engaged' : 'none')
         this.topPlayers.push({ xuid: p.xuid, feet, heading: h, avatar: a })
         continue
@@ -3529,6 +4318,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (!s && !rider) {
         a.group.visible = false
         a.tag.visible = false
+        a.tagDrop = 0
         const fell = tracks.firstLifeAfter(p.xuid, f) ? tracks.lastLifeBefore(p.xuid, f) : null // dead, coming back: a cross where he fell
         if (fell) this.topDead.push({ xuid: p.xuid, feet: feetOf(fell, this.originAboveFloor), avatar: a })
         // In 3D, a dead teammate's name and X stay where he fell until he is back (the game's, shot 20).
@@ -3549,7 +4339,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (!halfRate) {
         placeBody(a, feet, pose, firstPerson, probe)
         this.poseSkips.posed++
-      } else if (!firstPerson && (holdAll || (canSkip && this.unseenTwoInARow(p.xuid, renderFrame) && (renderFrame + index) % 2 === 1))) {
+      } else if (!firstPerson && poseHeldOn(on, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
         // The half rate: the pose is held (his bones keep the previous frame's pose); the place
         // step still runs (group, capsule, aim, probe), so the shadow and outline stay current.
         // The bones' world matrices still follow this frame's group (the scene does not update
@@ -3570,7 +4360,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.armsPlayerReady = p.xuid
         this.arms?.preparePlayer(p.xuid, this.armory)
       }
-      const rigVisible = firstPerson && !rider && !!s && !!this.action && !!this.arms?.show(this.camera, held?.key ?? null, this.action.firstPersonFrameEvents(p.xuid, s.slot, f, this.fps), held?.recoil ?? null, fx?.equip.camo ?? 0, this.action.magazineInHand(p.xuid, f))
+      // The rig's recoil: the weapon's first-person row where it has one (`firstPersonKick3d`, the zoom read with the sight timing `placeScope` uses), else the family's.
+      const rigVisible = firstPerson && !rider && !!s && !!this.action && !!this.arms?.show(this.camera, held?.key ?? null, this.action.firstPersonFrameEvents(p.xuid, s.slot, f, this.fps), (held ? this.action.firstPersonRecoil(p.xuid, s.slot, f, held.key ? this.scopeTiming(held.key) : null) : null) ?? held?.recoil ?? null, fx?.equip.camo ?? 0, this.action.magazineInHand(p.xuid, f))
       if (firstPerson && p.xuid === this.povXuid) this.arms?.showTranslocator(rigVisible ? fx?.transloc ?? null : null) // the translocator's shell on his own arms
       if (firstPerson && p.xuid === this.povXuid) this.arms?.showHealth(rigVisible ? fx?.health ?? null : null, fx?.teamColor ?? null, fx?.phase ?? 0) // the health pass on his own arms
       if (firstPerson && !rider && p.xuid === this.povXuid) this.translocScreen?.show(fx?.translocScreen ?? null, this.screenSettings.shader) // its screen effect over his own view
@@ -3579,18 +4370,19 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (firstPerson && p.xuid === this.povXuid) this.showScreenLayers(fx, !rider && this.doc && carriedObjectAt(this.doc, p.xuid, f) === 'skull' ? f / this.fps : null)
       // With the first-person rig shown, the third-person copy is kept on the hidden body
       // (`showWeapon`'s `kept`): a switch to another player finds it made and warmed.
-      const weaponModel = held?.model ?? null
       const weaponKey = held?.key ? weaponModelKey(held.key) : null
+      const weaponModel = weaponKey ? this.playerWeapon(p.xuid, weaponKey, held?.model ?? null) : null
       if (weaponModel && weaponKey && this.armory) void this.armory.paintWeapon(p.xuid, weaponKey, weaponModel)
       const weaponCoat = weaponModel && weaponKey ? (this.armory?.weaponCoat(p.xuid, weaponKey, weaponModel) ?? null) : null
-      showWeapon(a, held, weaponModel, firstPerson && !rigVisible ? viewGripOf(held?.key ?? null) : null, weaponCoat, rigVisible, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
+      showWeapon(a, held, weaponModel, firstPerson && !rigVisible ? viewGripOf(held?.key ?? null) : null, weaponCoat, rigVisible, this.charms?.charmFor(p.xuid, weaponKey) ?? null, weaponKey ? this.weaponModels?.leftHandIk?.(weaponKey) ?? null : null, pose.mix)
       showBodyFx(a, fx)
       this.showCarried(p.xuid, a, s?.slot ?? null, f, firstPerson, fx?.equip.camo ?? 0)
       if (drawRecorder.on && s) this.recordBodyDraws(s.slot, f, held && (weaponModel || rigVisible) ? held.key : null, fx, firstPerson)
       if (fx && !firstPerson) this.post.outline.add(a.group, fx, highlighted) // team outline: every visible player, self excepted in first person
       if (firstPerson) this.inView = held?.key ? { key: held.key, name: held.name, rig: rigVisible } : null
       a.group.visible = !(firstPerson && rider) // aboard in first person: no weapon shown
-      a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key
+      a.tagDrop = firstPerson || rider ? 0 : this.tagDropNow(a) // aboard a vehicle the tag keeps its height: the game's rule there is not read
+      a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags, a.tagDrop) // top: every tag, a map key
       this.markTeam(a, p.xuid, firstPerson, s && this.action?.engaged(s.slot, f) ? 'engaged' : 'none')
       this.topPlayers.push({ xuid: p.xuid, feet, heading: h, avatar: a })
     }
@@ -3868,7 +4660,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const eye = this.view === 'top' && this.top ? this.top.camera.position : this.camera.position
     for (const m of this.topPlayers) {
       const firstPerson = m.xuid === this.povXuid && this.mode === 'fp' && this.view === '3d'
-      m.avatar.tagOpacity = placeTag(m.avatar.tag, m.feet, firstPerson || ownTagHidden(m.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || m.xuid === this.povXuid || !!this.action?.aids().allNameTags)
+      m.avatar.tagOpacity = placeTag(m.avatar.tag, m.feet, firstPerson || ownTagHidden(m.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || m.xuid === this.povXuid || !!this.action?.aids().allNameTags, m.avatar.tagDrop)
     }
   }
 
@@ -3936,7 +4728,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // else the hand table. The Shock Rifle and both Bandits carry [1] in the index, so reading the
     // raw values left the camera unzoomed while the HUD showed 1.6x / 2.5x.
     const mags = magsForWeapon(key, key ? this.weaponModels?.reticles.magnifications(key) ?? null : null)
-    if (this.scopeView.apply(this.camera, doc, this.povXuid, f, mags, key ? this.weaponModels?.reticles.timing(key) ?? null : null)) this.arms?.hide()
+    if (this.scopeView.apply(this.camera, doc, this.povXuid, f, mags, key ? this.weaponModels?.reticles.timing(key) ?? null : null, this.gameFovDeg)) this.arms?.hide()
   }
 
   /** mapRoots: the posed map's root and its layer's. */

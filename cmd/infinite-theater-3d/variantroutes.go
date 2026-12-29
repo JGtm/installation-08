@@ -330,7 +330,7 @@ func (h serverHandlers) handleVariantState(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "builds_unavailable"})
 		return
 	}
-	writeJSON(w, http.StatusOK, meshStateJSON(h.jobs.Snapshot(variantJobKey(id, quality))))
+	writeJSON(w, http.StatusOK, meshStateJSON(openableBuild(h.root, h.jobs.Snapshot(variantJobKey(id, quality)))))
 }
 
 func (h serverHandlers) handleVariantBuild(w http.ResponseWriter, r *http.Request) {

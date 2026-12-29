@@ -2,6 +2,7 @@
 import { DYNAMIC_SHADOW_FADE, FORGE_SHADOW_FILTER_WIDTH, FORGE_STATIC_GOBO_FADE, FORGE_STATIC_SHADOW_RESOLUTION, LAMP_SHADOW_BIAS, LAMP_SHADOW_DISC } from './lampShadows3d'
 import { LAMP_RECORD_TEXELS, MAX_CELL_LAMPS } from './clusteredLights'
 import { AO_OMNI_WEIGHT, AO_SPOT_WEIGHT } from './indirectAo3d'
+import { mapTermGate } from './mapTerms3d'
 
 /**
  * The game's direct-light lobe, shared by the sun and every local light (forward pass f4a173c7: the
@@ -69,10 +70,12 @@ export const DIRECT_SPECULAR_STATEMENT: readonly [string, string] = [
  * The game's far window (clusteredLights.lampFalloff): c = clamp(d, start, end), 1 / c^2 minus a
  * line reaching 0 at the end (the record builder 0x1405b24a4's scale and offset); 0 beyond. Shared
  * by the surfaces' lamp loop and the volumetric fog's lamps (volumetric3d), as the game's light
- * record feeds both.
+ * record feeds both. 0 at and past the end, the light's bounding sphere: a no-op for start < end,
+ * the bound for a light whose start equals its end (lampFalloff).
  */
 export const LAMP_FAR_GLSL = /* glsl */ `
 float lampFar(float d, float start, float end) {
+  if (d >= end) return 0.0;
   float s = min(max(start, 0.0), end);
   float c = clamp(d, s, end);
   float end2 = end * end;
@@ -119,8 +122,16 @@ const float LAMP_SHADOW_BIAS = ${LAMP_SHADOW_BIAS.toFixed(6)};
 const float LAMP_SHADOW_RADIUS = ${(FORGE_SHADOW_FILTER_WIDTH / FORGE_STATIC_SHADOW_RESOLUTION).toFixed(8)};
 const vec2 LAMP_GOBO_FADE = vec2(${FORGE_STATIC_GOBO_FADE[0].toFixed(1)}, ${FORGE_STATIC_GOBO_FADE[1].toFixed(1)});
 const vec2 LAMP_DYNAMIC_SHADOW_FADE = vec2(${DYNAMIC_SHADOW_FADE[0].toFixed(1)}, ${DYNAMIC_SHADOW_FADE[1].toFixed(1)});
+// The atlas texel at a linear offset. Its row and column come without an integer divide or
+// modulo, which Direct3D under ANGLE emulates in many instructions (and this runs for every record
+// texel, index texel, gobo tap and shadow tap of every lamp, per pixel): a float quotient, exact to
+// within one row below 2^24 texels (the atlas's ATLAS_MAX_TEXELS), then one exact correction.
+// lampAtlasCoord in clusteredLights.ts is its CPU twin.
 vec4 lampTexelIn(int offset, int width) {
-  return texelFetch(uBakedIrr, ivec2(offset % width, offset / width), 0);
+  int row = int(float(offset) / float(width));
+  int col = offset - row * width;
+  if (col < 0) { row -= 1; col += width; } else if (col >= width) { row += 1; col -= width; }
+  return texelFetch(uBakedIrr, ivec2(col, row), 0);
 }
 vec4 lampTexel(int offset) {
   return lampTexelIn(offset, int(uBakedSize.x));
@@ -145,6 +156,18 @@ float lampShadowTap(int base, int side, vec2 uv, float d) {
   vec2 f = clamp(p - floor(p), vec2(0.0), vec2(1.0));
   ivec2 p0 = clamp(ivec2(floor(p)), ivec2(0), ivec2(side - 1));
   ivec2 p1 = min(p0 + ivec2(1), ivec2(side - 1));
+#ifdef MAP_TERMS
+  bool packedTap = uMapTermsD.x > 0.5;
+#else
+  bool packedTap = true;
+#endif
+  // Each tile texel holds its own depth in r and its +x, +y and +x+y neighbours' (clamped at the tile's
+  // edge, as p1 is) in g, b and a (lampShadows3d packShadowNeighbors; Codex, Round 6): one fetch for the
+  // four, the same depths, comparisons and blend (lampShadowPacked).
+  if (packedTap) {
+    vec4 s = step(vec4(d), lampTexel(base + p0.y * side + p0.x));
+    return mix(mix(s.r, s.g, f.x), mix(s.b, s.a, f.x), f.y);
+  }
   float s00 = step(d, lampTexel(base + p0.y * side + p0.x).r);
   float s10 = step(d, lampTexel(base + p0.y * side + p1.x).r);
   float s01 = step(d, lampTexel(base + p1.y * side + p0.x).r);
@@ -199,7 +222,8 @@ export const LAMP_FOLIAGE = /* glsl */ `
 
 export const LAMP_APPLY = /* glsl */ `
 #if defined( RE_Direct )
-if (uBakedOn > 0.5) {
+${mapTermGate('MAP_LAMPS_ON', 'uMapTermsA.x')}${mapTermGate('MAP_LAMP_SHADOWS_ON', 'uMapTermsC.x')}${mapTermGate('MAP_LAMP_GOBOS_ON', 'uMapTermsC.y')}${mapTermGate('MAP_LAMP_RANGE_FIRST', 'uMapTermsC.z')}${mapTermGate('MAP_LAMP_FACING_FIRST', 'uMapTermsC.w')}
+if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
   ivec3 lampCell = ivec3(floor((vBakedWorld - uLampMin) / uLampCellSize));
   if (all(greaterThanEqual(lampCell, ivec3(0))) && all(lessThan(lampCell, uLampDims))) {
     int lampCellIndex = lampCell.x + uLampDims.x * (lampCell.y + uLampDims.y * lampCell.z);
@@ -225,6 +249,22 @@ if (uBakedOn > 0.5) {
       int lampRecord = uLampOffsets.z + lampIndex * ${LAMP_RECORD_TEXELS};
       vec4 lampPosition = lampTexelIn(lampRecord, lampWidth);
       vec3 lampView = (viewMatrix * vec4(lampPosition.xyz, 1.0)).xyz;
+      vec3 lampVector = lampView - geometryPosition;
+      float lampDistance = length(lampVector);
+      // The bounding sphere (|position.w|, where lampFar is 0 and the lamp skipped) before the terms and
+      // near texels are read: the same lamps skipped, two texels fewer for each one out of reach.
+      // MAP_LAMP_RANGE_FIRST (mapTerms3d uMapTermsC.z, perfToggles3d lampRangeFirst) off in the merged
+      // program reads them first as before, for the A/B (docs/FRAME-RATE.md section 14).
+      if (MAP_LAMP_RANGE_FIRST && lampDistance >= abs(lampPosition.w)) continue;
+      vec3 lampDir = normalize(lampVector);
+#ifndef FOLIAGE_TRANSLUCENCY
+      // A surface facing away (N.L <= 0, so lampNoL below is 0): its diffuse and lampSpecularGame both
+      // carry N.L, so the lamp adds exactly 0; skipped before its color, direction, gobo and shadow
+      // taps (Codex, Round 6). Foliage keeps every lamp: its wrap and transmission light the back.
+      // MAP_LAMP_FACING_FIRST (mapTerms3d uMapTermsC.w, perfToggles3d lampFacingFirst) off in the
+      // merged program goes on as before, for the A/B (docs/FRAME-RATE.md section 14).
+      if (MAP_LAMP_FACING_FIRST && dot(geometryNormal, lampDir) <= 0.0) continue;
+#endif
       // The record's terms (clusteredLights.appendLampData texel 6): the Camera Distance Fade, the
       // light update's (0x1404a9b48, clusteredLights.cameraFadeFactor): the color fades out
       // linearly between start and end and the light is skipped past the end (camera at the
@@ -238,8 +278,6 @@ if (uBakedOn > 0.5) {
       }
       vec4 lampNearGobo = lampTexelIn(lampRecord + 3, lampWidth);
       vec2 lampNear = lampNearGobo.xy;
-      vec3 lampVector = lampView - geometryPosition;
-      float lampDistance = length(lampVector);
       // The game's spot^2 x begin^3 x far (clusteredLights lampAttenuation, its GPU twin), d in
       // game units. Each factor that is 0 skips the lamp before the rest is fetched or computed:
       // its contribution is the color times that 0.
@@ -256,7 +294,7 @@ if (uBakedOn > 0.5) {
       }
       vec4 lampColor = lampTexelIn(lampRecord + 1, lampWidth);
       IncidentLight clusteredLamp;
-      clusteredLamp.direction = normalize(lampVector);
+      clusteredLamp.direction = lampDir;
       // Spot: sat(linear in cos)^2, the game's form; INFERRED endpoints (outer, inner). A point
       // lamp (w -2) never reads its direction texel.
       float lampSpot = 1.0;
@@ -272,8 +310,8 @@ if (uBakedOn > 0.5) {
         // 76c8ae9) and its static shadow (lampShadows3d): the game's spot shadow camera carries both.
         // A negative range flags a static shadow tile (clusteredLights.appendLampData), so a lamp
         // without one reads no more texels than before.
-        bool lampHasShadow = lampPosition.w < 0.0;
-        bool lampHasGobo = lampNearGobo.w > 0.5 && uLampOffsets.w > 0;
+        bool lampHasShadow = lampPosition.w < 0.0 && MAP_LAMP_SHADOWS_ON;
+        bool lampHasGobo = lampNearGobo.w > 0.5 && uLampOffsets.w > 0 && MAP_LAMP_GOBOS_ON;
         if (lampHasGobo || lampHasShadow) {
           vec4 lampUp = lampTexelIn(lampRecord + 4, lampWidth);
           vec2 lampUv;

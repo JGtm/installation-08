@@ -87,8 +87,17 @@ export interface MaterialStyle {
   offset: [number, number]
 }
 
-/** A material's paint: seven zones (null: off), the grime, the global amounts. */
+/**
+ * A material's paint: seven shader slots (null: off; slot 0 the base, slots 1 to 3 on mask 0
+ * red, green, blue, 4 to 6 on mask 1's), the grime, the global amounts. Outside the old system
+ * slot i holds the i-th zone that names an intention, not zone i (`paintOf`).
+ */
 export interface MaterialPaint {
+  /**
+   * Slot 0 is a real swatch that contributes zero (a weapon's black base, `zeroBaseOf`): packed
+   * as an active slot of all-zero values, where an absent zone keeps the neutral fallback.
+   */
+  zeroBase?: boolean
   zones: (CoatingSwatch | null)[]
   grime: CoatingSwatch | null
   grimeAmount: number
@@ -113,12 +122,16 @@ export type PaintNote = (kind: PaintIssueKind, what: string) => void
 export const ANY_REGION = '0b7e328b'
 export const VISOR_REGION = '54ad0a58'
 const NO_INTENTION = '00000000'
+/** Intention -1 (the signed id as the export writes it): skipped like 0 by the game. */
+const UNSET_INTENTION = 'ffffffff'
 export const ZONES = 7
 /** At most this many chained global fallbacks (the table never chains more than two). */
 const MAX_FALLBACKS = 4
 
 /** What paints a player: the table, their coating (null: absent) and their visor (null: none). */
 export interface PaintSource {
+  /** The material belongs to a weapon (`weaponCoat3d`): only a weapon's base can be the zero base. */
+  weapon?: boolean
   table: CoatingTable
   coating: CoatingFile | null
   visor: CoatingSwatch | null
@@ -150,15 +163,42 @@ export function paintOf(style: MaterialStyle | null, src: PaintSource, note: Pai
   }
   const region = data.regions[style.region]
   const count = data.old_system && region && Object.keys(region).length > style.layers ? ZONES : style.layers
-  const zones = Array.from({ length: ZONES }, (_, k): CoatingSwatch | null => {
-    const intention = style.intentions[k] ?? NO_INTENTION
-    if (k >= count || intention === NO_INTENTION) return null
+  const resolve = (intention: string, k: number): CoatingSwatch | null => {
     const s = intentionOf(intention, data, style.region, src.table, k, 0)
     if (!s) note('intention_unknown', intention)
-    return s && !s.disabled ? s : null
-  })
+    return s
+  }
+  const live = (s: CoatingSwatch | null): CoatingSwatch | null => (s && !s.disabled ? s : null)
+  const swatchOf = (intention: string, k: number): CoatingSwatch | null => live(resolve(intention, k))
+  let zeroBase = false
+  const zones: (CoatingSwatch | null)[] = Array.from({ length: ZONES }, () => null)
+  if (data.old_system) {
+    // The old system keeps paint by zone index (its global fallback takes the region's layer
+    // at the zone's own rank, `intentionOf`); the compaction below is the runtime coating's.
+    for (let k = 0; k < Math.min(count, ZONES); k++) {
+      const intention = style.intentions[k] ?? NO_INTENTION
+      if (intention !== NO_INTENTION) zones[k] = swatchOf(intention, k)
+    }
+  } else {
+    // The game's slot writer (Library SOLVED "Coating zone stack", exe 0x1404cfc10): the zones
+    // whose intention is set (neither 0 nor -1) form a list in zone order, and slot i takes the
+    // list's i-th entry, so after an empty zone every later zone moves down one slot and is
+    // placed by that slot's mask channel. An entry whose swatch is missing or disabled still
+    // holds its slot and paints nothing. Slots past the list stay off here: the game fills them
+    // with the coating globals' row 0 (`base`), INFERRED to weigh 0 because its gradient is a
+    // 1x1 a8_unorm read as green 0; that view's channel mapping is still open in the Library.
+    const listed = style.intentions.slice(0, ZONES).map((intention, k) => ({ intention, k }))
+      .filter(({ intention }) => intention !== NO_INTENTION && intention !== UNSET_INTENTION)
+    for (const [slot, { intention, k }] of listed.slice(0, Math.min(count, ZONES)).entries()) {
+      const s = resolve(intention, k)
+      // A weapon's base slot that holds a real all-zero swatch paints black (`zeroBaseOf`).
+      if (slot === 0 && src.weapon && zeroBaseOf(s)) zeroBase = true
+      zones[slot] = live(s)
+    }
+  }
   if (style.region === VISOR_REGION && src.visor) zones[0] = src.visor
   return {
+    ...(zeroBase && !zones[0] ? { zeroBase: true } : {}),
     zones,
     grime: data.grime_swatch && !data.grime_swatch.disabled ? data.grime_swatch : null,
     grimeAmount: data.grime_amount,
@@ -166,6 +206,21 @@ export function paintOf(style: MaterialStyle | null, src: PaintSource, note: Pai
     density: style.texel_density,
     offset: style.offset,
   }
+}
+
+/**
+ * zeroBaseOf: whether slot 0's resolved swatch `s` is a real swatch that contributes zero. The
+ * game (Library SOLVED "Coating zone stack"): the first step that holds the intention wins even
+ * when its swatch is disabled, with no fallthrough to the shared region, and slot 0 is the base
+ * with no lerp, colour = gradient x green or 0, so a swatch whose three colours are zero paints
+ * black whatever its gradient's green; the shader has no per-zone enable. A disabled swatch keeps
+ * its gradient transform in the export (`export_layer.go` layerFromRuntime), a null reference
+ * has every field zero: that one stays neutral here (its weight is still open in the Library).
+ */
+function zeroBaseOf(s: CoatingSwatch | null): boolean {
+  if (!s?.disabled || s.gradient) return false
+  if (!s.gradient_scale.some((v) => v !== 0)) return false
+  return [...s.top, ...s.mid, ...s.bot].every((v) => v === 0)
 }
 
 /**

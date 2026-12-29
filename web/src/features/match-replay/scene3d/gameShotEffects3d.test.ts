@@ -16,10 +16,14 @@ import {
   activateFlareShown,
   burstSpec,
   cameraInput,
+  detonatesAirborne,
   parseShieldBody,
+  firingDrawn,
   flightDrawn,
+  muzzleStandIn,
   frameAlong,
   GameShotEffects,
+  genPlayOptions,
   impactAxis,
   LOC_FORWARD,
   LOC_NORMAL,
@@ -34,12 +38,46 @@ import {
   parsePadItems,
   parseShotEffects,
   shotEmitterFrame,
+  shotBarrel,
   shotSeconds,
   weaponDetonationsOf,
   type ShotEffect,
   type ShotTable,
   type WeaponShot,
 } from './gameShotEffects3d'
+import { carriedIds, parseShotEffects as parseShotEffectsCarried } from './gameShotEffects3d'
+import { genCameraInput, genProperty, type GeneratorParticles } from './particleGenerators3d'
+
+describe('genPlayOptions', () => {
+  // The Plasma grenade's resting sparks (effe e633fce7, efge 7405a301, weapon library): overallInstanceScale
+  // on input 6 through function 2, a cubic (type 7) from 1 to 5; far fade end 30.
+  const sparks: GeneratorParticles = {
+    ints: {}, floats: { farFadeFalloffRange: [20, 30] }, properties: {}, colors: [], textures: {},
+    functions: [
+      { type: 3, domainMax: 1, rangeMin: 1, rangeMax: 0, flags: 52, exclusionMin: 0.001, exclusionMax: 0.002, coefs: [2, 0, 0, 0, 1, 0, 0, 1] },
+      { type: 0, domainMax: 1, rangeMin: 0.1, rangeMax: 1, flags: 52, exclusionMin: 0.001, exclusionMax: 0.002, coefs: [0, 0, 0, 0, 0, 0, 0, 0] },
+      { type: 7, domainMax: 3.4028235e38, rangeMin: 1, rangeMax: 5, flags: 52, exclusionMin: 0.001, exclusionMax: 0.002, coefs: [0.66666675, -2.3333335, 2.6666667, 0, 0, 0, 0, 0] },
+    ],
+  }
+  const overall = { input: 6, function: 2 }
+  const inputs = (cam: number) => [0, 0, 0, 0, 1, 1, cam, 0]
+
+  it('gives a play the camera\'s distance to its anchor, which input 6 reads', () => {
+    const anchor = new THREE.Matrix4().makeTranslation(3, 4, 0)
+    const o = genPlayOptions(anchor, new THREE.Vector3(0, 0, 0))
+    expect(o.cameraDistance).toBeCloseTo(5)
+    // The resting sparks grow with it: their smallest size at the camera, larger 5 units off.
+    const near = genProperty(sparks, overall, inputs(0))
+    const far = genProperty(sparks, overall, inputs(genCameraInput(sparks, o.cameraDistance!)))
+    expect(near).toBeCloseTo(1)
+    expect(far).toBeGreaterThan(near)
+    expect(genProperty(sparks, overall, inputs(genCameraInput(sparks, 30)))).toBeCloseTo(5, 3)
+  })
+
+  it('leaves input 6 at 0 without a camera', () => {
+    expect(genPlayOptions(new THREE.Matrix4(), null).cameraDistance).toBeUndefined()
+  })
+})
 
 describe('weaponDetonationsOf', () => {
   const fx = (effect: string): ShotEffect => ({ effect, cameraRange: [0, 0], deathDelay: 0, systems: [] })
@@ -51,8 +89,11 @@ describe('weaponDetonationsOf', () => {
       // The Cindershot (83314c19): an airborne detonation only, no surface entry.
       '230447b1': shot({ roles: { detonationAirborne: '06a69000' } }),
       old: shot({}),
+      // The Ravager: a normal shot's blast, and its charged barrel's burning ground (schema 148).
+      ravager: shot({ roles: { detonationAirborne: 'a1041770' }, chargedBarrel: 1, barrels: [{ projectile: '58aee1fa', flight: [], roles: { detonationAirborne: '13afb919', detonationGround: '13afb919' } }] }),
+      ravagerOld: shot({ roles: { detonationAirborne: 'a1041770' }, chargedBarrel: 1, barrels: [{ projectile: '58aee1fa', flight: [] }] }),
     },
-    effects: { '62830502': fx('62830502'), '61b3e97b': fx('61b3e97b'), '06a69000': fx('06a69000') },
+    effects: { a1041770: fx('a1041770'), '13afb919': fx('13afb919'), '62830502': fx('62830502'), '61b3e97b': fx('61b3e97b'), '06a69000': fx('06a69000') },
     grenades: {},
   }
   it('plays a projectile\'s surface detonation, debris and blast, when it names no detonation role', () => {
@@ -61,6 +102,12 @@ describe('weaponDetonationsOf', () => {
   it('plays its airborne detonation where it names only that one, and nothing for an older library', () => {
     expect(weaponDetonationsOf(t, '230447b1', false).map((e) => e.effect)).toEqual(['06a69000'])
     expect(weaponDetonationsOf(t, 'old', false)).toEqual([])
+  })
+  it('plays the charged barrel\'s own detonation for a charged shot, the first barrel\'s in an older library', () => {
+    const ids = (key: string, charged: boolean) => [true, false].map((airborne) => weaponDetonationsOf(t, key, airborne, charged).map((e) => e.effect))
+    expect(ids('ravager', false)).toEqual([['a1041770'], ['a1041770']])
+    expect(ids('ravager', true)).toEqual([['13afb919'], ['13afb919']])
+    expect(ids('ravagerOld', true)).toEqual([['a1041770'], ['a1041770']])
   })
 })
 
@@ -248,6 +295,98 @@ async function setup(hit = true) {
   return { fx, at, count, position, hitFace }
 }
 
+describe('GameShotEffects: the firing effect whatever the flight', () => {
+  // The Mangler's shape (80977ba5, weapon library): a slowing round (75 to 45 u/s), its firing
+  // effect 0365be00 with third-person systems at one marker and first-person ones at the same.
+  const firingFx: ShotEffect = {
+    effect: '0365be00', cameraRange: [0, 0], deathDelay: 0,
+    systems: [
+      system('tpFlame', '4372ce4c', 0.2, 0.2, { cameraMode: CAMERA_THIRD_PERSON }),
+      system('fpFlame', '4372ce4c', 0.2, 0.2, { cameraMode: CAMERA_FIRST_PERSON }),
+    ],
+  }
+  const slowing: WeaponShot = {
+    projectile: 'p', initialVelocity: 75, finalVelocity: 45, maxRange: 100,
+    firing: '0365be00', markers: { '4372ce4c': [[0.3, 0.05, 0]] }, markerRotations: {}, flight: ['9f69be2d'],
+  }
+  const doc = { shot_effects: { weapons: { '80977ba5': slowing, '1a22fee6': SHOCK, bare: { ...slowing, firing: undefined } }, effects: { ...EFFECTS, '0365be00': firingFx } } }
+
+  async function harness() {
+    const root = new THREE.Group()
+    const other = new THREE.Object3D()
+    other.position.set(20, 1, 0)
+    const rig = new THREE.Matrix4().makeTranslation(-5, 3, 0)
+    const ctx = {
+      root,
+      ground: { hitFace: () => null },
+      weaponLibrary: () => '/api/weapons',
+      drawnWeapon: (xuid: string) => (xuid === 'B' ? { model: other, source: other } : null),
+      // The followed player's first-person rig: its muzzle marker at (-5, 3, 0).
+      firstPersonEffectAnchor: (_key: string, _loc: string, out: THREE.Matrix4) => { out.copy(rig); return true },
+      scopeMounted: () => false,
+      cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0),
+    } as unknown as ActionContext
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>(doc))
+    await fx.readTable()
+    const pools = () => root.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh)
+    const count = (name: string) => pools().filter((p) => p.name === `game-shot-effect:${name}`).reduce((n, p) => n + (p.visible ? p.count : 0), 0)
+    const position = (name: string) => {
+      const p = pools().find((x) => x.name === `game-shot-effect:${name}`)!
+      const m = new THREE.Matrix4()
+      p.getMatrixAt(0, m)
+      return new THREE.Vector3().setFromMatrixPosition(m)
+    }
+    return { fx, count, position }
+  }
+  const shot = (xuid: string | null, firstPerson: boolean, key = '80977ba5') => ({ e: { seed: 5 } as unknown as ShotFxEntry, key, xuid, firstPerson, from: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), age: 0.05 })
+
+  it('fires a slowing round\'s firing effect, though its flight is not the game look\'s', async () => {
+    const h = await harness()
+    const t = parseShotEffects(doc)!
+    expect(flightDrawn(t, slowing)).toBe(false)
+    expect(h.fx.drawsFiring('80977ba5')).toBe(true)
+    expect(h.fx.drawsFiring('bare')).toBe(false)
+    h.fx.dispose()
+  })
+
+  it('plays the followed player\'s first-person systems on his rig and another shooter\'s third-person ones on that shooter\'s gun, in the same frame', async () => {
+    const h = await harness()
+    h.fx.begin()
+    expect(h.fx.drawFiring(shot(null, true))).toBe(true)
+    expect(h.fx.drawFiring(shot('B', false))).toBe(true)
+    h.fx.end()
+    // One first-person flame, at the rig's muzzle; one third-person flame, at B's gun's marker.
+    expect(h.count('fpFlame')).toBe(1)
+    expect(h.position('fpFlame').x).toBeCloseTo(-5)
+    expect(h.position('fpFlame').y).toBeCloseTo(3)
+    expect(h.count('tpFlame')).toBe(1)
+    expect(h.position('tpFlame').x).toBeCloseTo(20.3)
+    // No flight drawn by the firing alone.
+    expect(h.count('plume')).toBe(0)
+    h.fx.dispose()
+  })
+
+  it('keeps a constant-speed weapon\'s whole game look, and the stand-in spray only where nothing fires at the muzzle', async () => {
+    const h = await harness()
+    const t = parseShotEffects(doc)!
+    expect(flightDrawn(t, SHOCK)).toBe(true)
+    h.fx.begin()
+    expect(h.fx.draw({ ...shot('B', false, '1a22fee6'), age: 0.1 })).toBe(true)
+    h.fx.end()
+    expect(h.count('muzzle')).toBe(2)
+    expect(h.count('plume')).toBe(1)
+    // The stand-in: off for the game look and for a weapon with a firing effect; on without one.
+    expect(muzzleStandIn(t, SHOCK, true)).toBe(false)
+    expect(muzzleStandIn(t, slowing, false)).toBe(false)
+    expect(h.fx.standInSpray('80977ba5', false)).toBe(false)
+    expect(muzzleStandIn(t, t.weapons.bare, false)).toBe(true)
+    expect(muzzleStandIn(t, undefined, false)).toBe(true)
+    expect(muzzleStandIn(null, slowing, false)).toBe(true)
+    expect(firingDrawn(t, slowing)).toBe(true)
+    h.fx.dispose()
+  })
+})
+
 describe('GameShotEffects', () => {
   it('runs the firing effect\'s traced beam of the shot\'s view from the muzzle to where the shot ends', async () => {
     const beam = (camera: number, shader = 'db4e7b09') => ({ kind: 'beam', name: '02db6752', shader, blend: 9, maxLifetime: 0.2, camera, event: 0, delay: [0, 0], duration: [0.2, 0.2], location: 'f674aea6', secondaryLocation: '4d3e4062', beam: { ints: {}, floats: {}, properties: {}, functions: [], colors: [], textures: {} } })
@@ -272,6 +411,41 @@ describe('GameShotEffects', () => {
     } finally {
       play.mockRestore()
       INDEX.shot_effects.effects['136580d8'] = original
+    }
+  })
+
+  it('draws an arc from what its bolt left to what it hit, with a particle system at each end', async () => {
+    const beam = { kind: 'beam', name: 'f6057435', shader: 'b3afcad4', blend: 9, maxLifetime: 0.115, camera: 0, event: 0, delay: [0, 0], duration: [0.115, 0.115], location: '54b94882', secondaryLocation: 'ee77d118', beam: { ints: {}, floats: {}, properties: {}, functions: [], colors: [], textures: {} } }
+    const arc = { effect: 'b76936d8', cameraRange: [0, 0], deathDelay: 0.1, systems: [system('near', '54b94882', 0.115, 0.1), system('far', 'ee77d118', 0.115, 0.1)], generators: [beam] }
+    const chain = { projectile: '232cea71', effect: 'b76936d8', range: 3.5, from: [{ projectile: '96555d72', damages: ['7ff0849c'] }] }
+    const table = INDEX.shot_effects as unknown as { chains?: unknown }
+    EFFECTS.b76936d8 = arc as unknown as ShotEffect
+    table.chains = { '1ae38096': chain, '00000001': { ...chain, effect: 'ffffffff' }, '00000002': { effect: 'b76936d8' } }
+    const ends: THREE.Vector3[][] = []
+    const play = vi.spyOn(Beams.prototype, 'play').mockImplementation((_k, _g, _f, anchor, goal) => {
+      ends.push([new THREE.Vector3().setFromMatrixPosition(anchor), new THREE.Vector3().setFromMatrixPosition(goal)]); return true
+    })
+    try {
+      const s = await setup()
+      // An entry whose effect was not read, or of another shape, is left out.
+      expect(Object.keys(s.fx.chains() ?? {})).toEqual(['1ae38096'])
+      expect(s.fx.chainSeconds('b76936d8')).toBeGreaterThan(0.2)
+      await s.fx.prepareChains(['1ae38096', '7ff0849c'])
+      s.fx.begin()
+      expect(s.fx.drawChainArc('b76936d8', new THREE.Vector3(1, 2, 3), new THREE.Vector3(4, 2, 3), 0.05, 7)).toBe(true)
+      s.fx.end()
+      expect(play).toHaveBeenCalledTimes(1)
+      expect(ends[0].map((v) => v.toArray())).toEqual([[1, 2, 3], [4, 2, 3]])
+      expect([s.position('near').x, s.position('far').x]).toEqual([1, 4])
+      // Over: nothing more is played. An effect the library lacks: false.
+      expect(s.fx.drawChainArc('b76936d8', new THREE.Vector3(), new THREE.Vector3(1, 0, 0), 5, 7)).toBe(true)
+      expect(s.fx.drawChainArc('ffffffff', new THREE.Vector3(), new THREE.Vector3(1, 0, 0), 0, 7)).toBe(false)
+      expect(play).toHaveBeenCalledTimes(1)
+      s.fx.dispose()
+    } finally {
+      play.mockRestore()
+      delete EFFECTS.b76936d8
+      delete table.chains
     }
   })
 
@@ -347,6 +521,81 @@ describe('GameShotEffects', () => {
     s.fx.dispose()
   })
 
+  it('a spread flies the projectile\'s effects on every bolt, round its ricochet, with one firing effect and an impact where a bolt ends on a face', async () => {
+    const weapons = INDEX.shot_effects.weapons as Record<string, unknown>
+    // The Heatwave's shape (2ac9c2ff): a final velocity of 0 keeps the speed.
+    weapons.spread = { ...SHOCK, finalVelocity: 0, maxRange: 25, bounceRange: 8, directionOffsets: [[0, 0], [0.1, 0]] }
+    try {
+      const s = await setup()
+      expect(s.fx.drawsSpread('spread')).toBe(true)
+      expect(s.fx.drawsSpread('1a22fee6')).toBe(false)
+      const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+      const bolts = [
+        { points: [V(0, 0, 0), V(10, 0, 0), V(5, 0, 0)], at: [0, 10, 15], hit: { point: V(5, 0, 0), normal: V(1, 0, 0) } },
+        { points: [V(0, 0, 0), V(0, 0, 25)], at: [0, 25], hit: null },
+      ]
+      const e = { seed: 3 } as unknown as ShotFxEntry
+      const dir = V(1, 0, 0)
+      const at = (age: number) => {
+        s.fx.begin()
+        s.fx.drawSpread({ e, key: 'spread', xuid: 'A', firstPerson: false, from: V(0, 0, 0), dir, age }, bolts)
+        s.fx.end()
+      }
+      at(0.1)
+      expect(s.count('muzzle')).toBe(2)
+      expect(s.count('plume')).toBe(2)
+      expect(s.position('plume').x).toBeCloseTo(5)
+      // 50 u/s for 0.24 s: 12 u, 2 past the face.
+      at(0.24)
+      expect(s.position('plume').x).toBeCloseTo(8)
+      expect(s.count('core')).toBe(0)
+      // Both past their ends (15 and 25 u): the first alone ended on a face.
+      at(0.55)
+      expect(s.count('core')).toBe(1)
+      expect(s.position('core').x).toBeCloseTo(5)
+      // The caller's aim is untouched.
+      expect(dir.toArray()).toEqual([1, 0, 0])
+      s.fx.dispose()
+    } finally {
+      delete weapons.spread
+    }
+  })
+
+  it('a shot from the second barrel flies that barrel\'s projectile (the Hydra\'s missile against its rocket)', async () => {
+    const root = new THREE.Group()
+    const ctx = { root, ground: { hitFace: () => null }, weaponLibrary: () => '/api/weapons', scopeMounted: () => false, cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0) } as unknown as ActionContext
+    const barrel = (flight: string) => ({ projectile: flight, flight: [flight] })
+    const hydra: WeaponShot = {
+      ...barrel('aaaaaaaa'), initialVelocity: 50, finalVelocity: 50, accelerationRange: [0, 0], maxRange: 100, markers: {}, markerRotations: {},
+      barrels: [{ ...barrel('bbbbbbbb'), initialVelocity: 13, finalVelocity: 20, accelerationRange: [3, 10], maxRange: 175 }],
+    }
+    const effects = Object.fromEntries(['aaaaaaaa', 'bbbbbbbb'].map((id) => [id, { effect: id, cameraRange: [0, 0], deathDelay: 0.1, systems: [system(id, LOC_NORMAL, 5, 1)] } as ShotEffect]))
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>({ shot_effects: { weapons: { '767db96d': hydra }, effects } }))
+    fx.has('767db96d')
+    await Promise.resolve()
+    await Promise.resolve()
+    const pool = (name: string) => root.children.find((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.name === `game-shot-effect:${name}`)
+    const xOf = (name: string, secondBarrel: boolean, age: number) => {
+      fx.begin()
+      fx.draw({ e: { seed: 3, secondBarrel } as unknown as ShotFxEntry, key: '767db96d', xuid: null, firstPerson: false, from: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), age })
+      fx.end()
+      const p = pool(name)
+      if (!p?.visible || p.count !== 1) return null
+      const m = new THREE.Matrix4()
+      p.getMatrixAt(0, m)
+      return m.elements[12]
+    }
+    expect(xOf('aaaaaaaa', false, 0.2)).toBeCloseTo(10, 1)
+    expect(xOf('bbbbbbbb', true, 0.2)).toBeCloseTo(2.6, 1)
+    expect(xOf('aaaaaaaa', true, 0.2)).toBeNull()
+    // Its life covers the slow barrel's flight to range (about 9 s), so the shot is still walked then.
+    expect(fx.shotLife('767db96d')!).toBeGreaterThan(8.5)
+    // A library before schema 146 has no flight for the second barrel: the first one's.
+    const old: WeaponShot = { ...hydra, barrels: [barrel('bbbbbbbb')] }
+    expect(shotBarrel(old, { secondBarrel: true })).toBe(old)
+    fx.dispose()
+  })
+
   it('draws a charged shot\'s own barrel flight AND its chargedVisual core, not barrel 0\'s flight (fix/pp-core2)', async () => {
     // The Plasma Pistol (c3542946): barrel 0's flight f179e25b (the normal shot's), barrel 1 (the
     // charged barrel, chargedBarrel: 1) projectile 38f12438's own flight 092cb13d and its
@@ -416,6 +665,7 @@ describe('GameShotEffects', () => {
     await Promise.resolve()
     await Promise.resolve()
     fxC.begin()
+    window.__it3dShotFlightDebug!() // rows are kept from the first call on
     expect(fxC.drawShotFlight('c3542946', new THREE.Vector3(1, 0, 0), new THREE.Vector3(1, 0, 0), 0.05, 3, true, 879)).toBe(true)
     fxC.end()
     const rows = window.__it3dShotFlightDebug!()
@@ -473,6 +723,7 @@ describe('GameShotEffects', () => {
     await Promise.resolve()
     await Promise.resolve()
     fx.begin()
+    window.__it3dShotFlightDebug!() // rows are kept from the first call on
     expect(fx.drawShotFlight('c3542946', new THREE.Vector3(1, 0, 0), new THREE.Vector3(1, 0, 0), 0.05, 3, true, 9001)).toBe(true)
     fx.end()
 
@@ -559,6 +810,23 @@ describe('GameShotEffects', () => {
     expect(count('cloud')).toBe(0)
     expect(count('ring')).toBe(1)
     fx.dispose()
+  })
+
+  it("picks ground or airborne by the game's downward ray of the projectile's material effect radius (exe 0x1408eed90)", async () => {
+    // The Frag's radius, 0.5: at rest on the floor, and just inside the ray, the ground; above it, or
+    // with no floor under it, the air; a library without the radius leaves the pick to the caller.
+    expect(detonatesAirborne(0.5, 0.05)).toBe(false)
+    expect(detonatesAirborne(0.5, 0.5)).toBe(false)
+    expect(detonatesAirborne(0.5, 0.51)).toBe(true)
+    expect(detonatesAirborne(0.5, Infinity)).toBe(true)
+    expect(detonatesAirborne(undefined, 0.05)).toBeNull()
+    const ctx = { root: new THREE.Group(), weaponLibrary: () => '/api/weapons' } as unknown as ActionContext
+    const doc = { shot_effects: { weapons: {}, effects: {}, grenades: { 0: { projectile: '580b8831', flight: [], materialEffectRadius: 0.5 }, 1: { projectile: '6071a622', flight: [] } } } }
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>(doc))
+    fx.has('x')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect([fx.grenadeAirborne(0, 0.1), fx.grenadeAirborne(0, 1.2), fx.grenadeAirborne(1, 1.2)]).toEqual([false, true, null])
   })
 
   it('on the ground plays the surface effects of a grenade naming no ground detonation, with their scorch; in the air its own (the Frag)', async () => {
@@ -804,6 +1072,24 @@ describe('GameShotEffects', () => {
     fx.draw({ e: { seed: 3 } as unknown as ShotFxEntry, key: '1a22fee6', xuid: null, firstPerson: false, from: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), age: 0.1, target: { point: new THREE.Vector3(10, 0, 0), normal: new THREE.Vector3(-1, 0, 0) } })
     fx.end()
     expect(root.children.filter((c) => c instanceof THREE.InstancedMesh)).toHaveLength(3)
+    fx.dispose()
+  })
+
+  it('draws a firing effect\'s first-person-only system squished like the rig, its third-person one unsquished (oddball-fp-depth.md 1.2-1.4)', async () => {
+    // The BR75's effe 54e44bf4: first-person systems at primary_trigger and the brake ports, third-person ones apart.
+    const root = new THREE.Group()
+    const ctx = { root, weaponLibrary: () => '/api/weapons', cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0) } as unknown as ActionContext
+    const firing: ShotEffect = {
+      effect: '54e44bf4', cameraRange: [0, 0], deathDelay: 0.1,
+      systems: [system('fpFlame', 'ee18be86', 0.1, 0.07, { cameraMode: CAMERA_FIRST_PERSON }, 2), system('tpFlame', 'ee18be86', 0.05, 0.07, { cameraMode: CAMERA_THIRD_PERSON }, 2)],
+    }
+    const br75: WeaponShot = { ...SHOCK, firing: '54e44bf4', flight: [], impact: '' }
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>({ shot_effects: { weapons: { '2b1824d5': br75 }, effects: { '54e44bf4': firing } } }))
+    await fx.prepareShots(['2b1824d5'])
+    const material = (name: string) => (root.children.find((c) => c.name === `game-shot-effect:${name}`) as THREE.InstancedMesh).material as THREE.ShaderMaterial
+    expect(material('fpFlame').defines.FIRST_PERSON_SQUISH).toBe('')
+    expect(material('fpFlame').vertexShader).toContain('gl_Position.z = 0.85 * gl_Position.z - 0.15 * gl_Position.w;')
+    expect(material('tpFlame').defines.FIRST_PERSON_SQUISH).toBeUndefined()
     fx.dispose()
   })
 
@@ -1081,5 +1367,22 @@ describe('parseShieldBody armsMarkers', () => {
     expect(camo.armsMarkers?.has('broken')).toBe(false)
     // A shield body effect carries none.
     expect(parseShieldBody({ effect: '85659616', locations: {} })!.armsMarkers).toBeUndefined()
+  })
+})
+
+describe('carried child effects (schema 135)', () => {
+  it('parses a carrier apart from the drawn systems and lists the children each once', () => {
+    const sys = (flags: number, effects?: string[]) => ({
+      location: '00000000', event: 2, eventFlags: 0, eventDuration: [1, 1], coordinateSystem: 0, cameraMode: 0, flags, sizeScale: 1,
+      emitter: { flags: 0, appearance: 0, particleFlags: 0, shape: 0, axisScale: [0, 0, 0], direction: [0, 0, 1], startingInterpolant: [0, 0, 0], billboard: 0, properties: {}, ...(effects ? { effects } : {}) },
+      render: { appearance: 0, blendMode: 0, shader: '', program: '', constants: {}, textures: [] }, particle: 'c862e267',
+    })
+    const t = parseShotEffectsCarried({ shot_effects: { weapons: {}, grenades: {}, effects: {
+      ab351e9c: { effect: 'ab351e9c', cameraRange: [0, 100], deathDelay: 0, systems: [sys(0x00400080, ['187ef3ed', '187ef3ed']), sys(0)] },
+    } } })
+    const fx = t?.effects.ab351e9c
+    expect(fx?.systems).toHaveLength(1)
+    expect(fx?.carriers).toHaveLength(1)
+    expect(carriedIds(fx!)).toEqual(['187ef3ed'])
   })
 })

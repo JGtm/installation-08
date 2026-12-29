@@ -12,15 +12,16 @@
 //	proj 96555d72 root         object/attachments: effe 9f69be2d (the flight effect, at the
 //	                           projectile's `root`), lsnd 7bab12d7 (its sound, not read here);
 //	                           object/material effects foot 6bb1cc8c; maximum range 500;
-//	                           initial and final velocity 5000 world units a second; impact effect
-//	                           and detonation effects none
+//	                           initial and final velocity 5000 world units a second; detonation
+//	                           effects none
 //	foot 6bb1cc8c              per material, the effect a hit plays: `default_material` names effe
 //	                           3b3d55b3 (in both of its slots that name that material)
 //
 // The projectile's other references are left out and named here: its submunitions (proj 232cea71,
-// spawned on a hit on a valid target toward the nearest enemy within 3.5 units, draws effe b76936d8
-// between the two through its `chaining attach effect`; c489908c, 1fb5f098, cb508a1a on charged or
-// super-combine hits), whose targets a film does not give.
+// spawned on a hit on a unit, crate, device or weapon toward the nearest enemy or neutral one of them
+// within 3.5 units, draws effe b76936d8 between the two through its `chaining attach effect`; c489908c,
+// between enemies within 5 units on a charged hit, draws the same; 1fb5f098, cb508a1a on super-combine
+// hits), whose targets a film does not give.
 //
 // THE LAYOUTS: the proj, foot and effe offsets below are the live tags' (the proj root is 3256
 // bytes, 40 more than the reference layout: fields were added since). They were measured by
@@ -37,6 +38,11 @@
 // is the `default_material` row: no weapon projectile's table names an effect on a material 0
 // row (the Library's "impact.default"), 89 of 105 name one on `default_material` (probe,
 // 2026-11-22). Per-material impacts are not read: a film does not say what a shot hit.
+//
+// THE PROJECTILE'S OWN IMPACT (infinite-library projectile-fields.md section 5): a hit plays the
+// projectile's object impact effect (+0x9e4) when it names one and the shot hit an object, else its
+// impact effect (+0x9c8), on top of the material effects' one; the flag projNoImpactBit turns both
+// off. They are roles (`WeaponShot.Roles`), never `WeaponShot.Impact`, which stays the surface's.
 package weapons
 
 import (
@@ -47,6 +53,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strconv"
 
 	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
@@ -69,17 +76,22 @@ const (
 	attachStride           = 208
 	attachOffType          = 4
 	projOffParent          = 0x6d0 // parent (`proj`)
+	projOffFlags           = 0x6ec // bit 15: plays no impact effect of its own
+	projNoImpactBit        = 1 << 15
 	projOffSecondaryFlags  = 0x6f0 // bit 7: "is considered a grenade"
 	projIsGrenadeBit       = 1 << 7
 	projOffMaxRange        = 1832  // maximum range (world units)
+	projOffBounceRange     = 0x72c // bounce maximum range (world units)
 	projOffDetonationStart = 0x750 // detonation started effect
 	projOffDetonationA     = 0x76c // detonation effect (airborne)
 	projOffDetonationG     = 0x788 // detonation effect (ground)
-	projOffAttachedCont    = 0x7ec // attached continuous effect (a stuck projectile's)
-	projOffImpactEffect    = 0x9cc // impact effect
-	projOffObjectImpact    = 0x9e8 // object impact effect
+	projOffAttachedCont    = 0x7e4 // attached continuous effect (a stuck projectile's)
+	projOffImpactEffect    = 0x9c8 // impact effect
+	projOffObjectImpact    = 0x9e4 // object impact effect
 	projOffInitialSpeed    = 2784  // initial velocity (world units a second)
 	projOffFinalSpeed      = 2788  // final velocity
+	projOffAccelRange      = 0xb18 // acceleration range: two distances flown (world units)
+	projOffMaterialFxRange = 0x958 // material effect radius: the detonation's downward ray (world units)
 	projOffChargedVisual   = 0xc78 // charged visual effect
 	projOffChargedDet      = 0xc94 // charged detonation effect
 )
@@ -139,6 +151,9 @@ type ShotTable struct {
 	// Grenades: per grenade rank (the film's and `GrenadeKey`'s, "1" the plasma grenade), the
 	// effects its thrown projectile carries (its attachments), drawn on it in flight and stuck.
 	Grenades map[string]GrenadeShot `json:"grenades"`
+	// Chains: per damage (`jpt!`, 8 hex digits), the bolt a shot sends on from what it hit that deals it
+	// (chain_arcs.go: the Shock Rifle's arcs). Absent in a library before schema 181.
+	Chains map[string]ChainArc `json:"chains,omitempty"`
 	// Translocator: what the Quantum Translocator plays (translocator_effects.go): its anchor's
 	// effects and its teleport's; nil when not read.
 	Translocator *TranslocatorShot `json:"translocator,omitempty"`
@@ -161,6 +176,10 @@ type ShotTable struct {
 	// ThrusterEvade: what the Thruster plays at each push (equipment_activate.go: effe 244caacd and its
 	// contrail generator efge 9841a91c). Absent in a library before schema 93.
 	ThrusterEvade *ShieldBodyEffect `json:"thrusterEvade,omitempty"`
+	// KillEffects: per `effe` (8 hex digits), each weapon kill effect of the customization globals
+	// (kill_effects.go), played on the victim of a kill by a player who wears it on the kill's
+	// weapon. Absent in a library before the schema that added it.
+	KillEffects map[string]*ShieldBodyEffect `json:"killEffects,omitempty"`
 	// EquipmentClipEffects: per equipment family, the effects its worn device's activation clips fire
 	// (equipment_clip_effects.go: the translocator's forearm charge fbe195c5 and burst 22e2ca4b), per
 	// clip weapon class. Absent in a library before schema 97.
@@ -187,6 +206,11 @@ type GrenadeShot struct {
 	// material effects entry for the default material, in place of its own detonation effect (the
 	// Frag: 62830502 and 61b3e97b, the latter its blast at the surface normal with the scorch decal).
 	Surface []string `json:"surface,omitempty"`
+	// MaterialEffectRadius: the projectile's material effect radius (proj +0x958; the Frag's 0.5).
+	// At detonation a loose projectile casts one ray this long straight down (exe 0x1408eed90): a
+	// hit plays the surface's effects (Surface) and its ground detonation, a miss only its airborne
+	// one, never both.
+	MaterialEffectRadius float32 `json:"materialEffectRadius,omitempty"`
 }
 
 // grenadeEquipmentBefore is the distance, in the grenade settings (`gggl`) types block, from a
@@ -218,6 +242,11 @@ type WeaponShot struct {
 	InitialVelocity float32 `json:"initialVelocity"`
 	FinalVelocity   float32 `json:"finalVelocity"`
 	MaxRange        float32 `json:"maxRange"`
+	// BounceRange: how far the projectile flies on after a bounce (`bounce maximum range`, world units; 0:
+	// none). AccelerationRange: the distances flown between which its speed goes from the initial to the
+	// final velocity, linearly (proj +0xb18, +0xb1c; Library film-projectile-speed.md section 8).
+	BounceRange       float32    `json:"bounceRange,omitempty"`
+	AccelerationRange [2]float32 `json:"accelerationRange"`
 	// The barrel's burst (weaponicons.BarrelShot): the shots one trigger pull fires (bounds), the
 	// rate they are fired at (rounds a second, bounds), the projectiles each fires, the error angle
 	// (radians, bounds) and the seconds before the next pull.
@@ -226,6 +255,9 @@ type WeaponShot struct {
 	ProjectilesPerShot int        `json:"projectilesPerShot"`
 	ErrorAngle         [2]float32 `json:"errorAngle"`
 	FireRecovery       float32    `json:"fireRecovery"`
+	// DirectionOffsets: the angles each projectile of a shot leaves at off the aim (radians, [yaw, pitch]),
+	// the barrel's fixed pattern (weaponicons.BarrelShot.DirectionOffsets); absent without one.
+	DirectionOffsets [][2]float32 `json:"directionOffsets,omitempty"`
 	// Firing: the barrel's firing effect, played at the weapon's markers ("" without one);
 	// Markers, MarkerRotations: those markers on the weapon's third-person model (as an idle
 	// effect's: model space at the rest pose, GLB axes).
@@ -237,8 +269,9 @@ type WeaponShot struct {
 	// FlightScales: those attachments with the projectile's functions scaling them
 	// (attached_scales.go); nil without one or unreadable (the view feeds 1).
 	FlightScales *AttachedScales `json:"flightScales,omitempty"`
-	// Impact: the effect a hit plays ("" without one), and where it was read: "impact effect" or
-	// "detonation effect" (the projectile's own), or "material effects" (its `default_material`).
+	// Impact: the effect a hit plays ("" without one), and where it was read: "detonation effect"
+	// (the projectile's own), or "material effects" (its `default_material`). The projectile's own
+	// impact effects play on top of it: roles "impact" and "objectImpact" (see the header).
 	Impact     string `json:"impact,omitempty"`
 	ImpactFrom string `json:"impactFrom,omitempty"`
 	// Roles: the projectile's effect roles the view can draw (`projRoles`, and "impact.default",
@@ -268,6 +301,12 @@ type WeaponShot struct {
 	// (proj root +0xc78, projRoles) -- read from the weapon tag, not assumed to be "barrel 1" (the
 	// Plasma Pistol and the Ravager both happen to land on 1, but nothing here hardcodes it).
 	ChargedBarrel *int `json:"chargedBarrel,omitempty"`
+	// Functions: the weapon's object functions, kept when its firing effect names a scale override
+	// (ShotEffect.ScaleAOverride/ScaleBOverride): the view evaluates the override on the firing
+	// weapon at the shot (effect_scales.go). ZoomLevels: the weapon's magnification levels (weap
+	// "magnification levels"), the denominator of the engine's zoom_level. Both absent otherwise.
+	Functions  []IdleFunction `json:"functions,omitempty"`
+	ZoomLevels int            `json:"zoomLevels,omitempty"`
 }
 
 // WeaponBarrel is one of a weapon's FURTHER barrels (Barrels[i] is barrel i+1 of the weap tag's
@@ -275,6 +314,16 @@ type WeaponShot struct {
 type WeaponBarrel struct {
 	// Projectile: this barrel's own projectile (weaponicons.BarrelShot.Projectile).
 	Projectile string `json:"projectile"`
+	// Its flight and its shot, as the primary barrel's WeaponShot fields (schema 146): the Hydra's
+	// second barrel flies its missile at 13 to 20 wu/s against the rocket's 50, the Heatwave's turns
+	// its spread.
+	InitialVelocity    float32      `json:"initialVelocity"`
+	FinalVelocity      float32      `json:"finalVelocity"`
+	MaxRange           float32      `json:"maxRange"`
+	BounceRange        float32      `json:"bounceRange,omitempty"`
+	AccelerationRange  [2]float32   `json:"accelerationRange"`
+	ProjectilesPerShot int          `json:"projectilesPerShot"`
+	DirectionOffsets   [][2]float32 `json:"directionOffsets,omitempty"`
 	// Flight: the effects this barrel's projectile carries in flight (its attachments), as the
 	// primary barrel's WeaponShot.Flight.
 	Flight []string `json:"flight"`
@@ -289,6 +338,11 @@ type WeaponBarrel struct {
 	// a shot the film marks charged (replay.Shot.Charged, shot_charge.go) draws this barrel's
 	// flight AND this chargedVisual together; a normal shot draws neither.
 	ChargedVisual string `json:"chargedVisual,omitempty"`
+	// Roles and Surface: what this barrel's own projectile plays where it blows up, as
+	// WeaponShot.Roles and WeaponShot.Surface (schema 148). The Ravager's charged projectile 58aee1fa
+	// detonates as 13afb919, 3.5 s of flames on the ground, where its normal one plays a1041770.
+	Roles   map[string]string `json:"roles,omitempty"`
+	Surface []string          `json:"surface,omitempty"`
 }
 
 // ShotEffect is one effect a shot plays: its camera distance range (the view feeds the camera
@@ -314,6 +368,12 @@ type ShotEffect struct {
 	// Tracers: the effect's tracer parts (`trac`, shot_tracers.go), read where the effect has no
 	// system himap reads (the S7's smoke trail 5c5324ed).
 	Tracers []ShotTracer `json:"tracers,omitempty"`
+	// ScaleAOverride, ScaleBOverride: the object function names the effe root gives as its scale A
+	// and scale B override (root +0x40, +0x44, effect_scales.go); "" when it names none. The game
+	// evaluates them on the effect's object when the effect is created with no scale function named
+	// by its creator (a weapon's firing effect), once, at creation.
+	ScaleAOverride string `json:"scaleAOverride,omitempty"`
+	ScaleBOverride string `json:"scaleBOverride,omitempty"`
 }
 
 // ShotFlare is one lens flare part of a shot effect: when its event plays (Start, seconds into
@@ -357,8 +417,11 @@ func shotFlares(ctx context.Context, w effectWriter, id uint32) []ShotFlare {
 // projectileShot is what the `proj` tag says of a shot.
 type projectileShot struct {
 	initial, final, maxRange float32
+	bounceRange              float32
+	accelRange               [2]float32
+	materialFxRadius         float32 // material effect radius (`GrenadeShot.MaterialEffectRadius`)
 	flight                   []uint32
-	impact                   uint32 // the projectile's own impact or detonation effect
+	impact                   uint32 // the projectile's own detonation effect
 	impactFrom               string
 	materialFx               uint32
 	model, parent            uint32
@@ -429,6 +492,17 @@ func readProjectile(raw []byte) (projectileShot, error) {
 	if p.maxRange, err = f(projOffMaxRange); err != nil {
 		return projectileShot{}, err
 	}
+	if p.bounceRange, err = f(projOffBounceRange); err != nil {
+		return projectileShot{}, err
+	}
+	for k := range p.accelRange {
+		if p.accelRange[k], err = f(projOffAccelRange + 4*k); err != nil {
+			return projectileShot{}, err
+		}
+	}
+	if p.materialFxRadius, err = f(projOffMaterialFxRange); err != nil {
+		return projectileShot{}, err
+	}
 	atts, err := root.Block(projOffAttachments, attachStride)
 	if err != nil {
 		return projectileShot{}, err
@@ -440,9 +514,15 @@ func readProjectile(raw []byte) (projectileShot, error) {
 		}
 	}
 	p.roles = map[string]uint32{}
-	// A role reference naming another group is dropped, not refused (The Library's refOfGroup): 7
-	// barrel projectiles of this build hold filler bytes (bc bc bc bc) as their impact effect's group.
+	flags1, err := root.U32(projOffFlags)
+	if err != nil {
+		return projectileShot{}, err
+	}
+	// A role reference naming another group is dropped, not refused (The Library's refOfGroup).
 	for _, r := range projRoles {
+		if flags1&projNoImpactBit != 0 && (r.off == projOffImpactEffect || r.off == projOffObjectImpact) {
+			continue
+		}
 		if id, g, ok := root.TagRef(r.off); ok && g == groupEffect && id != 0 {
 			p.roles[r.name] = uint32(id)
 		}
@@ -450,7 +530,7 @@ func readProjectile(raw []byte) (projectileShot, error) {
 	for _, src := range []struct {
 		role string
 		from string
-	}{{"impact", "impact effect"}, {"detonationGround", "detonation effect"}, {"detonationAirborne", "detonation effect"}} {
+	}{{"detonationGround", "detonation effect"}, {"detonationAirborne", "detonation effect"}} {
 		if id := p.roles[src.role]; id != 0 {
 			p.impact, p.impactFrom = id, src.from
 			break
@@ -611,6 +691,7 @@ func readShotEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 	out := &ShotTable{Weapons: map[string]WeaponShot{}, Effects: map[string]ShotEffect{}, Grenades: map[string]GrenadeShot{}}
 	// The vehicle weapons' shots are read too (schema 81): the films name them as a shot's weapon.
 	keys = append(append([]string{}, keys...), vehicleWeaponKeys...)
+	var fired []weaponicons.BarrelShot
 	for _, key := range keys {
 		if _, read := out.Weapons[key]; read {
 			continue
@@ -643,6 +724,10 @@ func readShotEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 			continue
 		}
 		out.Weapons[key] = ws
+		fired = append(append(fired, shot), barrels...)
+	}
+	if err := r.chains(ctx, fired, out); err != nil {
+		slog.WarnContext(ctx, "chain arcs unreadable", "err", err)
 	}
 	if err := r.grenades(ctx, out); err != nil {
 		slog.WarnContext(ctx, "grenade flight effects unreadable", "err", err)
@@ -662,6 +747,10 @@ func readShotEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 	if err := r.equipmentClipEffects(ctx, out); err != nil {
 		slog.WarnContext(ctx, "equipment clip effects unreadable", "err", err)
 	}
+	if err := r.killEffects(ctx, out); err != nil {
+		slog.WarnContext(ctx, "kill effects unreadable", "err", err)
+	}
+	r.scaleOverrides(ctx, out)
 	slog.InfoContext(ctx, "weapon shot effects read", "weapons", len(out.Weapons), "grenades", len(out.Grenades), "effects", len(out.Effects))
 	return out, nil
 }
@@ -673,25 +762,19 @@ func openShotReader(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir
 	if err != nil {
 		return shotReader{}, nil, err
 	}
-	ix, err := himap.NewModuleIndex(paths...)
+	ix, closeIndex, err := openIndex(ctx, paths...)
 	if err != nil {
 		return shotReader{}, nil, fmt.Errorf("shot tag index: %w", err)
 	}
-	r = shotReader{w: effectWriter{a: a, dir: dir, written: map[string]bool{}}, ix: ix, shaders: generatorShaders{}, gameRoot: gameRoot, module: module,
+	r = shotReader{w: newEffectWriter(ctx, a, dir), ix: ix, shaders: generatorShaders{}, gameRoot: gameRoot, module: module,
 		libDone: map[libDetonationKey]libDetonationRead{}}
-	if gm, err := library.OpenModules(paths...); err != nil {
+	gm, closeLibrary, err := openLibrary(ctx, paths...)
+	if err != nil {
 		slog.WarnContext(ctx, "library readers unavailable: grenade detonations read by himap", "err", err)
-	} else {
-		r.gm = gm
+		return r, closeIndex, nil
 	}
-	return r, func() {
-		if r.gm != nil {
-			_ = r.gm.Close()
-		}
-		if err := ix.Close(); err != nil {
-			slog.WarnContext(ctx, "closing shot tag index", "err", err)
-		}
-	}, nil
+	r.gm = gm
+	return r, func() { closeLibrary(); closeIndex() }, nil
 }
 
 // weapon reads one weapon's shot, adding the effects it plays to `effects`. `barrels` is every
@@ -708,7 +791,8 @@ func (r shotReader) weapon(ctx context.Context, weap uint32, shot weaponicons.Ba
 		return WeaponShot{}, fmt.Errorf("projectile %08x: %w", shot.Projectile, err)
 	}
 	ws := WeaponShot{Projectile: fmt.Sprintf("%08x", shot.Projectile), InitialVelocity: p.initial, FinalVelocity: p.final,
-		MaxRange: p.maxRange, ShotsPerFire: shot.ShotsPerFire, RoundsPerSecond: shot.RoundsPerSecond,
+		MaxRange: p.maxRange, BounceRange: p.bounceRange, AccelerationRange: p.accelRange,
+		DirectionOffsets: shot.DirectionOffsets, ShotsPerFire: shot.ShotsPerFire, RoundsPerSecond: shot.RoundsPerSecond,
 		ProjectilesPerShot: shot.ProjectilesPerShot, ErrorAngle: shot.ErrorAngle, FireRecovery: shot.FireRecovery,
 		Flight: []string{}, Markers: map[string][][3]float64{}, MarkerRotations: map[string][][4]float64{}}
 	if shot.FiringEffect != 0 {
@@ -736,6 +820,11 @@ func (r shotReader) weapon(ctx context.Context, weap uint32, shot weaponicons.Ba
 					extra = append(extra, light.LocationID)
 				}
 			}
+			// The systems the Library's read filled in (fx.Skipped, `effect`) are not in himap's
+			// fx.Systems, so their markers must be asked for too: without them the BR75's and
+			// MA40's third-person muzzle systems at 4372ce4c and 7da24021, and every third-person
+			// system of the Sidekick's, had no marker and were never drawn.
+			extra = append(extra, systemLocations(effects[fmt.Sprintf("%08x", shot.FiringEffect)].Systems)...)
 			if ws.Markers, ws.MarkerRotations, err = r.w.modelMarkers(mode, fx, extra...); err != nil {
 				return WeaponShot{}, err
 			}
@@ -828,7 +917,9 @@ func (r shotReader) barrel(ctx context.Context, b weaponicons.BarrelShot, effect
 	if err != nil {
 		return WeaponBarrel{}, false, fmt.Errorf("projectile %08x: %w", b.Projectile, err)
 	}
-	wb := WeaponBarrel{Projectile: fmt.Sprintf("%08x", b.Projectile), Flight: []string{}}
+	wb := WeaponBarrel{Projectile: fmt.Sprintf("%08x", b.Projectile), InitialVelocity: p.initial, FinalVelocity: p.final,
+		MaxRange: p.maxRange, BounceRange: p.bounceRange, AccelerationRange: p.accelRange,
+		ProjectilesPerShot: b.ProjectilesPerShot, DirectionOffsets: b.DirectionOffsets, Flight: []string{}}
 	for _, id := range p.flight {
 		fx, err := r.effect(ctx, id, effects)
 		if err != nil {
@@ -854,6 +945,15 @@ func (r shotReader) barrel(ctx context.Context, b weaponicons.BarrelShot, effect
 			wb.ChargedVisual = fmt.Sprintf("%08x", cv)
 			charged = true
 		}
+	}
+	if wb.Roles, err = r.roles(ctx, p, effects); err != nil {
+		return WeaponBarrel{}, false, err
+	}
+	if err := r.libDetonations(ctx, p, wb.Roles, effects); err != nil {
+		return WeaponBarrel{}, false, err
+	}
+	if wb.Surface, err = r.surfaceDetonation(ctx, p, effects); err != nil {
+		return WeaponBarrel{}, false, err
 	}
 	return wb, charged, nil
 }
@@ -909,7 +1009,7 @@ func (r shotReader) grenades(ctx context.Context, out *ShotTable) error {
 		if err := r.libDetonations(ctx, p, roles, out.Effects); err != nil {
 			return err
 		}
-		g := GrenadeShot{Projectile: fmt.Sprintf("%08x", id), Flight: []string{}, Roles: roles}
+		g := GrenadeShot{Projectile: fmt.Sprintf("%08x", id), Flight: []string{}, Roles: roles, MaterialEffectRadius: p.materialFxRadius}
 		for _, fid := range p.flight {
 			fx, err := r.effect(ctx, fid, out.Effects)
 			if err != nil {
@@ -1007,6 +1107,9 @@ func (r shotReader) libDetonations(ctx context.Context, p projectileShot, roles 
 		}
 		effects[e.Effect] = e
 		roles[role] = e.Effect
+		if err := r.childEffects(ctx, e, effects); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1109,6 +1212,9 @@ func (r shotReader) surfaceDetonation(ctx context.Context, p projectileShot, eff
 		}
 		effects[e.Effect] = e
 		out = append(out, e.Effect)
+		if err := r.childEffects(ctx, e, effects); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -1177,6 +1283,9 @@ func (r shotReader) effect(ctx context.Context, id uint32, effects map[string]Sh
 		} else if ok {
 			if _, seen := effects[key]; !seen {
 				effects[key] = e
+				if cerr := r.childEffects(ctx, e, effects); cerr != nil {
+					return nil, cerr
+				}
 			}
 			return &himap.EffetParticules{CameraRange: e.CameraRange}, nil
 		}
@@ -1207,11 +1316,13 @@ func (r shotReader) effect(ctx context.Context, id uint32, effects map[string]Sh
 		return nil, fmt.Errorf("effect %s: %w", key, err)
 	}
 	e := ShotEffect{Effect: key, CameraRange: fx.CameraRange, CameraCurve: fx.CameraCurve, DeathDelay: delay, Systems: []IdleSystem{}}
+	children := r.libChildren(id)
 	for _, s := range fx.Systems {
 		sys, err := r.w.system(s)
 		if err != nil {
 			return nil, err
 		}
+		sys.Emitter.Effects = children[[2]int{s.Event, s.Index}]
 		e.Systems = append(e.Systems, sys)
 	}
 	// himap reads part of some effects and the rest was dropped from the export; the Library's
@@ -1240,7 +1351,53 @@ func (r shotReader) effect(ctx context.Context, id uint32, effects map[string]Sh
 	e.Lights = r.lights(ctx, id)
 	e.Flares = shotFlares(ctx, r.w, id)
 	effects[key] = e
+	if err := r.childEffects(ctx, e, effects); err != nil {
+		return nil, err
+	}
 	return fx, nil
+}
+
+// libChildren: the child effects of effect `id`'s systems by (event, rank in the event), from the
+// Library's read (himap's reader reads no emitter effect list). A system's first emitter names
+// them: every "don't render system" carrier has a single emitter (infinite-library
+// effect-system-flags.md). Nil without the Library.
+func (r shotReader) libChildren(id uint32) map[[2]int][]string {
+	if r.gm == nil {
+		return nil
+	}
+	pe, err := r.gm.ParticleEffect(id)
+	if pe == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil
+	}
+	out := map[[2]int][]string{}
+	for _, s := range pe.Systems {
+		if len(s.Emitters) > 0 && len(s.Emitters[0].Effects) > 0 {
+			out[[2]int{s.Event, s.Index}] = effectIDs(s.Emitters[0].Effects)
+		}
+	}
+	return out
+}
+
+// childEffects reads into `effects` every child effect that e's emitters name (IdleEmitter.Effects),
+// each the way any played effect is read (effect), so the view can make its pools at load. The
+// read recurses through the children's own children; an effect already in `effects` is not read
+// again, which also ends a cycle (effect stores an effect before reading its children).
+func (r shotReader) childEffects(ctx context.Context, e ShotEffect, effects map[string]ShotEffect) error {
+	for _, s := range e.Systems {
+		for _, c := range s.Emitter.Effects {
+			if _, seen := effects[c]; seen {
+				continue
+			}
+			id, err := strconv.ParseUint(c, 16, 32)
+			if err != nil {
+				continue
+			}
+			if _, err := r.effect(ctx, uint32(id), effects); err != nil {
+				return fmt.Errorf("child effect %s of %s: %w", c, e.Effect, err)
+			}
+		}
+	}
+	return nil
 }
 
 // eventStarts sets the start of each of `e`'s systems (himap's reader reads no event delay) from
@@ -1255,6 +1412,21 @@ func (r shotReader) eventStarts(e *ShotEffect, id uint32) {
 		return
 	}
 	withEventStarts(e.Systems, pe)
+	withEffectScale(e.Systems, pe)
+}
+
+// systemLocations lists the marker StringIDs the systems emit at (their `location`, 8 hex digits),
+// each once; a location that does not parse is left out.
+func systemLocations(systems []IdleSystem) []uint32 {
+	var out []uint32
+	for _, s := range systems {
+		v, err := strconv.ParseUint(s.Location, 16, 32)
+		if err != nil || slices.Contains(out, uint32(v)) {
+			continue
+		}
+		out = append(out, uint32(v))
+	}
+	return out
 }
 
 // generators reads effect `id`'s particle generators (none without the Library's readers).

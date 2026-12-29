@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -165,6 +166,31 @@ func TestAuthLoginAlreadySignedIn(t *testing.T) {
 	}
 }
 
+// TestAuthStateNamesThePlayer: the signed-in state carries the xuid, in the run that signed in and
+// from the stored sign-in after a restart; signing out takes it away, and a read-only server never
+// answers it.
+func TestAuthStateNamesThePlayer(t *testing.T) {
+	h, _ := newTestServer(t,
+		`{"device_code":"device-secret","user_code":"ABCD","verification_uri":"https://example.test","expires_in":30,"interval":1}`,
+		`{"access_token":"access-secret","refresh_token":"refresh-secret"}`)
+	h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/login"))
+	if st := waitState(t, h, "signed_in"); st["xuid"] != "123" {
+		t.Fatalf("signed in: %v", st)
+	}
+	restarted := newServerHandlers(h.root, "", nil, weapons.Catalog{}, testLabelCatalog)
+	if st := stateBody(t, restarted); st["xuid"] != "123" || st["gamertag"] != "Player" || st["signedIn"] != true {
+		t.Fatalf("stored sign-in: %v", st)
+	}
+	restarted.readOnly = true
+	if rec := get(t, restarted.readOnlyHandler(), "/api/auth/state", nil); strings.Contains(rec.Body.String(), "xuid") {
+		t.Fatalf("a read-only server names the account: %s", rec.Body)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/logout"))
+	if st := stateBody(t, h); st["state"] != "signed_out" || st["xuid"] != nil {
+		t.Fatalf("signed out: %v", st)
+	}
+}
+
 // TestAuthLoginRefusedAndRestart — a token-endpoint refusal ends the session failed with
 // a short human error; a new POST starts a fresh flow.
 func TestAuthLoginRefusedAndRestart(t *testing.T) {
@@ -176,6 +202,83 @@ func TestAuthLoginRefusedAndRestart(t *testing.T) {
 	if err, _ := st["error"].(string); err == "" {
 		t.Fatalf("failed body must carry a human error: %v", st)
 	}
+	if st["reason"] != failedDeclined {
+		t.Fatalf("reason: %v", st)
+	}
+}
+
+// TestAuthLoginOutlivesADroppedConnection — a poll or an exchange that got no answer is asked
+// again while the code is good; the sign-in ends only when the code does, and then says why.
+func TestAuthLoginOutlivesADroppedConnection(t *testing.T) {
+	h, _ := newTestServer(t,
+		`{"device_code":"device-secret","user_code":"ABCD","verification_uri":"https://example.test","expires_in":30,"interval":1}`,
+		`{"access_token":"access-secret","refresh_token":"refresh-secret"}`)
+	steps := h.auth.steps
+	polls, exchanges := 0, 0
+	h.auth.steps.start = func(ctx context.Context, id string) (*haloauth.DeviceCode, error) {
+		d, err := steps.start(ctx, id)
+		if d != nil {
+			d.Interval = 5 * time.Millisecond
+		}
+		return d, err
+	}
+	h.auth.steps.poll = func(d *haloauth.DeviceCode, id string) (*haloauth.OAuthToken, time.Duration, error) {
+		if polls++; polls < 3 {
+			return nil, 0, haloauth.ErrUnreachable
+		}
+		return steps.poll(d, id)
+	}
+	h.auth.steps.done = func(ctx context.Context, id string, token *haloauth.OAuthToken) (haloauth.Credentials, error) {
+		if exchanges++; exchanges < 3 {
+			return haloauth.Credentials{}, haloauth.ErrService
+		}
+		return steps.done(ctx, id, token)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/login"))
+	waitState(t, h, "signed_in")
+	if polls != 3 || exchanges != 3 {
+		t.Fatalf("polls %d, exchanges %d, want 3 and 3", polls, exchanges)
+	}
+}
+
+// TestAuthLoginSaysWhyItFailed — each cause has its own code for the page.
+func TestAuthLoginSaysWhyItFailed(t *testing.T) {
+	h, _ := newTestServer(t, `{}`, `{}`)
+	for cause, want := range map[error]string{
+		haloauth.ErrUnreachable:                          failedOffline,
+		haloauth.ErrService:                              failedService,
+		fmt.Errorf("x: %w", haloauth.ErrAccountRefused):  failedAccount,
+		fmt.Errorf("%w: disk", haloauth.ErrNotStored):    failedStorage,
+		fmt.Errorf("invalid device authorization reply"): failedOther,
+	} {
+		h.auth.steps.start = func(context.Context, string) (*haloauth.DeviceCode, error) { return nil, cause }
+		h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/login"))
+		if st := waitState(t, h, "failed"); st["reason"] != want {
+			t.Errorf("%v: reason %v, want %s", cause, st["reason"], want)
+		}
+	}
+}
+
+// TestAuthCancelIsNotAFailure — after Cancel the server reads signed out, also once the
+// cancelled login's own loop has ended, and that loop never ends the login started after it.
+func TestAuthCancelIsNotAFailure(t *testing.T) {
+	h, _ := newTestServer(t,
+		`{"device_code":"device-secret","user_code":"ABCD","verification_uri":"https://example.test","expires_in":30,"interval":1}`,
+		`{"error":"authorization_pending"}`)
+	h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/login"))
+	waitState(t, h, "pending")
+	first := h.auth.flow
+	h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/logout"))
+	h.loginFailed(first, "the sign-in code expired; try again", haloauth.ErrCodeExpired)
+	if st := stateBody(t, h); st["state"] != "signed_out" {
+		t.Fatalf("after cancel: %v", st)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/login"))
+	h.loginFailed(first, "the sign-in code expired; try again", haloauth.ErrCodeExpired)
+	if st := stateBody(t, h); st["state"] != "pending" {
+		t.Fatalf("the cancelled login ended the next one: %v", st)
+	}
+	h.stopPendingLogin()
 }
 
 // TestAuthLogout — logout clears a signed-in session and cancels a pending login.

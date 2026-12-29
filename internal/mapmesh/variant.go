@@ -123,6 +123,7 @@ func BuildVariant(ctx context.Context, gameRoot string, t VariantTarget, path, g
 	// Read before writing, so the texture pass does not keep the collected layer alive.
 	placed, unique := m.Poses.Triangles()
 	models := len(m.Poses.Geometries)
+	m.ImagesRecodees = t.Textures == texcompress.FormatKTX2 // writeGLB's texture pass
 	n, err := writeGLB(ctx, path, t.Key, t.Textures, prog, func(w io.Writer) error { return himap.EcritGLB(w, m, generator, extras) })
 	if err != nil {
 		return Summary{}, err

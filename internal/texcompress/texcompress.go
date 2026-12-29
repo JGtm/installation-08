@@ -18,6 +18,7 @@ package texcompress
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -32,11 +33,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/basisu"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 )
 
 const (
@@ -79,13 +82,24 @@ var ErrNotGLB = errors.New("texcompress: not a readable GLB")
 
 // Options tune a pass.
 type Options struct {
-	// Workers is the number of images encoded at once; 0 is half the logical CPUs (a build runs
-	// on the user's own machine, beside the game and the browser).
+	// Workers is the number of images encoded at once; 0 is the processor limit the build runs under
+	// (GOMAXPROCS, internal/jobpriority: half the machine, all of it while a player waits). Under a gate
+	// (WithGate) it is the gate's number, whatever is set here.
 	Workers int
 	// Preset returns the encoder settings of a class; nil is Preset.
 	Preset func(Class) basisu.Options
 	// Progress, if set, is called after each image with the count done and the total.
 	Progress func(done, total int)
+}
+
+type gateKey struct{}
+
+// WithGate returns ctx with one gate for all the passes that run under it: together they encode at most n
+// images at once. A build that writes several models side by side sets it, so that every core goes to
+// whatever is left to encode: with a fixed share for each model, the last big one encodes its images one
+// after another on one core while the others stand idle.
+func WithGate(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, gateKey{}, make(chan struct{}, max(1, n)))
 }
 
 // ClassStats sums one class of images.
@@ -192,6 +206,13 @@ func CompressGLB(ctx context.Context, glb []byte, o Options) ([]byte, Stats, err
 		return nil, Stats{}, err
 	}
 	return buf.Bytes(), st, nil
+}
+
+// EncodeImage is the pass over one PNG or JPEG image that is in no GLB: its KTX2 file at the settings
+// of class c, through the context's encode cache when it carries one (WithEncodeCache).
+func EncodeImage(ctx context.Context, data []byte, c Class) ([]byte, error) {
+	enc, err := encodeCacheFrom(ctx).encode(ctx, data, job{class: c}, Preset)
+	return enc.data, err
 }
 
 // glbFile is an opened GLB: its document and where its binary chunk lies in the source.
@@ -604,14 +625,18 @@ func compress(ctx context.Context, r io.ReaderAt, size int64, w io.Writer, o Opt
 	return st, nil
 }
 
-// encodeAll encodes the jobs on `o.Workers` goroutines and returns their results in order. An
+// encodeAll encodes the jobs, `o.Workers` or the gate's number at once, and returns their results in order. An
 // image that fails to decode or encode fails the pass: a build must not publish a GLB whose
 // texture silently went missing. With an encode cache in the context, an image the cache
 // holds is not decoded or encoded: its KTX2 bytes and size come from the entry.
 func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, jobs []job, preset func(Class) basisu.Options, o Options, store blobs) ([]result, error) {
 	workers := o.Workers
+	gate, _ := ctx.Value(gateKey{}).(chan struct{})
+	if gate != nil {
+		workers = cap(gate)
+	}
 	if workers <= 0 {
-		workers = max(1, runtime.NumCPU()/2)
+		workers = runtime.GOMAXPROCS(0)
 	}
 	cache := encodeCacheFrom(ctx)
 	ctx, cancel := context.WithCancel(ctx)
@@ -625,76 +650,54 @@ func encodeAll(ctx context.Context, r io.ReaderAt, binOff int64, views []view, j
 	fail := func(err error) {
 		errOnce.Do(func() { firstErr = err; cancel() })
 	}
+	encode := func(k int) error {
+		if gate != nil {
+			select {
+			case gate <- struct{}{}:
+				defer func() { <-gate }()
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		jb := jobs[k]
+		v := views[jb.view]
+		src := make([]byte, v.n)
+		if _, err := r.ReadAt(src, binOff+v.off); err != nil {
+			return fmt.Errorf("texcompress: image %d: %w", jb.image, err)
+		}
+		t0 := time.Now()
+		enc, err := cache.encode(ctx, src, jb, preset)
+		if err != nil {
+			return err
+		}
+		off, err := store.put(enc.data)
+		if err != nil {
+			return fmt.Errorf("texcompress: image %d: %w", jb.image, err)
+		}
+		results[k] = result{off: off, n: int64(len(enc.data)), w: enc.w, h: enc.h, inSize: v.n, dur: time.Since(t0), aligned: enc.aligned}
+		n := done.Add(1)
+		if o.Progress != nil {
+			o.Progress(int(n), len(jobs))
+		}
+		return nil
+	}
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for k := range next {
-				jb := jobs[k]
-				v := views[jb.view]
-				src := make([]byte, v.n)
-				if _, err := r.ReadAt(src, binOff+v.off); err != nil {
-					fail(fmt.Errorf("texcompress: image %d: %w", jb.image, err))
-					continue
-				}
-				t0 := time.Now()
-				var enc encodedImage
-				var err error
-				if cache == nil {
-					enc, err = decodeAndEncode(src, jb, preset)
-					if err != nil {
-						fail(err)
-						continue
-					}
-				} else {
-					key := encodeCacheKey(src, jb.class, preset(jb.class))
-					if e, ok := cache.lookup(key); ok {
-						cache.hits.Add(1)
-						enc = e
-					} else {
-						enc, err = cache.runOnce(ctx, key, func() (encodedImage, error) {
-							cache.misses.Add(1)
-							return decodeAndEncode(src, jb, preset)
-						})
-						if err != nil {
-							fail(err)
-							continue
-						}
-						if enc.data == nil {
-							// A concurrent request finished this key's encode while the file
-							// lookup ran; its entry is on disk, so read it back. If that write
-							// failed (logged once), the entry is missing and this is a plain
-							// miss: encode it here.
-							if e, ok := cache.lookup(key); ok {
-								cache.hits.Add(1)
-								enc = e
-							} else {
-								cache.misses.Add(1)
-								enc, err = decodeAndEncode(src, jb, preset)
-								if err != nil {
-									fail(err)
-									continue
-								}
-								cache.store(ctx, key, enc)
-							}
-						}
-					}
-				}
-				off, err := store.put(enc.data)
-				if err != nil {
-					fail(fmt.Errorf("texcompress: image %d: %w", jb.image, err))
-					continue
-				}
-				results[k] = result{off: off, n: int64(len(enc.data)), w: enc.w, h: enc.h, inSize: v.n, dur: time.Since(t0), aligned: enc.aligned}
-				n := done.Add(1)
-				if o.Progress != nil {
-					o.Progress(int(n), len(jobs))
+				if err := encode(k); err != nil {
+					fail(err)
 				}
 			}
 		}()
 	}
+	order := parallel.Sequence(len(jobs))
+	if workers > 1 {
+		order = biggestFirst(r, binOff, views, jobs)
+	}
 feed:
-	for k := range jobs {
+	for _, k := range order {
 		select {
 		case next <- k:
 		case <-ctx.Done():
@@ -710,6 +713,21 @@ feed:
 		return nil, err
 	}
 	return results, nil
+}
+
+// biggestFirst is the order the jobs start in: an image that keeps a core busy for seconds must not be
+// the last one started, with every other worker waiting for it. One whose size cannot be read goes last.
+func biggestFirst(r io.ReaderAt, binOff int64, views []view, jobs []job) []int {
+	texels := make([]int, len(jobs))
+	for k, jb := range jobs {
+		v := views[jb.view]
+		if c, _, err := image.DecodeConfig(io.NewSectionReader(r, binOff+v.off, v.n)); err == nil {
+			texels[k] = c.Width * c.Height
+		}
+	}
+	order := parallel.Sequence(len(jobs))
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(texels[b], texels[a]) })
+	return order
 }
 
 // decodeAndEncode decodes the job's source image bytes (a PNG or JPEG, or the base level of a

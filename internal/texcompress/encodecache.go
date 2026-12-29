@@ -147,6 +147,38 @@ func (c *encodeCache) lookup(key string) (encodedImage, bool) {
 	return encodedImage{data: data, w: w, h: h, aligned: b[12] != 0}, true
 }
 
+// encode is decodeAndEncode through the cache (nil: no cache): the entry of these source bytes when it
+// holds one, otherwise the image encoded, once for all concurrent requests of its key, and stored.
+func (c *encodeCache) encode(ctx context.Context, src []byte, jb job, preset func(Class) basisu.Options) (encodedImage, error) {
+	if c == nil {
+		return decodeAndEncode(src, jb, preset)
+	}
+	key := encodeCacheKey(src, jb.class, preset(jb.class))
+	if e, ok := c.lookup(key); ok {
+		c.hits.Add(1)
+		return e, nil
+	}
+	enc, err := c.runOnce(ctx, key, func() (encodedImage, error) {
+		c.misses.Add(1)
+		return decodeAndEncode(src, jb, preset)
+	})
+	if err != nil || enc.data != nil {
+		return enc, err
+	}
+	// A concurrent request finished this key's encode while the file lookup ran; its entry is on disk,
+	// so read it back. If that write failed (logged once), the entry is missing and this is a plain
+	// miss: encode it here.
+	if e, ok := c.lookup(key); ok {
+		c.hits.Add(1)
+		return e, nil
+	}
+	c.misses.Add(1)
+	if enc, err = decodeAndEncode(src, jb, preset); err == nil {
+		c.store(ctx, key, enc)
+	}
+	return enc, err
+}
+
 // store writes the cache entry atomically (a temporary file in the entry's own folder, then
 // a rename): a reader never sees a half-written entry. runOnce gives each key one creator,
 // so no two stores race on the same entry; a rename onto an existing entry (a corrupted

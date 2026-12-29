@@ -32,7 +32,10 @@ export function firstPersonCharmCopy(source: THREE.Object3D, grafted: (original:
     o.material = Array.isArray(o.material) ? o.material.map(grafted) : grafted(o.material)
     // The map's sampler (MAP_ANISOTROPY). The textures are the world charm's: if it uploaded them
     // first, three keeps their old sampler until a re-upload.
-    for (const m of Array.isArray(o.material) ? o.material : [o.material]) filterAnisotropically(m)
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      markProbeRecipient(m, 'first')
+      filterAnisotropically(m)
+    }
   })
   copy.name = CHARM_NAME
   return copy
@@ -40,9 +43,10 @@ export function firstPersonCharmCopy(source: THREE.Object3D, grafted: (original:
 import { findCounterQuads, MAGAZINE_GAUGE_WEAPONS, showRounds, type CounterQuad } from './ammoCounter3d'
 import { buildScopeLens, releaseScopeLens } from './scopeLens3d'
 import { fetchMesh } from './meshFetch'
+import { hideBareBones } from './bareBones3d'
 import { rawMaps } from './armorLibrary3d'
 import { ARMURE_NEUTRE, RUGOSITE_ARMURE_NEUTRE } from './armorMaterial3d'
-import { newFirstPersonPose, firstPersonPose, type FirstPersonFrameEvents } from './firstPersonActions3d'
+import { newFirstPersonPose, firstPersonPose, thrownShown, throwPhase, type FirstPersonFrameEvents } from './firstPersonActions3d'
 import { WeaponHeatSimulation, type WeaponHeatRules } from './weaponHeat3d'
 import { clipOfRig, ROTATION_RIG_CAMERA, clipTime, rigUrl, type FirstPersonClip, type FirstPersonIndex, type RigEffectMarker, type FirstPersonRig } from './firstPersonRig3d'
 import { rigGripOf, type ViewGrip } from './viewGrip3d'
@@ -51,7 +55,7 @@ import { muzzleWorldPose, muzzlePose, muzzlePoseCamera, muzzleLocalPose, type Mu
 import type { Dress, SpartanArmory } from './armory3d'
 import { RigPreparation3d } from './rigPreparation3d'
 import type { BakedLight } from './bakedLightShader'
-import { assignPlayerProbe, assignPlayerProbes, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
+import { assignPlayerProbe, assignPlayerProbes, markProbeRecipient, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
 import { compileCloaked } from './warmup3d'
 import { RigDressing3d } from './rigDressing3d'
 import { RigPaint3d } from './rigPaint3d'
@@ -84,6 +88,14 @@ export interface HeldGadgetDebugFrame {
   carriedStays: boolean
   /** Which source resolved the shown gadget: the playing use, the carried fallback, or none. */
   source: 'use' | 'carried' | 'none'
+  /** The drawing camera's layer mask this frame (against the copy's meshes' `layersMasks`). */
+  cameraLayers?: number
+  /** The families the load handed to the rigs (`prepareGadgets`). */
+  gadgetFamilies?: string[]
+  /** The families with a prepared copy on the shown rig (`hangPreparedGadgets`). */
+  preparedFamilies?: string[]
+  /** Is the shown copy the prepared one (false: the late fallback, or none)? */
+  preparedShown?: boolean
   /** `gadgets(family)` returned non-null (a marker was found, `heldEquipment3d.markerFor`). */
   resolved: boolean
   /** `GadgetInUse.model` was non-null (`weaponModels.model(family)`, loaded and resolved). */
@@ -118,12 +130,19 @@ type StMuzzle = {
   point?: THREE.Vector3
   localAxis?: THREE.Vector3
 }
-type Entry = { materials: THREE.Material[]; root: THREE.Object3D; mixer: THREE.AnimationMixer; rig: FirstPersonRig; actions: Map<string, THREE.AnimationAction>; actionList: THREE.AnimationAction[]; clip: FirstPersonClip; muzzle?: StMuzzle; pivot: THREE.Vector3 | null; leftHand: THREE.Object3D | null; counters: CounterQuad[]; parts: Map<string, THREE.Object3D[]> } | null
+type Entry = { materials: THREE.Material[]; root: THREE.Object3D; mixer: THREE.AnimationMixer; rig: FirstPersonRig; actions: Map<string, THREE.AnimationAction>; actionList: THREE.AnimationAction[]; clip: FirstPersonClip; muzzle?: StMuzzle; pivot: THREE.Vector3 | null; leftHand: THREE.Object3D | null; counters: CounterQuad[]; parts: Map<string, THREE.Object3D[]>; held: THREE.Object3D[]; heldHidden?: boolean } | null
 
-// The vertical field (degrees) the grips and the rig's muzzle were tuned at: the holder
+// The vertical field (degrees) the grips and the rig's muzzle were tuned at: the game's own
+// first-person render camera. CONFIRMED (exe): Camera Globals (glca) +0xcc (64 deg) times 0.6908.
+// The FOV setting and the scope zoom both cancel out of this second camera, so it does not move
+// with either. INFERRED: that this second camera is the one the weapon and arms are drawn with
+// (every input is first-person data; the render pass that reads it is not traced). The holder
 // counter-scales to this field (viewmodelScale) to keep its projection.
-const VIEWMODEL_FOV = 55
-/** The index is re-read at most this often when the held weapon has no rig entry in it (the full build may have written one since). */
+const VIEWMODEL_FOV_BASE_DEG = 64
+const VIEWMODEL_FOV_FRACTION = 0.6908
+/** 44.2 deg, fixed: exported only so tests can check against the exact built value. */
+export const VIEWMODEL_FOV = VIEWMODEL_FOV_BASE_DEG * VIEWMODEL_FOV_FRACTION
+/** The index is re-read at most this often when the held weapon has no rig entry in it (a build may have written one since). */
 const INDEX_REFRESH_MIN_MS = 30_000
 const FORWARD_AXIS = new THREE.Vector3(0, 0, -1)
 // Shared scratch values: `place` runs every rendered frame, no per-frame allocation.
@@ -199,7 +218,13 @@ export function linkLateRig(root: THREE.Object3D, warmed: boolean): Promise<void
 /** The team color slot when there is none (the health pass is then hidden: showHealth). */
 const HEALTH_NO_TEAM = new THREE.Color(1, 1, 1)
 
+/** The rig's reflection is written to every painted copy again at least this often (`place`). */
+const PROBE_REWRITE_FRAMES = 8
+/** What `place` last wrote: the reflection's parts (its object is made anew each picture) and the paint it went on. */
+interface ProbeWritten { stamp: number; probe: unknown; texture?: THREE.Texture; intensity?: number; level?: boolean; atlas?: THREE.Texture; slot?: number; skipped: number }
+
 export class FirstPersonArms3d {
+  private probeWritten: ProbeWritten = { stamp: NaN, probe: undefined, skipped: 0 }
   /** The holder carries the camera (position, orientation, and counter-scale to the field). */
   private readonly holder = new THREE.Group()
   /** The shown rig's root (the holder), for the TAA's object velocity (`taaMovers3d`). */
@@ -215,6 +240,10 @@ export class FirstPersonArms3d {
   private readonly loads = new Map<string, { p: Promise<void>; gate: boolean }>()
   private readonly abort = new AbortController()
   private readonly weapons = new Map<string, FirstPersonRig>()
+  /** The weapon model rigs made so far (`rigFor`), by file (`<key>@model-<hex>.glb`). */
+  private readonly weaponModelRigs = new Map<string, FirstPersonRig>()
+  /** The weapon model rigs the server has none for, or that failed to load: the default rig is drawn. */
+  private readonly weaponModelRigFailed = new Set<string>()
   /** The weapon model key, by rig file (the weapon paints from its coating, `weaponKeyForRig`). */
   private readonly weaponFiles = new Map<string, string>()
   /** The idle-effect markers of each weapon's rig (the index's `effectMarkers`), by weapon key. */
@@ -232,6 +261,13 @@ export class FirstPersonArms3d {
   anchorMiss: string | null = null
   private armory: SpartanArmory | null = null
   private xuid: string | null = null
+  /**
+   * The model keys the load asked for (`preloadGated`): when the followed player is set or
+   * changes (`follow`), his weapon model rig of each is loaded too (`loadCarriedRigs`).
+   */
+  private readonly carriedKeys = new Set<string>()
+  /** The `window.__it3dFirstPersonRig` last published (`publishShownRig`), as one string. */
+  private shownRigNote = ''
   private readonly preparation: RigPreparation3d
   /** The match's players and teams, for every player's paint (`setPlayers`). */
   private players: readonly { xuid: string; team: number }[] = []
@@ -258,11 +294,24 @@ export class FirstPersonArms3d {
   /** A re-read of the index is in flight: at most one at a time. */
   private refreshingIndex = false
   private readonly pose = newFirstPersonPose()
+  /** A weapon key's `throw_weapon` clip, from the rig index (`FirstPersonFrameEvents.throwClipOf`). */
+  private readonly throwClipOf = (key: string): FirstPersonClip | null => {
+    const rig = this.rigFor(key)
+    return rig ? clipOfRig(rig, 'throw_weapon') : null
+  }
   /** The followed player's active camo on the visible rig (`camouflageRig3d`). */
   private readonly camouflage = new CamouflageRig3d()
   /** The equipment gadget in the left hand or on the forearm during its use clip (`showGadget`). */
   private readonly gadget = new HeldGadget(() => this.camoInMatch?.() ?? false)
   private gadgets: ((family: string) => GadgetInUse | null) | null = null
+  /** The families whose gadget the hand can show (`prepareGadgets`): each loaded rig carries a hidden copy of each. */
+  private gadgetFamilies: readonly string[] = []
+  /** The gadget copies made at load on each rig root, by family (`prepareGadgets`): compiled by the warm-up, shown by `showGadget`. */
+  private readonly preparedGadgets = new WeakMap<THREE.Object3D, Map<string, HeldGadget>>()
+  /** The gadget `showGadget` drew last: a prepared one, or the late fallback (`gadget`). */
+  private shownGadget: HeldGadget | null = null
+  /** The fallback's copy last sent to `linkThenShow`: a new copy links before it shows. */
+  private fallbackCopy: THREE.Object3D | null = null
   /** The last `showGadget` resolution, plain values for `window.__it3dHeldGadgetDebug` (`heldGadgetDebug`). */
   private gadgetDebug: HeldGadgetDebugFrame | null = null
   /** The followed player's charm on a weapon (`useCharms`, `weaponCharm3d`), null: none. */
@@ -318,6 +367,12 @@ export class FirstPersonArms3d {
       armory: () => this.armory,
       xuid: () => this.xuid,
       weaponKeyFor: (file) => this.weaponFiles.get(file) ?? null,
+      // A weapon model rig is painted only for the players whose film names that model.
+      draws: (xuid, file) => {
+        if (!this.weaponModelRigs.has(file)) return true
+        const key = this.weaponFiles.get(file)
+        return !!key && this.rigOf(xuid, key)?.file === file
+      },
       // Every player's paint, not only the tracked one's (`RigPreparation3d`'s header).
       players: () => this.players,
       gate: this.gate ?? null,
@@ -388,10 +443,9 @@ export class FirstPersonArms3d {
   }
 
   /**
-   * maybeRefreshIndex: the held weapon has no rig entry in the index (the ranked-only setup
-   * build has not written it yet, or the library predates it) — re-read the index at most
-   * once every `INDEX_REFRESH_MIN_MS`, so a rig the full build writes is picked up without a
-   * page reload.
+   * maybeRefreshIndex: the held weapon has no rig entry in the index (no library yet: its build
+   * failed, or runs again after a new coatings export) — re-read the index at most once every
+   * `INDEX_REFRESH_MIN_MS`, so a rig written since is picked up without a page reload.
    */
   private maybeRefreshIndex(): void {
     if (!this.indexReady || this.refreshingIndex) return
@@ -439,25 +493,85 @@ export class FirstPersonArms3d {
    * +5.8 s on Breaker (a87aa1a4, 2026-11-30). Before the index is read, they wait for it.
    */
   preloadGated(keys: readonly string[]): void {
-    for (const key of keys) this.gatedKeys.add(key)
+    for (const key of keys) {
+      this.gatedKeys.add(key)
+      this.carriedKeys.add(key)
+    }
     this.startPreload()
+  }
+
+  /**
+   * loadCarriedRigs: EVERY player's weapon model rig of each carried key (`rigOf`: the model his
+   * film names for it), held by the load gate until the warm-up, so a follow of any player after
+   * ready finds his rig loaded and painted. Loading only the followed player's left another
+   * player's to his first follow: the server builds such a rig on its first request (about 60 s),
+   * and the view had no rig, no arms, until it landed (Live Fire 84057a7d, 2026-12-20). After the
+   * warm-up a rig loaded here links before it can show (`linkLateRig`).
+   */
+  private loadCarriedRigs(): void {
+    if (!this.indexReady || !this.armory?.weaponModels) return
+    for (const { xuid, modelKey } of this.armory.weaponModels()) {
+      if (!this.carriedKeys.has(modelKey)) continue
+      const rig = this.rigOf(xuid, modelKey)
+      if (rig) this.loadRig(rig, !this.warmed)
+    }
   }
 
   /** startPreload: start the gated rig loads once the index is ready, and the recorded ones once armed, once. */
   private startPreload(): void {
     if (!this.indexReady) return
     for (const key of this.gatedKeys) {
-      const rig = this.weapons.get(key)
+      const rig = this.rigFor(key)
       if (rig) this.loadRig(rig, true)
     }
     this.gatedKeys.clear()
+    // The index arrived after the player was set: his weapon model rigs too.
+    this.loadCarriedRigs()
     if (!this.preloadArmed) return
     for (const key of this.preloadedKeys) this.loadRigFor(key)
     this.preloadedKeys.clear()
   }
 
+  /**
+   * rigFor: the rig weapon `key` is drawn with for the followed player: his film's weapon model for
+   * it (`armory.weaponModelOf`, served as `<key>@model-<hex>.glb`, the same clips and graph as the
+   * default rig), else the default rig; also the default when the server has no such rig (404) or
+   * it failed to load (`weaponModelRigFailed`, logged once by `loadRig`).
+   */
+  private rigFor(key: string): FirstPersonRig | undefined {
+    return this.rigOf(this.xuid, key)
+  }
+
+  /** rigOf: the rig player `xuid` draws weapon `key` with (`rigFor`'s rule, for any player). */
+  private rigOf(xuid: string | null, key: string): FirstPersonRig | undefined {
+    const base = this.weapons.get(key)
+    const model = base && xuid ? this.armory?.weaponModelOf?.(xuid, key) ?? null : null
+    if (!base || !model) return base
+    const file = `${key}@model-${model}.glb`
+    if (this.weaponModelRigFailed.has(file)) return base
+    let rig = this.weaponModelRigs.get(file)
+    if (!rig) {
+      rig = { ...base, file }
+      this.weaponModelRigs.set(file, rig)
+      this.weaponFiles.set(file, key)
+    }
+    return rig
+  }
+
+  /**
+   * publishShownRig sets `window.__it3dFirstPersonRig` to the rig `show` draws now (`{ xuid,
+   * weapon, file }`, plain values; null when none shows), only when it changes.
+   */
+  private publishShownRig(weapon: string | null, file: string | null): void {
+    const note = file ? `${this.xuid}|${weapon}|${file}` : ''
+    if (note === this.shownRigNote || typeof window === 'undefined') return
+    this.shownRigNote = note
+    ;(window as { __it3dFirstPersonRig?: { xuid: string | null; weapon: string | null; file: string } | null }).__it3dFirstPersonRig =
+      file ? Object.freeze({ xuid: this.xuid, weapon, file }) : null
+  }
+
   private loadRigFor(key: string): void {
-    const rig = this.weapons.get(key)
+    const rig = this.rigFor(key)
     if (!rig || this.entries.has(rig.file)) return
     this.loadRig(rig)
   }
@@ -479,6 +593,8 @@ export class FirstPersonArms3d {
   prepareArmory(armory: SpartanArmory | null): void {
     if (!armory) return
     if (!this.armory) this.armory = armory
+    // Every player's weapon model rigs, with the armory that names them (`loadCarriedRigs`).
+    this.loadCarriedRigs()
     this.preparation.replan()
   }
 
@@ -491,6 +607,7 @@ export class FirstPersonArms3d {
     this.armory = armory
     this.xuid = xuid
     if (change) this.preparation.changePlayer()
+    if (change) this.loadCarriedRigs()
     if (xuid && armory && !armory.pending(xuid)) this.prepareRig()
   }
 
@@ -507,15 +624,25 @@ export class FirstPersonArms3d {
    */
   show(camera: THREE.PerspectiveCamera, weaponKey: string | null, events: FirstPersonFrameEvents, recoil: Recoil | null, camo = 0, rounds: number | null = null): boolean {
     this.hide()
-    const rig = weaponKey && this.weapons.get(weaponKey)
+    // After a throw the throwing rig stays shown through its follow-through (`thrownShown`), and the
+    // incoming rig's draw starts at its end (`throwClipOf`, `drawFrame`).
+    events.throwClipOf = this.throwClipOf
+    const throwing = thrownShown(events.weaponSwitches, events.frame, events.fps, this.throwClipOf)
+    if (throwing) weaponKey = throwing.key
+    const rig = weaponKey && this.rigFor(weaponKey)
     if (!rig) {
       if (weaponKey) this.maybeRefreshIndex()
+      this.publishShownRig(null, null)
       return false
     }
     // The visible rig holds the loading screen (the first frame shows one): gated.
     this.loadRig(rig, true)
     const entry = this.entries.get(rig.file)
-    if (!entry) return false
+    if (!entry) {
+      this.publishShownRig(null, null)
+      return false
+    }
+    this.publishShownRig(weaponKey, rig.file)
     this.dressing.refresh(rig.file, entry.root)
     this.paint.refresh(rig.file, entry.root)
     entry.root.visible = true
@@ -541,7 +668,15 @@ export class FirstPersonArms3d {
     showRounds(entry.counters, rounds, this.magazines.get(weaponKey!) ?? null, heat)
     // After the rig's camo (which would take the gadget's materials as the rig's): the gadget fades itself.
     this.showGadget(entry, events, camo)
+    if (this.gadgetDebug) this.gadgetDebug.cameraLayers = camera.layers.mask
     const pose = firstPersonPose(entry.rig, events, this.pose)
+    // The thrown object has left the hand from its release on (wind-up before it, regrab draw after).
+    const thrown = throwPhase(clipOfRig(entry.rig, 'throw_weapon'), events.weaponSwitches, events.frame, events.fps)
+    const released = !!thrown?.released
+    if (released || entry.heldHidden) {
+      for (const o of entry.held) o.visible = !released
+      entry.heldHidden = released
+    }
     for (let i = 0; i < entry.actionList.length; i++) entry.actionList[i].weight = 0
     const idle = entry.actions.get(entry.clip.name)!
     const base = pose.base && entry.actions.get(pose.base.name)
@@ -549,9 +684,14 @@ export class FirstPersonArms3d {
     const fireWeight = fire ? pose.fireWeight : 0
     const fireReplaces = !!fire && !pose.fire?.overlay && pose.fire?.type !== 'overlay' && pose.fire?.type !== 'replacement'
     const baseWeight = base ? pose.baseWeight * (fireReplaces ? 1 - fireWeight : 1) : 0
+    // A clip just cut (a draw giving way, `FirstPersonPose.outgoing`) fades out under everything else.
+    const outgoing = pose.outgoing && pose.outgoing !== pose.base && pose.outgoing !== pose.fire ? entry.actions.get(pose.outgoing.name) : null
+    const outgoingWeight = outgoing ? pose.outgoingWeight * (fireReplaces ? 1 - fireWeight : 1) : 0
+    const rest = outgoing ? 1 - pose.outgoingWeight : 1
     idle.time = clipTime(entry.clip, events.frame, events.fps)
-    idle.weight = (pose.base?.type === 'replacement' || pose.base?.type === 'overlay' || pose.base?.overlay ? 1 : 1 - baseWeight) * (fireReplaces ? 1 - fireWeight : 1)
-    if (base) { base.time = pose.baseTime; base.weight = baseWeight }
+    idle.weight = (pose.base?.type === 'replacement' || pose.base?.type === 'overlay' || pose.base?.overlay ? 1 : 1 - baseWeight) * (fireReplaces ? 1 - fireWeight : 1) * rest
+    if (base) { base.time = pose.baseTime; base.weight = baseWeight * rest }
+    if (outgoing) { outgoing.time = pose.outgoingTime; outgoing.weight = outgoingWeight }
     if (fire) { fire.time = pose.fireTime; fire.weight = fireWeight }
     // The walk/run sway, additive (an overlay clip), on top of whatever the rig plays. The
     // front/back variant and the strafe variant on the move's side both play concurrently, each
@@ -592,7 +732,14 @@ export class FirstPersonArms3d {
     // The arm armor picks up the map's environment where the player stands (null probe: reflections off).
     if (this.probeAt) {
       const probe = this.probeAt(this.holder.position)
-      for (const m of this.paint.paintedMaterials()) assignPlayerProbe(m, probe)
+      const now = probe instanceof THREE.Texture || probe === null ? null : probe
+      const was = this.probeWritten
+      const stamp = this.paint.paintStamp()
+      if (stamp !== was.stamp || (now === null && probe !== was.probe) || now?.probe !== was.texture || now?.intensity !== was.intensity || now?.level !== was.level
+        || now?.atlas?.texture !== was.atlas || now?.atlas?.slot !== was.slot || ++was.skipped >= PROBE_REWRITE_FRAMES) {
+        this.probeWritten = { stamp, probe, texture: now?.probe, intensity: now?.intensity, level: now?.level, atlas: now?.atlas?.texture, slot: now?.atlas?.slot, skipped: 0 }
+        this.paint.eachPainted((m) => assignPlayerProbe(m, probe))
+      }
       // The visible rig's hung charm (showCharm): its own grafted materials, same probe, same frame.
       const charm = this.visible ? this.charms.get(this.visible) : null
       if (charm) assignPlayerProbes(standardMaterials([charm.copy]), probe)
@@ -635,7 +782,7 @@ export class FirstPersonArms3d {
    * loaded index or for a weapon with no rig: the shot then follows the static model, not the rig.
    */
   rigLoaded(weaponKey: string | null): boolean {
-    return !!(weaponKey && this.weapons.get(weaponKey))
+    return !!(weaponKey && this.rigFor(weaponKey))
   }
 
   /**
@@ -667,7 +814,7 @@ export class FirstPersonArms3d {
    * model). `out` is filled in, allocating nothing.
    */
   muzzleView(weaponKey: string | null, out: THREE.Vector3): boolean {
-    const rig = weaponKey ? this.weapons.get(weaponKey) : null
+    const rig = weaponKey ? this.rigFor(weaponKey) : null
     const entry = rig ? this.entries.get(rig.file) : null
     const st = entry?.muzzle
     if (!rig || !entry || !st) return false
@@ -685,7 +832,7 @@ export class FirstPersonArms3d {
    * No shot or frame allocates.
    */
   muzzleWorld(pos: THREE.Vector3, axis: THREE.Vector3): boolean {
-    const rig = this.visibleKey ? this.weapons.get(this.visibleKey) : null
+    const rig = this.visibleKey ? this.rigFor(this.visibleKey) : null
     const st = rig ? this.entries.get(rig.file)?.muzzle : null
     if (!this.visible || !st?.localHolder || !st.point || !st.localAxis) return false
     muzzleWorldPose(st.localHolder, st.point, st.localAxis, pos, axis)
@@ -698,7 +845,7 @@ export class FirstPersonArms3d {
    * estimated left hand carried by the camera the holder copies (`place`). Allocates nothing.
    */
   leftHandWorld(out: THREE.Vector3): THREE.Vector3 {
-    const rig = this.visible && this.visibleKey ? this.weapons.get(this.visibleKey) : null
+    const rig = this.visible && this.visibleKey ? this.rigFor(this.visibleKey) : null
     const hand = rig ? this.entries.get(rig.file)?.leftHand ?? null : null
     if (hand) {
       hand.updateWorldMatrix(true, false)
@@ -760,7 +907,7 @@ export class FirstPersonArms3d {
 
   /** clipDuration: the length (s) of the clip the rig of weapon `key` plays for `action`, null without one. */
   clipDuration(key: string, action: string): number | null {
-    const rig = this.weapons.get(key)
+    const rig = this.rigFor(key)
     return rig ? clipOfRig(rig, action)?.durationSeconds ?? null : null
   }
 
@@ -814,12 +961,106 @@ export class FirstPersonArms3d {
       markerBone: gadget?.marker?.bone ?? null,
       boneFound: !!bone,
     }
+    // Made at load (CLAUDE.md, "Anything new that draws"): the copy shown is the one `prepareGadgets`
+    // hung hidden on this rig before the warm-up, its own materials compiled with the rig. A copy made
+    // here at its first show linked inside the draw (e67b8f52, 2026-12-18: the camo module's
+    // mat_28f4f7ce under b_l_grip, 0.6 to 3.4 s), even with a squished copy warmed on a holder of its
+    // own. A family the load did not prepare links off the main thread, hidden until then.
+    const family = gadget ? (source === 'use' ? usage!.family! : events.carried!) : null
+    const prepared = this.preparedGadgets.get(entry.root)
+    const shown = family && gadget?.model && bone && gadget.marker ? prepared?.get(family) ?? null : null
+    if (prepared) for (const g of prepared.values()) if (g !== shown) g.setVisible(false)
+    this.gadgetDebug.gadgetFamilies = [...this.gadgetFamilies]
+    this.gadgetDebug.preparedFamilies = prepared ? [...prepared.keys()] : []
+    this.gadgetDebug.preparedShown = !!shown
+    if (shown) {
+      this.gadget.hide()
+      shown.show(gadget!.model, bone, gadget!.marker, camo, gadget!.look)
+      shown.setVisible(true)
+      this.shownGadget = shown
+      return
+    }
     this.gadget.show(gadget?.model ?? null, bone, gadget?.marker ?? null, camo, gadget?.look)
+    this.shownGadget = this.gadget
+    const copy = this.gadget.object
+    if (copy && copy !== this.fallbackCopy) {
+      this.fallbackCopy = copy
+      copy.visible = false
+      copy.visible = linkThenShow(copy, () => { if (this.fallbackCopy === copy) copy.visible = true }, false, 'first-person-gadget')
+    }
   }
 
   /** gadgetDrawn: the gadget the visible rig holds this frame and its model key, null when none (HeldGadget.drawn). */
   gadgetDrawn(): { key: string; object: THREE.Object3D; family?: string | null } | null {
-    return this.visible ? this.gadget.drawn() : null
+    return this.visible ? this.shownGadget?.drawn() ?? null : null
+  }
+
+  /**
+   * prepareGadgets: the equipment families whose gadget the first-person hand can show (each one's
+   * model, marker and look from `useGadgets`' resolver), called before the load's warm-up. Each
+   * loaded rig gets a hidden copy of each on its use marker's bone (`hangPreparedGadgets`), squished
+   * as the rig is, so the warm-up's compile of `loadedRoots` links the exact programs `showGadget`
+   * shows; a rig loaded later gets them before its own compile (`linkLateRig`). The charms' scheme
+   * (`prepareCharms`).
+   */
+  prepareGadgets(families: readonly string[]): void {
+    this.gadgetFamilies = [...families]
+    for (const entry of this.entries.values()) if (entry) this.hangPreparedGadgets(entry.root)
+  }
+
+  /**
+   * hangPreparedGadgets hangs, hidden, a copy of each prepared family's gadget not yet on rig `root`,
+   * on its use marker's bone; a family whose model or marker is not there yet is skipped (the next
+   * `prepareGadgets` call, when they arrive, hangs it). Answers the copies it hung.
+   */
+  private hangPreparedGadgets(root: THREE.Object3D): THREE.Object3D[] {
+    const hung: THREE.Object3D[] = []
+    if (this.gadgetFamilies.length === 0 || !this.gadgets) return hung
+    let copies = this.preparedGadgets.get(root)
+    if (!copies) this.preparedGadgets.set(root, (copies = new Map()))
+    for (const family of this.gadgetFamilies) {
+      if (copies.has(family)) continue
+      const use = this.gadgets(family)
+      const bone = use?.model && use.marker ? boneNamed(root, use.marker.bone, this.gadgetBones) : null
+      if (!use?.model || !bone) continue
+      const g = new HeldGadget(() => this.camoInMatch?.() ?? false)
+      g.show(use.model, bone, use.marker, 0, use.look)
+      g.setVisible(false)
+      copies.set(family, g)
+      if (g.object) hung.push(g.object)
+    }
+    return hung
+  }
+
+  /**
+   * compileGadgetStates links, for the load's warm-up (its `stateCompiles`), every prepared gadget
+   * copy under active camo (`compileCloaked`, the translucent program `HeldGadget.fade` and the rig's
+   * camo switch it to) and that again under the level probe when it is another size, as
+   * `compileCharmStates` does for the charms. The opaque state is the warm-up's compile of
+   * `loadedRoots`. Null when the match has no camo or no copy hangs.
+   */
+  compileGadgetStates(): Promise<void> | null {
+    if (!(this.camoInMatch?.() ?? false)) return null
+    const copies: THREE.Object3D[] = []
+    for (const entry of this.entries.values()) {
+      if (!entry) continue
+      for (const g of this.preparedGadgets.get(entry.root)?.values() ?? []) if (g.object) copies.push(g.object)
+    }
+    if (copies.length === 0) return null
+    const all: (Promise<void> | null)[] = copies.map((copy) => compileCloaked(copy))
+    const variant = playerReflectionVariant()
+    if (variant) withReflection(standardMaterials(copies), variant, () => { for (const copy of copies) all.push(compileCloaked(copy)) })
+    const linking = all.filter((p): p is Promise<void> => p !== null)
+    return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
+  }
+
+  /** detachGadgets takes every prepared gadget copy off rig `root` and frees their own materials. */
+  private detachGadgets(root: THREE.Object3D): void {
+    for (const g of this.preparedGadgets.get(root)?.values() ?? []) {
+      if (this.shownGadget === g) this.shownGadget = null
+      g.dispose()
+    }
+    this.preparedGadgets.delete(root)
   }
 
   /**
@@ -830,7 +1071,7 @@ export class FirstPersonArms3d {
    */
   heldGadgetDebug(): (HeldGadgetDebugFrame & ReturnType<HeldGadget['debug']>) | null {
     if (!this.visible || !this.gadgetDebug) return null
-    return { ...this.gadgetDebug, ...this.gadget.debug() }
+    return { ...this.gadgetDebug, ...(this.shownGadget ?? this.gadget).debug() }
   }
 
   hide(): void {
@@ -973,6 +1214,27 @@ export class FirstPersonArms3d {
     return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
   }
 
+  /**
+   * compilePaintStates makes, for the load's warm-up (its `stateCompiles`), every prepared player's
+   * painted copies of each loaded rig (`RigPaint3d.holdPrograms`: his coat over the rig's parts and
+   * his arm pieces), links them in every state a follow uses and leaves them on hidden stand-ins
+   * the warm-up's render draws (`releasePaintStandIns` after it). A follow in first person on ANY
+   * prepared player then puts those same copies on, with nothing to build, link or set up. Null
+   * when no rig has a prepared coat yet.
+   */
+  compilePaintStates(): Promise<void> | null {
+    const linking: Promise<void>[] = []
+    for (const [file, entry] of this.entries) {
+      if (!entry) continue
+      const p = this.paint.holdPrograms(file, entry.root, this.preparation.prepared(file))
+      if (p) linking.push(p)
+    }
+    return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
+  }
+
+  /** releasePaintStandIns: the warm-up has drawn the held paint (`compilePaintStates`): its stand-ins leave the rigs. */
+  releasePaintStandIns(): void { this.paint.releaseStandIns() }
+
   /** preparedCharmCopies: every charm copy `prepareCharms` hung on the loaded rigs (hidden or shown). */
   preparedCharmCopies(): THREE.Object3D[] {
     const out: THREE.Object3D[] = []
@@ -980,12 +1242,26 @@ export class FirstPersonArms3d {
     return out
   }
 
+  /**
+   * weaponKeysOfFile: the weapons rig file `file` draws: every weapon whose default rig it is, and
+   * for a weapon model rig (`<key>@model-<hex>.glb`, `rigOf`) its weapon. `weapons` holds only the
+   * default rigs, so reading it alone found no weapon on a model rig: no charm was prepared on it,
+   * and a player drawn with one made his charm at his first follow (`[first-person-charm]`, a 4.7 s
+   * freeze on Live Fire abb84d42, 2026-12-20).
+   */
+  private weaponKeysOfFile(file: string): string[] {
+    const keys: string[] = []
+    for (const [key, r] of this.weapons) if (r.file === file) keys.push(key)
+    const own = this.weaponModelRigs.has(file) ? this.weaponFiles.get(file) : undefined
+    if (own && !keys.includes(own)) keys.push(own)
+    return keys
+  }
+
   /** hangPreparedCharms hangs, hidden, a copy of each prepared charm not yet on rig `root` (file `file`), at the first of its weapons' charm bones. */
   private hangPreparedCharms(file: string, root: THREE.Object3D): void {
     if (this.charmSources.length === 0) return
     let bone: { object: THREE.Object3D; marker: RigEffectMarker } | null = null
-    for (const [key, r] of this.weapons) {
-      if (r.file !== file) continue
+    for (const key of this.weaponKeysOfFile(file)) {
       bone = this.charmBone(root, key)
       if (bone) break
     }
@@ -1108,6 +1384,7 @@ export class FirstPersonArms3d {
     this.gadget.dispose()
     this.preparation.dispose()
     this.paint.changePlayer()
+    this.paint.dispose()
     this.dressing.changePlayer()
     this.abort.abort()
     this.pieceLoader.dispose()
@@ -1122,6 +1399,8 @@ export class FirstPersonArms3d {
   private release(root: THREE.Object3D): void {
     // Off first: a charm's geometry and textures belong to the weapon library, not the rig.
     this.detachCharms(root)
+    // The prepared gadget copies too: their geometry is the weapon library's.
+    this.detachGadgets(root)
     releaseScopeLens((root.userData.scopeLensOverlays as THREE.Mesh[] | undefined) ?? [])
     root.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return
@@ -1241,6 +1520,15 @@ export class FirstPersonArms3d {
           actions.set(meta.name, action)
         }
         const actionList = [...actions.values()]
+        // The object in hand's own meshes: every rig mesh with no arm material (the classing the muzzle
+        // reads too), taken before shells, lenses, charms, sights and gadgets hang on it. A thrown flag
+        // hides them from its release (`show`).
+        const held: THREE.Object3D[] = []
+        gltf.scene.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return
+          const ms = Array.isArray(o.material) ? o.material : [o.material]
+          if (ms.length > 0 && ms.every((m) => !isArmMaterial(this.paint.sourceMaterial(m)))) held.push(o)
+        })
         gltf.scene.visible = false
         // The rig (and everything hung on it) draws with the game's first-person depth squish (`fpDepth3d`).
         gltf.scene.userData[FP_SQUISH_MARK] = true
@@ -1253,7 +1541,7 @@ export class FirstPersonArms3d {
         this.healthShells.set(gltf.scene, makeHealthShell(gltf.scene, (m) => !Array.isArray(m.material) && isArmMaterial(this.paint.sourceMaterial(m.material))))
         // The S7 Sniper's hip scope lens (scopeLens3d), in the rig before the warm-up; none on other weapons.
         gltf.scene.userData.scopeLensOverlays = buildScopeLens(gltf.scene)
-        const entry: NonNullable<Entry> = { root: gltf.scene, mixer, clip, rig, actions, actionList, materials: [], pivot: recoilPivot(rig.idleWeapon), leftHand: gltf.scene.getObjectByName('b_l_hand') ?? null, counters: findCounterQuads(gltf.scene), parts: new Map() }
+        const entry: NonNullable<Entry> = { root: gltf.scene, mixer, clip, rig, actions, actionList, materials: [], pivot: recoilPivot(rig.idleWeapon), leftHand: gltf.scene.getObjectByName('b_l_hand') ?? null, counters: findCounterQuads(gltf.scene), parts: new Map(), held }
         // The weapon muzzle, once, at the idle pose: the rig is at rest, its resting position.
         this.measureMuzzle(entry)
         // What each weapon's sight puts on it, hidden on its bone until that weapon shows (after the
@@ -1261,6 +1549,10 @@ export class FirstPersonArms3d {
         await this.attachSightParts(rig, entry)
         // The match's charms, hidden on the rig's charm bone, so the compile below links them too.
         this.hangPreparedCharms(rig.file, gltf.scene)
+        // The match's hand gadgets likewise, hidden on the rig's use marker bones (`prepareGadgets`).
+        this.hangPreparedGadgets(gltf.scene)
+        // The bones nothing hangs from leave the draws' walks (94 of the 126 objects one shown rig had there).
+        hideBareBones(gltf.scene)
         // Arrived after the warm-up's compile: linked off the main thread before the entry exists
         // (`show` finds no entry until then, as while it loads), with its sight parts and shells.
         const linking = linkLateRig(gltf.scene, this.warmed)
@@ -1269,6 +1561,10 @@ export class FirstPersonArms3d {
         // while the new paint computes, never the raw materials (`RigPaint3d.prepareBaked`).
         const bakedLinking = this.paint.prepareBaked(gltf.scene)
         if (bakedLinking) await bakedLinking
+        // Before the warm-up, the gadgets once more, without waiting: `prepareGadgets` hangs them on
+        // the rigs in `entries`, which this rig joins only below, so gadgets whose model or tables
+        // arrived during the awaits above hang here; the warm-up compiles them with `loadedRoots`.
+        if (!this.warmed) this.hangPreparedGadgets(gltf.scene)
         if (this.abort.signal.aborted) {
           this.detachSightParts(entry)
           this.release(gltf.scene)
@@ -1287,6 +1583,11 @@ export class FirstPersonArms3d {
         if (this.xuid && this.armory && !this.armory.pending(this.xuid)) this.prepareRig()
       } catch (error) {
         if (!this.abort.signal.aborted) console.warn('3D replay: first-person rig unavailable', rig.file, error)
+        // A weapon model rig the server lacks: the default rig is drawn from now on (`rigFor`).
+        if (this.weaponModelRigs.has(rig.file)) {
+          this.weaponModelRigFailed.add(rig.file)
+          this.entries.delete(rig.file)
+        }
       } finally {
         this.loads.delete(rig.file)
       }

@@ -229,11 +229,31 @@ export function outlineMaterial(tier: PickupOutlineTier, ring = 0): THREE.Shader
     colorScale.value = outlineColorScale(renderer.toneMappingExposure)
     m.uniformsNeedUpdate = true
   }
+<<<<<<< HEAD
   materials().set(key, m)
+||||||| 0a04345d
+  materials.set(key, m)
+=======
+  materials.set(key, m)
+  hullMaterials.push(m)
+>>>>>>> 4a2f260e
   return m
 }
 
+<<<<<<< HEAD
 const markers = sharedResource(() => new DisposableMap<THREE.Side, THREE.ShaderMaterial>())
+||||||| 0a04345d
+const markers = new Map<THREE.Side, THREE.ShaderMaterial>()
+=======
+const hullMaterials: THREE.ShaderMaterial[] = []
+
+/** pickupHullMaterials: the material of every hull made so far, one per tier and ring (the live list: read it, never write it). */
+export function pickupHullMaterials(): readonly THREE.ShaderMaterial[] {
+  return hullMaterials
+}
+
+const markers = new Map<THREE.Side, THREE.ShaderMaterial>()
+>>>>>>> 4a2f260e
 
 /**
  * stencilMarkerMaterial: draws no color and no depth, only `PICKUP_STENCIL` where it passes the

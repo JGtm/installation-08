@@ -538,7 +538,8 @@ var Sounds = []Sound{
 	// snd! 6f4f4830 (sbnk 1db55179, max radius 20): its SFX event 72a3551e plays random 067a36d3,
 	// 4 takes 1.62-1.92 s, longer than the fuse: the viewer cuts it at the detonation. The Frag,
 	// Dynamo and Spike projs (and their parents) name no "detonation started" effect. The proj's
-	// attached lsnd f6b7cc8d (the in-flight loop, 4.8-8.1 s takes) is not extracted.
+	// attached lsnd f6b7cc8d (the in-flight loop, 4.8-8.1 s takes) is extracted with every other
+	// projectile's flight loops by footstepsounds (projloops.go, ProjectileLoops "grenade_1").
 	//
 	// fuse_plasma_player (ManifestVersion 26): the same snd!'s "SFX Player Event Name" ca6df955
 	// (same bank tag 1db55179) plays random 0640df1c, 4 other takes 1.56-1.74 s; `libtool sound
@@ -677,9 +678,9 @@ var Sounds = []Sound{
 
 	// The CTF flag family (objective_flag_*): every shipped file ran LONGER than any single
 	// announcer line because each premixes the mode's own interface sound with a voice line the
-	// announcer track ALREADY schedules separately (OBJECTIVE_VOICE in announcerVoice.ts:
-	// flagcaptured/flagcapturedenemy for captures, flagtakenally/flagtakenenemy for steals,
-	// teamflagreturned/enemyflagreturned for returns) -- so only the mode's own SFX is extracted
+	// announcer track schedules separately (OBJECTIVE_VOICE in announcerVoice.ts:
+	// flagcaptured/enemycapturedyourflag for captures, teamflagreturned/enemyflagreturned for
+	// returns; a steal has no announcer line) -- so only the mode's own SFX is extracted
 	// here; the voice is never duplicated. Bank `sb_004_mod_mp_ctf` (found by name, same mechanism
 	// as `sb_004_mod_mp_assault`), confirmed on the installed game (libtool/own hashing, same
 	// convention this package's header documents, verified against the already-known
@@ -1408,7 +1409,7 @@ func findBanksByName(dirs []string, wanted map[uint32]bool) (map[uint32]*wwise.B
 }
 
 // ManifestStatus reads the manifest in dir: built when it is there and readable, stale when its
-// version is older than ManifestVersion.
+// version is not ManifestVersion, older or newer.
 func ManifestStatus(dir string) (built, stale bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
@@ -1420,7 +1421,7 @@ func ManifestStatus(dir string) (built, stale bool) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return false, false
 	}
-	return true, m.Version < ManifestVersion
+	return true, m.Version != ManifestVersion
 }
 
 func writeManifest(dir string, m *Manifest) error {

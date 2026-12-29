@@ -19,13 +19,15 @@
  *   gravity: GEN_GRAVITY (Earth's in game units, inferred);
  *   wind 0, no collision; camera distance input (6) 0, unless the play gives the camera's
  *     distance (genCameraInput, an INFERRED normalization);
- *   renderer: override colors white except the team slot (3) a play is given (GenPlayOptions),
+ *   renderer: override colors white except the team slot (3) and the owner's Color Override 1
+ *     and 2 (slots 1 and 2) a play is given (GenPlayOptions),
  *     lodScale 1, depth fade 1, scene lighting 1 (lit variants);
  *   system age (input 0): seconds, unless the play asks for the age over its emission window
  *     (the shield break's sparks, infinite-library shield-break.md bug #3);
  *   emission window: the part's event duration (its upper bound), else the generator's max
  *     lifetime, else the burst only;
- *   the per-particle order of the random draws (one chain per play).
+ *   the random chain's seed (the play's, for emitterSeed and its GameTime term) and its dispatch
+ *     cadence (GEN_DISPATCH for a game frame): the scheme itself is the game's (GEN_SHAPE_DRAWS).
  *
  * WHAT DIFFERS FROM THE LIBRARY'S PAGE (the replay scrubs, the page runs on a wall clock): a play
  * is a pure function of its age. Its state is stepped at most GEN_STEP_MAX a step from where it
@@ -44,9 +46,9 @@ import { GEN_EMIT_MAX_SECONDS, genGpuCap, genGpuLoopReasons, genGpuOff, genGpuRe
 import { setGeometryInstanceCount } from './instanceCount3d'
 import * as THREE from 'three'
 
-import type { EffectFiles } from './particleDraw3d'
-import { BLEND_ADD_SRC_ALPHA } from './particleDraw3d'
-import type { IdleTexture } from './weaponIdleEffects3dModel'
+import type { EffectFiles, ParticleLight } from './particleDraw3d'
+import { BLEND_ADD_SRC_ALPHA, litEnv, litSun, particleBlendOf } from './particleDraw3d'
+import type { IdleTexture, ObjectColorOverrides } from './weaponIdleEffects3dModel'
 
 /** One GPU property (library.GeneratorProperty): a constant, or functions of an input. */
 export interface GeneratorProperty {
@@ -156,6 +158,50 @@ const genNext = (x: number) => (Math.imul(x, GEN_LCG) >>> 0) % GEN_LCG_MOD
 const genUnit = (x: number) => x * 2.3283064e-10 // x / 2^32
 const genSigned = (x: number) => x * 4.656613e-10 - 1 // x / 2^31 - 1
 const genAngle = (x: number) => x * 1.4629181e-9 // x . 2pi / 2^32
+
+/**
+ * The game's random scheme for this template (e5af2dbb and 410cd8eb, one thread each): ONE chain a
+ * generator, seeded once (emitterSeed, plus next(uint(GameTime)) unless fixedRandomSeed:
+ * e5af2dbb 588-611) and carried across dispatches in the state buffer (410cd8eb 296-298 read,
+ * 6446 write). Each dispatch that is not a kill draws once, input 1 (the system random), even when
+ * it emits nothing (410cd8eb 353, 1449-1450, 6299); then each particle draws, in this order, its
+ * lifetime, its random (input 2), the shape's GEN_SHAPE_DRAWS, velocity variance x3, and size and
+ * rotation rate (e5af2dbb 636-645, 3866-4046, 4119-4134, 5280). The update draws none.
+ * SUBSTITUTIONS: the play's seed stands in for emitterSeed (the GameTime term is not reproduced),
+ * and the game's per-frame dispatch is a tick of a fixed grid of the play's age, GEN_DISPATCH (the
+ * burst is dispatch 0, then one a tick inside the emission window, whatever the step sizes), so
+ * the draws depend only on (seed, age grid, particle index).
+ */
+/**
+ * Seconds between emission dispatches: OUR STAND-IN for the game's dispatch once per rendered frame
+ * (the cadence is not in the data), 1/60 s for the viewer's 60 fps minimum target. A fixed grid on
+ * the play's age, independent of the real frame rate and of the step size.
+ */
+export const GEN_DISPATCH = 1 / 60
+/** Draws the emitter shape takes per particle, by emitterShape 0..5 (any other: a point, none). */
+const GEN_SHAPE_DRAWS = [3, 2, 2, 3, 2, 3]
+
+/** genDrawsPerParticle is D, the draws one particle of generator pg takes. */
+export function genDrawsPerParticle(pg: GeneratorParticles): number {
+  return 2 + (GEN_SHAPE_DRAWS[ints(pg, 'emitterShape') | 0] ?? 0) + 3 + 1
+}
+
+/**
+ * chainPosition is how many chain steps from the seed give draw j (0-based, in the order above) of
+ * the play's particle `particleIndex` (its emission index over the whole play), born in dispatch
+ * `dispatchOfBirth` (0 the burst): every dispatch up to and including its own drew once, every
+ * earlier particle drew D.
+ */
+export function chainPosition(dispatchOfBirth: number, particleIndex: number, j: number, D: number): number {
+  return dispatchOfBirth + 1 + particleIndex * D + j + 1
+}
+
+/** drawAt is the chain's value `position` steps from `seed` (the play's seed, as newPlay keeps it). */
+export function drawAt(seed: number, position: number): number {
+  let x = seed >>> 0 || 1
+  for (let k = 0; k < position; k++) x = genNext(x)
+  return x
+}
 const sat = (v: number) => Math.min(1, Math.max(0, v))
 const fract = (v: number) => v - Math.floor(v)
 
@@ -332,11 +378,14 @@ const setV3 = (v: V3, x: number, y: number, z: number) => { v[0] = x; v[1] = y; 
 function genShape(f: ShapeFields, r: number, rng: Rng): void {
   const { inside, sx, sy, sz } = f
   switch (f.shape) {
+    // The radial draw is made whether or not emitInsideShape uses it (the program draws, then
+    // selects: e5af2dbb 3882-3889, 3914-3921, 3941-3950, 3980-3987, 4013-4018, 4046-4051), so a
+    // shape takes a fixed count of draws (GEN_SHAPE_DRAWS).
     case 0: { // a cone about +z of half-angle emitterAngularSpread (3858-3890)
       const a = genAngle(rng.x = genNext(rng.x))
       const c = Math.cos(genSigned(rng.x = genNext(rng.x)) * f.spread)
       const s = Math.sqrt(1 - c * c)
-      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, s * ca * sx * m, s * sa * sy * m, c * sz * m)
       setV3(SHAPE_DIR, s * ca, s * sa, c)
@@ -344,7 +393,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
     }
     case 1: { // a ring in the xy plane (3891-3916)
       const a = genAngle(rng.x = genNext(rng.x))
-      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, ca * sx * m, sa * sy * m, 0)
       setV3(SHAPE_DIR, ca, sa, 0)
@@ -352,7 +401,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
     }
     case 2: { // a line along x (3917-3942)
       const u = genSigned(rng.x = genNext(rng.x))
-      const v = inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) * 2 - 1 : 1
+      const v = inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) * 2 - 1 : (rng.x = genNext(rng.x), 1)
       setV3(SHAPE_OFF, sx * r * u, sy * r * v, 0)
       setV3(SHAPE_DIR, u, 1, 0)
       return
@@ -361,7 +410,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
       const a = genAngle(rng.x = genNext(rng.x))
       const c = Math.cos(genAngle(rng.x = genNext(rng.x)) - 3.1415927)
       const s = Math.sqrt(1 - c * c)
-      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, s * ca * sx * m, s * sa * sy * m, c * sz * m)
       setV3(SHAPE_DIR, s * ca, s * sa, c)
@@ -369,7 +418,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
     }
     case 4: { // a ring raised to z = 1 (3983-4008)
       const a = genAngle(rng.x = genNext(rng.x))
-      const m = (inside ? Math.sqrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.sqrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, ca * sx * m, sa * sy * m, m * sz)
       setV3(SHAPE_DIR, ca, sa, 1)
@@ -378,7 +427,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
     case 5: { // a cylinder's side, z from -1 to 1 (4009-4040)
       const a = genAngle(rng.x = genNext(rng.x))
       const u = genSigned(rng.x = genNext(rng.x))
-      const m = (inside ? Math.sqrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.sqrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, ca * sx * m, sa * sy * m, u * sz * m)
       setV3(SHAPE_DIR, ca, sa, u)
@@ -405,6 +454,9 @@ export interface GenParticle {
   vel: THREE.Vector3
   size: number
   rand: number
+  /** Its emission index over the play and the dispatch (step) that emitted it: chainPosition's. */
+  index: number
+  dispatch: number
   color: [number, number, number, number]
   frame: number
   intensity: number
@@ -470,6 +522,11 @@ export interface GenPlay {
   age: number
   seed: number
   rng: Rng
+  /** Dispatches so far (the burst is the first) and the last one's draw as a unit: input 1. */
+  dispatches: number
+  sysRand: number
+  /** The next emission dispatch on the GEN_DISPATCH grid (tick k at age k . GEN_DISPATCH). */
+  tick: number
   accum: number
   lastEmit: number
   burst: boolean
@@ -480,16 +537,22 @@ export interface GenPlay {
   ageScale: number
   /** The team slot's color (colorOverrides[3]); null: white. */
   team: THREE.Color | null
+  /** The owner object's Color Override 1 and 2 (colorOverrides[1], colorOverrides[2]); null: white. */
+  colorOverrides: ObjectColorOverrides | null
   /** Input 6, cameraDistanceNormalized (genCameraInput); 0 when the play is given no distance. */
   cam: number
 }
 
 /**
- * A play's engine inputs the scene knows: the team color, whether the system age is normalized,
- * and the camera's distance to the anchor (world units) for input 6.
+ * A play's engine inputs the scene knows: the team color, the owner object's own Color Override 1
+ * and 2 (a placed Forge object's FX colors; a Spartan or weapon owner has none, so this stays
+ * unset and slots 1 and 2 read white, as the game's own rule gives for an owner with no FX
+ * component), whether the system age is normalized, and the camera's distance to the anchor
+ * (world units) for input 6.
  */
 export interface GenPlayOptions {
   team?: THREE.Color | null
+  colorOverrides?: ObjectColorOverrides | null
   normalizedAge?: boolean
   cameraDistance?: number
 }
@@ -586,7 +649,7 @@ export function simplexGradient(vx: number, vy: number, vz: number): THREE.Vecto
 const EMIT_IN: number[] = [0, 0, 0, 0, 0, 0]
 const EMIT_SHAPE: ShapeFields = { shape: 0, inside: false, sx: 0, sy: 0, sz: 0, spread: 0 }
 
-function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLike<number>): void {
+function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLike<number>, age = st.age): void {
   if (n <= 0) return
   // Every field, property and flag below is fixed for the call: read once, with the same
   // expressions (defaults, `?? 0`) the per-particle reads had.
@@ -612,22 +675,22 @@ function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLi
   shapeFields.sz = flt(pg, 'emitterScaleFactor', 2)
   shapeFields.spread = flt(pg, 'emitterAngularSpread')
   const ein = EMIT_IN
-  const ageIn = st.age * st.ageScale
-  const seedUnit = genUnit(st.seed)
+  const ageIn = age * st.ageScale
+  const sysRand = st.sysRand
   const in3 = inputs[3], in4 = inputs[4]
   const rng = st.rng
   for (let k = 0; k < n; k++) {
-    const x1 = (rng.x = genNext(rng.x)) // the particle's random
-    const x20 = (rng.x = genNext(rng.x)) // rotation rate and size
-    const x22 = (rng.x = genNext(rng.x)) // lifetime
-    const r = genSigned(x20)
-    ein[0] = ageIn; ein[1] = seedUnit; ein[2] = genUnit(x1); ein[3] = in3; ein[4] = in4; ein[5] = 0
+    // The game's order (genDrawsPerParticle, chainPosition): lifetime, random, shape, velocity, size.
+    const x22 = (rng.x = genNext(rng.x)) // lifetime (e5af2dbb 636-641)
+    const x1 = (rng.x = genNext(rng.x)) // the particle's random, input 2 (643-646)
+    ein[0] = ageIn; ein[1] = sysRand; ein[2] = genUnit(x1); ein[3] = in3; ein[4] = in4; ein[5] = 0
     const radius = genProperty(pg, emissionRadius, ein)
     genShape(shapeFields, radius, rng)
     const dir = SHAPE_DIR
     const vx = v0 + genSigned(rng.x = genNext(rng.x)) * w0 + (useEmission ? dir[0] : 0)
     const vy = v1 + genSigned(rng.x = genNext(rng.x)) * w1 + (useEmission ? dir[1] : 0)
     const vz = v2 + genSigned(rng.x = genNext(rng.x)) * w2 + (useEmission ? dir[2] : 0)
+    const r = genSigned(rng.x = genNext(rng.x)) // rotation rate and size (5280-5295)
     const vel = new THREE.Vector3(vx, vy, vz)
     if (!localSpace) vel.applyQuaternion(st.q) // the emitter rotation (4169-4195)
     vel.multiplyScalar(genProperty(pg, emissionVelocityScale, ein))
@@ -639,7 +702,7 @@ function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLi
       rot: genProperty(pg, initialRotation, ein) * 6.2832,
       sx: 1, sy: 1, pos, local: off, spawn: pos.clone(), vel,
       size: r * sizeVariance + size0,
-      rand: genUnit(x1), color: [1, 1, 1, 1], frame: 0, intensity: 0, alphaFrame: 0, hits: 0, stuck: false,
+      rand: genUnit(x1), index: st.emitted, dispatch: st.dispatches - 1, color: [1, 1, 1, 1], frame: 0, intensity: 0, alphaFrame: 0, hits: 0, stuck: false,
       // The first collision check casts for real (no cast yet to stagger from), and that cast's
       // phase is the particle's emission slot mod the cadence (a burst's casts spread over the
       // cadence's steps); no extra random is drawn.
@@ -840,8 +903,10 @@ function genCollideResponse(cf: CollideFields, st: GenPlay, p: GenParticle, dt: 
 
 /**
  * genUpdate advances play st's particles by dt (b0475d60, nofold trace of d4423cf1: the age, the
- * rotation, the scales, the motion, the color, the frame and intensity). Its input 1 is the play's
- * seed as a unit, as the emission's (the Library's page passed the raw seed until after b66238c).
+ * rotation, the scales, the motion, the color, the frame and intensity). Its input 1 is the chain's
+ * word in the state buffer (b0475d60 687-690 load +20, 899 and 915 into input 1), here the chain
+ * after this step's emission, as a unit. The listing converts the raw word with no 2^-32 scale
+ * (docs/TODO.md, not yet followed); INFERRED that the update reads the word the same step wrote.
  */
 export function genUpdate(pg: GeneratorParticles, st: GenPlay, dt: number, inputs: ArrayLike<number>, collide: GenCollider | null = null): void {
   // The per-call constants, hoisted out of the particle loop: every flt/ints/property read below
@@ -867,7 +932,7 @@ export function genUpdate(pg: GeneratorParticles, st: GenPlay, dt: number, input
   const localSpaceSimulation = ints(pg, 'localSpaceSimulation')
   const scale3 = inputs[3]
   const scale4 = inputs[4]
-  const seedUnit = genUnit(st.seed)
+  const seedUnit = genUnit(st.rng.x)
   const cam = st.cam
   const dtGvs = dt * globalVelocityScale
   const ageIn = st.age * st.ageScale
@@ -1028,11 +1093,18 @@ export function generatorSeconds(gen: GeneratorEntry): number {
   return Math.min(GEN_PLAY_MAX, Math.max(0, gen.delay?.[0] ?? 0) + emissionWindow(gen, false) + life)
 }
 
+/** genDispatch is one dispatch's draw: the chain steps once and input 1 is that draw as a unit. */
+function genDispatch(st: GenPlay): void {
+  st.rng.x = genNext(st.rng.x)
+  st.sysRand = genUnit(st.rng.x)
+  st.dispatches++
+}
+
 /** newPlay is a play of seed `seed` at world point `world`, its anchor's scale `k`. */
-export function newPlay(world: THREE.Vector3, k: number, seed: number, ageScale = 1, team: THREE.Color | null = null): GenPlay {
+export function newPlay(world: THREE.Vector3, k: number, seed: number, ageScale = 1, team: THREE.Color | null = null, colorOverrides: ObjectColorOverrides | null = null): GenPlay {
   const s = seed >>> 0 || 1
   return { world: world.clone(), k, origin: new THREE.Vector3(), q: new THREE.Quaternion(), age: -1, seed: s, rng: { x: s },
-    accum: 0, lastEmit: 0, burst: false, particles: [], emitted: 0, ageScale, team, cam: 0 }
+    dispatches: 0, sysRand: 0, tick: 0, accum: 0, lastEmit: 0, burst: false, particles: [], emitted: 0, ageScale, team, colorOverrides, cam: 0 }
 }
 
 /**
@@ -1050,17 +1122,29 @@ export function stepPlay(gen: GeneratorEntry, st: GenPlay, dt: number, scaleA: n
   ins[0] = 0; ins[1] = 0; ins[2] = 0; ins[3] = scaleA; ins[4] = scaleB; ins[5] = 0
   if (!st.burst) {
     st.burst = true
+    genDispatch(st) // e5af2dbb 608-611: drawn before its particle loop
     const initial = ints(pg, 'initialParticleCount') | 0
     if (initial > 0 && max > 0) genEmit(pg, st, Math.min(initial, max), ins)
   }
-  if (st.age < emissionWindow(gen, loop)) {
-    st.accum += dt
+  // A tick inside the emission window is a non-kill dispatch of 410cd8eb (INFERRED: the window's
+  // end stands for the kill flag, cbGeneratorComputeConstants +156): it draws whether it emits or
+  // not. Where max_count binds, the room left (max - alive) still counts deaths at step ends.
+  // The dispatches run on a fixed grid of the play's age (GEN_DISPATCH), not on the steps: every
+  // grid tick this step reached is one dispatch at the tick's age, so the chain, the births and
+  // their draws depend only on (seed, age), and a scrubbed frame shows what playing through would.
+  const window = emissionWindow(gen, loop)
+  const lastTick = Math.floor(st.age / GEN_DISPATCH + 1e-6)
+  for (; st.tick <= lastTick; st.tick++) {
+    const tickAge = st.tick * GEN_DISPATCH
+    if (!(tickAge < window)) { st.tick = lastTick + 1; break }
+    genDispatch(st)
+    st.accum = tickAge
     const ein = EIN_SCRATCH
-    ein[0] = st.age * st.ageScale; ein[1] = genUnit(st.seed); ein[2] = 0; ein[3] = scaleA; ein[4] = scaleB; ein[5] = 0
+    ein[0] = tickAge * st.ageScale; ein[1] = st.sysRand; ein[2] = 0; ein[3] = scaleA; ein[4] = scaleB; ein[5] = 0
     const n = Math.min(Math.floor(genProperty(pg, pg.properties?.emissionRate, ein) * (st.accum - st.lastEmit)), max - st.particles.length)
     if (n > 0) {
       st.lastEmit = st.accum
-      genEmit(pg, st, n, ins)
+      genEmit(pg, st, n, ins, tickAge)
     }
   }
   const upd = UPD_SCRATCH
@@ -1193,6 +1277,14 @@ void main() {
 // lerp(raw, raw x pvExposure, exposureAmount); onyx applies the view's exposure after every
 // material, so uExposure is that lerp divided by it (`genExposure`).
 export const GEN_FRAGMENT = /* glsl */ `
+#ifdef GEN_LIT
+#ifndef LIT_NO_ENV
+#include <cube_uv_reflection_fragment>
+uniform sampler2D uEnv;
+#endif
+uniform vec3 uSunDir;
+uniform vec3 uSun;
+#endif
 uniform float uExposure;
 uniform sampler2D uBase;
 uniform sampler2D uAlpha;
@@ -1243,8 +1335,37 @@ void main() {
   float alpha = clamp(a * vColor.a * uOpts.w, 0.0, 65504.0);
   if (alpha <= 0.0) discard;
   vec3 col = max(vColor.rgb * vT3.y * rgb * (1.0 - uPal.x), 0.0) * uExposure;
+#ifdef GEN_LIT
+  // GEN_LIT_SHADERS: the albedo times the light at the particle, no emissive term. The quad's normal
+  // is the camera's back (the billboard faces the eye); the probe's irradiance at it (roughness 1)
+  // and the sun's N.L, as the lit particle pools read them (particleDraw3d ParticleLight).
+  vec3 Nb = normalize(vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]));
+#ifdef LIT_NO_ENV
+  vec3 irr = vec3(0.0);
+#else
+  vec3 irr = textureCubeUV(uEnv, Nb, 1.0).rgb;
+#endif
+  col *= irr + uSun * clamp(dot(Nb, normalize(uSunDir)), 0.0, 1.0);
+#endif
   gl_FragColor = vec4(col, alpha);
 }`
+
+/**
+ * GEN_LIT_SHADERS: particle-template generator shaders whose pixel programs light the albedo, with no
+ * emissive term. CONFIRMED (`libtool dxslice <listing> -from sample:baseMap_texture_textureIndex
+ * -comp 0 -factors`): 325f9a65's ef0b4975 and 41d7388d's 2daaed5d multiply the base by point, spot
+ * and shadowed spot lights, the sun through its cascade shadow, the air probes and sky colors, then
+ * pvExposure. They are the Frag's surface debris 62830502 (generator 1, the rock chunks 569eefdc;
+ * generator 0). SUBSTITUTIONS (the lit particle pools' own): the probe at the effect for the air
+ * probes and sky, the sun unshadowed, no cluster lights, the normal map not read (the quad faces the
+ * camera), roughness 1.
+ */
+export const GEN_LIT_SHADERS: ReadonlySet<string> = new Set(['325f9a65', '41d7388d'])
+
+/** genLit: generator `gen` is drawn lit (`GEN_LIT_SHADERS`). */
+export function genLit(gen: Pick<GeneratorEntry, 'shader'>): boolean {
+  return GEN_LIT_SHADERS.has(gen.shader)
+}
 
 interface GenPool {
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
@@ -1256,6 +1377,8 @@ interface GenPool {
   n: number
   /** Its program is linked (`linkThenShow`): until then the pool is written but not drawn. */
   ready: boolean
+  /** A lit pool (`genLit`): its last play's anchor, where its probe is read. */
+  at: THREE.Vector3 | null
 }
 
 const NO_OPTS: GenPlayOptions = {}
@@ -1263,6 +1386,7 @@ const POS = new THREE.Vector3()
 const ROT = new THREE.Quaternion()
 const SCL = new THREE.Vector3()
 const V = new THREE.Vector3()
+const ORIGIN = new THREE.Vector3()
 
 /**
  * GeneratorPools — the particle generators a layer draws: each play (a generator started at an
@@ -1293,7 +1417,11 @@ export class GeneratorPools {
   /** Every additive generator of this layer is kept out of the bloom (`genNoBloom`; the shield break's sparks). */
   private readonly noBloom: boolean
 
-  constructor(root: THREE.Object3D, prefix: string, collide: GenCollider | null = null, loops = false, noBloom = false) {
+  /** The scene's sun and probes the lit generators (`genLit`) read; null: they draw unlit (no light given). */
+  private readonly light: ParticleLight | null
+
+  constructor(root: THREE.Object3D, prefix: string, collide: GenCollider | null = null, loops = false, noBloom = false, light: ParticleLight | null = null) {
+    this.light = light
     this.root = root
     this.prefix = prefix
     this.collide = collide
@@ -1322,6 +1450,11 @@ export class GeneratorPools {
       // Count and visibility together: an empty pool is out of every pass (its program's full
       // setup per pass per frame otherwise), the pending link keeps it hidden while it links.
       setGeometryInstanceCount(p.mesh, p.n, p.ready)
+      // A lit pool's light, every frame: its GPU pool shares these uniforms (its plays write no p.n).
+      if (p.at && this.light) {
+        litSun(p.mesh.material, this.light.sun())
+        litEnv(p.mesh.material, this.light.envAt(p.at))
+      }
       // No array per pool per frame (`end` runs every frame for every pool).
       if (p.n) p.center.needsUpdate = p.shape.needsUpdate = p.vel.needsUpdate = p.color.needsUpdate = p.extra.needsUpdate = true
     }
@@ -1352,6 +1485,12 @@ export class GeneratorPools {
     const t = (x: IdleTexture) => files.texture(x.file, x.srgb)
     const xf = (k: string) => (pg.floats?.[k] ? new THREE.Vector4(flt(pg, k, 0), flt(pg, k, 1), flt(pg, k, 2), flt(pg, k, 3)) : new THREE.Vector4(1, 1, 0, 0))
     const I = (k: string) => ints(pg, k) | 0
+    // gen.blend is weapons.GeneratorEntry.Blend, read from the generator's own efge +0x64
+    // (lib_generators.go: `Blend: g.AlphaBlend`), the same efgeAlphaBlendModes rank the particle
+    // table below carries (beam.go's beamGenOffBlend is the same 0x64 offset and beamGenAlphaBlends
+    // names the same ranks in the same order: opaque, additive, multiply, alpha_blend, ...).
+    const blendEntry = particleBlendOf(gen.blend)
+    const lit = genLit(gen) && !!this.light
     const material = new THREE.ShaderMaterial({
       vertexShader: GEN_VERTEX,
       fragmentShader: GEN_FRAGMENT,
@@ -1372,19 +1511,29 @@ export class GeneratorPools {
         uOpts: { value: new THREE.Vector4(alpha ? 1 : 0, palette ? 1 : 0, I('assignRandomTexture') ? 1 : 0, flt(pg, 'particleOpacity')) },
         uPal: { value: new THREE.Vector2(flt(pg, 'inputMetallic'), 0.5) },
         uExposure: { value: 1 },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+        uSun: { value: new THREE.Vector3(0, 0, 0) },
+        uEnv: { value: null },
       },
+      defines: lit ? { GEN_LIT: '', LIT_NO_ENV: '' } : {},
       transparent: true,
       depthTest: true,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.CustomBlending,
-      blendEquation: THREE.AddEquation,
-      blendSrc: THREE.SrcAlphaFactor,
-      blendDst: gen.blend === BLEND_ADD_SRC_ALPHA ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
+      blendEquation: blendEntry.equation,
+      blendSrc: blendEntry.src,
+      blendDst: blendEntry.dst,
       blendSrcAlpha: THREE.ZeroFactor,
       blendDstAlpha: THREE.OneFactor,
     })
     drawOnce(material)
+    // A lit pool takes its probe now, before its program is linked and its GPU pool clones it: the
+    // probe's cube-UV defines are part of the program (litEnv), so they are in the warm-up's link.
+    if (lit) {
+      litSun(material, this.light!.sun())
+      litEnv(material, this.light!.envAt(ORIGIN))
+    }
     // The view's exposure is known only at draw time (the auto exposure moves it every frame).
     const override = I('useExposureOverride') !== 0
     const amount = flt(pg, 'exposureAmount')
@@ -1402,7 +1551,7 @@ export class GeneratorPools {
     }
     const pool: GenPool = {
       mesh: new THREE.Mesh(g, material), center: attr('aCenter', 3), shape: attr('aShape', 4), vel: attr('aVel', 3),
-      color: attr('aColor', 4), extra: attr('aExtra', 4), n: 0, ready: true,
+      color: attr('aColor', 4), extra: attr('aExtra', 4), n: 0, ready: true, at: lit ? new THREE.Vector3() : null,
     }
     g.instanceCount = 0
     pool.mesh.frustumCulled = false
@@ -1451,6 +1600,7 @@ export class GeneratorPools {
     // LATE POOLS line says which effect and role to prepare: a generator's name is shared by many
     // effects (4a31718a by about a dozen; Lattice, nit56 2026-12-02).
     if (made) pool.mesh.name += ` (${key.split(':').slice(0, 2).join(':')})`
+    pool.at?.setFromMatrixPosition(anchor)
     // A play of a GPU generator: its row in the generator's one pass (no CPU particles); a looping
     // play in the generator's loop pool, when this layer made one.
     const gpu = loop ? this.gpuLoop.get(gen) : this.gpu.get(gen)
@@ -1468,11 +1618,12 @@ export class GeneratorPools {
     let startAtCurrentTime = false
     if (!st || age < st.age || (loop && age - st.age > RESIM_GAP)) {
       const window = emissionWindow(gen, loop)
-      st = newPlay(POS, k, seed, opts.normalizedAge && window > 0 && Number.isFinite(window) ? 1 / window : 1, opts.team ?? null)
+      st = newPlay(POS, k, seed, opts.normalizedAge && window > 0 && Number.isFinite(window) ? 1 / window : 1, opts.team ?? null, opts.colorOverrides ?? null)
       this.plays.set(key, st)
       startAtCurrentTime = loop && age > RESIM_GAP
     }
     if (opts.team) st.team = opts.team
+    if (opts.colorOverrides) st.colorOverrides = opts.colorOverrides
     st.cam = opts.cameraDistance === undefined ? 0 : genCameraInput(gen.particles, opts.cameraDistance / k)
     // The emitter in the play's frame: its offset, and its rotation in game axes.
     st.origin.copy(POS).sub(st.world).divideScalar(st.k).applyQuaternion(GEN_HINV)
@@ -1482,6 +1633,9 @@ export class GeneratorPools {
       // paused or scrubbed frame shows the particles playing through would leave alive, not none.
       stepPlay(gen, st, 0, scaleA, scaleB, true, this.collide)
       st.age = age - Math.min(age, Math.max(0, gen.maxLifetime || 0))
+      // Its dispatch grid resumes at the warm-up's start (the ticks before it are not run).
+      st.tick = Math.ceil(st.age / GEN_DISPATCH - 1e-6)
+      st.accum = st.lastEmit = st.tick * GEN_DISPATCH
     }
     advancePlay(gen, st, age, scaleA, scaleB, loop, this.collide, genCatchUp.untilMs)
     if (st.age < age - 1e-9) genCastStats.late++ // drawn behind its age this frame (__it3dParticleCasts.late)
@@ -1501,10 +1655,19 @@ export class GeneratorPools {
     u.uAnim.value.w = st.age
     const t74 = sat(ints(pg, 'tintInsteadOfReplace') ? 0 : ints(pg, 'particleColorOverrideMode') | 0)
     const t76 = sat(ints(pg, 'tintInsteadOfReplace') ? 0 : ints(pg, 'tintColorOverrideMode') | 0)
-    // The override slots' colors (colorOverrides[mode]): the team slot (3) the play's team, the
-    // others white. The color and the tint each multiply by their mode's slot (5128ab9a:1033-1090:
-    // a team-colored spark reads colorOverrides[3] twice).
-    const slot = (mode: number, a: number) => (mode === 3 && st.team ? [st.team.r, st.team.g, st.team.b][a] : 1)
+    // The override slots' colors (colorOverrides[mode]): the team slot (3) the play's team, slots
+    // 1 and 2 the owner object's own two Forge FX colors (null, or no owner: white, as a Spartan or
+    // weapon owner with no FX component gives for the game's own rule). The color and the tint each
+    // multiply by their mode's slot (5128ab9a:1033-1090: a team-colored spark reads
+    // colorOverrides[3] twice).
+    const slot = (mode: number, a: number) => {
+      if (mode === 3 && st.team) return [st.team.r, st.team.g, st.team.b][a]
+      if ((mode === 1 || mode === 2) && st.colorOverrides) {
+        const c = st.colorOverrides[mode - 1]
+        if (c) return c[a]
+      }
+      return 1
+    }
     const cm = ints(pg, 'particleColorOverrideMode') | 0
     const tm = ints(pg, 'tintColorOverrideMode') | 0
     const tint = [0, 1, 2].map((a) => ((1 - flt(pg, 'particleTint', a)) * t76 + flt(pg, 'particleTint', a)) * slot(tm, a) * slot(cm, a))

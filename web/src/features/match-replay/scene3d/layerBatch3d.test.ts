@@ -2,8 +2,10 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-import { BACK_FACE_NAME } from './backFaces3d'
-import { batchCulling, batchLayer, compactGeometry, fogCullDistance, kindOf, LAYER_BATCH_NAME } from './layerBatch3d'
+import { BACK_FACE_NAME, buildBackFaces } from './backFaces3d'
+import { batchCulling, batchLayer, compactGeometry, fogCullDistance, kindOf, LAYER_BATCH_NAME, readableIndices } from './layerBatch3d'
+import { LevelBatch } from './levelBatch3d'
+import { applyForce, cullUnits, mapCullState, unitBounds, withMainScenePass } from './mapCull3d'
 import { drawnBy } from './surfaceProbe3d'
 
 /** A geometry reading `count` triangles out of a shared vertex buffer of 100 vertices, from `first`. */
@@ -90,6 +92,35 @@ describe('layerBatch3d', () => {
     expect(Array.from(n.array.slice(0, 3))).toEqual([0, 64, -127])
   })
 
+  it('batches a cached layer again with the back faces whole after their index left the CPU', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const plain = new THREE.MeshStandardMaterial()
+      const surfaces = [place(root, sharedGeometry(position, uv, 0, 4), plain, 0), place(root, sharedGeometry(position, uv, 12, 2), plain, 10)]
+      const backs = buildBackFaces(root, surfaces, () => {})
+      const backPositions = () => {
+        const layer = batchLayer(root)
+        const batch = layer.meshes.find((m) => m.name === BACK_FACE_NAME)!
+        const out = Array.from(batch.geometry.getAttribute('position').array)
+        layer.dispose()
+        return out
+      }
+      const first = backPositions()
+      // What three does right after each back's index is uploaded, between two matches on the same layer.
+      for (const m of backs.meshes) m.geometry.index!.onUploadCallback()
+      expect(backs.meshes[0].geometry.index!.array.length).toBe(0)
+      const second = backPositions()
+      expect(first.every(Number.isFinite)).toBe(true)
+      expect(second).toEqual(first)
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      info.mockRestore()
+      error.mockRestore()
+    }
+  })
   it('tells batches from instanced meshes by the material', () => {
     expect(kindOf(new THREE.MeshStandardMaterial(), false)).toBe('batch')
     const classic = new THREE.MeshStandardMaterial()
@@ -194,6 +225,59 @@ describe('layerBatch3d', () => {
     }
   })
 
+  it('registers a batch\'s instances with the map cull: one unit per source surface, its triangles and world box', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const a = sharedGeometry(position, uv, 0, 4) // vertices 0..11: x 0..33
+      const b = sharedGeometry(position, uv, 12, 2) // vertices 12..17: x 36..51
+      const plain = new THREE.MeshStandardMaterial()
+      const placed = [place(root, a, plain, 0), place(root, a, plain, 100), place(root, b, plain, 200)]
+      const result = batchLayer(root)
+      const batch = result.meshes.find((m) => m.name === LAYER_BATCH_NAME) as LevelBatch
+      expect(batch).toBeInstanceOf(LevelBatch)
+      expect(batch.cullUnitOf).not.toBeNull()
+      expect(batch.cullUnitOf!.length).toBe(3)
+      expect(cullUnits.size).toBe(3)
+      for (const m of placed) expect(cullUnits.keys).toContain(m.uuid)
+      const unit = (m: THREE.Mesh) => cullUnits.keys.indexOf(m.uuid)
+      const { boxes, triangles } = unitBounds()
+      // The box is the compacted surface's, not the shared buffer's, placed where the surface stood.
+      expect(boxes[unit(placed[1]) * 6]).toBe(100)
+      expect(boxes[unit(placed[1]) * 6 + 3]).toBe(133)
+      expect(boxes[unit(placed[2]) * 6]).toBe(236)
+      expect(triangles[unit(placed[0])]).toBe(4)
+      expect(triangles[unit(placed[2])]).toBe(2)
+
+      // The main scene pass with the knob on draws our counts: a hidden unit's entry drops, three's list stays.
+      const inner = batch as unknown as { _multiDrawCounts: Int32Array; _multiDrawCount: number }
+      const counts = () => Array.from(inner._multiDrawCounts.subarray(0, inner._multiDrawCount))
+      const scene = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera()
+      const draw = () => batch.onBeforeRender({ info: { render: { frame: 0 } } } as unknown as THREE.WebGLRenderer, scene, camera, batch.geometry, batch.material as THREE.Material, null as unknown as THREE.Group)
+      applyForce(cullUnits, { hideIds: [unit(placed[1])] })
+      mapCullState.enabled = true
+      try {
+        withMainScenePass(() => {
+          draw()
+          expect(counts()).toEqual([12, 0, 6])
+        })
+        mapCullState.enabled = false // the knob off: everything draws
+        withMainScenePass(() => {
+          draw()
+          expect(counts()).toEqual([12, 12, 6])
+        })
+      } finally {
+        mapCullState.enabled = false
+      }
+      result.dispose()
+      expect(cullUnits.size).toBe(0)
+    } finally {
+      info.mockRestore()
+    }
+  })
+
   it('puts the fog cull where the haze leaves under half a color level, and nowhere without fog', () => {
     const d = fogCullDistance(new THREE.FogExp2(0x000000, 0.02))!
     expect(1 - Math.exp(-((0.02 * d) ** 2))).toBeGreaterThan(1 - 1 / 512)
@@ -263,6 +347,55 @@ describe('layerBatch3d', () => {
       expect(b.perObjectFrustumCulled).toBe(true)
     } finally {
       spy.mockRestore()
+      info.mockRestore()
+    }
+  })
+
+  it('batches a back mesh whose draw-only index was already uploaded and emptied, from its sources, without a NaN vertex', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const front = place(root, sharedGeometry(position, uv, 30, 2), new THREE.MeshStandardMaterial(), 0)
+      const backs = buildBackFaces(root, [front], () => {})
+      expect(backs.meshes).toHaveLength(1)
+      const back = backs.meshes[0]
+      // What the probe capture's draw did before this pass: three uploaded the index, which emptied it.
+      back.geometry.index!.onUploadCallback()
+      expect(back.geometry.index!.array.length).toBe(0)
+      expect(readableIndices(back)).toEqual(new Uint16Array(Array.from({ length: 6 }, (_, i) => 30 + i)))
+
+      const result = batchLayer(root)
+      const batch = result.meshes.find((m) => m.name === BACK_FACE_NAME) as THREE.BatchedMesh
+      expect(batch).toBeDefined()
+      const box = new THREE.Box3()
+      batch.getBoundingBoxAt(0, box)
+      expect([box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z]).toEqual([90, 91, 92, 105, 106, 107])
+      expect(error).not.toHaveBeenCalled()
+      expect(drawnBy(back)).not.toBeNull()
+      result.dispose()
+      backs.dispose()
+    } finally {
+      error.mockRestore()
+      info.mockRestore()
+    }
+  })
+
+  it('leaves alone a surface whose emptied index nothing can stand in for', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const g = sharedGeometry(position, uv, 30, 2)
+      const mesh = place(root, g, new THREE.MeshStandardMaterial(), 0)
+      g.index!.array = new Uint16Array(0)
+      expect(readableIndices(mesh)).toBeNull()
+      const result = batchLayer(root)
+      expect(result.batched).toBe(0)
+      expect(mesh.visible).toBe(true)
+      result.dispose()
+    } finally {
       info.mockRestore()
     }
   })

@@ -2,10 +2,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import type { Dress } from './armory3d'
-import { verticalFovOf, viewmodelScale } from '../model/fovLogic'
-import { FirstPersonArms3d, isArmMaterial, isPaintedMaterial, linkLateRig, samePaint, paintArmMaterial } from './firstPersonArms3d'
+import { verticalFovOf, viewmodelScale, zoomedVerticalFovOf } from '../model/fovLogic'
+import { FirstPersonArms3d, firstPersonCharmCopy, isArmMaterial, isPaintedMaterial, linkLateRig, samePaint, paintArmMaterial, VIEWMODEL_FOV } from './firstPersonArms3d'
 import { clearLateCompiler, setLateCompiler } from './compileReady3d'
 import { LoadGate } from './loadGate3d'
+import { clearPlayerReflectionVariant, setPlayerCompileProbes, setPlayerReflectionVariant, standardMaterials, withPlayerCompileProbes } from './playerProbe3d'
 import type { FirstPersonFrameEvents } from './firstPersonActions3d'
 import type { FirstPersonRig } from './firstPersonRig3d'
 
@@ -16,6 +17,28 @@ vi.mock('./meshFetch', () => ({ fetchMesh }))
 // The index and the arm catalog come over the api client; the tests answer them by URL.
 const { getResponse } = vi.hoisted(() => ({ getResponse: vi.fn() }))
 vi.mock('@/lib/api/client', () => ({ api: { getResponse }, API_BASE_URL: '' }))
+
+it('warms the first-person charm copy on the level probe without changing its source or an attached gadget', () => {
+  const level = new THREE.Texture(), atlas = new THREE.Texture()
+  const read = () => level
+  setPlayerReflectionVariant(read, () => atlas)
+  setPlayerCompileProbes(read, { level, atlas })
+  try {
+    const original = new THREE.MeshStandardMaterial()
+    const source = new THREE.Mesh(new THREE.BoxGeometry(), [original])
+    const charm = firstPersonCharmCopy(source, (m) => m.clone())
+    const gadget = new THREE.MeshStandardMaterial()
+    const rig = new THREE.Group()
+    rig.add(charm, new THREE.Mesh(new THREE.BoxGeometry(), gadget))
+    const [copy] = standardMaterials([charm])
+    withPlayerCompileProbes([rig, source], () => {
+      expect(copy.envMap).toBe(level)
+      expect(gadget.envMap).toBeNull()
+      expect(original.envMap).toBeNull()
+    })
+    expect(copy.envMap).toBeNull()
+  } finally { clearPlayerReflectionVariant(read) }
+})
 
 describe('isArmMaterial', () => {
   it('recognizes the raw surface without picking up the weapon\'s materials', () => {
@@ -44,13 +67,13 @@ describe('isArmMaterial', () => {
 
 
 describe('counter-scaling the holder to the camera field', () => {
-  it('keeps the projection tuned at 55° and does not scale depth', () => {
+  it('keeps the projection tuned at VIEWMODEL_FOV and does not scale depth', () => {
     // The arm catalog is unreachable in tests: silence the fallback warning.
     const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const scene = new THREE.Scene()
     const arms = new FirstPersonArms3d(scene, '/first-person')
     const holder = scene.children[0]
-    const camera = new THREE.PerspectiveCamera(55, 16 / 9)
+    const camera = new THREE.PerspectiveCamera(VIEWMODEL_FOV, 16 / 9)
     arms.place(camera)
     expect(holder.scale.x).toBe(1)
     expect(holder.scale.y).toBe(1)
@@ -58,10 +81,36 @@ describe('counter-scaling the holder to the camera field', () => {
     const large = verticalFovOf(120)
     camera.fov = large
     arms.place(camera)
-    const scale = viewmodelScale(large, 55)
+    const scale = viewmodelScale(large, VIEWMODEL_FOV)
     expect(holder.scale.x).toBeCloseTo(scale, 6)
     expect(holder.scale.y).toBeCloseTo(scale, 6)
     expect(holder.scale.z).toBe(1)
+    arms.dispose()
+    silence.mockRestore()
+  })
+
+  it("is invariant to the FOV setting and the scope zoom: the rig's on-screen size does not move", () => {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const scene = new THREE.Scene()
+    const arms = new FirstPersonArms3d(scene, '/first-person')
+    const holder = scene.children[0]
+    const camera = new THREE.PerspectiveCamera(verticalFovOf(78), 16 / 9)
+    arms.place(camera)
+    const scaleAt78 = holder.scale.x
+    camera.fov = verticalFovOf(108)
+    arms.place(camera)
+    const scaleAt108 = holder.scale.x
+    camera.fov = zoomedVerticalFovOf(108, 1.6, 16 / 9)
+    arms.place(camera)
+    const scaleZoomed = holder.scale.x
+    // The projected size at fixed distance is holder.scale x tan(VIEWMODEL_FOV/2) / tan(camera.fov/2)
+    // (viewmodelScale's own ratio, inverted): it must come out the same no matter the setting or zoom.
+    const sizeAt = (scale: number, fov: number) => scale * Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((fov * Math.PI) / 360)
+    const a = sizeAt(scaleAt78, verticalFovOf(78))
+    const b = sizeAt(scaleAt108, verticalFovOf(108))
+    const c = sizeAt(scaleZoomed, zoomedVerticalFovOf(108, 1.6, 16 / 9))
+    expect(b).toBeCloseTo(a, 6)
+    expect(c).toBeCloseTo(a, 6)
     arms.dispose()
     silence.mockRestore()
   })
@@ -165,7 +214,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
       dressing: { refresh: (f: string, r: THREE.Object3D) => void; busy: (f?: string) => boolean }
       paint: { refresh: (f: string, r: THREE.Object3D) => void; busy: (f?: string) => boolean }
       xuid: string | null
-      armory: { pending: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null
+      armory: { pending: (x: string) => boolean; defaultArmor: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null
     }
     internal.entries.set(file, { root, materials: [material], mixer: { update: () => {} }, rig, actions: new Map([[clip.name, idle]]), actionList: [idle], clip, counters: [], parts: new Map() })
     internal.weapons.set('weapon', rig)
@@ -173,7 +222,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
     return root
   }
 
-  function armsScene(): { arms: FirstPersonArms3d; internal: { dressing: { busy: (f?: string) => boolean }; paint: { busy: (f?: string) => boolean }; xuid: string | null; armory: { pending: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null } } {
+  function armsScene(): { arms: FirstPersonArms3d; internal: { dressing: { busy: (f?: string) => boolean }; paint: { busy: (f?: string) => boolean }; xuid: string | null; armory: { pending: (x: string) => boolean; defaultArmor: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null } } {
     const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const arms = new FirstPersonArms3d(new THREE.Scene(), '/first-person')
     const internal = arms as unknown as ReturnType<typeof armsScene>['internal']
@@ -204,7 +253,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
     setupLoadedRig('a.glb', arms)
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     internal.xuid = '1'
-    internal.armory = { pending: () => true, regions: () => null, dress: () => null }
+    internal.armory = { pending: () => true, defaultArmor: () => false, regions: () => null, dress: () => null }
     expect(arms.show(camera, 'weapon', events, null)).toBe(true)
   })
 })
@@ -241,6 +290,30 @@ describe('gate: first-person rig loading', () => {
     // ...until the gate-idle trigger arms it.
     arms.armPreload()
     expect(fetchMesh).toHaveBeenCalledTimes(1)
+    arms.dispose()
+    silence.mockRestore()
+  })
+
+  it('loads every player\'s weapon model rig of a carried weapon, gated, not only the followed player\'s', () => {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const gate = new LoadGate()
+    const { arms } = armsWithWeapon(gate)
+    const models: Record<string, string> = { '1': 'aaaa0001', '2': 'bbbb0002' }
+    const armory = {
+      pending: () => true, defaultArmor: () => false, regions: () => null, dress: () => null,
+      weaponModels: () => Object.entries(models).map(([xuid, weaponModel]) => ({ xuid, modelKey: 'weapon', weaponModel })),
+      weaponModelOf: (xuid: string, key: string) => (key === 'weapon' ? models[xuid] ?? null : null),
+    } as unknown as Parameters<FirstPersonArms3d['prepareArmory']>[0]
+    fetchMesh.mockClear()
+    const base = gate.pending
+    arms.preloadGated(['weapon'])
+    arms.prepareArmory(armory)
+    // Nobody is followed yet: the default rig and both players' weapon model rigs load, each held by the gate.
+    const paths = (fetchMesh.mock.calls as unknown as [string][]).map(([p]) => decodeURIComponent(p))
+    expect(paths.some((p) => p.endsWith('/a.glb'))).toBe(true)
+    expect(paths.some((p) => p.endsWith('weapon@model-aaaa0001.glb'))).toBe(true)
+    expect(paths.some((p) => p.endsWith('weapon@model-bbbb0002.glb'))).toBe(true)
+    expect(gate.pending - base).toBe(3)
     arms.dispose()
     silence.mockRestore()
   })
@@ -455,6 +528,46 @@ describe('first-person charms', () => {
     internal.showCharm({ root, rig: { file: 'a.glb' } }, WEAPON)
     expect(prepared.parent).toBe(bone)
     expect(prepared.visible).toBe(false)
+    arms.dispose()
+    silence.mockRestore()
+  })
+
+  it("prepares the charm on every player's weapon model rig too, so any player's follow shows a prepared copy", () => {
+    const { arms, internal, bone, source, silence } = charmRig()
+    const models: Record<string, string> = { p1: 'aaaa0001', p2: 'bbbb0002' }
+    const more = internal as unknown as {
+      armory: unknown
+      rigOf: (xuid: string, key: string) => { file: string } | undefined
+    }
+    more.armory = { weaponModelOf: (xuid: string, key: string) => (key === WEAPON ? models[xuid] ?? null : null) }
+    // Each player's model rig, loaded (the same bones as the default rig): a root with its own charm bone.
+    const modelBones = new Map<string, THREE.Object3D>()
+    for (const xuid of Object.keys(models)) {
+      const file = more.rigOf(xuid, WEAPON)!.file
+      expect(file).toBe(`${WEAPON}@model-${models[xuid]}.glb`)
+      const r = new THREE.Group()
+      const b = new THREE.Object3D()
+      b.name = 'b_r_hand'
+      r.add(b)
+      internal.entries.set(file, { root: r, rig: { file }, parts: new Map() } as { root: THREE.Object3D })
+      modelBones.set(xuid, b)
+    }
+    arms.prepareCharms([source])
+    // Every loaded rig carries one hidden copy: the default rig and each player's model rig.
+    expect(arms.preparedCharmCopies()).toHaveLength(3)
+    for (const b of [bone, ...modelBones.values()]) {
+      expect(b.children).toHaveLength(1)
+      expect(b.children[0].visible).toBe(false)
+    }
+    // Following p2 shows his model rig's prepared copy, and makes none.
+    arms.useCharms(() => ({ key: 'c1', model: source, frame: { p: [0, 0, 0], q: [0, 0, 0, 1] } }))
+    internal.xuid = 'p2'
+    const file = more.rigOf('p2', WEAPON)!.file
+    const entry = internal.entries.get(file)!
+    const prepared = modelBones.get('p2')!.children[0]
+    internal.showCharm({ root: entry.root, rig: { file } }, WEAPON)
+    expect(modelBones.get('p2')!.children).toEqual([prepared])
+    expect(prepared.visible).toBe(true)
     arms.dispose()
     silence.mockRestore()
   })

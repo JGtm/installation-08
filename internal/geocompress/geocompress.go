@@ -82,7 +82,8 @@ var ErrNotGLB = errors.New("geocompress: not a readable GLB")
 type Options struct {
 	// Extras are merged into asset.extras (the build-format stamp of the map and variant builds).
 	Extras map[string]any
-	// Workers is the number of views encoded at once; 0 is min(4, half the logical CPUs).
+	// Workers is the number of views encoded at once; 0 is the processor limit the build runs under
+	// (GOMAXPROCS, internal/jobpriority: half the machine, all of it while a player waits).
 	Workers int
 }
 
@@ -692,11 +693,11 @@ func planView(vi int, vw view, vm map[string]any, users []int, accs []map[string
 	return jb, true
 }
 
-// encodeAll encodes the jobs on a few goroutines, the biggest first, and returns their results
+// encodeAll encodes the jobs on `workers` goroutines, the biggest first, and returns their results
 // in job order. A job that fails its check fails the pass.
 func encodeAll(ctx context.Context, r io.ReaderAt, jobs []job, workers int) ([]result, error) {
 	if workers <= 0 {
-		workers = max(1, min(4, runtime.NumCPU()/2))
+		workers = runtime.GOMAXPROCS(0)
 	}
 	order := make([]int, len(jobs))
 	for i := range order {

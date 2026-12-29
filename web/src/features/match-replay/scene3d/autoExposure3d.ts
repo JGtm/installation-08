@@ -44,11 +44,13 @@ import * as THREE from 'three'
 
 import { meterSkyLayer } from './atmosphere3d'
 import { clampTarget, FluctuationWindow, meterTargetStops, stepExposure, TargetEase, type ExposureLaw } from './autoExposure3d_logic'
+import { noteGpuRead } from './gpuReads3d'
+import { MeterAnswer, meterLandBuffer, unpackMeter } from './meterAnswer3d'
 import { isSkyDome, setSkyDomeMeter } from './skyDome3d'
 
-/** The metered image: 16:9, 192 x 108 (about 17 x 15 pixels per region). */
-const METER_W = 192
-const METER_H = 108
+/** The metered image: 16:9, 192 x 108 (about 17 x 15 pixels per region). Exported for the region grid's readers (`meterRegionMeans`, `__it3dMeterCompare`). */
+export const METER_W = 192
+export const METER_H = 108
 /**
  * One metering at most every this many ms of wall time (was every 6th drawn frame, 100 ms at 60 Hz):
  * on the wall clock so a faster display does not meter more often, and a paused, orbited view still
@@ -244,6 +246,10 @@ export class AutoExposure3d {
   /** The readback's pixel buffer and the fence of the read in flight (`startRead`, `poll`). */
   private pbo: WebGLBuffer | null = null
   private sync: WebGLSync | null = null
+  /** The screen's meter read on another thread (`meterAnswer3d`); the export and a browser without it read the buffer. */
+  private readonly answer = new MeterAnswer(this.target3d.texture, METER_W, METER_H)
+  /** The number of the draw the other thread is reading, 0 for none. */
+  private handed = 0
   private gl: WebGL2RenderingContext | null = null
   /** Wall time (ms) of the last metering draw; -Infinity before the first, so the first frame meters. */
   private lastMeterMs = Number.NEGATIVE_INFINITY
@@ -328,6 +334,7 @@ export class AutoExposure3d {
    */
   meter(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, tickFrame = false, nowMs = performance.now(), sky: THREE.Object3D | null = null): void {
     this.justMetered = false
+    if (this.handed !== 0) return
     if (this.sync) {
       this.poll()
       return
@@ -335,7 +342,8 @@ export class AutoExposure3d {
     if (!meterDue(nowMs - this.lastMeterMs, tickFrame)) return
     this.lastMeterMs = nowMs
     this.justMetered = true
-    this.drawMeter(renderer, scene, camera, lightingOnly, sky)
+    const away = !meterLandBuffer() && this.answer.usable(renderer)
+    this.drawMeter(renderer, scene, camera, lightingOnly, sky, away ? 'away' : 'buffer')
   }
 
   /**
@@ -348,6 +356,7 @@ export class AutoExposure3d {
   meterFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null = null): void {
     this.justMetered = false
     this.landRead()
+    this.handed = 0 // the screen's own reading, of an older frame: not the file's
     this.justMetered = true
     this.drawMeter(renderer, scene, camera, lightingOnly, sky)
   }
@@ -361,6 +370,74 @@ export class AutoExposure3d {
    */
   landRead(): void {
     if (this.sync) this.land(this.sync)
+  }
+
+  /**
+   * debugMeter — the `window.__it3dMeterCompare` keep gate's read (docs/FRAME-RATE.md section 0,
+   * Round 4): draws this frame's lighting-only image and reads it back with a blocking read
+   * (`getBufferSubData` before the copy passes stalls until it is done, as `landRead` waits),
+   * metering it with the same `meterTargetStops` the screen's meter uses. The meter's own state is
+   * never touched: no target pushed, `lastMeterMs` unmoved, the draw numbering and any read in flight
+   * (its pixel buffer and fence) left alone — the read goes through a pixel buffer made and freed
+   * here. Returns the stops (null when nothing meters, as `meterTargetStops`) and the metered light
+   * per pixel in this view's unit, row 0 at the top, as `measure` fills `lum`.
+   */
+  debugMeter(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null = null): { stops: number | null; lum: Float32Array } {
+    const gl = renderer.getContext() as WebGL2RenderingContext
+    const previousTarget = renderer.getRenderTarget()
+    const clearAlpha = renderer.getClearAlpha()
+    const background = scene.background
+    const skyShown = sky?.visible ?? false
+    const dome = sky !== null && isSkyDome(sky)
+    const pixels = new Float32Array(METER_W * METER_H * 4)
+    const lum = new Float32Array(METER_W * METER_H)
+    let pbo: WebGLBuffer | null = null
+    lightingOnly(true)
+    try {
+      scene.background = null
+      if (dome) setSkyDomeMeter(sky, true)
+      else if (sky) sky.visible = false
+      renderer.setClearAlpha(0)
+      renderer.setRenderTarget(this.target3d)
+      renderer.clear()
+      renderer.render(scene, camera)
+      meterSkyLayer(renderer, camera)
+      pbo = gl.createBuffer()
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo)
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, pixels.byteLength, gl.STREAM_READ)
+      gl.readPixels(0, 0, METER_W, METER_H, gl.RGBA, gl.FLOAT, 0)
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels) // the blocking read: stalls until the copy is done
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    } finally {
+      lightingOnly(false)
+      if (dome) setSkyDomeMeter(sky, false)
+      if (sky) sky.visible = skyShown
+      scene.background = background
+      renderer.setClearAlpha(clearAlpha)
+      renderer.setRenderTarget(previousTarget)
+      if (pbo) gl.deleteBuffer(pbo)
+    }
+    for (let y = 0; y < METER_H; y++) {
+      // Rows come bottom first; the meter wants row 0 at the top (as `measure`).
+      const src = (METER_H - 1 - y) * METER_W
+      for (let x = 0; x < METER_W; x++) {
+        const i = (src + x) * 4
+        lum[y * METER_W + x] = meteredLight(pixels[i], pixels[i + 3])
+      }
+    }
+    let stops: number | null
+    if (this.fixedTarget !== null) stops = this.fixedTarget / Math.LN2 // the level runs no meter (`measure`)
+    else {
+      // The same S the screen's meter would use (`measure`): the exposure the view is drawn at, NaN
+      // on a snap's first fresh meter (the fixed point iterates from 0).
+      const S = this.snapOnFresh ? Number.NaN : this.current / Math.LN2
+      const k = Math.exp(UNIT_OFFSET)
+      const gameLum = new Float32Array(lum.length)
+      for (let i = 0; i < lum.length; i++) gameLum[i] = lum[i] * k
+      const m = meterTargetStops(gameLum, METER_W, METER_H, S, this.sensitivity, this.screenBrightness)
+      stops = m && Number.isFinite(m.stops) ? m.stops : null
+    }
+    return { stops, lum }
   }
 
   /**
@@ -428,8 +505,19 @@ export class AutoExposure3d {
     this.lastMatchMs = Number.NaN
   }
 
+  /**
+   * warmDraw draws the scene into the meter's target as the meter does (lighting only, its sky), with
+   * no readback and no change to the meter's state: the warm-up's draw (`warmup3d`'s `meterWarm`), so
+   * every program meets this target's format at load, not when its object first enters the meter's
+   * view (a Spartan's first meter draw froze Live Fire for 1.0 s at 0:34, 2026-12-20).
+   */
+  warmDraw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null = null): void {
+    this.drawMeter(renderer, scene, camera, lightingOnly, sky, 'none')
+    if (this.answer.usable(renderer)) this.answer.show(renderer)
+  }
+
   /** drawMeter draws the lighting-only image of this frame and starts its readback (`meter`'s draw). */
-  private drawMeter(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null): void {
+  private drawMeter(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null, read: 'buffer' | 'away' | 'none' = 'buffer'): void {
     const previousTarget = renderer.getRenderTarget()
     const clearAlpha = renderer.getClearAlpha()
     const background = scene.background
@@ -441,14 +529,15 @@ export class AutoExposure3d {
       if (dome) setSkyDomeMeter(sky, true)
       else if (sky) sky.visible = false
       renderer.setClearAlpha(0)
-      this.inFlightDraw = ++this.meterDraws
+      if (read !== 'none') this.inFlightDraw = ++this.meterDraws
       renderer.setRenderTarget(this.target3d)
       renderer.clear()
       renderer.render(scene, camera)
       // The atmosphere's sky layer writes its meter on the sky's pixels (01d297dc target 1,
       // auto_exposure_scalar x lumH: Forge canvases' dwsg store 4); nothing where it does not draw.
       meterSkyLayer(renderer, camera)
-      this.startRead(renderer.getContext() as WebGL2RenderingContext)
+      if (read === 'buffer') this.startRead(renderer.getContext() as WebGL2RenderingContext)
+      else if (read === 'away') this.handOver(renderer)
     } finally {
       lightingOnly(false)
       if (dome) setSkyDomeMeter(sky, false)
@@ -465,7 +554,22 @@ export class AutoExposure3d {
    * stand aside on that frame: a metering is ~5.7 ms, and the two landing on one frame made it slow.
    */
   due(tickFrame = false, nowMs = performance.now()): boolean {
-    return this.sync === null && meterDue(nowMs - this.lastMeterMs, tickFrame)
+    return this.sync === null && this.handed === 0 && meterDue(nowMs - this.lastMeterMs, tickFrame)
+  }
+
+  /** handOver gives the image just drawn to the other thread; its values are metered when they come back. */
+  private handOver(renderer: THREE.WebGLRenderer): void {
+    const draw = this.inFlightDraw
+    this.handed = draw
+    this.answer.read(renderer, (bytes) => {
+      if (this.handed !== draw) return
+      this.handed = 0
+      if (!bytes || bytes.length !== METER_W * METER_H * 8) return // it broke: the next metering reads the buffer
+      unpackMeter(bytes, METER_W, METER_H, this.lum)
+      for (let i = 0; i < this.lum.length; i++) if (this.lum[i] === Number.POSITIVE_INFINITY) this.lum[i] = meteredLight(this.lum[i], 1)
+      this.landedDraw = draw
+      this.measure()
+    })
   }
   /**
    * startRead copies the bound meter target into the pixel buffer on the GPU and fences it. Three's
@@ -507,13 +611,17 @@ export class AutoExposure3d {
     gl.deleteSync(sync)
     this.sync = null
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo)
+    const t0 = performance.now()
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.pixels)
+    noteGpuRead('exposure meter', 'getBufferSubData', t0, performance.now())
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     this.landedDraw = this.inFlightDraw
+    this.readPixelsLight()
     this.measure()
   }
 
-  private measure(): void {
+  /** readPixelsLight: the buffer's image as metered light, row 0 at the top. */
+  private readPixelsLight(): void {
     const px = this.pixels
     for (let y = 0; y < METER_H; y++) {
       // Rows come bottom first; the meter wants row 0 at the top.
@@ -523,6 +631,10 @@ export class AutoExposure3d {
         this.lum[y * METER_W + x] = meteredLight(px[i], px[i + 3])
       }
     }
+  }
+
+  /** measure: the target from the light last read (`lum`). */
+  private measure(): void {
     // The game meters its exposed image at the exposure it was drawn with (S):
     //`meterTargetStops` scales by 2^S and adds S back. A meter a snap will
     // take (first meter, after a seek) iterates to its own fixed point instead: the game would
@@ -602,6 +714,8 @@ export class AutoExposure3d {
 
   dispose(): void {
     this.target3d.dispose()
+    this.handed = 0
+    this.answer.dispose()
     if (this.gl) {
       if (this.sync) this.gl.deleteSync(this.sync)
       if (this.pbo) this.gl.deleteBuffer(this.pbo)

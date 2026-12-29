@@ -33,8 +33,12 @@ const ManifestName = "announcer.json"
 // whichever installed language actually has an announcer package), so a version 5 manifest from
 // before that change goes stale and is rebuilt under the new discovery, recording the language it
 // now reads from GameLanguage. Version 7: each line's output bus id (ManifestLine.Bus), where the
-// viewer starts the Audio settings' bus walk (the Dialog slider, internal/audiomix).
-const ManifestVersion = 7
+// viewer starts the Audio settings' bus walk (the Dialog slider, internal/audiomix). Version 8 keeps
+// the version 7 format and changes the name set: the enemy flag capture is the main bank's own line
+// ("enemycapturedyourflag"), and the stacker's flag lines are gone. Version 9 widens the name set
+// again: the calls the mode scripts make (ScriptNames: the lead, halfway and nearing victory, the
+// ball, the hill, the rounds, Oddball's name).
+const ManifestVersion = 9
 
 // TakeExt is the file extension of an extracted take.
 const TakeExt = ".ogg"
@@ -93,7 +97,7 @@ type ExtractResult struct {
 }
 
 // ManifestStatus reads the manifest in dir: built when it is there and readable, stale when its
-// version is older than ManifestVersion (its takes are in a format this build no longer writes).
+// version is not ManifestVersion, older or newer.
 func ManifestStatus(dir string) (built, stale bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
@@ -105,7 +109,7 @@ func ManifestStatus(dir string) (built, stale bool) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return false, false
 	}
-	return true, m.Version < ManifestVersion
+	return true, m.Version != ManifestVersion
 }
 
 // mediaSource returns the bytes of a media id: streamed from a language package, or embedded in

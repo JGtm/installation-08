@@ -15,7 +15,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
-
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 	"github.com/llampwall/infinite-theater-3d/internal/wwvorbis"
@@ -38,7 +38,13 @@ type Options struct {
 	OutDir   string
 	// Maps restricts the build to these module keys; empty builds every multiplayer map.
 	Maps []string
+	// Progress, when set, is told how many of the build's items (every map and the Forge catalog)
+	// are done. It is called from several goroutines.
+	Progress func(done, total int)
 }
+
+// mapWorkers caps how many maps are read at once: each holds an index over every global module.
+const mapWorkers = 4
 
 // Result summarizes a build.
 type Result struct {
@@ -64,44 +70,60 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 			return nil, err
 		}
 	}
+	st := newStore(opts.GameRoot, opts.OutDir)
 	res := &Result{Manifest: &Manifest{Version: ManifestVersion, Maps: map[string]Bed{}}, Skipped: map[string][]string{}}
-	b := &builder{root: opts.GameRoot, out: opts.OutDir, res: res,
-		streams: &streams{dir: filepath.Join(announcer.SoundRoot(opts.GameRoot), "SFX")}, written: map[uint32]Take{}, reverbs: map[uint32]Reverb{}}
-	// The Forge ambient catalog, which a Forge map variant's override picks from (forge.go). One
-	// that cannot be read leaves every Forge map on its canvas bed, as before.
-	cat, catErr := b.readForgeCatalog()
-	var catWF writeFailure
-	switch {
-	case errors.As(catErr, &catWF):
-		return nil, catWF.err
-	case catErr != nil:
-		slog.WarnContext(ctx, "ambience: forge ambient catalog skipped", "err", catErr)
-	default:
-		res.Manifest.Forge = cat
-	}
-	for _, key := range keys {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	// The maps are read side by side, each on a builder of its own over the shared store. The last
+	// item is the Forge ambient catalog, which a Forge map variant's override picks from (forge.go);
+	// it is the longest, so it starts first.
+	beds := make([]Bed, len(keys))
+	reasons := make([]string, len(keys))
+	order := append([]int{len(keys)}, parallel.Sequence(len(keys))...)
+	progress := func(done int) {
+		if opts.Progress != nil {
+			opts.Progress(done, len(order))
 		}
-		bed, reason, err := b.mapBed(key)
+	}
+	err := parallel.Run(ctx, order, min(parallel.WorkersFor(ctx), mapWorkers), progress, func(ctx context.Context, i int) error {
+		b := &builder{store: st}
 		var wf writeFailure
+		if i == len(keys) {
+			// One that cannot be read leaves every Forge map on its canvas bed.
+			cat, err := b.readForgeCatalog()
+			switch {
+			case errors.As(err, &wf):
+				return wf.err
+			case err != nil:
+				slog.WarnContext(ctx, "ambience: forge ambient catalog skipped", "err", err)
+			default:
+				res.Manifest.Forge = cat
+			}
+			return nil
+		}
+		bed, reason, err := b.mapBed(keys[i])
 		switch {
 		case errors.As(err, &wf):
-			return nil, wf.err
+			return wf.err
 		case err != nil:
-			slog.WarnContext(ctx, "ambience: map skipped", "map", key, "err", err)
+			slog.WarnContext(ctx, "ambience: map skipped", "map", keys[i], "err", err)
 			reason = SkippedReadError
 		}
-		if reason != "" {
+		beds[i], reasons[i] = bed, reason
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i, key := range keys {
+		if reason := reasons[i]; reason != "" {
 			res.Skipped[reason] = append(res.Skipped[reason], key)
 			continue
 		}
-		res.Manifest.Maps[key] = bed
+		res.Manifest.Maps[key] = beds[i]
 	}
+	res.Files, res.Bytes = st.files, st.bytes
 	if err := writeManifest(opts.OutDir, res.Manifest); err != nil {
 		return nil, err
 	}
-	var err error
 	if res.Removed, err = removeStaleTakes(opts.OutDir, res.Manifest); err != nil {
 		return nil, err
 	}
@@ -130,19 +152,29 @@ type writeFailure struct{ err error }
 
 func (w writeFailure) Error() string { return w.err.Error() }
 
-// builder holds what a build keeps across maps: the SFX packages and the media written.
+// builder reads one map, or the Forge catalog, into the build's store.
 type builder struct {
-	root    string
-	out     string
-	streams *streams
-	written map[uint32]Take   // by media id
-	reverbs map[uint32]Reverb // by sound environment tag id
-	// akd holds each written media's `akd ` gains (wwise.AKDs.NormalizeDB folds them into the
-	// take's gainDb under its chain's flag).
-	akd wwise.AKDs
-	// buses finds the buses of the map being read (soundtags.Media.BusObject over its module index).
+	*store
+	// buses finds the buses of the index being read (soundtags.Media.BusObject over it).
 	buses wwise.BusLookup
-	res   *Result
+	// bank is the bank read last, and tags and tag where it came from: a loop's takes and its
+	// falloff name the same one.
+	bank *wwise.Bank
+	tags tagSource
+	tag  uint32
+}
+
+// parseBank reads a bank tag's Wwise bank, its buses found by b.buses.
+func (b *builder) parseBank(tags tagSource, tag uint32) (*wwise.Bank, error) {
+	if b.bank == nil || b.tags != tags || b.tag != tag {
+		bank, err := parseBank(tags, tag)
+		if err != nil {
+			return nil, err
+		}
+		b.bank, b.tags, b.tag = bank, tags, tag
+	}
+	b.bank.SetBusLookup(b.buses)
+	return b.bank, nil
 }
 
 // mapBed reads one map's bed. It returns a skip reason when the map has none, an error when a
@@ -169,7 +201,7 @@ func (b *builder) mapBed(key string) (Bed, string, error) {
 			slog.Warn("ambience: closing module index", "map", key, "err", err)
 		}
 	}()
-	media := soundtags.NewMedia(ix, b.root)
+	media := soundtags.NewMedia(ix, b.root).ShareScans(b.scans)
 	b.buses = media.BusObject
 	level, ok, err := levelTag(ix, mod, anyMod)
 	if err != nil || !ok {
@@ -334,24 +366,21 @@ func (b *builder) mapBed(key string) (Bed, string, error) {
 
 // reverb synthesizes and writes one sound environment's impulse response, once per build.
 func (b *builder) reverb(tags tagSource, env uint32) (Reverb, error) {
-	if r, ok := b.reverbs[env]; ok {
-		return r, nil
-	}
-	er, err := readEnvReverb(tags, env, b.buses)
-	if err != nil {
-		return Reverb{}, err
-	}
-	ir := synthIR(er, uint64(env))
-	name := reverbName(env)
-	wav := wavFloat32(ir)
-	if err := os.WriteFile(filepath.Join(b.out, name), wav, 0o644); err != nil {
-		return Reverb{}, writeFailure{err}
-	}
-	b.res.Files++
-	b.res.Bytes += int64(len(wav))
-	r := Reverb{File: name, DurationMs: len(ir[0]) * 1000 / irRate, WetDB: er.WetDB, ReturnDB: er.ReturnDB}
-	b.reverbs[env] = r
-	return r, nil
+	r, _, err := b.reverbs.Get(env, func() (Reverb, bool, error) {
+		er, err := readEnvReverb(tags, env, b.buses)
+		if err != nil {
+			return Reverb{}, false, err
+		}
+		ir := synthIR(er, uint64(env))
+		name := reverbName(env)
+		wav := wavFloat32(ir)
+		if err := os.WriteFile(filepath.Join(b.out, name), wav, 0o644); err != nil {
+			return Reverb{}, false, writeFailure{err}
+		}
+		b.wrote(len(wav))
+		return Reverb{File: name, DurationMs: len(ir[0]) * 1000 / irRate, WetDB: er.WetDB, ReturnDB: er.ReturnDB}, true, nil
+	})
+	return r, err
 }
 
 // levelTag returns the parsed level tag of the map: the one the map's own modules hold.
@@ -391,12 +420,11 @@ func (b *builder) loopTakes(tags tagSource, loop uint32) ([]Take, string, error)
 	if !ok {
 		return nil, SkippedNoEvent, nil
 	}
-	bank, err := parseBank(tags, bankTag)
+	bank, err := b.parseBank(tags, bankTag)
 	if err != nil {
 		return nil, "", err
 	}
 	var takes []Take
-	bank.SetBusLookup(b.buses)
 	mix := bank.EventMediaMix(event)
 	for _, id := range bank.EventMedia(event) {
 		tk, ok, err := b.extract(bank, id)
@@ -404,7 +432,7 @@ func (b *builder) loopTakes(tags tagSource, loop uint32) ([]Take, string, error)
 			return nil, "", err
 		}
 		if ok {
-			tk.NormalizeDB = b.akd.NormalizeDB(mix[id], id)
+			tk.NormalizeDB = b.normalizeDB(mix[id], id)
 			tk.GainDB = mix[id].LevelDB(tk.NormalizeDB)
 			tk.BusDB = nil
 			if p := mix[id].Path; p.Reached() {
@@ -427,31 +455,27 @@ func (b *builder) loopTakes(tags tagSource, loop uint32) ([]Take, string, error)
 
 // extract writes one media as an Ogg take, once per build; false when it is not Wwise Vorbis.
 func (b *builder) extract(bank *wwise.Bank, id uint32) (Take, bool, error) {
-	if t, ok := b.written[id]; ok {
-		return t, true, nil
-	}
-	raw, err := b.streams.mediaBytes(bank, id)
-	if err != nil {
-		return Take{}, false, err
-	}
-	f, err := wwise.ParseMediaFormat(raw)
-	if err != nil || f.Codec != wwise.CodecVorbis {
-		return Take{}, false, nil
-	}
-	s, err := wwvorbis.Repack(raw)
-	if err != nil {
-		return Take{}, false, fmt.Errorf("media %d: %w", id, err)
-	}
-	name := takeName(id)
-	if err := os.WriteFile(filepath.Join(b.out, name), s.Ogg, 0o644); err != nil {
-		return Take{}, false, writeFailure{err}
-	}
-	b.res.Files++
-	b.res.Bytes += int64(len(s.Ogg))
-	t := Take{File: name, Media: id, DurationMs: s.DurationMs(), Channels: f.Channels}
-	b.written[id] = t
-	b.akd.Note(id, raw)
-	return t, true, nil
+	return b.written.Get(id, func() (Take, bool, error) {
+		raw, err := b.streams.mediaBytes(bank, id)
+		if err != nil {
+			return Take{}, false, err
+		}
+		f, err := wwise.ParseMediaFormat(raw)
+		if err != nil || f.Codec != wwise.CodecVorbis {
+			return Take{}, false, nil
+		}
+		s, err := wwvorbis.Repack(raw)
+		if err != nil {
+			return Take{}, false, fmt.Errorf("media %d: %w", id, err)
+		}
+		name := takeName(id)
+		if err := os.WriteFile(filepath.Join(b.out, name), s.Ogg, 0o644); err != nil {
+			return Take{}, false, writeFailure{err}
+		}
+		b.wrote(len(s.Ogg))
+		b.noteAKD(id, raw)
+		return Take{File: name, Media: id, DurationMs: s.DurationMs(), Channels: f.Channels}, true, nil
+	})
 }
 
 // rankFields is a zone's priority and type flags as the manifest publishes them: absent when the

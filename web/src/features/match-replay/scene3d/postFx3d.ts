@@ -56,7 +56,7 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 
 import { CLIP_LEVEL, type ClipCells } from '../export/clipMetric'
 
-import { AFTER_AO_LAYER, afterAoList, moveAfterAoObjects, withLightsDark } from './afterAoLayer3d'
+import { AFTER_AO_LAYER, afterAoAlone, afterAoList, moveAfterAoObjects, withLightsDark } from './afterAoLayer3d'
 import { BLOOM_STRENGTH, GlowBloomPass } from './bloom3d'
 import { GameBloomPass, type GameBloomSettings } from './gameBloom3d'
 import type { LightShaftSettings } from './godRays3d'
@@ -68,7 +68,11 @@ import { installEmissionMarks } from './emissionMark3d'
 import { clipLuminance } from './highlightCeiling3d'
 import { HighlightMeter3d, makeMeterProbe } from './highlightMeter3d'
 import { PLAYER_QUERY_LAYER } from './playerQuery3d'
+import { withDepthOnce } from './depthOnce3d'
 import { DEPTH_PREPASS_LAYER } from './depthPrepass3d'
+import { withMainScenePass } from './mapCull3d'
+import { withoutHidden } from './mapPieces3d'
+import { drawNext, forgetShown } from './shownChildren3d'
 import { GTAO_FINAL_INTENSITY, type IndirectAo } from './indirectAo3d'
 import { Outline3d } from './outline3d'
 import { VolumetricPass, type FogLampTile } from './volumetric3d'
@@ -437,7 +441,8 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
   composer.addPass(gtao)
   // The game's Bruneton haze on the lit surfaces (`atmosphere3d`), from the scene's depth, before
   // the particles; it passes through on maps without it.
-  composer.addPass(new AtmospherePass(camera, () => scenePass.depth))
+  const atmosphere = new AtmospherePass(camera, () => scenePass.depth)
+  composer.addPass(atmosphere)
   // The game's TAA (`taa3d`), on the HDR image before the particles, which draw after the resolve
   // on the unjittered camera. Dev toggle `window.__it3dTaa` (off: SMAA, as before).
   // The game's TAA sees its frame already exposed: ours is exposed after it, by the same factor the
@@ -496,7 +501,8 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
     moveAfterAoObjects(scene)
     meteredFrame = false
     // RenderPass draws into its READ buffer (or the screen, every later pass off).
-    armed = ceilingOn && !scenePass.renderToScreen ? readBuffer : null
+    // The game's own grade never reads the ceiling: then nothing is metered (a table and two passes a picture).
+    armed = ceilingOn && !gameGrade.enabled && !scenePass.renderToScreen ? readBuffer : null
     // Last frame's occlusion on the indirect light: this draw alone reads it (every other render
     // of the scene, the probe captures, the top-down image, the exposure meter, does not).
     const ao = gtao.indirect
@@ -509,7 +515,9 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
     camera.layers.enable(PLAYER_QUERY_LAYER)
     camera.layers.enable(DEPTH_PREPASS_LAYER)
     try {
-      sceneRender(r, writeBuffer, readBuffer, deltaTime, maskActive)
+      // The main scene pass, marked for the instanced batches' own draw list (`mapCull3d`): this
+      // render alone, never another render with the same camera (outline mask, exposure meter).
+      withMainScenePass(() => withoutHidden(() => withDepthOnce(() => sceneRender(r, writeBuffer, readBuffer, deltaTime, maskActive))))
     } finally {
       camera.layers.mask = queryMask
       armed = null
@@ -749,6 +757,7 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       if (on) bindHdrOutputLut()
       if (on !== gameGrade.enabled) {
         gameGrade.enabled = on
+        if (!on) meter.reset() // not metered while the grade was on: the next picture takes its own ceiling
         if (on) {
           composer.insertPass(gameGrade, composer.passes.indexOf(output))
           composer.insertPass(gameExposure, composer.passes.indexOf(fx.bloom ?? fx.dof ?? gameGrade))
@@ -785,10 +794,10 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       ;(grade.uniforms.uFilter.value as THREE.Vector3).set(r, g, b)
     },
     readCeilingStops() {
-      return ceilingOn ? meter.readStops(renderer) : null
+      return ceilingOn && !gameGrade.enabled ? meter.readStops(renderer) : null
     },
     readClipCells() {
-      if (!ceilingOn) return null
+      if (!ceilingOn || gameGrade.enabled) return null
       const cells = meter.readCells(renderer)
       if (!cells) return null
       // The output pass multiplies the HDR color by the ceiling's gain before tone mapping: a
@@ -887,8 +896,12 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       gameExposure.dispose()
       gameGrade.dispose()
       grade.dispose()
-      composer.dispose()
-    },
+      // `composer.dispose` frees its own two buffers and none of its passes'. The buffers alone, for
+      // these: their materials' programs stay linked for the next match.
+      scenePass.dispose()
+      atmosphere.releaseTarget()
+      for (const t of [smaa.edgesRT, smaa.weightsRT, smaa.areaTexture, smaa.searchTexture]) t.dispose()
+      composer.dispose()    },
   }
   fx.setBloom(bloom)
   return fx
@@ -1035,6 +1048,20 @@ function graftNoiseOffset(material: THREE.ShaderMaterial, offset: THREE.IUniform
   material.needsUpdate = true
 }
 
+/**
+ * graftEvery makes the denoise shader draw one pixel in `every` x `every`: its texel (x, y) is the
+ * screen's pixel (every x, every y), read and denoised as the full-size pass would. The map's
+ * occlusion store keeps those pixels alone (`indirectAo3d`), so at 2 three of every four denoised
+ * pixels were thrown away. Throws if three's shader no longer has one main.
+ */
+export function graftEvery(material: THREE.ShaderMaterial, every: THREE.IUniform<number>): void {
+  const [head, body, more] = material.fragmentShader.split('void main() {')
+  if (body === undefined || more !== undefined) throw new Error('three denoise shader changed: it cannot be drawn at the store size')
+  material.fragmentShader = `uniform float uEvery;\n${head}void main() {\n  vec2 at = (floor(gl_FragCoord.xy) * uEvery + 0.5) / resolution;${body.replace(/\bvUv\b/g, 'at')}`
+  material.uniforms.uEvery = every
+  material.needsUpdate = true
+}
+
 /** The lines of three's GTAO shader `graftRigExclusion` edits (the sample test appears twice). */
 const GTAO_VIEW_POS = 'vec3 viewPos = getViewPosition(vUv, depth);'
 const GTAO_SAMPLE_TEST = 'if (abs(viewDelta.z) < thickness) {'
@@ -1097,6 +1124,9 @@ class GtaoScenePass extends GTAOPass {
   private readonly rigReachUniform = { value: 0 }
   private readonly gtaoOffset = { value: new THREE.Vector2() }
   private readonly pdOffset = { value: new THREE.Vector2() }
+  private readonly pdEvery = { value: 1 }
+  /** The denoised occlusion at the map store's size (`IndirectAo.keep`). */
+  private readonly kept = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     super(scene, camera, 1, 1)
@@ -1108,6 +1138,7 @@ class GtaoScenePass extends GTAOPass {
     // from their first compile; the offset is a uniform, no recompile).
     graftNoiseOffset(this.gtaoMaterial, this.gtaoOffset)
     graftNoiseOffset(this.pdMaterial, this.pdOffset)
+    graftEvery(this.pdMaterial, this.pdEvery)
     graftRigExclusion(this.gtaoMaterial, this.rigReachUniform)
   }
 
@@ -1120,6 +1151,10 @@ class GtaoScenePass extends GTAOPass {
   ): void {
     const depth = readBuffer.depthTexture
     if (!depth) return // no depth to compare against: no occlusion this frame
+    // The size the map's store keeps; with a store that fits nothing, there is no occlusion to compute.
+    const image = depth.image as { width: number; height: number }
+    const keep = this.indirect?.keep(renderer, image.width, image.height)
+    if (this.indirect && !keep) return
     this.setGBuffer(depth, undefined)
     const frame = this.noiseFrame()
     const [u, v] = frame === null ? [0, 0] : gtaoNoiseOffset(frame)
@@ -1138,18 +1173,27 @@ class GtaoScenePass extends GTAOPass {
     this.gtaoMaterial.uniforms.cameraWorldMatrix.value.copy(cam.matrixWorld)
     this.renderPass(renderer, this.gtaoMaterial, this.gtaoRenderTarget, 0xffffff, 1.0)
     this.pdMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse)
-    this.renderPass(renderer, this.pdMaterial, this.pdRenderTarget, 0xffffff, 1.0)
     // With the map's store: the occlusion is kept for the next frame's indirect light, and the
-    // image is left as drawn.
-    if (this.indirect) {
+    // image is left as drawn. Only the pixels the store keeps are denoised (`graftEvery`).
+    if (this.indirect && keep) {
+      this.pdEvery.value = keep.scale
+      this.kept.setSize(keep.width, keep.height)
+      this.renderPass(renderer, this.pdMaterial, this.kept, 0xffffff, 1.0)
       // Raised to the game's finalIntensity (High, the engine default; `GTAO_FINAL_INTENSITY`).
-      this.indirect.store(renderer, this.pdRenderTarget.texture, depth, cam, GTAO_FINAL_INTENSITY)
+      this.indirect.store(renderer, this.kept.texture, depth, cam, GTAO_FINAL_INTENSITY)
       return
     }
+    this.pdEvery.value = 1
+    this.renderPass(renderer, this.pdMaterial, this.pdRenderTarget, 0xffffff, 1.0)
     // The Default output, in place: the occlusion multiplied into the frame's image.
     this.blendMaterial.uniforms.intensity.value = this.blendIntensity
     this.blendMaterial.uniforms.tDiffuse.value = this.pdRenderTarget.texture
     this.renderPass(renderer, this.blendMaterial, this.renderToScreen ? null : readBuffer)
+  }
+
+  dispose(): void {
+    this.kept.dispose()
+    super.dispose()
   }
 }
 
@@ -1189,7 +1233,9 @@ try { window.__it3dAfterAo = AFTER_AO_COUNTER } catch { /* no window (tests) */ 
  * comes from this frame's walk alone (never a list cached across frames: a player hidden this
  * frame and shown the next must not be missed). The `renderToScreen` branch keeps the full
  * render (it draws layer 0 too, where the list does not reach). Switched off with
- * `window.__it3dAfterAoFlat = false` (default on).
+ * `window.__it3dAfterAoFlat = false` (default on). Where three keeps the scene's flat list of what
+ * draws (`afterAoAlone`), nothing is swapped: three is handed the pass's objects for its next render
+ * (`drawNext`).
  */
 class AfterAoPass extends Pass {
   needsSwap = false
@@ -1227,23 +1273,31 @@ class AfterAoPass extends Pass {
           const kids = scene.children
           const auto = scene.matrixWorldAutoUpdate
           const listed = flat.length
+          const alone = afterAoAlone() ? flat : null
           scene.matrixWorldAutoUpdate = false
-          scene.children = flat as THREE.Object3D[]
+          if (alone === null) {
+            scene.children = flat as THREE.Object3D[]
+            forgetShown(scene)
+          }
           try {
             this.camera.layers.set(AFTER_AO_LAYER)
             renderer.setRenderTarget(readBuffer)
             // The scene's lights are on this layer too (one light state for every pass:
             // `seenAfterAo`), at zero here: the particles and see-through surfaces get no
             // direct light, as before.
-            withLightsDark(scene, () => renderer.render(scene, this.camera))
+            withoutHidden(() => withLightsDark(scene, () => {
+              if (alone !== null) drawNext(alone)
+              renderer.render(scene, this.camera)
+            }))
           } finally {
             // A scene.add / scene.remove during the draw (a render hook) would have acted on the
             // borrowed list and is lost at restore: say so once, it would need the full render.
-            if (scene.children.length !== listed && !afterAoSwapWarned) {
+            if (alone !== null) drawNext(null)
+            else if (scene.children.length !== listed && !afterAoSwapWarned) {
               afterAoSwapWarned = true
               console.warn('postFx3d: the scene changed its children during the after-occlusion draw; that change was lost')
             }
-            scene.children = kids
+            if (alone === null) scene.children = kids
             scene.matrixWorldAutoUpdate = auto
           }
         } else {

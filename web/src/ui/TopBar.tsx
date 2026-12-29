@@ -2,8 +2,10 @@
 /**
  * TopBar — the thin bar over every broadcast page: the app mark, an optional crumb naming
  * the current section and a page's left-side setting (the library's texture quality), and on the
- * right the page's notice, the server's build indicator (BuildActivity, hidden when nothing
- * builds) then the signed-in gamertag with a small exit icon to sign out, or a "Sign in" button.
+ * right the page's notice, then the signed-in gamertag with a small exit icon to sign out, or a
+ * "Sign in" button. The server's build indicator (BuildActivity, hidden when nothing builds) sits
+ * inside the free room between the two sides, so it comes, counts up and goes without moving
+ * anything beside it.
  * Pure presentation: it receives the tag and callbacks as props and fetches no data itself (the
  * page owns `useAuthState`).
  */
@@ -12,7 +14,7 @@ import type { ReactNode } from 'react'
 import { BuildActivity } from './BuildActivity'
 
 export interface TopBarProps {
-  /** A page's own notice on the right, left of the build indicator and the account (e.g. the home screen's update notice). */
+  /** A page's own notice on the right, left of the account (e.g. the home screen's update notice). */
   topBarControl?: ReactNode
   /** A page's own setting on the left, after the mark (e.g. the library's texture quality), kept away from the account. */
   leftControl?: ReactNode
@@ -24,18 +26,19 @@ export interface TopBarProps {
   crumb?: string
   /** Signs out; when given, the gamertag shows alone with a small exit icon ("Sign out") beside it. */
   onSignOut?: () => void
+  /** `false` leaves the build indicator out: the loading screen has its own progress line. */
+  builds?: boolean
 }
 
-export function TopBar({ gamertag, onSignIn, crumb, topBarControl, leftControl, onSignOut }: TopBarProps) {
+export function TopBar({ gamertag, onSignIn, crumb, topBarControl, leftControl, onSignOut, builds = true }: TopBarProps) {
   return (
     <>
       <div className="bc-topbar">
         <div className="bc-mark"><img src="/hindsight-wordmark.svg" alt="Hindsight" draggable={false} /></div>
         {crumb ? <div className="bc-crumb">{crumb}</div> : null}
         {leftControl}
-        <div className="bc-spacer" />
+        <div className="bc-spacer">{builds ? <BuildActivity /> : null}</div>
         {topBarControl}
-        <BuildActivity />
         {gamertag && onSignOut ? (
           <>
             <div className="bc-who"><b>{gamertag}</b></div>

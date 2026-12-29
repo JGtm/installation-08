@@ -11,17 +11,12 @@
 package weapons
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"image"
-	"image/draw"
-	"image/png"
 	"log/slog"
 	"math"
-	"path/filepath"
 	"regexp"
 
 	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
@@ -162,6 +157,28 @@ type IdleSystem struct {
 	// cheap lights start); set on shot effects (withEventStarts), absent when 0. The view starts a
 	// one-shot play of the system then (simulateOnce).
 	EventStart float32 `json:"eventStart,omitempty"`
+	// EffectScale: the system's effect's instance scale, effect +0x34 = the effe root's global size
+	// scale (+0x3c) x the creation scale (1.0, INFERRED for every spawn the view plays); absent when
+	// 1. The vertex program divides the near-fade depth by it (effectSizeScaleInverse, 0x14057f1aa)
+	// and multiplies the camera offset shift by it (sizeScale = effect +0x34 x system +0x3c,
+	// 0x14057f196): infinite-library effect-placement-flags.md 7b, 7c. Spike ab351e9c 0.5, Frag
+	// 61b3e97b 1 (withEffectScale).
+	EffectScale float32 `json:"effectScale,omitempty"`
+}
+
+// withEffectScale sets each system's EffectScale from `pe`'s global size scale; a scale that is
+// not positive, or is 1, is left out (the view reads absent as 1).
+func withEffectScale(systems []IdleSystem, pe *library.ParticleEffect) {
+	if pe == nil {
+		return
+	}
+	s := pe.GlobalSizeScale
+	if !(s > 0) || s == 1 {
+		s = 0
+	}
+	for i := range systems {
+		systems[i].EffectScale = s
+	}
 }
 
 // fadeOf is a system's {cutoff, range} fade, nil when both are zero.
@@ -195,6 +212,13 @@ type IdleEmitter struct {
 	// and y = 2 cy - 1 (0x14082ffe8; infinite-library oddball-materials.md section 4, CONFIRMED); the
 	// prt3's own center offset (IdleRender.CenterOffset) does not move the quad.
 	ParticleCenterOffset [2]float32 `json:"particleCenterOffset"`
+	// AngleFadeRange and AngleFadeCutoff: the emitter's "angle fade range" (+0xdc) and "angle fade
+	// cutoff" (+0xe0), degrees as stored (schema 132), absent when 0. With appearance bit 5 the sprite
+	// vertex program 8b9fc04d (L1461-L1484) multiplies the particle's alpha by
+	// saturate((pi/2 - cutoff - acos(|dot(normalize(P' - eye), N)|)) / max(range, 1e-4)), both in
+	// radians (infinite-library camera-distance-curve.md, 2026-12-16, CONFIRMED).
+	AngleFadeRange  float32 `json:"angleFadeRange,omitempty"`
+	AngleFadeCutoff float32 `json:"angleFadeCutoff,omitempty"`
 	// The motion fields an emitter read through the Library carries (infinite-library
 	// docs/research/particle-motion.md, 46731893); absent for himap's reader, which reads none:
 	// EmitterFlags, Z-15's "emitter flags" (+0x78: 0x04 emitted inside the shape, 0x08 override
@@ -215,13 +239,21 @@ type IdleEmitter struct {
 	// "tintOverrideMode/tint2OverrideMode resolved"). Absent when 0.
 	TintOverrideMode  int `json:"tintOverrideMode,omitempty"`
 	Tint2OverrideMode int `json:"tint2OverrideMode,omitempty"`
-	// MovementGravity and MovementDrag: the physics movement of the emitter's movement template
-	// (`pmov` at emitter +0x3dc, parameters 0 and 1; library pmov.go), the GPU update's property
-	// slots p17 and p18: v += dt * (... - drag * v - gravity * k * z_hat) (infinite-library
-	// particle-motion.md section 4). Read through the Library reader only; absent when the emitter
-	// has no pmov or the value is a constant 0, so an emitter without them writes the same entry.
-	MovementGravity *himap.FonctionParticule `json:"movementGravity,omitempty"`
-	MovementDrag    *himap.FonctionParticule `json:"movementDrag,omitempty"`
+	// MovementGravity, MovementDrag and MovementRotationalDrag: the physics movement (parameters 0,
+	// 1 and 2; library pmov.go) of the emitter's own inline movement struct (emitter +0x3cc, its
+	// movements at +0x400), the GPU update's slots 17, 18, 19. Never the movement template's (`pmov`
+	// at +0x3dc): the game does not read it for these (effects-gaps.md "Particle gravity" section 4,
+	// CONFIRMED). Each step the game does v.z -= dt gravity 4.1712594, v *= 1 - dt drag, rotation
+	// rate *= 1 - dt rotationalDrag (CONFIRMED). Absent when the value is a constant 0 or the
+	// emitter's own block lacks it (the slot is then 0).
+	MovementGravity        *himap.FonctionParticule `json:"movementGravity,omitempty"`
+	MovementDrag           *himap.FonctionParticule `json:"movementDrag,omitempty"`
+	MovementRotationalDrag *himap.FonctionParticule `json:"movementRotationalDrag,omitempty"`
+	// Effects: the child effects (`effe`, 8 hex digits) the emitter's effect list names (+0xe4,
+	// library ParticleEmitter.Effects), in record order, schema 135: each particle the emitter spawns
+	// carries them. A system flagged "don't render system" (systemDontRender) with children is a
+	// carrier: the game simulates its particles and draws only what they carry. Absent when empty.
+	Effects []string `json:"effects,omitempty"`
 }
 
 // relativeAnglesOf is an emitter's RelativeAngles entry: nil when every angle is 0.
@@ -281,17 +313,30 @@ type IdleTexture struct {
 	// Mono: a one-channel format, which the game replicates into R, G, B and A; the PNG holds it as
 	// R=G=B=value, A=255, so the view reads its alpha from R where the shader reads the sample's A.
 	Mono bool `json:"mono,omitempty"`
+	// Swizzle: how the pixel program reads the PNG's channels, by the bitmap's format (shot tracers
+	// only, tracer_look.go); absent: the view's own reading.
+	Swizzle *TextureSwizzle `json:"swizzle,omitempty"`
 }
 
-// effectFilePattern names an effect file of the library: fx-<bitmap>.png, fx-<pmdf>.bin.
-var effectFilePattern = regexp.MustCompile(`^fx-[0-9a-f]{8}\.(png|bin)$`)
+// The library's effect file names. Every writer takes its name from one of these, and the routes serve
+// only what effectFilePattern matches: a new form goes in both, and in TestEffectFile.
+func effectTextureFile(id uint32) string { return fmt.Sprintf("fx-%08x.png", id) }
+
+// effectAlphaTextureFile: an a8_unorm bitmap written as the GPU samples it (effectFiles.alphaSheet).
+func effectAlphaTextureFile(id uint32) string { return fmt.Sprintf("fx-%08x-a8.png", id) }
+
+// effectModelFile: a particle mesh (pmdf).
+func effectModelFile(id uint32) string { return fmt.Sprintf("fx-%08x.bin", id) }
+
+// effectFilePattern matches those names and nothing else.
+var effectFilePattern = regexp.MustCompile(`^fx-[0-9a-f]{8}(\.bin|(-a8)?\.png)$`)
 
 // libIdleEffects: the idle effects himap reads none of are taken through the Library's readers
 // (the Energy Sword's plasma, 1dc92177 and 308e2e2d). Held back between 527b82e8 and the port of
 // infinite-library ede2f16 (its ribbon drew as a black band turned from the blade): on again.
 const libIdleEffects = true
 
-// EffectFile says whether name is an idle-effect file of the library.
+// EffectFile says whether name is an effect file of the library.
 func EffectFile(name string) bool { return effectFilePattern.MatchString(name) }
 
 // effectTextureSide caps an effect texture's side (the arcs are 512, the palette 448).
@@ -311,7 +356,10 @@ var knownFunctionNames = func() map[uint32]string {
 		"age", "turned_on", "stowed", "alive",
 		// The Spartan biped's shield functions (shield_health.go; infinite-library shield-break.md,
 		// cracked from the exe's object function names).
-		"shield_effects_vitality", "shield_vitality", "body_vitality", "fx_camo", "active_camouflage"} {
+		"shield_effects_vitality", "shield_vitality", "body_vitality", "fx_camo", "active_camouflage",
+		// The weapon imports firing effects' scale overrides read (effect_scales.go; infinite-library
+		// firing-effect-scales.md: 877f91ef, c29e6e52).
+		"zoom_level", "precision_aim_percent"} {
 		out[uint32(mapvar.LabelHash(n))] = n
 	}
 	return out
@@ -330,42 +378,40 @@ func functionName(v uint32) string {
 
 // openEffectModules opens the module index the effect passes read tags from and, when
 // wantLibrary, the Library's readers they need (the Library reads particle systems and object
-// chains himap cannot): the map's module plus the game's globals. gm is nil when the Library
-// cannot open (a caller that needs it then reports the failure; a weapon pass falls back to himap).
-func openEffectModules(ctx context.Context, wantLibrary bool, gameRoot, module string) (ix *himap.ModuleIndex, gm *library.Game, err error) {
+// chains himap cannot): the map's module plus the game's globals; done releases both. gm is nil when
+// the Library cannot open (a caller that needs it then reports the failure; a weapon pass falls back
+// to himap).
+func openEffectModules(ctx context.Context, wantLibrary bool, gameRoot, module string) (ix *himap.ModuleIndex, gm *library.Game, done func(), err error) {
 	paths, err := himap.GeometrySearchPathMonde(gameRoot, module)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	ix, err = himap.NewModuleIndex(paths...)
+	ix, closeIndex, err := openIndex(ctx, paths...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("module index: %w", err)
+		return nil, nil, nil, fmt.Errorf("module index: %w", err)
 	}
 	if !wantLibrary {
-		return ix, nil, nil
+		return ix, nil, closeIndex, nil
 	}
-	if gm, err = library.OpenModules(paths...); err != nil {
+	gm, closeLibrary, err := openLibrary(ctx, paths...)
+	if err != nil {
 		slog.WarnContext(ctx, "library readers unavailable", "err", err)
-		gm = nil
+		return ix, nil, closeIndex, nil
 	}
-	return ix, gm, nil
+	return ix, gm, func() { closeLibrary(); closeIndex() }, nil
 }
 
 // readIdleEffects reads the idle effects of every weapon key and writes their files into dir. The
 // map is never nil; a weapon without one is left out.
 func readIdleEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, keys []string) (map[string][]IdleEffect, error) {
-	ix, gm, err := openEffectModules(ctx, libIdleEffects, gameRoot, module)
+	ix, gm, done, err := openEffectModules(ctx, libIdleEffects, gameRoot, module)
 	if err != nil {
 		return nil, err
 	}
-	defer closeModuleIndex(ctx, ix)
+	defer done()
 	out := map[string][]IdleEffect{}
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
-	// The Library reads idle particle systems himap cannot decode.
-	if gm != nil {
-		w.gm = gm
-		defer func() { _ = gm.Close() }()
-	}
+	w := newEffectWriter(ctx, a, dir)
+	w.gm = gm // the Library reads idle particle systems himap cannot decode
 	for _, key := range keys {
 		id, err := parseKey(key)
 		if err != nil {
@@ -394,11 +440,10 @@ func readIdleEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 	return out, nil
 }
 
-// effectWriter writes the effect files of one build (each file once).
+// effectWriter reads effects and writes the files they name (newEffectWriter).
 type effectWriter struct {
-	a       *himap.Arsenal
-	dir     string
-	written map[string]bool
+	a     *himap.Arsenal
+	files *effectFiles
 	// gm: the Library's readers for the idle effects himap does not read (nil: himap only).
 	gm *library.Game
 	// withFlares: idle effects also read their lens flare parts (IdleEffect.Flares); the gadget
@@ -879,7 +924,8 @@ func lodCutoffOf(fx *library.ParticleEffect) float32 {
 	return 0
 }
 
-// setLodCutoff sets e's LodCutoff from effect `id` read through the Library (none without it).
+// setLodCutoff sets e's LodCutoff and its systems' EffectScale (withEffectScale) from effect `id`
+// read through the Library (none without it).
 func (w effectWriter) setLodCutoff(e *IdleEffect, id uint32) {
 	if w.gm == nil {
 		return
@@ -889,6 +935,7 @@ func (w effectWriter) setLodCutoff(e *IdleEffect, id uint32) {
 		return
 	}
 	e.LodCutoff = lodCutoffOf(fx)
+	withEffectScale(e.Systems, fx)
 }
 
 // attachmentLocation is where a system at location `loc` of an effect attached at `marker` plays:
@@ -955,6 +1002,7 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 			StartingInterpolant: gltf32(em.StartingOffset),
 			Billboard:           em.Billboard, Properties: em.Properties,
 			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
+			AngleFadeRange: em.AngleFade[0], AngleFadeCutoff: em.AngleFade[1],
 		},
 		Render:      r,
 		CameraRange: s.CameraRange,
@@ -966,15 +1014,11 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 	out := IdleRender{Appearance: r.Appearance, BlendMode: r.BlendMode, Shader: fmt.Sprintf("%08x", r.Shader), Constants: r.Constants}
 	for _, t := range r.Textures {
-		file, layers, mono, err := w.texture(t.Bitmap)
+		s, err := w.sheet(t.Bitmap)
 		if err != nil {
 			return IdleRender{}, err
 		}
-		srgb, signed, err := w.a.EspaceBitmap(t.Bitmap)
-		if err != nil {
-			return IdleRender{}, err
-		}
-		out.Textures = append(out.Textures, IdleTexture{Name: t.Name, File: file, Layers: layers, SRGB: srgb, Signed: signed, Mono: mono})
+		out.Textures = append(out.Textures, s.texture(t.Name))
 	}
 	if r.Model != 0 {
 		file, err := w.model(r.Model)
@@ -986,80 +1030,31 @@ func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 	return out, nil
 }
 
-// texture writes the bitmap `id` as fx-<id>.png, its layers stacked top to bottom; mono says its
-// format has one channel (IdleTexture.Mono).
-func (w effectWriter) texture(id uint32) (file string, layers int, mono bool, err error) {
-	file = fmt.Sprintf("fx-%08x.png", id)
-	first, layers, err := w.a.BitmapParticule(id, 0, effectTextureSide)
-	if err != nil {
-		return "", 0, false, fmt.Errorf("bitmap %08x: %w", id, err)
-	}
-	mono = first.Monocanal
-	if w.written[file] {
-		return file, layers, mono, nil
-	}
-	b := first.Image.Bounds()
-	sheet := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()*layers))
-	draw.Draw(sheet, b, first.Image, b.Min, draw.Src)
-	for k := 1; k < layers; k++ {
-		t, _, err := w.a.BitmapParticule(id, k, effectTextureSide)
-		if err != nil {
-			return "", 0, false, fmt.Errorf("bitmap %08x: %w", id, err)
-		}
-		if t.Image.Bounds().Dx() != b.Dx() || t.Image.Bounds().Dy() != b.Dy() {
-			return "", 0, false, fmt.Errorf("bitmap %08x: layer %d of another size", id, k)
-		}
-		draw.Draw(sheet, image.Rect(0, k*b.Dy(), b.Dx(), (k+1)*b.Dy()), t.Image, t.Image.Bounds().Min, draw.Src)
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, sheet); err != nil {
-		return "", 0, false, err
-	}
-	if err := w.write(file, buf.Bytes()); err != nil {
-		return "", 0, false, err
-	}
-	return file, layers, mono, nil
-}
+// sheet writes the bitmap `id` as fx-<id>.png, its layers stacked top to bottom.
+func (w effectWriter) sheet(id uint32) (effectSheet, error) { return w.files.sheet(w.a, id) }
 
 // model writes the particle mesh `id` as fx-<id>.bin: little-endian float32 records of
 // (x, y, z, u, v), GLB axes, three per triangle.
 func (w effectWriter) model(id uint32) (string, error) {
-	file := fmt.Sprintf("fx-%08x.bin", id)
-	if w.written[file] {
-		return file, nil
-	}
-	m, err := w.a.ModeleDeParticule(context.Background(), id)
-	if err != nil {
-		return "", err
-	}
-	buf := make([]byte, 0, len(m.Triangles)*3*5*4)
-	put := func(v float32) { buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v)) }
-	for _, t := range m.Triangles {
-		for _, k := range t {
-			p := m.Sommets[k]
-			put(float32(p[0]))
-			put(float32(p[2]))
-			put(float32(-p[1]) + 0)
-			put(m.UV[k][0])
-			put(m.UV[k][1])
+	return w.files.mesh(id, func() ([]byte, error) {
+		m, err := w.a.ModeleDeParticule(context.Background(), id)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if err := w.write(file, buf); err != nil {
-		return "", err
-	}
-	return file, nil
-}
-
-// write writes one effect file atomically, once per build.
-func (w effectWriter) write(file string, data []byte) error {
-	if _, err := writeFile(filepath.Join(w.dir, file), func(out ioWriter) error {
-		_, err := out.Write(data)
-		return err
-	}); err != nil {
-		return err
-	}
-	w.written[file] = true
-	return nil
+		buf := make([]byte, 0, len(m.Triangles)*3*5*4)
+		put := func(v float32) { buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v)) }
+		for _, t := range m.Triangles {
+			for _, k := range t {
+				p := m.Sommets[k]
+				put(float32(p[0]))
+				put(float32(p[2]))
+				put(float32(-p[1]) + 0)
+				put(m.UV[k][0])
+				put(m.UV[k][1])
+			}
+		}
+		return buf, nil
+	})
 }
 
 // gltf32 turns a Halo-axes vector into the GLB's axes.

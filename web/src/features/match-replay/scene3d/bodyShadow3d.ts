@@ -56,6 +56,7 @@
  */
 import * as THREE from 'three'
 
+import { markPure } from './flatDraw3d'
 import { drawKindOf } from './kindVariant3d'
 import { DisposableMap, sharedResource } from './sharedResources3d'
 import { SHADOW_PROXY_LAYER, shadowSideOf } from './shadowProxy3d'
@@ -517,6 +518,7 @@ class ShadowMesh implements MaskMerge {
     mesh.onBeforeRender = () => {
       if (this.maskPieces === 0) geometry.setDrawRange(0, 0)
     }
+    markPure(mesh.onBeforeRender)
     this.mesh = mesh
     for (const p of this.parts) {
       p.mesh.castShadow = false

@@ -22,6 +22,7 @@ package main
 // on the frame grid, rounded (`deaths3d.buildDeaths3d` places a kill at the same frame).
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/build"
@@ -53,7 +55,7 @@ const ledgerMedalAttachMs = 500
 // ledgerKindRank orders the events of one frame: cause before effect (a throw before its
 // grenade, a detonation before the death it causes, a death before its kill line and the score).
 var ledgerKindRank = map[string]int{
-	"throwStart": 0, "melee": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
+	"throwStart": 0, "melee": 1, "jump": 1, "reload": 1, "stance": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
 	"detonation": 6, "death": 7, "lifeEnd": 7, "kill": 8, "medal": 9, "modeEvent": 9, "score": 10, "weaponChange": 11, "pickup": 12,
 }
 
@@ -119,38 +121,146 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	// A copied match that was never opened (or whose document is behind the decoder) has no
+	// document of this revision yet: the open path's own re-code builds it from the film first
+	// (handleReplay does the same), so the ledger answers a match nobody opened.
+	h.waitForRecode(r.Context(), id)
+	// The hand spans (serve_ledger_hands.go) walk every life's weapon in hand, about 70 ms on a
+	// whole match: built only for a request that asks for the kind.
+	filter := ledgerFilterOf(r)
+	hands := false
+	for _, k := range filter.kinds {
+		if k == "hand" {
+			hands = true
+		}
+	}
+	// The built ledger is kept per match file (serve_ledger_cache.go); a match without a replay
+	// document has no key and goes to the build, which answers the error.
+	start := time.Now()
+	// A shared build serves every ask that joins it: the asker leaving does not cancel it.
+	build := func() (ledgerResponse, error) {
+		return h.buildLedgerFromStore(context.WithoutCancel(r.Context()), id, hands)
+	}
+	var built ledgerResponse
+	var outcome ledgerOutcome
+	labelRev := h.labelRev
+	if labelRev == "" {
+		labelRev = labelCatalogRevision(h.labelCat)
+	}
+	if key, ok := ledgerInputsKey(h.root, id, labelRev, ledgerRevision); ok {
+		rekey := func() string { k, _ := ledgerInputsKey(h.root, id, labelRev, ledgerRevision); return k }
+		built, outcome, err = ledgerBuilt.get(r.Context(), id, key, hands, build, rekey)
+	} else {
+		built, err = build()
+	}
+	if err != nil {
+		var le *ledgerBuildError
+		if errors.As(err, &le) {
+			writeJSON(w, le.status, le.body)
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	how := "built"
+	if outcome.hit {
+		how = "hit"
+	}
+	if outcome.replaced && !outcome.hit {
+		noteRedone("ledger rebuilt", id, "its files changed")
+	}
+	slog.Info("ledger", "id", id, "cache", how, "ms", time.Since(start).Milliseconds(), "hands", hands)
+	writeJSON(w, http.StatusOK, serveLedger(built, id, from, to, filter, hands))
+}
+
+// ledgerBuildError is a build failure with the answer the route gives for it.
+type ledgerBuildError struct {
+	status int
+	body   map[string]string
+}
+
+func (e *ledgerBuildError) Error() string { return e.body["error"] }
+
+// buildLedgerFromStore builds a match's whole ledger (before window and filters) from the store:
+// the replay document as `/replay` serves it, and the context's highlight events and header.
+func (h serverHandlers) buildLedgerFromStore(ctx context.Context, id string, hands bool) (ledgerResponse, error) {
+	fail := func(status int, body map[string]string) (ledgerResponse, error) {
+		return ledgerResponse{}, &ledgerBuildError{status: status, body: body}
+	}
+	// Where a first ask's time goes, in the server log: one duration per step.
+	var steps []any
+	last := time.Now()
+	step := func(name string) {
+		now := time.Now()
+		steps = append(steps, name, now.Sub(last).Milliseconds())
+		last = now
+	}
 	raw, err := h.root.LoadReplay(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "match_not_found", "id": id})
-			return
+			// Copied (its summary is there) but no document could be built: say so, never a bare
+			// "not found" that a caller reads as "no such event".
+			if _, merr := h.root.MatchMeta(id); merr == nil {
+				return fail(http.StatusConflict, map[string]string{"error": "not_decoded: open it first (node tools/open-match.mjs " + id + ")", "id": id})
+			}
+			return fail(http.StatusNotFound, map[string]string{"error": "match_not_found", "id": id})
 		}
 		slog.Error("load replay for ledger", "err", err, "id", id)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
+<<<<<<< HEAD
 	doc, err := decodeReplayDocument(replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw, h.game))
+||||||| 0a04345d
+	doc, err := decodeReplayDocument(replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw))
+=======
+	step("loadMs")
+	enriched, doc := replayEnriched(ctx, h.root, id, h.labelCat, raw)
+	step("enrichMs")
+	if doc == nil {
+		doc, err = decodeReplayDocument(enriched)
+	}
+	step("decodeMs")
+>>>>>>> 4a2f260e
 	if err != nil {
 		slog.Error("decode replay for ledger", "err", err, "id", id)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	ctxRes, err := buildContext(h.root, id, "")
+	ctxRes, err := buildContextFrom(contextFilmOf(h.root, id, doc), "")
 	if err != nil {
 		slog.Error("build context for ledger", "err", err, "id", id)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "context unavailable"})
-		return
+		return fail(http.StatusInternalServerError, map[string]string{"error": "context unavailable"})
 	}
+	step("contextMs")
 	events, _ := ctxRes["highlight_events"].([]contextJSON)
 	var t0 int64
+	var playable *float64
 	if header, ok := ctxRes["header"].(contextJSON); ok {
 		t0 = int64Of(header["t0_ms"])
+		if v, ok := header["playable_duration_seconds"]; ok && v != nil {
+			s := float64(int64Of(v))
+			if f, isF := v.(float64); isF {
+				s = f
+			}
+			playable = &s
+		}
 	}
-	out := buildLedger(doc, events, t0)
+	built := buildLedgerAsked(doc, events, t0, playable, hands)
+	step("eventsMs")
+	slog.Info("ledger build", append([]any{"id", id}, steps...)...)
+	return built, nil
+}
+
+// serveLedger is a request's answer from a built ledger: its own copy (served), the hand note,
+// the window and the filters. The cached value is never written.
+func serveLedger(built ledgerResponse, id string, from, to *int64, filter ledgerFilter, hands bool) ledgerResponse {
+	out := built.served()
+	if !hands && len(filter.kinds) == 0 {
+		out.Notes = append(out.Notes, "hand: weapon-in-hand spans are built only when asked (kind=hand)")
+	}
 	out.MatchID = id
 	out.window(from, to)
-	out.filter(ledgerFilterOf(r))
-	writeJSON(w, http.StatusOK, out)
+	out.filter(filter)
+	return out
 }
 
 // ledgerWindow reads the optional fromMs and toMs (doc ms, inclusive).
@@ -225,13 +335,40 @@ type ledgerBuilder struct {
 	teams      map[string]int
 	// t0Doc is the match's T0 on the document clock (doc ms), nil when the context has no T0.
 	t0Doc *int64
+	// headerT0 and playableS are the context header's t0_ms and playable_duration_seconds (nil:
+	// none), what the match end needs (serve_ledger_rounds.go).
+	headerT0  int64
+	playableS *float64
+	// hand is the weapon-in-hand reader on the placed pickups (serve_ledger_hand.go), built once
+	// per ledger on first use and shared by the zoom spans and the reloads.
+	hand *handReader
+}
+
+// handReader returns the ledger's shared weapon-in-hand reader, building it on first use.
+func (b *ledgerBuilder) handReader() *handReader {
+	if b.hand == nil {
+		_, b.hand = newHandReaders(b.doc)
+	}
+	return b.hand
 }
 
 // buildLedger reads every event of the document and of the context's highlight events, in
-// order. `t0` is the context header's `t0_ms` (0 when it has none).
+// order. `t0` is the context header's `t0_ms` (0 when it has none). Without the header's playable
+// duration there is no match end (`round/match`); buildLedgerWithHeader takes it.
 func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64) ledgerResponse {
+	return buildLedgerWithHeader(doc, highlights, t0, nil)
+}
+
+// buildLedgerWithHeader is buildLedger with the header's playable_duration_seconds.
+func buildLedgerWithHeader(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64, playableS *float64) ledgerResponse {
+	return buildLedgerAsked(doc, highlights, t0, playableS, true)
+}
+
+// buildLedgerAsked is buildLedgerWithHeader with the hand spans only when hands asks for them.
+func buildLedgerAsked(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64, playableS *float64, hands bool) ledgerResponse {
 	b := &ledgerBuilder{doc: doc, interval: doc.FrameIntervalMS, bySlot: map[uint32]*replay.Track{}, names: map[string]string{},
-		slotTracks: map[uint32][]*replay.Track{}, xuidTracks: map[string][]*replay.Track{}, teams: map[string]int{}}
+		slotTracks: map[uint32][]*replay.Track{}, xuidTracks: map[string][]*replay.Track{}, teams: map[string]int{},
+		headerT0: t0, playableS: playableS}
 	for i := range doc.Tracks {
 		t := &doc.Tracks[i]
 		b.bySlot[t.Slot] = t
@@ -267,20 +404,26 @@ func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64)
 	b.shots()
 	b.damages()
 	b.actions()
+	b.stances()
 	b.grenadesAndProjectiles()
 	b.shotGrenades()
 	b.weaponChanges()
 	b.pickups()
 	b.zooms()
+	if hands {
+		b.hands()
+	}
 	b.deaths(kills, deaths)
 	b.kills(kills)
 	b.medals(medals, kills)
 	b.modeEvents(modes)
 	b.scores()
+	b.rounds()
 	b.objectives()
 	b.ballCarries()
 	b.translocations()
 	b.pings()
+	b.spawns()
 	b.vehicles()
 	b.moreEvents()
 	b.deathCauses()
@@ -413,6 +556,9 @@ func (b *ledgerBuilder) shots() {
 		if s.Vehicle != nil {
 			facts["vehicle"] = *s.Vehicle
 		}
+		if s.SecondBarrel { // the weapon's other firing mode (schema 160)
+			facts["secondBarrel"] = true
+		}
 		e := b.add(fmt.Sprintf("shot/%d", i), "shot", s.T, b.player(s.Slot, s.T), nil, b.weaponKey(s.Weapon), facts)
 		e.Pos = b.ground(s.X, s.Y, b.slotTracks[s.Slot], s.T)
 	}
@@ -476,6 +622,7 @@ func (b *ledgerBuilder) vehicleOfSlot(slot uint32, frame int) int {
 	return -1
 }
 
+<<<<<<< HEAD
 // actions lists the melee strikes and throw starts. The published gesture names its author by the
 // film's player index (`place`, the roster's `filmIndex`), not by a track slot: the life that
 // player holds at the gesture's frame is the actor, and a gesture with no such life is not listed
@@ -486,8 +633,21 @@ func (b *ledgerBuilder) actions() {
 		r := &b.doc.Roster[i]
 		if r.XUID != "" {
 			tracksOfPlace[r.FilmIndex] = b.xuidTracks[r.XUID]
+||||||| 0a04345d
+func (b *ledgerBuilder) actions() {
+	for i, a := range b.doc.Actions {
+		if a.Kind != "melee" && a.Kind != "throwStart" {
+=======
+// spawns lists each published life's start (the life window's first frame, trackWindow) as a
+// `spawn` event, with the window's end in facts.endFrame and facts.endMs: who is alive when.
+func (b *ledgerBuilder) spawns() {
+	for i := range b.doc.Tracks {
+		t := &b.doc.Tracks[i]
+		if len(t.Points) == 0 {
+>>>>>>> 4a2f260e
 			continue
 		}
+<<<<<<< HEAD
 		for j := range b.doc.Tracks {
 			if t := &b.doc.Tracks[j]; r.Bot && t.Bot == r.Name && len(t.Points) > 0 {
 				tracksOfPlace[r.FilmIndex] = append(tracksOfPlace[r.FilmIndex], t)
@@ -503,6 +663,62 @@ func (b *ledgerBuilder) actions() {
 			continue
 		}
 		b.add(fmt.Sprintf("action/%d", i), g.Kind, g.T, b.player(t.Slot, g.T), nil, "", map[string]any{"eventMs": g.Ms})
+||||||| 0a04345d
+		b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, "", map[string]any{"eventMs": a.Ms})
+=======
+		start, end := trackWindow(t)
+		b.add(fmt.Sprintf("spawn/%d", i), "spawn", start, b.player(t.Slot, start), nil, "", map[string]any{"endFrame": end, "endMs": b.frameMs(end)})
+	}
+}
+
+func (b *ledgerBuilder) actions() {
+	for i, a := range b.doc.Actions {
+		// A jump is the jump button's impulse the film's control view records (schema 111,
+		// replay.PlayerAction kind `jump`). A reload is listed too (it used to stay out; the
+		// screen-edge sweeps need to find reload moments): its type is the weapon in hand at that
+		// frame, named the way a zoom span's is (zoomWeapon: the HUD corner's hand rule,
+		// `weaponFrom: "held"`; only when the film cannot place the hand, the life's shots at or
+		// around that frame, marked `typeInferred`), and none when neither names it.
+		if a.Kind != "melee" && a.Kind != "throwStart" && a.Kind != "jump" && a.Kind != "reload" {
+			continue
+		}
+		facts := map[string]any{"eventMs": a.Ms}
+		weapon := ""
+		if a.Kind == "reload" {
+			if t := trackAt(b.slotTracks[a.Slot], a.T); t != nil {
+				start, end := trackWindow(t)
+				key, from, _ := b.zoomWeapon(b.handReader(), t, start, end, float64(a.T), float64(a.T))
+				if from != "" {
+					weapon = key
+					facts["weaponFrom"] = from
+					if from != "held" {
+						facts["typeInferred"] = true
+					}
+				}
+			}
+		}
+		e := b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, weapon, facts)
+		if a.Kind == "reload" {
+			e.Type = weapon
+		}
+	}
+}
+
+// stances lists each movement-state span of the document (`doc.Stances`: crouch, slide, sprint,
+// clamber read from the film, jumpDerived derived) as a `stance` event typed by its kind: `ms` the
+// span's start, facts.endMs and facts.endFrame its end (like a zoom span), the millisecond bounds
+// the control view gives crouch and slide in facts.ms0 / facts.ms1 when present.
+func (b *ledgerBuilder) stances() {
+	for i, s := range b.doc.Stances {
+		facts := map[string]any{"endFrame": s.T1, "endMs": b.frameMs(s.T1), "durationMs": b.frameMs(s.T1) - b.frameMs(s.T0)}
+		if s.Ms0 != nil {
+			facts["ms0"] = *s.Ms0
+		}
+		if s.Ms1 != nil {
+			facts["ms1"] = *s.Ms1
+		}
+		b.add(fmt.Sprintf("stance/%d", i), "stance", s.T0, b.player(s.Slot, s.T0), nil, "", facts).Type = s.Kind
+>>>>>>> 4a2f260e
 	}
 }
 

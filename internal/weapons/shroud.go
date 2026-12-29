@@ -24,7 +24,6 @@ import (
 	"math"
 
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
-	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 
 	"github.com/llampwall/infinite-theater-3d/internal/ekurport"
 )
@@ -224,15 +223,11 @@ func readShroud(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir str
 	if err != nil {
 		return nil, fmt.Errorf("shroud material paths: %w", err)
 	}
-	matIdx, err := himap.NewModuleIndex(matPaths...)
+	matIdx, done, err := openIndex(ctx, matPaths...)
 	if err != nil {
 		return nil, fmt.Errorf("shroud material index: %w", err)
 	}
-	defer func() {
-		if cerr := matIdx.Close(); cerr != nil {
-			slog.WarnContext(ctx, "closing shroud material index", "err", cerr)
-		}
-	}()
+	defer done()
 	tag, err := matIdx.Extract(shroudMaterial)
 	if err != nil {
 		slog.WarnContext(ctx, "shroud material absent", "mat", fmt.Sprintf("%08x", shroudMaterial), "err", err)
@@ -255,7 +250,7 @@ func readShroud(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir str
 
 	g := &ShroudMaterial{Material: fmt.Sprintf("%08x", shroudMaterial), Shader: fmt.Sprintf("%08x", shroudShader),
 		DissolveInput: shroudDissolveInput}
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
+	w := newEffectWriter(ctx, a, dir)
 	type slot struct {
 		reg int
 		tex *ShroudTexture
@@ -281,16 +276,12 @@ func readShroud(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir str
 			slog.WarnContext(ctx, "shroud texture missing", "register", s.reg)
 			return nil, nil
 		}
-		file, _, _, err := w.texture(tid)
+		sheet, err := w.sheet(tid)
 		if err != nil {
 			slog.WarnContext(ctx, "shroud texture unreadable", "bitm", fmt.Sprintf("%08x", tid), "err", err)
 			return nil, nil
 		}
-		srgb, _, err := a.EspaceBitmap(tid)
-		if err != nil {
-			return nil, fmt.Errorf("shroud texture color space %08x: %w", tid, err)
-		}
-		*s.tex = ShroudTexture{File: file, SRGB: srgb}
+		*s.tex = ShroudTexture{File: sheet.file, SRGB: sheet.srgb}
 		if r, ok := raw.TransformReg[s.reg]; ok && r >= 0 {
 			*s.tf = readShroudTransform(raw.Constants, r*16)
 		} else {
@@ -314,13 +305,14 @@ func readShroudShell(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 		slog.WarnContext(ctx, "shroud shell: search path", "err", err)
 		return nil
 	}
-	gm, err := library.OpenModules(paths...)
+	gm, done, err := openLibrary(ctx, paths...)
 	if err != nil {
 		slog.WarnContext(ctx, "library readers unavailable: no shroud shell", "err", err)
 		return nil
 	}
-	defer func() { _ = gm.Close() }()
-	w := effectWriter{a: a, dir: dir, written: map[string]bool{}, gm: gm}
+	defer done()
+	w := newEffectWriter(ctx, a, dir)
+	w.gm = gm
 	fx, ok, err := w.libEffect(ctx, gm, shroudShellEffect, 0)
 	if err != nil {
 		slog.WarnContext(ctx, "shroud shell unreadable", "effect", fmt.Sprintf("%08x", shroudShellEffect), "err", err)
@@ -420,16 +412,12 @@ func readShroudTiming(ctx context.Context, a *himap.Arsenal, gameRoot, module st
 		slog.WarnContext(ctx, "shroud bloc search path", "err", err)
 		return 0
 	}
-	ix, err := himap.NewModuleIndex(paths...)
+	ix, done, err := openIndex(ctx, paths...)
 	if err != nil {
 		slog.WarnContext(ctx, "shroud bloc index", "err", err)
 		return 0
 	}
-	defer func() {
-		if cerr := ix.Close(); cerr != nil {
-			slog.WarnContext(ctx, "closing shroud bloc index", "err", cerr)
-		}
-	}()
+	defer done()
 	raw, err := ix.Extract(shroudBloc)
 	if err != nil {
 		slog.WarnContext(ctx, "shroud bloc absent", "bloc", fmt.Sprintf("%08x", shroudBloc), "err", err)

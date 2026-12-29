@@ -80,20 +80,20 @@ func TestExternalURLAllowed(t *testing.T) {
 	appOrigin := "http://127.0.0.1:8177"
 	allowed := map[string]bool{
 		// other sites: allowed.
-		"https://example.com":        true,
-		"https://example.com/a/b":    true,
+		"https://example.com":         true,
+		"https://example.com/a/b":     true,
 		"http://other.host:9000/path": true,
 		// the app's own origin: navigation stays in the window.
-		appOrigin:                   false,
-		appOrigin + "/matches":       false,
-		"http://127.0.0.1:8177/x":    false,
+		appOrigin:                 false,
+		appOrigin + "/matches":    false,
+		"http://127.0.0.1:8177/x": false,
 		// a different port of the same host is a different origin: allowed.
-		"http://127.0.0.1:5183":     true,
+		"http://127.0.0.1:5183": true,
 		// other schemes: refused.
-		"javascript:alert(1)":       false,
-		"file:///C:/some/file.html": false,
+		"javascript:alert(1)":          false,
+		"file:///C:/some/file.html":    false,
 		"blob:http://127.0.0.1:8177/x": false,
-		"about:blank":               false,
+		"about:blank":                  false,
 		// no host: refused.
 		"relative/path": false,
 	}
@@ -112,14 +112,15 @@ func TestExternalURLAllowed(t *testing.T) {
 func TestOpenWindowUI(t *testing.T) {
 	const addr = "127.0.0.1:8177"
 	const want = "http://127.0.0.1:8177"
+	const wantBrowser = want + "/" // the opener's own form of an address without a path
 
 	t.Run("browser mode opens the browser once", func(t *testing.T) {
 		urls := withFakeOpenBrowser(t)
 		if openWindowUI(uiBrowser, addr) {
 			t.Fatal("browser mode must report the window not opened")
 		}
-		if got := readUrls(urls); len(got) != 1 || got[0] != want {
-			t.Fatalf("opened %v, want one on %s", got, want)
+		if got := readUrls(urls); len(got) != 1 || got[0] != wantBrowser {
+			t.Fatalf("opened %v, want one on %s", got, wantBrowser)
 		}
 	})
 
@@ -144,8 +145,8 @@ func TestOpenWindowUI(t *testing.T) {
 		if openWindowUI(uiWindow, addr) {
 			t.Fatal("a failed window must report the window not opened")
 		}
-		if got := readUrls(browserURLs); len(got) != 1 || got[0] != want {
-			t.Fatalf("fell back to %v, want one browser on %s", got, want)
+		if got := readUrls(browserURLs); len(got) != 1 || got[0] != wantBrowser {
+			t.Fatalf("fell back to %v, want one browser on %s", got, wantBrowser)
 		}
 	})
 }

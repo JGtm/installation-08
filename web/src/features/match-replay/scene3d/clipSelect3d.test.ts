@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { motionCatalog } from '../test/spartanClips'
-import type { SpartanClip } from './clips3d'
+import { fakeClip, motionCatalog } from '../test/spartanClips'
+import { SpartanClips, type SpartanClip } from './clips3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import {
   ACTION_FADE_IN,
   dirWeights,
+  FLAG_THROW_CLIP,
+  FLAG_THROW_RELEASE,
+  flagThrowAt,
   IDLE_BELOW,
   LAND_SECONDS,
   MELEE_IMPACT,
@@ -256,5 +259,76 @@ describe('selectClips : over actions', () => {
   it('thruster: a class without its own dodge takes the rifle one', () => {
     const m = over(select(input({ frame: 501, weapon: 'pistol', events: { melee: [], grenade: [], reload: [], swaps: [], dodges: [{ t: 500, dir: 'front' }] } })))
     expect(m[0]?.name).toBe('combat:rifle:dodge_front')
+  })
+})
+
+describe('selectClips : equipment activation', () => {
+  const cat = new SpartanClips(
+    [
+      fakeClip('combat:rifle:#e0878928', 70),
+      fakeClip('combat:pistol:#e0878928', 70),
+      fakeClip('crouch:rifle:#e0878928', 70),
+      fakeClip('any:any:#99f9e4fd', 25),
+    ],
+    undefined,
+    { powerup_camo: '#e0878928', repulsor: '#99f9e4fd' },
+  )
+  const ev = (activations: { t: number; family: string }[]) => ({ melee: [], grenade: [], reload: [], swaps: [], activations })
+  const at = (q: Partial<MotionInput>) => over(selectClips(input(q), cat, newClipMix()))
+
+  it('plays the clip the family names for the held class, from the use frame, for its length', () => {
+    expect(at({ frame: 505, weapon: 'pistol', events: ev([{ t: 500, family: 'powerup_camo' }]) })[0]).toMatchObject({ name: 'combat:pistol:#e0878928', time: expect.closeTo(0.5, 9), weight: 1 })
+    expect(at({ frame: 500 + 70 * (FPS / 30), events: ev([{ t: 500, family: 'powerup_camo' }]) })).toEqual([])
+    expect(at({ frame: 499, events: ev([{ t: 500, family: 'powerup_camo' }]) })).toEqual([])
+  })
+
+  it('a class without its own clip takes the rifle one, then the class-agnostic one; crouched takes the crouch mode', () => {
+    expect(at({ frame: 501, weapon: 'sword', events: ev([{ t: 500, family: 'powerup_camo' }]) })[0]?.name).toBe('combat:rifle:#e0878928')
+    expect(at({ frame: 501, events: ev([{ t: 500, family: 'repulsor' }]) })[0]?.name).toBe('any:any:#99f9e4fd')
+    const crouch = { ...NONE, crouch: [{ t0: 400, t1: 600 }] }
+    expect(at({ frame: 501, stances: crouch, events: ev([{ t: 500, family: 'powerup_camo' }]) })[0]?.name).toBe('crouch:rifle:#e0878928')
+  })
+
+  it('a family the library names no activation for plays nothing', () => {
+    expect(at({ frame: 501, events: ev([{ t: 500, family: 'grapple' }]) })).toEqual([])
+  })
+})
+
+describe('selectClips : the flag throw (combat:hammer:ctf:throw_ball)', () => {
+  // The graph's clip: 20 frames at 30 (once 19/30 s). A throw dropped at frame 300 (FPS 10).
+  const throwClip = fakeClip(FLAG_THROW_CLIP, 20)
+  const cat = new SpartanClips([
+    fakeClip('combat:rifle:idle', 156), fakeClip('combat:rifle:ready', 14), fakeClip('combat:hammer:idle', 156), throwClip,
+  ])
+  const ev = (throws: number[]) => ({ melee: [], grenade: [], reload: [], swaps: [], throws })
+  const pick = (frame: number, weapon: MotionInput['weapon']) => selectClips(input({ frame, weapon, events: ev([300]) }), cat, newClipMix())
+
+  it('puts the release on the drop frame', () => {
+    const t = flagThrowAt([300], 300, FPS, throwClip)
+    expect(t?.time).toBeCloseTo(FLAG_THROW_RELEASE, 9)
+    expect(flagThrowAt([300], 300 - FLAG_THROW_RELEASE * FPS - 0.1, FPS, throwClip)).toBeNull()
+    expect(over(pick(300, 'hammer')).at(-1)).toMatchObject({ name: FLAG_THROW_CLIP, time: expect.closeTo(FLAG_THROW_RELEASE, 9) })
+  })
+
+  it('plays the throw 0.2 s after the drop, on the carry set, not the next weapon idle', () => {
+    const f = 300 + 0.2 * FPS
+    const t = flagThrowAt([300], f, FPS, throwClip)
+    // The handover (the throw's fade-out start, where the class turns) is after this frame.
+    expect(t && f < t.handover).toBe(true)
+    const m = pick(f, 'hammer')
+    expect(over(m).at(-1)).toMatchObject({ name: FLAG_THROW_CLIP, weight: 1 })
+    expect([...base(m).keys()]).toEqual(['combat:hammer:idle'])
+  })
+
+  it('hands over to the next class ready while the throw fades out, then lets the throw go', () => {
+    const t = flagThrowAt([300], 300, FPS, throwClip)
+    if (!t) throw new Error('throw')
+    const f = t.handover + 0.1 * FPS
+    const o = over(pick(f, 'rifle'))
+    expect(o.map((l) => l.name)).toEqual(['combat:rifle:ready', FLAG_THROW_CLIP])
+    expect(o[1].weight).toBeGreaterThan(0)
+    expect(o[1].weight).toBeLessThan(1)
+    const later = over(pick(t.handover + 0.3 * FPS, 'rifle'))
+    expect(later.map((l) => l.name)).toEqual(['combat:rifle:ready'])
   })
 })

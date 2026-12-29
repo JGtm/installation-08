@@ -2,7 +2,8 @@
 
 // Package uisounds extracts the game's interface sounds the viewer plays outside the replay
 // track, from the user's game install: the countdown tick the pre-game screen plays on each of
-// its 3, 2, 1, and the followed Spartan's own shield alarms (low, break, depleted, recharge).
+// its 3, 2, 1, the followed Spartan's own shield alarms (low, break, depleted, recharge), and his
+// health's recharge.
 //
 // The sounds live in `sbnk` tags of the platform globals modules, as embedded Wwise Vorbis
 // media. Each one is addressed by its Wwise event name (the event id is the name's hash,
@@ -25,7 +26,12 @@
 //     layer. Which switch state the game sets is not readable from the files, so every rise is
 //     extracted and the viewer picks one (web: shieldSound.ts).
 //
-// Their neighbors in the bank are `health_recharge`, `health_low_warning` and `player_respawn`.
+// The health's recharge is in the same bank:
+//   - `play_..._health_recharge`: a 0.16 s attack and one Sound looping forever, 0.66 s, its pitch
+//     driven by the game parameter `player_health` (web: healthSound.ts).
+//   - `stop_..._health_recharge` stops the loop and plays two tails, 0.87 s and 0.66 s.
+//
+// `play_..._health_low_warning` is there too, with no action and no audio under it.
 // The build repacks each media as an Ogg file without decoding (internal/wwvorbis) and writes a
 // manifest; nothing is committed to the repo: the files land in the data directory's sound
 // folder, next to the announcer's.
@@ -53,13 +59,13 @@ import (
 const ManifestName = "ui.json"
 
 // ManifestVersion is the manifest's format version; an older one is stale and the build runs again.
-// Version 2 added the shield sounds.
-const ManifestVersion = 2
+// Version 2 added the shield sounds, version 3 the health's recharge.
+const ManifestVersion = 3
 
 // BankName is the bank holding the interface sounds; its id is the hash of the name.
 const BankName = "sb_002_ui_global"
 
-// SpartanBank is the Spartan character bank holding the shield sounds.
+// SpartanBank is the Spartan character bank holding the shield and health sounds.
 const SpartanBank = "sb_006_cfx_un_spartan"
 
 // Sound is one interface sound the viewer plays: its file stem, the game event that posts it,
@@ -75,6 +81,8 @@ type Sound struct {
 const (
 	shieldRecharge     = "play_006_cfx_un_spartan_shield_recharge_2d"
 	shieldRechargeStop = "stop_006_cfx_un_spartan_shield_recharge_2d"
+	healthRecharge     = "play_006_cfx_un_spartan_health_recharge"
+	healthRechargeStop = "stop_006_cfx_un_spartan_health_recharge"
 )
 
 // Sounds are the interface sounds the build extracts.
@@ -99,6 +107,10 @@ var Sounds = []Sound{
 	{Stem: "shield_recharge_rise_9", Bank: SpartanBank, Event: shieldRecharge, Media: 95227746},
 	{Stem: "shield_full", Bank: SpartanBank, Event: shieldRechargeStop, Media: 1010067797},
 	{Stem: "shield_full_layer", Bank: SpartanBank, Event: shieldRechargeStop, Media: 460671639},
+	{Stem: "health_recharge_start", Bank: SpartanBank, Event: healthRecharge, Media: 0x2fe8c438},
+	{Stem: "health_recharge_loop", Bank: SpartanBank, Event: healthRecharge, Media: 0x38f4b1bb},
+	{Stem: "health_recharge_tail", Bank: SpartanBank, Event: healthRechargeStop, Media: 0x2ddd20c8},
+	{Stem: "health_recharge_tail_layer", Bank: SpartanBank, Event: healthRechargeStop, Media: 0x06cfe7e2},
 }
 
 // bankOf is the bank a sound's event is in.
@@ -267,7 +279,7 @@ func findBanks(dir string, wanted map[uint32]bool) (map[uint32]*wwise.Bank, erro
 }
 
 // ManifestStatus reads the manifest in dir: built when it is there and readable, stale when its
-// version is older than ManifestVersion.
+// version is not ManifestVersion, older or newer.
 func ManifestStatus(dir string) (built, stale bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
@@ -279,7 +291,7 @@ func ManifestStatus(dir string) (built, stale bool) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return false, false
 	}
-	return true, m.Version < ManifestVersion
+	return true, m.Version != ManifestVersion
 }
 
 func writeManifest(dir string, m *Manifest) error {

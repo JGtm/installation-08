@@ -24,6 +24,7 @@ import * as THREE from 'three'
 
 import { ZONES, type CoatingSwatch, type MaterialPaint, type PaintNote } from './armorCoating3d'
 import { cloneMaterial } from './cloneMaterial3d'
+import { NORMAL_MAPS_INCLUDE, TANGENT_NORMAL, TANGENT_NORMAL_MAPS } from './signedNormals3d'
 
 /** Swatch slots: seven zones then the grime. */
 export const PAINT_SLOTS = ZONES + 1
@@ -75,6 +76,9 @@ export function packPaint(p: MaterialPaint, layerOf: (id: string) => number | un
     data.set([...s.scratch_color, s.scratch_metallic], o + 16)
     data.set([s.roughness_black, s.roughness_white, s.scratch_roughness, 0], o + 20)
   }
+  // The zero base (`MaterialPaint.zeroBase`): slot 0 on with no gradient and every value zero,
+  // so the base overwrites ARMOR_NEUTRAL with black at weight 1; same program, uniforms only.
+  if (p.zeroBase) data.set([1, NO_GRADIENT], 0)
   p.zones.forEach((z, k) => put(k, z))
   put(GRIME_SLOT, p.grime)
   return { data, globals: [p.grime ? p.grimeAmount : 0, p.scratchAmount, p.density[0], p.density[1]], offset: p.offset }
@@ -114,6 +118,7 @@ uniform vec2 uPaintOffset;
 varying vec2 vArmorUv;
 
 struct ArmorZone { vec3 col; float rough; float metal; vec3 scol; float srough; float smetal; float emis; };
+${TANGENT_NORMAL}
 
 vec2 armorGradient(float layer, vec2 uv) {
   if (layer < -0.5) return vec2(0.5);
@@ -174,7 +179,7 @@ ArmorZone armorPaint() {
 export { UV_ATTRIBUTE as ARMOR_UV_ATTRIBUTE, VERTEX_HEAD as ARMOR_VERTEX_HEAD, FRAGMENT_HEAD as ARMOR_FRAGMENT_HEAD }
 
 /** The shared program: paint only changes uniforms. */
-const PROGRAM_KEY = 'armure-revetement-v1'
+const PROGRAM_KEY = 'armure-revetement-v2'
 /** The paint program's own key, before any graft (`weaponMerge3d` compares the grafts after it). */
 export const ARMOR_PROGRAM_KEY = PROGRAM_KEY
 
@@ -217,6 +222,7 @@ export function armorMaterial(base: THREE.MeshStandardMaterial, input: ArmorPain
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(armor.rough, 0.04, 1.0);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = clamp(armor.metal, 0.0, 1.0);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += armor.col * armor.emis;')
+      .replace(NORMAL_MAPS_INCLUDE, TANGENT_NORMAL_MAPS)
   }
   m.customProgramCacheKey = () => PROGRAM_KEY
   return m

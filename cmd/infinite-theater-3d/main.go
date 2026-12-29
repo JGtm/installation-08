@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
+	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
 const usage = `usage: hindsight <command> [flags]
@@ -21,6 +22,11 @@ const usage = `usage: hindsight <command> [flags]
   logout [--data <dir>]
   matches [--count N] [--data <dir>]
   fetch --match <id> [--data <dir>]
+  fetch-player --gamertag <gt> --out <dir> [--count N] [--build] [--data <dir>]
+  pro-index --out <archive> [--no-resolve] [--data <dir>]
+  pro-decode --out <archive> [--match <id>...] [--player <gt> [--map <s>] [--mode <s>]] [--jobs N] [--limit N] [--data <dir>]
+  pro-extract --out <archive> [--force] [--data <dir>]
+  pro-report heatmap|speed --out <archive> --player <gt> [--map <s>] [--mode <s>] [--data <dir>]
   fetch-game-variant --match <id> [--list] [--data <dir>] [--matches <dir>]
   version
   decode-info <chunk-dir>
@@ -29,7 +35,7 @@ const usage = `usage: hindsight <command> [flags]
   import-sounds --from <dir> [--data <dir>]
   rebuild <match-id> [--data <dir>]
   recode-all [--data <dir>]
-  serve [--addr <host:port>] [--web <dir>] [--data <dir>]
+  serve [--addr <host:port>] [--web <dir>] [--data <dir>] [--devtools-port <n>] [--priority <idle|below|normal|above>] [--gpu-adapter <VVVV:DDDD|name part>]
   build-mesh --map <key> [--game <root>] --out <file.glb>
   build-variant --map <key> --mvar <file.mvar> [--game <root>] --out <file.glb>
   build-weapon --weapon <hex-id> --map <key> [--game <root>] --out <file.glb>
@@ -50,6 +56,11 @@ var commands = map[string]func([]string) error{
 	"logout":                    runLogout,
 	"matches":                   runMatches,
 	"fetch":                     runFetch,
+	"fetch-player":              runFetchPlayer,
+	"pro-index":                 runProIndex,
+	"pro-decode":                runProDecode,
+	"pro-extract":               runProExtract,
+	"pro-report":                runProReport,
 	"fetch-game-variant":        runFetchGameVariant,
 	"decode-info":               runDecodeInfo,
 	"decode":                    runDecode,
@@ -73,6 +84,7 @@ var commands = map[string]func([]string) error{
 	"build-id":                  runBuildID,     // hidden: writes version and commit for update-manifest
 	"window":                    runWindow,      // hidden developer command: the app window on a URL, no server
 	"build-replay":              runBuildReplay, // hidden: the decode child a fetch starts (decodechild.go)
+	"gamecms-file":              runGameCMSFile, // hidden: download GameCMS files by inventory path (research)
 }
 
 func run(args []string) error {
@@ -96,6 +108,11 @@ func run(args []string) error {
 	}
 	if strings.HasPrefix(args[0], "build-") {
 		defer jobpriority.Begin()()
+		stopProfile, err := startCPUProfile()
+		if err != nil {
+			return err
+		}
+		defer stopProfile()
 	}
 	return command(args[1:])
 }
@@ -125,8 +142,18 @@ func main() {
 			}
 		}
 	}
+	loadEnvFile(envFilePath())
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if os.Getenv(decodeChildEnv) != "" {
+			if store.DiskFull(err) {
+				fmt.Fprintln(os.Stderr, diskFullText) // decodechild.go reads the last line
+			}
+			os.Exit(1)
+		}
+		if !hasConsole && openedByHand(os.Args[1:]) {
+			tellStartupFailure(err)
+		}
 		if len(os.Args) == 1 && hasConsole {
 			// A double-click launch owns its console window, which closes as soon as the
 			// process exits: keep the reason on screen until the user has read it. With no

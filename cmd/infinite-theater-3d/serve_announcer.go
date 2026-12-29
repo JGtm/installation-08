@@ -10,8 +10,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
+	"sync/atomic"
 
 	"github.com/llampwall/infinite-theater-3d/internal/ambience"
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
@@ -20,6 +23,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/eventsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/footstepsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/reloadsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/uisounds"
@@ -49,47 +53,120 @@ func soundLibraryStatus(dir string) (built, stale bool) {
 	return built, stale
 }
 
+// soundWorkers caps how many of the sound job's extractions run at once: each opens an index over
+// the game's global modules, and the ambience one reads several maps at once of its own.
+const soundWorkers = 3
+
 // buildAnnouncer runs the announcer, reload, foot step, interface and ambience extractions into
-// the store's sound folder. It is the announcer job's body in the mesh build runner.
+// the store's sound folder. It is the announcer job's body in the mesh build runner. The
+// extractions run side by side: each writes, and removes, only files of its own name pattern.
 func buildAnnouncer(ctx context.Context, root *store.Root, gameRoot string) (meshjobs.BuildResult, error) {
-	res, folder, err := buildAnnouncerSounds(ctx, gameRoot, root.Dir(), announcerJobLanguage)
+	dir := root.Dir()
+	done := soundProgress(meshjobs.ProgressFromContext(ctx))
+	steps := []func(ctx context.Context) (int64, error){
+		// The longest first: the maps' ambience.
+		func(ctx context.Context) (int64, error) {
+			beds, err := ambienceSounds(ctx, gameRoot, dir, done.maps)
+			if err != nil {
+				return 0, err
+			}
+			return beds.Bytes, nil
+		},
+		func(ctx context.Context) (int64, error) {
+			res, folder, err := buildAnnouncerSounds(ctx, gameRoot, dir, announcerJobLanguage)
+			if err != nil {
+				return 0, err
+			}
+			slog.InfoContext(ctx, "announcer sounds built", "language", folder, "lines", len(res.Manifest.Lines), "files", res.Files, "bytes", res.Bytes, "skipped", len(res.Skipped), "skippedLines", res.Skipped)
+			return res.Bytes, nil
+		},
+		func(ctx context.Context) (int64, error) {
+			footsteps, err := buildFootstepSounds(ctx, gameRoot, dir)
+			if err != nil {
+				return 0, err
+			}
+			return footsteps.Bytes, nil
+		},
+		func(ctx context.Context) (int64, error) {
+			reloads, err := buildReloadSounds(ctx, gameRoot, dir)
+			if err != nil {
+				return 0, err
+			}
+			return reloads.Bytes, nil
+		},
+		func(ctx context.Context) (int64, error) {
+			events, err := buildEventSounds(ctx, gameRoot, dir)
+			if err != nil {
+				return 0, err
+			}
+			return events.Bytes, nil
+		},
+		func(ctx context.Context) (int64, error) {
+			vehicles, err := buildVehicleSounds(ctx, gameRoot, dir)
+			if err != nil {
+				return 0, err
+			}
+			return vehicles.Bytes, nil
+		},
+		func(ctx context.Context) (int64, error) {
+			ui, err := buildUISounds(ctx, gameRoot, dir)
+			if err != nil {
+				return 0, err
+			}
+			return ui.Bytes, nil
+		},
+		func(ctx context.Context) (int64, error) {
+			voice, err := buildEndMatchVoice(ctx, gameRoot, dir)
+			if err != nil {
+				return 0, err
+			}
+			return voice.Bytes, nil
+		},
+		func(ctx context.Context) (int64, error) {
+			_, err := buildAudioMix(ctx, gameRoot, dir)
+			return 0, err
+		},
+	}
+	var bytes atomic.Int64
+	err := parallel.Run(ctx, parallel.Sequence(len(steps)), min(parallel.WorkersFor(ctx), soundWorkers),
+		func(n int) { done.steps(n, len(steps)) },
+		func(ctx context.Context, i int) error {
+			n, err := steps[i](ctx)
+			bytes.Add(n)
+			return err
+		})
 	if err != nil {
 		return meshjobs.BuildResult{}, err
 	}
-	slog.InfoContext(ctx, "announcer sounds built", "language", folder, "lines", len(res.Manifest.Lines), "files", res.Files, "bytes", res.Bytes, "skipped", len(res.Skipped), "skippedLines", res.Skipped)
-	reloads, err := buildReloadSounds(ctx, gameRoot, root.Dir())
-	if err != nil {
-		return meshjobs.BuildResult{}, err
-	}
-	footsteps, err := buildFootstepSounds(ctx, gameRoot, root.Dir())
-	if err != nil {
-		return meshjobs.BuildResult{}, err
-	}
-	ui, err := buildUISounds(ctx, gameRoot, root.Dir())
-	if err != nil {
-		return meshjobs.BuildResult{}, err
-	}
-	beds, err := buildAmbienceSounds(ctx, gameRoot, root.Dir())
-	if err != nil {
-		return meshjobs.BuildResult{}, err
-	}
-	events, err := buildEventSounds(ctx, gameRoot, root.Dir())
-	if err != nil {
-		return meshjobs.BuildResult{}, err
-	}
-	voice, err := buildEndMatchVoice(ctx, gameRoot, root.Dir())
-	if err != nil {
-		return meshjobs.BuildResult{}, err
-	}
-	vehicles, err := buildVehicleSounds(ctx, gameRoot, root.Dir())
-	if err != nil {
-		return meshjobs.BuildResult{}, err
-	}
-	if _, err := buildAudioMix(ctx, gameRoot, root.Dir()); err != nil {
-		return meshjobs.BuildResult{}, err
-	}
-	return meshjobs.BuildResult{Bytes: res.Bytes + reloads.Bytes + footsteps.Bytes + ui.Bytes + beds.Bytes + events.Bytes + voice.Bytes + vehicles.Bytes, Triangles: 0}, nil
+	// Every extraction above has written its files and removed its stale takes: the folder is final.
+	logSoundSetCheck(ctx, soundsBuildDir(dir))
+	return meshjobs.BuildResult{Bytes: bytes.Load(), Triangles: 0}, nil
 }
+
+// soundProgress turns the counts of the sound job's two pools into its bar (none outside the
+// runner): the maps' ambience is the larger share.
+func soundProgress(to meshjobs.ProgressReporter) soundCounts {
+	const mapShare = 0.6
+	var mu sync.Mutex
+	var maps, steps float64
+	report := func(share *float64, v float64, stage string) {
+		mu.Lock()
+		defer mu.Unlock()
+		*share = max(*share, v)
+		if to != nil {
+			to.Report(mapShare*maps+(1-mapShare)*steps, stage)
+		}
+	}
+	return soundCounts{
+		maps: func(done, total int) {
+			report(&maps, float64(done)/float64(total), fmt.Sprintf("Map sounds %d/%d", done, total))
+		},
+		steps: func(done, total int) { report(&steps, float64(done)/float64(total), "") },
+	}
+}
+
+// soundCounts are soundProgress's two counters.
+type soundCounts struct{ maps, steps func(done, total int) }
 
 // handleAnnouncerState answers GET /api/announcer/state with the sound library's build state,
 // plus whether its manifests are all built and whether any is stale.

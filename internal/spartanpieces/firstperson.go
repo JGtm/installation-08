@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
-// BuildFirstPersonArms writes LevelUp's first-person arm catalog and skinned pieces.
-func BuildFirstPersonArms(ctx context.Context, arsenal *himap.Arsenal, dataDir, folder string, announce func(string)) (int64, error) {
+// BuildFirstPersonArms writes LevelUp's first-person arm catalog and skinned pieces in folder, their
+// images in depot (the caller's, whose counts then hold them); it returns the bytes of the rest.
+func BuildFirstPersonArms(ctx context.Context, arsenal *himap.Arsenal, dataDir, folder string, depot *texdepot.Depot, announce func(string)) (int64, error) {
 	r, err := arsenal.OuvreBrasPremierePersonne()
 	if err != nil {
 		return 0, err
@@ -20,17 +22,17 @@ func BuildFirstPersonArms(ctx context.Context, arsenal *himap.Arsenal, dataDir, 
 	if err != nil {
 		return 0, err
 	}
-	// LOCAL-CHANGE (infinite-theater-3d): first-person arm pieces get KTX2-compressed textures.
-	b := &library{ctx: ctx, folder: folder, generator: generatorLibrary, coatings: coatings,
-		depot: &textureDepot{dir: folder, seen: map[string]bool{}},
-		index: Index{Pieces: []PieceIndex{}, Failures: []FailureIndex{}}, ktx2: true}
-	b.writePieces(r, announce)
+	b := &library{ctx: ctx, folder: folder, generator: generatorLibrary, coatings: coatings, depot: depot,
+		index: Index{Pieces: []PieceIndex{}, Failures: []FailureIndex{}}}
+	if err := b.writePieces(ctx, r, announce); err != nil {
+		return 0, err
+	}
 	index := firstPersonArmIndex(r, b.index.Pieces, b.index.Failures)
 	n, err := writeJSON(filepath.Join(folder, "bras.json"), index)
 	if err != nil {
 		return 0, fmt.Errorf("arm catalog: %w", err)
 	}
-	return b.bytes + b.depot.bytes + n, nil
+	return b.bytes + n, nil
 }
 
 func firstPersonArmIndex(r *himap.Armurerie, pieces []PieceIndex, failures []FailureIndex) armIndex {

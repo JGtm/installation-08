@@ -8,23 +8,27 @@
 import { serverUrl } from '@/lib/api/client'
 import { useEffect, useState } from 'react'
 
+/** One build: `matchId` is the stored match it is cancelled through (a map or a Forge layer). */
+export interface BuildJob {
+  key: string
+  label: string
+  matchId?: string
+}
+
 export interface BuildsBody {
-  active: { key: string; label: string; elapsedMs?: number; step?: string } | null
-  queued: { key: string; label: string }[]
-  /** Across every job the server has ever queued this run (LOCAL-CHANGE (infinite-theater-3d),
-   * OptimizeBanner.tsx): `done` finished jobs plus the active job's own fraction, over
-   * `total`; `fraction` is that already divided, 0 when `total` is 0. */
-  overall?: { done: number; total: number; fraction: number }
+  /** `step` is the label with the build's own count when it has one ("Weapons 84/190"). */
+  active: (BuildJob & { elapsedMs?: number; step?: string }) | null
+  queued: BuildJob[]
 }
 
 export interface BuildActivityView {
-  /** "Vacancy Forge layer" — the active build's label. */
+  /** "Vacancy Forge layer", or "Weapons 84/190" for a build that counts its items. */
   label: string
   /** How many builds wait behind it. */
   queued: number
   /** The tooltip: the active build, then the queue in order. */
   title: string
-  jobs: { key: string; label: string }[]
+  jobs: BuildJob[]
 }
 
 export const BUILDS_ACTIVE_POLL_MS = 3000
@@ -34,14 +38,14 @@ export const BUILDS_IDLE_POLL_MS = 10000
 export function buildActivityView(body: BuildsBody | null): BuildActivityView | null {
   if (!body?.active) return null
   const queue = body.queued ?? []
-  const lines = [`Building: ${body.active.label}`, ...queue.map((q, i) => `${i + 1}. ${q.label}`)]
+  const label = body.active.step || body.active.label
+  const lines = [`Building: ${label}`, ...queue.map((q, i) => `${i + 1}. ${q.label}`)]
   if (queue.length) lines.splice(1, 0, 'Queued:')
-  return { label: body.active.label, queued: queue.length, title: lines.join('\n'), jobs: [body.active, ...queue] }
+  return { label, queued: queue.length, title: lines.join('\n'), jobs: [body.active, ...queue] }
 }
 
-/** fetchBuilds reads GET /api/builds; exported so OptimizeBanner (optimizeBannerModel.ts)
- * polls the same endpoint without duplicating the fetch/parse. */
-export async function fetchBuilds(signal: AbortSignal): Promise<BuildsBody | null> {
+/** fetchBuilds reads GET /api/builds; null when it cannot be read. */
+async function fetchBuilds(signal: AbortSignal): Promise<BuildsBody | null> {
   try {
     const res = await fetch(serverUrl('/api/builds'), { signal })
     if (!res.ok) return null

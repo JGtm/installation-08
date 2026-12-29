@@ -249,8 +249,8 @@ func TestOpenOnListen(t *testing.T) {
 	openOnListen(ctx, "127.0.0.1:"+port)
 	waitFor(t, 2*time.Second, func() bool { return len(*urls) >= 1 })
 	got := readUrls(urls)
-	if len(got) != 1 || got[0] != "http://127.0.0.1:"+port {
-		t.Fatalf("opened on %v, want one open on http://127.0.0.1:%s", got, port)
+	if len(got) != 1 || got[0] != "http://127.0.0.1:"+port+"/" {
+		t.Fatalf("opened on %v, want one open on http://127.0.0.1:%s/", got, port)
 	}
 }
 
@@ -364,5 +364,24 @@ func TestPortInUseByAnotherProgram(t *testing.T) {
 	}
 	if got := readUrls(urls); len(got) != 0 {
 		t.Fatalf("opened %v, want no browser open", got)
+	}
+}
+
+// TestServePageProfilingPolicy: with Diagnostics on, the page is served with the policy the JS
+// Self-Profiling API needs (the freeze watch's sampler); off, without it.
+func TestServePageProfilingPolicy(t *testing.T) {
+	root := newFakeStore(t)
+	h := newServerHandlers(root, "", nil, weapons.Catalog{}, testLabelCatalog)
+	h.webFS = embeddedViewer()
+	h.diag = &diagnostics{env: false}
+	if got := get(t, h, "/match/abc", nil).Header().Get("Document-Policy"); got != "" {
+		t.Fatalf("diagnostics off: Document-Policy %q, want none", got)
+	}
+	h.diag = &diagnostics{env: true}
+	if got := get(t, h, "/match/abc", nil).Header().Get("Document-Policy"); got != "js-profiling" {
+		t.Fatalf("diagnostics on: Document-Policy %q, want js-profiling", got)
+	}
+	if got := get(t, h, "/api/health", nil).Header().Get("Document-Policy"); got != "" {
+		t.Fatalf("api answer carries Document-Policy %q", got)
 	}
 }

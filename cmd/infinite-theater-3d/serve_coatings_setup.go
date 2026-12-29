@@ -54,6 +54,7 @@ type coatingsSetupJob struct {
 	// requeuePoll is how often a coating library build that was running when the export
 	// changed is checked for completion (0: two seconds).
 	requeuePoll time.Duration
+<<<<<<< HEAD
 	// ctx is the job's own context, made at the first run and cancelled by stop: the run and
 	// the rebuild waits it leaves behind all end on it. closed is set by stop, after which no
 	// run starts; wg counts the run and those waits, which stop waits for.
@@ -74,6 +75,12 @@ func (j *coatingsSetupJob) stop() {
 	}
 	j.mu.Unlock()
 	j.wg.Wait()
+||||||| 0a04345d
+=======
+	// rebuild holds the libraries whose build was running when the export changed, until their rebuild is
+	// queued (requeueAfterBuild): that build's end is not theirs, and setup waits for them.
+	rebuild map[string]bool
+>>>>>>> 4a2f260e
 }
 
 // handleCoatingsSetup answers POST /api/coatings/setup: it starts the setup job and answers
@@ -201,11 +208,18 @@ func (h serverHandlers) queueCoatingRebuilds(ctx context.Context) {
 	dataDir := h.root.Dir()
 	for _, module := range coatingLibraryModules {
 		if h.jobs.Snapshot(module).State == meshjobs.StateBuilding {
+<<<<<<< HEAD
 			h.coatingsSetup.wg.Add(1)
 			go func() {
 				defer h.coatingsSetup.wg.Done()
 				h.requeueAfterBuild(ctx, module)
 			}()
+||||||| 0a04345d
+			go h.requeueAfterBuild(module)
+=======
+			h.coatingsSetup.markRebuild(module, true)
+			go h.requeueAfterBuild(module)
+>>>>>>> 4a2f260e
 			continue
 		}
 		moveCoatingLibraryAsideIfStale(dataDir, module)
@@ -213,9 +227,30 @@ func (h serverHandlers) queueCoatingRebuilds(ctx context.Context) {
 	}
 }
 
+// markRebuild notes that module's rebuild is still to be queued, or that it no longer is.
+func (j *coatingsSetupJob) markRebuild(module string, waits bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !waits {
+		delete(j.rebuild, module)
+		return
+	}
+	if j.rebuild == nil {
+		j.rebuild = map[string]bool{}
+	}
+	j.rebuild[module] = true
+}
+
 // requeueAfterBuild waits for module's running build to end (bounded), then moves the
 // library aside if it is stale and enqueues its rebuild.
+<<<<<<< HEAD
 func (h serverHandlers) requeueAfterBuild(ctx context.Context, module string) {
+||||||| 0a04345d
+func (h serverHandlers) requeueAfterBuild(module string) {
+=======
+func (h serverHandlers) requeueAfterBuild(module string) {
+	defer h.coatingsSetup.markRebuild(module, false)
+>>>>>>> 4a2f260e
 	poll := h.coatingsSetup.requeuePoll
 	if poll <= 0 {
 		poll = 2 * time.Second

@@ -15,10 +15,11 @@ package firstperson
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"regexp"
+
+	"github.com/llampwall/infinite-theater-3d/internal/librev"
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // SchemaFirstPerson is the version of the index.json and the GLBs it names, as the view
@@ -57,7 +58,41 @@ import (
 // arsenal's 1024 side instead of 256 (himap pieces_armure.go ignored SurfaceCote).
 // 21 (feat/fp-flag-pickup, 2026-12-10): rigs bake `relaxed/any/any/any/ready_initial` as action
 // `ready_initial` (the CTF flag's draw, jmad 34bf179a, played at its pickup).
-const SchemaFirstPerson = 21
+// 22 (fix/flag-sprint-fp, 2026-12-24): each clip carries its frame events (Clip.Events: member
+// +0x10, himap animation_key_events.go), so the viewer lets a draw give way to a sprint at its
+// `allow_sprint_interrupt` and to any action at its `allow_interruption`; and rigs bake
+// `any/any/any/any/throw_weapon` (the flag's juggle and throw, jmad 34bf179a [60]); `ready_initial`
+// comes from the `any` row (the flag's draw 48), the `relaxed` row (72) only when `any` lacks it.
+// 23 (fix/fp-fire-variants, 2026-12-25): each action variant carries its stored weight
+// (Action.Weight: clip record +0x14, himap AnimationGraphe.Poids), so the viewer picks among an
+// action's variants by the game's rule on every shot instead of always playing variant 0.
+// 25 (24 and 30 up are other lines' builds): the images are the game's own blocks where it stores BC7,
+// BC1 or BC5, else KTX2 (internal/texdepot), the arm pieces' names the whole digest too.
+const SchemaFirstPerson = 25
+
+// LibraryName is the first-person library's folder in the data folder (internal/librev has the layout).
+const LibraryName = "first-person"
+
+// LibraryDir is the folder this build reads the first-person library from.
+func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaFirstPerson) }
+
+// ServedDir is the folder the first-person library is served from: LibraryDir's, or the last
+// version's while this one has none (librev.ServedDir).
+func ServedDir(dataDir string) string {
+	return librev.ServedDir(dataDir, LibraryName, SchemaFirstPerson)
+}
+
+// LibraryBuildDir is the folder this build writes the first-person library into, and every rig built
+// on request (weapon_models.go).
+func LibraryBuildDir(dataDir string) string {
+	return librev.BuildDir(dataDir, LibraryName, SchemaFirstPerson)
+}
+
+// LibraryFile is where the library file `name` is read from: a rig built on request is in this
+// revision's folder while the library may still be the old folder's.
+func LibraryFile(dataDir, name string) string {
+	return librev.File(dataDir, LibraryName, SchemaFirstPerson, name, texdepot.Exists)
+}
 
 // EffectMarker is a marker an idle effect emits at, on the rig: its name (StringID, hex), the bone
 // that carries it (its glTF node name), and its position and rotation (quaternion x, y, z, w) in the
@@ -88,20 +123,14 @@ func RigFile(glb []byte) string {
 	return prefixeRig + hex.EncodeToString(e[:])[:LongueurEmpreinteRig] + ".glb"
 }
 
-// textureFile returns the depot file name of a shared image: texture-<32 hex>.<ext>, the
-// content digest.
-func textureFile(data []byte, ext string) string {
-	e := sha256.Sum256(data)
-	return "texture-" + hex.EncodeToString(e[:]) + "." + ext
-}
-
-// libraryFileNamePattern is the only file names the library folder holds: the index, the
-// arm catalog, a rig, and a depot texture.
-// LOCAL-CHANGE (infinite-theater-3d): depot textures may also be KTX2 (the KTX2 pass output).
-var libraryFileNamePattern = regexp.MustCompile(`^(index\.json|bras\.json|rig-[0-9a-f]{16}\.glb|piece-[0-9a-f]{8}-[0-9a-f]{8}\.glb|texture-([0-9a-f]{16}|[0-9a-f]{64})\.(png|jpg|ktx2))$`)
+// libraryFileNamePattern is the only file names the library folder holds beside its shared images
+// (texdepot.IsImage): the index, the arm catalog, a rig and an arm piece.
+var libraryFileNamePattern = regexp.MustCompile(`^(index\.json|bras\.json|rig-[0-9a-f]{16}\.glb|piece-[0-9a-f]{8}-[0-9a-f]{8}\.glb)$`)
 
 // IsLibraryFileName says whether `name` is a file the rigs route serves.
-func IsLibraryFileName(name string) bool { return libraryFileNamePattern.MatchString(name) }
+func IsLibraryFileName(name string) bool {
+	return libraryFileNamePattern.MatchString(name) || texdepot.IsImage(name)
+}
 
 // Index is the first-person/index.json the view reads: the schema marker, the generator tag,
 // the per-weapon rig entries, the per-file rig entries, the failures, and the texture depot
@@ -118,27 +147,6 @@ type Index struct {
 	Rigs      []Rig         `json:"rigs"`
 	Failures  []Failure     `json:"failures"`
 	Textures  Textures      `json:"textures"`
-	// Partial: true when the build wrote rigs for a subset of the game's roster (Options.Only,
-	// the ranked-only setup build): the rest of the roster's rigs are still due from the full
-	// build (the server's JobFirstPersonFull). A library that predates the flag (no field)
-	// is not partial.
-	Partial bool `json:"partial,omitempty"`
-}
-
-// FirstPersonLibraryPartial reports whether the first-person library's index.json is a
-// partial build (the "partial" flag the ranked-only setup build sets): the rest of the
-// roster's rigs are still due from the full build (the server's JobFirstPersonFull). A
-// library whose index is absent or unreadable, or that predates the flag (no field), is
-// not partial.
-func FirstPersonLibraryPartial(dataDir string) bool {
-	raw, err := os.ReadFile(filepath.Join(dataDir, "first-person", "index.json"))
-	if err != nil {
-		return false
-	}
-	var idx struct {
-		Partial bool `json:"partial"`
-	}
-	return json.Unmarshal(raw, &idx) == nil && idx.Partial
 }
 
 // WeaponEntry is one weapon and the file of its rig.
@@ -184,6 +192,28 @@ type Clip struct {
 	FrameCount      int     `json:"frameCount"`
 	FrameRate       int     `json:"frameRate"`
 	DurationSeconds float64 `json:"durationSeconds"`
+	// Events: the clip's frame (key) events in the clip's own order (schema 22), each named as the
+	// game's frame event enum names it (`allow_interruption`, `allow_sprint_interrupt`,
+	// `primary_keyframe`...). Left out for a clip without any.
+	Events []ClipEvent `json:"events,omitempty"`
+}
+
+// ClipEvent is one frame event of a clip: its type's name and the clip frame it lies on.
+type ClipEvent struct {
+	Name  string `json:"name"`
+	Frame int    `json:"frame"`
+}
+
+// clipEvents converts a clip's frame events for the index; nil without any.
+func clipEvents(keys []himap.ClipKeyEvent) []ClipEvent {
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]ClipEvent, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, ClipEvent{Name: k.Name(), Frame: k.Frame})
+	}
+	return out
 }
 
 // Action is one game action, one variant, and the clip that plays it.
@@ -191,6 +221,10 @@ type Action struct {
 	Action  string `json:"action"`
 	Variant int    `json:"variant"`
 	Clip    string `json:"clip"`
+	// Weight: the variant's stored weight (schema 23: animation graph clip record +0x14, a running
+	// total over the action's variant chain), which the viewer's variant pick reads
+	// (web clipVariant3d.ts, the game's rule at exe 0x140639c38).
+	Weight float32 `json:"weight"`
 }
 
 // Failure is one weapon whose rig could not be written.

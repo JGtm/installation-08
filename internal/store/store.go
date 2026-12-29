@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 )
@@ -234,19 +235,71 @@ func derivedName(name, rev string) string {
 
 // MatchDocPath is where a derived document of the match is read: this decoder revision's file
 // when there is one, else the plain name an earlier build wrote (served as long as it is
-// current, never overwritten: writes go to MatchDocWritePath).
+// current, never overwritten: writes go to MatchDocWritePath), else, for a match with neither
+// replay document, the file of the revision that wrote its newest one (OtherRevision says so of
+// the path): a match whose film cannot be decoded again after an update still opens.
 func (r *Root) MatchDocPath(id, name string) (string, error) {
 	d, err := r.matchDir(id)
 	if err != nil {
 		return "", err
 	}
-	if rev := DocumentRevision; rev != "" {
-		p := filepath.Join(d, derivedName(name, rev))
-		if _, err := os.Stat(p); err == nil {
+	plain := filepath.Join(d, name)
+	rev := DocumentRevision
+	if rev == "" {
+		return plain, nil
+	}
+	if p := filepath.Join(d, derivedName(name, rev)); isThere(p) {
+		return p, nil
+	}
+	if isThere(plain) {
+		return plain, nil
+	}
+	if other := newestOtherRevision(d); other != "" {
+		if p := filepath.Join(d, derivedName(name, other)); isThere(p) {
 			return p, nil
 		}
 	}
-	return filepath.Join(d, name), nil
+	return plain, nil
+}
+
+func isThere(path string) bool { _, err := os.Stat(path); return err == nil }
+
+// OtherRevision says whether path is a derived document another decoder revision wrote.
+func OtherRevision(path string) bool {
+	parts := strings.Split(filepath.Base(path), ".")
+	return DocumentRevision != "" && len(parts) > 2 && isRevision(parts[1]) && parts[1] != DocumentRevision
+}
+
+// isRevision says whether s has the form of a decoder revision: ten hex digits.
+func isRevision(s string) bool {
+	return len(s) == 10 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// newestOtherRevision is the decoder revision that wrote the newest replay document in the match
+// folder d, "" when this build's own or the plain one is there: a match's documents are read from
+// one build's set, never mixed.
+func newestOtherRevision(d string) string {
+	if isThere(filepath.Join(d, derivedName(ReplayDocName, DocumentRevision))) || isThere(filepath.Join(d, ReplayDocName)) {
+		return ""
+	}
+	entries, err := os.ReadDir(d)
+	if err != nil {
+		return ""
+	}
+	var newest time.Time
+	found := ""
+	for _, e := range entries {
+		parts := strings.SplitN(e.Name(), ".", 3)
+		if len(parts) != 3 || !isRevision(parts[1]) || parts[0]+"."+parts[2] != ReplayDocName {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.Size() == 0 || (found != "" && !info.ModTime().After(newest)) {
+			continue
+		}
+		newest, found = info.ModTime(), parts[1]
+	}
+	return found
 }
 
 // MatchDocWritePath is where this decoder revision writes a derived document of the match.

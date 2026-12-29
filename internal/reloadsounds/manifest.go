@@ -35,8 +35,9 @@ const ManifestName = "reloads.json"
 // scope-in and scope-out sounds of every weapon's sight (Zoom, zoom.go), 11 every take's gainDb
 // includes the game's loudness normalization (normalizeDb), 12 the first-person reload clips
 // (FirstPerson), the swings' first-person takes (MeleeFirstPerson), and Staged keeps every sound
-// its clips post.
-const ManifestVersion = 12
+// its clips post, 13 a rebuild keeps the friendly hit and shield break takes (removeStaleTakes
+// deleted them as unlisted from version 5 on, so the manifest named files that were gone).
+const ManifestVersion = 13
 
 // takeFile is the name of every take file a manifest lists: reload_<media id, 8 hex digits>.ogg.
 // A rebuild removes the ones its manifest no longer lists, and no other file.
@@ -176,7 +177,7 @@ func (t Take) withMix(m wwise.MediaMix, normalizeDB float64) Take {
 }
 
 // ManifestStatus reads the manifest in dir: built when it is there and readable, stale when its
-// version is older than ManifestVersion.
+// version is not ManifestVersion, older or newer.
 func ManifestStatus(dir string) (built, stale bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
@@ -188,7 +189,7 @@ func ManifestStatus(dir string) (built, stale bool) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return false, false
 	}
-	return true, m.Version < ManifestVersion
+	return true, m.Version != ManifestVersion
 }
 
 // writeManifest writes the manifest into dir.
@@ -234,7 +235,7 @@ func removeStaleTakes(dir string, m *Manifest) (int, error) {
 		}
 	}
 	for _, h := range m.Hits {
-		for _, ts := range [][]HitTake{h.Hit, h.Kill, h.HeadshotKill} {
+		for _, ts := range [][]HitTake{h.Hit, h.Kill, h.HeadshotKill, h.FriendlyHit, h.ShieldBreak} {
 			for _, t := range ts {
 				keep[t.File] = true
 			}

@@ -118,6 +118,18 @@ export interface IdleEmitter {
    */
   particleCenterOffset?: [number, number]
   /**
+   * The emitter's "angle fade range" (+0xdc) and "angle fade cutoff" (+0xe0), DEGREES as the tag
+   * stores them (weapons schema 132); absent when 0. With `APPEARANCE_EDGE_FADE` set they drive the
+   * edge-on fade (particleDraw3d `edgeFadeOf`, vertex program 8b9fc04d L1461-L1484).
+   */
+  angleFadeRange?: number
+  angleFadeCutoff?: number
+  /**
+   * The child effects (8 hex digits) the emitter's effect list names (+0xe4, weapons schema 135),
+   * in record order: each particle the emitter spawns carries them (`carrierSystem`). Absent: none.
+   */
+  effects?: string[]
+  /**
    * The motion fields an emitter read through the Library carries (internal/weapons/lib_effects.go
    * `emitterMotion`; infinite-library docs/research/particle-motion.md, 46731893), absent from older
    * data and himap's reader: Z-15's "emitter flags" (+0x78, `EMITTER_INSIDE_SHAPE`,
@@ -140,12 +152,16 @@ export interface IdleEmitter {
   accelerationStart?: [number, number, number]
   accelerationEnd?: [number, number, number]
   /**
-   * The movement template's physics gravity and drag (`pmov` parameters 0 and 1;
-   * internal/weapons/lib_effects.go `emitterMovement`), absent when 0 or from older data. Drag is
-   * applied (`movementDrag`); gravity is carried, not applied (its constant is OPEN).
+   * The physics movement's gravity, drag and rotational drag (parameters 0, 1 and 2 of the
+   * emitter's own inline movement block, the GPU update's slots 17-19; never the `pmov` template it
+   * names; internal/weapons/lib_effects.go `emitterMovement`), absent when 0 or from older data. Each step the game does
+   * v.z -= dt gravity GRAVITY_SCALE, v *= 1 - dt drag, rotation rate *= 1 - dt rotationalDrag
+   * (infinite-library effects-gaps.md "Particle gravity", CONFIRMED): `gravityOffset`,
+   * `movementDrag`, `movementRotationalDrag`.
    */
   movementGravity?: ParticleFunction
   movementDrag?: ParticleFunction
+  movementRotationalDrag?: ParticleFunction
 }
 
 export interface IdleTexture {
@@ -158,6 +174,8 @@ export interface IdleTexture {
   signed: boolean
   /** One channel (the game replicates it into R, G, B, A); written R=G=B=value, A=255. */
   mono?: boolean
+  /** Shot tracers (schema 148): the pixel program's swizzle on the PNG, channel i = dot(rows[i], texel) + add[i]. */
+  swizzle?: { rows: number[][]; add: number[] }
 }
 
 export interface IdleRender {
@@ -214,6 +232,13 @@ export interface IdleSystem {
    */
   nearFade?: [number, number]
   farFade?: [number, number]
+  /**
+   * effectScale: the effect's instance scale, effect +0x34 = the effe root's global size scale
+   * (+0x3c) x the creation scale (`internal/weapons` IdleSystem.EffectScale); absent: 1. The vertex
+   * program divides the near-fade depth by it and multiplies the camera offset shift by it
+   * (`effectScaleOf`, infinite-library effect-placement-flags.md 7b/7c). Spike ab351e9c 0.5.
+   */
+  effectScale?: number
   /**
    * eventStart: seconds after its effect starts that this system's event starts (its event's delay
    * minimum, after the earlier events' delays and durations for a sequential level of detail; the
@@ -307,6 +332,20 @@ export function idleEffectShown(effect: IdleEffect, variant = effect.drawnVarian
 export type IdleEffectTable = Readonly<Record<string, readonly IdleEffect[]>>
 
 /** Function types the index carries (`himap/effet_arme.go`). */
+/**
+ * PARTICLE_BW_POINT_SCALE and particleBWPoint: the particle update compute (shbc 87d4e118, lines
+ * 3667-3682 and the store at 3771) writes a particle's alphaBlackPoint and alphaWhitePoint to its
+ * buffer's +112 pair as saturate(value) x 0x3FEFFFEB (0.99999), CONFIRMED; the pixel programs read
+ * that pair raw (c8fefad4 pixel 98683624 L1142-1168). A curve that dips below 0 (kill effect
+ * 80fa893c system 0: black point min 0 max 0.5, -0.07 at mid life) is therefore 0 in the game; taken
+ * raw, its remap lifted alpha 0 to about 0.06 over the whole quad, and at intensity 500 the
+ * additive quads drew solid orange.
+ */
+export const PARTICLE_BW_POINT_SCALE = 0.99999
+export function particleBWPoint(v: number): number {
+  return Math.min(1, Math.max(0, v)) * PARTICLE_BW_POINT_SCALE
+}
+
 export const FN_IDENTITY = 0
 export const FN_CONSTANT = 1
 export const FN_PERIODIC = 3
@@ -339,6 +378,22 @@ export const CAMERA_THIRD_PERSON = 2
 export const APPEARANCE_RANDOM_MIRROR_U = 1 << 0
 export const APPEARANCE_RANDOM_MIRROR_V = 1 << 1
 export const APPEARANCE_RANDOM_ROTATION = 1 << 2
+/**
+ * Bit 3, "bitmap authored vertically": a starting rotation of 0.75 turn when bit 2 (random
+ * rotation) is off (the particle spawner 0x14099e27c tests bit 2 at 0x14099e35e, then bit 3 at
+ * 0x14099e368, and writes 0x3f400000 at 0x14099ea7d; infinite-library appearance-bits-wired.md,
+ * CONFIRMED from the exe). The vertex program 8b9fc04d turns the quad by (starting rotation +
+ * rotation) x 2 pi about the particle's axis, counterclockwise from Right toward Up as this
+ * viewer's own turn (the Rodrigues matrix at e478aa64_8b9fc04d lines 813-840, applied to the
+ * basis at 1168-1176), so at 0.75 turn the picture's up lies along Right: the travel direction
+ * on a style 2 billboard (muzzle flames along the barrel).
+ */
+export const APPEARANCE_BITMAP_VERTICAL = 1 << 3
+/** startingRotation is the turn (0..1) a particle starts at from its emitter's appearance bits 2 and 3; `rnd302` its own random draw. */
+export function startingRotation(appearance: number, rnd302: () => number): number {
+  if (appearance & APPEARANCE_RANDOM_ROTATION) return rnd302()
+  return appearance & APPEARANCE_BITMAP_VERTICAL ? 0.75 : 0
+}
 export const APPEARANCE_INTENSITY_ALPHA = 1 << 4
 export const APPEARANCE_EDGE_FADE = 1 << 5
 /** Double-sided (no backface culling): the emitter's own bit 6 of `emitter.appearance`. */
@@ -367,10 +422,116 @@ export const SYSTEM_LIVE_FOREVER = 1 << 12
 export const SYSTEM_NO_VELOCITY = 1 << 13
 export const SYSTEM_NO_ADS = 1 << 16
 export const SYSTEM_KILLED_WITH_EVENT = 1 << 19
+/**
+ * System flags bit 7, "don't render system" (Z-15 effe.xml "particle systems/flags"). CONFIRMED from
+ * the exe (infinite-library effect-system-flags.md section 1): its one reader is the per-frame draw
+ * collection (0x14052c155), which returns before building the system's particle render objects;
+ * system creation and the update job never read it, so the system is created and simulated and
+ * only never drawn. 94 systems carry it (53 effects, 14 prt3, all GPU, one emitter each), and 89 of
+ * them are CARRIERS: the emitter names a child effect each particle carries (the Spike's ab351e9c
+ * event 2 system 0, prt3 c862e267, carries 187ef3ed, a trail generator d0470cae plus a sprite
+ * system a3d0cb5c; that the children still spawn for a flagged system is INFERRED).
+ */
+export const SYSTEM_DONT_RENDER = 1 << 7
 
-/** Emission shapes (plugin enum) whose routines are decoded (`shapeSpawn`). */
+/**
+ * renderedSystems: `systems` without the ones flagged "don't render system" (SYSTEM_DONT_RENDER),
+ * the same array when none is. Applied where each effect index is parsed (shot and grenade effects,
+ * level and Forge object effects, weapon idle effects, the Shroud's shell), so no pool, GPU
+ * simulation or warm-up draw is ever made for them and every system index downstream is the kept one.
+ * A flagged system whose emitter names child effects (`carrierSystem`) is not lost: `withRenderedSystems`
+ * keeps it apart as a carrier.
+ */
+export function renderedSystems<T extends { flags?: number }>(systems: T[]): T[] {
+  return systems.some((s) => ((s?.flags ?? 0) & SYSTEM_DONT_RENDER) !== 0)
+    ? systems.filter((s) => ((s?.flags ?? 0) & SYSTEM_DONT_RENDER) === 0)
+    : systems
+}
+
+/**
+ * carrierSystem: `s` is flagged "don't render system" and its emitter names child effects (weapons
+ * schema 135, `IdleEmitter.effects`): the game simulates its particles and draws only the effects
+ * each particle carries. That the children still spawn under the flag is INFERRED (the update job
+ * never reads the bit; the child-spawn code is not located; infinite-library effect-system-flags.md).
+ */
+export function carrierSystem(s: { flags?: number; emitter?: { effects?: readonly string[] } } | null | undefined): boolean {
+  return !!s && ((s.flags ?? 0) & SYSTEM_DONT_RENDER) !== 0 && (s.emitter?.effects?.length ?? 0) > 0
+}
+
+/**
+ * withRenderedSystems: effect `e` with its systems through `renderedSystems` (the same object when
+ * none is dropped), and its carriers (`carrierSystem`) kept apart in `carriers`, out of `systems`:
+ * no draw pool, program or warm-up draw is ever made for a carrier's own sprites, and only a path
+ * that plays child effects (gameShotEffects3d `playCarried`) reads them. A flagged system without
+ * children is dropped.
+ */
+export function withRenderedSystems<E extends { systems: { flags?: number }[] }>(e: E): E & { carriers?: E['systems'] } {
+  const kept = renderedSystems(e.systems)
+  if (kept === e.systems) return e
+  const carriers = e.systems.filter((s) => carrierSystem(s as Parameters<typeof carrierSystem>[0]))
+  return carriers.length > 0 ? { ...e, systems: kept, carriers } : { ...e, systems: kept }
+}
+
+/**
+ * Emission shapes (Z-15's enum: 0 sprayer, 1 globe, 2 tube, 3 halo, 4 impact contour, 5 impact area,
+ * 6 debris, 7 line, 8 custom points, 9 cube, 10 cylinder) whose routines are decoded (`shapeSpawn`).
+ */
 export const SHAPE_GLOBE = 1
-const SHAPE_RING = 2
+/** Emission shape 2, Z-15's "tube": the exe's routine 0x14099f9a4, a circle in local YZ (`shapeSpawn`). */
+const SHAPE_TUBE = 2
+/**
+ * Emission shape 6, Z-15's "debris": a globe's positions without its outward direction (`shapeSpawn`),
+ * then, in a world-coordinate system, dropped onto the ground (`groundSnap`).
+ * GPU systems spawn on the same CPU routine (the spawn compute d0c4797a only copies the records).
+ */
+export const SHAPE_DEBRIS = 6
+
+/**
+ * The ground snap of emission shape 6 (infinite-library coverage-billboard-type.md section 8,
+ * CONFIRMED from the exe: 0x14063a428 -> 0x14063aa36 -> 0x1410b26c4, hit handler 0x1424a7edc). For a
+ * world-coordinate system the spawner casts a ray straight down from DEBRIS_RAY_UP above the
+ * particle's start to DEBRIS_RAY_DOWN below it; on a hit the particle starts DEBRIS_LIFT along the
+ * surface normal from the hit point and, unless the emitter overrides the particle direction, moves
+ * along the normal at its speed. On a miss its position and velocity are not stored (`0x14063aa5c`);
+ * INFERRED (the reader of the record's flag is not read): it never draws.
+ */
+export const DEBRIS_RAY_UP = 1
+export const DEBRIS_RAY_DOWN = 1
+export const DEBRIS_LIFT = 0.005
+
+/** A ground hit in the particles' frame (`GroundProbe`): the point and the surface's unit normal. */
+export interface GroundHit {
+  x: number
+  y: number
+  z: number
+  nx: number
+  ny: number
+  nz: number
+}
+
+/**
+ * GroundProbe: the map's ground for emission shape 6's snap (`EffectInputs.ground`). `down` casts the
+ * game's ray from the point (x, y, z) of the particles' frame (GLB axes, the frame `Pools.write`
+ * places them in): straight down in world axes, from DEBRIS_RAY_UP above it to DEBRIS_RAY_DOWN below
+ * it. On a hit it writes the hit point and the surface's normal (facing up the ray), in the same
+ * frame, into `out` and returns true; false on a miss.
+ */
+export interface GroundProbe {
+  down(x: number, y: number, z: number, out: GroundHit): boolean
+}
+
+/**
+ * The billboard styles whose particles never spawn at speed 0 (CONFIRMED, exe 0x14099e60b..0x14099e628:
+ * a velocity property of exactly 0 is replaced by VELOCITY_FLOOR for styles 2, 3 and 9), so a
+ * velocity-aligned quad (billboard 2: Right = normalize(v)) always has an axis.
+ */
+const VELOCITY_FLOOR_STYLES = new Set([2, 3, 9])
+export const VELOCITY_FLOOR = 0.001
+
+/** launchSpeed: the velocity property `v` of a particle under billboard style `billboard` as the spawner stores it (`VELOCITY_FLOOR_STYLES`). */
+export function launchSpeed(v: number, billboard: number): number {
+  return v === 0 && VELOCITY_FLOOR_STYLES.has(billboard) ? VELOCITY_FLOOR : v
+}
 const SHAPE_LINE = 7
 const SHAPE_CYLINDER = 10
 /**
@@ -420,7 +581,7 @@ export function parseIdleEffects(doc: unknown): IdleEffectTable | null {
     const effects = list.filter((e): e is IdleEffect => {
       const x = e as Partial<IdleEffect> | null
       return !!x && typeof x.scaleA === 'string' && Array.isArray(x.systems) && (Array.isArray(x.functions) || x.functions == null) && !!x.markers
-    }).map((e) => (Array.isArray(e.functions) ? e : { ...e, functions: [] }))
+    }).map((e) => withRenderedSystems(Array.isArray(e.functions) ? e : { ...e, functions: [] }))
     if (effects.length > 0) out[key] = effects
   }
   prepareCurveTables(out)
@@ -698,6 +859,33 @@ export function dataScale(fns: readonly IdleFunction[], name: string, depth = 0)
 
 const CAMO_DEFAULT_IMPORTS = Object.freeze({ active_camouflage: 0 })
 
+/**
+ * fedScale is the value of an effect's scale override `name` evaluated on an object whose functions
+ * are `fns` (`firingScales`), by the engine's rule (infinite-library firing-effect-scales.md,
+ * CONFIRMED, exe 0x1404dfc64): the result starts at 0, so a name nothing exports reads 0; a name
+ * that is a fed import reads it (`imports`); an exported function is evaluated (`functionValue`).
+ * Null when the function's chain reaches an import the view does not feed at that moment: the
+ * engine's value would come from game state the view does not have, so the caller leaves it open
+ * (never the function's own default: its `no import default` applies only with no import). A
+ * function whose mapping is a constant does not depend on its import (the Ravager's heat function,
+ * the constant 1). An empty name is no override: 1. FILL: the lookup also asks the object's parent
+ * (the unit holding the weapon) and an engine table; the view has neither, so a name only they
+ * export reads 0 here (3d52840a is exported by neither weapon nor the Spartan ce809021).
+ */
+export function fedScale(fns: readonly IdleFunction[], imports: Readonly<Record<string, number>>, name: string, depth = 0): number | null {
+  if (!name) return 1
+  const f = fns.findLast((g) => g.export === name)
+  if (!f) return name in imports ? Math.min(1, Math.max(0, imports[name])) : 0
+  if (depth > MAX_FUNCTION_DEPTH) return null
+  const constant = f.mapping?.type === FN_CONSTANT && !f.mapping.ranged
+  if (f.import && !(f.import in imports) && !constant) {
+    // An import that is another of the object's functions chains; any other is a game value.
+    if (!fns.some((g) => g.export === f.import)) return null
+    if (fedScale(fns, imports, f.import, depth + 1) === null) return null
+  }
+  return functionValue(fns, imports, name)
+}
+
 /** An object's attachments, each with the names of its scale functions, and the object's functions. */
 export interface AttachedScales {
   effects: readonly { effect: string; scaleA: string; scaleB: string }[]
@@ -799,6 +987,12 @@ export interface EffectInputs {
    * (`forge_object_effects.json` colorOverrides, meshbuild forgeFXColors). Absent: the authored tint stays.
    */
   colorOverrides?: ObjectColorOverrides
+  /**
+   * The map's ground under the particles (`GroundProbe`), for emission shape 6's snap in a
+   * world-coordinate system. Absent (a weapon's idle effect, a caller without the map): shape 6
+   * spawns on its globe unsnapped.
+   */
+  ground?: GroundProbe
 }
 
 /** A placed object's Color Override 1 and 2 (`EffectInputs.colorOverrides`). */
@@ -874,12 +1068,16 @@ function eventDurationBound(s: IdleSystem): number {
  *
  * `once` (seconds on `t`'s clock, null: looping): the event plays a single time from then, unshifted
  * (a triggered effect: Recharge's battery sparks start with their piston's move, levelEffects3d).
+ *
+ * `fromStart`: `t` is the time since the looping effect was made (the broken shield's arcs, made when
+ * the shield breaks), so loop 0 starts at 0, unshifted, and no particle was born before it. Without it
+ * the effect is taken as already running, its loop at a seeded phase.
  */
-export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: number, inputs: EffectInputs, out: LiveParticle[], once: number | null = null): LiveParticle[] {
+export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: number, inputs: EffectInputs, out: LiveParticle[], once: number | null = null, fromStart = false): LiveParticle[] {
   const spare = recycle(out)
   const p = s.emitter.properties
   const d = eventSeconds(s, rank)
-  const shifted = once !== null ? t - once : t + unitHash(seedOf3(seed, rank, 1)) * d
+  const shifted = once !== null ? t - once : fromStart ? t : t + unitHash(seedOf3(seed, rank, 1)) * d
   if (shifted < 0) return out
   const loop = once !== null ? 0 : Math.floor(shifted / d)
   // The closures below are made once a call over mutable state (no per-particle garbage): `sysLoop`
@@ -937,7 +1135,7 @@ export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: num
   // The loops whose particles may still live: as far back as the longest lifespan reaches.
   const longest = forever ? Infinity : p.lifespan ? Math.max(Math.abs(p.lifespan.min), Math.abs(p.lifespan.max)) : 1
   const back = killed || once !== null ? 0 : Math.min(MAX_LOOKBACK_LOOPS, Math.ceil(longest / d))
-  for (let L = loop - back; L <= loop; L++) {
+  for (let L = fromStart ? Math.max(0, loop - back) : loop - back; L <= loop; L++) {
     tau = shifted - L * d
     sysLoop = L
     const start = Math.max(0, Math.floor(p.startingCount ? propertyAt(p.startingCount, si) : 0))
@@ -978,7 +1176,9 @@ export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: num
       ageNorm = forever ? 0 : age / life
       // Past the cap the oldest is dropped: its object is moved to the end and rewritten.
       const target = out.length >= MAX_LIVE_PER_SYSTEM ? out.shift()! : (spare.pop() ?? newParticle())
-      out.push(particleAt(s, particleInput, age, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, target))
+      // A shape 6 particle whose ground ray misses draws nothing (`particleAt` answers null).
+      if (particleAt(s, particleInput, age, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, target, inputs.ground)) out.push(target)
+      else spare.push(target)
     }
   }
   return out
@@ -1113,15 +1313,63 @@ export function blendIntegrals(f: ParticleFunction, input: (k: number) => number
 }
 
 /**
- * movementDrag is the emitter's movement-template drag (1/s; `pmov` physics parameter 1, the GPU
- * update 87d4e118's p18: v += dt * (... - p18 * v), infinite-library particle-motion.md section 4)
+ * movementDrag is the emitter's physics movement drag (1/s; `pmov` physics parameter 1, the GPU
+ * update 87d4e118's p18: v *= 1 - dt p18, infinite-library effects-gaps.md "Particle gravity")
  * when it is a plain constant, else 0. A drag function that varies (none seen) is not modeled.
- * Gravity (p17) is exported but not applied: its constant k (update data +2512.w) is OPEN.
  */
 export function movementDrag(s: IdleSystem): number {
-  const f = s.emitter.movementDrag
+  return plainConstant(s.emitter.movementDrag)
+}
+
+/**
+ * movementRotationalDrag is the physics movement's rotational drag (1/s; `pmov` physics parameter 2:
+ * rotation rate *= 1 - dt p2 each step, effects-gaps.md "Particle gravity") when it is a plain
+ * constant, else 0.
+ */
+export function movementRotationalDrag(s: IdleSystem): number {
+  return plainConstant(s.emitter.movementRotationalDrag)
+}
+
+function plainConstant(f: ParticleFunction | undefined): number {
   if (!f || f.type !== FN_CONSTANT || f.modifier || (f.ranged && f.max !== f.min)) return 0
   return Math.max(0, f.min)
+}
+
+/**
+ * GRAVITY_SCALE: the world units per second squared one unit of a physics movement's gravity adds
+ * downward (v.z -= dt p0 GRAVITY_SCALE each step; infinite-library effects-gaps.md "Particle
+ * gravity", CONFIRMED).
+ */
+export const GRAVITY_SCALE = 4.1712594
+
+/**
+ * gravityOffset is the displacement (GLB axes, the location's frame) the physics movement's gravity
+ * has carried a particle by at `age`, under the same drag as the rest of its velocity: dv/dt =
+ * -GRAVITY_SCALE g(s) up - drag v, so its position gains -GRAVITY_SCALE up ∫ (1 - e^(-drag (age - s))) / drag g(s) ds
+ * (∫ (age - s) g(s) ds without drag), its velocity -GRAVITY_SCALE up ∫ e^(-drag (age - s)) g(s) ds.
+ * The gravity's range (Frag 61b3e97b system 3: -0.2..-0.5 by range input 24) resolves as every
+ * ranged property does here (`propertyAt`). Null when there is no gravity, and for a world-coordinate
+ * system whose location's world rotation is not given (as `motionOffset`).
+ *
+ * INFERRED: "up" is the simulation frame's z (Halo z, GLB y): world up for a world-coordinate
+ * system, the location's own up for a local one, the frame the self-acceleration runs in.
+ */
+export function gravityOffset(s: IdleSystem, input: (k: number) => number, age: number, life: number, seed: number, worldToEmitter: readonly number[] | null, out?: [number, number, number], velOut?: [number, number, number]): [number, number, number] | null {
+  const f = s.emitter.movementGravity
+  if (!f || (s.flags & SYSTEM_NO_VELOCITY) !== 0) return null
+  const drag = movementDrag(s)
+  const [i1, i2] = drag > 0 ? dragIntegrals(f, input, age, life, seed, drag) : blendIntegrals(f, input, age, life, seed)
+  // Halo z up is GLB +y.
+  const dy = -GRAVITY_SCALE * i2
+  const vy = -GRAVITY_SCALE * i1
+  if (s.coordinateSystem !== 0) {
+    if (velOut) vec3(velOut, 0, vy, 0)
+    return vec3(out, 0, dy, 0)
+  }
+  const m = worldToEmitter
+  if (!m) return null
+  if (velOut) vec3(velOut, m[1] * vy, m[4] * vy, m[7] * vy)
+  return vec3(out, m[1] * dy, m[4] * dy, m[7] * dy)
 }
 
 /**
@@ -1180,7 +1428,7 @@ export function motionOffset(s: IdleSystem, input: (k: number) => number, age: n
   const E = s.emitter.accelerationEnd
   if (!S || !E || (s.flags & SYSTEM_NO_VELOCITY) !== 0) return null
   const f = s.emitter.properties.selfAcceleration
-  // Drag (the movement template's, `movementDrag`) damps the whole velocity: dv/dt = a - drag v, so
+  // Drag (the emitter's own movement block's, `movementDrag`) damps the whole velocity: dv/dt = a - drag v, so
   // the added velocity is ∫ e^(-drag (age - s)) a(s) ds and the displacement ∫ (1 - e^(-drag (age - s))) / drag a(s) ds.
   const drag = movementDrag(s)
   const [k1, k2] = drag > 0 ? dragKernels(drag, age) : [age, (age * age) / 2]
@@ -1224,9 +1472,11 @@ export function spawnOffset(s: IdleSystem, spawnInput: (k: number) => number, se
 /**
  * particleAt evaluates one particle's state from its inputs: `input` now, `spawnInput` at its birth,
  * `life` its lifespan (seconds, Infinity: forever), `worldToEmitter` the location's rotation from
- * world axes (`EffectInputs.worldToEmitter`). Written into `o` (every field), which it returns.
+ * world axes (`EffectInputs.worldToEmitter`), `ground` the map's ground (`EffectInputs.ground`).
+ * Written into `o` (every field), which it returns; null (nothing written) for a shape 6 particle
+ * whose ground ray misses (`groundSnap`).
  */
-function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rnd: (j: number) => number, life: number, spawnInput: (k: number) => number, worldToEmitter: readonly number[] | null, team: readonly [number, number, number] | undefined, objectColors: ObjectColorOverrides | undefined, o: LiveParticle): LiveParticle {
+function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rnd: (j: number) => number, life: number, spawnInput: (k: number) => number, worldToEmitter: readonly number[] | null, team: readonly [number, number, number] | undefined, objectColors: ObjectColorOverrides | undefined, o: LiveParticle, ground?: GroundProbe): LiveParticle | null {
   const p = s.emitter.properties
   PA_PROPS = p
   PA_RAW_INPUT = input
@@ -1247,14 +1497,34 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const emission = v('emissionRadius', 0)
   const flags = s.emitter.emitterFlags ?? 0
   const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v('emissionAngle', 0), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
-  const dir0 = shaped && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  let dir0 = shaped && s.emitter.shape !== SHAPE_DEBRIS && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  if (sprayer && (flags & EMITTER_OVERRIDE_DIRECTION) === 0) {
+    const angle = v('emissionAngle', 0)
+    if (angle !== 0) dir0 = sprayerCone(dir0, angle, rnd, PA_DIR)
+  }
+  const si = spawnOffset(s, spawnInput, seedFor('translationalOffset'), PA_SPAWN)
+  const c = cube ? cubeSpawn(emission, (flags & EMITTER_INSIDE_SHAPE) !== 0, s.emitter.axisScale, rnd, PA_CUBE) : shaped ? shaped.pos : ZERO3
+  // The start point before the travel: the spawn point's offset plus the shape's point.
+  let bx = si[0] + c[0]
+  let by = si[1] + c[1]
+  let bz = si[2] + c[2]
+  // Emission shape 6 in a world-coordinate system: dropped onto the ground under its start (`groundSnap`),
+  // moving along the surface's normal; a miss draws nothing.
+  if (ground && s.emitter.shape === SHAPE_DEBRIS && s.coordinateSystem === 0) {
+    if (!ground.down(bx, by, bz, PA_HIT)) return null
+    bx = PA_HIT.x + DEBRIS_LIFT * PA_HIT.nx
+    by = PA_HIT.y + DEBRIS_LIFT * PA_HIT.ny
+    bz = PA_HIT.z + DEBRIS_LIFT * PA_HIT.nz
+    if ((flags & EMITTER_OVERRIDE_DIRECTION) === 0) dir0 = vec3(PA_DIR, PA_HIT.nx, PA_HIT.ny, PA_HIT.nz)
+  }
   const dx = dir0[0]
   const dy = dir0[1]
   const dz = dir0[2]
   const along = sprayer ? emission : 0
   const radius = sprayer || cube || shaped ? 0 : emission
   const ra = rnd(201) * Math.PI * 2
-  const speed0 = (s.flags & SYSTEM_NO_VELOCITY) !== 0 ? 0 : v('velocity', 0)
+  // The spawner's speed floor for velocity-aligned styles (`launchSpeed`).
+  const speed0 = (s.flags & SYSTEM_NO_VELOCITY) !== 0 ? 0 : launchSpeed(v('velocity', 0), s.emitter.billboard)
   // The movement template's drag damps the launch speed: v = v0 e^(-drag age), travel v0 (1 - e^(-drag age)) / drag.
   const drag = movementDrag(s)
   const travel = drag > 0 ? speed0 * dragKernels(drag, age)[0] : speed0 * age
@@ -1266,30 +1536,29 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const wx = dy * uz - dz * uy
   const wy = dz * ux - dx * uz
   const wz = dx * uy - dy * ux
-  const si = spawnOffset(s, spawnInput, seedFor('translationalOffset'), PA_SPAWN)
-  const c = cube ? cubeSpawn(emission, (flags & EMITTER_INSIDE_SHAPE) !== 0, s.emitter.axisScale, rnd, PA_CUBE) : shaped ? shaped.pos : ZERO3
-  const cx = c[0]
-  const cy = c[1]
-  const cz = c[2]
   const mo = motionOffset(s, input, age, life, seedFor('selfAcceleration'), worldToEmitter, PA_MOTION, PA_ACCVEL) ?? ZERO3
   const av = mo === ZERO3 ? ZERO3 : PA_ACCVEL
-  const mx = mo[0]
-  const my = mo[1]
-  const mz = mo[2]
-  // The live velocity: the launch speed along the direction plus what the self-acceleration has
-  // added. Input 18 is 0.1 x its length (CONFIRMED, GPU update 87d4e118 lines 1163-1173: k == 18
+  // The physics movement's gravity (`gravityOffset`), under the same drag.
+  const go = gravityOffset(s, input, age, life, paGravitySeed(s), worldToEmitter, PA_GRAVITY, PA_GRAVVEL)
+  const gv = go ? PA_GRAVVEL : ZERO3
+  const gp = go ?? ZERO3
+  const mx = mo[0] + gp[0]
+  const my = mo[1] + gp[1]
+  const mz = mo[2] + gp[2]
+  // The live velocity: the launch speed along the direction plus what the self-acceleration and
+  // gravity have added. Input 18 is 0.1 x its length (CONFIRMED, GPU update 87d4e118 lines 1163-1173: k == 18
   // returns sqrt(v.v) * 0.1 of the record's +16 velocity; infinite-library forge-objects.md
   // "Solitude's spark streaks"), and a velocity-aligned billboard lies along it (billboard 2:
-  // Right = normalize(v), coverage-billboard-type.md section 4). The movement template's drag is in
-  // both terms (`movementDrag`); its gravity is NOT MODELED (its constant k is OPEN).
-  const lvx = dx * launch + av[0]
-  const lvy = dy * launch + av[1]
-  const lvz = dz * launch + av[2]
+  // Right = normalize(v), coverage-billboard-type.md section 4). The physics movement's drag is in
+  // every term (`movementDrag`), its gravity the last (`gravityOffset`).
+  const lvx = dx * launch + av[0] + gv[0]
+  const lvy = dy * launch + av[1] + gv[1]
+  const lvz = dz * launch + av[2] + gv[2]
   const lv = Math.sqrt(lvx * lvx + lvy * lvy + lvz * lvz)
   PA_SPEED = 0.1 * lv
-  const x = si[0] + cx + mx + dx * (along + travel) + radius * (ux * Math.cos(ra) + wx * Math.sin(ra))
-  const y = si[1] + cy + my + dy * (along + travel) + radius * (uy * Math.cos(ra) + wy * Math.sin(ra))
-  const z = si[2] + cz + mz + dz * (along + travel) + radius * (uz * Math.cos(ra) + wz * Math.sin(ra))
+  const x = bx + mx + dx * (along + travel) + radius * (ux * Math.cos(ra) + wx * Math.sin(ra))
+  const y = by + my + dy * (along + travel) + radius * (uy * Math.cos(ra) + wy * Math.sin(ra))
+  const z = bz + mz + dz * (along + travel) + radius * (uz * Math.cos(ra) + wz * Math.sin(ra))
   // The emitter's color override (Team Color: the play's team slot; Color Override 1 and 2: the placed
   // object's colors; replacing or tinting). A Forge FX object's override replaces the color (CONFIRMED,
   // infinite-library forge-objects.md N-forgefx); that it is the tint property it replaces is INFERRED.
@@ -1305,8 +1574,8 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   // particleBlackWhite). The particle's own alpha is not remapped here: remapping it at the vertex
   // (the earlier port of the Library's effects-model.js) left an alpha of 1 at 1 whatever the points,
   // so no emitter ever eroded.
-  const alphaBlack = v('alphaBlackPoint', 0)
-  const alphaWhite = v('alphaWhitePoint', 1)
+  const alphaBlack = particleBWPoint(v('alphaBlackPoint', 0))
+  const alphaWhite = particleBWPoint(v('alphaWhitePoint', 1))
   const alphaRaw = Math.min(1, Math.max(0, v('alpha', 1) * v('alpha2', 1)))
   let alpha = alphaRaw
   // intensityAffectsAlpha (bit 4, appearance-bits-wired.md): on top of the glow color term above,
@@ -1316,7 +1585,12 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   // randomRotation (bit 2): an extra, per-particle-fixed random turn added to the authored
   // rotation/rotationRate curve, from the particle's own seed (rnd(302): the next free random
   // index after rand0/rand1 at 300/301).
-  const rotation = v('rotation', 0) + v('rotationRate', 0) * age + (appearance & APPEARANCE_RANDOM_ROTATION ? rnd(302) : 0)
+  // The physics movement's rotational drag damps the rate (rate e^(-r age)), so the turn the rate
+  // has added by `age` is rate (1 - e^(-r age)) / r (`movementRotationalDrag`).
+  const rotDrag = movementRotationalDrag(s)
+  const turned = rotDrag > 0 ? dragKernels(rotDrag, age)[0] : age
+  // bitmapVertical (bit 3, without bit 2): a fixed 0.75 turn instead (startingRotation).
+  const rotation = v('rotation', 0) + v('rotationRate', 0) * turned + startingRotation(appearance, () => rnd(302))
   // randomMirrorU/V (bits 0/1): a per-particle random flip of the billboard's U/V, chosen once per
   // particle (rnd(303)/rnd(304), fixed for its life) and packed as one 0-3 code (bit 0 U, bit 1 V)
   // for the instanced aBill.w slot (particleDraw3d's Pools.write/VERTEX decode it).
@@ -1375,8 +1649,15 @@ const PA_DIR: [number, number, number] = [0, 0, 0]
 const PA_PERP: [number, number, number] = [0, 0, 0]
 const PA_SPAWN: [number, number, number] = [0, 0, 0]
 const PA_CUBE: [number, number, number] = [0, 0, 0]
+const PA_HIT: GroundHit = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0 }
 const PA_MOTION: [number, number, number] = [0, 0, 0]
 const PA_ACCVEL: [number, number, number] = [0, 0, 0]
+const PA_GRAVITY: [number, number, number] = [0, 0, 0]
+const PA_GRAVVEL: [number, number, number] = [0, 0, 0]
+/** The gravity function's seed: drawn like a property's (`paSeedFor`), only when it is periodic. */
+function paGravitySeed(s: IdleSystem): number {
+  return s.emitter.movementGravity?.type === FN_PERIODIC ? Math.floor(PA_RND(500 + nameCode('movementGravity')) * 0x7fffffff) : 0
+}
 const PA_TINT: [number, number, number] = [0, 0, 0]
 const PA_TINT2: [number, number, number] = [0, 0, 0]
 const ZERO3: readonly number[] = Object.freeze([0, 0, 0])
@@ -1422,7 +1703,7 @@ function recycle(out: LiveParticle[]): LiveParticle[] {
   return spare
 }
 
-const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_RING, SHAPE_LINE, SHAPE_CYLINDER])
+const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_TUBE, SHAPE_DEBRIS, SHAPE_LINE, SHAPE_CYLINDER])
 
 /** Emitter flag (`emitterFlags`): a cylinder's direction is a random unit vector (the exe draws it from a table). */
 export const EMITTER_RANDOM_DIRECTION = 0x01
@@ -1440,6 +1721,10 @@ export const EMITTER_RANDOM_DIRECTION = 0x01
  *    EMITTER_OVERRIDE_DIRECTION (the routine then leaves the direction unwritten). The Oddball
  *    crackle 00407324 is a globe of radius 0.01 and 0.015 (infinite-library oddball-effect-chain.md
  *    14 item 6); it was spawned on a ring before.
+ *  - GLOBE POSITION (6, 0x14110d560, read 2026-12-22 with libtool exe func): the globe's position,
+ *    EMITTER_INSIDE_SHAPE included; the routine writes no direction, so the particle keeps the
+ *    emission direction (INFERRED: what the record holds before it is not read). The flames of the
+ *    Ravager's charged blast 13afb919 (radius 2 to 2.5) stood on one ring before.
  *  - LINE (7, 0x14099f460): position (0, t, 0), t uniform in [-r, r]: along local Y, half-length
  *    r × the Y scale, a point at r = 0; direction a cone about +X of half-angle A, (cos φ, sin φ sin θ,
  *    sin φ cos θ), φ uniform in [0, A], θ in [0, 2π).
@@ -1462,7 +1747,7 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   let d0: number
   let d1: number
   let d2: number
-  if (shape === SHAPE_GLOBE) {
+  if (shape === SHAPE_GLOBE || shape === SHAPE_DEBRIS) {
     const zc = 2 * rnd(221) - 1
     const k = Math.sqrt(Math.max(0, 1 - zc * zc))
     d0 = k * Math.cos(th)
@@ -1480,7 +1765,7 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
     d0 = Math.cos(phi)
     d1 = Math.sin(phi) * Math.sin(th)
     d2 = Math.sin(phi) * Math.cos(th)
-  } else if (shape === SHAPE_RING) {
+  } else if (shape === SHAPE_TUBE) {
     const rr = inside ? r * Math.sqrt(rnd(223)) : r
     p0 = 0
     p1 = rr * Math.sin(th)
@@ -1513,6 +1798,49 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   o.pos[2] = -p1 * axisScale[2]
   unitInto(d0, d2, -d1, o.dir)
   return o
+}
+
+/**
+ * sprayerCone: a sprayer's (shape 0) direction for emission angle `angleDeg` (degrees), a cone about
+ * its emission direction `axis` (unit, GLB axes), written in `out` (which may be `axis`). The exe's
+ * sprayer routine 0x14099eccc (read 2026-12-19 with libtool exe func): θ = rand × 2π, φ = rand × A
+ * (A the angle, either sign), direction (cos φ, sin φ sin θ, sin φ cos θ) about the axis, the same
+ * cone as the line's (`shapeSpawn`); position radius × direction (`particleAt`'s `along`). An angle
+ * of 0 keeps the emission direction (infinite-library particle-motion.md 3, CONFIRMED). INFERRED:
+ * the call 0x140475500 the routine makes on φ for a positive angle leaves it unchanged, and the
+ * roll of the cone about the axis (θ's zero) is not read: θ is uniform, so no draw depends on it.
+ * The Spike blast's lit streaks ab351e9c system 5 (60 degrees) flew in one line straight up without it.
+ */
+export function sprayerCone(axis: readonly number[], angleDeg: number, rnd: (j: number) => number, out: [number, number, number]): [number, number, number] {
+  const ax = axis[0]
+  const ay = axis[1]
+  const az = axis[2]
+  const phi = rnd(222) * angleDeg * 0.0174533
+  const th = rnd(220) * Math.PI * 2
+  // A unit vector u perpendicular to the axis, and w = axis × u.
+  let ux: number
+  let uy: number
+  let uz: number
+  if (Math.abs(ax) < 0.9) {
+    ux = 0
+    uy = az
+    uz = -ay
+  } else {
+    ux = -az
+    uy = 0
+    uz = ax
+  }
+  const ul = Math.hypot(ux, uy, uz) || 1
+  ux /= ul
+  uy /= ul
+  uz /= ul
+  const wx = ay * uz - az * uy
+  const wy = az * ux - ax * uz
+  const wz = ax * uy - ay * ux
+  const c = Math.cos(phi)
+  const sa = Math.sin(phi) * Math.sin(th)
+  const sb = Math.sin(phi) * Math.cos(th)
+  return unitInto(ax * c + ux * sa + wx * sb, ay * c + uy * sa + wy * sb, az * c + uz * sa + wz * sb, out)
 }
 
 /** shapeSpawn's answer: the spawn offset and the shape's own direction. */
@@ -1617,7 +1945,10 @@ export function simulateOnce(s: IdleSystem, effectAge: number, seed: number, ran
     if (maxCount > 0 && out.length >= maxCount) break
     if (counts) counts.spawned++
     ageNorm = pAge / life
-    out.push(particleAt(s, particleInput, pAge, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, spare.pop() ?? newParticle()))
+    const target = spare.pop() ?? newParticle()
+    // A shape 6 particle whose ground ray misses draws nothing (`particleAt` answers null).
+    if (particleAt(s, particleInput, pAge, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, target, inputs.ground)) out.push(target)
+    else spare.push(target)
   }
   return out
 }
@@ -1704,8 +2035,22 @@ function perpendicular(x: number, y: number, z: number, out: [number, number, nu
  */
 export function systemShown(s: IdleSystem, firstPerson: boolean, scoped: boolean): boolean {
   if (scoped && (s.flags & SYSTEM_NO_ADS) !== 0) return false
+  if (firstPerson && FP_SWITCHED_OFF_PARTICLES.has(s.particle)) return false
   return cameraModeShown(s.cameraMode, firstPerson)
 }
+
+/**
+ * FP_SWITCHED_OFF_PARTICLES: particle systems not drawn in the holder's own first-person view.
+ *
+ * c18204c9, the Oddball's forehead starburst (effect 1bd5f740 LOD 0 event 0, at marker 69d15ac1):
+ * SWITCHED OFF on the owner's order (2026-12-24). Its falling through the skull was the
+ * template-gravity error (gravity taken from the pmov dffed034 it names instead of its own empty
+ * movement block), now fixed for every system in the export (weapons 150): it sits on its marker.
+ * The entry stays until its brightness is checked against game footage (it was also reported far
+ * too bright when still). The data says: first person only (camera mode 1), 0.06 to 0.40 u
+ * across, no near fade, no depth fade; the one game still on file shows no starburst.
+ */
+const FP_SWITCHED_OFF_PARTICLES: ReadonlySet<string> = new Set(['c18204c9'])
 
 /**
  * cameraModeShown: does an effect part of camera mode `mode` (a system's, a generator's, a light's, a
@@ -1735,10 +2080,17 @@ export interface WeaponFxState {
   /** The holder's active camo amount (`active_camouflage`, per instance); absent: 0, not camouflaged. */
   camo?: number
   /**
-   * The holder holds a charge of this weapon (batteryGauge `chargeHeldAt`): its charging effects
-   * (`IdleEffect.charge`) are on. Absent: not charging, they are off.
+   * How charged the weapon is, 0..1 (`weaponCharge.chargeFractionAt`): its `primary_charged`, which
+   * its charging effects (`IdleEffect.charge`) follow. Absent: not charging, they are off.
    */
-  charging?: boolean
+  charge?: number
+  /**
+   * The carrier biped's `fx_camo` (bipd ce809021 function 9: 1 - active_camouflage), fed to an object
+   * attached to it: the camo module's bloc d2939254 scales both its glows by 2bfb7ae0, which turns off
+   * with fx_camo, so they go dark once the carrier is fully cloaked (that the attached bloc reads its
+   * parent biped's export is INFERRED). Absent: not fed (a held weapon's functions never named it).
+   */
+  carrierFxCamo?: number
 }
 
 /**
@@ -1769,11 +2121,10 @@ export const ENGINE_CONSTANT_IMPORTS = Object.freeze({ '#869186cc': 1 })
 
 /** effectScales are the effect's A and B scales for the weapon state `w` (its functions, `functionValue`). */
 export function effectScales(e: IdleEffect, w: WeaponFxState): { scaleA: number; scaleB: number } {
-  // A charging effect has no attachment function: on at 1 over a held charge, else off. Scale A 1
-  // during the hold is INFERRED (the hold is the fully charged state; the trigger's charge fraction
-  // as scale A is not traced in the exe).
-  if (e.charge) return w.charging ? { scaleA: 1, scaleB: 1 } : { scaleA: 0, scaleB: 0 }
-  const imports = { ...ENGINE_CONSTANT_IMPORTS, ...(w.reloading ? e.reloadFunctions : undefined), ready: w.ready ? 1 : 0, is_reloading: w.reloading ? 1 : 0, primary_ammunition: w.ammo ?? 1, camo: 0, ...WEAPON_RUNTIME_IMPORTS, ...WEAPON_OBJECT_IMPORTS, active_camouflage: w.camo ?? 0 }
+  // A charging effect has no attachment function: it follows the trigger's charge fraction. That its
+  // scales are that fraction is INFERRED (the fraction is the exe's, the effect's use of it not traced).
+  if (e.charge) return { scaleA: w.charge ?? 0, scaleB: w.charge ?? 0 }
+  const imports = { ...ENGINE_CONSTANT_IMPORTS, ...(w.reloading ? e.reloadFunctions : undefined), ready: w.ready ? 1 : 0, is_reloading: w.reloading ? 1 : 0, primary_ammunition: w.ammo ?? 1, camo: 0, ...WEAPON_RUNTIME_IMPORTS, primary_charged: w.charge ?? 0, ...WEAPON_OBJECT_IMPORTS, active_camouflage: w.camo ?? 0, ...(w.carrierFxCamo === undefined ? undefined : { fx_camo: w.carrierFxCamo }) }
   return { scaleA: functionValue(e.functions, imports, e.scaleA), scaleB: functionValue(e.functions, imports, e.scaleB) }
 }
 

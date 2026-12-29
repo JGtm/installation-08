@@ -4,10 +4,10 @@
 //
 // It reproduces, straight from the installed game (internal/ekurport), the five parts the
 // builders read (globals.json, visor_data.json, stylelists/, styles/, materials/), writes
-// them to a temporary sibling of <data>/ekur, validates the export with the coating builds'
-// own contract (spartanpieces.EkurValid), and only then swaps it into place, so a failed run
-// never leaves a half export where the builds read. A run refuses to start when the
-// override variable is set (IT3D_EKUR_DIR) or when no game install can be found.
+// them as one archive in a temporary sibling of <data>/ekur, validates the export with the
+// coating builds' own contract (spartanpieces.EkurMissing), and only then swaps it into place,
+// so a failed run never leaves a half export where the builds read. A run refuses to start when
+// the override variable is set (IT3D_EKUR_DIR) or when no game install can be found.
 //
 // Queuing the coating library rebuilds afterwards is the caller's step (the server has the
 // build queue; the CLI has none and says so).
@@ -56,8 +56,8 @@ type Options struct {
 	GameRoot string // the game's deploy folder (ResolveGameRoot)
 
 	// Export writes the five export parts under dir, read from the game deployRoot. nil:
-	// the game port (ekurport.WriteExport). Tests inject a fake that writes a minimal
-	// valid export, so no game and no network are needed.
+	// the game port (ekurport.WriteExport, into dir's spartanpieces.EkurArchive). Tests inject
+	// a fake that writes a minimal valid export, so no game and no network are needed.
 	Export func(ctx context.Context, deployRoot, dir string) (ekurport.ExportStats, error)
 
 	// Log receives every stage line, beside the setup.log file Run always writes in the
@@ -120,7 +120,9 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	}
 	export := opts.Export
 	if export == nil {
-		export = ekurport.WriteExport
+		export = func(ctx context.Context, deployRoot, dir string) (ekurport.ExportStats, error) {
+			return ekurport.WriteExport(ctx, deployRoot, filepath.Join(dir, spartanpieces.EkurArchive))
+		}
 	}
 	progress := opts.Progress
 	if progress == nil {

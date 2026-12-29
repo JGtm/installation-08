@@ -26,11 +26,6 @@ import (
 // the runner's queue with the map builds, so it never runs beside one: the library is one job.
 const JobWeapons = "weapons"
 
-// JobWeaponsFull builds the complete weapon model library on the shared queue, after the
-// ranked-only setup build (JobWeapons): it rewrites the ranked models and adds the rest of the
-// catalog. It is ready when the weapons index is complete (not partial) as well as current.
-const JobWeaponsFull = "weapons-full"
-
 // JobVehicles builds the vehicle model library on the shared queue.
 const JobVehicles = "vehicles"
 
@@ -38,12 +33,6 @@ const JobVehicles = "vehicles"
 // Like JobWeapons it shares the runner's queue with the map builds, so at most one heavy
 // build (map, weapons, or first person) runs at a time.
 const JobFirstPerson = "first-person"
-
-// JobFirstPersonFull builds the complete first-person library on the shared queue, after the
-// ranked-only setup build (JobFirstPerson): it rewrites the ranked rigs and adds the rest of
-// the game's roster. It is ready when the first-person library is ready as well as complete
-// (not partial).
-const JobFirstPersonFull = "first-person-full"
 
 // JobWeaponIcons is the module key the runner uses for the single weapon-icon build (the
 // PNG set and its index.json). Like the other library jobs it shares the runner's queue
@@ -171,9 +160,12 @@ type Snapshot struct {
 	// not started, and a build whose chain reports no progress all read 0), and it reaches 1
 	// only when the file is written and the build has succeeded (the runner sets it on success).
 	Progress float64
-	// Stage is the build step the build is in ("geometry", "lighting", "writing", "textures"),
-	// as named by the build; empty when none is reported.
+	// Stage is the build step the build is in ("geometry", "lighting", "writing", "textures",
+	// "Pieces 318/452"), as named by the build; empty when none is reported.
 	Stage string
+	// Took is how long the build of this process took, for a module it made ready; zero for one that was
+	// there before.
+	Took time.Duration
 }
 
 // Ready reports whether the state is one in which the mesh file is present and servable.
@@ -204,6 +196,43 @@ type progressKey struct{}
 func ProgressFromContext(ctx context.Context) ProgressReporter {
 	rep, _ := ctx.Value(progressKey{}).(ProgressReporter)
 	return rep
+}
+
+// WithProgressRange returns ctx with its reporter (none: ctx as it is) moved into the part from..to of
+// the build: a step that reports its own 0..1 under the returned context moves the bar over that part.
+func WithProgressRange(ctx context.Context, from, to float64) context.Context {
+	rep := ProgressFromContext(ctx)
+	if rep == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, progressKey{}, progressRange{rep, from, to})
+}
+
+// WithoutProgress returns ctx without its reporter: for the steps of a pool that is counted as a whole
+// (Counted), whose own reports would talk over the count.
+func WithoutProgress(ctx context.Context) context.Context {
+	return context.WithValue(ctx, progressKey{}, nil)
+}
+
+// Counted is a worker pool's progress callback that reports "what done/total" to ctx's reporter (nil
+// without one).
+func Counted(ctx context.Context, what string, total int) func(done int) {
+	rep := ProgressFromContext(ctx)
+	if rep == nil {
+		return nil
+	}
+	return func(done int) {
+		rep.Report(float64(done)/float64(total), fmt.Sprintf("%s %d/%d", what, done, total))
+	}
+}
+
+type progressRange struct {
+	rep      ProgressReporter
+	from, to float64
+}
+
+func (p progressRange) Report(frac float64, stage string) {
+	p.rep.Report(p.from+(p.to-p.from)*min(max(frac, 0), 1), stage)
 }
 
 // priorityKey is the context key the runner uses to carry a build's priority item keys.
@@ -277,6 +306,7 @@ type Runner struct {
 	// them, in the order they were asked for.
 	urgent int
 	active string // the module being built, or ""
+	waited bool   // the viewer asked for the active build (EnqueueFirst)
 	failed map[string]string
 	// speculative (LOCAL-CHANGE (infinite-theater-3d)) holds the queued or running modules that
 	// EnqueueSpeculative added and no request has joined: their failure is not recorded.
@@ -285,9 +315,10 @@ type Runner struct {
 	cancelling  bool
 	started     map[string]time.Time
 	result      map[string]BuildResult
-	progress    map[string]progressInfo // module -> build progress (fraction + stage)
-	priority    map[string][]string     // module -> item keys to build first, most recent first
-	cancel      context.CancelFunc      // the active build's cancel, or nil
+	took        map[string]time.Duration // how long the builds that ended well took
+	progress    map[string]progressInfo  // module -> build progress (fraction + stage)
+	priority    map[string][]string      // module -> item keys to build first, most recent first
+	cancel      context.CancelFunc       // the active build's cancel, or nil
 	pumpStarted bool
 	done        chan struct{}
 	kick        chan struct{} // signals the pump that work may be waiting
@@ -295,7 +326,7 @@ type Runner struct {
 	// enqueuedTotal and completedTotal (LOCAL-CHANGE (infinite-theater-3d)) count every job
 	// this runner has ever accepted new work for (Enqueue appending to the queue) and ever
 	// finished (runJob, whatever the outcome), across the runner's whole life: Progress()
-	// divides one by the other for the overall fraction the "Optimizing assets" banner shows.
+	// divides one by the other for the overall fraction GET /api/builds reports.
 	// They never reset, so a job enqueued after some have finished (a match fetched mid-run)
 	// only ever grows the total, which is the right direction for an honest fraction.
 	enqueuedTotal  int
@@ -320,6 +351,7 @@ func New(build Builder, gameRoot string, ready func(string) bool) (*Runner, erro
 		cancelled:   make(map[string]bool),
 		started:     make(map[string]time.Time),
 		result:      make(map[string]BuildResult),
+		took:        make(map[string]time.Duration),
 		progress:    make(map[string]progressInfo),
 		done:        make(chan struct{}),
 		kick:        make(chan struct{}, 1),
@@ -439,11 +471,26 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+<<<<<<< HEAD
 	delete(r.speculative, module) // someone asks for it: a failure is recorded
 	if r.ready(module) || r.active == module {
 		if r.active != module {
 			delete(r.cancelled, module)
 		}
+||||||| 0a04345d
+	if r.ready(module) || r.active == module {
+		if r.active != module {
+			delete(r.cancelled, module)
+		}
+=======
+	if r.active == module {
+		r.waited = true
+		r.shareLocked()
+		return r.snapshotLocked(module)
+	}
+	if r.ready(module) {
+		delete(r.cancelled, module)
+>>>>>>> 4a2f260e
 		return r.snapshotLocked(module)
 	}
 	at := -1
@@ -465,9 +512,14 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 	}
 	r.queue = append(r.queue[:r.urgent], append([]string{module}, r.queue[r.urgent:]...)...)
 	r.urgent++
+	r.shareLocked()
 	r.kickPumpLocked()
 	return r.snapshotLocked(module)
 }
+
+// shareLocked gives the builds the whole machine while the viewer waits for one, under way or queued
+// behind it. The lock must be held.
+func (r *Runner) shareLocked() { jobpriority.Waited(r.waited || r.urgent > 0) }
 
 // Prioritize records that item (an item key inside module's library — a weapon or rig key the
 // viewer just asked for and could not get because the library has not built it yet) should be
@@ -527,13 +579,21 @@ func (r *Runner) pump() {
 	}()
 	for {
 		r.mu.Lock()
+		// Stopped: what is still queued is not begun. Looked at under the lock, so that either this sees the
+		// stop or Stop sees the build begun here and cancels it.
+		select {
+		case <-r.done:
+			r.mu.Unlock()
+			return
+		default:
+		}
 		if len(r.queue) > 0 && r.active == "" {
 			if restore == nil {
 				restore = jobpriority.Begin()
 			}
 			module := r.queue[0]
 			r.queue = r.queue[1:]
-			if r.urgent > 0 {
+			if r.waited = r.urgent > 0; r.waited {
 				r.urgent--
 			}
 			r.active = module
@@ -588,7 +648,8 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 	slog.Info("build started", "job", module)
 	t0 := time.Now()
 	res, err := r.safeBuild(ctx, module, out)
-	took := time.Since(t0).Round(100 * time.Millisecond).String()
+	elapsed := time.Since(t0)
+	took := elapsed.Round(100 * time.Millisecond).String()
 	r.mu.Lock()
 	switch {
 	case r.cancelling:
@@ -602,6 +663,7 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 		r.cancelled[module] = true
 	} else if err == nil {
 		r.result[module] = res
+		r.took[module] = elapsed
 		// Progress reaches 1 only now: the file is written and the build succeeded.
 		r.progress[module] = progressInfo{frac: 1}
 	} else if !r.speculative[module] {
@@ -609,6 +671,8 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 	}
 	delete(r.speculative, module)
 	r.active = ""
+	r.waited = false
+	r.shareLocked()
 	r.cancel = nil
 	r.completedTotal++
 	r.mu.Unlock()
@@ -623,6 +687,7 @@ func (r *Runner) Cancel(module string) bool {
 			r.queue = append(r.queue[:i], r.queue[i+1:]...)
 			if i < r.urgent {
 				r.urgent--
+				r.shareLocked()
 			}
 			r.cancelled[module] = true
 			delete(r.speculative, module)
@@ -716,11 +781,45 @@ func (r *Runner) Activity() (*Snapshot, []string) {
 	return &s, queued
 }
 
-// snapshotLocked is Snapshot with the lock already held. It re-derives ready from the
-// store first, so a file built out-of-band reports ready; a file present in an older
-// build format reports StateOutdated (the ready check covers the format, so ready is
+// Underway is the state the runner itself holds for module: building, queued, cancelled or
+// failed. It looks at no file, so it can be asked for every stored match; false when the runner
+// holds no such state (the module is then ready, outdated or absent, which Snapshot tells).
+func (r *Runner) Underway(module string) (Snapshot, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.underwayLocked(module)
+}
+
+// snapshotLocked is Snapshot with the lock already held: the runner's own state when it holds
+// one, else what the store has. A file built out-of-band reports ready; a file present in an
+// older build format reports StateOutdated (the ready check covers the format, so ready is
 // false here).
 func (r *Runner) snapshotLocked(module string) Snapshot {
+	if s, ok := r.underwayLocked(module); ok {
+		return s
+	}
+	if r.outdated != nil && r.outdated(module) {
+		return Snapshot{State: StateOutdated, ModuleKey: module}
+	}
+	if r.ready(module) {
+		s := Snapshot{State: StateReady, ModuleKey: module}
+		if res, ok := r.result[module]; ok {
+			s.Bytes = res.Bytes
+			s.Triangles = res.Triangles
+			s.Took = r.took[module]
+		}
+		// A build that just finished in this process reports its completed fraction (1); a
+		// module ready from disk without a build here has no progress to report.
+		if p := r.progress[module]; p.frac > 0 {
+			s.Progress = p.frac
+		}
+		return s
+	}
+	return Snapshot{State: StateAbsent, ModuleKey: module}
+}
+
+// underwayLocked is Underway with the lock already held.
+func (r *Runner) underwayLocked(module string) (Snapshot, bool) {
 	// A build of this module in progress (or queued) wins: while it runs the old file is still
 	// on disk, so the outdated check would otherwise mask the building/queued state.
 	if r.active == module {
@@ -731,37 +830,18 @@ func (r *Runner) snapshotLocked(module string) Snapshot {
 		}
 		p := r.progress[module]
 		return Snapshot{State: StateBuilding, ModuleKey: module, StartedAt: st, ElapsedMs: elapsed,
-			Progress: p.frac, Stage: p.stage}
+			Progress: p.frac, Stage: p.stage}, true
 	}
 	if pos, ok := r.queuePosition(module); ok {
-		return Snapshot{State: StateQueued, ModuleKey: module, QueuePosition: pos}
+		return Snapshot{State: StateQueued, ModuleKey: module, QueuePosition: pos}, true
 	}
 	if r.cancelled[module] {
-		return Snapshot{State: StateCancelled, ModuleKey: module}
+		return Snapshot{State: StateCancelled, ModuleKey: module}, true
 	}
 	if errText, ok := r.failed[module]; ok {
-		return Snapshot{State: StateFailed, ModuleKey: module, Error: errText}
+		return Snapshot{State: StateFailed, ModuleKey: module, Error: errText}, true
 	}
-	if r.outdated != nil && r.outdated(module) {
-		return Snapshot{State: StateOutdated, ModuleKey: module}
-	}
-	if r.ready(module) {
-		s := Snapshot{State: StateReady, ModuleKey: module}
-		if res, ok := r.result[module]; ok {
-			s.Bytes = res.Bytes
-			s.Triangles = res.Triangles
-		}
-		// A build that just finished in this process reports its completed fraction (1); a
-		// module ready from disk without a build here has no progress to report.
-		if p := r.progress[module]; p.frac > 0 {
-			s.Progress = p.frac
-		}
-		return s
-	}
-	if errText, ok := r.failed[module]; ok {
-		return Snapshot{State: StateFailed, ModuleKey: module, Error: errText}
-	}
-	return Snapshot{State: StateAbsent, ModuleKey: module}
+	return Snapshot{}, false
 }
 
 // queuePosition is module's 1-based position in the queue, and whether it is queued.

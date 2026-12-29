@@ -33,7 +33,7 @@ func TestParticleFunctionsCarriesColors(t *testing.T) {
 // TestLibRenderCarriesCenterOffset: libRender copies a particle look's CenterOffset through to
 // IdleRender (port list item 10, library particle_look.go ParticleLook.CenterOffset).
 func TestLibRenderCarriesCenterOffset(t *testing.T) {
-	w := effectWriter{written: map[string]bool{}}
+	w := effectWriter{}
 	look := &library.ParticleLook{CenterOffset: [2]float32{-0.4, 0.25}}
 	r, err := w.libRender(nil, look)
 	if err != nil {
@@ -47,7 +47,7 @@ func TestLibRenderCarriesCenterOffset(t *testing.T) {
 // TestLibRenderSpriteRect: libRender exports a particle's sprite rect when it is not the square
 // (-1, -1, 2, 2) (the pad line dd5be119's (-0.125, -1, 0.25, 2)) and leaves it out otherwise.
 func TestLibRenderSpriteRect(t *testing.T) {
-	w := effectWriter{written: map[string]bool{}}
+	w := effectWriter{}
 	line := [4]float32{-0.125, -1, 0.25, 2}
 	r, err := w.libRender(nil, &library.ParticleLook{SpriteRect: line})
 	if err != nil {
@@ -118,11 +118,30 @@ func TestParticleCenterOffsetEntry(t *testing.T) {
 	}
 }
 
+// TestAngleFadeEntry: the emitter's angle fade range and cutoff (+0xdc, +0xe0, degrees) are written
+// when set and left out when 0 (the drawer reads absent as 0, the same edge-on rule).
+func TestAngleFadeEntry(t *testing.T) {
+	b, err := json.Marshal(IdleEmitter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "angleFade") {
+		t.Errorf("zero angle fade written: %s", b)
+	}
+	b, err = json.Marshal(IdleEmitter{AngleFadeRange: 30, AngleFadeCutoff: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"angleFadeRange":30,"angleFadeCutoff":10`) {
+		t.Errorf("angle fade JSON: %s", b)
+	}
+}
+
 // TestLibRenderCenterOffsetZeroOmitted: the zero offset (the 86.8% majority per
 // particle_look.go's header) round-trips as the zero value, so IdleRender's omitempty JSON tag
 // drops it as the Library's own server_effects.go does.
 func TestLibRenderCenterOffsetZeroOmitted(t *testing.T) {
-	w := effectWriter{written: map[string]bool{}}
+	w := effectWriter{}
 	r, err := w.libRender(nil, &library.ParticleLook{})
 	if err != nil {
 		t.Fatal(err)
@@ -152,22 +171,121 @@ func TestEmitterMotion(t *testing.T) {
 	}
 }
 
-// TestEmitterMovement: a movement template's physics gravity and drag reach the entry (pmov
-// 7b6b8e9a: gravity 1, drag 2, infinite-library forge-objects.md "Solitude's spark streaks"); a
-// constant 0 and a template without physics write nothing.
+// TestEmitterMovement: a physics movement's gravity and drag reach the entry; a constant 0 and a
+// block without physics write nothing.
 func TestEmitterMovement(t *testing.T) {
-	c := func(v float32) library.MappingFunction { return library.MappingFunction{Type: mappingConstant, Min: v, Max: v} }
+	c := func(v float32) library.MappingFunction {
+		return library.MappingFunction{Type: mappingConstant, Min: v, Max: v}
+	}
 	var out IdleEmitter
-	emitterMovement(&out, &library.MovementTemplate{Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
-		{ID: library.PhysicsGravity, Function: c(1)}, {ID: library.PhysicsDrag, Function: c(2)}, {ID: 2, Function: c(0)}}}}})
-	if out.MovementGravity == nil || out.MovementGravity.Min != 1 || out.MovementDrag == nil || out.MovementDrag.Min != 2 {
-		t.Errorf("gravity/drag: %+v %+v", out.MovementGravity, out.MovementDrag)
+	emitterMovement(&out, []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
+		{ID: library.PhysicsGravity, Function: c(1)}, {ID: library.PhysicsDrag, Function: c(2)}, {ID: 2, Function: c(0)}}}})
+	if out.MovementGravity == nil || out.MovementGravity.Min != 1 || out.MovementDrag == nil || out.MovementDrag.Min != 2 || out.MovementRotationalDrag != nil {
+		t.Errorf("gravity/drag: %+v %+v %+v", out.MovementGravity, out.MovementDrag, out.MovementRotationalDrag)
 	}
 	var zero IdleEmitter
-	emitterMovement(&zero, &library.MovementTemplate{Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
-		{ID: library.PhysicsGravity, Function: c(0)}, {ID: library.PhysicsDrag, Function: c(0)}}}}})
-	emitterMovement(&zero, &library.MovementTemplate{Movements: []library.Movement{{Type: 4}}})
+	emitterMovement(&zero, []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
+		{ID: library.PhysicsGravity, Function: c(0)}, {ID: library.PhysicsDrag, Function: c(0)}}}})
+	emitterMovement(&zero, []library.Movement{{Type: 4}})
 	if zero.MovementGravity != nil || zero.MovementDrag != nil {
 		t.Errorf("zero wrote fields: %+v", zero)
+	}
+}
+
+// TestEmitterInlineMovement: the emitter's own inline movements carry per-system values (Frag
+// 61b3e97b system 5: gravity 0, drag 4, rotational drag 3; system 3: gravity ranged -0.2..-0.5,
+// drag 2) and reach the entry with both ends of a range kept.
+func TestEmitterInlineMovement(t *testing.T) {
+	c := func(v float32) library.MappingFunction {
+		return library.MappingFunction{Type: mappingConstant, Min: v, Max: v}
+	}
+	phys := func(ps ...library.MovementParameter) []library.Movement {
+		return []library.Movement{{Type: library.MovementPhysics, Parameters: ps}}
+	}
+	var s5 IdleEmitter
+	emitterMovement(&s5, phys(library.MovementParameter{ID: library.PhysicsGravity, Function: c(0)},
+		library.MovementParameter{ID: library.PhysicsDrag, Function: c(4)}, library.MovementParameter{ID: library.PhysicsRotationalDrag, Function: c(3)}))
+	if s5.MovementGravity != nil || s5.MovementDrag == nil || s5.MovementDrag.Min != 4 || s5.MovementRotationalDrag == nil || s5.MovementRotationalDrag.Min != 3 {
+		t.Errorf("system 5: %+v %+v %+v", s5.MovementGravity, s5.MovementDrag, s5.MovementRotationalDrag)
+	}
+	var s3 IdleEmitter
+	g := library.MappingFunction{Type: mappingConstant, Min: -0.2, Max: -0.5, Ranged: true, RangeInput: 24}
+	emitterMovement(&s3, phys(library.MovementParameter{ID: library.PhysicsGravity, Function: g},
+		library.MovementParameter{ID: library.PhysicsDrag, Function: c(2)}))
+	if s3.MovementGravity == nil || s3.MovementGravity.Min != -0.2 || s3.MovementGravity.Max != -0.5 || !s3.MovementGravity.Ranged || s3.MovementGravity.RangeInput != 24 {
+		t.Errorf("system 3 gravity: %+v", s3.MovementGravity)
+	}
+}
+
+// TestEmitterOwnBlockGravity: libEntries takes gravity, drag and rotational drag from the emitter's
+// own inline movement block only (the GPU update's slots 17-19, infinite-library effects-gaps.md
+// "Particle gravity" section 4). The Oddball starburst c18204c9 names pmov dffed034 (gravity 1) with
+// an empty own block: no gravity. Effect 0eda6192 system 0 names pmov 7b6b8e9a (1 / 2 / 0) and holds
+// own 0.5 / 0 / 3: its own values. A block with gravity but no drag still gives its gravity.
+// The Flag Delivery Plate's capture effect 53467df6 (systems 0, 1 and 4: its blue column, a
+// billboard 2 sprite launched at 0.1 along its marker's x) names the same pmov 7b6b8e9a with an
+// empty own block: no gravity and no drag, so the column keeps its launch direction. Under the
+// template's 1 / 2 its live velocity turned about 77 degrees off the launch by 0.094 s.
+func TestEmitterOwnBlockGravity(t *testing.T) {
+	c := func(v float32) library.MappingFunction {
+		return library.MappingFunction{Type: mappingConstant, Min: v, Max: v}
+	}
+	entry := func(em library.ParticleEmitter) IdleEmitter {
+		out := effectWriter{}.libEntries(library.ParticleSystem{Emitters: []library.ParticleEmitter{em}}, IdleRender{})
+		if len(out) != 1 {
+			t.Fatalf("libEntries = %d entries", len(out))
+		}
+		return out[0].Emitter
+	}
+	empty := entry(library.ParticleEmitter{Movement: 0xdffed034})
+	if empty.MovementGravity != nil || empty.MovementDrag != nil || empty.MovementRotationalDrag != nil {
+		t.Errorf("empty own block under pmov dffed034: %+v %+v %+v", empty.MovementGravity, empty.MovementDrag, empty.MovementRotationalDrag)
+	}
+	plate := entry(library.ParticleEmitter{Movement: 0x7b6b8e9a})
+	if plate.MovementGravity != nil || plate.MovementDrag != nil || plate.MovementRotationalDrag != nil {
+		t.Errorf("53467df6 column, empty own block under pmov 7b6b8e9a: %+v %+v %+v", plate.MovementGravity, plate.MovementDrag, plate.MovementRotationalDrag)
+	}
+	own := entry(library.ParticleEmitter{Movement: 0x7b6b8e9a, Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
+		{ID: library.PhysicsGravity, Function: c(0.5)}, {ID: library.PhysicsDrag, Function: c(0)}, {ID: library.PhysicsRotationalDrag, Function: c(3)}}}}})
+	if own.MovementGravity == nil || own.MovementGravity.Min != 0.5 || own.MovementDrag != nil ||
+		own.MovementRotationalDrag == nil || own.MovementRotationalDrag.Min != 3 {
+		t.Errorf("0eda6192 system 0: %+v %+v %+v", own.MovementGravity, own.MovementDrag, own.MovementRotationalDrag)
+	}
+	var lone IdleEmitter
+	emitterMovement(&lone, []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{{ID: library.PhysicsGravity, Function: c(2)}}}})
+	if lone.MovementGravity == nil || lone.MovementGravity.Min != 2 || lone.MovementDrag != nil {
+		t.Errorf("gravity without drag: %+v %+v", lone.MovementGravity, lone.MovementDrag)
+	}
+}
+
+// TestCarrierSystemEntries: a "don't render system" system whose emitter names child effects is a
+// carrier; libSystems keeps it with an empty render (no look read, ctx and gm unused) and its
+// emitter's entry lists the children, so the JSON carries "effects". A flagged system without
+// children, or an unflagged one with children, is not a carrier.
+func TestCarrierSystemEntries(t *testing.T) {
+	carrier := library.ParticleSystem{Flags: systemDontRender, Particle: 0xc862e267, Location: 1,
+		Emitters: []library.ParticleEmitter{{Effects: []uint32{0x187ef3ed}}}}
+	if !carrierSystem(carrier) {
+		t.Fatal("flagged system with children not a carrier")
+	}
+	if carrierSystem(library.ParticleSystem{Flags: systemDontRender, Emitters: []library.ParticleEmitter{{}}}) {
+		t.Error("flagged system without children is a carrier")
+	}
+	if carrierSystem(library.ParticleSystem{Emitters: carrier.Emitters}) {
+		t.Error("unflagged system with children is a carrier")
+	}
+	out, ok, err := effectWriter{}.libSystems(t.Context(), nil, "ab351e9c", carrier)
+	if err != nil || !ok || len(out) != 1 {
+		t.Fatalf("libSystems = %d entries, %v, %v", len(out), ok, err)
+	}
+	if got := out[0].Emitter.Effects; len(got) != 1 || got[0] != "187ef3ed" || out[0].Render.Shader != "" {
+		t.Errorf("carrier entry effects %v, render %+v", got, out[0].Render)
+	}
+	b, err := json.Marshal(out[0].Emitter)
+	if err != nil || !strings.Contains(string(b), `"effects":["187ef3ed"]`) {
+		t.Errorf("emitter JSON %s, %v", b, err)
+	}
+	if b, _ := json.Marshal(IdleEmitter{}); strings.Contains(string(b), `"effects"`) {
+		t.Errorf("empty effect list written: %s", b)
 	}
 }

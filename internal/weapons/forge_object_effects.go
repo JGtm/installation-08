@@ -315,6 +315,9 @@ func ForgeObjectAttachments(gm *library.Game, objs []mapvar.Object, fns map[stri
 	tags := map[uint32]tagInfo{}
 	var out []ForgeObjectEffect
 	for i, o := range objs {
+		if o.DeletedAtStart { // the variant's script deletes it at round start (mapvar)
+			continue
+		}
 		k := repKey{o.TypeID, -1}
 		if o.RepresentationID != nil {
 			k.rep = int64(uint32(*o.RepresentationID))
@@ -476,7 +479,8 @@ func WriteForgeObjectEffects(ctx context.Context, gameRoot, mapModule, dir strin
 	instances := objectMarkerInstances(ctx, a)
 	markers := objectMarkers(instances)
 	all := ForgeObjectAttachments(gm, objs, fns, markers)
-	w := effectWriter{a: a, gm: gm, dir: dir, written: map[string]bool{}}
+	w := newEffectWriter(ctx, a, dir)
+	w.gm = gm
 	out := &ForgeObjectEffects{Effects: map[string]ShotEffect{}, Functions: fns, Placements: []ForgeObjectEffect{}, Loops: map[string]EffectLoop{}}
 	seen := map[string]bool{}
 	shaders := generatorShaders{}

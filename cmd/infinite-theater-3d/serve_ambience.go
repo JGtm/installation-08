@@ -82,7 +82,7 @@ func (h serverHandlers) ambienceTake(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, notBuilt)
 		return
 	}
-	dir := soundsDir(h.root.Dir())
+	dir := soundsServedDir(h.root.Dir())
 	full, ok := joinInside(dir, file)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, notBuilt)
@@ -115,7 +115,7 @@ func (h serverHandlers) handleAmbience(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, notBuilt)
 		return
 	}
-	dir := soundsDir(h.root.Dir())
+	dir := soundsServedDir(h.root.Dir())
 	full, ok := joinInside(dir, name)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, notBuilt)
@@ -153,7 +153,7 @@ func (h serverHandlers) ambienceLookup(w http.ResponseWriter, r *http.Request) (
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return nil, "", false
 	}
-	dir := soundsDir(h.root.Dir())
+	dir := soundsServedDir(h.root.Dir())
 	m, err := ambience.ReadManifest(dir)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ambience_not_built", "moduleKey": meta.MapModule})

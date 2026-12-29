@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/llampwall/infinite-theater-3d/internal/texdepot"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // indexFixture mirrors the index of the viewer's test: one weapon, one rig whose idle clip
@@ -125,9 +128,10 @@ func TestIsLibraryFileName(t *testing.T) {
 		"bras.json",
 		"rig-0123456789abcdef.glb",
 		"piece-62059329-16a12dd4.glb",
-		"texture-" + strings.Repeat("0", 16) + ".png",
 		"texture-" + strings.Repeat("0", 64) + ".png",
 		"texture-" + strings.Repeat("a", 64) + ".jpg",
+		"texture-" + strings.Repeat("b", 64) + ".ktx2",
+		"texture-0123456789abcdef.ktx2", // release 0.2.11
 	}
 	for _, name := range ok {
 		if !IsLibraryFileName(name) {
@@ -141,6 +145,7 @@ func TestIsLibraryFileName(t *testing.T) {
 		"rig-0123456789abcdefg.glb",                   // 17 hex
 		"rig-0123456789abcdef",                        // no extension
 		"rig_0123456789abcdef.glb",                    // wrong separator
+		"texture-" + strings.Repeat("0", 15) + ".png", // 15 hex
 		"texture-" + strings.Repeat("0", 63) + ".png", // 63 hex
 		"texture-" + strings.Repeat("0", 64) + ".gif", // wrong extension
 		"piece-62059329-16a12ddg.glb",
@@ -198,42 +203,36 @@ func TestWriteFileIfAbsentResume(t *testing.T) {
 	}
 }
 
-// TestDepotDedup — two references of the same image store one file, named by the content
-// digest; a different image gets its own file.
-func TestDepotDedup(t *testing.T) {
-	dir := t.TempDir()
-	d := &depot{dir: dir, seen: map[string]bool{}}
-	name1, err := d.store([]byte("same image"), "image/png")
+// TestLibraryServesDepotImages: the route's own list lets the depot's image names through.
+func TestLibraryServesDepotImages(t *testing.T) {
+	name, err := texdepot.New(t.TempDir()).Store([]byte("arm mask"), "image/ktx2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	name2, err := d.store([]byte("same image"), "image/png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if name1 != name2 {
-		t.Fatalf("same content must give the same name: %q vs %q", name1, name2)
-	}
-	if d.files != 1 || d.references != 2 {
-		t.Fatalf("depot = %d files / %d references, want 1/2", d.files, d.references)
-	}
-	name3, err := d.store([]byte("other image"), "image/jpeg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if name3 == name1 {
-		t.Fatal("different content must give a different name")
-	}
-	if d.files != 2 || d.references != 3 {
-		t.Fatalf("depot = %d files / %d references, want 2/3", d.files, d.references)
-	}
-	if !IsLibraryFileName(name1) || !IsLibraryFileName(name3) {
-		t.Fatalf("depot names are not library file names: %q %q", name1, name3)
-	}
-	if _, err = d.store([]byte("x"), "image/webp"); err == nil {
-		t.Fatal("an unsupported mime type must be refused")
+	if !IsLibraryFileName(name) || IsLibraryFileName(name+".tmp") || IsLibraryFileName("texture-0123456789abcdef.ktx2") {
+		t.Fatalf("depot name %q: served %v", name, IsLibraryFileName(name))
 	}
 }
 
 // readAll reads a whole file (test helper).
 func readAll(path string) ([]byte, error) { return os.ReadFile(path) }
+
+// TestKeyEventsInIndex: a clip's frame events reach the index by their enum names, in the clip's
+// order, and a clip without any leaves the field out (schema 22).
+func TestKeyEventsInIndex(t *testing.T) {
+	got := clipEvents([]himap.ClipKeyEvent{{Type: 52, Frame: 25}, {Type: 6, Frame: 28}})
+	if len(got) != 2 || got[0] != (ClipEvent{Name: "allow_sprint_interrupt", Frame: 25}) || got[1] != (ClipEvent{Name: "allow_interruption", Frame: 28}) {
+		t.Fatalf("events = %+v", got)
+	}
+	raw, err := json.Marshal(Clip{Name: "ready_initial", Events: got})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"events":[{"name":"allow_sprint_interrupt","frame":25},{"name":"allow_interruption","frame":28}]`) {
+		t.Errorf("clip JSON = %s", raw)
+	}
+	raw, _ = json.Marshal(Clip{Name: "idle", Events: clipEvents(nil)})
+	if strings.Contains(string(raw), "events") {
+		t.Errorf("a clip without events must leave the field out: %s", raw)
+	}
+}

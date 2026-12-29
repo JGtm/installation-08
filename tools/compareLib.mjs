@@ -4,6 +4,9 @@
 // process exit, no I/O beyond what the caller passes in, so this can be unit tested with `node --test`.
 import path from 'node:path'
 
+/** The app's own default field of view (web fovLogic.ts GAME_FOV_DEFAULT): what `compare` uses when a reference names none. */
+export const APP_FOV = 108
+
 /** A reference index's non-metadata keys, in file order. */
 export function listKeys(index) {
   return Object.keys(index).filter((k) => !k.startsWith('$'))
@@ -52,6 +55,7 @@ function validateReference(ref, where) {
     if (typeof o.t !== 'number' || !Number.isFinite(o.t) || o.t < 0) throw new Error(`${where}.ours: "t" must be a non-negative number of doc seconds`)
     if (o.follow != null && typeof o.follow !== 'string') throw new Error(`${where}.ours: "follow" must be a string`)
     if (o.view != null && typeof o.view !== 'string') throw new Error(`${where}.ours: "view" must be a string`)
+    if (o.fov != null && !(Number.isInteger(o.fov) && o.fov >= 65 && o.fov <= 120)) throw new Error(`${where}.ours: "fov" must be a whole 65 to 120 (the game's setting the capture was made at)`)
     if (o.camera != null) {
       const c = o.camera
       const isVec3 = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n))
@@ -94,9 +98,101 @@ export function planCompare({ rest, videoOpt, tOpt, matchOpt, atOpt, followOpt, 
   const key = rest[0]
   if (!key) throw new Error('compare <key> [outDir] | compare --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir] | compare --list')
   if (!index) throw new Error('no reference index loaded')
-  const ref = resolveReference(index, key)
+  const keyed = resolveReference(index, key)
   const outDir = rest[1] ? path.resolve(cwd, rest[1]) : path.resolve(cwd, 'out', 'compare', sanitizeKey(key))
-  return { ref, outDir, key }
+  // --match, --at, --follow and --view replace the key's own moment: the key then only supplies the
+  // game image or video frame (and the fov the capture was made at).
+  const over = { match: matchOpt ?? undefined, t: atOpt == null ? undefined : secondsOf(atOpt), follow: followOpt ?? undefined, view: viewOpt ?? undefined }
+  const overridden = Object.keys(over).filter((k) => over[k] !== undefined)
+  if (!overridden.length) return { ref: keyed, outDir, key, overridden }
+  if (over.t !== undefined && !Number.isFinite(over.t)) throw new Error(`--at ${atOpt}: not seconds or mm:ss`)
+  const base = keyed.ours ?? {}
+  const ours = { ...base, ...Object.fromEntries(overridden.map((k) => [k, over[k]])) }
+  // A camera stored for the key's own moment means nothing at another match or time.
+  if (over.match !== undefined || over.t !== undefined) delete ours.camera
+  if (ours.match == null || ours.t == null) throw new Error(`"${key}" has no ours moment to fill in: pass both --match <id> and --at <s>`)
+  const ref = { ...keyed, ours }
+  // The key's "unsure" mark is about its own moment, not the one asked for.
+  if (over.match !== undefined || over.t !== undefined) delete ref.unsure
+  return { ref, outDir, key, overridden }
+}
+
+/** Doc seconds from "12.5" or "m:ss(.s)" (NaN otherwise). */
+export function secondsOf(v) {
+  const s = String(v).trim()
+  const m = /^(\d+):(\d+(?:\.\d+)?)$/.exec(s)
+  if (m) return Number(m[1]) * 60 + Number(m[2])
+  return s === '' ? NaN : Number(s)
+}
+
+/** The one line compare prints about the moment it opens: match, time, follow, and what overrode the key. */
+export function momentLine({ ref, key, overridden = [] }) {
+  const o = ref.ours
+  const src = !key ? 'ad hoc' : overridden.length ? `overrides ${overridden.map((k) => (k === 't' ? 'at' : k)).join(', ')}; game frame from "${key}"` : `from "${key}"`
+  return `moment: match ${o.match} at ${Number(o.t).toFixed(2)} s, follow ${o.follow ?? 'none'}, view ${o.view ?? 'as is'} (${src})`
+}
+
+/**
+ * The references root: the folder a reference's relative `video` or `image` path is under. The
+ * tracked index holds no machine's own folders, so the root is machine state, kept in ONE file
+ * beside the tool's other shared state (the slot, the marks, the gaps log): <data>/logs/
+ * references-root.json, `{ "root": "<absolute folder>" }`, where <data> is the data root as
+ * gaps.mjs resolves it (--data, IT3D_DATA_DIR, the checkout's data, LOCALAPPDATA), so every
+ * worktree of a checkout reads the same file. $env:IT3D_REFERENCES_ROOT overrides the file.
+ */
+export const REFERENCES_ROOT_ENV = 'IT3D_REFERENCES_ROOT'
+export const referencesRootFile = (data) => path.join(data, 'logs', 'references-root.json')
+
+/** A path that names its own place (a drive, a UNC share or a rooted path): passed through untouched. */
+export function isAbsoluteMedia(p) {
+  return /^[a-z]:[\\/]/i.test(p) || /^[\\/]/.test(p) || path.isAbsolute(p)
+}
+
+/**
+ * The references root: { root, how } ('env' or the file's path), or { missing } with the refusal
+ * that names the file to create and what goes in it. <readFile> returns the file's text or throws
+ * (ENOENT when absent).
+ */
+export function readReferencesRoot({ env = process.env, data, readFile }) {
+  const file = referencesRootFile(data)
+  const fix = `create ${file} holding {"root": "<the absolute folder the reference videos sit under>"} (or set $env:${REFERENCES_ROOT_ENV})`
+  if (env[REFERENCES_ROOT_ENV]) {
+    const root = env[REFERENCES_ROOT_ENV]
+    return isAbsoluteMedia(root) ? { root, how: `$env:${REFERENCES_ROOT_ENV}` } : { missing: `$env:${REFERENCES_ROOT_ENV} is "${root}", not an absolute folder` }
+  }
+  let text
+  try {
+    text = readFile(file)
+  } catch (e) {
+    return { missing: e?.code === 'ENOENT' ? `no references root: ${fix}` : `${file} is not readable (${e?.message ?? e}): ${fix}` }
+  }
+  let root
+  try {
+    root = JSON.parse(text)?.root
+  } catch (e) {
+    return { missing: `${file} is not valid JSON (${e.message}): it must hold {"root": "<the absolute folder the reference videos sit under>"}` }
+  }
+  if (typeof root !== 'string' || !isAbsoluteMedia(root)) return { missing: `${file} names no absolute "root": it must hold {"root": "<the absolute folder the reference videos sit under>"}` }
+  return { root, how: file }
+}
+
+/**
+ * A keyed reference with its `video` / `image` made absolute: a relative one is joined to the
+ * references root, an absolute one passes through. <rootOf> is called only when a relative path
+ * needs the root, and answers readReferencesRoot's { root } or { missing }. Throws the refusal
+ * (naming the key, the path and the file to create) when the root is needed and missing.
+ */
+export function resolveReferenceMedia(ref, rootOf, key = null) {
+  const out = { ...ref }
+  let got = null
+  for (const field of ['video', 'image']) {
+    const p = ref[field]
+    if (typeof p !== 'string' || isAbsoluteMedia(p)) continue
+    got ??= rootOf()
+    if (got.missing) throw new Error(`${key ? `"${key}"` : 'this reference'} names its ${field} relative to the references root (${p}); ${got.missing}`)
+    out[field] = path.join(got.root, p)
+  }
+  return out
 }
 
 /** ffmpeg args that pull one frame at `t` seconds from `video` into `outPath` (-ss before -i: fast seek). */

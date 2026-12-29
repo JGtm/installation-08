@@ -55,7 +55,7 @@ func spartanPiecesTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 			return meshjobs.BuildResult{}, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
-		if err := writeSpartanPiecesFixtures(filepath.Join(root.Dir(), "spartan-pieces")); err != nil {
+		if err := writeSpartanPiecesFixtures(spartanpieces.LibraryBuildDir(root.Dir())); err != nil {
 			return meshjobs.BuildResult{}, err
 		}
 		mu.Lock()
@@ -67,7 +67,7 @@ func spartanPiecesTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetDest(func(module string) string { return filepath.Join(root.Dir(), "spartan-pieces") })
+	r.SetDest(func(module string) string { return spartanpieces.LibraryBuildDir(root.Dir()) })
 	r.Start()
 	t.Cleanup(func() { r.Stop(2 * time.Second) })
 	return r
@@ -83,7 +83,7 @@ func writeSpartanPiecesFixtures(dir string) error {
 	files := map[string]string{
 		spartanpieces.FileIndex:                       `{"schema":2,"mode":"3db5318c","generator":"test","skeleton":{"bones":[],"root":-1},"pieces":[{"key":"0b7e328b-13d24f1f","region":"0b7e328b","permutation":"13d24f1f","file":"piece-0b7e328b-13d24f1f.glb","triangles":1,"bbox":{"min":[0,0,0],"max":[1,1,1]},"bytes":1}],"attachments":[],"markers":[],"themes":[],"textures":{"files":1,"bytes":12,"references":1},"failures":[]}`,
 		"piece-0b7e328b-13d24f1f.glb":                 glbFixture,
-		"texture-" + strings.Repeat("0", 16) + ".png": "texture-bytes",
+		"texture-" + strings.Repeat("0", 64) + ".png": "texture-bytes",
 		spartanpieces.FileCoatings:                    `{"schema":2,"globals":{},"default_styles":{},"styles":{},"visors":{"patterns":{},"colors":{}}}`,
 		"coating-f56eda13.json":                       `{"style":"f56eda13","lists":{},"styles":{}}`,
 	}
@@ -148,11 +148,11 @@ func TestSpartanPiecesFileValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeSpartanPiecesFixtures(filepath.Join(root.Dir(), "spartan-pieces")); err != nil {
+	if err := writeSpartanPiecesFixtures(spartanpieces.LibraryBuildDir(root.Dir())); err != nil {
 		t.Fatal(err)
 	}
 	secret := "secret.txt"
-	if err := os.WriteFile(filepath.Join(root.Dir(), "spartan-pieces", secret), []byte("do not serve"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(spartanpieces.LibraryBuildDir(root.Dir()), secret), []byte("do not serve"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h := spartanPiecesTestHandlers(t, root, nil)

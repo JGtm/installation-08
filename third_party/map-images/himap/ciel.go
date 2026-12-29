@@ -4,11 +4,9 @@ package himap
 // LOCAL-CHANGE: user-visible strings translated to English.
 
 import (
-	"bytes"
 	"fmt"
 	"image"
 	"image/color"
-	"image/png"
 	"io"
 	"math"
 
@@ -232,11 +230,7 @@ func EcritGLBCiel(w io.Writer, m *MaillageMonde, generateur string, extras map[s
 			v["forge"] = forge
 		}
 		if ciel.Masque != nil {
-			var b bytes.Buffer
-			if err := png.Encode(&b, ciel.Masque); err != nil {
-				return err
-			}
-			v["cloudTexture"] = ajouteImage(doc, bin, b.Bytes(), mimePNG)
+			v["cloudTexture"] = doc.ajoutePNG(doc.encodeurPNG(), ciel.Masque) // LOCAL-CHANGE (infinite-theater-3d)
 		}
 		// LOCAL-CHANGE (infinite-theater-3d, onyx): the global cubemap, when it resolved.
 		if cm := ajouteCubemapCiel(doc, bin, ciel.Cube); cm != nil {

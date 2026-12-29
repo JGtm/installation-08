@@ -29,7 +29,7 @@ import * as THREE from 'three'
 import { frameToMs } from '@/lib/replay/replayLogic'
 
 import { assetsOf } from '../model/assetsOf'
-import { chargeHeldAt, heldCharges, type HeldCharge } from '../model/batteryGauge'
+import { chargeFractionAt } from '../model/weaponCharge'
 import { weaponInHand } from '../model/weaponInHand'
 import { reloadEpisodesBySlot } from './filmActions3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
@@ -38,11 +38,13 @@ import { idleSkipped, idleSystemDebug } from './idleEffectDebug3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { heldWeaponAt, HeldWeapons3d, type HeldWeapon3d } from './heldWeapon3d'
 import { flagBannerInk } from './flagBanner3d'
+import { clothAnimation, clothLayerAt, type ClothAnimation } from './flagBanner3dModel'
 import { IndexField, type FetchJson } from './indexField3d'
 import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objectiveEffects3dModel'
 import type { PlacedObjective } from './objectives3d'
 import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonReload3d'
 import { emitterFrame, emitterTurn, haloEulerQuaternion, type EmitterTurn } from './levelEffects3d'
+import { CamoAmounts } from './bodyFx3d'
 import { equipFxAt, type EquipFx } from './equip3d'
 import { equipmentUseEffectsOn } from './equipmentFx3d'
 import { EffectFiles, meshAxisRule, ParticlePools, type Pool } from './particleDraw3d'
@@ -50,7 +52,9 @@ import { GeneratorPools, genSeed, type GeneratorEntry } from './particleGenerato
 import { LevelLensFlares3d, particleCastOccluded } from './levelLensFlares3d'
 import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
 import { lightAge, lightAt, lightSeed } from './shotLights3d'
-import { Trails } from './trailGenerators3d'
+import { carriedPath, Trails } from './trailGenerators3d'
+import type { CarrierTrack } from './gameShotEffects3d'
+import { toThree } from './tracks3d'
 import {
   effectScales,
   idleEffectShown,
@@ -64,6 +68,7 @@ import {
   type EffectInputs,
   type IdleEffect,
   type IdleEffectTable,
+  type IdleSystem,
   type IdleFlareEntry,
   type LiveParticle,
   type MagazineEvent,
@@ -83,7 +88,7 @@ export { particleMesh, smoothNormals } from './particleDraw3d'
  * (docs/KNOWN-ISSUES.md, the model particles' scale x and scale y). The Heatwave's ready glow (its
  * scale x is 5) drawn at its size alone shows as a round disc beside the gun in first person.
  */
-const UNDECODED_SYSTEMS: ReadonlySet<string> = new Set(['2ac9c2ff:67537d26:0'])
+const UNDECODED_SYSTEMS: ReadonlySet<string> = new Set(['2ac9c2ff:67537d26:0', '5ac6cfb2:67537d26:0'])
 
 /**
  * Gadget effects whose particle systems and lens flares are not drawn on a carried gadget, by
@@ -97,6 +102,7 @@ const HELD_UNDRAWN_EFFECTS: ReadonlySet<string> = new Set(['7dddc2bb'])
 /** The weapon library's idle effects and their files, read on first use. */
 export class IdleEffectAssets extends EffectFiles {
   private readonly table: IndexField<IdleEffectTable>
+  readonly clothMasks = new WeakMap<IdleSystem, ClothAnimation>()
   /** The equipment gadgets' effects (gadget_effects, same shape), by gadget model key. */
   private readonly gadgets: IndexField<IdleEffectTable>
   /** Each equipment family's gadget model key (held_equipment's `model`), the key `gadgetEffects` takes. */
@@ -109,7 +115,21 @@ export class IdleEffectAssets extends EffectFiles {
 
   constructor(base: string, fetchJson?: FetchJson) {
     super(base)
-    this.table = new IndexField(base, parseIdleEffects, fetchJson)
+    this.table = new IndexField(base, (doc) => {
+      const table = parseIdleEffects(doc)
+      if (!table) return null
+      // The flag's additive passes mask their light with the very same waving cloth.
+      // Match the actual sheet, not a list of glow particle IDs or the team's emblem.
+      for (const key of Object.keys(table)) {
+        const sheet = clothAnimation(table, key)
+        if (!sheet) continue
+        for (const effect of table[key]) for (const system of effect.systems) {
+          const mask = system.render?.textures?.find((t) => t.name === 'alphaMap')
+          if (mask?.file === sheet.file && mask.layers === sheet.layers) this.clothMasks.set(system, sheet)
+        }
+      }
+      return table
+    }, fetchJson)
     this.gadgets = new IndexField(base, (doc) => parseIdleEffects({ idle_effects: (doc as { gadget_effects?: unknown } | null)?.gadget_effects }), fetchJson)
     this.heldModels = new IndexField(base, (doc) => {
       const held = (doc as { held_equipment?: Record<string, { model?: unknown } | null> } | null)?.held_equipment
@@ -172,6 +192,8 @@ interface SlotTimeline {
 
 const ANCHOR = new THREE.Matrix4()
 const ROOT_INV = new THREE.Matrix4()
+/** A gadget lens flare's marker forward (world space: ANCHOR's local +X, Halo forward). */
+const FLARE_FORWARD = new THREE.Vector3()
 /**
  * SIM_INPUTS: the scales one system simulates at, reused per marker instance. `simulateSystem`
  * reads its inputs within the call (the particles are the numbers it computes then), so one object
@@ -291,8 +313,6 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   private readonly trails: Trails
   private readonly particles: LiveParticle[] = []
   private timelines: Map<number, SlotTimeline> | null = null
-  /** The film's held charges (`chargesOf`), null until read or after a later document. */
-  private charges: HeldCharge[] | null = null
   private slotSeed: Map<number, number> | null = null
   private readonly fetchJson?: FetchJson
   private readonly debugRows: IdleEffectDebugRow[] = []
@@ -431,7 +451,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       const location = f.location && e.markers[f.location]?.length ? f.location : e.marker
       const at = location ? e.markers[location]?.[0] : undefined
       if (!location || !at || !o.anchor(location, 0, at, e.markerRotations?.[location]?.[0], ANCHOR)) return
-      flares.place(gadgetFlareKey(o.xuid, o.key, ei, fi), AT.setFromMatrixPosition(ANCHOR), ROOT_INV)
+      flares.place(gadgetFlareKey(o.xuid, o.key, ei, fi), AT.setFromMatrixPosition(ANCHOR), ROOT_INV, FLARE_FORWARD.setFromMatrixColumn(ANCHOR, 0).normalize())
     })
   }
 
@@ -514,13 +534,13 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       }
       if (drawn) drawn.model.updateWorldMatrix(true, false)
       // The holder's camo (ctive_camouflage, per instance): his weapon's camo-gated glows go dark.
-      const camo = equipFxAt(this.ctx.doc.equipmentEpisodes, track.slot, f, fps, CAMO_SCRATCH).camo
-      // A held charge of the weapon in hand (the Plasma Pistol's): its charging effects are on, from
-      // the drain's start to the release frame (`chargeHeldAt`; the charge-up before it is not in the film).
-      const charging = !!hand && chargeHeldAt(this.chargesOf(), track.slot, hand.weaponSlot, atMs)
+      const camo = this.camoAt(track.slot, f, fps)
+      // How charged the weapon in hand is (the Plasma Pistol's, the Ravager's held trigger), over its
+      // charging effect's own time.
+      const charge = hand ? chargeFractionAt(this.ctx.doc, track.slot, hand.weaponSlot, atMs, effects.find((e) => e.charge)?.chargeTime) : 0
       // The weapon state the effect's functions import, the magazine filled per effect (`effectScales`
       // reads it within the call, so one object serves every effect of the holder).
-      const fxState: WeaponFxState = { ready, reloading, camo, charging, ammo: 1 }
+      const fxState: WeaponFxState = { ready, reloading, camo, charge, ammo: 1 }
       // A held flag shows its team's effects, tinted by its cloth's ink (as on the ground, `drawObjectives`).
       const flag = held!.flagTeam
       this.drawEffects({
@@ -532,9 +552,18 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           if (firstPerson) return this.ctx.firstPersonEffectAnchor?.(key, location, out, m) ?? false
           return markerFrame(drawn!.model, at, q, out)
         },
+        // The holder's own track, only where this model is in his hand (a trail starts at its pickup).
+        track: (a, out) => {
+          const h = this.held.at(track.slot, Math.floor(a * fps))
+          if (!h || weaponModelKey(h.id) !== key) return false
+          const s = this.ctx.slotState(track.slot, a * fps)
+          if (!s) return false
+          out.set(...toThree(s.x, s.y, s.z))
+          return true
+        },
       })
     }
-    if (equipmentUseEffectsOn()) this.drawGadgets(t, fpSlot, scoped)
+    if (equipmentUseEffectsOn()) this.drawGadgets(t, f, fps, fpSlot, scoped)
     this.drawObjectives(t, scoped)
   }
 
@@ -562,12 +591,26 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     })
   }
 
+  /** The camo amounts, as the body reads them (`CamoAmounts`). */
+  private readonly camoAmounts = new CamoAmounts()
+
+  /**
+   * camoAt: slot `slot`'s camo amount at frame `f`, as the body draws it (`BodyFx3d.at`): the
+   * library's camo rule over the slot's episodes and shots (`CamoAmounts`), the episode's goal
+   * (`equipFxAt`) before the rule is read.
+   */
+  private camoAt(slot: number, f: number, fps: number): number {
+    const doc = this.ctx.doc
+    return this.camoAmounts.at(doc, slot, f, fps) ?? equipFxAt(doc.equipmentEpisodes, slot, f, fps, CAMO_SCRATCH).camo
+  }
+
   /**
    * drawGadgets: the effects each drawn equipment gadget attaches (`gadget_effects`: the camo
    * device's blue glow), at the effect's markers of the gadget copy, in both views (the first-person
-   * rig holds its own copy). A gadget's effects are on while it is drawn: ready, never reloading.
+   * rig holds its own copy). A gadget's effects are on while it is drawn: ready, never reloading,
+   * its carrier's fx_camo fed (the camo module's glows go dark once he is fully cloaked).
    */
-  private drawGadgets(t: number, fpSlot: number | null, scoped: boolean): void {
+  private drawGadgets(t: number, f: number, fps: number, fpSlot: number | null, scoped: boolean): void {
     for (const track of this.ctx.doc.tracks) {
       if (!track.xuid || !xuidShownIn(this.ctx, track.xuid)) continue
       const firstPerson = fpSlot === track.slot
@@ -575,11 +618,14 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       const effects = gadget ? this.assets!.gadgetEffects(gadget.key) : null
       if (!gadget || !effects) continue
       gadget.object.updateWorldMatrix(true, false)
+      // The wearer's camo amount, as his held weapon's (equipFxAt): the module's glows turn off with
+      // his fx_camo, 1 - the amount (`WeaponFxState.carrierFxCamo`).
+      const fxCamo = 1 - this.camoAt(track.slot, f, fps)
       this.drawEffects({
         key: gadget.key, effects, firstPerson, scoped, t, seed: this.slotSeed?.get(track.slot) ?? 0, slot: track.slot, xuid: track.xuid,
         // The family's own variant: the camo module's blue glow, not the overshield's amber one.
         variant: this.assets!.gadgetVariant(gadget.family),
-        scales: (e) => effectScales(e, { ready: true, reloading: false }),
+        scales: (e) => effectScales(e, { ready: true, reloading: false, carrierFxCamo: fxCamo }),
         anchor: (_location, _m, at, q, out) => markerFrame(gadget.object, at, q, out),
       })
     }
@@ -625,6 +671,8 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     xuid: string
     scales: (e: IdleEffect) => ReturnType<typeof effectScales>
     anchor: (location: string, m: number, at: readonly number[], q: readonly number[] | undefined, out: THREE.Matrix4) => boolean
+    /** The holder's point at an earlier age (root space), where he held this model: its trails re-lay along it on a seek. */
+    track?: CarrierTrack | null
   }): void {
     const { key, firstPerson, scoped, t, seed } = o
     const drawOne = (e: IdleEffect, ei: number): void => {
@@ -652,7 +700,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           const playKey = `${o.slot}:${key}:${ei}:${gi}:${m}:${firstPerson}`
           const seedValue = genSeed(seed, gi, m)
           if (gen.kind === 'particles') this.generators.play(playKey, gen, this.assets!, ANCHOR, t, seedValue, true, scales.scaleA, scales.scaleB)
-          else if (gen.kind === 'trail') this.trails.play(playKey, gen, ANCHOR, t, scales, seedValue)
+          else if (gen.kind === 'trail') this.trails.play(playKey, gen, ANCHOR, t, scales, seedValue, o.track ? carriedPath(ANCHOR, this.ctx.root.matrixWorld, t, o.track) : null)
         })
       })
       // The effect instrument's named id (`__it3dEffectDebug`): this effect's or one of its systems' particle.
@@ -668,6 +716,14 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
         if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return skip('hidden by __it3dIdleEffectsHide')
         const pool = this.pools.poolOf(`${key}:${ei}:${si}`, s, this.assets)
         if (!pool) return skip('no pool (refused or mesh loading)')
+        const sheet = this.assets?.clothMasks.get(s)
+        if (sheet) {
+          // These passes have no separate alphaMapAnimationRate or SYNC_TEXTURE_ANIM.
+          // Left at zero, they project a stationary copy over the moving cloth. Address the
+          // center of the selected frame to survive the float32 uniform's rounding.
+          const uniforms = (pool.mesh.material as THREE.ShaderMaterial).uniforms
+          uniforms.uAlphaAnim.value.x = (clothLayerAt(sheet, t) + 0.5) / sheet.layers
+        }
         // Every instance of the marker (the Heatwave's vent marker is on both fins), in both views.
         const anchors = e.markers[s.location]?.length ?? 0
         for (let m = 0; m < anchors; m++) {
@@ -789,11 +845,6 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     }
     return out.sort((a, b) => a.ms - b.ms)
   }
-  /** The film's held charges (`heldCharges`), read once per document. */
-  private chargesOf(): HeldCharge[] {
-    return (this.charges ??= heldCharges(this.ctx.doc))
-  }
-
   private timelinesOf(): Map<number, SlotTimeline> {
     if (this.timelines) return this.timelines
     const doc = this.ctx.doc

@@ -13,6 +13,7 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/panicguard"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 
@@ -56,34 +57,49 @@ func BuildMap(ctx context.Context, module string, quality meshjobs.Quality, text
 	}
 	target.TextureCaps = capsOfQuality(quality)
 	target.Textures = texturesOf(textures)
+	// The map's effects are written beside its mesh, their index once the mesh is there.
+	effectsDir := strings.TrimSuffix(out, filepath.Ext(out)) + ".fx"
+	effectsCtx, stopEffects := context.WithCancel(ctx)
+	defer stopEffects()
+	var index []byte
+	effects := make(chan error, 1)
+	go func() {
+		var err error
+		defer func() { effects <- err }()
+		defer panicguard.Catch("map effects", &err)
+		index, err = writeLevelEffects(effectsCtx, gameRoot, target.MapModule, effectsDir)
+	}()
 	summary, err := mapmesh.Build(ctx, gameRoot, target, out, generatorTag, announce)
 	if err != nil {
+		stopEffects()
+		<-effects
 		return summary, err
 	}
-	if err := writeLevelEffects(ctx, gameRoot, target.MapModule, out); err != nil {
+	err = <-effects
+	if err == nil {
+		err = os.WriteFile(filepath.Join(effectsDir, "level_effects.json"), index, 0o644)
+	}
+	if err != nil {
 		slog.WarnContext(ctx, "map effects unavailable", "err", err)
 	}
 	return summary, nil
 }
 
-func writeLevelEffects(ctx context.Context, gameRoot, module, glb string) error {
+// writeLevelEffects writes the textures and particle meshes of the effects the map's scenario places
+// in `dir`, and returns their index (weapons.LevelEffects).
+func writeLevelEffects(ctx context.Context, gameRoot, module, dir string) ([]byte, error) {
 	placements, err := himap.LitEffetsScenario(module)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	dir := strings.TrimSuffix(glb, filepath.Ext(glb)) + ".fx"
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	effects, err := weapons.WriteLevelEffects(ctx, gameRoot, module, dir, placements)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	b, err := json.Marshal(effects)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "level_effects.json"), b, 0o644)
+	return json.Marshal(effects)
 }
 
 // generatorTag is written into every built GLB's extras, naming the chain that produced it.

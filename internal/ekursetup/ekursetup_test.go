@@ -7,6 +7,7 @@ package ekursetup
 // so no test reaches a game install or the network.
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
 	"os"
@@ -155,6 +156,40 @@ func TestRunExportOnlyFiveParts(t *testing.T) {
 	}
 	if stamp, err := spartanpieces.EkurStamp(res.ExportDir); err != nil || stamp == "" {
 		t.Fatalf("stamp of the export = %q, %v", stamp, err)
+	}
+}
+
+// TestRunArchive — an export that is one archive, as the game port writes it, takes the place of
+// an older build's loose files, whole.
+func TestRunArchive(t *testing.T) {
+	export := func(ctx context.Context, deployRoot, dir string) (ekurport.ExportStats, error) {
+		loose := t.TempDir()
+		writeExport(loose)
+		out, err := os.Create(filepath.Join(dir, spartanpieces.EkurArchive))
+		if err != nil {
+			return ekurport.ExportStats{}, err
+		}
+		z := zip.NewWriter(out)
+		return statsFor, errors.Join(z.AddFS(os.DirFS(loose)), z.Close(), out.Close())
+	}
+	opts, _ := setupFixture(t, export)
+	writeExport(spartanpieces.DataEkurDir(opts.DataDir))
+	res, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	entries, err := os.ReadDir(res.ExportDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != spartanpieces.EkurArchive {
+		t.Fatalf("export entries = %v, want only the archive", entries)
+	}
+	if got := spartanpieces.EkurDir(opts.DataDir); got != res.ExportDir {
+		t.Fatalf("EkurDir = %q, want the new export", got)
+	}
+	if left := leftovers(t, opts.DataDir); len(left) > 0 {
+		t.Fatalf("folders left after the replacement: %v", left)
 	}
 }
 
