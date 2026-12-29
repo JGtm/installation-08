@@ -110,7 +110,8 @@ func runServeStartup(jobs interface {
 	if root.LockedBy() != nil {
 		matchesDir = "" // another install holds the store: its temps are its own to sweep
 	}
-	inBackground(func() { removeStaleBuildTemps(dataDir, matchesDir, time.Now()) })
+	ctx := startupContext()
+	inBackground(func() { removeStaleBuildTempsUntil(ctx, dataDir, matchesDir, time.Now()) })
 	if problem := gameProblem(gameRoot); problem != "" {
 		slog.Warn("game install not usable, one-time builds not started", "problem", problem, "game", gameRoot, "env", himap.DeployRootEnv)
 		fmt.Fprintf(os.Stderr, "\n%s.\n"+
@@ -139,7 +140,7 @@ func runServeStartup(jobs interface {
 	}
 	if !ready(meshjobs.JobWeapons) {
 		// The weapon library's charm files, asked for while the builds before it run.
-		inBackground(func() { backfillCharms(context.Background(), root) })
+		inBackground(func() { backfillCharms(ctx, root) })
 	}
 	enqueueStartupBuilds(jobs, ready, skipCoatingLibs)
 }
@@ -174,10 +175,11 @@ func realignLibraries(dataDir string, ready func(string) bool) {
 	if len(dirs) == 0 {
 		return
 	}
+	ctx := startupContext()
 	inBackground(func() {
 		for _, dir := range dirs {
 			t0 := time.Now()
-			n, err := texcompress.RealignDir(context.Background(), dir, texcompress.Options{Workers: 1})
+			n, err := texcompress.RealignDir(ctx, dir, texcompress.Options{Workers: 1})
 			if err != nil {
 				slog.Warn("library textures realign", "dir", dir, "rewritten", n, "err", err)
 			} else if n > 0 {
@@ -186,6 +188,10 @@ func realignLibraries(dataDir string, ready func(string) bool) {
 		}
 	})
 }
+
+// startupContext is the context the startup's background tasks follow. The app's ends with its
+// process; a host process binds its own, cancelled when it closes (internal/hostserver).
+var startupContext = context.Background
 
 // inBackground runs f on its own goroutine (the package's tests run it in the caller).
 var inBackground = func(f func()) { go f() }

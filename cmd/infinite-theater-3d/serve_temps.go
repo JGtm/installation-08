@@ -9,6 +9,7 @@ package main
 // build left a 407 MB `.ktx2.part` on 2026-11-18.
 
 import (
+	"context"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -45,6 +46,11 @@ func isBuildTemp(name string) bool {
 // store matchesDir (one listing, no match folder entered), and logs what it freed. Errors are
 // logged, never returned.
 func removeStaleBuildTemps(dataDir, matchesDir string, now time.Time) {
+	removeStaleBuildTempsUntil(context.Background(), dataDir, matchesDir, now)
+}
+
+// removeStaleBuildTempsUntil is removeStaleBuildTemps that stops when ctx ends.
+func removeStaleBuildTempsUntil(ctx context.Context, dataDir, matchesDir string, now time.Time) {
 	var files int
 	var bytes int64
 	remove := func(path string, d fs.DirEntry) {
@@ -61,6 +67,9 @@ func removeStaleBuildTemps(dataDir, matchesDir string, now time.Time) {
 	}
 	for _, dir := range buildTempDirs {
 		_ = filepath.WalkDir(filepath.Join(dataDir, dir), func(path string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return filepath.SkipAll
+			}
 			if err == nil && !d.IsDir() && d.Type().IsRegular() && isBuildTemp(d.Name()) {
 				remove(path, d)
 			}
@@ -69,6 +78,9 @@ func removeStaleBuildTemps(dataDir, matchesDir string, now time.Time) {
 	}
 	if entries, err := os.ReadDir(matchesDir); err == nil {
 		for _, d := range entries {
+			if ctx.Err() != nil {
+				break
+			}
 			if !d.IsDir() && d.Type().IsRegular() && (strings.HasPrefix(d.Name(), ".tmp-") || isBuildTemp(d.Name())) {
 				remove(filepath.Join(matchesDir, d.Name()), d)
 			}

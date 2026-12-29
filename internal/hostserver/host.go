@@ -33,6 +33,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
@@ -129,8 +130,10 @@ type Host struct {
 	allow   func(*http.Request) bool
 	handler http.Handler
 	closed  atomic.Bool
-	// unbind puts back the backfill clients open() replaced.
+	// unbind puts back the package variables open() replaced.
 	unbind func()
+	// tasks is the background work Close cancels and waits for.
+	tasks *hostTasks
 	// gameMissing is set by PrepareLibraries when Options.Game is not a folder.
 	gameMissing atomic.Pointer[error]
 	// refused holds, by match id, the map-unknown refusal of the match's last Register.
@@ -183,9 +186,10 @@ func open(o Options) (*Host, error) {
 		h.callouts = newCalloutsSource(root.Dir())
 		h.callouts.game = o.Game
 	}
-	x := &Host{h: h, jobs: jobs, httpc: o.HTTPClient, creds: o.Credentials, game: o.Game, allow: o.AllowOrigin}
+	x := &Host{h: h, jobs: jobs, httpc: o.HTTPClient, creds: o.Credentials, game: o.Game, allow: o.AllowOrigin, tasks: newHostTasks()}
 	x.h.nameplates = x.nameplateSource()
-	x.unbind = x.bindBackfills()
+	unbindBackfills, unbindTasks := x.bindBackfills(), x.tasks.bind()
+	x.unbind = func() { unbindBackfills(); unbindTasks() }
 	h = x.h
 	x.handler = x.originGuard(h.withVariantIdentity(withBasicArmor(func() string { return spartanPiecesDir(root) }, o.DressesRealArmor, h.buildHostMux())))
 	return x, nil
@@ -463,17 +467,26 @@ func (x *Host) PrepareLibraries() {
 	runServeStartup(x.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, x.game, func() { x.h.startCoatingsSetup() })
 }
 
-// Close stops the coatings setup (cancelling its run and waiting for it to end), then the
-// build queue, giving a running build grace to stop, and lets another Host be opened. A
-// second Close of the same Host does nothing.
+// Close cancels the background work, stops the coatings setup (cancelling its run and waiting for
+// it to end), then the build queue, giving a running build grace to stop, waits for the startup's
+// tasks within the same bound, stops the cache trims, and lets another Host be opened. A second
+// Close of the same Host does nothing.
 func (x *Host) Close(grace time.Duration) {
 	if !x.closed.CompareAndSwap(false, true) {
 		return
 	}
+	deadline := time.Now().Add(grace)
+	if x.tasks != nil {
+		x.tasks.close()
+	}
 	x.h.coatingsSetup.stop()
 	if x.jobs != nil {
-		x.jobs.Stop(grace)
+		x.jobs.Stop(time.Until(deadline))
 	}
+	if x.tasks != nil && !x.tasks.wait(max(time.Until(deadline), tasksFloor)) {
+		slog.Warn("host: a background task had not ended when the host closed")
+	}
+	texcompress.StopEncodeCacheTrims()
 	if x.unbind != nil {
 		x.unbind()
 	}

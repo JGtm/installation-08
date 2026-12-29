@@ -42,6 +42,7 @@ var cacheUse = struct {
 	mu       sync.Mutex
 	builds   map[string]int
 	trimming map[string]bool
+	stops    int // StopEncodeCacheTrims calls under way
 	trims    sync.WaitGroup
 }{builds: map[string]int{}, trimming: map[string]bool{}}
 
@@ -71,7 +72,7 @@ func releaseEncodeCache(ctx context.Context, dir string) {
 		trimEncodeCache(ctx, dir, limit, func() bool {
 			cacheUse.mu.Lock()
 			defer cacheUse.mu.Unlock()
-			return cacheUse.builds[dir] > 0
+			return cacheUse.builds[dir] > 0 || cacheUse.stops > 0
 		})
 		cacheUse.mu.Lock()
 		defer cacheUse.mu.Unlock()
@@ -81,6 +82,19 @@ func releaseEncodeCache(ctx context.Context, dir string) {
 
 // WaitEncodeCacheTrim waits for the trims under way: a command calls it before it exits.
 func WaitEncodeCacheTrim() { cacheUse.trims.Wait() }
+
+// StopEncodeCacheTrims stops the trims under way, at the entry they are on, and returns once they
+// have ended: a process that closes leaves the rest of the folder to the next build's trim.
+func StopEncodeCacheTrims() {
+	stop := func(by int) {
+		cacheUse.mu.Lock()
+		defer cacheUse.mu.Unlock()
+		cacheUse.stops += by
+	}
+	stop(1)
+	defer stop(-1)
+	cacheUse.trims.Wait()
+}
 
 type cacheFile struct {
 	path string

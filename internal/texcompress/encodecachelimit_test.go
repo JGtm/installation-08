@@ -277,3 +277,24 @@ func TestEncodeCacheRevisionMatchesEncoder(t *testing.T) {
 		t.Errorf("revision %d digest %s, pinned %d %s", encodeCacheRevision, got, revision, digest)
 	}
 }
+
+// TestStopEncodeCacheTrims: a stop ends the trims under way and leaves later ones free to run.
+func TestStopEncodeCacheTrims(t *testing.T) {
+	old := encodeCacheLimit
+	encodeCacheLimit = 0
+	t.Cleanup(func() { encodeCacheLimit = old })
+	data := t.TempDir()
+	p := entry(t, EncodeCacheDir(data), "aa/1.bin", 100, time.Hour)
+	_, done := UseEncodeCache(context.Background(), data)
+	done()
+	StopEncodeCacheTrims()
+	if cacheUse.stops != 0 || len(cacheUse.trimming) != 0 {
+		t.Fatalf("after the stop: stops %d, trimming %d", cacheUse.stops, len(cacheUse.trimming))
+	}
+	_, done = UseEncodeCache(context.Background(), data)
+	done()
+	WaitEncodeCacheTrim()
+	if exists(p) {
+		t.Error("a trim after a stop removed nothing")
+	}
+}
