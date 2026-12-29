@@ -51,9 +51,9 @@ into the cache in the background, so after one open the match folder's copy is n
 and can be deleted by hand. Nothing deletes it for you.
 
 `--game` is the game's `deploy` root. When omitted it is auto-detected: `LEVELUP_HALO_DEPLOY`
-first, then the default Steam install, any Steam library `libraryfolders.vdf` declares, and an
-Xbox app install (`<drive>:\XboxGames\Halo Infinite\Content\deploy`) on any drive letter. The
-exact search order is in `third_party/map-images/himap/deploy_root.go`. Without a detected
+first, then the default Steam install, Steam's own folder from the registry, any Steam library
+`libraryfolders.vdf` declares, and an Xbox app install on any drive letter (`XboxGames`, or the
+folder the drive's `.GamingRoot` names). The exact search order is in `third_party/map-images/himap/deploy_root.go`. Without a detected
 install, map, weapon, icon and sound builds cannot run, but sign-in and fetching still work.
 
 ## Sign-in
