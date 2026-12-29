@@ -37,8 +37,11 @@ type TagReader struct {
 }
 
 // NewTagReader builds the full tag index once.
-func NewTagReader() *TagReader {
-	return &TagReader{ix: buildIndex("")}
+func NewTagReader() *TagReader { return NewTagReaderAt("") }
+
+// NewTagReaderAt is NewTagReader over the game at gameRoot; empty finds the install.
+func NewTagReaderAt(gameRoot string) *TagReader {
+	return &TagReader{ix: buildIndexAt(moduleRoot(gameRoot), "")}
 }
 
 // IDs returns the ids of a group, sorted and deduped.

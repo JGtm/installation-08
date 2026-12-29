@@ -97,14 +97,16 @@ func listModules(root, only string) []string {
 // fields of every entry (the `ucsh` split: HeaderSize, TagDataSize, ActualResourceSize)
 // and it reads the entries that live in the companion `.module_hd1` file, which the
 // local reader could not see.
-func buildIndex(only string) *tagIndex {
+func buildIndex(only string) *tagIndex { return buildIndexAt(moduleRoot(""), only) }
+
+// buildIndexAt is buildIndex over the deploy root root.
+func buildIndexAt(root, only string) *tagIndex {
 	ix := &tagIndex{
 		byID:    map[uint32][]tagRef{},
 		byGroup: map[string][]tagRef{},
 		opened:  map[string]*himodule.Module{},
 		byEntry: map[string]map[int]himodule.File{},
 	}
-	root := moduleRoot("")
 	for _, mp := range listModules(root, only) {
 		m, err := himodule.Open(mp)
 		if err != nil {

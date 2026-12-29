@@ -25,6 +25,10 @@ var displayLUTCache struct {
 	size int
 }
 
+// displayLUTRead reads the LUT from the install. A variable so that a host process reads it from
+// its own game folder (internal/hostserver).
+var displayLUTRead = func() (displaylut.Cube, error) { return displaylut.ReadHDROutput("") }
+
 // displayLUTBody returns the HDR Output LUT as RGBA float32 little-endian (storage order: R on X,
 // G on Y, B on Z) and its edge size. A failed read is not cached: the next request tries again.
 func displayLUTBody() ([]byte, int, error) {
@@ -33,7 +37,7 @@ func displayLUTBody() ([]byte, int, error) {
 	if displayLUTCache.body != nil {
 		return displayLUTCache.body, displayLUTCache.size, nil
 	}
-	c, err := displaylut.ReadHDROutput("")
+	c, err := displayLUTRead()
 	if err != nil {
 		return nil, 0, err
 	}

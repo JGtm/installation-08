@@ -194,8 +194,8 @@ func open(o Options) (*Host, error) {
 	}
 	x := &Host{h: h, jobs: jobs, httpc: o.HTTPClient, creds: o.Credentials, game: o.Game, allow: o.AllowOrigin, tasks: newHostTasks()}
 	x.h.nameplates = x.nameplateSource()
-	unbindBackfills, unbindTasks := x.bindBackfills(), x.tasks.bind()
-	x.unbind = func() { unbindBackfills(); unbindTasks() }
+	unbindBackfills, unbindTasks, unbindGame := x.bindBackfills(), x.tasks.bind(), bindGameReads(o.Game)
+	x.unbind = func() { unbindBackfills(); unbindTasks(); unbindGame() }
 	h = x.h
 	x.handler = x.originGuard(h.withVariantIdentity(withBasicArmor(func() string { return spartanPiecesDir(root) }, o.DressesRealArmor, h.buildHostMux())))
 	return x, nil
@@ -521,7 +521,10 @@ func (x *Host) nameplateSource() *nameplateSource {
 		}
 		return api.GameCMSFile(ctx, rel)
 	})
-	s.drawer = &lazyEmblemDrawer{}
+	// Without a game there is nothing to draw from: the card comes from the Halo API alone.
+	if x.game != "" {
+		s.drawer = &lazyEmblemDrawer{game: x.game}
+	}
 	return s
 }
 

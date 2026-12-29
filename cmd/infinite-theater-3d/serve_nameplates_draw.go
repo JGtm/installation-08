@@ -15,12 +15,13 @@ import (
 
 // lazyEmblemDrawer is a nameplateDrawer that opens the game files on first use.
 type lazyEmblemDrawer struct {
+	game string // the game's deploy root; empty finds the install
 	once sync.Once
 	d    *emblems.Drawer
 }
 
 func (l *lazyEmblemDrawer) drawer() *emblems.Drawer {
-	l.once.Do(func() { l.d = emblems.NewDrawer(weaponicons.NewTagReader()) })
+	l.once.Do(func() { l.d = emblems.NewDrawer(weaponicons.NewTagReaderAt(l.game)) })
 	return l.d
 }
 
