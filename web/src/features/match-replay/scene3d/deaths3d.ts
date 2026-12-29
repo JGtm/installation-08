@@ -18,7 +18,7 @@
  * The victim's body (`corpses3d`) falls at the end of their life into a ragdoll pushed by whatever
  * killed them (baked on death, `ragdollBakery3d`; by the game's death clips, `fall3d`, until it is
  * ready), and stays where it settled until the victim's next life starts (`bodyShown`): the game's
- * death camera orbits the corpse until the respawn, and takes 2 s to reach it (`DEATH_CAM`). It
+ * death camera orbits the corpse until the respawn (`deathCamera3d`). It
  * belongs to the world, not the drawer: hiding deaths only clears the cross, the line and the label.
  * One body per player at most: a player's body goes when they respawn (a victim with no later life
  * keeps theirs to the film's end).
@@ -41,7 +41,7 @@ import { BODY_CENTER, TAG_HEIGHT } from './body3d'
 import { bodyShown } from './corpseLife3d'
 import { Corpses3d, type Corpse } from './corpses3d'
 import { drawRecorder, killIdsOf, ledgerId } from './drawRecorder3d'
-import { bodyPosition, DEATH_CAM } from './deathCamera3d'
+import { bodyPosition, type DeathCause } from './deathCamera3d'
 import { fallKindOf, type FallKind } from './fall3d'
 import { FRAME_BUDGET_MS, RagdollBakery, type BakeryStats } from './ragdollBakery3d'
 import { aimDirThree, toThree } from './tracks3d'
@@ -86,8 +86,6 @@ export class Deaths3dLayer implements ActionLayer3d {
   private readonly corpses: Corpses3d
   private readonly bakery: RagdollBakery
   private readonly center = new THREE.Vector3()
-  /** The victim whose newest body hides its head (`hideCorpseHead`), null for none. */
-  private hiddenHead: string | null = null
   private source: readonly ReplayKill[] | null = null
   private deaths: Death3d[] = []
   private readonly a = new THREE.Vector3()
@@ -207,9 +205,10 @@ export class Deaths3dLayer implements ActionLayer3d {
     return this.corpses.boneOf(this.corpseStyle(xuid).key, d.body.fall, bone, out)
   }
 
-  /** hideCorpseHead: the head of `xuid`'s newest body is hidden (the death camera starts inside it); null: none. */
-  hideCorpseHead(xuid: string | null): void {
-    this.hiddenHead = xuid
+  /** corpseDeath: what the death camera asks about the death of `xuid`'s body at `frame` (`deathCamera3d`), null without a body. */
+  corpseDeath(xuid: string, frame: number): DeathCause | null {
+    const d = this.currentBody(xuid, frame)
+    return d && deathCauseOf(d, (x) => this.ctx.tracks.players.find((p) => p.xuid === x)?.team ?? -1)
   }
 
   /**
@@ -236,9 +235,7 @@ export class Deaths3dLayer implements ActionLayer3d {
 
   private drawBody(d: Death3d, body: NonNullable<Death3d['body']>, t: number): void {
     const { key, tint } = this.corpseStyle(d.victim)
-    // Only a body younger than the camera's transition can hold the camera in its head.
-    const hideHead = d.victim === this.hiddenHead && t < DEATH_CAM.transitionSeconds
-    this.corpses.add(body.fall, t, tint, key, this.ctx.dressOf(d.victim), this.bakery.get(d), hideHead)
+    this.corpses.add(body.fall, t, tint, key, this.ctx.dressOf(d.victim), this.bakery.get(d))
   }
 
   private draw(d: Death3d, age: number, linkFrames: number): void {
@@ -264,6 +261,17 @@ export function deathText(killer: string | null, victim: string | null, weapon: 
   if (!killer) return null
   const who = victim ? `${killer} › ${victim}` : killer
   return weapon ? `${who} · ${weapon}` : who
+}
+
+/** deathCauseOf: death `d` as the death camera asks about it; `teamOf` a player's film team, -1 without one. */
+export function deathCauseOf(d: Pick<Death3d, 'killer' | 'victim' | 'at' | 'from' | 'body'>, teamOf: (xuid: string) => number): DeathCause {
+  const suicide = d.killer === d.victim
+  const team = teamOf(d.victim)
+  return {
+    toKiller: d.from && !suicide ? d.from.clone().sub(d.at) : null,
+    splattered: d.body?.fall.kind === 'splatter',
+    own: suicide || (team >= 0 && teamOf(d.killer) === team),
+  }
 }
 
 /**

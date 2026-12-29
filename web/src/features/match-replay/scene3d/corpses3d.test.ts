@@ -94,12 +94,12 @@ describe('Corpses3d', () => {
     expect(holder.position.y).toBeCloseTo(2.5)
   })
 
-  it('reports the drawn body pelvis for its own fall only, kept once the body is not drawn, and hides its head on request', () => {
+  it('reports the drawn body pelvis for its own fall only, kept once the body is not drawn', () => {
     const parent = new THREE.Group()
     const pool = new Corpses3d(parent)
     const source = animatedSource()
     pool.begin(source)
-    pool.add(corpse, fallSeconds('shot') + 1, RED, 'red', null, null, true)
+    pool.add(corpse, fallSeconds('shot') + 1, RED, 'red')
     pool.end()
     const center = pool.centerOf('red', corpse, new THREE.Vector3())
     expect(center).not.toBeNull()
@@ -109,13 +109,6 @@ describe('Corpses3d', () => {
     pool.begin(source)
     pool.end()
     expect(pool.centerOf('red', corpse, new THREE.Vector3())?.toArray()).toEqual(center!.toArray())
-    let head: THREE.Object3D | undefined
-    parent.traverse((o) => { if (o.name === 'b_head') head = o })
-    if (head) expect(head.scale.x).toBeLessThan(0.01)
-    pool.begin(source)
-    pool.add(corpse, fallSeconds('shot') + 1, RED, 'red')
-    pool.end()
-    if (head) expect(head.scale.x).toBe(1)
   })
 
   it('reuses its copies, hides the ones no death claims, releases everything with a new source', () => {

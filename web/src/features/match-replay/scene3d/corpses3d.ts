@@ -13,8 +13,8 @@
  * A body settled past its bake's end costs no pose work after the frame that settles it: the
  * final pose is applied and its matrices brought up to date once, and the copy's root is frozen
  * (`matrixWorldAutoUpdate` false) so the frame's matrix walk, skeleton updates and the body-cull
- * sphere fit all skip it. A frame that would move the picture (an earlier instant, a clip fall,
- * the head hidden again) unfreezes it and re-poses; its frozen matrices stay right until then,
+ * sphere fit all skip it. A frame that would move the picture (an earlier instant, a clip fall)
+ * unfreezes it and re-poses; its frozen matrices stay right until then,
  * nothing above the root moving.
  */
 import * as THREE from 'three'
@@ -57,9 +57,8 @@ interface Body {
   /** The copy's bones aligned to a bake's names (`names`), read once per name list. */
   names: readonly string[] | null
   bones: (THREE.Bone | undefined)[]
-  /** The copy's pelvis and head bones (by name, read once). */
+  /** The copy's pelvis bone (by name, read once). */
   pelvis: THREE.Bone | null | undefined
-  head: THREE.Bone | null | undefined
   /** Its programs are linked (`linkThenShow`): until then the body is posed but not drawn. */
   ready: boolean
   /**
@@ -145,11 +144,11 @@ export class Corpses3d {
    * add places body `c`, `t` seconds after death, in victim's outfit `dress` (null: the default
    * armor tinted `tint`), key `key`. `bake`: its ragdoll bake once it is ready
    * (`ragdollBake3d`), otherwise the fall through the game's death clips. Settled at its last
-   * draw (baked, past the bake's end, head shown, `settled`), a body is not re-posed while the
+   * draw (baked, past the bake's end, `settled`), a body is not re-posed while the
    * picture would not move: its root stays frozen and the last pose holds; any frame that would
    * move it re-poses and the next settled frame refreezes it.
    */
-  add(c: Corpse, t: number, tint: THREE.Color, key: string, dress: Dress | null = null, bake: RagdollBake | null = null, hideHead = false): void {
+  add(c: Corpse, t: number, tint: THREE.Color, key: string, dress: Dress | null = null, bake: RagdollBake | null = null): void {
     if (!this.source || this.count >= MAX_CORPSES) return
     const body = this.take(key, tint, dress)
     if (!body) return
@@ -157,16 +156,13 @@ export class Corpses3d {
     drawRecorder.adds++
     // The programs' link can land between frames (`take`): a settled copy becomes visible with it.
     body.holder.visible = body.ready
-    const settled = !!bake && !hideHead && t * SAMPLE_RATE >= bake.count - 1
+    const settled = !!bake && t * SAMPLE_RATE >= bake.count - 1
     // The frozen state belongs to the death it was posed for: re-pose unless this same death
     // already posed a settled frame on this copy (`end` clears it when no death claims the copy).
     const reposing = body.settledFor !== c || !settled
     if (reposing) {
       body.holder.matrixWorldAutoUpdate = true
       this.placeBody(body, c, t, bake)
-      // The head: hidden while the death camera starts inside it (hideCorpseHead), else whole.
-      body.head ??= findBone(body.copy.rig.root, HEAD_BONE)
-      if (body.head && (hideHead || body.head.scale.x !== 1)) body.head.scale.setScalar(hideHead ? HIDDEN_SCALE : 1)
       body.holder.updateMatrixWorld(true)
       if (settled) body.holder.matrixWorldAutoUpdate = false
     } else {
@@ -299,7 +295,7 @@ export class Corpses3d {
       const holder = new THREE.Group()
       holder.add(copy.rig.root)
       this.parent.add(holder)
-      const body: Body = { copy, dress, holder, names: null, bones: [], pelvis: undefined, head: undefined, ready: true, settledFor: null }
+      const body: Body = { copy, dress, holder, names: null, bones: [], pelvis: undefined, ready: true, settledFor: null }
       list.splice(n, 0, body)
       // Linked in the state it draws in: the grafted armor under the probe atlas the body will carry
       // (`illuminate`; its slot is a uniform, set at the death).
@@ -326,11 +322,8 @@ function release(b: Body): void {
   b.holder.removeFromParent()
 }
 
-/** The Spartan rig's pelvis and head bones (the ragdoll drives them, `ragdollBones3d`). */
+/** The Spartan rig's pelvis bone (the ragdoll drives it, `ragdollBones3d`). */
 const PELVIS_BONE = 'b_pelvis'
-const HEAD_BONE = 'b_head'
-/** A hidden head: its bone scaled to almost nothing (a zero scale makes a singular matrix). */
-const HIDDEN_SCALE = 1e-4
 
 function findBone(root: THREE.Object3D, name: string): THREE.Bone | null {
   let found: THREE.Bone | null = null

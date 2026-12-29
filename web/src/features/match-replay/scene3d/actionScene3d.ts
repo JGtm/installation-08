@@ -45,6 +45,7 @@ import { actionsBySlot, reloadEpisodesBySlot } from './filmActions3d'
 import { indexShotTimes, type SlotShots } from './recoilShots3d'
 import type { PadOffset } from './padOffsets3d'
 import { prepareFirstPersonEvents } from './firstPersonEvents3d'
+import type { DeathCause } from './deathCamera3d'
 import type { WeaponSwitch, FirstPersonFrameEvents } from './firstPersonActions3d'
 import type { ReloadEpisode } from './firstPersonReload3d'
 import type { ShotFxEntry } from '../model/shotFx'
@@ -317,8 +318,10 @@ export interface ActionLayer3d {
   riderHeadingAt?(xuid: string, frame: number): number | null
   /** The feet of victim `xuid`'s inert body at frame `frame` (three axes), written in `out`; null without a body. */
   corpseFeet?(xuid: string, frame: number, out: THREE.Vector3): THREE.Vector3 | null
-  /** Hides the head of victim `xuid`'s body while the death camera is still near it (null: none). */
-  hideCorpseHead?(xuid: string | null): void
+  /** What the death camera asks about the death of `xuid`'s body at frame `frame`; null without a body. */
+  corpseDeath?(xuid: string, frame: number): DeathCause | null
+  /** The world matrix of bone `bone` of `xuid`'s body as last drawn, written in `out`; false without one. */
+  corpseBone?(xuid: string, frame: number, bone: string, out: THREE.Matrix4): boolean
   /**
    * Where the layer draws a film object (a projectile, the Oddball, a flag, the bomb, a vehicle) at
    * the frame: its center, three axes, a new vector; null when the layer does not draw it then.
@@ -647,9 +650,18 @@ export class ActionScene3d {
     return null
   }
 
-  /** hideCorpseHead: the death camera starts inside the head of `xuid`'s body: the deaths layer hides it (null: none). */
-  hideCorpseHead(xuid: string | null): void {
-    for (const l of this.layers) l.hideCorpseHead?.(xuid)
+  /** corpseDeath: what the death camera asks about the death of `xuid`'s body at frame `frame` (the deaths layer answers this). */
+  corpseDeath(xuid: string, frame: number): DeathCause | null {
+    for (const l of this.layers) {
+      const d = l.corpseDeath?.(xuid, frame)
+      if (d) return d
+    }
+    return null
+  }
+
+  /** corpseBone: bone `bone` of `xuid`'s body as last drawn, in world space (the deaths layer answers this). */
+  corpseBone(xuid: string, frame: number, bone: string, out: THREE.Matrix4): boolean {
+    return this.layers.some((l) => l.corpseBone?.(xuid, frame, bone, out) ?? false)
   }
 
   /** corpseFeet: the feet of `xuid`'s inert body at frame `frame` (the deaths layer answers this). */

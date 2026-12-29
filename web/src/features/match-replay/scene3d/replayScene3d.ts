@@ -959,6 +959,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       get action() { return self.action }, get originAboveFloor() { return self.originAboveFloor }, get framesPerSecond() { return self.fps },
       get subjects() { return self.scriptSubjects }, get gameFov() { return self.gameFovDeg },
       camera: this.camera, pickables: () => self.groundSurfaces(), raycaster: this.raycaster,
+      headMarker: () => self.weaponModels?.heldTables()?.markers.get('head')?.[0] ?? null,
       setLens: (lens) => self.post.setLens(lens), // a playing script's depth of field, screen and export alike
     })
     // The console's knobs (perfToggles3d) are read per frame; the pose half rate's ledger and the
@@ -3004,8 +3005,8 @@ export class ReplayScene3d implements Replay3DExportSource {
       t = markStep(p, 0, t)
       this.syncScriptPov()
       status = this.cameraPlacement.placeCamera(frame)
-      // Dead in first person, after the death camera's transition: the viewer's orbit turns the camera
-      // about the death camera's center (`ReplayCamera3d.orbitDead` keeps the direction it leaves).
+      // Dead, once the death camera rests: the viewer's orbit turns it about its center
+      // (`ReplayCamera3d.placeDead` keeps the direction it leaves).
       const deathCenter = this.view === 'top' ? null : this.cameraPlacement.deathOrbitCenter()
       this.deathOrbiting = deathCenter !== null
       if (deathCenter) { this.orbit.target.copy(deathCenter); this.orbit.update() }

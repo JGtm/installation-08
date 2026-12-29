@@ -2,7 +2,11 @@
 /** replayCamera3d.ts — tracked state, camera placement, and measuring the map's floor. */
 import * as THREE from 'three'
 import { EYE_HEIGHT } from './body3d'
-import { DEATH_CAM, deathCameraBlend, deathCameraPose, povSubject, type DeathCameraPose } from './deathCamera3d'
+import {
+  DEATH_CAM, anglesOf, closeUpView, deathAim, easeInOutQuad, easeOutQuad, mixViews, restingView, startingView, turnedView,
+  viewPosition, type DeathView, type ViewAngles,
+} from './deathCamera3d'
+import type { BodyMarker } from './heldEquipment3d'
 import { aimDirThree, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { evaluateCameraScript, type CameraScript, type ScriptPose, type ScriptSubjects } from './cameraScript3d'
 import { springArmLength } from './springArm3d'
@@ -16,6 +20,8 @@ import { PROP_KEY } from './forgeProps3d'
 const TP_DISTANCE = 1.05
 const TP_RISE = 0.2
 const FLOOR_SAMPLES = 400
+/** A death camera this far (degrees) from where it was left was turned by the viewer. */
+const TURNED_DEG = 1e-3
 
 /** The default distance `goto` (tools/theater.mjs) puts the free camera from its target, GAME units. */
 export const GOTO_DEFAULT_DIST = 4
@@ -52,6 +58,8 @@ interface CameraState {
   originAboveFloor: number
   /** The film's frames per second: the death camera's transition counts seconds since the death. */
   framesPerSecond?: number
+  /** The body's head marker (the library's body markers), null until they are read: the death camera starts behind it. */
+  headMarker?: () => BodyMarker | null
   /** The players' feet in GAME coordinates for a camera script's player anchors. */
   subjects: ScriptSubjects
   /** The game's FOV setting (horizontal degrees at 16:9): a camera script's base field. */
@@ -67,25 +75,45 @@ interface CameraState {
   setLens?: (lens: Lens3d | null) => void
 }
 
+/** The death camera as last placed: never changed in place, so `saveMotion` keeps it by reference. */
+interface PlacedDeath {
+  /** The frame the life ended at, null when the film does not say. */
+  death: number | null
+  /** Where the third-person camera was at the last frame alive; null from first person. */
+  live: DeathView | null
+  /** It has reached the resting view: the viewer may turn it. */
+  orbiting: boolean
+  view: DeathView
+  /** The viewer turned it: the view they turned, and the seconds since. */
+  turn: { from: DeathView; seconds: number } | null
+}
+
+/** turned: `look` is not the direction `view` was left in (degrees, the heading by the short way round). */
+function turned(look: ViewAngles, view: DeathView): boolean {
+  const h = Math.abs(((((look.h - view.h) % 360) + 540) % 360) - 180) * Math.cos((view.p * Math.PI) / 180)
+  return h > TURNED_DEG || Math.abs(look.p - view.p) > TURNED_DEG
+}
+
 /** Computes the tracked state and places the camera without changing the chosen mode. */
 export class ReplayCamera3d {
   private readonly state: CameraState
   private readonly tmpFeet = new THREE.Vector3()
-  private readonly tmpPose: DeathCameraPose = { position: new THREE.Vector3(), look: new THREE.Vector3() }
   private readonly tmpDesired = new THREE.Vector3()
   private readonly tmpArm = new THREE.Vector3()
-  private readonly tmpHead = new THREE.Vector3()
-  private readonly tmpDir = new THREE.Vector3()
+  private readonly tmpArmEnd = new THREE.Vector3()
+  private readonly tmpBone = new THREE.Matrix4()
   private readonly rise = new THREE.Vector3(0, TP_RISE, 0)
-  /** The death camera's orbit after its transition: the death it belongs to and its center (`orbitDead`). */
-  private deathOrbit: { death: number | null; center: THREE.Vector3 } | null = null
-  private deathOrbitPrev: { death: number | null; center: THREE.Vector3 } | null = null
+  /** The death camera placed this time and the time before (`placeDead`), null when none was. */
+  private deathView: PlacedDeath | null = null
+  private deathViewPrev: PlacedDeath | null = null
   /** The spring arm's broadphase over the current pickables (rebuilt when the array changes) and its picks. */
   private broadphase: MeshBroadphase | null = null
   private readonly armMeshes: THREE.Mesh[] = []
   /** The third-person spring arm length in u; -1 until the first placement, which starts at full length. */
   private armLength = -1
   private lastClock = 0
+  /** The seconds the last arm was cast over (`deltaTime`). */
+  private lastDelta = 0
   /** The match step of the current placement (export), or null on screen (wall clock). */
   private matchDt: number | null = null
   private script: CameraScript | null = null
@@ -138,21 +166,21 @@ export class ReplayCamera3d {
 
   /**
    * saveMotion: what a placement carries into the next one (the spring arm's length, the death
-   * orbit, the clocks, the script's pose and segment) and the camera's
+   * camera, the clocks, the script's pose and segment) and the camera's
    * own pose, with the function that puts them all back. The export poses the camera over its
    * frames once without drawing (the sound listener's track) and restores this before it draws.
    */
   saveMotion(): () => void {
     const camera = this.state.camera
     const s = {
-      deathOrbit: this.deathOrbit, deathOrbitPrev: this.deathOrbitPrev, armLength: this.armLength,
+      deathView: this.deathView, deathViewPrev: this.deathViewPrev, armLength: this.armLength, lastDelta: this.lastDelta,
       lastClock: this.lastClock, matchDt: this.matchDt, povSegment: this.povSegment, scriptMs: this.scriptMs,
       lastScriptPose: this.lastScriptPose, cutNear: this.cutNear,
       position: camera.position.clone(), quaternion: camera.quaternion.clone(), fov: camera.fov,
     }
     return () => {
       Object.assign(this, {
-        deathOrbit: s.deathOrbit, deathOrbitPrev: s.deathOrbitPrev, armLength: s.armLength, lastClock: s.lastClock,
+        deathView: s.deathView, deathViewPrev: s.deathViewPrev, armLength: s.armLength, lastDelta: s.lastDelta, lastClock: s.lastClock,
         matchDt: s.matchDt, povSegment: s.povSegment, scriptMs: s.scriptMs, lastScriptPose: s.lastScriptPose,
         cutNear: s.cutNear,
       })
@@ -187,33 +215,44 @@ export class ReplayCamera3d {
   placeCamera(f: number, dt?: number): PovStatus {
     this.matchDt = dt ?? null
     const { state: s, status } = this.povState(f)
-    // The death camera hides the body's head only while it starts inside it (`placeDead`).
-    this.state.action?.hideCorpseHead?.(null)
-    // The death orbit holds only while placeDead keeps it (`orbitDead`).
-    this.deathOrbitPrev = this.deathOrbit
-    this.deathOrbit = null
+    // The death camera holds only while placeDead places it.
+    this.deathViewPrev = this.deathView
+    this.deathView = null
     if (this.scripted()) { this.placeScripted(); return status }
     this.state.setLens?.(null)
     this.cutNear = null
     if (!s || this.state.mode === 'free' || this.state.mode === 'orbit') return status
-    // In first person, a dead player follows their ragdoll in third person, or keeps their last eye.
-    if (this.state.mode === 'fp' && status === 'dead') { this.placeDead(f, s); return status }
-    // Mounted, the biped no longer replicates: the eye follows the vehicle and looks where it goes.
-    const rider = this.state.povXuid ? this.state.action?.riderAt(this.state.povXuid, f) ?? null : null
-    const [x, y, z] = toThree(s.x, s.y, s.z)
-    const eye = rider
-      ? rider.clone().setY(rider.y + EYE_HEIGHT)
-      : new THREE.Vector3(x, y - this.state.originAboveFloor + EYE_HEIGHT - s.dropOeil, z)
+    // Dead, the camera goes to the body; in first person without one, the eye stays.
+    if (status === 'dead') {
+      if (this.placeDead(f, s)) return status
+      if (this.state.mode === 'fp') { this.holdEye(s); return status }
+    }
+    // The death camera's arm is not the living player's: theirs starts at full length.
+    if (this.deathViewPrev) this.armLength = -1
     // On foot in first person, the eye looks along the film's own aim at its full rate
     // (`Tracks3d.viewAim`, linear between the aim samples): the game's per-shot view kick is in
     // that recorded aim, so nothing adds a kick here. Without a full-rate aim, the track's aim.
-    const own = this.state.mode === 'fp' && !rider && status === 'alive' && this.state.povXuid ? this.state.tracks?.viewAim?.(this.state.povXuid, f) ?? null : null
-    const heading = rider && this.state.povXuid ? this.state.action?.riderHeadingAt(this.state.povXuid, f) ?? s.h : own?.h ?? s.h
-    const d = new THREE.Vector3(...aimDirThree(heading, rider ? 0 : own?.p ?? s.p))
+    const { eye, dir, rider } = this.eyeAt(f, s, this.state.mode === 'fp' && status === 'alive')
     this.state.camera.position.copy(eye)
-    if (this.state.mode === 'tp' || rider) this.springArm(eye, d)
-    this.state.camera.lookAt(eye.clone().addScaledVector(d, 10))
+    if (this.state.mode === 'tp' || rider) this.springArm(eye, dir)
+    this.state.camera.lookAt(eye.clone().addScaledVector(dir, 10))
     return status
+  }
+
+  /**
+   * eyeAt: the tracked player's eye at frame `f` in state `s` and where it looks. Mounted (`rider`),
+   * the biped no longer replicates: the eye follows the vehicle and looks where it goes. `fullRate`:
+   * along the film's full-rate aim when it has one.
+   */
+  private eyeAt(f: number, s: PlayerState3d, fullRate: boolean): { eye: THREE.Vector3; dir: THREE.Vector3; rider: boolean } {
+    const { povXuid: xuid, action, tracks } = this.state
+    const rider = xuid ? action?.riderAt?.(xuid, f) ?? null : null
+    if (xuid && rider) {
+      return { eye: rider.clone().setY(rider.y + EYE_HEIGHT), dir: new THREE.Vector3(...aimDirThree(action?.riderHeadingAt(xuid, f) ?? s.h, 0)), rider: true }
+    }
+    const aim = (fullRate && xuid ? tracks?.viewAim?.(xuid, f) : null) ?? s
+    const [x, y, z] = toThree(s.x, s.y, s.z)
+    return { eye: new THREE.Vector3(x, y - this.state.originAboveFloor + EYE_HEIGHT - s.dropOeil, z), dir: new THREE.Vector3(...aimDirThree(aim.h, aim.p)), rider: false }
   }
 
   /**
@@ -254,28 +293,32 @@ export class ReplayCamera3d {
   /** castArm: the camera on the arm from `eye` to `desired` (`tmpDesired` may be passed), pulled in by the map. */
   private castArm(eye: THREE.Vector3, desired: THREE.Vector3): void {
     if (desired !== this.tmpDesired) this.tmpDesired.copy(desired)
-    const fullLength = eye.distanceTo(this.tmpDesired)
-    this.tmpArm.copy(this.tmpDesired).sub(eye).normalize()
-    let hit: number | null = null
-    const pickables = this.state.pickables()
-    if (pickables.length > 0) {
-      // Only the meshes whose world boxes the arm crosses, in their order among the pickables: the
-      // same nearest hit as a raycast over them all.
-      if (!this.broadphase || this.broadphase.meshes !== pickables) this.broadphase = new MeshBroadphase(pickables)
-      const tested = this.broadphase.candidates(eye, this.tmpArm, fullLength, this.armMeshes)
-      springArmStats.casts++
-      springArmStats.lastTested = tested.length
-      springArmStats.tested += tested.length
-      const raycaster = this.state.raycaster
-      raycaster.firstHitOnly = true
-      raycaster.far = fullLength
-      raycaster.set(eye, this.tmpArm)
-      const first = tested.length > 0 ? raycaster.intersectObjects(tested, false)[0] : undefined
-      hit = first ? first.distance : null
-    }
-    const prev = this.armLength < 0 ? fullLength : this.armLength
-    this.armLength = springArmLength(eye, this.tmpDesired, hit, prev, this.deltaTime())
+    const hit = this.armHit(eye, this.tmpDesired)
+    const prev = this.armLength < 0 ? eye.distanceTo(this.tmpDesired) : this.armLength
+    this.lastDelta = this.deltaTime()
+    this.armLength = springArmLength(eye, this.tmpDesired, hit, prev, this.lastDelta)
     this.state.camera.position.copy(eye).addScaledVector(this.tmpArm, this.armLength)
+  }
+
+  /** armHit: how far from `eye` the map stops an arm to `desired`, null when nothing does; the arm's direction is left in `tmpArm`. */
+  private armHit(eye: THREE.Vector3, desired: THREE.Vector3): number | null {
+    const fullLength = eye.distanceTo(desired)
+    this.tmpArm.copy(desired).sub(eye).normalize()
+    const pickables = this.state.pickables()
+    if (pickables.length === 0) return null
+    // Only the meshes whose world boxes the arm crosses, in their order among the pickables: the
+    // same nearest hit as a raycast over them all.
+    if (!this.broadphase || this.broadphase.meshes !== pickables) this.broadphase = new MeshBroadphase(pickables)
+    const tested = this.broadphase.candidates(eye, this.tmpArm, fullLength, this.armMeshes)
+    springArmStats.casts++
+    springArmStats.lastTested = tested.length
+    springArmStats.tested += tested.length
+    const raycaster = this.state.raycaster
+    raycaster.firstHitOnly = true
+    raycaster.far = fullLength
+    raycaster.set(eye, this.tmpArm)
+    const first = tested.length > 0 ? raycaster.intersectObjects(tested, false)[0] : undefined
+    return first ? first.distance : null
   }
 
   /**
@@ -295,69 +338,77 @@ export class ReplayCamera3d {
   }
 
   /**
-   * placeDead: in first person, a dead player's camera goes to the game's death camera on their
-   * body (`deathCameraPose`), or keeps their last eye without a body. It leaves the eye they died
-   * with and blends to the death camera over the game's 2 s transition (`deathCameraBlend`): the
-   * position along the line between them, the gaze turning from the last aim to the body. The
-   * death camera's eye hangs on an arm from its look-at point, so a wall between the body and the
-   * eye pulls it in (the spring arm's clearance), the blend running toward that pulled-in eye.
+   * placeDead: a dead player's camera on their body, by the game's script (`deathCamera3d`): from first
+   * person it starts just behind the head, from third person where the camera was, and it goes to the
+   * resting view, which the viewer may then turn (`deathOrbitCenter`). A player who died aboard was seen
+   * from behind the vehicle, so theirs starts from third person. The resting view hangs on an arm from
+   * the center it looks at, so a wall between the two pulls it in (the spring arm's clearance). False
+   * without a known body: nothing is placed.
    */
-  private placeDead(f: number, s: PlayerState3d): void {
-    const xuid = this.state.povXuid
-    const body = xuid ? this.state.action?.corpseFeet(xuid, f, this.tmpFeet) ?? null : null
-    const subject = povSubject(false, body, s.h)
-    if (subject.kind !== 'corpse') { this.holdEye(s); return }
-    const pose = deathCameraPose(subject.feet, subject.heading, this.tmpPose)
-    const cam = this.state.camera
-    const death = xuid ? this.state.tracks?.lifeEndBefore?.(xuid, f) ?? null : null
+  private placeDead(f: number, s: PlayerState3d): boolean {
+    const { povXuid: xuid, action, tracks } = this.state
+    const feet = xuid ? action?.corpseFeet(xuid, f, this.tmpFeet) ?? null : null
+    if (!xuid || !feet) return false
+    const center = new THREE.Vector3(feet.x, feet.y + DEATH_CAM.centerHeight, feet.z)
+    const cause = action?.corpseDeath?.(xuid, f) ?? null
+    const death = tracks?.lifeEndBefore?.(xuid, f) ?? null
     const fps = this.state.framesPerSecond ?? 0
-    const w = death === null || fps <= 0 ? 1 : deathCameraBlend((f - death) / fps)
-    if (w >= 1) { this.orbitDead(pose, death); return }
-    this.castArm(pose.look, pose.position)
-    // Still near the eye the player died with, inside the body's helmet: the head is hidden until the
-    // transition ends (the game's first-person view never draws its own head; INFERRED for the game's
-    // transition).
-    if (xuid) this.state.action?.hideCorpseHead?.(xuid)
-    // The eye they died with (`holdEye`'s), and its aim.
-    const [x, y, z] = toThree(s.x, s.y, s.z)
-    this.tmpHead.set(x, y - this.state.originAboveFloor + EYE_HEIGHT - s.dropOeil, z)
-    const fromDir = this.tmpDir.set(...aimDirThree(s.h, s.p))
-    const toDir = this.tmpArm.copy(pose.look).sub(cam.position).normalize()
-    cam.position.lerpVectors(this.tmpHead, cam.position, w)
-    fromDir.lerp(toDir, w).normalize()
-    cam.lookAt(this.tmpHead.copy(cam.position).add(fromDir))
+    const age = death === null || fps <= 0 ? Infinity : (f - death) / fps
+    const prev = this.deathViewPrev !== null && this.deathViewPrev.death === death ? this.deathViewPrev : null
+    if (!prev) this.armLength = -1
+    // The last frame alive: aboard, riderAt answers.
+    const last = death === null ? f : death - 1
+    const third = this.state.mode === 'tp' || !!action?.riderAt?.(xuid, last)
+    const live = third ? prev?.live ?? this.liveThird(last, s) : null
+    const aim = live ?? deathAim(cause, s)
+    const rest = restingView(center, aim, third)
+    const seconds = third ? DEATH_CAM.thirdTransitionSeconds : DEATH_CAM.transitionSeconds
+    const cam = this.state.camera
+    if (age < seconds) {
+      this.castArm(center, viewPosition(rest, this.tmpArmEnd))
+      const start = live ?? startingView(cause, aim, center, this.corpseHead(xuid, f) ?? this.eyeAt(f, s, false).eye)
+      const view = mixViews(start, { ...rest, dist: this.armLength }, third ? easeOutQuad(age / seconds) : easeInOutQuad(age / seconds))
+      viewPosition(view, cam.position)
+      cam.lookAt(this.tmpArmEnd.set(...aimDirThree(view.h, view.p)).add(cam.position))
+      this.deathView = { death, live, orbiting: false, view, turn: null }
+      return true
+    }
+    let view = rest
+    let turn = prev?.orbiting ? prev.turn : null
+    const look = prev?.orbiting ? anglesOf(this.tmpArmEnd.copy(prev.view.center).sub(cam.position)) : null
+    if (prev && look && !turn && turned(look, prev.view)) turn = { from: prev.view, seconds: 0 }
+    if (turn && look) view = turnedView(turn.from, center, look, turn.seconds)
+    else if (cause?.own) view = mixViews(rest, closeUpView(rest, this.corpseHead(xuid, f) ?? center), easeInOutQuad((age - seconds) / DEATH_CAM.closeUpSeconds))
+    this.castArm(view.center, viewPosition(view, this.tmpArmEnd))
+    cam.lookAt(view.center)
+    this.deathView = { death, live, orbiting: true, view, turn: turn && { from: turn.from, seconds: turn.seconds + this.lastDelta } }
+    return true
   }
 
-  /**
-   * orbitDead: once the transition has ended, the death camera is the viewer's to turn: it stays
-   * at the death camera's distance from its center, the direction the user's orbit left it in
-   * (`deathOrbitCenter` hands the scene the center, the orbit controls turn the camera about it
-   * between placements). The first placement of a death starts from the game's pose.
-   */
-  private orbitDead(pose: DeathCameraPose, death: number | null): void {
-    const cam = this.state.camera
-    const center = pose.look
-    const prev = this.deathOrbitPrev
-    if (prev === null || prev.death !== death) {
-      this.deathOrbit = { death, center: center.clone() }
-      this.castArm(center, pose.position)
-    } else {
-      this.deathOrbit = prev
-      prev.center.copy(center)
-      const dir = this.tmpDir.copy(cam.position).sub(center)
-      if (dir.lengthSq() > 1e-8) pose.position.copy(center).addScaledVector(dir.normalize(), DEATH_CAM.orbit)
-      this.castArm(center, pose.position)
-    }
-    cam.lookAt(center)
+  /** liveThird: the third-person camera at frame `f`, the last alive (state `s`), as a view from its own place. */
+  private liveThird(f: number, s: PlayerState3d): DeathView {
+    const { eye, dir } = this.eyeAt(f, s, false)
+    const end = this.tmpDesired.copy(eye).addScaledVector(dir, -TP_DISTANCE).add(this.rise)
+    const length = springArmLength(eye, end, this.armHit(eye, end), eye.distanceTo(end), 0)
+    const center = eye.clone().addScaledVector(this.tmpArm, length)
+    return { center, dist: 0, ...anglesOf(eye.addScaledVector(dir, 10).sub(center)) }
+  }
+
+  /** corpseHead: the head marker of `xuid`'s body as last drawn (world), null without a drawn body or the marker. */
+  private corpseHead(xuid: string, f: number): THREE.Vector3 | null {
+    const marker = this.state.headMarker?.() ?? null
+    if (!marker || !this.state.action?.corpseBone?.(xuid, f, marker.bone, this.tmpBone)) return null
+    return marker.p.clone().applyMatrix4(this.tmpBone)
   }
 
   /**
    * deathOrbitCenter: the point the dead player's camera turns about at the frame just placed (the
-   * viewer's orbit controls take it as their target), null outside a death's orbit.
+   * viewer's orbit controls take it as their target), null until it has reached its resting view.
    */
   deathOrbitCenter(): THREE.Vector3 | null {
-    return this.deathOrbit?.center ?? null
+    return this.deathView?.orbiting ? this.deathView.view.center : null
   }
+
   /** holdEye: without a known body, the eye stays at the player's last frame alive, looking where they were looking. */
   private holdEye(s: PlayerState3d): void {
     const [x, y, z] = toThree(s.x, s.y, s.z)

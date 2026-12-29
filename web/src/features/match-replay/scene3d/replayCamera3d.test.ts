@@ -6,6 +6,8 @@ import { gotoFramePose, measureOriginAboveFloor, MeshBroadphase, movingMesh, ray
 import { SurfaceCaster } from './surfaceCaster3d'
 import { MAP_CUT_REST, MapCut3d } from './mapCut3d'
 import type { CameraScript } from './cameraScript3d'
+import type { DeathCause } from './deathCamera3d'
+import type { BodyMarker } from './heldEquipment3d'
 import type { Tracks3d } from './tracks3d'
 import type { CameraMode3d } from './replayScene3d'
 
@@ -359,22 +361,6 @@ describe('ReplayCamera3d', () => {
       expect(camera.position.z).toBeCloseTo(0)
     })
 
-    it('leaves the eye the player died with and reaches the death camera after the 2 s transition', () => {
-      const point = { x: 0, y: 0, z: 0, h: 0, p: 0, crouch: false, slot: 1, dropOeil: 0 }
-      const tracks = { sample: () => null, lastLifeBefore: () => point, firstLifeAfter: () => point, lifeEndBefore: () => 100 } as unknown as Tracks3d
-      const camera = new THREE.PerspectiveCamera()
-      const action = { corpseFeet: () => new THREE.Vector3(0, 0, 0) }
-      const placement = new ReplayCamera3d({ tracks, povXuid: 'A', mode: 'fp', action: action as never, originAboveFloor: 0, framesPerSecond: 30, camera, subjects: { feetAt: () => null }, gameFov: 100, pickables: () => [], raycaster: new THREE.Raycaster() })
-      placement.placeCamera(100) // the death frame: the first-person eye
-      expect(camera.position.x).toBeCloseTo(0)
-      expect(camera.position.y).toBeCloseTo(0.62)
-      placement.placeCamera(130) // 1 s: half way
-      expect(camera.position.x).toBeCloseTo(-0.5 * 1.3 * Math.cos(0.096))
-      placement.placeCamera(160) // 2 s: the death camera
-      expect(camera.position.x).toBeCloseTo(-1.3 * Math.cos(0.096))
-      expect(camera.position.y).toBeCloseTo(0.4 + 1.3 * Math.sin(0.096))
-    })
-
     it('a wall between the head and the eye pulls the eye to the near side, on the first frame and after', () => {
       const { camera, placement } = dead(() => [wall])
       placement.placeCamera(10) // the very first frame after the switch to third person
@@ -386,27 +372,127 @@ describe('ReplayCamera3d', () => {
     })
   })
 
-  it('after the transition, keeps the direction the viewer orbited to, at the death camera distance', () => {
+  describe('the death camera follows the game\'s script', () => {
     const point = { x: 0, y: 0, z: 0, h: 0, p: 0, crouch: false, slot: 1, dropOeil: 0 }
-    let alive = false
-    const tracks = { sample: () => (alive ? point : null), lastLifeBefore: () => point, firstLifeAfter: () => point, lifeEndBefore: () => 100 } as unknown as Tracks3d
-    const camera = new THREE.PerspectiveCamera()
-    const action = { corpseFeet: () => new THREE.Vector3(0, 0, 0), riderAt: () => null, riderHeadingAt: () => null }
-    const placement = new ReplayCamera3d({ tracks, povXuid: 'A', mode: 'fp', action: action as never, originAboveFloor: 0, framesPerSecond: 30, camera, subjects: { feetAt: () => null }, gameFov: 100, pickables: () => [], raycaster: new THREE.Raycaster() })
-    expect(placement.placeCamera(100)).toBe('dead')
-    expect(placement.deathOrbitCenter()).toBeNull() // during the transition
-    placement.placeCamera(170)
-    const center = placement.deathOrbitCenter()
-    expect(center?.toArray()).toEqual([0, 0.4, 0])
-    // The viewer's orbit turns the camera to the +z side, farther away.
-    camera.position.set(0, 0.4, 3)
-    placement.placeCamera(171)
-    expect(camera.position.x).toBeCloseTo(0)
-    expect(camera.position.z).toBeCloseTo(1.3)
-    // A respawn leaves the orbit.
-    alive = true
-    expect(placement.placeCamera(200)).not.toBe('dead')
-    expect(placement.deathOrbitCenter()).toBeNull()
+    const setup = (o: { mode?: CameraMode3d; cause?: DeathCause; rider?: boolean; head?: THREE.Vector3; pickables?: THREE.Mesh[] } = {}) => {
+      const life = { alive: false }
+      const tracks = { sample: () => (life.alive ? point : null), lastLifeBefore: () => point, firstLifeAfter: () => point, lifeEndBefore: () => 100 } as unknown as Tracks3d
+      const camera = new THREE.PerspectiveCamera()
+      const action = {
+        corpseFeet: () => new THREE.Vector3(0, 0, 0),
+        corpseDeath: () => o.cause ?? null,
+        corpseBone: (_xuid: string, _f: number, bone: string, out: THREE.Matrix4) => {
+          if (!o.head || bone !== 'b_head') return false
+          out.makeTranslation(o.head)
+          return true
+        },
+        riderAt: () => (o.rider && !life.alive ? new THREE.Vector3(0, 0, 0) : null),
+        riderHeadingAt: () => 0,
+      }
+      const placement = new ReplayCamera3d({
+        tracks, povXuid: 'A', mode: o.mode ?? 'fp', action: action as never, originAboveFloor: 0, framesPerSecond: 30, camera,
+        headMarker: () => ({ bone: 'b_head', p: new THREE.Vector3(0, 0.1, 0) }) as BodyMarker,
+        subjects: { feetAt: () => null }, gameFov: 100, pickables: () => o.pickables ?? [], raycaster: new THREE.Raycaster(),
+      })
+      const looking = () => camera.getWorldDirection(new THREE.Vector3())
+      return { life, camera, placement, looking }
+    }
+    const enemy = (x: number, y: number, z: number): DeathCause => ({ toKiller: new THREE.Vector3(x, y, z), splattered: false, own: false })
+
+    it('first person: cuts to just behind the head, facing the killer, and rests 1 s later', () => {
+      const { camera, placement, looking } = setup({ cause: enemy(0, 0, -5), head: new THREE.Vector3(0.2, 0.5, 0) })
+      expect(placement.placeCamera(100)).toBe('dead')
+      expect(camera.position.x).toBeCloseTo(0.2) // the head marker as drawn
+      expect(camera.position.y).toBeCloseTo(0.6)
+      expect(camera.position.z).toBeCloseTo(0.125) // behind it, the killer at -z
+      expect(looking().z).toBeCloseTo(-1)
+      expect(placement.deathOrbitCenter()).toBeNull()
+      placement.placeCamera(115) // 0.5 s: half way
+      expect(camera.position.x).toBeCloseTo(0.1)
+      expect(camera.position.z).toBeCloseTo(((0.125 + 1.3) / 2) * Math.cos(0.048))
+      placement.placeCamera(130) // 1 s
+      expect(camera.position.x).toBeCloseTo(0)
+      expect(camera.position.y).toBeCloseTo(0.4 + 1.3 * Math.sin(0.096))
+      expect(camera.position.z).toBeCloseTo(1.3 * Math.cos(0.096))
+      expect(placement.deathOrbitCenter()?.toArray()).toEqual([0, 0.4, 0])
+    })
+
+    it('without a drawn head, it starts behind the eye the player died with, along their aim', () => {
+      const { camera, placement } = setup()
+      placement.placeCamera(100)
+      expect(camera.position.x).toBeCloseTo(-0.125)
+      expect(camera.position.y).toBeCloseTo(0.62)
+    })
+
+    it('third person: goes from where the camera was to 2 u in 1.75 s, keeping its direction', () => {
+      const { camera, placement } = setup({ mode: 'tp', cause: enemy(0, 0, -5) })
+      placement.placeCamera(100)
+      expect(camera.position.x).toBeCloseTo(-1.05)
+      expect(camera.position.y).toBeCloseTo(0.82)
+      const center = new THREE.Vector3(0, 0.4, 0)
+      placement.placeCamera(126.25) // half the time: three quarters of the way
+      expect(camera.position.x).toBeLessThan(-1.7)
+      expect(placement.deathOrbitCenter()).toBeNull()
+      placement.placeCamera(153)
+      expect(camera.position.distanceTo(center)).toBeCloseTo(2)
+      expect(camera.position.x).toBeLessThan(-1.9)
+      expect(camera.position.z).toBeCloseTo(0) // not turned to the killer
+      expect(placement.deathOrbitCenter()?.toArray()).toEqual([0, 0.4, 0])
+    })
+
+    it('a first-person player who died aboard starts from behind the vehicle', () => {
+      const { camera, placement } = setup({ rider: true })
+      placement.placeCamera(100)
+      expect(camera.position.x).toBeCloseTo(-1.05)
+      placement.placeCamera(160)
+      expect(camera.position.distanceTo(new THREE.Vector3(0, 0.4, 0))).toBeCloseTo(2)
+    })
+
+    it('a suicide or a betrayal closes in on the head over the next 5 s', () => {
+      const { camera, placement } = setup({ cause: { toKiller: null, splattered: false, own: true }, head: new THREE.Vector3(0.3, 0, 0) })
+      placement.placeCamera(100)
+      placement.placeCamera(130)
+      expect(camera.position.distanceTo(new THREE.Vector3(0, 0.4, 0))).toBeCloseTo(1.3)
+      placement.placeCamera(280)
+      const head = new THREE.Vector3(0.3, 0.1, 0)
+      expect(camera.position.distanceTo(head)).toBeCloseTo(0.6)
+      expect(camera.position.y).toBeCloseTo(0.1 + 0.6 * Math.sin(Math.PI / 9)) // 20 degrees down on it
+      expect(placement.deathOrbitCenter()?.distanceTo(head)).toBeCloseTo(0)
+    })
+
+    it('the viewer\'s turn keeps its direction and goes to the 1.75 u orbit in 1 s; a respawn leaves it', () => {
+      const { life, camera, placement } = setup()
+      const center = new THREE.Vector3(0, 0.4, 0)
+      placement.placeCamera(170)
+      placement.placeCamera(171, 0.05)
+      expect(camera.position.distanceTo(center)).toBeCloseTo(1.3) // left alone, it stays
+      camera.position.set(0, 0.4, 3) // the orbit controls turn it to the +z side
+      placement.placeCamera(172, 0.05)
+      expect(camera.position.x).toBeCloseTo(0)
+      expect(camera.position.z).toBeCloseTo(1.3)
+      for (let n = 0; n < 60; n++) placement.placeCamera(173 + n, 0.05)
+      expect(camera.position.x).toBeCloseTo(0)
+      expect(camera.position.z).toBeCloseTo(1.75)
+      expect(camera.position.y).toBeCloseTo(0.4)
+      life.alive = true
+      expect(placement.placeCamera(300)).not.toBe('dead')
+      expect(placement.deathOrbitCenter()).toBeNull()
+    })
+
+    it('saveMotion puts a turned death camera back', () => {
+      const { camera, placement } = setup()
+      placement.placeCamera(170)
+      camera.position.set(0, 0.4, 3)
+      placement.placeCamera(171, 0.05)
+      const restore = placement.saveMotion()
+      const kept = camera.position.clone()
+      for (let n = 0; n < 30; n++) placement.placeCamera(172 + n, 0.05)
+      restore()
+      expect(camera.position.distanceTo(kept)).toBeCloseTo(0)
+      placement.placeCamera(172, 0)
+      expect(camera.position.z).toBeCloseTo(kept.z, 1)
+      expect(camera.position.x).toBeCloseTo(0)
+    })
   })
 
   it('clearing the script stops the placement', () => {
