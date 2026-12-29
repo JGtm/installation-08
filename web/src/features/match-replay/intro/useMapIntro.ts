@@ -51,8 +51,8 @@ declare global {
 }
 
 /**
- * The fade lengths the intro plays with. Straight cuts until Jordan has set them by eye against
- * his VOD (`INTRO_FADES_DEFAULT`); `__it3dIntro.setFades` changes them for the session.
+ * The fade lengths the intro plays with: the game's own (`INTRO_FADES_DEFAULT`).
+ * `__it3dIntro.setFades` changes them for the session.
  */
 let sessionFades: IntroFades = { ...INTRO_FADES_DEFAULT }
 

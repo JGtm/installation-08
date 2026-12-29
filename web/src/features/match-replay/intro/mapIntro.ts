@@ -27,8 +27,8 @@
  *  - The length is clamped to the game's intro screen sequence: at most INTRO_MAX_MS, at least
  *    INTRO_MIN_MS.
  *
- * The fades are not decoded: `IntroFades` holds lengths Jordan sets by eye (straight cuts by
- * default), drawn as a black overlay (`introBlackAt`, `useMapIntro`).
+ * The fades have the game's own lengths (`INTRO_FADES_DEFAULT`), drawn as a black overlay
+ * (`introBlackAt`, `useMapIntro`).
  */
 import type { CameraKey, CameraNoise, CameraScript, Ease, ScriptVec3 } from '../scene3d/cameraScript3d'
 import {
@@ -81,9 +81,7 @@ export const INTRO_MIN_MS = 4000
  */
 export const INTRO_NOISE: Readonly<CameraNoise> = { yawDeg: 0.5, pitchDeg: 0.5, rollDeg: 0.25, seed: 0 }
 /**
- * The fades between shots, in seconds. Not decoded: the game's fade lengths live in client script
- * the installed files do not carry (Library, 2026-12-16), so Jordan sets them by eye against his
- * VOD (his call, replacing the no-fitted-values rule for these values only). All 0: straight cuts.
+ * The fades between shots, in seconds.
  *  - `fadeInS`: from black at each Start camera (a camera whose `fade` is 'in').
  *  - `fadeOutS`: to black over the last seconds of each End camera's shot (`fade` 'out').
  *  - `holdS`: the End camera rests on its pose this long after its blend, before its shot ends.
@@ -95,7 +93,12 @@ export interface IntroFades {
   holdS: number
   blackS: number
 }
-export const INTRO_FADES_DEFAULT: Readonly<IntroFades> = { fadeInS: 0, fadeOutS: 0, holdS: 0, blackS: 0 }
+/**
+ * The game's own lengths, from its map intro script (`g_mapIntroData.CONST`, read by the Library
+ * 2026-12-28; not timed against a recording): fadeInDuration 1, mapIntroFadeOutDuration 0.5,
+ * fadeSleepTime 0 (no black held between two shots). The script has no extra hold.
+ */
+export const INTRO_FADES_DEFAULT: Readonly<IntroFades> = { fadeInS: 1, fadeOutS: 0.5, holdS: 0, blackS: 0 }
 
 /** One stretch of the black overlay (script ms): 'in' fades from black, 'out' to black, 'black' stays black. */
 export interface IntroFadeWindow {

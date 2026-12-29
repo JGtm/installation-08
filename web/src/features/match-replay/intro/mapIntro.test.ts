@@ -122,16 +122,21 @@ describe('compileMapIntro', () => {
   })
 })
 
-describe('the intro fades (tuned by eye, straight cuts by default)', () => {
+describe('the intro fades (the game lengths by default)', () => {
   const start = cam({ type: 'start', fade: 'in', pos: [0, 0, 10] })
   const end = cam({ type: 'end', fade: 'out', pos: [5, 0, 10], blendS: 5 })
   const pairs = [start, end, start, end]
 
-  it('draws no black and keeps the 5 s shots with the defaults', () => {
+  it('fades each 5 s shot in over 1 s and out over 0.5 s, with no black held between', () => {
     const script = compileMapIntro(pairs, 'm')!
-    expect(introFadeWindowsOf(script)).toEqual([])
     expect(introLengthMs(script)).toBe(10000)
-    for (const s of [0, 2500, 5000, 9999]) expect(introBlackAt(introFadeWindowsOf(script), s)).toBe(0)
+    const black = [0, 500, 1000, 4500, 4750, 5000, 5500, 6000, 9500, 10000].map((s) => introBlackAt(introFadeWindowsOf(script), s))
+    expect(black).toEqual([1, 0.5, 0, 0, 0.5, 1, 0.5, 0, 0, 1])
+  })
+
+  it('straight cuts draw no black', () => {
+    const script = compileMapIntro(pairs, 'm', 0, { fadeInS: 0, fadeOutS: 0, holdS: 0, blackS: 0 })!
+    expect(introFadeWindowsOf(script)).toEqual([])
   })
 
   it('fades in at each Start, out at each End, with the hold and black between', () => {
