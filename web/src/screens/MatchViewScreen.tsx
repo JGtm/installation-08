@@ -912,89 +912,6 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
 
       <div className="bc-player-stage">
         <div ref={boxRef} className="bc-player-box">
-<<<<<<< HEAD
-          <div ref={hostRef} data-testid="replay-view" className="absolute inset-0">
-            {meshReady ? (
-              <Replay3DView
-                meshPath={meshPath}
-                variantPath={variant.path}
-                variantPending={variant.pending}
-                variantProgress={variant.progress}
-                weaponsPath={serverUrl('/api/weapons')}
-                armor={armor}
-                doc={doc}
-                frameRef={frameRef}
-                viewpoint={viewpoint}
-                colorOfXuid={identity.colorOfXuid}
-                locale="en"
-                width={size.width}
-                height={size.height}
-                action={action}
-                playWindow={replayContext.playWindow}
-                timeLimitMs={replayContext.timeLimitMs}
-                soundListenerRef={sound.listener}
-                onLoadState={onLoadState}
-                view={view}
-                onMinimapClick={onMinimapClick}
-                cameraMode={camera.mode}
-              />
-            ) : (
-              <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
-            )}
-            {scoreboardHeld && (
-              <ScoreboardReading
-                store={frameStore}
-                context={replayContext.context}
-                doc={doc}
-                sheet={scoreboardSheet}
-                followedXuid={camera.followed}
-                teamColorOfXuid={identity.colorOfXuid}
-              />
-            )}
-            <canvas ref={exportCanvasRef} hidden />
-          </div>
-||||||| 0a04345d
-          <div ref={hostRef} data-testid="replay-view" className="absolute inset-0">
-            {meshReady ? (
-              <Replay3DView
-                meshPath={meshPath}
-                variantPath={variant.path}
-                variantPending={variant.pending}
-                variantProgress={variant.progress}
-                weaponsPath="/api/weapons"
-                armor={armor}
-                doc={doc}
-                frameRef={frameRef}
-                viewpoint={viewpoint}
-                colorOfXuid={identity.colorOfXuid}
-                locale="en"
-                width={size.width}
-                height={size.height}
-                action={action}
-                playWindow={replayContext.playWindow}
-                timeLimitMs={replayContext.timeLimitMs}
-                soundListenerRef={sound.listener}
-                onLoadState={onLoadState}
-                view={view}
-                onMinimapClick={onMinimapClick}
-                cameraMode={camera.mode}
-              />
-            ) : (
-              <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
-            )}
-            {scoreboardHeld && (
-              <ScoreboardReading
-                store={frameStore}
-                context={replayContext.context}
-                doc={doc}
-                sheet={scoreboardSheet}
-                followedXuid={camera.followed}
-                teamColorOfXuid={identity.colorOfXuid}
-              />
-            )}
-            <canvas ref={exportCanvasRef} hidden />
-          </div>
-=======
           <div ref={pictureSlot} className="absolute inset-0" />
           {pictureWindow.open && (
             <div data-testid="picture-out-slot" className="absolute inset-0">
@@ -1012,7 +929,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                   variantPath={variant.path}
                   variantPending={variant.pending}
                   variantProgress={variant.progress}
-                  weaponsPath="/api/weapons"
+                  weaponsPath={serverUrl('/api/weapons')}
                   armor={armor}
                   doc={doc}
                   frameRef={frameRef}
@@ -1062,7 +979,6 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           )}
 
           <KillFeedPanel doc={doc} frameStore={frameStore} kills={kills} sheet={scoreboardSheet} teamColorOfXuid={identity.colorOfXuid} onFollow={userSetViewpoint} onScrub={onScrub} />
->>>>>>> 4a2f260e
 
           {(settingsOpen || cameraOpen || (exportOpen && exportScene)) && (
             <div className="bc-panel">

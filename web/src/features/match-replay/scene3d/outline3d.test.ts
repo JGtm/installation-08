@@ -184,7 +184,7 @@ describe('the player fill (shbc c6e4eae7)', () => {
   })
 
   it('the mask carries the pattern factor; the line pass composites the fill in linear light before the line', () => {
-    expect(SUBJECT_FRAGMENT).toContain('gl_FragColor = vec4(uSide.xy, p, vDepth)')
+    expect(SUBJECT_FRAGMENT).toContain('gl_FragColor = vec4(uSide.xy * (1.0 + uSide.z), p, vDepth)')
     expect(SUBJECT_FRAGMENT).toContain('1.0 + influence * (textureLod(t, q * scale + offset, 0.0).r - 1.0)')
     expect(LINE_FRAGMENT).toContain('uBlend.x * ramp(here.a, uFillFade) * here.b')
     expect(LINE_FRAGMENT).toContain('inkOf(here) * uIntensity.z')
@@ -657,14 +657,16 @@ describe("Outline3d — a highlighted player (the host's list)", () => {
     o.dispose()
   })
 
-  it('is drawn under camouflage, which hides a player the host did not highlight', () => {
+  it('is drawn under camouflage, highlighted or not', () => {
     const o = new Outline3d(new THREE.PerspectiveCamera())
     const camo = fx(false, { equip: { camo: 1, overshield: 0, overshieldAge: -1 } })
     o.begin()
-    o.add(new THREE.Group(), camo)
-    expect(o.subjectsOf()).toHaveLength(0)
-    o.add(new THREE.Group(), camo, true)
-    expect(o.subjectsOf()).toHaveLength(1)
+    const plain = new THREE.Group()
+    const marked = new THREE.Group()
+    o.add(plain, camo)
+    o.add(marked, camo, true)
+    expect(o.subjectsOf().map((s) => s.root)).toEqual([plain, marked])
+    expect(o.highlightedOf()).toEqual([marked])
     o.dispose()
   })
 
@@ -679,8 +681,10 @@ describe("Outline3d — a highlighted player (the host's list)", () => {
   it('the line is thicker and brighter for a highlighted player: the mask carries the mark, the shader reads it', () => {
     expect(HIGHLIGHT_WEIGHT_SCALE).toBeGreaterThan(1)
     expect(HIGHLIGHT_BRIGHTEN).toBeGreaterThan(0)
-    expect(SUBJECT_FRAGMENT).toContain('gl_FragColor = vec4(uSide, vDepth)')
-    expect(LINE_FRAGMENT).toContain('q.b > 0.5 ? uHighlight.x : 1.0')
+    expect(SUBJECT_FRAGMENT).toContain('gl_FragColor = vec4(uSide.xy * (1.0 + uSide.z), p, vDepth)')
+    // A highlighted player's side channel holds 2 (channel b is the fill's pattern factor).
+    expect(LINE_FRAGMENT).toContain('return q.r + q.g >= 1.5;')
+    expect(LINE_FRAGMENT).toContain('highlighted(q) ? uHighlight.x : 1.0')
     expect(LINE_FRAGMENT).toContain('mix(ink, vec3(1.0), uHighlight.y)')
   })
 })

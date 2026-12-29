@@ -16,20 +16,10 @@ import { serverUrl } from '@/lib/api/client'
 
 import { measureSince, now } from './perf3d'
 
-<<<<<<< HEAD
 /** The served library folders a bundle entry may name (their GET routes), under the server base. */
 function libraryPrefixes(): readonly string[] {
   return [serverUrl('/api/spartan-pieces/'), serverUrl('/api/first-person/'), serverUrl('/api/weapons/')]
-||||||| 0a04345d
-/** The three served library folders a bundle entry may name (their GET routes). */
-const LIBRARY_PREFIXES = ['/api/spartan-pieces/', '/api/first-person/', '/api/weapons/'] as const
-
-/** isLibraryFile says whether a resolved path is a file under one of the library GET routes. */
-export function isLibraryFile(path: string): boolean {
-  return LIBRARY_PREFIXES.some((p) => path.startsWith(p))
-=======
-/** The three served library folders a bundle entry may name (their GET routes). */
-const LIBRARY_PREFIXES = ['/api/spartan-pieces/', '/api/first-person/', '/api/weapons/'] as const
+}
 
 /**
  * A weapon model's file (`<key>@model-<hex>.glb`, weapons and first-person): its GET route builds
@@ -40,24 +30,19 @@ const LIBRARY_PREFIXES = ['/api/spartan-pieces/', '/api/first-person/', '/api/we
  */
 const WEAPON_MODEL_FILE = /(?:@|%40)model-[0-9a-f]{8}\.glb$/i
 
-/**
- * isLibraryFile says whether a resolved path is a file under one of the library GET routes that
- * the bundle serves; a weapon model's file stays a single GET (`WEAPON_MODEL_FILE`).
- */
-export function isLibraryFile(path: string): boolean {
-  return LIBRARY_PREFIXES.some((p) => path.startsWith(p)) && !WEAPON_MODEL_FILE.test(path)
-}
-
 /** isWeaponModelFile says whether a path is a weapon model's file (`WEAPON_MODEL_FILE`). */
 export function isWeaponModelFile(path: string): boolean {
   return WEAPON_MODEL_FILE.test(path)
->>>>>>> 4a2f260e
 }
 
-/** isLibraryFile says whether an address (made by `serverUrl`, or a bare path) is a file under one of the library GET routes. */
+/**
+ * isLibraryFile says whether an address (made by `serverUrl`, or a bare path) is a file under one of
+ * the library GET routes that the bundle serves; a weapon model's file stays a single GET
+ * (`WEAPON_MODEL_FILE`).
+ */
 export function isLibraryFile(path: string): boolean {
   const url = serverUrl(path)
-  return libraryPrefixes().some((p) => url.startsWith(p))
+  return libraryPrefixes().some((p) => url.startsWith(p)) && !WEAPON_MODEL_FILE.test(url)
 }
 
 /** libraryEntryOf strips the server base and the `/api/` prefix so the path is the `<prefix>/<name>` a bundle names. */

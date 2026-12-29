@@ -5,15 +5,15 @@
  * and the map's textures come back from it (`texelRelease3d`) even when the match that loaded the
  * map is gone.
  */
-import { api } from '@/lib/api/client'
+import { api, serverUrl } from '@/lib/api/client'
 
-/** mapFileAddress: the address for the match's `meshPath`; `meshPath` itself when the server does not say. */
+/** mapFileAddress: the address for the match's `meshPath`; under the host's server base; `meshPath` itself when the server does not say. */
 export async function mapFileAddress(meshPath: string, signal: AbortSignal): Promise<string> {
   const match = meshPath.match(/^(.*)\/mesh\.glb(\?.*)?$/)
   if (!match) return meshPath
   try {
     const { path } = await api.get<{ path?: string }>(`${match[1]}/mesh/file${match[2] ?? ''}`, undefined, { signal })
-    return path || meshPath
+    return path ? serverUrl(path) : meshPath
   } catch {
     return meshPath // the map is then this match's own, as its download will say if it is missing
   }

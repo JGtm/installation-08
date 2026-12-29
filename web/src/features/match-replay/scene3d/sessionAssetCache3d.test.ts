@@ -14,7 +14,6 @@ import {
   evictOtherMaps,
   layerIdentityOf,
   layerModelKey,
-  mapIdentityOf,
   mapModelKey,
   sessionAssetCache,
   storeArmorLibrary,
@@ -24,6 +23,9 @@ import {
   weaponCoatLibraryKey,
 } from './sessionAssetCache3d'
 import type { MapModel } from './mapModel'
+
+/** The served address of a map's file: one per map and quality, whatever the match. */
+const mapFile = (map: string, quality: string) => `/api/maps/${map}/mesh.glb?quality=${quality}&v=1`
 
 function fakeArmorIO(): ArmorLibraryIO {
   return {
@@ -93,30 +95,27 @@ describe('sessionAssetCache3d warm path', () => {
     expect(model.dispose).not.toHaveBeenCalled()
   })
 
-  it('names a map by its key and quality, not by the match that served it', () => {
-    expect(mapIdentityOf('map-a', 'standard')).toBe(mapIdentityOf('map-a', 'standard'))
-    expect(mapIdentityOf('map-a', 'standard')).not.toBe(mapIdentityOf('map-a', 'high'))
-    expect(mapIdentityOf('map-a', 'standard')).not.toBe(mapIdentityOf('map-b', 'standard'))
-    // Never the same entry as a served path.
-    expect(mapModelKey(mapIdentityOf('map-a', 'standard'))).not.toBe(mapModelKey('/api/matches/aaa/mesh.glb'))
+  it('files a map under its own file: another quality, map or match address is another entry', () => {
+    const others = [mapFile('map-a', 'high'), mapFile('map-b', 'standard'), '/api/matches/aaa/mesh.glb']
+    for (const other of others) expect(mapModelKey(mapFile('map-a', 'standard'))).not.toBe(mapModelKey(other))
   })
 
-  it('a map named by the host is found again by the next match, kept by evictOtherMaps, and not found under another quality', () => {
+  it('a map is found again by the next match, kept by evictOtherMaps, and not found under another quality', () => {
     silence()
-    const identity = mapIdentityOf('map-a', 'standard')
+    const identity = mapFile('map-a', 'standard')
     const model = fakeMapModel(1_000)
     storeMapModel(identity, model)
     sessionAssetCache.release(mapModelKey(identity))
-    expect(evictOtherMaps(identity)).toEqual([]) // the next match opens on the same identity: nothing to let go
+    expect(evictOtherMaps(identity)).toEqual([]) // the next match opens on the same file: nothing to let go
     expect(cachedMapModel(identity)).toBe(model)
-    expect(cachedMapModel(mapIdentityOf('map-a', 'high'))).toBeUndefined()
-    expect(evictOtherMaps(mapIdentityOf('map-a', 'high'))).toEqual([mapModelKey(identity)]) // another quality lets it go
+    expect(cachedMapModel(mapFile('map-a', 'high'))).toBeUndefined()
+    expect(evictOtherMaps(mapFile('map-a', 'high'))).toEqual([mapModelKey(identity)]) // another quality lets it go
     expect(model.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('a map over the cap is let go once its scene closes, whatever the key', () => {
     silence()
-    const identity = mapIdentityOf('map-heavy', 'standard')
+    const identity = mapFile('map-heavy', 'standard')
     const heavy = fakeMapModel(1_000)
     sessionAssetCache.set(mapModelKey(identity), {
       value: heavy,

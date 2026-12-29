@@ -150,7 +150,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     await this.loading
     const styles = this.styles
     if (!styles) return []
-    await decodeImages([...styles.enemy.layers.map((l) => `${HUD_SET}${l.file}`), ...(styles.enemy.arrow?.file ? [`${HUD_SET}${styles.enemy.arrow.file}`] : [])])
+    await decodeImages([...styles.enemy.layers.map((l) => `${hudSet()}${l.file}`), ...(styles.enemy.arrow?.file ? [`${hudSet()}${styles.enemy.arrow.file}`] : [])])
     return [true, false].map((enemy) => {
       const { point, distance, arrow } = this.markerEls(enemy, styles)
       distance.textContent = navpointDistanceText(12.3)
@@ -328,54 +328,12 @@ export class PingMarkers3dLayer implements ActionLayer3d {
   /** markOf: a marker as it shows. */
   private markOf(m: Pick<Marker, 'scale' | 'distanceText' | 'docked' | 'dockDir'> & { obj: THREE.Object3D }, enemy: boolean, styles: PingStyles): NavMark3d {
     const style = styles.enemy
-<<<<<<< HEAD
-    for (const m of this.markers.values()) {
-      if (!m.obj.visible) continue
-      const tint = (c: string | undefined) => (c === 'enemy' && !m.ping.enemy ? 'white' : c)
-      const parts: NavMarkPart[] = []
-      for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
-        if (!(l.alpha > 0)) continue
-        const scale = l.scale > 0 ? l.scale : 1
-        parts.push({ kind: 'image', url: `${hudSet()}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
-      }
-      const ink = inkOf(tint('enemy'), styles.colors)
-      if (m.distanceText) {
-        const weight = /medium/i.test(style.distanceFont) ? 500 : 400
-        parts.push({ kind: 'text', text: m.distanceText, font: `italic ${weight} 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: ink, dx: 0, dy: style.distanceOffsetY, alpha: 1 })
-      }
-      if (m.arrow && m.docked && style.arrow) {
-        const r = style.arrowOffset ?? 0
-        parts.push({ kind: 'image', url: `${hudSet()}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
-      }
-      out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
-||||||| 0a04345d
-    for (const m of this.markers.values()) {
-      if (!m.obj.visible) continue
-      const tint = (c: string | undefined) => (c === 'enemy' && !m.ping.enemy ? 'white' : c)
-      const parts: NavMarkPart[] = []
-      for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
-        if (!(l.alpha > 0)) continue
-        const scale = l.scale > 0 ? l.scale : 1
-        parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
-      }
-      const ink = inkOf(tint('enemy'), styles.colors)
-      if (m.distanceText) {
-        const weight = /medium/i.test(style.distanceFont) ? 500 : 400
-        parts.push({ kind: 'text', text: m.distanceText, font: `italic ${weight} 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: ink, dx: 0, dy: style.distanceOffsetY, alpha: 1 })
-      }
-      if (m.arrow && m.docked && style.arrow) {
-        const r = style.arrowOffset ?? 0
-        parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
-      }
-      out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
-=======
     const tint = (c: string | undefined) => (c === 'enemy' && !enemy ? 'white' : c)
     const parts: NavMarkPart[] = []
     for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
       if (!(l.alpha > 0)) continue
       const scale = l.scale > 0 ? l.scale : 1
-      parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
->>>>>>> 4a2f260e
+      parts.push({ kind: 'image', url: `${hudSet()}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
     }
     const ink = inkOf(tint('enemy'), styles.colors)
     if (m.distanceText) {
@@ -384,7 +342,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     }
     if (m.docked && style.arrow?.file) {
       const r = style.arrowOffset ?? 0
-      parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+      parts.push({ kind: 'image', url: `${hudSet()}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
     }
     return { obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts }
   }

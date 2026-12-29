@@ -407,6 +407,7 @@ export class Objectives3dLayer implements ActionLayer3d {
       if (id === this.flagId) out.push(...await this.prepareDressedFlags(id, key, model, deadline))
       return out
     }))
+    clearTimeout(timer)
     return copies.flat().filter((c): c is THREE.Object3D => c !== null)
   }
 
@@ -427,13 +428,6 @@ export class Objectives3dLayer implements ActionLayer3d {
       if (copy) await Promise.race([this.copyReady.get(copy) ?? Promise.resolve(), deadline])
       return this.objectModels.prepare(copy ?? dressed)
     }))
-<<<<<<< HEAD
-    clearTimeout(timer)
-    return copies.filter((c): c is THREE.Object3D => c !== null)
-||||||| 0a04345d
-    return copies.filter((c): c is THREE.Object3D => c !== null)
-=======
->>>>>>> 4a2f260e
   }
 
   /**

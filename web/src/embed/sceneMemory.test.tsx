@@ -26,6 +26,7 @@ import type { MapModel } from '@/features/match-replay/scene3d/mapModel'
 import { cachedWeaponModels, sessionAssetCache } from '@/features/match-replay/scene3d/sessionAssetCache3d'
 import { preloadKeys } from '@/features/match-replay/scene3d/preload3d'
 import { RESUME_KEY, setGpuResumeSource } from '@/features/match-replay/scene3d/gpuRecovery3d'
+import { ReplayScene3d } from '@/features/match-replay/scene3d/replayScene3d'
 import { getSessionKtx2Loader, getSessionRenderer } from '@/features/match-replay/scene3d/sessionRenderer3d'
 import { HOST_PAGE_CACHE_CAP_BYTES } from '@/features/match-replay/scene3d/sessionCache3d'
 import { serverUrl } from '@/lib/api/client'
@@ -36,6 +37,24 @@ import { mountScene, releaseSceneSession, type SceneHost, type ServedReplayDocum
 
 /** The maps the mocked loader made, each with what the tests read of it. */
 const maps = vi.hoisted(() => ({ made: [] as { unbatched: number; disposed: number; glow: { size: number } }[], downloads: [] as string[] }))
+
+/**
+ * serveMaps answers as the server does for matches on known maps: `mapOf` names each match's map, whose file
+ * has one address per quality, the same for every match on it. A match it does not name gets no address.
+ */
+function serveMaps(mapOf: Record<string, string>): (url: string) => Promise<Response> {
+  return async (url) => {
+    const asked = /\/api\/matches\/([^/]+)\/mesh\/file(?:\?quality=(\w+))?$/.exec(url)
+    const map = asked && mapOf[asked[1]]
+    if (!map) return serve(url)
+    return { ok: true, status: 200, json: async () => ({ path: mapFile(map, asked[2]) }) } as Response
+  }
+}
+
+/** The served address of a map's file. */
+function mapFile(map: string, quality = 'standard'): string {
+  return `/api/maps/${map}/mesh.glb?quality=${quality}&v=1`
+}
 
 /** A small map: four boxes, a glow animator with no entry of its own (its baseline is empty). */
 function smallMap(): MapModel {
@@ -219,30 +238,49 @@ describe('a closed scene in a host page', () => {
     expect(maps.made[0].glow.size).toBe(0)
   }, 30_000)
 
-  it('reuses the map for a second match on the same map and quality when the host names the map', async () => {
-    await openAndClose(servedDocument(), { matchId: 'm1', mapKey: 'map-a' })
-    await openAndClose(servedDocument(), { matchId: 'm2', mapKey: 'map-a' })
+  it('reuses the map for a second match on the same map and quality when the server names the map file', async () => {
+    vi.stubGlobal('fetch', serveMaps({ m1: 'map-a', m2: 'map-a' }))
+    await openAndClose(servedDocument(), { matchId: 'm1' })
+    await openAndClose(servedDocument(), { matchId: 'm2' })
     // One download and one decode for two matches: the second opening is a hit, not evicted at its open.
     expect(maps.made).toHaveLength(1)
-    expect(maps.downloads).toEqual([serverUrl('/s/api/matches/m1/mesh.glb')])
+    expect(maps.downloads).toEqual([`/s${mapFile('map-a')}`])
     expect(maps.made[0].disposed).toBe(0)
     const mapEntries = sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:'))
-    expect(mapEntries).toEqual([{ key: 'map:id:map-a|standard', bytes: expect.any(Number), refCount: 0 }])
+    expect(mapEntries).toEqual([{ key: `map:/s${mapFile('map-a')}`, bytes: expect.any(Number), refCount: 0 }])
   }, 30_000)
 
   it('does not reuse the map for another quality or another map', async () => {
-    await openAndClose(servedDocument(), { matchId: 'm1', mapKey: 'map-a', quality: 'standard' })
-    await openAndClose(servedDocument(), { matchId: 'm2', mapKey: 'map-a', quality: 'high' })
-    await openAndClose(servedDocument(), { matchId: 'm3', mapKey: 'map-b', quality: 'standard' })
+    vi.stubGlobal('fetch', serveMaps({ m1: 'map-a', m2: 'map-a', m3: 'map-b' }))
+    await openAndClose(servedDocument(), { matchId: 'm1', quality: 'standard' })
+    await openAndClose(servedDocument(), { matchId: 'm2', quality: 'high' })
+    await openAndClose(servedDocument(), { matchId: 'm3', quality: 'standard' })
     expect(maps.made).toHaveLength(3)
-    expect(maps.downloads).toHaveLength(3)
+    expect(maps.downloads).toEqual([mapFile('map-a'), mapFile('map-a', 'high'), mapFile('map-b')].map((p) => `/s${p}`))
   }, 30_000)
 
-  it('keeps one map per match when the host names no map', async () => {
+  it('keeps one map per match when the server names no map file', async () => {
     await openAndClose(servedDocument(), { matchId: 'm1' })
     await openAndClose(servedDocument(), { matchId: 'm2' })
     expect(maps.made).toHaveLength(2)
     expect(maps.downloads).toHaveLength(2)
+  }, 30_000)
+
+  it('holds the map from the moment it is cached, under a cap it exceeds, and lets it go at the close', async () => {
+    const el = newContainer()
+    const attach = vi.spyOn(ReplayScene3d.prototype, 'compileAndAttachMap').mockImplementation(async function (this: ReplayScene3d, model, tracks, colorOf) {
+      // Another library cached while the map still compiles: the cap lets go of whatever nobody holds.
+      sessionAssetCache.set('test:other', { value: {}, bytes: 1, dispose: () => {} })
+      expect(maps.made[0].disposed).toBe(0)
+      this.attach(model, tracks, colorOf)
+    })
+    const handle = mountScene(el, { ...hostOf(servedDocument()), cacheCapBytes: 1 })
+    expect(await untilReady()).toBe('ready')
+    expect(attach).toHaveBeenCalledTimes(1)
+    expect(maps.made[0].disposed).toBe(0)
+    act(() => handle.unmount())
+    el.remove()
+    expect(maps.made[0].disposed).toBe(1)
   }, 30_000)
 
   it('stops its frame loop and takes its page-wide listeners and load signal with it', async () => {
@@ -304,23 +342,26 @@ describe('a scene mounted before its document', () => {
     el.remove()
   }, 30_000)
 
-  it('takes over the map on the name a host gives, for a match on a map already named', async () => {
+  it('takes over the map under the file the server names, pinned once while the scene is open', async () => {
     const el = newContainer()
-    const handle = mountScene(el, hostWithoutDocument({ matchId: 'm7', mapKey: 'map-a' }))
+    vi.stubGlobal('fetch', serveMaps({ m7: 'map-a' }))
+    const handle = mountScene(el, hostWithoutDocument({ matchId: 'm7' }))
     await untilMapMade()
     act(() => handle.update({ document: servedDocument() }))
     expect(await untilReady()).toBe('ready')
-    expect(maps.downloads).toEqual([serverUrl('/s/api/matches/m7/mesh.glb')])
-    expect(sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:'))).toEqual([{ key: 'map:id:map-a|standard', bytes: expect.any(Number), refCount: 1 }])
+    expect(maps.downloads).toEqual([`/s${mapFile('map-a')}`])
+    expect(maps.made).toHaveLength(1)
+    expect(sessionAssetCache.debugEntries().filter((e) => e.key.startsWith('map:'))).toEqual([{ key: `map:/s${mapFile('map-a')}`, bytes: expect.any(Number), refCount: 1 }])
     act(() => handle.unmount())
     el.remove()
   }, 30_000)
 
   it('starts nothing for a map the session already holds', async () => {
-    await openAndClose(servedDocument(), { matchId: 'm1', mapKey: 'map-a' })
+    vi.stubGlobal('fetch', serveMaps({ m1: 'map-a', m2: 'map-a' }))
+    await openAndClose(servedDocument(), { matchId: 'm1' })
     maps.downloads.length = 0
     const el = newContainer()
-    const handle = mountScene(el, hostWithoutDocument({ matchId: 'm2', mapKey: 'map-a' }))
+    const handle = mountScene(el, hostWithoutDocument({ matchId: 'm2' }))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)) })
     expect(maps.downloads).toEqual([])
     expect(preloadKeys()).toEqual([])

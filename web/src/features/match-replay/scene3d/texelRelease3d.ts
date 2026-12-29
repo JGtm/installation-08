@@ -24,7 +24,7 @@
  */
 import * as THREE from 'three'
 
-import { resolve } from '@/lib/api/client'
+import { serverUrl } from '@/lib/api/client'
 
 /** userData key: the served file and the byte range of a texture's image (`DirectKtx2Images`). */
 export const TEXEL_SOURCE = 'it3dTexelSource'
@@ -149,7 +149,7 @@ function restore(group: Group, reparse: (bytes: ArrayBuffer) => Promise<THREE.Te
   texelRestores.count++
   console.warn(`3D replay: a released map texture is uploaded again; its bytes come back from ${group.source.path} (${group.source.length} B)`)
   const { path, start, length } = group.source
-  group.restoring = fetch(resolve(path), { headers: { Range: `bytes=${start}-${start + length - 1}` } })
+  group.restoring = fetch(serverUrl(path), { headers: { Range: `bytes=${start}-${start + length - 1}` } })
     .then((r) => {
       if (r.status !== 206 && r.status !== 200) throw new Error(`HTTP ${r.status}`)
       return r.arrayBuffer()

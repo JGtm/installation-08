@@ -3,13 +3,7 @@ import { resolveToken } from '@/lib/accessibility/resolveToken'
 import { formatClock, frameToMs, msToFrames } from '@/lib/replay/replayLogic'
 import { scoreBarObjectivesAt } from '../model/scoreBarObjectives'
 import { locationNameOf, pingFeedText, pingsOf, readPingFeed, seenPings } from '../model/replayPings'
-<<<<<<< HEAD
-import { pingGlyphUrl } from '../ui/ReplayHudFeed3d'
-||||||| 0a04345d
-import { PING_GLYPH_URL } from '../ui/ReplayHudFeed3d'
-=======
 import { FEED_EDGE_MARK, ensurePingGlyph, pingLineLook, pingPlateInk } from '../model/pingFeedLine'
->>>>>>> 4a2f260e
 import { displayPlayerName } from '@/lib/players/displayName'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { paintScoreBarScreen, paintScoreObjectivesScreen, prepareScoreObjectives, scoreBarSides, scoreObjectivePaints, scoreSideOf } from '../ui/ScoreBar3d'
@@ -148,14 +142,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   for (const label of Object.values(doc.grenadeLabels ?? {})) if (label.img) urls.add(label.img)
   // The ping lines' glyph (`ReplayHudFeed3d`), for a film with pings.
   const pings = pingsOf(doc)
-<<<<<<< HEAD
-  if (pings.length > 0) urls.add(pingGlyphUrl())
-||||||| 0a04345d
-  if (pings.length > 0) urls.add(PING_GLYPH_URL)
-=======
   const pingGlyph = pings.length > 0 ? await ensurePingGlyph().catch(() => null) : null
   if (pingGlyph) urls.add(pingGlyph)
->>>>>>> 4a2f260e
   for (const label of Object.values(doc.abilityLabels ?? {})) if (label.img) urls.add(label.img)
   for (const kill of kills) if (kill.weaponImageUrl) urls.add(weaponFullIcon(kill.weaponImageUrl).url)
   // The personal feed's medal icons (`exportMedalFeed`), loaded before the first frame.
@@ -261,16 +249,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // takes of the live view: the export's own `7.7 + h * 0.0287` on the frame's height drew the
     // corner about 15% larger than a view taller than 1090 CSS px, where the live em stops at 39 px.
     const size = exportHudEm(h, options.liveViewHeight)
-<<<<<<< HEAD
     const ath = ownOn ? readHud(source, frame, locale) : null
-    const score = readScoreHud(source, frame)
-||||||| 0a04345d
-    const ath = readHud(source, frame, locale)
-    const score = readScoreHud(source, frame)
-=======
-    const ath = readHud(source, frame, locale)
     const score = readScoreHud(source, frame, getObserverState().leftTeam)
->>>>>>> 4a2f260e
     // The shield-break flood is in the 3D frame already (the scene's post chain, `shieldFlood`).
     ctx.save()
     ctx.fillStyle = white
@@ -798,11 +778,6 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
           // name and glyph in white, as the live feed draws it.
           const look = pingLineLook(ping.xuid, xuid, ally)
           const glyph = row.pingGlyph * em
-<<<<<<< HEAD
-          if (icon(ctx, pingGlyphUrl(), ally, true, false, x, y - glyph / 2, glyph, glyph)) x += glyph + gap
-||||||| 0a04345d
-          if (icon(ctx, PING_GLYPH_URL, ally, true, false, x, y - glyph / 2, glyph, glyph)) x += glyph + gap
-=======
           const glyphShown = !!pingGlyph && images.has(pingGlyph)
           if (feedPlateShown(background.mode, look.own) || look.edge) {
             const restText = `${text.enemy ?? ''}${text.enemy && text.rest ? ' ' : ''}${text.rest}`
@@ -816,7 +791,6 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
           let x = textLeft
           ctx.fillStyle = look.nameColor; say(pinger, x, y); x += ctx.measureText(pinger).width + gap
           if (glyphShown && pingGlyph && icon(ctx, pingGlyph, look.nameColor, true, false, x, y - glyph / 2, glyph, glyph)) x += glyph + gap
->>>>>>> 4a2f260e
           if (text.enemy) { ctx.fillStyle = enemy; say(text.enemy, x, y); x += ctx.measureText(`${text.enemy}${text.rest ? ' ' : ''}`).width }
           if (text.rest) { ctx.fillStyle = white; say(text.rest, x, y) }
           return

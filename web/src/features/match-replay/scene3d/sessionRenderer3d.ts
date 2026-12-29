@@ -46,6 +46,8 @@ let renderer: THREE.WebGLRenderer | null = null
 let ktx2: KTX2Loader | null = null
 /** Takes the recovery's canvas listeners (and its timer) off: the release's own context loss is no loss to recover from. */
 let removeGpuRecovery: (() => void) | null = null
+/** Stops following the diagnostics switch (the follower holds the renderer's context). */
+let unfollowDiagnostics: (() => void) | null = null
 let givenCanvas: HTMLCanvasElement | null = null
 
 /** setSessionCanvas: the canvas the session's renderer is made on (the page's own, handed to the draw thread); before its first use. */
@@ -114,7 +116,7 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     firstDraws.setOn(true)
     const follow = (s: { enabled: boolean }) => { bytes.setOn(s.enabled); firstDraws.setOn(s.enabled); if (!s.enabled) firstDraws.reset() }
     void diagnostics().then(follow)
-    onDiagnostics(follow)
+    unfollowDiagnostics = onDiagnostics(follow)
     // Each draw through a wrapper named for its family while the `drawFamilies` knob is on (a CPU
     // profile's split of three's per-draw cost, docs/FRAME-RATE.md Round 5); off, the base at once.
     installDrawFamilies(renderer)
@@ -168,12 +170,15 @@ export function disposeSessionRenderer(): void {
   if (renderer) disposeSessionPmrem(renderer)
   removeGpuRecovery?.()
   removeGpuRecovery = null
+  unfollowDiagnostics?.()
+  unfollowDiagnostics = null
   renderer?.dispose()
   renderer?.forceContextLoss()
-  // The logs the two watches publish hold this renderer in their closures: the next renderer publishes its own.
+  // The logs the two watches and the draw path publish hold this renderer in their closures: the next renderer publishes its own.
   if (renderer && typeof window !== 'undefined') {
     delete window.__it3dLateLinks
     delete window.__it3dFirstDraws
+    delete window.__it3dFlatDraw
   }
   renderer?.domElement.remove()
   renderer = null

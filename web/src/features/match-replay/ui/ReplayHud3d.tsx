@@ -20,13 +20,7 @@ import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { ReplayHudFeed3d } from './ReplayHudFeed3d'
 import { ReplayKillPopup3d } from './ReplayKillPopup3d'
 import { ShieldHud3d } from './ShieldBar3d'
-<<<<<<< HEAD
-import { damageArcUrl, paintDamageArcs } from './damageArcPaint'
-||||||| 0a04345d
-import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
-=======
-import { arcLayerStale, DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
->>>>>>> 4a2f260e
+import { arcLayerStale, damageArcUrl, paintDamageArcs } from './damageArcPaint'
 import { ScoreBar3d, scoreBarSides, type ScoreBarSide } from './ScoreBar3d'
 import { scoreBarObjectivesAt, type ScoreBarObjective } from '../model/scoreBarObjectives'
 import { AMMO_SHADOW_INK, ensureHudColors, WEAPON_BODY_INK, WEAPON_FILL_INK, WEAPON_LINE_INK } from './hudColors'
@@ -186,20 +180,14 @@ function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rig
   return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(clockMs)} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
 }
 
-<<<<<<< HEAD
 /**
- * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to their
- * life (shield, damage arcs, reticle, weapon corner, kill popups, place name) is not drawn; the score, the clock
- * and the kill feed are. `killFeed` false (the host draws its own feed) drops the feed and nothing else; `scoreBar` false (the
- * host asks it) drops the score bar, its clock and objective icons, and nothing else.
+ * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to them
+ * (shield, damage arcs, reticle, weapon corner, kill popups and combo score, place name, nameplate) is not drawn; the
+ * score, the clock and the kill feed are. `killFeed` false (the host draws its own feed) drops the feed and nothing
+ * else; `scoreBar` false (the host asks it) drops the score bar, its clock and objective icons, and nothing else.
  */
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true, scoreBar = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean; scoreBar?: boolean }) {
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true, scoreBar = true, warmShield = false }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean; scoreBar?: boolean; warmShield?: boolean }) {
   useEffect(warmHudSet, [])
-||||||| 0a04345d
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null }) {
-=======
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, warmShield = false }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; warmShield?: boolean }) {
->>>>>>> 4a2f260e
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
   // The game's HUD Opacity setting (`hudOpacity`): every HUD screen binds it to its root's opacity,
@@ -258,7 +246,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const fil = readKillFeed(source, frame)
   const pingFeed = readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc))
   const popups = followedShown ? readKillPopups(source, frame) : []
-  const combo = readComboScore(source, frame)
+  const combo = followedShown ? readComboScore(source, frame) : null
   // The bar's sides come from the rule that picks the team colors.
   const { leftTeam } = useObserverState()
   const score = readScoreHud(source, frame, leftTeam)
@@ -530,24 +518,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The levels (`hudLevel`): 2D keeps the score strip, free view adds the kill feed, third person
   // is the full HUD without the aim (reticle, scope masks, Bandit frame), first person is all of it.
   if (hud === 'score') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{banner}</div></div>
-<<<<<<< HEAD
-  const feed = killFeedShown && killFeed ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
-||||||| 0a04345d
-  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
-=======
-  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} followedXuid={xuid} /> : null
->>>>>>> 4a2f260e
+  const feed = killFeedShown && killFeed ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} followedXuid={xuid} /> : null
   if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{feed}{banner}</div></div>
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
-<<<<<<< HEAD
   const place = followedShown ? calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale) : null
-||||||| 0a04345d
-  const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)
-=======
-  const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)
   // What the record's corner reads of the HUD reading (the DOM corner's own fields).
   const cornerReading: CornerHudReading | null = ath ? { weaponId: ath.weaponId, ammo: ath.ammo, grenade: ath.grenade, equipment: ath.equipment, away: ath.away, heldSlot: ath.heldSlot, nameTag: ath.nameTag } : null
->>>>>>> 4a2f260e
   // The shield-break flood is drawn by the 3D renderer (`replayScene3d` showShieldFlood, `shieldFlood`).
   return <div ref={hudRootRef} className="pointer-events-none absolute inset-0" style={HUD_STYLE}>
     {/* The HUD screens, at the HUD Opacity setting (`hudGroup`). Paint order is kept: the sight
@@ -571,7 +547,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     {/* The location text widget sets no tint: white (cusc b1c58b9e). */}
     {place && <div data-hud-callout style={{ position: 'absolute', left: `${CALLOUT_LABEL.left * 100}%`, bottom: `${CALLOUT_LABEL.bottom * 100}%`, lineHeight: 1, color: '#fff', ...gameTextCss(GAME_TEXT.place) }}>{place}</div>}
     {/* The followed player's Halo nameplate, bottom left above the place label (`NAMEPLATE_LAYOUT`). */}
-    <FollowedNameplate3d matchId={doc.matchId} xuid={xuid} gamertag={doc.roster.find((p) => p.xuid === xuid)?.name} />
+    {followedShown && <FollowedNameplate3d matchId={doc.matchId} xuid={xuid} gamertag={doc.roster.find((p) => p.xuid === xuid)?.name} />}
     {/* The game's bottom-right corner: the away weapon (small, dimmed), the one grenade box and
         the equipment on the upper row; mag | reserve and the in-hand weapon below; the in-hand
         weapon's name under it, only right after a swap, fading as the game fades it. The name tag

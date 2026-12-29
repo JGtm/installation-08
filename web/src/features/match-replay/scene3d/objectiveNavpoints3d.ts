@@ -106,7 +106,7 @@ const LABEL_SIZE = 36
 /** One layer of a waypoint's images, centred on the waypoint. */
 function spriteEl(l: ObjectiveSprite, style: ObjectiveNavpointStyle): HTMLDivElement {
   const el = document.createElement('div')
-  const url = `url("${HUD_SET}${l.file}") center / contain no-repeat`
+  const url = `url("${hudSet()}${l.file}") center / contain no-repeat`
   // An element with no color draws its bitmap's own colors; the others draw it times their
   // color in linear light (`tintOf`, the pad markers' `tintFilter`).
   const paint = l.color === '' ? `background:${url};` : `background:${url};filter:url(#${tintFilter(tintOf(l.color, style.colors))});`
@@ -125,7 +125,7 @@ function distanceEl(style: ObjectiveNavpointStyle): HTMLDivElement {
 /** A waypoint's docking arrow, hidden. */
 function arrowEl(style: ObjectiveNavpointStyle): HTMLDivElement {
   const el = document.createElement('div')
-  const mask = `url("${HUD_SET}${style.arrow.file}") center / contain no-repeat`
+  const mask = `url("${hudSet()}${style.arrow.file}") center / contain no-repeat`
   el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(style.arrow.color, style.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
   return el
 }
@@ -405,17 +405,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     }
     const distance = distanceEl(style)
     box.appendChild(distance)
-<<<<<<< HEAD
-    const arrow = document.createElement('div')
-    const mask = `url("${hudSet()}${style.arrow.file}") center / contain no-repeat`
-    arrow.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(style.arrow.color, style.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
-||||||| 0a04345d
-    const arrow = document.createElement('div')
-    const mask = `url("${HUD_SET}${style.arrow.file}") center / contain no-repeat`
-    arrow.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(style.arrow.color, style.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
-=======
     const arrow = arrowEl(style)
->>>>>>> 4a2f260e
     box.appendChild(arrow)
     let label: HTMLDivElement | null = null
     let meter: HTMLDivElement | null = null
@@ -441,31 +431,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     if (m.ownership === own) return
     m.ownership = own
     m.sprites = images
-<<<<<<< HEAD
-    m.images.replaceChildren()
-    for (const l of images) {
-      const el = document.createElement('div')
-      const url = `url("${hudSet()}${l.file}") center / contain no-repeat`
-      // An element with no color draws its bitmap's own colors; the others draw it times their
-      // color in linear light (`tintOf`, the pad markers' `tintFilter`).
-      const paint = l.color === '' ? `background:${url};` : `background:${url};filter:url(#${tintFilter(tintOf(l.color, style.colors))});`
-      el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(l.width)};height:${cq(l.height)};${paint}pointer-events:none;`
-      m.images.appendChild(el)
-    }
-||||||| 0a04345d
-    m.images.replaceChildren()
-    for (const l of images) {
-      const el = document.createElement('div')
-      const url = `url("${HUD_SET}${l.file}") center / contain no-repeat`
-      // An element with no color draws its bitmap's own colors; the others draw it times their
-      // color in linear light (`tintOf`, the pad markers' `tintFilter`).
-      const paint = l.color === '' ? `background:${url};` : `background:${url};filter:url(#${tintFilter(tintOf(l.color, style.colors))});`
-      el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(l.width)};height:${cq(l.height)};${paint}pointer-events:none;`
-      m.images.appendChild(el)
-    }
-=======
     m.images.replaceChildren(...images.map((l) => spriteEl(l, style)))
->>>>>>> 4a2f260e
     if (m.distance && distanceColor) {
       m.distanceInk = inkOf(distanceColor, style.colors)
       m.distance.style.color = m.distanceInk
@@ -789,46 +755,8 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     if (!style) return
     for (const m of this.markers.values()) {
       if (!m.obj.visible) continue
-<<<<<<< HEAD
-      const parts: NavMarkPart[] = []
-      const [ox, oy] = m.offset ?? [0, 0]
-      if (m.meterPaint) parts.push({ kind: 'image', url: m.meterPaint.url, width: m.meterPaint.width, height: m.meterPaint.height, dx: 0, dy: 0, ink: m.meterPaint.ink, alpha: 1 })
-      for (const l of m.sprites) {
-        parts.push({ kind: 'image', url: `${hudSet()}${l.file}`, width: l.width, height: l.height, dx: ox, dy: oy, ...(l.color === '' ? {} : { tint: tintOf(l.color, style.colors) }), alpha: 1 })
-      }
-      if (m.distance && !m.dock2d && m.distanceText) {
-        parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: m.distanceInk || inkOf('white', style.colors), dx: 0, dy: style.distanceOffsetY, alpha: 1 })
-      }
-      if (m.label && m.labelText && !m.docked) {
-        parts.push({ kind: 'text', text: m.labelText, font: `600 Industry, ${HUD_FONT_FAMILY}`, em: LABEL_SIZE * NAV_TEXT_EM_PER_SIZE, color: inkOf('white', style.colors), dx: 0, dy: LABEL_OFFSET_Y, alpha: 1 })
-      }
-      if (m.arrow && m.docked) {
-        const r = style.arrowOffset
-        parts.push({ kind: 'image', url: `${hudSet()}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
-      }
-      if (parts.length > 0) out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
-||||||| 0a04345d
-      const parts: NavMarkPart[] = []
-      const [ox, oy] = m.offset ?? [0, 0]
-      if (m.meterPaint) parts.push({ kind: 'image', url: m.meterPaint.url, width: m.meterPaint.width, height: m.meterPaint.height, dx: 0, dy: 0, ink: m.meterPaint.ink, alpha: 1 })
-      for (const l of m.sprites) {
-        parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width, height: l.height, dx: ox, dy: oy, ...(l.color === '' ? {} : { tint: tintOf(l.color, style.colors) }), alpha: 1 })
-      }
-      if (m.distance && !m.dock2d && m.distanceText) {
-        parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: m.distanceInk || inkOf('white', style.colors), dx: 0, dy: style.distanceOffsetY, alpha: 1 })
-      }
-      if (m.label && m.labelText && !m.docked) {
-        parts.push({ kind: 'text', text: m.labelText, font: `600 Industry, ${HUD_FONT_FAMILY}`, em: LABEL_SIZE * NAV_TEXT_EM_PER_SIZE, color: inkOf('white', style.colors), dx: 0, dy: LABEL_OFFSET_Y, alpha: 1 })
-      }
-      if (m.arrow && m.docked) {
-        const r = style.arrowOffset
-        parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
-      }
-      if (parts.length > 0) out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
-=======
       const mark = this.markOf(m, style, live)
       if (live || mark.parts.length > 0) out.push(mark)
->>>>>>> 4a2f260e
     }
   }
 
@@ -853,10 +781,10 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     const [ox, oy] = m.offset ?? [0, 0]
     if (m.meterPaint) {
       const { url, file, step, width, height, ink } = m.meterPaint
-      parts.push({ kind: 'image', ...(live ? { url: `${HUD_SET}${file}`, sweep: step / METER_STEPS } : { url }), width, height, dx: 0, dy: 0, ink, alpha: 1 })
+      parts.push({ kind: 'image', ...(live ? { url: `${hudSet()}${file}`, sweep: step / METER_STEPS } : { url }), width, height, dx: 0, dy: 0, ink, alpha: 1 })
     }
     for (const l of m.sprites) {
-      parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width, height: l.height, dx: ox, dy: oy, ...(l.color === '' ? {} : { tint: tintOf(l.color, style.colors) }), alpha: 1 })
+      parts.push({ kind: 'image', url: `${hudSet()}${l.file}`, width: l.width, height: l.height, dx: ox, dy: oy, ...(l.color === '' ? {} : { tint: tintOf(l.color, style.colors) }), alpha: 1 })
     }
     if (m.distanceText && !m.dock2d) {
       parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: m.distanceInk || inkOf('white', style.colors), dx: 0, dy: style.distanceOffsetY, alpha: 1 })
@@ -866,7 +794,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     }
     if (m.docked) {
       const r = style.arrowOffset
-      parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
+      parts.push({ kind: 'image', url: `${hudSet()}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
     }
     return { obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts }
   }

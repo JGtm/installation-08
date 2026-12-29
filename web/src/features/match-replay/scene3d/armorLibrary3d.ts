@@ -299,62 +299,13 @@ export async function rawMaps(scene: THREE.Object3D, parser: GLTFParser, filter:
   await Promise.all(done.values())
 }
 
-<<<<<<< HEAD
-const defaultIO: ArmorLibraryIO = {
-  fetchJson: (url, signal) => api.get<unknown>(url, undefined, { signal }),
-  async loadSwatch(url, signal) {
-    const res = await fetch(serverUrl(url), { credentials: 'include', signal })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    // Data, not a color: no color-space conversion and no premultiplication.
-    const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
-    const canvas = new OffscreenCanvas(SWATCH_SIZE, SWATCH_SIZE)
-    const ctx = canvas.getContext('2d', { willReadFrequently: true }) // read back below
-    if (!ctx) throw new Error('2D canvas unavailable')
-    ctx.drawImage(bitmap, 0, 0, SWATCH_SIZE, SWATCH_SIZE)
-    bitmap.close()
-    return redBlue(ctx.getImageData(0, 0, SWATCH_SIZE, SWATCH_SIZE).data)
-  },
-  async loadGlb(url, base, textures, signal) {
-    const buffer = await fetchMesh(url, noProgress, signal)
-    const loader = withMeshopt(new GLTFLoader()).register((parser) => new SharedTextures(parser, textures))
-    const gltf = await loader.parseAsync(buffer, serverUrl(base))
-    prepareModel(gltf.scene)
-    await rawMaps(gltf.scene, gltf.parser)
-    gltf.scene.updateMatrixWorld(true)
-    return gltf.scene
-  },
-||||||| 0a04345d
-const defaultIO: ArmorLibraryIO = {
-  fetchJson: (url, signal) => api.get<unknown>(url, undefined, { signal }),
-  async loadSwatch(url, signal) {
-    const res = await fetch(apiUrl(url), { credentials: 'include', signal })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    // Data, not a color: no color-space conversion and no premultiplication.
-    const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
-    const canvas = new OffscreenCanvas(SWATCH_SIZE, SWATCH_SIZE)
-    const ctx = canvas.getContext('2d', { willReadFrequently: true }) // read back below
-    if (!ctx) throw new Error('2D canvas unavailable')
-    ctx.drawImage(bitmap, 0, 0, SWATCH_SIZE, SWATCH_SIZE)
-    bitmap.close()
-    return redBlue(ctx.getImageData(0, 0, SWATCH_SIZE, SWATCH_SIZE).data)
-  },
-  async loadGlb(url, base, textures, signal) {
-    const buffer = await fetchMesh(url, noProgress, signal)
-    const loader = withMeshopt(new GLTFLoader()).register((parser) => new SharedTextures(parser, textures))
-    const gltf = await loader.parseAsync(buffer, apiUrl(base))
-    prepareModel(gltf.scene)
-    await rawMaps(gltf.scene, gltf.parser)
-    gltf.scene.updateMatrixWorld(true)
-    return gltf.scene
-  },
-=======
 /** armorLibraryIO: a library's files over the network, its GPU images read through `ktx2` (the
  *  renderer's loader, `ReplayScene3d.textureLoader`); null reads documents and PNG images only. */
 export function armorLibraryIO(ktx2: KTX2Loader | null): ArmorLibraryIO {
   return {
     fetchJson: (url, signal) => api.get<unknown>(url, undefined, { signal }),
     async loadSwatch(url, signal) {
-      const res = await fetch(apiUrl(url), { credentials: 'include', signal })
+      const res = await fetch(serverUrl(url), { credentials: 'include', signal })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       // Data, not a color: no color-space conversion and no premultiplication.
       const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
@@ -368,14 +319,13 @@ export function armorLibraryIO(ktx2: KTX2Loader | null): ArmorLibraryIO {
     async loadGlb(url, base, textures, signal) {
       const buffer = await fetchMesh(url, noProgress, signal)
       const loader = withKtx2(new GLTFLoader(), ktx2).register((parser) => new SharedTextures(parser, textures))
-      const gltf = await loader.parseAsync(buffer, apiUrl(base))
+      const gltf = await loader.parseAsync(buffer, serverUrl(base))
       prepareModel(gltf.scene)
       await rawMaps(gltf.scene, gltf.parser)
       gltf.scene.updateMatrixWorld(true)
       return gltf.scene
     },
   }
->>>>>>> 4a2f260e
 }
 
 function noProgress(): void {}

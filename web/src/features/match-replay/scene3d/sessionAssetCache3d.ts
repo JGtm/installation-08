@@ -3,9 +3,9 @@
  * sessionAssetCache3d.ts — the ONE session cache (`sessionCache3d`) that the 3D view's load path
  * reads and fills for the resources that cost the most to rebuild: the parsed map, a variant layer,
  * and the armor and weapon model libraries. Entries are keyed by the identity the server uses for
- * that build (the served path; for the map, the identity a host gives, `mapIdentityOf`), so the second
- * match on the same map, or reopening it, finds its map and libraries already decoded and uploaded — only the match-specific state (players, action
- * layers, dress-up) is rebuilt.
+ * that build (the served path; for the map, its file's own address, `mapFileAddress`), so the second match
+ * on the same map, or reopening it, finds its map and libraries already decoded and uploaded — only the
+ * match-specific state (players, action layers, dress-up) is rebuilt.
  *
  * Every resource kind shares one byte budget (`DEFAULT_CACHE_CAP_BYTES`): a key is tagged by kind
  * (`map:`, `layer:`, `armor-lib:`, `weapon-lib:`) so the LRU competes fairly across them instead of
@@ -21,30 +21,16 @@ import { surfaceModelBytes, textureBytes } from './sessionResourceBytes3d'
 /** The one process-wide cache; a test that needs a clean slate calls `sessionAssetCache.clear()`. */
 export const sessionAssetCache = new SessionCache3d(DEFAULT_CACHE_CAP_BYTES, 'it3d:session-cache')
 
-<<<<<<< HEAD
 /**
- * The map's key for an `identity` (a served path, or a `mapIdentityOf`); with level trial rows set
- * (`levelOverrides3d`), tagged by them, so a changed trial rebuilds the map.
+ * The map's key for `mapFile`, the map file's own address (`mapFileAddress`), the same for every match on the map
+ * and another one after a rebuild; with level trial rows set (`levelOverrides3d`), tagged by them, so a changed
+ * trial rebuilds the map.
  */
-export const mapModelKey = (identity: string): string => {
-||||||| 0a04345d
-/** The map's key; with level trial rows set (`levelOverrides3d`), tagged by them, so a changed trial rebuilds the map. */
-export const mapModelKey = (meshPath: string): string => {
-=======
-/** The map's key; with level trial rows set (`levelOverrides3d`), tagged by them, so a changed trial rebuilds the map. */
-/** (`meshPath` here and below: the map file's own address, `mapFileAddress`, shared by every match on the map.) */
-export const mapModelKey = (meshPath: string): string => {
->>>>>>> 4a2f260e
+export const mapModelKey = (mapFile: string): string => {
   const trial = levelTrialSignature()
-  return trial ? `map:${identity}#trial-${trial}` : `map:${identity}`
+  return trial ? `map:${mapFile}#trial-${trial}` : `map:${mapFile}`
 }
 
-/**
- * mapIdentityOf: the cache identity of a map a host names: the map and the texture quality, nothing of the
- * match. The served path carries the match id, so keyed by it two matches on one map would each keep a copy.
- * It never equals a served path, so the two kinds of identity cannot meet in one entry.
- */
-export const mapIdentityOf = (mapKey: string, quality: string): string => `id:${mapKey}|${quality}`
 /**
  * layerIdentityOf: the cache identity of a variant layer a host names by the shared file the server holds it in
  * (the variant state's `identity`). Two matches whose layers are the same file give the same identity, so the second finds
@@ -62,14 +48,14 @@ export const weaponCoatLibraryKey = (base: string): string => `weapon-coat-lib:$
 
 /**
  * evictOtherMaps: at a match open, disposes every released map except the one this match uses
- * (`identity`, as for `mapModelKey`); the libraries stay. A kept map is cheap to reopen
+ * (`mapFile`, as for `mapModelKey`); the libraries stay. A kept map is cheap to reopen
  * only in download and decode: the measured reopens (load reports, 2026-12-02: Live Fire "map in the
  * session's cache" 60-81 s against 65-84 s cold) pay their time in program compiles, while each kept
  * map held 1-2 GB of heap and GPU memory that its byte estimate does not count (BVH, the copies
  * attach makes) and four opens lost the WebGL context.
  */
-export function evictOtherMaps(identity: string): string[] {
-  return sessionAssetCache.evictUnpinned(['map:'], new Set([mapModelKey(identity)]))
+export function evictOtherMaps(mapFile: string): string[] {
+  return sessionAssetCache.evictUnpinned(['map:'], new Set([mapModelKey(mapFile)]))
 }
 
 /** evictOtherLayers: the same for the variant layers, at a layer's load (`useVariantLayer`); `identity` as for `layerModelKey`. */
@@ -77,14 +63,14 @@ export function evictOtherLayers(identity: string): string[] {
   return sessionAssetCache.evictUnpinned(['layer:'], new Set([layerModelKey(identity)]))
 }
 
-/** cachedMapModel: the cached map for `identity`, undefined on a miss (the caller must load and `set` it). */
-export function cachedMapModel(identity: string): MapModel | undefined {
-  return sessionAssetCache.get<MapModel>(mapModelKey(identity))
+/** cachedMapModel: the cached map for `mapFile`, undefined on a miss (the caller must load and `set` it). */
+export function cachedMapModel(mapFile: string): MapModel | undefined {
+  return sessionAssetCache.get<MapModel>(mapModelKey(mapFile))
 }
 
-/** storeMapModel: caches a freshly loaded map model under `identity`, sized by `mapModelBytes`. */
-export function storeMapModel(identity: string, model: MapModel): void {
-  sessionAssetCache.set(mapModelKey(identity), {
+/** storeMapModel: caches a freshly loaded map model under `mapFile`, sized by `mapModelBytes`. */
+export function storeMapModel(mapFile: string, model: MapModel): void {
+  sessionAssetCache.set(mapModelKey(mapFile), {
     value: model,
     bytes: mapModelBytes(model),
     dispose: (m) => m.dispose(),

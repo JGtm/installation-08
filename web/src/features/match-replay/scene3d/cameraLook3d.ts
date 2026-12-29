@@ -897,6 +897,13 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
   }
 }
 
+declare global {
+  interface Window {
+    /** The shown draw thread's page end (`DrawClient`), for the console and the tools; declared here for a build without that view. */
+    __it3dDraw?: { settle(frames: number): Promise<void> }
+  }
+}
+
 /** Display frames a settle waits after a wake: the frame loop renders the next one, the second is on screen. */
 export const LOOK_SETTLE_FRAMES = 3
 

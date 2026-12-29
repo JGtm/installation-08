@@ -3494,6 +3494,7 @@ export class GameShotEffects {
     this.lit.dispose()
     this.beams.dispose()
     this.decals.dispose()
+    this.tracers.dispose()
     this.files?.dispose()
     this.table?.dispose()
     this.unregisterFadeRows()

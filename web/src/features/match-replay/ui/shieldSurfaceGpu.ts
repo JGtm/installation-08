@@ -37,6 +37,7 @@ import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 
 import { HUD_CANVAS_H, HUD_CANVAS_W, type HudWarp } from '../model/hudWarp'
+import { DisposableMap, sharedResource } from '../scene3d/sharedResources3d'
 import type { UvRect } from '../scene3d/hudLight3d'
 import { warpMeshIndices, warpMeshPlaces } from './hudWarpGpu'
 import { WARP_CELL, type CanvasRegion } from './hudWarpPaint'
@@ -201,10 +202,22 @@ function makeExtraMaterial(): THREE.RawShaderMaterial & { uniforms: ExtraUniform
   })) as THREE.RawShaderMaterial & { uniforms: ExtraUniforms }
 }
 
-/** One `Level`'s raw channels as a float texture, cached per `Level.px` (as `shieldLightGpu.levelTexture` caches per context). */
-const levelTextureCache = new WeakMap<Float32Array, THREE.DataTexture>()
+/**
+ * One `Level`'s raw channels as a float texture, cached per `Level.px` (as `shieldLightGpu.levelTexture` caches
+ * per context). The page keeps the pixels past the session: their textures are released with it, by weak
+ * references so that a picture the page drops still takes its texture along.
+ */
+const levelTextures = sharedResource(() => {
+  const made: WeakRef<THREE.DataTexture>[] = []
+  return {
+    byPixels: new WeakMap<Float32Array, THREE.DataTexture>(),
+    made,
+    dispose(): void { for (const ref of made) ref.deref()?.dispose() },
+  }
+})
 function levelTextureThree(L: Level): THREE.DataTexture {
-  let t = levelTextureCache.get(L.px)
+  const cache = levelTextures()
+  let t = cache.byPixels.get(L.px)
   if (!t) {
     t = new THREE.DataTexture(L.px as unknown as Float32Array<ArrayBuffer>, L.w, L.h, THREE.RGBAFormat, THREE.FloatType)
     t.minFilter = THREE.NearestFilter
@@ -214,7 +227,8 @@ function levelTextureThree(L: Level): THREE.DataTexture {
     t.generateMipmaps = false
     t.flipY = false
     t.needsUpdate = true
-    levelTextureCache.set(L.px, t)
+    cache.byPixels.set(L.px, t)
+    cache.made.push(new WeakRef(t))
   }
   return t
 }
@@ -256,19 +270,15 @@ function accumulatorTarget(renderer: THREE.WebGLRenderer, width: number, height:
   return acc.target
 }
 
-let quadMaterial: (THREE.RawShaderMaterial & { uniforms: QuadUniforms }) | null = null
-let quadQuad: FullScreenQuad | null = null
-function quadPass(): { material: THREE.RawShaderMaterial & { uniforms: QuadUniforms }; quad: FullScreenQuad } {
-  if (!quadMaterial || !quadQuad) { quadMaterial = makeQuadMaterial(); quadQuad = new FullScreenQuad(quadMaterial) }
-  return { material: quadMaterial, quad: quadQuad }
+/** A material and the full-screen quad drawing it, disposed together. */
+function fullScreenPass<M extends THREE.Material>(material: M): { material: M; quad: FullScreenQuad; dispose(): void } {
+  const quad = new FullScreenQuad(material)
+  return { material, quad, dispose: () => { material.dispose(); quad.dispose() } }
 }
 
-let extraMaterial: (THREE.RawShaderMaterial & { uniforms: ExtraUniforms }) | null = null
-let extraQuad: FullScreenQuad | null = null
-function extraPass(): { material: THREE.RawShaderMaterial & { uniforms: ExtraUniforms }; quad: FullScreenQuad } {
-  if (!extraMaterial || !extraQuad) { extraMaterial = makeExtraMaterial(); extraQuad = new FullScreenQuad(extraMaterial) }
-  return { material: extraMaterial, quad: extraQuad }
-}
+const quadPass = sharedResource(() => fullScreenPass(makeQuadMaterial()))
+
+const extraPass = sharedResource(() => fullScreenPass(makeExtraMaterial()))
 
 /** One extra light for `drawShieldExtrasThree`: either a raw linear RGB raster (`rgb`, row-major, row 0
  * first, as `ShieldExtraLight.rgb`) or an already-GPU texture (Stage 3's bloom output). */
@@ -277,34 +287,43 @@ export interface ShieldSurfaceExtra { at: CanvasRegion; w: number; h: number; rg
 // One scratch conversion buffer and one scratch texture, reused across calls (as `shieldLightGpu`
 // reuses its one `extraTex`): grown, never reallocated per call, and the texture only remade when
 // its size changes (`shieldLightGpu.extraTex`'s own texImage2D re-upload at a new size).
-let extraScratchBuf = new Float32Array(0)
-let extraScratchTex: THREE.DataTexture | null = null
-let extraScratchW = 0, extraScratchH = 0
+const extraScratch = sharedResource(() => ({
+  buf: new Float32Array(0),
+  tex: null as THREE.DataTexture | null,
+  w: 0,
+  h: 0,
+  dispose(): void {
+    this.tex?.dispose()
+    this.tex = null
+  },
+}))
 
 /** extraTextureThree: `e`'s texture (its own, or the one scratch texture, reused up to its size). */
 function extraTextureThree(e: ShieldSurfaceExtra): THREE.Texture | null {
   if (e.texture) return e.texture
   if (!e.rgb) return null
   const n = e.w * e.h * 4
-  if (extraScratchBuf.length < n) extraScratchBuf = new Float32Array(n)
+  const scratch = extraScratch()
+  if (scratch.buf.length < n) scratch.buf = new Float32Array(n)
   // RGB (no alpha) float data, padded to RGBA for three's texture formats; the shader never reads .a.
-  for (let i = 0, o = 0; i < e.w * e.h; i++, o += 4) { extraScratchBuf[o] = e.rgb[i * 3]; extraScratchBuf[o + 1] = e.rgb[i * 3 + 1]; extraScratchBuf[o + 2] = e.rgb[i * 3 + 2]; extraScratchBuf[o + 3] = 1 }
-  const view = extraScratchBuf.subarray(0, n) as unknown as Float32Array<ArrayBuffer>
-  if (!extraScratchTex || extraScratchW !== e.w || extraScratchH !== e.h) {
-    extraScratchTex?.dispose()
-    extraScratchTex = new THREE.DataTexture(view, e.w, e.h, THREE.RGBAFormat, THREE.FloatType)
-    extraScratchTex.minFilter = THREE.NearestFilter
-    extraScratchTex.magFilter = THREE.NearestFilter
-    extraScratchTex.wrapS = THREE.ClampToEdgeWrapping
-    extraScratchTex.wrapT = THREE.ClampToEdgeWrapping
-    extraScratchTex.generateMipmaps = false
-    extraScratchTex.flipY = false
-    extraScratchW = e.w; extraScratchH = e.h
+  for (let i = 0, o = 0; i < e.w * e.h; i++, o += 4) { scratch.buf[o] = e.rgb[i * 3]; scratch.buf[o + 1] = e.rgb[i * 3 + 1]; scratch.buf[o + 2] = e.rgb[i * 3 + 2]; scratch.buf[o + 3] = 1 }
+  const view = scratch.buf.subarray(0, n) as unknown as Float32Array<ArrayBuffer>
+  let tex = scratch.tex
+  if (!tex || scratch.w !== e.w || scratch.h !== e.h) {
+    tex?.dispose()
+    tex = scratch.tex = new THREE.DataTexture(view, e.w, e.h, THREE.RGBAFormat, THREE.FloatType)
+    tex.minFilter = THREE.NearestFilter
+    tex.magFilter = THREE.NearestFilter
+    tex.wrapS = THREE.ClampToEdgeWrapping
+    tex.wrapT = THREE.ClampToEdgeWrapping
+    tex.generateMipmaps = false
+    tex.flipY = false
+    scratch.w = e.w; scratch.h = e.h
   } else {
-    (extraScratchTex.image.data as unknown as Float32Array<ArrayBuffer>).set(view)
+    (tex.image.data as unknown as Float32Array<ArrayBuffer>).set(view)
   }
-  extraScratchTex.needsUpdate = true
-  return extraScratchTex
+  tex.needsUpdate = true
+  return tex
 }
 
 /** A renderer's saved state, around our off-screen draws (`drawShieldQuadsThree`/`drawShieldExtrasThree`/`warpShieldSurfaceThree`). */
@@ -502,10 +521,7 @@ interface WarpUniforms {
   u_src: THREE.IUniform<THREE.Texture | null>
 }
 
-let warpMaterial: (THREE.RawShaderMaterial & { uniforms: WarpUniforms }) | null = null
-let warpCamera: THREE.OrthographicCamera | null = null
-function warpPassOf(): { material: THREE.RawShaderMaterial & { uniforms: WarpUniforms }; camera: THREE.OrthographicCamera } {
-  if (!warpMaterial) {
+const warpPassOf = sharedResource(() => {
     const uniforms: WarpUniforms = {
       u_region: { value: new THREE.Vector4() },
       u_scale: { value: new THREE.Vector3() },
@@ -515,7 +531,7 @@ function warpPassOf(): { material: THREE.RawShaderMaterial & { uniforms: WarpUni
       u_tex: { value: new THREE.Vector4() },
       u_src: { value: null },
     }
-    warpMaterial = new THREE.RawShaderMaterial({
+    const material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: hudWarpVertexGlsl3(HUD_CANVAS_W, HUD_CANVAS_H),
       fragmentShader: HUD_WARP_FRAGMENT_GLSL3,
@@ -528,33 +544,35 @@ function warpPassOf(): { material: THREE.RawShaderMaterial & { uniforms: WarpUni
       // them were culled and the surface stayed empty (no shield bar, 2026-12-19 to 12-22).
       side: THREE.DoubleSide,
     }) as THREE.RawShaderMaterial & { uniforms: WarpUniforms }
-    warpCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
-  }
-  return { material: warpMaterial, camera: warpCamera! }
-}
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  return { material, camera, dispose: () => material.dispose() }
+})
 
-const warpGeometries = new Map<string, THREE.BufferGeometry>()
+const warpGeometries = sharedResource(() => new DisposableMap<string, THREE.BufferGeometry>())
 function warpGeometryOf(cols: number, rows: number): THREE.BufferGeometry {
   const key = `${cols}x${rows}`
-  let g = warpGeometries.get(key)
+  const geometries = warpGeometries()
+  let g = geometries.get(key)
   if (g) return g
   g = new THREE.BufferGeometry()
   g.setAttribute('a_uv', new THREE.BufferAttribute(warpMeshPlaces(cols, rows), 2))
   g.setIndex(new THREE.BufferAttribute(warpMeshIndices(cols, rows), 1))
-  if (warpGeometries.size > 16) { for (const old of warpGeometries.values()) old.dispose(); warpGeometries.clear() }
-  warpGeometries.set(key, g)
+  if (geometries.size > 16) geometries.dispose()
+  geometries.set(key, g)
   return g
 }
 
-const warpMeshes = new Map<string, THREE.Mesh>()
+/** The meshes own nothing: their geometry and material are released by their own resources. */
+const warpMeshes = sharedResource(() => new (class extends Map<string, THREE.Mesh> { dispose(): void { this.clear() } })())
 function warpMeshOf(cols: number, rows: number, material: THREE.Material): THREE.Mesh {
   const key = `${cols}x${rows}`
-  let m = warpMeshes.get(key)
+  const meshes = warpMeshes()
+  let m = meshes.get(key)
   if (!m) {
     m = new THREE.Mesh(warpGeometryOf(cols, rows), material)
     m.frustumCulled = false
-    if (warpMeshes.size > 16) { warpMeshes.clear() }
-    warpMeshes.set(key, m)
+    if (meshes.size > 16) { meshes.clear() }
+    meshes.set(key, m)
   }
   return m
 }
@@ -643,17 +661,9 @@ interface CurveUniforms { u_src: THREE.IUniform<THREE.Texture | null>; u_pad: TH
 interface BlurUniforms { u_in: THREE.IUniform<THREE.Texture | null>; u_dir: THREE.IUniform<THREE.Vector2>; u_sd: THREE.IUniform<number>; u_w: THREE.IUniform<number> }
 interface OutUniforms { u_sum: THREE.IUniform<THREE.Texture | null> }
 
-let curveMaterial: (THREE.RawShaderMaterial & { uniforms: CurveUniforms }) | null = null
-let blurMaterial: (THREE.RawShaderMaterial & { uniforms: BlurUniforms }) | null = null
-let outMaterial: (THREE.RawShaderMaterial & { uniforms: OutUniforms }) | null = null
-let curveQuad: FullScreenQuad | null = null
-let blurQuad: FullScreenQuad | null = null
-let outQuad: FullScreenQuad | null = null
-
 /** bloomPassesOf: the three bloom materials (curve, blur, out), made once. No blending (`curve`/`out` overwrite); `blur` toggles blending per call (`bloomShieldLightThree`: its first direction overwrites, its second adds). */
-function bloomPassesOf() {
-  if (!curveMaterial) {
-    curveMaterial = new THREE.RawShaderMaterial({
+const bloomPassesOf = sharedResource(() => {
+    const curveMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: FSQ_VERTEX_GLSL3,
       fragmentShader: stripVersion(BLOOM_CURVE_FRAGMENT),
@@ -662,8 +672,8 @@ function bloomPassesOf() {
       depthWrite: false,
       blending: THREE.NoBlending,
     }) as THREE.RawShaderMaterial & { uniforms: CurveUniforms }
-    curveQuad = new FullScreenQuad(curveMaterial)
-    blurMaterial = new THREE.RawShaderMaterial({
+    const curveQuad = new FullScreenQuad(curveMaterial)
+    const blurMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: FSQ_VERTEX_GLSL3,
       fragmentShader: stripVersion(BLOOM_BLUR_FRAGMENT),
@@ -672,8 +682,8 @@ function bloomPassesOf() {
       depthWrite: false,
       blending: THREE.NoBlending,
     }) as THREE.RawShaderMaterial & { uniforms: BlurUniforms }
-    blurQuad = new FullScreenQuad(blurMaterial)
-    outMaterial = new THREE.RawShaderMaterial({
+    const blurQuad = new FullScreenQuad(blurMaterial)
+    const outMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: FSQ_VERTEX_GLSL3,
       fragmentShader: stripVersion(BLOOM_OUT_FRAGMENT),
@@ -682,10 +692,12 @@ function bloomPassesOf() {
       depthWrite: false,
       blending: THREE.NoBlending,
     }) as THREE.RawShaderMaterial & { uniforms: OutUniforms }
-    outQuad = new FullScreenQuad(outMaterial)
+    const outQuad = new FullScreenQuad(outMaterial)
+  const dispose = () => {
+    for (const x of [curveMaterial, blurMaterial, outMaterial, curveQuad, blurQuad, outQuad]) x.dispose()
   }
-  return { curveMaterial: curveMaterial!, curveQuad: curveQuad!, blurMaterial: blurMaterial!, blurQuad: blurQuad!, outMaterial: outMaterial!, outQuad: outQuad! }
-}
+  return { curveMaterial, curveQuad, blurMaterial, blurQuad, outMaterial, outQuad, dispose }
+})
 
 interface BloomTargets { curve: THREE.WebGLRenderTarget; blurA: THREE.WebGLRenderTarget; sum: THREE.WebGLRenderTarget; out: THREE.WebGLRenderTarget; w: number; h: number; key: unknown; keyS: string }
 const bloomTargets = new WeakMap<THREE.WebGLRenderer, BloomTargets>()
@@ -870,11 +882,9 @@ void main() {
 }
 `
 
-let sourceMaterial: (THREE.RawShaderMaterial & { uniforms: { u_bar: THREE.IUniform<THREE.Texture | null> } }) | null = null
-let sourceQuad: FullScreenQuad | null = null
-function sourcePass() {
-  if (!sourceMaterial || !sourceQuad) {
-    sourceMaterial = new THREE.RawShaderMaterial({
+const sourcePass = sharedResource(() =>
+  fullScreenPass(
+    new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: FSQ_VERTEX_GLSL3,
       fragmentShader: BLOOM_SOURCE_FRAGMENT,
@@ -882,11 +892,9 @@ function sourcePass() {
       depthTest: false,
       depthWrite: false,
       blending: THREE.NoBlending,
-    }) as THREE.RawShaderMaterial & { uniforms: { u_bar: THREE.IUniform<THREE.Texture | null> } }
-    sourceQuad = new FullScreenQuad(sourceMaterial)
-  }
-  return { material: sourceMaterial, quad: sourceQuad }
-}
+    }) as THREE.RawShaderMaterial & { uniforms: { u_bar: THREE.IUniform<THREE.Texture | null> } },
+  ),
+)
 
 /** Targets of exactly one size, by name, per renderer (the bloom's curve reads its source's `textureSize`). */
 const exactTargets = new WeakMap<THREE.WebGLRenderer, Map<string, THREE.WebGLRenderTarget>>()

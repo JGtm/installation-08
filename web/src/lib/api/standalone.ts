@@ -145,7 +145,7 @@ export const INDEXING_POLL_MS = 500
 /** `GET /api/matches/details` — how far the server has read the list details (mode, playlist, score)
  *  of a large match store. While it runs, the list leaves out those of the matches not read yet. */
 export async function fetchMatchDetails(signal?: AbortSignal): Promise<IndexingProgress> {
-  const res = await fetch('/api/matches/details', { signal })
+  const res = await fetch(serverUrl('/api/matches/details'), { signal })
   if (!res.ok) throw new ApiError(`GET /api/matches/details: HTTP ${res.status}`, res.status, await readErrorBody(res))
   return (await res.json()) as IndexingProgress
 }

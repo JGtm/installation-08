@@ -570,4 +570,12 @@ export class ShotTracers {
     for (const a of [pos, dirs, seg, uv, pal]) markLive(a, 2 * (RIBBON_STEPS + 1))
     return true
   }
+
+  dispose(): void {
+    warmKeepers.delete(this.keeper)
+    const meshes = [this.keeper, ...Array.from(this.warm.values(), (w) => w.mesh), ...[...this.ribbons.values()].flatMap((list) => list.map((r) => r.mesh))]
+    for (const mesh of meshes) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose() }
+    this.warm.clear()
+    this.ribbons.clear()
+  }
 }

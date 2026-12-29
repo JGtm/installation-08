@@ -10,6 +10,10 @@
  * function): its request is aborted and what it produced is handed to `dispose`, so an abandoned
  * preload leaves nothing but the session cache's entries.
  *
+ * A task is registered under a key the view knows before any answer of the server. Its `file` names what
+ * it really loads when the server gives that its own address (the map's file, shared by every match on the
+ * map): `preloadedFile` reads it without taking the task.
+ *
  * A task holds no scene, no React state and no timer: only the paths and the signal it was given.
  */
 
@@ -21,8 +25,11 @@ export class PreloadTask<T> {
   private readonly controller = new AbortController()
   private readonly last = new Map<string, [number, number]>()
   private readonly watchers = new Set<PreloadWatcher>()
+  /** The address of the file the task loads, when it is not its key. */
+  readonly file?: string
 
-  constructor(run: (report: PreloadWatcher, signal: AbortSignal) => Promise<T>) {
+  constructor(run: (report: PreloadWatcher, signal: AbortSignal) => Promise<T>, file?: string) {
+    this.file = file
     this.promise = run((event, a, b) => this.report(event, a, b), this.controller.signal)
   }
 
@@ -53,16 +60,17 @@ const tasks = new Map<string, PreloadTask<unknown>>()
 /**
  * startPreload runs `run` under `key` unless a task is already registered there, and returns the owner's
  * cancel function: while the task is still registered (nobody took it), it aborts it and gives its result,
- * once it settles, to `dispose`. After a take it does nothing.
+ * once it settles, to `dispose`. After a take it does nothing. `file`: see `PreloadTask.file`.
  */
 export function startPreload<T>(
   key: string,
   run: (report: PreloadWatcher, signal: AbortSignal) => Promise<T>,
   dispose?: (value: T) => void,
+  file?: string,
 ): () => void {
   let task = tasks.get(key) as PreloadTask<T> | undefined
   if (!task) {
-    task = new PreloadTask(run)
+    task = new PreloadTask(run, file)
     tasks.set(key, task as PreloadTask<unknown>)
     const started = task
     started.promise.catch((err) => {
@@ -83,6 +91,11 @@ export function takePreload<T>(key: string): PreloadTask<T> | undefined {
   const task = tasks.get(key) as PreloadTask<T> | undefined
   if (task) tasks.delete(key)
   return task
+}
+
+/** preloadedFile: the address of the file loaded by the task waiting under `key`, which stays registered; undefined when there is none. */
+export function preloadedFile(key: string): string | undefined {
+  return tasks.get(key)?.file
 }
 
 /** preloadKeys: the keys of the tasks nobody has taken (tests read the registry's emptiness). */

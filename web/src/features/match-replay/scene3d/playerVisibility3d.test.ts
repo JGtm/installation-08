@@ -190,6 +190,7 @@ const LAYERS: Record<string, { file: string; draws: 'player' | 'none'; why?: str
   WeaponIdleEffects3dLayer: { file: 'weaponIdleEffects3d.ts', draws: 'player', proof: 'weaponIdleEffects3d.test.ts' },
   Flights3dLayer: { file: 'flights3d.ts', draws: 'player' },
   Deaths3dLayer: { file: 'deaths3d.ts', draws: 'player' },
+  KillEffects3dLayer: { file: 'killEffects3d.ts', draws: 'player', proof: 'killEffects3d.test.ts' },
   Carriers3dLayer: { file: 'carriers3d.ts', draws: 'player' },
   PingMarkers3dLayer: { file: 'pingMarkers3d.ts', draws: 'player', undrawn: 'its markers wait for the game library, which a test does not load' },
   ObjectiveNavpoints3dLayer: { file: 'objectiveNavpoints3d.ts', draws: 'player', undrawn: 'its markers wait for the game library, which a test does not load' },
@@ -226,7 +227,7 @@ describe('the layers of the action scene', () => {
     expect(scene).toContain('xuidShown(players, p.xuid)')
     expect(scene).toContain('this.post.outline.add(a.group, fx, highlighted)')
     const deaths = fs.readFileSync(path.join(here, 'deaths3d.ts'), 'utf8')
-    expect(deaths).toContain('d.body && d.body.start <= frame && victimShown') // the victim's body is the victim's
+    expect(deaths).toContain('!bodyShown(d, frame, hold) || !xuidShownIn(this.ctx, d.victim)) continue') // the victim's body is the victim's
     const view = fs.readFileSync(path.join(here, '..', 'ui', 'Replay3DView.tsx'), 'utf8')
     expect(view).toContain('followedShown={xuidShown(players, pov)}')
     expect(view).toContain('killsShown(action.kills, players)') // a feed line names two players
@@ -509,6 +510,38 @@ describe('Shots3dLayer: the tracers and flashes of each shooter', () => {
     const both = drawn({})
     expect(both).toBeGreaterThan(0)
     for (const c of CASES) expect(drawn(c.lists), c.name).toBe((both / 2) * (Number(c.shows.A) + Number(c.shows.B)))
+  })
+})
+
+describe("Shots3dLayer: the bolts a shot sends on are their author's", () => {
+  // B, hit by A, passes A's bolt on; A, hit by B, passes B's: each bolt lands on its author's victim.
+  const SOURCE = 0xabcd1234
+  const doc = testReplayDoc(FILM)
+  const damages = [{ t: 100, slot: 4, by: 3, src: SOURCE }, { t: 101, slot: 3, by: 4, src: SOURCE }] as typeof doc.damages
+
+  /** How many bolts are drawn at frame 102. */
+  function bolts(lists: Parameters<typeof playerFilterOf>[0]): number {
+    const game = GameShotEffects.prototype
+    const drawn = vi.spyOn(game, 'drawChainArc').mockImplementation(() => undefined as never)
+    const spies = [
+      drawn,
+      vi.spyOn(game, 'chains').mockReturnValue({ abcd1234: { effect: 'e', range: 50, from: [] } } as never),
+      vi.spyOn(game, 'chainSeconds').mockReturnValue(1),
+    ]
+    const inputs = { show: { shots: true }, shotFx: [], framesPerSecond: 10, shotHoldFrames: 100, locale: 'en', aids: AIDS3D_DEFAULT, inks: { fx: { core: 'core', tint: {} } }, players: playerFilterOf(lists) }
+    const layer = new Shots3dLayer(baseCtx({ ...doc, damages }, new THREE.Group(), inputs, { ground: { floorY: () => 0, hit: () => null } } as unknown as Partial<ActionContext>))
+    // Where the bolt starts: its author's shot, landed beside the victim.
+    vi.spyOn(layer as unknown as { chainStart(): THREE.Vector3 }, 'chainStart').mockReturnValue(new THREE.Vector3())
+    layer.update(102)
+    const n = drawn.mock.calls.length
+    layer.dispose()
+    for (const spy of spies) spy.mockRestore()
+    return n
+  }
+
+  it('draws only the bolts of the authors the lists show', () => {
+    expect(bolts({})).toBe(2)
+    for (const c of CASES) expect(bolts(c.lists), c.name).toBe(Number(c.shows.A) + Number(c.shows.B))
   })
 })
 
