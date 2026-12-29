@@ -526,7 +526,7 @@ describe('the copy\'s paths', () => {
 
   function bodyFx(camo = 0): BodyFxState {
     return {
-      shield: { hit: 0, broke: 0, breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 },
+      shield: { breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 },
       equip: { camo, overshield: 0, overshieldAge: -1 },
       phase: 0, ally: true, teamColor: new THREE.Color(0, 1, 0.3), outlineColor: new THREE.Color(0, 1, 0.3), overshieldColor: new THREE.Color(0.6, 1, 0.6),
       camoColor: new THREE.Color(1, 1, 1), shieldHit: null, impacts: [], shieldEvents: [],

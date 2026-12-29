@@ -237,7 +237,7 @@ describe('the shell draws the game impact generator around each hit', () => {
 
   it('a shield hit with no placed impact, or an unread curve, draws nothing (no whole-body flood)', () => {
     const shell = makeShell(spartan())
-    showShell(shell, fx({ shield: { ...NO_SHIELD_FX, hit: 0.6, broke: 1, breakAge: 0 } }))
+    showShell(shell, fx({ shield: { ...NO_SHIELD_FX, breakAge: 0 } }))
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
     const unread = { ...look(), gen: { ...hitEntry(), hitRadius: { input: 'impactTime' } } }
     showShell(shell, fx({ shieldHit: unread, impacts: [impact(0)] }))

@@ -7,10 +7,13 @@
  * hit taken, a drop to zero a break, a run of frame-by-frame rises a recharge (measured on
  * 512155b9: 962 drops including 235 breaks, rises of 0.047 per frame).
  *
- * The effects are a FUNCTION OF THE FRAME: the hit's glow decays with time elapsed since the last
- * drop published before the frame, the break with time since the last drop to zero, recharge
- * holds as long as two neighboring measurements around the frame rise. Nothing accumulates:
- * stepping forward, back, or jumping gives the same value at the same frame.
+ * The effects are a FUNCTION OF THE FRAME: the break's age counts from the last drop to zero,
+ * recharge holds as long as two neighboring measurements around the frame rise. Nothing
+ * accumulates: stepping forward, back, or jumping gives the same value at the same frame.
+ *
+ * A HIT is not here: its glow is the game's own impact effect (efge 70e04608), played by its age on
+ * the game's curve over 1 s (`bodyShell3d`, inverseHitTime). No shield effect of the Spartan reads
+ * the damage amounts (current damage, recent damage), so their fade times change nothing drawn.
  */
 import { lastIndexAt } from '@/lib/replay/replayLogic'
 
@@ -59,13 +62,9 @@ export function riseAcrossFilmGap(s: ShieldSamples, k: number): RiseAcrossFilmGa
 
 /** What the body shows of the shield at a frame. */
 export interface ShieldFx {
-  /** The glow of a hit taken (0..1), stronger for a bigger drop, decaying. */
-  hit: number
-  /** The break (0..1): 1 at the instant the shield hits zero, then decaying. */
-  broke: number
   /**
-   * Time (s) since the break, -1 with no break within `EVENT_SECONDS`: the flash grows with it, and
-   * the game's break event plays on it (`bodyShell3d`, the shield's events).
+   * Time (s) since the break, -1 with no break within `EVENT_SECONDS`: the game's break event plays
+   * on it (`bodyFx3d`, the shield's events).
    */
   breakAge: number
   /** The recharge (0 or 1): the shield is rising around the frame. */
@@ -80,10 +79,6 @@ export interface ShieldFx {
   value: number
 }
 
-/** Duration of a hit's glow (s): sustained fire keeps it lit, it fades after the last one. */
-export const HIT_SECONDS = 0.4
-/** Duration of a break's flash (s): a brief spark. */
-export const BREAK_SECONDS = 0.25
 /** How long after a break its age is still reported (s): the longest shield event plays 3 s. */
 export const EVENT_SECONDS = 4
 // Below this, a difference between measurements isn't a change (publishing rounds).
@@ -91,11 +86,8 @@ const EPS = 0.005
 // Two rising measurements more than this many frames apart aren't a recharge: the film replicates
 // the recharge every frame (measured), a longer gap is a replication gap.
 const RECHARGE_GAP_FRAMES = 2
-// A drop's glow: a floor, plus a share of the drop (0.25 = a BR shot gives ~0.9).
-const HIT_FLOOR = 0.4
-const HIT_PER_DROP = 2
 
-export const NO_SHIELD_FX: Readonly<ShieldFx> = Object.freeze({ hit: 0, broke: 0, breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 })
+export const NO_SHIELD_FX: Readonly<ShieldFx> = Object.freeze({ breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 })
 
 /** lastAtOrBefore: the index of the last measurement at frame `f` or before, -1 if there is none. */
 function lastAtOrBefore(t: readonly number[], f: number): number {
@@ -125,22 +117,14 @@ export function shieldFxAt(s: ShieldSamples, f: number, fps: number, out: Shield
   const stop = riseAcrossFilmGap(s, k)
   const continuing = stop !== null
   if (stop && f > t[k]) out.value = Math.min(stop.cap, v[k] + stop.rate * (f - t[k]))
-  const window = Math.max(HIT_SECONDS, BREAK_SECONDS, EVENT_SECONDS) * fps
+  const window = EVENT_SECONDS * fps
   // Before a life's first measurement the shield is full (a Spartan spawns full and the film
   // replicates only changes, as the HUD's bar reads it, `shieldHudTrackOf`): a first measurement
   // below full is a drop from 1, and a first one at 0 is the break.
   for (let j = k; j >= 0 && f - t[j] < window; j--) {
     const before = j >= 1 ? v[j - 1] : 1
     if (v[j] >= before - EPS) continue
-    const age = (f - t[j]) / fps
-    if (age < HIT_SECONDS) {
-      const u = 1 - age / HIT_SECONDS
-      out.hit = u * u * Math.min(1, HIT_FLOOR + HIT_PER_DROP * (before - v[j]))
-    }
-    if (v[j] <= EPS && before > EPS) {
-      out.breakAge = age
-      if (age < BREAK_SECONDS) out.broke = 1 - age / BREAK_SECONDS
-    }
+    if (v[j] <= EPS && before > EPS) out.breakAge = (f - t[j]) / fps
     break
   }
   out.recharge = rising(t, v, k, k + 1) || (f - t[k] <= RECHARGE_GAP_FRAMES && rising(t, v, k - 1, k)) || (continuing && out.value < 1) ? 1 : 0

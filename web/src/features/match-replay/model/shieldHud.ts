@@ -51,8 +51,8 @@ export interface ShieldHudTrack {
 /** Time to refill an empty shield (measured: 61 frames of 33 ms, see the file header). */
 export const SHIELD_RECHARGE_FULL_MS = 2000
 /**
- * Below this fraction a shield that is not recharging is `low` (the bar flashes red). A design
- * choice: the captures of the game show only a full bar, so the game's own threshold is unread.
+ * Below this fraction a shield that is not recharging is `low` (the bar flashes red): the game's own
+ * mark, the shield low alarm of the Spartan's `Hud audio cues` (Library, spartan-alarm-sounds.md).
  */
 export const SHIELD_LOW_FRACTION = 0.25
 // Below this difference two samples are the same value (half a 1/64 step).

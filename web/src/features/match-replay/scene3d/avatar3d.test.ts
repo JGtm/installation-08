@@ -73,7 +73,7 @@ const held = { color: new THREE.Color(1, 1, 1) }
 /** A body fx state with no shield lit, camo at strength `camo`. */
 function bodyFx(camo = 0): BodyFxState {
   return {
-    shield: { hit: 0, broke: 0, breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 },
+    shield: { breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 },
     equip: { camo, overshield: 0, overshieldAge: -1 },
     phase: 0,
     ally: true,

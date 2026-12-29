@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { BREAK_SECONDS, depletedRuns, HIT_SECONDS, NO_SHIELD_FX, shieldBreaks, shieldFxAt, shieldSamplesOf, type ShieldFx, type ShieldSamples } from './shields3d'
+import { depletedRuns, EVENT_SECONDS, NO_SHIELD_FX, shieldBreaks, shieldFxAt, shieldSamplesOf, type ShieldFx, type ShieldSamples } from './shields3d'
 
 const FPS = 10
 const fx = (s: ShieldSamples, f: number): ShieldFx => ({ ...shieldFxAt(s, f, FPS, { ...NO_SHIELD_FX }) })
@@ -58,45 +58,19 @@ describe('shieldFxAt', () => {
     const life = shieldSamplesOf([{ t: 100 }, { t: 131, sh: 0 }, { t: 140 }])
     const at = fx(life, 132)
     expect(at.breakAge).toBeCloseTo(0.1, 6)
-    expect(at.broke).toBeGreaterThan(0)
-    expect(at.hit).toBeGreaterThan(0)
     expect(fx(life, 130).breakAge).toBe(-1)
   })
 
-  it('nothing before the first measurement', () => {
-    expect(fx(LIFE, -3).hit).toBe(0)
+  it('a drop that leaves some shield is no break', () => {
+    expect(fx(LIFE, 12).breakAge).toBe(-1)
+    expect(fx(LIFE, 20).breakAge).toBe(-1)
   })
 
-  it('a hit glows at the published drop then decays, and fades out after its duration', () => {
-    expect(fx(LIFE, 11.9).hit).toBe(0)
-    const at = fx(LIFE, 12)
-    expect(at.hit).toBeCloseTo(0.9)
-    expect(at.broke).toBe(0)
-    expect(fx(LIFE, 13).hit).toBeLessThan(at.hit)
-    expect(fx(LIFE, 13).hit).toBeGreaterThan(0)
-    expect(fx(LIFE, 12 + HIT_SECONDS * FPS).hit).toBe(0)
-  })
-
-  it('the last hit before the frame decides, not an earlier one', () => {
-    expect(fx(LIFE, 20).hit).toBeCloseTo(0.9)
-  })
-
-  it('a break: glow and flash at the drop to zero, the flash\'s age advances with the frame', () => {
-    const at = fx(LIFE, 24)
-    expect(at.broke).toBe(1)
-    expect(at.breakAge).toBe(0)
-    expect(at.hit).toBeCloseTo(1)
-    const later = fx(LIFE, 26)
-    expect(later.broke).toBeCloseTo(1 - 0.2 / BREAK_SECONDS)
-    expect(later.breakAge).toBeCloseTo(0.2)
-    expect(fx(LIFE, 24 + BREAK_SECONDS * FPS).broke).toBe(0)
-    // The break event's age runs on past the flash, while no newer measurement drops.
-    expect(fx(LIFE, 24 + BREAK_SECONDS * FPS).breakAge).toBeCloseTo(BREAK_SECONDS)
-  })
-
-  it('a shield already at zero that stays at zero doesn\'t break', () => {
-    expect(fx(LIFE, 31).broke).toBe(0)
-    expect(fx(LIFE, 31).hit).toBe(0)
+  it('a break: its age counts from the drop to zero, up to the longest shield event', () => {
+    expect(fx(LIFE, 24).breakAge).toBe(0)
+    expect(fx(LIFE, 26).breakAge).toBeCloseTo(0.2)
+    expect(fx(LIFE, 35).breakAge).toBeCloseTo(1.1) // flat at zero since: still the same break
+    expect(fx(LIFE, 24 + EVENT_SECONDS * FPS).breakAge).toBe(-1)
   })
 
   it('recharge holds as long as neighboring measurements rise, not beyond', () => {
@@ -112,16 +86,6 @@ describe('shieldFxAt', () => {
     expect(fx(LIFE, 43.2).rechargeAge).toBeCloseTo(0.32)
     expect(fx(LIFE, 40.5).rechargeAge).toBeCloseTo(0.05)
     expect(fx(LIFE, 47.5).rechargeAge).toBe(-1)
-  })
-
-  it('sustained fire keeps the glow lit; it fades within half a second of the last hit', () => {
-    const burst = shieldSamplesOf([
-      { t: 0, sh: 1 }, { t: 1, sh: 0.9 }, { t: 2, sh: 0.8 }, { t: 3, sh: 0.7 }, { t: 4, sh: 0.6 }, { t: 30, sh: 0.6 },
-    ])
-    for (let f = 1; f <= 4.5; f += 0.25) expect(fx(burst, f).hit).toBeGreaterThan(0.25)
-    expect(fx(burst, 4 + HIT_SECONDS * FPS).hit).toBe(0)
-    expect(HIT_SECONDS).toBeLessThanOrEqual(0.5)
-    expect(BREAK_SECONDS).toBeLessThanOrEqual(0.3)
   })
 
   it('the same value stepping forward or back, regardless of the previous frame', () => {
