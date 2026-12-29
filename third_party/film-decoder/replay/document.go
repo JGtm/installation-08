@@ -130,6 +130,9 @@ type ReplayDocument struct {
 	// degaine et du marqueur de lecture vide. Les deux axes coexistent parce qu'ils n'ont pas la
 	// meme cadence, et les melanger ferait masquer une lecture pleine par une lecture partielle.
 	GrenadeReads []GrenadeRead `json:"grenadeReads,omitempty"`
+	// GrenadeSwaps: the selections the film sends without counters, the player's own swaps (grenade_swaps.go).
+	// LOCAL-CHANGE (infinite-theater-3d).
+	GrenadeSwaps []GrenadeSwap `json:"grenadeSwaps,omitempty"`
 	// AmmoReads porte les lectures de munitions par vie et emplacement d arme.
 	AmmoReads []AmmoRead `json:"ammoReads,omitempty"`
 	// AbilityLabels nomme les RANGS de capacité que le document emploie.

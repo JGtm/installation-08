@@ -97,6 +97,7 @@ func buildGrenadeReads(
 		// Une lecture delta qui ne porte QUE la sélection n'a pas de compteurs à publier : sur
 		// cet axe, la grandeur est le quadruplet. La taire vaut mieux que publier un tableau
 		// vide, que le client lirait comme « plus aucune grenade ».
+		// LOCAL-CHANGE (infinite-theater-3d): it is the player's own swap, published as GrenadeSwaps (grenade_swaps.go).
 		if d.TimestampUS < origin || d.Grenades == nil {
 			continue
 		}

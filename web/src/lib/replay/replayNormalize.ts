@@ -254,6 +254,7 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // `g` is filled in as everywhere else: the contract declares it nullable, and a reading
     // arriving with `g: null` would crash the grenade box at runtime.
     grenadeReads: (raw.grenadeReads ?? []).map(normalizeGrenadeReadElement),
+    grenadeSwaps: raw.grenadeSwaps ?? [],
     ammoReads: raw.ammoReads ?? [],
     // `deto` (schema 129): the explosion of a throw without a published flight, kept only whole.
     grenades: (raw.grenades ?? []).map(normalizeGrenadeElement),

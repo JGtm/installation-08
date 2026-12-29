@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
-schema 175
-empreinte-stockee 12501b1952105711
-empreinte-servie 12501b1952105711
-empreinte-cuite d6fee4c3f82d587e
+schema 176
+empreinte-stockee a2dd19727369beff
+empreinte-servie a2dd19727369beff
+empreinte-cuite 515ebd76970488f5
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -723,6 +723,11 @@ GrenadeReadCoverage
   FromDelta json:"fromDelta" int
   FromKeyframe json:"fromKeyframe" int
   Unpublished json:"unpublished" int
+GrenadeSwap
+  Gs json:"gs" int
+  Ms json:"ms" int64
+  Slot json:"slot" uint32
+  T json:"t" int
 GroundWeapon
   Ammo json:"ammo,omitempty" *GroundWeaponAmmo
   Dropper json:"dropper" int
@@ -1173,6 +1178,7 @@ ReplayDocument
   GrenadeItems json:"grenadeItems,omitempty" []GrenadeItem
   GrenadeLabels json:"grenadeLabels,omitempty" []Label
   GrenadeReads json:"grenadeReads,omitempty" []GrenadeRead
+  GrenadeSwaps json:"grenadeSwaps,omitempty" []GrenadeSwap
   Grenades json:"grenades,omitempty" []Grenade
   GroundWeapons json:"groundWeapons,omitempty" []GroundWeapon
   Identity json:"identity,omitempty" *IdentitySection

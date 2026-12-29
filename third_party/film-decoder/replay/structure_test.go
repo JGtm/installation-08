@@ -1594,8 +1594,10 @@ func TestStructureIsOptionalInDocument(t *testing.T) {
 	// - 142 to 174 : not entered here when they were made. Detail : chronique.
 	// - 175 (2026-12-28, LOCAL-CHANGE, sprint-ms) : sprint and clamber spans carry `ms0` / `ms1`, the packet time
 	//   of the read that changed the state : a v174 times them to the frame only. Detail : chronique.
-	if SchemaVersion != 175 {
-		t.Fatalf("SchemaVersion = %d, attendu 175 : incrémenter exige une raison écrite ci-dessus "+
+	// - 176 (2026-12-29, LOCAL-CHANGE) : `grenadeSwaps`, the player's own grenade swaps : a v175 has none, so the
+	//   selected grenade stays on the old type. Detail : chronique.
+	if SchemaVersion != 176 {
+		t.Fatalf("SchemaVersion = %d, attendu 176 : incrémenter exige une raison écrite ci-dessus "+
 			"(un champ optionnel de plus n'en est pas une)", SchemaVersion)
 	}
 }

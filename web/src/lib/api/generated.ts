@@ -8001,6 +8001,16 @@ export interface components {
             /** Format: int64 */
             t: number;
         };
+        GrenadeSwap: {
+            /** Format: int64 */
+            gs: number;
+            /** Format: int64 */
+            ms: number;
+            /** Format: int32 */
+            slot: number;
+            /** Format: int64 */
+            t: number;
+        };
         GrenadeReadCoverage: {
             ammoRefused?: boolean;
             /** Format: int64 */
@@ -11603,6 +11613,7 @@ export interface components {
             grappleLines?: components["schemas"]["GrappleLine"][] | null;
             grenadeLabels?: components["schemas"]["Label"][] | null;
             grenadeReads?: components["schemas"]["GrenadeRead"][] | null;
+            grenadeSwaps?: components["schemas"]["GrenadeSwap"][] | null;
             grenades?: components["schemas"]["Grenade"][] | null;
             groundWeapons?: components["schemas"]["GroundWeapon"][] | null;
             identity?: components["schemas"]["IdentitySection"];

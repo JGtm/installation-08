@@ -4850,3 +4850,14 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 174 -> 175.
 //
 //	LE PARC         a 174 artifact is to be decoded again; its film facts stay good.
+//
+// v176 (2026-12-29, LOCAL-CHANGE infinite-theater-3d, grenade swaps) : the player's grenade swaps.
+//
+//	`grenadeSwaps`   the selections the film sends without counters (i47 without i22): instant, life, rank now
+//	                selected. They were read and dropped, since the grenade axis is one of counters, so the
+//	                selected grenade stayed on the old type until a later record named one. `grenadeReads` is
+//	                unchanged. `layers` also names `zoomReads`, which v172 left out.
+//
+//	CE QUI MONTE    `SchemaVersion` 175 -> 176.
+//
+//	LE PARC         a 175 artifact is to be decoded again; its film facts stay good.

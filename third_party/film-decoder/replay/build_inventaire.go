@@ -56,6 +56,7 @@ func (a *assemblage) poserLibellesEtInventaire() {
 	builtGren := buildGrenadeReads(a.opt.Inventory, a.opt.InventoryDeltas, a.origin, a.step)
 	a.doc.GrenadeReads = keepGrenadeReadsOfPublishedTracks(builtGren, a.doc.Tracks)
 	attachGrenadeReadCoverage(a.ctx, &a.doc, builtGren, a.opt.InventoryDeltaAmmoRefused)
+	a.doc.GrenadeSwaps = buildGrenadeSwaps(a.opt.InventoryDeltas, publishedSlots(a.doc.Tracks), a.origin, a.step) // LOCAL-CHANGE (infinite-theater-3d)
 	builtAmmo := buildAmmoReads(a.opt.Inventory, a.opt.InventoryDeltas, a.origin, a.step, a.opt.InventoryDeltaAmmoRefused)
 	a.doc.AmmoReads = keepOfPublishedTracks(builtAmmo, a.doc.Tracks, func(r AmmoRead, slots map[uint32]bool) bool { return slots[r.Slot] })
 	attachAmmoReadCoverage(&a.doc, builtAmmo, a.opt.InventoryDeltaAmmoRefused)

@@ -142,4 +142,6 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, sprint-ms): 174 -> 175, a sprint or clamber span carries `ms0` and `ms1`,
 // the packet time of the movement state read that opened or closed it (document_stances.go, stanceMsAtPacket);
 // a 174 artifact times those spans to the frame only.
-const SchemaVersion = 175
+// LOCAL-CHANGE (infinite-theater-3d, grenade swaps): 175 -> 176, the player's grenade swaps are published
+// (`grenadeSwaps`, grenade_swaps.go); a 175 artifact keeps the grenade selected before the swap.
+const SchemaVersion = 176

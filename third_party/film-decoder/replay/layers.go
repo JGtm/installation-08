@@ -149,6 +149,8 @@ var couchesDesCalques = map[string]string{
 	"inventory":            grammar.Rev, // build_inventaire.go <- FilmInputs.Inventory
 	"ammoReads":            grammar.Rev,
 	"grenadeReads":         grammar.Rev, // build_inventaire.go <- FilmInputs.Inventory + InventoryDeltas
+	"grenadeSwaps":         grammar.Rev, // grenade_swaps.go <- FilmInputs.InventoryDeltas (LOCAL-CHANGE infinite-theater-3d)
+	"zoomReads":            grammar.Rev, // zoom_reads.go <- FilmInputs.ZoomEvents (LOCAL-CHANGE infinite-theater-3d)
 	"abilities":            grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityRanks + Inventory
 	"equipmentChanges":     grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentChanges
 	"translocations":       grammar.Rev, // build_inventaire.go <- FilmInputs.Translocations

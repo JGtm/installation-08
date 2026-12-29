@@ -283,6 +283,7 @@ export type ReplayDocumentReady = Omit<
   | 'groundWeapons'
   | 'grenadeLabels'
   | 'grenadeReads'
+  | 'grenadeSwaps'
   | 'ammoReads'
   | 'grenades'
   | 'identity'
@@ -449,6 +450,8 @@ export type ReplayDocumentReady = Omit<
    * falls back to `inventory`, exactly as before.
    */
   grenadeReads: ReplayGrenadeReadReady[]
+  /** THE PLAYER'S GRENADE SWAPS (schema 176): the rank selected from `t` on. Empty = none, or an older artifact. */
+  grenadeSwaps: NonNullable<ReplayDocument['grenadeSwaps']>
   /** Ammo readings per weapon slot (keyframes and deltas), sorted by instant. */
   ammoReads: ReplayAmmoRead[]
   grenades: ReplayGrenadeReady[]

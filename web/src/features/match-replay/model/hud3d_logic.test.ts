@@ -609,6 +609,23 @@ describe('HUD 3D weapon corner: away weapon, one grenade box, name tag', () => {
     expect(readHud(prepareHud(otherLife, 'A', []), 60, 'en')?.grenade).toMatchObject({ rank: 0, name: 'Frag', count: 1 })
   })
 
+  it('changes the selected grenade at the player\'s swap, and back at a later reading that names one', () => {
+    const doc = cornerDoc({
+      grenadeReads: [
+        { t: 20, slot: 530, g: [2, 1], gs: 0, src: 'kf' },
+        { t: 90, slot: 530, g: [2, 0], gs: 0, src: 'delta' },
+      ],
+      grenadeSwaps: [{ t: 40, ms: 1320, slot: 530, gs: 1 }, { t: 45, ms: 1485, slot: 999, gs: 0 }, { t: 60, ms: 1980, slot: 530, gs: 0 }, { t: 70, ms: 2310, slot: 530, gs: 1 }],
+    })
+    const at = (frame: number) => readHud(prepareHud(doc, 'A', []), frame, 'en')?.grenade
+    expect(at(39)).toMatchObject({ rank: 0, name: 'Frag', count: 2 })
+    expect(at(40)).toMatchObject({ rank: 1, name: 'Plasma', count: 1 })
+    expect(at(50)).toMatchObject({ rank: 1 })
+    expect(at(60)).toMatchObject({ rank: 0 })
+    expect(at(80)).toMatchObject({ rank: 1 })
+    expect(at(90)).toMatchObject({ rank: 0, count: 2 })
+  })
+
   it('builds each slot\'s change list from that slot\'s events alone', () => {
     // Two lives, two-weapon loadouts; each slot has its own selector flip, at a different frame.
     const doc = cornerDoc({
