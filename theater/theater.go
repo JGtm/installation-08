@@ -123,6 +123,11 @@ var ErrMapUnknown = hostserver.ErrMapUnknown
 // with a Config.GameRoot that is not a folder: no library can be built. Error names the folder.
 var ErrGameNotFound = hostserver.ErrGameNotFound
 
+// ErrGameDownloading is LibrariesStatus's Err, with State StateFailed, once PrepareLibraries ran
+// while Steam had not finished the first download of the game at Config.GameRoot: no library was
+// queued. Call PrepareLibraries again once the download is over.
+var ErrGameDownloading = hostserver.ErrGameDownloading
+
 // ErrAuthRejected is matched, with errors.Is, by the error of Register when a Halo service
 // refused the tokens Config.Credentials gave with HTTP 401 or 403, so a host can fetch fresh
 // tokens and register again once. The error's text is unchanged ("Halo service returned HTTP
@@ -227,8 +232,9 @@ func (h *Host) PrepareLibraries() { h.s.PrepareLibraries() }
 // LibrariesStatus is the state of the libraries' first build, as the states of Status: absent
 // until PrepareLibraries has queued them, building or queued while they build (Progress is the
 // mean of the libraries), failed with the error of one that failed, ready when each is built,
-// unavailable without a game. A GameRoot that is not a folder reads failed with ErrGameNotFound
-// after PrepareLibraries.
+// unavailable without a game. After PrepareLibraries, a GameRoot that is not a folder reads failed
+// with ErrGameNotFound, and a game still downloading with ErrGameDownloading; each call of
+// PrepareLibraries looks again.
 func (h *Host) LibrariesStatus() Status { return status(h.s.LibrariesStatus()) }
 
 // Close stops the build queue, giving a running build grace to stop, and lets another Host be

@@ -36,6 +36,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // The states a Host reports for a match's builds: the runner's own states plus StateUnavailable.
@@ -94,10 +95,14 @@ type Credentials struct {
 
 // ErrNoNetwork is the failure of a read of the Halo API when the host lent no HTTP client or no
 // credentials.
+var ErrNoNetwork = errors.New("host: no HTTP client or credentials for the Halo API")
+
 // ErrGameNotFound is the failure of the libraries' preparation when Options.Game is not a folder.
 var ErrGameNotFound = errors.New("host: game install not found")
 
-var ErrNoNetwork = errors.New("host: no HTTP client or credentials for the Halo API")
+// ErrGameDownloading is the failure of the libraries' preparation while Steam has not finished the
+// first download of the game at Options.Game.
+var ErrGameDownloading = errors.New("host: game still downloading")
 
 // Match is a match to register.
 type Match struct {
@@ -134,8 +139,9 @@ type Host struct {
 	unbind func()
 	// tasks is the background work Close cancels and waits for.
 	tasks *hostTasks
-	// gameMissing is set by PrepareLibraries when Options.Game is not a folder.
-	gameMissing atomic.Pointer[error]
+	// gameUnusable is why the last PrepareLibraries could build nothing from Options.Game: it is
+	// not a folder, or the game is still downloading. Nil when it can.
+	gameUnusable atomic.Pointer[error]
 	// refused holds, by match id, the map-unknown refusal of the match's last Register.
 	refused sync.Map
 }
@@ -459,12 +465,24 @@ func (x *Host) PrepareLibraries() {
 		slog.Info("host: no game root, libraries not prepared")
 		return
 	}
-	if !weaponicons.GameRootFound(x.game) {
-		err := fmt.Errorf("%w: %s", ErrGameNotFound, x.game)
-		x.gameMissing.Store(&err)
-	}
+	x.gameUnusable.Store(unusableGame(x.game))
 	root := x.h.root
 	runServeStartup(x.jobs, func(module string) bool { return jobModuleReady(root, module) }, root, x.game, func() { x.h.startCoatingsSetup() })
+}
+
+// unusableGame is why nothing can be built from the game folder, nil when it can: the two cases
+// runServeStartup queues nothing for.
+func unusableGame(game string) *error {
+	var err error
+	switch {
+	case !weaponicons.GameRootFound(game):
+		err = fmt.Errorf("%w: %s", ErrGameNotFound, game)
+	case himap.StillDownloading(game):
+		err = fmt.Errorf("%w: %s", ErrGameDownloading, game)
+	default:
+		return nil
+	}
+	return &err
 }
 
 // Close cancels the background work, stops the coatings setup (cancelling its run and waiting for
@@ -520,7 +538,7 @@ var libraryJobs = []string{
 // mean progress of the libraries. The coatings setup, which queues three of them when it ends,
 // reads as building while it runs.
 func (x *Host) LibrariesStatus() Status {
-	if p := x.gameMissing.Load(); p != nil {
+	if p := x.gameUnusable.Load(); p != nil {
 		return Status{State: StateFailed, Error: (*p).Error(), Err: *p}
 	}
 	snaps := make([]meshjobs.Snapshot, 0, len(libraryJobs))
@@ -535,22 +553,23 @@ func (x *Host) LibrariesStatus() Status {
 		}
 		snaps = append(snaps, meshjobs.Snapshot{ModuleKey: key, State: state})
 	}
-	return librariesStatus(snaps, x.jobs == nil, x.coatingsSetupRunning())
+	return librariesStatus(snaps, x.jobs == nil, x.coatingsSetupUnderWay())
 }
 
-// coatingsSetupRunning says whether the coatings setup job is running.
-func (x *Host) coatingsSetupRunning() bool {
+// coatingsSetupUnderWay says whether the coatings setup job is running, or a library it rebuilds
+// still waits for its running build to end before its rebuild is queued.
+func (x *Host) coatingsSetupUnderWay() bool {
 	j := x.h.coatingsSetup
 	if j == nil {
 		return false
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.active
+	return j.active || len(j.rebuild) > 0
 }
 
 // librariesStatus folds the libraries' builds into one status: aggregateStatus, except that a
-// running coatings setup makes it building.
+// coatings setup under way makes it building.
 func librariesStatus(snaps []meshjobs.Snapshot, noRunner, setupRunning bool) Status {
 	out := aggregateStatus(snaps, noRunner)
 	if setupRunning && out.State != StateUnavailable {

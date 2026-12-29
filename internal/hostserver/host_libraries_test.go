@@ -4,9 +4,12 @@ package hostserver
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 )
 
 // A game root that is not a folder cannot build the libraries: LibrariesStatus says so, with an
@@ -24,5 +27,47 @@ func TestLibrariesStatusGameNotFound(t *testing.T) {
 	}
 	if !errors.Is(st.Err, ErrGameNotFound) {
 		t.Errorf("Err = %v, want ErrGameNotFound", st.Err)
+	}
+}
+
+// A game Steam has not finished downloading builds nothing yet: LibrariesStatus says so, typed, and
+// a preparation asked again once the download is over no longer does.
+func TestLibrariesStatusGameDownloading(t *testing.T) {
+	apps := filepath.Join(t.TempDir(), "steamapps")
+	game := filepath.Join(apps, "common", "Halo Infinite", "deploy")
+	if err := os.MkdirAll(game, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := func(flags string) {
+		body := "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"" + flags + "\"\n}\n"
+		if err := os.WriteFile(filepath.Join(apps, "appmanifest_1240440.acf"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest("1026")
+	x := openWith(t, Options{DataDir: t.TempDir(), Game: game})
+	x.PrepareLibraries()
+	st := x.LibrariesStatus()
+	if st.State != StateFailed || !errors.Is(st.Err, ErrGameDownloading) || !strings.Contains(st.Error, game) {
+		t.Fatalf("while downloading: %+v (%v), want failed with ErrGameDownloading naming the game", st, st.Err)
+	}
+	manifest("4")
+	x.PrepareLibraries()
+	if st := x.LibrariesStatus(); errors.Is(st.Err, ErrGameDownloading) {
+		t.Fatalf("after the download: %+v", st)
+	}
+}
+
+// A library whose rebuild waits for its running build to end is not ready yet.
+func TestLibrariesStatusAwaitedRebuild(t *testing.T) {
+	x, _ := queueHost(t)
+	x.h.coatingsSetup = &coatingsSetupJob{}
+	x.h.coatingsSetup.markRebuild(meshjobs.JobWeapons, true)
+	if st := x.LibrariesStatus(); st.State != StateBuilding {
+		t.Fatalf("a rebuild still to queue: %+v, want building", st)
+	}
+	x.h.coatingsSetup.markRebuild(meshjobs.JobWeapons, false)
+	if st := x.LibrariesStatus(); st.State != StateAbsent {
+		t.Fatalf("the rebuild queued or given up: %+v, want the queue's own state", st)
 	}
 }
