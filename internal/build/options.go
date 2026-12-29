@@ -60,6 +60,7 @@ func buildOptions(ctx context.Context, matchID string, film *decfilm.Film, death
 	flag.Spawns = in.FlagSpawns
 	return replay.Options{
 		MapQuant:          &entry,
+		VitessesDesCorps:  true, // tracks[].fullRate.velT/vx/vy/vz: the scene moves the bodies with them
 		Zone:              in.Zone,
 		Deaths:            deaths,
 		RosterXUIDs:       roster,
