@@ -528,16 +528,8 @@ export class Flights3dLayer implements ActionLayer3d {
     if (where === 'none') return false
     if (where === 'hidden') return true
     this.bone.decompose(this.boneAt, this.boneQ, this.boneScale)
-<<<<<<< HEAD
     const at = this.p.setFromMatrixPosition(this.bone)
-    if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, at, frame, fps, carriedOf(f, frame, fps))
-||||||| 0a04345d
-    const at = this.p.copy(a.pose).applyMatrix4(this.bone)
-    if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, at, frame, fps, carriedOf(f, frame, fps))
-=======
-    const at = this.p.copy(a.pose).applyMatrix4(this.bone)
     if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, at, frame, fps, this.carried(f, frame, fps))
->>>>>>> 4a2f260e
     else if (model) this.models.add(model, at, this.boneQ.multiply(this.spin(f.dist[f.dist.length - 1])), 1, f)
     else this.heads.add(at, null, HEAD_RADIUS, color)
     if (f.look !== 'orb') this.carryGameEffects(this.carried(f, frame, fps), at)

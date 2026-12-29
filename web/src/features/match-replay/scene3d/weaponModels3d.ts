@@ -24,7 +24,7 @@ import type { LoadGate } from './loadGate3d'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
-import { API_BASE_URL } from '@/lib/api/client'
+import { serverUrl } from '@/lib/api/client'
 import { isNotFound } from '@/lib/replay/queries'
 
 import { disposeScene, rawMaps } from './armorLibrary3d'
@@ -49,7 +49,6 @@ import { assignPlayerProbes, markProbeRecipient, type CarriedReflection } from '
 import { fetchMesh } from './meshFetch'
 import { ReticleRanges, type SightPart } from './reticleRanges3d'
 import { surfaceModelBytes } from './sessionResourceBytes3d'
-import { releaseTexture } from './textureRelease3d'
 import { withKtx2 } from './ktx2Textures3d'
 
 /** Delay before requesting an absent model again (ms). */
@@ -368,31 +367,9 @@ export class WeaponModels {
     this.held.dispose()
     for (const t of this.shieldTextures) t.dispose()
     this.shieldTextures = []
-<<<<<<< HEAD
-    for (const root of this.owned) {
-      root.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return
-        o.geometry.dispose()
-        const m = o.material as THREE.MeshStandardMaterial
-        for (const v of Object.values(m)) if (v instanceof THREE.Texture) releaseTexture(v)
-        m.dispose()
-      })
-    }
-||||||| 0a04345d
-    for (const root of this.owned) {
-      root.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return
-        o.geometry.dispose()
-        const m = o.material as THREE.MeshStandardMaterial
-        for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
-        m.dispose()
-      })
-    }
-=======
     // The painted materials' raw masks (`userData.armorMaps`) go too: left out, every eviction of
     // this library from the session cache kept them on the GPU and the next load made them again.
     for (const root of this.owned) disposeScene(root)
->>>>>>> 4a2f260e
     this.entries.clear()
   }
 
@@ -404,7 +381,7 @@ export class WeaponModels {
       try {
         const buffer = await fetchMesh(`${this.base}/${key}.glb`, noProgress, this.abort.signal)
         // Its painted surfaces' images are files beside it (`texture-<digest>.ktx2`).
-        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${API_BASE_URL}${this.base}/`)
+        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, serverUrl(`${this.base}/`))
         const extras = gltf.parser.json.asset?.extras as {
           vehicleSeats?: Record<string, [number, number, number]>
           vehicleMuzzles?: Record<string, [number, number, number][]>

@@ -498,6 +498,8 @@ export const SCENE3D_TEXT: Record<ReplayLocale, Scene3dText> = {
     lookVolumetricLightHint: 'Rayons du soleil et lumières posées dans la brume de la carte. Demande la brume de la carte.',
     lookLevelEffects: 'Effets de la carte',
     lookLevelEffectsHint: 'Les effets posés sur la carte (bulles, ventilateurs, fumée, vapeur) et leurs reflets d’objectif. Désactivés par défaut pour la fluidité. L’activer s’applique à la prochaine ouverture d’un match ; le désactiver les masque aussitôt.',
+    lookKillEffects: 'Effets d’élimination',
+    lookKillEffectsHint: 'L’effet d’élimination de l’arme de chaque joueur, joué sur les joueurs tués avec cette arme. L’activer s’applique à la prochaine ouverture d’un match ; le désactiver les masque aussitôt.',
     lookLevelHaze: 'Brume de la carte',
     lookLevelHazeHint: 'Le brouillard de distance propre à la carte (ses réglages, sa teinte et sa densité), à la place de la brume constante de la vue. Les cartes sans brouillard propre gardent la brume constante.',
     lookLevelSkyLight: 'Couleur du ciel Forge',

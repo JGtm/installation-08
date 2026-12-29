@@ -5,8 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ActionContext } from './actionScene3d'
 import { SpartanArmory } from './armory3d'
 import type { ArmorLibrary } from './armorLibrary3d'
+import { GameShotEffects } from './gameShotEffects3d'
 import { KillEffects3dLayer, killEffectIds, killEffectPlays } from './killEffects3d'
 import { LOOK3D_DEFAULT } from './look3d'
+import { playerFilterOf } from './playerVisibility3d'
 
 const kill = (xuid: string, victimXuid: string, weaponKey: string, replayMs: number) => ({ xuid, victimXuid, weaponKey, replayMs })
 
@@ -64,5 +66,44 @@ describe('the Kill effects switch', () => {
     layer.update(10) // nothing was prepared: nothing drawn, no input read
     expect(inputs).not.toHaveBeenCalled()
     layer.dispose()
+  })
+})
+
+describe("the host's lists", () => {
+  it('plays a kill effect unless both its players are out', async () => {
+    const proto = GameShotEffects.prototype
+    const spies = [
+      vi.spyOn(proto, 'prepareKillEffects').mockResolvedValue(undefined),
+      vi.spyOn(proto, 'killEffectSeconds').mockReturnValue(2),
+      vi.spyOn(proto, 'killEffect').mockReturnValue(null),
+    ]
+    const drawn = vi.spyOn(proto, 'drawKillEffect').mockReturnValue(true)
+    let players = playerFilterOf({})
+    const ctx = {
+      root: new THREE.Group(),
+      originAboveFloor: 0,
+      doc: { frameIntervalMs: 100 },
+      armory: () => ({ killEffectForWeaponKey: () => 'a6189f16' }),
+      inputs: () => ({ kills: [kill('A', 'B', 'hinf_br75', 1000)], framesPerSecond: 10, players }),
+      tracks: { sample: () => ({ x: 0, y: 0, z: 0 }) },
+    } as unknown as ActionContext
+    const layer = new KillEffects3dLayer(ctx)
+    await layer.prepareEffects()
+    const cases = [
+      { lists: {}, plays: 1 },
+      { lists: { hidden: ['A'] }, plays: 1 },
+      { lists: { hidden: ['B'] }, plays: 1 },
+      { lists: { hidden: ['A', 'B'] }, plays: 0 },
+      { lists: { solo: ['C'] }, plays: 0 },
+      { lists: { solo: ['B'] }, plays: 1 },
+    ]
+    for (const c of cases) {
+      players = playerFilterOf(c.lists)
+      drawn.mockClear()
+      layer.update(12)
+      expect(drawn, JSON.stringify(c.lists)).toHaveBeenCalledTimes(c.plays)
+    }
+    layer.dispose()
+    for (const s of [...spies, drawn]) s.mockRestore()
   })
 })

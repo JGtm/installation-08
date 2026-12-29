@@ -6,8 +6,9 @@
  * the scene's depth; a player hidden behind a wall is still traced.
  *
  * The mask is a full-resolution target with one sample a pixel, read texel by texel
- * (`texelFetch`): a covered pixel carries (ally, enemy, highlighted, player depth), an empty one zeros, as
- * the game's outline stencil holds an object index per pixel.
+ * (`texelFetch`): a covered pixel carries (ally, enemy, fill pattern factor, player depth), ally or
+ * enemy at 2 for a highlighted player, an empty one zeros, as the game's outline stencil holds an
+ * object index per pixel.
  *
  * The line is the game's outline resolve (`shbc b928f0b9`, Library SOLVED.md "The outline/highlight
  * engine subsystem") on the observer outline style (`ostd 747b452e`, `outline3d` OBSERVER_OUTLINE).
@@ -64,21 +65,16 @@ void main() {
   vDepth = -mvPosition.z;
 }`
 
-<<<<<<< HEAD
-/** The player in the mask: their side, whether the host highlights them, and their depth; the mask keeps them even hidden. */
-||||||| 0a04345d
-/** The player in the mask: their side and their depth; the mask keeps them even hidden. */
-=======
 /**
- * The player in the mask: their side, the fill's pattern factor P and their depth; the mask keeps
- * them even hidden. P is the fill kernel's (`shbc c6e4eae7`, `outlinePatterns3d`): the product over
- * the four osgd 023bc98e slots of 1 + fillInfluence x (sample.r - 1), each slot sampled at LOD 0 at
+ * The player in the mask: their side (1, or 2 when the host highlights them), the fill's pattern
+ * factor P and their depth; the mask keeps them even hidden. P is the fill kernel's (`shbc
+ * c6e4eae7`, `outlinePatterns3d`): the product over the four osgd 023bc98e slots of
+ * 1 + fillInfluence x (sample.r - 1), each slot sampled at LOD 0 at
  * uv = (pixel + screenPos) x scale / size + scroll, the pixel in D3D's convention (y down, from the
  * top row) and `uScreenPos` the player's (-0.5 ndc.x width, 0.5 ndc.y height), so the patterns ride
  * the player's projected center. Written here, where the player's own uniforms are at hand; the
  * nearer player wins a pixel two share, as the mask's depth test decides it.
  */
->>>>>>> 4a2f260e
 export const SUBJECT_FRAGMENT = /* glsl */ `
 uniform vec3 uSide;
 uniform vec2 uScreenPos;
@@ -102,7 +98,7 @@ void main() {
     * pat(uPattern1, q, uPatScaleA.zw, uPatOffsetA.zw, uPatInfluence.y)
     * pat(uPattern2, q, uPatScaleB.xy, uPatOffsetB.xy, uPatInfluence.z)
     * pat(uPattern3, q, uPatScaleB.zw, uPatOffsetB.zw, uPatInfluence.w);
-  gl_FragColor = vec4(uSide.xy, p, vDepth);
+  gl_FragColor = vec4(uSide.xy * (1.0 + uSide.z), p, vDepth);
 }`
 
 /**
@@ -139,13 +135,17 @@ uniform vec3 uIntensity;
 uniform vec3 uAlly;
 uniform vec3 uEnemy;
 varying vec2 vUv;
+// A highlighted player's side channel holds 2 (SUBJECT_FRAGMENT).
+bool highlighted(vec4 q) {
+  return q.r + q.g >= 1.5;
+}
 vec3 inkOf(vec4 q) {
   vec3 ink = q.r >= q.g ? uAlly : uEnemy;
-  return q.b > 0.5 ? mix(ink, vec3(1.0), uHighlight.y) : ink;
+  return highlighted(q) ? mix(ink, vec3(1.0), uHighlight.y) : ink;
 }
 // The weight scale of a pixel's player: highlighted ones draw a thicker line.
 float scaleOf(vec4 q) {
-  return q.b > 0.5 ? uHighlight.x : 1.0;
+  return highlighted(q) ? uHighlight.x : 1.0;
 }
 float intensityOf(vec4 q) {
   return q.r >= q.g ? uIntensity.x : uIntensity.y;
@@ -194,32 +194,15 @@ void main() {
         if (!covered(texelFetch(tMask, c, 0))) edge = true;
       }
     }
-<<<<<<< HEAD
-    if (!edge) return;
-    float a = lineAlpha(0.0, uWeight.y * scaleOf(here) * ramp(here.a, uThin), ramp(here.a, uFade));
-    if (a <= 0.0) return;
-    gl_FragColor = vec4(addLine(base.rgb, inkOf(here), a), base.a);
-||||||| 0a04345d
-    if (!edge) return;
-    float a = lineAlpha(0.0, uWeight.y * ramp(here.a, uThin), ramp(here.a, uFade));
-    if (a <= 0.0) return;
-    gl_FragColor = vec4(addLine(base.rgb, inkOf(here), a), base.a);
-=======
     if (edge) {
-      float a = lineAlpha(0.0, uWeight.y * ramp(here.a, uThin), ramp(here.a, uFade));
+      float a = lineAlpha(0.0, uWeight.y * scaleOf(here) * ramp(here.a, uThin), ramp(here.a, uFade));
       if (a > 0.0) lin = addLine(lin, inkOf(here) * intensityOf(here), a);
     }
     gl_FragColor = vec4(toScreen(lin), base.a);
->>>>>>> 4a2f260e
     return;
   }
   // The reach: the widest line plus the first ring.
-<<<<<<< HEAD
   int r = int(ceil(uWeight.x * uHighlight.x)) + 1;
-||||||| 0a04345d
-  int r = int(ceil(uWeight.x)) + 1;
-=======
-  int r = int(ceil(uWeight.x)) + 1;
   // No covered pixel in any block the reach touches: no line here.
   ivec2 lo = max(p - r, ivec2(0)) / ${MASK_TILE}, hi = min(p + r, size - 1) / ${MASK_TILE};
   float near = 0.0;
@@ -227,7 +210,6 @@ void main() {
     for (int x = lo.x; x <= hi.x; x++) near = max(near, texelFetch(tTiles, ivec2(x, y), 0).r);
   }
   if (near < 0.5) return;
->>>>>>> 4a2f260e
   float nearest = 1e9;
   vec4 hit = vec4(0.0);
   for (int y = -r; y <= r; y++) {

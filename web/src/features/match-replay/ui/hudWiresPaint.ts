@@ -9,17 +9,9 @@
  * INFERRED: the holder's warp is the bar's (the warp is taken per screen; the wires screen names none
  * of its own here).
  */
-<<<<<<< HEAD
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
-import { HUD_WIRES_GROUPS, HUD_WIRES_REGION, HUD_WIRES_SCREEN, hudWiresUrl, parseHudWires, rasterizeWires, type HudWireMesh } from '../model/hudWires'
-||||||| 0a04345d
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
-import { HUD_WIRES_GROUPS, HUD_WIRES_REGION, HUD_WIRES_SCREEN, HUD_WIRES_URL, parseHudWires, rasterizeWires, type HudWireMesh } from '../model/hudWires'
-=======
 import { hudOpacityContext } from '../model/hudOpacity'
 import { HUD_WARP_SHIELD_NAME, servedHudWarp } from '../model/hudWarp'
-import { HUD_WIRES_GROUPS, HUD_WIRES_REGION, HUD_WIRES_SCREEN, HUD_WIRES_URL, parseHudWires, rasterizeWires, type HudWireMesh } from '../model/hudWires'
->>>>>>> 4a2f260e
+import { HUD_WIRES_GROUPS, HUD_WIRES_REGION, HUD_WIRES_SCREEN, hudWiresUrl, parseHudWires, rasterizeWires, type HudWireMesh } from '../model/hudWires'
 import { hudScreenPart, servedBitmapSize } from '../model/reticleScreens'
 import { screenLightQuads, type ShieldLightQuad, type TwoToneProgram } from '../model/shieldScreen'
 import { hudWarpGpuInfo, paintWarpedGpu } from './hudWarpGpu'

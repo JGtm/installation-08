@@ -29,6 +29,7 @@ import type { CameraScript } from '../scene3d/cameraScript3d'
 import { compileMapIntro, INTRO_FADES_DEFAULT, introBlackAt, introFadeWindowsOf, type IntroCamera, type IntroFades } from './mapIntro'
 import { frameToMs } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
+import { serverUrl } from '../../../lib/api/client'
 
 declare global {
   interface Window {
@@ -142,7 +143,7 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
   const loaded = useRef<{ cameras: IntroCamera[]; startMs: number } | null>(null)
   const load = useCallback(async (): Promise<CameraScript | null> => {
     if (loaded.current === null) {
-      const r = await fetch(`/api/matches/${encodeURIComponent(matchId)}/intro-cameras`)
+      const r = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/intro-cameras`))
       const body = (r.ok ? await r.json() : null) as { cameras?: IntroCamera[] } | null
       loaded.current = { cameras: body?.cameras ?? [], startMs: frameToMs(frameRef.current, docRef.current) }
     }

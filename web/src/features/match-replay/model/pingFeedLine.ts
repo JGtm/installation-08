@@ -21,6 +21,7 @@
  * player's own ping lines are enum 1 (the blue bar with the white edge mark, the name in white).
  * Which enum the followed player's own kill line takes is OPEN: the kill line keeps its gray plate.
  */
+import { serverUrl } from '@/lib/api/client'
 import { cuiInk } from '../ui/hudColors'
 import { fetchIconIndex, type IconIndexEntry } from './damageTypeGlyph'
 import { FEED_PLATE_GRAY_LINEAR } from './feedBackground'
@@ -29,7 +30,7 @@ import { FEED_PLATE_GRAY_LINEAR } from './feedBackground'
 export const PING_FEED_GLYPH_NAME = 'callout'
 
 /** The built icon set's folder (`internal/weaponicons` OutDir, served under /static). */
-const JEU_BASE = '/static/weapons-assets/halo_infinite/jeu/'
+const jeuBase = (): string => serverUrl('/static/weapons-assets/halo_infinite/jeu/')
 
 /** The blue plate fill (cure #55624c75), linear, as the 8-bit hex of its floats (`cuiInk` encodes it). */
 export const FEED_PLATE_BLUE_LINEAR = '#729cbe'
@@ -40,10 +41,10 @@ export const FEED_EDGE_MARK = { width: 6 / 36, left: -12 / 36 } as const
 /** pingGlyphUrlOf: the `callout` kill feed icon's URL in the built set's index entries, or null. */
 export function pingGlyphUrlOf(entries: readonly IconIndexEntry[]): string | null {
   const e = entries.find((x) => x.style === 'killfeed' && x.nom_jeu === PING_FEED_GLYPH_NAME && !!x.file)
-  return e?.file ? `${JEU_BASE}${e.file}` : null
+  return e?.file ? `${jeuBase()}${e.file}` : null
 }
 
-let glyphUrl: string | null = null
+let glyphEntries: readonly IconIndexEntry[] = []
 let glyphPending: Promise<string | null> | null = null
 
 /**
@@ -51,13 +52,13 @@ let glyphPending: Promise<string | null> | null = null
  * Null when the set does not name it: the line then draws no glyph (never a stand-in).
  */
 export function ensurePingGlyph(): Promise<string | null> {
-  if (!glyphPending) glyphPending = fetchIconIndex().then((entries) => (glyphUrl = pingGlyphUrlOf(entries)), () => null)
+  if (!glyphPending) glyphPending = fetchIconIndex().then((entries) => { glyphEntries = entries; return pingGlyphUrl() }, () => null)
   return glyphPending
 }
 
 /** pingGlyphUrl: the glyph's URL once `ensurePingGlyph` resolved, else null. */
 export function pingGlyphUrl(): string | null {
-  return glyphUrl
+  return pingGlyphUrlOf(glyphEntries)
 }
 
 /** How one ping line looks: whether it is the followed player's own, its name color, plate and edge mark. */

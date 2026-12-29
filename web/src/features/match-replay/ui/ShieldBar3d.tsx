@@ -10,16 +10,8 @@ import { tokenCssVar } from '@/lib/accessibility/semantic-tokens'
 import { SHIELD_CHASE_INK, shieldChaseUrl, shieldQuadUrl, type ShieldHudState } from '../model/shieldHud'
 import { shieldBarPath, shieldGlossPath, shieldStreakPaths, SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER } from './shieldBarGeometry'
 import { shieldBloomIntensity } from '../model/shieldBloom'
-<<<<<<< HEAD
 import { healthBarUrl, shieldBurstUrl, shieldGlowUrl } from '../model/shieldAlert'
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
-||||||| 0a04345d
-import { HEALTH_BAR_URL, SHIELD_BURST_URL, SHIELD_GLOW_URL } from '../model/shieldAlert'
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
-=======
-import { HEALTH_BAR_URL, SHIELD_BURST_URL, SHIELD_GLOW_URL } from '../model/shieldAlert'
 import { HUD_WARP_SHIELD_NAME, onServedHudWarps, servedHudWarp, servedHudWarps, type HudWarp } from '../model/hudWarp'
->>>>>>> 4a2f260e
 import { alertArtOf, type ShieldAlertArt } from './shieldAlertPaint'
 import { paintShieldScreen, shieldInks, shieldScreenRegion } from './shieldScreenPaint'
 import { canvasUnitPx, CPU_2D, paintWarped } from './hudWarpPaint'
@@ -315,16 +307,8 @@ export function ShieldScreen3d(props: ShieldProps) {
     if (!f) return
     const bar = barPart ? { part: barPart, images, size: servedBitmapSize } : undefined
     const lightOut = part && sceneRef ? (l: ShieldExtraLight) => { barLight.push(l) } : undefined
-<<<<<<< HEAD
     paintShieldScreen(f, { quad: quadImage(), chase: chaseReady ? chaseImage() : undefined, alert, dataAlert, bar, ...(lightOut ? { lightOut } : {}) }, frame, shieldInks(state), region, flat.width / region.w)
-    paintWarped(ctx, flat, region, HUD_WARP_SHIELD, vw, vh, dpr)
-||||||| 0a04345d
-    paintShieldScreen(f, { quad: quadImage, chase: chaseReady ? chaseImage : undefined, alert, dataAlert, bar, ...(lightOut ? { lightOut } : {}) }, frame, shieldInks(state), region, flat.width / region.w)
-    paintWarped(ctx, flat, region, HUD_WARP_SHIELD, vw, vh, dpr)
-=======
-    paintShieldScreen(f, { quad: quadImage, chase: chaseReady ? chaseImage : undefined, alert, dataAlert, bar, ...(lightOut ? { lightOut } : {}) }, frame, shieldInks(state), region, flat.width / region.w)
     paintWarped(ctx, flat, region, warp, vw, vh, dpr)
->>>>>>> 4a2f260e
     // With the 3D view's HUD pass, the whole screen composites there as the game's UI surface: this
     // canvas is the slot's covering layer (scene x (1 - a) + color, in linear light) and the light is
     // added after it, so the canvas itself is hidden. Before, the canvas stayed over the 3D view and

@@ -11,7 +11,7 @@
  * model files are fetched only once it has settled (`weaponModelBuildsSettled`, `fetchMesh`): they
  * then answer from the cache.
  */
-import { api } from '@/lib/api/client'
+import { api, serverUrl } from '@/lib/api/client'
 
 import type { LoadGate } from './loadGate3d'
 
@@ -50,7 +50,7 @@ export function waitWeaponModelBuilds(
   const pollMs = opts.pollMs ?? WEAPON_MODEL_BUILDS_POLL_MS
   const read = opts.read ?? ((path: string) => api.get<WeaponModelBuilds>(path, undefined, { signal }))
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-  const path = `/api/matches/${encodeURIComponent(matchId)}/weapon-model-builds`
+  const path = serverUrl(`/api/matches/${encodeURIComponent(matchId)}/weapon-model-builds`)
   const wait = (async () => {
     for (;;) {
       if (signal.aborted) return
