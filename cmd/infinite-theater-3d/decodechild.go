@@ -43,8 +43,7 @@ const (
 )
 
 // decodeTimeLimit is the processor time a decode child may use before it is stopped as stuck. The
-// longest film measured, 23 minutes with 24 players, used 24 seconds on a Ryzen 9 9950X
-// (2026-12-28).
+// longest film measured, 71 pieces and 57.7 MB, used 24 seconds on a Ryzen 9 9950X (2026-12-28).
 const decodeTimeLimit = 20 * time.Minute
 
 // peakBytesRE reads the peak footprint from the memory guard's stop line.
