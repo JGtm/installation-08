@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
+import { roundClockMsAt } from '@/features/match-replay/model/hud3d_logic'
 import { vitalsOf } from './replayFullRate'
+import type { ReplayRoundClockReady } from './replayReadyTypes'
 import { effectTag, fromPublishedDocument, type PublishedReplayDocument } from './publishedDocument'
 
 // A minimal published document: two humans and a bot, one life each (the bot's second life starts later).
@@ -144,5 +146,29 @@ describe('fromPublishedDocument', () => {
       stances: [{ slot: 600, kind: 'crouch', t0: 1, t1: 5 }],
     } as PublishedReplayDocument)
     expect(doc.stances).toEqual([{ slot: 600, kind: 'crouch', t0: 1, t1: 5 }])
+  })
+})
+
+describe('fromPublishedDocument, overtime clock', () => {
+  const sample = (t: number, left: number, state: number) => ({ t, left, limit: 300, state })
+  const clockOf = (main: object[], overtime: object[]) =>
+    fromPublishedDocument({ ...base, roundClock: main, overtimeClock: overtime } as unknown as PublishedReplayDocument)
+      .roundClock as ReplayRoundClockReady
+  // The decoder writes the overtime's length once at the start of the film, stopped.
+  const announced = sample(-60, 300, 1)
+
+  it('reads no overtime when the film only announces its length: the stopped round clock stays shown', () => {
+    const clock = clockOf([sample(-60, 300, 1), sample(100, 299, 6), sample(900, 120, 1)], [announced])
+    expect(clock.overtime).toEqual([])
+    expect(roundClockMsAt(clock, 950)).toBe(120_000)
+  })
+
+  it('opens the overtime once the round clock has reached zero, its stopped reading included', () => {
+    const main = [sample(-60, 300, 1), sample(100, 299, 6), sample(900, 0, 1), sample(1000, 300, 1)]
+    const clock = clockOf(main, [announced, sample(1000, 300, 1), sample(1100, 299, 6)])
+    expect(clock.overtime.map((p) => p.t)).toEqual([1000, 1100])
+    expect(roundClockMsAt(clock, 50)).toBe(300_000)
+    expect(roundClockMsAt(clock, 1050)).toBe(300_000)
+    expect(roundClockMsAt(clock, 1100)).toBe(299_000)
   })
 })

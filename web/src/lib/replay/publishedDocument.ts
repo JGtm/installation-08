@@ -15,7 +15,8 @@
  *    sudden-death clock; the scene reads one object `roundClock {points, overtime}` of
  *    `{t, remainingS, limitS, rate}`. `left` is the timer value and `limit` its limit, both in seconds (the scene
  *    holds whole seconds), `state` is the same 5-bit code as `rate` (1 stopped, 6 counting down, 19 counting up).
- *    A `roundClock` that is already an object is left as is.
+ *    A `roundClock` that is already an object is left as is. A variant that has an overtime writes its length at
+ *    the start of the film, stopped: that announcement is not an overtime (`playedOvertime`).
  *  - `gestures[]` (melee, throwStart) and `reloads[]` -> `actions`. A published gesture names its author by the
  *    roster's film index (`place`), not by a track slot: the life that player holds at the gesture's frame is
  *    the actor (a gesture without such a life is dropped, as the old list dropped it). The `jump` actions are the
@@ -48,6 +49,7 @@ export interface PublishedDamage {
   effect?: string
   category?: string
   zone?: string
+  /** `[health, shield]`, the message's own signed codes (-31..31; 31 = the maximum, negative = given back). */
   amt?: [number, number]
 }
 
@@ -140,10 +142,20 @@ function clockPoints(samples: readonly PublishedClockSample[]): ClockPoint[] {
   return out
 }
 
+/**
+ * The overtime readings of an overtime that was played. A stopped reading (`state` 1) says only that the variant
+ * has an overtime, until the round clock has reached zero: from there on the overtime clock is the one to show,
+ * stopped readings included. A running reading always counts.
+ */
+function playedOvertime(main: readonly PublishedClockSample[], overtime: readonly PublishedClockSample[]): PublishedClockSample[] {
+  const zero = main.find((s) => Math.round(s.left) === 0)?.t ?? Infinity
+  return overtime.filter((s) => s.state !== 1 || s.t >= zero)
+}
+
 /** The scene's round clock; none without a main reading, as a film without the timer has none. */
 function roundClockOf(main: readonly PublishedClockSample[], overtime: readonly PublishedClockSample[]): ReplayDocument['roundClock'] {
   if (main.length === 0) return undefined
-  return { points: clockPoints(main), overtime: clockPoints(overtime) }
+  return { points: clockPoints(main), overtime: clockPoints(playedOvertime(main, overtime)) }
 }
 
 function damagesOf(published: readonly PublishedDamage[]): NonNullable<ReplayDocument['damages']> {
