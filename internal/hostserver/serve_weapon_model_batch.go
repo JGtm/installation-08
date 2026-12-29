@@ -68,7 +68,11 @@ type weaponModelBatcher struct {
 }
 
 // newWeaponModelBatcher builds through the game builders over data directory dataDir.
-func newWeaponModelBatcher(dataDir string) *weaponModelBatcher {
+func newWeaponModelBatcher(dataDir string) *weaponModelBatcher { return newWeaponModelBatcherAt(dataDir, "") }
+
+// newWeaponModelBatcherAt is newWeaponModelBatcher reading the game at gameRoot; empty finds the
+// install.
+func newWeaponModelBatcherAt(dataDir, gameRoot string) *weaponModelBatcher {
 	// The builds share the KTX2 encode cache every library job uses (serve_jobs.go): a rig's arm
 	// textures and a weapon's own textures are already there from the libraries, so only the
 	// weapon model's own images encode. The cache is content-addressed: the same bytes come back.
@@ -85,7 +89,7 @@ func newWeaponModelBatcher(dataDir string) *weaponModelBatcher {
 				for i, p := range pairs {
 					in[i] = firstperson.WeaponModelRigPair{Weapon: p.Weapon, Record: weapons.WeaponModelRecordFor(p.Weapon), Model: p.WeaponModel, Key: p.Key()}
 				}
-				res, err := firstperson.BuildWeaponModelRigs(ctx, firstperson.Options{DataDir: dataDir, Map: mapKey}, in)
+				res, err := firstperson.BuildWeaponModelRigs(ctx, firstperson.Options{DataDir: dataDir, Map: mapKey, GameRoot: gameRoot}, in)
 				files, errs := make([]string, len(res)), make([]error, len(res))
 				for i, r := range res {
 					files[i], errs[i] = r.File, r.Err
@@ -95,7 +99,7 @@ func newWeaponModelBatcher(dataDir string) *weaponModelBatcher {
 			weaponModelThirdPerson: func(ctx context.Context, mapKey string, pairs []weapons.WeaponModelPair) ([]string, []error, error) {
 				ctx, done := encodeCache(ctx)
 				defer done()
-				res, err := weapons.BuildWeaponModels(ctx, weapons.WeaponModelOptions{DataDir: dataDir, Map: mapKey}, pairs)
+				res, err := weapons.BuildWeaponModels(ctx, weapons.WeaponModelOptions{DataDir: dataDir, Map: mapKey, GameRoot: gameRoot}, pairs)
 				files, errs := make([]string, len(res)), make([]error, len(res))
 				for i, r := range res {
 					files[i], errs[i] = r.Path, r.Err

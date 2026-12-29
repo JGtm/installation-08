@@ -139,6 +139,9 @@ type Host struct {
 	unbind func()
 	// tasks is the background work Close cancels and waits for.
 	tasks *hostTasks
+	// weaponModels builds the weapon models asked for on demand (host_weapon_models.go). It is not
+	// the generated server's h.weaponModels, which would build them for every match's players.
+	weaponModels *weaponModelBatcher
 	// gameUnusable is why the last PrepareLibraries could build nothing from Options.Game: it is
 	// not a folder, or the game is still downloading. Nil when it can.
 	gameUnusable atomic.Pointer[error]
@@ -197,7 +200,9 @@ func open(o Options) (*Host, error) {
 	unbindBackfills, unbindTasks, unbindGame := x.bindBackfills(), x.tasks.bind(), bindGameReads(o.Game)
 	x.unbind = func() { unbindBackfills(); unbindTasks(); unbindGame() }
 	h = x.h
-	x.handler = x.originGuard(h.withVariantIdentity(withBasicArmor(func() string { return spartanPiecesDir(root) }, o.DressesRealArmor, h.buildHostMux())))
+	x.weaponModels = x.newWeaponModels()
+	routes := withBasicArmor(func() string { return spartanPiecesDir(root) }, o.DressesRealArmor, h.buildHostMux())
+	x.handler = x.originGuard(x.withWeaponModels(h.withVariantIdentity(routes)))
 	return x, nil
 }
 
