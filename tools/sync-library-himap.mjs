@@ -2,8 +2,8 @@
 /**
  * sync-library-himap.mjs — carries the Library's CUI layout solver and HUD warp into
  * third_party/map-images/himap/, unchanged but for the one import path rewrite the carried CUI
- * reader files already have (the Library's internal files reader is this repo's
- * github.com/JGtm/halo-infinite-files-reader), and records the Library commit it came from in
+ * reader files already have (the Library's internal files reader is this repo's copy under
+ * third_party/files-reader), and records the Library commit it came from in
  * cui_layout_rev.go (CuiLayoutSolverRevision: the HUD data file is rebuilt when it changes).
  *
  * Usage: node tools/sync-library-himap.mjs <library checkout> [commit]
@@ -33,7 +33,7 @@ export const CARRIED = [
 
 const LIBRARY_DIR = 'mapextractor/internal/himap'
 const IMPORT_FROM = 'github.com/llampwall/infinite-library/mapextractor/internal/filesreader/'
-const IMPORT_TO = 'github.com/JGtm/halo-infinite-files-reader/'
+const IMPORT_TO = 'github.com/llampwall/infinite-theater-3d/third_party/files-reader/'
 const MARKER =
   '// LOCAL-CHANGE (infinite-theater-3d): carried from the Library\'s mapextractor/internal/himap by\n' +
   '// tools/sync-library-himap.mjs at CuiLayoutSolverRevision (see third_party/README.md); do not edit.\n'

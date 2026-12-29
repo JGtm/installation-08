@@ -498,7 +498,8 @@ func (x *Host) nameplateSource() *nameplateSource {
 // startup queues them.
 var libraryJobs = []string{
 	meshjobs.JobWeaponIcons, meshjobs.JobHudIcons, meshjobs.JobRanks, meshjobs.JobBackdrop,
-	meshjobs.JobAnnouncer, meshjobs.JobWeapons, meshjobs.JobFirstPerson, meshjobs.JobSpartanPieces,
+	meshjobs.JobAnnouncer, meshjobs.JobVehicles, meshjobs.JobWeapons, meshjobs.JobFirstPerson,
+	meshjobs.JobSpartanPieces,
 }
 
 // LibrariesStatus is the state of the libraries' first build as one status (the states of

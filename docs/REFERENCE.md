@@ -150,24 +150,18 @@ calibration come from reference data shipped inside the binary (`internal/mapref
 the game install: see [NOTICE.md](../NOTICE.md).
 
 When `serve` finds a game installation it queues every one-time build in the background: the
-weapon icon set, the HUD icon set, the rank badge set, the announcer's voice lines and the
-weapons' reload sounds, the weapon model library, the first-person library, the Spartan piece
-library. A build whose output is already on disk is skipped, so a restart only builds what is
-still missing. The builds run one at a time and never block the server from listening.
+weapon icon set, the HUD icon set, the rank badge set, the home screen's backdrop, the game's
+sounds, the vehicle models, the weapon model library, the first-person library and the Spartan
+piece library. The **Getting ready** screen holds the app until they are through, so none runs
+behind an open match. A build whose output is already on disk is skipped, so a restart only
+builds what is still missing. The builds run one at a time and never block the server from
+listening.
 
 A match's map mesh and variant layer are not built at startup: they build when the match is
 opened. The exception is a fetch started in the app: once the match's first film chunk, stats and
 map variant are stored, its map mesh and variant layer are queued at Standard quality, so they
 build while the rest of the film downloads and decodes (opening the match joins that build).
 The server log says `build prefetched` when it does.
-
-When `serve` finds a game installation it queues every one-time build: the weapon icon set, the
-HUD icon set, the rank badge set, the home screen's backdrop, the game's sounds, the vehicle
-models, the weapon model library, the first-person library and the Spartan piece library. The
-**Getting ready** screen holds the app until they are through, so none runs behind an open match.
-A build whose output is already on disk is skipped, so a restart only builds what is still
-missing. A match's map mesh and variant layer are built when the match is opened. The builds run
-one at a time and never block the server from listening.
 
 ## Coatings
 

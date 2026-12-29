@@ -22,8 +22,8 @@ import (
 
 // Usage is the room the host's data folder takes, in bytes.
 type Usage struct {
-	// Libraries is the one-time libraries (weapons, first-person view, armor pieces, coatings
-	// export), which the host never removes.
+	// Libraries is the one-time libraries (weapons, vehicles, first-person view, armor pieces,
+	// coatings export), which the host never removes.
 	Libraries int64
 	// Maps has one entry per map that has a built file or a registered match, by map key.
 	Maps []MapUsage
@@ -52,7 +52,7 @@ type MapUsage struct {
 // libraryFolders are the folders of the data folder the one-time libraries fill. A library moved
 // aside for its rebuild keeps its name with staleSuffix.
 var libraryFolders = map[string]bool{
-	"weapons": true, "first-person": true, "spartan-pieces": true, "assets": true, "ekur": true, "tools": true,
+	"weapons": true, "vehicles": true, "first-person": true, "spartan-pieces": true, "assets": true, "ekur": true, "tools": true,
 }
 
 // qualities are the two texture qualities a build can be asked in.

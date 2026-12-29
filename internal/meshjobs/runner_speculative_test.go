@@ -88,3 +88,29 @@ func TestRunnerCancelledSpeculativeBuildForgetsItsMark(t *testing.T) {
 	r.Enqueue("modb")
 	waitState(t, r, "modb", StateFailed)
 }
+
+// TestRunnerJoiningASpeculativeBuildMakesItWaited: a build started ahead counts as waited on once
+// a viewer asks for it while it runs.
+func TestRunnerJoiningASpeculativeBuildMakesItWaited(t *testing.T) {
+	f := newFakeStore(t)
+	f.delay = 200 * time.Millisecond
+	r := runnerOf(t, f)
+	r.Start()
+	defer r.Stop(2 * time.Second)
+	waited := func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.waited
+	}
+
+	r.EnqueueSpeculative("moda")
+	waitBuilding(t, r, "moda")
+	if waited() {
+		t.Fatal("a build nobody asked for counts as waited on")
+	}
+	r.EnqueueFirst("moda")
+	if !waited() {
+		t.Fatal("the joined build does not count as waited on")
+	}
+	waitState(t, r, "moda", StateReady)
+}

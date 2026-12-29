@@ -24,6 +24,7 @@ func TestRemovalsKeepTheSharedLibraries(t *testing.T) {
 		filepath.Join(dir, "weapons", "r1", "index.json"),
 		filepath.Join(dir, "weapons", "r2", "texture-"+strings.Repeat("a", 64)+".ktx2"),
 		filepath.Join(weapons.WeaponModelDir(dir), "pair.glb"),
+		filepath.Join(dir, "vehicles", "index.json"),
 		filepath.Join(dir, "first-person", "r3", "rig.glb"),
 		filepath.Join(dir, "spartan-pieces", "r4", "piece.glb"),
 	}
