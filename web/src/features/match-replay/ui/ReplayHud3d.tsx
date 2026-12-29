@@ -41,6 +41,7 @@ import { buildLivesByXuid } from '../model/livesPosition'
 import { padPresenceRefiner } from '../model/padPresenceRefine'
 import { CALLOUT_LABEL, calloutName, calloutOfLivesAt, type PreparedCallouts } from '../model/mapCallouts'
 import { pingsOf, readPingFeed, seenPings } from '../model/replayPings'
+import { pingsShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
 import { hudOpacityAlpha } from '../model/hudOpacity'
 import { reticleOutlineValues } from '../model/reticleOutline'
 import { useReplay3dReticleOutline } from '../settings/useReplay3dReticleOutline'
@@ -183,10 +184,11 @@ function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rig
 /**
  * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to them
  * (shield, damage arcs, reticle, weapon corner, kill popups and combo score, place name, nameplate) is not drawn; the
- * score, the clock and the kill feed are. `killFeed` false (the host draws its own feed) drops the feed and nothing
+ * score, the clock and the kill feed are. `players` (the host's solo and hide lists) drops the ping lines of those
+ * not shown (the caller filters `kills`). `killFeed` false (the host draws its own feed) drops the feed and nothing
  * else; `scoreBar` false (the host asks it) drops the score bar, its clock and objective icons, and nothing else.
  */
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true, scoreBar = true, warmShield = false }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean; scoreBar?: boolean; warmShield?: boolean }) {
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true, scoreBar = true, warmShield = false, players }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean; scoreBar?: boolean; warmShield?: boolean; players?: PlayerFilter3d }) {
   useEffect(warmHudSet, [])
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
@@ -244,7 +246,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   }, [frameRef, sceneRef, source, hud])
   const ath = followedShown ? readHud(source, frame, locale) : null
   const fil = readKillFeed(source, frame)
-  const pingFeed = readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc))
+  const pingFeed = readPingFeed(pingsShown(seenPings(pings, source.allegiance.ofXuid), players), frameToMs(frame, doc))
   const popups = followedShown ? readKillPopups(source, frame) : []
   const combo = followedShown ? readComboScore(source, frame) : null
   // The bar's sides come from the rule that picks the team colors.

@@ -3,6 +3,7 @@ import { resolveToken } from '@/lib/accessibility/resolveToken'
 import { formatClock, frameToMs, msToFrames } from '@/lib/replay/replayLogic'
 import { scoreBarObjectivesAt } from '../model/scoreBarObjectives'
 import { locationNameOf, pingFeedText, pingsOf, readPingFeed, seenPings } from '../model/replayPings'
+import { pingsShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
 import { FEED_EDGE_MARK, ensurePingGlyph, pingLineLook, pingPlateInk } from '../model/pingFeedLine'
 import { displayPlayerName } from '@/lib/players/displayName'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
@@ -119,6 +120,8 @@ export interface ExportHudOptions {
   killFeed?: boolean
   /** False leaves the score bar out, with its clock and objective icons (the host hides it). True by default. */
   scoreBar?: boolean
+  /** The host's solo and hide lists: the ping lines of a player not shown are left out. `kills` come filtered. */
+  players?: PlayerFilter3d
 }
 
 export async function createExportHud(doc: ReplayDocumentReady, xuid: string, kills: readonly ReplayKill[], playWindow: ReplayWindowBounds | null, timeLimitMs: number | null, locale: ReplayLocale, options: ExportHudOptions = {}) {
@@ -434,7 +437,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     }
     // The personal feed (score, medals, "Killed <name>"), over the reticle as the live HUD stacks
     // `ReplayKillPopup3d`: the same reads of the film frame, the same layout (`exportMedalFeed`).
-    paintMedalFeed(ctx, view, readKillPopups(source, frame), readComboScore(source, frame), locale, images)
+    if (ownOn) paintMedalFeed(ctx, view, readKillPopups(source, frame), readComboScore(source, frame), locale, images)
     // The place name under the game's motion tracker (`mapCallouts`), bottom left.
     const place = ownOn ? calloutName(calloutOfLivesAt(options.callouts ?? null, lives.get(xuid), frame), locale) : null
     if (place) {
@@ -758,7 +761,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       const background = readFeedBackground()
       // Kills and the viewpoint's team's pings in one list, the last four, oldest first, as the live
       // feed stacks them (`ReplayHudFeed3d`, `readPingFeed`).
-      const pingRows = pings.length > 0 ? readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc)) : []
+      const pingRows = pings.length > 0 ? readPingFeed(pingsShown(seenPings(pings, source.allegiance.ofXuid), options.players), frameToMs(frame, doc)) : []
       const rows = [
         ...feed.map((row) => ({ ms: row.kill.replayMs, kill: row, ping: null })),
         ...pingRows.map((row) => ({ ms: row.ping.ms, kill: null, ping: row })),

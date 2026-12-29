@@ -10,6 +10,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+import { threeInternals } from './threeInternals.ts'
 import { basisTranscoder } from './vite.basis.ts'
 import { embedDeclaration } from './vite.dts.ts'
 
@@ -21,8 +22,12 @@ export default defineConfig({
     react(),
     tailwindcss(),
     basisTranscoder(),
+    // The package carries its own three: it gets the same draw path as the app (vite.config.ts).
+    threeInternals(),
     embedDeclaration(path.resolve(srcDir, 'embed/index.ts'), path.resolve(webDir, 'tsconfig.embed.json')),
   ],
+  // The page's plugins do not reach a worker's build: the patch is named again here, as in vite.config.ts.
+  worker: { format: 'es', plugins: () => [threeInternals()] },
   resolve: {
     alias: {
       '@': srcDir,

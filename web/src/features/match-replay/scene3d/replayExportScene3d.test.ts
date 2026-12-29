@@ -631,6 +631,14 @@ describe('ReplayExportScene3d', () => {
       expect(built[0].slice(2, 6)).toEqual([[kills[1]], { startFrame: 5, endFrame: 9 }, null, 'en'])
     })
 
+    it("gives the HUD the host's lists, for the ping lines", async () => {
+      const players = playerFilterOf({ hidden: ['X'] })
+      const { exported, built } = overlayDouble({ players })
+      exported.beginExport({ ...SETUP, overlays: { hud: true } })
+      await exported.exportHudPending(1000)
+      expect(built[0][6]).toMatchObject({ players })
+    })
+
     it('has no HUD without a followed player, as on screen', () => {
       const { exported, makeHud } = overlayDouble()
       exported.beginExport({ ...SETUP, pov: null, overlays: { hud: true } })

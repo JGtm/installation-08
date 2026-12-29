@@ -4,7 +4,8 @@
  *
  * `npm run pack:embed` builds the module (`npm run build:embed`), then makes
  * `infinite-theater-3d-scene-<version>.tgz`: a `package/` folder holding `scene3d.js`, `scene3d.css`,
- * `scene3d.d.ts` (the one self-contained declaration), the two Basis transcoder files under `assets/`,
+ * `scene3d.d.ts` (the one self-contained declaration), the two Basis transcoder files under `assets/`, every
+ * chunk and worker script the module reaches,
  * `README.md`, `LICENSE` and a `package.json`. The version is `0.0.0-integration.<first 8 of the commit>`
  * and `sourceCommit` the full commit: the archive names the commit it was built from, so the tree must be
  * clean (`--allow-dirty` for a trial run, whose commit is then NOT the sources).
@@ -20,7 +21,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { DECLARATION_FILE, checkDeclaration, exportedNames } from '../vite.dts.ts'
@@ -33,25 +34,43 @@ const PACKAGE_NAME = '@jgtm/infinite-theater-3d-scene'
 /** The files of the build output the package ships, relative to `dist-embed/` and to `package/`. */
 export const PACKAGE_FILES = ['scene3d.js', 'scene3d.css', DECLARATION_FILE, 'assets/basis_transcoder.js', 'assets/basis_transcoder.wasm']
 
-/** A worker the module starts, as the build writes its address: relative to the module, under `assets/`. */
-const WORKER_URL = /new URL\("(assets\/[\w.-]+\.js)", import\.meta\.url\)/g
-
-/** A worker address the build made absolute (`"/assets/..."`): a host serves the module elsewhere, so it fails. */
-const ABSOLUTE_WORKER_URL = /"\/assets\/[\w.-]+Worker[\w.-]*\.js"/
-
 /**
- * workerFiles lists the worker scripts the module (the text of `scene3d.js`) starts, relative to the build output.
- * Each one ships beside the module under `assets/`, like the transcoder. Without them no worker starts and its work
- * runs on the page's thread (ragdoll bakes, surface caster builds), which drops the frame rate.
+ * How a built script names another file of the build output: a chunk it imports (`from "./x.js"`,
+ * `import("./x.js")`) or a file it loads by address (`new URL("assets/x.js", import.meta.url)`, the workers).
  */
-export function workerFiles(moduleText: string): string[] {
-  return [...new Set([...moduleText.matchAll(WORKER_URL)].map((m) => m[1]))].sort()
+const REFERENCES = [
+  /(?:\bfrom|\bimport)\s*\(?\s*["'`](\.\.?\/[\w./-]+\.js)["'`]/g,
+  /\bnew URL\(\s*["'`]((?!\/)[\w./-]+\.\w+)["'`]\s*,\s*(?:""\s*\+\s*)?import\.meta\.url/g,
+]
+
+/** An `assets/` address the build made absolute (`"/assets/..."`): a host serves the module elsewhere, so it fails. */
+const ABSOLUTE_ASSET_URL = /["'`]\/assets\/[\w.-]+\.(?:js|wasm)["'`]/
+
+/** referencedFiles lists the files the script `file` (its text `source`) names, relative to the build output. */
+export function referencedFiles(file: string, source: string): string[] {
+  const found = REFERENCES.flatMap((re) => [...source.matchAll(re)].map((m) => posix.join(posix.dirname(file), m[1])))
+  return [...new Set(found)].sort()
 }
 
-/** shippedFiles lists every file the package ships from the build output `dir`: the fixed files, then the workers. */
+/**
+ * shippedFiles lists every file the package ships from the build output `dir`: the fixed files, then all that the
+ * module reaches, chunk by chunk and worker by worker. A file named and not there is listed too: the packing fails on
+ * it. Without its chunks the module does not load; without a worker its work runs on the page's thread.
+ */
 export function shippedFiles(dir: string): string[] {
-  const module = join(dir, 'scene3d.js')
-  return existsSync(module) ? [...PACKAGE_FILES, ...workerFiles(readFileSync(module, 'utf8'))] : [...PACKAGE_FILES]
+  const shipped = new Set(PACKAGE_FILES)
+  const found = new Set<string>()
+  const queue = ['scene3d.js']
+  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+    const at = join(dir, file)
+    if (!file.endsWith('.js') || !existsSync(at)) continue
+    for (const ref of referencedFiles(file, readFileSync(at, 'utf8'))) {
+      if (shipped.has(ref) || found.has(ref)) continue
+      found.add(ref)
+      queue.push(ref)
+    }
+  }
+  return [...PACKAGE_FILES, ...[...found].sort()]
 }
 
 /** versionOf: the version the archive of a commit carries. */
@@ -78,8 +97,8 @@ export function packageManifest(commit: string) {
       './assets/*': './assets/*',
       './package.json': './package.json',
     },
-    sideEffects: ['./scene3d.js', '*.css'],
-    files: [...PACKAGE_FILES.filter((f) => !f.startsWith('assets/')), 'assets/', 'README.md', 'LICENSE'],
+    sideEffects: ['./*.js', '*.css'],
+    files: [...PACKAGE_FILES.filter((f) => !f.startsWith('assets/')), '*.js', 'assets/', 'README.md', 'LICENSE'],
     license: 'AGPL-3.0-only',
     sourceCommit: commit,
     repository: { type: 'git', url: 'git+https://github.com/JGtm/installation-08.git' },
@@ -104,7 +123,7 @@ Files: \`scene3d.js\` (ES module, its own React inside), \`scene3d.css\` (no glo
 \`scene3d.d.ts\` (the types: ONE file with no import, everything the entry exports and the types
 those reference), \`assets/basis_transcoder.js\`, \`assets/basis_transcoder.wasm\` and the worker scripts
 \`assets/*Worker3d-*.js\` (all loaded at run time from \`assets/\` beside the module; the host must serve them
-from the same folder).
+from the same folder). The other \`*.js\` files at the root are chunks the module imports.
 
 Use: \`import('${PACKAGE_NAME}')\` then \`mountScene(el, host)\`. \`host.document\` is the replay
 document exactly as the server serves it (\`ServedReplayDocument\`): the scene prepares it itself.
@@ -124,9 +143,8 @@ export function checkBuildOutput(dir: string, names: readonly string[]): string[
     if (!existsSync(join(dir, file))) problems.push(`${file} is missing: run \`npm run build:embed\` first`)
   }
   if (problems.length > 0) return problems
-  if (ABSOLUTE_WORKER_URL.test(readFileSync(join(dir, 'scene3d.js'), 'utf8'))) {
-    return ["scene3d.js starts a worker at an absolute address (/assets/...): the build keeps `base: './'`"]
-  }
+  const absolute = shippedFiles(dir).find((f) => f.endsWith('.js') && ABSOLUTE_ASSET_URL.test(readFileSync(join(dir, f), 'utf8')))
+  if (absolute) return [`${absolute} names a file at an absolute address (/assets/...): the build keeps \`base: './'\``]
   return checkDeclaration(readFileSync(join(dir, DECLARATION_FILE), 'utf8'), names)
 }
 

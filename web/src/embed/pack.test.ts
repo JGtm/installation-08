@@ -11,7 +11,7 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { PACKAGE_FILES, checkBuildOutput, packageManifest, shippedFiles, versionOf, workerFiles } from '../../scripts/pack-embed.ts'
+import { PACKAGE_FILES, checkBuildOutput, packageManifest, shippedFiles, versionOf, referencedFiles } from '../../scripts/pack-embed.ts'
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567'
 
@@ -79,7 +79,7 @@ describe('checkBuildOutput', () => {
 
   it('ships every worker the module starts, beside it under assets/', () => {
     const dir = output({ ...WHOLE, 'scene3d.js': WORKER_MODULE, 'assets/ragdollWorker3d-ab12.js': '' })
-    expect(workerFiles(WORKER_MODULE)).toEqual(['assets/ragdollWorker3d-ab12.js'])
+    expect(referencedFiles('scene3d.js', WORKER_MODULE)).toEqual(['assets/ragdollWorker3d-ab12.js'])
     expect(shippedFiles(dir)).toEqual([...PACKAGE_FILES, 'assets/ragdollWorker3d-ab12.js'])
     expect(checkBuildOutput(dir, ['SceneHost', 'mountScene'])).toEqual([])
   })
@@ -87,6 +87,23 @@ describe('checkBuildOutput', () => {
   it('refuses an output whose module starts a worker the output lacks', () => {
     const dir = output({ ...WHOLE, 'scene3d.js': WORKER_MODULE })
     expect(checkBuildOutput(dir, ['mountScene'])).toEqual(['assets/ragdollWorker3d-ab12.js is missing: run `npm run build:embed` first'])
+  })
+
+  it('ships all the module reaches: chunks, their chunks and the workers any of them starts', () => {
+    const files = {
+      ...WHOLE,
+      'scene3d.js': 'import{r}from"./capture-a1.js";new URL("assets/", import.meta.url)',
+      'capture-a1.js': 'export const r=()=>import("./screen-b2.js")',
+      'screen-b2.js': 'import{r}from"./capture-a1.js";new Worker(new URL("assets/cullAnswerWorker3d-c3.js", "" + import.meta.url))',
+      'assets/cullAnswerWorker3d-c3.js': 'new URL(`table-d4.bin`, import.meta.url)',
+      'assets/table-d4.bin': '',
+      'assets/leftOver.js': '',
+    }
+    const dir = output(files)
+    expect(shippedFiles(dir).slice(PACKAGE_FILES.length)).toEqual(['assets/cullAnswerWorker3d-c3.js', 'assets/table-d4.bin', 'capture-a1.js', 'screen-b2.js'])
+    expect(checkBuildOutput(dir, ['SceneHost', 'mountScene'])).toEqual([])
+    fs.rmSync(path.join(dir, 'screen-b2.js'))
+    expect(checkBuildOutput(dir, ['mountScene'])).toEqual(['screen-b2.js is missing: run `npm run build:embed` first'])
   })
 
   it('refuses a module that starts a worker at an absolute address', () => {

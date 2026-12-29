@@ -141,6 +141,11 @@ export function killsShown<K extends { xuid?: string | null; victimXuid?: string
   return filterHides(filter) ? kills.filter((k) => xuidsShown(filter, [k.xuid, k.victimXuid])) : kills
 }
 
+/** pingsShown: the pings whose feed line is drawn: a line names one player, the pinger. */
+export function pingsShown<P extends { xuid: string | null }>(pings: readonly P[], filter: PlayerFilter3d | undefined): readonly P[] {
+  return filterHides(filter) ? pings.filter((p) => xuidShown(filter, p.xuid)) : pings
+}
+
 /** What `slotShown` reads of a layer's context. */
 export interface VisibilityContext {
   readonly doc: Pick<ReplayDocumentReady, 'tracks'>

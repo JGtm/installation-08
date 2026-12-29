@@ -14,15 +14,22 @@ import { prepareCallouts } from '../model/mapCallouts'
 import { testReplayDoc } from '../test/testDoc'
 import { SHIELD_CHASE_INK, shieldQuadUrl } from '../model/shieldHud'
 import { teamEmblemUrl } from '../model/teamEmblem'
+import { playerFilterOf } from '../scene3d/playerVisibility3d'
 import { paintScoreBarScreen } from '../ui/ScoreBar3d'
 import { paintWarpedCpu } from '../ui/hudWarpPaint'
 import { createExportHud, WATCHED_NAME_TOP_SHARE } from './exportHud'
+import { paintMedalFeed } from './exportMedalFeed'
 import { exportShieldScreen } from './exportShieldScreen'
 import { persistPreference } from '../settings/replayPreferences'
 import { resetObserverStateForTests, setObserverTeams } from '../settings/observerColors'
 import { KILL_FEED_KEY, NAMEPLATE_TOP_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
 import { EMPTY_NAMEPLATES, indexNameplates, loadNameplates } from '../model/nameplates'
 
+// The personal feed's own paint is exportMedalFeed's: here only whether it is called.
+vi.mock('./exportMedalFeed', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./exportMedalFeed')>()
+  return { ...actual, paintMedalFeed: vi.fn(actual.paintMedalFeed) }
+})
 // The shield screen's own paint is the live HUD's (exportShieldScreen): here only its call is checked.
 vi.mock('./exportShieldScreen', () => ({ exportShieldScreen: vi.fn(), compositeCoverLight: vi.fn() }))
 // The score bar's own paint is the live HUD's (ScoreBar3d, tested there): here only its call is checked.
@@ -352,6 +359,27 @@ describe('createExportHud', () => {
     expect(texts).toContain('Bravo')
     expect(texts).toContain('Enemy')
     expect(texts).not.toContain('Charlie')
+  })
+
+  it('leaves the ping lines of a player the host does not show out of the feed', async () => {
+    const pinged = { ...doc(), pings: [{ event: true, t: 90, pinger: 1, enemy: true, text: 0xfa73402f }, { event: true, t: 92, pinger: 0, enemy: true, text: 0xfa73402f }] } as unknown as ReturnType<typeof doc>
+    for (const lists of [{ hidden: ['B'] }, { solo: ['A'] }]) {
+      const hud = await createExportHud(pinged, 'A', [], null, null, 'en', { players: playerFilterOf(lists) })
+      const rec = callRecorder()
+      hud(rec.ctx, VIEW, 100)
+      const texts = rec.named('fillText').map((c) => c.args[0])
+      expect(texts).toContain('Alpha')
+      expect(texts).not.toContain('Bravo')
+    }
+  })
+
+  it("draws the followed player's personal feed with their own HUD only", async () => {
+    for (const own of [true, false]) {
+      vi.mocked(paintMedalFeed).mockClear()
+      const hud = await createExportHud(doc(), 'A', [], null, null, 'en', { own })
+      hud(recordingCtx().ctx, VIEW, 100)
+      expect(vi.mocked(paintMedalFeed).mock.calls.length, `own: ${own}`).toBe(own ? 1 : 0)
+    }
   })
 
   it('paints the kill feed with the team colors current at paint time', async () => {
