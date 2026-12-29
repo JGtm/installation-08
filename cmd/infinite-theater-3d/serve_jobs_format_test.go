@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
@@ -61,14 +62,23 @@ func formatGLB(t *testing.T, buildFormat int, basisu bool, extra ...map[string]a
 	return buf
 }
 
+// glbWrites counts the files writeGLBAt wrote.
+var glbWrites int
+
 // writeGLBAt writes a minimal GLB with the given buildFormat (0: absent) and KTX2 marker
-// at path.
+// at path, each with a write time of its own: a GLB's extras are kept by its size and time
+// (texcompress.AssetExtras), and two written in a row can share both.
 func writeGLBAt(t *testing.T, path string, buildFormat int, basisu bool) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, formatGLB(t, buildFormat, basisu), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	glbWrites++
+	at := time.Now().Add(time.Duration(glbWrites) * time.Microsecond)
+	if err := os.Chtimes(path, at, at); err != nil {
 		t.Fatal(err)
 	}
 }
