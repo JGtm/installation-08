@@ -16,7 +16,7 @@ vi.mock('./meshFetch', () => ({ fetchMesh }))
 
 // The index and the arm catalog come over the api client; the tests answer them by URL.
 const { getResponse } = vi.hoisted(() => ({ getResponse: vi.fn() }))
-vi.mock('@/lib/api/client', () => ({ api: { getResponse }, API_BASE_URL: '' }))
+vi.mock('@/lib/api/client', () => ({ api: { getResponse }, serverUrl: (path: string) => path, getServerBase: () => '' }))
 
 it('warms the first-person charm copy on the level probe without changing its source or an attached gadget', () => {
   const level = new THREE.Texture(), atlas = new THREE.Texture()

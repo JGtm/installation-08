@@ -120,19 +120,11 @@ export class FreezeWatch3d {
     this.origin = opts.origin ?? performance.timeOrigin
     this.id = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     if (opts.observe !== false) this.observeAll()
-<<<<<<< HEAD
-    this.post(serverUrl('/api/freezes/watch'), { id: this.id }, false)
-    this.renew = setInterval(() => this.post(serverUrl('/api/freezes/watch'), { id: this.id }, false), RENEW_MS)
-||||||| 0a04345d
-    this.post('/api/freezes/watch', { id: this.id }, false)
-    this.renew = setInterval(() => this.post('/api/freezes/watch', { id: this.id }, false), RENEW_MS)
-=======
     this.sampler = opts.sampler !== undefined ? opts.sampler : opts.observe !== false ? JsSampler.create() : null
     // The watch exists only with diagnostics on (`whileDiagnostics`), so the patches do too.
     this.endClasses = (opts.classes ?? opts.observe !== false) ? installFreezeClasses() : null
-    this.post('/api/freezes/watch', { id: this.id }, false)
-    this.renew = setInterval(() => this.post('/api/freezes/watch', { id: this.id }, false), RENEW_MS)
->>>>>>> 4a2f260e
+    this.post(serverUrl('/api/freezes/watch'), { id: this.id }, false)
+    this.renew = setInterval(() => this.post(serverUrl('/api/freezes/watch'), { id: this.id }, false), RENEW_MS)
   }
 
   private observeAll(): void {

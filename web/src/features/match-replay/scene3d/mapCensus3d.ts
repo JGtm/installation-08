@@ -60,6 +60,7 @@ import * as THREE from 'three'
 
 import { BACK_FACE_NAME, backSourcesOf } from './backFaces3d'
 import { MERGED_MAP_NAME } from './layeredBatch3d'
+import { sharedResource } from './sharedResources3d'
 import { drawersOf, drawnBy } from './surfaceProbe3d'
 
 // ---- pure parts (unit-tested) ----
@@ -916,7 +917,14 @@ function deps(): CensusDeps {
  * `drawOnce`, `backFaces3d`: grouped by that attribute), so a mesh drawing a surface is one that shares
  * it. Set by `scanByAttribute` before each call.
  */
-let attributeScan: { merged: Map<unknown, THREE.Object3D[]>; backs: Map<unknown, THREE.Mesh[]> } | null = null
+const attributeScan = sharedResource(() => ({
+  merged: new Map<unknown, THREE.Object3D[]>(),
+  backs: new Map<unknown, THREE.Mesh[]>(),
+  dispose(): void {
+    this.merged.clear()
+    this.backs.clear()
+  },
+}))
 
 function scanByAttribute(root: THREE.Object3D): void {
   const merged = new Map<unknown, THREE.Object3D[]>()
@@ -935,13 +943,15 @@ function scanByAttribute(root: THREE.Object3D): void {
   for (const s of surfaces) {
     for (const b of backsByAttr.get(s.geometry.getAttribute('position')) ?? []) backs.set(b, [...(backs.get(b) ?? []), s])
   }
-  attributeScan = { merged, backs }
+  const scan = attributeScan()
+  scan.merged = merged
+  scan.backs = backs
 }
 
 const attributeDeps: CensusDeps = {
-  drawersOf: (mesh) => attributeScan?.merged.get((mesh as THREE.Mesh).geometry?.getAttribute('position')) ?? [],
+  drawersOf: (mesh) => attributeScan().merged.get((mesh as THREE.Mesh).geometry?.getAttribute('position')) ?? [],
   drawnBy: () => null,
-  backSourcesOf: (mesh) => attributeScan?.backs.get(mesh),
+  backSourcesOf: (mesh) => attributeScan().backs.get(mesh),
 }
 
 /** The hidden surfaces a visible merged-map mesh draws (one traversal per call), and how the filter went. */

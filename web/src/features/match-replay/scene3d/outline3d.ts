@@ -184,7 +184,7 @@ interface Subject {
   root: THREE.Object3D
   skeleton: THREE.Skeleton | null
   ally: boolean
-  /** The host highlights this player: a thicker, brighter line (the mask's blue channel). */
+  /** The host highlights this player: a thicker, brighter line (the mask's side channel holds 2 instead of 1). */
   highlighted: boolean
 }
 
@@ -266,22 +266,12 @@ export class Outline3d {
           tMask: { value: this.mask.texture },
           tTiles: { value: this.tiles.texture },
           uWeight: { value: new THREE.Vector2(1, 0.1) },
-<<<<<<< HEAD
           uHighlight: { value: new THREE.Vector2(1, HIGHLIGHT_BRIGHTEN) },
-          uThin: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceThinStart, SPECTATOR_OUTLINE.distanceThinEnd, SPECTATOR_OUTLINE.distanceThinEndValue) },
-          uFade: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceFadeStart, SPECTATOR_OUTLINE.distanceFadeEnd, SPECTATOR_OUTLINE.distanceFadeEndValue) },
-          uBlend: { value: new THREE.Vector2(SPECTATOR_OUTLINE.opacity, SPECTATOR_OUTLINE.additiveness) },
-||||||| 0a04345d
-          uThin: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceThinStart, SPECTATOR_OUTLINE.distanceThinEnd, SPECTATOR_OUTLINE.distanceThinEndValue) },
-          uFade: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceFadeStart, SPECTATOR_OUTLINE.distanceFadeEnd, SPECTATOR_OUTLINE.distanceFadeEndValue) },
-          uBlend: { value: new THREE.Vector2(SPECTATOR_OUTLINE.opacity, SPECTATOR_OUTLINE.additiveness) },
-=======
           uThin: { value: new THREE.Vector3(OBSERVER_OUTLINE.distanceThinStart, OBSERVER_OUTLINE.distanceThinEnd, OBSERVER_OUTLINE.distanceThinEndValue) },
           uFade: { value: new THREE.Vector3(OBSERVER_OUTLINE.distanceFadeStart, OBSERVER_OUTLINE.distanceFadeEnd, OBSERVER_OUTLINE.distanceFadeEndValue) },
           uFillFade: { value: new THREE.Vector3(PLAYER_FILL.distanceFadeStart, PLAYER_FILL.distanceFadeEnd, PLAYER_FILL.distanceFadeEndValue) },
           uBlend: { value: new THREE.Vector2(OBSERVER_OUTLINE.opacity, OBSERVER_OUTLINE.additiveness) },
           uIntensity: { value: new THREE.Vector3(LINE_INTENSITY.ally, LINE_INTENSITY.enemy, PLAYER_FILL.intensity) },
->>>>>>> 4a2f260e
           uAlly: { value: this.ally },
           uEnemy: { value: this.enemy },
         },
@@ -316,16 +306,6 @@ export class Outline3d {
   }
 
   /**
-<<<<<<< HEAD
-   * add draws the player with root `root` at state `fx`; with no team or under camo, nothing
-   * (the game doesn't draw an invisible player). The player must be visible: a hidden group
-   * draws nothing. `highlighted` (the host's list): a thicker, brighter line, drawn under camo too:
-   * the host asked to see this player.
-||||||| 0a04345d
-   * add draws the player with root `root` at state `fx`; with no team or under camo, nothing
-   * (the game doesn't draw an invisible player). The player must be visible: a hidden group
-   * draws nothing.
-=======
    * setOpacity sets the outline request's opacity, which replaces both the line's and the fill's
    * (exe 0x1404a48c8: request +0x20 into rec 0x14 and rec 0x5c).
    */
@@ -335,30 +315,15 @@ export class Outline3d {
 
   /**
    * add draws the player with root `root` at state `fx`; with no team, nothing. Under camo the
-   * line stays: the game keeps a cloaked player's spectator outline on for the whole camo (Jordan's
-   * Theater clip of match b89a996c, 2026-12-16). The player must be visible: a hidden group draws
-   * nothing.
->>>>>>> 4a2f260e
+   * line stays: the game keeps a cloaked player's spectator outline on for the whole camo (a Theater
+   * clip of match b89a996c, 2026-12-16). The player must be visible: a hidden group draws nothing.
+   * `highlighted` (the host's list): a thicker, brighter line.
    */
-<<<<<<< HEAD
   add(root: THREE.Object3D, fx: BodyFxState, highlighted = false): void {
-    if (fx.ally === null || (fx.equip.camo > 0 && !highlighted)) return
-    // The team's screen color: the chosen disposition entry's outline color (linear, to sRGB).
-    ;(fx.ally ? this.ally : this.enemy).copy(fx.outlineColor).convertLinearToSRGB()
-    const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false, highlighted: false })
-||||||| 0a04345d
-  add(root: THREE.Object3D, fx: BodyFxState): void {
-    if (fx.ally === null || fx.equip.camo > 0) return
-    // The team's screen color: the chosen disposition entry's outline color (linear, to sRGB).
-    ;(fx.ally ? this.ally : this.enemy).copy(fx.outlineColor).convertLinearToSRGB()
-    const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false })
-=======
-  add(root: THREE.Object3D, fx: BodyFxState): void {
     if (fx.ally === null) return
     // The team's color: the chosen disposition entry's outline color, linear.
     ;(fx.ally ? this.ally : this.enemy).copy(fx.outlineColor)
-    const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false })
->>>>>>> 4a2f260e
+    const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false, highlighted: false })
     s.root = root
     s.skeleton = null
     s.ally = fx.ally
@@ -557,18 +522,12 @@ export class Outline3d {
     const u = (this.lineQuad.material as THREE.ShaderMaterial).uniforms
     u.tDiffuse.value = read.texture
     // The style's weights in pixels of this target (device pixels: its height / 1080, as the game).
-<<<<<<< HEAD
-    ;(u.uWeight.value as THREE.Vector2).set(weightPx(SPECTATOR_OUTLINE.outlineWeight, read.height), weightPx(SPECTATOR_OUTLINE.inlineWeight, read.height))
-    u.uHighlight.value.set(this.anyHighlighted ? HIGHLIGHT_WEIGHT_SCALE : 1, HIGHLIGHT_BRIGHTEN)
-||||||| 0a04345d
-    ;(u.uWeight.value as THREE.Vector2).set(weightPx(SPECTATOR_OUTLINE.outlineWeight, read.height), weightPx(SPECTATOR_OUTLINE.inlineWeight, read.height))
-=======
     ;(u.uWeight.value as THREE.Vector2).set(weightPx(OBSERVER_OUTLINE.outlineWeight, read.height), weightPx(OBSERVER_OUTLINE.inlineWeight, read.height))
+    u.uHighlight.value.set(this.anyHighlighted ? HIGHLIGHT_WEIGHT_SCALE : 1, HIGHLIGHT_BRIGHTEN)
     const across = Math.ceil(this.mask.width / MASK_TILE), down = Math.ceil(this.mask.height / MASK_TILE)
     if (this.tiles.width !== across || this.tiles.height !== down) this.tiles.setSize(across, down)
     renderer.setRenderTarget(this.tiles)
     this.tileQuad.render(renderer)
->>>>>>> 4a2f260e
     renderer.setRenderTarget(screen ? null : write)
     this.lineQuad.render(renderer)
   }

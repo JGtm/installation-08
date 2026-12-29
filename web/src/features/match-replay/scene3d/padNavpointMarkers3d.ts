@@ -865,98 +865,8 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     if (!style) return
     for (const m of this.markers) {
       if (!m.obj.visible || m.fade <= 0) continue
-<<<<<<< HEAD
-      const state: NavpointScreenState = m.screenState ?? 'onscreen'
-      const alpha = navpointGroupAlpha(state)
-      const parts: NavMarkPart[] = []
-      let scale = 1
-      if (m.badge && m.tier) {
-        scale = m.scale * NAV_WIDGET_K
-        const tints = NAV_TIER_TINTS[m.tier]
-        const inks = NAV_TIER_INKS[m.tier]
-        const badge = style.badge
-        if (badge) {
-          const sprite = (s: BadgeSprite, tint: LinearRgba | null) => {
-            if (tint) parts.push({ kind: 'image', url: `${hudSet()}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
-          }
-          sprite(badge.fill, tints.fill)
-          sprite(badge.outline, tints.rechargeOutline)
-          sprite(badge.outline, tints.outline)
-          const item = m.glyphIcon
-          if (item) parts.push({ kind: 'image', url: item.url, width: ITEM_GLYPH_UI, height: ITEM_GLYPH_UI, dx: 0, dy: 0, mirrored: item.mirrored, ink: '#fff', alpha: alpha.icon })
-          else sprite(m.glyphSprite ?? badge.glyphs.weapon, tints.glyph)
-        }
-        const top = -style.iconHeight / 2
-        const nameEm = (style.nameTextSize ?? style.timerSize) * NAV_TEXT_EM_PER_SIZE
-        if (navpointDrawn('text', state)) {
-          const name = m.name?.textContent ?? ''
-          if (name) parts.push({ kind: 'text', text: name.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: nameEm, color: '#fff', dx: 0, dy: top + style.timerOffsetY, alpha: alpha.text })
-          if (m.distanceText) parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.timerSize * NAV_TEXT_EM_PER_SIZE, color: inks.distance, dx: 0, dy: top + style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm, alpha: alpha.text })
-        }
-        if (m.countdownText && navpointDrawn('timer', state)) {
-          const countEm = style.numericTimerSize * NAV_TEXT_EM_PER_SIZE
-          parts.push({ kind: 'text', text: m.countdownText.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: countEm, color: inks.timer ?? NAV_TIER_INKS.recharging.timer ?? '#fff', dx: 0, dy: style.iconHeight / 2 + style.numericTimerOffsetY + 0.35 * countEm, alpha: alpha.timer })
-        }
-      } else if (m.icon) {
-        // The item icon: a mask in the HUD's weapon ink, its box sized by the marker's scale.
-        parts.push({ kind: 'image', url: m.icon.url, width: style.iconWidth * m.scale, height: style.iconHeight * m.scale, dx: 0, dy: 0, mirrored: m.icon.mirrored, ink: 'var(--replay-hud-weapon,#c7ebfa)', alpha: style.iconAlpha })
-      }
-      // The arrow is the point's own child, outside the scaled box: its parts are listed unscaled
-      // by dividing its size by the box's scale.
-      if (m.arrow && style.badge && navpointDrawn('arrow', state) && m.docked) {
-        const a = style.badge.arrow
-        const ink = NAV_TIER_INKS[m.tier ?? 'power'].arrow
-        parts.push({ kind: 'image', url: `${hudSet()}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
-      }
-      if (parts.length > 0) out.push({ obj: m.obj, scale, opacity: Math.min(1, m.fade) * navpointOpacityFactor(), parts })
-||||||| 0a04345d
-      const state: NavpointScreenState = m.screenState ?? 'onscreen'
-      const alpha = navpointGroupAlpha(state)
-      const parts: NavMarkPart[] = []
-      let scale = 1
-      if (m.badge && m.tier) {
-        scale = m.scale * NAV_WIDGET_K
-        const tints = NAV_TIER_TINTS[m.tier]
-        const inks = NAV_TIER_INKS[m.tier]
-        const badge = style.badge
-        if (badge) {
-          const sprite = (s: BadgeSprite, tint: LinearRgba | null) => {
-            if (tint) parts.push({ kind: 'image', url: `${HUD_SET}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
-          }
-          sprite(badge.fill, tints.fill)
-          sprite(badge.outline, tints.rechargeOutline)
-          sprite(badge.outline, tints.outline)
-          const item = m.glyphIcon
-          if (item) parts.push({ kind: 'image', url: item.url, width: ITEM_GLYPH_UI, height: ITEM_GLYPH_UI, dx: 0, dy: 0, mirrored: item.mirrored, ink: '#fff', alpha: alpha.icon })
-          else sprite(m.glyphSprite ?? badge.glyphs.weapon, tints.glyph)
-        }
-        const top = -style.iconHeight / 2
-        const nameEm = (style.nameTextSize ?? style.timerSize) * NAV_TEXT_EM_PER_SIZE
-        if (navpointDrawn('text', state)) {
-          const name = m.name?.textContent ?? ''
-          if (name) parts.push({ kind: 'text', text: name.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: nameEm, color: '#fff', dx: 0, dy: top + style.timerOffsetY, alpha: alpha.text })
-          if (m.distanceText) parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.timerSize * NAV_TEXT_EM_PER_SIZE, color: inks.distance, dx: 0, dy: top + style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm, alpha: alpha.text })
-        }
-        if (m.countdownText && navpointDrawn('timer', state)) {
-          const countEm = style.numericTimerSize * NAV_TEXT_EM_PER_SIZE
-          parts.push({ kind: 'text', text: m.countdownText.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: countEm, color: inks.timer ?? NAV_TIER_INKS.recharging.timer ?? '#fff', dx: 0, dy: style.iconHeight / 2 + style.numericTimerOffsetY + 0.35 * countEm, alpha: alpha.timer })
-        }
-      } else if (m.icon) {
-        // The item icon: a mask in the HUD's weapon ink, its box sized by the marker's scale.
-        parts.push({ kind: 'image', url: m.icon.url, width: style.iconWidth * m.scale, height: style.iconHeight * m.scale, dx: 0, dy: 0, mirrored: m.icon.mirrored, ink: 'var(--replay-hud-weapon,#c7ebfa)', alpha: style.iconAlpha })
-      }
-      // The arrow is the point's own child, outside the scaled box: its parts are listed unscaled
-      // by dividing its size by the box's scale.
-      if (m.arrow && style.badge && navpointDrawn('arrow', state) && m.docked) {
-        const a = style.badge.arrow
-        const ink = NAV_TIER_INKS[m.tier ?? 'power'].arrow
-        parts.push({ kind: 'image', url: `${HUD_SET}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
-      }
-      if (parts.length > 0) out.push({ obj: m.obj, scale, opacity: Math.min(1, m.fade) * navpointOpacityFactor(), parts })
-=======
       const mark = this.markOf(m, style, live)
       if (live || mark.parts.length > 0) out.push(mark)
->>>>>>> 4a2f260e
     }
   }
 
@@ -986,7 +896,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       const badge = style.badge
       if (badge) {
         const sprite = (s: BadgeSprite, tint: LinearRgba | null) => {
-          if (tint) parts.push({ kind: 'image', url: `${HUD_SET}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
+          if (tint) parts.push({ kind: 'image', url: `${hudSet()}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
         }
         sprite(badge.fill, tints.fill)
         sprite(badge.outline, tints.rechargeOutline)
@@ -1015,7 +925,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     if (m.arrow && style.badge && navpointDrawn('arrow', state)) {
       const a = style.badge.arrow
       const ink = NAV_TIER_INKS[m.tier ?? 'power'].arrow
-      parts.push({ kind: 'image', url: `${HUD_SET}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+      parts.push({ kind: 'image', url: `${hudSet()}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
     }
     return { obj: m.obj, scale, opacity: Math.min(1, m.fade) * navpointOpacityFactor(), parts }
   }

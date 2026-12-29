@@ -17,7 +17,7 @@ import * as THREE from 'three'
 import type { GLTFLoader, GLTFLoaderPlugin, GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
-import { API_BASE_URL } from '@/lib/api/client'
+import { getServerBase } from '@/lib/api/client'
 
 import { fetchMesh } from './meshFetch'
 import { withMeshopt } from './meshoptGeometry3d'
@@ -177,7 +177,8 @@ const NEVER_ABORTED = new AbortController().signal
 
 /** apiPath: `url` (what GLTFLoader resolved an image's URI to) as the API client takes it. */
 function apiPath(url: string): string {
-  return API_BASE_URL !== '' && url.startsWith(API_BASE_URL) ? url.slice(API_BASE_URL.length) : url
+  const base = getServerBase()
+  return base !== '' && url.startsWith(base) ? url.slice(base.length) : url
 }
 
 /**

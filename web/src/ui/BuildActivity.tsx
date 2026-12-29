@@ -7,7 +7,6 @@
  * "Building…" (broadcast.css). A click opens the list, where a build with a stored match behind it
  * (the server names it) can be cancelled.
  */
-import { serverUrl } from '@/lib/api/client'
 import { useEffect, useState } from 'react'
 import type { MeshQuality } from '../lib/api/standalone'
 import { cancelMap } from '../screens/mapBuilds'
@@ -20,52 +19,10 @@ export function BuildActivity({ pollMs }: { pollMs?: { active: number; idle: num
   // The list closes with the last build: the next one must not open it over the page by itself.
   const idle = view === null
   useEffect(() => {
-<<<<<<< HEAD
-    if (!open || !view) return
-    let live = true
-    void (async () => {
-      try {
-        const rows = await fetchMatches()
-        const entries = await Promise.all(rows.flatMap(row => (['standard', 'high'] as const).map(async quality => {
-          const response = await fetch(serverUrl(`/api/matches/${encodeURIComponent(row.matchId)}/mesh/state?quality=${quality}`))
-          const body = response.ok ? await response.json() as { moduleKey?: string } : {}
-          return [body.moduleKey, row.matchId] as const
-        })))
-        if (!live) return
-        const lookup: Record<string, string> = {}
-        for (const [key, id] of entries) if (key) lookup[key] = id
-        for (const row of rows) { lookup[`variant:${row.matchId}`] = row.matchId; lookup[`variant:${row.matchId}.high`] = row.matchId }
-        setMatches(lookup)
-      } catch { if (live) setError('Could not load map jobs') }
-    })()
-    return () => { live = false }
-  }, [open, view?.title])
-||||||| 0a04345d
-    if (!open || !view) return
-    let live = true
-    void (async () => {
-      try {
-        const rows = await fetchMatches()
-        const entries = await Promise.all(rows.flatMap(row => (['standard', 'high'] as const).map(async quality => {
-          const response = await fetch(`/api/matches/${encodeURIComponent(row.matchId)}/mesh/state?quality=${quality}`)
-          const body = response.ok ? await response.json() as { moduleKey?: string } : {}
-          return [body.moduleKey, row.matchId] as const
-        })))
-        if (!live) return
-        const lookup: Record<string, string> = {}
-        for (const [key, id] of entries) if (key) lookup[key] = id
-        for (const row of rows) { lookup[`variant:${row.matchId}`] = row.matchId; lookup[`variant:${row.matchId}.high`] = row.matchId }
-        setMatches(lookup)
-      } catch { if (live) setError('Could not load map jobs') }
-    })()
-    return () => { live = false }
-  }, [open, view?.title])
-=======
     if (!idle) return
     setOpen(false)
     setError('')
   }, [idle])
->>>>>>> 4a2f260e
   if (!view) return null
   return (
     <div className="bc-builds" title={view.title} data-testid="build-activity">

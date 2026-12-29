@@ -114,28 +114,14 @@ const camoDistortion = sharedResource(() => ({
  * texture's load is counted with the index reads (`libraryTexture`).
  */
 export function loadCamoDistortion(base: string, fetchJson?: FetchJson): void {
-<<<<<<< HEAD
   const held = camoDistortion()
   if (held.base === base) return
   held.base = base
-||||||| 0a04345d
-  if (distortBase === base) return
-  distortBase = base
-=======
-  if (distortBase === base) return
-  distortBase = base
   camo = null
->>>>>>> 4a2f260e
   void new IndexField(base, parseActiveCamo, fetchJson).read().then((t) => {
-<<<<<<< HEAD
     if (!t || held.base !== base) return
-||||||| 0a04345d
-    if (!t || distortBase !== base) return
-=======
-    if (!t || distortBase !== base) return
     camo = t
     if (!t.file) return
->>>>>>> 4a2f260e
     const tex = libraryTexture(`${base}/${t.file}`, (err) => console.warn('replay 3D: active camo distortion unavailable', t.file, err))
     // D3D's convention, as the other effect textures: v = 0 is the first row.
     tex.flipY = false

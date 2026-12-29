@@ -26,7 +26,7 @@ import { gameReticleAt, gameReticleScale, inkArgb } from '../model/aimHud'
 import type { DamageArc } from '../model/damageArcs'
 import { paintReticleScreen } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage } from './reticleImages'
-import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
+import { damageArcUrl, paintDamageArcs } from './damageArcPaint'
 import { warmSightScreens } from './hudWarm'
 import { weaponCornerV2On } from './WeaponCorner3d'
 import { warmWeaponCorner } from './weaponCornerWarm'
@@ -201,7 +201,7 @@ export async function warmHudFor(doc: Pick<ReplayDocumentReady, 'weaponLabels'> 
   const dpr = window.devicePixelRatio || 1
   const enemyHex = resolveToken('team-enemy')
   const arcImage = new Image()
-  arcImage.src = DAMAGE_ARC_URL
+  arcImage.src = damageArcUrl()
   await arcImage.decode().catch(() => undefined)
   // The ping lines' glyph (`model/pingFeedLine`): its URL read and its bitmap decoded before ready,
   // on this page path too (the draw thread's page runs no `hudPaintSamples`).

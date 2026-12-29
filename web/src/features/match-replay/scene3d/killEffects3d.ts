@@ -30,6 +30,7 @@ import type { ReplayKill } from '../model/killFeedLogic'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { BODY_CENTER } from './body3d'
 import { GameShotEffects } from './gameShotEffects3d'
+import { xuidShownIn, xuidsShownIn } from './playerVisibility3d'
 import { toThree } from './tracks3d'
 
 /** How far before the feed's kill instant a victim's life end still counts as the kill (s), as the deaths layer's lag. */
@@ -138,6 +139,8 @@ export class KillEffects3dLayer implements ActionLayer3d {
       if (p.frame - KILL_LAG_SECONDS * fps > frame) break
       const span = this.fx.killEffectSeconds(p.effect) * fps
       if (span <= 0) continue
+      // It names two players (as the death's cross does): out only when the host hides both.
+      if (!xuidsShownIn(ctx, [p.killer, p.victim])) continue
       const start = this.startFrame(p, fps)
       if (frame < start || frame > start + span) continue
       const place = ctx.tracks.sample(p.victim, start) ?? ctx.tracks.lastLifeBefore(p.victim, start)
@@ -152,7 +155,8 @@ export class KillEffects3dLayer implements ActionLayer3d {
 
   /** markerOn: body marker `name`'s frame (world) on victim `xuid`'s drawn body at `frame`, null without one. */
   private markerOn(xuid: string, frame: number, name: string | undefined): readonly THREE.Matrix4[] | null {
-    if (!name || !this.deaths) return null
+    // A hidden victim has no drawn body to read a bone from.
+    if (!name || !this.deaths || !xuidShownIn(this.ctx, xuid)) return null
     const m = this.fx.bodyMarkers(name)[0]
     if (!m || !this.deaths.corpseBone(xuid, frame, m.bone, BONE)) return null
     let list = this.marks.get(name)
