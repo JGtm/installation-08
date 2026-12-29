@@ -17,10 +17,14 @@ import (
 // <job>.pprof for each build job the server runs.
 const cpuProfileEnv = "IT3D_CPUPROFILE"
 
+// cpuProfileGetenv reads the switch. A variable so that a host process, which reads none, can
+// silence it (internal/hostserver/shims.go).
+var cpuProfileGetenv = os.Getenv
+
 // startCPUProfile starts the CPU profile cpuProfileEnv names, if any, and returns the function
 // that stops it and closes its file (a no-op without the variable).
 func startCPUProfile() (func(), error) {
-	path := os.Getenv(cpuProfileEnv)
+	path := cpuProfileGetenv(cpuProfileEnv)
 	if path == "" {
 		return func() {}, nil
 	}
@@ -34,7 +38,7 @@ func startCPUProfile() (func(), error) {
 // profileJob profiles one build job of the server into the folder cpuProfileEnv names; a no-op
 // when it names none. The profile covers the whole process, so work beside the job is in it too.
 func profileJob(key string) func() {
-	dir := os.Getenv(cpuProfileEnv)
+	dir := cpuProfileGetenv(cpuProfileEnv)
 	if dir == "" {
 		return func() {}
 	}
