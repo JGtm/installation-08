@@ -174,7 +174,7 @@ export const DrawThread3DView = memo(function DrawThread3DView({
     const wake = () => client.wake()
     window.__it3dWake = wake
     client.open({
-      match: { meshPath, variantPath, weaponsPath, piecesPath: armor?.piecesPath ?? null, spartans: spartans.data ?? null, doc: now.doc, mapEffects: now.shown.look.levelEffects ?? false, killEffects: now.shown.look.killEffects ?? true },
+      match: { meshPath, variantPath, weaponsPath, piecesPath: armor?.piecesPath ?? null, spartans: spartans.data ?? null, doc: now.doc, mapEffects: now.shown.look.levelEffects ?? false, killEffects: now.shown.look.killEffects ?? false },
       view: now.shown,
       inputs: packActionInputs(now.inputs, now.doc),
       film: frameRef.current ?? 0,

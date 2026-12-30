@@ -827,7 +827,7 @@ export const Replay3DView = memo(function Replay3DView({
   useReplay3dNavpointOpacity()
   reflectionsRef.current = look.reflections
   mapEffectsRef.current = look.levelEffects ?? false
-  killEffectsRef.current = look.killEffects ?? true
+  killEffectsRef.current = look.killEffects ?? false
   useEffect(() => {
     mapScene?.setLook(look)
   }, [mapScene, look])

@@ -781,7 +781,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The level effects' look flags (`setLook`), kept for a match whose layers are built later (`applyLevelEffects`). */
   private lookLevelEffects = LOOK3D_DEFAULT.levelEffects ?? false
   /** The "Kill effects" switch (`Look3d.killEffects`), read by the kill effects layer at its load and each frame. */
-  private lookKillEffects = LOOK3D_DEFAULT.killEffects ?? true
+  private lookKillEffects = LOOK3D_DEFAULT.killEffects ?? false
   /** The drawer's Level sky light setting (`Look3d.levelSkyLight`). */
   private lookLevelSkyLight = false
   /** The drawer's Resolution setting: caps the drawing buffer's height (device px); null (Native) leaves it to the screen. */
@@ -2223,7 +2223,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lookVolumetricLight = look.volumetricLight ?? false
     this.lookLevelEffects = look.levelEffects ?? LOOK3D_DEFAULT.levelEffects ?? false
     this.applyLevelEffects()
-    this.lookKillEffects = look.killEffects ?? LOOK3D_DEFAULT.killEffects ?? true
+    this.lookKillEffects = look.killEffects ?? LOOK3D_DEFAULT.killEffects ?? false
     this.lighting.setLevelHaze(this.lookLevelHaze)
     this.applyVolumetric()
     this.applyLevelGrade()

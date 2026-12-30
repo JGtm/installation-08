@@ -115,7 +115,7 @@ export function Look3dSection({ locale }: { locale: ReplayLocale }) {
         />
         <SettingsToggle
           label={t.lookKillEffects}
-          pressed={look.killEffects ?? LOOK3D_DEFAULT.killEffects ?? true}
+          pressed={look.killEffects ?? LOOK3D_DEFAULT.killEffects ?? false}
           onToggle={toggleKillEffects}
           hint={t.lookKillEffectsHint}
         />

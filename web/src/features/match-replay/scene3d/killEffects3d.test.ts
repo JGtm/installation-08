@@ -49,8 +49,8 @@ describe('killEffectPlays', () => {
 })
 
 describe('the Kill effects switch', () => {
-  it('is on by default', () => {
-    expect(LOOK3D_DEFAULT.killEffects).toBe(true)
+  it('is off by default', () => {
+    expect(LOOK3D_DEFAULT.killEffects).toBe(false)
   })
 
   it('off at the load, the layer reads and makes nothing; off later, it draws nothing', async () => {

@@ -60,8 +60,8 @@ export interface Look3d {
   levelEffects?: boolean
   /**
    * Kill effects: each killer's weapon kill effect (the game menu's "Kill Effect", from his film's
-   * weapon table) played on his victims (`killEffects3d.ts`). On by default (a game layer is never off
-   * by default). Read when a match opens: off, the layer prepares and draws nothing; turned off
+   * weapon table) played on his victims (`killEffects3d.ts`). Off by default: a cosmetic of the killer, asked
+   * for by the viewer. Read when a match opens: off, the layer prepares and draws nothing; turned off
    * mid-match it draws none at once; turned on mid-match it applies at the next open.
    */
   killEffects?: boolean
@@ -82,5 +82,7 @@ export interface Look3d {
  *
  * Map effects (`levelEffects`, the map's placed effects and lens flares) are OFF by default since
  * 2026-12-04, Jordan's frame-rate exception to that rule (see `Look3d.levelEffects`).
+ *
+ * Kill effects (`killEffects`) are off by default too: a cosmetic of the killer, with pools to make at each open.
  */
-export const LOOK3D_DEFAULT: Look3d = { shadows: true, reflections: true, ambientOcclusion: true, gameLight: true, bloom: true, glowAnimation: true, levelExposure: true, levelGrade: true, levelBloom: true, levelHaze: true, volumetricLight: true, levelSkyLight: true, levelEffects: false, killEffects: true }
+export const LOOK3D_DEFAULT: Look3d = { shadows: true, reflections: true, ambientOcclusion: true, gameLight: true, bloom: true, glowAnimation: true, levelExposure: true, levelGrade: true, levelBloom: true, levelHaze: true, volumetricLight: true, levelSkyLight: true, levelEffects: false, killEffects: false }
