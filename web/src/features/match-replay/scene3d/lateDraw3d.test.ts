@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { clearLateCompiler, clearLateDrawer, linkThenShow, setLateCompiler, setLateDrawer } from './compileReady3d'
 import { makeLateDrawer } from './lateDraw3d'
@@ -90,5 +90,58 @@ describe('makeLateDrawer', () => {
     expect(new THREE.Vector3().setFromMatrixPosition(late.matrixWorld).toArray()).toEqual([3, 2, 0])
     expect(new THREE.Vector3().setFromMatrixPosition(map.matrixWorld).toArray()).toEqual([0, 0, 0])
     expect(scene.matrixWorldAutoUpdate).toBe(true)
+  })
+  it('draws the objects whose links settle together once, all before the first shows', async () => {
+    const { renderer, draws } = fakeRenderer()
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const buffer = new THREE.WebGLRenderTarget(4, 4)
+    const copies = Array.from({ length: 100 }, (_, i) => {
+      const copy = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+      copy.name = `copy-${i}`
+      scene.add(copy)
+      return copy
+    })
+    const drawer = makeLateDrawer({ renderer, scene, camera, buffer: () => buffer, meter: () => renderer.render(scene, camera) })
+    setLateDrawer(drawer)
+    const compiler = () => Promise.resolve()
+    setLateCompiler(compiler)
+    const drawsAtShow: number[] = []
+    try {
+      for (const copy of copies) copy.visible = linkThenShow(copy, () => { drawsAtShow.push(draws.length); copy.visible = true })
+      await new Promise((r) => setTimeout(r, 0))
+    } finally {
+      clearLateDrawer(drawer)
+      clearLateCompiler(compiler)
+    }
+    expect(draws.map((d) => d.drawn.length)).toEqual([100, 100])
+    expect(drawsAtShow).toEqual(copies.map(() => 2))
+    expect(copies.every((c) => c.visible)).toBe(true)
+  })
+  it('keeps the others when one object of a batch fails to draw or to show', async () => {
+    const drawn: number[] = []
+    const bad = new THREE.Mesh()
+    const good = new THREE.Mesh()
+    const drawer = (objects: readonly THREE.Object3D[]) => {
+      if (objects.includes(bad)) throw new Error('lost')
+      drawn.push(objects.length)
+    }
+    setLateDrawer(drawer)
+    const compiler = () => Promise.resolve()
+    setLateCompiler(compiler)
+    const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let shown = 0
+    try {
+      linkThenShow(bad, () => { throw new Error('closed') })
+      linkThenShow(good, () => { shown++ })
+      await new Promise((r) => setTimeout(r, 0))
+      expect(reported).toHaveBeenCalledTimes(1)
+    } finally {
+      reported.mockRestore()
+      clearLateDrawer(drawer)
+      clearLateCompiler(compiler)
+    }
+    expect(drawn).toEqual([1])
+    expect(shown).toBe(1)
   })
 })

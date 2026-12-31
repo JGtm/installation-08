@@ -241,14 +241,31 @@ export function linkThenShow(object: THREE.Object3D, show: () => void, alone = f
   return false
 }
 
+/** The late objects linked in this task, waiting for the one draw they share (`drawThenShow`). */
+let linkedNow: { object: THREE.Object3D; show: () => void }[] = []
+
 /**
  * drawThenShow: a linked late object is drawn once while still hidden (`drawLate`: the scene pass's
  * buffer and the exposure meter's target), then shown, in the same task its link settles in. Linked,
  * its program still built a D3D executable at its first draw into each target format.
+ *
+ * The objects whose links settle together share that draw: one call is two walks and two renders of
+ * the whole scene whatever it draws, and a load settles one link per weapon on the ground at once
+ * (their programs are all in three's cache).
  */
 function drawThenShow(object: THREE.Object3D, show: () => void): void {
-  drawLate([object])
-  show()
+  linkedNow.push({ object, show })
+  if (linkedNow.length === 1) queueMicrotask(drawLinkedNow)
+}
+
+/** drawLinkedNow draws the batch once and shows each; one that fails takes none of the others with it. */
+function drawLinkedNow(): void {
+  const batch = linkedNow
+  linkedNow = []
+  if (lateDrawer && !drawLate(batch.map((b) => b.object)) && batch.length > 1) for (const { object } of batch) drawLate([object])
+  for (const { show } of batch) {
+    try { show() } catch (error) { console.error('3D replay: a late object could not be shown', error) }
+  }
 }
 /**
  * The scene's draw-once for objects made after the warm-up: draws the live scene a single time with

@@ -1032,8 +1032,7 @@ describe('ParticlePools: a pool made after the warm-up', () => {
       frame()
       expect([pool.mesh.count, pool.mesh.visible]).toEqual([1, false])
       finish()
-      await Promise.resolve()
-      await Promise.resolve()
+      await new Promise((r) => setTimeout(r, 0)) // shown in the task its link settles in (`drawThenShow`)
       frame()
       expect(pool.mesh.visible).toBe(true)
     } finally {
