@@ -3,11 +3,20 @@ import * as THREE from 'three'
 
 import { exactBounds } from './exactBounds3d'
 
-/** The grip is raised until the model, lying on its side, touches the ground. */
+/** Each model's lift lying on its side, which its heading does not change. */
+const lyingLifts = new WeakMap<THREE.Object3D, number>()
+
+/**
+ * The grip is raised until the model, lying on its side, touches the ground. The height is measured
+ * once per model (every vertex is read): a match lays hundreds of the same few on the ground (920 in
+ * one Big Team Battle, 1.5 s of its load when each was measured).
+ */
 export function groundWeaponPose(model: THREE.Object3D, yaw: number): { rotation: THREE.Quaternion; lift: number } {
   const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
     .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2))
-  return { rotation, lift: liftToFloor(model, rotation) }
+  let lift = lyingLifts.get(model)
+  if (lift === undefined) lyingLifts.set(model, (lift = liftToFloor(model, rotation)))
+  return { rotation, lift }
 }
 
 /**

@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { AFTER_AO_LAYER, afterAoList, afterAoSkipped, moveAfterAoObjects, seenAfterAo, withLightsDark } from './afterAoLayer3d'
+import { AFTER_AO_LAYER, afterAoList, afterAoSkipped, forgetFlatList, moveAfterAoObjects, seenAfterAo, withLightsDark } from './afterAoLayer3d'
 
 describe('withLightsDark', () => {
   it('darkens the scene\'s after-occlusion lights for the draw only, and leaves another scene\'s alone', () => {
@@ -184,6 +184,18 @@ describe('afterAoList (the flat list the after-occlusion pass renders)', () => {
     expect(list1?.length).toBe(2)
     expect(list1?.[0]).toBe(sun)
     expect(list1?.[1]).toBe(a)
+  })
+
+  it('lets go of its objects when the scene closes, and renders no stale list after', () => {
+    const scene = new THREE.Scene()
+    scene.add(mesh(particle()))
+    moveAfterAoObjects(scene)
+    const kept = afterAoList()
+    expect(kept?.length).toBe(1)
+    moveAfterAoObjects(scene)
+    forgetFlatList()
+    expect(kept?.length).toBe(0)
+    expect(afterAoList()).toBeNull()
   })
 
   it('gives a hidden branch nothing, and does not collect the children of a collected object', () => {

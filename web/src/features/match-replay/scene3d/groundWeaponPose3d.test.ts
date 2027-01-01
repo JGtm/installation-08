@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { centerOffset, groundWeaponPose, standingWeaponPose } from './groundWeaponPose3d'
 
@@ -36,6 +36,23 @@ describe('groundWeaponPose', () => {
     expect(new THREE.Box3().setFromObject(copy).min.y).toBeCloseTo(7)
     expect(new THREE.Vector3(1, 0, 0).applyQuaternion(pose.rotation).y).toBeCloseTo(0)
     expect(groundWeaponPose(model, 1.2).rotation.equals(pose.rotation)).toBe(true)
+  })
+
+  it('measures a model once, for a height right at any heading', () => {
+    const model = new THREE.Group()
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 0.4, 0.2))
+    mesh.position.set(0.3, 0.5, 0.25)
+    model.add(mesh)
+    const clone = vi.spyOn(model, 'clone')
+    for (const yaw of [0, 1.2, -2.5]) {
+      const pose = groundWeaponPose(model, yaw)
+      const copy = new THREE.Group().copy(model)
+      copy.quaternion.copy(pose.rotation)
+      copy.position.set(0, pose.lift, 0)
+      copy.updateMatrixWorld(true)
+      expect(new THREE.Box3().setFromObject(copy, true).min.y).toBeCloseTo(0)
+    }
+    expect(clone).toHaveBeenCalledTimes(1)
   })
 
   it('does not produce an infinite height for an empty model', () => {

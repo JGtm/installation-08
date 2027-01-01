@@ -52,7 +52,7 @@ import { BODY_CENTER, EYE_HEIGHT } from './body3d'
 import type { SoundListener } from '../sound/soundSpatial'
 import { LabelPainter, type LabelView } from './labelPaint3d'
 import { LabelRenderer, warmLabels } from './labelRenderer3d'
-import { withMatricesOnce } from './matrixWalk3d'
+import { forgetWalk, withMatricesOnce } from './matrixWalk3d'
 import { installBodyCull } from './bodyCull3d'
 import { installParticleFadeDepth } from './nearFadeDepth3d'
 import { SINGLE_PASS_SWEEP_FRAMES, sweepSinglePass } from './singlePass3d'
@@ -111,7 +111,8 @@ import { glowMoves } from './glowAnimation3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
-import { cullPieces, cullSpots, withoutHidden, type CullSpots } from './mapPieces3d'
+import { forgetFlatList } from './afterAoLayer3d'
+import { cullPieces, cullSpots, forgetHiddenDraws, withoutHidden, type CullSpots } from './mapPieces3d'
 import { MapCullPyramid } from './mapCullPyramid3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
@@ -4082,6 +4083,11 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.releaseHudWarm()
     clearTimeout(this.texelTimer)
     this.disposeParts() // before the flag: it calls the setters below with null itself
+    // The last frame's lists are the modules', cleared by the next frame drawn: until then (the whole
+    // load of the next match, or for good on a page that closed the view) they held this one's graph.
+    forgetFlatList()
+    forgetHiddenDraws()
+    forgetWalk()
     this.disposed = true
     // A disposed scene object outlives its match: the view's React hooks (state queues, effect
     // deps, refs) keep pointing at it until they next change, and every earlier match's scene

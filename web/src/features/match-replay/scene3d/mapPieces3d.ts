@@ -183,6 +183,12 @@ const hidden: THREE.Object3D[] = []
 let hiddenAt = -1
 let hiddenFor = -1
 
+/** forgetHiddenDraws empties the list (the next ask makes it again): kept past its scene, it holds the whole closed match. */
+export function forgetHiddenDraws(): void {
+  hidden.length = 0
+  hiddenAt = hiddenFor = -1
+}
+
 /** hiddenDraws: the pieces whose unit is hidden and the batches (with their siblings) whose every unit is. */
 export function hiddenDraws(): readonly THREE.Object3D[] {
   if (hiddenAt === cullUnits.version && hiddenFor === cullRegistrations) return hidden

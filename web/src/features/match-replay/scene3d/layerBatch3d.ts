@@ -163,36 +163,50 @@ function attributeSignature(g: THREE.BufferGeometry, names: readonly string[]): 
 }
 
 /**
+ * compactGeometry's two tables, kept from call to call: each vertex's new number, and the vertices in
+ * their new order. A number holds only if the order gives the vertex back: what an earlier call left is
+ * never read as this one's, and nothing has to be cleared.
+ */
+let renumbered = new Uint32Array(0)
+let order = new Uint32Array(0)
+
+/**
  * compactGeometry: a geometry holding only the vertices `g`'s index references, with the attributes
  * `names` (same item size, type and normalization), its index renumbered. `indices`: the triangles
  * to read, when the geometry's own index array has left the CPU (`readableIndices`).
+ *
+ * A map's plants call it hundreds of times in one task: made anew at each call, its tables (a `Map`
+ * entry per vertex) set off a full collection every few calls, 2 to 5 s of a map opened again.
  */
 export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[], indices: ArrayLike<number> = (g.index as THREE.BufferAttribute).array): THREE.BufferGeometry {
-  const remap = new Map<number, number>()
-  const order: number[] = []
-  const out = new Uint32Array(indices.length)
+  let last = -1
+  for (let i = 0; i < indices.length; i++) if (indices[i] > last) last = indices[i]
+  if (renumbered.length <= last) renumbered = new Uint32Array(Math.max(last + 1, renumbered.length * 2))
+  if (order.length <= last) order = new Uint32Array(renumbered.length)
+  let count = 0
   for (let i = 0; i < indices.length; i++) {
     const v = indices[i]
-    let n = remap.get(v)
-    if (n === undefined) {
-      n = order.length
-      remap.set(v, n)
-      order.push(v)
-    }
-    out[i] = n
+    const n = renumbered[v]
+    if (n < count && order[n] === v) continue
+    renumbered[v] = count
+    order[count++] = v
   }
+  const index = count > 65535 ? new Uint32Array(indices.length) : new Uint16Array(indices.length)
+  for (let i = 0; i < indices.length; i++) index[i] = renumbered[indices[i]]
   const compact = new THREE.BufferGeometry()
   for (const name of names) {
     const a = g.getAttribute(name)
-    const source = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data.array : (a as THREE.BufferAttribute).array
-    const Ctor = source.constructor as new (n: number) => THREE.TypedArray
-    // Through the attribute's own setter: a normalized attribute (the 8-bit normals, `packNormals`)
-    // reads back denormalized and must be normalized again, not truncated into its integer array.
-    const out = new THREE.BufferAttribute(new Ctor(order.length * a.itemSize), a.itemSize, a.normalized)
-    for (let i = 0; i < order.length; i++) for (let c = 0; c < a.itemSize; c++) out.setComponent(i, c, a.getComponent(order[i], c))
-    compact.setAttribute(name, out)
+    const interleaved = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute) : null
+    const source = interleaved ? interleaved.data.array : (a as THREE.BufferAttribute).array
+    const stride = interleaved ? interleaved.data.stride : a.itemSize
+    const offset = interleaved ? interleaved.offset : 0
+    const size = a.itemSize
+    // The stored values as they are, same type and normalization: nothing to read back and round.
+    const out = new (source.constructor as new (n: number) => THREE.TypedArray)(count * size)
+    for (let i = 0, o = 0; i < count; i++) for (let c = 0, from = order[i] * stride + offset; c < size; c++) out[o++] = source[from + c]
+    compact.setAttribute(name, new THREE.BufferAttribute(out, size, a.normalized))
   }
-  compact.setIndex(new THREE.BufferAttribute(order.length > 65535 ? out : new Uint16Array(out), 1))
+  compact.setIndex(new THREE.BufferAttribute(index, 1))
   return compact
 }
 

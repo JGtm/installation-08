@@ -92,6 +92,22 @@ describe('layerBatch3d', () => {
     expect(Array.from(n.array.slice(0, 3))).toEqual([0, 64, -127])
   })
 
+  it('reads an interleaved attribute at its offset, and carries nothing from one call to the next', () => {
+    const data = new THREE.InterleavedBuffer(Float32Array.from({ length: 500 }, (_, i) => i), 5)
+    const of = (...index: number[]) => {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.InterleavedBufferAttribute(data, 3, 0))
+      g.setAttribute('uv', new THREE.InterleavedBufferAttribute(data, 2, 3))
+      g.setIndex(index)
+      return compactGeometry(g, ['position', 'uv'])
+    }
+    of(0, 7, 99)
+    const c = of(7, 2, 7)
+    expect(Array.from(c.index!.array)).toEqual([0, 1, 0])
+    expect(Array.from(c.getAttribute('position').array)).toEqual([35, 36, 37, 10, 11, 12])
+    expect(Array.from(c.getAttribute('uv').array)).toEqual([38, 39, 13, 14])
+  })
+
   it('batches a cached layer again with the back faces whole after their index left the CPU', () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})

@@ -276,6 +276,12 @@ function bindInverse(m: THREE.SkinnedMesh): void {
 
 const chain: THREE.Object3D[] = []
 
+/** forgetWalk drops the last walk's skeletons and chain: kept past their scene, they hold its players. */
+export function forgetWalk(): void {
+  skeletons.clear()
+  chain.length = 0
+}
+
 /** reachBones brings up to date the skeleton's bones the walk did not reach, with their parents. */
 function reachBones(s: THREE.Skeleton): void {
   for (const bone of s.bones) {

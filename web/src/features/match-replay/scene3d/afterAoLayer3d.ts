@@ -186,6 +186,12 @@ let flatUnusable = true
 /** Leaves with nothing to draw this frame left out of the flat list by the last walk (`emptyDraw`). */
 let flatSkipped = 0
 
+/** forgetFlatList empties the list of the last frame's pass: kept past its scene, it holds the whole closed match. */
+export function forgetFlatList(): void {
+  flatList.length = 0
+  flatUnusable = true
+}
+
 /** The last walk's count of leaves left out of the flat list because they draw nothing (`emptyDraw`). */
 export function afterAoSkipped(): number {
   return flatSkipped

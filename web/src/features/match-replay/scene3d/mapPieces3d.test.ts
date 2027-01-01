@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { cullUnits, mapCullState, registerCullBatch, unregisterCullBatch, type CullTarget } from './mapCull3d'
-import { cullPieces, cullSpots, hiddenDraws, isPiece, noteSibling, showHidden, withoutHidden } from './mapPieces3d'
+import { cullPieces, cullSpots, forgetHiddenDraws, hiddenDraws, isPiece, noteSibling, showHidden, withoutHidden } from './mapPieces3d'
 
 const box = () => new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
 
@@ -93,6 +93,11 @@ describe('withoutHidden', () => {
     cullUnits.setVisible(units[0], false)
     expect(hiddenDraws()).toEqual([])
     cullUnits.setVisible(units[1], false)
+    expect(hiddenDraws()).toEqual([batch, back])
+    // A scene that closes lets go of them; the next ask, with nothing changed, makes the list again.
+    const kept = hiddenDraws()
+    forgetHiddenDraws()
+    expect(kept).toEqual([])
     expect(hiddenDraws()).toEqual([batch, back])
     cullUnits.setVisible(units[0], true)
     expect(hiddenDraws()).toEqual([])
