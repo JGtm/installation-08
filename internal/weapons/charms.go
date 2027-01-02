@@ -23,6 +23,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
@@ -92,13 +93,52 @@ func storedCharms(dataDir string) []uint32 {
 	return out
 }
 
+// charmWearers says whose charms are fetched and built; nil means every stored player's.
+var charmWearers atomic.Pointer[func(xuid string) bool]
+
+// SetCharmWearers limits the charms to the players `wears` accepts (decimal xuid): a host that
+// dresses only some players shows no charm on the others' weapons, so their charm files are neither
+// fetched nor built. Nil means every stored player's. The returned function puts the previous rule
+// back.
+func SetCharmWearers(wears func(xuid string) bool) (restore func()) {
+	var next *func(string) bool
+	if wears != nil {
+		next = &wears
+	}
+	old := charmWearers.Swap(next)
+	return func() { charmWearers.Store(old) }
+}
+
+// wearsCharm is the charm rule for one listing, asked once per player: a player is stored with
+// every match they played.
+func wearsCharm() func(xuid string) bool {
+	rule := charmWearers.Load()
+	if rule == nil {
+		return func(string) bool { return true }
+	}
+	known := map[string]bool{}
+	return func(xuid string) bool {
+		wears, ok := known[xuid]
+		if !ok {
+			wears = (*rule)(xuid)
+			known[xuid] = wears
+		}
+		return wears
+	}
+}
+
 // StoredCharmPaths lists the distinct charm files (the equipped themes' WeaponCharmPath, as
-// the customization names them) the stored matches' players equip, cached or not, sorted.
+// the customization names them) the stored matches' players equip, cached or not, sorted. Only the
+// players SetCharmWearers accepts count (a customization file is named by its player's xuid).
 func StoredCharmPaths(dataDir string) []string {
 	files, _ := filepath.Glob(filepath.Join(dataDir, "matches", "*", "customization", "*.json"))
 	seen := map[string]bool{}
 	var out []string
+	wears := wearsCharm()
 	for _, f := range files {
+		if !wears(strings.TrimSuffix(filepath.Base(f), ".json")) {
+			continue
+		}
 		body, err := os.ReadFile(f)
 		if err != nil {
 			continue

@@ -80,8 +80,9 @@ type Options struct {
 	// DressesRealArmor says whether a player (decimal xuid) wears their real armor and real weapon
 	// coatings in the replay. Every other player wears one of a small set of basic armors, the same
 	// for the same xuid, with the default weapon coating: their own pieces and paints are neither
-	// fetched nor decoded. Nil means everyone wears their real armor. It is called at each request
-	// for a match's players, so a change in who is dressed shows at the next opening.
+	// fetched nor decoded, and the weapon library builds no charm for them. Nil means everyone wears
+	// their real armor. It is called at each request for a match's players, so a change in who is
+	// dressed shows at the next opening.
 	DressesRealArmor func(xuid string) bool
 }
 
@@ -198,7 +199,8 @@ func open(o Options) (*Host, error) {
 	x := &Host{h: h, jobs: jobs, httpc: o.HTTPClient, creds: o.Credentials, game: o.Game, allow: o.AllowOrigin, tasks: newHostTasks()}
 	x.h.nameplates = x.nameplateSource()
 	unbindBackfills, unbindTasks, unbindGame := x.bindBackfills(), x.tasks.bind(), bindGameReads(o.Game)
-	x.unbind = func() { unbindBackfills(); unbindTasks(); unbindGame() }
+	unbindCharms := weapons.SetCharmWearers(o.DressesRealArmor)
+	x.unbind = func() { unbindBackfills(); unbindTasks(); unbindGame(); unbindCharms() }
 	h = x.h
 	x.weaponModels = x.newWeaponModels()
 	routes := withBasicArmor(func() string { return spartanPiecesDir(root) }, o.DressesRealArmor, h.buildHostMux())
